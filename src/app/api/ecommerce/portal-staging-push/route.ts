@@ -47,6 +47,8 @@ export async function POST(request: Request) {
     sku?: string;
     confirmLiveCatalogPush?: boolean;
     overwrite_legacy_media?: boolean;
+    cursor?: number;
+    limit?: number;
   } = {};
   try {
     body = (await request.json()) as typeof body;
@@ -72,6 +74,8 @@ export async function POST(request: Request) {
     confirmLiveCatalogPush: body.confirmLiveCatalogPush === true,
     overwrite_legacy_media: body.overwrite_legacy_media === true,
     authorizedByApiRoute: true,
+    cursor: typeof body.cursor === "number" ? body.cursor : 0,
+    limit: typeof body.limit === "number" ? body.limit : 8,
   });
   return NextResponse.json(result, { status: result.ok ? 200 : 400 });
 }

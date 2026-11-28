@@ -870,6 +870,7 @@ function FinishStudioDetail({
     setPreviewing(true);
     const t = window.setTimeout(() => {
       void searchFinishSkuAction({
+        embedToken,
         query: previewQuery,
         displayName: displayName.trim() || null,
         materialClass: materialClass || null,
@@ -887,7 +888,7 @@ function FinishStudioDetail({
       });
     }, 350);
     return () => window.clearTimeout(t);
-  }, [certified, displayName, materialClass, previewQuery, proposedSku]);
+  }, [certified, displayName, materialClass, previewQuery, proposedSku, embedToken]);
 
   const handleCropChange = useCallback(
     (next: CropBox) => {
@@ -964,7 +965,7 @@ function FinishStudioDetail({
     setBusy("save");
     setMessage(null);
     setDisplayName(name);
-    const saved = await updateFinishIntakeAction(item.id, detailsPatch(name));
+    const saved = await updateFinishIntakeAction(item.id, detailsPatch(name), embedToken);
     setBusy(null);
     if (!saved.ok) {
       setMessage({ tone: "error", text: saved.error });
@@ -987,7 +988,7 @@ function FinishStudioDetail({
     setBusy("approve");
     setMessage(null);
     setDisplayName(name);
-    const saved = await updateFinishIntakeAction(item.id, detailsPatch(name));
+    const saved = await updateFinishIntakeAction(item.id, detailsPatch(name), embedToken);
     if (!saved.ok) {
       setBusy(null);
       setMessage({ tone: "error", text: saved.error });
@@ -1001,7 +1002,7 @@ function FinishStudioDetail({
       }
       onItemUpdated(cropped);
     }
-    const promoted = await promoteFinishIntakeAction(item.id);
+    const promoted = await promoteFinishIntakeAction(item.id, embedToken);
     setBusy(null);
     if (!promoted.ok) {
       setMessage({ tone: "error", text: promoted.error });

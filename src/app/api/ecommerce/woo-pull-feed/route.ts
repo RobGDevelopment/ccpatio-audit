@@ -2,6 +2,10 @@
  * GET /api/ecommerce/woo-pull-feed
  * Authenticated SSOT catalog pull for WordPress 1-click importer + partner tools.
  * Auth: X-CCPatio-Shipping-Secret OR Partner Token (?token= / X-CCPatio-Partner-Token).
+ *
+ * Query:
+ * - includeUncertified=true → include non-Mia products (default: Mia-approved only)
+ * - offset / limit → paginate families[] (default limit omitted = all; WP uses limit=8)
  */
 import { NextResponse } from "next/server";
 import { buildWooPullFeedBundle } from "@/server/ecommerce/woo-pull-feed";
@@ -37,7 +41,20 @@ export async function GET(request: Request) {
     return NextResponse.json({ ok: false, error: "unauthorized" }, { status: 401 });
   }
   try {
-    const bundle = await buildWooPullFeedBundle();
+    const url = new URL(request.url);
+    const includeUncertified =
+      url.searchParams.get("includeUncertified") === "true" ||
+      url.searchParams.get("includeUncertified") === "1";
+    const offsetRaw = url.searchParams.get("offset");
+    const limitRaw = url.searchParams.get("limit");
+    const offset = offsetRaw != null && offsetRaw !== "" ? Number(offsetRaw) : 0;
+    const limit =
+      limitRaw != null && limitRaw !== "" ? Number(limitRaw) : null;
+    const bundle = await buildWooPullFeedBundle({
+      includeUncertified,
+      offset: Number.isFinite(offset) ? offset : 0,
+      limit: limit != null && Number.isFinite(limit) ? limit : null,
+    });
     return NextResponse.json(
       { ok: true, ...bundle },
       {

@@ -1,18 +1,18 @@
-# BUILD_PLAN — `launch-p0-data-ghl-katana-remediation`
+# BUILD_PLAN — `woo-chunked-variable-sync-and-zip-v13`
 
 **Base:** `HEAD` (dirty allowed)  
 **Mode:** edit (Track 2 locked)  
 **Blast cap override:** true  
-**Expected blast radius:** 30 (QCA excludes `.cursor/aar.json`; `tolerance: 0`)  
-**Target test:** `npx vitest run tests/launch-p0-data-ghl-katana-remediation.test.ts`
+**Expected blast radius:** 15 (QCA excludes `.cursor/aar.json`; `tolerance: 0`)  
+**Target test:** `npx vitest run tests/woo-chunked-variable-sync-and-zip-v13.test.ts`
 
 ## Intent
 
-Strike A of 2 — remediate pre-launch P0/P1 data, Katana finish linkage, GHL Server Action auth, and infra hardening from Domain 7 of `PRE_LAUNCH_CERTIFICATION_AUDIT.md`: (1) scrambled Dekton `display_name`/texture provenance + 5 polluted `source_type` repairs, (2) 26/32 → 32/32 Katana finish links, (3) 91/102 → 102/102 Mia ship profiles, (4) cookie-less GHL `embedToken` auth on portal Server Actions, (5) pool/lock/ledger/Clover/GHL-429 fail-closed guards — without flipping `DOWNSTREAM_MUTATIONS` or any `*_LEDGER_MODE`.
+Strike B of 2 — remediate remaining WooCommerce & SSOT findings from Domain 2–3 of `PRE_LAUNCH_CERTIFICATION_AUDIT.md`: (1) true Website-Family variable grouping with `Select Facing` + Build-Dim Additional Information on REST push, (2) `?v=sha8` ACF swatch manifests, (3) resumable chunked `<60s` catalog push + real live 32-swatch sync + `woo_product_id` writeback, (4) unified `woo-pull-feed` Mia/price/usdz/families parity, (5) `ccpatio-hub-shipping.zip` v1.3 (checkout hang fix + real chunked AJAX Pull & Sync Variable importer) — without flipping `DOWNSTREAM_MUTATIONS` or any `*_LEDGER_MODE`.
 
 ## Allowed paths (phase.lock)
 
-`.cursor/phase.lock`, `.cursor/session-stamp.json`, `.cursor/aar.json`, `BUILD_PLAN.md`, `scripts/`, `src/app/`, `src/components/`, `src/inngest/`, `src/lib/`, `src/server/`, `tests/`
+`.cursor/phase.lock`, `.cursor/session-stamp.json`, `.cursor/aar.json`, `BUILD_PLAN.md`, `src/app/`, `src/components/`, `src/lib/`, `src/server/`, `tests/`
 
 ## Live production guardrails
 
@@ -20,48 +20,53 @@ Strike A of 2 — remediate pre-launch P0/P1 data, Katana finish linkage, GHL Se
 |-------|------|
 | Env / deps | Do **not** edit `.env*` or `package.json`; leave `DOWNSTREAM_MUTATIONS=false` and all `*_LEDGER_MODE=log` untouched |
 | Schema | Additive only; never `drizzle-kit push`, drop, or wipe hub data |
-| Downstream | No WooCommerce chunked push, variation facing, `woo-pull-feed`, or shipping ZIP (Strike B) |
-| Swatch repair | Re-align Dekton names + texture URLs only after provenance check; set `source_type=studio_photo` on 5 verified 2048×2048 repairs |
-| Non-regression | Prior contrast/media/swatch vitests must stay green |
+| Downstream | Chunked push code ships; live Woo writes still gated by `WOO_CATALOG_PUBLISH_MODE` / mutationMode |
+| Scope | Strike A (data/GHL/Katana) is already on `HEAD` — do not re-open P0-1/2/3/7/8/9 or P1-7–11/13–15 |
+| Non-regression | Prior launch-p0 + contrast/media/swatch vitests must stay green |
+
+## Findings in scope
+
+| ID | Workstream |
+|----|------------|
+| P1-6, P1-1, P2-2 | WS1 — sha8 manifests, facing, family grouping, Build-Dims on REST |
+| P0-5, P0-6, P1-12 | WS2 — chunked push, live swatches, woo_product_id writeback |
+| P0-4, P0-10, P1-2–P1-5, P2-3 | WS3 — pull-feed parity + shipping ZIP v1.3 |
 
 ## Workstreams
 
-### 1. Live DB data remediation (`scripts/ops/remediate-prelaunch-db-truth.ts`)
+### 1. Variable family grouping + Select Facing + Build-Dims + `?v=sha8` (`P1-1`, `P1-6`, `P2-2`)
 
-Idempotent `--dry-run` / `--apply`; logs `portal_audit_log` summary.
+1. **`finish-assets.ts`:** Pass every `swatch_thumb_url` / `texture_2k_url` through `withCacheBustQuery(url, row.texture_sha256)` in all 3 ACF manifest builders.
+2. **`actions.ts` + `woo-catalog-sync.ts`:** Group certified listings via `buildWebsiteFamilyCards` / `websiteFamilyKeyFor` into one `variable` parent per family; populate `facing` (`LS`→`Left-Side Facing`, `RS`→`Right-Side Facing`) + `sizeLabel`; emit both Select Size and Select Facing; attach 7 Build-Dim non-variation attributes on `pushParentToWoo` (bind global attribute IDs); add `AbortSignal.timeout(25_000)` on `wooV3Fetch`.
 
-1. **P0-7 Dekton provenance:** Inspect `source_filename`, texture URLs, `finish_intake`, and media-staging `manifest.json` before rename; re-align `display_name` + `texture_2k_url` / `swatch_thumb_url` / `texture_sha256` (`?v=<sha8>`) for all 6 `DKT-*` (+ matching `STN-DKT-*`); set `source_type=studio_photo` on `FAB-BEA-ULT`, `FAB-BLA-MOO`, `FAB-CAB-CLA`, `FAB-SAV-ULT`, `FAB-SNO-CAP`.
-2. **P0-8 Katana 32/32:** Add `1.2`/`2.0` slab aliases to `ECOMMERCE_32_FINISHES`; seed `sku_aliases`; link `FAB-BLA-MOO`; upgrade `sku-resolver` to check mappings/aliases/lookup/snapshot (prefer `1.2`); quarantine missing finishes instead of crashing.
-3. **P1-11 Ship profiles:** Backfill 11 Mia-approved gaps → 102/102 complete freight (`freight_auto_derived=true`).
-4. **P1-15 / P2-7:** Resolve stale QA DLQ if applicable; print 148 = 102 Mia + 46 Phase-2 breakdown.
+### 2. Chunked `<60s` push + live 32-swatch sync + writeback (`P0-5`, `P0-6`, `P1-12`)
 
-### 2. GHL cross-origin iframe Server Action auth (P0-3) + contrast polish
+1. **`runPortalStagingPush` / `portal-staging-push` / `woo-sync`:** Accept `{ cursor?, limit? }` (default `limit=8` families, concurrency 3); dedupe by parent family; return `nextCursor` / `totalFamilies` / `completedFamilies` / `updatedWooProductIds`; write back `woo_product_id` + `channel_sync` for every child SKU.
+2. **Portal + Partner UI:** Auto-iterate `cursor → nextCursor` with live status (`Pushing certified families 8 / 64...`).
+3. **Finishes live:** Replace fake no-op — push/update 3 `?v=sha8` manifests onto existing `FIN-*` parents (chunk `limit=15`); honest message when 0 FIN-* products exist.
+4. **embedToken:** Thread optional `embedToken` through staging/dry-run/handoff/diagnostic + IntakeMediaStudio actions.
 
-- `getPimSession(explicitEmbedToken?)`: cookie session → explicit token → `x-ccpatio-embed-token` / `Authorization` / referer `?key=`/`?embedToken=` → `verifyEmbedSessionToken`.
-- Thread `embedToken` through portal mutations from `EcommerceCertificationPortal`, `PortalProductDrawer`, `MiaResolutionCards`, `NewStorefrontProductModal`.
-- Surface Mia auth errors via `onToast`; remove `variant="dark"` on two DropButtons; master-catalog `loading.tsx` → `bg-slate-100 text-slate-700`.
+### 3. Unified pull-feed + shipping ZIP v1.3 (`P0-4`, `P0-10`, `P1-2`–`P1-5`, `P2-3`)
 
-### 3. Pool, lock, fail-closed ledger, Clover, GHL 429 (P0-1/2, P1-8–10, P1-13)
-
-- DB pool `max: POSTGRES_POOL_MAX || 3`, idle 20, connect 15; `maxDuration=60` on woo/katana/ghl/clover webhooks + shipping quote.
-- Showroom lock TTL 5m → 20m; verify lock ownership before prune.
-- `WOO_CATALOG_PUBLISH_MODE` unset → `"log"`; ledger live without step-8 → `ledger_staged_for_qbo` (not eternal `IN_PROGRESS`).
-- Clover: block `CustomerRef=1` in live; require `QBO_POS_WALKIN_CUSTOMER_ID` or resolved customer; deterministic `requestid`; `pos_receipts` + Inngest `idempotency`.
-- GHL private API: exponential retry + jitter + `Retry-After` on 429/503 (≤3).
+1. **`GET /api/ecommerce/woo-pull-feed`:** Default `miaApproved===true` (override `?includeUncertified=true`); prices via `resolveCanonicalStorefrontPrice`; include `_ccpatio_usdz_url`, sha8 swatches, structured `families[]` (variable/simple, facing/size options, additionalInformation, variations); `?offset=&limit=` pagination.
+2. **`woo-shipping-plugin-zip.ts` → v1.3.0:**
+   - **P0-10:** Empty `$items` / empty Hub rates → always emit emergency Curbside LTL `$395` + `$0` showroom pickups.
+   - **P0-4:** Real `offset`/`limit=8` AJAX Pull & Sync loop with progress; defer media sideload to changed/missing URLs only.
+   - **P1-3 / P1-4:** PHP creates/updates Variable parents with Select Size / Select Facing + global Build-Dim attribute IDs (no local duplicates).
 
 ### 4. Verification
 
-1. Apply remediation script; `finishes:repair-polluted` → `repaired: 0 (planned)`.
-2. `tests/launch-p0-data-ghl-katana-remediation.test.ts` covers Dekton/aliases/resolver, embed auth, catalog mode, ledger, clover, lock TTL, GHL 429.
-3. Target + non-regression Vitests → ALL PASS.
-4. Port 3000 free → `npm run qa:lifecycle` → `exit_code: 0`.
-5. Sync blast radius → `emit.mjs` + `qca.mjs` → **CERTIFIED** (`audit_exit: 0`).
+1. `tests/woo-chunked-variable-sync-and-zip-v13.test.ts` covers sha8 manifests, facing/family grouping, chunked cursor contract, pull-feed Mia/price/families, ZIP v1.3 emergency rates + chunked AJAX + Variable importer.
+2. Target + non-regression Vitests → ALL PASS.
+3. Port 3000 free → `npm run qa:lifecycle` → `exit_code: 0`.
+4. Sync blast radius → `emit.mjs` + `qca.mjs` → **CERTIFIED** (`audit_exit: 0`).
 
 ## Acceptance criteria
 
-- DKT-* names = Aldem/Aura/Entzo/Lumina/Nilium/Strato with correct textures; 0 polluted swatch repairs remaining.
-- 32/32 finishes resolve to Katana (incl. `1.2`/`2.0` aliases + Black Moor).
-- 102/102 Mia-approved SKUs have complete ship profiles; stale DLQ triaged; 148 listing breakdown printed.
-- Cookie-less Server Actions authenticate via embed token headers/explicit arg; Mia toasts auth errors; Metal-White DropButtons + loading flash fixed.
-- Pool capped; webhook timeouts set; lock ≥20m; catalog publish fail-closed; ledger never wedges `IN_PROGRESS`; Clover rejects hardcoded customer; GHL retries 429.
-- Target vitest + `qa:lifecycle` green; QCA CERTIFIED with live DB counts pasted.
+- All 3 ACF swatch manifests append `?v=<sha8>` on thumb + texture URLs.
+- Multi-size and LS/RS families push as one variable parent with Select Size + Select Facing; Build-Dims on REST Additional Information.
+- Certified catalog push chunks by parent family (`limit=8`) with resume cursor; UI iterates to completion; `woo_product_id` writeback path exists.
+- Finishes live path actually upserts manifests or returns honest “0 FIN-* products” message.
+- Pull-feed defaults to Mia-approved, canonical prices, usdz, families[], pagination.
+- Shipping ZIP v1.3 never returns zero rates; Pull & Sync truly chunks; Variable upsert with global attrs.
+- Target vitest + `qa:lifecycle` green; QCA CERTIFIED.

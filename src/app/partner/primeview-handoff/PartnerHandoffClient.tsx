@@ -907,27 +907,58 @@ export default function PartnerHandoffClient(props: Props) {
                   data-testid="partner-push-certified-catalog"
                   onClick={async () => {
                     try {
-                      const res = await fetch(
-                        `/api/ecommerce/portal-staging-push?token=${encodeURIComponent(props.token)}`,
-                        {
-                          method: "POST",
-                          headers: {
-                            "Content-Type": "application/json",
-                            "X-CCPatio-Partner-Token": props.token,
+                      type StagingPushJson = {
+                        ok?: boolean;
+                        error?: string;
+                        simulated?: boolean;
+                        summary?: {
+                          nextCursor?: number | null;
+                          totalFamilies?: number;
+                          completedFamilies?: number;
+                          mutationMode?: string;
+                        };
+                      };
+                      let cursor: number | null = 0;
+                      let lastJson: StagingPushJson | null = null;
+                      while (cursor != null) {
+                        const completed = lastJson?.summary?.completedFamilies ?? 0;
+                        const total = lastJson?.summary?.totalFamilies ?? 0;
+                        if (total > 0) {
+                          showToast(`Pushing certified families ${completed} / ${total}...`);
+                        }
+                        const res = await fetch(
+                          `/api/ecommerce/portal-staging-push?token=${encodeURIComponent(props.token)}`,
+                          {
+                            method: "POST",
+                            headers: {
+                              "Content-Type": "application/json",
+                              "X-CCPatio-Partner-Token": props.token,
+                            },
+                            body: JSON.stringify({
+                              kind: "certified_catalog",
+                              mode: "catalog",
+                              confirmLiveCatalogPush: true,
+                              overwrite_legacy_media: true,
+                              cursor,
+                              limit: 8,
+                            }),
                           },
-                          body: JSON.stringify({
-                            kind: "certified_catalog",
-                            mode: "catalog",
-                            confirmLiveCatalogPush: true,
-                            overwrite_legacy_media: true,
-                          }),
-                        },
-                      );
-                      const json = (await res.json()) as { ok?: boolean; error?: string; simulated?: boolean };
+                        );
+                        const json = (await res.json()) as StagingPushJson;
+                        lastJson = json;
+                        if (!json.ok) {
+                          showToast(json.error || `HTTP ${res.status}`);
+                          return;
+                        }
+                        cursor =
+                          typeof json.summary?.nextCursor === "number"
+                            ? json.summary.nextCursor
+                            : null;
+                      }
                       showToast(
-                        json.ok
-                          ? `Catalog push ${json.simulated ? "simulated" : "queued"}`
-                          : json.error || `HTTP ${res.status}`,
+                        lastJson?.ok
+                          ? `Catalog push ${lastJson.simulated ? "simulated" : "complete"} · ${lastJson.summary?.totalFamilies ?? 0} families`
+                          : lastJson?.error || "Push failed",
                       );
                     } catch (e) {
                       showToast(e instanceof Error ? e.message : "Push failed");

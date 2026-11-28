@@ -8,8 +8,29 @@ import {
   assertMakeFurniturePriceFloor,
   MakeFurniturePriceFloorError,
 } from "@/server/woocommerce/make-furniture-price-floor";
+import { facingSuffix } from "@/server/ecommerce/grouped-sku-resolve";
+import {
+  WOO_BUILD_DIM_ATTRIBUTE_NAMES,
+  WOO_VARIATION_ATTRIBUTE_NAMES,
+  wooAttributeSlug,
+} from "@/server/ecommerce/woo-store-provisioner";
 
 export { MakeFurniturePriceFloorError, assertMakeFurniturePriceFloor };
+
+/** Map LS/RS SKU suffix or parsed facing pill → Woo "Select Facing" option. */
+export function wooFacingOptionFromSku(
+  sku: string,
+  parsedFacing?: string | null,
+): "Left-Side Facing" | "Right-Side Facing" | null {
+  const suffix = facingSuffix(sku);
+  if (suffix === "LS") return "Left-Side Facing";
+  if (suffix === "RS") return "Right-Side Facing";
+  const raw = (parsedFacing ?? "").trim();
+  if (!raw) return null;
+  if (/right/i.test(raw)) return "Right-Side Facing";
+  if (/left/i.test(raw)) return "Left-Side Facing";
+  return null;
+}
 
 export const LB_TO_KG = 0.45359237;
 export const IN_TO_CM = 2.54;
@@ -86,6 +107,13 @@ export type HubParentInput = {
     lrFacing?: boolean;
   };
   variations: HubVariationInput[];
+  /**
+   * Build-Dim Additional Information (non-variation). Keys match
+   * `WOO_BUILD_DIM_ATTRIBUTE_NAMES` / pull-feed `additionalInformation`.
+   */
+  additionalInformation?: Record<string, string | number | null>;
+  /** Optional Woo global attribute id map (name → id) to avoid local duplicates. */
+  globalAttributeIds?: Record<string, number>;
   /** Meta keys already on the Woo product that we must never overwrite. */
   existingMeta?: Array<{ key: string; value: unknown }>;
   existingImages?: Array<{ id?: number; src?: string }>;
@@ -245,20 +273,28 @@ export function buildSurgicalWooPayload(
     if (isProtectedMetaKey(existing.key)) continue;
   }
 
-  const attributes: Array<Record<string, unknown>> = [
-    {
+  const bindGlobal = (name: string): Record<string, unknown> => {
+    const id = parent.globalAttributeIds?.[name];
+    return id != null && Number.isFinite(id) && id > 0 ? { id } : {};
+  };
+
+  const sizeOptions = [
+    ...new Set(
+      parent.variations
+        .map((v) => v.sizeLabel?.trim())
+        .filter((v): v is string => Boolean(v)),
+    ),
+  ];
+  const attributes: Array<Record<string, unknown>> = [];
+  if (sizeOptions.length > 0) {
+    attributes.push({
+      ...bindGlobal("Select Size"),
       name: "Select Size",
       visible: true,
       variation: true,
-      options: [
-        ...new Set(
-          parent.variations
-            .map((v) => v.sizeLabel?.trim())
-            .filter((v): v is string => Boolean(v)),
-        ),
-      ],
-    },
-  ];
+      options: sizeOptions,
+    });
+  }
   const facings = [
     ...new Set(
       parent.variations
@@ -268,10 +304,25 @@ export function buildSurgicalWooPayload(
   ];
   if (facings.length > 0 || parent.optionBadges?.lrFacing) {
     attributes.push({
+      ...bindGlobal("Select Facing"),
       name: "Select Facing",
       visible: true,
       variation: true,
       options: facings.length > 0 ? facings : ["Left-Side Facing", "Right-Side Facing"],
+    });
+  }
+
+  // 7 Build-Dim Additional Information attrs (visible, non-variation).
+  const info = parent.additionalInformation ?? {};
+  for (const name of WOO_BUILD_DIM_ATTRIBUTE_NAMES) {
+    const raw = info[name];
+    if (raw == null || raw === "") continue;
+    attributes.push({
+      ...bindGlobal(name),
+      name,
+      visible: true,
+      variation: false,
+      options: [String(raw)],
     });
   }
 
@@ -411,6 +462,7 @@ export async function wooV3Fetch<T = unknown>(
       ...(options.body ? { "Content-Type": "application/json" } : {}),
     },
     body: options.body ? JSON.stringify(options.body) : undefined,
+    signal: AbortSignal.timeout(25_000),
   });
   const text = await response.text();
   let parsed: unknown = null;
@@ -431,6 +483,34 @@ export async function wooV3Fetch<T = unknown>(
     throw new WooCommerceApiError(message, response.status);
   }
   return { data: parsed as T, status: response.status };
+}
+
+/** Fetch Woo global product attributes keyed by display name (for REST id binding). */
+export async function fetchWooGlobalAttributeIds(
+  fetchFn: typeof wooV3Fetch = wooV3Fetch,
+): Promise<Record<string, number>> {
+  try {
+    const { data } = await fetchFn<Array<{ id?: number; name?: string; slug?: string }>>(
+      "/products/attributes?per_page=100",
+    );
+    const out: Record<string, number> = {};
+    if (!Array.isArray(data)) return out;
+    for (const row of data) {
+      if (typeof row?.id !== "number" || row.id <= 0) continue;
+      if (typeof row.name === "string" && row.name.trim()) {
+        out[row.name.trim()] = row.id;
+      }
+      if (typeof row.slug === "string" && row.slug.trim()) {
+        const slug = row.slug.replace(/^pa_/, "");
+        for (const name of [...WOO_VARIATION_ATTRIBUTE_NAMES, ...WOO_BUILD_DIM_ATTRIBUTE_NAMES]) {
+          if (wooAttributeSlug(name) === slug) out[name] = row.id;
+        }
+      }
+    }
+    return out;
+  } catch {
+    return {};
+  }
 }
 
 /** Per-invocation memo so bulk sync never re-fetches /settings/products N times. */
@@ -730,6 +810,9 @@ export async function pushParentToWoo(
 
   const isCreate = !(Number.isFinite(productId) && productId > 0);
   const includeCopy = options?.includeCopy === true || isCreate;
+  if (!parent.globalAttributeIds && !options?.dryRun && resolveWooConnection().configured) {
+    parent.globalAttributeIds = await fetchWooGlobalAttributeIds();
+  }
   const built = buildSurgicalWooPayload(parent, units, { includeCopy });
 
   if (options?.dryRun || !resolveWooConnection().configured) {

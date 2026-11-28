@@ -825,7 +825,7 @@ export default function EcommerceCertificationPortal({
 
   const refreshIntake = useCallback(async () => {
     setIntakeLoading(true);
-    const res = await listFinishIntakeAction();
+    const res = await listFinishIntakeAction({ embedToken });
     if (res.ok) {
       setIntakeItems(res.items);
       setIntakeError(res.powderWarning);
@@ -834,7 +834,7 @@ export default function EcommerceCertificationPortal({
       setIntakeError(res.error);
     }
     setIntakeLoading(false);
-  }, [loadAssets]);
+  }, [loadAssets, embedToken]);
 
   // SSR normally hydrates the queue; fetch only when it did not (or came back empty).
   useEffect(() => {
@@ -993,7 +993,7 @@ export default function EcommerceCertificationPortal({
   }, [dlqRows, handleDrawerAction]);
 
   useEffect(() => {
-    void getPrimeviewHandoffDownloadUrls().then((res) => {
+    void getPrimeviewHandoffDownloadUrls(embedToken).then((res) => {
       if (!res.ok) return;
       setDownloadUrls({
         csv: res.csv,
@@ -1002,7 +1002,7 @@ export default function EcommerceCertificationPortal({
         finishes: res.finishes ?? res.swatches,
       });
     });
-  }, []);
+  }, [embedToken]);
 
   const collections = useMemo(
     () => [...new Set(listings.map((l) => l.collectionLabel).filter(Boolean))].sort(),
@@ -1769,6 +1769,7 @@ export default function EcommerceCertificationPortal({
                       sku,
                       confirmLiveCatalogPush: true,
                       overwrite_legacy_media: true,
+                      embedToken,
                     });
                     onToast(
                       res.ok
@@ -2294,7 +2295,7 @@ export default function EcommerceCertificationPortal({
                   type="button"
                   data-testid="copy-woo-diagnostic-primeview"
                   onClick={async () => {
-                    const res = await buildWooDiagnosticReportAction();
+                    const res = await buildWooDiagnosticReportAction(embedToken);
                     if (!res.ok) {
                       onToast(res.error);
                       return;
@@ -2322,15 +2323,20 @@ export default function EcommerceCertificationPortal({
                       mode: "finishes",
                       confirmLiveCatalogPush: true,
                       overwrite_legacy_media: true,
+                      embedToken,
+                      cursor: 0,
+                      limit: 15,
                     });
                     setStagingBusy(null);
                     if (!res.ok) {
                       onToast(res.error);
                       return;
                     }
-                    const msg = res.simulated
-                      ? `Simulation OK · ${res.guardrail} · finishes ${res.readiness.finishes}/32`
-                      : `Live staging push queued · finishes ${res.readiness.finishes}/32`;
+                    const msg =
+                      res.summary.finishesMessage ||
+                      (res.simulated
+                        ? `Simulation OK · ${res.guardrail} · finishes ${res.readiness.finishes}/32`
+                        : `Live staging push · finishes ${res.readiness.finishes}/32`);
                     setStagingNote(msg);
                     setDryRunJson(JSON.stringify(res.preview ?? res, null, 2));
                     onToast(msg);
@@ -2348,26 +2354,59 @@ export default function EcommerceCertificationPortal({
                   disabled={stagingBusy !== null}
                   onClick={async () => {
                     setStagingBusy("certified_catalog");
-                    const res = await runPortalStagingPush({
-                      kind: "certified_catalog",
-                      mode: "catalog",
-                      confirmLiveCatalogPush: true,
-                      overwrite_legacy_media: true,
-                      preserveWpImages: false,
-                    });
-                    setStagingBusy(null);
-                    if (!res.ok) {
-                      onToast(res.error);
-                      return;
+                    let cursor: number | null = 0;
+                    let lastOk: Awaited<ReturnType<typeof runPortalStagingPush>> | null = null;
+                    let totalFamilies = 0;
+                    let wrote = 0;
+                    while (cursor != null) {
+                      const completed = lastOk?.ok
+                        ? (lastOk.summary.completedFamilies ?? 0)
+                        : 0;
+                      const total = lastOk?.ok
+                        ? (lastOk.summary.totalFamilies ?? 0)
+                        : 0;
+                      if (total > 0) {
+                        setStagingNote(
+                          `Pushing certified families ${completed} / ${total}...`,
+                        );
+                      }
+                      const res = await runPortalStagingPush({
+                        kind: "certified_catalog",
+                        mode: "catalog",
+                        confirmLiveCatalogPush: true,
+                        overwrite_legacy_media: true,
+                        preserveWpImages: false,
+                        embedToken,
+                        cursor,
+                        limit: 8,
+                      });
+                      lastOk = res;
+                      if (!res.ok) {
+                        setStagingBusy(null);
+                        onToast(res.error);
+                        return;
+                      }
+                      totalFamilies = res.summary.totalFamilies ?? totalFamilies;
+                      wrote += res.summary.updatedWooProductIds ?? 0;
+                      cursor =
+                        typeof res.summary.nextCursor === "number"
+                          ? res.summary.nextCursor
+                          : null;
+                      setStagingNote(
+                        `Pushing certified families ${res.summary.completedFamilies ?? 0} / ${res.summary.totalFamilies ?? totalFamilies}...`,
+                      );
                     }
-                    const summary = res.summary
-                      ? ` · ${res.summary.totalProducts} products · ${res.summary.mutationMode}`
+                    setStagingBusy(null);
+                    const summary = lastOk?.ok
+                      ? ` · ${lastOk.summary.totalFamilies ?? totalFamilies} families · ${lastOk.summary.mutationMode} · wrote ${wrote} woo ids`
                       : "";
-                    const msg = res.simulated
-                      ? `Simulation OK · ${res.guardrail}${summary}`
-                      : `Live certified catalog push${summary}`;
+                    const msg = lastOk?.ok
+                      ? lastOk.simulated
+                        ? `Simulation OK · ${lastOk.guardrail}${summary}`
+                        : `Live certified catalog push complete${summary}`
+                      : "Catalog push failed";
                     setStagingNote(msg);
-                    setDryRunJson(JSON.stringify(res.preview ?? res, null, 2));
+                    setDryRunJson(JSON.stringify(lastOk?.ok ? lastOk.preview ?? lastOk : lastOk, null, 2));
                     onToast(msg);
                   }}
                   className="rounded-xl border border-amber-300 bg-amber-50 border border-amber-300 px-3 py-1.5 text-xs font-semibold text-amber-950 disabled:opacity-50"
@@ -2386,7 +2425,7 @@ export default function EcommerceCertificationPortal({
                       onToast("No Phase 1 rows loaded yet.");
                       return;
                     }
-                    const preview = await dryRunWooPushForSku(sample);
+                    const preview = await dryRunWooPushForSku(sample, embedToken);
                     if (!preview.ok) {
                       onToast(preview.error);
                       return;
@@ -2400,7 +2439,7 @@ export default function EcommerceCertificationPortal({
                 <button
                   type="button"
                   onClick={async () => {
-                    const link = await getPrimeviewPartnerHandoffLink();
+                    const link = await getPrimeviewPartnerHandoffLink(embedToken);
                     if (!link.ok) {
                       onToast(link.error);
                       return;

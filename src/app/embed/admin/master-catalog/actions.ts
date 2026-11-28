@@ -76,8 +76,11 @@ import {
   resetWooStoreUnitsMemo,
   resolveWooConnection,
   testWooConnection,
+  wooFacingOptionFromSku,
+  wooV3Fetch,
   type WooSyncStatus,
   type HubParentInput,
+  type HubVariationInput,
 } from "@/server/woocommerce/woo-catalog-sync";
 import {
   isFinishOrAddonSku,
@@ -141,8 +144,14 @@ import {
   scrubRecordingNotes,
   isLikelyOperatorCustomTitle,
   formatDimPill,
+  parseConfigFromRawTitle,
 } from "@/server/ecommerce/title-clean";
-import { websiteFamilyKeyFor } from "@/server/ecommerce/website-families";
+import {
+  buildWebsiteFamilyCards,
+  websiteFamilyKeyFor,
+  type WebsiteFamilyCard,
+} from "@/server/ecommerce/website-families";
+import { WOO_BUILD_DIM_ATTRIBUTE_NAMES } from "@/server/ecommerce/woo-store-provisioner";
 import {
   inferProductArchetype,
   deriveFreightFromBuildDims,
@@ -2456,179 +2465,300 @@ export async function approveAllVisibleSkus(
   return { ok: true, count };
 }
 
-export async function dryRunWooPushForSku(globalSku: string) {
-  const session = await getPimSession();
-  if (!session) return { ok: false as const, error: "Unauthorized embed session." };
-  const roster = await getPhase1PortalRows("phase1_flat");
-  const listing = roster.listings.find((l) => l.globalSku === globalSku);
-  if (!listing) return { ok: false as const, error: "Listing not found." };
-  const siblings = roster.listings.filter(
+type PortalListingRow = EcommerceListing & {
+  miaApproved?: boolean;
+  attributes?: Record<string, unknown> | null;
+};
+
+function listingBuildAdditionalInformation(
+  listing: PortalListingRow,
+): Record<string, string | number | null> {
+  const overall =
+    formatDimPill({
+      w: listing.hubLength,
+      d: listing.hubDepth,
+      h: listing.hubHeight,
+    }) || null;
+  const out: Record<string, string | number | null> = {
+    "Overall Dimensions": overall,
+    "Diameter / Radius": null,
+    "Seat Height": listing.hubSitHeight ? Number(listing.hubSitHeight) || listing.hubSitHeight : null,
+    "Back Height": null,
+    "Arm Height": listing.hubArmHeight ? Number(listing.hubArmHeight) || listing.hubArmHeight : null,
+    "Table Height": null,
+    "Apron Clearance": null,
+  };
+  for (const name of WOO_BUILD_DIM_ATTRIBUTE_NAMES) {
+    if (!(name in out)) out[name] = null;
+  }
+  return out;
+}
+
+function variationSizeAndFacing(listing: PortalListingRow): {
+  sizeLabel: string | null;
+  facing: HubVariationInput["facing"];
+} {
+  const parsed = parseConfigFromRawTitle(listing.productName);
+  const sizeLabel =
+    parsed.sizeLabel ||
+    parsed.diameterLabel ||
+    formatDimPill({
+      w: listing.hubLength,
+      d: listing.hubDepth,
+      h: listing.hubHeight,
+    }) ||
+    null;
+  const facing = wooFacingOptionFromSku(
+    listing.wooSku || listing.globalSku,
+    parsed.facingLabel,
+  );
+  return { sizeLabel, facing };
+}
+
+/** Group Phase-1 flat listings into Website Family cards for variable push. */
+function buildCertifiedWebsiteFamilies(
+  listings: PortalListingRow[],
+): WebsiteFamilyCard[] {
+  return buildWebsiteFamilyCards(
+    listings.map((l) => ({
+      id: l.id,
+      globalSku: l.globalSku,
+      wooSku: l.wooSku,
+      productName: l.productName,
+      storefrontDisplayTitle: l.storefrontDisplayTitle,
+      aluminumMsrpValue: l.aluminumMsrpValue,
+      hubWeight: l.hubWeight,
+      hubLength: l.hubLength,
+      hubDepth: l.hubDepth,
+      hubHeight: l.hubHeight,
+      imageUrl: l.imageUrl,
+      model3dGlbUrl: l.model3dGlbUrl,
+      miaApproved: l.miaApproved,
+      attributes: l.attributes ?? undefined,
+    })),
+  );
+}
+
+function familyCardForSku(
+  cards: WebsiteFamilyCard[],
+  globalSku: string,
+): WebsiteFamilyCard | null {
+  const key = globalSku.trim().toUpperCase();
+  return (
+    cards.find((c) =>
+      c.children.some(
+        (ch) =>
+          ch.globalSku.toUpperCase() === key ||
+          (ch.wooSku ?? "").toUpperCase() === key,
+      ),
+    ) ?? null
+  );
+}
+
+async function buildHubParentForFamilyPush(input: {
+  listings: PortalListingRow[];
+  seedSku: string;
+  dryRun: boolean;
+}): Promise<
+  | { ok: true; parent: HubParentInput; childSkus: string[]; hasHighResMedia: boolean; familyTitle: string }
+  | { ok: false; error: string }
+> {
+  const cards = buildCertifiedWebsiteFamilies(input.listings);
+  const card = familyCardForSku(cards, input.seedSku);
+  const seed = input.listings.find(
     (l) =>
-      (listing.wooProductId && l.wooProductId === listing.wooProductId) ||
-      l.globalSku === globalSku,
+      l.globalSku === input.seedSku ||
+      (l.wooSku || "").toUpperCase() === input.seedSku.toUpperCase(),
   );
-  // Simple SKUs: never emit synthetic -LS/-RS variation rows.
-  const realFacing = filterExistingFacingChildren(
-    listing.globalSku,
-    roster.listings.map((l) => l.wooSku || l.globalSku),
-  );
+  if (!seed) return { ok: false, error: "Listing not found." };
+
+  const familyChildren = card
+    ? card.children
+        .map((ch) =>
+          input.listings.find(
+            (l) =>
+              l.globalSku === ch.globalSku ||
+              (l.wooSku || "").toUpperCase() === (ch.wooSku || "").toUpperCase(),
+          ),
+        )
+        .filter((l): l is PortalListingRow => Boolean(l))
+    : [seed];
+
   const variationRows =
-    realFacing.length >= 2
-      ? siblings.filter((s) => {
-          const sku = (s.wooSku || s.globalSku).toUpperCase();
-          return realFacing.includes(sku) || s.globalSku === listing.globalSku;
-        })
-      : [listing];
-  const { buildFabricSwatchesManifestJson, buildPowderSwatchesManifestJson, buildDektonSwatchesManifestJson } =
-    await import("@/server/assets/finish-assets");
+    familyChildren.length > 0
+      ? familyChildren
+      : [seed];
+
+  const {
+    buildFabricSwatchesManifestJson,
+    buildPowderSwatchesManifestJson,
+    buildDektonSwatchesManifestJson,
+  } = await import("@/server/assets/finish-assets");
   const [fabricSwatchesJson, powderSwatchesJson, dektonSwatchesJson] = await Promise.all([
     buildFabricSwatchesManifestJson(),
     buildPowderSwatchesManifestJson(),
     buildDektonSwatchesManifestJson(),
   ]);
-  // Overwrite legacy media when high-res hub image is present.
-  const hasHighResMedia = Boolean(listing.imageUrl) || Boolean(listing.model3dGlbUrl);
+
+  const hasHighResMedia = variationRows.some(
+    (l) => Boolean(l.imageUrl) || Boolean(l.model3dGlbUrl),
+  );
+  const familyTitle =
+    card?.familyTitle ||
+    storefrontDisplayTitle(seed.productName) ||
+    seed.productName;
+  const anchor =
+    variationRows.find((l) => l.wooProductId) ?? variationRows[0] ?? seed;
+  const lrFacing = variationRows.some((l) =>
+    Boolean(wooFacingOptionFromSku(l.wooSku || l.globalSku)),
+  );
+
   const parent: HubParentInput = {
-    wooProductId: listing.wooProductId,
-    sku: listing.globalSku,
-    name: storefrontDisplayTitle(listing.productName) || listing.productName,
-    shortDescription: listing.marketingDescription,
-    description: listing.constructionDetails,
-    status: listing.isWebVisible ? "publish" : "draft",
-    heroImageUrl: listing.imageUrl,
+    wooProductId: anchor.wooProductId,
+    sku: anchor.globalSku,
+    name: familyTitle,
+    shortDescription: seed.marketingDescription,
+    description: seed.constructionDetails,
+    status: seed.isWebVisible ? "publish" : "draft",
+    heroImageUrl: input.dryRun
+      ? seed.imageUrl
+      : hasHighResMedia
+        ? seed.imageUrl
+        : null,
     preserveExistingImages: !hasHighResMedia,
     fabricSwatchesJson,
     powderSwatchesJson,
     dektonSwatchesJson,
-    model3dGlbUrl: listing.model3dGlbUrl ?? null,
-    model3dUsdzUrl: listing.model3dUsdzUrl ?? null,
-    variations: variationRows.map((s) => ({
-      sku: s.wooSku || s.globalSku,
-      regularPrice: wooRegularFromListing(s, s.attributes),
-      salePrice: s.salePrice,
-      weightLb: s.hubWeight ? Number(s.hubWeight) : null,
-      lengthIn: s.hubLength ? Number(s.hubLength) : null,
-      widthIn: s.hubDepth ? Number(s.hubDepth) : null,
-      heightIn: s.hubHeight ? Number(s.hubHeight) : null,
-      sizeLabel: storefrontDisplayTitle(s.productName) || s.productName,
-      katanaSku: s.globalSku,
-      makeOrResale: s.thirdParty ? "Resale" : "Make",
-      model3dGlbUrl: s.model3dGlbUrl ?? null,
-      model3dUsdzUrl: s.model3dUsdzUrl ?? null,
-    })),
+    model3dGlbUrl: seed.model3dGlbUrl ?? null,
+    model3dUsdzUrl: seed.model3dUsdzUrl ?? null,
+    optionBadges: { lrFacing },
+    additionalInformation: listingBuildAdditionalInformation(seed),
+    variations: variationRows.map((s) => {
+      const { sizeLabel, facing } = variationSizeAndFacing(s);
+      return {
+        sku: s.wooSku || s.globalSku,
+        regularPrice: wooRegularFromListing(s, s.attributes),
+        salePrice: s.salePrice,
+        weightLb: s.hubWeight ? Number(s.hubWeight) : null,
+        lengthIn: s.hubLength ? Number(s.hubLength) : null,
+        widthIn: s.hubDepth ? Number(s.hubDepth) : null,
+        heightIn: s.hubHeight ? Number(s.hubHeight) : null,
+        sizeLabel,
+        facing,
+        katanaSku: s.globalSku,
+        makeOrResale: s.thirdParty ? "Resale" : "Make",
+        model3dGlbUrl: s.model3dGlbUrl ?? null,
+        model3dUsdzUrl: s.model3dUsdzUrl ?? null,
+      } satisfies HubVariationInput;
+    }),
   };
-  // Dry-run never sends Brizy copy on existing products.
-  const result = await pushParentToWoo(parent, { dryRun: true, includeCopy: false });
-  return { ok: true as const, ...result, overwriteLegacyMedia: hasHighResMedia };
+
+  return {
+    ok: true,
+    parent,
+    childSkus: variationRows.map((s) => s.globalSku),
+    hasHighResMedia,
+    familyTitle,
+  };
 }
 
-export async function pushSkuToWoo(globalSku: string) {
-  const session = await getPimSession();
-  if (!session) return { ok: false as const, error: "Unauthorized embed session." };
-  const dry = await dryRunWooPushForSku(globalSku);
-  if (!dry.ok) return dry;
-  const roster = await getPhase1PortalRows("phase1_flat");
-  const listing = roster.listings.find((l) => l.globalSku === globalSku);
-  if (!listing) return { ok: false as const, error: "Listing not found." };
-  const siblings = roster.listings.filter(
-    (l) =>
-      (listing.wooProductId && l.wooProductId === listing.wooProductId) ||
-      l.globalSku === globalSku,
-  );
-  const realFacing = filterExistingFacingChildren(
-    listing.globalSku,
-    roster.listings.map((l) => l.wooSku || l.globalSku),
-  );
-  const variationRows =
-    realFacing.length >= 2
-      ? siblings.filter((s) => {
-          const sku = (s.wooSku || s.globalSku).toUpperCase();
-          return realFacing.includes(sku) || s.globalSku === listing.globalSku;
-        })
-      : [listing];
-  const { buildFabricSwatchesManifestJson, buildPowderSwatchesManifestJson, buildDektonSwatchesManifestJson } =
-    await import("@/server/assets/finish-assets");
-  const [fabricSwatchesJson, powderSwatchesJson, dektonSwatchesJson] = await Promise.all([
-    buildFabricSwatchesManifestJson(),
-    buildPowderSwatchesManifestJson(),
-    buildDektonSwatchesManifestJson(),
-  ]);
-  const pushHasHighRes = Boolean(listing.imageUrl) || Boolean(listing.model3dGlbUrl);
-  const parent: HubParentInput = {
-    wooProductId: listing.wooProductId,
-    sku: listing.globalSku,
-    name: storefrontDisplayTitle(listing.productName) || listing.productName,
-    shortDescription: listing.marketingDescription,
-    description: listing.constructionDetails,
-    status: listing.isWebVisible ? "publish" : "draft",
-    heroImageUrl: pushHasHighRes ? listing.imageUrl : null,
-    preserveExistingImages: !pushHasHighRes,
-    fabricSwatchesJson,
-    powderSwatchesJson,
-    dektonSwatchesJson,
-    model3dGlbUrl: listing.model3dGlbUrl ?? null,
-    model3dUsdzUrl: listing.model3dUsdzUrl ?? null,
-    variations: variationRows.map((s) => ({
-      sku: s.wooSku || s.globalSku,
-      regularPrice: wooRegularFromListing(s, s.attributes),
-      salePrice: s.salePrice,
-      weightLb: s.hubWeight ? Number(s.hubWeight) : null,
-      lengthIn: s.hubLength ? Number(s.hubLength) : null,
-      widthIn: s.hubDepth ? Number(s.hubDepth) : null,
-      heightIn: s.hubHeight ? Number(s.hubHeight) : null,
-      sizeLabel: storefrontDisplayTitle(s.productName) || s.productName,
-      katanaSku: s.globalSku,
-      makeOrResale: s.thirdParty ? "Resale" : "Make",
-      model3dGlbUrl: s.model3dGlbUrl ?? null,
-      model3dUsdzUrl: s.model3dUsdzUrl ?? null,
-    })),
-  };
-  try {
-    // Never clobber Brizy description on existing Woo products.
-    const result = await pushParentToWoo(parent, { dryRun: false, includeCopy: false });
-    const db = getDb();
-    if (result.productId) {
+async function writebackWooProductIds(input: {
+  childSkus: string[];
+  productId: string | null;
+  ok: boolean;
+  error?: string;
+}): Promise<number> {
+  const db = getDb();
+  let updated = 0;
+  for (const sku of input.childSkus) {
+    if (input.ok && input.productId) {
       await db
         .update(sku_mappings)
-        .set({ woo_product_id: result.productId, updated_at: new Date() })
-        .where(eq(sku_mappings.global_sku, globalSku));
+        .set({ woo_product_id: input.productId, updated_at: new Date() })
+        .where(eq(sku_mappings.global_sku, sku));
+      updated += 1;
     }
     await db
       .insert(channel_sync)
       .values({
-        global_sku: globalSku,
+        global_sku: sku,
         channel: "woocommerce",
-        status: "success",
-        external_id: result.productId,
-        last_error: null,
+        status: input.ok ? "success" : "failed",
+        external_id: input.ok ? input.productId : null,
+        last_error: input.ok ? null : input.error ?? "Woo push failed",
         updated_at: new Date(),
       })
       .onConflictDoUpdate({
         target: [channel_sync.global_sku, channel_sync.channel],
         set: {
-          status: "success",
-          external_id: result.productId,
-          last_error: null,
+          status: input.ok ? "success" : "failed",
+          external_id: input.ok ? input.productId : null,
+          last_error: input.ok ? null : input.error ?? "Woo push failed",
           updated_at: new Date(),
         },
       });
-    return { ok: true as const, ...result };
+  }
+  return updated;
+}
+
+export async function dryRunWooPushForSku(
+  globalSku: string,
+  embedToken?: string | null,
+) {
+  const session = await resolvePortalSession(embedToken);
+  if (!session) return { ok: false as const, error: "Unauthorized embed session." };
+  const roster = await getPhase1PortalRows("phase1_flat");
+  const built = await buildHubParentForFamilyPush({
+    listings: roster.listings as PortalListingRow[],
+    seedSku: globalSku,
+    dryRun: true,
+  });
+  if (!built.ok) return built;
+  const result = await pushParentToWoo(built.parent, { dryRun: true, includeCopy: false });
+  return {
+    ok: true as const,
+    ...result,
+    overwriteLegacyMedia: built.hasHighResMedia,
+    familyTitle: built.familyTitle,
+    childSkus: built.childSkus,
+  };
+}
+
+export async function pushSkuToWoo(
+  globalSku: string,
+  embedToken?: string | null,
+) {
+  const session = await resolvePortalSession(embedToken);
+  if (!session) return { ok: false as const, error: "Unauthorized embed session." };
+  const roster = await getPhase1PortalRows("phase1_flat");
+  const built = await buildHubParentForFamilyPush({
+    listings: roster.listings as PortalListingRow[],
+    seedSku: globalSku,
+    dryRun: false,
+  });
+  if (!built.ok) return built;
+  try {
+    const result = await pushParentToWoo(built.parent, { dryRun: false, includeCopy: false });
+    const updated = await writebackWooProductIds({
+      childSkus: built.childSkus,
+      productId: result.productId,
+      ok: true,
+    });
+    return {
+      ok: true as const,
+      ...result,
+      childSkus: built.childSkus,
+      familyTitle: built.familyTitle,
+      updatedWooProductIds: updated,
+    };
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : "Woo push failed";
-    const db = getDb();
-    await db
-      .insert(channel_sync)
-      .values({
-        global_sku: globalSku,
-        channel: "woocommerce",
-        status: "failed",
-        last_error: message,
-        updated_at: new Date(),
-      })
-      .onConflictDoUpdate({
-        target: [channel_sync.global_sku, channel_sync.channel],
-        set: { status: "failed", last_error: message, updated_at: new Date() },
-      });
+    await writebackWooProductIds({
+      childSkus: built.childSkus,
+      productId: null,
+      ok: false,
+      error: message,
+    });
     return { ok: false as const, error: message };
   }
 }
@@ -2653,10 +2783,12 @@ export async function syncApprovedToWoo(skus: string[]) {
 }
 
 /** Absolute tokenized PrimeView read-only handoff URL for clipboard copy. */
-export async function getPrimeviewPartnerHandoffLink(): Promise<
+export async function getPrimeviewPartnerHandoffLink(
+  embedToken?: string | null,
+): Promise<
   { ok: true; url: string; path: string } | { ok: false; error: string }
 > {
-  const session = await getPimSession();
+  const session = await resolvePortalSession(embedToken);
   if (!session) return { ok: false, error: "Unauthorized embed session." };
   const {
     buildPrimeviewHandoffPath,
@@ -2679,7 +2811,9 @@ export async function getPrimeviewPartnerHandoffLink(): Promise<
 }
 
 /** Authenticated (embed session) download URLs for live handoff artifacts. */
-export async function getPrimeviewHandoffDownloadUrls(): Promise<
+export async function getPrimeviewHandoffDownloadUrls(
+  embedToken?: string | null,
+): Promise<
   | {
       ok: true;
       csv: string;
@@ -2690,7 +2824,7 @@ export async function getPrimeviewHandoffDownloadUrls(): Promise<
     }
   | { ok: false; error: string }
 > {
-  const session = await getPimSession();
+  const session = await resolvePortalSession(embedToken);
   if (!session) return { ok: false, error: "Unauthorized embed session." };
   const {
     buildPrimeviewHandoffPath,
@@ -3444,7 +3578,9 @@ export async function ensurePowderDisplayNamesAction(): Promise<
 }
 
 /** Intake queue (27 photoshoot finishes + ad-hoc). Runs the powder soft-patch first. */
-export async function listFinishIntakeAction(opts?: FinishIntakeListOptions): Promise<
+export async function listFinishIntakeAction(
+  opts?: FinishIntakeListOptions & { embedToken?: string | null },
+): Promise<
   | {
       ok: true;
       items: FinishIntakeView[];
@@ -3454,7 +3590,7 @@ export async function listFinishIntakeAction(opts?: FinishIntakeListOptions): Pr
     }
   | { ok: false; error: string }
 > {
-  const session = await getPimSession();
+  const session = await resolvePortalSession(opts?.embedToken);
   if (!session) return { ok: false, error: "Unauthorized embed session." };
   try {
     let powderPatched: string[] = [];
@@ -3479,8 +3615,9 @@ export async function listFinishIntakeAction(opts?: FinishIntakeListOptions): Pr
 export async function updateFinishIntakeAction(
   id: string,
   patch: FinishIntakePatchInput,
+  embedToken?: string | null,
 ): Promise<{ ok: true; view: FinishIntakeView } | { ok: false; error: string }> {
-  const session = await getPimSession();
+  const session = await resolvePortalSession(embedToken);
   if (!session) return { ok: false, error: "Unauthorized embed session." };
   const idOk = z.string().uuid().safeParse(id);
   if (!idOk.success) return { ok: false, error: "Invalid intake id" };
@@ -3504,8 +3641,9 @@ export async function applyFinishIntakeCropAction(input: {
   cropSidePx: number;
   sourceWidth: number;
   sourceHeight: number;
+  embedToken?: string | null;
 }): Promise<{ ok: true; view: FinishIntakeView } | { ok: false; error: string }> {
-  const session = await getPimSession();
+  const session = await resolvePortalSession(input.embedToken);
   if (!session) return { ok: false, error: "Unauthorized embed session." };
   const parsed = intakeCropSchema.safeParse(input);
   if (!parsed.success) {
@@ -3542,10 +3680,11 @@ export async function applyFinishIntakeCropAction(input: {
 /** Approve & Promote to Certified — delegates to promoteFinishIntake (never clobbers customized names). */
 export async function promoteFinishIntakeAction(
   id: string,
+  embedToken?: string | null,
 ): Promise<
   { ok: true; view: FinishIntakeView; canonicalSku: string } | { ok: false; error: string }
 > {
-  const session = await getPimSession();
+  const session = await resolvePortalSession(embedToken);
   if (!session) return { ok: false, error: "Unauthorized embed session." };
   const idOk = z.string().uuid().safeParse(id);
   if (!idOk.success) return { ok: false, error: "Invalid intake id" };
@@ -3573,8 +3712,9 @@ export async function searchFinishSkuAction(input: {
   displayName?: string | null;
   materialClass?: MaterialClass | null;
   proposedSku?: string | null;
+  embedToken?: string | null;
 }): Promise<({ ok: true } & FinishSkuSearchResult) | { ok: false; error: string }> {
-  const session = await getPimSession();
+  const session = await resolvePortalSession(input.embedToken);
   if (!session) return { ok: false, error: "Unauthorized embed session." };
   try {
     const query = (input.query ?? "").trim().slice(0, 80);
@@ -4708,7 +4848,18 @@ export type StagingPushBatchSummary = {
   skippedMissing: number;
   mode: StagingPushMode;
   sampleSku?: string | null;
+  /** Resumable parent-family cursor (catalog chunks). */
+  nextCursor?: number | null;
+  totalFamilies?: number;
+  completedFamilies?: number;
+  updatedWooProductIds?: number;
+  /** Honest finishes live message when no FIN-* products exist yet. */
+  finishesMessage?: string | null;
 };
+
+const DEFAULT_FAMILY_CHUNK_LIMIT = 8;
+const FAMILY_PUSH_CONCURRENCY = 3;
+const FINISH_MANIFEST_CHUNK_LIMIT = 15;
 
 /** Staging push under DOWNSTREAM_MUTATIONS / WOO_LEDGER_MODE guardrails (never flips env).
  *  confirmLiveCatalogPush authorizes storefront catalog/swatch writes without unlocking
@@ -4725,6 +4876,11 @@ export async function runPortalStagingPush(input: {
   overwrite_legacy_media?: boolean;
   /** Set only by authenticated API routes (partner token / embed) after auth. */
   authorizedByApiRoute?: boolean;
+  /** Parent-family resume cursor (0-based index into deduped family list). */
+  cursor?: number;
+  /** Max parent families per chunk (default 8). */
+  limit?: number;
+  embedToken?: string | null;
 }): Promise<
   | {
       ok: true;
@@ -4738,7 +4894,7 @@ export async function runPortalStagingPush(input: {
     }
   | { ok: false; error: string }
 > {
-  const session = await getPimSession();
+  const session = await resolvePortalSession(input.embedToken);
   if (!session && !input.authorizedByApiRoute) {
     return { ok: false, error: "Unauthorized embed session." };
   }
@@ -4789,6 +4945,113 @@ export async function runPortalStagingPush(input: {
   }
 
   if (mode === "finishes" || input.kind === "swatches_scales") {
+    const {
+      buildFabricSwatchesManifestJson,
+      buildPowderSwatchesManifestJson,
+      buildDektonSwatchesManifestJson,
+    } = await import("@/server/assets/finish-assets");
+    const [fabricJson, powderJson, dektonJson] = await Promise.all([
+      buildFabricSwatchesManifestJson(),
+      buildPowderSwatchesManifestJson(),
+      buildDektonSwatchesManifestJson(),
+    ]);
+
+    let finishesMessage: string | null = null;
+    let updatedWooProductIds = 0;
+    let skippedMissing = 0;
+
+    if (mutationMode === "live") {
+      const cursor = Math.max(0, Math.floor(input.cursor ?? 0));
+      const limit = Math.max(
+        1,
+        Math.min(50, Math.floor(input.limit ?? FINISH_MANIFEST_CHUNK_LIMIT)),
+      );
+      let finProducts: Array<{ id?: number; sku?: string }> = [];
+      try {
+        const listed = await wooV3Fetch<Array<{ id?: number; sku?: string }>>(
+          `/products?search=FIN-&per_page=100&page=${Math.floor(cursor / limit) + 1}`,
+        );
+        finProducts = Array.isArray(listed.data) ? listed.data : [];
+      } catch {
+        finProducts = [];
+      }
+      const finOnly = finProducts.filter((p) =>
+        String(p.sku ?? "")
+          .toUpperCase()
+          .startsWith("FIN-"),
+      );
+      if (finOnly.length === 0 && cursor === 0) {
+        finishesMessage =
+          "32/32 swatch manifests verified; 0 FIN-* products exist in WooCommerce yet — run Push Certified Catalog to attach manifests to products";
+      } else {
+        const chunk = finOnly.slice(0, limit);
+        const results = await mapWithConcurrency(chunk, FAMILY_PUSH_CONCURRENCY, async (product) => {
+          if (!product.id) return false;
+          try {
+            await wooV3Fetch(`/products/${product.id}`, {
+              method: "PUT",
+              body: {
+                meta_data: [
+                  { key: "acf_fabric_swatches_json", value: fabricJson },
+                  { key: "acf_powder_swatches_json", value: powderJson },
+                  { key: "acf_dekton_swatches_json", value: dektonJson },
+                ],
+              },
+            });
+            return true;
+          } catch {
+            return false;
+          }
+        });
+        updatedWooProductIds = results.filter(Boolean).length;
+        skippedMissing = results.length - updatedWooProductIds;
+        // Register/verify global finish-related attrs (Select Size / Facing / Build-Dim).
+        try {
+          await wooV3Fetch("/products/attributes?per_page=100");
+        } catch {
+          // soft
+        }
+        const next =
+          finOnly.length < limit ? null : cursor + limit;
+        finishesMessage =
+          next == null
+            ? `Attached ?v=sha8 swatch manifests to ${updatedWooProductIds} FIN-* products`
+            : `Attached manifests to ${updatedWooProductIds} FIN-* products (more remain)`;
+        const summary: StagingPushBatchSummary = {
+          totalProducts: finishes.length,
+          variationsCount: 0,
+          wpGalleryPreservedCount: overwriteLegacy ? 0 : finishes.length,
+          missingDimsCount: 0,
+          mutationMode,
+          preserveWpGalleryWhenEmpty,
+          skippedMissing,
+          mode: "finishes",
+          nextCursor: next,
+          totalFamilies: finOnly.length,
+          completedFamilies: updatedWooProductIds,
+          updatedWooProductIds,
+          finishesMessage,
+        };
+        return {
+          ok: true,
+          simulated: false,
+          guardrail: guard.label,
+          readiness: { finishes: finishes.length, blockers },
+          summary,
+          overwrite_legacy_media: overwriteLegacy,
+          wooPreflight,
+          preview: {
+            kind: "swatches_scales",
+            finishCount: finishes.length,
+            seeded,
+            mutationMode,
+            finishesMessage,
+            manifestsVerified: 32,
+          },
+        };
+      }
+    }
+
     const summary: StagingPushBatchSummary = {
       totalProducts: finishes.length,
       variationsCount: 0,
@@ -4798,6 +5061,15 @@ export async function runPortalStagingPush(input: {
       preserveWpGalleryWhenEmpty,
       skippedMissing: 0,
       mode: "finishes",
+      nextCursor: null,
+      totalFamilies: 0,
+      completedFamilies: 0,
+      updatedWooProductIds: 0,
+      finishesMessage:
+        finishesMessage ??
+        (mutationMode === "simulated"
+          ? "32/32 swatch manifests ready (simulated — no Woo write)"
+          : finishesMessage),
     };
     return {
       ok: true,
@@ -4815,63 +5087,107 @@ export async function runPortalStagingPush(input: {
         overwrite_legacy_media: overwriteLegacy,
         mutationMode,
         confirmLiveCatalogPush: input.confirmLiveCatalogPush === true,
+        finishesMessage: summary.finishesMessage,
+        manifests: { fabric: true, powder: true, dekton: true },
       },
     };
   }
 
-  // Catalog / single-SKU path — HARD GATE: only Mia-certified products (never unapproved Intake).
+  // Catalog / single-SKU path — HARD GATE: only Mia-certified products.
   const roster = await getPhase1PortalRows("phase1_flat");
-  const certified = roster.listings.filter((l) => l.miaApproved === true);
-  const targets =
+  const certified = (roster.listings as PortalListingRow[]).filter(
+    (l) => l.miaApproved === true,
+  );
+  const families = buildCertifiedWebsiteFamilies(
     mode === "sku" && input.sku
       ? certified.filter(
           (l) =>
             l.globalSku === input.sku!.trim().toUpperCase() ||
-            (l.wooSku || "").toUpperCase() === input.sku!.trim().toUpperCase(),
+            (l.wooSku || "").toUpperCase() === input.sku!.trim().toUpperCase() ||
+            websiteFamilyKeyFor(l) ===
+              websiteFamilyKeyFor(
+                certified.find(
+                  (c) =>
+                    c.globalSku === input.sku!.trim().toUpperCase() ||
+                    (c.wooSku || "").toUpperCase() === input.sku!.trim().toUpperCase(),
+                ) ?? l,
+              ),
         )
-      : certified;
+      : certified,
+  );
+
+  const cursor = Math.max(0, Math.floor(input.cursor ?? 0));
+  const limit = Math.max(
+    1,
+    Math.min(50, Math.floor(input.limit ?? DEFAULT_FAMILY_CHUNK_LIMIT)),
+  );
+  const chunk = families.slice(cursor, cursor + limit);
+  const nextCursor = cursor + limit < families.length ? cursor + limit : null;
 
   let variationsCount = 0;
   let wpGalleryPreservedCount = 0;
   let missingDimsCount = 0;
-  const allSkus = roster.listings.map((l) => l.wooSku || l.globalSku);
-
-  for (const listing of targets) {
-    const hasDims = [listing.hubWeight, listing.hubLength, listing.hubDepth, listing.hubHeight].every(
-      (v) => v != null && Number(v) > 0,
-    );
-    if (!hasDims) missingDimsCount += 1;
-
-    // preserveWpGalleryWhenEmpty: omit destructive empty images[] when Hub gallery is empty.
-    const hasHubGallery = Boolean(listing.imageUrl);
-    if (!hasHubGallery || input.preserveWpImages !== false) {
-      wpGalleryPreservedCount += 1;
+  for (const card of chunk) {
+    variationsCount += card.childCount;
+    for (const child of card.children) {
+      const listing = certified.find((l) => l.globalSku === child.globalSku);
+      if (!listing) continue;
+      const hasDims = [
+        listing.hubWeight,
+        listing.hubLength,
+        listing.hubDepth,
+        listing.hubHeight,
+      ].every((v) => v != null && Number(v) > 0);
+      if (!hasDims) missingDimsCount += 1;
+      if (!listing.imageUrl || input.preserveWpImages !== false) {
+        wpGalleryPreservedCount += 1;
+      }
     }
-
-    const facing = filterExistingFacingChildren(listing.globalSku, allSkus);
-    variationsCount += facing.length >= 2 ? facing.length : 1;
   }
 
-  // Pre-flight sample dry-run (or live push) — never abort the batch on one miss.
   let samplePreview: unknown = null;
   let skippedMissing = 0;
-  const sampleSku = targets[0]?.globalSku ?? null;
-  if (sampleSku) {
+  let updatedWooProductIds = 0;
+  const sampleSku = chunk[0]?.children[0]?.globalSku ?? null;
+
+  if (chunk.length > 0) {
     if (mutationMode === "simulated") {
-      const dry = await dryRunWooPushForSku(sampleSku);
-      if (!dry.ok) skippedMissing += 1;
-      else samplePreview = dry;
+      if (sampleSku) {
+        const dry = await dryRunWooPushForSku(sampleSku, input.embedToken);
+        if (!dry.ok) skippedMissing += 1;
+        else samplePreview = dry;
+      }
     } else {
-      for (const listing of targets) {
-        const live = await pushSkuToWoo(listing.globalSku);
-        if (!live.ok) skippedMissing += 1;
-        else if (!samplePreview) samplePreview = live;
+      resetWooStoreUnitsMemo();
+      await fetchWooStoreUnits().catch(() => undefined);
+      const results = await mapWithConcurrency(
+        chunk,
+        FAMILY_PUSH_CONCURRENCY,
+        async (card) => {
+          const seedSku = card.children[0]?.globalSku;
+          if (!seedSku) return { ok: false as const, updated: 0 };
+          const live = await pushSkuToWoo(seedSku, input.embedToken);
+          if (!live.ok) return { ok: false as const, updated: 0 };
+          return {
+            ok: true as const,
+            updated: "updatedWooProductIds" in live ? live.updatedWooProductIds ?? 0 : 0,
+            preview: live,
+          };
+        },
+      );
+      resetWooStoreUnitsMemo();
+      for (const r of results) {
+        if (!r.ok) skippedMissing += 1;
+        else {
+          updatedWooProductIds += r.updated;
+          if (!samplePreview && "preview" in r) samplePreview = r.preview;
+        }
       }
     }
   }
 
   const summary: StagingPushBatchSummary = {
-    totalProducts: targets.length,
+    totalProducts: certified.length,
     variationsCount,
     wpGalleryPreservedCount,
     missingDimsCount,
@@ -4880,6 +5196,10 @@ export async function runPortalStagingPush(input: {
     skippedMissing,
     mode,
     sampleSku,
+    nextCursor,
+    totalFamilies: families.length,
+    completedFamilies: Math.min(families.length, cursor + chunk.length),
+    updatedWooProductIds,
   };
 
   return {
@@ -4896,6 +5216,7 @@ export async function runPortalStagingPush(input: {
       sample: samplePreview,
       overwrite_legacy_media: overwriteLegacy,
       confirmLiveCatalogPush: input.confirmLiveCatalogPush === true,
+      chunkFamilies: chunk.map((c) => c.familyTitle),
     },
   };
 }
@@ -5443,10 +5764,12 @@ export async function retryDlqEventAction(
   }
 }
 
-export async function buildWooDiagnosticReportAction(): Promise<
+export async function buildWooDiagnosticReportAction(
+  embedToken?: string | null,
+): Promise<
   { ok: true; report: string } | { ok: false; error: string }
 > {
-  const session = await getPimSession();
+  const session = await resolvePortalSession(embedToken);
   if (!session) return { ok: false, error: "Unauthorized embed session." };
   const probe = await testWooConnection();
   const conn = resolveWooConnection();

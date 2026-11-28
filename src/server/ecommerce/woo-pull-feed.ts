@@ -21,10 +21,46 @@ import {
   type WebsiteFamilyCard,
 } from "@/server/ecommerce/website-families";
 import { deriveCleanFamilyTitle, parseConfigFromRawTitle } from "@/server/ecommerce/title-clean";
+import {
+  loadMiaAluminumFixture,
+  resolveCanonicalStorefrontPrice,
+} from "@/server/ecommerce/canonical-storefront-price";
+import { withCacheBustQuery } from "@/lib/finish-physical-scale";
+import { wooFacingOptionFromSku } from "@/server/woocommerce/woo-catalog-sync";
+import { WOO_BUILD_DIM_ATTRIBUTE_NAMES } from "@/server/ecommerce/woo-store-provisioner";
+
+export type WooPullFeedFamilyVariation = {
+  globalSku: string;
+  wooSku: string | null;
+  regularPrice: number | null;
+  sizeLabel: string | null;
+  facing: "Left-Side Facing" | "Right-Side Facing" | null;
+  freight: ProductSSOT["freight"];
+  build: ProductSSOT["build"];
+  glbUrl: string | null;
+  usdzUrl: string | null;
+  productVideoUrl: string | null;
+};
+
+export type WooPullFeedFamily = {
+  type: "variable" | "simple";
+  familyKey: string;
+  familyTitle: string;
+  selectSizeOptions: string[];
+  selectFacingOptions: string[];
+  additionalInformation: Record<string, string | number | null>;
+  allowsTableTop: boolean;
+  variations: WooPullFeedFamilyVariation[];
+};
 
 export type WooPullFeedBundle = {
   generatedAt: string;
   overwrite_legacy_media: boolean;
+  includeUncertified: boolean;
+  totalFamilies: number;
+  nextOffset: number | null;
+  offset: number;
+  limit: number | null;
   finishes32: Array<
     FinishSSOT & {
       family: string;
@@ -41,6 +77,8 @@ export type WooPullFeedBundle = {
   >;
   storefrontAddOns: Array<{ title: string; description: string }>;
   productFamilies: WebsiteFamilyCard[];
+  /** Structured Variable/Simple families for PHP Variable importer (P1-3). */
+  families: WooPullFeedFamily[];
   standaloneSimpleProducts: ProductSSOT[];
   flatSkus: Array<{
     globalSku: string;
@@ -50,6 +88,7 @@ export type WooPullFeedBundle = {
     sizeLabel: string | null;
     facingLabel: string | null;
     aluminumMsrp: number | null;
+    regularPrice: number | null;
     katanaVariantId: string | null;
     build: ProductSSOT["build"];
     freight: ProductSSOT["freight"];
@@ -58,6 +97,7 @@ export type WooPullFeedBundle = {
     overwrite_legacy_media: boolean;
     _ccpatio_product_video_url: string | null;
     _ccpatio_glb_url: string | null;
+    _ccpatio_usdz_url: string | null;
     _ccpatio_katana_variant_id: string | null;
   }>;
 };
@@ -80,7 +120,7 @@ function additionalInfo(p: ProductSSOT): Record<string, string | number | null> 
     b.diameterIn != null
       ? `Ø ${b.diameterIn}"${b.radiusIn != null ? ` / R ${b.radiusIn}"` : ""}`
       : null;
-  return {
+  const out: Record<string, string | number | null> = {
     "Overall Dimensions": overall,
     "Diameter / Radius": diam,
     "Seat Height": b.seatHeightIn,
@@ -89,20 +129,56 @@ function additionalInfo(p: ProductSSOT): Record<string, string | number | null> 
     "Table Height": b.tableHeightIn,
     "Apron Clearance": null,
   };
+  for (const name of WOO_BUILD_DIM_ATTRIBUTE_NAMES) {
+    if (!(name in out)) out[name] = null;
+  }
+  return out;
 }
 
+function bustFinishUrl(url: string | null, sha: string | null): string | null {
+  if (!url?.trim()) return null;
+  if (!sha?.trim()) return url.trim();
+  return withCacheBustQuery(url.trim(), sha.trim());
+}
+
+function canonicalPriceForProduct(p: ProductSSOT): number | null {
+  return resolveCanonicalStorefrontPrice({
+    sku: p.globalSku,
+    wooSku: p.wooSku,
+    sowName: p.productNameRaw,
+    aluminumMsrp: p.aluminumMsrp,
+    fixture: loadMiaAluminumFixture(),
+  }).price;
+}
+
+export type BuildWooPullFeedOptions = {
+  includeUncertified?: boolean;
+  offset?: number;
+  limit?: number | null;
+};
+
 /** Build the complete pull-feed SSOT bundle (DB-backed). */
-export async function buildWooPullFeedBundle(): Promise<WooPullFeedBundle> {
+export async function buildWooPullFeedBundle(
+  options: BuildWooPullFeedOptions = {},
+): Promise<WooPullFeedBundle> {
+  const includeUncertified = options.includeUncertified === true;
+  const offset = Math.max(0, Math.floor(options.offset ?? 0));
+  const limit =
+    options.limit == null || options.limit <= 0
+      ? null
+      : Math.max(1, Math.min(200, Math.floor(options.limit)));
+
   const finishes32: WooPullFeedBundle["finishes32"] = [];
   for (const def of ECOMMERCE_32_FINISHES) {
     const ssot = await resolveFinishSSOT(def.sku);
+    const sha = ssot?.textureSha256 ?? null;
     finishes32.push({
       sku: def.sku,
       displayName: ssot?.displayName ?? def.displayName,
       displayNameIsOperatorLocked: ssot?.displayNameIsOperatorLocked ?? false,
       finishCategory: def.category,
-      texture2kUrl: ssot?.texture2kUrl ?? null,
-      swatchThumbUrl: ssot?.swatchThumbUrl ?? null,
+      texture2kUrl: bustFinishUrl(ssot?.texture2kUrl ?? null, sha),
+      swatchThumbUrl: bustFinishUrl(ssot?.swatchThumbUrl ?? null, sha),
       textureSha256: ssot?.textureSha256 ?? null,
       cacheBustQuery: ssot?.cacheBustQuery ?? "",
       sourceType: ssot?.sourceType ?? null,
@@ -116,7 +192,6 @@ export async function buildWooPullFeedBundle(): Promise<WooPullFeedBundle> {
       textureScaleIn: def.patternRepeatIn?.w ?? null,
       hex: def.hex,
       wooMetaKey: def.wooMetaKey,
-      // WP APF finish-map fields (ccpatio_hub_finish_map).
       apf_group: def.category,
       sku_aliases: [...def.aliases],
       display_name: ssot?.displayName ?? def.displayName,
@@ -135,6 +210,7 @@ export async function buildWooPullFeedBundle(): Promise<WooPullFeedBundle> {
       aluminumMsrp: ecommerce_listings.aluminum_msrp,
       collectionLabel: ecommerce_listings.collection_label,
       model3dGlbUrl: ecommerce_listings.model_3d_glb_url,
+      model3dUsdzUrl: ecommerce_listings.model_3d_usdz_url,
       productVideoUrl: ecommerce_listings.product_video_url,
       galleryImageUrls: ecommerce_listings.gallery_image_urls,
     })
@@ -144,7 +220,9 @@ export async function buildWooPullFeedBundle(): Promise<WooPullFeedBundle> {
   const products: ProductSSOT[] = [];
   for (const row of listings) {
     const ssot = await resolveProductSSOT(row.wooSku || row.globalSku);
-    if (ssot) products.push(ssot);
+    if (!ssot) continue;
+    if (!includeUncertified && !ssot.miaApproved) continue;
+    products.push(ssot);
   }
 
   const familySource = products.map((p) => ({
@@ -153,7 +231,7 @@ export async function buildWooPullFeedBundle(): Promise<WooPullFeedBundle> {
     wooSku: p.wooSku,
     productName: p.productNameRaw,
     storefrontDisplayTitle: p.storefrontDisplayTitle,
-    aluminumMsrpValue: p.aluminumMsrp,
+    aluminumMsrpValue: canonicalPriceForProduct(p),
     overallWidthIn: p.build.overallWidthIn,
     overallDepthIn: p.build.overallDepthIn,
     overallHeightIn: p.build.overallHeightIn,
@@ -170,8 +248,86 @@ export async function buildWooPullFeedBundle(): Promise<WooPullFeedBundle> {
     },
   }));
 
-  const productFamilies = buildWebsiteFamilyCards(familySource);
-  const standaloneSimpleProducts = products.filter((p) => {
+  const productFamiliesAll = buildWebsiteFamilyCards(familySource);
+  const totalFamilies = productFamiliesAll.length;
+  const productFamilies =
+    limit == null
+      ? productFamiliesAll.slice(offset)
+      : productFamiliesAll.slice(offset, offset + limit);
+  const nextOffset =
+    limit == null
+      ? null
+      : offset + limit < totalFamilies
+        ? offset + limit
+        : null;
+
+  const bySku = new Map(products.map((p) => [p.globalSku, p]));
+  const families: WooPullFeedFamily[] = productFamilies.map((card) => {
+    const variations: WooPullFeedFamilyVariation[] = card.children.map((ch) => {
+      const p = bySku.get(ch.globalSku);
+      const listing = listings.find(
+        (l) => l.globalSku === ch.globalSku || l.wooSku === ch.wooSku,
+      );
+      const facing =
+        wooFacingOptionFromSku(ch.globalSku, ch.facingLabel) ??
+        wooFacingOptionFromSku(ch.wooSku ?? "", ch.facingLabel);
+      return {
+        globalSku: ch.globalSku,
+        wooSku: ch.wooSku,
+        regularPrice: p ? canonicalPriceForProduct(p) : ch.aluminumMsrp,
+        sizeLabel: ch.sizeLabel,
+        facing,
+        freight: p?.freight ?? {
+          weightLb: null,
+          lengthIn: null,
+          widthIn: null,
+          heightIn: null,
+          autoDerived: false,
+        },
+        build: p?.build ?? {
+          overallWidthIn: null,
+          overallDepthIn: null,
+          overallHeightIn: null,
+          netWeightLbs: null,
+          diameterIn: null,
+          radiusIn: null,
+          seatHeightIn: null,
+          backHeightIn: null,
+          armHeightIn: null,
+          tableHeightIn: null,
+          heightTier: null,
+        },
+        glbUrl: listing?.model3dGlbUrl?.trim() || null,
+        usdzUrl: listing?.model3dUsdzUrl?.trim() || null,
+        productVideoUrl: listing?.productVideoUrl?.trim() || null,
+      };
+    });
+    const seed = bySku.get(card.children[0]?.globalSku ?? "");
+    const selectFacingOptions = [
+      ...new Set(
+        variations
+          .map((v) => v.facing)
+          .filter((v): v is NonNullable<typeof v> => Boolean(v)),
+      ),
+    ];
+    return {
+      type: card.productKind === "variable_parent" ? "variable" : "simple",
+      familyKey: card.familyKey,
+      familyTitle: card.familyTitle,
+      selectSizeOptions: card.sizeOptions,
+      selectFacingOptions,
+      additionalInformation: seed ? additionalInfo(seed) : {},
+      allowsTableTop: seed?.allowsTableTop ?? false,
+      variations,
+    };
+  });
+
+  const pageSkus = new Set(
+    productFamilies.flatMap((f) => f.children.map((c) => c.globalSku)),
+  );
+  const pageProducts = products.filter((p) => pageSkus.has(p.globalSku));
+
+  const standaloneSimpleProducts = pageProducts.filter((p) => {
     const card = productFamilies.find((f) =>
       f.children.some((c) => c.globalSku === p.globalSku),
     );
@@ -181,16 +337,19 @@ export async function buildWooPullFeedBundle(): Promise<WooPullFeedBundle> {
   const anyHighResFinish = finishes32.some(
     (f) => f.qualityStatus === "photoshoot_verified" || f.isPhotoshootOverwrite,
   );
-  const anyHighResProduct = products.some((p) => p.overwriteLegacyMedia || p.highResMediaCount > 0);
+  const anyHighResProduct = pageProducts.some(
+    (p) => p.overwriteLegacyMedia || p.highResMediaCount > 0,
+  );
   const overwrite = anyHighResFinish || anyHighResProduct;
 
-  const flatSkus: WooPullFeedBundle["flatSkus"] = products.map((p) => {
+  const flatSkus: WooPullFeedBundle["flatSkus"] = pageProducts.map((p) => {
     const listing = listings.find(
       (l) => l.globalSku === p.globalSku || l.wooSku === p.wooSku,
     );
     const gallery = Array.isArray(listing?.galleryImageUrls)
       ? listing!.galleryImageUrls
       : [];
+    const price = canonicalPriceForProduct(p);
     return {
       globalSku: p.globalSku,
       wooSku: p.wooSku,
@@ -198,19 +357,22 @@ export async function buildWooPullFeedBundle(): Promise<WooPullFeedBundle> {
       configPill: p.configPill,
       sizeLabel: p.sizeLabel,
       facingLabel: p.facingLabel,
-      aluminumMsrp: p.aluminumMsrp,
+      aluminumMsrp: price,
+      regularPrice: price,
       katanaVariantId: null,
       build: p.build,
       freight: p.freight,
       additionalInformation: additionalInfo(p),
       highResImageUrls: gallery,
       overwrite_legacy_media: overwrite || p.overwriteLegacyMedia,
-      // Omit empty 3D/video URLs so WP Pull & Sync never overwrites PrimeView-wired meta with "".
       _ccpatio_product_video_url: listing?.productVideoUrl?.trim()
         ? listing.productVideoUrl.trim()
         : null,
       _ccpatio_glb_url: listing?.model3dGlbUrl?.trim()
         ? listing.model3dGlbUrl.trim()
+        : null,
+      _ccpatio_usdz_url: listing?.model3dUsdzUrl?.trim()
+        ? listing.model3dUsdzUrl.trim()
         : null,
       _ccpatio_katana_variant_id: null,
     };
@@ -219,12 +381,18 @@ export async function buildWooPullFeedBundle(): Promise<WooPullFeedBundle> {
   return {
     generatedAt: new Date().toISOString(),
     overwrite_legacy_media: overwrite,
+    includeUncertified,
+    totalFamilies,
+    nextOffset,
+    offset,
+    limit,
     finishes32,
     storefrontAddOns: ADDONS.map((a) => ({
       title: a.title,
       description: a.description,
     })),
     productFamilies,
+    families,
     standaloneSimpleProducts,
     flatSkus,
   };

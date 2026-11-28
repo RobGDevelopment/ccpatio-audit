@@ -22,7 +22,10 @@ import {
   isEcommerce32FinishSku,
 } from "@/server/ecommerce/ecommerce-32-finish-roster";
 import { isStalePowderFactoryDisplayName } from "@/server/ecommerce/katana-ssot-bridge";
-import { deriveFinishPhysicalScale } from "@/lib/finish-physical-scale";
+import {
+  deriveFinishPhysicalScale,
+  withCacheBustQuery,
+} from "@/lib/finish-physical-scale";
 
 export { PHASE1_DEKTONS };
 
@@ -521,11 +524,16 @@ function manifestEntry(r: EcommerceFinishAssetRow): ManifestEntry {
     stripePeriodIn: h,
     sku: r.sku,
   });
+  const sha = r.texture_sha256?.trim() ?? "";
+  const bust = (url: string | null): string | null => {
+    if (!url?.trim()) return url;
+    return sha ? withCacheBustQuery(url.trim(), sha) : url.trim();
+  };
   return {
     label: r.display_name,
     color: r.hex_code ?? def?.hex ?? "#CCCCCC",
-    image_url: r.swatch_thumb_url,
-    texture_2k_url: r.texture_2k_url,
+    image_url: bust(r.swatch_thumb_url),
+    texture_2k_url: bust(r.texture_2k_url),
     normal_map_url: r.normal_map_url,
     roughness_map_url: r.roughness_map_url,
     sample_width_in: num(r.sample_width_in) ?? scale.sample_width_in,

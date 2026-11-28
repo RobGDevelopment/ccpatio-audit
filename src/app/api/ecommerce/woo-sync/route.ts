@@ -48,6 +48,8 @@ export async function POST(request: Request) {
     kind?: string;
     mode?: string;
     sku?: string;
+    cursor?: number;
+    limit?: number;
   } = {};
   try {
     body = (await request.json()) as typeof body;
@@ -82,6 +84,8 @@ export async function POST(request: Request) {
       overwrite_legacy_media: body.overwrite_legacy_media !== false,
       preserveWpImages: body.overwrite_legacy_media === false,
       authorizedByApiRoute: true,
+      cursor: typeof body.cursor === "number" ? body.cursor : 0,
+      limit: typeof body.limit === "number" ? body.limit : 8,
     });
     return NextResponse.json(result, { status: result.ok ? 200 : 400 });
   }
