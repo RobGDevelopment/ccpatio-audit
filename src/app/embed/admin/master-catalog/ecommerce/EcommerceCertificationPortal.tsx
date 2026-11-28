@@ -279,7 +279,7 @@ function DarkFinishRow({
     if (displayName.trim() && displayName.trim() !== asset.displayName) {
       const renamed = await updateFinishDisplayForPortal(asset.sku, {
         displayName: displayName.trim(),
-      });
+      }, embedToken);
       if (!renamed.ok) {
         setSaving(false);
         setSaveFeedback("idle");
@@ -299,7 +299,7 @@ function DarkFinishRow({
       sample_height_in: scale,
       pattern_repeat_w_in: parse(repeatW) ?? scale,
       pattern_repeat_h_in: parse(repeatH) ?? scale,
-    });
+    }, embedToken);
     setSaving(false);
     if (!res.ok) {
       setSaveFeedback("idle");
@@ -508,7 +508,6 @@ function DarkFinishRow({
             progress={progress.thumb}
             onFile={(f) => void upload("thumb", f)}
             testId={`upload-thumb-${asset.sku}`}
-            variant="dark"
           />
           <DropButton
             label="↑ 2048px"
@@ -518,7 +517,6 @@ function DarkFinishRow({
             progress={progress.texture_2k}
             onFile={(f) => void upload("texture_2k", f)}
             testId={`upload-texture-${asset.sku}`}
-            variant="dark"
           />
         </div>
       </td>
@@ -810,7 +808,7 @@ export default function EcommerceCertificationPortal({
 
   const loadAssets = useCallback(async () => {
     setAssetsLoading(true);
-    const res = await listFinishAssetsForPortal();
+    const res = await listFinishAssetsForPortal(embedToken);
     if (res.ok) {
       setAssets(res.assets);
       setArchivedAssets(res.archivedAssets ?? []);
@@ -819,7 +817,7 @@ export default function EcommerceCertificationPortal({
       setAssetsError(res.error);
     }
     setAssetsLoading(false);
-  }, []);
+  }, [embedToken]);
 
   useEffect(() => {
     void loadAssets();
@@ -939,7 +937,7 @@ export default function EcommerceCertificationPortal({
   }, [loadDlqRows]);
 
   const loadMiaResolutionCount = useCallback(async () => {
-    const res = await listOpenMiaResolutions();
+    const res = await listOpenMiaResolutions(embedToken);
     if (res.ok) {
       setMiaResolutionCount(res.items.length);
       const skus = new Set<string>();
@@ -949,7 +947,7 @@ export default function EcommerceCertificationPortal({
       }
       setOpenConflictSkus(skus);
     }
-  }, []);
+  }, [embedToken]);
 
   useEffect(() => {
     void loadMiaResolutionCount();
@@ -2009,7 +2007,7 @@ export default function EcommerceCertificationPortal({
                                   data-testid={`mia-toggle-${row.globalSku}`}
                                   onClick={async () => {
                                     const next = !row.miaApproved;
-                                    const result = await toggleMiaApproval(row.globalSku, next);
+                                    const result = await toggleMiaApproval(row.globalSku, next, embedToken);
                                     if (!result.ok) {
                                       onToast(result.error);
                                       return;

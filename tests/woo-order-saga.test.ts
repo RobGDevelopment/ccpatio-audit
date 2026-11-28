@@ -224,9 +224,11 @@ function makeDeps(opts: {
 
 let logSpy: ReturnType<typeof vi.spyOn>;
 let errSpy: ReturnType<typeof vi.spyOn>;
+let warnSpy: ReturnType<typeof vi.spyOn>;
 beforeEach(() => {
   logSpy = vi.spyOn(console, "log").mockImplementation(() => undefined);
   errSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  warnSpy = vi.spyOn(console, "warn").mockImplementation(() => undefined);
 });
 
 describe("Woo saga: mode gate (ORDER_PIPELINE_MODE)", () => {
@@ -696,14 +698,20 @@ describe("Woo saga: finish binding failure and idempotency", () => {
 });
 
 describe("Woo saga: ledger seam", () => {
-  it("live ledger mode parks at awaiting_ledger_step_8 (IN_PROGRESS, never COMPLETED) and shouts", async () => {
+  it("live ledger without step-8 completes at ledger_staged_for_qbo (no eternal IN_PROGRESS)", async () => {
+    const prevStep8 = process.env.WOO_QBO_INVOICE_STEP8_ENABLED;
+    delete process.env.WOO_QBO_INVOICE_STEP8_ENABLED;
     const { store, row } = memStore();
     const { deps } = makeDeps({ store, katana: fakeKatana().deps, orderMode: "live", ledgerMode: "live" });
     const result = await runWooOrderSaga({ event: { data: wooOrder() }, step: memoStep(), deps });
-    expect(result).toMatchObject({ ledgerMode: "live", ledgerMarker: "awaiting_ledger_step_8" });
-    expect(row()).toMatchObject({ status: "IN_PROGRESS", current_step: "awaiting_ledger_step_8" });
-    const line = errSpy.mock.calls.map((c: unknown[]) => String(c[0])).find((l: string) => l.includes("ledger-not-implemented"));
-    expect(JSON.parse(line!)).toMatchObject({ tag: "ledger-not-implemented", fn: "woo-order-saga", mode: "live" });
+    expect(result).toMatchObject({ ledgerMode: "live", ledgerMarker: "ledger_staged_for_qbo" });
+    expect(row()).toMatchObject({ status: "COMPLETED", current_step: "ledger_staged_for_qbo" });
+    const line = warnSpy.mock.calls
+      .map((c: unknown[]) => String(c[0]))
+      .find((l: string) => l.includes("ledger-staged"));
+    expect(JSON.parse(line!)).toMatchObject({ tag: "ledger-staged", fn: "woo-order-saga", mode: "live" });
+    if (prevStep8 === undefined) delete process.env.WOO_QBO_INVOICE_STEP8_ENABLED;
+    else process.env.WOO_QBO_INVOICE_STEP8_ENABLED = prevStep8;
   });
 
   it("log/unset/garbage ledger mode writes the dry-run marker + ledger-containment line", async () => {
@@ -769,7 +777,9 @@ describe("Woo saga: guards and idempotency layers", () => {
     const { deps } = makeDeps({ store, katana: k.deps, orderMode: "live" });
 
     await runWooOrderSaga({ event: { data: wooOrder() }, step: memoStep(), deps });
-    expect(row()?.status).toBe("IN_PROGRESS"); // ledger leg unbuilt => never COMPLETED
+    // Default ledger mode is log → dry-run marker; saga stays IN_PROGRESS until live ledger completes.
+    expect(row()?.status).toBe("IN_PROGRESS");
+    expect(row()?.current_step).toBe("ledger_dry_run");
 
     const again = await runWooOrderSaga({ event: { data: wooOrder() }, step: memoStep(), deps });
     expect(again).toMatchObject({ ok: true });

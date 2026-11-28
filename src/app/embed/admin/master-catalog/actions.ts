@@ -194,6 +194,17 @@ function isUniqueViolation(err: unknown, constraint: string): boolean {
 }
 
 /**
+ * Resolve a PIM session, optionally using an explicit embed token from the client.
+ * Server Actions call this instead of `getPimSession()` directly so the client-side
+ * `embedToken` can authenticate requests when third-party cookies are blocked.
+ */
+async function resolvePortalSession(
+  embedToken?: string | null,
+): Promise<PimSession | null> {
+  return getPimSession(embedToken);
+}
+
+/**
  * NOTE: `finished_goods_catalog` is keyed by `global_sku` (no uuid id), and the
  * product name / Katana / Woo IDs live on `sku_mappings`. `id` below is the
  * global SKU.
@@ -1494,8 +1505,9 @@ export async function mintStorefrontProductAction(input: {
   productVideoUrl?: string | null;
   model3dGlbUrl?: string | null;
   qaTestPrefix?: boolean;
+  embedToken?: string | null;
 }) {
-  const session = await getPimSession();
+  const session = await resolvePortalSession(input.embedToken);
   if (!session) return { ok: false as const, error: "Unauthorized embed session." };
   const { mintStorefrontProduct } = await import(
     "@/server/ecommerce/storefront-product-mint"
@@ -2365,8 +2377,9 @@ export async function getPhase1PortalRows(view: Phase1PortalView = "phase1_paren
 export async function toggleMiaApproval(
   globalSku: string,
   approved: boolean,
+  embedToken?: string | null,
 ): Promise<{ ok: true; approvedAt: string | null } | { ok: false; error: string }> {
-  const session = await getPimSession();
+  const session = await resolvePortalSession(embedToken);
   if (!session) return { ok: false, error: "Unauthorized embed session." };
   const db = getDb();
   const [row] = await db
@@ -2431,12 +2444,13 @@ export async function toggleMiaApproval(
 
 export async function approveAllVisibleSkus(
   skus: string[],
+  embedToken?: string | null,
 ): Promise<{ ok: true; count: number } | { ok: false; error: string }> {
-  const session = await getPimSession();
+  const session = await resolvePortalSession(embedToken);
   if (!session) return { ok: false, error: "Unauthorized embed session." };
   let count = 0;
   for (const sku of [...new Set(skus.map((s) => s.trim()).filter(Boolean))]) {
-    const result = await toggleMiaApproval(sku, true);
+    const result = await toggleMiaApproval(sku, true, embedToken);
     if (result.ok) count += 1;
   }
   return { ok: true, count };
@@ -3288,7 +3302,9 @@ export async function getEcommercePortalAccess(): Promise<{
   };
 }
 
-export async function listFinishAssetsForPortal(): Promise<
+export async function listFinishAssetsForPortal(
+  embedToken?: string | null,
+): Promise<
   | {
       ok: true;
       assets: FinishAssetView[];
@@ -3297,7 +3313,7 @@ export async function listFinishAssetsForPortal(): Promise<
     }
   | { ok: false; error: string }
 > {
-  const session = await getPimSession();
+  const session = await resolvePortalSession(embedToken);
   if (!session) return { ok: false, error: "Unauthorized embed session." };
   try {
     // Idempotent hydrate — merge all 32 canonical finishes on first read / boot.
@@ -3758,8 +3774,9 @@ export async function addFinishRowForPortal(input: {
 export async function updateFinishDisplayForPortal(
   sku: string,
   input: { displayName?: string; hexCode?: string | null },
+  embedToken?: string | null,
 ): Promise<{ ok: true; asset: FinishAssetView } | { ok: false; error: string }> {
-  const session = await getPimSession();
+  const session = await resolvePortalSession(embedToken);
   if (!session) return { ok: false, error: "Unauthorized embed session." };
   try {
     if (!isFinishSkuLocked(sku)) {
@@ -3815,8 +3832,9 @@ export interface FinishCalibrationInput {
 export async function saveFinishCalibration(
   sku: string,
   input: FinishCalibrationInput,
+  embedToken?: string | null,
 ): Promise<{ ok: true; asset: FinishAssetView } | { ok: false; error: string }> {
-  const session = await getPimSession();
+  const session = await resolvePortalSession(embedToken);
   if (!session) return { ok: false, error: "Unauthorized embed session." };
   try {
     const row = await updateFinishAsset(sku, {
@@ -3904,8 +3922,9 @@ async function resolveProduct3dListing(sku: string) {
 
 export async function getProduct3dSlots(
   wooSkuOrGlobalSku: string,
+  embedToken?: string | null,
 ): Promise<{ ok: true; slots: Product3dSlots } | { ok: false; error: string }> {
-  const session = await getPimSession();
+  const session = await resolvePortalSession(embedToken);
   if (!session) return { ok: false, error: "Unauthorized embed session." };
   try {
     const target = await resolveProduct3dListing(wooSkuOrGlobalSku);
@@ -3964,8 +3983,9 @@ export async function getProduct3dSlots(
 export async function saveProduct3dMaterialSlots(
   wooSkuOrGlobalSku: string,
   slots: { slot: string; mesh_name?: string | null }[],
+  embedToken?: string | null,
 ): Promise<{ ok: true; materialSlots: Product3dMaterialSlot[] } | { ok: false; error: string }> {
-  const session = await getPimSession();
+  const session = await resolvePortalSession(embedToken);
   if (!session) return { ok: false, error: "Unauthorized embed session." };
   const invalid = slots.find((s) => !(MATERIAL_SLOT_KEYS as readonly string[]).includes(s.slot));
   if (invalid) {
@@ -4448,8 +4468,9 @@ export async function savePortalProductDetail(input: {
     tableHeightIn?: number | null;
   } | null;
   applyFamilyTitle?: boolean;
+  embedToken?: string | null;
 }): Promise<{ ok: true } | { ok: false; error: string }> {
-  const session = await getPimSession();
+  const session = await resolvePortalSession(input.embedToken);
   if (!session) return { ok: false, error: "Unauthorized embed session." };
   const db = getDb();
   try {
@@ -5494,10 +5515,12 @@ export type MiaResolutionRow = {
   createdAt: string;
 };
 
-export async function listOpenMiaResolutions(): Promise<
+export async function listOpenMiaResolutions(
+  embedToken?: string | null,
+): Promise<
   { ok: true; items: MiaResolutionRow[] } | { ok: false; error: string }
 > {
-  const session = await getPimSession();
+  const session = await resolvePortalSession(embedToken);
   if (!session) return { ok: false, error: "Unauthorized embed session." };
   try {
     const db = getDb();
@@ -5529,10 +5552,12 @@ export async function listOpenMiaResolutions(): Promise<
   }
 }
 
-export async function listResolvedMiaResolutions(): Promise<
+export async function listResolvedMiaResolutions(
+  embedToken?: string | null,
+): Promise<
   { ok: true; items: MiaResolutionRow[] } | { ok: false; error: string }
 > {
-  const session = await getPimSession();
+  const session = await resolvePortalSession(embedToken);
   if (!session) return { ok: false, error: "Unauthorized embed session." };
   try {
     const db = getDb();
@@ -5567,8 +5592,9 @@ export async function listResolvedMiaResolutions(): Promise<
 export async function resolveMiaConflict(input: {
   id: string;
   choice: "a" | "b" | "c";
+  embedToken?: string | null;
 }): Promise<{ ok: true } | { ok: false; error: string }> {
-  const session = await getPimSession();
+  const session = await resolvePortalSession(input.embedToken);
   if (!session) return { ok: false, error: "Unauthorized embed session." };
   try {
     const db = getDb();
@@ -5651,8 +5677,9 @@ export async function resolveMiaConflict(input: {
 
 export async function reopenMiaResolution(input: {
   id: string;
+  embedToken?: string | null;
 }): Promise<{ ok: true } | { ok: false; error: string }> {
-  const session = await getPimSession();
+  const session = await resolvePortalSession(input.embedToken);
   if (!session) return { ok: false, error: "Unauthorized embed session." };
   try {
     const db = getDb();

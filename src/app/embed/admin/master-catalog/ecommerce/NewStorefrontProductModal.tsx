@@ -2,6 +2,7 @@
 
 import { useMemo, useState, useTransition } from "react";
 import { Loader2, Plus, X } from "lucide-react";
+import { useEmbedSession } from "@/components/embed/EmbedSessionProvider";
 import type { ProductArchetype } from "@/server/ecommerce/build-dims";
 import {
   ARCHETYPE_TYPE_CODES,
@@ -32,6 +33,7 @@ export default function NewStorefrontProductModal({
   onToast,
   onCreated,
 }: Props) {
+  const { embedToken } = useEmbedSession();
   const [collectionCode, setCollectionCode] = useState("BRV");
   const [customCollection, setCustomCollection] = useState("");
   const [archetype, setArchetype] = useState<ProductArchetype>("seating");
@@ -104,6 +106,7 @@ export default function NewStorefrontProductModal({
         surfaceProfile,
         description,
         variations: variations.map(({ id: _id, ...rest }) => rest),
+        embedToken,
       });
       if (!res.ok) {
         onToast(res.error);

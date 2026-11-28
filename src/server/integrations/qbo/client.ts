@@ -94,7 +94,10 @@ async function getActiveRealmId(): Promise<string> {
   return tokenRow.realm_id;
 }
 
-export async function pushToQBO(salesReceiptPayload: Record<string, unknown>) {
+export async function pushToQBO(
+  salesReceiptPayload: Record<string, unknown>,
+  options?: { requestId?: string },
+) {
   // Defense in depth (§I.3): requires both master QBO_LEDGER_MODE and CLOVER_LEDGER_MODE to be live.
   if (!canPostToQbo("clover")) {
     throw new Error(
@@ -114,7 +117,9 @@ export async function pushToQBO(salesReceiptPayload: Record<string, unknown>) {
   };
 
   const realmId = await getActiveRealmId();
-  const endpoint = `/v3/company/${realmId}/salesreceipt`;
+  const rid = options?.requestId?.trim();
+  const qs = rid ? `?requestid=${encodeURIComponent(rid)}` : "";
+  const endpoint = `/v3/company/${realmId}/salesreceipt${qs}`;
 
   return await qboFetch(endpoint, {
     method: "POST",

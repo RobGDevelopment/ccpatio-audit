@@ -29,6 +29,7 @@ import { logIncomingWebhook } from "@/server/webhooks/incoming-log";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+export const maxDuration = 60;
 
 function isUniqueViolation(error: unknown): boolean {
   return (

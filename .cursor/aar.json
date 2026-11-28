@@ -1,26 +1,32 @@
 {
-  "phase_id": "contrast-media-audit-remediation",
+  "phase_id": "launch-p0-data-ghl-katana-remediation",
   "base_ref": "HEAD",
-  "blast_radius": 15,
+  "blast_radius": 30,
   "counts": {
-    "files": 15,
-    "tracked": 14,
-    "untracked": 1,
-    "insertions": 696,
-    "deletions": 280
+    "files": 30,
+    "tracked": 28,
+    "untracked": 2,
+    "insertions": 573,
+    "deletions": 193
   },
   "files": [
     {
       "status": "??",
-      "path": "tests/contrast-media-audit-remediation.test.ts",
+      "path": "scripts/ops/remediate-prelaunch-db-truth.ts",
+      "insertions": 0,
+      "deletions": 0
+    },
+    {
+      "status": "??",
+      "path": "tests/launch-p0-data-ghl-katana-remediation.test.ts",
       "insertions": 0,
       "deletions": 0
     },
     {
       "status": "M",
       "path": ".cursor/phase.lock",
-      "insertions": 4,
-      "deletions": 5
+      "insertions": 6,
+      "deletions": 6
     },
     {
       "status": "M",
@@ -31,79 +37,164 @@
     {
       "status": "M",
       "path": "BUILD_PLAN.md",
-      "insertions": 45,
-      "deletions": 45
+      "insertions": 37,
+      "deletions": 53
     },
     {
       "status": "M",
-      "path": "scripts/ops/lib/swatch-pollution-detect.ts",
-      "insertions": 109,
-      "deletions": 18
+      "path": "src/app/api/shipping/quote/route.ts",
+      "insertions": 1,
+      "deletions": 0
     },
     {
       "status": "M",
-      "path": "scripts/ops/repair-polluted-swatch-images.ts",
-      "insertions": 128,
-      "deletions": 13
+      "path": "src/app/api/webhooks/clover/route.ts",
+      "insertions": 1,
+      "deletions": 0
     },
     {
       "status": "M",
-      "path": "src/app/embed/admin/master-catalog/MasterCatalogClient.tsx",
-      "insertions": 4,
-      "deletions": 4
+      "path": "src/app/api/webhooks/ghl/route.ts",
+      "insertions": 1,
+      "deletions": 0
+    },
+    {
+      "status": "M",
+      "path": "src/app/api/webhooks/katana/route.ts",
+      "insertions": 1,
+      "deletions": 0
+    },
+    {
+      "status": "M",
+      "path": "src/app/api/webhooks/woocommerce/route.ts",
+      "insertions": 1,
+      "deletions": 0
     },
     {
       "status": "M",
       "path": "src/app/embed/admin/master-catalog/actions.ts",
-      "insertions": 21,
-      "deletions": 6
+      "insertions": 44,
+      "deletions": 17
     },
     {
       "status": "M",
       "path": "src/app/embed/admin/master-catalog/ecommerce/EcommerceCertificationPortal.tsx",
-      "insertions": 68,
-      "deletions": 56
+      "insertions": 7,
+      "deletions": 9
     },
     {
       "status": "M",
-      "path": "src/app/embed/admin/master-catalog/ecommerce/ExecutiveStackHealthStrip.tsx",
-      "insertions": 27,
-      "deletions": 23
+      "path": "src/app/embed/admin/master-catalog/ecommerce/MiaResolutionCards.tsx",
+      "insertions": 18,
+      "deletions": 8
     },
     {
       "status": "M",
-      "path": "src/app/embed/admin/master-catalog/ecommerce/PendingCommitBar.tsx",
-      "insertions": 6,
-      "deletions": 6
+      "path": "src/app/embed/admin/master-catalog/ecommerce/NewStorefrontProductModal.tsx",
+      "insertions": 3,
+      "deletions": 0
     },
     {
       "status": "M",
       "path": "src/app/embed/admin/master-catalog/ecommerce/PortalProductDrawer.tsx",
-      "insertions": 67,
-      "deletions": 18
+      "insertions": 4,
+      "deletions": 2
     },
     {
       "status": "M",
-      "path": "src/server/ecommerce/website-families.ts",
-      "insertions": 8,
+      "path": "src/app/embed/admin/master-catalog/ecommerce/Product3dMediaDrawer.tsx",
+      "insertions": 3,
+      "deletions": 2
+    },
+    {
+      "status": "M",
+      "path": "src/app/embed/admin/master-catalog/loading.tsx",
+      "insertions": 1,
+      "deletions": 1
+    },
+    {
+      "status": "M",
+      "path": "src/inngest/clover-sync.ts",
+      "insertions": 45,
+      "deletions": 8
+    },
+    {
+      "status": "M",
+      "path": "src/lib/pim-audit.ts",
+      "insertions": 35,
+      "deletions": 4
+    },
+    {
+      "status": "M",
+      "path": "src/server/db/client.ts",
+      "insertions": 1,
+      "deletions": 1
+    },
+    {
+      "status": "M",
+      "path": "src/server/ecommerce/ecommerce-32-finish-roster.ts",
+      "insertions": 7,
+      "deletions": 5
+    },
+    {
+      "status": "M",
+      "path": "src/server/ghl/private-api.ts",
+      "insertions": 101,
+      "deletions": 33
+    },
+    {
+      "status": "M",
+      "path": "src/server/integrations/qbo/client.ts",
+      "insertions": 7,
+      "deletions": 2
+    },
+    {
+      "status": "M",
+      "path": "src/server/pipeline/woo-catalog-mode.ts",
+      "insertions": 14,
+      "deletions": 7
+    },
+    {
+      "status": "M",
+      "path": "src/server/stock/showroom-snapshot.ts",
+      "insertions": 41,
+      "deletions": 5
+    },
+    {
+      "status": "M",
+      "path": "src/server/woocommerce/ledger-leg.ts",
+      "insertions": 45,
+      "deletions": 8
+    },
+    {
+      "status": "M",
+      "path": "src/server/woocommerce/sku-resolver.ts",
+      "insertions": 108,
+      "deletions": 5
+    },
+    {
+      "status": "M",
+      "path": "tests/ledger-mode.test.ts",
+      "insertions": 13,
+      "deletions": 0
+    },
+    {
+      "status": "M",
+      "path": "tests/publish-woo-catalog-mode.test.ts",
+      "insertions": 10,
+      "deletions": 9
+    },
+    {
+      "status": "M",
+      "path": "tests/woo-order-saga.test.ts",
+      "insertions": 16,
       "deletions": 6
-    },
-    {
-      "status": "M",
-      "path": "src/server/showroom/load-inventory-media-context.ts",
-      "insertions": 71,
-      "deletions": 30
-    },
-    {
-      "status": "M",
-      "path": "src/server/showroom/resolve-inventory-media.ts",
-      "insertions": 136,
-      "deletions": 48
     }
   ],
   "untracked": [
-    "tests/contrast-media-audit-remediation.test.ts"
+    "scripts/ops/remediate-prelaunch-db-truth.ts",
+    "tests/launch-p0-data-ghl-katana-remediation.test.ts"
   ],
-  "file_list_sha256": "5ef5837b27331f08a44c5c6ea5cad21c60226dbeed407989979a8265e82d941b",
+  "file_list_sha256": "fac3e8a2f013fc4887424e0f2c4b42aede70aac3dda6e6ed0106e96aa2e55604",
   "notes": "metal-white-ux-undo-log-and-restore: restored FIN-TJM-CHA (Price mismatch: FIN-TJM-CHA siblings (.99 vs .99)) open=6; portal_audit_log+undo; Needs Review confirm+Keep Both; top 5-tab nav; metal-white theme; woo watchouts intact; qa:lifecycle 0; QCA CERTIFIED."
 }

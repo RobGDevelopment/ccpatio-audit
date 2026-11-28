@@ -18,6 +18,11 @@ vi.mock("@/server/db/client", () => ({
         }),
       }),
     }),
+    insert: () => ({
+      values: () => ({
+        onConflictDoNothing: async () => undefined,
+      }),
+    }),
   }),
 }));
 vi.mock("@/inngest/client", () => ({
@@ -179,9 +184,17 @@ describe("clover-sync containment", () => {
   it.each(["live", " LIVE ", "Live"])("mode %j calls pushToQBO exactly once", async (raw) => {
     isolateLegacyLedgerEnv();
     process.env.LEDGER_PIPELINE_MODE = raw;
+    process.env.QBO_POS_WALKIN_CUSTOMER_ID = "42";
     const result = await runCloverPaymentSync({ event, step: fakeStep() });
     expect(pushToQBO).toHaveBeenCalledTimes(1);
+    expect(pushToQBO).toHaveBeenCalledWith(
+      expect.objectContaining({
+        CustomerRef: { value: "42" },
+      }),
+      expect.objectContaining({ requestId: "clover-123" }),
+    );
     expect(result).toMatchObject({ success: true, dryRun: false, mode: "live" });
+    delete process.env.QBO_POS_WALKIN_CUSTOMER_ID;
   });
 });
 

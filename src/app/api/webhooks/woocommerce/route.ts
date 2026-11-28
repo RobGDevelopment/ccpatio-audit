@@ -64,6 +64,7 @@ import {
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+export const maxDuration = 60;
 
 function logRoute(level: "log" | "error", tag: string, fields: Record<string, unknown>): void {
   // Never include the secret, the signature or the order payload (PII).

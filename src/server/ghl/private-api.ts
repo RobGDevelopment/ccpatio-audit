@@ -3,6 +3,48 @@ import { logError, logStructured } from "@/lib/log/structured";
 const GHL_API = "https://services.leadconnectorhq.com";
 const GHL_VERSION = "2021-07-28";
 
+/** Maximum number of attempts (initial + retries) for retryable HTTP errors (429/503). */
+const GHL_MAX_ATTEMPTS = 3;
+/** Base delay for exponential backoff (ms). */
+const GHL_RETRY_BASE_MS = 1_000;
+/** Hard ceiling on any single retry delay (ms). */
+const GHL_RETRY_CEILING_MS = 30_000;
+
+/**
+ * Compute the delay before the next GHL retry.
+ * Uses bounded exponential backoff with jitter, respecting a Retry-After header
+ * when present. Exported for unit testing.
+ *
+ * @param attempt 0-based attempt index (0 = first retry)
+ * @param retryAfterHeader raw Retry-After header value (seconds or HTTP-date)
+ */
+export function computeGhlRetryDelayMs(
+  attempt: number,
+  retryAfterHeader?: string | null,
+): number {
+  let delay = GHL_RETRY_BASE_MS * Math.pow(2, attempt);
+
+  // Respect Retry-After header when present (integer seconds or HTTP-date).
+  if (retryAfterHeader) {
+    const seconds = Number(retryAfterHeader);
+    if (Number.isFinite(seconds) && seconds > 0) {
+      delay = Math.max(delay, seconds * 1_000);
+    } else {
+      const date = Date.parse(retryAfterHeader);
+      if (!Number.isNaN(date)) {
+        const wait = date - Date.now();
+        if (wait > 0) delay = Math.max(delay, wait);
+      }
+    }
+  }
+
+  // Add jitter: ±25% of the computed delay.
+  const jitter = delay * 0.25 * (Math.random() * 2 - 1);
+  delay = Math.round(delay + jitter);
+
+  return Math.max(0, Math.min(delay, GHL_RETRY_CEILING_MS));
+}
+
 /**
  * First path segment only (`/contacts/abc?query=jane@x.com` becomes `contacts`), so a log line
  * never carries an id, a search term or a customer email.
@@ -45,49 +87,75 @@ async function ghlFetch(
   if ("error" in config) return { ok: false, error: config.error };
 
   const route = routeOf(path);
-  let response: Response;
-  try {
-    response = await fetch(`${GHL_API}${path}`, {
-      method,
-      headers: {
-        Authorization: `Bearer ${config.token}`,
-        Version: GHL_VERSION,
-        Accept: "application/json",
-        ...(payload !== undefined ? { "Content-Type": "application/json" } : {}),
-      },
-      body: payload !== undefined ? JSON.stringify(payload) : undefined,
-      signal: AbortSignal.timeout(15_000),
-    });
-  } catch (error) {
-    // The transport error text can echo the request URL. Log the fingerprint, return the ref.
-    const ref = logError("ghl-request-failed", error, { method, route });
-    return { ok: false, error: `GoHighLevel request failed. Reference ${ref}.` };
-  }
 
-  const text = await response.text();
-  let body: unknown = null;
-  if (text) {
+  for (let attempt = 0; attempt < GHL_MAX_ATTEMPTS; attempt++) {
+    let response: Response;
     try {
-      body = JSON.parse(text) as unknown;
+      response = await fetch(`${GHL_API}${path}`, {
+        method,
+        headers: {
+          Authorization: `Bearer ${config.token}`,
+          Version: GHL_VERSION,
+          Accept: "application/json",
+          ...(payload !== undefined ? { "Content-Type": "application/json" } : {}),
+        },
+        body: payload !== undefined ? JSON.stringify(payload) : undefined,
+        signal: AbortSignal.timeout(15_000),
+      });
     } catch (error) {
-      // A non-JSON body (an HTML gateway page, say) is not a success: say so instead of
-      // inventing a `{ message }` body from the provider's text.
-      const ref = logError("ghl-response-not-json", error, {
+      // Transport error on last attempt → give up.
+      if (attempt === GHL_MAX_ATTEMPTS - 1) {
+        const ref = logError("ghl-request-failed", error, { method, route });
+        return { ok: false, error: `GoHighLevel request failed. Reference ${ref}.` };
+      }
+      // Transient transport error → retry.
+      const delay = computeGhlRetryDelayMs(attempt);
+      logStructured("warn", "ghl-transport-retry", { method, route, attempt, delayMs: delay });
+      await new Promise((r) => setTimeout(r, delay));
+      continue;
+    }
+
+    // Retryable HTTP status: 429 (rate-limited) or 503 (service unavailable).
+    if ((response.status === 429 || response.status === 503) && attempt < GHL_MAX_ATTEMPTS - 1) {
+      const retryAfter = response.headers.get("retry-after");
+      const delay = computeGhlRetryDelayMs(attempt, retryAfter);
+      logStructured("warn", "ghl-rate-limit-retry", {
         method,
         route,
         status: response.status,
+        attempt,
+        delayMs: delay,
+        retryAfter: retryAfter ?? undefined,
       });
-      if (response.ok) {
-        return { ok: false, error: `GoHighLevel returned an unreadable response. Reference ${ref}.` };
+      await new Promise((r) => setTimeout(r, delay));
+      continue;
+    }
+
+    const text = await response.text();
+    let body: unknown = null;
+    if (text) {
+      try {
+        body = JSON.parse(text) as unknown;
+      } catch (error) {
+        const ref = logError("ghl-response-not-json", error, {
+          method,
+          route,
+          status: response.status,
+        });
+        if (response.ok) {
+          return { ok: false, error: `GoHighLevel returned an unreadable response. Reference ${ref}.` };
+        }
       }
     }
+    if (!response.ok) {
+      logStructured("warn", "ghl-request-refused", { method, route, status: response.status });
+      return { ok: false, error: `GoHighLevel returned ${response.status}.` };
+    }
+    return { ok: true, body, locationId: config.locationId };
   }
-  if (!response.ok) {
-    // Provider text is never copied into the error. Status and route are enough to triage.
-    logStructured("warn", "ghl-request-refused", { method, route, status: response.status });
-    return { ok: false, error: `GoHighLevel returned ${response.status}.` };
-  }
-  return { ok: true, body, locationId: config.locationId };
+
+  // Should never reach here, but satisfy TypeScript.
+  return { ok: false, error: "GoHighLevel request exhausted all retries." };
 }
 
 export function ghlGet(path: string): Promise<GhlResult> {

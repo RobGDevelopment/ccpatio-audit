@@ -51,6 +51,7 @@ import { refreshShowroomSnapshotFromKatana } from "@/server/stock/showroom-snaps
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+export const maxDuration = 60;
 
 type Outcome = { response: Response; status: "processed" | "failed"; message?: string };
 

@@ -19,10 +19,17 @@ import { explodeBomTree } from "@/server/db/queries/bom";
 import {
   ecommerce_listings,
   finished_goods_catalog,
+  katana_showroom_snapshot,
   sku_aliases,
   sku_mappings,
   third_party_sources,
 } from "@/server/db/schema";
+import {
+  finishSkuLookupKeys,
+} from "@/server/ecommerce/katana-ssot-bridge";
+import {
+  resolveEcommerceFinishSku,
+} from "@/server/ecommerce/ecommerce-32-finish-roster";
 import {
   classifyFramePolicy,
   FRAME_POLICY_ALU10,
@@ -434,15 +441,24 @@ export async function resolveWooOrder(
           : undefined;
         const genericVariantId = placeholderRecord?.katanaVariantId ?? null;
 
+        // Resolve missing katana_variant_id via finishSkuLookupKeys fallback
+        let effectiveFinishVariantId = finish.katanaVariantId;
+        if (options.requireKatanaIds && swappable && effectiveFinishVariantId === null) {
+          const resolved = await resolveFinishKatanaVariantId(chosen);
+          if (resolved !== null) {
+            effectiveFinishVariantId = resolved;
+          }
+        }
+
         if (options.requireKatanaIds) {
           // Attribute-only finishes (e.g. MET-ALUM frame directive when the BOM has
           // no RM-FRAME-GENERIC / metal swap slot) stamp SO notes only — never fail
           // strict mode for missing katana_variant_id on non-substituting slots.
           if (swappable) {
-            if (finish.katanaVariantId === null) {
+            if (effectiveFinishVariantId === null) {
               issues.push({
                 path: finishPath,
-                message: `${slot} ${chosen} has no katana_variant_id; it cannot be bound to the MO.`,
+                message: `Finish ${chosen} has no katana_variant_id (checked sku_mappings/sku_aliases/finishSkuLookupKeys/katana_showroom_snapshot); order will be quarantined.`,
               });
               continue;
             }
@@ -459,7 +475,7 @@ export async function resolveWooOrder(
         finishes.push({
           slot,
           sku: chosen,
-          variantId: finish.katanaVariantId,
+          variantId: effectiveFinishVariantId,
           placeholderSku: swappable ? effectivePlaceholderSku : null,
           genericVariantId: swappable ? genericVariantId : null,
           mode: swappable ? "swap" : "attribute_only",
@@ -569,8 +585,11 @@ export async function lookupSkusFromHub(skus: string[]): Promise<Map<string, Sku
     .from(sku_mappings)
     .where(inArray(sku_mappings.global_sku, skus));
 
+  // Collect DKT-* SKUs that need variant enrichment
+  const dktNeedingVariant: string[] = [];
+
   for (const row of rows) {
-    out.set(row.sku.toUpperCase(), {
+    const record: SkuRecord = {
       sku: row.sku,
       itemType: row.itemType,
       isActive: row.isActive,
@@ -579,8 +598,27 @@ export async function lookupSkusFromHub(skus: string[]): Promise<Map<string, Sku
       attributes: (row.attributes ?? {}) as Record<string, unknown>,
       hasCatalogRow: Boolean(row.hasCatalogRow),
       hasActiveListing: Boolean(row.hasActiveListing),
-    });
+    };
+    out.set(row.sku.toUpperCase(), record);
+    // Track DKT-* raw_materials with null variant for post-enrichment
+    if (
+      record.katanaVariantId === null &&
+      record.itemType === "raw_material" &&
+      row.sku.toUpperCase().startsWith("DKT-")
+    ) {
+      dktNeedingVariant.push(row.sku.toUpperCase());
+    }
   }
+
+  // Post-enrich DKT-* records from preferred slab via finishSkuLookupKeys
+  for (const dktSku of dktNeedingVariant) {
+    const variantId = await resolveFinishKatanaVariantId(dktSku);
+    if (variantId !== null) {
+      const rec = out.get(dktSku);
+      if (rec) rec.katanaVariantId = variantId;
+    }
+  }
+
   return out;
 }
 
@@ -603,7 +641,72 @@ export async function resolveAliasesFromHub(skus: string[]): Promise<Map<string,
   for (const row of rows) {
     out.set(row.alias.toUpperCase(), row.canonical.toUpperCase());
   }
+  // Roster-aware fallback: for any unresolved SKU, try the ecommerce finish roster
+  // so STN-DKT-AUR1.2 → DKT-AURA even before the alias row is seeded.
+  for (const sku of skus) {
+    const upper = sku.trim().toUpperCase();
+    if (out.has(upper)) continue;
+    const resolved = resolveEcommerceFinishSku(upper);
+    if (resolved && resolved !== upper) {
+      out.set(upper, resolved);
+    }
+  }
   return out;
+}
+
+/**
+ * Resolve a Katana variant ID for a finish SKU by probing sku_mappings and
+ * katana_showroom_snapshot via the full set of finishSkuLookupKeys. Prefers
+ * 1.2cm slab thickness unless `preferThickness` says otherwise or the input
+ * SKU explicitly contains "2.0".
+ */
+export async function resolveFinishKatanaVariantId(
+  sku: string,
+  opts?: { preferThickness?: "1.2" | "2.0" },
+): Promise<number | null> {
+  const upper = sku.trim().toUpperCase();
+  const keys = finishSkuLookupKeys(upper);
+  if (keys.length === 0) return null;
+
+  const prefer20 = opts?.preferThickness === "2.0" || upper.includes("2.0");
+  const db = getDb();
+
+  // 1. sku_mappings lookup
+  const mappingRows = await db
+    .select({ sku: sku_mappings.global_sku, variantId: sku_mappings.katana_variant_id })
+    .from(sku_mappings)
+    .where(inArray(sku_mappings.global_sku, keys));
+
+  const mappingHits = mappingRows.filter((r) => r.variantId != null);
+  if (mappingHits.length > 0) {
+    const preferred = pickByThickness(mappingHits, prefer20);
+    if (preferred) return preferred.variantId;
+    return mappingHits[0]!.variantId;
+  }
+
+  // 2. katana_showroom_snapshot fallback
+  const snapRows = await db
+    .select({ sku: katana_showroom_snapshot.sku, variantId: katana_showroom_snapshot.variant_id })
+    .from(katana_showroom_snapshot)
+    .where(inArray(katana_showroom_snapshot.sku, keys));
+
+  const snapHits = snapRows.filter((r) => r.variantId != null);
+  if (snapHits.length > 0) {
+    const preferred = pickByThickness(snapHits, prefer20);
+    if (preferred) return preferred.variantId;
+    return snapHits[0]!.variantId;
+  }
+
+  return null;
+}
+
+/** Pick a row matching the preferred thickness suffix. */
+function pickByThickness<T extends { sku: string; variantId: number | null }>(
+  rows: T[],
+  prefer20: boolean,
+): T | null {
+  const suffix = prefer20 ? "2.0" : "1.2";
+  return rows.find((r) => r.sku.endsWith(suffix)) ?? null;
 }
 
 export async function isThirdPartyFromHub(sku: string): Promise<boolean> {

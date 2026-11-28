@@ -27,7 +27,7 @@ import { runWithKatanaPriorityLane } from "@/lib/katana";
 export const SHOWROOM_SYNC_META_ID = "showroom_inventory";
 
 /** Background sync lock TTL — expired locks self-heal so a crashed worker cannot wedge forever. */
-export const SHOWROOM_SYNC_LOCK_TTL_MS = 5 * 60 * 1000;
+export const SHOWROOM_SYNC_LOCK_TTL_MS = 20 * 60 * 1000;
 
 const SYNC_CONCURRENCY = 1; // serialize full refreshes; page fetches use katanaFetch 429 backoff
 
@@ -160,16 +160,52 @@ async function bumpSyncMeta(input: {
     });
 }
 
+/**
+ * Returns true when the calling worker still owns the showroom sync lock
+ * (i.e. `rate_limit_buckets` has tokens=0 and `updated_at` within TTL).
+ * Used to gate the post-sync prune so a stale worker that lost its lock
+ * does not delete rows written by the new lock holder.
+ */
+export async function ownsShowroomSyncLock(
+  ttlMs: number = SHOWROOM_SYNC_LOCK_TTL_MS,
+): Promise<boolean> {
+  const db = getDb();
+  const ttlSeconds = Math.max(1, Math.ceil(ttlMs / 1000));
+  const result = await db.execute(sql`
+    SELECT 1
+    FROM rate_limit_buckets
+    WHERE key = ${KATANA_SYNC_LOCK_KEY}
+      AND tokens = 0
+      AND updated_at >= clock_timestamp() - make_interval(secs => ${ttlSeconds})
+    LIMIT 1
+  `);
+  const rows = Array.isArray(result)
+    ? result
+    : ((result as { rows?: unknown[] })?.rows ?? []);
+  return rows.length > 0;
+}
+
 export async function persistShowroomSnapshot(
   snapshot: KatanaInventorySnapshot,
 ): Promise<HubShowroomSnapshot> {
   const now = new Date(snapshot.syncedAt);
   await upsertSnapshotRows(snapshot.rows, now);
-  // Prune rows not touched by this sync pass.
+
+  // Prune stale rows only when this worker still owns the sync lock. If the lock
+  // was released or expired (another worker overtook us), skip the prune to avoid
+  // deleting rows the new lock holder just wrote.
   const db = getDb();
-  await db
-    .delete(katana_showroom_snapshot)
-    .where(lt(katana_showroom_snapshot.updated_at, now));
+  const stillOwnsLock = await ownsShowroomSyncLock();
+  if (stillOwnsLock) {
+    await db
+      .delete(katana_showroom_snapshot)
+      .where(lt(katana_showroom_snapshot.updated_at, now));
+  } else {
+    console.warn(
+      "[showroom-snapshot] Skipping post-sync prune: caller no longer holds the sync lock.",
+    );
+  }
+
   await bumpSyncMeta({
     lastSyncedAt: now,
     lastError: snapshot.error,

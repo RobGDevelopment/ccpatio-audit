@@ -53,9 +53,13 @@ export function isEmbedPrincipal(session: PimSession | null | undefined): boolea
  * Resolution order (a real person always outranks the synthetic iframe principal):
  *   1. signed e2e god-mode cookie (test harness only)
  *   2. a valid Supabase Auth user (`supabase.auth.getUser()`), even inside the GHL iframe
- *   3. a valid GHL embed key -> `ghl-embed@ccpatio.com`
+ *   3. explicit embed token argument (Server Action callers that received it from the client)
+ *   4. x-ccpatio-embed-token / Authorization Bearer header / embed cookie / embed key context
+ *   5. referer query-string fallback (?embedToken= / ?key=)
  */
-export async function getPimSession(): Promise<PimSession | null> {
+export async function getPimSession(
+  explicitEmbedToken?: string | null,
+): Promise<PimSession | null> {
   let jar: Awaited<ReturnType<typeof cookies>> | null = null;
   let hdrs: Awaited<ReturnType<typeof headers>> | null = null;
   try {
@@ -84,6 +88,12 @@ export async function getPimSession(): Promise<PimSession | null> {
 
   try {
     const secret = getGhlEmbedSecret();
+
+    // Explicit embed token passed by the Server Action caller (from client context).
+    if (explicitEmbedToken && await verifyEmbedSessionToken(explicitEmbedToken, secret)) {
+      return { email: GHL_EMBED_PRINCIPAL_EMAIL, name: "GHL Embed" };
+    }
+
     // Cookie-independent HMAC token works even when third-party cookies are blocked.
     // Accept x-ccpatio-embed-token OR Authorization: Bearer <token>.
     const embedToken =
@@ -104,17 +114,38 @@ export async function getPimSession(): Promise<PimSession | null> {
         return { email: GHL_EMBED_PRINCIPAL_EMAIL, name: "GHL Embed" };
       }
     }
+
+    // Referer query-string fallback: ?embedToken= (verify via HMAC) or ?key= (embed key).
+    const referer = hdrs?.get("referer");
+    if (referer) {
+      try {
+        const refUrl = new URL(referer);
+        const refEmbedToken = refUrl.searchParams.get("embedToken");
+        if (refEmbedToken && await verifyEmbedSessionToken(refEmbedToken, secret)) {
+          return { email: GHL_EMBED_PRINCIPAL_EMAIL, name: "GHL Embed" };
+        }
+        const refKey = refUrl.searchParams.get("key");
+        if (refKey && embedKeyIsValid(refKey, secret)) {
+          return { email: GHL_EMBED_PRINCIPAL_EMAIL, name: "GHL Embed" };
+        }
+      } catch {
+        // malformed referer URL — ignore
+      }
+    }
   } catch {
     return null;
   }
   return null;
 }
 
-export async function resolvePimOperator(clientLabel?: string): Promise<{
+export async function resolvePimOperator(
+  clientLabel?: string,
+  embedToken?: string | null,
+): Promise<{
   email: string;
   label: string;
 }> {
-  const session = await getPimSession();
+  const session = await getPimSession(embedToken);
   if (session) {
     return { email: session.email, label: session.email };
   }

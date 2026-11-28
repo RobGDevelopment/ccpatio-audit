@@ -1,83 +1,67 @@
-# BUILD_PLAN — `contrast-media-audit-remediation`
+# BUILD_PLAN — `launch-p0-data-ghl-katana-remediation`
 
 **Base:** `HEAD` (dirty allowed)  
 **Mode:** edit (Track 2 locked)  
 **Blast cap override:** true  
-**Expected blast radius:** 15 (QCA excludes `.cursor/aar.json`; `tolerance: 0`)  
-**Target test:** `npx vitest run tests/contrast-media-audit-remediation.test.ts`
+**Expected blast radius:** 30 (QCA excludes `.cursor/aar.json`; `tolerance: 0`)  
+**Target test:** `npx vitest run tests/launch-p0-data-ghl-katana-remediation.test.ts`
 
 ## Intent
 
-Fix 8 post-audit defects from forensic review + live DB dry-run against Checkpoint `contrast-instant-ui-and-clean-media`: (1) invisible white-on-white popover/commit buttons, (2) fake Mia Approved pill + Model3dCell routing to Swatch Studio, (3) hidden Build Dims + broken sibling family title save, (4) false-positive inventory matches + broken family grouping, (5) dark-fabric swatch pollution misses + incomplete repair scope — without flipping `DOWNSTREAM_MUTATIONS` or any `*_LEDGER_MODE`.
+Strike A of 2 — remediate pre-launch P0/P1 data, Katana finish linkage, GHL Server Action auth, and infra hardening from Domain 7 of `PRE_LAUNCH_CERTIFICATION_AUDIT.md`: (1) scrambled Dekton `display_name`/texture provenance + 5 polluted `source_type` repairs, (2) 26/32 → 32/32 Katana finish links, (3) 91/102 → 102/102 Mia ship profiles, (4) cookie-less GHL `embedToken` auth on portal Server Actions, (5) pool/lock/ledger/Clover/GHL-429 fail-closed guards — without flipping `DOWNSTREAM_MUTATIONS` or any `*_LEDGER_MODE`.
 
 ## Allowed paths (phase.lock)
 
-`.cursor/phase.lock`, `.cursor/session-stamp.json`, `.cursor/aar.json`, `BUILD_PLAN.md`, `scripts/`, `src/app/`, `src/components/`, `src/lib/`, `src/server/`, `tests/`, `e2e/`
+`.cursor/phase.lock`, `.cursor/session-stamp.json`, `.cursor/aar.json`, `BUILD_PLAN.md`, `scripts/`, `src/app/`, `src/components/`, `src/inngest/`, `src/lib/`, `src/server/`, `tests/`
 
 ## Live production guardrails
 
 | Guard | Rule |
 |-------|------|
-| Mia / PrimeView data | Never wipe `operator_locked_fields`, `finish_intake`, or open `mia_resolution_items` |
-| ERP / Accounting locks | Leave `DOWNSTREAM_MUTATIONS=false` and all `*_LEDGER_MODE=log` untouched |
+| Env / deps | Do **not** edit `.env*` or `package.json`; leave `DOWNSTREAM_MUTATIONS=false` and all `*_LEDGER_MODE=log` untouched |
 | Schema | Additive only; never `drizzle-kit push`, drop, or wipe hub data |
-| Env / deps | Do **not** edit `.env*` or `package.json`; no new npm dependencies |
-| Swatch repair | Prefer clean raw sources; when repairing polluted pixels, crop inside glow/handle frame and cache-bust `?v=<sha8>` |
-| Non-regression | Prior contrast-instant, resolve-inventory-media, swatch-pollution vitests must stay green |
+| Downstream | No WooCommerce chunked push, variation facing, `woo-pull-feed`, or shipping ZIP (Strike B) |
+| Swatch repair | Re-align Dekton names + texture URLs only after provenance check; set `source_type=studio_photo` on 5 verified 2048×2048 repairs |
+| Non-regression | Prior contrast/media/swatch vitests must stay green |
 
 ## Workstreams
 
-### 1. High-contrast Metal-White popover + commit bar + loaders
+### 1. Live DB data remediation (`scripts/ops/remediate-prelaunch-db-truth.ts`)
 
-**Files:** `ExecutiveStackHealthStrip.tsx`, `PendingCommitBar.tsx`, `MasterCatalogClient.tsx`
+Idempotent `--dry-run` / `--apply`; logs `portal_audit_log` summary.
 
-- Convert Stack Health popover from dark translucent tokens (`bg-white/10`, `text-emerald-200`, `text-amber-100/200`, `text-slate-200`) to Metal-White contracts.
-- PendingCommitBar → white bar + slate Cancel + slate-900 Commit.
-- Replace `bg-[#0b0f17]` loading flashes with `bg-slate-100 text-slate-700`.
+1. **P0-7 Dekton provenance:** Inspect `source_filename`, texture URLs, `finish_intake`, and media-staging `manifest.json` before rename; re-align `display_name` + `texture_2k_url` / `swatch_thumb_url` / `texture_sha256` (`?v=<sha8>`) for all 6 `DKT-*` (+ matching `STN-DKT-*`); set `source_type=studio_photo` on `FAB-BEA-ULT`, `FAB-BLA-MOO`, `FAB-CAB-CLA`, `FAB-SAV-ULT`, `FAB-SNO-CAP`.
+2. **P0-8 Katana 32/32:** Add `1.2`/`2.0` slab aliases to `ECOMMERCE_32_FINISHES`; seed `sku_aliases`; link `FAB-BLA-MOO`; upgrade `sku-resolver` to check mappings/aliases/lookup/snapshot (prefer `1.2`); quarantine missing finishes instead of crashing.
+3. **P1-11 Ship profiles:** Backfill 11 Mia-approved gaps → 102/102 complete freight (`freight_auto_derived=true`).
+4. **P1-15 / P2-7:** Resolve stale QA DLQ if applicable; print 148 = 102 Mia + 46 Phase-2 breakdown.
 
-### 2. Real 3-state Mia Approved + Model3dCell → media drawer
+### 2. GHL cross-origin iframe Server Action auth (P0-3) + contrast polish
 
-**Files:** `EcommerceCertificationPortal.tsx`
+- `getPimSession(explicitEmbedToken?)`: cookie session → explicit token → `x-ccpatio-embed-token` / `Authorization` / referer `?key=`/`?embedToken=` → `verifyEmbedSessionToken`.
+- Thread `embedToken` through portal mutations from `EcommerceCertificationPortal`, `PortalProductDrawer`, `MiaResolutionCards`, `NewStorefrontProductModal`.
+- Surface Mia auth errors via `onToast`; remove `variant="dark"` on two DropButtons; master-catalog `loading.tsx` → `bg-slate-100 text-slate-700`.
 
-- Track open `mia_resolution_items` SKUs; compute real `missingStorefront` + `openConflicts`.
-- Single interactive Mia toggle (green/amber/slate); remove duplicate read-only pill.
-- `Model3dCell` `onOpen` → `onOpenProductEdit(row, "media")`.
+### 3. Pool, lock, fail-closed ledger, Clover, GHL 429 (P0-1/2, P1-8–10, P1-13)
 
-### 3. Always-visible Build Dims + Website Family sibling title save
+- DB pool `max: POSTGRES_POOL_MAX || 3`, idle 20, connect 15; `maxDuration=60` on woo/katana/ghl/clover webhooks + shipping quote.
+- Showroom lock TTL 5m → 20m; verify lock ownership before prune.
+- `WOO_CATALOG_PUBLISH_MODE` unset → `"log"`; ledger live without step-8 → `ledger_staged_for_qbo` (not eternal `IN_PROGRESS`).
+- Clover: block `CustomerRef=1` in live; require `QBO_POS_WALKIN_CUSTOMER_ID` or resolved customer; deterministic `requestid`; `pos_receipts` + Inngest `idempotency`.
+- GHL private API: exponential retry + jitter + `Retry-After` on 429/503 (≤3).
 
-**Files:** `PortalProductDrawer.tsx`, `actions.ts` (`savePortalProductDetail`)
+### 4. Verification
 
-- `showBuildDims = true` always; add Seat/Back/Arm/Table Height inputs.
-- Sibling title apply via `websiteFamilyKeyFor` (not `LIKE familyKey%` SKU prefix).
-
-### 4. Inventory media false-positive + family inheritance fixes
-
-**Files:** `website-families.ts`, `resolve-inventory-media.ts`, `load-inventory-media-context.ts`
-
-- `familyKeyFor` always derives clean title (ignore seeded dims in display title).
-- Block legacy showroom finish SKUs + industrial primers from false matching; separate Ultraleather vs Sunbrella; exact token equality after boilerplate strip.
-- Certified finish thumb/texture ranks ahead of stale catalog image; load ALL current product_assets + listing gallery/poster into family image map.
-
-### 5. Swatch pollution detector upgrade + full repair apply
-
-**Files:** `swatch-pollution-detect.ts`, `repair-polluted-swatch-images.ts`
-
-- Widen inset scan; RGB chroma/max-channel ridge for dark fabrics; lower `strongDark` for dark interiors.
-- Flag `synthetic_fallback` metadata; scan all finish assets + catalog FAB/PWD/DKT/STN/ULT images.
-- Live: dry-run then `--apply` + inventory media backfill `--list=25`.
-
-### 6. Verification
-
-1. `tests/contrast-media-audit-remediation.test.ts` covers all Fix 1–5 contracts  
-2. Vitest: remediation + contrast-instant + resolve-inventory-media + swatch-pollution → ALL PASS  
-3. Port 3000 free → `npm run qa:lifecycle` → `exit_code: 0`  
-4. Sync blast radius → `emit.mjs` + `qca.mjs` → **CERTIFIED** (`audit_exit: 0`)
+1. Apply remediation script; `finishes:repair-polluted` → `repaired: 0 (planned)`.
+2. `tests/launch-p0-data-ghl-katana-remediation.test.ts` covers Dekton/aliases/resolver, embed auth, catalog mode, ledger, clover, lock TTL, GHL 429.
+3. Target + non-regression Vitests → ALL PASS.
+4. Port 3000 free → `npm run qa:lifecycle` → `exit_code: 0`.
+5. Sync blast radius → `emit.mjs` + `qca.mjs` → **CERTIFIED** (`audit_exit: 0`).
 
 ## Acceptance criteria
 
-- Zero invisible white-on-white action buttons in Stack Health / PendingCommitBar; no black GHL load flash.
-- Mia Approved is a real 3-state interactive pill; `+ 3D / Media` opens Product Drawer media section.
-- Build Dimensions always visible with height fields; sibling family title save uses Website Family key.
-- No false matches for epoxy primers, Coast Savanna→Savanna, Wild Rice→White; Lumina matches; finish thumbs beat stale catalog images; seeded titles group under one family key.
-- Dark Canvas Black amber/cyan crop rings detected; clean black + Cabana stripes pass; polluted swatches repaired with `?v=<sha8>`.
-- Target vitest + `qa:lifecycle` green; QCA CERTIFIED with repair + inventory media report counts.
+- DKT-* names = Aldem/Aura/Entzo/Lumina/Nilium/Strato with correct textures; 0 polluted swatch repairs remaining.
+- 32/32 finishes resolve to Katana (incl. `1.2`/`2.0` aliases + Black Moor).
+- 102/102 Mia-approved SKUs have complete ship profiles; stale DLQ triaged; 148 listing breakdown printed.
+- Cookie-less Server Actions authenticate via embed token headers/explicit arg; Mia toasts auth errors; Metal-White DropButtons + loading flash fixed.
+- Pool capped; webhook timeouts set; lock ≥20m; catalog publish fail-closed; ledger never wedges `IN_PROGRESS`; Clover rejects hardcoded customer; GHL retries 429.
+- Target vitest + `qa:lifecycle` green; QCA CERTIFIED with live DB counts pasted.

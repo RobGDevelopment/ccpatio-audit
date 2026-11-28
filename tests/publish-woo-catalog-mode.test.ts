@@ -5,16 +5,17 @@ import {
 } from "@/server/pipeline/woo-catalog-mode";
 
 describe("WOO_CATALOG_PUBLISH_MODE gate", () => {
-  it("defaults to unset (legacy allow) when missing", () => {
-    expect(getWooCatalogPublishMode({})).toBe("unset");
-    expect(canMutateWooCommerceCatalog("unset")).toBe(true);
-    expect(canMutateWooCommerceCatalog("live")).toBe(true);
+  it("defaults unset/missing to log (fail-closed)", () => {
+    expect(getWooCatalogPublishMode({})).toBe("log");
+    expect(canMutateWooCommerceCatalog("unset")).toBe(false);
     expect(canMutateWooCommerceCatalog("log")).toBe(false);
+    expect(canMutateWooCommerceCatalog("live")).toBe(true);
   });
 
-  it("treats garbage as unset (legacy allow)", () => {
-    expect(getWooCatalogPublishMode({ WOO_CATALOG_PUBLISH_MODE: "garbage" })).toBe("unset");
+  it("treats garbage as log (fail-closed)", () => {
+    expect(getWooCatalogPublishMode({ WOO_CATALOG_PUBLISH_MODE: "garbage" })).toBe("log");
     expect(getWooCatalogPublishMode({ WOO_CATALOG_PUBLISH_MODE: " LOG " })).toBe("log");
+    expect(getWooCatalogPublishMode({ WOO_CATALOG_PUBLISH_MODE: "live" })).toBe("live");
   });
 });
 
@@ -55,7 +56,7 @@ describe("publishToWooCommerce honors WOO_CATALOG_PUBLISH_MODE=log", () => {
     delete process.env.WOO_CATALOG_PUBLISH_MODE;
   });
 
-  it("allows Woo REST upsert when mode is unset (legacy)", async () => {
+  it("blocks Woo REST upsert when mode is unset (fail-closed → log)", async () => {
     const upsertWoo = vi.fn().mockResolvedValue({ externalId: "woo-99" });
     vi.doMock("@/lib/woocommerce-catalog", () => ({
       upsertWooCommerceProduct: upsertWoo,
@@ -82,7 +83,7 @@ describe("publishToWooCommerce honors WOO_CATALOG_PUBLISH_MODE=log", () => {
       commerce: {} as never,
     } as never);
 
-    expect(upsertWoo).toHaveBeenCalledOnce();
-    expect(result).toEqual({ skipped: false, externalId: "woo-99" });
+    expect(upsertWoo).not.toHaveBeenCalled();
+    expect(result).toMatchObject({ skipped: true });
   });
 });

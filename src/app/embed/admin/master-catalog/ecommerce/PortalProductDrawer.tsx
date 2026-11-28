@@ -235,7 +235,7 @@ export default function PortalProductDrawer({
       try {
         const [res, slotsRes] = await Promise.all([
           embedFetch(`/api/ecommerce/portal-product?sku=${encodeURIComponent(sku)}`),
-          getProduct3dSlots(sku),
+          getProduct3dSlots(sku, embedToken),
         ]);
         const json = (await res.json()) as
           | { ok: true; detail: PortalProductDetail }
@@ -368,6 +368,7 @@ export default function PortalProductDrawer({
         armHeightIn: parseBd(bdArmHeight),
         tableHeightIn: parseBd(bdTableHeight),
       },
+      embedToken,
     });
     if (res.ok) {
       const slotAlias: Record<SlotKey, string> = {
@@ -386,6 +387,7 @@ export default function PortalProductDrawer({
             | "accent_accents",
           mesh_name: null,
         })),
+        embedToken,
       );
     }
     setSaving(false);
@@ -414,7 +416,7 @@ export default function PortalProductDrawer({
         : res.error,
     );
     if (res.ok) {
-      const refreshed = await getProduct3dSlots(detail.parentSku);
+      const refreshed = await getProduct3dSlots(detail.parentSku, embedToken);
       if (refreshed.ok) setSlots(refreshed.slots);
     }
   }

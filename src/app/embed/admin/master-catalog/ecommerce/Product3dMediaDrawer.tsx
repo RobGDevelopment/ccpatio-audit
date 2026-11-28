@@ -101,7 +101,7 @@ export default function Product3dMediaDrawer({
   const load = useCallback(async () => {
     if (!sku) return;
     setLoading(true);
-    const res = await getProduct3dSlots(sku);
+    const res = await getProduct3dSlots(sku, embedToken);
     if (res.ok) {
       setSlots(res.slots);
       setTags(new Set(res.slots.materialSlots.map((s) => s.slot)));
@@ -111,7 +111,7 @@ export default function Product3dMediaDrawer({
       setError(res.error);
     }
     setLoading(false);
-  }, [sku]);
+  }, [sku, embedToken]);
 
   useEffect(() => {
     if (open && sku) {
@@ -163,6 +163,7 @@ export default function Product3dMediaDrawer({
         slot: t.key,
         mesh_name: slots?.materialSlots.find((m) => m.slot === t.key)?.mesh_name ?? null,
       })),
+      embedToken,
     );
     setSaving(false);
     if (!res.ok) {

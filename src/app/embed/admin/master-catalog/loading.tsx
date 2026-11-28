@@ -1,7 +1,7 @@
 export default function MasterCatalogLoading() {
   return (
     <div
-      className="flex min-h-[100dvh] items-center justify-center bg-[#0b0f17] text-slate-400"
+      className="flex min-h-[100dvh] items-center justify-center bg-slate-100 text-slate-700"
       data-testid="master-catalog-loading"
     >
       <div className="flex flex-col items-center gap-3">

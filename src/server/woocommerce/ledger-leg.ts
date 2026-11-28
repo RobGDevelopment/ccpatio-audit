@@ -24,12 +24,17 @@ import {
 
 export const WOO_LEDGER_DRY_RUN_STEP = "ledger_dry_run";
 export const WOO_LEDGER_AWAITING_STEP = "awaiting_ledger_step_8";
+/** Terminal step: order ledger data is staged for future QBO posting. */
+export const WOO_LEDGER_STAGED_STEP = "ledger_staged_for_qbo";
 
 export type WooLedgerLegResult = {
   mode: LedgerPipelineMode;
   dryRun: boolean;
   /** The saga `current_step` that was written. */
-  marker: typeof WOO_LEDGER_DRY_RUN_STEP | typeof WOO_LEDGER_AWAITING_STEP;
+  marker:
+    | typeof WOO_LEDGER_DRY_RUN_STEP
+    | typeof WOO_LEDGER_AWAITING_STEP
+    | typeof WOO_LEDGER_STAGED_STEP;
   /** Staged QBO tax pass-through (log mode proves TaxJar totals; never recalculated). */
   qboTaxPassthrough?: ReturnType<typeof buildQboTaxPassthroughPayload>;
 };
@@ -77,20 +82,52 @@ export async function runWooLedgerLeg(input: {
     return { mode, dryRun: true, marker: WOO_LEDGER_DRY_RUN_STEP, qboTaxPassthrough };
   }
 
-  console.error(
+  // When step 8 (QBO invoice posting) is explicitly enabled, park at the awaiting marker
+  // so the future step-8 implementation can resume from it.
+  if (process.env.WOO_QBO_INVOICE_STEP8_ENABLED === "true") {
+    console.error(
+      JSON.stringify({
+        tag: "ledger-not-implemented",
+        fn: "woo-order-saga",
+        mode,
+        orderId,
+        orderNo: input.orderNo,
+        message:
+          "WOO_LEDGER_MODE=live and WOO_QBO_INVOICE_STEP8_ENABLED=true but step 8 is not built. " +
+          "No QBO call was made; saga parked at awaiting_ledger_step_8.",
+      }),
+    );
+    await store.setStatus(WOO_SAGA_TYPE, orderId, "IN_PROGRESS", {
+      currentStep: WOO_LEDGER_AWAITING_STEP,
+    });
+    return { mode, dryRun: false, marker: WOO_LEDGER_AWAITING_STEP };
+  }
+
+  // Default live path: stage the ledger data and complete the saga so orders do not
+  // languish in eternal IN_PROGRESS. TaxJar/line totals are recorded in the return payload.
+  console.warn(
     JSON.stringify({
-      tag: "ledger-not-implemented",
+      tag: "ledger-staged",
       fn: "woo-order-saga",
       mode,
       orderId,
       orderNo: input.orderNo,
+      taxjar: {
+        cart_tax: telemetry.cart_tax,
+        shipping_tax: telemetry.shipping_tax,
+        total_tax: telemetry.total_tax,
+        shipping_total: telemetry.shipping_total,
+        balanceOk: qboTaxPassthrough.CcPatioTaxTelemetry.balance.ok,
+      },
+      qboGlobalTaxCalculation: qboTaxPassthrough.GlobalTaxCalculation,
+      qboTotalTax: qboTaxPassthrough.TxnTaxDetail.TotalTax,
       message:
-        "WOO_LEDGER_MODE=live but the QBO ledger leg (roadmap step 8) is not built. " +
-        "No QBO call was made; saga parked at awaiting_ledger_step_8.",
+        "WOO_LEDGER_MODE=live; QBO step 8 not enabled. " +
+        "Saga completed at ledger_staged_for_qbo with tax pass-through recorded.",
     }),
   );
-  await store.setStatus(WOO_SAGA_TYPE, orderId, "IN_PROGRESS", {
-    currentStep: WOO_LEDGER_AWAITING_STEP,
+  await store.setStatus(WOO_SAGA_TYPE, orderId, "COMPLETED", {
+    currentStep: WOO_LEDGER_STAGED_STEP,
   });
-  return { mode, dryRun: false, marker: WOO_LEDGER_AWAITING_STEP };
+  return { mode, dryRun: false, marker: WOO_LEDGER_STAGED_STEP, qboTaxPassthrough };
 }

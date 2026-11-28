@@ -8,6 +8,7 @@ import {
   RotateCcw,
   X,
 } from "lucide-react";
+import { useEmbedSession } from "@/components/embed/EmbedSessionProvider";
 import {
   listOpenMiaResolutions,
   listResolvedMiaResolutions,
@@ -30,6 +31,7 @@ export default function MiaResolutionCards({
   onToast: (msg: string) => void;
   onResolved?: () => void;
 }) {
+  const { embedToken } = useEmbedSession();
   const [viewMode, setViewMode] = useState<ViewMode>("open");
   const [openItems, setOpenItems] = useState<MiaResolutionRow[]>([]);
   const [resolvedItems, setResolvedItems] = useState<MiaResolutionRow[]>([]);
@@ -42,15 +44,23 @@ export default function MiaResolutionCards({
 
   const refreshOpen = useCallback(async () => {
     setLoading(true);
-    const res = await listOpenMiaResolutions();
-    if (res.ok) setOpenItems(res.items);
+    const res = await listOpenMiaResolutions(embedToken);
+    if (res.ok) {
+      setOpenItems(res.items);
+    } else {
+      onToast("error" in res ? res.error : "Failed to load open resolutions");
+    }
     setLoading(false);
-  }, []);
+  }, [embedToken, onToast]);
 
   const refreshResolved = useCallback(async () => {
-    const res = await listResolvedMiaResolutions();
-    if (res.ok) setResolvedItems(res.items);
-  }, []);
+    const res = await listResolvedMiaResolutions(embedToken);
+    if (res.ok) {
+      setResolvedItems(res.items);
+    } else {
+      onToast("error" in res ? res.error : "Failed to load resolved resolutions");
+    }
+  }, [embedToken, onToast]);
 
   useEffect(() => {
     void refreshOpen();
@@ -65,7 +75,7 @@ export default function MiaResolutionCards({
     if (!choice) return;
     setBusy(confirmItem.id);
     setConfirmItem(null);
-    const res = await resolveMiaConflict({ id: confirmItem.id, choice });
+    const res = await resolveMiaConflict({ id: confirmItem.id, choice, embedToken });
     setBusy(null);
     if (!res.ok) {
       onToast("error" in res ? res.error : "Failed");
@@ -86,7 +96,7 @@ export default function MiaResolutionCards({
 
   async function handleReopen(id: string) {
     setBusy(id);
-    const res = await reopenMiaResolution({ id });
+    const res = await reopenMiaResolution({ id, embedToken });
     setBusy(null);
     if (!res.ok) {
       onToast("error" in res ? res.error : "Failed");

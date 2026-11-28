@@ -5,6 +5,7 @@ import { logError, logStructured } from "@/lib/log/structured";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+export const maxDuration = 60;
 
 /** Constant-time compare of two secrets of any length (digest first, so length does not leak). */
 function secretsMatch(received: string | null, expected: string): boolean {

@@ -1,12 +1,12 @@
 {
-    "phase_id":  "contrast-media-audit-remediation",
-    "intent":  "Fix 8 post-audit UI, swatch \u0026 stock defects",
+    "phase_id":  "launch-p0-data-ghl-katana-remediation",
+    "intent":  "Fix Dekton DB, 32/32 Katana links, GHL action auth \u0026 pool/lock guards",
     "mode":  "edit",
     "base_ref":  "HEAD",
     "allow_dirty_base":  true,
     "override_blast_cap":  true,
-    "expected_blast_radius":  15,
-    "target_test":  "npx vitest run tests/contrast-media-audit-remediation.test.ts",
+    "expected_blast_radius":  30,
+    "target_test":  "npx vitest run tests/launch-p0-data-ghl-katana-remediation.test.ts",
     "allowed_files":  [
                           ".cursor/phase.lock",
                           ".cursor/session-stamp.json",
@@ -15,9 +15,9 @@
                           "scripts/",
                           "src/app/",
                           "src/components/",
+                          "src/inngest/",
                           "src/lib/",
                           "src/server/",
-                          "tests/",
-                          "e2e/"
+                          "tests/"
                       ]
 }
