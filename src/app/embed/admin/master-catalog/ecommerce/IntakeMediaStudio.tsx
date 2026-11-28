@@ -1527,6 +1527,8 @@ export type IntakeMediaStudioProps = {
   initialItems: FinishIntakeView[];
   onRefresh?: () => void;
   productsNeedingMedia?: Array<{ wooSku: string; title: string }>;
+  /** When set, "Products Needing Media/Dims" switches to Tab 3 with amber filter. */
+  onSwitchToProductsTab?: () => void;
 };
 
 const SPLIT_GRID =
@@ -1536,6 +1538,7 @@ export default function IntakeMediaStudio({
   initialItems,
   onRefresh,
   productsNeedingMedia = [],
+  onSwitchToProductsTab,
 }: IntakeMediaStudioProps) {
   const { embedToken } = useEmbedSession();
   const [items, setItems] = useState<FinishIntakeView[]>(initialItems);
@@ -1652,11 +1655,11 @@ export default function IntakeMediaStudio({
     [onRefresh, replaceItem, visible],
   );
 
-  const filters: Array<[SubFilter, string]> = [
-    ["all_pending", `All Pending Intake (${allPending.length})`],
-    ["photoshoot", `Photoshoot Finishes (${photoshoot.length})`],
-    ["needs_media", `Products Needing Media / Dims (${productsNeedingMedia.length})`],
-    ["recent_certified", `Recently Certified (${recentCertified.length})`],
+  const filters: Array<[SubFilter, string, (() => void) | null]> = [
+    ["all_pending", `All Pending Intake (${allPending.length})`, null],
+    ["photoshoot", `Photoshoot Finishes (${photoshoot.length})`, null],
+    ["needs_media", `Products Needing Media / Dims (${productsNeedingMedia.length})`, onSwitchToProductsTab ?? null],
+    ["recent_certified", `Recently Certified (${recentCertified.length})`, null],
   ];
 
   const finishRows: FilmRow[] = visible.map((i) => ({
@@ -1705,13 +1708,19 @@ export default function IntakeMediaStudio({
       {/* Top studio bar */}
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2" data-testid="intake-studio-bar">
         <div className="flex flex-wrap gap-2" data-testid="portal-intake-subfilters">
-          {filters.map(([key, label]) => (
+          {filters.map(([key, label, callback]) => (
             <button
               key={key}
               type="button"
               data-testid={`intake-subfilter-${key}`}
               aria-pressed={subFilter === key}
-              onClick={() => setSubFilter(key)}
+              onClick={() => {
+                if (callback) {
+                  callback();
+                  return;
+                }
+                setSubFilter(key);
+              }}
               className={chip(subFilter === key)}
             >
               {label}

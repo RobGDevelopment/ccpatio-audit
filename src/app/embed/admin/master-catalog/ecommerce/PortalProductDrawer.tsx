@@ -15,6 +15,7 @@ import {
   freightDimsBadge,
   type SurfaceProfile,
 } from "@/server/ecommerce/portal-readiness";
+import { syncDiameterRadius } from "@/server/ecommerce/build-dims";
 import { DropButton, uploadEmbedAsset } from "./SwatchesFinishesDrawer";
 
 export type PortalDrawerFocus = "freight" | "media" | "surface" | "title";
@@ -61,10 +62,17 @@ export default function PortalProductDrawer({
   const [aluminumMsrp, setAluminumMsrp] = useState("");
   const [surfaceProfile, setSurfaceProfile] = useState<SurfaceProfile>("Cushion + Frame");
   const [preserveWp, setPreserveWp] = useState(true);
+  const [applyFamilyTitle, setApplyFamilyTitle] = useState(true);
   const [weightLb, setWeightLb] = useState("");
   const [lengthIn, setLengthIn] = useState("");
   const [widthIn, setWidthIn] = useState("");
   const [heightIn, setHeightIn] = useState("");
+  const [bdWidth, setBdWidth] = useState("");
+  const [bdDepth, setBdDepth] = useState("");
+  const [bdHeight, setBdHeight] = useState("");
+  const [bdDiameter, setBdDiameter] = useState("");
+  const [bdRadius, setBdRadius] = useState("");
+  const [bdWeight, setBdWeight] = useState("");
   const [uploadBusy, setUploadBusy] = useState<"photo" | "glb" | "usdz" | null>(null);
   const [materialTags, setMaterialTags] = useState<Set<SlotKey>>(new Set());
 
@@ -113,6 +121,15 @@ export default function PortalProductDrawer({
         setLengthIn(json.detail.freight.lengthIn);
         setWidthIn(json.detail.freight.widthIn);
         setHeightIn(json.detail.freight.heightIn);
+        if (json.detail.buildDims) {
+          const bd = json.detail.buildDims;
+          setBdWidth(bd.overallWidthIn != null ? String(bd.overallWidthIn) : "");
+          setBdDepth(bd.overallDepthIn != null ? String(bd.overallDepthIn) : "");
+          setBdHeight(bd.overallHeightIn != null ? String(bd.overallHeightIn) : "");
+          setBdDiameter(bd.diameterIn != null ? String(bd.diameterIn) : "");
+          setBdRadius(bd.radiusIn != null ? String(bd.radiusIn) : "");
+          setBdWeight(bd.netWeightLbs != null ? String(bd.netWeightLbs) : "");
+        }
         if (slotsRes.ok) {
           setSlots(slotsRes.slots);
           const mapped = new Set<SlotKey>();
@@ -165,6 +182,7 @@ export default function PortalProductDrawer({
   async function handleSave() {
     if (!detail) return;
     setSaving(true);
+    const parseBd = (v: string) => { const n = Number(v); return v && Number.isFinite(n) && n > 0 ? n : null; };
     const res = await savePortalProductDetail({
       listingId: detail.listingId,
       parentSku: detail.parentSku,
@@ -174,6 +192,15 @@ export default function PortalProductDrawer({
       surfaceProfile,
       preserveWpGallery: preserveWp,
       freight: { weightLb, lengthIn, widthIn, heightIn },
+      applyFamilyTitle,
+      buildDims: detail.buildDims ? {
+        overallWidthIn: parseBd(bdWidth),
+        overallDepthIn: parseBd(bdDepth),
+        overallHeightIn: parseBd(bdHeight),
+        netWeightLbs: parseBd(bdWeight),
+        diameterIn: parseBd(bdDiameter),
+        radiusIn: parseBd(bdRadius),
+      } : undefined,
     });
     if (res.ok) {
       const slotAlias: Record<SlotKey, string> = {
@@ -317,6 +344,21 @@ export default function PortalProductDrawer({
                   Factory name: {detail.factoryName}
                   {" · "}Preserve acronyms BH / SH / OD / LED
                 </p>
+                <label className="mt-2 flex items-start gap-2 text-xs text-slate-300">
+                  <input
+                    type="checkbox"
+                    checked={applyFamilyTitle}
+                    onChange={(e) => setApplyFamilyTitle(e.target.checked)}
+                    data-testid="portal-drawer-apply-family-title"
+                    className="mt-0.5"
+                  />
+                  <span>Apply clean family title to all sibling sizes in this family</span>
+                </label>
+                {detail.configPill ? (
+                  <span className="mt-2 inline-flex rounded-full bg-sky-500/15 px-2 py-0.5 text-[10px] font-bold text-sky-200">
+                    {detail.configPill}
+                  </span>
+                ) : null}
               </section>
 
               <section>
@@ -364,6 +406,76 @@ export default function PortalProductDrawer({
                   </select>
                 </label>
               </section>
+
+              {detail.buildDims ? (
+                <section
+                  className="rounded-xl border border-white/10 bg-[#111827] p-4"
+                  data-testid="portal-drawer-build-dims"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                      Build Dimensions
+                    </h3>
+                    {detail.freightAutoDerived ? (
+                      <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-bold text-emerald-300">
+                        Auto-derived from Build Dims
+                      </span>
+                    ) : null}
+                  </div>
+                  <div className="mt-3 grid grid-cols-3 gap-2">
+                    <label className="text-[10px] font-semibold uppercase text-slate-500">
+                      Width (W)
+                      <input value={bdWidth} onChange={(e) => setBdWidth(e.target.value)} className={inputClass} data-testid="portal-drawer-bd-width" />
+                    </label>
+                    <label className="text-[10px] font-semibold uppercase text-slate-500">
+                      Depth (D)
+                      <input value={bdDepth} onChange={(e) => setBdDepth(e.target.value)} className={inputClass} data-testid="portal-drawer-bd-depth" />
+                    </label>
+                    <label className="text-[10px] font-semibold uppercase text-slate-500">
+                      Height (H)
+                      <input value={bdHeight} onChange={(e) => setBdHeight(e.target.value)} className={inputClass} data-testid="portal-drawer-bd-height" />
+                    </label>
+                  </div>
+                  <div className="mt-2 grid grid-cols-3 gap-2">
+                    <label className="text-[10px] font-semibold uppercase text-slate-500">
+                      Diameter
+                      <input
+                        value={bdDiameter}
+                        onChange={(e) => {
+                          setBdDiameter(e.target.value);
+                          const d = Number(e.target.value);
+                          if (Number.isFinite(d) && d > 0) {
+                            const synced = syncDiameterRadius({ diameterIn: d, changed: "diameter" });
+                            setBdRadius(String(synced.radiusIn));
+                          }
+                        }}
+                        className={inputClass}
+                        data-testid="portal-drawer-bd-diameter"
+                      />
+                    </label>
+                    <label className="text-[10px] font-semibold uppercase text-slate-500">
+                      Radius
+                      <input
+                        value={bdRadius}
+                        onChange={(e) => {
+                          setBdRadius(e.target.value);
+                          const r = Number(e.target.value);
+                          if (Number.isFinite(r) && r > 0) {
+                            const synced = syncDiameterRadius({ radiusIn: r, changed: "radius" });
+                            setBdDiameter(String(synced.diameterIn));
+                          }
+                        }}
+                        className={inputClass}
+                        data-testid="portal-drawer-bd-radius"
+                      />
+                    </label>
+                    <label className="text-[10px] font-semibold uppercase text-slate-500">
+                      Net Weight lbs
+                      <input value={bdWeight} onChange={(e) => setBdWeight(e.target.value)} className={inputClass} data-testid="portal-drawer-bd-weight" />
+                    </label>
+                  </div>
+                </section>
+              ) : null}
 
               <section
                 ref={freightRef}

@@ -179,6 +179,7 @@ async function overlayPimImages(rows: StockRow[]): Promise<StockRow[]> {
       globalSku: ecommerce_listings.global_sku,
       wooSku: ecommerce_listings.woo_sku,
       productName: ecommerce_listings.product_name,
+      storefrontDisplayTitleCol: ecommerce_listings.storefront_display_title,
       katanaVariantId: sku_mappings.katana_variant_id,
     })
     .from(ecommerce_listings)
@@ -227,9 +228,11 @@ async function overlayPimImages(rows: StockRow[]): Promise<StockRow[]> {
       (finish?.displayName?.trim()
         ? storefrontDisplayTitle(finish.displayName) || finish.displayName
         : null) ||
-      (listing?.productName
-        ? storefrontDisplayTitle(listing.productName) || listing.productName
-        : null) ||
+      (listing?.storefrontDisplayTitleCol?.trim()
+        ? listing.storefrontDisplayTitleCol.trim()
+        : listing?.productName
+          ? storefrontDisplayTitle(listing.productName) || listing.productName
+          : null) ||
       def?.displayName ||
       catalog?.name ||
       storefrontDisplayTitle(row.name) ||

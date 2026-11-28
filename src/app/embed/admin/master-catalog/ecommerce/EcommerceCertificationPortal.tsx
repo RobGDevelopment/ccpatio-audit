@@ -76,6 +76,7 @@ import {
   verifyQboCredentialsPairAction,
   listFinishIntakeAction,
   type DlqOpenRow,
+  listOpenMiaResolutions,
 } from "../actions";
 import type { FinishIntakeView } from "@/server/ecommerce/finish-intake";
 import ShippingTaxjarConsole from "@/components/shipping/ShippingTaxjarConsole";
@@ -86,8 +87,10 @@ import FullResImageLightbox from "./FullResImageLightbox";
 import ExecutiveStackHealthStrip from "./ExecutiveStackHealthStrip";
 import ArchiveImpactModal, { type ArchiveImpactTarget } from "./ArchiveImpactModal";
 import PendingCommitBar, { type StagedPortalChange } from "./PendingCommitBar";
+import MiaResolutionCards from "./MiaResolutionCards";
 import type { StackLayerPill } from "@/server/ecommerce/executive-stack-health";
 import { formatFinishRepeatScaleLabel } from "@/lib/finish-physical-scale";
+import { miaApprovedState } from "@/server/ecommerce/mia-resolution";
 
 type PortalTab = "intake" | "finishes" | "products" | "sync";
 type StatusFilter = "all" | "spot_check" | "approved";
@@ -386,43 +389,49 @@ function DarkFinishRow({
         </div>
       </td>
       <td className="px-3 py-2.5">
-        {asset.finishCategory !== "fabric" && !repeatW && !repeatH ? (
+        {asset.finishCategory !== "fabric" ? (
           <span className="text-[10px] text-slate-500 italic">
             {asset.finishCategory === "dekton" ? "N/A (Slab)" : "N/A (Matte Coat)"}
           </span>
+        ) : (
+          <div className="flex items-center gap-1">
+            <label className="flex flex-col items-center">
+              <span className="text-[9px] text-slate-500">Repeat</span>
+              <div className="flex items-center gap-1">
+                <label className="flex flex-col items-center">
+                  <span className="text-[8px] text-slate-600">W&quot;</span>
+                  <input
+                    inputMode="decimal"
+                    value={repeatW}
+                    onChange={(e) => setRepeatW(e.target.value)}
+                    onBlur={() => void save()}
+                    placeholder="W"
+                    className={`w-16 text-center rounded px-1.5 py-1 font-mono text-[11px] [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none ${FINISH_INPUT}`}
+                    data-testid={`cal-patternRepeatWIn-${asset.sku}`}
+                  />
+                </label>
+                <span className="text-slate-600 mt-3">×</span>
+                <label className="flex flex-col items-center">
+                  <span className="text-[8px] text-slate-600">H&quot;</span>
+                  <input
+                    inputMode="decimal"
+                    value={repeatH}
+                    onChange={(e) => setRepeatH(e.target.value)}
+                    onBlur={() => void save()}
+                    placeholder="H"
+                    className={`w-16 text-center rounded px-1.5 py-1 font-mono text-[11px] [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none ${FINISH_INPUT}`}
+                    data-testid={`cal-patternRepeatHIn-${asset.sku}`}
+                  />
+                </label>
+              </div>
+            </label>
+          </div>
+        )}
+        {asset.vendorSku ? (
+          <span className="mt-1 inline-flex rounded-full bg-sky-500/15 px-2 py-0.5 text-[9px] font-bold text-sky-200">
+            Mill: {asset.vendorSku}
+          </span>
         ) : null}
-        <div className="flex items-center gap-1">
-          <label className="flex flex-col items-center">
-            <span className="text-[9px] text-slate-500">Repeat</span>
-            <div className="flex items-center gap-1">
-              <label className="flex flex-col items-center">
-                <span className="text-[8px] text-slate-600">W&quot;</span>
-                <input
-                  inputMode="decimal"
-                  value={repeatW}
-                  onChange={(e) => setRepeatW(e.target.value)}
-                  onBlur={() => void save()}
-                  placeholder="W"
-                  className={`w-16 text-center rounded px-1.5 py-1 font-mono text-[11px] [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none ${FINISH_INPUT}`}
-                  data-testid={`cal-patternRepeatWIn-${asset.sku}`}
-                />
-              </label>
-              <span className="text-slate-600 mt-3">×</span>
-              <label className="flex flex-col items-center">
-                <span className="text-[8px] text-slate-600">H&quot;</span>
-                <input
-                  inputMode="decimal"
-                  value={repeatH}
-                  onChange={(e) => setRepeatH(e.target.value)}
-                  onBlur={() => void save()}
-                  placeholder="H"
-                  className={`w-16 text-center rounded px-1.5 py-1 font-mono text-[11px] [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none ${FINISH_INPUT}`}
-                  data-testid={`cal-patternRepeatHIn-${asset.sku}`}
-                />
-              </label>
-            </div>
-          </label>
-        </div>
       </td>
       <td className="px-3 py-2.5">
         <input
@@ -706,6 +715,8 @@ export default function EcommerceCertificationPortal({
   const [guidance, setGuidance] = useState<string | null>(null);
   const [productTypeFilter, setProductTypeFilter] = useState<ProductTypeFilter>("all");
   const [readinessFilter, setReadinessFilter] = useState<ReadinessFilter>("none");
+  const [miaResolutionCount, setMiaResolutionCount] = useState(0);
+  const [tab3View, setTab3View] = useState<"all" | "families" | "mia_resolution">("all");
   const [assets, setAssets] = useState<FinishAssetView[]>(() => initialAssets ?? []);
   const [assetsLoading, setAssetsLoading] = useState(!(initialAssets && initialAssets.length > 0));
   const [assetsError, setAssetsError] = useState<string | null>(null);
@@ -901,6 +912,15 @@ export default function EcommerceCertificationPortal({
   useEffect(() => {
     void loadDlqRows();
   }, [loadDlqRows]);
+
+  const loadMiaResolutionCount = useCallback(async () => {
+    const res = await listOpenMiaResolutions();
+    if (res.ok) setMiaResolutionCount(res.items.length);
+  }, []);
+
+  useEffect(() => {
+    void loadMiaResolutionCount();
+  }, [loadMiaResolutionCount]);
 
   const dlqDrawerExtras = useMemo(() => {
     if (dlqRows.length === 0) return <p className="text-xs text-slate-500">No open DLQ events.</p>;
@@ -1387,10 +1407,26 @@ export default function EcommerceCertificationPortal({
                 <Loader2 className="h-3.5 w-3.5 animate-spin" /> Refreshing intake queue…
               </p>
             ) : null}
+            {miaResolutionCount > 0 ? (
+              <div className="mt-4">
+                <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-amber-400/90">
+                  Needs Mia Resolution ({miaResolutionCount})
+                </h3>
+                <MiaResolutionCards
+                  onToast={onToast}
+                  onResolved={() => void loadMiaResolutionCount()}
+                />
+              </div>
+            ) : null}
             <IntakeMediaStudio
               initialItems={intakeItems}
               onRefresh={() => void refreshIntake()}
               productsNeedingMedia={productsNeedingMedia}
+              onSwitchToProductsTab={() => {
+                setTab("products");
+                setReadinessFilter("missing_dims");
+                setGuidance("Filtered to products missing media/dims (from Tab 1).");
+              }}
             />
           </>
         ) : null}
@@ -1633,15 +1669,56 @@ export default function EcommerceCertificationPortal({
         {tab === "products" ? (
           <div className="mt-6 space-y-4" data-testid="portal-panel-products">
             <div className="flex flex-col gap-3 rounded-2xl border border-white/10 bg-[#111827] p-4">
-              <div className="relative max-w-xl" data-testid="portal-product-search">
-                <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
-                <input
-                  value={search}
-                  onChange={(e) => setSearch(e.target.value)}
-                  placeholder="Search products or FIN-* SKU…"
-                  className="w-full rounded-xl border border-white/10 bg-[#0b0f17] py-2.5 pl-10 pr-3 text-sm text-slate-100 placeholder:text-slate-600"
-                  data-testid="portal-search-input"
-                />
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="relative max-w-xl flex-1" data-testid="portal-product-search">
+                  <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
+                  <input
+                    value={search}
+                    onChange={(e) => setSearch(e.target.value)}
+                    placeholder="Search products or FIN-* SKU…"
+                    className="w-full rounded-xl border border-white/10 bg-[#0b0f17] py-2.5 pl-10 pr-3 text-sm text-slate-100 placeholder:text-slate-600"
+                    data-testid="portal-search-input"
+                  />
+                </div>
+                <div className="flex items-center gap-2">
+                  {miaResolutionCount > 0 ? (
+                    <button
+                      type="button"
+                      data-testid="mia-resolution-badge"
+                      onClick={() => setTab3View("mia_resolution")}
+                      className="inline-flex items-center gap-1.5 rounded-full bg-amber-500/15 px-3 py-1 text-xs font-semibold text-amber-200 ring-1 ring-amber-500/30"
+                    >
+                      Needs Mia Resolution ({miaResolutionCount})
+                    </button>
+                  ) : null}
+                  <button
+                    type="button"
+                    data-testid="soft-add-product"
+                    onClick={() => onOpenProductEdit({} as Phase1Listing, "title")}
+                    className="inline-flex items-center gap-1 rounded-lg border border-amber-400/40 bg-amber-500/20 px-3 py-1.5 text-xs font-semibold text-amber-200 hover:bg-amber-500/30"
+                  >
+                    + New Storefront Product
+                  </button>
+                </div>
+              </div>
+              <div className="flex flex-wrap gap-2" data-testid="portal-tab3-view-toggle">
+                {(
+                  [
+                    ["all", "All SKUs"],
+                    ["families", "Grouped Website Families"],
+                    ["mia_resolution", `Needs Mia Resolution${miaResolutionCount > 0 ? ` (${miaResolutionCount})` : ""}`],
+                  ] as const
+                ).map(([key, label]) => (
+                  <button
+                    key={key}
+                    type="button"
+                    data-testid={`tab3-view-${key}`}
+                    onClick={() => setTab3View(key)}
+                    className={chip(tab3View === key)}
+                  >
+                    {label}
+                  </button>
+                ))}
               </div>
               <div className="flex flex-wrap gap-2" data-testid="portal-collection-pills">
                 <button
@@ -1715,7 +1792,12 @@ export default function EcommerceCertificationPortal({
               </div>
             </div>
 
-            {listingsError ? (
+            {tab3View === "mia_resolution" ? (
+              <MiaResolutionCards
+                onToast={onToast}
+                onResolved={() => void loadMiaResolutionCount()}
+              />
+            ) : listingsError ? (
               <p className="rounded-lg bg-rose-500/10 p-3 text-sm text-rose-300">{listingsError}</p>
             ) : listingsLoading && listings.length === 0 ? (
               <div className="flex items-center gap-2 py-16 text-sm text-slate-400">
@@ -1798,7 +1880,18 @@ export default function EcommerceCertificationPortal({
                         >
                           <td className="px-3 py-2.5">
                             <div className="font-medium text-white">
-                              {storefrontDisplayTitle(row.productName) || row.productName}
+                              {(row as { storefrontDisplayTitle?: string | null }).storefrontDisplayTitle
+                                || storefrontDisplayTitle(row.productName)
+                                || row.productName}
+                              {(() => {
+                                const attrs = (row.attributes ?? {}) as Record<string, unknown>;
+                                const pill = attrs.config_pill as string | undefined;
+                                return pill ? (
+                                  <span className="ml-2 inline-flex rounded-full bg-sky-500/15 px-1.5 py-0.5 text-[9px] font-bold text-sky-200">
+                                    {pill}
+                                  </span>
+                                ) : null;
+                              })()}
                             </div>
                             {isAllCapsFactoryTitle(row.productName) ? (
                               <div
@@ -1839,21 +1932,77 @@ export default function EcommerceCertificationPortal({
                           </td>
                           <td className="px-3 py-2.5">
                             <div className="flex flex-wrap gap-1">
-                              <span className="rounded-full bg-white/5 px-2 py-0.5 text-[10px] font-semibold text-slate-300 ring-1 ring-white/10">
-                                {surfaceBadge}
-                              </span>
-                              <span
-                                className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ring-1 ${
+                              {/* Build Dims pill */}
+                              <button
+                                type="button"
+                                onClick={() => onOpenProductEdit(row, "freight")}
+                                className={`cursor-pointer rounded-full px-2 py-0.5 text-[10px] font-semibold ring-1 ${
                                   freightBadge === "Ready"
                                     ? "bg-emerald-500/15 text-emerald-300 ring-emerald-500/30"
                                     : "bg-amber-500/15 text-amber-200 ring-amber-500/30"
                                 }`}
                               >
-                                {freightBadge === "Ready" ? "Freight Dims Ready" : "Missing Dims"}
-                              </span>
-                              <span className="rounded-full bg-sky-500/15 px-2 py-0.5 text-[10px] font-semibold text-sky-200 ring-1 ring-sky-500/30">
-                                {media}
-                              </span>
+                                {freightBadge === "Ready" ? "Build Dims ✓" : "Missing Build Dims · + Edit"}
+                              </button>
+                              {/* Freight pill */}
+                              <button
+                                type="button"
+                                onClick={() => onOpenProductEdit(row, "freight")}
+                                className={`cursor-pointer rounded-full px-2 py-0.5 text-[10px] font-semibold ring-1 ${
+                                  freightBadge === "Ready"
+                                    ? "bg-emerald-500/15 text-emerald-300 ring-emerald-500/30"
+                                    : "bg-amber-500/15 text-amber-200 ring-amber-500/30"
+                                }`}
+                              >
+                                {freightBadge === "Ready"
+                                  ? `${row.hubLength ?? "?"}×${row.hubDepth ?? "?"}×${row.hubHeight ?? "?"}·${row.hubWeight ?? "?"}lbs`
+                                  : "Missing Crate"}
+                              </button>
+                              {/* Copy & Price pill */}
+                              <button
+                                type="button"
+                                onClick={() => onOpenProductEdit(row, "title")}
+                                className={`cursor-pointer rounded-full px-2 py-0.5 text-[10px] font-semibold ring-1 ${
+                                  row.aluminumMsrp || row.aluminumMsrpValue
+                                    ? "bg-emerald-500/15 text-emerald-300 ring-emerald-500/30"
+                                    : "bg-amber-500/15 text-amber-200 ring-amber-500/30"
+                                }`}
+                              >
+                                {row.aluminumMsrp || row.aluminumMsrpValue ? "Copy & Price ✓" : "Missing Copy/Price"}
+                              </button>
+                              {/* High-Res Media pill */}
+                              <button
+                                type="button"
+                                onClick={() => onOpenProductEdit(row, "media")}
+                                className={`cursor-pointer rounded-full px-2 py-0.5 text-[10px] font-semibold ring-1 ${
+                                  media.includes("Ready") || media.includes("GLB")
+                                    ? "bg-emerald-500/15 text-emerald-300 ring-emerald-500/30"
+                                    : "bg-amber-500/15 text-amber-200 ring-amber-500/30"
+                                }`}
+                              >
+                                {media.includes("Ready") || media.includes("GLB") ? media : "Legacy/No High-Res · + Upload"}
+                              </button>
+                              {/* Mia Approved 3-state pill */}
+                              {(() => {
+                                const state = miaApprovedState({
+                                  miaApproved: row.miaApproved ?? false,
+                                  missingStorefront: [],
+                                  openConflicts: 0,
+                                });
+                                return (
+                                  <span
+                                    className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ring-1 ${
+                                      state === "green"
+                                        ? "bg-emerald-500/15 text-emerald-300 ring-emerald-500/30"
+                                        : state === "amber"
+                                          ? "bg-amber-500/15 text-amber-200 ring-amber-500/30"
+                                          : "bg-white/5 text-slate-400 ring-white/10"
+                                    }`}
+                                  >
+                                    {state === "green" ? "Mia Approved ✓" : state === "amber" ? "Approved · Missing" : "Approve"}
+                                  </span>
+                                );
+                              })()}
                             </div>
                           </td>
                           <td className="px-3 py-2.5">
@@ -2304,23 +2453,7 @@ export default function EcommerceCertificationPortal({
               </div>
             </section>
 
-            <section className="rounded-2xl border border-white/10 bg-[#111827] p-5">
-              <h2 className="mb-3 flex items-center gap-2 text-sm font-semibold uppercase tracking-wide text-slate-400">
-                <UploadCloud className="h-4 w-4" />
-                Photoshoot / Product Media &amp; .glb
-              </h2>
-              <p className="mb-3 text-xs text-slate-400">
-                Search a Product or Finish SKU, then drop gallery images (
-                <code className="text-slate-300">.jpg/.png/.webp</code>) or a{" "}
-                <code className="text-slate-300">.glb</code> model.
-              </p>
-              <MediaUploadZone
-                listings={listings}
-                finishSkus={ECOMMERCE_32_FINISHES.map((f) => f.sku)}
-                embedToken={embedToken}
-                onToast={onToast}
-              />
-            </section>
+            {/* Product media upload removed — use Tab 1 Intake & Media Studio */}
           </div>
         ) : null}
       </div>

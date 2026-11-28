@@ -133,6 +133,35 @@ export const finished_goods_catalog = pgTable("finished_goods_catalog", {
   warranty_covers: text("warranty_covers"),
   /** Operator / device label for multi-browser audit trail. */
   updated_by: text("updated_by"),
+  /** Additive numeric build dims (catalog-dims-pills phase). Legacy text cols stay in sync. */
+  overall_width_in: numeric("overall_width_in", { precision: 10, scale: 2 }),
+  overall_depth_in: numeric("overall_depth_in", { precision: 10, scale: 2 }),
+  overall_height_in: numeric("overall_height_in", { precision: 10, scale: 2 }),
+  net_weight_lbs: numeric("net_weight_lbs", { precision: 10, scale: 2 }),
+  diameter_in: numeric("diameter_in", { precision: 10, scale: 2 }),
+  radius_in: numeric("radius_in", { precision: 10, scale: 2 }),
+  arc_corner_radius_in: numeric("arc_corner_radius_in", { precision: 10, scale: 2 }),
+  seat_height_in: numeric("seat_height_in", { precision: 10, scale: 2 }),
+  frame_deck_height_in: numeric("frame_deck_height_in", { precision: 10, scale: 2 }),
+  back_height_in: numeric("back_height_in", { precision: 10, scale: 2 }),
+  arm_height_in: numeric("arm_height_in", { precision: 10, scale: 2 }),
+  seat_depth_in: numeric("seat_depth_in", { precision: 10, scale: 2 }),
+  inside_seat_width_in: numeric("inside_seat_width_in", { precision: 10, scale: 2 }),
+  cushion_thickness_in: numeric("cushion_thickness_in", { precision: 10, scale: 2 }),
+  table_height_in: numeric("table_height_in", { precision: 10, scale: 2 }),
+  height_tier: text("height_tier"),
+  apron_clearance_in: numeric("apron_clearance_in", { precision: 10, scale: 2 }),
+  top_thickness_mm: numeric("top_thickness_mm", { precision: 10, scale: 2 }),
+  edge_radius_in: numeric("edge_radius_in", { precision: 10, scale: 2 }),
+  riser_height_in: numeric("riser_height_in", { precision: 10, scale: 2 }),
+  max_water_depth_in: numeric("max_water_depth_in", { precision: 10, scale: 2 }),
+  canopy_span_in: numeric("canopy_span_in", { precision: 10, scale: 2 }),
+  pole_diameter_in: numeric("pole_diameter_in", { precision: 10, scale: 2 }),
+  base_weight_lbs: numeric("base_weight_lbs", { precision: 10, scale: 2 }),
+  operator_locked_fields: jsonb("operator_locked_fields")
+    .$type<string[]>()
+    .notNull()
+    .default(sql`'[]'::jsonb`),
   created_at: timestamp("created_at").defaultNow().notNull(),
   updated_at: timestamp("updated_at").defaultNow().notNull(),
 });
@@ -1474,6 +1503,18 @@ export const ecommerce_listings = pgTable(
     woo_sku: text("woo_sku"),
     /** Workbook Original Name / Memo (raw). */
     product_name: text("product_name").notNull(),
+    /**
+     * Operator / clean storefront title (verbatim). Prefer over TitleCasing product_name.
+     * Additive catalog-dims-pills phase — never clobber workbook product_name uniqueness.
+     */
+    storefront_display_title: text("storefront_display_title"),
+    /** Field keys locked by Mia/Rob UI saves — hydrate scripts must skip these. */
+    operator_locked_fields: jsonb("operator_locked_fields")
+      .$type<string[]>()
+      .notNull()
+      .default(sql`'[]'::jsonb`),
+    product_archetype: text("product_archetype"),
+    geometry_shape: text("geometry_shape"),
     /** Grid price (steel frame). Edited here, not on finished_goods_catalog. */
     steel_msrp: numeric("steel_msrp", { precision: 10, scale: 2 }),
     legacy_base_sku: text("legacy_base_sku"),
@@ -1589,6 +1630,12 @@ export const ecommerce_finish_assets = pgTable(
       .notNull()
       .default("placeholder_lowres"),
     uploaded_by: text("uploaded_by"),
+    /** Mill / vendor SKU for Katana enrichment (non-blocking). */
+    vendor_sku: text("vendor_sku"),
+    operator_locked_fields: jsonb("operator_locked_fields")
+      .$type<string[]>()
+      .notNull()
+      .default(sql`'[]'::jsonb`),
     updated_at: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
   },
   (table) => [
@@ -1792,9 +1839,44 @@ export const catalog_ship_profiles = pgTable("catalog_ship_profiles", {
   ship_mode: shipModeEnum("ship_mode"),
   stackable: boolean("stackable").notNull().default(false),
   assembly_required: boolean("assembly_required").notNull().default(false),
+  /** True when L×W×H/weight were auto-derived from build dims (unit carton tare only — never 45 lb pallet). */
+  freight_auto_derived: boolean("freight_auto_derived").notNull().default(false),
   created_at: timestamp("created_at").defaultNow().notNull(),
   updated_at: timestamp("updated_at").defaultNow().notNull(),
 });
+
+/**
+ * Needs Mia Resolution queue — price / Katana / finish-bind conflicts.
+ * Additive catalog-dims-pills phase. Never auto-resolve; operator picks A or B.
+ */
+export const mia_resolution_items = pgTable(
+  "mia_resolution_items",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    conflict_type: text("conflict_type").notNull(),
+    sku_a: text("sku_a"),
+    sku_b: text("sku_b"),
+    finish_key: text("finish_key"),
+    title: text("title").notNull(),
+    why: text("why").notNull(),
+    option_a: jsonb("option_a").$type<Record<string, unknown>>().notNull().default({}),
+    option_b: jsonb("option_b").$type<Record<string, unknown>>().notNull().default({}),
+    status: text("status").$type<"open" | "resolved" | "dismissed">().notNull().default("open"),
+    resolved_choice: text("resolved_choice"),
+    resolved_by: text("resolved_by"),
+    resolved_at: timestamp("resolved_at", { withTimezone: true }),
+    payload: jsonb("payload").$type<Record<string, unknown>>().notNull().default({}),
+    created_at: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updated_at: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    index("mia_resolution_items_status_idx").on(table.status),
+    index("mia_resolution_items_conflict_type_idx").on(table.conflict_type),
+    index("mia_resolution_items_sku_a_idx").on(table.sku_a),
+  ],
+);
+
+export type MiaResolutionItemRow = typeof mia_resolution_items.$inferSelect;
 
 export const productRelationRoleEnum = pgEnum("product_relation_role", [
   "composes_with",

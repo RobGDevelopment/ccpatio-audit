@@ -1,83 +1,88 @@
-# BUILD_PLAN — `woo-shipping-bridge-and-taxjar`
+# BUILD_PLAN — `catalog-dims-pills-ssot-and-mia-resolution`
 
-**Base:** `HEAD`  
+**Base:** `HEAD` (dirty allowed)  
 **Mode:** edit (Track 2 locked)  
 **Blast cap override:** true  
-**Expected blast radius:** 16 (QCA excludes `.cursor/aar.json`; `tolerance: 0`)  
-**Target test:** `npx vitest run tests/woo-shipping-bridge-and-taxjar.test.ts`
+**Expected blast radius:** 25 (QCA excludes `.cursor/aar.json`; `tolerance: 0`)  
+**Target test:** `npx vitest run tests/catalog-dims-pills-and-mia-resolution.test.ts`
 
 ## Intent
 
-Ship Hub-native FedEx LTL / palletized checkout quotes (`POST /api/shipping/quote`), a self-contained WordPress `WC_Shipping_Method` bridge ZIP for PrimeView, TaxJar penny-exact tax/shipping pass-through into the Woo → Hub → QBO ledger path (no QBO recalculation, no TaxJar↔QBO direct link), and partner/GHL Tab-4 consoles that download the plugin + simulate live checkout quotes — while preserving Certified 32-finish / 107-SKU SSOT parity and all production mutation locks.
+Clean storefront titles via a true product/finish SSOT (`resolveProductSSOT` / `resolveFinishSSOT`), additive archetype build dims with diameter↔radius + unit packaging tare (never double-count the 45 lb LTL pallet tare), interactive quick-edit pills + 3-state Mia Approved, and a `Needs Mia Resolution` conflict queue — while preserving Mia/Rob operator edits, scrubbing recording test notes, two-way syncing legacy FGC text dims, auditing all 27 photoshoot swatches against the 32 finish assets, and never regressing the CERTIFIED `woo-shipping-bridge-and-taxjar` baseline.
 
 ## Allowed paths (phase.lock)
 
-`.cursor/phase.lock`, `.cursor/session-stamp.json`, `.cursor/aar.json`, `BUILD_PLAN.md`, `src/app/api/`, `src/app/partner/primeview-handoff/`, `src/app/embed/admin/master-catalog/`, `src/components/`, `src/lib/`, `src/server/`, `tests/`, `e2e/`
+`.cursor/phase.lock`, `.cursor/session-stamp.json`, `.cursor/aar.json`, `BUILD_PLAN.md`, `package.json`, `drizzle/`, `scripts/`, `src/db/`, `src/app/`, `src/components/`, `src/lib/`, `src/server/`, `tests/`, `e2e/`
 
 ## Live production guardrails
 
 | Guard | Rule |
 |-------|------|
-| Mia data | Never reset/wipe/overwrite `finish_intake` photoshoot rows or customized `display_name` |
+| Backup first | `npm run catalog:backup-live` → non-empty JSON under `C:\Workspace\ccpatio-media-staging\backups\` before any DB write |
+| Mia / Rob edits | Seed prior mixed-case `product_name` into `storefront_display_title` + `operator_locked_fields`; never TitleCase operator copy; COALESCE empty unlocked fields only |
+| Recording scrub | Strip `"SELECTED VIA THE DROPDOWNS"` / `"slated for E-Commerce now"` from titles/descriptions (esp. `FIN-BRV-OTT-22X42`) |
+| Unit vs pallet tare | `build-dims` unit carton tare `max(8, round(net*0.12))` only; `woo-checkout-quote` keeps 45 lb **per pallet** — never both on one unit |
+| FGC two-way | Hydrate numeric build dims from legacy FGC text; on UI save mirror formatted strings back to `length`/`depth`/`height`/`sit_height`/`arm_height`/`weight` |
+| 27 photoshoot | Every matched intake SKU serves real 2048/512 `?v=sha8` photo; unbound/ambiguous → `mia_resolution_items` |
 | Outbound locks | Leave `DOWNSTREAM_MUTATIONS=false` and all `*_LEDGER_MODE=log` untouched |
-| Packages | Zero external installs; ZIP via Node `zlib` + CRC32 PKZIP only |
-| Schema | Additive / non-destructive only; isolated fixtures / `QA-TEST-*` cleanup |
-| Env | Do not modify `package.json` or `.env*` |
-| TaxJar | Woo checkout taxes only; Hub passes exact TaxJar amounts to QBO — never recalculate |
+| Schema | Additive / non-destructive only; isolated `QA-TEST-*` fixtures |
+| Env | Do not modify `.env*`; `package.json` scripts aliases only (no new deps) |
+| Non-regression | Both `tests/woo-shipping-bridge-and-taxjar.test.ts` and target catalog vitest must PASS before `qa:lifecycle` |
 
 ## Workstreams
 
-### 1. `POST /api/shipping/quote` — LTL palletizer, FedEx live/fallback, showroom pickup
+### 0. Backup + additive schema + npm scripts
 
-**Files (expected):**  
-`src/app/api/shipping/quote/route.ts`, `src/server/shipping/woo-checkout-quote.ts`
+**Files:** `scripts/ops/backup-live-catalog-state.ts`, `src/server/db/migrations/0064_catalog_dims_ssot_and_mia_resolution.sql`, `src/server/db/schema.ts`, `package.json`
 
-- Auth: `X-CCPatio-Shipping-Secret` (constant-time vs `WOO_SHIPPING_QUOTE_SECRET` \|\| `WOOCOMMERCE_WEBHOOK_SECRET`) **or** GHL embed / PrimeView partner token → else `401`.
-- Resolve cart SKUs (FIN-*, -LS/-RS, RTL-*, `sku_aliases`) against Hub dims; category fallback dims when missing (`usedFallbackDims: true`).
-- Consolidate into `90" × 40" × 45"` pallets (+ 45 lb tare); parcel/lightweight accessories consolidate without spawning full pallets.
-- FedEx LTL from Phoenix `85043` (configurable) with Residential + Liftgate, `AbortSignal.timeout(4500)`; deterministic zone/pallet fallback when unconfigured/error/timeout.
-- Rates: taxable FedEx LTL curbside + `$0` Scottsdale & Solana Beach showroom pickup.
+- Dump FGC, listings, ship profiles, finishes/assets, finish_intake, sku_aliases, sku_mappings → media-staging backups.
+- Additive columns: `storefront_display_title`, `operator_locked_fields`, archetype/geometry, build numerics, `freight_auto_derived`, `mia_resolution_items`.
+- Scripts: `catalog:backup-live`, `catalog:hydrate-missing`.
 
-### 2. WordPress bridge plugin ZIP generator
+### 1. Title SSOT + clean family titles
 
-**Files (expected):**  
-`src/server/shipping/woo-shipping-plugin-zip.ts`, `src/app/api/partner/primeview-handoff/shipping-plugin/route.ts`
+**Files:** `src/server/ecommerce/catalog-ssot.ts`, `title-clean.ts`, `portal-readiness.ts`, `actions.ts`, portal UI, showroom, primeview-handoff
 
-- Pure Node `deflateRawSync` + CRC32 PKZIP → `ccpatio-hub-shipping.zip` (`Cache-Control: no-store`).
-- PHP 7.4–8.3 safe `WC_CCPatio_Hub_Shipping_Method` posting to Hub quote API with session/transient cache, TaxJar-friendly `taxes` flags, emergency fallback rate, `_ccpatio_*` meta.
+- Verbatim operator titles; clean family titles + config pills; sibling apply checkbox; never overwrite workbook `product_name` uniqueness key with display casing.
 
-### 3. TaxJar pass-through in Woo webhook + QBO ledger mappers
+### 2. Build dims + hydrate + propagation
 
-**Files (expected):**  
-`src/server/woocommerce/taxjar-passthrough.ts`, `src/server/woocommerce/ingress.schema.ts` (additive), webhook/ledger call sites as needed
+**Files:** `build-dims.ts`, hydrate script, drawer/API, `woo-checkout-quote.ts` (consume ship weight only; pallet tare stays in palletizer)
 
-- Extract/persist `total_tax`, `cart_tax`, `shipping_total`, `shipping_tax`, `tax_lines[]`, exemption meta, `shipping_lines[]` (+ `_ccpatio_*` quote meta).
-- QBO Invoice/SalesReceipt builder uses exact TaxJar totals (`GlobalTaxCalculation: NotApplicable` + explicit tax lines); assert `items - discounts + shipping + tax === total`.
-- `buildTaxExemptionSyncPayload(customer)` for Woo meta + TaxJar `/v2/customers`.
+- Drawer hydrate merge FGC→ship→logistics; diameter↔radius; crate auto-derive; strip `table_top` from non-tables; full-stack dim propagation.
 
-### 4. Partner handoff SSOT parity + Tab 4 Shipping & TaxJar console
+### 3. Families + Needs Mia Resolution
 
-**Files (expected):**  
-`src/app/partner/primeview-handoff/*`, `src/components/` shared console, `EcommerceCertificationPortal.tsx` Tab 4
+**Files:** `katana-ssot-bridge.ts`, `mia-resolution.ts`, portal header/filters, resolution cards
 
-- Keep `force-dynamic` / `revalidate = 0`; live 32-finish (`6/6` powder) + 107 Title-Case SSOT; no admin mutation leaks.
-- Dark **Shipping Bridge & TaxJar Checkout Integration** panel on partner handoff + GHL Tab 4: 1-click ZIP download, setup steps, live Quote Simulator.
+- Kill bogus `-LS/-RS` on non-sectionals; 1:1 FIN↔Katana variations; conflict queue with atomic resolve + `sku_aliases`.
 
-### 5. Verification
+### 4. High-res media overwrite
 
-**Files (expected):**  
-`tests/woo-shipping-bridge-and-taxjar.test.ts`, `tests/e2e/woo-shipping-bridge-and-taxjar.spec.ts` (or under `e2e/`), `.cursor/phase.lock` blast sync
+- 27 intake vs 32 assets audit; `overwrite_legacy_media`; amber Legacy Media pill.
 
-1. Vitest + Playwright prove auth, pallet math, ZIP PK signature, TaxJar penny reconciliation, SSOT + simulator UI.
+### 5. Interactive pills + 3-state Mia Approved + New Product
+
+- Quick-edit modals; slate/amber/green approve gate; `+ New Storefront Product`; Tab3 view toggles.
+
+### 6. Tab1 / Tab4 UX cleanup
+
+- Remove Mode B grid collision + Tab4 photoshoot box; dark CTAs; Tab2 pattern/vendor polish.
+
+### 7. Verification
+
+1. Backup non-empty → migration → hydrate dry-run → `--apply`.
 2. `npx vitest run tests/woo-shipping-bridge-and-taxjar.test.ts` → PASS.
-3. `npm run qa:lifecycle` → `exit_code: 0`.
-4. Sync `expected_blast_radius` (`tolerance: 0`, excluding `.cursor/aar.json`).
-5. `emit.mjs` + `qca.mjs` → **CERTIFIED** (`audit_exit: 0`); paste verbatim QCA JSON.
+3. `npx vitest run tests/catalog-dims-pills-and-mia-resolution.test.ts` → PASS.
+4. `npm run qa:lifecycle` → `exit_code: 0`.
+5. Sync blast (`tolerance: 0`, exclude aar) → `emit.mjs` + `qca.mjs` → **CERTIFIED**; report hydrated vs Needs Mia Resolution counts.
 
 ## Acceptance criteria
 
-- Checkout never blocks: live FedEx or deterministic fallback + showroom pickup always returned.
-- Bridge ZIP installs as a valid WC shipping method talking to Hub with shared secret.
-- Woo → Hub → QBO preserves exact TaxJar cart + shipping tax (no recalculation).
-- Partner + GHL Tab 4 expose ZIP download + working quote simulator on Certified SSOT.
-- Target Vitest + `qa:lifecycle` green; QCA `CERTIFIED`.
+- Operator titles persist verbatim across Tab3, Drawer, Tab4, showroom, PrimeView handoff.
+- Clean family titles + config pills; zero bogus LS/RS on daybeds/pools/tables/ottomans/Kindle.
+- Unit packaging tare never adds 45 lb per SKU; LTL pallet tare remains 45 lb per pallet.
+- FGC legacy text dims stay in sync with numeric build dims.
+- All 27 photoshoot finishes either overwrite legacy tiles or sit in Mia Resolution.
+- Zero `bg-white` portal CTAs; Tab1 Mode B collision gone.
+- Shipping/TaxJar vitest + catalog vitest + `qa:lifecycle` all green; QCA CERTIFIED.

@@ -1,68 +1,92 @@
 {
-  "phase_id": "woo-shipping-bridge-and-taxjar",
+  "phase_id": "catalog-dims-pills-ssot-and-mia-resolution",
   "base_ref": "HEAD",
-  "blast_radius": 16,
+  "blast_radius": 25,
   "counts": {
-    "files": 16,
-    "tracked": 8,
-    "untracked": 8,
-    "insertions": 139,
-    "deletions": 40
+    "files": 25,
+    "tracked": 13,
+    "untracked": 12,
+    "insertions": 937,
+    "deletions": 189
   },
   "files": [
     {
       "status": "??",
-      "path": "src/app/api/partner/primeview-handoff/shipping-plugin/route.ts",
+      "path": "scripts/ops/apply-catalog-dims-migration.ts",
       "insertions": 0,
       "deletions": 0
     },
     {
       "status": "??",
-      "path": "src/app/api/shipping/quote/route.ts",
+      "path": "scripts/ops/backup-live-catalog-state.ts",
       "insertions": 0,
       "deletions": 0
     },
     {
       "status": "??",
-      "path": "src/components/shipping/ShippingTaxjarConsole.tsx",
+      "path": "scripts/ops/count-mia-and-hydrate.ts",
       "insertions": 0,
       "deletions": 0
     },
     {
       "status": "??",
-      "path": "src/server/shipping/woo-checkout-quote.ts",
+      "path": "scripts/ops/hydrate-missing-catalog-dims.ts",
       "insertions": 0,
       "deletions": 0
     },
     {
       "status": "??",
-      "path": "src/server/shipping/woo-shipping-plugin-zip.ts",
+      "path": "src/app/embed/admin/master-catalog/ecommerce/MiaResolutionCards.tsx",
       "insertions": 0,
       "deletions": 0
     },
     {
       "status": "??",
-      "path": "src/server/woocommerce/taxjar-passthrough.ts",
+      "path": "src/server/db/migrations/0064_catalog_dims_ssot_and_mia_resolution.sql",
       "insertions": 0,
       "deletions": 0
     },
     {
       "status": "??",
-      "path": "tests/e2e/woo-shipping-bridge-and-taxjar.spec.ts",
+      "path": "src/server/ecommerce/build-dims.ts",
       "insertions": 0,
       "deletions": 0
     },
     {
       "status": "??",
-      "path": "tests/woo-shipping-bridge-and-taxjar.test.ts",
+      "path": "src/server/ecommerce/catalog-ssot.ts",
+      "insertions": 0,
+      "deletions": 0
+    },
+    {
+      "status": "??",
+      "path": "src/server/ecommerce/mia-resolution.ts",
+      "insertions": 0,
+      "deletions": 0
+    },
+    {
+      "status": "??",
+      "path": "src/server/ecommerce/title-clean.ts",
+      "insertions": 0,
+      "deletions": 0
+    },
+    {
+      "status": "??",
+      "path": "tests/catalog-dims-pills-and-mia-resolution.test.ts",
+      "insertions": 0,
+      "deletions": 0
+    },
+    {
+      "status": "??",
+      "path": "tests/e2e/catalog-dims-pills-and-mia-resolution.spec.ts",
       "insertions": 0,
       "deletions": 0
     },
     {
       "status": "M",
       "path": ".cursor/phase.lock",
-      "insertions": 5,
-      "deletions": 5
+      "insertions": 9,
+      "deletions": 7
     },
     {
       "status": "M",
@@ -73,50 +97,84 @@
     {
       "status": "M",
       "path": "BUILD_PLAN.md",
-      "insertions": 47,
-      "deletions": 30
+      "insertions": 52,
+      "deletions": 47
     },
     {
       "status": "M",
-      "path": "src/app/api/webhooks/woocommerce/route.ts",
-      "insertions": 26,
-      "deletions": 1
+      "path": "package.json",
+      "insertions": 3,
+      "deletions": 0
+    },
+    {
+      "status": "M",
+      "path": "src/app/embed/admin/master-catalog/actions.ts",
+      "insertions": 404,
+      "deletions": 40
     },
     {
       "status": "M",
       "path": "src/app/embed/admin/master-catalog/ecommerce/EcommerceCertificationPortal.tsx",
+      "insertions": 204,
+      "deletions": 71
+    },
+    {
+      "status": "M",
+      "path": "src/app/embed/admin/master-catalog/ecommerce/IntakeMediaStudio.tsx",
       "insertions": 16,
+      "deletions": 7
+    },
+    {
+      "status": "M",
+      "path": "src/app/embed/admin/master-catalog/ecommerce/PortalProductDrawer.tsx",
+      "insertions": 112,
       "deletions": 0
     },
     {
       "status": "M",
-      "path": "src/app/partner/primeview-handoff/PartnerHandoffClient.tsx",
+      "path": "src/server/db/schema.ts",
+      "insertions": 82,
+      "deletions": 0
+    },
+    {
+      "status": "M",
+      "path": "src/server/ecommerce/katana-ssot-bridge.ts",
       "insertions": 16,
-      "deletions": 0
+      "deletions": 4
     },
     {
       "status": "M",
-      "path": "src/server/woocommerce/ingress.schema.ts",
-      "insertions": 4,
-      "deletions": 0
+      "path": "src/server/ecommerce/portal-readiness.ts",
+      "insertions": 28,
+      "deletions": 5
     },
     {
       "status": "M",
-      "path": "src/server/woocommerce/ledger-leg.ts",
-      "insertions": 23,
-      "deletions": 2
+      "path": "src/server/ecommerce/primeview-handoff-ssot.ts",
+      "insertions": 3,
+      "deletions": 3
+    },
+    {
+      "status": "M",
+      "path": "src/server/showroom/stock.ts",
+      "insertions": 6,
+      "deletions": 3
     }
   ],
   "untracked": [
-    "src/app/api/partner/primeview-handoff/shipping-plugin/route.ts",
-    "src/app/api/shipping/quote/route.ts",
-    "src/components/shipping/ShippingTaxjarConsole.tsx",
-    "src/server/shipping/woo-checkout-quote.ts",
-    "src/server/shipping/woo-shipping-plugin-zip.ts",
-    "src/server/woocommerce/taxjar-passthrough.ts",
-    "tests/e2e/woo-shipping-bridge-and-taxjar.spec.ts",
-    "tests/woo-shipping-bridge-and-taxjar.test.ts"
+    "scripts/ops/apply-catalog-dims-migration.ts",
+    "scripts/ops/backup-live-catalog-state.ts",
+    "scripts/ops/count-mia-and-hydrate.ts",
+    "scripts/ops/hydrate-missing-catalog-dims.ts",
+    "src/app/embed/admin/master-catalog/ecommerce/MiaResolutionCards.tsx",
+    "src/server/db/migrations/0064_catalog_dims_ssot_and_mia_resolution.sql",
+    "src/server/ecommerce/build-dims.ts",
+    "src/server/ecommerce/catalog-ssot.ts",
+    "src/server/ecommerce/mia-resolution.ts",
+    "src/server/ecommerce/title-clean.ts",
+    "tests/catalog-dims-pills-and-mia-resolution.test.ts",
+    "tests/e2e/catalog-dims-pills-and-mia-resolution.spec.ts"
   ],
-  "file_list_sha256": "13c8404d8abc8d00afd22af12240623b55d34071cb3e57b8b9f786fcc397e377",
-  "notes": "woo-shipping-bridge-and-taxjar: Hub POST /api/shipping/quote (90x40x45 LTL + FedEx/fallback + showroom pickup), pure-zlib ccpatio-hub-shipping.zip bridge, TaxJar penny-exact QBO pass-through, partner/GHL Tab4 Shipping & TaxJar console + quote simulator. QCA CERTIFIED."
+  "file_list_sha256": "e8e7365a5f59419d78bdc3f145e2ce8ddd2fd6f696eadcf6a531edfe3967fcd2",
+  "notes": "catalog-dims-pills-ssot-and-mia-resolution: SSOT titles+build dims+Mia queue+pills. Backup 2.4MB; hydrate titlesSeeded/derived+dims+freight; unit tare never 45; 27 photoshoot bound; Needs Mia Resolution open=6; qa:lifecycle 0; shipping vitest non-regress. QCA CERTIFIED."
 }

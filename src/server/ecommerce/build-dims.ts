@@ -1,0 +1,303 @@
+/**
+ * Build-dimension inference, freight derivation, and archetype classification.
+ * Pure functions — no DB, no I/O.
+ */
+
+export type ProductArchetype =
+  | "seating"
+  | "sectional"
+  | "daybed"
+  | "lounger"
+  | "table"
+  | "fire_table"
+  | "pool"
+  | "heater_lamp"
+  | "umbrella"
+  | "pillow_accessory";
+
+export type GeometryShape = "rectangular" | "square" | "round" | "curved";
+
+export type HeightTier = "Coffee" | "Side" | "Dining" | "Counter" | "Bar";
+
+// ── Archetype inference ───────────────────────────────────────────
+
+/** Infer product archetype from name, SKU, and collection heuristics. */
+export function inferProductArchetype(input: {
+  productName?: string | null;
+  globalSku?: string | null;
+  collectionLabel?: string | null;
+}): ProductArchetype {
+  const hay = `${input.productName ?? ""} ${input.globalSku ?? ""} ${input.collectionLabel ?? ""}`.toUpperCase();
+
+  if (/\bUMBRELLA\b|\bCANTILEVER\b/.test(hay)) return "umbrella";
+  if (/\bHEATER\b|\bLAMP\b|\bKINDLE\s*LIVING\b/.test(hay)) return "heater_lamp";
+  if (/\bPOOL\b|\bTROPICS\b/.test(hay) && !/\bSOFA\b|\bCHAIR\b|\bSECTION/.test(hay)) return "pool";
+  if (/\bPILLOW\b|\bACCESSOR/.test(hay) || /\bCOVER\b|\bWEIGHT\b|\bDOLLY\b/.test(hay)) return "pillow_accessory";
+  if (/\bFIRE\s*TABLE\b|\bFIRE\s*PIT\b/.test(hay)) return "fire_table";
+  if (/\bTABLE\b|\bDEKTON\b/.test(hay)) return "table";
+  if (/\bDAYBED\b/.test(hay)) return "daybed";
+  if (/\bLOUNGER\b|\bLAY['']?D\b|\bFREELO\b|\bSHAYZ\b|\bWOOSAH\b|\bMOON\b/.test(hay)) return "lounger";
+  if (/\bSECTION(?:AL)?\b|\bARMLESS\b|\bCORNER\s+(?:SOFA|CHAIR|PIECE)\b/.test(hay)) return "sectional";
+  if (/\bSOFA\b|\bLOVESEAT\b|\bCLUB\b|\bCHAIR\b|\bSWIVEL\b|\bOTTOMAN\b|\bBENCH\b|\bBARSTOOL\b|\bSWING\b|\bCHAISE\b/.test(hay)) return "seating";
+  return "seating";
+}
+
+// ── Geometry shape ────────────────────────────────────────────────
+
+/** Infer geometry shape from name, SKU, and dimension hints. */
+export function inferGeometryShape(input: {
+  productName?: string | null;
+  globalSku?: string | null;
+  diameterIn?: number | null;
+  widthIn?: number | null;
+  depthIn?: number | null;
+}): GeometryShape {
+  const hay = `${input.productName ?? ""} ${input.globalSku ?? ""}`.toUpperCase();
+  if (/\bROUND\b|\bDIAMETER\b|\bCIRCULAR\b/.test(hay)) return "round";
+  if (/\bCURVE[D]?\b|\bARCH\b/.test(hay)) return "curved";
+  if (input.diameterIn != null && input.diameterIn > 0) return "round";
+  const w = input.widthIn ?? 0;
+  const d = input.depthIn ?? 0;
+  if (w > 0 && d > 0 && Math.abs(w - d) < 0.5) return "square";
+  return "rectangular";
+}
+
+// ── Diameter / radius sync ────────────────────────────────────────
+
+/** Sync diameter ↔ radius when one side is edited. Returns both plus W/D equivalents. */
+export function syncDiameterRadius(input: {
+  diameterIn?: number | null;
+  radiusIn?: number | null;
+  changed: "diameter" | "radius";
+}): { diameterIn: number; radiusIn: number; overallWidthIn: number; overallDepthIn: number } {
+  if (input.changed === "diameter") {
+    const d = input.diameterIn ?? 0;
+    return {
+      diameterIn: d,
+      radiusIn: Math.round((d / 2) * 100) / 100,
+      overallWidthIn: d,
+      overallDepthIn: d,
+    };
+  }
+  const r = input.radiusIn ?? 0;
+  const d = r * 2;
+  return {
+    diameterIn: Math.round(d * 100) / 100,
+    radiusIn: r,
+    overallWidthIn: Math.round(d * 100) / 100,
+    overallDepthIn: Math.round(d * 100) / 100,
+  };
+}
+
+// ── Packaging tare ────────────────────────────────────────────────
+
+/** Unit packaging tare: max(8, round(net × 0.12)). Never the stale 45 lb flat. */
+export function unitPackagingTareLb(netWeightLbs: number): number {
+  if (!Number.isFinite(netWeightLbs) || netWeightLbs <= 0) return 8;
+  return Math.max(8, Math.round(netWeightLbs * 0.12));
+}
+
+// ── Freight derivation ────────────────────────────────────────────
+
+export type FreightDerived = {
+  lengthIn: number;
+  widthIn: number;
+  heightIn: number;
+  weightLb: number;
+  freightAutoDerived: true;
+  exceedsLtlEnvelope: boolean;
+};
+
+/**
+ * Derive crated freight dims from build (overall) dims.
+ * L = max(W,D)+4, W = min(W,D)+4, H = H+4 (or diameter+4 for round).
+ * Weight = net + unitPackagingTareLb.
+ * Exceeds LTL if L>90 or W>40 or H>45.
+ */
+export function deriveFreightFromBuildDims(input: {
+  overallWidthIn?: number | null;
+  overallDepthIn?: number | null;
+  overallHeightIn?: number | null;
+  diameterIn?: number | null;
+  netWeightLbs?: number | null;
+}): FreightDerived {
+  const ow = input.overallWidthIn ?? 0;
+  const od = input.overallDepthIn ?? 0;
+  const oh = input.overallHeightIn ?? 0;
+  const diam = input.diameterIn ?? 0;
+  const net = input.netWeightLbs ?? 0;
+
+  // For round items, use diameter as both W and D
+  const effectiveW = diam > 0 ? diam : ow;
+  const effectiveD = diam > 0 ? diam : od;
+
+  const lengthIn = Math.max(effectiveW, effectiveD) + 4;
+  const widthIn = Math.min(effectiveW, effectiveD) + 4;
+  const heightIn = (oh > 0 ? oh : diam > 0 ? diam : 0) + 4;
+  const weightLb = net + unitPackagingTareLb(net);
+
+  return {
+    lengthIn: Math.round(lengthIn),
+    widthIn: Math.round(widthIn),
+    heightIn: Math.round(heightIn),
+    weightLb: Math.round(weightLb),
+    freightAutoDerived: true,
+    exceedsLtlEnvelope: lengthIn > 90 || widthIn > 40 || heightIn > 45,
+  };
+}
+
+// ── Dimension text parsing ────────────────────────────────────────
+
+/** Parse inch value from legacy FGC text like `22"`, `42`, `22 in`. */
+export function parseFgcTextDim(text: string | null | undefined): number | null {
+  if (!text || !text.trim()) return null;
+  const cleaned = text.trim().replace(/[""″]/g, '"');
+  const m = cleaned.match(/^(\d+(?:\.\d+)?)\s*(?:"|in(?:ch(?:es)?)?)?$/i);
+  if (!m) return null;
+  const n = Number(m[1]);
+  return Number.isFinite(n) && n > 0 ? n : null;
+}
+
+/** cm → inches (1 in = 2.54 cm). */
+export function cmToInches(cm: number): number {
+  return Math.round((cm / 2.54) * 100) / 100;
+}
+
+/**
+ * Extract dimension tokens from a SKU or product name.
+ * - `22X42X16` → {width:22, depth:42, height:16}
+ * - `64 Diameter` → {diameter:64}
+ * - `d15cm` → {diameter:5.91}
+ */
+export function parseSkuDimTokens(
+  skuOrName: string,
+): { width?: number; depth?: number; height?: number; diameter?: number } | null {
+  const s = skuOrName.trim().toUpperCase();
+  if (!s) return null;
+
+  // Metric diameter: d15cm
+  const metric = /\bD(\d+(?:\.\d+)?)CM\b/i.exec(s);
+  if (metric) {
+    return { diameter: cmToInches(Number(metric[1])) };
+  }
+
+  // Imperial diameter: `64 DIAMETER` / `64" DIAMETER`
+  const impDiam = /\b(\d+(?:\.\d+)?)\s*"?\s*DIAMETER\b/i.exec(s);
+  if (impDiam) {
+    return { diameter: Number(impDiam[1]) };
+  }
+
+  // WxDxH or WxD (strip inch marks first)
+  const cleaned = s.replace(/["″""]/g, "");
+  const triple = cleaned.match(/\b(\d+(?:\.\d+)?)\s*X\s*(\d+(?:\.\d+)?)\s*X\s*(\d+(?:\.\d+)?)\b/);
+  if (triple) {
+    return {
+      width: Number(triple[1]),
+      depth: Number(triple[2]),
+      height: Number(triple[3]),
+    };
+  }
+  const pair = cleaned.match(/\b(\d+(?:\.\d+)?)\s*X\s*(\d+(?:\.\d+)?)\b/);
+  if (pair) {
+    return { width: Number(pair[1]), depth: Number(pair[2]) };
+  }
+
+  return null;
+}
+
+/** Format an inch value for legacy FGC text columns (e.g. `22"`). Null-safe. */
+export function formatFgcTextDim(inches: number | null | undefined): string | null {
+  if (inches == null || !Number.isFinite(inches) || inches <= 0) return null;
+  const rounded = Math.round(inches * 10) / 10;
+  return rounded % 1 === 0 ? `${rounded}"` : `${rounded}"`;
+}
+
+/** Mirror build dims to legacy FGC text fields. */
+export function mirrorBuildDimsToFgcText(build: Partial<{
+  overallWidthIn: number | null;
+  overallDepthIn: number | null;
+  overallHeightIn: number | null;
+  seatHeightIn: number | null;
+  armHeightIn: number | null;
+  backHeightIn: number | null;
+  tableHeightIn: number | null;
+  netWeightLbs: number | null;
+}>): {
+  length?: string;
+  depth?: string;
+  height?: string;
+  sit_height?: string;
+  arm_height?: string;
+  weight?: string;
+} {
+  const out: Record<string, string> = {};
+  const w = formatFgcTextDim(build.overallWidthIn);
+  if (w) out.length = w;
+  const d = formatFgcTextDim(build.overallDepthIn);
+  if (d) out.depth = d;
+  const h = formatFgcTextDim(build.overallHeightIn ?? build.tableHeightIn);
+  if (h) out.height = h;
+  const sh = formatFgcTextDim(build.seatHeightIn);
+  if (sh) out.sit_height = sh;
+  const ah = formatFgcTextDim(build.armHeightIn);
+  if (ah) out.arm_height = ah;
+  const wt = build.netWeightLbs;
+  if (wt != null && Number.isFinite(wt) && wt > 0) {
+    out.weight = `${Math.round(wt)} lbs`;
+  }
+  return out;
+}
+
+// ── Archetype completeness ────────────────────────────────────────
+
+/** True when minimum build dimensions are present for the archetype. */
+export function archetypeRequiredBuildComplete(
+  archetype: ProductArchetype,
+  dims: Partial<{
+    overallWidthIn: number | null;
+    overallDepthIn: number | null;
+    overallHeightIn: number | null;
+    diameterIn: number | null;
+    netWeightLbs: number | null;
+    seatHeightIn: number | null;
+    tableHeightIn: number | null;
+  }>,
+): boolean {
+  const hasW = pos(dims.overallWidthIn);
+  const hasD = pos(dims.overallDepthIn);
+  const hasH = pos(dims.overallHeightIn);
+  const hasDiam = pos(dims.diameterIn);
+  const hasWeight = pos(dims.netWeightLbs);
+
+  switch (archetype) {
+    case "seating":
+    case "sectional":
+    case "daybed":
+      return (hasW && hasD && hasH && hasWeight) || (hasDiam && hasH && hasWeight);
+    case "lounger":
+      return (hasW && hasD && hasWeight) || (hasDiam && hasWeight);
+    case "table":
+    case "fire_table":
+      return ((hasW && hasD) || hasDiam) && hasWeight && (hasH || pos(dims.tableHeightIn));
+    case "umbrella":
+      return hasDiam || (hasW && hasD);
+    case "heater_lamp":
+    case "pool":
+      return hasWeight;
+    case "pillow_accessory":
+      return hasW && hasD;
+    default:
+      return hasW && hasD && hasH && hasWeight;
+  }
+}
+
+/** Only table and fire_table allow a tabletop slot. */
+export function allowsTableTopSlot(archetype: ProductArchetype): boolean {
+  return archetype === "table" || archetype === "fire_table";
+}
+
+// ── private ──
+
+function pos(v: number | null | undefined): boolean {
+  return v != null && Number.isFinite(v) && v > 0;
+}

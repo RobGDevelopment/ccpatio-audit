@@ -121,7 +121,12 @@ export function bridgeDektonSku(rawSku: string): string | null {
   return null;
 }
 
-/** Freestanding heaters / lamps / loungers — never sectional -LS/-RS badges. */
+/**
+ * Freestanding products that are ALWAYS Simple — never sectional -LS/-RS badges.
+ * Daybeds, pools, tables, ottomans, club chairs, Kindle, Tropics, heaters,
+ * lamps, loungers all return true. Genuine sectionals/corner/chaise sectional
+ * pieces return false when their names contain CORNER/SECTIONAL/ARMLESS.
+ */
 export function isFreestandingNonSectionalProduct(input: {
   productName?: string | null;
   globalSku?: string | null;
@@ -129,13 +134,20 @@ export function isFreestandingNonSectionalProduct(input: {
   collectionLabel?: string | null;
 }): boolean {
   const hay = `${input.productName ?? ""} ${input.collectionLabel ?? ""} ${input.globalSku ?? ""} ${input.wooSku ?? ""}`.toUpperCase();
-  if (/\bSECTIONAL\b|\bARMLESS\b|\bCORNER\b|\bCHAISE SECTIONAL\b/.test(hay)) return false;
+  if (/\bSECTIONAL\b|\bARMLESS\b|\bCORNER\s+(?:SOFA|CHAIR|PIECE)\b|\bCHAISE\s+SECTIONAL\b/.test(hay)) return false;
   return (
     /\bHEATER\b/.test(hay) ||
     /\bLAMP\b/.test(hay) ||
     /\bLOUNGER\b/.test(hay) ||
-    /\bKINDLE LIVING\b/.test(hay) ||
-    /\bLAY['’]?D\b/.test(hay)
+    /\bKINDLE\s*LIVING\b/.test(hay) ||
+    /\bLAY['‘’]?D\b/.test(hay) ||
+    /\bDAYBED\b/.test(hay) ||
+    /\bPOOL\b/.test(hay) ||
+    /\bTROPICS\b/.test(hay) ||
+    /\bTABLE\b/.test(hay) ||
+    /\bOTTOMAN\b/.test(hay) ||
+    /\bCLUB\s*CHAIR\b/.test(hay) ||
+    /\bFREELO\b|\bSHAYZ\b|\bWOOSAH\b|\bMOON\b/.test(hay)
   );
 }
 

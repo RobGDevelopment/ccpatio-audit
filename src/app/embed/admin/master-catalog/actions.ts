@@ -25,6 +25,8 @@ import {
   product_relations,
   logistics_profiles,
   katana_sync_meta,
+  mia_resolution_items,
+  sku_aliases,
 } from "@/server/db/schema";
 import { eq, desc, asc, count, and, inArray, sql, max, or, not, like, isNull } from "drizzle-orm";
 import {
@@ -134,6 +136,20 @@ import {
   storefrontDisplayTitle,
   type SurfaceProfile,
 } from "@/server/ecommerce/portal-readiness";
+import {
+  scrubRecordingNotes,
+  isLikelyOperatorCustomTitle,
+  formatDimPill,
+} from "@/server/ecommerce/title-clean";
+import {
+  inferProductArchetype,
+  deriveFreightFromBuildDims,
+  mirrorBuildDimsToFgcText,
+  allowsTableTopSlot,
+  parseFgcTextDim,
+  type ProductArchetype,
+} from "@/server/ecommerce/build-dims";
+import { mergeLocked } from "@/server/ecommerce/catalog-ssot";
 import {
   formatCanonicalStorefrontPrice,
   loadMiaAluminumFixture,
@@ -378,6 +394,7 @@ export interface EcommerceListing {
   /** Storefront Woo SKU (1:1); falls back to globalSku when unset. */
   wooSku: string;
   productName: string;
+  storefrontDisplayTitle?: string | null;
   legacyBaseSku: string | null;
   legacySkuShared: boolean;
   canonicalSkuShared: boolean;
@@ -456,6 +473,7 @@ interface ListingFields {
   globalSku: string;
   wooSku?: string | null;
   productName: string;
+  storefrontDisplayTitle?: string | null;
   legacyBaseSku: string | null;
   legacySkuShared: boolean;
   canonicalSkuShared: boolean;
@@ -512,6 +530,7 @@ function toListing(r: ListingFields, factory: FactoryReadiness): EcommerceListin
     globalSku: r.globalSku,
     wooSku: (r.wooSku || r.globalSku || "").trim().toUpperCase() || r.globalSku,
     productName: r.productName,
+    storefrontDisplayTitle: r.storefrontDisplayTitle ?? null,
     legacyBaseSku: r.legacyBaseSku,
     legacySkuShared: r.legacySkuShared,
     canonicalSkuShared: r.canonicalSkuShared,
@@ -790,6 +809,7 @@ export async function getEcommerceRoster(): Promise<EcommerceRoster> {
         cost: finished_goods_catalog.cost,
         salePrice: ecommerce_listings.sale_price,
         saleEndsAt: ecommerce_listings.sale_ends_at,
+        storefrontDisplayTitle: ecommerce_listings.storefront_display_title,
         hubHeight: finished_goods_catalog.height,
         hubArmHeight: finished_goods_catalog.arm_height,
         hubSitHeight: finished_goods_catalog.sit_height,
@@ -2387,6 +2407,8 @@ export async function dryRunWooPushForSku(globalSku: string) {
     buildPowderSwatchesManifestJson(),
     buildDektonSwatchesManifestJson(),
   ]);
+  // Overwrite legacy media when high-res hub image is present.
+  const hasHighResMedia = Boolean(listing.imageUrl) || Boolean(listing.model3dGlbUrl);
   const parent: HubParentInput = {
     wooProductId: listing.wooProductId,
     sku: listing.globalSku,
@@ -2395,7 +2417,7 @@ export async function dryRunWooPushForSku(globalSku: string) {
     description: listing.constructionDetails,
     status: listing.isWebVisible ? "publish" : "draft",
     heroImageUrl: listing.imageUrl,
-    preserveExistingImages: true,
+    preserveExistingImages: !hasHighResMedia,
     fabricSwatchesJson,
     powderSwatchesJson,
     dektonSwatchesJson,
@@ -2418,7 +2440,7 @@ export async function dryRunWooPushForSku(globalSku: string) {
   };
   // Dry-run never sends Brizy copy on existing products.
   const result = await pushParentToWoo(parent, { dryRun: true, includeCopy: false });
-  return { ok: true as const, ...result };
+  return { ok: true as const, ...result, overwriteLegacyMedia: hasHighResMedia };
 }
 
 export async function pushSkuToWoo(globalSku: string) {
@@ -2452,6 +2474,7 @@ export async function pushSkuToWoo(globalSku: string) {
     buildPowderSwatchesManifestJson(),
     buildDektonSwatchesManifestJson(),
   ]);
+  const pushHasHighRes = Boolean(listing.imageUrl) || Boolean(listing.model3dGlbUrl);
   const parent: HubParentInput = {
     wooProductId: listing.wooProductId,
     sku: listing.globalSku,
@@ -2459,8 +2482,8 @@ export async function pushSkuToWoo(globalSku: string) {
     shortDescription: listing.marketingDescription,
     description: listing.constructionDetails,
     status: listing.isWebVisible ? "publish" : "draft",
-    heroImageUrl: null,
-    preserveExistingImages: true,
+    heroImageUrl: pushHasHighRes ? listing.imageUrl : null,
+    preserveExistingImages: !pushHasHighRes,
     fabricSwatchesJson,
     powderSwatchesJson,
     dektonSwatchesJson,
@@ -3130,6 +3153,7 @@ export interface FinishAssetView {
   qualityStatus: "placeholder_lowres" | "photoshoot_verified";
   uploadedBy: string | null;
   updatedAt: string;
+  vendorSku: string | null;
 }
 
 function toFinishAssetView(r: Awaited<ReturnType<typeof listFinishAssets>>[number]): FinishAssetView {
@@ -3155,6 +3179,7 @@ function toFinishAssetView(r: Awaited<ReturnType<typeof listFinishAssets>>[numbe
     qualityStatus: r.quality_status,
     uploadedBy: r.uploaded_by,
     updatedAt: r.updated_at.toISOString(),
+    vendorSku: r.vendor_sku ?? null,
   };
 }
 
@@ -4015,6 +4040,22 @@ export type PortalProductDetail = {
   };
   spotCheckNote: string | null;
   miaApproved: boolean;
+  productArchetype: ProductArchetype;
+  freightAutoDerived: boolean;
+  operatorLockedFields: string[];
+  configPill: string | null;
+  buildDims: {
+    overallWidthIn: number | null;
+    overallDepthIn: number | null;
+    overallHeightIn: number | null;
+    netWeightLbs: number | null;
+    diameterIn: number | null;
+    radiusIn: number | null;
+    seatHeightIn: number | null;
+    backHeightIn: number | null;
+    armHeightIn: number | null;
+    tableHeightIn: number | null;
+  };
 };
 
 /** Resolve simple or grouped parent SKUs (-LS/-RS) for the dark Edit Details drawer. */
@@ -4039,6 +4080,8 @@ export async function getPortalProductDetail(
         globalSku: ecommerce_listings.global_sku,
         wooSku: ecommerce_listings.woo_sku,
         productName: ecommerce_listings.product_name,
+        storefrontDisplayTitle: ecommerce_listings.storefront_display_title,
+        operatorLockedFields: ecommerce_listings.operator_locked_fields,
         collectionLabel: ecommerce_listings.collection_label,
         marketingDescription: ecommerce_listings.marketing_description,
         aluminumMsrp: ecommerce_listings.aluminum_msrp,
@@ -4046,6 +4089,22 @@ export async function getPortalProductDetail(
         imageUrl: finished_goods_catalog.image_url,
         model3dGlbUrl: ecommerce_listings.model_3d_glb_url,
         attributes: sku_mappings.attributes,
+        fgcOverallWidthIn: finished_goods_catalog.overall_width_in,
+        fgcOverallDepthIn: finished_goods_catalog.overall_depth_in,
+        fgcOverallHeightIn: finished_goods_catalog.overall_height_in,
+        fgcNetWeightLbs: finished_goods_catalog.net_weight_lbs,
+        fgcDiameterIn: finished_goods_catalog.diameter_in,
+        fgcRadiusIn: finished_goods_catalog.radius_in,
+        fgcSeatHeightIn: finished_goods_catalog.seat_height_in,
+        fgcBackHeightIn: finished_goods_catalog.back_height_in,
+        fgcArmHeightIn: finished_goods_catalog.arm_height_in,
+        fgcTableHeightIn: finished_goods_catalog.table_height_in,
+        fgcLength: finished_goods_catalog.length,
+        fgcDepth: finished_goods_catalog.depth,
+        fgcHeight: finished_goods_catalog.height,
+        fgcWeight: finished_goods_catalog.weight,
+        fgcSitHeight: finished_goods_catalog.sit_height,
+        fgcArmHeight: finished_goods_catalog.arm_height,
       })
       .from(ecommerce_listings)
       .leftJoin(sku_mappings, eq(sku_mappings.global_sku, ecommerce_listings.global_sku))
@@ -4087,10 +4146,20 @@ export async function getPortalProductDetail(
         collectionLabel: hub.collectionLabel,
         attributes: attrs,
       });
+      const archetype = inferProductArchetype({
+        productName: hub.productName,
+        globalSku: hub.globalSku,
+        collectionLabel: hub.collectionLabel,
+      });
       const [ship] = await db
         .select()
         .from(catalog_ship_profiles)
         .where(eq(catalog_ship_profiles.global_sku, hub.globalSku))
+        .limit(1);
+      const [logRow] = await db
+        .select()
+        .from(logistics_profiles)
+        .where(eq(logistics_profiles.variant_sku, hub.globalSku))
         .limit(1);
       const canonical = resolveCanonicalStorefrontPrice({
         sku: hub.globalSku,
@@ -4099,6 +4168,10 @@ export async function getPortalProductDetail(
         aluminumMsrp: hub.aluminumMsrpValue,
         fixture: loadMiaAluminumFixture(),
       });
+      const freightW = ship?.weight_lb?.toString() ?? logRow?.weight_lb?.toString() ?? hub.hubWeight ?? "";
+      const freightL = ship?.length_in?.toString() ?? logRow?.length_in?.toString() ?? hub.hubLength ?? "";
+      const freightWi = ship?.width_in?.toString() ?? logRow?.width_in?.toString() ?? hub.hubDepth ?? "";
+      const freightH = ship?.height_in?.toString() ?? logRow?.height_in?.toString() ?? hub.hubHeight ?? "";
       return {
         ok: true,
         detail: {
@@ -4114,10 +4187,10 @@ export async function getPortalProductDetail(
           surfaceProfile: surface,
           preserveWpGallery: true,
           freight: {
-            weightLb: ship?.weight_lb?.toString() ?? hub.hubWeight ?? "",
-            lengthIn: ship?.length_in?.toString() ?? hub.hubLength ?? "",
-            widthIn: ship?.width_in?.toString() ?? hub.hubDepth ?? "",
-            heightIn: ship?.height_in?.toString() ?? hub.hubHeight ?? "",
+            weightLb: freightW,
+            lengthIn: freightL,
+            widthIn: freightWi,
+            heightIn: freightH,
           },
           media: {
             imageUrl: hub.imageUrl,
@@ -4129,6 +4202,22 @@ export async function getPortalProductDetail(
             attributes: null,
           }),
           miaApproved: false,
+          productArchetype: archetype,
+          freightAutoDerived: ship?.freight_auto_derived === true,
+          operatorLockedFields: [],
+          configPill: null,
+          buildDims: {
+            overallWidthIn: null,
+            overallDepthIn: null,
+            overallHeightIn: null,
+            netWeightLbs: null,
+            diameterIn: null,
+            radiusIn: null,
+            seatHeightIn: null,
+            backHeightIn: null,
+            armHeightIn: null,
+            tableHeightIn: null,
+          },
         },
       };
     }
@@ -4139,11 +4228,55 @@ export async function getPortalProductDetail(
       collectionLabel: detailBase.collectionLabel,
       attributes: attrs,
     });
+    const archetype = inferProductArchetype({
+      productName: detailBase.productName,
+      globalSku: detailBase.globalSku,
+      collectionLabel: detailBase.collectionLabel,
+    });
+    const locked = (detailBase.operatorLockedFields as string[] | null) ?? [];
+
     const [ship] = await db
       .select()
       .from(catalog_ship_profiles)
       .where(eq(catalog_ship_profiles.global_sku, detailBase.globalSku))
       .limit(1);
+    const [logRow] = await db
+      .select()
+      .from(logistics_profiles)
+      .where(eq(logistics_profiles.variant_sku, detailBase.globalSku))
+      .limit(1);
+
+    const _num = (v: unknown): number | null => {
+      if (v == null || v === "") return null;
+      const n = typeof v === "number" ? v : Number(v);
+      return Number.isFinite(n) && n > 0 ? n : null;
+    };
+
+    const overallWidthIn = _num(detailBase.fgcOverallWidthIn) ?? parseFgcTextDim(detailBase.fgcLength);
+    const overallDepthIn = _num(detailBase.fgcOverallDepthIn) ?? parseFgcTextDim(detailBase.fgcDepth);
+    const overallHeightIn = _num(detailBase.fgcOverallHeightIn) ?? parseFgcTextDim(detailBase.fgcHeight);
+    const netWeightLbs = _num(detailBase.fgcNetWeightLbs) ?? parseFgcTextDim(detailBase.fgcWeight);
+    const diameterIn = _num(detailBase.fgcDiameterIn);
+    const radiusIn = _num(detailBase.fgcRadiusIn);
+    const seatHeightIn = _num(detailBase.fgcSeatHeightIn) ?? parseFgcTextDim(detailBase.fgcSitHeight);
+    const backHeightIn = _num(detailBase.fgcBackHeightIn);
+    const armHeightIn = _num(detailBase.fgcArmHeightIn) ?? parseFgcTextDim(detailBase.fgcArmHeight);
+    const tableHeightIn = _num(detailBase.fgcTableHeightIn);
+
+    const freightW = ship?.weight_lb?.toString() ?? logRow?.weight_lb?.toString()
+      ?? (netWeightLbs != null ? String(netWeightLbs) : "");
+    const freightL = ship?.length_in?.toString() ?? logRow?.length_in?.toString()
+      ?? (overallWidthIn != null ? String(overallWidthIn) : diameterIn != null ? String(diameterIn) : "");
+    const freightWi = ship?.width_in?.toString() ?? logRow?.width_in?.toString()
+      ?? (overallDepthIn != null ? String(overallDepthIn) : diameterIn != null ? String(diameterIn) : "");
+    const freightH = ship?.height_in?.toString() ?? logRow?.height_in?.toString()
+      ?? (overallHeightIn != null ? String(overallHeightIn) : "");
+
+    // Prefer listing.storefront_display_title verbatim (scrub notes only).
+    const storedDisplayTitle = scrubRecordingNotes(detailBase.storefrontDisplayTitle);
+    const sfTitle = storedDisplayTitle && isLikelyOperatorCustomTitle(storedDisplayTitle)
+      ? storedDisplayTitle
+      : storedDisplayTitle || storefrontDisplayTitle(detailBase.productName);
 
     const aluNum = parseStorefrontMoney(detailBase.aluminumMsrp);
     const canonical = resolveCanonicalStorefrontPrice({
@@ -4155,6 +4288,15 @@ export async function getPortalProductDetail(
       fixture: loadMiaAluminumFixture(),
     });
 
+    const configPill =
+      formatDimPill({
+        w: overallWidthIn ?? undefined,
+        d: overallDepthIn ?? undefined,
+        h: overallHeightIn ?? undefined,
+        diameter: diameterIn ?? undefined,
+        radius: radiusIn ?? undefined,
+      }) || null;
+
     return {
       ok: true,
       detail: {
@@ -4163,7 +4305,7 @@ export async function getPortalProductDetail(
         childSkus: realChildren,
         requestedSku: grouped.requestedSku,
         factoryName: detailBase.productName,
-        storefrontTitle: storefrontDisplayTitle(detailBase.productName),
+        storefrontTitle: sfTitle,
         description: detailBase.marketingDescription ?? "",
         aluminumMsrp: formatCanonicalStorefrontPrice(canonical.price),
         aluminumMsrpValue: canonical.price,
@@ -4171,10 +4313,10 @@ export async function getPortalProductDetail(
         preserveWpGallery:
           attrs?.preserve_wp_gallery === false ? false : true,
         freight: {
-          weightLb: ship?.weight_lb?.toString() ?? "",
-          lengthIn: ship?.length_in?.toString() ?? "",
-          widthIn: ship?.width_in?.toString() ?? "",
-          heightIn: ship?.height_in?.toString() ?? "",
+          weightLb: freightW,
+          lengthIn: freightL,
+          widthIn: freightWi,
+          heightIn: freightH,
         },
         media: {
           imageUrl: detailBase.imageUrl,
@@ -4186,6 +4328,22 @@ export async function getPortalProductDetail(
           attributes: attrs,
         }),
         miaApproved: readMiaApproval(attrs).approved,
+        productArchetype: archetype,
+        freightAutoDerived: ship?.freight_auto_derived === true,
+        operatorLockedFields: locked,
+        configPill,
+        buildDims: {
+          overallWidthIn,
+          overallDepthIn,
+          overallHeightIn,
+          netWeightLbs,
+          diameterIn,
+          radiusIn,
+          seatHeightIn,
+          backHeightIn,
+          armHeightIn,
+          tableHeightIn,
+        },
       },
     };
   } catch (error: unknown) {
@@ -4210,6 +4368,19 @@ export async function savePortalProductDetail(input: {
     widthIn: string;
     heightIn: string;
   };
+  buildDims?: {
+    overallWidthIn?: number | null;
+    overallDepthIn?: number | null;
+    overallHeightIn?: number | null;
+    netWeightLbs?: number | null;
+    diameterIn?: number | null;
+    radiusIn?: number | null;
+    seatHeightIn?: number | null;
+    backHeightIn?: number | null;
+    armHeightIn?: number | null;
+    tableHeightIn?: number | null;
+  } | null;
+  applyFamilyTitle?: boolean;
 }): Promise<{ ok: true } | { ok: false; error: string }> {
   const session = await getPimSession();
   if (!session) return { ok: false, error: "Unauthorized embed session." };
@@ -4220,7 +4391,9 @@ export async function savePortalProductDetail(input: {
         .select({
           id: ecommerce_listings.id,
           globalSku: ecommerce_listings.global_sku,
+          productName: ecommerce_listings.product_name,
           version: ecommerce_listings.version,
+          operatorLockedFields: ecommerce_listings.operator_locked_fields,
           attributes: sku_mappings.attributes,
           skuVersion: sku_mappings.version,
         })
@@ -4233,16 +4406,33 @@ export async function savePortalProductDetail(input: {
       const alu = input.aluminumMsrp
         ? Number(String(input.aluminumMsrp).replace(/[^0-9.-]+/g, ""))
         : null;
+
+      // Write storefront_display_title (never overwrite product_name with display title).
+      const existingLocked = (row.operatorLockedFields as string[] | null) ?? [];
+      const newLocked = mergeLocked(existingLocked, ["storefront_display_title"]);
+
+      const listingSet: Record<string, unknown> = {
+        storefront_display_title: input.storefrontTitle.trim() || null,
+        operator_locked_fields: newLocked,
+        marketing_description: input.description,
+        aluminum_msrp:
+          alu != null && Number.isFinite(alu) ? alu.toFixed(2) : null,
+        updated_at: new Date(),
+        version: row.version + 1,
+      };
+
+      // Infer archetype for table_top slot filtering on material slots.
+      const archetype = inferProductArchetype({
+        productName: input.storefrontTitle || row.productName,
+        globalSku: row.globalSku,
+      });
+      if (!allowsTableTopSlot(archetype)) {
+        listingSet.product_archetype = archetype;
+      }
+
       await db
         .update(ecommerce_listings)
-        .set({
-          product_name: input.storefrontTitle.trim() || undefined,
-          marketing_description: input.description,
-          aluminum_msrp:
-            alu != null && Number.isFinite(alu) ? alu.toFixed(2) : null,
-          updated_at: new Date(),
-          version: row.version + 1,
-        })
+        .set(listingSet)
         .where(eq(ecommerce_listings.id, input.listingId));
 
       const prev = (row.attributes as Record<string, unknown> | null) ?? {};
@@ -4251,7 +4441,6 @@ export async function savePortalProductDetail(input: {
         surface_profile: input.surfaceProfile,
         preserve_wp_gallery: input.preserveWpGallery,
       };
-      // Operator-saved Aluminum becomes the explicit storefront override.
       if (alu != null && Number.isFinite(alu) && alu > 0) {
         nextAttrs.storefront_aluminum_override = alu;
       }
@@ -4265,26 +4454,101 @@ export async function savePortalProductDetail(input: {
         })
         .where(eq(sku_mappings.global_sku, row.globalSku));
 
-      await db
-        .insert(catalog_ship_profiles)
-        .values({
-          global_sku: row.globalSku,
-          weight_lb: input.freight.weightLb || null,
-          length_in: input.freight.lengthIn || null,
-          width_in: input.freight.widthIn || null,
-          height_in: input.freight.heightIn || null,
-        })
-        .onConflictDoUpdate({
-          target: catalog_ship_profiles.global_sku,
-          set: {
-            weight_lb: input.freight.weightLb || null,
-            length_in: input.freight.lengthIn || null,
-            width_in: input.freight.widthIn || null,
-            height_in: input.freight.heightIn || null,
-          },
-        });
+      // ── Freight: only set fields that are provided (non-null); never null out existing. ──
+      const freightSet: Record<string, unknown> = {};
+      let hasFreightField = false;
+      if (input.freight.weightLb) { freightSet.weight_lb = input.freight.weightLb; hasFreightField = true; }
+      if (input.freight.lengthIn) { freightSet.length_in = input.freight.lengthIn; hasFreightField = true; }
+      if (input.freight.widthIn) { freightSet.width_in = input.freight.widthIn; hasFreightField = true; }
+      if (input.freight.heightIn) { freightSet.height_in = input.freight.heightIn; hasFreightField = true; }
+
+      // Auto-derive freight from build dims if freight is empty.
+      const bd = input.buildDims;
+      if (!hasFreightField && bd) {
+        const hasAnyBuild = [bd.overallWidthIn, bd.overallDepthIn, bd.overallHeightIn, bd.diameterIn, bd.netWeightLbs]
+          .some((v) => v != null && Number.isFinite(v) && Number(v) > 0);
+        if (hasAnyBuild) {
+          const derived = deriveFreightFromBuildDims({
+            overallWidthIn: bd.overallWidthIn,
+            overallDepthIn: bd.overallDepthIn,
+            overallHeightIn: bd.overallHeightIn,
+            diameterIn: bd.diameterIn,
+            netWeightLbs: bd.netWeightLbs,
+          });
+          freightSet.weight_lb = String(derived.weightLb);
+          freightSet.length_in = String(derived.lengthIn);
+          freightSet.width_in = String(derived.widthIn);
+          freightSet.height_in = String(derived.heightIn);
+          freightSet.freight_auto_derived = true;
+          hasFreightField = true;
+        }
+      }
+
+      if (hasFreightField) {
+        await db
+          .insert(catalog_ship_profiles)
+          .values({
+            global_sku: row.globalSku,
+            ...freightSet,
+          } as typeof catalog_ship_profiles.$inferInsert)
+          .onConflictDoUpdate({
+            target: catalog_ship_profiles.global_sku,
+            set: freightSet,
+          });
+      }
+
+      // ── Build dims: write numeric FGC columns AND mirror to legacy text. ──
+      if (bd) {
+        const fgcNum: Record<string, unknown> = {};
+        if (bd.overallWidthIn != null) fgcNum.overall_width_in = bd.overallWidthIn;
+        if (bd.overallDepthIn != null) fgcNum.overall_depth_in = bd.overallDepthIn;
+        if (bd.overallHeightIn != null) fgcNum.overall_height_in = bd.overallHeightIn;
+        if (bd.netWeightLbs != null) fgcNum.net_weight_lbs = bd.netWeightLbs;
+        if (bd.diameterIn != null) fgcNum.diameter_in = bd.diameterIn;
+        if (bd.radiusIn != null) fgcNum.radius_in = bd.radiusIn;
+        if (bd.seatHeightIn != null) fgcNum.seat_height_in = bd.seatHeightIn;
+        if (bd.backHeightIn != null) fgcNum.back_height_in = bd.backHeightIn;
+        if (bd.armHeightIn != null) fgcNum.arm_height_in = bd.armHeightIn;
+        if (bd.tableHeightIn != null) fgcNum.table_height_in = bd.tableHeightIn;
+
+        const legacy = mirrorBuildDimsToFgcText(bd);
+        const merged = { ...fgcNum, ...legacy };
+        if (Object.keys(merged).length > 0) {
+          await db
+            .update(finished_goods_catalog)
+            .set(merged)
+            .where(eq(finished_goods_catalog.global_sku, row.globalSku));
+        }
+      }
+
+      // ── Apply family title to siblings sharing the same family key. ──
+      if (input.applyFamilyTitle && input.storefrontTitle.trim()) {
+        const familyKey = row.globalSku.replace(/-(LS|RS)$/i, "");
+        const siblings = await db
+          .select({ id: ecommerce_listings.id, globalSku: ecommerce_listings.global_sku })
+          .from(ecommerce_listings)
+          .where(
+            and(
+              sql`${ecommerce_listings.global_sku} LIKE ${familyKey + "%"}`,
+              isNull(ecommerce_listings.archived_at),
+              sql`${ecommerce_listings.id} != ${input.listingId}`,
+            ),
+          );
+        for (const sib of siblings) {
+          await db
+            .update(ecommerce_listings)
+            .set({
+              storefront_display_title: input.storefrontTitle.trim(),
+              operator_locked_fields: mergeLocked([], ["storefront_display_title"]),
+              updated_at: new Date(),
+            })
+            .where(eq(ecommerce_listings.id, sib.id));
+        }
+      }
     }
     revalidatePath("/embed/admin/master-catalog");
+    revalidatePath("/embed/admin/showroom");
+    revalidatePath("/partner/primeview-handoff");
     return { ok: true };
   } catch (error: unknown) {
     return {
@@ -5043,5 +5307,105 @@ export async function verifyQboCredentialsPairAction(): Promise<
       ok: false,
       error: error instanceof Error ? error.message : "QBO credential pair probe failed",
     };
+  }
+}
+
+/* ───────────────────── Mia Resolution Queue ───────────────────── */
+
+export type MiaResolutionRow = {
+  id: string;
+  conflictType: string;
+  skuA: string | null;
+  skuB: string | null;
+  finishKey: string | null;
+  title: string;
+  why: string;
+  optionA: Record<string, unknown>;
+  optionB: Record<string, unknown>;
+  status: "open" | "resolved" | "dismissed";
+  resolvedChoice: string | null;
+  createdAt: string;
+};
+
+export async function listOpenMiaResolutions(): Promise<
+  { ok: true; items: MiaResolutionRow[] } | { ok: false; error: string }
+> {
+  const session = await getPimSession();
+  if (!session) return { ok: false, error: "Unauthorized embed session." };
+  try {
+    const db = getDb();
+    const rows = await db
+      .select()
+      .from(mia_resolution_items)
+      .where(eq(mia_resolution_items.status, "open"))
+      .orderBy(desc(mia_resolution_items.created_at))
+      .limit(100);
+    return {
+      ok: true,
+      items: rows.map((r) => ({
+        id: r.id,
+        conflictType: r.conflict_type,
+        skuA: r.sku_a,
+        skuB: r.sku_b,
+        finishKey: r.finish_key,
+        title: r.title,
+        why: r.why,
+        optionA: r.option_a,
+        optionB: r.option_b,
+        status: r.status,
+        resolvedChoice: r.resolved_choice,
+        createdAt: r.created_at.toISOString(),
+      })),
+    };
+  } catch (error: unknown) {
+    return { ok: false, error: error instanceof Error ? error.message : "Failed to load Mia resolutions" };
+  }
+}
+
+export async function resolveMiaConflict(input: {
+  id: string;
+  choice: "a" | "b";
+}): Promise<{ ok: true } | { ok: false; error: string }> {
+  const session = await getPimSession();
+  if (!session) return { ok: false, error: "Unauthorized embed session." };
+  try {
+    const db = getDb();
+    const [row] = await db
+      .select()
+      .from(mia_resolution_items)
+      .where(eq(mia_resolution_items.id, input.id))
+      .limit(1);
+    if (!row) return { ok: false, error: "Resolution item not found." };
+    if (row.status !== "open") return { ok: false, error: "Already resolved." };
+
+    await db
+      .update(mia_resolution_items)
+      .set({
+        status: "resolved",
+        resolved_choice: input.choice,
+        resolved_by: session.email,
+        resolved_at: new Date(),
+        updated_at: new Date(),
+      })
+      .where(eq(mia_resolution_items.id, input.id));
+
+    // When retiring the loser SKU, write a sku_aliases row so lookups still resolve.
+    const loserSku = input.choice === "a" ? row.sku_b : row.sku_a;
+    const winnerSku = input.choice === "a" ? row.sku_a : row.sku_b;
+    if (loserSku && winnerSku && loserSku !== winnerSku) {
+      await db
+        .insert(sku_aliases)
+        .values({
+          alias_sku: loserSku,
+          canonical_sku: winnerSku,
+          reason: `mia_resolution:${row.conflict_type}:${row.id}`,
+        })
+        .onConflictDoNothing();
+    }
+
+    revalidatePath("/embed/admin/master-catalog");
+    return { ok: true };
+  } catch (error: unknown) {
+    return { ok: false, error: error instanceof Error ? error.message : "Failed to resolve conflict" };
   }
 }

@@ -6,6 +6,12 @@
 
 import { storefrontTitlePreserveAcronyms } from "@/server/ecommerce/executive-stack-health";
 import { isFreestandingNonSectionalProduct } from "@/server/ecommerce/katana-ssot-bridge";
+import {
+  scrubRecordingNotes,
+  isLikelyOperatorCustomTitle,
+  deriveCleanFamilyTitle,
+} from "@/server/ecommerce/title-clean";
+import { inferProductArchetype } from "@/server/ecommerce/build-dims";
 
 export type SurfaceProfile =
   | "Cushion + Frame"
@@ -37,11 +43,18 @@ export function stripFinBracketsFromTitle(raw: string | null | undefined): strin
   return raw.replace(FIN_BRACKET_RE, " ").replace(/\s{2,}/g, " ").trim();
 }
 
-/** Title Case storefront display title with FIN brackets removed; preserve BH/SH/OD/LED. */
+/**
+ * Storefront display title:
+ * 1. Scrub recording notes & FIN brackets.
+ * 2. If the string looks like an operator custom title (mixed-case), return VERBATIM.
+ * 3. Otherwise derive a clean family title for factory ALL-CAPS strings,
+ *    falling back to storefrontTitlePreserveAcronyms for remaining edge cases.
+ */
 export function storefrontDisplayTitle(raw: string | null | undefined): string {
-  const cleaned = stripFinBracketsFromTitle(raw);
-  if (!cleaned) return "";
-  return storefrontTitlePreserveAcronyms(cleaned);
+  const scrubbed = scrubRecordingNotes(stripFinBracketsFromTitle(raw));
+  if (!scrubbed) return "";
+  if (isLikelyOperatorCustomTitle(scrubbed)) return scrubbed;
+  return deriveCleanFamilyTitle(scrubbed) || storefrontTitlePreserveAcronyms(scrubbed);
 }
 
 /** Format Variations / Facing cell: Simple vs 2 Vars (-LS / -RS). */
@@ -53,7 +66,7 @@ export function formatVariationsFacing(input: {
   productName?: string | null;
   collectionLabel?: string | null;
 }): string {
-  // Heaters / lamps / loungers are freestanding Simple — never sectional facing badges.
+  // Heaters / lamps / loungers / daybeds / tables / etc. are freestanding Simple.
   if (
     isFreestandingNonSectionalProduct({
       productName: input.productName,
@@ -64,6 +77,14 @@ export function formatVariationsFacing(input: {
   ) {
     return "Simple";
   }
+  // Non-sectional archetypes are always Simple regardless of -LS/-RS SKU suffix.
+  const archetype = inferProductArchetype({
+    productName: input.productName,
+    globalSku: input.globalSku,
+    collectionLabel: input.collectionLabel,
+  });
+  if (archetype !== "sectional") return "Simple";
+
   const sku = (input.wooSku || input.globalSku || "").toUpperCase();
   const isFacing = /-(LS|RS)$/i.test(sku);
   const pair = input.hasLsRsPair === true || isFacing || (input.variationCount ?? 0) >= 2;
@@ -128,6 +149,8 @@ export function inferSurfaceProfile(input: {
   if (/\bPOOL\b/.test(hay) && !/\bCUSHION\b|\bLOUNGE CHAIR\b|\bCHAISE\b/.test(hay)) {
     return "Finish / Hardware Only [Heaters, Lamps, Pool]";
   }
+  // Daybeds are Cushion + Frame even when "DEKTON" appears in their name.
+  if (/\bDAYBED\b/.test(hay)) return "Cushion + Frame";
   // Dining / Coffee / Side / Chat / Bar Tables → Dekton Tabletop + Frame (never Cushion)
   if (
     /\bTABLE\b|\bTABLETOP\b|\bDEKTON\b/.test(hay) ||
