@@ -267,7 +267,7 @@ export default function ShippingTaxjarConsole({
 
   return (
     <section
-      className="rounded-2xl border border-white/10 bg-[#111827] p-5"
+      className="rounded-2xl border border-slate-200 bg-white p-5"
       data-testid={`${testIdPrefix}-panel`}
     >
       <div className="flex flex-wrap items-start justify-between gap-3">

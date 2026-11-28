@@ -1,0 +1,410 @@
+/**
+ * Portal black-box activity log + 1-click undo engine.
+ * Additive metal-white-ux-undo-log-and-restore phase.
+ */
+import { and, desc, eq, ilike, inArray, isNull, or } from "drizzle-orm";
+import { getDb } from "@/server/db/client";
+import {
+  catalog_ship_profiles,
+  ecommerce_finish_assets,
+  ecommerce_listings,
+  finished_goods_catalog,
+  mia_resolution_items,
+  portal_audit_log,
+  sku_aliases,
+} from "@/server/db/schema";
+
+export type PortalActorLabel =
+  | "Rob"
+  | "Mia"
+  | "Kian"
+  | "PrimeView Partner"
+  | "System"
+  | "Executive";
+
+export type PortalActionType =
+  | "mia_resolution_applied"
+  | "mia_resolution_reopened"
+  | "product_saved"
+  | "product_approval_changed"
+  | "product_minted"
+  | "finish_saved"
+  | "finish_promoted"
+  | "media_uploaded"
+  | "woo_store_provisioned"
+  | "woo_catalog_pushed"
+  | "audit_undo_executed";
+
+export type PortalEntityType = "product" | "finish" | "resolution" | "woo_sync" | "audit";
+
+export type PortalAuditActor = {
+  email: string | null;
+  label: PortalActorLabel | string;
+};
+
+export type WritePortalAuditInput = {
+  actor: PortalAuditActor;
+  actionType: PortalActionType | string;
+  entityType?: PortalEntityType | string | null;
+  entityId?: string | null;
+  entitySku?: string | null;
+  summary: string;
+  beforeState?: Record<string, unknown>;
+  afterState?: Record<string, unknown>;
+  undoable?: boolean;
+};
+
+const EMAIL_LABELS: Array<{ match: RegExp; label: PortalActorLabel }> = [
+  { match: /mia@/i, label: "Mia" },
+  { match: /rob@|robert@/i, label: "Rob" },
+  { match: /kian@/i, label: "Kian" },
+  { match: /primeview|partner/i, label: "PrimeView Partner" },
+  { match: /system@|ghl-embed@/i, label: "System" },
+];
+
+/** Map session email / name to a human operator label. */
+export function resolvePortalActorLabel(
+  email: string | null | undefined,
+  name?: string | null,
+): PortalActorLabel | string {
+  const blob = `${name ?? ""} ${email ?? ""}`.trim();
+  if (!blob) return "System";
+  for (const row of EMAIL_LABELS) {
+    if (row.match.test(blob)) return row.label;
+  }
+  if (/^rob\b/i.test(blob)) return "Rob";
+  if (/^mia\b/i.test(blob)) return "Mia";
+  if (/^kian\b/i.test(blob)) return "Kian";
+  if (/executive|superadmin/i.test(blob)) return "Executive";
+  return name?.trim() || email?.split("@")[0] || "System";
+}
+
+export async function writePortalAuditEntry(
+  input: WritePortalAuditInput,
+): Promise<{ id: string }> {
+  const db = getDb();
+  const [row] = await db
+    .insert(portal_audit_log)
+    .values({
+      actor_email: input.actor.email,
+      actor_label: input.actor.label,
+      action_type: input.actionType,
+      entity_type: input.entityType ?? null,
+      entity_id: input.entityId ?? null,
+      entity_sku: input.entitySku ?? null,
+      summary: input.summary,
+      before_state: input.beforeState ?? {},
+      after_state: input.afterState ?? {},
+      undoable: input.undoable !== false,
+    })
+    .returning({ id: portal_audit_log.id });
+  if (!row) throw new Error("Failed to write portal_audit_log");
+  return { id: row.id };
+}
+
+export type PortalAuditListFilters = {
+  actorLabel?: string | null;
+  actionType?: string | null;
+  skuQuery?: string | null;
+  limit?: number;
+};
+
+export async function listPortalAuditEntries(filters: PortalAuditListFilters = {}) {
+  const db = getDb();
+  const limit = Math.min(Math.max(filters.limit ?? 100, 1), 500);
+  const clauses = [];
+  if (filters.actorLabel && filters.actorLabel !== "all") {
+    clauses.push(eq(portal_audit_log.actor_label, filters.actorLabel));
+  }
+  if (filters.actionType && filters.actionType !== "all") {
+    clauses.push(eq(portal_audit_log.action_type, filters.actionType));
+  }
+  if (filters.skuQuery?.trim()) {
+    const q = `%${filters.skuQuery.trim()}%`;
+    clauses.push(
+      or(
+        ilike(portal_audit_log.entity_sku, q),
+        ilike(portal_audit_log.summary, q),
+      )!,
+    );
+  }
+  const rows = await db
+    .select()
+    .from(portal_audit_log)
+    .where(clauses.length ? and(...clauses) : undefined)
+    .orderBy(desc(portal_audit_log.created_at))
+    .limit(limit);
+  return rows.map((r) => ({
+    id: r.id,
+    createdAt: r.created_at.toISOString(),
+    actorEmail: r.actor_email,
+    actorLabel: r.actor_label,
+    actionType: r.action_type,
+    entityType: r.entity_type,
+    entityId: r.entity_id,
+    entitySku: r.entity_sku,
+    summary: r.summary,
+    beforeState: r.before_state,
+    afterState: r.after_state,
+    undoable: r.undoable && !r.reverted_at,
+    revertedAt: r.reverted_at?.toISOString() ?? null,
+    revertedBy: r.reverted_by,
+  }));
+}
+
+type ListingPatch = {
+  id?: string;
+  global_sku?: string;
+  woo_sku?: string | null;
+  aluminum_msrp?: string | number | null;
+  steel_msrp?: string | number | null;
+  storefront_display_title?: string | null;
+  product_name?: string | null;
+  marketing_description?: string | null;
+  model_3d_glb_url?: string | null;
+  model_3d_usdz_url?: string | null;
+  [key: string]: unknown;
+};
+
+async function restoreListings(before: Record<string, unknown>): Promise<void> {
+  const db = getDb();
+  const listings = (before.listings ?? before.ecommerce_listings ?? []) as ListingPatch[];
+  if (!Array.isArray(listings)) return;
+  for (const row of listings) {
+    if (!row || typeof row !== "object") continue;
+    const patch: Record<string, unknown> = { updated_at: new Date() };
+    for (const key of [
+      "aluminum_msrp",
+      "steel_msrp",
+      "storefront_display_title",
+      "marketing_description",
+      "model_3d_glb_url",
+      "model_3d_usdz_url",
+    ] as const) {
+      if (key in row) patch[key] = row[key];
+    }
+    if (row.id) {
+      await db
+        .update(ecommerce_listings)
+        .set(patch as never)
+        .where(eq(ecommerce_listings.id, String(row.id)));
+      continue;
+    }
+    if (row.woo_sku) {
+      await db
+        .update(ecommerce_listings)
+        .set(patch as never)
+        .where(eq(ecommerce_listings.woo_sku, String(row.woo_sku)));
+      continue;
+    }
+    if (row.global_sku) {
+      await db
+        .update(ecommerce_listings)
+        .set(patch as never)
+        .where(eq(ecommerce_listings.global_sku, String(row.global_sku)));
+    }
+  }
+}
+
+async function restoreShipProfiles(before: Record<string, unknown>): Promise<void> {
+  const db = getDb();
+  const rows = (before.ship_profiles ?? before.catalog_ship_profiles ?? []) as Array<
+    Record<string, unknown>
+  >;
+  if (!Array.isArray(rows)) return;
+  for (const row of rows) {
+    const sku = String(row.global_sku ?? "");
+    if (!sku) continue;
+    const patch: Record<string, unknown> = { updated_at: new Date() };
+    for (const key of ["length_in", "width_in", "height_in", "weight_lb", "freight_auto_derived"]) {
+      if (key in row) patch[key] = row[key];
+    }
+    await db
+      .update(catalog_ship_profiles)
+      .set(patch as never)
+      .where(eq(catalog_ship_profiles.global_sku, sku));
+  }
+}
+
+async function restoreFinishedGoods(before: Record<string, unknown>): Promise<void> {
+  const db = getDb();
+  const rows = (before.finished_goods ?? before.finished_goods_catalog ?? []) as Array<
+    Record<string, unknown>
+  >;
+  if (!Array.isArray(rows)) return;
+  for (const row of rows) {
+    const sku = String(row.global_sku ?? "");
+    if (!sku) continue;
+    const patch: Record<string, unknown> = { updated_at: new Date() };
+    for (const key of [
+      "overall_width_in",
+      "overall_depth_in",
+      "overall_height_in",
+      "seat_height_in",
+      "diameter_in",
+      "net_weight_lbs",
+    ]) {
+      if (key in row) patch[key] = row[key];
+    }
+    await db
+      .update(finished_goods_catalog)
+      .set(patch as never)
+      .where(eq(finished_goods_catalog.global_sku, sku));
+  }
+}
+
+async function restoreFinishAssets(before: Record<string, unknown>): Promise<void> {
+  const db = getDb();
+  const rows = (before.finish_assets ?? before.ecommerce_finish_assets ?? []) as Array<
+    Record<string, unknown>
+  >;
+  if (!Array.isArray(rows)) return;
+  for (const row of rows) {
+    const sku = String(row.sku ?? "");
+    if (!sku) continue;
+    const patch: Record<string, unknown> = { updated_at: new Date() };
+    for (const key of [
+      "display_name",
+      "texture_2k_url",
+      "swatch_url",
+      "quality_status",
+      "source_type",
+    ]) {
+      if (key in row) patch[key] = row[key];
+    }
+    await db
+      .update(ecommerce_finish_assets)
+      .set(patch as never)
+      .where(eq(ecommerce_finish_assets.sku, sku));
+  }
+}
+
+async function restoreMiaResolution(before: Record<string, unknown>): Promise<void> {
+  const db = getDb();
+  const item = (before.mia_resolution_item ?? before.resolution ?? null) as Record<
+    string,
+    unknown
+  > | null;
+  if (!item?.id) return;
+  await db
+    .update(mia_resolution_items)
+    .set({
+      status: (item.status as "open" | "resolved" | "dismissed") ?? "open",
+      resolved_choice: (item.resolved_choice as string | null) ?? null,
+      resolved_by: (item.resolved_by as string | null) ?? null,
+      resolved_at: item.resolved_at ? new Date(String(item.resolved_at)) : null,
+      before_snapshot: (item.before_snapshot as Record<string, unknown>) ?? {},
+      updated_at: new Date(),
+    })
+    .where(eq(mia_resolution_items.id, String(item.id)));
+
+  const aliasesToRemove = (before.aliases_created ?? []) as Array<{
+    alias_sku: string;
+    canonical_sku: string;
+  }>;
+  for (const a of aliasesToRemove) {
+    await db
+      .delete(sku_aliases)
+      .where(
+        and(
+          eq(sku_aliases.alias_sku, a.alias_sku),
+          eq(sku_aliases.canonical_sku, a.canonical_sku),
+        ),
+      );
+  }
+}
+
+/**
+ * Atomically restore `before_state` for an audit entry and mark it reverted.
+ */
+export async function undoPortalAuditEntry(
+  auditId: string,
+  actor: PortalAuditActor,
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  const db = getDb();
+  const [entry] = await db
+    .select()
+    .from(portal_audit_log)
+    .where(eq(portal_audit_log.id, auditId))
+    .limit(1);
+  if (!entry) return { ok: false, error: "Audit entry not found." };
+  if (!entry.undoable) return { ok: false, error: "This entry is not undoable." };
+  if (entry.reverted_at) return { ok: false, error: "Already undone." };
+
+  const before = (entry.before_state ?? {}) as Record<string, unknown>;
+
+  await restoreListings(before);
+  await restoreShipProfiles(before);
+  await restoreFinishedGoods(before);
+  await restoreFinishAssets(before);
+  await restoreMiaResolution(before);
+
+  // Generic field map: { table, id/sku, fields }
+  const generic = before.entity_restore as
+    | { table?: string; key?: string; keyValue?: string; fields?: Record<string, unknown> }
+    | undefined;
+  if (generic?.table === "mia_resolution_items" && generic.keyValue) {
+    const fieldPatch = { ...(generic.fields ?? {}), updated_at: new Date() };
+    await db
+      .update(mia_resolution_items)
+      .set(fieldPatch as typeof mia_resolution_items.$inferInsert)
+      .where(eq(mia_resolution_items.id, generic.keyValue));
+  }
+
+  await db
+    .update(portal_audit_log)
+    .set({
+      reverted_at: new Date(),
+      reverted_by: actor.label || actor.email || "System",
+    })
+    .where(and(eq(portal_audit_log.id, auditId), isNull(portal_audit_log.reverted_at)));
+
+  await writePortalAuditEntry({
+    actor,
+    actionType: "audit_undo_executed",
+    entityType: "audit",
+    entityId: auditId,
+    entitySku: entry.entity_sku,
+    summary: `Undid: ${entry.summary}`,
+    beforeState: { undone_audit_id: auditId, after_was: entry.after_state },
+    afterState: { restored: before },
+    undoable: false,
+  });
+
+  return { ok: true };
+}
+
+export {
+  diffBeforeAfter,
+  plainEnglishMiaTitle,
+  keepBothPricesGuarantee,
+} from "@/lib/ecommerce/mia-resolution-ui";
+
+/** Capture listing rows for audit before/after. */
+export async function snapshotListingsForSkus(skus: string[]): Promise<ListingPatch[]> {
+  if (skus.length === 0) return [];
+  const db = getDb();
+  const uniq = Array.from(new Set(skus.map((s) => s.trim()).filter(Boolean)));
+  if (uniq.length === 0) return [];
+  const rows = await db
+    .select({
+      id: ecommerce_listings.id,
+      global_sku: ecommerce_listings.global_sku,
+      woo_sku: ecommerce_listings.woo_sku,
+      aluminum_msrp: ecommerce_listings.aluminum_msrp,
+      steel_msrp: ecommerce_listings.steel_msrp,
+      storefront_display_title: ecommerce_listings.storefront_display_title,
+      product_name: ecommerce_listings.product_name,
+      marketing_description: ecommerce_listings.marketing_description,
+      model_3d_glb_url: ecommerce_listings.model_3d_glb_url,
+      model_3d_usdz_url: ecommerce_listings.model_3d_usdz_url,
+    })
+    .from(ecommerce_listings)
+    .where(
+      or(
+        inArray(ecommerce_listings.global_sku, uniq),
+        inArray(ecommerce_listings.woo_sku, uniq),
+      ),
+    );
+  return rows;
+}

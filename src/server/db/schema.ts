@@ -1847,7 +1847,7 @@ export const catalog_ship_profiles = pgTable("catalog_ship_profiles", {
 
 /**
  * Needs Mia Resolution queue — price / Katana / finish-bind conflicts.
- * Additive catalog-dims-pills phase. Never auto-resolve; operator picks A or B.
+ * Additive catalog-dims-pills phase. Never auto-resolve; operator picks A or B (or C keep-both).
  */
 export const mia_resolution_items = pgTable(
   "mia_resolution_items",
@@ -1865,6 +1865,11 @@ export const mia_resolution_items = pgTable(
     resolved_choice: text("resolved_choice"),
     resolved_by: text("resolved_by"),
     resolved_at: timestamp("resolved_at", { withTimezone: true }),
+    /** Snapshot of catalog/aliases state captured at resolve time for undo. */
+    before_snapshot: jsonb("before_snapshot")
+      .$type<Record<string, unknown>>()
+      .notNull()
+      .default({}),
     payload: jsonb("payload").$type<Record<string, unknown>>().notNull().default({}),
     created_at: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
     updated_at: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
@@ -1877,6 +1882,44 @@ export const mia_resolution_items = pgTable(
 );
 
 export type MiaResolutionItemRow = typeof mia_resolution_items.$inferSelect;
+
+/**
+ * Immutable portal black-box activity log with 1-click undo support.
+ * Additive metal-white-ux-undo-log-and-restore phase.
+ */
+export const portal_audit_log = pgTable(
+  "portal_audit_log",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    created_at: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    actor_email: text("actor_email"),
+    actor_label: text("actor_label"),
+    action_type: text("action_type").notNull(),
+    entity_type: text("entity_type"),
+    entity_id: text("entity_id"),
+    entity_sku: text("entity_sku"),
+    summary: text("summary").notNull(),
+    before_state: jsonb("before_state")
+      .$type<Record<string, unknown>>()
+      .notNull()
+      .default({}),
+    after_state: jsonb("after_state")
+      .$type<Record<string, unknown>>()
+      .notNull()
+      .default({}),
+    undoable: boolean("undoable").notNull().default(true),
+    reverted_at: timestamp("reverted_at", { withTimezone: true }),
+    reverted_by: text("reverted_by"),
+  },
+  (table) => [
+    index("portal_audit_log_created_at_idx").on(table.created_at),
+    index("portal_audit_log_actor_label_idx").on(table.actor_label),
+    index("portal_audit_log_action_type_idx").on(table.action_type),
+    index("portal_audit_log_entity_sku_idx").on(table.entity_sku),
+  ],
+);
+
+export type PortalAuditLogRow = typeof portal_audit_log.$inferSelect;
 
 export const productRelationRoleEnum = pgEnum("product_relation_role", [
   "composes_with",

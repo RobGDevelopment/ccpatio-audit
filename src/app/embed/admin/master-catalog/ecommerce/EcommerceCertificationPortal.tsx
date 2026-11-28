@@ -92,13 +92,14 @@ import ExecutiveStackHealthStrip from "./ExecutiveStackHealthStrip";
 import ArchiveImpactModal, { type ArchiveImpactTarget } from "./ArchiveImpactModal";
 import PendingCommitBar, { type StagedPortalChange } from "./PendingCommitBar";
 import MiaResolutionCards from "./MiaResolutionCards";
+import ActivityUndoDrawer from "./ActivityUndoDrawer";
 import WebsiteFamilyCards from "./WebsiteFamilyCards";
 import NewStorefrontProductModal from "./NewStorefrontProductModal";
 import type { StackLayerPill } from "@/server/ecommerce/executive-stack-health";
 import { formatFinishRepeatScaleLabel } from "@/lib/finish-physical-scale";
 import { miaApprovedState } from "@/server/ecommerce/mia-resolution";
 
-type PortalTab = "intake" | "finishes" | "products" | "sync";
+type PortalTab = "products" | "finishes" | "intake" | "needs_review" | "sync";
 type StatusFilter = "all" | "spot_check" | "approved";
 type FinishSubFilter =
   | "all_active"
@@ -184,13 +185,13 @@ const FAMILY_GROUPS = [
 const IMAGE_ACCEPT = "image/jpeg,image/png,image/webp,.jpg,.png,.webp";
 const MEDIA_ACCEPT = `${IMAGE_ACCEPT},.glb,model/gltf-binary`;
 const FINISH_INPUT =
-  "bg-slate-900 border border-slate-600 text-slate-100 placeholder:text-slate-400 focus:border-amber-400";
+  "border border-slate-300 bg-white text-slate-900 placeholder:text-slate-400 focus:border-amber-400";
 
 function chip(active: boolean) {
   return `rounded-full border px-3 py-1.5 text-xs font-semibold transition-all ${
     active
-      ? "border-amber-400 bg-amber-500 text-slate-950"
-      : "border-white/15 bg-white/5 text-slate-300 hover:border-amber-400/50"
+      ? "border-slate-900 bg-slate-900 text-white"
+      : "border-slate-300 bg-white text-slate-600 hover:border-slate-400"
   }`;
 }
 
@@ -312,7 +313,7 @@ function DarkFinishRow({
   }
 
   return (
-    <tr className="border-t border-white/5" data-testid={`finish-row-${asset.sku}`}>
+    <tr className="border-t border-slate-100" data-testid={`finish-row-${asset.sku}`}>
       <td className="px-3 py-2.5">
         <button
           type="button"
@@ -350,23 +351,23 @@ function DarkFinishRow({
             2048px Ready
           </button>
         ) : (
-          <span className="inline-flex rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold text-amber-300">
+          <span className="inline-flex rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold text-slate-600">
             Needs 2048px
           </span>
         )}
       </td>
       <td className="px-3 py-2.5">
         <span
-          className="inline-flex items-center gap-1 font-mono text-[11px] font-semibold text-amber-300"
+          className="inline-flex items-center gap-1 font-mono text-[11px] font-semibold text-slate-600"
           data-testid={`finish-sku-locked-${asset.sku}`}
           title="System-generated SKU — locked"
         >
-          {skuLocked ? <Lock className="h-3 w-3 text-amber-400/70" /> : null}
+          {skuLocked ? <Lock className="h-3 w-3 text-slate-500/70" /> : null}
           <input
             readOnly
             value={asset.sku}
             aria-readonly="true"
-            className="w-32 cursor-not-allowed whitespace-nowrap rounded border border-white/10 bg-[#0b0f17] px-1.5 py-0.5 font-mono text-[11px] text-amber-300"
+            className="w-32 cursor-not-allowed whitespace-nowrap rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 font-mono text-[11px] text-slate-700"
           />
         </span>
       </td>
@@ -388,7 +389,7 @@ function DarkFinishRow({
               value={asset.vendorSku}
               title="Vendor / Mill SKU"
               data-testid={`finish-vendor-${asset.sku}`}
-              className={`w-36 cursor-default rounded px-1.5 py-0.5 font-mono text-[10px] text-sky-200 ${FINISH_INPUT}`}
+              className={`w-36 cursor-default rounded px-1.5 py-0.5 font-mono text-[10px] text-sky-700 ${FINISH_INPUT}`}
             />
           ) : null}
           <span
@@ -629,7 +630,7 @@ function MediaUploadZone({
                     setOpen(false);
                   }}
                 >
-                  <span className="font-mono text-[11px] text-amber-300">{o.sku}</span>
+                  <span className="font-mono text-[11px] text-slate-600">{o.sku}</span>
                   <span className="text-[10px] text-slate-400">
                     {o.kind}: {o.label}
                   </span>
@@ -707,7 +708,8 @@ export default function EcommerceCertificationPortal({
   initialIntake,
 }: Props) {
   const { embedToken } = useEmbedSession();
-  const [tab, setTab] = useState<PortalTab>("intake");
+  const [tab, setTab] = useState<PortalTab>("products");
+  const [activityDrawerOpen, setActivityDrawerOpen] = useState(false);
   const [intakeItems, setIntakeItems] = useState<FinishIntakeView[]>(() => initialIntake ?? []);
   const [intakeError, setIntakeError] = useState<string | null>(null);
   const [intakeLoading, setIntakeLoading] = useState(false);
@@ -954,10 +956,10 @@ export default function EcommerceCertificationPortal({
         {dlqRows.map((row) => (
           <div
             key={row.id}
-            className="flex items-center justify-between gap-2 rounded-lg bg-white/5 px-3 py-2 text-xs"
+            className="flex items-center justify-between gap-2 rounded-lg bg-slate-50 px-3 py-2 text-xs"
           >
             <div className="min-w-0 flex-1">
-              <span className="font-mono text-amber-300">{row.functionId}</span>
+              <span className="font-mono text-slate-600">{row.functionId}</span>
               <span className="ml-2 text-slate-500">{row.eventName}</span>
               <span className="ml-2 text-rose-400 truncate">{row.errorMessage?.slice(0, 60)}</span>
             </div>
@@ -1252,199 +1254,103 @@ export default function EcommerceCertificationPortal({
 
   return (
     <div
-      className="h-[100dvh] max-h-[100dvh] min-h-0 overflow-y-auto overscroll-contain bg-[#0b0f17] pb-24 text-slate-100"
+      className="h-[100dvh] max-h-[100dvh] min-h-0 overflow-y-auto overscroll-contain bg-slate-100 pb-24 text-slate-900"
       data-testid="ecommerce-certification-portal"
     >
       <div className="w-full max-w-none px-5 py-6 xl:px-8">
-        <ExecutiveStackHealthStrip
-          onToast={onToast}
-          initialLayers={initialStackLayers ?? null}
-          onDrawerAction={handleDrawerAction}
-          drawerExtras={dlqDrawerExtras}
-        />
-        <header className="border-b border-white/10 pb-6">
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div className="min-w-0 flex-1">
-              <p className="text-xs font-semibold uppercase tracking-[0.2em] text-amber-400/90">
-                CC PATIO · EXECUTIVE CONTROL PLANE
-              </p>
-              <h1 className="mt-2 text-2xl font-semibold tracking-tight text-white sm:text-3xl">
-                Executive Control Center
-              </h1>
-              <p className="mt-2 max-w-2xl text-sm text-slate-400">
-                Unified dark certification lane — {assets.length} active storefront finishes · locked
-                system SKUs · Mia / Kian / SuperAdmin.
-              </p>
-              <div className="relative mt-2 inline-block">
-                <button
-                  type="button"
-                  onClick={() => setOperatorInfoOpen((v) => !v)}
-                  className="inline-flex items-center gap-1.5 rounded-full bg-amber-500/10 px-2.5 py-1 text-[11px] font-semibold text-amber-200 ring-1 ring-amber-500/20 cursor-pointer hover:bg-amber-500/20"
-                >
-                  <Shield className="h-3.5 w-3.5" />
-                  Rob · Mia · Kian · Executive
-                </button>
-                {operatorInfoOpen ? (
-                  <div
-                    data-testid="operator-info-popover"
-                    className="absolute left-0 top-full z-30 mt-2 w-72 rounded-xl border border-white/10 bg-slate-900 p-4 text-xs text-slate-300 shadow-xl"
-                  >
-                    <p className="font-semibold text-white">Operator Roles</p>
-                    <ul className="mt-2 space-y-1">
-                      <li><span className="font-semibold text-amber-300">Rob</span> — Owner / executive sign-off</li>
-                      <li><span className="font-semibold text-amber-300">Mia</span> — Catalog QA & spot-check approvals</li>
-                      <li><span className="font-semibold text-amber-300">Kian</span> — 3D asset pipeline & finish calibration</li>
-                      <li><span className="font-semibold text-amber-300">Executive</span> — Authorized GHL embed sessions &amp; Superadmin: full portal access, staging push, archive</li>
-                    </ul>
-                    <button
-                      type="button"
-                      onClick={() => setOperatorInfoOpen(false)}
-                      className="mt-3 text-[10px] text-slate-500 hover:text-white"
-                    >
-                      Dismiss
-                    </button>
-                  </div>
-                ) : null}
-              </div>
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/15 px-3 py-1 text-sm font-semibold text-emerald-300 ring-1 ring-emerald-500/30"
-                data-testid="mia-approved-pill"
-                onClick={() => {
-                  setTab("products");
-                  setStatusFilter("approved");
-                  setGuidance(`Filtering ${approvedShown} Mia-approved SOW items.`);
-                }}
-              >
-                <CheckCircle2 className="h-3.5 w-3.5" />
-                Mia Approved {approvedShown} / {sowShown}
-              </button>
-              <button
-                type="button"
-                className="inline-flex items-center gap-1.5 rounded-full bg-sky-500/15 px-3 py-1 text-xs font-semibold text-sky-200 ring-1 ring-sky-500/30"
-                data-testid="storefront-readiness-pill"
-                onClick={() => {
-                  setTab("finishes");
-                  setFinishSubFilter("all_active");
-                  setGuidance("Active finish roster — upload swatches + 2048px textures.");
-                }}
-              >
-                <Activity className="h-3.5 w-3.5" />
-                Storefront Readiness · {assets.length} / {ECOMMERCE_32_FINISH_COUNT} Finishes
-              </button>
-            </div>
+        {/* Row 1: Compact sticky header */}
+        <div className="sticky top-0 z-30 flex h-12 items-center justify-between gap-3 border-b border-slate-200 bg-white px-5">
+          <div className="flex items-center gap-3 min-w-0">
+            <h1 className="text-sm font-semibold text-slate-900 whitespace-nowrap">
+              CC Patio · Storefront Catalog
+            </h1>
+            <span className="hidden sm:inline-flex items-center gap-2 text-[11px] text-slate-500">
+              {purchasableSkuCount} Products · {assets.length} Finishes · {approvedShown} Approved
+            </span>
           </div>
-
-          {guidance ? (
-            <div
-              className="mt-4 flex items-start justify-between gap-3 rounded-xl border border-sky-500/25 bg-sky-500/10 px-4 py-3 text-xs text-sky-100"
-              data-testid="portal-guidance-strip"
-            >
-              <span>{guidance}</span>
-              <button
-                type="button"
-                className="text-sky-200/80 hover:text-white"
-                onClick={() => setGuidance(null)}
-              >
-                Dismiss
-              </button>
-            </div>
-          ) : null}
-
-          <dl className="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-5" data-testid="portal-kpi-cards">
-            {(
-              [
-                ["Parents", parentCount, "parents" as CatalogShapeFilter],
-                ["Variations", variationCount, "variations" as CatalogShapeFilter],
-                ["Simple", simpleCount, "simple" as CatalogShapeFilter],
-                ["Purchasable SKUs", purchasableSkuCount, "purchasable" as CatalogShapeFilter],
-              ] as const
-            ).map(([label, n, shape]) => (
-              <button
-                key={label}
-                type="button"
-                data-testid={`portal-kpi-${shape}`}
-                onClick={() => {
-                  setTab("products");
-                  setCatalogShapeFilter(shape);
-                  setReadinessFilter("none");
-                  setGuidance(`Opened ${label} view.`);
-                }}
-                className="rounded-lg bg-[#111827] px-3 py-2 text-left ring-1 ring-white/10 hover:ring-amber-400/40"
-              >
-                <dt className="text-[11px] uppercase tracking-wide text-slate-500">{label}</dt>
-                <dd className="text-lg font-semibold text-white">{n}</dd>
-              </button>
-            ))}
+          <div className="flex items-center gap-2">
+            {/* Stack Health popover */}
+            <details className="relative">
+              <summary className="cursor-pointer list-none rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-50">
+                Stack Health ▾
+              </summary>
+              <div className="absolute right-0 top-full z-40 mt-1 w-[420px] rounded-xl border border-slate-200 bg-white p-3 shadow-xl">
+                <ExecutiveStackHealthStrip
+                  onToast={onToast}
+                  initialLayers={initialStackLayers ?? null}
+                  onDrawerAction={handleDrawerAction}
+                  drawerExtras={dlqDrawerExtras}
+                />
+              </div>
+            </details>
             <button
               type="button"
-              data-testid="portal-kpi-active-finishes"
-              onClick={() => {
-                setTab("finishes");
-                setFinishSubFilter("all_active");
-                setGuidance("Opened Active Finishes view.");
-              }}
-              className="rounded-lg bg-[#111827] px-3 py-2 text-left ring-1 ring-white/10 hover:ring-amber-400/40"
+              data-testid="portal-activity-log-btn"
+              onClick={() => setActivityDrawerOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
             >
-              <dt className="text-[11px] uppercase tracking-wide text-slate-500">Active Finishes</dt>
-              <dd className="text-lg font-semibold text-white">{assets.length}</dd>
+              <Activity className="h-3.5 w-3.5" />
+              Activity Log &amp; Undo
             </button>
-          </dl>
-        </header>
+          </div>
+        </div>
 
+        {guidance ? (
+          <div
+            className="mx-5 mt-3 flex items-start justify-between gap-3 rounded-xl border border-sky-200 bg-sky-50 px-4 py-3 text-xs text-sky-800"
+            data-testid="portal-guidance-strip"
+          >
+            <span>{guidance}</span>
+            <button
+              type="button"
+              className="text-sky-500 hover:text-sky-700"
+              onClick={() => setGuidance(null)}
+            >
+              Dismiss
+            </button>
+          </div>
+        ) : null}
+
+        {/* Row 2: Sticky underline tabs */}
         <nav
-          className="sticky top-0 z-20 mt-6 flex flex-wrap gap-2 bg-[#0b0f17]/95 py-2 backdrop-blur"
+          className="sticky top-12 z-20 flex items-center gap-0 border-b border-slate-200 bg-white px-5"
           role="tablist"
           data-testid="portal-pill-tabs"
         >
-          <button
-            type="button"
-            role="tab"
-            aria-selected={tab === "intake"}
-            data-testid="portal-tab-intake"
-            onClick={() => setTab("intake")}
-            className={chip(tab === "intake")}
-          >
-            <span className="inline-flex items-center gap-1.5">
-              <ImagePlus className="h-3.5 w-3.5" />
-              Intake &amp; Media Studio
-            </span>
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={tab === "finishes"}
-            data-testid="portal-tab-finishes"
-            onClick={() => setTab("finishes")}
-            className={chip(tab === "finishes")}
-          >
-            <span className="inline-flex items-center gap-1.5">
-              <Palette className="h-3.5 w-3.5" />
-              Certified Finishes &amp; Add-Ons
-            </span>
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={tab === "products"}
-            data-testid="portal-tab-products"
-            onClick={() => setTab("products")}
-            className={chip(tab === "products")}
-          >
-            Certified Products
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={tab === "sync"}
-            data-testid="portal-tab-sync"
-            onClick={() => setTab("sync")}
-            className={chip(tab === "sync")}
-          >
-            WooCommerce Sync &amp; Handoff
-          </button>
+          {([
+            ["products", `Products (${purchasableSkuCount})`, "portal-tab-products"],
+            ["finishes", `Finishes (${assets.length})`, "portal-tab-finishes"],
+            ["intake", "Swatch & Media Studio", "portal-tab-intake"],
+            ["needs_review", null, "portal-tab-needs-review"],
+            ["sync", "WooCommerce Sync", "portal-tab-sync"],
+          ] as const).map(([key, label, testId]) => (
+            <button
+              key={key}
+              type="button"
+              role="tab"
+              aria-selected={tab === key}
+              data-testid={testId}
+              onClick={() => setTab(key as PortalTab)}
+              className={`relative px-4 py-3 text-xs font-semibold transition-colors ${
+                tab === key
+                  ? "text-slate-900 after:absolute after:bottom-0 after:left-0 after:right-0 after:h-0.5 after:bg-slate-900"
+                  : "text-slate-500 hover:text-slate-700"
+              }`}
+            >
+              {key === "needs_review" ? (
+                <span className="inline-flex items-center gap-1.5">
+                  Needs Review
+                  {miaResolutionCount > 0 ? (
+                    <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-amber-100 px-1.5 text-[10px] font-bold text-amber-800">
+                      {miaResolutionCount}
+                    </span>
+                  ) : null}
+                </span>
+              ) : (
+                label
+              )}
+            </button>
+          ))}
         </nav>
 
         {tab === "intake" ? (
@@ -1461,17 +1367,6 @@ export default function EcommerceCertificationPortal({
               <p className="mt-4 flex items-center gap-2 text-xs text-slate-400">
                 <Loader2 className="h-3.5 w-3.5 animate-spin" /> Refreshing intake queue…
               </p>
-            ) : null}
-            {miaResolutionCount > 0 ? (
-              <div className="mt-4">
-                <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-amber-400/90">
-                  Needs Mia Resolution ({miaResolutionCount})
-                </h3>
-                <MiaResolutionCards
-                  onToast={onToast}
-                  onResolved={() => void loadMiaResolutionCount()}
-                />
-              </div>
             ) : null}
             <IntakeMediaStudio
               initialItems={intakeItems}
@@ -1490,11 +1385,19 @@ export default function EcommerceCertificationPortal({
                 setTab3View("all");
               }}
               onOpenMiaResolution={() => {
-                setTab("products");
-                setTab3View("mia_resolution");
+                setTab("needs_review");
               }}
             />
           </>
+        ) : null}
+
+        {tab === "needs_review" ? (
+          <div className="mt-6 px-5 space-y-4" data-testid="portal-panel-needs-review">
+            <MiaResolutionCards
+              onToast={onToast}
+              onResolved={() => void loadMiaResolutionCount()}
+            />
+          </div>
         ) : null}
 
         {tab === "finishes" ? (
@@ -1536,22 +1439,22 @@ export default function EcommerceCertificationPortal({
               {policyInfoOpen ? (
                 <div
                   data-testid="policy-info-popover"
-                  className="absolute left-0 top-full z-30 mt-2 w-96 rounded-xl border border-white/10 bg-slate-900 p-4 text-xs text-slate-300 shadow-xl"
+                  className="absolute left-0 top-full z-30 mt-2 w-96 rounded-xl border border-slate-200 bg-white p-4 text-xs text-slate-700 shadow-xl"
                 >
-                  <p className="font-semibold text-white">Aluminum-Only Storefront Policy</p>
+                  <p className="font-semibold text-slate-900">Aluminum-Only Storefront Policy</p>
                   <p className="mt-2">
                     Only aluminum-frame products are exported to the web storefront.
                     Steel frames carry a +10% surcharge and are excluded from automated
                     WooCommerce sync. This prevents incorrect pricing from reaching customers.
                   </p>
-                  <p className="mt-2 text-slate-400">
+                  <p className="mt-2 text-slate-600">
                     Powder coat finishes (6 active) apply exclusively to the aluminum frame SKUs.
                     Steel variants must be quoted manually.
                   </p>
                   <button
                     type="button"
                     onClick={() => setPolicyInfoOpen(false)}
-                    className="mt-3 text-[10px] text-slate-500 hover:text-white"
+                    className="mt-3 text-[10px] text-slate-500 hover:text-slate-900"
                   >
                     Dismiss
                   </button>
@@ -1562,7 +1465,7 @@ export default function EcommerceCertificationPortal({
               <p className="rounded-lg bg-rose-500/10 p-3 text-xs text-rose-300">{assetsError}</p>
             ) : null}
             {finishSubFilter === "archived" ? (
-              <section className="overflow-hidden rounded-2xl border border-white/10 bg-[#111827]">
+              <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white">
                 <table className="min-w-full text-left text-xs">
                   <tbody>
                     {archivedAssets.length === 0 ? (
@@ -1601,11 +1504,11 @@ export default function EcommerceCertificationPortal({
             ) : null}
             {finishSubFilter === "addons" ? (
               <section
-                className="rounded-2xl border border-white/10 bg-[#111827] p-5"
+                className="rounded-2xl border border-slate-200 bg-white p-5"
                 data-testid="storefront-addons-editor"
               >
-                <h2 className="text-sm font-semibold text-white">Storefront Add-Ons Editor</h2>
-                <p className="mt-1 text-xs text-slate-400">
+                <h2 className="text-sm font-semibold text-slate-900">Storefront Add-Ons Editor</h2>
+                <p className="mt-1 text-xs text-slate-600">
                   Configure purchasable add-on categories for the storefront.
                 </p>
                 <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
@@ -1618,10 +1521,10 @@ export default function EcommerceCertificationPortal({
                   ].map((addon) => (
                     <div
                       key={addon.title}
-                      className="rounded-xl border border-white/10 bg-slate-900/60 p-4"
+                      className="rounded-xl border border-slate-200 bg-slate-50 p-4"
                     >
-                      <h3 className="text-xs font-semibold text-amber-300">{addon.title}</h3>
-                      <p className="mt-1 text-[11px] text-slate-400">{addon.desc}</p>
+                      <h3 className="text-xs font-semibold text-slate-900">{addon.title}</h3>
+                      <p className="mt-1 text-[11px] text-slate-600">{addon.desc}</p>
                     </div>
                   ))}
                 </div>
@@ -1651,15 +1554,15 @@ export default function EcommerceCertificationPortal({
                 return (
                   <section
                     key={group.key}
-                    className="overflow-hidden rounded-2xl border border-white/10 bg-[#111827]"
+                    className="overflow-hidden rounded-2xl border border-slate-200 bg-white"
                     data-testid={`finish-group-${group.key}`}
                   >
-                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 px-4 py-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-4 py-3">
                       <div>
-                        <h2 className="text-sm font-semibold text-white">
+                        <h2 className="text-sm font-semibold text-slate-900">
                           {group.title}{" "}
                           <span
-                            className="text-slate-400"
+                            className="text-slate-500"
                             data-testid={`finish-group-count-${group.key}`}
                           >
                             ({shown.length}/{group.count})
@@ -1687,7 +1590,7 @@ export default function EcommerceCertificationPortal({
                     </div>
                     <div className="overflow-x-auto">
                       <table className="min-w-full text-left text-xs">
-                        <thead className="bg-white/5 text-[10px] uppercase tracking-wide text-slate-500">
+                        <thead className="bg-slate-50 text-[10px] uppercase tracking-wide text-slate-500">
                           <tr>
                             <th className="px-3 py-2">Swatch</th>
                             <th className="px-3 py-2">2048px</th>
@@ -1733,139 +1636,95 @@ export default function EcommerceCertificationPortal({
         ) : null}
 
         {tab === "products" ? (
-          <div className="mt-6 space-y-4" data-testid="portal-panel-products">
-            <div className="flex flex-col gap-3 rounded-2xl border border-white/10 bg-[#111827] p-4">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div className="relative max-w-xl flex-1" data-testid="portal-product-search">
-                  <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
-                  <input
-                    value={search}
-                    onChange={(e) => setSearch(e.target.value)}
-                    placeholder="Search products or FIN-* SKU…"
-                    className="w-full rounded-xl border border-white/10 bg-[#0b0f17] py-2.5 pl-10 pr-3 text-sm text-slate-100 placeholder:text-slate-600"
-                    data-testid="portal-search-input"
-                  />
-                </div>
-                <div className="flex items-center gap-2">
-                  {miaResolutionCount > 0 ? (
-                    <button
-                      type="button"
-                      data-testid="mia-resolution-badge"
-                      onClick={() => setTab3View("mia_resolution")}
-                      className="inline-flex items-center gap-1.5 rounded-full bg-amber-500/15 px-3 py-1 text-xs font-semibold text-amber-200 ring-1 ring-amber-500/30"
-                    >
-                      Needs Mia Resolution ({miaResolutionCount})
-                    </button>
-                  ) : null}
-                  <button
-                    type="button"
-                    data-testid="soft-add-product"
-                    onClick={() => setMintOpen(true)}
-                    className="inline-flex items-center gap-1 rounded-lg border border-amber-400/40 bg-amber-500/20 px-3 py-1.5 text-xs font-semibold text-amber-200 hover:bg-amber-500/30"
-                  >
-                    + New Storefront Product
-                  </button>
-                </div>
+          <div className="mt-6 space-y-4 px-5" data-testid="portal-panel-products">
+            {/* Compact single-row toolbar */}
+            <div
+              className="flex h-11 items-center gap-2 rounded-xl border border-slate-200 bg-white px-3"
+              data-testid="portal-products-toolbar"
+            >
+              <div className="relative w-64" data-testid="portal-product-search">
+                <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                <input
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  placeholder="Search SKU…"
+                  className="h-8 w-full rounded-lg border border-slate-300 bg-white pl-8 pr-2 text-xs text-slate-700 placeholder:text-slate-400"
+                  data-testid="portal-search-input"
+                />
               </div>
-              <div className="flex flex-wrap gap-2" data-testid="portal-tab3-view-toggle">
-                {(
-                  [
-                    ["all", "All Products (Default)"],
-                    ["certified", "Certified & Complete"],
-                    ["needs_attention", "Needs Attention (Amber)"],
-                    ["mia_resolution", `Needs Mia Resolution${miaResolutionCount > 0 ? ` (${miaResolutionCount})` : ""}`],
-                    ["families", "Grouped Website Families"],
-                  ] as const
-                ).map(([key, label]) => (
-                  <button
-                    key={key}
-                    type="button"
-                    data-testid={`tab3-view-${key}`}
-                    onClick={() => setTab3View(key)}
-                    className={chip(tab3View === key)}
-                  >
-                    {label}
-                  </button>
-                ))}
-              </div>
-              <div className="flex flex-wrap gap-2" data-testid="portal-collection-pills">
+              <select
+                value={productTypeFilter}
+                onChange={(e) => setProductTypeFilter(e.target.value as ProductTypeFilter)}
+                className="h-8 rounded-lg border border-slate-300 bg-white px-2 text-xs text-slate-700"
+                data-testid="portal-category-select"
+              >
+                <option value="all">All Categories</option>
+                <option value="sofas">Sofas &amp; Sectionals</option>
+                <option value="chairs">Chairs &amp; Loungers</option>
+                <option value="tables">Tables</option>
+                <option value="ottomans">Ottomans</option>
+                <option value="misc">Daybeds / Umbrellas / Heaters</option>
+              </select>
+              <select
+                value={readinessFilter}
+                onChange={(e) => {
+                  const key = e.target.value as ReadinessFilter;
+                  setReadinessFilter(key);
+                  if (key === "spot_check") setStatusFilter("spot_check");
+                  else if (key === "approved") setStatusFilter("approved");
+                  else setStatusFilter("all");
+                  if (key === "archived") void loadArchivedProducts();
+                }}
+                className="h-8 rounded-lg border border-slate-300 bg-white px-2 text-xs text-slate-700"
+                data-testid="portal-readiness-select"
+              >
+                <option value="none">All Statuses</option>
+                <option value="approved">Certified &amp; Complete</option>
+                <option value="spot_check">Needs Attention</option>
+                <option value="missing_dims">Missing Build/Crate Dims</option>
+                <option value="missing_media">Legacy Media Only</option>
+                <option value="phase2">Needs Spot-Check</option>
+                <option value="archived">Archived</option>
+              </select>
+              {/* Segmented All SKUs | Website Families */}
+              <div className="inline-flex rounded-lg border border-slate-300 bg-white p-0.5">
                 <button
                   type="button"
-                  onClick={() => setCollection("")}
-                  className={chip(!collection)}
+                  data-testid="tab3-view-all"
+                  onClick={() => setTab3View("all")}
+                  className={`rounded-md px-3 py-1 text-[10px] font-semibold transition-colors ${
+                    tab3View !== "families"
+                      ? "bg-slate-900 text-white"
+                      : "text-slate-600 hover:text-slate-900"
+                  }`}
                 >
-                  All collections
+                  All SKUs
                 </button>
-                {collections.map((c) => (
-                  <button
-                    key={c}
-                    type="button"
-                    onClick={() => setCollection(c)}
-                    className={chip(collection === c)}
-                  >
-                    {c}
-                  </button>
-                ))}
+                <button
+                  type="button"
+                  data-testid="tab3-view-families"
+                  onClick={() => setTab3View("families")}
+                  className={`rounded-md px-3 py-1 text-[10px] font-semibold transition-colors ${
+                    tab3View === "families"
+                      ? "bg-slate-900 text-white"
+                      : "text-slate-600 hover:text-slate-900"
+                  }`}
+                >
+                  Website Families
+                </button>
               </div>
-              <div className="flex flex-wrap gap-2" data-testid="portal-product-type-pills">
-                {(
-                  [
-                    ["all", "All Types"],
-                    ["sofas", "Sofas & Sectionals"],
-                    ["chairs", "Chairs & Loungers"],
-                    ["tables", "Tables"],
-                    ["ottomans", "Ottomans"],
-                    ["swings", "Swings"],
-                    ["misc", "Umbrellas, Heaters & Misc"],
-                  ] as const
-                ).map(([key, label]) => (
-                  <button
-                    key={key}
-                    type="button"
-                    data-testid={`portal-product-type-${key}`}
-                    onClick={() => setProductTypeFilter(key)}
-                    className={chip(productTypeFilter === key)}
-                  >
-                    {label}
-                  </button>
-                ))}
-              </div>
-              <div className="flex flex-wrap gap-2" data-testid="portal-readiness-filters">
-                {(
-                  [
-                    ["none", "All readiness"],
-                    ["missing_dims", "Missing Dims"],
-                    ["missing_media", "Missing 3D/Media"],
-                    ["spot_check", "Needs Mia Spot-Check"],
-                    ["approved", "Mia Approved"],
-                    ["archived", `Archived (${archivedProducts.length})`],
-                  ] as const
-                ).map(([key, label]) => (
-                  <button
-                    key={key}
-                    type="button"
-                    data-testid={`portal-readiness-${key}`}
-                    onClick={() => {
-                      setReadinessFilter(key);
-                      if (key === "spot_check") setStatusFilter("spot_check");
-                      else if (key === "approved") setStatusFilter("approved");
-                      else setStatusFilter("all");
-                      if (key === "archived") void loadArchivedProducts();
-                    }}
-                    className={chip(readinessFilter === key)}
-                  >
-                    {label}
-                  </button>
-                ))}
-              </div>
+              <div className="flex-1" />
+              <button
+                type="button"
+                data-testid="soft-add-product"
+                onClick={() => setMintOpen(true)}
+                className="inline-flex items-center gap-1 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800"
+              >
+                + New Product
+              </button>
             </div>
 
-            {tab3View === "mia_resolution" ? (
-              <MiaResolutionCards
-                onToast={onToast}
-                onResolved={() => void loadMiaResolutionCount()}
-              />
-            ) : tab3View === "families" ? (
+            {tab3View === "families" ? (
               <WebsiteFamilyCards
                 rows={productRows.map((row) => ({
                   id: row.id,
@@ -1920,15 +1779,15 @@ export default function EcommerceCertificationPortal({
               </div>
             ) : productRows.length === 0 ? (
               <div
-                className="rounded-2xl border border-white/10 bg-[#111827] px-6 py-12 text-center text-sm text-slate-300"
+                className="rounded-2xl border border-slate-200 bg-white px-6 py-12 text-center text-sm text-slate-500"
                 data-testid="portal-products-empty"
               >
                 0 items match this filter — adjust product type or readiness pills.
               </div>
             ) : (
-              <div className="overflow-x-auto rounded-2xl border border-white/10 bg-[#111827]">
+              <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white">
                 <table className="min-w-full text-left text-sm" data-testid="portal-products-table">
-                  <thead className="bg-white/5 text-[10px] uppercase tracking-wide text-slate-500">
+                  <thead className="bg-slate-50 text-[10px] uppercase tracking-wide text-slate-500">
                     <tr>
                       <th className="px-3 py-2.5">Product Name</th>
                       <th className="px-3 py-2.5">Canonical Hub SKU</th>
@@ -1990,11 +1849,11 @@ export default function EcommerceCertificationPortal({
                       return (
                         <tr
                           key={row.id}
-                          className="border-t border-white/5 text-slate-200"
+                          className="border-t border-slate-100 text-slate-700"
                           data-testid={`product-row-${row.globalSku}`}
                         >
                           <td className="px-3 py-2.5">
-                            <div className="font-medium text-white">
+                            <div className="font-medium text-slate-900">
                               {(row as { storefrontDisplayTitle?: string | null }).storefrontDisplayTitle
                                 || storefrontDisplayTitle(row.productName)
                                 || row.productName}
@@ -2027,12 +1886,12 @@ export default function EcommerceCertificationPortal({
                             ) : null}
                           </td>
                           <td className="px-3 py-2.5">
-                            <span className="inline-flex items-center gap-1 whitespace-nowrap font-mono text-xs text-amber-300">
-                              <Lock className="h-3 w-3 text-amber-400/60" />
+                            <span className="inline-flex items-center gap-1 whitespace-nowrap font-mono text-xs text-slate-600">
+                              <Lock className="h-3 w-3 text-slate-500/60" />
                               {row.globalSku}
                             </span>
                           </td>
-                          <td className="px-3 py-2.5 text-xs text-slate-300">
+                          <td className="px-3 py-2.5 text-xs text-slate-600">
                             {variationsLabel}
                           </td>
                           <td
@@ -2111,7 +1970,7 @@ export default function EcommerceCertificationPortal({
                                         ? "bg-emerald-500/15 text-emerald-300 ring-emerald-500/30"
                                         : state === "amber"
                                           ? "bg-amber-500/15 text-amber-200 ring-amber-500/30"
-                                          : "bg-white/5 text-slate-400 ring-white/10"
+                                          : "bg-slate-50 text-slate-400 ring-slate-200"
                                     }`}
                                   >
                                     {state === "green" ? "Mia Approved ✓" : state === "amber" ? "Approved · Missing" : "Approve"}
@@ -2156,7 +2015,7 @@ export default function EcommerceCertificationPortal({
                               className={
                                 row.miaApproved
                                   ? "rounded-full bg-emerald-500/15 px-2.5 py-1 text-xs font-semibold text-emerald-300 ring-1 ring-emerald-500/30"
-                                  : "rounded-full bg-white/5 px-2.5 py-1 text-xs font-semibold text-slate-400 ring-1 ring-white/10"
+                                  : "rounded-full bg-slate-50 px-2.5 py-1 text-xs font-semibold text-slate-400 ring-1 ring-slate-200"
                               }
                             >
                               {row.miaApproved ? "Mia Approved" : "Approve"}
@@ -2168,7 +2027,7 @@ export default function EcommerceCertificationPortal({
                                 type="button"
                                 data-testid={`edit-details-${row.globalSku}`}
                                 onClick={() => onOpenProductEdit(row)}
-                                className="rounded-lg border border-white/10 bg-white/5 px-2.5 py-1 text-xs font-semibold text-slate-200 hover:border-amber-400/40"
+                                className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-semibold text-slate-700 hover:border-amber-400/40"
                               >
                                 Edit Details
                               </button>
@@ -2199,11 +2058,11 @@ export default function EcommerceCertificationPortal({
             )}
             {readinessFilter === "archived" ? (
               <div
-                className="overflow-x-auto rounded-2xl border border-white/10 bg-[#111827]"
+                className="overflow-x-auto rounded-2xl border border-slate-200 bg-white"
                 data-testid="portal-archived-products"
               >
                 <table className="min-w-full text-left text-sm">
-                  <thead className="bg-white/5 text-[10px] uppercase tracking-wide text-slate-500">
+                  <thead className="bg-slate-50 text-[10px] uppercase tracking-wide text-slate-500">
                     <tr>
                       <th className="px-3 py-2.5">Product</th>
                       <th className="px-3 py-2.5">SKU</th>
@@ -2220,9 +2079,9 @@ export default function EcommerceCertificationPortal({
                       </tr>
                     ) : (
                       archivedProducts.map((p) => (
-                        <tr key={p.id} className="border-t border-white/5 text-slate-200">
+                        <tr key={p.id} className="border-t border-slate-100 text-slate-700">
                           <td className="px-3 py-2.5">{p.productName}</td>
-                          <td className="px-3 py-2.5 font-mono text-xs text-amber-300">
+                          <td className="px-3 py-2.5 font-mono text-xs text-slate-600">
                             {p.globalSku}
                           </td>
                           <td className="px-3 py-2.5 text-xs text-slate-400">
@@ -2290,7 +2149,7 @@ export default function EcommerceCertificationPortal({
               }))}
             />
 
-            <section className="rounded-2xl border border-white/10 bg-[#111827] p-5">
+            <section className="rounded-2xl border border-slate-200 bg-white p-5">
               <h2 className="text-sm font-semibold uppercase tracking-wide text-slate-400">
                 1-click artifacts
               </h2>
@@ -2305,14 +2164,14 @@ export default function EcommerceCertificationPortal({
                 </a>
                 <a
                   href={downloadUrls?.spec ?? "#"}
-                  className="inline-flex items-center justify-center gap-2 rounded-lg bg-white/10 px-4 py-3 text-sm font-semibold text-white ring-1 ring-white/15 hover:bg-white/15"
+                  className="inline-flex items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-3 text-sm font-semibold text-slate-700 hover:bg-slate-50"
                 >
                   <Download className="h-4 w-4" />
                   Download Live Technical Handoff Spec (.md)
                 </a>
                 <a
                   href={downloadUrls?.swatches ?? "#"}
-                  className="inline-flex items-center justify-center gap-2 rounded-lg bg-white/10 px-4 py-3 text-sm font-semibold text-white ring-1 ring-white/15 hover:bg-white/15"
+                  className="inline-flex items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-3 text-sm font-semibold text-slate-700 hover:bg-slate-50"
                 >
                   <Download className="h-4 w-4" />
                   Download {ECOMMERCE_32_FINISH_COUNT} Active Finishes Manifest (.json)
@@ -2320,7 +2179,7 @@ export default function EcommerceCertificationPortal({
               </div>
             </section>
 
-            <section className="rounded-2xl border border-white/10 bg-[#111827] p-5">
+            <section className="rounded-2xl border border-slate-200 bg-white p-5">
               <h2 className="text-sm font-semibold uppercase tracking-wide text-slate-400">
                 WooCommerce Staging Sync
               </h2>
@@ -2378,7 +2237,7 @@ export default function EcommerceCertificationPortal({
                               setSyncSkuOpen(false);
                             }}
                           >
-                            <span className="font-mono text-[11px] text-amber-300">{o.sku}</span>
+                            <span className="font-mono text-[11px] text-slate-600">{o.sku}</span>
                             <span className="text-[10px] text-slate-400">{o.label}</span>
                           </button>
                         </li>
@@ -2417,7 +2276,7 @@ export default function EcommerceCertificationPortal({
                     const result = await runWooProbe();
                     onToast(result.ok ? `Connected to ${result.host}` : result.reason);
                   }}
-                  className="rounded-xl border border-white/10 bg-white/5 px-3 py-1.5 text-xs font-semibold text-slate-200"
+                  className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-700"
                 >
                   Test Woo Connection
                 </button>
@@ -2437,7 +2296,7 @@ export default function EcommerceCertificationPortal({
                       onToast("Could not copy diagnostic — clipboard blocked");
                     }
                   }}
-                  className="inline-flex items-center gap-1 rounded-xl border border-white/10 bg-white/5 px-3 py-1.5 text-xs font-semibold text-slate-200"
+                  className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-700"
                 >
                   <Copy className="h-3.5 w-3.5" />
                   Copy Diagnostic Report for PrimeView
@@ -2524,7 +2383,7 @@ export default function EcommerceCertificationPortal({
                     }
                     setDryRunJson(JSON.stringify(preview.preview, null, 2));
                   }}
-                  className="rounded-xl border border-white/10 bg-white/5 px-3 py-1.5 text-xs font-semibold text-slate-200"
+                  className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-700"
                 >
                   Dry Run Payload Preview
                 </button>
@@ -2538,7 +2397,7 @@ export default function EcommerceCertificationPortal({
                     }
                     window.open(link.url, "_blank", "noopener,noreferrer");
                   }}
-                  className="rounded-xl border border-white/10 bg-white/5 px-3 py-1.5 text-xs font-semibold text-slate-200"
+                  className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-700"
                 >
                   Open Partner Handoff
                   <ExternalLink className="ml-1 inline h-3 w-3" />
@@ -2550,7 +2409,7 @@ export default function EcommerceCertificationPortal({
                 </p>
               ) : null}
               {dryRunJson ? (
-                <pre className="mt-3 max-h-64 overflow-auto rounded-xl bg-[#0b0f17] p-3 text-[11px] text-slate-300 ring-1 ring-white/10">
+                <pre className="mt-3 max-h-64 overflow-auto rounded-xl bg-slate-50 p-3 text-[11px] text-slate-700 ring-1 ring-slate-200">
                   {dryRunJson}
                 </pre>
               ) : null}
@@ -2564,7 +2423,7 @@ export default function EcommerceCertificationPortal({
                     value={webhookUrl}
                     onChange={(e) => setWebhookUrl(e.target.value)}
                     data-testid="webhook-url-box"
-                    className="flex-1 rounded-xl border border-white/10 bg-[#0b0f17] px-3 py-2 font-mono text-xs text-slate-300"
+                    className="flex-1 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 font-mono text-xs text-slate-700"
                   />
                   <button
                     type="button"
@@ -2572,7 +2431,7 @@ export default function EcommerceCertificationPortal({
                       await navigator.clipboard.writeText(webhookUrl);
                       onToast("Webhook URL copied");
                     }}
-                    className="inline-flex items-center gap-1 rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-xs font-semibold text-slate-200"
+                    className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-700"
                   >
                     <Copy className="h-3.5 w-3.5" />
                     Copy
@@ -2616,8 +2475,13 @@ export default function EcommerceCertificationPortal({
         onCreated={() => {
           onListingsChange([...listings]);
           setTab("products");
-          setTab3View("all");
+          setTab3View("all" as "all" | "certified" | "needs_attention" | "families" | "mia_resolution");
         }}
+      />
+      <ActivityUndoDrawer
+        open={activityDrawerOpen}
+        onClose={() => setActivityDrawerOpen(false)}
+        onToast={onToast}
       />
       {lightboxAsset ? (
         <FullResImageLightbox

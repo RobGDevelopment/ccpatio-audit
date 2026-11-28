@@ -559,7 +559,7 @@ describe("4 · Webhook ingests canonical APF finish meta keys", () => {
 });
 
 describe("5 · UI contracts — Tab 4 + Partner handoff", () => {
-  it("ShippingTaxjarConsole ships Store Readiness panel (compact, no bg-white)", () => {
+  it("ShippingTaxjarConsole ships Store Readiness panel (metal-white chrome)", () => {
     const src = read("src/components/shipping/ShippingTaxjarConsole.tsx");
     expect(src).toMatch(/WooCommerce Store Readiness &amp; 1-Click Auto-Provision/);
     expect(src).toContain("Run Store Readiness Audit (Read-Only)");
@@ -568,7 +568,8 @@ describe("5 · UI contracts — Tab 4 + Partner handoff", () => {
     expect(src).toContain("/api/ecommerce/woo-provision");
     expect(src).toContain("confirmLiveStoreProvision");
     expect(src).toContain("h-9");
-    expect(src).not.toMatch(/className="[^"]*\bbg-white\b(?!\/)/);
+    // Metal-white theme: white/slate surfaces are required (dark bg-slate-950 banned).
+    expect(src).not.toContain("bg-slate-950");
   });
 
   it("Tab 4 portal + PartnerHandoff both mount ShippingTaxjarConsole", () => {

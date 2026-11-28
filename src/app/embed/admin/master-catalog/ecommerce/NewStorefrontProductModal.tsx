@@ -126,10 +126,10 @@ export default function NewStorefrontProductModal({
       role="dialog"
       aria-modal="true"
     >
-      <div className="max-h-[92vh] w-full max-w-3xl overflow-y-auto rounded-2xl border border-white/10 bg-[#0b0f17] shadow-2xl">
-        <header className="flex items-start justify-between gap-3 border-b border-white/10 px-5 py-4">
+      <div className="max-h-[92vh] w-full max-w-3xl overflow-y-auto rounded-2xl border border-slate-200 bg-white shadow-2xl">
+        <header className="flex items-start justify-between gap-3 border-b border-slate-200 px-5 py-4">
           <div>
-            <h2 className="text-sm font-semibold uppercase tracking-wide text-amber-300">
+            <h2 className="text-sm font-semibold uppercase tracking-wide text-slate-700">
               New Storefront Product · FIN-* Mint
             </h2>
             <p className="mt-1 text-xs text-slate-400">
@@ -140,7 +140,7 @@ export default function NewStorefrontProductModal({
           <button
             type="button"
             onClick={onClose}
-            className="rounded-md border border-white/15 p-1.5 text-slate-400 hover:text-white"
+            className="rounded-md border border-slate-300 p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-900"
             aria-label="Close"
           >
             <X className="h-4 w-4" />
@@ -155,7 +155,7 @@ export default function NewStorefrontProductModal({
                 data-testid="mint-collection"
                 value={collectionCode}
                 onChange={(e) => setCollectionCode(e.target.value)}
-                className="mt-0.5 h-9 w-full rounded border border-slate-600 bg-slate-900 px-2 text-xs text-slate-100"
+                className="mt-0.5 h-9 w-full rounded border border-slate-300 bg-white px-2 text-xs text-slate-900"
               >
                 {STOREFRONT_COLLECTIONS.map((c) => (
                   <option key={c.code} value={c.code}>
@@ -172,7 +172,7 @@ export default function NewStorefrontProductModal({
                   data-testid="mint-custom-collection"
                   value={customCollection}
                   onChange={(e) => setCustomCollection(e.target.value.toUpperCase())}
-                  className="mt-0.5 h-9 w-full rounded border border-slate-600 bg-slate-900 px-2 font-mono text-xs text-slate-100"
+                  className="mt-0.5 h-9 w-full rounded border border-slate-300 bg-white px-2 font-mono text-xs text-slate-900"
                 />
               </label>
             ) : null}
@@ -182,7 +182,7 @@ export default function NewStorefrontProductModal({
                 data-testid="mint-archetype"
                 value={archetype}
                 onChange={(e) => setArchetype(e.target.value as ProductArchetype)}
-                className="mt-0.5 h-9 w-full rounded border border-slate-600 bg-slate-900 px-2 text-xs text-slate-100"
+                className="mt-0.5 h-9 w-full rounded border border-slate-300 bg-white px-2 text-xs text-slate-900"
               >
                 {ARCHETYPES.map((a) => (
                   <option key={a} value={a}>
@@ -198,7 +198,7 @@ export default function NewStorefrontProductModal({
                 value={familyTitle}
                 onChange={(e) => setFamilyTitle(e.target.value)}
                 placeholder="e.g. Bravada Ottoman"
-                className="mt-0.5 h-9 w-full max-w-md rounded border border-slate-600 bg-slate-900 px-2 text-xs text-slate-100"
+                className="mt-0.5 h-9 w-full max-w-md rounded border border-slate-300 bg-white px-2 text-xs text-slate-900"
               />
             </label>
             <label className="text-[10px] font-semibold uppercase tracking-wide text-slate-500 sm:col-span-2">
@@ -207,7 +207,7 @@ export default function NewStorefrontProductModal({
                 data-testid="mint-surface-profile"
                 value={surfaceProfile}
                 onChange={(e) => setSurfaceProfile(e.target.value as SurfaceProfile)}
-                className="mt-0.5 h-9 w-full max-w-md rounded border border-slate-600 bg-slate-900 px-2 text-xs text-slate-100"
+                className="mt-0.5 h-9 w-full max-w-md rounded border border-slate-300 bg-white px-2 text-xs text-slate-900"
               >
                 {SURFACE_PROFILE_OPTIONS.map((s) => (
                   <option key={s} value={s}>
@@ -223,7 +223,7 @@ export default function NewStorefrontProductModal({
                 rows={3}
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
-                className="mt-0.5 max-h-24 w-full rounded border border-slate-600 bg-slate-900 px-2 py-1.5 text-xs text-slate-100"
+                className="mt-0.5 max-h-24 w-full rounded border border-slate-300 bg-white px-2 py-1.5 text-xs text-slate-900"
               />
             </label>
           </div>
@@ -238,7 +238,7 @@ export default function NewStorefrontProductModal({
                   type="button"
                   data-testid="mint-add-simple"
                   onClick={() => addVariation("simple")}
-                  className="inline-flex items-center gap-1 rounded-lg border border-white/15 px-2 py-1 text-[10px] font-semibold text-slate-200"
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-2 py-1 text-[10px] font-semibold text-slate-600"
                 >
                   <Plus className="h-3 w-3" /> Simple
                 </button>
@@ -246,7 +246,7 @@ export default function NewStorefrontProductModal({
                   type="button"
                   data-testid="mint-add-size"
                   onClick={() => addVariation("size")}
-                  className="inline-flex items-center gap-1 rounded-lg border border-white/15 px-2 py-1 text-[10px] font-semibold text-slate-200"
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-2 py-1 text-[10px] font-semibold text-slate-600"
                 >
                   <Plus className="h-3 w-3" /> Size
                 </button>
@@ -254,7 +254,7 @@ export default function NewStorefrontProductModal({
                   type="button"
                   data-testid="mint-add-handed"
                   onClick={() => addVariation("handed")}
-                  className="inline-flex items-center gap-1 rounded-lg border border-amber-400/40 px-2 py-1 text-[10px] font-semibold text-amber-200"
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-900 px-2 py-1 text-[10px] font-semibold text-slate-900"
                 >
                   <Plus className="h-3 w-3" /> Left / Right
                 </button>
@@ -264,11 +264,11 @@ export default function NewStorefrontProductModal({
               {variations.map((v, idx) => (
                 <div
                   key={v.id}
-                  className="rounded-xl border border-white/10 bg-slate-900/60 p-3"
+                  className="rounded-xl border border-slate-200 bg-slate-50 p-3"
                   data-testid={`mint-variation-${idx}`}
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <p className="font-mono text-[11px] text-amber-300">{liveSkus[idx]}</p>
+                    <p className="font-mono text-[11px] text-slate-600">{liveSkus[idx]}</p>
                     {v.kind === "handed" ? (
                       <select
                         value={v.facing ?? "LS"}
@@ -284,7 +284,7 @@ export default function NewStorefrontProductModal({
                             ),
                           )
                         }
-                        className="h-8 rounded border border-slate-600 bg-slate-950 px-2 text-[11px] text-slate-100"
+                        className="h-8 rounded border border-slate-300 bg-white px-2 text-[11px] text-slate-900"
                       >
                         <option value="LS">Left-Side (-LS)</option>
                         <option value="RS">Right-Side (-RS)</option>
@@ -322,7 +322,7 @@ export default function NewStorefrontProductModal({
                               ),
                             );
                           }}
-                          className="mt-0.5 block h-8 w-16 rounded border border-slate-600 bg-slate-950 px-1 text-center font-mono text-[11px] text-slate-100 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                          className="mt-0.5 block h-8 w-16 rounded border border-slate-300 bg-white px-1 text-center font-mono text-[11px] text-slate-900 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
                         />
                       </label>
                     ))}
@@ -333,11 +333,11 @@ export default function NewStorefrontProductModal({
           </div>
         </div>
 
-        <footer className="flex items-center justify-end gap-2 border-t border-white/10 px-5 py-3">
+        <footer className="flex items-center justify-end gap-2 border-t border-slate-200 px-5 py-3">
           <button
             type="button"
             onClick={onClose}
-            className="rounded-lg border border-white/15 px-3 py-2 text-xs font-semibold text-slate-300"
+            className="rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-600"
           >
             Cancel
           </button>
@@ -346,7 +346,7 @@ export default function NewStorefrontProductModal({
             data-testid="mint-save"
             disabled={busy || !familyTitle.trim()}
             onClick={save}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-amber-500 px-3 py-2 text-xs font-semibold text-slate-950 disabled:opacity-50"
+            className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-2 text-xs font-semibold text-white disabled:opacity-50"
           >
             {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
             Mint FIN-* &amp; Save

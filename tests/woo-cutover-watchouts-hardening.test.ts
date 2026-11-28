@@ -898,7 +898,8 @@ describe("6 · UI + route contracts", () => {
     expect(src).toContain("Pull 3D (.glb) Models from WooCommerce");
     expect(src).toContain("/api/ecommerce/woo-harvest-3d");
     expect(src).toContain("allowHarvest3d");
-    expect(src).not.toMatch(/className="[^"]*\bbg-white\b(?!\/)/);
+    // Metal-white theme allows bg-white cards; ban dark walls.
+    expect(src).not.toContain("bg-slate-950");
   });
 
   it("Tab 4 enables harvest; partner portal disables", () => {

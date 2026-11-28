@@ -108,16 +108,17 @@ describe("2 · Source layout contracts — Tabs 1/2/4", () => {
     expect(portal).toContain("Push Certified Catalog to WooCommerce");
   });
 
-  it("zero bg-white upload CTAs in Tab 1–4 portal surfaces", () => {
+  it("metal-white portal surfaces (no dark slate-950 walls)", () => {
     const portal = read(
       "src/app/embed/admin/master-catalog/ecommerce/EcommerceCertificationPortal.tsx",
     );
     const intake = read(
       "src/app/embed/admin/master-catalog/ecommerce/IntakeMediaStudio.tsx",
     );
-    // Soft white translucent chips are ok; solid bg-white buttons are not.
-    expect(portal).not.toMatch(/className="[^"]*\bbg-white\b(?!\/)/);
-    expect(intake).not.toMatch(/className="[^"]*\bbg-white\b(?!\/)/);
+    // Metal-white theme: white/slate-100 cards are the design system; dark walls banned.
+    expect(portal).not.toContain("bg-slate-950");
+    expect(portal).not.toContain("bg-[#0b0f17]");
+    expect(intake).not.toContain("bg-slate-950");
   });
 });
 

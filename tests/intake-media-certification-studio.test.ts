@@ -134,18 +134,20 @@ describe("intake-media-certification-studio", () => {
     expect(paths.thumb).toBe("finishes/FAB-CAB-CLA/FAB-CAB-CLA-cabana-classic-512.jpg");
   });
 
-  it("4-tab portal defaults to intake; labels + crop overlay + approve wired", () => {
+  it("5-tab metal-white portal defaults to products; studio + crop overlay wired", () => {
     const portal = read(
       "src/app/embed/admin/master-catalog/ecommerce/EcommerceCertificationPortal.tsx",
     );
-    expect(portal).toMatch(/PortalTab\s*=\s*\"intake\"\s*\|\s*\"finishes\"\s*\|\s*\"products\"\s*\|\s*\"sync\"/);
-    expect(portal).toMatch(/useState(?:<PortalTab>)?\(\"intake\"\)/);
+    expect(portal).toMatch(
+      /PortalTab\s*=\s*\"products\"\s*\|\s*\"finishes\"\s*\|\s*\"intake\"\s*\|\s*\"needs_review\"\s*\|\s*\"sync\"/,
+    );
+    expect(portal).toMatch(/useState(?:<PortalTab>)?\(\"products\"\)/);
     expect(portal).toContain("portal-tab-intake");
-    expect(portal).toMatch(/Intake &amp; Media Studio|Intake & Media Studio/);
-    expect(portal).toMatch(/Certified Finishes &amp; Add-Ons|Certified Finishes & Add-Ons/);
-    expect(portal).toContain("Certified Products");
-    expect(portal).toMatch(/WooCommerce Sync &amp; Handoff|WooCommerce Sync & Handoff/);
-    expect(portal).toContain("Rob · Mia · Kian · Executive");
+    expect(portal).toContain("portal-tab-needs-review");
+    expect(portal).toMatch(/Swatch &amp; Media Studio|Swatch & Media Studio/);
+    expect(portal).toContain("portal-tab-products");
+    expect(portal).toMatch(/WooCommerce Sync/);
+    expect(portal).toContain("portal-activity-log-btn");
     expect(portal).toContain("sync-sku-combobox");
     expect(portal).toContain("certified-gate-note");
 
@@ -207,10 +209,12 @@ describe("intake-media-certification-studio", () => {
     );
   });
 
-  it("e2e specs expect intake default tab", () => {
+  it("e2e specs cover 5-tab metal-white portal with studio tab", () => {
     const two = read("tests/e2e/ecommerce-two-tab.spec.ts");
     expect(two).toContain("portal-tab-intake");
-    expect(two).toContain("portal-panel-intake");
+    expect(two).toContain("portal-tab-needs-review");
+    expect(two).toContain("portal-tab-products");
+    expect(two).toContain("portal-activity-log-btn");
     const scroll = read("tests/e2e/ecommerce-portal-scroll-drawer.spec.ts");
     expect(scroll).toContain("portal-tab-finishes");
   });

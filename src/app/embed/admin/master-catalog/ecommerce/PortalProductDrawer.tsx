@@ -253,27 +253,27 @@ export default function PortalProductDrawer({
   }
 
   const inputClass =
-    "mt-0.5 w-full rounded-lg border border-slate-600 bg-slate-900 px-3 py-2 text-sm text-slate-100 placeholder:text-slate-400 focus:border-amber-400 focus:outline-none";
-  const optionClass = "bg-slate-900 text-slate-100";
+    "mt-0.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-slate-500 focus:outline-none";
+  const optionClass = "bg-white text-slate-900";
 
   return (
     <div className="fixed inset-0 z-50 flex justify-end" data-testid="portal-product-drawer">
       <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" onClick={onClose} />
-      <div className="relative flex h-full w-full max-w-2xl flex-col border-l border-white/10 bg-[#0b0f17] text-slate-100 shadow-2xl">
-        <header className="flex items-start justify-between gap-3 border-b border-white/10 bg-[#111827] px-5 py-4">
+      <div className="relative flex h-full w-full max-w-2xl flex-col border-l border-slate-200 bg-white text-slate-900 shadow-2xl">
+        <header className="flex items-start justify-between gap-3 border-b border-slate-200 bg-slate-50 px-5 py-4">
           <div className="min-w-0">
-            <p className="text-[10px] font-semibold uppercase tracking-[0.18em] text-amber-400/90">
+            <p className="text-[10px] font-semibold uppercase tracking-[0.18em] text-slate-500">
               Edit Details · 3D &amp; Gallery Studio
             </p>
-            <h2 className="mt-1 truncate text-lg font-semibold text-white">
+            <h2 className="mt-1 truncate text-lg font-semibold text-slate-900">
               {detail?.storefrontTitle || sku}
             </h2>
-            <p className="mt-1 whitespace-nowrap font-mono text-[11px] text-amber-300/90">{sku}</p>
+            <p className="mt-1 whitespace-nowrap font-mono text-[11px] text-slate-600">{sku}</p>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="rounded-full p-2 text-slate-400 hover:bg-white/10 hover:text-white"
+            className="rounded-full p-2 text-slate-400 hover:bg-slate-200 hover:text-slate-900"
             aria-label="Close"
           >
             <X className="h-5 w-5" />
@@ -344,7 +344,7 @@ export default function PortalProductDrawer({
                   Factory name: {detail.factoryName}
                   {" · "}Preserve acronyms BH / SH / OD / LED
                 </p>
-                <label className="mt-2 flex items-start gap-2 text-xs text-slate-300">
+                <label className="mt-2 flex items-start gap-2 text-xs text-slate-700">
                   <input
                     type="checkbox"
                     checked={applyFamilyTitle}

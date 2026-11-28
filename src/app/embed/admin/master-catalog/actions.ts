@@ -2372,7 +2372,8 @@ export async function toggleMiaApproval(
     .where(eq(sku_mappings.global_sku, globalSku))
     .limit(1);
   if (!row) return { ok: false, error: "SKU not found." };
-  const next = writeMiaApproval(row.attributes as Record<string, unknown>, approved);
+  const prevAttrs = (row.attributes as Record<string, unknown>) ?? {};
+  const next = writeMiaApproval(prevAttrs, approved);
   await db
     .update(sku_mappings)
     .set({
@@ -2389,6 +2390,39 @@ export async function toggleMiaApproval(
     field: "attributes.mia_phase1_approved",
     newValue: String(approved),
   });
+  try {
+    const { writePortalAuditEntry, resolvePortalActorLabel } = await import(
+      "@/server/ecommerce/portal-audit-log"
+    );
+    await writePortalAuditEntry({
+      actor: {
+        email: session.email,
+        label: resolvePortalActorLabel(session.email, session.name),
+      },
+      actionType: "product_approval_changed",
+      entityType: "product",
+      entityId: globalSku,
+      entitySku: globalSku,
+      summary: approved
+        ? `Marked ${globalSku} Mia Approved`
+        : `Removed Mia Approval from ${globalSku}`,
+      beforeState: {
+        attributes: {
+          mia_phase1_approved: prevAttrs.mia_phase1_approved ?? false,
+          mia_approved_at: prevAttrs.mia_approved_at ?? null,
+        },
+      },
+      afterState: {
+        attributes: {
+          mia_phase1_approved: next.mia_phase1_approved ?? false,
+          mia_approved_at: next.mia_approved_at ?? null,
+        },
+      },
+      undoable: true,
+    });
+  } catch {
+    // Audit table may be mid-migration in local sandboxes — never block approval.
+  }
   return { ok: true, approvedAt: approved ? String(next.mia_approved_at) : null };
 }
 
@@ -4573,6 +4607,41 @@ export async function savePortalProductDetail(input: {
             .where(eq(ecommerce_listings.id, sib.id));
         }
       }
+
+      try {
+        const { writePortalAuditEntry, resolvePortalActorLabel } = await import(
+          "@/server/ecommerce/portal-audit-log"
+        );
+        await writePortalAuditEntry({
+          actor: {
+            email: session.email,
+            label: resolvePortalActorLabel(session.email, session.name),
+          },
+          actionType: "product_saved",
+          entityType: "product",
+          entityId: input.listingId,
+          entitySku: row.globalSku,
+          summary: `Saved product detail for ${row.globalSku}`,
+          beforeState: {
+            listings: [
+              {
+                id: row.id,
+                global_sku: row.globalSku,
+                product_name: row.productName,
+              },
+            ],
+          },
+          afterState: {
+            storefront_display_title: input.storefrontTitle.trim() || null,
+            aluminum_msrp: input.aluminumMsrp,
+            freight: input.freight,
+            buildDims: input.buildDims ?? null,
+          },
+          undoable: true,
+        });
+      } catch {
+        // Audit table may be mid-migration — never block product save.
+      }
     }
     revalidatePath("/embed/admin/master-catalog");
     revalidatePath("/embed/admin/showroom");
@@ -5441,9 +5510,44 @@ export async function listOpenMiaResolutions(): Promise<
   }
 }
 
+export async function listResolvedMiaResolutions(): Promise<
+  { ok: true; items: MiaResolutionRow[] } | { ok: false; error: string }
+> {
+  const session = await getPimSession();
+  if (!session) return { ok: false, error: "Unauthorized embed session." };
+  try {
+    const db = getDb();
+    const rows = await db
+      .select()
+      .from(mia_resolution_items)
+      .where(eq(mia_resolution_items.status, "resolved"))
+      .orderBy(desc(mia_resolution_items.updated_at))
+      .limit(200);
+    return {
+      ok: true,
+      items: rows.map((r) => ({
+        id: r.id,
+        conflictType: r.conflict_type,
+        skuA: r.sku_a,
+        skuB: r.sku_b,
+        finishKey: r.finish_key,
+        title: r.title,
+        why: r.why,
+        optionA: r.option_a,
+        optionB: r.option_b,
+        status: r.status,
+        resolvedChoice: r.resolved_choice,
+        createdAt: r.created_at.toISOString(),
+      })),
+    };
+  } catch (error: unknown) {
+    return { ok: false, error: error instanceof Error ? error.message : "Failed to load resolved Mia resolutions" };
+  }
+}
+
 export async function resolveMiaConflict(input: {
   id: string;
-  choice: "a" | "b";
+  choice: "a" | "b" | "c";
 }): Promise<{ ok: true } | { ok: false; error: string }> {
   const session = await getPimSession();
   if (!session) return { ok: false, error: "Unauthorized embed session." };
@@ -5457,6 +5561,35 @@ export async function resolveMiaConflict(input: {
     if (!row) return { ok: false, error: "Resolution item not found." };
     if (row.status !== "open") return { ok: false, error: "Already resolved." };
 
+    const beforeSnapshot = {
+      mia_resolution_item: {
+        id: row.id,
+        status: row.status,
+        resolved_choice: row.resolved_choice,
+        resolved_by: row.resolved_by,
+        resolved_at: row.resolved_at?.toISOString() ?? null,
+        before_snapshot: row.before_snapshot,
+      },
+      aliases_created: [] as Array<{ alias_sku: string; canonical_sku: string }>,
+    };
+
+    // Choice C = keep both prices, dismiss alert — no sku_aliases written.
+    if (input.choice !== "c") {
+      const loserSku = input.choice === "a" ? row.sku_b : row.sku_a;
+      const winnerSku = input.choice === "a" ? row.sku_a : row.sku_b;
+      if (loserSku && winnerSku && loserSku !== winnerSku) {
+        await db
+          .insert(sku_aliases)
+          .values({
+            alias_sku: loserSku,
+            canonical_sku: winnerSku,
+            reason: `mia_resolution:${row.conflict_type}:${row.id}`,
+          })
+          .onConflictDoNothing();
+        beforeSnapshot.aliases_created.push({ alias_sku: loserSku, canonical_sku: winnerSku });
+      }
+    }
+
     await db
       .update(mia_resolution_items)
       .set({
@@ -5464,27 +5597,94 @@ export async function resolveMiaConflict(input: {
         resolved_choice: input.choice,
         resolved_by: session.email,
         resolved_at: new Date(),
+        before_snapshot: beforeSnapshot,
         updated_at: new Date(),
       })
       .where(eq(mia_resolution_items.id, input.id));
 
-    // When retiring the loser SKU, write a sku_aliases row so lookups still resolve.
-    const loserSku = input.choice === "a" ? row.sku_b : row.sku_a;
-    const winnerSku = input.choice === "a" ? row.sku_a : row.sku_b;
-    if (loserSku && winnerSku && loserSku !== winnerSku) {
-      await db
-        .insert(sku_aliases)
-        .values({
-          alias_sku: loserSku,
-          canonical_sku: winnerSku,
-          reason: `mia_resolution:${row.conflict_type}:${row.id}`,
-        })
-        .onConflictDoNothing();
-    }
+    const { writePortalAuditEntry, resolvePortalActorLabel } = await import(
+      "@/server/ecommerce/portal-audit-log"
+    );
+    await writePortalAuditEntry({
+      actor: {
+        email: session.email,
+        label: resolvePortalActorLabel(session.email, session.name),
+      },
+      actionType: "mia_resolution_applied",
+      entityType: "resolution",
+      entityId: row.id,
+      entitySku: row.sku_a ?? row.sku_b ?? null,
+      summary: `Resolved ${row.title} — chose option ${input.choice.toUpperCase()}${input.choice === "c" ? " (keep both prices)" : ""}`,
+      beforeState: beforeSnapshot,
+      afterState: {
+        resolved_choice: input.choice,
+        resolved_by: session.email,
+      },
+      undoable: true,
+    });
 
     revalidatePath("/embed/admin/master-catalog");
     return { ok: true };
   } catch (error: unknown) {
     return { ok: false, error: error instanceof Error ? error.message : "Failed to resolve conflict" };
+  }
+}
+
+export async function reopenMiaResolution(input: {
+  id: string;
+}): Promise<{ ok: true } | { ok: false; error: string }> {
+  const session = await getPimSession();
+  if (!session) return { ok: false, error: "Unauthorized embed session." };
+  try {
+    const db = getDb();
+    const [row] = await db
+      .select()
+      .from(mia_resolution_items)
+      .where(eq(mia_resolution_items.id, input.id))
+      .limit(1);
+    if (!row) return { ok: false, error: "Resolution item not found." };
+    if (row.status === "open") return { ok: false, error: "Already open." };
+
+    await db
+      .update(mia_resolution_items)
+      .set({
+        status: "open",
+        resolved_choice: null,
+        resolved_by: null,
+        resolved_at: null,
+        updated_at: new Date(),
+      })
+      .where(eq(mia_resolution_items.id, input.id));
+
+    const { writePortalAuditEntry, resolvePortalActorLabel } = await import(
+      "@/server/ecommerce/portal-audit-log"
+    );
+    await writePortalAuditEntry({
+      actor: {
+        email: session.email,
+        label: resolvePortalActorLabel(session.email, session.name),
+      },
+      actionType: "mia_resolution_reopened",
+      entityType: "resolution",
+      entityId: row.id,
+      entitySku: row.sku_a ?? row.sku_b ?? null,
+      summary: `Reopened ${row.title} (was: option ${(row.resolved_choice ?? "?").toUpperCase()})`,
+      beforeState: {
+        mia_resolution_item: {
+          id: row.id,
+          status: row.status,
+          resolved_choice: row.resolved_choice,
+          resolved_by: row.resolved_by,
+          resolved_at: row.resolved_at?.toISOString() ?? null,
+        },
+      },
+      afterState: { status: "open" },
+      undoable: false,
+    });
+
+    revalidatePath("/embed/admin/master-catalog");
+    return { ok: true };
+  } catch (error: unknown) {
+    return { ok: false, error: error instanceof Error ? error.message : "Failed to reopen resolution" };
   }
 }

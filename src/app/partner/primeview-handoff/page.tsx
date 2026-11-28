@@ -8,7 +8,7 @@ export const revalidate = 0;
 
 function AuthGate({ status, reason }: { status: 401 | 403; reason: string }) {
   return (
-    <div className="min-h-screen grid place-items-center bg-slate-950 text-slate-200 px-6">
+    <div className="min-h-screen grid place-items-center bg-slate-100 text-slate-700 px-6">
       <div className="text-center max-w-md">
         <p className="text-xs uppercase tracking-[0.2em] text-slate-500">
           CC Patio × PrimeView

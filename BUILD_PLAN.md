@@ -1,79 +1,95 @@
-# BUILD_PLAN — `woo-cutover-watchouts-hardening`
+# BUILD_PLAN — `metal-white-ux-undo-log-and-restore`
 
 **Base:** `HEAD` (dirty allowed)  
 **Mode:** edit (Track 2 locked)  
 **Blast cap override:** true  
-**Expected blast radius:** 15 (QCA excludes `.cursor/aar.json`; `tolerance: 0`)  
-**Target test:** `npx vitest run tests/woo-cutover-watchouts-hardening.test.ts`
+**Expected blast radius:** 28 (QCA excludes `.cursor/aar.json`; `tolerance: 0`)  
+**Target test:** `npx vitest run tests/metal-white-ux-undo-log-and-restore.test.ts`
 
 ## Intent
 
-Eliminate four live WooCommerce cutover watchouts in code so staging/production cutover has **zero** operator workarounds: canonical Hub webhook delivery URL + drift self-heal, paginated `FIN-*` Simple→Variation collision clearance with 3D carry-forward, two-step shipping method `POST`→`PUT` settings (including secret rotation), and non-destructive 3D `.glb` omit-on-empty plus 1-click harvest into Hub SSOT.
+Restore the accidentally single-clicked 6th `mia_resolution_items` row, add an immutable **`portal_audit_log`** black-box with 1-click confirmed undo, enforce **Select → Confirm** (including **Keep Both Prices** that never retires sibling SKUs), restructure GHL Catalog Portal navigation so Primary Tabs + Studio Sub-Tabs sit at the **TOP** with a clean single-row Products toolbar, reskin GHL Portal + PrimeView Handoff to **Minimalist Brushed-Metal White**, and lock the three WooCommerce cutover watchouts + non-destructive 3D `.glb` preservation — all without flipping `DOWNSTREAM_MUTATIONS` or any `*_LEDGER_MODE`.
 
 ## Allowed paths (phase.lock)
 
-`.cursor/phase.lock`, `.cursor/session-stamp.json`, `.cursor/aar.json`, `BUILD_PLAN.md`, `src/app/`, `src/components/`, `src/lib/`, `src/server/`, `tests/`, `e2e/`
+`.cursor/phase.lock`, `.cursor/session-stamp.json`, `.cursor/aar.json`, `BUILD_PLAN.md`, `package.json`, `scripts/`, `src/app/`, `src/components/`, `src/lib/`, `src/server/`, `tests/`, `e2e/`
 
 ## Live production guardrails
 
 | Guard | Rule |
 |-------|------|
-| Mia / PrimeView data | Never wipe/overwrite `operator_locked_fields`, `finish_intake`, `ecommerce_finish_assets`, or open `mia_resolution_items` |
+| Mia / PrimeView data | Never wipe `operator_locked_fields`, `finish_intake`, `ecommerce_finish_assets`, or remaining open resolutions |
 | ERP / Accounting locks | Leave `DOWNSTREAM_MUTATIONS=false` and all `*_LEDGER_MODE=log` untouched |
+| Schema | Additive only (`CREATE TABLE IF NOT EXISTS` / `ADD COLUMN IF NOT EXISTS`); never `drizzle-kit push`, drop, or wipe hub data |
+| Env / deps | Do **not** edit `.env*`; no new npm dependencies |
 | 3D assets | Never push empty Hub 3D URLs into WP meta; harvest only fills empty unlocked Hub `glb_url` |
-| Schema | Additive / non-destructive only; isolated mocks + `QA-TEST-*` fixtures cleaned idempotently |
-| Env / deps | Do **not** edit `.env*` or `package.json` |
-| Non-regression | Prior auto-provision, zero-code, catalog-dims, and shipping vitests must remain green before `qa:lifecycle` |
+| Non-regression | Prior auto-provision, zero-code, catalog-dims, shipping, and cutover vitests must stay green |
 
 ## Workstreams
 
-### 1. Canonical `hub.ccpatio.com` webhook URL & delivery_url drift remediation
+### 1. Additive `portal_audit_log` + restore accidental 6th resolution
 
-**Files:** `woo-store-provisioner.ts`, `woo-shipping-plugin-zip.ts` (WP Auto-Configure)
+**Files:** `src/server/db/migrations/0065_portal_audit_log_and_resolution_undo.sql`, `src/server/db/schema.ts`, `scripts/ops/apply-portal-audit-migration.ts`, `scripts/ops/restore-accidental-mia-resolution.ts`
 
-- `resolveHubWebhookDeliveryUrl`: never use `VERCEL_URL` / localhost; prefer `CCPATIO_HUB_PUBLIC_URL` or non-ephemeral `NEXT_PUBLIC_APP_URL`, else `PRODUCTION_WOO_WEBHOOK_URL`.
-- Split `isHubWebhookCandidate` vs `hasExactCanonicalDeliveryUrl`.
-- Audit: stale host or inactive → `needs_fix` with stale URL in detail.
-- Apply: `PUT` exact `delivery_url` + `status: active` + secret; pause duplicate Hub webhooks per topic.
+- Create `portal_audit_log` (UUID PK, actor fields, action/entity, summary, before/after JSONB, undoable + revert markers).
+- Add `before_snapshot` JSONB to `mia_resolution_items` (resolved_choice/by/at already exist).
+- Apply `0065` to live Supabase before restore/QA.
+- Restore the post-`2026-11-28T14:03:00Z` resolved row to `status='open'`, reverse any `sku_aliases` / listing mutations vs `prod-snapshot-2026-11-28T14-03-03-879Z.json`, insert audit summary `"Restored accidentally clicked resolution card (<SKU> — <Title>) back to Open"`. Print restored SKU + title.
 
-### 2. Paginated full-store `FIN-*` scan & Simple→Variation collision clearance
+### 2. Black-box Activity Log + 1-click confirmed Undo
 
-**Files:** `woo-store-provisioner.ts`, `woo-catalog-sync.ts`, `woo-shipping-plugin-zip.ts` (Pull & Sync)
+**Files:** `src/server/ecommerce/portal-audit-log.ts`, `src/app/api/ecommerce/audit-log/route.ts`, portal actions wrappers, `ActivityUndoDrawer.tsx`
 
-- Bounded pagination `status=any` pages 1..10 + trash pages (never `?sku=FIN-` exact match).
-- `findFinSkuCollisions(products, childVariationSkus)` flags trash, duplicate FIN-*, and standalone simple posts holding Variable Family child SKUs.
-- Before draft/clear: preserve non-empty WP 3D meta; carry onto variation/parent; backfill Hub when Hub `glb_url` empty.
-- Wire same pre-clearance into `pushParentToWoo` / woo-sync and PHP Pull & Sync so `product_invalid_sku` never blocks catalog push.
+- Record every portal write with actor (`Rob`/`Mia`/`Kian`/…), before/after snapshots.
+- `undoPortalAuditEntry(auditId, actor)` restores underlying tables, marks original `reverted_at`, writes `audit_undo_executed`.
+- Header **Activity Log & Undo** slide-over: filters, Before→After table, Confirm Undo dialog.
 
-### 3. Two-step shipping zone method `POST` → `PUT` + secret rotation sync
+### 3. Confirmation popup + plain-English Needs Review cards
 
-**Files:** `woo-store-provisioner.ts`
+**Files:** `MiaResolutionCards.tsx`, `mia-resolution.ts`, `actions.ts`
 
-- After `POST .../methods` (`method_id` only), immediately `PUT .../methods/{instance_id}` with `{ enabled: true, settings: { hub_url, shared_secret } }`.
-- When method exists: audit `needs_fix` on disabled / mismatched settings; apply always `PUT`s current Hub config.
+- Option A/B/C only sets `selectedChoice` — never mutates until **Confirm & Save**.
+- Option C: **Keep Both Prices (Valid Size Pricing — Dismiss Alert)** — never retires sibling size SKUs.
+- Confirmation modal shows Before→After + sibling-SKU safety guarantee.
+- Segmented **Open (N) | Resolved History (N)** with Re-open / Undo on resolved cards.
+- Confirm dialogs for un-approve and live Woo push/provision.
 
-### 4. Non-destructive 3D preserve + 1-click harvest into Hub
+### 4. Top-first streamlined navigation
 
-**Files:** `woo-catalog-sync.ts`, `woo-pull-feed.ts`, `woo-shipping-plugin-zip.ts`, `woo-harvest-3d.ts`, `api/ecommerce/woo-harvest-3d`, `ShippingTaxjarConsole.tsx`
+**Files:** `EcommerceCertificationPortal.tsx`, `IntakeMediaStudio.tsx`
 
-- Emit `_ccpatio_glb_url` / `_ccpatio_usdz_url` / video meta only when Hub URL is non-empty.
-- `POST /api/ecommerce/woo-harvest-3d` (`dry_run` | `apply`) scans WC products/variations for `.glb`/`.usdz`, matches `FIN-*`, COALESCE-fills unlocked empty Hub fields only.
-- Tab 4 button **Pull 3D (.glb) Models from WooCommerce** (admin); partner portal hides apply / read-only preview.
+- Compact 2-row sticky header: brand + counters + Stack Health ▾ + Activity Log; primary underline tabs: Products · Finishes · Swatch & Media Studio · Needs Review · WooCommerce Sync.
+- Studio sub-tabs at top of studio card; when pending crops = 0 default to Certified Swatches.
+- Products: single-row `h-11` toolbar (search / category / readiness / All SKUs|Website Families / + New Product). Never inject Needs Review above Intake.
 
-### 5. Verification
+### 5. Minimalist Brushed-Metal White theme (zero feature loss)
 
-1. `npx vitest run tests/woo-cutover-watchouts-hardening.test.ts` → PASS  
-2. `npx vitest run tests/woo-auto-provision-and-apf-guard.test.ts` → PASS  
-3. `npx vitest run tests/woo-zero-code-push-and-ui-sizing.test.ts` → PASS  
-4. `npx vitest run tests/catalog-dims-pills-and-mia-resolution.test.ts` → PASS  
-5. `npx vitest run tests/woo-shipping-bridge-and-taxjar.test.ts` → PASS  
-6. `npm run qa:lifecycle` → `exit_code: 0`  
-7. Sync `expected_blast_radius` → `emit.mjs` + `qca.mjs` → **CERTIFIED**
+**Files:** Portal + drawer + modals + `ShippingTaxjarConsole.tsx` + `PartnerHandoffClient.tsx`
+
+- Canvas `#F4F6F8`, cards `#FFFFFF` / `border-slate-200`, charcoal CTAs `bg-slate-900`, semantic status dots — **zero** `bg-slate-950` dark walls / neon glow on these surfaces.
+- Preserve cropper, pills, mint modal, family cards, 3-state Mia Approved, Woo sync.
+
+### 6. Woo cutover watchouts + 3D `.glb` preservation
+
+**Files:** `woo-store-provisioner.ts`, `woo-catalog-sync.ts`, `woo-shipping-plugin-zip.ts`, `woo-harvest-3d` (+ Tab 5 UI)
+
+- Canonical webhook URL ignores `VERCEL_URL`/localhost; PUT-heal drift.
+- Paginated `status=any` + trash FIN-* scan (never exact `?sku=FIN-`).
+- Shipping method POST → PUT settings (incl. secret rotation).
+- Omit empty Hub 3D meta; **Pull 3D (.glb) Links from WooCommerce** action.
+
+### 7. Verification
+
+1. `npx vitest run tests/metal-white-ux-undo-log-and-restore.test.ts` → PASS  
+2. Non-regression: `woo-auto-provision-and-apf-guard`, `woo-zero-code-push-and-ui-sizing`, `catalog-dims-pills-and-mia-resolution`, `woo-shipping-bridge-and-taxjar`, `woo-cutover-watchouts-hardening` → PASS  
+3. Playwright E2E for confirm modal, Activity Undo drawer, top tabs, metal-white theme  
+4. `npm run qa:lifecycle` → `exit_code: 0`  
+5. Sync `expected_blast_radius` → `emit.mjs` + `qca.mjs` → **CERTIFIED** (`audit_exit: 0`)
 
 ## Acceptance criteria
 
-- Webhook resolver ignores `*.vercel.app` / localhost; stale active delivery URLs are PUT-healed in apply.
-- Paginated FIN-* scan catches standalone simple child SKUs; 3D meta preserved across clearance; sync/Pull & Sync never hit `product_invalid_sku` from those collisions.
-- Shipping attach is POST then PUT; apply always syncs `shared_secret` / `hub_url`.
-- Empty Hub 3D never overwrites WP; harvest fills empty unlocked Hub only; Tab 4 exposes 1-click harvest.
-- All five vitests + `qa:lifecycle` green; QCA CERTIFIED (`audit_exit: 0`).
+- Accidentally resolved 6th item restored to Open; SKU + title reported; audit log row present.
+- Option clicks never commit without Confirm; Keep Both Prices never retires siblings; Resolved History retains cards.
+- Every portal mutation writes `portal_audit_log`; Undo restores `before_state` atomically.
+- Primary + Studio tabs at top; single-row Products toolbar; metal-white theme on GHL + partner portals.
+- Woo watchouts + 3D omit/harvest pass; prior vitests + `qa:lifecycle` green; QCA CERTIFIED.
