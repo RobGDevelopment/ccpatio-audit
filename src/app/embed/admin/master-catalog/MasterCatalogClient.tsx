@@ -249,8 +249,8 @@ export default function MasterCatalogClient(props: MasterCatalogClientProps) {
   return (
     <Suspense
       fallback={
-        <div className="flex min-h-screen items-center justify-center bg-[#0b0f17] text-slate-400">
-          <Loader2 className="h-6 w-6 animate-spin text-amber-400" />
+        <div className="flex min-h-screen items-center justify-center bg-slate-100 text-slate-700">
+          <Loader2 className="h-6 w-6 animate-spin text-slate-900" />
         </div>
       }
     >
@@ -813,8 +813,8 @@ function MasterCatalogAdminInner({
 
   if (loading) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-[#0b0f17] text-slate-400">
-        <Loader2 className="h-6 w-6 animate-spin text-amber-400" />
+      <div className="flex min-h-screen items-center justify-center bg-slate-100 text-slate-700">
+        <Loader2 className="h-6 w-6 animate-spin text-slate-900" />
       </div>
     );
   }

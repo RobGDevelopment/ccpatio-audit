@@ -96,7 +96,6 @@ function buildSeedDetail(
   l: PortalDrawerInitialListing | null | undefined,
 ): PortalProductDetail | null {
   if (!l) return null;
-  const hasDims = [l.hubLength, l.hubDepth, l.hubHeight, l.hubWeight].some((v) => numOrNull(v) != null);
   return {
     listingId: "",
     parentSku: l.globalSku || sku,
@@ -117,20 +116,19 @@ function buildSeedDetail(
     freightAutoDerived: false,
     operatorLockedFields: [],
     configPill: null,
-    buildDims: hasDims
-      ? {
-          overallWidthIn: numOrNull(l.hubLength),
-          overallDepthIn: numOrNull(l.hubDepth),
-          overallHeightIn: numOrNull(l.hubHeight),
-          netWeightLbs: numOrNull(l.hubWeight),
-          diameterIn: null,
-          radiusIn: null,
-          seatHeightIn: numOrNull(l.hubSitHeight),
-          backHeightIn: null,
-          armHeightIn: numOrNull(l.hubArmHeight),
-          tableHeightIn: null,
-        }
-      : (null as unknown as PortalProductDetail["buildDims"]),
+    // Always seed buildDims so operators can enter missing dims (never hide the section).
+    buildDims: {
+      overallWidthIn: numOrNull(l.hubLength),
+      overallDepthIn: numOrNull(l.hubDepth),
+      overallHeightIn: numOrNull(l.hubHeight),
+      netWeightLbs: numOrNull(l.hubWeight),
+      diameterIn: null,
+      radiusIn: null,
+      seatHeightIn: numOrNull(l.hubSitHeight),
+      backHeightIn: null,
+      armHeightIn: numOrNull(l.hubArmHeight),
+      tableHeightIn: null,
+    },
   };
 }
 
@@ -172,6 +170,10 @@ export default function PortalProductDrawer({
   const [bdDiameter, setBdDiameter] = useState("");
   const [bdRadius, setBdRadius] = useState("");
   const [bdWeight, setBdWeight] = useState(() => numericText(initialListing?.hubWeight));
+  const [bdSeatHeight, setBdSeatHeight] = useState(() => numericText(initialListing?.hubSitHeight));
+  const [bdBackHeight, setBdBackHeight] = useState("");
+  const [bdArmHeight, setBdArmHeight] = useState(() => numericText(initialListing?.hubArmHeight));
+  const [bdTableHeight, setBdTableHeight] = useState("");
   const [uploadBusy, setUploadBusy] = useState<"photo" | "glb" | "usdz" | null>(null);
   const [materialTags, setMaterialTags] = useState<Set<SlotKey>>(new Set());
 
@@ -273,6 +275,10 @@ export default function PortalProductDrawer({
           merge("bdDiameter", setBdDiameter, bd.diameterIn != null ? String(bd.diameterIn) : "");
           merge("bdRadius", setBdRadius, bd.radiusIn != null ? String(bd.radiusIn) : "");
           merge("bdWeight", setBdWeight, bd.netWeightLbs != null ? String(bd.netWeightLbs) : "");
+          merge("bdSeatHeight", setBdSeatHeight, bd.seatHeightIn != null ? String(bd.seatHeightIn) : "");
+          merge("bdBackHeight", setBdBackHeight, bd.backHeightIn != null ? String(bd.backHeightIn) : "");
+          merge("bdArmHeight", setBdArmHeight, bd.armHeightIn != null ? String(bd.armHeightIn) : "");
+          merge("bdTableHeight", setBdTableHeight, bd.tableHeightIn != null ? String(bd.tableHeightIn) : "");
         }
         if (slotsRes.ok) {
           setSlots(slotsRes.slots);
@@ -331,7 +337,8 @@ export default function PortalProductDrawer({
   });
 
   const hasVariations = (view?.childSkus?.length ?? 0) > 0;
-  const showBuildDims = Boolean(view?.buildDims);
+  // NEVER hide Build Dimensions when dims start empty — operators must enter missing dims.
+  const showBuildDims = true;
   const glbUrl = slots?.glbUrl ?? view?.media.model3dGlbUrl ?? initialListing?.model3dGlbUrl ?? null;
   const usdzUrl = slots?.usdzUrl ?? initialListing?.model3dUsdzUrl ?? null;
 
@@ -349,14 +356,18 @@ export default function PortalProductDrawer({
       preserveWpGallery: preserveWp,
       freight: { weightLb, lengthIn, widthIn, heightIn },
       applyFamilyTitle,
-      buildDims: detail.buildDims ? {
+      buildDims: {
         overallWidthIn: parseBd(bdWidth),
         overallDepthIn: parseBd(bdDepth),
         overallHeightIn: parseBd(bdHeight),
         netWeightLbs: parseBd(bdWeight),
         diameterIn: parseBd(bdDiameter),
         radiusIn: parseBd(bdRadius),
-      } : undefined,
+        seatHeightIn: parseBd(bdSeatHeight),
+        backHeightIn: parseBd(bdBackHeight),
+        armHeightIn: parseBd(bdArmHeight),
+        tableHeightIn: parseBd(bdTableHeight),
+      },
     });
     if (res.ok) {
       const slotAlias: Record<SlotKey, string> = {
@@ -631,6 +642,44 @@ export default function PortalProductDrawer({
                   <label className={SMALL_LABEL_CLASS}>
                     Net Weight lbs
                     <input value={bdWeight} onChange={(e) => touch("bdWeight", setBdWeight)(e.target.value)} className={inputClass} data-testid="portal-drawer-bd-weight" />
+                  </label>
+                </div>
+                <div className="mt-2 grid grid-cols-4 gap-2">
+                  <label className={SMALL_LABEL_CLASS}>
+                    Seat Height
+                    <input
+                      value={bdSeatHeight}
+                      onChange={(e) => touch("bdSeatHeight", setBdSeatHeight)(e.target.value)}
+                      className={inputClass}
+                      data-testid="portal-drawer-bd-seat-height"
+                    />
+                  </label>
+                  <label className={SMALL_LABEL_CLASS}>
+                    Back Height
+                    <input
+                      value={bdBackHeight}
+                      onChange={(e) => touch("bdBackHeight", setBdBackHeight)(e.target.value)}
+                      className={inputClass}
+                      data-testid="portal-drawer-bd-back-height"
+                    />
+                  </label>
+                  <label className={SMALL_LABEL_CLASS}>
+                    Arm Height
+                    <input
+                      value={bdArmHeight}
+                      onChange={(e) => touch("bdArmHeight", setBdArmHeight)(e.target.value)}
+                      className={inputClass}
+                      data-testid="portal-drawer-bd-arm-height"
+                    />
+                  </label>
+                  <label className={SMALL_LABEL_CLASS}>
+                    Table Height
+                    <input
+                      value={bdTableHeight}
+                      onChange={(e) => touch("bdTableHeight", setBdTableHeight)(e.target.value)}
+                      className={inputClass}
+                      data-testid="portal-drawer-bd-table-height"
+                    />
                   </label>
                 </div>
               </section>

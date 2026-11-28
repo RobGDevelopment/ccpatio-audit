@@ -142,6 +142,7 @@ import {
   isLikelyOperatorCustomTitle,
   formatDimPill,
 } from "@/server/ecommerce/title-clean";
+import { websiteFamilyKeyFor } from "@/server/ecommerce/website-families";
 import {
   inferProductArchetype,
   deriveFreightFromBuildDims,
@@ -4587,20 +4588,34 @@ export async function savePortalProductDetail(input: {
         }
       }
 
-      // ── Apply family title to siblings sharing the same family key. ──
+      // ── Apply clean family title to all Website Family siblings (size + facing). ──
       if (input.applyFamilyTitle && input.storefrontTitle.trim()) {
-        const familyKey = row.globalSku.replace(/-(LS|RS)$/i, "");
-        const siblings = await db
-          .select({ id: ecommerce_listings.id, globalSku: ecommerce_listings.global_sku })
+        const targetFamilyKey = websiteFamilyKeyFor({
+          globalSku: row.globalSku,
+          productName: row.productName,
+          storefrontDisplayTitle: null,
+        });
+        const candidates = await db
+          .select({
+            id: ecommerce_listings.id,
+            globalSku: ecommerce_listings.global_sku,
+            productName: ecommerce_listings.product_name,
+            storefrontDisplayTitle: ecommerce_listings.storefront_display_title,
+          })
           .from(ecommerce_listings)
           .where(
             and(
-              sql`${ecommerce_listings.global_sku} LIKE ${familyKey + "%"}`,
               isNull(ecommerce_listings.archived_at),
               sql`${ecommerce_listings.id} != ${input.listingId}`,
             ),
           );
-        for (const sib of siblings) {
+        for (const sib of candidates) {
+          const sibKey = websiteFamilyKeyFor({
+            globalSku: sib.globalSku,
+            productName: sib.productName,
+            storefrontDisplayTitle: null,
+          });
+          if (sibKey !== targetFamilyKey) continue;
           await db
             .update(ecommerce_listings)
             .set({

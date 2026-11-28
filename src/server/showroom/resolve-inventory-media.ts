@@ -9,11 +9,14 @@
  *   4. vendor / mill numeric codes (finish_assets.source_filename, finish_intake.vendor_sku)
  *      found in the Katana name or SKU
  *   5. normalized finish display name vs roster + finish_assets.display_name
+ *      (exact cleaned-token equality; Ultraleather ≠ Sunbrella)
  *
  * FIN-* / RTL-* furniture:
  *   1. exact catalog / listing / product_assets image
  *   2. legacy image already on the row (WP URLs)
  *   3. Website Family sibling that HAS an image (same family key)
+ *
+ * Finishes (FAB/PWD/DKT/…): certified finish thumb/texture ranks AHEAD OF stale catalog images.
  */
 
 import {
@@ -21,6 +24,7 @@ import {
   ecommerceFinishBySku,
   isActiveEcommerceFinishAsset,
   isEcommerce32FinishSku,
+  isLegacyShowroomFinishSku,
   resolveEcommerceFinishSku,
   type EcommerceFinishCategory,
   type EcommerceFinishDefinition,
@@ -81,7 +85,12 @@ export type InventoryMediaContextInput = {
 };
 
 type CatalogEntry = { imageUrl?: string; name?: string };
-type NameEntry = { sku: string; category: EcommerceFinishCategory; tokens: string[] };
+type NameEntry = {
+  sku: string;
+  category: EcommerceFinishCategory;
+  tokens: string[];
+  ultraleather: boolean;
+};
 
 export type InventoryMediaContext = {
   catalogBySku: Map<string, CatalogEntry>;
@@ -102,6 +111,23 @@ export const MILL_CODE_REGEX = /\b\d{3,5}[-–]?\d{0,4}\b/g;
 /** Lenient form for studio filenames like `Fabrics/PV205084.JPG` (no word boundary before digits). */
 const FILE_MILL_CODE_REGEX = /\d{3,}(?:[-–]\d{1,4})?/g;
 
+/** Industrial shop primers / chemicals — never match retail storefront finishes. */
+const INDUSTRIAL_RE = /\b(?:PRIMER|EPOXY|AEROSOL|TOUCH[- ]?UP|CATALYST|THINNER)\b/i;
+
+/** Benign boilerplate stripped before exact name-token equality. */
+const NAME_BOILERPLATE = new Set([
+  "powder",
+  "coat",
+  "dekton",
+  "stone",
+  "slab",
+  "sunbrella",
+  "ultraleather",
+  "fabric",
+  "aluminum",
+  "frame",
+]);
+
 function normalizeMillCode(raw: string): string {
   return raw.replace(/[^0-9]/g, "");
 }
@@ -120,10 +146,35 @@ export function extractMillCodes(text: string | null | undefined, lenient = fals
 function nameTokens(raw: string): string[] {
   return raw
     .toLowerCase()
-    .replace(/[^a-z0-9]+/g, " ")
+    .replace(/[^a-z0-9.]+/g, " ")
     .trim()
     .split(" ")
     .filter(Boolean);
+}
+
+/** Strip boilerplate + dimension/thickness/mill tokens for exact equality matching. */
+export function cleanFinishNameTokens(raw: string): string[] {
+  return nameTokens(raw).filter((t) => {
+    if (NAME_BOILERPLATE.has(t)) return false;
+    // Dimension / thickness: 1.2, 2.0, 12mm, 20mm, 54in, 54
+    if (/^\d+(?:\.\d+)?(?:mm|cm|in|")?$/.test(t)) return false;
+    // Numeric mill codes (3+ digits, optional dash segment already split)
+    if (/^\d{3,}$/.test(t)) return false;
+    return true;
+  });
+}
+
+function isUltraleatherSkuOrName(sku: string, name: string): boolean {
+  const upper = sku.trim().toUpperCase();
+  if (/^(?:ULT|FAB-UL)-/.test(upper)) return true;
+  if (/-ULT$/.test(upper)) return true;
+  if (/\bultraleather\b/i.test(name)) return true;
+  const def = ecommerceFinishBySku(resolveEcommerceFinishSku(upper) ?? upper);
+  return def?.family === "ultraleather";
+}
+
+function isIndustrialFinish(sku: string, name: string): boolean {
+  return INDUSTRIAL_RE.test(sku) || INDUSTRIAL_RE.test(name);
 }
 
 /** Finish category implied by an inventory SKU prefix; null = not a finish-like SKU. */
@@ -137,21 +188,6 @@ export function finishCategoryFromSkuPrefix(rawSku: string): EcommerceFinishCate
 
 function isFurnitureSku(upper: string): boolean {
   return upper.startsWith("FIN-") || upper.startsWith("RTL-");
-}
-
-function containsSequence(haystack: string[], needle: string[]): boolean {
-  if (needle.length === 0 || needle.length > haystack.length) return false;
-  for (let i = 0; i <= haystack.length - needle.length; i += 1) {
-    let ok = true;
-    for (let j = 0; j < needle.length; j += 1) {
-      if (haystack[i + j] !== needle[j]) {
-        ok = false;
-        break;
-      }
-    }
-    if (ok) return true;
-  }
-  return false;
 }
 
 export function buildInventoryMediaContext(
@@ -203,19 +239,33 @@ export function buildInventoryMediaContext(
   // Name index: roster display names + active finish_assets display names.
   const nameIndex: NameEntry[] = [];
   const seenNames = new Set<string>();
-  const pushName = (display: string, sku: string, category: EcommerceFinishCategory) => {
-    const tokens = nameTokens(display);
+  const pushName = (
+    display: string,
+    sku: string,
+    category: EcommerceFinishCategory,
+    ultraleather: boolean,
+  ) => {
+    const tokens = cleanFinishNameTokens(display);
     if (tokens.length === 0) return;
-    const key = `${category}:${tokens.join(" ")}`;
+    const key = `${category}:${ultraleather ? "ult" : "std"}:${tokens.join(" ")}`;
     if (seenNames.has(key)) return;
     seenNames.add(key);
-    nameIndex.push({ sku, category, tokens });
+    nameIndex.push({ sku, category, tokens, ultraleather });
   };
-  for (const def of ECOMMERCE_32_FINISHES) pushName(def.displayName, def.sku, def.category);
+  for (const def of ECOMMERCE_32_FINISHES) {
+    pushName(def.displayName, def.sku, def.category, def.family === "ultraleather");
+  }
   for (const f of activeFinishes) {
     const def = ecommerceFinishBySku(resolveEcommerceFinishSku(f.sku) ?? f.sku);
     const category = f.category ?? def?.category ?? finishCategoryFromSkuPrefix(f.sku);
-    if (category) pushName(f.displayName, f.sku, category);
+    if (category) {
+      pushName(
+        f.displayName,
+        f.sku,
+        category,
+        isUltraleatherSkuOrName(f.sku, f.displayName) || def?.family === "ultraleather",
+      );
+    }
   }
   // Longest names first so "Black Moor" beats "Black".
   nameIndex.sort((a, b) => b.tokens.length - a.tokens.length);
@@ -293,6 +343,12 @@ function matchFinish(
   ctx: InventoryMediaContext,
   bridged: string | null,
 ): FinishMatch | null {
+  // Retired / legacy showroom finishes keep their own identity — never alias to retail.
+  if (isLegacyShowroomFinishSku(upper)) return null;
+
+  // Industrial primers/chemicals never match retail storefront finishes.
+  if (isIndustrialFinish(upper, name)) return null;
+
   // 1. Exact canonical SKU.
   const exact = ctx.finishBySku.get(upper);
   if (exact) return { finish: exact, def: ecommerceFinishBySku(exact.sku), via: `exact:${upper}` };
@@ -335,12 +391,16 @@ function matchFinish(
     }
   }
 
-  // 5. Normalized display name (category must agree with the SKU prefix).
-  const tokens = nameTokens(name);
-  if (tokens.length > 0) {
+  // 5. Exact cleaned-token equality (category + Ultraleather/Sunbrella must agree).
+  // NEVER loose substring containsSequence on 1-word names.
+  const cleaned = cleanFinishNameTokens(name);
+  if (cleaned.length > 0) {
+    const stockUltraleather = isUltraleatherSkuOrName(upper, name);
+    const cleanedKey = cleaned.join(" ");
     for (const entry of ctx.nameIndex) {
       if (entry.category !== category) continue;
-      if (!containsSequence(tokens, entry.tokens)) continue;
+      if (category === "fabric" && entry.ultraleather !== stockUltraleather) continue;
+      if (cleanedKey !== entry.tokens.join(" ")) continue;
       const finish = firstFinishByKeys(ctx, finishSkuLookupKeys(entry.sku));
       return {
         finish,
@@ -358,30 +418,59 @@ export function resolveInventoryMedia(
 ): InventoryMediaResult {
   const upper = input.sku.trim().toUpperCase();
   const inputName = input.name ?? "";
-  const bridged = bridgeDektonSku(upper) ?? resolveEcommerceFinishSku(upper);
 
+  const listing =
+    (input.variantId != null ? ctx.listingByVariant.get(input.variantId) : undefined) ??
+    ctx.listingBySku.get(upper);
+
+  const catalog =
+    ctx.catalogBySku.get(upper) ??
+    (listing ? ctx.catalogBySku.get(listing.globalSku.trim().toUpperCase()) : undefined);
+
+  const ownImage = catalog?.imageUrl || input.imageUrl?.trim() || null;
+
+  // Legacy showroom finishes: keep real showroom name + own photo only — never certify.
+  if (isLegacyShowroomFinishSku(upper)) {
+    return {
+      imageUrl: ownImage,
+      fullResImageUrl: ownImage,
+      name: catalog?.name || (inputName ? storefrontDisplayTitle(inputName) || inputName : undefined),
+      vendorMillCode: null,
+      ecommerceCertified: false,
+      matchKey: ownImage ? `catalog:${upper}` : undefined,
+    };
+  }
+
+  // Industrial primers/chemicals: own image only, never retail finish bridge.
+  if (isIndustrialFinish(upper, inputName)) {
+    return {
+      imageUrl: ownImage,
+      fullResImageUrl: ownImage,
+      name: catalog?.name || (inputName ? storefrontDisplayTitle(inputName) || inputName : undefined),
+      vendorMillCode: null,
+      ecommerceCertified: false,
+      matchKey: ownImage ? `catalog:${upper}` : undefined,
+    };
+  }
+
+  const bridged = bridgeDektonSku(upper) ?? resolveEcommerceFinishSku(upper);
   const match = matchFinish(upper, inputName, ctx, bridged);
   const finish = match?.finish;
   const def =
     match?.def ?? (bridged ? ecommerceFinishBySku(bridged) : ecommerceFinishBySku(upper));
 
-  const listing =
-    (input.variantId != null ? ctx.listingByVariant.get(input.variantId) : undefined) ??
-    ctx.listingBySku.get(upper) ??
-    (bridged ? ctx.listingBySku.get(bridged) : undefined);
-
-  const catalog =
-    ctx.catalogBySku.get(upper) ??
-    (listing ? ctx.catalogBySku.get(listing.globalSku.trim().toUpperCase()) : undefined) ??
-    (bridged ? ctx.catalogBySku.get(bridged) : undefined);
+  const bridgedCatalog = bridged ? ctx.catalogBySku.get(bridged) : undefined;
+  const resolvedCatalog = catalog ?? bridgedCatalog;
 
   let matchKey = match?.via;
-  const ownImage = catalog?.imageUrl || input.imageUrl?.trim() || null;
-  if (!matchKey && catalog?.imageUrl) matchKey = `catalog:${upper}`;
+  if (!matchKey && resolvedCatalog?.imageUrl) matchKey = `catalog:${upper}`;
+
+  const resolvedOwnImage =
+    resolvedCatalog?.imageUrl || input.imageUrl?.trim() || null;
 
   // Website Family sibling inheritance — only for furniture rows with no image of their own.
   let siblingImage: string | null = null;
-  if (!ownImage && !finish && (isFurnitureSku(upper) || listing)) {
+  if (!resolvedOwnImage && !finish && (isFurnitureSku(upper) || listing)) {
     const familyKey =
       ctx.familyKeyByListingSku.get(upper) ??
       (listing ? ctx.familyKeyByListingSku.get(listing.globalSku.trim().toUpperCase()) : undefined) ??
@@ -395,13 +484,12 @@ export function resolveInventoryMedia(
     }
   }
 
-  const thumb =
-    ownImage ||
-    finish?.thumb?.trim() ||
-    finish?.texture?.trim() ||
-    siblingImage ||
-    null;
-  const fullRes = finish?.texture?.trim() || catalog?.imageUrl || thumb;
+  const finishImage = finish?.thumb?.trim() || finish?.texture?.trim() || null;
+  // Certified swatch beats stale catalog image on finishes; furniture keeps ownImage first.
+  const thumb = isFurnitureSku(upper)
+    ? resolvedOwnImage || finishImage || siblingImage || null
+    : finishImage || resolvedOwnImage || siblingImage || null;
+  const fullRes = finish?.texture?.trim() || resolvedCatalog?.imageUrl || thumb;
 
   const canonicalName =
     (finish?.displayName?.trim()
@@ -413,7 +501,7 @@ export function resolveInventoryMedia(
         ? storefrontDisplayTitle(listing.productName) || listing.productName
         : null) ||
     def?.displayName ||
-    catalog?.name ||
+    resolvedCatalog?.name ||
     (inputName ? storefrontDisplayTitle(inputName) || inputName : undefined);
 
   const vendorMillCode = finish?.sourceFilename?.trim() || (def ? def.sku : null) || null;

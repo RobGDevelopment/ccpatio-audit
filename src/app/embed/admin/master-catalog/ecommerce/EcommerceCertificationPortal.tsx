@@ -737,6 +737,7 @@ export default function EcommerceCertificationPortal({
   const [productTypeFilter, setProductTypeFilter] = useState<ProductTypeFilter>("all");
   const [readinessFilter, setReadinessFilter] = useState<ReadinessFilter>("none");
   const [miaResolutionCount, setMiaResolutionCount] = useState(0);
+  const [openConflictSkus, setOpenConflictSkus] = useState<Set<string>>(() => new Set());
   const [tab3View, setTab3View] = useState<
     "all" | "certified" | "needs_attention" | "families" | "mia_resolution"
   >("all");
@@ -939,7 +940,15 @@ export default function EcommerceCertificationPortal({
 
   const loadMiaResolutionCount = useCallback(async () => {
     const res = await listOpenMiaResolutions();
-    if (res.ok) setMiaResolutionCount(res.items.length);
+    if (res.ok) {
+      setMiaResolutionCount(res.items.length);
+      const skus = new Set<string>();
+      for (const item of res.items) {
+        if (item.skuA) skus.add(item.skuA.trim().toUpperCase());
+        if (item.skuB) skus.add(item.skuB.trim().toUpperCase());
+      }
+      setOpenConflictSkus(skus);
+    }
   }, []);
 
   useEffect(() => {
@@ -1956,70 +1965,73 @@ export default function EcommerceCertificationPortal({
                               >
                                 {media.includes("Ready") || media.includes("GLB") ? media : "Legacy/No High-Res · + Upload"}
                               </button>
-                              {/* Mia Approved 3-state pill */}
-                              {(() => {
-                                const state = miaApprovedState({
-                                  miaApproved: row.miaApproved ?? false,
-                                  missingStorefront: [],
-                                  openConflicts: 0,
-                                });
-                                return (
-                                  <span
-                                    className={`rounded-full px-2 py-0.5 text-[10px] font-medium border ${
-                                      state === "green"
-                                        ? "bg-emerald-50 border border-emerald-300 text-emerald-900 "
-                                        : state === "amber"
-                                          ? "bg-amber-50 border border-amber-300 text-amber-950 "
-                                          : "bg-slate-50 text-slate-700 border border-slate-300"
-                                    }`}
-                                  >
-                                    {state === "green" ? "Mia Approved ✓" : state === "amber" ? "Approved · Missing" : "Approve"}
-                                  </span>
-                                );
-                              })()}
                             </div>
                           </td>
                           <td className="px-3 py-2.5">
                             <Model3dCell
                               glbUrl={row.model3dGlbUrl}
                               sku={row.globalSku}
-                              onOpen={() => {
-                                // Stage media/3D through Tab 1 Intake (single SSOT lane), not the product drawer.
-                                setTab("intake");
-                              }}
+                              onOpen={() => onOpenProductEdit(row, "media")}
                             />
                           </td>
                           <td className="px-3 py-2.5">
-                            <button
-                              type="button"
-                              data-testid={`mia-toggle-${row.globalSku}`}
-                              onClick={async () => {
-                                const next = !row.miaApproved;
-                                const result = await toggleMiaApproval(row.globalSku, next);
-                                if (!result.ok) {
-                                  onToast(result.error);
-                                  return;
-                                }
-                                onListingsChange(
-                                  listings.map((l) =>
-                                    l.globalSku === row.globalSku
-                                      ? {
-                                          ...l,
-                                          miaApproved: next,
-                                          miaApprovedAt: result.approvedAt,
-                                        }
-                                      : l,
-                                  ),
-                                );
-                              }}
-                              className={
-                                row.miaApproved
-                                  ? "rounded-full bg-emerald-50 border border-emerald-300 px-2.5 py-1 text-xs font-medium text-emerald-900 "
-                                  : "rounded-full bg-slate-50 px-2.5 py-1 text-xs font-semibold text-slate-700 border border-slate-300"
-                              }
-                            >
-                              {row.miaApproved ? "Mia Approved" : "Approve"}
-                            </button>
+                            {(() => {
+                              const missingStorefront = [
+                                ...(row.aluminumMsrp || row.aluminumMsrpValue ? [] : ["price"]),
+                                ...(freightBadge === "Ready" ? [] : ["freight_dims"]),
+                              ];
+                              const openConflicts = openConflictSkus.has(
+                                row.globalSku.toUpperCase(),
+                              )
+                                ? 1
+                                : 0;
+                              const state = miaApprovedState({
+                                miaApproved: row.miaApproved ?? false,
+                                missingStorefront,
+                                openConflicts,
+                              });
+                              const missingCount = missingStorefront.length + openConflicts;
+                              const label =
+                                state === "green"
+                                  ? "Mia Approved ✓"
+                                  : state === "amber"
+                                    ? `Approved · Missing (${missingCount})`
+                                    : "Approve";
+                              const className =
+                                state === "green"
+                                  ? "bg-emerald-50 border border-emerald-300 text-emerald-900"
+                                  : state === "amber"
+                                    ? "bg-amber-50 border border-amber-300 text-amber-950"
+                                    : "bg-slate-100 border border-slate-300 text-slate-800 hover:bg-slate-200";
+                              return (
+                                <button
+                                  type="button"
+                                  data-testid={`mia-toggle-${row.globalSku}`}
+                                  onClick={async () => {
+                                    const next = !row.miaApproved;
+                                    const result = await toggleMiaApproval(row.globalSku, next);
+                                    if (!result.ok) {
+                                      onToast(result.error);
+                                      return;
+                                    }
+                                    onListingsChange(
+                                      listings.map((l) =>
+                                        l.globalSku === row.globalSku
+                                          ? {
+                                              ...l,
+                                              miaApproved: next,
+                                              miaApprovedAt: result.approvedAt,
+                                            }
+                                          : l,
+                                      ),
+                                    );
+                                  }}
+                                  className={`rounded-full px-2.5 py-1 text-xs font-medium ${className}`}
+                                >
+                                  {label}
+                                </button>
+                              );
+                            })()}
                           </td>
                           <td className="px-3 py-2.5">
                             <div className="flex flex-wrap gap-1.5">

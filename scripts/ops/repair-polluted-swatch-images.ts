@@ -233,7 +233,13 @@ async function planOne(
   remoteThumb: Buffer | null,
   fetchError: string | null,
   info: ManifestInfo | undefined,
+  /** DB `ecommerce_finish_assets.source_type` — synthetic_fallback always flags. */
+  dbSourceType?: string | null,
 ): Promise<{ row: Pick<RepairRow, "status" | "strategy" | "detail">; built?: Built }> {
+  if (!remoteTex && !fetchError) {
+    // Incomplete showroom/DEC rows with no uploaded texture — skip, not error.
+    return { row: { status: "skipped", detail: "no texture URL on row" } };
+  }
   if (fetchError || !remoteTex) {
     return { row: { status: "error", detail: fetchError ?? "no texture URL on row" } };
   }
@@ -246,7 +252,9 @@ async function planOne(
     const th = await decodeRaw(remoteThumb);
     thumbPol = detectPollutedSwatchFrame(th.data, th.w, th.h);
   }
-  const stripe = isMetClo && detectSyntheticThreeBandStripe(tex.data, tex.w, tex.h);
+  const stripe =
+    dbSourceType === "synthetic_fallback" ||
+    detectSyntheticThreeBandStripe(tex.data, tex.w, tex.h);
 
   if (!texPol.polluted && !thumbPol.polluted && !stripe) {
     return { row: { status: "clean", detail: `${tex.w}x${tex.h}, no overlay chrome` } };
@@ -254,7 +262,11 @@ async function planOne(
   const findings = [
     texPol.polluted ? `texture: ${texPol.reason}` : null,
     thumbPol.polluted ? `thumb: ${thumbPol.reason}` : null,
-    stripe ? "synthetic 3-horizontal-band stripe" : null,
+    stripe
+      ? dbSourceType === "synthetic_fallback"
+        ? "DB source_type=synthetic_fallback"
+        : "synthetic 3-horizontal-band stripe"
+      : null,
   ]
     .filter(Boolean)
     .join(" | ");
@@ -353,6 +365,8 @@ function parseSkuFilter(argv: string[]): Set<string> | null {
   return skus.size ? skus : null;
 }
 
+const CATALOG_FINISH_SKU_RE = /^(?:FAB|PWD|DKT|STN|ULT)-/i;
+
 export async function main(argv = process.argv.slice(2)): Promise<number> {
   const apply = argv.includes("--apply");
   if (apply && argv.includes("--dry-run")) {
@@ -365,19 +379,45 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
 
   const { listFinishAssets, finishTextureObjectPath, finishThumbObjectPath, withCacheBustQuery, updateFinishAsset } =
     await import("../../src/server/assets/finish-assets");
-  const { isEcommerce32FinishSku } = await import("../../src/server/ecommerce/ecommerce-32-finish-roster");
 
-  const allRows = (await listFinishAssets()).filter((r) => isEcommerce32FinishSku(r.sku));
-  if (allRows.length !== 32) {
-    console.warn(`[repair-swatches] WARNING: expected 32 ecommerce_finish_assets rows, found ${allRows.length}`);
-  }
-  const rows = only ? allRows.filter((r) => only.has(r.sku)) : allRows;
+  // Scan ALL ecommerce_finish_assets (32 roster + showroom fabrics), not just the 32 filter.
+  const allFinishRows = await listFinishAssets();
+  const finishRows = only ? allFinishRows.filter((r) => only.has(r.sku)) : allFinishRows;
+  console.log(`[repair-swatches] finish_assets rows: ${finishRows.length} (of ${allFinishRows.length} total)`);
+
+  // Also scan finished_goods_catalog FAB/PWD/DKT/STN/ULT image URLs (Dupione Sand, Melon Stone…).
+  const { getDb } = await import("../../src/server/db/client");
+  const { finished_goods_catalog } = await import("../../src/server/db/schema");
+  const { isNotNull, sql } = await import("drizzle-orm");
+  const db = getDb();
+  const catalogRaw = await db
+    .select({
+      sku: finished_goods_catalog.global_sku,
+      imageUrl: finished_goods_catalog.image_url,
+    })
+    .from(finished_goods_catalog)
+    .where(isNotNull(finished_goods_catalog.image_url));
+  const finishSkuSet = new Set(finishRows.map((r) => r.sku.trim().toUpperCase()));
+  const catalogRows = catalogRaw.filter((r) => {
+    const sku = r.sku.trim().toUpperCase();
+    if (!CATALOG_FINISH_SKU_RE.test(sku)) return false;
+    if (finishSkuSet.has(sku)) return false; // already covered by finish_assets
+    if (only && !only.has(sku)) return false;
+    return Boolean(r.imageUrl?.trim());
+  });
+  console.log(`[repair-swatches] catalog finish images (extra): ${catalogRows.length}`);
+
   const manifest = loadManifestInfo();
 
   const results: RepairRow[] = [];
-  const pending: Array<{ row: RepairRow; built: Built; before: NonNullable<RepairRow["before"]> }> = [];
+  const pending: Array<{
+    row: RepairRow;
+    built: Built;
+    before: NonNullable<RepairRow["before"]>;
+    source: "finish_asset" | "catalog";
+  }> = [];
 
-  for (const r of rows) {
+  for (const r of finishRows) {
     const before = {
       texture_2k_url: r.texture_2k_url,
       swatch_thumb_url: r.swatch_thumb_url,
@@ -395,7 +435,14 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
 
     let outcome: Awaited<ReturnType<typeof planOne>>;
     try {
-      outcome = await planOne(r.sku, remoteTex, remoteThumb, fetchError, manifest.get(r.sku));
+      outcome = await planOne(
+        r.sku,
+        remoteTex,
+        remoteThumb,
+        fetchError,
+        manifest.get(r.sku),
+        r.source_type,
+      );
     } catch (error: unknown) {
       outcome = {
         row: { status: "error", detail: `analysis failed: ${error instanceof Error ? error.message : String(error)}` },
@@ -413,7 +460,44 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         fs.writeFileSync(path.join(PREVIEW_DIR, `${r.sku}-2048.jpg`), outcome.built.texture);
         fs.writeFileSync(path.join(PREVIEW_DIR, `${r.sku}-512.jpg`), outcome.built.thumb);
       }
-      pending.push({ row, built: outcome.built, before });
+      pending.push({ row, built: outcome.built, before, source: "finish_asset" });
+    }
+  }
+
+  // Catalog-only finish images (single URL → treat as texture, derive thumb).
+  for (const c of catalogRows) {
+    const sku = c.sku.trim().toUpperCase();
+    const before = {
+      texture_2k_url: c.imageUrl,
+      swatch_thumb_url: null as string | null,
+      texture_sha256: null as string | null,
+    };
+    let remoteTex: Buffer | null = null;
+    let fetchError: string | null = null;
+    try {
+      remoteTex = await download(c.imageUrl!);
+    } catch (error: unknown) {
+      fetchError = `download failed: ${error instanceof Error ? error.message : String(error)}`;
+    }
+    let outcome: Awaited<ReturnType<typeof planOne>>;
+    try {
+      outcome = await planOne(sku, remoteTex, null, fetchError, manifest.get(sku), null);
+    } catch (error: unknown) {
+      outcome = {
+        row: { status: "error", detail: `analysis failed: ${error instanceof Error ? error.message : String(error)}` },
+      };
+    }
+    const row: RepairRow = { sku: `catalog:${sku}`, before, ...outcome.row };
+    results.push(row);
+    console.log(
+      `[${row.status.padEnd(8)}] catalog:${sku}${row.strategy ? ` (${row.strategy})` : ""} — ${row.detail}`,
+    );
+    if (outcome.built && row.status === "repaired") {
+      if (preview && !apply) {
+        fs.mkdirSync(PREVIEW_DIR, { recursive: true });
+        fs.writeFileSync(path.join(PREVIEW_DIR, `catalog-${sku}-2048.jpg`), outcome.built.texture);
+      }
+      pending.push({ row, built: outcome.built, before, source: "catalog" });
     }
   }
 
@@ -427,6 +511,37 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     const supabase = getSupabaseAdmin();
 
     for (const p of pending) {
+      if (p.source === "catalog") {
+        const sku = p.row.sku.replace(/^catalog:/, "");
+        try {
+          const sha256 = sha256Of(p.built.texture);
+          const objectPath = `finishes/${sku}/catalog-repaired-2048.jpg`;
+          const { error } = await supabase.storage
+            .from(PRODUCT_IMAGES_BUCKET)
+            .upload(objectPath, p.built.texture, { contentType: "image/jpeg", upsert: true });
+          if (error) throw new Error(`upload ${objectPath}: ${error.message}`);
+          const textureUrl = withCacheBustQuery(
+            `${base}/storage/v1/object/public/${PRODUCT_IMAGES_BUCKET}/${objectPath}`,
+            sha256,
+          );
+          await db
+            .update(finished_goods_catalog)
+            .set({ image_url: textureUrl })
+            .where(sql`upper(${finished_goods_catalog.global_sku}) = ${sku}`);
+          p.row.after = {
+            texture_2k_url: textureUrl,
+            swatch_thumb_url: textureUrl,
+            texture_sha256: sha256,
+          };
+          console.log(`[apply   ] catalog:${sku} → ${objectPath}?v=${sha256.slice(0, 8)} (${p.built.strategy})`);
+        } catch (error: unknown) {
+          p.row.status = "error";
+          p.row.detail = `apply failed: ${error instanceof Error ? error.message : String(error)}`;
+          console.error(`[error   ] catalog:${sku} — ${p.row.detail}`);
+        }
+        continue;
+      }
+
       const sku = p.row.sku;
       try {
         const sha256 = sha256Of(p.built.texture);

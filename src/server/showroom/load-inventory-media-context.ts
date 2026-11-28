@@ -1,7 +1,9 @@
 /**
  * DB loader for the pure inventory media resolver (read-only).
- * Loads catalog images, product_assets (for rows still missing an image),
- * finish assets, intake vendor SKUs, sku_aliases and live listings once per call.
+ * Loads catalog images, ALL current product_assets (primary + gallery),
+ * ecommerce_listings gallery/poster fallbacks, finish assets, intake vendor
+ * SKUs, sku_aliases and live listings once per call — so Website Family
+ * siblings can inherit photos even when the requesting row was not in `rows`.
  */
 
 import { and, eq, inArray, isNotNull, sql } from "drizzle-orm";
@@ -70,8 +72,19 @@ async function loadIntakeVendorSkus(
   }
 }
 
+function firstGalleryUrl(raw: unknown): string | null {
+  if (!Array.isArray(raw) || raw.length === 0) return null;
+  const first = raw[0];
+  if (typeof first === "string" && first.trim()) return first.trim();
+  if (first && typeof first === "object" && typeof (first as { url?: unknown }).url === "string") {
+    const u = (first as { url: string }).url.trim();
+    return u || null;
+  }
+  return null;
+}
+
 export async function loadInventoryMediaContext(
-  rows: readonly InventoryMediaInput[],
+  _rows: readonly InventoryMediaInput[],
 ): Promise<InventoryMediaContext> {
   const db = getDb();
 
@@ -83,33 +96,33 @@ export async function loadInventoryMediaContext(
     })
     .from(finished_goods_catalog);
 
-  const catalogImageBySku = new Set(
-    catalog.filter((c) => c.imageUrl?.trim()).map((c) => c.sku.toUpperCase()),
-  );
-  const missing = [
-    ...new Set(
-      rows
-        .filter((row) => !(row.imageUrl?.trim() || catalogImageBySku.has(row.sku.toUpperCase())))
-        .map((row) => row.sku.trim().toUpperCase())
-        .filter(Boolean),
-    ),
-  ];
-
+  // Load ALL current product_assets (primary + gallery) so any sibling with a
+  // photo can share it via Website Family inheritance — not just missing SKUs.
   const productAssetUrls: Array<{ sku: string; url: string }> = [];
-  if (missing.length > 0) {
-    const assets = await db
-      .select({ sku: product_assets.global_sku, storagePath: product_assets.storage_path })
-      .from(product_assets)
-      .where(
-        and(
-          inArray(sql<string>`upper(${product_assets.global_sku})`, missing),
-          eq(product_assets.kind, "primary_image"),
-          eq(product_assets.is_current, true),
-        ),
-      );
-    for (const asset of assets) {
-      const url = productAssetPublicUrl(asset.storagePath);
-      if (url) productAssetUrls.push({ sku: asset.sku, url });
+  const assets = await db
+    .select({
+      sku: product_assets.global_sku,
+      storagePath: product_assets.storage_path,
+      kind: product_assets.kind,
+    })
+    .from(product_assets)
+    .where(
+      and(
+        inArray(product_assets.kind, ["primary_image", "gallery"]),
+        eq(product_assets.is_current, true),
+      ),
+    );
+  // Prefer primary_image over gallery when both exist for a SKU.
+  const seenAssetSku = new Set<string>();
+  const primaries = assets.filter((a) => a.kind === "primary_image");
+  const galleries = assets.filter((a) => a.kind === "gallery");
+  for (const asset of [...primaries, ...galleries]) {
+    const key = asset.sku.trim().toUpperCase();
+    if (seenAssetSku.has(key)) continue;
+    const url = productAssetPublicUrl(asset.storagePath);
+    if (url) {
+      productAssetUrls.push({ sku: asset.sku, url });
+      seenAssetSku.add(key);
     }
   }
 
@@ -137,6 +150,8 @@ export async function loadInventoryMediaContext(
       storefrontDisplayTitle: ecommerce_listings.storefront_display_title,
       katanaVariantId: sku_mappings.katana_variant_id,
       catalogImageUrl: finished_goods_catalog.image_url,
+      galleryImageUrls: ecommerce_listings.gallery_image_urls,
+      model3dPosterUrl: ecommerce_listings.model_3d_poster_url,
     })
     .from(ecommerce_listings)
     .innerJoin(sku_mappings, eq(sku_mappings.global_sku, ecommerce_listings.global_sku))
@@ -146,12 +161,38 @@ export async function loadInventoryMediaContext(
     )
     .where(sql`${ecommerce_listings.archived_at} IS NULL`);
 
+  // Feed listing gallery[0] + 3D poster into catalog/family image maps.
+  for (const l of listingRows) {
+    const key = l.globalSku.trim().toUpperCase();
+    const gallery = firstGalleryUrl(l.galleryImageUrls);
+    const poster = (l.model3dPosterUrl ?? "").trim() || null;
+    const fallback = gallery || poster;
+    if (!fallback) continue;
+    const already =
+      (l.catalogImageUrl ?? "").trim() ||
+      productAssetUrls.some((a) => a.sku.trim().toUpperCase() === key);
+    if (!already) {
+      productAssetUrls.push({ sku: l.globalSku, url: fallback });
+    }
+  }
+
   return buildInventoryMediaContext({
     catalog,
     productAssetUrls,
     finishes: finishRows,
     intakeVendorSkus: await loadIntakeVendorSkus(db),
     skuAliases: aliasRows,
-    listings: listingRows,
+    listings: listingRows.map((l) => ({
+      globalSku: l.globalSku,
+      wooSku: l.wooSku,
+      productName: l.productName,
+      storefrontDisplayTitle: l.storefrontDisplayTitle,
+      katanaVariantId: l.katanaVariantId,
+      catalogImageUrl:
+        (l.catalogImageUrl ?? "").trim() ||
+        firstGalleryUrl(l.galleryImageUrls) ||
+        (l.model3dPosterUrl ?? "").trim() ||
+        null,
+    })),
   });
 }

@@ -84,13 +84,15 @@ export function websiteFamilyKeyFor(
 }
 
 function familyKeyFor(row: WebsiteFamilySourceRow): string {
-  // Prefer operator/clean storefront family title so LS/RS siblings nest together.
-  if (row.storefrontDisplayTitle?.trim()) {
-    return stripFacingWords(row.storefrontDisplayTitle).toLowerCase().replace(/\s+/g, " ");
-  }
-  const parsed = parseConfigFromRawTitle(row.productName);
+  // Always derive a clean family key (strip dims / facing) so seeded titles like
+  // "Bravada Ottoman 22x42" and "Bravada Ottoman 32x32" nest under one parent.
+  // Display still uses storefrontDisplayTitle verbatim on each child card.
+  const source = (row.productName || row.storefrontDisplayTitle || "").trim();
+  const parsed = parseConfigFromRawTitle(source);
   const base = stripFacingWords(
-    parsed.familyTitle || deriveCleanFamilyTitle(row.productName) || stripFacingSuffix(row.globalSku),
+    parsed.familyTitle ||
+      deriveCleanFamilyTitle(source) ||
+      stripFacingSuffix(row.globalSku),
   );
   return base.toLowerCase().replace(/\s+/g, " ");
 }

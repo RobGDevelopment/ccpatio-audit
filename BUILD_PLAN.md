@@ -1,18 +1,18 @@
-# BUILD_PLAN — `contrast-instant-ui-and-clean-media`
+# BUILD_PLAN — `contrast-media-audit-remediation`
 
 **Base:** `HEAD` (dirty allowed)  
 **Mode:** edit (Track 2 locked)  
 **Blast cap override:** true  
-**Expected blast radius:** 39 (QCA excludes `.cursor/aar.json`; `tolerance: 0`)  
-**Target test:** `npx vitest run tests/contrast-instant-ui-and-clean-media.test.ts`
+**Expected blast radius:** 15 (QCA excludes `.cursor/aar.json`; `tolerance: 0`)  
+**Target test:** `npx vitest run tests/contrast-media-audit-remediation.test.ts`
 
 ## Intent
 
-Eliminate four live GHL human-eye / performance defects from the metal-white reskin: (1) unreadable low-contrast text and leftover `bg-slate-950` panels, (2) 3–7s `"Loading product..."` hang on Edit Details / Quick-Edit pills, (3) baked-in neon glow rings and crop-handle blocks on certified swatch textures, (4) missing Current Inventory images because E-Commerce ↔ showroom SKU/media bridges are incomplete — without flipping `DOWNSTREAM_MUTATIONS` or any `*_LEDGER_MODE`.
+Fix 8 post-audit defects from forensic review + live DB dry-run against Checkpoint `contrast-instant-ui-and-clean-media`: (1) invisible white-on-white popover/commit buttons, (2) fake Mia Approved pill + Model3dCell routing to Swatch Studio, (3) hidden Build Dims + broken sibling family title save, (4) false-positive inventory matches + broken family grouping, (5) dark-fabric swatch pollution misses + incomplete repair scope — without flipping `DOWNSTREAM_MUTATIONS` or any `*_LEDGER_MODE`.
 
 ## Allowed paths (phase.lock)
 
-`.cursor/phase.lock`, `.cursor/session-stamp.json`, `.cursor/aar.json`, `BUILD_PLAN.md`, `package.json`, `scripts/`, `src/app/`, `src/components/`, `src/lib/`, `src/server/`, `tests/`, `e2e/`
+`.cursor/phase.lock`, `.cursor/session-stamp.json`, `.cursor/aar.json`, `BUILD_PLAN.md`, `scripts/`, `src/app/`, `src/components/`, `src/lib/`, `src/server/`, `tests/`, `e2e/`
 
 ## Live production guardrails
 
@@ -21,63 +21,63 @@ Eliminate four live GHL human-eye / performance defects from the metal-white res
 | Mia / PrimeView data | Never wipe `operator_locked_fields`, `finish_intake`, or open `mia_resolution_items` |
 | ERP / Accounting locks | Leave `DOWNSTREAM_MUTATIONS=false` and all `*_LEDGER_MODE=log` untouched |
 | Schema | Additive only; never `drizzle-kit push`, drop, or wipe hub data |
-| Env / deps | Do **not** edit `.env*`; no new npm dependencies |
+| Env / deps | Do **not** edit `.env*` or `package.json`; no new npm dependencies |
 | Swatch repair | Prefer clean raw sources; when repairing polluted pixels, crop inside glow/handle frame and cache-bust `?v=<sha8>` |
-| Non-regression | Prior metal-white, woo-*, catalog-dims, intake, showroom vitests must stay green |
+| Non-regression | Prior contrast-instant, resolve-inventory-media, swatch-pollution vitests must stay green |
 
 ## Workstreams
 
-### 1. Strict WCAG AA high-contrast metal-white audit
+### 1. High-contrast Metal-White popover + commit bar + loaders
 
-**Files:** `EcommerceCertificationPortal.tsx`, `ShippingTaxjarConsole.tsx`, `IntakeMediaStudio.tsx`, `PortalProductDrawer.tsx`, `NewStorefrontProductModal.tsx`, `PartnerHandoffClient.tsx`, `FullResImageLightbox.tsx`, `MiaResolutionCards.tsx`, `ActivityUndoDrawer.tsx`
+**Files:** `ExecutiveStackHealthStrip.tsx`, `PendingCommitBar.tsx`, `MasterCatalogClient.tsx`
 
-- Ban low-contrast light-on-light: `text-slate-100/200/300`, pastel `text-emerald/amber/sky-200/300` on white/tinted pills, leftover `bg-slate-950` / `#111827` panels.
-- Typography: headings `text-slate-900`, body/labels `text-slate-700`, placeholders `placeholder:text-slate-400`.
-- Status pills: emerald/amber/slate/rose high-contrast contracts (`*-50` bg + `*-900`/`*-950` ink + border).
-- Primary CTAs → `bg-slate-900 text-white`; secondary → white + `border-slate-300`.
-- Reskin ShippingTaxjarConsole black cards, PortalProductDrawer footer/sections, Lightbox chrome to metal-white.
-- Needs Review: formatted SKU/MSRP/dims cards (not raw `sku=... aluminum_msrp=...` strings).
-- Swatch Studio: constrain cropper + preview (`max-h-[520px]`).
+- Convert Stack Health popover from dark translucent tokens (`bg-white/10`, `text-emerald-200`, `text-amber-100/200`, `text-slate-200`) to Metal-White contracts.
+- PendingCommitBar → white bar + slate Cancel + slate-900 Commit.
+- Replace `bg-[#0b0f17]` loading flashes with `bg-slate-100 text-slate-700`.
 
-### 2. `0ms` instant pill/drawer + GHL embed auth + single-SKU fast path
+### 2. Real 3-state Mia Approved + Model3dCell → media drawer
 
-**Files:** `PortalProductDrawer.tsx`, `EcommerceCertificationPortal.tsx`, `MasterCatalogClient.tsx`, `portalFetch` helper, `portal-product/route.ts`, `getPortalProductDetail`, `ActivityUndoDrawer.tsx`, `IntakeMediaStudio.tsx`
+**Files:** `EcommerceCertificationPortal.tsx`
 
-- Seed drawer/modals from already-loaded row data — never block behind `"Loading product..."`.
-- Shared `portalFetch` / migrate raw fetches to `embedFetch` with credentials + embed token headers.
-- Keep/ensure `GET /api/ecommerce/portal-product?sku=` is indexed single-SKU `<50ms` (not full-catalog resolve); accept embed principal.
-- Prefetch/pass `mia_resolution_items` in initial portal payload for `0ms` Needs Review tab.
+- Track open `mia_resolution_items` SKUs; compute real `missingStorefront` + `openConflicts`.
+- Single interactive Mia toggle (green/amber/slate); remove duplicate read-only pill.
+- `Model3dCell` `onOpen` → `onOpenProductEdit(row, "media")`.
 
-### 3. Eliminate baked-in swatch neon glow & crop blocks
+### 3. Always-visible Build Dims + Website Family sibling title save
 
-**Files:** `scripts/ops/repair-polluted-swatch-images.ts`, `swatch-pixel-qa` / CV helpers, `IntakeMediaStudio.tsx`, `IntakeCropOverlay.tsx`, finish-asset promote paths
+**Files:** `PortalProductDrawer.tsx`, `actions.ts` (`savePortalProductDetail`)
 
-- Audit all 32 `ecommerce_finish_assets` 2048/512 URLs; detect darkened perimeter + glow ring + corner handles.
-- Priority A: clean raw staging/intake; B: inner extract + Lanczos3 upscale; C: replace synthetic Metamorphic Cloud.
-- Upload repaired assets, update sha256 + `?v=<sha8>`, audit log.
-- Guarantee crop promotion never persists overlay canvas; CSS overlays only; thumbnails `object-cover` full-bleed, no vignette.
+- `showBuildDims = true` always; add Seat/Back/Arm/Table Height inputs.
+- Sibling title apply via `websiteFamilyKeyFor` (not `LIKE familyKey%` SKU prefix).
 
-### 4. Current Inventory media cascade + E-Commerce ↔ stock sync
+### 4. Inventory media false-positive + family inheritance fixes
 
-**Files:** `src/server/showroom/stock.ts` (`overlayPimImages` → `resolveInventoryMedia`), `showroom-snapshot.ts`, `woo-harvest-3d.ts` (+ media harvest), Woo Sync UI, revalidate on certify/promote
+**Files:** `website-families.ts`, `resolve-inventory-media.ts`, `load-inventory-media-context.ts`
 
-- Multi-key matcher: canonical SKU, STN-DKT↔DKT, ULT↔FAB-UL, `sku_aliases`, vendor mill codes, normalized finish names + existing Storage URLs.
-- FIN/RTL cascade: exact → website family sibling → legacy WP/Supabase URL.
-- Auto-invalidate `/embed/showroom` + `/embed/factory-bom` on portal image approve/upload.
-- Expand Woo harvest to pull product photos + `.glb`; button on WooCommerce Sync tab.
+- `familyKeyFor` always derives clean title (ignore seeded dims in display title).
+- Block legacy showroom finish SKUs + industrial primers from false matching; separate Ultraleather vs Sunbrella; exact token equality after boilerplate strip.
+- Certified finish thumb/texture ranks ahead of stale catalog image; load ALL current product_assets + listing gallery/poster into family image map.
 
-### 5. Verification
+### 5. Swatch pollution detector upgrade + full repair apply
 
-1. `npx vitest run tests/contrast-instant-ui-and-clean-media.test.ts` → PASS  
-2. Playwright E2E: contrast WCAG AA, instant drawer `<200ms`, swatch perimeter QA, inventory cascade  
-3. Non-regression prior portal/woo/showroom vitests → PASS  
-4. `npm run qa:lifecycle` → `exit_code: 0`  
-5. Sync `expected_blast_radius` → `emit.mjs` + `qca.mjs` → **CERTIFIED** (`audit_exit: 0`)
+**Files:** `swatch-pollution-detect.ts`, `repair-polluted-swatch-images.ts`
+
+- Widen inset scan; RGB chroma/max-channel ridge for dark fabrics; lower `strongDark` for dark interiors.
+- Flag `synthetic_fallback` metadata; scan all finish assets + catalog FAB/PWD/DKT/STN/ULT images.
+- Live: dry-run then `--apply` + inventory media backfill `--list=25`.
+
+### 6. Verification
+
+1. `tests/contrast-media-audit-remediation.test.ts` covers all Fix 1–5 contracts  
+2. Vitest: remediation + contrast-instant + resolve-inventory-media + swatch-pollution → ALL PASS  
+3. Port 3000 free → `npm run qa:lifecycle` → `exit_code: 0`  
+4. Sync blast radius → `emit.mjs` + `qca.mjs` → **CERTIFIED** (`audit_exit: 0`)
 
 ## Acceptance criteria
 
-- Zero `bg-slate-950` panels in ShippingTaxjarConsole / PortalProductDrawer; zero unreadable pastel text on light cards/pills.
-- Edit Details / Build Dims open populated editors in `<200ms` with zero stuck `"Loading product..."`; portal-product `<250ms` with embed auth.
-- Repaired swatches are full-bleed texture with `?v=<sha8>`; no glow/crop-handle pixels at perimeter.
-- Showroom links all matching certified finishes + family FIN images; new E-Commerce media resolves on Current Inventory.
-- Target vitest + `qa:lifecycle` green; QCA CERTIFIED with repaired-swatch and newly-linked inventory counts.
+- Zero invisible white-on-white action buttons in Stack Health / PendingCommitBar; no black GHL load flash.
+- Mia Approved is a real 3-state interactive pill; `+ 3D / Media` opens Product Drawer media section.
+- Build Dimensions always visible with height fields; sibling family title save uses Website Family key.
+- No false matches for epoxy primers, Coast Savanna→Savanna, Wild Rice→White; Lumina matches; finish thumbs beat stale catalog images; seeded titles group under one family key.
+- Dark Canvas Black amber/cyan crop rings detected; clean black + Cabana stripes pass; polluted swatches repaired with `?v=<sha8>`.
+- Target vitest + `qa:lifecycle` green; QCA CERTIFIED with repair + inventory media report counts.

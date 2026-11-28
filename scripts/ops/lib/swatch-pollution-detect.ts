@@ -4,6 +4,7 @@
  *
  *   1. darkened outer perimeter   — a semi-transparent black mask outside the crop box
  *   2. bright glowing ring        — the crop-box outline, just inside the dark mask
+ *      (Rec.709 luma OR RGB chroma / max-channel ridge for dark fabrics)
  *   3. corner handle blocks       — bright square-ish grips on the crop-box corners
  *
  * Input is a tightly packed 3-channel (RGB, no alpha) buffer: `rgb.length >= w * h * 3`.
@@ -28,12 +29,19 @@ const INSET_MIN = 0.14;
 const INSET_MAX = 0.2;
 const GRID = 512;
 
-type LumaGrid = { g: Float32Array; n: number };
+type ChannelGrids = {
+  luma: Float32Array;
+  chroma: Float32Array;
+  maxCh: Float32Array;
+  n: number;
+};
 
-/** Box-average luminance (Rec.709) onto an n×n grid. */
-function toGrid(rgb: Buffer, w: number, h: number): LumaGrid {
+/** Box-average Rec.709 luma + RGB chroma + max-channel onto an n×n grid. */
+function toGrids(rgb: Buffer, w: number, h: number): ChannelGrids {
   const n = Math.max(8, Math.min(GRID, w, h));
-  const g = new Float32Array(n * n);
+  const luma = new Float32Array(n * n);
+  const chroma = new Float32Array(n * n);
+  const maxCh = new Float32Array(n * n);
   for (let gy = 0; gy < n; gy++) {
     const y0 = Math.floor((gy * h) / n);
     const y1 = Math.max(y0 + 1, Math.floor(((gy + 1) * h) / n));
@@ -41,6 +49,8 @@ function toGrid(rgb: Buffer, w: number, h: number): LumaGrid {
       const x0 = Math.floor((gx * w) / n);
       const x1 = Math.max(x0 + 1, Math.floor(((gx + 1) * w) / n));
       let sl = 0;
+      let sc = 0;
+      let sm = 0;
       let c = 0;
       for (let y = y0; y < y1; y++) {
         for (let x = x0; x < x1; x++) {
@@ -49,16 +59,27 @@ function toGrid(rgb: Buffer, w: number, h: number): LumaGrid {
           const gg = rgb[i + 1]!;
           const b = rgb[i + 2]!;
           sl += 0.2126 * r + 0.7152 * gg + 0.0722 * b;
+          sc += Math.max(Math.abs(r - gg), Math.abs(gg - b), Math.abs(r - b));
+          sm += Math.max(r, gg, b);
           c++;
         }
       }
-      g[gy * n + gx] = sl / c;
+      const idx = gy * n + gx;
+      luma[idx] = sl / c;
+      chroma[idx] = sc / c;
+      maxCh[idx] = sm / c;
     }
   }
-  return { g, n };
+  return { luma, chroma, maxCh, n };
 }
 
-/** Mean luma of the 1-cell-wide line at `inset` cells from `side`, over the middle span (no corners). */
+type LumaGrid = { g: Float32Array; n: number };
+
+function asLumaGrid(ch: Float32Array, n: number): LumaGrid {
+  return { g: ch, n };
+}
+
+/** Mean of the 1-cell-wide line at `inset` cells from `side`, over the middle span (no corners). */
 function sideLine(grid: LumaGrid, side: Side, inset: number): number {
   const { g, n } = grid;
   const a = Math.floor(n * 0.25);
@@ -182,8 +203,8 @@ function countCornerHandles(grid: LumaGrid, k: number): number {
  * every row is near-uniform across X while the three vertical thirds differ in lightness.
  */
 export function detectSyntheticThreeBandStripe(rgb: Buffer, w: number, h: number): boolean {
-  const grid = toGrid(rgb, w, h);
-  const { g, n } = grid;
+  const grids = toGrids(rgb, w, h);
+  const { luma: g, n } = grids;
   const rowMean: number[] = [];
   let rowStd = 0;
   for (let y = 0; y < n; y++) {
@@ -215,7 +236,7 @@ export function detectSyntheticThreeBandStripe(rgb: Buffer, w: number, h: number
 }
 
 export type SwatchPollutionOptions = {
-  /** Deepest inset (fraction of the edge) at which chrome is searched. Default 0.22. */
+  /** Deepest inset (fraction of the edge) at which chrome is searched. Default 0.34. */
   maxInsetFrac?: number;
   /** Smallest outside→inside luma step (0-255) counted as a mask edge. Default 4 (catches L255→245 rims). */
   minStepLuma?: number;
@@ -230,13 +251,20 @@ export function detectPollutedSwatchFrame(
   if (!Number.isFinite(w) || !Number.isFinite(h) || w < 16 || h < 16 || rgb.length < w * h * 3) {
     return { polluted: false };
   }
-  const grid = toGrid(rgb, w, h);
-  const n = grid.n;
+  const grids = toGrids(rgb, w, h);
+  const n = grids.n;
+  const lumaGrid = asLumaGrid(grids.luma, n);
   const win = Math.max(2, Math.round(n * 0.012));
-  const kMin = Math.max(win + 1, Math.round(n * 0.03));
+  const kMin = Math.max(win + 1, Math.round(n * 0.015));
   const minStep = opts.minStepLuma ?? 4;
-  const kMax = Math.max(kMin + 1, Math.round(n * (opts.maxInsetFrac ?? 0.22)));
-  const profiles = SIDES.map((s) => sideProfile(grid, s, kMax + 2 * win + 4));
+  const kMax = Math.max(kMin + 1, Math.round(n * (opts.maxInsetFrac ?? 0.34)));
+  const profiles = SIDES.map((s) => sideProfile(lumaGrid, s, kMax + 2 * win + 4));
+  const maxChProfiles = SIDES.map((s) =>
+    sideProfile(asLumaGrid(grids.maxCh, n), s, kMax + 2 * win + 4),
+  );
+  const chromaProfiles = SIDES.map((s) =>
+    sideProfile(asLumaGrid(grids.chroma, n), s, kMax + 2 * win + 4),
+  );
 
   // ── 1. dark mask step ─────────────────────────────────────────────────────────────────────
   const darkEdges = profiles.map((p) => findDarkStep(p, kMin, kMax, win));
@@ -266,7 +294,7 @@ export function detectPollutedSwatchFrame(
     }
   }
 
-  // ── 2. glowing ring ───────────────────────────────────────────────────────────────────────
+  // ── 2. glowing ring (luma) ────────────────────────────────────────────────────────────────
   const ridges = profiles.map((p) =>
     boxK != null
       ? findRidge(p, Math.max(kMin - 2, boxK - win - 2), boxK + win * 3, win)
@@ -291,17 +319,76 @@ export function detectPollutedSwatchFrame(
     }
   }
 
+  // ── 2b. RGB max-channel / chroma ridge (dark fabric colored crop borders) ─────────────────
+  // Amber/cyan/emerald crop-box outlines on Canvas Black can have luma peak < 150 after grid
+  // averaging; max-channel ≥ 75 with lift ≥ 18, or chroma jump ≥ 18 on 3+ sides, still catches them.
+  if (ringK == null) {
+    const maxRidges = maxChProfiles.map((p) =>
+      boxK != null
+        ? findRidge(p, Math.max(kMin - 2, boxK - win - 2), boxK + win * 3, win)
+        : findRidge(p, kMin, kMax, win),
+    );
+    const maxOk = maxRidges.filter(
+      (r): r is Edge & { peak: number } =>
+        r !== null &&
+        r.peak >= 75 &&
+        r.peak - Math.max(r.outside, r.inside) >= 18,
+    );
+    if (maxOk.length >= 3) {
+      const med = medianOf(maxOk.map((r) => r.k));
+      const consistent = maxOk.filter((r) => Math.abs(r.k - med) <= Math.max(3, Math.round(n * 0.01)));
+      if (consistent.length >= 3) {
+        ringK = med;
+        const lift =
+          consistent.reduce((a, r) => a + (r.peak - Math.max(r.outside, r.inside)), 0) /
+          consistent.length;
+        reasons.push(
+          `glow_ring: max-channel ring +${lift.toFixed(0)} (peak ${consistent[0]!.peak.toFixed(0)}) ` +
+            `(${consistent.length}/4 sides, ${((med / n) * 100).toFixed(1)}% inset)`,
+        );
+      }
+    }
+  }
+  if (ringK == null) {
+    const chromaRidges = chromaProfiles.map((p) =>
+      boxK != null
+        ? findRidge(p, Math.max(kMin - 2, boxK - win - 2), boxK + win * 3, win)
+        : findRidge(p, kMin, kMax, win),
+    );
+    const chromaOk = chromaRidges.filter(
+      (r): r is Edge & { peak: number } =>
+        r !== null && r.peak - Math.max(r.outside, r.inside) >= 18,
+    );
+    if (chromaOk.length >= 3) {
+      const med = medianOf(chromaOk.map((r) => r.k));
+      const consistent = chromaOk.filter(
+        (r) => Math.abs(r.k - med) <= Math.max(3, Math.round(n * 0.01)),
+      );
+      if (consistent.length >= 3) {
+        ringK = med;
+        const lift =
+          consistent.reduce((a, r) => a + (r.peak - Math.max(r.outside, r.inside)), 0) /
+          consistent.length;
+        reasons.push(
+          `glow_ring: chroma ridge +${lift.toFixed(0)} ` +
+            `(${consistent.length}/4 sides, ${((med / n) * 100).toFixed(1)}% inset)`,
+        );
+      }
+    }
+  }
+
   // ── 3. corner handles (only meaningful once a crop box has been located) ───────────────────
   const locK = boxK ?? ringK;
   let handles = 0;
   if (locK != null) {
-    handles = countCornerHandles(grid, locK);
+    handles = countCornerHandles(lumaGrid, locK);
     if (handles >= 3) reasons.push(`corner_handles: ${handles}/4 bright grip blocks on crop-box corners`);
   }
 
   // Glow ring alone is conclusive (real fabric never has a thin bright outline on 3+ edges).
   // Dark perimeter alone must be a *strong* mask (ΔL ≥ 20) — dark powders like bronze can
   // show a gentle L~9 vignette that is NOT baked crop chrome.
+  // Dark interiors (inL < 60): lower threshold (delta ≥ 8 && outL ≤ inL * 0.72).
   let strongDark = false;
   if (boxK != null && reasons.some((r) => r.startsWith("dark_perimeter:"))) {
     const m = /outer band L=([\d.]+) vs interior L=([\d.]+)/.exec(
@@ -311,7 +398,11 @@ export function detectPollutedSwatchFrame(
     const inL = m ? Number(m[2]) : 0;
     const delta = inL - outL;
     // Near-white masks are subtle (L255→245); mid/dark need a stronger step so bronze vignettes pass.
-    strongDark = delta >= 20 || (inL >= 200 && delta >= 8);
+    // Dark interiors (Canvas Black etc.): accept a milder but still sharp mask step.
+    strongDark =
+      delta >= 20 ||
+      (inL >= 200 && delta >= 8) ||
+      (inL < 60 && delta >= 8 && outL <= inL * 0.72);
     if (!strongDark && ringK == null && handles < 3) {
       // Drop weak vignette-only hits.
       const idx = reasons.findIndex((r) => r.startsWith("dark_perimeter:"));

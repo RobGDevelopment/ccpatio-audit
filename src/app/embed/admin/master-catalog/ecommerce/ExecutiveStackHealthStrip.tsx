@@ -17,15 +17,15 @@ import {
 import { QBO_OAUTH_RESULT_MESSAGE_TYPE } from "@/server/integrations/qbo/oauth";
 
 const LAMP_CLASS: Record<StackLampStatus, string> = {
-  Healthy: "bg-emerald-500/20 text-emerald-200 ring-emerald-500/40",
-  Degraded: "bg-amber-500/20 text-amber-100 ring-amber-500/40",
-  "Action Required": "bg-rose-500/20 text-rose-100 ring-rose-500/40",
+  Healthy: "bg-emerald-50 text-emerald-900 border border-emerald-300",
+  Degraded: "bg-amber-50 text-amber-950 border border-amber-300",
+  "Action Required": "bg-rose-50 text-rose-900 border border-rose-300",
 };
 
 const LAMP_DOT: Record<StackLampStatus, string> = {
-  Healthy: "bg-emerald-400",
-  Degraded: "bg-amber-400",
-  "Action Required": "bg-rose-400",
+  Healthy: "bg-emerald-500",
+  Degraded: "bg-amber-500",
+  "Action Required": "bg-rose-500",
 };
 
 type Props = {
@@ -191,8 +191,8 @@ export default function ExecutiveStackHealthStrip({
             data-testid={`stack-layer-${layer.id}`}
             title={layer.detail}
             onClick={() => toggleDrawer(layer.id)}
-            className={`flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1.5 text-[11px] font-semibold ring-1 transition hover:brightness-110 ${LAMP_CLASS[layer.status]} ${
-              openLayer === layer.id ? "ring-2 brightness-125" : ""
+            className={`flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1.5 text-[11px] font-semibold transition hover:brightness-95 ${LAMP_CLASS[layer.status]} ${
+              openLayer === layer.id ? "ring-2 ring-slate-400" : ""
             }`}
           >
             <span
@@ -207,18 +207,18 @@ export default function ExecutiveStackHealthStrip({
         ))}
       </div>
 
-      {/* ───── Diagnostic drawer ───── */}
+      {/* ───── Diagnostic drawer (Metal-White) ───── */}
       {selectedLayer && (
         <div
           data-testid="stack-diagnostic-drawer"
-          className="mt-2 rounded-xl border border-white/10 bg-[#0d1117] px-4 py-3"
+          className="mt-2 rounded-xl border border-slate-300 bg-white px-4 py-3 shadow-sm"
         >
           <div className="flex items-start justify-between gap-3">
             <div className="min-w-0 flex-1">
-              <h3 className="text-sm font-bold text-white">
+              <h3 className="text-sm font-bold text-slate-900">
                 {selectedLayer.label}
                 <span
-                  className={`ml-2 inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold ring-1 ${LAMP_CLASS[selectedLayer.status]}`}
+                  className={`ml-2 inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold ${LAMP_CLASS[selectedLayer.status]}`}
                 >
                   <span
                     className={`inline-block h-1.5 w-1.5 rounded-full ${LAMP_DOT[selectedLayer.status]}`}
@@ -226,14 +226,14 @@ export default function ExecutiveStackHealthStrip({
                   {selectedLayer.status}
                 </span>
               </h3>
-              <p className="mt-1 text-xs text-slate-400">{selectedLayer.detail}</p>
+              <p className="mt-1 text-xs text-slate-700">{selectedLayer.detail}</p>
               {busyLabel && openLayer === selectedLayer.id ? (
                 <p
-                  className="mt-2 flex items-center gap-2 text-xs text-amber-200"
+                  className="mt-2 flex items-center gap-2 text-xs text-amber-950"
                   data-testid="katana-sync-spinner"
                 >
                   <span
-                    className="inline-block h-3 w-3 animate-spin rounded-full border-2 border-amber-300/30 border-t-amber-300"
+                    className="inline-block h-3 w-3 animate-spin rounded-full border-2 border-amber-300 border-t-amber-700"
                     aria-hidden="true"
                   />
                   {busyLabel}
@@ -244,7 +244,7 @@ export default function ExecutiveStackHealthStrip({
               type="button"
               data-testid="stack-drawer-close"
               onClick={() => setOpenLayer(null)}
-              className="rounded p-1.5 text-slate-400 transition hover:bg-white/10 hover:text-white"
+              className="rounded p-1.5 text-slate-600 transition hover:bg-slate-100 hover:text-slate-900"
               aria-label="Close drawer"
             >
               <X size={16} strokeWidth={2.25} />
@@ -252,30 +252,34 @@ export default function ExecutiveStackHealthStrip({
           </div>
 
           {selectedLayer.errorSnippet && selectedLayer.id === "woocommerce" ? (
-            <details className="mt-2 rounded-md border border-white/10 bg-black/30 px-3 py-2">
-              <summary className="cursor-pointer text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+            <details className="mt-2 rounded-md border border-slate-300 bg-slate-50 px-3 py-2">
+              <summary className="cursor-pointer text-[10px] font-semibold uppercase tracking-wide text-slate-700">
                 Raw diagnostic (JSON / HTML)
               </summary>
-              <pre className="mt-2 max-h-32 overflow-auto font-mono text-[10px] leading-relaxed text-rose-300 whitespace-pre-wrap break-all">
+              <pre className="mt-2 max-h-32 overflow-auto font-mono text-[10px] leading-relaxed text-rose-900 whitespace-pre-wrap break-all">
                 {selectedLayer.errorSnippet}
               </pre>
             </details>
           ) : selectedLayer.errorSnippet ? (
-            <pre className="mt-2 max-h-24 overflow-auto rounded-md bg-black/40 px-3 py-2 font-mono text-[10px] leading-relaxed text-rose-300">
+            <pre className="mt-2 max-h-24 overflow-auto rounded-md border border-slate-200 bg-slate-50 px-3 py-2 font-mono text-[10px] leading-relaxed text-rose-900">
               {selectedLayer.errorSnippet}
             </pre>
           ) : null}
 
           {selectedLayer.actions?.length ? (
             <div className="mt-3 flex flex-wrap gap-1.5">
-              {selectedLayer.actions.map((a) => (
+              {selectedLayer.actions.map((a, idx) => (
                 <button
                   key={a.id}
                   type="button"
                   data-testid={`stack-action-${selectedLayer.id}-${a.id}`}
                   disabled={busy === `${selectedLayer.id}-${a.id}`}
                   onClick={() => void runAction(selectedLayer.id, a.id)}
-                  className="rounded-md bg-white/10 px-2.5 py-1 text-[10px] font-semibold uppercase text-slate-200 transition hover:bg-white/20 disabled:opacity-50"
+                  className={
+                    idx === 0
+                      ? "rounded-md bg-slate-900 px-2.5 py-1 text-[10px] font-semibold uppercase text-white transition hover:bg-slate-800 disabled:opacity-50"
+                      : "rounded-md border border-slate-300 bg-white px-2.5 py-1 text-[10px] font-semibold uppercase text-slate-800 transition hover:bg-slate-50 disabled:opacity-50"
+                  }
                 >
                   {busy === `${selectedLayer.id}-${a.id}`
                     ? syncingLabel(a.id, busyLabel)
@@ -287,7 +291,7 @@ export default function ExecutiveStackHealthStrip({
 
           {/* Render drawerExtras when inngest DLQ layer is open */}
           {openLayer === "inngest_dlq" && drawerExtras ? (
-            <div className="mt-3 border-t border-white/10 pt-3">{drawerExtras}</div>
+            <div className="mt-3 border-t border-slate-200 pt-3">{drawerExtras}</div>
           ) : null}
         </div>
       )}
