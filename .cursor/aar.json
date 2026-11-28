@@ -1,92 +1,80 @@
 {
-  "phase_id": "catalog-dims-pills-ssot-and-mia-resolution",
+  "phase_id": "woo-zero-code-push-and-ui-sizing",
   "base_ref": "HEAD",
-  "blast_radius": 25,
+  "blast_radius": 22,
   "counts": {
-    "files": 25,
-    "tracked": 13,
-    "untracked": 12,
-    "insertions": 937,
-    "deletions": 189
+    "files": 22,
+    "tracked": 12,
+    "untracked": 10,
+    "insertions": 925,
+    "deletions": 190
   },
   "files": [
     {
       "status": "??",
-      "path": "scripts/ops/apply-catalog-dims-migration.ts",
+      "path": "src/app/api/ecommerce/woo-pull-feed/route.ts",
       "insertions": 0,
       "deletions": 0
     },
     {
       "status": "??",
-      "path": "scripts/ops/backup-live-catalog-state.ts",
+      "path": "src/app/embed/admin/master-catalog/ecommerce/NewStorefrontProductModal.tsx",
       "insertions": 0,
       "deletions": 0
     },
     {
       "status": "??",
-      "path": "scripts/ops/count-mia-and-hydrate.ts",
+      "path": "src/app/embed/admin/master-catalog/ecommerce/WebsiteFamilyCards.tsx",
       "insertions": 0,
       "deletions": 0
     },
     {
       "status": "??",
-      "path": "scripts/ops/hydrate-missing-catalog-dims.ts",
+      "path": "src/server/ecommerce/pattern-repeat-ui.ts",
       "insertions": 0,
       "deletions": 0
     },
     {
       "status": "??",
-      "path": "src/app/embed/admin/master-catalog/ecommerce/MiaResolutionCards.tsx",
+      "path": "src/server/ecommerce/storefront-product-mint-pure.ts",
       "insertions": 0,
       "deletions": 0
     },
     {
       "status": "??",
-      "path": "src/server/db/migrations/0064_catalog_dims_ssot_and_mia_resolution.sql",
+      "path": "src/server/ecommerce/storefront-product-mint.ts",
       "insertions": 0,
       "deletions": 0
     },
     {
       "status": "??",
-      "path": "src/server/ecommerce/build-dims.ts",
+      "path": "src/server/ecommerce/website-families.ts",
       "insertions": 0,
       "deletions": 0
     },
     {
       "status": "??",
-      "path": "src/server/ecommerce/catalog-ssot.ts",
+      "path": "src/server/ecommerce/woo-pull-feed.ts",
       "insertions": 0,
       "deletions": 0
     },
     {
       "status": "??",
-      "path": "src/server/ecommerce/mia-resolution.ts",
+      "path": "tests/e2e/woo-zero-code-push-and-ui-sizing.spec.ts",
       "insertions": 0,
       "deletions": 0
     },
     {
       "status": "??",
-      "path": "src/server/ecommerce/title-clean.ts",
-      "insertions": 0,
-      "deletions": 0
-    },
-    {
-      "status": "??",
-      "path": "tests/catalog-dims-pills-and-mia-resolution.test.ts",
-      "insertions": 0,
-      "deletions": 0
-    },
-    {
-      "status": "??",
-      "path": "tests/e2e/catalog-dims-pills-and-mia-resolution.spec.ts",
+      "path": "tests/woo-zero-code-push-and-ui-sizing.test.ts",
       "insertions": 0,
       "deletions": 0
     },
     {
       "status": "M",
       "path": ".cursor/phase.lock",
-      "insertions": 9,
-      "deletions": 7
+      "insertions": 4,
+      "deletions": 8
     },
     {
       "status": "M",
@@ -97,84 +85,76 @@
     {
       "status": "M",
       "path": "BUILD_PLAN.md",
-      "insertions": 52,
-      "deletions": 47
+      "insertions": 40,
+      "deletions": 54
     },
     {
       "status": "M",
-      "path": "package.json",
-      "insertions": 3,
-      "deletions": 0
+      "path": "src/app/api/ecommerce/portal-staging-push/route.ts",
+      "insertions": 21,
+      "deletions": 3
     },
     {
       "status": "M",
-      "path": "src/app/embed/admin/master-catalog/actions.ts",
-      "insertions": 404,
-      "deletions": 40
-    },
-    {
-      "status": "M",
-      "path": "src/app/embed/admin/master-catalog/ecommerce/EcommerceCertificationPortal.tsx",
-      "insertions": 204,
-      "deletions": 71
-    },
-    {
-      "status": "M",
-      "path": "src/app/embed/admin/master-catalog/ecommerce/IntakeMediaStudio.tsx",
-      "insertions": 16,
+      "path": "src/app/api/ecommerce/woo-sync/route.ts",
+      "insertions": 71,
       "deletions": 7
     },
     {
       "status": "M",
-      "path": "src/app/embed/admin/master-catalog/ecommerce/PortalProductDrawer.tsx",
-      "insertions": 112,
-      "deletions": 0
+      "path": "src/app/embed/admin/master-catalog/actions.ts",
+      "insertions": 86,
+      "deletions": 7
     },
     {
       "status": "M",
-      "path": "src/server/db/schema.ts",
-      "insertions": 82,
-      "deletions": 0
+      "path": "src/app/embed/admin/master-catalog/ecommerce/EcommerceCertificationPortal.tsx",
+      "insertions": 202,
+      "deletions": 65
     },
     {
       "status": "M",
-      "path": "src/server/ecommerce/katana-ssot-bridge.ts",
-      "insertions": 16,
-      "deletions": 4
+      "path": "src/app/embed/admin/master-catalog/ecommerce/IntakeMediaStudio.tsx",
+      "insertions": 77,
+      "deletions": 11
+    },
+    {
+      "status": "M",
+      "path": "src/app/partner/primeview-handoff/PartnerHandoffClient.tsx",
+      "insertions": 168,
+      "deletions": 14
+    },
+    {
+      "status": "M",
+      "path": "src/components/shipping/ShippingTaxjarConsole.tsx",
+      "insertions": 9,
+      "deletions": 8
     },
     {
       "status": "M",
       "path": "src/server/ecommerce/portal-readiness.ts",
-      "insertions": 28,
+      "insertions": 27,
       "deletions": 5
     },
     {
       "status": "M",
-      "path": "src/server/ecommerce/primeview-handoff-ssot.ts",
-      "insertions": 3,
-      "deletions": 3
-    },
-    {
-      "status": "M",
-      "path": "src/server/showroom/stock.ts",
-      "insertions": 6,
-      "deletions": 3
+      "path": "src/server/shipping/woo-shipping-plugin-zip.ts",
+      "insertions": 218,
+      "deletions": 6
     }
   ],
   "untracked": [
-    "scripts/ops/apply-catalog-dims-migration.ts",
-    "scripts/ops/backup-live-catalog-state.ts",
-    "scripts/ops/count-mia-and-hydrate.ts",
-    "scripts/ops/hydrate-missing-catalog-dims.ts",
-    "src/app/embed/admin/master-catalog/ecommerce/MiaResolutionCards.tsx",
-    "src/server/db/migrations/0064_catalog_dims_ssot_and_mia_resolution.sql",
-    "src/server/ecommerce/build-dims.ts",
-    "src/server/ecommerce/catalog-ssot.ts",
-    "src/server/ecommerce/mia-resolution.ts",
-    "src/server/ecommerce/title-clean.ts",
-    "tests/catalog-dims-pills-and-mia-resolution.test.ts",
-    "tests/e2e/catalog-dims-pills-and-mia-resolution.spec.ts"
+    "src/app/api/ecommerce/woo-pull-feed/route.ts",
+    "src/app/embed/admin/master-catalog/ecommerce/NewStorefrontProductModal.tsx",
+    "src/app/embed/admin/master-catalog/ecommerce/WebsiteFamilyCards.tsx",
+    "src/server/ecommerce/pattern-repeat-ui.ts",
+    "src/server/ecommerce/storefront-product-mint-pure.ts",
+    "src/server/ecommerce/storefront-product-mint.ts",
+    "src/server/ecommerce/website-families.ts",
+    "src/server/ecommerce/woo-pull-feed.ts",
+    "tests/e2e/woo-zero-code-push-and-ui-sizing.spec.ts",
+    "tests/woo-zero-code-push-and-ui-sizing.test.ts"
   ],
-  "file_list_sha256": "e8e7365a5f59419d78bdc3f145e2ce8ddd2fd6f696eadcf6a531edfe3967fcd2",
+  "file_list_sha256": "0cf83a2c54337f06b6571b2542234968022e27a1f942d5f9ceed76977c60977b",
   "notes": "catalog-dims-pills-ssot-and-mia-resolution: SSOT titles+build dims+Mia queue+pills. Backup 2.4MB; hydrate titlesSeeded/derived+dims+freight; unit tare never 45; 27 photoshoot bound; Needs Mia Resolution open=6; qa:lifecycle 0; shipping vitest non-regress. QCA CERTIFIED."
 }

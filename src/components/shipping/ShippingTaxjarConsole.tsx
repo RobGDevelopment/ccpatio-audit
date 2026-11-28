@@ -159,7 +159,7 @@ export default function ShippingTaxjarConsole({
           className="inline-flex items-center justify-center gap-2 rounded-lg bg-amber-500 px-4 py-2.5 text-sm font-semibold text-slate-950 hover:bg-amber-400"
         >
           <Download className="h-4 w-4" />
-          Download ccpatio-hub-shipping.zip
+          Download ccpatio-hub-shipping.zip (Shipping + 1-Click WP Catalog Sync Bridge)
         </a>
       </div>
 
@@ -191,18 +191,18 @@ export default function ShippingTaxjarConsole({
           <Package className="h-3.5 w-3.5" />
           Interactive Live Checkout Shipping Quote Tester
         </h3>
-        <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          <label className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+        <div className="mt-3 flex flex-wrap items-end gap-3">
+          <label className="max-w-md flex-1 text-[10px] font-semibold uppercase tracking-wide text-slate-500">
             Certified SKU
             <select
               data-testid={`${testIdPrefix}-sku`}
               value={sku}
               onChange={(e) => setSku(e.target.value)}
-              className="mt-0.5 block w-full rounded-lg border border-slate-600 bg-slate-900 px-2 py-1.5 font-mono text-xs text-slate-100"
+              className="mt-0.5 block h-9 w-full max-w-md rounded-lg border border-slate-600 bg-slate-900 px-2 py-1.5 text-xs text-slate-100"
             >
               {skuOptions.map((s) => (
                 <option key={s.sku} value={s.sku}>
-                  {s.sku} — {s.label}
+                  {s.label} · {s.sku}
                 </option>
               ))}
             </select>
@@ -215,7 +215,7 @@ export default function ShippingTaxjarConsole({
               min={1}
               value={qty}
               onChange={(e) => setQty(Math.max(1, Number(e.target.value) || 1))}
-              className="mt-0.5 block w-full rounded-lg border border-slate-600 bg-slate-900 px-2 py-1.5 font-mono text-xs text-slate-100"
+              className="mt-0.5 block h-9 w-20 rounded-lg border border-slate-600 bg-slate-900 px-2 py-1.5 text-center font-mono text-xs text-slate-100 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
             />
           </label>
           <label className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">
@@ -227,7 +227,7 @@ export default function ShippingTaxjarConsole({
                 setPresetIdx(Number(e.target.value));
                 setCustomZip("");
               }}
-              className="mt-0.5 block w-full rounded-lg border border-slate-600 bg-slate-900 px-2 py-1.5 text-xs text-slate-100"
+              className="mt-0.5 block h-9 w-52 rounded-lg border border-slate-600 bg-slate-900 px-2 py-1.5 text-xs text-slate-100"
             >
               {ZIP_PRESETS.map((p, i) => (
                 <option key={p.postcode} value={i}>
@@ -241,9 +241,10 @@ export default function ShippingTaxjarConsole({
             <input
               data-testid={`${testIdPrefix}-zip`}
               value={customZip}
+              maxLength={10}
               onChange={(e) => setCustomZip(e.target.value)}
               placeholder="e.g. 90210"
-              className="mt-0.5 block w-full rounded-lg border border-slate-600 bg-slate-900 px-2 py-1.5 font-mono text-xs text-slate-100"
+              className="mt-0.5 block h-9 w-28 rounded-lg border border-slate-600 bg-slate-900 px-2 py-1.5 font-mono text-xs text-slate-100"
             />
           </label>
         </div>

@@ -1,7 +1,7 @@
 /**
  * POST /api/ecommerce/portal-staging-push
- * Staging push actions that respect DOWNSTREAM_MUTATIONS / WOO_LEDGER_MODE
- * without flipping env flags.
+ * Staging / authorized catalog push actions that never flip ERP env flags.
+ * Auth: GHL embed session OR PIM session OR PrimeView Partner Token.
  */
 import { NextResponse } from "next/server";
 import {
@@ -11,13 +11,26 @@ import {
 } from "@/lib/embed-auth";
 import { getPimSession } from "@/lib/pim-audit";
 import { runPortalStagingPush } from "@/app/embed/admin/master-catalog/actions";
+import { shippingSecretMatches } from "@/server/shipping/woo-checkout-quote";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
+function partnerTokenOk(request: Request): boolean {
+  const expected = (process.env.PRIMEVIEW_HANDOFF_TOKEN ?? "").trim();
+  if (!expected) return false;
+  const url = new URL(request.url);
+  const provided =
+    request.headers.get("x-ccpatio-partner-token") ||
+    url.searchParams.get("token") ||
+    "";
+  return shippingSecretMatches(provided, expected);
+}
+
 async function authorizePortalApi(request: Request): Promise<boolean> {
   if (await getPimSession()) return true;
+  if (partnerTokenOk(request)) return true;
   const secret = getGhlEmbedSecret();
   const token = extractEmbedTokenFromHeaders((n) => request.headers.get(n));
   return Boolean(await verifyEmbedSessionToken(token, secret));
@@ -32,6 +45,8 @@ export async function POST(request: Request) {
     preserveWpImages?: boolean;
     mode?: string;
     sku?: string;
+    confirmLiveCatalogPush?: boolean;
+    overwrite_legacy_media?: boolean;
   } = {};
   try {
     body = (await request.json()) as typeof body;
@@ -51,9 +66,12 @@ export async function POST(request: Request) {
       : undefined;
   const result = await runPortalStagingPush({
     kind,
-    preserveWpImages: body.preserveWpImages !== false,
+    preserveWpImages: body.preserveWpImages !== false && body.overwrite_legacy_media !== true,
     mode,
     sku: typeof body.sku === "string" ? body.sku : null,
+    confirmLiveCatalogPush: body.confirmLiveCatalogPush === true,
+    overwrite_legacy_media: body.overwrite_legacy_media === true,
+    authorizedByApiRoute: true,
   });
   return NextResponse.json(result, { status: result.ok ? 200 : 400 });
 }

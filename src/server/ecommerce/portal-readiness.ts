@@ -200,21 +200,43 @@ export function wooLedgerMode(): string {
 
 /**
  * Staging push guardrail copy — never flips env flags.
- * When DOWNSTREAM_MUTATIONS=false, callers must run a verified non-mutating simulation.
+ * When DOWNSTREAM_MUTATIONS=false, callers must run a verified non-mutating simulation
+ * UNLESS confirmLiveCatalogPush is explicitly authorized (storefront catalog only —
+ * Katana/QBO/Clover financial mutations remain held).
  */
-export function stagingPushGuardrailMessage(): {
+export function stagingPushGuardrailMessage(opts?: {
+  confirmLiveCatalogPush?: boolean;
+}): {
   liveWrite: boolean;
   mode: string;
   label: string;
+  catalogPushAuthorized: boolean;
 } {
-  const live = downstreamMutationsEnabled() && wooLedgerMode() === "live";
+  const envLive = downstreamMutationsEnabled() && wooLedgerMode() === "live";
+  const catalogPushAuthorized = opts?.confirmLiveCatalogPush === true;
+  const live = envLive || catalogPushAuthorized;
   return {
     liveWrite: live,
     mode: wooLedgerMode(),
-    label: live
+    catalogPushAuthorized,
+    label: envLive
       ? "LIVE write enabled (DOWNSTREAM_MUTATIONS=true, WOO_LEDGER_MODE=live)"
-      : "Verified non-mutating staging simulation (DOWNSTREAM_MUTATIONS=false or WOO_LEDGER_MODE≠live)",
+      : catalogPushAuthorized
+        ? "Authorized storefront catalog push (ERP DOWNSTREAM_MUTATIONS remains false — QBO/Katana/Clover order locks intact)"
+        : "Verified non-mutating staging simulation (DOWNSTREAM_MUTATIONS=false or WOO_LEDGER_MODE≠live)",
   };
+}
+
+/** True when Hub should force overwrite of low-res WP media. */
+export function shouldOverwriteLegacyMedia(input: {
+  swatchPx?: number | null;
+  productImagePx?: number | null;
+  photoshootVerified?: boolean;
+}): boolean {
+  if (input.photoshootVerified) return true;
+  if ((input.swatchPx ?? 0) >= 2048) return true;
+  if ((input.productImagePx ?? 0) >= 1200) return true;
+  return false;
 }
 
 export const SURFACE_PROFILE_OPTIONS: readonly SurfaceProfile[] = [

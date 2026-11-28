@@ -46,6 +46,10 @@ import {
 } from "@/server/ecommerce/portal-readiness";
 import { sameGroupedParent } from "@/server/ecommerce/grouped-sku-resolve";
 import {
+  COMPACT_NUM_INPUT,
+  resolvePatternRepeatUi,
+} from "@/server/ecommerce/pattern-repeat-ui";
+import {
   isAllCapsFactoryTitle,
   powderFactorySubtitle,
 } from "@/server/ecommerce/katana-ssot-bridge";
@@ -88,6 +92,8 @@ import ExecutiveStackHealthStrip from "./ExecutiveStackHealthStrip";
 import ArchiveImpactModal, { type ArchiveImpactTarget } from "./ArchiveImpactModal";
 import PendingCommitBar, { type StagedPortalChange } from "./PendingCommitBar";
 import MiaResolutionCards from "./MiaResolutionCards";
+import WebsiteFamilyCards from "./WebsiteFamilyCards";
+import NewStorefrontProductModal from "./NewStorefrontProductModal";
 import type { StackLayerPill } from "@/server/ecommerce/executive-stack-health";
 import { formatFinishRepeatScaleLabel } from "@/lib/finish-physical-scale";
 import { miaApprovedState } from "@/server/ecommerce/mia-resolution";
@@ -374,8 +380,17 @@ function DarkFinishRow({
             }}
             onBlur={() => void save()}
             data-testid={`finish-display-${asset.sku}`}
-            className={`w-full min-w-[8rem] rounded px-2 py-1 text-xs ${FINISH_INPUT}`}
+            className={`w-44 max-w-[200px] rounded px-2 py-1 text-xs ${FINISH_INPUT}`}
           />
+          {asset.vendorSku ? (
+            <input
+              readOnly
+              value={asset.vendorSku}
+              title="Vendor / Mill SKU"
+              data-testid={`finish-vendor-${asset.sku}`}
+              className={`w-36 cursor-default rounded px-1.5 py-0.5 font-mono text-[10px] text-sky-200 ${FINISH_INPUT}`}
+            />
+          ) : null}
           <span
             className="text-[10px] font-semibold text-emerald-300"
             data-testid={`finish-save-feedback-${asset.sku}`}
@@ -389,61 +404,65 @@ function DarkFinishRow({
         </div>
       </td>
       <td className="px-3 py-2.5">
-        {asset.finishCategory !== "fabric" ? (
-          <span className="text-[10px] text-slate-500 italic">
-            {asset.finishCategory === "dekton" ? "N/A (Slab)" : "N/A (Matte Coat)"}
-          </span>
-        ) : (
-          <div className="flex items-center gap-1">
-            <label className="flex flex-col items-center">
-              <span className="text-[9px] text-slate-500">Repeat</span>
-              <div className="flex items-center gap-1">
-                <label className="flex flex-col items-center">
-                  <span className="text-[8px] text-slate-600">W&quot;</span>
-                  <input
-                    inputMode="decimal"
-                    value={repeatW}
-                    onChange={(e) => setRepeatW(e.target.value)}
-                    onBlur={() => void save()}
-                    placeholder="W"
-                    className={`w-16 text-center rounded px-1.5 py-1 font-mono text-[11px] [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none ${FINISH_INPUT}`}
-                    data-testid={`cal-patternRepeatWIn-${asset.sku}`}
-                  />
-                </label>
-                <span className="text-slate-600 mt-3">×</span>
-                <label className="flex flex-col items-center">
-                  <span className="text-[8px] text-slate-600">H&quot;</span>
-                  <input
-                    inputMode="decimal"
-                    value={repeatH}
-                    onChange={(e) => setRepeatH(e.target.value)}
-                    onBlur={() => void save()}
-                    placeholder="H"
-                    className={`w-16 text-center rounded px-1.5 py-1 font-mono text-[11px] [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none ${FINISH_INPUT}`}
-                    data-testid={`cal-patternRepeatHIn-${asset.sku}`}
-                  />
-                </label>
-              </div>
-            </label>
-          </div>
-        )}
-        {asset.vendorSku ? (
-          <span className="mt-1 inline-flex rounded-full bg-sky-500/15 px-2 py-0.5 text-[9px] font-bold text-sky-200">
-            Mill: {asset.vendorSku}
-          </span>
-        ) : null}
+        {(() => {
+          const ui = resolvePatternRepeatUi({
+            sku: asset.sku,
+            finishCategory: asset.finishCategory,
+            patternRepeatWIn: asset.patternRepeatWIn,
+            patternRepeatHIn: asset.patternRepeatHIn,
+          });
+          if (ui.mode === "pill") {
+            return (
+              <span
+                className="inline-flex rounded-full bg-slate-700/60 px-2 py-0.5 text-[10px] font-semibold text-slate-300"
+                data-testid={`pattern-repeat-pill-${asset.sku}`}
+                data-pill-kind={ui.kind}
+              >
+                {ui.label}
+              </span>
+            );
+          }
+          return (
+            <div className="flex items-center gap-1" data-testid={`pattern-repeat-inputs-${asset.sku}`}>
+              <input
+                inputMode="decimal"
+                value={repeatW}
+                onChange={(e) => setRepeatW(e.target.value)}
+                onBlur={() => void save()}
+                placeholder="W"
+                aria-label='Pattern repeat width (in)'
+                className={`${COMPACT_NUM_INPUT} rounded font-mono text-[11px] ${FINISH_INPUT}`}
+                data-testid={`cal-patternRepeatWIn-${asset.sku}`}
+              />
+              <span className="text-slate-600">×</span>
+              <input
+                inputMode="decimal"
+                value={repeatH}
+                onChange={(e) => setRepeatH(e.target.value)}
+                onBlur={() => void save()}
+                placeholder="H"
+                aria-label='Pattern repeat height (in)'
+                className={`${COMPACT_NUM_INPUT} rounded font-mono text-[11px] ${FINISH_INPUT}`}
+                data-testid={`cal-patternRepeatHIn-${asset.sku}`}
+              />
+            </div>
+          );
+        })()}
       </td>
       <td className="px-3 py-2.5">
-        <input
-          inputMode="decimal"
-          value={textureScale}
-          onChange={(e) => setTextureScale(e.target.value)}
-          onBlur={() => void save()}
-          placeholder="Scale"
-          title="Texture Scale (in) for Yardi 3D plugin"
-          className={`w-16 rounded px-1.5 py-1 font-mono text-[11px] ${FINISH_INPUT}`}
-          data-testid={`cal-textureScale-${asset.sku}`}
-        />
+        <div className="flex items-center gap-1">
+          <input
+            inputMode="decimal"
+            value={textureScale}
+            onChange={(e) => setTextureScale(e.target.value)}
+            onBlur={() => void save()}
+            placeholder="Scale"
+            title="Texture Scale (in) for Yardi 3D plugin"
+            className={`${COMPACT_NUM_INPUT} rounded font-mono text-[11px] ${FINISH_INPUT}`}
+            data-testid={`cal-textureScale-${asset.sku}`}
+          />
+          <span className="text-[10px] font-semibold text-slate-500">in</span>
+        </div>
       </td>
       <td className="min-w-[165px] whitespace-nowrap px-3 py-2.5">
         {asset.finishCategory === "fabric" ? (
@@ -716,7 +735,10 @@ export default function EcommerceCertificationPortal({
   const [productTypeFilter, setProductTypeFilter] = useState<ProductTypeFilter>("all");
   const [readinessFilter, setReadinessFilter] = useState<ReadinessFilter>("none");
   const [miaResolutionCount, setMiaResolutionCount] = useState(0);
-  const [tab3View, setTab3View] = useState<"all" | "families" | "mia_resolution">("all");
+  const [tab3View, setTab3View] = useState<
+    "all" | "certified" | "needs_attention" | "families" | "mia_resolution"
+  >("all");
+  const [mintOpen, setMintOpen] = useState(false);
   const [assets, setAssets] = useState<FinishAssetView[]>(() => initialAssets ?? []);
   const [assetsLoading, setAssetsLoading] = useState(!(initialAssets && initialAssets.length > 0));
   const [assetsError, setAssetsError] = useState<string | null>(null);
@@ -1082,8 +1104,41 @@ export default function EcommerceCertificationPortal({
       });
     }
 
+    if (tab3View === "certified") {
+      filtered = filtered.filter((l) => l.miaApproved === true);
+    } else if (tab3View === "needs_attention") {
+      filtered = filtered.filter((l) => {
+        const freight = freightDimsBadge({
+          weightLb: l.hubWeight,
+          lengthIn: l.hubLength,
+          widthIn: l.hubDepth,
+          heightIn: l.hubHeight,
+        });
+        return (
+          !l.miaApproved ||
+          freight !== "Ready" ||
+          !Boolean(l.imageUrl || l.model3dGlbUrl) ||
+          needsMiaSpotCheck({
+            globalSku: l.globalSku,
+            attributes: l.attributes,
+            wooSku: l.wooSku,
+            miaApproved: l.miaApproved,
+          })
+        );
+      });
+    }
+
     return filtered;
-  }, [listings, search, collection, statusFilter, productTypeFilter, readinessFilter, catalogShapeFilter]);
+  }, [
+    listings,
+    search,
+    collection,
+    statusFilter,
+    productTypeFilter,
+    readinessFilter,
+    catalogShapeFilter,
+    tab3View,
+  ]);
 
   async function handleAdd(category: FinishAssetCategory) {
     const name = (addName[category] ?? "").trim();
@@ -1422,10 +1477,21 @@ export default function EcommerceCertificationPortal({
               initialItems={intakeItems}
               onRefresh={() => void refreshIntake()}
               productsNeedingMedia={productsNeedingMedia}
+              miaResolutionCount={miaResolutionCount}
+              certifiedPhotoshootCount={27}
               onSwitchToProductsTab={() => {
                 setTab("products");
                 setReadinessFilter("missing_dims");
                 setGuidance("Filtered to products missing media/dims (from Tab 1).");
+              }}
+              onOpenCertifiedFinishes={() => setTab("finishes")}
+              onOpenMasterProducts={() => {
+                setTab("products");
+                setTab3View("all");
+              }}
+              onOpenMiaResolution={() => {
+                setTab("products");
+                setTab3View("mia_resolution");
               }}
             />
           </>
@@ -1694,7 +1760,7 @@ export default function EcommerceCertificationPortal({
                   <button
                     type="button"
                     data-testid="soft-add-product"
-                    onClick={() => onOpenProductEdit({} as Phase1Listing, "title")}
+                    onClick={() => setMintOpen(true)}
                     className="inline-flex items-center gap-1 rounded-lg border border-amber-400/40 bg-amber-500/20 px-3 py-1.5 text-xs font-semibold text-amber-200 hover:bg-amber-500/30"
                   >
                     + New Storefront Product
@@ -1704,9 +1770,11 @@ export default function EcommerceCertificationPortal({
               <div className="flex flex-wrap gap-2" data-testid="portal-tab3-view-toggle">
                 {(
                   [
-                    ["all", "All SKUs"],
-                    ["families", "Grouped Website Families"],
+                    ["all", "All Products (Default)"],
+                    ["certified", "Certified & Complete"],
+                    ["needs_attention", "Needs Attention (Amber)"],
                     ["mia_resolution", `Needs Mia Resolution${miaResolutionCount > 0 ? ` (${miaResolutionCount})` : ""}`],
+                    ["families", "Grouped Website Families"],
                   ] as const
                 ).map(([key, label]) => (
                   <button
@@ -1796,6 +1864,53 @@ export default function EcommerceCertificationPortal({
               <MiaResolutionCards
                 onToast={onToast}
                 onResolved={() => void loadMiaResolutionCount()}
+              />
+            ) : tab3View === "families" ? (
+              <WebsiteFamilyCards
+                rows={productRows.map((row) => ({
+                  id: row.id,
+                  globalSku: row.globalSku,
+                  wooSku: row.wooSku,
+                  productName: row.productName,
+                  storefrontDisplayTitle:
+                    (row as { storefrontDisplayTitle?: string | null }).storefrontDisplayTitle ??
+                    null,
+                  aluminumMsrpValue: row.aluminumMsrpValue ?? null,
+                  aluminumMsrp: row.aluminumMsrp ?? null,
+                  attributes: (row.attributes ?? {}) as Record<string, unknown>,
+                  hubWeight: row.hubWeight,
+                  hubLength: row.hubLength,
+                  hubDepth: row.hubDepth,
+                  hubHeight: row.hubHeight,
+                  imageUrl: row.imageUrl,
+                  model3dGlbUrl: row.model3dGlbUrl,
+                  miaApproved: row.miaApproved,
+                  collectionLabel: row.collectionLabel,
+                }))}
+                onOpenChild={(sku, listingId) => {
+                  const hit =
+                    listings.find((l) => l.id === listingId) ||
+                    listings.find((l) => l.globalSku === sku || l.wooSku === sku);
+                  if (hit) onOpenProductEdit(hit, "title");
+                }}
+                onSyncFamily={(family) => {
+                  void (async () => {
+                    const sku = family.children[0]?.globalSku;
+                    if (!sku) return;
+                    const res = await runPortalStagingPush({
+                      kind: "certified_catalog",
+                      mode: "sku",
+                      sku,
+                      confirmLiveCatalogPush: true,
+                      overwrite_legacy_media: true,
+                    });
+                    onToast(
+                      res.ok
+                        ? `Family sync ${res.simulated ? "simulated" : "queued"} · ${family.familyTitle}`
+                        : res.error,
+                    );
+                  })();
+                }}
               />
             ) : listingsError ? (
               <p className="rounded-lg bg-rose-500/10 p-3 text-sm text-rose-300">{listingsError}</p>
@@ -2162,7 +2277,15 @@ export default function EcommerceCertificationPortal({
               }
               skus={listings.slice(0, 107).map((l) => ({
                 sku: l.wooSku || l.globalSku,
-                label: stripFinBracketsFromTitle(l.productName) || l.productName,
+                label:
+                  `${(l as { storefrontDisplayTitle?: string | null }).storefrontDisplayTitle ||
+                    storefrontDisplayTitle(l.productName) ||
+                    stripFinBracketsFromTitle(l.productName) ||
+                    l.productName}${
+                    ((l.attributes ?? {}) as Record<string, unknown>).config_pill
+                      ? ` · ${String(((l.attributes ?? {}) as Record<string, unknown>).config_pill)}`
+                      : ""
+                  }`,
               }))}
             />
 
@@ -2327,6 +2450,8 @@ export default function EcommerceCertificationPortal({
                     const res = await runPortalStagingPush({
                       kind: "swatches_scales",
                       mode: "finishes",
+                      confirmLiveCatalogPush: true,
+                      overwrite_legacy_media: true,
                     });
                     setStagingBusy(null);
                     if (!res.ok) {
@@ -2345,7 +2470,7 @@ export default function EcommerceCertificationPortal({
                   {stagingBusy === "swatches_scales" ? (
                     <Loader2 className="mr-1 inline h-3.5 w-3.5 animate-spin" />
                   ) : null}
-                  Push 32 Swatches &amp; Scales to Staging
+                  Push 32 Swatches &amp; Scales to WooCommerce
                 </button>
                 <button
                   type="button"
@@ -2356,7 +2481,9 @@ export default function EcommerceCertificationPortal({
                     const res = await runPortalStagingPush({
                       kind: "certified_catalog",
                       mode: "catalog",
-                      preserveWpImages: true,
+                      confirmLiveCatalogPush: true,
+                      overwrite_legacy_media: true,
+                      preserveWpImages: false,
                     });
                     setStagingBusy(null);
                     if (!res.ok) {
@@ -2367,8 +2494,8 @@ export default function EcommerceCertificationPortal({
                       ? ` · ${res.summary.totalProducts} products · ${res.summary.mutationMode}`
                       : "";
                     const msg = res.simulated
-                      ? `Simulation OK · Preserve WP Images · ${res.guardrail}${summary}`
-                      : `Live certified catalog push · Preserve WP Images${summary}`;
+                      ? `Simulation OK · ${res.guardrail}${summary}`
+                      : `Live certified catalog push${summary}`;
                     setStagingNote(msg);
                     setDryRunJson(JSON.stringify(res.preview ?? res, null, 2));
                     onToast(msg);
@@ -2378,7 +2505,7 @@ export default function EcommerceCertificationPortal({
                   {stagingBusy === "certified_catalog" ? (
                     <Loader2 className="mr-1 inline h-3.5 w-3.5 animate-spin" />
                   ) : null}
-                  Push Certified Catalog to Staging [Preserve WP Images]
+                  Push Certified Catalog to WooCommerce
                 </button>
                 <button
                   type="button"
@@ -2480,6 +2607,16 @@ export default function EcommerceCertificationPortal({
         committing={committing}
         onCommit={() => void commitStagedChanges()}
         onDiscard={() => setStagedChanges([])}
+      />
+      <NewStorefrontProductModal
+        open={mintOpen}
+        onClose={() => setMintOpen(false)}
+        onToast={onToast}
+        onCreated={() => {
+          onListingsChange([...listings]);
+          setTab("products");
+          setTab3View("all");
+        }}
       />
       {lightboxAsset ? (
         <FullResImageLightbox

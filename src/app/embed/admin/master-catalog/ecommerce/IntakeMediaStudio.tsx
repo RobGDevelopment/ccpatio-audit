@@ -63,7 +63,9 @@ const DISPLAY_NAME_PLACEHOLDER: Record<MaterialClass, string> = {
 const DEFAULT_REPEAT_IN = "7";
 
 const FIELD =
-  "w-full rounded border border-slate-600 bg-slate-900 px-2 py-1.5 text-xs text-slate-100 placeholder:text-slate-400 focus:border-amber-400 focus:outline-none";
+  "h-9 w-full rounded border border-slate-600 bg-slate-900 px-2 py-1.5 text-xs text-slate-100 placeholder:text-slate-400 focus:border-amber-400 focus:outline-none";
+const FIELD_TEXTAREA =
+  "w-full max-h-24 rounded border border-slate-600 bg-slate-900 px-2 py-1.5 text-xs text-slate-100 placeholder:text-slate-400 focus:border-amber-400 focus:outline-none";
 const LABEL = "block text-[10px] font-semibold uppercase tracking-wide text-slate-500";
 
 /** webp/mp4/glb/pdf per the intake policy (+ jpg/png/webm/usdz which the sign route also accepts). */
@@ -1166,7 +1168,7 @@ function FinishStudioDetail({
             onChange={(e) => setDescription(e.target.value)}
             placeholder="e.g. Grade A solution-dyed acrylic, 54in width"
             data-testid="intake-material-description"
-            className={`mt-0.5 resize-y ${FIELD}`}
+            className={`mt-0.5 resize-y ${FIELD_TEXTAREA}`}
           />
         </label>
 
@@ -1529,16 +1531,27 @@ export type IntakeMediaStudioProps = {
   productsNeedingMedia?: Array<{ wooSku: string; title: string }>;
   /** When set, "Products Needing Media/Dims" switches to Tab 3 with amber filter. */
   onSwitchToProductsTab?: () => void;
+  /** Executive empty-queue navigation targets. */
+  onOpenCertifiedFinishes?: () => void;
+  onOpenMasterProducts?: () => void;
+  onOpenMiaResolution?: () => void;
+  miaResolutionCount?: number;
+  certifiedPhotoshootCount?: number;
 };
 
 const SPLIT_GRID =
-  "grid gap-3 lg:grid-cols-[270px_minmax(0,1fr)_380px] lg:grid-rows-[minmax(0,1fr)] max-h-[min(78dvh,900px)]";
+  "grid gap-4 lg:grid-cols-[260px_minmax(0,1fr)_360px] lg:grid-rows-[minmax(0,1fr)] max-h-[min(78dvh,900px)]";
 
 export default function IntakeMediaStudio({
   initialItems,
   onRefresh,
   productsNeedingMedia = [],
   onSwitchToProductsTab,
+  onOpenCertifiedFinishes,
+  onOpenMasterProducts,
+  onOpenMiaResolution,
+  miaResolutionCount = 0,
+  certifiedPhotoshootCount = 27,
 }: IntakeMediaStudioProps) {
   const { embedToken } = useEmbedSession();
   const [items, setItems] = useState<FinishIntakeView[]>(initialItems);
@@ -1833,14 +1846,67 @@ export default function IntakeMediaStudio({
           </div>
         )
       ) : visible.length === 0 || !selected ? (
-        <p
-          className="rounded-xl border border-white/10 bg-[#111827] px-4 py-10 text-center text-sm text-slate-400"
-          data-testid="intake-empty"
-        >
-          {items.length === 0
-            ? "No intake items yet — seed the 27 photoshoot finishes (scripts/ops/seed-intake-photoshoot.ts)."
-            : "Nothing in this queue."}
-        </p>
+        items.length === 0 ? (
+          <p
+            className="rounded-xl border border-white/10 bg-[#111827] px-4 py-10 text-center text-sm text-slate-400"
+            data-testid="intake-empty"
+          >
+            No intake items yet — seed the 27 photoshoot finishes (scripts/ops/seed-intake-photoshoot.ts).
+          </p>
+        ) : (
+          <div
+            className="rounded-2xl border border-emerald-500/30 bg-[#111827] px-6 py-8 text-center"
+            data-testid="intake-empty"
+            data-executive-certified-card="true"
+          >
+            <p
+              className="text-lg font-semibold text-emerald-300"
+              data-testid="intake-certified-status"
+            >
+              {certifiedPhotoshootCount} / {certifiedPhotoshootCount} Photoshoot Finishes Certified ✓
+            </p>
+            <p className="mt-2 text-xs text-slate-400">
+              This queue is clear. Jump to certified surfaces or Mia Resolution.
+            </p>
+            <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
+              <button
+                type="button"
+                data-testid="intake-inspect-certified-swatches"
+                onClick={() => {
+                  setSubFilter("recent_certified");
+                  onOpenCertifiedFinishes?.();
+                }}
+                className="rounded-lg border border-emerald-400/40 bg-emerald-500/15 px-3 py-2 text-xs font-semibold text-emerald-200 hover:bg-emerald-500/25"
+              >
+                Inspect {certifiedPhotoshootCount} Certified Swatches
+              </button>
+              <button
+                type="button"
+                data-testid="intake-open-tab2"
+                onClick={() => onOpenCertifiedFinishes?.()}
+                className="rounded-lg border border-amber-400/40 bg-amber-500/15 px-3 py-2 text-xs font-semibold text-amber-100"
+              >
+                Open Certified Finishes (Tab 2) →
+              </button>
+              <button
+                type="button"
+                data-testid="intake-open-tab3"
+                onClick={() => onOpenMasterProducts?.() ?? onSwitchToProductsTab?.()}
+                className="rounded-lg border border-sky-400/40 bg-sky-500/15 px-3 py-2 text-xs font-semibold text-sky-100"
+              >
+                Open Master Products (Tab 3) →
+              </button>
+              <button
+                type="button"
+                data-testid="intake-open-mia-resolution"
+                onClick={() => onOpenMiaResolution?.()}
+                className="rounded-lg border border-amber-400/40 bg-amber-500/10 px-3 py-2 text-xs font-semibold text-amber-200"
+              >
+                Open Needs Mia Resolution ({miaResolutionCount}) →
+              </button>
+            </div>
+          </div>
+        )
       ) : (
         <div className={SPLIT_GRID} data-testid="intake-split-studio" data-mode="finishes">
           <Filmstrip

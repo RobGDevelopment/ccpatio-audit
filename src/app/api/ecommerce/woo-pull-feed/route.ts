@@ -1,0 +1,59 @@
+/**
+ * GET /api/ecommerce/woo-pull-feed
+ * Authenticated SSOT catalog pull for WordPress 1-click importer + partner tools.
+ * Auth: X-CCPatio-Shipping-Secret OR Partner Token (?token= / X-CCPatio-Partner-Token).
+ */
+import { NextResponse } from "next/server";
+import { buildWooPullFeedBundle } from "@/server/ecommerce/woo-pull-feed";
+import { shippingSecretMatches } from "@/server/shipping/woo-checkout-quote";
+
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+export const maxDuration = 60;
+
+function partnerTokenMatches(provided: string | null | undefined): boolean {
+  const expected = (process.env.PRIMEVIEW_HANDOFF_TOKEN ?? "").trim();
+  if (!expected || !provided) return false;
+  return shippingSecretMatches(provided, expected);
+}
+
+function authorizePull(request: Request): boolean {
+  const secretHeader = request.headers.get("x-ccpatio-shipping-secret");
+  const shipSecret =
+    (process.env.WOO_SHIPPING_QUOTE_SECRET ?? "").trim() ||
+    (process.env.WOOCOMMERCE_WEBHOOK_SECRET ?? "").trim();
+  if (shipSecret && shippingSecretMatches(secretHeader, shipSecret)) return true;
+
+  const url = new URL(request.url);
+  const token =
+    request.headers.get("x-ccpatio-partner-token") ||
+    url.searchParams.get("token") ||
+    "";
+  return partnerTokenMatches(token);
+}
+
+export async function GET(request: Request) {
+  if (!authorizePull(request)) {
+    return NextResponse.json({ ok: false, error: "unauthorized" }, { status: 401 });
+  }
+  try {
+    const bundle = await buildWooPullFeedBundle();
+    return NextResponse.json(
+      { ok: true, ...bundle },
+      {
+        status: 200,
+        headers: {
+          "Cache-Control": "no-store",
+        },
+      },
+    );
+  } catch (e) {
+    return NextResponse.json(
+      {
+        ok: false,
+        error: e instanceof Error ? e.message : "pull_feed_failed",
+      },
+      { status: 500, headers: { "Cache-Control": "no-store" } },
+    );
+  }
+}

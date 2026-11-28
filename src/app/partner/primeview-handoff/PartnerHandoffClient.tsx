@@ -38,6 +38,7 @@ import {
   partnerRetestWooStaging,
 } from "./actions";
 import ShippingTaxjarConsole from "@/components/shipping/ShippingTaxjarConsole";
+import WebsiteFamilyCards from "@/app/embed/admin/master-catalog/ecommerce/WebsiteFamilyCards";
 
 type PartnerTab = "finishes" | "products" | "sync";
 type FinishSubFilter =
@@ -47,7 +48,15 @@ type FinishSubFilter =
   | "dekton"
   | "powder"
   | "addons";
-type CatalogShapeFilter = "all" | "parents" | "variations" | "simple" | "purchasable";
+type CatalogShapeFilter =
+  | "all"
+  | "parents"
+  | "variations"
+  | "simple"
+  | "purchasable"
+  | "certified"
+  | "needs_attention"
+  | "families";
 type ReadinessFilter = "none" | "has_media" | "missing_dims";
 
 type Props = {
@@ -183,6 +192,15 @@ export default function PartnerHandoffClient(props: Props) {
       if (catalogShape === "simple" && !p.isSimple) return false;
       if (catalogShape === "purchasable" && !(p.isSimple || p.isVariation || p.isParent))
         return false;
+      if (catalogShape === "certified" && !p.miaApproved) return false;
+      if (
+        catalogShape === "needs_attention" &&
+        p.miaApproved &&
+        !p.missingFreightDims &&
+        p.hasMedia
+      ) {
+        return false;
+      }
       if (readiness === "has_media" && !p.hasMedia) return false;
       if (readiness === "missing_dims" && !p.missingFreightDims) return false;
       if (!q) return true;
@@ -704,7 +722,10 @@ export default function PartnerHandoffClient(props: Props) {
             <div className="flex flex-wrap gap-2" data-testid="partner-product-type-pills">
               {(
                 [
-                  ["all", "All"],
+                  ["all", "All Products (Default)"],
+                  ["certified", "Certified & Complete"],
+                  ["needs_attention", "Needs Attention (Amber)"],
+                  ["families", "Grouped Website Families"],
                   ["parents", `Parents (${props.parentCount || PHASE1_PARENT_COUNT})`],
                   ["variations", `Variations (${props.variationCount || PHASE1_VARIATION_COUNT})`],
                   ["simple", `Simple (${props.simpleCount || PHASE1_SIMPLE_COUNT})`],
@@ -754,6 +775,29 @@ export default function PartnerHandoffClient(props: Props) {
               ))}
             </div>
 
+            {catalogShape === "families" ? (
+              <WebsiteFamilyCards
+                testIdPrefix="partner-family"
+                rows={filteredProducts.map((p) => ({
+                  id: p.id,
+                  globalSku: p.globalSku,
+                  wooSku: p.wooSku,
+                  productName: p.productName || p.storefrontTitle,
+                  storefrontDisplayTitle: p.storefrontTitle,
+                  aluminumMsrpValue: null,
+                  aluminumMsrp: p.aluminumMsrp ?? p.msrp,
+                  hubWeight: p.weightLb,
+                  hubLength: p.lengthIn,
+                  hubDepth: p.widthIn,
+                  hubHeight: p.heightIn,
+                  imageUrl: p.imageUrl,
+                  model3dGlbUrl: p.model3dGlbUrl,
+                  miaApproved: p.miaApproved,
+                  collectionLabel: p.collectionLabel,
+                }))}
+                onOpenChild={(sku) => setDrawerSku(sku)}
+              />
+            ) : (
             <div className="overflow-x-auto rounded-2xl border border-white/10 bg-[#111827]">
               <table className="min-w-full text-left text-sm" data-testid="partner-products-table">
                 <thead className="bg-white/5 text-[11px] uppercase tracking-wide text-slate-400">
@@ -843,6 +887,7 @@ export default function PartnerHandoffClient(props: Props) {
                 </tbody>
               </table>
             </div>
+            )}
           </div>
         ) : null}
 
@@ -851,9 +896,54 @@ export default function PartnerHandoffClient(props: Props) {
           <div className="mt-6 space-y-6" data-testid="partner-panel-sync">
             <section className="rounded-2xl border border-white/10 bg-[#111827] p-5">
               <h2 className="text-sm font-semibold uppercase tracking-wide text-slate-400">
+                Zero-Code WooCommerce Push
+              </h2>
+              <p className="mt-1 text-xs text-slate-400">
+                Authorized storefront catalog push — ERP DOWNSTREAM_MUTATIONS stays false.
+              </p>
+              <div className="mt-3 flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  data-testid="partner-push-certified-catalog"
+                  onClick={async () => {
+                    try {
+                      const res = await fetch(
+                        `/api/ecommerce/portal-staging-push?token=${encodeURIComponent(props.token)}`,
+                        {
+                          method: "POST",
+                          headers: {
+                            "Content-Type": "application/json",
+                            "X-CCPatio-Partner-Token": props.token,
+                          },
+                          body: JSON.stringify({
+                            kind: "certified_catalog",
+                            mode: "catalog",
+                            confirmLiveCatalogPush: true,
+                            overwrite_legacy_media: true,
+                          }),
+                        },
+                      );
+                      const json = (await res.json()) as { ok?: boolean; error?: string; simulated?: boolean };
+                      showToast(
+                        json.ok
+                          ? `Catalog push ${json.simulated ? "simulated" : "queued"}`
+                          : json.error || `HTTP ${res.status}`,
+                      );
+                    } catch (e) {
+                      showToast(e instanceof Error ? e.message : "Push failed");
+                    }
+                  }}
+                  className="rounded-xl border border-amber-400/40 bg-amber-500/15 px-3 py-2 text-xs font-semibold text-amber-100"
+                >
+                  Push Certified Catalog to WooCommerce
+                </button>
+              </div>
+            </section>
+            <section className="rounded-2xl border border-white/10 bg-[#111827] p-5">
+              <h2 className="text-sm font-semibold uppercase tracking-wide text-slate-400">
                 Searchable SKU / Finish Payload Inspector
               </h2>
-              <div className="relative mt-3 max-w-lg">
+              <div className="relative mt-3 max-w-md">
                 <input
                   value={syncQuery || syncSku}
                   onChange={(e) => {
@@ -1064,17 +1154,81 @@ export default function PartnerHandoffClient(props: Props) {
                 Download .glb <ExternalLink className="h-3 w-3" />
               </a>
             ) : null}
-            <button
-              type="button"
-              className="mt-4 rounded-lg bg-amber-500 px-3 py-2 text-xs font-semibold text-slate-950"
-              onClick={() => {
-                setTab("sync");
-                loadPayload(drawerProduct.wooSku);
-                setDrawerSku(null);
-              }}
-            >
-              Inspect Woo REST JSON
-            </button>
+            {drawerProduct.imageUrl ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img
+                src={drawerProduct.imageUrl}
+                alt=""
+                className="mt-4 w-full rounded-lg border border-white/10 object-cover"
+                data-testid="partner-product-hero"
+              />
+            ) : null}
+            <dl className="mt-4 grid grid-cols-2 gap-3 text-xs">
+              <div>
+                <dt className="text-slate-500">Build Dims</dt>
+                <dd className="text-slate-100" data-testid="partner-inspector-build-dims">
+                  {(drawerProduct as { overallWidthIn?: number | null }).overallWidthIn ?? "—"}×
+                  {(drawerProduct as { overallDepthIn?: number | null }).overallDepthIn ?? "—"}×
+                  {(drawerProduct as { overallHeightIn?: number | null }).overallHeightIn ?? "—"} in
+                </dd>
+              </div>
+              <div>
+                <dt className="text-slate-500">Katana Variant</dt>
+                <dd className="font-mono text-slate-100">
+                  {(drawerProduct as { katanaVariantId?: string | null }).katanaVariantId || "—"}
+                </dd>
+              </div>
+            </dl>
+            <div className="mt-4 flex flex-wrap gap-2">
+              <button
+                type="button"
+                data-testid="partner-inspect-woo-json"
+                className="rounded-lg bg-white/10 px-3 py-2 text-xs font-semibold text-white ring-1 ring-white/15"
+                onClick={() => {
+                  setTab("sync");
+                  loadPayload(drawerProduct.wooSku);
+                  setDrawerSku(null);
+                }}
+              >
+                Inspect Woo REST JSON
+              </button>
+              <button
+                type="button"
+                data-testid="partner-sync-this-product"
+                className="rounded-lg bg-amber-500 px-3 py-2 text-xs font-semibold text-slate-950"
+                onClick={async () => {
+                  try {
+                    const res = await fetch(
+                      `/api/ecommerce/woo-sync?token=${encodeURIComponent(props.token)}`,
+                      {
+                        method: "POST",
+                        headers: {
+                          "Content-Type": "application/json",
+                          "X-CCPatio-Partner-Token": props.token,
+                        },
+                        body: JSON.stringify({
+                          skus: [drawerProduct.wooSku || drawerProduct.globalSku],
+                          confirmLiveCatalogPush: true,
+                          overwrite_legacy_media: true,
+                          mode: "sku",
+                          sku: drawerProduct.wooSku || drawerProduct.globalSku,
+                        }),
+                      },
+                    );
+                    const json = (await res.json()) as { ok?: boolean; error?: string; simulated?: boolean };
+                    showToast(
+                      json.ok
+                        ? `Synced ${drawerProduct.globalSku} (${json.simulated ? "simulated" : "live"})`
+                        : json.error || `HTTP ${res.status}`,
+                    );
+                  } catch (e) {
+                    showToast(e instanceof Error ? e.message : "Sync failed");
+                  }
+                }}
+              >
+                Sync This Product to WooCommerce
+              </button>
+            </div>
           </aside>
         </div>
       ) : null}

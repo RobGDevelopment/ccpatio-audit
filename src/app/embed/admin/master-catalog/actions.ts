@@ -1477,6 +1477,34 @@ export async function createNewProduct(payload: {
   return result;
 }
 
+/** Dark Executive FIN-* mint for Tab 3 + New Storefront Product modal. */
+export async function mintStorefrontProductAction(input: {
+  collectionCode: string;
+  collectionLabel: string;
+  archetype: import("@/server/ecommerce/build-dims").ProductArchetype;
+  familyTitle: string;
+  surfaceProfile: import("@/server/ecommerce/portal-readiness").SurfaceProfile;
+  description?: string | null;
+  variations: import("@/server/ecommerce/storefront-product-mint").MintVariationInput[];
+  heroImageUrl?: string | null;
+  galleryImageUrls?: string[];
+  productVideoUrl?: string | null;
+  model3dGlbUrl?: string | null;
+  qaTestPrefix?: boolean;
+}) {
+  const session = await getPimSession();
+  if (!session) return { ok: false as const, error: "Unauthorized embed session." };
+  const { mintStorefrontProduct } = await import(
+    "@/server/ecommerce/storefront-product-mint"
+  );
+  const result = await mintStorefrontProduct(input, session.email ?? null);
+  if (result.ok) {
+    revalidatePath("/embed/admin/master-catalog");
+    revalidatePath("/partner/primeview-handoff");
+  }
+  return result;
+}
+
 export async function createDictionaryCode(
   type: "collection" | "category" | "token",
   code: string,
@@ -4567,19 +4595,27 @@ export type StagingPushBatchSummary = {
   wpGalleryPreservedCount: number;
   missingDimsCount: number;
   mutationMode: "simulated" | "live";
-  preserveWpGalleryWhenEmpty: true;
+  preserveWpGalleryWhenEmpty: boolean;
   skippedMissing: number;
   mode: StagingPushMode;
   sampleSku?: string | null;
 };
 
-/** Staging push under DOWNSTREAM_MUTATIONS / WOO_LEDGER_MODE guardrails (never flips env). */
+/** Staging push under DOWNSTREAM_MUTATIONS / WOO_LEDGER_MODE guardrails (never flips env).
+ *  confirmLiveCatalogPush authorizes storefront catalog/swatch writes without unlocking
+ *  Katana/QBO/Clover financial mutations.
+ */
 export async function runPortalStagingPush(input: {
   kind: StagingPushKind;
   preserveWpImages?: boolean;
   /** Batch mode: catalog (all certified), finishes, or single sku. */
   mode?: StagingPushMode;
   sku?: string | null;
+  /** Explicit operator authorization for live Woo storefront catalog upsert. */
+  confirmLiveCatalogPush?: boolean;
+  overwrite_legacy_media?: boolean;
+  /** Set only by authenticated API routes (partner token / embed) after auth. */
+  authorizedByApiRoute?: boolean;
 }): Promise<
   | {
       ok: true;
@@ -4588,15 +4624,23 @@ export async function runPortalStagingPush(input: {
       readiness: { finishes: number; blockers: string[] };
       summary: StagingPushBatchSummary;
       preview?: unknown;
+      overwrite_legacy_media?: boolean;
+      wooPreflight?: { ok: boolean; httpStatus?: number; host?: string; reason?: string };
     }
   | { ok: false; error: string }
 > {
   const session = await getPimSession();
-  if (!session) return { ok: false, error: "Unauthorized embed session." };
+  if (!session && !input.authorizedByApiRoute) {
+    return { ok: false, error: "Unauthorized embed session." };
+  }
 
-  const guard = stagingPushGuardrailMessage();
+  const guard = stagingPushGuardrailMessage({
+    confirmLiveCatalogPush: input.confirmLiveCatalogPush === true,
+  });
   const mutationMode: "simulated" | "live" = guard.liveWrite ? "live" : "simulated";
-  const preserveWpGalleryWhenEmpty = true as const;
+  const overwriteLegacy =
+    input.overwrite_legacy_media === true || input.preserveWpImages === false;
+  const preserveWpGalleryWhenEmpty = !overwriteLegacy;
   const seeded = await seedEcommerceFinishAssets();
   const finishes = filterActiveEcommerceFinishes(await listFinishAssets());
   const blockers: string[] = [];
@@ -4608,11 +4652,38 @@ export async function runPortalStagingPush(input: {
     input.mode ??
     (input.kind === "swatches_scales" ? "finishes" : input.sku ? "sku" : "catalog");
 
+  let wooPreflight: { ok: boolean; httpStatus?: number; host?: string; reason?: string } | undefined;
+  try {
+    const probe = await testWooConnectionAction();
+    if (probe.ok) {
+      wooPreflight = { ok: true, host: probe.host, httpStatus: 200 };
+    } else {
+      wooPreflight = {
+        ok: false,
+        httpStatus: probe.httpStatus,
+        reason: probe.reason,
+      };
+      if (mutationMode === "live") {
+        return {
+          ok: false,
+          error: `WooCommerce pre-flight failed${
+            probe.httpStatus ? ` (HTTP ${probe.httpStatus})` : ""
+          }: ${probe.reason}. Fix WordPress before live catalog push.`,
+        };
+      }
+    }
+  } catch (e) {
+    wooPreflight = {
+      ok: false,
+      reason: e instanceof Error ? e.message : "Woo probe failed",
+    };
+  }
+
   if (mode === "finishes" || input.kind === "swatches_scales") {
     const summary: StagingPushBatchSummary = {
       totalProducts: finishes.length,
       variationsCount: 0,
-      wpGalleryPreservedCount: finishes.length,
+      wpGalleryPreservedCount: overwriteLegacy ? 0 : finishes.length,
       missingDimsCount: 0,
       mutationMode,
       preserveWpGalleryWhenEmpty,
@@ -4625,12 +4696,16 @@ export async function runPortalStagingPush(input: {
       guardrail: guard.label,
       readiness: { finishes: finishes.length, blockers },
       summary,
+      overwrite_legacy_media: overwriteLegacy,
+      wooPreflight,
       preview: {
         kind: "swatches_scales",
         finishCount: finishes.length,
         seeded,
-        preserveWpImages: input.preserveWpImages !== false,
+        preserveWpImages: !overwriteLegacy,
+        overwrite_legacy_media: overwriteLegacy,
         mutationMode,
+        confirmLiveCatalogPush: input.confirmLiveCatalogPush === true,
       },
     };
   }
@@ -4704,10 +4779,14 @@ export async function runPortalStagingPush(input: {
     guardrail: guard.label,
     readiness: { finishes: finishes.length, blockers },
     summary,
+    overwrite_legacy_media: overwriteLegacy,
+    wooPreflight,
     preview: {
       batch: true,
       summary,
       sample: samplePreview,
+      overwrite_legacy_media: overwriteLegacy,
+      confirmLiveCatalogPush: input.confirmLiveCatalogPush === true,
     },
   };
 }
