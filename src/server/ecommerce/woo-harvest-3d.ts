@@ -1,11 +1,14 @@
 /**
- * Harvest .glb / .usdz URLs from WooCommerce into Hub ecommerce_listings SSOT.
- * Non-destructive: only fills empty unlocked Hub fields (never overwrites locked/non-empty).
+ * Harvest .glb / .usdz URLs and primary product photos from WooCommerce into Hub SSOT.
+ * - 3D: ecommerce_listings.model_3d_* (empty unlocked fields only).
+ * - Photos: finished_goods_catalog.image_url (the showroom / portal image SSOT), empty
+ *   unlocked field only, matched through the FIN-* listing's global_sku.
+ * Non-destructive: never overwrites locked/non-empty Hub values.
  */
 
 import { and, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import { getDb } from "@/server/db/client";
-import { ecommerce_listings } from "@/server/db/schema";
+import { ecommerce_listings, finished_goods_catalog } from "@/server/db/schema";
 import {
   extractWp3dMeta,
   parseProducts,
@@ -25,6 +28,19 @@ export type Harvest3dHit = {
   action: "would_update" | "updated" | "skipped_hub_has_value" | "skipped_locked" | "skipped_no_listing";
 };
 
+export type HarvestImageHit = {
+  sku: string;
+  wooProductId: number;
+  imageUrl: string;
+  action:
+    | "would_update"
+    | "updated"
+    | "skipped_hub_has_value"
+    | "skipped_locked"
+    | "skipped_no_listing"
+    | "skipped_no_catalog";
+};
+
 export type Harvest3dResult = {
   ok: boolean;
   mode: Harvest3dMode;
@@ -37,6 +53,15 @@ export type Harvest3dResult = {
   skippedNoListing: number;
   errors: string[];
   hits: Harvest3dHit[];
+  /** FIN-* Woo products that carry a primary photo. */
+  matchedImageSkus: number;
+  imagesWouldUpdate: number;
+  imagesUpdated: number;
+  imagesSkippedLocked: number;
+  imagesSkippedHubHasValue: number;
+  imagesSkippedNoListing: number;
+  imagesSkippedNoCatalog: number;
+  imageHits: HarvestImageHit[];
 };
 
 export type HarvestListingRow = {
@@ -46,7 +71,26 @@ export type HarvestListingRow = {
   model_3d_glb_url: string | null;
   model_3d_usdz_url: string | null;
   operator_locked_fields: string[] | null;
+  /** finished_goods_catalog.image_url for this listing's global_sku (photo SSOT). */
+  catalog_image_url?: string | null;
+  /** false when the listing has no finished_goods_catalog row (cannot store a photo). */
+  catalog_exists?: boolean;
+  catalog_locked_fields?: string[] | null;
+  catalog_na_fields?: string[] | null;
 };
+
+const IMAGE_LOCK_KEYS = ["image_url", "image", "hero_image", "media"] as const;
+
+function isImageLocked(row: HarvestListingRow): boolean {
+  const lists = [
+    row.operator_locked_fields,
+    row.catalog_locked_fields,
+    row.catalog_na_fields,
+  ];
+  return lists.some(
+    (l) => Array.isArray(l) && l.some((f) => IMAGE_LOCK_KEYS.includes(f as never)),
+  );
+}
 
 function isLocked(locked: string[] | null | undefined, field: string): boolean {
   if (!Array.isArray(locked)) return false;
@@ -67,6 +111,22 @@ export function pickHarvestUrls(product: ProductHit): {
   const meta = extractWp3dMeta(product.meta_data);
   if (!meta.glbUrl && !meta.usdzUrl) return null;
   return { sku, glbUrl: meta.glbUrl, usdzUrl: meta.usdzUrl };
+}
+
+/** Woo ships a generic placeholder when a product has no photo — never harvest it. */
+function isPlaceholderImage(url: string): boolean {
+  return /woocommerce-placeholder|placeholder\.(?:png|jpe?g|webp)/i.test(url);
+}
+
+export function pickHarvestImage(product: ProductHit): {
+  sku: string;
+  imageUrl: string;
+} | null {
+  const sku = product.sku.trim().toUpperCase();
+  if (!sku.startsWith("FIN-")) return null;
+  const imageUrl = (product.primary_image_url ?? "").trim();
+  if (!/^https?:\/\//i.test(imageUrl) || isPlaceholderImage(imageUrl)) return null;
+  return { sku, imageUrl };
 }
 
 async function defaultPaginateProducts(
@@ -116,6 +176,8 @@ export type Harvest3dDeps = {
     glbUrl?: string | null;
     usdzUrl?: string | null;
   }) => Promise<void>;
+  /** Returns true when a row was written (guarded: only while image_url is still empty). */
+  updateCatalogImage?: (input: { globalSku: string; imageUrl: string }) => Promise<boolean>;
   paginateProducts?: (fetchFn: WooProvisionFetch) => Promise<ProductHit[]>;
 };
 
@@ -131,8 +193,16 @@ async function defaultListListingsBySkus(skus: string[]): Promise<HarvestListing
       model_3d_glb_url: ecommerce_listings.model_3d_glb_url,
       model_3d_usdz_url: ecommerce_listings.model_3d_usdz_url,
       operator_locked_fields: ecommerce_listings.operator_locked_fields,
+      catalog_sku: finished_goods_catalog.global_sku,
+      catalog_image_url: finished_goods_catalog.image_url,
+      catalog_locked_fields: finished_goods_catalog.operator_locked_fields,
+      catalog_na_fields: finished_goods_catalog.na_fields,
     })
     .from(ecommerce_listings)
+    .leftJoin(
+      finished_goods_catalog,
+      eq(finished_goods_catalog.global_sku, ecommerce_listings.global_sku),
+    )
     .where(
       and(
         isNull(ecommerce_listings.archived_at),
@@ -142,10 +212,33 @@ async function defaultListListingsBySkus(skus: string[]): Promise<HarvestListing
         ),
       ),
     );
-  return rows.map((r) => ({
+  return rows.map(({ catalog_sku, ...r }) => ({
     ...r,
     operator_locked_fields: (r.operator_locked_fields as string[] | null) ?? [],
+    catalog_exists: catalog_sku != null,
   }));
+}
+
+async function defaultUpdateCatalogImage(input: {
+  globalSku: string;
+  imageUrl: string;
+}): Promise<boolean> {
+  const db = getDb();
+  const updatedRows = await db
+    .update(finished_goods_catalog)
+    .set({
+      image_url: input.imageUrl,
+      updated_by: "woo-harvest-3d",
+      updated_at: new Date(),
+    })
+    .where(
+      and(
+        eq(finished_goods_catalog.global_sku, input.globalSku),
+        sql`coalesce(trim(${finished_goods_catalog.image_url}), '') = ''`,
+      ),
+    )
+    .returning({ sku: finished_goods_catalog.global_sku });
+  return updatedRows.length > 0;
 }
 
 async function defaultUpdateListing3d(input: {
@@ -207,6 +300,8 @@ export async function runWooHarvest3d(
   const paginate = deps.paginateProducts ?? defaultPaginateProducts;
   const listListings = deps.listListingsBySkus ?? defaultListListingsBySkus;
   const updateListing = deps.updateListing3d ?? defaultUpdateListing3d;
+  const updateCatalogImage = deps.updateCatalogImage ?? defaultUpdateCatalogImage;
+  const imageHits: HarvestImageHit[] = [];
 
   let products: ProductHit[] = [];
   try {
@@ -225,6 +320,14 @@ export async function runWooHarvest3d(
       skippedNoListing: 0,
       errors,
       hits,
+      matchedImageSkus: 0,
+      imagesWouldUpdate: 0,
+      imagesUpdated: 0,
+      imagesSkippedLocked: 0,
+      imagesSkippedHubHasValue: 0,
+      imagesSkippedNoListing: 0,
+      imagesSkippedNoCatalog: 0,
+      imageHits,
     };
   }
 
@@ -250,7 +353,19 @@ export async function runWooHarvest3d(
     }
   }
 
-  const skus = [...bySku.keys()];
+  // Primary photo per FIN-* SKU (first product wins; Woo order is stable per page).
+  const imageBySku = new Map<string, { sku: string; wooProductId: number; imageUrl: string }>();
+  for (const p of products) {
+    const pickedImage = pickHarvestImage(p);
+    if (!pickedImage || imageBySku.has(pickedImage.sku)) continue;
+    imageBySku.set(pickedImage.sku, {
+      sku: pickedImage.sku,
+      wooProductId: p.id,
+      imageUrl: pickedImage.imageUrl,
+    });
+  }
+
+  const skus = [...new Set([...bySku.keys(), ...imageBySku.keys()])];
   let listings: HarvestListingRow[] = [];
   try {
     listings = await listListings(skus);
@@ -374,6 +489,60 @@ export async function runWooHarvest3d(
 
   void candidates;
 
+  // ── Photos → finished_goods_catalog.image_url (empty + unlocked only) ──────
+  let imagesWouldUpdate = 0;
+  let imagesUpdated = 0;
+  let imagesSkippedLocked = 0;
+  let imagesSkippedHubHasValue = 0;
+  let imagesSkippedNoListing = 0;
+  let imagesSkippedNoCatalog = 0;
+
+  for (const [sku, cand] of imageBySku) {
+    const base = { sku, wooProductId: cand.wooProductId, imageUrl: cand.imageUrl };
+    const listing = listingBySku.get(sku);
+    if (!listing) {
+      imagesSkippedNoListing += 1;
+      imageHits.push({ ...base, action: "skipped_no_listing" });
+      continue;
+    }
+    if (listing.catalog_exists === false) {
+      imagesSkippedNoCatalog += 1;
+      imageHits.push({ ...base, action: "skipped_no_catalog" });
+      continue;
+    }
+    if (!isEmptyUrl(listing.catalog_image_url)) {
+      imagesSkippedHubHasValue += 1;
+      imageHits.push({ ...base, action: "skipped_hub_has_value" });
+      continue;
+    }
+    if (isImageLocked(listing)) {
+      imagesSkippedLocked += 1;
+      imageHits.push({ ...base, action: "skipped_locked" });
+      continue;
+    }
+    if (mode === "dry_run") {
+      imagesWouldUpdate += 1;
+      imageHits.push({ ...base, action: "would_update" });
+      continue;
+    }
+    try {
+      const wrote = await updateCatalogImage({
+        globalSku: listing.global_sku,
+        imageUrl: cand.imageUrl,
+      });
+      if (wrote) {
+        imagesUpdated += 1;
+        imageHits.push({ ...base, action: "updated" });
+      } else {
+        // Lost a race: another writer filled image_url first. Non-destructive skip.
+        imagesSkippedHubHasValue += 1;
+        imageHits.push({ ...base, action: "skipped_hub_has_value" });
+      }
+    } catch (err) {
+      errors.push(`${sku} (image): ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+
   return {
     ok: errors.length === 0,
     mode,
@@ -386,5 +555,13 @@ export async function runWooHarvest3d(
     skippedNoListing,
     errors,
     hits,
+    matchedImageSkus: imageBySku.size,
+    imagesWouldUpdate,
+    imagesUpdated,
+    imagesSkippedLocked,
+    imagesSkippedHubHasValue,
+    imagesSkippedNoListing,
+    imagesSkippedNoCatalog,
+    imageHits,
   };
 }

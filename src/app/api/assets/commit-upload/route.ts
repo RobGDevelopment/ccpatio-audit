@@ -10,6 +10,7 @@ import {
   updateFinishAsset,
 } from "@/server/assets/finish-assets";
 import { getDb } from "@/server/db/client";
+import { revalidateShowroomMedia } from "@/server/showroom/revalidate-showroom-media";
 import { ecommerce_listings, sku_mappings } from "@/server/db/schema";
 import {
   getPublicObjectUrl,
@@ -99,6 +100,7 @@ export async function POST(request: Request) {
         ...(verified ? { quality_status: "photoshoot_verified" as const } : {}),
       });
       if (!row) return bad(404, `Finish asset ${subject.sku} disappeared during commit`);
+      if (verified) revalidateShowroomMedia();
       return NextResponse.json({
         ok: true,
         kind: target.kind,

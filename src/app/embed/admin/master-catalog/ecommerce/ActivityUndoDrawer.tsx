@@ -9,6 +9,7 @@ import {
   Search,
   X,
 } from "lucide-react";
+import { useEmbedSession } from "@/components/embed/EmbedSessionProvider";
 
 type AuditEntry = {
   id: string;
@@ -54,6 +55,7 @@ const ACTION_TYPES = [
 ];
 
 export default function ActivityUndoDrawer({ open, onClose, onToast }: Props) {
+  const { embedFetch } = useEmbedSession();
   const [entries, setEntries] = useState<AuditEntry[]>([]);
   const [loading, setLoading] = useState(false);
   const [actorFilter, setActorFilter] = useState("all");
@@ -70,7 +72,7 @@ export default function ActivityUndoDrawer({ open, onClose, onToast }: Props) {
       if (actorFilter !== "all") params.set("actorLabel", actorFilter);
       if (actionFilter !== "all") params.set("actionType", actionFilter);
       if (skuSearch.trim()) params.set("skuQuery", skuSearch.trim());
-      const res = await fetch(
+      const res = await embedFetch(
         `/api/ecommerce/audit-log?${params.toString()}`,
         { credentials: "include" },
       );
@@ -85,7 +87,7 @@ export default function ActivityUndoDrawer({ open, onClose, onToast }: Props) {
       onToast(err instanceof Error ? err.message : "Failed to load audit log");
     }
     setLoading(false);
-  }, [actorFilter, actionFilter, skuSearch, onToast]);
+  }, [actorFilter, actionFilter, skuSearch, onToast, embedFetch]);
 
   useEffect(() => {
     if (open) void fetchEntries();
@@ -95,7 +97,7 @@ export default function ActivityUndoDrawer({ open, onClose, onToast }: Props) {
     setUndoBusy(id);
     setUndoConfirmId(null);
     try {
-      const res = await fetch("/api/ecommerce/audit-log", {
+      const res = await embedFetch("/api/ecommerce/audit-log", {
         method: "POST",
         credentials: "include",
         headers: { "Content-Type": "application/json" },

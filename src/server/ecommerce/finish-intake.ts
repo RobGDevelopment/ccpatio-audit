@@ -6,6 +6,7 @@ import { createHash } from "node:crypto";
 import { eq, sql, desc, asc } from "drizzle-orm";
 import sharp from "sharp";
 import { getDb } from "@/server/db/client";
+import { revalidateShowroomMedia } from "@/server/showroom/revalidate-showroom-media";
 import {
   finish_intake,
   ecommerce_finish_assets,
@@ -572,6 +573,9 @@ export async function promoteFinishIntake(input: {
     })
     .where(eq(finish_intake.id, input.id))
     .returning();
+
+  // Certified swatch is live: bust showroom / factory-bom route caches.
+  revalidateShowroomMedia();
 
   return { ok: true, view: toFinishIntakeView(promoted!), canonicalSku: canonical };
 }

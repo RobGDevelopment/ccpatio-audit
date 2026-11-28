@@ -4,26 +4,9 @@ import {
 } from "@/lib/embed-auth";
 import { GHL_EMBED_PRINCIPAL_EMAIL, getPimSession, type PimSession } from "@/lib/pim-audit";
 import type { StockRow } from "@/lib/stock-display";
-import { getSupabaseUrl } from "@/lib/supabase-env";
 import { getDb } from "@/server/db/client";
-import {
-  ecommerce_finish_assets,
-  ecommerce_listings,
-  finished_goods_catalog,
-  product_assets,
-  sku_mappings,
-} from "@/server/db/schema";
-import {
-  finishSkuLookupKeys,
-  bridgeDektonSku,
-} from "@/server/ecommerce/katana-ssot-bridge";
-import {
-  isActiveEcommerceFinishAsset,
-  isEcommerce32FinishSku,
-  resolveEcommerceFinishSku,
-  ecommerceFinishBySku,
-} from "@/server/ecommerce/ecommerce-32-finish-roster";
-import { storefrontDisplayTitle } from "@/server/ecommerce/portal-readiness";
+import { loadInventoryMediaContext } from "@/server/showroom/load-inventory-media-context";
+import { resolveInventoryMedia } from "@/server/showroom/resolve-inventory-media";
 import {
   listCatalogCategoryItems,
   listStockCollections,
@@ -44,7 +27,7 @@ import {
   sanitizeShowroomSyncWarning,
   type HubSyncBadge,
 } from "@/server/stock/hub-sync-freshness";
-import { and, asc, eq, inArray, sql } from "drizzle-orm";
+import { asc, eq } from "drizzle-orm";
 import { inventory_holds } from "@/server/db/schema";
 import { displayStockUom } from "@/lib/hold-quantity";
 import {
@@ -71,192 +54,28 @@ export type ShowroomCategoryResult =
   | { ok: true; items: { category: string }[] }
   | { ok: false; error: string };
 
-function productAssetPublicUrl(storagePath: string): string | null {
-  const path = storagePath.trim();
-  if (!path) return null;
-  if (/^https?:\/\//i.test(path)) return path;
-  const base = getSupabaseUrl()?.replace(/\/$/, "");
-  if (!base) return null;
-  return `${base}/storage/v1/object/public/product-images/${path
-    .split("/")
-    .map((seg) => encodeURIComponent(seg))
-    .join("/")}`;
-}
-
-type SsotOverlay = {
-  imageUrl?: string;
-  fullResImageUrl?: string | null;
-  name?: string;
-  vendorMillCode?: string | null;
-  ecommerceCertified?: boolean;
-};
-
 /**
  * Cross-fill image / Title-Case name / vendor mill / E-Commerce Certified badge
  * from finished_goods_catalog, product_assets, ecommerce_finish_assets, and
- * ecommerce_listings — resolving via canonical SKU, STN-DKT↔DKT, and aliases.
+ * ecommerce_listings. Matching lives in `resolveInventoryMedia` (canonical SKU,
+ * STN-DKT↔DKT, ULT/FAB-UL aliases, sku_aliases, mill codes, display names,
+ * and Website Family sibling inheritance).
  */
 async function overlayPimImages(rows: StockRow[]): Promise<StockRow[]> {
   if (rows.length === 0) return rows;
-  const db = getDb();
-  const ssot = new Map<string, SsotOverlay>();
-
-  const images = await db
-    .select({
-      sku: finished_goods_catalog.global_sku,
-      imageUrl: finished_goods_catalog.image_url,
-      seoTitle: finished_goods_catalog.seo_title,
-    })
-    .from(finished_goods_catalog);
-  for (const row of images) {
-    const key = row.sku.toUpperCase();
-    const url = row.imageUrl?.trim();
-    const prev = ssot.get(key) ?? {};
-    if (url) prev.imageUrl = url;
-    if (row.seoTitle?.trim()) {
-      prev.name = storefrontDisplayTitle(row.seoTitle) || row.seoTitle;
-    }
-    ssot.set(key, prev);
-  }
-
-  const missing = [
-    ...new Set(
-      rows
-        .filter((row) => !(row.imageUrl?.trim() || ssot.get(row.sku.toUpperCase())?.imageUrl))
-        .map((row) => row.sku.trim().toUpperCase())
-        .filter(Boolean),
-    ),
-  ];
-  if (missing.length > 0) {
-    const assets = await db
-      .select({
-        sku: product_assets.global_sku,
-        storagePath: product_assets.storage_path,
-      })
-      .from(product_assets)
-      .where(
-        and(
-          inArray(sql<string>`upper(${product_assets.global_sku})`, missing),
-          eq(product_assets.kind, "primary_image"),
-          eq(product_assets.is_current, true),
-        ),
-      );
-    for (const asset of assets) {
-      const key = asset.sku.trim().toUpperCase();
-      const prev = ssot.get(key) ?? {};
-      if (prev.imageUrl) continue;
-      const url = productAssetPublicUrl(asset.storagePath);
-      if (url) {
-        prev.imageUrl = url;
-        ssot.set(key, prev);
-      }
-    }
-  }
-
-  // Load all active e-commerce finishes once — join via STN↔DKT / alias keys.
-  const finishRows = await db
-    .select({
-      sku: ecommerce_finish_assets.sku,
-      displayName: ecommerce_finish_assets.display_name,
-      thumb: ecommerce_finish_assets.swatch_thumb_url,
-      texture: ecommerce_finish_assets.texture_2k_url,
-      sourceFilename: ecommerce_finish_assets.source_filename,
-      uploadedBy: ecommerce_finish_assets.uploaded_by,
-    })
-    .from(ecommerce_finish_assets);
-
-  const finishByKey = new Map<string, (typeof finishRows)[number]>();
-  for (const f of finishRows) {
-    if (!isActiveEcommerceFinishAsset({ sku: f.sku, uploaded_by: f.uploadedBy })) continue;
-    for (const k of finishSkuLookupKeys(f.sku)) {
-      if (!finishByKey.has(k)) finishByKey.set(k, f);
-    }
-  }
-
-  // Certified products: match by global_sku / woo_sku / katana_variant_id.
-  const listingRows = await db
-    .select({
-      globalSku: ecommerce_listings.global_sku,
-      wooSku: ecommerce_listings.woo_sku,
-      productName: ecommerce_listings.product_name,
-      storefrontDisplayTitleCol: ecommerce_listings.storefront_display_title,
-      katanaVariantId: sku_mappings.katana_variant_id,
-    })
-    .from(ecommerce_listings)
-    .innerJoin(sku_mappings, eq(sku_mappings.global_sku, ecommerce_listings.global_sku))
-    .where(sql`${ecommerce_listings.archived_at} IS NULL`);
-
-  const listingBySku = new Map<string, (typeof listingRows)[number]>();
-  const listingByVariant = new Map<number, (typeof listingRows)[number]>();
-  for (const l of listingRows) {
-    listingBySku.set(l.globalSku.toUpperCase(), l);
-    if (l.wooSku) listingBySku.set(l.wooSku.toUpperCase(), l);
-    if (l.katanaVariantId != null) listingByVariant.set(l.katanaVariantId, l);
-  }
-
+  const ctx = await loadInventoryMediaContext(rows);
   return rows.map((row) => {
-    const upper = row.sku.trim().toUpperCase();
-    const keys = finishSkuLookupKeys(upper);
-    const bridged = bridgeDektonSku(upper) ?? resolveEcommerceFinishSku(upper);
-    if (bridged) keys.push(...finishSkuLookupKeys(bridged));
-
-    let finish: (typeof finishRows)[number] | undefined;
-    for (const k of keys) {
-      finish = finishByKey.get(k);
-      if (finish) break;
-    }
-
-    const listing =
-      listingByVariant.get(row.variantId) ??
-      listingBySku.get(upper) ??
-      (bridged ? listingBySku.get(bridged) : undefined);
-
-    const catalog = ssot.get(upper);
-    const thumb =
-      row.imageUrl?.trim() ||
-      catalog?.imageUrl ||
-      finish?.thumb?.trim() ||
-      finish?.texture?.trim() ||
-      null;
-    const fullRes =
-      finish?.texture?.trim() ||
-      catalog?.imageUrl ||
-      thumb;
-
-    const def = bridged ? ecommerceFinishBySku(bridged) : ecommerceFinishBySku(upper);
-    const canonicalName =
-      (finish?.displayName?.trim()
-        ? storefrontDisplayTitle(finish.displayName) || finish.displayName
-        : null) ||
-      (listing?.storefrontDisplayTitleCol?.trim()
-        ? listing.storefrontDisplayTitleCol.trim()
-        : listing?.productName
-          ? storefrontDisplayTitle(listing.productName) || listing.productName
-          : null) ||
-      def?.displayName ||
-      catalog?.name ||
-      storefrontDisplayTitle(row.name) ||
-      row.name;
-
-    const vendorMillCode =
-      finish?.sourceFilename?.trim() ||
-      (def ? def.sku : null) ||
-      null;
-
-    const ecommerceCertified = Boolean(
-      finish ||
-        listing ||
-        (bridged && isEcommerce32FinishSku(bridged)) ||
-        isEcommerce32FinishSku(upper),
+    const media = resolveInventoryMedia(
+      { sku: row.sku, variantId: row.variantId, name: row.name, imageUrl: row.imageUrl },
+      ctx,
     );
-
     return {
       ...row,
-      imageUrl: thumb,
-      fullResImageUrl: fullRes,
-      name: canonicalName,
-      vendorMillCode,
-      ecommerceCertified,
+      imageUrl: media.imageUrl,
+      fullResImageUrl: media.fullResImageUrl,
+      name: media.name ?? row.name,
+      vendorMillCode: media.vendorMillCode ?? null,
+      ecommerceCertified: media.ecommerceCertified,
     };
   });
 }

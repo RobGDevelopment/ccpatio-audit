@@ -1,0 +1,437 @@
+/**
+ * Inventory (Katana stock row) → Hub media / canonical name / certification resolver.
+ * Pure: no DB or network. `loadInventoryMediaContext` (separate module) feeds it.
+ *
+ * Finish matching priority:
+ *   1. exact canonical finish asset SKU
+ *   2. cross-prefix (STN-DKT↔DKT, ULT-/FAB-UL-↔FAB ultraleather, PWD roster aliases)
+ *   3. sku_aliases table (alias → canonical, and reverse)
+ *   4. vendor / mill numeric codes (finish_assets.source_filename, finish_intake.vendor_sku)
+ *      found in the Katana name or SKU
+ *   5. normalized finish display name vs roster + finish_assets.display_name
+ *
+ * FIN-* / RTL-* furniture:
+ *   1. exact catalog / listing / product_assets image
+ *   2. legacy image already on the row (WP URLs)
+ *   3. Website Family sibling that HAS an image (same family key)
+ */
+
+import {
+  ECOMMERCE_32_FINISHES,
+  ecommerceFinishBySku,
+  isActiveEcommerceFinishAsset,
+  isEcommerce32FinishSku,
+  resolveEcommerceFinishSku,
+  type EcommerceFinishCategory,
+  type EcommerceFinishDefinition,
+} from "@/server/ecommerce/ecommerce-32-finish-roster";
+import {
+  bridgeDektonSku,
+  finishSkuLookupKeys,
+} from "@/server/ecommerce/katana-ssot-bridge";
+import { storefrontDisplayTitle } from "@/server/ecommerce/portal-readiness";
+import { websiteFamilyKeyFor } from "@/server/ecommerce/website-families";
+
+export type InventoryMediaInput = {
+  sku: string;
+  variantId?: number | null;
+  name?: string;
+  imageUrl?: string | null;
+};
+
+export type InventoryMediaResult = {
+  imageUrl: string | null;
+  fullResImageUrl: string | null;
+  name?: string;
+  vendorMillCode?: string | null;
+  ecommerceCertified: boolean;
+  /** How the finish / family / catalog match was made (diagnostics + backfill script). */
+  matchKey?: string;
+};
+
+export type FinishMediaRecord = {
+  sku: string;
+  displayName: string;
+  category?: EcommerceFinishCategory | null;
+  thumb: string | null;
+  texture: string | null;
+  sourceFilename: string | null;
+  uploadedBy: string | null;
+};
+
+export type InventoryMediaListing = {
+  globalSku: string;
+  wooSku: string | null;
+  productName: string;
+  storefrontDisplayTitle: string | null;
+  katanaVariantId: number | null;
+  /** finished_goods_catalog.image_url for this listing (when set). */
+  catalogImageUrl: string | null;
+};
+
+export type InventoryMediaContextInput = {
+  catalog: Array<{ sku: string; imageUrl: string | null; seoTitle: string | null }>;
+  /** product_assets primary images already resolved to public URLs. */
+  productAssetUrls: Array<{ sku: string; url: string }>;
+  finishes: FinishMediaRecord[];
+  /** finish_intake rows with a vendor_sku (mill code) bound to a canonical SKU. */
+  intakeVendorSkus: Array<{ canonicalSku: string; vendorSku: string }>;
+  skuAliases: Array<{ alias: string; canonical: string }>;
+  listings: InventoryMediaListing[];
+};
+
+type CatalogEntry = { imageUrl?: string; name?: string };
+type NameEntry = { sku: string; category: EcommerceFinishCategory; tokens: string[] };
+
+export type InventoryMediaContext = {
+  catalogBySku: Map<string, CatalogEntry>;
+  finishBySku: Map<string, FinishMediaRecord>;
+  finishByKey: Map<string, FinishMediaRecord>;
+  finishByMillCode: Map<string, FinishMediaRecord>;
+  nameIndex: NameEntry[];
+  aliasToCanonical: Map<string, string>;
+  canonicalToAliases: Map<string, string[]>;
+  listingBySku: Map<string, InventoryMediaListing>;
+  listingByVariant: Map<number, InventoryMediaListing>;
+  familyKeyByListingSku: Map<string, string>;
+  familyImageByKey: Map<string, { url: string; sku: string }>;
+};
+
+/** Spec regex for mill codes embedded in Katana names/SKUs. */
+export const MILL_CODE_REGEX = /\b\d{3,5}[-–]?\d{0,4}\b/g;
+/** Lenient form for studio filenames like `Fabrics/PV205084.JPG` (no word boundary before digits). */
+const FILE_MILL_CODE_REGEX = /\d{3,}(?:[-–]\d{1,4})?/g;
+
+function normalizeMillCode(raw: string): string {
+  return raw.replace(/[^0-9]/g, "");
+}
+
+export function extractMillCodes(text: string | null | undefined, lenient = false): string[] {
+  if (!text) return [];
+  const re = new RegExp((lenient ? FILE_MILL_CODE_REGEX : MILL_CODE_REGEX).source, "g");
+  const out = new Set<string>();
+  for (const m of text.matchAll(re)) {
+    const code = normalizeMillCode(m[0]);
+    if (code.length >= 3) out.add(code);
+  }
+  return [...out];
+}
+
+function nameTokens(raw: string): string[] {
+  return raw
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim()
+    .split(" ")
+    .filter(Boolean);
+}
+
+/** Finish category implied by an inventory SKU prefix; null = not a finish-like SKU. */
+export function finishCategoryFromSkuPrefix(rawSku: string): EcommerceFinishCategory | null {
+  const upper = rawSku.trim().toUpperCase();
+  if (/^(?:FAB|ULT)-/.test(upper)) return "fabric";
+  if (upper.startsWith("PWD-")) return "powder";
+  if (/^(?:STN-DKT|DKT|DEC|D)-/.test(upper)) return "dekton";
+  return null;
+}
+
+function isFurnitureSku(upper: string): boolean {
+  return upper.startsWith("FIN-") || upper.startsWith("RTL-");
+}
+
+function containsSequence(haystack: string[], needle: string[]): boolean {
+  if (needle.length === 0 || needle.length > haystack.length) return false;
+  for (let i = 0; i <= haystack.length - needle.length; i += 1) {
+    let ok = true;
+    for (let j = 0; j < needle.length; j += 1) {
+      if (haystack[i + j] !== needle[j]) {
+        ok = false;
+        break;
+      }
+    }
+    if (ok) return true;
+  }
+  return false;
+}
+
+export function buildInventoryMediaContext(
+  input: InventoryMediaContextInput,
+): InventoryMediaContext {
+  const catalogBySku = new Map<string, CatalogEntry>();
+  for (const row of input.catalog) {
+    const key = row.sku.trim().toUpperCase();
+    const url = row.imageUrl?.trim();
+    const prev = catalogBySku.get(key) ?? {};
+    if (url) prev.imageUrl = url;
+    if (row.seoTitle?.trim()) {
+      prev.name = storefrontDisplayTitle(row.seoTitle) || row.seoTitle;
+    }
+    catalogBySku.set(key, prev);
+  }
+  for (const asset of input.productAssetUrls) {
+    const key = asset.sku.trim().toUpperCase();
+    const prev = catalogBySku.get(key) ?? {};
+    if (!prev.imageUrl && asset.url) {
+      prev.imageUrl = asset.url;
+      catalogBySku.set(key, prev);
+    }
+  }
+
+  const finishBySku = new Map<string, FinishMediaRecord>();
+  const finishByKey = new Map<string, FinishMediaRecord>();
+  const finishByMillCode = new Map<string, FinishMediaRecord>();
+  const activeFinishes: FinishMediaRecord[] = [];
+  for (const f of input.finishes) {
+    if (!isActiveEcommerceFinishAsset({ sku: f.sku, uploaded_by: f.uploadedBy })) continue;
+    activeFinishes.push(f);
+    finishBySku.set(f.sku.trim().toUpperCase(), f);
+    for (const k of finishSkuLookupKeys(f.sku)) {
+      if (!finishByKey.has(k)) finishByKey.set(k, f);
+    }
+    for (const code of extractMillCodes(f.sourceFilename, true)) {
+      if (!finishByMillCode.has(code)) finishByMillCode.set(code, f);
+    }
+  }
+  for (const v of input.intakeVendorSkus) {
+    const target = finishByKey.get(v.canonicalSku.trim().toUpperCase());
+    if (!target) continue;
+    for (const code of extractMillCodes(v.vendorSku, true)) {
+      if (!finishByMillCode.has(code)) finishByMillCode.set(code, target);
+    }
+  }
+
+  // Name index: roster display names + active finish_assets display names.
+  const nameIndex: NameEntry[] = [];
+  const seenNames = new Set<string>();
+  const pushName = (display: string, sku: string, category: EcommerceFinishCategory) => {
+    const tokens = nameTokens(display);
+    if (tokens.length === 0) return;
+    const key = `${category}:${tokens.join(" ")}`;
+    if (seenNames.has(key)) return;
+    seenNames.add(key);
+    nameIndex.push({ sku, category, tokens });
+  };
+  for (const def of ECOMMERCE_32_FINISHES) pushName(def.displayName, def.sku, def.category);
+  for (const f of activeFinishes) {
+    const def = ecommerceFinishBySku(resolveEcommerceFinishSku(f.sku) ?? f.sku);
+    const category = f.category ?? def?.category ?? finishCategoryFromSkuPrefix(f.sku);
+    if (category) pushName(f.displayName, f.sku, category);
+  }
+  // Longest names first so "Black Moor" beats "Black".
+  nameIndex.sort((a, b) => b.tokens.length - a.tokens.length);
+
+  const aliasToCanonical = new Map<string, string>();
+  const canonicalToAliases = new Map<string, string[]>();
+  for (const a of input.skuAliases) {
+    const alias = a.alias.trim().toUpperCase();
+    const canonical = a.canonical.trim().toUpperCase();
+    if (!alias || !canonical) continue;
+    aliasToCanonical.set(alias, canonical);
+    const list = canonicalToAliases.get(canonical) ?? [];
+    list.push(alias);
+    canonicalToAliases.set(canonical, list);
+  }
+
+  const listingBySku = new Map<string, InventoryMediaListing>();
+  const listingByVariant = new Map<number, InventoryMediaListing>();
+  const familyKeyByListingSku = new Map<string, string>();
+  const familyImageByKey = new Map<string, { url: string; sku: string }>();
+  const sortedListings = [...input.listings].sort((a, b) => a.globalSku.localeCompare(b.globalSku));
+  for (const l of sortedListings) {
+    const globalUpper = l.globalSku.trim().toUpperCase();
+    listingBySku.set(globalUpper, l);
+    if (l.wooSku) listingBySku.set(l.wooSku.trim().toUpperCase(), l);
+    if (l.katanaVariantId != null) listingByVariant.set(l.katanaVariantId, l);
+    const familyKey = websiteFamilyKeyFor({
+      globalSku: l.globalSku,
+      productName: l.productName,
+      storefrontDisplayTitle: l.storefrontDisplayTitle,
+    });
+    familyKeyByListingSku.set(globalUpper, familyKey);
+    if (l.wooSku) familyKeyByListingSku.set(l.wooSku.trim().toUpperCase(), familyKey);
+    const url = (l.catalogImageUrl ?? catalogBySku.get(globalUpper)?.imageUrl ?? "").trim();
+    if (url && !familyImageByKey.has(familyKey)) {
+      familyImageByKey.set(familyKey, { url, sku: l.globalSku });
+    }
+  }
+
+  return {
+    catalogBySku,
+    finishBySku,
+    finishByKey,
+    finishByMillCode,
+    nameIndex,
+    aliasToCanonical,
+    canonicalToAliases,
+    listingBySku,
+    listingByVariant,
+    familyKeyByListingSku,
+    familyImageByKey,
+  };
+}
+
+type FinishMatch = {
+  finish?: FinishMediaRecord;
+  def?: EcommerceFinishDefinition | null;
+  via: string;
+};
+
+function firstFinishByKeys(
+  ctx: InventoryMediaContext,
+  keys: Iterable<string>,
+): FinishMediaRecord | undefined {
+  for (const k of keys) {
+    const hit = ctx.finishByKey.get(k);
+    if (hit) return hit;
+  }
+  return undefined;
+}
+
+function matchFinish(
+  upper: string,
+  name: string,
+  ctx: InventoryMediaContext,
+  bridged: string | null,
+): FinishMatch | null {
+  // 1. Exact canonical SKU.
+  const exact = ctx.finishBySku.get(upper);
+  if (exact) return { finish: exact, def: ecommerceFinishBySku(exact.sku), via: `exact:${upper}` };
+
+  // 2. Cross-prefix / roster alias keys.
+  const keys = new Set(finishSkuLookupKeys(upper));
+  if (bridged) for (const k of finishSkuLookupKeys(bridged)) keys.add(k);
+  const cross = firstFinishByKeys(ctx, keys);
+  if (cross) {
+    return { finish: cross, def: ecommerceFinishBySku(cross.sku) ?? (bridged ? ecommerceFinishBySku(bridged) : null), via: `prefix:${cross.sku}` };
+  }
+
+  // 3. sku_aliases (forward and reverse).
+  const canonical = ctx.aliasToCanonical.get(upper);
+  const aliasKeys = new Set<string>();
+  if (canonical) for (const k of finishSkuLookupKeys(canonical)) aliasKeys.add(k);
+  for (const rev of ctx.canonicalToAliases.get(upper) ?? []) {
+    for (const k of finishSkuLookupKeys(rev)) aliasKeys.add(k);
+  }
+  if (aliasKeys.size > 0) {
+    const viaAlias = firstFinishByKeys(ctx, aliasKeys);
+    if (viaAlias) {
+      return { finish: viaAlias, def: ecommerceFinishBySku(viaAlias.sku), via: `sku_alias:${canonical ?? upper}` };
+    }
+    const aliasDefSku = canonical ? bridgeDektonSku(canonical) : null;
+    if (aliasDefSku) {
+      return { def: ecommerceFinishBySku(aliasDefSku), via: `sku_alias_roster:${aliasDefSku}` };
+    }
+  }
+
+  const category = finishCategoryFromSkuPrefix(upper);
+  if (!category) return null;
+
+  // 4. Vendor / mill numeric codes in the Katana name or SKU.
+  const codes = [...extractMillCodes(name), ...extractMillCodes(upper)];
+  for (const code of codes) {
+    const hit = ctx.finishByMillCode.get(code);
+    if (hit) {
+      return { finish: hit, def: ecommerceFinishBySku(hit.sku), via: `mill:${code}` };
+    }
+  }
+
+  // 5. Normalized display name (category must agree with the SKU prefix).
+  const tokens = nameTokens(name);
+  if (tokens.length > 0) {
+    for (const entry of ctx.nameIndex) {
+      if (entry.category !== category) continue;
+      if (!containsSequence(tokens, entry.tokens)) continue;
+      const finish = firstFinishByKeys(ctx, finishSkuLookupKeys(entry.sku));
+      return {
+        finish,
+        def: ecommerceFinishBySku(resolveEcommerceFinishSku(entry.sku) ?? entry.sku),
+        via: `name:${entry.tokens.join("-")}`,
+      };
+    }
+  }
+  return null;
+}
+
+export function resolveInventoryMedia(
+  input: InventoryMediaInput,
+  ctx: InventoryMediaContext,
+): InventoryMediaResult {
+  const upper = input.sku.trim().toUpperCase();
+  const inputName = input.name ?? "";
+  const bridged = bridgeDektonSku(upper) ?? resolveEcommerceFinishSku(upper);
+
+  const match = matchFinish(upper, inputName, ctx, bridged);
+  const finish = match?.finish;
+  const def =
+    match?.def ?? (bridged ? ecommerceFinishBySku(bridged) : ecommerceFinishBySku(upper));
+
+  const listing =
+    (input.variantId != null ? ctx.listingByVariant.get(input.variantId) : undefined) ??
+    ctx.listingBySku.get(upper) ??
+    (bridged ? ctx.listingBySku.get(bridged) : undefined);
+
+  const catalog =
+    ctx.catalogBySku.get(upper) ??
+    (listing ? ctx.catalogBySku.get(listing.globalSku.trim().toUpperCase()) : undefined) ??
+    (bridged ? ctx.catalogBySku.get(bridged) : undefined);
+
+  let matchKey = match?.via;
+  const ownImage = catalog?.imageUrl || input.imageUrl?.trim() || null;
+  if (!matchKey && catalog?.imageUrl) matchKey = `catalog:${upper}`;
+
+  // Website Family sibling inheritance — only for furniture rows with no image of their own.
+  let siblingImage: string | null = null;
+  if (!ownImage && !finish && (isFurnitureSku(upper) || listing)) {
+    const familyKey =
+      ctx.familyKeyByListingSku.get(upper) ??
+      (listing ? ctx.familyKeyByListingSku.get(listing.globalSku.trim().toUpperCase()) : undefined) ??
+      (inputName
+        ? websiteFamilyKeyFor({ globalSku: upper, productName: inputName })
+        : undefined);
+    const sibling = familyKey ? ctx.familyImageByKey.get(familyKey) : undefined;
+    if (sibling && sibling.sku.trim().toUpperCase() !== upper) {
+      siblingImage = sibling.url;
+      matchKey = `family:${familyKey}`;
+    }
+  }
+
+  const thumb =
+    ownImage ||
+    finish?.thumb?.trim() ||
+    finish?.texture?.trim() ||
+    siblingImage ||
+    null;
+  const fullRes = finish?.texture?.trim() || catalog?.imageUrl || thumb;
+
+  const canonicalName =
+    (finish?.displayName?.trim()
+      ? storefrontDisplayTitle(finish.displayName) || finish.displayName
+      : null) ||
+    (listing?.storefrontDisplayTitle?.trim()
+      ? listing.storefrontDisplayTitle.trim()
+      : listing?.productName
+        ? storefrontDisplayTitle(listing.productName) || listing.productName
+        : null) ||
+    def?.displayName ||
+    catalog?.name ||
+    (inputName ? storefrontDisplayTitle(inputName) || inputName : undefined);
+
+  const vendorMillCode = finish?.sourceFilename?.trim() || (def ? def.sku : null) || null;
+
+  const ecommerceCertified = Boolean(
+    finish ||
+      listing ||
+      def ||
+      (bridged && isEcommerce32FinishSku(bridged)) ||
+      isEcommerce32FinishSku(upper),
+  );
+
+  return {
+    imageUrl: thumb,
+    fullResImageUrl: fullRes ?? null,
+    name: canonicalName,
+    vendorMillCode,
+    ecommerceCertified,
+    matchKey,
+  };
+}

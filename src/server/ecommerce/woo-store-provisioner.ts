@@ -327,6 +327,8 @@ export type ProductHit = {
   parent_id: number;
   name: string;
   meta_data: Array<{ key: string; value: unknown }>;
+  /** Primary Woo photo (images[0].src, or variation image.src). Present only when Woo returns one. */
+  primary_image_url?: string;
 };
 
 export type Wp3dMeta = {
@@ -395,6 +397,7 @@ export function parseProducts(json: unknown): ProductHit[] {
           key: String(m.key ?? ""),
           value: m.value,
         }));
+      const primaryImage = wooPrimaryImageUrl(r);
       return {
         id,
         sku: String(r.sku ?? "").trim().toUpperCase(),
@@ -404,9 +407,27 @@ export function parseProducts(json: unknown): ProductHit[] {
           typeof r.parent_id === "number" ? r.parent_id : Number(r.parent_id) || 0,
         name: String(r.name ?? ""),
         meta_data,
+        ...(primaryImage ? { primary_image_url: primaryImage } : {}),
       };
     })
     .filter((x): x is ProductHit => Boolean(x));
+}
+
+/** images[0].src for products; image.src for variations. */
+function wooPrimaryImageUrl(r: Record<string, unknown>): string | null {
+  const first = Array.isArray(r.images) ? r.images[0] : null;
+  const fromGallery =
+    first && typeof first === "object"
+      ? (first as Record<string, unknown>).src
+      : null;
+  const single =
+    r.image && typeof r.image === "object"
+      ? (r.image as Record<string, unknown>).src
+      : null;
+  for (const v of [fromGallery, single]) {
+    if (typeof v === "string" && /^https?:\/\//i.test(v.trim())) return v.trim();
+  }
+  return null;
 }
 
 /**

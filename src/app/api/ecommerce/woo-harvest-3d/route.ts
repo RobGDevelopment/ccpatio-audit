@@ -1,6 +1,7 @@
 /**
  * POST /api/ecommerce/woo-harvest-3d
- * Pull .glb / .usdz URLs from WooCommerce into Hub SSOT (empty unlocked fields only).
+ * Pull .glb / .usdz URLs and primary product photos from WooCommerce into Hub SSOT
+ * (empty unlocked fields only; photos land in finished_goods_catalog.image_url).
  * Auth: GHL Admin / PIM session / embed token OR PrimeView Partner Token.
  * Body: { mode: "dry_run" | "apply" }
  */
@@ -11,6 +12,7 @@ import {
   verifyEmbedSessionToken,
 } from "@/lib/embed-auth";
 import { getPimSession } from "@/lib/pim-audit";
+import { revalidateShowroomMedia } from "@/server/showroom/revalidate-showroom-media";
 import { shippingSecretMatches } from "@/server/shipping/woo-checkout-quote";
 import {
   runWooHarvest3d,
@@ -54,6 +56,9 @@ export async function POST(request: Request) {
 
   const mode: Harvest3dMode = body.mode === "apply" ? "apply" : "dry_run";
   const result = await runWooHarvest3d({ mode });
+  if (mode === "apply" && (result.updated > 0 || result.imagesUpdated > 0)) {
+    revalidateShowroomMedia();
+  }
 
   return NextResponse.json(result, {
     status: 200,

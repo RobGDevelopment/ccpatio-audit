@@ -76,10 +76,10 @@ export const ECOMMERCE_32_FINISHES: readonly EcommerceFinishDefinition[] = [
   { sku: "FAB-KIN-SIL", displayName: "Kindle Silk", family: "sunbrella", category: "fabric", hex: "#E2DDD2", patternRepeatIn: null, wooMetaKey: "fabric_sku", aliases: [] },
 
   // ── Ultraleather (4) ─────────────────────────────────────────────────
-  { sku: "FAB-BEA-ULT", displayName: "Beacon", family: "ultraleather", category: "fabric", hex: "#E8E4DC", patternRepeatIn: null, wooMetaKey: "fabric_sku", aliases: ["FAB-BEA-BEA"] },
-  { sku: "FAB-SNO-CAP", displayName: "Snowcap", family: "ultraleather", category: "fabric", hex: "#F7F5F0", patternRepeatIn: null, wooMetaKey: "fabric_sku", aliases: [] },
-  { sku: "FAB-BLA-MOO", displayName: "Black Moor", family: "ultraleather", category: "fabric", hex: "#1C1C1C", patternRepeatIn: null, wooMetaKey: "fabric_sku", aliases: [] },
-  { sku: "FAB-SAV-ULT", displayName: "Savanna", family: "ultraleather", category: "fabric", hex: "#C4A882", patternRepeatIn: null, wooMetaKey: "fabric_sku", aliases: [] },
+  { sku: "FAB-BEA-ULT", displayName: "Beacon", family: "ultraleather", category: "fabric", hex: "#E8E4DC", patternRepeatIn: null, wooMetaKey: "fabric_sku", aliases: ["FAB-BEA-BEA", "ULT-BEACON", "ULT-BEA", "FAB-UL-BEA", "FAB-UL-BEACON"] },
+  { sku: "FAB-SNO-CAP", displayName: "Snowcap", family: "ultraleather", category: "fabric", hex: "#F7F5F0", patternRepeatIn: null, wooMetaKey: "fabric_sku", aliases: ["ULT-SNOWCAP", "ULT-SNO", "FAB-UL-SNO", "FAB-UL-SNOWCAP", "FAB-SNO-ULT"] },
+  { sku: "FAB-BLA-MOO", displayName: "Black Moor", family: "ultraleather", category: "fabric", hex: "#1C1C1C", patternRepeatIn: null, wooMetaKey: "fabric_sku", aliases: ["ULT-BLACK-MOOR", "ULT-BLACKMOOR", "ULT-BLA", "FAB-UL-BLA", "FAB-UL-BLACKMOOR", "FAB-BLA-ULT"] },
+  { sku: "FAB-SAV-ULT", displayName: "Savanna", family: "ultraleather", category: "fabric", hex: "#C4A882", patternRepeatIn: null, wooMetaKey: "fabric_sku", aliases: ["ULT-SAVANNA", "ULT-SAV", "FAB-UL-SAV", "FAB-UL-SAVANNA", "FAB-SAV-SAV"] },
 
   // ── Dekton (6) — DKT-* e-commerce SKUs ───────────────────────────────
   { sku: "DKT-ALDEM", displayName: "Aldem", family: "dekton", category: "dekton", hex: "#8C867D", patternRepeatIn: null, wooMetaKey: "dekton", aliases: ["DEC-ALDEM", "D-ALDEM-1.2CM", "D-ALDEM-2CM", "STN-DKT-ALD"] },

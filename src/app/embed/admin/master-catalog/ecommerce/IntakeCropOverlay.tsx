@@ -206,7 +206,7 @@ export default function IntakeCropOverlay({
   return (
     <div
       ref={stageRef}
-      className="relative inline-block max-w-full select-none overflow-hidden rounded-lg border border-slate-700 bg-slate-950 leading-none"
+      className="relative inline-block max-w-full select-none overflow-hidden rounded-lg border border-slate-300 bg-slate-100 leading-none"
       data-testid="intake-crop-overlay"
       data-crop-left={css ? css.left.toFixed(4) : undefined}
       data-crop-top={css ? css.top.toFixed(4) : undefined}
@@ -269,7 +269,7 @@ export default function IntakeCropOverlay({
               onPointerMove={move}
               onPointerUp={end}
               onPointerCancel={end}
-              className={`absolute h-4 w-4 rounded-sm border-2 border-slate-950 bg-amber-400 ${CORNER_CLASS[corner]}`}
+              className={`absolute h-4 w-4 rounded-sm border-2 border-slate-300 bg-amber-400 ${CORNER_CLASS[corner]}`}
               style={{ touchAction: "none" }}
             />
           ))}

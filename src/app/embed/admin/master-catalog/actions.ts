@@ -44,6 +44,7 @@ import {
 } from "@/lib/ecommerce-roster";
 import { createAssetSignedUpload, createAssetSignedDownload, getVaultStorage } from "@/lib/supabase-storage";
 import { revalidatePath } from "next/cache";
+import { revalidateShowroomMedia } from "@/server/showroom/revalidate-showroom-media";
 import { z } from "zod";
 import { buildCompletenessSnapshot, scoreProduct, batchCompletenessSnapshots } from "@/server/pim/completeness";
 import { getPimSession, logPimAudit, isEmbedPrincipal, type PimSession } from "@/lib/pim-audit";
@@ -1313,6 +1314,7 @@ export async function updateHubInDrawer(
   }
 
   revalidatePath("/embed/admin/master-catalog");
+  if ("imageUrl" in payload) revalidateShowroomMedia();
   return { success: true };
 }
 
@@ -3513,6 +3515,7 @@ export async function applyFinishIntakeCropAction(input: {
       }),
     });
 
+    revalidateShowroomMedia();
     return { ok: true, view: result.view };
   } catch (error: unknown) {
     return { ok: false, error: error instanceof Error ? error.message : "Could not apply crop" };
@@ -3540,6 +3543,7 @@ export async function promoteFinishIntakeAction(
       newValue: "certified",
     });
     revalidatePath("/embed/admin/master-catalog");
+    revalidateShowroomMedia();
     return { ok: true, view: result.view, canonicalSku: result.canonicalSku };
   } catch (error: unknown) {
     return { ok: false, error: error instanceof Error ? error.message : "Could not promote intake item" };

@@ -1,12 +1,12 @@
 {
-    "phase_id":  "metal-white-ux-undo-log-and-restore",
-    "intent":  "Restore click, undo log, top nav \u0026 metal-white UI",
+    "phase_id":  "contrast-instant-ui-and-clean-media",
+    "intent":  "Fix contrast, 0ms drawer, swatch glow \u0026 stock imgs",
     "mode":  "edit",
     "base_ref":  "HEAD",
     "allow_dirty_base":  true,
     "override_blast_cap":  true,
-    "expected_blast_radius":  28,
-    "target_test":  "npx vitest run tests/metal-white-ux-undo-log-and-restore.test.ts",
+    "expected_blast_radius":  39,
+    "target_test":  "npx vitest run tests/contrast-instant-ui-and-clean-media.test.ts",
     "allowed_files":  [
                           ".cursor/phase.lock",
                           ".cursor/session-stamp.json",

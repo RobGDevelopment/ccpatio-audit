@@ -8,6 +8,7 @@ import fs from "node:fs";
 import { eq } from "drizzle-orm";
 import sharp from "sharp";
 import { getDb } from "@/server/db/client";
+import { revalidateShowroomMedia } from "@/server/showroom/revalidate-showroom-media";
 import { finish_intake } from "@/server/db/schema";
 import {
   ensureFinishIntakeTables,
@@ -181,6 +182,7 @@ export async function applyIntakeCropFromCloud(
     .returning();
 
   if (!row) return { ok: false, error: "Failed to persist crop URLs" };
+  revalidateShowroomMedia();
   return { ok: true, view: toFinishIntakeView(row), source: master.from };
 }
 

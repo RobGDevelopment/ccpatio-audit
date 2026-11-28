@@ -191,7 +191,7 @@ function chip(active: boolean) {
   return `rounded-full border px-3 py-1.5 text-xs font-semibold transition-all ${
     active
       ? "border-slate-900 bg-slate-900 text-white"
-      : "border-slate-300 bg-white text-slate-600 hover:border-slate-400"
+      : "border-slate-300 bg-white text-slate-700 hover:border-slate-400"
   }`;
 }
 
@@ -345,24 +345,24 @@ function DarkFinishRow({
           <button
             type="button"
             onClick={() => onInspect?.()}
-            className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-bold text-emerald-300 cursor-pointer hover:bg-emerald-500/25"
+            className="inline-flex items-center gap-1 rounded-full bg-emerald-50 border border-emerald-300 px-2 py-0.5 text-[10px] font-medium text-emerald-900 cursor-pointer hover:bg-emerald-100"
           >
             <CheckCircle2 className="h-3 w-3" />
             2048px Ready
           </button>
         ) : (
-          <span className="inline-flex rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold text-slate-600">
+          <span className="inline-flex rounded-full bg-amber-50 border border-amber-300 px-2 py-0.5 text-[10px] font-medium text-slate-700">
             Needs 2048px
           </span>
         )}
       </td>
       <td className="px-3 py-2.5">
         <span
-          className="inline-flex items-center gap-1 font-mono text-[11px] font-semibold text-slate-600"
+          className="inline-flex items-center gap-1 font-mono text-[11px] font-semibold text-slate-700"
           data-testid={`finish-sku-locked-${asset.sku}`}
           title="System-generated SKU — locked"
         >
-          {skuLocked ? <Lock className="h-3 w-3 text-slate-500/70" /> : null}
+          {skuLocked ? <Lock className="h-3 w-3 text-slate-700" /> : null}
           <input
             readOnly
             value={asset.sku}
@@ -393,7 +393,7 @@ function DarkFinishRow({
             />
           ) : null}
           <span
-            className="text-[10px] font-semibold text-emerald-300"
+            className="text-[10px] font-semibold text-emerald-900"
             data-testid={`finish-save-feedback-${asset.sku}`}
           >
             {saveFeedback === "saving"
@@ -415,7 +415,7 @@ function DarkFinishRow({
           if (ui.mode === "pill") {
             return (
               <span
-                className="inline-flex rounded-full bg-slate-700/60 px-2 py-0.5 text-[10px] font-semibold text-slate-300"
+                className="inline-flex rounded-full bg-slate-100 border border-slate-300 px-2 py-0.5 text-[10px] font-medium text-slate-800"
                 data-testid={`pattern-repeat-pill-${asset.sku}`}
                 data-pill-kind={ui.kind}
               >
@@ -435,7 +435,7 @@ function DarkFinishRow({
                 className={`${COMPACT_NUM_INPUT} rounded font-mono text-[11px] ${FINISH_INPUT}`}
                 data-testid={`cal-patternRepeatWIn-${asset.sku}`}
               />
-              <span className="text-slate-600">×</span>
+              <span className="text-slate-700">×</span>
               <input
                 inputMode="decimal"
                 value={repeatH}
@@ -462,27 +462,27 @@ function DarkFinishRow({
             className={`${COMPACT_NUM_INPUT} rounded font-mono text-[11px] ${FINISH_INPUT}`}
             data-testid={`cal-textureScale-${asset.sku}`}
           />
-          <span className="text-[10px] font-semibold text-slate-500">in</span>
+          <span className="text-[10px] font-semibold text-slate-700">in</span>
         </div>
       </td>
       <td className="min-w-[165px] whitespace-nowrap px-3 py-2.5">
         {asset.finishCategory === "fabric" ? (
           <span
-            className="inline-flex rounded-full bg-sky-500/15 px-2 py-0.5 text-[10px] font-bold text-sky-200"
+            className="inline-flex rounded-full bg-slate-100 border border-slate-300 px-2 py-0.5 text-[10px] font-medium text-slate-800"
             title="fabric_sku"
           >
             Cushion &amp; Pillow
           </span>
         ) : asset.finishCategory === "dekton" ? (
           <span
-            className="inline-flex rounded-full bg-violet-500/15 px-2 py-0.5 text-[10px] font-bold text-violet-200"
+            className="inline-flex rounded-full bg-slate-100 border border-slate-300 px-2 py-0.5 text-[10px] font-medium text-slate-800"
             title="dekton"
           >
             Dekton Tabletop
           </span>
         ) : (
           <span
-            className="inline-flex rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold text-amber-200"
+            className="inline-flex rounded-full bg-amber-50 border border-amber-300 px-2 py-0.5 text-[10px] font-medium text-amber-950"
             title="powder_coat"
           >
             Aluminum Frame
@@ -490,7 +490,7 @@ function DarkFinishRow({
         )}
         {asset.finishCategory === "powder" && finishDef ? (
           <span
-            className="mt-0.5 block text-[9px] text-slate-500"
+            className="mt-0.5 block text-[9px] text-slate-700"
             title={`Factory SKU: ${asset.sku}`}
             data-testid={`finish-factory-subtitle-${asset.sku}`}
           >
@@ -528,7 +528,7 @@ function DarkFinishRow({
             type="button"
             data-testid={`finish-row-restore-${asset.sku}`}
             onClick={() => onRestore?.(asset.sku)}
-            className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-2 py-1 text-[10px] font-semibold text-emerald-200"
+            className="rounded-lg border border-emerald-300 bg-emerald-50 border border-emerald-300 px-2 py-1 text-[10px] font-semibold text-emerald-900"
           >
             Restore
           </button>
@@ -538,7 +538,7 @@ function DarkFinishRow({
             data-testid={`finish-row-archive-${asset.sku}`}
             title="Archive from e-commerce roster"
             onClick={() => onArchive(asset.sku, asset.displayName)}
-            className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-rose-500/30 bg-rose-500/10 text-rose-300 hover:bg-rose-500/20"
+            className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-rose-300 bg-rose-50 border border-rose-300 text-rose-900 hover:bg-rose-100"
           >
             <Archive className="h-3.5 w-3.5" />
           </button>
@@ -599,7 +599,7 @@ function MediaUploadZone({
   return (
     <div className="flex flex-col gap-3 sm:flex-row sm:items-end" data-testid="glb-upload-zone">
       <div className="relative min-w-[14rem] flex-1">
-        <label className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+        <label className="text-[10px] font-semibold uppercase tracking-wide text-slate-700">
           Product &amp; Finish SKU
           <input
             value={query || wooSku}
@@ -616,22 +616,22 @@ function MediaUploadZone({
         </label>
         {open ? (
           <ul
-            className="absolute z-30 mt-1 max-h-56 w-full overflow-auto rounded-lg border border-slate-600 bg-slate-900 py-1 shadow-xl"
+            className="absolute z-30 mt-1 max-h-56 w-full overflow-auto rounded-lg border border-slate-200 bg-white py-1 text-slate-900 shadow-lg"
             data-testid="portal-sku-combobox-list"
           >
             {options.map((o) => (
               <li key={`${o.kind}-${o.sku}`}>
                 <button
                   type="button"
-                  className="flex w-full flex-col px-3 py-1.5 text-left hover:bg-amber-500/15"
+                  className="flex w-full flex-col px-3 py-1.5 text-left hover:bg-amber-100"
                   onClick={() => {
                     setWooSku(o.sku);
                     setQuery(o.sku);
                     setOpen(false);
                   }}
                 >
-                  <span className="font-mono text-[11px] text-slate-600">{o.sku}</span>
-                  <span className="text-[10px] text-slate-400">
+                  <span className="font-mono text-[11px] text-slate-700">{o.sku}</span>
+                  <span className="text-[10px] text-slate-700">
                     {o.kind}: {o.label}
                   </span>
                 </button>
@@ -947,10 +947,10 @@ export default function EcommerceCertificationPortal({
   }, [loadMiaResolutionCount]);
 
   const dlqDrawerExtras = useMemo(() => {
-    if (dlqRows.length === 0) return <p className="text-xs text-slate-500">No open DLQ events.</p>;
+    if (dlqRows.length === 0) return <p className="text-xs text-slate-700">No open DLQ events.</p>;
     return (
       <div className="space-y-2">
-        <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+        <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-700">
           Open DLQ Events ({dlqRows.length})
         </p>
         {dlqRows.map((row) => (
@@ -959,22 +959,22 @@ export default function EcommerceCertificationPortal({
             className="flex items-center justify-between gap-2 rounded-lg bg-slate-50 px-3 py-2 text-xs"
           >
             <div className="min-w-0 flex-1">
-              <span className="font-mono text-slate-600">{row.functionId}</span>
-              <span className="ml-2 text-slate-500">{row.eventName}</span>
-              <span className="ml-2 text-rose-400 truncate">{row.errorMessage?.slice(0, 60)}</span>
+              <span className="font-mono text-slate-700">{row.functionId}</span>
+              <span className="ml-2 text-slate-700">{row.eventName}</span>
+              <span className="ml-2 text-rose-900 truncate">{row.errorMessage?.slice(0, 60)}</span>
             </div>
             <div className="flex gap-1">
               <button
                 type="button"
                 onClick={() => void handleDrawerAction("inngest_dlq", `dlq_retry:${row.id}`)}
-                className="rounded bg-amber-500/20 px-2 py-1 text-[10px] font-semibold text-amber-200 hover:bg-amber-500/30"
+                className="rounded bg-amber-50 border border-amber-300 px-2 py-1 text-[10px] font-semibold text-amber-950 hover:bg-amber-100"
               >
                 Retry
               </button>
               <button
                 type="button"
                 onClick={() => void handleDrawerAction("inngest_dlq", `dlq_resolve:${row.id}`)}
-                className="rounded bg-slate-500/20 px-2 py-1 text-[10px] font-semibold text-slate-300 hover:bg-slate-500/30"
+                className="rounded bg-slate-100 border border-slate-300 px-2 py-1 text-[10px] font-semibold text-slate-800 hover:bg-slate-50"
               >
                 Resolve
               </button>
@@ -1264,7 +1264,7 @@ export default function EcommerceCertificationPortal({
             <h1 className="text-sm font-semibold text-slate-900 whitespace-nowrap">
               CC Patio · Storefront Catalog
             </h1>
-            <span className="hidden sm:inline-flex items-center gap-2 text-[11px] text-slate-500">
+            <span className="hidden sm:inline-flex items-center gap-2 text-[11px] text-slate-700">
               {purchasableSkuCount} Products · {assets.length} Finishes · {approvedShown} Approved
             </span>
           </div>
@@ -1303,7 +1303,7 @@ export default function EcommerceCertificationPortal({
             <span>{guidance}</span>
             <button
               type="button"
-              className="text-sky-500 hover:text-sky-700"
+              className="text-sky-700 hover:text-sky-900"
               onClick={() => setGuidance(null)}
             >
               Dismiss
@@ -1334,14 +1334,14 @@ export default function EcommerceCertificationPortal({
               className={`relative px-4 py-3 text-xs font-semibold transition-colors ${
                 tab === key
                   ? "text-slate-900 after:absolute after:bottom-0 after:left-0 after:right-0 after:h-0.5 after:bg-slate-900"
-                  : "text-slate-500 hover:text-slate-700"
+                  : "text-slate-700 hover:text-slate-900"
               }`}
             >
               {key === "needs_review" ? (
                 <span className="inline-flex items-center gap-1.5">
                   Needs Review
                   {miaResolutionCount > 0 ? (
-                    <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-amber-100 px-1.5 text-[10px] font-bold text-amber-800">
+                    <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full border border-amber-300 bg-amber-50 px-1.5 text-[10px] font-medium text-amber-950">
                       {miaResolutionCount}
                     </span>
                   ) : null}
@@ -1357,14 +1357,14 @@ export default function EcommerceCertificationPortal({
           <>
             {intakeError ? (
               <p
-                className="mt-6 rounded-lg bg-rose-500/10 p-3 text-xs text-rose-300"
+                className="mt-6 rounded-lg bg-rose-50 border border-rose-300 p-3 text-xs text-rose-900"
                 data-testid="intake-load-error"
               >
                 {intakeError}
               </p>
             ) : null}
             {intakeLoading ? (
-              <p className="mt-4 flex items-center gap-2 text-xs text-slate-400">
+              <p className="mt-4 flex items-center gap-2 text-xs text-slate-700">
                 <Loader2 className="h-3.5 w-3.5 animate-spin" /> Refreshing intake queue…
               </p>
             ) : null}
@@ -1429,10 +1429,10 @@ export default function EcommerceCertificationPortal({
               <button
                 type="button"
                 onClick={() => setPolicyInfoOpen((v) => !v)}
-                className="w-full rounded-xl border border-amber-500/20 bg-amber-500/10 px-4 py-3 text-left text-xs text-amber-100 cursor-pointer hover:bg-amber-500/15"
+                className="w-full rounded-xl border border-amber-300 bg-amber-50 border border-amber-300 px-4 py-3 text-left text-xs text-amber-950 cursor-pointer hover:bg-amber-100"
               >
                 {STOREFRONT_POLICY_BANNER}
-                <span className="mt-1 block text-amber-200/80">
+                <span className="mt-1 block text-amber-950">
                   Aluminum-Only Storefront Policy — Steel/+10% Excluded from web export.
                 </span>
               </button>
@@ -1447,14 +1447,14 @@ export default function EcommerceCertificationPortal({
                     Steel frames carry a +10% surcharge and are excluded from automated
                     WooCommerce sync. This prevents incorrect pricing from reaching customers.
                   </p>
-                  <p className="mt-2 text-slate-600">
+                  <p className="mt-2 text-slate-700">
                     Powder coat finishes (6 active) apply exclusively to the aluminum frame SKUs.
                     Steel variants must be quoted manually.
                   </p>
                   <button
                     type="button"
                     onClick={() => setPolicyInfoOpen(false)}
-                    className="mt-3 text-[10px] text-slate-500 hover:text-slate-900"
+                    className="mt-3 text-[10px] text-slate-700 hover:text-slate-900"
                   >
                     Dismiss
                   </button>
@@ -1462,7 +1462,7 @@ export default function EcommerceCertificationPortal({
               ) : null}
             </div>
             {assetsError ? (
-              <p className="rounded-lg bg-rose-500/10 p-3 text-xs text-rose-300">{assetsError}</p>
+              <p className="rounded-lg bg-rose-50 border border-rose-300 p-3 text-xs text-rose-900">{assetsError}</p>
             ) : null}
             {finishSubFilter === "archived" ? (
               <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white">
@@ -1470,7 +1470,7 @@ export default function EcommerceCertificationPortal({
                   <tbody>
                     {archivedAssets.length === 0 ? (
                       <tr>
-                        <td className="px-3 py-8 text-center text-slate-500">No archived finishes.</td>
+                        <td className="px-3 py-8 text-center text-slate-700">No archived finishes.</td>
                       </tr>
                     ) : (
                       archivedAssets.map((a) => (
@@ -1508,7 +1508,7 @@ export default function EcommerceCertificationPortal({
                 data-testid="storefront-addons-editor"
               >
                 <h2 className="text-sm font-semibold text-slate-900">Storefront Add-Ons Editor</h2>
-                <p className="mt-1 text-xs text-slate-600">
+                <p className="mt-1 text-xs text-slate-700">
                   Configure purchasable add-on categories for the storefront.
                 </p>
                 <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
@@ -1524,14 +1524,14 @@ export default function EcommerceCertificationPortal({
                       className="rounded-xl border border-slate-200 bg-slate-50 p-4"
                     >
                       <h3 className="text-xs font-semibold text-slate-900">{addon.title}</h3>
-                      <p className="mt-1 text-[11px] text-slate-600">{addon.desc}</p>
+                      <p className="mt-1 text-[11px] text-slate-700">{addon.desc}</p>
                     </div>
                   ))}
                 </div>
               </section>
             ) : null}
             {assetsLoading && assets.length === 0 ? (
-              <div className="flex items-center gap-2 py-16 text-sm text-slate-400">
+              <div className="flex items-center gap-2 py-16 text-sm text-slate-700">
                 <Loader2 className="h-4 w-4 animate-spin" /> Loading finishes…
               </div>
             ) : finishSubFilter !== "archived" && finishSubFilter !== "addons" ? (
@@ -1562,17 +1562,17 @@ export default function EcommerceCertificationPortal({
                         <h2 className="text-sm font-semibold text-slate-900">
                           {group.title}{" "}
                           <span
-                            className="text-slate-500"
+                            className="text-slate-700"
                             data-testid={`finish-group-count-${group.key}`}
                           >
                             ({shown.length}/{group.count})
                           </span>
                         </h2>
-                        <p className="mt-1 inline-flex rounded-full bg-sky-500/15 px-2 py-0.5 text-[10px] font-bold text-sky-200">
+                        <p className="mt-1 inline-flex rounded-full bg-slate-100 border border-slate-300 px-2 py-0.5 text-[10px] font-medium text-slate-800">
                           APF Target Group · {group.apf}
                         </p>
                         {group.policyBadge ? (
-                          <p className="mt-1 inline-flex rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold text-amber-200">
+                          <p className="mt-1 inline-flex rounded-full bg-amber-50 border border-amber-300 px-2 py-0.5 text-[10px] font-medium text-amber-950">
                             Aluminum-Only Storefront Policy — Steel/+10% Excluded
                           </p>
                         ) : null}
@@ -1582,7 +1582,7 @@ export default function EcommerceCertificationPortal({
                           type="button"
                           data-testid={`finish-stage-intake-${group.category}`}
                           onClick={() => setTab("intake")}
-                          className="inline-flex items-center gap-1 rounded-lg bg-amber-500 px-3 py-1.5 text-[11px] font-semibold text-slate-950"
+                          className="inline-flex items-center gap-1 rounded-lg bg-slate-900 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-slate-800"
                         >
                           {`+ Stage New ${group.title} in Intake →`}
                         </button>
@@ -1590,7 +1590,7 @@ export default function EcommerceCertificationPortal({
                     </div>
                     <div className="overflow-x-auto">
                       <table className="min-w-full text-left text-xs">
-                        <thead className="bg-slate-50 text-[10px] uppercase tracking-wide text-slate-500">
+                        <thead className="bg-slate-50 text-[10px] uppercase tracking-wide text-slate-700">
                           <tr>
                             <th className="px-3 py-2">Swatch</th>
                             <th className="px-3 py-2">2048px</th>
@@ -1606,7 +1606,7 @@ export default function EcommerceCertificationPortal({
                         <tbody>
                           {shown.length === 0 ? (
                             <tr>
-                              <td colSpan={9} className="px-3 py-8 text-center text-slate-500">
+                              <td colSpan={9} className="px-3 py-8 text-center text-slate-700">
                                 No active rows — stage a new finish in Tab 1 Intake (SKU auto-locks).
                               </td>
                             </tr>
@@ -1643,7 +1643,7 @@ export default function EcommerceCertificationPortal({
               data-testid="portal-products-toolbar"
             >
               <div className="relative w-64" data-testid="portal-product-search">
-                <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-700" />
                 <input
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
@@ -1695,7 +1695,7 @@ export default function EcommerceCertificationPortal({
                   className={`rounded-md px-3 py-1 text-[10px] font-semibold transition-colors ${
                     tab3View !== "families"
                       ? "bg-slate-900 text-white"
-                      : "text-slate-600 hover:text-slate-900"
+                      : "text-slate-700 hover:text-slate-900"
                   }`}
                 >
                   All SKUs
@@ -1707,7 +1707,7 @@ export default function EcommerceCertificationPortal({
                   className={`rounded-md px-3 py-1 text-[10px] font-semibold transition-colors ${
                     tab3View === "families"
                       ? "bg-slate-900 text-white"
-                      : "text-slate-600 hover:text-slate-900"
+                      : "text-slate-700 hover:text-slate-900"
                   }`}
                 >
                   Website Families
@@ -1772,14 +1772,14 @@ export default function EcommerceCertificationPortal({
                 }}
               />
             ) : listingsError ? (
-              <p className="rounded-lg bg-rose-500/10 p-3 text-sm text-rose-300">{listingsError}</p>
+              <p className="rounded-lg bg-rose-50 border border-rose-300 p-3 text-sm text-rose-900">{listingsError}</p>
             ) : listingsLoading && listings.length === 0 ? (
-              <div className="flex items-center gap-2 py-16 text-sm text-slate-400">
+              <div className="flex items-center gap-2 py-16 text-sm text-slate-700">
                 <Loader2 className="h-4 w-4 animate-spin" /> Loading products…
               </div>
             ) : productRows.length === 0 ? (
               <div
-                className="rounded-2xl border border-slate-200 bg-white px-6 py-12 text-center text-sm text-slate-500"
+                className="rounded-2xl border border-slate-200 bg-white px-6 py-12 text-center text-sm text-slate-700"
                 data-testid="portal-products-empty"
               >
                 0 items match this filter — adjust product type or readiness pills.
@@ -1787,7 +1787,7 @@ export default function EcommerceCertificationPortal({
             ) : (
               <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white">
                 <table className="min-w-full text-left text-sm" data-testid="portal-products-table">
-                  <thead className="bg-slate-50 text-[10px] uppercase tracking-wide text-slate-500">
+                  <thead className="bg-slate-50 text-[10px] uppercase tracking-wide text-slate-700">
                     <tr>
                       <th className="px-3 py-2.5">Product Name</th>
                       <th className="px-3 py-2.5">Canonical Hub SKU</th>
@@ -1861,7 +1861,7 @@ export default function EcommerceCertificationPortal({
                                 const attrs = (row.attributes ?? {}) as Record<string, unknown>;
                                 const pill = attrs.config_pill as string | undefined;
                                 return pill ? (
-                                  <span className="ml-2 inline-flex rounded-full bg-sky-500/15 px-1.5 py-0.5 text-[9px] font-bold text-sky-200">
+                                  <span className="ml-2 inline-flex rounded-full bg-slate-100 border border-slate-300 px-1.5 py-0.5 text-[9px] font-medium text-slate-800">
                                     {pill}
                                   </span>
                                 ) : null;
@@ -1869,16 +1869,16 @@ export default function EcommerceCertificationPortal({
                             </div>
                             {isAllCapsFactoryTitle(row.productName) ? (
                               <div
-                                className="text-[11px] text-slate-500"
+                                className="text-[11px] text-slate-700"
                                 data-testid={`product-factory-title-${row.globalSku}`}
                               >
                                 {row.productName}
                               </div>
                             ) : null}
-                            <div className="text-[11px] text-slate-500">{row.collectionLabel}</div>
+                            <div className="text-[11px] text-slate-700">{row.collectionLabel}</div>
                             {needsSpot ? (
                               <span
-                                className="mt-1 inline-flex rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold text-amber-200"
+                                className="mt-1 inline-flex rounded-full bg-amber-50 border border-amber-300 px-2 py-0.5 text-[10px] font-medium text-amber-950"
                                 data-testid={`needs-spot-check-${row.globalSku}`}
                               >
                                 Needs Spot-Check
@@ -1886,12 +1886,12 @@ export default function EcommerceCertificationPortal({
                             ) : null}
                           </td>
                           <td className="px-3 py-2.5">
-                            <span className="inline-flex items-center gap-1 whitespace-nowrap font-mono text-xs text-slate-600">
-                              <Lock className="h-3 w-3 text-slate-500/60" />
+                            <span className="inline-flex items-center gap-1 whitespace-nowrap font-mono text-xs text-slate-700">
+                              <Lock className="h-3 w-3 text-slate-700" />
                               {row.globalSku}
                             </span>
                           </td>
-                          <td className="px-3 py-2.5 text-xs text-slate-600">
+                          <td className="px-3 py-2.5 text-xs text-slate-700">
                             {variationsLabel}
                           </td>
                           <td
@@ -1910,10 +1910,10 @@ export default function EcommerceCertificationPortal({
                               <button
                                 type="button"
                                 onClick={() => onOpenProductEdit(row, "freight")}
-                                className={`cursor-pointer rounded-full px-2 py-0.5 text-[10px] font-semibold ring-1 ${
+                                className={`cursor-pointer rounded-full px-2 py-0.5 text-[10px] font-medium border ${
                                   freightBadge === "Ready"
-                                    ? "bg-emerald-500/15 text-emerald-300 ring-emerald-500/30"
-                                    : "bg-amber-500/15 text-amber-200 ring-amber-500/30"
+                                    ? "bg-emerald-50 border border-emerald-300 text-emerald-900 "
+                                    : "bg-amber-50 border border-amber-300 text-amber-950 "
                                 }`}
                               >
                                 {freightBadge === "Ready" ? "Build Dims ✓" : "Missing Build Dims · + Edit"}
@@ -1922,10 +1922,10 @@ export default function EcommerceCertificationPortal({
                               <button
                                 type="button"
                                 onClick={() => onOpenProductEdit(row, "freight")}
-                                className={`cursor-pointer rounded-full px-2 py-0.5 text-[10px] font-semibold ring-1 ${
+                                className={`cursor-pointer rounded-full px-2 py-0.5 text-[10px] font-medium border ${
                                   freightBadge === "Ready"
-                                    ? "bg-emerald-500/15 text-emerald-300 ring-emerald-500/30"
-                                    : "bg-amber-500/15 text-amber-200 ring-amber-500/30"
+                                    ? "bg-emerald-50 border border-emerald-300 text-emerald-900 "
+                                    : "bg-amber-50 border border-amber-300 text-amber-950 "
                                 }`}
                               >
                                 {freightBadge === "Ready"
@@ -1936,10 +1936,10 @@ export default function EcommerceCertificationPortal({
                               <button
                                 type="button"
                                 onClick={() => onOpenProductEdit(row, "title")}
-                                className={`cursor-pointer rounded-full px-2 py-0.5 text-[10px] font-semibold ring-1 ${
+                                className={`cursor-pointer rounded-full px-2 py-0.5 text-[10px] font-medium border ${
                                   row.aluminumMsrp || row.aluminumMsrpValue
-                                    ? "bg-emerald-500/15 text-emerald-300 ring-emerald-500/30"
-                                    : "bg-amber-500/15 text-amber-200 ring-amber-500/30"
+                                    ? "bg-emerald-50 border border-emerald-300 text-emerald-900 "
+                                    : "bg-amber-50 border border-amber-300 text-amber-950 "
                                 }`}
                               >
                                 {row.aluminumMsrp || row.aluminumMsrpValue ? "Copy & Price ✓" : "Missing Copy/Price"}
@@ -1948,10 +1948,10 @@ export default function EcommerceCertificationPortal({
                               <button
                                 type="button"
                                 onClick={() => onOpenProductEdit(row, "media")}
-                                className={`cursor-pointer rounded-full px-2 py-0.5 text-[10px] font-semibold ring-1 ${
+                                className={`cursor-pointer rounded-full px-2 py-0.5 text-[10px] font-medium border ${
                                   media.includes("Ready") || media.includes("GLB")
-                                    ? "bg-emerald-500/15 text-emerald-300 ring-emerald-500/30"
-                                    : "bg-amber-500/15 text-amber-200 ring-amber-500/30"
+                                    ? "bg-emerald-50 border border-emerald-300 text-emerald-900 "
+                                    : "bg-amber-50 border border-amber-300 text-amber-950 "
                                 }`}
                               >
                                 {media.includes("Ready") || media.includes("GLB") ? media : "Legacy/No High-Res · + Upload"}
@@ -1965,12 +1965,12 @@ export default function EcommerceCertificationPortal({
                                 });
                                 return (
                                   <span
-                                    className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ring-1 ${
+                                    className={`rounded-full px-2 py-0.5 text-[10px] font-medium border ${
                                       state === "green"
-                                        ? "bg-emerald-500/15 text-emerald-300 ring-emerald-500/30"
+                                        ? "bg-emerald-50 border border-emerald-300 text-emerald-900 "
                                         : state === "amber"
-                                          ? "bg-amber-500/15 text-amber-200 ring-amber-500/30"
-                                          : "bg-slate-50 text-slate-400 ring-slate-200"
+                                          ? "bg-amber-50 border border-amber-300 text-amber-950 "
+                                          : "bg-slate-50 text-slate-700 border border-slate-300"
                                     }`}
                                   >
                                     {state === "green" ? "Mia Approved ✓" : state === "amber" ? "Approved · Missing" : "Approve"}
@@ -2014,8 +2014,8 @@ export default function EcommerceCertificationPortal({
                               }}
                               className={
                                 row.miaApproved
-                                  ? "rounded-full bg-emerald-500/15 px-2.5 py-1 text-xs font-semibold text-emerald-300 ring-1 ring-emerald-500/30"
-                                  : "rounded-full bg-slate-50 px-2.5 py-1 text-xs font-semibold text-slate-400 ring-1 ring-slate-200"
+                                  ? "rounded-full bg-emerald-50 border border-emerald-300 px-2.5 py-1 text-xs font-medium text-emerald-900 "
+                                  : "rounded-full bg-slate-50 px-2.5 py-1 text-xs font-semibold text-slate-700 border border-slate-300"
                               }
                             >
                               {row.miaApproved ? "Mia Approved" : "Approve"}
@@ -2027,7 +2027,7 @@ export default function EcommerceCertificationPortal({
                                 type="button"
                                 data-testid={`edit-details-${row.globalSku}`}
                                 onClick={() => onOpenProductEdit(row)}
-                                className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-semibold text-slate-700 hover:border-amber-400/40"
+                                className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-semibold text-slate-700 hover:border-slate-400"
                               >
                                 Edit Details
                               </button>
@@ -2042,7 +2042,7 @@ export default function EcommerceCertificationPortal({
                                     listingId: row.id,
                                   })
                                 }
-                                className="inline-flex items-center gap-1 rounded-lg border border-rose-500/30 bg-rose-500/10 px-2.5 py-1 text-xs font-semibold text-rose-200 hover:bg-rose-500/20"
+                                className="inline-flex items-center gap-1 rounded-lg border border-rose-300 bg-rose-50 border border-rose-300 px-2.5 py-1 text-xs font-semibold text-rose-900 hover:bg-rose-100"
                               >
                                 <Archive className="h-3 w-3" />
                                 Archive
@@ -2062,7 +2062,7 @@ export default function EcommerceCertificationPortal({
                 data-testid="portal-archived-products"
               >
                 <table className="min-w-full text-left text-sm">
-                  <thead className="bg-slate-50 text-[10px] uppercase tracking-wide text-slate-500">
+                  <thead className="bg-slate-50 text-[10px] uppercase tracking-wide text-slate-700">
                     <tr>
                       <th className="px-3 py-2.5">Product</th>
                       <th className="px-3 py-2.5">SKU</th>
@@ -2073,7 +2073,7 @@ export default function EcommerceCertificationPortal({
                   <tbody>
                     {archivedProducts.length === 0 ? (
                       <tr>
-                        <td colSpan={4} className="px-3 py-8 text-center text-slate-500">
+                        <td colSpan={4} className="px-3 py-8 text-center text-slate-700">
                           No archived products.
                         </td>
                       </tr>
@@ -2081,10 +2081,10 @@ export default function EcommerceCertificationPortal({
                       archivedProducts.map((p) => (
                         <tr key={p.id} className="border-t border-slate-100 text-slate-700">
                           <td className="px-3 py-2.5">{p.productName}</td>
-                          <td className="px-3 py-2.5 font-mono text-xs text-slate-600">
+                          <td className="px-3 py-2.5 font-mono text-xs text-slate-700">
                             {p.globalSku}
                           </td>
-                          <td className="px-3 py-2.5 text-xs text-slate-400">
+                          <td className="px-3 py-2.5 text-xs text-slate-700">
                             {p.archivedAt ? new Date(p.archivedAt).toLocaleString() : "—"}
                           </td>
                           <td className="px-3 py-2.5">
@@ -2108,7 +2108,7 @@ export default function EcommerceCertificationPortal({
                                 ]);
                                 onToast(`Staged restore for ${p.globalSku}`);
                               }}
-                              className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1 text-xs font-semibold text-emerald-200"
+                              className="rounded-lg border border-emerald-300 bg-emerald-50 border border-emerald-300 px-2.5 py-1 text-xs font-semibold text-emerald-900"
                             >
                               Restore
                             </button>
@@ -2150,14 +2150,14 @@ export default function EcommerceCertificationPortal({
             />
 
             <section className="rounded-2xl border border-slate-200 bg-white p-5">
-              <h2 className="text-sm font-semibold uppercase tracking-wide text-slate-400">
+              <h2 className="text-sm font-semibold uppercase tracking-wide text-slate-700">
                 1-click artifacts
               </h2>
               <div className="mt-3 flex flex-col gap-3 sm:flex-row sm:flex-wrap">
                 <a
                   href={downloadUrls?.csv ?? "#"}
                   data-testid="download-woo-csv"
-                  className="inline-flex items-center justify-center gap-2 rounded-lg bg-amber-500 px-4 py-3 text-sm font-semibold text-slate-950 hover:bg-amber-400"
+                  className="inline-flex items-center justify-center gap-2 rounded-lg bg-slate-900 px-4 py-3 text-sm font-semibold text-white hover:bg-slate-800"
                 >
                   <Download className="h-4 w-4" />
                   Download Live WooCommerce CSV
@@ -2180,25 +2180,25 @@ export default function EcommerceCertificationPortal({
             </section>
 
             <section className="rounded-2xl border border-slate-200 bg-white p-5">
-              <h2 className="text-sm font-semibold uppercase tracking-wide text-slate-400">
+              <h2 className="text-sm font-semibold uppercase tracking-wide text-slate-700">
                 WooCommerce Staging Sync
               </h2>
-              <p className="mt-1 font-mono text-sm text-amber-200/90">ccpatiodev2.primeview.com</p>
+              <p className="mt-1 font-mono text-sm text-amber-950">ccpatiodev2.primeview.com</p>
               <p
-                className="mt-2 text-[11px] text-slate-400"
+                className="mt-2 text-[11px] text-slate-700"
                 data-testid="staging-guardrail-note"
               >
                 {stagingPushGuardrailMessage().label}
               </p>
               <p
-                className="mt-1 text-[11px] font-semibold text-amber-200/90"
+                className="mt-1 text-[11px] font-semibold text-amber-950"
                 data-testid="certified-gate-note"
               >
                 Certified-only gate: only Certified finishes and Mia-approved products are pushed to
                 WooCommerce. Items still in Intake never sync.
               </p>
               <div className="relative mt-3 max-w-md">
-                <label className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+                <label className="text-[10px] font-semibold uppercase tracking-wide text-slate-700">
                   Dry-run product SKU
                   <input
                     value={syncSkuQuery || syncSku}
@@ -2221,24 +2221,24 @@ export default function EcommerceCertificationPortal({
                     id="sync-sku-combobox-list"
                     role="listbox"
                     data-testid="sync-sku-combobox-list"
-                    className="absolute z-30 mt-1 max-h-56 w-full overflow-auto rounded-lg border border-slate-600 bg-slate-900 py-1 shadow-xl"
+                    className="absolute z-30 mt-1 max-h-56 w-full overflow-auto rounded-lg border border-slate-200 bg-white py-1 text-slate-900 shadow-lg"
                   >
                     {syncSkuOptions.length === 0 ? (
-                      <li className="px-3 py-2 text-[11px] text-slate-500">No matching products.</li>
+                      <li className="px-3 py-2 text-[11px] text-slate-700">No matching products.</li>
                     ) : (
                       syncSkuOptions.map((o) => (
                         <li key={o.sku} role="option" aria-selected={syncSku === o.sku}>
                           <button
                             type="button"
-                            className="flex w-full flex-col px-3 py-1.5 text-left hover:bg-amber-500/15"
+                            className="flex w-full flex-col px-3 py-1.5 text-left hover:bg-amber-100"
                             onClick={() => {
                               setSyncSku(o.sku);
                               setSyncSkuQuery("");
                               setSyncSkuOpen(false);
                             }}
                           >
-                            <span className="font-mono text-[11px] text-slate-600">{o.sku}</span>
-                            <span className="text-[10px] text-slate-400">{o.label}</span>
+                            <span className="font-mono text-[11px] text-slate-700">{o.sku}</span>
+                            <span className="text-[10px] text-slate-700">{o.label}</span>
                           </button>
                         </li>
                       ))
@@ -2252,10 +2252,10 @@ export default function EcommerceCertificationPortal({
                   data-woo-probe={wooProbe.state}
                   className={`rounded-full px-3 py-1 text-xs font-semibold ${
                     wooProbe.state === "ok"
-                      ? "bg-emerald-500/15 text-emerald-300"
+                      ? "bg-emerald-50 border border-emerald-300 text-emerald-900"
                       : wooProbe.state === "probing"
-                        ? "bg-amber-500/15 text-amber-200"
-                        : "bg-rose-500/15 text-rose-200 ring-1 ring-rose-500/40"
+                        ? "bg-amber-50 border border-amber-300 text-amber-950"
+                        : "bg-rose-50 border border-rose-300 text-rose-900 "
                   }`}
                 >
                   {wooProbe.state === "ok"
@@ -2267,7 +2267,7 @@ export default function EcommerceCertificationPortal({
                         }${wooProbe.reason}`}
                 </span>
                 {wooProbe.state === "failed" && !wooConfigured && wooBadgeLabel ? (
-                  <span className="text-[10px] text-slate-500">{wooBadgeLabel}</span>
+                  <span className="text-[10px] text-slate-700">{wooBadgeLabel}</span>
                 ) : null}
                 <button
                   type="button"
@@ -2325,7 +2325,7 @@ export default function EcommerceCertificationPortal({
                     setDryRunJson(JSON.stringify(res.preview ?? res, null, 2));
                     onToast(msg);
                   }}
-                  className="rounded-xl border border-amber-400/40 bg-amber-500/15 px-3 py-1.5 text-xs font-semibold text-amber-100 disabled:opacity-50"
+                  className="rounded-xl border border-amber-300 bg-amber-50 border border-amber-300 px-3 py-1.5 text-xs font-semibold text-amber-950 disabled:opacity-50"
                 >
                   {stagingBusy === "swatches_scales" ? (
                     <Loader2 className="mr-1 inline h-3.5 w-3.5 animate-spin" />
@@ -2360,7 +2360,7 @@ export default function EcommerceCertificationPortal({
                     setDryRunJson(JSON.stringify(res.preview ?? res, null, 2));
                     onToast(msg);
                   }}
-                  className="rounded-xl border border-amber-400/40 bg-amber-500/15 px-3 py-1.5 text-xs font-semibold text-amber-100 disabled:opacity-50"
+                  className="rounded-xl border border-amber-300 bg-amber-50 border border-amber-300 px-3 py-1.5 text-xs font-semibold text-amber-950 disabled:opacity-50"
                 >
                   {stagingBusy === "certified_catalog" ? (
                     <Loader2 className="mr-1 inline h-3.5 w-3.5 animate-spin" />
@@ -2404,7 +2404,7 @@ export default function EcommerceCertificationPortal({
                 </button>
               </div>
               {stagingNote ? (
-                <p className="mt-2 text-xs text-emerald-300" data-testid="staging-push-result">
+                <p className="mt-2 text-xs text-emerald-900" data-testid="staging-push-result">
                   {stagingNote}
                 </p>
               ) : null}
@@ -2414,7 +2414,7 @@ export default function EcommerceCertificationPortal({
                 </pre>
               ) : null}
               <div className="mt-4">
-                <label className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                <label className="text-[11px] font-semibold uppercase tracking-wide text-slate-700">
                   Production webhook URL
                 </label>
                 <div className="mt-1 flex gap-2">

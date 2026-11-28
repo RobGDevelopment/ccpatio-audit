@@ -115,7 +115,7 @@ export default function MiaResolutionCards({
 
   if (loading) {
     return (
-      <div className="flex items-center gap-2 py-4 text-xs text-slate-500">
+      <div className="flex items-center gap-2 py-4 text-xs text-slate-700">
         <Loader2 className="h-3.5 w-3.5 animate-spin" /> Loading Mia
         resolution queue…
       </div>
@@ -133,7 +133,7 @@ export default function MiaResolutionCards({
           className={`rounded-md px-4 py-1.5 text-xs font-semibold transition-colors ${
             viewMode === "open"
               ? "bg-slate-900 text-white shadow-sm"
-              : "text-slate-600 hover:text-slate-900"
+              : "text-slate-700 hover:text-slate-900"
           }`}
         >
           Open ({openItems.length})
@@ -148,7 +148,7 @@ export default function MiaResolutionCards({
           className={`rounded-md px-4 py-1.5 text-xs font-semibold transition-colors ${
             viewMode === "resolved"
               ? "bg-slate-900 text-white shadow-sm"
-              : "text-slate-600 hover:text-slate-900"
+              : "text-slate-700 hover:text-slate-900"
           }`}
         >
           Resolved History ({resolvedItems.length})
@@ -156,7 +156,7 @@ export default function MiaResolutionCards({
       </div>
 
       {items.length === 0 ? (
-        <div className="flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-3 text-xs text-slate-500">
+        <div className="flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-3 text-xs text-slate-700">
           <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500" />
           {viewMode === "open"
             ? "No open Mia resolution items."
@@ -187,7 +187,7 @@ export default function MiaResolutionCards({
                     optionB: item.optionB,
                   })}
                 </p>
-                <p className="mt-1 text-xs text-slate-500">{item.why}</p>
+                <p className="mt-1 text-xs text-slate-700">{item.why}</p>
 
                 {isOpen ? (
                   <>
@@ -205,14 +205,14 @@ export default function MiaResolutionCards({
                         data-testid={`mia-choose-a-${item.id}`}
                         className={`rounded-lg border px-3 py-2 text-left text-xs transition-colors ${
                           choice === "a"
-                            ? "border-amber-400 bg-amber-50 text-amber-900 ring-1 ring-amber-400"
+                            ? "border-amber-400 bg-amber-50 text-slate-900 ring-1 ring-amber-400"
                             : "border-slate-200 bg-white text-slate-700 hover:border-amber-300 hover:bg-amber-50/50"
                         } disabled:opacity-50`}
                       >
-                        <span className="block text-[10px] font-bold uppercase tracking-wide text-amber-600">
+                        <span className="block text-[10px] font-bold uppercase tracking-wide text-slate-900">
                           Option A{item.skuA ? ` · ${item.skuA}` : ""}
                         </span>
-                        <span className="mt-1 block text-slate-600">
+                        <span className="mt-1 block text-slate-700">
                           {describeOption(item.optionA)}
                         </span>
                       </button>
@@ -230,14 +230,14 @@ export default function MiaResolutionCards({
                         data-testid={`mia-choose-b-${item.id}`}
                         className={`rounded-lg border px-3 py-2 text-left text-xs transition-colors ${
                           choice === "b"
-                            ? "border-sky-400 bg-sky-50 text-sky-900 ring-1 ring-sky-400"
+                            ? "border-sky-400 bg-sky-50 text-slate-900 ring-1 ring-sky-400"
                             : "border-slate-200 bg-white text-slate-700 hover:border-sky-300 hover:bg-sky-50/50"
                         } disabled:opacity-50`}
                       >
-                        <span className="block text-[10px] font-bold uppercase tracking-wide text-sky-600">
+                        <span className="block text-[10px] font-bold uppercase tracking-wide text-slate-900">
                           Option B{item.skuB ? ` · ${item.skuB}` : ""}
                         </span>
-                        <span className="mt-1 block text-slate-600">
+                        <span className="mt-1 block text-slate-700">
                           {describeOption(item.optionB)}
                         </span>
                       </button>
@@ -255,14 +255,14 @@ export default function MiaResolutionCards({
                         data-testid={`mia-choose-c-${item.id}`}
                         className={`rounded-lg border px-3 py-2 text-left text-xs transition-colors ${
                           choice === "c"
-                            ? "border-emerald-400 bg-emerald-50 text-emerald-900 ring-1 ring-emerald-400"
+                            ? "border-emerald-400 bg-emerald-50 text-slate-900 ring-1 ring-emerald-400"
                             : "border-slate-200 bg-white text-slate-700 hover:border-emerald-300 hover:bg-emerald-50/50"
                         } disabled:opacity-50`}
                       >
-                        <span className="block text-[10px] font-bold uppercase tracking-wide text-emerald-600">
+                        <span className="block text-[10px] font-bold uppercase tracking-wide text-slate-900">
                           Option C
                         </span>
-                        <span className="mt-1 block text-slate-600">
+                        <span className="mt-1 block text-slate-700">
                           Keep Both Prices (Valid Size Pricing — Dismiss Alert)
                         </span>
                       </button>
@@ -281,7 +281,7 @@ export default function MiaResolutionCards({
                           ) : null}
                           Review &amp; Confirm Selection…
                         </button>
-                        <span className="ml-2 text-xs text-slate-500">
+                        <span className="ml-2 text-xs text-slate-700">
                           Selected:{" "}
                           <span className="font-semibold text-slate-700">
                             {choiceLabel(choice, item)}
@@ -293,7 +293,7 @@ export default function MiaResolutionCards({
                 ) : (
                   /* Resolved card */
                   <div className="mt-3 flex items-center gap-3">
-                    <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-1 text-[10px] font-bold text-emerald-700 ring-1 ring-emerald-200">
+                    <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-1 text-[10px] font-medium text-emerald-900 border border-emerald-300">
                       <CheckCircle2 className="h-3 w-3" />
                       Resolved · Option{" "}
                       {(item.resolvedChoice ?? "?").toUpperCase()}
@@ -314,7 +314,7 @@ export default function MiaResolutionCards({
                   </div>
                 )}
 
-                <p className="mt-2 text-[10px] text-slate-400">
+                <p className="mt-2 text-[10px] text-slate-700">
                   {item.conflictType.replace(/_/g, " ")} · created{" "}
                   {new Date(item.createdAt).toLocaleDateString()}
                 </p>
@@ -327,7 +327,7 @@ export default function MiaResolutionCards({
       {/* ── Confirm Modal ── */}
       {confirmItem ? (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4"
           data-testid="mia-confirm-modal"
           role="dialog"
           aria-modal="true"
@@ -338,7 +338,7 @@ export default function MiaResolutionCards({
                 <h3 className="text-sm font-semibold text-slate-900">
                   Confirm Resolution
                 </h3>
-                <p className="mt-0.5 text-xs text-slate-500">
+                <p className="mt-0.5 text-xs text-slate-700">
                   {plainEnglishMiaTitle({
                     conflictType: confirmItem.conflictType,
                     title: confirmItem.title,
@@ -351,7 +351,7 @@ export default function MiaResolutionCards({
               <button
                 type="button"
                 onClick={() => setConfirmItem(null)}
-                className="rounded-md p-1 text-slate-400 hover:text-slate-600"
+                className="rounded-md p-1 text-slate-700 hover:text-slate-900"
                 aria-label="Close"
               >
                 <X className="h-4 w-4" />
@@ -368,13 +368,13 @@ export default function MiaResolutionCards({
                     )}
                   </span>
                 </p>
-                <p className="mt-0.5 text-xs text-slate-500">
+                <p className="mt-0.5 text-xs text-slate-700">
                   SKUs: {confirmItem.skuA ?? "—"} / {confirmItem.skuB ?? "—"}
                 </p>
               </div>
 
               {selectedChoice[confirmItem.id] === "c" ? (
-                <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-800">
+                <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-900">
                   <p className="font-semibold">Keep Both Prices Guarantee</p>
                   <p className="mt-0.5">{keepBothPricesGuarantee()}</p>
                 </div>
@@ -388,12 +388,12 @@ export default function MiaResolutionCards({
                 if (rows.length === 0) return null;
                 return (
                   <div>
-                    <p className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+                    <p className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-slate-700">
                       Before → After
                     </p>
                     <table className="w-full text-xs">
                       <thead>
-                        <tr className="border-b border-slate-200 text-left text-[10px] uppercase tracking-wide text-slate-400">
+                        <tr className="border-b border-slate-200 text-left text-[10px] uppercase tracking-wide text-slate-700 font-semibold">
                           <th className="py-1 pr-3">Field</th>
                           <th className="py-1 pr-3">Before</th>
                           <th className="py-1">After</th>
@@ -405,13 +405,13 @@ export default function MiaResolutionCards({
                             key={r.field}
                             className="border-b border-slate-100"
                           >
-                            <td className="py-1 pr-3 font-medium text-slate-600">
+                            <td className="py-1 pr-3 font-medium text-slate-700">
                               {r.field.replace(/_/g, " ")}
                             </td>
-                            <td className="py-1 pr-3 text-rose-600">
+                            <td className="py-1 pr-3 text-rose-900">
                               {r.before}
                             </td>
-                            <td className="py-1 text-emerald-700">
+                            <td className="py-1 text-emerald-900">
                               {r.after}
                             </td>
                           </tr>
@@ -446,14 +446,36 @@ export default function MiaResolutionCards({
   );
 }
 
+function fmtMoney(v: unknown): string | null {
+  if (v == null || v === "") return null;
+  const n = Number(v);
+  return Number.isFinite(n) ? `$${n.toFixed(2)}` : String(v);
+}
+
+function pickFirst(opt: Record<string, unknown>, keys: string[]): unknown {
+  for (const k of keys) {
+    const v = opt[k];
+    if (v != null && v !== "") return v;
+  }
+  return null;
+}
+
+/** Human-readable `SKU: … · Storefront MSRP: $… · Dimensions: …` (never raw `sku=… aluminum_msrp=…`). */
 function describeOption(opt: Record<string, unknown>): string {
   const parts: string[] = [];
-  for (const [k, v] of Object.entries(opt)) {
-    if (v == null) continue;
-    const label = k.replace(/_/g, " ");
-    parts.push(
-      `${label}: ${typeof v === "number" ? `$${v.toFixed(2)}` : String(v)}`,
-    );
+  const sku = pickFirst(opt, ["sku", "SKU"]);
+  if (sku != null) parts.push(`SKU: ${String(sku)}`);
+  const msrp = fmtMoney(
+    pickFirst(opt, ["aluminum_msrp", "storefront_msrp", "msrp", "price"]),
+  );
+  if (msrp) parts.push(`Storefront MSRP: ${msrp}`);
+  const dimsRaw = pickFirst(opt, ["dimensions", "dims", "dimension_label", "size"]);
+  if (dimsRaw != null) {
+    parts.push(`Dimensions: ${String(dimsRaw)}`);
+  } else {
+    const w = pickFirst(opt, ["width_in", "width"]);
+    const l = pickFirst(opt, ["length_in", "length", "depth_in", "depth"]);
+    if (w != null && l != null) parts.push(`Dimensions: ${String(w)}×${String(l)}`);
   }
   return parts.join(" · ") || "No details";
 }

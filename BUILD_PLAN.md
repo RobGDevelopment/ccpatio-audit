@@ -1,14 +1,14 @@
-# BUILD_PLAN — `metal-white-ux-undo-log-and-restore`
+# BUILD_PLAN — `contrast-instant-ui-and-clean-media`
 
 **Base:** `HEAD` (dirty allowed)  
 **Mode:** edit (Track 2 locked)  
 **Blast cap override:** true  
-**Expected blast radius:** 28 (QCA excludes `.cursor/aar.json`; `tolerance: 0`)  
-**Target test:** `npx vitest run tests/metal-white-ux-undo-log-and-restore.test.ts`
+**Expected blast radius:** 39 (QCA excludes `.cursor/aar.json`; `tolerance: 0`)  
+**Target test:** `npx vitest run tests/contrast-instant-ui-and-clean-media.test.ts`
 
 ## Intent
 
-Restore the accidentally single-clicked 6th `mia_resolution_items` row, add an immutable **`portal_audit_log`** black-box with 1-click confirmed undo, enforce **Select → Confirm** (including **Keep Both Prices** that never retires sibling SKUs), restructure GHL Catalog Portal navigation so Primary Tabs + Studio Sub-Tabs sit at the **TOP** with a clean single-row Products toolbar, reskin GHL Portal + PrimeView Handoff to **Minimalist Brushed-Metal White**, and lock the three WooCommerce cutover watchouts + non-destructive 3D `.glb` preservation — all without flipping `DOWNSTREAM_MUTATIONS` or any `*_LEDGER_MODE`.
+Eliminate four live GHL human-eye / performance defects from the metal-white reskin: (1) unreadable low-contrast text and leftover `bg-slate-950` panels, (2) 3–7s `"Loading product..."` hang on Edit Details / Quick-Edit pills, (3) baked-in neon glow rings and crop-handle blocks on certified swatch textures, (4) missing Current Inventory images because E-Commerce ↔ showroom SKU/media bridges are incomplete — without flipping `DOWNSTREAM_MUTATIONS` or any `*_LEDGER_MODE`.
 
 ## Allowed paths (phase.lock)
 
@@ -18,78 +18,66 @@ Restore the accidentally single-clicked 6th `mia_resolution_items` row, add an i
 
 | Guard | Rule |
 |-------|------|
-| Mia / PrimeView data | Never wipe `operator_locked_fields`, `finish_intake`, `ecommerce_finish_assets`, or remaining open resolutions |
+| Mia / PrimeView data | Never wipe `operator_locked_fields`, `finish_intake`, or open `mia_resolution_items` |
 | ERP / Accounting locks | Leave `DOWNSTREAM_MUTATIONS=false` and all `*_LEDGER_MODE=log` untouched |
-| Schema | Additive only (`CREATE TABLE IF NOT EXISTS` / `ADD COLUMN IF NOT EXISTS`); never `drizzle-kit push`, drop, or wipe hub data |
+| Schema | Additive only; never `drizzle-kit push`, drop, or wipe hub data |
 | Env / deps | Do **not** edit `.env*`; no new npm dependencies |
-| 3D assets | Never push empty Hub 3D URLs into WP meta; harvest only fills empty unlocked Hub `glb_url` |
-| Non-regression | Prior auto-provision, zero-code, catalog-dims, shipping, and cutover vitests must stay green |
+| Swatch repair | Prefer clean raw sources; when repairing polluted pixels, crop inside glow/handle frame and cache-bust `?v=<sha8>` |
+| Non-regression | Prior metal-white, woo-*, catalog-dims, intake, showroom vitests must stay green |
 
 ## Workstreams
 
-### 1. Additive `portal_audit_log` + restore accidental 6th resolution
+### 1. Strict WCAG AA high-contrast metal-white audit
 
-**Files:** `src/server/db/migrations/0065_portal_audit_log_and_resolution_undo.sql`, `src/server/db/schema.ts`, `scripts/ops/apply-portal-audit-migration.ts`, `scripts/ops/restore-accidental-mia-resolution.ts`
+**Files:** `EcommerceCertificationPortal.tsx`, `ShippingTaxjarConsole.tsx`, `IntakeMediaStudio.tsx`, `PortalProductDrawer.tsx`, `NewStorefrontProductModal.tsx`, `PartnerHandoffClient.tsx`, `FullResImageLightbox.tsx`, `MiaResolutionCards.tsx`, `ActivityUndoDrawer.tsx`
 
-- Create `portal_audit_log` (UUID PK, actor fields, action/entity, summary, before/after JSONB, undoable + revert markers).
-- Add `before_snapshot` JSONB to `mia_resolution_items` (resolved_choice/by/at already exist).
-- Apply `0065` to live Supabase before restore/QA.
-- Restore the post-`2026-11-28T14:03:00Z` resolved row to `status='open'`, reverse any `sku_aliases` / listing mutations vs `prod-snapshot-2026-11-28T14-03-03-879Z.json`, insert audit summary `"Restored accidentally clicked resolution card (<SKU> — <Title>) back to Open"`. Print restored SKU + title.
+- Ban low-contrast light-on-light: `text-slate-100/200/300`, pastel `text-emerald/amber/sky-200/300` on white/tinted pills, leftover `bg-slate-950` / `#111827` panels.
+- Typography: headings `text-slate-900`, body/labels `text-slate-700`, placeholders `placeholder:text-slate-400`.
+- Status pills: emerald/amber/slate/rose high-contrast contracts (`*-50` bg + `*-900`/`*-950` ink + border).
+- Primary CTAs → `bg-slate-900 text-white`; secondary → white + `border-slate-300`.
+- Reskin ShippingTaxjarConsole black cards, PortalProductDrawer footer/sections, Lightbox chrome to metal-white.
+- Needs Review: formatted SKU/MSRP/dims cards (not raw `sku=... aluminum_msrp=...` strings).
+- Swatch Studio: constrain cropper + preview (`max-h-[520px]`).
 
-### 2. Black-box Activity Log + 1-click confirmed Undo
+### 2. `0ms` instant pill/drawer + GHL embed auth + single-SKU fast path
 
-**Files:** `src/server/ecommerce/portal-audit-log.ts`, `src/app/api/ecommerce/audit-log/route.ts`, portal actions wrappers, `ActivityUndoDrawer.tsx`
+**Files:** `PortalProductDrawer.tsx`, `EcommerceCertificationPortal.tsx`, `MasterCatalogClient.tsx`, `portalFetch` helper, `portal-product/route.ts`, `getPortalProductDetail`, `ActivityUndoDrawer.tsx`, `IntakeMediaStudio.tsx`
 
-- Record every portal write with actor (`Rob`/`Mia`/`Kian`/…), before/after snapshots.
-- `undoPortalAuditEntry(auditId, actor)` restores underlying tables, marks original `reverted_at`, writes `audit_undo_executed`.
-- Header **Activity Log & Undo** slide-over: filters, Before→After table, Confirm Undo dialog.
+- Seed drawer/modals from already-loaded row data — never block behind `"Loading product..."`.
+- Shared `portalFetch` / migrate raw fetches to `embedFetch` with credentials + embed token headers.
+- Keep/ensure `GET /api/ecommerce/portal-product?sku=` is indexed single-SKU `<50ms` (not full-catalog resolve); accept embed principal.
+- Prefetch/pass `mia_resolution_items` in initial portal payload for `0ms` Needs Review tab.
 
-### 3. Confirmation popup + plain-English Needs Review cards
+### 3. Eliminate baked-in swatch neon glow & crop blocks
 
-**Files:** `MiaResolutionCards.tsx`, `mia-resolution.ts`, `actions.ts`
+**Files:** `scripts/ops/repair-polluted-swatch-images.ts`, `swatch-pixel-qa` / CV helpers, `IntakeMediaStudio.tsx`, `IntakeCropOverlay.tsx`, finish-asset promote paths
 
-- Option A/B/C only sets `selectedChoice` — never mutates until **Confirm & Save**.
-- Option C: **Keep Both Prices (Valid Size Pricing — Dismiss Alert)** — never retires sibling size SKUs.
-- Confirmation modal shows Before→After + sibling-SKU safety guarantee.
-- Segmented **Open (N) | Resolved History (N)** with Re-open / Undo on resolved cards.
-- Confirm dialogs for un-approve and live Woo push/provision.
+- Audit all 32 `ecommerce_finish_assets` 2048/512 URLs; detect darkened perimeter + glow ring + corner handles.
+- Priority A: clean raw staging/intake; B: inner extract + Lanczos3 upscale; C: replace synthetic Metamorphic Cloud.
+- Upload repaired assets, update sha256 + `?v=<sha8>`, audit log.
+- Guarantee crop promotion never persists overlay canvas; CSS overlays only; thumbnails `object-cover` full-bleed, no vignette.
 
-### 4. Top-first streamlined navigation
+### 4. Current Inventory media cascade + E-Commerce ↔ stock sync
 
-**Files:** `EcommerceCertificationPortal.tsx`, `IntakeMediaStudio.tsx`
+**Files:** `src/server/showroom/stock.ts` (`overlayPimImages` → `resolveInventoryMedia`), `showroom-snapshot.ts`, `woo-harvest-3d.ts` (+ media harvest), Woo Sync UI, revalidate on certify/promote
 
-- Compact 2-row sticky header: brand + counters + Stack Health ▾ + Activity Log; primary underline tabs: Products · Finishes · Swatch & Media Studio · Needs Review · WooCommerce Sync.
-- Studio sub-tabs at top of studio card; when pending crops = 0 default to Certified Swatches.
-- Products: single-row `h-11` toolbar (search / category / readiness / All SKUs|Website Families / + New Product). Never inject Needs Review above Intake.
+- Multi-key matcher: canonical SKU, STN-DKT↔DKT, ULT↔FAB-UL, `sku_aliases`, vendor mill codes, normalized finish names + existing Storage URLs.
+- FIN/RTL cascade: exact → website family sibling → legacy WP/Supabase URL.
+- Auto-invalidate `/embed/showroom` + `/embed/factory-bom` on portal image approve/upload.
+- Expand Woo harvest to pull product photos + `.glb`; button on WooCommerce Sync tab.
 
-### 5. Minimalist Brushed-Metal White theme (zero feature loss)
+### 5. Verification
 
-**Files:** Portal + drawer + modals + `ShippingTaxjarConsole.tsx` + `PartnerHandoffClient.tsx`
-
-- Canvas `#F4F6F8`, cards `#FFFFFF` / `border-slate-200`, charcoal CTAs `bg-slate-900`, semantic status dots — **zero** `bg-slate-950` dark walls / neon glow on these surfaces.
-- Preserve cropper, pills, mint modal, family cards, 3-state Mia Approved, Woo sync.
-
-### 6. Woo cutover watchouts + 3D `.glb` preservation
-
-**Files:** `woo-store-provisioner.ts`, `woo-catalog-sync.ts`, `woo-shipping-plugin-zip.ts`, `woo-harvest-3d` (+ Tab 5 UI)
-
-- Canonical webhook URL ignores `VERCEL_URL`/localhost; PUT-heal drift.
-- Paginated `status=any` + trash FIN-* scan (never exact `?sku=FIN-`).
-- Shipping method POST → PUT settings (incl. secret rotation).
-- Omit empty Hub 3D meta; **Pull 3D (.glb) Links from WooCommerce** action.
-
-### 7. Verification
-
-1. `npx vitest run tests/metal-white-ux-undo-log-and-restore.test.ts` → PASS  
-2. Non-regression: `woo-auto-provision-and-apf-guard`, `woo-zero-code-push-and-ui-sizing`, `catalog-dims-pills-and-mia-resolution`, `woo-shipping-bridge-and-taxjar`, `woo-cutover-watchouts-hardening` → PASS  
-3. Playwright E2E for confirm modal, Activity Undo drawer, top tabs, metal-white theme  
+1. `npx vitest run tests/contrast-instant-ui-and-clean-media.test.ts` → PASS  
+2. Playwright E2E: contrast WCAG AA, instant drawer `<200ms`, swatch perimeter QA, inventory cascade  
+3. Non-regression prior portal/woo/showroom vitests → PASS  
 4. `npm run qa:lifecycle` → `exit_code: 0`  
 5. Sync `expected_blast_radius` → `emit.mjs` + `qca.mjs` → **CERTIFIED** (`audit_exit: 0`)
 
 ## Acceptance criteria
 
-- Accidentally resolved 6th item restored to Open; SKU + title reported; audit log row present.
-- Option clicks never commit without Confirm; Keep Both Prices never retires siblings; Resolved History retains cards.
-- Every portal mutation writes `portal_audit_log`; Undo restores `before_state` atomically.
-- Primary + Studio tabs at top; single-row Products toolbar; metal-white theme on GHL + partner portals.
-- Woo watchouts + 3D omit/harvest pass; prior vitests + `qa:lifecycle` green; QCA CERTIFIED.
+- Zero `bg-slate-950` panels in ShippingTaxjarConsole / PortalProductDrawer; zero unreadable pastel text on light cards/pills.
+- Edit Details / Build Dims open populated editors in `<200ms` with zero stuck `"Loading product..."`; portal-product `<250ms` with embed auth.
+- Repaired swatches are full-bleed texture with `?v=<sha8>`; no glow/crop-handle pixels at perimeter.
+- Showroom links all matching certified finishes + family FIN images; new E-Commerce media resolves on Current Inventory.
+- Target vitest + `qa:lifecycle` green; QCA CERTIFIED with repaired-swatch and newly-linked inventory counts.

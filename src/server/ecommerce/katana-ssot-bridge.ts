@@ -79,12 +79,39 @@ export function isStalePowderFactoryDisplayName(
   return false;
 }
 
+function compactAlnum(raw: string): string {
+  return raw.toUpperCase().replace(/[^A-Z0-9]/g, "");
+}
+
+/**
+ * Inventory-style Ultraleather SKUs: `ULT-BEACON`, `ULT-BEA`, `FAB-UL-BEA`.
+ * Exact roster aliases win first; otherwise the token after the prefix is matched
+ * (as a compact prefix) against the four Ultraleather roster display names.
+ * Returns the canonical roster SKU or null (never guesses on ambiguous tokens).
+ */
+export function resolveUltraleatherSku(rawSku: string): string | null {
+  const upper = rawSku.trim().toUpperCase();
+  const m = /^(?:ULT|FAB-UL)-(.+)$/.exec(upper);
+  if (!m) return null;
+  const direct = resolveEcommerceFinishSku(upper);
+  if (direct) return direct;
+  const token = compactAlnum(m[1]!);
+  if (token.length < 3) return null;
+  const hits = ECOMMERCE_32_FINISHES.filter((f) => {
+    if (f.family !== "ultraleather") return false;
+    const name = compactAlnum(f.displayName);
+    // Token abbreviates the display name (BEA → BEACON) or the SKU color part (MOO).
+    return name.startsWith(token) || token.startsWith(name);
+  });
+  return hits.length === 1 ? hits[0]!.sku : null;
+}
+
 /** Expand DKT-* ↔ STN-DKT-* and roster aliases for image / name joins. */
 export function finishSkuLookupKeys(rawSku: string): string[] {
   const upper = rawSku.trim().toUpperCase();
   if (!upper) return [];
   const keys = new Set<string>([upper]);
-  const canonical = resolveEcommerceFinishSku(upper);
+  const canonical = resolveEcommerceFinishSku(upper) ?? resolveUltraleatherSku(upper);
   if (canonical) {
     keys.add(canonical);
     const def = ecommerceFinishBySku(canonical);
@@ -113,7 +140,7 @@ export function finishSkuLookupKeys(rawSku: string): string[] {
 
 export function bridgeDektonSku(rawSku: string): string | null {
   const upper = rawSku.trim().toUpperCase();
-  const resolved = resolveEcommerceFinishSku(upper);
+  const resolved = resolveEcommerceFinishSku(upper) ?? resolveUltraleatherSku(upper);
   if (resolved) return resolved;
   if (upper.startsWith("STN-DKT-")) {
     return resolveEcommerceFinishSku(upper.replace(/^STN-/, "")) ?? null;

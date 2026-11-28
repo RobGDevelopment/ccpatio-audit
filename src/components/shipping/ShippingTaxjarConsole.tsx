@@ -58,9 +58,9 @@ const ZIP_PRESETS = [
 ] as const;
 
 const STATUS_STYLES: Record<ProvisionCheckStatus, string> = {
-  ready: "bg-emerald-500/15 text-emerald-300 ring-emerald-500/30",
-  needs_fix: "bg-amber-500/15 text-amber-200 ring-amber-500/30",
-  blocked: "bg-rose-500/15 text-rose-300 ring-rose-500/30",
+  ready: "bg-emerald-50 text-emerald-900 border border-emerald-300",
+  needs_fix: "bg-amber-50 text-amber-950 border border-amber-300",
+  blocked: "bg-rose-50 text-rose-900 border border-rose-300",
 };
 
 const STATUS_LABELS: Record<ProvisionCheckStatus, string> = {
@@ -273,23 +273,23 @@ export default function ShippingTaxjarConsole({
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h2
-            className="flex items-center gap-2 text-sm font-semibold uppercase tracking-wide text-slate-400"
+            className="flex items-center gap-2 text-sm font-semibold uppercase tracking-wide text-slate-700"
             data-testid={`${testIdPrefix}-heading`}
           >
-            <Truck className="h-4 w-4 text-amber-400" />
+            <Truck className="h-4 w-4 text-slate-700" />
             Shipping Bridge &amp; TaxJar Checkout Integration
           </h2>
-          <p className="mt-1 max-w-2xl text-xs text-slate-400">
+          <p className="mt-1 max-w-2xl text-xs text-slate-700">
             Hub owns FedEx LTL credentials, crate dims, and{" "}
-            <code className="text-slate-300">90&quot; × 40&quot; × 45&quot;</code> pallet math.
+            <code className="text-slate-900">90&quot; × 40&quot; × 45&quot;</code> pallet math.
             TaxJar Professional taxes (Subtotal + Shipping) inside Woo only — do{" "}
-            <strong className="font-semibold text-amber-200">NOT</strong> connect QBO inside TaxJar.
+            <strong className="font-semibold text-amber-950">NOT</strong> connect QBO inside TaxJar.
           </p>
         </div>
         <a
           href={pluginHref}
           data-testid={`${testIdPrefix}-download-zip`}
-          className="inline-flex items-center justify-center gap-2 rounded-lg bg-amber-500 px-4 py-2.5 text-sm font-semibold text-slate-950 hover:bg-amber-400"
+          className="inline-flex items-center justify-center gap-2 rounded-lg bg-slate-900 px-4 py-2.5 text-sm font-semibold text-white hover:bg-slate-800"
         >
           <Download className="h-4 w-4" />
           Download ccpatio-hub-shipping.zip (Shipping + 1-Click WP Catalog Sync Bridge)
@@ -297,39 +297,39 @@ export default function ShippingTaxjarConsole({
       </div>
 
       <ol
-        className="mt-4 list-decimal space-y-1.5 pl-5 text-xs text-slate-300"
+        className="mt-4 list-decimal space-y-1.5 pl-5 text-xs text-slate-700"
         data-testid={`${testIdPrefix}-setup-steps`}
       >
         <li>
-          Install the bridge plugin on Woo; add <code className="text-amber-200/90">CC Patio Hub Freight</code>{" "}
+          Install the bridge plugin on Woo; add <code className="text-slate-900">CC Patio Hub Freight</code>{" "}
           to shipping zones.
         </li>
         <li>
-          Hub URL <code className="text-slate-200">https://hub.ccpatio.com</code> · header{" "}
-          <code className="text-slate-200">X-CCPatio-Shipping-Secret</code> · endpoint{" "}
-          <code className="text-slate-200">POST /api/shipping/quote</code>.
+          Hub URL <code className="text-slate-900">https://hub.ccpatio.com</code> · header{" "}
+          <code className="text-slate-900">X-CCPatio-Shipping-Secret</code> · endpoint{" "}
+          <code className="text-slate-900">POST /api/shipping/quote</code>.
         </li>
         <li>
-          TaxJar Professional: ship-from Phoenix factory <code className="text-slate-200">85043</code>;
+          TaxJar Professional: ship-from Phoenix factory <code className="text-slate-900">85043</code>;
           nexus AZ Scottsdale + CA Solana Beach.
         </li>
         <li>Do NOT connect QuickBooks Online inside TaxJar — Hub passes exact TaxJar totals to QBO.</li>
       </ol>
 
       <div
-        className="mt-5 rounded-xl border border-amber-500/20 bg-[#0b0f17] p-4"
+        className="mt-5 rounded-xl border border-slate-200 bg-slate-50 p-4"
         data-testid={`${testIdPrefix}-store-readiness`}
       >
         <h3
-          className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-amber-200/90"
+          className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-slate-700"
           data-testid={`${testIdPrefix}-store-readiness-heading`}
         >
           <ShieldCheck className="h-3.5 w-3.5" />
           WooCommerce Store Readiness &amp; 1-Click Auto-Provision
         </h3>
-        <p className="mt-1 text-[11px] text-slate-400">
+        <p className="mt-1 text-[11px] text-slate-700">
           Read-only audit first. Auto-configure requires explicit confirmation and never flips{" "}
-          <code className="text-slate-300">DOWNSTREAM_MUTATIONS</code> / ledger modes.
+          <code className="text-slate-900">DOWNSTREAM_MUTATIONS</code> / ledger modes.
         </p>
         <div className="mt-3 flex flex-wrap items-center gap-2">
           <button
@@ -337,7 +337,7 @@ export default function ShippingTaxjarConsole({
             data-testid={`${testIdPrefix}-audit-store`}
             onClick={() => runProvision("audit")}
             disabled={provisionBusy}
-            className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-slate-800 px-3 text-xs font-semibold text-slate-100 ring-1 ring-white/10 hover:bg-slate-700 disabled:opacity-50"
+            className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-50"
           >
             {provisionBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
             1. Run Store Readiness Audit (Read-Only)
@@ -347,26 +347,29 @@ export default function ShippingTaxjarConsole({
             data-testid={`${testIdPrefix}-apply-store`}
             onClick={() => runProvision("apply")}
             disabled={provisionBusy}
-            className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-amber-500 px-3 text-xs font-semibold text-slate-950 hover:bg-amber-400 disabled:opacity-50"
+            className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-slate-900 px-3 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
           >
             {provisionBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
             2. Auto-Configure WooCommerce Store Now
           </button>
           <label
-            className="inline-flex h-9 cursor-pointer items-center gap-2 rounded-lg px-2 text-[11px] text-slate-300"
+            className="inline-flex h-9 cursor-pointer items-center gap-2 rounded-lg px-2 text-[11px] text-slate-700"
             data-testid={`${testIdPrefix}-archive-legacy`}
           >
             <input
               type="checkbox"
               checked={archiveLegacy}
               onChange={(e) => setArchiveLegacy(e.target.checked)}
-              className="h-3.5 w-3.5 rounded border-slate-600 bg-slate-900 text-amber-500"
+              className="h-3.5 w-3.5 rounded border-slate-300 bg-white text-slate-900"
             />
             Set legacy non-aluminum / teak posts to Draft
           </label>
         </div>
         {provisionError ? (
-          <p className="mt-2 text-xs text-rose-300" data-testid={`${testIdPrefix}-provision-error`}>
+          <p
+            className="mt-2 rounded-lg bg-rose-50 px-2 py-1 text-xs text-rose-900"
+            data-testid={`${testIdPrefix}-provision-error`}
+          >
             {provisionError}
           </p>
         ) : null}
@@ -378,15 +381,15 @@ export default function ShippingTaxjarConsole({
             {provision.checks.map((row) => (
               <li
                 key={row.id}
-                className="flex flex-wrap items-start justify-between gap-2 rounded-lg border border-white/5 bg-black/20 px-2.5 py-1.5"
+                className="flex flex-wrap items-start justify-between gap-2 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5"
                 data-testid={`${testIdPrefix}-check-${row.id}`}
               >
                 <div className="min-w-0 flex-1">
-                  <p className="text-[11px] font-semibold text-slate-200">{row.label}</p>
-                  <p className="text-[10px] text-slate-500">{row.detail}</p>
+                  <p className="text-[11px] font-semibold text-slate-900">{row.label}</p>
+                  <p className="text-[10px] text-slate-700">{row.detail}</p>
                 </div>
                 <span
-                  className={`shrink-0 rounded px-2 py-0.5 text-[10px] font-semibold ring-1 ${STATUS_STYLES[row.status]}`}
+                  className={`shrink-0 rounded px-2 py-0.5 text-[10px] font-semibold ${STATUS_STYLES[row.status]}`}
                 >
                   {STATUS_LABELS[row.status]}
                 </span>
@@ -398,19 +401,20 @@ export default function ShippingTaxjarConsole({
 
       {showHarvest3d ? (
         <div
-          className="mt-5 rounded-xl border border-amber-500/20 bg-[#0b0f17] p-4"
+          className="mt-5 rounded-xl border border-slate-200 bg-slate-50 p-4"
           data-testid={`${testIdPrefix}-harvest-3d`}
         >
           <h3
-            className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-amber-200/90"
+            className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-slate-700"
             data-testid={`${testIdPrefix}-harvest-3d-heading`}
           >
             <Box className="h-3.5 w-3.5" />
-            Pull 3D (.glb) Models from WooCommerce
+            Pull Existing Product Photos &amp; 3D (.glb) from WooCommerce
           </h3>
-          <p className="mt-1 text-[11px] text-slate-400">
-            After PrimeView wires .glb on staging, pull URLs into Hub SSOT. Only fills empty
-            unlocked Hub fields — never overwrites locked or existing Hub .glb.
+          <p className="mt-1 text-[11px] text-slate-700">
+            Pull 3D (.glb) Models from WooCommerce after PrimeView wires .glb on staging, and bring
+            existing product photos into Hub SSOT. Only fills empty unlocked Hub fields — never
+            overwrites locked or existing Hub media.
           </p>
           <div className="mt-3 flex flex-wrap items-center gap-2">
             <button
@@ -418,7 +422,7 @@ export default function ShippingTaxjarConsole({
               data-testid={`${testIdPrefix}-harvest-3d-dry`}
               onClick={() => runHarvest3d("dry_run")}
               disabled={harvestBusy}
-              className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-slate-800 px-3 text-xs font-semibold text-slate-100 ring-1 ring-white/10 hover:bg-slate-700 disabled:opacity-50"
+              className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-50"
             >
               {harvestBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
               Preview Harvest (Dry Run)
@@ -428,20 +432,23 @@ export default function ShippingTaxjarConsole({
               data-testid={`${testIdPrefix}-harvest-3d-apply`}
               onClick={() => runHarvest3d("apply")}
               disabled={harvestBusy}
-              className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-amber-500 px-3 text-xs font-semibold text-slate-950 hover:bg-amber-400 disabled:opacity-50"
+              className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-slate-900 px-3 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
             >
               {harvestBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
-              Pull 3D (.glb) Links from WooCommerce
+              Pull Photos &amp; 3D (.glb) Links from WooCommerce
             </button>
           </div>
           {harvestError ? (
-            <p className="mt-2 text-xs text-rose-300" data-testid={`${testIdPrefix}-harvest-error`}>
+            <p
+              className="mt-2 rounded-lg bg-rose-50 px-2 py-1 text-xs text-rose-900"
+              data-testid={`${testIdPrefix}-harvest-error`}
+            >
               {harvestError}
             </p>
           ) : null}
           {harvest ? (
             <p
-              className="mt-2 text-[11px] text-slate-400"
+              className="mt-2 text-[11px] text-slate-700"
               data-testid={`${testIdPrefix}-harvest-summary`}
             >
               {harvest.mode === "apply" ? "Applied" : "Dry run"} · scanned {harvest.scanned ?? 0} ·
@@ -457,21 +464,21 @@ export default function ShippingTaxjarConsole({
       ) : null}
 
       <div
-        className="mt-5 rounded-xl border border-white/10 bg-[#0b0f17] p-4"
+        className="mt-5 rounded-xl border border-slate-200 bg-slate-50 p-4"
         data-testid={`${testIdPrefix}-simulator`}
       >
-        <h3 className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-slate-400">
+        <h3 className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-slate-700">
           <Package className="h-3.5 w-3.5" />
           Interactive Live Checkout Shipping Quote Tester
         </h3>
         <div className="mt-3 flex flex-wrap items-end gap-3">
-          <label className="max-w-md flex-1 text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+          <label className="max-w-md flex-1 text-[10px] font-semibold uppercase tracking-wide text-slate-700">
             Certified SKU
             <select
               data-testid={`${testIdPrefix}-sku`}
               value={sku}
               onChange={(e) => setSku(e.target.value)}
-              className="mt-0.5 block h-9 w-full max-w-md rounded-lg border border-slate-600 bg-slate-900 px-2 py-1.5 text-xs text-slate-100"
+              className="mt-0.5 block h-9 w-full max-w-md rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs text-slate-900"
             >
               {skuOptions.map((s) => (
                 <option key={s.sku} value={s.sku}>
@@ -480,7 +487,7 @@ export default function ShippingTaxjarConsole({
               ))}
             </select>
           </label>
-          <label className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+          <label className="text-[10px] font-semibold uppercase tracking-wide text-slate-700">
             Qty
             <input
               data-testid={`${testIdPrefix}-qty`}
@@ -488,10 +495,10 @@ export default function ShippingTaxjarConsole({
               min={1}
               value={qty}
               onChange={(e) => setQty(Math.max(1, Number(e.target.value) || 1))}
-              className="mt-0.5 block h-9 w-20 rounded-lg border border-slate-600 bg-slate-900 px-2 py-1.5 text-center font-mono text-xs text-slate-100 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+              className="mt-0.5 block h-9 w-20 rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-center font-mono text-xs text-slate-900 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
             />
           </label>
-          <label className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+          <label className="text-[10px] font-semibold uppercase tracking-wide text-slate-700">
             Destination preset
             <select
               data-testid={`${testIdPrefix}-preset`}
@@ -500,7 +507,7 @@ export default function ShippingTaxjarConsole({
                 setPresetIdx(Number(e.target.value));
                 setCustomZip("");
               }}
-              className="mt-0.5 block h-9 w-52 rounded-lg border border-slate-600 bg-slate-900 px-2 py-1.5 text-xs text-slate-100"
+              className="mt-0.5 block h-9 w-52 rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs text-slate-900"
             >
               {ZIP_PRESETS.map((p, i) => (
                 <option key={p.postcode} value={i}>
@@ -509,7 +516,7 @@ export default function ShippingTaxjarConsole({
               ))}
             </select>
           </label>
-          <label className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+          <label className="text-[10px] font-semibold uppercase tracking-wide text-slate-700">
             Or custom ZIP
             <input
               data-testid={`${testIdPrefix}-zip`}
@@ -517,7 +524,7 @@ export default function ShippingTaxjarConsole({
               maxLength={10}
               onChange={(e) => setCustomZip(e.target.value)}
               placeholder="e.g. 90210"
-              className="mt-0.5 block h-9 w-28 rounded-lg border border-slate-600 bg-slate-900 px-2 py-1.5 font-mono text-xs text-slate-100"
+              className="mt-0.5 block h-9 w-28 rounded-lg border border-slate-300 bg-white px-2 py-1.5 font-mono text-xs text-slate-900 placeholder:text-slate-400"
             />
           </label>
         </div>
@@ -526,39 +533,42 @@ export default function ShippingTaxjarConsole({
           data-testid={`${testIdPrefix}-simulate`}
           onClick={simulate}
           disabled={busy || !sku}
-          className="mt-3 inline-flex items-center gap-2 rounded-lg bg-amber-500 px-4 py-2 text-sm font-semibold text-slate-950 hover:bg-amber-400 disabled:opacity-50"
+          className="mt-3 inline-flex items-center gap-2 rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
         >
           {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
           Simulate Checkout Quote
         </button>
 
         {error ? (
-          <p className="mt-3 text-xs text-rose-300" data-testid={`${testIdPrefix}-error`}>
+          <p
+            className="mt-3 rounded-lg bg-rose-50 px-2 py-1 text-xs text-rose-900"
+            data-testid={`${testIdPrefix}-error`}
+          >
             {error}
           </p>
         ) : null}
 
         {result?.rates ? (
           <div className="mt-4 space-y-3" data-testid={`${testIdPrefix}-result`}>
-            <div className="flex flex-wrap gap-3 text-xs text-slate-300">
+            <div className="flex flex-wrap gap-3 text-xs text-slate-700">
               <span>
                 Pallets:{" "}
-                <strong className="text-white">{result.palletSummary?.palletCount ?? "—"}</strong>
+                <strong className="text-slate-900">{result.palletSummary?.palletCount ?? "—"}</strong>
               </span>
               <span>
                 Weight:{" "}
-                <strong className="text-white">
+                <strong className="text-slate-900">
                   {result.palletSummary?.totalWeightLbs ?? "—"} lbs
                 </strong>
               </span>
               <span>
-                Origin: <strong className="text-white">{result.originZip ?? "—"}</strong>
+                Origin: <strong className="text-slate-900">{result.originZip ?? "—"}</strong>
               </span>
               <span>
-                Quote: <code className="text-amber-200/90">{result.quoteId}</code>
+                Quote: <code className="text-slate-900">{result.quoteId}</code>
               </span>
               {result.palletSummary?.usedFallbackDims ? (
-                <span className="rounded bg-amber-500/15 px-2 py-0.5 text-amber-200">
+                <span className="rounded border border-amber-300 bg-amber-50 px-2 py-0.5 text-amber-950">
                   usedFallbackDims
                 </span>
               ) : null}
@@ -567,18 +577,18 @@ export default function ShippingTaxjarConsole({
               {result.rates.map((r) => (
                 <li
                   key={r.id}
-                  className="rounded-lg border border-white/10 bg-white/[0.03] px-3 py-2 text-sm text-slate-200"
+                  className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900"
                   data-testid={`${testIdPrefix}-rate-${r.id}`}
                 >
                   <div className="flex flex-wrap items-baseline justify-between gap-2">
                     <span className="font-medium">{r.label}</span>
-                    <span className="tabular-nums font-semibold text-amber-200">
+                    <span className="tabular-nums font-semibold text-slate-900">
                       ${Number(r.cost).toFixed(2)}
                       {r.taxable ? " · taxable" : " · tax-exempt"}
                     </span>
                   </div>
-                  <p className="mt-0.5 text-[11px] text-slate-400">
-                    source=<code className="text-slate-300">{r.rateSource}</code>
+                  <p className="mt-0.5 text-[11px] text-slate-700">
+                    source=<code className="text-slate-900">{r.rateSource}</code>
                     {r.estimatedTransitDays != null
                       ? ` · ~${r.estimatedTransitDays} day(s)`
                       : ""}
@@ -588,7 +598,7 @@ export default function ShippingTaxjarConsole({
             </ul>
             <button
               type="button"
-              className="text-[11px] font-semibold text-amber-300 underline-offset-2 hover:underline"
+              className="text-[11px] font-semibold text-slate-800 underline underline-offset-2 hover:text-slate-900"
               data-testid={`${testIdPrefix}-toggle-json`}
               onClick={() => setJsonOpen((v) => !v)}
             >
@@ -597,7 +607,7 @@ export default function ShippingTaxjarConsole({
             {jsonOpen ? (
               <pre
                 data-testid={`${testIdPrefix}-json`}
-                className="max-h-72 overflow-auto rounded-lg bg-black/40 p-3 text-[11px] text-slate-300 ring-1 ring-white/10"
+                className="max-h-72 overflow-auto rounded-lg border border-slate-200 bg-slate-100 p-3 text-[11px] text-slate-800"
               >
                 {JSON.stringify(result, null, 2)}
               </pre>

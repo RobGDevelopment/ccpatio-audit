@@ -76,6 +76,13 @@ function stripFacingWords(title: string): string {
     .trim();
 }
 
+/** Shared Website Family bucket key (LS/RS siblings and size variants nest together). */
+export function websiteFamilyKeyFor(
+  row: Pick<WebsiteFamilySourceRow, "globalSku" | "productName" | "storefrontDisplayTitle">,
+): string {
+  return familyKeyFor(row as WebsiteFamilySourceRow);
+}
+
 function familyKeyFor(row: WebsiteFamilySourceRow): string {
   // Prefer operator/clean storefront family title so LS/RS siblings nest together.
   if (row.storefrontDisplayTitle?.trim()) {

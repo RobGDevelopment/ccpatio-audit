@@ -856,6 +856,7 @@ function MasterCatalogAdminInner({
         <PortalProductDrawer
           open={Boolean(portalEditListing)}
           sku={portalEditListing.globalSku}
+          initialListing={portalEditListing}
           focusSection={portalDrawerFocus}
           onClose={() => {
             setPortalEditListing(null);

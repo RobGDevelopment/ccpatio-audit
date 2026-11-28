@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import { useEmbedSession } from "@/components/embed/EmbedSessionProvider";
 import { EMBED_TOKEN_HEADER } from "@/lib/embed-auth";
+import { portalFetch } from "@/lib/ecommerce/portal-fetch";
 import {
   clampCropBox,
   defaultCenteredCrop,
@@ -66,7 +67,7 @@ const FIELD =
   "h-9 w-full rounded border border-slate-300 bg-white px-2 py-1.5 text-xs text-slate-900 placeholder:text-slate-400 focus:border-slate-500 focus:outline-none";
 const FIELD_TEXTAREA =
   "w-full max-h-24 rounded border border-slate-300 bg-white px-2 py-1.5 text-xs text-slate-900 placeholder:text-slate-400 focus:border-slate-500 focus:outline-none";
-const LABEL = "block text-[10px] font-semibold uppercase tracking-wide text-slate-500";
+const LABEL = "block text-[10px] font-semibold uppercase tracking-wide text-slate-700";
 
 /** webp/mp4/glb/pdf per the intake policy (+ jpg/png/webm/usdz which the sign route also accepts). */
 export const INTAKE_MEDIA_ACCEPT =
@@ -76,7 +77,7 @@ function chip(active: boolean) {
   return `rounded-full border px-3 py-1.5 text-xs font-semibold transition-all ${
     active
       ? "border-slate-900 bg-slate-900 text-white"
-      : "border-slate-300 bg-white text-slate-600 hover:border-slate-400"
+      : "border-slate-300 bg-white text-slate-800 hover:bg-slate-50"
   }`;
 }
 
@@ -167,6 +168,8 @@ type IntakeUploadResult =
  */
 async function uploadIntakeFile(opts: {
   embedToken: string | null;
+  /** useEmbedSession().embedFetch (preferred); falls back to portalFetch. */
+  fetcher?: typeof fetch;
   file: File;
   wooSku: string;
   onPhase: (phase: "hashing" | "uploading" | "committing") => void;
@@ -184,7 +187,8 @@ async function uploadIntakeFile(opts: {
     const sha256 = await sha256Hex(opts.file);
 
     opts.onPhase("uploading");
-    const signRes = await fetch("/api/ecommerce/intake-upload-sign", {
+    const doFetch = opts.fetcher ?? portalFetch;
+    const signRes = await doFetch("/api/ecommerce/intake-upload-sign", {
       method: "POST",
       credentials: "include",
       headers,
@@ -208,7 +212,7 @@ async function uploadIntakeFile(opts: {
     );
 
     opts.onPhase("committing");
-    const commitRes = await fetch("/api/ecommerce/intake-upload-commit", {
+    const commitRes = await doFetch("/api/ecommerce/intake-upload-commit", {
       method: "POST",
       credentials: "include",
       headers,
@@ -245,6 +249,7 @@ type CropApiResult = { ok: true; view: FinishIntakeView } | { ok: false; error: 
 /** POST /api/ecommerce/intake-crop — server-side sharp 2048 / 512 render of the 1:1 square. */
 async function postIntakeCrop(
   embedToken: string | null,
+  fetcher: typeof fetch | undefined,
   body: {
     id: string;
     cropX: number;
@@ -258,7 +263,7 @@ async function postIntakeCrop(
   const headers: Record<string, string> = { "content-type": "application/json" };
   if (token) headers[EMBED_TOKEN_HEADER] = token;
   try {
-    const res = await fetch("/api/ecommerce/intake-crop", {
+    const res = await (fetcher ?? portalFetch)("/api/ecommerce/intake-crop", {
       method: "POST",
       credentials: "include",
       headers,
@@ -437,7 +442,7 @@ function PreviewCanvas({
         />
         {fallback}
       </button>
-      <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+      <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-700">
         {label}
       </span>
     </div>
@@ -482,6 +487,7 @@ function MultiFileDrop({
   disabled?: boolean;
   onUploaded: (media: UploadedMedia) => void;
 }) {
+  const { embedFetch } = useEmbedSession();
   const [queue, setQueue] = useState<QueueEntry[]>([]);
   const [over, setOver] = useState(false);
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -509,6 +515,7 @@ function MultiFileDrop({
       patch(id, { status: "active", phase: "hashing" });
       const res = await uploadIntakeFile({
         embedToken,
+        fetcher: embedFetch,
         file,
         wooSku: sku,
         onPhase: (phase) => patch(id, { phase }),
@@ -545,7 +552,7 @@ function MultiFileDrop({
           void handleFiles(Array.from(e.dataTransfer.files ?? []));
         }}
         className={`rounded-xl border-2 border-dashed p-4 text-center transition-colors ${
-          over ? "border-amber-400 bg-slate-800" : "border-slate-600 bg-slate-900/60"
+          over ? "border-amber-500 bg-amber-50" : "border-slate-300 bg-slate-50"
         } ${disabled ? "opacity-50" : ""}`}
       >
         <button
@@ -553,12 +560,12 @@ function MultiFileDrop({
           data-testid={buttonTestId}
           disabled={disabled}
           onClick={() => inputRef.current?.click()}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-600 bg-slate-800 px-3 py-2 text-xs font-semibold text-slate-100 hover:border-amber-400 hover:text-amber-300 disabled:cursor-not-allowed"
+          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50 disabled:cursor-not-allowed"
         >
           {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <UploadCloud className="h-3.5 w-3.5" />}
           {label}
         </button>
-        <p className="mt-2 text-[11px] text-slate-400">
+        <p className="mt-2 text-[11px] text-slate-700">
           Drop multiple files here — .jpg / .png / .webp / .mp4 / .webm / .glb / .usdz / .pdf. SHA-256
           is computed in your browser before commit.
         </p>
@@ -578,10 +585,10 @@ function MultiFileDrop({
       {queue.length > 0 ? (
         <ul className="space-y-1.5" data-testid="intake-upload-progress">
           {queue.map((q) => (
-            <li key={q.id} className="text-[11px] text-slate-600">
+            <li key={q.id} className="text-[11px] text-slate-700">
               <div className="flex items-center justify-between gap-2">
                 <span className="truncate">{q.name}</span>
-                <span className="shrink-0 text-slate-500">
+                <span className="shrink-0 text-slate-700">
                   {q.status === "queued"
                     ? "Queued"
                     : q.status === "done"
@@ -595,7 +602,7 @@ function MultiFileDrop({
                             : `Uploading… ${q.pct}%`}
                 </span>
               </div>
-              <div className="mt-0.5 h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
+              <div className="mt-0.5 h-1.5 w-full overflow-hidden rounded-full bg-slate-200">
                 <div
                   className={`h-full rounded-full transition-all ${
                     q.status === "error" ? "bg-rose-500" : "bg-amber-500"
@@ -606,7 +613,7 @@ function MultiFileDrop({
                 />
               </div>
               {q.error ? (
-                <p role="alert" className="mt-0.5 font-semibold text-rose-300" data-testid="intake-upload-error">
+                <p role="alert" className="mt-0.5 font-semibold text-rose-900" data-testid="intake-upload-error">
                   {q.error}
                 </p>
               ) : null}
@@ -627,18 +634,18 @@ function UploadResults({ items }: { items: UploadedMedia[] }) {
           key={u.key}
           className="flex flex-wrap items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-[11px] text-slate-700"
         >
-          <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />
+          <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
           <span className="font-mono text-amber-700">{u.wooSku}</span>
           <span className="truncate">{u.filename}</span>
-          <span className="text-slate-500">{u.kind.replace("product_", "")}</span>
-          <span className="font-mono text-slate-500" title={u.sha256}>
+          <span className="text-slate-700">{u.kind.replace("product_", "")}</span>
+          <span className="font-mono text-slate-700" title={u.sha256}>
             sha256 {u.sha256.slice(0, 12)}…
           </span>
           <a
             href={u.publicUrl}
             target="_blank"
             rel="noopener noreferrer"
-            className="text-sky-300 hover:underline"
+            className="text-sky-800 hover:underline"
           >
             open
           </a>
@@ -692,7 +699,7 @@ function Filmstrip({
           onClick={onPrev}
           disabled={idx <= 0}
           title="Previous (Alt+↑)"
-          className="inline-flex items-center gap-1 rounded-md border border-slate-600 bg-slate-800 px-2 py-1 text-[11px] font-semibold text-slate-100 hover:border-amber-400 disabled:cursor-not-allowed disabled:opacity-40"
+          className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2 py-1 text-[11px] font-semibold text-slate-800 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40"
         >
           <ChevronUp className="h-3.5 w-3.5" /> Prev
         </button>
@@ -702,11 +709,11 @@ function Filmstrip({
           onClick={onNext}
           disabled={idx < 0 || idx >= rows.length - 1}
           title="Next (Alt+↓)"
-          className="inline-flex items-center gap-1 rounded-md border border-slate-600 bg-slate-800 px-2 py-1 text-[11px] font-semibold text-slate-100 hover:border-amber-400 disabled:cursor-not-allowed disabled:opacity-40"
+          className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2 py-1 text-[11px] font-semibold text-slate-800 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40"
         >
           <ChevronDown className="h-3.5 w-3.5" /> Next
         </button>
-        <span className="ml-auto text-[10px] text-slate-500">
+        <span className="ml-auto text-[10px] text-slate-700">
           {idx >= 0 ? idx + 1 : 0}/{rows.length}
         </span>
       </div>
@@ -723,7 +730,7 @@ function Filmstrip({
       ) : null}
       <div className="min-h-0 flex-1 overflow-y-auto p-1.5" data-testid="intake-filmstrip">
         {rows.length === 0 ? (
-          <p className="px-2 py-6 text-center text-[11px] text-slate-500">Nothing here.</p>
+          <p className="px-2 py-6 text-center text-[11px] text-slate-700">Nothing here.</p>
         ) : (
           <ul className="space-y-1">
             {rows.map((row, i) => {
@@ -738,11 +745,11 @@ function Filmstrip({
                     onClick={() => onSelect(row.id)}
                     className={`flex w-full items-center gap-2 rounded-lg border p-1.5 text-left transition-colors ${
                       selected
-                        ? "border-amber-400 bg-amber-500/10"
-                        : "border-transparent hover:border-slate-600 hover:bg-slate-800/60"
+                        ? "border-amber-400 bg-amber-50"
+                        : "border-transparent hover:border-slate-300 hover:bg-slate-50"
                     }`}
                   >
-                    <span className="w-6 shrink-0 text-right font-mono text-[10px] text-slate-500">
+                    <span className="w-6 shrink-0 text-right font-mono text-[10px] text-slate-700">
                       #{i + 1}
                     </span>
                     <span className="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-md border border-slate-200 bg-slate-100">
@@ -757,17 +764,17 @@ function Filmstrip({
                       ) : null}
                     </span>
                     <span className="min-w-0 flex-1">
-                      <span className="block truncate text-[11px] font-semibold text-slate-100">
+                      <span className="block truncate text-[11px] font-semibold text-slate-900">
                         {row.title}
                       </span>
                       <span className="flex items-center gap-1.5">
                         {row.badge ? (
-                          <span className="rounded bg-slate-800 px-1 py-px text-[9px] font-semibold uppercase text-slate-400">
+                          <span className="rounded border border-slate-300 bg-slate-100 px-1 py-px text-[9px] font-medium uppercase text-slate-800">
                             {row.badge}
                           </span>
                         ) : null}
                         {row.subtitle ? (
-                          <span className="truncate text-[10px] text-slate-500">{row.subtitle}</span>
+                          <span className="truncate text-[10px] text-slate-700">{row.subtitle}</span>
                         ) : null}
                       </span>
                     </span>
@@ -804,6 +811,7 @@ function FinishStudioDetail({
   onPromoted: (next: FinishIntakeView, canonicalSku: string) => void;
   onToast: (text: string) => void;
 }) {
+  const { embedFetch } = useEmbedSession();
   const certified = item.status === "certified";
   const [materialClass, setMaterialClass] = useState<MaterialClass | "">(item.materialClass ?? "");
   const [displayName, setDisplayName] = useState(item.displayName ?? "");
@@ -920,7 +928,10 @@ function FinishStudioDetail({
       setMessage({ tone: "error", text: `Crop must be at least ${MIN_CROP_SIDE_PX}px.` });
       return null;
     }
-    const res = await postIntakeCrop(embedToken, {
+    // Never persist overlay chrome — server sharp crop only.
+    // We POST the crop COORDINATES (x/y/side in source px); the server re-crops the original
+    // with sharp. No canvas.toBlob()/toDataURL() of the preview/overlay is ever uploaded.
+    const res = await postIntakeCrop(embedToken, embedFetch, {
       id: item.id,
       cropX: safe.cropX,
       cropY: safe.cropY,
@@ -1016,10 +1027,10 @@ function FinishStudioDetail({
       >
         <header className="flex flex-wrap items-center justify-between gap-2">
           <div className="min-w-0">
-            <p className="truncate font-mono text-[11px] text-amber-300" title={item.sourceKey}>
+            <p className="truncate font-mono text-[11px] font-medium text-slate-900" title={item.sourceKey}>
               {item.originalFilename}
             </p>
-            <p className="text-[10px] text-slate-500">
+            <p className="text-[10px] text-slate-700">
               {item.categoryFolder}
               {dims ? ` · ${dims.w}×${dims.h}px` : ""}
             </p>
@@ -1028,18 +1039,18 @@ function FinishStudioDetail({
             {cropDirty ? (
               <span
                 data-testid="intake-unsaved-crop"
-                className="rounded-full bg-amber-500/20 px-2 py-0.5 text-[10px] font-bold text-amber-200"
+                className="rounded-full border border-amber-300 bg-amber-50 px-2 py-0.5 text-[10px] font-medium text-amber-950"
               >
                 Unsaved crop nudge
               </span>
             ) : null}
             <span
-              className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+              className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${
                 certified
-                  ? "bg-emerald-500/15 text-emerald-300"
+                  ? "bg-emerald-50 text-emerald-900 border border-emerald-300"
                   : item.status === "pending"
-                    ? "bg-amber-500/15 text-amber-200"
-                    : "bg-sky-500/15 text-sky-200"
+                    ? "bg-amber-50 text-amber-950 border border-amber-300"
+                    : "bg-slate-100 text-slate-800 border border-slate-300"
               }`}
               data-testid="intake-status-badge"
             >
@@ -1049,7 +1060,7 @@ function FinishStudioDetail({
         </header>
 
         {rawUrl ? (
-          <div className="flex justify-center">
+          <div className="flex max-h-[520px] justify-center">
             <IntakeCropOverlay
               imageUrl={rawUrl}
               alt={`${item.originalFilename} — uncropped reference`}
@@ -1063,19 +1074,19 @@ function FinishStudioDetail({
             />
           </div>
         ) : (
-          <div className="flex h-40 items-center justify-center rounded-lg border border-dashed border-slate-600 bg-slate-900 text-xs text-slate-500">
+          <div className="flex h-40 items-center justify-center rounded-lg border border-dashed border-slate-300 bg-slate-100 text-xs text-slate-700">
             No uncropped reference image for this item.
           </div>
         )}
 
         {crop && dims ? (
-          <p className="font-mono text-[10px] text-slate-500" data-testid="intake-crop-readout">
+          <p className="font-mono text-[10px] text-slate-700" data-testid="intake-crop-readout">
             x {crop.cropX} · y {crop.cropY} · side {crop.cropSidePx}px
             {cropDirty ? " · unsaved" : ""}
           </p>
         ) : null}
 
-        <div className="grid grid-cols-3 gap-2" data-testid="intake-live-canvas-strip">
+        <div className="grid max-h-[520px] grid-cols-3 gap-2" data-testid="intake-live-canvas-strip">
           <PreviewCanvas
             kind="swatch"
             img={loadedImg}
@@ -1135,7 +1146,7 @@ function FinishStudioDetail({
           </select>
         </label>
         <label className={LABEL}>
-          Storefront display name <span className="text-rose-400">*</span>
+          Storefront display name <span className="text-rose-700">*</span>
           <input
             value={displayName}
             disabled={certified}
@@ -1226,8 +1237,8 @@ function FinishStudioDetail({
           className="rounded-lg border border-slate-200 bg-slate-50 p-3"
           data-testid="intake-sku-preview"
         >
-          <p className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wide text-slate-500">
-            <Sparkles className="h-3 w-3 text-amber-400" />
+          <p className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wide text-slate-700">
+            <Sparkles className="h-3 w-3 text-amber-600" />
             SKU · bind existing or mint new
             {previewing ? <Loader2 className="h-3 w-3 animate-spin" /> : null}
           </p>
@@ -1247,7 +1258,7 @@ function FinishStudioDetail({
                 className={`mt-1.5 font-mono ${FIELD}`}
               />
               {previewError ? (
-                <p className="mt-1.5 text-[11px] text-rose-300">{previewError}</p>
+                <p className="mt-1.5 text-[11px] text-rose-900">{previewError}</p>
               ) : preview ? (
                 <div className="mt-1.5 space-y-1.5 text-[11px] text-slate-700">
                   <p data-testid="intake-sku-target">
@@ -1258,7 +1269,7 @@ function FinishStudioDetail({
                     </span>
                   </p>
                   {preview.apfGroup ? (
-                    <p className="text-slate-400">
+                    <p className="text-slate-700">
                       APF group · {preview.apfGroup}
                       {preview.uvScale != null ? ` · default UV scale ${preview.uvScale}"` : ""}
                     </p>
@@ -1267,7 +1278,7 @@ function FinishStudioDetail({
                     <ul
                       id={`intake-sku-list-${item.id}`}
                       role="listbox"
-                      className="max-h-32 divide-y divide-slate-800 overflow-y-auto rounded-md border border-slate-700"
+                      className="max-h-32 divide-y divide-slate-200 overflow-y-auto rounded-md border border-slate-300"
                     >
                       {preview.matches.map((m) => (
                         <li key={m.sku} role="option" aria-selected={proposedSku === m.sku}>
@@ -1277,20 +1288,20 @@ function FinishStudioDetail({
                               m.bridgeSkus.length ? ` · bridge ${m.bridgeSkus.join(", ")}` : ""
                             }`}
                             onClick={() => setProposedSku(m.sku)}
-                            className="flex w-full items-center justify-between gap-2 px-2 py-1 text-left hover:bg-slate-800"
+                            className="flex w-full items-center justify-between gap-2 px-2 py-1 text-left hover:bg-slate-50"
                           >
-                            <span className="font-mono text-[10px] text-amber-200">{m.sku}</span>
-                            <span className="truncate text-[10px] text-slate-400">{m.displayName}</span>
+                            <span className="font-mono text-[10px] font-medium text-slate-900">{m.sku}</span>
+                            <span className="truncate text-[10px] text-slate-700">{m.displayName}</span>
                           </button>
                         </li>
                       ))}
                     </ul>
                   ) : (
-                    <p className="text-slate-500">No existing roster match.</p>
+                    <p className="text-slate-700">No existing roster match.</p>
                   )}
                 </div>
               ) : (
-                <p className="mt-1.5 text-[11px] text-slate-500">
+                <p className="mt-1.5 text-[11px] text-slate-700">
                   Enter a display name or vendor SKU to preview the Katana-safe SKU.
                 </p>
               )}
@@ -1304,7 +1315,7 @@ function FinishStudioDetail({
             data-testid="intake-apply-crop"
             disabled={certified || busy !== null || !rawUrl || !dims}
             onClick={() => void applyCrop()}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-600 bg-slate-800 px-3 py-2 text-xs font-semibold text-slate-100 hover:border-amber-400 hover:text-amber-300 disabled:cursor-not-allowed disabled:opacity-50"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
           >
             {busy === "crop" ? (
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -1318,7 +1329,7 @@ function FinishStudioDetail({
             data-testid="intake-save-details"
             disabled={certified || busy !== null}
             onClick={() => void saveDetails()}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-600 bg-slate-800 px-3 py-2 text-xs font-semibold text-slate-100 hover:border-amber-400 hover:text-amber-300 disabled:cursor-not-allowed disabled:opacity-50"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
           >
             {busy === "save" ? (
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -1332,7 +1343,7 @@ function FinishStudioDetail({
             data-testid="intake-approve-promote"
             disabled={!canApprove}
             onClick={() => void approveAndPromote()}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-amber-500 px-3 py-2 text-xs font-semibold text-slate-950 hover:bg-amber-400 disabled:cursor-not-allowed disabled:opacity-50"
+            className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50"
           >
             {busy === "approve" ? (
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -1347,7 +1358,7 @@ function FinishStudioDetail({
             role={message.tone === "error" ? "alert" : "status"}
             data-testid="intake-card-message"
             className={`text-[11px] font-semibold ${
-              message.tone === "error" ? "text-rose-300" : "text-emerald-300"
+              message.tone === "error" ? "text-rose-900" : "text-emerald-900"
             }`}
           >
             {message.text}
@@ -1362,7 +1373,7 @@ function FinishStudioDetail({
           aria-label="Enlarged preview"
           data-testid="intake-lightbox"
           onClick={() => setLightbox(null)}
-          className="fixed inset-0 z-50 flex cursor-zoom-out items-center justify-center bg-black/80 p-6"
+          className="fixed inset-0 z-50 flex cursor-zoom-out items-center justify-center bg-slate-900/50 p-6"
         >
           <div className="w-[min(85dvh,90vw)]">
             <PreviewCanvas
@@ -1408,7 +1419,7 @@ function ProductMediaCenter({
       <div data-testid="intake-product-media" className="space-y-3">
         <div>
           <h3 className="text-sm font-semibold text-slate-900">Product media (Mode B)</h3>
-          <p className="mt-1 text-xs text-slate-600">
+          <p className="mt-1 text-xs text-slate-700">
             Direct-to-Supabase signed upload — images, .mp4 video, .glb model, .pdf. SHA-256 is
             computed in your browser before commit.
           </p>
@@ -1451,7 +1462,7 @@ function ProductMediaCenter({
                     href={u.publicUrl}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="flex h-full w-full items-center justify-center px-1 text-center text-[10px] text-sky-300 hover:underline"
+                    className="flex h-full w-full items-center justify-center px-1 text-center text-[10px] text-sky-800 hover:underline"
                   >
                     {u.filename}
                   </a>
@@ -1481,7 +1492,7 @@ function ProductSavePanel({
       className="min-h-0 space-y-3 overflow-y-auto rounded-xl border border-slate-200 bg-white p-3"
     >
       <div data-testid="intake-needs-media-panel" className="space-y-3">
-        <p className="font-mono text-[11px] text-amber-300">{product?.wooSku ?? "No product selected"}</p>
+        <p className="font-mono text-[11px] font-medium text-slate-900">{product?.wooSku ?? "No product selected"}</p>
         <label className={LABEL}>
           Title
           <input
@@ -1503,7 +1514,7 @@ function ProductSavePanel({
             className={`mt-0.5 resize-y ${FIELD}`}
           />
         </label>
-        <p className="text-[11px] text-slate-400">
+        <p className="text-[11px] text-slate-700">
           {uploadedCount} file{uploadedCount === 1 ? "" : "s"} uploaded this session. Uploads commit
           straight to storage; title / description certification for products is not wired in this
           panel yet.
@@ -1513,7 +1524,7 @@ function ProductSavePanel({
           disabled
           data-testid="intake-product-save"
           title="Product certify actions are not wired yet"
-          className="inline-flex items-center gap-1.5 rounded-lg bg-amber-500 px-3 py-2 text-xs font-semibold text-slate-950 disabled:cursor-not-allowed disabled:opacity-50"
+          className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50"
         >
           <Save className="h-3.5 w-3.5" />
           Save
@@ -1702,7 +1713,7 @@ export default function IntakeMediaStudio({
           <h2 className="text-sm font-semibold uppercase tracking-wide text-slate-700">
             Swatch &amp; Media Studio
           </h2>
-          <p className="mt-1 max-w-2xl text-xs text-slate-400">
+          <p className="mt-1 max-w-2xl text-xs text-slate-700">
             Crop each studio photo to an exact 1:1 square, classify it, then Approve &amp; Promote —
             SKU binding and cloud file naming happen on approval. Nothing reaches WooCommerce until
             it is Certified.
@@ -1798,7 +1809,7 @@ export default function IntakeMediaStudio({
 
       {banner ? (
         <p
-          className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs font-semibold text-emerald-200"
+          className="rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-2 text-xs font-medium text-emerald-900"
           data-testid="intake-banner"
         >
           {banner}
@@ -1808,7 +1819,7 @@ export default function IntakeMediaStudio({
       {needsMedia ? (
         productsNeedingMedia.length === 0 ? (
           <div className="space-y-3">
-            <p className="rounded-xl border border-slate-200 bg-white px-4 py-6 text-center text-xs text-slate-400">
+            <p className="rounded-xl border border-slate-200 bg-white px-4 py-6 text-center text-xs text-slate-700">
               Every loaded product has media and freight dimensions.
             </p>
             <ProductMediaCenter
@@ -1851,24 +1862,24 @@ export default function IntakeMediaStudio({
       ) : visible.length === 0 || !selected ? (
         items.length === 0 ? (
           <p
-            className="rounded-xl border border-slate-200 bg-white px-4 py-10 text-center text-sm text-slate-400"
+            className="rounded-xl border border-slate-200 bg-white px-4 py-10 text-center text-sm text-slate-700"
             data-testid="intake-empty"
           >
             No intake items yet — seed the 27 photoshoot finishes (scripts/ops/seed-intake-photoshoot.ts).
           </p>
         ) : (
           <div
-            className="rounded-2xl border border-emerald-500/30 bg-white px-6 py-8 text-center"
+            className="rounded-2xl border border-emerald-300 bg-white px-6 py-8 text-center"
             data-testid="intake-empty"
             data-executive-certified-card="true"
           >
             <p
-              className="text-lg font-semibold text-emerald-300"
+              className="text-lg font-semibold text-emerald-900"
               data-testid="intake-certified-status"
             >
               {certifiedPhotoshootCount} / {certifiedPhotoshootCount} Photoshoot Finishes Certified ✓
             </p>
-            <p className="mt-2 text-xs text-slate-400">
+            <p className="mt-2 text-xs text-slate-700">
               This queue is clear. Jump to certified surfaces or Mia Resolution.
             </p>
             <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
@@ -1879,7 +1890,7 @@ export default function IntakeMediaStudio({
                   setSubFilter("recent_certified");
                   onOpenCertifiedFinishes?.();
                 }}
-                className="rounded-lg border border-emerald-400/40 bg-emerald-500/15 px-3 py-2 text-xs font-semibold text-emerald-200 hover:bg-emerald-500/25"
+                className="rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-2 text-xs font-medium text-emerald-900 hover:bg-emerald-100"
               >
                 Inspect {certifiedPhotoshootCount} Certified Swatches
               </button>
@@ -1887,7 +1898,7 @@ export default function IntakeMediaStudio({
                 type="button"
                 data-testid="intake-open-tab2"
                 onClick={() => onOpenCertifiedFinishes?.()}
-                className="rounded-lg border border-amber-400/40 bg-amber-500/15 px-3 py-2 text-xs font-semibold text-amber-100"
+                className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50"
               >
                 Open Certified Finishes (Tab 2) →
               </button>
@@ -1895,7 +1906,7 @@ export default function IntakeMediaStudio({
                 type="button"
                 data-testid="intake-open-tab3"
                 onClick={() => onOpenMasterProducts?.() ?? onSwitchToProductsTab?.()}
-                className="rounded-lg border border-sky-400/40 bg-sky-500/15 px-3 py-2 text-xs font-semibold text-sky-100"
+                className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50"
               >
                 Open Master Products (Tab 3) →
               </button>
@@ -1903,7 +1914,7 @@ export default function IntakeMediaStudio({
                 type="button"
                 data-testid="intake-open-mia-resolution"
                 onClick={() => onOpenMiaResolution?.()}
-                className="rounded-lg border border-amber-400/40 bg-amber-500/10 px-3 py-2 text-xs font-semibold text-amber-200"
+                className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-medium text-amber-950 hover:bg-amber-100"
               >
                 Open Needs Mia Resolution ({miaResolutionCount}) →
               </button>
@@ -1934,7 +1945,7 @@ export default function IntakeMediaStudio({
         <div
           role="status"
           data-testid="intake-toast"
-          className="fixed bottom-4 right-4 z-50 rounded-lg border border-emerald-500/40 bg-slate-900 px-4 py-2 text-xs font-semibold text-emerald-200 shadow-lg"
+          className="fixed bottom-4 right-4 z-50 rounded-lg border border-emerald-300 bg-emerald-50 px-4 py-2 text-xs font-semibold text-emerald-900 shadow-lg"
         >
           {toast}
         </div>

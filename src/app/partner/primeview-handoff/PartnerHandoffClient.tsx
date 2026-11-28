@@ -96,7 +96,7 @@ function chip(active: boolean) {
   return `rounded-full border px-3 py-1.5 text-xs font-semibold transition-all ${
     active
       ? "border-slate-900 bg-slate-900 text-white"
-      : "border-slate-300 bg-white text-slate-600 hover:border-slate-400"
+      : "border-slate-300 bg-white text-slate-800 hover:bg-slate-50"
   }`;
 }
 
@@ -295,23 +295,23 @@ export default function PartnerHandoffClient(props: Props) {
         <header className="border-b border-slate-200 pb-6">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div>
-              <p className="text-xs font-semibold uppercase tracking-[0.2em] text-slate-500">
+              <p className="text-xs font-semibold uppercase tracking-[0.2em] text-slate-700">
                 CC Patio · Certified E-Commerce Handoff &amp; WooCommerce Spec
               </p>
               <h1 className="mt-2 text-3xl font-semibold tracking-tight text-slate-900 sm:text-4xl">
                 CC Patio × PrimeView Certified Storefront Handoff Portal
               </h1>
-              <p className="mt-2 max-w-3xl text-sm text-slate-600">
+              <p className="mt-2 max-w-3xl text-sm text-slate-700">
                 Read-only live SSOT for Yardi on{" "}
                 <span className="font-mono text-slate-700">ccpatiodev2.primeview.com</span>.
                 Aluminum-Only · Locked Canonical SKUs · No Hub mutations.
               </p>
             </div>
             <div className="flex flex-col items-end gap-2">
-              <p className="text-[11px] text-slate-500" data-testid="partner-last-synced">
+              <p className="text-[11px] text-slate-700" data-testid="partner-last-synced">
                 Last Synced from Hub SSOT (UTC):{" "}
                 <span className="font-mono text-slate-700">{props.generatedAtUtc}</span>
-                <span className="ml-2 text-slate-600">· {props.generatedAtMst} MST</span>
+                <span className="ml-2 text-slate-700">· {props.generatedAtMst} MST</span>
               </p>
               <button
                 type="button"
@@ -331,8 +331,8 @@ export default function PartnerHandoffClient(props: Props) {
             data-woo-state={wooProbe.state}
             className={`mt-5 flex flex-wrap items-center gap-3 rounded-xl border px-4 py-3 ${
               wooProbe.state === "ok"
-                ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-100"
-                : "border-rose-500/40 bg-rose-500/10 text-rose-100"
+                ? "border-emerald-300 bg-emerald-50 border border-emerald-300 text-emerald-900"
+                : "border-rose-300 bg-rose-50 border border-rose-300 text-rose-900"
             }`}
           >
             <div className="min-w-0 flex-1">
@@ -350,7 +350,7 @@ export default function PartnerHandoffClient(props: Props) {
               data-testid="partner-retest-staging"
               disabled={probing}
               onClick={() => void retestStaging()}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-white/20 bg-white px-3 py-1.5 text-xs font-semibold hover:bg-slate-50 disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-50"
             >
               {probing ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -363,14 +363,14 @@ export default function PartnerHandoffClient(props: Props) {
               type="button"
               data-testid="partner-copy-diagnostic"
               onClick={() => void copyDiagnostic()}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-white/20 bg-white px-3 py-1.5 text-xs font-semibold hover:bg-slate-50"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-50"
             >
               <Copy className="h-3.5 w-3.5" />
               Copy Technical Diagnostic Report
             </button>
           </div>
 
-          <p className="mt-3 text-[11px] font-semibold uppercase tracking-wide text-slate-600/80">
+          <p className="mt-3 text-[11px] font-semibold uppercase tracking-wide text-slate-700">
             Storefront Policy: Aluminum-Only · Locked Canonical SKUs
             {props.powderDedupOk ? " · Powder Coats 6/6 deduped" : ""}
           </p>
@@ -386,13 +386,13 @@ export default function PartnerHandoffClient(props: Props) {
               }}
               className="rounded-lg bg-white px-3 py-2 text-left ring-1 ring-slate-200 hover:ring-slate-400"
             >
-              <dt className="text-[11px] uppercase tracking-wide text-slate-500">
+              <dt className="text-[11px] uppercase tracking-wide text-slate-700">
                 Certified Finishes
               </dt>
               <dd className="text-lg font-semibold text-slate-900">
                 {props.finishCount || ECOMMERCE_32_FINISH_COUNT}
               </dd>
-              <dd className="text-[10px] text-slate-500">
+              <dd className="text-[10px] text-slate-700">
                 {powderCount}/6 Powder · {sunbrellaCount} Sunbrella · {ultraleatherCount}{" "}
                 Ultraleather · {dektonCount} Dekton
               </dd>
@@ -420,7 +420,7 @@ export default function PartnerHandoffClient(props: Props) {
                 }}
                 className="rounded-lg bg-white px-3 py-2 text-left ring-1 ring-slate-200 hover:ring-slate-400"
               >
-                <dt className="text-[11px] uppercase tracking-wide text-slate-500">{label}</dt>
+                <dt className="text-[11px] uppercase tracking-wide text-slate-700">{label}</dt>
                 <dd className="text-lg font-semibold text-slate-900">{n}</dd>
               </button>
             ))}
@@ -433,8 +433,8 @@ export default function PartnerHandoffClient(props: Props) {
               }}
               className="rounded-lg bg-white px-3 py-2 text-left ring-1 ring-slate-200 hover:ring-slate-400"
             >
-              <dt className="text-[11px] uppercase tracking-wide text-slate-500">Mia Approved</dt>
-              <dd className="text-lg font-semibold text-emerald-300">
+              <dt className="text-[11px] uppercase tracking-wide text-slate-700">Mia Approved</dt>
+              <dd className="text-lg font-semibold text-emerald-900">
                 {props.miaApprovedCount} / {props.sowItemCount || PHASE1_SOW_ITEM_COUNT}
               </dd>
             </button>
@@ -524,19 +524,19 @@ export default function PartnerHandoffClient(props: Props) {
 
             {finishSubFilter !== "addons" ? (
               <div className="relative max-w-md">
-                <Search className="pointer-events-none absolute left-2.5 top-2.5 h-4 w-4 text-slate-500" />
+                <Search className="pointer-events-none absolute left-2.5 top-2.5 h-4 w-4 text-slate-700" />
                 <input
                   value={finishQuery}
                   onChange={(e) => setFinishQuery(e.target.value)}
                   placeholder="Search finish SKU or display name…"
                   data-testid="partner-finish-search"
-                  className="w-full rounded-xl border border-slate-300 bg-slate-50 py-2 pl-8 pr-3 text-sm text-slate-100 placeholder:text-slate-500"
+                  className="w-full rounded-xl border border-slate-300 bg-slate-50 py-2 pl-8 pr-3 text-sm text-slate-900 placeholder:text-slate-400"
                 />
               </div>
             ) : null}
 
             {props.finishesError ? (
-              <p className="rounded-lg bg-rose-500/10 p-3 text-xs text-rose-300">
+              <p className="rounded-lg bg-rose-50 border border-rose-300 p-3 text-xs text-rose-900">
                 {props.finishesError}
               </p>
             ) : null}
@@ -547,7 +547,7 @@ export default function PartnerHandoffClient(props: Props) {
                 data-testid="partner-storefront-addons"
               >
                 <h2 className="text-sm font-semibold text-slate-900">Certified Storefront Add-Ons</h2>
-                <p className="mt-1 text-xs text-slate-400">
+                <p className="mt-1 text-xs text-slate-700">
                   Read-only matrix for PrimeView storefront configuration.
                 </p>
                 <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
@@ -556,8 +556,8 @@ export default function PartnerHandoffClient(props: Props) {
                       key={addon.title}
                       className="rounded-xl border border-slate-200 bg-white p-4"
                     >
-                      <h3 className="text-xs font-semibold text-amber-300">{addon.title}</h3>
-                      <p className="mt-1 text-[11px] text-slate-400">{addon.desc}</p>
+                      <h3 className="text-xs font-semibold text-slate-900">{addon.title}</h3>
+                      <p className="mt-1 text-[11px] text-slate-700">{addon.desc}</p>
                     </div>
                   ))}
                 </div>
@@ -576,7 +576,7 @@ export default function PartnerHandoffClient(props: Props) {
                     <header className="flex items-center justify-between border-b border-slate-200 px-4 py-3">
                       <h2 className="text-sm font-semibold text-slate-900">{group.title}</h2>
                       <span
-                        className="text-xs text-slate-400"
+                        className="text-xs text-slate-700"
                         data-testid={`partner-finish-group-count-${group.key}`}
                       >
                         {rows.length} / {group.count}
@@ -613,12 +613,12 @@ export default function PartnerHandoffClient(props: Props) {
                             )}
                           </button>
                           <div className="mt-2 space-y-1">
-                            <p className="font-mono text-[11px] font-semibold text-slate-600">
+                            <p className="font-mono text-[11px] font-semibold text-slate-700">
                               {asset.sku}
                             </p>
                             <p className="text-sm font-semibold text-slate-900">{asset.displayName}</p>
                             {asset.factorySkuRef ? (
-                              <p className="text-[10px] text-slate-500">
+                              <p className="text-[10px] text-slate-700">
                                 Factory/mill ref: {asset.factorySkuRef}
                               </p>
                             ) : null}
@@ -633,12 +633,12 @@ export default function PartnerHandoffClient(props: Props) {
                                   showToast(asset.apfSlotKey);
                                 }
                               }}
-                              className="rounded bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold text-slate-600"
+                              className="rounded border border-amber-300 bg-amber-50 px-2 py-0.5 text-[10px] font-medium text-amber-950"
                               data-testid={`partner-apf-${asset.sku}`}
                             >
                               {asset.apfGroup}
                             </button>
-                            <p className="text-[10px] text-slate-400">
+                            <p className="text-[10px] text-slate-700">
                               Pattern Repeat:{" "}
                               {asset.patternRepeatWIn != null && asset.patternRepeatHIn != null
                                 ? `${asset.patternRepeatWIn}" × ${asset.patternRepeatHIn}"`
@@ -649,15 +649,15 @@ export default function PartnerHandoffClient(props: Props) {
                             <div className="flex flex-wrap gap-1.5 pt-1">
                               {(asset.textureWidthPx ?? 0) >= 2048 &&
                               (asset.textureHeightPx ?? 0) >= 2048 ? (
-                                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-bold text-emerald-300">
+                                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 border border-emerald-300 px-2 py-0.5 text-[10px] font-medium text-emerald-900">
                                   <CheckCircle2 className="h-3 w-3" /> 2048px Ready
                                 </span>
                               ) : asset.qualityStatus === "photoshoot_verified" ? (
-                                <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-bold text-emerald-300">
+                                <span className="rounded-full bg-emerald-50 border border-emerald-300 px-2 py-0.5 text-[10px] font-medium text-emerald-900">
                                   Photoshoot Verified
                                 </span>
                               ) : (
-                                <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold text-amber-300">
+                                <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 border border-amber-300 px-2 py-0.5 text-[10px] font-medium text-amber-950">
                                   <AlertTriangle className="h-3 w-3" /> Pending Hi-Res
                                 </span>
                               )}
@@ -703,13 +703,13 @@ export default function PartnerHandoffClient(props: Props) {
         {tab === "products" ? (
           <div className="mt-6 space-y-4" data-testid="partner-panel-products">
             {props.productsError ? (
-              <p className="rounded-lg bg-rose-500/10 p-3 text-xs text-rose-300">
+              <p className="rounded-lg bg-rose-50 border border-rose-300 p-3 text-xs text-rose-900">
                 {props.productsError}
               </p>
             ) : null}
             <div className="flex flex-wrap items-center gap-2">
               <div className="relative min-w-[220px] flex-1">
-                <Search className="pointer-events-none absolute left-2.5 top-2.5 h-4 w-4 text-slate-500" />
+                <Search className="pointer-events-none absolute left-2.5 top-2.5 h-4 w-4 text-slate-700" />
                 <input
                   value={productQuery}
                   onChange={(e) => setProductQuery(e.target.value)}
@@ -800,7 +800,7 @@ export default function PartnerHandoffClient(props: Props) {
             ) : (
             <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white">
               <table className="min-w-full text-left text-sm" data-testid="partner-products-table">
-                <thead className="bg-slate-50 text-[11px] uppercase tracking-wide text-slate-400">
+                <thead className="bg-slate-50 text-[11px] uppercase tracking-wide text-slate-700">
                   <tr>
                     <th className="px-3 py-2.5">Hero</th>
                     <th className="px-3 py-2.5">SKU / Title</th>
@@ -814,7 +814,7 @@ export default function PartnerHandoffClient(props: Props) {
                 <tbody>
                   {filteredProducts.length === 0 ? (
                     <tr>
-                      <td colSpan={7} className="px-3 py-10 text-center text-slate-500">
+                      <td colSpan={7} className="px-3 py-10 text-center text-slate-700">
                         No products match.
                       </td>
                     </tr>
@@ -823,7 +823,7 @@ export default function PartnerHandoffClient(props: Props) {
                       <tr
                         key={row.id || row.wooSku}
                         data-testid={`partner-product-row-${row.globalSku}`}
-                        className="cursor-pointer border-t border-white/5 hover:bg-white/[0.03]"
+                        className="cursor-pointer border-t border-slate-200 hover:bg-slate-50"
                         onClick={() => setDrawerSku(row.wooSku)}
                       >
                         <td className="px-3 py-2">
@@ -835,13 +835,13 @@ export default function PartnerHandoffClient(props: Props) {
                               className="h-10 w-10 rounded-md object-cover"
                             />
                           ) : (
-                            <span className="grid h-10 w-10 place-items-center rounded-md bg-slate-800 text-[10px] text-slate-500">
+                            <span className="grid h-10 w-10 place-items-center rounded-md border border-slate-300 bg-slate-100 text-[10px] text-slate-700">
                               —
                             </span>
                           )}
                         </td>
                         <td className="px-3 py-2">
-                          <p className="font-mono text-[11px] text-slate-600">{row.wooSku}</p>
+                          <p className="font-mono text-[11px] text-slate-700">{row.wooSku}</p>
                           <p className="font-semibold text-slate-900">{row.storefrontTitle}</p>
                         </td>
                         <td className="px-3 py-2">
@@ -852,30 +852,30 @@ export default function PartnerHandoffClient(props: Props) {
                         <td className="px-3 py-2 tabular-nums text-slate-900">
                           {row.aluminumMsrp ?? row.msrp}
                         </td>
-                        <td className="px-3 py-2 text-xs text-slate-400">{row.surfaceProfile}</td>
-                        <td className="px-3 py-2 text-xs text-slate-400">
+                        <td className="px-3 py-2 text-xs text-slate-700">{row.surfaceProfile}</td>
+                        <td className="px-3 py-2 text-xs text-slate-700">
                           {row.weightLb ? `${row.weightLb} lbs` : "—"}
                           {row.lengthIn || row.widthIn || row.heightIn
                             ? ` · ${row.lengthIn ?? "—"}×${row.widthIn ?? "—"}×${row.heightIn ?? "—"} in`
                             : ""}
                           {row.missingFreightDims ? (
-                            <span className="ml-1 text-amber-300">Missing</span>
+                            <span className="ml-1 text-amber-950">Missing</span>
                           ) : null}
                         </td>
                         <td className="px-3 py-2">
                           <div className="flex flex-wrap gap-1">
                             {row.imageUrl ? (
-                              <span className="rounded-full bg-sky-500/15 px-2 py-0.5 text-[10px] text-sky-200">
+                              <span className="rounded-full bg-slate-100 border border-slate-300 px-2 py-0.5 text-[10px] font-medium text-slate-800">
                                 Photos
                               </span>
                             ) : null}
                             {row.productVideoUrl ? (
-                              <span className="rounded-full bg-violet-500/15 px-2 py-0.5 text-[10px] text-violet-200">
+                              <span className="rounded-full bg-slate-100 border border-slate-300 px-2 py-0.5 text-[10px] font-medium text-slate-800">
                                 MP4 Video
                               </span>
                             ) : null}
                             {row.model3dGlbUrl ? (
-                              <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] text-emerald-200">
+                              <span className="rounded-full bg-emerald-50 border border-emerald-300 px-2 py-0.5 text-[10px] font-medium text-emerald-900">
                                 3D .glb
                               </span>
                             ) : null}
@@ -895,10 +895,10 @@ export default function PartnerHandoffClient(props: Props) {
         {tab === "sync" ? (
           <div className="mt-6 space-y-6" data-testid="partner-panel-sync">
             <section className="rounded-2xl border border-slate-200 bg-white p-5">
-              <h2 className="text-sm font-semibold uppercase tracking-wide text-slate-400">
+              <h2 className="text-sm font-semibold uppercase tracking-wide text-slate-700">
                 Zero-Code WooCommerce Push
               </h2>
-              <p className="mt-1 text-xs text-slate-400">
+              <p className="mt-1 text-xs text-slate-700">
                 Authorized storefront catalog push — ERP DOWNSTREAM_MUTATIONS stays false.
               </p>
               <div className="mt-3 flex flex-wrap gap-2">
@@ -940,7 +940,7 @@ export default function PartnerHandoffClient(props: Props) {
               </div>
             </section>
             <section className="rounded-2xl border border-slate-200 bg-white p-5">
-              <h2 className="text-sm font-semibold uppercase tracking-wide text-slate-400">
+              <h2 className="text-sm font-semibold uppercase tracking-wide text-slate-700">
                 Searchable SKU / Finish Payload Inspector
               </h2>
               <div className="relative mt-3 max-w-md">
@@ -963,15 +963,15 @@ export default function PartnerHandoffClient(props: Props) {
                       <li key={`${o.kind}-${o.sku}`}>
                         <button
                           type="button"
-                          className="flex w-full flex-col px-3 py-1.5 text-left hover:bg-amber-500/15"
+                          className="flex w-full flex-col px-3 py-1.5 text-left hover:bg-amber-100"
                           onClick={() => {
                             setSyncSku(o.sku);
                             setSyncQuery("");
                             loadPayload(o.sku);
                           }}
                         >
-                          <span className="font-mono text-[11px] text-amber-300">{o.sku}</span>
-                          <span className="text-[10px] text-slate-400">
+                          <span className="font-mono text-[11px] text-slate-700">{o.sku}</span>
+                          <span className="text-[10px] text-slate-700">
                             {o.kind} · {o.label}
                           </span>
                         </button>
@@ -981,7 +981,7 @@ export default function PartnerHandoffClient(props: Props) {
                 ) : null}
               </div>
               {payloadBusy ? (
-                <p className="mt-3 flex items-center gap-2 text-xs text-slate-400">
+                <p className="mt-3 flex items-center gap-2 text-xs text-slate-700">
                   <Loader2 className="h-3.5 w-3.5 animate-spin" /> Building dry-run payload…
                 </p>
               ) : null}
@@ -993,10 +993,10 @@ export default function PartnerHandoffClient(props: Props) {
                   {payloadJson}
                 </pre>
               ) : (
-                <p className="mt-3 text-xs text-slate-500">
+                <p className="mt-3 text-xs text-slate-700">
                   Select a SKU to inspect live WooCommerce REST v3 + ACF schema (
-                  <code className="text-slate-400">acf_*_swatches_json</code>,{" "}
-                  <code className="text-slate-400">_ccpatio_product_video_url</code>).
+                  <code className="text-slate-700">acf_*_swatches_json</code>,{" "}
+                  <code className="text-slate-700">_ccpatio_product_video_url</code>).
                 </p>
               )}
             </section>
@@ -1018,7 +1018,7 @@ export default function PartnerHandoffClient(props: Props) {
             />
 
             <section className="rounded-2xl border border-slate-200 bg-white p-5">
-              <h2 className="text-sm font-semibold uppercase tracking-wide text-slate-400">
+              <h2 className="text-sm font-semibold uppercase tracking-wide text-slate-700">
                 1-Click Certified Exports
               </h2>
               <div className="mt-3 grid gap-3 sm:grid-cols-2">
@@ -1070,7 +1070,7 @@ export default function PartnerHandoffClient(props: Props) {
                   Download Technical Handoff Spec (.md)
                 </a>
               </div>
-              <p className="mt-3 text-xs text-slate-500">
+              <p className="mt-3 text-xs text-slate-700">
                 Production webhook:{" "}
                 <code className="rounded bg-slate-50 px-1.5 py-0.5 font-mono text-slate-700">
                   {props.webhookUrl}
@@ -1085,7 +1085,7 @@ export default function PartnerHandoffClient(props: Props) {
       {/* Read-only product drawer */}
       {drawerProduct ? (
         <div
-          className="fixed inset-0 z-40 flex justify-end bg-black/60"
+          className="fixed inset-0 z-40 flex justify-end bg-slate-900/40"
           data-testid="partner-product-drawer"
           onClick={() => setDrawerSku(null)}
         >
@@ -1095,11 +1095,11 @@ export default function PartnerHandoffClient(props: Props) {
           >
             <div className="flex items-start justify-between gap-3">
               <div>
-                <p className="font-mono text-xs text-slate-600">{drawerProduct.wooSku}</p>
+                <p className="font-mono text-xs text-slate-700">{drawerProduct.wooSku}</p>
                 <h2 className="mt-1 text-lg font-semibold text-slate-900">
                   {drawerProduct.storefrontTitle}
                 </h2>
-                <p className="mt-1 text-xs text-slate-400">{drawerProduct.typeBadge}</p>
+                <p className="mt-1 text-xs text-slate-700">{drawerProduct.typeBadge}</p>
               </div>
               <button
                 type="button"
@@ -1114,25 +1114,25 @@ export default function PartnerHandoffClient(props: Props) {
             ) : null}
             <dl className="mt-4 grid grid-cols-2 gap-3 text-xs">
               <div>
-                <dt className="text-slate-500">Aluminum MSRP</dt>
-                <dd className="text-slate-100">
+                <dt className="text-slate-700">Aluminum MSRP</dt>
+                <dd className="text-slate-900">
                   {drawerProduct.aluminumMsrp ?? drawerProduct.msrp}
                 </dd>
               </div>
               <div>
-                <dt className="text-slate-500">Surface Profile</dt>
-                <dd className="text-slate-100">{drawerProduct.surfaceProfile}</dd>
+                <dt className="text-slate-700">Surface Profile</dt>
+                <dd className="text-slate-900">{drawerProduct.surfaceProfile}</dd>
               </div>
               <div>
-                <dt className="text-slate-500">Freight</dt>
-                <dd className="text-slate-100">
+                <dt className="text-slate-700">Freight</dt>
+                <dd className="text-slate-900">
                   {drawerProduct.weightLb ?? "—"} lbs · {drawerProduct.lengthIn ?? "—"}×
                   {drawerProduct.widthIn ?? "—"}×{drawerProduct.heightIn ?? "—"} in
                 </dd>
               </div>
               <div>
-                <dt className="text-slate-500">Mia</dt>
-                <dd className="text-slate-100">
+                <dt className="text-slate-700">Mia</dt>
+                <dd className="text-slate-900">
                   {drawerProduct.miaApproved ? "Approved" : "Pending"}
                 </dd>
               </div>
@@ -1148,7 +1148,7 @@ export default function PartnerHandoffClient(props: Props) {
             {drawerProduct.model3dGlbUrl ? (
               <a
                 href={drawerProduct.model3dGlbUrl}
-                className="mt-3 inline-flex items-center gap-1 text-xs font-semibold text-amber-300"
+                className="mt-3 inline-flex items-center gap-1 text-xs font-semibold text-amber-950"
                 target="_blank"
                 rel="noreferrer"
               >
@@ -1166,16 +1166,16 @@ export default function PartnerHandoffClient(props: Props) {
             ) : null}
             <dl className="mt-4 grid grid-cols-2 gap-3 text-xs">
               <div>
-                <dt className="text-slate-500">Build Dims</dt>
-                <dd className="text-slate-100" data-testid="partner-inspector-build-dims">
+                <dt className="text-slate-700">Build Dims</dt>
+                <dd className="text-slate-900" data-testid="partner-inspector-build-dims">
                   {(drawerProduct as { overallWidthIn?: number | null }).overallWidthIn ?? "—"}×
                   {(drawerProduct as { overallDepthIn?: number | null }).overallDepthIn ?? "—"}×
                   {(drawerProduct as { overallHeightIn?: number | null }).overallHeightIn ?? "—"} in
                 </dd>
               </div>
               <div>
-                <dt className="text-slate-500">Katana Variant</dt>
-                <dd className="font-mono text-slate-100">
+                <dt className="text-slate-700">Katana Variant</dt>
+                <dd className="font-mono text-slate-900">
                   {(drawerProduct as { katanaVariantId?: string | null }).katanaVariantId || "—"}
                 </dd>
               </div>

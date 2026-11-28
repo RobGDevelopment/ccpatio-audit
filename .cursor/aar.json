@@ -1,73 +1,85 @@
 {
-  "phase_id": "metal-white-ux-undo-log-and-restore",
+  "phase_id": "contrast-instant-ui-and-clean-media",
   "base_ref": "HEAD",
-  "blast_radius": 28,
+  "blast_radius": 39,
   "counts": {
-    "files": 28,
-    "tracked": 19,
-    "untracked": 9,
-    "insertions": 1147,
-    "deletions": 690
+    "files": 39,
+    "tracked": 28,
+    "untracked": 11,
+    "insertions": 2182,
+    "deletions": 1932
   },
   "files": [
     {
       "status": "??",
-      "path": "scripts/ops/apply-portal-audit-migration.ts",
+      "path": "scripts/ops/backfill-inventory-and-catalog-media.ts",
       "insertions": 0,
       "deletions": 0
     },
     {
       "status": "??",
-      "path": "scripts/ops/restore-accidental-mia-resolution.ts",
+      "path": "scripts/ops/lib/swatch-pollution-detect.ts",
       "insertions": 0,
       "deletions": 0
     },
     {
       "status": "??",
-      "path": "src/app/api/ecommerce/audit-log/route.ts",
+      "path": "scripts/ops/repair-polluted-swatch-images.ts",
       "insertions": 0,
       "deletions": 0
     },
     {
       "status": "??",
-      "path": "src/app/embed/admin/master-catalog/ecommerce/ActivityUndoDrawer.tsx",
+      "path": "src/lib/ecommerce/portal-fetch.ts",
       "insertions": 0,
       "deletions": 0
     },
     {
       "status": "??",
-      "path": "src/lib/ecommerce/mia-resolution-ui.ts",
+      "path": "src/server/showroom/load-inventory-media-context.ts",
       "insertions": 0,
       "deletions": 0
     },
     {
       "status": "??",
-      "path": "src/server/db/migrations/0065_portal_audit_log_and_resolution_undo.sql",
+      "path": "src/server/showroom/resolve-inventory-media.ts",
       "insertions": 0,
       "deletions": 0
     },
     {
       "status": "??",
-      "path": "src/server/ecommerce/portal-audit-log.ts",
+      "path": "src/server/showroom/revalidate-showroom-media.ts",
       "insertions": 0,
       "deletions": 0
     },
     {
       "status": "??",
-      "path": "tests/e2e/metal-white-ux-undo-log-and-restore.spec.ts",
+      "path": "tests/contrast-instant-ui-and-clean-media.test.ts",
       "insertions": 0,
       "deletions": 0
     },
     {
       "status": "??",
-      "path": "tests/metal-white-ux-undo-log-and-restore.test.ts",
+      "path": "tests/e2e/contrast-instant-ui-and-clean-media.spec.ts",
+      "insertions": 0,
+      "deletions": 0
+    },
+    {
+      "status": "??",
+      "path": "tests/resolve-inventory-media.test.ts",
+      "insertions": 0,
+      "deletions": 0
+    },
+    {
+      "status": "??",
+      "path": "tests/swatch-pollution-detect.test.ts",
       "insertions": 0,
       "deletions": 0
     },
     {
       "status": "M",
       "path": ".cursor/phase.lock",
-      "insertions": 6,
+      "insertions": 4,
       "deletions": 4
     },
     {
@@ -79,117 +91,173 @@
     {
       "status": "M",
       "path": "BUILD_PLAN.md",
-      "insertions": 59,
-      "deletions": 43
+      "insertions": 44,
+      "deletions": 56
     },
     {
       "status": "M",
       "path": "package.json",
+      "insertions": 1,
+      "deletions": 0
+    },
+    {
+      "status": "M",
+      "path": "src/app/api/assets/commit-upload/route.ts",
       "insertions": 2,
       "deletions": 0
     },
     {
       "status": "M",
+      "path": "src/app/api/ecommerce/woo-harvest-3d/route.ts",
+      "insertions": 6,
+      "deletions": 1
+    },
+    {
+      "status": "M",
+      "path": "src/app/embed/admin/master-catalog/MasterCatalogClient.tsx",
+      "insertions": 1,
+      "deletions": 0
+    },
+    {
+      "status": "M",
       "path": "src/app/embed/admin/master-catalog/actions.ts",
-      "insertions": 215,
-      "deletions": 15
+      "insertions": 825,
+      "deletions": 821
+    },
+    {
+      "status": "M",
+      "path": "src/app/embed/admin/master-catalog/ecommerce/ActivityUndoDrawer.tsx",
+      "insertions": 5,
+      "deletions": 3
+    },
+    {
+      "status": "M",
+      "path": "src/app/embed/admin/master-catalog/ecommerce/ArchiveImpactModal.tsx",
+      "insertions": 8,
+      "deletions": 8
     },
     {
       "status": "M",
       "path": "src/app/embed/admin/master-catalog/ecommerce/EcommerceCertificationPortal.tsx",
-      "insertions": 238,
-      "deletions": 374
+      "insertions": 107,
+      "deletions": 107
     },
     {
       "status": "M",
-      "path": "src/app/embed/admin/master-catalog/ecommerce/IntakeMediaStudio.tsx",
-      "insertions": 38,
-      "deletions": 35
+      "path": "src/app/embed/admin/master-catalog/ecommerce/FullResImageLightbox.tsx",
+      "insertions": 21,
+      "deletions": 21
     },
     {
       "status": "M",
-      "path": "src/app/embed/admin/master-catalog/ecommerce/MiaResolutionCards.tsx",
-      "insertions": 398,
-      "deletions": 68
-    },
-    {
-      "status": "M",
-      "path": "src/app/embed/admin/master-catalog/ecommerce/NewStorefrontProductModal.tsx",
-      "insertions": 20,
-      "deletions": 20
-    },
-    {
-      "status": "M",
-      "path": "src/app/embed/admin/master-catalog/ecommerce/PortalProductDrawer.tsx",
-      "insertions": 9,
-      "deletions": 9
-    },
-    {
-      "status": "M",
-      "path": "src/app/partner/primeview-handoff/PartnerHandoffClient.tsx",
-      "insertions": 64,
-      "deletions": 64
-    },
-    {
-      "status": "M",
-      "path": "src/app/partner/primeview-handoff/page.tsx",
-      "insertions": 1,
-      "deletions": 1
-    },
-    {
-      "status": "M",
-      "path": "src/components/shipping/ShippingTaxjarConsole.tsx",
-      "insertions": 1,
-      "deletions": 1
-    },
-    {
-      "status": "M",
-      "path": "src/server/db/schema.ts",
-      "insertions": 44,
-      "deletions": 1
-    },
-    {
-      "status": "M",
-      "path": "tests/e2e/ecommerce-two-tab.spec.ts",
-      "insertions": 26,
-      "deletions": 36
-    },
-    {
-      "status": "M",
-      "path": "tests/intake-media-certification-studio.test.ts",
-      "insertions": 14,
-      "deletions": 10
-    },
-    {
-      "status": "M",
-      "path": "tests/woo-auto-provision-and-apf-guard.test.ts",
-      "insertions": 3,
+      "path": "src/app/embed/admin/master-catalog/ecommerce/IntakeCropOverlay.tsx",
+      "insertions": 2,
       "deletions": 2
     },
     {
       "status": "M",
-      "path": "tests/woo-cutover-watchouts-hardening.test.ts",
-      "insertions": 2,
-      "deletions": 1
+      "path": "src/app/embed/admin/master-catalog/ecommerce/IntakeMediaStudio.tsx",
+      "insertions": 83,
+      "deletions": 72
     },
     {
       "status": "M",
-      "path": "tests/woo-zero-code-push-and-ui-sizing.test.ts",
-      "insertions": 5,
+      "path": "src/app/embed/admin/master-catalog/ecommerce/MiaResolutionCards.tsx",
+      "insertions": 56,
+      "deletions": 34
+    },
+    {
+      "status": "M",
+      "path": "src/app/embed/admin/master-catalog/ecommerce/NewStorefrontProductModal.tsx",
+      "insertions": 16,
+      "deletions": 16
+    },
+    {
+      "status": "M",
+      "path": "src/app/embed/admin/master-catalog/ecommerce/PortalProductDrawer.tsx",
+      "insertions": 567,
+      "deletions": 420
+    },
+    {
+      "status": "M",
+      "path": "src/app/embed/admin/master-catalog/ecommerce/WebsiteFamilyCards.tsx",
+      "insertions": 25,
+      "deletions": 25
+    },
+    {
+      "status": "M",
+      "path": "src/app/partner/primeview-handoff/PartnerHandoffClient.tsx",
+      "insertions": 70,
+      "deletions": 70
+    },
+    {
+      "status": "M",
+      "path": "src/components/shipping/ShippingTaxjarConsole.tsx",
+      "insertions": 73,
+      "deletions": 63
+    },
+    {
+      "status": "M",
+      "path": "src/server/ecommerce/apply-intake-crop.ts",
+      "insertions": 2,
+      "deletions": 0
+    },
+    {
+      "status": "M",
+      "path": "src/server/ecommerce/ecommerce-32-finish-roster.ts",
+      "insertions": 4,
       "deletions": 4
+    },
+    {
+      "status": "M",
+      "path": "src/server/ecommerce/finish-intake.ts",
+      "insertions": 4,
+      "deletions": 0
+    },
+    {
+      "status": "M",
+      "path": "src/server/ecommerce/katana-ssot-bridge.ts",
+      "insertions": 29,
+      "deletions": 2
+    },
+    {
+      "status": "M",
+      "path": "src/server/ecommerce/website-families.ts",
+      "insertions": 7,
+      "deletions": 0
+    },
+    {
+      "status": "M",
+      "path": "src/server/ecommerce/woo-harvest-3d.ts",
+      "insertions": 182,
+      "deletions": 5
+    },
+    {
+      "status": "M",
+      "path": "src/server/ecommerce/woo-store-provisioner.ts",
+      "insertions": 21,
+      "deletions": 0
+    },
+    {
+      "status": "M",
+      "path": "src/server/showroom/stock.ts",
+      "insertions": 15,
+      "deletions": 196
     }
   ],
   "untracked": [
-    "scripts/ops/apply-portal-audit-migration.ts",
-    "scripts/ops/restore-accidental-mia-resolution.ts",
-    "src/app/api/ecommerce/audit-log/route.ts",
-    "src/app/embed/admin/master-catalog/ecommerce/ActivityUndoDrawer.tsx",
-    "src/lib/ecommerce/mia-resolution-ui.ts",
-    "src/server/db/migrations/0065_portal_audit_log_and_resolution_undo.sql",
-    "src/server/ecommerce/portal-audit-log.ts",
-    "tests/e2e/metal-white-ux-undo-log-and-restore.spec.ts",
-    "tests/metal-white-ux-undo-log-and-restore.test.ts"
+    "scripts/ops/backfill-inventory-and-catalog-media.ts",
+    "scripts/ops/lib/swatch-pollution-detect.ts",
+    "scripts/ops/repair-polluted-swatch-images.ts",
+    "src/lib/ecommerce/portal-fetch.ts",
+    "src/server/showroom/load-inventory-media-context.ts",
+    "src/server/showroom/resolve-inventory-media.ts",
+    "src/server/showroom/revalidate-showroom-media.ts",
+    "tests/contrast-instant-ui-and-clean-media.test.ts",
+    "tests/e2e/contrast-instant-ui-and-clean-media.spec.ts",
+    "tests/resolve-inventory-media.test.ts",
+    "tests/swatch-pollution-detect.test.ts"
   ],
-  "file_list_sha256": "72927eba16893df03baa6e7c2439200ba8fccb2cae4eb75d312a17156edfab12",
+  "file_list_sha256": "822afe2347a01e593964651e936db120f1b8cd3920fb9e1112a80fc71b84200d",
   "notes": "metal-white-ux-undo-log-and-restore: restored FIN-TJM-CHA (Price mismatch: FIN-TJM-CHA siblings (.99 vs .99)) open=6; portal_audit_log+undo; Needs Review confirm+Keep Both; top 5-tab nav; metal-white theme; woo watchouts intact; qa:lifecycle 0; QCA CERTIFIED."
 }
