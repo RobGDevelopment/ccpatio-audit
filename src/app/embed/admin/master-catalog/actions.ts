@@ -77,6 +77,8 @@ import {
   resolveWooConnection,
   testWooConnection,
   wooFacingOptionFromSku,
+  wooParentContainerSku,
+  listingBuildAdditionalInformation,
   wooV3Fetch,
   type WooSyncStatus,
   type HubParentInput,
@@ -447,6 +449,16 @@ export interface EcommerceListing {
   hubArmHeight: string | null;
   hubSitHeight: string | null;
   hubNaFields: string[];
+  /** Additive build dims from finished_goods_catalog (REST push / Build-Dim parity). */
+  overallWidthIn?: string | null;
+  overallDepthIn?: string | null;
+  overallHeightIn?: string | null;
+  diameterIn?: string | null;
+  radiusIn?: string | null;
+  seatHeightIn?: string | null;
+  backHeightIn?: string | null;
+  armHeightIn?: string | null;
+  tableHeightIn?: string | null;
   imageUrl: string | null;
   archivedAt: Date | null;
   katanaVariantId: number | null;
@@ -529,6 +541,15 @@ interface ListingFields {
   hubHeight: string | null;
   hubArmHeight: string | null;
   hubSitHeight: string | null;
+  overallWidthIn?: string | null;
+  overallDepthIn?: string | null;
+  overallHeightIn?: string | null;
+  diameterIn?: string | null;
+  radiusIn?: string | null;
+  seatHeightIn?: string | null;
+  backHeightIn?: string | null;
+  armHeightIn?: string | null;
+  tableHeightIn?: string | null;
   isWebVisible: boolean;
   assemblyRequired: boolean;
   warrantyTermMonths: number | null;
@@ -591,6 +612,15 @@ function toListing(r: ListingFields, factory: FactoryReadiness): EcommerceListin
     hubHeight: r.hubHeight,
     hubArmHeight: r.hubArmHeight,
     hubSitHeight: r.hubSitHeight,
+    overallWidthIn: r.overallWidthIn ?? null,
+    overallDepthIn: r.overallDepthIn ?? null,
+    overallHeightIn: r.overallHeightIn ?? null,
+    diameterIn: r.diameterIn ?? null,
+    radiusIn: r.radiusIn ?? null,
+    seatHeightIn: r.seatHeightIn ?? null,
+    backHeightIn: r.backHeightIn ?? null,
+    armHeightIn: r.armHeightIn ?? null,
+    tableHeightIn: r.tableHeightIn ?? null,
     isWebVisible: r.isWebVisible,
     assemblyRequired: r.assemblyRequired,
     warrantyTermMonths: r.warrantyTermMonths,
@@ -835,6 +865,15 @@ export async function getEcommerceRoster(): Promise<EcommerceRoster> {
         hubHeight: finished_goods_catalog.height,
         hubArmHeight: finished_goods_catalog.arm_height,
         hubSitHeight: finished_goods_catalog.sit_height,
+        overallWidthIn: finished_goods_catalog.overall_width_in,
+        overallDepthIn: finished_goods_catalog.overall_depth_in,
+        overallHeightIn: finished_goods_catalog.overall_height_in,
+        diameterIn: finished_goods_catalog.diameter_in,
+        radiusIn: finished_goods_catalog.radius_in,
+        seatHeightIn: finished_goods_catalog.seat_height_in,
+        backHeightIn: finished_goods_catalog.back_height_in,
+        armHeightIn: finished_goods_catalog.arm_height_in,
+        tableHeightIn: finished_goods_catalog.table_height_in,
         isWebVisible: finished_goods_catalog.is_web_visible,
         assemblyRequired: finished_goods_catalog.assembly_required,
         warrantyTermMonths: finished_goods_catalog.warranty_term_months,
@@ -2470,30 +2509,6 @@ type PortalListingRow = EcommerceListing & {
   attributes?: Record<string, unknown> | null;
 };
 
-function listingBuildAdditionalInformation(
-  listing: PortalListingRow,
-): Record<string, string | number | null> {
-  const overall =
-    formatDimPill({
-      w: listing.hubLength,
-      d: listing.hubDepth,
-      h: listing.hubHeight,
-    }) || null;
-  const out: Record<string, string | number | null> = {
-    "Overall Dimensions": overall,
-    "Diameter / Radius": null,
-    "Seat Height": listing.hubSitHeight ? Number(listing.hubSitHeight) || listing.hubSitHeight : null,
-    "Back Height": null,
-    "Arm Height": listing.hubArmHeight ? Number(listing.hubArmHeight) || listing.hubArmHeight : null,
-    "Table Height": null,
-    "Apron Clearance": null,
-  };
-  for (const name of WOO_BUILD_DIM_ATTRIBUTE_NAMES) {
-    if (!(name in out)) out[name] = null;
-  }
-  return out;
-}
-
 function variationSizeAndFacing(listing: PortalListingRow): {
   sizeLabel: string | null;
   facing: HubVariationInput["facing"];
@@ -2612,10 +2627,13 @@ async function buildHubParentForFamilyPush(input: {
   const lrFacing = variationRows.some((l) =>
     Boolean(wooFacingOptionFromSku(l.wooSku || l.globalSku)),
   );
+  const isVariable = variationRows.length > 1 || lrFacing;
+  const parentSku = wooParentContainerSku(anchor.globalSku, isVariable);
 
   const parent: HubParentInput = {
     wooProductId: anchor.wooProductId,
-    sku: anchor.globalSku,
+    sku: parentSku,
+    productType: isVariable ? "variable" : "simple",
     name: familyTitle,
     shortDescription: seed.marketingDescription,
     description: seed.constructionDetails,
@@ -2633,24 +2651,42 @@ async function buildHubParentForFamilyPush(input: {
     model3dUsdzUrl: seed.model3dUsdzUrl ?? null,
     optionBadges: { lrFacing },
     additionalInformation: listingBuildAdditionalInformation(seed),
-    variations: variationRows.map((s) => {
-      const { sizeLabel, facing } = variationSizeAndFacing(s);
-      return {
-        sku: s.wooSku || s.globalSku,
-        regularPrice: wooRegularFromListing(s, s.attributes),
-        salePrice: s.salePrice,
-        weightLb: s.hubWeight ? Number(s.hubWeight) : null,
-        lengthIn: s.hubLength ? Number(s.hubLength) : null,
-        widthIn: s.hubDepth ? Number(s.hubDepth) : null,
-        heightIn: s.hubHeight ? Number(s.hubHeight) : null,
-        sizeLabel,
-        facing,
-        katanaSku: s.globalSku,
-        makeOrResale: s.thirdParty ? "Resale" : "Make",
-        model3dGlbUrl: s.model3dGlbUrl ?? null,
-        model3dUsdzUrl: s.model3dUsdzUrl ?? null,
-      } satisfies HubVariationInput;
-    }),
+    variations: isVariable
+      ? variationRows.map((s) => {
+          const { sizeLabel, facing } = variationSizeAndFacing(s);
+          return {
+            sku: s.wooSku || s.globalSku,
+            regularPrice: wooRegularFromListing(s, s.attributes),
+            salePrice: s.salePrice,
+            weightLb: s.hubWeight ? Number(s.hubWeight) : null,
+            lengthIn: s.hubLength ? Number(s.hubLength) : null,
+            widthIn: s.hubDepth ? Number(s.hubDepth) : null,
+            heightIn: s.hubHeight ? Number(s.hubHeight) : null,
+            sizeLabel,
+            facing,
+            katanaSku: s.globalSku,
+            makeOrResale: s.thirdParty ? "Resale" : "Make",
+            model3dGlbUrl: s.model3dGlbUrl ?? null,
+            model3dUsdzUrl: s.model3dUsdzUrl ?? null,
+          } satisfies HubVariationInput;
+        })
+      : [
+          {
+            sku: anchor.wooSku || anchor.globalSku,
+            regularPrice: wooRegularFromListing(anchor, anchor.attributes),
+            salePrice: anchor.salePrice,
+            weightLb: anchor.hubWeight ? Number(anchor.hubWeight) : null,
+            lengthIn: anchor.hubLength ? Number(anchor.hubLength) : null,
+            widthIn: anchor.hubDepth ? Number(anchor.hubDepth) : null,
+            heightIn: anchor.hubHeight ? Number(anchor.hubHeight) : null,
+            sizeLabel: variationSizeAndFacing(anchor).sizeLabel,
+            facing: null,
+            katanaSku: anchor.globalSku,
+            makeOrResale: anchor.thirdParty ? "Resale" : "Make",
+            model3dGlbUrl: anchor.model3dGlbUrl ?? null,
+            model3dUsdzUrl: anchor.model3dUsdzUrl ?? null,
+          } satisfies HubVariationInput,
+        ],
   };
 
   return {
@@ -4966,25 +5002,27 @@ export async function runPortalStagingPush(input: {
         1,
         Math.min(50, Math.floor(input.limit ?? FINISH_MANIFEST_CHUNK_LIMIT)),
       );
+      const pageIndex = Math.floor(cursor / 100);
+      const offsetInPage = cursor % 100;
       let finProducts: Array<{ id?: number; sku?: string }> = [];
       try {
         const listed = await wooV3Fetch<Array<{ id?: number; sku?: string }>>(
-          `/products?search=FIN-&per_page=100&page=${Math.floor(cursor / limit) + 1}`,
+          `/products?status=any&per_page=100&page=${pageIndex + 1}`,
         );
         finProducts = Array.isArray(listed.data) ? listed.data : [];
       } catch {
         finProducts = [];
       }
-      const finOnly = finProducts.filter((p) =>
-        String(p.sku ?? "")
-          .toUpperCase()
-          .startsWith("FIN-"),
-      );
+      // Top-level FIN-* Simple products and FIN-*-PARENT Variable parents.
+      const finOnly = finProducts.filter((p) => {
+        const sku = String(p.sku ?? "").toUpperCase();
+        return sku.startsWith("FIN-");
+      });
       if (finOnly.length === 0 && cursor === 0) {
         finishesMessage =
           "32/32 swatch manifests verified; 0 FIN-* products exist in WooCommerce yet — run Push Certified Catalog to attach manifests to products";
       } else {
-        const chunk = finOnly.slice(0, limit);
+        const chunk = finOnly.slice(offsetInPage, offsetInPage + limit);
         const results = await mapWithConcurrency(chunk, FAMILY_PUSH_CONCURRENCY, async (product) => {
           if (!product.id) return false;
           try {
@@ -5011,8 +5049,15 @@ export async function runPortalStagingPush(input: {
         } catch {
           // soft
         }
-        const next =
-          finOnly.length < limit ? null : cursor + limit;
+        const endInPage = offsetInPage + limit;
+        let next: number | null;
+        if (endInPage < finOnly.length) {
+          next = pageIndex * 100 + endInPage;
+        } else if (finProducts.length >= 100) {
+          next = (pageIndex + 1) * 100;
+        } else {
+          next = null;
+        }
         finishesMessage =
           next == null
             ? `Attached ?v=sha8 swatch manifests to ${updatedWooProductIds} FIN-* products`

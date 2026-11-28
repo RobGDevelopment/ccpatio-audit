@@ -509,6 +509,10 @@ type ManifestEntry = {
   repeat_h_in: number | null;
   texture_scale: number | null;
   quality_status: FinishQualityStatus;
+  /** Roster family — distinguishes Ultraleather from Sunbrella on Woo pages. */
+  family: string;
+  /** Human material group label for ACF swatch pickers. */
+  material_group: string;
 };
 
 const num = (v: string | null): number | null => (v == null ? null : Number(v));
@@ -529,6 +533,21 @@ function manifestEntry(r: EcommerceFinishAssetRow): ManifestEntry {
     if (!url?.trim()) return url;
     return sha ? withCacheBustQuery(url.trim(), sha) : url.trim();
   };
+  const family =
+    def?.family ??
+    (r.finish_category === "powder"
+      ? "powder"
+      : r.finish_category === "dekton"
+        ? "dekton"
+        : "sunbrella");
+  const material_group =
+    def?.family === "ultraleather"
+      ? "Ultraleather"
+      : def?.family === "sunbrella"
+        ? "Sunbrella"
+        : def?.family === "dekton"
+          ? "Dekton"
+          : "Powder Coat";
   return {
     label: r.display_name,
     color: r.hex_code ?? def?.hex ?? "#CCCCCC",
@@ -545,6 +564,8 @@ function manifestEntry(r: EcommerceFinishAssetRow): ManifestEntry {
     repeat_h_in: h,
     texture_scale: scale.texture_scale,
     quality_status: r.quality_status,
+    family,
+    material_group,
   };
 }
 

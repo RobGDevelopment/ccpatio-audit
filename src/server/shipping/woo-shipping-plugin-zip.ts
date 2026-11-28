@@ -677,16 +677,107 @@ function ccpatio_hub_global_attribute_id( $name ) {
         return 0;
 }
 
+/**
+ * Ensure a WooCommerce global product attribute exists; create via wc_create_attribute when missing.
+ */
+function ccpatio_hub_ensure_global_attribute( $name ) {
+        $name = (string) $name;
+        if ( '' === $name ) {
+                return 0;
+        }
+        $id = ccpatio_hub_global_attribute_id( $name );
+        if ( $id > 0 ) {
+                return $id;
+        }
+        if ( ! function_exists( 'wc_create_attribute' ) ) {
+                return 0;
+        }
+        $created = wc_create_attribute(
+                array(
+                        'name'         => $name,
+                        'slug'         => sanitize_title( $name ),
+                        'type'         => 'select',
+                        'order_by'     => 'menu_order',
+                        'has_archives' => false,
+                )
+        );
+        if ( is_wp_error( $created ) ) {
+                return 0;
+        }
+        $id = (int) $created;
+        // Register taxonomy so taxonomy_exists / term insert work in this request.
+        $tax_name = function_exists( 'wc_attribute_taxonomy_name_by_id' ) ? wc_attribute_taxonomy_name_by_id( $id ) : '';
+        if ( $tax_name && ! taxonomy_exists( $tax_name ) && function_exists( 'register_taxonomy' ) ) {
+                register_taxonomy( $tax_name, array( 'product' ), array( 'hierarchical' => false ) );
+        }
+        delete_transient( 'wc_attribute_taxonomies' );
+        return $id;
+}
+
+function ccpatio_hub_ensure_attribute_terms( $tax_name, $labels ) {
+        $term_ids   = array();
+        $term_slugs = array();
+        foreach ( (array) $labels as $label ) {
+                $label = trim( (string) $label );
+                if ( '' === $label ) {
+                        continue;
+                }
+                $existing = term_exists( $label, $tax_name );
+                if ( ! $existing ) {
+                        $inserted = wp_insert_term( $label, $tax_name, array( 'slug' => sanitize_title( $label ) ) );
+                        if ( is_wp_error( $inserted ) ) {
+                                continue;
+                        }
+                        $term_ids[]   = (int) $inserted['term_id'];
+                        $term         = get_term( (int) $inserted['term_id'], $tax_name );
+                        $term_slugs[] = $term && ! is_wp_error( $term ) ? (string) $term->slug : sanitize_title( $label );
+                } else {
+                        $tid          = is_array( $existing ) ? (int) $existing['term_id'] : (int) $existing;
+                        $term_ids[]   = $tid;
+                        $term         = get_term( $tid, $tax_name );
+                        $term_slugs[] = $term && ! is_wp_error( $term ) ? (string) $term->slug : sanitize_title( $label );
+                }
+        }
+        return array( $term_ids, $term_slugs );
+}
+
+function ccpatio_hub_term_slug_for_label( $tax_name, $label ) {
+        $label = trim( (string) $label );
+        if ( '' === $label ) {
+                return '';
+        }
+        if ( taxonomy_exists( $tax_name ) ) {
+                $term = get_term_by( 'name', $label, $tax_name );
+                if ( $term && ! is_wp_error( $term ) ) {
+                        return (string) $term->slug;
+                }
+                $by_slug = get_term_by( 'slug', sanitize_title( $label ), $tax_name );
+                if ( $by_slug && ! is_wp_error( $by_slug ) ) {
+                        return (string) $by_slug->slug;
+                }
+        }
+        return sanitize_title( $label );
+}
+
 function ccpatio_hub_build_product_attribute( $name, $options, $variation ) {
         $attribute = new WC_Product_Attribute();
-        $id        = ccpatio_hub_global_attribute_id( $name );
+        $id        = ccpatio_hub_ensure_global_attribute( $name );
+        $labels    = array_values( array_filter( array_map( 'strval', (array) $options ) ) );
         if ( $id > 0 ) {
                 $attribute->set_id( $id );
-                $attribute->set_name( wc_attribute_taxonomy_name_by_id( $id ) );
+                $tax_name = wc_attribute_taxonomy_name_by_id( $id );
+                $attribute->set_name( $tax_name );
+                if ( $tax_name && taxonomy_exists( $tax_name ) ) {
+                        list( $term_ids ) = ccpatio_hub_ensure_attribute_terms( $tax_name, $labels );
+                        // Woo expects term IDs (int[]) for global taxonomy attributes.
+                        $attribute->set_options( $term_ids );
+                } else {
+                        $attribute->set_options( $labels );
+                }
         } else {
                 $attribute->set_name( (string) $name );
+                $attribute->set_options( $labels );
         }
-        $attribute->set_options( array_values( array_filter( array_map( 'strval', (array) $options ) ) ) );
         $attribute->set_visible( true );
         $attribute->set_variation( (bool) $variation );
         return $attribute;
@@ -765,35 +856,39 @@ function ccpatio_hub_pull_sync_ajax() {
                 $variations = isset( $family['variations'] ) && is_array( $family['variations'] ) ? $family['variations'] : array();
                 $is_variable = ( isset( $family['type'] ) && 'variable' === $family['type'] ) || count( $variations ) > 1;
                 $anchor = ! empty( $variations[0]['globalSku'] ) ? (string) $variations[0]['globalSku'] : sanitize_title( (string) $family['familyTitle'] );
+                $parent_sku = ! empty( $family['parentSku'] ) ? (string) $family['parentSku'] : ( $is_variable ? ( $anchor . '-PARENT' ) : $anchor );
 
                 // Pre-clear colliding Simple FIN-* SKUs that belong as variations.
-                foreach ( $variations as $vrow ) {
-                        if ( empty( $vrow['globalSku'] ) ) {
-                                continue;
-                        }
-                        $vsku = (string) $vrow['globalSku'];
-                        $eid  = wc_get_product_id_by_sku( $vsku );
-                        if ( ! $eid ) {
-                                continue;
-                        }
-                        $probe = wc_get_product( $eid );
-                        if ( $probe && $probe->is_type( 'simple' ) ) {
-                                $glb_keep = $probe->get_meta( '_ccpatio_glb_url', true );
-                                if ( ! $glb_keep ) {
-                                        $glb_keep = $probe->get_meta( 'acf_3d_model_glb_url', true );
+                if ( $is_variable ) {
+                        foreach ( $variations as $vrow ) {
+                                if ( empty( $vrow['globalSku'] ) ) {
+                                        continue;
                                 }
-                                $probe->update_meta_data( '_ccpatio_superseded_sku', $vsku );
-                                if ( $glb_keep ) {
-                                        $probe->update_meta_data( '_ccpatio_glb_url', esc_url_raw( (string) $glb_keep ) );
-                                        $probe->update_meta_data( 'acf_3d_model_glb_url', esc_url_raw( (string) $glb_keep ) );
+                                $vsku = (string) $vrow['globalSku'];
+                                $eid  = wc_get_product_id_by_sku( $vsku );
+                                if ( ! $eid ) {
+                                        continue;
                                 }
-                                $probe->set_sku( '' );
-                                $probe->set_status( 'draft' );
-                                $probe->save();
+                                $probe = wc_get_product( $eid );
+                                if ( $probe && $probe->is_type( 'simple' ) ) {
+                                        $glb_keep = $probe->get_meta( '_ccpatio_glb_url', true );
+                                        if ( ! $glb_keep ) {
+                                                $glb_keep = $probe->get_meta( 'acf_3d_model_glb_url', true );
+                                        }
+                                        $probe->update_meta_data( '_ccpatio_superseded_sku', $vsku );
+                                        if ( $glb_keep ) {
+                                                $probe->update_meta_data( '_ccpatio_glb_url', esc_url_raw( (string) $glb_keep ) );
+                                                $probe->update_meta_data( 'acf_3d_model_glb_url', esc_url_raw( (string) $glb_keep ) );
+                                        }
+                                        $probe->set_sku( '' );
+                                        $probe->set_status( 'draft' );
+                                        $probe->save();
+                                }
                         }
                 }
 
-                $parent_id = wc_get_product_id_by_sku( $anchor );
+                // Look up by parentSku (-PARENT for Variable) — NEVER by child FIN-* anchor when variable.
+                $parent_id = wc_get_product_id_by_sku( $parent_sku );
                 $existing  = $parent_id ? wc_get_product( $parent_id ) : null;
                 if ( $is_variable ) {
                         $product = ( $existing && $existing->is_type( 'variable' ) ) ? $existing : new WC_Product_Variable();
@@ -805,25 +900,37 @@ function ccpatio_hub_pull_sync_ajax() {
                 }
                 $was_existing = (bool) $product->get_id();
                 $product->set_name( (string) $family['familyTitle'] );
+                $product->set_sku( $parent_sku );
                 if ( ! $is_variable && ! empty( $variations[0]['globalSku'] ) ) {
-                        $product->set_sku( (string) $variations[0]['globalSku'] );
                         $price = isset( $variations[0]['regularPrice'] ) ? $variations[0]['regularPrice'] : null;
                         if ( is_numeric( $price ) ) {
                                 $product->set_regular_price( (string) $price );
                         }
-                } else {
-                        // Variable parents keep a stable family anchor SKU without colliding child FIN-* SKUs.
-                        if ( ! $product->get_sku() ) {
-                                $product->set_sku( $anchor . '-PARENT' );
-                        }
                 }
 
                 $attrs = array();
+                $term_attach = array(); // tax_name => term_slugs[]
                 if ( ! empty( $family['selectSizeOptions'] ) && is_array( $family['selectSizeOptions'] ) ) {
                         $attrs['select-size'] = ccpatio_hub_build_product_attribute( 'Select Size', $family['selectSizeOptions'], true );
+                        $size_id = ccpatio_hub_ensure_global_attribute( 'Select Size' );
+                        if ( $size_id > 0 ) {
+                                $size_tax = wc_attribute_taxonomy_name_by_id( $size_id );
+                                if ( $size_tax && taxonomy_exists( $size_tax ) ) {
+                                        list( , $slugs ) = ccpatio_hub_ensure_attribute_terms( $size_tax, $family['selectSizeOptions'] );
+                                        $term_attach[ $size_tax ] = $slugs;
+                                }
+                        }
                 }
                 if ( ! empty( $family['selectFacingOptions'] ) && is_array( $family['selectFacingOptions'] ) ) {
                         $attrs['select-facing'] = ccpatio_hub_build_product_attribute( 'Select Facing', $family['selectFacingOptions'], true );
+                        $face_id = ccpatio_hub_ensure_global_attribute( 'Select Facing' );
+                        if ( $face_id > 0 ) {
+                                $face_tax = wc_attribute_taxonomy_name_by_id( $face_id );
+                                if ( $face_tax && taxonomy_exists( $face_tax ) ) {
+                                        list( , $slugs ) = ccpatio_hub_ensure_attribute_terms( $face_tax, $family['selectFacingOptions'] );
+                                        $term_attach[ $face_tax ] = $slugs;
+                                }
+                        }
                 }
                 if ( ! empty( $family['additionalInformation'] ) && is_array( $family['additionalInformation'] ) ) {
                         foreach ( $family['additionalInformation'] as $attr_name => $attr_val ) {
@@ -855,8 +962,15 @@ function ccpatio_hub_pull_sync_ajax() {
 
                 $product->save();
                 $parent_id = $product->get_id();
+                foreach ( $term_attach as $tax_name => $term_slugs ) {
+                        if ( $parent_id && taxonomy_exists( $tax_name ) && ! empty( $term_slugs ) ) {
+                                wp_set_object_terms( $parent_id, $term_slugs, $tax_name, false );
+                        }
+                }
 
                 if ( $is_variable && $parent_id ) {
+                        $size_tax = wc_attribute_taxonomy_name( 'select-size' );
+                        $face_tax = wc_attribute_taxonomy_name( 'select-facing' );
                         foreach ( $variations as $vrow ) {
                                 if ( empty( $vrow['globalSku'] ) ) {
                                         continue;
@@ -886,19 +1000,22 @@ function ccpatio_hub_pull_sync_ajax() {
                                                 $variation->set_height( (string) $vrow['freight']['heightIn'] );
                                         }
                                 }
+                                // Single taxonomy key → term slug only — NEVER dual Select Size + pa_select-size.
                                 $vattrs = array();
                                 if ( ! empty( $vrow['sizeLabel'] ) ) {
-                                        $vattrs['Select Size'] = (string) $vrow['sizeLabel'];
-                                        $size_tax = wc_attribute_taxonomy_name( 'select-size' );
+                                        $label = (string) $vrow['sizeLabel'];
                                         if ( taxonomy_exists( $size_tax ) ) {
-                                                $vattrs[ $size_tax ] = (string) $vrow['sizeLabel'];
+                                                $vattrs[ $size_tax ] = ccpatio_hub_term_slug_for_label( $size_tax, $label );
+                                        } else {
+                                                $vattrs['select-size'] = $label;
                                         }
                                 }
                                 if ( ! empty( $vrow['facing'] ) ) {
-                                        $vattrs['Select Facing'] = (string) $vrow['facing'];
-                                        $face_tax = wc_attribute_taxonomy_name( 'select-facing' );
+                                        $label = (string) $vrow['facing'];
                                         if ( taxonomy_exists( $face_tax ) ) {
-                                                $vattrs[ $face_tax ] = (string) $vrow['facing'];
+                                                $vattrs[ $face_tax ] = ccpatio_hub_term_slug_for_label( $face_tax, $label );
+                                        } else {
+                                                $vattrs['select-facing'] = $label;
                                         }
                                 }
                                 if ( ! empty( $vattrs ) ) {

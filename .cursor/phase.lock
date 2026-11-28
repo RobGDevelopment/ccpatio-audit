@@ -1,20 +1,19 @@
 {
-    "phase_id":  "woo-chunked-variable-sync-and-zip-v13",
-    "intent":  "Chunked Woo Variable push/pull, Select Facing, sha8 ACF \u0026 zip v1.3",
+    "phase_id":  "ultraleather-32-and-woo-var-parity",
+    "intent":  "Create FAB-BLA-MOO in Katana (32/32), 4/4 Ultraleather parity \u0026 fix 4 Woo Variable SKU/slug bugs",
     "mode":  "edit",
     "base_ref":  "HEAD",
     "allow_dirty_base":  true,
     "override_blast_cap":  true,
-    "expected_blast_radius":  15,
-    "target_test":  "npx vitest run tests/woo-chunked-variable-sync-and-zip-v13.test.ts",
+    "expected_blast_radius":  11,
+    "target_test":  "npx vitest run tests/ultraleather-32-and-woo-var-parity.test.ts",
     "allowed_files":  [
                           ".cursor/phase.lock",
                           ".cursor/session-stamp.json",
                           ".cursor/aar.json",
                           "BUILD_PLAN.md",
+                          "scripts/",
                           "src/app/",
-                          "src/components/",
-                          "src/lib/",
                           "src/server/",
                           "tests/"
                       ]

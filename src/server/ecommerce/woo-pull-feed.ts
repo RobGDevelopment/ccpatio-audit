@@ -26,7 +26,10 @@ import {
   resolveCanonicalStorefrontPrice,
 } from "@/server/ecommerce/canonical-storefront-price";
 import { withCacheBustQuery } from "@/lib/finish-physical-scale";
-import { wooFacingOptionFromSku } from "@/server/woocommerce/woo-catalog-sync";
+import {
+  wooFacingOptionFromSku,
+  wooParentContainerSku,
+} from "@/server/woocommerce/woo-catalog-sync";
 import { WOO_BUILD_DIM_ATTRIBUTE_NAMES } from "@/server/ecommerce/woo-store-provisioner";
 
 export type WooPullFeedFamilyVariation = {
@@ -46,6 +49,8 @@ export type WooPullFeedFamily = {
   type: "variable" | "simple";
   familyKey: string;
   familyTitle: string;
+  /** Deterministic parent container SKU (`ANCHOR-PARENT` when variable). */
+  parentSku: string;
   selectSizeOptions: string[];
   selectFacingOptions: string[];
   additionalInformation: Record<string, string | number | null>;
@@ -310,10 +315,15 @@ export async function buildWooPullFeedBundle(
           .filter((v): v is NonNullable<typeof v> => Boolean(v)),
       ),
     ];
+    const isVariable = card.productKind === "variable_parent";
+    const anchorSku =
+      card.children[0]?.globalSku?.trim().toUpperCase() ||
+      card.familyKey.trim().toUpperCase();
     return {
-      type: card.productKind === "variable_parent" ? "variable" : "simple",
+      type: isVariable ? "variable" : "simple",
       familyKey: card.familyKey,
       familyTitle: card.familyTitle,
+      parentSku: wooParentContainerSku(anchorSku, isVariable),
       selectSizeOptions: card.sizeOptions,
       selectFacingOptions,
       additionalInformation: seed ? additionalInfo(seed) : {},

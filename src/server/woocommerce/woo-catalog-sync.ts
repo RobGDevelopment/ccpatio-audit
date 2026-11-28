@@ -32,6 +32,86 @@ export function wooFacingOptionFromSku(
   return null;
 }
 
+/**
+ * Deterministic parent container SKU for Woo Variable vs Simple products.
+ * Variable parents NEVER steal `variations[0].sku` — they use `${ANCHOR}-PARENT`.
+ * True single-SKU Simple products own the anchor SKU directly.
+ */
+export function wooParentContainerSku(
+  anchorSku: string,
+  isVariable: boolean,
+): string {
+  const anchor = anchorSku.trim().toUpperCase();
+  if (!anchor) return anchor;
+  return isVariable ? `${anchor}-PARENT` : anchor;
+}
+
+export type ListingBuildDimInput = {
+  overallWidthIn?: string | number | null;
+  overallDepthIn?: string | number | null;
+  overallHeightIn?: string | number | null;
+  hubLength?: string | number | null;
+  hubDepth?: string | number | null;
+  hubHeight?: string | number | null;
+  diameterIn?: string | number | null;
+  radiusIn?: string | number | null;
+  seatHeightIn?: string | number | null;
+  hubSitHeight?: string | number | null;
+  backHeightIn?: string | number | null;
+  armHeightIn?: string | number | null;
+  hubArmHeight?: string | number | null;
+  tableHeightIn?: string | number | null;
+};
+
+function dimCandidate(
+  ...candidates: Array<string | number | null | undefined>
+): number | string | null {
+  for (const c of candidates) {
+    if (c == null || c === "") continue;
+    const n = Number(c);
+    if (Number.isFinite(n)) return n;
+    return c;
+  }
+  return null;
+}
+
+function formatOverallPill(input: ListingBuildDimInput): string | null {
+  const w = dimCandidate(input.overallWidthIn, input.hubLength);
+  const d = dimCandidate(input.overallDepthIn, input.hubDepth);
+  const h = dimCandidate(input.overallHeightIn, input.hubHeight);
+  if (w == null && d == null && h == null) return null;
+  const parts = [w, d, h].map((v) => (v == null ? "—" : `${v}"`));
+  return parts.join(" × ");
+}
+
+/**
+ * Build-Dim Additional Information for REST push (parity with woo-pull-feed).
+ * Populates Diameter / Radius, Back Height, and Table Height from catalog dims.
+ */
+export function listingBuildAdditionalInformation(
+  listing: ListingBuildDimInput,
+): Record<string, string | number | null> {
+  const diameter = dimCandidate(listing.diameterIn);
+  const radius = dimCandidate(listing.radiusIn);
+  const diam =
+    diameter != null
+      ? `Ø ${diameter}"${radius != null ? ` / R ${radius}"` : ""}`
+      : null;
+  const out: Record<string, string | number | null> = {
+    "Overall Dimensions": formatOverallPill(listing),
+    "Diameter / Radius": diam,
+    "Seat Height": dimCandidate(listing.seatHeightIn, listing.hubSitHeight),
+    "Back Height": dimCandidate(listing.backHeightIn),
+    "Arm Height": dimCandidate(listing.armHeightIn, listing.hubArmHeight),
+    "Table Height": dimCandidate(listing.tableHeightIn),
+    "Apron Clearance": null,
+  };
+  for (const name of WOO_BUILD_DIM_ATTRIBUTE_NAMES) {
+    if (!(name in out)) out[name] = null;
+  }
+  return out;
+}
+
 export const LB_TO_KG = 0.45359237;
 export const IN_TO_CM = 2.54;
 export const PARCEL_MAX_LB = 50;
@@ -90,6 +170,12 @@ export type HubParentInput = {
   shortDescription?: string | null;
   description?: string | null;
   status: "publish" | "draft";
+  /**
+   * When `"simple"`, push as a true Woo Simple product owning `sku` with no
+   * child variations. Default / `"variable"` creates a Variable parent
+   * (typically `${ANCHOR}-PARENT`) plus child FIN-* variations.
+   */
+  productType?: "variable" | "simple";
   heroImageUrl?: string | null;
   /** Existing Woo gallery — preserved unless heroImageUrl is set and ownership claimed. */
   preserveExistingImages?: boolean;
@@ -278,6 +364,8 @@ export function buildSurgicalWooPayload(
     return id != null && Number.isFinite(id) && id > 0 ? { id } : {};
   };
 
+  const isSimple = parent.productType === "simple";
+
   const sizeOptions = [
     ...new Set(
       parent.variations
@@ -286,7 +374,7 @@ export function buildSurgicalWooPayload(
     ),
   ];
   const attributes: Array<Record<string, unknown>> = [];
-  if (sizeOptions.length > 0) {
+  if (!isSimple && sizeOptions.length > 0) {
     attributes.push({
       ...bindGlobal("Select Size"),
       name: "Select Size",
@@ -302,7 +390,7 @@ export function buildSurgicalWooPayload(
         .filter((v): v is NonNullable<HubVariationInput["facing"]> => Boolean(v)),
     ),
   ];
-  if (facings.length > 0 || parent.optionBadges?.lrFacing) {
+  if (!isSimple && (facings.length > 0 || parent.optionBadges?.lrFacing)) {
     attributes.push({
       ...bindGlobal("Select Facing"),
       name: "Select Facing",
@@ -330,7 +418,7 @@ export function buildSurgicalWooPayload(
     name: parent.name,
     sku: parent.sku,
     status: parent.status,
-    type: "variable",
+    type: isSimple ? "simple" : "variable",
     attributes,
     meta_data,
   };
@@ -352,51 +440,73 @@ export function buildSurgicalWooPayload(
 
   const create: Record<string, unknown>[] = [];
   const update: Record<string, unknown>[] = [];
-  for (const variation of parent.variations) {
-    const weight =
-      variation.weightLb != null ? convertWeightForStore(variation.weightLb, units) : "";
-    const dims = {
-      length:
-        variation.lengthIn != null ? convertDimensionForStore(variation.lengthIn, units) : "",
-      width:
-        variation.widthIn != null ? convertDimensionForStore(variation.widthIn, units) : "",
-      height:
-        variation.heightIn != null ? convertDimensionForStore(variation.heightIn, units) : "",
-    };
-    const attrs: Array<{ name: string; option: string }> = [];
-    if (variation.sizeLabel) attrs.push({ name: "Select Size", option: variation.sizeLabel });
-    if (variation.facing) attrs.push({ name: "Select Facing", option: variation.facing });
 
-    const varMeta: Array<{ key: string; value: string }> = [
-      ...(variation.katanaSku
-        ? [{ key: "_ccpatio_katana_sku", value: variation.katanaSku }]
-        : []),
-      ...(variation.makeOrResale
-        ? [{ key: "_ccpatio_origin", value: variation.makeOrResale }]
-        : []),
-    ];
-    const glb = resolveInherited3dUrl(variation.model3dGlbUrl, parent.model3dGlbUrl);
-    const usdz = resolveInherited3dUrl(variation.model3dUsdzUrl, parent.model3dUsdzUrl);
-    if (glb) {
-      varMeta.push({ key: "acf_3d_model_glb_url", value: glb });
-      varMeta.push({ key: "_ccpatio_glb_url", value: glb });
+  if (isSimple) {
+    // True Simple product owns the anchor SKU — fold first variation onto parent.
+    const seed = parent.variations[0];
+    if (seed) {
+      product.regular_price = moneyString(seed.regularPrice);
+      product.sale_price = moneyString(seed.salePrice);
+      if (seed.weightLb != null) {
+        product.weight = convertWeightForStore(seed.weightLb, units);
+      }
+      product.dimensions = {
+        length:
+          seed.lengthIn != null ? convertDimensionForStore(seed.lengthIn, units) : "",
+        width:
+          seed.widthIn != null ? convertDimensionForStore(seed.widthIn, units) : "",
+        height:
+          seed.heightIn != null ? convertDimensionForStore(seed.heightIn, units) : "",
+      };
+      product.shipping_class = shippingClassFromWeightLb(seed.weightLb);
     }
-    if (usdz) {
-      varMeta.push({ key: "acf_3d_model_usdz_url", value: usdz });
-      varMeta.push({ key: "_ccpatio_usdz_url", value: usdz });
-    }
+  } else {
+    for (const variation of parent.variations) {
+      const weight =
+        variation.weightLb != null ? convertWeightForStore(variation.weightLb, units) : "";
+      const dims = {
+        length:
+          variation.lengthIn != null ? convertDimensionForStore(variation.lengthIn, units) : "",
+        width:
+          variation.widthIn != null ? convertDimensionForStore(variation.widthIn, units) : "",
+        height:
+          variation.heightIn != null ? convertDimensionForStore(variation.heightIn, units) : "",
+      };
+      const attrs: Array<{ name: string; option: string }> = [];
+      if (variation.sizeLabel) attrs.push({ name: "Select Size", option: variation.sizeLabel });
+      if (variation.facing) attrs.push({ name: "Select Facing", option: variation.facing });
 
-    const body: Record<string, unknown> = {
-      sku: variation.sku,
-      regular_price: moneyString(variation.regularPrice),
-      sale_price: moneyString(variation.salePrice),
-      weight,
-      dimensions: dims,
-      shipping_class: shippingClassFromWeightLb(variation.weightLb),
-      attributes: attrs,
-      meta_data: varMeta,
-    };
-    create.push(body);
+      const varMeta: Array<{ key: string; value: string }> = [
+        ...(variation.katanaSku
+          ? [{ key: "_ccpatio_katana_sku", value: variation.katanaSku }]
+          : []),
+        ...(variation.makeOrResale
+          ? [{ key: "_ccpatio_origin", value: variation.makeOrResale }]
+          : []),
+      ];
+      const glb = resolveInherited3dUrl(variation.model3dGlbUrl, parent.model3dGlbUrl);
+      const usdz = resolveInherited3dUrl(variation.model3dUsdzUrl, parent.model3dUsdzUrl);
+      if (glb) {
+        varMeta.push({ key: "acf_3d_model_glb_url", value: glb });
+        varMeta.push({ key: "_ccpatio_glb_url", value: glb });
+      }
+      if (usdz) {
+        varMeta.push({ key: "acf_3d_model_usdz_url", value: usdz });
+        varMeta.push({ key: "_ccpatio_usdz_url", value: usdz });
+      }
+
+      const body: Record<string, unknown> = {
+        sku: variation.sku,
+        regular_price: moneyString(variation.regularPrice),
+        sale_price: moneyString(variation.salePrice),
+        weight,
+        dimensions: dims,
+        shipping_class: shippingClassFromWeightLb(variation.weightLb),
+        attributes: attrs,
+        meta_data: varMeta,
+      };
+      create.push(body);
+    }
   }
 
   const dryRunPreview = {

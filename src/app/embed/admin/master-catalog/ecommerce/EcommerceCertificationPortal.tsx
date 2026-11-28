@@ -2318,27 +2318,50 @@ export default function EcommerceCertificationPortal({
                   disabled={stagingBusy !== null}
                   onClick={async () => {
                     setStagingBusy("swatches_scales");
-                    const res = await runPortalStagingPush({
-                      kind: "swatches_scales",
-                      mode: "finishes",
-                      confirmLiveCatalogPush: true,
-                      overwrite_legacy_media: true,
-                      embedToken,
-                      cursor: 0,
-                      limit: 15,
-                    });
-                    setStagingBusy(null);
-                    if (!res.ok) {
-                      onToast(res.error);
-                      return;
+                    let cursor: number | null = 0;
+                    let lastOk: Awaited<ReturnType<typeof runPortalStagingPush>> | null =
+                      null;
+                    let wrote = 0;
+                    while (cursor != null) {
+                      const res = await runPortalStagingPush({
+                        kind: "swatches_scales",
+                        mode: "finishes",
+                        confirmLiveCatalogPush: true,
+                        overwrite_legacy_media: true,
+                        embedToken,
+                        cursor,
+                        limit: 15,
+                      });
+                      lastOk = res;
+                      if (!res.ok) {
+                        setStagingBusy(null);
+                        onToast(res.error);
+                        return;
+                      }
+                      wrote += res.summary.updatedWooProductIds ?? 0;
+                      if (res.summary.finishesMessage) {
+                        setStagingNote(res.summary.finishesMessage);
+                      }
+                      cursor =
+                        typeof res.summary.nextCursor === "number"
+                          ? res.summary.nextCursor
+                          : null;
                     }
+                    setStagingBusy(null);
                     const msg =
-                      res.summary.finishesMessage ||
-                      (res.simulated
-                        ? `Simulation OK · ${res.guardrail} · finishes ${res.readiness.finishes}/32`
-                        : `Live staging push · finishes ${res.readiness.finishes}/32`);
+                      lastOk?.ok && lastOk.summary.finishesMessage
+                        ? lastOk.summary.finishesMessage
+                        : lastOk?.ok && lastOk.simulated
+                          ? `Simulation OK · ${lastOk.guardrail} · finishes ${lastOk.readiness.finishes}/32`
+                          : `Live swatch push · ${wrote} FIN-* products · finishes ${lastOk?.ok ? lastOk.readiness.finishes : "?"}/32`;
                     setStagingNote(msg);
-                    setDryRunJson(JSON.stringify(res.preview ?? res, null, 2));
+                    setDryRunJson(
+                      JSON.stringify(
+                        lastOk?.ok ? (lastOk.preview ?? lastOk) : lastOk,
+                        null,
+                        2,
+                      ),
+                    );
                     onToast(msg);
                   }}
                   className="rounded-xl border border-amber-300 bg-amber-50 border border-amber-300 px-3 py-1.5 text-xs font-semibold text-amber-950 disabled:opacity-50"
