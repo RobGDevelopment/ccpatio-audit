@@ -1,14 +1,14 @@
-# BUILD_PLAN — `woo-zero-code-push-and-ui-sizing`
+# BUILD_PLAN — `woo-auto-provision-and-apf-guard`
 
 **Base:** `HEAD` (dirty allowed)  
 **Mode:** edit (Track 2 locked)  
 **Blast cap override:** true  
-**Expected blast radius:** 22 (QCA excludes `.cursor/aar.json`; `tolerance: 0`)  
-**Target test:** `npx vitest run tests/woo-zero-code-push-and-ui-sizing.test.ts`
+**Expected blast radius:** 13 (QCA excludes `.cursor/aar.json`; `tolerance: 0`)  
+**Target test:** `npx vitest run tests/woo-auto-provision-and-apf-guard.test.ts`
 
 ## Intent
 
-Zero-code WooCommerce push/pull for Mia & PrimeView (catalog/swatch sync without flipping ERP `DOWNSTREAM_MUTATIONS`), tighten every mis-sized Tab 1/2/4 input, permanently keep Master Products browsable with true nested Website Families + in-browser Product Spec Inspector, and ship a dedicated Dark Executive `+ New Storefront Product` `FIN-*` minting modal — while protecting live Mia/PrimeView operator data and leaving Katana/QBO/Clover financial mutations held.
+Automate ~80% of PrimeView's manual WooCommerce store setup via outbound Woo REST v3 (`POST /api/ecommerce/woo-provision`) **and** inbound/local execution inside `ccpatio-hub-shipping.zip`, so PrimeView only clears their PHP 500, activates the zip, and clicks Connect on TaxJar — while preserving the prior-phase shipping method + Pull & Sync importer and leaving ERP/accounting locks untouched.
 
 ## Allowed paths (phase.lock)
 
@@ -19,56 +19,55 @@ Zero-code WooCommerce push/pull for Mia & PrimeView (catalog/swatch sync without
 | Guard | Rule |
 |-------|------|
 | Mia / PrimeView data | Never reset/wipe `operator_locked_fields`, `finish_intake`, `ecommerce_finish_assets`, or open `mia_resolution_items` |
-| ERP / Accounting locks | Leave `DOWNSTREAM_MUTATIONS=false` and all `*_LEDGER_MODE=log` untouched; Katana/QBO/Clover order & financial mutations stay held |
-| Catalog sync exception | Explicit operator-triggered Woo **storefront catalog & swatch** push allowed via `confirmLiveCatalogPush: true` (GHL Admin or Partner Token) — decoupled from ERP ledger flags |
-| High-res overwrite | When Hub holds certified ≥1200px product / 2048px swatch media, force `overwrite_legacy_media: true` |
-| Schema | Additive / non-destructive only; isolated `QA-TEST-*` fixtures rolled back in tests |
+| ERP / Accounting locks | Leave `DOWNSTREAM_MUTATIONS=false` and all `*_LEDGER_MODE=log` untouched |
+| Store provision gate | Live Woo writes only when `{ mode: "apply", confirmLiveStoreProvision: true }` by GHL Admin or Partner Token; `{ mode: "audit" }` is read-only GET |
+| Schema | Additive / non-destructive only; isolated mocks + `QA-TEST-*` fixtures rolled back in tests |
 | Env / deps | Do **not** edit `.env*` or `package.json` |
-| Non-regression | Prior catalog + shipping vitests must remain green before `qa:lifecycle` |
+| Non-regression | Prior zero-code, catalog-dims, and shipping vitests must remain green before `qa:lifecycle` |
 
 ## Workstreams
 
-### 1. Input / layout sizing (Tabs 1, 2, 4)
+### 1. WooCommerce REST v3 Store Readiness Auditor & 1-Click Auto-Provisioner
 
-**Files:** `IntakeMediaStudio.tsx`, `EcommerceCertificationPortal.tsx`, `ShippingTaxjarConsole.tsx`, `PortalProductDrawer.tsx`
+**Files:** `src/server/ecommerce/woo-store-provisioner.ts`, `src/app/api/ecommerce/woo-provision/route.ts`
 
-- Tab 1: `lg:grid-cols-[260px_minmax(0,1fr)_360px] gap-4`; right rail `h-9` inputs + `rows={3} max-h-24` description; empty Pending/Photoshoot → Executive `27/27 Certified` nav card.
-- Tab 2: Pattern Repeat pills for non-striped (`Solid — No Repeat` / `Full Slab` / `Solid Coat`); striped only → compact spinner-free `w-16 h-8` W×H; Texture Scale `w-16 h-8` + `in`; Display Name `w-44`/`max-w-[200px]`; Vendor `w-36`.
-- Tab 4: Shipping Quote Tester compact SKU `max-w-md`, Qty `w-20 h-9`, preset `w-52`, ZIP `w-28 h-9`; single searchable Dry-Run Combobox `max-w-md`; zero `bg-white` upload CTAs.
+- Soft-audit `GET /wp-json/wc/v3/system_status` (catch WP HTTP 500 HTML → structured blocker, no throw).
+- Audit/remediate units (`lbs`/`in`), `calc_taxes=yes`, Phoenix ship-from (`US:AZ` / city / zip; address only when env set).
+- Provision/self-heal Hub `order.created` + `order.updated` webhooks (create missing; re-activate disabled/paused).
+- Attach `ccpatio_hub_shipping` to US shipping zone with hub_url + shared_secret when plugin active.
+- Register exact global attributes matching `woo-sync` / `woo-pull-feed` (Select Size, Select Facing + Build-Dim Additional Information names).
+- Detect/clear trashed or conflicting standalone `FIN-*` SKUs; optional `archiveLegacyNonAluminum` drafts teak/legacy posts.
 
-### 2. Always-on product browser + visual family nesting
+### 2. Extend `woo-shipping-plugin-zip.ts` (preserve shipping + Pull & Sync)
 
-**Files:** portal Tab 3, `PartnerHandoffClient.tsx`, family nesting helpers, Product Inspector drawer/modal
+**Files:** `woo-shipping-plugin-zip.ts`, partner `shipping-plugin/route.ts`, finish-key aliases, pull-feed finish map fields
 
-- Keep all products listed/searchable after 100% completion (All / Certified / Needs Attention / Mia Resolution / Grouped Families).
-- Partner handoff: row click → in-browser Spec/Variation/Media Inspector (no CSV download required) + Sync This Product.
-- `Grouped Website Families` = expandable nested family cards with Size/Configuration preview dropdowns + child `FIN-*` rows (1:1 LS/RS safety).
+- Pre-bake hub_url / shared_secret / pull token for authenticated downloads; activation hook for units + US zone attach.
+- WP Admin **1-Click Auto-Configure Store** beside Pull & Sync (local PHP — firewall-proof).
+- Cache 32 finishes in `ccpatio_hub_finish_map`; stamp `_ccpatio_cushion_sku` / `_ccpatio_frame_sku` / `_ccpatio_tabletop_sku` on checkout.
+- Scope `big_image_size_threshold` false during Hub image sideloads.
+- Webhook finish-key aliases prioritize those canonical meta keys.
 
-### 3. `+ New Storefront Product` FIN-* minting modal
+### 3. Store Readiness UI in ShippingTaxjarConsole / Partner + Tab 4
 
-**Files:** new modal component + server mint action (FGC + ecommerce_listings + catalog_ship_profiles)
+**Files:** `ShippingTaxjarConsole.tsx` (shared by Tab 4 + PartnerHandoffClient)
 
-- Collection, Archetype, Clean Title, Surface Profile, Description, Size/Orientation variations, deterministic `FIN-*` mint, Aluminum MSRP, build/crate dims, media upload; appears immediately across Tab 3 / Inventory / PrimeView / quote / woo-sync.
+- Compact dark-slate/gold checklist card: Audit (read-only) + Auto-Configure (+ optional teak draft checkbox).
+- 7-row status matrix: Ready / Needs Auto-Fix / Blocked by WP HTTP 500.
+- Compact sizing; zero `bg-white` buttons.
 
-### 4. Zero-code Woo push / pull bridges
+### 4. Verification
 
-**Files:** `portal-staging-push`, `woo-sync`, new `woo-pull-feed`, `woo-shipping-plugin-zip.ts`, Tab 4 + partner sync UI
-
-- Authorized catalog push with `confirmLiveCatalogPush` + Partner Token; full batch + single SKU/family; WP preflight; `overwrite_legacy_media`.
-- `GET /api/ecommerce/woo-pull-feed` SSOT bundle (`Cache-Control: no-store`).
-- Zip plugin adds WP Admin **Pull & Sync** importer alongside `WC_CCPatio_Hub_Shipping_Method`.
-
-### 5. Verification
-
-1. `npx vitest run tests/woo-zero-code-push-and-ui-sizing.test.ts` → PASS
-2. `npx vitest run tests/catalog-dims-pills-and-mia-resolution.test.ts` → PASS
-3. `npx vitest run tests/woo-shipping-bridge-and-taxjar.test.ts` → PASS
-4. `npm run qa:lifecycle` → `exit_code: 0`
-5. Sync `expected_blast_radius` (`tolerance: 0`, exclude aar) → `emit.mjs` + `qca.mjs` → **CERTIFIED**
+1. `npx vitest run tests/woo-auto-provision-and-apf-guard.test.ts` → PASS
+2. `npx vitest run tests/woo-zero-code-push-and-ui-sizing.test.ts` → PASS
+3. `npx vitest run tests/catalog-dims-pills-and-mia-resolution.test.ts` → PASS
+4. `npx vitest run tests/woo-shipping-bridge-and-taxjar.test.ts` → PASS
+5. `npm run qa:lifecycle` → `exit_code: 0`
+6. Sync `expected_blast_radius` → `emit.mjs` + `qca.mjs` → **CERTIFIED**
 
 ## Acceptance criteria
 
-- Compact inputs across Tabs 1/2/4; zero Pattern Repeat `<input>` on non-striped Tab 2 rows; Tab 1 empty queue is executive navigation, not dead copy.
-- Family cards nest child FIN-* SKUs; partner inspector works without downloads; New Product mints deterministic FIN-*.
-- Woo pull feed + zip WP sync + authorized catalog push work without flipping ERP `DOWNSTREAM_MUTATIONS`.
-- 7-surface SSOT parity; vitests + `qa:lifecycle` green; QCA CERTIFIED.
+- Audit mode never mutates Woo; apply mode requires `confirmLiveStoreProvision: true` + auth; unauthorized → 401.
+- Attribute slug parity with woo-sync / woo-pull-feed; zip preserves shipping method + Pull & Sync and adds Auto-Configure + APF guard + 2048px guard.
+- Tab 4 + partner handoff render Store Readiness panel; ERP env flags untouched.
+- All four vitests + `qa:lifecycle` green; QCA CERTIFIED.

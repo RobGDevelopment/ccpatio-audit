@@ -10,6 +10,7 @@ import {
   FINISH_SLOTS,
   metaKeyFromEntry,
   metaValueFromEntry,
+  normalizeFinishKey,
   normalizeSku,
   resolveFinishValueToSku,
   stripApfPriceSuffix,
@@ -219,7 +220,19 @@ export function extractWooLineSpecs(order: WooOrderWebhook): ExtractedLineSpecs 
         return;
       }
 
-      const keyClass = classifyFinishKey(resolvedKey);
+      // Prioritize canonical Hub APF guard meta stamped by ccpatio-hub-shipping.
+      const normalizedMetaKey = normalizeFinishKey(resolvedKey);
+      let keyClass = classifyFinishKey(resolvedKey);
+      const rawEarly = metaValueFromEntry(entry) || scalarValue(entry.value);
+      if (normalizedMetaKey === "ccpatio_frame_sku" && rawEarly) {
+        const preview = resolveFinishValueToSku(String(rawEarly), undefined);
+        if (/^MET-/i.test(preview)) {
+          keyClass = { kind: "slot", slot: "frame" };
+        } else if (/^PWD-/i.test(preview) || preview) {
+          keyClass = { kind: "slot", slot: "powder_coat" };
+        }
+      }
+
       if (keyClass.kind === "ignored") return;
 
       if (keyClass.kind === "rejected") {
@@ -230,8 +243,7 @@ export function extractWooLineSpecs(order: WooOrderWebhook): ExtractedLineSpecs 
         return;
       }
 
-      const raw =
-        metaValueFromEntry(entry) || scalarValue(entry.value);
+      const raw = rawEarly;
       if (!raw) {
         issues.push({
           path: `${keyPath}.value`,

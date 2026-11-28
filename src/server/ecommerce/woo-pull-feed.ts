@@ -33,6 +33,10 @@ export type WooPullFeedBundle = {
       textureScaleIn: number | null;
       hex: string | null;
       wooMetaKey: string;
+      apf_group: string;
+      sku_aliases: string[];
+      display_name: string;
+      vendor_sku: string | null;
     }
   >;
   storefrontAddOns: Array<{ title: string; description: string }>;
@@ -112,6 +116,11 @@ export async function buildWooPullFeedBundle(): Promise<WooPullFeedBundle> {
       textureScaleIn: def.patternRepeatIn?.w ?? null,
       hex: def.hex,
       wooMetaKey: def.wooMetaKey,
+      // WP APF finish-map fields (ccpatio_hub_finish_map).
+      apf_group: def.category,
+      sku_aliases: [...def.aliases],
+      display_name: ssot?.displayName ?? def.displayName,
+      vendor_sku: ssot?.vendorSku ?? null,
     });
   }
 

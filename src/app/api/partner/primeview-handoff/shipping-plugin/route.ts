@@ -3,10 +3,12 @@
  *
  * Returns a dynamically generated ccpatio-hub-shipping.zip (pure Node PKZIP)
  * for PrimeView install on WooCommerce checkout.
+ * Authenticated downloads pre-bake hub_url + shared_secret + pull token.
  */
 import { NextResponse } from "next/server";
 import { authenticateAssetStudioRequest } from "@/server/assets/asset-studio-auth";
 import { authorizeEmbedRequest } from "@/server/showroom/embed-route-auth";
+import { resolveShippingQuoteSecret } from "@/server/shipping/woo-checkout-quote";
 import {
   buildCcpatioHubShippingZip,
   hubShippingZipFilename,
@@ -26,7 +28,13 @@ export async function GET(request: Request) {
     );
   }
 
-  const zip = buildCcpatioHubShippingZip();
+  const sharedSecret = resolveShippingQuoteSecret();
+  const pullToken = (process.env.PRIMEVIEW_HANDOFF_TOKEN ?? "").trim();
+  const zip = buildCcpatioHubShippingZip({
+    hubUrl: "https://hub.ccpatio.com",
+    sharedSecret,
+    pullToken,
+  });
   const filename = hubShippingZipFilename();
 
   return new NextResponse(new Uint8Array(zip), {

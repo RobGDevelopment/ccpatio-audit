@@ -121,11 +121,21 @@ function buildLocalAndCentral(entries: ZipEntry[]): Buffer {
   return Buffer.concat([localBlob, centralBlob, end]);
 }
 
+export type HubShippingZipBakeOptions = {
+  hubUrl?: string;
+  sharedSecret?: string;
+  pullToken?: string;
+};
+
+const BAKE_HUB_URL = "%%CCPATIO_BAKED_HUB_URL%%";
+const BAKE_SHARED_SECRET = "%%CCPATIO_BAKED_SHARED_SECRET%%";
+const BAKE_PULL_TOKEN = "%%CCPATIO_BAKED_PULL_TOKEN%%";
+
 export const CCPATIO_HUB_SHIPPING_PHP = `<?php
 /**
  * Plugin Name: CC Patio Hub Shipping
- * Description: Hub freight quotes (POST /api/shipping/quote) + WooCommerce → CC Patio Hub Sync (1-Click Pull from /api/ecommerce/woo-pull-feed).
- * Version: 1.1.0
+ * Description: Hub freight quotes (POST /api/shipping/quote) + WooCommerce → CC Patio Hub Sync (1-Click Pull) + local 1-Click Auto-Configure Store + APF canonical SKU guard.
+ * Version: 1.2.0
  * Author: CC Patio
  * Requires at least: 5.8
  * Requires PHP: 7.4
@@ -135,6 +145,93 @@ export const CCPATIO_HUB_SHIPPING_PHP = `<?php
 
 if ( ! defined( 'ABSPATH' ) ) {
         exit;
+}
+
+define( 'CCPATIO_HUB_SHIPPING_FILE', __FILE__ );
+define( 'CCPATIO_HUB_BAKED_HUB_URL', '${BAKE_HUB_URL}' );
+define( 'CCPATIO_HUB_BAKED_SHARED_SECRET', '${BAKE_SHARED_SECRET}' );
+define( 'CCPATIO_HUB_BAKED_PULL_TOKEN', '${BAKE_PULL_TOKEN}' );
+
+register_activation_hook( __FILE__, 'ccpatio_hub_shipping_activate' );
+
+/**
+ * On activate: lbs/in/calc_taxes + attach ccpatio_hub_shipping to US zone; seed baked auth.
+ */
+function ccpatio_hub_shipping_activate() {
+        if ( function_exists( 'update_option' ) ) {
+                update_option( 'woocommerce_weight_unit', 'lbs' );
+                update_option( 'woocommerce_dimension_unit', 'in' );
+                update_option( 'woocommerce_calc_taxes', 'yes' );
+                if ( ! get_option( 'woocommerce_default_country' ) ) {
+                        update_option( 'woocommerce_default_country', 'US:AZ' );
+                }
+                if ( ! get_option( 'woocommerce_store_city' ) ) {
+                        update_option( 'woocommerce_store_city', 'Phoenix' );
+                }
+                if ( ! get_option( 'woocommerce_store_postcode' ) ) {
+                        update_option( 'woocommerce_store_postcode', '85043' );
+                }
+                $opts = wp_parse_args( get_option( 'ccpatio_hub_sync_settings', array() ), ccpatio_hub_sync_defaults() );
+                if ( CCPATIO_HUB_BAKED_HUB_URL && false === strpos( CCPATIO_HUB_BAKED_HUB_URL, '%%CCPATIO_' ) ) {
+                        $opts['hub_url'] = CCPATIO_HUB_BAKED_HUB_URL;
+                }
+                if ( CCPATIO_HUB_BAKED_SHARED_SECRET && false === strpos( CCPATIO_HUB_BAKED_SHARED_SECRET, '%%CCPATIO_' ) ) {
+                        $opts['shared_secret'] = CCPATIO_HUB_BAKED_SHARED_SECRET;
+                }
+                if ( CCPATIO_HUB_BAKED_PULL_TOKEN && false === strpos( CCPATIO_HUB_BAKED_PULL_TOKEN, '%%CCPATIO_' ) ) {
+                        $opts['pull_token'] = CCPATIO_HUB_BAKED_PULL_TOKEN;
+                }
+                update_option( 'ccpatio_hub_sync_settings', $opts );
+        }
+        ccpatio_hub_ensure_us_shipping_method();
+}
+
+function ccpatio_hub_ensure_us_shipping_method() {
+        if ( ! class_exists( 'WC_Shipping_Zones' ) ) {
+                return;
+        }
+        $zones   = WC_Shipping_Zones::get_zones();
+        $zone_id = 0;
+        foreach ( $zones as $z ) {
+                $zone = new WC_Shipping_Zone( isset( $z['id'] ) ? $z['id'] : 0 );
+                $locs = $zone->get_zone_locations();
+                foreach ( $locs as $loc ) {
+                        if ( isset( $loc->code ) && 'US' === strtoupper( (string) $loc->code ) ) {
+                                $zone_id = (int) $zone->get_id();
+                                break 2;
+                        }
+                }
+                $name = strtolower( (string) $zone->get_zone_name() );
+                if ( false !== strpos( $name, 'united states' ) || 'us' === $name ) {
+                        $zone_id = (int) $zone->get_id();
+                        break;
+                }
+        }
+        if ( ! $zone_id ) {
+                $zone = new WC_Shipping_Zone();
+                $zone->set_zone_name( 'United States' );
+                $zone->add_location( 'US', 'country' );
+                $zone_id = $zone->save();
+        } else {
+                $zone = new WC_Shipping_Zone( $zone_id );
+        }
+        $has = false;
+        foreach ( $zone->get_shipping_methods( true ) as $method ) {
+                if ( isset( $method->id ) && 'ccpatio_hub_shipping' === $method->id ) {
+                        $has = true;
+                        break;
+                }
+        }
+        if ( ! $has ) {
+                $instance_id = $zone->add_shipping_method( 'ccpatio_hub_shipping' );
+                if ( $instance_id && class_exists( 'WC_CCPatio_Hub_Shipping_Method' ) ) {
+                        $m = new WC_CCPatio_Hub_Shipping_Method( $instance_id );
+                        $opts = wp_parse_args( get_option( 'ccpatio_hub_sync_settings', array() ), ccpatio_hub_sync_defaults() );
+                        $m->update_option( 'hub_url', isset( $opts['hub_url'] ) ? $opts['hub_url'] : 'https://hub.ccpatio.com' );
+                        $m->update_option( 'shared_secret', isset( $opts['shared_secret'] ) ? $opts['shared_secret'] : '' );
+                        $m->update_option( 'enabled', 'yes' );
+                }
+        }
 }
 
 add_action( 'woocommerce_shipping_init', 'ccpatio_hub_shipping_init' );
@@ -374,11 +471,14 @@ function ccpatio_hub_shipping_add_method( $methods ) {
 }
 
 /**
- * WooCommerce → CC Patio Hub Sync — 1-Click Pull & Sync importer.
+ * WooCommerce → CC Patio Hub Sync — 1-Click Pull & Sync importer
+ * + 1-Click Auto-Configure Store (local PHP, firewall-proof).
  * Chunked WP AJAX batches; PHP 7.4–8.3 safe.
  */
 add_action( 'admin_menu', 'ccpatio_hub_sync_admin_menu' );
 add_action( 'wp_ajax_ccpatio_hub_pull_sync', 'ccpatio_hub_pull_sync_ajax' );
+add_action( 'wp_ajax_ccpatio_hub_auto_configure', 'ccpatio_hub_auto_configure_ajax' );
+add_action( 'woocommerce_checkout_create_order_line_item', 'ccpatio_hub_stamp_finish_skus', 20, 4 );
 
 function ccpatio_hub_sync_admin_menu() {
         add_submenu_page(
@@ -392,9 +492,22 @@ function ccpatio_hub_sync_admin_menu() {
 }
 
 function ccpatio_hub_sync_defaults() {
+        $hub = 'https://hub.ccpatio.com';
+        $secret = '';
+        $token = '';
+        if ( defined( 'CCPATIO_HUB_BAKED_HUB_URL' ) && CCPATIO_HUB_BAKED_HUB_URL && false === strpos( CCPATIO_HUB_BAKED_HUB_URL, '%%CCPATIO_' ) ) {
+                $hub = CCPATIO_HUB_BAKED_HUB_URL;
+        }
+        if ( defined( 'CCPATIO_HUB_BAKED_SHARED_SECRET' ) && CCPATIO_HUB_BAKED_SHARED_SECRET && false === strpos( CCPATIO_HUB_BAKED_SHARED_SECRET, '%%CCPATIO_' ) ) {
+                $secret = CCPATIO_HUB_BAKED_SHARED_SECRET;
+        }
+        if ( defined( 'CCPATIO_HUB_BAKED_PULL_TOKEN' ) && CCPATIO_HUB_BAKED_PULL_TOKEN && false === strpos( CCPATIO_HUB_BAKED_PULL_TOKEN, '%%CCPATIO_' ) ) {
+                $token = CCPATIO_HUB_BAKED_PULL_TOKEN;
+        }
         return array(
-                'hub_url'       => 'https://hub.ccpatio.com',
-                'shared_secret' => '',
+                'hub_url'       => $hub,
+                'shared_secret' => $secret,
+                'pull_token'    => $token,
         );
 }
 
@@ -406,6 +519,7 @@ function ccpatio_hub_sync_render_page() {
         if ( isset( $_POST['ccpatio_hub_sync_save'] ) && check_admin_referer( 'ccpatio_hub_sync_save' ) ) {
                 $opts['hub_url']       = isset( $_POST['hub_url'] ) ? esc_url_raw( wp_unslash( $_POST['hub_url'] ) ) : $opts['hub_url'];
                 $opts['shared_secret'] = isset( $_POST['shared_secret'] ) ? sanitize_text_field( wp_unslash( $_POST['shared_secret'] ) ) : '';
+                $opts['pull_token']    = isset( $_POST['pull_token'] ) ? sanitize_text_field( wp_unslash( $_POST['pull_token'] ) ) : ( isset( $opts['pull_token'] ) ? $opts['pull_token'] : '' );
                 update_option( 'ccpatio_hub_sync_settings', $opts );
                 echo '<div class="notice notice-success"><p>' . esc_html__( 'Settings saved.', 'ccpatio-hub-shipping' ) . '</p></div>';
         }
@@ -424,6 +538,10 @@ function ccpatio_hub_sync_render_page() {
                                         <th><label for="shared_secret"><?php echo esc_html__( 'Shared secret', 'ccpatio-hub-shipping' ); ?></label></th>
                                         <td><input name="shared_secret" id="shared_secret" type="password" class="regular-text" value="<?php echo esc_attr( $opts['shared_secret'] ); ?>" /></td>
                                 </tr>
+                                <tr>
+                                        <th><label for="pull_token"><?php echo esc_html__( 'Pull-feed token (optional)', 'ccpatio-hub-shipping' ); ?></label></th>
+                                        <td><input name="pull_token" id="pull_token" type="password" class="regular-text" value="<?php echo esc_attr( isset( $opts['pull_token'] ) ? $opts['pull_token'] : '' ); ?>" /></td>
+                                </tr>
                         </table>
                         <p><button type="submit" name="ccpatio_hub_sync_save" class="button button-secondary"><?php echo esc_html__( 'Save settings', 'ccpatio-hub-shipping' ); ?></button></p>
                 </form>
@@ -432,32 +550,59 @@ function ccpatio_hub_sync_render_page() {
                                 data-nonce="<?php echo esc_attr( wp_create_nonce( 'ccpatio_hub_pull_sync' ) ); ?>">
                                 <?php echo esc_html__( 'Pull & Sync Certified Finishes + Products from CC Patio Hub', 'ccpatio-hub-shipping' ); ?>
                         </button>
+                        <button type="button" class="button button-secondary" id="ccpatio-hub-auto-configure-btn"
+                                data-nonce="<?php echo esc_attr( wp_create_nonce( 'ccpatio_hub_auto_configure' ) ); ?>"
+                                style="margin-left:8px;">
+                                <?php echo esc_html__( '1-Click Auto-Configure Store Settings, Webhooks, Shipping Zone & TaxJar Flags', 'ccpatio-hub-shipping' ); ?>
+                        </button>
                 </p>
                 <pre id="ccpatio-hub-sync-log" style="max-height:320px;overflow:auto;background:#111;color:#eee;padding:12px;"></pre>
         </div>
         <script>
         (function () {
                 var btn = document.getElementById('ccpatio-hub-pull-sync-btn');
+                var autoBtn = document.getElementById('ccpatio-hub-auto-configure-btn');
                 var log = document.getElementById('ccpatio-hub-sync-log');
-                if (!btn || !log) return;
-                btn.addEventListener('click', function () {
-                        btn.disabled = true;
-                        log.textContent = 'Pulling feed from Hub…\\n';
-                        var body = new FormData();
-                        body.append('action', 'ccpatio_hub_pull_sync');
-                        body.append('nonce', btn.getAttribute('data-nonce'));
-                        body.append('offset', '0');
-                        fetch(ajaxurl, { method: 'POST', credentials: 'same-origin', body: body })
-                                .then(function (r) { return r.json(); })
-                                .then(function (json) {
-                                        log.textContent += (json && json.data && json.data.message) ? json.data.message : JSON.stringify(json);
-                                        btn.disabled = false;
-                                })
-                                .catch(function (err) {
-                                        log.textContent += String(err);
-                                        btn.disabled = false;
-                                });
-                });
+                if (!log) return;
+                if (btn) {
+                        btn.addEventListener('click', function () {
+                                btn.disabled = true;
+                                log.textContent = 'Pulling feed from Hub…\\n';
+                                var body = new FormData();
+                                body.append('action', 'ccpatio_hub_pull_sync');
+                                body.append('nonce', btn.getAttribute('data-nonce'));
+                                body.append('offset', '0');
+                                fetch(ajaxurl, { method: 'POST', credentials: 'same-origin', body: body })
+                                        .then(function (r) { return r.json(); })
+                                        .then(function (json) {
+                                                log.textContent += (json && json.data && json.data.message) ? json.data.message : JSON.stringify(json);
+                                                btn.disabled = false;
+                                        })
+                                        .catch(function (err) {
+                                                log.textContent += String(err);
+                                                btn.disabled = false;
+                                        });
+                        });
+                }
+                if (autoBtn) {
+                        autoBtn.addEventListener('click', function () {
+                                autoBtn.disabled = true;
+                                log.textContent = 'Auto-configuring WooCommerce store locally…\\n';
+                                var body = new FormData();
+                                body.append('action', 'ccpatio_hub_auto_configure');
+                                body.append('nonce', autoBtn.getAttribute('data-nonce'));
+                                fetch(ajaxurl, { method: 'POST', credentials: 'same-origin', body: body })
+                                        .then(function (r) { return r.json(); })
+                                        .then(function (json) {
+                                                log.textContent += (json && json.data && json.data.message) ? json.data.message : JSON.stringify(json);
+                                                autoBtn.disabled = false;
+                                        })
+                                        .catch(function (err) {
+                                                log.textContent += String(err);
+                                                autoBtn.disabled = false;
+                                        });
+                        });
+                }
         })();
         </script>
         <?php
@@ -471,14 +616,19 @@ function ccpatio_hub_pull_sync_ajax() {
         $opts   = wp_parse_args( get_option( 'ccpatio_hub_sync_settings', array() ), ccpatio_hub_sync_defaults() );
         $hub    = untrailingslashit( $opts['hub_url'] ? $opts['hub_url'] : 'https://hub.ccpatio.com' );
         $secret = (string) $opts['shared_secret'];
+        $token  = isset( $opts['pull_token'] ) ? (string) $opts['pull_token'] : '';
         $url    = $hub . '/api/ecommerce/woo-pull-feed';
+        if ( $token ) {
+                $url = add_query_arg( 'token', rawurlencode( $token ), $url );
+        }
         $response = wp_remote_get(
                 $url,
                 array(
                         'timeout' => 45,
                         'headers' => array(
-                                'Accept'                   => 'application/json',
-                                'X-CCPatio-Shipping-Secret' => $secret,
+                                'Accept'                     => 'application/json',
+                                'X-CCPatio-Shipping-Secret'   => $secret,
+                                'X-CCPatio-Partner-Token'     => $token,
                         ),
                 )
         );
@@ -490,10 +640,28 @@ function ccpatio_hub_pull_sync_ajax() {
         if ( $code < 200 || $code >= 300 || ! is_array( $json ) || empty( $json['ok'] ) ) {
                 wp_send_json_error( array( 'message' => 'Hub pull failed HTTP ' . $code ) );
         }
+        // Cache 32 Certified Finishes lookup for APF → canonical SKU guard.
+        if ( ! empty( $json['finishes32'] ) && is_array( $json['finishes32'] ) ) {
+                $map = array();
+                foreach ( $json['finishes32'] as $f ) {
+                        if ( ! is_array( $f ) || empty( $f['sku'] ) ) {
+                                continue;
+                        }
+                        $map[] = array(
+                                'sku'          => (string) $f['sku'],
+                                'display_name' => isset( $f['displayName'] ) ? (string) $f['displayName'] : ( isset( $f['display_name'] ) ? (string) $f['display_name'] : '' ),
+                                'vendor_sku'   => isset( $f['vendorSku'] ) ? (string) $f['vendorSku'] : ( isset( $f['vendor_sku'] ) ? (string) $f['vendor_sku'] : '' ),
+                                'apf_group'    => isset( $f['apf_group'] ) ? (string) $f['apf_group'] : ( isset( $f['finishCategory'] ) ? (string) $f['finishCategory'] : ( isset( $f['family'] ) ? (string) $f['family'] : '' ) ),
+                                'sku_aliases'  => isset( $f['sku_aliases'] ) && is_array( $f['sku_aliases'] ) ? $f['sku_aliases'] : ( isset( $f['aliases'] ) && is_array( $f['aliases'] ) ? $f['aliases'] : array() ),
+                        );
+                }
+                update_option( 'ccpatio_hub_finish_map', $map, false );
+        }
         $created = 0;
         $updated = 0;
         $skus    = isset( $json['flatSkus'] ) && is_array( $json['flatSkus'] ) ? $json['flatSkus'] : array();
         $overwrite = ! empty( $json['overwrite_legacy_media'] );
+        add_filter( 'big_image_size_threshold', '__return_false', 100 );
         foreach ( $skus as $row ) {
                 if ( ! is_array( $row ) || empty( $row['globalSku'] ) ) {
                         continue;
@@ -550,6 +718,15 @@ function ccpatio_hub_pull_sync_ajax() {
                 }
                 if ( $overwrite && ! empty( $row['highResImageUrls'] ) && is_array( $row['highResImageUrls'] ) ) {
                         $product->update_meta_data( '_ccpatio_overwrite_legacy_media', '1' );
+                        foreach ( $row['highResImageUrls'] as $img_url ) {
+                                if ( ! is_string( $img_url ) || '' === $img_url ) {
+                                        continue;
+                                }
+                                // Sideload under big_image_size_threshold=false so 2048×2048 swatches stay full-res.
+                                if ( function_exists( 'media_sideload_image' ) ) {
+                                        media_sideload_image( esc_url_raw( $img_url ), $product->get_id(), null, 'id' );
+                                }
+                        }
                 }
                 $product->save();
                 if ( $existing_id ) {
@@ -558,6 +735,7 @@ function ccpatio_hub_pull_sync_ajax() {
                         $created++;
                 }
         }
+        remove_filter( 'big_image_size_threshold', '__return_false', 100 );
         $finishes = isset( $json['finishes32'] ) && is_array( $json['finishes32'] ) ? count( $json['finishes32'] ) : 0;
         wp_send_json_success(
                 array(
@@ -571,25 +749,288 @@ function ccpatio_hub_pull_sync_ajax() {
                 )
         );
 }
+
+/**
+ * Local 1-Click Auto-Configure (firewall-proof — no inbound REST from Vercel required).
+ */
+function ccpatio_hub_auto_configure_ajax() {
+        if ( ! current_user_can( 'manage_woocommerce' ) ) {
+                wp_send_json_error( array( 'message' => 'forbidden' ), 403 );
+        }
+        check_ajax_referer( 'ccpatio_hub_auto_configure', 'nonce' );
+        $log = array();
+        update_option( 'woocommerce_weight_unit', 'lbs' );
+        update_option( 'woocommerce_dimension_unit', 'in' );
+        update_option( 'woocommerce_calc_taxes', 'yes' );
+        update_option( 'woocommerce_default_country', 'US:AZ' );
+        update_option( 'woocommerce_store_city', 'Phoenix' );
+        update_option( 'woocommerce_store_postcode', '85043' );
+        $log[] = 'Units lbs/in + calc_taxes=yes + Phoenix 85043 origin.';
+
+        // Non-secret TaxJar flags — never overwrite api_token.
+        $tj_keys = array( 'woocommerce_taxjar-integration_settings', 'taxjar_tax_calculation', 'taxjar_settings' );
+        foreach ( $tj_keys as $key ) {
+                $tj = get_option( $key, array() );
+                if ( ! is_array( $tj ) ) {
+                        continue;
+                }
+                $tj['enabled']          = isset( $tj['enabled'] ) ? $tj['enabled'] : 'yes';
+                $tj['api_calcs']        = 'yes';
+                $tj['save_rates']       = 'yes';
+                $tj['taxjar_download']  = 'yes';
+                update_option( $key, $tj );
+                $log[] = 'TaxJar flags updated on ' . $key . ' (api_token preserved).';
+                break;
+        }
+
+        $opts = wp_parse_args( get_option( 'ccpatio_hub_sync_settings', array() ), ccpatio_hub_sync_defaults() );
+        $hub  = untrailingslashit( isset( $opts['hub_url'] ) ? $opts['hub_url'] : 'https://hub.ccpatio.com' );
+        $secret = isset( $opts['shared_secret'] ) ? (string) $opts['shared_secret'] : '';
+        $delivery = $hub . '/api/webhooks/woocommerce';
+        $topics = array( 'order.created', 'order.updated' );
+        if ( class_exists( 'WC_Webhook' ) ) {
+                $existing = array();
+                if ( function_exists( 'wc_get_webhooks' ) ) {
+                        foreach ( (array) wc_get_webhooks( array( 'limit' => -1 ) ) as $wh ) {
+                                if ( is_object( $wh ) && method_exists( $wh, 'get_delivery_url' ) ) {
+                                        $existing[] = $wh;
+                                }
+                        }
+                }
+                foreach ( $topics as $topic ) {
+                        $found = null;
+                        foreach ( $existing as $wh ) {
+                                if ( method_exists( $wh, 'get_topic' ) && $topic === $wh->get_topic()
+                                        && false !== strpos( (string) $wh->get_delivery_url(), '/api/webhooks/woocommerce' ) ) {
+                                        $found = $wh;
+                                        break;
+                                }
+                        }
+                        if ( $found ) {
+                                $found->set_status( 'active' );
+                                if ( $secret ) {
+                                        $found->set_secret( $secret );
+                                }
+                                $found->save();
+                                $log[] = 'Re-activated webhook ' . $topic;
+                        } else {
+                                $wh = new WC_Webhook();
+                                $wh->set_name( 'CC Patio Hub · ' . $topic );
+                                $wh->set_topic( $topic );
+                                $wh->set_delivery_url( $delivery );
+                                $wh->set_status( 'active' );
+                                $wh->set_api_version( 'wp_api_v3' );
+                                if ( $secret ) {
+                                        $wh->set_secret( $secret );
+                                }
+                                $wh->save();
+                                $log[] = 'Created webhook ' . $topic;
+                        }
+                }
+        }
+
+        ccpatio_hub_ensure_us_shipping_method();
+        $log[] = 'US zone ccpatio_hub_shipping attached.';
+
+        // Clear trashed FIN-* SKU collisions.
+        $cleared = 0;
+        if ( function_exists( 'wc_get_products' ) ) {
+                $trashed = wc_get_products(
+                        array(
+                                'status' => 'trash',
+                                'limit'  => 100,
+                                'return' => 'objects',
+                        )
+                );
+                foreach ( $trashed as $p ) {
+                        $sku = method_exists( $p, 'get_sku' ) ? (string) $p->get_sku() : '';
+                        if ( 0 === strpos( strtoupper( $sku ), 'FIN-' ) ) {
+                                $p->set_sku( '' );
+                                $p->save();
+                                if ( method_exists( $p, 'delete' ) ) {
+                                        $p->delete( true );
+                                }
+                                $cleared++;
+                        }
+                }
+        }
+        $log[] = 'Cleared ' . $cleared . ' trashed FIN-* SKU collision(s).';
+
+        // Connectivity probes (local outbound — works even if staging blocks inbound REST).
+        $health = wp_remote_get( $hub . '/api/health', array( 'timeout' => 8 ) );
+        $health_ok = ! is_wp_error( $health ) && (int) wp_remote_retrieve_response_code( $health ) < 500;
+        $log[] = 'Hub /api/health: ' . ( $health_ok ? 'OK' : 'FAIL' );
+        $storage = wp_remote_get( 'https://nnvxmrwazvxuojgvzxrz.supabase.co/storage/v1/object/public/', array( 'timeout' => 8 ) );
+        // Any non-transport response proves DNS/TLS reachability to Supabase Storage.
+        $storage_ok = ! is_wp_error( $storage );
+        $log[] = 'Supabase Storage probe: ' . ( $storage_ok ? 'reachable' : 'unreachable' );
+
+        wp_send_json_success( array( 'message' => implode( "\\n", $log ) ) );
+}
+
+/**
+ * Resolve APF / ACF finish selection → canonical Katana SKU order line meta.
+ * PHP 7.4–8.3 safe.
+ *
+ * @param WC_Order_Item_Product $item
+ * @param string                $cart_item_key
+ * @param array                 $values
+ * @param WC_Order              $order
+ */
+function ccpatio_hub_stamp_finish_skus( $item, $cart_item_key, $values, $order ) {
+        $map = get_option( 'ccpatio_hub_finish_map', array() );
+        if ( ! is_array( $map ) ) {
+                $map = array();
+        }
+        $candidates = array();
+        if ( isset( $values['wapf'] ) && is_array( $values['wapf'] ) ) {
+                foreach ( $values['wapf'] as $w ) {
+                        if ( is_array( $w ) && isset( $w['value'] ) ) {
+                                $candidates[] = array(
+                                        'label' => isset( $w['label'] ) ? (string) $w['label'] : ( isset( $w['name'] ) ? (string) $w['name'] : '' ),
+                                        'value' => (string) $w['value'],
+                                );
+                        } elseif ( is_string( $w ) ) {
+                                $candidates[] = array( 'label' => '', 'value' => $w );
+                        }
+                }
+        }
+        if ( isset( $values['addons'] ) && is_array( $values['addons'] ) ) {
+                foreach ( $values['addons'] as $a ) {
+                        if ( is_array( $a ) ) {
+                                $candidates[] = array(
+                                        'label' => isset( $a['name'] ) ? (string) $a['name'] : ( isset( $a['key'] ) ? (string) $a['key'] : '' ),
+                                        'value' => isset( $a['value'] ) ? (string) $a['value'] : '',
+                                );
+                        }
+                }
+        }
+        if ( is_object( $item ) && method_exists( $item, 'get_meta_data' ) ) {
+                foreach ( $item->get_meta_data() as $meta ) {
+                        if ( ! is_object( $meta ) ) {
+                                continue;
+                        }
+                        $data = method_exists( $meta, 'get_data' ) ? $meta->get_data() : array();
+                        $candidates[] = array(
+                                'label' => isset( $data['key'] ) ? (string) $data['key'] : '',
+                                'value' => isset( $data['value'] ) ? ( is_scalar( $data['value'] ) ? (string) $data['value'] : '' ) : '',
+                        );
+                }
+        }
+
+        $cushion = '';
+        $frame   = '';
+        $table   = '';
+        foreach ( $candidates as $c ) {
+                $label = strtolower( $c['label'] );
+                $val   = trim( $c['value'] );
+                if ( '' === $val ) {
+                        continue;
+                }
+                $resolved = ccpatio_hub_resolve_finish_sku( $val, $map );
+                $slot     = ccpatio_hub_guess_finish_slot( $label, $resolved );
+                if ( 'cushion' === $slot && ! $cushion ) {
+                        $cushion = $resolved ? $resolved : $val;
+                } elseif ( 'frame' === $slot && ! $frame ) {
+                        $frame = $resolved ? $resolved : $val;
+                } elseif ( 'tabletop' === $slot && ! $table ) {
+                        $table = $resolved ? $resolved : $val;
+                }
+        }
+        if ( $cushion ) {
+                $item->add_meta_data( '_ccpatio_cushion_sku', strtoupper( $cushion ), true );
+        }
+        if ( $frame ) {
+                $item->add_meta_data( '_ccpatio_frame_sku', strtoupper( $frame ), true );
+        }
+        if ( $table ) {
+                $item->add_meta_data( '_ccpatio_tabletop_sku', strtoupper( $table ), true );
+        }
+        unset( $cart_item_key, $order );
+}
+
+function ccpatio_hub_guess_finish_slot( $label, $sku ) {
+        $u = strtoupper( (string) $sku );
+        if ( 0 === strpos( $u, 'FAB-' ) ) {
+                return 'cushion';
+        }
+        if ( 0 === strpos( $u, 'DKT-' ) || 0 === strpos( $u, 'DEC-' ) ) {
+                return 'tabletop';
+        }
+        if ( 0 === strpos( $u, 'PWD-' ) || 0 === strpos( $u, 'MET-' ) ) {
+                return 'frame';
+        }
+        if ( preg_match( '/cushion|pillow|fabric|sunbrella|ultraleather/', $label ) ) {
+                return 'cushion';
+        }
+        if ( preg_match( '/dekton|tabletop|table.?top|stone/', $label ) ) {
+                return 'tabletop';
+        }
+        if ( preg_match( '/powder|frame|finish|coat/', $label ) ) {
+                return 'frame';
+        }
+        return '';
+}
+
+function ccpatio_hub_resolve_finish_sku( $raw, $map ) {
+        $raw = trim( (string) $raw );
+        if ( '' === $raw ) {
+                return '';
+        }
+        if ( preg_match( '/\\b((?:FAB|PWD|MET|DKT|DEC)-[A-Z0-9-]+)\\b/i', $raw, $m ) ) {
+                return strtoupper( $m[1] );
+        }
+        $lower = strtolower( $raw );
+        foreach ( (array) $map as $row ) {
+                if ( ! is_array( $row ) || empty( $row['sku'] ) ) {
+                        continue;
+                }
+                $sku = strtoupper( (string) $row['sku'] );
+                if ( strtolower( $sku ) === $lower ) {
+                        return $sku;
+                }
+                if ( ! empty( $row['display_name'] ) && strtolower( (string) $row['display_name'] ) === $lower ) {
+                        return $sku;
+                }
+                if ( ! empty( $row['vendor_sku'] ) && strtolower( (string) $row['vendor_sku'] ) === $lower ) {
+                        return $sku;
+                }
+                if ( ! empty( $row['sku_aliases'] ) && is_array( $row['sku_aliases'] ) ) {
+                        foreach ( $row['sku_aliases'] as $alias ) {
+                                if ( strtolower( (string) $alias ) === $lower ) {
+                                        return $sku;
+                                }
+                        }
+                }
+                // Short label match e.g. "Gray" / "Aura 15"
+                $dn = isset( $row['display_name'] ) ? strtolower( (string) $row['display_name'] ) : '';
+                if ( $dn && ( $dn === $lower || false !== strpos( $dn, $lower ) || false !== strpos( $lower, $dn ) ) ) {
+                        return $sku;
+                }
+        }
+        return '';
+}
 `;
+
 
 export const CCPATIO_HUB_SHIPPING_README = `=== CC Patio Hub Shipping ===
 Contributors: ccpatio
 Requires at least: 5.8
 Tested up to: 6.7
 Requires PHP: 7.4
-Stable tag: 1.1.0
+Stable tag: 1.2.0
 License: Proprietary
 
-Bridges WooCommerce checkout shipping to Hub Middleware (https://hub.ccpatio.com/api/shipping/quote)
-AND provides WooCommerce → CC Patio Hub Sync (1-Click Pull & Sync from /api/ecommerce/woo-pull-feed).
+Bridges WooCommerce checkout shipping to Hub Middleware (https://hub.ccpatio.com/api/shipping/quote),
+provides WooCommerce → CC Patio Hub Sync (1-Click Pull & Sync), local 1-Click Auto-Configure Store,
+and APF → canonical Katana SKU order-meta guard (_ccpatio_cushion_sku / _ccpatio_frame_sku / _ccpatio_tabletop_sku).
 
 == Setup ==
 1. Upload and activate this plugin on ccpatiodev2.primeview.com (and production Woo).
-2. WooCommerce → Settings → Shipping → add "CC Patio Hub Freight" to your zones.
-3. Set Hub URL = https://hub.ccpatio.com
-4. Set Shared secret = same value as Hub WOO_SHIPPING_QUOTE_SECRET (or WOOCOMMERCE_WEBHOOK_SECRET).
-5. WooCommerce → CC Patio Hub Sync → Pull & Sync Certified Finishes + Products from CC Patio Hub.
+2. Activation auto-sets lbs/in/calc_taxes and attaches CC Patio Hub Freight to the US zone when possible.
+3. Authenticated Hub downloads pre-bake Hub URL + shared secret (still editable under WooCommerce → CC Patio Hub Sync).
+4. Click "1-Click Auto-Configure Store Settings, Webhooks, Shipping Zone & TaxJar Flags".
+5. Click "Pull & Sync Certified Finishes + Products from CC Patio Hub".
 6. Enable TaxJar Professional in WooCommerce. Ship-from = Phoenix factory (85043). Nexus = AZ Scottsdale + CA Solana Beach.
 7. Do NOT connect QuickBooks Online inside TaxJar — Hub passes exact TaxJar totals into QBO.
 
@@ -598,11 +1039,27 @@ AND provides WooCommerce → CC Patio Hub Sync (1-Click Pull & Sync from /api/ec
 * $0 showroom pickup uses taxes => false.
 * Responses cache 900s in WC session + transient keyed by ccp_ship_{md5}.
 * If Hub is unreachable, an emergency fallback rate (default $395) keeps checkout alive.
-* Catalog pull respects overwrite_legacy_media when Hub holds certified high-res media.
+* Catalog pull respects overwrite_legacy_media; big_image_size_threshold is disabled during Hub sideloads (2048×2048).
+* Auto-Configure runs entirely inside WP Admin (firewall-proof when staging blocks inbound REST from Vercel).
 `;
 
-export function buildCcpatioHubShippingZip(): Buffer {
-  const php = Buffer.from(CCPATIO_HUB_SHIPPING_PHP, "utf8");
+export function applyBakePlaceholders(php: string, bake?: HubShippingZipBakeOptions): string {
+  const hub = (bake?.hubUrl ?? "https://hub.ccpatio.com").trim() || "https://hub.ccpatio.com";
+  const secret = (bake?.sharedSecret ?? "").trim();
+  const token = (bake?.pullToken ?? "").trim();
+  return php
+    .replaceAll(BAKE_HUB_URL, hub.replace(/\\/g, "\\\\").replace(/'/g, "\\'"))
+    .replaceAll(BAKE_SHARED_SECRET, secret.replace(/\\/g, "\\\\").replace(/'/g, "\\'"))
+    .replaceAll(BAKE_PULL_TOKEN, token.replace(/\\/g, "\\\\").replace(/'/g, "\\'"));
+}
+
+/** Baked PHP source for authenticated downloads (pre-zip). */
+export function buildCcpatioHubShippingPhp(bake?: HubShippingZipBakeOptions): string {
+  return applyBakePlaceholders(CCPATIO_HUB_SHIPPING_PHP, bake);
+}
+
+export function buildCcpatioHubShippingZip(bake?: HubShippingZipBakeOptions): Buffer {
+  const php = Buffer.from(buildCcpatioHubShippingPhp(bake), "utf8");
   const readme = Buffer.from(CCPATIO_HUB_SHIPPING_README, "utf8");
   return buildLocalAndCentral([
     { name: PHP_PATH, data: php },
@@ -632,5 +1089,23 @@ export function hubShippingPhpHasCatalogSyncBridge(php = CCPATIO_HUB_SHIPPING_PH
     php.includes("ccpatio_hub_sync_render_page") &&
     php.includes("Pull & Sync Certified Finishes + Products from CC Patio Hub") &&
     php.includes("/api/ecommerce/woo-pull-feed")
+  );
+}
+
+/** True when zip PHP includes Auto-Configure + APF guard + 2048px sideload protection. */
+export function hubShippingPhpHasAutoProvisionAndApfGuard(
+  php = applyBakePlaceholders(CCPATIO_HUB_SHIPPING_PHP),
+): boolean {
+  return (
+    hubShippingPhpHasCatalogSyncBridge(php) &&
+    php.includes("1-Click Auto-Configure Store Settings, Webhooks, Shipping Zone & TaxJar Flags") &&
+    php.includes("ccpatio_hub_auto_configure_ajax") &&
+    php.includes("ccpatio_hub_stamp_finish_skus") &&
+    php.includes("_ccpatio_cushion_sku") &&
+    php.includes("_ccpatio_frame_sku") &&
+    php.includes("_ccpatio_tabletop_sku") &&
+    php.includes("big_image_size_threshold") &&
+    php.includes("register_activation_hook") &&
+    php.includes("ccpatio_hub_finish_map")
   );
 }

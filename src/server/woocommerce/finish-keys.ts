@@ -51,12 +51,18 @@ export const FINISH_RULES: Readonly<Record<FinishSlot, FinishRule>> = {
 export const FINISH_KEY_ALIASES: Readonly<Record<string, FinishSlot>> = {
   fabric_sku: "fabric",
   frame_material: "frame",
+  // Canonical Hub APF guard meta (stamped by ccpatio-hub-shipping checkout hook).
+  // Leading underscores are stripped by normalizeFinishKey → ccpatio_*_sku.
+  // ccpatio_frame_sku is slotted by SKU prefix in line-specs (PWD→powder_coat, MET→frame).
+  ccpatio_cushion_sku: "fabric",
+  ccpatio_tabletop_sku: "dekton",
   // Human APF fabric labels
   select_fabric: "fabric",
   choose_fabric: "fabric",
   fabric_swatch: "fabric",
   cushion_fabric: "fabric",
   "cushion-fabric": "fabric",
+  cushion: "fabric",
   // Human APF powder labels
   select_powder_coat: "powder_coat",
   choose_powder_coat: "powder_coat",
@@ -73,6 +79,12 @@ export const FINISH_KEY_ALIASES: Readonly<Record<string, FinishSlot>> = {
   frame_type: "frame",
   "frame-type": "frame",
   metal: "frame",
+  // Human APF dekton / tabletop labels
+  select_dekton: "dekton",
+  choose_dekton: "dekton",
+  tabletop: "dekton",
+  dekton_top: "dekton",
+  "dekton-top": "dekton",
 };
 
 /** Placeholder SKUs B1 knows how to bind. Any other `RM-*-GENERIC` in a recipe is unsupported. */

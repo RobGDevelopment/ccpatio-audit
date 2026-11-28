@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState, useTransition } from "react";
-import { Download, Loader2, Package, Truck } from "lucide-react";
+import { Download, Loader2, Package, ShieldCheck, Truck } from "lucide-react";
 
 export type ShippingSimulatorSku = {
   sku: string;
@@ -30,11 +30,44 @@ type QuoteResponse = {
   error?: string;
 };
 
+type ProvisionCheckStatus = "ready" | "needs_fix" | "blocked";
+
+type ProvisionCheckRow = {
+  id: string;
+  label: string;
+  status: ProvisionCheckStatus;
+  detail: string;
+};
+
+type ProvisionResponse = {
+  ok?: boolean;
+  mode?: string;
+  applied?: boolean;
+  blockedByWpHttp500?: boolean;
+  checks?: ProvisionCheckRow[];
+  remediations?: string[];
+  errors?: string[];
+  error?: string;
+  erpLocksIntact?: { DOWNSTREAM_MUTATIONS?: string; WOO_LEDGER_MODE?: string };
+};
+
 const ZIP_PRESETS = [
   { label: "85254 Scottsdale", postcode: "85254", state: "AZ", city: "Scottsdale" },
   { label: "92075 Solana Beach", postcode: "92075", state: "CA", city: "Solana Beach" },
   { label: "10001 New York", postcode: "10001", state: "NY", city: "New York" },
 ] as const;
+
+const STATUS_STYLES: Record<ProvisionCheckStatus, string> = {
+  ready: "bg-emerald-500/15 text-emerald-300 ring-emerald-500/30",
+  needs_fix: "bg-amber-500/15 text-amber-200 ring-amber-500/30",
+  blocked: "bg-rose-500/15 text-rose-300 ring-rose-500/30",
+};
+
+const STATUS_LABELS: Record<ProvisionCheckStatus, string> = {
+  ready: "Green Ready",
+  needs_fix: "Amber Needs Auto-Fix",
+  blocked: "Red Blocked by WP HTTP 500",
+};
 
 type Props = {
   /** Partner handoff token OR empty when GHL embed cookie/header auth is enough. */
@@ -66,6 +99,10 @@ export default function ShippingTaxjarConsole({
   const [result, setResult] = useState<QuoteResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [jsonOpen, setJsonOpen] = useState(false);
+  const [provisionBusy, startProvision] = useTransition();
+  const [provision, setProvision] = useState<ProvisionResponse | null>(null);
+  const [provisionError, setProvisionError] = useState<string | null>(null);
+  const [archiveLegacy, setArchiveLegacy] = useState(false);
 
   useEffect(() => {
     if (!sku && skuOptions[0]?.sku) setSku(skuOptions[0].sku);
@@ -89,28 +126,36 @@ export default function ShippingTaxjarConsole({
     };
   }, [customZip, presetIdx]);
 
+  function authHeaders(): Record<string, string> {
+    const headers: Record<string, string> = {
+      "Content-Type": "application/json",
+      Accept: "application/json",
+    };
+    if (partnerToken) {
+      headers["X-CCPatio-Partner-Token"] = partnerToken;
+    }
+    if (embedToken) {
+      headers["x-ccpatio-embed-token"] = embedToken;
+    }
+    return headers;
+  }
+
+  function authQuery(): string {
+    const qs = new URLSearchParams();
+    if (partnerToken) qs.set("token", partnerToken);
+    if (embedToken) qs.set("embedToken", embedToken);
+    return qs.toString();
+  }
+
   function simulate() {
     setError(null);
     start(async () => {
       try {
-        const headers: Record<string, string> = {
-          "Content-Type": "application/json",
-          Accept: "application/json",
-        };
-        if (partnerToken) {
-          headers["X-CCPatio-Partner-Token"] = partnerToken;
-        }
-        if (embedToken) {
-          headers["x-ccpatio-embed-token"] = embedToken;
-        }
-        const qs = new URLSearchParams();
-        if (partnerToken) qs.set("token", partnerToken);
-        if (embedToken) qs.set("embedToken", embedToken);
-        const q = qs.toString();
+        const q = authQuery();
         const url = q ? `/api/shipping/quote?${q}` : "/api/shipping/quote";
         const res = await fetch(url, {
           method: "POST",
-          headers,
+          headers: authHeaders(),
           credentials: "include",
           body: JSON.stringify({
             currency: "USD",
@@ -128,6 +173,40 @@ export default function ShippingTaxjarConsole({
       } catch (e) {
         setResult(null);
         setError(e instanceof Error ? e.message : "Quote request failed");
+      }
+    });
+  }
+
+  function runProvision(mode: "audit" | "apply") {
+    setProvisionError(null);
+    startProvision(async () => {
+      try {
+        const q = authQuery();
+        const url = q ? `/api/ecommerce/woo-provision?${q}` : "/api/ecommerce/woo-provision";
+        const body: Record<string, unknown> = { mode };
+        if (mode === "apply") {
+          body.confirmLiveStoreProvision = true;
+          body.archiveLegacyNonAluminum = archiveLegacy;
+        }
+        const res = await fetch(url, {
+          method: "POST",
+          headers: authHeaders(),
+          credentials: "include",
+          body: JSON.stringify(body),
+        });
+        const json = (await res.json()) as ProvisionResponse;
+        if (res.status === 401) {
+          setProvision(null);
+          setProvisionError("unauthorized");
+          return;
+        }
+        setProvision(json);
+        if (json.error && !json.checks) {
+          setProvisionError(json.error);
+        }
+      } catch (e) {
+        setProvision(null);
+        setProvisionError(e instanceof Error ? e.message : "Provision request failed");
       }
     });
   }
@@ -182,6 +261,86 @@ export default function ShippingTaxjarConsole({
         </li>
         <li>Do NOT connect QuickBooks Online inside TaxJar — Hub passes exact TaxJar totals to QBO.</li>
       </ol>
+
+      <div
+        className="mt-5 rounded-xl border border-amber-500/20 bg-[#0b0f17] p-4"
+        data-testid={`${testIdPrefix}-store-readiness`}
+      >
+        <h3
+          className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-amber-200/90"
+          data-testid={`${testIdPrefix}-store-readiness-heading`}
+        >
+          <ShieldCheck className="h-3.5 w-3.5" />
+          WooCommerce Store Readiness &amp; 1-Click Auto-Provision
+        </h3>
+        <p className="mt-1 text-[11px] text-slate-400">
+          Read-only audit first. Auto-configure requires explicit confirmation and never flips{" "}
+          <code className="text-slate-300">DOWNSTREAM_MUTATIONS</code> / ledger modes.
+        </p>
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            data-testid={`${testIdPrefix}-audit-store`}
+            onClick={() => runProvision("audit")}
+            disabled={provisionBusy}
+            className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-slate-800 px-3 text-xs font-semibold text-slate-100 ring-1 ring-white/10 hover:bg-slate-700 disabled:opacity-50"
+          >
+            {provisionBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
+            1. Run Store Readiness Audit (Read-Only)
+          </button>
+          <button
+            type="button"
+            data-testid={`${testIdPrefix}-apply-store`}
+            onClick={() => runProvision("apply")}
+            disabled={provisionBusy}
+            className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-amber-500 px-3 text-xs font-semibold text-slate-950 hover:bg-amber-400 disabled:opacity-50"
+          >
+            {provisionBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
+            2. Auto-Configure WooCommerce Store Now
+          </button>
+          <label
+            className="inline-flex h-9 cursor-pointer items-center gap-2 rounded-lg px-2 text-[11px] text-slate-300"
+            data-testid={`${testIdPrefix}-archive-legacy`}
+          >
+            <input
+              type="checkbox"
+              checked={archiveLegacy}
+              onChange={(e) => setArchiveLegacy(e.target.checked)}
+              className="h-3.5 w-3.5 rounded border-slate-600 bg-slate-900 text-amber-500"
+            />
+            Set legacy non-aluminum / teak posts to Draft
+          </label>
+        </div>
+        {provisionError ? (
+          <p className="mt-2 text-xs text-rose-300" data-testid={`${testIdPrefix}-provision-error`}>
+            {provisionError}
+          </p>
+        ) : null}
+        {provision?.checks?.length ? (
+          <ul
+            className="mt-3 space-y-1.5"
+            data-testid={`${testIdPrefix}-provision-matrix`}
+          >
+            {provision.checks.map((row) => (
+              <li
+                key={row.id}
+                className="flex flex-wrap items-start justify-between gap-2 rounded-lg border border-white/5 bg-black/20 px-2.5 py-1.5"
+                data-testid={`${testIdPrefix}-check-${row.id}`}
+              >
+                <div className="min-w-0 flex-1">
+                  <p className="text-[11px] font-semibold text-slate-200">{row.label}</p>
+                  <p className="text-[10px] text-slate-500">{row.detail}</p>
+                </div>
+                <span
+                  className={`shrink-0 rounded px-2 py-0.5 text-[10px] font-semibold ring-1 ${STATUS_STYLES[row.status]}`}
+                >
+                  {STATUS_LABELS[row.status]}
+                </span>
+              </li>
+            ))}
+          </ul>
+        ) : null}
+      </div>
 
       <div
         className="mt-5 rounded-xl border border-white/10 bg-[#0b0f17] p-4"

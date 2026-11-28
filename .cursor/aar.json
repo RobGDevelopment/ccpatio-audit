@@ -1,72 +1,36 @@
 {
-  "phase_id": "woo-zero-code-push-and-ui-sizing",
+  "phase_id": "woo-auto-provision-and-apf-guard",
   "base_ref": "HEAD",
-  "blast_radius": 22,
+  "blast_radius": 13,
   "counts": {
-    "files": 22,
-    "tracked": 12,
-    "untracked": 10,
-    "insertions": 925,
-    "deletions": 190
+    "files": 13,
+    "tracked": 9,
+    "untracked": 4,
+    "insertions": 776,
+    "deletions": 102
   },
   "files": [
     {
       "status": "??",
-      "path": "src/app/api/ecommerce/woo-pull-feed/route.ts",
+      "path": "src/app/api/ecommerce/woo-provision/route.ts",
       "insertions": 0,
       "deletions": 0
     },
     {
       "status": "??",
-      "path": "src/app/embed/admin/master-catalog/ecommerce/NewStorefrontProductModal.tsx",
+      "path": "src/server/ecommerce/woo-store-provisioner.ts",
       "insertions": 0,
       "deletions": 0
     },
     {
       "status": "??",
-      "path": "src/app/embed/admin/master-catalog/ecommerce/WebsiteFamilyCards.tsx",
+      "path": "tests/e2e/woo-auto-provision-and-apf-guard.spec.ts",
       "insertions": 0,
       "deletions": 0
     },
     {
       "status": "??",
-      "path": "src/server/ecommerce/pattern-repeat-ui.ts",
-      "insertions": 0,
-      "deletions": 0
-    },
-    {
-      "status": "??",
-      "path": "src/server/ecommerce/storefront-product-mint-pure.ts",
-      "insertions": 0,
-      "deletions": 0
-    },
-    {
-      "status": "??",
-      "path": "src/server/ecommerce/storefront-product-mint.ts",
-      "insertions": 0,
-      "deletions": 0
-    },
-    {
-      "status": "??",
-      "path": "src/server/ecommerce/website-families.ts",
-      "insertions": 0,
-      "deletions": 0
-    },
-    {
-      "status": "??",
-      "path": "src/server/ecommerce/woo-pull-feed.ts",
-      "insertions": 0,
-      "deletions": 0
-    },
-    {
-      "status": "??",
-      "path": "tests/e2e/woo-zero-code-push-and-ui-sizing.spec.ts",
-      "insertions": 0,
-      "deletions": 0
-    },
-    {
-      "status": "??",
-      "path": "tests/woo-zero-code-push-and-ui-sizing.test.ts",
+      "path": "tests/woo-auto-provision-and-apf-guard.test.ts",
       "insertions": 0,
       "deletions": 0
     },
@@ -74,7 +38,7 @@
       "status": "M",
       "path": ".cursor/phase.lock",
       "insertions": 4,
-      "deletions": 8
+      "deletions": 4
     },
     {
       "status": "M",
@@ -85,76 +49,52 @@
     {
       "status": "M",
       "path": "BUILD_PLAN.md",
-      "insertions": 40,
-      "deletions": 54
+      "insertions": 39,
+      "deletions": 40
     },
     {
       "status": "M",
-      "path": "src/app/api/ecommerce/portal-staging-push/route.ts",
-      "insertions": 21,
-      "deletions": 3
-    },
-    {
-      "status": "M",
-      "path": "src/app/api/ecommerce/woo-sync/route.ts",
-      "insertions": 71,
-      "deletions": 7
-    },
-    {
-      "status": "M",
-      "path": "src/app/embed/admin/master-catalog/actions.ts",
-      "insertions": 86,
-      "deletions": 7
-    },
-    {
-      "status": "M",
-      "path": "src/app/embed/admin/master-catalog/ecommerce/EcommerceCertificationPortal.tsx",
-      "insertions": 202,
-      "deletions": 65
-    },
-    {
-      "status": "M",
-      "path": "src/app/embed/admin/master-catalog/ecommerce/IntakeMediaStudio.tsx",
-      "insertions": 77,
-      "deletions": 11
-    },
-    {
-      "status": "M",
-      "path": "src/app/partner/primeview-handoff/PartnerHandoffClient.tsx",
-      "insertions": 168,
-      "deletions": 14
+      "path": "src/app/api/partner/primeview-handoff/shipping-plugin/route.ts",
+      "insertions": 9,
+      "deletions": 1
     },
     {
       "status": "M",
       "path": "src/components/shipping/ShippingTaxjarConsole.tsx",
-      "insertions": 9,
-      "deletions": 8
+      "insertions": 175,
+      "deletions": 16
     },
     {
       "status": "M",
-      "path": "src/server/ecommerce/portal-readiness.ts",
-      "insertions": 27,
-      "deletions": 5
+      "path": "src/server/ecommerce/woo-pull-feed.ts",
+      "insertions": 9,
+      "deletions": 0
     },
     {
       "status": "M",
       "path": "src/server/shipping/woo-shipping-plugin-zip.ts",
-      "insertions": 218,
-      "deletions": 6
+      "insertions": 511,
+      "deletions": 36
+    },
+    {
+      "status": "M",
+      "path": "src/server/woocommerce/finish-keys.ts",
+      "insertions": 12,
+      "deletions": 0
+    },
+    {
+      "status": "M",
+      "path": "src/server/woocommerce/line-specs.ts",
+      "insertions": 15,
+      "deletions": 3
     }
   ],
   "untracked": [
-    "src/app/api/ecommerce/woo-pull-feed/route.ts",
-    "src/app/embed/admin/master-catalog/ecommerce/NewStorefrontProductModal.tsx",
-    "src/app/embed/admin/master-catalog/ecommerce/WebsiteFamilyCards.tsx",
-    "src/server/ecommerce/pattern-repeat-ui.ts",
-    "src/server/ecommerce/storefront-product-mint-pure.ts",
-    "src/server/ecommerce/storefront-product-mint.ts",
-    "src/server/ecommerce/website-families.ts",
-    "src/server/ecommerce/woo-pull-feed.ts",
-    "tests/e2e/woo-zero-code-push-and-ui-sizing.spec.ts",
-    "tests/woo-zero-code-push-and-ui-sizing.test.ts"
+    "src/app/api/ecommerce/woo-provision/route.ts",
+    "src/server/ecommerce/woo-store-provisioner.ts",
+    "tests/e2e/woo-auto-provision-and-apf-guard.spec.ts",
+    "tests/woo-auto-provision-and-apf-guard.test.ts"
   ],
-  "file_list_sha256": "0cf83a2c54337f06b6571b2542234968022e27a1f942d5f9ceed76977c60977b",
+  "file_list_sha256": "2ffca1fbf10b787bf396a1fe836818b295a62a8a98b976b06a170be5d5f207fa",
   "notes": "catalog-dims-pills-ssot-and-mia-resolution: SSOT titles+build dims+Mia queue+pills. Backup 2.4MB; hydrate titlesSeeded/derived+dims+freight; unit tare never 45; 27 photoshoot bound; Needs Mia Resolution open=6; qa:lifecycle 0; shipping vitest non-regress. QCA CERTIFIED."
 }
