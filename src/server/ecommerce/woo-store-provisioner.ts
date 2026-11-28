@@ -56,6 +56,8 @@ export type WooProvisionInput = {
   mode: WooProvisionMode;
   confirmLiveStoreProvision?: boolean;
   archiveLegacyNonAluminum?: boolean;
+  /** Canonical FIN-* SKUs that belong as Variable Family child variations (not standalone Simple). */
+  childVariationSkus?: Iterable<string>;
 };
 
 export type WooSoftResponse = {
@@ -98,15 +100,65 @@ export function wooAttributeSlug(name: string): string {
   return slugifyAttr(name);
 }
 
+/** True for localhost / loopback / private-dev hosts that must never receive Woo webhooks. */
+export function isEphemeralOrLocalOrigin(origin: string): boolean {
+  const raw = origin.trim().toLowerCase();
+  if (!raw) return true;
+  try {
+    const withProto = raw.startsWith("http") ? raw : `https://${raw}`;
+    const u = new URL(withProto);
+    const host = u.hostname.toLowerCase();
+    if (host === "localhost" || host === "127.0.0.1" || host === "0.0.0.0") return true;
+    if (host.endsWith(".vercel.app")) return true;
+    if (host.endsWith(".local") || host.endsWith(".internal")) return true;
+    return false;
+  } catch {
+    return true;
+  }
+}
+
+/**
+ * Canonical Hub webhook delivery URL for live Woo cutover.
+ * NEVER uses VERCEL_URL (*.vercel.app) or localhost — those break on redeploy / Deployment Protection.
+ * Priority: CCPATIO_HUB_PUBLIC_URL → NEXT_PUBLIC_APP_URL (only if custom HTTPS) → PRODUCTION_WOO_WEBHOOK_URL.
+ */
 export function resolveHubWebhookDeliveryUrl(
   env: NodeJS.Dict<string> = process.env,
 ): string {
-  const origin = (env.NEXT_PUBLIC_APP_URL || env.VERCEL_URL || "").trim();
-  if (origin) {
+  const candidates = [
+    (env.CCPATIO_HUB_PUBLIC_URL || "").trim(),
+    (env.NEXT_PUBLIC_APP_URL || "").trim(),
+  ];
+  for (const origin of candidates) {
+    if (!origin || isEphemeralOrLocalOrigin(origin)) continue;
     const base = origin.startsWith("http") ? origin : `https://${origin}`;
+    if (!base.toLowerCase().startsWith("https://")) continue;
     return `${base.replace(/\/$/, "")}/api/webhooks/woocommerce`;
   }
   return PRODUCTION_WOO_WEBHOOK_URL;
+}
+
+export function normalizeWebhookDeliveryUrl(url: string): string {
+  return url.trim().replace(/\/$/, "").toLowerCase();
+}
+
+/** Any delivery URL pointing at Hub's Woo webhook path (any host). */
+export function isHubWebhookCandidate(url: string): boolean {
+  try {
+    const withProto = url.trim().startsWith("http") ? url.trim() : `https://${url.trim()}`;
+    const path = new URL(withProto).pathname.replace(/\/$/, "").toLowerCase();
+    return path === "/api/webhooks/woocommerce" || path.endsWith("/api/webhooks/woocommerce");
+  } catch {
+    return /\/api\/webhooks\/woocommerce\/?$/i.test(url.trim());
+  }
+}
+
+/** Exact match against the canonical Hub delivery URL (host + path). */
+export function hasExactCanonicalDeliveryUrl(
+  url: string,
+  hubWebhookUrl: string,
+): boolean {
+  return normalizeWebhookDeliveryUrl(url) === normalizeWebhookDeliveryUrl(hubWebhookUrl);
 }
 
 export function resolveFactoryShipFrom(env: NodeJS.Dict<string> = process.env): {
@@ -150,12 +202,6 @@ function pluginActive(plugins: unknown, needle: string): boolean {
     }
   }
   return false;
-}
-
-function deliveryMatchesHub(deliveryUrl: string, hubUrl: string): boolean {
-  const a = deliveryUrl.trim().replace(/\/$/, "").toLowerCase();
-  const b = hubUrl.trim().replace(/\/$/, "").toLowerCase();
-  return a === b || a.includes("/api/webhooks/woocommerce");
 }
 
 /** Soft Woo REST call — never throws; captures HTML 500 fatals. */
@@ -273,16 +319,68 @@ function parseWebhooks(json: unknown): WebhookRecord[] {
     .filter((x): x is WebhookRecord => Boolean(x));
 }
 
-type ProductHit = {
+export type ProductHit = {
   id: number;
   sku: string;
   status: string;
   type: string;
   parent_id: number;
   name: string;
+  meta_data: Array<{ key: string; value: unknown }>;
 };
 
-function parseProducts(json: unknown): ProductHit[] {
+export type Wp3dMeta = {
+  glbUrl: string | null;
+  usdzUrl: string | null;
+  videoUrl: string | null;
+};
+
+const WP_3D_GLB_KEYS = [
+  "_ccpatio_glb_url",
+  "acf_3d_model_glb_url",
+  "glb_url",
+  "model_3d_url",
+  "model_3d_glb_url",
+] as const;
+const WP_3D_USDZ_KEYS = [
+  "_ccpatio_usdz_url",
+  "acf_3d_model_usdz_url",
+  "usdz_url",
+  "model_3d_usdz_url",
+] as const;
+const WP_3D_VIDEO_KEYS = ["_ccpatio_product_video_url", "product_video_url"] as const;
+
+function metaValueString(value: unknown): string | null {
+  if (typeof value === "string" && value.trim()) return value.trim();
+  if (value && typeof value === "object" && "url" in (value as object)) {
+    const u = (value as { url?: unknown }).url;
+    if (typeof u === "string" && u.trim()) return u.trim();
+  }
+  return null;
+}
+
+/** Pull non-empty 3D URLs from Woo product/variation meta_data (and ACF .glb string values). */
+export function extractWp3dMeta(
+  metaData: Array<{ key: string; value: unknown }> | undefined | null,
+): Wp3dMeta {
+  const rows = Array.isArray(metaData) ? metaData : [];
+  let glbUrl: string | null = null;
+  let usdzUrl: string | null = null;
+  let videoUrl: string | null = null;
+  for (const row of rows) {
+    const key = String(row.key ?? "");
+    const val = metaValueString(row.value);
+    if (!val) continue;
+    if (!glbUrl && (WP_3D_GLB_KEYS as readonly string[]).includes(key)) glbUrl = val;
+    if (!usdzUrl && (WP_3D_USDZ_KEYS as readonly string[]).includes(key)) usdzUrl = val;
+    if (!videoUrl && (WP_3D_VIDEO_KEYS as readonly string[]).includes(key)) videoUrl = val;
+    if (!glbUrl && /\.glb(\?|$)/i.test(val)) glbUrl = val;
+    if (!usdzUrl && /\.usdz(\?|$)/i.test(val)) usdzUrl = val;
+  }
+  return { glbUrl, usdzUrl, videoUrl };
+}
+
+export function parseProducts(json: unknown): ProductHit[] {
   if (!Array.isArray(json)) return [];
   return json
     .map((row) => {
@@ -290,19 +388,39 @@ function parseProducts(json: unknown): ProductHit[] {
       const r = row as Record<string, unknown>;
       const id = typeof r.id === "number" ? r.id : Number(r.id);
       if (!Number.isFinite(id)) return null;
+      const metaRaw = Array.isArray(r.meta_data) ? r.meta_data : [];
+      const meta_data = metaRaw
+        .filter((m): m is Record<string, unknown> => Boolean(m && typeof m === "object"))
+        .map((m) => ({
+          key: String(m.key ?? ""),
+          value: m.value,
+        }));
       return {
         id,
         sku: String(r.sku ?? "").trim().toUpperCase(),
         status: String(r.status ?? "").toLowerCase(),
         type: String(r.type ?? "simple").toLowerCase(),
-        parent_id: typeof r.parent_id === "number" ? r.parent_id : Number(r.parent_id) || 0,
+        parent_id:
+          typeof r.parent_id === "number" ? r.parent_id : Number(r.parent_id) || 0,
         name: String(r.name ?? ""),
+        meta_data,
       };
     })
     .filter((x): x is ProductHit => Boolean(x));
 }
 
-function findFinSkuCollisions(products: ProductHit[]): ProductHit[] {
+/**
+ * Flag FIN-* collisions that block Variable Family sync (`product_invalid_sku`):
+ * (a) any trash holding FIN-*, (b) duplicate FIN-* across top-level posts,
+ * (c) standalone simple/non-variable holding a Variable Family child SKU.
+ */
+export function findFinSkuCollisions(
+  products: ProductHit[],
+  childVariationSkus: Iterable<string> = [],
+): ProductHit[] {
+  const childSet = new Set(
+    [...childVariationSkus].map((s) => String(s).trim().toUpperCase()).filter(Boolean),
+  );
   const bySku = new Map<string, ProductHit[]>();
   for (const p of products) {
     if (!p.sku.startsWith("FIN-")) continue;
@@ -311,32 +429,99 @@ function findFinSkuCollisions(products: ProductHit[]): ProductHit[] {
     bySku.set(p.sku, list);
   }
   const collisions: ProductHit[] = [];
+  const seen = new Set<number>();
+  const push = (p: ProductHit) => {
+    if (seen.has(p.id)) return;
+    seen.add(p.id);
+    collisions.push(p);
+  };
+
   for (const list of bySku.values()) {
-    const trashOrOrphan = list.filter(
-      (p) =>
-        p.status === "trash" ||
-        (p.type === "simple" && p.parent_id === 0 && list.some((o) => o.id !== p.id)),
-    );
-    // Trashed FIN-* holding a SKU that also exists (or should be a variation) is a collision.
     for (const p of list) {
-      if (p.status === "trash") collisions.push(p);
-      else if (
+      if (p.status === "trash") push(p);
+    }
+    const topLevel = list.filter(
+      (p) => p.parent_id === 0 && p.status !== "trash" && p.type !== "variation",
+    );
+    if (topLevel.length > 1) {
+      for (const p of topLevel) push(p);
+    }
+    for (const p of list) {
+      if (p.status === "trash" || p.parent_id > 0 || p.type === "variation") continue;
+      if (p.type === "variable") continue;
+      if (
+        childSet.has(p.sku) &&
+        (p.type === "simple" || p.type === "external" || p.type === "grouped" || !p.type)
+      ) {
+        push(p);
+      }
+      if (
         p.type === "simple" &&
-        p.parent_id === 0 &&
         list.some((o) => o.id !== p.id && (o.type === "variation" || o.parent_id > 0))
       ) {
-        collisions.push(p);
+        push(p);
       }
-    }
-    void trashOrOrphan;
-  }
-  // Also: sole trash FIN-* that would block family sync (product_invalid_sku).
-  for (const list of bySku.values()) {
-    if (list.length === 1 && list[0]!.status === "trash") {
-      if (!collisions.some((c) => c.id === list[0]!.id)) collisions.push(list[0]!);
     }
   }
   return collisions;
+}
+
+/** Woo REST v3 `?sku=` is exact-match only — paginate full catalog instead. */
+export async function paginateWooProducts(
+  fetchFn: WooProvisionFetch,
+  opts: { status: "any" | "trash"; maxPages?: number; perPage?: number } = {
+    status: "any",
+  },
+): Promise<ProductHit[]> {
+  const maxPages = opts.maxPages ?? 10;
+  const perPage = opts.perPage ?? 100;
+  const out: ProductHit[] = [];
+  const seen = new Set<number>();
+  for (let page = 1; page <= maxPages; page += 1) {
+    const path =
+      opts.status === "trash"
+        ? `/products?status=trash&per_page=${perPage}&page=${page}`
+        : `/products?status=any&per_page=${perPage}&page=${page}`;
+    const res = await fetchFn(path);
+    const rows = parseProducts(res.json);
+    for (const p of rows) {
+      if (seen.has(p.id)) continue;
+      seen.add(p.id);
+      out.push(p);
+    }
+    if (rows.length < perPage) break;
+  }
+  return out;
+}
+
+/** Zero-loss clearance body: draft+clear SKU while stamping superseded SKU + preserved 3D meta. */
+export function buildCollisionClearBody(product: ProductHit): {
+  body: Record<string, unknown>;
+  preserved3d: Wp3dMeta;
+} {
+  const preserved3d = extractWp3dMeta(product.meta_data);
+  const meta_data: Array<{ key: string; value: string }> = [
+    { key: "_ccpatio_superseded_sku", value: product.sku },
+  ];
+  if (preserved3d.glbUrl) {
+    meta_data.push({ key: "_ccpatio_glb_url", value: preserved3d.glbUrl });
+    meta_data.push({ key: "acf_3d_model_glb_url", value: preserved3d.glbUrl });
+  }
+  if (preserved3d.usdzUrl) {
+    meta_data.push({ key: "_ccpatio_usdz_url", value: preserved3d.usdzUrl });
+    meta_data.push({ key: "acf_3d_model_usdz_url", value: preserved3d.usdzUrl });
+  }
+  if (preserved3d.videoUrl) {
+    meta_data.push({ key: "_ccpatio_product_video_url", value: preserved3d.videoUrl });
+  }
+  return {
+    preserved3d,
+    body: {
+      sku: "",
+      status: "draft",
+      meta_data,
+    },
+  };
 }
 
 function isLegacyNonAluminum(p: ProductHit): boolean {
@@ -344,9 +529,21 @@ function isLegacyNonAluminum(p: ProductHit): boolean {
   return /\bteak\b|\bwood\b|non-?aluminum|steel.?frame/i.test(hay);
 }
 
+export type WooProvisionDeps = {
+  fetch?: WooProvisionFetch;
+  env?: NodeJS.Dict<string>;
+  childVariationSkus?: Iterable<string>;
+  /** Captures 3D URLs preserved during collision clearance (for Hub backfill / variation carry). */
+  onCollisionCleared?: (hit: {
+    sku: string;
+    wooProductId: number;
+    preserved3d: Wp3dMeta;
+  }) => void | Promise<void>;
+};
+
 export async function runWooStoreProvision(
   input: WooProvisionInput,
-  deps: { fetch?: WooProvisionFetch; env?: NodeJS.Dict<string> } = {},
+  deps: WooProvisionDeps = {},
 ): Promise<WooProvisionResult> {
   const env = (deps.env ?? process.env) as NodeJS.ProcessEnv;
   const mode = input.mode === "apply" ? "apply" : "audit";
@@ -360,6 +557,8 @@ export async function runWooStoreProvision(
   const webhookSecret = (env.WOOCOMMERCE_WEBHOOK_SECRET || "").trim();
   const shippingSecret = resolveShippingQuoteSecret(env);
   const hubUrl = "https://hub.ccpatio.com";
+  const childVariationSkus =
+    input.childVariationSkus ?? deps.childVariationSkus ?? [];
 
   const checks: ProvisionCheckRow[] = [];
 
@@ -570,34 +769,71 @@ export async function runWooStoreProvision(
         const zoneId = usZone.id!;
         const methodsRes = await fetchFn(`/shipping/zones/${zoneId}/methods`);
         const methods = Array.isArray(methodsRes.json) ? methodsRes.json : [];
+        type HubMethodRow = {
+          instance_id?: number;
+          enabled?: boolean | string;
+          settings?: Record<string, { value?: unknown } | unknown>;
+        };
         const hubMethod = methods.find(
           (m) =>
             m &&
             typeof m === "object" &&
             String((m as { method_id?: unknown }).method_id ?? "") ===
               "ccpatio_hub_shipping",
-        ) as { instance_id?: number; enabled?: boolean | string } | undefined;
+        ) as HubMethodRow | undefined;
+
+        const readSetting = (key: string): string | null => {
+          const settings = hubMethod?.settings;
+          if (!settings || typeof settings !== "object") return null;
+          const raw = settings[key];
+          if (raw && typeof raw === "object" && "value" in (raw as object)) {
+            const v = (raw as { value?: unknown }).value;
+            return v == null ? null : String(v);
+          }
+          return raw == null ? null : String(raw);
+        };
+
+        const methodSettingsBody = {
+          enabled: true,
+          settings: {
+            hub_url: hubUrl,
+            shared_secret: shippingSecret,
+          },
+        };
 
         if (!hubMethod) {
           bridgeStatus = "needs_fix";
           bridgeDetail = `Plugin active but ccpatio_hub_shipping not on zone ${zoneId}`;
           if (apply) {
+            // WC REST ignores settings on POST — create with method_id only, then PUT settings.
             const attached = await fetchFn(`/shipping/zones/${zoneId}/methods`, {
               method: "POST",
-              body: {
-                method_id: "ccpatio_hub_shipping",
-                enabled: true,
-                settings: {
-                  hub_url: hubUrl,
-                  shared_secret: shippingSecret,
-                },
-              },
+              body: { method_id: "ccpatio_hub_shipping" },
             });
-            if (attached.ok) {
+            const instanceId =
+              attached.json &&
+              typeof attached.json === "object" &&
+              typeof (attached.json as { instance_id?: unknown }).instance_id === "number"
+                ? (attached.json as { instance_id: number }).instance_id
+                : null;
+            if (attached.ok && instanceId != null) {
               remediations.push(`POST zone ${zoneId} method ccpatio_hub_shipping`);
-              bridgeActions.push("attach_method");
-              bridgeStatus = "ready";
-              bridgeDetail = `US zone ${zoneId} · ccpatio_hub_shipping attached`;
+              const put = await fetchFn(
+                `/shipping/zones/${zoneId}/methods/${instanceId}`,
+                { method: "PUT", body: methodSettingsBody },
+              );
+              if (put.ok) {
+                remediations.push(
+                  `PUT zone ${zoneId} method ${instanceId} settings hub_url+shared_secret`,
+                );
+                bridgeActions.push("attach_method", "put_method_settings");
+                bridgeStatus = "ready";
+                bridgeDetail = `US zone ${zoneId} · ccpatio_hub_shipping attached + settings PUT`;
+              } else {
+                errors.push(
+                  `Failed PUT shipping method settings: HTTP ${put.status}`,
+                );
+              }
             } else {
               errors.push(`Failed attach shipping method: HTTP ${attached.status}`);
             }
@@ -605,22 +841,48 @@ export async function runWooStoreProvision(
         } else {
           const enabled =
             hubMethod.enabled === true || String(hubMethod.enabled) === "yes";
-          if (!enabled && apply && hubMethod.instance_id != null) {
-            await fetchFn(`/shipping/zones/${zoneId}/methods/${hubMethod.instance_id}`, {
-              method: "PUT",
-              body: {
-                enabled: true,
-                settings: {
-                  hub_url: hubUrl,
-                  shared_secret: shippingSecret,
-                },
-              },
-            });
-            remediations.push(`PUT enable ccpatio_hub_shipping instance ${hubMethod.instance_id}`);
-            bridgeActions.push("enable_method");
+          const currentHub = readSetting("hub_url");
+          const currentSecret = readSetting("shared_secret");
+          const hubMismatch =
+            currentHub != null &&
+            currentHub.replace(/\/$/, "") !== hubUrl.replace(/\/$/, "");
+          const secretMismatch =
+            currentSecret != null && currentSecret !== shippingSecret;
+          const needsFix = !enabled || hubMismatch || secretMismatch;
+
+          if (needsFix && !apply) {
+            bridgeStatus = "needs_fix";
+            bridgeDetail = [
+              !enabled ? "method disabled" : null,
+              hubMismatch ? `hub_url drift=${currentHub}` : null,
+              secretMismatch ? "shared_secret drift" : null,
+            ]
+              .filter(Boolean)
+              .join(" · ");
+          } else if (apply && hubMethod.instance_id != null) {
+            // Always PUT on apply so secret rotations + URL updates sync in 1 click.
+            const put = await fetchFn(
+              `/shipping/zones/${zoneId}/methods/${hubMethod.instance_id}`,
+              { method: "PUT", body: methodSettingsBody },
+            );
+            if (put.ok) {
+              remediations.push(
+                `PUT sync ccpatio_hub_shipping instance ${hubMethod.instance_id} settings`,
+              );
+              bridgeActions.push("sync_method_settings");
+              bridgeStatus = "ready";
+              bridgeDetail = `Plugin active · US zone ${zoneId} · method settings synced`;
+            } else {
+              errors.push(
+                `Failed sync shipping method settings: HTTP ${put.status}`,
+              );
+              bridgeStatus = "needs_fix";
+              bridgeDetail = `PUT settings failed HTTP ${put.status}`;
+            }
+          } else {
+            bridgeStatus = "ready";
+            bridgeDetail = `Plugin active · US zone ${zoneId} · method attached`;
           }
-          bridgeStatus = "ready";
-          bridgeDetail = `Plugin active · US zone ${zoneId} · method attached`;
         }
       }
     }
@@ -642,27 +904,50 @@ export async function runWooStoreProvision(
   if (!blockedByWpHttp500) {
     const whRes = await fetchFn("/webhooks?per_page=100");
     const hooks = parseWebhooks(whRes.json);
-    const hubHooks = hooks.filter((h) => deliveryMatchesHub(h.delivery_url, hubWebhookUrl));
+    const candidateHooks = hooks.filter((h) => isHubWebhookCandidate(h.delivery_url));
     const topicsNeeded = ["order.created", "order.updated"] as const;
     const missing: string[] = [];
-    const inactive: WebhookRecord[] = [];
+    const needsHeal: WebhookRecord[] = [];
+    const staleDetails: string[] = [];
 
     for (const topic of topicsNeeded) {
-      const match = hubHooks.find((h) => h.topic === topic);
-      if (!match) missing.push(topic);
-      else if (match.status !== "active") inactive.push(match);
+      const matches = candidateHooks.filter((h) => h.topic === topic);
+      if (matches.length === 0) {
+        missing.push(topic);
+        continue;
+      }
+      // Prefer exact canonical URL; otherwise heal the first candidate.
+      const exact = matches.find((h) =>
+        hasExactCanonicalDeliveryUrl(h.delivery_url, hubWebhookUrl),
+      );
+      const primary = exact ?? matches[0]!;
+      const urlOk = hasExactCanonicalDeliveryUrl(primary.delivery_url, hubWebhookUrl);
+      const statusOk = primary.status === "active";
+      if (!urlOk || !statusOk) {
+        needsHeal.push(primary);
+        if (!urlOk) {
+          staleDetails.push(`${topic} stale_url=${primary.delivery_url}`);
+        }
+        if (!statusOk) {
+          staleDetails.push(`${topic} status=${primary.status}`);
+        }
+      }
+      // Extra Hub candidates for same topic → pause duplicates in apply.
+      for (const dup of matches) {
+        if (dup.id === primary.id) continue;
+        needsHeal.push({ ...dup, status: "duplicate" });
+        staleDetails.push(`${topic} duplicate#${dup.id}`);
+      }
     }
 
-    if (missing.length === 0 && inactive.length === 0) {
+    if (missing.length === 0 && needsHeal.length === 0) {
       whStatus = "ready";
-      whDetail = `Hub webhooks active for ${topicsNeeded.join(" & ")}`;
+      whDetail = `Hub webhooks active @ ${hubWebhookUrl}`;
     } else {
       whStatus = "needs_fix";
       whDetail = [
         missing.length ? `missing: ${missing.join(", ")}` : null,
-        inactive.length
-          ? `inactive: ${inactive.map((h) => `${h.topic}=${h.status}`).join(", ")}`
-          : null,
+        staleDetails.length ? staleDetails.slice(0, 4).join(" · ") : null,
       ]
         .filter(Boolean)
         .join(" · ");
@@ -687,21 +972,41 @@ export async function runWooStoreProvision(
             errors.push(`Failed create webhook ${topic}: HTTP ${created.status}`);
           }
         }
-        for (const h of inactive) {
+        for (const h of needsHeal) {
+          if (h.status === "duplicate") {
+            const put = await fetchFn(`/webhooks/${h.id}`, {
+              method: "PUT",
+              body: { status: "paused" },
+            });
+            if (put.ok) {
+              remediations.push(`PUT pause duplicate webhook ${h.id} (${h.topic})`);
+              whActions.push(`pause_dup:${h.topic}:${h.id}`);
+            } else {
+              errors.push(`Failed pause duplicate webhook ${h.id}: HTTP ${put.status}`);
+            }
+            continue;
+          }
           const put = await fetchFn(`/webhooks/${h.id}`, {
             method: "PUT",
-            body: { status: "active", secret: webhookSecret },
+            body: {
+              delivery_url: hubWebhookUrl,
+              status: "active",
+              secret: webhookSecret,
+              api_version: "wp_api_v3",
+            },
           });
           if (put.ok) {
-            remediations.push(`PUT webhook ${h.id} → active`);
-            whActions.push(`reactivate:${h.topic}`);
+            remediations.push(
+              `PUT webhook ${h.id} → active @ ${hubWebhookUrl} (was ${h.delivery_url})`,
+            );
+            whActions.push(`heal:${h.topic}`);
           } else {
-            errors.push(`Failed reactivate webhook ${h.id}: HTTP ${put.status}`);
+            errors.push(`Failed heal webhook ${h.id}: HTTP ${put.status}`);
           }
         }
         if (errors.filter((e) => /webhook/i.test(e)).length === 0) {
           whStatus = "ready";
-          whDetail = "Webhooks remediated (created / re-activated)";
+          whDetail = `Webhooks remediated to ${hubWebhookUrl}`;
         }
       }
     }
@@ -777,35 +1082,33 @@ export async function runWooStoreProvision(
   const skuActions: string[] = [];
 
   if (!blockedByWpHttp500) {
-    const prodRes = await fetchFn("/products?status=any&per_page=100&sku=FIN-");
-    // Woo may ignore sku=FIN- prefix; also pull trash page
-    const trashRes = await fetchFn("/products?status=trash&per_page=100");
-    const products = [
-      ...parseProducts(prodRes.json),
-      ...parseProducts(trashRes.json),
-    ];
-    // Dedupe by id
+    // Never use ?sku=FIN- (exact match returns []). Paginate status=any + trash.
+    const anyProducts = await paginateWooProducts(fetchFn, { status: "any" });
+    const trashProducts = await paginateWooProducts(fetchFn, { status: "trash" });
     const seen = new Set<number>();
-    const deduped = products.filter((p) => {
-      if (seen.has(p.id)) return false;
+    const deduped: ProductHit[] = [];
+    for (const p of [...anyProducts, ...trashProducts]) {
+      if (seen.has(p.id)) continue;
       seen.add(p.id);
-      return true;
-    });
-    const collisions = findFinSkuCollisions(deduped);
+      deduped.push(p);
+    }
+    const collisions = findFinSkuCollisions(deduped, childVariationSkus);
     const legacy = input.archiveLegacyNonAluminum
-      ? deduped.filter((p) => isLegacyNonAluminum(p) && p.status !== "trash" && p.status !== "draft")
+      ? deduped.filter(
+          (p) => isLegacyNonAluminum(p) && p.status !== "trash" && p.status !== "draft",
+        )
       : [];
 
     if (collisions.length === 0 && legacy.length === 0) {
       skuStatus = "ready";
-      skuDetail = "No trashed/orphan FIN-* collisions";
+      skuDetail = "No trashed/orphan/simple→variation FIN-* collisions";
     } else {
       skuStatus = "needs_fix";
       skuDetail = [
         collisions.length
-          ? `${collisions.length} FIN-* trash/orphan collision(s): ${collisions
+          ? `${collisions.length} FIN-* collision(s): ${collisions
               .slice(0, 5)
-              .map((c) => `${c.sku}#${c.id}`)
+              .map((c) => `${c.sku}#${c.id}/${c.type}`)
               .join(", ")}`
           : null,
         legacy.length ? `${legacy.length} legacy non-aluminum candidate(s)` : null,
@@ -815,17 +1118,19 @@ export async function runWooStoreProvision(
 
       if (apply) {
         for (const c of collisions) {
-          // Clear SKU from trash so family sync can claim it; delete trash hard when trash.
+          const preserved3d = extractWp3dMeta(c.meta_data);
           if (c.status === "trash") {
-            const del = await fetchFn(`/products/${c.id}?force=true`, { method: "DELETE" });
+            const del = await fetchFn(`/products/${c.id}?force=true`, {
+              method: "DELETE",
+            });
             if (del.ok) {
               remediations.push(`DELETE force trash product ${c.id} (${c.sku})`);
               skuActions.push(`purge:${c.sku}`);
             } else {
-              // Fallback: blank SKU
+              const { body } = buildCollisionClearBody(c);
               const put = await fetchFn(`/products/${c.id}`, {
                 method: "PUT",
-                body: { sku: "" },
+                body,
               });
               if (put.ok) {
                 remediations.push(`PUT clear SKU on trash ${c.id}`);
@@ -835,13 +1140,24 @@ export async function runWooStoreProvision(
               }
             }
           } else {
+            const { body } = buildCollisionClearBody(c);
             const put = await fetchFn(`/products/${c.id}`, {
               method: "PUT",
-              body: { sku: "", status: "draft" },
+              body,
             });
             if (put.ok) {
-              remediations.push(`PUT draft+clear SKU simple orphan ${c.id}`);
+              remediations.push(
+                `PUT draft+clear SKU simple orphan ${c.id} (${c.sku})` +
+                  (preserved3d.glbUrl ? ` preserved_glb` : ""),
+              );
               skuActions.push(`orphan:${c.sku}`);
+              if (deps.onCollisionCleared) {
+                await deps.onCollisionCleared({
+                  sku: c.sku,
+                  wooProductId: c.id,
+                  preserved3d,
+                });
+              }
             } else {
               errors.push(`Failed orphan ${c.sku}: HTTP ${put.status}`);
             }
@@ -859,7 +1175,7 @@ export async function runWooStoreProvision(
         }
         if (errors.filter((e) => /collision|orphan|clear/i.test(e)).length === 0) {
           skuStatus = "ready";
-          skuDetail = "FIN-* collisions cleared";
+          skuDetail = "FIN-* collisions cleared (3D meta preserved when present)";
         }
       }
     }

@@ -205,8 +205,13 @@ export async function buildWooPullFeedBundle(): Promise<WooPullFeedBundle> {
       additionalInformation: additionalInfo(p),
       highResImageUrls: gallery,
       overwrite_legacy_media: overwrite || p.overwriteLegacyMedia,
-      _ccpatio_product_video_url: listing?.productVideoUrl ?? null,
-      _ccpatio_glb_url: listing?.model3dGlbUrl ?? null,
+      // Omit empty 3D/video URLs so WP Pull & Sync never overwrites PrimeView-wired meta with "".
+      _ccpatio_product_video_url: listing?.productVideoUrl?.trim()
+        ? listing.productVideoUrl.trim()
+        : null,
+      _ccpatio_glb_url: listing?.model3dGlbUrl?.trim()
+        ? listing.model3dGlbUrl.trim()
+        : null,
       _ccpatio_katana_variant_id: null,
     };
   });

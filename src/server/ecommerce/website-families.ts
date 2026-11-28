@@ -256,3 +256,23 @@ export function assertHandednessSafety(card: WebsiteFamilyCard): boolean {
   // Every LS must have a distinct RS sibling — never a merged L+R SKU.
   return !card.children.some((c) => /-(LSRS|LRS|BOTH)$/i.test(c.globalSku));
 }
+
+/**
+ * FIN-* SKUs that belong as Variable Family child variations (not standalone Simple).
+ * Used by store provisioner / catalog sync collision clearance.
+ */
+export function collectChildVariationSkus(
+  cards: WebsiteFamilyCard[],
+): Set<string> {
+  const out = new Set<string>();
+  for (const card of cards) {
+    if (card.productKind !== "variable_parent") continue;
+    for (const child of card.children) {
+      const sku = child.globalSku.trim().toUpperCase();
+      if (sku.startsWith("FIN-")) out.add(sku);
+      const woo = (child.wooSku ?? "").trim().toUpperCase();
+      if (woo.startsWith("FIN-")) out.add(woo);
+    }
+  }
+  return out;
+}

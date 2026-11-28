@@ -215,22 +215,23 @@ function ccpatio_hub_ensure_us_shipping_method() {
         } else {
                 $zone = new WC_Shipping_Zone( $zone_id );
         }
-        $has = false;
+        $instance_id = 0;
         foreach ( $zone->get_shipping_methods( true ) as $method ) {
                 if ( isset( $method->id ) && 'ccpatio_hub_shipping' === $method->id ) {
-                        $has = true;
+                        $instance_id = isset( $method->instance_id ) ? (int) $method->instance_id : 0;
                         break;
                 }
         }
-        if ( ! $has ) {
-                $instance_id = $zone->add_shipping_method( 'ccpatio_hub_shipping' );
-                if ( $instance_id && class_exists( 'WC_CCPatio_Hub_Shipping_Method' ) ) {
-                        $m = new WC_CCPatio_Hub_Shipping_Method( $instance_id );
-                        $opts = wp_parse_args( get_option( 'ccpatio_hub_sync_settings', array() ), ccpatio_hub_sync_defaults() );
-                        $m->update_option( 'hub_url', isset( $opts['hub_url'] ) ? $opts['hub_url'] : 'https://hub.ccpatio.com' );
-                        $m->update_option( 'shared_secret', isset( $opts['shared_secret'] ) ? $opts['shared_secret'] : '' );
-                        $m->update_option( 'enabled', 'yes' );
-                }
+        if ( ! $instance_id ) {
+                $instance_id = (int) $zone->add_shipping_method( 'ccpatio_hub_shipping' );
+        }
+        // Always sync hub_url + shared_secret (secret rotation / URL updates).
+        if ( $instance_id && class_exists( 'WC_CCPatio_Hub_Shipping_Method' ) ) {
+                $m = new WC_CCPatio_Hub_Shipping_Method( $instance_id );
+                $opts = wp_parse_args( get_option( 'ccpatio_hub_sync_settings', array() ), ccpatio_hub_sync_defaults() );
+                $m->update_option( 'hub_url', isset( $opts['hub_url'] ) ? $opts['hub_url'] : 'https://hub.ccpatio.com' );
+                $m->update_option( 'shared_secret', isset( $opts['shared_secret'] ) ? $opts['shared_secret'] : '' );
+                $m->update_option( 'enabled', 'yes' );
         }
 }
 
@@ -668,7 +669,29 @@ function ccpatio_hub_pull_sync_ajax() {
                 }
                 $sku = (string) $row['globalSku'];
                 $title = isset( $row['storefrontDisplayTitle'] ) ? (string) $row['storefrontDisplayTitle'] : $sku;
+                // Pre-clear colliding standalone Simple holding this FIN-* SKU so variation create never hits product_invalid_sku.
                 $existing_id = wc_get_product_id_by_sku( $sku );
+                if ( $existing_id ) {
+                        $existing_probe = wc_get_product( $existing_id );
+                        if ( $existing_probe && $existing_probe->is_type( 'simple' ) ) {
+                                $glb_keep = $existing_probe->get_meta( '_ccpatio_glb_url', true );
+                                if ( ! $glb_keep ) {
+                                        $glb_keep = $existing_probe->get_meta( 'acf_3d_model_glb_url', true );
+                                }
+                                $existing_probe->update_meta_data( '_ccpatio_superseded_sku', $sku );
+                                if ( $glb_keep ) {
+                                        $existing_probe->update_meta_data( '_ccpatio_glb_url', esc_url_raw( (string) $glb_keep ) );
+                                        $existing_probe->update_meta_data( 'acf_3d_model_glb_url', esc_url_raw( (string) $glb_keep ) );
+                                }
+                                $existing_probe->set_sku( '' );
+                                $existing_probe->set_status( 'draft' );
+                                $existing_probe->save();
+                                $existing_id = 0;
+                                if ( $glb_keep && empty( $row['_ccpatio_glb_url'] ) ) {
+                                        $row['_ccpatio_glb_url'] = (string) $glb_keep;
+                                }
+                        }
+                }
                 $product = $existing_id ? wc_get_product( $existing_id ) : new WC_Product_Simple();
                 if ( ! $product ) {
                         continue;
@@ -698,8 +721,10 @@ function ccpatio_hub_pull_sync_ajax() {
                 if ( ! empty( $row['_ccpatio_product_video_url'] ) ) {
                         $product->update_meta_data( '_ccpatio_product_video_url', esc_url_raw( (string) $row['_ccpatio_product_video_url'] ) );
                 }
+                // Only write 3D meta when Hub sent a non-empty URL — never wipe PrimeView-wired WP meta.
                 if ( ! empty( $row['_ccpatio_glb_url'] ) ) {
                         $product->update_meta_data( '_ccpatio_glb_url', esc_url_raw( (string) $row['_ccpatio_glb_url'] ) );
+                        $product->update_meta_data( 'acf_3d_model_glb_url', esc_url_raw( (string) $row['_ccpatio_glb_url'] ) );
                 }
                 if ( ! empty( $row['additionalInformation'] ) && is_array( $row['additionalInformation'] ) ) {
                         foreach ( $row['additionalInformation'] as $attr_name => $attr_val ) {
@@ -784,7 +809,13 @@ function ccpatio_hub_auto_configure_ajax() {
         }
 
         $opts = wp_parse_args( get_option( 'ccpatio_hub_sync_settings', array() ), ccpatio_hub_sync_defaults() );
-        $hub  = untrailingslashit( isset( $opts['hub_url'] ) ? $opts['hub_url'] : 'https://hub.ccpatio.com' );
+        // Never bake localhost / *.vercel.app into webhook delivery — force production Hub when ephemeral.
+        $hub_raw = isset( $opts['hub_url'] ) ? (string) $opts['hub_url'] : 'https://hub.ccpatio.com';
+        $hub_host = strtolower( (string) wp_parse_url( $hub_raw, PHP_URL_HOST ) );
+        if ( ! $hub_host || 'localhost' === $hub_host || '127.0.0.1' === $hub_host || false !== strpos( $hub_host, '.vercel.app' ) ) {
+                $hub_raw = 'https://hub.ccpatio.com';
+        }
+        $hub  = untrailingslashit( $hub_raw );
         $secret = isset( $opts['shared_secret'] ) ? (string) $opts['shared_secret'] : '';
         $delivery = $hub . '/api/webhooks/woocommerce';
         $topics = array( 'order.created', 'order.updated' );
@@ -798,21 +829,41 @@ function ccpatio_hub_auto_configure_ajax() {
                         }
                 }
                 foreach ( $topics as $topic ) {
-                        $found = null;
+                        $candidates = array();
                         foreach ( $existing as $wh ) {
                                 if ( method_exists( $wh, 'get_topic' ) && $topic === $wh->get_topic()
                                         && false !== strpos( (string) $wh->get_delivery_url(), '/api/webhooks/woocommerce' ) ) {
-                                        $found = $wh;
+                                        $candidates[] = $wh;
+                                }
+                        }
+                        $primary = null;
+                        foreach ( $candidates as $wh ) {
+                                $du = untrailingslashit( (string) $wh->get_delivery_url() );
+                                if ( strtolower( $du ) === strtolower( untrailingslashit( $delivery ) ) ) {
+                                        $primary = $wh;
                                         break;
                                 }
                         }
-                        if ( $found ) {
-                                $found->set_status( 'active' );
+                        if ( ! $primary && ! empty( $candidates ) ) {
+                                $primary = $candidates[0];
+                        }
+                        if ( $primary ) {
+                                $stale = (string) $primary->get_delivery_url();
+                                $primary->set_delivery_url( $delivery );
+                                $primary->set_status( 'active' );
                                 if ( $secret ) {
-                                        $found->set_secret( $secret );
+                                        $primary->set_secret( $secret );
                                 }
-                                $found->save();
-                                $log[] = 'Re-activated webhook ' . $topic;
+                                $primary->save();
+                                $log[] = 'Healed webhook ' . $topic . ' delivery_url (was ' . $stale . ')';
+                                foreach ( $candidates as $dup ) {
+                                        if ( method_exists( $dup, 'get_id' ) && method_exists( $primary, 'get_id' )
+                                                && (int) $dup->get_id() !== (int) $primary->get_id() ) {
+                                                $dup->set_status( 'paused' );
+                                                $dup->save();
+                                                $log[] = 'Paused duplicate Hub webhook ' . $topic . ' #' . $dup->get_id();
+                                        }
+                                }
                         } else {
                                 $wh = new WC_Webhook();
                                 $wh->set_name( 'CC Patio Hub · ' . $topic );
@@ -830,9 +881,9 @@ function ccpatio_hub_auto_configure_ajax() {
         }
 
         ccpatio_hub_ensure_us_shipping_method();
-        $log[] = 'US zone ccpatio_hub_shipping attached.';
+        $log[] = 'US zone ccpatio_hub_shipping attached + settings synced.';
 
-        // Clear trashed FIN-* SKU collisions.
+        // Clear trashed FIN-* SKU collisions (standalone Simple→Variation clearance runs in Pull & Sync / Hub provisioner with SSOT child SKUs).
         $cleared = 0;
         if ( function_exists( 'wc_get_products' ) ) {
                 $trashed = wc_get_products(

@@ -2270,6 +2270,7 @@ export default function EcommerceCertificationPortal({
               testIdPrefix="portal-shipping-taxjar"
               partnerToken={null}
               embedToken={embedToken}
+              allowHarvest3d
               pluginHref={
                 embedToken
                   ? `/api/partner/primeview-handoff/shipping-plugin?embedToken=${encodeURIComponent(embedToken)}`

@@ -1,12 +1,12 @@
 {
-    "phase_id":  "woo-auto-provision-and-apf-guard",
-    "intent":  "1-click Woo store provisioner \u0026 APF guard",
+    "phase_id":  "woo-cutover-watchouts-hardening",
+    "intent":  "Eliminate Woo cutover watchouts \u0026 3D guard",
     "mode":  "edit",
     "base_ref":  "HEAD",
     "allow_dirty_base":  true,
     "override_blast_cap":  true,
-    "expected_blast_radius":  13,
-    "target_test":  "npx vitest run tests/woo-auto-provision-and-apf-guard.test.ts",
+    "expected_blast_radius":  15,
+    "target_test":  "npx vitest run tests/woo-cutover-watchouts-hardening.test.ts",
     "allowed_files":  [
                           ".cursor/phase.lock",
                           ".cursor/session-stamp.json",

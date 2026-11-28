@@ -1003,6 +1003,7 @@ export default function PartnerHandoffClient(props: Props) {
 
             <ShippingTaxjarConsole
               partnerToken={props.token}
+              allowHarvest3d={false}
               testIdPrefix="partner-shipping-taxjar"
               pluginHref={`/api/partner/primeview-handoff/shipping-plugin?token=${encodeURIComponent(props.token)}`}
               skus={(props.products.length

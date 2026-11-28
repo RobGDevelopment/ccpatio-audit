@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState, useTransition } from "react";
-import { Download, Loader2, Package, ShieldCheck, Truck } from "lucide-react";
+import { Box, Download, Loader2, Package, ShieldCheck, Truck } from "lucide-react";
 
 export type ShippingSimulatorSku = {
   sku: string;
@@ -69,6 +69,19 @@ const STATUS_LABELS: Record<ProvisionCheckStatus, string> = {
   blocked: "Red Blocked by WP HTTP 500",
 };
 
+type Harvest3dResponse = {
+  ok?: boolean;
+  mode?: string;
+  scanned?: number;
+  matchedFinSkus?: number;
+  wouldUpdate?: number;
+  updated?: number;
+  skippedLocked?: number;
+  skippedHubHasValue?: number;
+  error?: string;
+  errors?: string[];
+};
+
 type Props = {
   /** Partner handoff token OR empty when GHL embed cookie/header auth is enough. */
   partnerToken?: string | null;
@@ -78,6 +91,11 @@ type Props = {
   /** Where the plugin ZIP is served from. */
   pluginHref: string;
   testIdPrefix?: string;
+  /**
+   * Show 1-click Hub 3D harvest (GHL Tab 4 admin). Partner portal passes false
+   * for read-only / no Hub mutation surface.
+   */
+  allowHarvest3d?: boolean;
 };
 
 export default function ShippingTaxjarConsole({
@@ -86,7 +104,11 @@ export default function ShippingTaxjarConsole({
   skus,
   pluginHref,
   testIdPrefix = "shipping-taxjar",
+  allowHarvest3d,
 }: Props) {
+  const showHarvest3d =
+    allowHarvest3d === true ||
+    (allowHarvest3d !== false && Boolean(embedToken) && !partnerToken);
   const skuOptions = useMemo(() => {
     if (skus.length > 0) return skus;
     return [{ sku: "FIN-BRV-84-LS", label: "Fallback certified seating SKU" }];
@@ -103,6 +125,9 @@ export default function ShippingTaxjarConsole({
   const [provision, setProvision] = useState<ProvisionResponse | null>(null);
   const [provisionError, setProvisionError] = useState<string | null>(null);
   const [archiveLegacy, setArchiveLegacy] = useState(false);
+  const [harvestBusy, startHarvest] = useTransition();
+  const [harvest, setHarvest] = useState<Harvest3dResponse | null>(null);
+  const [harvestError, setHarvestError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!sku && skuOptions[0]?.sku) setSku(skuOptions[0].sku);
@@ -207,6 +232,35 @@ export default function ShippingTaxjarConsole({
       } catch (e) {
         setProvision(null);
         setProvisionError(e instanceof Error ? e.message : "Provision request failed");
+      }
+    });
+  }
+
+  function runHarvest3d(mode: "dry_run" | "apply") {
+    setHarvestError(null);
+    startHarvest(async () => {
+      try {
+        const q = authQuery();
+        const url = q
+          ? `/api/ecommerce/woo-harvest-3d?${q}`
+          : "/api/ecommerce/woo-harvest-3d";
+        const res = await fetch(url, {
+          method: "POST",
+          headers: authHeaders(),
+          credentials: "include",
+          body: JSON.stringify({ mode }),
+        });
+        const json = (await res.json()) as Harvest3dResponse;
+        if (res.status === 401) {
+          setHarvest(null);
+          setHarvestError("unauthorized");
+          return;
+        }
+        setHarvest(json);
+        if (json.error) setHarvestError(json.error);
+      } catch (e) {
+        setHarvest(null);
+        setHarvestError(e instanceof Error ? e.message : "Harvest request failed");
       }
     });
   }
@@ -341,6 +395,66 @@ export default function ShippingTaxjarConsole({
           </ul>
         ) : null}
       </div>
+
+      {showHarvest3d ? (
+        <div
+          className="mt-5 rounded-xl border border-amber-500/20 bg-[#0b0f17] p-4"
+          data-testid={`${testIdPrefix}-harvest-3d`}
+        >
+          <h3
+            className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-amber-200/90"
+            data-testid={`${testIdPrefix}-harvest-3d-heading`}
+          >
+            <Box className="h-3.5 w-3.5" />
+            Pull 3D (.glb) Models from WooCommerce
+          </h3>
+          <p className="mt-1 text-[11px] text-slate-400">
+            After PrimeView wires .glb on staging, pull URLs into Hub SSOT. Only fills empty
+            unlocked Hub fields — never overwrites locked or existing Hub .glb.
+          </p>
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              data-testid={`${testIdPrefix}-harvest-3d-dry`}
+              onClick={() => runHarvest3d("dry_run")}
+              disabled={harvestBusy}
+              className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-slate-800 px-3 text-xs font-semibold text-slate-100 ring-1 ring-white/10 hover:bg-slate-700 disabled:opacity-50"
+            >
+              {harvestBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
+              Preview Harvest (Dry Run)
+            </button>
+            <button
+              type="button"
+              data-testid={`${testIdPrefix}-harvest-3d-apply`}
+              onClick={() => runHarvest3d("apply")}
+              disabled={harvestBusy}
+              className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-amber-500 px-3 text-xs font-semibold text-slate-950 hover:bg-amber-400 disabled:opacity-50"
+            >
+              {harvestBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
+              Pull 3D (.glb) Links from WooCommerce
+            </button>
+          </div>
+          {harvestError ? (
+            <p className="mt-2 text-xs text-rose-300" data-testid={`${testIdPrefix}-harvest-error`}>
+              {harvestError}
+            </p>
+          ) : null}
+          {harvest ? (
+            <p
+              className="mt-2 text-[11px] text-slate-400"
+              data-testid={`${testIdPrefix}-harvest-summary`}
+            >
+              {harvest.mode === "apply" ? "Applied" : "Dry run"} · scanned {harvest.scanned ?? 0} ·
+              matched {harvest.matchedFinSkus ?? 0} FIN-* ·{" "}
+              {harvest.mode === "apply"
+                ? `updated ${harvest.updated ?? 0}`
+                : `would update ${harvest.wouldUpdate ?? 0}`}
+              {" · "}skipped locked {harvest.skippedLocked ?? 0} · hub-has-value{" "}
+              {harvest.skippedHubHasValue ?? 0}
+            </p>
+          ) : null}
+        </div>
+      ) : null}
 
       <div
         className="mt-5 rounded-xl border border-white/10 bg-[#0b0f17] p-4"

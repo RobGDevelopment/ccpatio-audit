@@ -220,11 +220,18 @@ export function buildSurgicalWooPayload(
   if (parent.dektonSwatchesJson) {
     meta_data.push({ key: "acf_dekton_swatches_json", value: parent.dektonSwatchesJson });
   }
-  // Native .glb/.usdz — meta_data ONLY, never images[]. Omit when null/empty.
+  // Native .glb/.usdz — meta_data ONLY, never images[]. Omit when null/empty
+  // so PrimeView-wired WP 3D assets are never wiped by empty Hub fields.
   const parentGlb = nonEmptyUrl(parent.model3dGlbUrl);
   const parentUsdz = nonEmptyUrl(parent.model3dUsdzUrl);
-  if (parentGlb) meta_data.push({ key: "acf_3d_model_glb_url", value: parentGlb });
-  if (parentUsdz) meta_data.push({ key: "acf_3d_model_usdz_url", value: parentUsdz });
+  if (parentGlb) {
+    meta_data.push({ key: "acf_3d_model_glb_url", value: parentGlb });
+    meta_data.push({ key: "_ccpatio_glb_url", value: parentGlb });
+  }
+  if (parentUsdz) {
+    meta_data.push({ key: "acf_3d_model_usdz_url", value: parentUsdz });
+    meta_data.push({ key: "_ccpatio_usdz_url", value: parentUsdz });
+  }
 
   for (const key of ACF_ADDON_PRICE_KEYS) {
     const raw = parent.addonPrices?.[key];
@@ -319,8 +326,14 @@ export function buildSurgicalWooPayload(
     ];
     const glb = resolveInherited3dUrl(variation.model3dGlbUrl, parent.model3dGlbUrl);
     const usdz = resolveInherited3dUrl(variation.model3dUsdzUrl, parent.model3dUsdzUrl);
-    if (glb) varMeta.push({ key: "acf_3d_model_glb_url", value: glb });
-    if (usdz) varMeta.push({ key: "acf_3d_model_usdz_url", value: usdz });
+    if (glb) {
+      varMeta.push({ key: "acf_3d_model_glb_url", value: glb });
+      varMeta.push({ key: "_ccpatio_glb_url", value: glb });
+    }
+    if (usdz) {
+      varMeta.push({ key: "acf_3d_model_usdz_url", value: usdz });
+      varMeta.push({ key: "_ccpatio_usdz_url", value: usdz });
+    }
 
     const body: Record<string, unknown> = {
       sku: variation.sku,
@@ -550,10 +563,105 @@ export function deriveWooSyncStatus(input: {
   return "synced";
 }
 
+export type ClearedSkuCollision = {
+  sku: string;
+  wooProductId: number;
+  glbUrl: string | null;
+  usdzUrl: string | null;
+};
+
+/**
+ * Clear a standalone Simple (or trash) post that holds a FIN-* SKU needed by a
+ * Variable Family variation — preserves non-empty 3D meta for carry-forward.
+ */
+export async function clearConflictingSimpleFinSku(
+  sku: string,
+  options?: {
+    fetch?: typeof wooV3Fetch;
+    dryRun?: boolean;
+  },
+): Promise<ClearedSkuCollision | null> {
+  const fetchFn = options?.fetch ?? wooV3Fetch;
+  const list = await fetchFn<
+    Array<{
+      id?: number;
+      sku?: string;
+      type?: string;
+      status?: string;
+      parent_id?: number;
+      meta_data?: Array<{ key: string; value: unknown }>;
+    }>
+  >(`/products?sku=${encodeURIComponent(sku)}&status=any&per_page=20`);
+  const rows = Array.isArray(list.data) ? list.data : [];
+  const collision = rows.find((r) => {
+    const type = String(r.type ?? "simple").toLowerCase();
+    const parentId = typeof r.parent_id === "number" ? r.parent_id : Number(r.parent_id) || 0;
+    const status = String(r.status ?? "").toLowerCase();
+    if (type === "variation" || parentId > 0) return false;
+    if (type === "variable") return false;
+    return status === "trash" || type === "simple" || type === "external" || type === "grouped";
+  });
+  if (!collision || typeof collision.id !== "number") return null;
+
+  const meta = Array.isArray(collision.meta_data) ? collision.meta_data : [];
+  let glbUrl: string | null = null;
+  let usdzUrl: string | null = null;
+  for (const m of meta) {
+    const key = String(m.key ?? "");
+    const val = typeof m.value === "string" ? m.value.trim() : "";
+    if (!val) continue;
+    if (
+      !glbUrl &&
+      (key === "_ccpatio_glb_url" ||
+        key === "acf_3d_model_glb_url" ||
+        key === "glb_url" ||
+        /\.glb(\?|$)/i.test(val))
+    ) {
+      glbUrl = val;
+    }
+    if (
+      !usdzUrl &&
+      (key === "_ccpatio_usdz_url" ||
+        key === "acf_3d_model_usdz_url" ||
+        key === "usdz_url" ||
+        /\.usdz(\?|$)/i.test(val))
+    ) {
+      usdzUrl = val;
+    }
+  }
+
+  if (options?.dryRun) {
+    return { sku, wooProductId: collision.id, glbUrl, usdzUrl };
+  }
+
+  const status = String(collision.status ?? "").toLowerCase();
+  if (status === "trash") {
+    await fetchFn(`/products/${collision.id}?force=true`, { method: "DELETE" });
+  } else {
+    const meta_data: Array<{ key: string; value: string }> = [
+      { key: "_ccpatio_superseded_sku", value: sku },
+    ];
+    if (glbUrl) {
+      meta_data.push({ key: "_ccpatio_glb_url", value: glbUrl });
+      meta_data.push({ key: "acf_3d_model_glb_url", value: glbUrl });
+    }
+    if (usdzUrl) {
+      meta_data.push({ key: "_ccpatio_usdz_url", value: usdzUrl });
+      meta_data.push({ key: "acf_3d_model_usdz_url", value: usdzUrl });
+    }
+    await fetchFn(`/products/${collision.id}`, {
+      method: "PUT",
+      body: { sku: "", status: "draft", meta_data },
+    });
+  }
+  return { sku, wooProductId: collision.id, glbUrl, usdzUrl };
+}
+
 /**
  * Upsert a variable product surgically. Matches by woo_product_id, else SKU.
  * Existing products: omit description/short_description unless includeCopy=true.
  * New products (POST): always include copy so Brizy has a starting point.
+ * Pre-clears standalone Simple FIN-* collisions so product_invalid_sku never fires.
  */
 export async function pushParentToWoo(
   parent: HubParentInput,
@@ -562,6 +670,7 @@ export async function pushParentToWoo(
   dryRun: boolean;
   productId: string | null;
   preview: Record<string, unknown>;
+  clearedCollisions?: ClearedSkuCollision[];
 }> {
   // Hard circuit breaker: Make furniture below $250 (or <= $0) never reaches Woo.
   assertMakeFurniturePriceFloor({
@@ -578,6 +687,35 @@ export async function pushParentToWoo(
     (await fetchWooStoreUnits().catch(
       (): WooStoreUnits => ({ weightUnit: "lb", dimensionUnit: "in" }),
     ));
+
+  const clearedCollisions: ClearedSkuCollision[] = [];
+  const childSkus = parent.variations.map((v) => v.sku).filter(Boolean);
+  if (!options?.dryRun && resolveWooConnection().configured) {
+    for (const sku of childSkus) {
+      try {
+        const cleared = await clearConflictingSimpleFinSku(sku);
+        if (cleared) {
+          clearedCollisions.push(cleared);
+          // Carry preserved 3D onto variation input when Hub field empty.
+          const variation = parent.variations.find((v) => v.sku === sku);
+          if (variation && cleared.glbUrl && !nonEmptyUrl(variation.model3dGlbUrl)) {
+            variation.model3dGlbUrl = cleared.glbUrl;
+          }
+          if (variation && cleared.usdzUrl && !nonEmptyUrl(variation.model3dUsdzUrl)) {
+            variation.model3dUsdzUrl = cleared.usdzUrl;
+          }
+          if (cleared.glbUrl && !nonEmptyUrl(parent.model3dGlbUrl)) {
+            parent.model3dGlbUrl = cleared.glbUrl;
+          }
+          if (cleared.usdzUrl && !nonEmptyUrl(parent.model3dUsdzUrl)) {
+            parent.model3dUsdzUrl = cleared.usdzUrl;
+          }
+        }
+      } catch {
+        // Soft: clearance failure must not abort; Woo will surface product_invalid_sku if still blocked.
+      }
+    }
+  }
 
   let productId = parent.wooProductId ? Number(parent.wooProductId) : NaN;
   if (!Number.isFinite(productId) || productId <= 0) {
@@ -599,6 +737,7 @@ export async function pushParentToWoo(
       dryRun: true,
       productId: parent.wooProductId ?? null,
       preview: built.dryRunPreview,
+      clearedCollisions,
     };
   }
 
@@ -618,6 +757,7 @@ export async function pushParentToWoo(
       dryRun: false,
       productId: String(productId),
       preview: built.dryRunPreview,
+      clearedCollisions,
     };
   }
 
@@ -633,7 +773,12 @@ export async function pushParentToWoo(
       body: built.variationBatch,
     });
   }
-  return { dryRun: false, productId: String(id), preview: built.dryRunPreview };
+  return {
+    dryRun: false,
+    productId: String(id),
+    preview: built.dryRunPreview,
+    clearedCollisions,
+  };
 }
 
 /** Bounded-concurrency helper for bulk parent sync (default 4). */

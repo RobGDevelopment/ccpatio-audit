@@ -1,36 +1,36 @@
 {
-  "phase_id": "woo-auto-provision-and-apf-guard",
+  "phase_id": "woo-cutover-watchouts-hardening",
   "base_ref": "HEAD",
-  "blast_radius": 13,
+  "blast_radius": 15,
   "counts": {
-    "files": 13,
-    "tracked": 9,
+    "files": 15,
+    "tracked": 11,
     "untracked": 4,
-    "insertions": 776,
-    "deletions": 102
+    "insertions": 830,
+    "deletions": 171
   },
   "files": [
     {
       "status": "??",
-      "path": "src/app/api/ecommerce/woo-provision/route.ts",
+      "path": "src/app/api/ecommerce/woo-harvest-3d/route.ts",
       "insertions": 0,
       "deletions": 0
     },
     {
       "status": "??",
-      "path": "src/server/ecommerce/woo-store-provisioner.ts",
+      "path": "src/server/ecommerce/woo-harvest-3d.ts",
       "insertions": 0,
       "deletions": 0
     },
     {
       "status": "??",
-      "path": "tests/e2e/woo-auto-provision-and-apf-guard.spec.ts",
+      "path": "tests/e2e/woo-cutover-watchouts-hardening.spec.ts",
       "insertions": 0,
       "deletions": 0
     },
     {
       "status": "??",
-      "path": "tests/woo-auto-provision-and-apf-guard.test.ts",
+      "path": "tests/woo-cutover-watchouts-hardening.test.ts",
       "insertions": 0,
       "deletions": 0
     },
@@ -49,52 +49,64 @@
     {
       "status": "M",
       "path": "BUILD_PLAN.md",
-      "insertions": 39,
-      "deletions": 40
+      "insertions": 45,
+      "deletions": 39
     },
     {
       "status": "M",
-      "path": "src/app/api/partner/primeview-handoff/shipping-plugin/route.ts",
-      "insertions": 9,
-      "deletions": 1
+      "path": "src/app/embed/admin/master-catalog/ecommerce/EcommerceCertificationPortal.tsx",
+      "insertions": 1,
+      "deletions": 0
+    },
+    {
+      "status": "M",
+      "path": "src/app/partner/primeview-handoff/PartnerHandoffClient.tsx",
+      "insertions": 1,
+      "deletions": 0
     },
     {
       "status": "M",
       "path": "src/components/shipping/ShippingTaxjarConsole.tsx",
-      "insertions": 175,
-      "deletions": 16
+      "insertions": 115,
+      "deletions": 1
+    },
+    {
+      "status": "M",
+      "path": "src/server/ecommerce/website-families.ts",
+      "insertions": 20,
+      "deletions": 0
     },
     {
       "status": "M",
       "path": "src/server/ecommerce/woo-pull-feed.ts",
-      "insertions": 9,
-      "deletions": 0
+      "insertions": 7,
+      "deletions": 2
+    },
+    {
+      "status": "M",
+      "path": "src/server/ecommerce/woo-store-provisioner.ts",
+      "insertions": 412,
+      "deletions": 96
     },
     {
       "status": "M",
       "path": "src/server/shipping/woo-shipping-plugin-zip.ts",
-      "insertions": 511,
-      "deletions": 36
+      "insertions": 72,
+      "deletions": 21
     },
     {
       "status": "M",
-      "path": "src/server/woocommerce/finish-keys.ts",
-      "insertions": 12,
-      "deletions": 0
-    },
-    {
-      "status": "M",
-      "path": "src/server/woocommerce/line-specs.ts",
-      "insertions": 15,
-      "deletions": 3
+      "path": "src/server/woocommerce/woo-catalog-sync.ts",
+      "insertions": 151,
+      "deletions": 6
     }
   ],
   "untracked": [
-    "src/app/api/ecommerce/woo-provision/route.ts",
-    "src/server/ecommerce/woo-store-provisioner.ts",
-    "tests/e2e/woo-auto-provision-and-apf-guard.spec.ts",
-    "tests/woo-auto-provision-and-apf-guard.test.ts"
+    "src/app/api/ecommerce/woo-harvest-3d/route.ts",
+    "src/server/ecommerce/woo-harvest-3d.ts",
+    "tests/e2e/woo-cutover-watchouts-hardening.spec.ts",
+    "tests/woo-cutover-watchouts-hardening.test.ts"
   ],
-  "file_list_sha256": "2ffca1fbf10b787bf396a1fe836818b295a62a8a98b976b06a170be5d5f207fa",
+  "file_list_sha256": "aa99c32b9616a67396939319505961aef89434de8d87acc7b32b9c47d215cf21",
   "notes": "catalog-dims-pills-ssot-and-mia-resolution: SSOT titles+build dims+Mia queue+pills. Backup 2.4MB; hydrate titlesSeeded/derived+dims+freight; unit tare never 45; 27 photoshoot bound; Needs Mia Resolution open=6; qa:lifecycle 0; shipping vitest non-regress. QCA CERTIFIED."
 }
