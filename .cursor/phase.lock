@@ -1,20 +1,23 @@
 {
-  "phase_id": "roster-single-pass-titles-and-intake-sync",
-  "intent": "Eliminate 3x getEcommerceRoster mount bottleneck and false 0-items flash, scrub mixed ALL-CAPS titles, backfill 7 build dims, and align finish_intake labels",
-  "mode": "edit",
-  "base_ref": "HEAD",
-  "allow_dirty_base": true,
-  "override_blast_cap": true,
-  "expected_blast_radius": 11,
-  "target_test": "npx vitest run tests/roster-single-pass-titles-and-intake-sync.test.ts",
-  "allowed_files": [
-    ".cursor/phase.lock",
-    ".cursor/session-stamp.json",
-    ".cursor/aar.json",
-    "BUILD_PLAN.md",
-    "scripts/",
-    "src/app/",
-    "src/server/",
-    "tests/"
-  ]
+    "phase_id":  "ghl-fortress-lockdown-and-woo-sync-tooltips",
+    "intent":  "Lock all UI/API access strictly to certified GHL/Admin sessions (no external partner URL), fix woo-provision GHL email 403 and false PHP 401 label, and add plain-English hover popovers on every WooCommerce Sync button",
+    "mode":  "edit",
+    "base_ref":  "HEAD",
+    "allow_dirty_base":  true,
+    "override_blast_cap":  true,
+    "expected_blast_radius":  18,
+    "target_test":  "npx vitest run tests/ghl-fortress-lockdown-and-woo-sync-tooltips.test.ts",
+    "allowed_files":  [
+                          ".cursor/phase.lock",
+                          ".cursor/session-stamp.json",
+                          ".cursor/aar.json",
+                          "BUILD_PLAN.md",
+                          "src/app/",
+                          "src/components/",
+                          "src/lib/",
+                          "src/middleware.ts",
+                          "src/proxy.ts",
+                          "src/server/",
+                          "tests/"
+                      ]
 }
