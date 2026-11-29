@@ -56,10 +56,99 @@ export const FALLBACK_DIMS_BY_CATEGORY: Readonly<
   lounger: { lengthIn: 80, widthIn: 30, heightIn: 20, weightLb: 85 },
   heater: { lengthIn: 24, widthIn: 24, heightIn: 48, weightLb: 55 },
   lamp: { lengthIn: 18, widthIn: 18, heightIn: 36, weightLb: 25 },
-  umbrella: { lengthIn: 90, widthIn: 12, heightIn: 12, weightLb: 35 },
+  umbrella: { lengthIn: 88, widthIn: 12, heightIn: 12, weightLb: 35 },
   parcel: { lengthIn: 18, widthIn: 14, heightIn: 8, weightLb: 8 },
+  not_shipped: { lengthIn: 0, widthIn: 0, heightIn: 0, weightLb: 0 },
   default: { lengthIn: 60, widthIn: 36, heightIn: 30, weightLb: 90 },
 };
+
+/**
+ * Deterministic built-in ship profiles for the 6 Mia Storefront Add-Ons and
+ * closed-box umbrella cartons so missing/zero DB rows NEVER fall back to
+ * phantom 60"×36"×30" 90 lb crates.
+ */
+export const BUILTIN_SHIP_PROFILES: Readonly<Record<string, CatalogDimRow>> = {
+  "ADD-QDR-COR": {
+    globalSku: "ADD-QDR-COR",
+    lengthIn: 0,
+    widthIn: 0,
+    heightIn: 0,
+    weightLb: 0,
+    shipMode: "not_shipped",
+    ltlClass: null,
+  },
+  "ADD-PRO-COV": {
+    globalSku: "ADD-PRO-COV",
+    lengthIn: 18,
+    widthIn: 14,
+    heightIn: 6,
+    weightLb: 8,
+    shipMode: "parcel",
+    ltlClass: "100",
+  },
+  "FIN-SQB-MIS-21X21": {
+    globalSku: "FIN-SQB-MIS-21X21",
+    lengthIn: 21,
+    widthIn: 21,
+    heightIn: 6,
+    weightLb: 4,
+    shipMode: "parcel",
+    ltlClass: "100",
+  },
+  "FIN-SQB-MIS-23X23": {
+    globalSku: "FIN-SQB-MIS-23X23",
+    lengthIn: 23,
+    widthIn: 23,
+    heightIn: 7,
+    weightLb: 5,
+    shipMode: "parcel",
+    ltlClass: "100",
+  },
+  "FIN-LMB-MIS-12X22": {
+    globalSku: "FIN-LMB-MIS-12X22",
+    lengthIn: 22,
+    widthIn: 12,
+    heightIn: 6,
+    weightLb: 4,
+    shipMode: "parcel",
+    ltlClass: "100",
+  },
+  "ADD-UMB-BAS": {
+    globalSku: "ADD-UMB-BAS",
+    lengthIn: 36,
+    widthIn: 36,
+    heightIn: 10,
+    weightLb: 55,
+    shipMode: "ltl",
+    ltlClass: "85",
+  },
+  "FIN-MLN-UMB": {
+    globalSku: "FIN-MLN-UMB",
+    lengthIn: 88,
+    widthIn: 12,
+    heightIn: 12,
+    weightLb: 35,
+    shipMode: "ltl",
+    ltlClass: "150",
+  },
+  "FIN-CAN-UMB": {
+    globalSku: "FIN-CAN-UMB",
+    lengthIn: 90,
+    widthIn: 18,
+    heightIn: 18,
+    weightLb: 95,
+    shipMode: "ltl",
+    ltlClass: "150",
+  },
+};
+
+export function lookupBuiltinShipProfile(sku: string): CatalogDimRow | null {
+  const s = sku.trim().toUpperCase();
+  if (BUILTIN_SHIP_PROFILES[s]) return BUILTIN_SHIP_PROFILES[s]!;
+  if (s.startsWith("FIN-MLN-UMB")) return { ...BUILTIN_SHIP_PROFILES["FIN-MLN-UMB"]!, globalSku: s };
+  if (s.startsWith("FIN-CAN-UMB")) return { ...BUILTIN_SHIP_PROFILES["FIN-CAN-UMB"]!, globalSku: s };
+  return null;
+}
 
 /** Distance bands from AZ for deterministic fallback LTL. */
 const STATE_BAND: Readonly<Record<string, 1 | 2 | 3 | 4 | 5>> = {
@@ -169,6 +258,7 @@ export type BuiltPallet = {
   totalWeightLb: number;
   freightClass: string;
   skus: string[];
+  oversized?: boolean;
 };
 
 export type ShippingRateOption = {
@@ -239,6 +329,15 @@ function parseNum(raw: string | number | null | undefined): number | null {
   if (!m) return null;
   const n = Number(m[0]);
   return Number.isFinite(n) && n > 0 ? n : null;
+}
+
+function parseNonNegNum(raw: string | number | null | undefined): number | null {
+  if (raw == null) return null;
+  if (typeof raw === "number") return Number.isFinite(raw) && raw >= 0 ? raw : null;
+  const m = String(raw).replace(/,/g, "").match(/\d+(?:\.\d+)?/);
+  if (!m) return null;
+  const n = Number(m[0]);
+  return Number.isFinite(n) && n >= 0 ? n : null;
 }
 
 export function normalizeShippingSecret(raw: string | null | undefined): string {
@@ -315,7 +414,13 @@ export function baseSkuWithoutFacing(sku: string): string {
 export function inferFallbackCategory(sku: string, productName?: string | null): string {
   const s = normalizeSku(sku);
   const name = (productName ?? "").toLowerCase();
-  if (/COVER|PILLOW|WEIGHT|CUSHION-ONLY|RTL-CVR|RTL-PIL/i.test(s) || /cover|pillow|weight/.test(name)) {
+  if (s === "ADD-QDR-COR" || /quick.?dry\s+foam/i.test(name)) {
+    return "not_shipped";
+  }
+  if (
+    /COVER|PILLOW|WEIGHT|CUSHION-ONLY|RTL-CVR|RTL-PIL|ADD-PRO-COV|FIN-SQB-MIS|FIN-LMB-MIS/i.test(s) ||
+    /cover|pillow|weight/.test(name)
+  ) {
     return "parcel";
   }
   if (/HEATER|HEAT/i.test(s) || /heater/.test(name)) return "heater";
@@ -330,8 +435,14 @@ export function inferFallbackCategory(sku: string, productName?: string | null):
 }
 
 export function isParcelLike(item: Pick<ResolvedShipItem, "shipMode" | "weightLb" | "sku">): boolean {
-  if (item.shipMode === "parcel" || item.shipMode === "not_shipped") return true;
-  if (item.weightLb <= 15 && /COVER|PILLOW|WEIGHT|RTL-CVR|RTL-PIL/i.test(item.sku)) return true;
+  if (item.shipMode === "not_shipped") return false;
+  if (item.shipMode === "parcel") return true;
+  if (
+    item.weightLb <= 15 &&
+    /COVER|PILLOW|WEIGHT|RTL-CVR|RTL-PIL|ADD-PRO-COV|FIN-SQB-MIS|FIN-LMB-MIS/i.test(item.sku)
+  ) {
+    return true;
+  }
   return false;
 }
 
@@ -425,12 +536,14 @@ export async function defaultLoadDims(
       .where(inArray(catalog_ship_profiles.global_sku, canonicalSkus));
 
     for (const row of shipRows) {
+      const isNotShipped = String(row.shipMode ?? "").toLowerCase() === "not_shipped";
+      const parser = isNotShipped ? parseNonNegNum : parseNum;
       out.set(normalizeSku(row.globalSku), {
         globalSku: normalizeSku(row.globalSku),
-        lengthIn: parseNum(row.lengthIn),
-        widthIn: parseNum(row.widthIn),
-        heightIn: parseNum(row.heightIn),
-        weightLb: parseNum(row.weightLb),
+        lengthIn: parser(row.lengthIn),
+        widthIn: parser(row.widthIn),
+        heightIn: parser(row.heightIn),
+        weightLb: parser(row.weightLb),
         shipMode: row.shipMode,
         ltlClass: row.ltlClass,
       });
@@ -524,33 +637,44 @@ export function resolveCartItems(
     const raw = normalizeSku(item.sku);
     const aliased = normalizeSku(aliasMap.get(raw) ?? aliasMap.get(item.sku) ?? raw);
     const base = baseSkuWithoutFacing(aliased);
-    const dim =
+    const rawDim =
       dimMap.get(aliased) ??
       dimMap.get(base) ??
       dimMap.get(raw) ??
       null;
+    const builtin = lookupBuiltinShipProfile(aliased) ?? lookupBuiltinShipProfile(base) ?? lookupBuiltinShipProfile(raw);
+    // Guard closed-box umbrellas against open-canopy dimensions (e.g. 108"×108"×102").
+    const rawHasOpenCanopyUmbrellaDims =
+      Boolean(builtin) &&
+      (aliased.startsWith("FIN-MLN-UMB") || aliased.startsWith("FIN-CAN-UMB")) &&
+      rawDim != null &&
+      ((rawDim.widthIn ?? 0) > 24 || (rawDim.heightIn ?? 0) > 24);
+    const dim = rawHasOpenCanopyUmbrellaDims ? builtin : rawDim ?? builtin;
 
     const category = inferFallbackCategory(aliased, dim?.productName);
     const fallback = FALLBACK_DIMS_BY_CATEGORY[category] ?? FALLBACK_DIMS_BY_CATEGORY.default!;
-
-    const lengthIn = dim?.lengthIn ?? fallback.lengthIn;
-    const widthIn = dim?.widthIn ?? fallback.widthIn;
-    const heightIn = dim?.heightIn ?? fallback.heightIn;
-    const weightLb = dim?.weightLb ?? fallback.weightLb;
-    const usedFallbackDims =
-      dim?.lengthIn == null ||
-      dim?.widthIn == null ||
-      dim?.heightIn == null ||
-      dim?.weightLb == null;
 
     const shipModeRaw = (dim?.shipMode ?? "").toLowerCase();
     let shipMode: ResolvedShipItem["shipMode"] = "ltl";
     if (shipModeRaw === "parcel") shipMode = "parcel";
     else if (shipModeRaw === "white_glove_only") shipMode = "white_glove_only";
     else if (shipModeRaw === "not_shipped") shipMode = "not_shipped";
+    else if (category === "not_shipped") shipMode = "not_shipped";
     else if (category === "parcel") shipMode = "parcel";
 
-    const freightClass = dim?.ltlClass?.trim() || "175";
+    const lengthIn = shipMode === "not_shipped" ? 0 : dim?.lengthIn ?? fallback.lengthIn;
+    const widthIn = shipMode === "not_shipped" ? 0 : dim?.widthIn ?? fallback.widthIn;
+    const heightIn = shipMode === "not_shipped" ? 0 : dim?.heightIn ?? fallback.heightIn;
+    const weightLb = shipMode === "not_shipped" ? 0 : dim?.weightLb ?? fallback.weightLb;
+    const usedFallbackDims =
+      shipMode === "not_shipped"
+        ? false
+        : dim?.lengthIn == null ||
+          dim?.widthIn == null ||
+          dim?.heightIn == null ||
+          dim?.weightLb == null;
+
+    const freightClass = dim?.ltlClass?.trim() || (shipMode === "parcel" ? "100" : "175");
     const qty = Math.max(1, Math.floor(item.quantity));
 
     for (let i = 0; i < qty; i += 1) {
@@ -582,6 +706,7 @@ export function consolidatePallets(items: ResolvedShipItem[]): {
   parcelItemCount: number;
   usedFallbackDims: boolean;
 } {
+  const notShipped = items.filter((i) => i.shipMode === "not_shipped");
   const ltl = items.filter((i) => !isParcelLike(i) && i.shipMode !== "not_shipped");
   const parcel = items.filter((i) => isParcelLike(i));
   const usedFallbackDims = items.some((i) => i.usedFallbackDims);
@@ -599,82 +724,111 @@ export function consolidatePallets(items: ResolvedShipItem[]): {
     contentWeight: number;
     bestClass: number;
     skus: string[];
+    oversized: boolean;
   };
   const opens: Open[] = [];
 
   for (const unit of sorted) {
-    const unitL = Math.min(unit.lengthIn, LTL_PALLET_MAX_LENGTH_IN);
-    const unitW = Math.min(unit.widthIn, LTL_PALLET_MAX_WIDTH_IN);
-    const unitH = Math.min(unit.heightIn, LTL_PALLET_MAX_HEIGHT_IN);
+    const isOversized =
+      unit.lengthIn > LTL_PALLET_MAX_LENGTH_IN ||
+      unit.widthIn > LTL_PALLET_MAX_WIDTH_IN ||
+      unit.heightIn > LTL_PALLET_MAX_HEIGHT_IN;
+    const unitL = unit.lengthIn;
+    const unitW = unit.widthIn;
+    const unitH = unit.heightIn;
     const vol = unitL * unitW * unitH;
     let placed = false;
-    for (const open of opens) {
-      const nextH = open.stackedH + unitH;
-      if (open.usedVol + vol <= maxVol && nextH <= LTL_PALLET_MAX_HEIGHT_IN) {
-        open.usedVol += vol;
-        open.stackedH = nextH;
-        open.maxL = Math.max(open.maxL, unitL);
-        open.maxW = Math.max(open.maxW, unitW);
-        open.contentWeight += unit.weightLb;
-        open.bestClass = Math.max(open.bestClass, Number(unit.freightClass) || 175);
-        open.skus.push(unit.canonicalSku);
-        placed = true;
-        break;
+    // Never co-stack >90" (or >40"W / >45"H) crates onto another pallet or vice versa!
+    if (!isOversized) {
+      for (const open of opens) {
+        if (open.oversized) continue;
+        const nextH = open.stackedH + unitH;
+        if (open.usedVol + vol <= maxVol && nextH <= LTL_PALLET_MAX_HEIGHT_IN) {
+          open.usedVol += vol;
+          open.stackedH = nextH;
+          open.maxL = Math.max(open.maxL, unitL);
+          open.maxW = Math.max(open.maxW, unitW);
+          open.contentWeight += unit.weightLb;
+          open.bestClass = Math.max(open.bestClass, Number(unit.freightClass) || 175);
+          open.skus.push(unit.canonicalSku);
+          placed = true;
+          break;
+        }
       }
     }
     if (!placed) {
-      // Oversized single unit still becomes its own pallet (clamped footprint).
       opens.push({
-        usedVol: Math.min(vol, maxVol),
+        usedVol: vol,
         maxL: unitL,
         maxW: unitW,
-        stackedH: Math.min(unitH, LTL_PALLET_MAX_HEIGHT_IN),
+        stackedH: unitH,
         contentWeight: unit.weightLb,
         bestClass: Number(unit.freightClass) || 175,
         skus: [unit.canonicalSku],
+        oversized: isOversized,
       });
     }
   }
 
-  // Parcel accessories: attach to last pallet or create a light consolidated tote.
+  // Parcel accessories + 0 lb foam upgrades ride inside the furniture shipment (0 extra pallets).
   let parcelWeight = 0;
   const parcelSkus: string[] = [];
   for (const p of parcel) {
     parcelWeight += p.weightLb;
     parcelSkus.push(p.canonicalSku);
   }
+  const virtualSkus = notShipped.map((n) => n.canonicalSku);
 
   if (opens.length === 0 && (parcel.length > 0 || sorted.length === 0)) {
-    // Empty cart should not happen (schema), but parcel-only carts get one light tote.
     opens.push({
       usedVol: 0,
       maxL: 24,
       maxW: 18,
       stackedH: 12,
-      contentWeight: parcelWeight || 1,
+      contentWeight: parcelWeight,
       bestClass: 100,
-      skus: parcelSkus.length ? parcelSkus : ["PARCEL"],
+      skus: [...parcelSkus, ...virtualSkus].length ? [...parcelSkus, ...virtualSkus] : ["PARCEL"],
+      oversized: false,
     });
-  } else if (parcel.length > 0 && opens.length > 0) {
+  } else if (opens.length > 0) {
     const last = opens[opens.length - 1]!;
-    last.contentWeight += parcelWeight;
-    last.skus.push(...parcelSkus);
+    if (parcel.length > 0) {
+      last.contentWeight += parcelWeight;
+      last.skus.push(...parcelSkus);
+    }
+    if (virtualSkus.length > 0) {
+      last.skus.push(...virtualSkus);
+    }
   }
 
   const pallets: BuiltPallet[] = opens.map((o, index) => {
-    const tare = o.skus.every((s) => s === "PARCEL" || /COVER|PILLOW|WEIGHT/i.test(s))
-      ? 5
+    const isLightToteOnly = o.skus.every(
+      (s) =>
+        s === "PARCEL" ||
+        /COVER|PILLOW|WEIGHT|ADD-PRO-COV|ADD-QDR-COR|FIN-SQB-MIS|FIN-LMB-MIS/i.test(s),
+    );
+    const tare = isLightToteOnly
+      ? o.contentWeight > 0
+        ? 5
+        : 0
       : LTL_PALLET_TARE_LB;
     return {
       index: index + 1,
-      lengthIn: Math.min(Math.max(o.maxL, 1), LTL_PALLET_MAX_LENGTH_IN),
-      widthIn: Math.min(Math.max(o.maxW, 1), LTL_PALLET_MAX_WIDTH_IN),
-      heightIn: Math.min(Math.max(o.stackedH, 12), LTL_PALLET_MAX_HEIGHT_IN),
+      lengthIn: o.oversized
+        ? Math.round(Math.max(o.maxL, 1))
+        : Math.min(Math.max(o.maxL, 1), LTL_PALLET_MAX_LENGTH_IN),
+      widthIn: o.oversized
+        ? Math.round(Math.max(o.maxW, 1))
+        : Math.min(Math.max(o.maxW, 1), LTL_PALLET_MAX_WIDTH_IN),
+      heightIn: o.oversized
+        ? Math.round(Math.max(o.stackedH, 12))
+        : Math.min(Math.max(o.stackedH, 12), LTL_PALLET_MAX_HEIGHT_IN),
       contentWeightLb: round1(o.contentWeight),
       tareLb: tare,
       totalWeightLb: round1(o.contentWeight + tare),
       freightClass: String(o.bestClass),
       skus: o.skus,
+      ...(o.oversized ? { oversized: true } : {}),
     };
   });
 

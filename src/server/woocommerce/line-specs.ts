@@ -6,6 +6,7 @@
  * leg. Anything ambiguous is an issue, never a guess.
  */
 import {
+  canonicalizeFinishSkuForDedupe,
   classifyFinishKey,
   FINISH_SLOTS,
   metaKeyFromEntry,
@@ -312,6 +313,12 @@ export function extractWooLineSpecs(order: WooOrderWebhook): ExtractedLineSpecs 
       }
       const existing = finishes[keyClass.slot];
       if (existing !== undefined && existing !== sku) {
+        const canonicalExisting = canonicalizeFinishSkuForDedupe(existing);
+        const canonicalIncoming = canonicalizeFinishSkuForDedupe(sku);
+        if (canonicalExisting === canonicalIncoming) {
+          finishes[keyClass.slot] = canonicalExisting;
+          return;
+        }
         issues.push({
           path: `${keyPath}.value`,
           message: `Finish "${keyClass.slot}" is given twice with different values (${existing} and ${sku}).`,

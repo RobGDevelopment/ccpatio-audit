@@ -128,7 +128,6 @@ import {
 import type { ExecutiveStackHealth } from "@/server/ecommerce/executive-stack-health";
 import {
   buildWooDiagnosticReport,
-  lampFromState,
   type StackLayerPill,
 } from "@/server/ecommerce/executive-stack-health";
 import { pingGhl, readDlqSnapshot } from "@/server/mission-control/health-probes";
@@ -179,6 +178,11 @@ import {
   type AssignedAddonEntry,
   type StorefrontAddonView,
 } from "@/server/ecommerce/storefront-addons";
+import { filterSwatchesBySurfaceProfile } from "@/server/ecommerce/storefront-swatches";
+import {
+  isPartnerSession,
+  redactListingForPartner,
+} from "@/server/ecommerce/partner-portal-access";
 
 /**
  * Woo Regular price via single-price Aluminum truth.
@@ -224,6 +228,21 @@ async function resolvePortalSession(
   return getPimSession(embedToken);
 }
 
+async function requireInternalCatalogOperator(
+  embedToken?: string | null,
+): Promise<PimSession> {
+  const session = await resolvePortalSession(embedToken);
+  if (!session) {
+    throw new Error("Unauthorized: valid operator session required.");
+  }
+  if (isPartnerSession(session)) {
+    throw new Error(
+      "Forbidden: only CC Patio internal operators may perform this action.",
+    );
+  }
+  return session;
+}
+
 /**
  * NOTE: `finished_goods_catalog` is keyed by `global_sku` (no uuid id), and the
  * product name / Katana / Woo IDs live on `sku_mappings`. `id` below is the
@@ -261,7 +280,16 @@ function parsePrice(raw: string): number {
 }
 
 // 1. Fetch Active Catalog (Retail Finished Goods)
-export async function getActiveCatalog(): Promise<CatalogItem[]> {
+export async function getActiveCatalog(
+  embedToken?: string | null,
+): Promise<CatalogItem[]> {
+  const session = await resolvePortalSession(embedToken);
+  if (!session) {
+    throw new Error("Unauthorized: valid operator session required.");
+  }
+  if (isPartnerSession(session)) {
+    return [];
+  }
   const db = getDb();
   const rows = await db
     .select({
@@ -337,7 +365,16 @@ export async function getActiveCatalog(): Promise<CatalogItem[]> {
 }
 
 // 2. Fetch Quarantine Queue
-export async function getQuarantineQueue(): Promise<QuarantineItem[]> {
+export async function getQuarantineQueue(
+  embedToken?: string | null,
+): Promise<QuarantineItem[]> {
+  const session = await resolvePortalSession(embedToken);
+  if (!session) {
+    throw new Error("Unauthorized: valid operator session required.");
+  }
+  if (isPartnerSession(session)) {
+    return [];
+  }
   const db = getDb();
   const rows = await db
     .select()
@@ -354,7 +391,12 @@ export async function getQuarantineQueue(): Promise<QuarantineItem[]> {
 }
 
 // 3. Update MSRP Inline
-export async function updateProductMSRP(id: string, newPriceRaw: string) {
+export async function updateProductMSRP(
+  id: string,
+  newPriceRaw: string,
+  embedToken?: string | null,
+) {
+  await requireInternalCatalogOperator(embedToken);
   const db = getDb();
   const sanitized = parsePrice(newPriceRaw);
   if (Number.isNaN(sanitized)) throw new Error("Invalid numeric price");
@@ -369,7 +411,12 @@ export async function updateProductMSRP(id: string, newPriceRaw: string) {
 }
 
 // 4. Toggle Web Visibility
-export async function toggleWebVisibility(id: string, currentStatus: boolean) {
+export async function toggleWebVisibility(
+  id: string,
+  currentStatus: boolean,
+  embedToken?: string | null,
+) {
+  await requireInternalCatalogOperator(embedToken);
   const db = getDb();
   await db
     .update(finished_goods_catalog)
@@ -387,7 +434,9 @@ export async function mintProductFromQuarantine(data: {
   globalSku: string;
   msrp: string;
   isWebVisible: boolean;
+  embedToken?: string | null;
 }) {
+  await requireInternalCatalogOperator(data.embedToken);
   const db = getDb();
   const price = parsePrice(data.msrp);
   const sanitizedPrice = Number.isNaN(price) ? 0 : price;
@@ -681,7 +730,14 @@ function toListing(r: ListingFields, factory: FactoryReadiness): EcommerceListin
  * Hub fields for a finished good that has no ecommerce listing.
  * `id` is empty so hub save does not look up a listing row.
  */
-export async function getHubProductForDrawer(globalSku: string): Promise<EcommerceListing | null> {
+export async function getHubProductForDrawer(
+  globalSku: string,
+  embedToken?: string | null,
+): Promise<EcommerceListing | null> {
+  const session = await resolvePortalSession(embedToken);
+  if (!session) {
+    throw new Error("Unauthorized: valid operator session required.");
+  }
   const db = getDb();
   const grouped = resolveGroupedSkuCandidates(globalSku);
   const candidates = [
@@ -763,8 +819,8 @@ export async function getHubProductForDrawer(globalSku: string): Promise<Ecommer
     syncToClover: Boolean(row.syncToClover),
     cloverItemId: row.cloverItemId,
     qboItemId: row.qboItemId,
-    baseCost: row.baseCost,
-    cost: row.cost,
+    baseCost: isPartnerSession(session) ? null : row.baseCost,
+    cost: isPartnerSession(session) ? null : row.cost,
     salePrice: null,
     saleEndsAt: null,
     isWebVisible: Boolean(row.isWebVisible),
@@ -772,11 +828,17 @@ export async function getHubProductForDrawer(globalSku: string): Promise<Ecommer
     warrantyTermMonths: row.warrantyTermMonths,
     warrantyCovers: row.warrantyCovers,
     thirdParty: row.vendorName || row.vendorSku || row.wholesaleCost
-      ? {
-          vendorName: row.vendorName,
-          vendorSku: row.vendorSku,
-          wholesaleCost: row.wholesaleCost,
-        }
+      ? isPartnerSession(session)
+        ? {
+            vendorName: null,
+            vendorSku: null,
+            wholesaleCost: null,
+          }
+        : {
+            vendorName: row.vendorName,
+            vendorSku: row.vendorSku,
+            wholesaleCost: row.wholesaleCost,
+          }
       : null,
   };
 }
@@ -860,8 +922,13 @@ export async function getFactoryReadinessMap(hubSkus: string[]) {
 }
 
 export async function getEcommerceRoster(
-  _embedToken?: string | null,
+  embedToken?: string | null,
 ): Promise<EcommerceRoster> {
+  const session = await resolvePortalSession(embedToken);
+  if (!session) {
+    throw new Error("Unauthorized embed session.");
+  }
+  const partnerRedacted = isPartnerSession(session);
   const db = getDb();
   const [rows, gapRows] = await Promise.all([
     db
@@ -1025,14 +1092,17 @@ export async function getEcommerceRoster(
       status = "red";
     }
 
-    return { ...listing, status };
+    const full = { ...listing, status };
+    return partnerRedacted ? redactListingForPartner(full) : full;
   });
 
-  const gaps: EcommerceRosterGap[] = gapRows.map((g) => ({
-    globalSku: g.global_sku,
-    productName: g.product_name,
-    reason: g.reason,
-  }));
+  const gaps: EcommerceRosterGap[] = partnerRedacted
+    ? []
+    : gapRows.map((g) => ({
+        globalSku: g.global_sku,
+        productName: g.product_name,
+        reason: g.reason,
+      }));
 
   return { listings, gaps };
 }
@@ -1040,7 +1110,12 @@ export async function getEcommerceRoster(
 // 7. Legacy portal MSRP edit — ALWAYS writes aluminum_msrp (storefront Regular)
 // keyed by listing id / woo_sku. Never mutates sibling SKUs that share a
 // canonical Resale bucket. steel_msrp is left untouched.
-export async function updateListingMsrp(id: string, newPriceRaw: string) {
+export async function updateListingMsrp(
+  id: string,
+  newPriceRaw: string,
+  embedToken?: string | null,
+) {
+  await requireInternalCatalogOperator(embedToken);
   const result = await updateListingAluminumMsrp(id, newPriceRaw);
   if (!result.ok) throw new Error(result.error);
   const db = getDb();
@@ -1066,7 +1141,9 @@ export async function updateListingMsrp(id: string, newPriceRaw: string) {
 export async function updateListingUrl(
   id: string,
   raw: string,
+  embedToken?: string | null,
 ): Promise<{ url: string; version: number }> {
+  await requireInternalCatalogOperator(embedToken);
   const n = normalizeProductUrl(raw);
   if (!n.ok) throw new Error(n.error);
   const db = getDb();
@@ -1091,11 +1168,13 @@ export async function updateListingUrl(
 export async function updateListingLegacySku(
   id: string,
   raw: string,
+  embedToken?: string | null,
 ): Promise<{
   legacyBaseSku: string;
   sharedPatches: { id: string; legacySkuShared: boolean }[];
   version: number;
 }> {
+  await requireInternalCatalogOperator(embedToken);
   const n = normalizeLegacySku(raw);
   if (!n.ok) throw new Error(n.error);
   const db = getDb();
@@ -1144,7 +1223,9 @@ export interface MintHubSkuResult {
 // No Katana / WooCommerce / CAD call.
 export async function mintHubSkuFromGap(
   globalSku: string,
+  embedToken?: string | null,
 ): Promise<MintHubSkuResult> {
+  await requireInternalCatalogOperator(embedToken);
   const db = getDb();
   const result = await db.transaction((tx) => mintHubSkuInTx(tx, globalSku));
   revalidatePath("/embed/admin/master-catalog");
@@ -1228,8 +1309,10 @@ export async function updateListingInDrawer(
     productUrl: string | null;
     salePrice: string | null;
     saleEndsAt: string | null;
-  }
+  },
+  embedToken?: string | null,
 ) {
+  await requireInternalCatalogOperator(embedToken);
   const db = getDb();
   const parsedPrice = payload.steelMsrp ? parsePrice(payload.steelMsrp) : null;
   const fixedPrice = parsedPrice !== null && !Number.isNaN(parsedPrice) ? parsedPrice.toFixed(2) : null;
@@ -1545,12 +1628,14 @@ export async function createNewProduct(payload: {
   origin: "manufactured" | "third_party";
   token?: string;
   collectionCode?: string;
+  embedToken?: string | null;
   thirdPartyFields?: {
     vendorName: string;
     vendorSku: string;
     wholesaleCost: string;
   }
 }) {
+  await requireInternalCatalogOperator(payload.embedToken);
   const db = getDb();
   
   // 1. Validate SKU
@@ -2757,11 +2842,34 @@ async function buildHubParentForFamilyPush(input: {
   );
   const isVariable = variationRows.length > 1 || lrFacing;
   const parentSku = wooParentContainerSku(anchor.globalSku, isVariable);
+  const surfaceProfile = inferSurfaceProfile({
+    productName: seed.productName,
+    collectionLabel: seed.collectionLabel,
+    attributes: seed.attributes ?? undefined,
+  });
+  const filteredSwatches = filterSwatchesBySurfaceProfile(surfaceProfile, {
+    fabricJson: fabricSwatchesJson,
+    powderJson: powderSwatchesJson,
+    dektonJson: dektonSwatchesJson,
+  });
+  const seedGallery = Array.from(
+    new Set(
+      [
+        ...(Array.isArray(seed.galleryImageUrls) ? seed.galleryImageUrls : []),
+        ...variationRows.flatMap((r) =>
+          Array.isArray(r.galleryImageUrls) ? r.galleryImageUrls : [],
+        ),
+      ]
+        .map((u) => (typeof u === "string" ? u.trim() : ""))
+        .filter(Boolean),
+    ),
+  );
 
   const parent: HubParentInput = {
     wooProductId: anchor.wooProductId,
     sku: parentSku,
     productType: isVariable ? "variable" : "simple",
+    surfaceProfile,
     name: familyTitle,
     shortDescription: seed.marketingDescription,
     description: seed.constructionDetails,
@@ -2771,10 +2879,11 @@ async function buildHubParentForFamilyPush(input: {
       : hasHighResMedia
         ? seed.imageUrl
         : null,
+    galleryImageUrls: seedGallery.length > 0 ? seedGallery : null,
     preserveExistingImages: !hasHighResMedia,
-    fabricSwatchesJson,
-    powderSwatchesJson,
-    dektonSwatchesJson,
+    fabricSwatchesJson: filteredSwatches.fabricSwatchesJson,
+    powderSwatchesJson: filteredSwatches.powderSwatchesJson,
+    dektonSwatchesJson: filteredSwatches.dektonSwatchesJson,
     storefrontAddonsJson,
     model3dGlbUrl: seed.model3dGlbUrl ?? null,
     model3dUsdzUrl: seed.model3dUsdzUrl ?? null,
@@ -2783,6 +2892,19 @@ async function buildHubParentForFamilyPush(input: {
     variations: isVariable
       ? variationRows.map((s) => {
           const { sizeLabel, facing } = variationSizeAndFacing(s);
+          const cardChild = card?.children.find(
+            (ch) =>
+              ch.globalSku.toUpperCase() === s.globalSku.toUpperCase() ||
+              (ch.wooSku ?? "").toUpperCase() === (s.wooSku || s.globalSku).toUpperCase(),
+          );
+          const configLabel =
+            !facing && cardChild?.configurationLabel?.trim()
+              ? cardChild.configurationLabel.trim()
+              : !facing &&
+                  cardChild?.configPill &&
+                  cardChild.configPill !== sizeLabel
+                ? cardChild.configPill
+                : null;
           return {
             sku: s.wooSku || s.globalSku,
             regularPrice: wooRegularFromListing(s, s.attributes),
@@ -2793,6 +2915,7 @@ async function buildHubParentForFamilyPush(input: {
             heightIn: s.hubHeight ? Number(s.hubHeight) : null,
             sizeLabel,
             facing,
+            configLabel,
             katanaSku: s.globalSku,
             makeOrResale: s.thirdParty ? "Resale" : "Make",
             model3dGlbUrl: s.model3dGlbUrl ?? null,
@@ -5499,9 +5622,9 @@ export async function runPortalStagingPush(input: {
       );
       const pageIndex = Math.floor(cursor / 100);
       const offsetInPage = cursor % 100;
-      let finProducts: Array<{ id?: number; sku?: string }> = [];
+      let finProducts: Array<{ id?: number; sku?: string; name?: string }> = [];
       try {
-        const listed = await wooV3Fetch<Array<{ id?: number; sku?: string }>>(
+        const listed = await wooV3Fetch<Array<{ id?: number; sku?: string; name?: string }>>(
           `/products?status=any&per_page=100&page=${pageIndex + 1}`,
         );
         finProducts = Array.isArray(listed.data) ? listed.data : [];
@@ -5518,16 +5641,96 @@ export async function runPortalStagingPush(input: {
           "32/32 swatch manifests verified; 0 FIN-* products exist in WooCommerce yet — run Push Certified Catalog to attach manifests to products";
       } else {
         const chunk = finOnly.slice(offsetInPage, offsetInPage + limit);
+        const anchorSkus = Array.from(
+          new Set(
+            chunk
+              .map((p) =>
+                String(p.sku ?? "")
+                  .trim()
+                  .toUpperCase()
+                  .replace(/-PARENT$/, ""),
+              )
+              .filter(Boolean),
+          ),
+        );
+        const hubProfileBySku = new Map<string, SurfaceProfile>();
+        if (anchorSkus.length > 0) {
+          try {
+            const db = getDb();
+            const [hubListings, hubMappings] = await Promise.all([
+              db
+                .select({
+                  globalSku: ecommerce_listings.global_sku,
+                  wooSku: ecommerce_listings.woo_sku,
+                  productName: ecommerce_listings.product_name,
+                  collectionLabel: ecommerce_listings.collection_label,
+                })
+                .from(ecommerce_listings)
+                .where(inArray(ecommerce_listings.global_sku, anchorSkus)),
+              db
+                .select({
+                  globalSku: sku_mappings.global_sku,
+                  originalName: sku_mappings.original_name,
+                  attributes: sku_mappings.attributes,
+                })
+                .from(sku_mappings)
+                .where(inArray(sku_mappings.global_sku, anchorSkus)),
+            ]);
+            const mapBySku = new Map(
+              hubMappings.map((m) => [m.globalSku.toUpperCase(), m]),
+            );
+            for (const anchorSku of anchorSkus) {
+              const listing = hubListings.find(
+                (l) =>
+                  l.globalSku.toUpperCase() === anchorSku ||
+                  (l.wooSku ?? "").toUpperCase() === anchorSku,
+              );
+              const mapping = mapBySku.get(anchorSku);
+              const attrs =
+                mapping?.attributes &&
+                typeof mapping.attributes === "object" &&
+                !Array.isArray(mapping.attributes)
+                  ? (mapping.attributes as Record<string, unknown>)
+                  : undefined;
+              hubProfileBySku.set(
+                anchorSku,
+                inferSurfaceProfile({
+                  productName:
+                    listing?.productName ?? mapping?.originalName ?? anchorSku,
+                  collectionLabel: listing?.collectionLabel ?? null,
+                  attributes: attrs,
+                }),
+              );
+            }
+          } catch {
+            // Soft fallback to product name inference if DB unavailable in unit mock.
+          }
+        }
         const results = await mapWithConcurrency(chunk, FAMILY_PUSH_CONCURRENCY, async (product) => {
           if (!product.id) return false;
+          const anchorSku = String(product.sku ?? "")
+            .trim()
+            .toUpperCase()
+            .replace(/-PARENT$/, "");
+          const surfaceProfile =
+            hubProfileBySku.get(anchorSku) ??
+            inferSurfaceProfile({
+              productName: product.name ?? anchorSku,
+            });
+          const filtered = filterSwatchesBySurfaceProfile(surfaceProfile, {
+            fabricJson,
+            powderJson,
+            dektonJson,
+          });
           try {
             await wooV3Fetch(`/products/${product.id}`, {
               method: "PUT",
               body: {
                 meta_data: [
-                  { key: "acf_fabric_swatches_json", value: fabricJson },
-                  { key: "acf_powder_swatches_json", value: powderJson },
-                  { key: "acf_dekton_swatches_json", value: dektonJson },
+                  { key: "_ccpatio_surface_profile", value: surfaceProfile },
+                  { key: "acf_fabric_swatches_json", value: filtered.fabricSwatchesJson },
+                  { key: "acf_powder_swatches_json", value: filtered.powderSwatchesJson },
+                  { key: "acf_dekton_swatches_json", value: filtered.dektonSwatchesJson },
                 ],
               },
             });
@@ -5804,11 +6007,19 @@ export async function getExecutiveStackHealthAction(
       actions: [{ id: "layer_reprobe", label: "Re-Probe" }],
     };
 
-    const { getKatanaBucketHealth } = await import("@/server/sre/katana-throttle");
+    const { getKatanaBucketHealth, KATANA_BUCKET_CAPACITY } = await import(
+      "@/server/sre/katana-throttle"
+    );
     const { resolveHubSyncBadge, HUB_SYNC_STALE_MS } = await import(
       "@/server/stock/hub-sync-freshness"
     );
-    const { SHOWROOM_SYNC_META_ID } = await import("@/server/stock/showroom-snapshot");
+    const { SHOWROOM_SYNC_META_ID, expireStaleShowroomSyncLock } = await import(
+      "@/server/stock/showroom-snapshot"
+    );
+    const { deriveKatanaStackLamp } = await import(
+      "@/server/ecommerce/executive-stack-health"
+    );
+    await expireStaleShowroomSyncLock();
     const [syncMeta] = await db
       .select()
       .from(katana_sync_meta)
@@ -5820,19 +6031,17 @@ export async function getExecutiveStackHealthAction(
       tokensAvailable: number;
       cooldownMs: number;
       throttled: boolean;
-    } = { tokensAvailable: 0, cooldownMs: 0, throttled: false };
+    } = { tokensAvailable: KATANA_BUCKET_CAPACITY, cooldownMs: 0, throttled: false };
     try {
       bucketHealth = await getKatanaBucketHealth();
     } catch {
       bucketHealth = { tokensAvailable: 0, cooldownMs: 0, throttled: true };
     }
-    const katanaAge = snapshot.katanaSyncAge;
-    const hubStale = badge.tone === "red" || badge.ageMs > HUB_SYNC_STALE_MS;
-    const katanaLamp = bucketHealth.throttled || hubStale
-      ? "Action Required"
-      : badge.tone === "amber" || katanaAge.state === "degraded"
-        ? "Degraded"
-        : lampFromState(katanaAge.state === "critical" ? "critical" : "healthy");
+    const katanaLamp = deriveKatanaStackLamp({
+      lastSyncedAt,
+      throttled: bucketHealth.throttled,
+      staleThresholdMs: HUB_SYNC_STALE_MS,
+    });
     const { computeKatanaAlignmentSummary } = await import(
       "@/server/ecommerce/katana-ssot-bridge"
     );
@@ -7508,6 +7717,12 @@ export async function saveWooConnectionConfigAction(input: {
 > {
   const session = await resolvePortalSession(input.embedToken);
   if (!session) return { ok: false, error: "Unauthorized embed session." };
+  if (isPartnerSession(session)) {
+    return {
+      ok: false,
+      error: "Only CC Patio internal operators can update WooCommerce REST credentials.",
+    };
+  }
   const {
     getMaskedWooConnectionStatus,
     maskWooConsumerKey,

@@ -116,7 +116,7 @@ describe("A5 — Unified katana_sync_meta watermark + fresh badge", () => {
     const badge = resolveHubSyncBadge(now);
     expect(badge.tone).toBe("green");
     expect(badge.shouldQueueBackgroundSync).toBe(false);
-    expect(HUB_SYNC_FRESH_MS).toBe(30 * 60 * 1000);
+    expect(HUB_SYNC_FRESH_MS).toBe(45 * 60 * 1000);
   });
 
   it("stack katana-sync route and showroom share SHOWROOM_SYNC_META_ID", () => {

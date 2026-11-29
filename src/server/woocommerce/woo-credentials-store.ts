@@ -5,9 +5,9 @@
  * inside the portal without touching `.env*`.
  */
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
-import { eq } from "drizzle-orm";
+import { eq, isNotNull } from "drizzle-orm";
 import { getDb } from "@/server/db/client";
-import { vendor_credentials } from "@/server/db/schema";
+import { channel_sync, sku_mappings, vendor_credentials } from "@/server/db/schema";
 
 export const WOO_CREDENTIALS_SERVICE_NAME = "woocommerce_rest";
 const CIPHER_PREFIX = "aes256gcm:v1";
@@ -19,6 +19,9 @@ export type WooStoredCredentials = {
   consumerSecret: string;
   updatedByEmail: string | null;
   updatedAt: string;
+  hostSwitched?: boolean;
+  previousHost?: string | null;
+  nextHost?: string | null;
 };
 
 export type MaskedWooConnectionStatus = {
@@ -193,6 +196,49 @@ export async function hydrateWooConnectionFromDb(opts?: {
   return loaded;
 }
 
+export function normalizeWooHostname(rawUrlOrHost: string | null | undefined): string | null {
+  const trimmed = (rawUrlOrHost ?? "").trim();
+  if (!trimmed) return null;
+  const withProto = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+  try {
+    const host = new URL(withProto).host.trim().toLowerCase().replace(/^www\./, "");
+    return host || null;
+  } catch {
+    const cleaned = trimmed
+      .replace(/^https?:\/\//i, "")
+      .split("/")[0]
+      ?.trim()
+      .toLowerCase()
+      .replace(/^www\./, "");
+    return cleaned || null;
+  }
+}
+
+export function detectWooHostSwitch(
+  previousUrlOrHost: string | null | undefined,
+  nextUrlOrHost: string | null | undefined,
+): { switched: boolean; previousHost: string | null; nextHost: string | null } {
+  const previousHost = normalizeWooHostname(previousUrlOrHost);
+  const nextHost = normalizeWooHostname(nextUrlOrHost);
+  return {
+    switched: Boolean(previousHost && nextHost && previousHost !== nextHost),
+    previousHost,
+    nextHost,
+  };
+}
+
+export async function resetWooStoreMappingsOnHostSwitch(
+  dbClient: Pick<ReturnType<typeof getDb>, "update" | "delete"> = getDb(),
+): Promise<void> {
+  await dbClient
+    .update(sku_mappings)
+    .set({ woo_product_id: null, updated_at: new Date() })
+    .where(isNotNull(sku_mappings.woo_product_id));
+  await dbClient
+    .delete(channel_sync)
+    .where(eq(channel_sync.channel, "woocommerce"));
+}
+
 export async function saveWooCredentialsToDb(input: {
   baseUrl: string;
   consumerKey: string;
@@ -203,7 +249,7 @@ export async function saveWooCredentialsToDb(input: {
   const consumerKey = input.consumerKey.trim();
   const consumerSecret = input.consumerSecret.trim();
   if (!baseUrl || !/^https?:\/\//i.test(baseUrl)) {
-    throw new Error("Enter a valid WooCommerce Store URL (e.g. https://ccpatiodev2.primeview.com).");
+    throw new Error("Enter a valid WooCommerce Store URL (e.g. https://ccpatio.com).");
   }
   if (!consumerKey) {
     throw new Error("REST Consumer Key (ck_...) is required.");
@@ -211,6 +257,13 @@ export async function saveWooCredentialsToDb(input: {
   if (!consumerSecret) {
     throw new Error("REST Consumer Secret (cs_...) is required.");
   }
+  const existingDbCreds = await loadWooCredentialsFromDbDirect();
+  const previousBaseUrl =
+    existingDbCreds?.baseUrl ||
+    cachedDbCredentials?.baseUrl ||
+    normalizeWooBaseUrl(process.env.WOOCOMMERCE_URL ?? "");
+  const hostSwitch = detectWooHostSwitch(previousBaseUrl, baseUrl);
+
   const creds: WooStoredCredentials = {
     baseUrl,
     consumerKey,
@@ -236,9 +289,17 @@ export async function saveWooCredentialsToDb(input: {
         updated_at: new Date(),
       },
     });
+  if (hostSwitch.switched) {
+    await resetWooStoreMappingsOnHostSwitch(db);
+  }
   cachedDbCredentials = creds;
   cachedAtMs = Date.now();
-  return creds;
+  return {
+    ...creds,
+    hostSwitched: hostSwitch.switched,
+    previousHost: hostSwitch.previousHost,
+    nextHost: hostSwitch.nextHost,
+  };
 }
 
 function hostOf(url: string): string | null {

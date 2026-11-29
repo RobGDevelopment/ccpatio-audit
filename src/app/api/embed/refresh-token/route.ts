@@ -14,6 +14,10 @@ import {
   mintEmbedSessionToken,
   verifyEmbedSessionToken,
 } from "@/lib/embed-auth";
+import {
+  isPartnerSession,
+  loadPartnerPortalPolicy,
+} from "@/server/ecommerce/partner-portal-access";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -47,6 +51,19 @@ export async function POST(request: Request) {
   const cookieOk = claims ? false : Boolean(await embedCookieIsValid(authCookie, secret));
   if (!claims && !cookieOk) {
     return NextResponse.json({ error: "unauthorized" }, { status: 401 });
+  }
+
+  if (
+    claims &&
+    isPartnerSession({ email: claims.email, ghl_role: claims.role })
+  ) {
+    const policy = await loadPartnerPortalPolicy();
+    if (!policy.enabled) {
+      return NextResponse.json(
+        { error: "partner_portal_paused" },
+        { status: 403 },
+      );
+    }
   }
 
   const token = await mintEmbedSessionToken(

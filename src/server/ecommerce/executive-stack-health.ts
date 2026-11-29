@@ -44,6 +44,55 @@ export const STACK_LAYER_LABELS: Record<StackLayerId, string> = {
   inngest_dlq: "Inngest",
 };
 
+/** Katana autonomous 15m sync stays Healthy up to 45 minutes. */
+export const KATANA_HEALTHY_FRESHNESS_MS = 45 * 60 * 1000;
+export const KATANA_STACK_TOKEN_CAPACITY = 60;
+export const KATANA_STACK_REFILL_PER_MS = 1 / 1000;
+
+/**
+ * Wall-clock token bucket math for Executive Stack Health:
+ * `min(60, storedTokens + elapsedMs * refillPerMs)`.
+ */
+export function computeExecutiveKatanaTokens(input: {
+  storedTokens: number | null | undefined;
+  updatedAt: Date | string | number | null | undefined;
+  nowMs?: number;
+}): number {
+  const nowMs = input.nowMs ?? Date.now();
+  if (input.storedTokens == null || !Number.isFinite(Number(input.storedTokens))) {
+    return KATANA_STACK_TOKEN_CAPACITY;
+  }
+  const base = Math.max(0, Number(input.storedTokens));
+  if (input.updatedAt == null) return Math.min(KATANA_STACK_TOKEN_CAPACITY, base);
+  const updatedMs =
+    typeof input.updatedAt === "number"
+      ? input.updatedAt
+      : new Date(input.updatedAt).getTime();
+  if (!Number.isFinite(updatedMs)) return KATANA_STACK_TOKEN_CAPACITY;
+  const elapsedMs = Math.max(0, nowMs - updatedMs);
+  return Math.min(
+    KATANA_STACK_TOKEN_CAPACITY,
+    base + elapsedMs * KATANA_STACK_REFILL_PER_MS,
+  );
+}
+
+export function deriveKatanaStackLamp(input: {
+  lastSyncedAt: string | Date | null | undefined;
+  nowMs?: number;
+  throttled?: boolean;
+  staleThresholdMs?: number;
+}): StackLampStatus {
+  if (input.throttled) return "Action Required";
+  if (input.lastSyncedAt == null) return "Action Required";
+  const syncedMs = new Date(input.lastSyncedAt).getTime();
+  if (!Number.isFinite(syncedMs)) return "Action Required";
+  const ageMs = Math.max(0, (input.nowMs ?? Date.now()) - syncedMs);
+  const staleMs = input.staleThresholdMs ?? 2 * 60 * 60 * 1000;
+  if (ageMs <= KATANA_HEALTHY_FRESHNESS_MS) return "Healthy";
+  if (ageMs < staleMs) return "Degraded";
+  return "Action Required";
+}
+
 const PROBE_FAILED_DETAIL = "Probe Failed — Click to Diagnose & Retry";
 
 /**

@@ -4,22 +4,15 @@
  * Accepts x-ccpatio-embed-token / Authorization Bearer alongside cookies.
  */
 import { NextResponse } from "next/server";
-import {
-  extractEmbedTokenFromHeaders,
-  getGhlEmbedSecret,
-  verifyEmbedSessionToken,
-} from "@/lib/embed-auth";
-import { getPimSession } from "@/lib/pim-audit";
 import { getPortalProductDetail } from "@/app/embed/admin/master-catalog/actions";
+import { authorizeEcommerceOperatorRequest } from "@/server/ecommerce/portal-route-auth";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 async function authorizePortalApi(request: Request): Promise<boolean> {
-  if (await getPimSession()) return true;
-  const secret = getGhlEmbedSecret();
-  const token = extractEmbedTokenFromHeaders((n) => request.headers.get(n));
-  return Boolean(await verifyEmbedSessionToken(token, secret));
+  const actor = await authorizeEcommerceOperatorRequest(request);
+  return actor.ok;
 }
 
 export async function GET(request: Request) {

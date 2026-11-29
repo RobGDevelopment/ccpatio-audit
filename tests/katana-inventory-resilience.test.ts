@@ -144,8 +144,8 @@ describe("Hub synced badge freshness", () => {
 });
 
 describe("priority lane + bucket self-heal contracts", () => {
-  it("reserves capacity 2 with bulk minTokens=2 and priority minTokens=1", () => {
-    expect(KATANA_BUCKET_CAPACITY).toBe(2);
+  it("reserves capacity 60 with bulk minTokens=2 and priority minTokens=1", () => {
+    expect(KATANA_BUCKET_CAPACITY).toBe(60);
     expect(KATANA_BULK_MIN_TOKENS).toBe(2);
     expect(KATANA_PRIORITY_MIN_TOKENS).toBe(1);
     expect(KATANA_PRIORITY_MAX_WAIT_MS).toBeLessThan(KATANA_BUCKET_MAX_WAIT_MS);

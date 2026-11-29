@@ -1,6 +1,8 @@
 /**
- * Read-only QuickBooks connection panel for Mission Control.
+ * QuickBooks connection panel for Mission Control.
  * Uses the active QBO_ENVIRONMENT token row only (production => id=true).
+ * Never reports "Expired" merely because the 60-minute access_token passed expires_at
+ * when a valid refresh_token is present; transparently refreshes on status read.
  */
 import { eq } from "drizzle-orm";
 import { getDb } from "@/server/db/client";
@@ -9,6 +11,13 @@ import {
   getQboTokenId,
   type QboEnvironment,
 } from "@/server/integrations/qbo/client";
+import { getSanitizedQboConfig, stripEnvQuotes } from "@/server/integrations/qbo/oauth";
+import {
+  proactivelyRefreshQboToken,
+  QboAuthError,
+  QboRefreshError,
+  QBO_EXPIRY_SKEW_MS,
+} from "@/server/integrations/qbo/token-refresh";
 import { qbo_auth_tokens } from "@/server/db/schema";
 
 export type QboConnectionStatus = "Connected" | "Expired" | "Disconnected";
@@ -26,12 +35,10 @@ export function deriveQboConnectionStatus(input: {
   hasRefreshToken: boolean;
   expiresAt: Date | null;
   now?: Date;
+  refreshFailed?: boolean;
 }): QboConnectionStatus {
   if (!input.hasRefreshToken) return "Disconnected";
-  const now = input.now ?? new Date();
-  if (input.expiresAt && input.expiresAt.getTime() <= now.getTime()) {
-    return "Expired";
-  }
+  if (input.refreshFailed === true) return "Expired";
   return "Connected";
 }
 
@@ -51,16 +58,43 @@ export async function readQboConnectionPanel(
     .where(eq(qbo_auth_tokens.id, targetId))
     .limit(1);
 
-  const hasRefreshToken = Boolean(row?.refreshToken && row.refreshToken.length > 0);
-  const expiresAt = row?.expiresAt ?? null;
+  const cleanRefresh = stripEnvQuotes(row?.refreshToken ?? undefined);
+  const hasRefreshToken = Boolean(cleanRefresh && cleanRefresh.length > 0);
+  let expiresAt = row?.expiresAt ?? null;
   const realmId =
-    typeof row?.realmId === "string" && row.realmId.trim()
-      ? row.realmId.trim()
+    typeof row?.realmId === "string" && stripEnvQuotes(row.realmId)
+      ? stripEnvQuotes(row.realmId)
       : null;
+
+  let refreshFailed = false;
+  if (
+    hasRefreshToken &&
+    expiresAt &&
+    expiresAt.getTime() - now.getTime() <= QBO_EXPIRY_SKEW_MS
+  ) {
+    const cfg = getSanitizedQboConfig(process.env);
+    if (cfg.clientId && cfg.clientSecret) {
+      try {
+        const refreshed = await proactivelyRefreshQboToken({
+          withinMs: QBO_EXPIRY_SKEW_MS,
+        });
+        expiresAt = refreshed.row.expires_at ?? expiresAt;
+      } catch (err) {
+        if (err instanceof QboRefreshError || err instanceof QboAuthError) {
+          refreshFailed = true;
+        }
+      }
+    }
+  }
 
   return {
     environment,
-    status: deriveQboConnectionStatus({ hasRefreshToken, expiresAt, now }),
+    status: deriveQboConnectionStatus({
+      hasRefreshToken,
+      expiresAt,
+      now,
+      refreshFailed,
+    }),
     realmId,
     expiresAt: expiresAt ? expiresAt.toISOString() : null,
     hasRefreshToken,

@@ -2,7 +2,7 @@
  * Hub inventory sync freshness + operator-facing badge copy for Current Inventory.
  */
 
-export const HUB_SYNC_FRESH_MS = 30 * 60 * 1000;
+export const HUB_SYNC_FRESH_MS = 45 * 60 * 1000;
 export const HUB_SYNC_STALE_MS = 2 * 60 * 60 * 1000;
 
 export type HubSyncBadgeTone = "green" | "amber" | "red";

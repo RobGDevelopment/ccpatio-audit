@@ -395,7 +395,7 @@ export async function probePartnerWooStaging(): Promise<PartnerWooProbe> {
   if (!conn.configured) {
     return {
       state: "unconfigured",
-      host: "ccpatiodev2.primeview.com",
+      host: "unconfigured",
       httpStatus: null,
       reason: conn.reason,
       snippet: null,
@@ -425,7 +425,7 @@ export async function probePartnerWooStaging(): Promise<PartnerWooProbe> {
     host: conn.host,
     httpStatus,
     reason: critical
-      ? `ccpatiodev2.primeview.com: WordPress PHP Critical Error (HTTP ${httpStatus})`
+      ? `${conn.host || "WooCommerce"}: WordPress PHP Critical Error (HTTP ${httpStatus})`
       : probe.reason,
     snippet: probe.snippet ?? classified.snippet ?? null,
     checkedAt,
@@ -434,7 +434,7 @@ export async function probePartnerWooStaging(): Promise<PartnerWooProbe> {
 
 export function buildPartnerWooDiagnostic(probe: PartnerWooProbe): string {
   const conn = resolveWooConnection();
-  const host = probe.host || conn.host || "ccpatiodev2.primeview.com";
+  const host = probe.host || (conn.configured ? conn.host : "") || "ccpatio.com";
   return buildWooDiagnosticReport({
     host,
     httpStatus: probe.httpStatus ?? 500,

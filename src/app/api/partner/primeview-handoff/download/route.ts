@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { authenticatePrimeviewHandoffToken } from "@/lib/primeview-handoff-auth";
+import { loadPartnerPortalPolicy } from "@/server/ecommerce/partner-portal-access";
 import { generateLiveHandoffBundle } from "@/server/woocommerce/handoff-spec-generator";
 import {
   buildCertifiedFinishesManifestForDownload,
@@ -52,6 +53,13 @@ export async function GET(request: Request) {
   const auth = authenticatePrimeviewHandoffToken(url.searchParams.get("token"));
   if (!auth.ok) {
     return NextResponse.json({ error: auth.reason }, { status: auth.status });
+  }
+  const policy = await loadPartnerPortalPolicy();
+  if (!policy.enabled) {
+    return NextResponse.json(
+      { error: "Partner Portal Access is currently paused by CC Patio." },
+      { status: 403 },
+    );
   }
 
   const artifact = parseArtifact(url.searchParams.get("artifact"));

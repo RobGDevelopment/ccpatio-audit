@@ -678,6 +678,120 @@ export const pushApprovedFactoryOrder = inngest.createFunction(
   },
 );
 
+export const KATANA_AUTONOMOUS_SYNC_EVENT = "ccpatio/katana.sync.requested" as const;
+
+export async function runQboTokenKeepalive(options?: {
+  withinMs?: number;
+  proactiveRefresh?: typeof import("@/server/integrations/qbo/token-refresh").proactivelyRefreshQboToken;
+}) {
+  const {
+    proactivelyRefreshQboToken,
+    QBO_KEEPALIVE_REFRESH_WINDOW_MS,
+    QboAuthError,
+    QboRefreshError,
+  } = await import("@/server/integrations/qbo/token-refresh");
+  const fn = options?.proactiveRefresh ?? proactivelyRefreshQboToken;
+  const withinMs = options?.withinMs ?? QBO_KEEPALIVE_REFRESH_WINDOW_MS;
+  try {
+    const out = await fn({ withinMs });
+    return {
+      ok: true as const,
+      refreshed: out.refreshed,
+      realmId: out.row.realm_id,
+      expiresAt: out.row.expires_at ? out.row.expires_at.toISOString() : null,
+    };
+  } catch (err) {
+    if (
+      err instanceof QboAuthError ||
+      (err instanceof QboRefreshError &&
+        (err.status === 400 || err.status === 401 || err.status === undefined))
+    ) {
+      return {
+        ok: false as const,
+        refreshed: false,
+        reason: err.message,
+      };
+    }
+    throw err;
+  }
+}
+
+export const qboTokenKeepalive = inngest.createFunction(
+  {
+    id: "qbo-token-keepalive",
+    name: "QBO Token 45-Minute Keep-Alive",
+    triggers: [{ cron: "*/45 * * * *" }],
+    concurrency: { limit: 1 },
+    retries: 2,
+  },
+  async ({ step }) =>
+    step.run("refresh-qbo-token-within-20m", () => runQboTokenKeepalive()),
+);
+
+export async function runKatanaAutonomousHeartbeat(options?: {
+  syncSnapshot?: () => Promise<{
+    rowCount: number;
+    lastSyncedAt: string | null;
+  }>;
+  flushNames?: typeof import("@/server/ecommerce/katana-ssot-flush").flushStagedKatanaFinishAlignments;
+}) {
+  const {
+    awaitShowroomSyncUnderLock,
+    expireStaleShowroomSyncLock,
+    readShowroomSnapshotFromHub,
+  } = await import("@/server/stock/showroom-snapshot");
+  const { flushStagedKatanaFinishAlignments } = await import(
+    "@/server/ecommerce/katana-ssot-flush"
+  );
+
+  await expireStaleShowroomSyncLock();
+  const snap = options?.syncSnapshot
+    ? await options.syncSnapshot()
+    : await (async () => {
+        const res = await awaitShowroomSyncUnderLock({
+          priority: false,
+          reason: "katana-autonomous-heartbeat",
+        });
+        if (!res.ok) {
+          throw new Error(res.error);
+        }
+        return {
+          rowCount: res.hub.rowCount,
+          lastSyncedAt: res.hub.lastSyncedAt,
+        };
+      })();
+
+  const alignmentFlush = await (
+    options?.flushNames ?? flushStagedKatanaFinishAlignments
+  )();
+  const hubAfter = options?.syncSnapshot ? snap : await readShowroomSnapshotFromHub();
+  return {
+    ok: true as const,
+    rowCount: hubAfter.rowCount,
+    lastSyncedAt: hubAfter.lastSyncedAt,
+    downstreamMutations: alignmentFlush.downstreamMutations,
+    flushedNameUpdates: alignmentFlush.flushed,
+    updatedSkus: alignmentFlush.updatedSkus,
+  };
+}
+
+export const katanaAutonomousHeartbeat = inngest.createFunction(
+  {
+    id: "katana-autonomous-heartbeat",
+    name: "Katana 15-Minute Autonomous Heartbeat",
+    triggers: [
+      { cron: "*/15 * * * *" },
+      { event: KATANA_AUTONOMOUS_SYNC_EVENT },
+    ],
+    concurrency: [{ limit: 1 }, KATANA_TENANT_CONCURRENCY],
+    retries: 2,
+  },
+  async ({ step }) =>
+    step.run("sync-katana-showroom-and-alignments", () =>
+      runKatanaAutonomousHeartbeat(),
+    ),
+);
+
 /**
  * Served by `/api/inngest`. The Woo paid-order saga (roadmap step 6) is registered; it is
  * dry-run unless ORDER_PIPELINE_MODE=live. The legacy GHL Won auto-push stays unregistered.
@@ -713,6 +827,8 @@ export const inngestFunctions = [
   factoryAirlockMarkPushed,
   katanaCatalogReconcile,
   opsKeepaliveMonitor,
+  qboTokenKeepalive,
+  katanaAutonomousHeartbeat,
   globalDlqHandler,
 ];
 

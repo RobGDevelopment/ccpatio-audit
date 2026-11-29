@@ -4,12 +4,6 @@
  */
 import { NextResponse } from "next/server";
 import { isNotNull } from "drizzle-orm";
-import {
-  extractEmbedTokenFromHeaders,
-  getGhlEmbedSecret,
-  verifyEmbedSessionToken,
-} from "@/lib/embed-auth";
-import { getPimSession } from "@/lib/pim-audit";
 import { getDb } from "@/server/db/client";
 import { katana_showroom_snapshot, sku_mappings } from "@/server/db/schema";
 import {
@@ -18,14 +12,14 @@ import {
   type KatanaCandidateKind,
 } from "@/server/ecommerce/katana-match-ranking";
 
+import { authorizeEcommerceOperatorRequest } from "@/server/ecommerce/portal-route-auth";
+
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 async function authorizePortalApi(request: Request): Promise<boolean> {
-  if (await getPimSession()) return true;
-  const secret = getGhlEmbedSecret();
-  const token = extractEmbedTokenFromHeaders((n) => request.headers.get(n));
-  return Boolean(await verifyEmbedSessionToken(token, secret));
+  const actor = await authorizeEcommerceOperatorRequest(request);
+  return actor.ok;
 }
 
 export async function GET(request: Request) {

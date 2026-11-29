@@ -52,7 +52,7 @@ export function getLedgerMode(
  * AND the requested lane is `live`.
  */
 export function canPostToQbo(
-  lane: "qbo" | "clover",
+  lane: LedgerLane,
   env: Record<string, string | undefined> = process.env,
 ): boolean {
   return getLedgerMode("qbo", env) === "live" && getLedgerMode(lane, env) === "live";

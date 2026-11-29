@@ -362,8 +362,8 @@ function MasterCatalogAdminInner({
       let timer: ReturnType<typeof setTimeout> | undefined;
       try {
         const core = Promise.all([
-          getActiveCatalog(),
-          getQuarantineQueue(),
+          getActiveCatalog(embedToken),
+          getQuarantineQueue(embedToken),
           getSystemHealthAction(embedToken),
           getEcommercePortalAccess(embedToken),
         ]);
@@ -532,7 +532,7 @@ function MasterCatalogAdminInner({
     }
     setSavingId(id);
     try {
-      await updateProductMSRP(id, editPrice);
+      await updateProductMSRP(id, editPrice, embedToken);
       const n = parseMsrp(editPrice);
       const formatted = `$${n.toLocaleString("en-US", { minimumFractionDigits: 2 })}`;
       setCatalog((prev) =>
@@ -556,7 +556,7 @@ function MasterCatalogAdminInner({
       ),
     );
     try {
-      await toggleWebVisibility(id, currentStatus);
+      await toggleWebVisibility(id, currentStatus, embedToken);
     } catch (err) {
       console.error(err);
       setCatalog((prev) =>
@@ -578,6 +578,7 @@ function MasterCatalogAdminInner({
       globalSku: generatedSku,
       msrp: mintPrice,
       isWebVisible: quarantined.isWebVisible,
+      embedToken,
     };
 
     const optimisticNewItem: CatalogItem = {
@@ -614,7 +615,7 @@ function MasterCatalogAdminInner({
     let mirroredSku: string | null = null;
     let version: number;
     try {
-      ({ mirroredSku, version } = await updateListingMsrp(listingId, rawPrice));
+      ({ mirroredSku, version } = await updateListingMsrp(listingId, rawPrice, embedToken));
     } catch (err) {
       setToast("Failed to save price");
       throw err;
@@ -653,7 +654,7 @@ function MasterCatalogAdminInner({
       patchListings(prev, [{ id: listingId, productUrl: n.value, urlSource: "row" }]),
     );
     try {
-      const { url, version } = await updateListingUrl(listingId, raw);
+      const { url, version } = await updateListingUrl(listingId, raw, embedToken);
       setEcommerce((prev) =>
         patchListings(prev, [{ id: listingId, productUrl: url, urlSource: "row", version }]),
       );
@@ -689,7 +690,7 @@ function MasterCatalogAdminInner({
       patchListings(prev, [{ id: listingId, legacyBaseSku: n.value }, ...predicted]),
     );
     try {
-      const res = await updateListingLegacySku(listingId, raw);
+      const res = await updateListingLegacySku(listingId, raw, embedToken);
       setEcommerce((prev) =>
         patchListings(prev, [
           ...flagsBefore,
@@ -714,7 +715,7 @@ function MasterCatalogAdminInner({
    * transaction, then drop the promoted gaps and append the new listings.
    */
   async function handleMintHub(globalSku: string) {
-    const r = await mintHubSkuFromGap(globalSku);
+    const r = await mintHubSkuFromGap(globalSku, embedToken);
     setEcommerce((prev) => {
       if (!prev) return prev;
       const promoted = new Set(r.promotedGapNames);
@@ -731,7 +732,7 @@ function MasterCatalogAdminInner({
   }
 
   async function handleEcommerceListingDrawer(id: string, expectedVersion: number, payload: any) {
-    const res = await updateListingInDrawer(id, expectedVersion, payload);
+    const res = await updateListingInDrawer(id, expectedVersion, payload, embedToken);
     setEcommerce((prev) => {
       const patched = patchListings(prev, res.sharedPatches);
       return patchListings(patched, [{

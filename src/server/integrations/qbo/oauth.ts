@@ -55,9 +55,9 @@ export function isAllowedQboRealmId(
   realmId: string,
   env: Record<string, string | undefined> = process.env,
 ): boolean {
-  const expected = env.QBO_EXPECTED_REALM_ID?.trim() ?? "";
+  const expected = stripEnvQuotes(env.QBO_EXPECTED_REALM_ID);
   if (!expected) return true;
-  return timingSafeEqualString(realmId.trim(), expected);
+  return timingSafeEqualString(stripEnvQuotes(realmId), expected);
 }
 
 /**
@@ -68,8 +68,8 @@ export function isValidQboConnectSecret(
   provided: string | null | undefined,
   env: Record<string, string | undefined> = process.env,
 ): boolean {
-  const expected = env.QBO_CONNECT_SECRET?.trim() ?? "";
-  const got = (provided ?? "").trim();
+  const expected = stripEnvQuotes(env.QBO_CONNECT_SECRET);
+  const got = stripEnvQuotes(provided ?? undefined);
   if (!expected || !got) return false;
   return timingSafeEqualString(got, expected);
 }
@@ -353,6 +353,7 @@ export function qboCredentialLogMeta(input: {
 }
 
 export const QBO_OAUTH_RESULT_MESSAGE_TYPE = "ccpatio:qbo-oauth-result";
+export const QBO_OAUTH_COMPLETE_MESSAGE_TYPE = "ccpatio:qbo-oauth-complete";
 
 /** Detect browser OAuth redirects that must receive HTML (never raw JSON). */
 export function prefersQboHtmlCallback(req: Request): boolean {

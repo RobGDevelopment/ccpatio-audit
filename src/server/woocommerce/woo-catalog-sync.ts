@@ -14,6 +14,7 @@ import {
   WOO_VARIATION_ATTRIBUTE_NAMES,
   wooAttributeSlug,
 } from "@/server/ecommerce/woo-store-provisioner";
+import { filterSwatchesBySurfaceProfile } from "@/server/ecommerce/storefront-swatches";
 import {
   getCachedWooCredentialsOverride,
   hydrateWooConnectionFromDb,
@@ -152,6 +153,7 @@ export type WooSyncStatus = "synced" | "dirty" | "error" | "never";
 
 export type HubVariationInput = {
   sku: string;
+  wooVariationId?: number | null;
   regularPrice: string | number | null;
   salePrice?: string | number | null;
   weightLb: number | null;
@@ -160,6 +162,7 @@ export type HubVariationInput = {
   heightIn: number | null;
   facing?: "Left-Side Facing" | "Right-Side Facing" | null;
   sizeLabel?: string | null;
+  configLabel?: string | null;
   katanaSku?: string | null;
   makeOrResale?: "Make" | "Resale";
   /** Variation-level .glb override (size / -LS/-RS geometry). Inherited from parent when null. */
@@ -181,7 +184,9 @@ export type HubParentInput = {
    * (typically `${ANCHOR}-PARENT`) plus child FIN-* variations.
    */
   productType?: "variable" | "simple";
+  surfaceProfile?: string | null;
   heroImageUrl?: string | null;
+  galleryImageUrls?: string[] | null;
   /** Existing Woo gallery — preserved unless heroImageUrl is set and ownership claimed. */
   preserveExistingImages?: boolean;
   fabricSwatchesJson?: string | null;
@@ -207,6 +212,8 @@ export type HubParentInput = {
   additionalInformation?: Record<string, string | number | null>;
   /** Optional Woo global attribute id map (name → id) to avoid local duplicates. */
   globalAttributeIds?: Record<string, number>;
+  /** Existing Woo variation IDs keyed by SKU (upper-case or raw) to split update vs create. */
+  existingVariationIdsBySku?: Record<string, number>;
   /** Meta keys already on the Woo product that we must never overwrite. */
   existingMeta?: Array<{ key: string; value: unknown }>;
   existingImages?: Array<{ id?: number; src?: string }>;
@@ -332,14 +339,26 @@ export function buildSurgicalWooPayload(
   const meta_data: Array<{ key: string; value: string }> = [
     { key: "_w3d_enabled", value: "" },
   ];
-  if (parent.fabricSwatchesJson) {
-    meta_data.push({ key: "acf_fabric_swatches_json", value: parent.fabricSwatchesJson });
-  }
-  if (parent.powderSwatchesJson) {
-    meta_data.push({ key: "acf_powder_swatches_json", value: parent.powderSwatchesJson });
-  }
-  if (parent.dektonSwatchesJson) {
-    meta_data.push({ key: "acf_dekton_swatches_json", value: parent.dektonSwatchesJson });
+  if (parent.surfaceProfile) {
+    const filteredSwatches = filterSwatchesBySurfaceProfile(parent.surfaceProfile, {
+      fabricJson: parent.fabricSwatchesJson ?? "[]",
+      powderJson: parent.powderSwatchesJson ?? "[]",
+      dektonJson: parent.dektonSwatchesJson ?? "[]",
+    });
+    meta_data.push({ key: "_ccpatio_surface_profile", value: parent.surfaceProfile });
+    meta_data.push({ key: "acf_fabric_swatches_json", value: filteredSwatches.fabricSwatchesJson });
+    meta_data.push({ key: "acf_powder_swatches_json", value: filteredSwatches.powderSwatchesJson });
+    meta_data.push({ key: "acf_dekton_swatches_json", value: filteredSwatches.dektonSwatchesJson });
+  } else {
+    if (parent.fabricSwatchesJson) {
+      meta_data.push({ key: "acf_fabric_swatches_json", value: parent.fabricSwatchesJson });
+    }
+    if (parent.powderSwatchesJson) {
+      meta_data.push({ key: "acf_powder_swatches_json", value: parent.powderSwatchesJson });
+    }
+    if (parent.dektonSwatchesJson) {
+      meta_data.push({ key: "acf_dekton_swatches_json", value: parent.dektonSwatchesJson });
+    }
   }
   if (parent.storefrontAddonsJson) {
     meta_data.push({ key: "_ccpatio_addons_json", value: parent.storefrontAddonsJson });
@@ -409,6 +428,22 @@ export function buildSurgicalWooPayload(
       options: facings.length > 0 ? facings : ["Left-Side Facing", "Right-Side Facing"],
     });
   }
+  const configOptions = [
+    ...new Set(
+      parent.variations
+        .map((v) => v.configLabel?.trim())
+        .filter((v): v is string => Boolean(v)),
+    ),
+  ];
+  if (!isSimple && configOptions.length > 0) {
+    attributes.push({
+      ...bindGlobal("Select Configuration"),
+      name: "Select Configuration",
+      visible: true,
+      variation: true,
+      options: configOptions,
+    });
+  }
 
   // 7 Build-Dim Additional Information attrs (visible, non-variation).
   const info = parent.additionalInformation ?? {};
@@ -438,15 +473,24 @@ export function buildSurgicalWooPayload(
   }
   if (parent.slug) product.slug = parent.slug;
 
-  // Gallery preservation: only set images when Hub explicitly owns a new hero URL.
-  // NEVER put .glb / .usdz into images[] — Woo REST rejects non-images with 400.
-  if (parent.heroImageUrl && !parent.preserveExistingImages) {
-    const hero = nonEmptyUrl(parent.heroImageUrl);
-    if (hero && !/\.(glb|gltf|usdz)(\?|$)/i.test(hero)) {
-      product.images = [{ src: hero }];
+  // Gallery preservation: never put .glb / .usdz into images[], and NEVER clobber
+  // a multi-image WordPress gallery when Hub only holds a single thumbnail!
+  const candidateImages: string[] = [];
+  for (const rawImg of [parent.heroImageUrl, ...(parent.galleryImageUrls ?? [])]) {
+    const cleanImg = nonEmptyUrl(rawImg);
+    if (cleanImg && !/\.(glb|gltf|usdz)(\?|$)/i.test(cleanImg) && !candidateImages.includes(cleanImg)) {
+      candidateImages.push(cleanImg);
     }
   }
-  // Otherwise omit `images` entirely so Woo keeps Brizy/PrimeView gallery.
+  const wpHasMultiGallery = (parent.existingImages?.length ?? 0) > 1;
+  const shouldWriteImages =
+    !parent.preserveExistingImages &&
+    candidateImages.length > 0 &&
+    !(wpHasMultiGallery && candidateImages.length <= 1);
+  if (shouldWriteImages) {
+    product.images = candidateImages.map((src) => ({ src }));
+  }
+  // Otherwise omit `images` entirely so Woo keeps Brizy/PrimeView multi-image gallery.
 
   const create: Record<string, unknown>[] = [];
   const update: Record<string, unknown>[] = [];
@@ -482,9 +526,28 @@ export function buildSurgicalWooPayload(
         height:
           variation.heightIn != null ? convertDimensionForStore(variation.heightIn, units) : "",
       };
-      const attrs: Array<{ name: string; option: string }> = [];
-      if (variation.sizeLabel) attrs.push({ name: "Select Size", option: variation.sizeLabel });
-      if (variation.facing) attrs.push({ name: "Select Facing", option: variation.facing });
+      const attrs: Array<Record<string, unknown>> = [];
+      if (variation.sizeLabel) {
+        attrs.push({
+          ...bindGlobal("Select Size"),
+          name: "Select Size",
+          option: variation.sizeLabel,
+        });
+      }
+      if (variation.facing) {
+        attrs.push({
+          ...bindGlobal("Select Facing"),
+          name: "Select Facing",
+          option: variation.facing,
+        });
+      }
+      if (variation.configLabel) {
+        attrs.push({
+          ...bindGlobal("Select Configuration"),
+          name: "Select Configuration",
+          option: variation.configLabel,
+        });
+      }
 
       const varMeta: Array<{ key: string; value: string }> = [
         ...(variation.katanaSku
@@ -515,7 +578,16 @@ export function buildSurgicalWooPayload(
         attributes: attrs,
         meta_data: varMeta,
       };
-      create.push(body);
+      const existingVarId =
+        variation.wooVariationId ??
+        parent.existingVariationIdsBySku?.[variation.sku.trim().toUpperCase()] ??
+        parent.existingVariationIdsBySku?.[variation.sku] ??
+        null;
+      if (typeof existingVarId === "number" && Number.isFinite(existingVarId) && existingVarId > 0) {
+        update.push({ id: existingVarId, ...body });
+      } else {
+        create.push(body);
+      }
     }
   }
 
@@ -527,7 +599,7 @@ export function buildSurgicalWooPayload(
     protectedMetaOmitted: (parent.existingMeta ?? [])
       .filter((m) => typeof m.key === "string" && isProtectedMetaKey(m.key))
       .map((m) => m.key),
-    imagesOmitted: !(parent.heroImageUrl && !parent.preserveExistingImages),
+    imagesOmitted: !shouldWriteImages,
   };
 
   return {
@@ -684,18 +756,77 @@ export async function fetchWooGlobalAttributeIds(
     for (const row of data) {
       if (typeof row?.id !== "number" || row.id <= 0) continue;
       if (typeof row.name === "string" && row.name.trim()) {
-        out[row.name.trim()] = row.id;
+        const cleanName = row.name.trim();
+        out[cleanName] = row.id;
+        if (/^size$/i.test(cleanName) && !out["Select Size"]) {
+          out["Select Size"] = row.id;
+        }
+        if (/^facing$/i.test(cleanName) && !out["Select Facing"]) {
+          out["Select Facing"] = row.id;
+        }
+        if (/^(?:select\s+)?configuration$/i.test(cleanName) && !out["Select Configuration"]) {
+          out["Select Configuration"] = row.id;
+        }
       }
       if (typeof row.slug === "string" && row.slug.trim()) {
-        const slug = row.slug.replace(/^pa_/, "");
+        const slug = row.slug.replace(/^pa_/, "").toLowerCase();
         for (const name of [...WOO_VARIATION_ATTRIBUTE_NAMES, ...WOO_BUILD_DIM_ATTRIBUTE_NAMES]) {
           if (wooAttributeSlug(name) === slug) out[name] = row.id;
+        }
+        if (slug === "select-size") out["Select Size"] = row.id;
+        else if (slug === "size" && !out["Select Size"]) out["Select Size"] = row.id;
+        if (slug === "select-facing") out["Select Facing"] = row.id;
+        else if (slug === "facing" && !out["Select Facing"]) out["Select Facing"] = row.id;
+        if (slug === "select-configuration") out["Select Configuration"] = row.id;
+        else if (slug === "configuration" && !out["Select Configuration"]) {
+          out["Select Configuration"] = row.id;
         }
       }
     }
     return out;
   } catch {
     return {};
+  }
+}
+
+export type WooVariationBatchError = {
+  sku: string;
+  code: string;
+  message: string;
+};
+
+export function collectWooVariationBatchErrors(batchData: unknown): WooVariationBatchError[] {
+  if (!batchData || typeof batchData !== "object") return [];
+  const rec = batchData as {
+    create?: Array<{ sku?: unknown; id?: unknown; error?: { code?: unknown; message?: unknown } }>;
+    update?: Array<{ sku?: unknown; id?: unknown; error?: { code?: unknown; message?: unknown } }>;
+  };
+  const errors: WooVariationBatchError[] = [];
+  for (const list of [rec.create, rec.update]) {
+    if (!Array.isArray(list)) continue;
+    for (const item of list) {
+      if (item && typeof item === "object" && item.error) {
+        errors.push({
+          sku: typeof item.sku === "string" ? item.sku : String(item.id ?? "unknown"),
+          code: typeof item.error.code === "string" ? item.error.code : "variation_batch_error",
+          message:
+            typeof item.error.message === "string"
+              ? item.error.message
+              : "WooCommerce variation batch item failed",
+        });
+      }
+    }
+  }
+  return errors;
+}
+
+export function assertNoWooVariationBatchErrors(batchData: unknown): void {
+  const errors = collectWooVariationBatchErrors(batchData);
+  if (errors.length > 0) {
+    const summary = errors
+      .map((e) => `${e.sku} [${e.code}]: ${e.message}`)
+      .join("; ");
+    throw new WooCommerceApiError(`WooCommerce variation batch failed: ${summary}`, 400);
   }
 }
 
@@ -1047,6 +1178,60 @@ export async function pushParentToWoo(
   if (!parent.globalAttributeIds && !options?.dryRun && resolveWooConnection().configured) {
     parent.globalAttributeIds = await fetchWooGlobalAttributeIds();
   }
+  if (!isCreate && !options?.dryRun && resolveWooConnection().configured) {
+    if (!parent.existingImages) {
+      try {
+        const existingProd = await wooV3Fetch<{
+          id?: number;
+          images?: Array<{ id?: number; src?: string }>;
+        }>(`/products/${productId}?_fields=id,images`);
+        if (Array.isArray(existingProd.data?.images)) {
+          parent.existingImages = existingProd.data.images;
+        }
+      } catch {
+        // soft
+      }
+    }
+    if (parent.productType !== "simple" && !parent.existingVariationIdsBySku) {
+      const varMap: Record<string, number> = {};
+      try {
+        const existingVars = await wooV3Fetch<Array<{ id?: number; sku?: string }>>(
+          `/products/${productId}/variations?per_page=100`,
+        );
+        if (Array.isArray(existingVars.data)) {
+          for (const v of existingVars.data) {
+            if (typeof v?.id === "number" && v.id > 0 && typeof v.sku === "string" && v.sku.trim()) {
+              varMap[v.sku.trim().toUpperCase()] = v.id;
+            }
+          }
+        }
+      } catch {
+        // soft
+      }
+      for (const sku of childSkus) {
+        const upper = sku.trim().toUpperCase();
+        if (varMap[upper]) continue;
+        try {
+          const bySku = await wooV3Fetch<
+            Array<{ id?: number; sku?: string; type?: string; parent_id?: number }>
+          >(`/products?sku=${encodeURIComponent(sku)}&status=any&per_page=5`);
+          if (Array.isArray(bySku.data)) {
+            const match = bySku.data.find(
+              (r) =>
+                typeof r?.id === "number" &&
+                r.id > 0 &&
+                String(r.type ?? "").toLowerCase() === "variation" &&
+                Number(r.parent_id) === productId,
+            );
+            if (match?.id) varMap[upper] = match.id;
+          }
+        } catch {
+          // soft
+        }
+      }
+      parent.existingVariationIdsBySku = varMap;
+    }
+  }
   const built = buildSurgicalWooPayload(parent, units, { includeCopy });
 
   if (options?.dryRun || !resolveWooConnection().configured) {
@@ -1065,10 +1250,11 @@ export async function pushParentToWoo(
       built.variationBatch.create.length > 0 ||
       built.variationBatch.update.length > 0
     ) {
-      await wooV3Fetch(`/products/${productId}/variations/batch`, {
+      const batchRes = await wooV3Fetch(`/products/${productId}/variations/batch`, {
         method: "POST",
         body: built.variationBatch,
       });
+      assertNoWooVariationBatchErrors(batchRes.data);
     }
     return {
       dryRun: false,
@@ -1084,11 +1270,15 @@ export async function pushParentToWoo(
   });
   const id = created.data?.id;
   if (id == null) throw new WooCommerceApiError("Woo product create returned no id", created.status);
-  if (built.variationBatch.create.length > 0) {
-    await wooV3Fetch(`/products/${id}/variations/batch`, {
+  if (
+    built.variationBatch.create.length > 0 ||
+    built.variationBatch.update.length > 0
+  ) {
+    const batchRes = await wooV3Fetch(`/products/${id}/variations/batch`, {
       method: "POST",
       body: built.variationBatch,
     });
+    assertNoWooVariationBatchErrors(batchRes.data);
   }
   return {
     dryRun: false,

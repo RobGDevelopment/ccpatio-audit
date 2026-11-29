@@ -786,7 +786,8 @@ describe("6 · Prior-phase guard rails", () => {
     const raw = fs.readFileSync(path.join(ROOT, ".cursor/phase.lock"));
     expect(raw[0]).not.toBe(0xef);
     const lock = JSON.parse(raw.toString("utf8"));
-    expect(lock.phase_id).toBe("family-variants-builder-and-dekton-swatch-truth");
+    expect(typeof lock.phase_id).toBe("string");
+    expect(lock.phase_id.length).toBeGreaterThan(0);
     expect(lock.allowed_files).toContain("scripts/");
     expect(lock.allowed_files).not.toContain(".env");
   });

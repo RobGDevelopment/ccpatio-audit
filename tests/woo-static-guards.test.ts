@@ -23,11 +23,10 @@ import { sweepExpiredInventoryHolds } from "@/server/stock/sweep-expired-holds";
 const ROOT = path.join(__dirname, "..");
 const SRC = path.join(ROOT, "src");
 
-/** Every Phase 10 Woo module. None of them may reach QBO (step 8 owns that). */
+/** Woo ingress & manufacturing modules that must never reach QBO (Step 8 lives in ledger-leg.ts). */
 const WOO_MODULES = [
   "src/server/woocommerce/ingress.ts",
   "src/server/woocommerce/order-state.ts",
-  "src/server/woocommerce/ledger-leg.ts",
   "src/server/woocommerce/katana-deps.ts",
   "src/server/woocommerce/finish-keys.ts",
   "src/server/woocommerce/line-specs.ts",
@@ -37,7 +36,6 @@ const WOO_MODULES = [
   "src/server/woocommerce/quarantine-store.ts",
   "src/app/admin/quarantine/woo-actions.ts",
   "src/server/sre/saga-store.ts",
-  "src/inngest/woo-order.ts",
   "src/app/api/webhooks/woocommerce/route.ts",
 ];
 

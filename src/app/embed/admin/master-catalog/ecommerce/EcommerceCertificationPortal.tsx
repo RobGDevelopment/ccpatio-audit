@@ -825,7 +825,7 @@ export default function EcommerceCertificationPortal({
     addonsJson: string;
   } | null>(null);
   const [wooConnConfig, setWooConnConfig] = useState<MaskedWooConnectionStatus | null>(null);
-  const [wooUrlInput, setWooUrlInput] = useState("https://ccpatiodev2.primeview.com");
+  const [wooUrlInput, setWooUrlInput] = useState("");
   const [wooKeyInput, setWooKeyInput] = useState("");
   const [wooSecretInput, setWooSecretInput] = useState("");
   const [wooConnectSaving, setWooConnectSaving] = useState(false);
@@ -945,9 +945,7 @@ export default function EcommerceCertificationPortal({
       if (!res.ok) return;
       setWooConnConfig(res.config);
       if (res.config.baseUrl) {
-        setWooUrlInput((prev) =>
-          prev === "https://ccpatiodev2.primeview.com" || !prev ? res.config.baseUrl : prev,
-        );
+        setWooUrlInput((prev) => (!prev ? res.config.baseUrl : prev));
       }
     });
     if (!isPartnerLinkSession) {
@@ -3032,7 +3030,7 @@ export default function EcommerceCertificationPortal({
                     type="url"
                     value={wooUrlInput}
                     onChange={(e) => setWooUrlInput(e.target.value)}
-                    placeholder="https://ccpatiodev2.primeview.com"
+                    placeholder="https://ccpatio.com"
                     data-testid="woo-connect-url"
                     className={`mt-1 block w-full rounded-lg px-2.5 py-2 font-mono text-xs ${FINISH_INPUT}`}
                   />
@@ -3231,9 +3229,11 @@ export default function EcommerceCertificationPortal({
 
             <section className="rounded-2xl border border-slate-200 bg-white p-5">
               <h2 className="text-sm font-semibold uppercase tracking-wide text-slate-700">
-                WooCommerce Staging Sync
+                WooCommerce Store Sync
               </h2>
-              <p className="mt-1 font-mono text-sm text-amber-950">ccpatiodev2.primeview.com</p>
+              <p className="mt-1 font-mono text-sm text-amber-950">
+                {wooConnConfig?.host || (wooProbe.state === "ok" ? wooProbe.host : "Store not connected")}
+              </p>
               <p
                 className="mt-2 text-[11px] text-slate-700"
                 data-testid="staging-guardrail-note"
@@ -3247,7 +3247,7 @@ export default function EcommerceCertificationPortal({
                 Certified-only gate: only Certified finishes and Mia-approved products are pushed to
                 WooCommerce. Items still in Intake never sync. If PrimeView WAF blocks inbound REST, run{" "}
                 <span className="underline">WP Admin → WooCommerce → CC Patio Hub Sync → Pull &amp; Sync</span>{" "}
-                (ccpatio-hub-shipping.zip v1.4.0).
+                (ccpatio-hub-shipping.zip v1.5.0).
               </p>
               <div className="relative mt-3 max-w-md">
                 <label className="text-[10px] font-semibold uppercase tracking-wide text-slate-700">

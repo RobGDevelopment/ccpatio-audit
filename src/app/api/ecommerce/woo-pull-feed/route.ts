@@ -8,6 +8,7 @@
  * - offset / limit → paginate families[] (default limit omitted = all; WP uses limit=8)
  */
 import { NextResponse } from "next/server";
+import { loadPartnerPortalPolicy } from "@/server/ecommerce/partner-portal-access";
 import { buildWooPullFeedBundle } from "@/server/ecommerce/woo-pull-feed";
 import { shippingSecretMatches } from "@/server/shipping/woo-checkout-quote";
 
@@ -21,7 +22,7 @@ function partnerTokenMatches(provided: string | null | undefined): boolean {
   return shippingSecretMatches(provided, expected);
 }
 
-function authorizePull(request: Request): boolean {
+async function authorizePull(request: Request): Promise<boolean> {
   const secretHeader = request.headers.get("x-ccpatio-shipping-secret");
   const shipSecret =
     (process.env.WOO_SHIPPING_QUOTE_SECRET ?? "").trim() ||
@@ -33,11 +34,13 @@ function authorizePull(request: Request): boolean {
     request.headers.get("x-ccpatio-partner-token") ||
     url.searchParams.get("token") ||
     "";
-  return partnerTokenMatches(token);
+  if (!partnerTokenMatches(token)) return false;
+  const policy = await loadPartnerPortalPolicy();
+  return policy.enabled;
 }
 
 export async function GET(request: Request) {
-  if (!authorizePull(request)) {
+  if (!(await authorizePull(request))) {
     return NextResponse.json({ ok: false, error: "unauthorized" }, { status: 401 });
   }
   try {

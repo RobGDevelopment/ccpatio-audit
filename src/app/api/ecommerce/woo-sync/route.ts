@@ -6,35 +6,15 @@
  */
 import { NextResponse } from "next/server";
 import { syncApprovedToWoo, runPortalStagingPush } from "@/app/embed/admin/master-catalog/actions";
-import { getPimSession } from "@/lib/pim-audit";
-import {
-  extractEmbedTokenFromHeaders,
-  getGhlEmbedSecret,
-  verifyEmbedSessionToken,
-} from "@/lib/embed-auth";
-import { shippingSecretMatches } from "@/server/shipping/woo-checkout-quote";
+import { authorizeEcommerceOperatorRequest } from "@/server/ecommerce/portal-route-auth";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
-function partnerTokenOk(request: Request): boolean {
-  const expected = (process.env.PRIMEVIEW_HANDOFF_TOKEN ?? "").trim();
-  if (!expected) return false;
-  const url = new URL(request.url);
-  const provided =
-    request.headers.get("x-ccpatio-partner-token") ||
-    url.searchParams.get("token") ||
-    "";
-  return shippingSecretMatches(provided, expected);
-}
-
 async function authorize(request: Request): Promise<boolean> {
-  if (await getPimSession()) return true;
-  if (partnerTokenOk(request)) return true;
-  const secret = getGhlEmbedSecret();
-  const token = extractEmbedTokenFromHeaders((n) => request.headers.get(n));
-  return Boolean(await verifyEmbedSessionToken(token, secret));
+  const actor = await authorizeEcommerceOperatorRequest(request);
+  return actor.ok;
 }
 
 export async function POST(request: Request) {

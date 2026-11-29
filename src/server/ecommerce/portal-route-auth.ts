@@ -17,6 +17,7 @@ import { GHL_EMBED_PRINCIPAL_EMAIL, getPimSession, sessionFromEmbedClaims } from
 import { authenticatePrimeviewHandoffToken } from "@/lib/primeview-handoff-auth";
 import {
   isEmailAllowedByPartnerPolicy,
+  isPartnerSession,
   loadPartnerPortalPolicy,
   PARTNER_CHECKIN_COOKIE,
   verifyPartnerCheckInCookie,
@@ -61,6 +62,10 @@ export async function authorizeEcommerceOperatorRequest(
     const claims = await verifyEmbedSessionToken(presentedEmbedToken, secret);
     if (claims) {
       const s = sessionFromEmbedClaims(claims);
+      if (isPartnerSession(s)) {
+        const policy = await loadPartnerPortalPolicy();
+        if (!policy.enabled) return { ok: false };
+      }
       return { ok: true, email: s.email, name: s.name };
     }
   }
@@ -81,10 +86,15 @@ export async function authorizeEcommerceOperatorRequest(
     null;
   const partnerAuth = authenticatePrimeviewHandoffToken(partnerToken);
   if (partnerAuth.ok) {
+    const policy = await loadPartnerPortalPolicy();
+    if (!policy.enabled) return { ok: false };
     const checkin = verifyPartnerCheckInCookie(
       readCookie(request, PARTNER_CHECKIN_COOKIE),
     );
     if (checkin) {
+      if (!isEmailAllowedByPartnerPolicy(checkin.email, policy)) {
+        return { ok: false };
+      }
       return { ok: true, email: checkin.email, name: checkin.name };
     }
     return {

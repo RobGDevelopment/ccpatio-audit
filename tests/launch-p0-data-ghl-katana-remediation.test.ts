@@ -255,8 +255,8 @@ describe("launch-p0 clover-sync CustomerRef + requestid", () => {
 });
 
 describe("launch-p0 showroom lock TTL + GHL 429", () => {
-  it("showroom sync lock TTL is >= 20 minutes", () => {
-    expect(SHOWROOM_SYNC_LOCK_TTL_MS).toBeGreaterThanOrEqual(20 * 60 * 1000);
+  it("showroom sync lock TTL self-heals in 3 minutes (180_000ms)", () => {
+    expect(SHOWROOM_SYNC_LOCK_TTL_MS).toBe(3 * 60 * 1000);
   });
 
   it("GHL client retries 429 with Retry-After / exponential backoff", () => {

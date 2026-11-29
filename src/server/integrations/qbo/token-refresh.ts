@@ -23,7 +23,7 @@ import { getDb, getMutexDb, type MiddlewareDb } from "@/server/db/client";
 import { qbo_auth_tokens } from "@/server/db/schema";
 import { sendOhCrapAlert, type OhCrapAlertInput } from "@/server/alerts/oh-crap";
 import { logError, logStructured } from "@/lib/log/structured";
-import { getSanitizedQboConfig } from "@/server/integrations/qbo/oauth";
+import { getSanitizedQboConfig, stripEnvQuotes } from "@/server/integrations/qbo/oauth";
 
 export type QboLockEnvironment = "sandbox" | "production";
 
@@ -34,6 +34,8 @@ export const QBO_LOCK_TIMEOUT = "15s";
 export const QBO_STATEMENT_TIMEOUT = "30s";
 /** Refresh when fewer than this many ms of validity remain. */
 export const QBO_EXPIRY_SKEW_MS = 5 * 60 * 1000;
+/** 45-minute keepalive refreshes proactively when access_token expires within 20 minutes. */
+export const QBO_KEEPALIVE_REFRESH_WINDOW_MS = 20 * 60 * 1000;
 export const QBO_TOKEN_ENDPOINT = "https://oauth.platform.intuit.com/oauth2/v1/tokens/bearer";
 
 /* ------------------------------------------------------------------ typed errors */
@@ -187,7 +189,8 @@ export function createDefaultTokenStore(): QboTokenStore {
             const [row] = await tx
               .select()
               .from(qbo_auth_tokens)
-              .where(eq(qbo_auth_tokens.id, id));
+              .where(eq(qbo_auth_tokens.id, id))
+              .for("update");
             return row;
           },
           async update(id, patch) {
@@ -249,9 +252,15 @@ async function callIntuitRefresh(
   deps: QboFetchDeps,
   refreshToken: string,
 ): Promise<QboTokenPatch> {
-  const { clientId, clientSecret } = deps.credentials();
+  const rawCreds = deps.credentials();
+  const clientId = stripEnvQuotes(rawCreds.clientId);
+  const clientSecret = stripEnvQuotes(rawCreds.clientSecret);
+  const cleanRefreshToken = stripEnvQuotes(refreshToken);
   if (!clientId || !clientSecret) {
     throw new QboRefreshError("QBO_CLIENT_ID / QBO_CLIENT_SECRET are not configured.");
+  }
+  if (!cleanRefreshToken) {
+    throw new QboRefreshError("No QBO refresh token stored. Reconnect QuickBooks (OAuth).");
   }
   const basicAuth = Buffer.from(`${clientId}:${clientSecret}`).toString("base64");
 
@@ -266,7 +275,7 @@ async function callIntuitRefresh(
       },
       body: new URLSearchParams({
         grant_type: "refresh_token",
-        refresh_token: refreshToken,
+        refresh_token: cleanRefreshToken,
       }),
       signal: AbortSignal.timeout(QBO_REFRESH_TIMEOUT_MS),
     });
@@ -295,14 +304,14 @@ async function callIntuitRefresh(
     throw new QboRefreshError("QBO token refresh returned a non-JSON body.", res.status);
   }
   const record = (data ?? {}) as Record<string, unknown>;
-  const accessToken = record.access_token;
-  const newRefreshToken = record.refresh_token;
+  const accessToken = typeof record.access_token === "string" ? stripEnvQuotes(record.access_token) : "";
+  const newRefreshToken = typeof record.refresh_token === "string" ? stripEnvQuotes(record.refresh_token) : "";
   const expiresIn = record.expires_in;
 
-  if (typeof accessToken !== "string" || !accessToken.trim()) {
+  if (!accessToken) {
     throw new QboRefreshError("QBO token refresh response is missing access_token.");
   }
-  if (typeof newRefreshToken !== "string" || !newRefreshToken.trim()) {
+  if (!newRefreshToken) {
     throw new QboRefreshError("QBO token refresh response is missing refresh_token.");
   }
   if (typeof expiresIn !== "number" || !Number.isFinite(expiresIn) || expiresIn <= 0) {
@@ -463,5 +472,55 @@ export function createDefaultQboFetchDeps(
       const cfg = getSanitizedQboConfig(process.env);
       return { clientId: cfg.clientId, clientSecret: cfg.clientSecret };
     },
+  };
+}
+
+/**
+ * Proactive mutex-serialized token refresh used by the 45-minute Inngest keep-alive
+ * (`withinMs = 20m`), Mission Control status panel, and live remediation ops scripts.
+ */
+export async function proactivelyRefreshQboToken(options?: {
+  withinMs?: number;
+  force?: boolean;
+  deps?: QboFetchDeps;
+}): Promise<{ refreshed: boolean; row: QboTokenRow }> {
+  const withinMs = options?.withinMs ?? QBO_KEEPALIVE_REFRESH_WINDOW_MS;
+  const cfg = getSanitizedQboConfig(process.env);
+  const env: QboLockEnvironment = cfg.environment;
+  const targetId = env === "production";
+  const baseUrl =
+    stripEnvQuotes(process.env.QBO_API_URL).replace(/\/$/, "") ||
+    (env === "production"
+      ? "https://quickbooks.api.intuit.com"
+      : "https://sandbox-quickbooks.api.intuit.com");
+  const deps =
+    options?.deps ??
+    createDefaultQboFetchDeps({
+      env,
+      targetId,
+      baseUrl,
+    });
+
+  const shouldRefreshRow = (r: QboTokenRow): boolean => {
+    if (options?.force) return true;
+    if (!r.access_token || !stripEnvQuotes(r.access_token)) return true;
+    if (!r.expires_at) return true;
+    return r.expires_at.getTime() - deps.now() <= withinMs;
+  };
+
+  const initial = await readRow(deps);
+  if (!shouldRefreshRow(initial)) {
+    return { refreshed: false, row: initial };
+  }
+  const previousToken = initial.access_token;
+  const updated = await refreshUnderLock(
+    deps,
+    initial.id,
+    lockEnvFor(initial),
+    shouldRefreshRow,
+  );
+  return {
+    refreshed: updated.access_token !== previousToken || options?.force === true,
+    row: updated,
   };
 }

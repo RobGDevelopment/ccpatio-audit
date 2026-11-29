@@ -131,15 +131,41 @@ const REJECTED_FINISH_KEYS: Readonly<Record<string, string>> = {
   "pillow-fabric": "(pillow fabrics are deferred)",
 };
 
-/** Embedded Hub finish SKU inside a human display string. */
+/**
+ * Embedded Hub finish SKU inside a human display string.
+ * Negative lookbehind/lookahead + decimal support ensures `STN-DKT-AUR1.2` is matched
+ * in full and never truncated mid-token to `DKT-AUR1`.
+ */
 export const EMBEDDED_FINISH_SKU_RE =
-  /\b(FAB-[A-Z0-9-]+|PWD-[A-Z0-9-]+|DEC-[A-Z0-9-]+|MET-[A-Z0-9-]+|DKT-[A-Z0-9-]+)\b/i;
+  /(?<![A-Z0-9-])((?:STN-DKT|FAB|PWD|DEC|MET|DKT|ULT|D)-[A-Z0-9]+(?:-[A-Z0-9.]+)*(?:\.[0-9]+(?:CM)?)?)(?![A-Z0-9.-])/i;
 
 /**
- * Phase 1 fabric display-name → Hub SKU (case-insensitive). Includes short
- * color nicknames ("Ash") and full curated labels ("Action Ash").
+ * Canonical 32 e-commerce finishes + legacy Phase 1 fabric display-name → Hub SKU.
  */
 export const PHASE1_FABRIC_DISPLAY_NAMES: Readonly<Record<string, string>> = {
+  // 16 Canonical Sunbrella Fabrics
+  "FAB-CAN-WHI": "Canvas White",
+  "FAB-CAN-BLA": "Canvas Black",
+  "FAB-CAN-HEN": "Canvas Henna",
+  "FAB-CAN-NAV": "Canvas Navy",
+  "FAB-RIT-NEC": "Ritsy Nectar",
+  "FAB-RIT-ROS": "Ritsy Rosemary",
+  "FAB-MET-CLO": "Metamorphic Cloud",
+  "FAB-HER-PAP": "Heritage Papyrus",
+  "FAB-CAB-CLA": "Cabana Classic",
+  "FAB-SHE-LIN": "Shelter Linen",
+  "FAB-POS-SAP": "Posh Sapphire",
+  "FAB-CRU-ASH": "Crush Ash",
+  "FAB-DUM-STU": "Dumont Stucco",
+  "FAB-RUE-COS": "Rue Coastal",
+  "FAB-PRE-FAW": "Precise Fawn",
+  "FAB-KIN-SIL": "Kindle Silk",
+  // 4 Canonical Ultraleather Fabrics
+  "FAB-BEA-ULT": "Beacon",
+  "FAB-SNO-CAP": "Snowcap",
+  "FAB-BLA-MOO": "Black Moor",
+  "FAB-SAV-ULT": "Savanna",
+  // Legacy Phase 1 showroom fabric labels (backward compatibility)
   "FAB-ACT-ASH": "Action Ash",
   "FAB-ACT-STO": "Action Stone",
   "FAB-ADA-IND": "Adaptation Indigo",
@@ -155,7 +181,6 @@ export const PHASE1_FABRIC_DISPLAY_NAMES: Readonly<Record<string, string>> = {
   "FAB-ASS-IITEA": "Assemble II Teak",
   "FAB-AUT-PEB": "Authentic Pebble",
   "FAB-BER-TUX": "Berenson Tuxedo",
-  "FAB-BEA-ULT": "Beacon Ultraleather",
   "FAB-BLE-IND": "Blend Indigo",
   "FAB-BLE-LIN": "Blend Linen",
   "FAB-BLE-SAN": "Blend Sand",
@@ -166,23 +191,123 @@ export const PHASE1_FABRIC_DISPLAY_NAMES: Readonly<Record<string, string>> = {
   "FAB-BLI-SAN": "Bliss Sand",
 };
 
-/** Phase 1 powder-coat display-name → Hub SKU. */
+/** Canonical 6 powder-coat display-name → Hub SKU (+ legacy factory aliases). */
 export const PHASE1_POWDER_DISPLAY_NAMES: Readonly<Record<string, string>> = {
   "PWD-BLACK": "Black",
+  "PWD-WHITE": "White",
+  "PWD-OIL-RUB-BRONZE": "Bronze",
+  "PWD-LITE-BEIGE": "Beige",
   "PWD-BONE": "Bone",
-  "PWD-FANUC-GRAY": "Fanuc Gray",
-  "PWD-LITE-BEIGE": "Lite Beige",
-  "PWD-OIL-RUB-BRONZE": "Oil Rubbed Bronze",
+  "PWD-FANUC-GRAY": "Gray",
   "PWD-WILD-RICE": "Wild Rice",
 };
+
+/** Canonical 6 Dekton tabletop display-name → Hub SKU. */
+export const CANONICAL_DEKTON_DISPLAY_NAMES: Readonly<Record<string, string>> = {
+  "DKT-ALDEM": "Aldem",
+  "DKT-EDORA": "Entzo",
+  "DKT-AURA": "Aura",
+  "DKT-LUMINA": "Lumina",
+  "DKT-NILIUM": "Nilium",
+  "DKT-STRATO": "Strato",
+};
+
+const CANONICAL_FINISH_ALIASES: Readonly<Record<string, string>> = {
+  // Ultraleather aliases
+  "FAB-BEA-BEA": "FAB-BEA-ULT",
+  "ULT-BEACON": "FAB-BEA-ULT",
+  "ULT-BEA": "FAB-BEA-ULT",
+  "FAB-UL-BEA": "FAB-BEA-ULT",
+  "FAB-UL-BEACON": "FAB-BEA-ULT",
+  "ULT-SNOWCAP": "FAB-SNO-CAP",
+  "ULT-SNO": "FAB-SNO-CAP",
+  "FAB-UL-SNO": "FAB-SNO-CAP",
+  "FAB-UL-SNOWCAP": "FAB-SNO-CAP",
+  "FAB-SNO-ULT": "FAB-SNO-CAP",
+  "ULT-BLACK-MOOR": "FAB-BLA-MOO",
+  "ULT-BLACKMOOR": "FAB-BLA-MOO",
+  "ULT-BLA": "FAB-BLA-MOO",
+  "FAB-UL-BLA": "FAB-BLA-MOO",
+  "FAB-UL-BLACKMOOR": "FAB-BLA-MOO",
+  "FAB-BLA-ULT": "FAB-BLA-MOO",
+  "ULT-SAVANNA": "FAB-SAV-ULT",
+  "ULT-SAV": "FAB-SAV-ULT",
+  "FAB-UL-SAV": "FAB-SAV-ULT",
+  "FAB-UL-SAVANNA": "FAB-SAV-ULT",
+  "FAB-SAV-SAV": "FAB-SAV-ULT",
+  // Dekton aliases (including STN-DKT-*.1.2 / *.2.0 slab SKUs)
+  "DEC-ALDEM": "DKT-ALDEM",
+  "D-ALDEM-1.2CM": "DKT-ALDEM",
+  "D-ALDEM-2CM": "DKT-ALDEM",
+  "STN-DKT-ALD": "DKT-ALDEM",
+  "STN-DKT-ALD1.2": "DKT-ALDEM",
+  "STN-DKT-ALD2.0": "DKT-ALDEM",
+  "DKT-ENTZO": "DKT-EDORA",
+  "DEC-EDORA": "DKT-EDORA",
+  "DEC-ENTZO": "DKT-EDORA",
+  "D-EDORA-1.2CM": "DKT-EDORA",
+  "D-EDORA-2CM": "DKT-EDORA",
+  "D-ENTZO-1.2CM": "DKT-EDORA",
+  "D-ENTZO-2CM": "DKT-EDORA",
+  "STN-DKT-EDO": "DKT-EDORA",
+  "STN-DKT-ENT": "DKT-EDORA",
+  "STN-DKT-EDO1.2": "DKT-EDORA",
+  "STN-DKT-EDO2.0": "DKT-EDORA",
+  "STN-DKT-ENT1.2": "DKT-EDORA",
+  "STN-DKT-ENT2.0": "DKT-EDORA",
+  "DEC-AURA": "DKT-AURA",
+  "D-AURA-1.2CM": "DKT-AURA",
+  "D-AURA-2CM": "DKT-AURA",
+  "STN-DKT-AUR": "DKT-AURA",
+  "STN-DKT-AUR1.2": "DKT-AURA",
+  "STN-DKT-AUR2.0": "DKT-AURA",
+  "DEC-LUMINA": "DKT-LUMINA",
+  "D-LUMINA-1.2CM": "DKT-LUMINA",
+  "D-LUMINA-2CM": "DKT-LUMINA",
+  "STN-DKT-LUM": "DKT-LUMINA",
+  "STN-DKT-LUM1.2": "DKT-LUMINA",
+  "STN-DKT-LUM2.0": "DKT-LUMINA",
+  "DEC-NILIUM": "DKT-NILIUM",
+  "D-NILIUM-1.2CM": "DKT-NILIUM",
+  "D-NILIUM-2CM": "DKT-NILIUM",
+  "STN-DKT-NIL": "DKT-NILIUM",
+  "STN-DKT-NIL1.2": "DKT-NILIUM",
+  "STN-DKT-NIL2.0": "DKT-NILIUM",
+  "DEC-STRATO": "DKT-STRATO",
+  "D-STRATO-1.2CM": "DKT-STRATO",
+  "D-STRATO-2CM": "DKT-STRATO",
+  "STN-DKT-STR": "DKT-STRATO",
+  "STN-DKT-STR1.2": "DKT-STRATO",
+  "STN-DKT-STR2.0": "DKT-STRATO",
+  // Powder aliases
+  "PWD-BEIGE": "PWD-LITE-BEIGE",
+};
+
+export function canonicalizeFinishSkuForDedupe(sku: string): string {
+  const upper = normalizeSku(sku);
+  if (upper === "PWD-WILD-RICE") return "PWD-WHITE";
+  return CANONICAL_FINISH_ALIASES[upper] ?? upper;
+}
+
+const POWDER_RESERVED_SHORT_WORDS = new Set([
+  "white",
+  "black",
+  "bronze",
+  "beige",
+  "bone",
+  "gray",
+  "grey",
+]);
 
 const FABRIC_NAME_INDEX: ReadonlyMap<string, string> = (() => {
   const m = new Map<string, string>();
   for (const [sku, label] of Object.entries(PHASE1_FABRIC_DISPLAY_NAMES)) {
     m.set(label.toLowerCase(), sku);
-    const short = label.split(/\s+/).pop();
-    if (short && short.length >= 3) m.set(short.toLowerCase(), sku);
-    // Also index "Ash" style from SKU tail for common APF values
+    const short = label.split(/\s+/).pop()?.toLowerCase();
+    // Never map bare powder-coat color names ("white", "black", etc.) onto fabrics!
+    if (short && short.length >= 3 && !POWDER_RESERVED_SHORT_WORDS.has(short) && !m.has(short)) {
+      m.set(short, sku);
+    }
     const tail = sku.split("-").pop();
     if (tail && tail.length >= 3) {
       const pretty =
@@ -191,10 +316,16 @@ const FABRIC_NAME_INDEX: ReadonlyMap<string, string> = (() => {
           : tail === "STO"
             ? "stone"
             : tail.toLowerCase();
-      if (!m.has(pretty)) m.set(pretty, sku);
+      if (!POWDER_RESERVED_SHORT_WORDS.has(pretty) && !m.has(pretty)) {
+        m.set(pretty, sku);
+      }
     }
   }
-  // Explicit short nicknames used in APF tests / storefront
+  m.set("beacon ultraleather", "FAB-BEA-ULT");
+  m.set("snowcap ultraleather", "FAB-SNO-CAP");
+  m.set("black moor ultraleather", "FAB-BLA-MOO");
+  m.set("savanna ultraleather", "FAB-SAV-ULT");
+  // Explicit short nicknames used in legacy APF tests
   m.set("ash", "FAB-ACT-ASH");
   m.set("canvas", "FAB-ACT-ASH");
   return m;
@@ -205,9 +336,33 @@ const POWDER_NAME_INDEX: ReadonlyMap<string, string> = (() => {
   for (const [sku, label] of Object.entries(PHASE1_POWDER_DISPLAY_NAMES)) {
     m.set(label.toLowerCase(), sku);
     m.set(`matte ${label.toLowerCase()}`, sku);
+    m.set(`${label.toLowerCase()} powder`, sku);
+    m.set(`${label.toLowerCase()} powder coat`, sku);
   }
   m.set("matte black", "PWD-BLACK");
   m.set("black", "PWD-BLACK");
+  m.set("white", "PWD-WHITE");
+  m.set("matte white", "PWD-WHITE");
+  m.set("oil rubbed bronze", "PWD-OIL-RUB-BRONZE");
+  m.set("oil rub bronze", "PWD-OIL-RUB-BRONZE");
+  m.set("lite beige", "PWD-LITE-BEIGE");
+  m.set("light beige", "PWD-LITE-BEIGE");
+  m.set("fanuc gray", "PWD-FANUC-GRAY");
+  m.set("fanuc grey", "PWD-FANUC-GRAY");
+  m.set("grey", "PWD-FANUC-GRAY");
+  return m;
+})();
+
+const DEKTON_NAME_INDEX: ReadonlyMap<string, string> = (() => {
+  const m = new Map<string, string>();
+  for (const [sku, label] of Object.entries(CANONICAL_DEKTON_DISPLAY_NAMES)) {
+    m.set(label.toLowerCase(), sku);
+    m.set(`dekton ${label.toLowerCase()}`, sku);
+  }
+  m.set("edora", "DKT-EDORA");
+  m.set("dekton edora", "DKT-EDORA");
+  m.set("aura 15", "DKT-AURA");
+  m.set("dekton aura 15", "DKT-AURA");
   return m;
 })();
 
@@ -235,11 +390,19 @@ export function resolveFinishValueToSku(
 ): string {
   const trimmed = stripApfPriceSuffix(raw.trim());
   if (!trimmed) return "";
-  const embedded = trimmed.match(EMBEDDED_FINISH_SKU_RE);
-  if (embedded?.[1]) return normalizeSku(embedded[1]);
-
   const upper = normalizeSku(trimmed);
-  if (/^(FAB|PWD|MET|DKT|DEC)-[A-Z0-9-]+$/.test(upper)) return upper;
+  if (CANONICAL_FINISH_ALIASES[upper]) {
+    return CANONICAL_FINISH_ALIASES[upper]!;
+  }
+  const embedded = trimmed.match(EMBEDDED_FINISH_SKU_RE);
+  if (embedded?.[1]) {
+    const embUpper = normalizeSku(embedded[1]);
+    return CANONICAL_FINISH_ALIASES[embUpper] ?? embUpper;
+  }
+
+  if (/^(STN-DKT|FAB|PWD|MET|DKT|DEC|ULT)-[A-Z0-9.-]+$/.test(upper)) {
+    return CANONICAL_FINISH_ALIASES[upper] ?? upper;
+  }
 
   // Frame human labels (Aluminum / Steel)
   if (!slotHint || slotHint === "frame") {
@@ -248,13 +411,25 @@ export function resolveFinishValueToSku(
   }
 
   const lower = trimmed.toLowerCase().replace(/\s+/g, " ").trim();
-  if (!slotHint || slotHint === "fabric") {
+  if (slotHint === "powder_coat") {
+    const pwd = POWDER_NAME_INDEX.get(lower);
+    if (pwd) return pwd;
+  }
+  if (slotHint === "dekton") {
+    const dkt = DEKTON_NAME_INDEX.get(lower);
+    if (dkt) return dkt;
+  }
+  if (slotHint === "fabric") {
     const fab = FABRIC_NAME_INDEX.get(lower);
     if (fab) return fab;
   }
-  if (!slotHint || slotHint === "powder_coat") {
+  if (!slotHint) {
     const pwd = POWDER_NAME_INDEX.get(lower);
     if (pwd) return pwd;
+    const dkt = DEKTON_NAME_INDEX.get(lower);
+    if (dkt) return dkt;
+    const fab = FABRIC_NAME_INDEX.get(lower);
+    if (fab) return fab;
   }
   return upper;
 }

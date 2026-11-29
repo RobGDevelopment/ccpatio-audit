@@ -53,6 +53,10 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
+export const KATANA_SYNC_REQUESTED_EVENT = "ccpatio/katana.sync.requested";
+const KATANA_STOCK_OR_ORDER_EVENT_RE =
+  /^(?:sales_order|manufacturing_order|purchase_order|stock_adjustment|inventory|variant|product|material)\./i;
+
 type Outcome = { response: Response; status: "processed" | "failed"; message?: string };
 
 /** Best-effort Hub snapshot refresh — never fails the webhook response. */
@@ -191,6 +195,22 @@ async function dispatch(payload: unknown, auditKey: string): Promise<Outcome> {
       data: { manufacturingOrderId: moDone.manufacturingOrderId },
     });
     return done({ ok: true, queued: true, action: "manufacturing_order.done" });
+  }
+
+  const env = readKatanaEnvelope(payload);
+  if (env.action && KATANA_STOCK_OR_ORDER_EVENT_RE.test(env.action)) {
+    await inngest.send({
+      id: inngestEventId("katana:sync", String(env.objectId ?? "global"), `${env.action}:${auditKey}`),
+      name: KATANA_SYNC_REQUESTED_EVENT,
+      data: {
+        action: env.action,
+        objectId: env.objectId ?? null,
+        source: "webhook",
+      },
+    });
+    revalidatePath("/showroom");
+    revalidatePath("/embed/showroom");
+    return done({ ok: true, queued: true, action: env.action });
   }
 
   return done({ ok: true, ignored: true });

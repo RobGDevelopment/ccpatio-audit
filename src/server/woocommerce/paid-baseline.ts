@@ -20,8 +20,32 @@ import {
   type WebhookLogInput,
 } from "@/server/webhooks/incoming-log";
 
-export function wooBaselineKey(orderId: string | number): string {
-  return `woo-paid-baseline:${orderId}`;
+export function normalizeBaselineStoreHost(raw: string | null | undefined): string | null {
+  const trimmed = (raw ?? "").trim();
+  if (!trimmed) return null;
+  const withProto = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+  try {
+    const host = new URL(withProto).host.trim().toLowerCase().replace(/^www\./, "");
+    return host || null;
+  } catch {
+    const host = trimmed
+      .replace(/^https?:\/\//i, "")
+      .split("/")[0]
+      ?.trim()
+      .toLowerCase()
+      .replace(/^www\./, "");
+    return host || null;
+  }
+}
+
+export function wooBaselineKey(
+  orderId: string | number,
+  storeHost?: string | null,
+): string {
+  const host = normalizeBaselineStoreHost(storeHost);
+  return host
+    ? `woo-paid-baseline:${host}:${orderId}`
+    : `woo-paid-baseline:${orderId}`;
 }
 
 export type BaselinePayload = {
@@ -63,10 +87,16 @@ function readBaselinePayload(payload: unknown): Partial<BaselinePayload> {
 }
 
 export async function decidePaidDelivery(
-  input: { orderId: string; deliveryKey: string; fingerprint: string; topic: string },
+  input: {
+    orderId: string;
+    deliveryKey: string;
+    fingerprint: string;
+    topic: string;
+    storeHost?: string | null;
+  },
   deps: BaselineDeps = defaultBaselineDeps,
 ): Promise<BaselineDecision> {
-  const key = wooBaselineKey(input.orderId);
+  const key = wooBaselineKey(input.orderId, input.storeHost);
   const payload: BaselinePayload = {
     orderId: input.orderId,
     deliveryKey: input.deliveryKey,
@@ -100,7 +130,12 @@ export async function decidePaidDelivery(
 
 /** Called after `inngest.send` succeeded: pins the baseline to the delivery that was enqueued. */
 export async function markBaselineEnqueued(
-  input: { orderId: string; deliveryKey: string; fingerprint: string },
+  input: {
+    orderId: string;
+    deliveryKey: string;
+    fingerprint: string;
+    storeHost?: string | null;
+  },
   deps: BaselineDeps = defaultBaselineDeps,
 ): Promise<void> {
   const payload: BaselinePayload = {
@@ -108,5 +143,5 @@ export async function markBaselineEnqueued(
     deliveryKey: input.deliveryKey,
     fingerprint: input.fingerprint,
   };
-  await deps.set(wooBaselineKey(input.orderId), "processed", payload);
+  await deps.set(wooBaselineKey(input.orderId, input.storeHost), "processed", payload);
 }

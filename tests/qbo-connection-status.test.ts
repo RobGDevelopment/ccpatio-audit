@@ -7,7 +7,7 @@ import { canInitiateQboOAuth } from "@/server/integrations/qbo/oauth";
 describe("deriveQboConnectionStatus", () => {
   const now = new Date("2026-11-24T16:00:00.000Z");
 
-  it("maps refresh/expiry into Connected / Expired / Disconnected", () => {
+  it("maps refresh/expiry into Connected / Expired / Disconnected (never Expired when refresh_token present unless refreshFailed)", () => {
     expect(
       deriveQboConnectionStatus({ hasRefreshToken: false, expiresAt: null, now }),
     ).toBe("Disconnected");
@@ -16,6 +16,14 @@ describe("deriveQboConnectionStatus", () => {
         hasRefreshToken: true,
         expiresAt: new Date("2026-11-24T15:00:00.000Z"),
         now,
+      }),
+    ).toBe("Connected");
+    expect(
+      deriveQboConnectionStatus({
+        hasRefreshToken: true,
+        expiresAt: new Date("2026-11-24T15:00:00.000Z"),
+        now,
+        refreshFailed: true,
       }),
     ).toBe("Expired");
     expect(

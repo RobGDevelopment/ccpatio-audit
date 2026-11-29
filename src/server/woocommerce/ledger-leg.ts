@@ -1,19 +1,39 @@
 /**
- * Phase 10 Task 8 — Woo ledger leg: a GATED SEAM, no QBO in this phase.
+ * Step 8 — WooCommerce -> QuickBooks Online Customer Deposit Ledger Leg.
  *
- * Step 8 owns the QuickBooks financial routing. This module only creates the gate and the
- * hand-off marker. It must NEVER import or call anything under `src/server/integrations/qbo/`
- * (enforced by tests/woo-static-guards.test.ts), and it carries no financial payload.
- *
- * Mode is `WOO_LEDGER_MODE` (via getLedgerMode("woo")); never falls back to LEDGER_PIPELINE_MODE.
- *  - mode !== "live" (log, unset, garbage): structured `ledger-containment` log line and the
- *    saga step `ledger_dry_run`.
- *  - mode === "live": STILL no QBO call. The saga step becomes `awaiting_ledger_step_8` with
- *    status IN_PROGRESS and a loud `ledger-not-implemented` error line. Step 8 resumes from
- *    that marker (the saga ledger is a status ledger with no poller, so step 8 queries for it).
- *    The saga is NEVER marked COMPLETED while the ledger leg is unbuilt.
+ * Modes (`WOO_LEDGER_MODE` + master `QBO_LEDGER_MODE`, fail-closed to `log`):
+ *  - `WOO_LEDGER_MODE !== "live"`: structured `ledger-containment` dry run (`ledger_dry_run`).
+ *  - `WOO_LEDGER_MODE === "live"` and `QBO_LEDGER_MODE !== "live"`: stages tax/line telemetry
+ *    and marks the saga `COMPLETED` at `ledger_staged_for_qbo` (unless `WOO_QBO_INVOICE_STEP8_ENABLED=true`
+ *    without live QBO, which parks at `awaiting_ledger_step_8`).
+ *  - `WOO_LEDGER_MODE === "live"` and `QBO_LEDGER_MODE === "live"`:
+ *      1. Resolves Clearing (`Undeposited Funds` / `Payments to Deposit` or `QBO_GATEWAY_CLEARING_ACCOUNT_ID`)
+ *         and Unearned `Customer Deposits` (`QBO_CUSTOMER_DEPOSIT_ACCOUNT_ID` or Chart of Accounts).
+ *      2. Finds or creates the QBO Customer by normalized billing email.
+ *      3. Posts an idempotent Customer Deposit JournalEntry keyed by `DocNumber = WOO-<order.id>`
+ *         and records the capital event in `pos_receipts`.
+ *      4. Defense-in-depth: any QBO accounting/auth/config error queues cleanly into `ledger_triage`
+ *         and NEVER fails or rolls back the Katana SO/MO saga.
  */
-import { getLedgerMode, type LedgerPipelineMode } from "@/server/pipeline/ledger-mode";
+import { and, eq } from "drizzle-orm";
+import { getDb } from "@/server/db/client";
+import { ledger_triage, pos_receipts } from "@/server/db/schema";
+import {
+  findOrCreateQboCustomer,
+  findQboJournalEntryByDocNumber,
+  postQboCustomerDepositJournalEntry,
+  resolveQboDepositAccounts,
+} from "@/server/integrations/qbo/client";
+import {
+  accountingDate,
+  buildCustomerDepositEntry,
+  normalizeCustomerEmail,
+  qboAmountToCents,
+  stripCloverPaymentPrefix,
+  type LedgerTriageReason,
+} from "@/server/ledger/customer-deposit";
+import { canPostToQbo, getLedgerMode, type LedgerPipelineMode } from "@/server/pipeline/ledger-mode";
+import { qboRequestId } from "@/server/sre/idempotency";
 import { sagaStore, type SagaStore } from "@/server/sre/saga-store";
 import { WOO_SAGA_TYPE } from "@/server/woocommerce/ingress";
 import {
@@ -24,8 +44,72 @@ import {
 
 export const WOO_LEDGER_DRY_RUN_STEP = "ledger_dry_run";
 export const WOO_LEDGER_AWAITING_STEP = "awaiting_ledger_step_8";
-/** Terminal step: order ledger data is staged for future QBO posting. */
+/** Terminal step when WOO_LEDGER_MODE=live while master QBO_LEDGER_MODE=log. */
 export const WOO_LEDGER_STAGED_STEP = "ledger_staged_for_qbo";
+/** Terminal step when Step 8 posted (or idempotently matched) the QBO deposit. */
+export const WOO_LEDGER_POSTED_STEP = "ledger_posted_to_qbo";
+/** Terminal step when Step 8 caught a QBO/config issue and queued `ledger_triage` without failing the Katana saga. */
+export const WOO_LEDGER_TRIAGED_STEP = "ledger_triaged_for_qbo";
+export const WOO_POS_MERCHANT_ID = "woocommerce";
+
+export type WooLedgerOrderInput = {
+  id: number | string;
+  currency?: string | null;
+  total?: string | number | null;
+  date_paid?: string | null;
+  transaction_id?: string | null;
+  billing?: {
+    first_name?: string | null;
+    last_name?: string | null;
+    company?: string | null;
+    email?: string | null;
+  } | null;
+  shipping?: {
+    first_name?: string | null;
+    last_name?: string | null;
+  } | null;
+  line_items?: ReadonlyArray<{
+    id?: number | string | null;
+    sku?: string | null;
+    name?: string | null;
+    quantity?: number | null;
+    total?: string | number | null;
+    total_tax?: string | number | null;
+  }>;
+} & Partial<Parameters<typeof extractTaxJarTelemetry>[0]>;
+
+export type WooLedgerQboDeps = {
+  resolveAccounts: typeof resolveQboDepositAccounts;
+  findOrCreateCustomer: typeof findOrCreateQboCustomer;
+  findExistingByDocNumber: typeof findQboJournalEntryByDocNumber;
+  postJournalEntry: typeof postQboCustomerDepositJournalEntry;
+  recordPostedReceipt: (input: {
+    paymentId: string;
+    orderNo: string;
+    quoteRef: string;
+    customerEmail: string;
+    qboCustomerId: string;
+    amountCents: number;
+    paidAt: Date;
+    txnDate: string;
+    requestId: string;
+    journalEntryId: string;
+  }) => Promise<void>;
+  recordTriageReceipt: (input: {
+    paymentId: string;
+    orderNo: string;
+    quoteRef: string;
+    customerEmail: string | null;
+    qboCustomerId: string | null;
+    amountCents: number | null;
+    paidAt: Date;
+    txnDate: string;
+    requestId: string;
+    reason: LedgerTriageReason;
+    detail: string | null;
+    snapshot: Record<string, unknown>;
+  }) => Promise<void>;
+};
 
 export type WooLedgerLegResult = {
   mode: LedgerPipelineMode;
@@ -34,22 +118,172 @@ export type WooLedgerLegResult = {
   marker:
     | typeof WOO_LEDGER_DRY_RUN_STEP
     | typeof WOO_LEDGER_AWAITING_STEP
-    | typeof WOO_LEDGER_STAGED_STEP;
-  /** Staged QBO tax pass-through (log mode proves TaxJar totals; never recalculated). */
+    | typeof WOO_LEDGER_STAGED_STEP
+    | typeof WOO_LEDGER_POSTED_STEP
+    | typeof WOO_LEDGER_TRIAGED_STEP;
+  qboJournalEntryId?: string | null;
+  triageReason?: LedgerTriageReason | null;
+  /** Staged QBO tax pass-through (proves TaxJar totals; never recalculated). */
   qboTaxPassthrough?: ReturnType<typeof buildQboTaxPassthroughPayload>;
 };
 
+function sanitizeWooPaymentId(rawTxId: string | null | undefined, orderId: string): string {
+  const stripped = stripCloverPaymentPrefix(String(rawTxId ?? "").trim());
+  const cleaned = stripped.replace(/[^A-Za-z0-9_.-]/g, "_").slice(0, 64);
+  if (cleaned.length > 0 && !cleaned.startsWith("P:")) {
+    return cleaned;
+  }
+  return `woo_${orderId.replace(/[^A-Za-z0-9_.-]/g, "_").slice(0, 56)}`;
+}
+
+function parseOrderAmountCents(raw: string | number | null | undefined): number | null {
+  if (raw == null || raw === "") return null;
+  const cleaned = String(raw).replace(/[$,\s]/g, "").trim();
+  const num = Number(cleaned);
+  if (!Number.isFinite(num) || num <= 0) return null;
+  try {
+    return qboAmountToCents(Number(num.toFixed(2)));
+  } catch {
+    return null;
+  }
+}
+
+function resolvePaidEpochMs(datePaid: string | null | undefined): number {
+  if (typeof datePaid === "string" && datePaid.trim()) {
+    const ms = Date.parse(datePaid);
+    if (Number.isFinite(ms)) return ms;
+  }
+  return Date.now();
+}
+
+const defaultWooLedgerQboDeps: WooLedgerQboDeps = {
+  resolveAccounts: () => resolveQboDepositAccounts(process.env),
+  findOrCreateCustomer: findOrCreateQboCustomer,
+  findExistingByDocNumber: findQboJournalEntryByDocNumber,
+  postJournalEntry: postQboCustomerDepositJournalEntry,
+  async recordPostedReceipt(input) {
+    const db = getDb();
+    const now = new Date();
+    await db
+      .insert(pos_receipts)
+      .values({
+        merchant_id: WOO_POS_MERCHANT_ID,
+        clover_payment_id: input.paymentId,
+        clover_order_id: input.orderNo,
+        quote_ref: input.quoteRef,
+        customer_email: input.customerEmail,
+        qbo_customer_id: input.qboCustomerId,
+        status: "posted",
+        amount_cents: input.amountCents,
+        currency: "USD",
+        paid_at: input.paidAt,
+        txn_date: input.txnDate,
+        qbo_doc_type: "JournalEntry",
+        qbo_request_id: input.requestId,
+        qbo_journal_entry_id: input.journalEntryId,
+        posted_at: now,
+        last_error: null,
+        updated_at: now,
+      })
+      .onConflictDoUpdate({
+        target: [pos_receipts.merchant_id, pos_receipts.clover_payment_id],
+        set: {
+          clover_order_id: input.orderNo,
+          quote_ref: input.quoteRef,
+          customer_email: input.customerEmail,
+          qbo_customer_id: input.qboCustomerId,
+          status: "posted",
+          amount_cents: input.amountCents,
+          paid_at: input.paidAt,
+          txn_date: input.txnDate,
+          qbo_journal_entry_id: input.journalEntryId,
+          posted_at: now,
+          last_error: null,
+          updated_at: now,
+        },
+      });
+  },
+  async recordTriageReceipt(input) {
+    const db = getDb();
+    const now = new Date();
+    const [receipt] = await db
+      .insert(pos_receipts)
+      .values({
+        merchant_id: WOO_POS_MERCHANT_ID,
+        clover_payment_id: input.paymentId,
+        clover_order_id: input.orderNo,
+        quote_ref: input.quoteRef,
+        customer_email: input.customerEmail,
+        qbo_customer_id: input.qboCustomerId,
+        status: "triaged",
+        amount_cents: input.amountCents && input.amountCents > 0 ? input.amountCents : null,
+        currency: "USD",
+        paid_at: input.paidAt,
+        txn_date: input.txnDate,
+        qbo_doc_type: "JournalEntry",
+        qbo_request_id: input.requestId,
+        last_error: input.detail ? `${input.reason}: ${input.detail.slice(0, 240)}` : input.reason,
+        updated_at: now,
+      })
+      .onConflictDoUpdate({
+        target: [pos_receipts.merchant_id, pos_receipts.clover_payment_id],
+        set: {
+          status: "triaged",
+          last_error: input.detail ? `${input.reason}: ${input.detail.slice(0, 240)}` : input.reason,
+          updated_at: now,
+        },
+      })
+      .returning({ id: pos_receipts.id });
+
+    const receiptId =
+      receipt?.id ??
+      (
+        await db
+          .select({ id: pos_receipts.id })
+          .from(pos_receipts)
+          .where(
+            and(
+              eq(pos_receipts.merchant_id, WOO_POS_MERCHANT_ID),
+              eq(pos_receipts.clover_payment_id, input.paymentId),
+            ),
+          )
+          .limit(1)
+      )[0]?.id;
+
+    if (receiptId) {
+      await db
+        .insert(ledger_triage)
+        .values({
+          pos_receipt_id: receiptId,
+          merchant_id: WOO_POS_MERCHANT_ID,
+          clover_payment_id: input.paymentId,
+          clover_order_id: input.orderNo,
+          quote_ref: input.quoteRef,
+          reason: input.reason,
+          detail: input.detail ? input.detail.slice(0, 400) : null,
+          snapshot: input.snapshot,
+          status: "open",
+        })
+        .onConflictDoNothing();
+    }
+  },
+};
+
 export async function runWooLedgerLeg(input: {
-  order: { id: number | string } & Partial<Parameters<typeof extractTaxJarTelemetry>[0]>;
+  order: WooLedgerOrderInput;
   orderNo: string;
   mode?: LedgerPipelineMode;
+  qboMode?: LedgerPipelineMode;
   store?: Pick<SagaStore, "setStatus">;
   taxjarTelemetry?: TaxJarOrderTelemetry;
+  qboDeps?: WooLedgerQboDeps;
 }): Promise<WooLedgerLegResult> {
   // Woo lane reads WOO_LEDGER_MODE only (fail-closed to log; no LEDGER_PIPELINE_MODE fallback).
   const mode = input.mode ?? getLedgerMode("woo");
+  const qboMode = input.qboMode ?? getLedgerMode("qbo");
   const store = input.store ?? sagaStore;
   const orderId = String(input.order.id);
+  const docNumber = (input.orderNo.trim() || `WOO-${orderId}`).slice(0, 21);
 
   const telemetry =
     input.taxjarTelemetry ?? extractTaxJarTelemetry(input.order);
@@ -82,52 +316,244 @@ export async function runWooLedgerLeg(input: {
     return { mode, dryRun: true, marker: WOO_LEDGER_DRY_RUN_STEP, qboTaxPassthrough };
   }
 
-  // When step 8 (QBO invoice posting) is explicitly enabled, park at the awaiting marker
-  // so the future step-8 implementation can resume from it.
-  if (process.env.WOO_QBO_INVOICE_STEP8_ENABLED === "true") {
-    console.error(
+  // Master QBO gate not live yet: stage telemetry cleanly (unless explicit legacy park flag is set).
+  const liveQboAllowed =
+    qboMode === "live" && (input.qboMode === "live" || canPostToQbo("woo"));
+  if (!liveQboAllowed) {
+    if (process.env.WOO_QBO_INVOICE_STEP8_ENABLED === "true") {
+      await store.setStatus(WOO_SAGA_TYPE, orderId, "IN_PROGRESS", {
+        currentStep: WOO_LEDGER_AWAITING_STEP,
+      });
+      return { mode, dryRun: false, marker: WOO_LEDGER_AWAITING_STEP };
+    }
+
+    console.warn(
       JSON.stringify({
-        tag: "ledger-not-implemented",
+        tag: "ledger-staged",
         fn: "woo-order-saga",
         mode,
+        qboMode,
         orderId,
         orderNo: input.orderNo,
+        taxjar: {
+          cart_tax: telemetry.cart_tax,
+          shipping_tax: telemetry.shipping_tax,
+          total_tax: telemetry.total_tax,
+          shipping_total: telemetry.shipping_total,
+          balanceOk: qboTaxPassthrough.CcPatioTaxTelemetry.balance.ok,
+        },
+        qboGlobalTaxCalculation: qboTaxPassthrough.GlobalTaxCalculation,
+        qboTotalTax: qboTaxPassthrough.TxnTaxDetail.TotalTax,
         message:
-          "WOO_LEDGER_MODE=live and WOO_QBO_INVOICE_STEP8_ENABLED=true but step 8 is not built. " +
-          "No QBO call was made; saga parked at awaiting_ledger_step_8.",
+          "WOO_LEDGER_MODE=live while QBO_LEDGER_MODE=log; saga completed at ledger_staged_for_qbo.",
       }),
     );
-    await store.setStatus(WOO_SAGA_TYPE, orderId, "IN_PROGRESS", {
-      currentStep: WOO_LEDGER_AWAITING_STEP,
+    await store.setStatus(WOO_SAGA_TYPE, orderId, "COMPLETED", {
+      currentStep: WOO_LEDGER_STAGED_STEP,
     });
-    return { mode, dryRun: false, marker: WOO_LEDGER_AWAITING_STEP };
+    return { mode, dryRun: false, marker: WOO_LEDGER_STAGED_STEP, qboTaxPassthrough };
   }
 
-  // Default live path: stage the ledger data and complete the saga so orders do not
-  // languish in eternal IN_PROGRESS. TaxJar/line totals are recorded in the return payload.
-  console.warn(
-    JSON.stringify({
-      tag: "ledger-staged",
-      fn: "woo-order-saga",
+  // ---- LIVE STEP 8: WOO_LEDGER_MODE=live AND QBO_LEDGER_MODE=live -------------------------
+  const qboDeps = input.qboDeps ?? defaultWooLedgerQboDeps;
+  const paymentId = sanitizeWooPaymentId(input.order.transaction_id, orderId);
+  const quoteRef = `GHL-WOO-${orderId.replace(/[^A-Za-z0-9_-]/g, "_").slice(0, 50)}`;
+  const createdAtMs = resolvePaidEpochMs(input.order.date_paid);
+  const paidAt = new Date(createdAtMs);
+  const txnDate = accountingDate(createdAtMs);
+  const requestId = qboRequestId(`${WOO_POS_MERCHANT_ID}:${paymentId}`, "customer_deposit_je");
+  const normalizedEmail = normalizeCustomerEmail(input.order.billing?.email ?? null);
+  const amountCents =
+    parseOrderAmountCents(input.order.total) ??
+    parseOrderAmountCents(telemetry.order_total);
+  const currency = (input.order.currency ?? "USD").trim().toUpperCase() || "USD";
+
+  const triageSnapshot: Record<string, unknown> = {
+    source: "woocommerce",
+    orderId,
+    orderNo: docNumber,
+    paymentId,
+    amountCents,
+    currency,
+    shippingTotal: telemetry.shipping_total,
+    totalTax: telemetry.total_tax,
+    lineCount: Array.isArray(input.order.line_items) ? input.order.line_items.length : 0,
+  };
+
+  const parkInTriage = async (
+    reason: LedgerTriageReason,
+    detail: string | null,
+    qboCustomerId: string | null = null,
+  ): Promise<WooLedgerLegResult> => {
+    try {
+      await qboDeps.recordTriageReceipt({
+        paymentId,
+        orderNo: docNumber,
+        quoteRef,
+        customerEmail: normalizedEmail,
+        qboCustomerId,
+        amountCents,
+        paidAt,
+        txnDate,
+        requestId,
+        reason,
+        detail,
+        snapshot: triageSnapshot,
+      });
+    } catch (persistErr) {
+      console.error(
+        JSON.stringify({
+          tag: "woo-ledger-triage-persist-failed",
+          orderId,
+          orderNo: docNumber,
+          reason,
+          error: persistErr instanceof Error ? persistErr.message : String(persistErr),
+        }),
+      );
+    }
+    await store.setStatus(WOO_SAGA_TYPE, orderId, "COMPLETED", {
+      currentStep: WOO_LEDGER_TRIAGED_STEP,
+    });
+    return {
       mode,
-      orderId,
-      orderNo: input.orderNo,
-      taxjar: {
-        cart_tax: telemetry.cart_tax,
-        shipping_tax: telemetry.shipping_tax,
-        total_tax: telemetry.total_tax,
-        shipping_total: telemetry.shipping_total,
-        balanceOk: qboTaxPassthrough.CcPatioTaxTelemetry.balance.ok,
+      dryRun: false,
+      marker: WOO_LEDGER_TRIAGED_STEP,
+      triageReason: reason,
+      qboTaxPassthrough,
+    };
+  };
+
+  try {
+    if (currency !== "USD") {
+      return await parkInTriage("unsupported_currency", `currency=${currency}`);
+    }
+    if (amountCents === null || amountCents <= 0) {
+      return await parkInTriage("invalid_amount", "Order total must be positive cents.");
+    }
+    if (!normalizedEmail) {
+      return await parkInTriage("customer_email_missing", "Billing email missing on Woo order.");
+    }
+
+    const accounts = await qboDeps.resolveAccounts(process.env);
+    if (
+      !accounts.clearingAccountId ||
+      !accounts.customerDepositsAccountId ||
+      accounts.clearingAccountId === accounts.customerDepositsAccountId
+    ) {
+      return await parkInTriage(
+        "accounts_unconfigured",
+        "Could not resolve distinct QBO Clearing and Customer Deposits accounts.",
+      );
+    }
+
+    let customerId: string | null = null;
+    try {
+      const cust = await qboDeps.findOrCreateCustomer({
+        email: normalizedEmail,
+        displayName:
+          [input.order.billing?.first_name, input.order.billing?.last_name]
+            .filter(Boolean)
+            .join(" ")
+            .trim() ||
+          input.order.billing?.company?.trim() ||
+          normalizedEmail,
+        givenName: input.order.billing?.first_name ?? null,
+        familyName: input.order.billing?.last_name ?? null,
+      });
+      customerId = cust.id;
+    } catch (custErr) {
+      return await parkInTriage(
+        "customer_unresolved",
+        custErr instanceof Error ? custErr.message.slice(0, 200) : "Customer lookup failed",
+      );
+    }
+
+    const decision = buildCustomerDepositEntry({
+      payment: {
+        id: paymentId,
+        merchantId: WOO_POS_MERCHANT_ID,
+        amountCents,
+        currency,
+        result: "SUCCESS",
+        refunded: false,
+        createdAtMs,
       },
-      qboGlobalTaxCalculation: qboTaxPassthrough.GlobalTaxCalculation,
-      qboTotalTax: qboTaxPassthrough.TxnTaxDetail.TotalTax,
-      message:
-        "WOO_LEDGER_MODE=live; QBO step 8 not enabled. " +
-        "Saga completed at ledger_staged_for_qbo with tax pass-through recorded.",
-    }),
-  );
-  await store.setStatus(WOO_SAGA_TYPE, orderId, "COMPLETED", {
-    currentStep: WOO_LEDGER_STAGED_STEP,
-  });
-  return { mode, dryRun: false, marker: WOO_LEDGER_STAGED_STEP, qboTaxPassthrough };
+      cloverOrderId: docNumber,
+      quote: { ref: quoteRef, approved: true },
+      customer: { email: normalizedEmail, qboCustomerId: customerId },
+      accounts: {
+        clearingAccountId: accounts.clearingAccountId,
+        customerDepositsAccountId: accounts.customerDepositsAccountId,
+      },
+    });
+
+    if (decision.outcome === "triage") {
+      return await parkInTriage(decision.reason, decision.detail, customerId);
+    }
+    if (decision.outcome === "ignore") {
+      return await parkInTriage("invalid_amount", decision.reason, customerId);
+    }
+
+    // Idempotency Layer 1: check QBO by DocNumber = WOO-<order.id> before POSTing.
+    const existingJe = await qboDeps.findExistingByDocNumber(docNumber);
+    let journalEntryId: string;
+    if (existingJe?.id) {
+      journalEntryId = existingJe.id;
+    } else {
+      const lineSummary = Array.isArray(input.order.line_items)
+        ? input.order.line_items
+            .slice(0, 6)
+            .map((li) => `${li.sku ?? "SKU"} x${li.quantity ?? 1}`)
+            .join(", ")
+        : "";
+      const journalPayload: Record<string, unknown> = {
+        ...decision.body,
+        DocNumber: docNumber,
+        PrivateNote: [
+          `WooCommerce Order ${docNumber}`,
+          `Tx ${paymentId}`,
+          `Shipping $${telemetry.shipping_total.toFixed(2)}`,
+          `TaxJar Tax $${telemetry.total_tax.toFixed(2)}`,
+          lineSummary ? `Items: ${lineSummary}` : null,
+        ]
+          .filter(Boolean)
+          .join(" | ")
+          .slice(0, 3900),
+      };
+      const posted = await qboDeps.postJournalEntry(journalPayload, {
+        requestId: decision.requestId,
+      });
+      journalEntryId = posted.journalEntryId;
+    }
+
+    await qboDeps.recordPostedReceipt({
+      paymentId: decision.paymentId,
+      orderNo: docNumber,
+      quoteRef: decision.quoteRef,
+      customerEmail: decision.customerEmail,
+      qboCustomerId: customerId,
+      amountCents: decision.amountCents,
+      paidAt,
+      txnDate: decision.txnDate,
+      requestId: decision.requestId,
+      journalEntryId,
+    });
+
+    await store.setStatus(WOO_SAGA_TYPE, orderId, "COMPLETED", {
+      currentStep: WOO_LEDGER_POSTED_STEP,
+    });
+    return {
+      mode,
+      dryRun: false,
+      marker: WOO_LEDGER_POSTED_STEP,
+      qboJournalEntryId: journalEntryId,
+      qboTaxPassthrough,
+    };
+  } catch (error) {
+    // Defense-in-depth: NEVER fail or roll back the Katana SO/MO saga when QBO errors!
+    const detail = error instanceof Error ? error.message.slice(0, 240) : "QBO ledger error";
+    return await parkInTriage("qbo_rejected", detail);
+  }
 }
+
+export const runWooOrderLedgerLeg = runWooLedgerLeg;

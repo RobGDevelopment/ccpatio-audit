@@ -87,11 +87,12 @@ async function getActiveRealmId(): Promise<string> {
     tokenRow = legacyRow;
   }
 
-  if (!tokenRow?.realm_id) {
+  const cleanRealm = stripEnvQuotes(tokenRow?.realm_id ?? undefined);
+  if (!cleanRealm) {
     throw new Error(`Missing QBO Realm ID for environment "${qboEnv}" in database`);
   }
 
-  return tokenRow.realm_id;
+  return cleanRealm;
 }
 
 export async function pushToQBO(
@@ -105,7 +106,7 @@ export async function pushToQBO(
     );
   }
 
-  const clearingAccountId = process.env.QBO_GATEWAY_CLEARING_ACCOUNT_ID?.trim() ?? "";
+  const clearingAccountId = stripEnvQuotes(process.env.QBO_GATEWAY_CLEARING_ACCOUNT_ID);
   if (!/^\d+$/.test(clearingAccountId)) {
     throw new QboConfigError(
       "QBO_GATEWAY_CLEARING_ACCOUNT_ID must be configured to a numeric QuickBooks Account Id.",
@@ -118,13 +119,332 @@ export async function pushToQBO(
 
   const realmId = await getActiveRealmId();
   const rid = options?.requestId?.trim();
-  const qs = rid ? `?requestid=${encodeURIComponent(rid)}` : "";
-  const endpoint = `/v3/company/${realmId}/salesreceipt${qs}`;
+  const params = new URLSearchParams({ minorversion: "75" });
+  if (rid) params.set("requestid", rid);
+  const endpoint = `/v3/company/${encodeURIComponent(realmId)}/salesreceipt?${params.toString()}`;
 
   return await qboFetch(endpoint, {
     method: "POST",
     body: JSON.stringify(salesReceiptPayload),
   });
+}
+
+export type QboAccountSummary = {
+  id: string;
+  name: string;
+  fullyQualifiedName: string | null;
+  accountType: string | null;
+  accountSubType: string | null;
+  active: boolean;
+};
+
+let cachedDepositAccounts: {
+  at: number;
+  clearingAccountId: string | null;
+  customerDepositsAccountId: string | null;
+  clearingAccountName: string | null;
+  customerDepositsAccountName: string | null;
+} | null = null;
+
+const ACCOUNT_CACHE_TTL_MS = 10 * 60 * 1000;
+
+export function clearQboAccountCache(): void {
+  cachedDepositAccounts = null;
+}
+
+export async function fetchQboCompanyInfo(): Promise<{
+  realmId: string;
+  companyName: string;
+  legalName: string | null;
+}> {
+  const realmId = await getActiveRealmId();
+  const res = (await qboFetch(
+    `/v3/company/${encodeURIComponent(realmId)}/companyinfo/${encodeURIComponent(realmId)}?minorversion=75`,
+    { method: "GET" },
+  )) as {
+    CompanyInfo?: {
+      CompanyName?: string;
+      LegalName?: string;
+    };
+  };
+  return {
+    realmId,
+    companyName: res?.CompanyInfo?.CompanyName?.trim() || "QuickBooks Company",
+    legalName: res?.CompanyInfo?.LegalName?.trim() || null,
+  };
+}
+
+export async function fetchQboChartOfAccounts(): Promise<QboAccountSummary[]> {
+  const realmId = await getActiveRealmId();
+  const query =
+    "SELECT Id, Name, FullyQualifiedName, AccountType, AccountSubType, Active FROM Account WHERE Active = true MAXRESULTS 500";
+  const res = (await qboFetch(
+    `/v3/company/${encodeURIComponent(realmId)}/query?query=${encodeURIComponent(query)}&minorversion=75`,
+    { method: "GET" },
+  )) as {
+    QueryResponse?: {
+      Account?: Array<{
+        Id?: string;
+        Name?: string;
+        FullyQualifiedName?: string;
+        AccountType?: string;
+        AccountSubType?: string;
+        Active?: boolean;
+      }>;
+    };
+  };
+  const rows = Array.isArray(res?.QueryResponse?.Account)
+    ? res.QueryResponse.Account
+    : [];
+  return rows
+    .filter((a) => typeof a?.Id === "string" && /^\d+$/.test(a.Id.trim()))
+    .map((a) => ({
+      id: a.Id!.trim(),
+      name: typeof a.Name === "string" ? a.Name.trim() : "",
+      fullyQualifiedName:
+        typeof a.FullyQualifiedName === "string" ? a.FullyQualifiedName.trim() : null,
+      accountType: typeof a.AccountType === "string" ? a.AccountType.trim() : null,
+      accountSubType:
+        typeof a.AccountSubType === "string" ? a.AccountSubType.trim() : null,
+      active: a.Active !== false,
+    }));
+}
+
+export function pickDepositAccountsFromChart(
+  accounts: readonly QboAccountSummary[],
+  env: Record<string, string | undefined> = process.env,
+): {
+  clearingAccountId: string | null;
+  clearingAccountName: string | null;
+  customerDepositsAccountId: string | null;
+  customerDepositsAccountName: string | null;
+} {
+  const envClearing = stripEnvQuotes(env.QBO_GATEWAY_CLEARING_ACCOUNT_ID);
+  const envDeposits = stripEnvQuotes(env.QBO_CUSTOMER_DEPOSIT_ACCOUNT_ID);
+
+  let clearingAccountId: string | null = /^\d+$/.test(envClearing) ? envClearing : null;
+  let clearingAccountName: string | null = clearingAccountId ? "env:QBO_GATEWAY_CLEARING_ACCOUNT_ID" : null;
+
+  if (!clearingAccountId) {
+    const undeposited =
+      accounts.find(
+        (a) =>
+          (a.accountSubType ?? "").toLowerCase() === "undepositedfunds" ||
+          /^(undeposited funds|payments to deposit)$/i.test(a.name),
+      ) ??
+      accounts.find((a) =>
+        /\b(undeposited|payments to deposit|gateway clearing|merchant clearing|stripe clearing|clover clearing)\b/i.test(
+          `${a.name} ${a.fullyQualifiedName ?? ""}`,
+        ),
+      );
+    if (undeposited) {
+      clearingAccountId = undeposited.id;
+      clearingAccountName = undeposited.name;
+    }
+  }
+
+  let customerDepositsAccountId: string | null = /^\d+$/.test(envDeposits)
+    ? envDeposits
+    : null;
+  let customerDepositsAccountName: string | null = customerDepositsAccountId
+    ? "env:QBO_CUSTOMER_DEPOSIT_ACCOUNT_ID"
+    : null;
+
+  if (!customerDepositsAccountId) {
+    const liabilityCandidates = accounts.filter((a) =>
+      /liability/i.test(a.accountType ?? ""),
+    );
+    const depositAcc =
+      liabilityCandidates.find((a) =>
+        /\b(customer deposits?|unearned revenue|deferred revenue|customer prepayments?|retainers?)\b/i.test(
+          `${a.name} ${a.fullyQualifiedName ?? ""}`,
+        ),
+      ) ??
+      accounts.find((a) =>
+        /\b(customer deposits?|unearned revenue|deferred revenue)\b/i.test(
+          `${a.name} ${a.fullyQualifiedName ?? ""}`,
+        ),
+      ) ??
+      liabilityCandidates.find((a) =>
+        /othercurrentliabilities|trustaccounts/i.test(a.accountSubType ?? ""),
+      );
+    if (depositAcc && depositAcc.id !== clearingAccountId) {
+      customerDepositsAccountId = depositAcc.id;
+      customerDepositsAccountName = depositAcc.name;
+    }
+  }
+
+  return {
+    clearingAccountId,
+    clearingAccountName,
+    customerDepositsAccountId,
+    customerDepositsAccountName,
+  };
+}
+
+export async function resolveQboDepositAccounts(
+  env: Record<string, string | undefined> = process.env,
+): Promise<{
+  clearingAccountId: string | null;
+  clearingAccountName: string | null;
+  customerDepositsAccountId: string | null;
+  customerDepositsAccountName: string | null;
+}> {
+  const envClearing = stripEnvQuotes(env.QBO_GATEWAY_CLEARING_ACCOUNT_ID);
+  const envDeposits = stripEnvQuotes(env.QBO_CUSTOMER_DEPOSIT_ACCOUNT_ID);
+  if (/^\d+$/.test(envClearing) && /^\d+$/.test(envDeposits) && envClearing !== envDeposits) {
+    return {
+      clearingAccountId: envClearing,
+      clearingAccountName: "env:QBO_GATEWAY_CLEARING_ACCOUNT_ID",
+      customerDepositsAccountId: envDeposits,
+      customerDepositsAccountName: "env:QBO_CUSTOMER_DEPOSIT_ACCOUNT_ID",
+    };
+  }
+
+  const now = Date.now();
+  if (
+    cachedDepositAccounts &&
+    now - cachedDepositAccounts.at < ACCOUNT_CACHE_TTL_MS &&
+    !env.QBO_GATEWAY_CLEARING_ACCOUNT_ID &&
+    !env.QBO_CUSTOMER_DEPOSIT_ACCOUNT_ID
+  ) {
+    return cachedDepositAccounts;
+  }
+
+  const chart = await fetchQboChartOfAccounts();
+  const picked = pickDepositAccountsFromChart(chart, env);
+  cachedDepositAccounts = {
+    at: now,
+    ...picked,
+  };
+  return picked;
+}
+
+export async function findOrCreateQboCustomer(input: {
+  email: string;
+  displayName?: string | null;
+  givenName?: string | null;
+  familyName?: string | null;
+}): Promise<{ id: string; displayName: string }> {
+  const cleanEmail = input.email.trim().toLowerCase();
+  if (!cleanEmail) {
+    throw new QboConfigError("Customer email is required for QBO customer resolution.");
+  }
+  const realmId = await getActiveRealmId();
+  const escapedEmail = cleanEmail.replace(/\\/g, "\\\\").replace(/'/g, "\\'");
+  const byEmailQuery = `SELECT Id, DisplayName, PrimaryEmailAddr FROM Customer WHERE PrimaryEmailAddr = '${escapedEmail}' MAXRESULTS 5`;
+  const byEmailRes = (await qboFetch(
+    `/v3/company/${encodeURIComponent(realmId)}/query?query=${encodeURIComponent(byEmailQuery)}&minorversion=75`,
+    { method: "GET" },
+  )) as {
+    QueryResponse?: { Customer?: Array<{ Id?: string; DisplayName?: string }> };
+  };
+  const existingEmail = byEmailRes?.QueryResponse?.Customer?.[0];
+  if (existingEmail?.Id && /^\d+$/.test(existingEmail.Id.trim())) {
+    return {
+      id: existingEmail.Id.trim(),
+      displayName: existingEmail.DisplayName?.trim() || cleanEmail,
+    };
+  }
+
+  const baseDisplay =
+    (input.displayName ?? "").trim() ||
+    [input.givenName, input.familyName].filter(Boolean).join(" ").trim() ||
+    cleanEmail;
+  const safeDisplay = baseDisplay.replace(/[:\r\n\t]+/g, " ").trim().slice(0, 95) || cleanEmail;
+  const escapedDisplay = safeDisplay.replace(/\\/g, "\\\\").replace(/'/g, "\\'");
+  const byNameQuery = `SELECT Id, DisplayName FROM Customer WHERE DisplayName = '${escapedDisplay}' MAXRESULTS 5`;
+  const byNameRes = (await qboFetch(
+    `/v3/company/${encodeURIComponent(realmId)}/query?query=${encodeURIComponent(byNameQuery)}&minorversion=75`,
+    { method: "GET" },
+  )) as {
+    QueryResponse?: { Customer?: Array<{ Id?: string; DisplayName?: string }> };
+  };
+  const existingByName = byNameRes?.QueryResponse?.Customer?.[0];
+  if (existingByName?.Id && /^\d+$/.test(existingByName.Id.trim())) {
+    return {
+      id: existingByName.Id.trim(),
+      displayName: existingByName.DisplayName?.trim() || safeDisplay,
+    };
+  }
+
+  const created = (await qboFetch(
+    `/v3/company/${encodeURIComponent(realmId)}/customer?minorversion=75`,
+    {
+      method: "POST",
+      body: JSON.stringify({
+        DisplayName: safeDisplay,
+        ...(input.givenName?.trim() ? { GivenName: input.givenName.trim().slice(0, 100) } : {}),
+        ...(input.familyName?.trim() ? { FamilyName: input.familyName.trim().slice(0, 100) } : {}),
+        PrimaryEmailAddr: { Address: cleanEmail },
+      }),
+    },
+  )) as { Customer?: { Id?: string; DisplayName?: string } };
+
+  const createdId = created?.Customer?.Id?.trim() ?? "";
+  if (!/^\d+$/.test(createdId)) {
+    throw new Error("QBO Customer create returned no numeric Id.");
+  }
+  return {
+    id: createdId,
+    displayName: created?.Customer?.DisplayName?.trim() || safeDisplay,
+  };
+}
+
+export async function findQboJournalEntryByDocNumber(
+  docNumber: string,
+): Promise<{ id: string; docNumber: string | null } | null> {
+  const clean = docNumber.trim();
+  if (!clean) return null;
+  const realmId = await getActiveRealmId();
+  const escaped = clean.replace(/\\/g, "\\\\").replace(/'/g, "\\'");
+  const query = `SELECT Id, DocNumber FROM JournalEntry WHERE DocNumber = '${escaped}' MAXRESULTS 5`;
+  const res = (await qboFetch(
+    `/v3/company/${encodeURIComponent(realmId)}/query?query=${encodeURIComponent(query)}&minorversion=75`,
+    { method: "GET" },
+  )) as {
+    QueryResponse?: {
+      JournalEntry?: Array<{ Id?: string; DocNumber?: string }>;
+    };
+  };
+  const first = res?.QueryResponse?.JournalEntry?.find(
+    (j) => typeof j?.Id === "string" && /^\d+$/.test(j.Id.trim()),
+  );
+  if (!first?.Id) return null;
+  return {
+    id: first.Id.trim(),
+    docNumber: typeof first.DocNumber === "string" ? first.DocNumber : null,
+  };
+}
+
+export async function postQboCustomerDepositJournalEntry(
+  payload: Record<string, unknown>,
+  options: { requestId: string },
+): Promise<{ journalEntryId: string; docNumber: string | null }> {
+  if (!canPostToQbo("woo") && !canPostToQbo("clover")) {
+    throw new Error(
+      "QBO/Woo ledger mode is log: refusing to POST JournalEntry to QuickBooks (fail-closed ledger containment).",
+    );
+  }
+  const realmId = await getActiveRealmId();
+  const rid = options.requestId.trim();
+  const params = new URLSearchParams({ minorversion: "75" });
+  if (rid) params.set("requestid", rid);
+  const res = (await qboFetch(
+    `/v3/company/${encodeURIComponent(realmId)}/journalentry?${params.toString()}`,
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    },
+  )) as { JournalEntry?: { Id?: string; DocNumber?: string } };
+  const id = res?.JournalEntry?.Id?.trim() ?? "";
+  if (!/^\d+$/.test(id)) {
+    throw new Error("QBO JournalEntry create returned no numeric Id.");
+  }
+  return {
+    journalEntryId: id,
+    docNumber: typeof res?.JournalEntry?.DocNumber === "string" ? res.JournalEntry.DocNumber : null,
+  };
 }
 
 export interface KatanaPoBillLineInput {

@@ -29,6 +29,7 @@ import {
   finishSkuLookupKeys,
 } from "@/server/ecommerce/katana-ssot-bridge";
 import {
+  isEcommerce32FinishSku,
   resolveEcommerceFinishSku,
 } from "@/server/ecommerce/ecommerce-32-finish-roster";
 import {
@@ -202,8 +203,13 @@ export function deriveRecipeSlots(recipe: readonly string[]): RecipeSlots {
   };
 }
 
+export function isWebSellable(record: Pick<SkuRecord, "sku" | "attributes">): boolean {
+  if (record.attributes?.web_sellable === false) return false;
+  return record.attributes?.web_sellable === true || isEcommerce32FinishSku(record.sku);
+}
+
 function webSellable(record: SkuRecord): boolean {
-  return record.attributes?.web_sellable === true;
+  return isWebSellable(record);
 }
 
 export async function resolveWooOrder(
@@ -604,25 +610,49 @@ export async function resolveWooOrder(
         const addonSkipMo = await isResale(addon.sku);
         const isThrowPillow =
           /^FIN-(SQB|LMB|CAB)-/i.test(addon.sku) || /\bpillow\b/i.test(addon.label ?? "");
-        const inheritedFabricFinishes: ResolvedFinish[] =
-          isThrowPillow && parentFabric
-            ? [
-                {
-                  slot: "fabric",
-                  sku: parentFabric.sku,
-                  variantId: parentFabric.variantId,
-                  ...(parentFabric.katanaMatchedSku
-                    ? { katanaMatchedSku: parentFabric.katanaMatchedSku }
-                    : {}),
-                  ...(parentFabric.katanaMatchedName
-                    ? { katanaMatchedName: parentFabric.katanaMatchedName }
-                    : {}),
-                  placeholderSku: null,
-                  genericVariantId: null,
-                  mode: "attribute_only",
-                },
-              ]
-            : [];
+        let inheritedFabricFinishes: ResolvedFinish[] = [];
+        if (isThrowPillow && parentFabric) {
+          let addonHasFabricPlaceholder = false;
+          if (!addonSkipMo) {
+            let addonCached = recipeCache.get(addon.sku);
+            if (addonCached === undefined) {
+              const addonRecipe = await deps.recipeSkus(addon.sku);
+              addonCached =
+                addonRecipe.length === 0 ? "empty" : deriveRecipeSlots(addonRecipe);
+              recipeCache.set(addon.sku, addonCached);
+            }
+            addonHasFabricPlaceholder =
+              addonCached === "empty" ? true : addonCached.fabric;
+          }
+          const genericFabVariantId =
+            records.get(FINISH_RULES.fabric.placeholderSku ?? "RM-FAB-GENERIC")
+              ?.katanaVariantId ??
+            parentFabric.genericVariantId ??
+            null;
+          const canSwapPillowFabric =
+            !addonSkipMo &&
+            addonHasFabricPlaceholder &&
+            (!options.requireKatanaIds ||
+              (parentFabric.variantId !== null && genericFabVariantId !== null));
+          inheritedFabricFinishes = [
+            {
+              slot: "fabric",
+              sku: parentFabric.sku,
+              variantId: parentFabric.variantId,
+              ...(parentFabric.katanaMatchedSku
+                ? { katanaMatchedSku: parentFabric.katanaMatchedSku }
+                : {}),
+              ...(parentFabric.katanaMatchedName
+                ? { katanaMatchedName: parentFabric.katanaMatchedName }
+                : {}),
+              placeholderSku: canSwapPillowFabric
+                ? FINISH_RULES.fabric.placeholderSku
+                : null,
+              genericVariantId: canSwapPillowFabric ? genericFabVariantId : null,
+              mode: canSwapPillowFabric ? "swap" : "attribute_only",
+            },
+          ];
+        }
         lines.push({
           spec: {
             index: spec.index,

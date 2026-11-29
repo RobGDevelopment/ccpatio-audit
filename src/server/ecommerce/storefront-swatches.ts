@@ -141,3 +141,57 @@ export function assertNoLegacyShowroomInFabricJson(json: string): void {
 export function activeEcommerceFinishCount(): number {
   return ECOMMERCE_32_FINISHES.length;
 }
+
+/**
+ * Filter `acf_fabric_swatches_json`, `acf_powder_swatches_json`, and
+ * `acf_dekton_swatches_json` strictly according to a product's `surface_profile`.
+ */
+export function filterSwatchesBySurfaceProfile(
+  surfaceProfile: string | null | undefined,
+  manifests: {
+    fabricJson: string;
+    powderJson: string;
+    dektonJson: string;
+  },
+): {
+  fabricSwatchesJson: string;
+  powderSwatchesJson: string;
+  dektonSwatchesJson: string;
+} {
+  const profile = (surfaceProfile ?? "Cushion + Frame").trim();
+  switch (profile) {
+    case "Dekton Tabletop + Frame":
+      return {
+        fabricSwatchesJson: "[]",
+        powderSwatchesJson: manifests.powderJson,
+        dektonSwatchesJson: manifests.dektonJson,
+      };
+    case "Cushion Fabric Only":
+      return {
+        fabricSwatchesJson: manifests.fabricJson,
+        powderSwatchesJson: "[]",
+        dektonSwatchesJson: "[]",
+      };
+    case "Frame Only":
+      return {
+        fabricSwatchesJson: "[]",
+        powderSwatchesJson: manifests.powderJson,
+        dektonSwatchesJson: "[]",
+      };
+    case "Finish / Hardware Only [Heaters, Lamps, Pool]":
+      return {
+        fabricSwatchesJson: "[]",
+        powderSwatchesJson: "[]",
+        dektonSwatchesJson: "[]",
+      };
+    case "Umbrella Canopy + Frame":
+    case "Cushion + Pillow + Frame":
+    case "Cushion + Frame":
+    default:
+      return {
+        fabricSwatchesJson: manifests.fabricJson,
+        powderSwatchesJson: manifests.powderJson,
+        dektonSwatchesJson: "[]",
+      };
+  }
+}

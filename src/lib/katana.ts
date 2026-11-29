@@ -78,6 +78,41 @@ import { resolveKatanaRetryWaitMs } from "@/lib/katana-rate-limit-wait";
 
 const KATANA_API_BASE_DEFAULT = "https://api.katanamrp.com/v1";
 const MAX_RATE_LIMIT_RETRIES = 3;
+export const KATANA_RATE_LIMIT_CAPACITY = 60;
+export const KATANA_RATE_LIMIT_REFILL_PER_MS = 1 / 1000;
+
+/**
+ * Dynamic wall-clock token bucket calculation:
+ * `min(60, storedTokens + elapsedMs * refillPerMs)`.
+ * Ensures idle buckets immediately report `60.00` after 60s (never stale `2.00`).
+ */
+export function computeKatanaEffectiveTokens(input: {
+  storedTokens: number | null | undefined;
+  updatedAt: Date | string | number | null | undefined;
+  nowMs?: number;
+  capacity?: number;
+  refillPerMs?: number;
+}): number {
+  const capacity = input.capacity ?? KATANA_RATE_LIMIT_CAPACITY;
+  const refillPerMs = input.refillPerMs ?? KATANA_RATE_LIMIT_REFILL_PER_MS;
+  const nowMs = input.nowMs ?? Date.now();
+  if (input.storedTokens == null || !Number.isFinite(Number(input.storedTokens))) {
+    return capacity;
+  }
+  const base = Math.max(0, Number(input.storedTokens));
+  if (input.updatedAt == null) {
+    return Math.min(capacity, base);
+  }
+  const updatedMs =
+    typeof input.updatedAt === "number"
+      ? input.updatedAt
+      : new Date(input.updatedAt).getTime();
+  if (!Number.isFinite(updatedMs)) {
+    return capacity;
+  }
+  const elapsedMs = Math.max(0, nowMs - updatedMs);
+  return Math.min(capacity, base + elapsedMs * refillPerMs);
+}
 
 /** Live Katana, or a local E2E mirror when `KATANA_API_BASE` / `KATANA_E2E_MIRROR` is set. */
 export function resolveKatanaApiBase(): string {
@@ -1635,6 +1670,46 @@ function wooAddressToKatana(
 }
 
 /**
+ * Detect a $0 Scottsdale / Solana Beach / local Showroom Pickup shipping line
+ * on a WooCommerce order and return a crisp shop-floor Katana SO stamp.
+ */
+export function extractWooShowroomPickupNote(order: WooOrderWebhook): string | null {
+  const shippingLines = Array.isArray(order.shipping_lines) ? order.shipping_lines : [];
+  for (const rawLine of shippingLines) {
+    if (!rawLine || typeof rawLine !== "object") continue;
+    const line = rawLine as Record<string, unknown>;
+    const methodId = String(line.method_id ?? "").trim();
+    const methodTitle = String(line.method_title ?? "").trim();
+    const rateId = String(line.id ?? line.instance_id ?? "").trim();
+    const totalNum = Number(String(line.total ?? "0").replace(/[^0-9.-]+/g, ""));
+    const isZeroRate = !Number.isFinite(totalNum) || Math.abs(totalNum) < 0.01;
+    const metaList = Array.isArray(line.meta_data) ? line.meta_data : [];
+    const rateSource = metaList
+      .map((m) =>
+        m && typeof m === "object" && String((m as Record<string, unknown>).key ?? "") === "_ccpatio_rate_source"
+          ? String((m as Record<string, unknown>).value ?? "")
+          : "",
+      )
+      .find(Boolean);
+    const combined = `${methodId} ${methodTitle} ${rateId} ${rateSource ?? ""}`.toLowerCase();
+    const isPickup =
+      rateSource === "showroom_pickup" ||
+      combined.includes("pickup") ||
+      (isZeroRate && (combined.includes("scottsdale") || combined.includes("solana")));
+    if (!isPickup) continue;
+
+    if (combined.includes("scottsdale")) {
+      return "SHOWROOM PICKUP — Scottsdale, AZ (15037 N Scottsdale Rd) [$0.00]";
+    }
+    if (combined.includes("solana")) {
+      return "SHOWROOM PICKUP — Solana Beach, CA (312 S. Cedros Ave) [$0.00]";
+    }
+    return `SHOWROOM PICKUP — ${methodTitle || "Local Showroom Pickup"} [$0.00]`;
+  }
+  return null;
+}
+
+/**
  * Phase B1: WooCommerce order -> Katana sales order.
  *
  * Katana receives ONLY the physical manufacturing spec plus delivery data:
@@ -1758,6 +1833,8 @@ export function mapWooOrderToKatanaSalesOrder(
     };
   });
 
+  const showroomPickupStamp = extractWooShowroomPickupNote(order);
+
   return {
     orderNo: katanaOrderNo("woo", order.id),
     source: "woocommerce",
@@ -1774,6 +1851,7 @@ export function mapWooOrderToKatanaSalesOrder(
     salesOrderRows: aluminumBoundRows,
     additionalInfo: [
       `source=woocommerce | woo_order=${order.id}`,
+      showroomPickupStamp,
       ...lineSummaries,
       ...provisionalNotes,
       needsAluminumWeldStamp ? WEB_ALUMINUM_ONLY_STAMP : null,

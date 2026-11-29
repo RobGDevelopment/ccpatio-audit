@@ -57,7 +57,7 @@ import {
   type KatanaSoRow,
   type WooKatanaDeps,
 } from "@/server/woocommerce/katana-deps";
-import { runWooLedgerLeg } from "@/server/woocommerce/ledger-leg";
+import { runWooOrderLedgerLeg } from "@/server/woocommerce/ledger-leg";
 import {
   hubResolveDeps,
   resolveWooOrder,
@@ -436,11 +436,11 @@ export async function runWooOrderSaga({
     throw error;
   }
 
-  // 5. Ledger leg (gated seam, no QBO). A ledger failure retries per planCompensation
-  //    (`retry_ledger`) and never rolls the order back.
+  // 5. Step 8 Ledger leg (Woo -> QBO Customer Deposit). Defense-in-depth inside runWooOrderLedgerLeg
+  //    queues any QBO error into ledger_triage and never fails or rolls back the Katana SO/MO saga.
   const ledger = await step.run("ledger-leg", () =>
-    runWooLedgerLeg({
-      order: { id: order.id },
+    runWooOrderLedgerLeg({
+      order,
       orderNo,
       mode: modes.ledgerMode,
       store: deps.store,

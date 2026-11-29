@@ -135,7 +135,7 @@ export const CCPATIO_HUB_SHIPPING_PHP = `<?php
 /**
  * Plugin Name: CC Patio Hub Shipping
  * Description: Hub freight quotes (POST /api/shipping/quote) + WooCommerce → CC Patio Hub Sync (1-Click Pull) + local 1-Click Auto-Configure Store + APF canonical SKU guard + native Storefront Add-Ons cart pricing.
- * Version: 1.4.0
+ * Version: 1.5.0
  * Author: CC Patio
  * Requires at least: 5.8
  * Requires PHP: 7.4
@@ -290,7 +290,7 @@ function ccpatio_hub_shipping_init() {
                                 'timeout_sec'             => array(
                                         'title'   => __( 'Timeout (seconds)', 'ccpatio-hub-shipping' ),
                                         'type'    => 'number',
-                                        'default' => '6',
+                                        'default' => '12',
                                 ),
                                 'emergency_fallback_cost' => array(
                                         'title'   => __( 'Emergency fallback cost', 'ccpatio-hub-shipping' ),
@@ -428,7 +428,7 @@ function ccpatio_hub_shipping_init() {
                         } else {
                                 $hub_url = untrailingslashit( $this->get_option( 'hub_url', 'https://hub.ccpatio.com' ) );
                                 $secret  = (string) $this->get_option( 'shared_secret', '' );
-                                $timeout = max( 2, (int) $this->get_option( 'timeout_sec', 6 ) );
+                                $timeout = max( 2, (int) $this->get_option( 'timeout_sec', 12 ) );
                                 $url     = $hub_url . '/api/shipping/quote';
 
                                 $response = wp_remote_post(
@@ -926,6 +926,9 @@ function ccpatio_hub_pull_sync_ajax() {
 
                 $attrs = array();
                 $term_attach = array(); // tax_name => term_slugs[]
+                $size_tax = '';
+                $face_tax = '';
+                $conf_tax = '';
                 if ( ! empty( $family['selectSizeOptions'] ) && is_array( $family['selectSizeOptions'] ) ) {
                         $attrs['select-size'] = ccpatio_hub_build_product_attribute( 'Select Size', $family['selectSizeOptions'], true );
                         $size_id = ccpatio_hub_ensure_global_attribute( 'Select Size' );
@@ -945,6 +948,17 @@ function ccpatio_hub_pull_sync_ajax() {
                                 if ( $face_tax && taxonomy_exists( $face_tax ) ) {
                                         list( , $slugs ) = ccpatio_hub_ensure_attribute_terms( $face_tax, $family['selectFacingOptions'] );
                                         $term_attach[ $face_tax ] = $slugs;
+                                }
+                        }
+                }
+                if ( ! empty( $family['selectConfigurationOptions'] ) && is_array( $family['selectConfigurationOptions'] ) ) {
+                        $attrs['select-configuration'] = ccpatio_hub_build_product_attribute( 'Select Configuration', $family['selectConfigurationOptions'], true );
+                        $conf_id = ccpatio_hub_ensure_global_attribute( 'Select Configuration' );
+                        if ( $conf_id > 0 ) {
+                                $conf_tax = wc_attribute_taxonomy_name_by_id( $conf_id );
+                                if ( $conf_tax && taxonomy_exists( $conf_tax ) ) {
+                                        list( , $slugs ) = ccpatio_hub_ensure_attribute_terms( $conf_tax, $family['selectConfigurationOptions'] );
+                                        $term_attach[ $conf_tax ] = $slugs;
                                 }
                         }
                 }
@@ -976,6 +990,19 @@ function ccpatio_hub_pull_sync_ajax() {
                         break;
                 }
 
+                // Persist surface_profile-filtered swatch JSON manifests on parent product.
+                $surface_profile = isset( $family['surfaceProfile'] ) && is_string( $family['surfaceProfile'] ) && '' !== trim( $family['surfaceProfile'] )
+                        ? trim( $family['surfaceProfile'] )
+                        : 'Cushion + Frame';
+                $raw_fab = isset( $family['acf_fabric_swatches_json'] ) && is_string( $family['acf_fabric_swatches_json'] ) ? $family['acf_fabric_swatches_json'] : '[]';
+                $raw_pwd = isset( $family['acf_powder_swatches_json'] ) && is_string( $family['acf_powder_swatches_json'] ) ? $family['acf_powder_swatches_json'] : '[]';
+                $raw_dkt = isset( $family['acf_dekton_swatches_json'] ) && is_string( $family['acf_dekton_swatches_json'] ) ? $family['acf_dekton_swatches_json'] : '[]';
+                $filtered_swatches = ccpatio_hub_filter_swatches_by_profile( $surface_profile, $raw_fab, $raw_pwd, $raw_dkt );
+                $product->update_meta_data( '_ccpatio_surface_profile', $surface_profile );
+                $product->update_meta_data( 'acf_fabric_swatches_json', $filtered_swatches['fabric'] );
+                $product->update_meta_data( 'acf_powder_swatches_json', $filtered_swatches['powder'] );
+                $product->update_meta_data( 'acf_dekton_swatches_json', $filtered_swatches['dekton'] );
+
                 // Persist Mia Storefront Add-Ons payload (_ccpatio_addons_json) on parent product.
                 if ( isset( $family['_ccpatio_addons_json'] ) && is_string( $family['_ccpatio_addons_json'] ) ) {
                         $product->update_meta_data( '_ccpatio_addons_json', $family['_ccpatio_addons_json'] );
@@ -994,8 +1021,18 @@ function ccpatio_hub_pull_sync_ajax() {
                 }
 
                 if ( $is_variable && $parent_id ) {
-                        $size_tax = wc_attribute_taxonomy_name( 'select-size' );
-                        $face_tax = wc_attribute_taxonomy_name( 'select-facing' );
+                        if ( '' === $size_tax ) {
+                                $sid      = ccpatio_hub_global_attribute_id( 'Select Size' );
+                                $size_tax = $sid > 0 ? wc_attribute_taxonomy_name_by_id( $sid ) : wc_attribute_taxonomy_name( 'select-size' );
+                        }
+                        if ( '' === $face_tax ) {
+                                $fid      = ccpatio_hub_global_attribute_id( 'Select Facing' );
+                                $face_tax = $fid > 0 ? wc_attribute_taxonomy_name_by_id( $fid ) : wc_attribute_taxonomy_name( 'select-facing' );
+                        }
+                        if ( '' === $conf_tax ) {
+                                $cid      = ccpatio_hub_global_attribute_id( 'Select Configuration' );
+                                $conf_tax = $cid > 0 ? wc_attribute_taxonomy_name_by_id( $cid ) : wc_attribute_taxonomy_name( 'select-configuration' );
+                        }
                         foreach ( $variations as $vrow ) {
                                 if ( empty( $vrow['globalSku'] ) ) {
                                         continue;
@@ -1029,7 +1066,7 @@ function ccpatio_hub_pull_sync_ajax() {
                                 $vattrs = array();
                                 if ( ! empty( $vrow['sizeLabel'] ) ) {
                                         $label = (string) $vrow['sizeLabel'];
-                                        if ( taxonomy_exists( $size_tax ) ) {
+                                        if ( $size_tax && taxonomy_exists( $size_tax ) ) {
                                                 $vattrs[ $size_tax ] = ccpatio_hub_term_slug_for_label( $size_tax, $label );
                                         } else {
                                                 $vattrs['select-size'] = $label;
@@ -1037,10 +1074,18 @@ function ccpatio_hub_pull_sync_ajax() {
                                 }
                                 if ( ! empty( $vrow['facing'] ) ) {
                                         $label = (string) $vrow['facing'];
-                                        if ( taxonomy_exists( $face_tax ) ) {
+                                        if ( $face_tax && taxonomy_exists( $face_tax ) ) {
                                                 $vattrs[ $face_tax ] = ccpatio_hub_term_slug_for_label( $face_tax, $label );
                                         } else {
                                                 $vattrs['select-facing'] = $label;
+                                        }
+                                }
+                                if ( ! empty( $vrow['configLabel'] ) ) {
+                                        $label = (string) $vrow['configLabel'];
+                                        if ( $conf_tax && taxonomy_exists( $conf_tax ) ) {
+                                                $vattrs[ $conf_tax ] = ccpatio_hub_term_slug_for_label( $conf_tax, $label );
+                                        } else {
+                                                $vattrs['select-configuration'] = $label;
                                         }
                                 }
                                 if ( ! empty( $vattrs ) ) {
@@ -1323,8 +1368,9 @@ function ccpatio_hub_stamp_finish_skus( $item, $cart_item_key, $values, $order )
                 if ( '' === $val ) {
                         continue;
                 }
-                $resolved = ccpatio_hub_resolve_finish_sku( $val, $map );
-                $slot     = ccpatio_hub_guess_finish_slot( $label, $resolved );
+                $slot_hint = ccpatio_hub_guess_finish_slot( $label, '' );
+                $resolved  = ccpatio_hub_resolve_finish_sku( $val, $map, $slot_hint );
+                $slot      = '' !== $slot_hint ? $slot_hint : ccpatio_hub_guess_finish_slot( $label, $resolved );
                 if ( 'cushion' === $slot && ! $cushion ) {
                         $cushion = $resolved ? $resolved : $val;
                 } elseif ( 'frame' === $slot && ! $frame ) {
@@ -1361,7 +1407,7 @@ function ccpatio_hub_stamp_finish_skus( $item, $cart_item_key, $values, $order )
 }
 
 /**
- * Storefront Add-Ons v1.4.0: Product Picker, Tamper-Proof Cart Data,
+ * Storefront Add-Ons v1.5.0: Product Picker, Tamper-Proof Cart Data,
  * Idempotent Price Calculation, and Cart/Checkout Display.
  */
 add_action( 'woocommerce_before_add_to_cart_button', 'ccpatio_hub_render_storefront_addons', 25 );
@@ -1519,63 +1565,164 @@ function ccpatio_hub_display_cart_item_addons( $item_data, $cart_item ) {
         return $item_data;
 }
 
-function ccpatio_hub_guess_finish_slot( $label, $sku ) {
+function ccpatio_hub_filter_swatches_by_profile( $surface_profile, $fabric_json, $powder_json, $dekton_json ) {
+        $profile = trim( (string) $surface_profile );
+        if ( 'Dekton Tabletop + Frame' === $profile ) {
+                return array(
+                        'fabric' => '[]',
+                        'powder' => $powder_json,
+                        'dekton' => $dekton_json,
+                );
+        }
+        if ( 'Cushion Fabric Only' === $profile ) {
+                return array(
+                        'fabric' => $fabric_json,
+                        'powder' => '[]',
+                        'dekton' => '[]',
+                );
+        }
+        if ( 'Frame Only' === $profile ) {
+                return array(
+                        'fabric' => '[]',
+                        'powder' => $powder_json,
+                        'dekton' => '[]',
+                );
+        }
+        if ( 'Finish / Hardware Only [Heaters, Lamps, Pool]' === $profile ) {
+                return array(
+                        'fabric' => '[]',
+                        'powder' => '[]',
+                        'dekton' => '[]',
+                );
+        }
+        return array(
+                'fabric' => $fabric_json,
+                'powder' => $powder_json,
+                'dekton' => '[]',
+        );
+}
+
+function ccpatio_hub_guess_finish_slot( $label, $sku = '' ) {
+        $lbl = strtolower( trim( (string) $label ) );
+        if ( '' !== $lbl ) {
+                if ( preg_match( '/cushion|pillow|fabric|sunbrella|ultraleather|canopy|sling/', $lbl ) ) {
+                        return 'cushion';
+                }
+                if ( preg_match( '/dekton|tabletop|table.?top|stone/', $lbl ) ) {
+                        return 'tabletop';
+                }
+                if ( preg_match( '/powder|frame|finish|coat|metal|aluminum/', $lbl ) ) {
+                        return 'frame';
+                }
+        }
         $u = strtoupper( (string) $sku );
         if ( 0 === strpos( $u, 'FAB-' ) ) {
                 return 'cushion';
         }
-        if ( 0 === strpos( $u, 'DKT-' ) || 0 === strpos( $u, 'DEC-' ) ) {
+        if ( 0 === strpos( $u, 'STN-DKT-' ) || 0 === strpos( $u, 'DKT-' ) || 0 === strpos( $u, 'DEC-' ) ) {
                 return 'tabletop';
         }
         if ( 0 === strpos( $u, 'PWD-' ) || 0 === strpos( $u, 'MET-' ) ) {
                 return 'frame';
         }
-        if ( preg_match( '/cushion|pillow|fabric|sunbrella|ultraleather/', $label ) ) {
-                return 'cushion';
-        }
-        if ( preg_match( '/dekton|tabletop|table.?top|stone/', $label ) ) {
-                return 'tabletop';
-        }
-        if ( preg_match( '/powder|frame|finish|coat/', $label ) ) {
-                return 'frame';
-        }
         return '';
 }
 
-function ccpatio_hub_resolve_finish_sku( $raw, $map ) {
+function ccpatio_hub_row_matches_slot( $sku, $apf_group, $slot_hint ) {
+        if ( '' === $slot_hint ) {
+                return true;
+        }
+        $u   = strtoupper( (string) $sku );
+        $grp = strtolower( (string) $apf_group );
+        if ( 'frame' === $slot_hint ) {
+                return 0 === strpos( $u, 'PWD-' ) || 0 === strpos( $u, 'MET-' ) || false !== strpos( $grp, 'powder' );
+        }
+        if ( 'cushion' === $slot_hint ) {
+                return 0 === strpos( $u, 'FAB-' ) || false !== strpos( $grp, 'sunbrella' ) || false !== strpos( $grp, 'ultraleather' ) || false !== strpos( $grp, 'fabric' );
+        }
+        if ( 'tabletop' === $slot_hint ) {
+                return 0 === strpos( $u, 'STN-DKT-' ) || 0 === strpos( $u, 'DKT-' ) || 0 === strpos( $u, 'DEC-' ) || false !== strpos( $grp, 'dekton' );
+        }
+        return true;
+}
+
+function ccpatio_hub_resolve_finish_sku( $raw, $map, $slot_hint = '' ) {
         $raw = trim( (string) $raw );
         if ( '' === $raw ) {
                 return '';
         }
-        if ( preg_match( '/\\b((?:FAB|PWD|MET|DKT|DEC)-[A-Z0-9-]+)\\b/i', $raw, $m ) ) {
+        $clean = trim( (string) preg_replace( '/\\s*\\([+-]?\\$[0-9,.]+\\)\\s*$/', '', $raw ) );
+        if ( '' === $clean ) {
+                return '';
+        }
+        if ( preg_match( '/(?<![A-Z0-9-])((?:STN-DKT|FAB|PWD|MET|DKT|DEC)-[A-Z0-9]+(?:[.-][A-Z0-9]+)*)(?![A-Z0-9.-])/i', $clean, $m ) ) {
                 return strtoupper( $m[1] );
         }
-        $lower = strtolower( $raw );
+        $lower = strtolower( $clean );
+        $powder_exact = array(
+                'white'         => 'PWD-WHITE',
+                'white powder'  => 'PWD-WHITE',
+                'black'         => 'PWD-BLACK',
+                'black powder'  => 'PWD-BLACK',
+                'charcoal'      => 'PWD-CHARCOAL',
+                'bronze'        => 'PWD-BRONZE',
+                'silver'        => 'PWD-SILVER',
+                'sand'          => 'PWD-SAND',
+        );
+        if ( ( '' === $slot_hint || 'frame' === $slot_hint ) && isset( $powder_exact[ $lower ] ) ) {
+                return $powder_exact[ $lower ];
+        }
+        // Pass 1: exact match across slot-compatible rows before any partial fallback.
         foreach ( (array) $map as $row ) {
                 if ( ! is_array( $row ) || empty( $row['sku'] ) ) {
                         continue;
                 }
                 $sku = strtoupper( (string) $row['sku'] );
+                $grp = isset( $row['apf_group'] ) ? (string) $row['apf_group'] : '';
+                if ( ! ccpatio_hub_row_matches_slot( $sku, $grp, $slot_hint ) ) {
+                        continue;
+                }
                 if ( strtolower( $sku ) === $lower ) {
                         return $sku;
                 }
-                if ( ! empty( $row['display_name'] ) && strtolower( (string) $row['display_name'] ) === $lower ) {
+                $dn = isset( $row['display_name'] ) ? strtolower( trim( (string) $row['display_name'] ) ) : '';
+                if ( '' !== $dn && $dn === $lower ) {
                         return $sku;
                 }
-                if ( ! empty( $row['vendor_sku'] ) && strtolower( (string) $row['vendor_sku'] ) === $lower ) {
+                $dn_short = trim( (string) preg_replace( '/\\s+powder(?:\\s+coat)?$/', '', $dn ) );
+                if ( '' !== $dn_short && $dn_short === $lower && 0 === strpos( $sku, 'PWD-' ) ) {
+                        return $sku;
+                }
+                if ( ! empty( $row['vendor_sku'] ) && strtolower( trim( (string) $row['vendor_sku'] ) ) === $lower ) {
                         return $sku;
                 }
                 if ( ! empty( $row['sku_aliases'] ) && is_array( $row['sku_aliases'] ) ) {
                         foreach ( $row['sku_aliases'] as $alias ) {
-                                if ( strtolower( (string) $alias ) === $lower ) {
+                                if ( strtolower( trim( (string) $alias ) ) === $lower ) {
                                         return $sku;
                                 }
                         }
                 }
-                // Short label match e.g. "Gray" / "Aura 15"
-                $dn = isset( $row['display_name'] ) ? strtolower( (string) $row['display_name'] ) : '';
-                if ( $dn && ( $dn === $lower || false !== strpos( $dn, $lower ) || false !== strpos( $lower, $dn ) ) ) {
-                        return $sku;
+        }
+        // Never allow bare "white" or "black" to substring-match "Canvas White" / "Canvas Black" fabric!
+        if ( 'white' === $lower || 'black' === $lower ) {
+                return '';
+        }
+        // Pass 2: multi-char phrase match restricted to slot-compatible rows.
+        if ( strlen( $lower ) >= 4 ) {
+                foreach ( (array) $map as $row ) {
+                        if ( ! is_array( $row ) || empty( $row['sku'] ) ) {
+                                continue;
+                        }
+                        $sku = strtoupper( (string) $row['sku'] );
+                        $grp = isset( $row['apf_group'] ) ? (string) $row['apf_group'] : '';
+                        if ( ! ccpatio_hub_row_matches_slot( $sku, $grp, $slot_hint ) ) {
+                                continue;
+                        }
+                        $dn = isset( $row['display_name'] ) ? strtolower( trim( (string) $row['display_name'] ) ) : '';
+                        if ( '' !== $dn && strlen( $dn ) >= 4 && ( false !== strpos( $dn, $lower ) || false !== strpos( $lower, $dn ) ) ) {
+                                return $sku;
+                        }
                 }
         }
         return '';
@@ -1588,7 +1735,7 @@ Contributors: ccpatio
 Requires at least: 5.8
 Tested up to: 6.7
 Requires PHP: 7.4
-Stable tag: 1.4.0
+Stable tag: 1.5.0
 License: Proprietary
 
 Bridges WooCommerce checkout shipping to Hub Middleware (https://hub.ccpatio.com/api/shipping/quote),
@@ -1596,7 +1743,7 @@ provides WooCommerce → CC Patio Hub Sync (1-Click Pull & Sync), local 1-Click 
 native Optional Add-Ons dynamic cart pricing, and APF → canonical Katana SKU order-meta guard (_ccpatio_cushion_sku / _ccpatio_frame_sku / _ccpatio_tabletop_sku / _ccpatio_addons_selected_json).
 
 == Setup ==
-1. Upload and activate this plugin (v1.4.0) on ccpatiodev2.primeview.com (and production Woo).
+1. Upload and activate this plugin (v1.5.0) on your WooCommerce store.
 2. Activation auto-sets lbs/in/calc_taxes and attaches CC Patio Hub Freight to the US zone when possible.
 3. Authenticated Hub downloads pre-bake Hub URL + shared secret (still editable under WP Admin → WooCommerce → CC Patio Hub Sync).
 4. Click "1-Click Auto-Configure Store Settings, Webhooks, Shipping Zone & TaxJar Flags".

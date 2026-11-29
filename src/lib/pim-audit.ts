@@ -19,6 +19,10 @@ import {
   getGhlEmbedSecret,
   verifyEmbedSessionToken,
 } from "@/lib/embed-auth";
+import {
+  isPartnerSession,
+  loadPartnerPortalPolicy,
+} from "@/server/ecommerce/partner-portal-access";
 
 /** Inline so unit mocks of `@/lib/embed-auth` need not re-export helpers. */
 function embedTokenFromRequestHeaders(
@@ -103,13 +107,21 @@ export async function getPimSession(
     // no/invalid Supabase session: the embed principal may still apply
   }
 
+  const gatePartner = async (s: PimSession): Promise<PimSession | null> => {
+    if (!isPartnerSession(s)) return s;
+    const policy = await loadPartnerPortalPolicy();
+    return policy.enabled ? s : null;
+  };
+
   try {
     const secret = getGhlEmbedSecret();
 
     // Explicit embed token passed by the Server Action caller (from client context).
     if (explicitEmbedToken) {
       const explicitClaims = await verifyEmbedSessionToken(explicitEmbedToken, secret);
-      if (explicitClaims) return sessionFromEmbedClaims(explicitClaims);
+      if (explicitClaims) {
+        return await gatePartner(sessionFromEmbedClaims(explicitClaims));
+      }
     }
 
     // Cookie-independent HMAC token works even when third-party cookies are blocked.
@@ -120,7 +132,7 @@ export async function getPimSession(
       null;
     const headerClaims = await verifyEmbedSessionToken(embedToken, secret);
     if (headerClaims) {
-      return sessionFromEmbedClaims(headerClaims);
+      return await gatePartner(sessionFromEmbedClaims(headerClaims));
     }
 
     if (jar && hdrs && hdrs.get(EMBED_CONTEXT_HEADER) === "1") {
@@ -142,7 +154,9 @@ export async function getPimSession(
         const refEmbedToken = refUrl.searchParams.get("embedToken");
         if (refEmbedToken) {
           const refClaims = await verifyEmbedSessionToken(refEmbedToken, secret);
-          if (refClaims) return sessionFromEmbedClaims(refClaims);
+          if (refClaims) {
+            return await gatePartner(sessionFromEmbedClaims(refClaims));
+          }
         }
         const refKey = refUrl.searchParams.get("key");
         if (refKey && embedKeyIsValid(refKey, secret)) {

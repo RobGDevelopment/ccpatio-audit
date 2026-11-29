@@ -15,7 +15,10 @@ import {
   type StackLayerPill,
   type StackLampStatus,
 } from "@/server/ecommerce/executive-stack-health";
-import { QBO_OAUTH_RESULT_MESSAGE_TYPE } from "@/server/integrations/qbo/oauth";
+import {
+  QBO_OAUTH_COMPLETE_MESSAGE_TYPE,
+  QBO_OAUTH_RESULT_MESSAGE_TYPE,
+} from "@/server/integrations/qbo/oauth";
 
 const LAMP_CLASS: Record<StackLampStatus, string> = {
   Healthy: "bg-emerald-50 text-emerald-900 border border-emerald-300",
@@ -81,9 +84,15 @@ export default function ExecutiveStackHealthStrip({
   useEffect(() => {
     function onMessage(event: MessageEvent) {
       const data = event.data as { type?: string; ok?: boolean } | null;
-      if (!data || data.type !== QBO_OAUTH_RESULT_MESSAGE_TYPE) return;
+      if (
+        !data ||
+        (data.type !== QBO_OAUTH_RESULT_MESSAGE_TYPE &&
+          data.type !== QBO_OAUTH_COMPLETE_MESSAGE_TYPE)
+      ) {
+        return;
+      }
       onToast(
-        data.ok
+        data.ok !== false
           ? "QuickBooks Online Connected — refreshing stack…"
           : "QuickBooks reconnect failed — check credentials",
       );

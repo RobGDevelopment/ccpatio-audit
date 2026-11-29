@@ -39,12 +39,20 @@ import {
   wooParentContainerSku,
 } from "@/server/woocommerce/woo-catalog-sync";
 import { WOO_BUILD_DIM_ATTRIBUTE_NAMES } from "@/server/ecommerce/woo-store-provisioner";
+import { inferSurfaceProfile, type SurfaceProfile } from "@/server/ecommerce/portal-readiness";
+import {
+  buildActiveDektonSwatchesJson,
+  buildActiveFabricSwatchesJson,
+  buildActivePowderSwatchesJson,
+  filterSwatchesBySurfaceProfile,
+} from "@/server/ecommerce/storefront-swatches";
 
 export type WooPullFeedFamilyVariation = {
   globalSku: string;
   wooSku: string | null;
   regularPrice: number | null;
   sizeLabel: string | null;
+  configLabel?: string | null;
   facing: "Left-Side Facing" | "Right-Side Facing" | null;
   freight: ProductSSOT["freight"];
   build: ProductSSOT["build"];
@@ -59,10 +67,15 @@ export type WooPullFeedFamily = {
   familyTitle: string;
   /** Deterministic parent container SKU (`ANCHOR-PARENT` when variable). */
   parentSku: string;
+  surfaceProfile: SurfaceProfile;
   selectSizeOptions: string[];
   selectFacingOptions: string[];
+  selectConfigurationOptions: string[];
   additionalInformation: Record<string, string | number | null>;
   allowsTableTop: boolean;
+  acf_fabric_swatches_json: string;
+  acf_powder_swatches_json: string;
+  acf_dekton_swatches_json: string;
   storefrontAddons: ResolvedStorefrontAddon[];
   _ccpatio_addons_json: string;
   variations: WooPullFeedFamilyVariation[];
@@ -301,6 +314,47 @@ export async function buildWooPullFeedBundle(
         ? offset + limit
         : null;
 
+  const baseSwatchManifests = {
+    fabricJson: JSON.stringify(
+      finishes32
+        .filter((f) => f.finishCategory === "fabric")
+        .map((f) => ({
+          label: f.displayName,
+          color: f.hex ?? "#CCCCCC",
+          image_url: f.swatchThumbUrl ?? f.texture2kUrl,
+          texture_2k_url: f.texture2kUrl,
+          pattern_repeat_w_in: f.patternRepeatWIn,
+          pattern_repeat_h_in: f.patternRepeatHIn,
+          quality_status: f.qualityStatus,
+          fabric_sku: f.sku,
+        })),
+    ) || buildActiveFabricSwatchesJson(),
+    powderJson: JSON.stringify(
+      finishes32
+        .filter((f) => f.finishCategory === "powder")
+        .map((f) => ({
+          label: f.displayName,
+          color: f.hex ?? "#CCCCCC",
+          image_url: f.swatchThumbUrl ?? f.texture2kUrl,
+          texture_2k_url: f.texture2kUrl,
+          quality_status: f.qualityStatus,
+          powder_sku: f.sku,
+        })),
+    ) || buildActivePowderSwatchesJson(),
+    dektonJson: JSON.stringify(
+      finishes32
+        .filter((f) => f.finishCategory === "dekton")
+        .map((f) => ({
+          label: f.displayName,
+          color: f.hex ?? "#CCCCCC",
+          image_url: f.swatchThumbUrl ?? f.texture2kUrl,
+          texture_2k_url: f.texture2kUrl,
+          quality_status: f.qualityStatus,
+          dekton_sku: f.sku,
+        })),
+    ) || buildActiveDektonSwatchesJson(),
+  };
+
   const bySku = new Map(products.map((p) => [p.globalSku, p]));
   const families: WooPullFeedFamily[] = productFamilies.map((card) => {
     const variations: WooPullFeedFamilyVariation[] = card.children.map((ch) => {
@@ -316,6 +370,12 @@ export async function buildWooPullFeedBundle(
         wooSku: ch.wooSku,
         regularPrice: p ? canonicalPriceForProduct(p) : ch.aluminumMsrp,
         sizeLabel: ch.sizeLabel,
+        configLabel:
+          !facing && ch.configurationLabel?.trim()
+            ? ch.configurationLabel.trim()
+            : ch.configPill && ch.configPill !== ch.sizeLabel && !facing
+              ? ch.configPill
+              : null,
         facing,
         freight: p?.freight ?? {
           weightLb: null,
@@ -350,6 +410,13 @@ export async function buildWooPullFeedBundle(
           .filter((v): v is NonNullable<typeof v> => Boolean(v)),
       ),
     ];
+    const selectConfigurationOptions = [
+      ...new Set(
+        variations
+          .map((v) => v.configLabel?.trim())
+          .filter((v): v is string => Boolean(v)),
+      ),
+    ];
     const isVariable = card.productKind === "variable_parent";
     const anchorSku =
       card.children[0]?.globalSku?.trim().toUpperCase() ||
@@ -359,6 +426,11 @@ export async function buildWooPullFeedBundle(
         l.globalSku === card.children[0]?.globalSku ||
         l.wooSku === card.children[0]?.wooSku,
     );
+    const surfaceProfile = inferSurfaceProfile({
+      productName: seed?.productNameRaw ?? seedListing?.productName ?? card.familyTitle,
+      collectionLabel: seedListing?.collectionLabel ?? null,
+    });
+    const filteredSwatches = filterSwatchesBySurfaceProfile(surfaceProfile, baseSwatchManifests);
     const familyAssigned =
       (seedListing?.assignedAddons && seedListing.assignedAddons.length > 0
         ? seedListing.assignedAddons
@@ -371,10 +443,15 @@ export async function buildWooPullFeedBundle(
       familyKey: card.familyKey,
       familyTitle: card.familyTitle,
       parentSku: wooParentContainerSku(anchorSku, isVariable),
+      surfaceProfile,
       selectSizeOptions: card.sizeOptions,
       selectFacingOptions,
+      selectConfigurationOptions,
       additionalInformation: seed ? additionalInfo(seed) : {},
       allowsTableTop: seed?.allowsTableTop ?? false,
+      acf_fabric_swatches_json: filteredSwatches.fabricSwatchesJson,
+      acf_powder_swatches_json: filteredSwatches.powderSwatchesJson,
+      acf_dekton_swatches_json: filteredSwatches.dektonSwatchesJson,
       storefrontAddons: familyAddons,
       _ccpatio_addons_json: JSON.stringify(familyAddons),
       variations,

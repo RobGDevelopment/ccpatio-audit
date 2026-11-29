@@ -453,13 +453,10 @@ describe("static guards", () => {
     expect(qboAmountToCents(toQboAmount(huge))).toBe(huge);
   });
 
-  it("the Woo ledger leg still does not import the QBO client or this module", () => {
+  it("the Woo Step 8 ledger leg gates QBO posting behind canPostToQbo('woo') and wires customer-deposit", () => {
     const wooLeg = read("src/server/woocommerce/ledger-leg.ts").replace(/\/\*[\s\S]*?\*\//g, "");
-    const imports = [...wooLeg.matchAll(/from\s+"([^"]+)"/g)].map((match) => match[1]!);
-    for (const specifier of imports) {
-      expect(specifier).not.toMatch(/integrations\/qbo/);
-      expect(specifier).not.toMatch(/server\/ledger/);
-    }
+    expect(wooLeg).toContain("buildCustomerDepositEntry");
+    expect(wooLeg).toContain('canPostToQbo("woo")');
   });
 });
 

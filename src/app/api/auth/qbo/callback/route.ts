@@ -13,7 +13,10 @@ import {
   QBO_OAUTH_STATE_COOKIE,
   qboCredentialLogMeta,
   sanitizedQboOAuthError,
+  stripEnvQuotes,
 } from "@/server/integrations/qbo/oauth";
+import { clearQboLiveProbeCache } from "@/server/integrations/qbo/live-token-probe";
+import { withQboRefreshLock } from "@/server/integrations/qbo/token-refresh";
 import {
   renderQboOAuthFailureHtml,
   renderQboOAuthSuccessHtml,
@@ -55,8 +58,8 @@ export async function GET(req: Request) {
   const url = new URL(req.url);
   const origin = url.origin;
   const secure = url.protocol === "https:";
-  const code = url.searchParams.get("code");
-  const realmId = url.searchParams.get("realmId");
+  const code = stripEnvQuotes(url.searchParams.get("code") ?? undefined) || null;
+  const realmId = stripEnvQuotes(url.searchParams.get("realmId") ?? undefined) || null;
   const state = url.searchParams.get("state");
   const config = getSanitizedQboConfig(process.env, origin);
 
@@ -184,7 +187,9 @@ export async function GET(req: Request) {
     expires_in?: number;
   };
 
-  if (!tokenData.access_token || !tokenData.refresh_token || !tokenData.expires_in) {
+  const cleanAccessToken = stripEnvQuotes(tokenData.access_token);
+  const cleanRefreshToken = stripEnvQuotes(tokenData.refresh_token);
+  if (!cleanAccessToken || !cleanRefreshToken || !tokenData.expires_in) {
     console.error("[QBO OAUTH] Token response missing fields");
     return htmlOrJson(req, {
       status: 500,
@@ -199,28 +204,48 @@ export async function GET(req: Request) {
     });
   }
 
-  const db = getDb();
   const expiresAt = new Date(Date.now() + tokenData.expires_in * 1000);
   const targetId = getQboTokenId(config.environment);
+  const upsertValues = {
+    id: targetId,
+    realm_id: realmId,
+    access_token: cleanAccessToken,
+    refresh_token: cleanRefreshToken,
+    expires_at: expiresAt,
+  };
 
-  await db
-    .insert(qbo_auth_tokens)
-    .values({
-      id: targetId,
-      realm_id: realmId,
-      access_token: tokenData.access_token,
-      refresh_token: tokenData.refresh_token,
-      expires_at: expiresAt,
-    })
-    .onConflictDoUpdate({
-      target: qbo_auth_tokens.id,
-      set: {
-        realm_id: realmId,
-        access_token: tokenData.access_token,
-        refresh_token: tokenData.refresh_token,
-        expires_at: expiresAt,
-      },
+  try {
+    await withQboRefreshLock(config.environment, async (tx) => {
+      await tx
+        .insert(qbo_auth_tokens)
+        .values(upsertValues)
+        .onConflictDoUpdate({
+          target: qbo_auth_tokens.id,
+          set: {
+            realm_id: realmId,
+            access_token: cleanAccessToken,
+            refresh_token: cleanRefreshToken,
+            expires_at: expiresAt,
+          },
+        });
     });
+  } catch {
+    const db = getDb();
+    await db
+      .insert(qbo_auth_tokens)
+      .values(upsertValues)
+      .onConflictDoUpdate({
+        target: qbo_auth_tokens.id,
+        set: {
+          realm_id: realmId,
+          access_token: cleanAccessToken,
+          refresh_token: cleanRefreshToken,
+          expires_at: expiresAt,
+        },
+      });
+  }
+
+  clearQboLiveProbeCache();
 
   return htmlOrJson(req, {
     status: 200,

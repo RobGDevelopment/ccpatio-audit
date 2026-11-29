@@ -13,7 +13,13 @@
  *     explicitly ALWAYS wins over the shared bucket.
  */
 import { sql } from "drizzle-orm";
-import { KatanaApiError, katanaThrottleLaneStore } from "@/lib/katana";
+import {
+  computeKatanaEffectiveTokens,
+  KatanaApiError,
+  KATANA_RATE_LIMIT_CAPACITY,
+  KATANA_RATE_LIMIT_REFILL_PER_MS,
+  katanaThrottleLaneStore,
+} from "@/lib/katana";
 import { clampKatanaWaitMs, KATANA_RETRY_AFTER_CEILING_MS } from "@/lib/katana-rate-limit-wait";
 import { sendOhCrapAlert } from "@/server/alerts/oh-crap";
 import { getDb } from "@/server/db/client";
@@ -33,11 +39,13 @@ export const KATANA_BUCKET_KEY = "katana:api";
 /** Debounce / single-flight lock for background showroom sync triggers. */
 export const KATANA_SYNC_LOCK_KEY = "katana:showroom-sync-lock";
 /**
- * Capacity 2 @ 1 token/s: bulk requires a full bucket (minTokens=2) so one token stays
- * reserved for the interactive priority lane (minTokens=1).
+ * Capacity 60 @ 1 token/s (Katana 60 req / 60s window): bulk requires minTokens=2 so
+ * one token stays reserved for the interactive priority lane (minTokens=1), and an idle
+ * bucket refills dynamically to `tokens=60.00` via wall-clock elapsed time.
  */
-export const KATANA_BUCKET_CAPACITY = 2;
+export const KATANA_BUCKET_CAPACITY = KATANA_RATE_LIMIT_CAPACITY;
 export const KATANA_BUCKET_RATE_PER_SEC = 1;
+export const KATANA_BUCKET_REFILL_PER_MS = KATANA_RATE_LIMIT_REFILL_PER_MS;
 /** Bulk crawls may wait up to 30s; still hard-capped by the global 65s ceiling. */
 export const KATANA_BUCKET_MAX_WAIT_MS = 30_000;
 /** Interactive callers get a short wait — never the full 30s UI stall. */
@@ -212,27 +220,34 @@ function rowsOf(result: unknown): Array<Record<string, unknown>> {
   return Array.isArray(maybe) ? (maybe as Array<Record<string, unknown>>) : [];
 }
 
-/** Read-only probe of the shared bucket (does not consume a token). */
+/** Read-only probe of the shared bucket using wall-clock elapsed time (does not consume a token). */
 export async function getKatanaBucketHealth(
   db: BucketDb = getDb(),
+  nowMs: number = Date.now(),
 ): Promise<KatanaBucketHealth> {
   try {
     const result = await db.execute(sql`
       SELECT
-        LEAST(
-          ${KATANA_BUCKET_CAPACITY}::double precision,
-          GREATEST(
-            0::double precision,
-            COALESCE(b.tokens, ${KATANA_BUCKET_CAPACITY}::double precision)
-              + EXTRACT(EPOCH FROM (clock_timestamp() - COALESCE(b.updated_at, clock_timestamp())))::double precision
-                * ${KATANA_BUCKET_RATE_PER_SEC}::double precision
-          )
-        ) AS balance
+        b.tokens AS stored_tokens,
+        b.updated_at AS updated_at,
+        clock_timestamp() AS db_now
       FROM rate_limit_buckets b
       WHERE b.key = ${KATANA_BUCKET_KEY}
     `);
     const row = rowsOf(result)[0];
-    const tokensAvailable = row ? Number(row.balance) || 0 : KATANA_BUCKET_CAPACITY;
+    const effectiveNowMs =
+      row?.db_now != null && Number.isFinite(new Date(String(row.db_now)).getTime())
+        ? new Date(String(row.db_now)).getTime()
+        : nowMs;
+    const tokensAvailable = row
+      ? computeKatanaEffectiveTokens({
+          storedTokens: row.stored_tokens != null ? Number(row.stored_tokens) : null,
+          updatedAt: row.updated_at as string | Date | null,
+          nowMs: effectiveNowMs,
+          capacity: KATANA_BUCKET_CAPACITY,
+          refillPerMs: KATANA_BUCKET_REFILL_PER_MS,
+        })
+      : KATANA_BUCKET_CAPACITY;
     const deficit = Math.max(0, KATANA_PRIORITY_MIN_TOKENS - tokensAvailable);
     const cooldownMs = clampKatanaWaitMs(
       deficit > 0 ? (deficit / KATANA_BUCKET_RATE_PER_SEC) * 1000 : 0,

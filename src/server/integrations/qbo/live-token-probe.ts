@@ -12,7 +12,10 @@ import {
   QboRefreshError,
   qboFetchWithRefresh,
 } from "@/server/integrations/qbo/token-refresh";
-import { parseIntuitOAuthErrorCode } from "@/server/integrations/qbo/oauth";
+import {
+  parseIntuitOAuthErrorCode,
+  stripEnvQuotes,
+} from "@/server/integrations/qbo/oauth";
 
 export type QboLiveProbeResult = {
   ok: boolean;
@@ -66,20 +69,21 @@ export async function probeLiveQboToken(options?: {
       .where(eq(qbo_auth_tokens.id, targetId))
       .limit(1);
 
-    if (!tokenRow?.refresh_token) {
+    const cleanRefresh = stripEnvQuotes(tokenRow?.refresh_token ?? undefined);
+    const realmId = stripEnvQuotes(tokenRow?.realm_id ?? undefined);
+    if (!cleanRefresh) {
       const result = reconnectRequired("No QBO refresh token stored — Reconnect Required.");
       cache = { at: now, result };
       return result;
     }
-    if (!tokenRow.realm_id) {
+    if (!realmId) {
       const result = reconnectRequired("QBO realm missing — Reconnect Required.");
       cache = { at: now, result };
       return result;
     }
 
-    const realmId = tokenRow.realm_id;
     const body = (await qboFetchWithRefresh(
-      `/v3/company/${realmId}/companyinfo/${realmId}`,
+      `/v3/company/${encodeURIComponent(realmId)}/companyinfo/${encodeURIComponent(realmId)}?minorversion=75`,
       { method: "GET" },
       createDefaultQboFetchDeps({
         env: qboEnv,

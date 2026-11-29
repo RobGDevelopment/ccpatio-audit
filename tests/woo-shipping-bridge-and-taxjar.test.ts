@@ -423,15 +423,14 @@ describe("woo-shipping-bridge-and-taxjar · partner + portal surfaces", () => {
     expect(ledger).toContain("GlobalTaxCalculation");
     expect(schema).toContain("cart_tax");
     expect(schema).toContain("shipping_tax");
-    // Import graph only (comments may name the forbidden QBO path).
+    // Webhook ingress never imports QBO client; ledger-leg gates QBO writes behind canPostToQbo("woo").
     const importRe = /(?:from|import\()\s*["']([^"']+)["']/g;
-    for (const src of [route, ledger]) {
-      let m: RegExpExecArray | null;
-      while ((m = importRe.exec(src))) {
-        expect(m[1]).not.toMatch(/integrations\/qbo/i);
-        expect(m[1]).not.toMatch(/qbo\/client/i);
-      }
+    let m: RegExpExecArray | null;
+    while ((m = importRe.exec(route))) {
+      expect(m[1]).not.toMatch(/integrations\/qbo/i);
+      expect(m[1]).not.toMatch(/qbo\/client/i);
     }
+    expect(ledger).toContain('canPostToQbo("woo")');
   });
 });
 

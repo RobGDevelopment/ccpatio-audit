@@ -3,6 +3,7 @@
  * Never dump raw JSON into a popup window.
  */
 import {
+  QBO_OAUTH_COMPLETE_MESSAGE_TYPE,
   QBO_OAUTH_RESULT_MESSAGE_TYPE,
   type SanitizedQboConfig,
   qboSafeCredentialDiagnostics,
@@ -56,8 +57,10 @@ const SHELL_CSS = `
 `;
 
 export function renderQboOAuthSuccessHtml(opts?: { returnHref?: string }): string {
-  const returnHref = escapeHtml(opts?.returnHref ?? "/embed/admin/master-catalog");
+  const rawReturnHref = opts?.returnHref ?? "/embed/admin/master-catalog";
+  const returnHref = escapeHtml(rawReturnHref);
   const msgType = QBO_OAUTH_RESULT_MESSAGE_TYPE;
+  const completeType = QBO_OAUTH_COMPLETE_MESSAGE_TYPE;
   return `<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/>
 <title>QuickBooks Online Connected</title><style>${SHELL_CSS}</style></head>
@@ -66,17 +69,37 @@ export function renderQboOAuthSuccessHtml(opts?: { returnHref?: string }): strin
   <h1 class="ok">QuickBooks Online Connected</h1>
   <p>OAuth completed. Returning to the Control Center…</p>
   <div class="actions">
-    <a class="btn gold" href="${returnHref}">Return to Control Center</a>
+    <a class="btn gold" id="ccpatio-return-control-center" href="${returnHref}">Return to Control Center</a>
   </div>
 </main>
 <script>
 (function () {
+  var fallbackHref = ${JSON.stringify(rawReturnHref)};
+  function notifyAndClose(ev) {
+    if (window.opener && !window.opener.closed) {
+      if (ev && ev.preventDefault) ev.preventDefault();
+      try {
+        window.opener.postMessage({ type: ${JSON.stringify(completeType)}, ok: true }, "*");
+        window.opener.postMessage({ type: ${JSON.stringify(msgType)}, ok: true }, "*");
+      } catch (e) {}
+      try { window.close(); } catch (e) {}
+      return false;
+    }
+    if (ev && ev.type === "click") {
+      window.location.href = fallbackHref;
+      if (ev.preventDefault) ev.preventDefault();
+    }
+    return true;
+  }
+  var btn = document.getElementById("ccpatio-return-control-center");
+  if (btn) btn.addEventListener("click", notifyAndClose);
   try {
     if (window.opener && !window.opener.closed) {
+      window.opener.postMessage({ type: ${JSON.stringify(completeType)}, ok: true }, "*");
       window.opener.postMessage({ type: ${JSON.stringify(msgType)}, ok: true }, "*");
+      setTimeout(function () { try { window.close(); } catch (e) {} }, 1200);
     }
   } catch (e) {}
-  setTimeout(function () { try { window.close(); } catch (e) {} }, 1200);
 })();
 </script>
 </body></html>`;
@@ -97,8 +120,10 @@ export function renderQboOAuthFailureHtml(input: {
   const reconnectHref = escapeHtml(
     input.reconnectHref ?? "/api/auth/qbo/connect",
   );
-  const returnHref = escapeHtml(input.returnHref ?? "/embed/admin/master-catalog");
+  const rawReturnHref = input.returnHref ?? "/embed/admin/master-catalog";
+  const returnHref = escapeHtml(rawReturnHref);
   const msgType = QBO_OAUTH_RESULT_MESSAGE_TYPE;
+  const completeType = QBO_OAUTH_COMPLETE_MESSAGE_TYPE;
   return `<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/>
 <title>${title}</title><style>${SHELL_CSS}</style></head>
@@ -125,11 +150,28 @@ export function renderQboOAuthFailureHtml(input: {
   </ol>
   <div class="actions">
     <a class="btn gold" href="${reconnectHref}">Try Reconnect Again</a>
-    <a class="btn ghost" href="${returnHref}">Return to Control Center</a>
+    <a class="btn ghost" id="ccpatio-return-control-center" href="${returnHref}">Return to Control Center</a>
   </div>
 </main>
 <script>
 (function () {
+  var fallbackHref = ${JSON.stringify(rawReturnHref)};
+  var btn = document.getElementById("ccpatio-return-control-center");
+  if (btn) {
+    btn.addEventListener("click", function (ev) {
+      if (window.opener && !window.opener.closed) {
+        if (ev && ev.preventDefault) ev.preventDefault();
+        try {
+          window.opener.postMessage({ type: ${JSON.stringify(completeType)}, ok: false, oauth_error: ${JSON.stringify(input.oauthError ?? null)} }, "*");
+        } catch (e) {}
+        try { window.close(); } catch (e) {}
+        return false;
+      }
+      window.location.href = fallbackHref;
+      if (ev && ev.preventDefault) ev.preventDefault();
+      return true;
+    });
+  }
   try {
     if (window.opener && !window.opener.closed) {
       window.opener.postMessage({

@@ -61,6 +61,11 @@ import {
   buildQboTaxPassthroughPayload,
   extractTaxJarTelemetry,
 } from "@/server/woocommerce/taxjar-passthrough";
+import {
+  getCachedWooCredentialsOverride,
+  hydrateWooConnectionFromDb,
+  normalizeWooHostname,
+} from "@/server/woocommerce/woo-credentials-store";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -176,6 +181,31 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "invalid_signature" }, { status: 401 });
   }
 
+  // P0-7 Cutover Guard: validate x-wc-webhook-source against the active connected store host
+  // so old staging deliveries (e.g. ccpatiodev2.primeview.com) never mutate Hub after cutover to ccpatio.com.
+  const sourceHost = normalizeWooHostname(req.headers.get("x-wc-webhook-source"));
+  if (sourceHost) {
+    try {
+      await hydrateWooConnectionFromDb();
+    } catch {
+      // soft in DB-free unit test environments
+    }
+    const activeStoreHost = normalizeWooHostname(
+      getCachedWooCredentialsOverride()?.baseUrl || process.env.WOOCOMMERCE_URL || "",
+    );
+    if (activeStoreHost && sourceHost !== activeStoreHost) {
+      logRoute("error", "woo-webhook-source-mismatch", {
+        sourceHost,
+        expectedHost: activeStoreHost,
+        deliveryId: req.headers.get("x-wc-webhook-delivery-id") ?? null,
+      });
+      return NextResponse.json(
+        { error: "source_host_mismatch", sourceHost, expectedHost: activeStoreHost },
+        { status: 403 },
+      );
+    }
+  }
+
   let parsedJson: unknown;
   try {
     parsedJson = JSON.parse(rawBody);
@@ -272,7 +302,13 @@ export async function POST(req: Request) {
   const fingerprint = fingerprintWooOrder(order);
   let decision: Awaited<ReturnType<typeof decidePaidDelivery>>;
   try {
-    decision = await decidePaidDelivery({ orderId, deliveryKey, fingerprint, topic });
+    decision = await decidePaidDelivery({
+      orderId,
+      deliveryKey,
+      fingerprint,
+      topic,
+      storeHost: sourceHost,
+    });
   } catch (error) {
     logRoute("error", "woo-baseline-failed", { orderId, error: errorText(error) });
     return NextResponse.json({ error: "persistence_failed" }, { status: 500 });
@@ -382,7 +418,12 @@ export async function POST(req: Request) {
   }
 
   try {
-    await markBaselineEnqueued({ orderId, deliveryKey, fingerprint });
+    await markBaselineEnqueued({
+      orderId,
+      deliveryKey,
+      fingerprint,
+      storeHost: sourceHost,
+    });
   } catch (error) {
     // The event is queued (Inngest dedupes a re-send). A 500 makes Woo redeliver, which re-pins
     // the baseline; answering 2xx here would leave an edit undetectable.

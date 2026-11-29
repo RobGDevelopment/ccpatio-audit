@@ -12,6 +12,7 @@ import {
   QBO_OAUTH_STATE_COOKIE,
   qboOAuthStateCookieOptions,
   sanitizedQboOAuthError,
+  stripEnvQuotes,
 } from "@/server/integrations/qbo/oauth";
 
 export const runtime = "nodejs";
@@ -44,8 +45,9 @@ async function hasMissionControlQboSession(): Promise<boolean> {
  */
 export async function GET(req: Request) {
   const url = new URL(req.url);
-  const secret =
+  const rawSecret =
     req.headers.get("x-qbo-connect-secret") ?? url.searchParams.get("secret");
+  const secret = rawSecret != null ? stripEnvQuotes(rawSecret) : null;
 
   const authorized =
     isValidQboConnectSecret(secret) || (await hasMissionControlQboSession());

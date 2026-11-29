@@ -31,8 +31,49 @@ import { runWithKatanaPriorityLane } from "@/lib/katana";
 
 export const SHOWROOM_SYNC_META_ID = "showroom_inventory";
 
-/** Background sync lock TTL — expired locks self-heal so a crashed worker cannot wedge forever. */
-export const SHOWROOM_SYNC_LOCK_TTL_MS = 20 * 60 * 1000;
+/** Background sync lock TTL (3 minutes) — expired locks self-heal so a crashed worker never wedges. */
+export const SHOWROOM_SYNC_LOCK_TTL_MS = 3 * 60 * 1000;
+export const KATANA_SYNC_LOCK_MAX_AGE_MS = SHOWROOM_SYNC_LOCK_TTL_MS;
+
+export function isKatanaSyncLockExpired(
+  updatedAt: Date | string | number | null | undefined,
+  nowMs: number = Date.now(),
+  ttlMs: number = SHOWROOM_SYNC_LOCK_TTL_MS,
+): boolean {
+  if (updatedAt == null) return true;
+  const ms =
+    typeof updatedAt === "number" ? updatedAt : new Date(updatedAt).getTime();
+  if (!Number.isFinite(ms)) return true;
+  return nowMs - ms > ttlMs;
+}
+
+export async function expireStaleShowroomSyncLock(
+  ttlMs: number = SHOWROOM_SYNC_LOCK_TTL_MS,
+): Promise<void> {
+  const db = getDb();
+  const ttlSeconds = Math.max(1, Math.ceil(ttlMs / 1000));
+  try {
+    await db.execute(sql`
+      UPDATE rate_limit_buckets
+      SET tokens = 1,
+          updated_at = clock_timestamp() - interval '1 hour'
+      WHERE key = ${KATANA_SYNC_LOCK_KEY}
+        AND tokens = 0
+        AND updated_at < clock_timestamp() - make_interval(secs => ${ttlSeconds})
+    `);
+    await db.execute(sql`
+      UPDATE katana_sync_meta
+      SET last_error = NULL,
+          updated_at = clock_timestamp()
+      WHERE id = ${SHOWROOM_SYNC_META_ID}
+        AND last_error IS NOT NULL
+        AND lower(last_error) LIKE 'syncing%'
+        AND updated_at < clock_timestamp() - make_interval(secs => ${ttlSeconds})
+    `);
+  } catch {
+    // Non-fatal in minimal test environments without rate_limit_buckets / katana_sync_meta.
+  }
+}
 
 const SYNC_CONCURRENCY = 1; // serialize full refreshes; page fetches use katanaFetch 429 backoff
 
@@ -69,8 +110,9 @@ function rowFromDb(r: typeof katana_showroom_snapshot.$inferSelect): KatanaInven
   };
 }
 
-/** Instant Hub read — never calls Katana. */
+/** Instant Hub read — never calls Katana; auto-expires >3m stuck syncing markers. */
 export async function readShowroomSnapshotFromHub(): Promise<HubShowroomSnapshot> {
+  await expireStaleShowroomSyncLock();
   const db = getDb();
   const [meta] = await db
     .select()
@@ -287,7 +329,7 @@ export async function pruneStaleOperationalTables(): Promise<void> {
   }
 }
 
-/** Persist a checkpoint chunk and advance `last_synced_at` so Hub never freezes for days. */
+/** Persist a checkpoint chunk, renew active sync lock lease, and advance `last_synced_at`. */
 export async function persistShowroomCheckpoint(
   rows: KatanaInventoryRow[],
   syncedAt: string = new Date().toISOString(),
@@ -295,6 +337,14 @@ export async function persistShowroomCheckpoint(
   const now = new Date(syncedAt);
   await upsertSnapshotRows(rows, now);
   const db = getDb();
+  await db
+    .execute(sql`
+      UPDATE rate_limit_buckets
+      SET updated_at = clock_timestamp()
+      WHERE key = ${KATANA_SYNC_LOCK_KEY}
+        AND tokens = 0
+    `)
+    .catch(() => undefined);
   const [{ n }] = await db
     .select({ n: sql<number>`cast(count(*) as int)` })
     .from(katana_showroom_snapshot);
@@ -306,12 +356,13 @@ export async function persistShowroomCheckpoint(
 }
 
 /**
- * Try to claim the background sync lock (short TTL). Returns false if another
- * worker already holds a fresh lock — so 10 showroom pageviews enqueue ONE sync.
+ * Try to claim the background sync lock (3-minute TTL). Auto-expires any lock older
+ * than `ttlMs` (180_000ms) first so crashed workers never block future syncs.
  */
 export async function tryClaimShowroomSyncLock(
   ttlMs: number = SHOWROOM_SYNC_LOCK_TTL_MS,
 ): Promise<boolean> {
+  await expireStaleShowroomSyncLock(ttlMs);
   const db = getDb();
   const ttlSeconds = Math.max(1, Math.ceil(ttlMs / 1000));
   const result = await db.execute(sql`

@@ -303,7 +303,9 @@ export default function PartnerHandoffClient(props: Props) {
               </h1>
               <p className="mt-2 max-w-3xl text-sm text-slate-700">
                 Read-only live SSOT for Yardi on{" "}
-                <span className="font-mono text-slate-700">ccpatiodev2.primeview.com</span>.
+                <span className="font-mono text-slate-700">
+                  {wooProbe.host || "connected WooCommerce store"}
+                </span>.
                 Aluminum-Only · Locked Canonical SKUs · No Hub mutations.
               </p>
             </div>
@@ -338,7 +340,7 @@ export default function PartnerHandoffClient(props: Props) {
             <div className="min-w-0 flex-1">
               <p className="text-sm font-semibold" data-testid="partner-staging-status">
                 {wooProbe.state === "ok"
-                  ? `ccpatiodev2.primeview.com: Connected · REST API Healthy — Ready for Sync`
+                  ? `${wooProbe.host || "WooCommerce"}: Connected · REST API Healthy — Ready for Sync`
                   : wooProbe.reason}
               </p>
               <p className="mt-0.5 text-[11px] opacity-80">
@@ -903,7 +905,7 @@ export default function PartnerHandoffClient(props: Props) {
                 <strong className="font-semibold text-slate-900">
                   WP Admin → WooCommerce → CC Patio Hub Sync → Pull &amp; Sync
                 </strong>{" "}
-                from <code className="text-slate-900">ccpatio-hub-shipping.zip (v1.4.0)</code>.
+                from <code className="text-slate-900">ccpatio-hub-shipping.zip (v1.5.0)</code>.
               </p>
               <div className="mt-3 flex flex-wrap gap-2">
                 <button

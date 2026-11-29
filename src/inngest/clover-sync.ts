@@ -6,6 +6,30 @@ import { pos_receipts, sku_mappings } from "@/server/db/schema";
 import { eq } from "drizzle-orm";
 import { canPostToQbo } from "@/server/pipeline/ledger-mode";
 
+const WOO_GATEWAY_ORDER_RE =
+  /\bwoo(?:commerce)?[-\s#:]*\d+|\bccpatio\.com\b|\bccpatiodev\d*\.primeview\.com\b/i;
+
+function isWooCommerceCloverOrder(cloverOrder: Record<string, unknown>): boolean {
+  const hay = [
+    cloverOrder.note,
+    cloverOrder.title,
+    cloverOrder.externalReferenceId,
+    (cloverOrder.orderType as { label?: unknown } | undefined)?.label,
+  ]
+    .filter((v) => typeof v === "string")
+    .join(" ");
+  if (WOO_GATEWAY_ORDER_RE.test(hay)) return true;
+  const items =
+    (
+      cloverOrder.lineItems as
+        | { elements?: Array<{ name?: unknown; note?: unknown }> }
+        | undefined
+    )?.elements ?? [];
+  return items.some((it) =>
+    WOO_GATEWAY_ORDER_RE.test(`${String(it?.name ?? "")} ${String(it?.note ?? "")}`),
+  );
+}
+
 /**
  * Handler body, exported so the ledger containment gate can be unit tested
  * without an Inngest runtime.
@@ -18,22 +42,50 @@ export async function runCloverPaymentSync({
   step: { run: <T>(id: string, fn: () => Promise<T>) => Promise<T> };
 }) {
     const { merchantId, paymentId } = event.data as { merchantId: string, paymentId: string };
-    // Schema requires bare Clover payment ids (no webhook `P:` prefix).
+    // Schema and Clover REST API require bare Clover payment ids (never raw webhook `P:` prefix).
     const barePaymentId = paymentId.startsWith("P:") ? paymentId.slice(2) : paymentId;
 
-    // Step 1: Hydrate
+    // Step 1: Hydrate using barePaymentId so `/payments/${barePaymentId}` never 404s on `P:...`.
     const cloverOrder = await step.run("fetch-clover-order", async () => {
-      return await fetchCloverOrder(merchantId, paymentId);
+      return await fetchCloverOrder(merchantId, barePaymentId);
     }) as Awaited<ReturnType<typeof fetchCloverOrder>>;
 
-    // Step 2: Translate
-    const translatedLineItems = await step.run("translate-line-items", async () => {
-      const lineItems = cloverOrder.lineItems?.elements || [];
+    // Deterministic QBO requestId derived from bare Clover payment ID
+    const qboRequestId = `clover-${barePaymentId}`;
+    const allowed = canPostToQbo("clover");
+    const mode = allowed ? ("live" as const) : ("log" as const);
+
+    // Step 2: Translate + deduplicate WooCommerce gateway orders / non-POS payments cleanly.
+    const translation = await step.run("translate-line-items", async () => {
+      const orderRecord = (cloverOrder ?? {}) as Record<string, unknown>;
+      if (isWooCommerceCloverOrder(orderRecord)) {
+        return {
+          skipped: true as const,
+          reason: "woocommerce_gateway_order" as const,
+          items: [] as Array<{ qboItemId: string; name: string; price: number; qty: number }>,
+        };
+      }
+
+      const lineItems = cloverOrder?.lineItems?.elements || [];
+      if (lineItems.length === 0) {
+        return {
+          skipped: true as const,
+          reason: "no_pos_line_items" as const,
+          items: [] as Array<{ qboItemId: string; name: string; price: number; qty: number }>,
+        };
+      }
+
       const translated: Array<{ qboItemId: string, name: string, price: number, qty: number }> = [];
       const db = getDb();
 
       for (const item of lineItems) {
-        // Query Drizzle's sku_mappings table
+        if (!item?.id) {
+          return {
+            skipped: true as const,
+            reason: "unmapped_custom_pos_item" as const,
+            items: [] as Array<{ qboItemId: string; name: string; price: number; qty: number }>,
+          };
+        }
         const [mapping] = await db
           .select({ qbo_item_id: sku_mappings.qbo_item_id })
           .from(sku_mappings)
@@ -41,7 +93,11 @@ export async function runCloverPaymentSync({
           .limit(1);
 
         if (!mapping || !mapping.qbo_item_id) {
-          throw new Error(`Translation Failed: Clover Item ${item.id} is not mapped to a QBO Item. Halted for DLQ.`);
+          return {
+            skipped: true as const,
+            reason: "missing_clover_item_mapping" as const,
+            items: [] as Array<{ qboItemId: string; name: string; price: number; qty: number }>,
+          };
         }
 
         translated.push({
@@ -51,15 +107,42 @@ export async function runCloverPaymentSync({
           qty: item.unitQty || 1,
         });
       }
-      return translated;
+      return { skipped: false as const, reason: null, items: translated };
     });
+
+    if (translation.skipped) {
+      await step.run("record-pos-receipt-ignored", async () => {
+        const db = getDb();
+        await db
+          .insert(pos_receipts)
+          .values({
+            merchant_id: merchantId,
+            clover_payment_id: barePaymentId,
+            clover_order_id: cloverOrder?.id ?? null,
+            status: "ignored",
+            amount_cents: null,
+            currency: "USD",
+            qbo_request_id: qboRequestId,
+            last_error: translation.reason,
+          })
+          .onConflictDoNothing();
+      });
+      return {
+        success: true as const,
+        dryRun: !allowed,
+        mode,
+        skipped: true as const,
+        reason: translation.reason,
+      };
+    }
+
+    const translatedLineItems = translation.items;
 
     // Step 3: Format — resolve CustomerRef (block hardcoded "1" in live mode)
     const qboPayload = await step.run("format-qbo-payload", async () => {
       const resolvedCustomerId = process.env.QBO_POS_WALKIN_CUSTOMER_ID?.trim() || "";
 
       // In live mode, a hardcoded "1" or empty customer ref is a config error.
-      const allowed = canPostToQbo("clover");
       if (allowed && (!resolvedCustomerId || resolvedCustomerId === "1")) {
         throw new Error(
           "QBO_POS_WALKIN_CUSTOMER_ID is missing or still set to '1'. " +
@@ -84,14 +167,6 @@ export async function runCloverPaymentSync({
         }
       };
     });
-
-    // Deterministic QBO requestId derived from bare Clover payment ID
-    const qboRequestId = `clover-${barePaymentId}`;
-
-    // LEDGER CONTAINMENT GATE (fail closed): requires both master QBO_LEDGER_MODE and
-    // CLOVER_LEDGER_MODE (or legacy fallback) to resolve to "live".
-    const allowed = canPostToQbo("clover");
-    const mode = allowed ? ("live" as const) : ("log" as const);
 
     // Record pos_receipt idempotently (onConflict on merchant_id + clover_payment_id)
     const totalCents = translatedLineItems.reduce(

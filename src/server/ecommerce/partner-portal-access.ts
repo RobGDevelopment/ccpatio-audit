@@ -28,6 +28,51 @@ export const DEFAULT_PARTNER_PORTAL_POLICY: PartnerPortalPolicy = {
   updatedByEmail: null,
 };
 
+let policyOverrideForTest: PartnerPortalPolicy | null = null;
+
+export function setPartnerPortalPolicyOverrideForTest(
+  policy: PartnerPortalPolicy | null,
+): void {
+  policyOverrideForTest = policy ? { ...policy } : null;
+}
+
+export function isPartnerSession(
+  session: { email?: string | null; ghl_role?: string | null } | null | undefined,
+): boolean {
+  if (!session?.email) return false;
+  if (session.ghl_role === "partner_ecommerce") return true;
+  const email = session.email.trim().toLowerCase();
+  if (email === "ghl-embed@ccpatio.com" || email.endsWith("@ccpatio.com")) {
+    return false;
+  }
+  return true;
+}
+
+export function redactListingForPartner<
+  T extends {
+    baseCost: string | null;
+    cost: string | null;
+    thirdParty: {
+      vendorName: string | null;
+      vendorSku: string | null;
+      wholesaleCost: string | null;
+    } | null;
+  },
+>(listing: T): T {
+  return {
+    ...listing,
+    baseCost: null,
+    cost: null,
+    thirdParty: listing.thirdParty
+      ? {
+          vendorName: null,
+          vendorSku: null,
+          wholesaleCost: null,
+        }
+      : null,
+  };
+}
+
 export function normalizeDomainList(input: string[] | string): string[] {
   const parts = Array.isArray(input) ? input : String(input ?? "").split(/[\s,;]+/);
   const out = new Set<string>();
@@ -81,12 +126,22 @@ function parsePolicyJson(raw: string | null | undefined): PartnerPortalPolicy {
         typeof parsed.updatedByEmail === "string" ? parsed.updatedByEmail : null,
     };
   } catch {
-    return { ...DEFAULT_PARTNER_PORTAL_POLICY };
+    // Fail-closed if stored policy JSON is corrupted.
+    return { ...DEFAULT_PARTNER_PORTAL_POLICY, enabled: false };
   }
 }
 
-export async function loadPartnerPortalPolicy(): Promise<PartnerPortalPolicy> {
-  if (!process.env.POSTGRES_URL?.trim()) {
+export async function loadPartnerPortalPolicy(opts?: {
+  forceDb?: boolean;
+}): Promise<PartnerPortalPolicy> {
+  if (policyOverrideForTest !== null) {
+    return { ...policyOverrideForTest };
+  }
+  if (
+    !opts?.forceDb &&
+    (!process.env.POSTGRES_URL?.trim() ||
+      (process.env.VITEST === "true" && process.env.RUN_DB_TESTS !== "1"))
+  ) {
     return { ...DEFAULT_PARTNER_PORTAL_POLICY };
   }
   try {
@@ -98,7 +153,8 @@ export async function loadPartnerPortalPolicy(): Promise<PartnerPortalPolicy> {
       .limit(1);
     return parsePolicyJson(row?.encrypted_token);
   } catch {
-    return { ...DEFAULT_PARTNER_PORTAL_POLICY };
+    // Fail-closed on DB errors so the Partner Link kill-switch can never fail open.
+    return { ...DEFAULT_PARTNER_PORTAL_POLICY, enabled: false };
   }
 }
 

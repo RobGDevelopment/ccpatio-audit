@@ -6,6 +6,10 @@ import {
   verifyEmbedSessionToken,
 } from "@/lib/embed-auth";
 import { authenticatePrimeviewHandoffToken } from "@/lib/primeview-handoff-auth";
+import {
+  isPartnerSession,
+  loadPartnerPortalPolicy,
+} from "@/server/ecommerce/partner-portal-access";
 
 export const PRIMEVIEW_PARTNER_TOKEN_HEADER = "x-primeview-partner-token";
 
@@ -46,7 +50,18 @@ export async function authenticateAssetStudioRequest(
   const secret = getGhlEmbedSecret();
   if (secret) {
     const headerToken = request.headers.get(EMBED_TOKEN_HEADER);
-    if (headerToken && (await verifyEmbedSessionToken(headerToken, secret))) {
+    const headerClaims = headerToken ? await verifyEmbedSessionToken(headerToken, secret) : null;
+    if (headerClaims) {
+      if (isPartnerSession({ email: headerClaims.email, ghl_role: headerClaims.role })) {
+        const policy = await loadPartnerPortalPolicy();
+        if (!policy.enabled) {
+          return {
+            ok: false,
+            status: 401,
+            reason: "Partner Portal Access is currently paused by CC Patio.",
+          };
+        }
+      }
       return { ok: true, actor: "ghl_admin" };
     }
     const cookieToken = readCookie(request, EMBED_AUTH_COOKIE);
@@ -55,7 +70,20 @@ export async function authenticateAssetStudioRequest(
     }
     // The embed provider also mirrors the signed session token into a cookie of the header's name.
     const sessionCookie = readCookie(request, EMBED_TOKEN_HEADER);
-    if (sessionCookie && (await verifyEmbedSessionToken(sessionCookie, secret))) {
+    const cookieClaims = sessionCookie
+      ? await verifyEmbedSessionToken(sessionCookie, secret)
+      : null;
+    if (cookieClaims) {
+      if (isPartnerSession({ email: cookieClaims.email, ghl_role: cookieClaims.role })) {
+        const policy = await loadPartnerPortalPolicy();
+        if (!policy.enabled) {
+          return {
+            ok: false,
+            status: 401,
+            reason: "Partner Portal Access is currently paused by CC Patio.",
+          };
+        }
+      }
       return { ok: true, actor: "ghl_admin" };
     }
   }
@@ -69,7 +97,17 @@ export async function authenticateAssetStudioRequest(
   const partnerToken =
     request.headers.get(PRIMEVIEW_PARTNER_TOKEN_HEADER) ?? queryToken ?? opts.bodyToken ?? null;
   const partner = authenticatePrimeviewHandoffToken(partnerToken);
-  if (partner.ok) return { ok: true, actor: "primeview_partner" };
+  if (partner.ok) {
+    const policy = await loadPartnerPortalPolicy();
+    if (!policy.enabled) {
+      return {
+        ok: false,
+        status: 401,
+        reason: "Partner Portal Access is currently paused by CC Patio.",
+      };
+    }
+    return { ok: true, actor: "primeview_partner" };
+  }
 
   return {
     ok: false,
