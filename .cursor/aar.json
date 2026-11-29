@@ -1,54 +1,30 @@
 {
-  "phase_id": "family-variants-builder-and-dekton-swatch-truth",
+  "phase_id": "finishes-32-ready-resolve-ghost-conflicts-and-woo-pill",
   "base_ref": "HEAD",
-  "blast_radius": 16,
+  "blast_radius": 12,
   "counts": {
-    "files": 16,
+    "files": 12,
     "tracked": 9,
-    "untracked": 7,
-    "insertions": 648,
-    "deletions": 227
+    "untracked": 3,
+    "insertions": 227,
+    "deletions": 83
   },
   "files": [
     {
       "status": "??",
-      "path": "scripts/ops/lib/dekton-master-map.ts",
+      "path": "scripts/ops/lib/mill-reference-textures.ts",
       "insertions": 0,
       "deletions": 0
     },
     {
       "status": "??",
-      "path": "scripts/ops/lib/swatch-sharpness-detect.ts",
+      "path": "scripts/ops/remediate-32-finishes-and-ghost-conflicts.ts",
       "insertions": 0,
       "deletions": 0
     },
     {
       "status": "??",
-      "path": "scripts/ops/remediate-dekton-swatches-and-family-grouping.ts",
-      "insertions": 0,
-      "deletions": 0
-    },
-    {
-      "status": "??",
-      "path": "src/app/embed/admin/master-catalog/ecommerce/AddFamilyVariantModal.tsx",
-      "insertions": 0,
-      "deletions": 0
-    },
-    {
-      "status": "??",
-      "path": "src/server/ecommerce/family-variant-builder-pure.ts",
-      "insertions": 0,
-      "deletions": 0
-    },
-    {
-      "status": "??",
-      "path": "src/server/ecommerce/family-variant-builder.ts",
-      "insertions": 0,
-      "deletions": 0
-    },
-    {
-      "status": "??",
-      "path": "tests/family-variants-builder-and-dekton-swatch-truth.test.ts",
+      "path": "tests/finishes-32-ready-resolve-ghost-conflicts-and-woo-pill.test.ts",
       "insertions": 0,
       "deletions": 0
     },
@@ -67,55 +43,51 @@
     {
       "status": "M",
       "path": "BUILD_PLAN.md",
-      "insertions": 41,
-      "deletions": 24
-    },
-    {
-      "status": "M",
-      "path": "src/app/embed/admin/master-catalog/actions.ts",
       "insertions": 36,
-      "deletions": 0
+      "deletions": 33
     },
     {
       "status": "M",
       "path": "src/app/embed/admin/master-catalog/ecommerce/EcommerceCertificationPortal.tsx",
-      "insertions": 31,
-      "deletions": 6
+      "insertions": 68,
+      "deletions": 20
     },
     {
       "status": "M",
-      "path": "src/app/embed/admin/master-catalog/ecommerce/WebsiteFamilyCards.tsx",
-      "insertions": 174,
-      "deletions": 75
+      "path": "src/app/embed/admin/master-catalog/ecommerce/MiaResolutionCards.tsx",
+      "insertions": 3,
+      "deletions": 2
     },
     {
       "status": "M",
-      "path": "src/server/ecommerce/portal-audit-log.ts",
-      "insertions": 10,
+      "path": "src/app/showroom/stock/SalesStockView.tsx",
+      "insertions": 14,
       "deletions": 0
     },
     {
       "status": "M",
-      "path": "src/server/ecommerce/title-clean.ts",
+      "path": "src/components/shipping/ShippingTaxjarConsole.tsx",
       "insertions": 3,
       "deletions": 1
     },
     {
       "status": "M",
-      "path": "src/server/ecommerce/website-families.ts",
-      "insertions": 347,
-      "deletions": 115
+      "path": "src/server/ecommerce/mia-resolution.ts",
+      "insertions": 50,
+      "deletions": 0
+    },
+    {
+      "status": "M",
+      "path": "src/server/ecommerce/woo-store-provisioner.ts",
+      "insertions": 47,
+      "deletions": 21
     }
   ],
   "untracked": [
-    "scripts/ops/lib/dekton-master-map.ts",
-    "scripts/ops/lib/swatch-sharpness-detect.ts",
-    "scripts/ops/remediate-dekton-swatches-and-family-grouping.ts",
-    "src/app/embed/admin/master-catalog/ecommerce/AddFamilyVariantModal.tsx",
-    "src/server/ecommerce/family-variant-builder-pure.ts",
-    "src/server/ecommerce/family-variant-builder.ts",
-    "tests/family-variants-builder-and-dekton-swatch-truth.test.ts"
+    "scripts/ops/lib/mill-reference-textures.ts",
+    "scripts/ops/remediate-32-finishes-and-ghost-conflicts.ts",
+    "tests/finishes-32-ready-resolve-ghost-conflicts-and-woo-pill.test.ts"
   ],
-  "file_list_sha256": "7ae0f819c2377e26e24119d9bccfb91bb5950faaf4a3d65b9a0716e26db8544e",
+  "file_list_sha256": "57ccc0e4693ac5c0c6edc7a19ebf81aca28040de2661a54bafd3638c9a24b0dd",
   "notes": "metal-white-ux-undo-log-and-restore: restored FIN-TJM-CHA (Price mismatch: FIN-TJM-CHA siblings (.99 vs .99)) open=6; portal_audit_log+undo; Needs Review confirm+Keep Both; top 5-tab nav; metal-white theme; woo watchouts intact; qa:lifecycle 0; QCA CERTIFIED."
 }

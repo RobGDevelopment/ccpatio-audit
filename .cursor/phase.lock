@@ -1,12 +1,12 @@
 {
-  "phase_id": "family-variants-builder-and-dekton-swatch-truth",
-  "intent": "Replace synthetic Lumina wave and fix Dekton Aura/Strato slab crops from 8640x5760 studio masters, fix Website Families Size vs Configuration UI and columns, and add 1-click + Add Size / Configuration builder",
+  "phase_id": "finishes-32-ready-resolve-ghost-conflicts-and-woo-pill",
+  "intent": "Restore 32/32 finish readiness with realistic micro-grain Ultraleather/Gray swatches and deduplicate Henna/Preston pairs, resolve 6 pre-split Mia ghost conflicts as Keep Both, fix stuck Checking Woo badge and WP plugin label, and auto-refresh stale Showroom stock",
   "mode": "edit",
   "base_ref": "HEAD",
   "allow_dirty_base": true,
   "override_blast_cap": true,
-  "expected_blast_radius": 16,
-  "target_test": "npx vitest run tests/family-variants-builder-and-dekton-swatch-truth.test.ts",
+  "expected_blast_radius": 12,
+  "target_test": "npx vitest run tests/finishes-32-ready-resolve-ghost-conflicts-and-woo-pill.test.ts",
   "allowed_files": [
     ".cursor/phase.lock",
     ".cursor/session-stamp.json",

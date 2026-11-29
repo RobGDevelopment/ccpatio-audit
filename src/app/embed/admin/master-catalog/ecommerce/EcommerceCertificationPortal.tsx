@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity,
   CheckCircle2,
@@ -116,7 +116,10 @@ import AddFamilyVariantModal from "./AddFamilyVariantModal";
 import type { WebsiteFamilyCard } from "@/server/ecommerce/website-families";
 import type { StackLayerPill } from "@/server/ecommerce/executive-stack-health";
 import { formatFinishRepeatScaleLabel } from "@/lib/finish-physical-scale";
-import { miaApprovedState } from "@/server/ecommerce/mia-resolution";
+import {
+  miaApprovedBadge,
+  miaApprovedState,
+} from "@/server/ecommerce/mia-resolution";
 
 type PortalTab = "products" | "finishes" | "intake" | "needs_review" | "sync";
 type StatusFilter = "all" | "spot_check" | "approved";
@@ -211,6 +214,8 @@ const FAMILY_GROUPS = [
   },
 ];
 
+/** Client-side ceiling for a live Woo probe before the badge falls back to an actionable failure. */
+const WOO_PROBE_TIMEOUT_MS = 10_000;
 const IMAGE_ACCEPT = "image/jpeg,image/png,image/webp,.jpg,.png,.webp";
 const MEDIA_ACCEPT = `${IMAGE_ACCEPT},.glb,model/gltf-binary`;
 const FINISH_INPUT =
@@ -875,30 +880,67 @@ export default function EcommerceCertificationPortal({
     | { state: "failed"; reason: string; httpStatus?: number }
   >({ state: "probing" });
 
+  /** Monotonic probe id — only the newest request may write `wooProbe` (no stale overwrites). */
+  const wooProbeRequestRef = useRef(0);
+  const wooProbeInFlightRef = useRef(false);
+  const wooProbeStateRef = useRef<"probing" | "ok" | "failed">("probing");
+  useEffect(() => {
+    wooProbeStateRef.current = wooProbe.state;
+  }, [wooProbe.state]);
+
   const runWooProbe = useCallback(async () => {
+    const requestId = ++wooProbeRequestRef.current;
+    wooProbeInFlightRef.current = true;
     setWooProbe({ state: "probing" });
+    let timer: ReturnType<typeof setTimeout> | undefined;
     try {
-      const result = await testWooConnectionAction();
-      if (result.ok) {
-        setWooProbe({ state: "ok", host: result.host });
-      } else {
-        setWooProbe({
-          state: "failed",
-          reason: result.reason,
-          httpStatus: result.httpStatus,
-        });
+      // Server actions are queued one-at-a-time; never let a slow neighbour pin the badge on
+      // "Checking Woo…" forever — fall back to an actionable failure after 10s.
+      const result = await Promise.race([
+        testWooConnectionAction(),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(
+            () =>
+              reject(
+                new Error(
+                  `Woo probe timed out after ${WOO_PROBE_TIMEOUT_MS / 1000}s — click Test Woo Connection to retry.`,
+                ),
+              ),
+            WOO_PROBE_TIMEOUT_MS,
+          );
+        }),
+      ]);
+      if (requestId === wooProbeRequestRef.current) {
+        if (result.ok) {
+          setWooProbe({ state: "ok", host: result.host });
+        } else {
+          setWooProbe({
+            state: "failed",
+            reason: result.reason,
+            httpStatus: result.httpStatus,
+          });
+        }
       }
       return result;
     } catch (err) {
       const reason = err instanceof Error ? err.message : "Woo probe threw";
-      setWooProbe({ state: "failed", reason, httpStatus: 500 });
+      if (requestId === wooProbeRequestRef.current) {
+        setWooProbe({ state: "failed", reason, httpStatus: 500 });
+      }
       return { ok: false as const, reason };
+    } finally {
+      if (timer) clearTimeout(timer);
+      if (requestId === wooProbeRequestRef.current) wooProbeInFlightRef.current = false;
     }
   }, []);
 
   useEffect(() => {
     if (tab !== "sync") return;
-    void runWooProbe();
+    // Once green (or already probing) never re-flip to "Checking Woo…" on unrelated re-renders /
+    // tab revisits; only the explicit Test Woo Connection / Save & Connect buttons re-probe.
+    if (wooProbeStateRef.current !== "ok" && !wooProbeInFlightRef.current) {
+      void runWooProbe();
+    }
     void getWooConnectionConfigAction(embedToken).then((res) => {
       if (!res.ok) return;
       setWooConnConfig(res.config);
@@ -2605,18 +2647,17 @@ export default function EcommerceCertificationPortal({
                                 missingStorefront,
                                 openConflicts,
                               });
-                              const missingCount = missingStorefront.length + openConflicts;
                               const missingReasons = [
                                 ...(missingStorefront.includes("price") ? ["missing Aluminum MSRP"] : []),
                                 ...(missingStorefront.includes("freight_dims") ? ["missing freight dims/weight"] : []),
                                 ...(openConflicts > 0 ? ["open price/SKU conflict in Needs Review"] : []),
                               ];
-                              const label =
-                                state === "green"
-                                  ? "Mia Approved ✓"
-                                  : state === "amber"
-                                    ? `Approved · Missing (${missingCount})`
-                                    : "Approve";
+                              const badgeInfo = miaApprovedBadge({
+                                state,
+                                missingStorefrontCount: missingStorefront.length,
+                                openConflicts,
+                              });
+                              const label = badgeInfo.label;
                               const className =
                                 state === "green"
                                   ? "bg-emerald-50 border border-emerald-300 text-emerald-900"
@@ -2635,6 +2676,10 @@ export default function EcommerceCertificationPortal({
                                         : "Click to mark Mia Approved"
                                   }
                                   onClick={async () => {
+                                    if (badgeInfo.jumpToNeedsReview) {
+                                      setTab("needs_review");
+                                      return;
+                                    }
                                     const next = !row.miaApproved;
                                     const result = await toggleMiaApproval(row.globalSku, next, embedToken, row.id);
                                     if (!result.ok) {
@@ -3045,6 +3090,9 @@ export default function EcommerceCertificationPortal({
                       setWooConnConfig(res.config);
                       setWooKeyInput("");
                       setWooSecretInput("");
+                      // Supersede any in-flight probe so it cannot overwrite this fresh result.
+                      wooProbeRequestRef.current += 1;
+                      wooProbeInFlightRef.current = false;
                       if (res.probe.ok) {
                         setWooProbe({ state: "ok", host: res.probe.host });
                         const okMsg = `Connected to ${res.probe.host} (encrypted keys saved)`;

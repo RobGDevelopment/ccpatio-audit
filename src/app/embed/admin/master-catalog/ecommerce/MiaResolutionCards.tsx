@@ -327,8 +327,9 @@ export default function MiaResolutionCards({
                   <div className="mt-3 flex items-center gap-3">
                     <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-1 text-[10px] font-medium text-emerald-900 border border-emerald-300">
                       <CheckCircle2 className="h-3 w-3" />
-                      Resolved · Option{" "}
-                      {(item.resolvedChoice ?? "?").toUpperCase()}
+                      {item.resolvedChoice === "keep_both" || item.resolvedChoice === "c"
+                        ? "Resolved · Keep Both"
+                        : `Resolved · Option ${(item.resolvedChoice ?? "?").toUpperCase()}`}
                     </span>
                     <button
                       type="button"

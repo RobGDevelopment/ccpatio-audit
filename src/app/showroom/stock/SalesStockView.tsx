@@ -290,6 +290,20 @@ export function SalesStockView({
     stopBackgroundPolling,
   ]);
 
+  /**
+   * One-shot mount auto-refresh: when the hydrated snapshot is >30m stale
+   * (`badge.shouldQueueBackgroundSync`), quietly queue a background Katana sync so the
+   * "Syncing live Katana stock in background…" pill shows and flips to green on completion.
+   */
+  const autoRefreshFiredRef = useRef(false);
+  useEffect(() => {
+    if (autoRefreshFiredRef.current) return;
+    if (badge.shouldQueueBackgroundSync !== true) return;
+    autoRefreshFiredRef.current = true;
+    void queueBackgroundRefresh();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- intentional one-shot on mount
+  }, []);
+
   const refreshActiveHoldCount = useCallback(async () => {
     try {
       const result = await loadShowroomSalesInventoryAction({

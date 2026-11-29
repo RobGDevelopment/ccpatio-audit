@@ -37,7 +37,36 @@ export const WOO_REQUIRED_GLOBAL_ATTRIBUTES = [
   ...WOO_BUILD_DIM_ATTRIBUTE_NAMES,
 ] as const;
 
-export type ProvisionCheckStatus = "ready" | "needs_fix" | "blocked";
+export type ProvisionCheckStatus = "ready" | "needs_fix" | "blocked" | "install_in_wp_admin";
+
+/** Crisp operator instruction when the WP plugins cannot be installed over REST. */
+export const WP_PLUGIN_INSTALL_DETAIL =
+  "Upload & activate ccpatio-hub-shipping.zip (v1.4.0) in WP Admin → Plugins → Add New, and enable TaxJar in WooCommerce (keep QBO disconnected in TaxJar).";
+
+/**
+ * Pure classifier for Row `TaxJar & APF Bridge Audit`. WordPress `.zip` plugins cannot be
+ * installed over REST, so a missing bridge / TaxJar plugin is `install_in_wp_admin` (amber
+ * "Install in WP Admin"), never the misleading REST "Needs Auto-Fix".
+ */
+export function classifyTaxjarApfBridge(input: {
+  blockedByWpHttp500: boolean;
+  hasBridge: boolean;
+  hasTaxJar: boolean;
+  hasApf: boolean;
+  /** False when `/system_status` could not be read (roster unknown ≠ plugin missing). */
+  rosterRead?: boolean;
+}): { status: ProvisionCheckStatus; detail: string } {
+  if (input.blockedByWpHttp500) return { status: "blocked", detail: "Blocked by WP HTTP 500" };
+  if (input.rosterRead === false) return { status: "needs_fix", detail: "Plugin roster unread" };
+  if (!input.hasBridge || !input.hasTaxJar) {
+    return { status: "install_in_wp_admin", detail: WP_PLUGIN_INSTALL_DETAIL };
+  }
+  if (input.hasApf) return { status: "ready", detail: "Bridge + TaxJar + APF/ACF active" };
+  return {
+    status: "needs_fix",
+    detail: "Bridge + TaxJar active — APF/ACF not detected (PrimeView may still use wc-product-fields)",
+  };
+}
 
 export type ProvisionCheckRow = {
   id:
@@ -629,6 +658,7 @@ export async function runWooStoreProvision(
   }
   let blockedByWpHttp500 = sys.isHtmlFatal || (sys.status >= 500 && !sys.ok);
   let activePlugins: unknown = [];
+  let rosterRead = false;
   let memory = "";
   let maxExec = "";
   let wpVersion = "";
@@ -657,6 +687,7 @@ export async function runWooStoreProvision(
     wpVersion = String(envBlock.wp_version ?? "");
     wooVersion = String(envBlock.version ?? settings.version ?? "");
     activePlugins = root.active_plugins ?? settings.active_plugins ?? [];
+    rosterRead = true;
     checks.push({
       id: "wp_rest_runtime",
       label: "WP REST Runtime",
@@ -775,8 +806,11 @@ export async function runWooStoreProvision(
 
   if (!blockedByWpHttp500) {
     if (!hasBridge) {
-      bridgeStatus = "needs_fix";
-      bridgeDetail = "ccpatio-hub-shipping not in active_plugins — install/activate zip first";
+      // `.zip` plugins cannot be installed over REST — this is a WP Admin task, not an auto-fix.
+      bridgeStatus = rosterRead ? "install_in_wp_admin" : "needs_fix";
+      bridgeDetail = rosterRead
+        ? WP_PLUGIN_INSTALL_DETAIL
+        : "ccpatio-hub-shipping not in active_plugins — install/activate zip first";
     } else {
       const zonesRes = await fetchFn("/shipping/zones");
       const zones = Array.isArray(zonesRes.json) ? zonesRes.json : [];
@@ -1253,27 +1287,19 @@ export async function runWooStoreProvision(
   });
 
   // ── 7. TaxJar & APF ─────────────────────────────────────────────────
-  let taxStatus: ProvisionCheckStatus = blockedByWpHttp500 ? "blocked" : "needs_fix";
-  let taxDetail = blockedByWpHttp500 ? "Blocked by WP HTTP 500" : "Plugin roster unread";
-  if (!blockedByWpHttp500) {
-    if (hasTaxJar && hasApf) {
-      taxStatus = "ready";
-      taxDetail = "TaxJar + APF/ACF active";
-    } else if (hasTaxJar && !hasApf) {
-      taxStatus = "needs_fix";
-      taxDetail = "TaxJar active — APF/ACF not detected (PrimeView may still use wc-product-fields)";
-    } else if (!hasTaxJar && hasApf) {
-      taxStatus = "needs_fix";
-      taxDetail = "APF/ACF present — TaxJar not active (Connect TaxJar manually)";
-    } else {
-      taxStatus = "needs_fix";
-      taxDetail = "TaxJar and APF/ACF not detected in active_plugins";
-    }
-  }
+  const taxClass = classifyTaxjarApfBridge({
+    blockedByWpHttp500,
+    hasBridge,
+    hasTaxJar,
+    hasApf,
+    rosterRead,
+  });
+  const taxStatus: ProvisionCheckStatus = taxClass.status;
+  const taxDetail = taxClass.detail;
 
   checks.push({
     id: "taxjar_apf_active",
-    label: "TaxJar & APF Active Check",
+    label: "TaxJar & APF Bridge Audit",
     status: taxStatus,
     detail: taxDetail,
   });

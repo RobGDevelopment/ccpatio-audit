@@ -129,6 +129,56 @@ export function miaApprovedState(input: {
 
 // ── Helpers ───────────────────────────────────────────────────────
 
+/**
+ * Operator-facing Mia approval pill label.
+ * When Build / Crate / Price are all complete and the ONLY reason the pill is amber is an open
+ * `mia_resolution_items` entry, say so (`Needs Price Review`, click jumps to Needs Review)
+ * instead of the misleading `Approved · Missing (1)`.
+ */
+export function miaApprovedBadge(input: {
+  state: "slate" | "amber" | "green";
+  missingStorefrontCount: number;
+  openConflicts: number;
+}): { label: string; jumpToNeedsReview: boolean } {
+  if (input.state === "green") return { label: "Mia Approved ✓", jumpToNeedsReview: false };
+  if (input.state === "slate") return { label: "Approve", jumpToNeedsReview: false };
+  if (input.openConflicts > 0 && input.missingStorefrontCount === 0) {
+    return { label: "Needs Price Review", jumpToNeedsReview: true };
+  }
+  return {
+    label: `Approved · Missing (${input.missingStorefrontCount + input.openConflicts})`,
+    jumpToNeedsReview: false,
+  };
+}
+
+/**
+ * True when an open Mia conflict is a stale pre-split ghost that can be dismissed with a
+ * non-destructive `keep_both`: the two sides already sit on distinct SKUs (Migration 0067
+ * split the shared global_sku) or both sides quote the identical price.
+ */
+export function isGhostMiaConflict(input: {
+  skuA: string | null | undefined;
+  skuB: string | null | undefined;
+  priceA: number | null | undefined;
+  priceB: number | null | undefined;
+}): { ghost: boolean; reason: "split_distinct_skus" | "identical_prices" | null } {
+  const a = (input.skuA ?? "").trim().toUpperCase();
+  const b = (input.skuB ?? "").trim().toUpperCase();
+  if (a && b && a !== b) return { ghost: true, reason: "split_distinct_skus" };
+  const pa = input.priceA;
+  const pb = input.priceB;
+  if (
+    pa != null &&
+    pb != null &&
+    Number.isFinite(pa) &&
+    Number.isFinite(pb) &&
+    Math.abs(pa - pb) < 0.005
+  ) {
+    return { ghost: true, reason: "identical_prices" };
+  }
+  return { ghost: false, reason: null };
+}
+
 function stripFacingForConflict(sku: string): string {
   return sku.trim().toUpperCase().replace(/-(LS|RS)$/i, "");
 }

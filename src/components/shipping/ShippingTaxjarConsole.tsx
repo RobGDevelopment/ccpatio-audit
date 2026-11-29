@@ -31,7 +31,7 @@ type QuoteResponse = {
   error?: string;
 };
 
-type ProvisionCheckStatus = "ready" | "needs_fix" | "blocked";
+type ProvisionCheckStatus = "ready" | "needs_fix" | "blocked" | "install_in_wp_admin";
 
 type ProvisionCheckRow = {
   id: string;
@@ -62,12 +62,14 @@ const STATUS_STYLES: Record<ProvisionCheckStatus, string> = {
   ready: "bg-emerald-50 text-emerald-900 border border-emerald-300",
   needs_fix: "bg-amber-50 text-amber-950 border border-amber-300",
   blocked: "bg-rose-50 text-rose-900 border border-rose-300",
+  install_in_wp_admin: "bg-amber-50 text-amber-950 border border-amber-300",
 };
 
 const STATUS_LABELS: Record<ProvisionCheckStatus, string> = {
   ready: "Green Ready",
   needs_fix: "Amber Needs Auto-Fix",
   blocked: "Red Blocked by WP HTTP 500",
+  install_in_wp_admin: "Install in WP Admin",
 };
 
 type Harvest3dResponse = {
