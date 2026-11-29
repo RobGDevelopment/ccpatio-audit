@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { X } from "lucide-react";
+import { useEmbedSession } from "@/components/embed/EmbedSessionProvider";
 import {
   buildWooDiagnosticReportAction,
   getExecutiveStackHealthAction,
@@ -46,8 +47,9 @@ export default function ExecutiveStackHealthStrip({
   onDrawerAction,
   drawerExtras,
 }: Props) {
+  const { embedToken } = useEmbedSession();
   const [layers, setLayers] = useState<StackLayerPill[]>(
-    () => initialLayers ?? probeFailedStackLayers("Probing full stack…"),
+    () => initialLayers ?? probeFailedStackLayers("Checking live stack…"),
   );
   const [loading, setLoading] = useState(!initialLayers?.length);
   const [busy, setBusy] = useState<string | null>(null);
@@ -57,7 +59,7 @@ export default function ExecutiveStackHealthStrip({
   const refresh = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await getExecutiveStackHealthAction();
+      const res = await getExecutiveStackHealthAction(embedToken);
       if (res.ok) {
         setLayers(res.health.layers);
       } else {
@@ -70,7 +72,7 @@ export default function ExecutiveStackHealthStrip({
     } finally {
       setLoading(false);
     }
-  }, [onToast]);
+  }, [embedToken, onToast]);
 
   useEffect(() => {
     void refresh();

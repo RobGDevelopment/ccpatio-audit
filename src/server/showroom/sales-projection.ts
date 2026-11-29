@@ -569,30 +569,53 @@ export function projectShowroomSalesView(
     });
   }
 
-  let filtered = cards;
+  const filtered = filterProjectedSalesCards(cards, {
+    tab: input.tab,
+    inStockOnly: input.inStockOnly,
+    query: input.query,
+  });
 
-  if (input.tab === "active_holds") {
+  return filtered.sort(
+    (a, b) =>
+      a.name.localeCompare(b.name, undefined, { sensitivity: "base" }) ||
+      a.sku.localeCompare(b.sku),
+  );
+}
+
+/** Shared pure tab + stock + search filter used by both projection and tab badge counts. */
+export function filterProjectedSalesCards(
+  cards: readonly SalesStockCard[],
+  opts: {
+    tab?: ShowroomSalesTab | null;
+    inStockOnly?: boolean;
+    query?: string;
+    ecommerceWebsiteOnly?: boolean;
+  },
+): SalesStockCard[] {
+  let filtered = [...cards];
+
+  if (opts.tab === "active_holds") {
     filtered = filtered.filter((c) => c.heldQty > 0);
-  } else if (input.tab === "mto_catalog") {
+  } else if (opts.tab === "mto_catalog") {
     filtered = filtered.filter(
       (c) =>
         c.salesTab === "mto_catalog" ||
         c.salesTab === "floor_ready" ||
         isMtoCatalogSku(c.sku, c.name, c.category),
     );
-  } else if (input.tab) {
+  } else if (opts.tab) {
     filtered = filtered.filter((c) => {
-      if (c.salesTab === input.tab) return true;
+      if (c.salesTab === opts.tab) return true;
       // Dekton with active holds always visible on Dekton tab.
       if (
-        input.tab === "dekton" &&
+        opts.tab === "dekton" &&
         c.forceVisibleDueToHold &&
         isDektonSku(c.sku, c.category, c.name, c.itemType)
       ) {
         return true;
       }
       // Floor: genuine FIN-* with available > 0 OR an active hold (never job placeholders).
-      if (input.tab === "floor_ready" && c.forceVisibleDueToHold && c.salesTab === "floor_ready") {
+      if (opts.tab === "floor_ready" && c.forceVisibleDueToHold && c.salesTab === "floor_ready") {
         return true;
       }
       return false;
@@ -602,16 +625,20 @@ export function projectShowroomSalesView(
   }
 
   // Hard purge job/one-off placeholders from floor even if a hold somehow attached.
-  if (input.tab === "floor_ready") {
+  if (opts.tab === "floor_ready") {
     filtered = filtered.filter((c) => !isInternalJobOrOneOff(c.sku, c.name));
   }
 
-  const inStockOnly = input.inStockOnly ?? false;
+  const inStockOnly = opts.inStockOnly ?? false;
   if (inStockOnly) {
     filtered = filtered.filter((c) => c.available > 0 || c.forceVisibleDueToHold);
   }
 
-  const needle = input.query?.trim().toLowerCase() ?? "";
+  if (opts.ecommerceWebsiteOnly) {
+    filtered = filtered.filter((c) => c.ecommerceCertified === true);
+  }
+
+  const needle = opts.query?.trim().toLowerCase() ?? "";
   if (needle) {
     filtered = filtered.filter(
       (c) =>
@@ -621,11 +648,7 @@ export function projectShowroomSalesView(
     );
   }
 
-  return filtered.sort(
-    (a, b) =>
-      a.name.localeCompare(b.name, undefined, { sensitivity: "base" }) ||
-      a.sku.localeCompare(b.sku),
-  );
+  return filtered;
 }
 
 /** Build Order Desk deep-link preserving embed auth params (never 401 in iframe). */

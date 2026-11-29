@@ -86,50 +86,74 @@ export async function readShowroomSnapshotFromHub(): Promise<HubShowroomSnapshot
   };
 }
 
-async function upsertSnapshotRows(
+export const SNAPSHOT_UPSERT_CHUNK_SIZE = 400;
+
+export async function upsertSnapshotRows(
   rows: KatanaInventoryRow[],
   now: Date,
 ): Promise<void> {
   if (rows.length === 0) return;
   const db = getDb();
-  const chunkSize = 250;
-  for (let i = 0; i < rows.length; i += chunkSize) {
-    const chunk = rows.slice(i, i + chunkSize);
-    await db
-      .insert(katana_showroom_snapshot)
-      .values(
-        chunk.map((row) => ({
-          variant_id: row.variantId,
-          location_id: row.locationId ?? 0,
-          sku: row.sku,
-          name: row.name,
-          item_type: row.itemType,
-          category: row.category,
-          uom: row.uom,
-          location_name: row.locationName,
-          in_stock: String(row.inStock),
-          committed: String(row.committed),
-          expected: String(row.expected),
-          available: String(row.available),
-          updated_at: now,
-        })),
+  // Deduplicate within the batch so ON CONFLICT DO UPDATE never hits the same key twice in one statement.
+  const deduped = new Map<string, KatanaInventoryRow>();
+  for (const row of rows) {
+    deduped.set(`${row.variantId}:${row.locationId ?? -1}`, row);
+  }
+  const uniqueRows = [...deduped.values()];
+
+  for (let i = 0; i < uniqueRows.length; i += SNAPSHOT_UPSERT_CHUNK_SIZE) {
+    const chunk = uniqueRows.slice(i, i + SNAPSHOT_UPSERT_CHUNK_SIZE);
+    const valuesSql = sql.join(
+      chunk.map(
+        (row) => sql`(
+          ${row.variantId},
+          ${row.locationId ?? null},
+          ${row.sku},
+          ${row.name},
+          ${row.itemType},
+          ${row.category ?? null},
+          ${row.uom ?? null},
+          ${row.locationName},
+          ${String(row.inStock)},
+          ${String(row.committed)},
+          ${String(row.expected)},
+          ${String(row.available)},
+          ${now}
+        )`,
+      ),
+      sql`, `,
+    );
+    await db.execute(sql`
+      INSERT INTO "katana_showroom_snapshot" (
+        "variant_id",
+        "location_id",
+        "sku",
+        "name",
+        "item_type",
+        "category",
+        "uom",
+        "location_name",
+        "in_stock",
+        "committed",
+        "expected",
+        "available",
+        "updated_at"
       )
-      .onConflictDoUpdate({
-        target: [katana_showroom_snapshot.variant_id, katana_showroom_snapshot.location_id],
-        set: {
-          sku: sql`excluded.sku`,
-          name: sql`excluded.name`,
-          item_type: sql`excluded.item_type`,
-          category: sql`excluded.category`,
-          uom: sql`excluded.uom`,
-          location_name: sql`excluded.location_name`,
-          in_stock: sql`excluded.in_stock`,
-          committed: sql`excluded.committed`,
-          expected: sql`excluded.expected`,
-          available: sql`excluded.available`,
-          updated_at: sql`excluded.updated_at`,
-        },
-      });
+      VALUES ${valuesSql}
+      ON CONFLICT ("variant_id", COALESCE("location_id", -1))
+      DO UPDATE SET
+        "sku" = excluded."sku",
+        "name" = excluded."name",
+        "item_type" = excluded."item_type",
+        "category" = excluded."category",
+        "uom" = excluded."uom",
+        "location_name" = excluded."location_name",
+        "in_stock" = excluded."in_stock",
+        "committed" = excluded."committed",
+        "expected" = excluded."expected",
+        "available" = excluded."available",
+        "updated_at" = excluded."updated_at"
+    `);
   }
 }
 
@@ -520,6 +544,10 @@ export async function ensureShowroomSnapshotTables(): Promise<void> {
   await db.execute(sql`
     CREATE UNIQUE INDEX IF NOT EXISTS "katana_showroom_snapshot_variant_loc_uidx"
       ON "katana_showroom_snapshot" ("variant_id", "location_id")
+  `);
+  await db.execute(sql`
+    CREATE UNIQUE INDEX IF NOT EXISTS "katana_showroom_snapshot_variant_loc_coalesce_uidx"
+      ON "katana_showroom_snapshot" ("variant_id", COALESCE("location_id", -1))
   `);
   await db.execute(sql`
     CREATE INDEX IF NOT EXISTS "katana_showroom_snapshot_sku_idx"

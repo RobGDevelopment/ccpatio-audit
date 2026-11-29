@@ -22,6 +22,7 @@ import { FacetPicker } from "./FacetPicker";
 import { InventoryCard } from "./InventoryCard";
 import type { ViewMode } from "./ViewModeToggle";
 import { ViewModeToggle } from "./ViewModeToggle";
+import { sanitizeShowroomSyncWarning } from "@/server/stock/hub-sync-freshness";
 
 const VIEW_MODE_KEY = "ccpatio.showroom.viewMode";
 
@@ -253,24 +254,35 @@ export function LiveStockView({
         }
         if (id !== request.current) return;
         if (!result.ok) {
-          setErrorBanner(result.error);
-          if (!rows.length) setMessage(result.error);
+          const safe = sanitizeShowroomSyncWarning(result.error);
+          if (safe) {
+            setErrorBanner(safe);
+            if (!rows.length) setMessage(safe);
+          } else {
+            setErrorBanner(null);
+          }
           return;
         }
         setRows(result.rows);
         setSyncedAt(result.syncedAt);
         setStale(result.stale);
+        const safeWarn = sanitizeShowroomSyncWarning(result.warning);
         setMessage(
           result.rows.length === 0
             ? "Nothing in Katana inventory for this filter."
-            : result.warning,
+            : safeWarn,
         );
-        setErrorBanner(result.warning && result.stale ? result.warning : null);
+        setErrorBanner(safeWarn && result.stale ? safeWarn : null);
       } catch (error: unknown) {
         if (id !== request.current) return;
         const msg = error instanceof Error ? error.message : "Could not read Katana.";
-        setErrorBanner(msg);
-        setMessage(msg);
+        const safe = sanitizeShowroomSyncWarning(msg);
+        if (safe) {
+          setErrorBanner(safe);
+          setMessage(safe);
+        } else {
+          setErrorBanner(null);
+        }
       }
     },
     [embedToken, embedFetch, rows.length],

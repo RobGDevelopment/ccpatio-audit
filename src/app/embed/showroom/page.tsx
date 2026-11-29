@@ -6,6 +6,7 @@ import { loadShowroomSalesInventory } from "@/server/showroom/stock";
 import {
   SHOWROOM_DEFAULT_SALES_TAB,
   type SalesStockCard,
+  type ShowroomSalesTab,
 } from "@/server/showroom/sales-projection";
 
 export const dynamic = "force-dynamic";
@@ -29,6 +30,8 @@ export default async function EmbedShowroomPage({
 
   let initialCards: SalesStockCard[] = [];
   let initialSyncedAt: string | null = null;
+  let initialTabCounts: Partial<Record<ShowroomSalesTab, number>> | undefined;
+  let initialCertifiedCount: number | undefined;
   try {
     const snapshot = await loadShowroomSalesInventory({
       tab: SHOWROOM_DEFAULT_SALES_TAB,
@@ -37,6 +40,8 @@ export default async function EmbedShowroomPage({
     if (snapshot.ok) {
       initialCards = snapshot.cards;
       initialSyncedAt = snapshot.syncedAt;
+      initialTabCounts = snapshot.tabCounts;
+      initialCertifiedCount = snapshot.certifiedTotalCount;
     }
   } catch {
     // Client reload still available.
@@ -49,6 +54,8 @@ export default async function EmbedShowroomPage({
           initialCards={initialCards}
           initialSyncedAt={initialSyncedAt}
           initialTab={SHOWROOM_DEFAULT_SALES_TAB}
+          initialTabCounts={initialTabCounts}
+          initialCertifiedCount={initialCertifiedCount}
           featureFlags={featureFlags}
           ghlUserId={actor.ghlUserId}
           ghlUserEmail={actor.ghlUserEmail}

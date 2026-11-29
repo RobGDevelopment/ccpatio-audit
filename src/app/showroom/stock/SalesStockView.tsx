@@ -20,6 +20,7 @@ import {
 } from "@/server/showroom/sales-projection";
 import {
   resolveHubSyncBadge,
+  sanitizeShowroomSyncWarning,
   type HubSyncBadge,
   type HubSyncBadgeTone,
 } from "@/server/stock/hub-sync-freshness";
@@ -65,6 +66,8 @@ export function SalesStockView({
   initialCards,
   initialSyncedAt,
   initialTab = SHOWROOM_DEFAULT_SALES_TAB,
+  initialTabCounts,
+  initialCertifiedCount,
   featureFlags: featureFlagsProp,
   ghlUserId,
   ghlUserEmail,
@@ -72,6 +75,8 @@ export function SalesStockView({
   initialCards?: SalesStockCard[];
   initialSyncedAt?: string | null;
   initialTab?: ShowroomSalesTab;
+  initialTabCounts?: Partial<Record<ShowroomSalesTab, number>>;
+  initialCertifiedCount?: number;
   featureFlags?: ShowroomFeatureFlags;
   ghlUserId?: string;
   ghlUserEmail?: string;
@@ -87,11 +92,18 @@ export function SalesStockView({
   const [inStockOnly, setInStockOnly] = useState(true);
   const [ecommerceWebsiteOnly, setEcommerceWebsiteOnly] = useState(false);
   const [cards, setCards] = useState<SalesStockCard[]>(initialCards ?? []);
+  const [tabCounts, setTabCounts] = useState<Partial<Record<ShowroomSalesTab, number>>>(
+    initialTabCounts ?? {},
+  );
+  const [certifiedCount, setCertifiedCount] = useState<number | null>(
+    initialCertifiedCount ?? null,
+  );
   const [message, setMessage] = useState<string | null>(null);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
   const [syncedAt, setSyncedAt] = useState<string | null>(initialSyncedAt ?? null);
   const [badge, setBadge] = useState<HubSyncBadge>(() => resolveHubSyncBadge(initialSyncedAt ?? null));
   const [refreshing, setRefreshing] = useState(false);
+  const [backgroundSyncing, setBackgroundSyncing] = useState(false);
   const [viewMode, setViewMode] = useState<ViewMode>("grid");
   const [salesperson, setSalesperson] = useState<string | null>(null);
   const [holdActorError, setHoldActorError] = useState<string | null>(null);
@@ -102,6 +114,71 @@ export function SalesStockView({
   const [pending, startTransition] = useTransition();
   const request = useRef(0);
   const hydrated = useRef(false);
+  const pollTimerRef = useRef<number | null>(null);
+  const latestFilterRef = useRef({
+    tab,
+    inStockOnly,
+    query,
+    ecommerceWebsiteOnly,
+  });
+  latestFilterRef.current = { tab, inStockOnly, query, ecommerceWebsiteOnly };
+
+  const stopBackgroundPolling = useCallback(() => {
+    if (pollTimerRef.current !== null && typeof window !== "undefined") {
+      window.clearInterval(pollTimerRef.current);
+      pollTimerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => () => stopBackgroundPolling(), [stopBackgroundPolling]);
+
+  const startBackgroundPolling = useCallback(
+    (baselineSyncedAt: string | null) => {
+      if (typeof window === "undefined") return;
+      stopBackgroundPolling();
+      setBackgroundSyncing(true);
+      const startedAt = Date.now();
+      pollTimerRef.current = window.setInterval(() => {
+        if (Date.now() - startedAt >= 90_000) {
+          stopBackgroundPolling();
+          setBackgroundSyncing(false);
+          setRefreshing(false);
+          return;
+        }
+        const cur = latestFilterRef.current;
+        void loadShowroomSalesInventoryAction({
+          embedToken,
+          tab: cur.tab,
+          inStockOnly:
+            cur.tab === "mto_catalog" || cur.tab === "active_holds" ? false : cur.inStockOnly,
+          ecommerceWebsiteOnly: cur.ecommerceWebsiteOnly,
+          query: cur.query,
+        })
+          .then((res) => {
+            if (!res.ok) return;
+            const nextBadge = res.badge ?? resolveHubSyncBadge(res.syncedAt);
+            const advanced = Boolean(
+              res.syncedAt && baselineSyncedAt && res.syncedAt !== baselineSyncedAt,
+            );
+            if (advanced || nextBadge.tone === "green") {
+              setCards(res.cards);
+              setTabCounts(res.tabCounts ?? {});
+              if (typeof res.certifiedTotalCount === "number") {
+                setCertifiedCount(res.certifiedTotalCount);
+              }
+              setSyncedAt(res.syncedAt);
+              setBadge(nextBadge);
+              setErrorBanner(null);
+              stopBackgroundPolling();
+              setBackgroundSyncing(false);
+              setRefreshing(false);
+            }
+          })
+          .catch(() => undefined);
+      }, 6_000);
+    },
+    [embedToken, stopBackgroundPolling],
+  );
 
   useEffect(() => {
     setInStockOnly(IN_STOCK_DEFAULT_TABS.has(tab));
@@ -132,13 +209,24 @@ export function SalesStockView({
         });
         if (id !== request.current) return;
         if (!result.ok) {
-          setErrorBanner(result.error);
-          setMessage(result.error);
+          const safeErr = sanitizeShowroomSyncWarning(result.error);
+          if (safeErr) {
+            setErrorBanner(safeErr);
+            setMessage(safeErr);
+          } else {
+            setErrorBanner(null);
+          }
           return;
         }
         setCards(result.cards);
+        setTabCounts(result.tabCounts ?? {});
+        if (typeof result.certifiedTotalCount === "number") {
+          setCertifiedCount(result.certifiedTotalCount);
+        }
         setSyncedAt(result.syncedAt);
-        setBadge(result.badge ?? resolveHubSyncBadge(result.syncedAt));
+        const nextBadge = result.badge ?? resolveHubSyncBadge(result.syncedAt);
+        setBadge(nextBadge);
+        const safeWarn = sanitizeShowroomSyncWarning(result.warning);
         setMessage(
           result.cards.length === 0
             ? nextTab === "active_holds"
@@ -146,38 +234,61 @@ export function SalesStockView({
               : nextTab === "floor_ready"
                 ? null
                 : "Nothing matches this sales tab."
-            : result.warning,
+            : safeWarn,
         );
-        // Never surface raw rate-limit developer strings; badge status carries staleness.
+        if (result.backgroundSyncQueued && nextBadge.tone !== "green") {
+          startBackgroundPolling(result.syncedAt);
+        }
+        // Never surface raw rate-limit or timeout developer strings; badge status carries staleness.
         setErrorBanner(null);
       } catch (error: unknown) {
         if (id !== request.current) return;
-        const msg = error instanceof Error ? error.message : "Could not load sales inventory.";
-        setErrorBanner(msg);
-        setMessage(msg);
+        const raw = error instanceof Error ? error.message : "Could not load sales inventory.";
+        const safeErr = sanitizeShowroomSyncWarning(raw);
+        if (safeErr) {
+          setErrorBanner(safeErr);
+          setMessage(safeErr);
+        } else {
+          setErrorBanner(null);
+        }
       }
     },
-    [embedToken, tab, inStockOnly, ecommerceWebsiteOnly, query],
+    [embedToken, tab, inStockOnly, ecommerceWebsiteOnly, query, startBackgroundPolling],
   );
 
   const ecommerceWebsiteCount = useMemo(
-    () => cards.filter((c) => c.ecommerceCertified).length,
-    [cards],
+    () => certifiedCount ?? cards.filter((c) => c.ecommerceCertified).length,
+    [certifiedCount, cards],
   );
 
   const queueBackgroundRefresh = useCallback(async () => {
     // Snapshot already fresh (<30m) — never leave a stuck "Updating…" beside Green.
     if (badge.tone === "green" && !badge.shouldQueueBackgroundSync) return;
     setRefreshing(true);
+    setErrorBanner(null);
+    startBackgroundPolling(syncedAt);
     try {
       await embedFetch("/api/katana/showroom-inventory", { method: "POST" });
       await reload(tab, inStockOnly, query, ecommerceWebsiteOnly);
+      stopBackgroundPolling();
+      setBackgroundSyncing(false);
     } catch {
-      // Hub reload still available; badge already shows stale state.
+      // Background polling continues up to 90s; never flash raw timeout banners.
     } finally {
       setRefreshing(false);
     }
-  }, [embedFetch, reload, tab, inStockOnly, ecommerceWebsiteOnly, query, badge]);
+  }, [
+    embedFetch,
+    reload,
+    tab,
+    inStockOnly,
+    ecommerceWebsiteOnly,
+    query,
+    badge,
+    syncedAt,
+    startBackgroundPolling,
+    stopBackgroundPolling,
+  ]);
 
   const refreshActiveHoldCount = useCallback(async () => {
     try {
@@ -260,7 +371,10 @@ export function SalesStockView({
     };
   }, [cards, embedToken]);
 
-  const visible = useMemo(() => cards, [cards]);
+  const visible = useMemo(
+    () => (ecommerceWebsiteOnly ? cards.filter((c) => c.ecommerceCertified === true) : cards),
+    [cards, ecommerceWebsiteOnly],
+  );
 
   const mtoHref = useMemo(
     () =>
@@ -276,6 +390,10 @@ export function SalesStockView({
   const showOrderDeskCta = flags.enableOrderDeskCta && flags.enableMtoCatalog;
 
   function tabLabel(key: ShowroomSalesTab): string {
+    const serverCount = tabCounts[key];
+    if (typeof serverCount === "number" && Number.isFinite(serverCount)) {
+      return `${SHOWROOM_SALES_TAB_LABELS[key]} (${serverCount})`;
+    }
     if (key === "active_holds") {
       return activeHoldCount > 0
         ? `${SHOWROOM_SALES_TAB_LABELS[key]} (${activeHoldCount})`
@@ -314,7 +432,16 @@ export function SalesStockView({
                   {refreshing ? "Syncing…" : "Refresh"}
                 </button>
               ) : null}
-              {pending && !(badge.tone === "green" && !badge.shouldQueueBackgroundSync) ? (
+              {backgroundSyncing ? (
+                <span
+                  data-testid="katana-background-sync-pill"
+                  className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white px-3 py-1 text-[11px] font-medium text-slate-600"
+                >
+                  <span className="h-2 w-2 animate-pulse rounded-full bg-amber-400" aria-hidden="true" />
+                  Syncing live Katana stock in background…
+                </span>
+              ) : null}
+              {pending && !backgroundSyncing && !(badge.tone === "green" && !badge.shouldQueueBackgroundSync) ? (
                 <span className="text-[11px] text-slate-500">Updating…</span>
               ) : null}
             </div>

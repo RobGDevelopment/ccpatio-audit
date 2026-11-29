@@ -159,6 +159,7 @@ type Props = {
   /** SSR-hydrated Storefront Add-Ons catalog. */
   initialAddons?: StorefrontAddonView[];
   onAddonsChange?: (next: StorefrontAddonView[]) => void;
+  onRetryListings?: () => void;
 };
 
 const FAMILY_GROUPS = [
@@ -736,6 +737,7 @@ export default function EcommerceCertificationPortal({
   initialMiaResolutions,
   initialAddons,
   onAddonsChange,
+  onRetryListings,
 }: Props) {
   const { embedToken } = useEmbedSession();
   const [tab, setTab] = useState<PortalTab>("products");
@@ -2179,7 +2181,22 @@ export default function EcommerceCertificationPortal({
                 }}
               />
             ) : listingsError ? (
-              <p className="rounded-lg bg-rose-50 border border-rose-300 p-3 text-sm text-rose-900">{listingsError}</p>
+              <div
+                data-testid="portal-listings-error"
+                className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-rose-300 bg-white px-4 py-3 text-sm text-slate-900 shadow-sm"
+              >
+                <span className="font-medium text-rose-800">{listingsError}</span>
+                {onRetryListings ? (
+                  <button
+                    type="button"
+                    data-testid="portal-listings-retry"
+                    onClick={onRetryListings}
+                    className="rounded-lg border border-slate-300 bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-slate-800"
+                  >
+                    Retry
+                  </button>
+                ) : null}
+              </div>
             ) : listingsLoading && listings.length === 0 ? (
               <div className="flex items-center gap-2 py-16 text-sm text-slate-700">
                 <Loader2 className="h-4 w-4 animate-spin" /> Loading products…

@@ -80,6 +80,8 @@ export type InventoryMediaListing = {
   katanaVariantId: number | null;
   /** finished_goods_catalog.image_url for this listing (when set). */
   catalogImageUrl: string | null;
+  /** Mia Phase 1 approval flag; omitted in legacy unit fixtures (defaults true when omitted). */
+  miaApproved?: boolean;
 };
 
 export type InventoryMediaContextInput = {
@@ -92,6 +94,10 @@ export type InventoryMediaContextInput = {
   skuAliases: Array<{ alias: string; canonical: string }>;
   listings: InventoryMediaListing[];
   explicitMatches?: ExplicitKatanaMatchInput[];
+  /** Active ecommerce_storefront_addons SKUs / matched Katana SKUs. */
+  activeAddonSkus?: string[];
+  /** Active ecommerce_storefront_addons katana_variant_id values. */
+  activeAddonVariantIds?: number[];
 };
 
 type CatalogEntry = { imageUrl?: string; name?: string };
@@ -107,6 +113,7 @@ export type InventoryMediaContext = {
   finishBySku: Map<string, FinishMediaRecord>;
   finishByKey: Map<string, FinishMediaRecord>;
   finishByMillCode: Map<string, FinishMediaRecord>;
+  legacyFinishBySku: Map<string, FinishMediaRecord>;
   nameIndex: NameEntry[];
   aliasToCanonical: Map<string, string>;
   canonicalToAliases: Map<string, string[]>;
@@ -116,6 +123,8 @@ export type InventoryMediaContext = {
   familyImageByKey: Map<string, { url: string; sku: string }>;
   explicitMatchByVariant: Map<number, ExplicitKatanaMatchInput>;
   explicitMatchByKatanaSku: Map<string, ExplicitKatanaMatchInput>;
+  activeAddonSkus: Set<string>;
+  activeAddonVariantIds: Set<number>;
 };
 
 /** Spec regex for mill codes embedded in Katana names/SKUs. */
@@ -228,11 +237,17 @@ export function buildInventoryMediaContext(
   const finishBySku = new Map<string, FinishMediaRecord>();
   const finishByKey = new Map<string, FinishMediaRecord>();
   const finishByMillCode = new Map<string, FinishMediaRecord>();
+  const legacyFinishBySku = new Map<string, FinishMediaRecord>();
   const activeFinishes: FinishMediaRecord[] = [];
   for (const f of input.finishes) {
-    if (!isActiveEcommerceFinishAsset({ sku: f.sku, uploaded_by: f.uploadedBy })) continue;
+    const upperSku = f.sku.trim().toUpperCase();
+    const resolvedCanonical = resolveEcommerceFinishSku(upperSku) ?? upperSku;
+    if (!isActiveEcommerceFinishAsset({ sku: f.sku, uploaded_by: f.uploadedBy }) || !isEcommerce32FinishSku(resolvedCanonical)) {
+      legacyFinishBySku.set(upperSku, f);
+      continue;
+    }
     activeFinishes.push(f);
-    finishBySku.set(f.sku.trim().toUpperCase(), f);
+    finishBySku.set(upperSku, f);
     for (const k of finishSkuLookupKeys(f.sku)) {
       if (!finishByKey.has(k)) finishByKey.set(k, f);
     }
@@ -339,11 +354,19 @@ export function buildInventoryMediaContext(
     }
   }
 
+  const activeAddonSkus = new Set<string>(
+    (input.activeAddonSkus ?? []).map((s) => s.trim().toUpperCase()).filter(Boolean),
+  );
+  const activeAddonVariantIds = new Set<number>(
+    (input.activeAddonVariantIds ?? []).filter((id) => Number.isFinite(id) && id > 0),
+  );
+
   return {
     catalogBySku,
     finishBySku,
     finishByKey,
     finishByMillCode,
+    legacyFinishBySku,
     nameIndex,
     aliasToCanonical,
     canonicalToAliases,
@@ -353,7 +376,21 @@ export function buildInventoryMediaContext(
     familyImageByKey,
     explicitMatchByVariant,
     explicitMatchByKatanaSku,
+    activeAddonSkus,
+    activeAddonVariantIds,
   };
+}
+
+function isCanonical32Finish(sku: string | null | undefined): boolean {
+  if (!sku) return false;
+  const upper = sku.trim().toUpperCase();
+  if (isEcommerce32FinishSku(upper)) return true;
+  const resolved = resolveEcommerceFinishSku(upper);
+  return Boolean(resolved && isEcommerce32FinishSku(resolved));
+}
+
+function isCertifiedListing(listing: InventoryMediaListing | undefined): boolean {
+  return Boolean(listing && listing.miaApproved !== false);
 }
 
 type FinishMatch = {
@@ -519,12 +556,14 @@ export function resolveInventoryMedia(
       vendorMillCode:
         explicitFinish?.sourceFilename?.trim() || (explicitDef ? explicitDef.sku : null) || null,
       ecommerceCertified: Boolean(
-        explicitFinish ||
-          explicitListing ||
-          explicitDef ||
-          isEcommerce32FinishSku(hubUpper) ||
-          (bridgedExplicit && isEcommerce32FinishSku(bridgedExplicit)) ||
-          explicitCatalog?.imageUrl,
+        isCanonical32Finish(hubUpper) ||
+          isCanonical32Finish(bridgedExplicit) ||
+          isCanonical32Finish(explicitFinish?.sku) ||
+          isCanonical32Finish(explicitDef?.sku) ||
+          isCertifiedListing(explicitListing) ||
+          ctx.activeAddonSkus.has(hubUpper) ||
+          ctx.activeAddonSkus.has(upper) ||
+          (input.variantId != null && ctx.activeAddonVariantIds.has(input.variantId)),
       ),
       matchKey: `explicit_match:${hubUpper}`,
       matchKind: "explicit_match",
@@ -539,13 +578,16 @@ export function resolveInventoryMedia(
     ctx.catalogBySku.get(upper) ??
     (listing ? ctx.catalogBySku.get(listing.globalSku.trim().toUpperCase()) : undefined);
 
-  const ownImage = catalog?.imageUrl || input.imageUrl?.trim() || null;
+  const legacyFinish = ctx.legacyFinishBySku.get(upper);
+  const legacyFinishThumb = legacyFinish?.thumb?.trim() || legacyFinish?.texture?.trim() || null;
+  const legacyFinishTexture = legacyFinish?.texture?.trim() || legacyFinishThumb;
+  const ownImage = catalog?.imageUrl || legacyFinishThumb || input.imageUrl?.trim() || null;
 
   // Legacy showroom finishes: keep real showroom name + own photo only — never certify.
   if (isLegacyShowroomFinishSku(upper)) {
     return {
       imageUrl: ownImage,
-      fullResImageUrl: ownImage,
+      fullResImageUrl: legacyFinishTexture ?? ownImage,
       name: catalog?.name || (inputName ? storefrontDisplayTitle(inputName) || inputName : undefined),
       vendorMillCode: null,
       ecommerceCertified: false,
@@ -578,7 +620,7 @@ export function resolveInventoryMedia(
   if (!matchKey && resolvedCatalog?.imageUrl) matchKey = `catalog:${upper}`;
 
   const resolvedOwnImage =
-    resolvedCatalog?.imageUrl || input.imageUrl?.trim() || null;
+    resolvedCatalog?.imageUrl || legacyFinishThumb || input.imageUrl?.trim() || null;
 
   // Website Family sibling inheritance — only for furniture rows with no image of their own.
   let siblingImage: string | null = null;
@@ -601,7 +643,8 @@ export function resolveInventoryMedia(
   const thumb = isFurnitureSku(upper)
     ? resolvedOwnImage || finishImage || siblingImage || null
     : finishImage || resolvedOwnImage || siblingImage || null;
-  const fullRes = finish?.texture?.trim() || resolvedCatalog?.imageUrl || thumb;
+  const fullRes =
+    finish?.texture?.trim() || resolvedCatalog?.imageUrl || legacyFinishTexture || thumb;
 
   const canonicalName =
     (finish?.displayName?.trim()
@@ -619,11 +662,13 @@ export function resolveInventoryMedia(
   const vendorMillCode = finish?.sourceFilename?.trim() || (def ? def.sku : null) || null;
 
   const ecommerceCertified = Boolean(
-    finish ||
-      listing ||
-      def ||
-      (bridged && isEcommerce32FinishSku(bridged)) ||
-      isEcommerce32FinishSku(upper),
+    isCanonical32Finish(finish?.sku) ||
+      isCanonical32Finish(def?.sku) ||
+      isCanonical32Finish(bridged) ||
+      isCanonical32Finish(upper) ||
+      isCertifiedListing(listing) ||
+      ctx.activeAddonSkus.has(upper) ||
+      (input.variantId != null && ctx.activeAddonVariantIds.has(input.variantId)),
   );
 
   return {

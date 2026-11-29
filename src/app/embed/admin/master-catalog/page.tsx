@@ -13,7 +13,6 @@ import {
 import ExecutiveAuthGate from "./ecommerce/ExecutiveAuthGate";
 import MasterCatalogClient from "./MasterCatalogClient";
 import {
-  getExecutiveStackHealthAction,
   listFinishAssetsForPortal,
   listFinishIntakeAction,
   listOpenMiaResolutions,
@@ -57,37 +56,43 @@ export default async function MasterCatalogPage({
   }
 
   let initialAssets: FinishAssetView[] = [];
-  let initialStackLayers: StackLayerPill[] = probeFailedStackLayers("Probing full stack…");
+  const initialStackLayers: StackLayerPill[] = probeFailedStackLayers("Checking live stack…");
 
   let initialIntake: FinishIntakeView[] = [];
   let initialMiaResolutions: MiaResolutionRow[] = [];
   let initialAddons: StorefrontAddonView[] = [];
 
-  const [finishes, stack, intake, miaRes, addonsRes] = await Promise.all([
-    listFinishAssetsForPortal().catch(() => null),
-    getExecutiveStackHealthAction().catch(() => null),
-    // Also runs the powder Gray/Beige/Bronze soft-patch. On failure the portal re-fetches
-    // client-side and surfaces the error in Tab 1 (initialIntake stays empty).
-    listFinishIntakeAction().catch(() => null),
-    listOpenMiaResolutions().catch(() => null),
-    listStorefrontAddonsAction().catch(() => null),
+  const SSR_TIMEOUT_MS = 4_000;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const ssrLoad = Promise.all([
+    listFinishAssetsForPortal(auth.embedToken, { readOnly: true }).catch(() => null),
+    listFinishIntakeAction({ embedToken: auth.embedToken, readOnly: true }).catch(() => null),
+    listOpenMiaResolutions(auth.embedToken).catch(() => null),
+    listStorefrontAddonsAction(auth.embedToken).catch(() => null),
   ]);
-  if (finishes && finishes.ok) {
-    initialAssets = finishes.assets;
+  const ssrTimeout = new Promise<null>((resolve) => {
+    timer = setTimeout(() => resolve(null), SSR_TIMEOUT_MS);
+  });
+  let ssrResult: Awaited<typeof ssrLoad> | null = null;
+  try {
+    ssrResult = await Promise.race([ssrLoad, ssrTimeout]);
+  } finally {
+    if (timer) clearTimeout(timer);
   }
-  if (intake && intake.ok) {
-    initialIntake = intake.items;
-  }
-  if (miaRes && miaRes.ok) {
-    initialMiaResolutions = miaRes.items;
-  }
-  if (addonsRes && addonsRes.ok) {
-    initialAddons = addonsRes.addons;
-  }
-  if (stack && stack.ok) {
-    initialStackLayers = stack.health.layers;
-  } else {
-    initialStackLayers = probeFailedStackLayers();
+  if (ssrResult) {
+    const [finishes, intake, miaRes, addonsRes] = ssrResult;
+    if (finishes && finishes.ok) {
+      initialAssets = finishes.assets;
+    }
+    if (intake && intake.ok) {
+      initialIntake = intake.items;
+    }
+    if (miaRes && miaRes.ok) {
+      initialMiaResolutions = miaRes.items;
+    }
+    if (addonsRes && addonsRes.ok) {
+      initialAddons = addonsRes.addons;
+    }
   }
 
   return (

@@ -12,12 +12,14 @@ import { getDb } from "@/server/db/client";
 import {
   ecommerce_finish_assets,
   ecommerce_listings,
+  ecommerce_storefront_addons,
   finish_intake,
   finished_goods_catalog,
   product_assets,
   sku_aliases,
   sku_mappings,
 } from "@/server/db/schema";
+import { readMiaApproval } from "@/server/ecommerce/phase1-portal";
 import {
   buildInventoryMediaContext,
   type ExplicitKatanaMatchInput,
@@ -74,6 +76,36 @@ async function loadExplicitKatanaMatches(
     }));
   } catch (error: unknown) {
     if (isUndefinedTableOrColumnError(error, "42703")) return [];
+    throw error;
+  }
+}
+
+async function loadActiveAddonsForMedia(
+  db: ReturnType<typeof getDb>,
+): Promise<{ skus: string[]; variantIds: number[] }> {
+  try {
+    const rows = await db
+      .select({
+        addonSku: ecommerce_storefront_addons.addon_sku,
+        katanaMatchedSku: ecommerce_storefront_addons.katana_matched_sku,
+        katanaVariantId: ecommerce_storefront_addons.katana_variant_id,
+      })
+      .from(ecommerce_storefront_addons)
+      .where(eq(ecommerce_storefront_addons.is_active, true));
+    const skus = new Set<string>();
+    const variantIds = new Set<number>();
+    for (const r of rows) {
+      if (r.addonSku?.trim()) skus.add(r.addonSku.trim().toUpperCase());
+      if (r.katanaMatchedSku?.trim()) skus.add(r.katanaMatchedSku.trim().toUpperCase());
+      if (r.katanaVariantId != null && Number.isFinite(Number(r.katanaVariantId))) {
+        variantIds.add(Number(r.katanaVariantId));
+      }
+    }
+    return { skus: [...skus], variantIds: [...variantIds] };
+  } catch (error: unknown) {
+    if (isUndefinedTableOrColumnError(error, "42P01")) {
+      return { skus: [], variantIds: [] };
+    }
     throw error;
   }
 }
@@ -182,6 +214,7 @@ export async function loadInventoryMediaContext(
       productName: ecommerce_listings.product_name,
       storefrontDisplayTitle: ecommerce_listings.storefront_display_title,
       katanaVariantId: sku_mappings.katana_variant_id,
+      attributes: sku_mappings.attributes,
       catalogImageUrl: finished_goods_catalog.image_url,
       galleryImageUrls: ecommerce_listings.gallery_image_urls,
       model3dPosterUrl: ecommerce_listings.model_3d_poster_url,
@@ -193,6 +226,8 @@ export async function loadInventoryMediaContext(
       eq(finished_goods_catalog.global_sku, ecommerce_listings.global_sku),
     )
     .where(sql`${ecommerce_listings.archived_at} IS NULL`);
+
+  const activeAddons = await loadActiveAddonsForMedia(db);
 
   // Feed listing gallery[0] + 3D poster into catalog/family image maps.
   for (const l of listingRows) {
@@ -216,12 +251,15 @@ export async function loadInventoryMediaContext(
     intakeVendorSkus: await loadIntakeVendorSkus(db),
     skuAliases: aliasRows,
     explicitMatches: await loadExplicitKatanaMatches(db),
+    activeAddonSkus: activeAddons.skus,
+    activeAddonVariantIds: activeAddons.variantIds,
     listings: listingRows.map((l) => ({
       globalSku: l.globalSku,
       wooSku: l.wooSku,
       productName: l.productName,
       storefrontDisplayTitle: l.storefrontDisplayTitle,
       katanaVariantId: l.katanaVariantId,
+      miaApproved: readMiaApproval((l.attributes as Record<string, unknown>) ?? {}).approved,
       catalogImageUrl:
         (l.catalogImageUrl ?? "").trim() ||
         firstGalleryUrl(l.galleryImageUrls) ||

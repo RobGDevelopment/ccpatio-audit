@@ -35,6 +35,45 @@ export type FullResImageLightboxProps = {
   hasNext?: boolean;
 };
 
+function titleCaseToken(token: string): string {
+  if (!token) return token;
+  return token[0]!.toUpperCase() + token.slice(1).toLowerCase();
+}
+
+/** Format raw provenance strings cleanly (never leak raw `Showroom: studio_photo` or snake_case). */
+export function formatLightboxProvenance(
+  raw: string | null | undefined,
+  sku?: string,
+): string {
+  const trimmed = (raw ?? "").trim();
+  const fallback = sku?.trim()
+    ? `Studio Photo · Certified 2048px`
+    : "Studio Photo · Certified 2048px";
+  if (!trimmed || /\bunknown\b/i.test(trimmed)) return fallback;
+  if (/^(?:showroom\s*:\s*)?studio_photo$/i.test(trimmed)) {
+    return "Studio Photo · Certified 2048px";
+  }
+  if (/^(?:showroom\s*:\s*)?synthetic_fallback$/i.test(trimmed)) {
+    return "Synthetic Reference";
+  }
+  let clean = trimmed
+    .replace(/^showroom\s*:\s*/i, "")
+    .replace(/\bstudio_photo\b/gi, "Studio Photo")
+    .replace(/\bsynthetic_fallback\b/gi, "Synthetic Reference");
+  // Convert remaining snake_case identifiers (outside file extensions) into Title Case words
+  clean = clean
+    .split(/\s+/)
+    .map((word) => {
+      if (/\.(?:jpg|jpeg|png|webp|glb|usdz)$/i.test(word) || word.includes("/")) return word;
+      if (/^[a-z0-9]+(?:_[a-z0-9]+)+$/i.test(word)) {
+        return word.split("_").map(titleCaseToken).join(" ");
+      }
+      return word;
+    })
+    .join(" ");
+  return clean || fallback;
+}
+
 function cacheBustedUrl(url: string | null | undefined, sha256: string | null): string | null {
   const clean = url?.trim();
   if (!clean) return null;
@@ -169,10 +208,7 @@ export default function FullResImageLightbox({
 
   if (!open) return null;
 
-  const cleanProvenance =
-    sourceProvenance && !/\bunknown\b/i.test(sourceProvenance)
-      ? sourceProvenance
-      : `Studio Photo · ${sku}.jpg`;
+  const cleanProvenance = formatLightboxProvenance(sourceProvenance, sku);
 
   const META_FIELDS: Array<{ label: string; value: string | null }> = [
     { label: "SKU", value: sku },

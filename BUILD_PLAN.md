@@ -1,46 +1,36 @@
-# BUILD_PLAN — `mia-addons-woo-waf-and-db-stability`
+# BUILD_PLAN — `portal-instant-boot-clean-swatches-and-ecom-filter`
 
-**Base:** `HEAD` (dirty allowed)  
+**Base:** `HEAD` (`82f918a`)  
 **Mode:** edit (Track 2 locked)  
 **Blast cap override:** true  
-**Expected blast radius:** 24 (synced to exact tracked dirty/new count before QCA; excludes `.cursor/aar.json`, `tolerance: 0`)  
-**Target test:** `npx vitest run tests/mia-addons-woo-waf-and-db-stability.test.ts`
+**Expected blast radius:** synced to exact tracked dirty/new count before QCA (excludes `.cursor/aar.json`, `tolerance: 0`)  
+**Target test:** `npx vitest run tests/portal-instant-boot-clean-swatches-and-ecom-filter.test.ts`
 
 ## Intent
 
-Ship Mia's 1-Click Editable Storefront Add-Ons (`Finishes -> Storefront Add-Ons` + `PortalProductDrawer`), end-to-end WooCommerce dynamic cart pricing (`ccpatio-hub-shipping.zip` `v1.4.0`) and Katana Sales Order add-on expansion, PrimeView `HTTP 403` WAF fix with HTTPS query fallback, Supabase Pro Storage `HTTP 200` verification (`32/32`) with immutable caching, shared-SKU splitting (`FIN-TJM-CHA`, `FIN-KIN-MIS`, `FIN-TJM-MIS`, `FIN-WFT-FLY-BST-18X18`, etc.), and additive DB RLS/stability hardening (`0067`).
+Eliminate the 4 live production regressions exposed on `hub.ccpatio.com`:
+1. **P0 Instant `<500ms` E-Commerce Portal Boot:** Remove the blocking `getExecutiveStackHealthAction()` Woo probe and DDL/seed writes from `MasterCatalogPage` SSR, bump DB pool headroom (`max: 8`), thread `embedToken` across all SSR + client hydration calls, add `fast: true` (`4_000ms` `/products?per_page=1`) mode to `testWooConnection`, and guarantee `MasterCatalogClient` never hangs on `"Loading E-Commerce Portal…"`.
+2. **P0 Clean 32 Swatch Pixels & True Canvas White:** Extend `swatch-pollution-detect.ts` with 4-edge border/sliver & dark-fabric inset ring detection; run `scripts/ops/remediate-swatch-borders-and-canvas-white.ts` to crop clean interior 2048px/512px textures from raw `HighRezImages/Fabrics/` masters (eliminating baked crop boxes on `FAB-CAN-BLA`, `FAB-CAN-NAV`, `FAB-CRU-ASH`, `FAB-HER-PAP`, `FAB-SHE-LIN`, `FAB-DUM-STU`, `FAB-RIT-NEC`, eliminating `FAB-CAB-CLA` right-edge white studio sliver, and replacing `FAB-CAN-WHI` chunky basketweave with smooth Sunbrella Canvas White `5453-0000` `PV205061.JPG`), syncing both `ecommerce_finish_assets` and `finish_intake`; format Lightbox provenance cleanly without `"Showroom: studio_photo"`.
+3. **P1 Strict Showroom E-Commerce Website Filter:** Tighten `ecommerceCertified` in `resolveInventoryMedia` / `loadInventoryMediaContext` to strictly the 32 canonical finishes, Mia-approved listings (`miaApproved === true`), and active storefront addons (never legacy 56 showroom fabrics), and enforce strict client + server filtering and dynamic tab badge counts in `/embed/showroom`.
+4. **P1 Fast Bulk Katana Snapshot Upsert & Zero `50000ms` Timeout Banner:** Batch `upsertSnapshotRows` in 400-row multi-row upserts targeting `(variant_id, COALESCE(location_id, -1))`, replace timeout error banners with a calm `"Syncing live Katana stock in background…"` pill + 6s snapshot polling in `SalesStockView`, sanitize timeout strings in `sanitizeShowroomSyncWarning`, and add `src/app/embed/showroom/loading.tsx`.
 
 ## Allowed paths (phase.lock)
 
-`.cursor/phase.lock`, `.cursor/session-stamp.json`, `.cursor/aar.json`, `BUILD_PLAN.md`, `scripts/`, `src/app/`, `src/components/`, `src/lib/`, `src/server/`, `tests/`
+`.cursor/phase.lock`, `.cursor/session-stamp.json`, `.cursor/aar.json`, `BUILD_PLAN.md`, `scripts/`, `src/app/`, `src/components/`, `src/lib/`, `src/server/`, `tests/`, `e2e/`
 
 ## Live production guardrails
 
 | Guard | Rule |
 |-------|------|
 | Env / deps | Do **not** edit `.env*` or `package.json`; leave `DOWNSTREAM_MUTATIONS=false` and all `*_LEDGER_MODE=log` untouched |
-| Schema | Additive & idempotent only (`0067_db_rls_snapshot_dedupe_and_addon_int4.sql`); never `drizzle-kit push`, `DROP`, or `TRUNCATE` |
-| Downstream | No live Katana/Woo financial order mutations; storefront/Hub metadata, Add-Ons, and Storage repair only |
-| Non-regression | Prior `katana-matcher-media-and-sunbrella-remediation`, `ultraleather-32-and-woo-var-parity`, `woo-chunked-variable-sync-and-zip-v13`, `launch-p0-data-ghl-katana-remediation`, and `woo-sku-resolver` suites must stay green |
+| SQL | Zero `DROP` or `TRUNCATE` SQL |
+| Scripts | Every script under `scripts/ops/` calls `await closeDb()` in `finally` and `process.exit(0)` (or `1` on error) |
+| BOM-free JSON | Write `.cursor/phase.lock` and `.cursor/session-stamp.json` via Node `fs.writeFileSync(..., "utf8")` |
 
 ## Workstreams
 
-### WS1 — Post-Pro Storage `HTTP 200` Repair, Shared-SKU Split, Add-On `sku_mappings` Sync & DB Hardening (`0067`)
-1. `0067_db_rls_snapshot_dedupe_and_addon_int4.sql` + `src/server/db/schema.ts`: convert `ecommerce_storefront_addons.katana_variant_id` to `integer` (`int4`), deduplicate `katana_showroom_snapshot` + create `katana_showroom_snapshot_variant_loc_uidx`, seed `FAB-MID-STO -> FAB-MIDORI-STONE` & `FAB-SOL-SEA -> FAB-SOLANA-SEAGULL`, and enable RLS on 16 sensitive `public` tables.
-2. `src/server/stock/showroom-snapshot.ts`: prune expired `freight_rate_cache` (>7d) and processed `incoming_webhooks` (>60d) after sync; `src/lib/supabase-storage.ts`: add `cacheControl: "31536000"`.
-3. `scripts/ops/apply-0067-and-verify-pro-storage.ts` (`--dry-run` / `--apply`): apply `0067`, sync all 6 Add-Ons to `sku_mappings`, split shared base SKUs onto unique canonical SKUs (updating `ecommerce_listings`, `sku_mappings`, `finished_goods_catalog`, `catalog_ship_profiles`, `mia_resolution_items`), seed archetype-smart `assigned_addons`, verify `32/32` Pro Storage `HTTP 200` images, and probe `ccpatiodev2.primeview.com`.
-
-### WS2 — Mia's 1-Click Editable Storefront Add-Ons UI
-1. `src/server/ecommerce/storefront-addons.ts`, `actions.ts`, `portal-audit-log.ts`: `listStorefrontAddonsAction`, `saveStorefrontAddonAction` (with `sku_mappings` sync), `applyAddonToArchetypeProductsAction`, plus `listingId`-targeted `getPortalProductDetail`, `savePortalProductDetail`, and `toggleMiaApproval` with undoable audit snapshots.
-2. `EcommerceCertificationPortal.tsx` + `PortalProductDrawer.tsx` + SSR hydration (`page.tsx`, `MasterCatalogClient.tsx`): interactive Metal-White Add-Ons editor, `+ New Add-On`, `KatanaMatchPicker` (`targetKind="addon"`), `Add-Ons (N)` product pills, 1-click preset & per-product/family override editor, and clean `Aluminum-Only Storefront Policy` banner.
-
-### WS3 — WooCommerce Add-Ons Cart Pricing (`v1.4.0`), Katana Order Translation & PrimeView `HTTP 403` WAF Fix
-1. `src/server/woocommerce/woo-catalog-sync.ts`: WAF-friendly `User-Agent`, HTTPS `consumer_key`/`consumer_secret` query retry on `401`/`403` with secret redaction, actionable WAF 403 guidance, and `_ccpatio_addons_json` meta emission.
-2. `src/server/ecommerce/woo-pull-feed.ts` + `actions.ts`: emit `storefrontAddons` and `_ccpatio_addons_json` across families and `flatSkus`.
-3. `src/server/shipping/woo-shipping-plugin-zip.ts` (`v1.4.0`) + UI labels (`ShippingTaxjarConsole.tsx`, `EcommerceCertificationPortal.tsx`, `PartnerHandoffClient.tsx`): persist `_ccpatio_addons_json`, render native Add-Ons picker, tamper-proof & idempotent `_ccpatio_base_price` cart pricing, stamp `_ccpatio_addons_selected_json` + shipping item weights.
-4. `src/server/woocommerce/line-specs.ts`, `sku-resolver.ts`, `src/lib/katana.ts`: parse `_ccpatio_addons_selected_json`, expand physical `katana_variant_id` add-ons into Katana SO lines (inheriting pillow `fabric`), and keep virtual/unlinked add-ons as `attribute_only` directives without quarantining.
-
-### WS4 — Verification
-1. Execute `apply-0067-and-verify-pro-storage.ts --apply` and verify live Pro `32/32 HTTP 200` + DB invariants + live Woo probe.
-2. Pass `tests/mia-addons-woo-waf-and-db-stability.test.ts` and non-regression Vitest suites.
-3. Run Docker-aware QA checks, sync `expected_blast_radius` (`tolerance: 0`), refresh `.cursor/session-stamp.json`, and run `emit.mjs` + `qca.mjs` -> `CERTIFIED` (`audit_exit: 0`).
+1. **WS1 — Instant `<500ms` E-Commerce Portal Boot:** `src/server/db/client.ts`, `src/server/woocommerce/woo-catalog-sync.ts`, `src/server/ecommerce/finish-intake.ts`, `src/app/embed/admin/master-catalog/page.tsx`, `actions.ts`, `MasterCatalogClient.tsx`, `ecommerce/EcommerceCertificationPortal.tsx`, `ecommerce/ExecutiveStackHealthStrip.tsx`.
+2. **WS2 — Clean Swatch Pixels, `Cabana Classic` Edge Fix, True `Canvas White` & Clean Provenance:** `scripts/ops/lib/swatch-pollution-detect.ts`, `scripts/ops/remediate-swatch-borders-and-canvas-white.ts`, `src/app/embed/admin/master-catalog/ecommerce/FullResImageLightbox.tsx`, `src/app/showroom/stock/InventoryCard.tsx`.
+3. **WS3 — Strict Showroom E-Commerce Filter & Dynamic Tab Counts:** `src/server/showroom/resolve-inventory-media.ts`, `src/server/showroom/load-inventory-media-context.ts`, `src/server/showroom/stock.ts`, `src/app/showroom/stock/SalesStockView.tsx`, `src/app/embed/showroom/page.tsx`.
+4. **WS4 — Fast Bulk Katana Upsert, Calm Background Poll & Showroom `loading.tsx`:** `src/server/stock/showroom-snapshot.ts`, `src/server/stock/hub-sync-freshness.ts`, `src/app/showroom/stock/SalesStockView.tsx`, `src/app/showroom/stock/LiveStockView.tsx`, `src/app/embed/showroom/loading.tsx`.
+5. **WS5 — Verification & Certification:** Run `remediate-swatch-borders-and-canvas-white.ts --apply`, benchmark SSR loaders, pass `tests/portal-instant-boot-clean-swatches-and-ecom-filter.test.ts` + prior regression suites, run `qa:lifecycle` (or Docker-free fallback), and certify via `emit.mjs` + `qca.mjs`.

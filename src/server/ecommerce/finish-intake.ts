@@ -158,12 +158,32 @@ export function toFinishIntakeView(row: FinishIntakeRow): FinishIntakeView {
   };
 }
 
+function isUndefinedRelationError(error: unknown): boolean {
+  let cur: unknown = error;
+  for (let depth = 0; depth < 4 && cur && typeof cur === "object"; depth += 1) {
+    if ((cur as { code?: unknown }).code === "42P01") return true;
+    cur = (cur as { cause?: unknown }).cause;
+  }
+  return false;
+}
+
 export async function listFinishIntake(opts?: {
   status?: FinishIntakeRow["status"] | "all_pending" | "photoshoot" | "recent_certified";
+  readOnly?: boolean;
 }): Promise<FinishIntakeView[]> {
-  await ensureFinishIntakeTables();
+  if (!opts?.readOnly) {
+    await ensureFinishIntakeTables();
+  }
   const db = getDb();
-  const rows = await db.select().from(finish_intake).orderBy(asc(finish_intake.source_key));
+  let rows: FinishIntakeRow[];
+  try {
+    rows = await db.select().from(finish_intake).orderBy(asc(finish_intake.source_key));
+  } catch (error: unknown) {
+    if (opts?.readOnly && isUndefinedRelationError(error)) {
+      return [];
+    }
+    throw error;
+  }
   let filtered = rows;
   const status = opts?.status;
   if (status === "all_pending") {

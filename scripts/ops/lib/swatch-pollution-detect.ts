@@ -422,3 +422,143 @@ export function detectPollutedSwatchFrame(
     cropInsetFrac: clampInset(insetBase + 0.01),
   };
 }
+
+export type SwatchEdgeBorderResult = {
+  flagged: boolean;
+  reason?: string;
+  insetRingDelta?: number;
+  edgeSliverSide?: Side;
+  edgeSliverLuma?: number;
+};
+
+/**
+ * 4-edge border/frame & background-sliver detector complementing `detectPollutedSwatchFrame`:
+ *   A. Dark/mid-fabric inset glow ring (peak in 1.5..10% inset exceeding both 0..1% outer edge
+ *      by >= 10 L and 10..20% inner plateau by >= 12 L on >= 3/4 sides — catches dark fabrics
+ *      whose baked glow peak is < 150 L, e.g. Canvas Black and Canvas Navy).
+ *   B. Outer 0..1.5% studio-paper sliver along any single edge (e.g. Cabana Classic right edge
+ *      white margin L=234 vs adjacent fabric L<=130 or other 3 edges L~105).
+ */
+export function detectSwatchEdgeBorderOrSliver(
+  rgb: Buffer,
+  w: number,
+  h: number,
+): SwatchEdgeBorderResult {
+  if (!Number.isFinite(w) || !Number.isFinite(h) || w < 32 || h < 32 || rgb.length < w * h * 3) {
+    return { flagged: false };
+  }
+  const grids = toGrids(rgb, w, h);
+  const n = grids.n;
+  const lumaGrid = asLumaGrid(grids.luma, n);
+
+  // Core 30..70% mean luma
+  let coreSum = 0;
+  let coreCount = 0;
+  const c0 = Math.floor(n * 0.3);
+  const c1 = Math.ceil(n * 0.7);
+  for (let y = c0; y < c1; y++) {
+    for (let x = c0; x < c1; x++) {
+      coreSum += grids.luma[y * n + x]!;
+      coreCount++;
+    }
+  }
+  const coreLuma = coreCount ? coreSum / coreCount : 0;
+
+  // Check A: dark/mid-fabric inset glow ring (1.5..10% inset at a CONSISTENT inset across >=3 sides)
+  const kMax = Math.max(4, Math.round(n * 0.2));
+  const kOuterEnd = Math.max(1, Math.round(n * 0.01));
+  const kPeakStart = Math.max(kOuterEnd + 1, Math.round(n * 0.015));
+  const kPeakEnd = Math.max(kPeakStart + 1, Math.round(n * 0.1));
+  const kInnerStart = Math.max(kPeakEnd + 1, Math.round(n * 0.11));
+
+  const ringCandidates: Array<{ side: Side; k: number; delta: number }> = [];
+  for (const side of SIDES) {
+    const prof = sideProfile(lumaGrid, side, kMax);
+    const outerL = mean(prof, 0, kOuterEnd);
+    const innerL = mean(prof, kInnerStart, kMax);
+    let peak = -1;
+    let peakK = kPeakStart;
+    for (let k = kPeakStart; k <= kPeakEnd; k++) {
+      if ((prof[k] ?? 0) > peak) {
+        peak = prof[k]!;
+        peakK = k;
+      }
+    }
+    const liftOverOuter = peak - outerL;
+    const liftOverInner = peak - innerL;
+    if (liftOverOuter >= 10 && liftOverInner >= 12) {
+      ringCandidates.push({
+        side,
+        k: peakK,
+        delta: Math.min(liftOverOuter, liftOverInner),
+      });
+    }
+  }
+  if (ringCandidates.length >= 3) {
+    const medK = medianOf(ringCandidates.map((c) => c.k));
+    const consistent = ringCandidates.filter(
+      (c) => Math.abs(c.k - medK) <= Math.max(3, Math.round(n * 0.02)),
+    );
+    if (consistent.length >= 3) {
+      const maxRingDelta = Math.max(...consistent.map((c) => c.delta));
+      return {
+        flagged: true,
+        reason: `inset_glow_ring: ${consistent.length}/4 sides (+${maxRingDelta.toFixed(0)} L, ${((medK / n) * 100).toFixed(1)}% inset)`,
+        insetRingDelta: Math.round(maxRingDelta),
+      };
+    }
+  }
+
+  // Check B: 4-edge studio-paper sliver along outer ~1.5% strip (10..90% span)
+  const edgeDepth = Math.max(2, Math.round(n * 0.015));
+  const adjStart = Math.max(edgeDepth + 1, Math.round(n * 0.03));
+  const adjEnd = Math.max(adjStart + 1, Math.round(n * 0.08));
+  const spanA = Math.floor(n * 0.1);
+  const spanB = Math.ceil(n * 0.9);
+
+  const edgeMeans: Array<{ side: Side; edgeL: number; adjL: number }> = [];
+  for (const side of SIDES) {
+    let eSum = 0;
+    let eN = 0;
+    let aSum = 0;
+    let aN = 0;
+    for (let t = spanA; t < spanB; t++) {
+      for (let k = 0; k < edgeDepth; k++) {
+        const x = side === "top" || side === "bottom" ? t : side === "left" ? k : n - 1 - k;
+        const y = side === "left" || side === "right" ? t : side === "top" ? k : n - 1 - k;
+        eSum += grids.luma[y * n + x]!;
+        eN++;
+      }
+      for (let k = adjStart; k <= adjEnd; k++) {
+        const x = side === "top" || side === "bottom" ? t : side === "left" ? k : n - 1 - k;
+        const y = side === "left" || side === "right" ? t : side === "top" ? k : n - 1 - k;
+        aSum += grids.luma[y * n + x]!;
+        aN++;
+      }
+    }
+    edgeMeans.push({
+      side,
+      edgeL: eN ? eSum / eN : 0,
+      adjL: aN ? aSum / aN : 0,
+    });
+  }
+
+  for (const entry of edgeMeans) {
+    const others = edgeMeans.filter((o) => o.side !== entry.side).map((o) => o.edgeL);
+    const minOther = Math.min(...others);
+    if (
+      entry.edgeL >= 220 &&
+      coreLuma < 205 &&
+      (entry.edgeL - entry.adjL >= 40 || entry.edgeL - minOther >= 80)
+    ) {
+      return {
+        flagged: true,
+        reason: `edge_sliver: ${entry.side} outer strip L=${entry.edgeL.toFixed(0)} vs adj L=${entry.adjL.toFixed(0)}, core L=${coreLuma.toFixed(0)}`,
+        edgeSliverSide: entry.side,
+        edgeSliverLuma: Math.round(entry.edgeL),
+      };
+    }
+  }
+
+  return { flagged: false };
+}

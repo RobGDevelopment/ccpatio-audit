@@ -702,7 +702,9 @@ export async function fetchWooStoreUnits(): Promise<WooStoreUnits> {
   return storeUnitsMemo;
 }
 
-export async function testWooConnection(): Promise<
+export async function testWooConnection(options?: {
+  fast?: boolean;
+}): Promise<
   | { ok: true; host: string }
   | {
       ok: false;
@@ -718,6 +720,8 @@ export async function testWooConnection(): Promise<
   const conn = resolveWooConnection();
   if (!conn.configured) return { ok: false, reason: conn.reason };
   const { baseUrl, authHeader, host, consumerKey, consumerSecret } = conn;
+  const fast = options?.fast === true;
+  const timeoutMs = fast ? 4_000 : 15_000;
   const {
     classifyWooProbeBody,
     buildWooDiagnosticReport,
@@ -743,7 +747,7 @@ export async function testWooConnection(): Promise<
           Accept: "application/json",
           "User-Agent": WOO_WAF_USER_AGENT,
         },
-        signal: AbortSignal.timeout(15_000),
+        signal: AbortSignal.timeout(timeoutMs),
       });
 
     let response = await doFetch(url, true);
@@ -788,6 +792,24 @@ export async function testWooConnection(): Promise<
   }
 
   try {
+    if (fast) {
+      const quick = await probe("/products?per_page=1");
+      if (quick.ok) return { ok: true, host };
+      return {
+        ok: false,
+        reason: quick.reason,
+        critical: quick.critical,
+        snippet: quick.snippet,
+        rawBody: quick.rawBody,
+        httpStatus: quick.httpStatus,
+        diagnosticReport: buildWooDiagnosticReport({
+          host,
+          httpStatus: quick.httpStatus,
+          label: quick.reason,
+          snippet: quick.snippet,
+        }),
+      };
+    }
     const primary = await probe("/system_status?_fields=environment");
     if (primary.ok) return { ok: true, host };
     const fallback = await probe("/settings/products");

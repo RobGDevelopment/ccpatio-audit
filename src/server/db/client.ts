@@ -17,7 +17,12 @@ export function getDb(): MiddlewareDb {
   if (!url) {
     throw new Error("POSTGRES_URL is not set");
   }
-  queryClient = postgres(url, { prepare: false, max: Number(process.env.POSTGRES_POOL_MAX) || 3, idle_timeout: 20, connect_timeout: 15 });
+  queryClient = postgres(url, {
+    prepare: false,
+    max: Number(process.env.POSTGRES_POOL_MAX) || 8,
+    idle_timeout: 20,
+    connect_timeout: 10,
+  });
   dbSingleton = drizzle(queryClient, { schema });
   return dbSingleton;
 }

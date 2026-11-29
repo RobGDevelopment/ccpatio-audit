@@ -31,7 +31,10 @@ import { asc, eq } from "drizzle-orm";
 import { inventory_holds } from "@/server/db/schema";
 import { displayStockUom } from "@/lib/hold-quantity";
 import {
+  filterProjectedSalesCards,
+  IN_STOCK_DEFAULT_TABS,
   projectShowroomSalesView,
+  SHOWROOM_SALES_TABS,
   type ActiveHoldInput,
   type ProjectShowroomSalesInput,
   type SalesStockCard,
@@ -200,6 +203,8 @@ export type SalesInventoryResult =
       elapsedMs: number;
       badge: HubSyncBadge;
       backgroundSyncQueued: boolean;
+      tabCounts: Partial<Record<ShowroomSalesTab, number>>;
+      certifiedTotalCount: number;
     }
   | { ok: false; error: string; elapsedMs?: number };
 
@@ -269,13 +274,13 @@ export async function loadShowroomSalesInventory(input?: {
       rows: snapshot.rows,
       holds,
       lastSyncedAt: snapshot.lastSyncedAt,
-      tab: input?.tab ?? null,
-      inStockOnly: input?.inStockOnly,
+      tab: null,
+      inStockOnly: false,
       query: input?.query,
     };
-    const cards = projectShowroomSalesView(projectInput);
-    const withImages = await overlayPimImages(cards);
-    let merged: SalesStockCard[] = cards.map((card, i) => {
+    const allCards = projectShowroomSalesView(projectInput);
+    const withImages = await overlayPimImages(allCards);
+    const enrichedAll: SalesStockCard[] = allCards.map((card, i) => {
       const over = withImages[i];
       return {
         ...card,
@@ -286,9 +291,34 @@ export async function loadShowroomSalesInventory(input?: {
         ecommerceCertified: over?.ecommerceCertified ?? card.ecommerceCertified,
       };
     });
-    if (input?.ecommerceWebsiteOnly) {
-      merged = merged.filter((c) => c.ecommerceCertified === true);
+
+    const activeTab = input?.tab ?? null;
+    const activeInStock =
+      activeTab === "mto_catalog" || activeTab === "active_holds"
+        ? false
+        : Boolean(input?.inStockOnly);
+    const activeTabAll = filterProjectedSalesCards(enrichedAll, {
+      tab: activeTab,
+      inStockOnly: activeInStock,
+      query: input?.query,
+      ecommerceWebsiteOnly: false,
+    });
+    const certifiedTotalCount = activeTabAll.filter((c) => c.ecommerceCertified === true).length;
+    const merged = input?.ecommerceWebsiteOnly
+      ? activeTabAll.filter((c) => c.ecommerceCertified === true)
+      : activeTabAll;
+
+    const tabCounts: Partial<Record<ShowroomSalesTab, number>> = {};
+    for (const t of SHOWROOM_SALES_TABS) {
+      const tabInStock = IN_STOCK_DEFAULT_TABS.has(t) ? Boolean(input?.inStockOnly) : false;
+      tabCounts[t] = filterProjectedSalesCards(enrichedAll, {
+        tab: t,
+        inStockOnly: tabInStock,
+        query: input?.query,
+        ecommerceWebsiteOnly: Boolean(input?.ecommerceWebsiteOnly),
+      }).length;
     }
+
     return {
       ok: true,
       cards: merged,
@@ -299,6 +329,8 @@ export async function loadShowroomSalesInventory(input?: {
       elapsedMs: Date.now() - started,
       badge,
       backgroundSyncQueued,
+      tabCounts,
+      certifiedTotalCount,
     };
   } catch (error: unknown) {
     const raw = error instanceof Error ? error.message : "Could not project sales inventory.";

@@ -1,7 +1,8 @@
 "use client";
 
-import React, { useState, useEffect, useMemo, useRef, Suspense } from "react";
+import React, { useState, useEffect, useMemo, useRef, useCallback, Suspense } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
+import { useEmbedSession } from "@/components/embed/EmbedSessionProvider";
 import {
   Search,
   Database,
@@ -272,6 +273,7 @@ function MasterCatalogAdminInner({
   initialMiaResolutions,
   initialAddons,
 }: MasterCatalogClientProps) {
+  const { embedToken } = useEmbedSession();
   const router = useRouter();
   const searchParams = useSearchParams();
   /** 2-tab command center: Live storefront vs Phase 2 staging. */
@@ -284,7 +286,7 @@ function MasterCatalogAdminInner({
   const [phase1View, setPhase1View] = useState<Phase1PortalView>("phase1_parents");
   const [searchQuery, setSearchQuery] = useState("");
   const [liveCollection, setLiveCollection] = useState("");
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(!initialCanAccess);
   const [swatchesOpen, setSwatchesOpen] = useState(false);
   const [portalEditListing, setPortalEditListing] = useState<Phase1Listing | null>(null);
   const [portalDrawerFocus, setPortalDrawerFocus] = useState<
@@ -345,18 +347,24 @@ function MasterCatalogAdminInner({
   const [activeUploadId, setActiveUploadId] = useState<string | null>(null);
 
   useEffect(() => {
+    let active = true;
     async function loadData() {
+      let timer: ReturnType<typeof setTimeout> | undefined;
       try {
-        const [a, q, badge, health, access] = await Promise.all([
+        const core = Promise.all([
           getActiveCatalog(),
           getQuarantineQueue(),
-          getWooConnectionBadge(),
-          getSystemHealthAction(),
-          getEcommercePortalAccess(),
+          getSystemHealthAction(embedToken),
+          getEcommercePortalAccess(embedToken),
         ]);
+        const timeout = new Promise<null>((resolve) => {
+          timer = setTimeout(() => resolve(null), 12_000);
+        });
+        const settled = await Promise.race([core, timeout]);
+        if (!active || !settled) return;
+        const [a, q, health, access] = settled;
         setCatalog(a);
         setQuarantine(q);
-        setWooBadge(badge);
         if (health.ok) setSystemHealth(health.snapshot.overall);
         if (access.ok) {
           setPortalAccess({
@@ -367,53 +375,91 @@ function MasterCatalogAdminInner({
           if (access.canAccess && !access.canFullCatalog) {
             setView("ecommerce");
           }
-        } else {
-          // Never leave portalAccess ambiguous — half-auth shells are forbidden.
+        } else if (!initialCanAccess) {
+          // Never leave unauthenticated shells open; preserve SSR-verified session on transient RPC errors.
           setPortalAccess({ canAccess: false, canFullCatalog: false });
         }
       } catch (err) {
         console.error("Failed to load catalog data:", err);
-        setPortalAccess({ canAccess: false, canFullCatalog: false });
+        if (!initialCanAccess) {
+          setPortalAccess({ canAccess: false, canFullCatalog: false });
+        }
       } finally {
-        setLoading(false);
+        if (timer) clearTimeout(timer);
+        if (active) setLoading(false);
       }
     }
-    loadData();
-  }, []);
+    void loadData();
+    // Detached fast Woo badge probe so slow WP staging never stalls initial portal boot.
+    void getWooConnectionBadge({ fast: true })
+      .then((badge) => {
+        if (active) setWooBadge(badge);
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [embedToken, initialCanAccess]);
+
+  const loadEcommerceRoster = useCallback(async () => {
+    setEcommerceLoading(true);
+    setEcommerceError(null);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const work = Promise.all([
+        getEcommerceRoster(embedToken),
+        getLiveEcommerceRows(embedToken),
+        getPhase2PortalRows(phase2Filter, embedToken),
+      ]);
+      const timeout = new Promise<null>((resolve) => {
+        timer = setTimeout(() => resolve(null), 12_000);
+      });
+      const res = await Promise.race([work, timeout]);
+      if (!res) {
+        setEcommerceError("Timed out loading the E-Commerce roster (12s). Click Retry.");
+        return;
+      }
+      const [roster, live, phase2] = res;
+      setEcommerce(roster);
+      setPhase1Listings(live.listings as Phase1Listing[]);
+      setPhase2Listings(phase2.listings as Phase2Listing[]);
+    } catch (err) {
+      console.error("Failed to load E-Commerce roster:", err);
+      setEcommerceError(
+        err instanceof Error && err.message
+          ? `Could not load the E-Commerce roster: ${err.message}`
+          : "Could not load the E-Commerce roster. Click Retry.",
+      );
+    } finally {
+      if (timer) clearTimeout(timer);
+      setEcommerceLoading(false);
+    }
+  }, [embedToken, phase2Filter]);
 
   // Lazy-load Live + Phase 2 rosters for the 2-tab command center
   useEffect(() => {
     if (ecommerceLoading || ecommerceError) return;
     if (ecommerce && phase1Listings.length > 0) return;
-    setEcommerceLoading(true);
-    Promise.all([getEcommerceRoster(), getLiveEcommerceRows(), getPhase2PortalRows(phase2Filter)])
-      .then(([roster, live, phase2]) => {
-        setEcommerce(roster);
-        setPhase1Listings(live.listings as Phase1Listing[]);
-        setPhase2Listings(phase2.listings as Phase2Listing[]);
-      })
-      .catch((err) => {
-        console.error("Failed to load E-Commerce roster:", err);
-        setEcommerceError(
-          "Could not load the E-Commerce roster. Run `npm run db:migrate`, then the roster seed script.",
-        );
-      })
-      .finally(() => setEcommerceLoading(false));
-  }, [ecommerce, ecommerceLoading, ecommerceError, phase1Listings.length, phase2Filter]);
+    void loadEcommerceRoster();
+  }, [ecommerce, ecommerceLoading, ecommerceError, phase1Listings.length, loadEcommerceRoster]);
 
   useEffect(() => {
     if (activeTab !== "live") return;
-    void getLiveEcommerceRows().then((live) => {
-      setPhase1Listings(live.listings as Phase1Listing[]);
-    });
-  }, [activeTab, liveSubView]);
+    void getLiveEcommerceRows(embedToken)
+      .then((live) => {
+        setPhase1Listings(live.listings as Phase1Listing[]);
+      })
+      .catch(() => undefined);
+  }, [activeTab, liveSubView, embedToken]);
 
   useEffect(() => {
     if (activeTab !== "phase2") return;
-    void getPhase2PortalRows(phase2Filter).then((phase2) => {
-      setPhase2Listings(phase2.listings as Phase2Listing[]);
-    });
-  }, [activeTab, phase2Filter]);
+    void getPhase2PortalRows(phase2Filter, embedToken)
+      .then((phase2) => {
+        setPhase2Listings(phase2.listings as Phase2Listing[]);
+      })
+      .catch(() => undefined);
+  }, [activeTab, phase2Filter, embedToken]);
 
   useEffect(() => {
     setPhase1View(liveSubView === "sheet_grid" ? "phase1_flat" : "phase1_parents");
@@ -863,6 +909,7 @@ function MasterCatalogAdminInner({
         initialMiaResolutions={initialMiaResolutions}
         initialAddons={storefrontAddons}
         onAddonsChange={setStorefrontAddons}
+        onRetryListings={() => void loadEcommerceRoster()}
       />
       {portalEditListing ? (
         <PortalProductDrawer

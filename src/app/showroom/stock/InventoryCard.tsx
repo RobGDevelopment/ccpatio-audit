@@ -350,7 +350,13 @@ export function InventoryCard({
           displayName={row.name}
           category={row.category ?? "finish"}
           apfGroup="Current Inventory"
-          sourceProvenance="Showroom inventory photo"
+          sourceProvenance={
+            row.ecommerceCertified
+              ? row.vendorMillCode && !/\bunknown\b|studio_photo/i.test(row.vendorMillCode)
+                ? `Studio Photo · ${row.vendorMillCode}`
+                : "Studio Photo · Certified 2048px"
+              : "Showroom Inventory Photo"
+          }
           repeatScale={formatFinishRepeatScaleLabel({ sku: row.sku })}
           sha256={null}
           thumbUrl={src}

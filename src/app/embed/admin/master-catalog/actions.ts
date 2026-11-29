@@ -846,7 +846,9 @@ export async function getFactoryReadinessMap(hubSkus: string[]) {
   return readiness;
 }
 
-export async function getEcommerceRoster(): Promise<EcommerceRoster> {
+export async function getEcommerceRoster(
+  _embedToken?: string | null,
+): Promise<EcommerceRoster> {
   const db = getDb();
   const [rows, gapRows] = await Promise.all([
     db
@@ -2347,7 +2349,7 @@ export async function updateLogisticsProfile(globalSku: string, weightLb: string
 
 /* ───────────────────── GHL E-Commerce Woo sync portal ───────────────────── */
 
-export async function getWooConnectionBadge(): Promise<{
+export async function getWooConnectionBadge(opts?: { fast?: boolean }): Promise<{
   configured: boolean;
   label: string;
   host: string | null;
@@ -2365,7 +2367,7 @@ export async function getWooConnectionBadge(): Promise<{
       status: "Action Required",
     };
   }
-  const probe = await testWooConnection();
+  const probe = await testWooConnection({ fast: opts?.fast ?? true });
   if (probe.ok) {
     return {
       configured: true,
@@ -2400,8 +2402,11 @@ export async function testWooConnectionAction(): Promise<
   return testWooConnection();
 }
 
-export async function getPhase1PortalRows(view: Phase1PortalView = "phase1_parents") {
-  const roster = await getEcommerceRoster();
+export async function getPhase1PortalRows(
+  view: Phase1PortalView = "phase1_parents",
+  embedToken?: string | null,
+) {
+  const roster = await getEcommerceRoster(embedToken);
   const db = getDb();
   const attrRows = await db
     .select({
@@ -2973,8 +2978,8 @@ export async function getPrimeviewHandoffDownloadUrls(
 }
 
 /** Live E-Commerce tab: sync_to_woo storefront rows only (no QBO $0 noise / add-ons). */
-export async function getLiveEcommerceRows() {
-  const roster = await getPhase1PortalRows("phase1_flat");
+export async function getLiveEcommerceRows(embedToken?: string | null) {
+  const roster = await getPhase1PortalRows("phase1_flat", embedToken);
   const { isLiveEcommerceRow } = await import("@/server/ecommerce/two-tab-portal");
   const listings = roster.listings.filter((l) =>
     isLiveEcommerceRow({
@@ -2990,8 +2995,9 @@ export async function getLiveEcommerceRows() {
 /** Phase 2 staging library with sub-filter. */
 export async function getPhase2PortalRows(
   filter: "phase2_sow" | "hub_library" | "ready_to_promote" | "needs_fields" = "phase2_sow",
+  embedToken?: string | null,
 ) {
-  const roster = await getEcommerceRoster();
+  const roster = await getEcommerceRoster(embedToken);
   const db = getDb();
   const attrRows = await db
     .select({
@@ -3524,7 +3530,9 @@ function toFinishAssetView(r: Awaited<ReturnType<typeof listFinishAssets>>[numbe
   };
 }
 
-export async function getEcommercePortalAccess(): Promise<{
+export async function getEcommercePortalAccess(
+  embedToken?: string | null,
+): Promise<{
   ok: true;
   canAccess: boolean;
   canFullCatalog: boolean;
@@ -3532,7 +3540,7 @@ export async function getEcommercePortalAccess(): Promise<{
   role: string | null;
   embedSession: boolean;
 } | { ok: false; error: string }> {
-  const session = await getPimSession();
+  const session = await resolvePortalSession(embedToken);
   if (!session) return { ok: false, error: "Unauthorized embed session." };
   let role: string | null = null;
   try {
@@ -3566,6 +3574,7 @@ export async function getEcommercePortalAccess(): Promise<{
 
 export async function listFinishAssetsForPortal(
   embedToken?: string | null,
+  opts?: { readOnly?: boolean },
 ): Promise<
   | {
       ok: true;
@@ -3578,9 +3587,13 @@ export async function listFinishAssetsForPortal(
   const session = await resolvePortalSession(embedToken);
   if (!session) return { ok: false, error: "Unauthorized embed session." };
   try {
-    // Idempotent hydrate — merge all 32 canonical finishes on first read / boot.
-    const seeded = await seedEcommerceFinishAssets();
-    const allRows = await listFinishAssets();
+    let seeded: { inserted: number; existing: number } | undefined;
+    let allRows = opts?.readOnly ? await listFinishAssets() : [];
+    if (!opts?.readOnly || allRows.length === 0) {
+      // Idempotent hydrate — merge all 32 canonical finishes on first read / boot.
+      seeded = await seedEcommerceFinishAssets();
+      allRows = await listFinishAssets();
+    }
     const rows = filterActiveEcommerceFinishes(allRows);
     const archivedAssetsRaw = allRows
       .filter(
@@ -3674,7 +3687,7 @@ export async function listFinishAssetsForPortal(
       ok: true,
       assets: rows.map(enrichFinish),
       archivedAssets: archivedAssetsRaw.map(enrichFinish),
-      seeded: { inserted: seeded.inserted, existing: seeded.existing },
+      seeded: { inserted: seeded?.inserted ?? 0, existing: seeded?.existing ?? allRows.length },
     };
   } catch (error: unknown) {
     return { ok: false, error: error instanceof Error ? error.message : "Could not load finish assets" };
@@ -3786,9 +3799,9 @@ export async function ensurePowderDisplayNamesAction(): Promise<
   }
 }
 
-/** Intake queue (27 photoshoot finishes + ad-hoc). Runs the powder soft-patch first. */
+/** Intake queue (27 photoshoot finishes + ad-hoc). Runs the powder soft-patch first unless readOnly. */
 export async function listFinishIntakeAction(
-  opts?: FinishIntakeListOptions & { embedToken?: string | null },
+  opts?: FinishIntakeListOptions & { embedToken?: string | null; readOnly?: boolean },
 ): Promise<
   | {
       ok: true;
@@ -3804,12 +3817,14 @@ export async function listFinishIntakeAction(
   try {
     let powderPatched: string[] = [];
     let powderWarning: string | null = null;
-    try {
-      powderPatched = await ensurePowderDisplayNamesCore(session.email);
-    } catch (error: unknown) {
-      powderWarning = `Powder display-name soft-patch failed: ${
-        error instanceof Error ? error.message : "unknown error"
-      }`;
+    if (!opts?.readOnly) {
+      try {
+        powderPatched = await ensurePowderDisplayNamesCore(session.email);
+      } catch (error: unknown) {
+        powderWarning = `Powder display-name soft-patch failed: ${
+          error instanceof Error ? error.message : "unknown error"
+        }`;
+      }
     }
     const items = await listFinishIntake(opts);
     return { ok: true, items, powderPatched, powderWarning };
@@ -4447,10 +4462,10 @@ export type SystemHealthSnapshot = Awaited<
   ReturnType<typeof import("@/server/ops/keepalive").getSystemHealthSnapshot>
 >;
 
-export async function getSystemHealthAction(): Promise<
-  { ok: true; snapshot: SystemHealthSnapshot } | { ok: false; error: string }
-> {
-  const session = await getPimSession();
+export async function getSystemHealthAction(
+  embedToken?: string | null,
+): Promise<{ ok: true; snapshot: SystemHealthSnapshot } | { ok: false; error: string }> {
+  const session = await resolvePortalSession(embedToken);
   if (!session) return { ok: false, error: "Unauthorized embed session." };
   try {
     const { getSystemHealthSnapshot } = await import("@/server/ops/keepalive");
@@ -5099,7 +5114,7 @@ export async function savePortalProductDetail(input: {
         }
       }
 
-      // ── Apply clean family title &/or Add-Ons to all Website Family siblings (size + facing). ──
+      // ── Apply clean family title to all Website Family siblings (plus Add-Ons; size + facing). ──
       const shouldSyncFamilyTitle = Boolean(input.applyFamilyTitle && input.storefrontTitle.trim());
       const shouldSyncFamilyAddons = Boolean(
         input.applyFamilyAddons && input.assignedAddons !== undefined,
@@ -5594,10 +5609,10 @@ export async function runPortalStagingPush(input: {
 }
 
 /** Seven-layer Executive Control Center health strip (read-only probes). */
-export async function getExecutiveStackHealthAction(): Promise<
-  { ok: true; health: ExecutiveStackHealth } | { ok: false; error: string }
-> {
-  const session = await getPimSession();
+export async function getExecutiveStackHealthAction(
+  embedToken?: string | null,
+): Promise<{ ok: true; health: ExecutiveStackHealth } | { ok: false; error: string }> {
+  const session = await resolvePortalSession(embedToken);
   if (!session) return { ok: false, error: "Unauthorized embed session." };
   try {
     const checkedAt = new Date().toISOString();
@@ -5735,7 +5750,7 @@ export async function getExecutiveStackHealthAction(): Promise<
       ],
     };
 
-    const wooProbe = await testWooConnection();
+    const wooProbe = await testWooConnection({ fast: true });
     const wooLayer: StackLayerPill =
       wooProbe.ok
         ? {

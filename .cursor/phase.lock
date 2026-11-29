@@ -1,22 +1,23 @@
 {
-    "phase_id": "mia-addons-woo-waf-and-db-stability",
-    "intent": "Mia 1-click Product Add-Ons + Woo cart pricing v1.4, Pro Storage HTTP-200 verify, shared-SKU split, WAF 403 fix and DB RLS/stability",
-    "mode": "edit",
-    "base_ref": "HEAD",
-    "allow_dirty_base": true,
-    "override_blast_cap": true,
-    "expected_blast_radius": 27,
-    "target_test": "npx vitest run tests/mia-addons-woo-waf-and-db-stability.test.ts",
-    "allowed_files": [
-        ".cursor/phase.lock",
-        ".cursor/session-stamp.json",
-        ".cursor/aar.json",
-        "BUILD_PLAN.md",
-        "scripts/",
-        "src/app/",
-        "src/components/",
-        "src/lib/",
-        "src/server/",
-        "tests/"
-    ]
+  "phase_id": "portal-instant-boot-clean-swatches-and-ecom-filter",
+  "intent": "Fix E-Commerce portal SSR hang, clean 32 swatch borders and Canvas White, fix Showroom E-Commerce filter and fast Katana sync",
+  "mode": "edit",
+  "base_ref": "HEAD",
+  "allow_dirty_base": true,
+  "override_blast_cap": true,
+  "expected_blast_radius": 26,
+  "target_test": "npx vitest run tests/portal-instant-boot-clean-swatches-and-ecom-filter.test.ts",
+  "allowed_files": [
+    ".cursor/phase.lock",
+    ".cursor/session-stamp.json",
+    ".cursor/aar.json",
+    "BUILD_PLAN.md",
+    "scripts/",
+    "src/app/",
+    "src/components/",
+    "src/lib/",
+    "src/server/",
+    "tests/",
+    "e2e/"
+  ]
 }
