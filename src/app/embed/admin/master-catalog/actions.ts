@@ -2949,6 +2949,9 @@ export async function getPrimeviewHandoffDownloadUrls(
       spec: string;
       swatches: string;
       finishes: string;
+      productsJson: string;
+      finishesCsv: string;
+      addonsJson: string;
       partnerPath: string;
     }
   | { ok: false; error: string }
@@ -2967,12 +2970,16 @@ export async function getPrimeviewHandoffDownloadUrls(
       error: "PRIMEVIEW_HANDOFF_TOKEN / GHL_EMBED_SECRET not configured.",
     };
   }
+  const enc = encodeURIComponent(token);
   return {
     ok: true,
     csv: downloadUrlForArtifact("csv", token),
     spec: downloadUrlForArtifact("spec", token),
     swatches: downloadUrlForArtifact("swatches", token),
     finishes: downloadUrlForArtifact("finishes", token),
+    productsJson: `/api/partner/primeview-handoff/download?artifact=products-json&token=${enc}`,
+    finishesCsv: `/api/partner/primeview-handoff/download?artifact=finishes-csv&token=${enc}`,
+    addonsJson: `/api/partner/primeview-handoff/download?artifact=addons-json&token=${enc}`,
     partnerPath: buildPrimeviewHandoffPath(token),
   };
 }
@@ -3662,17 +3669,22 @@ export async function getEcommercePortalAccess(
   } catch {
     role = null;
   }
-  const embedSession = isEmbedPrincipal(session);
+  const effectiveRole = role ?? session.ghl_role ?? null;
+  const embedSession =
+    isEmbedPrincipal(session) || effectiveRole === "partner_ecommerce";
   return {
     ok: true,
     canAccess: canAccessEcommercePortal({
       email: session.email,
-      role,
+      role: effectiveRole,
       embedSession,
     }),
-    canFullCatalog: canAccessFullMasterCatalog({ email: session.email, role }),
+    canFullCatalog:
+      effectiveRole === "partner_ecommerce"
+        ? false
+        : canAccessFullMasterCatalog({ email: session.email, role: effectiveRole }),
     email: session.email,
-    role,
+    role: effectiveRole,
     embedSession,
   };
 }
@@ -7260,6 +7272,251 @@ export async function applyAddonToArchetypeProductsAction(input: {
     return {
       ok: false,
       error: error instanceof Error ? error.message : "Bulk add-on apply failed",
+    };
+  }
+}
+
+export async function getPartnerPortalPolicyAction(
+  embedToken?: string | null,
+): Promise<
+  | {
+      ok: true;
+      policy: import("@/server/ecommerce/partner-portal-access").PartnerPortalPolicy;
+      handoffUrl: string;
+      handoffPath: string;
+    }
+  | { ok: false; error: string }
+> {
+  const session = await resolvePortalSession(embedToken);
+  if (!session) return { ok: false, error: "Unauthorized embed session." };
+  const { loadPartnerPortalPolicy } = await import(
+    "@/server/ecommerce/partner-portal-access"
+  );
+  const {
+    buildPrimeviewHandoffPath,
+    resolveExpectedPrimeviewHandoffToken,
+  } = await import("@/lib/primeview-handoff-auth");
+  const policy = await loadPartnerPortalPolicy();
+  const token = resolveExpectedPrimeviewHandoffToken();
+  const handoffPath = buildPrimeviewHandoffPath(token);
+  const base =
+    process.env.NEXT_PUBLIC_APP_URL?.replace(/\/$/, "") ||
+    "https://hub.ccpatio.com";
+  const origin = base.startsWith("http") ? base : `https://${base}`;
+  return {
+    ok: true,
+    policy,
+    handoffUrl: `${origin}${handoffPath}`,
+    handoffPath,
+  };
+}
+
+export async function savePartnerPortalPolicyAction(input: {
+  enabled: boolean;
+  allowedDomains: string[] | string;
+  allowedEmails: string[] | string;
+  embedToken?: string | null;
+}): Promise<
+  | {
+      ok: true;
+      policy: import("@/server/ecommerce/partner-portal-access").PartnerPortalPolicy;
+    }
+  | { ok: false; error: string }
+> {
+  const session = await resolvePortalSession(input.embedToken);
+  if (!session) return { ok: false, error: "Unauthorized embed session." };
+  if (session.ghl_role === "partner_ecommerce") {
+    return {
+      ok: false,
+      error: "Only CC Patio internal operators can change Partner Link Access.",
+    };
+  }
+  const { savePartnerPortalPolicy } = await import(
+    "@/server/ecommerce/partner-portal-access"
+  );
+  const { before, after } = await savePartnerPortalPolicy({
+    enabled: input.enabled,
+    allowedDomains: input.allowedDomains,
+    allowedEmails: input.allowedEmails,
+    updatedByEmail: session.email,
+  });
+  try {
+    const { writePortalAuditEntry, resolvePortalActorLabel } = await import(
+      "@/server/ecommerce/portal-audit-log"
+    );
+    await writePortalAuditEntry({
+      actor: {
+        email: session.email,
+        label: resolvePortalActorLabel(session.email, session.name),
+      },
+      actionType: "partner_portal_policy_updated",
+      entityType: "partner_access",
+      entityId: "partner_portal_policy",
+      entitySku: null,
+      summary: `Partner Link Access ${after.enabled ? "Active" : "Locked"} (domains: ${after.allowedDomains.join(", ") || "none"})`,
+      beforeState: { partner_portal_policy: before },
+      afterState: { partner_portal_policy: after },
+      undoable: true,
+    });
+  } catch {
+    // never block
+  }
+  revalidatePath("/partner/primeview-handoff");
+  revalidatePath("/embed/admin/master-catalog");
+  return { ok: true, policy: after };
+}
+
+export async function verifyPartnerIdentityCheckInAction(input: {
+  token: string;
+  fullName: string;
+  email: string;
+}): Promise<{ ok: true; email: string; name: string } | { ok: false; error: string }> {
+  const { authenticatePrimeviewHandoffToken } = await import(
+    "@/lib/primeview-handoff-auth"
+  );
+  const auth = authenticatePrimeviewHandoffToken(input.token);
+  if (!auth.ok) {
+    return { ok: false, error: auth.reason };
+  }
+  const {
+    PARTNER_CHECKIN_COOKIE,
+    isEmailAllowedByPartnerPolicy,
+    loadPartnerPortalPolicy,
+    partnerCheckInCookieOptions,
+    signPartnerCheckInCookie,
+  } = await import("@/server/ecommerce/partner-portal-access");
+  const policy = await loadPartnerPortalPolicy();
+  if (!policy.enabled) {
+    return {
+      ok: false,
+      error: "Partner Portal Access is currently paused by CC Patio.",
+    };
+  }
+  const name = (input.fullName ?? "").trim();
+  const email = (input.email ?? "").trim().toLowerCase();
+  if (name.length < 2) {
+    return { ok: false, error: "Please enter your full name." };
+  }
+  if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    return { ok: false, error: "Please enter a valid work email address." };
+  }
+  if (!isEmailAllowedByPartnerPolicy(email, policy)) {
+    return {
+      ok: false,
+      error: `Email "${email}" is not on the certified partner allowlist. Contact CC Patio to add your email.`,
+    };
+  }
+  const signed = signPartnerCheckInCookie({ email, name });
+  try {
+    const { cookies } = await import("next/headers");
+    const jar = await cookies();
+    jar.set(PARTNER_CHECKIN_COOKIE, signed, partnerCheckInCookieOptions());
+  } catch {
+    return { ok: false, error: "Could not persist partner check-in cookie." };
+  }
+  try {
+    const { writePortalAuditEntry, resolvePortalActorLabel } = await import(
+      "@/server/ecommerce/portal-audit-log"
+    );
+    await writePortalAuditEntry({
+      actor: {
+        email,
+        label: resolvePortalActorLabel(email, name),
+      },
+      actionType: "partner_portal_checkin",
+      entityType: "partner_access",
+      entityId: "partner_checkin",
+      entitySku: null,
+      summary: `Certified partner check-in: ${name} (${email})`,
+      beforeState: {},
+      afterState: { email, name },
+      undoable: false,
+    });
+  } catch {
+    // never block check-in
+  }
+  revalidatePath("/partner/primeview-handoff");
+  return { ok: true, email, name };
+}
+
+export async function getWooConnectionConfigAction(
+  embedToken?: string | null,
+): Promise<
+  | {
+      ok: true;
+      config: import("@/server/woocommerce/woo-credentials-store").MaskedWooConnectionStatus;
+    }
+  | { ok: false; error: string }
+> {
+  const session = await resolvePortalSession(embedToken);
+  if (!session) return { ok: false, error: "Unauthorized embed session." };
+  const { getMaskedWooConnectionStatus } = await import(
+    "@/server/woocommerce/woo-credentials-store"
+  );
+  const config = await getMaskedWooConnectionStatus();
+  return { ok: true, config };
+}
+
+export async function saveWooConnectionConfigAction(input: {
+  baseUrl: string;
+  consumerKey: string;
+  consumerSecret: string;
+  embedToken?: string | null;
+}): Promise<
+  | {
+      ok: true;
+      config: import("@/server/woocommerce/woo-credentials-store").MaskedWooConnectionStatus;
+      probe: Awaited<ReturnType<typeof testWooConnection>>;
+    }
+  | { ok: false; error: string }
+> {
+  const session = await resolvePortalSession(input.embedToken);
+  if (!session) return { ok: false, error: "Unauthorized embed session." };
+  const {
+    getMaskedWooConnectionStatus,
+    maskWooConsumerKey,
+    saveWooCredentialsToDb,
+  } = await import("@/server/woocommerce/woo-credentials-store");
+  try {
+    const saved = await saveWooCredentialsToDb({
+      baseUrl: input.baseUrl,
+      consumerKey: input.consumerKey,
+      consumerSecret: input.consumerSecret,
+      updatedByEmail: session.email,
+    });
+    resetWooStoreUnitsMemo();
+    const probe = await testWooConnection({ fast: true });
+    const config = await getMaskedWooConnectionStatus();
+    try {
+      const { writePortalAuditEntry, resolvePortalActorLabel } = await import(
+        "@/server/ecommerce/portal-audit-log"
+      );
+      await writePortalAuditEntry({
+        actor: {
+          email: session.email,
+          label: resolvePortalActorLabel(session.email, session.name),
+        },
+        actionType: "woo_credentials_updated",
+        entityType: "woo_credentials",
+        entityId: "woocommerce_rest",
+        entitySku: null,
+        summary: `Updated WooCommerce REST credentials for ${saved.baseUrl} (${maskWooConsumerKey(saved.consumerKey) ?? "ck_••••"})`,
+        beforeState: {},
+        afterState: {
+          baseUrl: saved.baseUrl,
+          maskedConsumerKey: maskWooConsumerKey(saved.consumerKey),
+          probeOk: probe.ok,
+        },
+        undoable: false,
+      });
+    } catch {
+      // never block
+    }
+    return { ok: true, config, probe };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : "Failed to save WooCommerce connection.",
     };
   }
 }

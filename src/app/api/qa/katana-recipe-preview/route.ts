@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { isLocalhostRequest } from "@/lib/internal-route-guard";
 import { getPimSession } from "@/lib/pim-audit";
 import { katanaManufacturingBomPath } from "@/lib/katana-bom-rows";
 import {
@@ -19,7 +20,10 @@ export const dynamic = "force-dynamic";
 export async function GET(request: Request) {
   const session = await getPimSession();
   if (!session) {
-    return NextResponse.json({ ok: false, error: "Sign in required" }, { status: 401 });
+    return NextResponse.json(
+      { ok: false, error: isLocalhostRequest(request) ? "Sign in required" : "Forbidden" },
+      { status: isLocalhostRequest(request) ? 401 : 403 },
+    );
   }
 
   const sku = new URL(request.url).searchParams.get("sku")?.trim().toUpperCase();

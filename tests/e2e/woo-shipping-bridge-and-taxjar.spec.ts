@@ -19,7 +19,7 @@ function partnerToken(): string | null {
 test.describe("woo-shipping-bridge-and-taxjar", () => {
   test.use({ viewport: { width: 1400, height: 900 } });
 
-  test("partner handoff: shipping ZIP download + quote simulator on Certified SSOT", async ({
+  test("partner handoff: shipping ZIP download + quote simulator on unified 5-tab portal", async ({
     page,
     request,
   }) => {
@@ -42,41 +42,37 @@ test.describe("woo-shipping-bridge-and-taxjar", () => {
     await expect(portal).toBeVisible({ timeout: 45_000 });
     await expect(portal).toHaveAttribute("data-force-dynamic", "true");
 
-    // Zero internal admin mutation leaks
-    await expect(page.getByTestId("portal-tab-intake")).toHaveCount(0);
-    await expect(page.getByTestId("lightbox-replace")).toHaveCount(0);
+    // Opens directly onto WooCommerce Sync tab
+    await expect(page.getByTestId("portal-panel-sync")).toBeVisible();
+    await expect(page.getByTestId("portal-shipping-taxjar-panel")).toBeVisible();
+    await expect(page.getByTestId("portal-shipping-taxjar-download-zip")).toBeVisible();
+    await expect(page.getByTestId("portal-shipping-taxjar-simulate")).toBeVisible();
 
-    await page.getByTestId("partner-tab-sync").click();
-    await expect(page.getByTestId("partner-panel-sync")).toBeVisible();
-    await expect(page.getByTestId("partner-shipping-taxjar-panel")).toBeVisible();
-    await expect(page.getByTestId("partner-shipping-taxjar-download-zip")).toBeVisible();
-    await expect(page.getByTestId("partner-shipping-taxjar-simulate")).toBeVisible();
-    const skuSelect = page.getByTestId("partner-shipping-taxjar-sku");
+    const skuSelect = page.getByTestId("portal-shipping-taxjar-sku");
     await expect(skuSelect).toBeVisible();
-    // Ensure a SKU is selected so Simulate is enabled (empty catalog → fallback option).
     const selected = await skuSelect.inputValue();
     if (!selected) {
       const opts = skuSelect.locator("option");
       const firstVal = await opts.nth(0).getAttribute("value");
       if (firstVal) await skuSelect.selectOption(firstVal);
     }
-    await expect(page.getByTestId("partner-shipping-taxjar-simulate")).toBeEnabled({
+    await expect(page.getByTestId("portal-shipping-taxjar-simulate")).toBeEnabled({
       timeout: 10_000,
     });
 
-    await page.getByTestId("partner-shipping-taxjar-simulate").click();
-    await expect(page.getByTestId("partner-shipping-taxjar-result")).toBeVisible({
+    await page.getByTestId("portal-shipping-taxjar-simulate").click();
+    await expect(page.getByTestId("portal-shipping-taxjar-result")).toBeVisible({
       timeout: 30_000,
     });
-    await expect(page.getByTestId("partner-shipping-taxjar-rates")).toBeVisible();
+    await expect(page.getByTestId("portal-shipping-taxjar-rates")).toBeVisible();
     await expect(
-      page.getByTestId("partner-shipping-taxjar-rate-ccpatio_fedex_ltl_curbside"),
+      page.getByTestId("portal-shipping-taxjar-rate-ccpatio_fedex_ltl_curbside"),
     ).toBeVisible();
     await expect(
-      page.getByTestId("partner-shipping-taxjar-rate-ccpatio_pickup_scottsdale"),
+      page.getByTestId("portal-shipping-taxjar-rate-ccpatio_pickup_scottsdale"),
     ).toBeVisible();
     await expect(
-      page.getByTestId("partner-shipping-taxjar-rate-ccpatio_pickup_solana"),
+      page.getByTestId("portal-shipping-taxjar-rate-ccpatio_pickup_solana"),
     ).toBeVisible();
   });
 });

@@ -9,7 +9,9 @@
  */
 import { timingSafeEqual } from "node:crypto";
 import { NextResponse } from "next/server";
+import { isLocalhostRequest } from "@/lib/internal-route-guard";
 import { KatanaApiError } from "@/lib/katana";
+import { getPimSession } from "@/lib/pim-audit";
 import { runSandboxedKatanaMtoTest } from "@/lib/run-sandbox-katana-mto";
 
 export const runtime = "nodejs";
@@ -52,7 +54,14 @@ export async function POST(request: Request) {
     );
   }
 
-  if (!sandboxSecretMatches(readProvidedSecret(request), expected)) {
+  const secretOk = sandboxSecretMatches(readProvidedSecret(request), expected);
+  if (!secretOk) {
+    if (!isLocalhostRequest(request) && !(await getPimSession())) {
+      return NextResponse.json(
+        { error: "Forbidden: localhost or authenticated session required." },
+        { status: 403 },
+      );
+    }
     return NextResponse.json({ error: "invalid_sandbox_secret" }, { status: 401 });
   }
 

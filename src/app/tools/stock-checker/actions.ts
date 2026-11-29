@@ -1,6 +1,8 @@
 "use server";
 
 import { KatanaApiError } from "@/lib/katana";
+import { isAuthorizedPortalOperatorSession } from "@/lib/internal-route-guard";
+import { getPimSession } from "@/lib/pim-audit";
 import { isStockPrefix } from "@/lib/stock-display";
 import { stockCheckerAuthorized } from "@/lib/stock-checker-token";
 import {
@@ -13,7 +15,8 @@ export async function searchStock(input: {
   query?: string;
   prefix?: string;
 }): Promise<StockSearchResult> {
-  if (!stockCheckerAuthorized(input.token)) {
+  const session = await getPimSession();
+  if (!stockCheckerAuthorized(input.token) && !isAuthorizedPortalOperatorSession(session)) {
     return { ok: false, error: "This link is not authorized." };
   }
   if (input.prefix && !isStockPrefix(input.prefix)) {

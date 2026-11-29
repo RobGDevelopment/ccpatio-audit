@@ -22,10 +22,12 @@ import {
   EMBED_TOKEN_HEADER,
   embedAuthCookieOptions,
   embedAuthCookieValue,
+  embedCookieIsValid,
   embedKeyFromSearchRecord,
   embedKeyIsValid,
   getGhlEmbedSecret,
   mintEmbedSessionToken,
+  verifyEmbedSessionToken,
 } from "@/lib/embed-auth";
 import {
   MissionControlUnauthorizedError,
@@ -244,6 +246,17 @@ export async function proxy(request: NextRequest) {
   const e2e = await verifyE2eGodModeCookie(e2eToken, getE2eGodModeSecret());
   if (e2e && !isMissionControlPath(pathname)) {
     return applyFramePolicy(continueWithRequest(requestHeaders), pathname, request);
+  }
+
+  // Allow authenticated GHL Embed / Partner sessions onto /showroom without Supabase login.
+  if ((pathname === "/showroom" || pathname.startsWith("/showroom/")) && secret) {
+    const authCookie = request.cookies.get(EMBED_AUTH_COOKIE)?.value;
+    if (
+      (existingToken && (await verifyEmbedSessionToken(existingToken, secret))) ||
+      (authCookie && (await embedCookieIsValid(authCookie, secret)))
+    ) {
+      return applyFramePolicy(continueWithRequest(requestHeaders), pathname, request);
+    }
   }
 
   const supabaseUrl = getSupabaseUrl();

@@ -35,12 +35,23 @@ export type PortalActionType =
   | "media_uploaded"
   | "woo_store_provisioned"
   | "woo_catalog_pushed"
+  | "woo_credentials_updated"
+  | "partner_portal_checkin"
+  | "partner_portal_policy_updated"
   | "katana_match_saved"
   | "storefront_addon_saved"
   | "storefront_addon_bulk_applied"
   | "audit_undo_executed";
 
-export type PortalEntityType = "product" | "finish" | "addon" | "resolution" | "woo_sync" | "audit";
+export type PortalEntityType =
+  | "product"
+  | "finish"
+  | "addon"
+  | "resolution"
+  | "woo_sync"
+  | "woo_credentials"
+  | "partner_access"
+  | "audit";
 
 export type PortalAuditActor = {
   email: string | null;
@@ -63,7 +74,6 @@ const EMAIL_LABELS: Array<{ match: RegExp; label: PortalActorLabel }> = [
   { match: /mia@/i, label: "Mia" },
   { match: /rob@|robert@/i, label: "Rob" },
   { match: /kian@/i, label: "Kian" },
-  { match: /primeview|partner/i, label: "PrimeView Partner" },
   { match: /system@|ghl-embed@/i, label: "System" },
 ];
 
@@ -72,16 +82,26 @@ export function resolvePortalActorLabel(
   email: string | null | undefined,
   name?: string | null,
 ): PortalActorLabel | string {
-  const blob = `${name ?? ""} ${email ?? ""}`.trim();
+  const cleanEmail = (email ?? "").trim();
+  const cleanName = (name ?? "").trim();
+  const blob = `${cleanName} ${cleanEmail}`.trim();
   if (!blob) return "System";
   for (const row of EMAIL_LABELS) {
     if (row.match.test(blob)) return row.label;
   }
+  if (cleanEmail.toLowerCase().endsWith("@primeview.com") || /primeview/i.test(blob)) {
+    const ident =
+      cleanName && cleanName.toLowerCase() !== cleanEmail.toLowerCase()
+        ? cleanName
+        : cleanEmail || "Partner";
+    return `PrimeView (${ident})`;
+  }
+  if (/partner/i.test(blob)) return "PrimeView Partner";
   if (/^rob\b/i.test(blob)) return "Rob";
   if (/^mia\b/i.test(blob)) return "Mia";
   if (/^kian\b/i.test(blob)) return "Kian";
   if (/executive|superadmin/i.test(blob)) return "Executive";
-  return name?.trim() || email?.split("@")[0] || "System";
+  return cleanName || cleanEmail.split("@")[0] || "System";
 }
 
 export async function writePortalAuditEntry(
@@ -457,6 +477,30 @@ export async function undoPortalAuditEntry(
   await restoreMiaResolution(before);
   await restoreKatanaMatch(before);
   await restoreStorefrontAddons(before);
+
+  const policySnapshot = before.partner_portal_policy as
+    | {
+        enabled?: boolean;
+        allowedDomains?: string[];
+        allowedEmails?: string[];
+        updatedByEmail?: string | null;
+      }
+    | undefined;
+  if (policySnapshot && typeof policySnapshot.enabled === "boolean") {
+    const { savePartnerPortalPolicy } = await import(
+      "@/server/ecommerce/partner-portal-access"
+    );
+    await savePartnerPortalPolicy({
+      enabled: policySnapshot.enabled,
+      allowedDomains: Array.isArray(policySnapshot.allowedDomains)
+        ? policySnapshot.allowedDomains
+        : ["primeview.com", "ccpatio.com"],
+      allowedEmails: Array.isArray(policySnapshot.allowedEmails)
+        ? policySnapshot.allowedEmails
+        : [],
+      updatedByEmail: actor.email ?? policySnapshot.updatedByEmail ?? null,
+    });
+  }
 
   // Generic field map: { table, id/sku, fields }
   const generic = before.entity_restore as

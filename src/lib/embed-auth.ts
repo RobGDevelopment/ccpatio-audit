@@ -170,9 +170,20 @@ export function embedAuthCookieAttributeString(): string {
   ].join("; ");
 }
 
+export type EmbedSessionRole = "ghl_embed" | "partner_ecommerce";
+
+export type EmbedSessionIdentity = {
+  email?: string;
+  name?: string;
+  role?: EmbedSessionRole;
+};
+
 export type EmbedSessionClaims = {
   exp: number;
   iat: number;
+  email?: string;
+  name?: string;
+  role?: EmbedSessionRole;
 };
 
 /** Edge-safe base64url (no Node Buffer — proxy/middleware runs on Edge). */
@@ -198,16 +209,28 @@ function decodePart(value: string): string {
 export async function mintEmbedSessionToken(
   secret: string,
   nowSec = Math.floor(Date.now() / 1000),
+  identity?: EmbedSessionIdentity,
 ): Promise<string> {
   if (!secret) throw new Error("GHL_EMBED_SECRET is required to mint an embed session token.");
   const claims: EmbedSessionClaims = {
     iat: nowSec,
     exp: nowSec + EMBED_TOKEN_TTL_SEC,
   };
+  if (identity?.email?.trim()) {
+    claims.email = identity.email.trim().toLowerCase();
+  }
+  if (identity?.name?.trim()) {
+    claims.name = identity.name.trim();
+  }
+  if (identity?.role === "ghl_embed" || identity?.role === "partner_ecommerce") {
+    claims.role = identity.role;
+  }
   const body = encodePart(JSON.stringify(claims));
   const sig = await hmacSha256Hex(secret, `${EMBED_TOKEN_PREFIX}.${body}`);
   return `${EMBED_TOKEN_PREFIX}.${body}.${sig}`;
 }
+
+export const signEmbedSessionToken = mintEmbedSessionToken;
 
 export async function verifyEmbedSessionToken(
   token: string | null | undefined,
@@ -222,16 +245,26 @@ export async function verifyEmbedSessionToken(
   const expected = await hmacSha256Hex(secret, `${EMBED_TOKEN_PREFIX}.${body}`);
   if (!timingSafeEqualString(expected, sig)) return null;
   try {
-    const claims = JSON.parse(decodePart(body)) as EmbedSessionClaims;
+    const raw = JSON.parse(decodePart(body)) as EmbedSessionClaims;
     if (
-      typeof claims.exp !== "number" ||
-      typeof claims.iat !== "number" ||
-      !Number.isFinite(claims.exp) ||
-      !Number.isFinite(claims.iat)
+      typeof raw.exp !== "number" ||
+      typeof raw.iat !== "number" ||
+      !Number.isFinite(raw.exp) ||
+      !Number.isFinite(raw.iat)
     ) {
       return null;
     }
-    if (claims.exp < nowSec) return null;
+    if (raw.exp < nowSec) return null;
+    const claims: EmbedSessionClaims = { iat: raw.iat, exp: raw.exp };
+    if (typeof raw.email === "string" && raw.email.trim()) {
+      claims.email = raw.email.trim().toLowerCase();
+    }
+    if (typeof raw.name === "string" && raw.name.trim()) {
+      claims.name = raw.name.trim();
+    }
+    if (raw.role === "ghl_embed" || raw.role === "partner_ecommerce") {
+      claims.role = raw.role;
+    }
     return claims;
   } catch {
     return null;

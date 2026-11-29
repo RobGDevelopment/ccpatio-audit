@@ -393,6 +393,7 @@ export function canAccessEcommercePortal(input: EcommercePortalAccessInput): boo
   const role = (input.role ?? "").trim();
   return (
     role === "SuperAdmin" ||
+    role === "partner_ecommerce" ||
     ECOMMERCE_PORTAL_ROLES.includes(role as (typeof ECOMMERCE_PORTAL_ROLES)[number])
   );
 }

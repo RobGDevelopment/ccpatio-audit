@@ -3,6 +3,8 @@ import { getDb } from "@/server/db/client";
 import { sku_mappings as skuMappings } from "@/server/db/schema";
 import { eq } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
+import { isLocalhostRequest } from "@/lib/internal-route-guard";
+import { getPimSession } from "@/lib/pim-audit";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -22,6 +24,16 @@ function productionNotFound(): NextResponse {
   return new NextResponse("Not Found", { status: 404 });
 }
 
+async function authorizeQaRequest(request: Request): Promise<NextResponse | null> {
+  if (isQaTestProductionBlocked()) return productionNotFound();
+  if (isLocalhostRequest(request)) return null;
+  if (await getPimSession()) return null;
+  return NextResponse.json(
+    { ok: false, error: "Forbidden: localhost or authenticated session required." },
+    { status: 403 },
+  );
+}
+
 /** Never call process.exit on Vercel or when the local QA override is off. */
 export function mayExitProcessForQa(
   env: NodeJS.ProcessEnv = process.env,
@@ -32,7 +44,8 @@ export function mayExitProcessForQa(
 }
 
 export async function POST(request: Request) {
-  if (isQaTestProductionBlocked()) return productionNotFound();
+  const denied = await authorizeQaRequest(request);
+  if (denied) return denied;
 
   try {
     const raw = await request.text();
@@ -69,7 +82,8 @@ export async function POST(request: Request) {
 }
 
 export async function GET(request: Request) {
-  if (isQaTestProductionBlocked()) return productionNotFound();
+  const denied = await authorizeQaRequest(request);
+  if (denied) return denied;
 
   const url = new URL(request.url);
   const sku = url.searchParams.get("sku");
@@ -84,18 +98,21 @@ export async function GET(request: Request) {
   return NextResponse.json({ ok: false }, { status: 400 });
 }
 
-export async function PUT() {
-  if (isQaTestProductionBlocked()) return productionNotFound();
+export async function PUT(request: Request) {
+  const denied = await authorizeQaRequest(request);
+  if (denied) return denied;
   return NextResponse.json({ ok: false, error: "method not used" }, { status: 405 });
 }
 
-export async function PATCH() {
-  if (isQaTestProductionBlocked()) return productionNotFound();
+export async function PATCH(request: Request) {
+  const denied = await authorizeQaRequest(request);
+  if (denied) return denied;
   return NextResponse.json({ ok: false, error: "method not used" }, { status: 405 });
 }
 
-export async function DELETE() {
-  if (isQaTestProductionBlocked()) return productionNotFound();
+export async function DELETE(request: Request) {
+  const denied = await authorizeQaRequest(request);
+  if (denied) return denied;
 
   // Graceful shutdown for local QA gauntlet only — never on Vercel.
   if (mayExitProcessForQa()) {

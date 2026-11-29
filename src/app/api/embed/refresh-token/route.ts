@@ -39,16 +39,27 @@ export async function POST(request: Request) {
   const authCookie = readCookie(EMBED_AUTH_COOKIE);
   const mirroredSessionCookie = readCookie(EMBED_TOKEN_HEADER);
 
-  const headerOk = Boolean(await verifyEmbedSessionToken(headerToken, secret));
-  const mirroredOk = Boolean(
-    await verifyEmbedSessionToken(mirroredSessionCookie, secret),
-  );
-  const cookieOk = Boolean(await embedCookieIsValid(authCookie, secret));
-  if (!headerOk && !mirroredOk && !cookieOk) {
+  const headerClaims = await verifyEmbedSessionToken(headerToken, secret);
+  const mirroredClaims = headerClaims
+    ? null
+    : await verifyEmbedSessionToken(mirroredSessionCookie, secret);
+  const claims = headerClaims ?? mirroredClaims;
+  const cookieOk = claims ? false : Boolean(await embedCookieIsValid(authCookie, secret));
+  if (!claims && !cookieOk) {
     return NextResponse.json({ error: "unauthorized" }, { status: 401 });
   }
 
-  const token = await mintEmbedSessionToken(secret);
+  const token = await mintEmbedSessionToken(
+    secret,
+    undefined,
+    claims
+      ? {
+          email: claims.email,
+          name: claims.name,
+          role: claims.role,
+        }
+      : undefined,
+  );
   return NextResponse.json({
     ok: true,
     token,

@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState, useTransition } from "react";
 import { Box, Download, Loader2, Package, ShieldCheck, Truck } from "lucide-react";
+import ActionGuideTooltip from "@/components/ui/ActionGuideTooltip";
 
 export type ShippingSimulatorSku = {
   sku: string;
@@ -226,7 +227,9 @@ export default function ShippingTaxjarConsole({
           return;
         }
         setProvision(json);
-        if (json.error && !json.checks) {
+        if (json.ok === false && (json.error || json.errors?.[0])) {
+          setProvisionError(json.error || json.errors?.[0] || "Provision check failed");
+        } else if (json.error && !json.checks) {
           setProvisionError(json.error);
         }
       } catch (e) {
@@ -257,7 +260,15 @@ export default function ShippingTaxjarConsole({
           return;
         }
         setHarvest(json);
-        if (json.error) setHarvestError(json.error);
+        if (json.ok === false) {
+          setHarvestError(
+            json.error ||
+              json.errors?.[0] ||
+              "WooCommerce harvest failed — check Connect WooCommerce Store keys.",
+          );
+        } else if (json.error) {
+          setHarvestError(json.error);
+        }
       } catch (e) {
         setHarvest(null);
         setHarvestError(e instanceof Error ? e.message : "Harvest request failed");
@@ -286,14 +297,21 @@ export default function ShippingTaxjarConsole({
             <strong className="font-semibold text-amber-950">NOT</strong> connect QBO inside TaxJar.
           </p>
         </div>
-        <a
-          href={pluginHref}
-          data-testid={`${testIdPrefix}-download-zip`}
-          className="inline-flex items-center justify-center gap-2 rounded-lg bg-slate-900 px-4 py-2.5 text-sm font-semibold text-white hover:bg-slate-800"
+        <ActionGuideTooltip
+          stepBadge="Step 1"
+          what="Downloads the pre-configured CC Patio WordPress plugin (.zip v1.4.0) with your Hub URL and shipping secret baked in."
+          when="Before your first sync, or whenever CC Patio releases a new plugin version."
+          expected="Your browser downloads ccpatio-hub-shipping.zip ready to upload in WP Admin → Plugins → Add New."
         >
-          <Download className="h-4 w-4" />
-          Download ccpatio-hub-shipping.zip (v1.4.0)
-        </a>
+          <a
+            href={pluginHref}
+            data-testid={`${testIdPrefix}-download-zip`}
+            className="inline-flex items-center justify-center gap-2 rounded-lg bg-slate-900 px-4 py-2.5 text-sm font-semibold text-white hover:bg-slate-800"
+          >
+            <Download className="h-4 w-4" />
+            Download ccpatio-hub-shipping.zip (v1.4.0)
+          </a>
+        </ActionGuideTooltip>
       </div>
 
       <ol
@@ -333,26 +351,40 @@ export default function ShippingTaxjarConsole({
           <code className="text-slate-900">DOWNSTREAM_MUTATIONS</code> / ledger modes.
         </p>
         <div className="mt-3 flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            data-testid={`${testIdPrefix}-audit-store`}
-            onClick={() => runProvision("audit")}
-            disabled={provisionBusy}
-            className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-50"
+          <ActionGuideTooltip
+            stepBadge="Step 2"
+            what="Runs read-only GET checks on WooCommerce units, Phoenix 85043 tax origin, shipping zones, webhooks, global attributes, and SKU collisions."
+            when="After pasting Woo REST keys and installing the plugin ZIP, before pushing products."
+            expected="Shows a green/amber checklist of every WooCommerce setting without changing anything on your store."
           >
-            {provisionBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
-            1. Run Store Readiness Audit (Read-Only)
-          </button>
-          <button
-            type="button"
-            data-testid={`${testIdPrefix}-apply-store`}
-            onClick={() => runProvision("apply")}
-            disabled={provisionBusy}
-            className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-slate-900 px-3 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
+            <button
+              type="button"
+              data-testid={`${testIdPrefix}-audit-store`}
+              onClick={() => runProvision("audit")}
+              disabled={provisionBusy}
+              className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-50"
+            >
+              {provisionBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
+              1. Run Store Readiness Audit (Read-Only)
+            </button>
+          </ActionGuideTooltip>
+          <ActionGuideTooltip
+            stepBadge="Step 3"
+            what="Automatically sets WooCommerce units (lbs/in), Phoenix 85043 tax origin, US shipping zone, order webhooks, and global attributes."
+            when="When Step 2 Readiness Audit flags any amber items that need auto-fix."
+            expected="Applies safe WooCommerce configuration updates and refreshes the checklist to Green Ready."
           >
-            {provisionBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
-            2. Auto-Configure WooCommerce Store Now
-          </button>
+            <button
+              type="button"
+              data-testid={`${testIdPrefix}-apply-store`}
+              onClick={() => runProvision("apply")}
+              disabled={provisionBusy}
+              className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-slate-900 px-3 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
+            >
+              {provisionBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
+              2. Auto-Configure WooCommerce Store Now
+            </button>
+          </ActionGuideTooltip>
           <label
             className="inline-flex h-9 cursor-pointer items-center gap-2 rounded-lg px-2 text-[11px] text-slate-700"
             data-testid={`${testIdPrefix}-archive-legacy`}
@@ -418,26 +450,40 @@ export default function ShippingTaxjarConsole({
             overwrites locked or existing Hub media.
           </p>
           <div className="mt-3 flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              data-testid={`${testIdPrefix}-harvest-3d-dry`}
-              onClick={() => runHarvest3d("dry_run")}
-              disabled={harvestBusy}
-              className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-50"
+            <ActionGuideTooltip
+              stepBadge="Step 5"
+              what="Scans WooCommerce products (read-only) to preview which existing product photos and .glb/.usdz 3D model URLs would fill empty Hub slots."
+              when="After PrimeView attaches 3D models or photos on WooCommerce and you want to verify before importing."
+              expected="Reports how many FIN-* SKUs matched and would be updated without modifying the Hub database."
             >
-              {harvestBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
-              Preview Harvest (Dry Run)
-            </button>
-            <button
-              type="button"
-              data-testid={`${testIdPrefix}-harvest-3d-apply`}
-              onClick={() => runHarvest3d("apply")}
-              disabled={harvestBusy}
-              className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-slate-900 px-3 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
+              <button
+                type="button"
+                data-testid={`${testIdPrefix}-harvest-3d-dry`}
+                onClick={() => runHarvest3d("dry_run")}
+                disabled={harvestBusy}
+                className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-50"
+              >
+                {harvestBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
+                Preview Harvest (Dry Run)
+              </button>
+            </ActionGuideTooltip>
+            <ActionGuideTooltip
+              stepBadge="Step 5"
+              what="Imports WooCommerce product photos and .glb/.usdz 3D links into empty, unlocked Hub fields."
+              when="After Preview Harvest confirms the matched SKUs look right."
+              expected="Saves new media URLs into Hub SSOT while never overwriting locked or existing Hub photos/3D files."
             >
-              {harvestBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
-              Pull Photos &amp; 3D (.glb) Links from WooCommerce
-            </button>
+              <button
+                type="button"
+                data-testid={`${testIdPrefix}-harvest-3d-apply`}
+                onClick={() => runHarvest3d("apply")}
+                disabled={harvestBusy}
+                className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-slate-900 px-3 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
+              >
+                {harvestBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
+                Pull Photos &amp; 3D (.glb) Links from WooCommerce
+              </button>
+            </ActionGuideTooltip>
           </div>
           {harvestError ? (
             <p
@@ -529,16 +575,23 @@ export default function ShippingTaxjarConsole({
             />
           </label>
         </div>
-        <button
-          type="button"
-          data-testid={`${testIdPrefix}-simulate`}
-          onClick={simulate}
-          disabled={busy || !sku}
-          className="mt-3 inline-flex items-center gap-2 rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
+        <ActionGuideTooltip
+          what="Sends a live test cart to Hub's freight palletizer & FedEx LTL engine for the selected SKU, quantity, and destination ZIP."
+          when="Whenever you want to verify live shipping rates and showroom pickup options before checkout."
+          expected="Displays exact pallet count, total weight, FedEx LTL Curbside rate, and Scottsdale / Solana Beach pickup options."
+          className="mt-3"
         >
-          {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
-          Simulate Checkout Quote
-        </button>
+          <button
+            type="button"
+            data-testid={`${testIdPrefix}-simulate`}
+            onClick={simulate}
+            disabled={busy || !sku}
+            className="inline-flex items-center gap-2 rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
+          >
+            {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
+            Simulate Checkout Quote
+          </button>
+        </ActionGuideTooltip>
 
         {error ? (
           <p

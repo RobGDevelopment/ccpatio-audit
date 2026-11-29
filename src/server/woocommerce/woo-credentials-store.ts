@@ -1,0 +1,291 @@
+/**
+ * Encrypted in-portal WooCommerce REST API credential store backed by `vendor_credentials`
+ * (`service_name = 'woocommerce_rest'`, `updated_by = null`).
+ * Uses AES-256-GCM (`node:crypto`) so PrimeView/Mia/Rob can connect or rotate Woo keys
+ * inside the portal without touching `.env*`.
+ */
+import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
+import { eq } from "drizzle-orm";
+import { getDb } from "@/server/db/client";
+import { vendor_credentials } from "@/server/db/schema";
+
+export const WOO_CREDENTIALS_SERVICE_NAME = "woocommerce_rest";
+const CIPHER_PREFIX = "aes256gcm:v1";
+const DB_CACHE_TTL_MS = 5_000;
+
+export type WooStoredCredentials = {
+  baseUrl: string;
+  consumerKey: string;
+  consumerSecret: string;
+  updatedByEmail: string | null;
+  updatedAt: string;
+};
+
+export type MaskedWooConnectionStatus = {
+  configured: boolean;
+  source: "portal_saved" | "env_default" | "unconfigured";
+  baseUrl: string;
+  host: string | null;
+  maskedConsumerKey: string | null;
+  hasSecret: boolean;
+  updatedAt: string | null;
+  updatedByEmail: string | null;
+};
+
+let cachedDbCredentials: WooStoredCredentials | null = null;
+let cachedAtMs = 0;
+
+export function clearWooCredentialsCache(): void {
+  cachedDbCredentials = null;
+  cachedAtMs = 0;
+}
+
+export function setCachedWooCredentialsOverrideForTest(
+  creds: WooStoredCredentials | null,
+): void {
+  cachedDbCredentials = creds;
+  cachedAtMs = creds ? Date.now() : 0;
+}
+
+export function getCachedWooCredentialsOverride(): WooStoredCredentials | null {
+  if (!cachedDbCredentials) return null;
+  if (!cachedDbCredentials.baseUrl || !cachedDbCredentials.consumerKey || !cachedDbCredentials.consumerSecret) {
+    return null;
+  }
+  return cachedDbCredentials;
+}
+
+export function normalizeWooBaseUrl(rawUrl: string): string {
+  const trimmed = (rawUrl ?? "").trim();
+  if (!trimmed) return "";
+  const withProto = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+  try {
+    const u = new URL(withProto);
+    const cleanedPath = u.pathname
+      .replace(/\/wp-json(?:\/.*)?$/i, "")
+      .replace(/\/+$/, "");
+    return `${u.protocol}//${u.host}${cleanedPath}`;
+  } catch {
+    return withProto.replace(/\/wp-json(?:\/.*)?$/i, "").replace(/\/+$/, "");
+  }
+}
+
+export function maskWooConsumerKey(key: string | null | undefined): string | null {
+  const clean = (key ?? "").trim();
+  if (!clean) return null;
+  const tail = clean.length >= 4 ? clean.slice(-4) : clean;
+  const prefix = /^ck_/i.test(clean)
+    ? "ck_"
+    : /^cs_/i.test(clean)
+      ? "cs_"
+      : clean.slice(0, Math.min(2, clean.length));
+  return `${prefix}••••${tail}`;
+}
+
+export function resolveWooEncryptionPassphrase(
+  env: NodeJS.Dict<string> = process.env,
+): string {
+  const pass =
+    (env.VENDOR_CREDENTIALS_KEY || "").trim() ||
+    (env.ENCRYPTION_KEY || "").trim() ||
+    (env.GHL_EMBED_SECRET || "").trim() ||
+    (env.SUPABASE_SERVICE_ROLE_KEY || "").trim();
+  if (!pass) {
+    throw new Error(
+      "Missing encryption key (VENDOR_CREDENTIALS_KEY / ENCRYPTION_KEY / GHL_EMBED_SECRET / SUPABASE_SERVICE_ROLE_KEY).",
+    );
+  }
+  return pass;
+}
+
+function deriveAes256Key(passphrase: string): Buffer {
+  return createHash("sha256").update(passphrase, "utf8").digest();
+}
+
+export function encryptWooCredentials(
+  creds: WooStoredCredentials,
+  passphrase: string = resolveWooEncryptionPassphrase(),
+): string {
+  const key = deriveAes256Key(passphrase);
+  const iv = randomBytes(12);
+  const cipher = createCipheriv("aes-256-gcm", key, iv);
+  const plaintext = JSON.stringify({
+    baseUrl: normalizeWooBaseUrl(creds.baseUrl),
+    consumerKey: creds.consumerKey.trim(),
+    consumerSecret: creds.consumerSecret.trim(),
+    updatedByEmail: creds.updatedByEmail ?? null,
+    updatedAt: creds.updatedAt || new Date().toISOString(),
+  });
+  const ciphertext = Buffer.concat([cipher.update(plaintext, "utf8"), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return `${CIPHER_PREFIX}:${iv.toString("base64")}:${tag.toString("base64")}:${ciphertext.toString("base64")}`;
+}
+
+export function decryptWooCredentials(
+  envelope: string,
+  passphrase: string = resolveWooEncryptionPassphrase(),
+): WooStoredCredentials | null {
+  const parts = (envelope ?? "").trim().split(":");
+  if (parts.length !== 5) return null;
+  const [alg, ver, ivB64, tagB64, dataB64] = parts;
+  if (`${alg}:${ver}` !== CIPHER_PREFIX || !ivB64 || !tagB64 || !dataB64) return null;
+  try {
+    const key = deriveAes256Key(passphrase);
+    const iv = Buffer.from(ivB64, "base64");
+    const tag = Buffer.from(tagB64, "base64");
+    const data = Buffer.from(dataB64, "base64");
+    const decipher = createDecipheriv("aes-256-gcm", key, iv);
+    decipher.setAuthTag(tag);
+    const json = Buffer.concat([decipher.update(data), decipher.final()]).toString("utf8");
+    const parsed = JSON.parse(json) as Partial<WooStoredCredentials>;
+    const baseUrl = normalizeWooBaseUrl(parsed.baseUrl ?? "");
+    const consumerKey = (parsed.consumerKey ?? "").trim();
+    const consumerSecret = (parsed.consumerSecret ?? "").trim();
+    if (!baseUrl || !consumerKey || !consumerSecret) return null;
+    return {
+      baseUrl,
+      consumerKey,
+      consumerSecret,
+      updatedByEmail:
+        typeof parsed.updatedByEmail === "string" ? parsed.updatedByEmail : null,
+      updatedAt: typeof parsed.updatedAt === "string" ? parsed.updatedAt : "",
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function loadWooCredentialsFromDbDirect(): Promise<WooStoredCredentials | null> {
+  if (!process.env.POSTGRES_URL?.trim()) return null;
+  try {
+    const db = getDb();
+    const [row] = await db
+      .select({ encrypted_token: vendor_credentials.encrypted_token })
+      .from(vendor_credentials)
+      .where(eq(vendor_credentials.service_name, WOO_CREDENTIALS_SERVICE_NAME))
+      .limit(1);
+    if (!row?.encrypted_token) return null;
+    return decryptWooCredentials(row.encrypted_token);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Hydrate in-process 5s TTL cache from `vendor_credentials` so `resolveWooConnection()`
+ * remains synchronous for all existing callers while preferring portal-saved DB keys.
+ * Skipped when `POSTGRES_URL` is unset or under `process.env.VITEST` unless `force: true`.
+ */
+export async function hydrateWooConnectionFromDb(opts?: {
+  force?: boolean;
+}): Promise<WooStoredCredentials | null> {
+  if (!opts?.force) {
+    if (!process.env.POSTGRES_URL?.trim() || process.env.VITEST === "true") {
+      return cachedDbCredentials;
+    }
+    if (Date.now() - cachedAtMs < DB_CACHE_TTL_MS && cachedAtMs > 0) {
+      return cachedDbCredentials;
+    }
+  }
+  const loaded = await loadWooCredentialsFromDbDirect();
+  cachedDbCredentials = loaded;
+  cachedAtMs = Date.now();
+  return loaded;
+}
+
+export async function saveWooCredentialsToDb(input: {
+  baseUrl: string;
+  consumerKey: string;
+  consumerSecret: string;
+  updatedByEmail?: string | null;
+}): Promise<WooStoredCredentials> {
+  const baseUrl = normalizeWooBaseUrl(input.baseUrl);
+  const consumerKey = input.consumerKey.trim();
+  const consumerSecret = input.consumerSecret.trim();
+  if (!baseUrl || !/^https?:\/\//i.test(baseUrl)) {
+    throw new Error("Enter a valid WooCommerce Store URL (e.g. https://ccpatiodev2.primeview.com).");
+  }
+  if (!consumerKey) {
+    throw new Error("REST Consumer Key (ck_...) is required.");
+  }
+  if (!consumerSecret) {
+    throw new Error("REST Consumer Secret (cs_...) is required.");
+  }
+  const creds: WooStoredCredentials = {
+    baseUrl,
+    consumerKey,
+    consumerSecret,
+    updatedByEmail: input.updatedByEmail?.trim().toLowerCase() || null,
+    updatedAt: new Date().toISOString(),
+  };
+  const encrypted = encryptWooCredentials(creds);
+  const db = getDb();
+  // updated_by is a nullable UUID FK to user_roles.id — NEVER write an email string into updated_by.
+  await db
+    .insert(vendor_credentials)
+    .values({
+      service_name: WOO_CREDENTIALS_SERVICE_NAME,
+      encrypted_token: encrypted,
+      updated_by: null,
+    })
+    .onConflictDoUpdate({
+      target: vendor_credentials.service_name,
+      set: {
+        encrypted_token: encrypted,
+        updated_by: null,
+        updated_at: new Date(),
+      },
+    });
+  cachedDbCredentials = creds;
+  cachedAtMs = Date.now();
+  return creds;
+}
+
+function hostOf(url: string): string | null {
+  try {
+    return new URL(url).host || null;
+  } catch {
+    return url || null;
+  }
+}
+
+export async function getMaskedWooConnectionStatus(): Promise<MaskedWooConnectionStatus> {
+  const dbCreds = await hydrateWooConnectionFromDb();
+  if (dbCreds) {
+    return {
+      configured: true,
+      source: "portal_saved",
+      baseUrl: dbCreds.baseUrl,
+      host: hostOf(dbCreds.baseUrl),
+      maskedConsumerKey: maskWooConsumerKey(dbCreds.consumerKey),
+      hasSecret: Boolean(dbCreds.consumerSecret),
+      updatedAt: dbCreds.updatedAt || null,
+      updatedByEmail: dbCreds.updatedByEmail ?? null,
+    };
+  }
+  const envUrl = normalizeWooBaseUrl(process.env.WOOCOMMERCE_URL ?? "");
+  const envKey = (process.env.WOOCOMMERCE_CONSUMER_KEY ?? "").trim();
+  const envSecret = (process.env.WOOCOMMERCE_CONSUMER_SECRET ?? "").trim();
+  if (envUrl && envKey && envSecret) {
+    return {
+      configured: true,
+      source: "env_default",
+      baseUrl: envUrl,
+      host: hostOf(envUrl),
+      maskedConsumerKey: maskWooConsumerKey(envKey),
+      hasSecret: true,
+      updatedAt: null,
+      updatedByEmail: null,
+    };
+  }
+  return {
+    configured: false,
+    source: "unconfigured",
+    baseUrl: envUrl,
+    host: envUrl ? hostOf(envUrl) : null,
+    maskedConsumerKey: null,
+    hasSecret: false,
+    updatedAt: null,
+    updatedByEmail: null,
+  };
+}

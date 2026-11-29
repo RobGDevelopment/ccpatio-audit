@@ -41,9 +41,13 @@ describe("primeview-handoff-portal-ssot-parity · force-dynamic + SSOT wiring", 
     expect(route).toMatch(/no-store,\s*must-revalidate/);
   });
 
-  it("partner page loads Certified SSOT (no raw listFinishAssets, no calibration mutations)", () => {
+  it("partner page routes into unified 5-tab MasterCatalogClient with policy + readOnly SSR", () => {
     const page = read("src/app/partner/primeview-handoff/page.tsx");
-    expect(page).toContain("loadPartnerHandoffSsot");
+    expect(page).toContain("MasterCatalogClient");
+    expect(page).toContain('initialPortalTab="sync"');
+    expect(page).toContain("initialCanFullCatalog={false}");
+    expect(page).toContain("isPartnerLinkSession={true}");
+    expect(page).toContain("loadPartnerPortalPolicy");
     expect(page).not.toContain("onSaveCalibration");
     expect(page).not.toContain("updateFinishAsset");
     expect(page).not.toMatch(/listFinishAssets\(\)/);

@@ -44,6 +44,8 @@ export type HarvestImageHit = {
 export type Harvest3dResult = {
   ok: boolean;
   mode: Harvest3dMode;
+  httpStatus?: number;
+  error?: string;
   scanned: number;
   matchedFinSkus: number;
   wouldUpdate: number;
@@ -129,6 +131,25 @@ export function pickHarvestImage(product: ProductHit): {
   return { sku, imageUrl };
 }
 
+class HarvestHttpError extends Error {
+  httpStatus: number;
+  constructor(message: string, httpStatus: number) {
+    super(message);
+    this.httpStatus = httpStatus;
+  }
+}
+
+function formatHarvestWooError(status: number, text: string): string {
+  if (status === 401) {
+    return "WooCommerce REST Key Rejected (HTTP 401) — Paste a Read/Write Consumer Key & Secret in Connect WooCommerce Store.";
+  }
+  if (status === 403) {
+    return "WooCommerce REST Access Denied / WAF Blocked (HTTP 403) — Check Read/Write REST Key in Connect WooCommerce Store or Pull & Sync from WP Admin.";
+  }
+  const snippet = (text ?? "").trim().slice(0, 180);
+  return `WooCommerce HTTP ${status || 0}${snippet ? `: ${snippet}` : ""}`;
+}
+
 async function defaultPaginateProducts(
   fetchFn: WooProvisionFetch,
 ): Promise<ProductHit[]> {
@@ -138,6 +159,12 @@ async function defaultPaginateProducts(
     const res = await fetchFn(
       `/products?status=any&per_page=100&page=${page}`,
     );
+    if (!res.ok) {
+      throw new HarvestHttpError(
+        formatHarvestWooError(res.status, res.text),
+        res.status || 500,
+      );
+    }
     const rows = parseProducts(res.json);
     for (const p of rows) {
       if (seen.has(p.id)) continue;
@@ -152,6 +179,12 @@ async function defaultPaginateProducts(
       const res = await fetchFn(
         `/products/${parent.id}/variations?per_page=100&page=${page}`,
       );
+      if (!res.ok) {
+        throw new HarvestHttpError(
+          formatHarvestWooError(res.status, res.text),
+          res.status || 500,
+        );
+      }
       const rows = parseProducts(res.json).map((v) => ({
         ...v,
         parent_id: parent.id,
@@ -307,10 +340,15 @@ export async function runWooHarvest3d(
   try {
     products = await paginate(fetchFn);
   } catch (err) {
-    errors.push(err instanceof Error ? err.message : String(err));
+    const errMsg = err instanceof Error ? err.message : String(err);
+    const httpStatus =
+      err instanceof HarvestHttpError ? err.httpStatus : undefined;
+    errors.push(errMsg);
     return {
       ok: false,
       mode,
+      ...(httpStatus !== undefined ? { httpStatus } : {}),
+      error: errMsg,
       scanned: 0,
       matchedFinSkus: 0,
       wouldUpdate: 0,

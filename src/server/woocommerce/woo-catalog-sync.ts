@@ -14,6 +14,11 @@ import {
   WOO_VARIATION_ATTRIBUTE_NAMES,
   wooAttributeSlug,
 } from "@/server/ecommerce/woo-store-provisioner";
+import {
+  getCachedWooCredentialsOverride,
+  hydrateWooConnectionFromDb,
+  normalizeWooBaseUrl,
+} from "@/server/woocommerce/woo-credentials-store";
 
 export { MakeFurniturePriceFloorError, assertMakeFurniturePriceFloor };
 
@@ -568,11 +573,20 @@ export function resolveWooConnection():
       authHeader: string;
       consumerKey: string;
       consumerSecret: string;
+      source: "portal_saved" | "env_default";
     }
   | { configured: false; host: null; reason: string } {
-  const baseUrl = process.env.WOOCOMMERCE_URL?.trim().replace(/\/$/, "") ?? "";
-  const key = process.env.WOOCOMMERCE_CONSUMER_KEY?.trim() ?? "";
-  const secret = process.env.WOOCOMMERCE_CONSUMER_SECRET?.trim() ?? "";
+  const dbOverride = getCachedWooCredentialsOverride();
+  const source: "portal_saved" | "env_default" = dbOverride ? "portal_saved" : "env_default";
+  const baseUrl = dbOverride
+    ? dbOverride.baseUrl
+    : normalizeWooBaseUrl(process.env.WOOCOMMERCE_URL ?? "");
+  const key = dbOverride
+    ? dbOverride.consumerKey
+    : (process.env.WOOCOMMERCE_CONSUMER_KEY?.trim() ?? "");
+  const secret = dbOverride
+    ? dbOverride.consumerSecret
+    : (process.env.WOOCOMMERCE_CONSUMER_SECRET?.trim() ?? "");
   if (!baseUrl || !key || !secret) {
     return {
       configured: false,
@@ -594,6 +608,7 @@ export function resolveWooConnection():
     authHeader: `Basic ${token}`,
     consumerKey: key,
     consumerSecret: secret,
+    source,
   };
 }
 
@@ -601,6 +616,7 @@ export async function wooV3Fetch<T = unknown>(
   pathname: string,
   options: { method?: string; body?: unknown } = {},
 ): Promise<{ data: T; status: number }> {
+  await hydrateWooConnectionFromDb();
   const conn = resolveWooConnection();
   if (!conn.configured) {
     throw new WooCommerceApiError(conn.reason, 0);
@@ -717,6 +733,7 @@ export async function testWooConnection(options?: {
       diagnosticReport?: string;
     }
 > {
+  await hydrateWooConnectionFromDb();
   const conn = resolveWooConnection();
   if (!conn.configured) return { ok: false, reason: conn.reason };
   const { baseUrl, authHeader, host, consumerKey, consumerSecret } = conn;

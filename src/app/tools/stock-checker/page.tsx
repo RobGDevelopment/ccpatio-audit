@@ -1,3 +1,5 @@
+import { isAuthorizedPortalOperatorSession } from "@/lib/internal-route-guard";
+import { getPimSession } from "@/lib/pim-audit";
 import { stockCheckerAuthorized, stockCheckerConfigured } from "@/lib/stock-checker-token";
 import type { StockRow } from "@/lib/stock-display";
 import { searchKatanaStock } from "@/server/stock/search-katana-stock";
@@ -14,18 +16,16 @@ export default async function StockCheckerPage({
   const token = params.token ?? "";
   const query = params.q?.trim() ?? "";
 
-  if (!stockCheckerConfigured()) {
-    return (
-      <main className="min-h-screen bg-white px-3 py-6 text-sm text-zinc-700">
-        Stock checker is not configured.
-      </main>
-    );
-  }
+  const session = await getPimSession();
+  const operatorAuthorized = isAuthorizedPortalOperatorSession(session);
+  const tokenAuthorized = stockCheckerConfigured() && stockCheckerAuthorized(token);
 
-  if (!stockCheckerAuthorized(token)) {
+  if (!tokenAuthorized && !operatorAuthorized) {
     return (
       <main className="min-h-screen bg-white px-3 py-6 text-sm text-zinc-700">
-        This link is not authorized.
+        {stockCheckerConfigured() || token
+          ? "This link is not authorized."
+          : "Stock checker is not configured."}
       </main>
     );
   }

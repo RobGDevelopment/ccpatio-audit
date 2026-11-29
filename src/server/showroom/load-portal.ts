@@ -1,4 +1,5 @@
 import { and, desc, eq, inArray, like, or } from "drizzle-orm";
+import { isAuthorizedPortalOperatorSession } from "@/lib/internal-route-guard";
 import { getPimSession, type PimSession } from "@/lib/pim-audit";
 import { getDb } from "@/server/db/client";
 import { order_intake, sku_mappings } from "@/server/db/schema";
@@ -38,6 +39,7 @@ function notesFrom(payload: unknown): string {
 
 export async function loadShowroomPortal(): Promise<ShowroomPortalData | null> {
   const session = await getPimSession();
+  if (!isAuthorizedPortalOperatorSession(session)) return null;
   if (!session) return null;
 
   const db = getDb();

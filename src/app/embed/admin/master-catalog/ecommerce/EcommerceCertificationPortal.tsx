@@ -6,8 +6,8 @@ import {
   CheckCircle2,
   Copy,
   Download,
-  ExternalLink,
   ImagePlus,
+  KeyRound,
   Loader2,
   Lock,
   Archive,
@@ -85,7 +85,14 @@ import {
   listStorefrontAddonsAction,
   saveStorefrontAddonAction,
   applyAddonToArchetypeProductsAction,
+  getWooConnectionConfigAction,
+  saveWooConnectionConfigAction,
+  getPartnerPortalPolicyAction,
+  savePartnerPortalPolicyAction,
 } from "../actions";
+import ActionGuideTooltip from "@/components/ui/ActionGuideTooltip";
+import type { MaskedWooConnectionStatus } from "@/server/woocommerce/woo-credentials-store";
+import type { PartnerPortalPolicy } from "@/server/ecommerce/partner-portal-access";
 import {
   STOREFRONT_ADDON_ARCHETYPES,
   type StorefrontAddonView,
@@ -142,6 +149,10 @@ type Props = {
   purchasableSkuCount?: number;
   wooBadgeLabel: string | null;
   wooConfigured: boolean;
+  initialTab?: PortalTab;
+  isPartnerLinkSession?: boolean;
+  partnerToken?: string | null;
+  partnerIdentity?: { email: string; name: string } | null;
   onToast: (msg: string) => void;
   onListingsChange: (next: Phase1Listing[]) => void;
   onOpenProductEdit: (
@@ -728,6 +739,10 @@ export default function EcommerceCertificationPortal({
   purchasableSkuCount = PHASE1_PURCHASABLE_SKU_COUNT,
   wooBadgeLabel,
   wooConfigured,
+  initialTab = "products",
+  isPartnerLinkSession = false,
+  partnerToken = null,
+  partnerIdentity = null,
   onToast,
   onListingsChange,
   onOpenProductEdit,
@@ -740,7 +755,7 @@ export default function EcommerceCertificationPortal({
   onRetryListings,
 }: Props) {
   const { embedToken } = useEmbedSession();
-  const [tab, setTab] = useState<PortalTab>("products");
+  const [tab, setTab] = useState<PortalTab>(initialTab);
   const [activityDrawerOpen, setActivityDrawerOpen] = useState(false);
   const [intakeItems, setIntakeItems] = useState<FinishIntakeView[]>(() => initialIntake ?? []);
   const [intakeError, setIntakeError] = useState<string | null>(null);
@@ -797,7 +812,21 @@ export default function EcommerceCertificationPortal({
     spec: string;
     swatches: string;
     finishes: string;
+    productsJson: string;
+    finishesCsv: string;
+    addonsJson: string;
   } | null>(null);
+  const [wooConnConfig, setWooConnConfig] = useState<MaskedWooConnectionStatus | null>(null);
+  const [wooUrlInput, setWooUrlInput] = useState("https://ccpatiodev2.primeview.com");
+  const [wooKeyInput, setWooKeyInput] = useState("");
+  const [wooSecretInput, setWooSecretInput] = useState("");
+  const [wooConnectSaving, setWooConnectSaving] = useState(false);
+  const [wooConnectNotice, setWooConnectNotice] = useState<string | null>(null);
+  const [partnerPolicy, setPartnerPolicy] = useState<PartnerPortalPolicy | null>(null);
+  const [partnerHandoffUrl, setPartnerHandoffUrl] = useState<string>("");
+  const [domainsInput, setDomainsInput] = useState("primeview.com, ccpatio.com");
+  const [emailsInput, setEmailsInput] = useState("");
+  const [policySaving, setPolicySaving] = useState(false);
   const [webhookUrl, setWebhookUrl] = useState("https://hub.ccpatio.com/api/webhooks/woocommerce");
   const [dryRunJson, setDryRunJson] = useState<string | null>(null);
   const [addErrors, setAddErrors] = useState<Partial<Record<FinishAssetCategory, string>>>({});
@@ -867,7 +896,25 @@ export default function EcommerceCertificationPortal({
   useEffect(() => {
     if (tab !== "sync") return;
     void runWooProbe();
-  }, [tab, runWooProbe]);
+    void getWooConnectionConfigAction(embedToken).then((res) => {
+      if (!res.ok) return;
+      setWooConnConfig(res.config);
+      if (res.config.baseUrl) {
+        setWooUrlInput((prev) =>
+          prev === "https://ccpatiodev2.primeview.com" || !prev ? res.config.baseUrl : prev,
+        );
+      }
+    });
+    if (!isPartnerLinkSession) {
+      void getPartnerPortalPolicyAction(embedToken).then((res) => {
+        if (!res.ok) return;
+        setPartnerPolicy(res.policy);
+        setPartnerHandoffUrl(res.handoffUrl);
+        setDomainsInput(res.policy.allowedDomains.join(", "));
+        setEmailsInput(res.policy.allowedEmails.join(", "));
+      });
+    }
+  }, [tab, runWooProbe, embedToken, isPartnerLinkSession]);
 
   const reconciled = useMemo(
     () => reconcileMiaApprovedCounts(listings),
@@ -1101,6 +1148,9 @@ export default function EcommerceCertificationPortal({
         spec: res.spec,
         swatches: res.swatches,
         finishes: res.finishes ?? res.swatches,
+        productsJson: res.productsJson,
+        finishesCsv: res.finishesCsv,
+        addonsJson: res.addonsJson,
       });
     });
   }, [tab, downloadUrls, embedToken]);
@@ -1368,6 +1418,14 @@ export default function EcommerceCertificationPortal({
             <h1 className="text-sm font-semibold text-slate-900 whitespace-nowrap">
               CC Patio · Storefront Catalog
             </h1>
+            {isPartnerLinkSession && partnerIdentity ? (
+              <span
+                className="hidden md:inline-flex items-center rounded-full border border-emerald-300 bg-emerald-50 px-2.5 py-0.5 text-[10px] font-semibold text-emerald-900"
+                data-testid="partner-session-badge"
+              >
+                Partner: {partnerIdentity.name} ({partnerIdentity.email})
+              </span>
+            ) : null}
             <span className="hidden sm:inline-flex items-center gap-2 text-[11px] text-slate-700">
               {listingsLoading && listings.length === 0 && !purchasableSkuCount
                 ? `Loading catalog… · ${assets.length} Finishes`
@@ -2682,15 +2740,330 @@ export default function EcommerceCertificationPortal({
 
         {tab === "sync" ? (
           <div className="mt-6 space-y-6" data-testid="portal-panel-sync">
+            {/* ───── Partner Link & Certified Access Control (GHL Operators Only) ───── */}
+            {!isPartnerLinkSession ? (
+              <section
+                className="rounded-2xl border border-slate-200 bg-white p-5"
+                data-testid="partner-link-control-card"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h2 className="flex items-center gap-2 text-sm font-semibold uppercase tracking-wide text-slate-700">
+                      <Shield className="h-4 w-4 text-slate-700" />
+                      Partner Link &amp; Certified Access Control
+                    </h2>
+                    <p className="mt-1 text-xs text-slate-700">
+                      Same tokenized link already emailed to PrimeView. Requires work-email check-in against the allowlist below.
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <ActionGuideTooltip
+                      what="Copies the exact tokenized /partner/primeview-handoff?token=... link already emailed to PrimeView."
+                      when="When sharing or re-sending the direct Partner Portal link to Yardi or John."
+                      expected="Copies the full URL to your clipboard without requiring a GoHighLevel login."
+                    >
+                      <button
+                        type="button"
+                        data-testid="copy-partner-handoff-link"
+                        onClick={async () => {
+                          let url = partnerHandoffUrl;
+                          if (!url) {
+                            const link = await getPrimeviewPartnerHandoffLink(embedToken);
+                            if (!link.ok) {
+                              onToast(link.error);
+                              return;
+                            }
+                            url = link.url;
+                            setPartnerHandoffUrl(url);
+                          }
+                          try {
+                            await navigator.clipboard.writeText(url);
+                            onToast("Partner Handoff link copied");
+                          } catch {
+                            onToast("Clipboard blocked — copy URL manually");
+                          }
+                        }}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50"
+                      >
+                        <Copy className="h-3.5 w-3.5" />
+                        Copy Partner Handoff Link
+                      </button>
+                    </ActionGuideTooltip>
+                    <ActionGuideTooltip
+                      what="Instantly pauses or restores PrimeView's tokenized Partner Portal link without changing the URL."
+                      when="To lock external partner access after handoff, or re-open it when PrimeView needs access."
+                      expected="Toggles Partner Link Access between Active (open to allowlisted emails) and Locked (blocked immediately)."
+                    >
+                      <button
+                        type="button"
+                        data-testid="partner-link-kill-switch"
+                        disabled={policySaving}
+                        onClick={async () => {
+                          const nextEnabled = !(partnerPolicy?.enabled ?? true);
+                          setPolicySaving(true);
+                          const res = await savePartnerPortalPolicyAction({
+                            enabled: nextEnabled,
+                            allowedDomains: domainsInput,
+                            allowedEmails: emailsInput,
+                            embedToken,
+                          });
+                          setPolicySaving(false);
+                          if (!res.ok) {
+                            onToast(res.error);
+                            return;
+                          }
+                          setPartnerPolicy(res.policy);
+                          onToast(
+                            res.policy.enabled
+                              ? "Partner Link Access: Active"
+                              : "Partner Link Access: Locked",
+                          );
+                        }}
+                        className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-semibold disabled:opacity-50 ${
+                          (partnerPolicy?.enabled ?? true)
+                            ? "border-emerald-300 bg-emerald-50 text-emerald-900 hover:bg-emerald-100"
+                            : "border-rose-300 bg-rose-50 text-rose-900 hover:bg-rose-100"
+                        }`}
+                      >
+                        <Lock className="h-3.5 w-3.5" />
+                        {(partnerPolicy?.enabled ?? true)
+                          ? "Partner Link: Active"
+                          : "Partner Link: Locked"}
+                      </button>
+                    </ActionGuideTooltip>
+                  </div>
+                </div>
+                <div className="mt-4 grid gap-3 sm:grid-cols-2">
+                  <label className="block text-[11px] font-semibold uppercase tracking-wide text-slate-700">
+                    Allowed Work Domains (comma-separated)
+                    <input
+                      type="text"
+                      value={domainsInput}
+                      onChange={(e) => setDomainsInput(e.target.value)}
+                      data-testid="partner-allowed-domains-input"
+                      placeholder="primeview.com, ccpatio.com"
+                      className={`mt-1 block w-full rounded-lg px-2.5 py-1.5 font-mono text-xs ${FINISH_INPUT}`}
+                    />
+                  </label>
+                  <label className="block text-[11px] font-semibold uppercase tracking-wide text-slate-700">
+                    Extra Allowed Individual Emails (comma-separated)
+                    <input
+                      type="text"
+                      value={emailsInput}
+                      onChange={(e) => setEmailsInput(e.target.value)}
+                      data-testid="partner-allowed-emails-input"
+                      placeholder="john@example.com"
+                      className={`mt-1 block w-full rounded-lg px-2.5 py-1.5 font-mono text-xs ${FINISH_INPUT}`}
+                    />
+                  </label>
+                </div>
+                <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-[11px] text-slate-600">
+                    Anyone outside these domains/emails is blocked at the Certified Partner Check-In gate.
+                  </span>
+                  <ActionGuideTooltip
+                    what="Saves the approved work domains and individual email exceptions for the Partner Portal Check-In gate."
+                    when="After adding a partner domain or individual email (such as John's external email)."
+                    expected="Updates the certified allowlist immediately and writes an undoable entry to Activity Log."
+                  >
+                    <button
+                      type="button"
+                      data-testid="save-partner-policy-btn"
+                      disabled={policySaving}
+                      onClick={async () => {
+                        setPolicySaving(true);
+                        const res = await savePartnerPortalPolicyAction({
+                          enabled: partnerPolicy?.enabled ?? true,
+                          allowedDomains: domainsInput,
+                          allowedEmails: emailsInput,
+                          embedToken,
+                        });
+                        setPolicySaving(false);
+                        if (!res.ok) {
+                          onToast(res.error);
+                          return;
+                        }
+                        setPartnerPolicy(res.policy);
+                        setDomainsInput(res.policy.allowedDomains.join(", "));
+                        setEmailsInput(res.policy.allowedEmails.join(", "));
+                        onToast("Partner allowlist saved");
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
+                    >
+                      {policySaving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
+                      Save Access Policy
+                    </button>
+                  </ActionGuideTooltip>
+                </div>
+              </section>
+            ) : null}
+
+            {/* ───── Encrypted In-Portal WooCommerce Store Connector ───── */}
+            <section
+              className="rounded-2xl border border-slate-200 bg-white p-5"
+              data-testid="woo-connect-store-card"
+            >
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <h2 className="flex items-center gap-2 text-sm font-semibold uppercase tracking-wide text-slate-700">
+                    <KeyRound className="h-4 w-4 text-slate-700" />
+                    Connect WooCommerce Store
+                  </h2>
+                  <p className="mt-1 text-xs text-slate-700">
+                    In WordPress, go to{" "}
+                    <strong className="font-semibold text-slate-900">
+                      WP Admin → WooCommerce → Settings → Advanced → REST API → Add key
+                    </strong>
+                    , set Permissions to <strong className="font-semibold text-slate-900">Read/Write</strong>, and paste the Consumer Key &amp; Secret below.
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span
+                    data-testid="woo-connect-source-badge"
+                    className={`rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${
+                      wooConnConfig?.source === "portal_saved"
+                        ? "border-emerald-300 bg-emerald-50 text-emerald-900"
+                        : wooConnConfig?.source === "env_default"
+                          ? "border-sky-300 bg-sky-50 text-sky-900"
+                          : "border-amber-300 bg-amber-50 text-amber-950"
+                    }`}
+                  >
+                    {wooConnConfig?.source === "portal_saved"
+                      ? `Portal Saved · ${wooConnConfig.maskedConsumerKey ?? "ck_••••"}`
+                      : wooConnConfig?.source === "env_default"
+                        ? `Env Default · ${wooConnConfig.maskedConsumerKey ?? "ck_••••"}`
+                        : "Not Connected Yet"}
+                  </span>
+                  <span
+                    data-testid="woo-live-badge"
+                    data-woo-probe={wooProbe.state}
+                    className={`rounded-full px-3 py-1 text-xs font-semibold ${
+                      wooProbe.state === "ok"
+                        ? "bg-emerald-50 border border-emerald-300 text-emerald-900"
+                        : wooProbe.state === "probing"
+                          ? "bg-amber-50 border border-amber-300 text-amber-950"
+                          : "bg-rose-50 border border-rose-300 text-rose-900 "
+                    }`}
+                  >
+                    {wooProbe.state === "ok"
+                      ? `Connected · ${wooProbe.host}`
+                      : wooProbe.state === "probing"
+                        ? "Checking Woo…"
+                        : `Action Required — ${
+                            wooProbe.httpStatus ? `HTTP ${wooProbe.httpStatus} · ` : ""
+                          }${wooProbe.reason}`}
+                  </span>
+                </div>
+              </div>
+
+              <div className="mt-4 grid gap-3 sm:grid-cols-3">
+                <label className="block text-[11px] font-semibold uppercase tracking-wide text-slate-700">
+                  WooCommerce Store URL
+                  <input
+                    type="url"
+                    value={wooUrlInput}
+                    onChange={(e) => setWooUrlInput(e.target.value)}
+                    placeholder="https://ccpatiodev2.primeview.com"
+                    data-testid="woo-connect-url"
+                    className={`mt-1 block w-full rounded-lg px-2.5 py-2 font-mono text-xs ${FINISH_INPUT}`}
+                  />
+                </label>
+                <label className="block text-[11px] font-semibold uppercase tracking-wide text-slate-700">
+                  REST Consumer Key (ck_...)
+                  <input
+                    type="text"
+                    value={wooKeyInput}
+                    onChange={(e) => setWooKeyInput(e.target.value)}
+                    placeholder={wooConnConfig?.maskedConsumerKey || "ck_..."}
+                    data-testid="woo-connect-key"
+                    autoComplete="off"
+                    className={`mt-1 block w-full rounded-lg px-2.5 py-2 font-mono text-xs ${FINISH_INPUT}`}
+                  />
+                </label>
+                <label className="block text-[11px] font-semibold uppercase tracking-wide text-slate-700">
+                  REST Consumer Secret (cs_...)
+                  <input
+                    type="password"
+                    value={wooSecretInput}
+                    onChange={(e) => setWooSecretInput(e.target.value)}
+                    placeholder={wooConnConfig?.hasSecret ? "cs_••••••••••••" : "cs_..."}
+                    data-testid="woo-connect-secret"
+                    autoComplete="new-password"
+                    className={`mt-1 block w-full rounded-lg px-2.5 py-2 font-mono text-xs ${FINISH_INPUT}`}
+                  />
+                </label>
+              </div>
+              <div className="mt-3 flex flex-wrap items-center gap-3">
+                <ActionGuideTooltip
+                  what="Encrypts your WooCommerce Store URL, Consumer Key, and Consumer Secret with AES-256-GCM and immediately tests the live REST API."
+                  when="First-time store connection or whenever you rotate WooCommerce REST API keys in WordPress."
+                  expected="Saves encrypted credentials in Hub, masks the key preview, and updates the live status pill to Connected."
+                >
+                  <button
+                    type="button"
+                    data-testid="woo-connect-save-btn"
+                    disabled={wooConnectSaving}
+                    onClick={async () => {
+                      setWooConnectSaving(true);
+                      setWooConnectNotice(null);
+                      const res = await saveWooConnectionConfigAction({
+                        baseUrl: wooUrlInput,
+                        consumerKey: wooKeyInput,
+                        consumerSecret: wooSecretInput,
+                        embedToken,
+                      });
+                      setWooConnectSaving(false);
+                      if (!res.ok) {
+                        setWooConnectNotice(res.error);
+                        onToast(res.error);
+                        return;
+                      }
+                      setWooConnConfig(res.config);
+                      setWooKeyInput("");
+                      setWooSecretInput("");
+                      if (res.probe.ok) {
+                        setWooProbe({ state: "ok", host: res.probe.host });
+                        const okMsg = `Connected to ${res.probe.host} (encrypted keys saved)`;
+                        setWooConnectNotice(okMsg);
+                        onToast(okMsg);
+                      } else {
+                        setWooProbe({
+                          state: "failed",
+                          reason: res.probe.reason,
+                          httpStatus: res.probe.httpStatus,
+                        });
+                        setWooConnectNotice(res.probe.reason);
+                        onToast(res.probe.reason);
+                      }
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
+                  >
+                    {wooConnectSaving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
+                    Save &amp; Connect WooCommerce
+                  </button>
+                </ActionGuideTooltip>
+                {wooConnectNotice ? (
+                  <span
+                    className="text-xs font-medium text-slate-700"
+                    data-testid="woo-connect-notice"
+                  >
+                    {wooConnectNotice}
+                  </span>
+                ) : null}
+              </div>
+            </section>
+
             <ShippingTaxjarConsole
               testIdPrefix="portal-shipping-taxjar"
-              partnerToken={null}
+              partnerToken={partnerToken}
               embedToken={embedToken}
               allowHarvest3d
               pluginHref={
-                embedToken
-                  ? `/api/partner/primeview-handoff/shipping-plugin?embedToken=${encodeURIComponent(embedToken)}`
-                  : "/api/partner/primeview-handoff/shipping-plugin"
+                partnerToken
+                  ? `/api/partner/primeview-handoff/shipping-plugin?token=${encodeURIComponent(partnerToken)}`
+                  : embedToken
+                    ? `/api/partner/primeview-handoff/shipping-plugin?embedToken=${encodeURIComponent(embedToken)}`
+                    : "/api/partner/primeview-handoff/shipping-plugin"
               }
               skus={listings.slice(0, 107).map((l) => ({
                 sku: l.wooSku || l.globalSku,
@@ -2711,28 +3084,76 @@ export default function EcommerceCertificationPortal({
                 1-click artifacts
               </h2>
               <div className="mt-3 flex flex-col gap-3 sm:flex-row sm:flex-wrap">
-                <a
-                  href={downloadUrls?.csv ?? "#"}
-                  data-testid="download-woo-csv"
-                  className="inline-flex items-center justify-center gap-2 rounded-lg bg-slate-900 px-4 py-3 text-sm font-semibold text-white hover:bg-slate-800"
+                <ActionGuideTooltip
+                  what="Downloads the live WooCommerce CSV of all certified aluminum products, variations, pricing, and dimensions."
+                  when="If you want to inspect or import the certified product catalog via WooCommerce's CSV importer."
+                  expected="Downloads primeview-certified CSV directly from Hub's live SSOT."
                 >
-                  <Download className="h-4 w-4" />
-                  Download Live WooCommerce CSV
-                </a>
-                <a
-                  href={downloadUrls?.spec ?? "#"}
-                  className="inline-flex items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-3 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+                  <a
+                    href={downloadUrls?.csv ?? "#"}
+                    data-testid="download-woo-csv"
+                    className="inline-flex items-center justify-center gap-2 rounded-lg bg-slate-900 px-4 py-3 text-sm font-semibold text-white hover:bg-slate-800"
+                  >
+                    <Download className="h-4 w-4" />
+                    Download Live WooCommerce CSV
+                  </a>
+                </ActionGuideTooltip>
+                <ActionGuideTooltip
+                  what="Downloads the full Certified Aluminum Products payload as structured Woo REST JSON."
+                  when="When PrimeView developers want exact JSON payloads for custom Woo/ACF tooling."
+                  expected="Downloads primeview-certified-107-products.json."
                 >
-                  <Download className="h-4 w-4" />
-                  Download Live Technical Handoff Spec (.md)
-                </a>
-                <a
-                  href={downloadUrls?.swatches ?? "#"}
-                  className="inline-flex items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-3 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+                  <a
+                    href={downloadUrls?.productsJson ?? "#"}
+                    data-testid="download-products-json"
+                    className="inline-flex items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-3 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+                  >
+                    <Download className="h-4 w-4" />
+                    Certified Products (.json)
+                  </a>
+                </ActionGuideTooltip>
+                <ActionGuideTooltip
+                  what="Downloads the Technical Handoff Spec (.md) detailing SKUs, APF finish groups, shipping, and TaxJar rules."
+                  when="When sharing architecture & integration documentation with PrimeView engineering."
+                  expected="Downloads PRIMEVIEW_CERTIFIED_HANDOFF_SPEC.md."
                 >
-                  <Download className="h-4 w-4" />
-                  Download {ECOMMERCE_32_FINISH_COUNT} Active Finishes Manifest (.json)
-                </a>
+                  <a
+                    href={downloadUrls?.spec ?? "#"}
+                    data-testid="download-handoff-spec"
+                    className="inline-flex items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-3 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+                  >
+                    <Download className="h-4 w-4" />
+                    Download Live Technical Handoff Spec (.md)
+                  </a>
+                </ActionGuideTooltip>
+                <ActionGuideTooltip
+                  what="Downloads the 32 Certified Finishes manifest (.json) with repeat scales, hex codes, and 2048px texture URLs."
+                  when="When configuring 3D material textures or finish selectors in WooCommerce."
+                  expected="Downloads primeview-certified-32-finishes.json."
+                >
+                  <a
+                    href={downloadUrls?.swatches ?? "#"}
+                    data-testid="download-finishes-json"
+                    className="inline-flex items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-3 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+                  >
+                    <Download className="h-4 w-4" />
+                    Download {ECOMMERCE_32_FINISH_COUNT} Active Finishes Manifest (.json)
+                  </a>
+                </ActionGuideTooltip>
+                <ActionGuideTooltip
+                  what="Downloads the 32 Certified Finishes spreadsheet (.csv) with repeat measurements and swatch URLs."
+                  when="When reviewing finishes in Excel / Google Sheets or importing tabular finish metadata."
+                  expected="Downloads primeview-certified-32-finishes.csv."
+                >
+                  <a
+                    href={downloadUrls?.finishesCsv ?? "#"}
+                    data-testid="download-finishes-csv"
+                    className="inline-flex items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-3 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+                  >
+                    <Download className="h-4 w-4" />
+                    32 Finishes (.csv)
+                  </a>
+                </ActionGuideTooltip>
               </div>
             </section>
 
@@ -2806,222 +3227,220 @@ export default function EcommerceCertificationPortal({
                 ) : null}
               </div>
               <div className="mt-3 flex flex-wrap items-center gap-2">
-                <span
-                  data-testid="woo-live-badge"
-                  data-woo-probe={wooProbe.state}
-                  className={`rounded-full px-3 py-1 text-xs font-semibold ${
-                    wooProbe.state === "ok"
-                      ? "bg-emerald-50 border border-emerald-300 text-emerald-900"
-                      : wooProbe.state === "probing"
-                        ? "bg-amber-50 border border-amber-300 text-amber-950"
-                        : "bg-rose-50 border border-rose-300 text-rose-900 "
-                  }`}
-                >
-                  {wooProbe.state === "ok"
-                    ? `Connected · ${wooProbe.host}`
-                    : wooProbe.state === "probing"
-                      ? "Checking Woo…"
-                      : `Action Required — ${
-                          wooProbe.httpStatus ? `HTTP ${wooProbe.httpStatus} · ` : ""
-                        }${wooProbe.reason}`}
-                </span>
                 {wooProbe.state === "failed" && !wooConfigured && wooBadgeLabel ? (
                   <span className="text-[10px] text-slate-700">{wooBadgeLabel}</span>
                 ) : null}
-                <button
-                  type="button"
-                  data-testid="test-woo-connection"
-                  onClick={async () => {
-                    const result = await runWooProbe();
-                    onToast(result.ok ? `Connected to ${result.host}` : result.reason);
-                  }}
-                  className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-700"
+                <ActionGuideTooltip
+                  what="Performs a live read-only GET call to your WooCommerce REST API to confirm authentication and JSON health."
+                  when="After updating REST keys, installing plugins, or troubleshooting a failed sync."
+                  expected="Updates the status badge to Connected (200) or reports the exact HTTP 401/403/500 diagnosis."
                 >
-                  Test Woo Connection
-                </button>
-                <button
-                  type="button"
-                  data-testid="copy-woo-diagnostic-primeview"
-                  onClick={async () => {
-                    const res = await buildWooDiagnosticReportAction(embedToken);
-                    if (!res.ok) {
-                      onToast(res.error);
-                      return;
-                    }
-                    try {
-                      await navigator.clipboard.writeText(res.report);
-                      onToast("Woo diagnostic copied for PrimeView");
-                    } catch {
-                      onToast("Could not copy diagnostic — clipboard blocked");
-                    }
-                  }}
-                  className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-700"
+                  <button
+                    type="button"
+                    data-testid="test-woo-connection"
+                    onClick={async () => {
+                      const result = await runWooProbe();
+                      onToast(result.ok ? `Connected to ${result.host}` : result.reason);
+                    }}
+                    className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-700"
+                  >
+                    Test Woo Connection
+                  </button>
+                </ActionGuideTooltip>
+                <ActionGuideTooltip
+                  what="Generates a clean, secret-redacted diagnostic report (CCP-DIAG-WOO) with live HTTP status and troubleshooting steps."
+                  when="If WordPress returns HTTP 401, 403, or 500 and you need to send exact evidence to engineering."
+                  expected="Copies the full formatted diagnostic report to your clipboard."
                 >
-                  <Copy className="h-3.5 w-3.5" />
-                  Copy Diagnostic Report for PrimeView
-                </button>
-                <button
-                  type="button"
-                  data-testid="push-swatches-staging"
-                  disabled={stagingBusy !== null}
-                  onClick={async () => {
-                    setStagingBusy("swatches_scales");
-                    let cursor: number | null = 0;
-                    let lastOk: Awaited<ReturnType<typeof runPortalStagingPush>> | null =
-                      null;
-                    let wrote = 0;
-                    while (cursor != null) {
-                      const res = await runPortalStagingPush({
-                        kind: "swatches_scales",
-                        mode: "finishes",
-                        confirmLiveCatalogPush: true,
-                        overwrite_legacy_media: true,
-                        embedToken,
-                        cursor,
-                        limit: 15,
-                      });
-                      lastOk = res;
+                  <button
+                    type="button"
+                    data-testid="copy-woo-diagnostic-primeview"
+                    onClick={async () => {
+                      const res = await buildWooDiagnosticReportAction(embedToken);
                       if (!res.ok) {
-                        setStagingBusy(null);
                         onToast(res.error);
                         return;
                       }
-                      wrote += res.summary.updatedWooProductIds ?? 0;
-                      if (res.summary.finishesMessage) {
-                        setStagingNote(res.summary.finishesMessage);
+                      try {
+                        await navigator.clipboard.writeText(res.report);
+                        onToast("Woo diagnostic copied for PrimeView");
+                      } catch {
+                        onToast("Could not copy diagnostic — clipboard blocked");
                       }
-                      cursor =
-                        typeof res.summary.nextCursor === "number"
-                          ? res.summary.nextCursor
-                          : null;
-                    }
-                    setStagingBusy(null);
-                    const msg =
-                      lastOk?.ok && lastOk.summary.finishesMessage
-                        ? lastOk.summary.finishesMessage
-                        : lastOk?.ok && lastOk.simulated
-                          ? `Simulation OK · ${lastOk.guardrail} · finishes ${lastOk.readiness.finishes}/32`
-                          : `Live swatch push · ${wrote} FIN-* products · finishes ${lastOk?.ok ? lastOk.readiness.finishes : "?"}/32`;
-                    setStagingNote(msg);
-                    setDryRunJson(
-                      JSON.stringify(
-                        lastOk?.ok ? (lastOk.preview ?? lastOk) : lastOk,
-                        null,
-                        2,
-                      ),
-                    );
-                    onToast(msg);
-                  }}
-                  className="rounded-xl border border-amber-300 bg-amber-50 border border-amber-300 px-3 py-1.5 text-xs font-semibold text-amber-950 disabled:opacity-50"
+                    }}
+                    className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-700"
+                  >
+                    <Copy className="h-3.5 w-3.5" />
+                    Copy Diagnostic Report for PrimeView
+                  </button>
+                </ActionGuideTooltip>
+                <ActionGuideTooltip
+                  stepBadge="Step 4"
+                  what="Pushes all 32 certified Sunbrella, Ultraleather, Dekton, and Powder Coat swatches + physical repeat scales to WooCommerce."
+                  when="After Store Readiness Audit passes and whenever finish swatches or repeat scales change."
+                  expected="Updates WooCommerce ACF swatch metadata across certified products without touching Brizy/Astra design."
                 >
-                  {stagingBusy === "swatches_scales" ? (
-                    <Loader2 className="mr-1 inline h-3.5 w-3.5 animate-spin" />
-                  ) : null}
-                  Push 32 Swatches &amp; Scales to WooCommerce
-                </button>
-                <button
-                  type="button"
-                  data-testid="push-catalog-staging"
-                  disabled={stagingBusy !== null}
-                  onClick={async () => {
-                    setStagingBusy("certified_catalog");
-                    let cursor: number | null = 0;
-                    let lastOk: Awaited<ReturnType<typeof runPortalStagingPush>> | null = null;
-                    let totalFamilies = 0;
-                    let wrote = 0;
-                    while (cursor != null) {
-                      const completed = lastOk?.ok
-                        ? (lastOk.summary.completedFamilies ?? 0)
-                        : 0;
-                      const total = lastOk?.ok
-                        ? (lastOk.summary.totalFamilies ?? 0)
-                        : 0;
-                      if (total > 0) {
+                  <button
+                    type="button"
+                    data-testid="push-swatches-staging"
+                    disabled={stagingBusy !== null}
+                    onClick={async () => {
+                      setStagingBusy("swatches_scales");
+                      let cursor: number | null = 0;
+                      let lastOk: Awaited<ReturnType<typeof runPortalStagingPush>> | null =
+                        null;
+                      let wrote = 0;
+                      while (cursor != null) {
+                        const res = await runPortalStagingPush({
+                          kind: "swatches_scales",
+                          mode: "finishes",
+                          confirmLiveCatalogPush: true,
+                          overwrite_legacy_media: true,
+                          embedToken,
+                          cursor,
+                          limit: 15,
+                        });
+                        lastOk = res;
+                        if (!res.ok) {
+                          setStagingBusy(null);
+                          onToast(res.error);
+                          return;
+                        }
+                        wrote += res.summary.updatedWooProductIds ?? 0;
+                        if (res.summary.finishesMessage) {
+                          setStagingNote(res.summary.finishesMessage);
+                        }
+                        cursor =
+                          typeof res.summary.nextCursor === "number"
+                            ? res.summary.nextCursor
+                            : null;
+                      }
+                      setStagingBusy(null);
+                      const msg =
+                        lastOk?.ok && lastOk.summary.finishesMessage
+                          ? lastOk.summary.finishesMessage
+                          : lastOk?.ok && lastOk.simulated
+                            ? `Simulation OK · ${lastOk.guardrail} · finishes ${lastOk.readiness.finishes}/32`
+                            : `Live swatch push · ${wrote} FIN-* products · finishes ${lastOk?.ok ? lastOk.readiness.finishes : "?"}/32`;
+                      setStagingNote(msg);
+                      setDryRunJson(
+                        JSON.stringify(
+                          lastOk?.ok ? (lastOk.preview ?? lastOk) : lastOk,
+                          null,
+                          2,
+                        ),
+                      );
+                      onToast(msg);
+                    }}
+                    className="rounded-xl border border-amber-300 bg-amber-50 border border-amber-300 px-3 py-1.5 text-xs font-semibold text-amber-950 disabled:opacity-50"
+                  >
+                    {stagingBusy === "swatches_scales" ? (
+                      <Loader2 className="mr-1 inline h-3.5 w-3.5 animate-spin" />
+                    ) : null}
+                    Push 32 Swatches &amp; Scales to WooCommerce
+                  </button>
+                </ActionGuideTooltip>
+                <ActionGuideTooltip
+                  stepBadge="Step 4"
+                  what="Pushes all Mia-approved aluminum Variable & Simple products, prices, variations, and build dimensions to WooCommerce in safe chunks."
+                  when="After Step 3 Auto-Configure succeeds and you are ready to update the live WooCommerce catalog."
+                  expected="Creates or updates certified WooCommerce products/variations and shows the synced family count."
+                >
+                  <button
+                    type="button"
+                    data-testid="push-catalog-staging"
+                    disabled={stagingBusy !== null}
+                    onClick={async () => {
+                      setStagingBusy("certified_catalog");
+                      let cursor: number | null = 0;
+                      let lastOk: Awaited<ReturnType<typeof runPortalStagingPush>> | null = null;
+                      let totalFamilies = 0;
+                      let wrote = 0;
+                      while (cursor != null) {
+                        const completed = lastOk?.ok
+                          ? (lastOk.summary.completedFamilies ?? 0)
+                          : 0;
+                        const total = lastOk?.ok
+                          ? (lastOk.summary.totalFamilies ?? 0)
+                          : 0;
+                        if (total > 0) {
+                          setStagingNote(
+                            `Pushing certified families ${completed} / ${total}...`,
+                          );
+                        }
+                        const res = await runPortalStagingPush({
+                          kind: "certified_catalog",
+                          mode: "catalog",
+                          confirmLiveCatalogPush: true,
+                          overwrite_legacy_media: true,
+                          preserveWpImages: false,
+                          embedToken,
+                          cursor,
+                          limit: 8,
+                        });
+                        lastOk = res;
+                        if (!res.ok) {
+                          setStagingBusy(null);
+                          onToast(res.error);
+                          return;
+                        }
+                        totalFamilies = res.summary.totalFamilies ?? totalFamilies;
+                        wrote += res.summary.updatedWooProductIds ?? 0;
+                        cursor =
+                          typeof res.summary.nextCursor === "number"
+                            ? res.summary.nextCursor
+                            : null;
                         setStagingNote(
-                          `Pushing certified families ${completed} / ${total}...`,
+                          `Pushing certified families ${res.summary.completedFamilies ?? 0} / ${res.summary.totalFamilies ?? totalFamilies}...`,
                         );
                       }
-                      const res = await runPortalStagingPush({
-                        kind: "certified_catalog",
-                        mode: "catalog",
-                        confirmLiveCatalogPush: true,
-                        overwrite_legacy_media: true,
-                        preserveWpImages: false,
-                        embedToken,
-                        cursor,
-                        limit: 8,
-                      });
-                      lastOk = res;
-                      if (!res.ok) {
-                        setStagingBusy(null);
-                        onToast(res.error);
+                      setStagingBusy(null);
+                      const summary = lastOk?.ok
+                        ? ` · ${lastOk.summary.totalFamilies ?? totalFamilies} families · ${lastOk.summary.mutationMode} · wrote ${wrote} woo ids`
+                        : "";
+                      const msg = lastOk?.ok
+                        ? lastOk.simulated
+                          ? `Simulation OK · ${lastOk.guardrail}${summary}`
+                          : `Live certified catalog push complete${summary}`
+                        : "Catalog push failed";
+                      setStagingNote(msg);
+                      setDryRunJson(JSON.stringify(lastOk?.ok ? lastOk.preview ?? lastOk : lastOk, null, 2));
+                      onToast(msg);
+                    }}
+                    className="rounded-xl border border-amber-300 bg-amber-50 border border-amber-300 px-3 py-1.5 text-xs font-semibold text-amber-950 disabled:opacity-50"
+                  >
+                    {stagingBusy === "certified_catalog" ? (
+                      <Loader2 className="mr-1 inline h-3.5 w-3.5 animate-spin" />
+                    ) : null}
+                    Push Certified Catalog to WooCommerce
+                  </button>
+                </ActionGuideTooltip>
+                <ActionGuideTooltip
+                  what="Builds and displays the exact JSON payload Hub would send to WooCommerce for the selected SKU without writing anything."
+                  when="When inspecting attributes, prices, or 3D meta fields for a specific product before pushing."
+                  expected="Renders the full read-only Woo REST JSON payload preview below."
+                >
+                  <button
+                    type="button"
+                    data-testid="dry-run-payload"
+                    onClick={async () => {
+                      const sample = syncSku || listings[0]?.globalSku;
+                      if (!sample) {
+                        onToast("No Phase 1 rows loaded yet.");
                         return;
                       }
-                      totalFamilies = res.summary.totalFamilies ?? totalFamilies;
-                      wrote += res.summary.updatedWooProductIds ?? 0;
-                      cursor =
-                        typeof res.summary.nextCursor === "number"
-                          ? res.summary.nextCursor
-                          : null;
-                      setStagingNote(
-                        `Pushing certified families ${res.summary.completedFamilies ?? 0} / ${res.summary.totalFamilies ?? totalFamilies}...`,
-                      );
-                    }
-                    setStagingBusy(null);
-                    const summary = lastOk?.ok
-                      ? ` · ${lastOk.summary.totalFamilies ?? totalFamilies} families · ${lastOk.summary.mutationMode} · wrote ${wrote} woo ids`
-                      : "";
-                    const msg = lastOk?.ok
-                      ? lastOk.simulated
-                        ? `Simulation OK · ${lastOk.guardrail}${summary}`
-                        : `Live certified catalog push complete${summary}`
-                      : "Catalog push failed";
-                    setStagingNote(msg);
-                    setDryRunJson(JSON.stringify(lastOk?.ok ? lastOk.preview ?? lastOk : lastOk, null, 2));
-                    onToast(msg);
-                  }}
-                  className="rounded-xl border border-amber-300 bg-amber-50 border border-amber-300 px-3 py-1.5 text-xs font-semibold text-amber-950 disabled:opacity-50"
-                >
-                  {stagingBusy === "certified_catalog" ? (
-                    <Loader2 className="mr-1 inline h-3.5 w-3.5 animate-spin" />
-                  ) : null}
-                  Push Certified Catalog to WooCommerce
-                </button>
-                <button
-                  type="button"
-                  data-testid="dry-run-payload"
-                  onClick={async () => {
-                    const sample = syncSku || listings[0]?.globalSku;
-                    if (!sample) {
-                      onToast("No Phase 1 rows loaded yet.");
-                      return;
-                    }
-                    const preview = await dryRunWooPushForSku(sample, embedToken);
-                    if (!preview.ok) {
-                      onToast(preview.error);
-                      return;
-                    }
-                    setDryRunJson(JSON.stringify(preview.preview, null, 2));
-                  }}
-                  className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-700"
-                >
-                  Dry Run Payload Preview
-                </button>
-                <button
-                  type="button"
-                  onClick={async () => {
-                    const link = await getPrimeviewPartnerHandoffLink(embedToken);
-                    if (!link.ok) {
-                      onToast(link.error);
-                      return;
-                    }
-                    window.open(link.url, "_blank", "noopener,noreferrer");
-                  }}
-                  className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-700"
-                >
-                  Open Partner Handoff
-                  <ExternalLink className="ml-1 inline h-3 w-3" />
-                </button>
+                      const preview = await dryRunWooPushForSku(sample, embedToken);
+                      if (!preview.ok) {
+                        onToast(preview.error);
+                        return;
+                      }
+                      setDryRunJson(JSON.stringify(preview.preview, null, 2));
+                    }}
+                    className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-700"
+                  >
+                    Dry Run Payload Preview
+                  </button>
+                </ActionGuideTooltip>
               </div>
               {stagingNote ? (
                 <p className="mt-2 text-xs text-emerald-900" data-testid="staging-push-result">
@@ -3045,17 +3464,23 @@ export default function EcommerceCertificationPortal({
                     data-testid="webhook-url-box"
                     className="flex-1 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 font-mono text-xs text-slate-700"
                   />
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      await navigator.clipboard.writeText(webhookUrl);
-                      onToast("Webhook URL copied");
-                    }}
-                    className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-700"
+                  <ActionGuideTooltip
+                    what="Copies Hub's production WooCommerce order webhook endpoint URL."
+                    when="When configuring or verifying WooCommerce order webhooks manually in WordPress."
+                    expected="Copies https://hub.ccpatio.com/api/webhooks/woocommerce to your clipboard."
                   >
-                    <Copy className="h-3.5 w-3.5" />
-                    Copy
-                  </button>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await navigator.clipboard.writeText(webhookUrl);
+                        onToast("Webhook URL copied");
+                      }}
+                      className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-700"
+                    >
+                      <Copy className="h-3.5 w-3.5" />
+                      Copy
+                    </button>
+                  </ActionGuideTooltip>
                 </div>
               </div>
             </section>

@@ -5,7 +5,11 @@
  */
 
 import { PRODUCTION_WOO_WEBHOOK_URL } from "@/lib/primeview-handoff-auth";
-import { resolveWooConnection } from "@/server/woocommerce/woo-catalog-sync";
+import {
+  resolveWooConnection,
+  WOO_WAF_USER_AGENT,
+} from "@/server/woocommerce/woo-catalog-sync";
+import { hydrateWooConnectionFromDb } from "@/server/woocommerce/woo-credentials-store";
 import { resolveShippingQuoteSecret } from "@/server/shipping/woo-checkout-quote";
 
 /** Exact variation attribute names emitted by woo-catalog-sync / woo-sync. */
@@ -79,6 +83,8 @@ export type WooProvisionResult = {
   mode: WooProvisionMode;
   applied: boolean;
   blockedByWpHttp500: boolean;
+  httpStatus?: number;
+  error?: string;
   checks: ProvisionCheckRow[];
   remediations: string[];
   errors: string[];
@@ -206,6 +212,7 @@ function pluginActive(plugins: unknown, needle: string): boolean {
 
 /** Soft Woo REST call — never throws; captures HTML 500 fatals. */
 export async function createDefaultWooProvisionFetch(): Promise<WooProvisionFetch> {
+  await hydrateWooConnectionFromDb();
   const conn = resolveWooConnection();
   if (!conn.configured) {
     return async () => ({
@@ -218,17 +225,28 @@ export async function createDefaultWooProvisionFetch(): Promise<WooProvisionFetc
     });
   }
   return async (pathname, options = {}) => {
-    const url = `${conn.baseUrl}/wp-json/wc/v3${pathname}`;
-    try {
-      const response = await fetch(url, {
+    const baseTarget = `${conn.baseUrl}/wp-json/wc/v3${pathname}`;
+    const doFetch = (targetUrl: string, useBasicHeader: boolean) =>
+      fetch(targetUrl, {
         method: options.method ?? "GET",
         headers: {
-          Authorization: conn.authHeader,
+          ...(useBasicHeader ? { Authorization: conn.authHeader } : {}),
           Accept: "application/json",
+          "User-Agent": WOO_WAF_USER_AGENT,
           ...(options.body ? { "Content-Type": "application/json" } : {}),
         },
         body: options.body ? JSON.stringify(options.body) : undefined,
       });
+    try {
+      let response = await doFetch(baseTarget, true);
+      if (
+        (response.status === 401 || response.status === 403) &&
+        conn.baseUrl.toLowerCase().startsWith("https://")
+      ) {
+        const sep = baseTarget.includes("?") ? "&" : "?";
+        const qsUrl = `${baseTarget}${sep}consumer_key=${encodeURIComponent(conn.consumerKey)}&consumer_secret=${encodeURIComponent(conn.consumerSecret)}`;
+        response = await doFetch(qsUrl, false);
+      }
       const text = await response.text();
       const contentType = response.headers.get("content-type");
       const isHtml =
@@ -585,6 +603,30 @@ export async function runWooStoreProvision(
 
   // ── 1. Runtime / plugins ────────────────────────────────────────────
   const sys = await fetchFn("/system_status");
+  if (sys.status === 401 || sys.status === 403) {
+    const msg =
+      sys.status === 401
+        ? "WooCommerce REST Key Rejected (HTTP 401) — Paste a Read/Write Consumer Key & Secret in Connect WooCommerce Store."
+        : "WooCommerce REST Access Denied / WAF Blocked (HTTP 403) — Check Read/Write REST Key in Connect WooCommerce Store or run WP Admin → CC Patio Hub Sync → Pull & Sync.";
+    checks.push({
+      id: "wp_rest_runtime",
+      label: "WP REST Runtime",
+      status: "needs_fix",
+      detail: msg,
+    });
+    return {
+      ok: false,
+      mode,
+      applied: false,
+      blockedByWpHttp500: false,
+      httpStatus: sys.status,
+      error: msg,
+      checks,
+      remediations,
+      errors: [msg],
+      erpLocksIntact: erpLocksSnapshot(env),
+    };
+  }
   let blockedByWpHttp500 = sys.isHtmlFatal || (sys.status >= 500 && !sys.ok);
   let activePlugins: unknown = [];
   let memory = "";

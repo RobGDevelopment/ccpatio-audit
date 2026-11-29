@@ -128,6 +128,27 @@ export function classifyWooProbeBody(input: {
   const snippet = stripHtmlSnippet(parsedJsonMessage || raw);
   const rawBody = raw.trim() ? raw.slice(0, 4000) : null;
 
+  if (input.httpStatus === 401) {
+    return {
+      ok: false,
+      status: "Action Required",
+      label:
+        "WooCommerce REST Key Rejected (HTTP 401) — Paste a Read/Write Consumer Key & Secret in Connect WooCommerce Store",
+      snippet:
+        snippet ||
+        "WooCommerce rejected the REST Consumer Key / Secret (HTTP 401).",
+      rawBody,
+    };
+  }
+  if (input.httpStatus === 403) {
+    return {
+      ok: false,
+      status: "Action Required",
+      label: `WooCommerce REST Access Denied / WAF Blocked (HTTP 403) on ${host} — Check Read/Write REST Key in Connect WooCommerce Store or Pull & Sync from WP Admin`,
+      snippet: snippet || "WooCommerce returned HTTP 403 Forbidden.",
+      rawBody,
+    };
+  }
   if (input.httpStatus >= 500 || critical) {
     return {
       ok: false,

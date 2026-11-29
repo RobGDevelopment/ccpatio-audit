@@ -13,6 +13,7 @@ import {
   EMBED_CONTEXT_HEADER,
   EMBED_KEY_HEADER,
   EMBED_TOKEN_HEADER,
+  type EmbedSessionClaims,
   embedCookieIsValid,
   embedKeyIsValid,
   getGhlEmbedSecret,
@@ -47,6 +48,22 @@ export type PimSession = {
 /** True only for the synthetic iframe principal (never for a human operator). */
 export function isEmbedPrincipal(session: PimSession | null | undefined): boolean {
   return !!session && session.email === GHL_EMBED_PRINCIPAL_EMAIL;
+}
+
+export function sessionFromEmbedClaims(claims: EmbedSessionClaims): PimSession {
+  const email = claims.email?.trim().toLowerCase();
+  if (email) {
+    return {
+      email,
+      name: claims.name?.trim() || email,
+      ghl_role: claims.role ?? null,
+    };
+  }
+  return {
+    email: GHL_EMBED_PRINCIPAL_EMAIL,
+    name: "GHL Embed",
+    ghl_role: claims.role ?? "ghl_embed",
+  };
 }
 
 /**
@@ -90,8 +107,9 @@ export async function getPimSession(
     const secret = getGhlEmbedSecret();
 
     // Explicit embed token passed by the Server Action caller (from client context).
-    if (explicitEmbedToken && await verifyEmbedSessionToken(explicitEmbedToken, secret)) {
-      return { email: GHL_EMBED_PRINCIPAL_EMAIL, name: "GHL Embed" };
+    if (explicitEmbedToken) {
+      const explicitClaims = await verifyEmbedSessionToken(explicitEmbedToken, secret);
+      if (explicitClaims) return sessionFromEmbedClaims(explicitClaims);
     }
 
     // Cookie-independent HMAC token works even when third-party cookies are blocked.
@@ -100,8 +118,9 @@ export async function getPimSession(
       embedTokenFromRequestHeaders((n) => hdrs?.get(n) ?? null) ??
       jar?.get(EMBED_TOKEN_HEADER)?.value ??
       null;
-    if (await verifyEmbedSessionToken(embedToken, secret)) {
-      return { email: GHL_EMBED_PRINCIPAL_EMAIL, name: "GHL Embed" };
+    const headerClaims = await verifyEmbedSessionToken(embedToken, secret);
+    if (headerClaims) {
+      return sessionFromEmbedClaims(headerClaims);
     }
 
     if (jar && hdrs && hdrs.get(EMBED_CONTEXT_HEADER) === "1") {
@@ -121,8 +140,9 @@ export async function getPimSession(
       try {
         const refUrl = new URL(referer);
         const refEmbedToken = refUrl.searchParams.get("embedToken");
-        if (refEmbedToken && await verifyEmbedSessionToken(refEmbedToken, secret)) {
-          return { email: GHL_EMBED_PRINCIPAL_EMAIL, name: "GHL Embed" };
+        if (refEmbedToken) {
+          const refClaims = await verifyEmbedSessionToken(refEmbedToken, secret);
+          if (refClaims) return sessionFromEmbedClaims(refClaims);
         }
         const refKey = refUrl.searchParams.get("key");
         if (refKey && embedKeyIsValid(refKey, secret)) {

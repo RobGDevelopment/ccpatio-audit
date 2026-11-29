@@ -1,23 +1,23 @@
 {
-    "phase_id":  "ghl-fortress-lockdown-and-woo-sync-tooltips",
-    "intent":  "Lock all UI/API access strictly to certified GHL/Admin sessions (no external partner URL), fix woo-provision GHL email 403 and false PHP 401 label, and add plain-English hover popovers on every WooCommerce Sync button",
-    "mode":  "edit",
-    "base_ref":  "HEAD",
-    "allow_dirty_base":  true,
-    "override_blast_cap":  true,
-    "expected_blast_radius":  18,
-    "target_test":  "npx vitest run tests/ghl-fortress-lockdown-and-woo-sync-tooltips.test.ts",
-    "allowed_files":  [
-                          ".cursor/phase.lock",
-                          ".cursor/session-stamp.json",
-                          ".cursor/aar.json",
-                          "BUILD_PLAN.md",
-                          "src/app/",
-                          "src/components/",
-                          "src/lib/",
-                          "src/middleware.ts",
-                          "src/proxy.ts",
-                          "src/server/",
-                          "tests/"
-                      ]
+    "phase_id": "partner-link-unified-portal-woo-connect-and-tooltips",
+    "intent": "Route existing /partner/primeview-handoff?token= link to Mia 5-tab portal with certified email allowlist gate and GHL kill-switch, add encrypted Woo REST key connector, fix woo-provision 403 and false PHP 401 label, and add hover tooltips",
+    "mode": "edit",
+    "base_ref": "HEAD",
+    "allow_dirty_base": true,
+    "override_blast_cap": true,
+    "expected_blast_radius": 38,
+    "target_test": "npx vitest run tests/partner-link-unified-portal-woo-connect-and-tooltips.test.ts",
+    "allowed_files": [
+        ".cursor/phase.lock",
+        ".cursor/session-stamp.json",
+        ".cursor/aar.json",
+        "BUILD_PLAN.md",
+        "src/app/",
+        "src/components/",
+        "src/lib/",
+        "src/middleware.ts",
+        "src/proxy.ts",
+        "src/server/",
+        "tests/"
+    ]
 }

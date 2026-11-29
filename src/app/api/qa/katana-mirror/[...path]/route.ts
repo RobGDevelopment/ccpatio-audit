@@ -1,5 +1,7 @@
 import { NextResponse } from "next/server";
 import { eq } from "drizzle-orm";
+import { isLocalhostRequest } from "@/lib/internal-route-guard";
+import { getPimSession } from "@/lib/pim-audit";
 import { getDb } from "@/server/db/client";
 import { sku_mappings } from "@/server/db/schema";
 
@@ -41,13 +43,24 @@ function mirrorEnabled(): boolean {
   );
 }
 
+async function authorizeMirrorRequest(request: Request): Promise<NextResponse | null> {
+  if (!mirrorEnabled()) {
+    return NextResponse.json({ error: "not found" }, { status: 404 });
+  }
+  if (isLocalhostRequest(request)) return null;
+  if (await getPimSession()) return null;
+  return NextResponse.json(
+    { ok: false, error: "Forbidden: localhost or authenticated session required." },
+    { status: 403 },
+  );
+}
+
 export async function GET(
   request: Request,
   context: { params: Promise<{ path?: string[] }> },
 ) {
-  if (!mirrorEnabled()) {
-    return NextResponse.json({ error: "not found" }, { status: 404 });
-  }
+  const denied = await authorizeMirrorRequest(request);
+  if (denied) return denied;
 
   const { path: rawPath = [] } = await context.params;
   const path = rawPath[0] === "v1" ? rawPath.slice(1) : rawPath;
@@ -253,9 +266,8 @@ export async function POST(
   request: Request,
   context: { params: Promise<{ path?: string[] }> },
 ) {
-  if (!mirrorEnabled()) {
-    return NextResponse.json({ error: "not found" }, { status: 404 });
-  }
+  const denied = await authorizeMirrorRequest(request);
+  if (denied) return denied;
   const { path = [] } = await context.params;
   return captureMutation("POST", request, path);
 }
@@ -265,9 +277,8 @@ export async function PATCH(
   request: Request,
   context: { params: Promise<{ path?: string[] }> },
 ) {
-  if (!mirrorEnabled()) {
-    return NextResponse.json({ error: "not found" }, { status: 404 });
-  }
+  const denied = await authorizeMirrorRequest(request);
+  if (denied) return denied;
   const { path = [] } = await context.params;
   return captureMutation("PATCH", request, path);
 }
@@ -276,9 +287,8 @@ export async function PUT(
   request: Request,
   context: { params: Promise<{ path?: string[] }> },
 ) {
-  if (!mirrorEnabled()) {
-    return NextResponse.json({ error: "not found" }, { status: 404 });
-  }
+  const denied = await authorizeMirrorRequest(request);
+  if (denied) return denied;
   const { path = [] } = await context.params;
   return captureMutation("PUT", request, path);
 }
@@ -287,9 +297,8 @@ export async function DELETE(
   request: Request,
   context: { params: Promise<{ path?: string[] }> },
 ) {
-  if (!mirrorEnabled()) {
-    return NextResponse.json({ error: "not found" }, { status: 404 });
-  }
+  const denied = await authorizeMirrorRequest(request);
+  if (denied) return denied;
   const { path = [] } = await context.params;
   if (path.length === 0 || (path[0] === "captures" && path.length === 1)) {
     captures.length = 0;

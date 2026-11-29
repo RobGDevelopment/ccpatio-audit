@@ -6,14 +6,8 @@
  * Body: { mode: "dry_run" | "apply" }
  */
 import { NextResponse } from "next/server";
-import {
-  extractEmbedTokenFromHeaders,
-  getGhlEmbedSecret,
-  verifyEmbedSessionToken,
-} from "@/lib/embed-auth";
-import { getPimSession } from "@/lib/pim-audit";
+import { authorizeEcommerceOperatorRequest } from "@/server/ecommerce/portal-route-auth";
 import { revalidateShowroomMedia } from "@/server/showroom/revalidate-showroom-media";
-import { shippingSecretMatches } from "@/server/shipping/woo-checkout-quote";
 import {
   runWooHarvest3d,
   type Harvest3dMode,
@@ -23,27 +17,9 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
-function partnerTokenOk(request: Request): boolean {
-  const expected = (process.env.PRIMEVIEW_HANDOFF_TOKEN ?? "").trim();
-  if (!expected) return false;
-  const url = new URL(request.url);
-  const provided =
-    request.headers.get("x-ccpatio-partner-token") ||
-    url.searchParams.get("token") ||
-    "";
-  return shippingSecretMatches(provided, expected);
-}
-
-async function authorize(request: Request): Promise<boolean> {
-  if (await getPimSession()) return true;
-  if (partnerTokenOk(request)) return true;
-  const secret = getGhlEmbedSecret();
-  const token = extractEmbedTokenFromHeaders((n) => request.headers.get(n));
-  return Boolean(await verifyEmbedSessionToken(token, secret));
-}
-
 export async function POST(request: Request) {
-  if (!(await authorize(request))) {
+  const actor = await authorizeEcommerceOperatorRequest(request);
+  if (!actor.ok) {
     return NextResponse.json({ ok: false, error: "unauthorized" }, { status: 401 });
   }
 

@@ -242,6 +242,10 @@ function StatusPill({
 export type MasterCatalogClientProps = {
   initialCanAccess?: boolean;
   initialCanFullCatalog?: boolean;
+  initialPortalTab?: "products" | "finishes" | "intake" | "needs_review" | "sync";
+  isPartnerLinkSession?: boolean;
+  partnerToken?: string | null;
+  partnerIdentity?: { email: string; name: string } | null;
   initialAssets?: FinishAssetView[];
   initialStackLayers?: StackLayerPill[];
   initialIntake?: FinishIntakeView[];
@@ -268,6 +272,10 @@ export default function MasterCatalogClient(props: MasterCatalogClientProps) {
 function MasterCatalogAdminInner({
   initialCanAccess = true,
   initialCanFullCatalog = false,
+  initialPortalTab = "products",
+  isPartnerLinkSession = false,
+  partnerToken = null,
+  partnerIdentity = null,
   initialAssets,
   initialStackLayers,
   initialIntake,
@@ -371,10 +379,10 @@ function MasterCatalogAdminInner({
         if (access.ok) {
           setPortalAccess({
             canAccess: access.canAccess,
-            canFullCatalog: access.canFullCatalog,
+            canFullCatalog: isPartnerLinkSession ? false : access.canFullCatalog,
           });
           // Mia / Kian / Rob / embed: lock to E-Commerce tab; Superadmin keeps full catalog toggle.
-          if (access.canAccess && !access.canFullCatalog) {
+          if (access.canAccess && (!access.canFullCatalog || isPartnerLinkSession)) {
             setView("ecommerce");
           }
         } else if (!initialCanAccess) {
@@ -884,6 +892,10 @@ function MasterCatalogAdminInner({
         purchasableSkuCount={PHASE1_PURCHASABLE_SKU_COUNT}
         wooBadgeLabel={wooBadge?.label ?? null}
         wooConfigured={Boolean(wooBadge?.configured)}
+        initialTab={initialPortalTab}
+        isPartnerLinkSession={isPartnerLinkSession}
+        partnerToken={partnerToken}
+        partnerIdentity={partnerIdentity}
         onToast={setToast}
         onListingsChange={setPhase1Listings}
         onOpenProductEdit={(listing, focus) => {
