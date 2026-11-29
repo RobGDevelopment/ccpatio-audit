@@ -3037,6 +3037,111 @@ export async function getPhase2PortalRows(
   return { filter, listings };
 }
 
+/**
+ * Single-pass portal bundle: calls getEcommerceRoster(embedToken) ONCE,
+ * sku_mappings ONCE, and channel_sync ONCE, deriving liveListings and
+ * phase2Listings in memory in one pass (<1.5s).
+ */
+export async function getInitialEcommerceBundleAction(
+  phase2Filter: "phase2_sow" | "hub_library" | "ready_to_promote" | "needs_fields" = "phase2_sow",
+  embedToken?: string | null,
+) {
+  const db = getDb();
+  const [roster, attrRows, syncRows, twoTabMod] = await Promise.all([
+    getEcommerceRoster(embedToken),
+    db
+      .select({
+        sku: sku_mappings.global_sku,
+        attributes: sku_mappings.attributes,
+        updatedAt: sku_mappings.updated_at,
+        wooProductId: sku_mappings.woo_product_id,
+        syncToWoo: sku_mappings.sync_to_woo,
+      })
+      .from(sku_mappings)
+      .where(eq(sku_mappings.item_type, "finished_good")),
+    db
+      .select({
+        sku: channel_sync.global_sku,
+        status: channel_sync.status,
+        lastError: channel_sync.last_error,
+        updatedAt: channel_sync.updated_at,
+      })
+      .from(channel_sync)
+      .where(eq(channel_sync.channel, "woocommerce")),
+    import("@/server/ecommerce/two-tab-portal"),
+  ]);
+
+  const attrsBySku = new Map(attrRows.map((r) => [r.sku, r]));
+  const syncBySku = new Map(syncRows.map((r) => [r.sku, r]));
+  const miaFixture = loadMiaAluminumFixture();
+  const { isLiveEcommerceRow, matchesPhase2SubFilter } = twoTabMod;
+
+  const enriched = roster.listings.map((listing) => {
+    const attr = attrsBySku.get(listing.globalSku);
+    const sync = syncBySku.get(listing.globalSku);
+    const attributes = (attr?.attributes as Record<string, unknown>) ?? {};
+    const mia = readMiaApproval(attributes);
+    const wooStatus = deriveWooSyncStatus({
+      wooProductId: listing.wooProductId,
+      hubUpdatedAt: attr?.updatedAt?.toISOString?.() ?? null,
+      lastSyncedAt: sync?.updatedAt?.toISOString?.() ?? null,
+      lastError: sync?.lastError ?? null,
+    });
+    const canonical = resolveCanonicalStorefrontPrice({
+      sku: listing.globalSku,
+      wooSku: listing.wooSku,
+      sowName: listing.productName,
+      storefrontAluminumOverride: readStorefrontAluminumOverride(attributes),
+      aluminumMsrp: listing.aluminumMsrpValue,
+      fixture: miaFixture,
+    });
+    return {
+      ...listing,
+      syncToWoo: attr?.syncToWoo ?? listing.syncToWoo,
+      aluminumMsrpValue: canonical.price,
+      aluminumMsrp: formatCanonicalStorefrontPrice(canonical.price),
+      miaApproved: mia.approved,
+      miaApprovedAt: mia.approvedAt,
+      wooSyncStatus: wooStatus as WooSyncStatus,
+      attributes,
+    };
+  });
+
+  const liveListings = enriched.filter(
+    (l) =>
+      isPhase1StorefrontRow({ globalSku: l.globalSku, msrpValue: l.msrpValue }) &&
+      isLiveEcommerceRow({
+        globalSku: l.globalSku,
+        syncToWoo: Boolean(l.syncToWoo),
+        productName: l.productName,
+        msrpValue: l.msrpValue,
+      }),
+  );
+
+  const phase2Listings = enriched.filter((row) =>
+    matchesPhase2SubFilter(
+      {
+        globalSku: row.globalSku,
+        productName: row.productName,
+        syncToWoo: Boolean(row.syncToWoo),
+        msrpValue: row.msrpValue,
+        hubLength: row.hubLength,
+        hubDepth: row.hubDepth,
+        hubHeight: row.hubHeight,
+        hubWeight: row.hubWeight,
+        attributes: row.attributes,
+      },
+      phase2Filter,
+    ),
+  );
+
+  return {
+    roster,
+    liveListings,
+    phase2Listings,
+  };
+}
+
 /** Promote a staging FIN/3P into Live E-Commerce (sync_to_woo=true, draft Woo until web visible). */
 export async function promoteToLiveEcommerce(
   globalSku: string,

@@ -898,11 +898,24 @@ export default function EcommerceCertificationPortal({
   }, [embedToken, onAddonsChange]);
 
   useEffect(() => {
-    void loadAssets();
+    if (!initialAssets || initialAssets.length === 0) {
+      void loadAssets();
+    }
     if (!initialAddons || initialAddons.length === 0) {
       void loadAddons();
     }
-  }, [loadAssets, loadAddons, initialAddons]);
+  }, [initialAssets, loadAssets, loadAddons, initialAddons]);
+
+  useEffect(() => {
+    if (
+      tab === "finishes" &&
+      finishSubFilter === "archived" &&
+      archivedAssets.length === 0 &&
+      !assetsLoading
+    ) {
+      void loadAssets();
+    }
+  }, [tab, finishSubFilter, archivedAssets.length, assetsLoading, loadAssets]);
 
   const refreshIntake = useCallback(async () => {
     setIntakeLoading(true);
@@ -1014,8 +1027,11 @@ export default function EcommerceCertificationPortal({
   }, []);
 
   useEffect(() => {
-    void loadDlqRows();
-  }, [loadDlqRows]);
+    if (tab !== "sync" && dlqRows.length === 0) return;
+    if (tab === "sync" && dlqRows.length === 0) {
+      void loadDlqRows();
+    }
+  }, [tab, dlqRows.length, loadDlqRows]);
 
   const loadMiaResolutionCount = useCallback(async () => {
     const res = await listOpenMiaResolutions(embedToken);
@@ -1032,8 +1048,10 @@ export default function EcommerceCertificationPortal({
   }, [embedToken]);
 
   useEffect(() => {
-    void loadMiaResolutionCount();
-  }, [loadMiaResolutionCount]);
+    if (initialMiaResolutions === undefined) {
+      void loadMiaResolutionCount();
+    }
+  }, [initialMiaResolutions, loadMiaResolutionCount]);
 
   const dlqDrawerExtras = useMemo(() => {
     if (dlqRows.length === 0) return <p className="text-xs text-slate-700">No open DLQ events.</p>;
@@ -1075,6 +1093,7 @@ export default function EcommerceCertificationPortal({
   }, [dlqRows, handleDrawerAction]);
 
   useEffect(() => {
+    if (tab !== "sync" || downloadUrls !== null) return;
     void getPrimeviewHandoffDownloadUrls(embedToken).then((res) => {
       if (!res.ok) return;
       setDownloadUrls({
@@ -1084,7 +1103,7 @@ export default function EcommerceCertificationPortal({
         finishes: res.finishes ?? res.swatches,
       });
     });
-  }, [embedToken]);
+  }, [tab, downloadUrls, embedToken]);
 
   const collections = useMemo(
     () => [...new Set(listings.map((l) => l.collectionLabel).filter(Boolean))].sort(),
@@ -1259,10 +1278,6 @@ export default function EcommerceCertificationPortal({
     if (res.ok) setArchivedProducts(res.listings);
   }
 
-  useEffect(() => {
-    void loadArchivedProducts();
-  }, []);
-
   function stageArchiveFinish(sku: string, displayName: string) {
     const id = `archive_finish:${sku}:${Date.now()}`;
     setStagedChanges((prev) => [
@@ -1354,7 +1369,9 @@ export default function EcommerceCertificationPortal({
               CC Patio · Storefront Catalog
             </h1>
             <span className="hidden sm:inline-flex items-center gap-2 text-[11px] text-slate-700">
-              {purchasableSkuCount} Products · {assets.length} Finishes · {approvedShown} Approved
+              {listingsLoading && listings.length === 0 && !purchasableSkuCount
+                ? `Loading catalog… · ${assets.length} Finishes`
+                : `${purchasableSkuCount} Products · ${assets.length} Finishes · ${approvedShown} Approved`}
             </span>
           </div>
           <div className="flex items-center gap-2">
@@ -1407,7 +1424,13 @@ export default function EcommerceCertificationPortal({
           data-testid="portal-pill-tabs"
         >
           {([
-            ["products", `Products (${purchasableSkuCount})`, "portal-tab-products"],
+            [
+              "products",
+              listingsLoading && listings.length === 0 && !purchasableSkuCount
+                ? "Products (…)"
+                : `Products (${purchasableSkuCount})`,
+              "portal-tab-products",
+            ],
             ["finishes", `Finishes (${assets.length})`, "portal-tab-finishes"],
             ["intake", "Swatch & Media Studio", "portal-tab-intake"],
             ["needs_review", null, "portal-tab-needs-review"],
@@ -2132,8 +2155,42 @@ export default function EcommerceCertificationPortal({
               </button>
             </div>
 
-            {tab3View === "families" ? (
+            {listingsError ? (
+              <div
+                data-testid="portal-listings-error"
+                className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-rose-300 bg-white px-4 py-3 text-sm text-slate-900 shadow-sm"
+              >
+                <span className="font-medium text-rose-800">{listingsError}</span>
+                {onRetryListings ? (
+                  <button
+                    type="button"
+                    data-testid="portal-listings-retry"
+                    onClick={onRetryListings}
+                    className="rounded-lg border border-slate-300 bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-slate-800"
+                  >
+                    Retry
+                  </button>
+                ) : null}
+              </div>
+            ) : listingsLoading && listings.length === 0 ? (
+              <div
+                data-testid="portal-products-loading"
+                className="space-y-3 rounded-2xl border border-slate-200 bg-white p-6"
+              >
+                <div className="flex items-center gap-2 text-sm font-medium text-slate-700">
+                  <Loader2 className="h-4 w-4 animate-spin text-slate-900" />
+                  Loading certified catalog…
+                </div>
+                <div className="space-y-2">
+                  <div className="h-9 w-full animate-pulse rounded-lg bg-slate-100" />
+                  <div className="h-9 w-full animate-pulse rounded-lg bg-slate-100" />
+                  <div className="h-9 w-full animate-pulse rounded-lg bg-slate-100" />
+                  <div className="h-9 w-5/6 animate-pulse rounded-lg bg-slate-100" />
+                </div>
+              </div>
+            ) : tab3View === "families" ? (
               <WebsiteFamilyCards
+                loading={listingsLoading && listings.length === 0}
                 rows={productRows.map((row) => ({
                   id: row.id,
                   globalSku: row.globalSku,
@@ -2180,27 +2237,6 @@ export default function EcommerceCertificationPortal({
                   })();
                 }}
               />
-            ) : listingsError ? (
-              <div
-                data-testid="portal-listings-error"
-                className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-rose-300 bg-white px-4 py-3 text-sm text-slate-900 shadow-sm"
-              >
-                <span className="font-medium text-rose-800">{listingsError}</span>
-                {onRetryListings ? (
-                  <button
-                    type="button"
-                    data-testid="portal-listings-retry"
-                    onClick={onRetryListings}
-                    className="rounded-lg border border-slate-300 bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-slate-800"
-                  >
-                    Retry
-                  </button>
-                ) : null}
-              </div>
-            ) : listingsLoading && listings.length === 0 ? (
-              <div className="flex items-center gap-2 py-16 text-sm text-slate-700">
-                <Loader2 className="h-4 w-4 animate-spin" /> Loading products…
-              </div>
             ) : productRows.length === 0 ? (
               <div
                 className="rounded-2xl border border-slate-200 bg-white px-6 py-12 text-center text-sm text-slate-700"

@@ -11,6 +11,7 @@ import {
 
 type Props = {
   rows: WebsiteFamilySourceRow[];
+  loading?: boolean;
   onOpenChild?: (globalSku: string, listingId?: string | null) => void;
   onSyncFamily?: (family: WebsiteFamilyCard) => void;
   testIdPrefix?: string;
@@ -18,6 +19,7 @@ type Props = {
 
 export default function WebsiteFamilyCards({
   rows,
+  loading = false,
   onOpenChild,
   onSyncFamily,
   testIdPrefix = "website-family",
@@ -26,6 +28,17 @@ export default function WebsiteFamilyCards({
   const [openKeys, setOpenKeys] = useState<Record<string, boolean>>({});
   const [previewSize, setPreviewSize] = useState<Record<string, string>>({});
   const [previewConfig, setPreviewConfig] = useState<Record<string, string>>({});
+
+  if (loading && rows.length === 0) {
+    return (
+      <div
+        className="rounded-2xl border border-slate-200 bg-white px-6 py-12 text-center text-sm text-slate-700"
+        data-testid={`${testIdPrefix}-loading`}
+      >
+        Loading certified catalog…
+      </div>
+    );
+  }
 
   if (cards.length === 0) {
     return (

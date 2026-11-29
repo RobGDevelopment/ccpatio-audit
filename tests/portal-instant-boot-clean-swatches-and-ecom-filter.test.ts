@@ -46,7 +46,7 @@ describe("Strike F — WS1: Instant E-Commerce Portal Boot", () => {
     expect(client).toContain("getEcommercePortalAccess(embedToken)");
     expect(client).toContain("getSystemHealthAction(embedToken)");
     expect(client).toContain("getEcommerceRoster(embedToken)");
-    expect(client).toContain("getLiveEcommerceRows(embedToken)");
+    expect(client).toContain("getInitialEcommerceBundleAction(phase2Filter, embedToken)");
     expect(client).toContain("getPhase2PortalRows(phase2Filter, embedToken)");
     expect(client).toContain("getWooConnectionBadge({ fast: true })");
     expect(client).toContain("onRetryListings");

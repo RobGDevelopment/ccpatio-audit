@@ -12,14 +12,63 @@ export function scrubRecordingNotes(text: string | null | undefined): string {
   return text.replace(RECORDING_NOTE_RE, " ").replace(/\s{2,}/g, " ").trim();
 }
 
+const PRESERVED_ACRONYMS_FOR_CAPS_CHECK = new Set([
+  "BBQ",
+  "LED",
+  "BTU",
+  "USB",
+  "SPF",
+  "UV",
+  "USA",
+  "II",
+  "III",
+  "SH",
+  "BH",
+  "AH",
+  "LS",
+  "RS",
+  "4R",
+  "NR",
+  "OD",
+  "LP",
+  "NG",
+  "SKU",
+  "FIN",
+]);
+
+/**
+ * True when 2+ words of >=3 letters are ALL-CAPS factory text (excluding preserved
+ * acronyms/codes like BBQ, LED, BTU, USB, SPF, UV, USA, II, III, SH, BH, AH, LS, RS, 4R, NR).
+ * Catches mixed ALL-CAPS titles like `FLY LEG BARSTOOL (COUNTER HEIGHT) 18" x 18" x 24" SH`
+ * or `KINDLE LIVING HEATER (Allison)` that contain lowercase `"x"`, `"w/"`, or parentheticals.
+ */
+export function hasAllCapsFactoryWords(raw: string | null | undefined): boolean {
+  const cleaned = (raw ?? "")
+    .replace(/\s*\[FIN-[^\]]*\]\s*/gi, " ")
+    .trim();
+  if (!cleaned) return false;
+  const tokens = cleaned.split(/[^A-Za-z0-9]+/).filter(Boolean);
+  let capsWordCount = 0;
+  for (const tok of tokens) {
+    if (tok.length < 3) continue;
+    if (PRESERVED_ACRONYMS_FOR_CAPS_CHECK.has(tok.toUpperCase())) continue;
+    if (/^[A-Z]{3,}$/.test(tok)) {
+      capsWordCount += 1;
+      if (capsWordCount >= 2) return true;
+    }
+  }
+  return false;
+}
+
 /**
  * True when the title looks like an operator-cleaned custom name rather than
  * raw ALL-CAPS factory workbook text. Mixed-case with at least one lowercase
- * letter qualifies, unless the entire string is a raw dim token.
+ * letter qualifies, unless it has 2+ ALL-CAPS factory words or is a raw dim token.
  */
 export function isLikelyOperatorCustomTitle(productName: string): boolean {
   const s = productName.trim();
   if (!s || s.length < 2) return false;
+  if (hasAllCapsFactoryWords(s)) return false;
   const letters = s.replace(/[^A-Za-z]/g, "");
   if (letters.length < 2) return false;
   const hasLower = /[a-z]/.test(letters);
@@ -53,14 +102,20 @@ const FACING_SUFFIX_RE = /\s*-\s*(RS|LS)\s*$/i;
 /** Height-tier parenthetical: `(DINING HEIGHT)`, `(COUNTER HEIGHT)`, `(BAR HEIGHT)`. */
 const HEIGHT_TIER_RE = /\(\s*(DINING|COUNTER|BAR|COFFEE|SIDE)\s+HEIGHT\s*\)/gi;
 
+/** `W/NO ARMS` → Without Arms. */
+const W_NO_ARMS_RE = /\bW\/NO\s+ARMS\b/gi;
+
 /** `W/ARMS` → With Arms. */
 const W_ARMS_RE = /\bW\/ARMS\b/gi;
+
+/** `W/BASE` → With Base. */
+const W_BASE_RE = /\bW\/BASE\b/gi;
 
 /** `W/6" Risers` → With 6" Risers. */
 const W_RISERS_RE = /\bW\/(\d+"\s*Risers?\b)/gi;
 
-/** Legacy BH / SH suffixes in dim text. */
-const BH_SH_SUFFIX_RE = /\s+(?:BH|SH)\s*$/i;
+/** Legacy BH / SH / AH suffixes in dim text. */
+const BH_SH_SUFFIX_RE = /\s+(?:BH|SH|AH)\s*$/i;
 
 const LAYLO_RE = /\bLAYLO\b|\bLaylo\b/g;
 
@@ -70,9 +125,16 @@ function cmToInLocal(cm: number): number {
   return Math.round((cm / 2.54) * 100) / 100;
 }
 
+function titleCaseSegment(seg: string): string {
+  if (!seg) return seg;
+  const m = /^([^A-Za-z]*)([A-Za-z])(.*)$/.exec(seg);
+  if (!m) return seg;
+  return `${m[1]}${m[2]!.toUpperCase()}${m[3]!.toLowerCase()}`;
+}
+
 function titleCase(word: string): string {
   if (!word) return word;
-  return word[0]!.toUpperCase() + word.slice(1).toLowerCase();
+  return word.split("-").map(titleCaseSegment).join("-");
 }
 
 const PRESERVE_UPPER = new Set([
@@ -189,8 +251,11 @@ export function parseConfigFromRawTitle(raw: string): ParsedTitleConfig {
   work = work.replace(BH_SH_SUFFIX_RE, "");
 
   // ── Text transforms ──
+  work = work.replace(W_NO_ARMS_RE, "Without Arms");
   work = work.replace(W_RISERS_RE, "With $1");
   work = work.replace(W_ARMS_RE, "With Arms");
+  work = work.replace(W_BASE_RE, "With Base");
+  work = work.replace(/\bW\/([A-Za-z0-9])/gi, "With $1");
   work = fixLaylo(work);
   work = work.replace(/\s{2,}/g, " ").trim();
 

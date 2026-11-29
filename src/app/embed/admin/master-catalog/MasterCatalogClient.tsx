@@ -23,6 +23,7 @@ import {
   getActiveCatalog,
   getQuarantineQueue,
   getEcommerceRoster,
+  getInitialEcommerceBundleAction,
   getPhase1PortalRows,
   getLiveEcommerceRows,
   getPhase2PortalRows,
@@ -308,12 +309,13 @@ function MasterCatalogAdminInner({
   const [catalog, setCatalog] = useState<CatalogItem[]>([]);
   const [quarantine, setQuarantine] = useState<QuarantineItem[]>([]);
 
-  // E-Commerce roster: loaded once, on first visit to the view
+  // E-Commerce roster: loaded once in a single pass on mount
   const [ecommerce, setEcommerce] = useState<EcommerceRoster | null>(null);
   const [phase1Listings, setPhase1Listings] = useState<Phase1Listing[]>([]);
   const [phase2Listings, setPhase2Listings] = useState<Phase2Listing[]>([]);
-  const [ecommerceLoading, setEcommerceLoading] = useState(false);
+  const [ecommerceLoading, setEcommerceLoading] = useState(true);
   const [ecommerceError, setEcommerceError] = useState<string | null>(null);
+  const initialRosterFetchRef = useRef(false);
   const [wooBadge, setWooBadge] = useState<{ configured: boolean; label: string } | null>(null);
   const [systemHealth, setSystemHealth] = useState<"Healthy" | "Attention Needed" | null>(null);
   const [healthDrawerOpen, setHealthDrawerOpen] = useState(false);
@@ -406,23 +408,18 @@ function MasterCatalogAdminInner({
     setEcommerceError(null);
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
-      const work = Promise.all([
-        getEcommerceRoster(embedToken),
-        getLiveEcommerceRows(embedToken),
-        getPhase2PortalRows(phase2Filter, embedToken),
-      ]);
+      const work = getInitialEcommerceBundleAction(phase2Filter, embedToken);
       const timeout = new Promise<null>((resolve) => {
-        timer = setTimeout(() => resolve(null), 12_000);
+        timer = setTimeout(() => resolve(null), 20_000);
       });
       const res = await Promise.race([work, timeout]);
       if (!res) {
-        setEcommerceError("Timed out loading the E-Commerce roster (12s). Click Retry.");
+        setEcommerceError("Timed out loading the E-Commerce roster (20s). Click Retry.");
         return;
       }
-      const [roster, live, phase2] = res;
-      setEcommerce(roster);
-      setPhase1Listings(live.listings as Phase1Listing[]);
-      setPhase2Listings(phase2.listings as Phase2Listing[]);
+      setEcommerce(res.roster);
+      setPhase1Listings(res.liveListings as Phase1Listing[]);
+      setPhase2Listings(res.phase2Listings as Phase2Listing[]);
     } catch (err) {
       console.error("Failed to load E-Commerce roster:", err);
       setEcommerceError(
@@ -436,21 +433,12 @@ function MasterCatalogAdminInner({
     }
   }, [embedToken, phase2Filter]);
 
-  // Lazy-load Live + Phase 2 rosters for the 2-tab command center
+  // Single-pass load of Live + Phase 2 rosters on initial mount
   useEffect(() => {
-    if (ecommerceLoading || ecommerceError) return;
-    if (ecommerce && phase1Listings.length > 0) return;
+    if (initialRosterFetchRef.current) return;
+    initialRosterFetchRef.current = true;
     void loadEcommerceRoster();
-  }, [ecommerce, ecommerceLoading, ecommerceError, phase1Listings.length, loadEcommerceRoster]);
-
-  useEffect(() => {
-    if (activeTab !== "live") return;
-    void getLiveEcommerceRows(embedToken)
-      .then((live) => {
-        setPhase1Listings(live.listings as Phase1Listing[]);
-      })
-      .catch(() => undefined);
-  }, [activeTab, liveSubView, embedToken]);
+  }, [loadEcommerceRoster]);
 
   useEffect(() => {
     if (activeTab !== "phase2") return;
@@ -754,13 +742,12 @@ function MasterCatalogAdminInner({
     setEcommerce((prev) => patchListings(prev, [{ id, ...patch }]));
   }
 
-  /** Re-pull Live + Phase 2 rows so the 3D badge reflects a fresh upload. */
+  /** Re-pull Live + Phase 2 rows in one pass so the 3D badge reflects a fresh upload. */
   async function refresh3dListings() {
-    const live = await getLiveEcommerceRows();
-    setPhase1Listings(live.listings as Phase1Listing[]);
-    setEcommerce({ listings: live.listings, gaps: live.gaps });
-    const phase2 = await getPhase2PortalRows(phase2Filter);
-    setPhase2Listings(phase2.listings as Phase2Listing[]);
+    const bundle = await getInitialEcommerceBundleAction(phase2Filter, embedToken);
+    setEcommerce(bundle.roster);
+    setPhase1Listings(bundle.liveListings as Phase1Listing[]);
+    setPhase2Listings(bundle.phase2Listings as Phase2Listing[]);
   }
 
   function openCatalogDrawer(globalSku: string) {
@@ -813,7 +800,7 @@ function MasterCatalogAdminInner({
     let roster = ecommerce;
     if (!roster) {
       try {
-        roster = await getEcommerceRoster();
+        roster = await getEcommerceRoster(embedToken);
         setEcommerce(roster);
       } catch (err) {
         console.error(err);
