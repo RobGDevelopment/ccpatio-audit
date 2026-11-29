@@ -3,9 +3,11 @@
  * Reads are local-only (&lt;300ms). Writes come from seed / POST sync / webhooks /
  * deduplicated background triggers — never block `/embed/showroom` SSR on Katana.
  */
-import { eq, sql, lt } from "drizzle-orm";
+import { and, eq, sql, lt } from "drizzle-orm";
 import { getDb } from "@/server/db/client";
 import {
+  freight_rate_cache,
+  incoming_webhooks,
   katana_showroom_snapshot,
   katana_sync_meta,
 } from "@/server/db/schema";
@@ -212,6 +214,8 @@ export async function persistShowroomSnapshot(
     rowCount: snapshot.rows.length,
   });
 
+  await pruneStaleOperationalTables();
+
   return {
     rows: snapshot.rows,
     lastSyncedAt: snapshot.syncedAt,
@@ -219,6 +223,29 @@ export async function persistShowroomSnapshot(
     error: snapshot.error,
     rowCount: snapshot.rows.length,
   };
+}
+
+/**
+ * Opportunistically prune expired freight_rate_cache (>7 days past expiry)
+ * and processed incoming_webhooks (>60 days old) after showroom sync.
+ */
+export async function pruneStaleOperationalTables(): Promise<void> {
+  try {
+    const db = getDb();
+    await db
+      .delete(freight_rate_cache)
+      .where(lt(freight_rate_cache.expires_at, sql`now() - interval '7 days'`));
+    await db
+      .delete(incoming_webhooks)
+      .where(
+        and(
+          eq(incoming_webhooks.status, "processed"),
+          lt(incoming_webhooks.updated_at, sql`now() - interval '60 days'`),
+        ),
+      );
+  } catch (err) {
+    console.warn("[showroom-snapshot] Stale operational prune skipped:", err);
+  }
 }
 
 /** Persist a checkpoint chunk and advance `last_synced_at` so Hub never freezes for days. */

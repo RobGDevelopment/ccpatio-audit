@@ -36,6 +36,8 @@ export type PortalActionType =
   | "woo_store_provisioned"
   | "woo_catalog_pushed"
   | "katana_match_saved"
+  | "storefront_addon_saved"
+  | "storefront_addon_bulk_applied"
   | "audit_undo_executed";
 
 export type PortalEntityType = "product" | "finish" | "addon" | "resolution" | "woo_sync" | "audit";
@@ -183,6 +185,7 @@ async function restoreListings(before: Record<string, unknown>): Promise<void> {
       "marketing_description",
       "model_3d_glb_url",
       "model_3d_usdz_url",
+      "assigned_addons",
     ] as const) {
       if (key in row) patch[key] = row[key];
     }
@@ -379,6 +382,55 @@ async function restoreKatanaMatch(before: Record<string, unknown>): Promise<void
   }
 }
 
+async function restoreStorefrontAddons(before: Record<string, unknown>): Promise<void> {
+  const db = getDb();
+  const addons = (before.storefront_addons ?? []) as Array<{
+    addon_sku?: string;
+    display_name?: string;
+    description?: string;
+    price_delta?: string | number;
+    applicable_archetypes?: string[];
+    is_active?: boolean;
+    sort_order?: number;
+    katana_variant_id?: number | null;
+    katana_matched_sku?: string | null;
+    katana_matched_name?: string | null;
+  }>;
+  for (const addon of addons) {
+    if (!addon?.addon_sku) continue;
+    await db
+      .update(ecommerce_storefront_addons)
+      .set({
+        ...(addon.display_name !== undefined ? { display_name: addon.display_name } : {}),
+        ...(addon.description !== undefined ? { description: addon.description } : {}),
+        ...(addon.price_delta !== undefined ? { price_delta: String(addon.price_delta) } : {}),
+        ...(addon.applicable_archetypes !== undefined
+          ? { applicable_archetypes: addon.applicable_archetypes }
+          : {}),
+        ...(addon.is_active !== undefined ? { is_active: addon.is_active } : {}),
+        ...(addon.sort_order !== undefined ? { sort_order: addon.sort_order } : {}),
+        ...(addon.katana_variant_id !== undefined
+          ? { katana_variant_id: addon.katana_variant_id }
+          : {}),
+        ...(addon.katana_matched_sku !== undefined
+          ? { katana_matched_sku: addon.katana_matched_sku }
+          : {}),
+        ...(addon.katana_matched_name !== undefined
+          ? { katana_matched_name: addon.katana_matched_name }
+          : {}),
+        updated_at: new Date(),
+      })
+      .where(eq(ecommerce_storefront_addons.addon_sku, addon.addon_sku));
+  }
+  const createdSku = typeof before.created_addon_sku === "string" ? before.created_addon_sku : null;
+  if (createdSku) {
+    await db
+      .update(ecommerce_storefront_addons)
+      .set({ is_active: false, updated_at: new Date() })
+      .where(eq(ecommerce_storefront_addons.addon_sku, createdSku));
+  }
+}
+
 /**
  * Atomically restore `before_state` for an audit entry and mark it reverted.
  */
@@ -404,6 +456,7 @@ export async function undoPortalAuditEntry(
   await restoreFinishAssets(before);
   await restoreMiaResolution(before);
   await restoreKatanaMatch(before);
+  await restoreStorefrontAddons(before);
 
   // Generic field map: { table, id/sku, fields }
   const generic = before.entity_restore as

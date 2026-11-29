@@ -17,9 +17,11 @@ import {
   listFinishAssetsForPortal,
   listFinishIntakeAction,
   listOpenMiaResolutions,
+  listStorefrontAddonsAction,
   type FinishAssetView,
   type MiaResolutionRow,
 } from "./actions";
+import type { StorefrontAddonView } from "@/server/ecommerce/storefront-addons";
 import type { FinishIntakeView } from "@/server/ecommerce/finish-intake";
 
 export const dynamic = "force-dynamic";
@@ -59,14 +61,16 @@ export default async function MasterCatalogPage({
 
   let initialIntake: FinishIntakeView[] = [];
   let initialMiaResolutions: MiaResolutionRow[] = [];
+  let initialAddons: StorefrontAddonView[] = [];
 
-  const [finishes, stack, intake, miaRes] = await Promise.all([
+  const [finishes, stack, intake, miaRes, addonsRes] = await Promise.all([
     listFinishAssetsForPortal().catch(() => null),
     getExecutiveStackHealthAction().catch(() => null),
     // Also runs the powder Gray/Beige/Bronze soft-patch. On failure the portal re-fetches
     // client-side and surfaces the error in Tab 1 (initialIntake stays empty).
     listFinishIntakeAction().catch(() => null),
     listOpenMiaResolutions().catch(() => null),
+    listStorefrontAddonsAction().catch(() => null),
   ]);
   if (finishes && finishes.ok) {
     initialAssets = finishes.assets;
@@ -76,6 +80,9 @@ export default async function MasterCatalogPage({
   }
   if (miaRes && miaRes.ok) {
     initialMiaResolutions = miaRes.items;
+  }
+  if (addonsRes && addonsRes.ok) {
+    initialAddons = addonsRes.addons;
   }
   if (stack && stack.ok) {
     initialStackLayers = stack.health.layers;
@@ -92,6 +99,7 @@ export default async function MasterCatalogPage({
         initialStackLayers={initialStackLayers}
         initialIntake={initialIntake}
         initialMiaResolutions={initialMiaResolutions}
+        initialAddons={initialAddons}
       />
     </EmbedSessionProvider>
   );

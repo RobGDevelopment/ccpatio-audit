@@ -109,11 +109,13 @@ export function isPhase1ResaleCanonical(sku: string): boolean {
   const stem = upper
     .replace(/-HEATER$/, "")
     .replace(/-LAMP$/, "")
+    .replace(/-KINDLELIVING$/, "")
     .replace(/-FREELO$/, "")
+    .replace(/-MOONCHAIR$/, "")
     .replace(/-MOON$/, "")
-    .replace(/-LAYLO(-NORISER|-4RISER)?$/, "")
+    .replace(/-LAYLO(-NORISER|-4RISER|-4R|-NR)?$/, "")
     .replace(/-2SHAYZ$/, "")
-    .replace(/-SHAYZ-5$/, "")
+    .replace(/-SHAYZ-?5$/, "")
     .replace(/-2WOOSAH$/, "")
     .replace(/-WOOSAH$/, "")
     .replace(/-LAYLO$/, "");

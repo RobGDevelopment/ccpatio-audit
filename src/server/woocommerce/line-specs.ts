@@ -80,6 +80,11 @@ export type WooLineAddon = {
    * through `ACF_ADDON_DEFAULT_SKUS`. `null` only when truthy with no default (quarantine).
    */
   sku: string | null;
+  quantity?: number;
+  label?: string | null;
+  unitPriceDelta?: number | null;
+  katanaVariantId?: number | null;
+  fromStorefrontAddonsJson?: boolean;
 };
 
 export type WooLineSpec = {
@@ -178,6 +183,50 @@ export function extractWooLineSpecs(order: WooOrderWebhook): ExtractedLineSpecs 
       const keyPath = `line_items.${index}.meta_data.${metaIndex}`;
       const resolvedKey = metaKeyFromEntry(entry);
       const addonKey = normalizeAddonKey(resolvedKey);
+
+      if (
+        resolvedKey.trim().toLowerCase() === "_ccpatio_addons_selected_json" ||
+        addonKey === "ccpatio_addons_selected_json"
+      ) {
+        let parsedList: unknown = entry.value;
+        if (typeof parsedList === "string" && parsedList.trim()) {
+          try {
+            parsedList = JSON.parse(parsedList) as unknown;
+          } catch {
+            parsedList = null;
+          }
+        }
+        if (Array.isArray(parsedList)) {
+          for (const rawAddon of parsedList) {
+            if (!rawAddon || typeof rawAddon !== "object") continue;
+            const rec = rawAddon as Record<string, unknown>;
+            const rawSku = typeof rec.addonSku === "string" ? rec.addonSku.trim() : "";
+            if (!rawSku) continue;
+            const normalized = normalizeSku(rawSku);
+            const qty = Math.max(1, Math.floor(Number(rec.qty ?? rec.quantity ?? 1) || 1));
+            const label = typeof rec.label === "string" ? rec.label.trim() || null : null;
+            const unitPriceDelta =
+              rec.unitPriceDelta != null && Number.isFinite(Number(rec.unitPriceDelta))
+                ? Number(rec.unitPriceDelta)
+                : null;
+            const katanaVariantId =
+              rec.katanaVariantId != null && Number.isFinite(Number(rec.katanaVariantId))
+                ? Number(rec.katanaVariantId)
+                : null;
+            addons.push({
+              key: normalized.toLowerCase(),
+              rawValue: label ?? normalized,
+              sku: normalized,
+              quantity: qty,
+              label,
+              unitPriceDelta,
+              katanaVariantId,
+              fromStorefrontAddonsJson: true,
+            });
+          }
+        }
+        return;
+      }
 
       if (ACF_ADDON_KEYS.has(addonKey)) {
         const raw =

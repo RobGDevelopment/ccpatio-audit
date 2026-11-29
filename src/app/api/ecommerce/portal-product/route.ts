@@ -26,11 +26,13 @@ export async function GET(request: Request) {
   if (!(await authorizePortalApi(request))) {
     return NextResponse.json({ ok: false, error: "unauthorized" }, { status: 401 });
   }
-  const sku = new URL(request.url).searchParams.get("sku")?.trim() ?? "";
-  if (!sku) {
+  const url = new URL(request.url);
+  const sku = url.searchParams.get("sku")?.trim() ?? "";
+  const listingId = url.searchParams.get("listingId")?.trim() || null;
+  if (!sku && !listingId) {
     return NextResponse.json({ ok: false, error: "sku_required" }, { status: 400 });
   }
-  const result = await getPortalProductDetail(sku);
+  const result = await getPortalProductDetail(sku, listingId);
   if (!result.ok) {
     const status = result.error.toLowerCase().includes("unauthorized") ? 401 : 404;
     return NextResponse.json(result, { status });

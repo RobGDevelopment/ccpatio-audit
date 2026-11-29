@@ -134,8 +134,8 @@ const BAKE_PULL_TOKEN = "%%CCPATIO_BAKED_PULL_TOKEN%%";
 export const CCPATIO_HUB_SHIPPING_PHP = `<?php
 /**
  * Plugin Name: CC Patio Hub Shipping
- * Description: Hub freight quotes (POST /api/shipping/quote) + WooCommerce → CC Patio Hub Sync (1-Click Pull) + local 1-Click Auto-Configure Store + APF canonical SKU guard.
- * Version: 1.3.0
+ * Description: Hub freight quotes (POST /api/shipping/quote) + WooCommerce → CC Patio Hub Sync (1-Click Pull) + local 1-Click Auto-Configure Store + APF canonical SKU guard + native Storefront Add-Ons cart pricing.
+ * Version: 1.4.0
  * Author: CC Patio
  * Requires at least: 5.8
  * Requires PHP: 7.4
@@ -372,6 +372,22 @@ function ccpatio_hub_shipping_init() {
                                                 'sku'      => $sku,
                                                 'quantity' => $qty,
                                         );
+                                        if ( ! empty( $line['_ccpatio_addons_selected'] ) && is_array( $line['_ccpatio_addons_selected'] ) ) {
+                                                foreach ( $line['_ccpatio_addons_selected'] as $addon ) {
+                                                        if ( ! is_array( $addon ) || empty( $addon['addonSku'] ) ) {
+                                                                continue;
+                                                        }
+                                                        $a_qty = isset( $addon['qty'] ) ? max( 1, (int) $addon['qty'] ) : 1;
+                                                        $a_item = array(
+                                                                'sku'      => (string) $addon['addonSku'],
+                                                                'quantity' => $a_qty * $qty,
+                                                        );
+                                                        if ( isset( $addon['weightLb'] ) && is_numeric( $addon['weightLb'] ) && (float) $addon['weightLb'] > 0 ) {
+                                                                $a_item['weightLb'] = (float) $addon['weightLb'];
+                                                        }
+                                                        $items[] = $a_item;
+                                                }
+                                        }
                                 }
                         }
 
@@ -960,6 +976,15 @@ function ccpatio_hub_pull_sync_ajax() {
                         break;
                 }
 
+                // Persist Mia Storefront Add-Ons payload (_ccpatio_addons_json) on parent product.
+                if ( isset( $family['_ccpatio_addons_json'] ) && is_string( $family['_ccpatio_addons_json'] ) ) {
+                        $product->update_meta_data( '_ccpatio_addons_json', $family['_ccpatio_addons_json'] );
+                } elseif ( isset( $family['storefrontAddons'] ) && is_array( $family['storefrontAddons'] ) ) {
+                        $product->update_meta_data( '_ccpatio_addons_json', wp_json_encode( $family['storefrontAddons'] ) );
+                } else {
+                        $product->update_meta_data( '_ccpatio_addons_json', '[]' );
+                }
+
                 $product->save();
                 $parent_id = $product->get_id();
                 foreach ( $term_attach as $tax_name => $term_slugs ) {
@@ -1317,7 +1342,181 @@ function ccpatio_hub_stamp_finish_skus( $item, $cart_item_key, $values, $order )
         if ( $table ) {
                 $item->add_meta_data( '_ccpatio_tabletop_sku', strtoupper( $table ), true );
         }
+        if ( ! empty( $values['_ccpatio_addons_selected'] ) && is_array( $values['_ccpatio_addons_selected'] ) ) {
+                $item->add_meta_data( '_ccpatio_addons_selected_json', wp_json_encode( array_values( $values['_ccpatio_addons_selected'] ) ), true );
+                $human = array();
+                foreach ( $values['_ccpatio_addons_selected'] as $a ) {
+                        if ( ! is_array( $a ) || empty( $a['label'] ) ) {
+                                continue;
+                        }
+                        $aq = isset( $a['qty'] ) ? max( 1, (int) $a['qty'] ) : 1;
+                        $up = isset( $a['unitPriceDelta'] ) ? (float) $a['unitPriceDelta'] : 0;
+                        $human[] = sprintf( '%s x %d (+$%0.2f)', (string) $a['label'], $aq, $up * $aq );
+                }
+                if ( ! empty( $human ) ) {
+                        $item->add_meta_data( 'Selected Add-Ons', implode( '; ', $human ), true );
+                }
+        }
         unset( $cart_item_key, $order );
+}
+
+/**
+ * Storefront Add-Ons v1.4.0: Product Picker, Tamper-Proof Cart Data,
+ * Idempotent Price Calculation, and Cart/Checkout Display.
+ */
+add_action( 'woocommerce_before_add_to_cart_button', 'ccpatio_hub_render_storefront_addons', 25 );
+add_filter( 'woocommerce_add_cart_item_data', 'ccpatio_hub_add_cart_item_addons', 20, 3 );
+add_action( 'woocommerce_before_calculate_totals', 'ccpatio_hub_apply_addons_cart_pricing', 20, 1 );
+add_filter( 'woocommerce_get_item_data', 'ccpatio_hub_display_cart_item_addons', 20, 2 );
+
+function ccpatio_hub_read_product_addons( $product_id ) {
+        $raw = get_post_meta( (int) $product_id, '_ccpatio_addons_json', true );
+        if ( ! is_string( $raw ) || '' === trim( $raw ) ) {
+                return array();
+        }
+        $decoded = json_decode( $raw, true );
+        if ( ! is_array( $decoded ) ) {
+                return array();
+        }
+        $out = array();
+        foreach ( $decoded as $row ) {
+                if ( ! is_array( $row ) || empty( $row['addonSku'] ) ) {
+                        continue;
+                }
+                $sku = strtoupper( sanitize_text_field( (string) $row['addonSku'] ) );
+                $out[ $sku ] = array(
+                        'addonSku'        => $sku,
+                        'label'           => isset( $row['label'] ) ? sanitize_text_field( (string) $row['label'] ) : $sku,
+                        'description'     => isset( $row['description'] ) ? sanitize_text_field( (string) $row['description'] ) : '',
+                        'priceDelta'      => isset( $row['priceDelta'] ) ? max( 0, (float) $row['priceDelta'] ) : 0,
+                        'weightLb'        => isset( $row['weightLb'] ) ? max( 0, (float) $row['weightLb'] ) : 0,
+                        'katanaVariantId' => isset( $row['katanaVariantId'] ) && is_numeric( $row['katanaVariantId'] ) ? (int) $row['katanaVariantId'] : null,
+                );
+        }
+        return $out;
+}
+
+function ccpatio_hub_render_storefront_addons() {
+        global $product;
+        if ( ! is_object( $product ) || ! method_exists( $product, 'get_id' ) ) {
+                return;
+        }
+        if ( ! apply_filters( 'ccpatio_render_native_addons', true, $product ) ) {
+                return;
+        }
+        $addons = ccpatio_hub_read_product_addons( $product->get_id() );
+        if ( empty( $addons ) ) {
+                return;
+        }
+        $base_price = method_exists( $product, 'get_price' ) ? (float) $product->get_price() : 0;
+        echo '<div class="ccpatio-storefront-addons" style="margin:14px 0;padding:12px;border:1px solid #d4d4d8;border-radius:8px;background:#fafafa;">';
+        echo '<p style="margin:0 0 8px;font-weight:700;font-size:13px;">' . esc_html__( 'Optional Add-Ons', 'ccpatio-hub-shipping' ) . '</p>';
+        foreach ( $addons as $sku => $a ) {
+                $price_fmt = number_format( (float) $a['priceDelta'], 2 );
+                echo '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px;font-size:12px;">';
+                echo '<label style="display:flex;align-items:center;gap:6px;cursor:pointer;flex:1;">';
+                echo '<input type="checkbox" class="ccpatio-addon-cb" name="ccpatio_addons[' . esc_attr( $sku ) . ']" value="1" data-price="' . esc_attr( (string) $a['priceDelta'] ) . '" data-sku="' . esc_attr( $sku ) . '" />';
+                echo '<span><strong>' . esc_html( $a['label'] ) . '</strong> (+$' . esc_html( $price_fmt ) . ')</span>';
+                echo '</label>';
+                echo '<input type="number" class="ccpatio-addon-qty" name="ccpatio_addons_qty[' . esc_attr( $sku ) . ']" value="1" min="1" max="6" data-sku="' . esc_attr( $sku ) . '" style="width:54px;padding:2px 6px;" aria-label="Qty" />';
+                echo '</div>';
+        }
+        echo '<p class="ccpatio-addons-subtotal" data-base="' . esc_attr( (string) $base_price ) . '" style="margin:8px 0 0;font-size:12px;font-weight:600;"></p>';
+        echo '</div>';
+        echo '<script>(function(){var wrap=document.currentScript&&document.currentScript.previousElementSibling;if(!wrap)return;function upd(){var sub=wrap.querySelector(".ccpatio-addons-subtotal");if(!sub)return;var base=parseFloat(sub.getAttribute("data-base")||"0")||0;var add=0;wrap.querySelectorAll(".ccpatio-addon-cb").forEach(function(cb){if(!cb.checked)return;var sku=cb.getAttribute("data-sku");var qEl=wrap.querySelector(".ccpatio-addon-qty[data-sku=\\""+sku+"\\"]");var q=Math.max(1,Math.min(6,parseInt(qEl&&qEl.value||"1",10)||1));add+=(parseFloat(cb.getAttribute("data-price")||"0")||0)*q;});sub.textContent=add>0?("Selected Add-Ons: +$"+add.toFixed(2)+(base>0?(" · Est. Subtotal: $"+(base+add).toFixed(2)):"")):"";}wrap.addEventListener("change",upd);})();</script>';
+}
+
+function ccpatio_hub_add_cart_item_addons( $cart_item_data, $product_id, $variation_id ) {
+        unset( $variation_id );
+        if ( empty( $_POST['ccpatio_addons'] ) || ! is_array( $_POST['ccpatio_addons'] ) ) {
+                return $cart_item_data;
+        }
+        $catalog = ccpatio_hub_read_product_addons( $product_id );
+        if ( empty( $catalog ) ) {
+                return $cart_item_data;
+        }
+        $posted_qty = isset( $_POST['ccpatio_addons_qty'] ) && is_array( $_POST['ccpatio_addons_qty'] )
+                ? $_POST['ccpatio_addons_qty']
+                : array();
+        $selected = array();
+        foreach ( $_POST['ccpatio_addons'] as $raw_sku => $checked ) {
+                if ( empty( $checked ) ) {
+                        continue;
+                }
+                $sku = strtoupper( sanitize_text_field( wp_unslash( (string) $raw_sku ) ) );
+                if ( ! isset( $catalog[ $sku ] ) ) {
+                        continue;
+                }
+                $qty = isset( $posted_qty[ $raw_sku ] ) ? (int) $posted_qty[ $raw_sku ] : 1;
+                $qty = max( 1, min( 6, $qty ) );
+                $row = $catalog[ $sku ];
+                $selected[] = array(
+                        'addonSku'        => $row['addonSku'],
+                        'label'           => $row['label'],
+                        'qty'             => $qty,
+                        'unitPriceDelta'  => (float) $row['priceDelta'],
+                        'weightLb'        => (float) $row['weightLb'],
+                        'katanaVariantId' => $row['katanaVariantId'],
+                );
+        }
+        if ( ! empty( $selected ) ) {
+                $cart_item_data['_ccpatio_addons_selected'] = $selected;
+                $cart_item_data['_ccpatio_addons_key']      = md5( wp_json_encode( $selected ) );
+        }
+        return $cart_item_data;
+}
+
+function ccpatio_hub_apply_addons_cart_pricing( $cart ) {
+        if ( is_admin() && ! defined( 'DOING_AJAX' ) ) {
+                return;
+        }
+        if ( ! is_object( $cart ) || ! method_exists( $cart, 'get_cart' ) ) {
+                return;
+        }
+        foreach ( $cart->get_cart() as $cart_item_key => $cart_item ) {
+                if ( empty( $cart_item['_ccpatio_addons_selected'] ) || ! is_array( $cart_item['_ccpatio_addons_selected'] ) ) {
+                        continue;
+                }
+                if ( empty( $cart_item['data'] ) || ! is_object( $cart_item['data'] ) || ! method_exists( $cart_item['data'], 'set_price' ) ) {
+                        continue;
+                }
+                // Idempotent base price guard so repeated calculate_totals() never double-adds.
+                if ( isset( $cart_item['_ccpatio_base_price'] ) && is_numeric( $cart_item['_ccpatio_base_price'] ) ) {
+                        $base = (float) $cart_item['_ccpatio_base_price'];
+                } else {
+                        $base = (float) $cart_item['data']->get_price();
+                        $cart->cart_contents[ $cart_item_key ]['_ccpatio_base_price'] = $base;
+                }
+                $addons_delta = 0.0;
+                foreach ( $cart_item['_ccpatio_addons_selected'] as $a ) {
+                        if ( ! is_array( $a ) ) {
+                                continue;
+                        }
+                        $aq = isset( $a['qty'] ) ? max( 1, (int) $a['qty'] ) : 1;
+                        $up = isset( $a['unitPriceDelta'] ) ? max( 0, (float) $a['unitPriceDelta'] ) : 0;
+                        $addons_delta += $up * $aq;
+                }
+                $cart_item['data']->set_price( $base + $addons_delta );
+        }
+}
+
+function ccpatio_hub_display_cart_item_addons( $item_data, $cart_item ) {
+        if ( empty( $cart_item['_ccpatio_addons_selected'] ) || ! is_array( $cart_item['_ccpatio_addons_selected'] ) ) {
+                return $item_data;
+        }
+        foreach ( $cart_item['_ccpatio_addons_selected'] as $a ) {
+                if ( ! is_array( $a ) || empty( $a['label'] ) ) {
+                        continue;
+                }
+                $aq  = isset( $a['qty'] ) ? max( 1, (int) $a['qty'] ) : 1;
+                $up  = isset( $a['unitPriceDelta'] ) ? (float) $a['unitPriceDelta'] : 0;
+                $tot = number_format( $up * $aq, 2 );
+                $item_data[] = array(
+                        'key'     => (string) $a['label'],
+                        'display' => sprintf( '%s × %d (+$%s)', (string) $a['label'], $aq, $tot ),
+                );
+        }
+        return $item_data;
 }
 
 function ccpatio_hub_guess_finish_slot( $label, $sku ) {
@@ -1389,19 +1588,19 @@ Contributors: ccpatio
 Requires at least: 5.8
 Tested up to: 6.7
 Requires PHP: 7.4
-Stable tag: 1.3.0
+Stable tag: 1.4.0
 License: Proprietary
 
 Bridges WooCommerce checkout shipping to Hub Middleware (https://hub.ccpatio.com/api/shipping/quote),
 provides WooCommerce → CC Patio Hub Sync (1-Click Pull & Sync), local 1-Click Auto-Configure Store,
-and APF → canonical Katana SKU order-meta guard (_ccpatio_cushion_sku / _ccpatio_frame_sku / _ccpatio_tabletop_sku).
+native Optional Add-Ons dynamic cart pricing, and APF → canonical Katana SKU order-meta guard (_ccpatio_cushion_sku / _ccpatio_frame_sku / _ccpatio_tabletop_sku / _ccpatio_addons_selected_json).
 
 == Setup ==
-1. Upload and activate this plugin on ccpatiodev2.primeview.com (and production Woo).
+1. Upload and activate this plugin (v1.4.0) on ccpatiodev2.primeview.com (and production Woo).
 2. Activation auto-sets lbs/in/calc_taxes and attaches CC Patio Hub Freight to the US zone when possible.
-3. Authenticated Hub downloads pre-bake Hub URL + shared secret (still editable under WooCommerce → CC Patio Hub Sync).
+3. Authenticated Hub downloads pre-bake Hub URL + shared secret (still editable under WP Admin → WooCommerce → CC Patio Hub Sync).
 4. Click "1-Click Auto-Configure Store Settings, Webhooks, Shipping Zone & TaxJar Flags".
-5. Click "Pull & Sync Certified Finishes + Products from CC Patio Hub".
+5. Run WP Admin → WooCommerce → CC Patio Hub Sync → Pull & Sync ("Pull & Sync Certified Finishes + Products from CC Patio Hub").
 6. Enable TaxJar Professional in WooCommerce. Ship-from = Phoenix factory (85043). Nexus = AZ Scottsdale + CA Solana Beach.
 7. Do NOT connect QuickBooks Online inside TaxJar — Hub passes exact TaxJar totals into QBO.
 

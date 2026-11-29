@@ -63,6 +63,7 @@ import {
   type MiaResolutionRow,
 } from "./actions";
 import type { StackLayerPill } from "@/server/ecommerce/executive-stack-health";
+import type { StorefrontAddonView } from "@/server/ecommerce/storefront-addons";
 import SystemHealthDrawer from "./ecommerce/SystemHealthDrawer";
 import ExecutiveAuthGate from "./ecommerce/ExecutiveAuthGate";
 import {
@@ -243,6 +244,7 @@ export type MasterCatalogClientProps = {
   initialStackLayers?: StackLayerPill[];
   initialIntake?: FinishIntakeView[];
   initialMiaResolutions?: MiaResolutionRow[];
+  initialAddons?: StorefrontAddonView[];
 };
 
 /* ───────────────────────── page ───────────────────────── */
@@ -268,6 +270,7 @@ function MasterCatalogAdminInner({
   initialStackLayers,
   initialIntake,
   initialMiaResolutions,
+  initialAddons,
 }: MasterCatalogClientProps) {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -285,9 +288,12 @@ function MasterCatalogAdminInner({
   const [swatchesOpen, setSwatchesOpen] = useState(false);
   const [portalEditListing, setPortalEditListing] = useState<Phase1Listing | null>(null);
   const [portalDrawerFocus, setPortalDrawerFocus] = useState<
-    "general" | "freight" | "dims" | "media" | "surface" | "title" | "katana" | undefined
+    "general" | "freight" | "dims" | "media" | "surface" | "title" | "katana" | "addons" | undefined
   >(undefined);
   const [upchargePct, setUpchargePct] = useState(DEFAULT_ALU_UPCHARGE_PCT);
+  const [storefrontAddons, setStorefrontAddons] = useState<StorefrontAddonView[]>(
+    () => initialAddons ?? [],
+  );
   const [spotCheckOnly, setSpotCheckOnly] = useState(false);
   const [portalAccess, setPortalAccess] = useState<{
     canAccess: boolean;
@@ -855,11 +861,15 @@ function MasterCatalogAdminInner({
         initialStackLayers={initialStackLayers}
         initialIntake={initialIntake}
         initialMiaResolutions={initialMiaResolutions}
+        initialAddons={storefrontAddons}
+        onAddonsChange={setStorefrontAddons}
       />
       {portalEditListing ? (
         <PortalProductDrawer
           open={Boolean(portalEditListing)}
           sku={portalEditListing.globalSku}
+          listingId={portalEditListing.id}
+          storefrontAddons={storefrontAddons}
           initialListing={portalEditListing}
           focusSection={portalDrawerFocus}
           onClose={() => {

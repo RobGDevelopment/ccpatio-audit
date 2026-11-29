@@ -1683,7 +1683,11 @@ export function mapWooOrderToKatanaSalesOrder(
     const parts = finishes.map((f) =>
       f.mode === "attribute_only" ? `${f.slot}=${f.sku} [attribute only]` : `${f.slot}=${f.sku}`,
     );
-    const addonParts = (addons ?? []).map((a) => `addon_${a.key}=${a.sku}`);
+    const addonParts = (addons ?? []).map((a) =>
+      a.mode === "attribute_only"
+        ? `addon_${a.key}=${a.sku} x${a.quantity ?? 1} [attribute only]`
+        : `addon_${a.key}=${a.sku}`,
+    );
     return `L${i + 1} ${spec.sku} x${spec.quantity}${parts.length ? ` ${parts.join(" ")}` : ""}${addonParts.length ? ` ${addonParts.join(" ")}` : ""}`;
   });
 
@@ -1716,7 +1720,7 @@ export function mapWooOrderToKatanaSalesOrder(
     return policy === FRAME_POLICY_ALU10;
   });
 
-  const aluminumBoundRows = resolved.map(({ spec, finishes }) => {
+  const aluminumBoundRows = resolved.map(({ spec, finishes, addons }) => {
     const hasFrame = finishes.some((f) => f.slot === "frame");
     const policy = classifyFramePolicy({
       globalSku: spec.sku,
@@ -1733,6 +1737,12 @@ export function mapWooOrderToKatanaSalesOrder(
       policy === FRAME_POLICY_ALU10
         ? nextFinishes
         : finishes;
+    const directiveAddonAttrs = (addons ?? [])
+      .filter((a) => a.mode === "attribute_only")
+      .map((a) => ({
+        key: `addon_${a.key}`,
+        value: a.label ? `${a.sku} (${a.label}) x${a.quantity ?? 1}` : a.sku,
+      }));
     return {
       sku: spec.sku,
       quantity: spec.quantity,
@@ -1743,6 +1753,7 @@ export function mapWooOrderToKatanaSalesOrder(
           key: `finish_${f.slot}`,
           value: f.sku,
         })),
+        ...directiveAddonAttrs,
       ],
     };
   });

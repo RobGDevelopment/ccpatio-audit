@@ -899,7 +899,11 @@ export default function PartnerHandoffClient(props: Props) {
                 Zero-Code WooCommerce Push
               </h2>
               <p className="mt-1 text-xs text-slate-700">
-                Authorized storefront catalog push — ERP DOWNSTREAM_MUTATIONS stays false.
+                Authorized storefront catalog push — ERP DOWNSTREAM_MUTATIONS stays false. If inbound REST is WAF-blocked, run{" "}
+                <strong className="font-semibold text-slate-900">
+                  WP Admin → WooCommerce → CC Patio Hub Sync → Pull &amp; Sync
+                </strong>{" "}
+                from <code className="text-slate-900">ccpatio-hub-shipping.zip (v1.4.0)</code>.
               </p>
               <div className="mt-3 flex flex-wrap gap-2">
                 <button

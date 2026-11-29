@@ -82,7 +82,14 @@ import {
   type DlqOpenRow,
   listOpenMiaResolutions,
   type MiaResolutionRow,
+  listStorefrontAddonsAction,
+  saveStorefrontAddonAction,
+  applyAddonToArchetypeProductsAction,
 } from "../actions";
+import {
+  STOREFRONT_ADDON_ARCHETYPES,
+  type StorefrontAddonView,
+} from "@/server/ecommerce/storefront-addons";
 import type { FinishIntakeView } from "@/server/ecommerce/finish-intake";
 import { deriveStorefrontDisplayTitle } from "@/server/ecommerce/title-clean";
 import ShippingTaxjarConsole from "@/components/shipping/ShippingTaxjarConsole";
@@ -139,7 +146,7 @@ type Props = {
   onListingsChange: (next: Phase1Listing[]) => void;
   onOpenProductEdit: (
     listing: Phase1Listing,
-    focus?: "general" | "freight" | "dims" | "media" | "surface" | "title" | "katana",
+    focus?: "general" | "freight" | "dims" | "media" | "surface" | "title" | "katana" | "addons",
   ) => void;
   /** SSR-hydrated finishes so Tab 1 never flashes 0/16. */
   initialAssets?: FinishAssetView[];
@@ -149,6 +156,9 @@ type Props = {
   initialIntake?: FinishIntakeView[];
   /** SSR-hydrated Mia resolution queue so Needs Review renders in 0ms. */
   initialMiaResolutions?: MiaResolutionRow[];
+  /** SSR-hydrated Storefront Add-Ons catalog. */
+  initialAddons?: StorefrontAddonView[];
+  onAddonsChange?: (next: StorefrontAddonView[]) => void;
 };
 
 const FAMILY_GROUPS = [
@@ -724,6 +734,8 @@ export default function EcommerceCertificationPortal({
   initialStackLayers,
   initialIntake,
   initialMiaResolutions,
+  initialAddons,
+  onAddonsChange,
 }: Props) {
   const { embedToken } = useEmbedSession();
   const [tab, setTab] = useState<PortalTab>("products");
@@ -802,6 +814,26 @@ export default function EcommerceCertificationPortal({
   const [operatorInfoOpen, setOperatorInfoOpen] = useState(false);
   const [policyInfoOpen, setPolicyInfoOpen] = useState(false);
   const [dlqRows, setDlqRows] = useState<DlqOpenRow[]>([]);
+  const [addons, setAddons] = useState<StorefrontAddonView[]>(() => initialAddons ?? []);
+  const [addonDrafts, setAddonDrafts] = useState<
+    Record<
+      string,
+      {
+        displayName: string;
+        description: string;
+        priceDelta: string;
+        applicableArchetypes: string[];
+        isActive: boolean;
+      }
+    >
+  >({});
+  const [addonBusySku, setAddonBusySku] = useState<string | null>(null);
+  const [newAddonOpen, setNewAddonOpen] = useState(false);
+  const [newAddonSku, setNewAddonSku] = useState("");
+  const [newAddonName, setNewAddonName] = useState("");
+  const [newAddonPrice, setNewAddonPrice] = useState("95.00");
+  const [newAddonDesc, setNewAddonDesc] = useState("");
+  const [newAddonArchs, setNewAddonArchs] = useState<string[]>(["seating"]);
   /** Live Woo probe for Tab 4 — never trust env-only `wooConfigured` for a green badge. */
   const [wooProbe, setWooProbe] = useState<
     | { state: "probing" }
@@ -855,9 +887,20 @@ export default function EcommerceCertificationPortal({
     setAssetsLoading(false);
   }, [embedToken]);
 
+  const loadAddons = useCallback(async () => {
+    const res = await listStorefrontAddonsAction(embedToken);
+    if (res.ok) {
+      setAddons(res.addons);
+      onAddonsChange?.(res.addons);
+    }
+  }, [embedToken, onAddonsChange]);
+
   useEffect(() => {
     void loadAssets();
-  }, [loadAssets]);
+    if (!initialAddons || initialAddons.length === 0) {
+      void loadAddons();
+    }
+  }, [loadAssets, loadAddons, initialAddons]);
 
   const refreshIntake = useCallback(async () => {
     setIntakeLoading(true);
@@ -1455,7 +1498,7 @@ export default function EcommerceCertificationPortal({
                   ["ultraleather", `Ultraleather (${assets.filter((a) => { const d = ecommerceFinishBySku(a.sku); return d?.family === "ultraleather"; }).length})`],
                   ["dekton", `Dekton (${assets.filter((a) => { const d = ecommerceFinishBySku(a.sku); return d?.family === "dekton"; }).length})`],
                   ["powder", `Powder Coats (${assets.filter((a) => { const d = ecommerceFinishBySku(a.sku); return d?.family === "powder"; }).length})`],
-                  ["addons", "Storefront Add-Ons (5)"],
+                  ["addons", `Storefront Add-Ons (${addons.length})`],
                   ["archived", `Archived (${archivedAssets.length})`],
                 ] as const
               ).map(([key, label]) => (
@@ -1478,7 +1521,7 @@ export default function EcommerceCertificationPortal({
               >
                 {STOREFRONT_POLICY_BANNER}
                 <span className="mt-1 block text-amber-950">
-                  Aluminum-Only Storefront Policy — Steel/+10% Excluded from web export.
+                  Aluminum-Only Storefront Policy — Canonical Mia Approved Aluminum MSRP (Steel Excluded)
                 </span>
               </button>
               {policyInfoOpen ? (
@@ -1552,26 +1595,343 @@ export default function EcommerceCertificationPortal({
                 className="rounded-2xl border border-slate-200 bg-white p-5"
                 data-testid="storefront-addons-editor"
               >
-                <h2 className="text-sm font-semibold text-slate-900">Storefront Add-Ons Editor</h2>
-                <p className="mt-1 text-xs text-slate-700">
-                  Configure purchasable add-on categories for the storefront.
-                </p>
-                <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                  {[
-                    { title: "Cushion Core/Fill", desc: "Foam density, quick-dry fill, Dacron wrap options." },
-                    { title: "Accent Pillows", desc: "Lumbar & throw pillow pairings per finish family." },
-                    { title: "Protective Covers", desc: "All-weather covers matched to product dimensions." },
-                    { title: "Dekton Tabletop Rules", desc: "Slab size constraints and edge-profile selections." },
-                    { title: "Umbrella Bases", desc: "Weight & bolt-down base pairings per umbrella SKU." },
-                  ].map((addon) => (
-                    <div
-                      key={addon.title}
-                      className="rounded-xl border border-slate-200 bg-slate-50 p-4"
-                    >
-                      <h3 className="text-xs font-semibold text-slate-900">{addon.title}</h3>
-                      <p className="mt-1 text-[11px] text-slate-700">{addon.desc}</p>
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h2 className="text-sm font-semibold text-slate-900">
+                      Storefront Add-Ons Editor ({addons.length})
+                    </h2>
+                    <p className="mt-1 text-xs text-slate-700">
+                      Edit optional add-ons, prices (+$), applicable archetypes, and Katana SKU links. Changes sync straight to WooCommerce Pull &amp; Sync.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    data-testid="addons-new-toggle"
+                    onClick={() => setNewAddonOpen((v) => !v)}
+                    className="rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800"
+                  >
+                    {newAddonOpen ? "Cancel" : "+ New Add-On"}
+                  </button>
+                </div>
+
+                {newAddonOpen ? (
+                  <div
+                    className="mt-4 rounded-xl border border-slate-300 bg-slate-50 p-4 space-y-3"
+                    data-testid="addons-new-form"
+                  >
+                    <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-700">
+                      Create New Storefront Add-On
+                    </h3>
+                    <div className="grid gap-3 sm:grid-cols-3">
+                      <label className="text-[11px] font-semibold text-slate-700">
+                        Add-On SKU
+                        <input
+                          value={newAddonSku}
+                          onChange={(e) => setNewAddonSku(e.target.value.toUpperCase())}
+                          placeholder="ADD-CUS-KIT"
+                          data-testid="addon-new-sku"
+                          className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono text-xs text-slate-900"
+                        />
+                      </label>
+                      <label className="text-[11px] font-semibold text-slate-700">
+                        Display Name
+                        <input
+                          value={newAddonName}
+                          onChange={(e) => setNewAddonName(e.target.value)}
+                          placeholder="Custom Throw Pillow Pair"
+                          data-testid="addon-new-name"
+                          className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900"
+                        />
+                      </label>
+                      <label className="text-[11px] font-semibold text-slate-700">
+                        Price (+$)
+                        <input
+                          value={newAddonPrice}
+                          onChange={(e) => setNewAddonPrice(e.target.value)}
+                          inputMode="decimal"
+                          data-testid="addon-new-price"
+                          className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono text-xs text-slate-900"
+                        />
+                      </label>
                     </div>
-                  ))}
+                    <label className="block text-[11px] font-semibold text-slate-700">
+                      Description
+                      <input
+                        value={newAddonDesc}
+                        onChange={(e) => setNewAddonDesc(e.target.value)}
+                        placeholder="Shown under Optional Add-Ons on WooCommerce product pages"
+                        data-testid="addon-new-desc"
+                        className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900"
+                      />
+                    </label>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap gap-1.5">
+                        {STOREFRONT_ADDON_ARCHETYPES.map((arch) => {
+                          const active = newAddonArchs.includes(arch);
+                          return (
+                            <button
+                              key={arch}
+                              type="button"
+                              onClick={() =>
+                                setNewAddonArchs((prev) =>
+                                  prev.includes(arch)
+                                    ? prev.filter((a) => a !== arch)
+                                    : [...prev, arch],
+                                )
+                              }
+                              className={`rounded-full border px-2.5 py-1 text-[10px] font-semibold capitalize ${
+                                active
+                                  ? "border-slate-900 bg-slate-900 text-white"
+                                  : "border-slate-300 bg-white text-slate-700"
+                              }`}
+                            >
+                              {arch}
+                            </button>
+                          );
+                        })}
+                      </div>
+                      <button
+                        type="button"
+                        data-testid="addon-new-create-btn"
+                        disabled={addonBusySku === "__NEW__"}
+                        onClick={async () => {
+                          setAddonBusySku("__NEW__");
+                          const res = await saveStorefrontAddonAction({
+                            addonSku: newAddonSku,
+                            displayName: newAddonName,
+                            description: newAddonDesc,
+                            priceDelta: newAddonPrice,
+                            applicableArchetypes: newAddonArchs,
+                            isActive: true,
+                            embedToken,
+                          });
+                          setAddonBusySku(null);
+                          if (!res.ok) {
+                            onToast(res.error);
+                            return;
+                          }
+                          setNewAddonOpen(false);
+                          setNewAddonSku("");
+                          setNewAddonName("");
+                          setNewAddonDesc("");
+                          onToast(`Created add-on ${res.addon.addonSku}`);
+                          await loadAddons();
+                        }}
+                        className="rounded-lg bg-emerald-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-50"
+                      >
+                        Create Add-On
+                      </button>
+                    </div>
+                  </div>
+                ) : null}
+
+                <div className="mt-4 grid gap-4 md:grid-cols-2">
+                  {addons.map((addon) => {
+                    const draft = addonDrafts[addon.addonSku] ?? {
+                      displayName: addon.displayName,
+                      description: addon.description,
+                      priceDelta: addon.priceDelta.toFixed(2),
+                      applicableArchetypes: addon.applicableArchetypes,
+                      isActive: addon.isActive,
+                    };
+                    const setDraft = (patch: Partial<typeof draft>) =>
+                      setAddonDrafts((prev) => ({
+                        ...prev,
+                        [addon.addonSku]: { ...draft, ...patch },
+                      }));
+                    const busy = addonBusySku === addon.addonSku;
+                    return (
+                      <div
+                        key={addon.addonSku}
+                        data-testid={`addon-card-${addon.addonSku}`}
+                        className={`rounded-xl border p-4 space-y-3 ${
+                          draft.isActive
+                            ? "border-slate-200 bg-slate-50"
+                            : "border-slate-200 bg-slate-100/60 opacity-80"
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-mono text-xs font-bold text-slate-800">
+                            {addon.addonSku}
+                          </span>
+                          <button
+                            type="button"
+                            data-testid={`addon-toggle-active-${addon.addonSku}`}
+                            disabled={busy}
+                            onClick={async () => {
+                              const nextActive = !draft.isActive;
+                              setDraft({ isActive: nextActive });
+                              setAddonBusySku(addon.addonSku);
+                              const res = await saveStorefrontAddonAction({
+                                addonSku: addon.addonSku,
+                                displayName: draft.displayName,
+                                description: draft.description,
+                                priceDelta: draft.priceDelta,
+                                applicableArchetypes: draft.applicableArchetypes,
+                                isActive: nextActive,
+                                sortOrder: addon.sortOrder,
+                                embedToken,
+                              });
+                              setAddonBusySku(null);
+                              if (!res.ok) {
+                                onToast(res.error);
+                                return;
+                              }
+                              onToast(
+                                `${addon.addonSku} ${nextActive ? "activated" : "hidden"}`,
+                              );
+                              await loadAddons();
+                            }}
+                            className={`rounded-full border px-2.5 py-0.5 text-[10px] font-semibold ${
+                              draft.isActive
+                                ? "border-emerald-300 bg-emerald-50 text-emerald-900"
+                                : "border-slate-300 bg-white text-slate-600"
+                            }`}
+                          >
+                            {draft.isActive ? "Active" : "Hidden"}
+                          </button>
+                        </div>
+
+                        <div className="grid gap-2 sm:grid-cols-3">
+                          <label className="sm:col-span-2 text-[10px] font-semibold uppercase text-slate-700">
+                            Display Name
+                            <input
+                              value={draft.displayName}
+                              onChange={(e) => setDraft({ displayName: e.target.value })}
+                              data-testid={`addon-name-${addon.addonSku}`}
+                              className="mt-0.5 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900"
+                            />
+                          </label>
+                          <label className="text-[10px] font-semibold uppercase text-slate-700">
+                            Price (+$)
+                            <input
+                              value={draft.priceDelta}
+                              onChange={(e) => setDraft({ priceDelta: e.target.value })}
+                              inputMode="decimal"
+                              data-testid={`addon-price-${addon.addonSku}`}
+                              className="mt-0.5 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-right font-mono text-xs text-slate-900"
+                            />
+                          </label>
+                        </div>
+
+                        <label className="block text-[10px] font-semibold uppercase text-slate-700">
+                          Description
+                          <textarea
+                            rows={2}
+                            value={draft.description}
+                            onChange={(e) => setDraft({ description: e.target.value })}
+                            data-testid={`addon-desc-${addon.addonSku}`}
+                            className="mt-0.5 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900"
+                          />
+                        </label>
+
+                        <div>
+                          <span className="block text-[10px] font-semibold uppercase text-slate-700">
+                            Applicable Archetypes
+                          </span>
+                          <div className="mt-1 flex flex-wrap gap-1.5">
+                            {STOREFRONT_ADDON_ARCHETYPES.map((arch) => {
+                              const on = draft.applicableArchetypes.includes(arch);
+                              return (
+                                <button
+                                  key={arch}
+                                  type="button"
+                                  data-testid={`addon-arch-${addon.addonSku}-${arch}`}
+                                  onClick={() =>
+                                    setDraft({
+                                      applicableArchetypes: on
+                                        ? draft.applicableArchetypes.filter((a) => a !== arch)
+                                        : [...draft.applicableArchetypes, arch],
+                                    })
+                                  }
+                                  className={`rounded-full border px-2.5 py-0.5 text-[10px] font-semibold capitalize ${
+                                    on
+                                      ? "border-slate-900 bg-slate-900 text-white"
+                                      : "border-slate-300 bg-white text-slate-700 hover:bg-slate-100"
+                                  }`}
+                                >
+                                  {arch}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+
+                        <div>
+                          <span className="mb-1 block text-[10px] font-semibold uppercase text-slate-700">
+                            Katana Factory Match
+                          </span>
+                          <KatanaMatchPicker
+                            hubSku={addon.addonSku}
+                            hubName={addon.displayName}
+                            targetKind="addon"
+                            variant="compact"
+                            katanaVariantId={addon.katanaVariantId}
+                            katanaMatchedSku={addon.katanaMatchedSku}
+                            katanaMatchedName={addon.katanaMatchedName}
+                            katanaMatchLocked={Boolean(addon.katanaVariantId && addon.katanaMatchedSku)}
+                            onToast={onToast}
+                            onMatched={() => void loadAddons()}
+                          />
+                        </div>
+
+                        <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                          <button
+                            type="button"
+                            data-testid={`addon-apply-archetypes-${addon.addonSku}`}
+                            disabled={busy || draft.applicableArchetypes.length === 0}
+                            onClick={async () => {
+                              setAddonBusySku(addon.addonSku);
+                              const res = await applyAddonToArchetypeProductsAction({
+                                addonSku: addon.addonSku,
+                                archetypes: draft.applicableArchetypes,
+                                embedToken,
+                              });
+                              setAddonBusySku(null);
+                              if (!res.ok) {
+                                onToast(res.error);
+                                return;
+                              }
+                              onToast(
+                                `Enabled ${addon.addonSku} on ${res.updatedCount} matching product(s)`,
+                              );
+                            }}
+                            className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-slate-800 hover:bg-slate-100 disabled:opacity-50"
+                          >
+                            Apply to Matching Products
+                          </button>
+                          <button
+                            type="button"
+                            data-testid={`addon-save-${addon.addonSku}`}
+                            disabled={busy}
+                            onClick={async () => {
+                              setAddonBusySku(addon.addonSku);
+                              const res = await saveStorefrontAddonAction({
+                                addonSku: addon.addonSku,
+                                displayName: draft.displayName,
+                                description: draft.description,
+                                priceDelta: draft.priceDelta,
+                                applicableArchetypes: draft.applicableArchetypes,
+                                isActive: draft.isActive,
+                                sortOrder: addon.sortOrder,
+                                embedToken,
+                              });
+                              setAddonBusySku(null);
+                              if (!res.ok) {
+                                onToast(res.error);
+                                return;
+                              }
+                              onToast(`Saved add-on ${addon.addonSku}`);
+                              await loadAddons();
+                            }}
+                            className="rounded-lg bg-slate-900 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
+                          >
+                            {busy ? "Saving…" : "Save Add-On"}
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
               </section>
             ) : null}
@@ -1618,7 +1978,7 @@ export default function EcommerceCertificationPortal({
                         </p>
                         {group.policyBadge ? (
                           <p className="mt-1 inline-flex rounded-full bg-amber-50 border border-amber-300 px-2 py-0.5 text-[10px] font-medium text-amber-950">
-                            Aluminum-Only Storefront Policy — Steel/+10% Excluded
+                            Aluminum-Only Storefront Policy — Canonical Mia Approved Aluminum MSRP (Steel Excluded)
                           </p>
                         ) : null}
                       </div>
@@ -2088,6 +2448,15 @@ export default function EcommerceCertificationPortal({
                               >
                                 {media.includes("Ready") || media.includes("GLB") ? media : "Legacy/No High-Res · + Upload"}
                               </button>
+                              {/* Storefront Add-Ons pill */}
+                              <button
+                                type="button"
+                                data-testid={`product-addons-pill-${row.globalSku}`}
+                                onClick={() => onOpenProductEdit(row, "addons")}
+                                className="cursor-pointer rounded-full border border-slate-300 bg-slate-100 px-2 py-0.5 text-[10px] font-medium text-slate-800 hover:bg-slate-200"
+                              >
+                                {`Add-Ons (${(row.assignedAddons ?? []).filter((a) => a.enabled).length})`}
+                              </button>
                             </div>
                           </td>
                           <td className="px-3 py-2.5">
@@ -2132,14 +2501,14 @@ export default function EcommerceCertificationPortal({
                                   data-testid={`mia-toggle-${row.globalSku}`}
                                   onClick={async () => {
                                     const next = !row.miaApproved;
-                                    const result = await toggleMiaApproval(row.globalSku, next, embedToken);
+                                    const result = await toggleMiaApproval(row.globalSku, next, embedToken, row.id);
                                     if (!result.ok) {
                                       onToast(result.error);
                                       return;
                                     }
                                     onListingsChange(
                                       listings.map((l) =>
-                                        l.globalSku === row.globalSku
+                                        l.id === row.id
                                           ? {
                                               ...l,
                                               miaApproved: next,
@@ -2330,7 +2699,9 @@ export default function EcommerceCertificationPortal({
                 data-testid="certified-gate-note"
               >
                 Certified-only gate: only Certified finishes and Mia-approved products are pushed to
-                WooCommerce. Items still in Intake never sync.
+                WooCommerce. Items still in Intake never sync. If PrimeView WAF blocks inbound REST, run{" "}
+                <span className="underline">WP Admin → WooCommerce → CC Patio Hub Sync → Pull &amp; Sync</span>{" "}
+                (ccpatio-hub-shipping.zip v1.4.0).
               </p>
               <div className="relative mt-3 max-w-md">
                 <label className="text-[10px] font-semibold uppercase tracking-wide text-slate-700">

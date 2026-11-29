@@ -275,10 +275,10 @@ describe("P1-2 / P1-5 / P2-3 woo-pull-feed parity", () => {
   });
 });
 
-describe("P0-4 / P0-10 / P1-3 / P1-4 shipping ZIP v1.3", () => {
-  it("plugin version is 1.3.0", () => {
-    expect(CCPATIO_HUB_SHIPPING_PHP).toContain("Version: 1.3.0");
-    expect(CCPATIO_HUB_SHIPPING_README).toContain("Stable tag: 1.3.0");
+describe("P0-4 / P0-10 / P1-3 / P1-4 shipping ZIP v1.4", () => {
+  it("plugin version is 1.4.0", () => {
+    expect(CCPATIO_HUB_SHIPPING_PHP).toContain("Version: 1.4.0");
+    expect(CCPATIO_HUB_SHIPPING_README).toContain("Stable tag: 1.4.0");
   });
 
   it("empty cart / empty Hub rates always emit emergency + showroom pickups", () => {

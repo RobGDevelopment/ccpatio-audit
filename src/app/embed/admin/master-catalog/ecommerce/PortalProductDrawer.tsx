@@ -5,11 +5,17 @@ import { Loader2, Lock, Save, UploadCloud, X } from "lucide-react";
 import { useEmbedSession } from "@/components/embed/EmbedSessionProvider";
 import {
   getProduct3dSlots,
+  listStorefrontAddonsAction,
   savePortalProductDetail,
   saveProduct3dMaterialSlots,
   type PortalProductDetail,
   type Product3dSlots,
 } from "../actions";
+import {
+  computeDefaultAssignedAddons,
+  type AssignedAddonEntry,
+  type StorefrontAddonView,
+} from "@/server/ecommerce/storefront-addons";
 import {
   SURFACE_PROFILE_OPTIONS,
   freightDimsBadge,
@@ -27,10 +33,12 @@ export type PortalDrawerFocus =
   | "media"
   | "surface"
   | "title"
-  | "katana";
+  | "katana"
+  | "addons";
 
 /** Row data already in memory on the roster — seeds the drawer for a 0ms first paint. */
 export type PortalDrawerInitialListing = {
+  id?: string;
   globalSku: string;
   wooSku?: string | null;
   productName: string;
@@ -54,6 +62,7 @@ export type PortalDrawerInitialListing = {
   katanaMatchedName?: string | null;
   katanaMatchLocked?: boolean;
   miaApproved?: boolean;
+  assignedAddons?: AssignedAddonEntry[];
 };
 
 const MATERIAL_SLOTS = [
@@ -67,6 +76,7 @@ type SlotKey = (typeof MATERIAL_SLOTS)[number]["key"];
 
 type Props = {
   sku: string;
+  listingId?: string | null;
   open: boolean;
   onClose: () => void;
   onToast: (msg: string) => void;
@@ -74,6 +84,7 @@ type Props = {
   focusSection?: PortalDrawerFocus;
   /** Roster row used to paint the form instantly while the full detail hydrates. */
   initialListing?: PortalDrawerInitialListing | null;
+  storefrontAddons?: StorefrontAddonView[];
 };
 
 const PILL_READY =
@@ -131,6 +142,7 @@ function buildSeedDetail(
     freightAutoDerived: false,
     operatorLockedFields: [],
     configPill: null,
+    assignedAddons: l.assignedAddons ?? [],
     // Always seed buildDims so operators can enter missing dims (never hide the section).
     buildDims: {
       overallWidthIn: numOrNull(l.hubLength),
@@ -154,12 +166,14 @@ function buildSeedDetail(
  */
 export default function PortalProductDrawer({
   sku,
+  listingId,
   open,
   onClose,
   onToast,
   onSaved,
   focusSection,
   initialListing,
+  storefrontAddons,
 }: Props) {
   const { embedFetch, embedToken } = useEmbedSession();
   const [loading, setLoading] = useState(false);
@@ -167,6 +181,13 @@ export default function PortalProductDrawer({
   const [error, setError] = useState<string | null>(null);
   const [detail, setDetail] = useState<PortalProductDetail | null>(null);
   const [slots, setSlots] = useState<Product3dSlots | null>(null);
+  const [catalogAddons, setCatalogAddons] = useState<StorefrontAddonView[]>(
+    () => storefrontAddons ?? [],
+  );
+  const [assignedAddons, setAssignedAddons] = useState<AssignedAddonEntry[]>(
+    () => initialListing?.assignedAddons ?? [],
+  );
+  const [applyFamilyAddons, setApplyFamilyAddons] = useState(true);
   const [title, setTitle] = useState(
     () => initialListing?.storefrontDisplayTitle?.trim() || initialListing?.productName || "",
   );
@@ -196,6 +217,7 @@ export default function PortalProductDrawer({
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const katanaRef = useRef<HTMLDivElement>(null);
   const titleRef = useRef<HTMLInputElement>(null);
+  const addonsRef = useRef<HTMLElement>(null);
   const surfaceRef = useRef<HTMLSelectElement>(null);
   const freightRef = useRef<HTMLDivElement>(null);
   const mediaRef = useRef<HTMLDivElement>(null);
@@ -238,8 +260,13 @@ export default function PortalProductDrawer({
       setWidthIn("");
       setHeightIn("");
       setMaterialTags(new Set());
+      setAssignedAddons(l?.assignedAddons ?? []);
       setDetail(null);
       setSlots(null);
+    }
+
+    if (storefrontAddons && storefrontAddons.length > 0) {
+      setCatalogAddons(storefrontAddons);
     }
 
     setLoading(true);
@@ -251,10 +278,18 @@ export default function PortalProductDrawer({
 
     void (async () => {
       try {
-        const [res, slotsRes] = await Promise.all([
-          embedFetch(`/api/ecommerce/portal-product?sku=${encodeURIComponent(sku)}`),
+        const qs = new URLSearchParams({ sku });
+        if (listingId) qs.set("listingId", listingId);
+        const [res, slotsRes, addonsRes] = await Promise.all([
+          embedFetch(`/api/ecommerce/portal-product?${qs.toString()}`),
           getProduct3dSlots(sku, embedToken),
+          storefrontAddons && storefrontAddons.length > 0
+            ? Promise.resolve(null)
+            : listStorefrontAddonsAction(embedToken).catch(() => null),
         ]);
+        if (addonsRes && addonsRes.ok && !cancelled) {
+          setCatalogAddons(addonsRes.addons);
+        }
         const json = (await res.json()) as
           | { ok: true; detail: PortalProductDetail }
           | { ok: false; error: string };
@@ -281,6 +316,7 @@ export default function PortalProductDrawer({
         );
         merge("surface", setSurfaceProfile, d.surfaceProfile);
         merge("preserveWp", setPreserveWp, d.preserveWpGallery);
+        merge("assignedAddons", setAssignedAddons, d.assignedAddons ?? []);
         merge("weightLb", setWeightLb, d.freight.weightLb);
         merge("lengthIn", setLengthIn, d.freight.lengthIn);
         merge("widthIn", setWidthIn, d.freight.widthIn);
@@ -323,7 +359,7 @@ export default function PortalProductDrawer({
     return () => {
       cancelled = true;
     };
-  }, [open, sku, embedFetch]);
+  }, [open, sku, listingId, embedFetch, embedToken, storefrontAddons]);
 
   useEffect(() => {
     if (!open) return;
@@ -341,6 +377,7 @@ export default function PortalProductDrawer({
         if (scrollContainerRef.current) scrollContainerRef.current.scrollTop = 0;
         titleRef.current?.focus();
       }
+      if (focusSection === "addons") addonsRef.current?.scrollIntoView({ block: "center" });
       if (focusSection === "katana") katanaRef.current?.scrollIntoView({ block: "center" });
       if (focusSection === "surface") surfaceRef.current?.focus();
       if (focusSection === "freight" || focusSection === "dims") {
@@ -389,6 +426,8 @@ export default function PortalProductDrawer({
       preserveWpGallery: preserveWp,
       freight: { weightLb, lengthIn, widthIn, heightIn },
       applyFamilyTitle,
+      assignedAddons,
+      applyFamilyAddons,
       buildDims: {
         overallWidthIn: parseBd(bdWidth),
         overallDepthIn: parseBd(bdDepth),
@@ -623,6 +662,198 @@ export default function PortalProductDrawer({
                   data-testid="portal-drawer-alu-msrp"
                   className={inputClass}
                 />
+              </label>
+            </section>
+
+            <section
+              ref={addonsRef}
+              className={SECTION_CLASS}
+              data-testid="portal-drawer-addons"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className={LABEL_CLASS}>Storefront Add-Ons (WooCommerce Checkout +$)</h3>
+                  <p className="mt-0.5 text-[11px] text-slate-600">
+                    Optional customer upgrades rendered on the product page &amp; added to cart price.
+                  </p>
+                </div>
+                <div className="flex flex-wrap gap-1">
+                  <button
+                    type="button"
+                    data-testid="portal-drawer-addons-defaults"
+                    onClick={() => {
+                      touchedRef.current.add("assignedAddons");
+                      setAssignedAddons(
+                        computeDefaultAssignedAddons(
+                          {
+                            archetype: view?.productArchetype,
+                            globalSku: view?.parentSku ?? sku,
+                            productName: title || view?.factoryName,
+                          },
+                          catalogAddons,
+                        ),
+                      );
+                    }}
+                    className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-[10px] font-semibold text-slate-700 hover:bg-slate-100"
+                  >
+                    Apply Archetype Defaults
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="portal-drawer-addons-select-all"
+                    onClick={() => {
+                      touchedRef.current.add("assignedAddons");
+                      const bySku = new Map(
+                        assignedAddons.map((e) => [e.addonSku.toUpperCase(), e]),
+                      );
+                      setAssignedAddons(
+                        catalogAddons
+                          .filter((a) => a.isActive)
+                          .map((a) => ({
+                            addonSku: a.addonSku,
+                            enabled: true,
+                            priceOverride: bySku.get(a.addonSku.toUpperCase())?.priceOverride ?? null,
+                          })),
+                      );
+                    }}
+                    className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-[10px] font-semibold text-slate-700 hover:bg-slate-100"
+                  >
+                    Select All
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="portal-drawer-addons-clear-all"
+                    onClick={() => {
+                      touchedRef.current.add("assignedAddons");
+                      setAssignedAddons([]);
+                    }}
+                    className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-[10px] font-semibold text-slate-700 hover:bg-slate-100"
+                  >
+                    Clear All
+                  </button>
+                </div>
+              </div>
+
+              {catalogAddons.filter((a) => a.isActive).length === 0 ? (
+                <p className="mt-3 text-xs text-slate-600">
+                  No active storefront add-ons configured yet. Manage add-ons in Finishes → Storefront Add-Ons.
+                </p>
+              ) : (
+                <div className="mt-3 space-y-2">
+                  {catalogAddons
+                    .filter((a) => a.isActive)
+                    .map((addon) => {
+                      const entry = assignedAddons.find(
+                        (e) => e.addonSku.toUpperCase() === addon.addonSku.toUpperCase(),
+                      );
+                      const isOn = Boolean(entry?.enabled);
+                      const overrideStr =
+                        entry?.priceOverride != null ? String(entry.priceOverride) : "";
+                      return (
+                        <div
+                          key={addon.addonSku}
+                          data-testid={`portal-drawer-addon-${addon.addonSku}`}
+                          className={`flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-2 ${
+                            isOn
+                              ? "border-emerald-300 bg-emerald-50/50"
+                              : "border-slate-200 bg-white"
+                          }`}
+                        >
+                          <label className="flex min-w-0 flex-1 cursor-pointer items-start gap-2">
+                            <input
+                              type="checkbox"
+                              checked={isOn}
+                              data-testid={`portal-drawer-addon-toggle-${addon.addonSku}`}
+                              onChange={(e) => {
+                                touchedRef.current.add("assignedAddons");
+                                const checked = e.target.checked;
+                                setAssignedAddons((prev) => {
+                                  const filtered = prev.filter(
+                                    (x) => x.addonSku.toUpperCase() !== addon.addonSku.toUpperCase(),
+                                  );
+                                  if (!checked) return filtered;
+                                  return [
+                                    ...filtered,
+                                    {
+                                      addonSku: addon.addonSku,
+                                      enabled: true,
+                                      priceOverride: entry?.priceOverride ?? null,
+                                    },
+                                  ];
+                                });
+                              }}
+                              className="mt-1"
+                            />
+                            <span className="min-w-0">
+                              <span className="block text-xs font-semibold text-slate-900">
+                                {addon.displayName}{" "}
+                                <span className="font-mono text-[10px] font-normal text-slate-600">
+                                  (+${addon.priceDelta.toFixed(2)})
+                                </span>
+                              </span>
+                              <span className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[10px] text-slate-600">
+                                <span className="font-mono">{addon.addonSku}</span>
+                                <span
+                                  className={`rounded-full border px-1.5 py-0.5 text-[9px] font-semibold ${
+                                    addon.katanaVariantId != null
+                                      ? "border-emerald-300 bg-emerald-50 text-emerald-900"
+                                      : "border-slate-300 bg-slate-100 text-slate-700"
+                                  }`}
+                                >
+                                  {addon.katanaMatchedSku
+                                    ? `Katana: ${addon.katanaMatchedSku}`
+                                    : addon.katanaVariantId != null
+                                      ? `Katana #${addon.katanaVariantId}`
+                                      : "Directive / Upgrade"}
+                                </span>
+                              </span>
+                            </span>
+                          </label>
+                          <label className="flex items-center gap-1 text-[10px] font-semibold text-slate-700">
+                            <span>Custom +$</span>
+                            <input
+                              type="text"
+                              inputMode="decimal"
+                              placeholder={addon.priceDelta.toFixed(2)}
+                              value={overrideStr}
+                              disabled={!isOn}
+                              data-testid={`portal-drawer-addon-override-${addon.addonSku}`}
+                              onChange={(e) => {
+                                touchedRef.current.add("assignedAddons");
+                                const raw = e.target.value.replace(/[^0-9.]/g, "");
+                                const parsed = raw === "" ? null : Number(raw);
+                                setAssignedAddons((prev) =>
+                                  prev.map((x) =>
+                                    x.addonSku.toUpperCase() === addon.addonSku.toUpperCase()
+                                      ? {
+                                          ...x,
+                                          priceOverride:
+                                            parsed != null && Number.isFinite(parsed)
+                                              ? parsed
+                                              : null,
+                                        }
+                                      : x,
+                                  ),
+                                );
+                              }}
+                              className="w-20 rounded border border-slate-300 bg-white px-2 py-1 text-right font-mono text-xs text-slate-900 disabled:bg-slate-100 disabled:text-slate-400"
+                            />
+                          </label>
+                        </div>
+                      );
+                    })}
+                </div>
+              )}
+
+              <label className="mt-3 flex items-start gap-2 text-xs text-slate-700">
+                <input
+                  type="checkbox"
+                  checked={applyFamilyAddons}
+                  onChange={(e) => setApplyFamilyAddons(e.target.checked)}
+                  data-testid="portal-drawer-apply-family-addons"
+                  className="mt-0.5"
+                />
+                <span>Apply Add-Ons to all sizes in this Website Family</span>
               </label>
             </section>
 

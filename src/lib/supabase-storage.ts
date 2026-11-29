@@ -180,6 +180,7 @@ export async function uploadMaterialImage(input: {
     .upload(path, input.buffer, {
       upsert: true,
       contentType: input.contentType,
+      cacheControl: "31536000",
     });
   if (error) throw new Error(error.message);
   const { data } = supabase.storage.from(PRODUCT_IMAGES_BUCKET).getPublicUrl(path);
@@ -200,6 +201,7 @@ export async function uploadProductImage(input: {
     .upload(fileName, input.buffer, {
       upsert: true,
       contentType: input.contentType,
+      cacheControl: "31536000",
     });
   if (error) throw new Error(error.message);
   const { data } = supabase.storage

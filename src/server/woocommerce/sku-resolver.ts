@@ -18,6 +18,7 @@ import { getDb } from "@/server/db/client";
 import { explodeBomTree } from "@/server/db/queries/bom";
 import {
   ecommerce_listings,
+  ecommerce_storefront_addons,
   finished_goods_catalog,
   katana_showroom_snapshot,
   sku_aliases,
@@ -72,6 +73,7 @@ export type SkuRecord = {
   attributes: Record<string, unknown>;
   hasCatalogRow: boolean;
   hasActiveListing: boolean;
+  isStorefrontAddon?: boolean;
 };
 
 export type ResolvedAddon = {
@@ -80,6 +82,9 @@ export type ResolvedAddon = {
   variantId: number | null;
   katanaMatchedSku?: string | null;
   katanaMatchedName?: string | null;
+  quantity?: number;
+  label?: string | null;
+  mode?: "so_line" | "attribute_only";
 };
 
 export type WooResolveDeps = {
@@ -500,7 +505,8 @@ export async function resolveWooOrder(
       }
     }
 
-    const resolvedAddons: ResolvedAddon[] = [];
+    const expandedAddons: Array<ResolvedAddon & { fromStorefrontAddonsJson?: boolean }> = [];
+    const directiveAddons: ResolvedAddon[] = [];
     for (const addon of spec.addons) {
       const addonPath = `line_items.${spec.index}.addons.${addon.key}`;
       if (!addon.sku) {
@@ -511,6 +517,45 @@ export async function resolveWooOrder(
         continue;
       }
       const rec = records.get(addon.sku);
+      const effectiveQty = (addon.quantity ?? 1) * spec.quantity;
+
+      if (addon.fromStorefrontAddonsJson) {
+        // Storefront v1.4.0 Add-Ons: physical add-ons with katanaVariantId become Katana SO rows;
+        // virtual/upgrade add-ons (or unlinked covers/bases) attach as attribute_only directives
+        // so paid customer orders NEVER quarantine.
+        if (rec && !rec.isActive) {
+          issues.push({ path: addonPath, message: `Add-on SKU ${addon.sku} is inactive in the hub.` });
+          continue;
+        }
+        const effectiveVariantId = rec?.katanaVariantId ?? addon.katanaVariantId ?? null;
+        const isVirtualService = rec?.itemType === "service";
+        if (effectiveVariantId !== null && !isVirtualService) {
+          expandedAddons.push({
+            key: addon.key,
+            sku: addon.sku,
+            variantId: effectiveVariantId,
+            ...(rec?.katanaMatchedSku ? { katanaMatchedSku: rec.katanaMatchedSku } : {}),
+            ...(rec?.katanaMatchedName ? { katanaMatchedName: rec.katanaMatchedName } : {}),
+            quantity: effectiveQty,
+            label: addon.label ?? rec?.katanaMatchedName ?? null,
+            mode: "so_line",
+            fromStorefrontAddonsJson: true,
+          });
+        } else {
+          directiveAddons.push({
+            key: addon.key,
+            sku: addon.sku,
+            variantId: null,
+            ...(rec?.katanaMatchedSku ? { katanaMatchedSku: rec.katanaMatchedSku } : {}),
+            ...(rec?.katanaMatchedName ? { katanaMatchedName: rec.katanaMatchedName } : {}),
+            quantity: effectiveQty,
+            label: addon.label ?? rec?.katanaMatchedName ?? addon.rawValue,
+            mode: "attribute_only",
+          });
+        }
+        continue;
+      }
+
       if (!rec) {
         issues.push({
           path: addonPath,
@@ -529,44 +574,69 @@ export async function resolveWooOrder(
         });
         continue;
       }
-      resolvedAddons.push({
+      expandedAddons.push({
         key: addon.key,
         sku: addon.sku,
         variantId: rec.katanaVariantId,
         ...(rec.katanaMatchedSku ? { katanaMatchedSku: rec.katanaMatchedSku } : {}),
         ...(rec.katanaMatchedName ? { katanaMatchedName: rec.katanaMatchedName } : {}),
+        quantity: effectiveQty,
+        label: addon.label ?? null,
+        mode: "so_line",
       });
     }
 
     if (issues.length === lineIssuesBefore) {
-      // Parent line (addons cleared — each mapped add-on becomes its own SO row below).
+      const parentFabric = finishes.find((f) => f.slot === "fabric") ?? null;
+      // Parent line (physical add-ons expand below; virtual/unlinked stay as attribute_only directives).
       lines.push({
         spec: { ...spec, addons: [] },
         baseVariantId: base?.katanaVariantId ?? null,
         ...(base?.katanaMatchedSku ? { katanaMatchedSku: base.katanaMatchedSku } : {}),
         ...(base?.katanaMatchedName ? { katanaMatchedName: base.katanaMatchedName } : {}),
         finishes,
-        addons: [],
+        addons: directiveAddons,
         skipMo,
         provisionalShell,
       });
-      // Append mapped ACF add-ons as extra resolved lines (Katana SO rows). Unmapped already issued.
-      for (const addon of resolvedAddons) {
+      // Append physical add-ons as extra resolved lines (Katana SO rows).
+      for (const addon of expandedAddons) {
         const addonSkipMo = await isResale(addon.sku);
+        const isThrowPillow =
+          /^FIN-(SQB|LMB|CAB)-/i.test(addon.sku) || /\bpillow\b/i.test(addon.label ?? "");
+        const inheritedFabricFinishes: ResolvedFinish[] =
+          isThrowPillow && parentFabric
+            ? [
+                {
+                  slot: "fabric",
+                  sku: parentFabric.sku,
+                  variantId: parentFabric.variantId,
+                  ...(parentFabric.katanaMatchedSku
+                    ? { katanaMatchedSku: parentFabric.katanaMatchedSku }
+                    : {}),
+                  ...(parentFabric.katanaMatchedName
+                    ? { katanaMatchedName: parentFabric.katanaMatchedName }
+                    : {}),
+                  placeholderSku: null,
+                  genericVariantId: null,
+                  mode: "attribute_only",
+                },
+              ]
+            : [];
         lines.push({
           spec: {
             index: spec.index,
             wooLineItemId: spec.wooLineItemId,
             sku: addon.sku,
-            quantity: spec.quantity,
-            finishes: {},
+            quantity: addon.quantity ?? spec.quantity,
+            finishes: isThrowPillow && parentFabric ? { fabric: parentFabric.sku } : {},
             addons: [],
             addonKey: addon.key,
           },
           baseVariantId: addon.variantId,
           ...(addon.katanaMatchedSku ? { katanaMatchedSku: addon.katanaMatchedSku } : {}),
           ...(addon.katanaMatchedName ? { katanaMatchedName: addon.katanaMatchedName } : {}),
-          finishes: [],
+          finishes: inheritedFabricFinishes,
           addons: [
             {
               key: addon.key,
@@ -574,6 +644,9 @@ export async function resolveWooOrder(
               variantId: addon.variantId,
               ...(addon.katanaMatchedSku ? { katanaMatchedSku: addon.katanaMatchedSku } : {}),
               ...(addon.katanaMatchedName ? { katanaMatchedName: addon.katanaMatchedName } : {}),
+              quantity: addon.quantity ?? spec.quantity,
+              label: addon.label ?? null,
+              mode: "so_line",
             },
           ],
           skipMo: addonSkipMo,
@@ -733,6 +806,60 @@ export async function lookupSkusFromHub(skus: string[]): Promise<Map<string, Sku
     if (variantId !== null) {
       const rec = out.get(dktSku);
       if (rec) rec.katanaVariantId = variantId;
+    }
+  }
+
+  // Merge ecommerce_storefront_addons so add-ons always resolve cleanly with Katana match IDs.
+  try {
+    const addonRows = await db
+      .select({
+        addonSku: ecommerce_storefront_addons.addon_sku,
+        displayName: ecommerce_storefront_addons.display_name,
+        isActive: ecommerce_storefront_addons.is_active,
+        katanaVariantId: ecommerce_storefront_addons.katana_variant_id,
+        katanaMatchedSku: ecommerce_storefront_addons.katana_matched_sku,
+        katanaMatchedName: ecommerce_storefront_addons.katana_matched_name,
+      })
+      .from(ecommerce_storefront_addons)
+      .where(inArray(ecommerce_storefront_addons.addon_sku, skus));
+
+    for (const a of addonRows) {
+      const key = a.addonSku.trim().toUpperCase();
+      const existing = out.get(key);
+      if (existing) {
+        existing.isStorefrontAddon = true;
+        if (existing.katanaVariantId == null && a.katanaVariantId != null) {
+          existing.katanaVariantId = Number(a.katanaVariantId);
+        }
+        if (!existing.katanaMatchedSku && a.katanaMatchedSku) {
+          existing.katanaMatchedSku = a.katanaMatchedSku;
+        }
+        if (!existing.katanaMatchedName && a.katanaMatchedName) {
+          existing.katanaMatchedName = a.katanaMatchedName;
+        }
+      } else {
+        out.set(key, {
+          sku: key,
+          itemType: key === "ADD-QDR-COR" ? "service" : "finished_good",
+          isActive: a.isActive,
+          syncToWoo: false,
+          katanaVariantId: a.katanaVariantId != null ? Number(a.katanaVariantId) : null,
+          katanaMatchedSku: a.katanaMatchedSku ?? null,
+          katanaMatchedName: a.katanaMatchedName ?? a.displayName,
+          attributes: { web_sellable: true, storefront_addon: true },
+          hasCatalogRow: false,
+          hasActiveListing: false,
+          isStorefrontAddon: true,
+        });
+      }
+    }
+  } catch (error: unknown) {
+    // Minimal PGlite test schemas may not include ecommerce_storefront_addons (42P01).
+    const code =
+      (error as { code?: unknown; cause?: { code?: unknown } })?.code ??
+      (error as { cause?: { code?: unknown } })?.cause?.code;
+    if (code !== "42P01" && !isUndefinedColumn42703(error)) {
+      throw error;
     }
   }
 

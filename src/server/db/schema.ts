@@ -1681,7 +1681,7 @@ export const ecommerce_storefront_addons = pgTable("ecommerce_storefront_addons"
     .$type<string[]>()
     .notNull()
     .default(sql`'[]'::jsonb`),
-  katana_variant_id: bigint("katana_variant_id", { mode: "number" }),
+  katana_variant_id: integer("katana_variant_id"),
   katana_matched_sku: text("katana_matched_sku"),
   katana_matched_name: text("katana_matched_name"),
   image_url: text("image_url"),

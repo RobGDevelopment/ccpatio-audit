@@ -182,6 +182,8 @@ export type HubParentInput = {
   fabricSwatchesJson?: string | null;
   powderSwatchesJson?: string | null;
   dektonSwatchesJson?: string | null;
+  /** Optional Storefront Add-Ons JSON (`_ccpatio_addons_json`). */
+  storefrontAddonsJson?: string | null;
   /** Parent-level native WebGL model URLs. Never sent in images[]. */
   model3dGlbUrl?: string | null;
   model3dUsdzUrl?: string | null;
@@ -333,6 +335,9 @@ export function buildSurgicalWooPayload(
   }
   if (parent.dektonSwatchesJson) {
     meta_data.push({ key: "acf_dekton_swatches_json", value: parent.dektonSwatchesJson });
+  }
+  if (parent.storefrontAddonsJson) {
+    meta_data.push({ key: "_ccpatio_addons_json", value: parent.storefrontAddonsJson });
   }
   // Native .glb/.usdz — meta_data ONLY, never images[]. Omit when null/empty
   // so PrimeView-wired WP 3D assets are never wiped by empty Hub fields.
@@ -527,8 +532,43 @@ export function buildSurgicalWooPayload(
   };
 }
 
+export const WOO_WAF_USER_AGENT =
+  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 CCPatioHub/1.4";
+
+export const WOO_WAF_403_GUIDANCE =
+  "PrimeView WAF blocked inbound Vercel IP (HTTP 403) — whitelist Hub or run WP Admin → WooCommerce → CC Patio Hub Sync → Pull & Sync (outbound from WordPress bypasses inbound WAF)";
+
+export function redactWooSecrets(
+  text: string,
+  consumerKey?: string,
+  consumerSecret?: string,
+): string {
+  let out = String(text ?? "")
+    .replace(/([?&]consumer_key=)[^&\s"']+/gi, "$1[REDACTED]")
+    .replace(/([?&]consumer_secret=)[^&\s"']+/gi, "$1[REDACTED]");
+  if (consumerKey) out = out.split(consumerKey).join("[REDACTED_KEY]");
+  if (consumerSecret) out = out.split(consumerSecret).join("[REDACTED_SECRET]");
+  return out;
+}
+
+function appendWooQueryAuth(
+  rawUrl: string,
+  consumerKey: string,
+  consumerSecret: string,
+): string {
+  const sep = rawUrl.includes("?") ? "&" : "?";
+  return `${rawUrl}${sep}consumer_key=${encodeURIComponent(consumerKey)}&consumer_secret=${encodeURIComponent(consumerSecret)}`;
+}
+
 export function resolveWooConnection():
-  | { configured: true; host: string; baseUrl: string; authHeader: string }
+  | {
+      configured: true;
+      host: string;
+      baseUrl: string;
+      authHeader: string;
+      consumerKey: string;
+      consumerSecret: string;
+    }
   | { configured: false; host: null; reason: string } {
   const baseUrl = process.env.WOOCOMMERCE_URL?.trim().replace(/\/$/, "") ?? "";
   const key = process.env.WOOCOMMERCE_CONSUMER_KEY?.trim() ?? "";
@@ -552,6 +592,8 @@ export function resolveWooConnection():
     host,
     baseUrl,
     authHeader: `Basic ${token}`,
+    consumerKey: key,
+    consumerSecret: secret,
   };
 }
 
@@ -564,16 +606,30 @@ export async function wooV3Fetch<T = unknown>(
     throw new WooCommerceApiError(conn.reason, 0);
   }
   const url = `${conn.baseUrl}/wp-json/wc/v3${pathname}`;
-  const response = await fetch(url, {
-    method: options.method ?? "GET",
-    headers: {
-      Authorization: conn.authHeader,
-      Accept: "application/json",
-      ...(options.body ? { "Content-Type": "application/json" } : {}),
-    },
-    body: options.body ? JSON.stringify(options.body) : undefined,
-    signal: AbortSignal.timeout(25_000),
-  });
+  const runRequest = (targetUrl: string, useBasicHeader: boolean) =>
+    fetch(targetUrl, {
+      method: options.method ?? "GET",
+      headers: {
+        ...(useBasicHeader ? { Authorization: conn.authHeader } : {}),
+        Accept: "application/json",
+        "User-Agent": WOO_WAF_USER_AGENT,
+        ...(options.body ? { "Content-Type": "application/json" } : {}),
+      },
+      body: options.body ? JSON.stringify(options.body) : undefined,
+      signal: AbortSignal.timeout(25_000),
+    });
+
+  let response = await runRequest(url, true);
+  if (
+    (response.status === 401 || response.status === 403) &&
+    conn.baseUrl.toLowerCase().startsWith("https://")
+  ) {
+    response = await runRequest(
+      appendWooQueryAuth(url, conn.consumerKey, conn.consumerSecret),
+      false,
+    );
+  }
+
   const text = await response.text();
   let parsed: unknown = null;
   if (text) {
@@ -584,13 +640,17 @@ export async function wooV3Fetch<T = unknown>(
     }
   }
   if (!response.ok) {
-    const message =
+    const rawMsg =
       parsed &&
       typeof parsed === "object" &&
       typeof (parsed as { message?: unknown }).message === "string"
         ? (parsed as { message: string }).message
         : `WooCommerce HTTP ${response.status}`;
-    throw new WooCommerceApiError(message, response.status);
+    const safeMsg = redactWooSecrets(rawMsg, conn.consumerKey, conn.consumerSecret);
+    throw new WooCommerceApiError(
+      response.status === 403 ? `${safeMsg} — ${WOO_WAF_403_GUIDANCE}` : safeMsg,
+      response.status,
+    );
   }
   return { data: parsed as T, status: response.status };
 }
@@ -657,7 +717,7 @@ export async function testWooConnection(): Promise<
 > {
   const conn = resolveWooConnection();
   if (!conn.configured) return { ok: false, reason: conn.reason };
-  const { baseUrl, authHeader, host } = conn;
+  const { baseUrl, authHeader, host, consumerKey, consumerSecret } = conn;
   const {
     classifyWooProbeBody,
     buildWooDiagnosticReport,
@@ -675,14 +735,33 @@ export async function testWooConnection(): Promise<
       }
   > {
     const url = `${baseUrl}/wp-json/wc/v3${pathname}`;
-    const response = await fetch(url, {
-      method: "GET",
-      headers: {
-        Authorization: authHeader,
-        Accept: "application/json",
-      },
-    });
-    const bodyText = await response.text();
+    const doFetch = (targetUrl: string, useBasicHeader: boolean) =>
+      fetch(targetUrl, {
+        method: "GET",
+        headers: {
+          ...(useBasicHeader ? { Authorization: authHeader } : {}),
+          Accept: "application/json",
+          "User-Agent": WOO_WAF_USER_AGENT,
+        },
+        signal: AbortSignal.timeout(15_000),
+      });
+
+    let response = await doFetch(url, true);
+    if (
+      (response.status === 401 || response.status === 403) &&
+      baseUrl.toLowerCase().startsWith("https://")
+    ) {
+      response = await doFetch(
+        appendWooQueryAuth(url, consumerKey, consumerSecret),
+        false,
+      );
+    }
+
+    const bodyText = redactWooSecrets(
+      await response.text(),
+      consumerKey,
+      consumerSecret,
+    );
     const classified = classifyWooProbeBody({
       httpStatus: response.status,
       contentType: response.headers.get("content-type"),
@@ -690,11 +769,17 @@ export async function testWooConnection(): Promise<
       host,
     });
     if (!classified.ok) {
+      const reason =
+        response.status === 403 ? WOO_WAF_403_GUIDANCE : classified.label;
       return {
         ok: false,
-        reason: classified.label,
+        reason,
         critical: /WordPress PHP Critical Error/i.test(classified.label),
-        snippet: classified.snippet ?? classified.label,
+        snippet: redactWooSecrets(
+          classified.snippet ?? reason,
+          consumerKey,
+          consumerSecret,
+        ),
         rawBody: classified.rawBody ?? undefined,
         httpStatus: response.status,
       };

@@ -172,6 +172,13 @@ import {
   readStorefrontAluminumOverride,
   resolveCanonicalStorefrontPrice,
 } from "@/server/ecommerce/canonical-storefront-price";
+import {
+  mergeAssignedAddonsForBulkApply,
+  normalizeArchetypeForAddons,
+  resolveListingStorefrontAddons,
+  type AssignedAddonEntry,
+  type StorefrontAddonView,
+} from "@/server/ecommerce/storefront-addons";
 
 /**
  * Woo Regular price via single-price Aluminum truth.
@@ -495,6 +502,7 @@ export interface EcommerceListing {
   model3dUpdatedAt?: string | null;
   model3dMaterialSlots?: unknown[];
   galleryImageUrls?: string[];
+  assignedAddons?: AssignedAddonEntry[];
 }
 
 export interface EcommerceRosterGap {
@@ -574,6 +582,7 @@ interface ListingFields {
   model3dUpdatedAt?: Date | null;
   model3dMaterialSlots?: unknown[] | null;
   galleryImageUrls?: string[] | null;
+  assignedAddons?: AssignedAddonEntry[] | null;
 }
 
 /** A null steel MSRP displays as an em dash and sorts last (never "$0.00"). */
@@ -648,6 +657,7 @@ function toListing(r: ListingFields, factory: FactoryReadiness): EcommerceListin
     model3dPosterUrl: r.model3dPosterUrl ?? null,
     model3dFileSize: r.model3dFileSize ?? null,
     model3dUploadedBy: r.model3dUploadedBy ?? null,
+    assignedAddons: Array.isArray(r.assignedAddons) ? r.assignedAddons : [],
     model3dUpdatedAt: r.model3dUpdatedAt ? r.model3dUpdatedAt.toISOString() : null,
     model3dMaterialSlots: Array.isArray(r.model3dMaterialSlots) ? r.model3dMaterialSlots : [],
     galleryImageUrls: Array.isArray(r.galleryImageUrls) ? r.galleryImageUrls : [],
@@ -910,6 +920,7 @@ export async function getEcommerceRoster(): Promise<EcommerceRoster> {
         model3dUpdatedAt: ecommerce_listings.model_3d_updated_at,
         model3dMaterialSlots: ecommerce_listings.model_3d_material_slots,
         galleryImageUrls: ecommerce_listings.gallery_image_urls,
+        assignedAddons: ecommerce_listings.assigned_addons,
       })
       .from(ecommerce_listings)
       .innerJoin(
@@ -2464,14 +2475,24 @@ export async function toggleMiaApproval(
   globalSku: string,
   approved: boolean,
   embedToken?: string | null,
+  listingId?: string | null,
 ): Promise<{ ok: true; approvedAt: string | null } | { ok: false; error: string }> {
   const session = await resolvePortalSession(embedToken);
   if (!session) return { ok: false, error: "Unauthorized embed session." };
   const db = getDb();
+  let targetSku = globalSku.trim().toUpperCase();
+  if (listingId?.trim()) {
+    const [listed] = await db
+      .select({ globalSku: ecommerce_listings.global_sku })
+      .from(ecommerce_listings)
+      .where(eq(ecommerce_listings.id, listingId.trim()))
+      .limit(1);
+    if (listed?.globalSku) targetSku = listed.globalSku.trim().toUpperCase();
+  }
   const [row] = await db
     .select({ attributes: sku_mappings.attributes, version: sku_mappings.version })
     .from(sku_mappings)
-    .where(eq(sku_mappings.global_sku, globalSku))
+    .where(eq(sku_mappings.global_sku, targetSku))
     .limit(1);
   if (!row) return { ok: false, error: "SKU not found." };
   const prevAttrs = (row.attributes as Record<string, unknown>) ?? {};
@@ -2484,10 +2505,10 @@ export async function toggleMiaApproval(
       updated_by: session.email,
       version: row.version + 1,
     })
-    .where(eq(sku_mappings.global_sku, globalSku));
+    .where(eq(sku_mappings.global_sku, targetSku));
   await logPimAudit({
     operatorEmail: session.email,
-    globalSku,
+    globalSku: targetSku,
     action: approved ? "mia_phase1_approved" : "mia_phase1_unapproved",
     field: "attributes.mia_phase1_approved",
     newValue: String(approved),
@@ -2503,11 +2524,11 @@ export async function toggleMiaApproval(
       },
       actionType: "product_approval_changed",
       entityType: "product",
-      entityId: globalSku,
-      entitySku: globalSku,
+      entityId: listingId?.trim() || targetSku,
+      entitySku: targetSku,
       summary: approved
-        ? `Marked ${globalSku} Mia Approved`
-        : `Removed Mia Approval from ${globalSku}`,
+        ? `Marked ${targetSku} Mia Approved`
+        : `Removed Mia Approval from ${targetSku}`,
       beforeState: {
         attributes: {
           mia_phase1_approved: prevAttrs.mia_phase1_approved ?? false,
@@ -2647,11 +2668,39 @@ async function buildHubParentForFamilyPush(input: {
     buildPowderSwatchesManifestJson,
     buildDektonSwatchesManifestJson,
   } = await import("@/server/assets/finish-assets");
-  const [fabricSwatchesJson, powderSwatchesJson, dektonSwatchesJson] = await Promise.all([
-    buildFabricSwatchesManifestJson(),
-    buildPowderSwatchesManifestJson(),
-    buildDektonSwatchesManifestJson(),
-  ]);
+  const db = getDb();
+  const [fabricSwatchesJson, powderSwatchesJson, dektonSwatchesJson, addonCatalogRows] =
+    await Promise.all([
+      buildFabricSwatchesManifestJson(),
+      buildPowderSwatchesManifestJson(),
+      buildDektonSwatchesManifestJson(),
+      db
+        .select()
+        .from(ecommerce_storefront_addons)
+        .where(eq(ecommerce_storefront_addons.is_active, true))
+        .orderBy(asc(ecommerce_storefront_addons.sort_order)),
+    ]);
+
+  const addonViews: StorefrontAddonView[] = addonCatalogRows.map((a) => ({
+    addonSku: a.addon_sku,
+    displayName: a.display_name,
+    description: a.description,
+    priceDelta: Number(a.price_delta ?? 0),
+    applicableArchetypes: Array.isArray(a.applicable_archetypes) ? a.applicable_archetypes : [],
+    katanaVariantId: a.katana_variant_id != null ? Number(a.katana_variant_id) : null,
+    katanaMatchedSku: a.katana_matched_sku ?? null,
+    katanaMatchedName: a.katana_matched_name ?? null,
+    imageUrl: a.image_url ?? null,
+    isActive: a.is_active,
+    sortOrder: a.sort_order,
+    updatedAt: a.updated_at.toISOString(),
+  }));
+  const seedAssigned =
+    (seed.assignedAddons && seed.assignedAddons.length > 0
+      ? seed.assignedAddons
+      : variationRows.find((r) => (r.assignedAddons?.length ?? 0) > 0)?.assignedAddons) ?? [];
+  const resolvedAddons = resolveListingStorefrontAddons(seedAssigned, addonViews);
+  const storefrontAddonsJson = JSON.stringify(resolvedAddons);
 
   const hasHighResMedia = variationRows.some(
     (l) => Boolean(l.imageUrl) || Boolean(l.model3dGlbUrl),
@@ -2685,6 +2734,7 @@ async function buildHubParentForFamilyPush(input: {
     fabricSwatchesJson,
     powderSwatchesJson,
     dektonSwatchesJson,
+    storefrontAddonsJson,
     model3dGlbUrl: seed.model3dGlbUrl ?? null,
     model3dUsdzUrl: seed.model3dUsdzUrl ?? null,
     optionBadges: { lrFacing },
@@ -4492,6 +4542,7 @@ export type PortalProductDetail = {
   freightAutoDerived: boolean;
   operatorLockedFields: string[];
   configPill: string | null;
+  assignedAddons: AssignedAddonEntry[];
   buildDims: {
     overallWidthIn: number | null;
     overallDepthIn: number | null;
@@ -4509,11 +4560,12 @@ export type PortalProductDetail = {
 /** Resolve simple or grouped parent SKUs (-LS/-RS) for the dark Edit Details drawer. */
 export async function getPortalProductDetail(
   rawSku: string,
+  listingId?: string | null,
 ): Promise<{ ok: true; detail: PortalProductDetail } | { ok: false; error: string }> {
   const session = await getPimSession();
   if (!session) return { ok: false, error: "Unauthorized embed session." };
   const sku = rawSku.trim().toUpperCase();
-  if (!sku) return { ok: false, error: "SKU is required." };
+  if (!sku && !listingId?.trim()) return { ok: false, error: "SKU is required." };
 
   try {
     const grouped = resolveGroupedSkuCandidates(sku);
@@ -4522,44 +4574,47 @@ export async function getPortalProductDetail(
     ];
     const db = getDb();
 
+    const listingSelect = {
+      id: ecommerce_listings.id,
+      globalSku: ecommerce_listings.global_sku,
+      wooSku: ecommerce_listings.woo_sku,
+      productName: ecommerce_listings.product_name,
+      storefrontDisplayTitle: ecommerce_listings.storefront_display_title,
+      operatorLockedFields: ecommerce_listings.operator_locked_fields,
+      collectionLabel: ecommerce_listings.collection_label,
+      marketingDescription: ecommerce_listings.marketing_description,
+      aluminumMsrp: ecommerce_listings.aluminum_msrp,
+      steelMsrp: ecommerce_listings.steel_msrp,
+      assignedAddons: ecommerce_listings.assigned_addons,
+      imageUrl: finished_goods_catalog.image_url,
+      model3dGlbUrl: ecommerce_listings.model_3d_glb_url,
+      model3dPosterUrl: ecommerce_listings.model_3d_poster_url,
+      galleryImageUrls: ecommerce_listings.gallery_image_urls,
+      katanaVariantId: sku_mappings.katana_variant_id,
+      katanaMatchedSku: sku_mappings.katana_matched_sku,
+      katanaMatchedName: sku_mappings.katana_matched_name,
+      katanaMatchLocked: sku_mappings.katana_match_locked,
+      attributes: sku_mappings.attributes,
+      fgcOverallWidthIn: finished_goods_catalog.overall_width_in,
+      fgcOverallDepthIn: finished_goods_catalog.overall_depth_in,
+      fgcOverallHeightIn: finished_goods_catalog.overall_height_in,
+      fgcNetWeightLbs: finished_goods_catalog.net_weight_lbs,
+      fgcDiameterIn: finished_goods_catalog.diameter_in,
+      fgcRadiusIn: finished_goods_catalog.radius_in,
+      fgcSeatHeightIn: finished_goods_catalog.seat_height_in,
+      fgcBackHeightIn: finished_goods_catalog.back_height_in,
+      fgcArmHeightIn: finished_goods_catalog.arm_height_in,
+      fgcTableHeightIn: finished_goods_catalog.table_height_in,
+      fgcLength: finished_goods_catalog.length,
+      fgcDepth: finished_goods_catalog.depth,
+      fgcHeight: finished_goods_catalog.height,
+      fgcWeight: finished_goods_catalog.weight,
+      fgcSitHeight: finished_goods_catalog.sit_height,
+      fgcArmHeight: finished_goods_catalog.arm_height,
+    };
+
     const listingHits = await db
-      .select({
-        id: ecommerce_listings.id,
-        globalSku: ecommerce_listings.global_sku,
-        wooSku: ecommerce_listings.woo_sku,
-        productName: ecommerce_listings.product_name,
-        storefrontDisplayTitle: ecommerce_listings.storefront_display_title,
-        operatorLockedFields: ecommerce_listings.operator_locked_fields,
-        collectionLabel: ecommerce_listings.collection_label,
-        marketingDescription: ecommerce_listings.marketing_description,
-        aluminumMsrp: ecommerce_listings.aluminum_msrp,
-        steelMsrp: ecommerce_listings.steel_msrp,
-        imageUrl: finished_goods_catalog.image_url,
-        model3dGlbUrl: ecommerce_listings.model_3d_glb_url,
-        model3dPosterUrl: ecommerce_listings.model_3d_poster_url,
-        galleryImageUrls: ecommerce_listings.gallery_image_urls,
-        katanaVariantId: sku_mappings.katana_variant_id,
-        katanaMatchedSku: sku_mappings.katana_matched_sku,
-        katanaMatchedName: sku_mappings.katana_matched_name,
-        katanaMatchLocked: sku_mappings.katana_match_locked,
-        attributes: sku_mappings.attributes,
-        fgcOverallWidthIn: finished_goods_catalog.overall_width_in,
-        fgcOverallDepthIn: finished_goods_catalog.overall_depth_in,
-        fgcOverallHeightIn: finished_goods_catalog.overall_height_in,
-        fgcNetWeightLbs: finished_goods_catalog.net_weight_lbs,
-        fgcDiameterIn: finished_goods_catalog.diameter_in,
-        fgcRadiusIn: finished_goods_catalog.radius_in,
-        fgcSeatHeightIn: finished_goods_catalog.seat_height_in,
-        fgcBackHeightIn: finished_goods_catalog.back_height_in,
-        fgcArmHeightIn: finished_goods_catalog.arm_height_in,
-        fgcTableHeightIn: finished_goods_catalog.table_height_in,
-        fgcLength: finished_goods_catalog.length,
-        fgcDepth: finished_goods_catalog.depth,
-        fgcHeight: finished_goods_catalog.height,
-        fgcWeight: finished_goods_catalog.weight,
-        fgcSitHeight: finished_goods_catalog.sit_height,
-        fgcArmHeight: finished_goods_catalog.arm_height,
-      })
+      .select(listingSelect)
       .from(ecommerce_listings)
       .leftJoin(sku_mappings, eq(sku_mappings.global_sku, ecommerce_listings.global_sku))
       .leftJoin(
@@ -4567,12 +4622,22 @@ export async function getPortalProductDetail(
         eq(finished_goods_catalog.global_sku, ecommerce_listings.global_sku),
       )
       .where(
-        or(
-          inArray(ecommerce_listings.global_sku, candidates),
-          inArray(ecommerce_listings.woo_sku, candidates),
-        ),
+        listingId?.trim()
+          ? or(
+              eq(ecommerce_listings.id, listingId.trim()),
+              inArray(ecommerce_listings.global_sku, candidates),
+              inArray(ecommerce_listings.woo_sku, candidates),
+            )
+          : or(
+              inArray(ecommerce_listings.global_sku, candidates),
+              inArray(ecommerce_listings.woo_sku, candidates),
+            ),
       )
       .limit(12);
+
+    const exactListingHit = listingId?.trim()
+      ? listingHits.find((h) => h.id === listingId.trim()) ?? null
+      : null;
 
     const listingPicked = pickGroupedSkuRow(
       listingHits.map((h) => ({ ...h, globalSku: h.globalSku })),
@@ -4585,7 +4650,7 @@ export async function getPortalProductDetail(
       listingHits.map((h) => h.globalSku),
     );
 
-    let detailBase = listingPicked.row;
+    let detailBase = exactListingHit ?? listingPicked.row;
     if (!detailBase) {
       const hub = await getHubProductForDrawer(sku);
       if (!hub) {
@@ -4666,6 +4731,7 @@ export async function getPortalProductDetail(
           freightAutoDerived: ship?.freight_auto_derived === true,
           operatorLockedFields: [],
           configPill: null,
+          assignedAddons: [],
           buildDims: {
             overallWidthIn: null,
             overallDepthIn: null,
@@ -4800,6 +4866,7 @@ export async function getPortalProductDetail(
         freightAutoDerived: ship?.freight_auto_derived === true,
         operatorLockedFields: locked,
         configPill,
+        assignedAddons: Array.isArray(detailBase.assignedAddons) ? detailBase.assignedAddons : [],
         buildDims: {
           overallWidthIn,
           overallDepthIn,
@@ -4849,6 +4916,8 @@ export async function savePortalProductDetail(input: {
     tableHeightIn?: number | null;
   } | null;
   applyFamilyTitle?: boolean;
+  assignedAddons?: AssignedAddonEntry[];
+  applyFamilyAddons?: boolean;
   embedToken?: string | null;
 }): Promise<{ ok: true } | { ok: false; error: string }> {
   const session = await resolvePortalSession(input.embedToken);
@@ -4861,6 +4930,9 @@ export async function savePortalProductDetail(input: {
           id: ecommerce_listings.id,
           globalSku: ecommerce_listings.global_sku,
           productName: ecommerce_listings.product_name,
+          storefrontDisplayTitle: ecommerce_listings.storefront_display_title,
+          aluminumMsrp: ecommerce_listings.aluminum_msrp,
+          assignedAddons: ecommerce_listings.assigned_addons,
           version: ecommerce_listings.version,
           operatorLockedFields: ecommerce_listings.operator_locked_fields,
           attributes: sku_mappings.attributes,
@@ -4871,6 +4943,24 @@ export async function savePortalProductDetail(input: {
         .where(eq(ecommerce_listings.id, input.listingId))
         .limit(1);
       if (!row) return { ok: false, error: "Listing not found." };
+
+      const beforeListings: Array<{
+        id: string;
+        global_sku: string;
+        product_name: string;
+        storefront_display_title: string | null;
+        aluminum_msrp: string | null;
+        assigned_addons: AssignedAddonEntry[];
+      }> = [
+        {
+          id: row.id,
+          global_sku: row.globalSku,
+          product_name: row.productName,
+          storefront_display_title: row.storefrontDisplayTitle ?? null,
+          aluminum_msrp: row.aluminumMsrp ?? null,
+          assigned_addons: Array.isArray(row.assignedAddons) ? row.assignedAddons : [],
+        },
+      ];
 
       const alu = input.aluminumMsrp
         ? Number(String(input.aluminumMsrp).replace(/[^0-9.-]+/g, ""))
@@ -4889,6 +4979,9 @@ export async function savePortalProductDetail(input: {
         updated_at: new Date(),
         version: row.version + 1,
       };
+      if (input.assignedAddons !== undefined) {
+        listingSet.assigned_addons = input.assignedAddons;
+      }
 
       // Infer archetype for table_top slot filtering on material slots.
       const archetype = inferProductArchetype({
@@ -4964,6 +5057,22 @@ export async function savePortalProductDetail(input: {
             target: catalog_ship_profiles.global_sku,
             set: freightSet,
           });
+        // Keep logistics_profiles synchronized with catalog_ship_profiles
+        const logSet: Record<string, unknown> = { updated_at: new Date() };
+        if (freightSet.weight_lb !== undefined) logSet.weight_lb = freightSet.weight_lb;
+        if (freightSet.length_in !== undefined) logSet.length_in = freightSet.length_in;
+        if (freightSet.width_in !== undefined) logSet.width_in = freightSet.width_in;
+        if (freightSet.height_in !== undefined) logSet.height_in = freightSet.height_in;
+        await db
+          .insert(logistics_profiles)
+          .values({
+            variant_sku: row.globalSku,
+            ...(logSet as Record<string, unknown>),
+          } as typeof logistics_profiles.$inferInsert)
+          .onConflictDoUpdate({
+            target: logistics_profiles.variant_sku,
+            set: logSet,
+          });
       }
 
       // ── Build dims: write numeric FGC columns AND mirror to legacy text. ──
@@ -4990,8 +5099,12 @@ export async function savePortalProductDetail(input: {
         }
       }
 
-      // ── Apply clean family title to all Website Family siblings (size + facing). ──
-      if (input.applyFamilyTitle && input.storefrontTitle.trim()) {
+      // ── Apply clean family title &/or Add-Ons to all Website Family siblings (size + facing). ──
+      const shouldSyncFamilyTitle = Boolean(input.applyFamilyTitle && input.storefrontTitle.trim());
+      const shouldSyncFamilyAddons = Boolean(
+        input.applyFamilyAddons && input.assignedAddons !== undefined,
+      );
+      if (shouldSyncFamilyTitle || shouldSyncFamilyAddons) {
         const targetFamilyKey = websiteFamilyKeyFor({
           globalSku: row.globalSku,
           productName: row.productName,
@@ -5003,6 +5116,8 @@ export async function savePortalProductDetail(input: {
             globalSku: ecommerce_listings.global_sku,
             productName: ecommerce_listings.product_name,
             storefrontDisplayTitle: ecommerce_listings.storefront_display_title,
+            aluminumMsrp: ecommerce_listings.aluminum_msrp,
+            assignedAddons: ecommerce_listings.assigned_addons,
           })
           .from(ecommerce_listings)
           .where(
@@ -5018,13 +5133,25 @@ export async function savePortalProductDetail(input: {
             storefrontDisplayTitle: null,
           });
           if (sibKey !== targetFamilyKey) continue;
+          beforeListings.push({
+            id: sib.id,
+            global_sku: sib.globalSku,
+            product_name: sib.productName,
+            storefront_display_title: sib.storefrontDisplayTitle ?? null,
+            aluminum_msrp: sib.aluminumMsrp ?? null,
+            assigned_addons: Array.isArray(sib.assignedAddons) ? sib.assignedAddons : [],
+          });
+          const sibPatch: Record<string, unknown> = { updated_at: new Date() };
+          if (shouldSyncFamilyTitle) {
+            sibPatch.storefront_display_title = input.storefrontTitle.trim();
+            sibPatch.operator_locked_fields = mergeLocked([], ["storefront_display_title"]);
+          }
+          if (shouldSyncFamilyAddons) {
+            sibPatch.assigned_addons = input.assignedAddons;
+          }
           await db
             .update(ecommerce_listings)
-            .set({
-              storefront_display_title: input.storefrontTitle.trim(),
-              operator_locked_fields: mergeLocked([], ["storefront_display_title"]),
-              updated_at: new Date(),
-            })
+            .set(sibPatch as typeof ecommerce_listings.$inferInsert)
             .where(eq(ecommerce_listings.id, sib.id));
         }
       }
@@ -5044,19 +5171,14 @@ export async function savePortalProductDetail(input: {
           entitySku: row.globalSku,
           summary: `Saved product detail for ${row.globalSku}`,
           beforeState: {
-            listings: [
-              {
-                id: row.id,
-                global_sku: row.globalSku,
-                product_name: row.productName,
-              },
-            ],
+            listings: beforeListings,
           },
           afterState: {
             storefront_display_title: input.storefrontTitle.trim() || null,
             aluminum_msrp: input.aluminumMsrp,
             freight: input.freight,
             buildDims: input.buildDims ?? null,
+            assigned_addons: input.assignedAddons ?? null,
           },
           undoable: true,
         });
@@ -6199,7 +6321,7 @@ export async function saveKatanaExplicitMatchAction(input: {
     }
 
     if (existingAddon) {
-      await db
+      const [updatedAddon] = await db
         .update(ecommerce_storefront_addons)
         .set({
           ...(isClear ? {} : { katana_variant_id: katanaVariantId }),
@@ -6207,7 +6329,11 @@ export async function saveKatanaExplicitMatchAction(input: {
           katana_matched_name: katanaName,
           updated_at: now,
         })
-        .where(eq(ecommerce_storefront_addons.addon_sku, hubSku));
+        .where(eq(ecommerce_storefront_addons.addon_sku, hubSku))
+        .returning();
+      if (updatedAddon) {
+        await syncAddonToSkuMappings(db, updatedAddon, session.email);
+      }
     }
 
     // Safely upsert sku_aliases (katanaSku -> targetMappingSku) ONLY when katanaSku is not another active Hub canonical SKU
@@ -6702,5 +6828,318 @@ export async function reopenMiaResolution(input: {
     return { ok: true };
   } catch (error: unknown) {
     return { ok: false, error: error instanceof Error ? error.message : "Failed to reopen resolution" };
+  }
+}
+
+/* ───────────────────── Storefront Add-Ons Registry (Strike E / WS2) ───────────────────── */
+
+async function syncAddonToSkuMappings(
+  db: ReturnType<typeof getDb>,
+  addon: typeof ecommerce_storefront_addons.$inferSelect,
+  actorEmail: string,
+): Promise<void> {
+  const upper = addon.addon_sku.trim().toUpperCase();
+  const itemType = upper === "ADD-QDR-COR" ? "service" : "finished_good";
+  const productOrigin = upper.startsWith("FIN-")
+    ? "manufactured"
+    : upper.startsWith("3P-")
+      ? "third_party"
+      : null;
+  await db
+    .insert(sku_mappings)
+    .values({
+      global_sku: upper,
+      product_origin: productOrigin,
+      category: "storefront_addon",
+      item_type: itemType,
+      original_name: addon.display_name,
+      source_file: "storefront_addons_portal",
+      is_active: addon.is_active,
+      sync_to_woo: false,
+      katana_variant_id: addon.katana_variant_id ?? null,
+      katana_matched_sku: addon.katana_matched_sku ?? null,
+      katana_matched_name: addon.katana_matched_name ?? null,
+      katana_match_locked: Boolean(addon.katana_variant_id && addon.katana_matched_sku),
+      attributes: { web_sellable: true, storefront_addon: true },
+      updated_at: new Date(),
+      updated_by: actorEmail,
+    })
+    .onConflictDoUpdate({
+      target: sku_mappings.global_sku,
+      set: {
+        is_active: addon.is_active,
+        item_type: itemType,
+        original_name: addon.display_name,
+        katana_variant_id: addon.katana_variant_id ?? null,
+        katana_matched_sku: addon.katana_matched_sku ?? null,
+        katana_matched_name: addon.katana_matched_name ?? null,
+        attributes: sql`COALESCE(${sku_mappings.attributes}, '{}'::jsonb) || '{"web_sellable": true, "storefront_addon": true}'::jsonb`,
+        updated_at: new Date(),
+        updated_by: actorEmail,
+      },
+    });
+}
+
+function toStorefrontAddonView(
+  a: typeof ecommerce_storefront_addons.$inferSelect,
+): StorefrontAddonView {
+  return {
+    addonSku: a.addon_sku,
+    displayName: a.display_name,
+    description: a.description,
+    priceDelta: Number(a.price_delta ?? 0),
+    applicableArchetypes: Array.isArray(a.applicable_archetypes) ? a.applicable_archetypes : [],
+    katanaVariantId: a.katana_variant_id != null ? Number(a.katana_variant_id) : null,
+    katanaMatchedSku: a.katana_matched_sku ?? null,
+    katanaMatchedName: a.katana_matched_name ?? null,
+    imageUrl: a.image_url ?? null,
+    isActive: a.is_active,
+    sortOrder: a.sort_order,
+    updatedAt: a.updated_at.toISOString(),
+  };
+}
+
+export async function listStorefrontAddonsAction(
+  embedToken?: string | null,
+): Promise<
+  { ok: true; addons: StorefrontAddonView[] } | { ok: false; error: string }
+> {
+  const session = await resolvePortalSession(embedToken);
+  if (!session) return { ok: false, error: "Unauthorized embed session." };
+  try {
+    const db = getDb();
+    const rows = await db
+      .select()
+      .from(ecommerce_storefront_addons)
+      .orderBy(asc(ecommerce_storefront_addons.sort_order), asc(ecommerce_storefront_addons.addon_sku));
+    return { ok: true, addons: rows.map(toStorefrontAddonView) };
+  } catch (error: unknown) {
+    return {
+      ok: false,
+      error: error instanceof Error ? error.message : "Failed to load storefront add-ons",
+    };
+  }
+}
+
+export async function saveStorefrontAddonAction(input: {
+  addonSku: string;
+  displayName: string;
+  description?: string;
+  priceDelta: number | string;
+  applicableArchetypes: string[];
+  isActive: boolean;
+  sortOrder?: number;
+  embedToken?: string | null;
+}): Promise<
+  { ok: true; addon: StorefrontAddonView } | { ok: false; error: string }
+> {
+  const session = await resolvePortalSession(input.embedToken);
+  if (!session) return { ok: false, error: "Unauthorized embed session." };
+
+  const addonSku = input.addonSku.trim().toUpperCase();
+  const displayName = input.displayName.trim();
+  const priceNum = Number(String(input.priceDelta ?? 0).replace(/[^0-9.-]+/g, ""));
+  if (!addonSku || !/^[A-Z0-9][A-Z0-9-]{2,48}$/.test(addonSku)) {
+    return { ok: false, error: "Enter a valid Add-On SKU (letters, numbers, hyphens)." };
+  }
+  if (!displayName) {
+    return { ok: false, error: "Display name is required." };
+  }
+  if (!Number.isFinite(priceNum) || priceNum < 0) {
+    return { ok: false, error: "Price delta must be a non-negative number." };
+  }
+
+  try {
+    const db = getDb();
+    const [existing] = await db
+      .select()
+      .from(ecommerce_storefront_addons)
+      .where(eq(ecommerce_storefront_addons.addon_sku, addonSku))
+      .limit(1);
+
+    const archetypes = [...new Set(input.applicableArchetypes.map((s) => s.trim().toLowerCase()).filter(Boolean))];
+    const sortOrder =
+      input.sortOrder != null && Number.isFinite(Number(input.sortOrder))
+        ? Math.floor(Number(input.sortOrder))
+        : existing?.sort_order ?? 100;
+
+    const [saved] = await db
+      .insert(ecommerce_storefront_addons)
+      .values({
+        addon_sku: addonSku,
+        display_name: displayName,
+        description: (input.description ?? "").trim(),
+        price_delta: priceNum.toFixed(2),
+        applicable_archetypes: archetypes,
+        is_active: input.isActive,
+        sort_order: sortOrder,
+        updated_at: new Date(),
+      })
+      .onConflictDoUpdate({
+        target: ecommerce_storefront_addons.addon_sku,
+        set: {
+          display_name: displayName,
+          description: (input.description ?? "").trim(),
+          price_delta: priceNum.toFixed(2),
+          applicable_archetypes: archetypes,
+          is_active: input.isActive,
+          sort_order: sortOrder,
+          updated_at: new Date(),
+        },
+      })
+      .returning();
+
+    if (!saved) return { ok: false, error: "Failed to save storefront add-on." };
+    await syncAddonToSkuMappings(db, saved, session.email);
+
+    try {
+      const { writePortalAuditEntry, resolvePortalActorLabel } = await import(
+        "@/server/ecommerce/portal-audit-log"
+      );
+      await writePortalAuditEntry({
+        actor: {
+          email: session.email,
+          label: resolvePortalActorLabel(session.email, session.name),
+        },
+        actionType: "storefront_addon_saved",
+        entityType: "addon",
+        entityId: addonSku,
+        entitySku: addonSku,
+        summary: existing
+          ? `Updated add-on ${addonSku} (${displayName}, +$${priceNum.toFixed(2)})`
+          : `Created add-on ${addonSku} (${displayName}, +$${priceNum.toFixed(2)})`,
+        beforeState: existing
+          ? {
+              storefront_addons: [
+                {
+                  addon_sku: existing.addon_sku,
+                  display_name: existing.display_name,
+                  description: existing.description,
+                  price_delta: existing.price_delta,
+                  applicable_archetypes: existing.applicable_archetypes,
+                  is_active: existing.is_active,
+                  sort_order: existing.sort_order,
+                },
+              ],
+            }
+          : { created_addon_sku: addonSku },
+        afterState: {
+          addon_sku: saved.addon_sku,
+          display_name: saved.display_name,
+          price_delta: saved.price_delta,
+          applicable_archetypes: saved.applicable_archetypes,
+          is_active: saved.is_active,
+        },
+        undoable: true,
+      });
+    } catch {
+      // Audit logging should never block save
+    }
+
+    revalidatePath("/embed/admin/master-catalog");
+    revalidatePath("/partner/primeview-handoff");
+    return { ok: true, addon: toStorefrontAddonView(saved) };
+  } catch (error: unknown) {
+    return {
+      ok: false,
+      error: error instanceof Error ? error.message : "Failed to save storefront add-on",
+    };
+  }
+}
+
+export async function applyAddonToArchetypeProductsAction(input: {
+  addonSku: string;
+  archetypes: string[];
+  embedToken?: string | null;
+}): Promise<{ ok: true; updatedCount: number } | { ok: false; error: string }> {
+  const session = await resolvePortalSession(input.embedToken);
+  if (!session) return { ok: false, error: "Unauthorized embed session." };
+  const addonSku = input.addonSku.trim().toUpperCase();
+  const targetArchs = new Set(input.archetypes.map((s) => s.trim().toLowerCase()).filter(Boolean));
+  if (!addonSku) return { ok: false, error: "Add-On SKU is required." };
+  if (targetArchs.size === 0) return { ok: false, error: "Select at least one applicable archetype." };
+
+  try {
+    const db = getDb();
+    const rows = await db
+      .select({
+        id: ecommerce_listings.id,
+        globalSku: ecommerce_listings.global_sku,
+        productName: ecommerce_listings.product_name,
+        collectionLabel: ecommerce_listings.collection_label,
+        productArchetype: ecommerce_listings.product_archetype,
+        assignedAddons: ecommerce_listings.assigned_addons,
+      })
+      .from(ecommerce_listings)
+      .where(isNull(ecommerce_listings.archived_at));
+
+    const beforeListings: Array<{
+      id: string;
+      global_sku: string;
+      assigned_addons: AssignedAddonEntry[];
+    }> = [];
+    let updatedCount = 0;
+
+    for (const row of rows) {
+      const rawArch =
+        row.productArchetype ||
+        inferProductArchetype({
+          productName: row.productName,
+          globalSku: row.globalSku,
+          collectionLabel: row.collectionLabel,
+        });
+      const norm = normalizeArchetypeForAddons(rawArch, row.globalSku, row.productName);
+      if (!norm || !targetArchs.has(norm)) continue;
+
+      const current = Array.isArray(row.assignedAddons) ? row.assignedAddons : [];
+      const alreadyEnabled = current.some(
+        (e) => e.addonSku.trim().toUpperCase() === addonSku && e.enabled === true,
+      );
+      if (alreadyEnabled) continue;
+
+      const merged = mergeAssignedAddonsForBulkApply(current, addonSku);
+      beforeListings.push({
+        id: row.id,
+        global_sku: row.globalSku,
+        assigned_addons: current,
+      });
+      await db
+        .update(ecommerce_listings)
+        .set({ assigned_addons: merged, updated_at: new Date() })
+        .where(eq(ecommerce_listings.id, row.id));
+      updatedCount += 1;
+    }
+
+    if (updatedCount > 0) {
+      try {
+        const { writePortalAuditEntry, resolvePortalActorLabel } = await import(
+          "@/server/ecommerce/portal-audit-log"
+        );
+        await writePortalAuditEntry({
+          actor: {
+            email: session.email,
+            label: resolvePortalActorLabel(session.email, session.name),
+          },
+          actionType: "storefront_addon_bulk_applied",
+          entityType: "addon",
+          entityId: addonSku,
+          entitySku: addonSku,
+          summary: `Enabled add-on ${addonSku} on ${updatedCount} matching (${[...targetArchs].join(", ")}) products`,
+          beforeState: { listings: beforeListings },
+          afterState: { addon_sku: addonSku, archetypes: [...targetArchs], updatedCount },
+          undoable: true,
+        });
+      } catch {
+        // never block
+      }
+    }
+
+    revalidatePath("/embed/admin/master-catalog");
+    return { ok: true, updatedCount };
+  } catch (error: unknown) {
+    return {
+      ok: false,
+      error: error instanceof Error ? error.message : "Bulk add-on apply failed",
+    };
   }
 }

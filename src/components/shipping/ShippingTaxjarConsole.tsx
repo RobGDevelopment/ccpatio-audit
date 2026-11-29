@@ -292,7 +292,7 @@ export default function ShippingTaxjarConsole({
           className="inline-flex items-center justify-center gap-2 rounded-lg bg-slate-900 px-4 py-2.5 text-sm font-semibold text-white hover:bg-slate-800"
         >
           <Download className="h-4 w-4" />
-          Download ccpatio-hub-shipping.zip (Shipping + 1-Click WP Catalog Sync Bridge)
+          Download ccpatio-hub-shipping.zip (v1.4.0)
         </a>
       </div>
 
@@ -301,8 +301,9 @@ export default function ShippingTaxjarConsole({
         data-testid={`${testIdPrefix}-setup-steps`}
       >
         <li>
-          Install the bridge plugin on Woo; add <code className="text-slate-900">CC Patio Hub Freight</code>{" "}
-          to shipping zones.
+          Upload &amp; activate <code className="text-slate-900">ccpatio-hub-shipping.zip (v1.4.0)</code> on WooCommerce;
+          run <strong className="font-semibold text-slate-900">WP Admin → WooCommerce → CC Patio Hub Sync → Pull &amp; Sync</strong>{" "}
+          (also attaches <code className="text-slate-900">CC Patio Hub Freight</code>, Add-Ons cart pricing, and 32 finishes).
         </li>
         <li>
           Hub URL <code className="text-slate-900">https://hub.ccpatio.com</code> · header{" "}

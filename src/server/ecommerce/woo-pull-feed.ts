@@ -3,9 +3,17 @@
  * Built strictly from resolveFinishSSOT / resolveProductSSOT (+ family grouping).
  */
 
-import { isNull } from "drizzle-orm";
+import { asc, eq, isNull } from "drizzle-orm";
 import { getDb } from "@/server/db/client";
-import { ecommerce_listings } from "@/server/db/schema";
+import {
+  ecommerce_listings,
+  ecommerce_storefront_addons,
+} from "@/server/db/schema";
+import {
+  resolveListingStorefrontAddons,
+  type ResolvedStorefrontAddon,
+  type StorefrontAddonView,
+} from "@/server/ecommerce/storefront-addons";
 import {
   resolveFinishSSOT,
   resolveProductSSOT,
@@ -55,6 +63,8 @@ export type WooPullFeedFamily = {
   selectFacingOptions: string[];
   additionalInformation: Record<string, string | number | null>;
   allowsTableTop: boolean;
+  storefrontAddons: ResolvedStorefrontAddon[];
+  _ccpatio_addons_json: string;
   variations: WooPullFeedFamilyVariation[];
 };
 
@@ -104,6 +114,8 @@ export type WooPullFeedBundle = {
     _ccpatio_glb_url: string | null;
     _ccpatio_usdz_url: string | null;
     _ccpatio_katana_variant_id: string | null;
+    storefrontAddons: ResolvedStorefrontAddon[];
+    _ccpatio_addons_json: string;
   }>;
 };
 
@@ -205,22 +217,45 @@ export async function buildWooPullFeedBundle(
   }
 
   const db = getDb();
-  const listings = await db
-    .select({
-      id: ecommerce_listings.id,
-      globalSku: ecommerce_listings.global_sku,
-      wooSku: ecommerce_listings.woo_sku,
-      productName: ecommerce_listings.product_name,
-      storefrontDisplayTitle: ecommerce_listings.storefront_display_title,
-      aluminumMsrp: ecommerce_listings.aluminum_msrp,
-      collectionLabel: ecommerce_listings.collection_label,
-      model3dGlbUrl: ecommerce_listings.model_3d_glb_url,
-      model3dUsdzUrl: ecommerce_listings.model_3d_usdz_url,
-      productVideoUrl: ecommerce_listings.product_video_url,
-      galleryImageUrls: ecommerce_listings.gallery_image_urls,
-    })
-    .from(ecommerce_listings)
-    .where(isNull(ecommerce_listings.archived_at));
+  const [listings, addonRows] = await Promise.all([
+    db
+      .select({
+        id: ecommerce_listings.id,
+        globalSku: ecommerce_listings.global_sku,
+        wooSku: ecommerce_listings.woo_sku,
+        productName: ecommerce_listings.product_name,
+        storefrontDisplayTitle: ecommerce_listings.storefront_display_title,
+        aluminumMsrp: ecommerce_listings.aluminum_msrp,
+        collectionLabel: ecommerce_listings.collection_label,
+        model3dGlbUrl: ecommerce_listings.model_3d_glb_url,
+        model3dUsdzUrl: ecommerce_listings.model_3d_usdz_url,
+        productVideoUrl: ecommerce_listings.product_video_url,
+        galleryImageUrls: ecommerce_listings.gallery_image_urls,
+        assignedAddons: ecommerce_listings.assigned_addons,
+      })
+      .from(ecommerce_listings)
+      .where(isNull(ecommerce_listings.archived_at)),
+    db
+      .select()
+      .from(ecommerce_storefront_addons)
+      .where(eq(ecommerce_storefront_addons.is_active, true))
+      .orderBy(asc(ecommerce_storefront_addons.sort_order)),
+  ]);
+
+  const activeAddons: StorefrontAddonView[] = addonRows.map((a) => ({
+    addonSku: a.addon_sku,
+    displayName: a.display_name,
+    description: a.description,
+    priceDelta: Number(a.price_delta ?? 0),
+    applicableArchetypes: Array.isArray(a.applicable_archetypes) ? a.applicable_archetypes : [],
+    katanaVariantId: a.katana_variant_id != null ? Number(a.katana_variant_id) : null,
+    katanaMatchedSku: a.katana_matched_sku ?? null,
+    katanaMatchedName: a.katana_matched_name ?? null,
+    imageUrl: a.image_url ?? null,
+    isActive: a.is_active,
+    sortOrder: a.sort_order,
+    updatedAt: a.updated_at.toISOString(),
+  }));
 
   const products: ProductSSOT[] = [];
   for (const row of listings) {
@@ -319,6 +354,18 @@ export async function buildWooPullFeedBundle(
     const anchorSku =
       card.children[0]?.globalSku?.trim().toUpperCase() ||
       card.familyKey.trim().toUpperCase();
+    const seedListing = listings.find(
+      (l) =>
+        l.globalSku === card.children[0]?.globalSku ||
+        l.wooSku === card.children[0]?.wooSku,
+    );
+    const familyAssigned =
+      (seedListing?.assignedAddons && seedListing.assignedAddons.length > 0
+        ? seedListing.assignedAddons
+        : card.children
+            .map((ch) => listings.find((l) => l.globalSku === ch.globalSku)?.assignedAddons)
+            .find((a) => a && a.length > 0)) ?? [];
+    const familyAddons = resolveListingStorefrontAddons(familyAssigned, activeAddons);
     return {
       type: isVariable ? "variable" : "simple",
       familyKey: card.familyKey,
@@ -328,6 +375,8 @@ export async function buildWooPullFeedBundle(
       selectFacingOptions,
       additionalInformation: seed ? additionalInfo(seed) : {},
       allowsTableTop: seed?.allowsTableTop ?? false,
+      storefrontAddons: familyAddons,
+      _ccpatio_addons_json: JSON.stringify(familyAddons),
       variations,
     };
   });
@@ -360,6 +409,7 @@ export async function buildWooPullFeedBundle(
       ? listing!.galleryImageUrls
       : [];
     const price = canonicalPriceForProduct(p);
+    const skuAddons = resolveListingStorefrontAddons(listing?.assignedAddons, activeAddons);
     return {
       globalSku: p.globalSku,
       wooSku: p.wooSku,
@@ -385,6 +435,8 @@ export async function buildWooPullFeedBundle(
         ? listing.model3dUsdzUrl.trim()
         : null,
       _ccpatio_katana_variant_id: null,
+      storefrontAddons: skuAddons,
+      _ccpatio_addons_json: JSON.stringify(skuAddons),
     };
   });
 
@@ -397,10 +449,16 @@ export async function buildWooPullFeedBundle(
     offset,
     limit,
     finishes32,
-    storefrontAddOns: ADDONS.map((a) => ({
-      title: a.title,
-      description: a.description,
-    })),
+    storefrontAddOns:
+      activeAddons.length > 0
+        ? activeAddons.map((a) => ({
+            title: `${a.displayName} (+$${a.priceDelta.toFixed(2)})`,
+            description: a.description,
+          }))
+        : ADDONS.map((a) => ({
+            title: a.title,
+            description: a.description,
+          })),
     productFamilies,
     families,
     standaloneSimpleProducts,

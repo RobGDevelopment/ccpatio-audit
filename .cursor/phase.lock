@@ -1,24 +1,22 @@
 {
-    "phase_id":  "katana-matcher-media-and-sunbrella-remediation",
-    "intent":  "Universal Katana match dropdown, Add-On schema, fix Sunbrella names, broken Lightbox media \u0026 catalog UX",
-    "mode":  "edit",
-    "base_ref":  "HEAD",
-    "allow_dirty_base":  true,
-    "override_blast_cap":  true,
-    "expected_blast_radius":  26,
-    "target_test":  "npx vitest run tests/katana-matcher-media-and-sunbrella-remediation.test.ts",
-    "allowed_files":  [
-                          ".cursor/phase.lock",
-                          ".cursor/session-stamp.json",
-                          ".cursor/aar.json",
-                          "BUILD_PLAN.md",
-                          "drizzle/",
-                          "supabase/",
-                          "scripts/",
-                          "src/app/",
-                          "src/components/",
-                          "src/lib/",
-                          "src/server/",
-                          "tests/"
-                      ]
+    "phase_id": "mia-addons-woo-waf-and-db-stability",
+    "intent": "Mia 1-click Product Add-Ons + Woo cart pricing v1.4, Pro Storage HTTP-200 verify, shared-SKU split, WAF 403 fix and DB RLS/stability",
+    "mode": "edit",
+    "base_ref": "HEAD",
+    "allow_dirty_base": true,
+    "override_blast_cap": true,
+    "expected_blast_radius": 27,
+    "target_test": "npx vitest run tests/mia-addons-woo-waf-and-db-stability.test.ts",
+    "allowed_files": [
+        ".cursor/phase.lock",
+        ".cursor/session-stamp.json",
+        ".cursor/aar.json",
+        "BUILD_PLAN.md",
+        "scripts/",
+        "src/app/",
+        "src/components/",
+        "src/lib/",
+        "src/server/",
+        "tests/"
+    ]
 }
