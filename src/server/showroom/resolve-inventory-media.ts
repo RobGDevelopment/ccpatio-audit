@@ -51,6 +51,15 @@ export type InventoryMediaResult = {
   ecommerceCertified: boolean;
   /** How the finish / family / catalog match was made (diagnostics + backfill script). */
   matchKey?: string;
+  matchKind?: "explicit_match" | "exact" | "heuristic";
+};
+
+export type ExplicitKatanaMatchInput = {
+  hubSku: string;
+  katanaVariantId: number | null;
+  katanaMatchedSku: string | null;
+  katanaMatchedName?: string | null;
+  katanaMatchLocked?: boolean;
 };
 
 export type FinishMediaRecord = {
@@ -82,6 +91,7 @@ export type InventoryMediaContextInput = {
   intakeVendorSkus: Array<{ canonicalSku: string; vendorSku: string }>;
   skuAliases: Array<{ alias: string; canonical: string }>;
   listings: InventoryMediaListing[];
+  explicitMatches?: ExplicitKatanaMatchInput[];
 };
 
 type CatalogEntry = { imageUrl?: string; name?: string };
@@ -104,6 +114,8 @@ export type InventoryMediaContext = {
   listingByVariant: Map<number, InventoryMediaListing>;
   familyKeyByListingSku: Map<string, string>;
   familyImageByKey: Map<string, { url: string; sku: string }>;
+  explicitMatchByVariant: Map<number, ExplicitKatanaMatchInput>;
+  explicitMatchByKatanaSku: Map<string, ExplicitKatanaMatchInput>;
 };
 
 /** Spec regex for mill codes embedded in Katana names/SKUs. */
@@ -305,6 +317,28 @@ export function buildInventoryMediaContext(
     }
   }
 
+  const explicitMatchByVariant = new Map<number, ExplicitKatanaMatchInput>();
+  const explicitMatchByKatanaSku = new Map<string, ExplicitKatanaMatchInput>();
+  for (const m of input.explicitMatches ?? []) {
+    const hasExplicitLock = m.katanaMatchLocked === true || Boolean(m.katanaMatchedSku?.trim());
+    if (!hasExplicitLock || m.katanaMatchLocked === false) continue;
+    const hubSku = m.hubSku.trim().toUpperCase();
+    if (!hubSku) continue;
+    const normalized: ExplicitKatanaMatchInput = {
+      hubSku,
+      katanaVariantId: m.katanaVariantId ?? null,
+      katanaMatchedSku: m.katanaMatchedSku?.trim().toUpperCase() || null,
+      katanaMatchedName: m.katanaMatchedName?.trim() || null,
+      katanaMatchLocked: true,
+    };
+    if (normalized.katanaVariantId != null) {
+      explicitMatchByVariant.set(normalized.katanaVariantId, normalized);
+    }
+    if (normalized.katanaMatchedSku) {
+      explicitMatchByKatanaSku.set(normalized.katanaMatchedSku, normalized);
+    }
+  }
+
   return {
     catalogBySku,
     finishBySku,
@@ -317,6 +351,8 @@ export function buildInventoryMediaContext(
     listingByVariant,
     familyKeyByListingSku,
     familyImageByKey,
+    explicitMatchByVariant,
+    explicitMatchByKatanaSku,
   };
 }
 
@@ -418,6 +454,82 @@ export function resolveInventoryMedia(
 ): InventoryMediaResult {
   const upper = input.sku.trim().toUpperCase();
   const inputName = input.name ?? "";
+
+  // Step 0: Priority-0 explicit Katana match (katana_variant_id / katana_matched_sku)
+  const explicit =
+    (input.variantId != null ? ctx.explicitMatchByVariant.get(input.variantId) : undefined) ??
+    ctx.explicitMatchByKatanaSku.get(upper);
+  if (explicit) {
+    const hubUpper = explicit.hubSku.trim().toUpperCase();
+    const bridgedExplicit = bridgeDektonSku(hubUpper) ?? resolveEcommerceFinishSku(hubUpper);
+    const finishKeys = new Set(finishSkuLookupKeys(hubUpper));
+    if (bridgedExplicit) {
+      for (const k of finishSkuLookupKeys(bridgedExplicit)) finishKeys.add(k);
+    }
+    const explicitFinish =
+      ctx.finishBySku.get(hubUpper) ?? firstFinishByKeys(ctx, finishKeys);
+    const explicitDef =
+      (explicitFinish ? ecommerceFinishBySku(explicitFinish.sku) : null) ??
+      (bridgedExplicit ? ecommerceFinishBySku(bridgedExplicit) : ecommerceFinishBySku(hubUpper));
+    const explicitListing = ctx.listingBySku.get(hubUpper);
+    const explicitCatalog =
+      ctx.catalogBySku.get(hubUpper) ??
+      (bridgedExplicit ? ctx.catalogBySku.get(bridgedExplicit) : undefined);
+
+    let siblingImage: string | null = null;
+    if (!explicitFinish && !explicitCatalog?.imageUrl && !explicitListing?.catalogImageUrl) {
+      const fKey = ctx.familyKeyByListingSku.get(hubUpper);
+      const sib = fKey ? ctx.familyImageByKey.get(fKey) : undefined;
+      if (sib) siblingImage = sib.url;
+    }
+
+    const finishThumb = explicitFinish?.thumb?.trim() || explicitFinish?.texture?.trim() || null;
+    const productImg =
+      explicitListing?.catalogImageUrl?.trim() ||
+      explicitCatalog?.imageUrl?.trim() ||
+      siblingImage ||
+      input.imageUrl?.trim() ||
+      null;
+    const thumb = isFurnitureSku(hubUpper)
+      ? productImg || finishThumb
+      : finishThumb || productImg;
+    const fullRes =
+      (isFurnitureSku(hubUpper)
+        ? productImg || explicitFinish?.texture?.trim() || thumb
+        : explicitFinish?.texture?.trim() || productImg || thumb) ?? null;
+
+    const canonicalName =
+      (explicitFinish?.displayName?.trim()
+        ? storefrontDisplayTitle(explicitFinish.displayName) || explicitFinish.displayName
+        : null) ||
+      (explicitListing?.storefrontDisplayTitle?.trim()
+        ? explicitListing.storefrontDisplayTitle.trim()
+        : explicitListing?.productName
+          ? storefrontDisplayTitle(explicitListing.productName) || explicitListing.productName
+          : null) ||
+      explicitDef?.displayName ||
+      explicitCatalog?.name ||
+      explicit.katanaMatchedName ||
+      (inputName ? storefrontDisplayTitle(inputName) || inputName : undefined);
+
+    return {
+      imageUrl: thumb,
+      fullResImageUrl: fullRes,
+      name: canonicalName,
+      vendorMillCode:
+        explicitFinish?.sourceFilename?.trim() || (explicitDef ? explicitDef.sku : null) || null,
+      ecommerceCertified: Boolean(
+        explicitFinish ||
+          explicitListing ||
+          explicitDef ||
+          isEcommerce32FinishSku(hubUpper) ||
+          (bridgedExplicit && isEcommerce32FinishSku(bridgedExplicit)) ||
+          explicitCatalog?.imageUrl,
+      ),
+      matchKey: `explicit_match:${hubUpper}`,
+      matchKind: "explicit_match",
+    };
+  }
 
   const listing =
     (input.variantId != null ? ctx.listingByVariant.get(input.variantId) : undefined) ??

@@ -204,6 +204,45 @@ export function deriveCleanFamilyTitle(raw: string): string {
   return parseConfigFromRawTitle(raw).familyTitle;
 }
 
+const FIN_BRACKET_STRIP_RE = /\s*\[FIN-[^\]]*\]\s*/gi;
+
+/**
+ * Derive a clean Title Case customer-facing storefront title from raw factory or
+ * bracketed titles (strips `[FIN-…]` / `[fin-…]` and recording notes).
+ */
+export function deriveStorefrontDisplayTitle(raw: string | null | undefined): string {
+  const scrubbed = scrubRecordingNotes(
+    (raw ?? "").replace(FIN_BRACKET_STRIP_RE, " ").replace(/\s{2,}/g, " ").trim(),
+  );
+  if (!scrubbed) return "";
+  if (isLikelyOperatorCustomTitle(scrubbed)) {
+    return scrubbed.replace(/\s*[xX]\s*(?=\d)/g, " × ");
+  }
+
+  const parsed = parseConfigFromRawTitle(scrubbed);
+  let base = parsed.familyTitle;
+
+  // Normalize throw pillow naming cleanly
+  if (/\b(?:Square|Lumbar)\s+Pillow\b/i.test(base) && !/\bThrow\s+Pillow\b/i.test(base)) {
+    base = base.replace(/\b(Square|Lumbar)\s+Pillow\b/i, "$1 Throw Pillow");
+  }
+
+  const parts: string[] = [base];
+  if (parsed.heightTierLabel && !base.toLowerCase().includes(parsed.heightTierLabel.toLowerCase())) {
+    parts.push(`(${parsed.heightTierLabel})`);
+  }
+  if (parsed.diameterLabel) {
+    parts.push(`${parsed.diameterLabel} Diameter`);
+  } else if (parsed.sizeLabel) {
+    parts.push(parsed.sizeLabel);
+  }
+  if (parsed.facingLabel) {
+    parts.push(`(${parsed.facingLabel})`);
+  }
+
+  return parts.filter(Boolean).join(" ").replace(/\s{2,}/g, " ").trim();
+}
+
 export type DimPillParts = {
   w?: number | string | null;
   d?: number | string | null;

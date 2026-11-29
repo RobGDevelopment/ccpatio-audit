@@ -67,6 +67,8 @@ export type SkuRecord = {
   isActive: boolean;
   syncToWoo: boolean;
   katanaVariantId: number | null;
+  katanaMatchedSku?: string | null;
+  katanaMatchedName?: string | null;
   attributes: Record<string, unknown>;
   hasCatalogRow: boolean;
   hasActiveListing: boolean;
@@ -76,6 +78,8 @@ export type ResolvedAddon = {
   key: string;
   sku: string;
   variantId: number | null;
+  katanaMatchedSku?: string | null;
+  katanaMatchedName?: string | null;
 };
 
 export type WooResolveDeps = {
@@ -90,12 +94,16 @@ export type WooResolveDeps = {
   resolveAliases?(skus: string[]): Promise<Map<string, string>>;
   /** True when a `third_party_sources` row exists for the canonical SKU (resale / no MO). */
   isThirdParty?(sku: string): Promise<boolean>;
+  /** Optional fallback finish Katana variant resolver (wired by hubResolveDeps). */
+  resolveFinishVariantId?(sku: string): Promise<number | null>;
 };
 
 export type ResolvedFinish = {
   slot: FinishSlot;
   sku: string;
   variantId: number | null;
+  katanaMatchedSku?: string | null;
+  katanaMatchedName?: string | null;
   /** Generic recipe row the finish replaces. */
   placeholderSku: string | null;
   genericVariantId: number | null;
@@ -106,6 +114,8 @@ export type ResolvedFinish = {
 export type ResolvedWooLine = {
   spec: WooLineSpec;
   baseVariantId: number | null;
+  katanaMatchedSku?: string | null;
+  katanaMatchedName?: string | null;
   finishes: ResolvedFinish[];
   /** Mapped ACF add-ons that become extra Katana SO rows. */
   addons: ResolvedAddon[];
@@ -441,10 +451,15 @@ export async function resolveWooOrder(
           : undefined;
         const genericVariantId = placeholderRecord?.katanaVariantId ?? null;
 
-        // Resolve missing katana_variant_id via finishSkuLookupKeys fallback
+        // Resolve missing katana_variant_id via injectable resolver (Hub deps only)
         let effectiveFinishVariantId = finish.katanaVariantId;
-        if (options.requireKatanaIds && swappable && effectiveFinishVariantId === null) {
-          const resolved = await resolveFinishKatanaVariantId(chosen);
+        if (
+          options.requireKatanaIds &&
+          swappable &&
+          effectiveFinishVariantId === null &&
+          deps.resolveFinishVariantId
+        ) {
+          const resolved = await deps.resolveFinishVariantId(chosen);
           if (resolved !== null) {
             effectiveFinishVariantId = resolved;
           }
@@ -476,6 +491,8 @@ export async function resolveWooOrder(
           slot,
           sku: chosen,
           variantId: effectiveFinishVariantId,
+          ...(finish.katanaMatchedSku ? { katanaMatchedSku: finish.katanaMatchedSku } : {}),
+          ...(finish.katanaMatchedName ? { katanaMatchedName: finish.katanaMatchedName } : {}),
           placeholderSku: swappable ? effectivePlaceholderSku : null,
           genericVariantId: swappable ? genericVariantId : null,
           mode: swappable ? "swap" : "attribute_only",
@@ -516,6 +533,8 @@ export async function resolveWooOrder(
         key: addon.key,
         sku: addon.sku,
         variantId: rec.katanaVariantId,
+        ...(rec.katanaMatchedSku ? { katanaMatchedSku: rec.katanaMatchedSku } : {}),
+        ...(rec.katanaMatchedName ? { katanaMatchedName: rec.katanaMatchedName } : {}),
       });
     }
 
@@ -524,6 +543,8 @@ export async function resolveWooOrder(
       lines.push({
         spec: { ...spec, addons: [] },
         baseVariantId: base?.katanaVariantId ?? null,
+        ...(base?.katanaMatchedSku ? { katanaMatchedSku: base.katanaMatchedSku } : {}),
+        ...(base?.katanaMatchedName ? { katanaMatchedName: base.katanaMatchedName } : {}),
         finishes,
         addons: [],
         skipMo,
@@ -543,8 +564,18 @@ export async function resolveWooOrder(
             addonKey: addon.key,
           },
           baseVariantId: addon.variantId,
+          ...(addon.katanaMatchedSku ? { katanaMatchedSku: addon.katanaMatchedSku } : {}),
+          ...(addon.katanaMatchedName ? { katanaMatchedName: addon.katanaMatchedName } : {}),
           finishes: [],
-          addons: [{ key: addon.key, sku: addon.sku, variantId: addon.variantId }],
+          addons: [
+            {
+              key: addon.key,
+              sku: addon.sku,
+              variantId: addon.variantId,
+              ...(addon.katanaMatchedSku ? { katanaMatchedSku: addon.katanaMatchedSku } : {}),
+              ...(addon.katanaMatchedName ? { katanaMatchedName: addon.katanaMatchedName } : {}),
+            },
+          ],
           skipMo: addonSkipMo,
           provisionalShell: false,
         });
@@ -564,26 +595,110 @@ function qualified(table: PgTable, column: AnyColumn) {
   return sql.raw(`"${getTableName(table)}"."${column.name}"`);
 }
 
+function isUndefinedColumn42703(error: unknown): boolean {
+  let cur: unknown = error;
+  for (let depth = 0; depth < 4 && cur && typeof cur === "object"; depth += 1) {
+    if ((cur as { code?: unknown }).code === "42703") return true;
+    cur = (cur as { cause?: unknown }).cause;
+  }
+  return false;
+}
+
 export async function lookupSkusFromHub(skus: string[]): Promise<Map<string, SkuRecord>> {
   const out = new Map<string, SkuRecord>();
   if (skus.length === 0) return out;
   const db = getDb();
-  const rows = await db
-    .select({
-      sku: sku_mappings.global_sku,
-      itemType: sku_mappings.item_type,
-      isActive: sku_mappings.is_active,
-      syncToWoo: sku_mappings.sync_to_woo,
-      katanaVariantId: sku_mappings.katana_variant_id,
-      attributes: sku_mappings.attributes,
-      // Columns are qualified explicitly: in a single-table select Drizzle renders interpolated
-      // columns UNQUALIFIED, which would turn the correlation into `global_sku = global_sku` on
-      // the inner table (always true). Proven against real Postgres in woo-sku-resolver-pglite.
-      hasCatalogRow: sql<boolean>`exists (select 1 from ${finished_goods_catalog} where ${qualified(finished_goods_catalog, finished_goods_catalog.global_sku)} = ${qualified(sku_mappings, sku_mappings.global_sku)})`,
-      hasActiveListing: sql<boolean>`exists (select 1 from ${ecommerce_listings} where ${qualified(ecommerce_listings, ecommerce_listings.global_sku)} = ${qualified(sku_mappings, sku_mappings.global_sku)} and ${qualified(ecommerce_listings, ecommerce_listings.archived_at)} is null)`,
-    })
-    .from(sku_mappings)
-    .where(inArray(sku_mappings.global_sku, skus));
+
+  let rows: Array<{
+    sku: string;
+    itemType: string;
+    isActive: boolean;
+    syncToWoo: boolean;
+    katanaVariantId: number | null;
+    katanaMatchedSku: string | null;
+    katanaMatchedName: string | null;
+    attributes: Record<string, unknown>;
+    hasCatalogRow: boolean;
+    hasActiveListing: boolean;
+  }> = [];
+
+  let hasExplicitMatchCols = true;
+  try {
+    rows = await db
+      .select({
+        sku: sku_mappings.global_sku,
+        itemType: sku_mappings.item_type,
+        isActive: sku_mappings.is_active,
+        syncToWoo: sku_mappings.sync_to_woo,
+        katanaVariantId: sku_mappings.katana_variant_id,
+        katanaMatchedSku: sku_mappings.katana_matched_sku,
+        katanaMatchedName: sku_mappings.katana_matched_name,
+        attributes: sku_mappings.attributes,
+        // Columns are qualified explicitly: in a single-table select Drizzle renders interpolated
+        // columns UNQUALIFIED, which would turn the correlation into `global_sku = global_sku` on
+        // the inner table (always true). Proven against real Postgres in woo-sku-resolver-pglite.
+        hasCatalogRow: sql<boolean>`exists (select 1 from ${finished_goods_catalog} where ${qualified(finished_goods_catalog, finished_goods_catalog.global_sku)} = ${qualified(sku_mappings, sku_mappings.global_sku)})`,
+        hasActiveListing: sql<boolean>`exists (select 1 from ${ecommerce_listings} where ${qualified(ecommerce_listings, ecommerce_listings.global_sku)} = ${qualified(sku_mappings, sku_mappings.global_sku)} and ${qualified(ecommerce_listings, ecommerce_listings.archived_at)} is null)`,
+      })
+      .from(sku_mappings)
+      .where(inArray(sku_mappings.global_sku, skus));
+  } catch (error: unknown) {
+    if (!isUndefinedColumn42703(error)) throw error;
+    hasExplicitMatchCols = false;
+    const baseRows = await db
+      .select({
+        sku: sku_mappings.global_sku,
+        itemType: sku_mappings.item_type,
+        isActive: sku_mappings.is_active,
+        syncToWoo: sku_mappings.sync_to_woo,
+        katanaVariantId: sku_mappings.katana_variant_id,
+        attributes: sku_mappings.attributes,
+        hasCatalogRow: sql<boolean>`exists (select 1 from ${finished_goods_catalog} where ${qualified(finished_goods_catalog, finished_goods_catalog.global_sku)} = ${qualified(sku_mappings, sku_mappings.global_sku)})`,
+        hasActiveListing: sql<boolean>`exists (select 1 from ${ecommerce_listings} where ${qualified(ecommerce_listings, ecommerce_listings.global_sku)} = ${qualified(sku_mappings, sku_mappings.global_sku)} and ${qualified(ecommerce_listings, ecommerce_listings.archived_at)} is null)`,
+      })
+      .from(sku_mappings)
+      .where(inArray(sku_mappings.global_sku, skus));
+    rows = baseRows.map((r) => ({ ...r, katanaMatchedSku: null, katanaMatchedName: null }));
+  }
+
+  // Fallback: probe katana_matched_sku for any requested SKU not directly matched by global_sku
+  if (hasExplicitMatchCols) {
+    const foundUpper = new Set(rows.map((r) => r.sku.toUpperCase()));
+    const missing = skus.filter((s) => !foundUpper.has(s.toUpperCase()));
+    if (missing.length > 0) {
+      const matchedRows = await db
+        .select({
+          sku: sku_mappings.global_sku,
+          itemType: sku_mappings.item_type,
+          isActive: sku_mappings.is_active,
+          syncToWoo: sku_mappings.sync_to_woo,
+          katanaVariantId: sku_mappings.katana_variant_id,
+          katanaMatchedSku: sku_mappings.katana_matched_sku,
+          katanaMatchedName: sku_mappings.katana_matched_name,
+          attributes: sku_mappings.attributes,
+          hasCatalogRow: sql<boolean>`exists (select 1 from ${finished_goods_catalog} where ${qualified(finished_goods_catalog, finished_goods_catalog.global_sku)} = ${qualified(sku_mappings, sku_mappings.global_sku)})`,
+          hasActiveListing: sql<boolean>`exists (select 1 from ${ecommerce_listings} where ${qualified(ecommerce_listings, ecommerce_listings.global_sku)} = ${qualified(sku_mappings, sku_mappings.global_sku)} and ${qualified(ecommerce_listings, ecommerce_listings.archived_at)} is null)`,
+        })
+        .from(sku_mappings)
+        .where(inArray(sku_mappings.katana_matched_sku, missing));
+      for (const mr of matchedRows) {
+        if (mr.katanaMatchedSku) {
+          out.set(mr.katanaMatchedSku.toUpperCase(), {
+            sku: mr.sku,
+            itemType: mr.itemType,
+            isActive: mr.isActive,
+            syncToWoo: mr.syncToWoo,
+            katanaVariantId: mr.katanaVariantId ?? null,
+            katanaMatchedSku: mr.katanaMatchedSku ?? null,
+            katanaMatchedName: mr.katanaMatchedName ?? null,
+            attributes: (mr.attributes ?? {}) as Record<string, unknown>,
+            hasCatalogRow: Boolean(mr.hasCatalogRow),
+            hasActiveListing: Boolean(mr.hasActiveListing),
+          });
+        }
+      }
+    }
+  }
 
   // Collect DKT-* SKUs that need variant enrichment
   const dktNeedingVariant: string[] = [];
@@ -595,6 +710,8 @@ export async function lookupSkusFromHub(skus: string[]): Promise<Map<string, Sku
       isActive: row.isActive,
       syncToWoo: row.syncToWoo,
       katanaVariantId: row.katanaVariantId ?? null,
+      katanaMatchedSku: row.katanaMatchedSku ?? null,
+      katanaMatchedName: row.katanaMatchedName ?? null,
       attributes: (row.attributes ?? {}) as Record<string, unknown>,
       hasCatalogRow: Boolean(row.hasCatalogRow),
       hasActiveListing: Boolean(row.hasActiveListing),
@@ -671,6 +788,32 @@ export async function resolveFinishKatanaVariantId(
   const prefer20 = opts?.preferThickness === "2.0" || upper.includes("2.0");
   const db = getDb();
 
+  // 0. Priority-0 explicit match directly on sku_mappings for the requested SKU
+  try {
+    const [direct] = await db
+      .select({
+        variantId: sku_mappings.katana_variant_id,
+        matchedSku: sku_mappings.katana_matched_sku,
+        locked: sku_mappings.katana_match_locked,
+      })
+      .from(sku_mappings)
+      .where(eq(sku_mappings.global_sku, upper))
+      .limit(1);
+    if (direct?.variantId != null && (direct.locked || direct.matchedSku)) {
+      return direct.variantId;
+    }
+    if (direct?.matchedSku) {
+      const [snapDirect] = await db
+        .select({ variantId: katana_showroom_snapshot.variant_id })
+        .from(katana_showroom_snapshot)
+        .where(eq(katana_showroom_snapshot.sku, direct.matchedSku))
+        .limit(1);
+      if (snapDirect?.variantId != null) return snapDirect.variantId;
+    }
+  } catch (error: unknown) {
+    if (!isUndefinedColumn42703(error)) throw error;
+  }
+
   // 1. sku_mappings lookup
   const mappingRows = await db
     .select({ sku: sku_mappings.global_sku, variantId: sku_mappings.katana_variant_id })
@@ -725,5 +868,6 @@ export function hubResolveDeps(): WooResolveDeps {
     recipeSkus: recipeSkusFromHub,
     resolveAliases: resolveAliasesFromHub,
     isThirdParty: isThirdPartyFromHub,
+    resolveFinishVariantId: resolveFinishKatanaVariantId,
   };
 }

@@ -60,6 +60,7 @@ import {
   type Phase1PortalView,
   type WooSyncStatus,
   type FinishAssetView,
+  type MiaResolutionRow,
 } from "./actions";
 import type { StackLayerPill } from "@/server/ecommerce/executive-stack-health";
 import SystemHealthDrawer from "./ecommerce/SystemHealthDrawer";
@@ -241,6 +242,7 @@ export type MasterCatalogClientProps = {
   initialAssets?: FinishAssetView[];
   initialStackLayers?: StackLayerPill[];
   initialIntake?: FinishIntakeView[];
+  initialMiaResolutions?: MiaResolutionRow[];
 };
 
 /* ───────────────────────── page ───────────────────────── */
@@ -265,6 +267,7 @@ function MasterCatalogAdminInner({
   initialAssets,
   initialStackLayers,
   initialIntake,
+  initialMiaResolutions,
 }: MasterCatalogClientProps) {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -282,7 +285,7 @@ function MasterCatalogAdminInner({
   const [swatchesOpen, setSwatchesOpen] = useState(false);
   const [portalEditListing, setPortalEditListing] = useState<Phase1Listing | null>(null);
   const [portalDrawerFocus, setPortalDrawerFocus] = useState<
-    "freight" | "media" | "surface" | "title" | undefined
+    "general" | "freight" | "dims" | "media" | "surface" | "title" | "katana" | undefined
   >(undefined);
   const [upchargePct, setUpchargePct] = useState(DEFAULT_ALU_UPCHARGE_PCT);
   const [spotCheckOnly, setSpotCheckOnly] = useState(false);
@@ -851,6 +854,7 @@ function MasterCatalogAdminInner({
         initialAssets={initialAssets}
         initialStackLayers={initialStackLayers}
         initialIntake={initialIntake}
+        initialMiaResolutions={initialMiaResolutions}
       />
       {portalEditListing ? (
         <PortalProductDrawer

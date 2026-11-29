@@ -17,8 +17,17 @@ import {
 } from "@/server/ecommerce/portal-readiness";
 import { syncDiameterRadius } from "@/server/ecommerce/build-dims";
 import { DropButton, uploadEmbedAsset } from "./SwatchesFinishesDrawer";
+import KatanaMatchPicker from "./KatanaMatchPicker";
+import FullResImageLightbox from "./FullResImageLightbox";
 
-export type PortalDrawerFocus = "freight" | "media" | "surface" | "title";
+export type PortalDrawerFocus =
+  | "general"
+  | "freight"
+  | "dims"
+  | "media"
+  | "surface"
+  | "title"
+  | "katana";
 
 /** Row data already in memory on the roster — seeds the drawer for a 0ms first paint. */
 export type PortalDrawerInitialListing = {
@@ -36,16 +45,22 @@ export type PortalDrawerInitialListing = {
   hubArmHeight?: string | null;
   hubSitHeight?: string | null;
   imageUrl?: string | null;
+  galleryImageUrls?: string[];
   model3dGlbUrl?: string | null;
   model3dUsdzUrl?: string | null;
+  model3dPosterUrl?: string | null;
+  katanaVariantId?: number | null;
+  katanaMatchedSku?: string | null;
+  katanaMatchedName?: string | null;
+  katanaMatchLocked?: boolean;
   miaApproved?: boolean;
 };
 
 const MATERIAL_SLOTS = [
-  { key: "frame_finish", label: "frame_finish" },
-  { key: "cushion_fabric", label: "cushion_fabric" },
-  { key: "table_top", label: "table_top" },
-  { key: "accent_accents", label: "accent_accents" },
+  { key: "frame_finish", label: "Frame Powder Coat" },
+  { key: "cushion_fabric", label: "Cushion Fabric" },
+  { key: "table_top", label: "Tabletop Stone (Dekton)" },
+  { key: "accent_accents", label: "Accent / Welt" },
 ] as const;
 
 type SlotKey = (typeof MATERIAL_SLOTS)[number]["key"];
@@ -176,7 +191,10 @@ export default function PortalProductDrawer({
   const [bdTableHeight, setBdTableHeight] = useState("");
   const [uploadBusy, setUploadBusy] = useState<"photo" | "glb" | "usdz" | null>(null);
   const [materialTags, setMaterialTags] = useState<Set<SlotKey>>(new Set());
+  const [productLightboxUrl, setProductLightboxUrl] = useState<string | null>(null);
 
+  const scrollContainerRef = useRef<HTMLDivElement>(null);
+  const katanaRef = useRef<HTMLDivElement>(null);
   const titleRef = useRef<HTMLInputElement>(null);
   const surfaceRef = useRef<HTMLSelectElement>(null);
   const freightRef = useRef<HTMLDivElement>(null);
@@ -309,14 +327,29 @@ export default function PortalProductDrawer({
 
   useEffect(() => {
     if (!open) return;
+    if (!focusSection || focusSection === "general" || focusSection === "title") {
+      if (scrollContainerRef.current) {
+        scrollContainerRef.current.scrollTop = 0;
+      }
+    }
     const t = window.setTimeout(() => {
-      if (focusSection === "title") titleRef.current?.focus();
+      if (!focusSection || focusSection === "general") {
+        if (scrollContainerRef.current) scrollContainerRef.current.scrollTop = 0;
+        return;
+      }
+      if (focusSection === "title") {
+        if (scrollContainerRef.current) scrollContainerRef.current.scrollTop = 0;
+        titleRef.current?.focus();
+      }
+      if (focusSection === "katana") katanaRef.current?.scrollIntoView({ block: "center" });
       if (focusSection === "surface") surfaceRef.current?.focus();
-      if (focusSection === "freight") freightRef.current?.scrollIntoView({ block: "center" });
+      if (focusSection === "freight" || focusSection === "dims") {
+        freightRef.current?.scrollIntoView({ block: "center" });
+      }
       if (focusSection === "media") mediaRef.current?.scrollIntoView({ block: "center" });
     }, 50);
     return () => window.clearTimeout(t);
-  }, [open, focusSection]);
+  }, [open, sku, focusSection]);
 
   const seedDetail = useMemo(
     () => buildSeedDetail(sku, initialListing),
@@ -462,7 +495,11 @@ export default function PortalProductDrawer({
           </button>
         </header>
 
-        <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4 pb-24">
+        <div
+          ref={scrollContainerRef}
+          data-testid="portal-drawer-scroll"
+          className="min-h-0 flex-1 overflow-y-auto px-5 py-4 pb-24"
+        >
           {error ? (
             <p
               className="mb-4 rounded-lg bg-rose-50 p-3 text-sm text-rose-900"
@@ -497,6 +534,34 @@ export default function PortalProductDrawer({
                   )}
               </div>
             </section>
+
+            <div ref={katanaRef}>
+              <KatanaMatchPicker
+                hubSku={view?.parentSku ?? sku}
+                hubName={detail?.storefrontTitle || title || view?.factoryName}
+                targetKind="product"
+                variant="card"
+                katanaVariantId={detail?.katanaVariantId ?? initialListing?.katanaVariantId ?? null}
+                katanaMatchedSku={detail?.katanaMatchedSku ?? initialListing?.katanaMatchedSku ?? null}
+                katanaMatchedName={detail?.katanaMatchedName ?? initialListing?.katanaMatchedName ?? null}
+                katanaMatchLocked={Boolean(detail?.katanaMatchLocked ?? initialListing?.katanaMatchLocked)}
+                onToast={onToast}
+                onMatched={(next) => {
+                  setDetail((prev) =>
+                    prev
+                      ? {
+                          ...prev,
+                          katanaVariantId: next.katanaVariantId,
+                          katanaMatchedSku: next.katanaMatchedSku,
+                          katanaMatchedName: next.katanaMatchedName,
+                          katanaMatchLocked: next.katanaMatchLocked,
+                        }
+                      : prev,
+                  );
+                  onSaved?.();
+                }}
+              />
+            </div>
 
             {view?.spotCheckNote ? (
               <p className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-950">
@@ -805,16 +870,73 @@ export default function PortalProductDrawer({
                 </div>
               </dl>
 
+              {/* Primary & Gallery image thumbnails with Lightbox inspection */}
+              {(() => {
+                const primaryImg =
+                  slots?.posterUrl ??
+                  view?.media.imageUrl ??
+                  initialListing?.imageUrl ??
+                  initialListing?.model3dPosterUrl ??
+                  null;
+                const gallery = [
+                  ...(view?.media.galleryImageUrls ?? initialListing?.galleryImageUrls ?? []),
+                ].filter((u) => Boolean(u) && u !== primaryImg);
+                const allThumbs = [
+                  ...(primaryImg ? [{ label: "Primary Image", url: primaryImg }] : []),
+                  ...gallery.map((url, idx) => ({ label: `Gallery ${idx + 1}`, url })),
+                ];
+                if (allThumbs.length === 0) return null;
+                return (
+                  <div className="mt-3" data-testid="portal-drawer-gallery-thumbs">
+                    <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-700">
+                      Product Photos (click to inspect resolution)
+                    </p>
+                    <div className="mt-1.5 flex flex-wrap gap-2">
+                      {allThumbs.map((img) => (
+                        <button
+                          key={`${img.label}:${img.url}`}
+                          type="button"
+                          onClick={() => setProductLightboxUrl(img.url)}
+                          className="group relative flex flex-col items-center overflow-hidden rounded-lg border border-slate-300 bg-white p-1 hover:border-slate-500"
+                          title={`Inspect ${img.label}`}
+                        >
+                          {/* eslint-disable-next-line @next/next/no-img-element */}
+                          <img
+                            src={img.url}
+                            alt={`${title || sku} — ${img.label}`}
+                            className="h-14 w-14 rounded object-cover"
+                          />
+                          <span className="mt-0.5 text-[9px] font-semibold text-slate-700">
+                            {img.label}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })()}
+
               <p className="mt-3 text-[10px] font-semibold uppercase tracking-wide text-slate-700">
                 Material Slots
               </p>
               <div className="mt-1.5 flex flex-wrap gap-2">
                 {MATERIAL_SLOTS.map((slot) => {
                   const on = materialTags.has(slot.key);
+                  const isTableArchetype =
+                    view?.productArchetype === "table" ||
+                    view?.productArchetype === "fire_table" ||
+                    surfaceProfile === "Dekton Tabletop + Frame";
+                  const tableDisabled = slot.key === "table_top" && !isTableArchetype && !on;
                   return (
                     <button
                       key={slot.key}
                       type="button"
+                      disabled={tableDisabled}
+                      title={
+                        tableDisabled
+                          ? "Tabletop Stone applies to table / fire table products"
+                          : undefined
+                      }
                       data-testid={`material-slot-${slot.key}`}
                       onClick={() => {
                         touchedRef.current.add("materialTags");
@@ -825,10 +947,12 @@ export default function PortalProductDrawer({
                           return next;
                         });
                       }}
-                      className={`rounded-full px-2.5 py-1 font-mono text-[10px] font-semibold ${
+                      className={`rounded-full px-2.5 py-1 text-[11px] font-semibold ${
                         on
                           ? "border border-amber-300 bg-amber-50 text-amber-950"
-                          : "border border-slate-300 bg-white text-slate-700"
+                          : tableDisabled
+                            ? "cursor-not-allowed border border-slate-200 bg-slate-100 text-slate-400 opacity-60"
+                            : "border border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
                       }`}
                     >
                       {slot.label}
@@ -907,6 +1031,22 @@ export default function PortalProductDrawer({
           </button>
         </footer>
       </div>
+      {productLightboxUrl ? (
+        <FullResImageLightbox
+          open
+          onClose={() => setProductLightboxUrl(null)}
+          sku={view?.parentSku ?? sku}
+          displayName={detail?.storefrontTitle || title || sku}
+          category={view?.productArchetype ?? "product"}
+          apfGroup={surfaceProfile}
+          sourceProvenance={`Product Gallery · ${view?.parentSku ?? sku}`}
+          repeatScale="Product Photo"
+          sha256={null}
+          thumbUrl={productLightboxUrl}
+          fullResUrl={productLightboxUrl}
+          isProductPhoto
+        />
+      ) : null}
     </div>
   );
 }

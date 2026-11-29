@@ -27,27 +27,29 @@ type ViewMode = "open" | "resolved";
 export default function MiaResolutionCards({
   onToast,
   onResolved,
+  initialOpenItems,
 }: {
   onToast: (msg: string) => void;
   onResolved?: () => void;
+  initialOpenItems?: MiaResolutionRow[];
 }) {
   const { embedToken } = useEmbedSession();
   const [viewMode, setViewMode] = useState<ViewMode>("open");
-  const [openItems, setOpenItems] = useState<MiaResolutionRow[]>([]);
+  const [openItems, setOpenItems] = useState<MiaResolutionRow[]>(() => initialOpenItems ?? []);
   const [resolvedItems, setResolvedItems] = useState<MiaResolutionRow[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(() => initialOpenItems === undefined);
   const [busy, setBusy] = useState<string | null>(null);
   const [selectedChoice, setSelectedChoice] = useState<
     Record<string, "a" | "b" | "c">
   >({});
   const [confirmItem, setConfirmItem] = useState<MiaResolutionRow | null>(null);
 
-  const refreshOpen = useCallback(async () => {
-    setLoading(true);
+  const refreshOpen = useCallback(async (background = false) => {
+    if (!background) setLoading(true);
     const res = await listOpenMiaResolutions(embedToken);
     if (res.ok) {
       setOpenItems(res.items);
-    } else {
+    } else if (!background) {
       onToast("error" in res ? res.error : "Failed to load open resolutions");
     }
     setLoading(false);
@@ -63,9 +65,9 @@ export default function MiaResolutionCards({
   }, [embedToken, onToast]);
 
   useEffect(() => {
-    void refreshOpen();
+    void refreshOpen(initialOpenItems !== undefined);
     void refreshResolved();
-  }, [refreshOpen, refreshResolved]);
+  }, [refreshOpen, refreshResolved, initialOpenItems]);
 
   const items = viewMode === "open" ? openItems : resolvedItems;
 
@@ -110,9 +112,9 @@ export default function MiaResolutionCards({
 
   function choiceLabel(choice: "a" | "b" | "c", item: MiaResolutionRow) {
     if (choice === "a")
-      return `Option A${item.skuA ? ` · ${item.skuA}` : ""}`;
+      return `Option A${item.titleA ? ` · ${item.titleA}` : ""}${item.skuA ? ` (${item.skuA})` : ""}`;
     if (choice === "b")
-      return `Option B${item.skuB ? ` · ${item.skuB}` : ""}`;
+      return `Option B${item.titleB ? ` · ${item.titleB}` : ""}${item.skuB ? ` (${item.skuB})` : ""}`;
     return "Keep Both Prices (Valid Size Pricing — Dismiss Alert)";
   }
 
@@ -195,6 +197,10 @@ export default function MiaResolutionCards({
                     why: item.why,
                     optionA: item.optionA,
                     optionB: item.optionB,
+                    displayNameA: item.titleA,
+                    displayNameB: item.titleB,
+                    dimsA: item.dimsA,
+                    dimsB: item.dimsB,
                   })}
                 </p>
                 <p className="mt-1 text-xs text-slate-700">{item.why}</p>
@@ -222,6 +228,14 @@ export default function MiaResolutionCards({
                         <span className="block text-[10px] font-bold uppercase tracking-wide text-slate-900">
                           Option A{item.skuA ? ` · ${item.skuA}` : ""}
                         </span>
+                        {item.titleA ? (
+                          <span
+                            className="mt-1 block text-xs font-semibold text-slate-900"
+                            data-testid={`mia-title-a-${item.id}`}
+                          >
+                            {item.titleA}
+                          </span>
+                        ) : null}
                         <span className="mt-1 block text-slate-700">
                           {describeOption(item.optionA)}
                         </span>
@@ -247,6 +261,14 @@ export default function MiaResolutionCards({
                         <span className="block text-[10px] font-bold uppercase tracking-wide text-slate-900">
                           Option B{item.skuB ? ` · ${item.skuB}` : ""}
                         </span>
+                        {item.titleB ? (
+                          <span
+                            className="mt-1 block text-xs font-semibold text-slate-900"
+                            data-testid={`mia-title-b-${item.id}`}
+                          >
+                            {item.titleB}
+                          </span>
+                        ) : null}
                         <span className="mt-1 block text-slate-700">
                           {describeOption(item.optionB)}
                         </span>

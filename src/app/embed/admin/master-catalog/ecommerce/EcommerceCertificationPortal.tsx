@@ -81,13 +81,16 @@ import {
   listFinishIntakeAction,
   type DlqOpenRow,
   listOpenMiaResolutions,
+  type MiaResolutionRow,
 } from "../actions";
 import type { FinishIntakeView } from "@/server/ecommerce/finish-intake";
+import { deriveStorefrontDisplayTitle } from "@/server/ecommerce/title-clean";
 import ShippingTaxjarConsole from "@/components/shipping/ShippingTaxjarConsole";
 import { DropButton, uploadEmbedAsset } from "./SwatchesFinishesDrawer";
 import IntakeMediaStudio from "./IntakeMediaStudio";
 import { Model3dCell, type Phase1Listing } from "./Phase1PortalViews";
 import FullResImageLightbox from "./FullResImageLightbox";
+import KatanaMatchPicker from "./KatanaMatchPicker";
 import ExecutiveStackHealthStrip from "./ExecutiveStackHealthStrip";
 import ArchiveImpactModal, { type ArchiveImpactTarget } from "./ArchiveImpactModal";
 import PendingCommitBar, { type StagedPortalChange } from "./PendingCommitBar";
@@ -136,7 +139,7 @@ type Props = {
   onListingsChange: (next: Phase1Listing[]) => void;
   onOpenProductEdit: (
     listing: Phase1Listing,
-    focus?: "freight" | "media" | "surface" | "title",
+    focus?: "general" | "freight" | "dims" | "media" | "surface" | "title" | "katana",
   ) => void;
   /** SSR-hydrated finishes so Tab 1 never flashes 0/16. */
   initialAssets?: FinishAssetView[];
@@ -144,6 +147,8 @@ type Props = {
   initialStackLayers?: StackLayerPill[];
   /** SSR-hydrated Tab 1 intake queue (27 photoshoot finishes + ad-hoc). */
   initialIntake?: FinishIntakeView[];
+  /** SSR-hydrated Mia resolution queue so Needs Review renders in 0ms. */
+  initialMiaResolutions?: MiaResolutionRow[];
 };
 
 const FAMILY_GROUPS = [
@@ -499,6 +504,20 @@ function DarkFinishRow({
         ) : null}
       </td>
       <td className="px-3 py-2.5">
+        <KatanaMatchPicker
+          hubSku={asset.sku}
+          hubName={asset.displayName}
+          targetKind="finish"
+          variant="compact"
+          katanaVariantId={asset.katanaVariantId ?? null}
+          katanaMatchedSku={asset.katanaMatchedSku ?? null}
+          katanaMatchedName={asset.katanaMatchedName ?? null}
+          katanaMatchLocked={Boolean(asset.katanaMatchLocked)}
+          onToast={onToast}
+          onMatched={() => onChanged()}
+        />
+      </td>
+      <td className="px-3 py-2.5">
         <div className="flex min-w-[12rem] flex-row gap-1">
           <DropButton
             label="↑ Swatch"
@@ -704,6 +723,7 @@ export default function EcommerceCertificationPortal({
   initialAssets,
   initialStackLayers,
   initialIntake,
+  initialMiaResolutions,
 }: Props) {
   const { embedToken } = useEmbedSession();
   const [tab, setTab] = useState<PortalTab>("products");
@@ -734,8 +754,18 @@ export default function EcommerceCertificationPortal({
   const [guidance, setGuidance] = useState<string | null>(null);
   const [productTypeFilter, setProductTypeFilter] = useState<ProductTypeFilter>("all");
   const [readinessFilter, setReadinessFilter] = useState<ReadinessFilter>("none");
-  const [miaResolutionCount, setMiaResolutionCount] = useState(0);
-  const [openConflictSkus, setOpenConflictSkus] = useState<Set<string>>(() => new Set());
+  const [miaItems, setMiaItems] = useState<MiaResolutionRow[]>(() => initialMiaResolutions ?? []);
+  const [miaResolutionCount, setMiaResolutionCount] = useState(
+    () => initialMiaResolutions?.length ?? 0,
+  );
+  const [openConflictSkus, setOpenConflictSkus] = useState<Set<string>>(() => {
+    const skus = new Set<string>();
+    for (const item of initialMiaResolutions ?? []) {
+      if (item.skuA) skus.add(item.skuA.trim().toUpperCase());
+      if (item.skuB) skus.add(item.skuB.trim().toUpperCase());
+    }
+    return skus;
+  });
   const [tab3View, setTab3View] = useState<
     "all" | "certified" | "needs_attention" | "families" | "mia_resolution"
   >("all");
@@ -762,6 +792,12 @@ export default function EcommerceCertificationPortal({
   );
   const [stagingNote, setStagingNote] = useState<string | null>(null);
   const [lightboxAsset, setLightboxAsset] = useState<FinishAssetView | null>(null);
+  const [productLightbox, setProductLightbox] = useState<{
+    sku: string;
+    title: string;
+    imageUrl: string;
+    collection: string;
+  } | null>(null);
   const [catalogShapeFilter, setCatalogShapeFilter] = useState<CatalogShapeFilter>("all");
   const [operatorInfoOpen, setOperatorInfoOpen] = useState(false);
   const [policyInfoOpen, setPolicyInfoOpen] = useState(false);
@@ -939,6 +975,7 @@ export default function EcommerceCertificationPortal({
   const loadMiaResolutionCount = useCallback(async () => {
     const res = await listOpenMiaResolutions(embedToken);
     if (res.ok) {
+      setMiaItems(res.items);
       setMiaResolutionCount(res.items.length);
       const skus = new Set<string>();
       for (const item of res.items) {
@@ -1401,6 +1438,7 @@ export default function EcommerceCertificationPortal({
         {tab === "needs_review" ? (
           <div className="mt-6 px-5 space-y-4" data-testid="portal-panel-needs-review">
             <MiaResolutionCards
+              initialOpenItems={miaItems}
               onToast={onToast}
               onResolved={() => void loadMiaResolutionCount()}
             />
@@ -1606,6 +1644,7 @@ export default function EcommerceCertificationPortal({
                             <th className="px-3 py-2">Pattern Repeat (in)</th>
                             <th className="px-3 py-2">Texture Scale</th>
                             <th className="min-w-[165px] px-3 py-2">APF GROUP</th>
+                            <th className="px-3 py-2">Katana Match</th>
                             <th className="px-3 py-2">Upload</th>
                             <th className="px-3 py-2" />
                           </tr>
@@ -1613,7 +1652,7 @@ export default function EcommerceCertificationPortal({
                         <tbody>
                           {shown.length === 0 ? (
                             <tr>
-                              <td colSpan={9} className="px-3 py-8 text-center text-slate-700">
+                              <td colSpan={10} className="px-3 py-8 text-center text-slate-700">
                                 No active rows — stage a new finish in Tab 1 Intake (SKU auto-locks).
                               </td>
                             </tr>
@@ -1854,6 +1893,28 @@ export default function EcommerceCertificationPortal({
                         wooSku: row.wooSku,
                         miaApproved: row.miaApproved,
                       });
+                      const rowThumbUrl =
+                        row.imageUrl ||
+                        row.galleryImageUrls?.[0] ||
+                        row.model3dPosterUrl ||
+                        null;
+                      const primaryTitle =
+                        deriveStorefrontDisplayTitle(
+                          (row as { storefrontDisplayTitle?: string | null }).storefrontDisplayTitle ||
+                            row.productName,
+                        ) ||
+                        storefrontDisplayTitle(row.productName) ||
+                        row.productName;
+                      const showFactorySubtitle =
+                        isAllCapsFactoryTitle(row.productName) &&
+                        row.productName.trim().toLowerCase() !== primaryTitle.trim().toLowerCase();
+                      const hasPrice = Boolean(
+                        row.aluminumMsrp ||
+                          (row.aluminumMsrpValue != null && row.aluminumMsrpValue > 0),
+                      );
+                      const hasCopy = Boolean(
+                        (row.marketingDescription ?? "").replace(/<[^>]*>/g, "").trim(),
+                      );
                       return (
                         <tr
                           key={row.id}
@@ -1861,43 +1922,101 @@ export default function EcommerceCertificationPortal({
                           data-testid={`product-row-${row.globalSku}`}
                         >
                           <td className="px-3 py-2.5">
-                            <div className="font-medium text-slate-900">
-                              {(row as { storefrontDisplayTitle?: string | null }).storefrontDisplayTitle
-                                || storefrontDisplayTitle(row.productName)
-                                || row.productName}
-                              {(() => {
-                                const attrs = (row.attributes ?? {}) as Record<string, unknown>;
-                                const pill = attrs.config_pill as string | undefined;
-                                return pill ? (
-                                  <span className="ml-2 inline-flex rounded-full bg-slate-100 border border-slate-300 px-1.5 py-0.5 text-[9px] font-medium text-slate-800">
-                                    {pill}
+                            <div className="flex items-start gap-2.5">
+                              {rowThumbUrl ? (
+                                <button
+                                  type="button"
+                                  data-testid={`product-thumb-${row.globalSku}`}
+                                  onClick={() =>
+                                    setProductLightbox({
+                                      sku: row.globalSku,
+                                      title: primaryTitle,
+                                      imageUrl: rowThumbUrl,
+                                      collection: row.collectionLabel,
+                                    })
+                                  }
+                                  title="Inspect product photo & pixel dimensions"
+                                  className="group relative h-10 w-10 shrink-0 overflow-hidden rounded-lg border border-slate-200 bg-slate-50 hover:border-slate-400"
+                                >
+                                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                                  <img
+                                    src={rowThumbUrl}
+                                    alt={primaryTitle}
+                                    className="h-full w-full object-cover transition-transform group-hover:scale-105"
+                                  />
+                                </button>
+                              ) : (
+                                <button
+                                  type="button"
+                                  data-testid={`product-thumb-add-${row.globalSku}`}
+                                  onClick={() => onOpenProductEdit(row, "media")}
+                                  title="Add product photo in 3D & Gallery Studio"
+                                  className="flex h-10 w-10 shrink-0 flex-col items-center justify-center rounded-lg border border-dashed border-slate-300 bg-slate-50 text-[9px] font-semibold text-slate-500 hover:border-slate-500 hover:text-slate-800"
+                                >
+                                  + Photo
+                                </button>
+                              )}
+                              <div className="min-w-0">
+                                <div className="font-medium text-slate-900">
+                                  {primaryTitle}
+                                  {(() => {
+                                    const attrs = (row.attributes ?? {}) as Record<string, unknown>;
+                                    const pill = attrs.config_pill as string | undefined;
+                                    return pill ? (
+                                      <span className="ml-2 inline-flex rounded-full bg-slate-100 border border-slate-300 px-1.5 py-0.5 text-[9px] font-medium text-slate-800">
+                                        {pill}
+                                      </span>
+                                    ) : null;
+                                  })()}
+                                </div>
+                                {showFactorySubtitle ? (
+                                  <div
+                                    className="text-[11px] text-slate-500"
+                                    data-testid={`product-factory-title-${row.globalSku}`}
+                                  >
+                                    {row.productName}
+                                  </div>
+                                ) : null}
+                                <div className="text-[11px] text-slate-700">{row.collectionLabel}</div>
+                                {needsSpot ? (
+                                  <span
+                                    className="mt-1 inline-flex rounded-full bg-amber-50 border border-amber-300 px-2 py-0.5 text-[10px] font-medium text-amber-950"
+                                    data-testid={`needs-spot-check-${row.globalSku}`}
+                                  >
+                                    Needs Spot-Check
                                   </span>
-                                ) : null;
-                              })()}
-                            </div>
-                            {isAllCapsFactoryTitle(row.productName) ? (
-                              <div
-                                className="text-[11px] text-slate-700"
-                                data-testid={`product-factory-title-${row.globalSku}`}
-                              >
-                                {row.productName}
+                                ) : null}
                               </div>
-                            ) : null}
-                            <div className="text-[11px] text-slate-700">{row.collectionLabel}</div>
-                            {needsSpot ? (
-                              <span
-                                className="mt-1 inline-flex rounded-full bg-amber-50 border border-amber-300 px-2 py-0.5 text-[10px] font-medium text-amber-950"
-                                data-testid={`needs-spot-check-${row.globalSku}`}
-                              >
-                                Needs Spot-Check
-                              </span>
-                            ) : null}
+                            </div>
                           </td>
                           <td className="px-3 py-2.5">
-                            <span className="inline-flex items-center gap-1 whitespace-nowrap font-mono text-xs text-slate-700">
-                              <Lock className="h-3 w-3 text-slate-700" />
-                              {row.globalSku}
-                            </span>
+                            <div className="flex flex-col items-start gap-1">
+                              <span className="inline-flex items-center gap-1 whitespace-nowrap font-mono text-xs text-slate-700">
+                                <Lock className="h-3 w-3 text-slate-700" />
+                                {row.globalSku}
+                              </span>
+                              <button
+                                type="button"
+                                data-testid={`product-katana-pill-${row.globalSku}`}
+                                onClick={() => onOpenProductEdit(row, "katana")}
+                                className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-medium ${
+                                  row.katanaVariantId != null || row.katanaMatchedSku
+                                    ? "border-emerald-300 bg-emerald-50 text-emerald-900 hover:bg-emerald-100"
+                                    : "border-amber-300 bg-amber-50 text-amber-950 hover:bg-amber-100"
+                                }`}
+                                title={
+                                  row.katanaMatchedName
+                                    ? `${row.katanaMatchedName} (#${row.katanaVariantId ?? "—"})`
+                                    : "Click to inspect or change Katana match"
+                                }
+                              >
+                                {row.katanaMatchedSku
+                                  ? `Katana: ${row.katanaMatchedSku}`
+                                  : row.katanaVariantId != null
+                                    ? "Katana Linked"
+                                    : "Link Katana"}
+                              </button>
+                            </div>
                           </td>
                           <td className="px-3 py-2.5 text-xs text-slate-700">
                             {variationsLabel}
@@ -1943,14 +2062,19 @@ export default function EcommerceCertificationPortal({
                               {/* Copy & Price pill */}
                               <button
                                 type="button"
+                                data-testid={`copy-price-pill-${row.globalSku}`}
                                 onClick={() => onOpenProductEdit(row, "title")}
                                 className={`cursor-pointer rounded-full px-2 py-0.5 text-[10px] font-medium border ${
-                                  row.aluminumMsrp || row.aluminumMsrpValue
+                                  hasPrice && hasCopy
                                     ? "bg-emerald-50 border border-emerald-300 text-emerald-900 "
                                     : "bg-amber-50 border border-amber-300 text-amber-950 "
                                 }`}
                               >
-                                {row.aluminumMsrp || row.aluminumMsrpValue ? "Copy & Price ✓" : "Missing Copy/Price"}
+                                {hasPrice && hasCopy
+                                  ? "Copy & Price ✓"
+                                  : hasPrice
+                                    ? "Price ✓ · Add Copy"
+                                    : "Missing Copy/Price"}
                               </button>
                               {/* High-Res Media pill */}
                               <button
@@ -2565,10 +2689,14 @@ export default function EcommerceCertificationPortal({
           apfGroup={apfTargetGroupForFamily(ecommerceFinishBySku(lightboxAsset.sku)?.family ?? "sunbrella")}
           sourceProvenance={
             lightboxAsset.sourceType === "studio_photo"
-              ? `Studio Photo: ${lightboxAsset.sourceFilename ?? "unknown"}`
+              ? `Studio Photo · ${
+                  lightboxAsset.sourceFilename && !/\bunknown\b/i.test(lightboxAsset.sourceFilename)
+                    ? lightboxAsset.sourceFilename
+                    : `${lightboxAsset.sku}.jpg`
+                }`
               : lightboxAsset.sourceType === "synthetic_fallback"
                 ? "Synthetic Fallback"
-                : "—"
+                : `Studio Photo · ${lightboxAsset.sku}.jpg`
           }
           repeatScale={formatFinishRepeatScaleLabel({
             sku: lightboxAsset.sku,
@@ -2618,6 +2746,22 @@ export default function EcommerceCertificationPortal({
             };
             input.click();
           }}
+        />
+      ) : null}
+      {productLightbox ? (
+        <FullResImageLightbox
+          open
+          onClose={() => setProductLightbox(null)}
+          sku={productLightbox.sku}
+          displayName={productLightbox.title}
+          category="Product Photo"
+          apfGroup={productLightbox.collection}
+          sourceProvenance={`Product Gallery · ${productLightbox.sku}`}
+          repeatScale="Product Photo"
+          sha256={null}
+          thumbUrl={productLightbox.imageUrl}
+          fullResUrl={productLightbox.imageUrl}
+          isProductPhoto
         />
       ) : null}
     </div>

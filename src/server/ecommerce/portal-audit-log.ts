@@ -8,10 +8,12 @@ import {
   catalog_ship_profiles,
   ecommerce_finish_assets,
   ecommerce_listings,
+  ecommerce_storefront_addons,
   finished_goods_catalog,
   mia_resolution_items,
   portal_audit_log,
   sku_aliases,
+  sku_mappings,
 } from "@/server/db/schema";
 
 export type PortalActorLabel =
@@ -33,9 +35,10 @@ export type PortalActionType =
   | "media_uploaded"
   | "woo_store_provisioned"
   | "woo_catalog_pushed"
+  | "katana_match_saved"
   | "audit_undo_executed";
 
-export type PortalEntityType = "product" | "finish" | "resolution" | "woo_sync" | "audit";
+export type PortalEntityType = "product" | "finish" | "addon" | "resolution" | "woo_sync" | "audit";
 
 export type PortalAuditActor = {
   email: string | null;
@@ -314,6 +317,68 @@ async function restoreMiaResolution(before: Record<string, unknown>): Promise<vo
   }
 }
 
+async function restoreKatanaMatch(before: Record<string, unknown>): Promise<void> {
+  const db = getDb();
+  const mapping = before.sku_mapping as
+    | {
+        global_sku?: string;
+        katana_variant_id?: number | null;
+        katana_matched_sku?: string | null;
+        katana_matched_name?: string | null;
+        katana_match_locked?: boolean;
+        katana_matched_at?: string | null;
+        katana_matched_by?: string | null;
+      }
+    | undefined;
+  if (mapping?.global_sku) {
+    await db
+      .update(sku_mappings)
+      .set({
+        katana_variant_id: mapping.katana_variant_id ?? null,
+        katana_matched_sku: mapping.katana_matched_sku ?? null,
+        katana_matched_name: mapping.katana_matched_name ?? null,
+        katana_match_locked: Boolean(mapping.katana_match_locked),
+        katana_matched_at: mapping.katana_matched_at ? new Date(mapping.katana_matched_at) : null,
+        katana_matched_by: mapping.katana_matched_by ?? null,
+        updated_at: new Date(),
+      })
+      .where(eq(sku_mappings.global_sku, mapping.global_sku));
+  }
+  const addon = before.storefront_addon as
+    | {
+        addon_sku?: string;
+        katana_variant_id?: number | null;
+        katana_matched_sku?: string | null;
+        katana_matched_name?: string | null;
+      }
+    | undefined;
+  if (addon?.addon_sku) {
+    await db
+      .update(ecommerce_storefront_addons)
+      .set({
+        katana_variant_id: addon.katana_variant_id ?? null,
+        katana_matched_sku: addon.katana_matched_sku ?? null,
+        katana_matched_name: addon.katana_matched_name ?? null,
+        updated_at: new Date(),
+      })
+      .where(eq(ecommerce_storefront_addons.addon_sku, addon.addon_sku));
+  }
+  const aliasesToRemove = (before.aliases_created ?? []) as Array<{
+    alias_sku: string;
+    canonical_sku: string;
+  }>;
+  for (const a of aliasesToRemove) {
+    await db
+      .delete(sku_aliases)
+      .where(
+        and(
+          eq(sku_aliases.alias_sku, a.alias_sku),
+          eq(sku_aliases.canonical_sku, a.canonical_sku),
+        ),
+      );
+  }
+}
+
 /**
  * Atomically restore `before_state` for an audit entry and mark it reverted.
  */
@@ -338,6 +403,7 @@ export async function undoPortalAuditEntry(
   await restoreFinishedGoods(before);
   await restoreFinishAssets(before);
   await restoreMiaResolution(before);
+  await restoreKatanaMatch(before);
 
   // Generic field map: { table, id/sku, fields }
   const generic = before.entity_restore as

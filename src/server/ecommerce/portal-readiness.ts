@@ -10,12 +10,14 @@ import {
   scrubRecordingNotes,
   isLikelyOperatorCustomTitle,
   deriveCleanFamilyTitle,
+  deriveStorefrontDisplayTitle,
 } from "@/server/ecommerce/title-clean";
 import { inferProductArchetype } from "@/server/ecommerce/build-dims";
 
 export type SurfaceProfile =
   | "Cushion + Frame"
   | "Cushion + Pillow + Frame"
+  | "Cushion Fabric Only"
   | "Dekton Tabletop + Frame"
   | "Umbrella Canopy + Frame"
   | "Finish / Hardware Only [Heaters, Lamps, Pool]"
@@ -54,7 +56,11 @@ export function storefrontDisplayTitle(raw: string | null | undefined): string {
   const scrubbed = scrubRecordingNotes(stripFinBracketsFromTitle(raw));
   if (!scrubbed) return "";
   if (isLikelyOperatorCustomTitle(scrubbed)) return scrubbed;
-  return deriveCleanFamilyTitle(scrubbed) || storefrontTitlePreserveAcronyms(scrubbed);
+  return (
+    deriveStorefrontDisplayTitle(scrubbed) ||
+    deriveCleanFamilyTitle(scrubbed) ||
+    storefrontTitlePreserveAcronyms(scrubbed)
+  );
 }
 
 /** Format Variations / Facing cell: Simple vs 2 Vars (-LS / -RS). */
@@ -112,6 +118,8 @@ export function surfaceBadgeFromProfile(profile: SurfaceProfile | null | undefin
       return "Frame";
     case "Cushion + Pillow + Frame":
       return "Pillow";
+    case "Cushion Fabric Only":
+      return "Cushion";
     case "Cushion + Frame":
     default:
       return "Cushion";
@@ -129,6 +137,7 @@ export function inferSurfaceProfile(input: {
   if (
     stored === "Cushion + Frame" ||
     stored === "Cushion + Pillow + Frame" ||
+    stored === "Cushion Fabric Only" ||
     stored === "Dekton Tabletop + Frame" ||
     stored === "Umbrella Canopy + Frame" ||
     stored === "Finish / Hardware Only [Heaters, Lamps, Pool]" ||
@@ -137,6 +146,10 @@ export function inferSurfaceProfile(input: {
     return stored;
   }
   const hay = `${input.productName ?? ""} ${input.collectionLabel ?? ""}`.toUpperCase();
+  // Standalone throw pillows use Cushion Fabric Only (never frame_finish or table_top).
+  if (/\b(?:SQUARE|LUMBAR|THROW)\s+PILLOW\b/.test(hay) && !/\bSOFA\b|\bCHAIR\b|\bLOUNGER\b|\bDAYBED\b/.test(hay)) {
+    return "Cushion Fabric Only";
+  }
   // Umbrellas (CANTILEVER UMBRELLA, etc.)
   if (/\bUMBRELLA\b|\bCANOPY\b/.test(hay)) return "Umbrella Canopy + Frame";
   // Heaters, Lamps & non-cushion pool (KINDLE LIVING HEATER/LAMP, TROPICS pool)
@@ -242,6 +255,7 @@ export function shouldOverwriteLegacyMedia(input: {
 export const SURFACE_PROFILE_OPTIONS: readonly SurfaceProfile[] = [
   "Cushion + Frame",
   "Cushion + Pillow + Frame",
+  "Cushion Fabric Only",
   "Dekton Tabletop + Frame",
   "Umbrella Canopy + Frame",
   "Finish / Hardware Only [Heaters, Lamps, Pool]",

@@ -6,7 +6,7 @@
  * siblings can inherit photos even when the requesting row was not in `rows`.
  */
 
-import { and, eq, inArray, isNotNull, sql } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, or, sql } from "drizzle-orm";
 import { getSupabaseUrl } from "@/lib/supabase-env";
 import { getDb } from "@/server/db/client";
 import {
@@ -20,6 +20,7 @@ import {
 } from "@/server/db/schema";
 import {
   buildInventoryMediaContext,
+  type ExplicitKatanaMatchInput,
   type InventoryMediaContext,
   type InventoryMediaInput,
 } from "@/server/showroom/resolve-inventory-media";
@@ -36,13 +37,45 @@ export function productAssetPublicUrl(storagePath: string): string | null {
     .join("/")}`;
 }
 
-function isUndefinedTableError(error: unknown): boolean {
+function isUndefinedTableOrColumnError(error: unknown, code: "42P01" | "42703"): boolean {
   let cur: unknown = error;
   for (let depth = 0; depth < 4 && cur && typeof cur === "object"; depth += 1) {
-    if ((cur as { code?: unknown }).code === "42P01") return true;
+    if ((cur as { code?: unknown }).code === code) return true;
     cur = (cur as { cause?: unknown }).cause;
   }
   return false;
+}
+
+async function loadExplicitKatanaMatches(
+  db: ReturnType<typeof getDb>,
+): Promise<ExplicitKatanaMatchInput[]> {
+  try {
+    const rows = await db
+      .select({
+        hubSku: sku_mappings.global_sku,
+        katanaVariantId: sku_mappings.katana_variant_id,
+        katanaMatchedSku: sku_mappings.katana_matched_sku,
+        katanaMatchedName: sku_mappings.katana_matched_name,
+        katanaMatchLocked: sku_mappings.katana_match_locked,
+      })
+      .from(sku_mappings)
+      .where(
+        or(
+          eq(sku_mappings.katana_match_locked, true),
+          isNotNull(sku_mappings.katana_matched_sku),
+        ),
+      );
+    return rows.map((r) => ({
+      hubSku: r.hubSku,
+      katanaVariantId: r.katanaVariantId ?? null,
+      katanaMatchedSku: r.katanaMatchedSku ?? null,
+      katanaMatchedName: r.katanaMatchedName ?? null,
+      katanaMatchLocked: Boolean(r.katanaMatchLocked),
+    }));
+  } catch (error: unknown) {
+    if (isUndefinedTableOrColumnError(error, "42703")) return [];
+    throw error;
+  }
 }
 
 async function loadIntakeVendorSkus(
@@ -67,7 +100,7 @@ async function loadIntakeVendorSkus(
   } catch (error: unknown) {
     // finish_intake is created lazily (ensureFinishIntakeTables): only an absent
     // table (Postgres 42P01) means "no vendor codes yet". Everything else surfaces.
-    if (isUndefinedTableError(error)) return [];
+    if (isUndefinedTableOrColumnError(error, "42P01")) return [];
     throw error;
   }
 }
@@ -182,6 +215,7 @@ export async function loadInventoryMediaContext(
     finishes: finishRows,
     intakeVendorSkus: await loadIntakeVendorSkus(db),
     skuAliases: aliasRows,
+    explicitMatches: await loadExplicitKatanaMatches(db),
     listings: listingRows.map((l) => ({
       globalSku: l.globalSku,
       wooSku: l.wooSku,

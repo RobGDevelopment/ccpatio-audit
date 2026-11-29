@@ -1,19 +1,23 @@
 {
-    "phase_id":  "ultraleather-32-and-woo-var-parity",
-    "intent":  "Create FAB-BLA-MOO in Katana (32/32), 4/4 Ultraleather parity \u0026 fix 4 Woo Variable SKU/slug bugs",
+    "phase_id":  "katana-matcher-media-and-sunbrella-remediation",
+    "intent":  "Universal Katana match dropdown, Add-On schema, fix Sunbrella names, broken Lightbox media \u0026 catalog UX",
     "mode":  "edit",
     "base_ref":  "HEAD",
     "allow_dirty_base":  true,
     "override_blast_cap":  true,
-    "expected_blast_radius":  11,
-    "target_test":  "npx vitest run tests/ultraleather-32-and-woo-var-parity.test.ts",
+    "expected_blast_radius":  26,
+    "target_test":  "npx vitest run tests/katana-matcher-media-and-sunbrella-remediation.test.ts",
     "allowed_files":  [
                           ".cursor/phase.lock",
                           ".cursor/session-stamp.json",
                           ".cursor/aar.json",
                           "BUILD_PLAN.md",
+                          "drizzle/",
+                          "supabase/",
                           "scripts/",
                           "src/app/",
+                          "src/components/",
+                          "src/lib/",
                           "src/server/",
                           "tests/"
                       ]

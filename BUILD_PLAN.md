@@ -1,68 +1,48 @@
-# BUILD_PLAN — `ultraleather-32-and-woo-var-parity`
+# BUILD_PLAN — `katana-matcher-media-and-sunbrella-remediation`
 
 **Base:** `HEAD` (dirty allowed)  
 **Mode:** edit (Track 2 locked)  
 **Blast cap override:** true  
-**Expected blast radius:** 11 (QCA excludes `.cursor/aar.json`; `tolerance: 0`)  
-**Target test:** `npx vitest run tests/ultraleather-32-and-woo-var-parity.test.ts`
+**Expected blast radius:** 26 (synced to exact tracked dirty/new count before QCA; excludes `.cursor/aar.json`, `tolerance: 0`)  
+**Target test:** `npx vitest run tests/katana-matcher-media-and-sunbrella-remediation.test.ts`
 
 ## Intent
 
-Create `FAB-BLA-MOO` (Ultraleather Black Moor) in Katana to close 31/32 → **32/32** finish resolution; lock 4/4 Ultraleather uniformity across Hub DB, Katana, and Woo swatch manifests (`family` / `material_group`); and fix the 4 forensic WooCommerce Variable bugs from Strike B (parent vs first-variation `FIN-*` SKU collision, PHP global taxonomy + variation term slugs, 32-swatch live-push pagination/UI loop, and all 7 Build-Dim fields on REST push) — without flipping `DOWNSTREAM_MUTATIONS` or any `*_LEDGER_MODE`.
+Establish additive Katana explicit-match & Storefront Add-On schema (`0066`), build a universal searchable **Katana Matched Item** dropdown (`KatanaMatchPicker`) across Products and Finishes with Priority-0 resolution in Live Stock and `sku-resolver.ts`, remediate scrambled Sunbrella display names and broken Lightbox/thumbnail media, and fix `Needs Review`, ALL-CAPS/`[FIN-...]` titles, throw-pillow profiles, crate/copy readiness pills, drawer scroll/labels, and certified swatch re-cropping.
 
 ## Allowed paths (phase.lock)
 
-`.cursor/phase.lock`, `.cursor/session-stamp.json`, `.cursor/aar.json`, `BUILD_PLAN.md`, `scripts/`, `src/app/`, `src/server/`, `tests/`
+`.cursor/phase.lock`, `.cursor/session-stamp.json`, `.cursor/aar.json`, `BUILD_PLAN.md`, `drizzle/`, `supabase/`, `scripts/`, `src/app/`, `src/components/`, `src/lib/`, `src/server/`, `tests/`
 
 ## Live production guardrails
 
 | Guard | Rule |
 |-------|------|
 | Env / deps | Do **not** edit `.env*` or `package.json`; leave `DOWNSTREAM_MUTATIONS=false` and all `*_LEDGER_MODE=log` untouched |
-| Schema | Additive only; never `drizzle-kit push`, drop, or wipe hub data |
-| Downstream | Operator-authorized Katana material create via script `--confirm` only (does not flip `.env` mutation flags) |
-| Scope | Strike B Variable/pull/ZIP work is on HEAD — remediate forensic SKU/slug/pagination/Build-Dim bugs only |
-| Non-regression | Prior `woo-chunked-variable-sync-and-zip-v13`, `launch-p0-data-ghl-katana-remediation`, `contrast-media-audit-remediation` vitests must stay green |
-
-## Findings in scope
-
-| ID | Workstream |
-|----|------------|
-| 32/32 Ultraleather + manifest family | WS1 — `FAB-BLA-MOO` Katana create + Hub upsert + finish-assets family/material_group |
-| Parent/child SKU collision | WS2.1 — `wooParentContainerSku` contract across REST, pull-feed, PHP |
-| PHP taxonomy + variation slugs | WS2.2 — `wc_create_attribute` + term IDs + single taxonomy key on variations |
-| Swatch push pagination | WS2.3 — cursor `% 100` + portal `while (cursor != null)` |
-| Build-Dim REST parity | WS2.4 — Diameter/Radius, Back Height, Table Height on push |
+| Schema | Additive only (`0066_katana_explicit_match_and_storefront_addons.sql`); never `drizzle-kit push`, drop, or wipe hub data |
+| Downstream | No live Katana/Woo order mutations; storefront/Hub metadata & local media remediation only |
+| Non-regression | Prior `resolve-inventory-media`, `woo-sku-resolver`, `woo-sku-resolver-pglite`, `ultraleather-32-and-woo-var-parity`, `contrast-media-audit-remediation`, `metal-white-ux-undo-log-and-restore`, `catalog-dims-pills-and-mia-resolution` vitests must stay green |
 
 ## Workstreams
 
-### 1. Create `FAB-BLA-MOO` + lock 4/4 Ultraleather uniformity
+### WS1 — Additive Schema (`0066`) + Universal Searchable "Katana Matched Item" Dropdown
+1. `0066_katana_explicit_match_and_storefront_addons.sql` + `src/server/db/schema.ts` + `scripts/ops/apply-katana-matcher-and-addons-migration.ts`: add `katana_matched_sku`, `katana_matched_name`, `katana_match_locked`, `katana_matched_at`, `katana_matched_by` on `sku_mappings`; create `ecommerce_storefront_addons` and seed 6 Day-1 Add-Ons; add `assigned_addons` on `ecommerce_listings`.
+2. `src/server/ecommerce/katana-match-ranking.ts` + `GET /api/ecommerce/katana-candidates` + `saveKatanaExplicitMatchAction` (with `portal_audit_log` undo) + reusable `KatanaMatchPicker.tsx` wired into `PortalProductDrawer.tsx`, `Products` table, and `Finishes` tab rows.
+3. Priority-0 explicit match (`katana_variant_id` + `katana_matched_sku`) in `load-inventory-media-context.ts`, `resolve-inventory-media.ts`, and `sku-resolver.ts`.
 
-1. **`scripts/ops/ensure-ultraleather-katana-uniformity.ts`:** Idempotent (`--dry-run` default / `--confirm` live). Inspect Beacon/Snowcap/Savanna Katana conventions; refuse duplicate if `FAB-BLA-MOO` / aliases already exist; `POST /v1/materials` matching peers; upsert `sku_mappings`, `sku_aliases`, `katana_showroom_snapshot`, `portal_audit_log`.
-2. **Certify 4/4:** All of `FAB-BEA-ULT`, `FAB-SNO-CAP`, `FAB-BLA-MOO`, `FAB-SAV-ULT` have non-null `katana_variant_id`, uniform `ecommerce_finish_assets` (fabric / studio_photo / photoshoot_verified / 2048+512 `?v=sha8` / 6" sample / null pattern repeats).
-3. **`finish-assets.ts` `manifestEntry`:** Emit `family` + `material_group` so Woo `acf_fabric_swatches_json` distinguishes Ultraleather vs Sunbrella.
+### WS2 — Sunbrella Display Names, Provenance, Lightbox Fallback & Product Thumbnails
+1. `scripts/ops/remediate-sunbrella-names-and-broken-media.ts` (`--dry-run` / `--apply`): audit all 32 canonical finishes against `ECOMMERCE_32_FINISHES`, `finish_intake`, `storage.objects`, and local staging; restore canonical display names, clean `source_filename`, `?v=<sha8>` URLs, and run live HTTP checks.
+2. Harden `FullResImageLightbox.tsx` (`fullResUrl` → `thumbUrl` fallback, `?v=<sha8>`, pixel resolution badge, clean provenance without `"unknown"`).
+3. Add `40×40` clickable product thumbnails on `Products` table + visual gallery thumbnails in `PortalProductDrawer.tsx` opening `FullResImageLightbox`.
 
-### 2. Fix 4 forensic WooCommerce Variable bugs
+### WS3 — Catalog, `Needs Review`, Readiness, Pillow & Studio UX Fixes
+1. `MiaResolutionCards.tsx` + `actions.ts` + SSR seeding: `titleA`/`titleB` per option card, same-SKU (`skuA === skuB`) price resolution, `0ms` initial render.
+2. Scrub ALL-CAPS / `[FIN-...]` titles via `deriveStorefrontDisplayTitle` (`title-clean.ts`) and set throw pillows to `"Cushion Fabric Only"` + parcel shipping weights.
+3. Honest `Copy & Price` pill (`Copy & Price ✓` vs `Price ✓ · Add Copy`) and hydrate `catalog_ship_profiles` in `getEcommerceRoster` for true `102/102` Crate Readiness.
+4. `PortalProductDrawer.tsx` scroll-top reset and human Material Slot labels (`Frame Powder Coat`, `Cushion Fabric`, `Tabletop Stone (Dekton)`, `Accent / Welt`); unlock re-cropping & metadata editing on certified swatches in `IntakeMediaStudio.tsx` + `apply-intake-crop.ts`.
 
-1. **SKU contract:** Export `wooParentContainerSku(anchor, isVariable)`; Variable parents use `${ANCHOR}-PARENT`; Simple products own the anchor SKU; thread `parentSku` on pull-feed; PHP lookup by `$parent_sku` not `$anchor`.
-2. **PHP taxonomy:** Auto-create missing global attrs; term IDs on parent; variation attrs use single taxonomy key → term slug (never dual keys).
-3. **Swatch push:** Paginate Woo `/products` with `cursor % 100` offset; portal loops until `cursor == null`.
-4. **Build-Dims:** Read full finished_goods_catalog dim set into `listingBuildAdditionalInformation` for Diameter/Radius, Back Height, Table Height parity with pull-feed.
-
-### 3. Verification
-
-1. Run ensure script `--confirm` + SQL 32/32 + 4/4 Ultraleather uniformity check.
-2. `tests/ultraleather-32-and-woo-var-parity.test.ts` covers manifests, SKU contract, Build-Dims, swatch pagination/UI loop, ZIP PHP.
-3. Target + non-regression Vitests → ALL PASS.
-4. Port 3000 free → `npm run qa:lifecycle` → `exit_code: 0`.
-5. Sync blast radius → `emit.mjs` + `qca.mjs` → **CERTIFIED** (`audit_exit: 0`).
-
-## Acceptance criteria
-
-- Active 32-finish Katana resolution is **32 / 32** (0 unresolved); `FAB-BLA-MOO` exists with Hub mapping + aliases + showroom snapshot.
-- All 4 Ultraleathers emit `family: "ultraleather"`, `material_group: "Ultraleather"`, `sample_width_in: 6`, `?v=<sha8>`.
-- Variable parents never steal `variations[0].sku`; Simple products keep anchor SKU; PHP re-syncs same `-PARENT` idempotently.
-- Global attributes auto-create; variation attrs use taxonomy term slugs only.
-- Swatch live push covers all FIN-* / FIN-*-PARENT pages; portal iterates to completion.
-- Diameter/Radius, Back Height, Table Height populate on REST push Additional Information.
-- Target vitest + `qa:lifecycle` green; QCA CERTIFIED.
+### WS4 — Verification
+1. Apply `0066` migration and run `remediate-sunbrella-names-and-broken-media.ts --apply`.
+2. Write and pass `tests/katana-matcher-media-and-sunbrella-remediation.test.ts` + non-regression Vitests.
+3. Free port 3000 → `npm run qa:lifecycle` → `exit_code: 0`.
+4. Sync `expected_blast_radius`, run `emit.mjs` + `qca.mjs` → `CERTIFIED` (`audit_exit: 0`).

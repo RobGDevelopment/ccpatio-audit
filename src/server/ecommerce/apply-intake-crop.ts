@@ -9,7 +9,7 @@ import { eq } from "drizzle-orm";
 import sharp from "sharp";
 import { getDb } from "@/server/db/client";
 import { revalidateShowroomMedia } from "@/server/showroom/revalidate-showroom-media";
-import { finish_intake } from "@/server/db/schema";
+import { ecommerce_finish_assets, finish_intake } from "@/server/db/schema";
 import {
   ensureFinishIntakeTables,
   getFinishIntakeById,
@@ -97,9 +97,6 @@ export async function applyIntakeCropFromCloud(
   await ensureFinishIntakeTables();
   const current = await getFinishIntakeById(input.id);
   if (!current) return { ok: false, error: "Intake item not found" };
-  if (current.status === "certified") {
-    return { ok: false, error: "Item is already certified — crop is locked" };
-  }
   if (
     input.cropX + input.cropSidePx > input.sourceWidth ||
     input.cropY + input.cropSidePx > input.sourceHeight
@@ -182,6 +179,56 @@ export async function applyIntakeCropFromCloud(
     .returning();
 
   if (!row) return { ok: false, error: "Failed to persist crop URLs" };
+
+  // When re-cropping an already-certified swatch, also propagate to ecommerce_finish_assets + audit log.
+  if (current.status === "certified" && current.canonicalSku) {
+    const [prevAsset] = await db
+      .select({
+        sku: ecommerce_finish_assets.sku,
+        display_name: ecommerce_finish_assets.display_name,
+        texture_2k_url: ecommerce_finish_assets.texture_2k_url,
+        swatch_thumb_url: ecommerce_finish_assets.swatch_thumb_url,
+        texture_sha256: ecommerce_finish_assets.texture_sha256,
+      })
+      .from(ecommerce_finish_assets)
+      .where(eq(ecommerce_finish_assets.sku, current.canonicalSku))
+      .limit(1);
+
+    await db
+      .update(ecommerce_finish_assets)
+      .set({
+        texture_2k_url: textureUrl,
+        swatch_thumb_url: thumbUrl,
+        texture_sha256: cropped.sha256,
+        texture_width_px: 2048,
+        texture_height_px: 2048,
+        updated_at: new Date(),
+      })
+      .where(eq(ecommerce_finish_assets.sku, current.canonicalSku));
+
+    const { writePortalAuditEntry } = await import("@/server/ecommerce/portal-audit-log");
+    await writePortalAuditEntry({
+      actor: { email: null, label: "System" },
+      actionType: "finish_saved",
+      entityType: "finish",
+      entityId: current.canonicalSku,
+      entitySku: current.canonicalSku,
+      summary: `Re-cropped certified swatch ${current.canonicalSku} (?v=${sha8})`,
+      beforeState: prevAsset ? { finish_assets: [prevAsset] } : {},
+      afterState: {
+        finish_assets: [
+          {
+            sku: current.canonicalSku,
+            texture_2k_url: textureUrl,
+            swatch_thumb_url: thumbUrl,
+            texture_sha256: cropped.sha256,
+          },
+        ],
+      },
+      undoable: true,
+    });
+  }
+
   revalidateShowroomMedia();
   return { ok: true, view: toFinishIntakeView(row), source: master.from };
 }

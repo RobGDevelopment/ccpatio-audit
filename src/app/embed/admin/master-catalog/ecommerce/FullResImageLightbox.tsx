@@ -26,6 +26,7 @@ export type FullResImageLightboxProps = {
   sha256: string | null;
   thumbUrl: string | null;
   fullResUrl: string | null;
+  isProductPhoto?: boolean;
   onReplace?: (slot: "thumb" | "texture_2k") => void;
   /** Optional navigation across the active finish list. */
   onPrev?: () => void;
@@ -33,6 +34,16 @@ export type FullResImageLightboxProps = {
   hasPrev?: boolean;
   hasNext?: boolean;
 };
+
+function cacheBustedUrl(url: string | null | undefined, sha256: string | null): string | null {
+  const clean = url?.trim();
+  if (!clean) return null;
+  if (sha256 && !/[?&]v=/i.test(clean) && !clean.startsWith("data:")) {
+    const sep = clean.includes("?") ? "&" : "?";
+    return `${clean}${sep}v=${sha256.slice(0, 8)}`;
+  }
+  return clean;
+}
 
 type ResBadge =
   | { kind: "verified"; w: number; h: number }
@@ -51,6 +62,7 @@ export default function FullResImageLightbox({
   sha256,
   thumbUrl,
   fullResUrl,
+  isProductPhoto = false,
   onReplace,
   onPrev,
   onNext,
@@ -60,6 +72,7 @@ export default function FullResImageLightbox({
   const [mode, setMode] = useState<ViewMode>("fit");
   const [resBadge, setResBadge] = useState<ResBadge>(null);
   const [imgError, setImgError] = useState(false);
+  const [fallbackActive, setFallbackActive] = useState(false);
   const panRef = useRef<HTMLDivElement>(null);
   const dragRef = useRef({
     dragging: false,
@@ -70,7 +83,12 @@ export default function FullResImageLightbox({
     scrollTop: 0,
   });
 
-  const imgSrc = fullResUrl || thumbUrl;
+  const primarySrc = cacheBustedUrl(fullResUrl, sha256);
+  const fallbackSrc = cacheBustedUrl(thumbUrl, sha256);
+  const imgSrc =
+    fallbackActive && fallbackSrc && fallbackSrc !== primarySrc
+      ? fallbackSrc
+      : primarySrc || fallbackSrc;
 
   const handleKeyDown = useCallback(
     (e: KeyboardEvent) => {
@@ -90,8 +108,18 @@ export default function FullResImageLightbox({
   useEffect(() => {
     setResBadge(null);
     setImgError(false);
+    setFallbackActive(false);
     setMode("fit");
-  }, [imgSrc, open, sku]);
+  }, [primarySrc, fallbackSrc, open, sku]);
+
+  function handleImgError() {
+    if (!fallbackActive && fallbackSrc && fallbackSrc !== primarySrc) {
+      setFallbackActive(true);
+      setResBadge(null);
+      return;
+    }
+    setImgError(true);
+  }
 
   useEffect(() => {
     if (mode !== "zoom" || !panRef.current) return;
@@ -108,6 +136,8 @@ export default function FullResImageLightbox({
     const w = img.naturalWidth;
     const h = img.naturalHeight;
     if (w >= 2048 && h >= 2048) {
+      setResBadge({ kind: "verified", w, h });
+    } else if (isProductPhoto && w >= 400 && h >= 400) {
       setResBadge({ kind: "verified", w, h });
     } else {
       setResBadge({ kind: "warning", w, h });
@@ -139,11 +169,16 @@ export default function FullResImageLightbox({
 
   if (!open) return null;
 
+  const cleanProvenance =
+    sourceProvenance && !/\bunknown\b/i.test(sourceProvenance)
+      ? sourceProvenance
+      : `Studio Photo · ${sku}.jpg`;
+
   const META_FIELDS: Array<{ label: string; value: string | null }> = [
     { label: "SKU", value: sku },
     { label: "Category", value: category },
     { label: "APF Group", value: apfGroup },
-    { label: "Provenance", value: sourceProvenance },
+    { label: "Provenance", value: cleanProvenance },
     { label: "Repeat / Scale", value: repeatScale },
     { label: "SHA-256", value: sha256 ? `${sha256.slice(0, 12)}…` : null },
   ];
@@ -171,7 +206,11 @@ export default function FullResImageLightbox({
                 }`}
               >
                 {resBadge.kind === "verified"
-                  ? `Verified: ${resBadge.w} × ${resBadge.h} px`
+                  ? isProductPhoto
+                    ? `${resBadge.w} × ${resBadge.h} px`
+                    : resBadge.w === resBadge.h
+                      ? `${resBadge.w} × ${resBadge.h} px · Verified 1:1`
+                      : `Verified: ${resBadge.w} × ${resBadge.h} px`
                   : `Low-Res: ${resBadge.w} × ${resBadge.h} px`}
               </span>
             ) : null}
@@ -296,7 +335,7 @@ export default function FullResImageLightbox({
                   alt={displayName}
                   className="block h-full w-full object-cover"
                   onLoad={handleImgLoad}
-                  onError={() => setImgError(true)}
+                  onError={handleImgError}
                   draggable={false}
                 />
               ) : mode === "zoom" ? (
@@ -316,7 +355,7 @@ export default function FullResImageLightbox({
                     height={2048}
                     style={{ width: 2048, height: 2048, maxWidth: "none" }}
                     onLoad={handleImgLoad}
-                    onError={() => setImgError(true)}
+                    onError={handleImgError}
                     draggable={false}
                   />
                 </div>

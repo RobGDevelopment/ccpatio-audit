@@ -10,6 +10,7 @@ import {
   ecommerce_listings,
   ecommerce_finish_assets,
   ecommerce_roster_gaps,
+  ecommerce_storefront_addons,
   cad_uploads,
   product_bom,
   product_bom_draft,
@@ -24,6 +25,7 @@ import {
   catalog_ship_profiles,
   product_relations,
   logistics_profiles,
+  katana_showroom_snapshot,
   katana_sync_meta,
   mia_resolution_items,
   sku_aliases,
@@ -462,6 +464,9 @@ export interface EcommerceListing {
   imageUrl: string | null;
   archivedAt: Date | null;
   katanaVariantId: number | null;
+  katanaMatchedSku?: string | null;
+  katanaMatchedName?: string | null;
+  katanaMatchLocked?: boolean;
   wooProductId: string | null;
   syncToWoo: boolean;
   syncToClover: boolean;
@@ -489,6 +494,7 @@ export interface EcommerceListing {
   model3dUploadedBy?: string | null;
   model3dUpdatedAt?: string | null;
   model3dMaterialSlots?: unknown[];
+  galleryImageUrls?: string[];
 }
 
 export interface EcommerceRosterGap {
@@ -529,6 +535,9 @@ interface ListingFields {
   imageUrl: string | null;
   archivedAt: Date | null;
   katanaVariantId: number | null;
+  katanaMatchedSku?: string | null;
+  katanaMatchedName?: string | null;
+  katanaMatchLocked?: boolean;
   wooProductId: string | null;
   syncToWoo: boolean;
   syncToClover: boolean;
@@ -564,6 +573,7 @@ interface ListingFields {
   model3dUploadedBy?: string | null;
   model3dUpdatedAt?: Date | null;
   model3dMaterialSlots?: unknown[] | null;
+  galleryImageUrls?: string[] | null;
 }
 
 /** A null steel MSRP displays as an em dash and sorts last (never "$0.00"). */
@@ -600,6 +610,9 @@ function toListing(r: ListingFields, factory: FactoryReadiness): EcommerceListin
     imageUrl: r.imageUrl,
     archivedAt: r.archivedAt,
     katanaVariantId: r.katanaVariantId,
+    katanaMatchedSku: r.katanaMatchedSku ?? null,
+    katanaMatchedName: r.katanaMatchedName ?? null,
+    katanaMatchLocked: Boolean(r.katanaMatchLocked),
     wooProductId: r.wooProductId,
     syncToWoo: r.syncToWoo,
     syncToClover: r.syncToClover,
@@ -637,6 +650,7 @@ function toListing(r: ListingFields, factory: FactoryReadiness): EcommerceListin
     model3dUploadedBy: r.model3dUploadedBy ?? null,
     model3dUpdatedAt: r.model3dUpdatedAt ? r.model3dUpdatedAt.toISOString() : null,
     model3dMaterialSlots: Array.isArray(r.model3dMaterialSlots) ? r.model3dMaterialSlots : [],
+    galleryImageUrls: Array.isArray(r.galleryImageUrls) ? r.galleryImageUrls : [],
   };
 }
 
@@ -849,9 +863,16 @@ export async function getEcommerceRoster(): Promise<EcommerceRoster> {
         hubLength: finished_goods_catalog.length,
         hubDepth: finished_goods_catalog.depth,
         hubWeight: finished_goods_catalog.weight,
+        shipLengthIn: catalog_ship_profiles.length_in,
+        shipWidthIn: catalog_ship_profiles.width_in,
+        shipHeightIn: catalog_ship_profiles.height_in,
+        shipWeightLb: catalog_ship_profiles.weight_lb,
         hubNaFields: finished_goods_catalog.na_fields,
         imageUrl: finished_goods_catalog.image_url,
         katanaVariantId: sku_mappings.katana_variant_id,
+        katanaMatchedSku: sku_mappings.katana_matched_sku,
+        katanaMatchedName: sku_mappings.katana_matched_name,
+        katanaMatchLocked: sku_mappings.katana_match_locked,
         wooProductId: sku_mappings.woo_product_id,
         syncToWoo: sku_mappings.sync_to_woo,
         syncToClover: sku_mappings.sync_to_clover,
@@ -888,6 +909,7 @@ export async function getEcommerceRoster(): Promise<EcommerceRoster> {
         model3dUploadedBy: ecommerce_listings.model_3d_uploaded_by,
         model3dUpdatedAt: ecommerce_listings.model_3d_updated_at,
         model3dMaterialSlots: ecommerce_listings.model_3d_material_slots,
+        galleryImageUrls: ecommerce_listings.gallery_image_urls,
       })
       .from(ecommerce_listings)
       .innerJoin(
@@ -897,6 +919,10 @@ export async function getEcommerceRoster(): Promise<EcommerceRoster> {
       .leftJoin(
         finished_goods_catalog,
         eq(sku_mappings.global_sku, finished_goods_catalog.global_sku),
+      )
+      .leftJoin(
+        catalog_ship_profiles,
+        eq(sku_mappings.global_sku, catalog_ship_profiles.global_sku),
       )
       .leftJoin(
         third_party_sources,
@@ -942,8 +968,20 @@ export async function getEcommerceRoster(): Promise<EcommerceRoster> {
   const snaps = await batchCompletenessSnapshots(db, itemsForBatch);
 
   const listings: EcommerceListing[] = rows.map((r, idx) => {
+    const cleanDim = (legacyVal: string | null, shipVal: string | null) => {
+      const t = legacyVal?.trim();
+      if (t) return t;
+      if (shipVal == null || shipVal === "") return null;
+      const n = Number(shipVal);
+      if (!Number.isFinite(n) || n <= 0) return null;
+      return n % 1 === 0 ? String(n) : String(Number(n.toFixed(2)));
+    };
     const listing = toListing({ 
       ...r, 
+      hubLength: cleanDim(r.hubLength, r.shipLengthIn),
+      hubDepth: cleanDim(r.hubDepth, r.shipWidthIn),
+      hubHeight: cleanDim(r.hubHeight, r.shipHeightIn),
+      hubWeight: cleanDim(r.hubWeight, r.shipWeightLb),
       hubNaFields: r.hubNaFields || [],
       isWebVisible: Boolean(r.isWebVisible),
       assemblyRequired: Boolean(r.assemblyRequired)
@@ -3403,6 +3441,10 @@ export interface FinishAssetView {
   uploadedBy: string | null;
   updatedAt: string;
   vendorSku: string | null;
+  katanaVariantId?: number | null;
+  katanaMatchedSku?: string | null;
+  katanaMatchedName?: string | null;
+  katanaMatchLocked?: boolean;
 }
 
 function toFinishAssetView(r: Awaited<ReturnType<typeof listFinishAssets>>[number]): FinishAssetView {
@@ -3490,17 +3532,98 @@ export async function listFinishAssetsForPortal(
     const seeded = await seedEcommerceFinishAssets();
     const allRows = await listFinishAssets();
     const rows = filterActiveEcommerceFinishes(allRows);
-    const archivedAssets = allRows
+    const archivedAssetsRaw = allRows
       .filter(
         (r) =>
           isEcommerce32FinishSku(r.sku) &&
           (r.uploaded_by ?? "").toLowerCase() === ECOMMERCE_FINISH_DISABLED_SENTINEL,
-      )
-      .map(toFinishAssetView);
+      );
+
+    // Hydrate Katana Match metadata for every finish row (checking canonical + aliases / STN-DKT bridge).
+    const db = getDb();
+    const { finishSkuLookupKeys } = await import("@/server/ecommerce/katana-ssot-bridge");
+    const lookupKeys = new Set<string>();
+    for (const r of [...rows, ...archivedAssetsRaw]) {
+      for (const k of finishSkuLookupKeys(r.sku)) lookupKeys.add(k);
+    }
+    const keyList = [...lookupKeys];
+    const mapBySku = new Map<
+      string,
+      {
+        katanaVariantId: number | null;
+        katanaMatchedSku: string | null;
+        katanaMatchedName: string | null;
+        katanaMatchLocked: boolean;
+        originalName: string;
+      }
+    >();
+    const snapByVariant = new Map<number, { sku: string; name: string }>();
+    if (keyList.length > 0) {
+      const mappingRows = await db
+        .select({
+          globalSku: sku_mappings.global_sku,
+          originalName: sku_mappings.original_name,
+          katanaVariantId: sku_mappings.katana_variant_id,
+          katanaMatchedSku: sku_mappings.katana_matched_sku,
+          katanaMatchedName: sku_mappings.katana_matched_name,
+          katanaMatchLocked: sku_mappings.katana_match_locked,
+        })
+        .from(sku_mappings)
+        .where(inArray(sku_mappings.global_sku, keyList));
+      for (const m of mappingRows) {
+        mapBySku.set(m.globalSku.trim().toUpperCase(), {
+          katanaVariantId: m.katanaVariantId ?? null,
+          katanaMatchedSku: m.katanaMatchedSku ?? null,
+          katanaMatchedName: m.katanaMatchedName ?? null,
+          katanaMatchLocked: Boolean(m.katanaMatchLocked),
+          originalName: m.originalName,
+        });
+      }
+      const vids = [
+        ...new Set(mappingRows.map((m) => m.katanaVariantId).filter((v): v is number => v != null)),
+      ];
+      if (vids.length > 0) {
+        const snapRows = await db
+          .select({
+            variantId: katana_showroom_snapshot.variant_id,
+            sku: katana_showroom_snapshot.sku,
+            name: katana_showroom_snapshot.name,
+          })
+          .from(katana_showroom_snapshot)
+          .where(inArray(katana_showroom_snapshot.variant_id, vids));
+        for (const s of snapRows) {
+          if (!snapByVariant.has(s.variantId)) {
+            snapByVariant.set(s.variantId, { sku: s.sku, name: s.name });
+          }
+        }
+      }
+    }
+
+    const enrichFinish = (r: (typeof allRows)[number]): FinishAssetView => {
+      const base = toFinishAssetView(r);
+      const keys = finishSkuLookupKeys(r.sku);
+      const direct = mapBySku.get(r.sku.trim().toUpperCase());
+      const hit =
+        (direct && (direct.katanaVariantId != null || direct.katanaMatchedSku))
+          ? direct
+          : keys
+              .map((k) => mapBySku.get(k))
+              .find((m) => m && (m.katanaVariantId != null || m.katanaMatchedSku)) ?? direct;
+      const vid = hit?.katanaVariantId ?? null;
+      const snap = vid != null ? snapByVariant.get(vid) : undefined;
+      return {
+        ...base,
+        katanaVariantId: vid,
+        katanaMatchedSku: hit?.katanaMatchedSku ?? snap?.sku ?? (vid != null ? keys.find((k) => mapBySku.get(k)?.katanaVariantId === vid) ?? null : null),
+        katanaMatchedName: hit?.katanaMatchedName ?? snap?.name ?? hit?.originalName ?? null,
+        katanaMatchLocked: hit?.katanaMatchLocked ?? false,
+      };
+    };
+
     return {
       ok: true,
-      assets: rows.map(toFinishAssetView),
-      archivedAssets,
+      assets: rows.map(enrichFinish),
+      archivedAssets: archivedAssetsRaw.map(enrichFinish),
       seeded: { inserted: seeded.inserted, existing: seeded.existing },
     };
   } catch (error: unknown) {
@@ -3663,6 +3786,62 @@ export async function updateFinishIntakeAction(
   }
   try {
     const view = await updateFinishIntakeMeta(id, parsed.data as FinishIntakePatchInput);
+    if (view.status === "certified" && view.canonicalSku) {
+      const db = getDb();
+      const [existingAsset] = await db
+        .select({
+          sku: ecommerce_finish_assets.sku,
+          display_name: ecommerce_finish_assets.display_name,
+          vendor_sku: ecommerce_finish_assets.vendor_sku,
+          pattern_repeat_w_in: ecommerce_finish_assets.pattern_repeat_w_in,
+          pattern_repeat_h_in: ecommerce_finish_assets.pattern_repeat_h_in,
+        })
+        .from(ecommerce_finish_assets)
+        .where(eq(ecommerce_finish_assets.sku, view.canonicalSku))
+        .limit(1);
+      if (existingAsset) {
+        const assetPatch: Record<string, unknown> = { updated_at: new Date() };
+        if (parsed.data.displayName !== undefined && view.displayName) {
+          assetPatch.display_name = view.displayName;
+        }
+        if (parsed.data.vendorSku !== undefined) {
+          assetPatch.vendor_sku = view.vendorSku;
+        }
+        if (parsed.data.repeatWIn !== undefined) {
+          assetPatch.pattern_repeat_w_in =
+            view.repeatWIn != null ? String(view.repeatWIn) : null;
+        }
+        if (parsed.data.repeatHIn !== undefined) {
+          assetPatch.pattern_repeat_h_in =
+            view.repeatHIn != null ? String(view.repeatHIn) : null;
+        }
+        if (Object.keys(assetPatch).length > 1) {
+          await db
+            .update(ecommerce_finish_assets)
+            .set(assetPatch as never)
+            .where(eq(ecommerce_finish_assets.sku, view.canonicalSku));
+          const { writePortalAuditEntry, resolvePortalActorLabel } = await import(
+            "@/server/ecommerce/portal-audit-log"
+          );
+          await writePortalAuditEntry({
+            actor: {
+              email: session.email,
+              label: resolvePortalActorLabel(session.email, session.name),
+            },
+            actionType: "finish_saved",
+            entityType: "finish",
+            entityId: view.canonicalSku,
+            entitySku: view.canonicalSku,
+            summary: `Updated certified swatch details for ${view.canonicalSku}`,
+            beforeState: { finish_assets: [existingAsset] },
+            afterState: { finish_assets: [assetPatch] },
+            undoable: true,
+          });
+          revalidateShowroomMedia();
+          revalidatePath("/embed/admin/master-catalog");
+        }
+      }
+    }
     return { ok: true, view };
   } catch (error: unknown) {
     return { ok: false, error: error instanceof Error ? error.message : "Could not update intake item" };
@@ -4300,7 +4479,13 @@ export type PortalProductDetail = {
   media: {
     imageUrl: string | null;
     model3dGlbUrl: string | null;
+    model3dPosterUrl?: string | null;
+    galleryImageUrls?: string[];
   };
+  katanaVariantId?: number | null;
+  katanaMatchedSku?: string | null;
+  katanaMatchedName?: string | null;
+  katanaMatchLocked?: boolean;
   spotCheckNote: string | null;
   miaApproved: boolean;
   productArchetype: ProductArchetype;
@@ -4351,6 +4536,12 @@ export async function getPortalProductDetail(
         steelMsrp: ecommerce_listings.steel_msrp,
         imageUrl: finished_goods_catalog.image_url,
         model3dGlbUrl: ecommerce_listings.model_3d_glb_url,
+        model3dPosterUrl: ecommerce_listings.model_3d_poster_url,
+        galleryImageUrls: ecommerce_listings.gallery_image_urls,
+        katanaVariantId: sku_mappings.katana_variant_id,
+        katanaMatchedSku: sku_mappings.katana_matched_sku,
+        katanaMatchedName: sku_mappings.katana_matched_name,
+        katanaMatchLocked: sku_mappings.katana_match_locked,
         attributes: sku_mappings.attributes,
         fgcOverallWidthIn: finished_goods_catalog.overall_width_in,
         fgcOverallDepthIn: finished_goods_catalog.overall_depth_in,
@@ -4458,7 +4649,13 @@ export async function getPortalProductDetail(
           media: {
             imageUrl: hub.imageUrl,
             model3dGlbUrl: hub.model3dGlbUrl ?? null,
+            model3dPosterUrl: hub.model3dPosterUrl ?? null,
+            galleryImageUrls: hub.galleryImageUrls ?? [],
           },
+          katanaVariantId: hub.katanaVariantId ?? null,
+          katanaMatchedSku: hub.katanaMatchedSku ?? null,
+          katanaMatchedName: hub.katanaMatchedName ?? null,
+          katanaMatchLocked: Boolean(hub.katanaMatchLocked),
           spotCheckNote: spotCheckDrawerNote({
             globalSku: hub.globalSku,
             wooSku: hub.wooSku,
@@ -4584,7 +4781,15 @@ export async function getPortalProductDetail(
         media: {
           imageUrl: detailBase.imageUrl,
           model3dGlbUrl: detailBase.model3dGlbUrl,
+          model3dPosterUrl: detailBase.model3dPosterUrl ?? null,
+          galleryImageUrls: Array.isArray(detailBase.galleryImageUrls)
+            ? detailBase.galleryImageUrls
+            : [],
         },
+        katanaVariantId: detailBase.katanaVariantId ?? null,
+        katanaMatchedSku: detailBase.katanaMatchedSku ?? null,
+        katanaMatchedName: detailBase.katanaMatchedName ?? null,
+        katanaMatchLocked: Boolean(detailBase.katanaMatchLocked),
         spotCheckNote: spotCheckDrawerNote({
           globalSku: detailBase.globalSku,
           wooSku: detailBase.wooSku,
@@ -5866,6 +6071,226 @@ export async function verifyQboCredentialsPairAction(): Promise<
   }
 }
 
+/* ───────────────────── Katana Explicit Match Action ───────────────────── */
+
+export async function saveKatanaExplicitMatchAction(input: {
+  hubSku: string;
+  targetKind: "product" | "finish" | "addon";
+  katanaVariantId?: number | null;
+  katanaSku?: string | null;
+  katanaName?: string | null;
+  clear?: boolean;
+  embedToken?: string | null;
+}): Promise<
+  | {
+      ok: true;
+      hubSku: string;
+      katanaVariantId: number | null;
+      katanaMatchedSku: string | null;
+      katanaMatchedName: string | null;
+      katanaMatchLocked: boolean;
+    }
+  | { ok: false; error: string }
+> {
+  const session = await resolvePortalSession(input.embedToken);
+  if (!session) return { ok: false, error: "Unauthorized embed session." };
+
+  const hubSku = input.hubSku.trim().toUpperCase();
+  if (!hubSku) return { ok: false, error: "Hub SKU is required." };
+
+  const isClear = input.clear === true;
+  const katanaSku = isClear ? null : input.katanaSku?.trim().toUpperCase() || null;
+  const katanaName = isClear ? null : input.katanaName?.trim() || null;
+  const katanaVariantId = isClear
+    ? null
+    : input.katanaVariantId != null && Number.isFinite(Number(input.katanaVariantId))
+      ? Number(input.katanaVariantId)
+      : null;
+
+  if (!isClear && (!katanaVariantId || !katanaSku)) {
+    return { ok: false, error: "Select a Katana item (variant ID & SKU required)." };
+  }
+
+  try {
+    const db = getDb();
+
+    // Resolve target sku_mappings row (finishes may map via bridge keys e.g. DKT-AURA ↔ STN-DKT-AUR1.2)
+    let targetMappingSku = hubSku;
+    let [existingMapping] = await db
+      .select({
+        global_sku: sku_mappings.global_sku,
+        katana_variant_id: sku_mappings.katana_variant_id,
+        katana_matched_sku: sku_mappings.katana_matched_sku,
+        katana_matched_name: sku_mappings.katana_matched_name,
+        katana_match_locked: sku_mappings.katana_match_locked,
+        katana_matched_at: sku_mappings.katana_matched_at,
+        katana_matched_by: sku_mappings.katana_matched_by,
+      })
+      .from(sku_mappings)
+      .where(eq(sku_mappings.global_sku, hubSku))
+      .limit(1);
+
+    if (!existingMapping && input.targetKind === "finish") {
+      const { finishSkuLookupKeys } = await import("@/server/ecommerce/katana-ssot-bridge");
+      const keys = finishSkuLookupKeys(hubSku);
+      if (keys.length > 0) {
+        const candidates = await db
+          .select({
+            global_sku: sku_mappings.global_sku,
+            katana_variant_id: sku_mappings.katana_variant_id,
+            katana_matched_sku: sku_mappings.katana_matched_sku,
+            katana_matched_name: sku_mappings.katana_matched_name,
+            katana_match_locked: sku_mappings.katana_match_locked,
+            katana_matched_at: sku_mappings.katana_matched_at,
+            katana_matched_by: sku_mappings.katana_matched_by,
+          })
+          .from(sku_mappings)
+          .where(inArray(sku_mappings.global_sku, keys));
+        if (candidates[0]) {
+          existingMapping = candidates[0];
+          targetMappingSku = candidates[0].global_sku;
+        }
+      }
+    }
+
+    let existingAddon:
+      | {
+          addon_sku: string;
+          katana_variant_id: number | null;
+          katana_matched_sku: string | null;
+          katana_matched_name: string | null;
+        }
+      | undefined;
+    if (input.targetKind === "addon") {
+      const [row] = await db
+        .select({
+          addon_sku: ecommerce_storefront_addons.addon_sku,
+          katana_variant_id: ecommerce_storefront_addons.katana_variant_id,
+          katana_matched_sku: ecommerce_storefront_addons.katana_matched_sku,
+          katana_matched_name: ecommerce_storefront_addons.katana_matched_name,
+        })
+        .from(ecommerce_storefront_addons)
+        .where(eq(ecommerce_storefront_addons.addon_sku, hubSku))
+        .limit(1);
+      existingAddon = row;
+    }
+
+    if (!existingMapping && !existingAddon) {
+      return { ok: false, error: `Hub SKU ${hubSku} was not found in sku_mappings or storefront add-ons.` };
+    }
+
+    const now = new Date();
+    const aliasesCreated: Array<{ alias_sku: string; canonical_sku: string }> = [];
+
+    if (existingMapping) {
+      await db
+        .update(sku_mappings)
+        .set({
+          ...(isClear ? {} : { katana_variant_id: katanaVariantId }),
+          katana_matched_sku: katanaSku,
+          katana_matched_name: katanaName,
+          katana_match_locked: !isClear,
+          katana_matched_at: isClear ? null : now,
+          katana_matched_by: isClear ? null : session.email,
+          updated_at: now,
+          updated_by: session.email,
+        })
+        .where(eq(sku_mappings.global_sku, targetMappingSku));
+    }
+
+    if (existingAddon) {
+      await db
+        .update(ecommerce_storefront_addons)
+        .set({
+          ...(isClear ? {} : { katana_variant_id: katanaVariantId }),
+          katana_matched_sku: katanaSku,
+          katana_matched_name: katanaName,
+          updated_at: now,
+        })
+        .where(eq(ecommerce_storefront_addons.addon_sku, hubSku));
+    }
+
+    // Safely upsert sku_aliases (katanaSku -> targetMappingSku) ONLY when katanaSku is not another active Hub canonical SKU
+    if (!isClear && katanaSku && katanaSku !== targetMappingSku && existingMapping) {
+      const [conflictingCanonical] = await db
+        .select({ global_sku: sku_mappings.global_sku, is_active: sku_mappings.is_active })
+        .from(sku_mappings)
+        .where(eq(sku_mappings.global_sku, katanaSku))
+        .limit(1);
+      if (!conflictingCanonical || !conflictingCanonical.is_active) {
+        const [existingAlias] = await db
+          .select({ alias_sku: sku_aliases.alias_sku, canonical_sku: sku_aliases.canonical_sku })
+          .from(sku_aliases)
+          .where(eq(sku_aliases.alias_sku, katanaSku))
+          .limit(1);
+        if (!existingAlias) {
+          await db
+            .insert(sku_aliases)
+            .values({
+              alias_sku: katanaSku,
+              canonical_sku: targetMappingSku,
+              reason: `katana_explicit_match:${input.targetKind}`,
+            })
+            .onConflictDoNothing();
+          aliasesCreated.push({ alias_sku: katanaSku, canonical_sku: targetMappingSku });
+        }
+      }
+    }
+
+    const { writePortalAuditEntry, resolvePortalActorLabel } = await import(
+      "@/server/ecommerce/portal-audit-log"
+    );
+    await writePortalAuditEntry({
+      actor: {
+        email: session.email,
+        label: resolvePortalActorLabel(session.email, session.name),
+      },
+      actionType: "katana_match_saved",
+      entityType: input.targetKind,
+      entityId: targetMappingSku,
+      entitySku: targetMappingSku,
+      summary: isClear
+        ? `Cleared explicit Katana match lock for ${targetMappingSku}`
+        : `Matched ${targetMappingSku} -> Katana ${katanaSku} (#${katanaVariantId})`,
+      beforeState: {
+        sku_mapping: existingMapping
+          ? {
+              ...existingMapping,
+              katana_matched_at: existingMapping.katana_matched_at?.toISOString() ?? null,
+            }
+          : undefined,
+        storefront_addon: existingAddon,
+        aliases_created: aliasesCreated,
+      },
+      afterState: {
+        hubSku: targetMappingSku,
+        katanaVariantId: isClear ? existingMapping?.katana_variant_id ?? null : katanaVariantId,
+        katanaMatchedSku: katanaSku,
+        katanaMatchedName: katanaName,
+        katanaMatchLocked: !isClear,
+      },
+      undoable: true,
+    });
+
+    revalidateShowroomMedia();
+    revalidatePath("/embed/admin/master-catalog");
+
+    return {
+      ok: true,
+      hubSku: targetMappingSku,
+      katanaVariantId: isClear ? existingMapping?.katana_variant_id ?? null : katanaVariantId,
+      katanaMatchedSku: katanaSku,
+      katanaMatchedName: katanaName,
+      katanaMatchLocked: !isClear,
+    };
+  } catch (error: unknown) {
+    return {
+      ok: false,
+      error: error instanceof Error ? error.message : "Failed to save Katana match",
+    };
+  }
+}
+
 /* ───────────────────── Mia Resolution Queue ───────────────────── */
 
 export type MiaResolutionRow = {
@@ -5878,10 +6303,160 @@ export type MiaResolutionRow = {
   why: string;
   optionA: Record<string, unknown>;
   optionB: Record<string, unknown>;
+  titleA?: string | null;
+  titleB?: string | null;
+  dimsA?: string | null;
+  dimsB?: string | null;
   status: "open" | "resolved" | "dismissed";
   resolvedChoice: string | null;
   createdAt: string;
 };
+
+async function hydrateMiaResolutionRows(
+  rawRows: Array<typeof mia_resolution_items.$inferSelect>,
+): Promise<MiaResolutionRow[]> {
+  if (rawRows.length === 0) return [];
+  const db = getDb();
+  const skus = Array.from(
+    new Set(
+      rawRows
+        .flatMap((r) => [r.sku_a, r.sku_b])
+        .filter((s): s is string => Boolean(s && s.trim()))
+        .map((s) => s.trim().toUpperCase()),
+    ),
+  );
+
+  const listingsBySku = new Map<
+    string,
+    Array<{
+      globalSku: string;
+      wooSku: string | null;
+      productName: string;
+      storefrontDisplayTitle: string | null;
+      aluminumMsrp: string | null;
+      collectionLabel: string;
+    }>
+  >();
+  const mappingNameBySku = new Map<string, string>();
+
+  if (skus.length > 0) {
+    const [listingRows, mappingRows] = await Promise.all([
+      db
+        .select({
+          globalSku: ecommerce_listings.global_sku,
+          wooSku: ecommerce_listings.woo_sku,
+          productName: ecommerce_listings.product_name,
+          storefrontDisplayTitle: ecommerce_listings.storefront_display_title,
+          aluminumMsrp: ecommerce_listings.aluminum_msrp,
+          collectionLabel: ecommerce_listings.collection_label,
+        })
+        .from(ecommerce_listings)
+        .where(
+          and(
+            isNull(ecommerce_listings.archived_at),
+            or(
+              inArray(ecommerce_listings.global_sku, skus),
+              inArray(ecommerce_listings.woo_sku, skus),
+            ),
+          ),
+        ),
+      db
+        .select({
+          sku: sku_mappings.global_sku,
+          originalName: sku_mappings.original_name,
+        })
+        .from(sku_mappings)
+        .where(inArray(sku_mappings.global_sku, skus)),
+    ]);
+
+    for (const l of listingRows) {
+      const k1 = l.globalSku.trim().toUpperCase();
+      const arr1 = listingsBySku.get(k1) ?? [];
+      arr1.push(l);
+      listingsBySku.set(k1, arr1);
+      if (l.wooSku) {
+        const k2 = l.wooSku.trim().toUpperCase();
+        if (k2 !== k1) {
+          const arr2 = listingsBySku.get(k2) ?? [];
+          arr2.push(l);
+          listingsBySku.set(k2, arr2);
+        }
+      }
+    }
+    for (const m of mappingRows) {
+      if (m.originalName?.trim()) {
+        mappingNameBySku.set(m.sku.trim().toUpperCase(), m.originalName.trim());
+      }
+    }
+  }
+
+  const pickOptionContext = (
+    skuRaw: string | null,
+    opt: Record<string, unknown>,
+    otherOpt: Record<string, unknown>,
+  ): { title: string | null; dims: string | null } => {
+    const optTitle = opt.title ?? opt.display_name ?? opt.product_name;
+    const optDims = opt.dimensions ?? opt.dims ?? opt.dimension_label;
+    const sku = skuRaw?.trim().toUpperCase() ?? "";
+    const candidates = sku ? listingsBySku.get(sku) ?? [] : [];
+    const optPrice = Number(opt.aluminum_msrp ?? opt.storefront_msrp ?? opt.msrp ?? opt.price);
+    const otherPrice = Number(
+      otherOpt.aluminum_msrp ?? otherOpt.storefront_msrp ?? otherOpt.msrp ?? otherOpt.price,
+    );
+
+    let matched = candidates[0];
+    if (candidates.length > 1 && Number.isFinite(optPrice)) {
+      const exactPriceMatch = candidates.find(
+        (c) => c.aluminumMsrp != null && Math.abs(Number(c.aluminumMsrp) - optPrice) < 0.02,
+      );
+      if (exactPriceMatch) {
+        matched = exactPriceMatch;
+      } else if (Number.isFinite(otherPrice)) {
+        // When price A was edited (e.g. $599.99 -> $729.99) pick the listing not matching otherPrice
+        const nonOther = candidates.find(
+          (c) => c.aluminumMsrp != null && Math.abs(Number(c.aluminumMsrp) - otherPrice) >= 0.02,
+        );
+        if (nonOther) matched = nonOther;
+      }
+    }
+
+    const rawTitle =
+      (typeof optTitle === "string" && optTitle.trim()) ||
+      matched?.storefrontDisplayTitle?.trim() ||
+      matched?.productName?.trim() ||
+      (sku ? mappingNameBySku.get(sku) : null) ||
+      null;
+    const cleanTitle = rawTitle ? storefrontDisplayTitle(rawTitle) || rawTitle : null;
+    const dims =
+      typeof optDims === "string" && optDims.trim()
+        ? optDims.trim()
+        : null;
+    return { title: cleanTitle, dims };
+  };
+
+  return rawRows.map((r) => {
+    const a = pickOptionContext(r.sku_a, r.option_a, r.option_b);
+    const b = pickOptionContext(r.sku_b, r.option_b, r.option_a);
+    return {
+      id: r.id,
+      conflictType: r.conflict_type,
+      skuA: r.sku_a,
+      skuB: r.sku_b,
+      finishKey: r.finish_key,
+      title: r.title,
+      why: r.why,
+      optionA: r.option_a,
+      optionB: r.option_b,
+      titleA: a.title,
+      titleB: b.title,
+      dimsA: a.dims,
+      dimsB: b.dims,
+      status: r.status,
+      resolvedChoice: r.resolved_choice,
+      createdAt: r.created_at.toISOString(),
+    };
+  });
+}
 
 export async function listOpenMiaResolutions(
   embedToken?: string | null,
@@ -5900,20 +6475,7 @@ export async function listOpenMiaResolutions(
       .limit(100);
     return {
       ok: true,
-      items: rows.map((r) => ({
-        id: r.id,
-        conflictType: r.conflict_type,
-        skuA: r.sku_a,
-        skuB: r.sku_b,
-        finishKey: r.finish_key,
-        title: r.title,
-        why: r.why,
-        optionA: r.option_a,
-        optionB: r.option_b,
-        status: r.status,
-        resolvedChoice: r.resolved_choice,
-        createdAt: r.created_at.toISOString(),
-      })),
+      items: await hydrateMiaResolutionRows(rows),
     };
   } catch (error: unknown) {
     return { ok: false, error: error instanceof Error ? error.message : "Failed to load Mia resolutions" };
@@ -5937,20 +6499,7 @@ export async function listResolvedMiaResolutions(
       .limit(200);
     return {
       ok: true,
-      items: rows.map((r) => ({
-        id: r.id,
-        conflictType: r.conflict_type,
-        skuA: r.sku_a,
-        skuB: r.sku_b,
-        finishKey: r.finish_key,
-        title: r.title,
-        why: r.why,
-        optionA: r.option_a,
-        optionB: r.option_b,
-        status: r.status,
-        resolvedChoice: r.resolved_choice,
-        createdAt: r.created_at.toISOString(),
-      })),
+      items: await hydrateMiaResolutionRows(rows),
     };
   } catch (error: unknown) {
     return { ok: false, error: error instanceof Error ? error.message : "Failed to load resolved Mia resolutions" };
@@ -5984,9 +6533,15 @@ export async function resolveMiaConflict(input: {
         before_snapshot: row.before_snapshot,
       },
       aliases_created: [] as Array<{ alias_sku: string; canonical_sku: string }>,
+      listings: [] as Array<{
+        id: string;
+        global_sku: string;
+        woo_sku: string | null;
+        aluminum_msrp: string | null;
+      }>,
     };
 
-    // Choice C = keep both prices, dismiss alert — no sku_aliases written.
+    // Choice C = keep both prices, dismiss alert — no sku_aliases or price overwrite.
     if (input.choice !== "c") {
       const loserSku = input.choice === "a" ? row.sku_b : row.sku_a;
       const winnerSku = input.choice === "a" ? row.sku_a : row.sku_b;
@@ -6000,6 +6555,53 @@ export async function resolveMiaConflict(input: {
           })
           .onConflictDoNothing();
         beforeSnapshot.aliases_created.push({ alias_sku: loserSku, canonical_sku: winnerSku });
+      }
+
+      const winnerOption = input.choice === "a" ? row.option_a : row.option_b;
+      const chosenPriceRaw =
+        winnerOption?.aluminum_msrp ??
+        winnerOption?.storefront_msrp ??
+        winnerOption?.msrp ??
+        winnerOption?.price;
+      const chosenPrice = Number(chosenPriceRaw);
+      const affectedSkus = Array.from(
+        new Set([winnerSku, loserSku].filter((s): s is string => Boolean(s && s.trim()))),
+      );
+      if (Number.isFinite(chosenPrice) && chosenPrice > 0 && affectedSkus.length > 0) {
+        const matchingListings = await db
+          .select({
+            id: ecommerce_listings.id,
+            global_sku: ecommerce_listings.global_sku,
+            woo_sku: ecommerce_listings.woo_sku,
+            aluminum_msrp: ecommerce_listings.aluminum_msrp,
+          })
+          .from(ecommerce_listings)
+          .where(
+            and(
+              isNull(ecommerce_listings.archived_at),
+              or(
+                inArray(ecommerce_listings.global_sku, affectedSkus),
+                inArray(ecommerce_listings.woo_sku, affectedSkus),
+              ),
+            ),
+          );
+        if (matchingListings.length > 0) {
+          beforeSnapshot.listings = matchingListings;
+          const nextPriceStr = chosenPrice.toFixed(2);
+          await db
+            .update(ecommerce_listings)
+            .set({
+              aluminum_msrp: nextPriceStr,
+              updated_at: new Date(),
+              version: sql`${ecommerce_listings.version} + 1`,
+            })
+            .where(
+              inArray(
+                ecommerce_listings.id,
+                matchingListings.map((m) => m.id),
+              ),
+            );
+        }
       }
     }
 

@@ -6,6 +6,7 @@
  * Postgres instance (POSTGRES_URL).
  */
 import {
+  bigint,
   boolean,
   check,
   index,
@@ -75,6 +76,11 @@ export const sku_mappings = pgTable("sku_mappings", {
   base_cost: numeric("base_cost", { precision: 12, scale: 4 }),
   katana_variant_id: integer("katana_variant_id"),
   katana_material_id: integer("katana_material_id"),
+  katana_matched_sku: text("katana_matched_sku"),
+  katana_matched_name: text("katana_matched_name"),
+  katana_match_locked: boolean("katana_match_locked").notNull().default(false),
+  katana_matched_at: timestamp("katana_matched_at", { withTimezone: true }),
+  katana_matched_by: text("katana_matched_by"),
   woo_product_id: varchar("woo_product_id", { length: 255 }),
   clover_item_id: varchar("clover_item_id", { length: 255 }),
   qbo_item_id: varchar("qbo_item_id", { length: 255 }),
@@ -1570,6 +1576,11 @@ export const ecommerce_listings = pgTable(
     /** Intake certification timestamp (null = not yet certified via Tab 1). */
     media_certified_at: timestamp("media_certified_at", { withTimezone: true }),
     media_certified_by: text("media_certified_by"),
+    /** Storefront Add-Ons assigned to this listing (Strike D schema for Strike E UI/Woo). */
+    assigned_addons: jsonb("assigned_addons")
+      .$type<Array<{ addonSku: string; enabled: boolean; priceOverride?: number | null }>>()
+      .notNull()
+      .default(sql`'[]'::jsonb`),
   },
   (table) => [
     index("ecommerce_listings_global_sku_idx").on(table.global_sku),
@@ -1653,6 +1664,33 @@ export const ecommerce_finish_assets = pgTable(
 export type EcommerceFinishAssetRow = typeof ecommerce_finish_assets.$inferSelect;
 export type EcommerceListingRow = typeof ecommerce_listings.$inferSelect;
 export type EcommerceRosterGapRow = typeof ecommerce_roster_gaps.$inferSelect;
+
+/**
+ * Day-1 Storefront Add-Ons registry (migration 0066).
+ * Links optional WooCommerce add-ons (pillows, covers, cushion cores, umbrella bases)
+ * to Katana variant IDs and applicable product archetypes.
+ */
+export const ecommerce_storefront_addons = pgTable("ecommerce_storefront_addons", {
+  addon_sku: text("addon_sku").primaryKey(),
+  display_name: text("display_name").notNull(),
+  description: text("description").notNull().default(""),
+  price_delta: numeric("price_delta", { precision: 10, scale: 2 })
+    .notNull()
+    .default("0"),
+  applicable_archetypes: jsonb("applicable_archetypes")
+    .$type<string[]>()
+    .notNull()
+    .default(sql`'[]'::jsonb`),
+  katana_variant_id: bigint("katana_variant_id", { mode: "number" }),
+  katana_matched_sku: text("katana_matched_sku"),
+  katana_matched_name: text("katana_matched_name"),
+  image_url: text("image_url"),
+  is_active: boolean("is_active").notNull().default(true),
+  sort_order: integer("sort_order").notNull().default(0),
+  updated_at: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+});
+
+export type EcommerceStorefrontAddonRow = typeof ecommerce_storefront_addons.$inferSelect;
 
 /**
  * Tab 1 Intake & Media Studio — finish photoshoot queue (27 raw studio shoots + ad-hoc uploads).

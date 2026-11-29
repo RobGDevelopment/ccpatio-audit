@@ -1071,7 +1071,7 @@ function FinishStudioDetail({
               onChange={handleCropChange}
               onNaturalSize={(w, h) => setNatural((prev) => (prev?.w === w && prev?.h === h ? prev : { w, h }))}
               onImageLoad={(img) => setLoadedImg(img)}
-              disabled={certified || busy !== null}
+              disabled={busy !== null}
             />
           </div>
         ) : (
@@ -1133,7 +1133,6 @@ function FinishStudioDetail({
           Material class
           <select
             value={materialClass}
-            disabled={certified}
             onChange={(e) => setMaterialClass(e.target.value as MaterialClass | "")}
             data-testid="intake-material-class"
             className={`mt-0.5 ${FIELD}`}
@@ -1150,7 +1149,6 @@ function FinishStudioDetail({
           Storefront display name <span className="text-rose-700">*</span>
           <input
             value={displayName}
-            disabled={certified}
             required
             onChange={(e) => setDisplayName(e.target.value)}
             onBlur={() => setDisplayName((v) => titleCaseStorefront(v))}
@@ -1163,7 +1161,6 @@ function FinishStudioDetail({
           Vendor / Mill SKU
           <input
             value={vendorSku}
-            disabled={certified}
             onChange={(e) => setVendorSku(e.target.value)}
             placeholder="e.g. 5404-0000"
             data-testid="intake-vendor-sku"
@@ -1174,7 +1171,6 @@ function FinishStudioDetail({
           Material Description / Grade
           <textarea
             value={description}
-            disabled={certified}
             maxLength={500}
             rows={3}
             onChange={(e) => setDescription(e.target.value)}
@@ -1191,7 +1187,6 @@ function FinishStudioDetail({
               <button
                 key={mode}
                 type="button"
-                disabled={certified}
                 aria-pressed={patternMode === mode}
                 data-testid={`intake-pattern-${mode}`}
                 onClick={() => setPatternMode(mode)}
@@ -1210,7 +1205,6 @@ function FinishStudioDetail({
                   min={0}
                   step="any"
                   value={repeatW}
-                  disabled={certified}
                   onChange={(e) => setRepeatW(e.target.value)}
                   data-testid="intake-repeat-w"
                   className={`mt-0.5 ${FIELD}`}
@@ -1223,7 +1217,6 @@ function FinishStudioDetail({
                   min={0}
                   step="any"
                   value={repeatH}
-                  disabled={certified}
                   onChange={(e) => setRepeatH(e.target.value)}
                   data-testid="intake-repeat-h"
                   className={`mt-0.5 ${FIELD}`}
@@ -1314,7 +1307,7 @@ function FinishStudioDetail({
           <button
             type="button"
             data-testid="intake-apply-crop"
-            disabled={certified || busy !== null || !rawUrl || !dims}
+            disabled={busy !== null || !rawUrl || !dims}
             onClick={() => void applyCrop()}
             className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
           >
@@ -1323,12 +1316,16 @@ function FinishStudioDetail({
             ) : (
               <Crop className="h-3.5 w-3.5" />
             )}
-            {busy === "crop" ? "Cropping 2048px…" : "Apply Crop"}
+            {busy === "crop"
+              ? "Cropping 2048px…"
+              : certified
+                ? "Re-Crop & Update Certified Swatch"
+                : "Apply Crop"}
           </button>
           <button
             type="button"
             data-testid="intake-save-details"
-            disabled={certified || busy !== null}
+            disabled={busy !== null}
             onClick={() => void saveDetails()}
             className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
           >

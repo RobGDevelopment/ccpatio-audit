@@ -16,7 +16,9 @@ import {
   getExecutiveStackHealthAction,
   listFinishAssetsForPortal,
   listFinishIntakeAction,
+  listOpenMiaResolutions,
   type FinishAssetView,
+  type MiaResolutionRow,
 } from "./actions";
 import type { FinishIntakeView } from "@/server/ecommerce/finish-intake";
 
@@ -56,19 +58,24 @@ export default async function MasterCatalogPage({
   let initialStackLayers: StackLayerPill[] = probeFailedStackLayers("Probing full stack…");
 
   let initialIntake: FinishIntakeView[] = [];
+  let initialMiaResolutions: MiaResolutionRow[] = [];
 
-  const [finishes, stack, intake] = await Promise.all([
+  const [finishes, stack, intake, miaRes] = await Promise.all([
     listFinishAssetsForPortal().catch(() => null),
     getExecutiveStackHealthAction().catch(() => null),
     // Also runs the powder Gray/Beige/Bronze soft-patch. On failure the portal re-fetches
     // client-side and surfaces the error in Tab 1 (initialIntake stays empty).
     listFinishIntakeAction().catch(() => null),
+    listOpenMiaResolutions().catch(() => null),
   ]);
   if (finishes && finishes.ok) {
     initialAssets = finishes.assets;
   }
   if (intake && intake.ok) {
     initialIntake = intake.items;
+  }
+  if (miaRes && miaRes.ok) {
+    initialMiaResolutions = miaRes.items;
   }
   if (stack && stack.ok) {
     initialStackLayers = stack.health.layers;
@@ -84,6 +91,7 @@ export default async function MasterCatalogPage({
         initialAssets={initialAssets}
         initialStackLayers={initialStackLayers}
         initialIntake={initialIntake}
+        initialMiaResolutions={initialMiaResolutions}
       />
     </EmbedSessionProvider>
   );

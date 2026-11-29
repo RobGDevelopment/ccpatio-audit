@@ -1,32 +1,62 @@
 {
-  "phase_id": "ultraleather-32-and-woo-var-parity",
+  "phase_id": "katana-matcher-media-and-sunbrella-remediation",
   "base_ref": "HEAD",
-  "blast_radius": 11,
+  "blast_radius": 26,
   "counts": {
-    "files": 11,
-    "tracked": 9,
-    "untracked": 2,
-    "insertions": 522,
-    "deletions": 201
+    "files": 26,
+    "tracked": 19,
+    "untracked": 7,
+    "insertions": 1720,
+    "deletions": 286
   },
   "files": [
     {
       "status": "??",
-      "path": "scripts/ops/ensure-ultraleather-katana-uniformity.ts",
+      "path": "scripts/ops/apply-katana-matcher-and-addons-migration.ts",
       "insertions": 0,
       "deletions": 0
     },
     {
       "status": "??",
-      "path": "tests/ultraleather-32-and-woo-var-parity.test.ts",
+      "path": "scripts/ops/remediate-sunbrella-names-and-broken-media.ts",
+      "insertions": 0,
+      "deletions": 0
+    },
+    {
+      "status": "??",
+      "path": "src/app/api/ecommerce/katana-candidates/route.ts",
+      "insertions": 0,
+      "deletions": 0
+    },
+    {
+      "status": "??",
+      "path": "src/app/embed/admin/master-catalog/ecommerce/KatanaMatchPicker.tsx",
+      "insertions": 0,
+      "deletions": 0
+    },
+    {
+      "status": "??",
+      "path": "src/server/db/migrations/0066_katana_explicit_match_and_storefront_addons.sql",
+      "insertions": 0,
+      "deletions": 0
+    },
+    {
+      "status": "??",
+      "path": "src/server/ecommerce/katana-match-ranking.ts",
+      "insertions": 0,
+      "deletions": 0
+    },
+    {
+      "status": "??",
+      "path": "tests/katana-matcher-media-and-sunbrella-remediation.test.ts",
       "insertions": 0,
       "deletions": 0
     },
     {
       "status": "M",
       "path": ".cursor/phase.lock",
-      "insertions": 5,
-      "deletions": 6
+      "insertions": 8,
+      "deletions": 4
     },
     {
       "status": "M",
@@ -37,50 +67,115 @@
     {
       "status": "M",
       "path": "BUILD_PLAN.md",
-      "insertions": 34,
-      "deletions": 38
+      "insertions": 29,
+      "deletions": 49
+    },
+    {
+      "status": "M",
+      "path": "src/app/embed/admin/master-catalog/MasterCatalogClient.tsx",
+      "insertions": 5,
+      "deletions": 1
     },
     {
       "status": "M",
       "path": "src/app/embed/admin/master-catalog/actions.ts",
-      "insertions": 97,
-      "deletions": 52
+      "insertions": 636,
+      "deletions": 34
     },
     {
       "status": "M",
       "path": "src/app/embed/admin/master-catalog/ecommerce/EcommerceCertificationPortal.tsx",
-      "insertions": 41,
-      "deletions": 18
+      "insertions": 185,
+      "deletions": 41
     },
     {
       "status": "M",
-      "path": "src/server/assets/finish-assets.ts",
-      "insertions": 21,
+      "path": "src/app/embed/admin/master-catalog/ecommerce/FullResImageLightbox.tsx",
+      "insertions": 45,
+      "deletions": 6
+    },
+    {
+      "status": "M",
+      "path": "src/app/embed/admin/master-catalog/ecommerce/IntakeMediaStudio.tsx",
+      "insertions": 8,
+      "deletions": 11
+    },
+    {
+      "status": "M",
+      "path": "src/app/embed/admin/master-catalog/ecommerce/MiaResolutionCards.tsx",
+      "insertions": 31,
+      "deletions": 9
+    },
+    {
+      "status": "M",
+      "path": "src/app/embed/admin/master-catalog/ecommerce/PortalProductDrawer.tsx",
+      "insertions": 151,
+      "deletions": 11
+    },
+    {
+      "status": "M",
+      "path": "src/app/embed/admin/master-catalog/page.tsx",
+      "insertions": 96,
+      "deletions": 88
+    },
+    {
+      "status": "M",
+      "path": "src/server/db/schema.ts",
+      "insertions": 38,
       "deletions": 0
     },
     {
       "status": "M",
-      "path": "src/server/ecommerce/woo-pull-feed.ts",
-      "insertions": 12,
-      "deletions": 2
+      "path": "src/server/ecommerce/apply-intake-crop.ts",
+      "insertions": 51,
+      "deletions": 4
     },
     {
       "status": "M",
-      "path": "src/server/shipping/woo-shipping-plugin-zip.ts",
-      "insertions": 154,
-      "deletions": 37
+      "path": "src/server/ecommerce/portal-audit-log.ts",
+      "insertions": 67,
+      "deletions": 1
     },
     {
       "status": "M",
-      "path": "src/server/woocommerce/woo-catalog-sync.ts",
-      "insertions": 156,
-      "deletions": 46
+      "path": "src/server/ecommerce/portal-readiness.ts",
+      "insertions": 15,
+      "deletions": 1
+    },
+    {
+      "status": "M",
+      "path": "src/server/ecommerce/title-clean.ts",
+      "insertions": 39,
+      "deletions": 0
+    },
+    {
+      "status": "M",
+      "path": "src/server/showroom/load-inventory-media-context.ts",
+      "insertions": 38,
+      "deletions": 4
+    },
+    {
+      "status": "M",
+      "path": "src/server/showroom/resolve-inventory-media.ts",
+      "insertions": 112,
+      "deletions": 0
+    },
+    {
+      "status": "M",
+      "path": "src/server/woocommerce/sku-resolver.ts",
+      "insertions": 164,
+      "deletions": 20
     }
   ],
   "untracked": [
-    "scripts/ops/ensure-ultraleather-katana-uniformity.ts",
-    "tests/ultraleather-32-and-woo-var-parity.test.ts"
+    "scripts/ops/apply-katana-matcher-and-addons-migration.ts",
+    "scripts/ops/remediate-sunbrella-names-and-broken-media.ts",
+    "src/app/api/ecommerce/katana-candidates/route.ts",
+    "src/app/embed/admin/master-catalog/ecommerce/KatanaMatchPicker.tsx",
+    "src/server/db/migrations/0066_katana_explicit_match_and_storefront_addons.sql",
+    "src/server/ecommerce/katana-match-ranking.ts",
+    "tests/katana-matcher-media-and-sunbrella-remediation.test.ts"
   ],
-  "file_list_sha256": "e98d962cdcae2d8c3719e5f509f201fa58a90f2e318a60fee8cf509a0808fb5a",
+  "file_list_sha256": "57dda70d03b8430e7ce412272e1ac48acd92f3327fbdd01a265d0fd3ef81cd16",
   "notes": "metal-white-ux-undo-log-and-restore: restored FIN-TJM-CHA (Price mismatch: FIN-TJM-CHA siblings (.99 vs .99)) open=6; portal_audit_log+undo; Needs Review confirm+Keep Both; top 5-tab nav; metal-white theme; woo watchouts intact; qa:lifecycle 0; QCA CERTIFIED."
 }
