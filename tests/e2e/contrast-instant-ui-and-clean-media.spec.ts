@@ -42,9 +42,16 @@ test.describe("contrast-instant-ui-and-clean-media", () => {
         page.getByText(/Store Readiness/i),
       ).first(),
     ).toBeVisible({ timeout: 15_000 });
-    const darkPanels = await page
+    // Zero pitch-black cards *inside* the metal-white portal (embed layout shell may still be dark).
+    const darkPanels = await portal
       .locator("[class*='bg-slate-950'], [class*='bg-[#0b0f17]'], [class*='bg-[#111827]']")
-      .count();
+      .evaluateAll((els) =>
+        els.filter((el) => {
+          const s = window.getComputedStyle(el);
+          const r = el.getBoundingClientRect();
+          return s.display !== "none" && s.visibility !== "hidden" && r.width > 0 && r.height > 0;
+        }).length,
+      );
     expect(darkPanels).toBe(0);
 
     // Products → Edit Details opens instantly (no Loading product…)

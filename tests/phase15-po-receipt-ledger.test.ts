@@ -294,7 +294,15 @@ describe("Pure PO receipt ledger & static guards (QA-15.2-01/04/05, QA-R6-03, QA
         "resolveOrCreateQboVendor",
       );
       expect(content, `${rel} contains /vendor?requestid`).not.toContain("/vendor?requestid");
-      expect(content, `${rel} contains DisplayName = `).not.toContain("DisplayName = ");
+      // Vendor auto-create-by-name is banned. Customer DisplayName SELECT lookups in
+      // qbo/client.ts are allowed (Strike L permanent QBO fix).
+      if (!rel.replace(/\\/g, "/").endsWith("server/integrations/qbo/client.ts")) {
+        expect(content, `${rel} contains DisplayName = `).not.toContain("DisplayName = ");
+      } else {
+        expect(content, `${rel} vendor DisplayName create`).not.toMatch(
+          /\/vendor\b[\s\S]{0,200}DisplayName\s*=/,
+        );
+      }
     }
   });
 

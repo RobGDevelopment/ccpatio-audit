@@ -33,6 +33,13 @@ test.describe("stack-live-sync-qbo-dlq drawer close", () => {
     );
     test.skip(!portalVisible, "Embed master-catalog requires valid GHL_EMBED_SECRET");
 
+    // Open Stack Health <details> dropdown before clicking pills.
+    const summary = page.locator("summary").filter({ hasText: "Stack Health" });
+    if (!(await page.getByTestId("executive-stack-health-strip").isVisible().catch(() => false))) {
+      await summary.click();
+    }
+    await expect(page.getByTestId("executive-stack-health-strip")).toBeVisible();
+
     await page.getByTestId("stack-layer-inngest_dlq").click();
     await expect(page.getByTestId("stack-diagnostic-drawer")).toBeVisible();
     await page.getByTestId("stack-drawer-close").click();

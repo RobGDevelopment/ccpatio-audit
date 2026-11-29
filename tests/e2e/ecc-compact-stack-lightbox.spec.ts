@@ -36,6 +36,11 @@ test.describe("ecc-compact-stack-highrez-lightbox-polish", () => {
     );
     test.skip(!portalVisible, "Embed master-catalog requires valid GHL_EMBED_SECRET");
 
+    const summary = page.locator("summary").filter({ hasText: "Stack Health" });
+    if (!(await page.getByTestId("executive-stack-health-strip").isVisible().catch(() => false))) {
+      await summary.click();
+    }
+
     const strip = page.getByTestId("executive-stack-health-strip");
     await expect(strip).toBeVisible();
     const stripBox = await strip.boundingBox();
@@ -62,9 +67,9 @@ test.describe("ecc-compact-stack-highrez-lightbox-polish", () => {
     await expect(page.getByTestId("stack-action-katana-katana_reset_bucket_sync")).toBeVisible();
     await expect(page.getByTestId("stack-action-katana-katana_sync_now")).toBeVisible();
 
-    // KPI Parents while on Tab 1 → Tab 2
+    // Metal-white chrome: KPI strip removed — Products tab is the Tab 2 entry.
     await page.getByTestId("portal-tab-finishes").click();
-    await page.getByTestId("portal-kpi-parents").click();
+    await page.getByTestId("portal-tab-products").click();
     await expect(page.getByTestId("portal-panel-products")).toBeVisible();
 
     await page.getByTestId("portal-tab-finishes").click();

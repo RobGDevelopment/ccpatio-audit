@@ -1,0 +1,510 @@
+/**
+ * Generalized Woo → Hub catalog harvester (Strike M1).
+ * Field groups: descriptions · hero+gallery · 3D · product URLs/slugs.
+ * Fill-empty-only + portal_audit_log.batch_id for 1-click undo.
+ */
+import { and, eq, inArray, isNull, or, sql } from "drizzle-orm";
+import { getDb } from "@/server/db/client";
+import {
+  ecommerce_listings,
+  finished_goods_catalog,
+  portal_audit_log,
+} from "@/server/db/schema";
+import {
+  createHarvestWooFetch,
+  runWooHarvest3d,
+  type Harvest3dMode,
+  type Harvest3dResult,
+} from "@/server/ecommerce/woo-harvest-3d";
+import {
+  canAutoFillWooMatch,
+  pickBestWooMatch,
+  type HubMatchTarget,
+  type WooMatchCandidate,
+} from "@/server/ecommerce/woo-sku-matcher";
+import {
+  createPortalAuditBatchId,
+  writePortalAuditEntry,
+  type PortalAuditActor,
+} from "@/server/ecommerce/portal-audit-log";
+import {
+  parseProducts,
+  type ProductHit,
+  type WooProvisionFetch,
+} from "@/server/ecommerce/woo-store-provisioner";
+
+export type HarvestFieldGroup =
+  | "descriptions"
+  | "gallery"
+  | "models_3d"
+  | "slugs";
+
+export type HarvestCatalogMode = Harvest3dMode;
+
+export type HarvestCatalogDiff = {
+  sku: string;
+  field: string;
+  before: unknown;
+  after: unknown;
+  confidence: number;
+  reason: string;
+  action: "would_update" | "updated" | "skipped_hub_has_value" | "skipped_locked" | "skipped_low_confidence";
+};
+
+export type HarvestCatalogResult = {
+  ok: boolean;
+  mode: HarvestCatalogMode;
+  batchId: string | null;
+  fillEmptyOnly: true;
+  fieldGroups: HarvestFieldGroup[];
+  scanned: number;
+  diffs: HarvestCatalogDiff[];
+  wouldUpdate: number;
+  updated: number;
+  skipped: number;
+  errors: string[];
+  /** Backward-compatible 3D/image harvest summary when models_3d/gallery requested. */
+  legacy3d?: Harvest3dResult;
+};
+
+const ALL_GROUPS: HarvestFieldGroup[] = [
+  "descriptions",
+  "gallery",
+  "models_3d",
+  "slugs",
+];
+
+function isBlankText(v: unknown): boolean {
+  if (v == null) return true;
+  if (Array.isArray(v)) return v.length === 0;
+  return String(v).trim() === "";
+}
+
+function stripHtml(raw: string): string {
+  return raw
+    .replace(/\[\/?[\w\-]+[^\]]*\]/g, " ")
+    .replace(/<script[\s\S]*?<\/script>/gi, " ")
+    .replace(/<style[\s\S]*?<\/style>/gi, " ")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/&nbsp;/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function productToCandidate(p: ProductHit): WooMatchCandidate {
+  return {
+    sku: p.sku || null,
+    slug: (p as { slug?: string }).slug ?? null,
+    name: p.name || null,
+    collection: null,
+    lengthIn: null,
+    depthIn: null,
+  };
+}
+
+async function paginateWooProducts(fetchFn: WooProvisionFetch): Promise<ProductHit[]> {
+  const out: ProductHit[] = [];
+  const seen = new Set<number>();
+  for (let page = 1; page <= 10; page += 1) {
+    const res = await fetchFn(`/products?status=any&per_page=100&page=${page}`);
+    if (!res.ok) break;
+    const rows = parseProducts(res.json);
+    for (const p of rows) {
+      if (seen.has(p.id)) continue;
+      seen.add(p.id);
+      out.push(p);
+    }
+    if (rows.length < 100) break;
+  }
+  return out;
+}
+
+async function loadActiveListings(): Promise<
+  Array<{
+    id: string;
+    global_sku: string;
+    woo_sku: string | null;
+    product_name: string | null;
+    collection_label: string | null;
+    marketing_description: string | null;
+    slug: string | null;
+    product_url: string | null;
+    gallery_image_urls: unknown;
+    model_3d_glb_url: string | null;
+    model_3d_usdz_url: string | null;
+    operator_locked_fields: string[] | null;
+    catalog_image_url: string | null;
+  }>
+> {
+  const db = getDb();
+  const rows = await db
+    .select({
+      id: ecommerce_listings.id,
+      global_sku: ecommerce_listings.global_sku,
+      woo_sku: ecommerce_listings.woo_sku,
+      product_name: ecommerce_listings.product_name,
+      collection_label: ecommerce_listings.collection_label,
+      marketing_description: ecommerce_listings.marketing_description,
+      slug: ecommerce_listings.slug,
+      product_url: ecommerce_listings.product_url,
+      gallery_image_urls: ecommerce_listings.gallery_image_urls,
+      model_3d_glb_url: ecommerce_listings.model_3d_glb_url,
+      model_3d_usdz_url: ecommerce_listings.model_3d_usdz_url,
+      operator_locked_fields: ecommerce_listings.operator_locked_fields,
+      catalog_image_url: finished_goods_catalog.image_url,
+    })
+    .from(ecommerce_listings)
+    .leftJoin(
+      finished_goods_catalog,
+      eq(finished_goods_catalog.global_sku, ecommerce_listings.global_sku),
+    )
+    .where(isNull(ecommerce_listings.archived_at));
+  return rows.map((r) => ({
+    ...r,
+    operator_locked_fields: (r.operator_locked_fields as string[] | null) ?? [],
+  }));
+}
+
+/** SKUs that have a prior human portal edit for a given field — hard locked. */
+export async function loadPortalEditedFieldLocks(): Promise<Set<string>> {
+  const db = getDb();
+  const rows = await db
+    .select({
+      sku: portal_audit_log.entity_sku,
+      action: portal_audit_log.action_type,
+      after: portal_audit_log.after_state,
+    })
+    .from(portal_audit_log)
+    .where(
+      and(
+        sql`${portal_audit_log.entity_sku} IS NOT NULL`,
+        or(
+          eq(portal_audit_log.action_type, "product_saved"),
+          eq(portal_audit_log.action_type, "mia_resolution_applied"),
+          eq(portal_audit_log.action_type, "media_uploaded"),
+        ),
+      ),
+    )
+    .limit(5000);
+  const locks = new Set<string>();
+  for (const row of rows) {
+    const sku = (row.sku ?? "").trim().toUpperCase();
+    if (!sku) continue;
+    const after = (row.after ?? {}) as Record<string, unknown>;
+    for (const field of Object.keys(after)) {
+      if (field && field !== "updated_at") locks.add(`${sku}::${field}`);
+    }
+  }
+  return locks;
+}
+
+function isFieldLocked(
+  locks: Set<string>,
+  sku: string,
+  field: string,
+  operatorLocked: string[] | null | undefined,
+): boolean {
+  const upper = sku.toUpperCase();
+  if (locks.has(`${upper}::${field}`)) return true;
+  if (Array.isArray(operatorLocked) && operatorLocked.includes(field)) return true;
+  return false;
+}
+
+export async function runWooHarvestCatalog(input: {
+  mode: HarvestCatalogMode;
+  fieldGroups?: HarvestFieldGroup[];
+  fillEmptyOnly?: boolean;
+  actor?: PortalAuditActor;
+}): Promise<HarvestCatalogResult> {
+  const mode: HarvestCatalogMode = input.mode === "apply" ? "apply" : "dry_run";
+  const fillEmptyOnly = true; // hard-locked ON
+  const fieldGroups =
+    input.fieldGroups && input.fieldGroups.length > 0
+      ? input.fieldGroups
+      : ALL_GROUPS;
+  const actor: PortalAuditActor = input.actor ?? {
+    email: "system@ccpatio.com",
+    label: "System",
+  };
+  const errors: string[] = [];
+  const diffs: HarvestCatalogDiff[] = [];
+  const batchId = mode === "apply" ? createPortalAuditBatchId() : null;
+
+  let products: ProductHit[] = [];
+  try {
+    const fetchFn = await createHarvestWooFetch();
+    products = await paginateWooProducts(fetchFn);
+  } catch (err) {
+    errors.push(err instanceof Error ? err.message : String(err));
+  }
+
+  const listings = await loadActiveListings();
+  const locks = await loadPortalEditedFieldLocks();
+  const candidates: WooMatchCandidate[] = products.map(productToCandidate);
+
+  let wouldUpdate = 0;
+  let updated = 0;
+  let skipped = 0;
+
+  for (const listing of listings) {
+    const target: HubMatchTarget = {
+      globalSku: listing.global_sku,
+      wooSku: listing.woo_sku,
+      slug: listing.slug,
+      productName: listing.product_name,
+      collectionLabel: listing.collection_label,
+    };
+    const match = pickBestWooMatch(target, candidates);
+    if (!canAutoFillWooMatch(match) || !match.candidate) {
+      continue;
+    }
+    const woo = products.find(
+      (p) =>
+        String(p.sku ?? "").toUpperCase() ===
+          String(match.candidate?.sku ?? "").toUpperCase() ||
+        normalizeSlug(p.name) === normalizeSlug(match.candidate?.name),
+    );
+    if (!woo) continue;
+
+    // Descriptions
+    if (fieldGroups.includes("descriptions")) {
+      const desc = stripHtml(
+        String(
+          (woo as { description?: string }).description ??
+            (woo as { short_description?: string }).short_description ??
+            "",
+        ),
+      );
+      if (
+        desc &&
+        isBlankText(listing.marketing_description) &&
+        !isFieldLocked(
+          locks,
+          listing.global_sku,
+          "marketing_description",
+          listing.operator_locked_fields,
+        )
+      ) {
+        const action =
+          mode === "apply" ? ("updated" as const) : ("would_update" as const);
+        diffs.push({
+          sku: listing.global_sku,
+          field: "marketing_description",
+          before: listing.marketing_description,
+          after: desc,
+          confidence: match.confidence,
+          reason: match.reason,
+          action,
+        });
+        if (mode === "dry_run") wouldUpdate += 1;
+        else {
+          const db = getDb();
+          await db
+            .update(ecommerce_listings)
+            .set({
+              marketing_description: desc,
+              updated_at: new Date(),
+            })
+            .where(
+              and(
+                eq(ecommerce_listings.id, listing.id),
+                sql`coalesce(trim(${ecommerce_listings.marketing_description}), '') = ''`,
+              ),
+            );
+          await writePortalAuditEntry({
+            actor,
+            actionType: "woo_harvest_applied",
+            entityType: "product",
+            entityId: listing.id,
+            entitySku: listing.global_sku,
+            summary: `Harvested marketing_description for ${listing.global_sku}`,
+            beforeState: { marketing_description: listing.marketing_description },
+            afterState: { marketing_description: desc },
+            batchId,
+          });
+          updated += 1;
+        }
+      } else if (desc && !isBlankText(listing.marketing_description)) {
+        skipped += 1;
+        diffs.push({
+          sku: listing.global_sku,
+          field: "marketing_description",
+          before: listing.marketing_description,
+          after: desc,
+          confidence: match.confidence,
+          reason: "hub_has_value",
+          action: "skipped_hub_has_value",
+        });
+      }
+    }
+
+    // Gallery URLs (fill empty array only)
+    if (fieldGroups.includes("gallery")) {
+      const wooImages = (woo as unknown as { images?: Array<{ src?: string }> }).images;
+      const gallery = Array.isArray(wooImages)
+        ? wooImages
+            .map((i) => (i.src ?? "").trim())
+            .filter((u) => /^https?:\/\//i.test(u))
+        : [];
+      const existingGallery = Array.isArray(listing.gallery_image_urls)
+        ? (listing.gallery_image_urls as string[])
+        : [];
+      if (
+        gallery.length >= 2 &&
+        existingGallery.length === 0 &&
+        !isFieldLocked(
+          locks,
+          listing.global_sku,
+          "gallery_image_urls",
+          listing.operator_locked_fields,
+        )
+      ) {
+        const action =
+          mode === "apply" ? ("updated" as const) : ("would_update" as const);
+        diffs.push({
+          sku: listing.global_sku,
+          field: "gallery_image_urls",
+          before: existingGallery,
+          after: gallery,
+          confidence: match.confidence,
+          reason: match.reason,
+          action,
+        });
+        if (mode === "dry_run") wouldUpdate += 1;
+        else {
+          const db = getDb();
+          await db
+            .update(ecommerce_listings)
+            .set({
+              gallery_image_urls: gallery,
+              updated_at: new Date(),
+            })
+            .where(eq(ecommerce_listings.id, listing.id));
+          if (isBlankText(listing.catalog_image_url) && gallery[0]) {
+            await db
+              .update(finished_goods_catalog)
+              .set({
+                image_url: gallery[0],
+                updated_at: new Date(),
+                updated_by: "woo-harvest-catalog",
+              })
+              .where(
+                and(
+                  eq(finished_goods_catalog.global_sku, listing.global_sku),
+                  sql`coalesce(trim(${finished_goods_catalog.image_url}), '') = ''`,
+                ),
+              );
+          }
+          await writePortalAuditEntry({
+            actor,
+            actionType: "woo_harvest_applied",
+            entityType: "product",
+            entityId: listing.id,
+            entitySku: listing.global_sku,
+            summary: `Harvested gallery (${gallery.length}) for ${listing.global_sku}`,
+            beforeState: {
+              gallery_image_urls: existingGallery,
+              image_url: listing.catalog_image_url,
+            },
+            afterState: {
+              gallery_image_urls: gallery,
+              image_url: listing.catalog_image_url || gallery[0],
+            },
+            batchId,
+          });
+          updated += 1;
+        }
+      }
+    }
+
+    // Slugs / product URLs
+    if (fieldGroups.includes("slugs")) {
+      const wooSlug = String(
+        (woo as { slug?: string }).slug ?? "",
+      )
+        .trim()
+        .toLowerCase();
+      if (
+        wooSlug &&
+        isBlankText(listing.slug) &&
+        !isFieldLocked(locks, listing.global_sku, "slug", listing.operator_locked_fields)
+      ) {
+        const action =
+          mode === "apply" ? ("updated" as const) : ("would_update" as const);
+        diffs.push({
+          sku: listing.global_sku,
+          field: "slug",
+          before: listing.slug,
+          after: wooSlug,
+          confidence: match.confidence,
+          reason: match.reason,
+          action,
+        });
+        if (mode === "dry_run") wouldUpdate += 1;
+        else {
+          const db = getDb();
+          await db
+            .update(ecommerce_listings)
+            .set({ slug: wooSlug, updated_at: new Date() })
+            .where(
+              and(
+                eq(ecommerce_listings.id, listing.id),
+                sql`coalesce(trim(${ecommerce_listings.slug}), '') = ''`,
+              ),
+            );
+          await writePortalAuditEntry({
+            actor,
+            actionType: "woo_harvest_applied",
+            entityType: "product",
+            entityId: listing.id,
+            entitySku: listing.global_sku,
+            summary: `Harvested slug for ${listing.global_sku}`,
+            beforeState: { slug: listing.slug },
+            afterState: { slug: wooSlug },
+            batchId,
+          });
+          updated += 1;
+        }
+      }
+    }
+  }
+
+  let legacy3d: Harvest3dResult | undefined;
+  if (fieldGroups.includes("models_3d") || fieldGroups.includes("gallery")) {
+    try {
+      legacy3d = await runWooHarvest3d({ mode });
+      if (mode === "dry_run") {
+        wouldUpdate += (legacy3d.wouldUpdate ?? 0) + (legacy3d.imagesWouldUpdate ?? 0);
+      } else {
+        updated += (legacy3d.updated ?? 0) + (legacy3d.imagesUpdated ?? 0);
+      }
+    } catch (err) {
+      errors.push(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  void fillEmptyOnly;
+  void inArray;
+
+  return {
+    ok: errors.length === 0,
+    mode,
+    batchId,
+    fillEmptyOnly: true,
+    fieldGroups,
+    scanned: products.length,
+    diffs,
+    wouldUpdate,
+    updated,
+    skipped,
+    errors,
+    legacy3d,
+  };
+}
+
+function normalizeSlug(value: string | null | undefined): string {
+  return String(value ?? "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-|-$/g, "");
+}

@@ -42,7 +42,10 @@ export type PortalActionType =
   | "katana_match_saved"
   | "storefront_addon_saved"
   | "storefront_addon_bulk_applied"
-  | "audit_undo_executed";
+  | "catalog_hydrate_applied"
+  | "woo_harvest_applied"
+  | "audit_undo_executed"
+  | "audit_batch_undo_executed";
 
 export type PortalEntityType =
   | "product"
@@ -69,6 +72,8 @@ export type WritePortalAuditInput = {
   beforeState?: Record<string, unknown>;
   afterState?: Record<string, unknown>;
   undoable?: boolean;
+  /** Shared UUID so hydrate / harvest runs undo in one click. */
+  batchId?: string | null;
 };
 
 const EMAIL_LABELS: Array<{ match: RegExp; label: PortalActorLabel }> = [
@@ -122,10 +127,16 @@ export async function writePortalAuditEntry(
       before_state: input.beforeState ?? {},
       after_state: input.afterState ?? {},
       undoable: input.undoable !== false,
+      batch_id: input.batchId ?? null,
     })
     .returning({ id: portal_audit_log.id });
   if (!row) throw new Error("Failed to write portal_audit_log");
   return { id: row.id };
+}
+
+/** Generate a shared batch_id for fill-blank hydrate / Woo harvest applies. */
+export function createPortalAuditBatchId(): string {
+  return crypto.randomUUID();
 }
 
 export type PortalAuditListFilters = {
@@ -175,6 +186,7 @@ export async function listPortalAuditEntries(filters: PortalAuditListFilters = {
     undoable: r.undoable && !r.reverted_at,
     revertedAt: r.reverted_at?.toISOString() ?? null,
     revertedBy: r.reverted_by,
+    batchId: r.batch_id ?? null,
   }));
 }
 
@@ -207,6 +219,9 @@ async function restoreListings(before: Record<string, unknown>): Promise<void> {
       "model_3d_glb_url",
       "model_3d_usdz_url",
       "assigned_addons",
+      "gallery_image_urls",
+      "slug",
+      "product_url",
     ] as const) {
       if (key in row) patch[key] = row[key];
     }
@@ -270,6 +285,8 @@ async function restoreFinishedGoods(before: Record<string, unknown>): Promise<vo
       "seat_height_in",
       "diameter_in",
       "net_weight_lbs",
+      "image_url",
+      "description",
     ]) {
       if (key in row) patch[key] = row[key];
     }
@@ -296,6 +313,7 @@ async function restoreFinishAssets(before: Record<string, unknown>): Promise<voi
       "swatch_url",
       "quality_status",
       "source_type",
+      "vendor_sku",
     ]) {
       if (key in row) patch[key] = row[key];
     }
@@ -479,14 +497,69 @@ export async function undoPortalAuditEntry(
 
   const before = (entry.before_state ?? {}) as Record<string, unknown>;
 
-  await restoreListings(before);
-  await restoreShipProfiles(before);
-  await restoreFinishedGoods(before);
-  await restoreFinishAssets(before);
-  await restoreMiaResolution(before);
-  await restoreKatanaMatch(before);
-  await restoreStorefrontAddons(before);
-  await restoreCreatedFamilyVariants(before);
+  // Strike M1 hydrate/harvest writes flat field maps keyed by column name.
+  // Normalize into the array shapes the restore helpers already understand.
+  const normalized: Record<string, unknown> = { ...before };
+  if (
+    entry.entity_sku &&
+    !Array.isArray(before.listings) &&
+    !Array.isArray(before.ecommerce_listings)
+  ) {
+    const listingKeys = [
+      "marketing_description",
+      "gallery_image_urls",
+      "slug",
+      "product_url",
+      "model_3d_glb_url",
+      "model_3d_usdz_url",
+      "aluminum_msrp",
+      "assigned_addons",
+    ] as const;
+    if (listingKeys.some((k) => k in before)) {
+      normalized.listings = [
+        {
+          id: entry.entity_id,
+          global_sku: entry.entity_sku,
+          ...Object.fromEntries(
+            listingKeys.filter((k) => k in before).map((k) => [k, before[k]]),
+          ),
+        },
+      ];
+    }
+    if ("image_url" in before || "description" in before) {
+      normalized.finished_goods = [
+        {
+          global_sku: entry.entity_sku,
+          ...( "image_url" in before ? { image_url: before.image_url } : {}),
+          ...( "description" in before ? { description: before.description } : {}),
+        },
+      ];
+    }
+    if ("vendor_sku" in before) {
+      normalized.finish_assets = [
+        { sku: entry.entity_sku, vendor_sku: before.vendor_sku },
+      ];
+    }
+    if ("katana_variant_id" in before || "attributes" in before) {
+      const db = getDb();
+      const patch: Record<string, unknown> = { updated_at: new Date() };
+      if ("katana_variant_id" in before) patch.katana_variant_id = before.katana_variant_id;
+      if ("attributes" in before) patch.attributes = before.attributes;
+      await db
+        .update(sku_mappings)
+        .set(patch as never)
+        .where(eq(sku_mappings.global_sku, entry.entity_sku));
+    }
+  }
+
+  await restoreListings(normalized);
+  await restoreShipProfiles(normalized);
+  await restoreFinishedGoods(normalized);
+  await restoreFinishAssets(normalized);
+  await restoreMiaResolution(normalized);
+  await restoreKatanaMatch(normalized);
+  await restoreStorefrontAddons(normalized);
+  await restoreCreatedFamilyVariants(normalized);
 
   const policySnapshot = before.partner_portal_policy as
     | {
@@ -545,6 +618,53 @@ export async function undoPortalAuditEntry(
   });
 
   return { ok: true };
+}
+
+/**
+ * Undo every undoable, non-reverted audit row sharing `batchId` (newest first).
+ * Restores each entry's `before_state` via `undoPortalAuditEntry`.
+ */
+export async function undoPortalAuditBatch(
+  batchId: string,
+  actor: PortalAuditActor,
+): Promise<{ ok: true; undone: number } | { ok: false; error: string; undone: number }> {
+  const clean = (batchId ?? "").trim();
+  if (!clean) return { ok: false, error: "batch_id is required.", undone: 0 };
+  const db = getDb();
+  const rows = await db
+    .select({ id: portal_audit_log.id })
+    .from(portal_audit_log)
+    .where(
+      and(
+        eq(portal_audit_log.batch_id, clean),
+        eq(portal_audit_log.undoable, true),
+        isNull(portal_audit_log.reverted_at),
+      ),
+    )
+    .orderBy(desc(portal_audit_log.created_at));
+
+  let undone = 0;
+  for (const row of rows) {
+    const result = await undoPortalAuditEntry(row.id, actor);
+    if (result.ok) undone += 1;
+  }
+
+  await writePortalAuditEntry({
+    actor,
+    actionType: "audit_batch_undo_executed",
+    entityType: "audit",
+    entityId: clean,
+    summary: `Undid batch ${clean} (${undone} entries)`,
+    beforeState: { batch_id: clean, entry_count: rows.length },
+    afterState: { undone },
+    undoable: false,
+    batchId: clean,
+  });
+
+  if (rows.length === 0) {
+    return { ok: false, error: "No undoable entries for this batch_id.", undone: 0 };
+  }
+  return { ok: true, undone };
 }
 
 export {

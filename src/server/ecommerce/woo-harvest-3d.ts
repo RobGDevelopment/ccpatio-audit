@@ -4,6 +4,9 @@
  * - Photos: finished_goods_catalog.image_url (the showroom / portal image SSOT), empty
  *   unlocked field only, matched through the FIN-* listing's global_sku.
  * Non-destructive: never overwrites locked/non-empty Hub values.
+ *
+ * Strike M1: generalized field-group harvest (Copy + Gallery + 3D + Slugs) lives in
+ * `woo-harvest-catalog.ts` and re-uses `runWooHarvest3d` for the 3D/hero path.
  */
 
 import { and, eq, inArray, isNull, or, sql } from "drizzle-orm";

@@ -47,7 +47,10 @@ test.describe("woocommerce payload pricing integrity", () => {
       await expect(page.getByTestId("pending-commit-bar")).toHaveCount(0);
     }
 
-    await expect(page.getByTestId("portal-readiness-archived")).toBeVisible();
+    // Archived filter lives on the readiness <select> (metal-white).
+    const readiness = page.getByTestId("portal-readiness-select");
+    await expect(readiness).toBeVisible();
+    await expect(readiness.locator('option[value="archived"]')).toHaveCount(1);
 
     // Staging push batch under DOWNSTREAM_MUTATIONS=false
     await page.getByTestId("portal-tab-sync").click();

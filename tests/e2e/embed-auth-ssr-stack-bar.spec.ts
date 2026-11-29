@@ -45,6 +45,12 @@ test.describe("embed-auth-ssr-stack-bar-hardening", () => {
     );
     test.skip(!portalVisible, "Embed master-catalog requires valid GHL_EMBED_SECRET");
 
+    // Stack Health pills live in a collapsed <details> dropdown (metal-white chrome).
+    const summary = page.locator("summary").filter({ hasText: "Stack Health" });
+    if (!(await page.getByTestId("executive-stack-health-strip").isVisible().catch(() => false))) {
+      await summary.click();
+    }
+
     const strip = page.getByTestId("executive-stack-health-strip");
     await expect(strip).toBeVisible();
     for (const id of [
@@ -123,9 +129,9 @@ test.describe("embed-auth-ssr-stack-bar-hardening", () => {
     test.skip(!(await portal.isVisible().catch(() => false)), "Portal not available");
 
     await page.getByTestId("portal-tab-products").click();
-    await expect(page.getByTestId("portal-readiness-filters")).toBeVisible();
+    // Readiness is a single select (metal-white), not a duplicate pill strip.
+    await expect(page.getByTestId("portal-readiness-select")).toBeVisible();
     await expect(page.getByTestId("portal-status-filters")).toHaveCount(0);
-    await expect(page.getByTestId("portal-readiness-spot_check")).toHaveCount(1);
-    await expect(page.getByTestId("portal-readiness-approved")).toHaveCount(1);
+    await expect(page.getByTestId("portal-readiness-filters")).toHaveCount(0);
   });
 });

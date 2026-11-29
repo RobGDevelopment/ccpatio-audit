@@ -58,18 +58,34 @@ export function getCachedWooCredentialsOverride(): WooStoredCredentials | null {
   return cachedDbCredentials;
 }
 
+/**
+ * Normalize Woo store URL to a clean origin (+ optional subdirectory install path).
+ * Strips accidental `/wp-json/...`, `/wp-admin/...`, `/wc/v3/...`, trailing slashes,
+ * and whitespace so REST probes never hit WC 404 from a pasted admin/REST URL.
+ */
 export function normalizeWooBaseUrl(rawUrl: string): string {
   const trimmed = (rawUrl ?? "").trim();
   if (!trimmed) return "";
   const withProto = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
   try {
     const u = new URL(withProto);
-    const cleanedPath = u.pathname
+    let path = (u.pathname || "/")
       .replace(/\/wp-json(?:\/.*)?$/i, "")
+      .replace(/\/wp-admin(?:\/.*)?$/i, "")
+      .replace(/\/wc\/v[0-9]+(?:\/.*)?$/i, "")
+      .replace(/\/index\.php$/i, "")
       .replace(/\/+$/, "");
-    return `${u.protocol}//${u.host}${cleanedPath}`;
+    if (/\/(wp-content|wp-includes)(?:\/|$)/i.test(path)) {
+      path = "";
+    }
+    const origin = `${u.protocol}//${u.host}`.replace(/\/+$/, "");
+    return path && path !== "/" ? `${origin}${path}` : origin;
   } catch {
-    return withProto.replace(/\/wp-json(?:\/.*)?$/i, "").replace(/\/+$/, "");
+    return withProto
+      .replace(/\/wp-json(?:\/.*)?$/i, "")
+      .replace(/\/wp-admin(?:\/.*)?$/i, "")
+      .replace(/\/wc\/v[0-9]+(?:\/.*)?$/i, "")
+      .replace(/\/+$/, "");
   }
 }
 

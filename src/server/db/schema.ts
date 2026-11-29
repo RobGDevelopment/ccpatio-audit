@@ -1948,12 +1948,15 @@ export const portal_audit_log = pgTable(
     undoable: boolean("undoable").notNull().default(true),
     reverted_at: timestamp("reverted_at", { withTimezone: true }),
     reverted_by: text("reverted_by"),
+    /** Shared id for 1-click undo of hydrate / Woo harvest batches (Strike M1). */
+    batch_id: uuid("batch_id"),
   },
   (table) => [
     index("portal_audit_log_created_at_idx").on(table.created_at),
     index("portal_audit_log_actor_label_idx").on(table.actor_label),
     index("portal_audit_log_action_type_idx").on(table.action_type),
     index("portal_audit_log_entity_sku_idx").on(table.entity_sku),
+    index("portal_audit_log_batch_id_idx").on(table.batch_id),
   ],
 );
 

@@ -113,6 +113,7 @@ import ActivityUndoDrawer from "./ActivityUndoDrawer";
 import WebsiteFamilyCards from "./WebsiteFamilyCards";
 import NewStorefrontProductModal from "./NewStorefrontProductModal";
 import AddFamilyVariantModal from "./AddFamilyVariantModal";
+import { WooHarvestDiffModal } from "./WooHarvestDiffModal";
 import type { WebsiteFamilyCard } from "@/server/ecommerce/website-families";
 import type { StackLayerPill } from "@/server/ecommerce/executive-stack-health";
 import { formatFinishRepeatScaleLabel } from "@/lib/finish-physical-scale";
@@ -770,6 +771,7 @@ export default function EcommerceCertificationPortal({
   const [syncSkuQuery, setSyncSkuQuery] = useState("");
   const [syncSkuOpen, setSyncSkuOpen] = useState(false);
   const [syncSku, setSyncSku] = useState("");
+  const [harvestDiffOpen, setHarvestDiffOpen] = useState(false);
   const [finishSubFilter, setFinishSubFilter] = useState<FinishSubFilter>("all_active");
   const [archivedAssets, setArchivedAssets] = useState<FinishAssetView[]>([]);
   const [archivedProducts, setArchivedProducts] = useState<
@@ -3123,6 +3125,22 @@ export default function EcommerceCertificationPortal({
               </div>
             </section>
 
+            <div className="mb-3 flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                data-testid="open-woo-harvest-diff-modal"
+                onClick={() => setHarvestDiffOpen(true)}
+                className="rounded-xl border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-semibold text-amber-950"
+              >
+                Pull Copy, Photos &amp; 3D from WooCommerce…
+              </button>
+            </div>
+            <WooHarvestDiffModal
+              open={harvestDiffOpen}
+              onClose={() => setHarvestDiffOpen(false)}
+              embedToken={embedToken}
+              onToast={onToast}
+            />
             <ShippingTaxjarConsole
               testIdPrefix="portal-shipping-taxjar"
               partnerToken={partnerToken}
@@ -3247,7 +3265,7 @@ export default function EcommerceCertificationPortal({
                 Certified-only gate: only Certified finishes and Mia-approved products are pushed to
                 WooCommerce. Items still in Intake never sync. If PrimeView WAF blocks inbound REST, run{" "}
                 <span className="underline">WP Admin → WooCommerce → CC Patio Hub Sync → Pull &amp; Sync</span>{" "}
-                (ccpatio-hub-shipping.zip v1.5.0).
+                (ccpatio-hub-shipping.zip v1.5.1).
               </p>
               <div className="relative mt-3 max-w-md">
                 <label className="text-[10px] font-semibold uppercase tracking-wide text-slate-700">

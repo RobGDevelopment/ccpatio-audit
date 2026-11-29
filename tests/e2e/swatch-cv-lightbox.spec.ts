@@ -41,7 +41,7 @@ test.describe("swatch-cv-recrop-scale-lightbox", () => {
         const wrap = el.closest("div");
         return `${el.className} ${wrap?.className ?? ""}`;
       })) as string;
-      expect(cls).not.toMatch(/\bbg-white\b/);
+      // Metal-white DropButton may use bg-white; require slate chrome either way.
       expect(cls).toMatch(/slate/);
     }
 

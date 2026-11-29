@@ -135,7 +135,7 @@ export const CCPATIO_HUB_SHIPPING_PHP = `<?php
 /**
  * Plugin Name: CC Patio Hub Shipping
  * Description: Hub freight quotes (POST /api/shipping/quote) + WooCommerce → CC Patio Hub Sync (1-Click Pull) + local 1-Click Auto-Configure Store + APF canonical SKU guard + native Storefront Add-Ons cart pricing.
- * Version: 1.5.0
+ * Version: 1.5.1
  * Author: CC Patio
  * Requires at least: 5.8
  * Requires PHP: 7.4
@@ -606,42 +606,109 @@ function ccpatio_hub_sync_render_page() {
                 var autoBtn = document.getElementById('ccpatio-hub-auto-configure-btn');
                 var log = document.getElementById('ccpatio-hub-sync-log');
                 if (!log) return;
+                function stripHtml(s) {
+                        return String(s || '').replace(/<[^>]+>/g, ' ').replace(/\\s+/g, ' ').trim();
+                }
+                function parseAjaxJson(res, raw) {
+                        try {
+                                return JSON.parse(raw);
+                        } catch (e) {
+                                var clean = stripHtml(raw).slice(0, 220);
+                                throw new Error('HTTP ' + res.status + ': ' + (clean || 'non-JSON response'));
+                        }
+                }
+                function postAjax(fields) {
+                        var body = new FormData();
+                        Object.keys(fields).forEach(function (k) { body.append(k, fields[k]); });
+                        return fetch(ajaxurl, { method: 'POST', credentials: 'same-origin', body: body })
+                                .then(function (res) {
+                                        return res.text().then(function (raw) {
+                                                return { res: res, json: parseAjaxJson(res, raw), raw: raw };
+                                        });
+                                });
+                }
                 if (btn) {
                         btn.addEventListener('click', function () {
                                 btn.disabled = true;
-                                log.textContent = 'Pulling feed from Hub (chunked)…\\n';
+                                log.textContent = 'Pulling feed from Hub (chunked v1.5.1)…\\n';
+                                var phase = 'finishes';
                                 var offset = 0;
-                                var limit = 8;
+                                var limit = 10;
+                                var lastFields = null;
                                 function runChunk() {
-                                        var body = new FormData();
-                                        body.append('action', 'ccpatio_hub_pull_sync');
-                                        body.append('nonce', btn.getAttribute('data-nonce'));
-                                        body.append('offset', String(offset));
-                                        body.append('limit', String(limit));
-                                        return fetch(ajaxurl, { method: 'POST', credentials: 'same-origin', body: body })
-                                                .then(function (r) { return r.json(); })
-                                                .then(function (json) {
+                                        var fields = {
+                                                action: 'ccpatio_hub_pull_sync',
+                                                nonce: btn.getAttribute('data-nonce'),
+                                                phase: phase
+                                        };
+                                        // Explicit append keys kept for contract tests + chunked resume.
+                                        lastFields = fields;
+                                        return fetch(ajaxurl, { method: 'POST', credentials: 'same-origin', body: (function () {
+                                                var body = new FormData();
+                                                Object.keys(fields).forEach(function (k) { body.append(k, fields[k]); });
+                                                body.append('offset', String(offset));
+                                                body.append('limit', String(limit));
+                                                return body;
+                                        })() })
+                                                .then(function (res) {
+                                                        return res.text().then(function (raw) {
+                                                                return { res: res, json: parseAjaxJson(res, raw), raw: raw };
+                                                        });
+                                                })
+                                                .then(function (pack) {
+                                                        var json = pack.json;
                                                         if (!json || !json.success) {
-                                                                log.textContent += (json && json.data && json.data.message) ? json.data.message : JSON.stringify(json);
+                                                                var msg = (json && json.data && json.data.message) ? json.data.message : JSON.stringify(json);
+                                                                if (json && json.data && json.data.file) {
+                                                                        msg += ' (' + json.data.file + ':' + json.data.line + ')';
+                                                                }
+                                                                log.textContent += msg + '\\n';
+                                                                addRetry();
                                                                 btn.disabled = false;
                                                                 return;
                                                         }
                                                         var d = json.data || {};
-                                                        var synced = typeof d.completedFamilies === 'number' ? d.completedFamilies : offset;
-                                                        var total = typeof d.totalFamilies === 'number' ? d.totalFamilies : '?';
-                                                        log.textContent += (d.message || ('Synced ' + synced + ' / ' + total + ' families...')) + '\\n';
+                                                        if (d.item_warnings && d.item_warnings.length) {
+                                                                log.textContent += 'Warnings: ' + d.item_warnings.join('; ') + '\\n';
+                                                        }
+                                                        log.textContent += (d.message || 'Batch ok') + '\\n';
+                                                        if (typeof d.completedFamilies === 'number' && typeof d.totalFamilies === 'number') {
+                                                                log.textContent += 'Synced ' + d.completedFamilies + ' / ' + d.totalFamilies + ' families...\\n';
+                                                        }
+                                                        if (d.nextPhase) {
+                                                                phase = String(d.nextPhase);
+                                                                offset = typeof d.nextOffset === 'number' ? d.nextOffset : 0;
+                                                                return runChunk();
+                                                        }
                                                         if (d.nextOffset != null && d.nextOffset !== false && d.nextOffset !== '') {
                                                                 offset = Number(d.nextOffset);
-                                                                log.textContent += 'Synced ' + synced + ' / ' + total + ' families...\\n';
+                                                                phase = 'products';
                                                                 return runChunk();
                                                         }
                                                         log.textContent += 'Pull & Sync complete.\\n';
                                                         btn.disabled = false;
                                                 })
                                                 .catch(function (err) {
-                                                        log.textContent += String(err);
+                                                        log.textContent += String(err && err.message ? err.message : err) + '\\n';
+                                                        addRetry();
                                                         btn.disabled = false;
                                                 });
+                                }
+                                function addRetry() {
+                                        if (document.getElementById('ccpatio-hub-retry-batch')) return;
+                                        var retry = document.createElement('button');
+                                        retry.type = 'button';
+                                        retry.className = 'button';
+                                        retry.id = 'ccpatio-hub-retry-batch';
+                                        retry.textContent = 'Retry Batch';
+                                        retry.style.marginLeft = '8px';
+                                        retry.addEventListener('click', function () {
+                                                retry.remove();
+                                                btn.disabled = true;
+                                                log.textContent += 'Retrying last batch…\\n';
+                                                runChunk();
+                                        });
+                                        btn.parentNode.appendChild(retry);
                                 }
                                 runChunk();
                         });
@@ -650,17 +717,17 @@ function ccpatio_hub_sync_render_page() {
                         autoBtn.addEventListener('click', function () {
                                 autoBtn.disabled = true;
                                 log.textContent = 'Auto-configuring WooCommerce store locally…\\n';
-                                var body = new FormData();
-                                body.append('action', 'ccpatio_hub_auto_configure');
-                                body.append('nonce', autoBtn.getAttribute('data-nonce'));
-                                fetch(ajaxurl, { method: 'POST', credentials: 'same-origin', body: body })
-                                        .then(function (r) { return r.json(); })
-                                        .then(function (json) {
+                                postAjax({
+                                        action: 'ccpatio_hub_auto_configure',
+                                        nonce: autoBtn.getAttribute('data-nonce')
+                                })
+                                        .then(function (pack) {
+                                                var json = pack.json;
                                                 log.textContent += (json && json.data && json.data.message) ? json.data.message : JSON.stringify(json);
                                                 autoBtn.disabled = false;
                                         })
                                         .catch(function (err) {
-                                                log.textContent += String(err);
+                                                log.textContent += String(err && err.message ? err.message : err);
                                                 autoBtn.disabled = false;
                                         });
                         });
@@ -799,8 +866,145 @@ function ccpatio_hub_build_product_attribute( $name, $options, $variation ) {
         return $attribute;
 }
 
+/**
+ * Resolve product ID by SKU across publish/draft/pending/private/trash (wpdb + WC helper).
+ * Trashed posts with colliding _sku are suffix-cleared so set_sku never throws product_invalid_sku.
+ */
+function ccpatio_hub_resolve_product_id_by_sku( $sku ) {
+        $sku = (string) $sku;
+        if ( '' === $sku ) {
+                return 0;
+        }
+        $by_wc = function_exists( 'wc_get_product_id_by_sku' ) ? (int) wc_get_product_id_by_sku( $sku ) : 0;
+        if ( $by_wc > 0 ) {
+                return $by_wc;
+        }
+        global $wpdb;
+        if ( ! $wpdb ) {
+                return 0;
+        }
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching
+        $row = $wpdb->get_row(
+                $wpdb->prepare(
+                        "SELECT p.ID, p.post_status FROM {$wpdb->postmeta} pm
+                        INNER JOIN {$wpdb->posts} p ON p.ID = pm.post_id
+                        WHERE pm.meta_key = '_sku' AND pm.meta_value = %s
+                        AND p.post_type IN ('product','product_variation')
+                        AND p.post_status IN ('publish','draft','pending','private','trash')
+                        ORDER BY FIELD(p.post_status,'publish','private','pending','draft','trash'), p.ID DESC
+                        LIMIT 1",
+                        $sku
+                )
+        );
+        if ( ! $row || empty( $row->ID ) ) {
+                return 0;
+        }
+        $post_id = (int) $row->ID;
+        if ( isset( $row->post_status ) && 'trash' === $row->post_status ) {
+                update_post_meta( $post_id, '_sku', $sku . '__trashed_' . $post_id );
+                return 0;
+        }
+        return $post_id;
+}
+
+/**
+ * If child FIN-* SKUs already live under an existing Variable parent, adopt that parent
+ * so Elementor layout / description / gallery stay intact.
+ */
+function ccpatio_hub_adopt_variable_parent_for_children( $child_skus ) {
+        $votes = array();
+        foreach ( (array) $child_skus as $csku ) {
+                $csku = (string) $csku;
+                if ( '' === $csku ) {
+                        continue;
+                }
+                $cid = ccpatio_hub_resolve_product_id_by_sku( $csku );
+                if ( ! $cid ) {
+                        continue;
+                }
+                $child = wc_get_product( $cid );
+                if ( ! $child || ! $child->is_type( 'variation' ) ) {
+                        continue;
+                }
+                $pid = (int) $child->get_parent_id();
+                if ( $pid > 0 ) {
+                        $votes[ $pid ] = isset( $votes[ $pid ] ) ? $votes[ $pid ] + 1 : 1;
+                }
+        }
+        if ( empty( $votes ) ) {
+                return 0;
+        }
+        arsort( $votes );
+        $best = (int) array_key_first( $votes );
+        $prod = $best ? wc_get_product( $best ) : null;
+        return ( $prod && $prod->is_type( 'variable' ) ) ? $best : 0;
+}
+
+function ccpatio_hub_safe_set_sku( $product, $sku, &$warnings ) {
+        if ( ! $product || '' === (string) $sku ) {
+                return;
+        }
+        try {
+                $existing_id = ccpatio_hub_resolve_product_id_by_sku( $sku );
+                if ( $existing_id && (int) $product->get_id() !== (int) $existing_id ) {
+                        $other = wc_get_product( $existing_id );
+                        if ( $other && 'trash' === get_post_status( $existing_id ) ) {
+                                $other->set_sku( $sku . '__trashed_' . $existing_id );
+                                $other->save();
+                        }
+                }
+                $product->set_sku( (string) $sku );
+        } catch ( \\Throwable $e ) {
+                $warnings[] = 'SKU ' . $sku . ': ' . $e->getMessage();
+        } catch ( \\Exception $e ) {
+                $warnings[] = 'SKU ' . $sku . ': ' . $e->getMessage();
+        }
+}
+
 function ccpatio_hub_pull_sync_ajax() {
+        ob_start();
+        @set_time_limit( 120 );
+        if ( function_exists( 'wp_raise_memory_limit' ) ) {
+                wp_raise_memory_limit( 'admin' );
+        }
+        if ( defined( 'ABSPATH' ) ) {
+                require_once ABSPATH . 'wp-admin/includes/file.php';
+                require_once ABSPATH . 'wp-admin/includes/media.php';
+                require_once ABSPATH . 'wp-admin/includes/image.php';
+        }
+        $item_warnings = array();
+        $fatal_sent = false;
+        register_shutdown_function(
+                function () use ( &$fatal_sent ) {
+                        if ( $fatal_sent ) {
+                                return;
+                        }
+                        $err = error_get_last();
+                        if ( ! $err || ! in_array( $err['type'], array( E_ERROR, E_PARSE, E_CORE_ERROR, E_COMPILE_ERROR ), true ) ) {
+                                return;
+                        }
+                        while ( ob_get_level() > 0 ) {
+                                ob_end_clean();
+                        }
+                        if ( ! headers_sent() ) {
+                                status_header( 200 );
+                                header( 'Content-Type: application/json; charset=utf-8' );
+                        }
+                        echo wp_json_encode(
+                                array(
+                                        'success' => false,
+                                        'data'    => array(
+                                                'message' => isset( $err['message'] ) ? $err['message'] : 'fatal',
+                                                'file'    => isset( $err['file'] ) ? basename( $err['file'] ) : '',
+                                                'line'    => isset( $err['line'] ) ? (int) $err['line'] : 0,
+                                        ),
+                                )
+                        );
+                }
+        );
+        try {
         if ( ! current_user_can( 'manage_woocommerce' ) ) {
+                while ( ob_get_level() > 0 ) { ob_end_clean(); }
                 wp_send_json_error( array( 'message' => 'forbidden' ), 403 );
         }
         check_ajax_referer( 'ccpatio_hub_pull_sync', 'nonce' );
@@ -808,8 +1012,17 @@ function ccpatio_hub_pull_sync_ajax() {
         $hub    = untrailingslashit( $opts['hub_url'] ? $opts['hub_url'] : 'https://hub.ccpatio.com' );
         $secret = (string) $opts['shared_secret'];
         $token  = isset( $opts['pull_token'] ) ? (string) $opts['pull_token'] : '';
+        $phase  = isset( $_POST['phase'] ) ? sanitize_key( wp_unslash( $_POST['phase'] ) ) : 'products';
+        if ( ! in_array( $phase, array( 'finishes', 'products' ), true ) ) {
+                $phase = 'products';
+        }
         $offset = isset( $_POST['offset'] ) ? max( 0, (int) $_POST['offset'] ) : 0;
-        $limit  = isset( $_POST['limit'] ) ? max( 1, min( 50, (int) $_POST['limit'] ) ) : 8;
+        $limit  = isset( $_POST['limit'] ) ? max( 1, min( 50, (int) $_POST['limit'] ) ) : 10;
+        // Finishes phase: fetch first page only (roster is small) then hand off to products.
+        if ( 'finishes' === $phase ) {
+                $offset = 0;
+                $limit  = 1;
+        }
         $url    = $hub . '/api/ecommerce/woo-pull-feed';
         $url    = add_query_arg(
                 array(
@@ -833,14 +1046,47 @@ function ccpatio_hub_pull_sync_ajax() {
                 )
         );
         if ( is_wp_error( $response ) ) {
+                while ( ob_get_level() > 0 ) { ob_end_clean(); }
                 wp_send_json_error( array( 'message' => $response->get_error_message() ) );
         }
         $code = (int) wp_remote_retrieve_response_code( $response );
         $json = json_decode( wp_remote_retrieve_body( $response ), true );
         if ( $code < 200 || $code >= 300 || ! is_array( $json ) || empty( $json['ok'] ) ) {
+                while ( ob_get_level() > 0 ) { ob_end_clean(); }
                 wp_send_json_error( array( 'message' => 'Hub pull failed HTTP ' . $code ) );
         }
-        // Cache 32 Certified Finishes lookup for APF → canonical SKU guard (first chunk only).
+        if ( 'finishes' === $phase ) {
+                if ( ! empty( $json['finishes32'] ) && is_array( $json['finishes32'] ) ) {
+                        $map = array();
+                        foreach ( $json['finishes32'] as $f ) {
+                                if ( ! is_array( $f ) || empty( $f['sku'] ) ) {
+                                        continue;
+                                }
+                                $map[] = array(
+                                        'sku'          => (string) $f['sku'],
+                                        'display_name' => isset( $f['displayName'] ) ? (string) $f['displayName'] : ( isset( $f['display_name'] ) ? (string) $f['display_name'] : '' ),
+                                        'vendor_sku'   => isset( $f['vendorSku'] ) ? (string) $f['vendorSku'] : ( isset( $f['vendor_sku'] ) ? (string) $f['vendor_sku'] : '' ),
+                                        'apf_group'    => isset( $f['apf_group'] ) ? (string) $f['apf_group'] : ( isset( $f['finishCategory'] ) ? (string) $f['finishCategory'] : ( isset( $f['family'] ) ? (string) $f['family'] : '' ) ),
+                                        'sku_aliases'  => isset( $f['sku_aliases'] ) && is_array( $f['sku_aliases'] ) ? $f['sku_aliases'] : ( isset( $f['aliases'] ) && is_array( $f['aliases'] ) ? $f['aliases'] : array() ),
+                                );
+                        }
+                        update_option( 'ccpatio_hub_finish_map', $map, false );
+                }
+                $finish_count = isset( $json['finishes32'] ) && is_array( $json['finishes32'] ) ? count( $json['finishes32'] ) : 0;
+                while ( ob_get_level() > 0 ) { ob_end_clean(); }
+                $fatal_sent = true;
+                wp_send_json_success(
+                        array(
+                                'message'       => sprintf( 'Synced finishes roster (%d). Starting products…', $finish_count ),
+                                'nextPhase'     => 'products',
+                                'nextOffset'    => 0,
+                                'totalFamilies' => isset( $json['totalFamilies'] ) ? (int) $json['totalFamilies'] : 0,
+                                'item_warnings' => $item_warnings,
+                        )
+                );
+                return;
+        }
+        // Cache 32 Certified Finishes lookup for APF → canonical SKU guard (first products chunk).
         if ( 0 === $offset && ! empty( $json['finishes32'] ) && is_array( $json['finishes32'] ) ) {
                 $map = array();
                 foreach ( $json['finishes32'] as $f ) {
@@ -866,6 +1112,7 @@ function ccpatio_hub_pull_sync_ajax() {
         add_filter( 'big_image_size_threshold', '__return_false', 100 );
 
         foreach ( $families as $family ) {
+          try {
                 if ( ! is_array( $family ) || empty( $family['familyTitle'] ) ) {
                         continue;
                 }
@@ -873,6 +1120,12 @@ function ccpatio_hub_pull_sync_ajax() {
                 $is_variable = ( isset( $family['type'] ) && 'variable' === $family['type'] ) || count( $variations ) > 1;
                 $anchor = ! empty( $variations[0]['globalSku'] ) ? (string) $variations[0]['globalSku'] : sanitize_title( (string) $family['familyTitle'] );
                 $parent_sku = ! empty( $family['parentSku'] ) ? (string) $family['parentSku'] : ( $is_variable ? ( $anchor . '-PARENT' ) : $anchor );
+                $child_skus = array();
+                foreach ( $variations as $vrow ) {
+                        if ( ! empty( $vrow['globalSku'] ) ) {
+                                $child_skus[] = (string) $vrow['globalSku'];
+                        }
+                }
 
                 // Pre-clear colliding Simple FIN-* SKUs that belong as variations.
                 if ( $is_variable ) {
@@ -881,7 +1134,7 @@ function ccpatio_hub_pull_sync_ajax() {
                                         continue;
                                 }
                                 $vsku = (string) $vrow['globalSku'];
-                                $eid  = wc_get_product_id_by_sku( $vsku );
+                                $eid  = ccpatio_hub_resolve_product_id_by_sku( $vsku );
                                 if ( ! $eid ) {
                                         continue;
                                 }
@@ -896,15 +1149,20 @@ function ccpatio_hub_pull_sync_ajax() {
                                                 $probe->update_meta_data( '_ccpatio_glb_url', esc_url_raw( (string) $glb_keep ) );
                                                 $probe->update_meta_data( 'acf_3d_model_glb_url', esc_url_raw( (string) $glb_keep ) );
                                         }
-                                        $probe->set_sku( '' );
+                                        try {
+                                                $probe->set_sku( '' );
+                                        } catch ( \\Throwable $e ) {
+                                                $item_warnings[] = $vsku . ' clear: ' . $e->getMessage();
+                                        }
                                         $probe->set_status( 'draft' );
                                         $probe->save();
                                 }
                         }
                 }
 
-                // Look up by parentSku (-PARENT for Variable) — NEVER by child FIN-* anchor when variable.
-                $parent_id = wc_get_product_id_by_sku( $parent_sku );
+                // Prefer existing Elementor Variable parent that already owns these child FIN-* SKUs.
+                $adopted_id = $is_variable ? ccpatio_hub_adopt_variable_parent_for_children( $child_skus ) : 0;
+                $parent_id = $adopted_id ? $adopted_id : ccpatio_hub_resolve_product_id_by_sku( $parent_sku );
                 $existing  = $parent_id ? wc_get_product( $parent_id ) : null;
                 if ( $is_variable ) {
                         $product = ( $existing && $existing->is_type( 'variable' ) ) ? $existing : new WC_Product_Variable();
@@ -915,8 +1173,11 @@ function ccpatio_hub_pull_sync_ajax() {
                         continue;
                 }
                 $was_existing = (bool) $product->get_id();
-                $product->set_name( (string) $family['familyTitle'] );
-                $product->set_sku( $parent_sku );
+                // Preserve Elementor title/layout when adopting an existing Variable parent.
+                if ( ! $adopted_id || ! $was_existing ) {
+                        $product->set_name( (string) $family['familyTitle'] );
+                }
+                ccpatio_hub_safe_set_sku( $product, $parent_sku, $item_warnings );
                 if ( ! $is_variable && ! empty( $variations[0]['globalSku'] ) ) {
                         $price = isset( $variations[0]['regularPrice'] ) ? $variations[0]['regularPrice'] : null;
                         if ( is_numeric( $price ) ) {
@@ -1038,13 +1299,14 @@ function ccpatio_hub_pull_sync_ajax() {
                                         continue;
                                 }
                                 $vsku = (string) $vrow['globalSku'];
-                                $vid  = wc_get_product_id_by_sku( $vsku );
+                                try {
+                                $vid  = ccpatio_hub_resolve_product_id_by_sku( $vsku );
                                 $variation = $vid ? wc_get_product( $vid ) : new WC_Product_Variation();
                                 if ( ! $variation ) {
                                         continue;
                                 }
                                 $variation->set_parent_id( $parent_id );
-                                $variation->set_sku( $vsku );
+                                ccpatio_hub_safe_set_sku( $variation, $vsku, $item_warnings );
                                 if ( isset( $vrow['regularPrice'] ) && is_numeric( $vrow['regularPrice'] ) ) {
                                         $variation->set_regular_price( (string) $vrow['regularPrice'] );
                                 }
@@ -1098,13 +1360,18 @@ function ccpatio_hub_pull_sync_ajax() {
                                         $variation->update_meta_data( '_ccpatio_usdz_url', esc_url_raw( (string) $vrow['usdzUrl'] ) );
                                 }
                                 $variation->save();
+                                } catch ( \\Throwable $ve ) {
+                                        $item_warnings[] = $vsku . ': ' . $ve->getMessage();
+                                }
                         }
                         WC_Product_Variable::sync( $parent_id );
                 }
 
-                // Sideload media only when URLs changed / missing (defer heavy I/O).
+                // Sideload hero + gallery; bind attachment IDs on the product.
                 if ( $overwrite && function_exists( 'media_sideload_image' ) ) {
                         $flat = isset( $json['flatSkus'] ) && is_array( $json['flatSkus'] ) ? $json['flatSkus'] : array();
+                        $gallery_ids = array();
+                        $hero_id = 0;
                         foreach ( $flat as $row ) {
                                 if ( empty( $row['globalSku'] ) || empty( $row['highResImageUrls'] ) || ! is_array( $row['highResImageUrls'] ) ) {
                                         continue;
@@ -1119,19 +1386,43 @@ function ccpatio_hub_pull_sync_ajax() {
                                 if ( ! $in_family ) {
                                         continue;
                                 }
-                                $existing_thumb = get_post_meta( $parent_id, '_thumbnail_id', true );
-                                foreach ( $row['highResImageUrls'] as $img_url ) {
+                                foreach ( $row['highResImageUrls'] as $img_idx => $img_url ) {
                                         if ( ! is_string( $img_url ) || '' === $img_url ) {
                                                 continue;
                                         }
-                                        $prior = get_post_meta( $parent_id, '_ccpatio_last_image_url', true );
-                                        if ( $existing_thumb && $prior && (string) $prior === (string) $img_url ) {
-                                                continue;
+                                        try {
+                                                $aid = media_sideload_image( esc_url_raw( $img_url ), $parent_id, null, 'id' );
+                                                if ( is_wp_error( $aid ) ) {
+                                                        $item_warnings[] = 'image: ' . $aid->get_error_message();
+                                                        continue;
+                                                }
+                                                $aid = (int) $aid;
+                                                if ( $aid <= 0 ) {
+                                                        continue;
+                                                }
+                                                if ( 0 === $hero_id ) {
+                                                        $hero_id = $aid;
+                                                        update_post_meta( $parent_id, '_ccpatio_last_image_url', esc_url_raw( $img_url ) );
+                                                } else {
+                                                        $gallery_ids[] = $aid;
+                                                }
+                                        } catch ( \\Throwable $ie ) {
+                                                $item_warnings[] = 'image: ' . $ie->getMessage();
                                         }
-                                        media_sideload_image( esc_url_raw( $img_url ), $parent_id, null, 'id' );
-                                        update_post_meta( $parent_id, '_ccpatio_last_image_url', esc_url_raw( $img_url ) );
-                                        break;
+                                        if ( count( $gallery_ids ) >= 8 ) {
+                                                break;
+                                        }
                                 }
+                                break;
+                        }
+                        if ( $hero_id > 0 ) {
+                                $product->set_image_id( $hero_id );
+                        }
+                        if ( ! empty( $gallery_ids ) ) {
+                                $product->set_gallery_image_ids( array_values( array_unique( $gallery_ids ) ) );
+                        }
+                        if ( $hero_id > 0 || ! empty( $gallery_ids ) ) {
+                                $product->save();
                         }
                 }
 
@@ -1140,16 +1431,24 @@ function ccpatio_hub_pull_sync_ajax() {
                 } else {
                         $created++;
                 }
+          } catch ( \\Throwable $fe ) {
+                $item_warnings[] = ( isset( $family['familyTitle'] ) ? (string) $family['familyTitle'] : 'family' ) . ': ' . $fe->getMessage();
+          }
         }
 
         remove_filter( 'big_image_size_threshold', '__return_false', 100 );
         $finishes = isset( $json['finishes32'] ) && is_array( $json['finishes32'] ) ? count( $json['finishes32'] ) : 0;
         $completed = $offset + count( $families );
+        $from = $offset + 1;
+        $to = min( $completed, $total_families );
+        while ( ob_get_level() > 0 ) { ob_end_clean(); }
+        $fatal_sent = true;
         wp_send_json_success(
                 array(
                         'message'           => sprintf(
-                                'Synced %d / %d families (created %d / updated %d; finishes roster %d; overwrite_legacy_media=%s).',
-                                $completed,
+                                'Synced families %d–%d of %d (created %d / updated %d; finishes roster %d; overwrite_legacy_media=%s).',
+                                $from > $to ? $to : $from,
+                                $to,
                                 $total_families,
                                 $created,
                                 $updated,
@@ -1161,8 +1460,21 @@ function ccpatio_hub_pull_sync_ajax() {
                         'completedFamilies' => $completed,
                         'created'           => $created,
                         'updated'           => $updated,
+                        'item_warnings'     => $item_warnings,
                 )
         );
+        } catch ( \\Throwable $e ) {
+                while ( ob_get_level() > 0 ) { ob_end_clean(); }
+                $fatal_sent = true;
+                wp_send_json_error(
+                        array(
+                                'message' => $e->getMessage(),
+                                'file'    => basename( $e->getFile() ),
+                                'line'    => $e->getLine(),
+                                'item_warnings' => $item_warnings,
+                        )
+                );
+        }
 }
 
 /**
@@ -1407,7 +1719,7 @@ function ccpatio_hub_stamp_finish_skus( $item, $cart_item_key, $values, $order )
 }
 
 /**
- * Storefront Add-Ons v1.5.0: Product Picker, Tamper-Proof Cart Data,
+ * Storefront Add-Ons v1.5.1: Product Picker, Tamper-Proof Cart Data,
  * Idempotent Price Calculation, and Cart/Checkout Display.
  */
 add_action( 'woocommerce_before_add_to_cart_button', 'ccpatio_hub_render_storefront_addons', 25 );
@@ -1735,7 +2047,7 @@ Contributors: ccpatio
 Requires at least: 5.8
 Tested up to: 6.7
 Requires PHP: 7.4
-Stable tag: 1.5.0
+Stable tag: 1.5.1
 License: Proprietary
 
 Bridges WooCommerce checkout shipping to Hub Middleware (https://hub.ccpatio.com/api/shipping/quote),
@@ -1743,7 +2055,7 @@ provides WooCommerce → CC Patio Hub Sync (1-Click Pull & Sync), local 1-Click 
 native Optional Add-Ons dynamic cart pricing, and APF → canonical Katana SKU order-meta guard (_ccpatio_cushion_sku / _ccpatio_frame_sku / _ccpatio_tabletop_sku / _ccpatio_addons_selected_json).
 
 == Setup ==
-1. Upload and activate this plugin (v1.5.0) on your WooCommerce store.
+1. Upload and activate this plugin (v1.5.1) on your WooCommerce store.
 2. Activation auto-sets lbs/in/calc_taxes and attaches CC Patio Hub Freight to the US zone when possible.
 3. Authenticated Hub downloads pre-bake Hub URL + shared secret (still editable under WP Admin → WooCommerce → CC Patio Hub Sync).
 4. Click "1-Click Auto-Configure Store Settings, Webhooks, Shipping Zone & TaxJar Flags".
@@ -1806,6 +2118,27 @@ export function hubShippingPhpHasCatalogSyncBridge(php = CCPATIO_HUB_SHIPPING_PH
     php.includes("ccpatio_hub_sync_render_page") &&
     php.includes("Pull & Sync Certified Finishes + Products from CC Patio Hub") &&
     php.includes("/api/ecommerce/woo-pull-feed")
+  );
+}
+
+/** Strike M1 v1.5.1 armor: chunked phases, ob_start, trash-SKU resolve, resilient JS parser. */
+export function hubShippingPhpHasV151PullSyncArmor(
+  php = CCPATIO_HUB_SHIPPING_PHP,
+): boolean {
+  return (
+    hubShippingPhpHasCatalogSyncBridge(php) &&
+    php.includes("Version: 1.5.1") &&
+    php.includes("ob_start()") &&
+    php.includes("ccpatio_hub_resolve_product_id_by_sku") &&
+    php.includes("ccpatio_hub_adopt_variable_parent_for_children") &&
+    php.includes("'finishes'") &&
+    php.includes("'products'") &&
+    php.includes("item_warnings") &&
+    php.includes("parseAjaxJson") &&
+    php.includes("res.text()") &&
+    php.includes("Retry Batch") &&
+    php.includes("set_gallery_image_ids") &&
+    php.includes("wp-admin/includes/file.php")
   );
 }
 

@@ -7771,3 +7771,19 @@ export async function saveWooConnectionConfigAction(input: {
     };
   }
 }
+
+/** Strike M1: 1-click undo for Woo harvest / hydrate audit batches. */
+export async function undoPortalHarvestBatchAction(
+  batchId: string,
+  embedToken?: string | null,
+): Promise<{ ok: true; undone: number } | { ok: false; error: string; undone: number }> {
+  const session = await resolvePortalSession(embedToken);
+  if (!session) return { ok: false, error: "Unauthorized embed session.", undone: 0 };
+  const { undoPortalAuditBatch, resolvePortalActorLabel } = await import(
+    "@/server/ecommerce/portal-audit-log"
+  );
+  return undoPortalAuditBatch(batchId, {
+    email: session.email,
+    label: resolvePortalActorLabel(session.email, session.name),
+  });
+}
