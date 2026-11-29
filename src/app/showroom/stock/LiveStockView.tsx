@@ -308,15 +308,17 @@ export function LiveStockView({
           if (id !== request.current) return;
           if (!listed.ok) {
             setCollections([]);
-            setMessage(listed.error);
-            setErrorBanner(listed.error);
+            const safeErr = sanitizeShowroomSyncWarning(listed.error);
+            setMessage(safeErr);
+            setErrorBanner(safeErr);
           } else {
             setCollections(listed.collections);
           }
           if (!stock.ok) {
             setRows([]);
-            setMessage(stock.error);
-            setErrorBanner(stock.error);
+            const safeErr = sanitizeShowroomSyncWarning(stock.error);
+            setMessage(safeErr);
+            setErrorBanner(safeErr);
             return;
           }
           setRows(stock.rows);
@@ -331,8 +333,9 @@ export function LiveStockView({
           setCollections([]);
           setRows([]);
           const msg = error instanceof Error ? error.message : "Could not read Katana.";
-          setMessage(msg);
-          setErrorBanner(msg);
+          const safeErr = sanitizeShowroomSyncWarning(msg);
+          setMessage(safeErr);
+          setErrorBanner(safeErr);
         }
       });
     },
@@ -370,8 +373,9 @@ export function LiveStockView({
       if (id !== request.current) return;
       if (!stock.ok) {
         setRows([]);
-        setMessage(stock.error);
-        setErrorBanner(stock.error);
+        const safeErr = sanitizeShowroomSyncWarning(stock.error);
+        setMessage(safeErr);
+        setErrorBanner(safeErr);
         return;
       }
       setRows(stock.rows);
@@ -381,8 +385,9 @@ export function LiveStockView({
       if (id !== request.current) return;
       setRows([]);
       const msg = error instanceof Error ? error.message : "Could not read Katana.";
-      setMessage(msg);
-      setErrorBanner(msg);
+      const safeErr = sanitizeShowroomSyncWarning(msg);
+      setMessage(safeErr);
+      setErrorBanner(safeErr);
     }
   }, [category, embedToken, isOps, syncOpsInventory]);
 
@@ -417,8 +422,9 @@ export function LiveStockView({
         if (!active) return;
         if (!listed.ok) {
           setCategoryItems([]);
-          setMessage(listed.error);
-          setErrorBanner(listed.error);
+          const safeErr = sanitizeShowroomSyncWarning(listed.error);
+          setMessage(safeErr);
+          setErrorBanner(safeErr);
           return;
         }
         setCategoryItems(listed.items);
@@ -430,8 +436,9 @@ export function LiveStockView({
         setCategoryItems([]);
         const msg =
           error instanceof Error ? error.message : "Could not read Katana categories.";
-        setMessage(msg);
-        setErrorBanner(msg);
+        const safeErr = sanitizeShowroomSyncWarning(msg);
+        setMessage(safeErr);
+        setErrorBanner(safeErr);
       }
     });
     return () => {

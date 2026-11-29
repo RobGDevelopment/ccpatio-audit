@@ -21,7 +21,7 @@ import {
 import type { EcommerceListing } from "../actions";
 import type { WooSyncStatus } from "@/server/woocommerce/woo-catalog-sync";
 
-/** Compact 3D status: green when a .glb is stored, else a subtle "+ Stage Media / 3D" opener. */
+/** Compact 3D status: green when a .glb is stored, else a crisp "+ Stage Media / 3D" opener. */
 export function Model3dCell({
   glbUrl,
   sku,
@@ -35,11 +35,14 @@ export function Model3dCell({
     return (
       <button
         type="button"
-        onClick={onOpen}
+        onClick={(e) => {
+          e.stopPropagation();
+          onOpen?.();
+        }}
         disabled={!onOpen}
         title="3D model uploaded - click to manage"
         data-testid={`model-3d-ready-${sku}`}
-        className="whitespace-nowrap rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-700 hover:bg-emerald-100"
+        className="cursor-pointer whitespace-nowrap rounded-full border border-emerald-300 bg-emerald-50 px-2.5 py-1 text-[10px] font-bold text-emerald-800 hover:bg-emerald-100"
       >
         3D .GLB Ready
       </button>
@@ -48,10 +51,14 @@ export function Model3dCell({
   return (
     <button
       type="button"
-      onClick={onOpen}
+      onClick={(e) => {
+        e.stopPropagation();
+        onOpen?.();
+      }}
       disabled={!onOpen}
+      title="Open 3D & Gallery Studio for this product"
       data-testid={`model-3d-add-${sku}`}
-      className="whitespace-nowrap rounded-full border border-dashed border-slate-300 px-2 py-0.5 text-[10px] font-semibold text-slate-400 hover:border-sky-400 hover:text-sky-700"
+      className="cursor-pointer whitespace-nowrap rounded-full border border-dashed border-slate-400 bg-white px-2.5 py-1 text-[10px] font-semibold text-slate-700 hover:border-slate-900 hover:bg-slate-50 hover:text-slate-900"
     >
       + Stage Media / 3D
     </button>

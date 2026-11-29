@@ -116,6 +116,32 @@ function msrpFromListing(l: PortalDrawerInitialListing | null | undefined): stri
   return l.aluminumMsrp?.replace(/[^0-9.]/g, "") ?? "";
 }
 
+/** Seed freight weight & crate L×W×H from the roster row at 0ms so Ready badges never flash Missing Dims. */
+export function seedFreightFromListing(
+  l: PortalDrawerInitialListing | null | undefined,
+): { weightLb: string; lengthIn: string; widthIn: string; heightIn: string } {
+  return {
+    weightLb: numericText(l?.hubWeight),
+    lengthIn: numericText(l?.hubLength),
+    widthIn: numericText(l?.hubDepth),
+    heightIn: numericText(l?.hubHeight),
+  };
+}
+
+/** Strip simple HTML paragraph/break wrappers so operators edit clean human prose instead of `<p>` tags. */
+export function cleanDescriptionHtmlForEditor(raw: string | null | undefined): string {
+  if (!raw) return "";
+  const normalized = String(raw)
+    .replace(/\r\n/g, "\n")
+    .replace(/<\/p>\s*<p[^>]*>/gi, "\n\n")
+    .replace(/<br\s*\/?>/gi, "\n")
+    .replace(/<\/?p[^>]*>/gi, "")
+    .replace(/&nbsp;/gi, " ")
+    .replace(/&amp;/gi, "&")
+    .trim();
+  return normalized;
+}
+
 /** PortalProductDetail-compatible placeholder; `listingId` stays empty until the real detail lands. */
 function buildSeedDetail(
   sku: string,
@@ -129,12 +155,12 @@ function buildSeedDetail(
     requestedSku: sku,
     factoryName: l.productName,
     storefrontTitle: l.storefrontDisplayTitle?.trim() || l.productName,
-    description: l.marketingDescription ?? "",
+    description: cleanDescriptionHtmlForEditor(l.marketingDescription),
     aluminumMsrp: l.aluminumMsrp ?? null,
     aluminumMsrpValue: l.aluminumMsrpValue ?? null,
     surfaceProfile: "Cushion + Frame",
     preserveWpGallery: true,
-    freight: { weightLb: "", lengthIn: "", widthIn: "", heightIn: "" },
+    freight: seedFreightFromListing(l),
     media: { imageUrl: l.imageUrl ?? null, model3dGlbUrl: l.model3dGlbUrl ?? null },
     spotCheckNote: null,
     miaApproved: l.miaApproved ?? false,
@@ -191,15 +217,17 @@ export default function PortalProductDrawer({
   const [title, setTitle] = useState(
     () => initialListing?.storefrontDisplayTitle?.trim() || initialListing?.productName || "",
   );
-  const [description, setDescription] = useState(() => initialListing?.marketingDescription ?? "");
+  const [description, setDescription] = useState(() =>
+    cleanDescriptionHtmlForEditor(initialListing?.marketingDescription),
+  );
   const [aluminumMsrp, setAluminumMsrp] = useState(() => msrpFromListing(initialListing));
   const [surfaceProfile, setSurfaceProfile] = useState<SurfaceProfile>("Cushion + Frame");
   const [preserveWp, setPreserveWp] = useState(true);
   const [applyFamilyTitle, setApplyFamilyTitle] = useState(true);
-  const [weightLb, setWeightLb] = useState("");
-  const [lengthIn, setLengthIn] = useState("");
-  const [widthIn, setWidthIn] = useState("");
-  const [heightIn, setHeightIn] = useState("");
+  const [weightLb, setWeightLb] = useState(() => seedFreightFromListing(initialListing).weightLb);
+  const [lengthIn, setLengthIn] = useState(() => seedFreightFromListing(initialListing).lengthIn);
+  const [widthIn, setWidthIn] = useState(() => seedFreightFromListing(initialListing).widthIn);
+  const [heightIn, setHeightIn] = useState(() => seedFreightFromListing(initialListing).heightIn);
   const [bdWidth, setBdWidth] = useState(() => numericText(initialListing?.hubLength));
   const [bdDepth, setBdDepth] = useState(() => numericText(initialListing?.hubDepth));
   const [bdHeight, setBdHeight] = useState(() => numericText(initialListing?.hubHeight));
@@ -219,8 +247,9 @@ export default function PortalProductDrawer({
   const titleRef = useRef<HTMLInputElement>(null);
   const addonsRef = useRef<HTMLElement>(null);
   const surfaceRef = useRef<HTMLSelectElement>(null);
-  const freightRef = useRef<HTMLDivElement>(null);
-  const mediaRef = useRef<HTMLDivElement>(null);
+  const freightRef = useRef<HTMLElement>(null);
+  const mediaRef = useRef<HTMLElement>(null);
+  const mediaPostHydrateScrolledRef = useRef<string | null>(null);
 
   // Latest roster row without making it an effect dependency (list refreshes must not refetch).
   const initialListingRef = useRef(initialListing);
@@ -244,9 +273,11 @@ export default function PortalProductDrawer({
     if (seededSkuRef.current !== sku) {
       seededSkuRef.current = sku;
       touchedRef.current = new Set();
+      mediaPostHydrateScrolledRef.current = null;
       const l = initialListingRef.current;
+      const seededFreight = seedFreightFromListing(l);
       setTitle(l?.storefrontDisplayTitle?.trim() || l?.productName || "");
-      setDescription(l?.marketingDescription ?? "");
+      setDescription(cleanDescriptionHtmlForEditor(l?.marketingDescription));
       setAluminumMsrp(msrpFromListing(l));
       setSurfaceProfile("Cushion + Frame");
       setBdWidth(numericText(l?.hubLength));
@@ -255,10 +286,10 @@ export default function PortalProductDrawer({
       setBdWeight(numericText(l?.hubWeight));
       setBdDiameter("");
       setBdRadius("");
-      setWeightLb("");
-      setLengthIn("");
-      setWidthIn("");
-      setHeightIn("");
+      setWeightLb(seededFreight.weightLb);
+      setLengthIn(seededFreight.lengthIn);
+      setWidthIn(seededFreight.widthIn);
+      setHeightIn(seededFreight.heightIn);
       setMaterialTags(new Set());
       setAssignedAddons(l?.assignedAddons ?? []);
       setDetail(null);
@@ -304,9 +335,10 @@ export default function PortalProductDrawer({
           return;
         }
         const d = json.detail;
+        const fallbackFreight = seedFreightFromListing(initialListingRef.current);
         setDetail(d);
         merge("title", setTitle, d.storefrontTitle);
-        merge("description", setDescription, d.description);
+        merge("description", setDescription, cleanDescriptionHtmlForEditor(d.description));
         merge(
           "msrp",
           setAluminumMsrp,
@@ -317,10 +349,10 @@ export default function PortalProductDrawer({
         merge("surface", setSurfaceProfile, d.surfaceProfile);
         merge("preserveWp", setPreserveWp, d.preserveWpGallery);
         merge("assignedAddons", setAssignedAddons, d.assignedAddons ?? []);
-        merge("weightLb", setWeightLb, d.freight.weightLb);
-        merge("lengthIn", setLengthIn, d.freight.lengthIn);
-        merge("widthIn", setWidthIn, d.freight.widthIn);
-        merge("heightIn", setHeightIn, d.freight.heightIn);
+        merge("weightLb", setWeightLb, d.freight.weightLb || fallbackFreight.weightLb);
+        merge("lengthIn", setLengthIn, d.freight.lengthIn || fallbackFreight.lengthIn);
+        merge("widthIn", setWidthIn, d.freight.widthIn || fallbackFreight.widthIn);
+        merge("heightIn", setHeightIn, d.freight.heightIn || fallbackFreight.heightIn);
         if (d.buildDims) {
           const bd = d.buildDims;
           merge("bdWidth", setBdWidth, bd.overallWidthIn != null ? String(bd.overallWidthIn) : "");
@@ -362,7 +394,10 @@ export default function PortalProductDrawer({
   }, [open, sku, listingId, embedFetch, embedToken, storefrontAddons]);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      mediaPostHydrateScrolledRef.current = null;
+      return;
+    }
     if (!focusSection || focusSection === "general" || focusSection === "title") {
       if (scrollContainerRef.current) {
         scrollContainerRef.current.scrollTop = 0;
@@ -383,10 +418,24 @@ export default function PortalProductDrawer({
       if (focusSection === "freight" || focusSection === "dims") {
         freightRef.current?.scrollIntoView({ block: "center" });
       }
-      if (focusSection === "media") mediaRef.current?.scrollIntoView({ block: "center" });
+      if (focusSection === "media") {
+        mediaRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+      }
     }, 50);
     return () => window.clearTimeout(t);
   }, [open, sku, focusSection]);
+
+  // Re-align 3D & Gallery Studio once after hydration settles in case add-on/photo heights shifted above it.
+  useEffect(() => {
+    if (!open || focusSection !== "media" || !detail) return;
+    const key = `${sku}:${detail.listingId || detail.parentSku}`;
+    if (mediaPostHydrateScrolledRef.current === key) return;
+    mediaPostHydrateScrolledRef.current = key;
+    const t = window.setTimeout(() => {
+      mediaRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }, 60);
+    return () => window.clearTimeout(t);
+  }, [open, sku, focusSection, detail]);
 
   const seedDetail = useMemo(
     () => buildSeedDetail(sku, initialListing),
@@ -472,13 +521,14 @@ export default function PortalProductDrawer({
   }
 
   async function uploadMedia(kind: "photo" | "glb" | "usdz", file: File) {
-    if (!detail) return;
+    const targetSku = detail?.parentSku ?? view?.parentSku ?? sku;
+    if (!targetSku) return;
     setUploadBusy(kind);
     const res = await uploadEmbedAsset({
       embedToken,
       kind: "product_3d",
       slot: kind === "photo" ? "poster" : kind,
-      wooSku: detail.parentSku,
+      wooSku: targetSku,
       file,
     });
     setUploadBusy(null);
@@ -488,16 +538,15 @@ export default function PortalProductDrawer({
         : res.error,
     );
     if (res.ok) {
-      const refreshed = await getProduct3dSlots(detail.parentSku, embedToken);
+      const refreshed = await getProduct3dSlots(targetSku, embedToken);
       if (refreshed.ok) setSlots(refreshed.slots);
+      onSaved?.();
     }
   }
 
   const inputClass =
     "mt-0.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-500 focus:border-slate-500 focus:outline-none";
   const optionClass = "bg-white text-slate-900";
-  const uploadBtnClass =
-    "inline-flex cursor-pointer items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50";
 
   return (
     <div className="fixed inset-0 z-50 flex justify-end" data-testid="portal-product-drawer">
@@ -794,6 +843,11 @@ export default function PortalProductDrawer({
                               <span className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[10px] text-slate-600">
                                 <span className="font-mono">{addon.addonSku}</span>
                                 <span
+                                  title={
+                                    addon.katanaMatchedSku || addon.katanaVariantId != null
+                                      ? `Linked to Katana SKU ${addon.katanaMatchedSku ?? `#${addon.katanaVariantId}`}`
+                                      : "Included on WooCommerce checkout & printed as a production note on the Katana Sales Order; link a physical SKU anytime in Finishes → Storefront Add-Ons"
+                                  }
                                   className={`rounded-full border px-1.5 py-0.5 text-[9px] font-semibold ${
                                     addon.katanaVariantId != null
                                       ? "border-emerald-300 bg-emerald-50 text-emerald-900"
@@ -804,17 +858,21 @@ export default function PortalProductDrawer({
                                     ? `Katana: ${addon.katanaMatchedSku}`
                                     : addon.katanaVariantId != null
                                       ? `Katana #${addon.katanaVariantId}`
-                                      : "Directive / Upgrade"}
+                                      : "Order Note (No Katana SKU)"}
                                 </span>
                               </span>
                             </span>
                           </label>
-                          <label className="flex items-center gap-1 text-[10px] font-semibold text-slate-700">
+                          <label
+                            className="flex items-center gap-1 text-[10px] font-semibold text-slate-700"
+                            title="Leave blank to charge the default +$ price, or enter a custom +$ price for this product/family"
+                          >
                             <span>Custom +$</span>
                             <input
                               type="text"
                               inputMode="decimal"
                               placeholder={addon.priceDelta.toFixed(2)}
+                              title="Leave blank to charge the default +$ price, or enter a custom +$ price for this product/family"
                               value={overrideStr}
                               disabled={!isOn}
                               data-testid={`portal-drawer-addon-override-${addon.addonSku}`}
@@ -1101,6 +1159,67 @@ export default function PortalProductDrawer({
                 </div>
               </dl>
 
+              {/* Prominent upload dropzones near top of 3D & Gallery Studio */}
+              <div
+                className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-3"
+                data-testid="portal-drawer-upload-dropzones"
+              >
+                <label
+                  data-testid="portal-drawer-photo-upload"
+                  onDragOver={(e) => e.preventDefault()}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    const f = e.dataTransfer.files?.[0];
+                    if (f && uploadBusy === null) void uploadMedia("photo", f);
+                  }}
+                  className={`flex cursor-pointer flex-col items-center justify-center gap-1 rounded-xl border-2 border-dashed border-slate-300 bg-white px-3 py-3 text-center transition hover:border-slate-900 hover:bg-slate-50 ${
+                    uploadBusy !== null ? "pointer-events-none opacity-50" : ""
+                  }`}
+                >
+                  {uploadBusy === "photo" ? (
+                    <Loader2 className="h-4 w-4 animate-spin text-slate-900" />
+                  ) : (
+                    <UploadCloud className="h-4 w-4 text-slate-700" />
+                  )}
+                  <span className="text-xs font-semibold text-slate-900">
+                    Upload Product Photo (JPG/PNG/WebP)
+                  </span>
+                  <span className="text-[10px] text-slate-600">Drop or click to upload</span>
+                  <input
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp"
+                    className="hidden"
+                    disabled={uploadBusy !== null}
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      if (f) void uploadMedia("photo", f);
+                    }}
+                  />
+                </label>
+                <div className="flex flex-col justify-center rounded-xl border-2 border-dashed border-slate-300 bg-white p-2 text-center hover:border-slate-900">
+                  <DropButton
+                    label="Upload 3D Model (.GLB)"
+                    accept=".glb,model/gltf-binary"
+                    busy={uploadBusy === "glb"}
+                    disabled={uploadBusy !== null}
+                    onFile={(f) => void uploadMedia("glb", f)}
+                    testId="portal-drawer-glb"
+                  />
+                  <span className="mt-1 text-[10px] text-slate-600">Desktop &amp; Android 3D</span>
+                </div>
+                <div className="flex flex-col justify-center rounded-xl border-2 border-dashed border-slate-300 bg-white p-2 text-center hover:border-slate-900">
+                  <DropButton
+                    label="Upload iOS AR (.USDZ)"
+                    accept=".usdz"
+                    busy={uploadBusy === "usdz"}
+                    disabled={uploadBusy !== null}
+                    onFile={(f) => void uploadMedia("usdz", f)}
+                    testId="portal-drawer-usdz"
+                  />
+                  <span className="mt-1 text-[10px] text-slate-600">Apple Quick Look AR</span>
+                </div>
+              </div>
+
               {/* Primary & Gallery image thumbnails with Lightbox inspection */}
               {(() => {
                 const primaryImg =
@@ -1207,43 +1326,6 @@ export default function PortalProductDrawer({
                   </span>
                 </span>
               </label>
-
-              <div className="mt-3 flex flex-wrap gap-2">
-                <label
-                  className={`${uploadBtnClass} ${detail ? "" : "pointer-events-none opacity-50"}`}
-                >
-                  {uploadBusy === "photo" ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  ) : null}
-                  Gallery Photos
-                  <input
-                    type="file"
-                    accept="image/jpeg,image/png,image/webp"
-                    className="hidden"
-                    disabled={!detail}
-                    onChange={(e) => {
-                      const f = e.target.files?.[0];
-                      if (f) void uploadMedia("photo", f);
-                    }}
-                  />
-                </label>
-                <DropButton
-                  label="GLB"
-                  accept=".glb,model/gltf-binary"
-                  busy={uploadBusy === "glb"}
-                  disabled={uploadBusy !== null || !detail}
-                  onFile={(f) => void uploadMedia("glb", f)}
-                  testId="portal-drawer-glb"
-                />
-                <DropButton
-                  label="USDZ"
-                  accept=".usdz"
-                  busy={uploadBusy === "usdz"}
-                  disabled={uploadBusy !== null || !detail}
-                  onFile={(f) => void uploadMedia("usdz", f)}
-                  testId="portal-drawer-usdz"
-                />
-              </div>
             </section>
           </div>
         </div>

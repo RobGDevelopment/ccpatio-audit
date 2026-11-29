@@ -19,7 +19,10 @@ import {
   type KatanaInventorySnapshot,
   type KatanaItemType,
 } from "@/server/stock/katana-inventory";
-import { resolveHubSyncBadge } from "@/server/stock/hub-sync-freshness";
+import {
+  resolveHubSyncBadge,
+  sanitizeShowroomSyncWarning,
+} from "@/server/stock/hub-sync-freshness";
 import {
   KATANA_SYNC_LOCK_KEY,
   resetKatanaRateLimitBucket,
@@ -81,12 +84,26 @@ export async function readShowroomSnapshotFromHub(): Promise<HubShowroomSnapshot
     rows: rows.map(rowFromDb),
     lastSyncedAt,
     stale: badge.tone !== "green" || !lastSyncedAt,
-    error: meta?.last_error ?? null,
+    error: sanitizeShowroomSyncWarning(meta?.last_error ?? null),
     rowCount: rows.length,
   };
 }
 
-export const SNAPSHOT_UPSERT_CHUNK_SIZE = 400;
+export const SNAPSHOT_UPSERT_CHUNK_SIZE = 250;
+
+const RAW_DB_ERROR_RE =
+  /Failed query:|INSERT INTO|SELECT\s+|UPDATE\s+|DELETE\s+FROM|PostgresError|DrizzleQueryError|\$\d+,\s*\$\d+/i;
+
+/** Never persist raw SQL dumps or multi-hundred-char stack traces into `katana_sync_meta.last_error`. */
+export function sanitizeSyncMetaError(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (RAW_DB_ERROR_RE.test(trimmed) || trimmed.length > 220) {
+    return "Snapshot write error";
+  }
+  return trimmed;
+}
 
 export async function upsertSnapshotRows(
   rows: KatanaInventoryRow[],
@@ -94,66 +111,53 @@ export async function upsertSnapshotRows(
 ): Promise<void> {
   if (rows.length === 0) return;
   const db = getDb();
-  // Deduplicate within the batch so ON CONFLICT DO UPDATE never hits the same key twice in one statement.
+  // Normalize null locationId -> 0 and deduplicate within the batch so ON CONFLICT DO UPDATE never hits the same key twice.
   const deduped = new Map<string, KatanaInventoryRow>();
   for (const row of rows) {
-    deduped.set(`${row.variantId}:${row.locationId ?? -1}`, row);
+    deduped.set(`${row.variantId}:${row.locationId ?? 0}`, row);
   }
   const uniqueRows = [...deduped.values()];
 
   for (let i = 0; i < uniqueRows.length; i += SNAPSHOT_UPSERT_CHUNK_SIZE) {
     const chunk = uniqueRows.slice(i, i + SNAPSHOT_UPSERT_CHUNK_SIZE);
-    const valuesSql = sql.join(
-      chunk.map(
-        (row) => sql`(
-          ${row.variantId},
-          ${row.locationId ?? null},
-          ${row.sku},
-          ${row.name},
-          ${row.itemType},
-          ${row.category ?? null},
-          ${row.uom ?? null},
-          ${row.locationName},
-          ${String(row.inStock)},
-          ${String(row.committed)},
-          ${String(row.expected)},
-          ${String(row.available)},
-          ${now}
-        )`,
-      ),
-      sql`, `,
-    );
-    await db.execute(sql`
-      INSERT INTO "katana_showroom_snapshot" (
-        "variant_id",
-        "location_id",
-        "sku",
-        "name",
-        "item_type",
-        "category",
-        "uom",
-        "location_name",
-        "in_stock",
-        "committed",
-        "expected",
-        "available",
-        "updated_at"
+    await db
+      .insert(katana_showroom_snapshot)
+      .values(
+        chunk.map((row) => ({
+          variant_id: row.variantId,
+          location_id: row.locationId ?? 0,
+          sku: row.sku,
+          name: row.name,
+          item_type: row.itemType,
+          category: row.category ?? null,
+          uom: row.uom ?? null,
+          location_name: row.locationName,
+          in_stock: String(row.inStock),
+          committed: String(row.committed),
+          expected: String(row.expected),
+          available: String(row.available),
+          updated_at: now,
+        })),
       )
-      VALUES ${valuesSql}
-      ON CONFLICT ("variant_id", COALESCE("location_id", -1))
-      DO UPDATE SET
-        "sku" = excluded."sku",
-        "name" = excluded."name",
-        "item_type" = excluded."item_type",
-        "category" = excluded."category",
-        "uom" = excluded."uom",
-        "location_name" = excluded."location_name",
-        "in_stock" = excluded."in_stock",
-        "committed" = excluded."committed",
-        "expected" = excluded."expected",
-        "available" = excluded."available",
-        "updated_at" = excluded."updated_at"
-    `);
+      .onConflictDoUpdate({
+        target: [
+          katana_showroom_snapshot.variant_id,
+          katana_showroom_snapshot.location_id,
+        ],
+        set: {
+          sku: sql`excluded.sku`,
+          name: sql`excluded.name`,
+          item_type: sql`excluded.item_type`,
+          category: sql`excluded.category`,
+          uom: sql`excluded.uom`,
+          location_name: sql`excluded.location_name`,
+          in_stock: sql`excluded.in_stock`,
+          committed: sql`excluded.committed`,
+          expected: sql`excluded.expected`,
+          available: sql`excluded.available`,
+          updated_at: sql`excluded.updated_at`,
+        },
+      });
   }
 }
 
@@ -164,12 +168,14 @@ async function bumpSyncMeta(input: {
 }): Promise<void> {
   const db = getDb();
   const now = new Date();
+  const safeLastError =
+    input.lastError !== undefined ? sanitizeSyncMetaError(input.lastError) : undefined;
   await db
     .insert(katana_sync_meta)
     .values({
       id: SHOWROOM_SYNC_META_ID,
       last_synced_at: input.lastSyncedAt ?? null,
-      last_error: input.lastError ?? null,
+      last_error: safeLastError ?? null,
       row_count: input.rowCount ?? 0,
       updated_at: now,
     })
@@ -179,7 +185,7 @@ async function bumpSyncMeta(input: {
         ...(input.lastSyncedAt !== undefined
           ? { last_synced_at: input.lastSyncedAt }
           : {}),
-        ...(input.lastError !== undefined ? { last_error: input.lastError } : {}),
+        ...(safeLastError !== undefined ? { last_error: safeLastError } : {}),
         ...(input.rowCount !== undefined ? { row_count: input.rowCount } : {}),
         updated_at: now,
       },
@@ -215,38 +221,47 @@ export async function persistShowroomSnapshot(
   snapshot: KatanaInventorySnapshot,
 ): Promise<HubShowroomSnapshot> {
   const now = new Date(snapshot.syncedAt);
-  await upsertSnapshotRows(snapshot.rows, now);
+  try {
+    await upsertSnapshotRows(snapshot.rows, now);
 
-  // Prune stale rows only when this worker still owns the sync lock. If the lock
-  // was released or expired (another worker overtook us), skip the prune to avoid
-  // deleting rows the new lock holder just wrote.
-  const db = getDb();
-  const stillOwnsLock = await ownsShowroomSyncLock();
-  if (stillOwnsLock) {
-    await db
-      .delete(katana_showroom_snapshot)
-      .where(lt(katana_showroom_snapshot.updated_at, now));
-  } else {
-    console.warn(
-      "[showroom-snapshot] Skipping post-sync prune: caller no longer holds the sync lock.",
-    );
+    // Prune stale rows only when this worker still owns the sync lock. If the lock
+    // was released or expired (another worker overtook us), skip the prune to avoid
+    // deleting rows the new lock holder just wrote.
+    const db = getDb();
+    const stillOwnsLock = await ownsShowroomSyncLock();
+    if (stillOwnsLock) {
+      await db
+        .delete(katana_showroom_snapshot)
+        .where(lt(katana_showroom_snapshot.updated_at, now));
+    } else {
+      console.warn(
+        "[showroom-snapshot] Skipping post-sync prune: caller no longer holds the sync lock.",
+      );
+    }
+
+    const safeError = sanitizeSyncMetaError(snapshot.error);
+    await bumpSyncMeta({
+      lastSyncedAt: now,
+      lastError: safeError,
+      rowCount: snapshot.rows.length,
+    });
+
+    await pruneStaleOperationalTables();
+
+    return {
+      rows: snapshot.rows,
+      lastSyncedAt: snapshot.syncedAt,
+      stale: snapshot.stale,
+      error: sanitizeShowroomSyncWarning(safeError),
+      rowCount: snapshot.rows.length,
+    };
+  } catch (err) {
+    console.error("[showroom-snapshot] persistShowroomSnapshot failed:", err);
+    const rawMsg = err instanceof Error ? err.message : "Snapshot write error";
+    const safeMsg = sanitizeSyncMetaError(rawMsg) ?? "Snapshot write error";
+    await bumpSyncMeta({ lastError: safeMsg }).catch(() => undefined);
+    throw err;
   }
-
-  await bumpSyncMeta({
-    lastSyncedAt: now,
-    lastError: snapshot.error,
-    rowCount: snapshot.rows.length,
-  });
-
-  await pruneStaleOperationalTables();
-
-  return {
-    rows: snapshot.rows,
-    lastSyncedAt: snapshot.syncedAt,
-    stale: snapshot.stale,
-    error: snapshot.error,
-    rowCount: snapshot.rows.length,
-  };
 }
 
 /**
@@ -451,11 +466,13 @@ export async function refreshShowroomSnapshotFromKatana(options?: {
       }
       return await runBody();
     } catch (err) {
-      const message = err instanceof Error ? err.message : "Katana showroom sync failed.";
-      await bumpSyncMeta({ lastError: message });
+      console.error("[showroom-snapshot] refreshShowroomSnapshotFromKatana failed:", err);
+      const rawMessage = err instanceof Error ? err.message : "Katana showroom sync failed.";
+      const safeMessage = sanitizeSyncMetaError(rawMessage) ?? "Snapshot write error";
+      await bumpSyncMeta({ lastError: safeMessage }).catch(() => undefined);
       const hub = await readShowroomSnapshotFromHub();
       if (hub.rows.length > 0) {
-        return { ...hub, stale: true, error: message };
+        return { ...hub, stale: true, error: sanitizeShowroomSyncWarning(safeMessage) };
       }
       throw err;
     } finally {
@@ -543,6 +560,10 @@ export async function ensureShowroomSnapshotTables(): Promise<void> {
   `);
   await db.execute(sql`
     CREATE UNIQUE INDEX IF NOT EXISTS "katana_showroom_snapshot_variant_loc_uidx"
+      ON "katana_showroom_snapshot" ("variant_id", "location_id")
+  `);
+  await db.execute(sql`
+    CREATE UNIQUE INDEX IF NOT EXISTS "katana_showroom_snapshot_variant_loc_plain_uidx"
       ON "katana_showroom_snapshot" ("variant_id", "location_id")
   `);
   await db.execute(sql`

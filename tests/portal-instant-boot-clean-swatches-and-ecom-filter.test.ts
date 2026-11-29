@@ -321,11 +321,13 @@ describe("Strike F — WS3: Strict Showroom E-Commerce Website Filter", () => {
 });
 
 describe("Strike F — WS4: Fast Bulk Katana Upsert, Calm Sync Polling & Showroom Skeleton", () => {
-  it("showroom-snapshot.ts batches upserts in 400-row chunks targeting COALESCE(location_id, -1)", () => {
-    expect(SNAPSHOT_UPSERT_CHUNK_SIZE).toBe(400);
+  it("showroom-snapshot.ts batches typed Drizzle upserts in 250-row chunks targeting (variant_id, location_id)", () => {
+    expect(SNAPSHOT_UPSERT_CHUNK_SIZE).toBe(250);
     const snapSrc = read("src/server/stock/showroom-snapshot.ts");
-    expect(snapSrc).toContain('ON CONFLICT ("variant_id", COALESCE("location_id", -1))');
-    expect(snapSrc).toContain("SNAPSHOT_UPSERT_CHUNK_SIZE = 400");
+    expect(snapSrc).toContain(".insert(katana_showroom_snapshot)");
+    expect(snapSrc).toContain(".onConflictDoUpdate");
+    expect(snapSrc).toContain("location_id: row.locationId ?? 0");
+    expect(snapSrc).toContain("SNAPSHOT_UPSERT_CHUNK_SIZE = 250");
   });
 
   it("sanitizeShowroomSyncWarning suppresses raw timeout banners while preserving real warehouse alerts", () => {

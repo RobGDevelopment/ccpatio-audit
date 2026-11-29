@@ -2594,6 +2594,11 @@ export default function EcommerceCertificationPortal({
                                 openConflicts,
                               });
                               const missingCount = missingStorefront.length + openConflicts;
+                              const missingReasons = [
+                                ...(missingStorefront.includes("price") ? ["missing Aluminum MSRP"] : []),
+                                ...(missingStorefront.includes("freight_dims") ? ["missing freight dims/weight"] : []),
+                                ...(openConflicts > 0 ? ["open price/SKU conflict in Needs Review"] : []),
+                              ];
                               const label =
                                 state === "green"
                                   ? "Mia Approved ✓"
@@ -2610,6 +2615,13 @@ export default function EcommerceCertificationPortal({
                                 <button
                                   type="button"
                                   data-testid={`mia-toggle-${row.globalSku}`}
+                                  title={
+                                    missingReasons.length > 0
+                                      ? `Needs attention: ${missingReasons.join(", ")}`
+                                      : state === "green"
+                                        ? "Mia Approved & ready for storefront"
+                                        : "Click to mark Mia Approved"
+                                  }
                                   onClick={async () => {
                                     const next = !row.miaApproved;
                                     const result = await toggleMiaApproval(row.globalSku, next, embedToken, row.id);

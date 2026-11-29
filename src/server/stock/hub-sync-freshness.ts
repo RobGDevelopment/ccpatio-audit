@@ -85,12 +85,16 @@ const RATE_LIMIT_LEAK_RE =
   /rate-limit bucket|no token available after|Deferring\.|Katana API rate limit|RATE_LIMIT/i;
 const SYNC_TIMEOUT_LEAK_RE =
   /timed out after \d+ms|Katana inventory sync timed out/i;
+const SQL_OR_STACK_LEAK_RE =
+  /Failed query:|INSERT INTO|SELECT\s+|PostgresError|DrizzleQueryError|\$\d+,\s*\$\d+/i;
 
-/** Strip developer / throttle / timeout strings so sales reps never see raw deferral errors. */
+/** Strip developer / throttle / timeout / SQL strings so sales reps never see raw errors. */
 export function sanitizeShowroomSyncWarning(raw: string | null | undefined): string | null {
   if (!raw) return null;
   const trimmed = raw.trim();
   if (!trimmed) return null;
+  if (trimmed.length > 220) return null;
+  if (SQL_OR_STACK_LEAK_RE.test(trimmed)) return null;
   if (RATE_LIMIT_LEAK_RE.test(trimmed)) return null;
   if (SYNC_TIMEOUT_LEAK_RE.test(trimmed)) return null;
   return trimmed;

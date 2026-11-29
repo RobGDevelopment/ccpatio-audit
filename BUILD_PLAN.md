@@ -1,18 +1,18 @@
-# BUILD_PLAN — `partner-link-unified-portal-woo-connect-and-tooltips`
+# BUILD_PLAN — `inventory-sql-fix-media-studio-and-tooltip-polish`
 
-**Base:** `HEAD` (`3fed9ef`)  
+**Base:** `HEAD` (`d303917`)  
 **Mode:** edit (Track 2 locked)  
 **Blast cap override:** true  
 **Expected blast radius:** synced to exact tracked dirty/new count before QCA (excludes `.cursor/aar.json`, `tolerance: 0`)  
-**Target test:** `npx vitest run tests/partner-link-unified-portal-woo-connect-and-tooltips.test.ts`
+**Target test:** `npx vitest run tests/inventory-sql-fix-media-studio-and-tooltip-polish.test.ts`
 
 ## Intent
 
-Strike H routes the already-emailed `/partner/primeview-handoff?token=...` partner link directly into Mia's unified 5-tab Metal-White Storefront Portal (`MasterCatalogClient` / `EcommerceCertificationPortal`, locked to `canFullCatalog: false`, opening on `WooCommerce Sync`), adds Certified Partner Check-In allowlist enforcement + GHL 1-click Kill Switch, adds an AES-256-GCM encrypted in-portal WooCommerce REST connector, fixes `woo-provision` `403` / `woo-harvest-3d` silent `401` / false `"WordPress PHP Critical Error (HTTP 401)"` reporting, locks remaining public routes, and adds plain-English `ActionGuideTooltip` hover popups on every `WooCommerce Sync` button.
+Strike I resolves the `Current Inventory` `upsertSnapshotRows` raw SQL crash and clears the poisoned `katana_sync_meta.last_error` dump, hardens `sanitizeShowroomSyncWarning` so SQL/stack traces never render in showroom views, wires and promotes the `+ Stage Media / 3D` button and `3D & Gallery Studio` upload dropzones with `0ms` freight seeding in `PortalProductDrawer`, fixes `ActionGuideTooltip` hover noise / double-open / right-edge clipping via `?`-only triggers and `position: fixed` viewport clamping, and cleans up unit-suffixed / missing Mia-approved dimensions & weights plus HTML `<p>` copy and plain-English add-on labels.
 
 ## Allowed paths (phase.lock)
 
-`.cursor/phase.lock`, `.cursor/session-stamp.json`, `.cursor/aar.json`, `BUILD_PLAN.md`, `src/app/`, `src/components/`, `src/lib/`, `src/middleware.ts`, `src/proxy.ts`, `src/server/`, `tests/`
+`.cursor/phase.lock`, `.cursor/session-stamp.json`, `.cursor/aar.json`, `BUILD_PLAN.md`, `scripts/`, `src/app/`, `src/components/`, `src/lib/`, `src/server/`, `tests/`
 
 ## Live production guardrails
 
@@ -20,22 +20,24 @@ Strike H routes the already-emailed `/partner/primeview-handoff?token=...` partn
 |-------|------|
 | Env / deps | Do **not** edit `.env*` or `package.json`; leave `DOWNSTREAM_MUTATIONS=false` and all `*_LEDGER_MODE=log` untouched |
 | SQL | Zero `DROP` or `TRUNCATE` SQL |
-| Schema safety | `vendor_credentials.updated_by` is a nullable `uuid` FK to `user_roles.id` — always pass `updated_by: null` when saving policy/Woo credentials |
+| DB scripts | Always call `await closeDb()` and `process.exit(0)` |
 | BOM-free JSON | Write `.cursor/phase.lock` and `.cursor/session-stamp.json` via Node `fs.writeFileSync(..., "utf8")` |
 
 ## Workstreams
 
-1. **WS1 — Unified 5-Tab Partner Portal, Certified Partner Check-In Gate, Kill Switch & Route Lockdowns:**
-   - `src/lib/embed-auth.ts`, `src/lib/pim-audit.ts`, `src/app/api/embed/refresh-token/route.ts`, `src/server/ecommerce/ecommerce-32-finish-roster.ts`, `src/server/ecommerce/portal-audit-log.ts`: carry verified partner `email`, `name`, and `role: "partner_ecommerce"` inside signed `embedToken`s and display `PrimeView (<name/email>)` in `Activity Log`.
-   - `src/server/ecommerce/partner-portal-access.ts`: policy store in `vendor_credentials` (`service_name = 'partner_portal_policy'`, `updated_by: null`) + signed `HttpOnly` `SameSite=Lax` `ccpatio-partner-checkin` cookie (14-day TTL).
-   - `src/app/partner/primeview-handoff/page.tsx` + `PartnerCheckInGate.tsx`: preserve exact `?token=` validation, enforce Kill Switch + domain/email allowlist (`primeview.com`, `ccpatio.com`, custom emails), and render `<MasterCatalogClient initialPortalTab="sync" initialCanFullCatalog={false} isPartnerLinkSession={true} ... />`.
-   - `src/lib/internal-route-guard.ts` + `/showroom`, `/tools/stock-checker`, `/api/qa-test`, `/api/qa/*`, `/api/sandbox/*`: block anonymous public visitors while preserving `/api/shipping/quote` and `/api/ecommerce/woo-pull-feed` secret headers.
-2. **WS2 — Encrypted In-Portal WooCommerce Connection Manager (`vendor_credentials` + `WooCommerce Sync`):**
-   - `src/server/woocommerce/woo-credentials-store.ts` + `src/server/woocommerce/woo-catalog-sync.ts`: AES-256-GCM encryption into `vendor_credentials` (`service_name = 'woocommerce_rest'`, `updated_by: null`), 5s TTL DB hydration overriding env defaults, masked UI preview, and `Connect WooCommerce Store` card + `Partner Link & Certified Access Control` card in `EcommerceCertificationPortal.tsx`.
-3. **WS3 — Fix `woo-provision` `403`, `woo-harvest-3d` Silent `401`, & False `"WordPress PHP Critical Error (HTTP 401)"`:**
-   - `src/server/ecommerce/portal-route-auth.ts`, `src/app/api/ecommerce/woo-provision/route.ts`, `src/app/api/ecommerce/woo-harvest-3d/route.ts`: authorize GHL embed (`ghl-embed@ccpatio.com`) and verified partner (`@primeview.com`) `embedToken`s.
-   - `src/server/ecommerce/executive-stack-health.ts`, `src/server/ecommerce/woo-harvest-3d.ts`, `src/server/ecommerce/woo-store-provisioner.ts`, `src/components/shipping/ShippingTaxjarConsole.tsx`: classify HTTP `401`/`403` cleanly without false PHP Critical Error labels and surface `401`/`403` errors instead of `scanned 0 Woo products`.
-4. **WS4 — Plain-English Hover Popups (`ActionGuideTooltip`):**
-   - `src/components/ui/ActionGuideTooltip.tsx`: Metal-White smart-positioned popover showing `What this does`, `When to click`, and `Expected result` on every button in `WooCommerce Sync` and `ShippingTaxjarConsole`.
-5. **WS5 — Verification, E2E Parity, Build & QCA:**
-   - Update `tests/e2e/primeview-handoff-ssot-parity.spec.ts` & `tests/e2e/woo-shipping-bridge-and-taxjar.spec.ts`, add `tests/partner-link-unified-portal-woo-connect-and-tooltips.test.ts`, run Vitest suites + `tsc --noEmit` + `lint` + `qa:phase1-build`, sync `.cursor/phase.lock` + `.cursor/session-stamp.json`, and certify via `emit.mjs` + `qca.mjs`.
+1. **WS1 — Fix `Current Inventory` Raw SQL Crash (`upsertSnapshotRows`) & Sanitize `katana_sync_meta.last_error`:**
+   - `src/server/stock/showroom-snapshot.ts`: normalize `location_id` to `row.locationId ?? 0`, deduplicate by `${row.variantId}:${row.locationId ?? 0}`, use Drizzle typed `db.insert(katana_showroom_snapshot).values(...).onConflictDoUpdate(...)` in `250`-row chunks (`SNAPSHOT_UPSERT_CHUNK_SIZE = 250`), sanitize DB errors via `sanitizeSyncMetaError`, sanitize `readShowroomSnapshotFromHub()` error, and ensure `katana_showroom_snapshot_variant_loc_plain_uidx` in `ensureShowroomSnapshotTables()`.
+   - `src/server/stock/hub-sync-freshness.ts` & `src/app/showroom/stock/LiveStockView.tsx`: reject raw SQL / stack dumps (`Failed query:`, `INSERT INTO`, `SELECT `, `PostgresError`, `DrizzleQueryError`, `$1, $2`, length `> 220`) in `sanitizeShowroomSyncWarning` and pass all `LiveStockView` errors through it.
+   - `tests/portal-instant-boot-clean-swatches-and-ecom-filter.test.ts`: update superseded Strike F chunk/raw-SQL assertion to match Drizzle typed `250`-row `onConflictDoUpdate`.
+2. **WS2 — Wire `+ Stage Media / 3D`, `0ms` Freight Seeding & Prominent `3D & Gallery Studio` Upload Dropzones:**
+   - `src/app/embed/admin/master-catalog/ecommerce/Phase1PortalViews.tsx`: stop propagation and use crisp Metal-White interactive styling on `Model3dCell`.
+   - `src/app/embed/admin/master-catalog/ecommerce/EcommerceCertificationPortal.tsx`: confirm `<Model3dCell>` calls `onOpenProductEdit(row, "media")` and add descriptive `title` on `Approved · Missing (N)`.
+   - `src/app/embed/admin/master-catalog/ecommerce/PortalProductDrawer.tsx`: export and use `seedFreightFromListing` at `0ms` across `buildSeedDetail`, `useState`, and SKU-change resets; scroll `mediaRef` with `{ behavior: "smooth", block: "start" }` on open and after hydration; promote `Upload Product Photo (JPG/PNG/WebP)`, `Upload 3D Model (.GLB)`, and `Upload iOS AR (.USDZ)` into a 3-column dashed Metal-White grid near the top of `3D & Gallery Studio`.
+3. **WS3 — Fix `ActionGuideTooltip` Clipping, Hover Noise & Double-Open (`src/components/ui/ActionGuideTooltip.tsx`):**
+   - Trigger hover/focus/click strictly on `<button data-testid="action-guide-trigger">` (`?` badge) + popover; broadcast `"ccpatio:tooltip-open"` custom window event so only one tooltip is ever open; render `position: fixed` (`z-[100]`) popover clamped via `computeClampedTooltipPosition`, closing on `scroll`/`resize`/`Escape`/outside click.
+4. **WS4 — Unit-Suffix Resilience, Live Repair Script & Copy / Add-On Label Polish:**
+   - `src/server/ecommerce/portal-readiness.ts`: make `freightDimsBadge` resilient to trailing unit suffixes (`"`, `″`, `in`, `lbs`, `lb`).
+   - `src/app/embed/admin/master-catalog/ecommerce/PortalProductDrawer.tsx`: strip `<p>` wrapper tags via `cleanDescriptionHtmlForEditor`, replace `"Directive / Upgrade"` with `"Order Note (No Katana SKU)"`, and add plain-English `title` hints on the badge and `Custom +$` input.
+   - `scripts/ops/repair-showroom-snapshot-and-mini-loveseats.ts`: normalize `location_id IS NULL` -> `0`, create `katana_showroom_snapshot_variant_loc_plain_uidx`, clear `katana_sync_meta.last_error`, execute real `upsertSnapshotRows` round-trip proof, and backfill/normalize Mia-approved crate weights & unit suffixes (`FIN-BRV-MIN-LOV-48X34*` + any other Mia-approved rows).
+5. **WS5 — Verification, Build & QCA:**
+   - Run `scripts/ops/repair-showroom-snapshot-and-mini-loveseats.ts --apply`, add `tests/inventory-sql-fix-media-studio-and-tooltip-polish.test.ts`, run all target & regression Vitest suites + `tsc --noEmit` + `lint` + `qa:phase1-build`, sync `.cursor/phase.lock` + `.cursor/session-stamp.json`, and certify via `emit.mjs` + `qca.mjs`.

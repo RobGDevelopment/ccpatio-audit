@@ -187,7 +187,12 @@ export function freightDimsBadge(input: {
 }): FreightDimsBadge {
   const nums = [input.weightLb, input.lengthIn, input.widthIn, input.heightIn].map((v) => {
     if (v == null || v === "") return NaN;
-    const n = typeof v === "number" ? v : Number(v);
+    if (typeof v === "number") return Number.isFinite(v) && v > 0 ? v : NaN;
+    const cleaned = String(v)
+      .trim()
+      .replace(/\s*(?:["″]|in(?:ch(?:es)?)?|lbs?|#)\s*$/i, "");
+    if (!cleaned) return NaN;
+    const n = Number(cleaned);
     return Number.isFinite(n) && n > 0 ? n : NaN;
   });
   return nums.every((n) => Number.isFinite(n)) ? "Ready" : "Missing Dims";

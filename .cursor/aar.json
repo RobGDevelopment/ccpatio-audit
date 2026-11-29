@@ -1,61 +1,31 @@
 {
-  "phase_id": "partner-link-unified-portal-woo-connect-and-tooltips",
+  "phase_id": "inventory-sql-fix-media-studio-and-tooltip-polish",
   "base_ref": "HEAD",
-  "blast_radius": 38,
+  "blast_radius": 14,
   "counts": {
-    "files": 38,
-    "tracked": 31,
-    "untracked": 7,
-    "insertions": 1698,
-    "deletions": 601
+    "files": 14,
+    "tracked": 12,
+    "untracked": 2,
+    "insertions": 490,
+    "deletions": 260
   },
   "files": [
     {
       "status": "??",
-      "path": "src/app/partner/primeview-handoff/PartnerCheckInGate.tsx",
+      "path": "scripts/ops/repair-showroom-snapshot-and-mini-loveseats.ts",
       "insertions": 0,
       "deletions": 0
     },
     {
       "status": "??",
-      "path": "src/components/ui/ActionGuideTooltip.tsx",
-      "insertions": 0,
-      "deletions": 0
-    },
-    {
-      "status": "??",
-      "path": "src/lib/internal-route-guard.ts",
-      "insertions": 0,
-      "deletions": 0
-    },
-    {
-      "status": "??",
-      "path": "src/server/ecommerce/partner-portal-access.ts",
-      "insertions": 0,
-      "deletions": 0
-    },
-    {
-      "status": "??",
-      "path": "src/server/ecommerce/portal-route-auth.ts",
-      "insertions": 0,
-      "deletions": 0
-    },
-    {
-      "status": "??",
-      "path": "src/server/woocommerce/woo-credentials-store.ts",
-      "insertions": 0,
-      "deletions": 0
-    },
-    {
-      "status": "??",
-      "path": "tests/partner-link-unified-portal-woo-connect-and-tooltips.test.ts",
+      "path": "tests/inventory-sql-fix-media-studio-and-tooltip-polish.test.ts",
       "insertions": 0,
       "deletions": 0
     },
     {
       "status": "M",
       "path": ".cursor/phase.lock",
-      "insertions": 21,
+      "insertions": 20,
       "deletions": 21
     },
     {
@@ -67,187 +37,68 @@
     {
       "status": "M",
       "path": "BUILD_PLAN.md",
-      "insertions": 19,
+      "insertions": 22,
+      "deletions": 20
+    },
+    {
+      "status": "M",
+      "path": "src/app/embed/admin/master-catalog/ecommerce/EcommerceCertificationPortal.tsx",
+      "insertions": 12,
+      "deletions": 0
+    },
+    {
+      "status": "M",
+      "path": "src/app/embed/admin/master-catalog/ecommerce/Phase1PortalViews.tsx",
+      "insertions": 12,
+      "deletions": 5
+    },
+    {
+      "status": "M",
+      "path": "src/app/embed/admin/master-catalog/ecommerce/PortalProductDrawer.tsx",
+      "insertions": 147,
+      "deletions": 65
+    },
+    {
+      "status": "M",
+      "path": "src/app/showroom/stock/LiveStockView.tsx",
+      "insertions": 21,
       "deletions": 14
     },
     {
       "status": "M",
-      "path": "src/app/api/ecommerce/woo-harvest-3d/route.ts",
-      "insertions": 3,
-      "deletions": 27
+      "path": "src/components/ui/ActionGuideTooltip.tsx",
+      "insertions": 124,
+      "deletions": 35
     },
     {
       "status": "M",
-      "path": "src/app/api/ecommerce/woo-provision/route.ts",
-      "insertions": 3,
-      "deletions": 27
+      "path": "src/server/ecommerce/portal-readiness.ts",
+      "insertions": 6,
+      "deletions": 1
     },
     {
       "status": "M",
-      "path": "src/app/api/embed/refresh-token/route.ts",
-      "insertions": 18,
-      "deletions": 7
-    },
-    {
-      "status": "M",
-      "path": "src/app/api/qa-test/route.ts",
-      "insertions": 25,
-      "deletions": 8
-    },
-    {
-      "status": "M",
-      "path": "src/app/api/qa/katana-mirror/[...path]/route.ts",
-      "insertions": 24,
-      "deletions": 15
-    },
-    {
-      "status": "M",
-      "path": "src/app/api/qa/katana-recipe-preview/route.ts",
+      "path": "src/server/stock/hub-sync-freshness.ts",
       "insertions": 5,
       "deletions": 1
     },
     {
       "status": "M",
-      "path": "src/app/api/sandbox/katana-mto-test/route.ts",
-      "insertions": 10,
-      "deletions": 1
+      "path": "src/server/stock/showroom-snapshot.ts",
+      "insertions": 109,
+      "deletions": 88
     },
     {
       "status": "M",
-      "path": "src/app/embed/admin/master-catalog/MasterCatalogClient.tsx",
-      "insertions": 14,
-      "deletions": 2
-    },
-    {
-      "status": "M",
-      "path": "src/app/embed/admin/master-catalog/actions.ts",
-      "insertions": 261,
-      "deletions": 4
-    },
-    {
-      "status": "M",
-      "path": "src/app/embed/admin/master-catalog/ecommerce/EcommerceCertificationPortal.tsx",
-      "insertions": 661,
-      "deletions": 236
-    },
-    {
-      "status": "M",
-      "path": "src/app/embed/admin/master-catalog/ecommerce/ExecutiveAuthGate.tsx",
-      "insertions": 55,
-      "deletions": 19
-    },
-    {
-      "status": "M",
-      "path": "src/app/partner/primeview-handoff/page.tsx",
-      "insertions": 146,
-      "deletions": 40
-    },
-    {
-      "status": "M",
-      "path": "src/app/tools/stock-checker/actions.ts",
-      "insertions": 4,
-      "deletions": 1
-    },
-    {
-      "status": "M",
-      "path": "src/app/tools/stock-checker/page.tsx",
-      "insertions": 9,
-      "deletions": 9
-    },
-    {
-      "status": "M",
-      "path": "src/components/shipping/ShippingTaxjarConsole.tsx",
-      "insertions": 107,
-      "deletions": 54
-    },
-    {
-      "status": "M",
-      "path": "src/lib/embed-auth.ts",
-      "insertions": 39,
-      "deletions": 6
-    },
-    {
-      "status": "M",
-      "path": "src/lib/pim-audit.ts",
-      "insertions": 26,
-      "deletions": 6
-    },
-    {
-      "status": "M",
-      "path": "src/proxy.ts",
-      "insertions": 13,
-      "deletions": 0
-    },
-    {
-      "status": "M",
-      "path": "src/server/ecommerce/ecommerce-32-finish-roster.ts",
-      "insertions": 1,
-      "deletions": 0
-    },
-    {
-      "status": "M",
-      "path": "src/server/ecommerce/executive-stack-health.ts",
-      "insertions": 21,
-      "deletions": 0
-    },
-    {
-      "status": "M",
-      "path": "src/server/ecommerce/portal-audit-log.ts",
-      "insertions": 48,
-      "deletions": 4
-    },
-    {
-      "status": "M",
-      "path": "src/server/ecommerce/woo-harvest-3d.ts",
-      "insertions": 39,
-      "deletions": 1
-    },
-    {
-      "status": "M",
-      "path": "src/server/ecommerce/woo-store-provisioner.ts",
-      "insertions": 47,
-      "deletions": 5
-    },
-    {
-      "status": "M",
-      "path": "src/server/showroom/load-portal.ts",
-      "insertions": 2,
-      "deletions": 0
-    },
-    {
-      "status": "M",
-      "path": "src/server/woocommerce/woo-catalog-sync.ts",
-      "insertions": 20,
-      "deletions": 3
-    },
-    {
-      "status": "M",
-      "path": "tests/e2e/primeview-handoff-ssot-parity.spec.ts",
-      "insertions": 31,
-      "deletions": 64
-    },
-    {
-      "status": "M",
-      "path": "tests/e2e/woo-shipping-bridge-and-taxjar.spec.ts",
-      "insertions": 14,
-      "deletions": 18
-    },
-    {
-      "status": "M",
-      "path": "tests/primeview-handoff-ssot-parity.test.ts",
+      "path": "tests/portal-instant-boot-clean-swatches-and-ecom-filter.test.ts",
       "insertions": 6,
-      "deletions": 2
+      "deletions": 4
     }
   ],
   "untracked": [
-    "src/app/partner/primeview-handoff/PartnerCheckInGate.tsx",
-    "src/components/ui/ActionGuideTooltip.tsx",
-    "src/lib/internal-route-guard.ts",
-    "src/server/ecommerce/partner-portal-access.ts",
-    "src/server/ecommerce/portal-route-auth.ts",
-    "src/server/woocommerce/woo-credentials-store.ts",
-    "tests/partner-link-unified-portal-woo-connect-and-tooltips.test.ts"
+    "scripts/ops/repair-showroom-snapshot-and-mini-loveseats.ts",
+    "tests/inventory-sql-fix-media-studio-and-tooltip-polish.test.ts"
   ],
-  "file_list_sha256": "124a798dba8312a17f1cb2e93dcdaff329d6b1c365167dc8ffdcb864ed7f9d2e",
+  "file_list_sha256": "84364617ad62d94d21d168763c2622aaffd8e363d07e7766e79100ef9216d62d",
   "notes": "metal-white-ux-undo-log-and-restore: restored FIN-TJM-CHA (Price mismatch: FIN-TJM-CHA siblings (.99 vs .99)) open=6; portal_audit_log+undo; Needs Review confirm+Keep Both; top 5-tab nav; metal-white theme; woo watchouts intact; qa:lifecycle 0; QCA CERTIFIED."
 }
