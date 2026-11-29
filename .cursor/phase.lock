@@ -1,12 +1,12 @@
 {
-  "phase_id": "inventory-sql-fix-media-studio-and-tooltip-polish",
-  "intent": "Fix Current Inventory upsertSnapshotRows SQL crash and sanitize sync errors, wire + Stage Media / 3D button and prominent upload zone, seed drawer freight dims at 0ms, clamp ?-only tooltips, and backfill 2 Mini Loveseat weights",
+  "phase_id": "family-variants-builder-and-dekton-swatch-truth",
+  "intent": "Replace synthetic Lumina wave and fix Dekton Aura/Strato slab crops from 8640x5760 studio masters, fix Website Families Size vs Configuration UI and columns, and add 1-click + Add Size / Configuration builder",
   "mode": "edit",
   "base_ref": "HEAD",
   "allow_dirty_base": true,
   "override_blast_cap": true,
-  "expected_blast_radius": 14,
-  "target_test": "npx vitest run tests/inventory-sql-fix-media-studio-and-tooltip-polish.test.ts",
+  "expected_blast_radius": 16,
+  "target_test": "npx vitest run tests/family-variants-builder-and-dekton-swatch-truth.test.ts",
   "allowed_files": [
     ".cursor/phase.lock",
     ".cursor/session-stamp.json",

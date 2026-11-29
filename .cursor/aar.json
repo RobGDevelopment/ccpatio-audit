@@ -1,104 +1,121 @@
 {
-  "phase_id": "inventory-sql-fix-media-studio-and-tooltip-polish",
+  "phase_id": "family-variants-builder-and-dekton-swatch-truth",
   "base_ref": "HEAD",
-  "blast_radius": 14,
+  "blast_radius": 16,
   "counts": {
-    "files": 14,
-    "tracked": 12,
-    "untracked": 2,
-    "insertions": 490,
-    "deletions": 260
+    "files": 16,
+    "tracked": 9,
+    "untracked": 7,
+    "insertions": 648,
+    "deletions": 227
   },
   "files": [
     {
       "status": "??",
-      "path": "scripts/ops/repair-showroom-snapshot-and-mini-loveseats.ts",
+      "path": "scripts/ops/lib/dekton-master-map.ts",
       "insertions": 0,
       "deletions": 0
     },
     {
       "status": "??",
-      "path": "tests/inventory-sql-fix-media-studio-and-tooltip-polish.test.ts",
+      "path": "scripts/ops/lib/swatch-sharpness-detect.ts",
+      "insertions": 0,
+      "deletions": 0
+    },
+    {
+      "status": "??",
+      "path": "scripts/ops/remediate-dekton-swatches-and-family-grouping.ts",
+      "insertions": 0,
+      "deletions": 0
+    },
+    {
+      "status": "??",
+      "path": "src/app/embed/admin/master-catalog/ecommerce/AddFamilyVariantModal.tsx",
+      "insertions": 0,
+      "deletions": 0
+    },
+    {
+      "status": "??",
+      "path": "src/server/ecommerce/family-variant-builder-pure.ts",
+      "insertions": 0,
+      "deletions": 0
+    },
+    {
+      "status": "??",
+      "path": "src/server/ecommerce/family-variant-builder.ts",
+      "insertions": 0,
+      "deletions": 0
+    },
+    {
+      "status": "??",
+      "path": "tests/family-variants-builder-and-dekton-swatch-truth.test.ts",
       "insertions": 0,
       "deletions": 0
     },
     {
       "status": "M",
       "path": ".cursor/phase.lock",
-      "insertions": 20,
-      "deletions": 21
+      "insertions": 4,
+      "deletions": 4
     },
     {
       "status": "M",
       "path": ".cursor/session-stamp.json",
-      "insertions": 6,
-      "deletions": 6
+      "insertions": 2,
+      "deletions": 2
     },
     {
       "status": "M",
       "path": "BUILD_PLAN.md",
-      "insertions": 22,
-      "deletions": 20
+      "insertions": 41,
+      "deletions": 24
     },
     {
       "status": "M",
-      "path": "src/app/embed/admin/master-catalog/ecommerce/EcommerceCertificationPortal.tsx",
-      "insertions": 12,
+      "path": "src/app/embed/admin/master-catalog/actions.ts",
+      "insertions": 36,
       "deletions": 0
     },
     {
       "status": "M",
-      "path": "src/app/embed/admin/master-catalog/ecommerce/Phase1PortalViews.tsx",
-      "insertions": 12,
-      "deletions": 5
+      "path": "src/app/embed/admin/master-catalog/ecommerce/EcommerceCertificationPortal.tsx",
+      "insertions": 31,
+      "deletions": 6
     },
     {
       "status": "M",
-      "path": "src/app/embed/admin/master-catalog/ecommerce/PortalProductDrawer.tsx",
-      "insertions": 147,
-      "deletions": 65
+      "path": "src/app/embed/admin/master-catalog/ecommerce/WebsiteFamilyCards.tsx",
+      "insertions": 174,
+      "deletions": 75
     },
     {
       "status": "M",
-      "path": "src/app/showroom/stock/LiveStockView.tsx",
-      "insertions": 21,
-      "deletions": 14
+      "path": "src/server/ecommerce/portal-audit-log.ts",
+      "insertions": 10,
+      "deletions": 0
     },
     {
       "status": "M",
-      "path": "src/components/ui/ActionGuideTooltip.tsx",
-      "insertions": 124,
-      "deletions": 35
-    },
-    {
-      "status": "M",
-      "path": "src/server/ecommerce/portal-readiness.ts",
-      "insertions": 6,
+      "path": "src/server/ecommerce/title-clean.ts",
+      "insertions": 3,
       "deletions": 1
     },
     {
       "status": "M",
-      "path": "src/server/stock/hub-sync-freshness.ts",
-      "insertions": 5,
-      "deletions": 1
-    },
-    {
-      "status": "M",
-      "path": "src/server/stock/showroom-snapshot.ts",
-      "insertions": 109,
-      "deletions": 88
-    },
-    {
-      "status": "M",
-      "path": "tests/portal-instant-boot-clean-swatches-and-ecom-filter.test.ts",
-      "insertions": 6,
-      "deletions": 4
+      "path": "src/server/ecommerce/website-families.ts",
+      "insertions": 347,
+      "deletions": 115
     }
   ],
   "untracked": [
-    "scripts/ops/repair-showroom-snapshot-and-mini-loveseats.ts",
-    "tests/inventory-sql-fix-media-studio-and-tooltip-polish.test.ts"
+    "scripts/ops/lib/dekton-master-map.ts",
+    "scripts/ops/lib/swatch-sharpness-detect.ts",
+    "scripts/ops/remediate-dekton-swatches-and-family-grouping.ts",
+    "src/app/embed/admin/master-catalog/ecommerce/AddFamilyVariantModal.tsx",
+    "src/server/ecommerce/family-variant-builder-pure.ts",
+    "src/server/ecommerce/family-variant-builder.ts",
+    "tests/family-variants-builder-and-dekton-swatch-truth.test.ts"
   ],
-  "file_list_sha256": "84364617ad62d94d21d168763c2622aaffd8e363d07e7766e79100ef9216d62d",
+  "file_list_sha256": "7ae0f819c2377e26e24119d9bccfb91bb5950faaf4a3d65b9a0716e26db8544e",
   "notes": "metal-white-ux-undo-log-and-restore: restored FIN-TJM-CHA (Price mismatch: FIN-TJM-CHA siblings (.99 vs .99)) open=6; portal_audit_log+undo; Needs Review confirm+Keep Both; top 5-tab nav; metal-white theme; woo watchouts intact; qa:lifecycle 0; QCA CERTIFIED."
 }

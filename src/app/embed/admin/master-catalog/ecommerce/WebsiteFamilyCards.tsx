@@ -1,27 +1,51 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { ChevronDown, ChevronRight, Lock } from "lucide-react";
+import { ChevronDown, ChevronRight, Lock, Pencil, Plus } from "lucide-react";
 import {
   assertHandednessSafety,
   buildWebsiteFamilyCards,
   type WebsiteFamilyCard,
+  type WebsiteFamilyChild,
   type WebsiteFamilySourceRow,
 } from "@/server/ecommerce/website-families";
 
 type Props = {
   rows: WebsiteFamilySourceRow[];
   loading?: boolean;
+  /** Row click / `Edit` button → opens the product drawer for that SKU. */
   onOpenChild?: (globalSku: string, listingId?: string | null) => void;
   onSyncFamily?: (family: WebsiteFamilyCard) => void;
+  /** Opens Mia's `+ Add Size / Config` builder for this family. */
+  onAddVariant?: (family: WebsiteFamilyCard) => void;
+  /** Expand every card on first paint (tests / print views). */
+  defaultOpen?: boolean;
   testIdPrefix?: string;
 };
+
+const SELECT_CLASS =
+  "ml-1 h-8 rounded border border-slate-300 bg-white px-2 text-xs text-slate-900";
+const LABEL_CLASS = "text-[10px] font-semibold uppercase tracking-wide text-slate-700";
+
+function slugKey(key: string): string {
+  return key.replace(/\s+/g, "-");
+}
+
+function katanaCell(child: WebsiteFamilyChild): { text: string; title: string } {
+  const id = child.katanaVariantId;
+  const sku = child.katanaMatchedSku;
+  if (!id && !sku) return { text: "—", title: "No Katana variant matched yet" };
+  const text = [id ? `#${id}` : null, sku].filter(Boolean).join(" · ");
+  return { text, title: child.katanaMatchedName || sku || `Katana variant ${id}` };
+}
 
 export default function WebsiteFamilyCards({
   rows,
   loading = false,
   onOpenChild,
   onSyncFamily,
+  onAddVariant,
+  defaultOpen = false,
   testIdPrefix = "website-family",
 }: Props) {
   const cards = useMemo(() => buildWebsiteFamilyCards(rows), [rows]);
@@ -54,7 +78,11 @@ export default function WebsiteFamilyCards({
   return (
     <div className="space-y-3" data-testid={`${testIdPrefix}-list`}>
       {cards.map((card) => {
-        const open = openKeys[card.familyKey] ?? false;
+        const open = openKeys[card.familyKey] ?? defaultOpen;
+        const key = slugKey(card.familyKey);
+        const mode = card.axisMode ?? "none";
+        const showSize = mode === "size_only" || mode === "two_axis";
+        const showConfig = mode === "config_only" || mode === "two_axis";
         const sizeVal = previewSize[card.familyKey] ?? card.sizeOptions[0] ?? "";
         const configVal =
           previewConfig[card.familyKey] ?? card.configurationOptions[0] ?? "";
@@ -63,15 +91,16 @@ export default function WebsiteFamilyCards({
           <section
             key={card.familyKey}
             className="overflow-hidden rounded-2xl border border-slate-200 bg-white"
-            data-testid={`${testIdPrefix}-card-${card.familyKey.replace(/\s+/g, "-")}`}
+            data-testid={`${testIdPrefix}-card-${key}`}
             data-handedness-safe={handedOk ? "true" : "false"}
+            data-axis-mode={mode}
           >
             <header className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-200 bg-slate-50 px-4 py-3">
               <div className="min-w-0 flex-1">
                 <button
                   type="button"
                   className="flex items-center gap-2 text-left"
-                  data-testid={`${testIdPrefix}-toggle-${card.familyKey.replace(/\s+/g, "-")}`}
+                  data-testid={`${testIdPrefix}-toggle-${key}`}
                   onClick={() =>
                     setOpenKeys((prev) => ({
                       ...prev,
@@ -90,12 +119,20 @@ export default function WebsiteFamilyCards({
                   {card.variationSummary} · {card.childCount} SKU
                   {card.childCount === 1 ? "" : "s"} · {card.readinessLabel}
                 </p>
-                <div className="mt-2 flex flex-wrap gap-2 pl-6">
-                  {card.sizeOptions.length > 0 ? (
-                    <label className="text-[10px] font-semibold uppercase tracking-wide text-slate-700">
+                <div className="mt-2 flex flex-wrap items-center gap-2 pl-6">
+                  {mode === "simple" && card.specLabel ? (
+                    <span
+                      data-testid={`${testIdPrefix}-spec-${key}`}
+                      className="rounded-full border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-800"
+                    >
+                      {card.specLabel}
+                    </span>
+                  ) : null}
+                  {showSize ? (
+                    <label className={LABEL_CLASS}>
                       Size
                       <select
-                        data-testid={`${testIdPrefix}-size-${card.familyKey.replace(/\s+/g, "-")}`}
+                        data-testid={`${testIdPrefix}-size-${key}`}
                         value={sizeVal}
                         onChange={(e) =>
                           setPreviewSize((p) => ({
@@ -103,7 +140,7 @@ export default function WebsiteFamilyCards({
                             [card.familyKey]: e.target.value,
                           }))
                         }
-                        className="ml-1 h-8 rounded border border-slate-300 bg-white px-2 text-xs text-slate-900"
+                        className={SELECT_CLASS}
                       >
                         {card.sizeOptions.map((s) => (
                           <option key={s} value={s}>
@@ -113,11 +150,11 @@ export default function WebsiteFamilyCards({
                       </select>
                     </label>
                   ) : null}
-                  {card.configurationOptions.length > 0 ? (
-                    <label className="text-[10px] font-semibold uppercase tracking-wide text-slate-700">
+                  {showConfig ? (
+                    <label className={LABEL_CLASS}>
                       Configuration
                       <select
-                        data-testid={`${testIdPrefix}-config-${card.familyKey.replace(/\s+/g, "-")}`}
+                        data-testid={`${testIdPrefix}-config-${key}`}
                         value={configVal}
                         onChange={(e) =>
                           setPreviewConfig((p) => ({
@@ -125,7 +162,7 @@ export default function WebsiteFamilyCards({
                             [card.familyKey]: e.target.value,
                           }))
                         }
-                        className="ml-1 h-8 rounded border border-slate-300 bg-white px-2 text-xs text-slate-900"
+                        className={SELECT_CLASS}
                       >
                         {card.configurationOptions.map((s) => (
                           <option key={s} value={s}>
@@ -137,16 +174,29 @@ export default function WebsiteFamilyCards({
                   ) : null}
                 </div>
               </div>
-              {onSyncFamily ? (
-                <button
-                  type="button"
-                  data-testid={`${testIdPrefix}-sync-${card.familyKey.replace(/\s+/g, "-")}`}
-                  onClick={() => onSyncFamily(card)}
-                  className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-[11px] font-semibold text-slate-800 hover:bg-slate-50"
-                >
-                  Sync Family to WooCommerce
-                </button>
-              ) : null}
+              <div className="flex flex-wrap items-center gap-2">
+                {onAddVariant ? (
+                  <button
+                    type="button"
+                    data-testid={`${testIdPrefix}-add-variant-${key}`}
+                    onClick={() => onAddVariant(card)}
+                    className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-[11px] font-semibold text-slate-900 shadow-sm hover:bg-slate-50"
+                  >
+                    <Plus className="h-3 w-3" />
+                    Add Size / Config
+                  </button>
+                ) : null}
+                {onSyncFamily ? (
+                  <button
+                    type="button"
+                    data-testid={`${testIdPrefix}-sync-${key}`}
+                    onClick={() => onSyncFamily(card)}
+                    className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-[11px] font-semibold text-slate-800 hover:bg-slate-50"
+                  >
+                    Sync Family to WooCommerce
+                  </button>
+                ) : null}
+              </div>
             </header>
             {open ? (
               <div className="overflow-x-auto">
@@ -154,69 +204,118 @@ export default function WebsiteFamilyCards({
                   <thead className="bg-slate-100 text-[10px] font-semibold uppercase tracking-wide text-slate-700">
                     <tr>
                       <th className="px-3 py-2">FIN-* SKU</th>
-                      <th className="px-3 py-2">Config</th>
+                      <th className="px-3 py-2">Size / Config</th>
                       <th className="px-3 py-2">MSRP</th>
                       <th className="px-3 py-2">Katana Variant</th>
                       <th className="px-3 py-2">Build Dims</th>
                       <th className="px-3 py-2">Crate Dims</th>
                       <th className="px-3 py-2">Media</th>
                       <th className="px-3 py-2">Mia</th>
+                      <th className="px-3 py-2" />
                     </tr>
                   </thead>
                   <tbody>
-                    {card.children.map((child) => (
-                      <tr
-                        key={child.globalSku}
-                        className="cursor-pointer border-t border-slate-200 text-slate-900 hover:bg-slate-50"
-                        data-testid={`${testIdPrefix}-child-${child.globalSku}`}
-                        onClick={() => onOpenChild?.(child.globalSku, child.listingId)}
-                      >
-                        <td className="px-3 py-2">
-                          <span className="inline-flex items-center gap-1 font-mono text-slate-900">
-                            <Lock className="h-3 w-3 text-slate-700" />
-                            {child.globalSku}
-                          </span>
-                        </td>
-                        <td className="px-3 py-2 text-slate-700">
-                          {child.configPill || child.sizeLabel || child.facingLabel || "—"}
-                        </td>
-                        <td className="px-3 py-2 tabular-nums">
-                          {child.aluminumMsrpLabel ||
-                            (child.aluminumMsrp != null
-                              ? `$${child.aluminumMsrp.toLocaleString()}`
-                              : "—")}
-                        </td>
-                        <td className="px-3 py-2 font-mono text-[10px] text-slate-700">
-                          {child.katanaVariantId || "—"}
-                        </td>
-                        <td className="px-3 py-2 text-slate-700">
-                          {child.buildDimsLabel || "—"}
-                        </td>
-                        <td className="px-3 py-2 text-slate-700">
-                          {child.crateDimsLabel || "—"}
-                        </td>
-                        <td className="px-3 py-2">
-                          {child.hasMedia ? (
-                            <span className="rounded-full border border-slate-300 bg-slate-100 px-2 py-0.5 text-[10px] font-medium text-slate-800">
-                              Media
+                    {card.children.map((child) => {
+                      const katana = katanaCell(child);
+                      const selected =
+                        (!showSize || child.sizeLabel === sizeVal) &&
+                        (!showConfig || child.configurationLabel === configVal) &&
+                        (showSize || showConfig);
+                      return (
+                        <tr
+                          key={child.globalSku}
+                          className={`cursor-pointer border-t border-slate-200 text-slate-900 hover:bg-slate-50 ${
+                            selected ? "bg-slate-50" : ""
+                          }`}
+                          data-testid={`${testIdPrefix}-child-${child.globalSku}`}
+                          data-selected={selected ? "true" : "false"}
+                          onClick={() => onOpenChild?.(child.globalSku, child.listingId)}
+                        >
+                          <td className="px-3 py-2">
+                            <span className="inline-flex items-center gap-1 font-mono text-slate-900">
+                              <Lock className="h-3 w-3 text-slate-700" />
+                              {child.globalSku}
                             </span>
-                          ) : (
-                            <span className="text-slate-700">—</span>
-                          )}
-                        </td>
-                        <td className="px-3 py-2">
-                          <span
-                            className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${
-                              child.miaApproved
-                                ? "bg-emerald-50 text-emerald-900 border border-emerald-300"
-                                : "bg-amber-50 text-amber-950 border border-amber-300"
-                            }`}
+                          </td>
+                          <td
+                            className="px-3 py-2 text-slate-700"
+                            data-testid={`${testIdPrefix}-size-config-${child.globalSku}`}
                           >
-                            {child.miaApproved ? "Mia Approved" : "Pending"}
-                          </span>
-                        </td>
-                      </tr>
-                    ))}
+                            {child.sizeConfigLabel || "—"}
+                          </td>
+                          <td className="px-3 py-2 tabular-nums">
+                            {child.aluminumMsrpLabel ||
+                              (child.aluminumMsrp != null
+                                ? `$${child.aluminumMsrp.toLocaleString()}`
+                                : "—")}
+                          </td>
+                          <td
+                            className="px-3 py-2 font-mono text-[10px] text-slate-700"
+                            title={katana.title}
+                            data-testid={`${testIdPrefix}-katana-${child.globalSku}`}
+                          >
+                            {katana.text}
+                          </td>
+                          <td
+                            className="px-3 py-2 text-slate-700"
+                            data-testid={`${testIdPrefix}-build-${child.globalSku}`}
+                          >
+                            {child.buildDimsLabel || "—"}
+                          </td>
+                          <td
+                            className="px-3 py-2 text-slate-700"
+                            data-testid={`${testIdPrefix}-crate-${child.globalSku}`}
+                          >
+                            {child.crateDimsLabel || "—"}
+                          </td>
+                          <td className="px-3 py-2">
+                            {child.hasMedia ? (
+                              <span className="inline-flex flex-wrap gap-1">
+                                {child.imageUrl ? (
+                                  <span className="rounded-full border border-slate-300 bg-slate-100 px-2 py-0.5 text-[10px] font-medium text-slate-800">
+                                    Photo
+                                  </span>
+                                ) : null}
+                                {child.model3dGlbUrl ? (
+                                  <span className="rounded-full border border-slate-300 bg-slate-100 px-2 py-0.5 text-[10px] font-medium text-slate-800">
+                                    3D
+                                  </span>
+                                ) : null}
+                              </span>
+                            ) : (
+                              <span className="text-slate-700">—</span>
+                            )}
+                          </td>
+                          <td className="px-3 py-2">
+                            <span
+                              className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${
+                                child.miaApproved
+                                  ? "bg-emerald-50 text-emerald-900 border border-emerald-300"
+                                  : "bg-amber-50 text-amber-950 border border-amber-300"
+                              }`}
+                            >
+                              {child.miaApproved ? "Mia Approved" : "Pending"}
+                            </span>
+                          </td>
+                          <td className="px-3 py-2">
+                            {onOpenChild ? (
+                              <button
+                                type="button"
+                                data-testid={`${testIdPrefix}-edit-${child.globalSku}`}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onOpenChild(child.globalSku, child.listingId);
+                                }}
+                                className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2 py-1 text-[10px] font-semibold text-slate-900 hover:bg-slate-50"
+                              >
+                                <Pencil className="h-3 w-3" />
+                                Edit
+                              </button>
+                            ) : null}
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>

@@ -30,6 +30,7 @@ export type PortalActionType =
   | "product_saved"
   | "product_approval_changed"
   | "product_minted"
+  | "product_family_variants_added"
   | "finish_saved"
   | "finish_promoted"
   | "media_uploaded"
@@ -451,6 +452,14 @@ async function restoreStorefrontAddons(before: Record<string, unknown>): Promise
   }
 }
 
+/** Strike J: undo for the 1-click `+ Add Size / Configuration` builder. */
+async function restoreCreatedFamilyVariants(before: Record<string, unknown>): Promise<void> {
+  const skus = before.created_family_variant_skus;
+  if (!Array.isArray(skus) || skus.length === 0) return;
+  const { undoCreatedFamilyVariants } = await import("@/server/ecommerce/family-variant-builder");
+  await undoCreatedFamilyVariants(skus.map((s) => String(s)));
+}
+
 /**
  * Atomically restore `before_state` for an audit entry and mark it reverted.
  */
@@ -477,6 +486,7 @@ export async function undoPortalAuditEntry(
   await restoreMiaResolution(before);
   await restoreKatanaMatch(before);
   await restoreStorefrontAddons(before);
+  await restoreCreatedFamilyVariants(before);
 
   const policySnapshot = before.partner_portal_policy as
     | {

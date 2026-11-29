@@ -458,6 +458,11 @@ export interface EcommerceListing {
   hubArmHeight: string | null;
   hubSitHeight: string | null;
   hubNaFields: string[];
+  /** Crated pallet / carton dims from catalog_ship_profiles (Strato J: real CRATE DIMS). */
+  shipLengthIn?: string | null;
+  shipWidthIn?: string | null;
+  shipHeightIn?: string | null;
+  shipWeightLb?: string | null;
   /** Additive build dims from finished_goods_catalog (REST push / Build-Dim parity). */
   overallWidthIn?: string | null;
   overallDepthIn?: string | null;
@@ -540,6 +545,10 @@ interface ListingFields {
   hubDepth: string | null;
   hubWeight: string | null;
   hubNaFields: string[];
+  shipLengthIn?: string | null;
+  shipWidthIn?: string | null;
+  shipHeightIn?: string | null;
+  shipWeightLb?: string | null;
   imageUrl: string | null;
   archivedAt: Date | null;
   katanaVariantId: number | null;
@@ -616,6 +625,10 @@ function toListing(r: ListingFields, factory: FactoryReadiness): EcommerceListin
     hubDepth: r.hubDepth,
     hubWeight: r.hubWeight,
     hubNaFields: r.hubNaFields || [],
+    shipLengthIn: r.shipLengthIn ?? null,
+    shipWidthIn: r.shipWidthIn ?? null,
+    shipHeightIn: r.shipHeightIn ?? null,
+    shipWeightLb: r.shipWeightLb ?? null,
     imageUrl: r.imageUrl,
     archivedAt: r.archivedAt,
     katanaVariantId: r.katanaVariantId,
@@ -1612,6 +1625,29 @@ export async function mintStorefrontProductAction(input: {
     "@/server/ecommerce/storefront-product-mint"
   );
   const result = await mintStorefrontProduct(input, session.email ?? null);
+  if (result.ok) {
+    revalidatePath("/embed/admin/master-catalog");
+    revalidatePath("/partner/primeview-handoff");
+  }
+  return result;
+}
+
+/**
+ * Strike J: Mia's 1-click `+ Add Size / Configuration` builder. Mints canonical FIN-* SKU(s)
+ * that inherit the seed family's collection, copy, archetype, surface profile, 3D material
+ * slots and add-ons, with a collision guard and one undoable audit entry.
+ */
+export async function addFamilyVariantSkusAction(
+  input: import("@/server/ecommerce/family-variant-builder-pure").AddFamilyVariantInput,
+) {
+  const session = await resolvePortalSession(input.embedToken);
+  if (!session) return { ok: false as const, error: "Unauthorized embed session." };
+  const { addFamilyVariantSkus } = await import("@/server/ecommerce/family-variant-builder");
+  const { resolvePortalActorLabel } = await import("@/server/ecommerce/portal-audit-log");
+  const result = await addFamilyVariantSkus(input, {
+    email: session.email ?? null,
+    label: resolvePortalActorLabel(session.email, session.name),
+  });
   if (result.ok) {
     revalidatePath("/embed/admin/master-catalog");
     revalidatePath("/partner/primeview-handoff");

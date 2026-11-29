@@ -112,6 +112,8 @@ import MiaResolutionCards from "./MiaResolutionCards";
 import ActivityUndoDrawer from "./ActivityUndoDrawer";
 import WebsiteFamilyCards from "./WebsiteFamilyCards";
 import NewStorefrontProductModal from "./NewStorefrontProductModal";
+import AddFamilyVariantModal from "./AddFamilyVariantModal";
+import type { WebsiteFamilyCard } from "@/server/ecommerce/website-families";
 import type { StackLayerPill } from "@/server/ecommerce/executive-stack-health";
 import { formatFinishRepeatScaleLabel } from "@/lib/finish-physical-scale";
 import { miaApprovedState } from "@/server/ecommerce/mia-resolution";
@@ -799,6 +801,7 @@ export default function EcommerceCertificationPortal({
     "all" | "certified" | "needs_attention" | "families" | "mia_resolution"
   >("all");
   const [mintOpen, setMintOpen] = useState(false);
+  const [addVariantFamily, setAddVariantFamily] = useState<WebsiteFamilyCard | null>(null);
   const [assets, setAssets] = useState<FinishAssetView[]>(() => initialAssets ?? []);
   const [assetsLoading, setAssetsLoading] = useState(!(initialAssets && initialAssets.length > 0));
   const [assetsError, setAssetsError] = useState<string | null>(null);
@@ -1459,7 +1462,7 @@ export default function EcommerceCertificationPortal({
           </div>
         </div>
 
-        {guidance ? (
+        {guidance && tab === "products" ? (
           <div
             className="mx-5 mt-3 flex items-start justify-between gap-3 rounded-xl border border-sky-200 bg-sky-50 px-4 py-3 text-xs text-sky-800"
             data-testid="portal-guidance-strip"
@@ -1547,7 +1550,7 @@ export default function EcommerceCertificationPortal({
               onSwitchToProductsTab={() => {
                 setTab("products");
                 setReadinessFilter("missing_dims");
-                setGuidance("Filtered to products missing media/dims (from Tab 1).");
+                setGuidance("Filtered to products needing photos or dimensions.");
               }}
               onOpenCertifiedFinishes={() => setTab("finishes")}
               onOpenMasterProducts={() => {
@@ -1603,9 +1606,6 @@ export default function EcommerceCertificationPortal({
                 className="w-full rounded-xl border border-amber-300 bg-amber-50 border border-amber-300 px-4 py-3 text-left text-xs text-amber-950 cursor-pointer hover:bg-amber-100"
               >
                 {STOREFRONT_POLICY_BANNER}
-                <span className="mt-1 block text-amber-950">
-                  Aluminum-Only Storefront Policy — Canonical Mia Approved Aluminum MSRP (Steel Excluded)
-                </span>
               </button>
               {policyInfoOpen ? (
                 <div
@@ -2061,7 +2061,7 @@ export default function EcommerceCertificationPortal({
                         </p>
                         {group.policyBadge ? (
                           <p className="mt-1 inline-flex rounded-full bg-amber-50 border border-amber-300 px-2 py-0.5 text-[10px] font-medium text-amber-950">
-                            Aluminum-Only Storefront Policy — Canonical Mia Approved Aluminum MSRP (Steel Excluded)
+                            Aluminum frames only — steel excluded
                           </p>
                         ) : null}
                       </div>
@@ -2264,11 +2264,23 @@ export default function EcommerceCertificationPortal({
                   hubLength: row.hubLength,
                   hubDepth: row.hubDepth,
                   hubHeight: row.hubHeight,
+                  overallWidthIn: row.overallWidthIn ?? null,
+                  overallDepthIn: row.overallDepthIn ?? null,
+                  overallHeightIn: row.overallHeightIn ?? null,
+                  diameterIn: row.diameterIn ?? null,
+                  shipLengthIn: row.shipLengthIn ?? null,
+                  shipWidthIn: row.shipWidthIn ?? null,
+                  shipHeightIn: row.shipHeightIn ?? null,
+                  shipWeightLb: row.shipWeightLb ?? null,
+                  katanaVariantId: row.katanaVariantId ?? null,
+                  katanaMatchedSku: row.katanaMatchedSku ?? null,
+                  katanaMatchedName: row.katanaMatchedName ?? null,
                   imageUrl: row.imageUrl,
                   model3dGlbUrl: row.model3dGlbUrl,
                   miaApproved: row.miaApproved,
                   collectionLabel: row.collectionLabel,
                 }))}
+                onAddVariant={(family) => setAddVariantFamily(family)}
                 onOpenChild={(sku, listingId) => {
                   const hit =
                     listings.find((l) => l.id === listingId) ||
@@ -3533,6 +3545,19 @@ export default function EcommerceCertificationPortal({
           onListingsChange([...listings]);
           setTab("products");
           setTab3View("all" as "all" | "certified" | "needs_attention" | "families" | "mia_resolution");
+        }}
+      />
+      <AddFamilyVariantModal
+        open={addVariantFamily !== null}
+        family={addVariantFamily}
+        listings={listings}
+        onClose={() => setAddVariantFamily(null)}
+        onToast={onToast}
+        onCreated={() => {
+          // Refresh the family card in place: reload listings, stay on Website Families.
+          onRetryListings?.();
+          setTab("products");
+          setTab3View("families");
         }}
       />
       <ActivityUndoDrawer

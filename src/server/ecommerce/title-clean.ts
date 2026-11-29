@@ -178,7 +178,9 @@ export type ParsedTitleConfig = {
  * - `d15cm` → diameterLabel `Ø 5.9" (15cm)`
  */
 export function parseConfigFromRawTitle(raw: string): ParsedTitleConfig {
-  let work = raw.trim();
+  // Strike J: strip `[FIN-…]` / `[Fin-…]` memo brackets (any casing) before parsing so a
+  // bracketed workbook title never leaks `[Fin-Brv-Cof-Tab-28x42]` into a family title / key.
+  let work = raw.replace(/\[fin-[^\]]*\]/gi, " ").replace(/\s{2,}/g, " ").trim();
 
   // ── Facing ──
   let facingLabel: string | null = null;

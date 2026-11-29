@@ -2,24 +2,56 @@
  * Visual Website Family nesting for GHL Tab 3 + PrimeView Products tab.
  * Groups canonical FIN-* SKUs under clean storefront family parents with
  * Size / Configuration variation previews (1:1 LS/RS safety).
+ *
+ * Strike J axis model:
+ *   - SIZE          = physical footprint only (`W" × D"`, length `72"`, or `48" Round`).
+ *   - CONFIGURATION = structural orientation / height tier / riser / arms style
+ *                     (`Left-Side`, `Counter Height`, `With 4" Risers`, `Armless`).
+ *   A product with no second structural axis NEVER copies its size into configuration.
  */
 
-import { deriveCleanFamilyTitle, parseConfigFromRawTitle } from "@/server/ecommerce/title-clean";
+import {
+  deriveCleanFamilyTitle,
+  parseConfigFromRawTitle,
+} from "@/server/ecommerce/title-clean";
 import { stripFacingSuffix, facingSuffix } from "@/server/ecommerce/grouped-sku-resolve";
+
+export type FamilyAxisMode =
+  /** Exactly one SKU: static spec pill, no dropdowns. */
+  | "simple"
+  /** 2+ distinct sizes, ≤1 configuration: SIZE dropdown only. */
+  | "size_only"
+  /** ≤1 size, 2+ distinct configurations: CONFIGURATION dropdown only. */
+  | "config_only"
+  /** 2+ sizes AND 2+ configurations: both dropdowns. */
+  | "two_axis"
+  /** Several SKUs but no distinguishing axis (data needs attention). */
+  | "none";
 
 export type WebsiteFamilyChild = {
   globalSku: string;
   wooSku: string | null;
   storefrontDisplayTitle: string;
+  /** Legacy pill (facing → size). Prefer `configurationLabel` / `sizeConfigLabel`. */
   configPill: string | null;
+  /** Physical footprint only (never includes configuration words). */
   sizeLabel: string | null;
   facingLabel: string | null;
+  /** Structural axis only: facing / height tier / risers / arms. Null when there is none. */
+  configurationLabel?: string | null;
+  /** Combined `SIZE / CONFIG` label for the child table (e.g. `84" · Left-Side`). */
+  sizeConfigLabel?: string | null;
   aluminumMsrp: number | null;
   aluminumMsrpLabel: string | null;
   katanaVariantId: string | null;
+  katanaMatchedSku?: string | null;
+  katanaMatchedName?: string | null;
   buildDimsLabel: string | null;
+  /** Real crated pallet / carton dims (catalog_ship_profiles) — never the raw build dims. */
   crateDimsLabel: string | null;
   hasMedia: boolean;
+  imageUrl?: string | null;
+  model3dGlbUrl?: string | null;
   miaApproved: boolean;
   listingId: string | null;
 };
@@ -31,6 +63,10 @@ export type WebsiteFamilyCard = {
   variationSummary: string;
   sizeOptions: string[];
   configurationOptions: string[];
+  /** Which header controls to render. */
+  axisMode?: FamilyAxisMode;
+  /** Static spec pill for a 1-SKU Simple Product (`48" × 34" × 31"`). */
+  specLabel?: string | null;
   childCount: number;
   certifiedCount: number;
   readinessLabel: string;
@@ -53,20 +89,123 @@ export type WebsiteFamilySourceRow = {
   overallWidthIn?: number | string | null;
   overallDepthIn?: number | string | null;
   overallHeightIn?: number | string | null;
+  diameterIn?: number | string | null;
+  /** Crated pallet / carton dims from `catalog_ship_profiles`. */
+  shipLengthIn?: number | string | null;
+  shipWidthIn?: number | string | null;
+  shipHeightIn?: number | string | null;
+  shipWeightLb?: number | string | null;
+  /** Optional pre-formatted overrides (server-hydrated). */
+  buildDimsLabel?: string | null;
+  crateDimsLabel?: string | null;
   imageUrl?: string | null;
   model3dGlbUrl?: string | null;
   miaApproved?: boolean | null;
-  katanaVariantId?: string | null;
+  katanaVariantId?: string | number | null;
+  katanaMatchedSku?: string | null;
+  katanaMatchedName?: string | null;
   collectionLabel?: string | null;
 };
 
-function dimLabel(
-  w?: number | string | null,
-  d?: number | string | null,
-  h?: number | string | null,
-): string | null {
-  if (w == null && d == null && h == null) return null;
-  return `${w ?? "—"}×${d ?? "—"}×${h ?? "—"} in`;
+/* ───────────────────────── [FIN-…] bracket scrub ───────────────────────── */
+
+/** Case-insensitive `[FIN-…]` / `[Fin-…]` / `[fin-…]` memo bracket. */
+export const FIN_BRACKET_RE = /\[fin-[^\]]*\]/gi;
+
+/** Remove every `[FIN-…]` bracket (any casing) and collapse whitespace. */
+export function stripFinBrackets(text: string | null | undefined): string {
+  return (text ?? "").replace(FIN_BRACKET_RE, " ").replace(/\s{2,}/g, " ").trim();
+}
+
+/* ───────────────────────── number / dimension helpers ───────────────────────── */
+
+function toNum(v: number | string | null | undefined): number | null {
+  if (v == null || v === "") return null;
+  const n = typeof v === "number" ? v : Number(String(v).replace(/[^\d.]/g, ""));
+  return Number.isFinite(n) && n > 0 ? n : null;
+}
+
+function fmt(n: number): string {
+  return Number.isInteger(n) ? String(n) : String(Number(n.toFixed(2)));
+}
+
+/** `48" × 34" × 31"` — null when nothing numeric is known. */
+export function formatBuildDims(input: {
+  width?: number | string | null;
+  depth?: number | string | null;
+  height?: number | string | null;
+  diameter?: number | string | null;
+}): string | null {
+  const w = toNum(input.width);
+  const d = toNum(input.depth);
+  const h = toNum(input.height);
+  const dia = toNum(input.diameter);
+  if (dia != null) return h != null ? `Ø ${fmt(dia)}" × ${fmt(h)}"` : `Ø ${fmt(dia)}"`;
+  const parts = [w, d, h].filter((x): x is number => x != null);
+  if (parts.length === 0) return null;
+  return parts.map((p) => `${fmt(p)}"`).join(" × ");
+}
+
+/** `72" × 22" × 18" · 140 lbs` — real crate/pallet dims, null when no ship profile. */
+export function formatCrateDims(input: {
+  length?: number | string | null;
+  width?: number | string | null;
+  height?: number | string | null;
+  weightLb?: number | string | null;
+}): string | null {
+  const dims = formatBuildDims({
+    width: input.length,
+    depth: input.width,
+    height: input.height,
+  });
+  if (!dims) return null;
+  const wt = toNum(input.weightLb);
+  return wt != null ? `${dims} · ${fmt(wt)} lbs` : dims;
+}
+
+/** Footprint-only size label from a parsed `W" × D" × H"` string. */
+export function footprintFromSizeLabel(size: string | null | undefined): string | null {
+  if (!size) return null;
+  const nums = Array.from(size.matchAll(/(\d+(?:\.\d+)?)\s*"/g)).map((m) => m[1]!);
+  if (nums.length >= 2) return `${nums[0]}" × ${nums[1]}"`;
+  if (nums.length === 1) return `${nums[0]}"`;
+  return size.trim() || null;
+}
+
+/* ───────────────────────── configuration extraction ───────────────────────── */
+
+const RISER_NUM_RE = /,?\s*\b(?:W\/|WITH)\s*(\d+(?:\.\d+)?)\s*"?\s*RISERS?\b/i;
+const RISER_YES_RE = /,?\s*\b(?:W\/|WITH)\s+RISERS?\b/i;
+const RISER_NO_RE = /,?\s*\b(?:W\/NO|W\/O|WITHOUT|NO)\s+RISERS?\b/i;
+const ARMS_NO_RE = /,?\s*\b(?:W\/NO|W\/O|WITHOUT)\s+ARMS\b/i;
+const ARMS_YES_RE = /,?\s*\b(?:W\/|WITH)\s*ARMS\b/i;
+
+export type ExtractedConfiguration = {
+  /** Raw title with riser / arms phrases removed (so `4"` is not mistaken for a size). */
+  cleaned: string;
+  /** Structural phrases (risers, arms) pulled out of the title. */
+  phrases: string[];
+};
+
+/**
+ * Pull riser / arms structural phrases out of a raw title BEFORE dimension parsing so
+ * `LAYLO LOUNGER W/4" RISERS` is a configuration (`With 4" Risers`), not a `4"` size.
+ */
+export function extractConfigurationFromTitle(raw: string): ExtractedConfiguration {
+  let work = stripFinBrackets(raw);
+  const phrases: string[] = [];
+  const take = (re: RegExp, label: (m: RegExpExecArray) => string) => {
+    const m = re.exec(work);
+    if (!m) return;
+    phrases.push(label(m));
+    work = work.replace(re, " ");
+  };
+  take(RISER_NUM_RE, (m) => `With ${m[1]}" Risers`);
+  take(RISER_NO_RE, () => "No Risers");
+  take(RISER_YES_RE, () => "With Risers");
+  take(ARMS_NO_RE, () => "Armless");
+  take(ARMS_YES_RE, () => "With Arms");
+  return { cleaned: work.replace(/\s{2,}/g, " ").replace(/\s+,/g, ",").trim(), phrases };
 }
 
 function stripFacingWords(title: string): string {
@@ -83,80 +222,194 @@ export function websiteFamilyKeyFor(
   return familyKeyFor(row as WebsiteFamilySourceRow);
 }
 
+function cleanSource(row: Pick<WebsiteFamilySourceRow, "productName" | "storefrontDisplayTitle">) {
+  const product = stripFinBrackets(row.productName);
+  const storefront = stripFinBrackets(row.storefrontDisplayTitle);
+  return (product || storefront).trim();
+}
+
 function familyKeyFor(row: WebsiteFamilySourceRow): string {
-  // Always derive a clean family key (strip dims / facing) so seeded titles like
-  // "Bravada Ottoman 22x42" and "Bravada Ottoman 32x32" nest under one parent.
-  // Display still uses storefrontDisplayTitle verbatim on each child card.
-  const source = (row.productName || row.storefrontDisplayTitle || "").trim();
+  // Always derive a clean family key (strip dims / facing / brackets / riser+arms phrases) so
+  // seeded titles like "Bravada Ottoman 22x42" and "Bravada Ottoman 32x32" nest under one parent.
+  const source = extractConfigurationFromTitle(cleanSource(row)).cleaned;
   const parsed = parseConfigFromRawTitle(source);
   const base = stripFacingWords(
-    parsed.familyTitle ||
-      deriveCleanFamilyTitle(source) ||
-      stripFacingSuffix(row.globalSku),
+    parsed.familyTitle || deriveCleanFamilyTitle(source) || stripFacingSuffix(row.globalSku),
   );
   return base.toLowerCase().replace(/\s+/g, " ");
 }
 
-function variationSummary(children: WebsiteFamilyChild[]): {
+/* ───────────────────────── child derivation ───────────────────────── */
+
+type ChildDraft = {
+  child: WebsiteFamilyChild;
+  heightIn: number | null;
+};
+
+function titleCaseHeightTier(label: string | null): string | null {
+  return label ? label.replace(/\s+/g, " ").trim() : null;
+}
+
+function deriveChild(row: WebsiteFamilySourceRow): ChildDraft {
+  const attrs = (row.attributes ?? {}) as Record<string, unknown>;
+  const source = cleanSource(row);
+  const extracted = extractConfigurationFromTitle(source);
+  const parsed = parseConfigFromRawTitle(extracted.cleaned);
+
+  const sku = facingSuffix(row.globalSku);
+  const facing =
+    parsed.facingLabel || (sku === "LS" ? "Left-Side" : sku === "RS" ? "Right-Side" : null);
+
+  // ── SIZE: physical footprint only ──
+  const widthN = toNum(row.overallWidthIn);
+  const depthN = toNum(row.overallDepthIn);
+  const diameterN = toNum(row.diameterIn);
+  let sizeLabel: string | null = null;
+  if (parsed.diameterLabel) {
+    sizeLabel = parsed.diameterLabel.startsWith("Ø")
+      ? parsed.diameterLabel
+      : `${parsed.diameterLabel.replace(/"$/, "")}" Round`;
+  } else if (parsed.sizeLabel) {
+    sizeLabel = footprintFromSizeLabel(parsed.sizeLabel);
+  } else if (diameterN != null) {
+    sizeLabel = `${fmt(diameterN)}" Round`;
+  } else if (widthN != null && depthN != null) {
+    sizeLabel = `${fmt(widthN)}" × ${fmt(depthN)}"`;
+  } else if (typeof attrs.size_label === "string" && attrs.size_label.trim()) {
+    sizeLabel = footprintFromSizeLabel(attrs.size_label);
+  }
+
+  // ── CONFIGURATION: structural axis only (never the size) ──
+  const configParts = [
+    facing,
+    titleCaseHeightTier(parsed.heightTierLabel),
+    ...extracted.phrases,
+  ].filter((p): p is string => Boolean(p));
+  const configurationLabel = configParts.length ? configParts.join(" · ") : null;
+
+  const configPill =
+    (typeof attrs.config_pill === "string" && attrs.config_pill) ||
+    facing ||
+    sizeLabel ||
+    null;
+
+  const buildDimsLabel =
+    row.buildDimsLabel?.trim() ||
+    formatBuildDims({
+      width: row.overallWidthIn,
+      depth: row.overallDepthIn,
+      height: row.overallHeightIn,
+      diameter: row.diameterIn,
+    }) ||
+    formatBuildDims({ width: row.hubLength, depth: row.hubDepth, height: row.hubHeight });
+
+  const crateDimsLabel =
+    row.crateDimsLabel?.trim() ||
+    formatCrateDims({
+      length: row.shipLengthIn,
+      width: row.shipWidthIn,
+      height: row.shipHeightIn,
+      weightLb: row.shipWeightLb,
+    });
+
+  const katanaVariantRaw =
+    row.katanaVariantId ??
+    (typeof attrs._ccpatio_katana_variant_id === "string"
+      ? attrs._ccpatio_katana_variant_id
+      : typeof attrs.katana_variant_id === "string"
+        ? attrs.katana_variant_id
+        : null);
+
+  const child: WebsiteFamilyChild = {
+    globalSku: row.globalSku,
+    wooSku: row.wooSku ?? null,
+    storefrontDisplayTitle:
+      stripFinBrackets(row.storefrontDisplayTitle) ||
+      deriveCleanFamilyTitle(stripFinBrackets(row.productName)) ||
+      stripFinBrackets(row.productName),
+    configPill,
+    sizeLabel,
+    facingLabel: facing,
+    configurationLabel,
+    sizeConfigLabel: [sizeLabel, configurationLabel].filter(Boolean).join(" · ") || null,
+    aluminumMsrp: row.aluminumMsrpValue ?? null,
+    aluminumMsrpLabel: row.aluminumMsrp ?? null,
+    katanaVariantId: katanaVariantRaw == null ? null : String(katanaVariantRaw),
+    katanaMatchedSku: row.katanaMatchedSku ?? null,
+    katanaMatchedName: row.katanaMatchedName ?? null,
+    buildDimsLabel,
+    crateDimsLabel,
+    hasMedia: Boolean(row.imageUrl || row.model3dGlbUrl),
+    imageUrl: row.imageUrl ?? null,
+    model3dGlbUrl: row.model3dGlbUrl ?? null,
+    miaApproved: Boolean(row.miaApproved),
+    listingId: row.id ?? null,
+  };
+  const heightN = toNum(row.overallHeightIn) ?? toNum(row.hubHeight);
+  return { child, heightIn: heightN };
+}
+
+function sizeSortKey(label: string): [number, number, string] {
+  const nums = Array.from(label.matchAll(/(\d+(?:\.\d+)?)/g)).map((m) => Number(m[1]));
+  return [nums[0] ?? Number.POSITIVE_INFINITY, nums[1] ?? 0, label];
+}
+
+export function compareSizeLabels(a: string, b: string): number {
+  const ka = sizeSortKey(a);
+  const kb = sizeSortKey(b);
+  return ka[0] - kb[0] || ka[1] - kb[1] || ka[2].localeCompare(kb[2]);
+}
+
+/** Decide which header controls a family card shows. */
+export function familyAxisMode(
+  childCount: number,
+  distinctSizes: number,
+  distinctConfigs: number,
+): FamilyAxisMode {
+  if (childCount <= 1) return "simple";
+  if (distinctSizes >= 2 && distinctConfigs >= 2) return "two_axis";
+  if (distinctSizes >= 2) return "size_only";
+  if (distinctConfigs >= 2) return "config_only";
+  return "none";
+}
+
+function variationSummary(
+  children: WebsiteFamilyChild[],
+  sizes: string[],
+  configs: string[],
+): {
   kind: "variable_parent" | "simple";
   summary: string;
-  sizes: string[];
-  configs: string[];
 } {
   if (children.length <= 1) {
     const only = children[0];
     const facing = only?.facingLabel;
     if (!facing && !only?.sizeLabel) {
-      return { kind: "simple", summary: "Simple Product", sizes: [], configs: [] };
+      return { kind: "simple", summary: "Simple Product" };
     }
   }
-  const sizes = Array.from(
-    new Set(children.map((c) => c.sizeLabel).filter((s): s is string => Boolean(s))),
-  ).sort();
-  const configs = Array.from(
-    new Set(
-      children
-        .map((c) => c.facingLabel || c.configPill)
-        .filter((s): s is string => Boolean(s)),
-    ),
-  ).sort();
-  const hasFacing = children.some((c) => {
-    const sku = c.globalSku;
-    return facingSuffix(sku) != null || Boolean(c.facingLabel);
-  });
+  const hasFacing = children.some(
+    (c) => facingSuffix(c.globalSku) != null || Boolean(c.facingLabel),
+  );
   if (hasFacing && sizes.length > 0) {
-    return {
-      kind: "variable_parent",
-      summary: "Variable Parent · Size × Left/Right Orientation",
-      sizes,
-      configs: configs.length ? configs : ["Left-Side", "Right-Side"],
-    };
+    return { kind: "variable_parent", summary: "Variable Parent · Size × Left/Right Orientation" };
   }
   if (hasFacing) {
-    return {
-      kind: "variable_parent",
-      summary: "Variable Parent · Left/Right Orientation",
-      sizes,
-      configs: configs.length ? configs : ["Left-Side", "Right-Side"],
-    };
+    return { kind: "variable_parent", summary: "Variable Parent · Left/Right Orientation" };
+  }
+  if (sizes.length > 1 && configs.length > 1) {
+    return { kind: "variable_parent", summary: "Variable Parent · Size × Configuration" };
   }
   if (sizes.length > 1) {
-    return {
-      kind: "variable_parent",
-      summary: `Variable Parent · ${sizes.length} Sizes`,
-      sizes,
-      configs,
-    };
+    return { kind: "variable_parent", summary: `Variable Parent · ${sizes.length} Sizes` };
+  }
+  if (configs.length > 1) {
+    return { kind: "variable_parent", summary: `Variable Parent · ${configs.length} Configurations` };
   }
   if (children.length > 1) {
-    return {
-      kind: "variable_parent",
-      summary: `Variable Parent · ${children.length} Variations`,
-      sizes,
-      configs,
-    };
+    return { kind: "variable_parent", summary: `Variable Parent · ${children.length} Variations` };
   }
-  return { kind: "simple", summary: "Simple Product", sizes, configs };
+  return { kind: "simple", summary: "Simple Product" };
 }
 
 /** Group flat product rows into expandable Website Family cards. */
@@ -173,65 +426,42 @@ export function buildWebsiteFamilyCards(
 
   const cards: WebsiteFamilyCard[] = [];
   for (const [familyKey, members] of buckets) {
-    const sorted = [...members].sort((a, b) =>
-      a.globalSku.localeCompare(b.globalSku),
-    );
-    const children: WebsiteFamilyChild[] = sorted.map((row) => {
-      const parsed = parseConfigFromRawTitle(row.productName);
-      const attrs = (row.attributes ?? {}) as Record<string, unknown>;
-      const facing =
-        parsed.facingLabel ||
-        (facingSuffix(row.globalSku) === "LS"
-          ? "Left-Side"
-          : facingSuffix(row.globalSku) === "RS"
-            ? "Right-Side"
-            : null);
-      const sizeLabel =
-        parsed.sizeLabel ||
-        parsed.diameterLabel ||
-        (typeof attrs.size_label === "string" ? attrs.size_label : null);
-      const configPill =
-        (typeof attrs.config_pill === "string" && attrs.config_pill) ||
-        facing ||
-        sizeLabel ||
-        null;
-      return {
-        globalSku: row.globalSku,
-        wooSku: row.wooSku ?? null,
-        storefrontDisplayTitle:
-          row.storefrontDisplayTitle?.trim() ||
-          deriveCleanFamilyTitle(row.productName) ||
-          row.productName,
-        configPill,
-        sizeLabel,
-        facingLabel: facing,
-        aluminumMsrp: row.aluminumMsrpValue ?? null,
-        aluminumMsrpLabel: row.aluminumMsrp ?? null,
-        katanaVariantId:
-          row.katanaVariantId ??
-          (typeof attrs._ccpatio_katana_variant_id === "string"
-            ? attrs._ccpatio_katana_variant_id
-            : typeof attrs.katana_variant_id === "string"
-              ? attrs.katana_variant_id
-              : null),
-        buildDimsLabel: dimLabel(
-          row.overallWidthIn,
-          row.overallDepthIn,
-          row.overallHeightIn,
-        ),
-        crateDimsLabel: dimLabel(row.hubLength, row.hubDepth, row.hubHeight),
-        hasMedia: Boolean(row.imageUrl || row.model3dGlbUrl),
-        miaApproved: Boolean(row.miaApproved),
-        listingId: row.id ?? null,
-      };
-    });
+    const sorted = [...members].sort((a, b) => a.globalSku.localeCompare(b.globalSku));
+    const drafts = sorted.map(deriveChild);
+
+    // Same footprint + same (empty) configuration but different heights → height is the axis.
+    const byFootprint = new Map<string, ChildDraft[]>();
+    for (const d of drafts) {
+      const k = `${d.child.sizeLabel ?? ""}|${d.child.configurationLabel ?? ""}`;
+      byFootprint.set(k, [...(byFootprint.get(k) ?? []), d]);
+    }
+    for (const group of byFootprint.values()) {
+      const heights = new Set(group.map((g) => g.heightIn).filter((h): h is number => h != null));
+      if (group.length > 1 && heights.size > 1) {
+        for (const g of group) {
+          if (g.heightIn == null || g.child.configurationLabel) continue;
+          g.child.configurationLabel = `${fmt(g.heightIn)}" High`;
+          g.child.sizeConfigLabel = [g.child.sizeLabel, g.child.configurationLabel]
+            .filter(Boolean)
+            .join(" · ");
+        }
+      }
+    }
+
+    const children = drafts.map((d) => d.child);
+    const sizes = Array.from(
+      new Set(children.map((c) => c.sizeLabel).filter((s): s is string => Boolean(s))),
+    ).sort(compareSizeLabels);
+    const configs = Array.from(
+      new Set(children.map((c) => c.configurationLabel).filter((s): s is string => Boolean(s))),
+    ).sort();
 
     const titleSource = sorted[0]!;
     const familyTitle =
-      deriveCleanFamilyTitle(titleSource.productName) ||
-      titleSource.storefrontDisplayTitle?.trim() ||
-      titleSource.productName;
-    const { kind, summary, sizes, configs } = variationSummary(children);
+      deriveCleanFamilyTitle(extractConfigurationFromTitle(cleanSource(titleSource)).cleaned) ||
+      stripFinBrackets(titleSource.storefrontDisplayTitle) ||
+      stripFinBrackets(titleSource.productName);
+    const { kind, summary } = variationSummary(children, sizes, configs);
     const certifiedCount = children.filter((c) => c.miaApproved).length;
     const readinessLabel =
       certifiedCount === children.length
@@ -247,6 +477,8 @@ export function buildWebsiteFamilyCards(
       variationSummary: summary,
       sizeOptions: sizes,
       configurationOptions: configs,
+      axisMode: familyAxisMode(children.length, sizes.length, configs.length),
+      specLabel: children.length === 1 ? (children[0]!.buildDimsLabel ?? children[0]!.sizeLabel) : null,
       childCount: children.length,
       certifiedCount,
       readinessLabel,
