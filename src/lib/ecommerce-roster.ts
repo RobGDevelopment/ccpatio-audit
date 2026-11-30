@@ -11,6 +11,8 @@ export {
   buildFinishAutoSku,
   canAccessEcommercePortal,
   canAccessFullMasterCatalog,
+  canEditCatalogMerchandising,
+  canEditWooInfrastructureSecrets,
   ECOMMERCE_32_FINISH_COUNT,
   ECOMMERCE_32_FINISHES,
   ECOMMERCE_PORTAL_OPERATOR_EMAILS,

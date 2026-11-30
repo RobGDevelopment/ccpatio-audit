@@ -25,7 +25,9 @@ export async function GET(request: Request) {
   if (!sku && !listingId) {
     return NextResponse.json({ ok: false, error: "sku_required" }, { status: 400 });
   }
-  const result = await getPortalProductDetail(sku, listingId);
+  const result = await getPortalProductDetail(sku, listingId, {
+    alreadyAuthorized: true,
+  });
   if (!result.ok) {
     const status = result.error.toLowerCase().includes("unauthorized") ? 401 : 404;
     return NextResponse.json(result, { status });

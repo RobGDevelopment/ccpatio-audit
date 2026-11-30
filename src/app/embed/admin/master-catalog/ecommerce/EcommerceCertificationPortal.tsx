@@ -1817,7 +1817,7 @@ export default function EcommerceCertificationPortal({
                     </h3>
                     <div className="grid gap-3 sm:grid-cols-3">
                       <label className="text-[11px] font-semibold text-slate-700">
-                        Add-On SKU
+                        Add-On SKU (immutable after create)
                         <input
                           value={newAddonSku}
                           onChange={(e) => setNewAddonSku(e.target.value.toUpperCase())}
@@ -1944,7 +1944,12 @@ export default function EcommerceCertificationPortal({
                         }`}
                       >
                         <div className="flex items-center justify-between gap-2">
-                          <span className="font-mono text-xs font-bold text-slate-800">
+                          <span
+                            className="inline-flex items-center gap-1 font-mono text-xs font-bold text-slate-800"
+                            title="Add-on SKU is immutable"
+                            data-testid={`addon-sku-locked-${addon.addonSku}`}
+                          >
+                            <Lock className="h-3 w-3 text-slate-600" />
                             {addon.addonSku}
                           </span>
                           <button
@@ -1957,6 +1962,7 @@ export default function EcommerceCertificationPortal({
                               setAddonBusySku(addon.addonSku);
                               const res = await saveStorefrontAddonAction({
                                 addonSku: addon.addonSku,
+                                expectedAddonSku: addon.addonSku,
                                 displayName: draft.displayName,
                                 description: draft.description,
                                 priceDelta: draft.priceDelta,
@@ -2112,6 +2118,7 @@ export default function EcommerceCertificationPortal({
                               setAddonBusySku(addon.addonSku);
                               const res = await saveStorefrontAddonAction({
                                 addonSku: addon.addonSku,
+                                expectedAddonSku: addon.addonSku,
                                 displayName: draft.displayName,
                                 description: draft.description,
                                 priceDelta: draft.priceDelta,

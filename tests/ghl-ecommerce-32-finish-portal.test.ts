@@ -5,6 +5,8 @@ import {
   assertExact32Roster,
   buildFinishAutoSku,
   canAccessEcommercePortal,
+  canEditCatalogMerchandising,
+  canEditWooInfrastructureSecrets,
   canAccessFullMasterCatalog,
   ECOMMERCE_32_FINISH_COUNT,
   ECOMMERCE_32_FINISHES,
@@ -158,6 +160,10 @@ describe("E-Commerce portal role access", () => {
     expect(canAccessFullMasterCatalog({ role: "SuperAdmin" })).toBe(true);
     expect(canAccessFullMasterCatalog({ email: "rjg.cal@gmail.com", role: null })).toBe(true);
     expect(canAccessFullMasterCatalog({ role: "Ops_Manager" })).toBe(false);
+    expect(canEditCatalogMerchandising({ email: "mia@ccpatio.com" })).toBe(true);
+    expect(canEditCatalogMerchandising({ partnerSession: true })).toBe(true);
+    expect(canEditWooInfrastructureSecrets({ partnerSession: true })).toBe(false);
+    expect(canEditWooInfrastructureSecrets({ partnerSession: false })).toBe(true);
   });
 });
 

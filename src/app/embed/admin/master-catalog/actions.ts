@@ -129,11 +129,18 @@ import {
 import {
   canAccessEcommercePortal,
   canAccessFullMasterCatalog,
+  canEditCatalogMerchandising,
+  canEditWooInfrastructureSecrets,
   ecommerceFinishBySku,
   ECOMMERCE_FINISH_DISABLED_SENTINEL,
   isEcommerce32FinishSku,
   isFinishSkuLocked,
 } from "@/server/ecommerce/ecommerce-32-finish-roster";
+import {
+  detectsImmutableSkuMutation,
+  portalBuildDimLockKeys,
+  portalMerchandisingLockKeys,
+} from "@/server/ecommerce/portal-merchandising";
 import type { ExecutiveStackHealth } from "@/server/ecommerce/executive-stack-health";
 import {
   buildWooDiagnosticReport,
@@ -2326,9 +2333,21 @@ export async function getFreightProfile(globalSku: string) {
   };
 }
 
-export async function saveFreightProfile(globalSku: string, data: ShipProfileData) {
-  const session = await getPimSession();
-  if (!session || isEmbedPrincipal(session) || !session.email?.endsWith("@ccpatio.com")) {
+export async function saveFreightProfile(
+  globalSku: string,
+  data: ShipProfileData,
+  embedToken?: string | null,
+) {
+  const session = await resolvePortalSession(embedToken);
+  if (
+    !session ||
+    !canEditCatalogMerchandising({
+      email: session.email,
+      role: session.ghl_role,
+      embedSession: isEmbedPrincipal(session),
+      partnerSession: isPartnerSession(session),
+    })
+  ) {
     throw new Error("Unauthorized");
   }
 
@@ -4821,12 +4840,16 @@ export type PortalProductDetail = {
   aluminumMsrpValue: number | null;
   surfaceProfile: SurfaceProfile;
   preserveWpGallery: boolean;
+  /** Woo short_description — maps to ecommerce_listings.seo_description. */
+  shortDescription: string;
   freight: {
     weightLb: string;
     lengthIn: string;
     widthIn: string;
     heightIn: string;
   };
+  /** catalog_ship_profiles.stackable — omitted/null treated as stackable by quotes. */
+  stackable: boolean;
   media: {
     imageUrl: string | null;
     model3dGlbUrl: string | null;
@@ -4862,9 +4885,12 @@ export type PortalProductDetail = {
 export async function getPortalProductDetail(
   rawSku: string,
   listingId?: string | null,
+  opts?: { embedToken?: string | null; alreadyAuthorized?: boolean },
 ): Promise<{ ok: true; detail: PortalProductDetail } | { ok: false; error: string }> {
-  const session = await getPimSession();
-  if (!session) return { ok: false, error: "Unauthorized embed session." };
+  if (!opts?.alreadyAuthorized) {
+    const session = await getPimSession(opts?.embedToken);
+    if (!session) return { ok: false, error: "Unauthorized embed session." };
+  }
   const sku = rawSku.trim().toUpperCase();
   if (!sku && !listingId?.trim()) return { ok: false, error: "SKU is required." };
 
@@ -4884,6 +4910,7 @@ export async function getPortalProductDetail(
       operatorLockedFields: ecommerce_listings.operator_locked_fields,
       collectionLabel: ecommerce_listings.collection_label,
       marketingDescription: ecommerce_listings.marketing_description,
+      seoDescription: ecommerce_listings.seo_description,
       aluminumMsrp: ecommerce_listings.aluminum_msrp,
       steelMsrp: ecommerce_listings.steel_msrp,
       assignedAddons: ecommerce_listings.assigned_addons,
@@ -5002,6 +5029,7 @@ export async function getPortalProductDetail(
           factoryName: hub.productName,
           storefrontTitle: storefrontDisplayTitle(hub.productName),
           description: hub.marketingDescription ?? "",
+          shortDescription: "",
           aluminumMsrp: formatCanonicalStorefrontPrice(canonical.price),
           aluminumMsrpValue: canonical.price,
           surfaceProfile: surface,
@@ -5012,6 +5040,7 @@ export async function getPortalProductDetail(
             widthIn: freightWi,
             heightIn: freightH,
           },
+          stackable: ship?.stackable !== false,
           media: {
             imageUrl: hub.imageUrl,
             model3dGlbUrl: hub.model3dGlbUrl ?? null,
@@ -5134,6 +5163,8 @@ export async function getPortalProductDetail(
         factoryName: detailBase.productName,
         storefrontTitle: sfTitle,
         description: detailBase.marketingDescription ?? "",
+        shortDescription:
+          (detailBase as { seoDescription?: string | null }).seoDescription ?? "",
         aluminumMsrp: formatCanonicalStorefrontPrice(canonical.price),
         aluminumMsrpValue: canonical.price,
         surfaceProfile: surface,
@@ -5145,6 +5176,7 @@ export async function getPortalProductDetail(
           widthIn: freightWi,
           heightIn: freightH,
         },
+        stackable: ship?.stackable !== false,
         media: {
           imageUrl: detailBase.imageUrl,
           model3dGlbUrl: detailBase.model3dGlbUrl,
@@ -5195,6 +5227,7 @@ export async function savePortalProductDetail(input: {
   parentSku: string;
   storefrontTitle: string;
   description: string;
+  shortDescription?: string | null;
   aluminumMsrp: string | null;
   surfaceProfile: SurfaceProfile;
   preserveWpGallery: boolean;
@@ -5204,6 +5237,7 @@ export async function savePortalProductDetail(input: {
     widthIn: string;
     heightIn: string;
   };
+  stackable?: boolean;
   buildDims?: {
     overallWidthIn?: number | null;
     overallDepthIn?: number | null;
@@ -5221,11 +5255,24 @@ export async function savePortalProductDetail(input: {
   applyFamilyAddons?: boolean;
   embedToken?: string | null;
 }): Promise<{ ok: true } | { ok: false; error: string }> {
-  const session = await resolvePortalSession(input.embedToken);
+  // parentSku / listingId are routing keys only — never written onto sku_mappings /
+  // ecommerce_listings.global_sku / katana_variant_id.
+  const safeInput = input;
+  const session = await resolvePortalSession(safeInput.embedToken);
   if (!session) return { ok: false, error: "Unauthorized embed session." };
+  if (
+    !canEditCatalogMerchandising({
+      email: session.email,
+      role: session.ghl_role,
+      embedSession: isEmbedPrincipal(session),
+      partnerSession: isPartnerSession(session),
+    })
+  ) {
+    return { ok: false, error: "Forbidden: catalog merchandising edit denied." };
+  }
   const db = getDb();
   try {
-    if (input.listingId) {
+    if (safeInput.listingId) {
       const [row] = await db
         .select({
           id: ecommerce_listings.id,
@@ -5241,7 +5288,7 @@ export async function savePortalProductDetail(input: {
         })
         .from(ecommerce_listings)
         .leftJoin(sku_mappings, eq(sku_mappings.global_sku, ecommerce_listings.global_sku))
-        .where(eq(ecommerce_listings.id, input.listingId))
+        .where(eq(ecommerce_listings.id, safeInput.listingId))
         .limit(1);
       if (!row) return { ok: false, error: "Listing not found." };
 
@@ -5263,30 +5310,51 @@ export async function savePortalProductDetail(input: {
         },
       ];
 
-      const alu = input.aluminumMsrp
-        ? Number(String(input.aluminumMsrp).replace(/[^0-9.-]+/g, ""))
+      const alu = safeInput.aluminumMsrp
+        ? Number(String(safeInput.aluminumMsrp).replace(/[^0-9.-]+/g, ""))
         : null;
 
+      const freightManuallyProvided = Boolean(
+        safeInput.freight.weightLb ||
+          safeInput.freight.lengthIn ||
+          safeInput.freight.widthIn ||
+          safeInput.freight.heightIn ||
+          safeInput.stackable !== undefined,
+      );
+
       // Write storefront_display_title (never overwrite product_name with display title).
+      // Lock copy + freight so harvest / Katana hydrate cannot clobber Mia's edits.
       const existingLocked = (row.operatorLockedFields as string[] | null) ?? [];
-      const newLocked = mergeLocked(existingLocked, ["storefront_display_title"]);
+      const newLocked = mergeLocked(
+        existingLocked,
+        portalMerchandisingLockKeys({
+          title: true,
+          description: true,
+          shortDescription: safeInput.shortDescription !== undefined,
+          freight: freightManuallyProvided,
+        }),
+      );
 
       const listingSet: Record<string, unknown> = {
-        storefront_display_title: input.storefrontTitle.trim() || null,
+        storefront_display_title: safeInput.storefrontTitle.trim() || null,
         operator_locked_fields: newLocked,
-        marketing_description: input.description,
+        marketing_description: safeInput.description,
         aluminum_msrp:
           alu != null && Number.isFinite(alu) ? alu.toFixed(2) : null,
         updated_at: new Date(),
         version: row.version + 1,
       };
-      if (input.assignedAddons !== undefined) {
-        listingSet.assigned_addons = input.assignedAddons;
+      if (safeInput.shortDescription !== undefined) {
+        listingSet.seo_description =
+          (safeInput.shortDescription ?? "").trim() || null;
+      }
+      if (safeInput.assignedAddons !== undefined) {
+        listingSet.assigned_addons = safeInput.assignedAddons;
       }
 
       // Infer archetype for table_top slot filtering on material slots.
       const archetype = inferProductArchetype({
-        productName: input.storefrontTitle || row.productName,
+        productName: safeInput.storefrontTitle || row.productName,
         globalSku: row.globalSku,
       });
       if (!allowsTableTopSlot(archetype)) {
@@ -5296,17 +5364,18 @@ export async function savePortalProductDetail(input: {
       await db
         .update(ecommerce_listings)
         .set(listingSet)
-        .where(eq(ecommerce_listings.id, input.listingId));
+        .where(eq(ecommerce_listings.id, safeInput.listingId));
 
       const prev = (row.attributes as Record<string, unknown> | null) ?? {};
       const nextAttrs: Record<string, unknown> = {
         ...prev,
-        surface_profile: input.surfaceProfile,
-        preserve_wp_gallery: input.preserveWpGallery,
+        surface_profile: safeInput.surfaceProfile,
+        preserve_wp_gallery: safeInput.preserveWpGallery,
       };
       if (alu != null && Number.isFinite(alu) && alu > 0) {
         nextAttrs.storefront_aluminum_override = alu;
       }
+      // Never rewrite katana_variant_id / matched SKU from merchandising saves.
       await db
         .update(sku_mappings)
         .set({
@@ -5321,23 +5390,28 @@ export async function savePortalProductDetail(input: {
       const freightSet: Record<string, unknown> = {};
       let hasFreightField = false;
       let freightManuallySet = false;
-      if (input.freight.weightLb) {
-        freightSet.weight_lb = input.freight.weightLb;
+      if (safeInput.freight.weightLb) {
+        freightSet.weight_lb = safeInput.freight.weightLb;
         hasFreightField = true;
         freightManuallySet = true;
       }
-      if (input.freight.lengthIn) {
-        freightSet.length_in = input.freight.lengthIn;
+      if (safeInput.freight.lengthIn) {
+        freightSet.length_in = safeInput.freight.lengthIn;
         hasFreightField = true;
         freightManuallySet = true;
       }
-      if (input.freight.widthIn) {
-        freightSet.width_in = input.freight.widthIn;
+      if (safeInput.freight.widthIn) {
+        freightSet.width_in = safeInput.freight.widthIn;
         hasFreightField = true;
         freightManuallySet = true;
       }
-      if (input.freight.heightIn) {
-        freightSet.height_in = input.freight.heightIn;
+      if (safeInput.freight.heightIn) {
+        freightSet.height_in = safeInput.freight.heightIn;
+        hasFreightField = true;
+        freightManuallySet = true;
+      }
+      if (safeInput.stackable !== undefined) {
+        freightSet.stackable = Boolean(safeInput.stackable);
         hasFreightField = true;
         freightManuallySet = true;
       }
@@ -5347,7 +5421,7 @@ export async function savePortalProductDetail(input: {
       }
 
       // Auto-derive freight from build dims if freight is empty.
-      const bd = input.buildDims;
+      const bd = safeInput.buildDims;
       if (!hasFreightField && bd) {
         const hasAnyBuild = [bd.overallWidthIn, bd.overallDepthIn, bd.overallHeightIn, bd.diameterIn, bd.netWeightLbs]
           .some((v) => v != null && Number.isFinite(v) && Number(v) > 0);
@@ -5436,8 +5510,29 @@ export async function savePortalProductDetail(input: {
         if (bd.tableHeightIn != null) fgcNum.table_height_in = bd.tableHeightIn;
 
         const legacy = mirrorBuildDimsToFgcText(bd);
-        const merged = { ...fgcNum, ...legacy };
-        if (Object.keys(merged).length > 0) {
+        const [fgcRow] = await db
+          .select({ locked: finished_goods_catalog.operator_locked_fields })
+          .from(finished_goods_catalog)
+          .where(eq(finished_goods_catalog.global_sku, row.globalSku))
+          .limit(1);
+        const fgcLocked = mergeLocked(
+          (fgcRow?.locked as string[] | null) ?? [],
+          portalBuildDimLockKeys({
+            netWeight: bd.netWeightLbs != null,
+            overallDims:
+              bd.overallWidthIn != null ||
+              bd.overallDepthIn != null ||
+              bd.overallHeightIn != null ||
+              bd.diameterIn != null,
+          }),
+        );
+        const merged = {
+          ...fgcNum,
+          ...legacy,
+          operator_locked_fields: fgcLocked,
+          updated_at: new Date(),
+        };
+        if (Object.keys(fgcNum).length > 0 || Object.keys(legacy).length > 0) {
           await db
             .update(finished_goods_catalog)
             .set(merged)
@@ -5446,9 +5541,11 @@ export async function savePortalProductDetail(input: {
       }
 
       // ── Apply clean family title to all Website Family siblings (plus Add-Ons; size + facing). ──
-      const shouldSyncFamilyTitle = Boolean(input.applyFamilyTitle && input.storefrontTitle.trim());
+      const shouldSyncFamilyTitle = Boolean(
+        safeInput.applyFamilyTitle && safeInput.storefrontTitle.trim(),
+      );
       const shouldSyncFamilyAddons = Boolean(
-        input.applyFamilyAddons && input.assignedAddons !== undefined,
+        safeInput.applyFamilyAddons && safeInput.assignedAddons !== undefined,
       );
       if (shouldSyncFamilyTitle || shouldSyncFamilyAddons) {
         const targetFamilyKey = websiteFamilyKeyFor({
@@ -5469,7 +5566,7 @@ export async function savePortalProductDetail(input: {
           .where(
             and(
               isNull(ecommerce_listings.archived_at),
-              sql`${ecommerce_listings.id} != ${input.listingId}`,
+              sql`${ecommerce_listings.id} != ${safeInput.listingId}`,
             ),
           );
         for (const sib of candidates) {
@@ -5489,11 +5586,14 @@ export async function savePortalProductDetail(input: {
           });
           const sibPatch: Record<string, unknown> = { updated_at: new Date() };
           if (shouldSyncFamilyTitle) {
-            sibPatch.storefront_display_title = input.storefrontTitle.trim();
-            sibPatch.operator_locked_fields = mergeLocked([], ["storefront_display_title"]);
+            sibPatch.storefront_display_title = safeInput.storefrontTitle.trim();
+            sibPatch.operator_locked_fields = mergeLocked(
+              [],
+              portalMerchandisingLockKeys({ title: true }),
+            );
           }
           if (shouldSyncFamilyAddons) {
-            sibPatch.assigned_addons = input.assignedAddons;
+            sibPatch.assigned_addons = safeInput.assignedAddons;
           }
           await db
             .update(ecommerce_listings)
@@ -5513,18 +5613,21 @@ export async function savePortalProductDetail(input: {
           },
           actionType: "product_saved",
           entityType: "product",
-          entityId: input.listingId,
+          entityId: safeInput.listingId,
           entitySku: row.globalSku,
           summary: `Saved product detail for ${row.globalSku}`,
           beforeState: {
             listings: beforeListings,
           },
           afterState: {
-            storefront_display_title: input.storefrontTitle.trim() || null,
-            aluminum_msrp: input.aluminumMsrp,
-            freight: input.freight,
-            buildDims: input.buildDims ?? null,
-            assigned_addons: input.assignedAddons ?? null,
+            storefront_display_title: safeInput.storefrontTitle.trim() || null,
+            marketing_description: safeInput.description,
+            seo_description: safeInput.shortDescription ?? null,
+            aluminum_msrp: safeInput.aluminumMsrp,
+            freight: safeInput.freight,
+            stackable: safeInput.stackable ?? null,
+            buildDims: safeInput.buildDims ?? null,
+            assigned_addons: safeInput.assignedAddons ?? null,
           },
           undoable: true,
         });
@@ -7460,12 +7563,24 @@ export async function saveStorefrontAddonAction(input: {
   isActive: boolean;
   sortOrder?: number;
   pricingMode?: string | null;
+  /** When updating an existing add-on, must match the row SKU — renames are rejected. */
+  expectedAddonSku?: string | null;
   embedToken?: string | null;
 }): Promise<
   { ok: true; addon: StorefrontAddonView } | { ok: false; error: string }
 > {
   const session = await resolvePortalSession(input.embedToken);
   if (!session) return { ok: false, error: "Unauthorized embed session." };
+  if (
+    !canEditCatalogMerchandising({
+      email: session.email,
+      role: session.ghl_role,
+      embedSession: isEmbedPrincipal(session),
+      partnerSession: isPartnerSession(session),
+    })
+  ) {
+    return { ok: false, error: "Forbidden: catalog merchandising edit denied." };
+  }
 
   const addonSku = input.addonSku.trim().toUpperCase();
   const displayName = input.displayName.trim();
@@ -7479,6 +7594,17 @@ export async function saveStorefrontAddonAction(input: {
   }
   if (!Number.isFinite(priceNum) || priceNum < 0) {
     return { ok: false, error: "Price delta must be a non-negative number." };
+  }
+  if (
+    detectsImmutableSkuMutation({
+      existingSku: input.expectedAddonSku ?? "",
+      attemptedSku: addonSku,
+    })
+  ) {
+    return {
+      ok: false,
+      error: "Add-on SKUs are immutable — create a new add-on instead of renaming.",
+    };
   }
 
   try {
@@ -7495,6 +7621,7 @@ export async function saveStorefrontAddonAction(input: {
         ? Math.floor(Number(input.sortOrder))
         : existing?.sort_order ?? 100;
 
+    // Upsert by PK — addon_sku is never rewritten on conflict (immutable identity).
     const [saved] = await db
       .insert(ecommerce_storefront_addons)
       .values({
@@ -8402,7 +8529,11 @@ export async function saveWooConnectionConfigAction(input: {
 > {
   const session = await resolvePortalSession(input.embedToken);
   if (!session) return { ok: false, error: "Unauthorized embed session." };
-  if (isPartnerSession(session)) {
+  if (
+    !canEditWooInfrastructureSecrets({
+      partnerSession: isPartnerSession(session),
+    })
+  ) {
     return {
       ok: false,
       error: "Only CC Patio internal operators can update WooCommerce REST credentials.",

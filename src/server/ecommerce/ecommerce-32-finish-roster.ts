@@ -410,6 +410,28 @@ export function canAccessFullMasterCatalog(input: {
   );
 }
 
+/**
+ * Merchandising / catalog / showroom editors (Mia, Kian, Rob, SuperAdmin, valid
+ * GHL embed, or authorized partner_ecommerce handoff) may edit product copy,
+ * weights, dims, stackability, and add-on labels/prices. SKUs stay immutable.
+ */
+export function canEditCatalogMerchandising(
+  input: EcommercePortalAccessInput & { partnerSession?: boolean },
+): boolean {
+  if (input.partnerSession) return true;
+  return canAccessEcommercePortal(input);
+}
+
+/**
+ * WooCommerce REST API keys/URLs and other infrastructure secrets stay
+ * restricted to CC Patio internal operators (never partner handoff sessions).
+ */
+export function canEditWooInfrastructureSecrets(input: {
+  partnerSession?: boolean;
+}): boolean {
+  return input.partnerSession !== true;
+}
+
 export type SkuAliasRecord = {
   aliasSku: string;
   canonicalSku: string;

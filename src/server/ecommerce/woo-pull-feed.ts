@@ -20,6 +20,10 @@ import {
   type StorefrontAddonView,
 } from "@/server/ecommerce/storefront-addons";
 import {
+  resolveAuthoritativeFreightWeightLb,
+  serializeEditableAddonForFeed,
+} from "@/server/ecommerce/portal-merchandising";
+import {
   filterDocumentsForProduct,
   normalizeCustomerDocumentType,
   resolveHubPublicOrigin,
@@ -122,7 +126,13 @@ export type WooPullFeedBundle = {
       vendor_sku: string | null;
     }
   >;
-  storefrontAddOns: Array<{ title: string; description: string }>;
+  storefrontAddOns: Array<{
+    title: string;
+    description: string;
+    addonSku?: string;
+    priceDelta?: number;
+    pricingMode?: "flat" | "per_arm";
+  }>;
   productFamilies: WebsiteFamilyCard[];
   /** Structured Variable/Simple families for PHP Variable importer (P1-3). */
   families: WooPullFeedFamily[];
@@ -139,6 +149,8 @@ export type WooPullFeedBundle = {
     katanaVariantId: string | null;
     build: ProductSSOT["build"];
     freight: ProductSSOT["freight"];
+    shortDescription?: string | null;
+    description?: string | null;
     additionalInformation: Record<string, string | number | null>;
     highResImageUrls: string[];
     overwrite_legacy_media: boolean;
@@ -269,6 +281,8 @@ export async function buildWooPullFeedBundle(
         productVideoUrl: ecommerce_listings.product_video_url,
         galleryImageUrls: ecommerce_listings.gallery_image_urls,
         assignedAddons: ecommerce_listings.assigned_addons,
+        marketingDescription: ecommerce_listings.marketing_description,
+        seoDescription: ecommerce_listings.seo_description,
       })
       .from(ecommerce_listings)
       .where(isNull(ecommerce_listings.archived_at)),
@@ -588,7 +602,17 @@ export async function buildWooPullFeedBundle(
       regularPrice: price,
       katanaVariantId: null,
       build: p.build,
-      freight: p.freight,
+      freight: {
+        ...p.freight,
+        // Portal ship weight always wins over heuristic / legacy FGC fallbacks.
+        weightLb: resolveAuthoritativeFreightWeightLb({
+          portalShipWeightLb: p.freight.weightLb,
+          freightAutoDerived: p.freight.autoDerived,
+          legacyFgcWeightLb: p.build.netWeightLbs,
+        }),
+      },
+      shortDescription: listing?.seoDescription?.trim() || null,
+      description: listing?.marketingDescription?.trim() || p.description || null,
       additionalInformation: additionalInfo(p),
       highResImageUrls: gallery,
       overwrite_legacy_media: overwrite || p.overwriteLegacyMedia,
@@ -620,10 +644,22 @@ export async function buildWooPullFeedBundle(
     finishes32,
     storefrontAddOns:
       activeAddons.length > 0
-        ? activeAddons.map((a) => ({
-            title: `${a.displayName} ${formatAddonPriceLabel(a.priceDelta, normalizePricingMode(a.pricingMode, a.addonSku))}`,
-            description: a.description,
-          }))
+        ? activeAddons.map((a) => {
+            const edited = serializeEditableAddonForFeed({
+              addonSku: a.addonSku,
+              displayName: a.displayName,
+              description: a.description,
+              priceDelta: a.priceDelta,
+              pricingMode: normalizePricingMode(a.pricingMode, a.addonSku),
+            });
+            return {
+              title: `${edited.label} ${formatAddonPriceLabel(edited.priceDelta, edited.pricingMode)}`,
+              description: edited.description,
+              addonSku: edited.addonSku,
+              priceDelta: edited.priceDelta,
+              pricingMode: edited.pricingMode,
+            };
+          })
         : ADDONS.map((a) => ({
             title: a.title,
             description: a.description,

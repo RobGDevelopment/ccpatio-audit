@@ -11,6 +11,7 @@ import {
   presignCustomerDocumentUploadAction,
   savePortalProductDetail,
   saveProduct3dMaterialSlots,
+  saveStorefrontAddonAction,
   setCustomerDocumentProductAssignmentAction,
   updateCustomerDocumentAction,
   type CustomerDocumentRecord,
@@ -169,11 +170,13 @@ function buildSeedDetail(
     factoryName: l.productName,
     storefrontTitle: l.storefrontDisplayTitle?.trim() || l.productName,
     description: cleanDescriptionHtmlForEditor(l.marketingDescription),
+    shortDescription: "",
     aluminumMsrp: l.aluminumMsrp ?? null,
     aluminumMsrpValue: l.aluminumMsrpValue ?? null,
     surfaceProfile: "Cushion + Frame",
     preserveWpGallery: true,
     freight: seedFreightFromListing(l),
+    stackable: true,
     media: { imageUrl: l.imageUrl ?? null, model3dGlbUrl: l.model3dGlbUrl ?? null },
     spotCheckNote: null,
     miaApproved: l.miaApproved ?? false,
@@ -233,6 +236,7 @@ export default function PortalProductDrawer({
   const [description, setDescription] = useState(() =>
     cleanDescriptionHtmlForEditor(initialListing?.marketingDescription),
   );
+  const [shortDescription, setShortDescription] = useState("");
   const [aluminumMsrp, setAluminumMsrp] = useState(() => msrpFromListing(initialListing));
   const [surfaceProfile, setSurfaceProfile] = useState<SurfaceProfile>("Cushion + Frame");
   const [preserveWp, setPreserveWp] = useState(true);
@@ -241,6 +245,11 @@ export default function PortalProductDrawer({
   const [lengthIn, setLengthIn] = useState(() => seedFreightFromListing(initialListing).lengthIn);
   const [widthIn, setWidthIn] = useState(() => seedFreightFromListing(initialListing).widthIn);
   const [heightIn, setHeightIn] = useState(() => seedFreightFromListing(initialListing).heightIn);
+  const [stackable, setStackable] = useState(true);
+  const [addonDrafts, setAddonDrafts] = useState<
+    Record<string, { displayName: string; description: string }>
+  >({});
+  const [addonSaveBusy, setAddonSaveBusy] = useState<string | null>(null);
   const [bdWidth, setBdWidth] = useState(() => numericText(initialListing?.hubLength));
   const [bdDepth, setBdDepth] = useState(() => numericText(initialListing?.hubDepth));
   const [bdHeight, setBdHeight] = useState(() => numericText(initialListing?.hubHeight));
@@ -297,6 +306,9 @@ export default function PortalProductDrawer({
       const seededFreight = seedFreightFromListing(l);
       setTitle(l?.storefrontDisplayTitle?.trim() || l?.productName || "");
       setDescription(cleanDescriptionHtmlForEditor(l?.marketingDescription));
+      setShortDescription("");
+      setStackable(true);
+      setAddonDrafts({});
       setAluminumMsrp(msrpFromListing(l));
       setSurfaceProfile("Cushion + Frame");
       setBdWidth(numericText(l?.hubLength));
@@ -346,6 +358,16 @@ export default function PortalProductDrawer({
         ]);
         if (addonsRes && addonsRes.ok && !cancelled) {
           setCatalogAddons(addonsRes.addons);
+          if (!touchedRef.current.has("addonDrafts")) {
+            const drafts: Record<string, { displayName: string; description: string }> = {};
+            for (const a of addonsRes.addons) {
+              drafts[a.addonSku] = {
+                displayName: a.displayName,
+                description: a.description,
+              };
+            }
+            setAddonDrafts(drafts);
+          }
         }
         if (docsRes && docsRes.ok && !cancelled) {
           setCustomerDocs(docsRes.documents);
@@ -368,6 +390,8 @@ export default function PortalProductDrawer({
         setDetail(d);
         merge("title", setTitle, d.storefrontTitle);
         merge("description", setDescription, cleanDescriptionHtmlForEditor(d.description));
+        merge("shortDescription", setShortDescription, d.shortDescription ?? "");
+        merge("stackable", setStackable, d.stackable !== false);
         merge(
           "msrp",
           setAluminumMsrp,
@@ -500,10 +524,12 @@ export default function PortalProductDrawer({
       parentSku: detail.parentSku,
       storefrontTitle: title,
       description,
+      shortDescription,
       aluminumMsrp: aluminumMsrp || null,
       surfaceProfile,
       preserveWpGallery: preserveWp,
       freight: { weightLb, lengthIn, widthIn, heightIn },
+      stackable,
       applyFamilyTitle,
       assignedAddons,
       applyFamilyAddons,
@@ -824,6 +850,19 @@ export default function PortalProductDrawer({
 
             <section>
               <label className={LABEL_CLASS}>
+                Short Description
+                <textarea
+                  value={shortDescription}
+                  onChange={(e) =>
+                    touch("shortDescription", setShortDescription)(e.target.value)
+                  }
+                  rows={2}
+                  data-testid="portal-drawer-short-description"
+                  className={inputClass}
+                  placeholder="WooCommerce short description (product card blurb)"
+                />
+              </label>
+              <label className={`mt-3 block ${LABEL_CLASS}`}>
                 Description / Copy
                 <textarea
                   value={description}
@@ -933,108 +972,191 @@ export default function PortalProductDrawer({
                       const isOn = Boolean(entry?.enabled);
                       const overrideStr =
                         entry?.priceOverride != null ? String(entry.priceOverride) : "";
+                      const draft = addonDrafts[addon.addonSku] ?? {
+                        displayName: addon.displayName,
+                        description: addon.description,
+                      };
+                      const addonBusy = addonSaveBusy === addon.addonSku;
                       return (
                         <div
                           key={addon.addonSku}
                           data-testid={`portal-drawer-addon-${addon.addonSku}`}
-                          className={`flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-2 ${
+                          className={`space-y-2 rounded-lg border px-3 py-2 ${
                             isOn
                               ? "border-emerald-300 bg-emerald-50/50"
                               : "border-slate-200 bg-white"
                           }`}
                         >
-                          <label className="flex min-w-0 flex-1 cursor-pointer items-start gap-2">
-                            <input
-                              type="checkbox"
-                              checked={isOn}
-                              data-testid={`portal-drawer-addon-toggle-${addon.addonSku}`}
-                              onChange={(e) => {
-                                touchedRef.current.add("assignedAddons");
-                                const checked = e.target.checked;
-                                setAssignedAddons((prev) => {
-                                  const filtered = prev.filter(
-                                    (x) => x.addonSku.toUpperCase() !== addon.addonSku.toUpperCase(),
-                                  );
-                                  if (!checked) return filtered;
-                                  return [
-                                    ...filtered,
-                                    {
-                                      addonSku: addon.addonSku,
-                                      enabled: true,
-                                      priceOverride: entry?.priceOverride ?? null,
-                                    },
-                                  ];
-                                });
-                              }}
-                              className="mt-1"
-                            />
-                            <span className="min-w-0">
-                              <span className="block text-xs font-semibold text-slate-900">
-                                {addon.displayName}{" "}
-                                <span className="font-mono text-[10px] font-normal text-slate-600">
-                                  {formatAddonPriceLabel(
-                                    addon.priceDelta,
-                                    addon.pricingMode ?? "flat",
-                                  )}
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <label className="flex min-w-0 flex-1 cursor-pointer items-start gap-2">
+                              <input
+                                type="checkbox"
+                                checked={isOn}
+                                data-testid={`portal-drawer-addon-toggle-${addon.addonSku}`}
+                                onChange={(e) => {
+                                  touchedRef.current.add("assignedAddons");
+                                  const checked = e.target.checked;
+                                  setAssignedAddons((prev) => {
+                                    const filtered = prev.filter(
+                                      (x) =>
+                                        x.addonSku.toUpperCase() !==
+                                        addon.addonSku.toUpperCase(),
+                                    );
+                                    if (!checked) return filtered;
+                                    return [
+                                      ...filtered,
+                                      {
+                                        addonSku: addon.addonSku,
+                                        enabled: true,
+                                        priceOverride: entry?.priceOverride ?? null,
+                                      },
+                                    ];
+                                  });
+                                }}
+                                className="mt-1"
+                              />
+                              <span className="min-w-0">
+                                <span className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[10px] text-slate-600">
+                                  <Lock className="h-3 w-3" />
+                                  <span className="font-mono">{addon.addonSku}</span>
+                                  <span className="font-mono text-slate-500">
+                                    {formatAddonPriceLabel(
+                                      addon.priceDelta,
+                                      addon.pricingMode ?? "flat",
+                                    )}
+                                  </span>
+                                  <span
+                                    title={
+                                      addon.katanaMatchedSku || addon.katanaVariantId != null
+                                        ? `Linked to Katana SKU ${addon.katanaMatchedSku ?? `#${addon.katanaVariantId}`}`
+                                        : "Included on WooCommerce checkout & printed as a production note on the Katana Sales Order; link a physical SKU anytime in Finishes → Storefront Add-Ons"
+                                    }
+                                    className={`rounded-full border px-1.5 py-0.5 text-[9px] font-semibold ${
+                                      addon.katanaVariantId != null
+                                        ? "border-emerald-300 bg-emerald-50 text-emerald-900"
+                                        : "border-slate-300 bg-slate-100 text-slate-700"
+                                    }`}
+                                  >
+                                    {addon.katanaMatchedSku
+                                      ? `Katana: ${addon.katanaMatchedSku}`
+                                      : addon.katanaVariantId != null
+                                        ? `Katana #${addon.katanaVariantId}`
+                                        : "Order Note (No Katana SKU)"}
+                                  </span>
                                 </span>
                               </span>
-                              <span className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[10px] text-slate-600">
-                                <span className="font-mono">{addon.addonSku}</span>
-                                <span
-                                  title={
-                                    addon.katanaMatchedSku || addon.katanaVariantId != null
-                                      ? `Linked to Katana SKU ${addon.katanaMatchedSku ?? `#${addon.katanaVariantId}`}`
-                                      : "Included on WooCommerce checkout & printed as a production note on the Katana Sales Order; link a physical SKU anytime in Finishes → Storefront Add-Ons"
-                                  }
-                                  className={`rounded-full border px-1.5 py-0.5 text-[9px] font-semibold ${
-                                    addon.katanaVariantId != null
-                                      ? "border-emerald-300 bg-emerald-50 text-emerald-900"
-                                      : "border-slate-300 bg-slate-100 text-slate-700"
-                                  }`}
-                                >
-                                  {addon.katanaMatchedSku
-                                    ? `Katana: ${addon.katanaMatchedSku}`
-                                    : addon.katanaVariantId != null
-                                      ? `Katana #${addon.katanaVariantId}`
-                                      : "Order Note (No Katana SKU)"}
-                                </span>
-                              </span>
-                            </span>
-                          </label>
-                          <label
-                            className="flex items-center gap-1 text-[10px] font-semibold text-slate-700"
-                            title="Leave blank to charge the default +$ price, or enter a custom +$ price for this product/family"
-                          >
-                            <span>Custom +$</span>
-                            <input
-                              type="text"
-                              inputMode="decimal"
-                              placeholder={addon.priceDelta.toFixed(2)}
+                            </label>
+                            <label
+                              className="flex items-center gap-1 text-[10px] font-semibold text-slate-700"
                               title="Leave blank to charge the default +$ price, or enter a custom +$ price for this product/family"
-                              value={overrideStr}
-                              disabled={!isOn}
-                              data-testid={`portal-drawer-addon-override-${addon.addonSku}`}
-                              onChange={(e) => {
-                                touchedRef.current.add("assignedAddons");
-                                const raw = e.target.value.replace(/[^0-9.]/g, "");
-                                const parsed = raw === "" ? null : Number(raw);
-                                setAssignedAddons((prev) =>
-                                  prev.map((x) =>
-                                    x.addonSku.toUpperCase() === addon.addonSku.toUpperCase()
-                                      ? {
-                                          ...x,
-                                          priceOverride:
-                                            parsed != null && Number.isFinite(parsed)
-                                              ? parsed
-                                              : null,
-                                        }
-                                      : x,
-                                  ),
-                                );
+                            >
+                              <span>Custom +$</span>
+                              <input
+                                type="text"
+                                inputMode="decimal"
+                                placeholder={addon.priceDelta.toFixed(2)}
+                                title="Leave blank to charge the default +$ price, or enter a custom +$ price for this product/family"
+                                value={overrideStr}
+                                disabled={!isOn}
+                                data-testid={`portal-drawer-addon-override-${addon.addonSku}`}
+                                onChange={(e) => {
+                                  touchedRef.current.add("assignedAddons");
+                                  const raw = e.target.value.replace(/[^0-9.]/g, "");
+                                  const parsed = raw === "" ? null : Number(raw);
+                                  setAssignedAddons((prev) =>
+                                    prev.map((x) =>
+                                      x.addonSku.toUpperCase() === addon.addonSku.toUpperCase()
+                                        ? {
+                                            ...x,
+                                            priceOverride:
+                                              parsed != null && Number.isFinite(parsed)
+                                                ? parsed
+                                                : null,
+                                          }
+                                        : x,
+                                    ),
+                                  );
+                                }}
+                                className="w-20 rounded border border-slate-300 bg-white px-2 py-1 text-right font-mono text-xs text-slate-900 disabled:bg-slate-100 disabled:text-slate-400"
+                              />
+                            </label>
+                          </div>
+                          <div className="grid gap-2 sm:grid-cols-2">
+                            <label className="text-[10px] font-semibold uppercase text-slate-700">
+                              Display name
+                              <input
+                                value={draft.displayName}
+                                data-testid={`portal-drawer-addon-name-${addon.addonSku}`}
+                                onChange={(e) => {
+                                  touchedRef.current.add("addonDrafts");
+                                  setAddonDrafts((prev) => ({
+                                    ...prev,
+                                    [addon.addonSku]: {
+                                      ...draft,
+                                      displayName: e.target.value,
+                                    },
+                                  }));
+                                }}
+                                className="mt-0.5 w-full rounded border border-slate-300 bg-white px-2 py-1 text-xs text-slate-900"
+                              />
+                            </label>
+                            <label className="text-[10px] font-semibold uppercase text-slate-700">
+                              Helper text
+                              <input
+                                value={draft.description}
+                                data-testid={`portal-drawer-addon-desc-${addon.addonSku}`}
+                                onChange={(e) => {
+                                  touchedRef.current.add("addonDrafts");
+                                  setAddonDrafts((prev) => ({
+                                    ...prev,
+                                    [addon.addonSku]: {
+                                      ...draft,
+                                      description: e.target.value,
+                                    },
+                                  }));
+                                }}
+                                className="mt-0.5 w-full rounded border border-slate-300 bg-white px-2 py-1 text-xs text-slate-900"
+                              />
+                            </label>
+                          </div>
+                          <div className="flex justify-end">
+                            <button
+                              type="button"
+                              disabled={addonBusy}
+                              data-testid={`portal-drawer-addon-save-copy-${addon.addonSku}`}
+                              onClick={() => {
+                                void (async () => {
+                                  setAddonSaveBusy(addon.addonSku);
+                                  const res = await saveStorefrontAddonAction({
+                                    addonSku: addon.addonSku,
+                                    expectedAddonSku: addon.addonSku,
+                                    displayName: draft.displayName,
+                                    description: draft.description,
+                                    priceDelta: addon.priceDelta,
+                                    applicableArchetypes: addon.applicableArchetypes,
+                                    isActive: addon.isActive,
+                                    sortOrder: addon.sortOrder,
+                                    pricingMode: addon.pricingMode,
+                                    embedToken,
+                                  });
+                                  setAddonSaveBusy(null);
+                                  if (!res.ok) {
+                                    onToast(res.error);
+                                    return;
+                                  }
+                                  setCatalogAddons((prev) =>
+                                    prev.map((a) =>
+                                      a.addonSku === addon.addonSku ? res.addon : a,
+                                    ),
+                                  );
+                                  onToast(`Saved add-on copy for ${addon.addonSku}`);
+                                })();
                               }}
-                              className="w-20 rounded border border-slate-300 bg-white px-2 py-1 text-right font-mono text-xs text-slate-900 disabled:bg-slate-100 disabled:text-slate-400"
-                            />
-                          </label>
+                              className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-[10px] font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-50"
+                            >
+                              {addonBusy ? "Saving…" : "Save add-on copy"}
+                            </button>
+                          </div>
                         </div>
                       );
                     })}
@@ -1349,6 +1471,18 @@ export default function PortalProductDrawer({
                   />
                 </label>
               </div>
+              <label className="mt-3 flex items-start gap-2 text-xs text-slate-700">
+                <input
+                  type="checkbox"
+                  checked={stackable}
+                  onChange={(e) => touch("stackable", setStackable)(e.target.checked)}
+                  data-testid="portal-drawer-stackable"
+                  className="mt-0.5"
+                />
+                <span>
+                  Stackable on multi-item LTL skids (uncheck for non-stackable crates)
+                </span>
+              </label>
             </section>
 
             <section className="grid grid-cols-1 gap-3 sm:grid-cols-3">
