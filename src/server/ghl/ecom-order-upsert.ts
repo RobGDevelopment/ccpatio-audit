@@ -78,7 +78,7 @@ export const FULFILLMENT_MODE_TAGS: Record<EcomFulfillmentMode, string> = {
   SCOTTSDALE_PICKUP: "Scottsdale Pickup",
   SOLANA_BEACH_PICKUP: "Solana Beach Pickup",
   FEDEX_LTL: "FedEx LTL",
-  FACTORY_DELIVERY_TEAM: "Factory Delivery Team",
+  FACTORY_DELIVERY_TEAM: "Factory Delivery",
 };
 
 const TRADE_TAG_RE = /\b(trade|designer|architect|interior\s*design)\b/i;
@@ -259,6 +259,42 @@ export function planContactWritePayload(input: {
   };
 }
 
+/**
+ * Fill only blank contact fields. Never touches assignedTo / source / tags.
+ */
+export function planContactBlankFieldPatch(input: {
+  existing: {
+    email?: string | null;
+    phone?: string | null;
+    firstName?: string | null;
+    lastName?: string | null;
+    name?: string | null;
+  };
+  email: string | null;
+  phoneE164: string | null;
+  firstName: string;
+  lastName: string;
+  name: string;
+}): Record<string, string> | null {
+  const patch: Record<string, string> = {};
+  if (!normalizeGhlEmail(input.existing.email) && input.email) {
+    patch.email = input.email;
+  }
+  if (!normalizeGhlPhoneE164(input.existing.phone) && input.phoneE164) {
+    patch.phone = input.phoneE164;
+  }
+  if (!(input.existing.firstName ?? "").trim() && input.firstName.trim()) {
+    patch.firstName = input.firstName.trim();
+  }
+  if (!(input.existing.lastName ?? "").trim() && input.lastName.trim()) {
+    patch.lastName = input.lastName.trim();
+  }
+  if (!(input.existing.name ?? "").trim() && input.name.trim()) {
+    patch.name = input.name.trim();
+  }
+  return Object.keys(patch).length > 0 ? patch : null;
+}
+
 export function buildHumanLineSnapshot(order: WooOrderWebhook): EcomLineSnapshot {
   const { specs } = extractWooLineSpecs(order);
   const lines = order.line_items.map((item, index) => {
@@ -419,6 +455,24 @@ export async function appendGhlContactTags(
   const res = await http.post(`/contacts/${encodeURIComponent(id)}/tags`, {
     tags: [...tagsToAdd],
   });
+  if (!res.ok) throw new Error(res.error);
+}
+
+/**
+ * PUT only blank-field patch. Must never include assignedTo / source.
+ */
+export async function updateGhlContactBlankFields(
+  contactId: string,
+  patch: Record<string, string>,
+  http: GhlHttp = { get: ghlGet, post: ghlPost, put: ghlPut },
+): Promise<void> {
+  const id = contactId.trim();
+  if (!id) throw new Error("Contact id is required to update blank fields.");
+  if (Object.keys(patch).length === 0) return;
+  if ("assignedTo" in patch || "source" in patch || "tags" in patch) {
+    throw new Error("Blank-field patch must not include assignedTo, source, or tags.");
+  }
+  const res = await http.put(`/contacts/${encodeURIComponent(id)}`, patch);
   if (!res.ok) throw new Error(res.error);
 }
 
@@ -735,6 +789,25 @@ export async function upsertWooPaidOrderToGhl(
       contactAction = "create";
     } else {
       contactAction = "reuse";
+      const blankPatch = planContactBlankFieldPatch({
+        existing: contact!,
+        email,
+        phoneE164,
+        firstName,
+        lastName,
+        name: customerName,
+      });
+      if (blankPatch) {
+        await updateGhlContactBlankFields(contact!.id, blankPatch, http);
+        contact = {
+          ...contact!,
+          email: blankPatch.email ?? contact!.email,
+          phone: blankPatch.phone ?? contact!.phone,
+          firstName: blankPatch.firstName ?? contact!.firstName,
+          lastName: blankPatch.lastName ?? contact!.lastName,
+          name: blankPatch.name ?? contact!.name,
+        };
+      }
     }
 
     if (!contact) throw new Error("GHL contact resolution failed.");

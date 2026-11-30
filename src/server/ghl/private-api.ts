@@ -214,8 +214,179 @@ export async function updateOpportunityValue(
   return { ok: true };
 }
 
-/**
- * Packet ghl-ecom-2 — typed Contact match + E-Commerce Opportunity upsert helpers
- * live in `./ecom-order-upsert` (imports ghlGet / ghlPost / ghlPut from this module).
- * Kept as a sibling module so this transport file does not form a circular re-export graph.
- */
+/* -------------------------------------------------------------------------- */
+/* Packet ghl-ecom-2 — typed Contact / Opportunity transport helpers          */
+/* Domain orchestration (dedupe plan, tags, mirror upsert) lives in           */
+/* `./ecom-order-upsert` to avoid a circular re-export graph.                 */
+/* -------------------------------------------------------------------------- */
+
+export type GhlContactSearchHit = {
+  id: string;
+  email: string | null;
+  phone: string | null;
+  assignedTo: string | null;
+  source: string | null;
+  tags: string[];
+  firstName: string;
+  lastName: string;
+  name: string;
+};
+
+function textField(value: unknown): string {
+  return typeof value === "string" ? value.trim() : value == null ? "" : String(value).trim();
+}
+
+function parseContactHit(row: Record<string, unknown>): GhlContactSearchHit | null {
+  const id = textField(row.id);
+  if (!id) return null;
+  const tagsRaw = row.tags;
+  const tags = Array.isArray(tagsRaw)
+    ? tagsRaw.map((t) => textField(t)).filter(Boolean)
+    : typeof tagsRaw === "string" && tagsRaw.trim()
+      ? tagsRaw.split(",").map((t) => t.trim()).filter(Boolean)
+      : [];
+  return {
+    id,
+    email: textField(row.email).toLowerCase() || null,
+    phone: textField(row.phone) || null,
+    assignedTo: textField(row.assignedTo) || textField(row.assigned_to) || null,
+    source: textField(row.source) || null,
+    tags,
+    firstName: textField(row.firstName) || textField(row.first_name),
+    lastName: textField(row.lastName) || textField(row.last_name),
+    name:
+      textField(row.name) ||
+      [textField(row.firstName) || textField(row.first_name), textField(row.lastName) || textField(row.last_name)]
+        .filter(Boolean)
+        .join(" "),
+  };
+}
+
+function contactsFromBody(body: unknown): GhlContactSearchHit[] {
+  const root = asGhlRecord(body);
+  const list = Array.isArray(root?.contacts)
+    ? root!.contacts
+    : Array.isArray(body)
+      ? body
+      : [];
+  return list
+    .map((row) => {
+      const rec = asGhlRecord(row);
+      return rec ? parseContactHit(rec) : null;
+    })
+    .filter((c): c is GhlContactSearchHit => c !== null);
+}
+
+/** Search Contacts by query string (caller normalizes email / E.164). */
+export async function searchGhlContactsByQuery(
+  query: string,
+  options?: { limit?: number },
+): Promise<GhlResult & { contacts?: GhlContactSearchHit[] }> {
+  const q = query.trim();
+  if (!q) return { ok: true, body: { contacts: [] }, locationId: "", contacts: [] };
+  const config = readGhlConfig();
+  if ("error" in config) return { ok: false, error: config.error };
+  const limit = options?.limit ?? 20;
+  const path = `/contacts/?locationId=${encodeURIComponent(config.locationId)}&query=${encodeURIComponent(q)}&limit=${limit}`;
+  const res = await ghlGet(path);
+  if (!res.ok) return res;
+  return { ...res, contacts: contactsFromBody(res.body) };
+}
+
+/** Create a Contact. Caller must omit assignedTo/source when preserving CRM ownership. */
+export async function createGhlContactRaw(
+  payload: Record<string, unknown>,
+): Promise<GhlResult & { contact?: GhlContactSearchHit }> {
+  const config = readGhlConfig();
+  if ("error" in config) return { ok: false, error: config.error };
+  const res = await ghlPost("/contacts/", { ...payload, locationId: config.locationId });
+  if (!res.ok) return res;
+  const root = asGhlRecord(res.body);
+  const nested = asGhlRecord(root?.contact) ?? root;
+  const contact = nested ? parseContactHit(nested) ?? undefined : undefined;
+  return { ...res, contact };
+}
+
+/** Append tags only (never replaces the full tag set). */
+export async function appendGhlContactTagsRaw(
+  contactId: string,
+  tags: readonly string[],
+): Promise<GhlResult> {
+  const id = contactId.trim();
+  if (!id) return { ok: false, error: "Contact id is required." };
+  if (tags.length === 0) {
+    const config = readGhlConfig();
+    if ("error" in config) return { ok: false, error: config.error };
+    return { ok: true, body: {}, locationId: config.locationId };
+  }
+  return ghlPost(`/contacts/${encodeURIComponent(id)}/tags`, { tags: [...tags] });
+}
+
+/** Post an internal Contact note (showroom quote nurture uses this). */
+export async function createGhlContactNoteRaw(
+  contactId: string,
+  body: string,
+): Promise<GhlResult> {
+  const id = contactId.trim();
+  if (!id) return { ok: false, error: "Contact id is required." };
+  return ghlPost(`/contacts/${encodeURIComponent(id)}/notes`, { body });
+}
+
+/** PUT blank contact fields only — reject ownership-sensitive keys. */
+export async function updateGhlContactFieldsRaw(
+  contactId: string,
+  patch: Record<string, string>,
+): Promise<GhlResult> {
+  const id = contactId.trim();
+  if (!id) return { ok: false, error: "Contact id is required." };
+  if ("assignedTo" in patch || "source" in patch || "tags" in patch) {
+    return { ok: false, error: "Refusing to overwrite assignedTo, source, or tags." };
+  }
+  return ghlPut(`/contacts/${encodeURIComponent(id)}`, patch);
+}
+
+export type GhlOpportunityUpsertPayload = {
+  name: string;
+  status?: string;
+  pipelineId: string;
+  pipelineStageId: string;
+  monetaryValue: number;
+  contactId: string;
+  assignedTo?: string | null;
+  customFields?: Array<{ id: string; field_value: string }>;
+};
+
+/** Create or update an Opportunity (E-Commerce pipeline only — caller enforces). */
+export async function upsertGhlOpportunityRaw(input: {
+  opportunityId?: string | null;
+  payload: GhlOpportunityUpsertPayload;
+}): Promise<GhlResult & { opportunityId?: string; created?: boolean }> {
+  const config = readGhlConfig();
+  if ("error" in config) return { ok: false, error: config.error };
+  const body: Record<string, unknown> = {
+    name: input.payload.name,
+    status: input.payload.status ?? "open",
+    pipelineId: input.payload.pipelineId,
+    pipelineStageId: input.payload.pipelineStageId,
+    monetaryValue: Number(input.payload.monetaryValue.toFixed(2)),
+    contactId: input.payload.contactId,
+    locationId: config.locationId,
+  };
+  if (input.payload.assignedTo?.trim()) body.assignedTo = input.payload.assignedTo.trim();
+  if (input.payload.customFields?.length) body.customFields = input.payload.customFields;
+
+  if (input.opportunityId?.trim()) {
+    const id = input.opportunityId.trim();
+    const updated = await ghlPut(`/opportunities/${encodeURIComponent(id)}`, body);
+    if (!updated.ok) return updated;
+    return { ...updated, opportunityId: id, created: false };
+  }
+
+  const created = await ghlPost("/opportunities/", body);
+  if (!created.ok) return created;
+  const root = asGhlRecord(created.body);
+  const opp = asGhlRecord(root?.opportunity) ?? root;
+  const id = textField(opp?.id);
+  if (!id) return { ok: false, error: "GoHighLevel opportunity create returned no id." };
+  return { ...created, opportunityId: id, created: true };
+}

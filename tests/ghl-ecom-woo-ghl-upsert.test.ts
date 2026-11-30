@@ -13,6 +13,7 @@ import {
   findOpenShowroomOpportunity,
   normalizeGhlEmail,
   normalizeGhlPhoneE164,
+  planContactBlankFieldPatch,
   planContactTagsToAppend,
   planContactWritePayload,
   upsertWooPaidOrderToGhl,
@@ -129,6 +130,32 @@ describe("ownership + tag append plan", () => {
     expect(plan.createPayload).not.toHaveProperty("source");
   });
 
+  it("fills only blank contact fields and never plans assignedTo/source", () => {
+    const patch = planContactBlankFieldPatch({
+      existing: {
+        email: null,
+        phone: "",
+        firstName: "Alex",
+        lastName: "",
+        name: "Alex",
+      },
+      email: "alex.rivera@example.com",
+      phoneE164: "+14805551212",
+      firstName: "Alexander",
+      lastName: "Rivera",
+      name: "Alex Rivera",
+    });
+    expect(patch).toEqual({
+      email: "alex.rivera@example.com",
+      phone: "+14805551212",
+      lastName: "Rivera",
+    });
+    expect(patch).not.toHaveProperty("firstName"); // already present
+    expect(patch).not.toHaveProperty("name"); // already present ("Alex")
+    expect(patch).not.toHaveProperty("assignedTo");
+    expect(patch).not.toHaveProperty("source");
+  });
+
   it("appends E-Commerce + fulfillment + Repeat Buyer without dropping existing tags", () => {
     const appended = planContactTagsToAppend({
       existingTags: ["Trade", "Showroom"],
@@ -233,6 +260,13 @@ describe("opportunity title + deep link + fulfillment detect", () => {
         shipping_lines: [{ method_title: "Factory Delivery Team" }],
       }),
     ).toBe("FACTORY_DELIVERY_TEAM");
+    expect(
+      planContactTagsToAppend({
+        existingTags: [],
+        fulfillmentMode: "FACTORY_DELIVERY_TEAM",
+        isRepeatBuyer: false,
+      }),
+    ).toContain("Factory Delivery");
   });
 });
 

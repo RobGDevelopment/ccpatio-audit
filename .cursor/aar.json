@@ -1,76 +1,88 @@
 {
-  "phase_id": "ghl-ecom-1-schema-domain",
+  "phase_id": "ghl-ecom-3-stage-sync",
   "base_ref": "HEAD",
-  "blast_radius": 9,
+  "blast_radius": 11,
   "counts": {
-    "files": 9,
-    "tracked": 5,
+    "files": 11,
+    "tracked": 7,
     "untracked": 4,
-    "insertions": 99,
-    "deletions": 38
+    "insertions": 308,
+    "deletions": 25
   },
   "files": [
     {
       "status": "??",
-      "path": "GHL_ECOMMERCE_LIVE_ORDERS_BUILD_PLAN.md",
+      "path": "src/inngest/ghl-ecom-stage-push.ts",
       "insertions": 0,
       "deletions": 0
     },
     {
       "status": "??",
-      "path": "src/server/db/migrations/0069_ecommerce_order_mirrors.sql",
+      "path": "src/server/ecommerce/ecom-stage-sync.ts",
       "insertions": 0,
       "deletions": 0
     },
     {
       "status": "??",
-      "path": "src/server/ecommerce/ecom-order-stage.ts",
+      "path": "src/server/ghl/ecom-opportunity-stage.ts",
       "insertions": 0,
       "deletions": 0
     },
     {
       "status": "??",
-      "path": "tests/ghl-ecom-order-stage-domain.test.ts",
+      "path": "tests/ghl-ecom-stage-sync.test.ts",
       "insertions": 0,
       "deletions": 0
     },
     {
       "status": "M",
       "path": ".cursor/phase.lock",
-      "insertions": 11,
-      "deletions": 27
+      "insertions": 10,
+      "deletions": 8
     },
     {
       "status": "M",
       "path": ".cursor/session-stamp.json",
-      "insertions": 2,
-      "deletions": 2
+      "insertions": 3,
+      "deletions": 3
     },
     {
       "status": "M",
       "path": "BUILD_PLAN.md",
-      "insertions": 10,
-      "deletions": 9
+      "insertions": 8,
+      "deletions": 8
     },
     {
       "status": "M",
-      "path": "src/server/db/migrations/meta/_journal.json",
-      "insertions": 7,
+      "path": "src/inngest/functions.ts",
+      "insertions": 3,
       "deletions": 0
     },
     {
       "status": "M",
-      "path": "src/server/db/schema.ts",
-      "insertions": 69,
+      "path": "src/server/ghl/ecom-order-upsert.ts",
+      "insertions": 74,
+      "deletions": 1
+    },
+    {
+      "status": "M",
+      "path": "src/server/ghl/private-api.ts",
+      "insertions": 176,
+      "deletions": 5
+    },
+    {
+      "status": "M",
+      "path": "tests/ghl-ecom-woo-ghl-upsert.test.ts",
+      "insertions": 34,
       "deletions": 0
     }
   ],
   "untracked": [
-    "GHL_ECOMMERCE_LIVE_ORDERS_BUILD_PLAN.md",
-    "src/server/db/migrations/0069_ecommerce_order_mirrors.sql",
-    "src/server/ecommerce/ecom-order-stage.ts",
-    "tests/ghl-ecom-order-stage-domain.test.ts"
+    "src/inngest/ghl-ecom-stage-push.ts",
+    "src/server/ecommerce/ecom-stage-sync.ts",
+    "src/server/ghl/ecom-opportunity-stage.ts",
+    "tests/ghl-ecom-stage-sync.test.ts"
   ],
-  "file_list_sha256": "e46e28ea603abc3699abd1d3ab44d9924925aa3b9693b6a197676aeb38016794",
+  "file_list_sha256": "49ba059163bfa90f360603635853e347411cf8d6fd172e8e72f4991657a72f58",
   "notes": "hotfix-wp-plugin-v153-never-parent-variations: filter -PARENT from pull-feed variations; WP plugin skip+cleanup orphan -PARENT product_variation; bump 1.5.2->1.5.3; strike-m1 vitest+tsc+lint+qa:phase1-build 0."
 }

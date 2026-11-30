@@ -37,6 +37,7 @@ import {
   syncKatanaOrderStatus,
 } from "./katana-order-status";
 import { pushGhlFactoryStage } from "./ghl-factory-stage-push";
+import { pushGhlEcomStage } from "./ghl-ecom-stage-push";
 import { healKatanaVariantSkuFn } from "./katana-variant-heal";
 import { processWooCommerceOrder } from "./woo-order";
 import { wooGhlEcomUpsert } from "./woo-ghl-ecom-upsert";
@@ -121,6 +122,7 @@ export {
   katanaOrderStatusReconcile,
   postKatanaPoBill,
   processWooCommerceOrder,
+  pushGhlEcomStage,
   pushGhlFactoryStage,
   redriveKatanaPoBill,
   refreshKatanaPoBillVendor,
@@ -821,6 +823,7 @@ export const inngestFunctions = [
   syncKatanaOrderStatus,
   katanaOrderStatusReconcile,
   pushGhlFactoryStage,
+  pushGhlEcomStage,
   healKatanaVariantSkuFn,
   processWooCommerceOrder,
   wooGhlEcomUpsert,

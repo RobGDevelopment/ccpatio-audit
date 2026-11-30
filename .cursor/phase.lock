@@ -1,21 +1,26 @@
 {
-  "phase_id": "ghl-ecom-2-woo-ghl-upsert",
-  "intent": "Path B Woo paid existing GHL Contact match + E-Commerce Opportunity upsert with ownership preserve and quote-nurture",
+  "phase_id": "fedex-freight-prod-creds-202244217",
+  "intent": "Wire CC Patio Hub Production FedEx Freight credentials (202244217) + x-client-id header",
   "mode": "edit",
   "base_ref": "HEAD",
   "allow_dirty_base": true,
   "override_blast_cap": true,
-  "expected_blast_radius": 9,
-  "target_test": "npx vitest run tests/ghl-ecom-woo-ghl-upsert.test.ts",
+  "expected_blast_radius": 20,
+  "target_test": "npx vitest run tests/phase13-fedex-freight.test.ts",
   "allowed_files": [
     ".cursor/phase.lock",
     ".cursor/session-stamp.json",
     "BUILD_PLAN.md",
-    "src/server/pipeline/ghl-ecom-sync-mode.ts",
-    "src/server/ghl/private-api.ts",
-    "src/server/ghl/ecom-order-upsert.ts",
-    "src/inngest/woo-ghl-ecom-upsert.ts",
-    "src/inngest/functions.ts",
-    "tests/ghl-ecom-woo-ghl-upsert.test.ts"
+    ".env.local",
+    ".env.example",
+    "src/lib/freight/fedex-freight.ts",
+    "src/server/freight/fedex-carrier.ts",
+    "src/server/ecommerce/fedex-ltl-quote-probe.ts",
+    "src/server/ecommerce/fedex-ltl-connection-status.ts",
+    "src/app/api/shipping/quote/route.ts",
+    "tests/phase13-fedex-freight.test.ts",
+    "scripts/ops/verify-fedex-rate.ts",
+    "scripts/qa/verify-fedex-sandbox.ts",
+    "Shipping/FedEx_Auth_Rate_Blueprint.md"
   ]
 }
