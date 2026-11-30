@@ -30,12 +30,24 @@ export const wooAddressSchema = z.looseObject({
   phone: z.string().optional(),
 });
 
+/** Woo/APF sometimes sends display_value as a nested object; coerce to string. */
+const wooDisplayValueSchema = z.preprocess((v) => {
+  if (v == null) return undefined;
+  if (typeof v === "string") return v;
+  if (typeof v === "number" || typeof v === "boolean") return String(v);
+  try {
+    return JSON.stringify(v);
+  } catch {
+    return String(v);
+  }
+}, z.string().optional());
+
 export const wooMetaDatumSchema = z.looseObject({
   id: numericId.optional(),
   key: z.string().min(1),
   value: z.unknown(),
   display_key: z.string().optional(),
-  display_value: z.string().optional(),
+  display_value: wooDisplayValueSchema,
 });
 
 export type WooMetaDatum = z.infer<typeof wooMetaDatumSchema>;

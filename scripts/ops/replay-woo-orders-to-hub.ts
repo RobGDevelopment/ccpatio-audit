@@ -13,9 +13,11 @@
  * Prerequisites for Opportunities + QBO visibility:
  *   GHL_ECOM_SYNC_MODE=live + pipeline/stage env vars
  *   WOO_LEDGER_MODE=live + QBO_LEDGER_MODE=live
- *   Active store host aligned with x-wc-webhook-source (ccpatiodev2.primeview.com OR ccpatio.com)
+ *   Active store host aligned with x-wc-webhook-source
+ *   (portal DB host, e.g. ccpatiodev.primeview.com, OR env WOOCOMMERCE_URL)
  */
 import { createHmac, randomUUID } from "node:crypto";
+import { loadWooCredentialsFromDbDirect } from "@/server/woocommerce/woo-credentials-store";
 
 function argValue(flag: string): string | undefined {
   const hit = process.argv.find((a) => a.startsWith(`${flag}=`));
@@ -57,9 +59,17 @@ async function main(): Promise<void> {
     process.exit(1);
   }
 
-  const wooBase = (process.env.WOOCOMMERCE_URL ?? "").replace(/\/$/, "");
-  const wooKey = process.env.WOOCOMMERCE_CONSUMER_KEY?.trim() ?? "";
-  const wooSecret = process.env.WOOCOMMERCE_CONSUMER_SECRET?.trim() ?? "";
+  const db = await loadWooCredentialsFromDbDirect();
+  const wooBase = (db?.baseUrl || process.env.WOOCOMMERCE_URL || "").replace(
+    /\/$/,
+    "",
+  );
+  const wooKey = (db?.consumerKey || process.env.WOOCOMMERCE_CONSUMER_KEY || "").trim();
+  const wooSecret = (
+    db?.consumerSecret ||
+    process.env.WOOCOMMERCE_CONSUMER_SECRET ||
+    ""
+  ).trim();
   const webhookSecret = process.env.WOOCOMMERCE_WEBHOOK_SECRET?.trim() ?? "";
   const hubBase = (
     argValue("--hub") ||
@@ -69,7 +79,7 @@ async function main(): Promise<void> {
   ).replace(/\/$/, "");
 
   if (!wooBase || !wooKey || !wooSecret) {
-    console.error("Missing WOOCOMMERCE_URL / CONSUMER_KEY / CONSUMER_SECRET");
+    console.error("Missing WOOCOMMERCE_URL / CONSUMER_KEY / CONSUMER_SECRET (env or portal DB)");
     process.exit(1);
   }
   if (!webhookSecret) {
@@ -81,6 +91,7 @@ async function main(): Promise<void> {
   console.log(
     JSON.stringify(
       {
+        credSource: db ? "portal_db" : "env",
         wooBase,
         sourceHost,
         hubWebhook: `${hubBase}/api/webhooks/woocommerce`,

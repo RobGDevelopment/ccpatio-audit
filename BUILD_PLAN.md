@@ -1,14 +1,13 @@
-# BUILD PLAN — harvest-woo-3d-pbr-viewer
+# BUILD PLAN — woo-wapf-display-value-quarantine-fix
 
 | Field | Value |
 | --- | --- |
-| Phase ID | `harvest-woo-3d-pbr-viewer` |
-| Intent | Read-only WooCommerce `.GLB` harvest + `.USDZ` conversion; auto GLB→USDZ on Hub 3D Studio upload; photorealistic 360° PBR + AR viewer |
-| Target test | `npx vitest run tests/woo-3d-asset-harvest.test.ts` |
-| Blast radius | 22 |
+| Phase ID | `woo-wapf-display-value-quarantine-fix` |
+| Intent | Stop Zod quarantine when Woo/APF sends object `display_value` on `_wapf_meta`; replay script uses portal DB Woo host |
+| Target test | `npx vitest run tests/woo-ingress-display-value.test.ts tests/woo-webhook-receiver.test.ts` |
+| Blast radius | 8 |
 
 ## Acceptance
-- Idempotent CLI `scripts/ops/harvest-woo-3d-assets.ts` reads Woo products (GET only), discovers Yardi `_w3d_model_url` (`.obj`/`.glb`/`.gltf`), normalizes to `.GLB`, SHA-256 + size, uploads to Hub `cad-models`, converts paired `.USDZ`, maps 4 material slots, never clears WP gallery images.
-- Manual `.GLB` upload in 3D & Gallery Studio auto-generates paired `.USDZ`.
-- Embeddable `/viewer/3d/[sku]` with HDRI, ACESFilmicToneMapping, PBR slot shaders, orbit + iOS/Android AR; shortcode wired in Hub shipping plugin zip.
-- Vitest target suite + `npx tsc --noEmit` + `npm run lint` exit 0.
+- `parseWooOrderWebhook` accepts `meta_data[].display_value` as string **or** nested object (JSON-stringified).
+- Replay of orders `30360` / `30258` no longer fails Zod with `expected string, received object` after deploy.
+- Vitest target suites + `tsc --noEmit` exit 0.

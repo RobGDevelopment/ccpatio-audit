@@ -1,30 +1,20 @@
 ﻿{
-  "phase_id": "harvest-woo-3d-pbr-viewer",
-  "intent": "Read-only WooCommerce .GLB harvest + .USDZ conversion pipeline; auto GLB→USDZ on Hub 3D Studio upload; photorealistic 360° PBR + AR storefront viewer",
+  "phase_id": "woo-wapf-display-value-quarantine-fix",
+  "intent": "Accept Woo/APF meta display_value objects (_wapf_meta) so replayed orders 30360/30258 are not Zod-quarantined; keep replay script using portal DB Woo credentials",
   "mode": "edit",
   "base_ref": "HEAD",
   "allow_dirty_base": true,
   "override_blast_cap": true,
-  "expected_blast_radius": 22,
-  "target_test": "npx vitest run tests/woo-3d-asset-harvest.test.ts",
+  "expected_blast_radius": 8,
+  "target_test": "npx vitest run tests/woo-ingress-display-value.test.ts tests/woo-webhook-receiver.test.ts",
   "allowed_files": [
     ".cursor/phase.lock",
     ".cursor/aar.json",
     ".cursor/session-stamp.json",
     "BUILD_PLAN.md",
-    "src/server/ecommerce/woo-3d-asset-pipeline.ts",
-    "src/server/ecommerce/obj-to-glb.ts",
-    "src/server/ecommerce/glb-usdz-convert.ts",
-    "src/server/ecommerce/glb-usdz-blender.ts",
-    "src/lib/intake/glb-mesh-inspect.ts",
-    "scripts/ops/harvest-woo-3d-assets.ts",
-    "scripts/ops/diagnose-woo-3d-storage.ts",
-    "src/app/api/assets/commit-upload/route.ts",
-    "src/app/api/viewer/3d/[sku]/route.ts",
-    "src/app/viewer/3d/[sku]/page.tsx",
-    "src/components/viewer/PhotorealisticProductViewer.tsx",
-    "src/components/viewer/PhotorealisticProductViewerLazy.tsx",
-    "src/server/shipping/woo-shipping-plugin-zip.ts",
-    "tests/woo-3d-asset-harvest.test.ts"
+    "src/server/woocommerce/ingress.schema.ts",
+    "scripts/ops/replay-woo-orders-to-hub.ts",
+    "tests/woo-ingress-display-value.test.ts",
+    "tests/woo-webhook-receiver.test.ts"
   ]
 }
