@@ -18,6 +18,7 @@ import {
   numeric,
   pgEnum,
   pgTable,
+  primaryKey,
   serial,
   text,
   timestamp,
@@ -1700,6 +1701,65 @@ export const ecommerce_storefront_addons = pgTable("ecommerce_storefront_addons"
 });
 
 export type EcommerceStorefrontAddonRow = typeof ecommerce_storefront_addons.$inferSelect;
+
+/**
+ * Shared customer-facing product documents (PDFs) — mounting specs, FAQs/install, care guides.
+ * Many-to-many with products via ecommerce_customer_document_products; optional tag/category scopes.
+ */
+export const ecommerce_customer_documents = pgTable(
+  "ecommerce_customer_documents",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    title: text("title").notNull(),
+    document_type: text("document_type").notNull(),
+    storage_path: text("storage_path").notNull(),
+    original_filename: text("original_filename").notNull(),
+    content_type: text("content_type").notNull().default("application/pdf"),
+    byte_size: integer("byte_size").notNull().default(0),
+    sort_order: integer("sort_order").notNull().default(0),
+    is_published: boolean("is_published").notNull().default(true),
+    applicable_tags: jsonb("applicable_tags")
+      .$type<string[]>()
+      .notNull()
+      .default(sql`'[]'::jsonb`),
+    applicable_categories: jsonb("applicable_categories")
+      .$type<string[]>()
+      .notNull()
+      .default(sql`'[]'::jsonb`),
+    created_by: text("created_by"),
+    created_at: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updated_at: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    index("ecommerce_customer_documents_type_idx").on(table.document_type),
+    index("ecommerce_customer_documents_published_idx").on(table.is_published),
+    index("ecommerce_customer_documents_sort_idx").on(table.sort_order),
+  ],
+);
+
+export type EcommerceCustomerDocumentRow = typeof ecommerce_customer_documents.$inferSelect;
+
+export const ecommerce_customer_document_products = pgTable(
+  "ecommerce_customer_document_products",
+  {
+    document_id: uuid("document_id")
+      .notNull()
+      .references(() => ecommerce_customer_documents.id, { onDelete: "cascade" }),
+    global_sku: text("global_sku")
+      .notNull()
+      .references(() => sku_mappings.global_sku, {
+        onUpdate: "cascade",
+        onDelete: "cascade",
+      }),
+  },
+  (table) => [
+    primaryKey({ columns: [table.document_id, table.global_sku] }),
+    index("ecommerce_customer_document_products_sku_idx").on(table.global_sku),
+  ],
+);
+
+export type EcommerceCustomerDocumentProductRow =
+  typeof ecommerce_customer_document_products.$inferSelect;
 
 /**
  * Tab 1 Intake & Media Studio — finish photoshoot queue (27 raw studio shoots + ad-hoc uploads).

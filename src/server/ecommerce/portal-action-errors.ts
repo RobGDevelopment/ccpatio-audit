@@ -28,6 +28,9 @@ export function sanitizePortalActionError(
     if (/sku_mappings|sku_aliases/i.test(trimmed)) {
       return "Could not save Katana match. Check the Hub SKU and try again.";
     }
+    if (/ecommerce_customer_documents|ecommerce_customer_document_products/i.test(trimmed)) {
+      return "Could not save product document. Check the PDF and product assignment, then try again.";
+    }
     return fallback;
   }
   return trimmed;

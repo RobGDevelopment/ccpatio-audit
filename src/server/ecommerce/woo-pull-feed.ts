@@ -6,6 +6,8 @@
 import { asc, eq, isNull } from "drizzle-orm";
 import { getDb } from "@/server/db/client";
 import {
+  ecommerce_customer_document_products,
+  ecommerce_customer_documents,
   ecommerce_listings,
   ecommerce_storefront_addons,
 } from "@/server/db/schema";
@@ -17,6 +19,14 @@ import {
   type ResolvedStorefrontAddon,
   type StorefrontAddonView,
 } from "@/server/ecommerce/storefront-addons";
+import {
+  filterDocumentsForProduct,
+  normalizeCustomerDocumentType,
+  resolveHubPublicOrigin,
+  serializeDocumentsForWooFeed,
+  type CustomerDocumentRecord,
+  type ResolvedCustomerDocument,
+} from "@/server/ecommerce/customer-documents";
 import {
   resolveFinishSSOT,
   resolveProductSSOT,
@@ -85,6 +95,8 @@ export type WooPullFeedFamily = {
   acf_dekton_swatches_json: string;
   storefrontAddons: ResolvedStorefrontAddon[];
   _ccpatio_addons_json: string;
+  customerDocuments: ResolvedCustomerDocument[];
+  _ccpatio_documents_json: string;
   variations: WooPullFeedFamilyVariation[];
 };
 
@@ -136,6 +148,8 @@ export type WooPullFeedBundle = {
     _ccpatio_katana_variant_id: string | null;
     storefrontAddons: ResolvedStorefrontAddon[];
     _ccpatio_addons_json: string;
+    customerDocuments: ResolvedCustomerDocument[];
+    _ccpatio_documents_json: string;
   }>;
 };
 
@@ -237,7 +251,7 @@ export async function buildWooPullFeedBundle(
   }
 
   const db = getDb();
-  const [listings, addonRows] = await Promise.all([
+  const [listings, addonRows, documentRows, documentLinks] = await Promise.all([
     db
       .select({
         id: ecommerce_listings.id,
@@ -247,6 +261,9 @@ export async function buildWooPullFeedBundle(
         storefrontDisplayTitle: ecommerce_listings.storefront_display_title,
         aluminumMsrp: ecommerce_listings.aluminum_msrp,
         collectionLabel: ecommerce_listings.collection_label,
+        drawingSection: ecommerce_listings.drawing_section,
+        productArchetype: ecommerce_listings.product_archetype,
+        tags: ecommerce_listings.tags,
         model3dGlbUrl: ecommerce_listings.model_3d_glb_url,
         model3dUsdzUrl: ecommerce_listings.model_3d_usdz_url,
         productVideoUrl: ecommerce_listings.product_video_url,
@@ -260,7 +277,49 @@ export async function buildWooPullFeedBundle(
       .from(ecommerce_storefront_addons)
       .where(eq(ecommerce_storefront_addons.is_active, true))
       .orderBy(asc(ecommerce_storefront_addons.sort_order)),
+    db
+      .select()
+      .from(ecommerce_customer_documents)
+      .where(eq(ecommerce_customer_documents.is_published, true))
+      .orderBy(asc(ecommerce_customer_documents.sort_order)),
+    db.select().from(ecommerce_customer_document_products),
   ]);
+
+  const skusByDocument = new Map<string, string[]>();
+  for (const link of documentLinks) {
+    const list = skusByDocument.get(link.document_id) ?? [];
+    list.push(link.global_sku);
+    skusByDocument.set(link.document_id, list);
+  }
+  const customerDocLibrary: CustomerDocumentRecord[] = documentRows.map((row) => ({
+    id: row.id,
+    title: row.title,
+    documentType: normalizeCustomerDocumentType(row.document_type),
+    storagePath: row.storage_path,
+    originalFilename: row.original_filename,
+    contentType: row.content_type,
+    byteSize: row.byte_size,
+    sortOrder: row.sort_order,
+    isPublished: row.is_published,
+    applicableTags: Array.isArray(row.applicable_tags) ? row.applicable_tags : [],
+    applicableCategories: Array.isArray(row.applicable_categories)
+      ? row.applicable_categories
+      : [],
+    assignedSkus: skusByDocument.get(row.id) ?? [],
+  }));
+  const hubOrigin = resolveHubPublicOrigin();
+
+  function documentsForSku(globalSku: string): ResolvedCustomerDocument[] {
+    const listing = listings.find((l) => l.globalSku === globalSku);
+    const applicable = filterDocumentsForProduct(customerDocLibrary, {
+      globalSku,
+      tags: listing?.tags ?? [],
+      collectionLabel: listing?.collectionLabel ?? null,
+      drawingSection: listing?.drawingSection ?? null,
+      productArchetype: listing?.productArchetype ?? null,
+    });
+    return serializeDocumentsForWooFeed(applicable, hubOrigin);
+  }
 
   const activeAddons: StorefrontAddonView[] = addonRows.map((a) => ({
     addonSku: a.addon_sku,
@@ -461,6 +520,7 @@ export async function buildWooPullFeedBundle(
     });
     // Variable parents: serialize per_arm as unit price so WP multiplies by selected variation arms.
     const familyAddons = serializeAddonsForWooFeed(familyAddonsResolved);
+    const familyDocs = documentsForSku(anchorSku);
     return {
       type: isVariable ? "variable" : "simple",
       familyKey: card.familyKey,
@@ -477,6 +537,8 @@ export async function buildWooPullFeedBundle(
       acf_dekton_swatches_json: filteredSwatches.dektonSwatchesJson,
       storefrontAddons: familyAddons,
       _ccpatio_addons_json: JSON.stringify(familyAddons),
+      customerDocuments: familyDocs,
+      _ccpatio_documents_json: JSON.stringify(familyDocs),
       variations,
     };
   });
@@ -514,6 +576,7 @@ export async function buildWooPullFeedBundle(
         globalSku: p.globalSku,
       }),
     );
+    const skuDocs = documentsForSku(p.globalSku);
     return {
       globalSku: p.globalSku,
       wooSku: p.wooSku,
@@ -541,6 +604,8 @@ export async function buildWooPullFeedBundle(
       _ccpatio_katana_variant_id: null,
       storefrontAddons: skuAddons,
       _ccpatio_addons_json: JSON.stringify(skuAddons),
+      customerDocuments: skuDocs,
+      _ccpatio_documents_json: JSON.stringify(skuDocs),
     };
   });
 

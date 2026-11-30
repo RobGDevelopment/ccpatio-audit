@@ -11,6 +11,8 @@ import {
   ecommerce_finish_assets,
   ecommerce_roster_gaps,
   ecommerce_storefront_addons,
+  ecommerce_customer_documents,
+  ecommerce_customer_document_products,
   cad_uploads,
   product_bom,
   product_bom_draft,
@@ -44,7 +46,14 @@ import {
   normalizeProductUrl,
   sharedLegacyPatches,
 } from "@/lib/ecommerce-roster";
-import { createAssetSignedUpload, createAssetSignedDownload, getVaultStorage } from "@/lib/supabase-storage";
+import {
+  createAssetSignedUpload,
+  createAssetSignedDownload,
+  createSignedUploadUrlUpsert,
+  getVaultStorage,
+  PRODUCT_DOCUMENTS_BUCKET,
+} from "@/lib/supabase-storage";
+import { randomUUID } from "node:crypto";
 import { revalidatePath } from "next/cache";
 import { revalidateShowroomMedia } from "@/server/showroom/revalidate-showroom-media";
 import { z } from "zod";
@@ -190,6 +199,17 @@ import {
   isPartnerSession,
   redactListingForPartner,
 } from "@/server/ecommerce/partner-portal-access";
+import {
+  CUSTOMER_DOCUMENT_MAX_BYTES,
+  filterDocumentsForProduct,
+  normalizeCustomerDocumentType,
+  planCustomerDocumentStoragePath,
+  resolveHubPublicOrigin,
+  serializeDocumentsForWooFeed,
+  type CustomerDocumentRecord,
+  type CustomerDocumentType,
+  type ResolvedCustomerDocument,
+} from "@/server/ecommerce/customer-documents";
 
 /**
  * Woo Regular price via single-price Aluminum truth.
@@ -7644,6 +7664,424 @@ export async function applyAddonToArchetypeProductsAction(input: {
     };
   }
 }
+
+/* ───────────────────── Customer product documents ───────────────────── */
+
+function toCustomerDocumentRecord(
+  row: typeof ecommerce_customer_documents.$inferSelect,
+  assignedSkus: string[],
+): CustomerDocumentRecord {
+  return {
+    id: row.id,
+    title: row.title,
+    documentType: normalizeCustomerDocumentType(row.document_type),
+    storagePath: row.storage_path,
+    originalFilename: row.original_filename,
+    contentType: row.content_type,
+    byteSize: row.byte_size,
+    sortOrder: row.sort_order,
+    isPublished: row.is_published,
+    applicableTags: Array.isArray(row.applicable_tags) ? row.applicable_tags : [],
+    applicableCategories: Array.isArray(row.applicable_categories)
+      ? row.applicable_categories
+      : [],
+    assignedSkus,
+    createdAt: row.created_at.toISOString(),
+    updatedAt: row.updated_at.toISOString(),
+  };
+}
+
+async function loadCustomerDocumentRecords(
+  db: ReturnType<typeof getDb>,
+): Promise<CustomerDocumentRecord[]> {
+  const [docs, links] = await Promise.all([
+    db
+      .select()
+      .from(ecommerce_customer_documents)
+      .orderBy(
+        asc(ecommerce_customer_documents.sort_order),
+        asc(ecommerce_customer_documents.title),
+      ),
+    db.select().from(ecommerce_customer_document_products),
+  ]);
+  const byDoc = new Map<string, string[]>();
+  for (const link of links) {
+    const list = byDoc.get(link.document_id) ?? [];
+    list.push(link.global_sku);
+    byDoc.set(link.document_id, list);
+  }
+  return docs.map((d) => toCustomerDocumentRecord(d, byDoc.get(d.id) ?? []));
+}
+
+export async function listCustomerDocumentsAction(
+  embedToken?: string | null,
+): Promise<
+  { ok: true; documents: CustomerDocumentRecord[] } | { ok: false; error: string }
+> {
+  const session = await resolvePortalSession(embedToken);
+  if (!session) return { ok: false, error: "Unauthorized embed session." };
+  try {
+    const documents = await loadCustomerDocumentRecords(getDb());
+    return { ok: true, documents };
+  } catch (error: unknown) {
+    return {
+      ok: false,
+      error: sanitizePortalActionError(error, "Failed to load product documents"),
+    };
+  }
+}
+
+export async function listCustomerDocumentsForProductAction(input: {
+  globalSku: string;
+  embedToken?: string | null;
+}): Promise<
+  | {
+      ok: true;
+      documents: CustomerDocumentRecord[];
+      applicable: ResolvedCustomerDocument[];
+    }
+  | { ok: false; error: string }
+> {
+  const session = await resolvePortalSession(input.embedToken);
+  if (!session) return { ok: false, error: "Unauthorized embed session." };
+  const globalSku = input.globalSku.trim().toUpperCase();
+  if (!globalSku) return { ok: false, error: "SKU is required." };
+  try {
+    const db = getDb();
+    const documents = await loadCustomerDocumentRecords(db);
+    const [listing] = await db
+      .select({
+        tags: ecommerce_listings.tags,
+        collectionLabel: ecommerce_listings.collection_label,
+        drawingSection: ecommerce_listings.drawing_section,
+        productArchetype: ecommerce_listings.product_archetype,
+      })
+      .from(ecommerce_listings)
+      .where(eq(ecommerce_listings.global_sku, globalSku))
+      .limit(1);
+    const applicableDocs = filterDocumentsForProduct(documents, {
+      globalSku,
+      tags: listing?.tags ?? [],
+      collectionLabel: listing?.collectionLabel ?? null,
+      drawingSection: listing?.drawingSection ?? null,
+      productArchetype: listing?.productArchetype ?? null,
+    });
+    return {
+      ok: true,
+      documents,
+      applicable: serializeDocumentsForWooFeed(applicableDocs, resolveHubPublicOrigin()),
+    };
+  } catch (error: unknown) {
+    return {
+      ok: false,
+      error: sanitizePortalActionError(error, "Failed to load product documents"),
+    };
+  }
+}
+
+export async function presignCustomerDocumentUploadAction(input: {
+  filename: string;
+  byteSize: number;
+  contentType?: string | null;
+  embedToken?: string | null;
+}): Promise<
+  | {
+      ok: true;
+      documentId: string;
+      bucket: string;
+      path: string;
+      signedUrl: string;
+      token: string;
+      contentType: string;
+    }
+  | { ok: false; error: string }
+> {
+  const session = await resolvePortalSession(input.embedToken);
+  if (!session) return { ok: false, error: "Unauthorized embed session." };
+  if (typeof input.byteSize !== "number" || !Number.isFinite(input.byteSize) || input.byteSize <= 0) {
+    return { ok: false, error: "File size is required." };
+  }
+  if (input.byteSize > CUSTOMER_DOCUMENT_MAX_BYTES) {
+    return { ok: false, error: "PDF exceeds the 25MB limit." };
+  }
+  const documentId = randomUUID();
+  const plan = planCustomerDocumentStoragePath({
+    documentId,
+    filename: input.filename,
+  });
+  if (!plan.ok) return { ok: false, error: plan.reason };
+  try {
+    const signed = await createSignedUploadUrlUpsert(PRODUCT_DOCUMENTS_BUCKET, plan.path);
+    return {
+      ok: true,
+      documentId,
+      bucket: PRODUCT_DOCUMENTS_BUCKET,
+      path: plan.path,
+      signedUrl: signed.signedUrl,
+      token: signed.token,
+      contentType: plan.contentType,
+    };
+  } catch (error: unknown) {
+    return {
+      ok: false,
+      error: sanitizePortalActionError(error, "Could not prepare document upload"),
+    };
+  }
+}
+
+export async function confirmCustomerDocumentUploadAction(input: {
+  documentId: string;
+  storagePath: string;
+  title: string;
+  documentType: string;
+  originalFilename: string;
+  byteSize: number;
+  sortOrder?: number | null;
+  isPublished?: boolean;
+  assignGlobalSkus?: string[];
+  applicableTags?: string[];
+  applicableCategories?: string[];
+  embedToken?: string | null;
+}): Promise<
+  { ok: true; document: CustomerDocumentRecord } | { ok: false; error: string }
+> {
+  const session = await resolvePortalSession(input.embedToken);
+  if (!session) return { ok: false, error: "Unauthorized embed session." };
+
+  const documentId = input.documentId.trim().toLowerCase();
+  const title = input.title.trim();
+  const documentType = normalizeCustomerDocumentType(input.documentType);
+  const originalFilename = input.originalFilename.trim();
+  const storagePath = input.storagePath.trim();
+  const byteSize = Math.max(0, Math.floor(Number(input.byteSize) || 0));
+
+  if (!/^[0-9a-f-]{36}$/.test(documentId)) {
+    return { ok: false, error: "Invalid document id." };
+  }
+  if (!title) return { ok: false, error: "Document title is required." };
+  if (!originalFilename.toLowerCase().endsWith(".pdf")) {
+    return { ok: false, error: "Only PDF documents are supported." };
+  }
+  const plan = planCustomerDocumentStoragePath({
+    documentId,
+    filename: originalFilename,
+  });
+  if (!plan.ok) return { ok: false, error: plan.reason };
+  if (storagePath !== plan.path && !storagePath.startsWith(`customer-docs/${documentId}/`)) {
+    return { ok: false, error: "Storage path does not match the signed upload." };
+  }
+
+  const assignSkus = [
+    ...new Set(
+      (input.assignGlobalSkus ?? [])
+        .map((s) => s.trim().toUpperCase())
+        .filter(Boolean),
+    ),
+  ];
+  const tags = [
+    ...new Set(
+      (input.applicableTags ?? [])
+        .map((t) => t.trim().toLowerCase())
+        .filter(Boolean),
+    ),
+  ];
+  const categories = [
+    ...new Set(
+      (input.applicableCategories ?? [])
+        .map((c) => c.trim().toLowerCase())
+        .filter(Boolean),
+    ),
+  ];
+
+  try {
+    const db = getDb();
+    const [saved] = await db
+      .insert(ecommerce_customer_documents)
+      .values({
+        id: documentId,
+        title,
+        document_type: documentType,
+        storage_path: storagePath,
+        original_filename: originalFilename,
+        content_type: "application/pdf",
+        byte_size: byteSize,
+        sort_order:
+          input.sortOrder != null && Number.isFinite(Number(input.sortOrder))
+            ? Math.floor(Number(input.sortOrder))
+            : 0,
+        is_published: input.isPublished !== false,
+        applicable_tags: tags,
+        applicable_categories: categories,
+        created_by: session.email,
+        updated_at: new Date(),
+      })
+      .returning();
+
+    if (!saved) return { ok: false, error: "Failed to save document metadata." };
+
+    if (assignSkus.length > 0) {
+      await db
+        .insert(ecommerce_customer_document_products)
+        .values(assignSkus.map((global_sku) => ({ document_id: documentId, global_sku })))
+        .onConflictDoNothing();
+    }
+
+    revalidatePath("/embed/admin/master-catalog");
+    revalidatePath("/api/ecommerce/woo-pull-feed");
+    return { ok: true, document: toCustomerDocumentRecord(saved, assignSkus) };
+  } catch (error: unknown) {
+    return {
+      ok: false,
+      error: sanitizePortalActionError(error, "Failed to save product document"),
+    };
+  }
+}
+
+export async function updateCustomerDocumentAction(input: {
+  documentId: string;
+  title?: string;
+  documentType?: string;
+  sortOrder?: number | null;
+  isPublished?: boolean;
+  applicableTags?: string[];
+  applicableCategories?: string[];
+  embedToken?: string | null;
+}): Promise<
+  { ok: true; document: CustomerDocumentRecord } | { ok: false; error: string }
+> {
+  const session = await resolvePortalSession(input.embedToken);
+  if (!session) return { ok: false, error: "Unauthorized embed session." };
+  const documentId = input.documentId.trim().toLowerCase();
+  if (!/^[0-9a-f-]{36}$/.test(documentId)) {
+    return { ok: false, error: "Invalid document id." };
+  }
+
+  try {
+    const db = getDb();
+    const [existing] = await db
+      .select()
+      .from(ecommerce_customer_documents)
+      .where(eq(ecommerce_customer_documents.id, documentId))
+      .limit(1);
+    if (!existing) return { ok: false, error: "Document not found." };
+
+    const patch: Partial<typeof ecommerce_customer_documents.$inferInsert> = {
+      updated_at: new Date(),
+    };
+    if (typeof input.title === "string") {
+      const title = input.title.trim();
+      if (!title) return { ok: false, error: "Document title is required." };
+      patch.title = title;
+    }
+    if (input.documentType != null) {
+      patch.document_type = normalizeCustomerDocumentType(input.documentType);
+    }
+    if (input.sortOrder != null && Number.isFinite(Number(input.sortOrder))) {
+      patch.sort_order = Math.floor(Number(input.sortOrder));
+    }
+    if (typeof input.isPublished === "boolean") {
+      patch.is_published = input.isPublished;
+    }
+    if (input.applicableTags) {
+      patch.applicable_tags = [
+        ...new Set(input.applicableTags.map((t) => t.trim().toLowerCase()).filter(Boolean)),
+      ];
+    }
+    if (input.applicableCategories) {
+      patch.applicable_categories = [
+        ...new Set(
+          input.applicableCategories.map((c) => c.trim().toLowerCase()).filter(Boolean),
+        ),
+      ];
+    }
+
+    const [saved] = await db
+      .update(ecommerce_customer_documents)
+      .set(patch)
+      .where(eq(ecommerce_customer_documents.id, documentId))
+      .returning();
+    if (!saved) return { ok: false, error: "Failed to update document." };
+
+    const links = await db
+      .select({ globalSku: ecommerce_customer_document_products.global_sku })
+      .from(ecommerce_customer_document_products)
+      .where(eq(ecommerce_customer_document_products.document_id, documentId));
+
+    revalidatePath("/embed/admin/master-catalog");
+    revalidatePath("/api/ecommerce/woo-pull-feed");
+    return {
+      ok: true,
+      document: toCustomerDocumentRecord(
+        saved,
+        links.map((l) => l.globalSku),
+      ),
+    };
+  } catch (error: unknown) {
+    return {
+      ok: false,
+      error: sanitizePortalActionError(error, "Failed to update product document"),
+    };
+  }
+}
+
+export async function setCustomerDocumentProductAssignmentAction(input: {
+  documentId: string;
+  globalSku: string;
+  assigned: boolean;
+  embedToken?: string | null;
+}): Promise<{ ok: true } | { ok: false; error: string }> {
+  const session = await resolvePortalSession(input.embedToken);
+  if (!session) return { ok: false, error: "Unauthorized embed session." };
+  const documentId = input.documentId.trim().toLowerCase();
+  const globalSku = input.globalSku.trim().toUpperCase();
+  if (!/^[0-9a-f-]{36}$/.test(documentId)) {
+    return { ok: false, error: "Invalid document id." };
+  }
+  if (!globalSku) return { ok: false, error: "SKU is required." };
+
+  try {
+    const db = getDb();
+    const [doc] = await db
+      .select({ id: ecommerce_customer_documents.id })
+      .from(ecommerce_customer_documents)
+      .where(eq(ecommerce_customer_documents.id, documentId))
+      .limit(1);
+    if (!doc) return { ok: false, error: "Document not found." };
+
+    if (input.assigned) {
+      const [skuRow] = await db
+        .select({ globalSku: sku_mappings.global_sku })
+        .from(sku_mappings)
+        .where(eq(sku_mappings.global_sku, globalSku))
+        .limit(1);
+      if (!skuRow) return { ok: false, error: `Unknown Hub SKU ${globalSku}.` };
+      await db
+        .insert(ecommerce_customer_document_products)
+        .values({ document_id: documentId, global_sku: globalSku })
+        .onConflictDoNothing();
+    } else {
+      await db
+        .delete(ecommerce_customer_document_products)
+        .where(
+          and(
+            eq(ecommerce_customer_document_products.document_id, documentId),
+            eq(ecommerce_customer_document_products.global_sku, globalSku),
+          ),
+        );
+    }
+
+    revalidatePath("/embed/admin/master-catalog");
+    revalidatePath("/api/ecommerce/woo-pull-feed");
+    return { ok: true };
+  } catch (error: unknown) {
+    return {
+      ok: false,
+      error: sanitizePortalActionError(error, "Failed to update document assignment"),
+    };
+  }
+}
+
+export type { CustomerDocumentRecord, CustomerDocumentType, ResolvedCustomerDocument };
 
 export async function getShippingPickupPolicyAction(
   embedToken?: string | null,

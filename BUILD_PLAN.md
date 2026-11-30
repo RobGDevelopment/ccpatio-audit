@@ -1,32 +1,29 @@
-# BUILD PLAN — packaging-catalog-addon-alignment
+# BUILD PLAN — customer-product-documents
 
 | Meta | Value |
 |---|---|
-| Phase ID | `packaging-catalog-addon-alignment` |
+| Phase ID | `customer-product-documents` |
 | Mode | `edit` |
 | Base | `HEAD` (dirty-base: session-stamp) |
-| Target test | `npx vitest run tests/catalog-save-ironwood-slide-addons.test.ts tests/mia-addons-woo-waf-and-db-stability.test.ts tests/woo-shipping-bridge-and-taxjar.test.ts tests/multi-item-packaging-and-addon-ship-alignment.test.ts` |
-| Expected blast | 18 (override) |
+| Target test | `npx vitest run tests/customer-product-documents.test.ts` |
+| Expected blast | 16 (override) |
 
 ## Goals
 
-1. Deterministic multi-item package consolidation in `consolidatePallets`: combine when volume/height/weight/stackable allow; split when limits exceeded or non-stackable/oversized.
-2. Keep build dims (`overallWidthIn` / Depth / Height) distinct from freight crate dims (`catalog_ship_profiles`).
-3. Ironwood Accents ($100/arm) + Slide Table Upgrade: parcel builtins so LTL quote never invents seating/table fallback crates; per_arm feed + plugin arm-count pricing.
-4. Journal migration `0070_ironwood_slide_table_addons` for drizzle migrate hygiene.
-5. Targeted Vitest + `tsc --noEmit` + `npm run lint` exit 0.
+1. Portal: upload customer-facing PDFs (mounting specs, FAQs/installation, care guides, other) and assign each to one or more products (optional tags/categories).
+2. Schema: additive `ecommerce_customer_documents` + junction `ecommerce_customer_document_products`; sanitize portal action errors.
+3. Storefront: expose only published, applicable docs on pull-feed / product payload with stable Hub download URLs (private bucket → signed redirect).
+4. Vitest (attachment/filter/serialize) + `tsc --noEmit` + `npm run lint` exit 0.
 
-## Non-goals / manual ops (do not fake in CI)
+## Non-goals / manual ops
 
-- Live DB apply of 0070 (ops must run migrate against target DB).
-- WordPress Admin upload/activate of `ccpatio-hub-shipping.zip` v1.5.5.
-- GHL pipeline stage IDs / `*_MODE=live` cutovers.
-- Merging Order Desk one-skid packer with Woo N-pallet packer (document dual-packer contract only).
+- Live DB apply of migration `0071` (ops must run migrate against target DB).
+- WordPress theme/plugin UI for rendering `_ccpatio_documents_json` (payload is ready; WP consumes on next importer pass).
+- Migrating legacy PIM `product_assets` vault PDFs into the shared customer-doc library.
 
 ## Acceptance
 
-- Multi-item carts consolidate or split per envelope + content weight cap + stackable.
-- Ironwood / Slide Table resolve as parcel ride-along (no phantom LTL mass).
-- Feed serializes per_arm as unit price; plugin multiplies by variation arm count.
-- `_journal.json` includes 0070.
+- Admins can upload a PDF, set metadata, assign to specific SKUs, and toggle published.
+- Unassigned / unpublished docs never appear on unrelated product feed rows.
+- Download route serves only published documents via short-lived signed URL.
 - Vitest / tsc / lint exit 0.

@@ -4,10 +4,16 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Loader2, Lock, Save, UploadCloud, X } from "lucide-react";
 import { useEmbedSession } from "@/components/embed/EmbedSessionProvider";
 import {
+  confirmCustomerDocumentUploadAction,
   getProduct3dSlots,
+  listCustomerDocumentsForProductAction,
   listStorefrontAddonsAction,
+  presignCustomerDocumentUploadAction,
   savePortalProductDetail,
   saveProduct3dMaterialSlots,
+  setCustomerDocumentProductAssignmentAction,
+  updateCustomerDocumentAction,
+  type CustomerDocumentRecord,
   type PortalProductDetail,
   type Product3dSlots,
 } from "../actions";
@@ -17,6 +23,11 @@ import {
   type AssignedAddonEntry,
   type StorefrontAddonView,
 } from "@/server/ecommerce/storefront-addons";
+import {
+  CUSTOMER_DOCUMENT_TYPE_LABELS,
+  CUSTOMER_DOCUMENT_TYPES,
+  type CustomerDocumentType,
+} from "@/server/ecommerce/customer-documents";
 import {
   SURFACE_PROFILE_OPTIONS,
   freightDimsBadge,
@@ -35,7 +46,8 @@ export type PortalDrawerFocus =
   | "surface"
   | "title"
   | "katana"
-  | "addons";
+  | "addons"
+  | "documents";
 
 /** Row data already in memory on the roster — seeds the drawer for a 0ms first paint. */
 export type PortalDrawerInitialListing = {
@@ -242,11 +254,17 @@ export default function PortalProductDrawer({
   const [uploadBusy, setUploadBusy] = useState<"photo" | "glb" | "usdz" | null>(null);
   const [materialTags, setMaterialTags] = useState<Set<SlotKey>>(new Set());
   const [productLightboxUrl, setProductLightboxUrl] = useState<string | null>(null);
+  const [customerDocs, setCustomerDocs] = useState<CustomerDocumentRecord[]>([]);
+  const [docUploadBusy, setDocUploadBusy] = useState(false);
+  const [docTitle, setDocTitle] = useState("");
+  const [docType, setDocType] = useState<CustomerDocumentType>("mounting_specs");
+  const [docAssignBusyId, setDocAssignBusyId] = useState<string | null>(null);
 
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const katanaRef = useRef<HTMLDivElement>(null);
   const titleRef = useRef<HTMLInputElement>(null);
   const addonsRef = useRef<HTMLElement>(null);
+  const documentsRef = useRef<HTMLElement>(null);
   const surfaceRef = useRef<HTMLSelectElement>(null);
   const freightRef = useRef<HTMLElement>(null);
   const mediaRef = useRef<HTMLElement>(null);
@@ -293,6 +311,9 @@ export default function PortalProductDrawer({
       setHeightIn(seededFreight.heightIn);
       setMaterialTags(new Set());
       setAssignedAddons(l?.assignedAddons ?? []);
+      setCustomerDocs([]);
+      setDocTitle("");
+      setDocType("mounting_specs");
       setDetail(null);
       setSlots(null);
     }
@@ -312,15 +333,22 @@ export default function PortalProductDrawer({
       try {
         const qs = new URLSearchParams({ sku });
         if (listingId) qs.set("listingId", listingId);
-        const [res, slotsRes, addonsRes] = await Promise.all([
+        const [res, slotsRes, addonsRes, docsRes] = await Promise.all([
           embedFetch(`/api/ecommerce/portal-product?${qs.toString()}`),
           getProduct3dSlots(sku, embedToken),
           storefrontAddons && storefrontAddons.length > 0
             ? Promise.resolve(null)
             : listStorefrontAddonsAction(embedToken).catch(() => null),
+          listCustomerDocumentsForProductAction({
+            globalSku: sku,
+            embedToken,
+          }).catch(() => null),
         ]);
         if (addonsRes && addonsRes.ok && !cancelled) {
           setCatalogAddons(addonsRes.addons);
+        }
+        if (docsRes && docsRes.ok && !cancelled) {
+          setCustomerDocs(docsRes.documents);
         }
         const json = (await res.json()) as
           | { ok: true; detail: PortalProductDetail }
@@ -414,6 +442,7 @@ export default function PortalProductDrawer({
         titleRef.current?.focus();
       }
       if (focusSection === "addons") addonsRef.current?.scrollIntoView({ block: "center" });
+      if (focusSection === "documents") documentsRef.current?.scrollIntoView({ block: "center" });
       if (focusSection === "katana") katanaRef.current?.scrollIntoView({ block: "center" });
       if (focusSection === "surface") surfaceRef.current?.focus();
       if (focusSection === "freight" || focusSection === "dims") {
@@ -545,9 +574,114 @@ export default function PortalProductDrawer({
     }
   }
 
+  async function uploadCustomerDocument(file: File) {
+    const targetSku = (detail?.parentSku ?? view?.parentSku ?? sku).trim().toUpperCase();
+    if (!targetSku) return;
+    if (!file.name.toLowerCase().endsWith(".pdf")) {
+      onToast("Only PDF documents are supported.");
+      return;
+    }
+    const title =
+      docTitle.trim() ||
+      file.name.replace(/\.pdf$/i, "").replace(/[_-]+/g, " ").trim() ||
+      "Product document";
+    setDocUploadBusy(true);
+    try {
+      const signed = await presignCustomerDocumentUploadAction({
+        filename: file.name,
+        byteSize: file.size,
+        contentType: file.type || "application/pdf",
+        embedToken,
+      });
+      if (!signed.ok) {
+        onToast(signed.error);
+        return;
+      }
+      const put = await fetch(signed.signedUrl, {
+        method: "PUT",
+        headers: { "content-type": signed.contentType },
+        body: file,
+      });
+      if (!put.ok) {
+        onToast(`Upload failed (HTTP ${put.status})`);
+        return;
+      }
+      const confirmed = await confirmCustomerDocumentUploadAction({
+        documentId: signed.documentId,
+        storagePath: signed.path,
+        title,
+        documentType: docType,
+        originalFilename: file.name,
+        byteSize: file.size,
+        isPublished: true,
+        assignGlobalSkus: [targetSku],
+        embedToken,
+      });
+      if (!confirmed.ok) {
+        onToast(confirmed.error);
+        return;
+      }
+      setCustomerDocs((prev) => {
+        const without = prev.filter((d) => d.id !== confirmed.document.id);
+        return [...without, confirmed.document].sort(
+          (a, b) => a.sortOrder - b.sortOrder || a.title.localeCompare(b.title),
+        );
+      });
+      setDocTitle("");
+      onToast(`Document “${confirmed.document.title}” attached to ${targetSku}`);
+      onSaved?.();
+    } finally {
+      setDocUploadBusy(false);
+    }
+  }
+
+  async function toggleDocumentAssignment(doc: CustomerDocumentRecord, assigned: boolean) {
+    const targetSku = (detail?.parentSku ?? view?.parentSku ?? sku).trim().toUpperCase();
+    if (!targetSku) return;
+    setDocAssignBusyId(doc.id);
+    const res = await setCustomerDocumentProductAssignmentAction({
+      documentId: doc.id,
+      globalSku: targetSku,
+      assigned,
+      embedToken,
+    });
+    setDocAssignBusyId(null);
+    if (!res.ok) {
+      onToast(res.error);
+      return;
+    }
+    setCustomerDocs((prev) =>
+      prev.map((d) => {
+        if (d.id !== doc.id) return d;
+        const skus = new Set(d.assignedSkus.map((s) => s.toUpperCase()));
+        if (assigned) skus.add(targetSku);
+        else skus.delete(targetSku);
+        return { ...d, assignedSkus: [...skus] };
+      }),
+    );
+  }
+
+  async function toggleDocumentPublished(doc: CustomerDocumentRecord, published: boolean) {
+    setDocAssignBusyId(doc.id);
+    const res = await updateCustomerDocumentAction({
+      documentId: doc.id,
+      isPublished: published,
+      embedToken,
+    });
+    setDocAssignBusyId(null);
+    if (!res.ok) {
+      onToast(res.error);
+      return;
+    }
+    setCustomerDocs((prev) =>
+      prev.map((d) => (d.id === doc.id ? { ...d, ...res.document } : d)),
+    );
+  }
+
   const inputClass =
     "mt-0.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-500 focus:border-slate-500 focus:outline-none";
   const optionClass = "bg-white text-slate-900";
+  const targetDocSku = (view?.parentSku ?? sku).trim().toUpperCase();
 
   return (
     <div className="fixed inset-0 z-50 flex justify-end" data-testid="portal-product-drawer">
@@ -917,6 +1051,127 @@ export default function PortalProductDrawer({
                 />
                 <span>Apply Add-Ons to all sizes in this Website Family</span>
               </label>
+            </section>
+
+            <section
+              ref={documentsRef}
+              className={SECTION_CLASS}
+              data-testid="portal-drawer-documents"
+            >
+              <div>
+                <h3 className={LABEL_CLASS}>Customer Documents (PDF downloads)</h3>
+                <p className="mt-0.5 text-[11px] text-slate-600">
+                  Mounting specs, FAQs/installation sheets, and care guides shown on the
+                  storefront for this product only.
+                </p>
+              </div>
+
+              <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <label className={SMALL_LABEL_CLASS}>
+                  Title / label
+                  <input
+                    value={docTitle}
+                    onChange={(e) => setDocTitle(e.target.value)}
+                    placeholder="e.g. Mounting Specs — Solana Sofa"
+                    className={inputClass}
+                    data-testid="portal-drawer-doc-title"
+                  />
+                </label>
+                <label className={SMALL_LABEL_CLASS}>
+                  Document type
+                  <select
+                    value={docType}
+                    onChange={(e) => setDocType(e.target.value as CustomerDocumentType)}
+                    className={inputClass}
+                    data-testid="portal-drawer-doc-type"
+                  >
+                    {CUSTOMER_DOCUMENT_TYPES.map((t) => (
+                      <option key={t} value={t} className={optionClass}>
+                        {CUSTOMER_DOCUMENT_TYPE_LABELS[t]}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+
+              <div className="mt-3">
+                <DropButton
+                  label={docUploadBusy ? "Uploading PDF…" : "Upload PDF & assign to this product"}
+                  accept=".pdf,application/pdf"
+                  busy={docUploadBusy}
+                  disabled={docUploadBusy}
+                  onFile={(f) => void uploadCustomerDocument(f)}
+                  testId="portal-drawer-doc-upload"
+                />
+              </div>
+
+              {customerDocs.length === 0 ? (
+                <p className="mt-3 text-xs text-slate-600">
+                  No customer documents in the library yet. Upload a PDF above to attach it to{" "}
+                  <span className="font-mono">{targetDocSku}</span>.
+                </p>
+              ) : (
+                <div className="mt-3 space-y-2">
+                  {customerDocs.map((doc) => {
+                    const isAssigned = doc.assignedSkus.some(
+                      (s) => s.toUpperCase() === targetDocSku,
+                    );
+                    const busy = docAssignBusyId === doc.id;
+                    return (
+                      <div
+                        key={doc.id}
+                        data-testid={`portal-drawer-doc-${doc.id}`}
+                        className={`flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-2 ${
+                          isAssigned
+                            ? "border-emerald-300 bg-emerald-50/50"
+                            : "border-slate-200 bg-white"
+                        }`}
+                      >
+                        <label className="flex min-w-0 flex-1 cursor-pointer items-start gap-2">
+                          <input
+                            type="checkbox"
+                            checked={isAssigned}
+                            disabled={busy}
+                            data-testid={`portal-drawer-doc-assign-${doc.id}`}
+                            onChange={(e) =>
+                              void toggleDocumentAssignment(doc, e.target.checked)
+                            }
+                            className="mt-1"
+                          />
+                          <span className="min-w-0">
+                            <span className="block text-xs font-semibold text-slate-900">
+                              {doc.title}
+                            </span>
+                            <span className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[10px] text-slate-600">
+                              <span>
+                                {CUSTOMER_DOCUMENT_TYPE_LABELS[doc.documentType] ??
+                                  doc.documentType}
+                              </span>
+                              <span className="font-mono">{doc.originalFilename}</span>
+                              {!doc.isPublished ? (
+                                <span className="rounded-full border border-amber-300 bg-amber-50 px-1.5 py-0.5 text-[9px] font-semibold text-amber-950">
+                                  Draft
+                                </span>
+                              ) : null}
+                            </span>
+                          </span>
+                        </label>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          data-testid={`portal-drawer-doc-publish-${doc.id}`}
+                          onClick={() =>
+                            void toggleDocumentPublished(doc, !doc.isPublished)
+                          }
+                          className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-[10px] font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-50"
+                        >
+                          {doc.isPublished ? "Unpublish" : "Publish"}
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </section>
 
             <section>
