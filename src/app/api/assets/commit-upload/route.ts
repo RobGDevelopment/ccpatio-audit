@@ -171,6 +171,129 @@ export async function POST(request: Request) {
       }
     }
 
+    // Auto-convert .GLB → paired .USDZ whenever a new GLB lands in 3D & Gallery Studio.
+    let autoUsdz: {
+      ok: boolean;
+      usdzUrl?: string;
+      usdzSha256?: string;
+      error?: string;
+    } | null = null;
+    if (target.slot === "glb" && sha256Hex) {
+      try {
+        const { convertGlbToUsdz } = await import("@/server/ecommerce/glb-usdz-convert");
+        const {
+          harvestedModelStoragePath,
+          sha256HexOfBytes,
+          mapMeshNamesToMaterialSlots,
+          mergeMaterialSlots,
+          buildUsdzPairingMeta,
+        } = await import("@/server/ecommerce/woo-3d-asset-pipeline");
+        const { CAD_MODELS_BUCKET, getSupabaseAdmin } = await import(
+          "@/lib/supabase-storage"
+        );
+        const downloaded = await getVaultStorage().download(target.bucket, target.path);
+        const converted = await convertGlbToUsdz(downloaded.bytes);
+        if (converted.ok) {
+          const usdzSha = sha256HexOfBytes(converted.usdz);
+          const usdzPath = harvestedModelStoragePath(
+            listing.global_sku,
+            "usdz",
+            usdzSha,
+          );
+          const { error: upErr } = await getSupabaseAdmin()
+            .storage.from(CAD_MODELS_BUCKET)
+            .upload(usdzPath, converted.usdz, {
+              upsert: true,
+              contentType: "model/vnd.usdz+zip",
+              cacheControl: "31536000",
+            });
+          if (upErr) {
+            autoUsdz = { ok: false, error: upErr.message };
+          } else {
+            const usdzUrl = getPublicObjectUrl(CAD_MODELS_BUCKET, usdzPath);
+            // Prefer existing Hub slot bindings; fill gaps from GLB mesh/material names.
+            const [fresh] = await db
+              .select({ slots: ecommerce_listings.model_3d_material_slots })
+              .from(ecommerce_listings)
+              .where(eq(ecommerce_listings.id, listing.id))
+              .limit(1);
+            const priorSlots = Array.isArray(fresh?.slots)
+              ? (fresh.slots as Array<{ slot: string; mesh_name?: string | null }>)
+              : [];
+            const harvested = mapMeshNamesToMaterialSlots(
+              converted.inspect.allNames ?? [],
+            );
+            const merged = mergeMaterialSlots(priorSlots, harvested);
+            const [updatedListing] = await db
+              .update(ecommerce_listings)
+              .set({
+                model_3d_usdz_url: usdzUrl,
+                model_3d_material_slots: merged.map(({ slot, mesh_name }) => ({
+                  slot,
+                  mesh_name,
+                })),
+                model_3d_updated_at: new Date(),
+              })
+              .where(eq(ecommerce_listings.id, listing.id))
+              .returning({
+                id: ecommerce_listings.id,
+                woo_sku: ecommerce_listings.woo_sku,
+                global_sku: ecommerce_listings.global_sku,
+                model_3d_glb_url: ecommerce_listings.model_3d_glb_url,
+                model_3d_usdz_url: ecommerce_listings.model_3d_usdz_url,
+                model_3d_poster_url: ecommerce_listings.model_3d_poster_url,
+                model_3d_file_size: ecommerce_listings.model_3d_file_size,
+                model_3d_uploaded_by: ecommerce_listings.model_3d_uploaded_by,
+                model_3d_updated_at: ecommerce_listings.model_3d_updated_at,
+              });
+            const pairing = buildUsdzPairingMeta({
+              glbSha256: sha256Hex,
+              glbByteSize: byteSize ?? downloaded.bytes.byteLength,
+              usdzBytes: converted.usdz,
+              usdzUrl,
+              boundsMeters: converted.inspect.boundsMeters ?? null,
+              unitsLookOdd: converted.inspect.unitsLookOdd,
+            });
+            const [mapping2] = await db
+              .select({
+                attributes: sku_mappings.attributes,
+                version: sku_mappings.version,
+              })
+              .from(sku_mappings)
+              .where(eq(sku_mappings.global_sku, listing.global_sku))
+              .limit(1);
+            if (mapping2) {
+              const prev = (mapping2.attributes as Record<string, unknown> | null) ?? {};
+              await db
+                .update(sku_mappings)
+                .set({
+                  attributes: {
+                    ...prev,
+                    model_3d_glb_sha256: sha256Hex,
+                    model_3d_usdz_sha256: usdzSha,
+                    model_3d_usdz_pairing: pairing,
+                  },
+                  updated_at: new Date(),
+                  version: (mapping2.version ?? 0) + 1,
+                })
+                .where(eq(sku_mappings.global_sku, listing.global_sku));
+            }
+            autoUsdz = { ok: true, usdzUrl, usdzSha256: usdzSha };
+            if (updatedListing) {
+              Object.assign(row, updatedListing);
+            }
+          }
+        } else {
+          autoUsdz = { ok: false, error: converted.error };
+        }
+      } catch (err) {
+        autoUsdz = {
+          ok: false,
+          error: err instanceof Error ? err.message : String(err),
+        };
+      }
+    }
+
     return NextResponse.json({
       ok: true,
       kind: target.kind,
@@ -179,6 +302,7 @@ export async function POST(request: Request) {
       byteSize,
       sha256: sha256Hex,
       listing: row,
+      ...(autoUsdz ? { autoUsdz } : {}),
       auditRow: "skipped: product_asset_kind enum has no swatch/3D kind",
     });
   } catch (error: unknown) {

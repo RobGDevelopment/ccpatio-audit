@@ -2802,6 +2802,91 @@ function ccpatio_hub_resolve_finish_sku( $raw, $map, $slot_hint = '' ) {
         }
         return '';
 }
+
+/**
+ * Photorealistic 360° PBR + AR viewer shortcode.
+ * Usage: [ccpatio_3d_viewer] or [ccpatio_3d_viewer sku="FIN-…"]
+ * Embeds hub.ccpatio.com/viewer/3d/{sku}?embed=1 (Hub .GLB + .USDZ).
+ */
+add_shortcode( 'ccpatio_3d_viewer', 'ccpatio_hub_3d_viewer_shortcode' );
+add_action( 'woocommerce_before_single_product_summary', 'ccpatio_hub_maybe_auto_3d_viewer', 25 );
+
+function ccpatio_hub_3d_viewer_hub_base() {
+        $opts = wp_parse_args( get_option( 'ccpatio_hub_sync_settings', array() ), ccpatio_hub_sync_defaults() );
+        $hub  = isset( $opts['hub_url'] ) ? untrailingslashit( (string) $opts['hub_url'] ) : 'https://hub.ccpatio.com';
+        if ( '' === $hub ) {
+                $hub = 'https://hub.ccpatio.com';
+        }
+        return $hub;
+}
+
+function ccpatio_hub_3d_viewer_shortcode( $atts ) {
+        $atts = shortcode_atts(
+                array(
+                        'sku'    => '',
+                        'height' => '480',
+                        'frame'  => '',
+                        'fabric' => '',
+                        'dekton' => '',
+                        'accent' => '',
+                ),
+                $atts,
+                'ccpatio_3d_viewer'
+        );
+        $sku = strtoupper( trim( (string) $atts['sku'] ) );
+        if ( '' === $sku && function_exists( 'is_product' ) && is_product() ) {
+                $product = wc_get_product( get_the_ID() );
+                if ( $product ) {
+                        $sku = strtoupper( trim( (string) $product->get_sku() ) );
+                }
+        }
+        if ( '' === $sku ) {
+                return '';
+        }
+        // Prefer Hub USDZ/GLB meta when present so empty Hub rows stay silent.
+        $product_id = get_the_ID();
+        $glb        = $product_id ? get_post_meta( (int) $product_id, '_ccpatio_glb_url', true ) : '';
+        $usdz       = $product_id ? get_post_meta( (int) $product_id, '_ccpatio_usdz_url', true ) : '';
+        if ( ( ! is_string( $glb ) || '' === trim( $glb ) ) && ( ! is_string( $usdz ) || '' === trim( $usdz ) ) ) {
+                // Still allow explicit shortcode embeds — Hub 404s gracefully inside iframe.
+        }
+        $hub  = ccpatio_hub_3d_viewer_hub_base();
+        $qs   = array( 'embed' => '1' );
+        foreach ( array( 'frame', 'fabric', 'dekton', 'accent' ) as $k ) {
+                if ( ! empty( $atts[ $k ] ) ) {
+                        $qs[ $k ] = (string) $atts[ $k ];
+                }
+        }
+        $src    = $hub . '/viewer/3d/' . rawurlencode( $sku ) . '?' . http_build_query( $qs );
+        $height = max( 280, min( 900, (int) $atts['height'] ) );
+        return '<div class="ccpatio-3d-viewer" data-sku="' . esc_attr( $sku ) . '" style="position:relative;width:100%;max-width:100%;">'
+                . '<iframe title="CC Patio 3D Viewer" src="' . esc_url( $src ) . '" loading="lazy" allow="xr-spatial-tracking;fullscreen;camera" '
+                . 'style="width:100%;height:' . (int) $height . 'px;border:0;border-radius:12px;background:#e8eef2;"></iframe>'
+                . '</div>';
+}
+
+function ccpatio_hub_maybe_auto_3d_viewer() {
+        if ( ! function_exists( 'is_product' ) || ! is_product() ) {
+                return;
+        }
+        $product_id = get_the_ID();
+        if ( ! $product_id ) {
+                return;
+        }
+        $glb = get_post_meta( (int) $product_id, '_ccpatio_glb_url', true );
+        if ( ! is_string( $glb ) || '' === trim( $glb ) ) {
+                return;
+        }
+        // Avoid double-render when the product description already contains the shortcode.
+        $product = wc_get_product( $product_id );
+        if ( $product ) {
+                $desc = (string) $product->get_description() . (string) $product->get_short_description();
+                if ( false !== strpos( $desc, '[ccpatio_3d_viewer' ) ) {
+                        return;
+                }
+        }
+        echo do_shortcode( '[ccpatio_3d_viewer]' );
+}
 `;
 
 
@@ -2833,6 +2918,7 @@ native Optional Add-Ons dynamic cart pricing, and APF → canonical Katana SKU o
 * If Hub is unreachable, an emergency fallback ("Estimated LTL Freight — Enter ZIP for Live Rate", default $395.00) keeps checkout alive alongside $0 Scottsdale / Solana Beach pickups.
 * Catalog pull respects overwrite_legacy_media; big_image_size_threshold is disabled during Hub sideloads (2048×2048).
 * Auto-Configure runs entirely inside WP Admin (firewall-proof when staging blocks inbound REST from Vercel).
+* Shortcode [ccpatio_3d_viewer] embeds Hub photorealistic 360° PBR + AR viewer (/viewer/3d/{sku}); auto-injects on product pages with _ccpatio_glb_url.
 `;
 
 export function applyBakePlaceholders(php: string, bake?: HubShippingZipBakeOptions): string {

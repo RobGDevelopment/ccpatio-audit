@@ -1,0 +1,305 @@
+/**
+ * Pure helpers for read-only WooCommerce .GLB harvest → Hub storage + .USDZ pairing.
+ * Zero WooCommerce mutations. Gallery images are never cleared.
+ */
+
+import { createHash } from "node:crypto";
+import { extractWp3dMeta } from "@/server/ecommerce/woo-store-provisioner";
+
+/** The four Hub 3D & Gallery Studio material slots (UI labels). */
+export const HUB_MATERIAL_SLOT_DEFS = [
+  { key: "frame_finish", label: "Frame Powder Coat" },
+  { key: "cushion_fabric", label: "Cushion Fabric" },
+  { key: "table_top", label: "Tabletop Stone (Dekton)" },
+  { key: "accent_accents", label: "Accent / Welt" },
+] as const;
+
+export type HubMaterialSlotKey = (typeof HUB_MATERIAL_SLOT_DEFS)[number]["key"];
+
+export type MaterialSlotMapping = {
+  slot: HubMaterialSlotKey;
+  mesh_name: string | null;
+  label: string;
+};
+
+export type DiscoveredGlb = {
+  url: string;
+  source: "meta" | "attachment" | "description" | "images";
+  metaKey?: string;
+};
+
+export type UsdzPairingMeta = {
+  glbSha256: string;
+  glbByteSize: number;
+  usdzSha256: string | null;
+  usdzByteSize: number | null;
+  usdzUrl: string | null;
+  boundsMeters: [number, number, number] | null;
+  unitsLookOdd: boolean;
+  pairedAt: string | null;
+};
+
+export type GalleryPreservationResult = {
+  preserved: true;
+  galleryImageUrls: string[];
+  cleared: false;
+};
+
+/** Token match that works with spaces, hyphens, AND underscores (glTF mesh names). */
+const tok = (word: string) => new RegExp(`(?:^|[\\s_\\-./])${word}(?:$|[\\s_\\-./])`, "i");
+
+const SLOT_PATTERNS: Record<HubMaterialSlotKey, RegExp[]> = {
+  frame_finish: [
+    tok("frame"),
+    tok("powder"),
+    tok("metal"),
+    /alumin/i,
+    tok("alu"),
+    tok("structure"),
+    tok("leg"),
+    tok("base"),
+  ],
+  cushion_fabric: [
+    tok("cushion"),
+    tok("fabric"),
+    tok("seat"),
+    /upholster/i,
+    tok("sunbrella"),
+    tok("textile"),
+    tok("foam"),
+  ],
+  table_top: [
+    tok("dekton"),
+    tok("stone"),
+    /table[\s_\-]?top/i,
+    tok("tabletop"),
+    /counter[\s_\-]?top/i,
+    tok("slab"),
+  ],
+  accent_accents: [
+    tok("accent"),
+    tok("welt"),
+    tok("piping"),
+    tok("pillow"),
+    tok("throw"),
+    tok("trim"),
+  ],
+};
+
+const GLB_URL_RE = /https?:\/\/[^\s"'<>]+\.glb(?:\?[^\s"'<>]*)?/gi;
+const USDZ_URL_RE = /https?:\/\/[^\s"'<>]+\.usdz(?:\?[^\s"'<>]*)?/gi;
+
+function uniqUrls(urls: string[]): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const u of urls) {
+    const t = u.trim();
+    if (!t || seen.has(t)) continue;
+    seen.add(t);
+    out.push(t);
+  }
+  return out;
+}
+
+/** SHA-256 hex digest of raw bytes. */
+export function sha256HexOfBytes(bytes: ArrayBuffer | Uint8Array | Buffer): string {
+  const buf =
+    Buffer.isBuffer(bytes)
+      ? bytes
+      : bytes instanceof Uint8Array
+        ? Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+        : Buffer.from(bytes);
+  return createHash("sha256").update(buf).digest("hex");
+}
+
+/**
+ * Discover all .GLB URLs on a Woo product payload (meta, images, description, downloads).
+ * Read-only — never mutates the product.
+ */
+export function discoverGlbUrlsFromWooProduct(product: {
+  meta_data?: Array<{ key: string; value: unknown }> | null;
+  description?: string | null;
+  short_description?: string | null;
+  images?: Array<{ src?: string | null }> | null;
+  downloads?: Array<{ file?: string | null }> | null;
+}): DiscoveredGlb[] {
+  const found: DiscoveredGlb[] = [];
+  const seen = new Set<string>();
+
+  const push = (url: string, source: DiscoveredGlb["source"], metaKey?: string) => {
+    const t = url.trim();
+    if (!t || !/\.glb(\?|$)/i.test(t) || seen.has(t)) return;
+    seen.add(t);
+    found.push({ url: t, source, ...(metaKey ? { metaKey } : {}) });
+  };
+
+  const meta = extractWp3dMeta(product.meta_data);
+  if (meta.glbUrl) push(meta.glbUrl, "meta", "_ccpatio_glb_url");
+
+  for (const row of product.meta_data ?? []) {
+    const key = String(row.key ?? "");
+    const val = row.value;
+    if (typeof val === "string") {
+      if (/\.glb(\?|$)/i.test(val)) push(val, "meta", key);
+      for (const m of val.matchAll(GLB_URL_RE)) push(m[0]!, "meta", key);
+    } else if (val && typeof val === "object" && "url" in (val as object)) {
+      const u = (val as { url?: unknown }).url;
+      if (typeof u === "string") push(u, "meta", key);
+    }
+  }
+
+  for (const img of product.images ?? []) {
+    if (img?.src) push(img.src, "images");
+  }
+  for (const dl of product.downloads ?? []) {
+    if (dl?.file) push(dl.file, "attachment");
+  }
+
+  for (const blob of [product.description, product.short_description]) {
+    if (typeof blob !== "string" || !blob) continue;
+    for (const m of blob.matchAll(GLB_URL_RE)) push(m[0]!, "description");
+  }
+
+  return found;
+}
+
+/** Discover linked .USDZ URLs (meta / description) without mutating Woo. */
+export function discoverUsdzUrlsFromWooProduct(product: {
+  meta_data?: Array<{ key: string; value: unknown }> | null;
+  description?: string | null;
+  short_description?: string | null;
+}): string[] {
+  const out: string[] = [];
+  const meta = extractWp3dMeta(product.meta_data);
+  if (meta.usdzUrl) out.push(meta.usdzUrl);
+  for (const row of product.meta_data ?? []) {
+    const val = row.value;
+    if (typeof val === "string") {
+      if (/\.usdz(\?|$)/i.test(val)) out.push(val);
+      for (const m of val.matchAll(USDZ_URL_RE)) out.push(m[0]!);
+    }
+  }
+  for (const blob of [product.description, product.short_description]) {
+    if (typeof blob !== "string" || !blob) continue;
+    for (const m of blob.matchAll(USDZ_URL_RE)) out.push(m[0]!);
+  }
+  return uniqUrls(out);
+}
+
+/**
+ * Map mesh/material/node names onto the 4 Hub material slots.
+ * First matching name wins per slot; unmatched slots keep mesh_name null.
+ */
+export function mapMeshNamesToMaterialSlots(names: string[]): MaterialSlotMapping[] {
+  const usedNames = new Set<string>();
+  return HUB_MATERIAL_SLOT_DEFS.map((def) => {
+    const patterns = SLOT_PATTERNS[def.key];
+    let mesh_name: string | null = null;
+    for (const name of names) {
+      if (usedNames.has(name)) continue;
+      if (patterns.some((re) => re.test(name))) {
+        mesh_name = name;
+        usedNames.add(name);
+        break;
+      }
+    }
+    return { slot: def.key, mesh_name, label: def.label };
+  });
+}
+
+/**
+ * Merge harvested material slots into existing Hub slots without wiping
+ * operator-authored mesh_name bindings when harvest found nothing for that slot.
+ */
+export function mergeMaterialSlots(
+  existing: Array<{ slot: string; mesh_name?: string | null }> | null | undefined,
+  harvested: MaterialSlotMapping[],
+): MaterialSlotMapping[] {
+  const bySlot = new Map<string, string | null>();
+  for (const e of existing ?? []) {
+    if (typeof e?.slot === "string") {
+      bySlot.set(e.slot, e.mesh_name?.trim() || null);
+    }
+  }
+  return HUB_MATERIAL_SLOT_DEFS.map((def) => {
+    const harvestedSlot = harvested.find((h) => h.slot === def.key);
+    const prior = bySlot.get(def.key) ?? null;
+    const next = harvestedSlot?.mesh_name?.trim() || prior;
+    return { slot: def.key, mesh_name: next || null, label: def.label };
+  });
+}
+
+/**
+ * Explicit gallery preservation: harvest must never clear WP gallery images.
+ * Returns the existing array unchanged (empty array stays empty — never null wipe).
+ */
+export function preserveWpGalleryImages(
+  existingGallery: string[] | null | undefined,
+): GalleryPreservationResult {
+  const galleryImageUrls = Array.isArray(existingGallery)
+    ? existingGallery.filter((u) => typeof u === "string" && u.trim()).map((u) => u.trim())
+    : [];
+  return { preserved: true, galleryImageUrls, cleared: false };
+}
+
+/** Build USDZ pairing metadata recorded alongside a harvested/converted model. */
+export function buildUsdzPairingMeta(input: {
+  glbSha256: string;
+  glbByteSize: number;
+  usdzBytes?: Uint8Array | Buffer | null;
+  usdzUrl?: string | null;
+  boundsMeters?: [number, number, number] | null;
+  unitsLookOdd?: boolean;
+}): UsdzPairingMeta {
+  const usdzBytes = input.usdzBytes ?? null;
+  const usdzSha256 = usdzBytes ? sha256HexOfBytes(usdzBytes) : null;
+  const usdzByteSize = usdzBytes
+    ? Buffer.isBuffer(usdzBytes)
+      ? usdzBytes.byteLength
+      : usdzBytes.byteLength
+    : null;
+  return {
+    glbSha256: input.glbSha256,
+    glbByteSize: input.glbByteSize,
+    usdzSha256,
+    usdzByteSize,
+    usdzUrl: input.usdzUrl?.trim() || null,
+    boundsMeters: input.boundsMeters ?? null,
+    unitsLookOdd: Boolean(input.unitsLookOdd),
+    pairedAt: usdzSha256 ? new Date().toISOString() : null,
+  };
+}
+
+/**
+ * Idempotency: skip re-upload when Hub already stores the same GLB digest
+ * (and optionally already has a USDZ pair for that digest).
+ */
+export function shouldSkipHarvest(input: {
+  hubGlbSha256: string | null | undefined;
+  incomingGlbSha256: string;
+  hubUsdzUrl: string | null | undefined;
+  requireUsdz?: boolean;
+}): { skip: boolean; reason: "same_sha_with_usdz" | "same_sha" | "new_or_changed" } {
+  const same =
+    Boolean(input.hubGlbSha256) &&
+    input.hubGlbSha256!.toLowerCase() === input.incomingGlbSha256.toLowerCase();
+  if (!same) return { skip: false, reason: "new_or_changed" };
+  if (input.requireUsdz !== false && !input.hubUsdzUrl?.trim()) {
+    return { skip: false, reason: "new_or_changed" };
+  }
+  if (input.hubUsdzUrl?.trim()) {
+    return { skip: true, reason: "same_sha_with_usdz" };
+  }
+  return { skip: true, reason: "same_sha" };
+}
+
+/** Storage object path for harvested 3D assets (idempotent by SHA prefix). */
+export function harvestedModelStoragePath(
+  globalSku: string,
+  ext: "glb" | "usdz",
+  sha256: string,
+): string {
+  const sku = globalSku.trim().toUpperCase().replace(/[^A-Z0-9._-]/g, "_");
+  const short = sha256.slice(0, 16).toLowerCase();
+  return `harvested/${sku}/${short}.${ext}`;
+}

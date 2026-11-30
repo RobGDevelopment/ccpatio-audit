@@ -1,14 +1,14 @@
-# BUILD PLAN — dynamic-weight-recalc-and-ghl-qbo-order-sync
+# BUILD PLAN — harvest-woo-3d-pbr-viewer
 
 | Field | Value |
 | --- | --- |
-| Phase ID | `dynamic-weight-recalc-and-ghl-qbo-order-sync` |
-| Intent | Dynamic freight weight recalculation on dimension change (locked-weight preserve + Recalculate button); GHL ecom pipeline bootstrap/inspect + QBO live-gate diagnosis for test order visibility |
-| Target test | `npx vitest run tests/mia-catalog-lumbar-ironwood-ottoman-weight.test.ts tests/mia-full-merchandising-unlock.test.ts tests/woo-inbound-portal-preservation.test.ts tests/woo-ghl-qbo-order-sync-gates.test.ts` |
-| Blast radius | 18 |
+| Phase ID | `harvest-woo-3d-pbr-viewer` |
+| Intent | Read-only WooCommerce `.GLB` harvest + `.USDZ` conversion; auto GLB→USDZ on Hub 3D Studio upload; photorealistic 360° PBR + AR viewer |
+| Target test | `npx vitest run tests/woo-3d-asset-harvest.test.ts` |
+| Blast radius | 22 |
 
 ## Acceptance
-- Portal drawer auto-recalculates shipping weight when build/packaging dims change and weight is unlocked.
-- Locked weight (`operator_locked_fields` / manual edit) is preserved; **Recalculate from Dimensions** snaps back.
-- Bootstrap maps live **E-Commerce Orders** 5-stage board + provisions Opportunity `GHL_ECOM_CF_*` under an E-Commerce Orders folder.
-- Vitest target suites + `tsc --noEmit` + `npm run lint` exit 0.
+- Idempotent CLI `scripts/ops/harvest-woo-3d-assets.ts` reads Woo products (GET only), downloads `.GLB`, SHA-256 + size, uploads to Hub `cad-models`, converts paired `.USDZ`, maps 4 material slots, never clears WP gallery images.
+- Manual `.GLB` upload in 3D & Gallery Studio auto-generates paired `.USDZ`.
+- Embeddable `/viewer/3d/[sku]` with HDRI, ACESFilmicToneMapping, PBR slot shaders, orbit + iOS/Android AR; shortcode wired in Hub shipping plugin zip.
+- Vitest target suite + `npx tsc --noEmit` + `npm run lint` exit 0.
