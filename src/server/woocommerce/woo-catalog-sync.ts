@@ -15,6 +15,7 @@ import {
   wooAttributeSlug,
 } from "@/server/ecommerce/woo-store-provisioner";
 import { filterSwatchesBySurfaceProfile } from "@/server/ecommerce/storefront-swatches";
+import { resolveFeedVariationAxes } from "@/server/ecommerce/website-families";
 import {
   getCachedWooCredentialsOverride,
   hydrateWooConnectionFromDb,
@@ -445,16 +446,6 @@ export function buildSurgicalWooPayload(
         .filter((v): v is string => Boolean(v)),
     ),
   ];
-  const attributes: Array<Record<string, unknown>> = [];
-  if (!isSimple && sizeOptions.length > 0) {
-    attributes.push({
-      ...bindGlobal("Select Size"),
-      name: "Select Size",
-      visible: true,
-      variation: true,
-      options: sizeOptions,
-    });
-  }
   const facings = [
     ...new Set(
       parent.variations
@@ -462,15 +453,6 @@ export function buildSurgicalWooPayload(
         .filter((v): v is NonNullable<HubVariationInput["facing"]> => Boolean(v)),
     ),
   ];
-  if (!isSimple && (facings.length > 0 || parent.optionBadges?.lrFacing)) {
-    attributes.push({
-      ...bindGlobal("Select Facing"),
-      name: "Select Facing",
-      visible: true,
-      variation: true,
-      options: facings.length > 0 ? facings : ["Left-Side Facing", "Right-Side Facing"],
-    });
-  }
   const configOptions = [
     ...new Set(
       parent.variations
@@ -478,13 +460,52 @@ export function buildSurgicalWooPayload(
         .filter((v): v is string => Boolean(v)),
     ),
   ];
-  if (!isSimple && configOptions.length > 0) {
+  // Suppress Configuration on size-only families and suppress singleton dropdowns.
+  const axes = resolveFeedVariationAxes({
+    axisMode: isSimple
+      ? "simple"
+      : sizeOptions.length >= 2 && configOptions.length >= 2
+        ? "two_axis"
+        : sizeOptions.length >= 2
+          ? "size_only"
+          : configOptions.length >= 2
+            ? "config_only"
+            : "none",
+    sizeOptions,
+    configurationOptions: configOptions,
+    facingOptions:
+      facings.length > 0
+        ? facings
+        : parent.optionBadges?.lrFacing
+          ? ["Left-Side Facing", "Right-Side Facing"]
+          : [],
+  });
+  const attributes: Array<Record<string, unknown>> = [];
+  if (!isSimple && axes.selectSizeOptions.length > 0) {
+    attributes.push({
+      ...bindGlobal("Select Size"),
+      name: "Select Size",
+      visible: true,
+      variation: true,
+      options: axes.selectSizeOptions,
+    });
+  }
+  if (!isSimple && axes.selectFacingOptions.length > 0) {
+    attributes.push({
+      ...bindGlobal("Select Facing"),
+      name: "Select Facing",
+      visible: true,
+      variation: true,
+      options: axes.selectFacingOptions,
+    });
+  }
+  if (!isSimple && axes.selectConfigurationOptions.length > 0) {
     attributes.push({
       ...bindGlobal("Select Configuration"),
       name: "Select Configuration",
       visible: true,
       variation: true,
-      options: configOptions,
+      options: axes.selectConfigurationOptions,
     });
   }
 

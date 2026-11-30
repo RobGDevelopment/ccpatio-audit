@@ -1673,35 +1673,45 @@ function ccpatio_hub_pull_sync_ajax() {
                 $size_tax = '';
                 $face_tax = '';
                 $conf_tax = '';
-                if ( ! empty( $family['selectSizeOptions'] ) && is_array( $family['selectSizeOptions'] ) ) {
-                        $attrs['select-size'] = ccpatio_hub_build_product_attribute( 'Select Size', $family['selectSizeOptions'], true );
+                // Hub already suppresses size-only Configuration + singleton axes; enforce count >= 2 here too.
+                $size_opts = ( ! empty( $family['selectSizeOptions'] ) && is_array( $family['selectSizeOptions'] ) )
+                        ? array_values( array_unique( array_filter( array_map( 'strval', $family['selectSizeOptions'] ) ) ) )
+                        : array();
+                $face_opts = ( ! empty( $family['selectFacingOptions'] ) && is_array( $family['selectFacingOptions'] ) )
+                        ? array_values( array_unique( array_filter( array_map( 'strval', $family['selectFacingOptions'] ) ) ) )
+                        : array();
+                $conf_opts = ( ! empty( $family['selectConfigurationOptions'] ) && is_array( $family['selectConfigurationOptions'] ) )
+                        ? array_values( array_unique( array_filter( array_map( 'strval', $family['selectConfigurationOptions'] ) ) ) )
+                        : array();
+                if ( count( $size_opts ) >= 2 ) {
+                        $attrs['select-size'] = ccpatio_hub_build_product_attribute( 'Select Size', $size_opts, true );
                         $size_id = ccpatio_hub_ensure_global_attribute( 'Select Size' );
                         if ( $size_id > 0 ) {
                                 $size_tax = wc_attribute_taxonomy_name_by_id( $size_id );
                                 if ( $size_tax && taxonomy_exists( $size_tax ) ) {
-                                        list( , $slugs ) = ccpatio_hub_ensure_attribute_terms( $size_tax, $family['selectSizeOptions'] );
+                                        list( , $slugs ) = ccpatio_hub_ensure_attribute_terms( $size_tax, $size_opts );
                                         $term_attach[ $size_tax ] = $slugs;
                                 }
                         }
                 }
-                if ( ! empty( $family['selectFacingOptions'] ) && is_array( $family['selectFacingOptions'] ) ) {
-                        $attrs['select-facing'] = ccpatio_hub_build_product_attribute( 'Select Facing', $family['selectFacingOptions'], true );
+                if ( count( $face_opts ) >= 2 ) {
+                        $attrs['select-facing'] = ccpatio_hub_build_product_attribute( 'Select Facing', $face_opts, true );
                         $face_id = ccpatio_hub_ensure_global_attribute( 'Select Facing' );
                         if ( $face_id > 0 ) {
                                 $face_tax = wc_attribute_taxonomy_name_by_id( $face_id );
                                 if ( $face_tax && taxonomy_exists( $face_tax ) ) {
-                                        list( , $slugs ) = ccpatio_hub_ensure_attribute_terms( $face_tax, $family['selectFacingOptions'] );
+                                        list( , $slugs ) = ccpatio_hub_ensure_attribute_terms( $face_tax, $face_opts );
                                         $term_attach[ $face_tax ] = $slugs;
                                 }
                         }
                 }
-                if ( ! empty( $family['selectConfigurationOptions'] ) && is_array( $family['selectConfigurationOptions'] ) ) {
-                        $attrs['select-configuration'] = ccpatio_hub_build_product_attribute( 'Select Configuration', $family['selectConfigurationOptions'], true );
+                if ( count( $conf_opts ) >= 2 ) {
+                        $attrs['select-configuration'] = ccpatio_hub_build_product_attribute( 'Select Configuration', $conf_opts, true );
                         $conf_id = ccpatio_hub_ensure_global_attribute( 'Select Configuration' );
                         if ( $conf_id > 0 ) {
                                 $conf_tax = wc_attribute_taxonomy_name_by_id( $conf_id );
                                 if ( $conf_tax && taxonomy_exists( $conf_tax ) ) {
-                                        list( , $slugs ) = ccpatio_hub_ensure_attribute_terms( $conf_tax, $family['selectConfigurationOptions'] );
+                                        list( , $slugs ) = ccpatio_hub_ensure_attribute_terms( $conf_tax, $conf_opts );
                                         $term_attach[ $conf_tax ] = $slugs;
                                 }
                         }
@@ -1850,8 +1860,9 @@ function ccpatio_hub_pull_sync_ajax() {
                                         $variation->set_height( (string) $freight_dims['heightIn'] );
                                 }
                                 // Single taxonomy key → term slug only — NEVER dual Select Size + pa_select-size.
+                                // Skip axes that were suppressed (size-only / singleton dropdowns).
                                 $vattrs = array();
-                                if ( ! empty( $vrow['sizeLabel'] ) ) {
+                                if ( count( $size_opts ) >= 2 && ! empty( $vrow['sizeLabel'] ) ) {
                                         $label = (string) $vrow['sizeLabel'];
                                         if ( $size_tax && taxonomy_exists( $size_tax ) ) {
                                                 $vattrs[ $size_tax ] = ccpatio_hub_term_slug_for_label( $size_tax, $label );
@@ -1859,7 +1870,7 @@ function ccpatio_hub_pull_sync_ajax() {
                                                 $vattrs['select-size'] = $label;
                                         }
                                 }
-                                if ( ! empty( $vrow['facing'] ) ) {
+                                if ( count( $face_opts ) >= 2 && ! empty( $vrow['facing'] ) ) {
                                         $label = (string) $vrow['facing'];
                                         if ( $face_tax && taxonomy_exists( $face_tax ) ) {
                                                 $vattrs[ $face_tax ] = ccpatio_hub_term_slug_for_label( $face_tax, $label );
@@ -1867,7 +1878,7 @@ function ccpatio_hub_pull_sync_ajax() {
                                                 $vattrs['select-facing'] = $label;
                                         }
                                 }
-                                if ( ! empty( $vrow['configLabel'] ) ) {
+                                if ( count( $conf_opts ) >= 2 && ! empty( $vrow['configLabel'] ) ) {
                                         $label = (string) $vrow['configLabel'];
                                         if ( $conf_tax && taxonomy_exists( $conf_tax ) ) {
                                                 $vattrs[ $conf_tax ] = ccpatio_hub_term_slug_for_label( $conf_tax, $label );
@@ -1887,6 +1898,38 @@ function ccpatio_hub_pull_sync_ajax() {
                                 $variation->save();
                                 } catch ( \\Throwable $ve ) {
                                         $item_warnings[] = $vsku . ': ' . $ve->getMessage();
+                                }
+                        }
+                        // Prune unmapped / leaked variations whose SKU is not on this family roster
+                        // (e.g. leftover sizes from a broader collection sync).
+                        $keep_skus = array();
+                        foreach ( $child_skus as $keep_sku ) {
+                                $keep_skus[ strtoupper( (string) $keep_sku ) ] = true;
+                        }
+                        $existing_children = $product->get_children();
+                        if ( is_array( $existing_children ) ) {
+                                foreach ( $existing_children as $exist_vid ) {
+                                        $exist_vid = (int) $exist_vid;
+                                        if ( $exist_vid <= 0 ) {
+                                                continue;
+                                        }
+                                        $exist_var = wc_get_product( $exist_vid );
+                                        if ( ! $exist_var || ! $exist_var->is_type( 'variation' ) ) {
+                                                continue;
+                                        }
+                                        $exist_sku = strtoupper( (string) $exist_var->get_sku() );
+                                        if ( '' === $exist_sku || isset( $keep_skus[ $exist_sku ] ) ) {
+                                                continue;
+                                        }
+                                        try {
+                                                $exist_var->set_status( 'trash' );
+                                                $exist_var->save();
+                                                if ( function_exists( 'wp_trash_post' ) ) {
+                                                        wp_trash_post( $exist_vid );
+                                                }
+                                        } catch ( \\Throwable $pe ) {
+                                                $item_warnings[] = $exist_sku . ': prune ' . $pe->getMessage();
+                                        }
                                 }
                         }
                         WC_Product_Variable::sync( $parent_id );
@@ -2340,22 +2383,28 @@ function ccpatio_hub_read_product_addons( $product_id ) {
                 if ( 'per_arm' !== $pricing_mode ) {
                         $pricing_mode = 'flat';
                 }
-                // Ironwood heuristic when older feeds omit pricingMode.
-                if ( 'flat' === $pricing_mode && ( 'FIN-ESY-MIS-ADDIRONWOOD' === $sku || 'ADD-IRN-ACC' === $sku ) ) {
+                // Ironwood / Side Arm heuristic when older feeds omit pricingMode.
+                if ( 'flat' === $pricing_mode && ( 'FIN-ESY-MIS-ADDIRONWOOD' === $sku || 'ADD-IRN-ACC' === $sku || 'FIN-ESY-MIS-DKT-SIDEARM' === $sku ) ) {
                         $pricing_mode = 'per_arm';
                 }
                 $unit = isset( $row['unitPrice'] ) && is_numeric( $row['unitPrice'] )
                         ? max( 0, (float) $row['unitPrice'] )
                         : ( isset( $row['priceDelta'] ) ? max( 0, (float) $row['priceDelta'] ) : 0 );
+                $requires_dekton = ! empty( $row['requiresDektonFinish'] );
+                // Welded Slide Table + Dekton Side Arm always require a Dekton finish pick.
+                if ( 'ADD-SLD-TBL' === $sku || 'FIN-ESY-MIS-DKT-SIDEARM' === $sku ) {
+                        $requires_dekton = true;
+                }
                 $out[ $sku ] = array(
-                        'addonSku'        => $sku,
-                        'label'           => isset( $row['label'] ) ? sanitize_text_field( (string) $row['label'] ) : $sku,
-                        'description'     => isset( $row['description'] ) ? sanitize_text_field( (string) $row['description'] ) : '',
-                        'priceDelta'      => isset( $row['priceDelta'] ) ? max( 0, (float) $row['priceDelta'] ) : $unit,
-                        'unitPrice'       => $unit,
-                        'pricingMode'     => $pricing_mode,
-                        'weightLb'        => isset( $row['weightLb'] ) ? max( 0, (float) $row['weightLb'] ) : 0,
-                        'katanaVariantId' => isset( $row['katanaVariantId'] ) && is_numeric( $row['katanaVariantId'] ) ? (int) $row['katanaVariantId'] : null,
+                        'addonSku'             => $sku,
+                        'label'                => isset( $row['label'] ) ? sanitize_text_field( (string) $row['label'] ) : $sku,
+                        'description'          => isset( $row['description'] ) ? sanitize_text_field( (string) $row['description'] ) : '',
+                        'priceDelta'           => isset( $row['priceDelta'] ) ? max( 0, (float) $row['priceDelta'] ) : $unit,
+                        'unitPrice'            => $unit,
+                        'pricingMode'          => $pricing_mode,
+                        'weightLb'             => isset( $row['weightLb'] ) ? max( 0, (float) $row['weightLb'] ) : 0,
+                        'katanaVariantId'      => isset( $row['katanaVariantId'] ) && is_numeric( $row['katanaVariantId'] ) ? (int) $row['katanaVariantId'] : null,
+                        'requiresDektonFinish' => $requires_dekton,
                 );
         }
         return $out;
@@ -2382,9 +2431,10 @@ function ccpatio_hub_render_storefront_addons() {
                 $price_fmt = number_format( $display_unit, 2 );
                 $suffix = $is_per_arm ? ' / arm' : '';
                 echo '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px;font-size:12px;">';
+                $needs_dekton = ! empty( $a['requiresDektonFinish'] );
                 echo '<label style="display:flex;align-items:center;gap:6px;cursor:pointer;flex:1;">';
-                echo '<input type="checkbox" class="ccpatio-addon-cb" name="ccpatio_addons[' . esc_attr( $sku ) . ']" value="1" data-price="' . esc_attr( (string) $display_unit ) . '" data-sku="' . esc_attr( $sku ) . '" data-pricing-mode="' . esc_attr( $is_per_arm ? 'per_arm' : 'flat' ) . '" />';
-                echo '<span><strong>' . esc_html( $a['label'] ) . '</strong> (+$' . esc_html( $price_fmt ) . esc_html( $suffix ) . ')</span>';
+                echo '<input type="checkbox" class="ccpatio-addon-cb" name="ccpatio_addons[' . esc_attr( $sku ) . ']" value="1" data-price="' . esc_attr( (string) $display_unit ) . '" data-sku="' . esc_attr( $sku ) . '" data-pricing-mode="' . esc_attr( $is_per_arm ? 'per_arm' : 'flat' ) . '" data-requires-dekton="' . ( $needs_dekton ? '1' : '0' ) . '" />';
+                echo '<span><strong>' . esc_html( $a['label'] ) . '</strong> (+$' . esc_html( $price_fmt ) . esc_html( $suffix ) . ')' . ( $needs_dekton ? ' <em style="color:#a16207;">' . esc_html__( 'Dekton finish required', 'ccpatio-hub-shipping' ) . '</em>' : '' ) . '</span>';
                 echo '</label>';
                 if ( $is_per_arm ) {
                         echo '<input type="hidden" class="ccpatio-addon-qty" name="ccpatio_addons_qty[' . esc_attr( $sku ) . ']" value="1" data-sku="' . esc_attr( $sku ) . '" />';
@@ -2393,10 +2443,46 @@ function ccpatio_hub_render_storefront_addons() {
                         echo '<input type="number" class="ccpatio-addon-qty" name="ccpatio_addons_qty[' . esc_attr( $sku ) . ']" value="1" min="1" max="6" data-sku="' . esc_attr( $sku ) . '" style="width:54px;padding:2px 6px;" aria-label="Qty" />';
                 }
                 echo '</div>';
+                if ( $needs_dekton ) {
+                        $dekton_json = get_post_meta( (int) $product->get_id(), 'acf_dekton_swatches_json', true );
+                        $dekton_opts = array();
+                        if ( is_string( $dekton_json ) && '' !== trim( $dekton_json ) ) {
+                                $decoded_dkt = json_decode( $dekton_json, true );
+                                if ( is_array( $decoded_dkt ) ) {
+                                        foreach ( $decoded_dkt as $dkt_row ) {
+                                                if ( ! is_array( $dkt_row ) ) {
+                                                        continue;
+                                                }
+                                                $dkt_sku = '';
+                                                if ( ! empty( $dkt_row['dekton_sku'] ) ) {
+                                                        $dkt_sku = sanitize_text_field( (string) $dkt_row['dekton_sku'] );
+                                                } elseif ( ! empty( $dkt_row['sku'] ) ) {
+                                                        $dkt_sku = sanitize_text_field( (string) $dkt_row['sku'] );
+                                                }
+                                                $dkt_name = ! empty( $dkt_row['display_name'] )
+                                                        ? sanitize_text_field( (string) $dkt_row['display_name'] )
+                                                        : ( ! empty( $dkt_row['name'] ) ? sanitize_text_field( (string) $dkt_row['name'] ) : $dkt_sku );
+                                                if ( '' === $dkt_sku ) {
+                                                        continue;
+                                                }
+                                                $dekton_opts[ $dkt_sku ] = $dkt_name;
+                                        }
+                                }
+                        }
+                        echo '<div class="ccpatio-addon-dekton" data-addon-sku="' . esc_attr( $sku ) . '" style="margin:0 0 10px 24px;font-size:12px;">';
+                        echo '<label>' . esc_html__( 'Dekton finish', 'ccpatio-hub-shipping' ) . ' ';
+                        echo '<select class="ccpatio-addon-dekton-sel" name="ccpatio_addons_dekton[' . esc_attr( $sku ) . ']" data-sku="' . esc_attr( $sku ) . '" required disabled>';
+                        echo '<option value="">' . esc_html__( 'Select Dekton finish', 'ccpatio-hub-shipping' ) . '</option>';
+                        foreach ( $dekton_opts as $dkt_sku => $dkt_name ) {
+                                echo '<option value="' . esc_attr( $dkt_sku ) . '">' . esc_html( $dkt_name ) . '</option>';
+                        }
+                        echo '</select></label></div>';
+                }
         }
         echo '<p class="ccpatio-addons-subtotal" data-base="' . esc_attr( (string) $base_price ) . '" style="margin:8px 0 0;font-size:12px;font-weight:600;"></p>';
         echo '</div>';
-        echo '<script>(function(){var wrap=document.currentScript&&document.currentScript.previousElementSibling;if(!wrap)return;function upd(){var sub=wrap.querySelector(".ccpatio-addons-subtotal");if(!sub)return;var base=parseFloat(sub.getAttribute("data-base")||"0")||0;var add=0;wrap.querySelectorAll(".ccpatio-addon-cb").forEach(function(cb){if(!cb.checked)return;var sku=cb.getAttribute("data-sku");var mode=cb.getAttribute("data-pricing-mode")||"flat";var qEl=wrap.querySelector(".ccpatio-addon-qty[data-sku=\\""+sku+"\\"]");var q=mode==="per_arm"?1:Math.max(1,Math.min(6,parseInt(qEl&&qEl.value||"1",10)||1));add+=(parseFloat(cb.getAttribute("data-price")||"0")||0)*q;});sub.textContent=add>0?("Selected Add-Ons: +$"+add.toFixed(2)+(base>0?(" · Est. Subtotal: $"+(base+add).toFixed(2)):"")):"";}wrap.addEventListener("change",upd);})();</script>';
+        // Keep JS braces inside one single-quoted PHP string (brace-balance test strips quotes).
+        echo '<script>(function(){var wrap=document.currentScript&&document.currentScript.previousElementSibling;if(!wrap)return;function upd(){var sub=wrap.querySelector(".ccpatio-addons-subtotal");if(!sub)return;var base=parseFloat(sub.getAttribute("data-base")||"0")||0;var add=0;wrap.querySelectorAll(".ccpatio-addon-cb").forEach(function(cb){var sku=cb.getAttribute("data-sku");var needs=cb.getAttribute("data-requires-dekton")==="1";if(needs){var sel=wrap.querySelector(".ccpatio-addon-dekton-sel[data-sku=\\""+sku+"\\"]");if(sel){sel.disabled=!cb.checked;sel.required=!!cb.checked;if(!cb.checked)sel.value="";}}if(!cb.checked)return;var mode=cb.getAttribute("data-pricing-mode")||"flat";var qEl=wrap.querySelector(".ccpatio-addon-qty[data-sku=\\""+sku+"\\"]");var q=mode==="per_arm"?1:Math.max(1,Math.min(6,parseInt(qEl&&qEl.value||"1",10)||1));add+=(parseFloat(cb.getAttribute("data-price")||"0")||0)*q;});sub.textContent=add>0?("Selected Add-Ons: +$"+add.toFixed(2)+(base>0?(" · Est. Subtotal: $"+(base+add).toFixed(2)):"")):"";}wrap.addEventListener("change",upd);upd();})();</script>';
 }
 
 function ccpatio_hub_add_cart_item_addons( $cart_item_data, $product_id, $variation_id ) {
@@ -2409,6 +2495,9 @@ function ccpatio_hub_add_cart_item_addons( $cart_item_data, $product_id, $variat
         }
         $posted_qty = isset( $_POST['ccpatio_addons_qty'] ) && is_array( $_POST['ccpatio_addons_qty'] )
                 ? $_POST['ccpatio_addons_qty']
+                : array();
+        $posted_dekton = isset( $_POST['ccpatio_addons_dekton'] ) && is_array( $_POST['ccpatio_addons_dekton'] )
+                ? $_POST['ccpatio_addons_dekton']
                 : array();
         // Resolve variation SKU for per_arm (variable products).
         $arm_sku = '';
@@ -2447,6 +2536,25 @@ function ccpatio_hub_add_cart_item_addons( $cart_item_data, $product_id, $variat
                         $qty = isset( $posted_qty[ $raw_sku ] ) ? (int) $posted_qty[ $raw_sku ] : 1;
                         $qty = max( 1, min( 6, $qty ) );
                 }
+                $dekton_sku = '';
+                if ( ! empty( $row['requiresDektonFinish'] ) ) {
+                        $raw_dkt = isset( $posted_dekton[ $raw_sku ] ) ? $posted_dekton[ $raw_sku ] : ( isset( $posted_dekton[ $sku ] ) ? $posted_dekton[ $sku ] : '' );
+                        $dekton_sku = strtoupper( sanitize_text_field( wp_unslash( (string) $raw_dkt ) ) );
+                        if ( '' === $dekton_sku ) {
+                                // Block add-to-cart without the mandatory Dekton finish.
+                                if ( function_exists( 'wc_add_notice' ) ) {
+                                        wc_add_notice(
+                                                sprintf(
+                                                        /* translators: %s: add-on label */
+                                                        __( 'Select a Dekton finish for %s before adding to cart.', 'ccpatio-hub-shipping' ),
+                                                        $row['label']
+                                                ),
+                                                'error'
+                                        );
+                                }
+                                continue;
+                        }
+                }
                 $selected[] = array(
                         'addonSku'        => $row['addonSku'],
                         'label'           => $row['label'],
@@ -2455,6 +2563,7 @@ function ccpatio_hub_add_cart_item_addons( $cart_item_data, $product_id, $variat
                         'pricingMode'     => $is_per_arm ? 'per_arm' : 'flat',
                         'weightLb'        => (float) $row['weightLb'],
                         'katanaVariantId' => $row['katanaVariantId'],
+                        'dektonSku'       => $dekton_sku ? $dekton_sku : null,
                 );
         }
         if ( ! empty( $selected ) ) {

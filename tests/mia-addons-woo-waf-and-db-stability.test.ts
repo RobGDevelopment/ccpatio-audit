@@ -31,8 +31,8 @@ import type { WooOrderWebhook } from "@/server/woocommerce/ingress.schema";
 
 const SAMPLE_ADDONS: StorefrontAddonView[] = [
   {
-    addonSku: "FIN-SQB-MIS-21X21",
-    displayName: '21" × 21" Square Throw Pillow',
+    addonSku: "FIN-SQB-MIS-17X17",
+    displayName: '17" × 17" Square Throw Pillow',
     description: "Outdoor square throw pillow",
     priceDelta: 85,
     pricingMode: "flat",
@@ -146,7 +146,7 @@ describe("Strike E WS2 — Mia Storefront Add-Ons helpers, overrides & bulk appl
       SAMPLE_ADDONS,
     );
     expect(sofaDefaults.map((a) => a.addonSku)).toEqual([
-      "FIN-SQB-MIS-21X21",
+      "FIN-SQB-MIS-17X17",
       "ADD-PRO-COV",
     ]);
     expect(sofaDefaults.map((a) => a.addonSku)).not.toContain("ADD-QDR-COR");
@@ -165,7 +165,7 @@ describe("Strike E WS2 — Mia Storefront Add-Ons helpers, overrides & bulk appl
   it("applies per-product priceOverride ?? priceDelta and preserves overrides during bulk archetype apply", () => {
     const existing = [
       { addonSku: "ADD-PRO-COV", enabled: true, priceOverride: 245 },
-      { addonSku: "FIN-SQB-MIS-21X21", enabled: false, priceOverride: null },
+      { addonSku: "FIN-SQB-MIS-17X17", enabled: false, priceOverride: null },
     ];
     const merged = mergeAssignedAddonsForBulkApply(existing, "ADD-PRO-COV");
     expect(merged.find((a) => a.addonSku === "ADD-PRO-COV")?.priceOverride).toBe(245);
@@ -199,7 +199,7 @@ describe("Strike E WS3 — Outbound _ccpatio_addons_json, WAF 403 retry & v1.4.0
   it("buildSurgicalWooPayload emits _ccpatio_addons_json and distinct split SKUs serialize cleanly", () => {
     const addonsJson = JSON.stringify([
       {
-        addonSku: "FIN-SQB-MIS-21X21",
+        addonSku: "FIN-SQB-MIS-17X17",
         label: '21" × 21" Square Throw Pillow',
         priceDelta: 85,
         weightLb: 4,
@@ -389,7 +389,7 @@ describe("Strike E WS3.4 — Inbound _ccpatio_addons_selected_json -> Katana SO 
               key: "_ccpatio_addons_selected_json",
               value: JSON.stringify([
                 {
-                  addonSku: "FIN-SQB-MIS-21X21",
+                  addonSku: "FIN-SQB-MIS-17X17",
                   label: '21" × 21" Square Throw Pillow',
                   qty: 2,
                   unitPriceDelta: 85,
@@ -490,7 +490,7 @@ describe("Strike E WS3.4 — Inbound _ccpatio_addons_selected_json -> Katana SO 
               hasCatalogRow: false,
               hasActiveListing: false,
             });
-          } else if (s === "FIN-SQB-MIS-21X21") {
+          } else if (s === "FIN-SQB-MIS-17X17" || s === "FIN-SQB-MIS-21X21") {
             map.set(s, {
               sku: s,
               itemType: "finished_good",
@@ -536,7 +536,7 @@ describe("Strike E WS3.4 — Inbound _ccpatio_addons_selected_json -> Katana SO 
         return ["RM-FAB-GENERIC", "RM-PWD-GENERIC", "FRM-BRV-84"];
       },
       async isThirdParty(sku) {
-        return sku === "FIN-SQB-MIS-21X21";
+        return sku === "FIN-SQB-MIS-17X17" || sku === "FIN-SQB-MIS-21X21";
       },
     };
 
@@ -555,7 +555,7 @@ describe("Strike E WS3.4 — Inbound _ccpatio_addons_selected_json -> Katana SO 
     ]);
 
     const pillowLine = resolved.lines[1]!;
-    expect(pillowLine.spec.sku).toBe("FIN-SQB-MIS-21X21");
+    expect(pillowLine.spec.sku).toBe("FIN-SQB-MIS-17X17");
     expect(pillowLine.spec.quantity).toBe(2);
     expect(pillowLine.baseVariantId).toBe(42013553);
     expect(pillowLine.finishes.find((f) => f.slot === "fabric")?.sku).toBe("FAB-CAN-WHI");

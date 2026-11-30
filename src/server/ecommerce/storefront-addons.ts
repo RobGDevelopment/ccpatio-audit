@@ -20,9 +20,27 @@ export type StorefrontAddonPricingMode = (typeof STOREFRONT_ADDON_PRICING_MODES)
 export const IRONWOOD_ACCENTS_ADDON_SKU = "FIN-ESY-MIS-ADDIRONWOOD";
 export const IRONWOOD_ACCENTS_UNIT_PRICE_USD = 100;
 
-/** Slide Table Upgrade — flat optional add-on. */
+/** Welded Slide Table 12"×30" — flat optional add-on (requires Dekton finish). */
 export const SLIDE_TABLE_UPGRADE_ADDON_SKU = "ADD-SLD-TBL";
-export const SLIDE_TABLE_UPGRADE_PRICE_USD = 250;
+export const SLIDE_TABLE_UPGRADE_PRICE_USD = 500;
+export const SLIDE_TABLE_DISPLAY_NAME = 'Welded Slide Table (12"×30")';
+
+/** Welded Dekton Side Arm 8" Wide — $300 per side (requires Dekton finish). */
+export const DEKTON_SIDE_ARM_ADDON_SKU = "FIN-ESY-MIS-DKT-SIDEARM";
+export const DEKTON_SIDE_ARM_UNIT_PRICE_USD = 300;
+export const DEKTON_SIDE_ARM_DISPLAY_NAME = 'Welded Dekton Side Arm (8" Wide)';
+
+/** Weather-Proof Covers — flat optional add-on. */
+export const WEATHER_PROOF_COVER_ADDON_SKU = "ADD-PRO-COV";
+export const WEATHER_PROOF_COVER_PRICE_USD = 250;
+export const WEATHER_PROOF_COVER_DISPLAY_NAME = "Weather-Proof Covers";
+
+/** Square throw pillows (17×17 replaces retired 21×21; 23×23 stays). */
+export const SQUARE_PILLOW_17_ADDON_SKU = "FIN-SQB-MIS-17X17";
+export const SQUARE_PILLOW_17_PRICE_USD = 85;
+export const SQUARE_PILLOW_23_ADDON_SKU = "FIN-SQB-MIS-23X23";
+/** Legacy Day-1 square pillow SKU — permanently retired by migration 0074. */
+export const LEGACY_SQUARE_PILLOW_21_ADDON_SKU = "FIN-SQB-MIS-21X21";
 
 /** Day-1 lumbar throw pillows (Small 12×22 + Large 12×24). */
 export const SMALL_LUMBAR_ADDON_SKU = "FIN-LMB-MIS-12X22";
@@ -37,17 +55,45 @@ export const TAYLOR_CHAIR_ARMLESS_SKU = "FIN-TAY-DIN-CHA-19X23";
 const OPT_IN_ONLY_ADDON_SKUS = new Set<string>([
   IRONWOOD_ACCENTS_ADDON_SKU,
   SLIDE_TABLE_UPGRADE_ADDON_SKU,
+  DEKTON_SIDE_ARM_ADDON_SKU,
   "ADD-IRN-ACC",
 ]);
 
 /**
- * Retired storefront add-ons (migration 0073). Never appear in portal menus,
+ * Add-ons that require a Dekton finish selection at checkout when toggled on.
+ * Welded Slide Table + Welded Dekton Side Arm both need stone color/finish.
+ */
+const DEKTON_FINISH_REQUIRED_ADDON_SKUS = new Set<string>([
+  SLIDE_TABLE_UPGRADE_ADDON_SKU,
+  DEKTON_SIDE_ARM_ADDON_SKU,
+]);
+
+/**
+ * Retired storefront add-ons (migrations 0073–0074). Never appear in portal menus,
  * archetype defaults, or `_ccpatio_addons_json` even if stale DB rows linger.
  */
-export const REMOVED_STOREFRONT_ADDON_SKUS = new Set<string>(["ADD-QDR-COR"]);
+export const REMOVED_STOREFRONT_ADDON_SKUS = new Set<string>([
+  "ADD-QDR-COR",
+  LEGACY_SQUARE_PILLOW_21_ADDON_SKU,
+]);
+
+/** Rewrite retired addon SKUs found in assigned_addons JSON → canonical replacements. */
+export const STOREFRONT_ADDON_SKU_ALIASES: Readonly<Record<string, string>> = {
+  [LEGACY_SQUARE_PILLOW_21_ADDON_SKU]: SQUARE_PILLOW_17_ADDON_SKU,
+};
 
 export function isRemovedStorefrontAddon(addonSku: string): boolean {
   return REMOVED_STOREFRONT_ADDON_SKUS.has(addonSku.trim().toUpperCase());
+}
+
+/** Canonicalize a portal/feed addon SKU (alias map + trim/upper). */
+export function canonicalizeStorefrontAddonSku(addonSku: string): string {
+  const key = addonSku.trim().toUpperCase();
+  return STOREFRONT_ADDON_SKU_ALIASES[key] ?? key;
+}
+
+export function addonRequiresDektonFinish(addonSku: string): boolean {
+  return DEKTON_FINISH_REQUIRED_ADDON_SKUS.has(canonicalizeStorefrontAddonSku(addonSku));
 }
 
 export type StorefrontAddonView = {
@@ -87,6 +133,8 @@ export type ResolvedStorefrontAddon = {
   weightLb: number;
   katanaVariantId: number | null;
   katanaSku: string | null;
+  /** When true, storefront must collect a Dekton finish before checkout. */
+  requiresDektonFinish: boolean;
 };
 
 export type ResolveAddonContext = {
@@ -172,10 +220,14 @@ export function normalizePricingMode(
     .trim()
     .toLowerCase();
   if (mode === "per_arm" || mode === "flat") return mode;
-  const sku = String(addonSku ?? "")
-    .trim()
-    .toUpperCase();
-  if (sku === IRONWOOD_ACCENTS_ADDON_SKU || sku === "ADD-IRN-ACC") return "per_arm";
+  const sku = canonicalizeStorefrontAddonSku(String(addonSku ?? ""));
+  if (
+    sku === IRONWOOD_ACCENTS_ADDON_SKU ||
+    sku === "ADD-IRN-ACC" ||
+    sku === DEKTON_SIDE_ARM_ADDON_SKU
+  ) {
+    return "per_arm";
+  }
   return "flat";
 }
 
@@ -213,11 +265,12 @@ export function formatAddonPriceLabel(
 
 /** Deterministic parcel weight (lb) used when Woo shipping quotes include physical add-ons. */
 export function estimateAddonWeightLb(addonSku: string): number {
-  const upper = addonSku.trim().toUpperCase();
+  const upper = canonicalizeStorefrontAddonSku(addonSku);
   if (upper === "ADD-UMB-BAS") return 55;
-  if (upper === "ADD-PRO-COV") return 8;
+  if (upper === WEATHER_PROOF_COVER_ADDON_SKU) return 8;
   if (upper === IRONWOOD_ACCENTS_ADDON_SKU || upper === "ADD-IRN-ACC") return 3;
-  if (upper === SLIDE_TABLE_UPGRADE_ADDON_SKU) return 12;
+  if (upper === SLIDE_TABLE_UPGRADE_ADDON_SKU) return 18;
+  if (upper === DEKTON_SIDE_ARM_ADDON_SKU) return 10;
   if (/^FIN-(SQB|LMB|CAB)-/.test(upper)) return 4;
   return 5;
 }
@@ -260,12 +313,13 @@ export function resolveListingStorefrontAddons(
   const seen = new Set<string>();
   for (const entry of assignedAddons ?? []) {
     if (!entry || entry.enabled !== true) continue;
-    const key = String(entry.addonSku ?? "").trim().toUpperCase();
+    const key = canonicalizeStorefrontAddonSku(String(entry.addonSku ?? ""));
     if (!key || seen.has(key) || isRemovedStorefrontAddon(key)) continue;
     const addon = catalogBySku.get(key);
     if (!addon) continue;
     seen.add(key);
     const pricingMode = normalizePricingMode(addon.pricingMode, addon.addonSku);
+    const requiresDektonFinish = addonRequiresDektonFinish(addon.addonSku);
     const overrideNum =
       entry.priceOverride != null && entry.priceOverride !== undefined
         ? Number(entry.priceOverride)
@@ -284,6 +338,7 @@ export function resolveListingStorefrontAddons(
         weightLb: estimateAddonWeightLb(addon.addonSku),
         katanaVariantId: addon.katanaVariantId ?? null,
         katanaSku: addon.katanaMatchedSku ?? addon.addonSku,
+        requiresDektonFinish,
         sortOrder: addon.sortOrder,
       });
       continue;
@@ -304,6 +359,7 @@ export function resolveListingStorefrontAddons(
       weightLb: estimateAddonWeightLb(addon.addonSku),
       katanaVariantId: addon.katanaVariantId ?? null,
       katanaSku: addon.katanaMatchedSku ?? addon.addonSku,
+      requiresDektonFinish,
       sortOrder: addon.sortOrder,
     });
   }
@@ -320,6 +376,8 @@ export function serializeAddonsForWooFeed(
   addons: readonly ResolvedStorefrontAddon[],
 ): Array<ResolvedStorefrontAddon & { pricingMode: StorefrontAddonPricingMode }> {
   return addons.map((a) => {
+    const requiresDektonFinish =
+      a.requiresDektonFinish ?? addonRequiresDektonFinish(a.addonSku);
     if (a.pricingMode === "per_arm") {
       const unit = Math.round(Math.max(0, Number(a.unitPrice) || 0) * 100) / 100;
       return {
@@ -328,10 +386,41 @@ export function serializeAddonsForWooFeed(
         priceDelta: unit,
         qty: 1,
         pricingMode: "per_arm" as const,
+        requiresDektonFinish,
       };
     }
-    return { ...a, pricingMode: a.pricingMode ?? "flat" };
+    return {
+      ...a,
+      pricingMode: a.pricingMode ?? "flat",
+      requiresDektonFinish,
+    };
   });
+}
+
+/**
+ * Normalize assigned_addons from portal/DB: rewrite legacy aliases, drop retired SKUs.
+ * Keeps enabled + priceOverride; never invents new assignments.
+ */
+export function normalizeAssignedAddonEntries(
+  existing: readonly AssignedAddonEntry[] | null | undefined,
+): AssignedAddonEntry[] {
+  const out: AssignedAddonEntry[] = [];
+  const seen = new Set<string>();
+  for (const entry of existing ?? []) {
+    if (!entry?.addonSku) continue;
+    const sku = canonicalizeStorefrontAddonSku(entry.addonSku);
+    if (!sku || isRemovedStorefrontAddon(sku) || seen.has(sku)) continue;
+    seen.add(sku);
+    out.push({
+      addonSku: sku,
+      enabled: entry.enabled === true,
+      priceOverride:
+        entry.priceOverride != null && Number.isFinite(Number(entry.priceOverride))
+          ? Number(entry.priceOverride)
+          : null,
+    });
+  }
+  return out;
 }
 
 /** Bulk-enable an add-on on a product without wiping existing selections or custom price overrides. */
@@ -339,8 +428,8 @@ export function mergeAssignedAddonsForBulkApply(
   existing: readonly AssignedAddonEntry[] | null | undefined,
   addonSku: string,
 ): AssignedAddonEntry[] {
-  const targetSku = addonSku.trim().toUpperCase();
-  const list = Array.isArray(existing) ? existing.map((e) => ({ ...e })) : [];
+  const targetSku = canonicalizeStorefrontAddonSku(addonSku);
+  const list = normalizeAssignedAddonEntries(existing);
   const idx = list.findIndex((e) => e.addonSku.trim().toUpperCase() === targetSku);
   if (idx >= 0) {
     list[idx] = { ...list[idx]!, enabled: true };

@@ -10,6 +10,7 @@ import {
   canonicalizeStorefrontAddonSku,
   isRemovedStorefrontAddon,
 } from "@/server/ecommerce/storefront-addons";
+import { deriveFreightFromBuildDims } from "@/server/ecommerce/build-dims";
 
 /** Product / binding identity keys that must never be rewritten from the portal drawer. */
 export const IMMUTABLE_PRODUCT_IDENTITY_KEYS = [
@@ -91,6 +92,10 @@ export function portalMerchandisingLockKeys(input: {
   shortDescription?: boolean;
   subheaderText?: boolean;
   freight?: boolean;
+  /** Lock only shipping weight (operator override). */
+  freightWeight?: boolean;
+  /** Lock crate L×W×H without locking weight. */
+  freightDims?: boolean;
 }): string[] {
   const keys: string[] = [];
   if (input.title) keys.push("storefront_display_title");
@@ -105,6 +110,16 @@ export function portalMerchandisingLockKeys(input: {
       "freight_height_in",
       "freight_stackable",
     );
+  } else {
+    if (input.freightWeight) keys.push("freight_weight_lb");
+    if (input.freightDims) {
+      keys.push(
+        "freight_length_in",
+        "freight_width_in",
+        "freight_height_in",
+        "freight_stackable",
+      );
+    }
   }
   return keys;
 }
@@ -332,6 +347,114 @@ export function resolveAuthoritativeFreightWeightLb(input: {
   const legacy = toPositiveNumber(input.legacyFgcWeightLb);
   if (legacy != null) return legacy;
   return toPositiveNumber(input.heuristicWeightLb);
+}
+
+/** Operator-lock keys that mean "do not overwrite shipping weight from dims". */
+export const FREIGHT_WEIGHT_LOCK_KEYS = [
+  "freight_weight_lb",
+  "weight_lb",
+  "weight",
+] as const;
+
+export function isFreightWeightOperatorLocked(
+  operatorLocked: string[] | null | undefined,
+): boolean {
+  if (!Array.isArray(operatorLocked)) return false;
+  return FREIGHT_WEIGHT_LOCK_KEYS.some((key) => operatorLocked.includes(key));
+}
+
+export type DynamicFreightRecalcInput = {
+  overallWidthIn?: number | null;
+  overallDepthIn?: number | null;
+  overallHeightIn?: number | null;
+  diameterIn?: number | null;
+  netWeightLbs?: number | null;
+  /** True when operator_locked_fields includes a weight key, or Mia manually edited weight. */
+  weightLocked: boolean;
+  currentWeightLb?: number | string | null;
+};
+
+export type DynamicFreightRecalcResult = {
+  lengthIn: number;
+  widthIn: number;
+  heightIn: number;
+  weightLb: number;
+  /** Calculated crate weight from net + unit packaging tare (ignore lock). */
+  calculatedWeightLb: number;
+  weightPreserved: boolean;
+  /** Show "Recalculate from Dimensions" when locked weight differs from formula. */
+  canRecalculateWeight: boolean;
+  freightAutoDerived: boolean;
+};
+
+/**
+ * Derive crated L×W×H (+ shipping weight) from build dims.
+ * When weight is locked, crate dims still update but weight is preserved.
+ * Pass `forceRecalculateWeight: true` for the one-click snap-back button.
+ */
+export function recalculateFreightFromBuildDimensions(
+  input: DynamicFreightRecalcInput & { forceRecalculateWeight?: boolean },
+): DynamicFreightRecalcResult | null {
+  const hasAny = [
+    input.overallWidthIn,
+    input.overallDepthIn,
+    input.overallHeightIn,
+    input.diameterIn,
+    input.netWeightLbs,
+  ].some((v) => v != null && Number.isFinite(Number(v)) && Number(v) > 0);
+  if (!hasAny) return null;
+
+  const derived = deriveFreightFromBuildDims({
+    overallWidthIn: input.overallWidthIn,
+    overallDepthIn: input.overallDepthIn,
+    overallHeightIn: input.overallHeightIn,
+    diameterIn: input.diameterIn,
+    netWeightLbs: input.netWeightLbs,
+  });
+
+  const force = input.forceRecalculateWeight === true;
+  const preserve = input.weightLocked && !force;
+  const current = toPositiveNumber(input.currentWeightLb);
+  const weightLb = preserve && current != null ? current : derived.weightLb;
+
+  return {
+    lengthIn: derived.lengthIn,
+    widthIn: derived.widthIn,
+    heightIn: derived.heightIn,
+    weightLb,
+    calculatedWeightLb: derived.weightLb,
+    weightPreserved: preserve && current != null && current !== derived.weightLb,
+    canRecalculateWeight:
+      input.weightLocked &&
+      !force &&
+      current != null &&
+      current !== derived.weightLb,
+    freightAutoDerived: !preserve,
+  };
+}
+
+/**
+ * Feed / harvest path: when crate or build dims change and weight is not
+ * operator-locked, snap shipping weight to net + packaging tare.
+ */
+export function resolveWeightAfterDimensionUpdate(input: {
+  operatorLockedFields?: string[] | null;
+  overallWidthIn?: number | null;
+  overallDepthIn?: number | null;
+  overallHeightIn?: number | null;
+  diameterIn?: number | null;
+  netWeightLbs?: number | null;
+  currentWeightLb?: number | string | null;
+}): number | null {
+  const locked = isFreightWeightOperatorLocked(input.operatorLockedFields);
+  if (locked) {
+    return toPositiveNumber(input.currentWeightLb);
+  }
+  const recalc = recalculateFreightFromBuildDimensions({
+    ...input,
+    weightLocked: false,
+  });
+  return recalc?.weightLb ?? toPositiveNumber(input.currentWeightLb);
 }
 
 function toPositiveNumber(v: number | string | null | undefined): number | null {

@@ -13,11 +13,12 @@ import postgres from "postgres";
 loadEnvConfig(process.cwd());
 
 const PILLOW_EQUIVALENT_PROBES: Record<string, string[]> = {
-  "FIN-SQB-MIS-21X21": ["FIN-SQB-MIS-21X21", "FIN-CAB-MIS-17X17", "FIN-BRV-MIS-17"],
+  "FIN-SQB-MIS-17X17": ["FIN-SQB-MIS-17X17", "FIN-CAB-MIS-17X17", "FIN-BRV-MIS-17"],
   "FIN-SQB-MIS-23X23": ["FIN-SQB-MIS-23X23", "FIN-CAB-MIS-23X23", "FIN-BRV-MIS-23"],
   // Small vs Large lumbar are separate add-ons — do not collapse 12×24 into 12×22.
   "FIN-LMB-MIS-12X22": ["FIN-LMB-MIS-12X22"],
   "FIN-LMB-MIS-12X24": ["FIN-LMB-MIS-12X24", "FIN-CAB-MIS-12X24", "FIN-BRV-MIS-12X24"],
+  "FIN-ESY-MIS-DKT-SIDEARM": ["FIN-ESY-MIS-DKT-SIDEARM"],
 };
 
 async function main(): Promise<void> {

@@ -141,6 +141,7 @@ import {
   normalizeOptionalSubheaderText,
   portalBuildDimLockKeys,
   portalMerchandisingLockKeys,
+  recalculateFreightFromBuildDimensions,
 } from "@/server/ecommerce/portal-merchandising";
 import type { ExecutiveStackHealth } from "@/server/ecommerce/executive-stack-health";
 import {
@@ -198,6 +199,7 @@ import {
   isRemovedStorefrontAddon,
   mergeAssignedAddonsForBulkApply,
   normalizeArchetypeForAddons,
+  normalizeAssignedAddonEntries,
   normalizePricingMode,
   resolveListingStorefrontAddons,
   type AssignedAddonEntry,
@@ -5251,6 +5253,10 @@ export async function savePortalProductDetail(input: {
     widthIn: string;
     heightIn: string;
   };
+  /** When true, weight came from build-dim formula — do not hard-lock freight_weight_lb. */
+  freightAutoDerived?: boolean;
+  /** When true, operator locked a custom shipping weight against dim-driven updates. */
+  weightOperatorLocked?: boolean;
   stackable?: boolean;
   buildDims?: {
     overallWidthIn?: number | null;
@@ -5328,16 +5334,20 @@ export async function savePortalProductDetail(input: {
         ? Number(String(safeInput.aluminumMsrp).replace(/[^0-9.-]+/g, ""))
         : null;
 
-      const freightManuallyProvided = Boolean(
-        safeInput.freight.weightLb ||
-          safeInput.freight.lengthIn ||
+      const freightDimsProvided = Boolean(
+        safeInput.freight.lengthIn ||
           safeInput.freight.widthIn ||
           safeInput.freight.heightIn ||
           safeInput.stackable !== undefined,
       );
+      const freightWeightProvided = Boolean(safeInput.freight.weightLb);
+      const weightOperatorLocked =
+        safeInput.weightOperatorLocked === true ||
+        (freightWeightProvided && safeInput.freightAutoDerived !== true);
 
       // Write storefront_display_title (never overwrite product_name with display title).
       // Lock copy + freight so harvest / Katana hydrate cannot clobber Mia's edits.
+      // Auto-derived weight stays unlocked so later dim updates can refresh it.
       const existingLocked = (row.operatorLockedFields as string[] | null) ?? [];
       const newLocked = mergeLocked(
         existingLocked,
@@ -5346,13 +5356,19 @@ export async function savePortalProductDetail(input: {
           description: true,
           shortDescription: safeInput.shortDescription !== undefined,
           subheaderText: safeInput.subheaderText !== undefined,
-          freight: freightManuallyProvided,
+          freightWeight: weightOperatorLocked,
+          freightDims: freightDimsProvided || freightWeightProvided,
         }),
       );
+      // Snap back: unlock weight when Mia explicitly recalculated from dimensions.
+      const lockedAfterUnlock =
+        safeInput.freightAutoDerived === true && !weightOperatorLocked
+          ? newLocked.filter((k) => k !== "freight_weight_lb")
+          : newLocked;
 
       const listingSet: Record<string, unknown> = {
         storefront_display_title: safeInput.storefrontTitle.trim() || null,
-        operator_locked_fields: newLocked,
+        operator_locked_fields: lockedAfterUnlock,
         marketing_description: safeInput.description,
         aluminum_msrp:
           alu != null && Number.isFinite(alu) ? alu.toFixed(2) : null,
@@ -5369,9 +5385,7 @@ export async function savePortalProductDetail(input: {
         );
       }
       if (safeInput.assignedAddons !== undefined) {
-        listingSet.assigned_addons = safeInput.assignedAddons.filter(
-          (a) => !isRemovedStorefrontAddon(a.addonSku),
-        );
+        listingSet.assigned_addons = normalizeAssignedAddonEntries(safeInput.assignedAddons);
       }
 
       // Infer archetype for table_top slot filtering on material slots.
@@ -5438,29 +5452,46 @@ export async function savePortalProductDetail(input: {
         freightManuallySet = true;
       }
       // Manual portal freight edits clear auto-derived so they permanently override heuristics.
-      if (freightManuallySet) {
+      // Explicit auto-derive from the drawer keeps freight_auto_derived=true.
+      if (safeInput.freightAutoDerived === true) {
+        freightSet.freight_auto_derived = true;
+      } else if (freightManuallySet) {
         freightSet.freight_auto_derived = false;
       }
 
-      // Auto-derive freight from build dims if freight is empty.
+      // Auto-derive freight from build dims when freight empty OR weight unlocked + dims present.
       const bd = safeInput.buildDims;
-      if (!hasFreightField && bd) {
+      if (bd) {
         const hasAnyBuild = [bd.overallWidthIn, bd.overallDepthIn, bd.overallHeightIn, bd.diameterIn, bd.netWeightLbs]
           .some((v) => v != null && Number.isFinite(v) && Number(v) > 0);
-        if (hasAnyBuild) {
-          const derived = deriveFreightFromBuildDims({
+        if (hasAnyBuild && (!hasFreightField || safeInput.freightAutoDerived === true)) {
+          const derived = recalculateFreightFromBuildDimensions({
             overallWidthIn: bd.overallWidthIn,
             overallDepthIn: bd.overallDepthIn,
             overallHeightIn: bd.overallHeightIn,
             diameterIn: bd.diameterIn,
             netWeightLbs: bd.netWeightLbs,
+            weightLocked: weightOperatorLocked,
+            currentWeightLb: safeInput.freight.weightLb,
+            forceRecalculateWeight:
+              safeInput.freightAutoDerived === true && !weightOperatorLocked,
           });
-          freightSet.weight_lb = String(derived.weightLb);
-          freightSet.length_in = String(derived.lengthIn);
-          freightSet.width_in = String(derived.widthIn);
-          freightSet.height_in = String(derived.heightIn);
-          freightSet.freight_auto_derived = true;
-          hasFreightField = true;
+          if (derived) {
+            if (!safeInput.freight.lengthIn) {
+              freightSet.length_in = String(derived.lengthIn);
+            }
+            if (!safeInput.freight.widthIn) {
+              freightSet.width_in = String(derived.widthIn);
+            }
+            if (!safeInput.freight.heightIn) {
+              freightSet.height_in = String(derived.heightIn);
+            }
+            if (!weightOperatorLocked || safeInput.freightAutoDerived === true) {
+              freightSet.weight_lb = String(derived.weightLb);
+              freightSet.freight_auto_derived = true;
+            }
+            hasFreightField = true;
+          }
         }
       }
 
@@ -5615,8 +5646,8 @@ export async function savePortalProductDetail(input: {
             );
           }
           if (shouldSyncFamilyAddons) {
-            sibPatch.assigned_addons = (safeInput.assignedAddons ?? []).filter(
-              (a) => !isRemovedStorefrontAddon(a.addonSku),
+            sibPatch.assigned_addons = normalizeAssignedAddonEntries(
+              safeInput.assignedAddons ?? [],
             );
           }
           await db

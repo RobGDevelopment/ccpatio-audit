@@ -533,6 +533,13 @@
       "when": 1796310000000,
       "tag": "0073_optional_subheader_and_remove_qdr_cor",
       "breakpoints": true
+    },
+    {
+      "idx": 76,
+      "version": "7",
+      "when": 1796396400000,
+      "tag": "0074_welded_addons_pillows_and_weather_cover",
+      "breakpoints": true
     }
   ]
 }

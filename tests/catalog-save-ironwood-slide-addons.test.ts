@@ -51,8 +51,8 @@ const CATALOG: StorefrontAddonView[] = [
   },
   {
     addonSku: SLIDE_TABLE_UPGRADE_ADDON_SKU,
-    displayName: "Slide Table Upgrade",
-    description: "Slide-out side table",
+    displayName: 'Welded Slide Table (12"×30")',
+    description: "Welded 12x30 slide table",
     priceDelta: SLIDE_TABLE_UPGRADE_PRICE_USD,
     pricingMode: "flat",
     applicableArchetypes: ["seating", "lounger", "dining", "table"],
@@ -176,6 +176,17 @@ describe("Slide Table Upgrade — availability & serialization", () => {
     expect(sqlText).toContain("Slide Table Upgrade");
     expect(sqlText.replace(/--.*$/gm, "")).not.toMatch(/\bDROP\b|\bTRUNCATE\b/i);
 
+    const sql0074 = fs.readFileSync(
+      path.resolve(
+        process.cwd(),
+        "src/server/db/migrations/0074_welded_addons_pillows_and_weather_cover.sql",
+      ),
+      "utf8",
+    );
+    expect(sql0074).toContain(SLIDE_TABLE_UPGRADE_ADDON_SKU);
+    expect(sql0074).toContain("500.00");
+    expect(sql0074).toContain('Welded Slide Table (12"×30")');
+
     const journal = JSON.parse(
       fs.readFileSync(
         path.resolve(process.cwd(), "src/server/db/migrations/meta/_journal.json"),
@@ -202,7 +213,8 @@ describe("Slide Table Upgrade — availability & serialization", () => {
     expect(feed[0]!.pricingMode).toBe("per_arm");
   });
 
-  it("resolves Slide Table Upgrade as flat $250 and serializes with Ironwood in _ccpatio_addons payload shape", () => {
+  it("resolves Welded Slide Table as flat $500 and serializes with Ironwood in _ccpatio_addons payload shape", () => {
+    expect(SLIDE_TABLE_UPGRADE_PRICE_USD).toBe(500);
     const resolved = resolveListingStorefrontAddons(
       [
         { addonSku: IRONWOOD_ACCENTS_ADDON_SKU, enabled: true },
@@ -213,13 +225,17 @@ describe("Slide Table Upgrade — availability & serialization", () => {
     );
     expect(resolved.map((r) => [r.addonSku, r.priceDelta, r.pricingMode, r.qty])).toEqual([
       [IRONWOOD_ACCENTS_ADDON_SKU, 100, "per_arm", 1],
-      [SLIDE_TABLE_UPGRADE_ADDON_SKU, 250, "flat", 1],
+      [SLIDE_TABLE_UPGRADE_ADDON_SKU, 500, "flat", 1],
     ]);
+    expect(resolved.find((r) => r.addonSku === SLIDE_TABLE_UPGRADE_ADDON_SKU)?.requiresDektonFinish).toBe(
+      true,
+    );
     const json = JSON.stringify(resolved);
     expect(json).toContain(SLIDE_TABLE_UPGRADE_ADDON_SKU);
-    expect(json).toContain("Slide Table Upgrade");
-    expect(json).toContain('"priceDelta":250');
+    expect(json).toContain("Welded Slide Table");
+    expect(json).toContain('"priceDelta":500');
     expect(json).toContain('"pricingMode":"flat"');
-    expect(formatAddonPriceLabel(250, "flat")).toBe("(+\$250.00)");
+    expect(json).toContain('"requiresDektonFinish":true');
+    expect(formatAddonPriceLabel(500, "flat")).toBe("(+\$500.00)");
   });
 });

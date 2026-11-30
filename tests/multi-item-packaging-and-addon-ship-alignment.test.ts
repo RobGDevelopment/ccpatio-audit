@@ -148,7 +148,7 @@ describe("multi-item packaging consolidation", () => {
     expect(resolved.find((r) => r.canonicalSku === IRONWOOD_ACCENTS_ADDON_SKU)?.shipMode).toBe(
       "parcel",
     );
-    expect(resolved.find((r) => r.canonicalSku === SLIDE_TABLE_UPGRADE_ADDON_SKU)?.weightLb).toBe(12);
+    expect(resolved.find((r) => r.canonicalSku === SLIDE_TABLE_UPGRADE_ADDON_SKU)?.weightLb).toBe(18);
     expect(resolved.find((r) => r.canonicalSku === IRONWOOD_ACCENTS_ADDON_SKU)?.weightLb).toBe(3);
     const packed = consolidatePallets(resolved);
     expect(packed.pallets).toHaveLength(1);
@@ -163,7 +163,7 @@ describe("addon ship profile builtins — no phantom LTL fallback", () => {
     expect(BUILTIN_SHIP_PROFILES[IRONWOOD_ACCENTS_ADDON_SKU]?.shipMode).toBe("parcel");
     expect(BUILTIN_SHIP_PROFILES[IRONWOOD_ACCENTS_ADDON_SKU]?.weightLb).toBe(3);
     expect(BUILTIN_SHIP_PROFILES[SLIDE_TABLE_UPGRADE_ADDON_SKU]?.shipMode).toBe("parcel");
-    expect(BUILTIN_SHIP_PROFILES[SLIDE_TABLE_UPGRADE_ADDON_SKU]?.weightLb).toBe(12);
+    expect(BUILTIN_SHIP_PROFILES[SLIDE_TABLE_UPGRADE_ADDON_SKU]?.weightLb).toBe(18);
     expect(lookupBuiltinShipProfile("ADD-IRN-ACC")?.weightLb).toBe(3);
   });
 
@@ -184,7 +184,7 @@ describe("addon ship profile builtins — no phantom LTL fallback", () => {
       isParcelLike({
         sku: SLIDE_TABLE_UPGRADE_ADDON_SKU,
         shipMode: "parcel",
-        weightLb: 12,
+        weightLb: 18,
       }),
     ).toBe(true);
   });
@@ -197,7 +197,7 @@ describe("addon ship profile builtins — no phantom LTL fallback", () => {
     );
     expect(resolved).toHaveLength(1);
     expect(resolved[0]!.shipMode).toBe("parcel");
-    expect(resolved[0]!.weightLb).toBe(12);
+    expect(resolved[0]!.weightLb).toBe(18);
     expect(resolved[0]!.usedFallbackDims).toBe(false);
   });
 });

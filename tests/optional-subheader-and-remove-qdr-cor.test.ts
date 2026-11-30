@@ -21,8 +21,8 @@ function read(rel: string) {
 
 const SAMPLE_ADDONS: StorefrontAddonView[] = [
   {
-    addonSku: "FIN-SQB-MIS-21X21",
-    displayName: '21" × 21" Square Throw Pillow',
+    addonSku: "FIN-SQB-MIS-17X17",
+    displayName: '17" × 17" Square Throw Pillow',
     description: "Accent pillow",
     priceDelta: 85,
     pricingMode: "flat",
@@ -164,7 +164,7 @@ describe("ADD-QDR-COR retirement", () => {
       SAMPLE_ADDONS,
     );
     expect(defaults.map((a) => a.addonSku)).toEqual([
-      "FIN-SQB-MIS-21X21",
+      "FIN-SQB-MIS-17X17",
       "ADD-PRO-COV",
     ]);
     expect(defaults.map((a) => a.addonSku)).not.toContain("ADD-QDR-COR");
@@ -180,9 +180,10 @@ describe("ADD-QDR-COR retirement", () => {
     const serialized = serializeAddonsForWooFeed(resolved);
     const json = JSON.stringify(serialized);
     expect(serialized.map((a) => a.addonSku)).toEqual([
-      "FIN-SQB-MIS-21X21",
+      "FIN-SQB-MIS-17X17",
       "ADD-PRO-COV",
     ]);
+    expect(json).not.toContain("FIN-SQB-MIS-21X21");
     expect(json).not.toContain("ADD-QDR-COR");
     expect(json).not.toContain("Quick-Dry");
   });

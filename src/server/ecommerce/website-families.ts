@@ -373,6 +373,71 @@ export function familyAxisMode(
   return "none";
 }
 
+/**
+ * Woo / pull-feed dropdown axes for a family.
+ * - Size-only families never emit a Configuration dropdown (even if every child shares one label like "Armless").
+ * - Single-option axes are suppressed (1 size or 1 config → no Select * dropdown).
+ * - Facing still emits when 2+ options exist.
+ */
+export function resolveFeedVariationAxes(input: {
+  axisMode?: FamilyAxisMode | null;
+  sizeOptions: readonly string[];
+  configurationOptions: readonly string[];
+  facingOptions?: readonly string[];
+}): {
+  selectSizeOptions: string[];
+  selectConfigurationOptions: string[];
+  selectFacingOptions: string[];
+  emitConfigurationAttribute: boolean;
+  emitSizeAttribute: boolean;
+} {
+  const sizes = [...new Set(input.sizeOptions.map((s) => s.trim()).filter(Boolean))];
+  const configs = [
+    ...new Set(input.configurationOptions.map((s) => s.trim()).filter(Boolean)),
+  ];
+  const facings = [
+    ...new Set((input.facingOptions ?? []).map((s) => s.trim()).filter(Boolean)),
+  ];
+  const mode = input.axisMode ?? null;
+
+  const emitSizeAttribute =
+    mode !== "config_only" && mode !== "simple" && sizes.length >= 2;
+  // Size-only / simple / ≤1 distinct config → never show Select Configuration.
+  const emitConfigurationAttribute =
+    mode !== "size_only" &&
+    mode !== "simple" &&
+    mode !== "none" &&
+    configs.length >= 2;
+
+  return {
+    selectSizeOptions: emitSizeAttribute ? sizes : [],
+    selectConfigurationOptions: emitConfigurationAttribute ? configs : [],
+    selectFacingOptions: facings.length >= 2 ? facings : [],
+    emitConfigurationAttribute,
+    emitSizeAttribute,
+  };
+}
+
+/**
+ * Keep only variation rows whose sizeLabel is in the allowed roster (when a roster exists).
+ * Drops leaked collection-table sizes that are not on this family's SKU list.
+ */
+export function pruneVariationsToAllowedSizes<T extends { sizeLabel?: string | null }>(
+  variations: readonly T[],
+  allowedSizeOptions: readonly string[],
+): T[] {
+  const allowed = new Set(
+    allowedSizeOptions.map((s) => s.trim()).filter(Boolean),
+  );
+  if (allowed.size === 0) return [...variations];
+  return variations.filter((v) => {
+    const size = v.sizeLabel?.trim();
+    // Keep rows with no size label (config/facing-only children).
+    if (!size) return true;
+    return allowed.has(size);
+  });
+}
+
 function variationSummary(
   children: WebsiteFamilyChild[],
   sizes: string[],

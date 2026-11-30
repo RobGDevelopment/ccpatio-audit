@@ -23,6 +23,7 @@ import {
 import {
   normalizeOptionalSubheaderText,
   resolveAuthoritativeFreightWeightLb,
+  resolveWeightAfterDimensionUpdate,
   sanitizeInboundAssignedAddons,
   serializeEditableAddonForFeed,
 } from "@/server/ecommerce/portal-merchandising";
@@ -649,12 +650,28 @@ export async function buildWooPullFeedBundle(
       build: p.build,
       freight: {
         ...p.freight,
-        // Portal ship weight always wins over heuristic / legacy FGC fallbacks.
-        weightLb: resolveAuthoritativeFreightWeightLb({
-          portalShipWeightLb: p.freight.weightLb,
-          freightAutoDerived: p.freight.autoDerived,
-          legacyFgcWeightLb: p.build.netWeightLbs,
-        }),
+        // Portal ship weight wins when operator-locked; otherwise refresh from
+        // build dims (net + packaging tare) so feed/quotes stay in sync.
+        weightLb:
+          resolveWeightAfterDimensionUpdate({
+            operatorLockedFields:
+              p.freight.autoDerived === false ? ["freight_weight_lb"] : [],
+            overallWidthIn: p.build.overallWidthIn,
+            overallDepthIn: p.build.overallDepthIn,
+            overallHeightIn: p.build.overallHeightIn,
+            diameterIn: p.build.diameterIn,
+            netWeightLbs: p.build.netWeightLbs,
+            currentWeightLb: resolveAuthoritativeFreightWeightLb({
+              portalShipWeightLb: p.freight.weightLb,
+              freightAutoDerived: p.freight.autoDerived,
+              legacyFgcWeightLb: p.build.netWeightLbs,
+            }),
+          }) ??
+          resolveAuthoritativeFreightWeightLb({
+            portalShipWeightLb: p.freight.weightLb,
+            freightAutoDerived: p.freight.autoDerived,
+            legacyFgcWeightLb: p.build.netWeightLbs,
+          }),
       },
       shortDescription: listing?.seoDescription?.trim() || null,
       description: listing?.marketingDescription?.trim() || p.description || null,
