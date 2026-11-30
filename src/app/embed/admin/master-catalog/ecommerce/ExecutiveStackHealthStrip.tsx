@@ -59,10 +59,13 @@ export default function ExecutiveStackHealthStrip({
   const [busyLabel, setBusyLabel] = useState<string | null>(null);
   const [openLayer, setOpenLayer] = useState<StackLayerPill["id"] | null>(null);
 
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async (force = false) => {
     setLoading(true);
     try {
-      const res = await getExecutiveStackHealthAction(embedToken);
+      const res = await getExecutiveStackHealthAction(
+        embedToken,
+        force ? { force: true } : undefined,
+      );
       if (res.ok) {
         setLayers(res.health.layers);
       } else {
@@ -151,10 +154,13 @@ export default function ExecutiveStackHealthStrip({
           ? `/api/auth/qbo/connect?key=${encodeURIComponent(embedKey)}`
           : "/api/auth/qbo/connect";
         window.open(connectUrl, "ccpatio_qbo_oauth", "popup,width=680,height=780");
+      } else if (actionId === "layer_recheck" || actionId === "layer_reprobe") {
+        onToast("Re-checking live connections…");
+        await refresh(true);
       } else if (actionId === "woo_retest") {
         const res = await testWooConnectionAction();
         onToast(res.ok ? `Connected to ${res.host}` : res.reason);
-        await refresh();
+        await refresh(true);
       } else if (actionId === "woo_copy_diagnostic") {
         const res = await buildWooDiagnosticReportAction();
         if (!res.ok) {
@@ -169,14 +175,15 @@ export default function ExecutiveStackHealthStrip({
         }
       } else if (onDrawerAction) {
         await onDrawerAction(layerId, actionId);
-        // DLQ resolve/archive + QBO verify + re-probe must refresh the pill strip in place.
+        // DLQ resolve/archive + QBO verify + re-check must refresh the pill strip in place.
         if (
           actionId.startsWith("dlq_") ||
           actionId === "layer_reprobe" ||
+          actionId === "layer_recheck" ||
           actionId === "qbo_verify_token" ||
           actionId === "qbo_verify_credentials_pair"
         ) {
-          await refresh();
+          await refresh(true);
         }
       }
     } finally {
@@ -200,6 +207,10 @@ export default function ExecutiveStackHealthStrip({
             key={layer.id}
             type="button"
             data-testid={`stack-layer-${layer.id}`}
+            data-layer-status={layer.status}
+            data-fedex-reason={
+              layer.id === "fedex" ? layer.errorSnippet ?? undefined : undefined
+            }
             title={layer.detail}
             onClick={() => toggleDrawer(layer.id)}
             className={`flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1.5 text-[11px] font-semibold transition hover:brightness-95 ${LAMP_CLASS[layer.status]} ${

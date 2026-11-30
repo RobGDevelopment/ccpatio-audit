@@ -287,7 +287,14 @@ describe("Woo HTML strip + FedEx Amber dims-only", () => {
     );
     expect(actions).toContain("formatFreightDimsHealthDetail");
     expect(actions).toContain("summarizeFreightDimsCensus");
+    expect(actions).toContain("deriveFedExLtlLampStatus");
+    expect(actions).toContain("formatFedExLtlPillLabel");
     expect(actions).toContain("fedex_view_missing_dims");
+    expect(actions).toContain("probeFedExLtlLiveQuote");
+    expect(actions).toContain("layer_recheck");
+    expect(actions).not.toMatch(
+      /rawSnapshotMissingDimsCount\s*>\s*0\s*\?\s*"Degraded"/,
+    );
 
     const census = readFileSync(
       join(process.cwd(), "src/server/ecommerce/freight-dims-census.ts"),
@@ -296,6 +303,9 @@ describe("Woo HTML strip + FedEx Amber dims-only", () => {
     expect(census).toContain("Readiness Warning");
     expect(census).toContain("missing freight dims");
     expect(census).toContain("VIEW CENSUS BREAKDOWN");
+    expect(census).toContain("deriveFedExLtlLampStatus");
+    expect(census).toContain("deriveFedExLtlConnectionLamp");
+    expect(census).toContain("fedex-ltl-connection-status");
 
     const portal = readFileSync(
       join(
@@ -317,6 +327,13 @@ describe("Woo HTML strip + FedEx Amber dims-only", () => {
     );
     expect(strip).toContain("<details");
     expect(strip).toContain("Raw diagnostic");
+    expect(strip).toContain("layer_recheck");
+    expect(strip).toContain(
+      'Healthy: "bg-emerald-50 text-emerald-900 border border-emerald-300"',
+    );
+    expect(strip).toContain(
+      'Degraded: "bg-amber-50 text-amber-950 border border-amber-300"',
+    );
   });
 });
 

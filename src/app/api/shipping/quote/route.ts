@@ -4,6 +4,10 @@
  * Hub LTL palletizer + FedEx Freight (live or deterministic fallback) + showroom
  * pickup rates for WooCommerce checkout (via ccpatio-hub-shipping bridge) and
  * interactive dry-runs in Partner / GHL portals.
+ *
+ * When live FedEx fails, the JSON includes a non-secret `fallbackReason` (and the
+ * LTL rate `meta.fallbackReason`) so operators can tell OAuth (`invalid_client`),
+ * account linkage (`NOT.AUTHORIZED.ERROR`), or payload/endpoint issues apart.
  */
 import { NextResponse } from "next/server";
 import {

@@ -1,20 +1,38 @@
 {
-  "phase_id": "hotfix-wp-plugin-v153-never-parent-variations",
+  "phase_id": "hotfix-live-connection-status-pills-qbo-fedex-woo",
   "base_ref": "HEAD",
-  "blast_radius": 6,
+  "blast_radius": 17,
   "counts": {
-    "files": 6,
-    "tracked": 6,
-    "untracked": 0,
-    "insertions": 39,
-    "deletions": 7
+    "files": 17,
+    "tracked": 14,
+    "untracked": 3,
+    "insertions": 513,
+    "deletions": 105
   },
   "files": [
     {
+      "status": "??",
+      "path": "src/server/ecommerce/fedex-ltl-connection-status.ts",
+      "insertions": 0,
+      "deletions": 0
+    },
+    {
+      "status": "??",
+      "path": "src/server/ecommerce/fedex-ltl-quote-probe.ts",
+      "insertions": 0,
+      "deletions": 0
+    },
+    {
+      "status": "??",
+      "path": "tests/stack-live-connection-status-pills.test.ts",
+      "insertions": 0,
+      "deletions": 0
+    },
+    {
       "status": "M",
       "path": ".cursor/phase.lock",
-      "insertions": 3,
-      "deletions": 2
+      "insertions": 13,
+      "deletions": 44
     },
     {
       "status": "M",
@@ -24,30 +42,82 @@
     },
     {
       "status": "M",
-      "path": "src/server/shipping/woo-shipping-plugin-zip.ts",
-      "insertions": 3,
-      "deletions": 3
-    },
-    {
-      "status": "M",
-      "path": "tests/strike-m1-wp-sync-fix-and-safe-data-hydration.test.ts",
-      "insertions": 21,
+      "path": "src/app/api/shipping/quote/route.ts",
+      "insertions": 4,
       "deletions": 0
     },
     {
       "status": "M",
-      "path": "tests/woo-chunked-variable-sync-and-zip-v13.test.ts",
-      "insertions": 5,
+      "path": "src/app/embed/admin/master-catalog/actions.ts",
+      "insertions": 48,
+      "deletions": 23
+    },
+    {
+      "status": "M",
+      "path": "src/app/embed/admin/master-catalog/ecommerce/EcommerceCertificationPortal.tsx",
+      "insertions": 2,
+      "deletions": 2
+    },
+    {
+      "status": "M",
+      "path": "src/app/embed/admin/master-catalog/ecommerce/ExecutiveStackHealthStrip.tsx",
+      "insertions": 16,
+      "deletions": 5
+    },
+    {
+      "status": "M",
+      "path": "src/lib/freight/fedex-freight.ts",
+      "insertions": 188,
+      "deletions": 9
+    },
+    {
+      "status": "M",
+      "path": "src/server/ecommerce/executive-stack-health.ts",
+      "insertions": 6,
+      "deletions": 1
+    },
+    {
+      "status": "M",
+      "path": "src/server/ecommerce/freight-dims-census.ts",
+      "insertions": 32,
+      "deletions": 0
+    },
+    {
+      "status": "M",
+      "path": "src/server/shipping/woo-checkout-quote.ts",
+      "insertions": 20,
+      "deletions": 5
+    },
+    {
+      "status": "M",
+      "path": "tests/phase13-fedex-freight.test.ts",
+      "insertions": 66,
+      "deletions": 14
+    },
+    {
+      "status": "M",
+      "path": "tests/stack-live-sync-qbo-dlq.test.ts",
+      "insertions": 17,
+      "deletions": 0
+    },
+    {
+      "status": "M",
+      "path": "tests/strike-m1-5-qbo-diagnostics-and-families-ux.test.ts",
+      "insertions": 97,
       "deletions": 0
     },
     {
       "status": "M",
       "path": "tests/woo-shipping-bridge-and-taxjar.test.ts",
-      "insertions": 5,
+      "insertions": 2,
       "deletions": 0
     }
   ],
-  "untracked": [],
-  "file_list_sha256": "3d9a143bb8dd68757f94a8013f5352d190def10ca54ff49f09715b0f4eff2f0a",
+  "untracked": [
+    "src/server/ecommerce/fedex-ltl-connection-status.ts",
+    "src/server/ecommerce/fedex-ltl-quote-probe.ts",
+    "tests/stack-live-connection-status-pills.test.ts"
+  ],
+  "file_list_sha256": "c4438d267cb0960f2620eb4b2a5e5b44c70d96e7afae647825041f10917b49f9",
   "notes": "hotfix-wp-plugin-v153-never-parent-variations: filter -PARENT from pull-feed variations; WP plugin skip+cleanup orphan -PARENT product_variation; bump 1.5.2->1.5.3; strike-m1 vitest+tsc+lint+qa:phase1-build 0."
 }

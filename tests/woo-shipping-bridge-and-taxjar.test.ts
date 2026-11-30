@@ -225,6 +225,8 @@ describe("woo-shipping-bridge-and-taxjar · pallet math + quote", () => {
     expect(ltl.taxable).toBe(true);
     expect(ltl.cost).toBeGreaterThan(0);
     expect(ltl.rateSource).toBe("fallback_zone_matrix");
+    expect(ltl.meta.fallbackReason).toBeTruthy();
+    expect(quote.fallbackReason).toBeTruthy();
     expect(ltl.label).toContain("FedEx LTL");
     expect(ltl.label).toContain("Residential");
     expect(ltl.label).toContain("Liftgate");

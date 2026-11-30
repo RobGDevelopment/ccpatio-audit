@@ -121,18 +121,23 @@ export function probeFailedStackLayers(
       ];
     } else if (id === "qbo") {
       base.actions = [
+        { id: "layer_recheck", label: "Re-check" },
         { id: "qbo_reconnect", label: "Reconnect QuickBooks" },
         { id: "qbo_verify_token", label: "Verify Live QBO Token" },
         { id: "qbo_verify_credentials_pair", label: "Verify QBO Credentials Pair" },
       ];
     } else if (id === "woocommerce") {
       base.actions = [
+        { id: "layer_recheck", label: "Re-check" },
         { id: "woo_retest", label: "Re-Test Connection" },
         { id: "woo_copy_diagnostic", label: "Copy Diagnostic Report for PrimeView" },
         { id: "woo_held_orders", label: "Held Orders" },
       ];
     } else if (id === "fedex") {
-      base.actions = [{ id: "fedex_view_missing_dims", label: "View SKUs Missing Dims →" }];
+      base.actions = [
+        { id: "layer_recheck", label: "Re-check" },
+        { id: "fedex_view_missing_dims", label: "View SKUs Missing Dims →" },
+      ];
     } else if (id === "inngest_dlq") {
       base.actions = [
         { id: "dlq_archive_stale", label: "Resolve / Archive Stale Test Failures" },

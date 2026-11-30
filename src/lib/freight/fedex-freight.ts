@@ -5,13 +5,18 @@
  * not answer with a price we can read, this module throws a typed {@link FedExFreightError}
  * and the caller omits FedEx from the quote. A fabricated rate is never returned.
  *
- * Spec: Shipping/FedEx_Auth_Rate_Blueprint.md and Shipping/FedEx_Developer.md.
+ * Spec: Shipping/FedEx_Auth_Rate_Blueprint.md, Shipping/FedEx_Developer.md, and the live
+ * FedEx Freight Developer Portal (developer.fedexfreight.com):
  *   POST {auth}/am/oauth2/access_token       form: grant_type, client_id, client_secret, scope=fxf-api
  *        sandbox    https://auth-qa.fedexfreight.com/am/oauth2/access_token
  *        production https://auth.fedexfreight.com/am/oauth2/access_token
  *   Keys come from the FedEx FREIGHT developer portal. They are NOT Unified Platform keys:
  *   apis.fedex.com/oauth/token refuses them with HTTP 401.
- *   POST {apiBase}/fxf-external-rate-auth0/fxfgw/rate/getRateQuote
+ *   Rate hosts (canonical):
+ *        sandbox    https://api-preprod.ltl.tech  …/fxfgw-preprod/rate/getRateQuote
+ *        production https://api.ltl.tech          …/fxfgw/rate/getRateQuote
+ *   Legacy aliases `https://apis.fedex.com` and `https://apis.fedexfreight.com` still signal
+ *   production for OAuth routing and are rewritten to `https://api.ltl.tech` for the rate call.
  *
  * Error text from FedEx is never copied into an Error message or a log line. The only
  * provider data that survives is the HTTP status and `errors[].code` tokens.
@@ -27,10 +32,22 @@ export const FEDEX_FREIGHT_PRODUCTION_AUTH_URL =
   "https://auth.fedexfreight.com/am/oauth2/access_token";
 /** The `scope` the Freight gateway requires on every token request, sandbox and production. */
 export const FEDEX_FREIGHT_OAUTH_SCOPE = "fxf-api";
+/** Canonical production rate gateway (Freight Developer Portal). */
+export const FEDEX_FREIGHT_CANONICAL_PRODUCTION_API_BASE = "https://api.ltl.tech";
+/** Canonical sandbox / preprod rate gateway. */
+export const FEDEX_FREIGHT_CANONICAL_SANDBOX_API_BASE = "https://api-preprod.ltl.tech";
+/** Production rate path (fxfgw). Prefer {@link resolveFedExFreightRatePath}. */
 export const FEDEX_FREIGHT_RATE_PATH = "/fxf-external-rate-auth0/fxfgw/rate/getRateQuote";
+/** Sandbox / preprod rate path (fxfgw-preprod). */
+export const FEDEX_FREIGHT_RATE_PATH_SANDBOX =
+  "/fxf-external-rate-auth0/fxfgw-preprod/rate/getRateQuote";
 export const FEDEX_FREIGHT_DEFAULT_SERVICE = "FEDEX_FREIGHT_ECONOMY";
 export const FEDEX_FREIGHT_CARRIER_NAME = "FedEx Freight";
 export const FEDEX_FREIGHT_CARRIER_CODE = "FEDEX_FREIGHT";
+/** FedEx Freight Priority SCAC used by the LTL Rates `carrierCodes` filter. */
+export const FEDEX_FREIGHT_CARRIER_CODE_PRIORITY = "FXFE";
+/** FedEx Freight Economy SCAC used by the LTL Rates `carrierCodes` filter. */
+export const FEDEX_FREIGHT_CARRIER_CODE_ECONOMY = "FXNL";
 
 const TOKEN_SKEW_MS = 60_000;
 const AUTH_TIMEOUT_MS = 15_000;
@@ -97,10 +114,27 @@ function pick(env: Env, ...names: string[]): string {
 
 export type FedExFreightEnvironment = "sandbox" | "production";
 
-/** The production rate gateway host. A production API base selects the Freight PRODUCTION OAuth host. */
-const PRODUCTION_API_HOSTS: ReadonlySet<string> = new Set(["apis.fedex.com"]);
-/** `apis-sandbox.fedex.com`, `*-qa.*`, `*.qa.*`, `*sandbox*`. */
-const SANDBOX_HOST_PATTERN = /sandbox|(^|[.-])qa([.-]|$)/;
+/**
+ * Hosts that select the Freight PRODUCTION OAuth host.
+ * Includes the canonical `api.ltl.tech` gateway plus legacy aliases operators still have in env.
+ */
+const PRODUCTION_API_HOSTS: ReadonlySet<string> = new Set([
+  "api.ltl.tech",
+  "apis.fedex.com",
+  "apis.fedexfreight.com",
+]);
+/** Explicit sandbox / preprod Freight + Unified hosts. */
+const SANDBOX_API_HOSTS: ReadonlySet<string> = new Set([
+  "api-preprod.ltl.tech",
+  "apis-sandbox.fedex.com",
+]);
+/** Legacy Unified / alias hosts rewritten onto the canonical Freight rate gateway. */
+const LEGACY_PRODUCTION_API_HOSTS: ReadonlySet<string> = new Set([
+  "apis.fedex.com",
+  "apis.fedexfreight.com",
+]);
+/** `apis-sandbox.fedex.com`, `*-qa.*`, `*.qa.*`, `*sandbox*`, `*preprod*`. */
+const SANDBOX_HOST_PATTERN = /sandbox|preprod|(^|[.-])qa([.-]|$)/;
 
 /** What the API host says about the environment, or null when the host is not a known FedEx host. */
 function environmentOfApiHost(apiBase: string): FedExFreightEnvironment | null {
@@ -113,14 +147,53 @@ function environmentOfApiHost(apiBase: string): FedExFreightEnvironment | null {
     return null;
   }
   if (PRODUCTION_API_HOSTS.has(host)) return "production";
+  if (SANDBOX_API_HOSTS.has(host)) return "sandbox";
   if (SANDBOX_HOST_PATTERN.test(host)) return "sandbox";
   return null;
 }
 
 /**
+ * Rewrites legacy Unified / alias bases onto the canonical Freight LTL gateway while leaving
+ * custom test hosts (`rates.example.test`) and already-canonical bases untouched.
+ */
+export function normalizeFedExFreightApiBase(
+  apiBase: string,
+  environment: FedExFreightEnvironment,
+): string {
+  const httpsBase = assertHttps(apiBase, "FEDEX_FREIGHT_API_BASE");
+  let host: string;
+  try {
+    host = new URL(httpsBase).hostname.toLowerCase();
+  } catch {
+    return httpsBase;
+  }
+  if (LEGACY_PRODUCTION_API_HOSTS.has(host) || host === "api.ltl.tech") {
+    return FEDEX_FREIGHT_CANONICAL_PRODUCTION_API_BASE;
+  }
+  if (host === "api-preprod.ltl.tech" || host === "apis-sandbox.fedex.com") {
+    return FEDEX_FREIGHT_CANONICAL_SANDBOX_API_BASE;
+  }
+  // Unknown custom hosts keep their configured origin (unit tests, local fakes).
+  if (environment === "production" && PRODUCTION_API_HOSTS.has(host)) {
+    return FEDEX_FREIGHT_CANONICAL_PRODUCTION_API_BASE;
+  }
+  return httpsBase;
+}
+
+/** Production uses `fxfgw`; sandbox / preprod uses `fxfgw-preprod`. */
+export function resolveFedExFreightRatePath(
+  environment: FedExFreightEnvironment,
+): string {
+  return environment === "production"
+    ? FEDEX_FREIGHT_RATE_PATH
+    : FEDEX_FREIGHT_RATE_PATH_SANDBOX;
+}
+
+/**
  * Decides sandbox vs production so credentials can never reach the wrong OAuth host.
  *   1. FEDEX_FREIGHT_ENV ("production" | "sandbox") when set.
- *   2. Otherwise the FEDEX_FREIGHT_API_BASE host: apis.fedex.com is production.
+ *   2. Otherwise the FEDEX_FREIGHT_API_BASE host: api.ltl.tech / apis.fedex.com /
+ *      apis.fedexfreight.com → production; api-preprod.ltl.tech / sandbox hosts → sandbox.
  *   3. Otherwise sandbox.
  * `conflict` is true when FEDEX_FREIGHT_ENV contradicts the API host (for example
  * `sandbox` with apis.fedex.com); {@link readFedExFreightConfig} refuses to run in that state.
@@ -229,7 +302,10 @@ export function readFedExFreightConfig(env: Env = process.env): FedExFreightConf
     ...fedexFreightClientCredentials(env),
     environment: detected.environment,
     authUrl,
-    apiBase: assertHttps(pick(env, "FEDEX_FREIGHT_API_BASE"), "FEDEX_FREIGHT_API_BASE"),
+    apiBase: normalizeFedExFreightApiBase(
+      pick(env, "FEDEX_FREIGHT_API_BASE"),
+      detected.environment,
+    ),
     accountNumber,
     serviceType: pick(env, "FEDEX_FREIGHT_SERVICE_TYPE") || FEDEX_FREIGHT_DEFAULT_SERVICE,
   };
@@ -396,6 +472,17 @@ function positive(value: number, label: string): number {
   return value;
 }
 
+/**
+ * LTL Rates `carrierCodes` filter. Priority → FXFE, Economy → FXNL; unknown service types
+ * rate-shop both so the gateway still has a required carrier list.
+ */
+export function fedexFreightCarrierCodes(serviceType: string): string[] {
+  const upper = serviceType.trim().toUpperCase();
+  if (upper.includes("PRIORITY")) return [FEDEX_FREIGHT_CARRIER_CODE_PRIORITY];
+  if (upper.includes("ECONOMY")) return [FEDEX_FREIGHT_CARRIER_CODE_ECONOMY];
+  return [FEDEX_FREIGHT_CARRIER_CODE_PRIORITY, FEDEX_FREIGHT_CARRIER_CODE_ECONOMY];
+}
+
 /** Carriers bill up, so weight rounds up to 0.1 lb and dimensions up to the next inch. */
 export function buildFedExRateRequest(
   input: FedExRateInput,
@@ -433,6 +520,7 @@ export function buildFedExRateRequest(
       },
       requestedPackageLineItems: lines,
     },
+    carrierCodes: fedexFreightCarrierCodes(config.serviceType),
   };
 }
 
@@ -586,6 +674,96 @@ async function providerCodesFrom(response: Response): Promise<string[]> {
 // Public API
 // ---------------------------------------------------------------------------
 
+/**
+ * Non-secret operator summary for auth / account / endpoint failures.
+ * Never includes secrets, tokens, or FedEx free-text descriptions — only stable codes.
+ */
+export function describeFedExFreightFailure(error: unknown): {
+  stage: "oauth" | "rate" | "config" | "timeout" | "parse" | "unknown";
+  code: string;
+  providerCodes: string[];
+  httpStatus: number | null;
+  summary: string;
+} {
+  if (error instanceof FedExFreightNotConfiguredError) {
+    return {
+      stage: "config",
+      code: error.code,
+      providerCodes: [],
+      httpStatus: null,
+      summary: `Unconfigured · missing ${error.missing.join(", ")}`,
+    };
+  }
+  if (error instanceof FedExFreightError) {
+    const codes = error.providerCodes;
+    const joined = codes.length > 0 ? codes.join(",") : null;
+    if (error.code === "AUTH_FAILED" || codes.includes("invalid_client")) {
+      return {
+        stage: "oauth",
+        code: error.code,
+        providerCodes: codes,
+        httpStatus: error.status,
+        summary: joined
+          ? `OAuth blocker · ${joined}`
+          : `OAuth blocker · AUTH_FAILED${error.status != null ? ` (HTTP ${error.status})` : ""}`,
+      };
+    }
+    if (codes.some((c) => /NOT\.AUTHORIZED/i.test(c))) {
+      return {
+        stage: "rate",
+        code: error.code,
+        providerCodes: codes,
+        httpStatus: error.status,
+        summary: `Account linkage · ${joined}`,
+      };
+    }
+    if (error.code === "TIMEOUT") {
+      return {
+        stage: "timeout",
+        code: error.code,
+        providerCodes: codes,
+        httpStatus: error.status,
+        summary: "Timeout · FedEx Freight did not answer in time",
+      };
+    }
+    if (error.code === "BAD_RESPONSE") {
+      return {
+        stage: "parse",
+        code: error.code,
+        providerCodes: codes,
+        httpStatus: error.status,
+        summary: `Payload/format · BAD_RESPONSE${error.status != null ? ` (HTTP ${error.status})` : ""}`,
+      };
+    }
+    return {
+      stage: "rate",
+      code: error.code,
+      providerCodes: codes,
+      httpStatus: error.status,
+      summary: joined
+        ? `Rate API · ${joined}${error.status != null ? ` (HTTP ${error.status})` : ""}`
+        : `Rate API · ${error.code}${error.status != null ? ` (HTTP ${error.status})` : ""}`,
+    };
+  }
+  const msg = error instanceof Error ? error.message : "";
+  if (/invalid_client/i.test(msg)) {
+    return {
+      stage: "oauth",
+      code: "AUTH_FAILED",
+      providerCodes: ["invalid_client"],
+      httpStatus: null,
+      summary: "OAuth blocker · invalid_client",
+    };
+  }
+  return {
+    stage: "unknown",
+    code: "RATE_FAILED",
+    providerCodes: [],
+    httpStatus: null,
+    summary: "Rate API · unexpected failure",
+  };
+}
+
 /** Every FedEx Freight price for the shipment, cheapest first. Throws a typed error on any failure. */
 export async function getFedExFreightRates(
   input: FedExRateInput,
@@ -595,12 +773,13 @@ export async function getFedExFreightRates(
   const doFetch = deps.fetch ?? fetch;
   const now = deps.now ?? Date.now;
   const payload = JSON.stringify(buildFedExRateRequest(input, config));
+  const ratePath = resolveFedExFreightRatePath(config.environment);
 
   for (let attempt = 0; attempt < 2; attempt += 1) {
     const token = await getAccessToken(config, doFetch, now);
     let response: Response;
     try {
-      response = await doFetch(`${config.apiBase}${FEDEX_FREIGHT_RATE_PATH}`, {
+      response = await doFetch(`${config.apiBase}${ratePath}`, {
         method: "POST",
         headers: {
           authorization: `Bearer ${token}`,

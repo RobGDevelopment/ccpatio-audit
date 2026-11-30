@@ -2,12 +2,17 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  FEDEX_FREIGHT_CANONICAL_PRODUCTION_API_BASE,
+  FEDEX_FREIGHT_CANONICAL_SANDBOX_API_BASE,
   FEDEX_FREIGHT_PRODUCTION_AUTH_URL,
   FEDEX_FREIGHT_RATE_PATH,
+  FEDEX_FREIGHT_RATE_PATH_SANDBOX,
   FEDEX_FREIGHT_SANDBOX_AUTH_URL,
   FedExFreightError,
   FedExFreightNotConfiguredError,
   buildFedExRateRequest,
+  describeFedExFreightFailure,
+  fedexFreightCarrierCodes,
   fedexFreightConfigGaps,
   getFedExFreightQuote,
   getFedExFreightRates,
@@ -147,23 +152,41 @@ describe("FedEx Freight configuration", () => {
     );
   });
 
-  it("routes FEDEX_FREIGHT_API_BASE=https://apis.fedex.com to the production OAuth host", () => {
-    const prod = { ...ENV, FEDEX_FREIGHT_API_BASE: "https://apis.fedex.com" };
-    expect(readFedExFreightConfig(prod)).toMatchObject({
-      environment: "production",
-      authUrl: FEDEX_FREIGHT_PRODUCTION_AUTH_URL,
-      apiBase: "https://apis.fedex.com",
-    });
-    expect(resolveFedExFreightEnvironment({ ...prod, FEDEX_FREIGHT_API_BASE: "https://apis.fedex.com/" })).toBe(
+  it("routes apis.fedex.com / apis.fedexfreight.com / api.ltl.tech to production OAuth + canonical rate host", () => {
+    for (const base of [
+      "https://apis.fedex.com",
+      "https://apis.fedexfreight.com",
+      "https://api.ltl.tech",
+    ]) {
+      const prod = { ...ENV, FEDEX_FREIGHT_API_BASE: base };
+      expect(readFedExFreightConfig(prod)).toMatchObject({
+        environment: "production",
+        authUrl: FEDEX_FREIGHT_PRODUCTION_AUTH_URL,
+        apiBase: FEDEX_FREIGHT_CANONICAL_PRODUCTION_API_BASE,
+      });
+    }
+    expect(resolveFedExFreightEnvironment({ ...ENV, FEDEX_FREIGHT_API_BASE: "https://apis.fedex.com/" })).toBe(
       "production",
     );
-    // The parcel sandbox host stays on the QA auth server.
     expect(
       readFedExFreightConfig({ ...ENV, FEDEX_FREIGHT_API_BASE: "https://apis-sandbox.fedex.com" }),
-    ).toMatchObject({ environment: "sandbox", authUrl: FEDEX_FREIGHT_SANDBOX_AUTH_URL });
-    // An explicit override still wins for the auth URL.
+    ).toMatchObject({
+      environment: "sandbox",
+      authUrl: FEDEX_FREIGHT_SANDBOX_AUTH_URL,
+      apiBase: FEDEX_FREIGHT_CANONICAL_SANDBOX_API_BASE,
+    });
     expect(
-      readFedExFreightConfig({ ...prod, FEDEX_FREIGHT_AUTH_URL: "https://auth.override.test/token" }).authUrl,
+      readFedExFreightConfig({ ...ENV, FEDEX_FREIGHT_API_BASE: "https://api-preprod.ltl.tech" }),
+    ).toMatchObject({
+      environment: "sandbox",
+      apiBase: FEDEX_FREIGHT_CANONICAL_SANDBOX_API_BASE,
+    });
+    expect(
+      readFedExFreightConfig({
+        ...ENV,
+        FEDEX_FREIGHT_API_BASE: "https://apis.fedex.com",
+        FEDEX_FREIGHT_AUTH_URL: "https://auth.override.test/token",
+      }).authUrl,
     ).toBe("https://auth.override.test/token");
   });
 
@@ -206,7 +229,7 @@ describe("FedEx Freight configuration", () => {
     // Freight-portal keys: Freight production OAuth host, never the Unified apis.fedex.com/oauth/token.
     expect(FEDEX_FREIGHT_PRODUCTION_AUTH_URL).toBe("https://auth.fedexfreight.com/am/oauth2/access_token");
     expect(calls[0]).toBe("https://auth.fedexfreight.com/am/oauth2/access_token");
-    expect(calls[1]).toBe(`https://apis.fedex.com${FEDEX_FREIGHT_RATE_PATH}`);
+    expect(calls[1]).toBe(`${FEDEX_FREIGHT_CANONICAL_PRODUCTION_API_BASE}${FEDEX_FREIGHT_RATE_PATH}`);
     expect(calls.some((url) => url.includes("/oauth/token"))).toBe(false);
     // The Freight gateway requires scope=fxf-api on the PRODUCTION token request too.
     expect(Object.fromEntries(new URLSearchParams(authBody))).toEqual({
@@ -270,9 +293,12 @@ describe("FedEx request mapping", () => {
       serviceType: "FEDEX_FREIGHT_ECONOMY",
     }) as {
       accountNumber: { value: string };
+      carrierCodes: string[];
       freightRequestedShipment: Record<string, unknown>;
     };
     expect(body.accountNumber).toEqual({ value: "123456789" });
+    expect(body.carrierCodes).toEqual(["FXNL"]);
+    expect(fedexFreightCarrierCodes("FEDEX_FREIGHT_PRIORITY")).toEqual(["FXFE"]);
     expect(body.freightRequestedShipment).toMatchObject({
       serviceType: "FEDEX_FREIGHT_ECONOMY",
       packagingType: "PALLET",
@@ -286,6 +312,32 @@ describe("FedEx request mapping", () => {
           freightClass: "CLASS_175",
         },
       ],
+    });
+  });
+
+  it("summarizes OAuth vs account-linkage failures without leaking secrets", () => {
+    expect(
+      describeFedExFreightFailure(
+        new FedExFreightError("AUTH_FAILED", "FedEx Freight sign-in was refused (HTTP 400).", {
+          status: 400,
+          providerCodes: ["invalid_client"],
+        }),
+      ),
+    ).toMatchObject({
+      stage: "oauth",
+      summary: "OAuth blocker · invalid_client",
+      providerCodes: ["invalid_client"],
+    });
+    expect(
+      describeFedExFreightFailure(
+        new FedExFreightError("RATE_FAILED", "FedEx Freight rating was refused (HTTP 403).", {
+          status: 403,
+          providerCodes: ["NOT.AUTHORIZED.ERROR"],
+        }),
+      ),
+    ).toMatchObject({
+      stage: "rate",
+      summary: "Account linkage · NOT.AUTHORIZED.ERROR",
     });
   });
 
@@ -314,7 +366,7 @@ describe("FedEx OAuth + Rate Freight (mocked transport)", () => {
       scope: "fxf-api",
     });
 
-    expect(rate!.url).toBe(`https://rates.example.test${FEDEX_FREIGHT_RATE_PATH}`);
+    expect(rate!.url).toBe(`https://rates.example.test${FEDEX_FREIGHT_RATE_PATH_SANDBOX}`);
     const headers = rate!.init.headers as Record<string, string>;
     expect(headers.authorization).toBe("Bearer tok-1");
     expect(headers["x-client-id"]).toBe("client-id-123");

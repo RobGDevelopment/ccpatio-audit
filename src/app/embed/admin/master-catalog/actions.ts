@@ -131,7 +131,6 @@ import {
   type StackLayerPill,
 } from "@/server/ecommerce/executive-stack-health";
 import { pingGhl, readDlqSnapshot } from "@/server/mission-control/health-probes";
-import { isFedExFreightConfigured } from "@/lib/freight/fedex-freight";
 import {
   filterExistingFacingChildren,
   pickGroupedSkuRow,
@@ -144,6 +143,8 @@ import {
   type SurfaceProfile,
 } from "@/server/ecommerce/portal-readiness";
 import {
+  deriveFedExLtlLampStatus,
+  formatFedExLtlPillLabel,
   formatFreightDimsHealthDetail,
   summarizeFreightDimsCensus,
 } from "@/server/ecommerce/freight-dims-census";
@@ -5971,10 +5972,22 @@ export async function runPortalStagingPush(input: {
 /** Seven-layer Executive Control Center health strip (read-only probes). */
 export async function getExecutiveStackHealthAction(
   embedToken?: string | null,
+  options?: { force?: boolean },
 ): Promise<{ ok: true; health: ExecutiveStackHealth } | { ok: false; error: string }> {
   const session = await resolvePortalSession(embedToken);
   if (!session) return { ok: false, error: "Unauthorized embed session." };
   try {
+    const force = options?.force === true;
+    if (force) {
+      const { clearQboLiveProbeCache } = await import(
+        "@/server/integrations/qbo/live-token-probe"
+      );
+      const { clearFedExLtlQuoteProbeCache } = await import(
+        "@/server/ecommerce/fedex-ltl-quote-probe"
+      );
+      clearQboLiveProbeCache();
+      clearFedExLtlQuoteProbeCache();
+    }
     const checkedAt = new Date().toISOString();
     const qboLedgerMode = (process.env.QBO_LEDGER_MODE ?? "log").trim() || "log";
     const { getSystemHealthSnapshot } = await import("@/server/ops/keepalive");
@@ -6101,7 +6114,7 @@ export async function getExecutiveStackHealthAction(
     const { probeLiveQboToken } = await import(
       "@/server/integrations/qbo/live-token-probe"
     );
-    const qboProbe = await probeLiveQboToken();
+    const qboProbe = await probeLiveQboToken({ force });
     const { getSanitizedQboConfig } = await import("@/server/integrations/qbo/oauth");
     const qboCfg = getSanitizedQboConfig(process.env);
     const qboLayer: StackLayerPill = {
@@ -6110,6 +6123,7 @@ export async function getExecutiveStackHealthAction(
       status: qboProbe.status,
       detail: `${qboProbe.detail} · QBO_LEDGER_MODE=${qboLedgerMode} (read-only) · secretSha256Prefix8=${qboCfg.secretSha256Prefix8 || "n/a"}`,
       actions: [
+        { id: "layer_recheck", label: "Re-check" },
         { id: "qbo_reconnect", label: "Reconnect QuickBooks" },
         { id: "qbo_verify_token", label: "Verify Live QBO Token" },
         { id: "qbo_verify_credentials_pair", label: "Verify QBO Credentials Pair" },
@@ -6125,6 +6139,7 @@ export async function getExecutiveStackHealthAction(
             status: "Healthy",
             detail: `Connected to ${wooProbe.host}`,
             actions: [
+              { id: "layer_recheck", label: "Re-check" },
               { id: "woo_retest", label: "Re-Test Connection" },
               { id: "woo_held_orders", label: "Held Orders" },
             ],
@@ -6137,6 +6152,7 @@ export async function getExecutiveStackHealthAction(
             detail: wooProbe.reason.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim(),
             errorSnippet: wooProbe.rawBody ?? wooProbe.snippet ?? null,
             actions: [
+              { id: "layer_recheck", label: "Re-check" },
               { id: "woo_retest", label: "Re-Test Connection" },
               ...(wooProbe.diagnosticReport
                 ? [{ id: "woo_copy_diagnostic", label: "Copy Diagnostic Report for PrimeView" }]
@@ -6165,7 +6181,11 @@ export async function getExecutiveStackHealthAction(
       actions: [{ id: "layer_reprobe", label: "Re-Probe" }],
     };
 
-    const fedexConfigured = isFedExFreightConfigured();
+    const { probeFedExLtlLiveQuote } = await import(
+      "@/server/ecommerce/fedex-ltl-quote-probe"
+    );
+    const fedexQuoteProbe = await probeFedExLtlLiveQuote({ force });
+    const fedexConfigured = fedexQuoteProbe.fedexConfigured;
     // Secondary census: raw/unmapped catalog rows missing ship profiles (historical ~1998).
     const [rawDimsRow] = await db
       .select({
@@ -6257,28 +6277,33 @@ export async function getExecutiveStackHealthAction(
     });
     const missingDimsSkuCount = dimsCensus.storefrontMissingCount;
 
-    // Credentials healthy + only catalog dims missing → Amber (Readiness Warning), not Red.
+    // Live quote probe drives connection color; dims census stays secondary in detail.
+    // Raw snapshot totals never color the pill.
     const fedexLayer: StackLayerPill = {
       id: "fedex",
-      label: "FedEx LTL",
-      status: fedexConfigured
-        ? missingDimsSkuCount > 0
-          ? "Degraded"
-          : rawSnapshotMissingDimsCount > 0
-            ? "Degraded"
-            : "Healthy"
-        : "Action Required",
-      detail: fedexConfigured
-        ? formatFreightDimsHealthDetail(dimsCensus)
-        : "FedEx Freight credentials incomplete — Action Required",
-      actions: fedexConfigured
-        ? [
-            {
-              id: "fedex_view_missing_dims",
-              label: dimsCensus.censusBreakdownCta,
-            },
-          ]
-        : undefined,
+      label: formatFedExLtlPillLabel(missingDimsSkuCount),
+      status: deriveFedExLtlLampStatus({
+        quoteProbe: fedexQuoteProbe.kind,
+        fedexConfigured,
+        storefrontMissingCount: missingDimsSkuCount,
+      }),
+      detail: [
+        fedexQuoteProbe.detail,
+        fedexQuoteProbe.rateSource
+          ? `rateSource=${fedexQuoteProbe.rateSource}`
+          : null,
+        formatFreightDimsHealthDetail(dimsCensus),
+      ]
+        .filter(Boolean)
+        .join(" · "),
+      errorSnippet: fedexQuoteProbe.fallbackReason ?? null,
+      actions: [
+        { id: "layer_recheck", label: "Re-check" },
+        {
+          id: "fedex_view_missing_dims",
+          label: dimsCensus.censusBreakdownCta,
+        },
+      ],
     };
 
     const dlqLamp =

@@ -5,6 +5,11 @@
  */
 
 import { freightDimsBadge } from "@/server/ecommerce/portal-readiness";
+import type { StackLampStatus } from "@/server/ecommerce/executive-stack-health";
+import {
+  deriveFedExLtlConnectionLamp,
+  type FedExLtlQuoteProbeKind,
+} from "@/server/ecommerce/fedex-ltl-connection-status";
 
 export type FreightDimsCensusSku = {
   globalSku: string;
@@ -30,6 +35,33 @@ export type FreightDimsCensusSummary = {
   secondaryLabel: string;
   censusBreakdownCta: string;
 };
+
+/**
+ * FedEx LTL pill lamp:
+ * - live quote + storefrontMissingCount===0 → Healthy (green)
+ * - fallback / $395 / unconfigured OR live+missing dims → Degraded (amber)
+ * - hard auth/disconnect → Action Required (red)
+ * Raw Katana/snapshot unmapped totals never drive color.
+ */
+export function deriveFedExLtlLampStatus(input: {
+  fedexConfigured?: boolean;
+  quoteProbe?: FedExLtlQuoteProbeKind;
+  storefrontMissingCount: number;
+}): StackLampStatus {
+  const quoteProbe: FedExLtlQuoteProbeKind =
+    input.quoteProbe ??
+    (input.fedexConfigured === false ? "unconfigured" : "live");
+  return deriveFedExLtlConnectionLamp({
+    quoteProbe,
+    storefrontMissingCount: input.storefrontMissingCount,
+  });
+}
+
+/** Compact top-bar label — keeps the primary storefront missing count visible. */
+export function formatFedExLtlPillLabel(storefrontMissingCount: number): string {
+  const n = Math.max(0, Math.floor(Number(storefrontMissingCount) || 0));
+  return `FedEx LTL (${n})`;
+}
 
 /** Same completeness rule as the storefront `Missing Build/Crate Dims` filter. */
 export function storefrontMissingFreightDims(

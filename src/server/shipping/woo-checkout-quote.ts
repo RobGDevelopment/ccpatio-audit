@@ -9,6 +9,7 @@ import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import { inArray, or } from "drizzle-orm";
 import {
   FedExFreightError,
+  describeFedExFreightFailure,
   getFedExFreightQuote,
   isFedExFreightConfigured,
   type FedExDeps,
@@ -291,6 +292,8 @@ export type ShippingQuoteResult = {
     parcelItemCount: number;
   };
   rates: ShippingRateOption[];
+  /** Non-secret FedEx blocker when LTL used zone-matrix fallback. */
+  fallbackReason?: string | null;
 };
 
 export type CatalogDimRow = {
@@ -866,9 +869,11 @@ async function rateFedExOrFallback(input: {
   cost: number;
   estimatedTransitDays: number | null;
   rateSource: "fedex_ltl_live" | "fallback_zone_matrix";
+  /** Non-secret blocker when live rating failed / was skipped. */
+  fallbackReason: string | null;
 }> {
   const totalWeightLbs = input.pallets.reduce((s, p) => s + p.totalWeightLb, 0);
-  const fallback = () => {
+  const fallback = (fallbackReason: string | null) => {
     const f = computeFallbackLtlRate({
       state: input.state,
       palletCount: input.pallets.length,
@@ -878,13 +883,18 @@ async function rateFedExOrFallback(input: {
       cost: f.cost,
       estimatedTransitDays: f.estimatedTransitDays,
       rateSource: "fallback_zone_matrix" as const,
+      fallbackReason,
     };
   };
 
-  if (input.deps.forceFallback) return fallback();
+  if (input.deps.forceFallback) {
+    return fallback("Forced · forceFallback=true");
+  }
 
   const env = input.deps.fedex?.env ?? process.env;
-  if (!isFedExFreightConfigured(env)) return fallback();
+  if (!isFedExFreightConfigured(env)) {
+    return fallback("Config · FedEx Freight credentials incomplete");
+  }
 
   try {
     const quotePromise = getFedExFreightQuote(
@@ -920,9 +930,10 @@ async function rateFedExOrFallback(input: {
       cost: round2(timed.rate + accessorialUplift),
       estimatedTransitDays: timed.days,
       rateSource: "fedex_ltl_live",
+      fallbackReason: null,
     };
-  } catch {
-    return fallback();
+  } catch (error: unknown) {
+    return fallback(describeFedExFreightFailure(error).summary);
   }
 }
 
@@ -1002,6 +1013,9 @@ export async function buildWooCheckoutQuote(
         liftgate: true,
         palletCount: pallets.length,
         totalWeightLbs,
+        ...(fedex.fallbackReason
+          ? { fallbackReason: fedex.fallbackReason }
+          : {}),
       },
     },
     ...buildPickupRates(),
@@ -1027,6 +1041,7 @@ export async function buildWooCheckoutQuote(
       parcelItemCount,
     },
     rates,
+    ...(fedex.fallbackReason ? { fallbackReason: fedex.fallbackReason } : {}),
   };
 }
 

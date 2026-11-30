@@ -12,6 +12,8 @@ import {
 } from "@/server/integrations/qbo/oauth";
 import { renderQboOAuthFailureHtml } from "@/server/integrations/qbo/oauth-callback-html";
 import {
+  deriveFedExLtlLampStatus,
+  formatFedExLtlPillLabel,
   formatFreightDimsHealthDetail,
   storefrontMissingFreightDims,
   summarizeFreightDimsCensus,
@@ -217,6 +219,101 @@ describe("Freight census vs storefront filter alignment", () => {
     expect(summary.storefrontMissingCount).toBe(0);
     expect(summary.rawSnapshotMissingCount).toBe(1998);
     expect(summary.primaryLabel).toMatch(/complete on storefront/i);
+  });
+
+  it("FedEx LTL pill is Healthy (non-amber) when storefrontMissingCount===0 even if raw snapshot > 0", () => {
+    expect(
+      deriveFedExLtlLampStatus({
+        fedexConfigured: true,
+        storefrontMissingCount: 0,
+      }),
+    ).toBe("Healthy");
+    expect(formatFedExLtlPillLabel(0)).toBe("FedEx LTL (0)");
+
+    // Raw/unmapped census must NOT flip the lamp amber.
+    const summary = summarizeFreightDimsCensus({
+      storefrontRows: [
+        {
+          globalSku: "FIN-READY",
+          hubWeight: 50,
+          hubLength: 40,
+          hubDepth: 20,
+          hubHeight: 15,
+        },
+      ],
+      rawSnapshotMissingCount: 1998,
+    });
+    expect(summary.storefrontMissingCount).toBe(0);
+    expect(summary.rawSnapshotMissingCount).toBe(1998);
+    expect(
+      deriveFedExLtlLampStatus({
+        fedexConfigured: true,
+        storefrontMissingCount: summary.storefrontMissingCount,
+      }),
+    ).toBe("Healthy");
+  });
+
+  it("FedEx LTL pill is Degraded (amber) when storefrontMissingCount > 0", () => {
+    expect(
+      deriveFedExLtlLampStatus({
+        fedexConfigured: true,
+        quoteProbe: "live",
+        storefrontMissingCount: 2,
+      }),
+    ).toBe("Degraded");
+    expect(formatFedExLtlPillLabel(2)).toBe("FedEx LTL (2)");
+    // Unconfigured → amber ($395 emergency fallback), not red.
+    expect(
+      deriveFedExLtlLampStatus({
+        fedexConfigured: false,
+        storefrontMissingCount: 0,
+      }),
+    ).toBe("Degraded");
+  });
+
+  it("Executive strip maps Healthy→emerald and Degraded→amber; census panel keeps Storefront missing: 0", () => {
+    const strip = fs.readFileSync(
+      path.join(
+        process.cwd(),
+        "src/app/embed/admin/master-catalog/ecommerce/ExecutiveStackHealthStrip.tsx",
+      ),
+      "utf8",
+    );
+    expect(strip).toContain(
+      'Healthy: "bg-emerald-50 text-emerald-900 border border-emerald-300"',
+    );
+    expect(strip).toContain(
+      'Degraded: "bg-amber-50 text-amber-950 border border-amber-300"',
+    );
+    expect(strip).not.toMatch(/Healthy:\s*"bg-amber/);
+    expect(strip).toContain("layer_recheck");
+    expect(strip).toContain("Re-checking live connections");
+
+    const actions = fs.readFileSync(
+      path.join(
+        process.cwd(),
+        "src/app/embed/admin/master-catalog/actions.ts",
+      ),
+      "utf8",
+    );
+    expect(actions).toContain("deriveFedExLtlLampStatus");
+    expect(actions).toContain("formatFedExLtlPillLabel");
+    expect(actions).toContain("probeFedExLtlLiveQuote");
+    expect(actions).toContain("layer_recheck");
+    // Regression: raw snapshot must not gate pill status.
+    expect(actions).not.toMatch(
+      /rawSnapshotMissingDimsCount\s*>\s*0\s*\?\s*"Degraded"/,
+    );
+
+    const panel = fs.readFileSync(
+      path.join(
+        process.cwd(),
+        "src/app/embed/admin/master-catalog/ecommerce/FreightDimsCensusPanel.tsx",
+      ),
+      "utf8",
+    );
+    expect(panel).toContain("Storefront missing:");
+    expect(panel).toContain("storefrontMissingSkus.length");
   });
 });
 

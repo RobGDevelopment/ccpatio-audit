@@ -1149,8 +1149,8 @@ export default function EcommerceCertificationPortal({
           if (refresh.ok) setDlqRows(refresh.rows);
           else setDlqRows((prev) => prev.filter((r) => r.id !== id));
         }
-      } else if (actionId === "layer_reprobe") {
-        onToast("Re-probing…");
+      } else if (actionId === "layer_reprobe" || actionId === "layer_recheck") {
+        onToast("Re-checking live connections…");
       }
     },
     [onToast, listings, embedToken],
