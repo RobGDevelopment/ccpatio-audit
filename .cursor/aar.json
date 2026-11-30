@@ -1,127 +1,24 @@
 {
-  "phase_id": "hotfix-single-sku-parent-dedupe-v155",
-  "base_ref": "HEAD",
-  "blast_radius": 18,
-  "counts": {
-    "files": 18,
-    "tracked": 17,
-    "untracked": 1,
-    "insertions": 328,
-    "deletions": 74
+  "phase_id": "hotfix-catalog-save-ironwood-slide-addons",
+  "completed_at": "2026-11-30T17:40:00.000Z",
+  "verdict": "PASS_TARGETED",
+  "summary": "Fixed logistics_profiles upsert missing katana_variant_id; sanitized portal action SQL toasts; added Ironwood Accents ($100/arm) + Slide Table Upgrade add-ons with resolve/serialization.",
+  "tests": {
+    "vitest": "18 passed (catalog-save-ironwood-slide-addons + mia-addons)",
+    "tsc": 0,
+    "lint": 0,
+    "qa_lifecycle": "phase1_build_ok; phase2 blocked by stale port 3000"
   },
-  "files": [
-    {
-      "status": "??",
-      "path": "tests/single-sku-parent-dedupe-v155.test.ts",
-      "insertions": 0,
-      "deletions": 0
-    },
-    {
-      "status": "M",
-      "path": ".cursor/phase.lock",
-      "insertions": 21,
-      "deletions": 6
-    },
-    {
-      "status": "M",
-      "path": ".cursor/session-stamp.json",
-      "insertions": 2,
-      "deletions": 2
-    },
-    {
-      "status": "M",
-      "path": "BUILD_PLAN.md",
-      "insertions": 16,
-      "deletions": 13
-    },
-    {
-      "status": "M",
-      "path": "src/app/embed/admin/master-catalog/ecommerce/EcommerceCertificationPortal.tsx",
-      "insertions": 2,
-      "deletions": 2
-    },
-    {
-      "status": "M",
-      "path": "src/app/partner/primeview-handoff/PartnerHandoffClient.tsx",
-      "insertions": 1,
-      "deletions": 1
-    },
-    {
-      "status": "M",
-      "path": "src/components/shipping/ShippingTaxjarConsole.tsx",
-      "insertions": 3,
-      "deletions": 3
-    },
-    {
-      "status": "M",
-      "path": "src/server/ecommerce/woo-pull-feed.ts",
-      "insertions": 6,
-      "deletions": 1
-    },
-    {
-      "status": "M",
-      "path": "src/server/ecommerce/woo-store-provisioner.ts",
-      "insertions": 1,
-      "deletions": 1
-    },
-    {
-      "status": "M",
-      "path": "src/server/shipping/woo-shipping-plugin-zip.ts",
-      "insertions": 201,
-      "deletions": 15
-    },
-    {
-      "status": "M",
-      "path": "src/server/woocommerce/woo-catalog-sync.ts",
-      "insertions": 50,
-      "deletions": 8
-    },
-    {
-      "status": "M",
-      "path": "tests/finishes-32-ready-resolve-ghost-conflicts-and-woo-pill.test.ts",
-      "insertions": 1,
-      "deletions": 1
-    },
-    {
-      "status": "M",
-      "path": "tests/mia-addons-woo-waf-and-db-stability.test.ts",
-      "insertions": 4,
-      "deletions": 4
-    },
-    {
-      "status": "M",
-      "path": "tests/qbo-permanent-fix-zero-touch-katana-and-prelaunch-p0s.test.ts",
-      "insertions": 4,
-      "deletions": 4
-    },
-    {
-      "status": "M",
-      "path": "tests/strike-m1-5-qbo-diagnostics-and-families-ux.test.ts",
-      "insertions": 1,
-      "deletions": 1
-    },
-    {
-      "status": "M",
-      "path": "tests/strike-m1-wp-sync-fix-and-safe-data-hydration.test.ts",
-      "insertions": 11,
-      "deletions": 8
-    },
-    {
-      "status": "M",
-      "path": "tests/ultraleather-32-and-woo-var-parity.test.ts",
-      "insertions": 1,
-      "deletions": 1
-    },
-    {
-      "status": "M",
-      "path": "tests/woo-chunked-variable-sync-and-zip-v13.test.ts",
-      "insertions": 3,
-      "deletions": 3
-    }
-  ],
-  "untracked": [
-    "tests/single-sku-parent-dedupe-v155.test.ts"
-  ],
-  "file_list_sha256": "fd341752ca26f0d5fbed54d5586b5a7049b92e170a60e9b720dc282a53a264c3",
-  "notes": "hotfix-wp-plugin-v153-never-parent-variations: filter -PARENT from pull-feed variations; WP plugin skip+cleanup orphan -PARENT product_variation; bump 1.5.2->1.5.3; strike-m1 vitest+tsc+lint+qa:phase1-build 0."
+  "files_changed": [
+    "src/server/ecommerce/storefront-addons.ts",
+    "src/server/ecommerce/portal-action-errors.ts",
+    "src/server/ecommerce/woo-pull-feed.ts",
+    "src/server/db/schema.ts",
+    "src/server/db/migrations/0070_ironwood_slide_table_addons.sql",
+    "src/app/embed/admin/master-catalog/actions.ts",
+    "src/app/embed/admin/master-catalog/ecommerce/PortalProductDrawer.tsx",
+    "src/app/embed/admin/master-catalog/ecommerce/EcommerceCertificationPortal.tsx",
+    "tests/catalog-save-ironwood-slide-addons.test.ts",
+    "tests/mia-addons-woo-waf-and-db-stability.test.ts"
+  ]
 }

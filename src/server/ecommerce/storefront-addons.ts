@@ -13,11 +13,31 @@ export const STOREFRONT_ADDON_ARCHETYPES = [
 
 export type StorefrontAddonArchetype = (typeof STOREFRONT_ADDON_ARCHETYPES)[number];
 
+export const STOREFRONT_ADDON_PRICING_MODES = ["flat", "per_arm"] as const;
+export type StorefrontAddonPricingMode = (typeof STOREFRONT_ADDON_PRICING_MODES)[number];
+
+/** Canonical Ironwood Accents add-on (Katana SO SKU) — unit price $100 × arm count. */
+export const IRONWOOD_ACCENTS_ADDON_SKU = "FIN-ESY-MIS-ADDIRONWOOD";
+export const IRONWOOD_ACCENTS_UNIT_PRICE_USD = 100;
+
+/** Slide Table Upgrade — flat optional add-on. */
+export const SLIDE_TABLE_UPGRADE_ADDON_SKU = "ADD-SLD-TBL";
+export const SLIDE_TABLE_UPGRADE_PRICE_USD = 250;
+
+/** Opt-in add-ons: available for assignment but never auto-enabled by archetype defaults. */
+const OPT_IN_ONLY_ADDON_SKUS = new Set<string>([
+  IRONWOOD_ACCENTS_ADDON_SKU,
+  SLIDE_TABLE_UPGRADE_ADDON_SKU,
+  "ADD-IRN-ACC",
+]);
+
 export type StorefrontAddonView = {
   addonSku: string;
   displayName: string;
   description: string;
   priceDelta: number;
+  /** Unit pricing mode. `per_arm` multiplies unit price by product arm count at resolve time. Defaults to flat / SKU heuristic when omitted. */
+  pricingMode?: StorefrontAddonPricingMode;
   applicableArchetypes: string[];
   katanaVariantId: number | null;
   katanaMatchedSku: string | null;
@@ -38,10 +58,22 @@ export type ResolvedStorefrontAddon = {
   addonSku: string;
   label: string;
   description: string;
+  /** Line total charged on the storefront (unit × qty for per_arm). */
   priceDelta: number;
+  /** Catalog / override unit price before qty multiply. */
+  unitPrice: number;
+  /** 1 for flat; arm count for per_arm. */
+  qty: number;
+  pricingMode: StorefrontAddonPricingMode;
   weightLb: number;
   katanaVariantId: number | null;
   katanaSku: string | null;
+};
+
+export type ResolveAddonContext = {
+  globalSku?: string | null;
+  /** Explicit arm count override; when omitted, derived from `globalSku` when possible. */
+  armCount?: number | null;
 };
 
 /** Map product archetype / SKU / name onto one of the 5 add-on archetype buckets (or null for standalone pillows). */
@@ -71,12 +103,83 @@ export function normalizeArchetypeForAddons(
   return null;
 }
 
+/**
+ * Arm count from Hub / factory SKU grammar (aligned with level2-bom):
+ *   ARMLESS / NOARM / -ARM- / token A → 0
+ *   LS / RS / LAF / RAF → 1
+ *   else → 2
+ */
+export function armCountForAddonPricing(sku: string | null | undefined): number {
+  const n = String(sku ?? "")
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  if (!n) return 0;
+  if (n.includes("ARMLESS") || n.includes("NOARM") || n.includes("-ARM-")) return 0;
+  const tokens = n.split("-").filter(Boolean);
+  const role = new Set(["FRAME", "BASE", "TOP", "CUSH", "CUSHION", "FABRIC", "POWDER"]);
+  const meaningful = tokens.filter((t) => !role.has(t));
+  if (meaningful.includes("A") || meaningful.includes("NOARM")) return 0;
+  if (meaningful.some((t) => t === "LS" || t === "RS" || t === "LAF" || t === "RAF")) return 1;
+  return 2;
+}
+
+export function normalizePricingMode(
+  raw: string | null | undefined,
+  addonSku?: string | null,
+): StorefrontAddonPricingMode {
+  const mode = String(raw ?? "")
+    .trim()
+    .toLowerCase();
+  if (mode === "per_arm" || mode === "flat") return mode;
+  const sku = String(addonSku ?? "")
+    .trim()
+    .toUpperCase();
+  if (sku === IRONWOOD_ACCENTS_ADDON_SKU || sku === "ADD-IRN-ACC") return "per_arm";
+  return "flat";
+}
+
+export function isOptInOnlyAddon(addonSku: string): boolean {
+  return OPT_IN_ONLY_ADDON_SKUS.has(addonSku.trim().toUpperCase());
+}
+
+/** Compute line total for an add-on given unit price + pricing mode + arm count. */
+export function computeAddonLinePrice(input: {
+  unitPrice: number;
+  pricingMode: StorefrontAddonPricingMode;
+  armCount: number;
+}): { unitPrice: number; qty: number; priceDelta: number } {
+  const unitPrice = Math.round(Math.max(0, Number(input.unitPrice) || 0) * 100) / 100;
+  if (input.pricingMode === "per_arm") {
+    const qty = Math.max(0, Math.floor(Number(input.armCount) || 0));
+    return {
+      unitPrice,
+      qty,
+      priceDelta: Math.round(unitPrice * qty * 100) / 100,
+    };
+  }
+  return { unitPrice, qty: 1, priceDelta: unitPrice };
+}
+
+/** Operator-facing price suffix, e.g. "(+$100.00 / arm)" or "(+$250.00)". */
+export function formatAddonPriceLabel(
+  unitPrice: number,
+  pricingMode: StorefrontAddonPricingMode,
+): string {
+  const dollars = `+$${unitPrice.toFixed(2)}`;
+  if (pricingMode === "per_arm") return `(${dollars} / arm)`;
+  return `(${dollars})`;
+}
+
 /** Deterministic parcel weight (lb) used when Woo shipping quotes include physical add-ons. */
 export function estimateAddonWeightLb(addonSku: string): number {
   const upper = addonSku.trim().toUpperCase();
   if (upper === "ADD-QDR-COR") return 0;
   if (upper === "ADD-UMB-BAS") return 55;
   if (upper === "ADD-PRO-COV") return 8;
+  if (upper === IRONWOOD_ACCENTS_ADDON_SKU || upper === "ADD-IRN-ACC") return 3;
+  if (upper === SLIDE_TABLE_UPGRADE_ADDON_SKU) return 12;
   if (/^FIN-(SQB|LMB|CAB)-/.test(upper)) return 4;
   return 5;
 }
@@ -89,7 +192,12 @@ export function computeDefaultAssignedAddons(
   const norm = normalizeArchetypeForAddons(input.archetype, input.globalSku, input.productName);
   if (!norm) return [];
   return [...catalogAddons]
-    .filter((a) => a.isActive && a.applicableArchetypes.includes(norm))
+    .filter(
+      (a) =>
+        a.isActive &&
+        a.applicableArchetypes.includes(norm) &&
+        !isOptInOnlyAddon(a.addonSku),
+    )
     .sort((a, b) => a.sortOrder - b.sortOrder)
     .map((a) => ({ addonSku: a.addonSku, enabled: true, priceOverride: null }));
 }
@@ -98,12 +206,17 @@ export function computeDefaultAssignedAddons(
 export function resolveListingStorefrontAddons(
   assignedAddons: readonly AssignedAddonEntry[] | null | undefined,
   catalogAddons: readonly StorefrontAddonView[],
+  context?: ResolveAddonContext,
 ): ResolvedStorefrontAddon[] {
   const catalogBySku = new Map(
     catalogAddons
       .filter((a) => a.isActive)
       .map((a) => [a.addonSku.trim().toUpperCase(), a] as const),
   );
+  const armCount =
+    context?.armCount != null && Number.isFinite(Number(context.armCount))
+      ? Math.max(0, Math.floor(Number(context.armCount)))
+      : armCountForAddonPricing(context?.globalSku);
   const out: Array<ResolvedStorefrontAddon & { sortOrder: number }> = [];
   const seen = new Set<string>();
   for (const entry of assignedAddons ?? []) {
@@ -113,19 +226,42 @@ export function resolveListingStorefrontAddons(
     const addon = catalogBySku.get(key);
     if (!addon) continue;
     seen.add(key);
+    const pricingMode = normalizePricingMode(addon.pricingMode, addon.addonSku);
     const overrideNum =
       entry.priceOverride != null && entry.priceOverride !== undefined
         ? Number(entry.priceOverride)
         : NaN;
-    const priceDelta =
-      Number.isFinite(overrideNum) && overrideNum >= 0
-        ? Math.round(overrideNum * 100) / 100
-        : Math.round(addon.priceDelta * 100) / 100;
+    // Override is always a line total (operator-entered), never re-multiplied by arms.
+    if (Number.isFinite(overrideNum) && overrideNum >= 0) {
+      const line = Math.round(overrideNum * 100) / 100;
+      out.push({
+        addonSku: addon.addonSku,
+        label: addon.displayName,
+        description: addon.description,
+        priceDelta: line,
+        unitPrice: line,
+        qty: 1,
+        pricingMode,
+        weightLb: estimateAddonWeightLb(addon.addonSku),
+        katanaVariantId: addon.katanaVariantId ?? null,
+        katanaSku: addon.katanaMatchedSku ?? addon.addonSku,
+        sortOrder: addon.sortOrder,
+      });
+      continue;
+    }
+    const priced = computeAddonLinePrice({
+      unitPrice: addon.priceDelta,
+      pricingMode,
+      armCount,
+    });
     out.push({
       addonSku: addon.addonSku,
       label: addon.displayName,
       description: addon.description,
-      priceDelta,
+      priceDelta: priced.priceDelta,
+      unitPrice: priced.unitPrice,
+      qty: priced.qty,
+      pricingMode,
       weightLb: estimateAddonWeightLb(addon.addonSku),
       katanaVariantId: addon.katanaVariantId ?? null,
       katanaSku: addon.katanaMatchedSku ?? addon.addonSku,

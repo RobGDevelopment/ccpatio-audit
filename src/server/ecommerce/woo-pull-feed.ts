@@ -10,6 +10,8 @@ import {
   ecommerce_storefront_addons,
 } from "@/server/db/schema";
 import {
+  formatAddonPriceLabel,
+  normalizePricingMode,
   resolveListingStorefrontAddons,
   type ResolvedStorefrontAddon,
   type StorefrontAddonView,
@@ -264,6 +266,10 @@ export async function buildWooPullFeedBundle(
     displayName: a.display_name,
     description: a.description,
     priceDelta: Number(a.price_delta ?? 0),
+    pricingMode: normalizePricingMode(
+      (a as { pricing_mode?: string | null }).pricing_mode,
+      a.addon_sku,
+    ),
     applicableArchetypes: Array.isArray(a.applicable_archetypes) ? a.applicable_archetypes : [],
     katanaVariantId: a.katana_variant_id != null ? Number(a.katana_variant_id) : null,
     katanaMatchedSku: a.katana_matched_sku ?? null,
@@ -449,7 +455,9 @@ export async function buildWooPullFeedBundle(
         : card.children
             .map((ch) => listings.find((l) => l.globalSku === ch.globalSku)?.assignedAddons)
             .find((a) => a && a.length > 0)) ?? [];
-    const familyAddons = resolveListingStorefrontAddons(familyAssigned, activeAddons);
+    const familyAddons = resolveListingStorefrontAddons(familyAssigned, activeAddons, {
+      globalSku: anchorSku,
+    });
     return {
       type: isVariable ? "variable" : "simple",
       familyKey: card.familyKey,
@@ -498,7 +506,9 @@ export async function buildWooPullFeedBundle(
       ? listing!.galleryImageUrls
       : [];
     const price = canonicalPriceForProduct(p);
-    const skuAddons = resolveListingStorefrontAddons(listing?.assignedAddons, activeAddons);
+    const skuAddons = resolveListingStorefrontAddons(listing?.assignedAddons, activeAddons, {
+      globalSku: p.globalSku,
+    });
     return {
       globalSku: p.globalSku,
       wooSku: p.wooSku,
@@ -541,7 +551,7 @@ export async function buildWooPullFeedBundle(
     storefrontAddOns:
       activeAddons.length > 0
         ? activeAddons.map((a) => ({
-            title: `${a.displayName} (+$${a.priceDelta.toFixed(2)})`,
+            title: `${a.displayName} ${formatAddonPriceLabel(a.priceDelta, normalizePricingMode(a.pricingMode, a.addonSku))}`,
             description: a.description,
           }))
         : ADDONS.map((a) => ({

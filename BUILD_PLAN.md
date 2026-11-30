@@ -1,27 +1,27 @@
-# BUILD PLAN — hotfix-single-sku-parent-dedupe-v155
+# BUILD PLAN — hotfix-catalog-save-ironwood-slide-addons
 
 | Meta | Value |
 |---|---|
-| Phase ID | `hotfix-single-sku-parent-dedupe-v155` |
+| Phase ID | `hotfix-catalog-save-ironwood-slide-addons` |
 | Mode | `edit` |
 | Base | `HEAD` (dirty-base: session-stamp) |
-| Target test | `npx vitest run tests/single-sku-parent-dedupe-v155.test.ts tests/strike-m1-wp-sync-fix-and-safe-data-hydration.test.ts tests/ultraleather-32-and-woo-var-parity.test.ts` |
-| Expected blast | 18 (override) |
+| Target test | `npx vitest run tests/catalog-save-ironwood-slide-addons.test.ts tests/mia-addons-woo-waf-and-db-stability.test.ts` |
+| Expected blast | 14 (override) |
 
 ## Goals
 
-1. Investigate and fix single-SKU `-PARENT` duplication in catalog sync / `ccpatio-hub-shipping` (v1.5.4 → v1.5.5).
-2. Deterministic SKU normalization + existing-product lookup (`ANCHOR` ↔ `ANCHOR-PARENT`) so simples update without duplicates.
-3. Keep variable/variation sync and `/api/shipping/quote` crate dimensions intact.
-4. Sync/audit logging for single-SKU match decisions; targeted Vitest + `tsc` + lint exit 0.
+1. Fix portal product save failing on `logistics_profiles` upsert (missing NOT NULL `katana_variant_id`) and sanitize action errors so UI toasts never show raw SQL.
+2. Support **Ironwood Accents** at **$100 per arm** (`$100 * armCount`).
+3. Add **Slide Table Upgrade** as a storefront add-on option with clean resolve/serialization.
+4. Targeted Vitest + `tsc --noEmit` + `npm run lint` exit 0.
 
 ## Root cause
 
-Plugin + Hub REST lookup used **exact SKU only**. Feed/Hub correctly emit bare `ANCHOR` for true simples, but Woo often already holds legacy `ANCHOR-PARENT` Simple (or Variable shell) rows from earlier syncs → miss → create duplicate; legacy row never updated.
+`savePortalProductDetail` mirrors freight into `logistics_profiles` via `insert…onConflictDoUpdate` on `variant_sku` **without** supplying required `katana_variant_id`. New rows fail NOT NULL; Drizzle `Failed query: insert into "logistics_profiles"…` is returned verbatim to `onToast`.
 
 ## Acceptance
 
-- Lookup tries bare + `-PARENT` candidates; simples normalize off `-PARENT` shell SKUs
-- Feed anchors from first **purchasable** child (not `-PARENT` shell)
-- Plugin ships `Version: 1.5.5`; UI/README labels match
+- Logistics sync uses `katana_variant_id` when present; never inserts null-variant rows
+- Portal action errors strip SQL dumps / `Failed query` payloads
+- Ironwood Accents unit $100 × arm count; Slide Table Upgrade available & serializable
 - Vitest / `tsc --noEmit` / `npm run lint` exit 0

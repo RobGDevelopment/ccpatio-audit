@@ -13,6 +13,7 @@ import {
 } from "../actions";
 import {
   computeDefaultAssignedAddons,
+  formatAddonPriceLabel,
   type AssignedAddonEntry,
   type StorefrontAddonView,
 } from "@/server/ecommerce/storefront-addons";
@@ -837,7 +838,10 @@ export default function PortalProductDrawer({
                               <span className="block text-xs font-semibold text-slate-900">
                                 {addon.displayName}{" "}
                                 <span className="font-mono text-[10px] font-normal text-slate-600">
-                                  (+${addon.priceDelta.toFixed(2)})
+                                  {formatAddonPriceLabel(
+                                    addon.priceDelta,
+                                    addon.pricingMode ?? "flat",
+                                  )}
                                 </span>
                               </span>
                               <span className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[10px] text-slate-600">

@@ -100,6 +100,7 @@ import type { PartnerPortalPolicy } from "@/server/ecommerce/partner-portal-acce
 import type { ShippingPickupPolicy } from "@/server/ecommerce/shipping-pickup-policy";
 import {
   STOREFRONT_ADDON_ARCHETYPES,
+  formatAddonPriceLabel,
   type StorefrontAddonView,
 } from "@/server/ecommerce/storefront-addons";
 import type { FinishIntakeView } from "@/server/ecommerce/finish-intake";
@@ -1962,6 +1963,7 @@ export default function EcommerceCertificationPortal({
                                 applicableArchetypes: draft.applicableArchetypes,
                                 isActive: nextActive,
                                 sortOrder: addon.sortOrder,
+                                pricingMode: addon.pricingMode,
                                 embedToken,
                               });
                               setAddonBusySku(null);
@@ -1996,6 +1998,7 @@ export default function EcommerceCertificationPortal({
                           </label>
                           <label className="text-[10px] font-semibold uppercase text-slate-700">
                             Price (+$)
+                            {addon.pricingMode === "per_arm" ? " / arm" : ""}
                             <input
                               value={draft.priceDelta}
                               onChange={(e) => setDraft({ priceDelta: e.target.value })}
@@ -2003,6 +2006,15 @@ export default function EcommerceCertificationPortal({
                               data-testid={`addon-price-${addon.addonSku}`}
                               className="mt-0.5 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-right font-mono text-xs text-slate-900"
                             />
+                            <span
+                              className="mt-0.5 block font-mono text-[10px] font-normal normal-case text-slate-600"
+                              data-testid={`addon-price-hint-${addon.addonSku}`}
+                            >
+                              {formatAddonPriceLabel(
+                                Number(draft.priceDelta) || addon.priceDelta,
+                                addon.pricingMode ?? "flat",
+                              )}
+                            </span>
                           </label>
                         </div>
 
@@ -2106,6 +2118,7 @@ export default function EcommerceCertificationPortal({
                                 applicableArchetypes: draft.applicableArchetypes,
                                 isActive: draft.isActive,
                                 sortOrder: addon.sortOrder,
+                                pricingMode: addon.pricingMode,
                                 embedToken,
                               });
                               setAddonBusySku(null);

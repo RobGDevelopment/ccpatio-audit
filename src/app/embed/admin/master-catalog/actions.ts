@@ -179,10 +179,12 @@ import {
 import {
   mergeAssignedAddonsForBulkApply,
   normalizeArchetypeForAddons,
+  normalizePricingMode,
   resolveListingStorefrontAddons,
   type AssignedAddonEntry,
   type StorefrontAddonView,
 } from "@/server/ecommerce/storefront-addons";
+import { sanitizePortalActionError } from "@/server/ecommerce/portal-action-errors";
 import { filterSwatchesBySurfaceProfile } from "@/server/ecommerce/storefront-swatches";
 import {
   isPartnerSession,
@@ -2812,25 +2814,14 @@ async function buildHubParentForFamilyPush(input: {
         .orderBy(asc(ecommerce_storefront_addons.sort_order)),
     ]);
 
-  const addonViews: StorefrontAddonView[] = addonCatalogRows.map((a) => ({
-    addonSku: a.addon_sku,
-    displayName: a.display_name,
-    description: a.description,
-    priceDelta: Number(a.price_delta ?? 0),
-    applicableArchetypes: Array.isArray(a.applicable_archetypes) ? a.applicable_archetypes : [],
-    katanaVariantId: a.katana_variant_id != null ? Number(a.katana_variant_id) : null,
-    katanaMatchedSku: a.katana_matched_sku ?? null,
-    katanaMatchedName: a.katana_matched_name ?? null,
-    imageUrl: a.image_url ?? null,
-    isActive: a.is_active,
-    sortOrder: a.sort_order,
-    updatedAt: a.updated_at.toISOString(),
-  }));
+  const addonViews: StorefrontAddonView[] = addonCatalogRows.map(toStorefrontAddonView);
   const seedAssigned =
     (seed.assignedAddons && seed.assignedAddons.length > 0
       ? seed.assignedAddons
       : variationRows.find((r) => (r.assignedAddons?.length ?? 0) > 0)?.assignedAddons) ?? [];
-  const resolvedAddons = resolveListingStorefrontAddons(seedAssigned, addonViews);
+  const resolvedAddons = resolveListingStorefrontAddons(seedAssigned, addonViews, {
+    globalSku: seed.globalSku,
+  });
   const storefrontAddonsJson = JSON.stringify(resolvedAddons);
 
   const hasHighResMedia = variationRows.some(
@@ -5353,22 +5344,46 @@ export async function savePortalProductDetail(input: {
             target: catalog_ship_profiles.global_sku,
             set: freightSet,
           });
-        // Keep logistics_profiles synchronized with catalog_ship_profiles
+        // Keep logistics_profiles synchronized with catalog_ship_profiles.
+        // katana_variant_id is NOT NULL + unique — never insert without it (raw SQL toast root cause).
         const logSet: Record<string, unknown> = { updated_at: new Date() };
         if (freightSet.weight_lb !== undefined) logSet.weight_lb = freightSet.weight_lb;
         if (freightSet.length_in !== undefined) logSet.length_in = freightSet.length_in;
         if (freightSet.width_in !== undefined) logSet.width_in = freightSet.width_in;
         if (freightSet.height_in !== undefined) logSet.height_in = freightSet.height_in;
-        await db
-          .insert(logistics_profiles)
-          .values({
-            variant_sku: row.globalSku,
-            ...(logSet as Record<string, unknown>),
-          } as typeof logistics_profiles.$inferInsert)
-          .onConflictDoUpdate({
-            target: logistics_profiles.variant_sku,
-            set: logSet,
-          });
+
+        const [skuMap] = await db
+          .select({ katanaVariantId: sku_mappings.katana_variant_id })
+          .from(sku_mappings)
+          .where(eq(sku_mappings.global_sku, row.globalSku))
+          .limit(1);
+        const katanaVariantId =
+          skuMap?.katanaVariantId != null && Number.isFinite(Number(skuMap.katanaVariantId))
+            ? Number(skuMap.katanaVariantId)
+            : null;
+
+        if (katanaVariantId != null) {
+          await db
+            .insert(logistics_profiles)
+            .values({
+              katana_variant_id: katanaVariantId,
+              variant_sku: row.globalSku,
+              ...(logSet as Record<string, unknown>),
+            } as typeof logistics_profiles.$inferInsert)
+            .onConflictDoUpdate({
+              target: logistics_profiles.katana_variant_id,
+              set: {
+                ...logSet,
+                variant_sku: row.globalSku,
+              },
+            });
+        } else {
+          // No Katana variant yet — update an existing profile by Hub SKU only; never insert.
+          await db
+            .update(logistics_profiles)
+            .set(logSet)
+            .where(eq(logistics_profiles.variant_sku, row.globalSku));
+        }
       }
 
       // ── Build dims: write numeric FGC columns AND mirror to legacy text. ──
@@ -5489,7 +5504,7 @@ export async function savePortalProductDetail(input: {
   } catch (error: unknown) {
     return {
       ok: false,
-      error: error instanceof Error ? error.message : "Could not save product detail",
+      error: sanitizePortalActionError(error, "Could not save product detail"),
     };
   }
 }
@@ -6888,7 +6903,7 @@ export async function saveKatanaExplicitMatchAction(input: {
   } catch (error: unknown) {
     return {
       ok: false,
-      error: error instanceof Error ? error.message : "Failed to save Katana match",
+      error: sanitizePortalActionError(error, "Failed to save Katana match"),
     };
   }
 }
@@ -7364,6 +7379,10 @@ function toStorefrontAddonView(
     displayName: a.display_name,
     description: a.description,
     priceDelta: Number(a.price_delta ?? 0),
+    pricingMode: normalizePricingMode(
+      (a as { pricing_mode?: string | null }).pricing_mode,
+      a.addon_sku,
+    ),
     applicableArchetypes: Array.isArray(a.applicable_archetypes) ? a.applicable_archetypes : [],
     katanaVariantId: a.katana_variant_id != null ? Number(a.katana_variant_id) : null,
     katanaMatchedSku: a.katana_matched_sku ?? null,
@@ -7405,6 +7424,7 @@ export async function saveStorefrontAddonAction(input: {
   applicableArchetypes: string[];
   isActive: boolean;
   sortOrder?: number;
+  pricingMode?: string | null;
   embedToken?: string | null;
 }): Promise<
   { ok: true; addon: StorefrontAddonView } | { ok: false; error: string }
@@ -7415,6 +7435,7 @@ export async function saveStorefrontAddonAction(input: {
   const addonSku = input.addonSku.trim().toUpperCase();
   const displayName = input.displayName.trim();
   const priceNum = Number(String(input.priceDelta ?? 0).replace(/[^0-9.-]+/g, ""));
+  const pricingMode = normalizePricingMode(input.pricingMode, addonSku);
   if (!addonSku || !/^[A-Z0-9][A-Z0-9-]{2,48}$/.test(addonSku)) {
     return { ok: false, error: "Enter a valid Add-On SKU (letters, numbers, hyphens)." };
   }
@@ -7446,6 +7467,7 @@ export async function saveStorefrontAddonAction(input: {
         display_name: displayName,
         description: (input.description ?? "").trim(),
         price_delta: priceNum.toFixed(2),
+        pricing_mode: pricingMode,
         applicable_archetypes: archetypes,
         is_active: input.isActive,
         sort_order: sortOrder,
@@ -7457,6 +7479,7 @@ export async function saveStorefrontAddonAction(input: {
           display_name: displayName,
           description: (input.description ?? "").trim(),
           price_delta: priceNum.toFixed(2),
+          pricing_mode: pricingMode,
           applicable_archetypes: archetypes,
           is_active: input.isActive,
           sort_order: sortOrder,
@@ -7482,8 +7505,8 @@ export async function saveStorefrontAddonAction(input: {
         entityId: addonSku,
         entitySku: addonSku,
         summary: existing
-          ? `Updated add-on ${addonSku} (${displayName}, +$${priceNum.toFixed(2)})`
-          : `Created add-on ${addonSku} (${displayName}, +$${priceNum.toFixed(2)})`,
+          ? `Updated add-on ${addonSku} (${displayName}, +$${priceNum.toFixed(2)}${pricingMode === "per_arm" ? "/arm" : ""})`
+          : `Created add-on ${addonSku} (${displayName}, +$${priceNum.toFixed(2)}${pricingMode === "per_arm" ? "/arm" : ""})`,
         beforeState: existing
           ? {
               storefront_addons: [
@@ -7492,6 +7515,7 @@ export async function saveStorefrontAddonAction(input: {
                   display_name: existing.display_name,
                   description: existing.description,
                   price_delta: existing.price_delta,
+                  pricing_mode: (existing as { pricing_mode?: string }).pricing_mode,
                   applicable_archetypes: existing.applicable_archetypes,
                   is_active: existing.is_active,
                   sort_order: existing.sort_order,
@@ -7503,6 +7527,7 @@ export async function saveStorefrontAddonAction(input: {
           addon_sku: saved.addon_sku,
           display_name: saved.display_name,
           price_delta: saved.price_delta,
+          pricing_mode: pricingMode,
           applicable_archetypes: saved.applicable_archetypes,
           is_active: saved.is_active,
         },
@@ -7518,7 +7543,7 @@ export async function saveStorefrontAddonAction(input: {
   } catch (error: unknown) {
     return {
       ok: false,
-      error: error instanceof Error ? error.message : "Failed to save storefront add-on",
+      error: sanitizePortalActionError(error, "Failed to save storefront add-on"),
     };
   }
 }

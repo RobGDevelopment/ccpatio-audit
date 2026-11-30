@@ -1684,6 +1684,8 @@ export const ecommerce_storefront_addons = pgTable("ecommerce_storefront_addons"
   price_delta: numeric("price_delta", { precision: 10, scale: 2 })
     .notNull()
     .default("0"),
+  /** `flat` = price_delta once; `per_arm` = price_delta × product arm count at resolve time. */
+  pricing_mode: text("pricing_mode").notNull().default("flat"),
   applicable_archetypes: jsonb("applicable_archetypes")
     .$type<string[]>()
     .notNull()
