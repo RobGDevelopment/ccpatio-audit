@@ -202,11 +202,12 @@ describe("showroom decoupling static guards", () => {
     expect(page).not.toMatch(/refreshShowroomSnapshotFromKatana|getKatanaInventorySnapshot/);
   });
 
-  it("showroom inventory GET/POST never awaits live Katana refresh", () => {
+  it("showroom inventory GET reads Hub; POST syncs under short lock (no refreshShowroomSnapshotFromKatana)", () => {
     const route = readFileSync(root("src/app/api/katana/showroom-inventory/route.ts"), "utf8");
-    expect(route).toContain("enqueueBackgroundShowroomSync");
     expect(route).toContain("readShowroomSnapshotFromHub");
+    expect(route).toContain("awaitShowroomSyncUnderLock");
     expect(route).not.toMatch(/await refreshShowroomSnapshotFromKatana/);
+    expect(route).not.toMatch(/enqueueBackgroundShowroomSync/);
     expect(route).toContain("sanitizeShowroomSyncWarning");
   });
 

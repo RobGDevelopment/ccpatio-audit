@@ -449,6 +449,55 @@
       "when": 1795273200000,
       "tag": "0061_katana_showroom_snapshot",
       "breakpoints": true
+    },
+    {
+      "idx": 64,
+      "version": "7",
+      "when": 1795359600000,
+      "tag": "0062_finish_asset_provenance",
+      "breakpoints": true
+    },
+    {
+      "idx": 65,
+      "version": "7",
+      "when": 1795446000000,
+      "tag": "0063_finish_intake_and_product_media",
+      "breakpoints": true
+    },
+    {
+      "idx": 66,
+      "version": "7",
+      "when": 1795532400000,
+      "tag": "0064_catalog_dims_ssot_and_mia_resolution",
+      "breakpoints": true
+    },
+    {
+      "idx": 67,
+      "version": "7",
+      "when": 1795618800000,
+      "tag": "0065_portal_audit_log_and_resolution_undo",
+      "breakpoints": true
+    },
+    {
+      "idx": 68,
+      "version": "7",
+      "when": 1795705200000,
+      "tag": "0066_katana_explicit_match_and_storefront_addons",
+      "breakpoints": true
+    },
+    {
+      "idx": 69,
+      "version": "7",
+      "when": 1795791600000,
+      "tag": "0067_db_rls_snapshot_dedupe_and_addon_int4",
+      "breakpoints": true
+    },
+    {
+      "idx": 70,
+      "version": "7",
+      "when": 1795878000000,
+      "tag": "0068_portal_audit_batch_id",
+      "breakpoints": true
     }
   ]
 }

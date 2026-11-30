@@ -427,6 +427,7 @@ describe("phase1 signed multi-path checkout smoke", () => {
           sku: "FIN-BRK-DIN-TAB-36X36",
           quantity: 1,
           meta_data: [
+            { key: "dekton", value: "DKT-EDORA" },
             { key: "powder_coat", value: "PWD-BLACK" },
             { key: "frame", value: "MET-ALUM" },
           ],

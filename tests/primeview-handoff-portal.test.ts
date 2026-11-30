@@ -277,9 +277,10 @@ describe("Download route token + live artifact contract", () => {
     expect(swatchRes.status).toBe(200);
     const swatchJson = (await swatchRes.json()) as {
       count: number;
-      swatches: Array<{ sku: string }>;
+      finishes: Array<{ sku: string }>;
     };
-    expect(swatchJson.count).toBe(1);
-    expect(swatchJson.swatches[0]?.sku).toBe("FAB-ACT-ASH");
+    expect(swatchJson.count).toBe(32);
+    expect(swatchJson.finishes.length).toBe(32);
+    expect(swatchJson.finishes.some((s) => s.sku.startsWith("FAB-"))).toBe(true);
   });
 });

@@ -316,14 +316,23 @@ describe("Inngest registration", () => {
 });
 
 describe("source contracts", () => {
-  it("master-catalog ships System Health pill + drawer wiring", () => {
-    const page = readFileSync(
-      join(ROOT, "src/app/embed/admin/master-catalog/page.tsx"),
+  it("master-catalog ships Stack Health strip + System Health drawer wiring", () => {
+    const client = readFileSync(
+      join(ROOT, "src/app/embed/admin/master-catalog/MasterCatalogClient.tsx"),
       "utf8",
     );
-    expect(page).toContain("system-health-pill");
-    expect(page).toContain("SystemHealthDrawer");
-    expect(page).toContain("getSystemHealthAction");
+    expect(client).toContain("SystemHealthDrawer");
+    expect(client).toContain("getSystemHealthAction");
+    const portal = readFileSync(
+      join(
+        ROOT,
+        "src/app/embed/admin/master-catalog/ecommerce/EcommerceCertificationPortal.tsx",
+      ),
+      "utf8",
+    );
+    expect(portal).toContain("ExecutiveStackHealthStrip");
+    expect(portal).toContain("getExecutiveStackHealthAction");
+    expect(portal).toContain("Stack Health");
     const drawer = readFileSync(
       join(ROOT, "src/app/embed/admin/master-catalog/ecommerce/SystemHealthDrawer.tsx"),
       "utf8",

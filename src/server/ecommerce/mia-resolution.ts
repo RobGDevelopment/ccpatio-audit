@@ -105,8 +105,44 @@ export function detectBogusFacingPair(input: {
 }
 
 /** True when price is > 0 and finite. */
-function hasPositivePrice(price: number | null | undefined): boolean {
+export function hasPositivePrice(price: number | null | undefined): boolean {
   return price != null && Number.isFinite(price) && price > 0;
+}
+
+export type MiaReadinessFlag = "Needs Price" | "Unlinked SKU";
+
+/**
+ * Flag Mia Approved SKUs that still block live orders / Woo push:
+ * `$0.00` MSRP → Needs Price; missing Katana variant → Unlinked SKU.
+ */
+export function miaApprovedReadinessFlags(input: {
+  miaApproved: boolean;
+  aluminumMsrpValue?: number | null;
+  aluminumMsrpLabel?: string | null;
+  katanaVariantId?: number | string | null;
+  katanaMatchedSku?: string | null;
+}): MiaReadinessFlag[] {
+  if (!input.miaApproved) return [];
+  const flags: MiaReadinessFlag[] = [];
+  const label = (input.aluminumMsrpLabel ?? "").trim();
+  const looksZeroLabel = /^\$?\s*0+(?:\.0+)?$/i.test(label.replace(/,/g, ""));
+  const parsedLabel = Number(label.replace(/[^0-9.-]/g, ""));
+  const labelPrice =
+    label && Number.isFinite(parsedLabel) ? parsedLabel : null;
+  const price =
+    input.aluminumMsrpValue != null && Number.isFinite(input.aluminumMsrpValue)
+      ? input.aluminumMsrpValue
+      : labelPrice;
+  if (!hasPositivePrice(price) || looksZeroLabel) {
+    flags.push("Needs Price");
+  }
+  const linked =
+    (input.katanaVariantId != null && String(input.katanaVariantId).trim() !== "") ||
+    Boolean(input.katanaMatchedSku?.trim());
+  if (!linked) {
+    flags.push("Unlinked SKU");
+  }
+  return flags;
 }
 
 // ── Mia approval state ────────────────────────────────────────────

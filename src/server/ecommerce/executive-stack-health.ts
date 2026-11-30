@@ -29,7 +29,12 @@ export type ExecutiveStackHealth = {
   checkedAt: string;
   layers: StackLayerPill[];
   heldOrderCount: number;
+  /** Primary — storefront catalog rows missing freight dims (aligned with filter). */
   missingDimsSkuCount: number;
+  /** Secondary — raw Katana/snapshot / unmapped rows missing freight dims. */
+  rawSnapshotMissingDimsCount?: number;
+  /** Exact storefront SKUs counted in the primary badge. */
+  missingDimsSkus?: string[];
   openDlqCount: number;
   qboLedgerMode: string;
 };

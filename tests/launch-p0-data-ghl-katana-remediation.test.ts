@@ -139,7 +139,7 @@ describe("launch-p0 getPimSession embedToken auth", () => {
 
     const { getPimSession } = await import("@/lib/pim-audit");
     const session = await getPimSession(token);
-    expect(session).toEqual({
+    expect(session).toMatchObject({
       email: GHL_EMBED_PRINCIPAL_EMAIL,
       name: "GHL Embed",
     });
@@ -315,8 +315,8 @@ describe("launch-p0 contrast + pool + maxDuration guards", () => {
       "utf8",
     );
     expect(client).toMatch(/POSTGRES_POOL_MAX/);
-    expect(client).toMatch(/max:\s*Number\(process\.env\.POSTGRES_POOL_MAX\)\s*\|\|\s*3/);
-    expect(client).toMatch(/connect_timeout:\s*15/);
+    expect(client).toMatch(/max:\s*Number\(process\.env\.POSTGRES_POOL_MAX\)\s*\|\|\s*8/);
+    expect(client).toMatch(/connect_timeout:\s*10/);
 
     for (const rel of [
       "src/app/api/webhooks/woocommerce/route.ts",

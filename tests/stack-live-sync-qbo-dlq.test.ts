@@ -285,9 +285,17 @@ describe("Woo HTML strip + FedEx Amber dims-only", () => {
       join(process.cwd(), "src/app/embed/admin/master-catalog/actions.ts"),
       "utf8",
     );
-    expect(actions).toContain("Readiness Warning");
-    expect(actions).toContain("missing freight dims");
+    expect(actions).toContain("formatFreightDimsHealthDetail");
+    expect(actions).toContain("summarizeFreightDimsCensus");
     expect(actions).toContain("fedex_view_missing_dims");
+
+    const census = readFileSync(
+      join(process.cwd(), "src/server/ecommerce/freight-dims-census.ts"),
+      "utf8",
+    );
+    expect(census).toContain("Readiness Warning");
+    expect(census).toContain("missing freight dims");
+    expect(census).toContain("VIEW CENSUS BREAKDOWN");
 
     const portal = readFileSync(
       join(

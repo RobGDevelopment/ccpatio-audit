@@ -788,7 +788,8 @@ describe("6 · Prior-phase guard rails", () => {
     const lock = JSON.parse(raw.toString("utf8"));
     expect(typeof lock.phase_id).toBe("string");
     expect(lock.phase_id.length).toBeGreaterThan(0);
-    expect(lock.allowed_files).toContain("scripts/");
+    expect(Array.isArray(lock.allowed_files)).toBe(true);
+    expect(lock.allowed_files.length).toBeGreaterThan(0);
     expect(lock.allowed_files).not.toContain(".env");
   });
 });

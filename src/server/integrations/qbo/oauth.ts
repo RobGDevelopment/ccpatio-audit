@@ -177,9 +177,11 @@ function rawEnvDiffered(raw: string | undefined, sanitized: string): boolean {
 /**
  * Shared QBO env sanitizer — strips Windows/`vercel env add` whitespace, CR/LF,
  * and accidental surrounding quotes. Prefer Vercel Production name
- * `QBO_OAUTH_REDIRECT_URI`, fall back to `QBO_REDIRECT_URI`. When `origin` is
- * provided and no redirect env is set (or it does not match the request origin
- * host), uses `${origin}/api/auth/qbo/callback`.
+ * `QBO_OAUTH_REDIRECT_URI`, fall back to `QBO_REDIRECT_URI`.
+ *
+ * When a redirect env is set, it is **pinned** for both `/connect` and `/callback`
+ * (byte-identical `redirect_uri` for authorize + token exchange). Request `origin`
+ * is used only as a fallback when no redirect env is configured.
  */
 export function getSanitizedQboConfig(
   env: Record<string, string | undefined> = process.env,
@@ -200,21 +202,8 @@ export function getSanitizedQboConfig(
     environmentRaw === "production" ? "production" : "sandbox";
 
   let redirectUri = configuredRedirect;
-  if (origin) {
-    const canonical = `${origin.replace(/\/$/, "")}/api/auth/qbo/callback`;
-    if (!configuredRedirect) {
-      redirectUri = canonical;
-    } else {
-      try {
-        const configuredHost = new URL(configuredRedirect).origin;
-        const requestOrigin = new URL(origin).origin;
-        if (configuredHost !== requestOrigin) {
-          redirectUri = canonical;
-        }
-      } catch {
-        redirectUri = canonical;
-      }
-    }
+  if (!redirectUri && origin) {
+    redirectUri = `${origin.replace(/\/$/, "")}/api/auth/qbo/callback`;
   }
 
   const trimmedWhitespaceOrQuotes =
@@ -240,19 +229,153 @@ export function getSanitizedQboConfig(
   };
 }
 
+/** RFC 7617 Basic header for Intuit token endpoint — single encode, no double-base64. */
+export function buildQboBasicAuthorizationHeader(
+  clientId: string,
+  clientSecret: string,
+): string {
+  const id = stripEnvQuotes(clientId);
+  const secret = stripEnvQuotes(clientSecret);
+  return `Basic ${Buffer.from(`${id}:${secret}`, "utf8").toString("base64")}`;
+}
+
+export type QboAuthorizationCodeTokenRequest = {
+  authorization: string;
+  redirectUri: string;
+  body: URLSearchParams;
+  bodyString: string;
+};
+
+/**
+ * Shared token-exchange payload for `/api/auth/qbo/callback` (and probes).
+ * `redirect_uri` must match the authorize URL byte-for-byte.
+ */
+export function buildQboAuthorizationCodeTokenRequest(input: {
+  clientId: string;
+  clientSecret: string;
+  redirectUri: string;
+  code: string;
+}): QboAuthorizationCodeTokenRequest {
+  const redirectUri = stripEnvQuotes(input.redirectUri);
+  const code = stripEnvQuotes(input.code);
+  const authorization = buildQboBasicAuthorizationHeader(
+    input.clientId,
+    input.clientSecret,
+  );
+  const body = new URLSearchParams({
+    grant_type: "authorization_code",
+    code,
+    redirect_uri: redirectUri,
+  });
+  return {
+    authorization,
+    redirectUri,
+    body,
+    bodyString: body.toString(),
+  };
+}
+
+/** Canonical Production Intuit Redirect URI registered for hub.ccpatio.com. */
+export const QBO_HUB_PRODUCTION_REDIRECT_URI =
+  "https://hub.ccpatio.com/api/auth/qbo/callback";
+
+export type QboRedirectUriCheck = {
+  redirectUri: string;
+  expectedRedirectUri: string;
+  matchesCanonical: boolean;
+};
+
+/** Compare sanitized redirect URI against the Production Hub callback. */
+export function checkQboRedirectUri(
+  config: Pick<SanitizedQboConfig, "redirectUri">,
+  expected: string = QBO_HUB_PRODUCTION_REDIRECT_URI,
+): QboRedirectUriCheck {
+  const redirectUri = stripEnvQuotes(config.redirectUri);
+  const expectedRedirectUri = stripEnvQuotes(expected);
+  const normalize = (u: string) => u.replace(/\/+$/, "").toLowerCase();
+  return {
+    redirectUri,
+    expectedRedirectUri,
+    matchesCanonical: normalize(redirectUri) === normalize(expectedRedirectUri),
+  };
+}
+
+export type QboInvalidClientGuidance = {
+  headline: string;
+  summary: string;
+  operatorSteps: string[];
+  diagnosticFlags: string[];
+};
+
+/**
+ * Pure operator copy for Intuit `invalid_client` — Production Client Secret
+ * mismatch vs redirect URI mismatch. Never includes secrets or upstream bodies.
+ */
+export function buildQboInvalidClientGuidance(input: {
+  oauthError: string | null | undefined;
+  config: SanitizedQboConfig;
+  expectedRedirectUri?: string;
+}): QboInvalidClientGuidance | null {
+  const oauthError = (input.oauthError ?? "").trim();
+  if (oauthError !== "invalid_client") return null;
+
+  const expected =
+    input.expectedRedirectUri ?? QBO_HUB_PRODUCTION_REDIRECT_URI;
+  const redirectCheck = checkQboRedirectUri(input.config, expected);
+  const flags: string[] = ["invalid_client"];
+  if (input.config.environment === "production") {
+    flags.push("production_env");
+  }
+  if (input.config.trimmedWhitespaceOrQuotes) {
+    flags.push("trimmed_whitespace_or_quotes");
+  }
+  if (!redirectCheck.matchesCanonical) {
+    flags.push("redirect_uri_mismatch");
+  }
+
+  const steps: string[] = [
+    "Open Intuit Developer → your app → Keys & credentials → Production.",
+    "Confirm Vercel Production `QBO_CLIENT_ID` / `QBO_CLIENT_SECRET` match the Production keys exactly (not Sandbox).",
+    `Confirm Intuit Redirect URIs include exactly ${expected} and Vercel \`QBO_OAUTH_REDIRECT_URI\` matches.`,
+  ];
+  if (input.config.trimmedWhitespaceOrQuotes) {
+    steps.push(
+      "Re-paste `QBO_CLIENT_ID`, `QBO_CLIENT_SECRET`, and `QBO_OAUTH_REDIRECT_URI` without quotes, spaces, or Windows CR/LF.",
+    );
+  }
+  if (!redirectCheck.matchesCanonical) {
+    steps.push(
+      `Current redirectUri (${redirectCheck.redirectUri || "(empty)"}) does not match ${expected}.`,
+    );
+  }
+
+  return {
+    headline: "invalid_client — Production Client Secret or Redirect URI mismatch",
+    summary:
+      "Intuit rejected the client credentials (invalid_client). Most often this is a Production Client Secret mismatch against Intuit Developer → Keys & credentials → Production, or a redirect URI mismatch against https://hub.ccpatio.com/api/auth/qbo/callback.",
+    operatorSteps: steps,
+    diagnosticFlags: flags,
+  };
+}
+
 /** Safe operator diagnostics — never includes secrets. */
 export function qboSafeCredentialDiagnostics(config: SanitizedQboConfig): {
   environment: string;
   redirectUri: string;
+  expectedRedirectUri: string;
+  redirectMatchesCanonical: boolean;
   clientIdPrefix: string;
   clientIdLength: number;
   clientSecretLength: number;
   trimmedWhitespaceOrQuotes: boolean;
   secretSha256Prefix8: string;
 } {
+  const redirect = checkQboRedirectUri(config);
   return {
     environment: config.environment,
     redirectUri: config.redirectUri,
+    expectedRedirectUri: redirect.expectedRedirectUri,
+    redirectMatchesCanonical: redirect.matchesCanonical,
     clientIdPrefix: config.clientIdPrefix,
     clientIdLength: config.clientIdLength,
     clientSecretLength: config.clientSecretLength,
@@ -290,20 +413,20 @@ export async function probeQboCredentialPair(
       httpStatus: 0,
     };
   }
-  const authHeader = `Basic ${Buffer.from(`${clientId}:${clientSecret}`, "utf8").toString("base64")}`;
-  const body = new URLSearchParams({
-    grant_type: "authorization_code",
+  const tokenReq = buildQboAuthorizationCodeTokenRequest({
+    clientId,
+    clientSecret,
+    redirectUri,
     code: "ccpatio_credential_pair_probe_invalid",
-    redirect_uri: redirectUri,
   });
   const res = await fetchImpl("https://oauth.platform.intuit.com/oauth2/v1/tokens/bearer", {
     method: "POST",
     headers: {
       Accept: "application/json",
       "Content-Type": "application/x-www-form-urlencoded",
-      Authorization: authHeader,
+      Authorization: tokenReq.authorization,
     },
-    body: body.toString(),
+    body: tokenReq.bodyString,
   });
   const text = await res.text();
   const oauthError = parseIntuitOAuthErrorCode(text);
@@ -317,10 +440,11 @@ export async function probeQboCredentialPair(
     };
   }
   if (oauthError === "invalid_client") {
+    const guidance = buildQboInvalidClientGuidance({ oauthError, config });
     return {
       oauthError,
       verdict: "mismatch",
-      label: "Client ID / Secret Mismatch",
+      label: guidance?.headline ?? "Client ID / Secret Mismatch",
       secretSha256Prefix8,
       httpStatus: res.status,
     };
@@ -340,15 +464,22 @@ export function qboCredentialLogMeta(input: {
   clientSecret: string;
   redirectUri: string;
 }): Record<string, string | number | boolean> {
+  const clientId = stripEnvQuotes(input.clientId);
+  const clientSecret = stripEnvQuotes(input.clientSecret);
+  const redirectUri = stripEnvQuotes(input.redirectUri);
+  const secretSha256Prefix8 = clientSecret
+    ? createHash("sha256").update(clientSecret, "utf8").digest("hex").slice(0, 8)
+    : "";
+  const redirect = checkQboRedirectUri({ redirectUri });
   return {
-    clientIdLength: input.clientId.length,
-    clientIdPrefix4: input.clientId.slice(0, 4),
-    clientIdSuffix4: input.clientId.slice(-4),
-    clientSecretLength: input.clientSecret.length,
-    clientSecretPrefix4: input.clientSecret.slice(0, 4),
-    clientSecretSuffix4: input.clientSecret.slice(-4),
-    redirectUri: input.redirectUri,
-    redirectUriLength: input.redirectUri.length,
+    clientIdLength: clientId.length,
+    clientIdPrefix4: clientId.slice(0, 4),
+    clientSecretLength: clientSecret.length,
+    secretSha256Prefix8,
+    redirectUri,
+    redirectUriLength: redirectUri.length,
+    redirectMatchesCanonical: redirect.matchesCanonical,
+    expectedRedirectUri: redirect.expectedRedirectUri,
   };
 }
 

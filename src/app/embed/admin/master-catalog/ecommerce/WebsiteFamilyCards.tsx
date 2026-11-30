@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { ChevronDown, ChevronRight, Lock, Pencil, Plus } from "lucide-react";
+import { ChevronDown, ChevronRight, Loader2, Lock, Pencil, Plus } from "lucide-react";
 import {
   assertHandednessSafety,
   buildWebsiteFamilyCards,
@@ -9,15 +9,22 @@ import {
   type WebsiteFamilyChild,
   type WebsiteFamilySourceRow,
 } from "@/server/ecommerce/website-families";
+import { miaApprovedReadinessFlags } from "@/server/ecommerce/mia-resolution";
 
 type Props = {
   rows: WebsiteFamilySourceRow[];
   loading?: boolean;
   /** Row click / `Edit` button → opens the product drawer for that SKU. */
   onOpenChild?: (globalSku: string, listingId?: string | null) => void;
-  onSyncFamily?: (family: WebsiteFamilyCard) => void;
+  onSyncFamily?: (family: WebsiteFamilyCard) => void | Promise<void>;
   /** Opens Mia's `+ Add Size / Config` builder for this family. */
   onAddVariant?: (family: WebsiteFamilyCard) => void;
+  /** Family key currently syncing to Woo — shows spinner / disables button. */
+  syncingFamilyKey?: string | null;
+  /** Family key whose Add Size / Config modal is open. */
+  addingVariantFamilyKey?: string | null;
+  /** Inline confirmation or error banner under the cards. */
+  actionBanner?: { tone: "ok" | "error"; text: string } | null;
   /** Expand every card on first paint (tests / print views). */
   defaultOpen?: boolean;
   testIdPrefix?: string;
@@ -45,6 +52,9 @@ export default function WebsiteFamilyCards({
   onOpenChild,
   onSyncFamily,
   onAddVariant,
+  syncingFamilyKey = null,
+  addingVariantFamilyKey = null,
+  actionBanner = null,
   defaultOpen = false,
   testIdPrefix = "website-family",
 }: Props) {
@@ -77,6 +87,20 @@ export default function WebsiteFamilyCards({
 
   return (
     <div className="space-y-3" data-testid={`${testIdPrefix}-list`}>
+      {actionBanner ? (
+        <div
+          role="status"
+          data-testid={`${testIdPrefix}-action-banner`}
+          data-tone={actionBanner.tone}
+          className={`rounded-xl border px-4 py-2 text-xs font-medium ${
+            actionBanner.tone === "ok"
+              ? "border-emerald-300 bg-emerald-50 text-emerald-900"
+              : "border-rose-300 bg-rose-50 text-rose-900"
+          }`}
+        >
+          {actionBanner.text}
+        </div>
+      ) : null}
       {cards.map((card) => {
         const open = openKeys[card.familyKey] ?? defaultOpen;
         const key = slugKey(card.familyKey);
@@ -87,6 +111,8 @@ export default function WebsiteFamilyCards({
         const configVal =
           previewConfig[card.familyKey] ?? card.configurationOptions[0] ?? "";
         const handedOk = assertHandednessSafety(card);
+        const isSyncing = syncingFamilyKey === card.familyKey;
+        const isAdding = addingVariantFamilyKey === card.familyKey;
         return (
           <section
             key={card.familyKey}
@@ -179,21 +205,32 @@ export default function WebsiteFamilyCards({
                   <button
                     type="button"
                     data-testid={`${testIdPrefix}-add-variant-${key}`}
+                    disabled={isAdding || isSyncing}
+                    aria-busy={isAdding}
                     onClick={() => onAddVariant(card)}
-                    className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-[11px] font-semibold text-slate-900 shadow-sm hover:bg-slate-50"
+                    className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-[11px] font-semibold text-slate-900 shadow-sm hover:bg-slate-50 disabled:opacity-60"
                   >
-                    <Plus className="h-3 w-3" />
-                    Add Size / Config
+                    {isAdding ? (
+                      <Loader2 className="h-3 w-3 animate-spin" data-testid={`${testIdPrefix}-add-spinner-${key}`} />
+                    ) : (
+                      <Plus className="h-3 w-3" />
+                    )}
+                    {isAdding ? "Opening…" : "Add Size / Config"}
                   </button>
                 ) : null}
                 {onSyncFamily ? (
                   <button
                     type="button"
                     data-testid={`${testIdPrefix}-sync-${key}`}
-                    onClick={() => onSyncFamily(card)}
-                    className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-[11px] font-semibold text-slate-800 hover:bg-slate-50"
+                    disabled={isSyncing || isAdding}
+                    aria-busy={isSyncing}
+                    onClick={() => void onSyncFamily(card)}
+                    className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-[11px] font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-60"
                   >
-                    Sync Family to WooCommerce
+                    {isSyncing ? (
+                      <Loader2 className="h-3 w-3 animate-spin" data-testid={`${testIdPrefix}-sync-spinner-${key}`} />
+                    ) : null}
+                    {isSyncing ? "Syncing…" : "Sync Family to WooCommerce"}
                   </button>
                 ) : null}
               </div>
@@ -287,15 +324,32 @@ export default function WebsiteFamilyCards({
                             )}
                           </td>
                           <td className="px-3 py-2">
-                            <span
-                              className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${
-                                child.miaApproved
-                                  ? "bg-emerald-50 text-emerald-900 border border-emerald-300"
-                                  : "bg-amber-50 text-amber-950 border border-amber-300"
-                              }`}
-                            >
-                              {child.miaApproved ? "Mia Approved" : "Pending"}
-                            </span>
+                            <div className="flex flex-wrap gap-1">
+                              <span
+                                className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${
+                                  child.miaApproved
+                                    ? "bg-emerald-50 text-emerald-900 border border-emerald-300"
+                                    : "bg-amber-50 text-amber-950 border border-amber-300"
+                                }`}
+                              >
+                                {child.miaApproved ? "Mia Approved" : "Pending"}
+                              </span>
+                              {miaApprovedReadinessFlags({
+                                miaApproved: Boolean(child.miaApproved),
+                                aluminumMsrpValue: child.aluminumMsrp,
+                                aluminumMsrpLabel: child.aluminumMsrpLabel,
+                                katanaVariantId: child.katanaVariantId,
+                                katanaMatchedSku: child.katanaMatchedSku,
+                              }).map((flag) => (
+                                <span
+                                  key={flag}
+                                  data-testid={`${testIdPrefix}-flag-${flag === "Needs Price" ? "needs-price" : "unlinked"}-${child.globalSku}`}
+                                  className="rounded-full border border-amber-300 bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-950"
+                                >
+                                  {flag}
+                                </span>
+                              ))}
+                            </div>
                           </td>
                           <td className="px-3 py-2">
                             {onOpenChild ? (

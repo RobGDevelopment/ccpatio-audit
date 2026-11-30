@@ -210,7 +210,7 @@ describe("A8 — QBO_OAUTH_REDIRECT_URI + RFC 6749 + secretSha256Prefix8", () =>
       ) as unknown as typeof fetch,
     );
     expect(mismatch.verdict).toBe("mismatch");
-    expect(mismatch.label).toContain("Client ID / Secret Mismatch");
+    expect(mismatch.label).toMatch(/invalid_client|Client ID \/ Secret Mismatch/i);
   });
 
   it("reconnect opens named popup and connect preserves embed key", () => {

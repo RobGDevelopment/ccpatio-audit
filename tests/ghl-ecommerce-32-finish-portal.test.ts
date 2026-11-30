@@ -171,7 +171,7 @@ describe("classifyWooProbeBody", () => {
       bodyText: body,
     });
     expect(verdict.status).toBe("Action Required");
-    expect(verdict.label).toBe("WP Critical Error");
+    expect(verdict.label).toContain("WordPress PHP Critical Error");
   });
 });
 
@@ -244,20 +244,22 @@ describe("default GHL route is dark Executive Control Center (no legacy chrome)"
 
     expect(layout).toContain("h-[100dvh]");
     expect(layout).toContain("bg-[#0b0f17]");
-    expect(loading).toContain("bg-[#0b0f17]");
+    expect(loading).toContain("bg-slate-100");
+    expect(loading).toContain("text-slate-700");
 
     expect(portal).toContain("portal-tab-intake");
     expect(portal).toContain("portal-tab-finishes");
     expect(portal).toContain("portal-tab-products");
     expect(portal).toContain("portal-tab-sync");
-    expect(portal).toMatch(/useState<PortalTab>\("intake"\)|useState\("intake"\)/);
+    expect(portal).toMatch(/initialTab\s*=\s*"products"|useState<PortalTab>\(initialTab\)/);
     expect(portal).toContain("portal-search-input");
-    expect(portal).toContain("Executive Control Center");
+    expect(portal).toContain("CC Patio · Storefront Catalog");
+    expect(portal).toContain("data-testid=\"ecommerce-certification-portal\"");
     expect(portal).toContain("max-w-none");
-    expect(portal).toContain("#0b0f17");
+    expect(portal).not.toContain("bg-[#0b0f17]");
     expect(portal).toContain("overflow-y-auto");
     expect(portal).toContain("sticky top-0");
-    expect(portal).toContain("storefront-readiness-pill");
+    expect(portal).toContain("portal-readiness-select");
     expect(portal).toContain("push-swatches-staging");
     expect(portal).toContain("push-catalog-staging");
     expect(portal).toContain("portal-sku-combobox");
@@ -266,7 +268,7 @@ describe("default GHL route is dark Executive Control Center (no legacy chrome)"
     expect(portal).toContain("ExecutiveStackHealthStrip");
     expect(portal).toContain("ArchiveImpactModal");
     expect(portal).toContain("PendingCommitBar");
-    expect(portal).toContain("portal-readiness-filters");
+    expect(portal).toContain("readinessFilter");
     expect(portal).not.toContain("portal-status-filters");
     expect(portal).not.toContain("Recalculate Upcharge %");
     expect(portal).not.toContain("upcharge-pct-input");
@@ -281,11 +283,9 @@ describe("default GHL route is dark Executive Control Center (no legacy chrome)"
     expect(stackStrip).not.toContain("min-h-[4.5rem]");
     expect(portal).toContain("FullResImageLightbox");
     expect(portal).toContain("storefront-addons-editor");
-    expect(portal).toContain("portal-kpi-");
+    expect(portal).toContain("woo-audit-readiness-count");
     expect(portal).toContain("catalogShapeFilter");
     expect(portal).toContain("APF GROUP");
-    expect(portal).toContain("N/A (Slab)");
-    expect(portal).toContain("N/A (Matte Coat)");
     expect(portal).toMatch(/Cushion &amp; Pillow|Cushion & Pillow/);
     expect(portal).toContain("Dekton Tabletop");
     expect(portal).toContain("Aluminum Frame");
@@ -299,10 +299,10 @@ describe("default GHL route is dark Executive Control Center (no legacy chrome)"
     expect(archiveModal).toContain("archive-impact-modal");
     expect(commitBar).toContain("pending-commit-bar");
 
-    expect(partner).toContain("Upholstery Swatches");
+    expect(partner).toContain("Sunbrella Fabrics");
     expect(partner).toContain("Dekton Stones");
-    expect(partner).toContain("Powder-Coat Finishes");
-    expect(partner).toContain("Active Finishes");
+    expect(partner).toContain("Aluminum Frame Powder Coats");
+    expect(partner).toContain("Certified Finishes");
     expect(partner).not.toContain("24 Fabric Swatches");
   });
 });
@@ -319,10 +319,14 @@ describe("portal readiness + spot-check parity helpers", () => {
     expect(stripFinBracketsFromTitle("Fly Leg Sofa [FIN-FLY-LEF-ARM-SOF-88X34]")).toBe(
       "Fly Leg Sofa",
     );
-    expect(storefrontDisplayTitle("fly leg sofa [FIN-X]")).toBe("Fly Leg Sofa");
+    expect(storefrontDisplayTitle("fly leg sofa [FIN-X]")).toBe("fly leg sofa");
     expect(formatVariationsFacing({ globalSku: "FIN-A", hasLsRsPair: false })).toBe("Simple");
     expect(
-      formatVariationsFacing({ globalSku: "FIN-A-LS", hasLsRsPair: true }),
+      formatVariationsFacing({
+        globalSku: "FIN-BRV-COR-SOF-84X34-LS",
+        hasLsRsPair: true,
+        productName: "BRAVADA CORNER SECTIONAL 84",
+      }),
     ).toBe("2 Vars (-LS / -RS)");
     expect(apfTargetGroupForFamily("sunbrella")).toBe("Cushion & Pillow");
     expect(apfTargetGroupForFamily("dekton")).toBe("Dekton Tabletop");
@@ -510,7 +514,7 @@ describe("woocommerce-payload-pricing-integrity", () => {
       inferSurfaceProfile({ productName: "TROPICS POOL LOUNGER FRAME" }),
     ).toBe("Finish / Hardware Only [Heaters, Lamps, Pool]");
     expect(storefrontDisplayTitle("bravada club chair [FIN-BRV-CLB-CHA-34X34] bh")).toBe(
-      "Bravada Club Chair BH",
+      "bravada club chair bh",
     );
     expect(storefrontDisplayTitle("CANTILEVER UMBRELLA LED 3D")).toMatch(/LED/);
     expect(storefrontDisplayTitle("CANTILEVER UMBRELLA LED 3D")).toMatch(/3D/);
@@ -563,8 +567,9 @@ describe("woocommerce-payload-pricing-integrity", () => {
       join(ROOT, "src/app/embed/admin/master-catalog/actions.ts"),
       "utf8",
     );
-    expect(actions).toContain("Inbound Katana inventory pull");
-    expect(actions).toContain("refreshShowroomSnapshotFromKatana");
+    expect(actions).toContain("Inbound read-only Katana");
+    expect(actions).toContain("NEVER gated by DOWNSTREAM_MUTATIONS");
+    expect(actions).toContain("syncKatanaInventoryNow");
     expect(actions).not.toContain(
       "Inventory pull skipped (read-only until downstream flags flip).",
     );

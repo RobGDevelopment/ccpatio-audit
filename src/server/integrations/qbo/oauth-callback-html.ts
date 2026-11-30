@@ -5,6 +5,7 @@
 import {
   QBO_OAUTH_COMPLETE_MESSAGE_TYPE,
   QBO_OAUTH_RESULT_MESSAGE_TYPE,
+  buildQboInvalidClientGuidance,
   type SanitizedQboConfig,
   qboSafeCredentialDiagnostics,
 } from "@/server/integrations/qbo/oauth";
@@ -114,9 +115,18 @@ export function renderQboOAuthFailureHtml(input: {
   returnHref?: string;
 }): string {
   const diag = qboSafeCredentialDiagnostics(input.config);
-  const title = escapeHtml(input.title ?? "QuickBooks Reconnect Required");
+  const guidance = buildQboInvalidClientGuidance({
+    oauthError: input.oauthError,
+    config: input.config,
+  });
+  const title = escapeHtml(
+    input.title ??
+      (guidance
+        ? "QuickBooks Reconnect Required — invalid_client"
+        : "QuickBooks Reconnect Required"),
+  );
   const oauthError = escapeHtml(input.oauthError ?? "unknown");
-  const message = escapeHtml(input.message);
+  const message = escapeHtml(guidance?.summary ?? input.message);
   const reconnectHref = escapeHtml(
     input.reconnectHref ?? "/api/auth/qbo/connect",
   );
@@ -124,29 +134,36 @@ export function renderQboOAuthFailureHtml(input: {
   const returnHref = escapeHtml(rawReturnHref);
   const msgType = QBO_OAUTH_RESULT_MESSAGE_TYPE;
   const completeType = QBO_OAUTH_COMPLETE_MESSAGE_TYPE;
+  const stepsHtml = (guidance?.operatorSteps ?? [
+    "Open Vercel → Project → Settings → Environment Variables.",
+    "Confirm Production vs Sandbox Client ID/Secret match the Intuit Developer Portal app.",
+    "Remove accidental quotes, spaces, or Windows CR/LF from QBO_CLIENT_ID / QBO_CLIENT_SECRET / QBO_OAUTH_REDIRECT_URI (legacy alias QBO_REDIRECT_URI).",
+    "Ensure QBO_ENVIRONMENT matches the Intuit app (production vs sandbox; case-insensitive).",
+    "Confirm the redirect URI is exactly registered in Intuit and equals the value above.",
+  ])
+    .map((step) => `<li>${escapeHtml(step)}</li>`)
+    .join("");
   return `<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/>
 <title>${title}</title><style>${SHELL_CSS}</style></head>
 <body><main class="card">
   <p class="eyebrow">CC Patio · Executive Control</p>
   <h1 class="bad">${title}</h1>
-  <p>${message}</p>
+  <p data-testid="qbo-oauth-failure-summary">${message}</p>
   <p>Intuit error: <strong class="bad">${oauthError}</strong></p>
   <div class="diag" data-testid="qbo-oauth-diagnostics">
     <div><span>environment</span><span>${escapeHtml(diag.environment)}</span></div>
     <div><span>redirectUri</span><span>${escapeHtml(diag.redirectUri)}</span></div>
+    <div><span>expectedRedirectUri</span><span>${escapeHtml(diag.expectedRedirectUri)}</span></div>
+    <div><span>redirectMatchesCanonical</span><span>${diag.redirectMatchesCanonical ? "true" : "false"}</span></div>
     <div><span>clientIdPrefix</span><span>${escapeHtml(diag.clientIdPrefix)}</span></div>
     <div><span>clientIdLength</span><span>${diag.clientIdLength}</span></div>
     <div><span>clientSecretLength</span><span>${diag.clientSecretLength}</span></div>
     <div><span>secretSha256Prefix8</span><span>${escapeHtml(diag.secretSha256Prefix8 || "n/a")}</span></div>
     <div><span>trimmedWhitespaceOrQuotes</span><span>${diag.trimmedWhitespaceOrQuotes ? "true" : "false"}</span></div>
   </div>
-  <ol>
-    <li>Open Vercel → Project → Settings → Environment Variables.</li>
-    <li>Confirm Production vs Sandbox Client ID/Secret match the Intuit Developer Portal app.</li>
-    <li>Remove accidental quotes, spaces, or Windows CR/LF from <code>QBO_CLIENT_ID</code> / <code>QBO_CLIENT_SECRET</code> / <code>QBO_OAUTH_REDIRECT_URI</code> (legacy alias <code>QBO_REDIRECT_URI</code>).</li>
-    <li>Ensure <code>QBO_ENVIRONMENT</code> matches the Intuit app (production vs sandbox; case-insensitive).</li>
-    <li>Confirm the redirect URI is exactly registered in Intuit and equals the value above.</li>
+  <ol data-testid="qbo-oauth-operator-steps">
+    ${stepsHtml}
   </ol>
   <div class="actions">
     <a class="btn gold" href="${reconnectHref}">Try Reconnect Again</a>

@@ -108,7 +108,9 @@ describe("resolveWooOrder", () => {
     const hub = makeHub();
     hub.records.set(FAB_SKU, skuRecord(FAB_SKU, { attributes: { web_sellable: true }, katanaVariantId: null }));
     const live = await resolveWooOrder(wooOrder(), hub, { requireKatanaIds: true });
-    expect(messages(live).some((m) => /fabric .* no katana_variant_id/.test(m))).toBe(true);
+    expect(
+      messages(live).some((m) => /Finish .* has no katana_variant_id/.test(m)),
+    ).toBe(true);
     const ingress = await resolveWooOrder(wooOrder(), hub, { requireKatanaIds: false });
     expect(ingress.ok).toBe(true);
 

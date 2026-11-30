@@ -89,6 +89,7 @@ import {
   saveWooConnectionConfigAction,
   getPartnerPortalPolicyAction,
   savePartnerPortalPolicyAction,
+  getExecutiveStackHealthAction,
 } from "../actions";
 import ActionGuideTooltip from "@/components/ui/ActionGuideTooltip";
 import type { MaskedWooConnectionStatus } from "@/server/woocommerce/woo-credentials-store";
@@ -119,8 +120,11 @@ import type { StackLayerPill } from "@/server/ecommerce/executive-stack-health";
 import { formatFinishRepeatScaleLabel } from "@/lib/finish-physical-scale";
 import {
   miaApprovedBadge,
+  miaApprovedReadinessFlags,
   miaApprovedState,
 } from "@/server/ecommerce/mia-resolution";
+import { storefrontMissingFreightDims } from "@/server/ecommerce/freight-dims-census";
+import FreightDimsCensusPanel from "./FreightDimsCensusPanel";
 
 type PortalTab = "products" | "finishes" | "intake" | "needs_review" | "sync";
 type StatusFilter = "all" | "spot_check" | "approved";
@@ -141,7 +145,9 @@ type ReadinessFilter =
   | "spot_check"
   | "approved"
   | "phase2"
-  | "archived";
+  | "archived"
+  | "needs_price"
+  | "unlinked_sku";
 
 type Props = {
   listings: Phase1Listing[];
@@ -809,6 +815,21 @@ export default function EcommerceCertificationPortal({
   >("all");
   const [mintOpen, setMintOpen] = useState(false);
   const [addVariantFamily, setAddVariantFamily] = useState<WebsiteFamilyCard | null>(null);
+  const [syncingFamilyKey, setSyncingFamilyKey] = useState<string | null>(null);
+  const [familyActionBanner, setFamilyActionBanner] = useState<{
+    tone: "ok" | "error";
+    text: string;
+  } | null>(null);
+  const [censusPanelOpen, setCensusPanelOpen] = useState(false);
+  const [censusMissingSkus, setCensusMissingSkus] = useState<string[]>([]);
+  const [censusRawMissingCount, setCensusRawMissingCount] = useState(0);
+  useEffect(() => {
+    if (!addVariantFamily) return;
+    setFamilyActionBanner({
+      tone: "ok",
+      text: `Opening Add Size / Config for ${addVariantFamily.familyTitle}…`,
+    });
+  }, [addVariantFamily]);
   const [assets, setAssets] = useState<FinishAssetView[]>(() => initialAssets ?? []);
   const [assetsLoading, setAssetsLoading] = useState(!(initialAssets && initialAssets.length > 0));
   const [assetsError, setAssetsError] = useState<string | null>(null);
@@ -1082,7 +1103,29 @@ export default function EcommerceCertificationPortal({
       } else if (actionId === "fedex_view_missing_dims") {
         setTab("products");
         setReadinessFilter("missing_dims");
-        setGuidance("Filtered to products missing freight dimensions.");
+        const localSkus = listings
+          .filter((l) =>
+            storefrontMissingFreightDims({
+              globalSku: l.globalSku,
+              hubWeight: l.hubWeight,
+              hubLength: l.hubLength,
+              hubDepth: l.hubDepth,
+              hubHeight: l.hubHeight,
+            }),
+          )
+          .map((l) => l.globalSku);
+        setCensusMissingSkus(localSkus);
+        setCensusPanelOpen(true);
+        setGuidance(
+          "Filtered to products missing freight dimensions — VIEW CENSUS BREAKDOWN open.",
+        );
+        void getExecutiveStackHealthAction(embedToken).then((res) => {
+          if (!res.ok) return;
+          setCensusRawMissingCount(res.health.rawSnapshotMissingDimsCount ?? 0);
+          if (res.health.missingDimsSkus?.length) {
+            setCensusMissingSkus(res.health.missingDimsSkus);
+          }
+        });
       } else if (actionId === "woo_held_orders") {
         onToast("Held orders are managed in WooCommerce admin → Orders → On Hold.");
         setGuidance("View held orders in WooCommerce admin → Orders → On Hold.");
@@ -1110,7 +1153,7 @@ export default function EcommerceCertificationPortal({
         onToast("Re-probing…");
       }
     },
-    [onToast],
+    [onToast, listings, embedToken],
   );
 
   const loadDlqRows = useCallback(async () => {
@@ -1254,6 +1297,17 @@ export default function EcommerceCertificationPortal({
           heightIn: l.hubHeight,
         });
         if (readinessFilter === "missing_dims" && freight === "Ready") return false;
+        if (readinessFilter === "needs_price" || readinessFilter === "unlinked_sku") {
+          const flags = miaApprovedReadinessFlags({
+            miaApproved: Boolean(l.miaApproved),
+            aluminumMsrpValue: l.aluminumMsrpValue ?? null,
+            aluminumMsrpLabel: l.aluminumMsrp ?? null,
+            katanaVariantId: l.katanaVariantId ?? null,
+            katanaMatchedSku: l.katanaMatchedSku ?? null,
+          });
+          if (readinessFilter === "needs_price" && !flags.includes("Needs Price")) return false;
+          if (readinessFilter === "unlinked_sku" && !flags.includes("Unlinked SKU")) return false;
+        }
         if (readinessFilter === "missing_media" && Boolean(l.model3dGlbUrl || l.imageUrl))
           return false;
         if (
@@ -2213,6 +2267,8 @@ export default function EcommerceCertificationPortal({
                 <option value="approved">Certified &amp; Complete</option>
                 <option value="spot_check">Needs Attention</option>
                 <option value="missing_dims">Missing Build/Crate Dims</option>
+                <option value="needs_price">Mia Approved · Needs Price</option>
+                <option value="unlinked_sku">Mia Approved · Unlinked SKU</option>
                 <option value="missing_media">Legacy Media Only</option>
                 <option value="phase2">Needs Spot-Check</option>
                 <option value="archived">Archived</option>
@@ -2322,6 +2378,9 @@ export default function EcommerceCertificationPortal({
                   miaApproved: row.miaApproved,
                   collectionLabel: row.collectionLabel,
                 }))}
+                syncingFamilyKey={syncingFamilyKey}
+                addingVariantFamilyKey={addVariantFamily?.familyKey ?? null}
+                actionBanner={familyActionBanner}
                 onAddVariant={(family) => setAddVariantFamily(family)}
                 onOpenChild={(sku, listingId) => {
                   const hit =
@@ -2329,10 +2388,22 @@ export default function EcommerceCertificationPortal({
                     listings.find((l) => l.globalSku === sku || l.wooSku === sku);
                   if (hit) onOpenProductEdit(hit, "title");
                 }}
-                onSyncFamily={(family) => {
-                  void (async () => {
-                    const sku = family.children[0]?.globalSku;
-                    if (!sku) return;
+                onSyncFamily={async (family) => {
+                  const sku = family.children[0]?.globalSku;
+                  if (!sku) {
+                    setFamilyActionBanner({
+                      tone: "error",
+                      text: `Cannot sync ${family.familyTitle} — no child SKUs.`,
+                    });
+                    onToast(`Cannot sync ${family.familyTitle} — no child SKUs.`);
+                    return;
+                  }
+                  setSyncingFamilyKey(family.familyKey);
+                  setFamilyActionBanner({
+                    tone: "ok",
+                    text: `Syncing ${family.familyTitle} to WooCommerce…`,
+                  });
+                  try {
                     const res = await runPortalStagingPush({
                       kind: "certified_catalog",
                       mode: "sku",
@@ -2341,12 +2412,22 @@ export default function EcommerceCertificationPortal({
                       overwrite_legacy_media: true,
                       embedToken,
                     });
-                    onToast(
-                      res.ok
-                        ? `Family sync ${res.simulated ? "simulated" : "queued"} · ${family.familyTitle}`
-                        : res.error,
-                    );
-                  })();
+                    const msg = res.ok
+                      ? `Family sync ${res.simulated ? "simulated" : "queued"} · ${family.familyTitle}`
+                      : res.error;
+                    setFamilyActionBanner({
+                      tone: res.ok ? "ok" : "error",
+                      text: msg,
+                    });
+                    onToast(msg);
+                  } catch (err) {
+                    const msg =
+                      err instanceof Error ? err.message : "Family sync failed";
+                    setFamilyActionBanner({ tone: "error", text: msg });
+                    onToast(msg);
+                  } finally {
+                    setSyncingFamilyKey(null);
+                  }
                 }}
               />
             ) : productRows.length === 0 ? (
@@ -2539,7 +2620,7 @@ export default function EcommerceCertificationPortal({
                                   ? `Katana: ${row.katanaMatchedSku}`
                                   : row.katanaVariantId != null
                                     ? "Katana Linked"
-                                    : "Link Katana"}
+                                    : "Unlinked SKU"}
                               </button>
                             </div>
                           </td>
@@ -2633,6 +2714,13 @@ export default function EcommerceCertificationPortal({
                           </td>
                           <td className="px-3 py-2.5">
                             {(() => {
+                              const readinessFlags = miaApprovedReadinessFlags({
+                                miaApproved: Boolean(row.miaApproved),
+                                aluminumMsrpValue: row.aluminumMsrpValue ?? null,
+                                aluminumMsrpLabel: row.aluminumMsrp ?? null,
+                                katanaVariantId: row.katanaVariantId ?? null,
+                                katanaMatchedSku: row.katanaMatchedSku ?? null,
+                              });
                               const missingStorefront = [
                                 ...(row.aluminumMsrp || row.aluminumMsrpValue ? [] : ["price"]),
                                 ...(freightBadge === "Ready" ? [] : ["freight_dims"]),
@@ -2665,43 +2753,54 @@ export default function EcommerceCertificationPortal({
                                     ? "bg-amber-50 border border-amber-300 text-amber-950"
                                     : "bg-slate-100 border border-slate-300 text-slate-800 hover:bg-slate-200";
                               return (
-                                <button
-                                  type="button"
-                                  data-testid={`mia-toggle-${row.globalSku}`}
-                                  title={
-                                    missingReasons.length > 0
-                                      ? `Needs attention: ${missingReasons.join(", ")}`
-                                      : state === "green"
-                                        ? "Mia Approved & ready for storefront"
-                                        : "Click to mark Mia Approved"
-                                  }
-                                  onClick={async () => {
-                                    if (badgeInfo.jumpToNeedsReview) {
-                                      setTab("needs_review");
-                                      return;
+                                <div className="flex flex-wrap items-center gap-1">
+                                  <button
+                                    type="button"
+                                    data-testid={`mia-toggle-${row.globalSku}`}
+                                    title={
+                                      missingReasons.length > 0
+                                        ? `Needs attention: ${missingReasons.join(", ")}`
+                                        : state === "green"
+                                          ? "Mia Approved & ready for storefront"
+                                          : "Click to mark Mia Approved"
                                     }
-                                    const next = !row.miaApproved;
-                                    const result = await toggleMiaApproval(row.globalSku, next, embedToken, row.id);
-                                    if (!result.ok) {
-                                      onToast(result.error);
-                                      return;
-                                    }
-                                    onListingsChange(
-                                      listings.map((l) =>
-                                        l.id === row.id
-                                          ? {
-                                              ...l,
-                                              miaApproved: next,
-                                              miaApprovedAt: result.approvedAt,
-                                            }
-                                          : l,
-                                      ),
-                                    );
-                                  }}
-                                  className={`rounded-full px-2.5 py-1 text-xs font-medium ${className}`}
-                                >
-                                  {label}
-                                </button>
+                                    onClick={async () => {
+                                      if (badgeInfo.jumpToNeedsReview) {
+                                        setTab("needs_review");
+                                        return;
+                                      }
+                                      const next = !row.miaApproved;
+                                      const result = await toggleMiaApproval(row.globalSku, next, embedToken, row.id);
+                                      if (!result.ok) {
+                                        onToast(result.error);
+                                        return;
+                                      }
+                                      onListingsChange(
+                                        listings.map((l) =>
+                                          l.id === row.id
+                                            ? {
+                                                ...l,
+                                                miaApproved: next,
+                                                miaApprovedAt: result.approvedAt,
+                                              }
+                                            : l,
+                                        ),
+                                      );
+                                    }}
+                                    className={`rounded-full px-2.5 py-1 text-xs font-medium ${className}`}
+                                  >
+                                    {label}
+                                  </button>
+                                  {readinessFlags.map((flag) => (
+                                    <span
+                                      key={flag}
+                                      data-testid={`mia-flag-${flag === "Needs Price" ? "needs-price" : "unlinked"}-${row.globalSku}`}
+                                      className="rounded-full border border-amber-300 bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-950"
+                                    >
+                                      {flag}
+                                    </span>
+                                  ))}
+                                </div>
                               );
                             })()}
                           </td>
@@ -2966,6 +3065,68 @@ export default function EcommerceCertificationPortal({
                 </div>
               </section>
             ) : null}
+
+            {/* ───── Connection & Store Audit Status ───── */}
+            <section
+              className="rounded-2xl border border-slate-200 bg-slate-50 p-4"
+              data-testid="woo-connection-store-audit-status"
+            >
+              <h2 className="text-sm font-semibold uppercase tracking-wide text-slate-700">
+                Connection &amp; Store Audit Status
+              </h2>
+              <dl className="mt-3 grid gap-3 sm:grid-cols-3">
+                <div>
+                  <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+                    Connection source / host
+                  </dt>
+                  <dd
+                    className="mt-1 text-xs font-medium text-slate-900"
+                    data-testid="woo-audit-source-host"
+                  >
+                    {wooConnConfig?.source === "portal_saved"
+                      ? "Portal Saved"
+                      : wooConnConfig?.source === "env_default"
+                        ? "Env Default"
+                        : "Not Connected"}
+                    {" · "}
+                    {wooProbe.state === "ok"
+                      ? wooProbe.host
+                      : wooUrlInput.trim() || wooConnConfig?.baseUrl || "—"}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+                    Key status
+                  </dt>
+                  <dd
+                    className="mt-1 text-xs font-medium text-slate-900"
+                    data-testid="woo-audit-key-status"
+                  >
+                    {wooConnConfig?.hasSecret || wooConnConfig?.maskedConsumerKey
+                      ? `Present · ${wooConnConfig.maskedConsumerKey ?? "ck_••••"}`
+                      : "Missing Consumer Key / Secret"}
+                    {" · "}
+                    {wooProbe.state === "ok"
+                      ? "Live OK"
+                      : wooProbe.state === "probing"
+                        ? "Probing…"
+                        : "Action Required"}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+                    Readiness count
+                  </dt>
+                  <dd
+                    className="mt-1 text-xs font-medium text-slate-900"
+                    data-testid="woo-audit-readiness-count"
+                  >
+                    {ECOMMERCE_32_FINISH_COUNT}/{ECOMMERCE_32_FINISH_COUNT} finishes ·{" "}
+                    {purchasableSkuCount ?? listings.length} purchasable SKUs · plugin v1.5.3
+                  </dd>
+                </div>
+              </dl>
+            </section>
 
             {/* ───── Encrypted In-Portal WooCommerce Store Connector ───── */}
             <section
@@ -3617,13 +3778,40 @@ export default function EcommerceCertificationPortal({
         open={addVariantFamily !== null}
         family={addVariantFamily}
         listings={listings}
-        onClose={() => setAddVariantFamily(null)}
+        onClose={() => {
+          setAddVariantFamily(null);
+          setFamilyActionBanner((prev) =>
+            prev?.text.startsWith("Opening Add Size")
+              ? { tone: "ok", text: "Add Size / Config closed." }
+              : prev,
+          );
+        }}
         onToast={onToast}
         onCreated={() => {
           // Refresh the family card in place: reload listings, stay on Website Families.
           onRetryListings?.();
           setTab("products");
           setTab3View("families");
+          setFamilyActionBanner({
+            tone: "ok",
+            text: "Size / Config created — family refreshed.",
+          });
+          setAddVariantFamily(null);
+        }}
+      />
+      <FreightDimsCensusPanel
+        open={censusPanelOpen}
+        onClose={() => setCensusPanelOpen(false)}
+        storefrontMissingSkus={censusMissingSkus}
+        rawSnapshotMissingCount={censusRawMissingCount}
+        onOpenSku={(sku) => {
+          const hit = listings.find(
+            (l) => l.globalSku === sku || l.wooSku === sku,
+          );
+          if (hit) {
+            setCensusPanelOpen(false);
+            onOpenProductEdit(hit, "freight");
+          }
         }}
       />
       <ActivityUndoDrawer

@@ -141,7 +141,8 @@ describe("intake-media-certification-studio", () => {
     expect(portal).toMatch(
       /PortalTab\s*=\s*\"products\"\s*\|\s*\"finishes\"\s*\|\s*\"intake\"\s*\|\s*\"needs_review\"\s*\|\s*\"sync\"/,
     );
-    expect(portal).toMatch(/useState(?:<PortalTab>)?\(\"products\"\)/);
+    expect(portal).toMatch(/initialTab\s*=\s*\"products\"/);
+    expect(portal).toMatch(/useState(?:<PortalTab>)?\(initialTab\)/);
     expect(portal).toContain("portal-tab-intake");
     expect(portal).toContain("portal-tab-needs-review");
     expect(portal).toMatch(/Swatch &amp; Media Studio|Swatch & Media Studio/);

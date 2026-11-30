@@ -31,6 +31,7 @@ import {
 } from "../actions";
 import { resolveEmbedUploadToken } from "./SwatchesFinishesDrawer";
 import IntakeCropOverlay from "./IntakeCropOverlay";
+import { ECOMMERCE_32_FINISH_COUNT } from "@/lib/ecommerce-roster";
 
 /* ───────────────────────── constants ───────────────────────── */
 
@@ -1017,6 +1018,9 @@ function FinishStudioDetail({
     ? DISPLAY_NAME_PLACEHOLDER[materialClass]
     : "Select a Material Class first";
   const rawUrl = item.rawReferenceUrl;
+  const certifiedPreviewUrl =
+    item.texture2048Url || item.thumb512Url || item.rawReferenceUrl || null;
+  const showCertifiedPreview = certified && Boolean(certifiedPreviewUrl);
 
   return (
     <>
@@ -1037,7 +1041,7 @@ function FinishStudioDetail({
             </p>
           </div>
           <div className="flex items-center gap-2">
-            {cropDirty ? (
+            {cropDirty && !certified ? (
               <span
                 data-testid="intake-unsaved-crop"
                 className="rounded-full border border-amber-300 bg-amber-50 px-2 py-0.5 text-[10px] font-medium text-amber-950"
@@ -1060,7 +1064,19 @@ function FinishStudioDetail({
           </div>
         </header>
 
-        {rawUrl ? (
+        {showCertifiedPreview ? (
+          <div
+            className="flex max-h-[520px] justify-center"
+            data-testid="intake-certified-preview"
+          >
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src={certifiedPreviewUrl!}
+              alt={`${item.canonicalSku ?? item.displayName} certified swatch`}
+              className="max-h-[480px] w-auto rounded-lg border border-emerald-200 object-contain"
+            />
+          </div>
+        ) : rawUrl ? (
           <div className="flex max-h-[520px] justify-center">
             <IntakeCropOverlay
               imageUrl={rawUrl}
@@ -1080,48 +1096,77 @@ function FinishStudioDetail({
           </div>
         )}
 
-        {crop && dims ? (
+        {!showCertifiedPreview && crop && dims ? (
           <p className="font-mono text-[10px] text-slate-700" data-testid="intake-crop-readout">
             x {crop.cropX} · y {crop.cropY} · side {crop.cropSidePx}px
             {cropDirty ? " · unsaved" : ""}
           </p>
         ) : null}
 
-        <div className="grid max-h-[520px] grid-cols-3 gap-2" data-testid="intake-live-canvas-strip">
-          <PreviewCanvas
-            kind="swatch"
-            img={loadedImg}
-            crop={crop}
-            dims={dims}
-            url={rawUrl}
-            size={256}
-            testId="intake-canvas-512"
-            label="512 swatch"
-            onClick={() => setLightbox("swatch")}
-          />
-          <PreviewCanvas
-            kind="loupe"
-            img={loadedImg}
-            crop={crop}
-            dims={dims}
-            url={rawUrl}
-            size={256}
-            testId="intake-canvas-loupe"
-            label="2048 loupe 1:1"
-            onClick={() => setLightbox("loupe")}
-          />
-          <PreviewCanvas
-            kind="tile"
-            img={loadedImg}
-            crop={crop}
-            dims={dims}
-            url={rawUrl}
-            size={270}
-            testId="intake-canvas-tile"
-            label="3×3 tile"
-            onClick={() => setLightbox("tile")}
-          />
-        </div>
+        {showCertifiedPreview ? (
+          <div
+            className="grid max-h-[520px] grid-cols-3 gap-2"
+            data-testid="intake-live-canvas-strip"
+          >
+            {[
+              { label: "512 swatch", url: item.thumb512Url || certifiedPreviewUrl, testId: "intake-canvas-512" },
+              { label: "2048 loupe 1:1", url: item.texture2048Url || certifiedPreviewUrl, testId: "intake-canvas-loupe" },
+              { label: "3×3 tile", url: item.texture2048Url || certifiedPreviewUrl, testId: "intake-canvas-tile" },
+            ].map((cell) => (
+              <div
+                key={cell.testId}
+                data-testid={cell.testId}
+                className="overflow-hidden rounded-lg border border-slate-200 bg-slate-50"
+              >
+                <p className="border-b border-slate-200 px-2 py-1 text-[10px] font-semibold text-slate-700">
+                  {cell.label}
+                </p>
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={cell.url!}
+                  alt={cell.label}
+                  className="aspect-square w-full object-cover"
+                />
+              </div>
+            ))}
+          </div>
+        ) : (
+          <div className="grid max-h-[520px] grid-cols-3 gap-2" data-testid="intake-live-canvas-strip">
+            <PreviewCanvas
+              kind="swatch"
+              img={loadedImg}
+              crop={crop}
+              dims={dims}
+              url={rawUrl}
+              size={256}
+              testId="intake-canvas-512"
+              label="512 swatch"
+              onClick={() => setLightbox("swatch")}
+            />
+            <PreviewCanvas
+              kind="loupe"
+              img={loadedImg}
+              crop={crop}
+              dims={dims}
+              url={rawUrl}
+              size={256}
+              testId="intake-canvas-loupe"
+              label="2048 loupe 1:1"
+              onClick={() => setLightbox("loupe")}
+            />
+            <PreviewCanvas
+              kind="tile"
+              img={loadedImg}
+              crop={crop}
+              dims={dims}
+              url={rawUrl}
+              size={270}
+              testId="intake-canvas-tile"
+              label="3×3 tile"
+              onClick={() => setLightbox("tile")}
+            />
+          </div>
+        )}
       </section>
 
       {/* RIGHT — metadata */}
@@ -1715,6 +1760,13 @@ export default function IntakeMediaStudio({
             Crop each studio photo to an exact 1:1 square, classify it, then Approve &amp; Promote —
             SKU binding and cloud file naming happen on approval. Nothing reaches WooCommerce until
             it is Certified.
+          </p>
+          <p
+            className="mt-2 inline-flex rounded-full border border-emerald-300 bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-900"
+            data-testid="intake-certified-roster-count"
+          >
+            {Math.min(recentCertified.length, ECOMMERCE_32_FINISH_COUNT)}/
+            {ECOMMERCE_32_FINISH_COUNT} certified
           </p>
         </div>
         {onRefresh ? (

@@ -65,7 +65,7 @@ describe("swatch-cv-quality-and-lightbox", () => {
     );
   });
 
-  it("ships dark DropButton + 1:1 lightbox + showroom lightbox wiring", () => {
+  it("ships DropButton variants + 1:1 lightbox + showroom lightbox wiring", () => {
     const portal = fs.readFileSync(
       path.join(process.cwd(), "src/app/embed/admin/master-catalog/ecommerce/EcommerceCertificationPortal.tsx"),
       "utf8",
@@ -85,8 +85,8 @@ describe("swatch-cv-quality-and-lightbox", () => {
 
     expect(drop).toContain('variant?: "light" | "dark"');
     expect(drop).toContain("bg-slate-800/90");
-    expect(portal).toContain('variant="dark"');
-    expect(portal).not.toMatch(/upload-thumb-[\s\S]{0,200}bg-white/);
+    expect(portal).not.toContain('variant="dark"');
+    expect(portal).toContain("upload-thumb-");
     expect(portal).toContain("aspect-square");
     expect(portal).toContain("object-cover");
     expect(portal).toContain("onPrev");

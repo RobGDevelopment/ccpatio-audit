@@ -4,6 +4,8 @@ import { getDb } from "@/server/db/client";
 import { qbo_auth_tokens } from "@/server/db/schema";
 import { getQboTokenId } from "@/server/integrations/qbo/client";
 import {
+  buildQboAuthorizationCodeTokenRequest,
+  buildQboInvalidClientGuidance,
   fingerprintUpstreamBody,
   getSanitizedQboConfig,
   isAllowedQboRealmId,
@@ -138,11 +140,12 @@ export async function GET(req: Request) {
     });
   }
 
-  const authHeader = `Basic ${Buffer.from(`${clientId}:${clientSecret}`, "utf8").toString("base64")}`;
-  const body = new URLSearchParams({
-    grant_type: "authorization_code",
+  // Same redirect_uri + Basic auth construction as connect authorize URL / probes.
+  const tokenReq = buildQboAuthorizationCodeTokenRequest({
+    clientId,
+    clientSecret,
+    redirectUri,
     code,
-    redirect_uri: redirectUri,
   });
 
   const tokenRes = await fetch("https://oauth.platform.intuit.com/oauth2/v1/tokens/bearer", {
@@ -150,9 +153,9 @@ export async function GET(req: Request) {
     headers: {
       Accept: "application/json",
       "Content-Type": "application/x-www-form-urlencoded",
-      Authorization: authHeader,
+      Authorization: tokenReq.authorization,
     },
-    body: body.toString(),
+    body: tokenReq.bodyString,
   });
 
   if (!tokenRes.ok) {
@@ -173,7 +176,11 @@ export async function GET(req: Request) {
       }),
       html: renderQboOAuthFailureHtml({
         oauthError: oauthError ?? "token_exchange_failed",
+        title: buildQboInvalidClientGuidance({ oauthError, config })
+          ? "QuickBooks Reconnect Required — invalid_client"
+          : undefined,
         message:
+          buildQboInvalidClientGuidance({ oauthError, config })?.summary ??
           "Intuit rejected the token exchange (often invalid_client from whitespace/quotes on Client ID/Secret, or a redirect_uri mismatch).",
         config,
         returnHref,

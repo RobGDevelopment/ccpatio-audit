@@ -725,7 +725,7 @@ describe("5 · Omit empty Hub 3D meta + harvest into Hub", () => {
   });
 
   it("WP Pull & Sync PHP only updates glb meta when non-empty", () => {
-    expect(CCPATIO_HUB_SHIPPING_PHP).toContain("! empty( $row['_ccpatio_glb_url'] )");
+    expect(CCPATIO_HUB_SHIPPING_PHP).toContain("! empty( $vrow['glbUrl'] )");
     expect(CCPATIO_HUB_SHIPPING_PHP).toContain("_ccpatio_superseded_sku");
     expect(CCPATIO_HUB_SHIPPING_PHP).toContain("Healed webhook");
     expect(hubShippingPhpHasAutoProvisionAndApfGuard()).toBe(true);

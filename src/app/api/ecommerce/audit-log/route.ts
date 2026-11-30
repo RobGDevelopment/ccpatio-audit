@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getPimSession } from "@/lib/pim-audit";
 import {
   listPortalAuditEntries,
+  undoPortalAuditBatch,
   undoPortalAuditEntry,
   resolvePortalActorLabel,
 } from "@/server/ecommerce/portal-audit-log";
@@ -36,18 +37,28 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  const body = (await req.json()) as { auditId?: string };
+  const body = (await req.json()) as { auditId?: string; batchId?: string };
+  const actor = {
+    email: session.email,
+    label: resolvePortalActorLabel(session.email, session.name),
+  };
+
+  if (typeof body.batchId === "string" && body.batchId.trim()) {
+    const result = await undoPortalAuditBatch(body.batchId.trim(), actor);
+    if (!result.ok) {
+      return NextResponse.json(result, { status: 400 });
+    }
+    return NextResponse.json({ ok: true, undone: result.undone });
+  }
+
   if (!body.auditId || typeof body.auditId !== "string") {
     return NextResponse.json(
-      { ok: false, error: "Missing auditId" },
+      { ok: false, error: "Missing auditId or batchId" },
       { status: 400 },
     );
   }
 
-  const result = await undoPortalAuditEntry(body.auditId, {
-    email: session.email,
-    label: resolvePortalActorLabel(session.email, session.name),
-  });
+  const result = await undoPortalAuditEntry(body.auditId, actor);
 
   if (!result.ok) {
     return NextResponse.json(result, { status: 400 });

@@ -222,9 +222,11 @@ describe("ccpatio-hub-shipping.zip PHP Variable parent + taxonomy", () => {
       "$parent_sku = ! empty( $family['parentSku'] )",
     );
     expect(CCPATIO_HUB_SHIPPING_PHP).toContain(
-      "wc_get_product_id_by_sku( $parent_sku )",
+      "ccpatio_hub_resolve_product_id_by_sku( $parent_sku )",
     );
-    expect(CCPATIO_HUB_SHIPPING_PHP).toContain("$product->set_sku( $parent_sku )");
+    expect(CCPATIO_HUB_SHIPPING_PHP).toContain(
+      "ccpatio_hub_safe_set_sku( $product, $parent_sku",
+    );
   });
 
   it("auto-creates missing global attributes via wc_create_attribute", () => {

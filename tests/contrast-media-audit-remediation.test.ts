@@ -98,7 +98,7 @@ describe("contrast-media-audit-remediation", () => {
       expect(src).toMatch(/aluminumMsrp \|\| row\.aluminumMsrpValue \? \[\] : \["price"\]/);
       expect(src).toMatch(/freightBadge === "Ready" \? \[\] : \["freight_dims"\]/);
       expect(src).toMatch(/miaApprovedState\(\{/);
-      expect(src).toMatch(/Approved · Missing \(\$\{missingCount\}\)/);
+      expect(src).toMatch(/miaApprovedBadge\(\{/);
       expect(src).toMatch(/bg-emerald-50 border border-emerald-300 text-emerald-900/);
       expect(src).toMatch(/bg-amber-50 border border-amber-300 text-amber-950/);
       expect(src).toMatch(/bg-slate-100 border border-slate-300 text-slate-800/);

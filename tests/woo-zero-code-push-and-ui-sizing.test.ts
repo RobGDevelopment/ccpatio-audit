@@ -98,7 +98,7 @@ describe("2 · Source layout contracts — Tabs 1/2/4", () => {
     expect(ship).toContain("w-52");
     expect(ship).toContain("w-28");
     expect(ship).toContain("maxLength={10}");
-    expect(ship).toContain("1-Click WP Catalog Sync Bridge");
+    expect(ship).toContain("1-Click Auto-Provision");
 
     const portal = read(
       "src/app/embed/admin/master-catalog/ecommerce/EcommerceCertificationPortal.tsx",
@@ -240,12 +240,12 @@ describe("5 · Zero-code bridges + catalog push gate", () => {
   it("portal-staging-push + woo-sync accept confirmLiveCatalogPush + partner token", () => {
     const push = read("src/app/api/ecommerce/portal-staging-push/route.ts");
     expect(push).toContain("confirmLiveCatalogPush");
-    expect(push).toContain("partnerTokenOk");
+    expect(push).toContain("authorizeEcommerceOperatorRequest");
     expect(push).toContain("overwrite_legacy_media");
 
     const sync = read("src/app/api/ecommerce/woo-sync/route.ts");
     expect(sync).toContain("confirmLiveCatalogPush");
-    expect(sync).toContain("partnerTokenOk");
+    expect(sync).toContain("authorizeEcommerceOperatorRequest");
   });
 
   it("ccpatio-hub-shipping.zip PHP includes shipping method + Hub Sync pull", () => {

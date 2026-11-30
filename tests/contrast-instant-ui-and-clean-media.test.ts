@@ -136,7 +136,9 @@ describe("contrast-instant-ui-and-clean-media", () => {
     it("portal-product route is single-SKU and accepts embed auth", () => {
       const route = read("src/app/api/ecommerce/portal-product/route.ts");
       expect(route).toMatch(/getPortalProductDetail/);
-      expect(route).toMatch(/verifyEmbedSessionToken|extractEmbedTokenFromHeaders/);
+      expect(route).toMatch(
+        /verifyEmbedSessionToken|extractEmbedTokenFromHeaders|authorizeEcommerceOperatorRequest|portal-route-auth/,
+      );
       expect(route).toMatch(/searchParams\.get\(["']sku["']\)/);
       const actions = read("src/app/embed/admin/master-catalog/actions.ts");
       const fnStart = actions.indexOf("export async function getPortalProductDetail");

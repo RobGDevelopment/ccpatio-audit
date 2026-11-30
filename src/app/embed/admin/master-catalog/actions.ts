@@ -144,6 +144,10 @@ import {
   type SurfaceProfile,
 } from "@/server/ecommerce/portal-readiness";
 import {
+  formatFreightDimsHealthDetail,
+  summarizeFreightDimsCensus,
+} from "@/server/ecommerce/freight-dims-census";
+import {
   scrubRecordingNotes,
   isLikelyOperatorCustomTitle,
   formatDimPill,
@@ -6162,7 +6166,8 @@ export async function getExecutiveStackHealthAction(
     };
 
     const fedexConfigured = isFedExFreightConfigured();
-    const [dimsRow] = await db
+    // Secondary census: raw/unmapped catalog rows missing ship profiles (historical ~1998).
+    const [rawDimsRow] = await db
       .select({
         n: sql<number>`cast(count(*) as int)`,
       })
@@ -6182,7 +6187,75 @@ export async function getExecutiveStackHealthAction(
           ),
         ),
       );
-    const missingDimsSkuCount = Number(dimsRow?.n ?? 0);
+    const rawSnapshotMissingDimsCount = Number(rawDimsRow?.n ?? 0);
+
+    // Primary census: active storefront catalog rows using the same hub* rule as
+    // the "Missing Build/Crate Dims" filter (FGC build dims with ship fallback).
+    const { isLiveEcommerceRow } = await import("@/server/ecommerce/two-tab-portal");
+    const storefrontDimRows = await db
+      .select({
+        globalSku: ecommerce_listings.global_sku,
+        productName: ecommerce_listings.product_name,
+        aluminumMsrp: ecommerce_listings.aluminum_msrp,
+        syncToWoo: sku_mappings.sync_to_woo,
+        hubLength: finished_goods_catalog.length,
+        hubDepth: finished_goods_catalog.depth,
+        hubHeight: finished_goods_catalog.height,
+        hubWeight: finished_goods_catalog.weight,
+        shipLengthIn: catalog_ship_profiles.length_in,
+        shipWidthIn: catalog_ship_profiles.width_in,
+        shipHeightIn: catalog_ship_profiles.height_in,
+        shipWeightLb: catalog_ship_profiles.weight_lb,
+      })
+      .from(ecommerce_listings)
+      .leftJoin(sku_mappings, eq(sku_mappings.global_sku, ecommerce_listings.global_sku))
+      .leftJoin(
+        finished_goods_catalog,
+        eq(finished_goods_catalog.global_sku, ecommerce_listings.global_sku),
+      )
+      .leftJoin(
+        catalog_ship_profiles,
+        eq(catalog_ship_profiles.global_sku, ecommerce_listings.global_sku),
+      )
+      .where(isNull(ecommerce_listings.archived_at));
+
+    const cleanDim = (legacyVal: string | null, shipVal: string | null) => {
+      const t = legacyVal?.trim();
+      if (t) return t;
+      const s = shipVal?.trim();
+      return s || null;
+    };
+
+    const storefrontRows = storefrontDimRows
+      .filter((r) => {
+        const msrpValue =
+          r.aluminumMsrp != null && Number.isFinite(Number(r.aluminumMsrp))
+            ? Number(r.aluminumMsrp)
+            : null;
+        return (
+          isPhase1StorefrontRow({ globalSku: r.globalSku, msrpValue }) &&
+          isLiveEcommerceRow({
+            globalSku: r.globalSku,
+            syncToWoo: Boolean(r.syncToWoo),
+            productName: r.productName,
+            msrpValue,
+          })
+        );
+      })
+      .map((r) => ({
+        globalSku: r.globalSku,
+        productName: r.productName,
+        hubLength: cleanDim(r.hubLength, r.shipLengthIn),
+        hubDepth: cleanDim(r.hubDepth, r.shipWidthIn),
+        hubHeight: cleanDim(r.hubHeight, r.shipHeightIn),
+        hubWeight: cleanDim(r.hubWeight, r.shipWeightLb),
+      }));
+
+    const dimsCensus = summarizeFreightDimsCensus({
+      storefrontRows,
+      rawSnapshotMissingCount: rawSnapshotMissingDimsCount,
+    });
+    const missingDimsSkuCount = dimsCensus.storefrontMissingCount;
 
     // Credentials healthy + only catalog dims missing → Amber (Readiness Warning), not Red.
     const fedexLayer: StackLayerPill = {
@@ -6191,22 +6264,21 @@ export async function getExecutiveStackHealthAction(
       status: fedexConfigured
         ? missingDimsSkuCount > 0
           ? "Degraded"
-          : "Healthy"
+          : rawSnapshotMissingDimsCount > 0
+            ? "Degraded"
+            : "Healthy"
         : "Action Required",
       detail: fedexConfigured
-        ? missingDimsSkuCount > 0
-          ? `Readiness Warning · ${missingDimsSkuCount} SKU(s) missing freight dims`
-          : "Freight dims complete"
+        ? formatFreightDimsHealthDetail(dimsCensus)
         : "FedEx Freight credentials incomplete — Action Required",
-      actions:
-        fedexConfigured && missingDimsSkuCount > 0
-          ? [
-              {
-                id: "fedex_view_missing_dims",
-                label: `View ${missingDimsSkuCount} SKUs Missing Dims →`,
-              },
-            ]
-          : undefined,
+      actions: fedexConfigured
+        ? [
+            {
+              id: "fedex_view_missing_dims",
+              label: dimsCensus.censusBreakdownCta,
+            },
+          ]
+        : undefined,
     };
 
     const dlqLamp =
@@ -6244,6 +6316,8 @@ export async function getExecutiveStackHealthAction(
       ],
       heldOrderCount: snapshot.heldOrderRows.length,
       missingDimsSkuCount,
+      rawSnapshotMissingDimsCount,
+      missingDimsSkus: dimsCensus.storefrontMissingSkus,
       openDlqCount: dlq.open,
       qboLedgerMode,
     };

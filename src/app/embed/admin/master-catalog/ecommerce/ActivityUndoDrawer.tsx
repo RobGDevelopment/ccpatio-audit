@@ -26,6 +26,7 @@ type AuditEntry = {
   undoable: boolean;
   revertedAt: string | null;
   revertedBy: string | null;
+  batchId?: string | null;
 };
 
 type Props = {
@@ -63,6 +64,7 @@ export default function ActivityUndoDrawer({ open, onClose, onToast }: Props) {
   const [skuSearch, setSkuSearch] = useState("");
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [undoConfirmId, setUndoConfirmId] = useState<string | null>(null);
+  const [undoConfirmBatchId, setUndoConfirmBatchId] = useState<string | null>(null);
   const [undoBusy, setUndoBusy] = useState<string | null>(null);
 
   const fetchEntries = useCallback(async () => {
@@ -116,10 +118,45 @@ export default function ActivityUndoDrawer({ open, onClose, onToast }: Props) {
     setUndoBusy(null);
   }
 
+  async function handleBatchUndo(batchId: string) {
+    setUndoBusy(`batch:${batchId}`);
+    setUndoConfirmBatchId(null);
+    try {
+      const res = await embedFetch("/api/ecommerce/audit-log", {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ batchId }),
+      });
+      const json = (await res.json()) as {
+        ok?: boolean;
+        error?: string;
+        undone?: number;
+      };
+      if (json.ok) {
+        onToast(`Batch undo successful — ${json.undone ?? 0} entries restored`);
+        void fetchEntries();
+      } else {
+        onToast(json.error ?? "Batch undo failed");
+      }
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : "Batch undo failed");
+    }
+    setUndoBusy(null);
+  }
+
   const undoTarget = useMemo(
     () => entries.find((e) => e.id === undoConfirmId),
     [entries, undoConfirmId],
   );
+
+  const batchUndoCount = useMemo(() => {
+    if (!undoConfirmBatchId) return 0;
+    return entries.filter(
+      (e) =>
+        e.batchId === undoConfirmBatchId && e.undoable && !e.revertedAt,
+    ).length;
+  }, [entries, undoConfirmBatchId]);
 
   if (!open) return null;
 
@@ -214,6 +251,9 @@ export default function ActivityUndoDrawer({ open, onClose, onToast }: Props) {
                           {entry.entitySku
                             ? ` · ${entry.entitySku}`
                             : null}
+                          {entry.batchId
+                            ? ` · batch ${entry.batchId.slice(0, 8)}`
+                            : null}
                         </p>
                         {entry.revertedAt ? (
                           <p className="mt-0.5 text-[10px] font-semibold text-rose-500">
@@ -237,6 +277,22 @@ export default function ActivityUndoDrawer({ open, onClose, onToast }: Props) {
                             ) : (
                               <ChevronDown className="h-3.5 w-3.5" />
                             )}
+                          </button>
+                        ) : null}
+                        {entry.batchId && entry.undoable && !entry.revertedAt ? (
+                          <button
+                            type="button"
+                            data-testid="activity-batch-undo-btn"
+                            disabled={undoBusy === `batch:${entry.batchId}`}
+                            onClick={() => setUndoConfirmBatchId(entry.batchId!)}
+                            className="inline-flex items-center gap-1 rounded-lg border border-amber-300 bg-amber-50 px-2 py-1 text-[10px] font-semibold text-amber-950 hover:bg-amber-100 disabled:opacity-50"
+                          >
+                            {undoBusy === `batch:${entry.batchId}` ? (
+                              <Loader2 className="h-3 w-3 animate-spin" />
+                            ) : (
+                              <RotateCcw className="h-3 w-3" />
+                            )}
+                            Batch Undo
                           </button>
                         ) : null}
                         {entry.undoable && !entry.revertedAt ? (
@@ -349,6 +405,43 @@ export default function ActivityUndoDrawer({ open, onClose, onToast }: Props) {
                   className="rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800"
                 >
                   Confirm Undo
+                </button>
+              </div>
+            </div>
+          </div>
+        ) : null}
+
+        {undoConfirmBatchId ? (
+          <div
+            className="absolute inset-0 z-10 flex items-center justify-center bg-black/30 p-6"
+            data-testid="activity-batch-undo-confirm"
+          >
+            <div className="w-full max-w-sm rounded-xl border border-slate-200 bg-white p-5 shadow-xl">
+              <p className="text-sm font-semibold text-slate-900">
+                Confirm Batch Undo
+              </p>
+              <p className="mt-1 text-xs text-slate-600">
+                Revert all {batchUndoCount} undoable entries sharing batch{" "}
+                <span className="font-mono font-semibold">
+                  {undoConfirmBatchId.slice(0, 8)}…
+                </span>
+                ?
+              </p>
+              <div className="mt-4 flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setUndoConfirmBatchId(null)}
+                  className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  data-testid="activity-batch-undo-confirm-btn"
+                  onClick={() => void handleBatchUndo(undoConfirmBatchId)}
+                  className="rounded-lg bg-amber-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-amber-800"
+                >
+                  Confirm Batch Undo
                 </button>
               </div>
             </div>
