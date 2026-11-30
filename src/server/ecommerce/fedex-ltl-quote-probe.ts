@@ -49,10 +49,18 @@ export type FedExLtlQuoteProbeResult = {
   checkedAt: string;
 };
 
-/** Canonical probe shipment — mirrors ops:verify-fedex-rate dummy pallet. */
+/**
+ * Canonical probe shipment — mirrors `ops:verify-fedex-rate` dummy pallet.
+ * Full shipper/recipient place fields (city + state + postal + US country via
+ * the Freight client) avoid ORIGIN.COUNTRY.REQUIRED; commercial dest avoids
+ * RATING.QUOTE.NOTAVAILABLE on residential LTL probes.
+ */
 export const FEDEX_LTL_PROBE_SHIPMENT: FedExRateInput = {
-  originZip: CCPATIO_FREIGHT_ORIGIN_ZIP,
+  originZip: CCPATIO_FREIGHT_ORIGIN_ZIP, // Phoenix factory 85043 (account 202244217)
   destZip: "90005",
+  destCity: "LOS ANGELES",
+  destState: "CA",
+  destResidential: false,
   items: [
     {
       weightLb: 500,

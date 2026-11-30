@@ -867,6 +867,7 @@ export function computeFallbackLtlRate(input: {
 async function rateFedExOrFallback(input: {
   originZip: string;
   destZip: string;
+  city?: string;
   state?: string;
   residential: boolean;
   pallets: BuiltPallet[];
@@ -903,10 +904,17 @@ async function rateFedExOrFallback(input: {
   }
 
   try {
+    // Pass full recipient place (city/state/ZIP) so Freight LTL builds
+    // shipper/recipient with countryCode US — ZIP-only origin/destination
+    // yields ORIGIN.COUNTRY.REQUIRED. Shipper address comes from account
+    // profile (Phoenix 85043), not this originZip alone.
     const quotePromise = getFedExFreightQuote(
       {
         originZip: input.originZip,
         destZip: input.destZip,
+        destCity: input.city,
+        destState: input.state,
+        destResidential: input.residential,
         items: input.pallets.map((p) => ({
           weightLb: p.totalWeightLb,
           lengthIn: p.lengthIn,
@@ -1007,6 +1015,7 @@ export async function buildWooCheckoutQuote(
   const fedex = await rateFedExOrFallback({
     originZip,
     destZip,
+    city: request.destination.city,
     state: request.destination.state,
     residential,
     pallets,
