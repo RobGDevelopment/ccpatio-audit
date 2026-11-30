@@ -1,5 +1,5 @@
 /**
- * Strike M1 — WP Pull & Sync v1.5.1 + safe hydrate + Woo harvest matcher.
+ * Strike M1 — WP Pull & Sync v1.5.2 + safe hydrate + Woo harvest matcher.
  */
 import { describe, expect, it } from "vitest";
 import { existsSync, readFileSync } from "node:fs";
@@ -8,6 +8,7 @@ import {
   CCPATIO_HUB_SHIPPING_PHP,
   CCPATIO_HUB_SHIPPING_README,
   hubShippingPhpHasV151PullSyncArmor,
+  hubShippingPhpHasV152VariationFirstArmor,
 } from "@/server/shipping/woo-shipping-plugin-zip";
 import { normalizeWooBaseUrl } from "@/server/woocommerce/woo-credentials-store";
 import {
@@ -26,18 +27,32 @@ function read(rel: string) {
 }
 
 describe("strike-m1-wp-sync-fix-and-safe-data-hydration", () => {
-  describe("WS1 · WP plugin v1.5.1 Pull & Sync armor", () => {
-    it("ships Version 1.5.1 in PHP + README", () => {
-      expect(CCPATIO_HUB_SHIPPING_PHP).toContain("Version: 1.5.1");
-      expect(CCPATIO_HUB_SHIPPING_README).toContain("Stable tag: 1.5.1");
-      expect(CCPATIO_HUB_SHIPPING_README).toContain("v1.5.1");
+  describe("WS1 · WP plugin v1.5.2 Pull & Sync armor", () => {
+    it("ships Version 1.5.2 in PHP + README", () => {
+      expect(CCPATIO_HUB_SHIPPING_PHP).toContain("Version: 1.5.2");
+      expect(CCPATIO_HUB_SHIPPING_README).toContain("Stable tag: 1.5.2");
+      expect(CCPATIO_HUB_SHIPPING_README).toContain("v1.5.2");
     });
 
-    it("hubShippingPhpHasV151PullSyncArmor covers chunked batches + fatal armor + resilient JS", () => {
+    it("hubShippingPhpHasV152VariationFirstArmor covers variation-first + dup Simple cleanup", () => {
+      expect(hubShippingPhpHasV152VariationFirstArmor()).toBe(true);
       expect(hubShippingPhpHasV151PullSyncArmor()).toBe(true);
       expect(CCPATIO_HUB_SHIPPING_PHP).toContain("ob_start()");
       expect(CCPATIO_HUB_SHIPPING_PHP).toContain("ccpatio_hub_resolve_product_id_by_sku");
       expect(CCPATIO_HUB_SHIPPING_PHP).toContain("ccpatio_hub_adopt_variable_parent_for_children");
+      expect(CCPATIO_HUB_SHIPPING_PHP).toContain("ccpatio_hub_find_variation_owned_by_variable");
+      expect(CCPATIO_HUB_SHIPPING_PHP).toContain("ccpatio_hub_find_variable_parent_by_title");
+      expect(CCPATIO_HUB_SHIPPING_PHP).toContain("ccpatio_hub_cleanup_duplicate_simple_products");
+      expect(CCPATIO_HUB_SHIPPING_PHP).toContain("__dup_simple_");
+      expect(CCPATIO_HUB_SHIPPING_PHP).toContain("product_variation");
+      expect(CCPATIO_HUB_SHIPPING_PHP).toContain("dup_simple_cleaned");
+      // Variation-first resolution must run before any WC_Product_Simple instantiation path.
+      const variationFirstIdx = CCPATIO_HUB_SHIPPING_PHP.indexOf(
+        "ccpatio_hub_find_variation_owned_by_variable",
+      );
+      const simpleIdx = CCPATIO_HUB_SHIPPING_PHP.indexOf("new WC_Product_Simple()");
+      expect(variationFirstIdx).toBeGreaterThan(0);
+      expect(simpleIdx).toBeGreaterThan(variationFirstIdx);
       expect(CCPATIO_HUB_SHIPPING_PHP).toContain("__trashed_");
       expect(CCPATIO_HUB_SHIPPING_PHP).toContain("set_gallery_image_ids");
       expect(CCPATIO_HUB_SHIPPING_PHP).toContain("parseAjaxJson");
@@ -47,11 +62,11 @@ describe("strike-m1-wp-sync-fix-and-safe-data-hydration", () => {
       expect(CCPATIO_HUB_SHIPPING_PHP).toContain("item_warnings");
     });
 
-    it("portal Sync tab labels plugin zip v1.5.1", () => {
+    it("portal Sync tab labels plugin zip v1.5.2", () => {
       const portal = read(
         "src/app/embed/admin/master-catalog/ecommerce/EcommerceCertificationPortal.tsx",
       );
-      expect(portal).toContain("v1.5.1");
+      expect(portal).toContain("v1.5.2");
       expect(portal).toContain("WooHarvestDiffModal");
       expect(portal).toContain("open-woo-harvest-diff-modal");
     });
