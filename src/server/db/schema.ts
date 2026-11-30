@@ -27,6 +27,13 @@ import {
   type AnyPgColumn,
 } from "drizzle-orm/pg-core";
 import { relations, sql } from "drizzle-orm";
+import type {
+  EcomCrmContext,
+  EcomFulfillmentMode,
+  EcomLineSnapshot,
+  EcomMoProgressSnapshot,
+  EcommerceStage,
+} from "@/server/ecommerce/ecom-order-stage";
 
 /** Manufacturing / BOM role — orthogonal to display `category`. */
 export const itemTypeEnum = pgEnum("item_type", [
@@ -2488,3 +2495,65 @@ export const katana_sync_meta = pgTable("katana_sync_meta", {
 
 export type KatanaShowroomSnapshotRow = typeof katana_showroom_snapshot.$inferSelect;
 export type KatanaSyncMetaRow = typeof katana_sync_meta.$inferSelect;
+
+/* ---------------------------------------------------------------------------
+ * Packet ghl-ecom-1 — Path B Woo → GHL E-Commerce Orders mirror (0069).
+ * ADDITIVE ONLY. Stage/fulfillment closed sets live in
+ * `src/server/ecommerce/ecom-order-stage.ts` (pure TS), not SQL CHECK.
+ * ------------------------------------------------------------------------- */
+
+export type {
+  EcomCrmContext,
+  EcomFulfillmentMode,
+  EcomLineSnapshot,
+  EcomMoProgressSnapshot,
+  EcommerceStage,
+} from "@/server/ecommerce/ecom-order-stage";
+export {
+  ECOMMERCE_STAGES,
+  ECOM_FULFILLMENT_MODES,
+} from "@/server/ecommerce/ecom-order-stage";
+
+/**
+ * Path B order projection for GHL E-Commerce pipeline + Live Orders iframe.
+ * RLS deny-all for Data API; app connects as owner via POSTGRES_URL.
+ */
+export const ecommerce_order_mirrors = pgTable(
+  "ecommerce_order_mirrors",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    woo_order_id: text("woo_order_id").notNull(),
+    correlation_key: text("correlation_key").notNull(),
+    ghl_contact_id: text("ghl_contact_id"),
+    ghl_opportunity_id: text("ghl_opportunity_id"),
+    ecommerce_stage: text("ecommerce_stage")
+      .$type<EcommerceStage>()
+      .notNull()
+      .default("order_paid"),
+    promised_by: timestamp("promised_by", { withTimezone: true }),
+    fulfillment_mode: text("fulfillment_mode").$type<EcomFulfillmentMode>().notNull(),
+    tracking_or_bol: text("tracking_or_bol"),
+    katana_so_id: integer("katana_so_id"),
+    katana_mo_ids: jsonb("katana_mo_ids").$type<number[] | null>(),
+    mo_progress: jsonb("mo_progress").$type<EcomMoProgressSnapshot | null>(),
+    line_snapshot: jsonb("line_snapshot").$type<EcomLineSnapshot | null>(),
+    crm_context: jsonb("crm_context").$type<EcomCrmContext | null>(),
+    ghl_stage_pushed: text("ghl_stage_pushed").$type<EcommerceStage | null>(),
+    ghl_stage_pushed_at: timestamp("ghl_stage_pushed_at", { withTimezone: true }),
+    needs_attention_at: timestamp("needs_attention_at", { withTimezone: true }),
+    created_at: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updated_at: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    uniqueIndex("ecommerce_order_mirrors_woo_order_uidx").on(table.woo_order_id),
+    uniqueIndex("ecommerce_order_mirrors_opportunity_uidx")
+      .on(table.ghl_opportunity_id)
+      .where(sql`${table.ghl_opportunity_id} is not null`),
+    index("ecommerce_order_mirrors_contact_idx").on(table.ghl_contact_id),
+    index("ecommerce_order_mirrors_stage_idx").on(table.ecommerce_stage),
+    index("ecommerce_order_mirrors_correlation_idx").on(table.correlation_key),
+  ],
+).enableRLS();
+
+export type EcommerceOrderMirrorRow = typeof ecommerce_order_mirrors.$inferSelect;
+export type EcommerceOrderMirrorInsert = typeof ecommerce_order_mirrors.$inferInsert;
