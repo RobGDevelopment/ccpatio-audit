@@ -301,7 +301,7 @@ export default function ShippingTaxjarConsole({
         </div>
         <ActionGuideTooltip
           stepBadge="Step 1"
-          what="Downloads the pre-configured CC Patio WordPress plugin (.zip v1.5.4) with your Hub URL and shipping secret baked in."
+          what="Downloads the pre-configured CC Patio WordPress plugin (.zip v1.5.5) with your Hub URL and shipping secret baked in."
           when="Before your first sync, or whenever CC Patio releases a new plugin version."
           expected="Your browser downloads ccpatio-hub-shipping.zip ready to upload in WP Admin → Plugins → Add New."
         >
@@ -311,7 +311,7 @@ export default function ShippingTaxjarConsole({
             className="inline-flex items-center justify-center gap-2 rounded-lg bg-slate-900 px-4 py-2.5 text-sm font-semibold text-white hover:bg-slate-800"
           >
             <Download className="h-4 w-4" />
-            Download ccpatio-hub-shipping.zip (v1.5.4)
+            Download ccpatio-hub-shipping.zip (v1.5.5)
           </a>
         </ActionGuideTooltip>
       </div>
@@ -321,7 +321,7 @@ export default function ShippingTaxjarConsole({
         data-testid={`${testIdPrefix}-setup-steps`}
       >
         <li>
-          Upload &amp; activate <code className="text-slate-900">ccpatio-hub-shipping.zip (v1.5.4)</code> on WooCommerce;
+          Upload &amp; activate <code className="text-slate-900">ccpatio-hub-shipping.zip (v1.5.5)</code> on WooCommerce;
           run <strong className="font-semibold text-slate-900">WP Admin → WooCommerce → CC Patio Hub Sync → Pull &amp; Sync</strong>{" "}
           (also attaches <code className="text-slate-900">CC Patio Hub Freight</code>, Add-Ons cart pricing, and 32 finishes).
         </li>

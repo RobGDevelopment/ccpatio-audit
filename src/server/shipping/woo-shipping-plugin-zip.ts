@@ -135,7 +135,7 @@ export const CCPATIO_HUB_SHIPPING_PHP = `<?php
 /**
  * Plugin Name: CC Patio Hub Shipping
  * Description: Hub freight quotes (POST /api/shipping/quote) + WooCommerce → CC Patio Hub Sync (1-Click Pull) + local 1-Click Auto-Configure Store + APF canonical SKU guard + native Storefront Add-Ons cart pricing.
- * Version: 1.5.4
+ * Version: 1.5.5
  * Author: CC Patio
  * Requires at least: 5.8
  * Requires PHP: 7.4
@@ -630,7 +630,7 @@ function ccpatio_hub_sync_render_page() {
                 if (btn) {
                         btn.addEventListener('click', function () {
                                 btn.disabled = true;
-                                log.textContent = 'Pulling feed from Hub (chunked v1.5.4)…\\n';
+                                log.textContent = 'Pulling feed from Hub (chunked v1.5.5)…\\n';
                                 var phase = 'finishes';
                                 var offset = 0;
                                 var limit = 10;
@@ -670,6 +670,17 @@ function ccpatio_hub_sync_render_page() {
                                                         var d = json.data || {};
                                                         if (d.item_warnings && d.item_warnings.length) {
                                                                 log.textContent += 'Warnings: ' + d.item_warnings.join('; ') + '\\n';
+                                                        }
+                                                        if (d.sku_match_log && d.sku_match_log.length) {
+                                                                log.textContent += 'SKU match (' + d.sku_match_log.length + '): ';
+                                                                for (var mi = 0; mi < Math.min(d.sku_match_log.length, 12); mi++) {
+                                                                        var m = d.sku_match_log[mi] || {};
+                                                                        log.textContent += (m.parent_sku || '?') + '→' + (m.matched_via || '?') + (m.product_id ? ('#' + m.product_id) : '') + '; ';
+                                                                }
+                                                                if (d.sku_match_log.length > 12) {
+                                                                        log.textContent += '…+' + (d.sku_match_log.length - 12) + ' more; ';
+                                                                }
+                                                                log.textContent += '\\n';
                                                         }
                                                         log.textContent += (d.message || 'Batch ok') + '\\n';
                                                         if (typeof d.completedFamilies === 'number' && typeof d.totalFamilies === 'number') {
@@ -867,6 +878,42 @@ function ccpatio_hub_build_product_attribute( $name, $options, $variation ) {
 }
 
 /**
+ * Strip trailing -PARENT shell (case-insensitive) for single-SKU normalization.
+ */
+function ccpatio_hub_strip_parent_shell_suffix( $sku ) {
+        $sku = strtoupper( trim( (string) $sku ) );
+        if ( '' === $sku ) {
+                return '';
+        }
+        return preg_replace( '/-PARENT$/i', '', $sku );
+}
+
+/**
+ * Ordered ANCHOR ↔ ANCHOR-PARENT lookup candidates (deduped).
+ * Simple: bare first; Variable: -PARENT shell first.
+ */
+function ccpatio_hub_catalog_sku_lookup_candidates( $sku, $is_variable = false ) {
+        $raw = strtoupper( trim( (string) $sku ) );
+        if ( '' === $raw ) {
+                return array();
+        }
+        $bare  = ccpatio_hub_strip_parent_shell_suffix( $raw );
+        $shell = '' !== $bare ? ( $bare . '-PARENT' ) : '';
+        $ordered = $is_variable
+                ? array( $raw, $shell, $bare )
+                : array( $raw, $bare, $shell );
+        $out = array();
+        foreach ( $ordered as $cand ) {
+                $cand = strtoupper( trim( (string) $cand ) );
+                if ( '' === $cand || in_array( $cand, $out, true ) ) {
+                        continue;
+                }
+                $out[] = $cand;
+        }
+        return $out;
+}
+
+/**
  * Resolve product ID by SKU across publish/draft/pending/private/trash (wpdb + WC helper).
  * Trashed posts with colliding _sku are suffix-cleared so set_sku never throws product_invalid_sku.
  */
@@ -905,6 +952,31 @@ function ccpatio_hub_resolve_product_id_by_sku( $sku ) {
                 return 0;
         }
         return $post_id;
+}
+
+/**
+ * Resolve existing product via ANCHOR ↔ ANCHOR-PARENT candidates.
+ * Prefers top-level product posts over product_variation.
+ * Returns array( product_id, matched_sku ) or array( 0, '' ).
+ */
+function ccpatio_hub_resolve_product_id_by_sku_candidates( $sku, $is_variable = false ) {
+        $candidates = ccpatio_hub_catalog_sku_lookup_candidates( $sku, $is_variable );
+        foreach ( $candidates as $cand ) {
+                $pid = ccpatio_hub_resolve_product_id_by_sku( $cand );
+                if ( $pid <= 0 ) {
+                        continue;
+                }
+                $prod = wc_get_product( $pid );
+                if ( ! $prod ) {
+                        continue;
+                }
+                // Prefer top-level products for parent matching; skip orphan variations here.
+                if ( $prod->is_type( 'variation' ) ) {
+                        continue;
+                }
+                return array( $pid, $cand );
+        }
+        return array( 0, '' );
 }
 
 /**
@@ -1323,6 +1395,7 @@ function ccpatio_hub_pull_sync_ajax() {
         $updated = 0;
         $dup_simple_cleaned = 0;
         $orphan_parent_variations_cleaned = 0;
+        $sku_match_log = array();
         $families = isset( $json['families'] ) && is_array( $json['families'] ) ? $json['families'] : array();
         $overwrite = ! empty( $json['overwrite_legacy_media'] );
         $total_families = isset( $json['totalFamilies'] ) ? (int) $json['totalFamilies'] : count( $families );
@@ -1350,7 +1423,16 @@ function ccpatio_hub_pull_sync_ajax() {
                                 $all_child_skus[] = $csku;
                         }
                 }
-                $anchor = ! empty( $variations[0]['globalSku'] ) ? (string) $variations[0]['globalSku'] : sanitize_title( (string) $family['familyTitle'] );
+                // Anchor from first purchasable child — never a -PARENT shell row.
+                $anchor = ! empty( $child_skus[0] )
+                        ? (string) $child_skus[0]
+                        : ( ! empty( $variations[0]['globalSku'] )
+                                ? ccpatio_hub_strip_parent_shell_suffix( (string) $variations[0]['globalSku'] )
+                                : sanitize_title( (string) $family['familyTitle'] ) );
+                $anchor = ccpatio_hub_strip_parent_shell_suffix( $anchor );
+                if ( '' === $anchor ) {
+                        $anchor = sanitize_title( (string) $family['familyTitle'] );
+                }
 
                 // Variation-first: adopt Variable parent by child FIN-* SKU OR normalized title/slug
                 // BEFORE any Simple product instantiation — even for single-variant Hub families.
@@ -1368,9 +1450,12 @@ function ccpatio_hub_pull_sync_ajax() {
                         $adopted_id = ccpatio_hub_find_variable_parent_by_title( (string) $family['familyTitle'] );
                 }
                 $is_variable = ( isset( $family['type'] ) && 'variable' === $family['type'] )
-                        || count( $variations ) > 1
+                        || count( $child_skus ) > 1
                         || $adopted_id > 0;
                 $parent_sku = ! empty( $family['parentSku'] ) ? (string) $family['parentSku'] : ( $is_variable ? ( $anchor . '-PARENT' ) : $anchor );
+                $parent_sku = $is_variable
+                        ? ( ccpatio_hub_strip_parent_shell_suffix( $parent_sku ) . '-PARENT' )
+                        : ccpatio_hub_strip_parent_shell_suffix( $parent_sku );
                 // When forcing Variable path for a Hub "simple"/single-row family, never stamp child FIN-* as parent SKU.
                 if ( $adopted_id && ( $parent_sku === $anchor || in_array( $parent_sku, $child_skus, true ) ) ) {
                         $parent_sku = $anchor . '-PARENT';
@@ -1384,6 +1469,9 @@ function ccpatio_hub_pull_sync_ajax() {
                                         continue;
                                 }
                                 $vsku = (string) $vrow['globalSku'];
+                                if ( preg_match( '/-PARENT$/i', $vsku ) ) {
+                                        continue;
+                                }
                                 $eid  = ccpatio_hub_resolve_product_id_by_sku( $vsku );
                                 if ( ! $eid ) {
                                         continue;
@@ -1415,13 +1503,74 @@ function ccpatio_hub_pull_sync_ajax() {
                 }
 
                 // Prefer existing Elementor Variable parent that already owns these child FIN-* SKUs.
-                $parent_id = $adopted_id ? $adopted_id : ccpatio_hub_resolve_product_id_by_sku( $parent_sku );
+                // Else resolve via ANCHOR ↔ ANCHOR-PARENT candidates (single-SKU -PARENT dedupe).
+                $matched_via = '';
+                if ( $adopted_id ) {
+                        $parent_id = $adopted_id;
+                        $matched_via = 'adopted_variable_children';
+                } else {
+                        list( $parent_id, $matched_via_sku ) = ccpatio_hub_resolve_product_id_by_sku_candidates( $parent_sku, $is_variable );
+                        $matched_via = $matched_via_sku ? ( 'sku:' . $matched_via_sku ) : '';
+                }
                 $existing  = $parent_id ? wc_get_product( $parent_id ) : null;
+                if ( $parent_id && $matched_via ) {
+                        $sku_match_log[] = array(
+                                'family'      => (string) $family['familyTitle'],
+                                'parent_sku'  => $parent_sku,
+                                'matched_via' => $matched_via,
+                                'product_id'  => (int) $parent_id,
+                                'woo_type'    => $existing ? $existing->get_type() : '',
+                                'is_variable' => $is_variable ? 1 : 0,
+                        );
+                }
                 // NEVER instantiate WC_Product_Simple when a Variable parent / product_variation owns the SKU.
                 if ( $is_variable ) {
-                        $product = ( $existing && $existing->is_type( 'variable' ) ) ? $existing : new WC_Product_Variable();
+                        if ( $existing && $existing->is_type( 'variable' ) ) {
+                                $product = $existing;
+                        } elseif ( $existing && $existing->is_type( 'simple' ) ) {
+                                // Legacy single-SKU stamped as Simple with *-PARENT: clear SKU so Variable can own shell.
+                                $legacy_sku = (string) $existing->get_sku();
+                                try {
+                                        $existing->set_sku( $legacy_sku . '__dup_simple_' . $parent_id );
+                                } catch ( \\Throwable $e ) {
+                                        $item_warnings[] = $legacy_sku . ' clear: ' . $e->getMessage();
+                                }
+                                $existing->update_meta_data( '_ccpatio_superseded_sku', $legacy_sku );
+                                $existing->set_status( 'trash' );
+                                $existing->save();
+                                if ( function_exists( 'wp_trash_post' ) ) {
+                                        wp_trash_post( $parent_id );
+                                }
+                                $dup_simple_cleaned++;
+                                $sku_match_log[] = array(
+                                        'family'      => (string) $family['familyTitle'],
+                                        'parent_sku'  => $parent_sku,
+                                        'matched_via' => 'cleared_legacy_simple_for_variable',
+                                        'product_id'  => (int) $parent_id,
+                                        'woo_type'    => 'simple',
+                                        'is_variable' => 1,
+                                );
+                                $product = new WC_Product_Variable();
+                                $parent_id = 0;
+                                $existing = null;
+                        } else {
+                                $product = new WC_Product_Variable();
+                        }
                 } elseif ( $existing && $existing->is_type( 'simple' ) ) {
                         $product = $existing;
+                } elseif ( $existing && $existing->is_type( 'variable' ) ) {
+                        // Single-SKU Hub simple matched a Variable shell — keep updating that Variable path.
+                        $product = $existing;
+                        $is_variable = true;
+                        $parent_sku = $anchor . '-PARENT';
+                        $sku_match_log[] = array(
+                                'family'      => (string) $family['familyTitle'],
+                                'parent_sku'  => $parent_sku,
+                                'matched_via' => 'promoted_simple_feed_to_existing_variable',
+                                'product_id'  => (int) $parent_id,
+                                'woo_type'    => 'variable',
+                                'is_variable' => 1,
+                        );
                 } else {
                         // Last-resort Simple only when no product_variation ownership exists for any child SKU.
                         $blocked_by_variation = false;
@@ -1433,6 +1582,14 @@ function ccpatio_hub_pull_sync_ajax() {
                                 }
                         }
                         if ( $blocked_by_variation ) {
+                                $sku_match_log[] = array(
+                                        'family'      => (string) $family['familyTitle'],
+                                        'parent_sku'  => $parent_sku,
+                                        'matched_via' => 'skipped_blocked_by_variation',
+                                        'product_id'  => 0,
+                                        'woo_type'    => '',
+                                        'is_variable' => 0,
+                                );
                                 continue;
                         }
                         $product = new WC_Product_Simple();
@@ -1455,13 +1612,37 @@ function ccpatio_hub_pull_sync_ajax() {
                         if ( '' === $keep_sku ) {
                                 ccpatio_hub_safe_set_sku( $product, $parent_sku, $item_warnings );
                         }
+                } elseif ( ! $is_variable && $was_existing ) {
+                        // Single-SKU: always normalize legacy *-PARENT Simple → bare ANCHOR.
+                        ccpatio_hub_safe_set_sku( $product, $parent_sku, $item_warnings );
+                        $cur = strtoupper( (string) $product->get_sku() );
+                        if ( $cur !== strtoupper( $parent_sku ) ) {
+                                $sku_match_log[] = array(
+                                        'family'      => (string) $family['familyTitle'],
+                                        'parent_sku'  => $parent_sku,
+                                        'matched_via' => 'normalized_simple_parent_shell_to_anchor',
+                                        'product_id'  => (int) $product->get_id(),
+                                        'woo_type'    => 'simple',
+                                        'is_variable' => 0,
+                                );
+                        }
                 } else {
                         ccpatio_hub_safe_set_sku( $product, $parent_sku, $item_warnings );
                 }
-                if ( ! $is_variable && ! empty( $variations[0]['globalSku'] ) ) {
-                        $price = isset( $variations[0]['regularPrice'] ) ? $variations[0]['regularPrice'] : null;
-                        if ( is_numeric( $price ) ) {
-                                $product->set_regular_price( (string) $price );
+                if ( ! $is_variable ) {
+                        $price_row = null;
+                        foreach ( $variations as $vprice ) {
+                                if ( empty( $vprice['globalSku'] ) || preg_match( '/-PARENT$/i', (string) $vprice['globalSku'] ) ) {
+                                        continue;
+                                }
+                                $price_row = $vprice;
+                                break;
+                        }
+                        if ( ! $price_row && ! empty( $variations[0] ) ) {
+                                $price_row = $variations[0];
+                        }
+                        if ( $price_row && isset( $price_row['regularPrice'] ) && is_numeric( $price_row['regularPrice'] ) ) {
+                                $product->set_regular_price( (string) $price_row['regularPrice'] );
                         }
                 }
 
@@ -1780,6 +1961,7 @@ function ccpatio_hub_pull_sync_ajax() {
                         'dup_simple_cleaned'=> $dup_simple_cleaned,
                         'orphan_parent_variations_cleaned' => $orphan_parent_variations_cleaned,
                         'item_warnings'     => $item_warnings,
+                        'sku_match_log'     => $sku_match_log,
                 )
         );
         } catch ( \\Throwable $e ) {
@@ -2038,7 +2220,7 @@ function ccpatio_hub_stamp_finish_skus( $item, $cart_item_key, $values, $order )
 }
 
 /**
- * Storefront Add-Ons v1.5.4: Product Picker, Tamper-Proof Cart Data,
+ * Storefront Add-Ons v1.5.5: Product Picker, Tamper-Proof Cart Data,
  * Idempotent Price Calculation, and Cart/Checkout Display.
  */
 add_action( 'woocommerce_before_add_to_cart_button', 'ccpatio_hub_render_storefront_addons', 25 );
@@ -2366,7 +2548,7 @@ Contributors: ccpatio
 Requires at least: 5.8
 Tested up to: 6.7
 Requires PHP: 7.4
-Stable tag: 1.5.4
+Stable tag: 1.5.5
 License: Proprietary
 
 Bridges WooCommerce checkout shipping to Hub Middleware (https://hub.ccpatio.com/api/shipping/quote),
@@ -2374,7 +2556,7 @@ provides WooCommerce → CC Patio Hub Sync (1-Click Pull & Sync), local 1-Click 
 native Optional Add-Ons dynamic cart pricing, and APF → canonical Katana SKU order-meta guard (_ccpatio_cushion_sku / _ccpatio_frame_sku / _ccpatio_tabletop_sku / _ccpatio_addons_selected_json).
 
 == Setup ==
-1. Upload and activate this plugin (v1.5.4) on your WooCommerce store.
+1. Upload and activate this plugin (v1.5.5) on your WooCommerce store.
 2. Activation auto-sets lbs/in/calc_taxes and attaches CC Patio Hub Freight to the US zone when possible.
 3. Authenticated Hub downloads pre-bake Hub URL + shared secret (still editable under WP Admin → WooCommerce → CC Patio Hub Sync).
 4. Click "1-Click Auto-Configure Store Settings, Webhooks, Shipping Zone & TaxJar Flags".
@@ -2454,24 +2636,28 @@ export function hubShippingPhpHasV152VariationFirstArmor(
   return hubShippingPhpHasV153NeverParentVariationsArmor(php);
 }
 
-/** Hotfix v1.5.4: never mint *-PARENT variations + auto-clean orphans + build dims on Woo. */
+/** Hotfix v1.5.5: never mint *-PARENT variations + ANCHOR↔ANCHOR-PARENT single-SKU dedupe. */
 export function hubShippingPhpHasV153NeverParentVariationsArmor(
   php = CCPATIO_HUB_SHIPPING_PHP,
 ): boolean {
   return (
     hubShippingPhpHasCatalogSyncBridge(php) &&
-    php.includes("Version: 1.5.4") &&
+    php.includes("Version: 1.5.5") &&
     php.includes("overallWidthIn") &&
     php.includes("overallDepthIn") &&
     php.includes("overallHeightIn") &&
     php.includes("ob_start()") &&
     php.includes("ccpatio_hub_resolve_product_id_by_sku") &&
+    php.includes("ccpatio_hub_resolve_product_id_by_sku_candidates") &&
+    php.includes("ccpatio_hub_catalog_sku_lookup_candidates") &&
+    php.includes("ccpatio_hub_strip_parent_shell_suffix") &&
     php.includes("ccpatio_hub_adopt_variable_parent_for_children") &&
     php.includes("ccpatio_hub_find_variation_owned_by_variable") &&
     php.includes("ccpatio_hub_find_variable_parent_by_title") &&
     php.includes("ccpatio_hub_cleanup_duplicate_simple_products") &&
     php.includes("ccpatio_hub_cleanup_orphan_parent_variations") &&
     php.includes("orphan_parent_variations_cleaned") &&
+    php.includes("sku_match_log") &&
     php.includes("preg_match( '/-PARENT$/i'") &&
     php.includes("__dup_simple_") &&
     php.includes("product_variation") &&

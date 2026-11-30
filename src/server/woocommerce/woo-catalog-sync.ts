@@ -47,9 +47,20 @@ export function wooParentContainerSku(
   anchorSku: string,
   isVariable: boolean,
 ): string {
-  const anchor = anchorSku.trim().toUpperCase();
-  if (!anchor) return anchor;
-  return isVariable ? `${anchor}-PARENT` : anchor;
+  const bare = stripParentShellSuffix(anchorSku);
+  if (!bare) return "";
+  return isVariable ? `${bare}-PARENT` : bare;
+}
+
+/**
+ * Strip a trailing `-PARENT` shell suffix (case-insensitive). Used for
+ * single-SKU Simple normalization and ANCHOR↔ANCHOR-PARENT lookup aliases.
+ */
+export function stripParentShellSuffix(sku: string | null | undefined): string {
+  return String(sku ?? "")
+    .trim()
+    .toUpperCase()
+    .replace(/-PARENT$/i, "");
 }
 
 /**
@@ -60,6 +71,28 @@ export function isParentShellSku(sku: string | null | undefined): boolean {
   const s = (sku ?? "").trim();
   if (!s) return false;
   return /-PARENT$/i.test(s);
+}
+
+/**
+ * Ordered Woo SKU lookup candidates so single-SKU products stamped historically
+ * as `ANCHOR-PARENT` still resolve when the Hub/feed emits bare `ANCHOR`
+ * (and vice versa). Deduped; empty input → [].
+ *
+ * - Simple families: prefer bare ANCHOR, then ANCHOR-PARENT legacy shell.
+ * - Variable families: prefer ANCHOR-PARENT shell, then bare ANCHOR.
+ */
+export function catalogSkuLookupCandidates(
+  sku: string | null | undefined,
+  opts?: { isVariable?: boolean },
+): string[] {
+  const raw = String(sku ?? "").trim().toUpperCase();
+  if (!raw) return [];
+  const bare = stripParentShellSuffix(raw);
+  const shell = bare ? `${bare}-PARENT` : "";
+  const ordered = opts?.isVariable
+    ? [raw, shell, bare]
+    : [raw, bare, shell];
+  return [...new Set(ordered.filter((s) => Boolean(s)))];
 }
 
 export type ListingBuildDimInput = {
@@ -1175,11 +1208,20 @@ export async function pushParentToWoo(
   let productId = parent.wooProductId ? Number(parent.wooProductId) : NaN;
   if (!Number.isFinite(productId) || productId <= 0) {
     if (!options?.dryRun && resolveWooConnection().configured) {
-      const list = await wooV3Fetch<Array<{ id?: number; sku?: string }>>(
-        `/products?sku=${encodeURIComponent(parent.sku)}&per_page=1`,
-      );
-      const existing = Array.isArray(list.data) ? list.data[0] : null;
-      productId = existing && typeof existing.id === "number" ? existing.id : NaN;
+      const isVariable = parent.productType !== "simple";
+      const candidates = catalogSkuLookupCandidates(parent.sku, { isVariable });
+      for (const candidate of candidates) {
+        const list = await wooV3Fetch<Array<{ id?: number; sku?: string }>>(
+          `/products?sku=${encodeURIComponent(candidate)}&status=any&per_page=5`,
+        );
+        const rows = Array.isArray(list.data) ? list.data : [];
+        const existing =
+          rows.find((r) => typeof r?.id === "number" && r.id > 0) ?? null;
+        if (existing && typeof existing.id === "number") {
+          productId = existing.id;
+          break;
+        }
+      }
     }
   }
 

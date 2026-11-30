@@ -377,7 +377,7 @@ describe("Website Families / WooCommerce Sync feedback surfaces", () => {
     expect(src).toContain("woo-audit-source-host");
     expect(src).toContain("woo-audit-key-status");
     expect(src).toContain("woo-audit-readiness-count");
-    expect(src).toContain("plugin v1.5.4");
+    expect(src).toContain("plugin v1.5.5");
     expect(src).toContain("FreightDimsCensusPanel");
     expect(src).toContain("needs_price");
     expect(src).toContain("unlinked_sku");

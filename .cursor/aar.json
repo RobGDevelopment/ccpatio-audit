@@ -1,62 +1,26 @@
 {
-  "phase_id": "ghl-ecom-8-ops-sop",
+  "phase_id": "hotfix-single-sku-parent-dedupe-v155",
   "base_ref": "HEAD",
-  "blast_radius": 14,
+  "blast_radius": 18,
   "counts": {
-    "files": 14,
-    "tracked": 7,
-    "untracked": 7,
-    "insertions": 358,
-    "deletions": 30
+    "files": 18,
+    "tracked": 17,
+    "untracked": 1,
+    "insertions": 328,
+    "deletions": 74
   },
   "files": [
     {
       "status": "??",
-      "path": "docs/sop/GHL_ECOM_LIVE_ORDERS_SOP.md",
-      "insertions": 0,
-      "deletions": 0
-    },
-    {
-      "status": "??",
-      "path": "src/app/api/embed/orders/fulfillment/route.ts",
-      "insertions": 0,
-      "deletions": 0
-    },
-    {
-      "status": "??",
-      "path": "src/app/api/embed/orders/status-message/route.ts",
-      "insertions": 0,
-      "deletions": 0
-    },
-    {
-      "status": "??",
-      "path": "src/server/ecommerce/ecom-fulfillment-actions.ts",
-      "insertions": 0,
-      "deletions": 0
-    },
-    {
-      "status": "??",
-      "path": "src/server/ghl/ecom-status-message.ts",
-      "insertions": 0,
-      "deletions": 0
-    },
-    {
-      "status": "??",
-      "path": "tests/ghl-ecom-fulfillment-pickup-gaap.test.ts",
-      "insertions": 0,
-      "deletions": 0
-    },
-    {
-      "status": "??",
-      "path": "tests/ghl-ecom-status-message.test.ts",
+      "path": "tests/single-sku-parent-dedupe-v155.test.ts",
       "insertions": 0,
       "deletions": 0
     },
     {
       "status": "M",
       "path": ".cursor/phase.lock",
-      "insertions": 14,
-      "deletions": 13
+      "insertions": 21,
+      "deletions": 6
     },
     {
       "status": "M",
@@ -66,44 +30,98 @@
     },
     {
       "status": "M",
-      "path": ".env.example",
-      "insertions": 26,
-      "deletions": 1
-    },
-    {
-      "status": "M",
       "path": "BUILD_PLAN.md",
+      "insertions": 16,
+      "deletions": 13
+    },
+    {
+      "status": "M",
+      "path": "src/app/embed/admin/master-catalog/ecommerce/EcommerceCertificationPortal.tsx",
+      "insertions": 2,
+      "deletions": 2
+    },
+    {
+      "status": "M",
+      "path": "src/app/partner/primeview-handoff/PartnerHandoffClient.tsx",
+      "insertions": 1,
+      "deletions": 1
+    },
+    {
+      "status": "M",
+      "path": "src/components/shipping/ShippingTaxjarConsole.tsx",
+      "insertions": 3,
+      "deletions": 3
+    },
+    {
+      "status": "M",
+      "path": "src/server/ecommerce/woo-pull-feed.ts",
+      "insertions": 6,
+      "deletions": 1
+    },
+    {
+      "status": "M",
+      "path": "src/server/ecommerce/woo-store-provisioner.ts",
+      "insertions": 1,
+      "deletions": 1
+    },
+    {
+      "status": "M",
+      "path": "src/server/shipping/woo-shipping-plugin-zip.ts",
+      "insertions": 201,
+      "deletions": 15
+    },
+    {
+      "status": "M",
+      "path": "src/server/woocommerce/woo-catalog-sync.ts",
+      "insertions": 50,
+      "deletions": 8
+    },
+    {
+      "status": "M",
+      "path": "tests/finishes-32-ready-resolve-ghost-conflicts-and-woo-pill.test.ts",
+      "insertions": 1,
+      "deletions": 1
+    },
+    {
+      "status": "M",
+      "path": "tests/mia-addons-woo-waf-and-db-stability.test.ts",
+      "insertions": 4,
+      "deletions": 4
+    },
+    {
+      "status": "M",
+      "path": "tests/qbo-permanent-fix-zero-touch-katana-and-prelaunch-p0s.test.ts",
+      "insertions": 4,
+      "deletions": 4
+    },
+    {
+      "status": "M",
+      "path": "tests/strike-m1-5-qbo-diagnostics-and-families-ux.test.ts",
+      "insertions": 1,
+      "deletions": 1
+    },
+    {
+      "status": "M",
+      "path": "tests/strike-m1-wp-sync-fix-and-safe-data-hydration.test.ts",
       "insertions": 11,
-      "deletions": 12
+      "deletions": 8
     },
     {
       "status": "M",
-      "path": "src/app/embed/orders/LiveOrdersCockpit.tsx",
-      "insertions": 221,
+      "path": "tests/ultraleather-32-and-woo-var-parity.test.ts",
+      "insertions": 1,
       "deletions": 1
     },
     {
       "status": "M",
-      "path": "src/app/embed/orders/LiveOrdersPortal.tsx",
-      "insertions": 10,
-      "deletions": 1
-    },
-    {
-      "status": "M",
-      "path": "src/server/ecommerce/live-orders-cockpit.ts",
-      "insertions": 74,
-      "deletions": 0
+      "path": "tests/woo-chunked-variable-sync-and-zip-v13.test.ts",
+      "insertions": 3,
+      "deletions": 3
     }
   ],
   "untracked": [
-    "docs/sop/GHL_ECOM_LIVE_ORDERS_SOP.md",
-    "src/app/api/embed/orders/fulfillment/route.ts",
-    "src/app/api/embed/orders/status-message/route.ts",
-    "src/server/ecommerce/ecom-fulfillment-actions.ts",
-    "src/server/ghl/ecom-status-message.ts",
-    "tests/ghl-ecom-fulfillment-pickup-gaap.test.ts",
-    "tests/ghl-ecom-status-message.test.ts"
+    "tests/single-sku-parent-dedupe-v155.test.ts"
   ],
-  "file_list_sha256": "f8fa50b45c7ea6a8dc2d3bdc0d9f2ccf0a7678710ed483863a2f30592144cfb3",
+  "file_list_sha256": "fd341752ca26f0d5fbed54d5586b5a7049b92e170a60e9b720dc282a53a264c3",
   "notes": "hotfix-wp-plugin-v153-never-parent-variations: filter -PARENT from pull-feed variations; WP plugin skip+cleanup orphan -PARENT product_variation; bump 1.5.2->1.5.3; strike-m1 vitest+tsc+lint+qa:phase1-build 0."
 }

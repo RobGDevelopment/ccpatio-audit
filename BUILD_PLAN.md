@@ -1,24 +1,27 @@
-# BUILD PLAN — swatch-studio-upload-clear-howto
+# BUILD PLAN — hotfix-single-sku-parent-dedupe-v155
 
 | Meta | Value |
 |---|---|
-| Phase ID | `swatch-studio-upload-clear-howto` |
+| Phase ID | `hotfix-single-sku-parent-dedupe-v155` |
 | Mode | `edit` |
 | Base | `HEAD` (dirty-base: session-stamp) |
-| Target test | `npx vitest run tests/intake-media-certification-studio.test.ts tests/intake-split-studio-realtime-crop.test.ts` |
-| Expected blast | 5 |
+| Target test | `npx vitest run tests/single-sku-parent-dedupe-v155.test.ts tests/strike-m1-wp-sync-fix-and-safe-data-hydration.test.ts tests/ultraleather-32-and-woo-var-parity.test.ts` |
+| Expected blast | 18 (override) |
 
 ## Goals
 
-1. Fix stuck Swatch & Media Studio upload queue: per-item `×`, batch **Clear** / **Cancel Upload** via `AbortController`, no download links on invalid chips.
-2. Smart `.glb` / `.gltf` guard with **Route to 3D Product Media** / **Dismiss** banner.
-3. Ultra-minimalist collapsible **? How to Add** intake guide (3 micro-cards).
-4. Targeted Vitest + `tsc --noEmit` + lint exit 0; commit + `vercel deploy --prod --yes`.
+1. Investigate and fix single-SKU `-PARENT` duplication in catalog sync / `ccpatio-hub-shipping` (v1.5.4 → v1.5.5).
+2. Deterministic SKU normalization + existing-product lookup (`ANCHOR` ↔ `ANCHOR-PARENT`) so simples update without duplicates.
+3. Keep variable/variation sync and `/api/shipping/quote` crate dimensions intact.
+4. Sync/audit logging for single-SKU match decisions; targeted Vitest + `tsc` + lint exit 0.
+
+## Root cause
+
+Plugin + Hub REST lookup used **exact SKU only**. Feed/Hub correctly emit bare `ANCHOR` for true simples, but Woo often already holds legacy `ANCHOR-PARENT` Simple (or Variable shell) rows from earlier syncs → miss → create duplicate; legacy row never updated.
 
 ## Acceptance
 
-- Initiate batch never deadlocks: invalid chips removable; Clear resets queue to 0
-- AbortError silent (no error toasts)
-- `.glb`/`.gltf` never stuck in swatch queue
-- `? How to Add` collapsed by default; auto-expands when pending crops = 0 and queue empty
-- Vitest / tsc / lint exit 0; live on hub.ccpatio.com
+- Lookup tries bare + `-PARENT` candidates; simples normalize off `-PARENT` shell SKUs
+- Feed anchors from first **purchasable** child (not `-PARENT` shell)
+- Plugin ships `Version: 1.5.5`; UI/README labels match
+- Vitest / `tsc --noEmit` / `npm run lint` exit 0

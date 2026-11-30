@@ -222,7 +222,7 @@ describe("ccpatio-hub-shipping.zip PHP Variable parent + taxonomy", () => {
       "$parent_sku = ! empty( $family['parentSku'] )",
     );
     expect(CCPATIO_HUB_SHIPPING_PHP).toContain(
-      "ccpatio_hub_resolve_product_id_by_sku( $parent_sku )",
+      "ccpatio_hub_resolve_product_id_by_sku_candidates( $parent_sku, $is_variable )",
     );
     expect(CCPATIO_HUB_SHIPPING_PHP).toContain(
       "ccpatio_hub_safe_set_sku( $product, $parent_sku",

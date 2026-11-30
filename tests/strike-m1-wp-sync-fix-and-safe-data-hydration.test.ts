@@ -1,5 +1,5 @@
 /**
- * Strike M1 — WP Pull & Sync v1.5.4 + safe hydrate + Woo harvest matcher.
+ * Strike M1 — WP Pull & Sync v1.5.5 + safe hydrate + Woo harvest matcher.
  */
 import { describe, expect, it } from "vitest";
 import { existsSync, readFileSync } from "node:fs";
@@ -29,11 +29,11 @@ function read(rel: string) {
 }
 
 describe("strike-m1-wp-sync-fix-and-safe-data-hydration", () => {
-  describe("WS1 · WP plugin v1.5.4 Pull & Sync armor", () => {
-    it("ships Version 1.5.4 in PHP + README", () => {
-      expect(CCPATIO_HUB_SHIPPING_PHP).toContain("Version: 1.5.4");
-      expect(CCPATIO_HUB_SHIPPING_README).toContain("Stable tag: 1.5.4");
-      expect(CCPATIO_HUB_SHIPPING_README).toContain("v1.5.4");
+  describe("WS1 · WP plugin v1.5.5 Pull & Sync armor", () => {
+    it("ships Version 1.5.5 in PHP + README", () => {
+      expect(CCPATIO_HUB_SHIPPING_PHP).toContain("Version: 1.5.5");
+      expect(CCPATIO_HUB_SHIPPING_README).toContain("Stable tag: 1.5.5");
+      expect(CCPATIO_HUB_SHIPPING_README).toContain("v1.5.5");
     });
 
     it("emergency fallback is $395.00 with customer-friendly label + $0 showroom pickups", () => {
@@ -63,6 +63,9 @@ describe("strike-m1-wp-sync-fix-and-safe-data-hydration", () => {
       expect(hubShippingPhpHasV151PullSyncArmor()).toBe(true);
       expect(CCPATIO_HUB_SHIPPING_PHP).toContain("ob_start()");
       expect(CCPATIO_HUB_SHIPPING_PHP).toContain("ccpatio_hub_resolve_product_id_by_sku");
+      expect(CCPATIO_HUB_SHIPPING_PHP).toContain("ccpatio_hub_resolve_product_id_by_sku_candidates");
+      expect(CCPATIO_HUB_SHIPPING_PHP).toContain("ccpatio_hub_catalog_sku_lookup_candidates");
+      expect(CCPATIO_HUB_SHIPPING_PHP).toContain("sku_match_log");
       expect(CCPATIO_HUB_SHIPPING_PHP).toContain("ccpatio_hub_adopt_variable_parent_for_children");
       expect(CCPATIO_HUB_SHIPPING_PHP).toContain("ccpatio_hub_find_variation_owned_by_variable");
       expect(CCPATIO_HUB_SHIPPING_PHP).toContain("ccpatio_hub_find_variable_parent_by_title");
@@ -101,11 +104,11 @@ describe("strike-m1-wp-sync-fix-and-safe-data-hydration", () => {
       expect(feedSrc).toMatch(/!isParentShellSku\(ch\.globalSku\)/);
     });
 
-    it("portal Sync tab labels plugin zip v1.5.4", () => {
+    it("portal Sync tab labels plugin zip v1.5.5", () => {
       const portal = read(
         "src/app/embed/admin/master-catalog/ecommerce/EcommerceCertificationPortal.tsx",
       );
-      expect(portal).toContain("v1.5.4");
+      expect(portal).toContain("v1.5.5");
       expect(portal).toContain("WooHarvestDiffModal");
       expect(portal).toContain("open-woo-harvest-diff-modal");
     });

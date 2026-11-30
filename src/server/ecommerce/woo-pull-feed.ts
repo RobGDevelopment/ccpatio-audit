@@ -36,6 +36,7 @@ import {
 import { withCacheBustQuery } from "@/lib/finish-physical-scale";
 import {
   isParentShellSku,
+  stripParentShellSuffix,
   wooFacingOptionFromSku,
   wooParentContainerSku,
 } from "@/server/woocommerce/woo-catalog-sync";
@@ -425,8 +426,12 @@ export async function buildWooPullFeedBundle(
       ),
     ];
     const isVariable = card.productKind === "variable_parent";
+    // Anchor from first *purchasable* child — never a -PARENT grouping shell
+    // (shell-first children previously minted ANCHOR-PARENT-PARENT / dup Simple).
     const anchorSku =
-      card.children[0]?.globalSku?.trim().toUpperCase() ||
+      stripParentShellSuffix(purchasableChildren[0]?.globalSku) ||
+      stripParentShellSuffix(card.children[0]?.globalSku) ||
+      stripParentShellSuffix(card.familyKey) ||
       card.familyKey.trim().toUpperCase();
     const seedListing = listings.find(
       (l) =>

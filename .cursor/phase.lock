@@ -1,16 +1,31 @@
 {
-  "phase_id": "swatch-studio-upload-clear-howto",
-  "intent": "Fix stuck Swatch and Media Studio upload queue (per-item remove, Clear/Cancel via AbortController, no download on invalid chips, glb smart redirect) and add collapsible How to Add intake guide",
+  "phase_id": "hotfix-single-sku-parent-dedupe-v155",
+  "intent": "Fix single-SKU -PARENT duplication: deterministic SKU normalization + existing-product lookup aliases (ANCHOR↔ANCHOR-PARENT) in feed/plugin/Hub push; bump ccpatio-hub-shipping to v1.5.5; keep variable sync and /api/shipping/quote crate dims intact",
   "mode": "edit",
   "base_ref": "HEAD",
   "allow_dirty_base": true,
-  "expected_blast_radius": 5,
-  "target_test": "npx vitest run tests/intake-media-certification-studio.test.ts tests/intake-split-studio-realtime-crop.test.ts",
+  "override_blast_cap": true,
+  "expected_blast_radius": 18,
+  "target_test": "npx vitest run tests/single-sku-parent-dedupe-v155.test.ts tests/strike-m1-wp-sync-fix-and-safe-data-hydration.test.ts tests/ultraleather-32-and-woo-var-parity.test.ts",
   "allowed_files": [
     ".cursor/phase.lock",
     ".cursor/aar.json",
+    ".cursor/session-stamp.json",
     "BUILD_PLAN.md",
-    "src/app/embed/admin/master-catalog/ecommerce/IntakeMediaStudio.tsx",
-    "tests/intake-media-certification-studio.test.ts"
+    "src/server/woocommerce/woo-catalog-sync.ts",
+    "src/server/ecommerce/woo-pull-feed.ts",
+    "src/server/shipping/woo-shipping-plugin-zip.ts",
+    "src/server/ecommerce/woo-store-provisioner.ts",
+    "src/components/shipping/ShippingTaxjarConsole.tsx",
+    "src/app/embed/admin/master-catalog/ecommerce/EcommerceCertificationPortal.tsx",
+    "src/app/partner/primeview-handoff/PartnerHandoffClient.tsx",
+    "tests/single-sku-parent-dedupe-v155.test.ts",
+    "tests/strike-m1-wp-sync-fix-and-safe-data-hydration.test.ts",
+    "tests/ultraleather-32-and-woo-var-parity.test.ts",
+    "tests/woo-chunked-variable-sync-and-zip-v13.test.ts",
+    "tests/mia-addons-woo-waf-and-db-stability.test.ts",
+    "tests/qbo-permanent-fix-zero-touch-katana-and-prelaunch-p0s.test.ts",
+    "tests/finishes-32-ready-resolve-ghost-conflicts-and-woo-pill.test.ts",
+    "tests/strike-m1-5-qbo-diagnostics-and-families-ux.test.ts"
   ]
 }
