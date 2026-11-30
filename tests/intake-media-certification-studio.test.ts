@@ -23,6 +23,10 @@ import {
   certifiedFinishObjectPaths,
 } from "@/server/ecommerce/finish-intake";
 import { PHASE1_SOW_ITEM_COUNT } from "@/server/ecommerce/phase1-portal";
+import {
+  classifyIntakeDrop,
+  isGlbOrGltfFilename,
+} from "@/app/embed/admin/master-catalog/ecommerce/IntakeMediaStudio";
 
 const ROOT = process.cwd();
 const read = (rel: string) => fs.readFileSync(path.join(ROOT, rel), "utf8");
@@ -162,11 +166,49 @@ describe("intake-media-certification-studio", () => {
     expect(studio).toContain("/api/ecommerce/intake-upload-commit");
     expect(studio).not.toMatch(/DropButton[\s\S]{0,200}variant=\"light\"/);
 
+    // Upload queue: stage → Initiate batch + Clear/Cancel + per-chip × + AbortController
+    expect(studio).toContain("intake-initiate-batch");
+    expect(studio).toContain("Initiate batch(");
+    expect(studio).toContain("intake-clear-upload");
+    expect(studio).toMatch(/Cancel Upload/);
+    expect(studio).toContain("intake-upload-chip-remove");
+    expect(studio).toContain("AbortController");
+    expect(studio).toContain("isAbortError");
+    expect(studio).toContain("Invalid file type or empty");
+    expect(studio).toContain("intake-glb-redirect-banner");
+    expect(studio).toContain("Route to 3D Product Media");
+    expect(studio).toContain("intake-howto-toggle");
+    expect(studio).toContain("? How to Add");
+    expect(studio).toContain("intake-howto-cards");
+    expect(studio).toContain("Pending Needs Crop");
+    // Rejected chips must never be download anchors
+    expect(studio).not.toMatch(/intake-upload-chip-invalid[\s\S]{0,400}<a[^>]+download/);
+
     const overlay = read(
       "src/app/embed/admin/master-catalog/ecommerce/IntakeCropOverlay.tsx",
     );
     expect(overlay).toContain("intake-crop-overlay");
     expect(overlay).toContain("cropBoxToCssPercent");
+  });
+
+  it("classifies swatch drops: reject empty/bad types, redirect .glb/.gltf unless allowGlb", () => {
+    expect(isGlbOrGltfFilename("chair.glb")).toBe(true);
+    expect(isGlbOrGltfFilename("chair.gltf")).toBe(true);
+    expect(isGlbOrGltfFilename("swatch.png")).toBe(false);
+
+    const png = new File([new Uint8Array([1, 2, 3])], "swatch.png", { type: "image/png" });
+    const empty = new File([], "empty.png", { type: "image/png" });
+    const exe = new File([new Uint8Array([1])], "notes.exe", { type: "application/octet-stream" });
+    const glb = new File([new Uint8Array([1])], "sofa.glb", { type: "model/gltf-binary" });
+    const gltf = new File([new Uint8Array([1])], "sofa.gltf", { type: "model/gltf+json" });
+
+    expect(classifyIntakeDrop(png)).toBe("valid");
+    expect(classifyIntakeDrop(empty)).toBe("rejected");
+    expect(classifyIntakeDrop(exe)).toBe("rejected");
+    expect(classifyIntakeDrop(glb)).toBe("glb_redirect");
+    expect(classifyIntakeDrop(gltf)).toBe("glb_redirect");
+    expect(classifyIntakeDrop(glb, { allowGlb: true })).toBe("valid");
+    expect(classifyIntakeDrop(gltf, { allowGlb: true })).toBe("rejected");
   });
 
   it("additive DDL only (IF NOT EXISTS) — zero DROP", () => {

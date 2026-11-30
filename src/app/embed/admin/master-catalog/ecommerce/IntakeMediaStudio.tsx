@@ -6,11 +6,13 @@ import {
   ChevronDown,
   ChevronUp,
   Crop,
+  HelpCircle,
   Loader2,
   RefreshCw,
   Save,
   Sparkles,
   UploadCloud,
+  X,
 } from "lucide-react";
 import { useEmbedSession } from "@/components/embed/EmbedSessionProvider";
 import { EMBED_TOKEN_HEADER } from "@/lib/embed-auth";
@@ -121,26 +123,72 @@ export async function sha256Hex(file: Blob): Promise<string> {
     .join("");
 }
 
+function isAbortError(error: unknown): boolean {
+  return (
+    (error instanceof DOMException && error.name === "AbortError") ||
+    (error instanceof Error && error.name === "AbortError")
+  );
+}
+
 function putWithProgress(
   url: string,
   file: File,
   contentType: string,
   onProgress: (pct: number) => void,
+  signal?: AbortSignal,
 ): Promise<void> {
   return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new DOMException("Aborted", "AbortError"));
+      return;
+    }
     const xhr = new XMLHttpRequest();
+    const onAbort = () => {
+      xhr.abort();
+      reject(new DOMException("Aborted", "AbortError"));
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
     xhr.open("PUT", url);
     xhr.setRequestHeader("Content-Type", contentType);
     xhr.upload.onprogress = (e) => {
       if (e.lengthComputable) onProgress(Math.round((e.loaded / e.total) * 100));
     };
-    xhr.onload = () =>
+    xhr.onload = () => {
+      signal?.removeEventListener("abort", onAbort);
       xhr.status >= 200 && xhr.status < 300
         ? resolve()
         : reject(new Error(`Storage upload failed (HTTP ${xhr.status})`));
-    xhr.onerror = () => reject(new Error("Network error during upload"));
+    };
+    xhr.onerror = () => {
+      signal?.removeEventListener("abort", onAbort);
+      reject(new Error("Network error during upload"));
+    };
+    xhr.onabort = () => {
+      signal?.removeEventListener("abort", onAbort);
+      reject(new DOMException("Aborted", "AbortError"));
+    };
     xhr.send(file);
   });
+}
+
+/** True when the filename is a 3D mesh that belongs in Product 3D Media, not the 2D swatch cropper. */
+export function isGlbOrGltfFilename(filename: string): boolean {
+  const ext = filename.toLowerCase().split(".").pop() ?? "";
+  return ext === "glb" || ext === "gltf";
+}
+
+/** Client-side gate before staging — empty or unsupported → rejected chip (never stuck). */
+export function classifyIntakeDrop(
+  file: File,
+  opts?: { allowGlb?: boolean },
+): "valid" | "rejected" | "glb_redirect" {
+  const glbLike = isGlbOrGltfFilename(file.name) || file.type.includes("gltf");
+  if (glbLike && !opts?.allowGlb) return "glb_redirect";
+  if (!file.size || file.size <= 0) return "rejected";
+  // .gltf is accepted only as a redirect hint; signed upload policy is .glb binary.
+  if (/\.gltf$/i.test(file.name)) return opts?.allowGlb ? "rejected" : "glb_redirect";
+  if (!intakeKindForFilename(file.name)) return "rejected";
+  return "valid";
 }
 
 async function readJson(res: Response): Promise<Record<string, unknown>> {
@@ -175,17 +223,23 @@ async function uploadIntakeFile(opts: {
   wooSku: string;
   onPhase: (phase: "hashing" | "uploading" | "committing") => void;
   onProgress: (pct: number) => void;
+  signal?: AbortSignal;
 }): Promise<IntakeUploadResult> {
   const kind = intakeKindForFilename(opts.file.name);
   if (!kind) {
-    return { ok: false, error: "Unsupported file — use .webp / .mp4 / .glb / .pdf" };
+    return { ok: false, error: "Invalid file type or empty" };
+  }
+  if (!opts.file.size) {
+    return { ok: false, error: "Invalid file type or empty" };
   }
   const token = resolveEmbedUploadToken(opts.embedToken);
   const headers: Record<string, string> = { "content-type": "application/json" };
   if (token) headers[EMBED_TOKEN_HEADER] = token;
   try {
+    if (opts.signal?.aborted) throw new DOMException("Aborted", "AbortError");
     opts.onPhase("hashing");
     const sha256 = await sha256Hex(opts.file);
+    if (opts.signal?.aborted) throw new DOMException("Aborted", "AbortError");
 
     opts.onPhase("uploading");
     const doFetch = opts.fetcher ?? portalFetch;
@@ -193,6 +247,7 @@ async function uploadIntakeFile(opts: {
       method: "POST",
       credentials: "include",
       headers,
+      signal: opts.signal,
       body: JSON.stringify({
         kind,
         woo_sku: opts.wooSku,
@@ -210,6 +265,7 @@ async function uploadIntakeFile(opts: {
       opts.file,
       String(sign.contentType ?? (opts.file.type || "application/octet-stream")),
       opts.onProgress,
+      opts.signal,
     );
 
     opts.onPhase("committing");
@@ -217,6 +273,7 @@ async function uploadIntakeFile(opts: {
       method: "POST",
       credentials: "include",
       headers,
+      signal: opts.signal,
       body: JSON.stringify({
         bucket: sign.bucket,
         path: sign.path,
@@ -241,6 +298,7 @@ async function uploadIntakeFile(opts: {
       sha256,
     };
   } catch (error: unknown) {
+    if (isAbortError(error)) throw error;
     return { ok: false, error: error instanceof Error ? error.message : "Upload failed" };
   }
 }
@@ -464,12 +522,19 @@ type UploadedMedia = {
 
 type QueueEntry = {
   id: string;
+  file: File | null;
   name: string;
-  status: "queued" | "active" | "done" | "error";
+  status: "staged" | "rejected" | "queued" | "active" | "done" | "error";
   phase: "hashing" | "uploading" | "committing" | null;
   pct: number;
   error?: string;
+  /** Image preview only — never used as a download href on rejected chips. */
+  previewUrl?: string | null;
 };
+
+function revokePreview(entry: QueueEntry) {
+  if (entry.previewUrl) URL.revokeObjectURL(entry.previewUrl);
+}
 
 function MultiFileDrop({
   embedToken,
@@ -479,6 +544,10 @@ function MultiFileDrop({
   label,
   disabled,
   onUploaded,
+  onQueueCountChange,
+  onRouteTo3dMedia,
+  /** When true (Product Media Mode B), .glb stages for upload instead of redirect banner. */
+  allowGlb = false,
 }: {
   embedToken: string | null;
   wooSku: string;
@@ -487,56 +556,175 @@ function MultiFileDrop({
   label: string;
   disabled?: boolean;
   onUploaded: (media: UploadedMedia) => void;
+  onQueueCountChange?: (count: number) => void;
+  onRouteTo3dMedia?: () => void;
+  allowGlb?: boolean;
 }) {
   const { embedFetch } = useEmbedSession();
   const [queue, setQueue] = useState<QueueEntry[]>([]);
   const [over, setOver] = useState(false);
+  const [glbBanner, setGlbBanner] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
   const busy = queue.some((q) => q.status === "queued" || q.status === "active");
+  const stagedValid = queue.filter((q) => q.status === "staged" && q.file);
+  const canInitiate = stagedValid.length > 0 && !busy && !disabled;
+
+  useEffect(() => {
+    onQueueCountChange?.(queue.length);
+  }, [onQueueCountChange, queue.length]);
+
+  const queueRef = useRef(queue);
+  queueRef.current = queue;
+  useEffect(() => {
+    return () => {
+      abortRef.current?.abort();
+      queueRef.current.forEach(revokePreview);
+    };
+  }, []);
 
   const patch = useCallback((id: string, next: Partial<QueueEntry>) => {
     setQueue((prev) => prev.map((q) => (q.id === id ? { ...q, ...next } : q)));
   }, []);
 
-  async function handleFiles(files: File[]) {
-    if (files.length === 0 || disabled) return;
+  const clearInput = useCallback(() => {
+    if (inputRef.current) inputRef.current.value = "";
+  }, []);
+
+  const clearQueue = useCallback(() => {
+    abortRef.current?.abort();
+    abortRef.current = null;
+    setQueue((prev) => {
+      prev.forEach(revokePreview);
+      return [];
+    });
+    setGlbBanner(null);
+    clearInput();
+  }, [clearInput]);
+
+  const removeEntry = useCallback(
+    (id: string) => {
+      setQueue((prev) => {
+        const target = prev.find((q) => q.id === id);
+        if (!target) return prev;
+        const wasInFlight = target.status === "active" || target.status === "queued";
+        if (wasInFlight) {
+          abortRef.current?.abort();
+          abortRef.current = null;
+        }
+        revokePreview(target);
+        return prev
+          .filter((q) => q.id !== id)
+          .map((q) =>
+            wasInFlight && (q.status === "active" || q.status === "queued")
+              ? { ...q, status: "staged" as const, phase: null, pct: 0 }
+              : q,
+          );
+      });
+      clearInput();
+    },
+    [clearInput],
+  );
+
+  function stageFiles(files: File[]) {
+    if (files.length === 0 || disabled || busy) return;
     const stamp = Date.now();
-    const entries: QueueEntry[] = files.map((f, i) => ({
-      id: `${stamp}-${i}-${f.name}`,
-      name: f.name,
-      status: "queued",
-      phase: null,
-      pct: 0,
-    }));
-    setQueue((prev) => [...entries, ...prev].slice(0, 30));
-    const sku = wooSku.trim() || "intake";
+    const next: QueueEntry[] = [];
+    let glbName: string | null = null;
     for (let i = 0; i < files.length; i += 1) {
       const file = files[i];
-      const id = entries[i].id;
-      patch(id, { status: "active", phase: "hashing" });
-      const res = await uploadIntakeFile({
-        embedToken,
-        fetcher: embedFetch,
-        file,
-        wooSku: sku,
-        onPhase: (phase) => patch(id, { phase }),
-        onProgress: (pct) => patch(id, { pct }),
-      });
-      if (!res.ok) {
-        patch(id, { status: "error", phase: null, error: res.error });
+      const kind = classifyIntakeDrop(file, { allowGlb });
+      if (kind === "glb_redirect") {
+        glbName = file.name;
         continue;
       }
-      patch(id, { status: "done", phase: null, pct: 100 });
-      onUploaded({
-        key: `${res.path}:${res.sha256.slice(0, 8)}`,
-        wooSku: sku,
-        filename: file.name,
-        kind: res.kind,
-        publicUrl: res.publicUrl,
-        sha256: res.sha256,
-        byteSize: res.byteSize,
+      const id = `${stamp}-${i}-${file.name}`;
+      if (kind === "rejected") {
+        next.push({
+          id,
+          file,
+          name: file.name,
+          status: "rejected",
+          phase: null,
+          pct: 0,
+          error: "Invalid file type or empty",
+          previewUrl: null,
+        });
+        continue;
+      }
+      const isImage = !!intakeKindForFilename(file.name) && intakeKindForFilename(file.name) === "product_render";
+      next.push({
+        id,
+        file,
+        name: file.name,
+        status: "staged",
+        phase: null,
+        pct: 0,
+        previewUrl: isImage ? URL.createObjectURL(file) : null,
       });
     }
+    if (glbName) setGlbBanner(glbName);
+    if (next.length === 0) {
+      clearInput();
+      return;
+    }
+    setQueue((prev) => [...next, ...prev].slice(0, 30));
+    clearInput();
+  }
+
+  async function initiateBatch() {
+    if (!canInitiate) return;
+    const sku = wooSku.trim() || "intake";
+    const batch = queue.filter((q) => q.status === "staged" && q.file);
+    if (batch.length === 0) return;
+    const ac = new AbortController();
+    abortRef.current = ac;
+    setQueue((prev) =>
+      prev.map((q) =>
+        q.status === "staged" && q.file ? { ...q, status: "queued" as const } : q,
+      ),
+    );
+    for (const entry of batch) {
+      if (ac.signal.aborted) break;
+      if (!entry.file) continue;
+      patch(entry.id, { status: "active", phase: "hashing", pct: 0, error: undefined });
+      try {
+        const res = await uploadIntakeFile({
+          embedToken,
+          fetcher: embedFetch,
+          file: entry.file,
+          wooSku: sku,
+          signal: ac.signal,
+          onPhase: (phase) => patch(entry.id, { phase }),
+          onProgress: (pct) => patch(entry.id, { pct }),
+        });
+        if (!res.ok) {
+          patch(entry.id, { status: "error", phase: null, error: res.error });
+          continue;
+        }
+        patch(entry.id, { status: "done", phase: null, pct: 100 });
+        onUploaded({
+          key: `${res.path}:${res.sha256.slice(0, 8)}`,
+          wooSku: sku,
+          filename: entry.file.name,
+          kind: res.kind,
+          publicUrl: res.publicUrl,
+          sha256: res.sha256,
+          byteSize: res.byteSize,
+        });
+      } catch (error: unknown) {
+        if (isAbortError(error)) {
+          // Silent — Cancel Upload / Clear / chip × aborted in-flight work (no error toast).
+          break;
+        }
+        patch(entry.id, {
+          status: "error",
+          phase: null,
+          error: error instanceof Error ? error.message : "Upload failed",
+        });
+      }
+    }
+    if (abortRef.current === ac) abortRef.current = null;
   }
 
   return (
@@ -544,13 +732,13 @@ function MultiFileDrop({
       <div
         onDragOver={(e) => {
           e.preventDefault();
-          if (!disabled) setOver(true);
+          if (!disabled && !busy) setOver(true);
         }}
         onDragLeave={() => setOver(false)}
         onDrop={(e) => {
           e.preventDefault();
           setOver(false);
-          void handleFiles(Array.from(e.dataTransfer.files ?? []));
+          stageFiles(Array.from(e.dataTransfer.files ?? []));
         }}
         className={`rounded-xl border-2 border-dashed p-4 text-center transition-colors ${
           over ? "border-amber-500 bg-amber-50" : "border-slate-300 bg-slate-50"
@@ -559,7 +747,7 @@ function MultiFileDrop({
         <button
           type="button"
           data-testid={buttonTestId}
-          disabled={disabled}
+          disabled={disabled || busy}
           onClick={() => inputRef.current?.click()}
           className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50 disabled:cursor-not-allowed"
         >
@@ -567,8 +755,8 @@ function MultiFileDrop({
           {label}
         </button>
         <p className="mt-2 text-[11px] text-slate-700">
-          Drop multiple files here — .jpg / .png / .webp / .mp4 / .webm / .glb / .usdz / .pdf. SHA-256
-          is computed in your browser before commit.
+          Drop files to stage — .jpg / .png / .webp / .mp4 / .webm / .usdz / .pdf. Use Initiate batch
+          to upload. .glb / .gltf route to 3D Product Media.
         </p>
         <input
           ref={inputRef}
@@ -578,49 +766,133 @@ function MultiFileDrop({
           className="hidden"
           onChange={(e) => {
             const files = Array.from(e.target.files ?? []);
-            e.target.value = "";
-            void handleFiles(files);
+            stageFiles(files);
           }}
         />
       </div>
+
+      {glbBanner ? (
+        <div
+          className="flex flex-wrap items-center gap-2 rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 text-[11px] text-sky-950"
+          data-testid="intake-glb-redirect-banner"
+          role="status"
+        >
+          <span className="min-w-0 flex-1">
+            <span className="font-semibold">{glbBanner}</span> is a 3D mesh — use Product 3D Media,
+            not the 2D swatch cropper.
+          </span>
+          <button
+            type="button"
+            data-testid="intake-glb-route-3d"
+            onClick={() => {
+              setGlbBanner(null);
+              onRouteTo3dMedia?.();
+            }}
+            className="rounded-md border border-sky-300 bg-white px-2 py-1 text-[11px] font-semibold text-sky-900 hover:bg-sky-100"
+          >
+            Route to 3D Product Media
+          </button>
+          <button
+            type="button"
+            data-testid="intake-glb-dismiss"
+            onClick={() => setGlbBanner(null)}
+            className="rounded-md px-2 py-1 text-[11px] font-medium text-sky-800 hover:bg-sky-100"
+          >
+            Dismiss
+          </button>
+        </div>
+      ) : null}
+
       {queue.length > 0 ? (
-        <ul className="space-y-1.5" data-testid="intake-upload-progress">
-          {queue.map((q) => (
-            <li key={q.id} className="text-[11px] text-slate-700">
-              <div className="flex items-center justify-between gap-2">
-                <span className="truncate">{q.name}</span>
-                <span className="shrink-0 text-slate-700">
-                  {q.status === "queued"
-                    ? "Queued"
-                    : q.status === "done"
-                      ? "Done ✓"
-                      : q.status === "error"
-                        ? "Failed"
-                        : q.phase === "hashing"
-                          ? "Computing SHA-256…"
-                          : q.phase === "committing"
-                            ? "Verifying upload…"
-                            : `Uploading… ${q.pct}%`}
-                </span>
-              </div>
-              <div className="mt-0.5 h-1.5 w-full overflow-hidden rounded-full bg-slate-200">
-                <div
-                  className={`h-full rounded-full transition-all ${
-                    q.status === "error" ? "bg-rose-500" : "bg-amber-500"
+        <div className="space-y-2" data-testid="intake-upload-queue">
+          <ul className="flex flex-wrap gap-1.5" data-testid="intake-upload-progress">
+            {queue.map((q) => {
+              const invalid = q.status === "rejected" || q.status === "error";
+              return (
+                <li
+                  key={q.id}
+                  data-testid={invalid ? "intake-upload-chip-invalid" : "intake-upload-chip"}
+                  data-status={q.status}
+                  className={`inline-flex max-w-full items-center gap-1.5 rounded-full border px-2 py-1 text-[11px] ${
+                    invalid
+                      ? "border-rose-200 bg-rose-50 text-rose-900"
+                      : q.status === "done"
+                        ? "border-emerald-200 bg-emerald-50 text-emerald-900"
+                        : "border-slate-200 bg-white text-slate-800"
                   }`}
-                  style={{
-                    width: `${q.status === "error" ? 100 : q.phase === "hashing" ? 5 : q.pct}%`,
-                  }}
-                />
-              </div>
-              {q.error ? (
-                <p role="alert" className="mt-0.5 font-semibold text-rose-900" data-testid="intake-upload-error">
-                  {q.error}
-                </p>
-              ) : null}
-            </li>
-          ))}
-        </ul>
+                >
+                  {/* Rejected chips are never <a download> — avoids accidental Save As. */}
+                  {q.previewUrl && !invalid ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img
+                      src={q.previewUrl}
+                      alt=""
+                      className="h-5 w-5 rounded-full object-cover"
+                      draggable={false}
+                    />
+                  ) : null}
+                  <span className="max-w-[10rem] truncate font-medium">{q.name}</span>
+                  <span className="shrink-0 text-[10px] opacity-80">
+                    {q.status === "staged"
+                      ? "Ready"
+                      : q.status === "rejected"
+                        ? "Invalid"
+                        : q.status === "queued"
+                          ? "Queued"
+                          : q.status === "done"
+                            ? "Done"
+                            : q.status === "error"
+                              ? "Failed"
+                              : q.phase === "hashing"
+                                ? "Hash…"
+                                : q.phase === "committing"
+                                  ? "Verify…"
+                                  : `${q.pct}%`}
+                  </span>
+                  {q.error ? (
+                    <span
+                      role="alert"
+                      className="max-w-[8rem] truncate text-[10px] font-semibold text-rose-900"
+                      data-testid="intake-upload-error"
+                      title={q.error}
+                    >
+                      {q.error}
+                    </span>
+                  ) : null}
+                  <button
+                    type="button"
+                    data-testid="intake-upload-chip-remove"
+                    aria-label={`Remove ${q.name}`}
+                    onClick={() => removeEntry(q.id)}
+                    className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-slate-500 hover:bg-slate-100 hover:text-slate-900"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              data-testid="intake-initiate-batch"
+              disabled={!canInitiate}
+              onClick={() => void initiateBatch()}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
+              Initiate batch({stagedValid.length})
+            </button>
+            <button
+              type="button"
+              data-testid="intake-clear-upload"
+              onClick={clearQueue}
+              className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:border-slate-300 hover:text-slate-900"
+            >
+              {busy ? "Cancel Upload" : "Clear"}
+            </button>
+          </div>
+        </div>
       ) : null}
     </div>
   );
@@ -1445,11 +1717,13 @@ function ProductMediaCenter({
   embedToken,
   uploaded,
   onUploaded,
+  onQueueCountChange,
 }: {
   product: NeedsMediaProduct | null;
   embedToken: string | null;
   uploaded: UploadedMedia[];
   onUploaded: (media: UploadedMedia) => void;
+  onQueueCountChange?: (count: number) => void;
 }) {
   const [manualSku, setManualSku] = useState("");
   const sku = product?.wooSku ?? manualSku;
@@ -1485,7 +1759,9 @@ function ProductMediaCenter({
           testId="intake-media-dropzone"
           buttonTestId="intake-media-upload-btn"
           label="Upload .webp / .mp4 / .glb / .pdf"
+          allowGlb
           onUploaded={onUploaded}
+          onQueueCountChange={onQueueCountChange}
         />
         {mine.length > 0 ? (
           <div className="grid grid-cols-3 gap-2" data-testid="intake-media-previews">
@@ -1577,6 +1853,70 @@ function ProductSavePanel({
   );
 }
 
+/* ───────────────────────── How to Add (ultra-minimalist) ───────────────────────── */
+
+function HowToAddToggle({
+  open,
+  onToggle,
+}: {
+  open: boolean;
+  onToggle: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      data-testid="intake-howto-toggle"
+      aria-expanded={open}
+      onClick={onToggle}
+      className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-white/80 px-2.5 py-1 text-[11px] font-medium text-slate-500 hover:border-slate-300 hover:text-slate-700"
+    >
+      <HelpCircle className="h-3 w-3" />
+      ? How to Add
+      {open ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
+    </button>
+  );
+}
+
+function HowToAddCards({ onDismiss }: { onDismiss: () => void }) {
+  return (
+    <div
+      className="relative grid gap-2 rounded-xl border border-slate-200 bg-slate-50/80 p-3 sm:grid-cols-3"
+      data-testid="intake-howto-cards"
+    >
+      <button
+        type="button"
+        data-testid="intake-howto-dismiss"
+        aria-label="Dismiss how to add"
+        onClick={onDismiss}
+        className="absolute right-2 top-2 inline-flex h-6 w-6 items-center justify-center rounded-full text-slate-400 hover:bg-white hover:text-slate-700"
+      >
+        <X className="h-3.5 w-3.5" />
+      </button>
+      <div className="rounded-lg bg-white px-3 py-2.5 shadow-sm" data-testid="intake-howto-swatch">
+        <p className="text-[11px] font-semibold text-slate-800">1. New Fabric / Swatch</p>
+        <p className="mt-1 text-[10px] leading-relaxed text-slate-600">
+          Upload a square .jpg / .png / .webp → Crop → Set Display Name &amp; Material Class (Fabric,
+          Dekton, Powder Coat) → Approve &amp; Promote to Certified.
+        </p>
+      </div>
+      <div className="rounded-lg bg-white px-3 py-2.5 shadow-sm" data-testid="intake-howto-sku">
+        <p className="text-[11px] font-semibold text-slate-800">2. New Furniture Product / SKU</p>
+        <p className="mt-1 text-[10px] leading-relaxed text-slate-600">
+          Mint the item in Katana MRP (or Products tab) → Run WooCommerce Sync to publish to the
+          storefront.
+        </p>
+      </div>
+      <div className="rounded-lg bg-white px-3 py-2.5 shadow-sm" data-testid="intake-howto-glb">
+        <p className="text-[11px] font-semibold text-slate-800">3. 3D Mesh (.glb)</p>
+        <p className="mt-1 text-[10px] leading-relaxed text-slate-600">
+          Upload .glb via Upload New Media / Product 3D assets (not the swatch cropper) and attach to
+          the parent product SKU.
+        </p>
+      </div>
+    </div>
+  );
+}
+
 /* ───────────────────────── studio ───────────────────────── */
 
 export type IntakeMediaStudioProps = {
@@ -1624,6 +1964,9 @@ export default function IntakeMediaStudio({
   const [bust, setBust] = useState<Record<string, number>>({});
   const [banner, setBanner] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+  const [uploadQueueCount, setUploadQueueCount] = useState(0);
+  const [howToForced, setHowToForced] = useState(false);
+  const [howToDismissed, setHowToDismissed] = useState(false);
 
   // Re-sync when the parent hands down a refreshed queue (adjust-state-during-render pattern).
   if (initialItems !== prevInitial) {
@@ -1638,6 +1981,9 @@ export default function IntakeMediaStudio({
   }, [toast]);
 
   const allPending = useMemo(() => items.filter((i) => i.status !== "certified"), [items]);
+  /** Auto-expand How to Add only when Pending Needs Crop is 0 and nothing is queued. */
+  const howToAutoOpen = allPending.length === 0 && uploadQueueCount === 0 && !howToDismissed;
+  const howToOpen = howToForced || howToAutoOpen;
   const photoshoot = useMemo(() => items.filter((i) => i.rawSourceFile != null), [items]);
   const recentCertified = useMemo(
     () =>
@@ -1752,21 +2098,46 @@ export default function IntakeMediaStudio({
   return (
     <div className="mt-6 space-y-3" data-testid="portal-panel-intake">
       <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h2 className="text-sm font-semibold uppercase tracking-wide text-slate-700">
-            Swatch &amp; Media Studio
-          </h2>
-          <p className="mt-1 max-w-2xl text-xs text-slate-700">
+        <div className="min-w-0 flex-1 space-y-2" data-testid="intake-howto-guide">
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="text-sm font-semibold uppercase tracking-wide text-slate-700">
+              Swatch &amp; Media Studio
+            </h2>
+            <HowToAddToggle
+              open={howToOpen}
+              onToggle={() => {
+                if (howToOpen) {
+                  setHowToForced(false);
+                  setHowToDismissed(true);
+                } else {
+                  setHowToDismissed(false);
+                  setHowToForced(true);
+                }
+              }}
+            />
+          </div>
+          {howToOpen ? (
+            <HowToAddCards
+              onDismiss={() => {
+                setHowToForced(false);
+                setHowToDismissed(true);
+              }}
+            />
+          ) : null}
+          <p className="max-w-2xl text-xs text-slate-700">
             Crop each studio photo to an exact 1:1 square, classify it, then Approve &amp; Promote —
             SKU binding and cloud file naming happen on approval. Nothing reaches WooCommerce until
             it is Certified.
           </p>
           <p
-            className="mt-2 inline-flex rounded-full border border-emerald-300 bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-900"
+            className="inline-flex rounded-full border border-emerald-300 bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-900"
             data-testid="intake-certified-roster-count"
           >
             {Math.min(recentCertified.length, ECOMMERCE_32_FINISH_COUNT)}/
             {ECOMMERCE_32_FINISH_COUNT} certified
+          </p>
+          <p className="sr-only" data-testid="intake-pending-needs-crop">
+            Pending Needs Crop {allPending.length}
           </p>
         </div>
         {onRefresh ? (
@@ -1852,6 +2223,12 @@ export default function IntakeMediaStudio({
             buttonTestId="intake-upload-btn"
             label="Choose files"
             onUploaded={(m) => setUploaded((prev) => [m, ...prev])}
+            onQueueCountChange={setUploadQueueCount}
+            onRouteTo3dMedia={() => {
+              setSubFilter("needs_media");
+              setUploadOpen(true);
+              onSwitchToProductsTab?.();
+            }}
           />
           <UploadResults items={uploaded} />
         </div>
@@ -1877,6 +2254,7 @@ export default function IntakeMediaStudio({
               embedToken={embedToken}
               uploaded={uploaded}
               onUploaded={(m) => setUploaded((prev) => [m, ...prev])}
+              onQueueCountChange={setUploadQueueCount}
             />
           </div>
         ) : (
@@ -1899,6 +2277,7 @@ export default function IntakeMediaStudio({
               embedToken={embedToken}
               uploaded={uploaded}
               onUploaded={(m) => setUploaded((prev) => [m, ...prev])}
+              onQueueCountChange={setUploadQueueCount}
             />
             <ProductSavePanel
               key={selectedProduct?.wooSku ?? "none"}

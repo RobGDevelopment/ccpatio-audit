@@ -1,22 +1,24 @@
-# BUILD PLAN — ops-fedex-ltl-woo-dims-v154
+# BUILD PLAN — swatch-studio-upload-clear-howto
 
 | Meta | Value |
 |---|---|
-| Phase ID | `ops-fedex-ltl-woo-dims-v154` |
+| Phase ID | `swatch-studio-upload-clear-howto` |
 | Mode | `edit` |
-| Base | `HEAD` (dirty-base: certified ghl-ecom 6–8 + FedEx stash) |
-| Target test | `npx vitest run tests/phase13-fedex-freight.test.ts tests/woo-chunked-variable-sync-and-zip-v13.test.ts` |
+| Base | `HEAD` (dirty-base: session-stamp) |
+| Target test | `npx vitest run tests/intake-media-certification-studio.test.ts tests/intake-split-studio-realtime-crop.test.ts` |
+| Expected blast | 5 |
 
 ## Goals
 
-1. Apply `stash@{0}: wip-fedex-ltl-before-ghl-ecom-4` without touching `.env*` secrets files.
-2. Keep `npm run ops:verify-fedex-rate` green (commercial LA lane).
-3. Woo Pull & Sync stamps product **build** L×W×H (e.g. `FIN-TAY-BST-19X23-BAR` → 19×23×30); `/api/shipping/quote` keeps `catalog_ship_profiles` crates.
-4. Bump `ccpatio-hub-shipping` to **v1.5.4**.
-5. Commit certified GHL ecom 6–8 + FedEx + plugin work; deploy Vercel production.
+1. Fix stuck Swatch & Media Studio upload queue: per-item `×`, batch **Clear** / **Cancel Upload** via `AbortController`, no download links on invalid chips.
+2. Smart `.glb` / `.gltf` guard with **Route to 3D Product Media** / **Dismiss** banner.
+3. Ultra-minimalist collapsible **? How to Add** intake guide (3 micro-cards).
+4. Targeted Vitest + `tsc --noEmit` + lint exit 0; commit + `vercel deploy --prod --yes`.
 
 ## Acceptance
 
-- `ops:verify-fedex-rate` PASS
-- Targeted Vitest + `tsc --noEmit` + lint exit 0
-- `vercel deploy --prod --yes`
+- Initiate batch never deadlocks: invalid chips removable; Clear resets queue to 0
+- AbortError silent (no error toasts)
+- `.glb`/`.gltf` never stuck in swatch queue
+- `? How to Add` collapsed by default; auto-expands when pending crops = 0 and queue empty
+- Vitest / tsc / lint exit 0; live on hub.ccpatio.com
