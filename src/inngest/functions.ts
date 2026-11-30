@@ -39,6 +39,7 @@ import {
 import { pushGhlFactoryStage } from "./ghl-factory-stage-push";
 import { healKatanaVariantSkuFn } from "./katana-variant-heal";
 import { processWooCommerceOrder } from "./woo-order";
+import { wooGhlEcomUpsert } from "./woo-ghl-ecom-upsert";
 import { pathAReleaseToProduction } from "./path-a-release";
 import { pathAGhlSync } from "./path-a-ghl-sync";
 import {
@@ -126,6 +127,7 @@ export {
   resolveKatanaPoBill,
   syncKatanaOrderStatus,
   syncKatanaPoReceived,
+  wooGhlEcomUpsert,
 };
 
 export const syncGhlOpportunity = inngest.createFunction(
@@ -821,6 +823,7 @@ export const inngestFunctions = [
   pushGhlFactoryStage,
   healKatanaVariantSkuFn,
   processWooCommerceOrder,
+  wooGhlEcomUpsert,
   pathAReleaseToProduction,
   pathAGhlSync,
   factoryAirlockRelease,

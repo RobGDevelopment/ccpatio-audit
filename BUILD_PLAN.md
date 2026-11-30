@@ -1,23 +1,24 @@
-# BUILD PLAN — ghl-ecom-1-schema-domain
+# BUILD PLAN — ghl-ecom-2-woo-ghl-upsert
 
 | Meta | Value |
 |---|---|
-| Phase ID | `ghl-ecom-1-schema-domain` |
+| Phase ID | `ghl-ecom-2-woo-ghl-upsert` |
 | Mode | `edit` |
 | Base | `HEAD` |
-| Target test | `npx vitest run tests/ghl-ecom-order-stage-domain.test.ts` |
-| Deferred | Packets `ghl-ecom-2` … `ghl-ecom-8` (see `GHL_ECOMMERCE_LIVE_ORDERS_BUILD_PLAN.md`) |
-| Dirty-base carry | Packet 0 blueprint docs still uncommitted |
+| Target test | `npx vitest run tests/ghl-ecom-woo-ghl-upsert.test.ts` |
+| Deferred | Packets `ghl-ecom-3` … `ghl-ecom-8` (see `GHL_ECOMMERCE_LIVE_ORDERS_BUILD_PLAN.md`) |
+| Gate | `GHL_ECOM_SYNC_MODE=log\|live` |
 
 ## Goals
 
-1. Additive `ecommerce_order_mirrors` migration + Drizzle table (incl. `SOLANA_BEACH_PICKUP`, `crm_context`).
-2. Pure domain mappers: 6-stage monotonic ranks, 4-step MO stepper, disjoint `GHL_ECOM_STAGE_ID_*` guard, Solana pickup recognition gate.
-3. Certify via Vitest + typecheck + lint + `qa:phase1-build` + QCA.
+1. Deterministic GHL Contact resolution (email → E.164 phone → create) with ownership preservation.
+2. Non-destructive open showroom quote nurture (Contact note + `Online Checkout Completed`).
+3. Idempotent E-Commerce Opportunity upsert in `GHL_ECOM_PIPELINE_ID` + `ecommerce_order_mirrors` persistence.
+4. Sibling Inngest listener on Path B `woo.order.validated` (GHL failure retries; never rolls back paid Woo/QBO).
 
 ## Allowed files
 
-See `.cursor/phase.lock` `allowed_files` (includes Packet 0 carry-forward). Sync `expected_blast_radius` to audited file count.
+See `.cursor/phase.lock` `allowed_files`. Sync `expected_blast_radius` to audited file count.
 
 ## Acceptance
 

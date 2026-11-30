@@ -1,0 +1,881 @@
+/**
+ * Packet ghl-ecom-2 — Path B Woo paid → GHL Contact match + E-Commerce Opportunity upsert.
+ *
+ * Invariants:
+ *  - Never overwrite existing Contact assignedTo / source / showroom-trade tags.
+ *  - Never mutate or delete open showroom Opportunities; note + tag only.
+ *  - E-Commerce Opportunities live only in GHL_ECOM_PIPELINE_ID.
+ *  - GHL failure must throw (Inngest retry). Never roll back a paid Woo / QBO leg.
+ *  - GHL_ECOM_SYNC_MODE=log builds payload + mirror without mutating GHL.
+ */
+
+import { eq, sql } from "drizzle-orm";
+import { logStructured } from "@/lib/log/structured";
+import { getDb, type MiddlewareDb } from "@/server/db/client";
+import {
+  ecommerce_order_mirrors,
+  type EcommerceOrderMirrorInsert,
+  type EcomCrmContext,
+  type EcomFulfillmentMode,
+  type EcomLineSnapshot,
+} from "@/server/db/schema";
+import { ecommerceFinishBySku } from "@/server/ecommerce/ecommerce-32-finish-roster";
+import {
+  canMutateGhlEcom,
+  getGhlEcomSyncMode,
+  type GhlEcomSyncMode,
+} from "@/server/pipeline/ghl-ecom-sync-mode";
+import {
+  RATE_ID_FEDEX_LTL,
+  RATE_ID_PICKUP_SCOTTSDALE,
+  RATE_ID_PICKUP_SOLANA,
+} from "@/server/shipping/woo-checkout-quote";
+import { extractWooLineSpecs } from "@/server/woocommerce/line-specs";
+import type { WooOrderWebhook } from "@/server/woocommerce/ingress.schema";
+import { text, records, personName } from "./parse";
+import {
+  asGhlRecord,
+  ghlGet,
+  ghlPost,
+  ghlPut,
+  readGhlConfig,
+  type GhlResult,
+} from "./private-api";
+
+/* -------------------------------------------------------------------------- */
+/* Pure helpers (unit-tested)                                                 */
+/* -------------------------------------------------------------------------- */
+
+export function normalizeGhlEmail(raw: string | null | undefined): string | null {
+  const email = (raw ?? "").trim().toLowerCase();
+  if (!email || !email.includes("@")) return null;
+  return email;
+}
+
+/**
+ * Normalize a US-centric phone to E.164 (`+1…`). Returns null when digits are insufficient.
+ */
+export function normalizeGhlPhoneE164(raw: string | null | undefined): string | null {
+  const trimmed = (raw ?? "").trim();
+  if (!trimmed) return null;
+  if (trimmed.startsWith("+")) {
+    const digits = trimmed.slice(1).replace(/\D/g, "");
+    if (digits.length >= 10 && digits.length <= 15) return `+${digits}`;
+    return null;
+  }
+  const digits = trimmed.replace(/\D/g, "");
+  if (digits.length === 10) return `+1${digits}`;
+  if (digits.length === 11 && digits.startsWith("1")) return `+${digits}`;
+  if (digits.length >= 10 && digits.length <= 15) return `+${digits}`;
+  return null;
+}
+
+export const ECOM_TAG = "E-Commerce" as const;
+export const REPEAT_BUYER_TAG = "Repeat Buyer" as const;
+export const ONLINE_CHECKOUT_TAG = "Online Checkout Completed" as const;
+
+export const FULFILLMENT_MODE_TAGS: Record<EcomFulfillmentMode, string> = {
+  SCOTTSDALE_PICKUP: "Scottsdale Pickup",
+  SOLANA_BEACH_PICKUP: "Solana Beach Pickup",
+  FEDEX_LTL: "FedEx LTL",
+  FACTORY_DELIVERY_TEAM: "Factory Delivery Team",
+};
+
+const TRADE_TAG_RE = /\b(trade|designer|architect|interior\s*design)\b/i;
+const SWATCH_TAG_RE = /\b(swatch|sample|fabric\s*sample)\b/i;
+const VIP_TAG_RE = /\bvip\b/i;
+
+export function isTradeOrDesignerTag(tag: string): boolean {
+  return TRADE_TAG_RE.test(tag);
+}
+
+export function isSwatchOrSampleTag(tag: string): boolean {
+  return SWATCH_TAG_RE.test(tag);
+}
+
+export function isVipTag(tag: string): boolean {
+  return VIP_TAG_RE.test(tag);
+}
+
+export function detectFulfillmentModeFromWoo(order: {
+  shipping_lines?: ReadonlyArray<unknown> | null;
+  meta_data?: ReadonlyArray<{ key?: string; value?: unknown }> | null;
+}): EcomFulfillmentMode {
+  const lines = Array.isArray(order.shipping_lines) ? order.shipping_lines : [];
+  for (const row of lines) {
+    const rec = asGhlRecord(row) ?? (row as Record<string, unknown> | null);
+    if (!rec) continue;
+    const methodId = String(rec.method_id ?? rec.id ?? "").toLowerCase();
+    const methodTitle = String(rec.method_title ?? rec.title ?? "").toLowerCase();
+    const hay = `${methodId} ${methodTitle}`;
+    if (hay.includes(RATE_ID_PICKUP_SOLANA) || hay.includes("solana")) {
+      return "SOLANA_BEACH_PICKUP";
+    }
+    if (hay.includes(RATE_ID_PICKUP_SCOTTSDALE) || hay.includes("scottsdale")) {
+      return "SCOTTSDALE_PICKUP";
+    }
+    if (
+      hay.includes("factory delivery") ||
+      hay.includes("factory_delivery") ||
+      hay.includes("white glove")
+    ) {
+      return "FACTORY_DELIVERY_TEAM";
+    }
+    if (hay.includes(RATE_ID_FEDEX_LTL) || hay.includes("fedex") || hay.includes("ltl")) {
+      return "FEDEX_LTL";
+    }
+  }
+
+  const meta = Array.isArray(order.meta_data) ? order.meta_data : [];
+  for (const entry of meta) {
+    const key = String(entry.key ?? "").toLowerCase();
+    const value = String(entry.value ?? "").toLowerCase();
+    if (key.includes("fulfillment") || key.includes("shipping") || key.includes("pickup")) {
+      if (value.includes("solana")) return "SOLANA_BEACH_PICKUP";
+      if (value.includes("scottsdale")) return "SCOTTSDALE_PICKUP";
+      if (value.includes("factory")) return "FACTORY_DELIVERY_TEAM";
+    }
+  }
+
+  return "FEDEX_LTL";
+}
+
+/**
+ * Append-only tag plan. Never removes existing showroom/trade tags.
+ */
+export function planContactTagsToAppend(input: {
+  existingTags: readonly string[];
+  fulfillmentMode: EcomFulfillmentMode;
+  isRepeatBuyer: boolean;
+}): string[] {
+  const existingLower = new Set(input.existingTags.map((t) => t.trim().toLowerCase()).filter(Boolean));
+  const candidates = [
+    ECOM_TAG,
+    FULFILLMENT_MODE_TAGS[input.fulfillmentMode],
+    ...(input.isRepeatBuyer ? [REPEAT_BUYER_TAG] : []),
+  ];
+  return candidates.filter((tag) => !existingLower.has(tag.toLowerCase()));
+}
+
+export function buildConvertedCheckoutNote(input: {
+  wooOrderId: string | number;
+  total: string | number | null | undefined;
+}): string {
+  const totalRaw = input.total == null ? "" : String(input.total).trim();
+  const totalNum = Number(totalRaw);
+  const money =
+    totalRaw && Number.isFinite(totalNum) ? `$${totalNum.toFixed(2)}` : totalRaw || "$0.00";
+  return `Converted via Web Checkout WOO-#${input.wooOrderId} — ${money}`;
+}
+
+export function buildEcomOpportunityTitle(input: {
+  wooOrderId: string | number;
+  customerName: string;
+  total: string | number | null | undefined;
+}): string {
+  const totalRaw = input.total == null ? "" : String(input.total).trim();
+  const totalNum = Number(totalRaw);
+  const money =
+    totalRaw && Number.isFinite(totalNum) ? `$${totalNum.toFixed(2)}` : totalRaw || "$0.00";
+  const name = input.customerName.trim() || "Customer";
+  return `WOO-#${input.wooOrderId} — ${name} (${money})`;
+}
+
+export function buildEcomHubDeepLink(contactId: string): string {
+  const id = contactId.trim();
+  return `https://hub.ccpatio.com/embed/orders?contactId=${encodeURIComponent(id)}`;
+}
+
+export function buildCrmContextFromContact(input: {
+  assignedTo?: string | null;
+  assignedToName?: string | null;
+  source?: string | null;
+  tags: readonly string[];
+  isRepeatBuyer: boolean;
+  openShowroomOpportunityId?: string | null;
+}): EcomCrmContext {
+  const tags = [...input.tags];
+  const swatchTags = tags.filter(isSwatchOrSampleTag);
+  return {
+    assignedTo: input.assignedTo ?? null,
+    assignedToName: input.assignedToName ?? null,
+    source: input.source ?? null,
+    tags,
+    isRepeatBuyer: input.isRepeatBuyer,
+    isTradeOrDesigner: tags.some(isTradeOrDesignerTag),
+    isVip: tags.some(isVipTag),
+    swatchTags,
+    swatchNotes: [],
+    openShowroomOpportunityId: input.openShowroomOpportunityId ?? null,
+  };
+}
+
+/**
+ * Ownership preservation: never overwrite assignedTo / source on an existing contact.
+ * New contacts may receive assignedTo only when explicitly provided (normally leave unset).
+ */
+export function planContactWritePayload(input: {
+  existing: {
+    id: string;
+    assignedTo?: string | null;
+    source?: string | null;
+    tags?: string[];
+  } | null;
+  email: string | null;
+  phoneE164: string | null;
+  firstName: string;
+  lastName: string;
+  name: string;
+}): {
+  action: "create" | "reuse";
+  contactId: string | null;
+  createPayload: Record<string, unknown> | null;
+  preserveAssignedTo: string | null;
+  preserveSource: string | null;
+} {
+  if (input.existing) {
+    return {
+      action: "reuse",
+      contactId: input.existing.id,
+      createPayload: null,
+      preserveAssignedTo: input.existing.assignedTo?.trim() || null,
+      preserveSource: input.existing.source?.trim() || null,
+    };
+  }
+  const payload: Record<string, unknown> = {
+    firstName: input.firstName || undefined,
+    lastName: input.lastName || undefined,
+    name: input.name || undefined,
+  };
+  if (input.email) payload.email = input.email;
+  if (input.phoneE164) payload.phone = input.phoneE164;
+  // Do not set assignedTo / source on create unless CRM policy adds them later.
+  return {
+    action: "create",
+    contactId: null,
+    createPayload: payload,
+    preserveAssignedTo: null,
+    preserveSource: null,
+  };
+}
+
+export function buildHumanLineSnapshot(order: WooOrderWebhook): EcomLineSnapshot {
+  const { specs } = extractWooLineSpecs(order);
+  const lines = order.line_items.map((item, index) => {
+    const spec = specs.find((s) => s.index === index);
+    const finishes: Record<string, string | null> = {};
+    if (spec?.finishes) {
+      for (const [slot, sku] of Object.entries(spec.finishes)) {
+        if (!sku) {
+          finishes[slot] = null;
+          continue;
+        }
+        const def = ecommerceFinishBySku(sku);
+        finishes[slot] = def?.displayName ?? sku;
+      }
+    }
+    return {
+      name: item.name,
+      sku: item.sku ?? null,
+      qty: item.quantity ?? null,
+      finishes: Object.keys(finishes).length > 0 ? finishes : null,
+      rawMeta: item.meta_data ?? null,
+    };
+  });
+  return { lines };
+}
+
+export function customerNameFromWoo(order: WooOrderWebhook): string {
+  const billing = order.billing;
+  const shipping = order.shipping;
+  const fromParts = [billing?.first_name, billing?.last_name]
+    .map((p) => (typeof p === "string" ? p.trim() : ""))
+    .filter(Boolean)
+    .join(" ");
+  if (fromParts) return fromParts;
+  const shipParts = [shipping?.first_name, shipping?.last_name]
+    .map((p) => (typeof p === "string" ? p.trim() : ""))
+    .filter(Boolean)
+    .join(" ");
+  return shipParts || "Customer";
+}
+
+/* -------------------------------------------------------------------------- */
+/* GHL API helpers (typed; injectable)                                        */
+/* -------------------------------------------------------------------------- */
+
+export type GhlHttp = {
+  get: typeof ghlGet;
+  post: typeof ghlPost;
+  put: typeof ghlPut;
+};
+
+export type GhlContactRecord = {
+  id: string;
+  email: string | null;
+  phone: string | null;
+  assignedTo: string | null;
+  assignedToName: string | null;
+  source: string | null;
+  tags: string[];
+  firstName: string;
+  lastName: string;
+  name: string;
+};
+
+function parseContact(row: Record<string, unknown>): GhlContactRecord | null {
+  const id = text(row.id);
+  if (!id) return null;
+  const tagsRaw = row.tags;
+  const tags = Array.isArray(tagsRaw)
+    ? tagsRaw.map((t) => text(t)).filter(Boolean)
+    : typeof tagsRaw === "string" && tagsRaw.trim()
+      ? tagsRaw.split(",").map((t) => t.trim()).filter(Boolean)
+      : [];
+  return {
+    id,
+    email: normalizeGhlEmail(text(row.email)) ,
+    phone: text(row.phone) || null,
+    assignedTo: text(row.assignedTo) || text(row.assigned_to) || null,
+    assignedToName: text(row.assignedToName) || text(row.assigned_to_name) || null,
+    source: text(row.source) || null,
+    tags,
+    firstName: text(row.firstName) || text(row.first_name),
+    lastName: text(row.lastName) || text(row.last_name),
+    name: personName(row),
+  };
+}
+
+function unwrapContact(body: unknown): GhlContactRecord | null {
+  const root = asGhlRecord(body);
+  const nested = asGhlRecord(root?.contact) ?? root;
+  return nested ? parseContact(nested) : null;
+}
+
+export async function searchGhlContactByEmail(
+  email: string,
+  http: GhlHttp = { get: ghlGet, post: ghlPost, put: ghlPut },
+): Promise<GhlContactRecord | null> {
+  const normalized = normalizeGhlEmail(email);
+  if (!normalized) return null;
+  const config = readGhlConfig();
+  if ("error" in config) throw new Error(config.error);
+  const path = `/contacts/?locationId=${encodeURIComponent(config.locationId)}&query=${encodeURIComponent(normalized)}&limit=20`;
+  const res = await http.get(path);
+  if (!res.ok) throw new Error(res.error);
+  const hits = records(res.body, "contacts")
+    .map(parseContact)
+    .filter((c): c is GhlContactRecord => c !== null);
+  const exact = hits.find((c) => normalizeGhlEmail(c.email) === normalized);
+  return exact ?? null;
+}
+
+export async function searchGhlContactByPhoneE164(
+  phoneE164: string,
+  http: GhlHttp = { get: ghlGet, post: ghlPost, put: ghlPut },
+): Promise<GhlContactRecord | null> {
+  const normalized = normalizeGhlPhoneE164(phoneE164);
+  if (!normalized) return null;
+  const config = readGhlConfig();
+  if ("error" in config) throw new Error(config.error);
+  const path = `/contacts/?locationId=${encodeURIComponent(config.locationId)}&query=${encodeURIComponent(normalized)}&limit=20`;
+  const res = await http.get(path);
+  if (!res.ok) throw new Error(res.error);
+  const hits = records(res.body, "contacts")
+    .map(parseContact)
+    .filter((c): c is GhlContactRecord => c !== null);
+  const digits = normalized.replace(/\D/g, "");
+  const match = hits.find((c) => {
+    const candidate = normalizeGhlPhoneE164(c.phone);
+    return candidate && candidate.replace(/\D/g, "") === digits;
+  });
+  return match ?? null;
+}
+
+export async function createGhlContact(
+  payload: Record<string, unknown>,
+  http: GhlHttp = { get: ghlGet, post: ghlPost, put: ghlPut },
+): Promise<GhlContactRecord> {
+  const config = readGhlConfig();
+  if ("error" in config) throw new Error(config.error);
+  const res = await http.post("/contacts/", {
+    ...payload,
+    locationId: config.locationId,
+  });
+  if (!res.ok) throw new Error(res.error);
+  const created = unwrapContact(res.body);
+  if (!created) throw new Error("GoHighLevel contact create returned no contact id.");
+  return created;
+}
+
+export async function appendGhlContactTags(
+  contactId: string,
+  tagsToAdd: readonly string[],
+  http: GhlHttp = { get: ghlGet, post: ghlPost, put: ghlPut },
+): Promise<void> {
+  if (tagsToAdd.length === 0) return;
+  const id = contactId.trim();
+  if (!id) throw new Error("Contact id is required to append tags.");
+  const res = await http.post(`/contacts/${encodeURIComponent(id)}/tags`, {
+    tags: [...tagsToAdd],
+  });
+  if (!res.ok) throw new Error(res.error);
+}
+
+export async function createGhlContactNote(
+  contactId: string,
+  body: string,
+  http: GhlHttp = { get: ghlGet, post: ghlPost, put: ghlPut },
+): Promise<void> {
+  const id = contactId.trim();
+  if (!id) throw new Error("Contact id is required to create a note.");
+  const res = await http.post(`/contacts/${encodeURIComponent(id)}/notes`, { body });
+  if (!res.ok) throw new Error(res.error);
+}
+
+export type GhlOpportunityRecord = {
+  id: string;
+  name: string;
+  status: string;
+  pipelineId: string | null;
+  pipelineStageId: string | null;
+  contactId: string | null;
+  assignedTo: string | null;
+};
+
+function parseOpportunity(row: Record<string, unknown>): GhlOpportunityRecord | null {
+  const id = text(row.id);
+  if (!id) return null;
+  return {
+    id,
+    name: text(row.name),
+    status: text(row.status).toLowerCase(),
+    pipelineId: text(row.pipelineId) || text(row.pipeline_id) || null,
+    pipelineStageId: text(row.pipelineStageId) || text(row.pipeline_stage_id) || null,
+    contactId: text(row.contactId) || text(row.contact_id) || null,
+    assignedTo: text(row.assignedTo) || text(row.assigned_to) || null,
+  };
+}
+
+export async function listOpenOpportunitiesForContact(
+  contactId: string,
+  http: GhlHttp = { get: ghlGet, post: ghlPost, put: ghlPut },
+): Promise<GhlOpportunityRecord[]> {
+  const config = readGhlConfig();
+  if ("error" in config) throw new Error(config.error);
+  const path = `/opportunities/search?location_id=${encodeURIComponent(config.locationId)}&contact_id=${encodeURIComponent(contactId)}&status=open&limit=50`;
+  const res = await http.get(path);
+  if (!res.ok) throw new Error(res.error);
+  return records(res.body, "opportunities")
+    .map(parseOpportunity)
+    .filter((o): o is GhlOpportunityRecord => o !== null);
+}
+
+export function findOpenShowroomOpportunity(
+  openOpps: readonly GhlOpportunityRecord[],
+  ecomPipelineId: string,
+): GhlOpportunityRecord | null {
+  const ecom = ecomPipelineId.trim();
+  return (
+    openOpps.find(
+      (o) => o.status === "open" && (!ecom || !o.pipelineId || o.pipelineId !== ecom),
+    ) ?? null
+  );
+}
+
+export function findExistingEcomOpportunity(
+  openOpps: readonly GhlOpportunityRecord[],
+  ecomPipelineId: string,
+  wooOrderId: string | number,
+): GhlOpportunityRecord | null {
+  const ecom = ecomPipelineId.trim();
+  const token = `WOO-#${wooOrderId}`;
+  return (
+    openOpps.find(
+      (o) =>
+        (!ecom || o.pipelineId === ecom) &&
+        o.name.toUpperCase().includes(token.toUpperCase()),
+    ) ?? null
+  );
+}
+
+function readEcomPipelineEnv(env: Record<string, string | undefined> = process.env): {
+  pipelineId: string;
+  stageOrderPaid: string;
+  fieldLastOrder: string;
+  fieldBuildStage: string;
+  fieldShipWindow: string;
+  fieldDeepLink: string;
+} {
+  return {
+    pipelineId: env.GHL_ECOM_PIPELINE_ID?.trim() ?? "",
+    stageOrderPaid: env.GHL_ECOM_STAGE_ID_ORDER_PAID?.trim() ?? "",
+    fieldLastOrder: env.GHL_ECOM_CF_LAST_ORDER_NUMBER?.trim() ?? "",
+    fieldBuildStage: env.GHL_ECOM_CF_BUILD_STAGE?.trim() ?? "",
+    fieldShipWindow: env.GHL_ECOM_CF_SHIP_WINDOW?.trim() ?? "",
+    fieldDeepLink: env.GHL_ECOM_CF_HUB_DEEP_LINK?.trim() ?? "",
+  };
+}
+
+function buildCustomFields(input: {
+  env: ReturnType<typeof readEcomPipelineEnv>;
+  wooOrderId: string;
+  buildStage: string;
+  shipWindow: string | null;
+  deepLink: string;
+}): Array<{ id: string; field_value: string }> {
+  const fields: Array<{ id: string; field_value: string }> = [];
+  if (input.env.fieldLastOrder) {
+    fields.push({ id: input.env.fieldLastOrder, field_value: input.wooOrderId });
+  }
+  if (input.env.fieldBuildStage) {
+    fields.push({ id: input.env.fieldBuildStage, field_value: input.buildStage });
+  }
+  if (input.env.fieldShipWindow && input.shipWindow) {
+    fields.push({ id: input.env.fieldShipWindow, field_value: input.shipWindow });
+  }
+  if (input.env.fieldDeepLink) {
+    fields.push({ id: input.env.fieldDeepLink, field_value: input.deepLink });
+  }
+  return fields;
+}
+
+export async function upsertGhlEcommerceOpportunity(input: {
+  existingOpportunityId?: string | null;
+  contactId: string;
+  title: string;
+  monetaryValue: number;
+  assignedTo?: string | null;
+  promisedByIso?: string | null;
+  wooOrderId: string;
+  http?: GhlHttp;
+  env?: Record<string, string | undefined>;
+}): Promise<{ opportunityId: string; created: boolean }> {
+  const http = input.http ?? { get: ghlGet, post: ghlPost, put: ghlPut };
+  const envCfg = readEcomPipelineEnv(input.env ?? process.env);
+  if (!envCfg.pipelineId) throw new Error("GHL_ECOM_PIPELINE_ID is not configured.");
+  if (!envCfg.stageOrderPaid) throw new Error("GHL_ECOM_STAGE_ID_ORDER_PAID is not configured.");
+
+  const config = readGhlConfig();
+  if ("error" in config) throw new Error(config.error);
+
+  const customFields = buildCustomFields({
+    env: envCfg,
+    wooOrderId: input.wooOrderId,
+    buildStage: "order_paid",
+    shipWindow: input.promisedByIso ?? null,
+    deepLink: buildEcomHubDeepLink(input.contactId),
+  });
+
+  const basePayload: Record<string, unknown> = {
+    name: input.title,
+    status: "open",
+    pipelineId: envCfg.pipelineId,
+    pipelineStageId: envCfg.stageOrderPaid,
+    monetaryValue: Number(input.monetaryValue.toFixed(2)),
+    contactId: input.contactId,
+    locationId: config.locationId,
+  };
+  if (input.assignedTo?.trim()) basePayload.assignedTo = input.assignedTo.trim();
+  if (customFields.length > 0) basePayload.customFields = customFields;
+
+  if (input.existingOpportunityId?.trim()) {
+    const id = input.existingOpportunityId.trim();
+    const updated = await http.put(`/opportunities/${encodeURIComponent(id)}`, basePayload);
+    if (!updated.ok) throw new Error(updated.error);
+    return { opportunityId: id, created: false };
+  }
+
+  const created = await http.post("/opportunities/", basePayload);
+  if (!created.ok) throw new Error(created.error);
+  const root = asGhlRecord(created.body);
+  const opp = asGhlRecord(root?.opportunity) ?? root;
+  const id = text(opp?.id);
+  if (!id) throw new Error("GoHighLevel opportunity create returned no id.");
+  return { opportunityId: id, created: true };
+}
+
+/* -------------------------------------------------------------------------- */
+/* Orchestration                                                              */
+/* -------------------------------------------------------------------------- */
+
+export type EcomUpsertDeps = {
+  db?: MiddlewareDb;
+  http?: GhlHttp;
+  getMode?: () => GhlEcomSyncMode;
+  env?: Record<string, string | undefined>;
+  now?: () => Date;
+  /** Prior mirror / opportunity count override for repeat-buyer tests. */
+  countPriorOrdersForContact?: (contactId: string) => Promise<number>;
+};
+
+export type EcomUpsertResult = {
+  ok: true;
+  mode: GhlEcomSyncMode;
+  dryRun: boolean;
+  wooOrderId: string;
+  fulfillmentMode: EcomFulfillmentMode;
+  ghlContactId: string | null;
+  ghlOpportunityId: string | null;
+  contactAction: "create" | "reuse" | "planned_create" | "skipped";
+  quoteNurture: {
+    openShowroomOpportunityId: string | null;
+    noteBody: string | null;
+    tagApplied: boolean;
+  };
+  mirrorId: string | null;
+  payload: {
+    opportunityTitle: string;
+    tagsToAppend: string[];
+    crmContext: EcomCrmContext;
+    lineSnapshot: EcomLineSnapshot;
+    deepLink: string | null;
+  };
+};
+
+async function defaultPriorOrderCount(
+  db: MiddlewareDb,
+  contactId: string,
+): Promise<number> {
+  const rows = await db
+    .select({ id: ecommerce_order_mirrors.id })
+    .from(ecommerce_order_mirrors)
+    .where(eq(ecommerce_order_mirrors.ghl_contact_id, contactId))
+    .limit(2);
+  return rows.length;
+}
+
+export async function upsertEcommerceOrderMirrorRow(
+  db: MiddlewareDb,
+  row: EcommerceOrderMirrorInsert,
+): Promise<{ id: string }> {
+  const [saved] = await db
+    .insert(ecommerce_order_mirrors)
+    .values({
+      ...row,
+      updated_at: new Date(),
+    })
+    .onConflictDoUpdate({
+      target: ecommerce_order_mirrors.woo_order_id,
+      set: {
+        correlation_key: sql`excluded.correlation_key`,
+        ghl_contact_id: sql`excluded.ghl_contact_id`,
+        ghl_opportunity_id: sql`excluded.ghl_opportunity_id`,
+        ecommerce_stage: sql`excluded.ecommerce_stage`,
+        promised_by: sql`excluded.promised_by`,
+        fulfillment_mode: sql`excluded.fulfillment_mode`,
+        line_snapshot: sql`excluded.line_snapshot`,
+        crm_context: sql`excluded.crm_context`,
+        updated_at: sql`excluded.updated_at`,
+      },
+    })
+    .returning({ id: ecommerce_order_mirrors.id });
+  if (!saved) throw new Error("Failed to upsert ecommerce_order_mirrors row.");
+  return saved;
+}
+
+/**
+ * Resolve Contact (email → E.164 phone → create), close showroom quote nurture
+ * non-destructively, upsert E-Commerce Opportunity, persist mirror.
+ */
+export async function upsertWooPaidOrderToGhl(
+  order: WooOrderWebhook,
+  deps: EcomUpsertDeps = {},
+): Promise<EcomUpsertResult> {
+  const mode = (deps.getMode ?? getGhlEcomSyncMode)();
+  const mutate = canMutateGhlEcom(mode);
+  const http = deps.http ?? { get: ghlGet, post: ghlPost, put: ghlPut };
+  const env = deps.env ?? process.env;
+  const db = deps.db ?? getDb();
+  const now = deps.now ?? (() => new Date());
+
+  const wooOrderId = String(order.id);
+  const fulfillmentMode = detectFulfillmentModeFromWoo(order);
+  const lineSnapshot = buildHumanLineSnapshot(order);
+  const customerName = customerNameFromWoo(order);
+  const email = normalizeGhlEmail(order.billing?.email);
+  const phoneE164 = normalizeGhlPhoneE164(order.billing?.phone);
+  const totalRaw = order.total ?? "0";
+  const monetaryValue = Number(totalRaw);
+  const opportunityTitle = buildEcomOpportunityTitle({
+    wooOrderId,
+    customerName,
+    total: totalRaw,
+  });
+  const noteBody = buildConvertedCheckoutNote({ wooOrderId, total: totalRaw });
+  const envCfg = readEcomPipelineEnv(env);
+
+  let contact: GhlContactRecord | null = null;
+  let contactAction: EcomUpsertResult["contactAction"] = "skipped";
+  let openShowroom: GhlOpportunityRecord | null = null;
+  let existingEcomOpp: GhlOpportunityRecord | null = null;
+  let opportunityId: string | null = null;
+  let tagsToAppend: string[] = [];
+  let isRepeatBuyer = false;
+  let quoteTagApplied = false;
+
+  const firstName = text(order.billing?.first_name);
+  const lastName = text(order.billing?.last_name);
+
+  if (mutate) {
+    if (email) contact = await searchGhlContactByEmail(email, http);
+    if (!contact && phoneE164) contact = await searchGhlContactByPhoneE164(phoneE164, http);
+
+    const writePlan = planContactWritePayload({
+      existing: contact,
+      email,
+      phoneE164,
+      firstName,
+      lastName,
+      name: customerName,
+    });
+
+    if (writePlan.action === "create") {
+      contact = await createGhlContact(writePlan.createPayload!, http);
+      contactAction = "create";
+    } else {
+      contactAction = "reuse";
+    }
+
+    if (!contact) throw new Error("GHL contact resolution failed.");
+
+    const priorCount = deps.countPriorOrdersForContact
+      ? await deps.countPriorOrdersForContact(contact.id)
+      : await defaultPriorOrderCount(db, contact.id);
+    const openOpps = await listOpenOpportunitiesForContact(contact.id, http);
+    existingEcomOpp = findExistingEcomOpportunity(openOpps, envCfg.pipelineId, wooOrderId);
+    // Also search won/all for ecom opp idempotency when not in open list.
+    if (!existingEcomOpp) {
+      const cfg = readGhlConfig();
+      if ("error" in cfg) throw new Error(cfg.error);
+      const allPath = `/opportunities/search?location_id=${encodeURIComponent(
+        cfg.locationId,
+      )}&contact_id=${encodeURIComponent(contact.id)}&limit=50`;
+      const allRes = await http.get(allPath);
+      if (!allRes.ok) throw new Error(allRes.error);
+      const allOpps = records(allRes.body, "opportunities")
+        .map(parseOpportunity)
+        .filter((o): o is GhlOpportunityRecord => o !== null);
+      existingEcomOpp = findExistingEcomOpportunity(allOpps, envCfg.pipelineId, wooOrderId);
+      isRepeatBuyer =
+        priorCount > 0 ||
+        allOpps.some(
+          (o) =>
+            o.id !== existingEcomOpp?.id &&
+            (o.pipelineId === envCfg.pipelineId ||
+              o.name.toUpperCase().includes("WOO-#")),
+        );
+    } else {
+      isRepeatBuyer = priorCount > 0 || openOpps.length > 1;
+    }
+
+    openShowroom = findOpenShowroomOpportunity(openOpps, envCfg.pipelineId);
+
+    tagsToAppend = planContactTagsToAppend({
+      existingTags: contact.tags,
+      fulfillmentMode,
+      isRepeatBuyer,
+    });
+    const nurtureTags = openShowroom
+      ? [ONLINE_CHECKOUT_TAG].filter(
+          (t) => !contact!.tags.map((x) => x.toLowerCase()).includes(t.toLowerCase()),
+        )
+      : [];
+    const allTags = [...new Set([...tagsToAppend, ...nurtureTags])];
+    if (allTags.length > 0) {
+      await appendGhlContactTags(contact.id, allTags, http);
+      quoteTagApplied = nurtureTags.length > 0;
+    }
+
+    if (openShowroom) {
+      await createGhlContactNote(contact.id, noteBody, http);
+    }
+
+    // Never overwrite assignedTo: inherit showroom rep onto the ecom opp only.
+    const assignedTo = contact.assignedTo;
+    const upserted = await upsertGhlEcommerceOpportunity({
+      existingOpportunityId: existingEcomOpp?.id ?? null,
+      contactId: contact.id,
+      title: opportunityTitle,
+      monetaryValue: Number.isFinite(monetaryValue) ? monetaryValue : 0,
+      assignedTo,
+      promisedByIso: null,
+      wooOrderId,
+      http,
+      env,
+    });
+    opportunityId = upserted.opportunityId;
+  } else {
+    // log mode: full payload plan, no mutating GHL calls.
+    contactAction = "planned_create";
+    tagsToAppend = planContactTagsToAppend({
+      existingTags: [],
+      fulfillmentMode,
+      isRepeatBuyer: false,
+    });
+    logStructured("info", "ghl-ecom-upsert-dry-run", {
+      wooOrderId,
+      fulfillmentMode,
+      opportunityTitle,
+      tagsToAppend,
+      emailPresent: Boolean(email),
+      phonePresent: Boolean(phoneE164),
+    });
+  }
+
+  const crmContext = buildCrmContextFromContact({
+    assignedTo: contact?.assignedTo ?? null,
+    assignedToName: contact?.assignedToName ?? null,
+    source: contact?.source ?? null,
+    tags: [
+      ...new Set([
+        ...(contact?.tags ?? []),
+        ...tagsToAppend,
+        ...(quoteTagApplied ? [ONLINE_CHECKOUT_TAG] : []),
+      ]),
+    ],
+    isRepeatBuyer,
+    openShowroomOpportunityId: openShowroom?.id ?? null,
+  });
+
+  const deepLink = contact ? buildEcomHubDeepLink(contact.id) : null;
+  const mirror = await upsertEcommerceOrderMirrorRow(db, {
+    woo_order_id: wooOrderId,
+    correlation_key: wooOrderId,
+    ghl_contact_id: contact?.id ?? null,
+    ghl_opportunity_id: opportunityId,
+    ecommerce_stage: "order_paid",
+    promised_by: null,
+    fulfillment_mode: fulfillmentMode,
+    line_snapshot: lineSnapshot,
+    crm_context: crmContext,
+    updated_at: now(),
+  });
+
+  return {
+    ok: true,
+    mode,
+    dryRun: !mutate,
+    wooOrderId,
+    fulfillmentMode,
+    ghlContactId: contact?.id ?? null,
+    ghlOpportunityId: opportunityId,
+    contactAction,
+    quoteNurture: {
+      openShowroomOpportunityId: openShowroom?.id ?? null,
+      noteBody: openShowroom ? noteBody : null,
+      tagApplied: quoteTagApplied,
+    },
+    mirrorId: mirror.id,
+    payload: {
+      opportunityTitle,
+      tagsToAppend,
+      crmContext,
+      lineSnapshot,
+      deepLink,
+    },
+  };
+}
+
+/** Re-export GhlResult for callers that type against private-api. */
+export type { GhlResult };

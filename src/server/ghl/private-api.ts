@@ -213,3 +213,9 @@ export async function updateOpportunityValue(
   if (!updated.ok) return { ok: false, error: updated.error };
   return { ok: true };
 }
+
+/**
+ * Packet ghl-ecom-2 — typed Contact match + E-Commerce Opportunity upsert helpers
+ * live in `./ecom-order-upsert` (imports ghlGet / ghlPost / ghlPut from this module).
+ * Kept as a sibling module so this transport file does not form a circular re-export graph.
+ */

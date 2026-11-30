@@ -1,21 +1,21 @@
 {
-  "phase_id": "ghl-ecom-1-schema-domain",
-  "intent": "Additive ecommerce_order_mirrors + pure EcommerceStage/stepper/disjoint GHL_ECOM env guards + SOLANA_BEACH_PICKUP recognition gate",
+  "phase_id": "ghl-ecom-2-woo-ghl-upsert",
+  "intent": "Path B Woo paid existing GHL Contact match + E-Commerce Opportunity upsert with ownership preserve and quote-nurture",
   "mode": "edit",
   "base_ref": "HEAD",
   "allow_dirty_base": true,
   "override_blast_cap": true,
   "expected_blast_radius": 9,
-  "target_test": "npx vitest run tests/ghl-ecom-order-stage-domain.test.ts",
+  "target_test": "npx vitest run tests/ghl-ecom-woo-ghl-upsert.test.ts",
   "allowed_files": [
     ".cursor/phase.lock",
     ".cursor/session-stamp.json",
     "BUILD_PLAN.md",
-    "GHL_ECOMMERCE_LIVE_ORDERS_BUILD_PLAN.md",
-    "src/server/db/migrations/0069_ecommerce_order_mirrors.sql",
-    "src/server/db/migrations/meta/_journal.json",
-    "src/server/db/schema.ts",
-    "src/server/ecommerce/ecom-order-stage.ts",
-    "tests/ghl-ecom-order-stage-domain.test.ts"
+    "src/server/pipeline/ghl-ecom-sync-mode.ts",
+    "src/server/ghl/private-api.ts",
+    "src/server/ghl/ecom-order-upsert.ts",
+    "src/inngest/woo-ghl-ecom-upsert.ts",
+    "src/inngest/functions.ts",
+    "tests/ghl-ecom-woo-ghl-upsert.test.ts"
   ]
 }
