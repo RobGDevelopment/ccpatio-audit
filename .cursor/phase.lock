@@ -1,11 +1,11 @@
 {
   "phase_id": "hotfix-wp-plugin-v153-never-parent-variations",
-  "intent": "WP plugin v1.5.3: never create -PARENT variations + auto-clean orphan -PARENT product_variation posts; filter pull-feed variants",
+  "intent": "WP plugin v1.5.3: emergency fallback $395.00 labeled Estimated LTL Freight — Enter ZIP for Live Rate; keep -PARENT exclusion + orphan cleanup",
   "mode": "edit",
   "base_ref": "HEAD",
   "allow_dirty_base": true,
   "override_blast_cap": true,
-  "expected_blast_radius": 47,
+  "expected_blast_radius": 6,
   "target_test": "npx vitest run tests/strike-m1-wp-sync-fix-and-safe-data-hydration.test.ts",
   "allowed_files": [
     ".cursor/aar.json",
@@ -54,6 +54,7 @@
     "tests/ultraleather-32-and-woo-var-parity.test.ts",
     "tests/woo-chunked-variable-sync-and-zip-v13.test.ts",
     "tests/woo-cutover-watchouts-hardening.test.ts",
+    "tests/woo-shipping-bridge-and-taxjar.test.ts",
     "tests/woo-sku-resolver.test.ts",
     "tests/woo-zero-code-push-and-ui-sizing.test.ts"
   ]

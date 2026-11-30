@@ -302,14 +302,14 @@ function ccpatio_hub_shipping_init() {
 
                 /**
                  * Never leave checkout with zero rates (P0-10).
-                 * Emergency Curbside LTL $395 + $0 Scottsdale / Solana Beach pickups.
+                 * Estimated LTL Freight $395 + $0 Scottsdale / Solana Beach pickups.
                  */
                 private function add_emergency_checkout_rates() {
                         $fallback = (float) $this->get_option( 'emergency_fallback_cost', '395.00' );
                         $this->add_rate(
                                 array(
                                         'id'        => $this->get_rate_id( 'emergency_fallback' ),
-                                        'label'     => __( 'Freight (estimated — Hub unreachable)', 'ccpatio-hub-shipping' ),
+                                        'label'     => __( 'Estimated LTL Freight — Enter ZIP for Live Rate', 'ccpatio-hub-shipping' ),
                                         'cost'      => $fallback,
                                         'taxes'     => '',
                                         'calc_tax'  => 'per_order',
@@ -2375,7 +2375,7 @@ native Optional Add-Ons dynamic cart pricing, and APF → canonical Katana SKU o
 * Taxable LTL freight uses taxes => '' so TaxJar taxes (Subtotal + Shipping).
 * $0 showroom pickup uses taxes => false.
 * Responses cache 900s in WC session + transient keyed by ccp_ship_{md5}.
-* If Hub is unreachable, an emergency fallback rate (default $395) keeps checkout alive.
+* If Hub is unreachable, an emergency fallback ("Estimated LTL Freight — Enter ZIP for Live Rate", default $395.00) keeps checkout alive alongside $0 Scottsdale / Solana Beach pickups.
 * Catalog pull respects overwrite_legacy_media; big_image_size_threshold is disabled during Hub sideloads (2048×2048).
 * Auto-Configure runs entirely inside WP Admin (firewall-proof when staging blocks inbound REST from Vercel).
 `;

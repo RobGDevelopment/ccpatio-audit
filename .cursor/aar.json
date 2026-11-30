@@ -1,38 +1,20 @@
 {
   "phase_id": "hotfix-wp-plugin-v153-never-parent-variations",
   "base_ref": "HEAD",
-  "blast_radius": 47,
+  "blast_radius": 6,
   "counts": {
-    "files": 47,
-    "tracked": 44,
-    "untracked": 3,
-    "insertions": 1142,
-    "deletions": 280
+    "files": 6,
+    "tracked": 6,
+    "untracked": 0,
+    "insertions": 39,
+    "deletions": 7
   },
   "files": [
     {
-      "status": "??",
-      "path": "src/app/embed/admin/master-catalog/ecommerce/FreightDimsCensusPanel.tsx",
-      "insertions": 0,
-      "deletions": 0
-    },
-    {
-      "status": "??",
-      "path": "src/server/ecommerce/freight-dims-census.ts",
-      "insertions": 0,
-      "deletions": 0
-    },
-    {
-      "status": "??",
-      "path": "tests/strike-m1-5-qbo-diagnostics-and-families-ux.test.ts",
-      "insertions": 0,
-      "deletions": 0
-    },
-    {
       "status": "M",
       "path": ".cursor/phase.lock",
-      "insertions": 5,
-      "deletions": 3
+      "insertions": 3,
+      "deletions": 2
     },
     {
       "status": "M",
@@ -42,262 +24,30 @@
     },
     {
       "status": "M",
-      "path": "BUILD_PLAN.md",
-      "insertions": 8,
-      "deletions": 10
-    },
-    {
-      "status": "M",
-      "path": "src/app/api/auth/qbo/callback/route.ts",
-      "insertions": 13,
-      "deletions": 6
-    },
-    {
-      "status": "M",
-      "path": "src/app/api/ecommerce/audit-log/route.ts",
-      "insertions": 17,
-      "deletions": 6
-    },
-    {
-      "status": "M",
-      "path": "src/app/embed/admin/master-catalog/actions.ts",
-      "insertions": 89,
-      "deletions": 15
-    },
-    {
-      "status": "M",
-      "path": "src/app/embed/admin/master-catalog/ecommerce/ActivityUndoDrawer.tsx",
-      "insertions": 93,
-      "deletions": 0
-    },
-    {
-      "status": "M",
-      "path": "src/app/embed/admin/master-catalog/ecommerce/EcommerceCertificationPortal.tsx",
-      "insertions": 240,
-      "deletions": 52
-    },
-    {
-      "status": "M",
-      "path": "src/app/embed/admin/master-catalog/ecommerce/IntakeMediaStudio.tsx",
-      "insertions": 90,
-      "deletions": 38
-    },
-    {
-      "status": "M",
-      "path": "src/app/embed/admin/master-catalog/ecommerce/WebsiteFamilyCards.tsx",
-      "insertions": 71,
-      "deletions": 17
-    },
-    {
-      "status": "M",
-      "path": "src/app/partner/primeview-handoff/PartnerHandoffClient.tsx",
-      "insertions": 1,
-      "deletions": 1
-    },
-    {
-      "status": "M",
-      "path": "src/components/shipping/ShippingTaxjarConsole.tsx",
+      "path": "src/server/shipping/woo-shipping-plugin-zip.ts",
       "insertions": 3,
       "deletions": 3
     },
     {
       "status": "M",
-      "path": "src/server/db/migrations/meta/_journal.json",
-      "insertions": 49,
+      "path": "tests/strike-m1-wp-sync-fix-and-safe-data-hydration.test.ts",
+      "insertions": 21,
       "deletions": 0
     },
     {
       "status": "M",
-      "path": "src/server/ecommerce/executive-stack-health.ts",
+      "path": "tests/woo-chunked-variable-sync-and-zip-v13.test.ts",
       "insertions": 5,
       "deletions": 0
     },
     {
       "status": "M",
-      "path": "src/server/ecommerce/mia-resolution.ts",
-      "insertions": 37,
-      "deletions": 1
-    },
-    {
-      "status": "M",
-      "path": "src/server/ecommerce/woo-pull-feed.ts",
-      "insertions": 8,
-      "deletions": 1
-    },
-    {
-      "status": "M",
-      "path": "src/server/ecommerce/woo-store-provisioner.ts",
-      "insertions": 1,
-      "deletions": 1
-    },
-    {
-      "status": "M",
-      "path": "src/server/integrations/qbo/oauth-callback-html.ts",
-      "insertions": 26,
-      "deletions": 9
-    },
-    {
-      "status": "M",
-      "path": "src/server/integrations/qbo/oauth.ts",
-      "insertions": 164,
-      "deletions": 33
-    },
-    {
-      "status": "M",
-      "path": "src/server/shipping/woo-shipping-plugin-zip.ts",
-      "insertions": 87,
-      "deletions": 10
-    },
-    {
-      "status": "M",
-      "path": "src/server/woocommerce/woo-catalog-sync.ts",
-      "insertions": 10,
+      "path": "tests/woo-shipping-bridge-and-taxjar.test.ts",
+      "insertions": 5,
       "deletions": 0
-    },
-    {
-      "status": "M",
-      "path": "tests/autonomous-katana-baton-pass.test.ts",
-      "insertions": 15,
-      "deletions": 6
-    },
-    {
-      "status": "M",
-      "path": "tests/contrast-instant-ui-and-clean-media.test.ts",
-      "insertions": 3,
-      "deletions": 1
-    },
-    {
-      "status": "M",
-      "path": "tests/contrast-media-audit-remediation.test.ts",
-      "insertions": 1,
-      "deletions": 1
-    },
-    {
-      "status": "M",
-      "path": "tests/family-variants-builder-and-dekton-swatch-truth.test.ts",
-      "insertions": 2,
-      "deletions": 1
-    },
-    {
-      "status": "M",
-      "path": "tests/finishes-32-ready-resolve-ghost-conflicts-and-woo-pill.test.ts",
-      "insertions": 1,
-      "deletions": 1
-    },
-    {
-      "status": "M",
-      "path": "tests/ghl-ecommerce-32-finish-portal.test.ts",
-      "insertions": 23,
-      "deletions": 18
-    },
-    {
-      "status": "M",
-      "path": "tests/intake-media-certification-studio.test.ts",
-      "insertions": 2,
-      "deletions": 1
-    },
-    {
-      "status": "M",
-      "path": "tests/katana-inventory-resilience.test.ts",
-      "insertions": 3,
-      "deletions": 2
-    },
-    {
-      "status": "M",
-      "path": "tests/katana-ssot-and-catalog-truth.test.ts",
-      "insertions": 1,
-      "deletions": 1
-    },
-    {
-      "status": "M",
-      "path": "tests/launch-p0-data-ghl-katana-remediation.test.ts",
-      "insertions": 3,
-      "deletions": 3
-    },
-    {
-      "status": "M",
-      "path": "tests/mia-addons-woo-waf-and-db-stability.test.ts",
-      "insertions": 4,
-      "deletions": 4
-    },
-    {
-      "status": "M",
-      "path": "tests/phase1-csv-and-smoke.test.ts",
-      "insertions": 1,
-      "deletions": 0
-    },
-    {
-      "status": "M",
-      "path": "tests/primeview-handoff-portal.test.ts",
-      "insertions": 4,
-      "deletions": 3
-    },
-    {
-      "status": "M",
-      "path": "tests/qbo-permanent-fix-zero-touch-katana-and-prelaunch-p0s.test.ts",
-      "insertions": 4,
-      "deletions": 4
-    },
-    {
-      "status": "M",
-      "path": "tests/stack-live-sync-qbo-dlq.test.ts",
-      "insertions": 10,
-      "deletions": 2
-    },
-    {
-      "status": "M",
-      "path": "tests/strike-m1-wp-sync-fix-and-safe-data-hydration.test.ts",
-      "insertions": 27,
-      "deletions": 9
-    },
-    {
-      "status": "M",
-      "path": "tests/swatch-and-3d-asset-studio.test.ts",
-      "insertions": 2,
-      "deletions": 2
-    },
-    {
-      "status": "M",
-      "path": "tests/swatch-cv-quality-and-lightbox.test.ts",
-      "insertions": 3,
-      "deletions": 3
-    },
-    {
-      "status": "M",
-      "path": "tests/ultraleather-32-and-woo-var-parity.test.ts",
-      "insertions": 4,
-      "deletions": 2
-    },
-    {
-      "status": "M",
-      "path": "tests/woo-chunked-variable-sync-and-zip-v13.test.ts",
-      "insertions": 3,
-      "deletions": 3
-    },
-    {
-      "status": "M",
-      "path": "tests/woo-cutover-watchouts-hardening.test.ts",
-      "insertions": 1,
-      "deletions": 1
-    },
-    {
-      "status": "M",
-      "path": "tests/woo-sku-resolver.test.ts",
-      "insertions": 3,
-      "deletions": 1
-    },
-    {
-      "status": "M",
-      "path": "tests/woo-zero-code-push-and-ui-sizing.test.ts",
-      "insertions": 3,
-      "deletions": 3
     }
   ],
-  "untracked": [
-    "src/app/embed/admin/master-catalog/ecommerce/FreightDimsCensusPanel.tsx",
-    "src/server/ecommerce/freight-dims-census.ts",
-    "tests/strike-m1-5-qbo-diagnostics-and-families-ux.test.ts"
-  ],
-  "file_list_sha256": "f12215ce278983124b7ba381f858c0966b9b616d8c17f4876e2687ca2727f1d2",
+  "untracked": [],
+  "file_list_sha256": "3d9a143bb8dd68757f94a8013f5352d190def10ca54ff49f09715b0f4eff2f0a",
   "notes": "hotfix-wp-plugin-v153-never-parent-variations: filter -PARENT from pull-feed variations; WP plugin skip+cleanup orphan -PARENT product_variation; bump 1.5.2->1.5.3; strike-m1 vitest+tsc+lint+qa:phase1-build 0."
 }

@@ -269,6 +269,11 @@ describe("woo-shipping-bridge-and-taxjar · plugin ZIP", () => {
     expect(CCPATIO_HUB_SHIPPING_PHP).toContain("WC()->session");
     expect(CCPATIO_HUB_SHIPPING_PHP).toContain("set_transient");
     expect(CCPATIO_HUB_SHIPPING_PHP).toContain("emergency_fallback_cost");
+    expect(CCPATIO_HUB_SHIPPING_PHP).toContain("'default' => '395.00'");
+    expect(CCPATIO_HUB_SHIPPING_PHP).toContain(
+      "Estimated LTL Freight — Enter ZIP for Live Rate",
+    );
+    expect(CCPATIO_HUB_SHIPPING_PHP).not.toContain("396.00");
     // IEEE CRC-32 of "123456789" is the classic check value 0xCBF43926.
     expect(crc32(Buffer.from("123456789"))).toBe(0xcbf43926);
   });

@@ -284,6 +284,11 @@ describe("P0-4 / P0-10 / P1-3 / P1-4 shipping ZIP v1.4", () => {
   it("empty cart / empty Hub rates always emit emergency + showroom pickups", () => {
     expect(CCPATIO_HUB_SHIPPING_PHP).toContain("add_emergency_checkout_rates");
     expect(CCPATIO_HUB_SHIPPING_PHP).toContain("emergency_fallback");
+    expect(CCPATIO_HUB_SHIPPING_PHP).toContain("'default' => '395.00'");
+    expect(CCPATIO_HUB_SHIPPING_PHP).toContain(
+      "Estimated LTL Freight — Enter ZIP for Live Rate",
+    );
+    expect(CCPATIO_HUB_SHIPPING_PHP).not.toContain("396.00");
     expect(CCPATIO_HUB_SHIPPING_PHP).toContain("ccpatio_pickup_scottsdale");
     expect(CCPATIO_HUB_SHIPPING_PHP).toContain("ccpatio_pickup_solana");
     expect(CCPATIO_HUB_SHIPPING_PHP).toContain("Showroom Pickup — Scottsdale");

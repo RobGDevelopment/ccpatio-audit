@@ -36,6 +36,27 @@ describe("strike-m1-wp-sync-fix-and-safe-data-hydration", () => {
       expect(CCPATIO_HUB_SHIPPING_README).toContain("v1.5.3");
     });
 
+    it("emergency fallback is $395.00 with customer-friendly label + $0 showroom pickups", () => {
+      expect(CCPATIO_HUB_SHIPPING_PHP).toContain("add_emergency_checkout_rates");
+      expect(CCPATIO_HUB_SHIPPING_PHP).toContain("'default' => '395.00'");
+      expect(CCPATIO_HUB_SHIPPING_PHP).toContain(
+        "get_option( 'emergency_fallback_cost', '395.00' )",
+      );
+      expect(CCPATIO_HUB_SHIPPING_PHP).toContain(
+        "Estimated LTL Freight — Enter ZIP for Live Rate",
+      );
+      expect(CCPATIO_HUB_SHIPPING_PHP).not.toContain("Hub unreachable");
+      expect(CCPATIO_HUB_SHIPPING_PHP).not.toContain("396.00");
+      expect(CCPATIO_HUB_SHIPPING_PHP).toContain("Showroom Pickup — Scottsdale, AZ");
+      expect(CCPATIO_HUB_SHIPPING_PHP).toContain("Showroom Pickup — Solana Beach, CA");
+      expect(CCPATIO_HUB_SHIPPING_PHP).toContain("ccpatio_pickup_scottsdale");
+      expect(CCPATIO_HUB_SHIPPING_PHP).toContain("ccpatio_pickup_solana");
+      expect(CCPATIO_HUB_SHIPPING_README).toContain("$395.00");
+      expect(CCPATIO_HUB_SHIPPING_README).toContain(
+        "Estimated LTL Freight — Enter ZIP for Live Rate",
+      );
+    });
+
     it("hubShippingPhpHasV153NeverParentVariationsArmor covers -PARENT skip + orphan cleanup", () => {
       expect(hubShippingPhpHasV153NeverParentVariationsArmor()).toBe(true);
       expect(hubShippingPhpHasV152VariationFirstArmor()).toBe(true);
