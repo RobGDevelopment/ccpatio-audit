@@ -140,9 +140,11 @@ export default function ShippingTaxjarConsole({
   }, [sku, skuOptions]);
 
   const dest = useMemo(() => {
-    const zip = customZip.trim();
+    // Custom ZIP: send postcode only — Hub resolves city/state from ZIP5
+    // (avoids empty-string state/city poisoning FedEx place resolution).
+    const zip = customZip.replace(/\D/g, "").slice(0, 5);
     if (zip) {
-      return { postcode: zip, state: "", city: "", country: "US", residential: true };
+      return { postcode: zip, country: "US", residential: true as const };
     }
     const p = ZIP_PRESETS[presetIdx] ?? ZIP_PRESETS[0]!;
     return {
@@ -150,7 +152,7 @@ export default function ShippingTaxjarConsole({
       state: p.state,
       city: p.city,
       country: "US",
-      residential: true,
+      residential: true as const,
     };
   }, [customZip, presetIdx]);
 

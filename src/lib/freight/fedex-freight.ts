@@ -608,7 +608,11 @@ function normalizeCity(raw: string | undefined, label: string): string {
   return city;
 }
 
-/** Sync place from explicit city/state or the known-ZIP table. */
+/**
+ * Sync place from the known-ZIP table (authoritative) or explicit city/state.
+ * Known ZIPs always win — Woo checkout often keeps a stale city/state after the
+ * customer types a new destination postcode.
+ */
 export function resolveFedExPostalPlaceSync(args: {
   zip: string;
   label: string;
@@ -618,8 +622,8 @@ export function resolveFedExPostalPlaceSync(args: {
 }): FedExPostalPlace {
   const postalCode = zip5(args.zip, args.label);
   const known = KNOWN_US_ZIP_PLACES[postalCode];
-  const city = args.city?.trim() ? args.city : known?.city;
-  const state = args.state?.trim() ? args.state : known?.state;
+  const city = known?.city ?? (args.city?.trim() ? args.city : undefined);
+  const state = known?.state ?? (args.state?.trim() ? args.state : undefined);
   return {
     city: normalizeCity(city, `${args.label} city`),
     stateOrProvinceCode: normalizeState(state, `${args.label} state`),
@@ -630,8 +634,16 @@ export function resolveFedExPostalPlaceSync(args: {
 }
 
 /**
- * Resolves city/state for a US ZIP via Zippopotam when not already known/supplied.
- * Used only on the live rate path; unit tests stay on the sync known-ZIP table.
+ * Resolves city/state for a US ZIP.
+ *
+ * ZIP is authoritative: known table → Zippopotam → caller city/state last resort.
+ * Never prefer checkout city/state over a ZIP lookup — Woo AJAX updates the
+ * postcode while leaving the previous city/state, which previously caused
+ * FedEx `RATING` / address mismatches (and silent live-rate failure) for any
+ * non-default destination ZIP.
+ *
+ * Zippopotam timeout stays under the checkout quote FedEx budget (4.5s) so the
+ * live rate path can still fall back to the zone matrix in time.
  */
 export async function resolveFedExPostalPlace(
   args: {
@@ -643,41 +655,59 @@ export async function resolveFedExPostalPlace(
   },
   doFetch: typeof fetch = fetch,
 ): Promise<FedExPostalPlace> {
-  try {
-    return resolveFedExPostalPlaceSync(args);
-  } catch (error) {
-    if (!(error instanceof FedExFreightError) || error.code !== "BAD_REQUEST") throw error;
+  const postalCode = zip5(args.zip, args.label);
+  const known = KNOWN_US_ZIP_PLACES[postalCode];
+  if (known) {
+    return {
+      city: known.city,
+      stateOrProvinceCode: known.state,
+      postalCode,
+      countryCode: "US",
+      ...(args.residential !== undefined ? { residential: args.residential } : {}),
+    };
   }
 
-  const postalCode = zip5(args.zip, args.label);
   let response: Response;
   try {
     response = await doFetch(`https://api.zippopotam.us/us/${postalCode}`, {
       headers: { accept: "application/json", "user-agent": "ccpatio-freight" },
-      signal: AbortSignal.timeout(8_000),
+      // Keep under woo-checkout-quote FEDEX_QUOTE_TIMEOUT_MS (4500).
+      signal: AbortSignal.timeout(3_500),
     });
   } catch (error) {
-    if (isAbortLike(error)) {
-      throw new FedExFreightError("TIMEOUT", `${args.label} ZIP lookup timed out.`);
+    try {
+      return resolveFedExPostalPlaceSync(args);
+    } catch {
+      if (isAbortLike(error)) {
+        throw new FedExFreightError("TIMEOUT", `${args.label} ZIP lookup timed out.`);
+      }
+      throw new FedExFreightError(
+        "BAD_REQUEST",
+        `${args.label} ZIP city/state could not be resolved.`,
+      );
     }
-    throw new FedExFreightError("BAD_REQUEST", `${args.label} ZIP city/state could not be resolved.`);
   }
   if (!response.ok) {
-    throw new FedExFreightError(
-      "BAD_REQUEST",
-      `${args.label} ZIP city/state could not be resolved (HTTP ${response.status}).`,
-      { status: response.status },
-    );
+    try {
+      return resolveFedExPostalPlaceSync(args);
+    } catch {
+      throw new FedExFreightError(
+        "BAD_REQUEST",
+        `${args.label} ZIP city/state could not be resolved (HTTP ${response.status}).`,
+        { status: response.status },
+      );
+    }
   }
   const body = (await response.json()) as {
     places?: Array<{ "place name"?: string; state?: string; "state abbreviation"?: string }>;
   };
   const place = body.places?.[0];
+  // ZIP lookup wins — do not let stale checkout city/state override.
   return resolveFedExPostalPlaceSync({
     zip: postalCode,
     label: args.label,
-    city: args.city || place?.["place name"],
-    state: args.state || place?.["state abbreviation"] || place?.state,
+    city: place?.["place name"],
+    state: place?.["state abbreviation"] || place?.state,
     residential: args.residential,
   });
 }

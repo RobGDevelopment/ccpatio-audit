@@ -533,6 +533,24 @@ export function isParcelLike(item: Pick<ResolvedShipItem, "shipMode" | "weightLb
   return false;
 }
 
+/** Digits-only ZIP5 (or shorter while the shopper is still typing). */
+export function normalizeDestinationZip(postcode: string): string {
+  return String(postcode ?? "")
+    .replace(/\D/g, "")
+    .slice(0, 5);
+}
+
+export function isCompleteUsZip5(zip: string): boolean {
+  return /^\d{5}$/.test(zip);
+}
+
+/** Blank / whitespace-only strings become undefined (Woo often sends ""). */
+function optionalPlaceField(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
+}
+
 export function parseQuoteRequest(body: unknown):
   | { ok: true; data: QuoteRequestBody }
   | { ok: false; error: string } {
@@ -541,8 +559,10 @@ export function parseQuoteRequest(body: unknown):
   const dest = rec.destination;
   if (!dest || typeof dest !== "object") return { ok: false, error: "destination is required" };
   const d = dest as Record<string, unknown>;
-  const postcode = String(d.postcode ?? "").trim();
-  if (!postcode) return { ok: false, error: "destination.postcode is required" };
+  const postcodeRaw = String(d.postcode ?? "").trim();
+  if (!postcodeRaw) return { ok: false, error: "destination.postcode is required" };
+  // Prefer digits-only ZIP5; keep raw when the shopper is mid-keystroke (1–4 digits).
+  const postcode = normalizeDestinationZip(postcodeRaw) || postcodeRaw;
   const itemsRaw = rec.items;
   if (!Array.isArray(itemsRaw) || itemsRaw.length === 0) {
     return { ok: false, error: "items must be a non-empty array" };
@@ -569,10 +589,10 @@ export function parseQuoteRequest(body: unknown):
       currency: typeof rec.currency === "string" ? rec.currency : "USD",
       destination: {
         country: typeof d.country === "string" ? d.country : "US",
-        state: typeof d.state === "string" ? d.state : undefined,
+        state: optionalPlaceField(d.state),
         postcode,
-        city: typeof d.city === "string" ? d.city : undefined,
-        address_1: typeof d.address_1 === "string" ? d.address_1 : undefined,
+        city: optionalPlaceField(d.city),
+        address_1: optionalPlaceField(d.address_1),
         residential: d.residential === false ? false : true,
       },
       items,
@@ -992,6 +1012,13 @@ async function rateFedExOrFallback(input: {
     };
   };
 
+  // Mid-keystroke / partial ZIP: never call FedEx or Zippopotam — still return
+  // zone-matrix rates so checkout is never blank while the shopper types.
+  // Checked before forceFallback so tests/operators see the ZIP-specific reason.
+  if (!isCompleteUsZip5(input.destZip)) {
+    return fallback("Incomplete destination ZIP · enter 5 digits for live FedEx rate");
+  }
+
   if (input.deps.forceFallback) {
     return fallback("Forced · forceFallback=true");
   }
@@ -1002,10 +1029,8 @@ async function rateFedExOrFallback(input: {
   }
 
   try {
-    // Pass full recipient place (city/state/ZIP) so Freight LTL builds
-    // shipper/recipient with countryCode US — ZIP-only origin/destination
-    // yields ORIGIN.COUNTRY.REQUIRED. Shipper address comes from account
-    // profile (Phoenix 85043), not this originZip alone.
+    // Recipient city/state are resolved from destZip inside getFedExFreightQuote
+    // (known table / Zippopotam). Checkout city/state are last-resort hints only.
     const quotePromise = getFedExFreightQuote(
       {
         originZip: input.originZip,
@@ -1107,14 +1132,19 @@ export async function buildWooCheckoutQuote(
   const { pallets, parcelItemCount, usedFallbackDims } = consolidatePallets(resolved);
   const totalWeightLbs = round1(pallets.reduce((s, p) => s + p.totalWeightLb, 0));
 
-  const destZip = request.destination.postcode.replace(/\D/g, "").slice(0, 5) || request.destination.postcode;
+  const destZip =
+    normalizeDestinationZip(request.destination.postcode) ||
+    request.destination.postcode.trim();
   const residential = request.destination.residential !== false;
+  // Empty strings from Woo/console must not count as supplied place fields.
+  const destCity = optionalPlaceField(request.destination.city);
+  const destState = optionalPlaceField(request.destination.state);
 
   const fedex = await rateFedExOrFallback({
     originZip,
     destZip,
-    city: request.destination.city,
-    state: request.destination.state,
+    city: destCity,
+    state: destState,
     residential,
     pallets,
     deps,
@@ -1168,9 +1198,9 @@ export async function buildWooCheckoutQuote(
     originZip,
     destination: {
       country: (request.destination.country || "US").toUpperCase(),
-      state: (request.destination.state || "").toUpperCase(),
+      state: (destState || "").toUpperCase(),
       postcode: destZip,
-      city: request.destination.city || "",
+      city: destCity || "",
       residential,
     },
     palletSummary: {

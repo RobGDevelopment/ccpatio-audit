@@ -410,13 +410,25 @@ function ccpatio_hub_shipping_init() {
                                 ? $package['destination']
                                 : array();
 
+                        // Normalize destination ZIP to digits-only ZIP5. Mid-keystroke
+                        // (1–4 digits) must not hit Hub/FedEx with a partial postcode —
+                        // show emergency rates until the shopper finishes typing.
+                        $raw_postcode = isset( $dest['postcode'] ) ? (string) $dest['postcode'] : '';
+                        $zip_digits   = preg_replace( '/\\D+/', '', $raw_postcode );
+                        $zip5         = substr( (string) $zip_digits, 0, 5 );
+                        if ( strlen( $zip5 ) < 5 ) {
+                                $this->add_emergency_checkout_rates();
+                                return;
+                        }
+
+                        // Do NOT forward Woo city/state — checkout AJAX often keeps the
+                        // previous city/state after the shopper types a new ZIP, which
+                        // poisoned FedEx recipient matching. Hub resolves place from ZIP5.
                         $req = array(
                                 'currency'    => function_exists( 'get_woocommerce_currency' ) ? get_woocommerce_currency() : 'USD',
                                 'destination' => array(
-                                        'country'     => isset( $dest['country'] ) ? $dest['country'] : 'US',
-                                        'state'       => isset( $dest['state'] ) ? $dest['state'] : '',
-                                        'postcode'    => isset( $dest['postcode'] ) ? $dest['postcode'] : '',
-                                        'city'        => isset( $dest['city'] ) ? $dest['city'] : '',
+                                        'country'     => isset( $dest['country'] ) && '' !== (string) $dest['country'] ? $dest['country'] : 'US',
+                                        'postcode'    => $zip5,
                                         'address_1'   => isset( $dest['address'] ) ? $dest['address'] : ( isset( $dest['address_1'] ) ? $dest['address_1'] : '' ),
                                         'residential' => true,
                                 ),

@@ -1,27 +1,24 @@
 {
-  "phase_id": "mia-catalog-lumbar-ironwood-ottoman-weight",
-  "verdict": "CERTIFIED",
-  "summary": "Seeded Large Lumbar FIN-LMB-MIS-12X24; enabled Ironwood $100/arm on Taylor Chair with Arms; fixed Bravada Ottoman 22x30 ~70lb inflation (OTT arms=0 + proportional tare + ship-over-FGC + builtin 40lb). Targeted Vitest 43/43, tsc 0, lint 0, qa:lifecycle exit 0.",
-  "root_causes": [
-    "Large Lumbar never seeded as Day-1 addon; FIN-CAB-MIS-12X24 was aliased into Small FIN-LMB-MIS-12X22",
-    "Ironwood is opt-in-only and was never assigned to FIN-TAY-DIN-CHA-24X23",
-    "Ottoman heuristic used armCount=2 + flat 25lb packaging (~62lb); FGC-first roster + deriveFreight double-tare produced Mia's 70lb"
-  ],
-  "files_updated": [
-    "src/server/db/migrations/0072_mia_lumbar_ironwood_ottoman_weight.sql",
-    "src/server/db/migrations/meta/_journal.json",
-    "src/server/ecommerce/storefront-addons.ts",
-    "src/server/ecommerce/build-dims.ts",
+  "phase_id": "fix-shipping-destination-zip-quote",
+  "completed_at": "2026-11-30T19:12:00.000Z",
+  "verdict": "PASS_TARGETED",
+  "summary": "Root cause: post place-fields upgrade, Woo/console forwarded stale or empty city/state with a new ZIP; resolveFedExPostalPlace preferred caller state over Zippopotam, poisoning FedEx recipient matching for non-default ZIPs. Fix: ZIP-authoritative place resolution, incomplete-ZIP short-circuit, plugin ZIP5 gate + omit city/state. Targeted Vitest 77/77, tsc 0, lint 0.",
+  "root_cause": "After commit 4653196 began passing destCity/destState into FedEx, checkout AJAX often kept the previous city/state when the shopper typed a new postcode. resolveFedExPostalPlace used args.state || zipLookupState, so stale AZ overrode NY/CA/TX from Zippopotam; known ZIPs also preferred caller over the table. Live FedEx then rejected mismatched recipient addresses; partial ZIPs also thrashed Hub during typing.",
+  "files_fixed": [
+    "src/lib/freight/fedex-freight.ts",
     "src/server/shipping/woo-checkout-quote.ts",
-    "src/lib/heuristic-logistics.ts",
-    "src/app/embed/admin/master-catalog/actions.ts",
-    "scripts/ops/apply-katana-matcher-and-addons-migration.ts",
-    "tests/mia-catalog-lumbar-ironwood-ottoman-weight.test.ts",
-    "tests/heuristic-logistics.test.ts"
+    "src/server/shipping/woo-shipping-plugin-zip.ts",
+    "src/components/shipping/ShippingTaxjarConsole.tsx",
+    "tests/shipping-destination-zip-quote.test.ts"
   ],
+  "tests": {
+    "vitest_targeted": "77 passed (shipping-destination-zip-quote + woo-shipping-bridge + multi-item-packaging + phase13-fedex-freight)",
+    "tsc": 0,
+    "lint": 0,
+    "qa_lifecycle": "exit 0 — phase1 build ok; phase2 DB proof; unit/hygiene/ledger/webhooks; e2e 48 passed / 11 skipped"
+  },
   "deploy_steps": [
-    "Apply migration 0072 against target DB (drizzle migrate / ops runner)",
-    "Re-pull Woo feed / sync so Large Lumbar + Taylor Ironwood appear in _ccpatio_addons_json",
-    "Confirm Portal freight for FIN-BRV-OTT-22X30 shows 40 lb (or operator override)"
+    "Deploy Hub (Next) so /api/shipping/quote picks up ZIP-authoritative FedEx place resolution",
+    "Re-download ccpatio-hub-shipping.zip from Partner/Shipping console and re-activate on Woo (PHP now ZIP5-gates and omits stale city/state)"
   ]
 }
