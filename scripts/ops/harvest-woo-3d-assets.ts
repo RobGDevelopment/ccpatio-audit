@@ -17,17 +17,21 @@ import {
   type WooProvisionFetch,
 } from "@/server/ecommerce/woo-store-provisioner";
 import { convertGlbToUsdz } from "@/server/ecommerce/glb-usdz-convert";
+import { normalizeModelBytesToGlb } from "@/server/ecommerce/obj-to-glb";
 import { inspectGlbBytes } from "@/lib/intake/glb-mesh-inspect";
 import {
   buildUsdzPairingMeta,
   discoverGlbUrlsFromWooProduct,
   discoverUsdzUrlsFromWooProduct,
   harvestedModelStoragePath,
+  infer3dModelFormat,
   mapMeshNamesToMaterialSlots,
+  mapW3dPluginMaterialsToSlots,
   mergeMaterialSlots,
   preserveWpGalleryImages,
   sha256HexOfBytes,
   shouldSkipHarvest,
+  type DiscoveredGlb,
 } from "@/server/ecommerce/woo-3d-asset-pipeline";
 import {
   CAD_MODELS_BUCKET,
@@ -43,14 +47,19 @@ const SKU_FILTER = (() => {
 
 type Hit = {
   sku: string;
+  productName?: string;
   wooProductId: number;
   glbSourceUrl: string;
+  sourceFormat?: string;
+  metaKey?: string;
   action:
     | "would_harvest"
     | "harvested"
     | "skipped_same_sha"
     | "skipped_no_listing"
+    | "skipped_no_sku"
     | "skipped_download"
+    | "skipped_normalize"
     | "skipped_convert"
     | "error";
   glbSha256?: string;
@@ -61,6 +70,14 @@ type Hit = {
   galleryPreserved?: boolean;
   error?: string;
 };
+
+function skuLookupKeys(sku: string): string[] {
+  const u = sku.trim().toUpperCase();
+  if (!u) return [];
+  const keys = [u];
+  if (u.endsWith("-PARENT")) keys.push(u.slice(0, -"-PARENT".length));
+  return [...new Set(keys)];
+}
 
 async function paginateProducts(fetchFn: WooProvisionFetch) {
   const out: ReturnType<typeof parseProducts> = [];
@@ -119,15 +136,25 @@ async function main() {
 
   const candidates: Array<{
     product: (typeof products)[number];
-    glbUrl: string;
+    productName: string;
+    model: DiscoveredGlb;
     usdzUrls: string[];
+    w3dSlots: ReturnType<typeof mapW3dPluginMaterialsToSlots>;
+    meta: Array<{ key: string; value: unknown }>;
   }> = [];
 
   for (const p of products) {
     const sku = (p.sku || "").trim().toUpperCase();
-    if (!sku) continue;
-    if (SKU_FILTER && sku !== SKU_FILTER && !sku.includes(SKU_FILTER)) continue;
-    // Re-fetch richer product JSON for description/images when meta alone is thin.
+    const productName = (p.name || "").trim();
+    if (
+      SKU_FILTER &&
+      sku !== SKU_FILTER &&
+      !sku.includes(SKU_FILTER) &&
+      !productName.toUpperCase().includes(SKU_FILTER)
+    ) {
+      continue;
+    }
+    // Re-fetch richer product JSON for W3D meta / description when list payload is thin.
     let rich: Record<string, unknown> = {};
     try {
       const detail = await fetchFn(`/products/${p.id}`);
@@ -152,21 +179,52 @@ async function main() {
         ? (rich.downloads as Array<{ file?: string | null }>)
         : null,
     };
-    const glbs = discoverGlbUrlsFromWooProduct(payload);
-    if (glbs.length === 0) continue;
+    const models = discoverGlbUrlsFromWooProduct(payload);
+    if (models.length === 0) continue;
     candidates.push({
-      product: p,
-      glbUrl: glbs[0]!.url,
+      product: { ...p, sku: sku || String(p.sku || ""), name: productName || p.name },
+      productName: productName || String(rich.name ?? p.name ?? ""),
+      model: models[0]!,
       usdzUrls: discoverUsdzUrlsFromWooProduct(payload),
+      w3dSlots: mapW3dPluginMaterialsToSlots(meta),
+      meta,
     });
   }
 
-  console.log(`Found ${candidates.length} products with .GLB URLs`);
+  console.log(
+    `Found ${candidates.length} products with 3D models (_w3d_model_url / .glb / .obj / .gltf)`,
+  );
+  console.log(
+    JSON.stringify(
+      {
+        byFormat: candidates.reduce<Record<string, number>>((acc, c) => {
+          const f = c.model.format ?? infer3dModelFormat(c.model.url);
+          acc[f] = (acc[f] ?? 0) + 1;
+          return acc;
+        }, {}),
+        byMetaKey: candidates.reduce<Record<string, number>>((acc, c) => {
+          const k = c.model.metaKey ?? "(none)";
+          acc[k] = (acc[k] ?? 0) + 1;
+          return acc;
+        }, {}),
+        sample: candidates.slice(0, 8).map((c) => ({
+          id: c.product.id,
+          name: c.productName,
+          sku: c.product.sku,
+          url: c.model.url,
+          format: c.model.format,
+          metaKey: c.model.metaKey,
+        })),
+      },
+      null,
+      2,
+    ),
+  );
 
   const skus = [
     ...new Set(
       candidates
-        .map((c) => c.product.sku.trim().toUpperCase())
+        .flatMap((c) => skuLookupKeys(c.product.sku.trim().toUpperCase()))
         .filter(Boolean),
     ),
   ];
@@ -197,42 +255,80 @@ async function main() {
 
   const listingBySku = new Map<string, (typeof listings)[number]>();
   for (const row of listings) {
-    listingBySku.set(row.global_sku.trim().toUpperCase(), row);
-    if (row.woo_sku) listingBySku.set(row.woo_sku.trim().toUpperCase(), row);
+    for (const key of skuLookupKeys(row.global_sku)) {
+      listingBySku.set(key, row);
+    }
+    if (row.woo_sku) {
+      for (const key of skuLookupKeys(row.woo_sku)) {
+        listingBySku.set(key, row);
+      }
+    }
   }
 
   const hits: Hit[] = [];
 
   for (const cand of candidates) {
     const sku = cand.product.sku.trim().toUpperCase();
-    const listing = listingBySku.get(sku);
+    const sourceFormat = cand.model.format ?? infer3dModelFormat(cand.model.url);
+    const baseHit = {
+      sku: sku || `(unnamed#${cand.product.id})`,
+      productName: cand.productName,
+      wooProductId: cand.product.id,
+      glbSourceUrl: cand.model.url,
+      sourceFormat,
+      metaKey: cand.model.metaKey,
+    };
+
+    if (!sku) {
+      hits.push({ ...baseHit, action: "skipped_no_sku", galleryPreserved: true });
+      continue;
+    }
+
+    let listing = listingBySku.get(sku) ?? null;
     if (!listing) {
+      for (const key of skuLookupKeys(sku)) {
+        listing = listingBySku.get(key) ?? null;
+        if (listing) break;
+      }
+    }
+    if (!listing) {
+      hits.push({ ...baseHit, action: "skipped_no_listing", galleryPreserved: true });
+      continue;
+    }
+
+    let rawBuf: Buffer;
+    try {
+      rawBuf = await downloadBytes(cand.model.url);
+    } catch (err) {
       hits.push({
-        sku,
-        wooProductId: cand.product.id,
-        glbSourceUrl: cand.glbUrl,
-        action: "skipped_no_listing",
+        ...baseHit,
+        action: "skipped_download",
+        error: err instanceof Error ? err.message : String(err),
+        galleryPreserved: true,
       });
       continue;
     }
 
-    let glbBuf: Buffer;
-    try {
-      glbBuf = await downloadBytes(cand.glbUrl);
-    } catch (err) {
+    const normalized = await normalizeModelBytesToGlb({
+      bytes: rawBuf,
+      format: sourceFormat,
+      sourceUrl: cand.model.url,
+    });
+    if (!normalized.ok) {
       hits.push({
-        sku,
-        wooProductId: cand.product.id,
-        glbSourceUrl: cand.glbUrl,
-        action: "skipped_download",
-        error: err instanceof Error ? err.message : String(err),
+        ...baseHit,
+        action: "skipped_normalize",
+        error: normalized.error,
+        galleryPreserved: true,
       });
       continue;
     }
+    const glbBuf = Buffer.from(normalized.glb);
 
     const glbSha = sha256HexOfBytes(glbBuf);
     const inspect = inspectGlbBytes(glbBuf);
-    const harvestedSlots = mapMeshNamesToMaterialSlots(inspect.allNames ?? []);
+    const fromMeshes = mapMeshNamesToMaterialSlots(inspect.allNames ?? []);
+    const harvestedSlots = mergeMaterialSlots(cand.w3dSlots, fromMeshes);
     const gallery = preserveWpGalleryImages(
       Array.isArray(listing.gallery_image_urls)
         ? (listing.gallery_image_urls as string[])
@@ -257,9 +353,7 @@ async function main() {
 
     if (skip.skip) {
       hits.push({
-        sku,
-        wooProductId: cand.product.id,
-        glbSourceUrl: cand.glbUrl,
+        ...baseHit,
         action: "skipped_same_sha",
         glbSha256: glbSha,
         glbByteSize: glbBuf.byteLength,
@@ -273,9 +367,7 @@ async function main() {
 
     if (!APPLY) {
       hits.push({
-        sku,
-        wooProductId: cand.product.id,
-        glbSourceUrl: cand.glbUrl,
+        ...baseHit,
         action: "would_harvest",
         glbSha256: glbSha,
         glbByteSize: glbBuf.byteLength,
@@ -362,6 +454,8 @@ async function main() {
               model_3d_glb_sha256: glbSha,
               ...(usdzSha ? { model_3d_usdz_sha256: usdzSha } : {}),
               model_3d_usdz_pairing: pairing,
+              model_3d_source_format: sourceFormat,
+              model_3d_source_url: cand.model.url,
             },
             updated_at: new Date(),
           })
@@ -369,9 +463,7 @@ async function main() {
       }
 
       hits.push({
-        sku,
-        wooProductId: cand.product.id,
-        glbSourceUrl: cand.glbUrl,
+        ...baseHit,
         action: convertWarning && !usdzSha ? "skipped_convert" : "harvested",
         glbSha256: glbSha,
         glbByteSize: glbBuf.byteLength,
@@ -383,9 +475,7 @@ async function main() {
       });
     } catch (err) {
       hits.push({
-        sku,
-        wooProductId: cand.product.id,
-        glbSourceUrl: cand.glbUrl,
+        ...baseHit,
         action: "error",
         error: err instanceof Error ? err.message : String(err),
         galleryPreserved: true,
@@ -398,16 +488,19 @@ async function main() {
     mode: APPLY ? "apply" : "dry_run",
     scanned: products.length,
     withGlb: candidates.length,
+    with3dModels: candidates.length,
     wouldHarvest: hits.filter((h) => h.action === "would_harvest").length,
     harvested: hits.filter((h) => h.action === "harvested").length,
     skippedSameSha: hits.filter((h) => h.action === "skipped_same_sha").length,
     skippedNoListing: hits.filter((h) => h.action === "skipped_no_listing").length,
+    skippedNoSku: hits.filter((h) => h.action === "skipped_no_sku").length,
     skippedDownload: hits.filter((h) => h.action === "skipped_download").length,
+    skippedNormalize: hits.filter((h) => h.action === "skipped_normalize").length,
     skippedConvert: hits.filter((h) => h.action === "skipped_convert").length,
     errors: hits.filter((h) => h.action === "error").length,
-    galleryAlwaysPreserved: hits.every(
-      (h) => h.galleryPreserved !== false,
-    ),
+    galleryAlwaysPreserved: hits.every((h) => h.galleryPreserved !== false),
+    note:
+      "Yardi W3D plugin stores models in meta `_w3d_model_url` (typically .obj). No product named Dover on connected store; swivel chairs are Bravada/Ocean.",
     hits,
   };
   console.log(JSON.stringify(summary, null, 2));

@@ -22,11 +22,25 @@ export type MaterialSlotMapping = {
   label: string;
 };
 
+export type Discovered3dModelFormat = "glb" | "gltf" | "obj" | "usdz" | "other";
+
 export type DiscoveredGlb = {
   url: string;
-  source: "meta" | "attachment" | "description" | "images";
+  source: "meta" | "attachment" | "description" | "images" | "w3d_plugin";
   metaKey?: string;
+  /** File format inferred from URL / meta (Yardi W3D plugin often stores .obj). */
+  format?: Discovered3dModelFormat;
 };
+
+/** Yardi / PrimeView WooCommerce 3D viewer plugin meta keys. */
+export const W3D_PLUGIN_META_KEYS = {
+  enabled: "_w3d_enabled",
+  modelUrl: "_w3d_model_url",
+  modelType: "_w3d_model_type",
+  frameMaterial: "_w3d_frame_material",
+  swatchMaterial: "_w3d_swatch_material",
+  pillowMaterial: "_w3d_pillow_material",
+} as const;
 
 export type UsdzPairingMeta = {
   glbSha256: string;
@@ -88,6 +102,52 @@ const SLOT_PATTERNS: Record<HubMaterialSlotKey, RegExp[]> = {
 
 const GLB_URL_RE = /https?:\/\/[^\s"'<>]+\.glb(?:\?[^\s"'<>]*)?/gi;
 const USDZ_URL_RE = /https?:\/\/[^\s"'<>]+\.usdz(?:\?[^\s"'<>]*)?/gi;
+const MODEL3D_URL_RE =
+  /https?:\/\/[^\s"'<>]+\.(?:glb|gltf|obj)(?:\?[^\s"'<>]*)?/gi;
+
+export function infer3dModelFormat(url: string): Discovered3dModelFormat {
+  const path = url.trim().split("?")[0]!.toLowerCase();
+  if (path.endsWith(".glb")) return "glb";
+  if (path.endsWith(".gltf")) return "gltf";
+  if (path.endsWith(".obj")) return "obj";
+  if (path.endsWith(".usdz")) return "usdz";
+  return "other";
+}
+
+function metaString(value: unknown): string | null {
+  if (typeof value === "string" && value.trim()) return value.trim();
+  if (value && typeof value === "object" && "url" in (value as object)) {
+    const u = (value as { url?: unknown }).url;
+    if (typeof u === "string" && u.trim()) return u.trim();
+  }
+  return null;
+}
+
+/**
+ * Read Yardi `_w3d_*` material name bindings into Hub slot mesh_name hints.
+ * Frame → frame_finish, Cushion/swatch → cushion_fabric, Pillow → accent_accents.
+ */
+export function mapW3dPluginMaterialsToSlots(meta: Array<{
+  key: string;
+  value: unknown;
+}> | null | undefined): MaterialSlotMapping[] {
+  const rows = Array.isArray(meta) ? meta : [];
+  const get = (key: string) => {
+    const hit = rows.find((r) => String(r.key ?? "") === key);
+    const v = hit ? metaString(hit.value) : null;
+    return v?.trim() || null;
+  };
+  const frame = get(W3D_PLUGIN_META_KEYS.frameMaterial);
+  const cushion = get(W3D_PLUGIN_META_KEYS.swatchMaterial);
+  const pillow = get(W3D_PLUGIN_META_KEYS.pillowMaterial);
+  return HUB_MATERIAL_SLOT_DEFS.map((def) => {
+    let mesh_name: string | null = null;
+    if (def.key === "frame_finish") mesh_name = frame;
+    else if (def.key === "cushion_fabric") mesh_name = cushion;
+    else if (def.key === "accent_accents") mesh_name = pillow;
+    return { slot: def.key, mesh_name, label: def.label };
+  });
+}
 
 function uniqUrls(urls: string[]): string[] {
   const seen = new Set<string>();
@@ -113,7 +173,11 @@ export function sha256HexOfBytes(bytes: ArrayBuffer | Uint8Array | Buffer): stri
 }
 
 /**
- * Discover all .GLB URLs on a Woo product payload (meta, images, description, downloads).
+ * Discover 3D model URLs on a Woo product payload.
+ *
+ * Yardi's live store uses the WooCommerce 3D viewer plugin (`_w3d_model_url`),
+ * which currently points at `.obj` uploads (not `.glb`). Also accepts Hub
+ * `_ccpatio_glb_url` / ACF keys, attachments, and description embeds.
  * Read-only — never mutates the product.
  */
 export function discoverGlbUrlsFromWooProduct(product: {
@@ -126,25 +190,49 @@ export function discoverGlbUrlsFromWooProduct(product: {
   const found: DiscoveredGlb[] = [];
   const seen = new Set<string>();
 
-  const push = (url: string, source: DiscoveredGlb["source"], metaKey?: string) => {
+  const push = (
+    url: string,
+    source: DiscoveredGlb["source"],
+    metaKey?: string,
+    preferFormat?: Discovered3dModelFormat,
+  ) => {
     const t = url.trim();
-    if (!t || !/\.glb(\?|$)/i.test(t) || seen.has(t)) return;
+    if (!t || seen.has(t)) return;
+    const format = preferFormat ?? infer3dModelFormat(t);
+    // Accept glb/gltf/obj (W3D plugin). Skip pure images / unrelated URLs.
+    if (format === "other" || format === "usdz") {
+      if (!/\.(glb|gltf|obj)(\?|$)/i.test(t)) return;
+    }
     seen.add(t);
-    found.push({ url: t, source, ...(metaKey ? { metaKey } : {}) });
+    found.push({
+      url: t,
+      source,
+      format,
+      ...(metaKey ? { metaKey } : {}),
+    });
   };
 
+  // 1) Yardi W3D plugin — primary live source on ccpatiodev.primeview.com
+  for (const row of product.meta_data ?? []) {
+    const key = String(row.key ?? "");
+    if (key === W3D_PLUGIN_META_KEYS.modelUrl) {
+      const url = metaString(row.value);
+      if (url) push(url, "w3d_plugin", key);
+    }
+  }
+
+  // 2) Hub / ACF / generic 3D meta (often .glb)
   const meta = extractWp3dMeta(product.meta_data);
   if (meta.glbUrl) push(meta.glbUrl, "meta", "_ccpatio_glb_url");
 
   for (const row of product.meta_data ?? []) {
     const key = String(row.key ?? "");
+    if (key === W3D_PLUGIN_META_KEYS.modelUrl) continue; // already handled
     const val = row.value;
-    if (typeof val === "string") {
-      if (/\.glb(\?|$)/i.test(val)) push(val, "meta", key);
-      for (const m of val.matchAll(GLB_URL_RE)) push(m[0]!, "meta", key);
-    } else if (val && typeof val === "object" && "url" in (val as object)) {
-      const u = (val as { url?: unknown }).url;
-      if (typeof u === "string") push(u, "meta", key);
+    const asStr = metaString(val);
+    if (asStr) {
+      if (/\.(glb|gltf|obj)(\?|$)/i.test(asStr)) push(asStr, "meta", key);
+      for (const m of asStr.matchAll(MODEL3D_URL_RE)) push(m[0]!, "meta", key);
     }
   }
 
@@ -157,8 +245,16 @@ export function discoverGlbUrlsFromWooProduct(product: {
 
   for (const blob of [product.description, product.short_description]) {
     if (typeof blob !== "string" || !blob) continue;
+    for (const m of blob.matchAll(MODEL3D_URL_RE)) push(m[0]!, "description");
     for (const m of blob.matchAll(GLB_URL_RE)) push(m[0]!, "description");
   }
+
+  // Prefer native .glb over .obj when both exist for the same product.
+  found.sort((a, b) => {
+    const rank = (f?: Discovered3dModelFormat) =>
+      f === "glb" ? 0 : f === "gltf" ? 1 : f === "obj" ? 2 : 3;
+    return rank(a.format) - rank(b.format);
+  });
 
   return found;
 }

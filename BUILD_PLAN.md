@@ -8,7 +8,7 @@
 | Blast radius | 22 |
 
 ## Acceptance
-- Idempotent CLI `scripts/ops/harvest-woo-3d-assets.ts` reads Woo products (GET only), downloads `.GLB`, SHA-256 + size, uploads to Hub `cad-models`, converts paired `.USDZ`, maps 4 material slots, never clears WP gallery images.
+- Idempotent CLI `scripts/ops/harvest-woo-3d-assets.ts` reads Woo products (GET only), discovers Yardi `_w3d_model_url` (`.obj`/`.glb`/`.gltf`), normalizes to `.GLB`, SHA-256 + size, uploads to Hub `cad-models`, converts paired `.USDZ`, maps 4 material slots, never clears WP gallery images.
 - Manual `.GLB` upload in 3D & Gallery Studio auto-generates paired `.USDZ`.
 - Embeddable `/viewer/3d/[sku]` with HDRI, ACESFilmicToneMapping, PBR slot shaders, orbit + iOS/Android AR; shortcode wired in Hub shipping plugin zip.
 - Vitest target suite + `npx tsc --noEmit` + `npm run lint` exit 0.

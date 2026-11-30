@@ -7,13 +7,17 @@ import {
   discoverUsdzUrlsFromWooProduct,
   harvestedModelStoragePath,
   HUB_MATERIAL_SLOT_DEFS,
+  infer3dModelFormat,
   mapMeshNamesToMaterialSlots,
+  mapW3dPluginMaterialsToSlots,
   mergeMaterialSlots,
   preserveWpGalleryImages,
   sha256HexOfBytes,
   shouldSkipHarvest,
+  W3D_PLUGIN_META_KEYS,
 } from "@/server/ecommerce/woo-3d-asset-pipeline";
 import { inspectGlbBytes } from "@/lib/intake/glb-mesh-inspect";
+import { normalizeModelBytesToGlb } from "@/server/ecommerce/obj-to-glb";
 
 function buildMockGlb(jsonContent: object): Uint8Array {
   const jsonStr = JSON.stringify(jsonContent);
@@ -78,6 +82,88 @@ describe("discoverGlbUrlsFromWooProduct", () => {
       "https://cdn.example.com/alt.usdz",
     ]);
   });
+
+  it("discovers Yardi W3D plugin `_w3d_model_url` .obj (live PrimeView format)", () => {
+    const found = discoverGlbUrlsFromWooProduct({
+      meta_data: [
+        { key: W3D_PLUGIN_META_KEYS.enabled, value: "yes" },
+        {
+          key: W3D_PLUGIN_META_KEYS.modelUrl,
+          value:
+            "https://ccpatiodev.primeview.com/wp-content/uploads/2026/05/2-BRAVADA-swivel-chair.obj",
+        },
+        { key: W3D_PLUGIN_META_KEYS.frameMaterial, value: "Frame" },
+        { key: W3D_PLUGIN_META_KEYS.swatchMaterial, value: "Cushion" },
+        { key: W3D_PLUGIN_META_KEYS.pillowMaterial, value: "Pillow" },
+      ],
+    });
+    expect(found).toHaveLength(1);
+    expect(found[0]?.metaKey).toBe("_w3d_model_url");
+    expect(found[0]?.source).toBe("w3d_plugin");
+    expect(found[0]?.format).toBe("obj");
+    expect(found[0]?.url).toContain("2-BRAVADA-swivel-chair.obj");
+    expect(infer3dModelFormat(found[0]!.url)).toBe("obj");
+  });
+
+  it("prefers .glb over .obj when both are present", () => {
+    const found = discoverGlbUrlsFromWooProduct({
+      meta_data: [
+        {
+          key: W3D_PLUGIN_META_KEYS.modelUrl,
+          value: "https://cdn.example.com/chair.obj",
+        },
+        {
+          key: "_ccpatio_glb_url",
+          value: "https://cdn.example.com/chair.glb",
+        },
+      ],
+    });
+    expect(found[0]?.format).toBe("glb");
+    expect(found[0]?.url).toContain(".glb");
+  });
+});
+
+describe("Yardi W3D material meta → Hub slots", () => {
+  it("maps _w3d_frame/swatch/pillow material names onto Hub slots", () => {
+    const slots = mapW3dPluginMaterialsToSlots([
+      { key: "_w3d_frame_material", value: "Frame" },
+      { key: "_w3d_swatch_material", value: "Cushion" },
+      { key: "_w3d_pillow_material", value: "Pillow" },
+    ]);
+    expect(slots.find((s) => s.slot === "frame_finish")?.mesh_name).toBe("Frame");
+    expect(slots.find((s) => s.slot === "cushion_fabric")?.mesh_name).toBe(
+      "Cushion",
+    );
+    expect(slots.find((s) => s.slot === "accent_accents")?.mesh_name).toBe(
+      "Pillow",
+    );
+  });
+});
+
+describe("OBJ → GLB normalization", () => {
+  it("converts a minimal Wavefront OBJ into a valid GLB", async () => {
+    const obj = `
+v 0 0 0
+v 1 0 0
+v 0 1 0
+f 1 2 3
+`;
+    const result = await normalizeModelBytesToGlb({
+      bytes: new TextEncoder().encode(obj),
+      format: "obj",
+      sourceUrl: "https://example.com/chair.obj",
+    });
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.engine).toBe("three-gltf-exporter");
+    expect(result.glb.byteLength).toBeGreaterThan(20);
+    const magic = new DataView(
+      result.glb.buffer,
+      result.glb.byteOffset,
+      result.glb.byteLength,
+    ).getUint32(0, true);
+    expect(magic).toBe(0x46546c67); // glTF
+  }, 30_000);
 });
 
 describe("material-slot mapping", () => {
@@ -208,6 +294,8 @@ describe("Preserve WP Gallery Images", () => {
     expect(harvest).toContain("Preserve WP Gallery Images");
     expect(harvest).toContain("gallery_image_urls intentionally omitted");
     expect(harvest).toMatch(/GET-only|read-only/i);
+    expect(harvest).toContain("_w3d_model_url");
+    expect(harvest).toContain("normalizeModelBytesToGlb");
     expect(commit).toContain("Auto-convert .GLB");
     expect(commit).toContain("convertGlbToUsdz");
     // Must not assign gallery_image_urls in the harvest update .set({...}).
