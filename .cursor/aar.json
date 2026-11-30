@@ -1,24 +1,12 @@
 {
-  "phase_id": "fix-shipping-destination-zip-quote",
-  "completed_at": "2026-11-30T19:12:00.000Z",
-  "verdict": "PASS_TARGETED",
-  "summary": "Root cause: post place-fields upgrade, Woo/console forwarded stale or empty city/state with a new ZIP; resolveFedExPostalPlace preferred caller state over Zippopotam, poisoning FedEx recipient matching for non-default ZIPs. Fix: ZIP-authoritative place resolution, incomplete-ZIP short-circuit, plugin ZIP5 gate + omit city/state. Targeted Vitest 77/77, tsc 0, lint 0.",
-  "root_cause": "After commit 4653196 began passing destCity/destState into FedEx, checkout AJAX often kept the previous city/state when the shopper typed a new postcode. resolveFedExPostalPlace used args.state || zipLookupState, so stale AZ overrode NY/CA/TX from Zippopotam; known ZIPs also preferred caller over the table. Live FedEx then rejected mismatched recipient addresses; partial ZIPs also thrashed Hub during typing.",
-  "files_fixed": [
-    "src/lib/freight/fedex-freight.ts",
-    "src/server/shipping/woo-checkout-quote.ts",
-    "src/server/shipping/woo-shipping-plugin-zip.ts",
-    "src/components/shipping/ShippingTaxjarConsole.tsx",
-    "tests/shipping-destination-zip-quote.test.ts"
-  ],
-  "tests": {
-    "vitest_targeted": "77 passed (shipping-destination-zip-quote + woo-shipping-bridge + multi-item-packaging + phase13-fedex-freight)",
+  "phase_id": "full-system-audit-shipping-zip-and-woo-ghl-qbo",
+  "completed_at": "2026-11-30T19:40:00.000Z",
+  "verdict": "CERTIFIED_LOCAL",
+  "summary": "Prior workstreams already on origin/main through 793b119. Hardened ZIP-only zone-matrix banding when plugin omits city/state; added shipping + Woo→GHL/QBO gate tests. Vitest/tsc/lint/qa:lifecycle exit 0. Ops remain: migrate 0070–0073, redeploy Hub, re-upload shipping ZIP v1.5.5, align WOOCOMMERCE_URL host, flip GHL_ECOM/WOO/QBO modes to live.",
+  "proof": {
+    "vitest_targeted": "23 passed (shipping-destination-zip-quote + woo-ghl-qbo-order-sync-gates)",
     "tsc": 0,
     "lint": 0,
-    "qa_lifecycle": "exit 0 — phase1 build ok; phase2 DB proof; unit/hygiene/ledger/webhooks; e2e 48 passed / 11 skipped"
-  },
-  "deploy_steps": [
-    "Deploy Hub (Next) so /api/shipping/quote picks up ZIP-authoritative FedEx place resolution",
-    "Re-download ccpatio-hub-shipping.zip from Partner/Shipping console and re-activate on Woo (PHP now ZIP5-gates and omits stale city/state)"
-  ]
+    "qa_lifecycle": 0
+  }
 }

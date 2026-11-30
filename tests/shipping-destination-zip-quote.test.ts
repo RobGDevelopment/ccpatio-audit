@@ -255,6 +255,60 @@ describe("buildWooCheckoutQuote · rates across destination ZIPs", () => {
     });
     expect(ltl.cost).toBe(expected.cost);
   });
+
+  it("ZIP-only + injected Zippopotam enriches zone-matrix band (plugin omits city/state)", async () => {
+    const doFetch = vi.fn(async () =>
+      Response.json({
+        places: [
+          {
+            "place name": "Austin",
+            "state abbreviation": "TX",
+            state: "Texas",
+          },
+        ],
+      }),
+    );
+    const quote = await buildWooCheckoutQuote(
+      {
+        destination: { postcode: "78701", residential: true },
+        items: [{ sku: "FIN-SOFA-84", quantity: 1 }],
+      },
+      {
+        ...identityDeps(sofaDims),
+        fedex: { fetch: doFetch },
+      },
+    );
+    expect(quote.ok).toBe(true);
+    expect(doFetch).toHaveBeenCalled();
+    const ltl = quote.rates.find((r) => r.id === RATE_ID_FEDEX_LTL)!;
+    expect(ltl.rateSource).toBe("fallback_zone_matrix");
+    const expected = computeFallbackLtlRate({
+      state: "TX",
+      palletCount: quote.palletSummary.palletCount,
+      totalWeightLbs: quote.palletSummary.totalWeightLbs,
+    });
+    expect(ltl.cost).toBe(expected.cost);
+  });
+
+  it("ZIP-only still returns rates when Zippopotam is unavailable (band-4 default)", async () => {
+    const doFetch = vi.fn(async () => {
+      throw new TypeError("fetch failed");
+    });
+    const quote = await buildWooCheckoutQuote(
+      {
+        destination: { postcode: "30301", residential: true },
+        items: [{ sku: "FIN-SOFA-84", quantity: 1 }],
+      },
+      {
+        ...identityDeps(sofaDims),
+        fedex: { fetch: doFetch },
+      },
+    );
+    expect(quote.ok).toBe(true);
+    const ltl = quote.rates.find((r) => r.id === RATE_ID_FEDEX_LTL)!;
+    expect(ltl.cost).toBeGreaterThan(0);
+    expect(quote.rates.map((r) => r.id)).toContain(RATE_ID_PICKUP_SCOTTSDALE);
+  });
 });
 
 describe("WP plugin · destination ZIP5 gate", () => {

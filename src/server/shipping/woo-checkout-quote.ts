@@ -12,6 +12,8 @@ import {
   describeFedExFreightFailure,
   getFedExFreightQuote,
   isFedExFreightConfigured,
+  resolveFedExPostalPlace,
+  resolveFedExPostalPlaceSync,
   type FedExDeps,
 } from "@/lib/freight/fedex-freight";
 import { timingSafeEqualString } from "@/lib/embed-auth";
@@ -998,9 +1000,13 @@ async function rateFedExOrFallback(input: {
   fallbackReason: string | null;
 }> {
   const totalWeightLbs = input.pallets.reduce((s, p) => s + p.totalWeightLb, 0);
+  // Plugin ZIP-authoritative path omits city/state; resolve for zone-matrix banding
+  // when live FedEx fails so NY/CA carts are not stuck on the default band-4 rate.
+  let zoneState = input.state;
+
   const fallback = (fallbackReason: string | null) => {
     const f = computeFallbackLtlRate({
-      state: input.state,
+      state: zoneState,
       palletCount: input.pallets.length,
       totalWeightLbs,
     });
@@ -1012,6 +1018,26 @@ async function rateFedExOrFallback(input: {
     };
   };
 
+  /** Best-effort ZIP → state for zone banding (never throws). */
+  const enrichZoneStateFromZip = async (): Promise<void> => {
+    if (zoneState || !isCompleteUsZip5(input.destZip)) return;
+    try {
+      const place = await resolveFedExPostalPlace(
+        {
+          zip: input.destZip,
+          label: "Destination",
+          city: input.city,
+          state: input.state,
+          residential: input.residential,
+        },
+        input.deps.fedex?.fetch,
+      );
+      zoneState = place.stateOrProvinceCode;
+    } catch {
+      // Band 4 default remains acceptable; checkout must still get rates.
+    }
+  };
+
   // Mid-keystroke / partial ZIP: never call FedEx or Zippopotam — still return
   // zone-matrix rates so checkout is never blank while the shopper types.
   // Checked before forceFallback so tests/operators see the ZIP-specific reason.
@@ -1020,11 +1046,30 @@ async function rateFedExOrFallback(input: {
   }
 
   if (input.deps.forceFallback) {
+    // Deterministic / offline: known-ZIP table only (no Zippopotam). Unit tests
+    // inject fedex.fetch when they need network-backed zone banding.
+    if (!zoneState && isCompleteUsZip5(input.destZip)) {
+      if (input.deps.fedex?.fetch) {
+        await enrichZoneStateFromZip();
+      } else {
+        try {
+          zoneState = resolveFedExPostalPlaceSync({
+            zip: input.destZip,
+            label: "Destination",
+            city: input.city,
+            state: input.state,
+          }).stateOrProvinceCode;
+        } catch {
+          // Band 4 default.
+        }
+      }
+    }
     return fallback("Forced · forceFallback=true");
   }
 
   const env = input.deps.fedex?.env ?? process.env;
   if (!isFedExFreightConfigured(env)) {
+    await enrichZoneStateFromZip();
     return fallback("Config · FedEx Freight credentials incomplete");
   }
 
@@ -1070,6 +1115,7 @@ async function rateFedExOrFallback(input: {
       fallbackReason: null,
     };
   } catch (error: unknown) {
+    await enrichZoneStateFromZip();
     return fallback(describeFedExFreightFailure(error).summary);
   }
 }

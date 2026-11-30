@@ -1,28 +1,21 @@
 {
-  "phase_id": "optional-subheader-text-and-remove-qdr-cor",
-  "intent": "Add optional ecommerce_listings.subheader_text for Mia portal + Woo _ccpatio_subheader_text; remove ADD-QDR-COR from catalog/seeds/feed; Vitest + tsc + lint",
+  "phase_id": "full-system-audit-shipping-zip-and-woo-ghl-qbo",
+  "intent": "Audit built vs pushed vs ops; harden ZIP-only fallback banding after plugin omits city/state; verify Woo→GHL/QBO gates (host cutover, mode flags); Vitest + tsc + lint",
   "mode": "edit",
   "base_ref": "HEAD",
   "allow_dirty_base": true,
   "override_blast_cap": true,
-  "expected_blast_radius": 18,
-  "target_test": "npx vitest run tests/optional-subheader-and-remove-qdr-cor.test.ts tests/mia-full-merchandising-unlock.test.ts tests/mia-addons-woo-waf-and-db-stability.test.ts",
+  "expected_blast_radius": 12,
+  "target_test": "npx vitest run tests/shipping-destination-zip-quote.test.ts tests/woo-ghl-qbo-order-sync-gates.test.ts",
   "allowed_files": [
     ".cursor/phase.lock",
     ".cursor/aar.json",
     ".cursor/session-stamp.json",
     "BUILD_PLAN.md",
-    "src/server/db/schema.ts",
-    "src/server/db/migrations/0073_optional_subheader_and_remove_qdr_cor.sql",
-    "src/server/db/migrations/meta/_journal.json",
-    "src/server/ecommerce/portal-merchandising.ts",
-    "src/server/ecommerce/storefront-addons.ts",
-    "src/server/ecommerce/woo-pull-feed.ts",
+    "src/server/shipping/woo-checkout-quote.ts",
+    "src/lib/freight/fedex-freight.ts",
     "src/server/shipping/woo-shipping-plugin-zip.ts",
-    "src/app/embed/admin/master-catalog/actions.ts",
-    "src/app/embed/admin/master-catalog/ecommerce/PortalProductDrawer.tsx",
-    "tests/optional-subheader-and-remove-qdr-cor.test.ts",
-    "tests/mia-full-merchandising-unlock.test.ts",
-    "tests/mia-addons-woo-waf-and-db-stability.test.ts"
+    "tests/shipping-destination-zip-quote.test.ts",
+    "tests/woo-ghl-qbo-order-sync-gates.test.ts"
   ]
 }
