@@ -138,6 +138,7 @@ import {
 } from "@/server/ecommerce/ecommerce-32-finish-roster";
 import {
   detectsImmutableSkuMutation,
+  normalizeOptionalSubheaderText,
   portalBuildDimLockKeys,
   portalMerchandisingLockKeys,
 } from "@/server/ecommerce/portal-merchandising";
@@ -194,6 +195,7 @@ import {
   resolveCanonicalStorefrontPrice,
 } from "@/server/ecommerce/canonical-storefront-price";
 import {
+  isRemovedStorefrontAddon,
   mergeAssignedAddonsForBulkApply,
   normalizeArchetypeForAddons,
   normalizePricingMode,
@@ -2847,7 +2849,9 @@ async function buildHubParentForFamilyPush(input: {
         .orderBy(asc(ecommerce_storefront_addons.sort_order)),
     ]);
 
-  const addonViews: StorefrontAddonView[] = addonCatalogRows.map(toStorefrontAddonView);
+  const addonViews: StorefrontAddonView[] = addonCatalogRows
+    .filter((r) => !isRemovedStorefrontAddon(r.addon_sku))
+    .map(toStorefrontAddonView);
   const seedAssigned =
     (seed.assignedAddons && seed.assignedAddons.length > 0
       ? seed.assignedAddons
@@ -4842,6 +4846,8 @@ export type PortalProductDetail = {
   preserveWpGallery: boolean;
   /** Woo short_description — maps to ecommerce_listings.seo_description. */
   shortDescription: string;
+  /** Optional callout under the product title (e.g. Back Height: 31"). */
+  subheaderText: string;
   freight: {
     weightLb: string;
     lengthIn: string;
@@ -4911,6 +4917,7 @@ export async function getPortalProductDetail(
       collectionLabel: ecommerce_listings.collection_label,
       marketingDescription: ecommerce_listings.marketing_description,
       seoDescription: ecommerce_listings.seo_description,
+      subheaderText: ecommerce_listings.subheader_text,
       aluminumMsrp: ecommerce_listings.aluminum_msrp,
       steelMsrp: ecommerce_listings.steel_msrp,
       assignedAddons: ecommerce_listings.assigned_addons,
@@ -5030,6 +5037,7 @@ export async function getPortalProductDetail(
           storefrontTitle: storefrontDisplayTitle(hub.productName),
           description: hub.marketingDescription ?? "",
           shortDescription: "",
+          subheaderText: "",
           aluminumMsrp: formatCanonicalStorefrontPrice(canonical.price),
           aluminumMsrpValue: canonical.price,
           surfaceProfile: surface,
@@ -5165,6 +5173,10 @@ export async function getPortalProductDetail(
         description: detailBase.marketingDescription ?? "",
         shortDescription:
           (detailBase as { seoDescription?: string | null }).seoDescription ?? "",
+        subheaderText:
+          normalizeOptionalSubheaderText(
+            (detailBase as { subheaderText?: string | null }).subheaderText,
+          ) ?? "",
         aluminumMsrp: formatCanonicalStorefrontPrice(canonical.price),
         aluminumMsrpValue: canonical.price,
         surfaceProfile: surface,
@@ -5228,6 +5240,8 @@ export async function savePortalProductDetail(input: {
   storefrontTitle: string;
   description: string;
   shortDescription?: string | null;
+  /** Optional; blank clears. Maps to ecommerce_listings.subheader_text. */
+  subheaderText?: string | null;
   aluminumMsrp: string | null;
   surfaceProfile: SurfaceProfile;
   preserveWpGallery: boolean;
@@ -5331,6 +5345,7 @@ export async function savePortalProductDetail(input: {
           title: true,
           description: true,
           shortDescription: safeInput.shortDescription !== undefined,
+          subheaderText: safeInput.subheaderText !== undefined,
           freight: freightManuallyProvided,
         }),
       );
@@ -5348,8 +5363,15 @@ export async function savePortalProductDetail(input: {
         listingSet.seo_description =
           (safeInput.shortDescription ?? "").trim() || null;
       }
+      if (safeInput.subheaderText !== undefined) {
+        listingSet.subheader_text = normalizeOptionalSubheaderText(
+          safeInput.subheaderText,
+        );
+      }
       if (safeInput.assignedAddons !== undefined) {
-        listingSet.assigned_addons = safeInput.assignedAddons;
+        listingSet.assigned_addons = safeInput.assignedAddons.filter(
+          (a) => !isRemovedStorefrontAddon(a.addonSku),
+        );
       }
 
       // Infer archetype for table_top slot filtering on material slots.
@@ -5593,7 +5615,9 @@ export async function savePortalProductDetail(input: {
             );
           }
           if (shouldSyncFamilyAddons) {
-            sibPatch.assigned_addons = safeInput.assignedAddons;
+            sibPatch.assigned_addons = (safeInput.assignedAddons ?? []).filter(
+              (a) => !isRemovedStorefrontAddon(a.addonSku),
+            );
           }
           await db
             .update(ecommerce_listings)
@@ -5623,6 +5647,10 @@ export async function savePortalProductDetail(input: {
             storefront_display_title: safeInput.storefrontTitle.trim() || null,
             marketing_description: safeInput.description,
             seo_description: safeInput.shortDescription ?? null,
+            subheader_text:
+              safeInput.subheaderText !== undefined
+                ? normalizeOptionalSubheaderText(safeInput.subheaderText)
+                : undefined,
             aluminum_msrp: safeInput.aluminumMsrp,
             freight: safeInput.freight,
             stackable: safeInput.stackable ?? null,
@@ -7545,7 +7573,12 @@ export async function listStorefrontAddonsAction(
       .select()
       .from(ecommerce_storefront_addons)
       .orderBy(asc(ecommerce_storefront_addons.sort_order), asc(ecommerce_storefront_addons.addon_sku));
-    return { ok: true, addons: rows.map(toStorefrontAddonView) };
+    return {
+      ok: true,
+      addons: rows
+        .filter((r) => !isRemovedStorefrontAddon(r.addon_sku))
+        .map(toStorefrontAddonView),
+    };
   } catch (error: unknown) {
     return {
       ok: false,
@@ -7588,6 +7621,12 @@ export async function saveStorefrontAddonAction(input: {
   const pricingMode = normalizePricingMode(input.pricingMode, addonSku);
   if (!addonSku || !/^[A-Z0-9][A-Z0-9-]{2,48}$/.test(addonSku)) {
     return { ok: false, error: "Enter a valid Add-On SKU (letters, numbers, hyphens)." };
+  }
+  if (isRemovedStorefrontAddon(addonSku)) {
+    return {
+      ok: false,
+      error: `${addonSku} has been retired and cannot be created or reactivated.`,
+    };
   }
   if (!displayName) {
     return { ok: false, error: "Display name is required." };

@@ -13,6 +13,7 @@ import {
 } from "@/server/db/schema";
 import {
   formatAddonPriceLabel,
+  isRemovedStorefrontAddon,
   normalizePricingMode,
   resolveListingStorefrontAddons,
   serializeAddonsForWooFeed,
@@ -20,6 +21,7 @@ import {
   type StorefrontAddonView,
 } from "@/server/ecommerce/storefront-addons";
 import {
+  normalizeOptionalSubheaderText,
   resolveAuthoritativeFreightWeightLb,
   serializeEditableAddonForFeed,
 } from "@/server/ecommerce/portal-merchandising";
@@ -99,6 +101,9 @@ export type WooPullFeedFamily = {
   acf_dekton_swatches_json: string;
   storefrontAddons: ResolvedStorefrontAddon[];
   _ccpatio_addons_json: string;
+  /** Optional Mia callout under the product title; empty string when unset. */
+  subheaderText: string | null;
+  _ccpatio_subheader_text: string;
   customerDocuments: ResolvedCustomerDocument[];
   _ccpatio_documents_json: string;
   variations: WooPullFeedFamilyVariation[];
@@ -151,6 +156,9 @@ export type WooPullFeedBundle = {
     freight: ProductSSOT["freight"];
     shortDescription?: string | null;
     description?: string | null;
+    /** Optional Mia callout under the product title; null/empty when unset. */
+    subheaderText?: string | null;
+    _ccpatio_subheader_text: string;
     additionalInformation: Record<string, string | number | null>;
     highResImageUrls: string[];
     overwrite_legacy_media: boolean;
@@ -283,6 +291,7 @@ export async function buildWooPullFeedBundle(
         assignedAddons: ecommerce_listings.assigned_addons,
         marketingDescription: ecommerce_listings.marketing_description,
         seoDescription: ecommerce_listings.seo_description,
+        subheaderText: ecommerce_listings.subheader_text,
       })
       .from(ecommerce_listings)
       .where(isNull(ecommerce_listings.archived_at)),
@@ -335,7 +344,9 @@ export async function buildWooPullFeedBundle(
     return serializeDocumentsForWooFeed(applicable, hubOrigin);
   }
 
-  const activeAddons: StorefrontAddonView[] = addonRows.map((a) => ({
+  const activeAddons: StorefrontAddonView[] = addonRows
+    .filter((a) => !isRemovedStorefrontAddon(a.addon_sku))
+    .map((a) => ({
     addonSku: a.addon_sku,
     displayName: a.display_name,
     description: a.description,
@@ -535,6 +546,13 @@ export async function buildWooPullFeedBundle(
     // Variable parents: serialize per_arm as unit price so WP multiplies by selected variation arms.
     const familyAddons = serializeAddonsForWooFeed(familyAddonsResolved);
     const familyDocs = documentsForSku(anchorSku);
+    const familySubheader = normalizeOptionalSubheaderText(
+      seedListing?.subheaderText ??
+        card.children
+          .map((ch) => listings.find((l) => l.globalSku === ch.globalSku)?.subheaderText)
+          .find((t) => normalizeOptionalSubheaderText(t) != null) ??
+        null,
+    );
     return {
       type: isVariable ? "variable" : "simple",
       familyKey: card.familyKey,
@@ -551,6 +569,8 @@ export async function buildWooPullFeedBundle(
       acf_dekton_swatches_json: filteredSwatches.dektonSwatchesJson,
       storefrontAddons: familyAddons,
       _ccpatio_addons_json: JSON.stringify(familyAddons),
+      subheaderText: familySubheader,
+      _ccpatio_subheader_text: familySubheader ?? "",
       customerDocuments: familyDocs,
       _ccpatio_documents_json: JSON.stringify(familyDocs),
       variations,
@@ -591,6 +611,7 @@ export async function buildWooPullFeedBundle(
       }),
     );
     const skuDocs = documentsForSku(p.globalSku);
+    const skuSubheader = normalizeOptionalSubheaderText(listing?.subheaderText);
     return {
       globalSku: p.globalSku,
       wooSku: p.wooSku,
@@ -613,6 +634,8 @@ export async function buildWooPullFeedBundle(
       },
       shortDescription: listing?.seoDescription?.trim() || null,
       description: listing?.marketingDescription?.trim() || p.description || null,
+      subheaderText: skuSubheader,
+      _ccpatio_subheader_text: skuSubheader ?? "",
       additionalInformation: additionalInfo(p),
       highResImageUrls: gallery,
       overwrite_legacy_media: overwrite || p.overwriteLegacyMedia,

@@ -137,6 +137,7 @@ describe("portal overrides beat heuristics", () => {
         title: true,
         description: true,
         shortDescription: true,
+        subheaderText: true,
         freight: true,
       }),
     ).toEqual(
@@ -144,6 +145,7 @@ describe("portal overrides beat heuristics", () => {
         "storefront_display_title",
         "marketing_description",
         "seo_description",
+        "subheader_text",
         "freight_weight_lb",
         "freight_stackable",
       ]),

@@ -1756,6 +1756,19 @@ function ccpatio_hub_pull_sync_ajax() {
                         $product->update_meta_data( '_ccpatio_addons_json', '[]' );
                 }
 
+                // Optional Mia sub-header text rendered under the product title when non-empty.
+                $subheader = '';
+                if ( isset( $family['_ccpatio_subheader_text'] ) && is_string( $family['_ccpatio_subheader_text'] ) ) {
+                        $subheader = trim( $family['_ccpatio_subheader_text'] );
+                } elseif ( isset( $family['subheaderText'] ) && is_string( $family['subheaderText'] ) ) {
+                        $subheader = trim( $family['subheaderText'] );
+                }
+                if ( '' !== $subheader ) {
+                        $product->update_meta_data( '_ccpatio_subheader_text', $subheader );
+                } else {
+                        $product->update_meta_data( '_ccpatio_subheader_text', '' );
+                }
+
                 $product->save();
                 $parent_id = $product->get_id();
                 foreach ( $term_attach as $tax_name => $term_slugs ) {
@@ -2249,6 +2262,30 @@ add_action( 'woocommerce_before_add_to_cart_button', 'ccpatio_hub_render_storefr
 add_filter( 'woocommerce_add_cart_item_data', 'ccpatio_hub_add_cart_item_addons', 20, 3 );
 add_action( 'woocommerce_before_calculate_totals', 'ccpatio_hub_apply_addons_cart_pricing', 20, 1 );
 add_filter( 'woocommerce_get_item_data', 'ccpatio_hub_display_cart_item_addons', 20, 2 );
+
+/**
+ * Render optional Mia sub-header text directly beneath the product title
+ * (woocommerce_single_product_summary title is priority 5).
+ */
+add_action( 'woocommerce_single_product_summary', 'ccpatio_hub_render_subheader_text', 6 );
+function ccpatio_hub_render_subheader_text() {
+        if ( ! function_exists( 'is_product' ) || ! is_product() ) {
+                return;
+        }
+        $product_id = get_the_ID();
+        if ( ! $product_id ) {
+                return;
+        }
+        $text = get_post_meta( (int) $product_id, '_ccpatio_subheader_text', true );
+        if ( ! is_string( $text ) ) {
+                return;
+        }
+        $text = trim( $text );
+        if ( '' === $text ) {
+                return;
+        }
+        echo '<p class="ccpatio-product-subheader" style="margin:0.25rem 0 0.75rem;font-size:0.95em;opacity:0.85;">' . esc_html( $text ) . '</p>';
+}
 
 /**
  * Arm count from Hub / factory SKU grammar (aligned with storefront-addons.ts):

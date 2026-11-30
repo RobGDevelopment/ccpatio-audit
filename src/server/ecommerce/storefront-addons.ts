@@ -40,6 +40,16 @@ const OPT_IN_ONLY_ADDON_SKUS = new Set<string>([
   "ADD-IRN-ACC",
 ]);
 
+/**
+ * Retired storefront add-ons (migration 0073). Never appear in portal menus,
+ * archetype defaults, or `_ccpatio_addons_json` even if stale DB rows linger.
+ */
+export const REMOVED_STOREFRONT_ADDON_SKUS = new Set<string>(["ADD-QDR-COR"]);
+
+export function isRemovedStorefrontAddon(addonSku: string): boolean {
+  return REMOVED_STOREFRONT_ADDON_SKUS.has(addonSku.trim().toUpperCase());
+}
+
 export type StorefrontAddonView = {
   addonSku: string;
   displayName: string;
@@ -204,7 +214,6 @@ export function formatAddonPriceLabel(
 /** Deterministic parcel weight (lb) used when Woo shipping quotes include physical add-ons. */
 export function estimateAddonWeightLb(addonSku: string): number {
   const upper = addonSku.trim().toUpperCase();
-  if (upper === "ADD-QDR-COR") return 0;
   if (upper === "ADD-UMB-BAS") return 55;
   if (upper === "ADD-PRO-COV") return 8;
   if (upper === IRONWOOD_ACCENTS_ADDON_SKU || upper === "ADD-IRN-ACC") return 3;
@@ -224,6 +233,7 @@ export function computeDefaultAssignedAddons(
     .filter(
       (a) =>
         a.isActive &&
+        !isRemovedStorefrontAddon(a.addonSku) &&
         a.applicableArchetypes.includes(norm) &&
         !isOptInOnlyAddon(a.addonSku),
     )
@@ -239,7 +249,7 @@ export function resolveListingStorefrontAddons(
 ): ResolvedStorefrontAddon[] {
   const catalogBySku = new Map(
     catalogAddons
-      .filter((a) => a.isActive)
+      .filter((a) => a.isActive && !isRemovedStorefrontAddon(a.addonSku))
       .map((a) => [a.addonSku.trim().toUpperCase(), a] as const),
   );
   const armCount =
@@ -251,7 +261,7 @@ export function resolveListingStorefrontAddons(
   for (const entry of assignedAddons ?? []) {
     if (!entry || entry.enabled !== true) continue;
     const key = String(entry.addonSku ?? "").trim().toUpperCase();
-    if (!key || seen.has(key)) continue;
+    if (!key || seen.has(key) || isRemovedStorefrontAddon(key)) continue;
     const addon = catalogBySku.get(key);
     if (!addon) continue;
     seen.add(key);

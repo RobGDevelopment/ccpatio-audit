@@ -21,6 +21,7 @@ import {
 import {
   computeDefaultAssignedAddons,
   formatAddonPriceLabel,
+  isRemovedStorefrontAddon,
   type AssignedAddonEntry,
   type StorefrontAddonView,
 } from "@/server/ecommerce/storefront-addons";
@@ -171,6 +172,7 @@ function buildSeedDetail(
     storefrontTitle: l.storefrontDisplayTitle?.trim() || l.productName,
     description: cleanDescriptionHtmlForEditor(l.marketingDescription),
     shortDescription: "",
+    subheaderText: "",
     aluminumMsrp: l.aluminumMsrp ?? null,
     aluminumMsrpValue: l.aluminumMsrpValue ?? null,
     surfaceProfile: "Cushion + Frame",
@@ -237,6 +239,7 @@ export default function PortalProductDrawer({
     cleanDescriptionHtmlForEditor(initialListing?.marketingDescription),
   );
   const [shortDescription, setShortDescription] = useState("");
+  const [subheaderText, setSubheaderText] = useState("");
   const [aluminumMsrp, setAluminumMsrp] = useState(() => msrpFromListing(initialListing));
   const [surfaceProfile, setSurfaceProfile] = useState<SurfaceProfile>("Cushion + Frame");
   const [preserveWp, setPreserveWp] = useState(true);
@@ -391,6 +394,7 @@ export default function PortalProductDrawer({
         merge("title", setTitle, d.storefrontTitle);
         merge("description", setDescription, cleanDescriptionHtmlForEditor(d.description));
         merge("shortDescription", setShortDescription, d.shortDescription ?? "");
+        merge("subheaderText", setSubheaderText, d.subheaderText ?? "");
         merge("stackable", setStackable, d.stackable !== false);
         merge(
           "msrp",
@@ -525,6 +529,7 @@ export default function PortalProductDrawer({
       storefrontTitle: title,
       description,
       shortDescription,
+      subheaderText,
       aluminumMsrp: aluminumMsrp || null,
       surfaceProfile,
       preserveWpGallery: preserveWp,
@@ -846,6 +851,21 @@ export default function PortalProductDrawer({
               {view?.configPill ? (
                 <span className={`mt-2 inline-flex ${PILL_INFO}`}>{view.configPill}</span>
               ) : null}
+              <label className={`mt-3 block ${LABEL_CLASS}`}>
+                Sub-header text (optional)
+                <input
+                  value={subheaderText}
+                  onChange={(e) =>
+                    touch("subheaderText", setSubheaderText)(e.target.value)
+                  }
+                  data-testid="portal-drawer-subheader-text"
+                  className={inputClass}
+                  placeholder='e.g. Back Height: 31"'
+                />
+              </label>
+              <p className="mt-1 text-[10px] text-slate-700">
+                Shown directly under the product title on WooCommerce when non-empty. Clear anytime.
+              </p>
             </section>
 
             <section>
@@ -957,14 +977,16 @@ export default function PortalProductDrawer({
                 </div>
               </div>
 
-              {catalogAddons.filter((a) => a.isActive).length === 0 ? (
+              {catalogAddons.filter(
+                (a) => a.isActive && !isRemovedStorefrontAddon(a.addonSku),
+              ).length === 0 ? (
                 <p className="mt-3 text-xs text-slate-600">
                   No active storefront add-ons configured yet. Manage add-ons in Finishes → Storefront Add-Ons.
                 </p>
               ) : (
                 <div className="mt-3 space-y-2">
                   {catalogAddons
-                    .filter((a) => a.isActive)
+                    .filter((a) => a.isActive && !isRemovedStorefrontAddon(a.addonSku))
                     .map((addon) => {
                       const entry = assignedAddons.find(
                         (e) => e.addonSku.toUpperCase() === addon.addonSku.toUpperCase(),

@@ -61,21 +61,6 @@ const SAMPLE_ADDONS: StorefrontAddonView[] = [
     updatedAt: "2026-11-29T00:00:00.000Z",
   },
   {
-    addonSku: "ADD-QDR-COR",
-    displayName: "Quick-Dry Reticulated Foam Cushion Core Upgrade",
-    description: "Open-cell core upgrade",
-    priceDelta: 150,
-    pricingMode: "flat",
-    applicableArchetypes: ["seating", "lounger"],
-    katanaVariantId: null,
-    katanaMatchedSku: null,
-    katanaMatchedName: null,
-    imageUrl: null,
-    isActive: true,
-    sortOrder: 50,
-    updatedAt: "2026-11-29T00:00:00.000Z",
-  },
-  {
     addonSku: "ADD-UMB-BAS",
     displayName: "Weighted Commercial Umbrella Base",
     description: "Commercial base",
@@ -163,8 +148,8 @@ describe("Strike E WS2 — Mia Storefront Add-Ons helpers, overrides & bulk appl
     expect(sofaDefaults.map((a) => a.addonSku)).toEqual([
       "FIN-SQB-MIS-21X21",
       "ADD-PRO-COV",
-      "ADD-QDR-COR",
     ]);
+    expect(sofaDefaults.map((a) => a.addonSku)).not.toContain("ADD-QDR-COR");
 
     const umbrellaDefaults = computeDefaultAssignedAddons(
       { archetype: "umbrella", globalSku: "FIN-MLN-UMB", productName: "Milan Umbrella" },
@@ -185,11 +170,11 @@ describe("Strike E WS2 — Mia Storefront Add-Ons helpers, overrides & bulk appl
     const merged = mergeAssignedAddonsForBulkApply(existing, "ADD-PRO-COV");
     expect(merged.find((a) => a.addonSku === "ADD-PRO-COV")?.priceOverride).toBe(245);
 
-    const mergedNew = mergeAssignedAddonsForBulkApply(merged, "ADD-QDR-COR");
+    const mergedNew = mergeAssignedAddonsForBulkApply(merged, "ADD-UMB-BAS");
     const resolved = resolveListingStorefrontAddons(mergedNew, SAMPLE_ADDONS);
     expect(resolved.map((r) => [r.addonSku, r.priceDelta])).toEqual([
       ["ADD-PRO-COV", 245],
-      ["ADD-QDR-COR", 150],
+      ["ADD-UMB-BAS", 245],
     ]);
   });
 });

@@ -1551,6 +1551,11 @@ export const ecommerce_listings = pgTable(
     aluminum_msrp: numeric("aluminum_msrp", { precision: 10, scale: 2 }),
     marketing_description: text("marketing_description"),
     construction_details: text("construction_details"),
+    /**
+     * Optional Mia-authored callout rendered beneath the Woo product title
+     * (e.g. `Back Height: 31"`). Blank/null by default; never required.
+     */
+    subheader_text: text("subheader_text"),
     seo_title: text("seo_title"),
     seo_description: text("seo_description"),
     slug: text("slug"),
@@ -1674,8 +1679,8 @@ export type EcommerceListingRow = typeof ecommerce_listings.$inferSelect;
 export type EcommerceRosterGapRow = typeof ecommerce_roster_gaps.$inferSelect;
 
 /**
- * Day-1 Storefront Add-Ons registry (migration 0066).
- * Links optional WooCommerce add-ons (pillows, covers, cushion cores, umbrella bases)
+ * Day-1 Storefront Add-Ons registry (migration 0066; ADD-QDR-COR retired in 0073).
+ * Links optional WooCommerce add-ons (pillows, covers, umbrella bases, accents)
  * to Katana variant IDs and applicable product archetypes.
  */
 export const ecommerce_storefront_addons = pgTable("ecommerce_storefront_addons", {

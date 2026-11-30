@@ -57,12 +57,14 @@ export function portalMerchandisingLockKeys(input: {
   title?: boolean;
   description?: boolean;
   shortDescription?: boolean;
+  subheaderText?: boolean;
   freight?: boolean;
 }): string[] {
   const keys: string[] = [];
   if (input.title) keys.push("storefront_display_title");
   if (input.description) keys.push("marketing_description");
   if (input.shortDescription) keys.push("seo_description");
+  if (input.subheaderText) keys.push("subheader_text");
   if (input.freight) {
     keys.push(
       "freight_weight_lb",
@@ -73,6 +75,15 @@ export function portalMerchandisingLockKeys(input: {
     );
   }
   return keys;
+}
+
+/** Normalize optional Mia sub-header: trim; blank clears to null (no validation friction). */
+export function normalizeOptionalSubheaderText(
+  raw: string | null | undefined,
+): string | null {
+  if (raw == null) return null;
+  const trimmed = String(raw).trim();
+  return trimmed.length > 0 ? trimmed : null;
 }
 
 /** FGC numeric/text build-dim fields locked when Mia saves build dims / net weight. */
