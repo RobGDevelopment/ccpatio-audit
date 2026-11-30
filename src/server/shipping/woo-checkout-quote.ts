@@ -94,10 +94,20 @@ export const BUILTIN_SHIP_PROFILES: Readonly<Record<string, CatalogDimRow>> = {
     shipMode: "parcel",
     ltlClass: "100",
   },
+  "FIN-SQB-MIS-17X17": {
+    globalSku: "FIN-SQB-MIS-17X17",
+    lengthIn: 17,
+    widthIn: 17,
+    heightIn: 6,
+    weightLb: 4,
+    shipMode: "parcel",
+    ltlClass: "100",
+  },
+  /** Legacy alias — same parcel dims as 17×17 replacement. */
   "FIN-SQB-MIS-21X21": {
     globalSku: "FIN-SQB-MIS-21X21",
-    lengthIn: 21,
-    widthIn: 21,
+    lengthIn: 17,
+    widthIn: 17,
     heightIn: 6,
     weightLb: 4,
     shipMode: "parcel",
@@ -195,13 +205,23 @@ export const BUILTIN_SHIP_PROFILES: Readonly<Record<string, CatalogDimRow>> = {
     shipMode: "parcel",
     ltlClass: "100",
   },
-  /** Slide Table Upgrade — parcel ride-along (never table 72×40×18 @ 95 lb fallback). */
+  /** Welded Slide Table 12×30 — parcel ride-along (never table 72×40×18 @ 95 lb fallback). */
   "ADD-SLD-TBL": {
     globalSku: "ADD-SLD-TBL",
-    lengthIn: 18,
+    lengthIn: 30,
     widthIn: 12,
     heightIn: 6,
-    weightLb: 12,
+    weightLb: 18,
+    shipMode: "parcel",
+    ltlClass: "100",
+  },
+  /** Welded Dekton Side Arm 8" — parcel ride-along. */
+  "FIN-ESY-MIS-DKT-SIDEARM": {
+    globalSku: "FIN-ESY-MIS-DKT-SIDEARM",
+    lengthIn: 18,
+    widthIn: 8,
+    heightIn: 4,
+    weightLb: 10,
     shipMode: "parcel",
     ltlClass: "100",
   },
