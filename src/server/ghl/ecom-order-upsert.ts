@@ -193,6 +193,9 @@ export function buildCrmContextFromContact(input: {
   tags: readonly string[];
   isRepeatBuyer: boolean;
   openShowroomOpportunityId?: string | null;
+  customerName?: string | null;
+  customerEmail?: string | null;
+  customerPhone?: string | null;
 }): EcomCrmContext {
   const tags = [...input.tags];
   const swatchTags = tags.filter(isSwatchOrSampleTag);
@@ -207,6 +210,9 @@ export function buildCrmContextFromContact(input: {
     swatchTags,
     swatchNotes: [],
     openShowroomOpportunityId: input.openShowroomOpportunityId ?? null,
+    customerName: input.customerName?.trim() || null,
+    customerEmail: input.customerEmail?.trim().toLowerCase() || null,
+    customerPhone: input.customerPhone?.trim() || null,
   };
 }
 
@@ -909,6 +915,9 @@ export async function upsertWooPaidOrderToGhl(
     ],
     isRepeatBuyer,
     openShowroomOpportunityId: openShowroom?.id ?? null,
+    customerName,
+    customerEmail: email,
+    customerPhone: phoneE164,
   });
 
   const deepLink = contact ? buildEcomHubDeepLink(contact.id) : null;

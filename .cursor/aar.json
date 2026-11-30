@@ -1,88 +1,105 @@
 {
-  "phase_id": "ghl-ecom-3-stage-sync",
+  "phase_id": "ghl-ecom-5-cockpit-lines-progress",
   "base_ref": "HEAD",
-  "blast_radius": 11,
+  "blast_radius": 13,
   "counts": {
-    "files": 11,
-    "tracked": 7,
-    "untracked": 4,
-    "insertions": 308,
-    "deletions": 25
+    "files": 13,
+    "tracked": 4,
+    "untracked": 9,
+    "insertions": 39,
+    "deletions": 26
   },
   "files": [
     {
       "status": "??",
-      "path": "src/inngest/ghl-ecom-stage-push.ts",
+      "path": "src/app/api/embed/orders/route.ts",
       "insertions": 0,
       "deletions": 0
     },
     {
       "status": "??",
-      "path": "src/server/ecommerce/ecom-stage-sync.ts",
+      "path": "src/app/embed/orders/LiveOrdersCockpit.tsx",
       "insertions": 0,
       "deletions": 0
     },
     {
       "status": "??",
-      "path": "src/server/ghl/ecom-opportunity-stage.ts",
+      "path": "src/app/embed/orders/LiveOrdersPortal.tsx",
       "insertions": 0,
       "deletions": 0
     },
     {
       "status": "??",
-      "path": "tests/ghl-ecom-stage-sync.test.ts",
+      "path": "src/app/embed/orders/page.tsx",
+      "insertions": 0,
+      "deletions": 0
+    },
+    {
+      "status": "??",
+      "path": "src/server/ecommerce/live-orders-cockpit.ts",
+      "insertions": 0,
+      "deletions": 0
+    },
+    {
+      "status": "??",
+      "path": "src/server/ecommerce/live-orders-lookup.ts",
+      "insertions": 0,
+      "deletions": 0
+    },
+    {
+      "status": "??",
+      "path": "src/server/ecommerce/live-orders-query.ts",
+      "insertions": 0,
+      "deletions": 0
+    },
+    {
+      "status": "??",
+      "path": "tests/ghl-ecom-cockpit-lines-progress.test.ts",
+      "insertions": 0,
+      "deletions": 0
+    },
+    {
+      "status": "??",
+      "path": "tests/ghl-ecom-embed-shell-search.test.ts",
       "insertions": 0,
       "deletions": 0
     },
     {
       "status": "M",
       "path": ".cursor/phase.lock",
-      "insertions": 10,
-      "deletions": 8
-    },
-    {
-      "status": "M",
-      "path": ".cursor/session-stamp.json",
-      "insertions": 3,
-      "deletions": 3
+      "insertions": 15,
+      "deletions": 16
     },
     {
       "status": "M",
       "path": "BUILD_PLAN.md",
-      "insertions": 8,
-      "deletions": 8
+      "insertions": 11,
+      "deletions": 10
     },
     {
       "status": "M",
-      "path": "src/inngest/functions.ts",
-      "insertions": 3,
+      "path": "src/server/ecommerce/ecom-order-stage.ts",
+      "insertions": 4,
       "deletions": 0
     },
     {
       "status": "M",
       "path": "src/server/ghl/ecom-order-upsert.ts",
-      "insertions": 74,
-      "deletions": 1
-    },
-    {
-      "status": "M",
-      "path": "src/server/ghl/private-api.ts",
-      "insertions": 176,
-      "deletions": 5
-    },
-    {
-      "status": "M",
-      "path": "tests/ghl-ecom-woo-ghl-upsert.test.ts",
-      "insertions": 34,
+      "insertions": 9,
       "deletions": 0
     }
   ],
   "untracked": [
-    "src/inngest/ghl-ecom-stage-push.ts",
-    "src/server/ecommerce/ecom-stage-sync.ts",
-    "src/server/ghl/ecom-opportunity-stage.ts",
-    "tests/ghl-ecom-stage-sync.test.ts"
+    "src/app/api/embed/orders/route.ts",
+    "src/app/embed/orders/LiveOrdersCockpit.tsx",
+    "src/app/embed/orders/LiveOrdersPortal.tsx",
+    "src/app/embed/orders/page.tsx",
+    "src/server/ecommerce/live-orders-cockpit.ts",
+    "src/server/ecommerce/live-orders-lookup.ts",
+    "src/server/ecommerce/live-orders-query.ts",
+    "tests/ghl-ecom-cockpit-lines-progress.test.ts",
+    "tests/ghl-ecom-embed-shell-search.test.ts"
   ],
-  "file_list_sha256": "49ba059163bfa90f360603635853e347411cf8d6fd172e8e72f4991657a72f58",
+  "file_list_sha256": "6806e6209544d7f1592047b01adc9a64e504c737240979c36776b5100ba9acd8",
   "notes": "hotfix-wp-plugin-v153-never-parent-variations: filter -PARENT from pull-feed variations; WP plugin skip+cleanup orphan -PARENT product_variation; bump 1.5.2->1.5.3; strike-m1 vitest+tsc+lint+qa:phase1-build 0."
 }

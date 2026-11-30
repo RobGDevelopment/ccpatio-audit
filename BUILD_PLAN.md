@@ -1,20 +1,21 @@
-# BUILD PLAN — ghl-ecom-3-stage-sync
+# BUILD PLAN — ghl-ecom-5-cockpit-lines-progress
 
 | Meta | Value |
 |---|---|
-| Phase ID | `ghl-ecom-3-stage-sync` |
+| Phase ID | `ghl-ecom-5-cockpit-lines-progress` |
 | Mode | `edit` |
-| Base | `HEAD` |
-| Target test | `npx vitest run tests/ghl-ecom-stage-sync.test.ts` |
-| Deferred | Packets `ghl-ecom-4` … `ghl-ecom-8` (see `GHL_ECOMMERCE_LIVE_ORDERS_BUILD_PLAN.md`) |
-| Gate | `GHL_ECOM_SYNC_MODE=log\|live` |
+| Base | `HEAD` (dirty-base carry of certified `ghl-ecom-4-embed-shell-search`) |
+| Target test | `npx vitest run tests/ghl-ecom-cockpit-lines-progress.test.ts` |
+| Deferred | Packets `ghl-ecom-6` … `ghl-ecom-8` (see `GHL_ECOMMERCE_LIVE_ORDERS_BUILD_PLAN.md`) |
 
 ## Goals
 
-1. Monotonic GHL stage PUT driven exclusively by `ecommerce_order_mirrors` (never `order_intake` / Path A).
-2. Disjoint `GHL_ECOM_STAGE_ID_*` vs factory/won/`GHL_STAGE_ID_*`; reject stage regressions.
-3. Persist `mo_progress` (4-step stepper), Katana refs, tracking, and `ghl_stage_pushed*`.
-4. `Needs Attention` when `now > promised_by` and stage rank &lt; `delivered` (GHL tag only in `live`).
+1. Right-pane cockpit on `/embed/orders` from `ecommerce_order_mirrors`.
+2. Human CPQ line cards via `line-specs` / `ecommerce-32-finish-roster` display names (never raw option hashes or Katana UI links).
+3. 4-step Phoenix Factory MO stepper from `mo_progress` + `Needs Attention` when `needs_attention_at` is set.
+4. Fulfillment / dispatch badges: `FEDEX_LTL` vs `FACTORY_DELIVERY_TEAM`, Scottsdale vs Solana Beach pickup.
+5. Surface CRM VIP / Trade / swatch badges for finish mismatch checks.
+6. Keep DB lookup in `live-orders-query.ts` (server-only); pure helpers stay client-safe.
 
 ## Allowed files
 

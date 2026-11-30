@@ -96,6 +96,10 @@ export type EcomCrmContext = {
   swatchTags?: string[];
   swatchNotes?: string[];
   openShowroomOpportunityId?: string | null;
+  /** Denormalized CSR search fields (authorized embed lookup only). */
+  customerName?: string | null;
+  customerEmail?: string | null;
+  customerPhone?: string | null;
 };
 
 export type KatanaMoStatusInput = "NOT_STARTED" | "BLOCKED" | "IN_PROGRESS" | "DONE" | null;
