@@ -638,22 +638,34 @@ export function estimateHeuristicLogistics(
       dekton: dektonLb(sku, span, depth, heightIn),
     };
   } else {
-    const arms = armCountFromSku(sku);
+    // Ottomans have no arms — armCountFromSku defaults to 2 and inflated Mia's 22×30 to ~62 lb.
+    const isOttoman = code === "OTT" || code === "OTT-DKT";
+    const arms = isOttoman ? 0 : armCountFromSku(sku);
     const tubeFt = seatingTube2x2Feet(span, depth, arms, legs);
     const slatFt = seatingSlatFeet(span, depth);
     const flatFt = seatingFlatbarFeet(span);
     const cushion = cushionWeight(span, depth, heightIn, physics);
+    const metal = round4(
+      tubeFt * physics.tube2x2Plf +
+        slatFt * physics.slatPlf +
+        flatFt * physics.flatbarPlf,
+    );
+    const foam = cushion.foam;
+    const fabric = cushion.fabric;
+    const powder = powderLb(tubeFt + slatFt, physics.powderLbPerFt);
+    const hardware = round4(legs * physics.hardwareLbEach);
+    const netBeforePack = metal + foam + fabric + powder + hardware;
+    // Small ottomans: proportional carton tare (max(8, round(net×0.12))), not the 25 lb skid flat.
+    const packaging = isOttoman
+      ? Math.max(8, Math.round(netBeforePack * 0.12))
+      : PACKAGING_TARE_WEIGHT_LB;
     breakdown = {
-      metal: round4(
-        tubeFt * physics.tube2x2Plf +
-          slatFt * physics.slatPlf +
-          flatFt * physics.flatbarPlf,
-      ),
-      foam: cushion.foam,
-      fabric: cushion.fabric,
-      powder: powderLb(tubeFt + slatFt, physics.powderLbPerFt),
-      hardware: round4(legs * physics.hardwareLbEach),
-      packaging: PACKAGING_TARE_WEIGHT_LB,
+      metal,
+      foam,
+      fabric,
+      powder,
+      hardware,
+      packaging,
       dekton: 0,
     };
   }

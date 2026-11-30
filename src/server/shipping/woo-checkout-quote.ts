@@ -119,6 +119,34 @@ export const BUILTIN_SHIP_PROFILES: Readonly<Record<string, CatalogDimRow>> = {
     shipMode: "parcel",
     ltlClass: "100",
   },
+  "FIN-LMB-MIS-12X24": {
+    globalSku: "FIN-LMB-MIS-12X24",
+    lengthIn: 24,
+    widthIn: 12,
+    heightIn: 6,
+    weightLb: 5,
+    shipMode: "parcel",
+    ltlClass: "100",
+  },
+  /** Bravada Ottoman 22×30 — realistic freight (not seating 120 / inflated heuristic 70). */
+  "FIN-BRV-OTT-22X30": {
+    globalSku: "FIN-BRV-OTT-22X30",
+    lengthIn: 34,
+    widthIn: 26,
+    heightIn: 20,
+    weightLb: 40,
+    shipMode: "ltl",
+    ltlClass: "150",
+  },
+  "FIN-BRV-OTT-30X22": {
+    globalSku: "FIN-BRV-OTT-30X22",
+    lengthIn: 34,
+    widthIn: 26,
+    heightIn: 20,
+    weightLb: 40,
+    shipMode: "ltl",
+    ltlClass: "150",
+  },
   "ADD-UMB-BAS": {
     globalSku: "ADD-UMB-BAS",
     lengthIn: 36,
@@ -182,6 +210,10 @@ export function lookupBuiltinShipProfile(sku: string): CatalogDimRow | null {
   if (BUILTIN_SHIP_PROFILES[s]) return BUILTIN_SHIP_PROFILES[s]!;
   if (s.startsWith("FIN-MLN-UMB")) return { ...BUILTIN_SHIP_PROFILES["FIN-MLN-UMB"]!, globalSku: s };
   if (s.startsWith("FIN-CAN-UMB")) return { ...BUILTIN_SHIP_PROFILES["FIN-CAN-UMB"]!, globalSku: s };
+  // Orientation alias for Bravada 22×30 ottoman.
+  if (s === "FIN-BRV-OTT-30X22") {
+    return { ...BUILTIN_SHIP_PROFILES["FIN-BRV-OTT-22X30"]!, globalSku: s };
+  }
   return null;
 }
 

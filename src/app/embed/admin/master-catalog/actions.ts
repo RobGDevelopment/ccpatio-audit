@@ -172,6 +172,7 @@ import { WOO_BUILD_DIM_ATTRIBUTE_NAMES } from "@/server/ecommerce/woo-store-prov
 import {
   inferProductArchetype,
   deriveFreightFromBuildDims,
+  preferShipOverLegacyDim,
   mirrorBuildDimsToFgcText,
   allowsTableTopSlot,
   parseFgcTextDim,
@@ -1088,20 +1089,13 @@ export async function getEcommerceRoster(
   const snaps = await batchCompletenessSnapshots(db, itemsForBatch);
 
   const listings: EcommerceListing[] = rows.map((r, idx) => {
-    const cleanDim = (legacyVal: string | null, shipVal: string | null) => {
-      const t = legacyVal?.trim();
-      if (t) return t;
-      if (shipVal == null || shipVal === "") return null;
-      const n = Number(shipVal);
-      if (!Number.isFinite(n) || n <= 0) return null;
-      return n % 1 === 0 ? String(n) : String(Number(n.toFixed(2)));
-    };
+    // Portal freight (catalog_ship_profiles) wins over legacy FGC text.
     const listing = toListing({ 
       ...r, 
-      hubLength: cleanDim(r.hubLength, r.shipLengthIn),
-      hubDepth: cleanDim(r.hubDepth, r.shipWidthIn),
-      hubHeight: cleanDim(r.hubHeight, r.shipHeightIn),
-      hubWeight: cleanDim(r.hubWeight, r.shipWeightLb),
+      hubLength: preferShipOverLegacyDim(r.hubLength, r.shipLengthIn),
+      hubDepth: preferShipOverLegacyDim(r.hubDepth, r.shipWidthIn),
+      hubHeight: preferShipOverLegacyDim(r.hubHeight, r.shipHeightIn),
+      hubWeight: preferShipOverLegacyDim(r.hubWeight, r.shipWeightLb),
       hubNaFields: r.hubNaFields || [],
       isWebVisible: Boolean(r.isWebVisible),
       assemblyRequired: Boolean(r.assemblyRequired)
@@ -5326,10 +5320,31 @@ export async function savePortalProductDetail(input: {
       // ── Freight: only set fields that are provided (non-null); never null out existing. ──
       const freightSet: Record<string, unknown> = {};
       let hasFreightField = false;
-      if (input.freight.weightLb) { freightSet.weight_lb = input.freight.weightLb; hasFreightField = true; }
-      if (input.freight.lengthIn) { freightSet.length_in = input.freight.lengthIn; hasFreightField = true; }
-      if (input.freight.widthIn) { freightSet.width_in = input.freight.widthIn; hasFreightField = true; }
-      if (input.freight.heightIn) { freightSet.height_in = input.freight.heightIn; hasFreightField = true; }
+      let freightManuallySet = false;
+      if (input.freight.weightLb) {
+        freightSet.weight_lb = input.freight.weightLb;
+        hasFreightField = true;
+        freightManuallySet = true;
+      }
+      if (input.freight.lengthIn) {
+        freightSet.length_in = input.freight.lengthIn;
+        hasFreightField = true;
+        freightManuallySet = true;
+      }
+      if (input.freight.widthIn) {
+        freightSet.width_in = input.freight.widthIn;
+        hasFreightField = true;
+        freightManuallySet = true;
+      }
+      if (input.freight.heightIn) {
+        freightSet.height_in = input.freight.heightIn;
+        hasFreightField = true;
+        freightManuallySet = true;
+      }
+      // Manual portal freight edits clear auto-derived so they permanently override heuristics.
+      if (freightManuallySet) {
+        freightSet.freight_auto_derived = false;
+      }
 
       // Auto-derive freight from build dims if freight is empty.
       const bd = input.buildDims;

@@ -97,6 +97,24 @@ export function unitPackagingTareLb(netWeightLbs: number): number {
   return Math.max(8, Math.round(netWeightLbs * 0.12));
 }
 
+/**
+ * Prefer portal / catalog_ship_profiles dims over legacy FGC text when both exist.
+ * Manual freight edits in PortalProductDrawer write ship profiles — those must win the roster.
+ */
+export function preferShipOverLegacyDim(
+  legacyVal: string | null | undefined,
+  shipVal: string | number | null | undefined,
+): string | null {
+  if (shipVal != null && shipVal !== "") {
+    const n = typeof shipVal === "number" ? shipVal : Number(shipVal);
+    if (Number.isFinite(n) && n > 0) {
+      return n % 1 === 0 ? String(n) : String(Number(n.toFixed(2)));
+    }
+  }
+  const t = legacyVal?.trim();
+  return t ? t : null;
+}
+
 // ── Freight derivation ────────────────────────────────────────────
 
 export type FreightDerived = {

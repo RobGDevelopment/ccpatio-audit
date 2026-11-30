@@ -24,6 +24,15 @@ export const IRONWOOD_ACCENTS_UNIT_PRICE_USD = 100;
 export const SLIDE_TABLE_UPGRADE_ADDON_SKU = "ADD-SLD-TBL";
 export const SLIDE_TABLE_UPGRADE_PRICE_USD = 250;
 
+/** Day-1 lumbar throw pillows (Small 12×22 + Large 12×24). */
+export const SMALL_LUMBAR_ADDON_SKU = "FIN-LMB-MIS-12X22";
+export const LARGE_LUMBAR_ADDON_SKU = "FIN-LMB-MIS-12X24";
+export const LARGE_LUMBAR_ADDON_PRICE_USD = 90;
+
+/** Taylor Chair with Arms — Ironwood Accents enabled via migration 0072. */
+export const TAYLOR_CHAIR_WITH_ARMS_SKU = "FIN-TAY-DIN-CHA-24X23";
+export const TAYLOR_CHAIR_ARMLESS_SKU = "FIN-TAY-DIN-CHA-19X23";
+
 /** Opt-in add-ons: available for assignment but never auto-enabled by archetype defaults. */
 const OPT_IN_ONLY_ADDON_SKUS = new Set<string>([
   IRONWOOD_ACCENTS_ADDON_SKU,
@@ -116,6 +125,10 @@ export function armCountForAddonPricing(sku: string | null | undefined): number 
     .replace(/[^A-Z0-9]+/g, "-")
     .replace(/^-+|-+$/g, "");
   if (!n) return 0;
+  // Ottomans / pillows never carry arms (Ironwood / per_arm must stay $0).
+  if (/-OTT(?:-|$)/.test(n) || /^FIN-(CAB|SQB|LMB)-/.test(n)) return 0;
+  // Taylor armless dining chair sibling (19×23) vs with-arms (24×23).
+  if (n === TAYLOR_CHAIR_ARMLESS_SKU || n.endsWith("-DIN-CHA-19X23")) return 0;
   if (n.includes("ARMLESS") || n.includes("NOARM") || n.includes("-ARM-")) return 0;
   const tokens = n.split("-").filter(Boolean);
   const role = new Set(["FRAME", "BASE", "TOP", "CUSH", "CUSHION", "FABRIC", "POWDER"]);
@@ -123,6 +136,22 @@ export function armCountForAddonPricing(sku: string | null | undefined): number 
   if (meaningful.includes("A") || meaningful.includes("NOARM")) return 0;
   if (meaningful.some((t) => t === "LS" || t === "RS" || t === "LAF" || t === "RAF")) return 1;
   return 2;
+}
+
+/** True when Ironwood Accents is a sensible opt-in for this product (has arms). */
+export function productSupportsIronwoodAccents(
+  globalSku?: string | null,
+  productName?: string | null,
+): boolean {
+  const sku = String(globalSku ?? "")
+    .trim()
+    .toUpperCase();
+  const name = String(productName ?? "").trim();
+  if (!sku && !name) return false;
+  if (/-OTT(?:-|$)/.test(sku) || /\bottoman\b/i.test(name)) return false;
+  if (armCountForAddonPricing(sku) <= 0) return false;
+  if (/\barmless\b/i.test(name) && !/\bw(?:ith)?\/?\s*arms?\b/i.test(name)) return false;
+  return true;
 }
 
 export function normalizePricingMode(

@@ -1,32 +1,27 @@
 {
-  "phase_id": "packaging-catalog-addon-alignment",
-  "completed_at": "2026-11-30T18:16:00.000Z",
-  "verdict": "PASS_TARGETED",
-  "summary": "Hardened consolidatePallets (2000 lb content weight cap + stackable); Ironwood/Slide Table parcel builtins; serializeAddonsForWooFeed + WP per_arm arm-count pricing; journaled migration 0070. Targeted Vitest 46/46, tsc 0, lint 0, qa:lifecycle exit 0.",
-  "tests": {
-    "vitest_targeted": "46 passed (catalog-save-ironwood-slide-addons + mia-addons + woo-shipping-bridge + multi-item-packaging-and-addon-ship-alignment)",
-    "tsc": 0,
-    "lint": 0,
-    "qa_lifecycle": "exit 0 — phase1 build ok; phase2 DB proof QA-TEST-C446A5D1; unit/hygiene/ledger/webhooks/e2e green (log: tmp/qa-lifecycle-packaging-alignment.log)"
-  },
-  "files_changed": [
-    ".cursor/phase.lock",
-    ".cursor/aar.json",
-    "BUILD_PLAN.md",
-    "src/server/shipping/woo-checkout-quote.ts",
-    "src/server/shipping/woo-shipping-plugin-zip.ts",
-    "src/server/ecommerce/storefront-addons.ts",
-    "src/server/ecommerce/woo-pull-feed.ts",
-    "src/server/db/migrations/meta/_journal.json",
-    "tests/multi-item-packaging-and-addon-ship-alignment.test.ts",
-    "tests/catalog-save-ironwood-slide-addons.test.ts",
-    "tests/mia-addons-woo-waf-and-db-stability.test.ts"
+  "phase_id": "mia-catalog-lumbar-ironwood-ottoman-weight",
+  "verdict": "CERTIFIED",
+  "summary": "Seeded Large Lumbar FIN-LMB-MIS-12X24; enabled Ironwood $100/arm on Taylor Chair with Arms; fixed Bravada Ottoman 22x30 ~70lb inflation (OTT arms=0 + proportional tare + ship-over-FGC + builtin 40lb). Targeted Vitest 43/43, tsc 0, lint 0, qa:lifecycle exit 0.",
+  "root_causes": [
+    "Large Lumbar never seeded as Day-1 addon; FIN-CAB-MIS-12X24 was aliased into Small FIN-LMB-MIS-12X22",
+    "Ironwood is opt-in-only and was never assigned to FIN-TAY-DIN-CHA-24X23",
+    "Ottoman heuristic used armCount=2 + flat 25lb packaging (~62lb); FGC-first roster + deriveFreight double-tare produced Mia's 70lb"
   ],
-  "manual_ops_remaining": [
-    "Apply migration 0070 on target DB (drizzle migrate / ops SQL — file journaled, live apply unverified)",
-    "Upload & activate ccpatio-hub-shipping.zip v1.5.5 on Woo (per_arm arm-count + parcel shipping SKUs)",
-    "WP Admin Pull & Sync after plugin activate",
-    "GHL pipeline/CFs + staged *_MODE=live cutovers (still log by default)",
-    "Order Desk one-skid packer remains separate from Woo N-pallet consolidatePallets (documented dual-packer contract)"
+  "files_updated": [
+    "src/server/db/migrations/0072_mia_lumbar_ironwood_ottoman_weight.sql",
+    "src/server/db/migrations/meta/_journal.json",
+    "src/server/ecommerce/storefront-addons.ts",
+    "src/server/ecommerce/build-dims.ts",
+    "src/server/shipping/woo-checkout-quote.ts",
+    "src/lib/heuristic-logistics.ts",
+    "src/app/embed/admin/master-catalog/actions.ts",
+    "scripts/ops/apply-katana-matcher-and-addons-migration.ts",
+    "tests/mia-catalog-lumbar-ironwood-ottoman-weight.test.ts",
+    "tests/heuristic-logistics.test.ts"
+  ],
+  "deploy_steps": [
+    "Apply migration 0072 against target DB (drizzle migrate / ops runner)",
+    "Re-pull Woo feed / sync so Large Lumbar + Taylor Ironwood appear in _ccpatio_addons_json",
+    "Confirm Portal freight for FIN-BRV-OTT-22X30 shows 40 lb (or operator override)"
   ]
 }

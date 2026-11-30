@@ -122,4 +122,14 @@ describe("heuristic logistics", () => {
     expect(freightClassFromPcf(6.5)).toBe("150");
     expect(freightClassFromPcf(11)).toBe("92.5");
   });
+
+  it("rates Bravada Ottoman 22×30 without phantom arms or 25 lb skid tare", () => {
+    const ott = ready("FIN-BRV-OTT-22X30");
+    expect(ott.lengthIn).toBe(22);
+    expect(ott.widthIn).toBe(30);
+    expect(ott.heightIn).toBe(16);
+    expect(ott.breakdown.packaging).toBeLessThan(PACKAGING_TARE_WEIGHT_LB);
+    expect(ott.weightLb).toBeLessThan(50);
+    expect(ott.weightLb).toBeGreaterThan(25);
+  });
 });
