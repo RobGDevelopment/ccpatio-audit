@@ -1,15 +1,14 @@
-# BUILD PLAN — mia-full-merchandising-unlock
+# BUILD PLAN — dynamic-weight-recalc-and-ghl-qbo-order-sync
 
 | Field | Value |
 | --- | --- |
-| Phase ID | `mia-full-merchandising-unlock` |
-| Intent | Unlock merchandising / weights / add-on text+prices for Mia; keep SKUs immutable; persist portal overrides |
-| Target test | `npx vitest run tests/mia-full-merchandising-unlock.test.ts` |
+| Phase ID | `dynamic-weight-recalc-and-ghl-qbo-order-sync` |
+| Intent | Dynamic freight weight recalculation on dimension change (locked-weight preserve + Recalculate button); GHL ecom pipeline bootstrap/inspect + QBO live-gate diagnosis for test order visibility |
+| Target test | `npx vitest run tests/mia-catalog-lumbar-ironwood-ottoman-weight.test.ts tests/mia-full-merchandising-unlock.test.ts tests/woo-inbound-portal-preservation.test.ts tests/woo-ghl-qbo-order-sync-gates.test.ts` |
 | Blast radius | 18 |
 
 ## Acceptance
-- Catalog editors (Mia/Kian/Rob/embed) can edit copy, short description, dims, weights, stackability, add-on labels/descriptions/prices.
-- `sku` / `parentSku` / `katana_variant_id` / add-on SKUs stay immutable.
-- Woo REST credential edits stay internal-operator-only (partners denied).
-- Portal weight/copy locks beat harvest/heuristic fallbacks.
-- Vitest + `tsc --noEmit` + `npm run lint` exit 0.
+- Portal drawer auto-recalculates shipping weight when build/packaging dims change and weight is unlocked.
+- Locked weight (`operator_locked_fields` / manual edit) is preserved; **Recalculate from Dimensions** snaps back.
+- Bootstrap maps live **E-Commerce Orders** 5-stage board + provisions Opportunity `GHL_ECOM_CF_*` under an E-Commerce Orders folder.
+- Vitest target suites + `tsc --noEmit` + `npm run lint` exit 0.

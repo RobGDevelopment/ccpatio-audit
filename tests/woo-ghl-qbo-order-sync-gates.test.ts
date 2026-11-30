@@ -196,4 +196,44 @@ describe("GHL / QBO payload serialization · add-ons + per_arm", () => {
     expect(sop).toContain("WOO_LEDGER_MODE");
     expect(sop).toContain("QBO_LEDGER_MODE");
   });
+
+  it("bootstrap + replay scripts exist for GHL pipeline env + test-order backfill", () => {
+    const bootstrap = readSrc("scripts/ops/bootstrap-ghl-ecom-pipeline.ts");
+    expect(bootstrap).toContain("E-Commerce Orders");
+    expect(bootstrap).toContain("GHL_ECOM_PIPELINE_ID");
+    expect(bootstrap).toContain("GHL_ECOM_STAGE_ID_ORDER_PAID");
+    expect(bootstrap).toContain("GHL_ECOM_STAGE_ID_CANCELLED");
+    expect(bootstrap).toContain("GHL_ECOM_CF_LAST_ORDER_NUMBER");
+    expect(bootstrap).toContain("New / Processing");
+    expect(bootstrap).toContain("In Production / Katana");
+    expect(bootstrap).toContain("Ready to Ship / LTL");
+    expect(bootstrap).toContain("Completed / Delivered");
+    expect(bootstrap).toContain("Cancelled / Refunded");
+    expect(bootstrap).toContain("documentType");
+    expect(bootstrap).toContain("parentId");
+    expect(bootstrap).toContain("5N8TzzI6cW96vKo0ffED");
+    expect(bootstrap).toContain("5N8TZzI6eW96vKo0ffED");
+    expect(bootstrap).toContain("9130352062428876");
+
+    const replay = readSrc("scripts/ops/replay-woo-orders-to-hub.ts");
+    expect(replay).toContain("/api/webhooks/woocommerce");
+    expect(replay).toContain("x-wc-webhook-source");
+    expect(replay).toContain("WOOCOMMERCE_WEBHOOK_SECRET");
+    expect(replay).toContain("--orders");
+  });
+
+  it("live QBO gate requires realm-aware dual ledger live flags", () => {
+    expect(canPostToQbo("woo", {
+      WOO_LEDGER_MODE: "live",
+      QBO_LEDGER_MODE: "live",
+    })).toBe(true);
+    expect(canMutateGhlEcom(getGhlEcomSyncMode({ GHL_ECOM_SYNC_MODE: "log" }))).toBe(
+      false,
+    );
+    expect(canMutateGhlEcom(getGhlEcomSyncMode({ GHL_ECOM_SYNC_MODE: "live" }))).toBe(
+      true,
+    );
+    const example = readSrc(".env.example");
+    expect(example).toContain("QBO_EXPECTED_REALM_ID");
+  });
 });

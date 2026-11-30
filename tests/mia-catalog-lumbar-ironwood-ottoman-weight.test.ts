@@ -7,6 +7,11 @@ import {
   unitPackagingTareLb,
 } from "@/server/ecommerce/build-dims";
 import {
+  isFreightWeightOperatorLocked,
+  recalculateFreightFromBuildDimensions,
+  resolveWeightAfterDimensionUpdate,
+} from "@/server/ecommerce/portal-merchandising";
+import {
   LARGE_LUMBAR_ADDON_PRICE_USD,
   LARGE_LUMBAR_ADDON_SKU,
   IRONWOOD_ACCENTS_ADDON_SKU,
@@ -230,6 +235,83 @@ describe("Mia catalog — Bravada Ottoman 22×30 weight", () => {
     expect(derived.weightLb).toBe(29 + unitPackagingTareLb(29));
     expect(derived.weightLb).toBeLessThan(45);
     expect(derived.freightAutoDerived).toBe(true);
+  });
+
+  it("dynamic weight recalc updates when unlocked; preserves + offers snap-back when locked", () => {
+    const unlocked = recalculateFreightFromBuildDimensions({
+      overallWidthIn: 22,
+      overallDepthIn: 30,
+      overallHeightIn: 16,
+      netWeightLbs: 29,
+      weightLocked: false,
+      currentWeightLb: 99,
+    });
+    expect(unlocked).not.toBeNull();
+    expect(unlocked!.weightLb).toBe(29 + unitPackagingTareLb(29));
+    expect(unlocked!.weightPreserved).toBe(false);
+    expect(unlocked!.canRecalculateWeight).toBe(false);
+    expect(unlocked!.freightAutoDerived).toBe(true);
+
+    const locked = recalculateFreightFromBuildDimensions({
+      overallWidthIn: 22,
+      overallDepthIn: 30,
+      overallHeightIn: 16,
+      netWeightLbs: 29,
+      weightLocked: true,
+      currentWeightLb: 55,
+    });
+    expect(locked!.weightLb).toBe(55);
+    expect(locked!.calculatedWeightLb).toBe(29 + unitPackagingTareLb(29));
+    expect(locked!.weightPreserved).toBe(true);
+    expect(locked!.canRecalculateWeight).toBe(true);
+
+    const snapped = recalculateFreightFromBuildDimensions({
+      overallWidthIn: 22,
+      overallDepthIn: 30,
+      overallHeightIn: 16,
+      netWeightLbs: 29,
+      weightLocked: true,
+      currentWeightLb: 55,
+      forceRecalculateWeight: true,
+    });
+    expect(snapped!.weightLb).toBe(29 + unitPackagingTareLb(29));
+    expect(snapped!.freightAutoDerived).toBe(true);
+
+    expect(isFreightWeightOperatorLocked(["freight_weight_lb"])).toBe(true);
+    expect(isFreightWeightOperatorLocked(["subheader_text"])).toBe(false);
+    expect(
+      resolveWeightAfterDimensionUpdate({
+        operatorLockedFields: ["freight_weight_lb"],
+        netWeightLbs: 29,
+        overallWidthIn: 22,
+        overallDepthIn: 30,
+        overallHeightIn: 16,
+        currentWeightLb: 55,
+      }),
+    ).toBe(55);
+    expect(
+      resolveWeightAfterDimensionUpdate({
+        operatorLockedFields: [],
+        netWeightLbs: 29,
+        overallWidthIn: 22,
+        overallDepthIn: 30,
+        overallHeightIn: 16,
+        currentWeightLb: 55,
+      }),
+    ).toBe(29 + unitPackagingTareLb(29));
+
+    const drawer = read(
+      "src/app/embed/admin/master-catalog/ecommerce/PortalProductDrawer.tsx",
+    );
+    expect(drawer).toContain("Recalculate from Dimensions");
+    expect(drawer).toContain("portal-drawer-recalc-weight");
+    expect(drawer).toContain("portal-drawer-weight-locked-pill");
+    expect(drawer).toContain("recalculateFreightFromBuildDimensions");
+    expect(drawer).toContain("forceRecalculateWeight");
+    // Freight packaging L×W×H edits keep auto-weight live unless locked.
+    expect(drawer).toContain('touchedRef.current.has("lengthIn")');
+    expect(drawer).toContain("freightDimTouched");
+    expect(drawer).toContain("if (!weightManuallyLocked)");
   });
 });
 

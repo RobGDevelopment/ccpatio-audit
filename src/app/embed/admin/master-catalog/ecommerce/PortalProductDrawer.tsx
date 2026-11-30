@@ -36,6 +36,10 @@ import {
   type SurfaceProfile,
 } from "@/server/ecommerce/portal-readiness";
 import { syncDiameterRadius } from "@/server/ecommerce/build-dims";
+import {
+  isFreightWeightOperatorLocked,
+  recalculateFreightFromBuildDimensions,
+} from "@/server/ecommerce/portal-merchandising";
 import { DropButton, uploadEmbedAsset } from "./SwatchesFinishesDrawer";
 import KatanaMatchPicker from "./KatanaMatchPicker";
 import FullResImageLightbox from "./FullResImageLightbox";
@@ -248,6 +252,9 @@ export default function PortalProductDrawer({
   const [lengthIn, setLengthIn] = useState(() => seedFreightFromListing(initialListing).lengthIn);
   const [widthIn, setWidthIn] = useState(() => seedFreightFromListing(initialListing).widthIn);
   const [heightIn, setHeightIn] = useState(() => seedFreightFromListing(initialListing).heightIn);
+  /** Local auto-derive flag — cleared when Mia manually edits shipping weight. */
+  const [freightAutoDerived, setFreightAutoDerived] = useState(false);
+  const [weightManuallyLocked, setWeightManuallyLocked] = useState(false);
   const [stackable, setStackable] = useState(true);
   const [addonDrafts, setAddonDrafts] = useState<
     Record<string, { displayName: string; description: string }>
@@ -324,6 +331,8 @@ export default function PortalProductDrawer({
       setLengthIn(seededFreight.lengthIn);
       setWidthIn(seededFreight.widthIn);
       setHeightIn(seededFreight.heightIn);
+      setFreightAutoDerived(false);
+      setWeightManuallyLocked(false);
       setMaterialTags(new Set());
       setAssignedAddons(l?.assignedAddons ?? []);
       setCustomerDocs([]);
@@ -410,6 +419,15 @@ export default function PortalProductDrawer({
         merge("lengthIn", setLengthIn, d.freight.lengthIn || fallbackFreight.lengthIn);
         merge("widthIn", setWidthIn, d.freight.widthIn || fallbackFreight.widthIn);
         merge("heightIn", setHeightIn, d.freight.heightIn || fallbackFreight.heightIn);
+        if (!touchedRef.current.has("weightLb")) {
+          const opWeightLocked = isFreightWeightOperatorLocked(
+            d.operatorLockedFields,
+          );
+          const hasManualWeight =
+            d.freightAutoDerived !== true && Boolean(d.freight.weightLb?.trim());
+          setWeightManuallyLocked(opWeightLocked || hasManualWeight);
+          setFreightAutoDerived(d.freightAutoDerived === true && !opWeightLocked);
+        }
         if (d.buildDims) {
           const bd = d.buildDims;
           merge("bdWidth", setBdWidth, bd.overallWidthIn != null ? String(bd.overallWidthIn) : "");
@@ -495,6 +513,79 @@ export default function PortalProductDrawer({
     return () => window.clearTimeout(t);
   }, [open, sku, focusSection, detail]);
 
+  // Real-time freight L×W×H (+ weight when unlocked) as build OR packaging dims change.
+  useEffect(() => {
+    if (!open) return;
+    // Skip until the operator edits a dim field (avoid fighting hydration).
+    const buildDimTouched =
+      touchedRef.current.has("bdWidth") ||
+      touchedRef.current.has("bdDepth") ||
+      touchedRef.current.has("bdHeight") ||
+      touchedRef.current.has("bdDiameter") ||
+      touchedRef.current.has("bdRadius") ||
+      touchedRef.current.has("bdWeight");
+    const freightDimTouched =
+      touchedRef.current.has("lengthIn") ||
+      touchedRef.current.has("widthIn") ||
+      touchedRef.current.has("heightIn");
+    if (!buildDimTouched && !freightDimTouched) return;
+
+    const recalc = recalculateFreightFromBuildDimensions({
+      overallWidthIn: numOrNull(bdWidth),
+      overallDepthIn: numOrNull(bdDepth),
+      overallHeightIn: numOrNull(bdHeight),
+      diameterIn: numOrNull(bdDiameter),
+      netWeightLbs: numOrNull(bdWeight),
+      weightLocked: weightManuallyLocked,
+      currentWeightLb: weightLb,
+    });
+    if (!recalc) return;
+
+    // Build-dim edits may refresh crate L×W×H unless the operator overrode them.
+    if (buildDimTouched) {
+      if (!touchedRef.current.has("lengthIn")) setLengthIn(String(recalc.lengthIn));
+      if (!touchedRef.current.has("widthIn")) setWidthIn(String(recalc.widthIn));
+      if (!touchedRef.current.has("heightIn")) setHeightIn(String(recalc.heightIn));
+    }
+    // Weight: auto-update when unlocked; preserve when operator_locked / manual lock.
+    if (!weightManuallyLocked && !touchedRef.current.has("weightLb")) {
+      setWeightLb(String(recalc.weightLb));
+      setFreightAutoDerived(true);
+    }
+  }, [
+    open,
+    bdWidth,
+    bdDepth,
+    bdHeight,
+    bdDiameter,
+    bdWeight,
+    lengthIn,
+    widthIn,
+    heightIn,
+    weightManuallyLocked,
+    weightLb,
+  ]);
+
+  const freightRecalcPreview = useMemo(() => {
+    return recalculateFreightFromBuildDimensions({
+      overallWidthIn: numOrNull(bdWidth),
+      overallDepthIn: numOrNull(bdDepth),
+      overallHeightIn: numOrNull(bdHeight),
+      diameterIn: numOrNull(bdDiameter),
+      netWeightLbs: numOrNull(bdWeight),
+      weightLocked: weightManuallyLocked,
+      currentWeightLb: weightLb,
+    });
+  }, [
+    bdWidth,
+    bdDepth,
+    bdHeight,
+    bdDiameter,
+    bdWeight,
+    weightManuallyLocked,
+    weightLb,
+  ]);
+
   const seedDetail = useMemo(
     () => buildSeedDetail(sku, initialListing),
     [sku, initialListing],
@@ -534,6 +625,8 @@ export default function PortalProductDrawer({
       surfaceProfile,
       preserveWpGallery: preserveWp,
       freight: { weightLb, lengthIn, widthIn, heightIn },
+      freightAutoDerived,
+      weightOperatorLocked: weightManuallyLocked,
       stackable,
       applyFamilyTitle,
       assignedAddons,
@@ -1463,7 +1556,12 @@ export default function PortalProductDrawer({
                   Weight lbs
                   <input
                     value={weightLb}
-                    onChange={(e) => touch("weightLb", setWeightLb)(e.target.value)}
+                    onChange={(e) => {
+                      touchedRef.current.add("weightLb");
+                      setWeightManuallyLocked(true);
+                      setFreightAutoDerived(false);
+                      setWeightLb(e.target.value);
+                    }}
                     className={inputClass}
                     data-testid="portal-drawer-weight"
                   />
@@ -1472,27 +1570,96 @@ export default function PortalProductDrawer({
                   Length in
                   <input
                     value={lengthIn}
-                    onChange={(e) => touch("lengthIn", setLengthIn)(e.target.value)}
+                    onChange={(e) => {
+                      touch("lengthIn", setLengthIn)(e.target.value);
+                      // Dimension edits keep auto-weight live unless weight is locked.
+                      if (!weightManuallyLocked) {
+                        touchedRef.current.delete("weightLb");
+                      }
+                    }}
                     className={inputClass}
+                    data-testid="portal-drawer-length"
                   />
                 </label>
                 <label className={SMALL_LABEL_CLASS}>
                   Width in
                   <input
                     value={widthIn}
-                    onChange={(e) => touch("widthIn", setWidthIn)(e.target.value)}
+                    onChange={(e) => {
+                      touch("widthIn", setWidthIn)(e.target.value);
+                      if (!weightManuallyLocked) {
+                        touchedRef.current.delete("weightLb");
+                      }
+                    }}
                     className={inputClass}
+                    data-testid="portal-drawer-width"
                   />
                 </label>
                 <label className={SMALL_LABEL_CLASS}>
                   Height in
                   <input
                     value={heightIn}
-                    onChange={(e) => touch("heightIn", setHeightIn)(e.target.value)}
+                    onChange={(e) => {
+                      touch("heightIn", setHeightIn)(e.target.value);
+                      if (!weightManuallyLocked) {
+                        touchedRef.current.delete("weightLb");
+                      }
+                    }}
                     className={inputClass}
+                    data-testid="portal-drawer-height"
                   />
                 </label>
               </div>
+              {weightManuallyLocked ? (
+                <div className="mt-3 flex flex-wrap items-center gap-2">
+                  <span
+                    className={PILL_AMBER}
+                    data-testid="portal-drawer-weight-locked-pill"
+                  >
+                    Weight locked (manual)
+                  </span>
+                  <button
+                    type="button"
+                    className="rounded-md border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-800 hover:bg-slate-100"
+                    data-testid="portal-drawer-recalc-weight"
+                    onClick={() => {
+                      const snap = recalculateFreightFromBuildDimensions({
+                        overallWidthIn: numOrNull(bdWidth),
+                        overallDepthIn: numOrNull(bdDepth),
+                        overallHeightIn: numOrNull(bdHeight),
+                        diameterIn: numOrNull(bdDiameter),
+                        netWeightLbs: numOrNull(bdWeight),
+                        weightLocked: true,
+                        currentWeightLb: weightLb,
+                        forceRecalculateWeight: true,
+                      });
+                      if (!snap) return;
+                      touchedRef.current.delete("weightLb");
+                      setWeightManuallyLocked(false);
+                      setFreightAutoDerived(true);
+                      setWeightLb(String(snap.weightLb));
+                      if (!touchedRef.current.has("lengthIn")) {
+                        setLengthIn(String(snap.lengthIn));
+                      }
+                      if (!touchedRef.current.has("widthIn")) {
+                        setWidthIn(String(snap.widthIn));
+                      }
+                      if (!touchedRef.current.has("heightIn")) {
+                        setHeightIn(String(snap.heightIn));
+                      }
+                    }}
+                  >
+                    Recalculate from Dimensions
+                    {freightRecalcPreview
+                      ? ` → ${freightRecalcPreview.calculatedWeightLb} lb`
+                      : ""}
+                  </button>
+                </div>
+              ) : freightAutoDerived ? (
+                <p className="mt-2 text-[11px] text-slate-600" data-testid="portal-drawer-weight-auto">
+                  Weight updates automatically from build dimensions (net + packaging tare).
+                </p>
+              ) : null}
               <label className="mt-3 flex items-start gap-2 text-xs text-slate-700">
                 <input
                   type="checkbox"

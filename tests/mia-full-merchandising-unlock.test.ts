@@ -10,6 +10,7 @@ import {
   detectsImmutableSkuMutation,
   portalBuildDimLockKeys,
   portalMerchandisingLockKeys,
+  recalculateFreightFromBuildDimensions,
   resolveAuthoritativeFreightWeightLb,
   serializeEditableAddonForFeed,
   stripImmutableSkuFields,
@@ -151,6 +152,19 @@ describe("portal overrides beat heuristics", () => {
       ]),
     );
     expect(
+      portalMerchandisingLockKeys({
+        freightWeight: true,
+        freightDims: true,
+      }),
+    ).toEqual(
+      expect.arrayContaining([
+        "freight_weight_lb",
+        "freight_length_in",
+        "freight_width_in",
+        "freight_height_in",
+      ]),
+    );
+    expect(
       portalBuildDimLockKeys({ netWeight: true, overallDims: true }),
     ).toEqual(
       expect.arrayContaining(["net_weight_lbs", "weight", "overall_width_in"]),
@@ -159,8 +173,50 @@ describe("portal overrides beat heuristics", () => {
     const actions = read("src/app/embed/admin/master-catalog/actions.ts");
     expect(actions).toContain("portalMerchandisingLockKeys");
     expect(actions).toContain("freightSet.freight_auto_derived = false");
+    expect(actions).toContain("weightOperatorLocked");
+    expect(actions).toContain("recalculateFreightFromBuildDimensions");
     expect(actions).toContain("stackable");
     expect(actions).toContain("seo_description");
+
+    const unlocked = recalculateFreightFromBuildDimensions({
+      overallWidthIn: 42,
+      overallDepthIn: 22,
+      overallHeightIn: 30,
+      netWeightLbs: 50,
+      weightLocked: false,
+    });
+    expect(unlocked?.freightAutoDerived).toBe(true);
+    expect(unlocked?.weightLb).toBeGreaterThan(50);
+
+    // Locked weight is preserved across dim changes; snap-back unlocks formula.
+    const locked = recalculateFreightFromBuildDimensions({
+      overallWidthIn: 42,
+      overallDepthIn: 22,
+      overallHeightIn: 30,
+      netWeightLbs: 50,
+      weightLocked: true,
+      currentWeightLb: 77,
+    });
+    expect(locked?.weightLb).toBe(77);
+    expect(locked?.canRecalculateWeight).toBe(true);
+    expect(locked?.weightPreserved).toBe(true);
+    const forced = recalculateFreightFromBuildDimensions({
+      overallWidthIn: 42,
+      overallDepthIn: 22,
+      overallHeightIn: 30,
+      netWeightLbs: 50,
+      weightLocked: true,
+      currentWeightLb: 77,
+      forceRecalculateWeight: true,
+    });
+    expect(forced?.weightLb).toBe(unlocked?.weightLb);
+    expect(forced?.freightAutoDerived).toBe(true);
+
+    const drawer = read(
+      "src/app/embed/admin/master-catalog/ecommerce/PortalProductDrawer.tsx",
+    );
+    expect(drawer).toContain("Recalculate from Dimensions");
+    expect(drawer).toContain("freightDimTouched");
   });
 
   it("authoritative portal ship weight beats ~70 lb heuristic fallback", () => {
