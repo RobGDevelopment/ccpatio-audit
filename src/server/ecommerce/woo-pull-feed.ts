@@ -35,9 +35,12 @@ import {
 } from "@/server/ecommerce/canonical-storefront-price";
 import { withCacheBustQuery } from "@/lib/finish-physical-scale";
 import {
+  isParentShellSku,
   wooFacingOptionFromSku,
   wooParentContainerSku,
 } from "@/server/woocommerce/woo-catalog-sync";
+
+export { isParentShellSku };
 import { WOO_BUILD_DIM_ATTRIBUTE_NAMES } from "@/server/ecommerce/woo-store-provisioner";
 import { inferSurfaceProfile, type SurfaceProfile } from "@/server/ecommerce/portal-readiness";
 import {
@@ -357,7 +360,11 @@ export async function buildWooPullFeedBundle(
 
   const bySku = new Map(products.map((p) => [p.globalSku, p]));
   const families: WooPullFeedFamily[] = productFamilies.map((card) => {
-    const variations: WooPullFeedFamilyVariation[] = card.children.map((ch) => {
+    // Exclude -PARENT / synthetic grouping shells from variations[] — parentSku stays on family.
+    const purchasableChildren = card.children.filter(
+      (ch) => !isParentShellSku(ch.globalSku) && !isParentShellSku(ch.wooSku),
+    );
+    const variations: WooPullFeedFamilyVariation[] = purchasableChildren.map((ch) => {
       const p = bySku.get(ch.globalSku);
       const listing = listings.find(
         (l) => l.globalSku === ch.globalSku || l.wooSku === ch.wooSku,

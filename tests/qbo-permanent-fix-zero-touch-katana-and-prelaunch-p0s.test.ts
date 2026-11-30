@@ -330,7 +330,7 @@ describe("Strike L — WS2: 24/7 Autonomous Zero-Touch Katana Sync & Lock Self-H
   });
 });
 
-describe("Strike L — WS3: Catalog, BOM, Swatches, Variation Batch Safety, Plugin v1.5.2 & Shipping", () => {
+describe("Strike L — WS3: Catalog, BOM, Swatches, Variation Batch Safety, Plugin v1.5.3 & Shipping", () => {
   it("accepts all 32 canonical finishes in isWebSellable and swaps RM-FAB-GENERIC on throw-pillow add-on MOs", async () => {
     for (const f of ECOMMERCE_32_FINISHES) {
       expect(
@@ -639,9 +639,9 @@ describe("Strike L — WS3: Catalog, BOM, Swatches, Variation Batch Safety, Plug
     ).toThrow(/Duplicate SKU/);
   });
 
-  it("ships ccpatio-hub-shipping.zip v1.5.2 with 12s timeout, wc_attribute_taxonomy_name_by_id, surface_profile swatch filter, and White powder guard", () => {
-    expect(CCPATIO_HUB_SHIPPING_PHP).toContain("Version: 1.5.2");
-    expect(CCPATIO_HUB_SHIPPING_README).toContain("Stable tag: 1.5.2");
+  it("ships ccpatio-hub-shipping.zip v1.5.3 with 12s timeout, wc_attribute_taxonomy_name_by_id, surface_profile swatch filter, and White powder guard", () => {
+    expect(CCPATIO_HUB_SHIPPING_PHP).toContain("Version: 1.5.3");
+    expect(CCPATIO_HUB_SHIPPING_README).toContain("Stable tag: 1.5.3");
     const php = buildCcpatioHubShippingPhp({
       hubUrl: "https://hub.ccpatio.com",
       sharedSecret: "sec",

@@ -1,5 +1,5 @@
 /**
- * Strike M1 — WP Pull & Sync v1.5.2 + safe hydrate + Woo harvest matcher.
+ * Strike M1 — WP Pull & Sync v1.5.3 + safe hydrate + Woo harvest matcher.
  */
 import { describe, expect, it } from "vitest";
 import { existsSync, readFileSync } from "node:fs";
@@ -9,6 +9,7 @@ import {
   CCPATIO_HUB_SHIPPING_README,
   hubShippingPhpHasV151PullSyncArmor,
   hubShippingPhpHasV152VariationFirstArmor,
+  hubShippingPhpHasV153NeverParentVariationsArmor,
 } from "@/server/shipping/woo-shipping-plugin-zip";
 import { normalizeWooBaseUrl } from "@/server/woocommerce/woo-credentials-store";
 import {
@@ -20,6 +21,7 @@ import {
 import {
   coalesceText,
 } from "@/server/ecommerce/phase2-hydration";
+import { isParentShellSku } from "@/server/woocommerce/woo-catalog-sync";
 
 const ROOT = process.cwd();
 function read(rel: string) {
@@ -27,14 +29,15 @@ function read(rel: string) {
 }
 
 describe("strike-m1-wp-sync-fix-and-safe-data-hydration", () => {
-  describe("WS1 · WP plugin v1.5.2 Pull & Sync armor", () => {
-    it("ships Version 1.5.2 in PHP + README", () => {
-      expect(CCPATIO_HUB_SHIPPING_PHP).toContain("Version: 1.5.2");
-      expect(CCPATIO_HUB_SHIPPING_README).toContain("Stable tag: 1.5.2");
-      expect(CCPATIO_HUB_SHIPPING_README).toContain("v1.5.2");
+  describe("WS1 · WP plugin v1.5.3 Pull & Sync armor", () => {
+    it("ships Version 1.5.3 in PHP + README", () => {
+      expect(CCPATIO_HUB_SHIPPING_PHP).toContain("Version: 1.5.3");
+      expect(CCPATIO_HUB_SHIPPING_README).toContain("Stable tag: 1.5.3");
+      expect(CCPATIO_HUB_SHIPPING_README).toContain("v1.5.3");
     });
 
-    it("hubShippingPhpHasV152VariationFirstArmor covers variation-first + dup Simple cleanup", () => {
+    it("hubShippingPhpHasV153NeverParentVariationsArmor covers -PARENT skip + orphan cleanup", () => {
+      expect(hubShippingPhpHasV153NeverParentVariationsArmor()).toBe(true);
       expect(hubShippingPhpHasV152VariationFirstArmor()).toBe(true);
       expect(hubShippingPhpHasV151PullSyncArmor()).toBe(true);
       expect(CCPATIO_HUB_SHIPPING_PHP).toContain("ob_start()");
@@ -43,6 +46,9 @@ describe("strike-m1-wp-sync-fix-and-safe-data-hydration", () => {
       expect(CCPATIO_HUB_SHIPPING_PHP).toContain("ccpatio_hub_find_variation_owned_by_variable");
       expect(CCPATIO_HUB_SHIPPING_PHP).toContain("ccpatio_hub_find_variable_parent_by_title");
       expect(CCPATIO_HUB_SHIPPING_PHP).toContain("ccpatio_hub_cleanup_duplicate_simple_products");
+      expect(CCPATIO_HUB_SHIPPING_PHP).toContain("ccpatio_hub_cleanup_orphan_parent_variations");
+      expect(CCPATIO_HUB_SHIPPING_PHP).toContain("orphan_parent_variations_cleaned");
+      expect(CCPATIO_HUB_SHIPPING_PHP).toContain("preg_match( '/-PARENT$/i'");
       expect(CCPATIO_HUB_SHIPPING_PHP).toContain("__dup_simple_");
       expect(CCPATIO_HUB_SHIPPING_PHP).toContain("product_variation");
       expect(CCPATIO_HUB_SHIPPING_PHP).toContain("dup_simple_cleaned");
@@ -62,11 +68,23 @@ describe("strike-m1-wp-sync-fix-and-safe-data-hydration", () => {
       expect(CCPATIO_HUB_SHIPPING_PHP).toContain("item_warnings");
     });
 
-    it("portal Sync tab labels plugin zip v1.5.2", () => {
+    it("pull-feed excludes -PARENT / synthetic grouping shells from variations[]", () => {
+      expect(isParentShellSku("FIN-BRV-OTT-22X42-PARENT")).toBe(true);
+      expect(isParentShellSku("fin-brv-ott-22x42-parent")).toBe(true);
+      expect(isParentShellSku("FIN-BRV-OTT-22X42")).toBe(false);
+      expect(isParentShellSku("FIN-BRV-OTT-22X42-LS")).toBe(false);
+      expect(isParentShellSku(null)).toBe(false);
+      const feedSrc = read("src/server/ecommerce/woo-pull-feed.ts");
+      expect(feedSrc).toContain("isParentShellSku");
+      expect(feedSrc).toContain("purchasableChildren");
+      expect(feedSrc).toMatch(/!isParentShellSku\(ch\.globalSku\)/);
+    });
+
+    it("portal Sync tab labels plugin zip v1.5.3", () => {
       const portal = read(
         "src/app/embed/admin/master-catalog/ecommerce/EcommerceCertificationPortal.tsx",
       );
-      expect(portal).toContain("v1.5.2");
+      expect(portal).toContain("v1.5.3");
       expect(portal).toContain("WooHarvestDiffModal");
       expect(portal).toContain("open-woo-harvest-diff-modal");
     });

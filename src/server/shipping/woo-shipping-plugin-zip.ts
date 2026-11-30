@@ -135,7 +135,7 @@ export const CCPATIO_HUB_SHIPPING_PHP = `<?php
 /**
  * Plugin Name: CC Patio Hub Shipping
  * Description: Hub freight quotes (POST /api/shipping/quote) + WooCommerce → CC Patio Hub Sync (1-Click Pull) + local 1-Click Auto-Configure Store + APF canonical SKU guard + native Storefront Add-Ons cart pricing.
- * Version: 1.5.2
+ * Version: 1.5.3
  * Author: CC Patio
  * Requires at least: 5.8
  * Requires PHP: 7.4
@@ -630,7 +630,7 @@ function ccpatio_hub_sync_render_page() {
                 if (btn) {
                         btn.addEventListener('click', function () {
                                 btn.disabled = true;
-                                log.textContent = 'Pulling feed from Hub (chunked v1.5.2)…\\n';
+                                log.textContent = 'Pulling feed from Hub (chunked v1.5.3)…\\n';
                                 var phase = 'finishes';
                                 var offset = 0;
                                 var limit = 10;
@@ -1105,6 +1105,57 @@ function ccpatio_hub_cleanup_duplicate_simple_products( $skus = null ) {
         return $cleaned;
 }
 
+/**
+ * Trash orphan product_variation posts whose _sku ends with -PARENT (case-insensitive).
+ * Parent Variable products keep *-PARENT on the product post; child variations must never.
+ */
+function ccpatio_hub_cleanup_orphan_parent_variations() {
+        $cleaned = 0;
+        global $wpdb;
+        if ( ! $wpdb ) {
+                return 0;
+        }
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching
+        $rows = $wpdb->get_results(
+                "SELECT p.ID, pm.meta_value AS sku
+                FROM {$wpdb->posts} p
+                INNER JOIN {$wpdb->postmeta} pm ON pm.post_id = p.ID AND pm.meta_key = '_sku'
+                WHERE p.post_type = 'product_variation'
+                AND p.post_status IN ('publish','draft','private','pending')
+                AND pm.meta_value <> ''
+                AND pm.meta_value LIKE '%-PARENT'
+                LIMIT 500"
+        );
+        foreach ( (array) $rows as $row ) {
+                $sku = isset( $row->sku ) ? (string) $row->sku : '';
+                if ( '' === $sku || ! preg_match( '/-PARENT$/i', $sku ) ) {
+                        continue;
+                }
+                $vid = isset( $row->ID ) ? (int) $row->ID : 0;
+                if ( $vid <= 0 ) {
+                        continue;
+                }
+                $prod = wc_get_product( $vid );
+                if ( ! $prod || ! $prod->is_type( 'variation' ) ) {
+                        continue;
+                }
+                try {
+                        $prod->set_sku( $sku . '__orphan_parent_var_' . $vid );
+                } catch ( \\Throwable $e ) {
+                        update_post_meta( $vid, '_sku', $sku . '__orphan_parent_var_' . $vid );
+                } catch ( \\Exception $e ) {
+                        update_post_meta( $vid, '_sku', $sku . '__orphan_parent_var_' . $vid );
+                }
+                $prod->set_status( 'trash' );
+                $prod->save();
+                if ( function_exists( 'wp_trash_post' ) ) {
+                        wp_trash_post( $vid );
+                }
+                $cleaned++;
+        }
+        return $cleaned;
+}
+
 function ccpatio_hub_safe_set_sku( $product, $sku, &$warnings ) {
         if ( ! $product || '' === (string) $sku ) {
                 return;
@@ -1271,12 +1322,15 @@ function ccpatio_hub_pull_sync_ajax() {
         $created = 0;
         $updated = 0;
         $dup_simple_cleaned = 0;
+        $orphan_parent_variations_cleaned = 0;
         $families = isset( $json['families'] ) && is_array( $json['families'] ) ? $json['families'] : array();
         $overwrite = ! empty( $json['overwrite_legacy_media'] );
         $total_families = isset( $json['totalFamilies'] ) ? (int) $json['totalFamilies'] : count( $families );
         $next_offset = array_key_exists( 'nextOffset', $json ) ? $json['nextOffset'] : null;
         add_filter( 'big_image_size_threshold', '__return_false', 100 );
         $all_child_skus = array();
+        // Auto-clean any existing orphan product_variation whose _sku ends with -PARENT.
+        $orphan_parent_variations_cleaned += ccpatio_hub_cleanup_orphan_parent_variations();
 
         foreach ( $families as $family ) {
           try {
@@ -1287,8 +1341,13 @@ function ccpatio_hub_pull_sync_ajax() {
                 $child_skus = array();
                 foreach ( $variations as $vrow ) {
                         if ( ! empty( $vrow['globalSku'] ) ) {
-                                $child_skus[] = (string) $vrow['globalSku'];
-                                $all_child_skus[] = (string) $vrow['globalSku'];
+                                $csku = (string) $vrow['globalSku'];
+                                // Never treat *-PARENT as a purchasable child variation SKU.
+                                if ( preg_match( '/-PARENT$/i', $csku ) ) {
+                                        continue;
+                                }
+                                $child_skus[] = $csku;
+                                $all_child_skus[] = $csku;
                         }
                 }
                 $anchor = ! empty( $variations[0]['globalSku'] ) ? (string) $variations[0]['globalSku'] : sanitize_title( (string) $family['familyTitle'] );
@@ -1520,6 +1579,10 @@ function ccpatio_hub_pull_sync_ajax() {
                                         continue;
                                 }
                                 $vsku = (string) $vrow['globalSku'];
+                                // NEVER create/update a WC_Product_Variation with a *-PARENT SKU.
+                                if ( preg_match( '/-PARENT$/i', $vsku ) ) {
+                                        continue;
+                                }
                                 try {
                                 // Prefer existing product_variation under Variable parent — never promote a Simple.
                                 list( $vid_owned ) = ccpatio_hub_find_variation_owned_by_variable( $vsku );
@@ -1676,6 +1739,8 @@ function ccpatio_hub_pull_sync_ajax() {
         remove_filter( 'big_image_size_threshold', '__return_false', 100 );
         // Explicit cleanup pass: trash any remaining Simple products whose SKU matches an active variation.
         $dup_simple_cleaned += ccpatio_hub_cleanup_duplicate_simple_products( $all_child_skus );
+        // Final pass: remove any -PARENT variations that may have been created historically.
+        $orphan_parent_variations_cleaned += ccpatio_hub_cleanup_orphan_parent_variations();
         $finishes = isset( $json['finishes32'] ) && is_array( $json['finishes32'] ) ? count( $json['finishes32'] ) : 0;
         $completed = $offset + count( $families );
         $from = $offset + 1;
@@ -1685,7 +1750,7 @@ function ccpatio_hub_pull_sync_ajax() {
         wp_send_json_success(
                 array(
                         'message'           => sprintf(
-                                'Synced families %d–%d of %d (created %d / updated %d; finishes roster %d; dup_simple_cleaned %d; overwrite_legacy_media=%s).',
+                                'Synced families %d–%d of %d (created %d / updated %d; finishes roster %d; dup_simple_cleaned %d; orphan_parent_variations_cleaned %d; overwrite_legacy_media=%s).',
                                 $from > $to ? $to : $from,
                                 $to,
                                 $total_families,
@@ -1693,6 +1758,7 @@ function ccpatio_hub_pull_sync_ajax() {
                                 $updated,
                                 $finishes,
                                 $dup_simple_cleaned,
+                                $orphan_parent_variations_cleaned,
                                 $overwrite ? 'true' : 'false'
                         ),
                         'nextOffset'        => $next_offset,
@@ -1701,6 +1767,7 @@ function ccpatio_hub_pull_sync_ajax() {
                         'created'           => $created,
                         'updated'           => $updated,
                         'dup_simple_cleaned'=> $dup_simple_cleaned,
+                        'orphan_parent_variations_cleaned' => $orphan_parent_variations_cleaned,
                         'item_warnings'     => $item_warnings,
                 )
         );
@@ -1960,7 +2027,7 @@ function ccpatio_hub_stamp_finish_skus( $item, $cart_item_key, $values, $order )
 }
 
 /**
- * Storefront Add-Ons v1.5.2: Product Picker, Tamper-Proof Cart Data,
+ * Storefront Add-Ons v1.5.3: Product Picker, Tamper-Proof Cart Data,
  * Idempotent Price Calculation, and Cart/Checkout Display.
  */
 add_action( 'woocommerce_before_add_to_cart_button', 'ccpatio_hub_render_storefront_addons', 25 );
@@ -2288,7 +2355,7 @@ Contributors: ccpatio
 Requires at least: 5.8
 Tested up to: 6.7
 Requires PHP: 7.4
-Stable tag: 1.5.2
+Stable tag: 1.5.3
 License: Proprietary
 
 Bridges WooCommerce checkout shipping to Hub Middleware (https://hub.ccpatio.com/api/shipping/quote),
@@ -2296,7 +2363,7 @@ provides WooCommerce → CC Patio Hub Sync (1-Click Pull & Sync), local 1-Click 
 native Optional Add-Ons dynamic cart pricing, and APF → canonical Katana SKU order-meta guard (_ccpatio_cushion_sku / _ccpatio_frame_sku / _ccpatio_tabletop_sku / _ccpatio_addons_selected_json).
 
 == Setup ==
-1. Upload and activate this plugin (v1.5.2) on your WooCommerce store.
+1. Upload and activate this plugin (v1.5.3) on your WooCommerce store.
 2. Activation auto-sets lbs/in/calc_taxes and attaches CC Patio Hub Freight to the US zone when possible.
 3. Authenticated Hub downloads pre-bake Hub URL + shared secret (still editable under WP Admin → WooCommerce → CC Patio Hub Sync).
 4. Click "1-Click Auto-Configure Store Settings, Webhooks, Shipping Zone & TaxJar Flags".
@@ -2369,19 +2436,29 @@ export function hubShippingPhpHasV151PullSyncArmor(
   return hubShippingPhpHasV152VariationFirstArmor(php);
 }
 
-/** Hotfix v1.5.2: variation-first before Simple + duplicate Simple cleanup. */
+/** Hotfix v1.5.2+: variation-first before Simple + duplicate Simple cleanup. */
 export function hubShippingPhpHasV152VariationFirstArmor(
+  php = CCPATIO_HUB_SHIPPING_PHP,
+): boolean {
+  return hubShippingPhpHasV153NeverParentVariationsArmor(php);
+}
+
+/** Hotfix v1.5.3: never mint *-PARENT variations + auto-clean orphans. */
+export function hubShippingPhpHasV153NeverParentVariationsArmor(
   php = CCPATIO_HUB_SHIPPING_PHP,
 ): boolean {
   return (
     hubShippingPhpHasCatalogSyncBridge(php) &&
-    php.includes("Version: 1.5.2") &&
+    php.includes("Version: 1.5.3") &&
     php.includes("ob_start()") &&
     php.includes("ccpatio_hub_resolve_product_id_by_sku") &&
     php.includes("ccpatio_hub_adopt_variable_parent_for_children") &&
     php.includes("ccpatio_hub_find_variation_owned_by_variable") &&
     php.includes("ccpatio_hub_find_variable_parent_by_title") &&
     php.includes("ccpatio_hub_cleanup_duplicate_simple_products") &&
+    php.includes("ccpatio_hub_cleanup_orphan_parent_variations") &&
+    php.includes("orphan_parent_variations_cleaned") &&
+    php.includes("preg_match( '/-PARENT$/i'") &&
     php.includes("__dup_simple_") &&
     php.includes("product_variation") &&
     php.includes("WC_Product_Simple") &&

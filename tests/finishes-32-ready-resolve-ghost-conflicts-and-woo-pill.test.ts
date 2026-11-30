@@ -311,7 +311,7 @@ describe("WS3 — Woo badge never sticks on `Checking Woo…`", () => {
 describe("WS3 — `Install in WP Admin` for plugins REST cannot install", () => {
   it("classifier: missing bridge or TaxJar => install_in_wp_admin with the crisp instruction", () => {
     expect(WP_PLUGIN_INSTALL_DETAIL).toBe(
-      "Upload & activate ccpatio-hub-shipping.zip (v1.5.2) in WP Admin → Plugins → Add New, and enable TaxJar in WooCommerce (keep QBO disconnected in TaxJar).",
+      "Upload & activate ccpatio-hub-shipping.zip (v1.5.3) in WP Admin → Plugins → Add New, and enable TaxJar in WooCommerce (keep QBO disconnected in TaxJar).",
     );
     for (const input of [
       { hasBridge: false, hasTaxJar: false, hasApf: true },

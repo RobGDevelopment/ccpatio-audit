@@ -52,6 +52,16 @@ export function wooParentContainerSku(
   return isVariable ? `${anchor}-PARENT` : anchor;
 }
 
+/**
+ * True when a SKU is a Variable parent container / synthetic grouping shell
+ * (`…-PARENT`) — must NEVER appear as a child `product_variation`.
+ */
+export function isParentShellSku(sku: string | null | undefined): boolean {
+  const s = (sku ?? "").trim();
+  if (!s) return false;
+  return /-PARENT$/i.test(s);
+}
+
 export type ListingBuildDimInput = {
   overallWidthIn?: string | number | null;
   overallDepthIn?: string | number | null;

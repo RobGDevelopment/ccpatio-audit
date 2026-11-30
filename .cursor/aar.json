@@ -1,13 +1,13 @@
 {
-  "phase_id": "hotfix-wp-plugin-v152-variation-first",
+  "phase_id": "hotfix-wp-plugin-v153-never-parent-variations",
   "base_ref": "HEAD",
-  "blast_radius": 45,
+  "blast_radius": 47,
   "counts": {
-    "files": 45,
-    "tracked": 42,
+    "files": 47,
+    "tracked": 44,
     "untracked": 3,
-    "insertions": 1344,
-    "deletions": 316
+    "insertions": 1142,
+    "deletions": 280
   },
   "files": [
     {
@@ -31,8 +31,8 @@
     {
       "status": "M",
       "path": ".cursor/phase.lock",
-      "insertions": 41,
-      "deletions": 32
+      "insertions": 5,
+      "deletions": 3
     },
     {
       "status": "M",
@@ -44,7 +44,7 @@
       "status": "M",
       "path": "BUILD_PLAN.md",
       "insertions": 8,
-      "deletions": 9
+      "deletions": 10
     },
     {
       "status": "M",
@@ -120,6 +120,12 @@
     },
     {
       "status": "M",
+      "path": "src/server/ecommerce/woo-pull-feed.ts",
+      "insertions": 8,
+      "deletions": 1
+    },
+    {
+      "status": "M",
       "path": "src/server/ecommerce/woo-store-provisioner.ts",
       "insertions": 1,
       "deletions": 1
@@ -139,8 +145,14 @@
     {
       "status": "M",
       "path": "src/server/shipping/woo-shipping-plugin-zip.ts",
-      "insertions": 274,
-      "deletions": 19
+      "insertions": 87,
+      "deletions": 10
+    },
+    {
+      "status": "M",
+      "path": "src/server/woocommerce/woo-catalog-sync.ts",
+      "insertions": 10,
+      "deletions": 0
     },
     {
       "status": "M",
@@ -235,7 +247,7 @@
     {
       "status": "M",
       "path": "tests/strike-m1-wp-sync-fix-and-safe-data-hydration.test.ts",
-      "insertions": 24,
+      "insertions": 27,
       "deletions": 9
     },
     {
@@ -286,6 +298,6 @@
     "src/server/ecommerce/freight-dims-census.ts",
     "tests/strike-m1-5-qbo-diagnostics-and-families-ux.test.ts"
   ],
-  "file_list_sha256": "0349a5616324b3d618b45f88953d8ae376e2e11ff2f0154ed321e74698d49ef7",
-  "notes": "metal-white-ux-undo-log-and-restore: restored FIN-TJM-CHA (Price mismatch: FIN-TJM-CHA siblings (.99 vs .99)) open=6; portal_audit_log+undo; Needs Review confirm+Keep Both; top 5-tab nav; metal-white theme; woo watchouts intact; qa:lifecycle 0; QCA CERTIFIED."
+  "file_list_sha256": "f12215ce278983124b7ba381f858c0966b9b616d8c17f4876e2687ca2727f1d2",
+  "notes": "hotfix-wp-plugin-v153-never-parent-variations: filter -PARENT from pull-feed variations; WP plugin skip+cleanup orphan -PARENT product_variation; bump 1.5.2->1.5.3; strike-m1 vitest+tsc+lint+qa:phase1-build 0."
 }
