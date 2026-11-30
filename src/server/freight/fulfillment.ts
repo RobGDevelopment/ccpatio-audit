@@ -16,9 +16,21 @@ import type {
   Priority1AccessorialCode,
   Priority1QuoteResult,
 } from "@/types/freight";
+import {
+  applyFulfillmentCarrierModeOverride,
+  defaultFulfillmentCarrierMode,
+  dollarsToShippingCents,
+} from "@/types/freight";
 import type { RateQuote } from "@/types/priority1-ltl.generated";
 import { logError } from "@/lib/log/structured";
 import { rateFedExCarrier } from "@/server/freight/fedex-carrier";
+
+/** Re-export pure carrier-mode helpers for server Dispatch / ledger callers. */
+export {
+  applyFulfillmentCarrierModeOverride,
+  defaultFulfillmentCarrierMode,
+  dollarsToShippingCents,
+};
 
 const RESIDENTIAL_DELIVERY: Priority1AccessorialCode[] = [
   "RESDEL",

@@ -7620,6 +7620,114 @@ export async function applyAddonToArchetypeProductsAction(input: {
   }
 }
 
+export async function getShippingPickupPolicyAction(
+  embedToken?: string | null,
+): Promise<
+  | {
+      ok: true;
+      policy: import("@/server/ecommerce/shipping-pickup-policy").ShippingPickupPolicy;
+    }
+  | { ok: false; error: string }
+> {
+  const session = await resolvePortalSession(embedToken);
+  if (!session) return { ok: false, error: "Unauthorized embed session." };
+  const { loadShippingPickupPolicy } = await import(
+    "@/server/ecommerce/shipping-pickup-policy"
+  );
+  const policy = await loadShippingPickupPolicy();
+  return { ok: true, policy };
+}
+
+export async function saveShippingPickupPolicyAction(input: {
+  allowSolanaBeachPickup: boolean;
+  embedToken?: string | null;
+}): Promise<
+  | {
+      ok: true;
+      policy: import("@/server/ecommerce/shipping-pickup-policy").ShippingPickupPolicy;
+    }
+  | { ok: false; error: string }
+> {
+  const session = await resolvePortalSession(input.embedToken);
+  if (!session) return { ok: false, error: "Unauthorized embed session." };
+  if (session.ghl_role === "partner_ecommerce") {
+    return {
+      ok: false,
+      error: "Only CC Patio internal operators can change Solana Beach pickup.",
+    };
+  }
+  const { saveShippingPickupPolicy } = await import(
+    "@/server/ecommerce/shipping-pickup-policy"
+  );
+  const { before, after } = await saveShippingPickupPolicy({
+    allowSolanaBeachPickup: input.allowSolanaBeachPickup === true,
+    updatedByEmail: session.email,
+  });
+  try {
+    const { writePortalAuditEntry, resolvePortalActorLabel } = await import(
+      "@/server/ecommerce/portal-audit-log"
+    );
+    await writePortalAuditEntry({
+      actor: {
+        email: session.email,
+        label: resolvePortalActorLabel(session.email, session.name),
+      },
+      actionType: "shipping_pickup_policy_updated",
+      entityType: "shipping_policy",
+      entityId: "ecommerce_shipping_pickup_policy",
+      entitySku: null,
+      summary: `Solana Beach Showroom Pickup ${after.allowSolanaBeachPickup ? "Enabled" : "Disabled"}`,
+      beforeState: { shipping_pickup_policy: before },
+      afterState: { shipping_pickup_policy: after },
+      undoable: true,
+    });
+  } catch {
+    // never block
+  }
+  revalidatePath("/embed/admin/master-catalog");
+  revalidatePath("/api/shipping/quote");
+  return { ok: true, policy: after };
+}
+
+export async function seedArizonaGaapLedgerAction(
+  embedToken?: string | null,
+): Promise<
+  | {
+      ok: true;
+      realmId: string;
+      companyName: string;
+      accounts: import("@/server/ledger/arizona-gaap-accounts").ArizonaGaapAccountRefs;
+      createdAccountKeys: string[];
+      factoryDeliveryClassId: string | null;
+    }
+  | { ok: false; error: string }
+> {
+  const session = await resolvePortalSession(embedToken);
+  if (!session) return { ok: false, error: "Unauthorized embed session." };
+  if (session.ghl_role === "partner_ecommerce") {
+    return { ok: false, error: "Only CC Patio internal operators can seed QBO GAAP accounts." };
+  }
+  try {
+    const { seedArizonaGaapChartOfAccounts } = await import(
+      "@/server/ledger/arizona-gaap-seed"
+    );
+    const result = await seedArizonaGaapChartOfAccounts();
+    return {
+      ok: true,
+      realmId: result.realmId,
+      companyName: result.companyName,
+      accounts: result.accounts,
+      createdAccountKeys: result.createdAccountKeys,
+      factoryDeliveryClassId: result.factoryDeliveryClassId,
+    };
+  } catch (error) {
+    return {
+      ok: false,
+      error: error instanceof Error ? error.message : "QBO GAAP seed failed.",
+    };
+  }
+}
+
 export async function getPartnerPortalPolicyAction(
   embedToken?: string | null,
 ): Promise<

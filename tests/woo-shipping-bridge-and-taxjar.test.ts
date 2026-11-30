@@ -190,7 +190,7 @@ describe("woo-shipping-bridge-and-taxjar · pallet math + quote", () => {
     expect(resolved[0]!.lengthIn).toBeLessThanOrEqual(LTL_PALLET_MAX_LENGTH_IN);
   });
 
-  it("returns taxable LTL + $0 Scottsdale/Solana pickup with deterministic fallback", async () => {
+  it("returns taxable LTL + $0 Scottsdale pickup (Solana off by default) with deterministic fallback", async () => {
     const dimMap = new Map<string, CatalogDimRow>([
       ["FIN-SOFA-84", dim("FIN-SOFA-84", 84, 36, 32, 140)],
     ]);
@@ -208,19 +208,18 @@ describe("woo-shipping-bridge-and-taxjar · pallet math + quote", () => {
         loadDims: async () => dimMap,
         forceFallback: true,
         originZip: "85043",
+        allowSolanaBeachPickup: false,
       },
     );
 
     expect(quote.ok).toBe(true);
     expect(quote.originZip).toBe("85043");
     expect(quote.palletSummary.palletCount).toBeGreaterThanOrEqual(1);
-    expect(quote.rates.map((r) => r.id)).toEqual(
-      expect.arrayContaining([
-        RATE_ID_FEDEX_LTL,
-        RATE_ID_PICKUP_SCOTTSDALE,
-        RATE_ID_PICKUP_SOLANA,
-      ]),
-    );
+    expect(quote.rates.map((r) => r.id)).toEqual([
+      RATE_ID_FEDEX_LTL,
+      RATE_ID_PICKUP_SCOTTSDALE,
+    ]);
+    expect(quote.rates.find((r) => r.id === RATE_ID_PICKUP_SOLANA)).toBeUndefined();
     const ltl = quote.rates.find((r) => r.id === RATE_ID_FEDEX_LTL)!;
     expect(ltl.taxable).toBe(true);
     expect(ltl.cost).toBeGreaterThan(0);
@@ -232,11 +231,8 @@ describe("woo-shipping-bridge-and-taxjar · pallet math + quote", () => {
     expect(ltl.label).toContain("Liftgate");
 
     const scottsdale = quote.rates.find((r) => r.id === RATE_ID_PICKUP_SCOTTSDALE)!;
-    const solana = quote.rates.find((r) => r.id === RATE_ID_PICKUP_SOLANA)!;
     expect(scottsdale.cost).toBe(0);
     expect(scottsdale.taxable).toBe(false);
-    expect(solana.cost).toBe(0);
-    expect(solana.taxable).toBe(false);
 
     const expected = computeFallbackLtlRate({
       state: "NY",
@@ -244,6 +240,39 @@ describe("woo-shipping-bridge-and-taxjar · pallet math + quote", () => {
       totalWeightLbs: quote.palletSummary.totalWeightLbs,
     });
     expect(ltl.cost).toBe(expected.cost);
+  });
+
+  it("includes Solana Beach pickup when allowSolanaBeachPickup=true", async () => {
+    const dimMap = new Map<string, CatalogDimRow>([
+      ["FIN-SOFA-84", dim("FIN-SOFA-84", 84, 36, 32, 140)],
+    ]);
+    const quote = await buildWooCheckoutQuote(
+      {
+        destination: { postcode: "10001", state: "NY", city: "New York", residential: true },
+        items: [{ sku: "FIN-SOFA-84", quantity: 1 }],
+      },
+      {
+        resolveAliases: async (skus) => {
+          const m = new Map<string, string>();
+          for (const s of skus) m.set(s, s);
+          return m;
+        },
+        loadDims: async () => dimMap,
+        forceFallback: true,
+        originZip: "85043",
+        allowSolanaBeachPickup: true,
+      },
+    );
+    expect(quote.rates.map((r) => r.id)).toEqual(
+      expect.arrayContaining([
+        RATE_ID_FEDEX_LTL,
+        RATE_ID_PICKUP_SCOTTSDALE,
+        RATE_ID_PICKUP_SOLANA,
+      ]),
+    );
+    const solana = quote.rates.find((r) => r.id === RATE_ID_PICKUP_SOLANA)!;
+    expect(solana.cost).toBe(0);
+    expect(solana.taxable).toBe(false);
   });
 
   it("parseQuoteRequest validates destination.postcode + items", () => {

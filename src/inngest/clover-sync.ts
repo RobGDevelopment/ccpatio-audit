@@ -5,6 +5,10 @@ import { getDb } from "@/server/db/client";
 import { pos_receipts, sku_mappings } from "@/server/db/schema";
 import { eq } from "drizzle-orm";
 import { canPostToQbo } from "@/server/pipeline/ledger-mode";
+import {
+  isSolanaBeachExcluded,
+  solanaBeachSkipped,
+} from "@/server/ledger/solana-beach-exclusion";
 
 const WOO_GATEWAY_ORDER_RE =
   /\bwoo(?:commerce)?[-\s#:]*\d+|\bccpatio\.com\b|\bccpatiodev\d*\.primeview\.com\b/i;
@@ -58,6 +62,19 @@ export async function runCloverPaymentSync({
     // Step 2: Translate + deduplicate WooCommerce gateway orders / non-POS payments cleanly.
     const translation = await step.run("translate-line-items", async () => {
       const orderRecord = (cloverOrder ?? {}) as Record<string, unknown>;
+      // Arizona single-realm boundary: Solana Beach Clover terminal never posts to AZ QBO.
+      if (
+        isSolanaBeachExcluded({
+          cloverMerchantId: merchantId,
+        })
+      ) {
+        const skip = solanaBeachSkipped();
+        return {
+          skipped: true as const,
+          reason: skip.reason,
+          items: [] as Array<{ qboItemId: string; name: string; price: number; qty: number }>,
+        };
+      }
       if (isWooCommerceCloverOrder(orderRecord)) {
         return {
           skipped: true as const,

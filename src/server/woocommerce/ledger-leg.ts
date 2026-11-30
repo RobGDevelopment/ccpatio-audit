@@ -41,6 +41,10 @@ import {
   extractTaxJarTelemetry,
   type TaxJarOrderTelemetry,
 } from "@/server/woocommerce/taxjar-passthrough";
+import {
+  isSolanaBeachExcluded,
+  solanaBeachSkipped,
+} from "@/server/ledger/solana-beach-exclusion";
 
 export const WOO_LEDGER_DRY_RUN_STEP = "ledger_dry_run";
 export const WOO_LEDGER_AWAITING_STEP = "awaiting_ledger_step_8";
@@ -50,6 +54,8 @@ export const WOO_LEDGER_STAGED_STEP = "ledger_staged_for_qbo";
 export const WOO_LEDGER_POSTED_STEP = "ledger_posted_to_qbo";
 /** Terminal step when Step 8 caught a QBO/config issue and queued `ledger_triage` without failing the Katana saga. */
 export const WOO_LEDGER_TRIAGED_STEP = "ledger_triaged_for_qbo";
+/** Terminal step when Solana Beach is hard-excluded from Arizona QBO (separate books). */
+export const WOO_LEDGER_SOLANA_SKIPPED_STEP = "ledger_skipped_solana_beach";
 export const WOO_POS_MERCHANT_ID = "woocommerce";
 
 export type WooLedgerOrderInput = {
@@ -68,6 +74,12 @@ export type WooLedgerOrderInput = {
     first_name?: string | null;
     last_name?: string | null;
   } | null;
+  shipping_lines?: ReadonlyArray<{
+    method_id?: string | null;
+    method_title?: string | null;
+    instance_id?: string | null;
+    [key: string]: unknown;
+  }> | null | unknown[];
   line_items?: ReadonlyArray<{
     id?: number | string | null;
     sku?: string | null;
@@ -120,11 +132,14 @@ export type WooLedgerLegResult = {
     | typeof WOO_LEDGER_AWAITING_STEP
     | typeof WOO_LEDGER_STAGED_STEP
     | typeof WOO_LEDGER_POSTED_STEP
-    | typeof WOO_LEDGER_TRIAGED_STEP;
+    | typeof WOO_LEDGER_TRIAGED_STEP
+    | typeof WOO_LEDGER_SOLANA_SKIPPED_STEP;
   qboJournalEntryId?: string | null;
   triageReason?: LedgerTriageReason | null;
   /** Staged QBO tax pass-through (proves TaxJar totals; never recalculated). */
   qboTaxPassthrough?: ReturnType<typeof buildQboTaxPassthroughPayload>;
+  /** Present when Arizona QBO posting was cleanly bypassed for Solana Beach. */
+  skipped?: "solana_beach_separate_books";
 };
 
 function sanitizeWooPaymentId(rawTxId: string | null | undefined, orderId: string): string {
@@ -288,6 +303,48 @@ export async function runWooLedgerLeg(input: {
   const telemetry =
     input.taxjarTelemetry ?? extractTaxJarTelemetry(input.order);
   const qboTaxPassthrough = buildQboTaxPassthroughPayload(telemetry);
+
+  // Arizona single-realm boundary: Solana Beach pickup / books never touch AZ QBO.
+  const shippingLinesForExclusion = Array.isArray(input.order.shipping_lines)
+    ? input.order.shipping_lines.map((line) => {
+        const row = (line ?? {}) as {
+          method_id?: string | null;
+          method_title?: string | null;
+          instance_id?: string | null;
+        };
+        return {
+          method_id: row.method_id ?? null,
+          method_title: row.method_title ?? null,
+          instance_id: row.instance_id ?? null,
+        };
+      })
+    : null;
+  if (
+    isSolanaBeachExcluded({
+      shippingLines: shippingLinesForExclusion,
+    })
+  ) {
+    const skip = solanaBeachSkipped();
+    console.log(
+      JSON.stringify({
+        tag: "ledger-solana-beach-excluded",
+        fn: "woo-order-saga",
+        orderId,
+        orderNo: input.orderNo,
+        ...skip,
+      }),
+    );
+    await store.setStatus(WOO_SAGA_TYPE, orderId, "COMPLETED", {
+      currentStep: WOO_LEDGER_SOLANA_SKIPPED_STEP,
+    });
+    return {
+      mode,
+      dryRun: mode !== "live",
+      marker: WOO_LEDGER_SOLANA_SKIPPED_STEP,
+      qboTaxPassthrough,
+      skipped: skip.reason,
+    };
+  }
 
   // Fail closed: anything that is not exactly "live" is a dry run.
   if (mode !== "live") {

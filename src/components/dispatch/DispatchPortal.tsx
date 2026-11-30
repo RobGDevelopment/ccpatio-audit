@@ -20,9 +20,16 @@ import {
   type QuotingProduct,
 } from "@/server/actions/logistics";
 import type {
+  FulfillmentCarrierMode,
   FulfillmentMethod,
   FulfillmentOption,
   FulfillmentPlan,
+} from "@/types/freight";
+import {
+  applyFulfillmentCarrierModeOverride,
+  DEFAULT_FULFILLMENT_CARRIER_MODE,
+  defaultFulfillmentCarrierMode,
+  dollarsToShippingCents,
 } from "@/types/freight";
 
 const PRODUCT_MATCH_LIMIT = 40;
@@ -201,6 +208,11 @@ export function DispatchPortal() {
   const [quote, setQuote] = useState<QuoteState>({ status: "idle" });
   const [selectedLtlCarrierId, setSelectedLtlCarrierId] = useState<number | null>(null);
   const [selectedFleetMethod, setSelectedFleetMethod] = useState<FulfillmentMethod | null>(null);
+  const [fulfillmentCarrierMode, setFulfillmentCarrierMode] = useState<FulfillmentCarrierMode>(
+    DEFAULT_FULFILLMENT_CARRIER_MODE,
+  );
+  const [shippingAmountCents, setShippingAmountCents] = useState(0);
+  const [dispatchAdjInput, setDispatchAdjInput] = useState("");
   const [handoffError, setHandoffError] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
   const [handoffPending, startHandoff] = useTransition();
@@ -322,7 +334,22 @@ export function DispatchPortal() {
         } else {
           setSelectedLtlCarrierId(null);
         }
-        setSelectedFleetMethod(defaultFleetMethod(plan));
+        const fleetDefault = defaultFleetMethod(plan);
+        setSelectedFleetMethod(fleetDefault);
+        const seedMethod =
+          fleetDefault ?? (ltlOpt ? ("PRIORITY1_LTL" as const) : null);
+        const seedMode = defaultFulfillmentCarrierMode(seedMethod);
+        setFulfillmentCarrierMode(seedMode);
+        const seedUsd =
+          (fleetDefault
+            ? optionFor(plan, fleetDefault)?.priceUsd
+            : ltlOpt?.carriers?.[0]?.customerTotalUsd) ?? 0;
+        setShippingAmountCents(
+          Number.isFinite(seedUsd) && seedUsd != null
+            ? dollarsToShippingCents(seedUsd)
+            : 0,
+        );
+        setDispatchAdjInput("");
         setHandoffError(null);
         setQuote({ status: "quoted", plan, miles, route: null });
       } catch (error) {
@@ -360,11 +387,52 @@ export function DispatchPortal() {
     );
   }
 
+  function setCarrierMode(next: FulfillmentCarrierMode) {
+    const adjRaw = dispatchAdjInput.trim();
+    const adjCents =
+      adjRaw === ""
+        ? null
+        : (() => {
+            const n = Number(adjRaw);
+            if (!Number.isFinite(n) || n < 0) return null;
+            return dollarsToShippingCents(n);
+          })();
+    const routed = applyFulfillmentCarrierModeOverride({
+      current: {
+        fulfillmentCarrierMode,
+        shippingAmountCents,
+      },
+      nextMode: next,
+      dispatchShippingAdjustmentCents: adjCents,
+    });
+    setFulfillmentCarrierMode(routed.fulfillmentCarrierMode);
+    setShippingAmountCents(routed.shippingAmountCents);
+  }
+
   function addToEstimate(method: FulfillmentMethod, label: string, freightUsd: number) {
     if (quote.status !== "quoted") return;
     setHandoffError(null);
     const miles = quote.miles;
     const zip = destZip.trim();
+    const quotedCents = dollarsToShippingCents(freightUsd);
+    // Preserve customer-quoted cents unless an optional dispatch adjustment was entered.
+    const adjRaw = dispatchAdjInput.trim();
+    const adjCents =
+      adjRaw === ""
+        ? null
+        : (() => {
+            const n = Number(adjRaw);
+            if (!Number.isFinite(n) || n < 0) return null;
+            return dollarsToShippingCents(n);
+          })();
+    const routed = applyFulfillmentCarrierModeOverride({
+      current: {
+        fulfillmentCarrierMode: defaultFulfillmentCarrierMode(method),
+        shippingAmountCents: quotedCents,
+      },
+      nextMode: fulfillmentCarrierMode,
+      dispatchShippingAdjustmentCents: adjCents,
+    });
     startHandoff(async () => {
       try {
         const actor = readActorFromHref(window.location.href);
@@ -374,7 +442,9 @@ export function DispatchPortal() {
           distanceMiles: miles,
           method,
           label,
-          freightUsd,
+          freightUsd: routed.shippingAmountCents / 100,
+          fulfillmentCarrierMode: routed.fulfillmentCarrierMode,
+          shippingAmountCents: routed.shippingAmountCents,
           variantSkus: lines.map((row) => row.variantSku),
           ghlUserId: actor.ghlUserId,
           ghlUserEmail: actor.ghlUserEmail,
@@ -730,6 +800,61 @@ export function DispatchPortal() {
                 <li key={option.method}>{stripMocked(option.summary)}</li>
               ))}
             </ul>
+
+            <div
+              className="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-3"
+              data-testid="dispatch-carrier-mode"
+            >
+              <p className="text-sm font-medium text-slate-900">
+                Post-quote fulfillment routing
+              </p>
+              <p className="text-xs text-slate-600">
+                Customer shipping stays at{" "}
+                <span className="font-semibold text-slate-900">
+                  {money(shippingAmountCents / 100)}
+                </span>
+                . Switch to Factory Delivery Team to capture the shipping margin on Arizona books.
+              </p>
+              <div className="grid gap-2 sm:grid-cols-2">
+                <button
+                  type="button"
+                  data-testid="dispatch-carrier-mode-fedex"
+                  onClick={() => setCarrierMode("FEDEX_LTL")}
+                  className={`rounded-xl border px-3 py-2 text-left text-sm font-semibold transition ${
+                    fulfillmentCarrierMode === "FEDEX_LTL"
+                      ? "border-sky-600 bg-sky-50 text-sky-950 ring-1 ring-sky-600"
+                      : "border-slate-200 bg-white text-slate-800 hover:border-slate-300"
+                  }`}
+                >
+                  FedEx LTL
+                </button>
+                <button
+                  type="button"
+                  data-testid="dispatch-carrier-mode-factory"
+                  onClick={() => setCarrierMode("FACTORY_DELIVERY_TEAM")}
+                  className={`rounded-xl border px-3 py-2 text-left text-sm font-semibold transition ${
+                    fulfillmentCarrierMode === "FACTORY_DELIVERY_TEAM"
+                      ? "border-emerald-600 bg-emerald-50 text-emerald-950 ring-1 ring-emerald-600"
+                      : "border-slate-200 bg-white text-slate-800 hover:border-slate-300"
+                  }`}
+                >
+                  Factory Delivery Team
+                </button>
+              </div>
+              <label className="block text-[11px] font-semibold uppercase tracking-wide text-slate-600">
+                Optional dispatch shipping adjustment (USD)
+                <input
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  value={dispatchAdjInput}
+                  onChange={(e) => setDispatchAdjInput(e.target.value)}
+                  data-testid="dispatch-shipping-adjustment"
+                  placeholder="Leave blank to keep quoted cents"
+                  className="mt-1 block w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 font-mono text-xs text-slate-900"
+                />
+              </label>
+            </div>
 
             {local && local.priceUsd != null ? (
               <RouteButton

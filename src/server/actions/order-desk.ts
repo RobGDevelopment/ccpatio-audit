@@ -155,6 +155,8 @@ export async function createDispatchEstimate(input: {
   method: FulfillmentMethod;
   label: string;
   freightUsd: number;
+  fulfillmentCarrierMode?: import("@/types/freight").FulfillmentCarrierMode;
+  shippingAmountCents?: number;
   variantSkus?: readonly string[];
   ghlUserId?: string | null;
   ghlUserEmail?: string | null;
@@ -205,6 +207,8 @@ export async function createDispatchEstimate(input: {
       method: input.method,
       label,
       freightUsd: input.freightUsd,
+      fulfillmentCarrierMode: input.fulfillmentCarrierMode,
+      shippingAmountCents: input.shippingAmountCents,
     });
     if (!stamped.ok) return stamped;
     revalidateQuoteSurfaces();
@@ -218,6 +222,8 @@ export async function createDispatchEstimate(input: {
     method: input.method,
     label,
     freightUsd: input.freightUsd,
+    fulfillmentCarrierMode: input.fulfillmentCarrierMode,
+    shippingAmountCents: input.shippingAmountCents,
     variantSkus: input.variantSkus ?? [],
   });
   if (!created.ok) return created;

@@ -71,8 +71,9 @@ test.describe("woo-shipping-bridge-and-taxjar", () => {
     await expect(
       page.getByTestId("portal-shipping-taxjar-rate-ccpatio_pickup_scottsdale"),
     ).toBeVisible();
+    // allowSolanaBeachPickup defaults false — Solana Beach must not appear unless toggled on.
     await expect(
       page.getByTestId("portal-shipping-taxjar-rate-ccpatio_pickup_solana"),
-    ).toBeVisible();
+    ).toHaveCount(0);
   });
 });

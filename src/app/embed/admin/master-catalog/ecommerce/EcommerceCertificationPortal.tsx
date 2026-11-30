@@ -89,11 +89,15 @@ import {
   saveWooConnectionConfigAction,
   getPartnerPortalPolicyAction,
   savePartnerPortalPolicyAction,
+  getShippingPickupPolicyAction,
+  saveShippingPickupPolicyAction,
+  seedArizonaGaapLedgerAction,
   getExecutiveStackHealthAction,
 } from "../actions";
 import ActionGuideTooltip from "@/components/ui/ActionGuideTooltip";
 import type { MaskedWooConnectionStatus } from "@/server/woocommerce/woo-credentials-store";
 import type { PartnerPortalPolicy } from "@/server/ecommerce/partner-portal-access";
+import type { ShippingPickupPolicy } from "@/server/ecommerce/shipping-pickup-policy";
 import {
   STOREFRONT_ADDON_ARCHETYPES,
   type StorefrontAddonView,
@@ -858,6 +862,11 @@ export default function EcommerceCertificationPortal({
   const [domainsInput, setDomainsInput] = useState("primeview.com, ccpatio.com");
   const [emailsInput, setEmailsInput] = useState("");
   const [policySaving, setPolicySaving] = useState(false);
+  const [shippingPickupPolicy, setShippingPickupPolicy] =
+    useState<ShippingPickupPolicy | null>(null);
+  const [shippingPickupSaving, setShippingPickupSaving] = useState(false);
+  const [gaapSeedBusy, setGaapSeedBusy] = useState(false);
+  const [gaapSeedNote, setGaapSeedNote] = useState<string | null>(null);
   const [webhookUrl, setWebhookUrl] = useState("https://hub.ccpatio.com/api/webhooks/woocommerce");
   const [dryRunJson, setDryRunJson] = useState<string | null>(null);
   const [addErrors, setAddErrors] = useState<Partial<Record<FinishAssetCategory, string>>>({});
@@ -978,6 +987,10 @@ export default function EcommerceCertificationPortal({
         setPartnerHandoffUrl(res.handoffUrl);
         setDomainsInput(res.policy.allowedDomains.join(", "));
         setEmailsInput(res.policy.allowedEmails.join(", "));
+      });
+      void getShippingPickupPolicyAction(embedToken).then((res) => {
+        if (!res.ok) return;
+        setShippingPickupPolicy(res.policy);
       });
     }
   }, [tab, runWooProbe, embedToken, isPartnerLinkSession]);
@@ -3302,6 +3315,95 @@ export default function EcommerceCertificationPortal({
               embedToken={embedToken}
               onToast={onToast}
             />
+            {!isPartnerLinkSession ? (
+              <div
+                className="mb-4 rounded-xl border border-slate-200 bg-white p-4"
+                data-testid="solana-beach-pickup-policy-card"
+              >
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div>
+                    <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                      Showroom Pickup Policy
+                    </p>
+                    <h3 className="mt-1 text-sm font-semibold text-slate-900">
+                      Solana Beach Showroom Pickup (312 S. Cedros Ave)
+                    </h3>
+                    <p className="mt-1 max-w-xl text-xs text-slate-600">
+                      Default off. When disabled, checkout quotes FedEx LTL + Scottsdale
+                      pickup only. Solana Beach orders always stay off Arizona QBO books.
+                    </p>
+                  </div>
+                  <ActionGuideTooltip
+                    what="Toggles whether WooCommerce checkout may offer $0 Solana Beach showroom pickup."
+                    when="Only when Solana Beach is actively taking e-commerce pickup orders."
+                    expected="Persists allowSolanaBeachPickup and immediately changes /api/shipping/quote rates."
+                  >
+                    <button
+                      type="button"
+                      data-testid="solana-beach-pickup-toggle"
+                      disabled={shippingPickupSaving}
+                      onClick={async () => {
+                        const next = !(shippingPickupPolicy?.allowSolanaBeachPickup ?? false);
+                        setShippingPickupSaving(true);
+                        const res = await saveShippingPickupPolicyAction({
+                          allowSolanaBeachPickup: next,
+                          embedToken,
+                        });
+                        setShippingPickupSaving(false);
+                        if (!res.ok) {
+                          onToast(res.error);
+                          return;
+                        }
+                        setShippingPickupPolicy(res.policy);
+                        onToast(
+                          res.policy.allowSolanaBeachPickup
+                            ? "Solana Beach Pickup: Enabled"
+                            : "Solana Beach Pickup: Disabled",
+                        );
+                      }}
+                      className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-semibold disabled:opacity-50 ${
+                        shippingPickupPolicy?.allowSolanaBeachPickup
+                          ? "border-emerald-300 bg-emerald-50 text-emerald-900 hover:bg-emerald-100"
+                          : "border-slate-300 bg-slate-50 text-slate-800 hover:bg-slate-100"
+                      }`}
+                    >
+                      {shippingPickupPolicy?.allowSolanaBeachPickup
+                        ? "Solana Pickup: On"
+                        : "Solana Pickup: Off"}
+                    </button>
+                  </ActionGuideTooltip>
+                </div>
+                <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-slate-100 pt-3">
+                  <button
+                    type="button"
+                    data-testid="seed-arizona-gaap-btn"
+                    disabled={gaapSeedBusy}
+                    onClick={async () => {
+                      setGaapSeedBusy(true);
+                      setGaapSeedNote(null);
+                      const res = await seedArizonaGaapLedgerAction(embedToken);
+                      setGaapSeedBusy(false);
+                      if (!res.ok) {
+                        setGaapSeedNote(res.error);
+                        onToast(res.error);
+                        return;
+                      }
+                      const note = `Seeded ${res.companyName} (${res.realmId}) · created ${res.createdAccountKeys.length} accounts`;
+                      setGaapSeedNote(note);
+                      onToast(note);
+                    }}
+                    className="rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
+                  >
+                    {gaapSeedBusy ? "Seeding Arizona GAAP…" : "Seed Live Arizona QBO GAAP CoA"}
+                  </button>
+                  {gaapSeedNote ? (
+                    <span className="text-xs text-slate-600" data-testid="gaap-seed-note">
+                      {gaapSeedNote}
+                    </span>
+                  ) : null}
+                </div>
+              </div>
+            ) : null}
             <ShippingTaxjarConsole
               testIdPrefix="portal-shipping-taxjar"
               partnerToken={partnerToken}

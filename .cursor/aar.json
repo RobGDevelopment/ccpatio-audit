@@ -1,44 +1,74 @@
 {
-  "phase_id": "hotfix-live-connection-status-pills-qbo-fedex-woo",
+  "phase_id": "phase-arizona-gaap-solana-pickup-factory-delivery",
   "base_ref": "HEAD",
-  "blast_radius": 17,
+  "blast_radius": 24,
   "counts": {
-    "files": 17,
-    "tracked": 14,
-    "untracked": 3,
-    "insertions": 513,
-    "deletions": 105
+    "files": 24,
+    "tracked": 17,
+    "untracked": 7,
+    "insertions": 785,
+    "deletions": 38
   },
   "files": [
     {
       "status": "??",
-      "path": "src/server/ecommerce/fedex-ltl-connection-status.ts",
+      "path": "src/server/ecommerce/shipping-pickup-policy.ts",
       "insertions": 0,
       "deletions": 0
     },
     {
       "status": "??",
-      "path": "src/server/ecommerce/fedex-ltl-quote-probe.ts",
+      "path": "src/server/ledger/arizona-gaap-accounts.ts",
       "insertions": 0,
       "deletions": 0
     },
     {
       "status": "??",
-      "path": "tests/stack-live-connection-status-pills.test.ts",
+      "path": "src/server/ledger/arizona-gaap-config.ts",
+      "insertions": 0,
+      "deletions": 0
+    },
+    {
+      "status": "??",
+      "path": "src/server/ledger/arizona-gaap-seed.ts",
+      "insertions": 0,
+      "deletions": 0
+    },
+    {
+      "status": "??",
+      "path": "src/server/ledger/asc606-handlers.ts",
+      "insertions": 0,
+      "deletions": 0
+    },
+    {
+      "status": "??",
+      "path": "src/server/ledger/solana-beach-exclusion.ts",
+      "insertions": 0,
+      "deletions": 0
+    },
+    {
+      "status": "??",
+      "path": "tests/arizona-gaap-asc606-solana-pickup.test.ts",
       "insertions": 0,
       "deletions": 0
     },
     {
       "status": "M",
       "path": ".cursor/phase.lock",
-      "insertions": 13,
-      "deletions": 44
+      "insertions": 21,
+      "deletions": 14
     },
     {
       "status": "M",
       "path": ".cursor/session-stamp.json",
       "insertions": 2,
       "deletions": 2
+    },
+    {
+      "status": "M",
+      "path": "package.json",
+      "insertions": 1,
+      "deletions": 1
     },
     {
       "status": "M",
@@ -49,75 +79,91 @@
     {
       "status": "M",
       "path": "src/app/embed/admin/master-catalog/actions.ts",
-      "insertions": 48,
-      "deletions": 23
-    },
-    {
-      "status": "M",
-      "path": "src/app/embed/admin/master-catalog/ecommerce/EcommerceCertificationPortal.tsx",
-      "insertions": 2,
-      "deletions": 2
-    },
-    {
-      "status": "M",
-      "path": "src/app/embed/admin/master-catalog/ecommerce/ExecutiveStackHealthStrip.tsx",
-      "insertions": 16,
-      "deletions": 5
-    },
-    {
-      "status": "M",
-      "path": "src/lib/freight/fedex-freight.ts",
-      "insertions": 188,
-      "deletions": 9
-    },
-    {
-      "status": "M",
-      "path": "src/server/ecommerce/executive-stack-health.ts",
-      "insertions": 6,
-      "deletions": 1
-    },
-    {
-      "status": "M",
-      "path": "src/server/ecommerce/freight-dims-census.ts",
-      "insertions": 32,
+      "insertions": 108,
       "deletions": 0
     },
     {
       "status": "M",
-      "path": "src/server/shipping/woo-checkout-quote.ts",
-      "insertions": 20,
-      "deletions": 5
+      "path": "src/app/embed/admin/master-catalog/ecommerce/EcommerceCertificationPortal.tsx",
+      "insertions": 102,
+      "deletions": 0
     },
     {
       "status": "M",
-      "path": "tests/phase13-fedex-freight.test.ts",
-      "insertions": 66,
-      "deletions": 14
+      "path": "src/components/dispatch/DispatchPortal.tsx",
+      "insertions": 127,
+      "deletions": 2
     },
     {
       "status": "M",
-      "path": "tests/stack-live-sync-qbo-dlq.test.ts",
+      "path": "src/inngest/clover-sync.ts",
       "insertions": 17,
       "deletions": 0
     },
     {
       "status": "M",
-      "path": "tests/strike-m1-5-qbo-diagnostics-and-families-ux.test.ts",
-      "insertions": 97,
+      "path": "src/server/actions/order-desk.ts",
+      "insertions": 6,
       "deletions": 0
     },
     {
       "status": "M",
-      "path": "tests/woo-shipping-bridge-and-taxjar.test.ts",
-      "insertions": 2,
+      "path": "src/server/freight/fulfillment.ts",
+      "insertions": 12,
       "deletions": 0
+    },
+    {
+      "status": "M",
+      "path": "src/server/integrations/qbo/client.ts",
+      "insertions": 114,
+      "deletions": 0
+    },
+    {
+      "status": "M",
+      "path": "src/server/quotes/draft.ts",
+      "insertions": 42,
+      "deletions": 0
+    },
+    {
+      "status": "M",
+      "path": "src/server/shipping/woo-checkout-quote.ts",
+      "insertions": 39,
+      "deletions": 6
+    },
+    {
+      "status": "M",
+      "path": "src/server/woocommerce/ledger-leg.ts",
+      "insertions": 58,
+      "deletions": 1
+    },
+    {
+      "status": "M",
+      "path": "src/types/freight.ts",
+      "insertions": 90,
+      "deletions": 0
+    },
+    {
+      "status": "M",
+      "path": "tests/e2e/woo-shipping-bridge-and-taxjar.spec.ts",
+      "insertions": 2,
+      "deletions": 1
+    },
+    {
+      "status": "M",
+      "path": "tests/woo-shipping-bridge-and-taxjar.test.ts",
+      "insertions": 40,
+      "deletions": 11
     }
   ],
   "untracked": [
-    "src/server/ecommerce/fedex-ltl-connection-status.ts",
-    "src/server/ecommerce/fedex-ltl-quote-probe.ts",
-    "tests/stack-live-connection-status-pills.test.ts"
+    "src/server/ecommerce/shipping-pickup-policy.ts",
+    "src/server/ledger/arizona-gaap-accounts.ts",
+    "src/server/ledger/arizona-gaap-config.ts",
+    "src/server/ledger/arizona-gaap-seed.ts",
+    "src/server/ledger/asc606-handlers.ts",
+    "src/server/ledger/solana-beach-exclusion.ts",
+    "tests/arizona-gaap-asc606-solana-pickup.test.ts"
   ],
-  "file_list_sha256": "c4438d267cb0960f2620eb4b2a5e5b44c70d96e7afae647825041f10917b49f9",
+  "file_list_sha256": "0a6e9aa42f29c707bf34491469b44188c77cf71764420e900fcaf2aea55a1192",
   "notes": "hotfix-wp-plugin-v153-never-parent-variations: filter -PARENT from pull-feed variations; WP plugin skip+cleanup orphan -PARENT product_variation; bump 1.5.2->1.5.3; strike-m1 vitest+tsc+lint+qa:phase1-build 0."
 }

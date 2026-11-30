@@ -210,6 +210,120 @@ export async function fetchQboChartOfAccounts(): Promise<QboAccountSummary[]> {
     }));
 }
 
+export type QboClassSummary = {
+  id: string;
+  name: string;
+  fullyQualifiedName: string | null;
+  active: boolean;
+};
+
+/** Read-only Class query (for Factory Delivery P&L tagging). */
+export async function fetchQboClasses(): Promise<QboClassSummary[]> {
+  const realmId = await getActiveRealmId();
+  const query =
+    "SELECT Id, Name, FullyQualifiedName, Active FROM Class WHERE Active = true MAXRESULTS 200";
+  const res = (await qboFetch(
+    `/v3/company/${encodeURIComponent(realmId)}/query?query=${encodeURIComponent(query)}&minorversion=75`,
+    { method: "GET" },
+  )) as {
+    QueryResponse?: {
+      Class?: Array<{
+        Id?: string;
+        Name?: string;
+        FullyQualifiedName?: string;
+        Active?: boolean;
+      }>;
+    };
+  };
+  const rows = Array.isArray(res?.QueryResponse?.Class) ? res.QueryResponse.Class : [];
+  return rows
+    .filter((c) => typeof c?.Id === "string" && /^\d+$/.test(c.Id.trim()))
+    .map((c) => ({
+      id: c.Id!.trim(),
+      name: typeof c.Name === "string" ? c.Name.trim() : "",
+      fullyQualifiedName:
+        typeof c.FullyQualifiedName === "string" ? c.FullyQualifiedName.trim() : null,
+      active: c.Active !== false,
+    }));
+}
+
+/**
+ * Create a QBO Account. Idempotent callers must match-or-create; this only POSTs.
+ * Read/create is allowed even when ledger mode is log (CoA seed does not post capital events).
+ */
+export async function createQboAccount(input: {
+  name: string;
+  accountType: string;
+  accountSubType: string;
+}): Promise<QboAccountSummary> {
+  const name = input.name.trim();
+  if (!name) throw new QboConfigError("Account Name is required.");
+  const realmId = await getActiveRealmId();
+  const res = (await qboFetch(
+    `/v3/company/${encodeURIComponent(realmId)}/account?minorversion=75`,
+    {
+      method: "POST",
+      body: JSON.stringify({
+        Name: name.slice(0, 100),
+        AccountType: input.accountType,
+        AccountSubType: input.accountSubType,
+      }),
+    },
+  )) as {
+    Account?: {
+      Id?: string;
+      Name?: string;
+      FullyQualifiedName?: string;
+      AccountType?: string;
+      AccountSubType?: string;
+      Active?: boolean;
+    };
+  };
+  const id = res?.Account?.Id?.trim() ?? "";
+  if (!/^\d+$/.test(id)) {
+    throw new Error(`QBO Account create returned no numeric Id for "${name}".`);
+  }
+  return {
+    id,
+    name: res.Account?.Name?.trim() || name,
+    fullyQualifiedName: res.Account?.FullyQualifiedName?.trim() || null,
+    accountType: res.Account?.AccountType?.trim() || input.accountType,
+    accountSubType: res.Account?.AccountSubType?.trim() || input.accountSubType,
+    active: res.Account?.Active !== false,
+  };
+}
+
+/** Create a Class when tracking is enabled and the named class is missing. */
+export async function createQboClass(name: string): Promise<QboClassSummary> {
+  const clean = name.trim();
+  if (!clean) throw new QboConfigError("Class Name is required.");
+  const realmId = await getActiveRealmId();
+  const res = (await qboFetch(
+    `/v3/company/${encodeURIComponent(realmId)}/class?minorversion=75`,
+    {
+      method: "POST",
+      body: JSON.stringify({ Name: clean.slice(0, 100) }),
+    },
+  )) as {
+    Class?: {
+      Id?: string;
+      Name?: string;
+      FullyQualifiedName?: string;
+      Active?: boolean;
+    };
+  };
+  const id = res?.Class?.Id?.trim() ?? "";
+  if (!/^\d+$/.test(id)) {
+    throw new Error(`QBO Class create returned no numeric Id for "${clean}".`);
+  }
+  return {
+    id,
+    name: res.Class?.Name?.trim() || clean,
+    fullyQualifiedName: res.Class?.FullyQualifiedName?.trim() || null,
+    active: res.Class?.Active !== false,
+  };
+}
+
 export function pickDepositAccountsFromChart(
   accounts: readonly QboAccountSummary[],
   env: Record<string, string | undefined> = process.env,

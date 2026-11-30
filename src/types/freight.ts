@@ -33,6 +33,96 @@ export type FulfillmentMethod =
   | "PRIORITY1_LTL";
 
 /**
+ * Post-quote fulfillment routing for Arizona books / shipping revenue recognition.
+ * Customer-quoted shipping cents stay intact when switching to Factory Delivery Team.
+ */
+export type FulfillmentCarrierMode = "FEDEX_LTL" | "FACTORY_DELIVERY_TEAM";
+
+export const DEFAULT_FULFILLMENT_CARRIER_MODE: FulfillmentCarrierMode = "FEDEX_LTL";
+
+export function isFulfillmentCarrierMode(value: unknown): value is FulfillmentCarrierMode {
+  return value === "FEDEX_LTL" || value === "FACTORY_DELIVERY_TEAM";
+}
+
+export type FulfillmentCarrierRouting = {
+  fulfillmentCarrierMode: FulfillmentCarrierMode;
+  /** Customer-quoted shipping total preserved across mode switches. */
+  shippingAmountCents: number;
+  /** Optional dispatch manual adjustment (still customer-facing shipping cents). */
+  dispatchShippingAdjustmentCents?: number;
+};
+
+/**
+ * Map a quoted dock method onto the post-quote carrier-mode toggle default.
+ * Fleet / white-glove → FACTORY_DELIVERY_TEAM; LTL / FedEx → FEDEX_LTL.
+ */
+export function defaultFulfillmentCarrierMode(
+  method: FulfillmentMethod | null | undefined,
+): FulfillmentCarrierMode {
+  if (!method) return DEFAULT_FULFILLMENT_CARRIER_MODE;
+  if (method === "PRIORITY1_LTL") return "FEDEX_LTL";
+  if (
+    method === "INTERNAL_FLEET" ||
+    method === "INTERNAL_FLEET_CURBSIDE" ||
+    method === "INTERNAL_FLEET_WHITE_GLOVE" ||
+    method === "INTERNAL_FLEET_FLAT_RATE" ||
+    method === "LOCAL_WHITE_GLOVE"
+  ) {
+    return "FACTORY_DELIVERY_TEAM";
+  }
+  return DEFAULT_FULFILLMENT_CARRIER_MODE;
+}
+
+/**
+ * Post-quote override: elect Factory Delivery Team (or back to FedEx LTL) while
+ * preserving the customer-quoted shipping cents. Optional dispatch adjustment
+ * replaces the preserved total when provided as a non-negative integer.
+ */
+export function applyFulfillmentCarrierModeOverride(input: {
+  current: FulfillmentCarrierRouting;
+  nextMode: FulfillmentCarrierMode;
+  dispatchShippingAdjustmentCents?: number | null;
+}): FulfillmentCarrierRouting {
+  if (!isFulfillmentCarrierMode(input.nextMode)) {
+    throw new TypeError("nextMode must be FEDEX_LTL or FACTORY_DELIVERY_TEAM");
+  }
+  const preserved = input.current.shippingAmountCents;
+  if (typeof preserved !== "number" || !Number.isSafeInteger(preserved) || preserved < 0) {
+    throw new RangeError("shippingAmountCents must be a non-negative safe integer");
+  }
+  const adj = input.dispatchShippingAdjustmentCents;
+  if (adj != null) {
+    if (typeof adj !== "number" || !Number.isSafeInteger(adj) || adj < 0) {
+      throw new RangeError(
+        "dispatchShippingAdjustmentCents must be a non-negative safe integer when set",
+      );
+    }
+    return {
+      fulfillmentCarrierMode: input.nextMode,
+      shippingAmountCents: adj,
+      dispatchShippingAdjustmentCents: adj,
+    };
+  }
+  return {
+    fulfillmentCarrierMode: input.nextMode,
+    shippingAmountCents: preserved,
+    ...(input.current.dispatchShippingAdjustmentCents != null
+      ? {
+          dispatchShippingAdjustmentCents:
+            input.current.dispatchShippingAdjustmentCents,
+        }
+      : {}),
+  };
+}
+
+export function dollarsToShippingCents(usd: number): number {
+  if (!Number.isFinite(usd) || usd < 0) {
+    throw new RangeError("usd must be a finite non-negative number");
+  }
+  return Math.round((usd + Number.EPSILON) * 100);
+}
+
+/**
  * Accessorials we send for residential patio delivery.
  * RESDEL residential, LGDEL liftgate, APPT appointment.
  */

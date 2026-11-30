@@ -346,6 +346,8 @@ export type WalkInDraftInput = {
   method: FulfillmentMethod;
   label: string;
   freightUsd: number;
+  fulfillmentCarrierMode?: import("@/types/freight").FulfillmentCarrierMode;
+  shippingAmountCents?: number;
   variantSkus: readonly string[];
 };
 
@@ -403,6 +405,20 @@ export async function createWalkInDraft(
   });
 
   const freight = moneyText(input.freightUsd);
+  const {
+    defaultFulfillmentCarrierMode,
+    dollarsToShippingCents,
+    isFulfillmentCarrierMode,
+  } = await import("@/types/freight");
+  const carrierMode = isFulfillmentCarrierMode(input.fulfillmentCarrierMode)
+    ? input.fulfillmentCarrierMode
+    : defaultFulfillmentCarrierMode(input.method);
+  const shippingAmountCents =
+    typeof input.shippingAmountCents === "number" &&
+    Number.isSafeInteger(input.shippingAmountCents) &&
+    input.shippingAmountCents >= 0
+      ? input.shippingAmountCents
+      : dollarsToShippingCents(input.freightUsd);
   const created = await db.transaction(async (tx) => {
     const [row] = await tx
       .insert(quotes)
@@ -420,6 +436,11 @@ export async function createWalkInDraft(
         freight_total: freight,
         calculated_freight_total: freight,
         selected_carrier_code: input.label,
+        freight_snapshot: {
+          fulfillmentCarrierMode: carrierMode,
+          shippingAmountCents,
+          label: input.label,
+        },
         freight_quoted_at: new Date(),
       })
       .returning({ id: quotes.id });
@@ -455,8 +476,24 @@ export async function stampEstimateFreight(input: {
   method: FreightMethodColumn;
   label: string;
   freightUsd: number;
+  fulfillmentCarrierMode?: import("@/types/freight").FulfillmentCarrierMode;
+  shippingAmountCents?: number;
 }): Promise<{ ok: true; version: number } | { ok: false; error: string }> {
   const freight = moneyText(input.freightUsd);
+  const {
+    defaultFulfillmentCarrierMode,
+    dollarsToShippingCents,
+    isFulfillmentCarrierMode,
+  } = await import("@/types/freight");
+  const mode = isFulfillmentCarrierMode(input.fulfillmentCarrierMode)
+    ? input.fulfillmentCarrierMode
+    : defaultFulfillmentCarrierMode(input.method);
+  const shippingAmountCents =
+    typeof input.shippingAmountCents === "number" &&
+    Number.isSafeInteger(input.shippingAmountCents) &&
+    input.shippingAmountCents >= 0
+      ? input.shippingAmountCents
+      : dollarsToShippingCents(input.freightUsd);
   const [updated] = await getDb()
     .update(quotes)
     .set({
@@ -467,6 +504,11 @@ export async function stampEstimateFreight(input: {
       freight_total: freight,
       calculated_freight_total: freight,
       selected_carrier_code: input.label,
+      freight_snapshot: {
+        fulfillmentCarrierMode: mode,
+        shippingAmountCents,
+        label: input.label,
+      },
       freight_quoted_at: new Date(),
       freight_error: null,
       version: sql`${quotes.version} + 1`,

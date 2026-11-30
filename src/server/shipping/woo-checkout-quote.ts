@@ -315,6 +315,12 @@ export type QuoteCatalogDeps = {
   originZip?: string;
   /** Force fallback (tests). */
   forceFallback?: boolean;
+  /**
+   * Admin toggle for Solana Beach $0 pickup. When omitted, Hub loads the
+   * persisted shipping pickup policy (default false).
+   */
+  allowSolanaBeachPickup?: boolean;
+  loadAllowSolanaBeachPickup?: () => Promise<boolean>;
 };
 
 function round2(n: number): number {
@@ -937,8 +943,15 @@ async function rateFedExOrFallback(input: {
   }
 }
 
-export function buildPickupRates(): ShippingRateOption[] {
-  return [
+export type BuildPickupRatesOptions = {
+  /** Admin Master Catalog toggle. Default false — Solana Beach excluded. */
+  allowSolanaBeachPickup?: boolean;
+};
+
+export function buildPickupRates(
+  options: BuildPickupRatesOptions = {},
+): ShippingRateOption[] {
+  const rates: ShippingRateOption[] = [
     {
       id: RATE_ID_PICKUP_SCOTTSDALE,
       label: RATE_LABEL_PICKUP_SCOTTSDALE,
@@ -948,7 +961,9 @@ export function buildPickupRates(): ShippingRateOption[] {
       estimatedTransitDays: 0,
       meta: { showroom: "scottsdale", address: "15037 N Scottsdale Rd" },
     },
-    {
+  ];
+  if (options.allowSolanaBeachPickup === true) {
+    rates.push({
       id: RATE_ID_PICKUP_SOLANA,
       label: RATE_LABEL_PICKUP_SOLANA,
       cost: 0,
@@ -956,8 +971,9 @@ export function buildPickupRates(): ShippingRateOption[] {
       rateSource: "showroom_pickup",
       estimatedTransitDays: 0,
       meta: { showroom: "solana_beach", address: "312 S. Cedros Ave" },
-    },
-  ];
+    });
+  }
+  return rates;
 }
 
 export async function buildWooCheckoutQuote(
@@ -1000,6 +1016,23 @@ export async function buildWooCheckoutQuote(
   const quoteId = `ccp-ship-${randomUUID()}`;
   const expiresAt = new Date(now() + QUOTE_TTL_MS).toISOString();
 
+  let allowSolanaBeachPickup = deps.allowSolanaBeachPickup === true;
+  if (deps.allowSolanaBeachPickup === undefined) {
+    if (deps.loadAllowSolanaBeachPickup) {
+      allowSolanaBeachPickup = (await deps.loadAllowSolanaBeachPickup()) === true;
+    } else {
+      try {
+        const { loadShippingPickupPolicy } = await import(
+          "@/server/ecommerce/shipping-pickup-policy"
+        );
+        const policy = await loadShippingPickupPolicy();
+        allowSolanaBeachPickup = policy.allowSolanaBeachPickup === true;
+      } catch {
+        allowSolanaBeachPickup = false;
+      }
+    }
+  }
+
   const rates: ShippingRateOption[] = [
     {
       id: RATE_ID_FEDEX_LTL,
@@ -1018,7 +1051,7 @@ export async function buildWooCheckoutQuote(
           : {}),
       },
     },
-    ...buildPickupRates(),
+    ...buildPickupRates({ allowSolanaBeachPickup }),
   ];
 
   return {
