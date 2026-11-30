@@ -1,105 +1,109 @@
 {
-  "phase_id": "ghl-ecom-5-cockpit-lines-progress",
+  "phase_id": "ghl-ecom-8-ops-sop",
   "base_ref": "HEAD",
-  "blast_radius": 13,
+  "blast_radius": 14,
   "counts": {
-    "files": 13,
-    "tracked": 4,
-    "untracked": 9,
-    "insertions": 39,
-    "deletions": 26
+    "files": 14,
+    "tracked": 7,
+    "untracked": 7,
+    "insertions": 358,
+    "deletions": 30
   },
   "files": [
     {
       "status": "??",
-      "path": "src/app/api/embed/orders/route.ts",
+      "path": "docs/sop/GHL_ECOM_LIVE_ORDERS_SOP.md",
       "insertions": 0,
       "deletions": 0
     },
     {
       "status": "??",
-      "path": "src/app/embed/orders/LiveOrdersCockpit.tsx",
+      "path": "src/app/api/embed/orders/fulfillment/route.ts",
       "insertions": 0,
       "deletions": 0
     },
     {
       "status": "??",
-      "path": "src/app/embed/orders/LiveOrdersPortal.tsx",
+      "path": "src/app/api/embed/orders/status-message/route.ts",
       "insertions": 0,
       "deletions": 0
     },
     {
       "status": "??",
-      "path": "src/app/embed/orders/page.tsx",
+      "path": "src/server/ecommerce/ecom-fulfillment-actions.ts",
       "insertions": 0,
       "deletions": 0
     },
     {
       "status": "??",
-      "path": "src/server/ecommerce/live-orders-cockpit.ts",
+      "path": "src/server/ghl/ecom-status-message.ts",
       "insertions": 0,
       "deletions": 0
     },
     {
       "status": "??",
-      "path": "src/server/ecommerce/live-orders-lookup.ts",
+      "path": "tests/ghl-ecom-fulfillment-pickup-gaap.test.ts",
       "insertions": 0,
       "deletions": 0
     },
     {
       "status": "??",
-      "path": "src/server/ecommerce/live-orders-query.ts",
-      "insertions": 0,
-      "deletions": 0
-    },
-    {
-      "status": "??",
-      "path": "tests/ghl-ecom-cockpit-lines-progress.test.ts",
-      "insertions": 0,
-      "deletions": 0
-    },
-    {
-      "status": "??",
-      "path": "tests/ghl-ecom-embed-shell-search.test.ts",
+      "path": "tests/ghl-ecom-status-message.test.ts",
       "insertions": 0,
       "deletions": 0
     },
     {
       "status": "M",
       "path": ".cursor/phase.lock",
-      "insertions": 15,
-      "deletions": 16
+      "insertions": 14,
+      "deletions": 13
+    },
+    {
+      "status": "M",
+      "path": ".cursor/session-stamp.json",
+      "insertions": 2,
+      "deletions": 2
+    },
+    {
+      "status": "M",
+      "path": ".env.example",
+      "insertions": 26,
+      "deletions": 1
     },
     {
       "status": "M",
       "path": "BUILD_PLAN.md",
       "insertions": 11,
-      "deletions": 10
+      "deletions": 12
     },
     {
       "status": "M",
-      "path": "src/server/ecommerce/ecom-order-stage.ts",
-      "insertions": 4,
-      "deletions": 0
+      "path": "src/app/embed/orders/LiveOrdersCockpit.tsx",
+      "insertions": 221,
+      "deletions": 1
     },
     {
       "status": "M",
-      "path": "src/server/ghl/ecom-order-upsert.ts",
-      "insertions": 9,
+      "path": "src/app/embed/orders/LiveOrdersPortal.tsx",
+      "insertions": 10,
+      "deletions": 1
+    },
+    {
+      "status": "M",
+      "path": "src/server/ecommerce/live-orders-cockpit.ts",
+      "insertions": 74,
       "deletions": 0
     }
   ],
   "untracked": [
-    "src/app/api/embed/orders/route.ts",
-    "src/app/embed/orders/LiveOrdersCockpit.tsx",
-    "src/app/embed/orders/LiveOrdersPortal.tsx",
-    "src/app/embed/orders/page.tsx",
-    "src/server/ecommerce/live-orders-cockpit.ts",
-    "src/server/ecommerce/live-orders-lookup.ts",
-    "src/server/ecommerce/live-orders-query.ts",
-    "tests/ghl-ecom-cockpit-lines-progress.test.ts",
-    "tests/ghl-ecom-embed-shell-search.test.ts"
+    "docs/sop/GHL_ECOM_LIVE_ORDERS_SOP.md",
+    "src/app/api/embed/orders/fulfillment/route.ts",
+    "src/app/api/embed/orders/status-message/route.ts",
+    "src/server/ecommerce/ecom-fulfillment-actions.ts",
+    "src/server/ghl/ecom-status-message.ts",
+    "tests/ghl-ecom-fulfillment-pickup-gaap.test.ts",
+    "tests/ghl-ecom-status-message.test.ts"
   ],
-  "file_list_sha256": "6806e6209544d7f1592047b01adc9a64e504c737240979c36776b5100ba9acd8",
+  "file_list_sha256": "f8fa50b45c7ea6a8dc2d3bdc0d9f2ccf0a7678710ed483863a2f30592144cfb3",
   "notes": "hotfix-wp-plugin-v153-never-parent-variations: filter -PARENT from pull-feed variations; WP plugin skip+cleanup orphan -PARENT product_variation; bump 1.5.2->1.5.3; strike-m1 vitest+tsc+lint+qa:phase1-build 0."
 }

@@ -1,27 +1,22 @@
-# BUILD PLAN — ghl-ecom-5-cockpit-lines-progress
+# BUILD PLAN — ops-fedex-ltl-woo-dims-v154
 
 | Meta | Value |
 |---|---|
-| Phase ID | `ghl-ecom-5-cockpit-lines-progress` |
+| Phase ID | `ops-fedex-ltl-woo-dims-v154` |
 | Mode | `edit` |
-| Base | `HEAD` (dirty-base carry of certified `ghl-ecom-4-embed-shell-search`) |
-| Target test | `npx vitest run tests/ghl-ecom-cockpit-lines-progress.test.ts` |
-| Deferred | Packets `ghl-ecom-6` … `ghl-ecom-8` (see `GHL_ECOMMERCE_LIVE_ORDERS_BUILD_PLAN.md`) |
+| Base | `HEAD` (dirty-base: certified ghl-ecom 6–8 + FedEx stash) |
+| Target test | `npx vitest run tests/phase13-fedex-freight.test.ts tests/woo-chunked-variable-sync-and-zip-v13.test.ts` |
 
 ## Goals
 
-1. Right-pane cockpit on `/embed/orders` from `ecommerce_order_mirrors`.
-2. Human CPQ line cards via `line-specs` / `ecommerce-32-finish-roster` display names (never raw option hashes or Katana UI links).
-3. 4-step Phoenix Factory MO stepper from `mo_progress` + `Needs Attention` when `needs_attention_at` is set.
-4. Fulfillment / dispatch badges: `FEDEX_LTL` vs `FACTORY_DELIVERY_TEAM`, Scottsdale vs Solana Beach pickup.
-5. Surface CRM VIP / Trade / swatch badges for finish mismatch checks.
-6. Keep DB lookup in `live-orders-query.ts` (server-only); pure helpers stay client-safe.
-
-## Allowed files
-
-See `.cursor/phase.lock` `allowed_files`. Sync `expected_blast_radius` to audited file count.
+1. Apply `stash@{0}: wip-fedex-ltl-before-ghl-ecom-4` without touching `.env*` secrets files.
+2. Keep `npm run ops:verify-fedex-rate` green (commercial LA lane).
+3. Woo Pull & Sync stamps product **build** L×W×H (e.g. `FIN-TAY-BST-19X23-BAR` → 19×23×30); `/api/shipping/quote` keeps `catalog_ship_profiles` crates.
+4. Bump `ccpatio-hub-shipping` to **v1.5.4**.
+5. Commit certified GHL ecom 6–8 + FedEx + plugin work; deploy Vercel production.
 
 ## Acceptance
 
-- Target Vitest + `tsc --noEmit` + lint + `qa:phase1-build` exit 0
-- QCA `"verdict": "CERTIFIED"` (`audit_exit: 0`)
+- `ops:verify-fedex-rate` PASS
+- Targeted Vitest + `tsc --noEmit` + lint exit 0
+- `vercel deploy --prod --yes`

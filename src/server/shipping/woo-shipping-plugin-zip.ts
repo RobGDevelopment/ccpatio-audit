@@ -135,7 +135,7 @@ export const CCPATIO_HUB_SHIPPING_PHP = `<?php
 /**
  * Plugin Name: CC Patio Hub Shipping
  * Description: Hub freight quotes (POST /api/shipping/quote) + WooCommerce → CC Patio Hub Sync (1-Click Pull) + local 1-Click Auto-Configure Store + APF canonical SKU guard + native Storefront Add-Ons cart pricing.
- * Version: 1.5.3
+ * Version: 1.5.4
  * Author: CC Patio
  * Requires at least: 5.8
  * Requires PHP: 7.4
@@ -630,7 +630,7 @@ function ccpatio_hub_sync_render_page() {
                 if (btn) {
                         btn.addEventListener('click', function () {
                                 btn.disabled = true;
-                                log.textContent = 'Pulling feed from Hub (chunked v1.5.3)…\\n';
+                                log.textContent = 'Pulling feed from Hub (chunked v1.5.4)…\\n';
                                 var phase = 'finishes';
                                 var offset = 0;
                                 var limit = 10;
@@ -1608,19 +1608,30 @@ function ccpatio_hub_pull_sync_ajax() {
                                 $variation->set_manage_stock( false );
                                 $variation->set_stock_status( 'instock' );
                                 $variation->set_backorders( 'no' );
-                                if ( ! empty( $vrow['freight'] ) && is_array( $vrow['freight'] ) ) {
-                                        if ( isset( $vrow['freight']['weightLb'] ) ) {
-                                                $variation->set_weight( (string) $vrow['freight']['weightLb'] );
-                                        }
-                                        if ( isset( $vrow['freight']['lengthIn'] ) ) {
-                                                $variation->set_length( (string) $vrow['freight']['lengthIn'] );
-                                        }
-                                        if ( isset( $vrow['freight']['widthIn'] ) ) {
-                                                $variation->set_width( (string) $vrow['freight']['widthIn'] );
-                                        }
-                                        if ( isset( $vrow['freight']['heightIn'] ) ) {
-                                                $variation->set_height( (string) $vrow['freight']['heightIn'] );
-                                        }
+                                // Woo storefront L×W×H = product BUILD specs (e.g. FIN-TAY-BST-19X23-BAR → 19×23×30).
+                                // Weight prefers freight so shipping class stays LTL; Hub /api/shipping/quote still
+                                // rates from catalog_ship_profiles crates — never from these Woo product dims.
+                                $build_dims = ( ! empty( $vrow['build'] ) && is_array( $vrow['build'] ) ) ? $vrow['build'] : null;
+                                $freight_dims = ( ! empty( $vrow['freight'] ) && is_array( $vrow['freight'] ) ) ? $vrow['freight'] : null;
+                                if ( $freight_dims && isset( $freight_dims['weightLb'] ) && is_numeric( $freight_dims['weightLb'] ) ) {
+                                        $variation->set_weight( (string) $freight_dims['weightLb'] );
+                                } elseif ( $build_dims && isset( $build_dims['netWeightLbs'] ) && is_numeric( $build_dims['netWeightLbs'] ) ) {
+                                        $variation->set_weight( (string) $build_dims['netWeightLbs'] );
+                                }
+                                if ( $build_dims && isset( $build_dims['overallWidthIn'] ) && is_numeric( $build_dims['overallWidthIn'] ) ) {
+                                        $variation->set_length( (string) $build_dims['overallWidthIn'] );
+                                } elseif ( $freight_dims && isset( $freight_dims['lengthIn'] ) && is_numeric( $freight_dims['lengthIn'] ) ) {
+                                        $variation->set_length( (string) $freight_dims['lengthIn'] );
+                                }
+                                if ( $build_dims && isset( $build_dims['overallDepthIn'] ) && is_numeric( $build_dims['overallDepthIn'] ) ) {
+                                        $variation->set_width( (string) $build_dims['overallDepthIn'] );
+                                } elseif ( $freight_dims && isset( $freight_dims['widthIn'] ) && is_numeric( $freight_dims['widthIn'] ) ) {
+                                        $variation->set_width( (string) $freight_dims['widthIn'] );
+                                }
+                                if ( $build_dims && isset( $build_dims['overallHeightIn'] ) && is_numeric( $build_dims['overallHeightIn'] ) ) {
+                                        $variation->set_height( (string) $build_dims['overallHeightIn'] );
+                                } elseif ( $freight_dims && isset( $freight_dims['heightIn'] ) && is_numeric( $freight_dims['heightIn'] ) ) {
+                                        $variation->set_height( (string) $freight_dims['heightIn'] );
                                 }
                                 // Single taxonomy key → term slug only — NEVER dual Select Size + pa_select-size.
                                 $vattrs = array();
@@ -2027,7 +2038,7 @@ function ccpatio_hub_stamp_finish_skus( $item, $cart_item_key, $values, $order )
 }
 
 /**
- * Storefront Add-Ons v1.5.3: Product Picker, Tamper-Proof Cart Data,
+ * Storefront Add-Ons v1.5.4: Product Picker, Tamper-Proof Cart Data,
  * Idempotent Price Calculation, and Cart/Checkout Display.
  */
 add_action( 'woocommerce_before_add_to_cart_button', 'ccpatio_hub_render_storefront_addons', 25 );
@@ -2355,7 +2366,7 @@ Contributors: ccpatio
 Requires at least: 5.8
 Tested up to: 6.7
 Requires PHP: 7.4
-Stable tag: 1.5.3
+Stable tag: 1.5.4
 License: Proprietary
 
 Bridges WooCommerce checkout shipping to Hub Middleware (https://hub.ccpatio.com/api/shipping/quote),
@@ -2363,7 +2374,7 @@ provides WooCommerce → CC Patio Hub Sync (1-Click Pull & Sync), local 1-Click 
 native Optional Add-Ons dynamic cart pricing, and APF → canonical Katana SKU order-meta guard (_ccpatio_cushion_sku / _ccpatio_frame_sku / _ccpatio_tabletop_sku / _ccpatio_addons_selected_json).
 
 == Setup ==
-1. Upload and activate this plugin (v1.5.3) on your WooCommerce store.
+1. Upload and activate this plugin (v1.5.4) on your WooCommerce store.
 2. Activation auto-sets lbs/in/calc_taxes and attaches CC Patio Hub Freight to the US zone when possible.
 3. Authenticated Hub downloads pre-bake Hub URL + shared secret (still editable under WP Admin → WooCommerce → CC Patio Hub Sync).
 4. Click "1-Click Auto-Configure Store Settings, Webhooks, Shipping Zone & TaxJar Flags".
@@ -2443,13 +2454,16 @@ export function hubShippingPhpHasV152VariationFirstArmor(
   return hubShippingPhpHasV153NeverParentVariationsArmor(php);
 }
 
-/** Hotfix v1.5.3: never mint *-PARENT variations + auto-clean orphans. */
+/** Hotfix v1.5.4: never mint *-PARENT variations + auto-clean orphans + build dims on Woo. */
 export function hubShippingPhpHasV153NeverParentVariationsArmor(
   php = CCPATIO_HUB_SHIPPING_PHP,
 ): boolean {
   return (
     hubShippingPhpHasCatalogSyncBridge(php) &&
-    php.includes("Version: 1.5.3") &&
+    php.includes("Version: 1.5.4") &&
+    php.includes("overallWidthIn") &&
+    php.includes("overallDepthIn") &&
+    php.includes("overallHeightIn") &&
     php.includes("ob_start()") &&
     php.includes("ccpatio_hub_resolve_product_id_by_sku") &&
     php.includes("ccpatio_hub_adopt_variable_parent_for_children") &&

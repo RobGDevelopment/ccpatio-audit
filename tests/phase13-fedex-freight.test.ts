@@ -8,6 +8,7 @@ import {
   FEDEX_FREIGHT_RATE_PATH,
   FEDEX_FREIGHT_RATE_PATH_SANDBOX,
   FEDEX_FREIGHT_SANDBOX_AUTH_URL,
+  FEDEX_FREIGHT_DEFAULT_X_CLIENT_ID,
   FedExFreightError,
   FedExFreightNotConfiguredError,
   buildFedExRateRequest,
@@ -20,6 +21,7 @@ import {
   readFedExFreightConfig,
   resetFedExTokenCache,
   resolveFedExFreightEnvironment,
+  resolveFedExFreightXClientId,
   toFedExFreightClass,
   tokenRequestBody,
 } from "@/lib/freight/fedex-freight";
@@ -102,9 +104,28 @@ describe("FedEx Freight configuration", () => {
       "FEDEX_CLIENT_ID",
       "FEDEX_CLIENT_SECRET",
       "FEDEX_FREIGHT_API_BASE",
-      "FEDEX_FREIGHT_ACCOUNT_NUMBER",
+      "FEDEX_ACCOUNT_NUMBER",
     ]);
     expect(fedexFreightConfigGaps(ENV)).toEqual([]);
+  });
+
+  it("accepts FEDEX_ACCOUNT_NUMBER / FEDEX_ENVIRONMENT aliases and FEDEX_X_CLIENT_ID", () => {
+    const cfg = readFedExFreightConfig({
+      FEDEX_CLIENT_ID: "oauth-uuid",
+      FEDEX_CLIENT_SECRET: "secret",
+      FEDEX_ACCOUNT_NUMBER: "202244217",
+      FEDEX_ENVIRONMENT: "production",
+      FEDEX_X_CLIENT_ID: "46ORD19ZL-HXSJJ-FXFCUST-NNEZM",
+    });
+    expect(cfg).toMatchObject({
+      accountNumber: "202244217",
+      environment: "production",
+      authUrl: FEDEX_FREIGHT_PRODUCTION_AUTH_URL,
+      apiBase: FEDEX_FREIGHT_CANONICAL_PRODUCTION_API_BASE,
+      xClientId: "46ORD19ZL-HXSJJ-FXFCUST-NNEZM",
+    });
+    expect(resolveFedExFreightXClientId({})).toBe(FEDEX_FREIGHT_DEFAULT_X_CLIENT_ID);
+    expect(resolveFedExFreightXClientId({ FEDEX_X_CLIENT_ID: "custom-x" })).toBe("custom-x");
   });
 
   it("reads FEDEX_CLIENT_ID / FEDEX_CLIENT_SECRET, with FEDEX_FREIGHT_CLIENT_* as an alias", () => {
@@ -267,6 +288,13 @@ describe("FedEx Freight configuration", () => {
     expect(() => readFedExFreightConfig({ ...ENV, FEDEX_FREIGHT_ACCOUNT_NUMBER: "1234567890" })).toThrow(
       /ACCOUNT_NUMBER/,
     );
+    expect(() =>
+      readFedExFreightConfig({
+        ...ENV,
+        FEDEX_FREIGHT_ACCOUNT_NUMBER: undefined,
+        FEDEX_ACCOUNT_NUMBER: "1234567890",
+      }),
+    ).toThrow(/ACCOUNT_NUMBER/);
   });
 
   it("throws a typed not-configured error and makes no network call", async () => {
@@ -287,7 +315,7 @@ describe("FedEx request mapping", () => {
     expect(() => toFedExFreightClass("42")).toThrow(FedExFreightError);
   });
 
-  it("builds the documented body and rounds billable dimensions up", () => {
+  it("builds shipper/recipient (city+state+postal+country) and rounds billable dimensions up", () => {
     const body = buildFedExRateRequest(INPUT, {
       accountNumber: "123456789",
       serviceType: "FEDEX_FREIGHT_ECONOMY",
@@ -301,18 +329,38 @@ describe("FedEx request mapping", () => {
     expect(fedexFreightCarrierCodes("FEDEX_FREIGHT_PRIORITY")).toEqual(["FXFE"]);
     expect(body.freightRequestedShipment).toMatchObject({
       serviceType: "FEDEX_FREIGHT_ECONOMY",
-      packagingType: "PALLET",
+      packagingType: "YOUR_PACKAGING",
       totalWeight: { value: 562.3, units: "LB" },
-      origin: { address: { postalCode: "85260", countryCode: "US" } },
-      destination: { address: { postalCode: "90005", countryCode: "US" } },
+      shipper: {
+        address: {
+          streetLines: ["PHOENIX FACTORY"],
+          city: "PHOENIX",
+          stateOrProvinceCode: "AZ",
+          postalCode: "85043",
+          countryCode: "US",
+          residential: false,
+        },
+      },
+      recipient: {
+        address: {
+          city: "LOS ANGELES",
+          stateOrProvinceCode: "CA",
+          postalCode: "90005",
+          countryCode: "US",
+          residential: true,
+        },
+      },
       requestedPackageLineItems: [
         {
           weight: { value: 562.3, units: "LB" },
           dimensions: { length: 48, width: 40, height: 39, units: "IN" },
           freightClass: "CLASS_175",
+          subPackagingType: "PALLET",
         },
       ],
     });
+    expect(body.freightRequestedShipment).not.toHaveProperty("origin");
+    expect(body.freightRequestedShipment).not.toHaveProperty("destination");
   });
 
   it("summarizes OAuth vs account-linkage failures without leaking secrets", () => {
@@ -343,7 +391,7 @@ describe("FedEx request mapping", () => {
 
   it("rejects bad ZIPs, zero weight and empty carts instead of sending them", () => {
     const cfg = { accountNumber: "1", serviceType: "FEDEX_FREIGHT_ECONOMY" };
-    expect(() => buildFedExRateRequest({ ...INPUT, destZip: "9000" }, cfg)).toThrow(/Destination ZIP/);
+    expect(() => buildFedExRateRequest({ ...INPUT, destZip: "9000" }, cfg)).toThrow(/Destination/);
     expect(() =>
       buildFedExRateRequest({ ...INPUT, items: [{ ...INPUT.items[0]!, weightLb: 0 }] }, cfg),
     ).toThrow(/weight/);
@@ -369,7 +417,9 @@ describe("FedEx OAuth + Rate Freight (mocked transport)", () => {
     expect(rate!.url).toBe(`https://rates.example.test${FEDEX_FREIGHT_RATE_PATH_SANDBOX}`);
     const headers = rate!.init.headers as Record<string, string>;
     expect(headers.authorization).toBe("Bearer tok-1");
-    expect(headers["x-client-id"]).toBe("client-id-123");
+    // x-client-id is the Integrator portal id (default), NOT the OAuth client UUID.
+    expect(headers["x-client-id"]).toBe(FEDEX_FREIGHT_DEFAULT_X_CLIENT_ID);
+    expect(headers["x-client-id"]).not.toBe("client-id-123");
     expect(headers["x-locale"]).toBe("en_US");
 
     expect(quote).toEqual({
@@ -378,6 +428,16 @@ describe("FedEx OAuth + Rate Freight (mocked transport)", () => {
       days: 5,
       serviceType: "FEDEX_FREIGHT_ECONOMY",
     });
+  });
+
+  it("sends FEDEX_X_CLIENT_ID as x-client-id on the rate call when set", async () => {
+    const fake = fakeFedEx(() => json(RATE_OK));
+    await getFedExFreightRates(INPUT, {
+      env: { ...ENV, FEDEX_X_CLIENT_ID: "46ORD19ZL-HXSJJ-FXFCUST-NNEZM" },
+      fetch: fake.fetch,
+    });
+    const headers = fake.calls[1]!.init.headers as Record<string, string>;
+    expect(headers["x-client-id"]).toBe("46ORD19ZL-HXSJJ-FXFCUST-NNEZM");
   });
 
   it("caches the token across calls and shares one sign-in between concurrent callers", async () => {
@@ -545,9 +605,20 @@ describe("FedEx carrier on the fulfillment plan", () => {
     expect(first!.serviceLevel).toContain("excludes delivery accessorials");
 
     const sent = JSON.parse(String(fake.calls[1]!.init.body)) as {
-      freightRequestedShipment: { origin: { address: { postalCode: string } } };
+      freightRequestedShipment: {
+        shipper: { address: { postalCode: string; countryCode: string } };
+        recipient: { address: { postalCode: string; countryCode: string } };
+      };
     };
-    expect(sent.freightRequestedShipment.origin.address.postalCode).toBe("85260");
+    expect(sent.freightRequestedShipment.shipper.address).toMatchObject({
+      postalCode: "85043",
+      countryCode: "US",
+      city: "PHOENIX",
+    });
+    expect(sent.freightRequestedShipment.recipient.address).toMatchObject({
+      postalCode: "90005",
+      countryCode: "US",
+    });
   });
 
   it("propagates a real FedEx failure so the planner can log it", async () => {

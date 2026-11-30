@@ -14,12 +14,13 @@
  * It only RATES. It never creates a shipment, a pickup or a label, and it writes nothing to the database.
  *
  * Settings read from .env.local (names only; values are never printed):
- *   FEDEX_FREIGHT_ACCOUNT_NUMBER   required, 1 to 9 letters or digits
- *   FEDEX_FREIGHT_API_BASE         required, https. This is the FREIGHT gateway, not the parcel host
- *                                  (apis-sandbox.fedex.com is the parcel API and does not serve Freight)
+ *   FEDEX_ACCOUNT_NUMBER / FEDEX_FREIGHT_ACCOUNT_NUMBER   required, 1 to 9 letters or digits (prod: 202244217)
+ *   FEDEX_FREIGHT_API_BASE         optional when FEDEX_ENVIRONMENT is set; https Freight gateway origin
+ *                                  (production defaults to https://apis.fedex.com → canonical api.ltl.tech)
  *   FEDEX_CLIENT_ID / FEDEX_CLIENT_SECRET   required (alias: FEDEX_FREIGHT_CLIENT_*). The old FEDEX_SANDBOX_CLIENT_*
  *                                  pair is honored only when the environment resolves to sandbox.
- *   FEDEX_FREIGHT_ENV              optional, "production" | "sandbox". When unset it follows FEDEX_FREIGHT_API_BASE:
+ *   FEDEX_X_CLIENT_ID              optional Integrator x-client-id header (defaults to CC Patio Hub portal id)
+ *   FEDEX_ENVIRONMENT / FEDEX_FREIGHT_ENV   optional, "production" | "sandbox". When unset follows API base:
  *                                  https://apis.fedex.com is production (auth.fedexfreight.com/am/oauth2/access_token), anything else sandbox
  *                                  (auth-qa.fedexfreight.com). A value that contradicts the API host is refused.
  *   FEDEX_FREIGHT_AUTH_URL         optional explicit auth URL
@@ -50,8 +51,13 @@ import {
 
 /** 48 x 40 x 40 in at 500 lb is about 11.3 lb per cubic foot, which is NMFC class 85. */
 const DUMMY_SHIPMENT: FedExRateInput = {
-  originZip: "85260", // Scottsdale, AZ
+  // Must match Freight account shipper profile (202244217 → Phoenix factory 85043).
+  originZip: "85043",
   destZip: "90005", // Los Angeles, CA
+  destCity: "LOS ANGELES",
+  destState: "CA",
+  // Commercial lane for the ops proof — residential LTL can return RATING.QUOTE.NOTAVAILABLE.
+  destResidential: false,
   items: [{ weightLb: 500, lengthIn: 48, widthIn: 40, heightIn: 40, freightClass: "85" }],
 };
 

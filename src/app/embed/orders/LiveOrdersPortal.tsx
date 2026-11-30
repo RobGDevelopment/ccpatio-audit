@@ -334,7 +334,16 @@ export function LiveOrdersPortal({
               Loading cockpit…
             </div>
           ) : selected ? (
-            <LiveOrdersCockpit detail={selected} />
+            <LiveOrdersCockpit
+              detail={selected}
+              ghlUserId={ghlUserId}
+              ghlUserEmail={ghlUserEmail}
+              embedFetch={embedFetch}
+              onMutated={(wooOrderId) => {
+                void loadDetail(wooOrderId);
+                void runSearch(query);
+              }}
+            />
           ) : (
             <div className={`${card} px-5 py-5 sm:px-6`}>
               <p className={eyebrow}>Order cockpit</p>

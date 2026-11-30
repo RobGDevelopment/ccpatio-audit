@@ -1,5 +1,6 @@
 "use client";
 
+import { useState } from "react";
 import { AlertTriangle, Check, Circle, Truck } from "lucide-react";
 import { card, eyebrow } from "@/app/showroom/showroom-ui";
 import {
@@ -7,6 +8,7 @@ import {
   type CockpitViewModel,
 } from "@/server/ecommerce/live-orders-cockpit";
 import type { LiveOrderDetail } from "@/server/ecommerce/live-orders-lookup";
+import type { FulfillmentCarrierMode } from "@/types/freight";
 
 function fulfillmentBadgeClass(kind: CockpitViewModel["fulfillment"]["kind"]): string {
   switch (kind) {
@@ -43,8 +45,83 @@ function stepIcon(status: "pending" | "active" | "done") {
   );
 }
 
-export function LiveOrdersCockpit({ detail }: { detail: LiveOrderDetail }) {
+type Props = {
+  detail: LiveOrderDetail;
+  ghlUserId?: string;
+  ghlUserEmail?: string;
+  embedFetch: (input: string, init?: RequestInit) => Promise<Response>;
+  onMutated?: (wooOrderId: string) => void;
+};
+
+export function LiveOrdersCockpit({
+  detail,
+  ghlUserId,
+  ghlUserEmail,
+  embedFetch,
+  onMutated,
+}: Props) {
   const cockpit = buildCockpitViewModel(detail);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [actionNote, setActionNote] = useState<string | null>(null);
+
+  async function runAction(
+    action: string,
+    confirmMessage: string,
+    extra: Record<string, unknown> = {},
+  ) {
+    if (!window.confirm(confirmMessage)) return;
+    setBusy(action);
+    setActionError(null);
+    setActionNote(null);
+    try {
+      const res = await embedFetch("/api/embed/orders/fulfillment", {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action,
+          wooOrderId: detail.wooOrderId,
+          confirmed: true,
+          ghlUserId: ghlUserId ?? null,
+          ghlUserEmail: ghlUserEmail ?? null,
+          ...extra,
+        }),
+      });
+      const data = (await res.json()) as {
+        ok?: boolean;
+        error?: string;
+        qbo?: { outcome?: string; skipped?: string; code?: string };
+        plan?: { toMode?: string; expectedIncomeAcctNum?: string | null };
+      };
+      if (!res.ok || data.ok === false) {
+        setActionError(data.error ?? "Action failed.");
+        return;
+      }
+      if (data.qbo?.outcome === "skipped_solana") {
+        setActionNote(
+          `Pickup recorded. Arizona QBO skipped (${data.qbo.skipped ?? "solana_beach_separate_books"}).`,
+        );
+      } else if (data.qbo?.outcome === "dry_run") {
+        setActionNote("Recognition planned (ledger mode=log). Mirror stage advanced.");
+      } else if (action === "flip_carrier_mode") {
+        setActionNote(
+          data.plan?.toMode === "FACTORY_DELIVERY_TEAM"
+            ? "Switched to Factory Delivery Team (QBO Acct 321 / Class 826665 on recognition)."
+            : "Switched to FedEx Freight LTL.",
+        );
+      } else {
+        setActionNote("Fulfillment action recorded.");
+      }
+      onMutated?.(detail.wooOrderId);
+    } catch {
+      setActionError("Fulfillment action is not available right now.");
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  const flipTarget = cockpit.actions.nextCarrierMode as FulfillmentCarrierMode | null;
 
   return (
     <div data-testid="live-orders-cockpit" className="space-y-4">
@@ -108,6 +185,149 @@ export function LiveOrdersCockpit({ detail }: { detail: LiveOrderDetail }) {
               </span>
             ))}
           </div>
+        ) : null}
+
+        <div
+          data-testid="cockpit-fulfillment-actions"
+          className="mt-4 flex flex-wrap gap-2 border-t border-slate-100 pt-4"
+        >
+          {cockpit.actions.canMarkPickedUp ? (
+            <button
+              type="button"
+              data-testid="mark-picked-up-btn"
+              disabled={busy !== null}
+              onClick={() =>
+                void runAction(
+                  "mark_picked_up",
+                  cockpit.actions.isSolanaPickup
+                    ? `Confirm Solana Beach pickup for WOO-#${detail.wooOrderId}? Arizona QBO will be skipped.`
+                    : `Confirm Scottsdale pickup for WOO-#${detail.wooOrderId}? This recognizes ASC 606 revenue.`,
+                )
+              }
+              className="rounded-lg bg-emerald-700 px-3 py-2 text-xs font-semibold text-white disabled:opacity-50"
+            >
+              {busy === "mark_picked_up" ? "Saving…" : "Mark Picked Up"}
+            </button>
+          ) : null}
+          {cockpit.actions.canFlipCarrierMode && flipTarget ? (
+            <button
+              type="button"
+              data-testid="flip-carrier-mode-btn"
+              disabled={busy !== null}
+              onClick={() =>
+                void runAction(
+                  "flip_carrier_mode",
+                  flipTarget === "FACTORY_DELIVERY_TEAM"
+                    ? `Switch WOO-#${detail.wooOrderId} to Factory Delivery Team? Shipping cents stay the same.`
+                    : `Switch WOO-#${detail.wooOrderId} back to FedEx Freight LTL?`,
+                  {
+                    nextMode: flipTarget,
+                    shippingAmountCents: 0,
+                  },
+                )
+              }
+              className="rounded-lg bg-indigo-700 px-3 py-2 text-xs font-semibold text-white disabled:opacity-50"
+            >
+              {busy === "flip_carrier_mode"
+                ? "Saving…"
+                : flipTarget === "FACTORY_DELIVERY_TEAM"
+                  ? "Switch to Factory Delivery Team"
+                  : "Switch to FedEx LTL"}
+            </button>
+          ) : null}
+          {cockpit.actions.canRecognizeDispatch ? (
+            <button
+              type="button"
+              data-testid="recognize-dispatch-btn"
+              disabled={busy !== null}
+              onClick={() =>
+                void runAction(
+                  "recognize_shipment",
+                  `Confirm dispatch recognition for WOO-#${detail.wooOrderId}?`,
+                  { targetStage: "dispatched" },
+                )
+              }
+              className="rounded-lg bg-slate-900 px-3 py-2 text-xs font-semibold text-white disabled:opacity-50"
+            >
+              {busy === "recognize_shipment" ? "Saving…" : "Mark Dispatched"}
+            </button>
+          ) : null}
+          {detail.ghlContactId ? (
+            <button
+              type="button"
+              data-testid="send-status-message-btn"
+              disabled={busy !== null}
+              onClick={() => {
+                if (
+                  !window.confirm(
+                    `Send status SMS/Email via GHL for WOO-#${detail.wooOrderId}?`,
+                  )
+                ) {
+                  return;
+                }
+                setBusy("send_status");
+                setActionError(null);
+                setActionNote(null);
+                void (async () => {
+                  try {
+                    const res = await embedFetch(
+                      "/api/embed/orders/status-message",
+                      {
+                        method: "POST",
+                        credentials: "include",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({
+                          wooOrderId: detail.wooOrderId,
+                          contactId: detail.ghlContactId,
+                          channel: "auto",
+                          confirmed: true,
+                          ghlUserId: ghlUserId ?? null,
+                          ghlUserEmail: ghlUserEmail ?? null,
+                        }),
+                      },
+                    );
+                    const data = (await res.json()) as {
+                      ok?: boolean;
+                      error?: string;
+                      dryRun?: boolean;
+                      route?: string;
+                      composed?: { subject?: string };
+                    };
+                    if (!res.ok || data.ok === false) {
+                      setActionError(data.error ?? "Status message failed.");
+                      return;
+                    }
+                    setActionNote(
+                      data.dryRun
+                        ? `Status composed (GHL mode=log): ${data.composed?.subject ?? ""}`
+                        : `Status sent via GHL (${data.route ?? "unknown"}).`,
+                    );
+                  } catch {
+                    setActionError("Status message is not available right now.");
+                  } finally {
+                    setBusy(null);
+                  }
+                })();
+              }}
+              className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-800 disabled:opacity-50"
+            >
+              {busy === "send_status" ? "Sending…" : "Send Status SMS/Email via GHL"}
+            </button>
+          ) : null}
+        </div>
+        {actionError ? (
+          <p
+            role="alert"
+            data-testid="fulfillment-action-error"
+            className="mt-3 text-sm text-rose-700"
+          >
+            {actionError}
+          </p>
+        ) : null}
+        {actionNote ? (
+          <p data-testid="fulfillment-action-note" className="mt-3 text-sm text-slate-600">
+            {actionNote}
+          </p>
         ) : null}
       </section>
 

@@ -80,3 +80,7 @@ docs/Vividworks/Handoff/_research_locked_full.json.html
 # QBO / local data dumps (never commit)
 exports/
 .env.production.local
+
+# SID / intelligence audits (local only — never commit)
+audits/
+scripts/ghl-sid-audit/

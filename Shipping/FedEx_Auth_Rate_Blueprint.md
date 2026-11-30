@@ -25,49 +25,49 @@ Content-Type: application/json
 Required Headers
 authorization: Bearer <access_token>
 
-x-client-id: <your_client_id>
+x-client-id: <FEDEX_X_CLIENT_ID> (Freight Integrator portal app id — NOT the OAuth client UUID; default `46ORD19ZL-HXSJJ-FXFCUST-NNEZM`)
 
 x-locale: en_US
 
 Request Body Schema (Abridged for Quoting)
-JSON
+
+Official LTL Rates schema requires **shipper** / **recipient** with city + stateOrProvinceCode +
+postalCode + countryCode. ZIP-only `origin` / `destination` yields `ORIGIN.COUNTRY.REQUIRED`.
+
+```json
 {
-  "accountNumber": {
-    "value": "XXX456XXX" 
-  },
+  "accountNumber": { "value": "202244217" },
+  "rateRequestControlParameters": { "returnTransitTimes": true },
   "freightRequestedShipment": {
-    "serviceType": "FEDEX_FREIGHT_ECONOMY", 
-    "packagingType": "PALLET",
-    "totalWeight": {
-      "value": 562.3,
-      "units": "LB"
-    },
-    "origin": {
+    "serviceType": "FEDEX_FREIGHT_ECONOMY",
+    "packagingType": "YOUR_PACKAGING",
+    "shipper": {
       "address": {
-        "postalCode": "85021",
-        "countryCode": "US"
+        "city": "PHOENIX",
+        "stateOrProvinceCode": "AZ",
+        "postalCode": "85043",
+        "countryCode": "US",
+        "residential": false
       }
     },
-    "destination": {
+    "recipient": {
       "address": {
+        "city": "LOS ANGELES",
+        "stateOrProvinceCode": "CA",
         "postalCode": "90005",
-        "countryCode": "US"
+        "countryCode": "US",
+        "residential": true
       }
     },
     "requestedPackageLineItems": [
       {
-        "weight": {
-          "value": 562.3,
-          "units": "LB"
-        },
-        "dimensions": {
-          "length": 124,
-          "width": 40,
-          "height": 34,
-          "units": "IN"
-        },
-        "freightClass": "CLASS_175"
+        "weight": { "value": 500, "units": "LB" },
+        "dimensions": { "length": 48, "width": 40, "height": 40, "units": "IN" },
+        "freightClass": "CLASS_085",
+        "subPackagingType": "PALLET"
       }
     ]
-  }
+  },
+  "carrierCodes": ["FXNL"]
 }
+```

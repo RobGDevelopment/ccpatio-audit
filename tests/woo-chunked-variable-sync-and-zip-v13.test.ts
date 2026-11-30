@@ -276,9 +276,16 @@ describe("P1-2 / P1-5 / P2-3 woo-pull-feed parity", () => {
 });
 
 describe("P0-4 / P0-10 / P1-3 / P1-4 shipping ZIP v1.4", () => {
-  it("plugin version is 1.5.3", () => {
-    expect(CCPATIO_HUB_SHIPPING_PHP).toContain("Version: 1.5.3");
-    expect(CCPATIO_HUB_SHIPPING_README).toContain("Stable tag: 1.5.3");
+  it("plugin version is 1.5.4 and stamps Woo dims from build specs", () => {
+    expect(CCPATIO_HUB_SHIPPING_PHP).toContain("Version: 1.5.4");
+    expect(CCPATIO_HUB_SHIPPING_README).toContain("Stable tag: 1.5.4");
+    // FIN-TAY-BST-19X23-BAR → Woo L×W×H from build.overall* (19×23×30), not freight crates.
+    expect(CCPATIO_HUB_SHIPPING_PHP).toContain("overallWidthIn");
+    expect(CCPATIO_HUB_SHIPPING_PHP).toContain("overallDepthIn");
+    expect(CCPATIO_HUB_SHIPPING_PHP).toContain("overallHeightIn");
+    expect(CCPATIO_HUB_SHIPPING_PHP).toContain("set_length( (string) $build_dims['overallWidthIn'] )");
+    expect(CCPATIO_HUB_SHIPPING_PHP).toContain("set_width( (string) $build_dims['overallDepthIn'] )");
+    expect(CCPATIO_HUB_SHIPPING_PHP).toContain("set_height( (string) $build_dims['overallHeightIn'] )");
   });
 
   it("empty cart / empty Hub rates always emit emergency + showroom pickups", () => {

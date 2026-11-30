@@ -48,6 +48,27 @@ export const FEDEX_FREIGHT_CARRIER_CODE = "FEDEX_FREIGHT";
 export const FEDEX_FREIGHT_CARRIER_CODE_PRIORITY = "FXFE";
 /** FedEx Freight Economy SCAC used by the LTL Rates `carrierCodes` filter. */
 export const FEDEX_FREIGHT_CARRIER_CODE_ECONOMY = "FXNL";
+/**
+ * FedEx Freight Integrator portal `x-client-id` (NOT the OAuth client UUID).
+ * Override with `FEDEX_X_CLIENT_ID`. Required on every LTL Rates / Pickup / Ship / Track call.
+ */
+export const FEDEX_FREIGHT_DEFAULT_X_CLIENT_ID = "46ORD19ZL-HXSJJ-FXFCUST-NNEZM";
+/** Production account for CC Patio Hub. Billing remittance: 15037 N Scottsdale Rd, Scottsdale, AZ 85254. */
+export const FEDEX_FREIGHT_DEFAULT_ACCOUNT_NUMBER = "202244217";
+/**
+ * Shipper address registered to Freight account `202244217` (Phoenix factory dock).
+ * Live API returns `SHIPPER.ADDRESS.MISMATCH` for Scottsdale 85254/85260 — the Freight
+ * shipper profile is Phoenix `85043`. Override via `FEDEX_SHIPPER_*` env vars if FedEx
+ * re-registers the account.
+ */
+export const FEDEX_FREIGHT_DEFAULT_SHIPPER = {
+  streetLines: ["PHOENIX FACTORY"] as string[],
+  city: "PHOENIX",
+  stateOrProvinceCode: "AZ",
+  postalCode: "85043",
+  countryCode: "US" as const,
+  residential: false,
+};
 
 const TOKEN_SKEW_MS = 60_000;
 const AUTH_TIMEOUT_MS = 15_000;
@@ -92,6 +113,15 @@ export class FedExFreightNotConfiguredError extends FedExFreightError {
   }
 }
 
+export type FedExFreightShipperAddress = {
+  streetLines: string[];
+  city: string;
+  stateOrProvinceCode: string;
+  postalCode: string;
+  countryCode: "US";
+  residential: boolean;
+};
+
 export type FedExFreightConfig = {
   clientId: string;
   clientSecret: string;
@@ -100,6 +130,12 @@ export type FedExFreightConfig = {
   apiBase: string;
   accountNumber: string;
   serviceType: string;
+  /**
+   * Freight Integrator `x-client-id` header value (portal app id). Distinct from OAuth `client_id`.
+   */
+  xClientId: string;
+  /** Account-registered shipper / billing address (must match FedEx Freight account profile). */
+  shipper: FedExFreightShipperAddress;
 };
 
 type Env = Record<string, string | undefined>;
@@ -191,21 +227,76 @@ export function resolveFedExFreightRatePath(
 
 /**
  * Decides sandbox vs production so credentials can never reach the wrong OAuth host.
- *   1. FEDEX_FREIGHT_ENV ("production" | "sandbox") when set.
+ *   1. FEDEX_FREIGHT_ENV or FEDEX_ENVIRONMENT ("production" | "sandbox") when set.
  *   2. Otherwise the FEDEX_FREIGHT_API_BASE host: api.ltl.tech / apis.fedex.com /
  *      apis.fedexfreight.com → production; api-preprod.ltl.tech / sandbox hosts → sandbox.
  *   3. Otherwise sandbox.
- * `conflict` is true when FEDEX_FREIGHT_ENV contradicts the API host (for example
+ * `conflict` is true when the explicit env contradicts the API host (for example
  * `sandbox` with apis.fedex.com); {@link readFedExFreightConfig} refuses to run in that state.
  */
 function detectEnvironment(env: Env): { environment: FedExFreightEnvironment; conflict: boolean } {
-  const raw = pick(env, "FEDEX_FREIGHT_ENV").toLowerCase();
+  const raw = pick(env, "FEDEX_FREIGHT_ENV", "FEDEX_ENVIRONMENT").toLowerCase();
   const explicit: FedExFreightEnvironment | null =
     raw === "production" || raw === "sandbox" ? raw : null;
-  const fromHost = environmentOfApiHost(pick(env, "FEDEX_FREIGHT_API_BASE"));
+  const fromHost = environmentOfApiHost(resolveConfiguredApiBase(env));
   return {
     environment: explicit ?? fromHost ?? "sandbox",
     conflict: explicit !== null && fromHost !== null && explicit !== fromHost,
+  };
+}
+
+/**
+ * Rate-gateway origin. Prefer `FEDEX_FREIGHT_API_BASE`; when absent, derive from the explicit
+ * environment so `FEDEX_ENVIRONMENT=production` alone is enough (defaults to apis.fedex.com /
+ * apis-sandbox.fedex.com, which normalize onto the canonical LTL hosts).
+ */
+function resolveConfiguredApiBase(env: Env): string {
+  const explicit = pick(env, "FEDEX_FREIGHT_API_BASE");
+  if (explicit) return explicit;
+  const raw = pick(env, "FEDEX_FREIGHT_ENV", "FEDEX_ENVIRONMENT").toLowerCase();
+  if (raw === "production") return "https://apis.fedex.com";
+  if (raw === "sandbox") return "https://apis-sandbox.fedex.com";
+  return "";
+}
+
+/** Freight Integrator `x-client-id` (portal app id), not the OAuth client UUID. */
+export function resolveFedExFreightXClientId(env: Env = process.env): string {
+  return pick(env, "FEDEX_X_CLIENT_ID") || FEDEX_FREIGHT_DEFAULT_X_CLIENT_ID;
+}
+
+/** Account-registered shipper address (env overrides or CC Patio Hub Scottsdale default). */
+export function resolveFedExFreightShipper(env: Env = process.env): FedExFreightShipperAddress {
+  const street = pick(env, "FEDEX_SHIPPER_STREET") || FEDEX_FREIGHT_DEFAULT_SHIPPER.streetLines[0]!;
+  return {
+    streetLines: [street],
+    city: (pick(env, "FEDEX_SHIPPER_CITY") || FEDEX_FREIGHT_DEFAULT_SHIPPER.city).toUpperCase(),
+    stateOrProvinceCode: (
+      pick(env, "FEDEX_SHIPPER_STATE") || FEDEX_FREIGHT_DEFAULT_SHIPPER.stateOrProvinceCode
+    ).toUpperCase(),
+    postalCode: pick(env, "FEDEX_SHIPPER_POSTAL_CODE") || FEDEX_FREIGHT_DEFAULT_SHIPPER.postalCode,
+    countryCode: "US",
+    residential: false,
+  };
+}
+
+/** Account number: `FEDEX_FREIGHT_ACCOUNT_NUMBER` or alias `FEDEX_ACCOUNT_NUMBER`. */
+export function resolveFedExFreightAccountNumber(env: Env = process.env): string {
+  return pick(env, "FEDEX_FREIGHT_ACCOUNT_NUMBER", "FEDEX_ACCOUNT_NUMBER");
+}
+
+/** Headers required on every outbound Freight LTL API call (Rates / Pickup / Ship / Track). */
+export function fedexFreightApiHeaders(args: {
+  accessToken: string;
+  xClientId: string;
+  transactionId?: string;
+}): Record<string, string> {
+  return {
+    authorization: `Bearer ${args.accessToken}`,
+    "x-client-id": args.xClientId,
+    "x-locale": "en_US",
+    "x-customer-transaction-id": args.transactionId ?? randomUUID(),
+    "content-type": "application/json",
+    accept: "application/json",
   };
 }
 
@@ -255,8 +346,13 @@ export function fedexFreightConfigGaps(env: Env = process.env): string[] {
   const { clientId, clientSecret } = fedexFreightClientCredentials(env);
   if (!clientId) gaps.push("FEDEX_CLIENT_ID");
   if (!clientSecret) gaps.push("FEDEX_CLIENT_SECRET");
-  if (!pick(env, "FEDEX_FREIGHT_API_BASE")) gaps.push("FEDEX_FREIGHT_API_BASE");
-  if (!pick(env, "FEDEX_FREIGHT_ACCOUNT_NUMBER")) gaps.push("FEDEX_FREIGHT_ACCOUNT_NUMBER");
+  // API base may be derived from FEDEX_ENVIRONMENT / FEDEX_FREIGHT_ENV when unset.
+  if (!resolveConfiguredApiBase(env)) gaps.push("FEDEX_FREIGHT_API_BASE");
+  // Account has a production default (202244217); only gap when that would be wrong for sandbox
+  // without an explicit override — still require an explicit number so operators confirm the account.
+  if (!pick(env, "FEDEX_FREIGHT_ACCOUNT_NUMBER", "FEDEX_ACCOUNT_NUMBER")) {
+    gaps.push("FEDEX_ACCOUNT_NUMBER");
+  }
   return gaps;
 }
 
@@ -287,27 +383,27 @@ export function readFedExFreightConfig(env: Env = process.env): FedExFreightConf
   if (detected.conflict) {
     throw new FedExFreightError(
       "NOT_CONFIGURED",
-      "FEDEX_FREIGHT_ENV contradicts the FEDEX_FREIGHT_API_BASE host. Fix one so credentials go to the right OAuth host.",
+      "FEDEX_FREIGHT_ENV / FEDEX_ENVIRONMENT contradicts the FEDEX_FREIGHT_API_BASE host. Fix one so credentials go to the right OAuth host.",
     );
   }
   const authUrl = resolveFedExFreightAuthUrl(env);
-  const accountNumber = pick(env, "FEDEX_FREIGHT_ACCOUNT_NUMBER");
+  const accountNumber = resolveFedExFreightAccountNumber(env);
   if (!/^[A-Za-z0-9]{1,9}$/.test(accountNumber)) {
     throw new FedExFreightError(
       "NOT_CONFIGURED",
-      "FEDEX_FREIGHT_ACCOUNT_NUMBER must be 1 to 9 letters or digits.",
+      "FEDEX_ACCOUNT_NUMBER / FEDEX_FREIGHT_ACCOUNT_NUMBER must be 1 to 9 letters or digits.",
     );
   }
+  const apiBaseRaw = resolveConfiguredApiBase(env);
   return {
     ...fedexFreightClientCredentials(env),
     environment: detected.environment,
     authUrl,
-    apiBase: normalizeFedExFreightApiBase(
-      pick(env, "FEDEX_FREIGHT_API_BASE"),
-      detected.environment,
-    ),
+    apiBase: normalizeFedExFreightApiBase(apiBaseRaw, detected.environment),
     accountNumber,
     serviceType: pick(env, "FEDEX_FREIGHT_SERVICE_TYPE") || FEDEX_FREIGHT_DEFAULT_SERVICE,
+    xClientId: resolveFedExFreightXClientId(env),
+    shipper: resolveFedExFreightShipper(env),
   };
 }
 
@@ -444,9 +540,25 @@ export function toFedExFreightClass(freightClass: string): string {
   return fraction ? `CLASS_${padded}_${fraction}` : `CLASS_${padded}`;
 }
 
+export type FedExPostalPlace = {
+  city: string;
+  stateOrProvinceCode: string;
+  postalCode: string;
+  countryCode: "US";
+  residential?: boolean;
+  streetLines?: string[];
+};
+
 export type FedExRateInput = {
   originZip: string;
   destZip: string;
+  /** Optional city/state — required by Freight LTL shipper/recipient schema when not resolvable from ZIP. */
+  originCity?: string;
+  originState?: string;
+  destCity?: string;
+  destState?: string;
+  /** Destination residential flag (checkout default: true). */
+  destResidential?: boolean;
   /** One handling unit (the collapsed skid) per entry. */
   items: Array<{
     weightLb: number;
@@ -455,6 +567,14 @@ export type FedExRateInput = {
     heightIn: number;
     freightClass: string;
   }>;
+};
+
+/** CC Patio docks + common verify destinations — avoids a network hop for known ZIPs. */
+const KNOWN_US_ZIP_PLACES: Readonly<Record<string, { city: string; state: string }>> = {
+  "85043": { city: "PHOENIX", state: "AZ" },
+  "85254": { city: "SCOTTSDALE", state: "AZ" },
+  "85260": { city: "SCOTTSDALE", state: "AZ" },
+  "90005": { city: "LOS ANGELES", state: "CA" },
 };
 
 function zip5(raw: string, label: string): string {
@@ -472,6 +592,109 @@ function positive(value: number, label: string): number {
   return value;
 }
 
+function normalizeState(raw: string | undefined, label: string): string {
+  const state = (raw ?? "").trim().toUpperCase();
+  if (!/^[A-Z]{2}$/.test(state)) {
+    throw new FedExFreightError("BAD_REQUEST", `${label} must be a 2-letter US state code.`);
+  }
+  return state;
+}
+
+function normalizeCity(raw: string | undefined, label: string): string {
+  const city = (raw ?? "").trim().toUpperCase();
+  if (city.length < 2 || city.length > 35) {
+    throw new FedExFreightError("BAD_REQUEST", `${label} must be a city name (2–35 chars).`);
+  }
+  return city;
+}
+
+/** Sync place from explicit city/state or the known-ZIP table. */
+export function resolveFedExPostalPlaceSync(args: {
+  zip: string;
+  label: string;
+  city?: string;
+  state?: string;
+  residential?: boolean;
+}): FedExPostalPlace {
+  const postalCode = zip5(args.zip, args.label);
+  const known = KNOWN_US_ZIP_PLACES[postalCode];
+  const city = args.city?.trim() ? args.city : known?.city;
+  const state = args.state?.trim() ? args.state : known?.state;
+  return {
+    city: normalizeCity(city, `${args.label} city`),
+    stateOrProvinceCode: normalizeState(state, `${args.label} state`),
+    postalCode,
+    countryCode: "US",
+    ...(args.residential !== undefined ? { residential: args.residential } : {}),
+  };
+}
+
+/**
+ * Resolves city/state for a US ZIP via Zippopotam when not already known/supplied.
+ * Used only on the live rate path; unit tests stay on the sync known-ZIP table.
+ */
+export async function resolveFedExPostalPlace(
+  args: {
+    zip: string;
+    label: string;
+    city?: string;
+    state?: string;
+    residential?: boolean;
+  },
+  doFetch: typeof fetch = fetch,
+): Promise<FedExPostalPlace> {
+  try {
+    return resolveFedExPostalPlaceSync(args);
+  } catch (error) {
+    if (!(error instanceof FedExFreightError) || error.code !== "BAD_REQUEST") throw error;
+  }
+
+  const postalCode = zip5(args.zip, args.label);
+  let response: Response;
+  try {
+    response = await doFetch(`https://api.zippopotam.us/us/${postalCode}`, {
+      headers: { accept: "application/json", "user-agent": "ccpatio-freight" },
+      signal: AbortSignal.timeout(8_000),
+    });
+  } catch (error) {
+    if (isAbortLike(error)) {
+      throw new FedExFreightError("TIMEOUT", `${args.label} ZIP lookup timed out.`);
+    }
+    throw new FedExFreightError("BAD_REQUEST", `${args.label} ZIP city/state could not be resolved.`);
+  }
+  if (!response.ok) {
+    throw new FedExFreightError(
+      "BAD_REQUEST",
+      `${args.label} ZIP city/state could not be resolved (HTTP ${response.status}).`,
+      { status: response.status },
+    );
+  }
+  const body = (await response.json()) as {
+    places?: Array<{ "place name"?: string; state?: string; "state abbreviation"?: string }>;
+  };
+  const place = body.places?.[0];
+  return resolveFedExPostalPlaceSync({
+    zip: postalCode,
+    label: args.label,
+    city: args.city || place?.["place name"],
+    state: args.state || place?.["state abbreviation"] || place?.state,
+    residential: args.residential,
+  });
+}
+
+function addressPayload(place: FedExPostalPlace): Record<string, unknown> {
+  return {
+    ...(place.streetLines && place.streetLines.length > 0
+      ? { streetLines: place.streetLines }
+      : {}),
+    city: place.city,
+    stateOrProvinceCode: place.stateOrProvinceCode,
+    postalCode: place.postalCode,
+    countryCode: place.countryCode,
+    ...(place.residential !== undefined ? { residential: place.residential } : {}),
+  };
+}
+
 /**
  * LTL Rates `carrierCodes` filter. Priority → FXFE, Economy → FXNL; unknown service types
  * rate-shop both so the gateway still has a required carrier list.
@@ -483,14 +706,40 @@ export function fedexFreightCarrierCodes(serviceType: string): string[] {
   return [FEDEX_FREIGHT_CARRIER_CODE_PRIORITY, FEDEX_FREIGHT_CARRIER_CODE_ECONOMY];
 }
 
-/** Carriers bill up, so weight rounds up to 0.1 lb and dimensions up to the next inch. */
+/**
+ * Builds the Freight LTL getRateQuote body.
+ * Official schema requires `shipper` / `recipient` (city + state + postal + countryCode),
+ * not the legacy ZIP-only `origin` / `destination` shape (which yields ORIGIN.COUNTRY.REQUIRED).
+ * `shipper` must match the Freight account profile or FedEx returns SHIPPER.ADDRESS.MISMATCH.
+ */
 export function buildFedExRateRequest(
   input: FedExRateInput,
-  config: Pick<FedExFreightConfig, "accountNumber" | "serviceType">,
+  config: Pick<FedExFreightConfig, "accountNumber" | "serviceType"> &
+    Partial<Pick<FedExFreightConfig, "shipper">>,
+  places?: { shipper: FedExPostalPlace; recipient: FedExPostalPlace },
 ): Record<string, unknown> {
   if (input.items.length === 0) {
     throw new FedExFreightError("BAD_REQUEST", "A FedEx Freight rate needs at least one item.");
   }
+  const accountShipper = config.shipper ?? FEDEX_FREIGHT_DEFAULT_SHIPPER;
+  const shipper: FedExPostalPlace = places?.shipper ?? {
+    city: accountShipper.city,
+    stateOrProvinceCode: accountShipper.stateOrProvinceCode,
+    postalCode: accountShipper.postalCode,
+    countryCode: "US",
+    residential: false,
+    streetLines: accountShipper.streetLines,
+  };
+  const recipient =
+    places?.recipient ??
+    resolveFedExPostalPlaceSync({
+      zip: input.destZip,
+      label: "Destination",
+      city: input.destCity,
+      state: input.destState,
+      residential: input.destResidential ?? true,
+    });
+
   const lines = input.items.map((item, index) => {
     const where = `Item ${index + 1}`;
     const weight = Math.ceil(positive(item.weightLb, `${where} weight`) * 10) / 10;
@@ -503,22 +752,56 @@ export function buildFedExRateRequest(
         units: "IN",
       },
       freightClass: toFedExFreightClass(item.freightClass),
+      subPackagingType: "PALLET",
     };
   });
   const totalWeight = Math.round(lines.reduce((sum, line) => sum + line.weight.value, 0) * 10) / 10;
+  const shipperAddress = addressPayload(shipper);
 
   return {
     accountNumber: { value: config.accountNumber },
     rateRequestControlParameters: { returnTransitTimes: true },
     freightRequestedShipment: {
       serviceType: config.serviceType,
-      packagingType: "PALLET",
+      packagingType: "YOUR_PACKAGING",
       totalWeight: { value: totalWeight, units: "LB" },
-      origin: { address: { postalCode: zip5(input.originZip, "Origin ZIP"), countryCode: "US" } },
-      destination: {
-        address: { postalCode: zip5(input.destZip, "Destination ZIP"), countryCode: "US" },
+      shipper: { address: shipperAddress },
+      recipient: { address: addressPayload(recipient) },
+      shippingChargesPayment: {
+        paymentType: "SENDER",
+        payor: {
+          responsibleParty: {
+            accountNumber: { value: config.accountNumber },
+          },
+        },
       },
-      requestedPackageLineItems: lines,
+      freightShipmentDetail: {
+        role: "SHIPPER",
+        accountNumber: { value: config.accountNumber },
+        fedExFreightBillingContactAndAddress: {
+          address: {
+            streetLines: accountShipper.streetLines,
+            city: accountShipper.city,
+            stateOrProvinceCode: accountShipper.stateOrProvinceCode,
+            postalCode: accountShipper.postalCode,
+            countryCode: "US",
+          },
+        },
+        lineItem: lines.map((line, index) => ({
+          id: `hu-${index + 1}`,
+          freightClass: line.freightClass,
+          handlingUnits: 1,
+          pieces: 1,
+          subPackagingType: "PALLET",
+          weight: line.weight,
+          dimensions: line.dimensions,
+        })),
+      },
+      rateRequestType: ["ACCOUNT", "LIST"],
+      requestedPackageLineItems: lines.map((line, index) => ({
+        ...line,
+        associatedFreightLineItems: [{ id: `hu-${index + 1}` }],
+      })),
     },
     carrierCodes: fedexFreightCarrierCodes(config.serviceType),
   };
@@ -772,7 +1055,28 @@ export async function getFedExFreightRates(
   const config = readFedExFreightConfig(deps.env ?? process.env);
   const doFetch = deps.fetch ?? fetch;
   const now = deps.now ?? Date.now;
-  const payload = JSON.stringify(buildFedExRateRequest(input, config));
+  // Shipper must be the Freight account profile address (SHIPPER.ADDRESS.MISMATCH otherwise).
+  const shipper: FedExPostalPlace = {
+    city: config.shipper.city,
+    stateOrProvinceCode: config.shipper.stateOrProvinceCode,
+    postalCode: config.shipper.postalCode,
+    countryCode: "US",
+    residential: false,
+    streetLines: config.shipper.streetLines,
+  };
+  const recipient = await resolveFedExPostalPlace(
+    {
+      zip: input.destZip,
+      label: "Destination",
+      city: input.destCity,
+      state: input.destState,
+      residential: input.destResidential ?? true,
+    },
+    doFetch,
+  );
+  const payload = JSON.stringify(
+    buildFedExRateRequest(input, config, { shipper, recipient }),
+  );
   const ratePath = resolveFedExFreightRatePath(config.environment);
 
   for (let attempt = 0; attempt < 2; attempt += 1) {
@@ -781,14 +1085,10 @@ export async function getFedExFreightRates(
     try {
       response = await doFetch(`${config.apiBase}${ratePath}`, {
         method: "POST",
-        headers: {
-          authorization: `Bearer ${token}`,
-          "x-client-id": config.clientId,
-          "x-locale": "en_US",
-          "x-customer-transaction-id": randomUUID(),
-          "content-type": "application/json",
-          accept: "application/json",
-        },
+        headers: fedexFreightApiHeaders({
+          accessToken: token,
+          xClientId: config.xClientId,
+        }),
         body: payload,
         signal: AbortSignal.timeout(RATE_TIMEOUT_MS),
       });

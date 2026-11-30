@@ -1,0 +1,388 @@
+/**
+ * Packet ghl-ecom-7 — Live Orders status SMS/Email via GHL.
+ *
+ * Hub never owns Twilio. Prefer Conversations when a conversation/contact is
+ * scoped; otherwise Contact note + workflow custom field. Mutating calls are
+ * gated by `GHL_ECOM_SYNC_MODE` (fail-closed to log). Never overwrite
+ * Contact assignedTo / source / tags.
+ */
+
+import { logStructured } from "@/lib/log/structured";
+import {
+  ecommerceStageLabel,
+  fulfillmentModeLabel,
+} from "@/server/ecommerce/live-orders-lookup";
+import {
+  isEcommerceStage,
+  isEcomFulfillmentMode,
+  type EcommerceStage,
+  type EcomFulfillmentMode,
+} from "@/server/ecommerce/ecom-order-stage";
+import {
+  asGhlRecord,
+  ghlGet,
+  ghlPost,
+  ghlPut,
+  readGhlConfig,
+  type GhlResult,
+} from "@/server/ghl/private-api";
+import {
+  canMutateGhlEcom,
+  getGhlEcomSyncMode,
+  type GhlEcomSyncMode,
+} from "@/server/pipeline/ghl-ecom-sync-mode";
+
+/** Workflow custom field for latest status blob (env checklist in Packet 8). */
+export const GHL_ECOM_CF_STATUS_MESSAGE_ENV = "GHL_ECOM_CF_STATUS_MESSAGE" as const;
+
+export type StatusMessageChannel = "sms" | "email" | "auto";
+
+export type ComposeStatusMessageInput = {
+  wooOrderId: string;
+  ecommerceStage: string;
+  fulfillmentMode: string;
+  trackingOrBol?: string | null;
+  customerName?: string | null;
+  promisedByIso?: string | null;
+};
+
+export type ComposedStatusMessage = {
+  subject: string;
+  body: string;
+  plainText: string;
+  stageLabel: string;
+  fulfillmentLabel: string;
+};
+
+export function composeEcomStatusMessage(
+  input: ComposeStatusMessageInput,
+): ComposedStatusMessage {
+  const woo = String(input.wooOrderId ?? "").trim() || "unknown";
+  const stage = isEcommerceStage(input.ecommerceStage)
+    ? (input.ecommerceStage as EcommerceStage)
+    : null;
+  const mode = isEcomFulfillmentMode(input.fulfillmentMode)
+    ? (input.fulfillmentMode as EcomFulfillmentMode)
+    : null;
+  const stageLabel = stage ? ecommerceStageLabel(stage) : "In progress";
+  const fulfillmentLabel = mode ? fulfillmentModeLabel(mode) : "Fulfillment";
+  const name = (input.customerName ?? "").trim() || "there";
+  const tracking = (input.trackingOrBol ?? "").trim();
+
+  const lines = [
+    `Hi ${name},`,
+    "",
+    `Update on your CC Patio order WOO-#${woo}:`,
+    `Status: ${stageLabel}`,
+    `Fulfillment: ${fulfillmentLabel}`,
+  ];
+  if (tracking) {
+    lines.push(`Tracking / window: ${tracking}`);
+  }
+  if (input.promisedByIso) {
+    const d = new Date(input.promisedByIso);
+    if (!Number.isNaN(d.getTime())) {
+      lines.push(`Promised by: ${d.toLocaleDateString("en-US")}`);
+    }
+  }
+  lines.push("", "Reply to this thread if you have questions.", "— CC Patio");
+
+  const plainText = lines.join("\n");
+  return {
+    subject: `WOO-#${woo} — ${stageLabel}`,
+    body: plainText,
+    plainText,
+    stageLabel,
+    fulfillmentLabel,
+  };
+}
+
+export type StatusMessageRoutePlan =
+  | {
+      route: "conversations";
+      reason: "conversation_scoped" | "contact_sms_capable";
+    }
+  | {
+      route: "note_and_custom_field";
+      reason: "no_conversation_scope" | "conversations_unavailable";
+    };
+
+/**
+ * Pure router: Conversations when conversationId present or channel=sms/email
+ * with contactId; else note + workflow CF fallback.
+ */
+export function planStatusMessageRoute(input: {
+  contactId?: string | null;
+  conversationId?: string | null;
+  channel?: StatusMessageChannel | null;
+}): StatusMessageRoutePlan {
+  if (input.conversationId?.trim()) {
+    return { route: "conversations", reason: "conversation_scoped" };
+  }
+  if (input.contactId?.trim() && (input.channel === "sms" || input.channel === "email")) {
+    return { route: "conversations", reason: "contact_sms_capable" };
+  }
+  return { route: "note_and_custom_field", reason: "no_conversation_scope" };
+}
+
+export type StatusMessageHttp = {
+  get: typeof ghlGet;
+  post: typeof ghlPost;
+  put: typeof ghlPut;
+};
+
+export type SendEcomStatusMessageInput = {
+  wooOrderId: string;
+  contactId: string;
+  conversationId?: string | null;
+  channel?: StatusMessageChannel;
+  ecommerceStage: string;
+  fulfillmentMode: string;
+  trackingOrBol?: string | null;
+  customerName?: string | null;
+  promisedByIso?: string | null;
+  /** Embed actor audit (required for live send from cockpit). */
+  ghlUserId?: string | null;
+  ghlUserEmail?: string | null;
+  confirmed?: boolean;
+};
+
+export type SendEcomStatusMessageResult = {
+  ok: true;
+  mode: GhlEcomSyncMode;
+  dryRun: boolean;
+  route: StatusMessageRoutePlan["route"];
+  routeReason: StatusMessageRoutePlan["reason"];
+  composed: ComposedStatusMessage;
+  conversationMessageId?: string | null;
+  notePosted: boolean;
+  customFieldUpdated: boolean;
+};
+
+function statusMessageFieldId(
+  env: Record<string, string | undefined> = process.env,
+): string | null {
+  const raw = env[GHL_ECOM_CF_STATUS_MESSAGE_ENV]?.trim() ?? "";
+  return raw.length > 0 ? raw : null;
+}
+
+async function postConversationMessage(
+  http: StatusMessageHttp,
+  input: {
+    contactId: string;
+    conversationId?: string | null;
+    channel: StatusMessageChannel;
+    message: string;
+    subject: string;
+    locationId?: string | null;
+  },
+): Promise<GhlResult & { messageId?: string | null }> {
+  const type =
+    input.channel === "email" ? "Email" : input.channel === "sms" ? "SMS" : "SMS";
+
+  const payload: Record<string, unknown> = {
+    type,
+    contactId: input.contactId,
+    message: input.message,
+  };
+  if (input.conversationId?.trim()) {
+    payload.conversationId = input.conversationId.trim();
+  }
+  if (type === "Email") {
+    payload.subject = input.subject;
+    payload.html = input.message.replace(/\n/g, "<br/>");
+  }
+  if (input.locationId?.trim()) {
+    payload.locationId = input.locationId.trim();
+  }
+
+  const res = await http.post("/conversations/messages", payload);
+  if (!res.ok) return res;
+  const root = asGhlRecord(res.body);
+  const messageId =
+    (typeof root?.messageId === "string" && root.messageId) ||
+    (typeof root?.id === "string" && root.id) ||
+    null;
+  return { ...res, messageId };
+}
+
+async function postContactNote(
+  http: StatusMessageHttp,
+  contactId: string,
+  body: string,
+): Promise<GhlResult> {
+  const id = contactId.trim();
+  if (!id) return { ok: false, error: "Contact id is required." };
+  return http.post(`/contacts/${encodeURIComponent(id)}/notes`, { body });
+}
+
+/**
+ * Update ONLY the status-message custom field. Refuses ownership keys.
+ */
+async function putStatusCustomField(
+  http: StatusMessageHttp,
+  contactId: string,
+  fieldId: string,
+  value: string,
+): Promise<GhlResult> {
+  const id = contactId.trim();
+  if (!id) return { ok: false, error: "Contact id is required." };
+  // Defense: never send assignedTo / source / tags on this PUT.
+  const patch = {
+    customFields: [{ id: fieldId, field_value: value }],
+  };
+  return http.put(`/contacts/${encodeURIComponent(id)}`, patch);
+}
+
+export type SendEcomStatusMessageDeps = {
+  http?: StatusMessageHttp;
+  getMode?: () => GhlEcomSyncMode;
+  env?: Record<string, string | undefined>;
+  /** Injectable location id (defaults to `readGhlConfig().locationId`). */
+  locationId?: string | null;
+};
+
+/**
+ * Compose + deliver status update. Log mode returns dry-run plan with zero GHL writes.
+ */
+export async function sendEcomStatusMessage(
+  input: SendEcomStatusMessageInput,
+  deps: SendEcomStatusMessageDeps = {},
+): Promise<SendEcomStatusMessageResult | { ok: false; error: string }> {
+  const contactId = String(input.contactId ?? "").trim();
+  if (!contactId) {
+    return { ok: false, error: "contactId is required." };
+  }
+  if (input.confirmed === false) {
+    return { ok: false, error: "confirm_required" };
+  }
+
+  const mode = (deps.getMode ?? getGhlEcomSyncMode)();
+  const mutate = canMutateGhlEcom(mode);
+  const env = deps.env ?? process.env;
+  const http = deps.http ?? { get: ghlGet, post: ghlPost, put: ghlPut };
+
+  const composed = composeEcomStatusMessage({
+    wooOrderId: input.wooOrderId,
+    ecommerceStage: input.ecommerceStage,
+    fulfillmentMode: input.fulfillmentMode,
+    trackingOrBol: input.trackingOrBol,
+    customerName: input.customerName,
+    promisedByIso: input.promisedByIso,
+  });
+
+  const routePlan = planStatusMessageRoute({
+    contactId,
+    conversationId: input.conversationId,
+    channel: input.channel ?? "auto",
+  });
+
+  if (!mutate) {
+    logStructured("info", "ghl-ecom-status-message-dry-run", {
+      wooOrderId: input.wooOrderId,
+      contactId,
+      route: routePlan.route,
+      routeReason: routePlan.reason,
+      subject: composed.subject,
+      bodyLength: composed.plainText.length,
+      ghlUserId: input.ghlUserId ?? null,
+      ghlUserEmail: input.ghlUserEmail ?? null,
+    });
+    return {
+      ok: true,
+      mode,
+      dryRun: true,
+      route: routePlan.route,
+      routeReason: routePlan.reason,
+      composed,
+      conversationMessageId: null,
+      notePosted: false,
+      customFieldUpdated: false,
+    };
+  }
+
+  let conversationMessageId: string | null = null;
+  let notePosted = false;
+  let customFieldUpdated = false;
+  let effectiveRoute = routePlan.route;
+  let effectiveReason = routePlan.reason;
+
+  if (routePlan.route === "conversations") {
+    const channel: StatusMessageChannel =
+      input.channel === "email" || input.channel === "sms" ? input.channel : "sms";
+    let locationId = deps.locationId ?? null;
+    if (!locationId) {
+      const config = readGhlConfig();
+      if (!("error" in config)) locationId = config.locationId;
+    }
+    const sent = await postConversationMessage(http, {
+      contactId,
+      conversationId: input.conversationId,
+      channel,
+      message: composed.plainText,
+      subject: composed.subject,
+      locationId,
+    });
+    if (!sent.ok) {
+      // Fallback to note + CF — do not throw ownership overwrites; do not fail Woo/QBO.
+      logStructured("warn", "ghl-ecom-status-message-conversations-fallback", {
+        wooOrderId: input.wooOrderId,
+        contactId,
+        error: sent.error,
+      });
+      effectiveRoute = "note_and_custom_field";
+      effectiveReason = "conversations_unavailable";
+    } else {
+      conversationMessageId = sent.messageId ?? null;
+    }
+  }
+
+  if (effectiveRoute === "note_and_custom_field") {
+    const noteBody = `[Live Orders status]\n${composed.plainText}`;
+    const note = await postContactNote(http, contactId, noteBody);
+    if (!note.ok) {
+      throw new Error(note.error);
+    }
+    notePosted = true;
+
+    const fieldId = statusMessageFieldId(env);
+    if (fieldId) {
+      const cf = await putStatusCustomField(http, contactId, fieldId, composed.plainText);
+      if (!cf.ok) {
+        throw new Error(cf.error);
+      }
+      customFieldUpdated = true;
+    }
+  }
+
+  logStructured("info", "ghl-ecom-status-message-sent", {
+    wooOrderId: input.wooOrderId,
+    contactId,
+    route: effectiveRoute,
+    routeReason: effectiveReason,
+    notePosted,
+    customFieldUpdated,
+    conversationMessageId,
+    ghlUserId: input.ghlUserId ?? null,
+    ghlUserEmail: input.ghlUserEmail ?? null,
+  });
+
+  return {
+    ok: true,
+    mode,
+    dryRun: false,
+    route: effectiveRoute,
+    routeReason: effectiveReason,
+    composed,
+    conversationMessageId,
+    notePosted,
+    customFieldUpdated,
+  };
+}
+
+/** Source-level guard helper for tests. */
+export function statusMessagePatchTouchesOwnership(
+  patch: Record<string, unknown>,
+): boolean {
+  return "assignedTo" in patch || "source" in patch || "tags" in patch;
+}

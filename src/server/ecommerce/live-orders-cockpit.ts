@@ -18,10 +18,59 @@ import {
   isEcomFulfillmentMode,
 } from "@/server/ecommerce/ecom-order-stage";
 import {
+  canAdvanceEcommerceStage,
+  isEcommerceStage,
+} from "@/server/ecommerce/ecom-order-stage";
+import {
   fulfillmentModeLabel,
   projectHumanLines,
   type LiveOrderDetail,
 } from "@/server/ecommerce/live-orders-lookup";
+import type { FulfillmentCarrierMode } from "@/types/freight";
+
+/** Pure cockpit action flags (client-safe — no QBO/GHL I/O). */
+export function cockpitFulfillmentActions(input: {
+  fulfillmentMode: string | null | undefined;
+  ecommerceStage: string | null | undefined;
+}): {
+  canMarkPickedUp: boolean;
+  canFlipCarrierMode: boolean;
+  canRecognizeDispatch: boolean;
+  nextCarrierMode: FulfillmentCarrierMode | null;
+  isSolanaPickup: boolean;
+} {
+  const mode = isEcomFulfillmentMode(input.fulfillmentMode)
+    ? input.fulfillmentMode
+    : null;
+  const stage = isEcommerceStage(input.ecommerceStage) ? input.ecommerceStage : null;
+  const canMarkPickedUp =
+    (mode === "SCOTTSDALE_PICKUP" || mode === "SOLANA_BEACH_PICKUP") &&
+    stage != null &&
+    stage !== "delivered";
+  const canFlipCarrierMode =
+    (mode === "FEDEX_LTL" || mode === "FACTORY_DELIVERY_TEAM") &&
+    stage != null &&
+    (stage === "order_paid" ||
+      stage === "queued_factory" ||
+      stage === "in_production" ||
+      stage === "qc_ready");
+  const canRecognizeDispatch =
+    (mode === "FEDEX_LTL" || mode === "FACTORY_DELIVERY_TEAM") &&
+    stage != null &&
+    canAdvanceEcommerceStage(stage, "dispatched");
+  const nextCarrierMode: FulfillmentCarrierMode | null = canFlipCarrierMode
+    ? mode === "FEDEX_LTL"
+      ? "FACTORY_DELIVERY_TEAM"
+      : "FEDEX_LTL"
+    : null;
+  return {
+    canMarkPickedUp,
+    canFlipCarrierMode,
+    canRecognizeDispatch,
+    nextCarrierMode,
+    isSolanaPickup: mode === "SOLANA_BEACH_PICKUP",
+  };
+}
 
 export type CockpitFinishSpec = {
   slot: string;
@@ -62,12 +111,23 @@ export type CockpitCrmBadge = {
   label: string;
 };
 
+export type CockpitFulfillmentActions = {
+  canMarkPickedUp: boolean;
+  canFlipCarrierMode: boolean;
+  canRecognizeDispatch: boolean;
+  nextCarrierMode: FulfillmentCarrierMode | null;
+  isSolanaPickup: boolean;
+  ecommerceStage: string;
+  fulfillmentMode: EcomFulfillmentMode;
+};
+
 export type CockpitViewModel = {
   wooOrderId: string;
   title: string;
   needsAttention: boolean;
   needsAttentionLabel: "Needs Attention" | null;
   fulfillment: CockpitFulfillmentBadge;
+  actions: CockpitFulfillmentActions;
   stepper: CockpitMoStepper;
   lines: CockpitLineCard[];
   crmBadges: CockpitCrmBadge[];
@@ -244,12 +304,26 @@ export function buildCockpitViewModel(detail: LiveOrderDetail): CockpitViewModel
       finishes: line.finishes,
     })),
   });
+  const fulfillmentMode: EcomFulfillmentMode = isEcomFulfillmentMode(
+    detail.fulfillmentMode,
+  )
+    ? detail.fulfillmentMode
+    : "FEDEX_LTL";
+  const actionFlags = cockpitFulfillmentActions({
+    fulfillmentMode: detail.fulfillmentMode,
+    ecommerceStage: detail.ecommerceStage,
+  });
   return {
     wooOrderId: detail.wooOrderId,
     title: `WOO-#${detail.wooOrderId} — ${name}`,
     needsAttention: detail.needsAttention,
     needsAttentionLabel: detail.needsAttention ? "Needs Attention" : null,
     fulfillment: buildCockpitFulfillmentBadge(detail.fulfillmentMode),
+    actions: {
+      ...actionFlags,
+      ecommerceStage: detail.ecommerceStage,
+      fulfillmentMode,
+    },
     stepper: buildCockpitMoStepper(detail.moProgress),
     lines,
     crmBadges: buildCockpitCrmBadges({
