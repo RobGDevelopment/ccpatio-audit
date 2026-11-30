@@ -352,6 +352,8 @@ describe("Strike E WS3 — Outbound _ccpatio_addons_json, WAF 403 retry & v1.4.0
     expect(php).toContain("_ccpatio_base_price");
     expect(php).toContain("woocommerce_get_item_data");
     expect(php).toContain("_ccpatio_addons_selected_json");
+    expect(php).toContain("ccpatio_hub_arm_count_for_addon");
+    expect(php).toContain("'per_arm'");
 
     // Brace balance check across PHP outside quoted strings
     const stripped = php

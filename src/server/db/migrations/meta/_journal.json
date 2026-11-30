@@ -505,6 +505,13 @@
       "when": 1795964400000,
       "tag": "0069_ecommerce_order_mirrors",
       "breakpoints": true
+    },
+    {
+      "idx": 72,
+      "version": "7",
+      "when": 1796050800000,
+      "tag": "0070_ironwood_slide_table_addons",
+      "breakpoints": true
     }
   ]
 }

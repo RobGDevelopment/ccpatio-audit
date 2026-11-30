@@ -1,24 +1,32 @@
 {
-  "phase_id": "hotfix-catalog-save-ironwood-slide-addons",
-  "completed_at": "2026-11-30T17:40:00.000Z",
+  "phase_id": "packaging-catalog-addon-alignment",
+  "completed_at": "2026-11-30T18:16:00.000Z",
   "verdict": "PASS_TARGETED",
-  "summary": "Fixed logistics_profiles upsert missing katana_variant_id; sanitized portal action SQL toasts; added Ironwood Accents ($100/arm) + Slide Table Upgrade add-ons with resolve/serialization.",
+  "summary": "Hardened consolidatePallets (2000 lb content weight cap + stackable); Ironwood/Slide Table parcel builtins; serializeAddonsForWooFeed + WP per_arm arm-count pricing; journaled migration 0070. Targeted Vitest 46/46, tsc 0, lint 0, qa:lifecycle exit 0.",
   "tests": {
-    "vitest": "18 passed (catalog-save-ironwood-slide-addons + mia-addons)",
+    "vitest_targeted": "46 passed (catalog-save-ironwood-slide-addons + mia-addons + woo-shipping-bridge + multi-item-packaging-and-addon-ship-alignment)",
     "tsc": 0,
     "lint": 0,
-    "qa_lifecycle": "phase1_build_ok; phase2 blocked by stale port 3000"
+    "qa_lifecycle": "exit 0 — phase1 build ok; phase2 DB proof QA-TEST-C446A5D1; unit/hygiene/ledger/webhooks/e2e green (log: tmp/qa-lifecycle-packaging-alignment.log)"
   },
   "files_changed": [
+    ".cursor/phase.lock",
+    ".cursor/aar.json",
+    "BUILD_PLAN.md",
+    "src/server/shipping/woo-checkout-quote.ts",
+    "src/server/shipping/woo-shipping-plugin-zip.ts",
     "src/server/ecommerce/storefront-addons.ts",
-    "src/server/ecommerce/portal-action-errors.ts",
     "src/server/ecommerce/woo-pull-feed.ts",
-    "src/server/db/schema.ts",
-    "src/server/db/migrations/0070_ironwood_slide_table_addons.sql",
-    "src/app/embed/admin/master-catalog/actions.ts",
-    "src/app/embed/admin/master-catalog/ecommerce/PortalProductDrawer.tsx",
-    "src/app/embed/admin/master-catalog/ecommerce/EcommerceCertificationPortal.tsx",
+    "src/server/db/migrations/meta/_journal.json",
+    "tests/multi-item-packaging-and-addon-ship-alignment.test.ts",
     "tests/catalog-save-ironwood-slide-addons.test.ts",
     "tests/mia-addons-woo-waf-and-db-stability.test.ts"
+  ],
+  "manual_ops_remaining": [
+    "Apply migration 0070 on target DB (drizzle migrate / ops SQL — file journaled, live apply unverified)",
+    "Upload & activate ccpatio-hub-shipping.zip v1.5.5 on Woo (per_arm arm-count + parcel shipping SKUs)",
+    "WP Admin Pull & Sync after plugin activate",
+    "GHL pipeline/CFs + staged *_MODE=live cutovers (still log by default)",
+    "Order Desk one-skid packer remains separate from Woo N-pallet consolidatePallets (documented dual-packer contract)"
   ]
 }

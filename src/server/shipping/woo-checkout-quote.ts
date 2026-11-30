@@ -33,6 +33,11 @@ export const LTL_PALLET_MAX_WIDTH_IN = 40;
 export const LTL_PALLET_MAX_HEIGHT_IN = 45;
 /** Wooden pallet + crating tare per LTL skid. */
 export const LTL_PALLET_TARE_LB = 45;
+/**
+ * Safe handling / LTL content weight cap per skid (excludes pallet tare).
+ * Carts that would exceed this open a new package instead of stacking heavier.
+ */
+export const LTL_PALLET_MAX_CONTENT_WEIGHT_LB = 2000;
 
 export const FEDEX_QUOTE_TIMEOUT_MS = 4500;
 export const QUOTE_TTL_MS = 15 * 60 * 1000;
@@ -141,6 +146,35 @@ export const BUILTIN_SHIP_PROFILES: Readonly<Record<string, CatalogDimRow>> = {
     shipMode: "ltl",
     ltlClass: "150",
   },
+  /** Ironwood Accents — parcel ride-along (never seating/default LTL fallback). */
+  "FIN-ESY-MIS-ADDIRONWOOD": {
+    globalSku: "FIN-ESY-MIS-ADDIRONWOOD",
+    lengthIn: 12,
+    widthIn: 6,
+    heightIn: 4,
+    weightLb: 3,
+    shipMode: "parcel",
+    ltlClass: "100",
+  },
+  "ADD-IRN-ACC": {
+    globalSku: "ADD-IRN-ACC",
+    lengthIn: 12,
+    widthIn: 6,
+    heightIn: 4,
+    weightLb: 3,
+    shipMode: "parcel",
+    ltlClass: "100",
+  },
+  /** Slide Table Upgrade — parcel ride-along (never table 72×40×18 @ 95 lb fallback). */
+  "ADD-SLD-TBL": {
+    globalSku: "ADD-SLD-TBL",
+    lengthIn: 18,
+    widthIn: 12,
+    heightIn: 6,
+    weightLb: 12,
+    shipMode: "parcel",
+    ltlClass: "100",
+  },
 };
 
 export function lookupBuiltinShipProfile(sku: string): CatalogDimRow | null {
@@ -245,6 +279,8 @@ export type ResolvedShipItem = {
   weightLb: number;
   freightClass: string;
   shipMode: "ltl" | "parcel" | "white_glove_only" | "not_shipped";
+  /** False when catalog_ship_profiles.stackable is explicitly false. Omitted → stackable. */
+  stackable?: boolean;
   usedFallbackDims: boolean;
   volumeIn3: number;
 };
@@ -304,6 +340,8 @@ export type CatalogDimRow = {
   weightLb: number | null;
   shipMode: string | null;
   ltlClass: string | null;
+  /** When false, unit never co-stacks onto another open pallet. Null/undefined → stackable. */
+  stackable?: boolean | null;
   productName?: string | null;
 };
 
@@ -426,9 +464,15 @@ export function inferFallbackCategory(sku: string, productName?: string | null):
   if (s === "ADD-QDR-COR" || /quick.?dry\s+foam/i.test(name)) {
     return "not_shipped";
   }
+  // Ironwood / Slide Table before TABLE|TBL heuristic (ADD-SLD-TBL would otherwise → table).
   if (
-    /COVER|PILLOW|WEIGHT|CUSHION-ONLY|RTL-CVR|RTL-PIL|ADD-PRO-COV|FIN-SQB-MIS|FIN-LMB-MIS/i.test(s) ||
-    /cover|pillow|weight/.test(name)
+    s === "FIN-ESY-MIS-ADDIRONWOOD" ||
+    s === "ADD-IRN-ACC" ||
+    s === "ADD-SLD-TBL" ||
+    /COVER|PILLOW|WEIGHT|CUSHION-ONLY|RTL-CVR|RTL-PIL|ADD-PRO-COV|FIN-SQB-MIS|FIN-LMB-MIS|ADDIRONWOOD|ADD-IRN-ACC|ADD-SLD-TBL/i.test(
+      s,
+    ) ||
+    /cover|pillow|weight|ironwood|slide\s*table/.test(name)
   ) {
     return "parcel";
   }
@@ -448,7 +492,9 @@ export function isParcelLike(item: Pick<ResolvedShipItem, "shipMode" | "weightLb
   if (item.shipMode === "parcel") return true;
   if (
     item.weightLb <= 15 &&
-    /COVER|PILLOW|WEIGHT|RTL-CVR|RTL-PIL|ADD-PRO-COV|FIN-SQB-MIS|FIN-LMB-MIS/i.test(item.sku)
+    /COVER|PILLOW|WEIGHT|RTL-CVR|RTL-PIL|ADD-PRO-COV|FIN-SQB-MIS|FIN-LMB-MIS|ADDIRONWOOD|ADD-IRN-ACC|ADD-SLD-TBL/i.test(
+      item.sku,
+    )
   ) {
     return true;
   }
@@ -540,6 +586,7 @@ export async function defaultLoadDims(
         weightLb: catalog_ship_profiles.weight_lb,
         shipMode: catalog_ship_profiles.ship_mode,
         ltlClass: catalog_ship_profiles.ltl_class,
+        stackable: catalog_ship_profiles.stackable,
       })
       .from(catalog_ship_profiles)
       .where(inArray(catalog_ship_profiles.global_sku, canonicalSkus));
@@ -555,6 +602,7 @@ export async function defaultLoadDims(
         weightLb: parser(row.weightLb),
         shipMode: row.shipMode,
         ltlClass: row.ltlClass,
+        stackable: row.stackable,
       });
     }
 
@@ -684,6 +732,8 @@ export function resolveCartItems(
           dim?.weightLb == null;
 
     const freightClass = dim?.ltlClass?.trim() || (shipMode === "parcel" ? "100" : "175");
+    // Explicit false from catalog_ship_profiles blocks co-stacking; missing → stackable.
+    const stackable = dim?.stackable === false ? false : true;
     const qty = Math.max(1, Math.floor(item.quantity));
 
     for (let i = 0; i < qty; i += 1) {
@@ -697,6 +747,7 @@ export function resolveCartItems(
         weightLb,
         freightClass,
         shipMode,
+        stackable,
         usedFallbackDims,
         volumeIn3: lengthIn * widthIn * heightIn,
       });
@@ -706,9 +757,11 @@ export function resolveCartItems(
 }
 
 /**
- * Bin-pack physical LTL units into 90×40×45 pallets. Parcel-like accessories
- * ride along on the last pallet (or a virtual parcel tote) without spawning
- * dedicated full pallets when alone.
+ * Bin-pack physical LTL units into 90×40×45 pallets.
+ * Combine onto one package when volume, stacked height, and content weight fit
+ * and both units are stackable; otherwise open a new package.
+ * Parcel-like accessories ride along on the last pallet (or a virtual parcel
+ * tote) without spawning dedicated full pallets when alone.
  */
 export function consolidatePallets(items: ResolvedShipItem[]): {
   pallets: BuiltPallet[];
@@ -734,6 +787,8 @@ export function consolidatePallets(items: ResolvedShipItem[]): {
     bestClass: number;
     skus: string[];
     oversized: boolean;
+    /** False once a non-stackable unit owns the skid (blocks further co-stack). */
+    acceptsStack: boolean;
   };
   const opens: Open[] = [];
 
@@ -746,18 +801,25 @@ export function consolidatePallets(items: ResolvedShipItem[]): {
     const unitW = unit.widthIn;
     const unitH = unit.heightIn;
     const vol = unitL * unitW * unitH;
+    const unitStackable = unit.stackable !== false;
     let placed = false;
-    // Never co-stack >90" (or >40"W / >45"H) crates onto another pallet or vice versa!
-    if (!isOversized) {
+    // Never co-stack oversized crates; never co-stack onto/with non-stackable units;
+    // never exceed volume, height, or content weight caps.
+    if (!isOversized && unitStackable) {
       for (const open of opens) {
-        if (open.oversized) continue;
+        if (open.oversized || !open.acceptsStack) continue;
         const nextH = open.stackedH + unitH;
-        if (open.usedVol + vol <= maxVol && nextH <= LTL_PALLET_MAX_HEIGHT_IN) {
+        const nextWeight = open.contentWeight + unit.weightLb;
+        if (
+          open.usedVol + vol <= maxVol &&
+          nextH <= LTL_PALLET_MAX_HEIGHT_IN &&
+          nextWeight <= LTL_PALLET_MAX_CONTENT_WEIGHT_LB
+        ) {
           open.usedVol += vol;
           open.stackedH = nextH;
           open.maxL = Math.max(open.maxL, unitL);
           open.maxW = Math.max(open.maxW, unitW);
-          open.contentWeight += unit.weightLb;
+          open.contentWeight = nextWeight;
           open.bestClass = Math.max(open.bestClass, Number(unit.freightClass) || 175);
           open.skus.push(unit.canonicalSku);
           placed = true;
@@ -775,6 +837,7 @@ export function consolidatePallets(items: ResolvedShipItem[]): {
         bestClass: Number(unit.freightClass) || 175,
         skus: [unit.canonicalSku],
         oversized: isOversized,
+        acceptsStack: unitStackable && !isOversized,
       });
     }
   }
@@ -798,6 +861,7 @@ export function consolidatePallets(items: ResolvedShipItem[]): {
       bestClass: 100,
       skus: [...parcelSkus, ...virtualSkus].length ? [...parcelSkus, ...virtualSkus] : ["PARCEL"],
       oversized: false,
+      acceptsStack: true,
     });
   } else if (opens.length > 0) {
     const last = opens[opens.length - 1]!;
@@ -814,7 +878,9 @@ export function consolidatePallets(items: ResolvedShipItem[]): {
     const isLightToteOnly = o.skus.every(
       (s) =>
         s === "PARCEL" ||
-        /COVER|PILLOW|WEIGHT|ADD-PRO-COV|ADD-QDR-COR|FIN-SQB-MIS|FIN-LMB-MIS/i.test(s),
+        /COVER|PILLOW|WEIGHT|ADD-PRO-COV|ADD-QDR-COR|FIN-SQB-MIS|FIN-LMB-MIS|ADDIRONWOOD|ADD-IRN-ACC|ADD-SLD-TBL/i.test(
+          s,
+        ),
     );
     const tare = isLightToteOnly
       ? o.contentWeight > 0

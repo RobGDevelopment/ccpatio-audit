@@ -13,6 +13,7 @@ import {
   formatAddonPriceLabel,
   normalizePricingMode,
   resolveListingStorefrontAddons,
+  serializeAddonsForWooFeed,
   type StorefrontAddonView,
 } from "@/server/ecommerce/storefront-addons";
 import { ecommerce_storefront_addons } from "@/server/db/schema";
@@ -161,7 +162,7 @@ describe("Ironwood Accents — $100 per arm", () => {
 });
 
 describe("Slide Table Upgrade — availability & serialization", () => {
-  it("seeds migration 0070 + Drizzle pricing_mode column", () => {
+  it("seeds migration 0070 + Drizzle pricing_mode column + journal entry", () => {
     const sqlPath = path.resolve(
       process.cwd(),
       "src/server/db/migrations/0070_ironwood_slide_table_addons.sql",
@@ -175,9 +176,30 @@ describe("Slide Table Upgrade — availability & serialization", () => {
     expect(sqlText).toContain("Slide Table Upgrade");
     expect(sqlText.replace(/--.*$/gm, "")).not.toMatch(/\bDROP\b|\bTRUNCATE\b/i);
 
+    const journal = JSON.parse(
+      fs.readFileSync(
+        path.resolve(process.cwd(), "src/server/db/migrations/meta/_journal.json"),
+        "utf8",
+      ),
+    ) as { entries: Array<{ tag: string }> };
+    expect(journal.entries.some((e) => e.tag === "0070_ironwood_slide_table_addons")).toBe(true);
+
     expect(ecommerce_storefront_addons.pricing_mode.name).toBe("pricing_mode");
     expect(normalizePricingMode("per_arm")).toBe("per_arm");
     expect(normalizePricingMode(null, IRONWOOD_ACCENTS_ADDON_SKU)).toBe("per_arm");
+  });
+
+  it("serializeAddonsForWooFeed keeps Ironwood at unit $100 for variable-family WP pricing", () => {
+    const resolved = resolveListingStorefrontAddons(
+      [{ addonSku: IRONWOOD_ACCENTS_ADDON_SKU, enabled: true }],
+      CATALOG,
+      { globalSku: "SA-BRO-S-96-FRAME" },
+    );
+    expect(resolved[0]!.priceDelta).toBe(200);
+    const feed = serializeAddonsForWooFeed(resolved);
+    expect(feed[0]!.priceDelta).toBe(100);
+    expect(feed[0]!.unitPrice).toBe(100);
+    expect(feed[0]!.pricingMode).toBe("per_arm");
   });
 
   it("resolves Slide Table Upgrade as flat $250 and serializes with Ironwood in _ccpatio_addons payload shape", () => {

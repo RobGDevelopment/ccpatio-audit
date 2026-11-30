@@ -272,6 +272,29 @@ export function resolveListingStorefrontAddons(
   return out.map(({ sortOrder: _sortOrder, ...rest }) => rest);
 }
 
+/**
+ * Woo feed / plugin payload shape for resolved add-ons.
+ * `per_arm` always serializes `priceDelta === unitPrice` so the WP plugin can
+ * multiply by the selected variation's arm count (variable families stay correct).
+ */
+export function serializeAddonsForWooFeed(
+  addons: readonly ResolvedStorefrontAddon[],
+): Array<ResolvedStorefrontAddon & { pricingMode: StorefrontAddonPricingMode }> {
+  return addons.map((a) => {
+    if (a.pricingMode === "per_arm") {
+      const unit = Math.round(Math.max(0, Number(a.unitPrice) || 0) * 100) / 100;
+      return {
+        ...a,
+        unitPrice: unit,
+        priceDelta: unit,
+        qty: 1,
+        pricingMode: "per_arm" as const,
+      };
+    }
+    return { ...a, pricingMode: a.pricingMode ?? "flat" };
+  });
+}
+
 /** Bulk-enable an add-on on a product without wiping existing selections or custom price overrides. */
 export function mergeAssignedAddonsForBulkApply(
   existing: readonly AssignedAddonEntry[] | null | undefined,

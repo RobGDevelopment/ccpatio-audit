@@ -13,6 +13,7 @@ import {
   formatAddonPriceLabel,
   normalizePricingMode,
   resolveListingStorefrontAddons,
+  serializeAddonsForWooFeed,
   type ResolvedStorefrontAddon,
   type StorefrontAddonView,
 } from "@/server/ecommerce/storefront-addons";
@@ -455,9 +456,11 @@ export async function buildWooPullFeedBundle(
         : card.children
             .map((ch) => listings.find((l) => l.globalSku === ch.globalSku)?.assignedAddons)
             .find((a) => a && a.length > 0)) ?? [];
-    const familyAddons = resolveListingStorefrontAddons(familyAssigned, activeAddons, {
+    const familyAddonsResolved = resolveListingStorefrontAddons(familyAssigned, activeAddons, {
       globalSku: anchorSku,
     });
+    // Variable parents: serialize per_arm as unit price so WP multiplies by selected variation arms.
+    const familyAddons = serializeAddonsForWooFeed(familyAddonsResolved);
     return {
       type: isVariable ? "variable" : "simple",
       familyKey: card.familyKey,
@@ -506,9 +509,11 @@ export async function buildWooPullFeedBundle(
       ? listing!.galleryImageUrls
       : [];
     const price = canonicalPriceForProduct(p);
-    const skuAddons = resolveListingStorefrontAddons(listing?.assignedAddons, activeAddons, {
-      globalSku: p.globalSku,
-    });
+    const skuAddons = serializeAddonsForWooFeed(
+      resolveListingStorefrontAddons(listing?.assignedAddons, activeAddons, {
+        globalSku: p.globalSku,
+      }),
+    );
     return {
       globalSku: p.globalSku,
       wooSku: p.wooSku,

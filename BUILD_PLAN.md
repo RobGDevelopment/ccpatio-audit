@@ -1,27 +1,32 @@
-# BUILD PLAN — hotfix-catalog-save-ironwood-slide-addons
+# BUILD PLAN — packaging-catalog-addon-alignment
 
 | Meta | Value |
 |---|---|
-| Phase ID | `hotfix-catalog-save-ironwood-slide-addons` |
+| Phase ID | `packaging-catalog-addon-alignment` |
 | Mode | `edit` |
 | Base | `HEAD` (dirty-base: session-stamp) |
-| Target test | `npx vitest run tests/catalog-save-ironwood-slide-addons.test.ts tests/mia-addons-woo-waf-and-db-stability.test.ts` |
-| Expected blast | 14 (override) |
+| Target test | `npx vitest run tests/catalog-save-ironwood-slide-addons.test.ts tests/mia-addons-woo-waf-and-db-stability.test.ts tests/woo-shipping-bridge-and-taxjar.test.ts tests/multi-item-packaging-and-addon-ship-alignment.test.ts` |
+| Expected blast | 18 (override) |
 
 ## Goals
 
-1. Fix portal product save failing on `logistics_profiles` upsert (missing NOT NULL `katana_variant_id`) and sanitize action errors so UI toasts never show raw SQL.
-2. Support **Ironwood Accents** at **$100 per arm** (`$100 * armCount`).
-3. Add **Slide Table Upgrade** as a storefront add-on option with clean resolve/serialization.
-4. Targeted Vitest + `tsc --noEmit` + `npm run lint` exit 0.
+1. Deterministic multi-item package consolidation in `consolidatePallets`: combine when volume/height/weight/stackable allow; split when limits exceeded or non-stackable/oversized.
+2. Keep build dims (`overallWidthIn` / Depth / Height) distinct from freight crate dims (`catalog_ship_profiles`).
+3. Ironwood Accents ($100/arm) + Slide Table Upgrade: parcel builtins so LTL quote never invents seating/table fallback crates; per_arm feed + plugin arm-count pricing.
+4. Journal migration `0070_ironwood_slide_table_addons` for drizzle migrate hygiene.
+5. Targeted Vitest + `tsc --noEmit` + `npm run lint` exit 0.
 
-## Root cause
+## Non-goals / manual ops (do not fake in CI)
 
-`savePortalProductDetail` mirrors freight into `logistics_profiles` via `insert…onConflictDoUpdate` on `variant_sku` **without** supplying required `katana_variant_id`. New rows fail NOT NULL; Drizzle `Failed query: insert into "logistics_profiles"…` is returned verbatim to `onToast`.
+- Live DB apply of 0070 (ops must run migrate against target DB).
+- WordPress Admin upload/activate of `ccpatio-hub-shipping.zip` v1.5.5.
+- GHL pipeline stage IDs / `*_MODE=live` cutovers.
+- Merging Order Desk one-skid packer with Woo N-pallet packer (document dual-packer contract only).
 
 ## Acceptance
 
-- Logistics sync uses `katana_variant_id` when present; never inserts null-variant rows
-- Portal action errors strip SQL dumps / `Failed query` payloads
-- Ironwood Accents unit $100 × arm count; Slide Table Upgrade available & serializable
-- Vitest / `tsc --noEmit` / `npm run lint` exit 0
+- Multi-item carts consolidate or split per envelope + content weight cap + stackable.
+- Ironwood / Slide Table resolve as parcel ride-along (no phantom LTL mass).
+- Feed serializes per_arm as unit price; plugin multiplies by variation arm count.
+- `_journal.json` includes 0070.
+- Vitest / tsc / lint exit 0.
