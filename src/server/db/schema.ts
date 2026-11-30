@@ -1594,6 +1594,16 @@ export const ecommerce_listings = pgTable(
       .$type<Array<{ addonSku: string; enabled: boolean; priceOverride?: number | null }>>()
       .notNull()
       .default(sql`'[]'::jsonb`),
+    /**
+     * Mint variation axis: `single` | `size` | `arm` | `handed`.
+     * Sibling FIN-* rows share a family title; there is no separate variations table.
+     */
+    variation_kind: text("variation_kind"),
+    /**
+     * Orientation / arm configuration token for the minted row:
+     * `standard` | `LS` | `RS` | `armless` | `with_arms`.
+     */
+    orientation_mode: text("orientation_mode"),
   },
   (table) => [
     index("ecommerce_listings_global_sku_idx").on(table.global_sku),

@@ -24,8 +24,11 @@ import {
   syncDiameterRadius,
 } from "@/server/ecommerce/build-dims";
 import { SURFACE_PROFILE_OPTIONS, type SurfaceProfile } from "@/server/ecommerce/portal-readiness";
+import { sanitizePortalActionError } from "@/server/ecommerce/portal-action-errors";
 import {
   ARCHETYPE_TYPE_CODES,
+  armStyleLabel,
+  normalizeMintVariationKind,
   type MintStorefrontProductInput,
   type MintVariationInput,
   previewMintSkuPure,
@@ -34,8 +37,20 @@ import {
 export {
   ARCHETYPE_TYPE_CODES,
   STOREFRONT_COLLECTIONS,
+  VARIATION_KIND_LABELS,
+  appendVariation,
+  armStyleLabel,
+  createDraftVariation,
+  isSingleOnlyDraft,
+  normalizeMintVariationKind,
   previewMintSkuPure,
+  removeVariation,
+  resetVariationsToSingle,
+  toMintVariations,
+  type DraftVariation,
+  type MintArmStyle,
   type MintVariationInput,
+  type MintVariationKind,
   type MintStorefrontProductInput,
 } from "@/server/ecommerce/storefront-product-mint-pure";
 
@@ -120,9 +135,10 @@ export async function previewStorefrontMintSkus(
   const out: MintedSkuRow[] = [];
 
   for (const v of input.variations) {
+    const kind = normalizeMintVariationKind(v.kind);
     const dims = resolveDims(v);
     const facing: FacingMode =
-      v.kind === "handed" ? (v.facing === "RS" ? "RS" : "LS") : v.facing ?? "standard";
+      kind === "handed" ? (v.facing === "RS" ? "RS" : "LS") : v.facing ?? "standard";
     const furnitureTypeCode = (v.furnitureTypeCode || typeDef.code).toUpperCase();
     const furnitureTypeLabel = v.furnitureTypeLabel || typeDef.label;
     const built = await generateCollisionCheckedSku(
@@ -146,14 +162,17 @@ export async function previewStorefrontMintSkus(
       if (!sku.startsWith("FIN-")) sku = `FIN-QA-${sku}`;
     }
     const sizeBit =
-      dims.diameter != null
-        ? `${dims.diameter}" Diameter`
-        : dims.width != null && dims.depth != null
-          ? `${dims.width}" × ${dims.depth}"${dims.height != null ? ` × ${dims.height}"` : ""}`
-          : "";
+      kind === "single"
+        ? ""
+        : dims.diameter != null
+          ? `${dims.diameter}" Diameter`
+          : dims.width != null && dims.depth != null
+            ? `${dims.width}" × ${dims.depth}"${dims.height != null ? ` × ${dims.height}"` : ""}`
+            : "";
     const facingBit =
       facing === "LS" ? "Left-Side" : facing === "RS" ? "Right-Side" : "";
-    const productName = [input.familyTitle, sizeBit, facingBit]
+    const armBit = kind === "arm" ? armStyleLabel(v.armStyle) : null;
+    const productName = [input.familyTitle, sizeBit, armBit, facingBit]
       .filter(Boolean)
       .join(" ")
       .replace(/\s+/g, " ")
@@ -280,16 +299,29 @@ export async function mintStorefrontProduct(
           })
           .onConflictDoNothing();
 
+        const kind = normalizeMintVariationKind(v.kind);
+        const armBit = kind === "arm" ? armStyleLabel(v.armStyle) : null;
         const configPill =
           preview.facing === "LS"
             ? "Left-Side"
             : preview.facing === "RS"
               ? "Right-Side"
-              : dims.diameter != null
-                ? `Ø ${dims.diameter}"`
-                : dims.width != null && dims.depth != null
-                  ? `${dims.width}" × ${dims.depth}"`
-                  : null;
+              : armBit
+                ? armBit
+                : kind !== "single" && dims.diameter != null
+                  ? `Ø ${dims.diameter}"`
+                  : kind !== "single" && dims.width != null && dims.depth != null
+                    ? `${dims.width}" × ${dims.depth}"`
+                    : null;
+
+        const orientationMode =
+          preview.facing === "LS"
+            ? "LS"
+            : preview.facing === "RS"
+              ? "RS"
+              : kind === "arm"
+                ? (v.armStyle === "with_arms" ? "with_arms" : "armless")
+                : "standard";
 
         await tx.insert(ecommerce_listings).values({
           global_sku: preview.globalSku,
@@ -310,9 +342,12 @@ export async function mintStorefrontProduct(
           gallery_image_urls: input.galleryImageUrls ?? [],
           product_video_url: input.productVideoUrl ?? null,
           model_3d_glb_url: input.model3dGlbUrl ?? null,
+          variation_kind: kind,
+          orientation_mode: orientationMode,
           tags: [
             "storefront-mint",
             input.surfaceProfile,
+            `variation:${kind}`,
             ...(configPill ? [configPill] : []),
           ],
         });
@@ -351,9 +386,27 @@ export async function mintStorefrontProduct(
       }
     });
   } catch (e) {
+    const raw = e instanceof Error ? e.message : String(e ?? "");
+    if (/ecommerce_listings.*product_name|duplicate key.*product_name/i.test(raw)) {
+      return {
+        ok: false,
+        error:
+          "A listing with this product name already exists. Change the family title or variation dims and try again.",
+      };
+    }
+    if (/ecommerce_listings.*woo_sku|duplicate key.*woo_sku/i.test(raw)) {
+      return {
+        ok: false,
+        error:
+          "A listing with this Woo SKU already exists. Adjust size / facing so the FIN-* code is unique.",
+      };
+    }
     return {
       ok: false,
-      error: e instanceof Error ? e.message : "Mint failed",
+      error: sanitizePortalActionError(
+        e,
+        "Could not mint storefront listing. Check collection, title, and variations, then try again.",
+      ),
     };
   }
 

@@ -31,6 +31,13 @@ export function sanitizePortalActionError(
     if (/ecommerce_customer_documents|ecommerce_customer_document_products/i.test(trimmed)) {
       return "Could not save product document. Check the PDF and product assignment, then try again.";
     }
+    if (
+      /ecommerce_listings|finished_goods_catalog|storefront_listings|storefront_listing_variations/i.test(
+        trimmed,
+      )
+    ) {
+      return "Could not mint storefront listing. Check collection, title, and variations, then try again.";
+    }
     return fallback;
   }
   return trimmed;

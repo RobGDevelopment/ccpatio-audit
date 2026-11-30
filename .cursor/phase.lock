@@ -1,20 +1,16 @@
 ﻿{
-  "phase_id": "woo-wapf-display-value-quarantine-fix",
-  "intent": "Accept Woo/APF meta display_value objects (_wapf_meta) so replayed orders 30360/30258 are not Zod-quarantined; keep replay script using portal DB Woo credentials",
-  "mode": "edit",
-  "base_ref": "HEAD",
-  "allow_dirty_base": true,
-  "override_blast_cap": true,
-  "expected_blast_radius": 8,
-  "target_test": "npx vitest run tests/woo-ingress-display-value.test.ts tests/woo-webhook-receiver.test.ts",
+  "phase": "storefront-listing-modal-fix",
+  "status": "authorized",
   "allowed_files": [
-    ".cursor/phase.lock",
-    ".cursor/aar.json",
-    ".cursor/session-stamp.json",
-    "BUILD_PLAN.md",
-    "src/server/woocommerce/ingress.schema.ts",
-    "scripts/ops/replay-woo-orders-to-hub.ts",
-    "tests/woo-ingress-display-value.test.ts",
-    "tests/woo-webhook-receiver.test.ts"
+    "src/app/embed/admin/master-catalog/ecommerce/NewStorefrontProductModal.tsx",
+    "src/server/ecommerce/storefront-product-mint.ts",
+    "src/server/ecommerce/storefront-product-mint-pure.ts",
+    "src/server/ecommerce/portal-action-errors.ts",
+    "src/server/db/schema.ts",
+    "src/server/db/migrations/**",
+    "src/app/embed/admin/master-catalog/ecommerce/**",
+    "src/app/viewer/3d/**",
+    "src/app/api/viewer/3d/**",
+    "tests/**"
   ]
 }

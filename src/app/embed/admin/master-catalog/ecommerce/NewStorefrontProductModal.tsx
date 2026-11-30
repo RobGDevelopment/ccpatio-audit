@@ -1,14 +1,24 @@
 "use client";
 
 import { useMemo, useState, useTransition } from "react";
-import { Loader2, Plus, X } from "lucide-react";
+import { Loader2, Plus, Trash2, X } from "lucide-react";
 import { useEmbedSession } from "@/components/embed/EmbedSessionProvider";
 import type { ProductArchetype } from "@/server/ecommerce/build-dims";
 import {
   ARCHETYPE_TYPE_CODES,
   STOREFRONT_COLLECTIONS,
+  VARIATION_KIND_LABELS,
+  appendVariation,
+  createDraftVariation,
+  isSingleOnlyDraft,
+  normalizeMintVariationKind,
   previewMintSkuPure,
-  type MintVariationInput,
+  removeVariation,
+  resetVariationsToSingle,
+  toMintVariations,
+  type DraftVariation,
+  type MintArmStyle,
+  type MintVariationKind,
 } from "@/server/ecommerce/storefront-product-mint-pure";
 import {
   SURFACE_PROFILE_OPTIONS,
@@ -22,8 +32,6 @@ type Props = {
   onToast: (msg: string) => void;
   onCreated: () => void;
 };
-
-type DraftVariation = MintVariationInput & { id: string };
 
 const ARCHETYPES = Object.keys(ARCHETYPE_TYPE_CODES) as ProductArchetype[];
 
@@ -41,10 +49,8 @@ export default function NewStorefrontProductModal({
   const [surfaceProfile, setSurfaceProfile] =
     useState<SurfaceProfile>("Cushion + Frame");
   const [description, setDescription] = useState("");
-  const [variations, setVariations] = useState<DraftVariation[]>([
-    {
-      id: "v1",
-      kind: "size",
+  const [variations, setVariations] = useState<DraftVariation[]>(() => [
+    createDraftVariation("single", "seating", {
       lengthIn: 22,
       depthIn: 42,
       heightIn: 16,
@@ -52,7 +58,7 @@ export default function NewStorefrontProductModal({
       aluminumMsrp: 1295,
       furnitureTypeCode: "OTT",
       furnitureTypeLabel: "Ottoman",
-    },
+    }),
   ]);
   const [busy, start] = useTransition();
 
@@ -77,22 +83,43 @@ export default function NewStorefrontProductModal({
 
   if (!open) return null;
 
-  function addVariation(kind: DraftVariation["kind"]) {
-    setVariations((prev) => [
-      ...prev,
-      {
-        id: `v${Date.now()}`,
-        kind,
-        lengthIn: 72,
-        depthIn: 36,
-        heightIn: 30,
-        netWeightLbs: 80,
-        aluminumMsrp: 2495,
-        facing: kind === "handed" ? "LS" : "standard",
-        furnitureTypeCode: ARCHETYPE_TYPE_CODES[archetype].code,
-        furnitureTypeLabel: ARCHETYPE_TYPE_CODES[archetype].label,
-      },
-    ]);
+  function setToSingle() {
+    setVariations((prev) => {
+      const seed = prev[0];
+      return resetVariationsToSingle(archetype, seed
+        ? {
+            lengthIn: seed.lengthIn,
+            depthIn: seed.depthIn,
+            heightIn: seed.heightIn,
+            netWeightLbs: seed.netWeightLbs,
+            aluminumMsrp: seed.aluminumMsrp,
+            furnitureTypeCode: seed.furnitureTypeCode,
+            furnitureTypeLabel: seed.furnitureTypeLabel,
+          }
+        : undefined);
+    });
+  }
+
+  function addAxis(kind: Exclude<MintVariationKind, "single">) {
+    setVariations((prev) => {
+      // Leaving Single: promote the lone row into the first axis entry (no duplicate).
+      if (isSingleOnlyDraft(prev)) {
+        const seed = prev[0]!;
+        return [
+          {
+            ...seed,
+            kind,
+            facing: kind === "handed" ? "LS" : "standard",
+            armStyle: kind === "arm" ? "armless" : null,
+          },
+        ];
+      }
+      return appendVariation(prev, kind, archetype);
+    });
+  }
+
+  function removeRow(id: string) {
+    setVariations((prev) => removeVariation(prev, id, archetype));
   }
 
   function save() {
@@ -105,7 +132,7 @@ export default function NewStorefrontProductModal({
         familyTitle,
         surfaceProfile,
         description,
-        variations: variations.map(({ id: _id, ...rest }) => rest),
+        variations: toMintVariations(variations),
         embedToken,
       });
       if (!res.ok) {
@@ -122,6 +149,8 @@ export default function NewStorefrontProductModal({
     });
   }
 
+  const singleMode = isSingleOnlyDraft(variations);
+
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4"
@@ -137,7 +166,7 @@ export default function NewStorefrontProductModal({
             </h2>
             <p className="mt-1 text-xs text-slate-700">
               Deterministic SKU minting into finished_goods_catalog, ecommerce_listings, and
-              catalog_ship_profiles.
+              catalog_ship_profiles. Each variation row becomes one FIN-* listing.
             </p>
           </div>
           <button
@@ -233,30 +262,50 @@ export default function NewStorefrontProductModal({
 
           <div>
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-700">
-                Size / Orientation Variations
-              </h3>
+              <div>
+                <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-700">
+                  Size / Orientation Variations
+                </h3>
+                <p className="mt-0.5 text-[11px] text-slate-600" data-testid="mint-variation-hint">
+                  {singleMode
+                    ? "Single = one FIN-* SKU. Add Size, Arm, or Left/Right to mint sibling variations."
+                    : "Each row below mints its own FIN-* listing. Remove extras anytime — last row collapses back to Single."}
+                </p>
+              </div>
               <div className="flex flex-wrap gap-1.5">
                 <button
                   type="button"
-                  data-testid="mint-add-simple"
-                  onClick={() => addVariation("simple")}
-                  className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-2 py-1 text-[10px] font-semibold text-slate-800"
+                  data-testid="mint-add-single"
+                  onClick={setToSingle}
+                  aria-pressed={singleMode}
+                  className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[10px] font-semibold ${
+                    singleMode
+                      ? "border-slate-900 bg-slate-900 text-white"
+                      : "border-slate-300 text-slate-800"
+                  }`}
                 >
-                  <Plus className="h-3 w-3" /> Simple
+                  Single
                 </button>
                 <button
                   type="button"
                   data-testid="mint-add-size"
-                  onClick={() => addVariation("size")}
+                  onClick={() => addAxis("size")}
                   className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-2 py-1 text-[10px] font-semibold text-slate-800"
                 >
                   <Plus className="h-3 w-3" /> Size
                 </button>
                 <button
                   type="button"
+                  data-testid="mint-add-arm"
+                  onClick={() => addAxis("arm")}
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-2 py-1 text-[10px] font-semibold text-slate-800"
+                >
+                  <Plus className="h-3 w-3" /> Arm
+                </button>
+                <button
+                  type="button"
                   data-testid="mint-add-handed"
-                  onClick={() => addVariation("handed")}
+                  onClick={() => addAxis("handed")}
                   className="inline-flex items-center gap-1 rounded-lg border border-slate-900 px-2 py-1 text-[10px] font-semibold text-slate-900"
                 >
                   <Plus className="h-3 w-3" /> Left / Right
@@ -264,74 +313,118 @@ export default function NewStorefrontProductModal({
               </div>
             </div>
             <div className="mt-2 space-y-2">
-              {variations.map((v, idx) => (
-                <div
-                  key={v.id}
-                  className="rounded-xl border border-slate-200 bg-slate-50 p-3"
-                  data-testid={`mint-variation-${idx}`}
-                >
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <p className="font-mono text-[11px] text-slate-700">{liveSkus[idx]}</p>
-                    {v.kind === "handed" ? (
-                      <select
-                        value={v.facing ?? "LS"}
-                        onChange={(e) =>
-                          setVariations((prev) =>
-                            prev.map((row) =>
-                              row.id === v.id
-                                ? {
-                                    ...row,
-                                    facing: e.target.value as "LS" | "RS",
-                                  }
-                                : row,
-                            ),
-                          )
-                        }
-                        className="h-8 rounded border border-slate-300 bg-white px-2 text-[11px] text-slate-900"
-                      >
-                        <option value="LS">Left-Side (-LS)</option>
-                        <option value="RS">Right-Side (-RS)</option>
-                      </select>
-                    ) : null}
+              {variations.map((v, idx) => {
+                const kind = normalizeMintVariationKind(v.kind);
+                return (
+                  <div
+                    key={v.id}
+                    className="rounded-xl border border-slate-200 bg-slate-50 p-3"
+                    data-testid={`mint-variation-${idx}`}
+                    data-variation-kind={kind}
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex min-w-0 flex-wrap items-center gap-2">
+                        <span className="rounded border border-slate-300 bg-white px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-slate-700">
+                          {VARIATION_KIND_LABELS[kind]}
+                        </span>
+                        <p className="font-mono text-[11px] text-slate-700">{liveSkus[idx]}</p>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {kind === "handed" ? (
+                          <select
+                            data-testid={`mint-variation-facing-${idx}`}
+                            value={v.facing ?? "LS"}
+                            onChange={(e) =>
+                              setVariations((prev) =>
+                                prev.map((row) =>
+                                  row.id === v.id
+                                    ? {
+                                        ...row,
+                                        facing: e.target.value as "LS" | "RS",
+                                      }
+                                    : row,
+                                ),
+                              )
+                            }
+                            className="h-8 rounded border border-slate-300 bg-white px-2 text-[11px] text-slate-900"
+                          >
+                            <option value="LS">Left-Side (-LS)</option>
+                            <option value="RS">Right-Side (-RS)</option>
+                          </select>
+                        ) : null}
+                        {kind === "arm" ? (
+                          <select
+                            data-testid={`mint-variation-arm-${idx}`}
+                            value={v.armStyle ?? "armless"}
+                            onChange={(e) =>
+                              setVariations((prev) =>
+                                prev.map((row) =>
+                                  row.id === v.id
+                                    ? {
+                                        ...row,
+                                        armStyle: e.target.value as MintArmStyle,
+                                      }
+                                    : row,
+                                ),
+                              )
+                            }
+                            className="h-8 rounded border border-slate-300 bg-white px-2 text-[11px] text-slate-900"
+                          >
+                            <option value="armless">Armless</option>
+                            <option value="with_arms">With Arms</option>
+                          </select>
+                        ) : null}
+                        <button
+                          type="button"
+                          data-testid={`mint-remove-variation-${idx}`}
+                          onClick={() => removeRow(v.id)}
+                          className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-white px-2 py-1 text-[10px] font-semibold text-rose-700 hover:bg-rose-50"
+                          aria-label={`Remove ${VARIATION_KIND_LABELS[kind]} variation`}
+                        >
+                          <Trash2 className="h-3 w-3" />
+                          Remove
+                        </button>
+                      </div>
+                    </div>
+                    <div className="mt-2 flex flex-wrap gap-2">
+                      {(
+                        [
+                          ["lengthIn", "W"],
+                          ["depthIn", "D"],
+                          ["heightIn", "H"],
+                          ["netWeightLbs", "lbs"],
+                          ["aluminumMsrp", "MSRP"],
+                        ] as const
+                      ).map(([key, label]) => (
+                        <label
+                          key={key}
+                          className="text-[9px] font-semibold uppercase tracking-wide text-slate-700"
+                        >
+                          {label}
+                          <input
+                            inputMode="decimal"
+                            value={v[key] ?? ""}
+                            onChange={(e) => {
+                              const n = Number(e.target.value);
+                              setVariations((prev) =>
+                                prev.map((row) =>
+                                  row.id === v.id
+                                    ? {
+                                        ...row,
+                                        [key]: Number.isFinite(n) ? n : null,
+                                      }
+                                    : row,
+                                ),
+                              );
+                            }}
+                            className="mt-0.5 block h-8 w-16 rounded border border-slate-300 bg-white px-1 text-center font-mono text-[11px] text-slate-900 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                          />
+                        </label>
+                      ))}
+                    </div>
                   </div>
-                  <div className="mt-2 flex flex-wrap gap-2">
-                    {(
-                      [
-                        ["lengthIn", "W"],
-                        ["depthIn", "D"],
-                        ["heightIn", "H"],
-                        ["netWeightLbs", "lbs"],
-                        ["aluminumMsrp", "MSRP"],
-                      ] as const
-                    ).map(([key, label]) => (
-                      <label
-                        key={key}
-                        className="text-[9px] font-semibold uppercase tracking-wide text-slate-700"
-                      >
-                        {label}
-                        <input
-                          inputMode="decimal"
-                          value={v[key] ?? ""}
-                          onChange={(e) => {
-                            const n = Number(e.target.value);
-                            setVariations((prev) =>
-                              prev.map((row) =>
-                                row.id === v.id
-                                  ? {
-                                      ...row,
-                                      [key]: Number.isFinite(n) ? n : null,
-                                    }
-                                  : row,
-                              ),
-                            );
-                          }}
-                          className="mt-0.5 block h-8 w-16 rounded border border-slate-300 bg-white px-1 text-center font-mono text-[11px] text-slate-900 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
-                        />
-                      </label>
-                    ))}
-                  </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           </div>
         </div>
