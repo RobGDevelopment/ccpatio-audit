@@ -12,6 +12,7 @@
 import { and, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import { getDb } from "@/server/db/client";
 import { ecommerce_listings, finished_goods_catalog } from "@/server/db/schema";
+import { isOperatorFieldLocked } from "@/server/ecommerce/portal-merchandising";
 import {
   extractWp3dMeta,
   parseProducts,
@@ -87,19 +88,19 @@ export type HarvestListingRow = {
 const IMAGE_LOCK_KEYS = ["image_url", "image", "hero_image", "media"] as const;
 
 function isImageLocked(row: HarvestListingRow): boolean {
-  const lists = [
-    row.operator_locked_fields,
-    row.catalog_locked_fields,
-    row.catalog_na_fields,
-  ];
-  return lists.some(
-    (l) => Array.isArray(l) && l.some((f) => IMAGE_LOCK_KEYS.includes(f as never)),
+  return IMAGE_LOCK_KEYS.some(
+    (key) =>
+      isOperatorFieldLocked(row.operator_locked_fields, key) ||
+      isOperatorFieldLocked(row.catalog_locked_fields, key) ||
+      isOperatorFieldLocked(row.catalog_na_fields, key),
   );
 }
 
 function isLocked(locked: string[] | null | undefined, field: string): boolean {
+  // Keep glb_url / model_3d aliases as lock synonyms for legacy operator_locked rows.
+  if (isOperatorFieldLocked(locked, field)) return true;
   if (!Array.isArray(locked)) return false;
-  return locked.includes(field) || locked.includes("glb_url") || locked.includes("model_3d");
+  return locked.includes("glb_url") || locked.includes("model_3d");
 }
 
 function isEmptyUrl(v: string | null | undefined): boolean {

@@ -23,6 +23,7 @@ import {
 import {
   normalizeOptionalSubheaderText,
   resolveAuthoritativeFreightWeightLb,
+  sanitizeInboundAssignedAddons,
   serializeEditableAddonForFeed,
 } from "@/server/ecommerce/portal-merchandising";
 import {
@@ -45,6 +46,8 @@ import {
 } from "@/server/ecommerce/ecommerce-32-finish-roster";
 import {
   buildWebsiteFamilyCards,
+  pruneVariationsToAllowedSizes,
+  resolveFeedVariationAxes,
   type WebsiteFamilyCard,
 } from "@/server/ecommerce/website-families";
 import { deriveCleanFamilyTitle, parseConfigFromRawTitle } from "@/server/ecommerce/title-clean";
@@ -456,7 +459,9 @@ export async function buildWooPullFeedBundle(
     const purchasableChildren = card.children.filter(
       (ch) => !isParentShellSku(ch.globalSku) && !isParentShellSku(ch.wooSku),
     );
-    const variations: WooPullFeedFamilyVariation[] = purchasableChildren.map((ch) => {
+    // Allowed size roster = this family's SKU footprint labels only (never broader collection tables).
+    const allowedSizeRoster = card.sizeOptions;
+    const rawVariations: WooPullFeedFamilyVariation[] = purchasableChildren.map((ch) => {
       const p = bySku.get(ch.globalSku);
       const listing = listings.find(
         (l) => l.globalSku === ch.globalSku || l.wooSku === ch.wooSku,
@@ -501,21 +506,35 @@ export async function buildWooPullFeedBundle(
         productVideoUrl: listing?.productVideoUrl?.trim() || null,
       };
     });
-    const seed = bySku.get(card.children[0]?.globalSku ?? "");
-    const selectFacingOptions = [
+    const prunedVariations = pruneVariationsToAllowedSizes(rawVariations, allowedSizeRoster);
+    const rawFacingOptions = [
       ...new Set(
-        variations
+        prunedVariations
           .map((v) => v.facing)
           .filter((v): v is NonNullable<typeof v> => Boolean(v)),
       ),
     ];
-    const selectConfigurationOptions = [
+    const rawConfigurationOptions = [
       ...new Set(
-        variations
+        prunedVariations
           .map((v) => v.configLabel?.trim())
           .filter((v): v is string => Boolean(v)),
       ),
     ];
+    const axes = resolveFeedVariationAxes({
+      axisMode: card.axisMode,
+      sizeOptions: allowedSizeRoster,
+      configurationOptions: rawConfigurationOptions,
+      facingOptions: rawFacingOptions,
+    });
+    // When Configuration is suppressed (size-only / singleton), strip configLabel so Woo
+    // never materializes a Select Configuration attribute from variation attrs.
+    const variations: WooPullFeedFamilyVariation[] = axes.emitConfigurationAttribute
+      ? prunedVariations
+      : prunedVariations.map((v) => ({ ...v, configLabel: null }));
+    const sizeScopedVariations = axes.emitSizeAttribute
+      ? variations
+      : variations.map((v) => ({ ...v, sizeLabel: null }));
     const isVariable = card.productKind === "variable_parent";
     // Anchor from first *purchasable* child — never a -PARENT grouping shell
     // (shell-first children previously minted ANCHOR-PARENT-PARENT / dup Simple).
@@ -524,6 +543,7 @@ export async function buildWooPullFeedBundle(
       stripParentShellSuffix(card.children[0]?.globalSku) ||
       stripParentShellSuffix(card.familyKey) ||
       card.familyKey.trim().toUpperCase();
+    const seed = bySku.get(card.children[0]?.globalSku ?? "");
     const seedListing = listings.find(
       (l) =>
         l.globalSku === card.children[0]?.globalSku ||
@@ -534,12 +554,14 @@ export async function buildWooPullFeedBundle(
       collectionLabel: seedListing?.collectionLabel ?? null,
     });
     const filteredSwatches = filterSwatchesBySurfaceProfile(surfaceProfile, baseSwatchManifests);
-    const familyAssigned =
+    const familyAssignedRaw =
       (seedListing?.assignedAddons && seedListing.assignedAddons.length > 0
         ? seedListing.assignedAddons
         : card.children
             .map((ch) => listings.find((l) => l.globalSku === ch.globalSku)?.assignedAddons)
             .find((a) => a && a.length > 0)) ?? [];
+    // Defense: never emit retired ADD-QDR-COR / legacy pillow SKUs even if stale JSON remains.
+    const familyAssigned = sanitizeInboundAssignedAddons(familyAssignedRaw);
     const familyAddonsResolved = resolveListingStorefrontAddons(familyAssigned, activeAddons, {
       globalSku: anchorSku,
     });
@@ -559,9 +581,9 @@ export async function buildWooPullFeedBundle(
       familyTitle: card.familyTitle,
       parentSku: wooParentContainerSku(anchorSku, isVariable),
       surfaceProfile,
-      selectSizeOptions: card.sizeOptions,
-      selectFacingOptions,
-      selectConfigurationOptions,
+      selectSizeOptions: axes.selectSizeOptions,
+      selectFacingOptions: axes.selectFacingOptions,
+      selectConfigurationOptions: axes.selectConfigurationOptions,
       additionalInformation: seed ? additionalInfo(seed) : {},
       allowsTableTop: seed?.allowsTableTop ?? false,
       acf_fabric_swatches_json: filteredSwatches.fabricSwatchesJson,
@@ -573,7 +595,7 @@ export async function buildWooPullFeedBundle(
       _ccpatio_subheader_text: familySubheader ?? "",
       customerDocuments: familyDocs,
       _ccpatio_documents_json: JSON.stringify(familyDocs),
-      variations,
+      variations: sizeScopedVariations,
     };
   });
 
@@ -606,9 +628,11 @@ export async function buildWooPullFeedBundle(
       : [];
     const price = canonicalPriceForProduct(p);
     const skuAddons = serializeAddonsForWooFeed(
-      resolveListingStorefrontAddons(listing?.assignedAddons, activeAddons, {
-        globalSku: p.globalSku,
-      }),
+      resolveListingStorefrontAddons(
+        sanitizeInboundAssignedAddons(listing?.assignedAddons),
+        activeAddons,
+        { globalSku: p.globalSku },
+      ),
     );
     const skuDocs = documentsForSku(p.globalSku);
     const skuSubheader = normalizeOptionalSubheaderText(listing?.subheaderText);

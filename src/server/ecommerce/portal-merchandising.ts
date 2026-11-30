@@ -1,7 +1,15 @@
 /**
  * Pure helpers for Mia / catalog-editor merchandising edits.
  * SKU identity stays immutable; portal overrides beat heuristic fallbacks.
+ *
+ * Woo → portal (harvest / hydrate) must go through `mergeWooInboundPortalPatch`
+ * so Yardi store edits never clobber locked copy, freight, add-ons, or SKUs.
  */
+
+import {
+  canonicalizeStorefrontAddonSku,
+  isRemovedStorefrontAddon,
+} from "@/server/ecommerce/storefront-addons";
 
 /** Product / binding identity keys that must never be rewritten from the portal drawer. */
 export const IMMUTABLE_PRODUCT_IDENTITY_KEYS = [
@@ -20,6 +28,30 @@ export const IMMUTABLE_PRODUCT_IDENTITY_KEYS = [
 
 export type ImmutableProductIdentityKey =
   (typeof IMMUTABLE_PRODUCT_IDENTITY_KEYS)[number];
+
+/**
+ * Portal-owned columns that inbound Woo harvest / hydrate must never overwrite,
+ * even when `operator_locked_fields` is empty. Hub remains SSOT for these after
+ * Mia/catalog upgrades (0071 docs, 0072 weights, welded add-ons, subheader, freight).
+ */
+export const WOO_INBOUND_PORTAL_OWNED_FIELDS = [
+  ...IMMUTABLE_PRODUCT_IDENTITY_KEYS,
+  "subheader_text",
+  "assigned_addons",
+  "_ccpatio_addons_json",
+  "freight_weight_lb",
+  "freight_length_in",
+  "freight_width_in",
+  "freight_height_in",
+  "freight_stackable",
+  "freight_auto_derived",
+  "customer_documents",
+  "_ccpatio_documents_json",
+  "net_weight_lbs",
+] as const;
+
+export type WooInboundPortalOwnedField =
+  (typeof WOO_INBOUND_PORTAL_OWNED_FIELDS)[number];
 
 /** Strip identity keys from an arbitrary portal patch (defense in depth). */
 export function stripImmutableSkuFields<T extends Record<string, unknown>>(
@@ -75,6 +107,180 @@ export function portalMerchandisingLockKeys(input: {
     );
   }
   return keys;
+}
+
+export function isWooInboundPortalOwnedField(field: string): boolean {
+  return (WOO_INBOUND_PORTAL_OWNED_FIELDS as readonly string[]).includes(field);
+}
+
+/**
+ * True when a field is hard-locked via `operator_locked_fields` and/or a prior
+ * portal audit edit (`SKU::field` keys from `loadPortalEditedFieldLocks`).
+ */
+export function isOperatorFieldLocked(
+  operatorLocked: string[] | null | undefined,
+  field: string,
+  portalEditedLocks?: Set<string> | null,
+  sku?: string | null,
+): boolean {
+  if (Array.isArray(operatorLocked) && operatorLocked.includes(field)) {
+    return true;
+  }
+  if (portalEditedLocks && sku) {
+    const upper = String(sku).trim().toUpperCase();
+    if (upper && portalEditedLocks.has(`${upper}::${field}`)) return true;
+  }
+  return false;
+}
+
+function isBlankInboundValue(v: unknown): boolean {
+  if (v == null) return true;
+  if (Array.isArray(v)) return v.length === 0;
+  if (typeof v === "string") return v.trim() === "";
+  return false;
+}
+
+export type WooInboundMergeSkipReason =
+  | "immutable_sku"
+  | "portal_owned"
+  | "locked"
+  | "hub_has_value"
+  | "empty_inbound"
+  | "removed_addon";
+
+export type WooInboundMergeDecision =
+  | { action: "apply"; field: string; value: unknown }
+  | { action: "skip"; field: string; reason: WooInboundMergeSkipReason };
+
+/**
+ * Drop retired add-ons (ADD-QDR-COR, legacy 21×21 pillow) from any inbound
+ * assigned_addons payload before it can touch the portal.
+ */
+export function sanitizeInboundAssignedAddons(
+  raw: unknown,
+): Array<{ addonSku: string; enabled: boolean; priceOverride?: number | null }> {
+  if (!Array.isArray(raw)) return [];
+  const out: Array<{
+    addonSku: string;
+    enabled: boolean;
+    priceOverride?: number | null;
+  }> = [];
+  const seen = new Set<string>();
+  for (const entry of raw) {
+    if (!entry || typeof entry !== "object") continue;
+    const row = entry as Record<string, unknown>;
+    const sku = canonicalizeStorefrontAddonSku(
+      String(row.addonSku ?? row.addon_sku ?? ""),
+    );
+    if (!sku || isRemovedStorefrontAddon(sku) || seen.has(sku)) continue;
+    seen.add(sku);
+    const priceOverride =
+      row.priceOverride != null
+        ? Number(row.priceOverride)
+        : row.price_override != null
+          ? Number(row.price_override)
+          : undefined;
+    out.push({
+      addonSku: sku,
+      enabled: row.enabled !== false,
+      ...(priceOverride != null && Number.isFinite(priceOverride)
+        ? { priceOverride }
+        : {}),
+    });
+  }
+  return out;
+}
+
+/**
+ * Decide whether a single Woo → portal field write is safe.
+ * Defaults to fill-empty-only; portal-owned + locked fields always skip.
+ */
+export function decideWooInboundFieldUpdate(input: {
+  field: string;
+  existingValue: unknown;
+  proposedValue: unknown;
+  operatorLockedFields?: string[] | null;
+  portalEditedLocks?: Set<string> | null;
+  sku?: string | null;
+  fillEmptyOnly?: boolean;
+}): WooInboundMergeDecision {
+  const field = input.field;
+  const fillEmptyOnly = input.fillEmptyOnly !== false;
+
+  if (
+    (IMMUTABLE_PRODUCT_IDENTITY_KEYS as readonly string[]).includes(field)
+  ) {
+    return { action: "skip", field, reason: "immutable_sku" };
+  }
+  if (isWooInboundPortalOwnedField(field)) {
+    return { action: "skip", field, reason: "portal_owned" };
+  }
+  if (
+    isOperatorFieldLocked(
+      input.operatorLockedFields,
+      field,
+      input.portalEditedLocks,
+      input.sku,
+    )
+  ) {
+    return { action: "skip", field, reason: "locked" };
+  }
+  if (isBlankInboundValue(input.proposedValue)) {
+    return { action: "skip", field, reason: "empty_inbound" };
+  }
+  if (fillEmptyOnly && !isBlankInboundValue(input.existingValue)) {
+    return { action: "skip", field, reason: "hub_has_value" };
+  }
+  return { action: "apply", field, value: input.proposedValue };
+}
+
+/**
+ * Safe merge for Woo → portal listing patches. Strips SKU identity, refuses
+ * portal-owned merchandising/shipping/add-on columns, honors locks, and
+ * defaults to fill-empty-only for harvestable copy/media fields.
+ */
+export function mergeWooInboundPortalPatch(input: {
+  existing: Record<string, unknown>;
+  proposed: Record<string, unknown>;
+  operatorLockedFields?: string[] | null;
+  portalEditedLocks?: Set<string> | null;
+  sku?: string | null;
+  fillEmptyOnly?: boolean;
+}): {
+  patch: Record<string, unknown>;
+  decisions: WooInboundMergeDecision[];
+} {
+  const decisions: WooInboundMergeDecision[] = [];
+  const patch: Record<string, unknown> = {};
+  const proposed = stripImmutableSkuFields({ ...input.proposed });
+
+  for (const [field, proposedValue] of Object.entries(proposed)) {
+    if (field === "assigned_addons" || field === "_ccpatio_addons_json") {
+      // Portal-owned: never apply, but still expose sanitized preview decision.
+      const sanitized =
+        field === "assigned_addons"
+          ? sanitizeInboundAssignedAddons(proposedValue)
+          : proposedValue;
+      void sanitized;
+      decisions.push({ action: "skip", field, reason: "portal_owned" });
+      continue;
+    }
+    const decision = decideWooInboundFieldUpdate({
+      field,
+      existingValue: input.existing[field],
+      proposedValue,
+      operatorLockedFields: input.operatorLockedFields,
+      portalEditedLocks: input.portalEditedLocks,
+      sku: input.sku,
+      fillEmptyOnly: input.fillEmptyOnly,
+    });
+    decisions.push(decision);
+    if (decision.action === "apply") {
+      patch[field] = decision.value;
+    }
+  }
+
+  return { patch, decisions };
 }
 
 /** Normalize optional Mia sub-header: trim; blank clears to null (no validation friction). */
@@ -144,12 +350,14 @@ export function serializeEditableAddonForFeed(input: {
   description: string;
   priceDelta: number;
   pricingMode?: "flat" | "per_arm" | null;
+  requiresDektonFinish?: boolean | null;
 }): {
   addonSku: string;
   label: string;
   description: string;
   priceDelta: number;
   pricingMode: "flat" | "per_arm";
+  requiresDektonFinish: boolean;
 } {
   const addonSku = String(input.addonSku ?? "")
     .trim()
@@ -162,5 +370,6 @@ export function serializeEditableAddonForFeed(input: {
     description: String(input.description ?? "").trim(),
     priceDelta: Math.round(Math.max(0, Number(input.priceDelta) || 0) * 100) / 100,
     pricingMode,
+    requiresDektonFinish: input.requiresDektonFinish === true,
   };
 }

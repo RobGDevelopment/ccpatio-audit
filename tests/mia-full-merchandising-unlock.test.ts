@@ -200,6 +200,7 @@ describe("portal overrides beat heuristics", () => {
       description: "Custom helper text for Ironwood",
       priceDelta: 125,
       pricingMode: "per_arm",
+      requiresDektonFinish: false,
     });
 
     const resolved = resolveListingStorefrontAddons(

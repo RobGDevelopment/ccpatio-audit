@@ -28,6 +28,10 @@ import {
   type PortalAuditActor,
 } from "@/server/ecommerce/portal-audit-log";
 import {
+  decideWooInboundFieldUpdate,
+  isOperatorFieldLocked,
+} from "@/server/ecommerce/portal-merchandising";
+import {
   parseProducts,
   type ProductHit,
   type WooProvisionFetch,
@@ -204,10 +208,28 @@ function isFieldLocked(
   field: string,
   operatorLocked: string[] | null | undefined,
 ): boolean {
-  const upper = sku.toUpperCase();
-  if (locks.has(`${upper}::${field}`)) return true;
-  if (Array.isArray(operatorLocked) && operatorLocked.includes(field)) return true;
-  return false;
+  return isOperatorFieldLocked(operatorLocked, field, locks, sku);
+}
+
+/** Shared fill-empty + lock + portal-owned gate for harvestable listing columns. */
+function canHarvestListingField(input: {
+  field: string;
+  existingValue: unknown;
+  proposedValue: unknown;
+  sku: string;
+  locks: Set<string>;
+  operatorLocked: string[] | null | undefined;
+}): boolean {
+  const decision = decideWooInboundFieldUpdate({
+    field: input.field,
+    existingValue: input.existingValue,
+    proposedValue: input.proposedValue,
+    operatorLockedFields: input.operatorLocked,
+    portalEditedLocks: input.locks,
+    sku: input.sku,
+    fillEmptyOnly: true,
+  });
+  return decision.action === "apply";
 }
 
 export async function runWooHarvestCatalog(input: {
@@ -277,13 +299,14 @@ export async function runWooHarvestCatalog(input: {
       );
       if (
         desc &&
-        isBlankText(listing.marketing_description) &&
-        !isFieldLocked(
+        canHarvestListingField({
+          field: "marketing_description",
+          existingValue: listing.marketing_description,
+          proposedValue: desc,
+          sku: listing.global_sku,
           locks,
-          listing.global_sku,
-          "marketing_description",
-          listing.operator_locked_fields,
-        )
+          operatorLocked: listing.operator_locked_fields,
+        })
       ) {
         const action =
           mode === "apply" ? ("updated" as const) : ("would_update" as const);
@@ -324,16 +347,22 @@ export async function runWooHarvestCatalog(input: {
           });
           updated += 1;
         }
-      } else if (desc && !isBlankText(listing.marketing_description)) {
+      } else if (desc) {
         skipped += 1;
+        const locked = isFieldLocked(
+          locks,
+          listing.global_sku,
+          "marketing_description",
+          listing.operator_locked_fields,
+        );
         diffs.push({
           sku: listing.global_sku,
           field: "marketing_description",
           before: listing.marketing_description,
           after: desc,
           confidence: match.confidence,
-          reason: "hub_has_value",
-          action: "skipped_hub_has_value",
+          reason: locked ? "operator_locked" : "hub_has_value",
+          action: locked ? "skipped_locked" : "skipped_hub_has_value",
         });
       }
     }
@@ -351,13 +380,14 @@ export async function runWooHarvestCatalog(input: {
         : [];
       if (
         gallery.length >= 2 &&
-        existingGallery.length === 0 &&
-        !isFieldLocked(
+        canHarvestListingField({
+          field: "gallery_image_urls",
+          existingValue: existingGallery,
+          proposedValue: gallery,
+          sku: listing.global_sku,
           locks,
-          listing.global_sku,
-          "gallery_image_urls",
-          listing.operator_locked_fields,
-        )
+          operatorLocked: listing.operator_locked_fields,
+        })
       ) {
         const action =
           mode === "apply" ? ("updated" as const) : ("would_update" as const);
@@ -426,8 +456,14 @@ export async function runWooHarvestCatalog(input: {
         .toLowerCase();
       if (
         wooSlug &&
-        isBlankText(listing.slug) &&
-        !isFieldLocked(locks, listing.global_sku, "slug", listing.operator_locked_fields)
+        canHarvestListingField({
+          field: "slug",
+          existingValue: listing.slug,
+          proposedValue: wooSlug,
+          sku: listing.global_sku,
+          locks,
+          operatorLocked: listing.operator_locked_fields,
+        })
       ) {
         const action =
           mode === "apply" ? ("updated" as const) : ("would_update" as const);
