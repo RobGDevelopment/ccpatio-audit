@@ -203,3 +203,186 @@ export function inspectToSummary(inspect: GlbMeshInspect): Pick<
     ...(inspect.unitsLookOdd !== undefined ? { unitsLookOdd: inspect.unitsLookOdd } : {}),
   };
 }
+
+/** Catalog / merchandising display dims (inches). Never freight packaging cubes. */
+export type CatalogDisplayDimsInches = {
+  widthIn?: number | null;
+  depthIn?: number | null;
+  heightIn?: number | null;
+};
+
+export type MeshScaleSeverity = "ok" | "warn" | "reject";
+
+/**
+ * Result of comparing GLB meter bounds to catalog display inches.
+ * `freightSafe: true` is a charter marker — callers must not write these
+ * values into `catalog_ship_profiles` / freight L×W×H / weight fields.
+ */
+export type MeshScaleValidation = {
+  severity: MeshScaleSeverity;
+  reason: string | null;
+  boundsMeters: [number, number, number] | null;
+  boundsInches: [number, number, number] | null;
+  displayInchesSorted: [number, number, number] | null;
+  /** Largest mesh/display ratio across sorted axes (1 = match). */
+  maxRatio: number | null;
+  unitsLookOdd: boolean;
+  freightSafe: true;
+};
+
+export const INCH_TO_METER = 0.0254;
+/** Absolute meter span that is never plausible for patio furniture. */
+export const MESH_ABS_MIN_METERS = 0.05;
+export const MESH_ABS_MAX_METERS = 20;
+/** Soft / hard mismatch vs catalog display dims (axis-sorted). */
+export const MESH_SCALE_WARN_RATIO = 1.25;
+export const MESH_SCALE_REJECT_RATIO = 2;
+
+export function metersToInches(meters: number): number {
+  return meters / INCH_TO_METER;
+}
+
+export function inchesToMeters(inches: number): number {
+  return inches * INCH_TO_METER;
+}
+
+function finitePositive(n: unknown): number | null {
+  if (typeof n !== "number" || !Number.isFinite(n) || n <= 0) return null;
+  return n;
+}
+
+function sortedTriple(a: number, b: number, c: number): [number, number, number] {
+  return [a, b, c].sort((x, y) => x - y) as [number, number, number];
+}
+
+/**
+ * Validate mesh AABB against real-world patio scale and optional catalog
+ * display dimensions. Axis order is ignored (sorted) so a Z-up vs Y-up
+ * export does not false-reject. Never returns freight write instructions.
+ */
+export function validateMeshScaleAgainstDisplayDims(input: {
+  boundsMeters?: [number, number, number] | null;
+  unitsLookOdd?: boolean;
+  displayDimsInches?: CatalogDisplayDimsInches | null;
+  warnRatio?: number;
+  rejectRatio?: number;
+}): MeshScaleValidation {
+  const warnRatio = input.warnRatio ?? MESH_SCALE_WARN_RATIO;
+  const rejectRatio = input.rejectRatio ?? MESH_SCALE_REJECT_RATIO;
+  const bounds = input.boundsMeters ?? null;
+  const unitsLookOdd = Boolean(input.unitsLookOdd);
+
+  if (!bounds) {
+    return {
+      severity: unitsLookOdd ? "warn" : "ok",
+      reason: unitsLookOdd ? "units_look_odd_no_bounds" : "no_bounds",
+      boundsMeters: null,
+      boundsInches: null,
+      displayInchesSorted: null,
+      maxRatio: null,
+      unitsLookOdd,
+      freightSafe: true,
+    };
+  }
+
+  const [mx, my, mz] = bounds;
+  const maxDim = Math.max(mx, my, mz);
+  const boundsInches: [number, number, number] = [
+    metersToInches(mx),
+    metersToInches(my),
+    metersToInches(mz),
+  ];
+
+  if (maxDim < MESH_ABS_MIN_METERS || maxDim > MESH_ABS_MAX_METERS) {
+    return {
+      severity: "reject",
+      reason:
+        maxDim < MESH_ABS_MIN_METERS
+          ? "mesh_too_small_for_real_world"
+          : "mesh_too_large_for_real_world",
+      boundsMeters: bounds,
+      boundsInches,
+      displayInchesSorted: null,
+      maxRatio: null,
+      unitsLookOdd: true,
+      freightSafe: true,
+    };
+  }
+
+  const w = finitePositive(input.displayDimsInches?.widthIn);
+  const d = finitePositive(input.displayDimsInches?.depthIn);
+  const h = finitePositive(input.displayDimsInches?.heightIn);
+  const displayParts = [w, d, h].filter((n): n is number => n != null);
+
+  if (displayParts.length < 2) {
+    return {
+      severity: unitsLookOdd ? "warn" : "ok",
+      reason: unitsLookOdd
+        ? "units_look_odd"
+        : displayParts.length === 0
+          ? null
+          : "display_dims_incomplete",
+      boundsMeters: bounds,
+      boundsInches,
+      displayInchesSorted: null,
+      maxRatio: null,
+      unitsLookOdd,
+      freightSafe: true,
+    };
+  }
+
+  // Pad incomplete triples with the median display value so sorting stays 3-axis.
+  while (displayParts.length < 3) {
+    displayParts.push(displayParts[displayParts.length - 1]!);
+  }
+  const displaySorted = sortedTriple(displayParts[0]!, displayParts[1]!, displayParts[2]!);
+  const meshSorted = sortedTriple(boundsInches[0], boundsInches[1], boundsInches[2]);
+
+  let maxRatio = 1;
+  for (let i = 0; i < 3; i += 1) {
+    const display = displaySorted[i]!;
+    const mesh = meshSorted[i]!;
+    if (display <= 0 || mesh <= 0) continue;
+    const ratio = Math.max(mesh / display, display / mesh);
+    if (ratio > maxRatio) maxRatio = ratio;
+  }
+
+  if (maxRatio >= rejectRatio) {
+    return {
+      severity: "reject",
+      reason: "mesh_vs_display_scale_mismatch",
+      boundsMeters: bounds,
+      boundsInches,
+      displayInchesSorted: displaySorted,
+      maxRatio,
+      unitsLookOdd: unitsLookOdd || maxRatio >= rejectRatio,
+      freightSafe: true,
+    };
+  }
+  if (maxRatio >= warnRatio || unitsLookOdd) {
+    return {
+      severity: "warn",
+      reason:
+        unitsLookOdd && maxRatio < warnRatio
+          ? "units_look_odd"
+          : "mesh_vs_display_scale_drift",
+      boundsMeters: bounds,
+      boundsInches,
+      displayInchesSorted: displaySorted,
+      maxRatio,
+      unitsLookOdd,
+      freightSafe: true,
+    };
+  }
+
+  return {
+    severity: "ok",
+    reason: null,
+    boundsMeters: bounds,
+    boundsInches,
+    displayInchesSorted: displaySorted,
+    maxRatio,
+    unitsLookOdd: false,
+    freightSafe: true,
+  };
+}

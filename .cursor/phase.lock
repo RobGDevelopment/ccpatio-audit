@@ -1,21 +1,15 @@
-﻿{
-  "phase": "env-guardrails-preflight-rollback",
+{
+  "phase": "shipping-willcall-fedex-rules",
   "status": "authorized",
+  "target_test": "npx vitest run tests/phase13-fedex-freight.test.ts",
+  "expected_blast_radius": 7,
   "allowed_files": [
-    "src/app/embed/layout.tsx",
-    "src/app/embed/admin/master-catalog/ecommerce/ExecutiveStackHealthStrip.tsx",
-    "src/app/embed/admin/master-catalog/ecommerce/SystemHealthDrawer.tsx",
-    "src/app/embed/admin/master-catalog/ecommerce/EcommerceCertificationPortal.tsx",
+    ".cursor/phase.lock",
+    "src/lib/freight/fedex-freight.ts",
+    "src/server/ecommerce/shipping-pickup-policy.ts",
     "src/app/embed/admin/master-catalog/actions.ts",
-    "src/server/ecommerce/executive-stack-health.ts",
-    "src/server/ecommerce/portal-action-errors.ts",
-    "src/server/ecommerce/woo-store-provisioner.ts",
-    "src/server/pipeline/ledger-mode.ts",
     "src/components/shipping/ShippingTaxjarConsole.tsx",
-    "tests/ledger-mode.test.ts",
-    "tests/woo-static-guards.test.ts",
-    "tests/env.test.ts",
-    "tests/**/preflight*.test.ts",
-    "docs/sop/ENV_AND_PREFLIGHT.md"
+    "tests/phase13-fedex-freight.test.ts",
+    "docs/sop/SHIPPING_AND_WILL_CALL.md"
   ]
 }

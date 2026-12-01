@@ -11,18 +11,21 @@ import {
   type Product3dSlots,
 } from "../actions";
 import { DropButton, uploadEmbedAsset } from "./SwatchesFinishesDrawer";
+import {
+  HUB_MATERIAL_SLOT_DEFS,
+  type HubMaterialSlotKey,
+} from "@/server/ecommerce/woo-3d-asset-pipeline";
 
-export const MATERIAL_SLOT_TAGS = [
-  { key: "frame_metal", label: "frame_metal" },
-  { key: "frame_finish", label: "frame_finish" },
-  { key: "cushion_fabric", label: "cushion_fabric" },
-  { key: "stone_top", label: "stone_top" },
-  { key: "table_top", label: "table_top" },
-  { key: "accent_pillow", label: "accent_pillow" },
-  { key: "accent_accents", label: "accent_accents" },
-] as const;
+/** Four Hub PBR slots — Frame Powder Coat, Cushion Fabric, Tabletop Stone (Dekton), Accent / Welt. */
+export const MATERIAL_SLOT_TAGS: ReadonlyArray<{ key: HubMaterialSlotKey; label: string }> =
+  HUB_MATERIAL_SLOT_DEFS.map((d) => ({
+    key: d.key,
+    label: d.label,
+  }));
 
-type SlotKey = (typeof MATERIAL_SLOT_TAGS)[number]["key"];
+type SlotKey = HubMaterialSlotKey;
+
+const HUB_SLOT_KEYS = new Set<string>(HUB_MATERIAL_SLOT_DEFS.map((d) => d.key));
 
 function formatBytes(n: number | null): string {
   if (n == null) return "—";
@@ -105,7 +108,13 @@ export default function Product3dMediaDrawer({
     const res = await getProduct3dSlots(sku, embedToken);
     if (res.ok) {
       setSlots(res.slots);
-      setTags(new Set(res.slots.materialSlots.map((s) => s.slot)));
+      setTags(
+        new Set(
+          res.slots.materialSlots
+            .map((s) => s.slot)
+            .filter((k): k is SlotKey => HUB_SLOT_KEYS.has(k)),
+        ),
+      );
       setError(null);
     } else {
       setSlots(null);
@@ -126,6 +135,13 @@ export default function Product3dMediaDrawer({
   async function upload(slot: "glb" | "usdz", file: File) {
     if (!sku) return;
     const lower = file.name.toLowerCase();
+    if (slot === "glb" && lower.endsWith(".obj")) {
+      setNote({
+        tone: "err",
+        text: "Upload a .glb here (or harvest .obj from Woo — Hub converts .obj → .glb → .usdz).",
+      });
+      return;
+    }
     const okExt = slot === "glb" ? /\.(glb|gltf)$/.test(lower) : lower.endsWith(".usdz");
     if (!okExt) {
       setNote({ tone: "err", text: slot === "glb" ? "Choose a .glb file." : "Choose a .usdz file." });
@@ -280,20 +296,30 @@ export default function Product3dMediaDrawer({
                   />
                 </div>
                 <p className="text-[10px] text-slate-400">
-                  Binary glTF up to 100 MB. The .glb is stored on the listing and is never added to Woo images.
+                  Prefer .glb (up to 100 MB). Hub auto-pairs .usdz on commit. Harvest converts Woo .obj →
+                  .glb → .usdz. Prior URLs stay until the new pair verifies. Display scale never overwrites
+                  freight packaging dims.
                 </p>
               </section>
 
               <section className="space-y-2">
-                <h4 className="text-xs font-semibold uppercase tracking-wide text-slate-500">Material slots</h4>
+                <h4 className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+                  PBR material slots
+                </h4>
+                <p className="text-[10px] text-slate-400">
+                  Partial harvest keeps existing mesh bindings when a slot is empty.
+                </p>
                 <div className="flex flex-wrap gap-1.5">
                   {MATERIAL_SLOT_TAGS.map((t) => {
                     const on = tags.has(t.key);
+                    const meshName =
+                      slots?.materialSlots.find((m) => m.slot === t.key)?.mesh_name?.trim() || null;
                     return (
                       <button
                         key={t.key}
                         type="button"
                         aria-pressed={on}
+                        title={meshName ? `Mesh: ${meshName}` : t.label}
                         data-testid={`material-slot-${t.key}`}
                         onClick={() =>
                           setTags((prev) => {
@@ -303,7 +329,7 @@ export default function Product3dMediaDrawer({
                             return next;
                           })
                         }
-                        className={`rounded-full border px-2.5 py-1 font-mono text-[11px] font-semibold ${
+                        className={`rounded-full border px-2.5 py-1 text-[11px] font-semibold ${
                           on
                             ? "border-sky-600 bg-sky-50 text-sky-800"
                             : "border-slate-200 bg-white text-slate-500 hover:border-sky-300"

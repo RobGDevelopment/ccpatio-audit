@@ -87,8 +87,21 @@ export default async function Product3dViewerPage({ params, searchParams }: Page
             {row.wooSku?.trim() || row.globalSku}
           </h1>
           <p className="text-sm text-stone-600">
-            Studio HDRI · ACESFilmic · PBR materials · AR Quick Look / Scene Viewer
+            Studio HDRI · ACESFilmicToneMapping · ground contact shadows · PBR slots (Frame Powder
+            Coat, Cushion Fabric, Tabletop Stone, Accent / Welt) · AR Quick Look / Scene Viewer
           </p>
+          <ul className="flex flex-wrap gap-1.5 pt-1 text-[10px] text-stone-500">
+            {materialSlots.map((s) => (
+              <li
+                key={s.slot}
+                className="rounded-full border border-stone-200 bg-white px-2 py-0.5"
+                title={s.mesh_name ?? undefined}
+              >
+                {s.label}
+                {s.mesh_name ? ` · ${s.mesh_name}` : ""}
+              </li>
+            ))}
+          </ul>
         </header>
       ) : null}
 

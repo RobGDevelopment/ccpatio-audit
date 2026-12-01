@@ -4,17 +4,25 @@
  * Turbopack does not trace child_process.spawn into the server bundle.
  */
 
-import { inspectGlbBytes, type GlbMeshInspect } from "@/lib/intake/glb-mesh-inspect";
+import {
+  inspectGlbBytes,
+  validateMeshScaleAgainstDisplayDims,
+  type CatalogDisplayDimsInches,
+  type GlbMeshInspect,
+  type MeshScaleValidation,
+} from "@/lib/intake/glb-mesh-inspect";
 
 export type GlbToUsdzResult = {
   ok: true;
   usdz: Uint8Array;
   inspect: GlbMeshInspect;
+  scale: MeshScaleValidation;
   engine: "three-usdz-exporter" | "blender";
 } | {
   ok: false;
   error: string;
   inspect: GlbMeshInspect;
+  scale: MeshScaleValidation;
 };
 
 async function convertWithThree(glbBytes: Uint8Array): Promise<Uint8Array> {
@@ -54,14 +62,40 @@ async function convertWithThree(glbBytes: Uint8Array): Promise<Uint8Array> {
  * Convert GLB bytes to USDZ. Prefers Three.js exporter; optional Blender when
  * `THREE_USDZ_USE_BLENDER=1` (CLI / ops only — dynamic import keeps spawn out of
  * the Next.js route graph).
+ *
+ * Optional `displayDimsInches` runs real-world scale validation (warn/reject)
+ * without ever writing freight packaging cubes.
  */
-export async function convertGlbToUsdz(glbBytes: Uint8Array | Buffer): Promise<GlbToUsdzResult> {
+export async function convertGlbToUsdz(
+  glbBytes: Uint8Array | Buffer,
+  opts?: { displayDimsInches?: CatalogDisplayDimsInches | null },
+): Promise<GlbToUsdzResult> {
   const bytes: Uint8Array = Buffer.isBuffer(glbBytes)
     ? new Uint8Array(glbBytes.buffer, glbBytes.byteOffset, glbBytes.byteLength)
     : glbBytes;
   const inspect = inspectGlbBytes(bytes);
+  const scale = validateMeshScaleAgainstDisplayDims({
+    boundsMeters: inspect.boundsMeters ?? null,
+    unitsLookOdd: inspect.unitsLookOdd,
+    displayDimsInches: opts?.displayDimsInches ?? null,
+  });
   if (!inspect.valid) {
-    return { ok: false, error: inspect.reason ?? "INVALID_GLB", inspect };
+    return { ok: false, error: inspect.reason ?? "INVALID_GLB", inspect, scale };
+  }
+  // Scale severity is advisory here: harvest/commit keep prior URLs until the
+  // operator accepts a warn/reject result. Never block USDZ bytes on warn alone.
+  if (
+    scale.severity === "reject" &&
+    opts?.displayDimsInches &&
+    opts.displayDimsInches.widthIn != null &&
+    opts.displayDimsInches.depthIn != null
+  ) {
+    return {
+      ok: false,
+      error: `SCALE_REJECTED:${scale.reason ?? "MESH_SCALE"}`,
+      inspect,
+      scale,
+    };
   }
 
   const preferBlender = process.env.THREE_USDZ_USE_BLENDER === "1";
@@ -76,27 +110,33 @@ export async function convertGlbToUsdz(glbBytes: Uint8Array | Buffer): Promise<G
         "@/server/ecommerce/glb-usdz-blender"
       );
       const usdz = await convertGlbToUsdzWithBlender(bytes);
-      return { ok: true, usdz, inspect, engine: "blender" };
+      return { ok: true, usdz, inspect, scale, engine: "blender" };
     }
     const usdz = await convertWithThree(bytes);
-    return { ok: true, usdz, inspect, engine: "three-usdz-exporter" };
+    return { ok: true, usdz, inspect, scale, engine: "three-usdz-exporter" };
   } catch (primaryErr) {
     const a = primaryErr instanceof Error ? primaryErr.message : String(primaryErr);
     if (!allowBlenderFallback) {
-      return { ok: false, error: `USDZ conversion failed (three: ${a})`, inspect };
+      return {
+        ok: false,
+        error: `USDZ conversion failed (three: ${a})`,
+        inspect,
+        scale,
+      };
     }
     try {
       const { convertGlbToUsdzWithBlender } = await import(
         "@/server/ecommerce/glb-usdz-blender"
       );
       const usdz = await convertGlbToUsdzWithBlender(bytes);
-      return { ok: true, usdz, inspect, engine: "blender" };
+      return { ok: true, usdz, inspect, scale, engine: "blender" };
     } catch (blenderErr) {
       const b = blenderErr instanceof Error ? blenderErr.message : String(blenderErr);
       return {
         ok: false,
         error: `USDZ conversion failed (three: ${a}; blender: ${b})`,
         inspect,
+        scale,
       };
     }
   }
@@ -111,6 +151,7 @@ export async function generateAndUploadUsdzPair(input: {
   glbSha256: string;
   upload: (path: string, bytes: Uint8Array, contentType: string) => Promise<string>;
   storagePathFor: (ext: "usdz", sha: string) => string;
+  displayDimsInches?: CatalogDisplayDimsInches | null;
 }): Promise<
   | {
       ok: true;
@@ -119,10 +160,13 @@ export async function generateAndUploadUsdzPair(input: {
       usdzByteSize: number;
       engine: string;
       inspect: GlbMeshInspect;
+      scale: MeshScaleValidation;
     }
-  | { ok: false; error: string; inspect: GlbMeshInspect }
+  | { ok: false; error: string; inspect: GlbMeshInspect; scale: MeshScaleValidation }
 > {
-  const converted = await convertGlbToUsdz(input.glbBytes);
+  const converted = await convertGlbToUsdz(input.glbBytes, {
+    displayDimsInches: input.displayDimsInches,
+  });
   if (!converted.ok) return converted;
   const { sha256HexOfBytes, harvestedModelStoragePath } = await import(
     "@/server/ecommerce/woo-3d-asset-pipeline"
@@ -139,5 +183,6 @@ export async function generateAndUploadUsdzPair(input: {
     usdzByteSize: converted.usdz.byteLength,
     engine: converted.engine,
     inspect: converted.inspect,
+    scale: converted.scale,
   };
 }

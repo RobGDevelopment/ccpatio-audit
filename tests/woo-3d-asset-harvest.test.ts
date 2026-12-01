@@ -2,9 +2,11 @@ import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
+  assertScaleResultDoesNotTouchFreight,
   buildUsdzPairingMeta,
   discoverGlbUrlsFromWooProduct,
   discoverUsdzUrlsFromWooProduct,
+  FREIGHT_DIM_FIELD_DENYLIST,
   harvestedModelStoragePath,
   HUB_MATERIAL_SLOT_DEFS,
   infer3dModelFormat,
@@ -12,11 +14,16 @@ import {
   mapW3dPluginMaterialsToSlots,
   mergeMaterialSlots,
   preserveWpGalleryImages,
+  resolveAssetUrlCommit,
   sha256HexOfBytes,
   shouldSkipHarvest,
   W3D_PLUGIN_META_KEYS,
 } from "@/server/ecommerce/woo-3d-asset-pipeline";
-import { inspectGlbBytes } from "@/lib/intake/glb-mesh-inspect";
+import {
+  inspectGlbBytes,
+  metersToInches,
+  validateMeshScaleAgainstDisplayDims,
+} from "@/lib/intake/glb-mesh-inspect";
 import { normalizeModelBytesToGlb } from "@/server/ecommerce/obj-to-glb";
 
 function buildMockGlb(jsonContent: object): Uint8Array {
@@ -322,6 +329,87 @@ describe("GLB mesh inspect for slot harvest", () => {
     const slots = mapMeshNamesToMaterialSlots(inspect.allNames);
     expect(slots.find((s) => s.slot === "frame_finish")?.mesh_name).toBeTruthy();
     expect(slots.find((s) => s.slot === "cushion_fabric")?.mesh_name).toBeTruthy();
+  });
+});
+
+describe("real-world scale vs catalog display dims", () => {
+  it("accepts mesh bounds that match display inches (axis order ignored)", () => {
+    // ~34" W × 34" D × 35" H chair in meters
+    const boundsMeters: [number, number, number] = [0.864, 0.889, 0.864];
+    const scale = validateMeshScaleAgainstDisplayDims({
+      boundsMeters,
+      unitsLookOdd: false,
+      displayDimsInches: { widthIn: 34, depthIn: 34, heightIn: 35 },
+    });
+    expect(scale.severity).toBe("ok");
+    expect(scale.freightSafe).toBe(true);
+    expect(scale.maxRatio).toBeLessThan(1.1);
+    expect(assertScaleResultDoesNotTouchFreight(scale).ok).toBe(true);
+    expect(FREIGHT_DIM_FIELD_DENYLIST).toContain("length_in");
+  });
+
+  it("warns on mild drift and rejects extreme mismatch vs display dims", () => {
+    const warn = validateMeshScaleAgainstDisplayDims({
+      boundsMeters: [1.1, 0.9, 1.1],
+      displayDimsInches: { widthIn: 34, depthIn: 34, heightIn: 35 },
+    });
+    expect(warn.severity).toBe("warn");
+    expect(warn.reason).toBe("mesh_vs_display_scale_drift");
+    expect(warn.freightSafe).toBe(true);
+
+    const reject = validateMeshScaleAgainstDisplayDims({
+      boundsMeters: [3.5, 3.5, 3.5],
+      displayDimsInches: { widthIn: 34, depthIn: 34, heightIn: 35 },
+    });
+    expect(reject.severity).toBe("reject");
+    expect(reject.reason).toBe("mesh_vs_display_scale_mismatch");
+    expect(metersToInches(3.5)).toBeCloseTo(137.8, 0);
+  });
+
+  it("rejects absolute non-patio spans without silently touching freight", () => {
+    const tiny = validateMeshScaleAgainstDisplayDims({
+      boundsMeters: [0.01, 0.01, 0.01],
+    });
+    expect(tiny.severity).toBe("reject");
+    expect(tiny.reason).toBe("mesh_too_small_for_real_world");
+    expect(tiny.freightSafe).toBe(true);
+  });
+
+  it("keeps prior GLB/USDZ URLs until the new pair verifies", () => {
+    const incomplete = resolveAssetUrlCommit({
+      previousGlbUrl: "https://hub/old.glb",
+      previousUsdzUrl: "https://hub/old.usdz",
+      nextGlbUrl: "https://hub/new.glb",
+      nextUsdzUrl: null,
+      nextGlbSha256: "abc",
+      requireUsdzPair: true,
+    });
+    expect(incomplete.commit).toBe(false);
+    expect(incomplete.glbUrl).toBe("https://hub/old.glb");
+    expect(incomplete.usdzUrl).toBe("https://hub/old.usdz");
+
+    const ready = resolveAssetUrlCommit({
+      previousGlbUrl: "https://hub/old.glb",
+      previousUsdzUrl: "https://hub/old.usdz",
+      nextGlbUrl: "https://hub/new.glb",
+      nextUsdzUrl: "https://hub/new.usdz",
+      nextGlbSha256: "abc",
+      nextUsdzSha256: "def",
+    });
+    expect(ready.commit).toBe(true);
+    expect(ready.glbUrl).toBe("https://hub/new.glb");
+    expect(ready.usdzUrl).toBe("https://hub/new.usdz");
+  });
+});
+
+describe("Hub 4-slot PBR labels", () => {
+  it("exposes the institutional material slot labels", () => {
+    expect(HUB_MATERIAL_SLOT_DEFS.map((d) => d.label)).toEqual([
+      "Frame Powder Coat",
+      "Cushion Fabric",
+      "Tabletop Stone (Dekton)",
+      "Accent / Welt",
+    ]);
   });
 });
 

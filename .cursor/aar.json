@@ -1,137 +1,67 @@
 {
-  "phase_id": "ops-workspace-ia-empty-states",
+  "phase_id": "3d-ar-pipeline-institutional",
   "base_ref": "HEAD",
-  "blast_radius": 19,
+  "blast_radius": 8,
   "counts": {
-    "files": 19,
-    "tracked": 14,
-    "untracked": 5,
-    "insertions": 880,
-    "deletions": 102
+    "files": 8,
+    "tracked": 7,
+    "untracked": 1,
+    "insertions": 479,
+    "deletions": 43
   },
   "files": [
     {
       "status": "??",
-      "path": "docs/data_sheets/E-Commerce - Website Product Info - Website Products.pdf",
-      "insertions": 0,
-      "deletions": 0
-    },
-    {
-      "status": "??",
-      "path": "docs/sop/OPS_WORKSPACE_VIEWS.md",
-      "insertions": 0,
-      "deletions": 0
-    },
-    {
-      "status": "??",
-      "path": "src/app/embed/admin/master-catalog/ecommerce/OrdersFulfillmentWorkspace.tsx",
-      "insertions": 0,
-      "deletions": 0
-    },
-    {
-      "status": "??",
-      "path": "src/app/embed/admin/master-catalog/ecommerce/PortalEmptyState.tsx",
-      "insertions": 0,
-      "deletions": 0
-    },
-    {
-      "status": "??",
-      "path": "tests/e2e/ops-workspace-ia-empty-states.spec.ts",
+      "path": "docs/sop/ADD_3D_MODEL.md",
       "insertions": 0,
       "deletions": 0
     },
     {
       "status": "M",
       "path": ".cursor/phase.lock",
-      "insertions": 22,
-      "deletions": 13
-    },
-    {
-      "status": "M",
-      "path": ".cursor/session-stamp.json",
-      "insertions": 2,
-      "deletions": 2
-    },
-    {
-      "status": "M",
-      "path": "BUILD_PLAN.md",
-      "insertions": 393,
-      "deletions": 9
-    },
-    {
-      "status": "M",
-      "path": "src/app/embed/admin/master-catalog/ecommerce/AddFamilyVariantModal.tsx",
-      "insertions": 5,
-      "deletions": 1
-    },
-    {
-      "status": "M",
-      "path": "src/app/embed/admin/master-catalog/ecommerce/EcommerceCertificationPortal.tsx",
-      "insertions": 159,
-      "deletions": 41
-    },
-    {
-      "status": "M",
-      "path": "src/app/embed/admin/master-catalog/ecommerce/IntakeMediaStudio.tsx",
-      "insertions": 31,
-      "deletions": 7
-    },
-    {
-      "status": "M",
-      "path": "src/app/embed/admin/master-catalog/ecommerce/Phase1PortalViews.tsx",
-      "insertions": 28,
-      "deletions": 14
+      "insertions": 21,
+      "deletions": 18
     },
     {
       "status": "M",
       "path": "src/app/embed/admin/master-catalog/ecommerce/Product3dMediaDrawer.tsx",
+      "insertions": 40,
+      "deletions": 14
+    },
+    {
+      "status": "M",
+      "path": "src/app/viewer/3d/[sku]/page.tsx",
       "insertions": 14,
       "deletions": 1
     },
     {
       "status": "M",
-      "path": "src/app/embed/admin/master-catalog/ecommerce/WebsiteFamilyCards.tsx",
-      "insertions": 1,
+      "path": "src/lib/intake/glb-mesh-inspect.ts",
+      "insertions": 183,
+      "deletions": 0
+    },
+    {
+      "status": "M",
+      "path": "src/server/ecommerce/glb-usdz-convert.ts",
+      "insertions": 54,
+      "deletions": 9
+    },
+    {
+      "status": "M",
+      "path": "src/server/ecommerce/woo-3d-asset-pipeline.ts",
+      "insertions": 78,
+      "deletions": 0
+    },
+    {
+      "status": "M",
+      "path": "tests/woo-3d-asset-harvest.test.ts",
+      "insertions": 89,
       "deletions": 1
-    },
-    {
-      "status": "M",
-      "path": "src/app/embed/order-desk/OrderDeskPortal.tsx",
-      "insertions": 10,
-      "deletions": 3
-    },
-    {
-      "status": "M",
-      "path": "src/app/embed/orders/LiveOrdersPortal.tsx",
-      "insertions": 16,
-      "deletions": 4
-    },
-    {
-      "status": "M",
-      "path": "src/server/ecommerce/two-tab-portal.ts",
-      "insertions": 112,
-      "deletions": 0
-    },
-    {
-      "status": "M",
-      "path": "tests/e2e/ecommerce-two-tab.spec.ts",
-      "insertions": 23,
-      "deletions": 6
-    },
-    {
-      "status": "M",
-      "path": "tests/embed-copy-guard.test.ts",
-      "insertions": 64,
-      "deletions": 0
     }
   ],
   "untracked": [
-    "docs/data_sheets/E-Commerce - Website Product Info - Website Products.pdf",
-    "docs/sop/OPS_WORKSPACE_VIEWS.md",
-    "src/app/embed/admin/master-catalog/ecommerce/OrdersFulfillmentWorkspace.tsx",
-    "src/app/embed/admin/master-catalog/ecommerce/PortalEmptyState.tsx",
-    "tests/e2e/ops-workspace-ia-empty-states.spec.ts"
+    "docs/sop/ADD_3D_MODEL.md"
   ],
-  "file_list_sha256": "8fc4a8582554e3ed076754df3453ca411cd163b9da2dce9ae8d303d78b89565e",
+  "file_list_sha256": "39a40d21eba32d50a1fcb4b9d4f60b28deb0cccfb2e28d82181fce5fd0a812cc",
   "notes": ""
 }

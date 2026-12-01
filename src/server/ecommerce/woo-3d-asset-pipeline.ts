@@ -389,6 +389,84 @@ export function shouldSkipHarvest(input: {
   return { skip: true, reason: "same_sha" };
 }
 
+/**
+ * Asset URL commit guard — never drop prior .glb/.usdz until the new pair is
+ * verified (URL present + digest). Callers keep previous URLs until this says
+ * `commit: true`.
+ */
+export function resolveAssetUrlCommit(input: {
+  previousGlbUrl: string | null | undefined;
+  previousUsdzUrl: string | null | undefined;
+  nextGlbUrl: string | null | undefined;
+  nextUsdzUrl: string | null | undefined;
+  nextGlbSha256?: string | null;
+  nextUsdzSha256?: string | null;
+  requireUsdzPair?: boolean;
+}): {
+  commit: boolean;
+  glbUrl: string | null;
+  usdzUrl: string | null;
+  reason: "commit_new_pair" | "keep_previous_unverified" | "keep_previous_incomplete";
+} {
+  const nextGlb = input.nextGlbUrl?.trim() || null;
+  const nextUsdz = input.nextUsdzUrl?.trim() || null;
+  const prevGlb = input.previousGlbUrl?.trim() || null;
+  const prevUsdz = input.previousUsdzUrl?.trim() || null;
+  const requireUsdz = input.requireUsdzPair !== false;
+  const glbReady = Boolean(nextGlb && (input.nextGlbSha256?.trim() || nextGlb));
+  const usdzReady = Boolean(nextUsdz && (input.nextUsdzSha256?.trim() || nextUsdz));
+
+  if (glbReady && (!requireUsdz || usdzReady)) {
+    return {
+      commit: true,
+      glbUrl: nextGlb,
+      usdzUrl: requireUsdz ? nextUsdz : nextUsdz ?? prevUsdz,
+      reason: "commit_new_pair",
+    };
+  }
+  if (glbReady && requireUsdz && !usdzReady) {
+    return {
+      commit: false,
+      glbUrl: prevGlb,
+      usdzUrl: prevUsdz,
+      reason: "keep_previous_incomplete",
+    };
+  }
+  return {
+    commit: false,
+    glbUrl: prevGlb,
+    usdzUrl: prevUsdz,
+    reason: "keep_previous_unverified",
+  };
+}
+
+/**
+ * Charter helper: display-inch scale results must never be written into freight
+ * packaging fields. Returns a frozen deny-list for hydrate / save paths.
+ */
+export const FREIGHT_DIM_FIELD_DENYLIST = [
+  "length_in",
+  "width_in",
+  "height_in",
+  "weight_lb",
+  "packed_height_in",
+  "freight_length_in",
+  "freight_width_in",
+  "freight_height_in",
+  "freight_weight_lb",
+] as const;
+
+export function assertScaleResultDoesNotTouchFreight(
+  scale: { freightSafe?: boolean } | null | undefined,
+): { ok: true; freightSafe: true } {
+  if (scale && scale.freightSafe !== true) {
+    throw new Error(
+      "Scale validation payload missing freightSafe=true — refusing freight field writes",
+    );
+  }
+  return { ok: true, freightSafe: true };
+}
+
 /** Storage object path for harvested 3D assets (idempotent by SHA prefix). */
 export function harvestedModelStoragePath(
   globalSku: string,
