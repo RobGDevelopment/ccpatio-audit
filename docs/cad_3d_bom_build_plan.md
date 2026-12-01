@@ -1,0 +1,85 @@
+# CC Patio — 3D Optimization, SketchUp Intake & Deterministic Cut-List / BOM Build Plan
+
+**Target Repository:** `C:\Workspace\ccpatio-audit`  
+**Live Portal & Storefront:** `https://hub.ccpatio.com` / `ccpatiodev2.primeview.com`  
+**Stack:** Next.js App Router, TypeScript, Drizzle ORM, Supabase Postgres, Vercel, Inngest/QStash, Blender 5.1 (`bpy`), React Three Fiber / Three.js, Katana MRP, QuickBooks Online (QBO), Clover POS, GoHighLevel (GHL).
+
+---
+
+## 1. Non-Negotiable Data Protection & System Invariants
+
+Every phase and pull request in `C:\Workspace\ccpatio-audit` must uphold these rules without exception:
+
+1. **No `drizzle-kit push` & No Destructive Migrations:** All schema changes must be additive SQL migrations (`CREATE TABLE IF NOT EXISTS`, `ALTER TABLE ... ADD COLUMN IF NOT EXISTS`) applied cleanly to Postgres and reflected in `src/server/db/schema.ts`.
+2. **No Silent Env/Mode Flips:** Never silently flip `DOWNSTREAM_MUTATIONS`, `WOO_LEDGER_MODE`, `QBO_LEDGER_MODE`, `CLOVER_LEDGER_MODE`, or GHL e-commerce sync modes.
+3. **Preserve Hub SSOT Pricing & Core Catalog State:** Hub SSOT pricing floors (such as `FIN-BRV-ARM-SOF-72X34` at `$2,880` steel / `$3,875` aluminum), `mia_approved` flags, and existing certified portal behaviors (`Phase 1` filter/toggle, Hub vs. Woo pop-out diff modal, SKU remint + aliases, `N/A` selectors, `SH`/`BH` build specs, Alejandra & Paula operator allowlist, and `portal_audit_log` undo) must remain intact.
+4. **Row-Major COLLADA (`.dae`) Matrix Math:** COLLADA `<matrix>` elements are row-major `4x4` transforms with translation at indices `3`, `7`, and `11` (`tx = m[3]`, `ty = m[7]`, `tz = m[11]`). Never read translation from `m[12..14]`.
+5. **Blender 5.x Ingests `.glb` (Not `.dae`):** Blender 5.0 removed COLLADA import/export. Blender 5.1 workers must ingest `.glb` (with `--python-exit-code 1`) and fork separate outputs from one uncompressed master GLB rather than compressing once and feeding compressed assets into USDZ or Scene Viewer.
+6. **Three-Hash Lineage & Digest-Bound Approvals:** Track `source_sha256` (raw bytes), `geometry_digest` (quantized per-part measurements in `1/64 in`), and `bom_digest` (canonical sorted BOM lines via RFC 8785). Approvals must bind to a specific `bom_digest` and never silently mutate an already-approved revision.
+7. **Stale BOM on Dimension-Only Re-Mint & Open MO Awareness:** If a dimension edit re-mints a SKU or alters build dimensions without new CAD, mark any prior approved BOM as `stale` until re-verified. When promoting a new BOM recipe, surface open Katana manufacturing orders (MOs) for operator review since Katana snapshots recipe lines at MO creation.
+8. **Flat Child Table for BOM Lines & Mutable SKU Labels:** Store extracted BOM cut/material lines in a normalized child table rather than nested JSONB trees, and join cross-system records on stable internal IDs so SKU re-mints do not break QBO history or orphan Katana variants.
+
+---
+
+## 2. Phased Execution Roadmap
+
+### Phase A — `cad-dae-matrix-and-cutlist-accuracy` (Immediate Priority)
+- **Fix COLLADA Matrix & Node Graph (`src/lib/sketchup-cutlist/parse-dae-weldment.ts`):**
+  - Fix row-major matrix multiplication (`m[3]`, `m[7]`, `m[11]`), compose full ancestor chains in `float64`, and traverse both nested `<node>` hierarchies and `<library_nodes>` / `<instance_node>` references.
+  - Honor `<unit meter="..."/>` and `<up_axis>`, detect mirrored transforms (`det(3x3) < 0` → flip winding + set `mirrored: true`), and detect non-uniform scale (`max/min` singular value spread `> 0.1%` → set `non_uniform_scale: true`).
+- **Area-Weighted Face-Normal Cut Measurement & Stock Snapping:**
+  - Replace local AABB and `roundHalf` (which turned `0.75"` into `1.0"` and `0.125"` into `0"`) with area-weighted face-normal eigendecomposition (`Σ area · n · nᵀ`) to extract member axis, cross-section axes (`u`, `v`), `long_point`, `short_point`, and end miter angles on rotated/angled rails (e.g., 45° miters).
+  - Snap cross-sections to `STOCKED_SECTIONS` within `±1/32 in` (preserving `0.75"` and `0.125"` stock such as `RT1.5x0.75-16` and `FB0.125x1.5`) and record explicit match/mismatch flags.
+- **Ordered Classification & Review Routing (Zero Silent Drops / Zero False Positives):**
+  - Classify each part through an ordered cascade with explicit reason codes: `manifest_tag` → `material_match` → `plate` (two near-zero eigenvalues, thickness `~0.3–1.25 in`, capturing umbrella hole diameter if present) → `stick` (one near-zero eigenvalue, section `<= 4.5 in`, `length / section >= 4`) → `hardware` (`max_dim < 3 in`) → `organic_cushion` (`volume / obb_volume < 0.9` + high face count) → `unknown_review`.
+  - Stop emitting `96x28x30` waterfall shells or plates as `exact_cad` cut lines; route unknowns to review rather than dropping silently.
+  - Tag measurement provenance accurately (`exact_cad` only when geometrically measured without fallback/distortion flags; otherwise `inferred` or `needs_review`).
+- **Gate `extractCadDimensions` (`src/app/admin/master-catalog/actions.ts`):**
+  - Prevent unverified, mirrored, non-uniform-scaled, or dimension-mismatched (`> ±0.5 in` vs. filename tokens, reporting W/D swaps separately) CAD parses from silently overwriting `finished_goods_catalog.length/depth/height`.
+- **Verification:**
+  - Vitest fixtures covering: (1) translated instances (two legs 70" apart → 70" span, not 2"), (2) 45° angled/mitered member with long/short point, (3) `0.75"` and `0.125"` stocked section snapping, (4) waterfall shell classified as `plate` rather than a cut stick, and (5) gated `extractCadDimensions` writes.
+
+---
+
+### Phase B — `cad-three-hash-lineage-and-stale-bom` (Additive Migration `0080`)
+- **Schema (`0080_cad_three_hash_lineage_and_bom_lines.sql` + `src/server/db/schema.ts`):**
+  - Add `geometry_digest`, `bom_digest`, `extractor_version`, `stock_table_version`, `approved_bom_digest`, `katana_pushed_digest`, `katana_readback_digest`, `bom_stale` (`boolean`, default `false`), and `supersedes_revision_id` to `cad_asset_revisions`.
+  - Add normalized child table `cad_bom_lines` (`id`, `revision_id`, `canonical_sku`, `line_order`, `part_class`, `stock_code`, `material_name`, `quantity`, `unit`, `long_point_in`, `short_point_in`, `miter_deg_a`, `miter_deg_b`, `miter_face`, `handedness`, `flags_json`, `line_digest`).
+  - Scope duplicate raw-file checks per `(canonical_sku, source_sha256)` rather than a global unique index so shared geometry across SKUs is allowed while identical re-uploads on the same SKU are flagged/deduped cleanly.
+- **Lineage & Stale-BOM Lifecycle Rules:**
+  - Compute `geometry_digest` from sorted, quantized (`1/64 in`) part measurements so camera-only SketchUp re-exports (`skp_camera_Last_Saved_SketchUp_View`) do not create spurious no-op revisions.
+  - Require `bom_digest` in BOM approval requests and reject if the underlying revision/digest changed since review.
+  - Mark existing BOMs `bom_stale = true` whenever a dimension-driven SKU re-mint or dimension change occurs without a matching CAD revision.
+  - Surface open Katana MOs when promoting a new BOM recipe and record `before`/`after` entries in `portal_audit_log`.
+
+---
+
+### Phase C — `sketchup-rbz-exporter-and-manifest-crosscheck`
+- **SketchUp Extension (`CCPatio Hub Export`, `.rbz`):**
+  - Single-file loader + namespaced `CCPatio::HubExport` module with one menu command (`Export to CC Patio Hub`) and a `UI::HtmlDialog` pre-export checklist with "Select Offending Part" actions.
+  - Pre-export checks: model units/ground alignment (`min Z == 0` within `0.01 in`), no loose root faces, manifold solid checks (`e.manifold?`), non-empty part/component names, and explicit `ccpatio` role/tag/material capture.
+  - Exports `{sku}.dae` (`triangulated_faces: true`, `doublesided_faces: false`, `preserve_instancing: true`, `texture_maps: true`), `{sku}.glb` (SketchUp 2024+), and `{sku}.manifest.json` (including `sku`, `su_version`, `bounds_in`, `parts` with `persistent_id`, ancestor `path`, `matrix`, `mirrored`, `volume_in3`, `tag`, `material`, and `role`).
+- **Server-Side Manifest Cross-Check:**
+  - Re-derive geometry measurements on the server from the mesh and compare against `{sku}.manifest.json`; route discrepancies to the review queue with explicit diff reasons.
+
+---
+
+### Phase D — `blender5-glb-meshopt-usdz-worker`
+- **Headless Blender 5.1 Worker (Outside Vercel Request Timeout):**
+  - Invoke `blender --background --factory-startup --python-exit-code 1 --python render.py -- input.glb out_dir/`.
+  - Bake world transforms in float64, flip normals when `det(matrix_world) < 0`, ground model so `min_z == 0`, bind `MAT_FRAME` / `MAT_CUSHION` / `MAT_TOP` from the Hub finish library (dielectric powder coat `metallic = 0`, `roughness = 0.35–0.6`; Sunbrella weave & sheen; box-projected Dekton UVs), and render deterministic Cycles PNGs with a transparent shadow-catcher plane.
+  - Export uncompressed `master.glb` and `model.usdz` (`UsdPreviewSurface`, validated with `UsdUtils.ComplianceChecker(arkit=True)`).
+- **Three-Way Asset Fork (`gltf-transform` / `gltfpack`):**
+  - **Web GLB:** `EXT_meshopt_compression` (`-cc` / `--compress meshopt`, **not** `KHR_meshopt_compression` until `three-stdlib` / `useGLTF` supports it), 12-bit normals, cushion-only simplification (`simplify-lock-border: true`), and `palette: false` so named material slots survive.
+  - **Android AR GLB:** Uncompressed (`--compress false --texture-compress false`) for Scene Viewer compatibility.
+  - **iOS USDZ:** Generated from the uncompressed master GLB rather than a compressed web GLB.
+
+---
+
+## 3. Mandatory Verification & Certification Gate Per Phase
+
+Before marking any phase `CERTIFIED`:
+1. Update `.cursor/phase.lock`, `BUILD_PLAN.md`, and `PROJECT_STATE.md`.
+2. Add/update targeted Vitest (and Playwright where UI/embed routes are touched) tests.
+3. Run `npx tsc --noEmit`, `npm run lint`, `npm run qa:lifecycle`, and `node .cursor/skills/qca/scripts/qca.mjs` — require exit code `0` and `verdict: "CERTIFIED"`.
+4. Only after certification passes, commit, push to `main`, and run `npx vercel --prod` to update `https://hub.ccpatio.com`.

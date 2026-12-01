@@ -1,44 +1,38 @@
 {
-  "phase_id": "portal-ux-cleanup-na-and-build-specs",
-  "base_ref": "HEAD",
-  "blast_radius": 19,
+  "phase_id": "cad-dae-matrix-and-cutlist-accuracy",
+  "base_ref": "59c7eb91ac97ad519e2f61856617c6c05416738c",
+  "blast_radius": 10,
   "counts": {
-    "files": 19,
-    "tracked": 16,
-    "untracked": 3,
-    "insertions": 538,
-    "deletions": 577
+    "files": 10,
+    "tracked": 8,
+    "untracked": 2,
+    "insertions": 1098,
+    "deletions": 205
   },
   "files": [
     {
       "status": "??",
-      "path": "src/server/db/migrations/0079_portal_build_specs_na.sql",
+      "path": "docs/cad_3d_bom_build_plan.md",
       "insertions": 0,
       "deletions": 0
     },
     {
       "status": "??",
-      "path": "src/server/ecommerce/portal-build-specs.ts",
-      "insertions": 0,
-      "deletions": 0
-    },
-    {
-      "status": "??",
-      "path": "tests/portal-ux-cleanup-na-and-build-specs.test.ts",
+      "path": "tests/cad-dae-matrix-and-cutlist-accuracy.test.ts",
       "insertions": 0,
       "deletions": 0
     },
     {
       "status": "M",
       "path": ".cursor/phase.lock",
-      "insertions": 18,
-      "deletions": 12
+      "insertions": 14,
+      "deletions": 22
     },
     {
       "status": "M",
       "path": "BUILD_PLAN.md",
       "insertions": 12,
-      "deletions": 12
+      "deletions": 13
     },
     {
       "status": "M",
@@ -48,88 +42,39 @@
     },
     {
       "status": "M",
-      "path": "src/app/embed/admin/master-catalog/ecommerce/CadIntakeStudio.tsx",
-      "insertions": 96,
-      "deletions": 8
-    },
-    {
-      "status": "M",
-      "path": "src/app/embed/admin/master-catalog/ecommerce/EcommerceCertificationPortal.tsx",
-      "insertions": 86,
-      "deletions": 451
-    },
-    {
-      "status": "M",
-      "path": "src/app/embed/admin/master-catalog/ecommerce/NewStorefrontProductModal.tsx",
-      "insertions": 82,
-      "deletions": 28
-    },
-    {
-      "status": "M",
-      "path": "src/app/embed/admin/master-catalog/ecommerce/Phase1PortalViews.tsx",
-      "insertions": 19,
+      "path": "src/app/embed/admin/master-catalog/actions.ts",
+      "insertions": 30,
       "deletions": 7
     },
     {
       "status": "M",
-      "path": "src/app/embed/admin/master-catalog/ecommerce/PortalEmptyState.tsx",
-      "insertions": 18,
+      "path": "src/lib/obj-cutlist/profile-crosswalk.ts",
+      "insertions": 12,
+      "deletions": 6
+    },
+    {
+      "status": "M",
+      "path": "src/lib/sketchup-cutlist/index.ts",
+      "insertions": 9,
       "deletions": 0
     },
     {
       "status": "M",
-      "path": "src/app/embed/admin/master-catalog/ecommerce/PortalProductDrawer.tsx",
-      "insertions": 74,
-      "deletions": 50
+      "path": "src/lib/sketchup-cutlist/parse-dae-weldment.ts",
+      "insertions": 1015,
+      "deletions": 153
     },
     {
       "status": "M",
-      "path": "src/server/db/schema.ts",
-      "insertions": 4,
-      "deletions": 2
-    },
-    {
-      "status": "M",
-      "path": "src/server/ecommerce/build-dims.ts",
+      "path": "tests/e2e/ecc-compact-stack-lightbox.spec.ts",
       "insertions": 3,
-      "deletions": 0
-    },
-    {
-      "status": "M",
-      "path": "src/server/ecommerce/cad-staged-intake-pure.ts",
-      "insertions": 31,
-      "deletions": 0
-    },
-    {
-      "status": "M",
-      "path": "src/server/ecommerce/family-variant-builder-pure.ts",
-      "insertions": 28,
-      "deletions": 0
-    },
-    {
-      "status": "M",
-      "path": "src/server/ecommerce/portal-audit-log.ts",
-      "insertions": 7,
-      "deletions": 0
-    },
-    {
-      "status": "M",
-      "path": "src/server/ecommerce/sketchup-filename-minter.ts",
-      "insertions": 49,
-      "deletions": 4
-    },
-    {
-      "status": "M",
-      "path": "src/server/ecommerce/two-tab-portal.ts",
-      "insertions": 8,
-      "deletions": 0
+      "deletions": 1
     }
   ],
   "untracked": [
-    "src/server/db/migrations/0079_portal_build_specs_na.sql",
-    "src/server/ecommerce/portal-build-specs.ts",
-    "tests/portal-ux-cleanup-na-and-build-specs.test.ts"
+    "docs/cad_3d_bom_build_plan.md",
+    "tests/cad-dae-matrix-and-cutlist-accuracy.test.ts"
   ],
-  "file_list_sha256": "3167bd61943ceb75e660dfb459d1ba069402f6bcd57b7aff5eae6558a8c25f93",
+  "file_list_sha256": "7d5b34e2abb0453729d857411d4fc6634ac82b54d144e1d7ae00ff811165a7a1",
   "notes": ""
 }

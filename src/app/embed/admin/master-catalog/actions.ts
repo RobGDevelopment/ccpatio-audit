@@ -2443,7 +2443,10 @@ export async function getListingScoreAction(globalSku: string, listingId: string
 }
 
 import { downloadCadObject } from "@/lib/supabase-storage";
-import { parseDaeWeldmentFromXml } from "@/lib/sketchup-cutlist/parse-dae-weldment";
+import {
+  evaluateCadDimensionGate,
+  parseDaeWeldmentFromXml,
+} from "@/lib/sketchup-cutlist/parse-dae-weldment";
 
 export async function getCadExtractAvailability(globalSku: string): Promise<{ ready: boolean }> {
   const session = await getPimSession();
@@ -2468,24 +2471,44 @@ export async function getCadExtractAvailability(globalSku: string): Promise<{ re
 export async function extractCadDimensions(globalSku: string) {
   const session = await getPimSession();
   if (!session || !aiOperatorEligible(session)) throw new Error("Unauthorized");
-  
+
   const db = getDb();
   const uploads = await db.select().from(cad_uploads)
     .where(and(eq(cad_uploads.global_sku, globalSku), eq(cad_uploads.ext, 'dae'), eq(cad_uploads.status, 'draft_ready')))
     .orderBy(desc(cad_uploads.created_at))
     .limit(1);
-    
+
   const upload = uploads[0];
   if (!upload) throw new Error("No processed .dae upload found for this product.");
-  
+
   const buffer = await downloadCadObject(upload.storage_path);
   const parsed = parseDaeWeldmentFromXml(buffer, upload.storage_path);
-  
+
+  const gate =
+    parsed.dimensionGate ??
+    evaluateCadDimensionGate({
+      overall: parsed.walker.overall,
+      sourceLabel: upload.storage_path,
+      hits: parsed.hits,
+    });
+
+  if (!gate.allowed) {
+    const detail = gate.reviewFlags.join(", ") || gate.reason || "needs_review";
+    if (gate.widthDepthSwap) {
+      throw new Error(
+        `CAD dimension write gated: width/depth swap vs filename tokens (${detail}). Route to review — catalog length/depth/height not overwritten.`,
+      );
+    }
+    throw new Error(
+      `CAD dimension write gated: ${detail}. Unverified, mirrored, non-uniform-scale, or envelope-mismatched parses cannot overwrite finished_goods_catalog dimensions.`,
+    );
+  }
+
   const aabb = parsed.walker.overall;
   if (!aabb || aabb.lengthIn === null || aabb.depthIn === null || aabb.heightIn === null) {
     throw new Error("Could not compute bounding box.");
   }
-  
+
   await db.update(finished_goods_catalog)
     .set({
        length: String(aabb.lengthIn),
@@ -2494,7 +2517,7 @@ export async function extractCadDimensions(globalSku: string) {
        updated_at: new Date()
     })
     .where(eq(finished_goods_catalog.global_sku, globalSku));
-    
+
   return { length: String(aabb.lengthIn), depth: String(aabb.depthIn), height: String(aabb.heightIn) };
 }
 

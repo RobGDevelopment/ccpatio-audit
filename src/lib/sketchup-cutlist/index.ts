@@ -41,11 +41,20 @@ export {
 export { critiqueCutlistPlan } from "./vision-critic";
 
 export {
+  buildBoxTriangles,
   classifyExtrusion,
+  classifyPart,
+  eigenSym3,
+  evaluateCadDimensionGate,
+  measureByFaceNormals,
   parseDaeWeldment,
   parseDaeWeldmentFromXml,
   rollupTubes,
+  transformPointRowMajor,
+  type CadDimensionGate,
+  type InstanceHit,
   type ParseDaeResult,
+  type PartClass,
   type TubeRollup,
 } from "./parse-dae-weldment";
 

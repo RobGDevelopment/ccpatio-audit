@@ -73,9 +73,11 @@ test.describe("ecc-compact-stack-highrez-lightbox-polish", () => {
     await expect(page.getByTestId("portal-panel-products")).toBeVisible();
 
     await page.getByTestId("portal-tab-finishes").click();
-    await page.getByTestId("finish-subfilter-addons").click();
+    // Finish vs Add-On separation (portal-ux): add-ons use finish-workflow-addons, not a finish subfilter chip.
+    await page.getByTestId("finish-workflow-addons").click();
     await expect(page.getByTestId("storefront-addons-editor")).toBeVisible();
 
+    await page.getByTestId("finish-workflow-finishes").click();
     await page.getByTestId("finish-subfilter-all_active").click();
     const readyBadge = page.getByText("2048px Ready").first();
     if (await readyBadge.isVisible().catch(() => false)) {

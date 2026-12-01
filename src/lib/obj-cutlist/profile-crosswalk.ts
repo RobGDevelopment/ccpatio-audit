@@ -113,23 +113,29 @@ export type SectionSnap = {
   flag: string | null;
 };
 
-function within(measured: number, nominal: number): boolean {
-  const tol = nominal < 0.2 ? 0.02 : 0.08;
-  return Math.abs(measured - nominal) <= tol;
+/** Phase A stock snap — preserve 0.75" / 0.125" (never roundHalf to 1.0 / 0). */
+export const STOCK_SNAP_TOL_IN = 1 / 32;
+
+function within(measured: number, nominal: number, tolIn: number): boolean {
+  return Math.abs(measured - nominal) <= tolIn;
 }
 
 /**
  * Snap an unordered cross-section to one stocked profile.
- * Closest total error wins when two nominals both sit inside tolerance.
+ * Closest total error wins when two nominals both sit inside tolerance (±1/32 in).
  */
-export function snapSection(majorIn: number, minorIn: number): SectionSnap {
+export function snapSection(
+  majorIn: number,
+  minorIn: number,
+  tolIn: number = STOCK_SNAP_TOL_IN,
+): SectionSnap {
   const major = Math.max(majorIn, minorIn);
   const minor = Math.min(majorIn, minorIn);
   let best: StockedSection | null = null;
   let bestErr = Infinity;
 
   for (const row of STOCKED_SECTIONS) {
-    if (!within(major, row.majorIn) || !within(minor, row.minorIn)) continue;
+    if (!within(major, row.majorIn, tolIn) || !within(minor, row.minorIn, tolIn)) continue;
     const err = Math.abs(major - row.majorIn) + Math.abs(minor - row.minorIn);
     if (err < bestErr) {
       best = row;

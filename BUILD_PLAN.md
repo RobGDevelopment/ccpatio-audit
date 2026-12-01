@@ -1,32 +1,31 @@
-# BUILD PLAN — portal-ux-cleanup-na-and-build-specs
+# BUILD PLAN — cad-dae-matrix-and-cutlist-accuracy
 
 | Field | Value |
 | --- | --- |
-| Phase ID | `portal-ux-cleanup-na-and-build-specs` |
-| Status | **CERTIFIED** — Portal IA declutter · N/A selectors · Finish vs Add-On · SH/BH Katana build specs · `qa:lifecycle` exit 0 · QCA `CERTIFIED` |
-| Binding truth | `FINAL_INTEGRATION_ROADMAP.md` (overrides legacy bans); blueprint where roadmap is silent |
+| Phase ID | `cad-dae-matrix-and-cutlist-accuracy` |
+| Status | **CERTIFIED** — COLLADA matrix · face-normal cutlist · stock snap · dimension write gate · `qa:lifecycle` exit 0 |
+| Binding truth | `docs/CAD_3D_BOM_BUILD_PLAN.md` Phase A; `FINAL_INTEGRATION_ROADMAP.md` (overrides legacy bans) |
 | Stack ground truth | Next.js 16.3.2 · App Router · React 19.2.8 · Drizzle 0.45.2 · Supabase SSR · Inngest · Tailwind 4 (`PROJECT_STATE.md`) |
-| Current phase.lock | `portal-ux-cleanup-na-and-build-specs` — explicit `allowed_files` only; `base_ref: HEAD` |
-| Target test | `npx vitest run tests/portal-ux-cleanup-na-and-build-specs.test.ts` |
-| Expected blast radius | 19 |
+| Current phase.lock | `cad-dae-matrix-and-cutlist-accuracy` — explicit `allowed_files` only; `base_ref` pinned to pre-phase HEAD |
+| Target test | `npx vitest run tests/cad-dae-matrix-and-cutlist-accuracy.test.ts` |
+| Expected blast radius | 10 |
 
 ---
 
 ## Intent
 
-1. **Declutter Portal IA** — consolidate overlapping banners/sub-tabs/row-action clusters in `EcommerceCertificationPortal` + `Phase1PortalViews`; progressive disclosure for advanced/diagnostic controls; filter pills with live counts; zero-result chips + 1-click reset.
-2. **N/A options + Finish vs Add-On** — explicit `N/A` across Pillow / Arm / SH / BH / Orientation selectors; keep Finish (FAB/PWD/DKT) workflows visually and navigationally distinct from Storefront Add-Ons in catalog editors and Filename Helper / Builder.
-3. **Seat Height (SH) & Back Height (BH) build specs** — persist alongside W/D/H into product/variation editing, SKU/build metadata, and BOM/Katana recipe payloads so fabrication specs are unambiguous; every mutation writes `portal_audit_log` before/after.
+1. **Fix COLLADA row-major matrices** — translation at `m[3]/`m[7]`/`m[11]`; compose ancestor chains in float64; traverse `library_nodes` / `instance_node`; honor `unit` + `up_axis`; flag mirrored / non-uniform scale.
+2. **Face-normal measurement + stock snap** — replace AABB/`roundHalf` with area-weighted `Σ area·n·nᵀ`; snap sections ±1/32 in against `STOCKED_SECTIONS` (preserve `0.75"` / `0.125"`); ordered classification with reason codes (no silent drops; no waterfall shells as cut sticks).
+3. **Gate `extractCadDimensions`** — block unverified / mirrored / non-uniform / envelope-mismatched writes to `finished_goods_catalog.length/depth/height`; surface W/D swaps separately.
 4. **Certify** — Vitest + `tsc` + lint + `qa:lifecycle` + QCA `CERTIFIED`.
 
 ---
 
 ## Data Protection Charter (mandatory)
 
-1. **No `drizzle-kit push`**. Additive SQL only (`ADD COLUMN IF NOT EXISTS` via `0079_portal_build_specs_na.sql`).
+1. **No `drizzle-kit push`**. No destructive migrations in this phase.
 2. **No silent flips** of `DOWNSTREAM_MUTATIONS`, `WOO_LEDGER_MODE`, `QBO_LEDGER_MODE`, `CLOVER_LEDGER_MODE`, or GHL e-com sync mode.
-3. **Preserve Hub SSOT** pricing floors (e.g. `FIN-BRV-ARM-SOF-72X34` at `$2,880` steel / `$3,875` aluminum).
-4. Every edit or spec change records granular `before`/`after` in `portal_audit_log`.
+3. **Preserve Hub SSOT** pricing floors (e.g. `FIN-BRV-ARM-SOF-72X34` at `$2,880` steel / `$3,875` aluminum) and certified portal capabilities.
 
 ---
 
