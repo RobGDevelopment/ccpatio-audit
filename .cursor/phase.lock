@@ -1,16 +1,25 @@
-﻿{
-  "phase": "storefront-listing-modal-fix",
+{
+  "phase_id": "ops-workspace-ia-empty-states",
+  "phase": "ops-workspace-ia-empty-states",
   "status": "authorized",
+  "mode": "edit",
+  "base_ref": "HEAD",
+  "target_test": "npx vitest run tests/embed-copy-guard.test.ts",
+  "expected_blast_radius": 19,
   "allowed_files": [
-    "src/app/embed/admin/master-catalog/ecommerce/NewStorefrontProductModal.tsx",
-    "src/server/ecommerce/storefront-product-mint.ts",
-    "src/server/ecommerce/storefront-product-mint-pure.ts",
-    "src/server/ecommerce/portal-action-errors.ts",
-    "src/server/db/schema.ts",
-    "src/server/db/migrations/**",
-    "src/app/embed/admin/master-catalog/ecommerce/**",
-    "src/app/viewer/3d/**",
-    "src/app/api/viewer/3d/**",
-    "tests/**"
+    ".cursor/phase.lock",
+    ".cursor/aar.json",
+    ".cursor/session-stamp.json",
+    "BUILD_PLAN.md",
+    "src/app/embed/admin/master-catalog",
+    "src/app/embed/orders",
+    "src/app/embed/order-desk",
+    "src/app/embed/layout.tsx",
+    "src/server/ecommerce/two-tab-portal.ts",
+    "src/server/ecommerce/phase1-portal.ts",
+    "tests/e2e",
+    "tests/embed-copy-guard.test.ts",
+    "docs/sop/OPS_WORKSPACE_VIEWS.md",
+    "docs/data_sheets/E-Commerce - Website Product Info - Website Products.pdf"
   ]
 }

@@ -221,9 +221,13 @@ export default function AddFamilyVariantModal({
         <header className="flex items-start justify-between gap-3 border-b border-slate-200 px-5 py-4">
           <div>
             <h2 className="text-sm font-semibold text-slate-900">
-              + Add Size / Configuration
+              + Add Size / Arm / Left-Right
             </h2>
             <p className="mt-0.5 text-[11px] text-slate-700">{family.familyTitle}</p>
+            <p className="mt-1 text-[11px] text-slate-600" data-testid="add-variant-axes-hint">
+              Same axes as New Product: Size, Arm, or Left / Right. Single SKUs stay one row until you
+              add an axis.
+            </p>
             <p
               data-testid="add-variant-inherited-summary"
               className="mt-2 inline-flex rounded-full border border-slate-300 bg-slate-100 px-2.5 py-0.5 text-[10px] font-medium text-slate-800"

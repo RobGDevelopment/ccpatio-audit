@@ -1,8 +1,9 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { Box, Check, Copy, Loader2, RefreshCw, Save, X } from "lucide-react";
+import { Box, Check, Copy, ExternalLink, Loader2, RefreshCw, Save, X } from "lucide-react";
 import { useEmbedSession } from "@/components/embed/EmbedSessionProvider";
+import { viewer3dHref } from "@/server/ecommerce/two-tab-portal";
 import {
   getProduct3dSlots,
   saveProduct3dMaterialSlots,
@@ -208,6 +209,18 @@ export default function Product3dMediaDrawer({
               {productName ? `${productName} · ` : ""}
               <span className="font-mono">{sku}</span>
             </p>
+            {sku && slots?.glbUrl ? (
+              <a
+                href={viewer3dHref(sku)}
+                target="_blank"
+                rel="noopener noreferrer"
+                data-testid="preview-3d-ar-drawer"
+                className="mt-2 inline-flex items-center gap-1 rounded-lg border border-sky-400 bg-sky-50 px-2.5 py-1 text-[11px] font-semibold text-sky-900 hover:bg-sky-100"
+              >
+                Preview 3D / AR
+                <ExternalLink className="h-3 w-3" />
+              </a>
+            ) : null}
           </div>
           <button type="button" onClick={onClose} aria-label="Close" className="text-slate-400 hover:text-slate-700">
             <X className="h-5 w-5" />

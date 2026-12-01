@@ -71,6 +71,13 @@ export function LiveOrdersPortal({
     [initialFilters.contactId, initialFilters.opportunityId, initialFilters.wooOrderId],
   );
 
+  const hasActiveLookup = Boolean(
+    query.trim() ||
+      initialFilters.contactId ||
+      initialFilters.wooOrderId ||
+      initialFilters.opportunityId,
+  );
+
   const loadDetail = useCallback(
     async (wooOrderId: string) => {
       setDetailStatus("loading");
@@ -255,12 +262,17 @@ export function LiveOrdersPortal({
               </p>
             ) : null}
             {!error && orders.length === 0 ? (
-              <p
+              <div
                 data-testid="live-orders-empty"
-                className="px-2 py-6 text-sm text-slate-500"
+                className="space-y-2 px-2 py-6 text-sm text-slate-700"
               >
-                No matching orders.
-              </p>
+                <p className="font-semibold text-slate-900">No matching orders</p>
+                <p>
+                  {hasActiveLookup
+                    ? "A search or URL filter is active. Clear the search or remove contact / opportunity filters to broaden results."
+                    : "No orders have synced into this view yet. Confirm Woo ingress in Sync & Health, then try again."}
+                </p>
+              </div>
             ) : null}
             <ul className="space-y-2">
               {orders.map((order) => {

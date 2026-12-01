@@ -1003,7 +1003,17 @@ function Filmstrip({
       ) : null}
       <div className="min-h-0 flex-1 overflow-y-auto p-1.5" data-testid="intake-filmstrip">
         {rows.length === 0 ? (
-          <p className="px-2 py-6 text-center text-[11px] text-slate-700">Nothing here.</p>
+          <div
+            className="space-y-2 px-2 py-6 text-center"
+            data-testid="intake-filmstrip-empty"
+          >
+            <p className="text-[11px] font-semibold text-slate-900">No items in this list</p>
+            <p className="text-[11px] text-slate-700">
+              {search?.trim()
+                ? "A search filter is active. Clear the search box to see every SKU again."
+                : "Nothing is queued here yet. Switch filters or open Catalog & Swatches if you expected rows."}
+            </p>
+          </div>
         ) : (
           <ul className="space-y-1">
             {rows.map((row, i) => {
@@ -1728,18 +1738,32 @@ function ProductMediaCenter({
   const [manualSku, setManualSku] = useState("");
   const sku = product?.wooSku ?? manualSku;
   const mine = uploaded.filter((u) => u.wooSku === sku.trim());
+  const previewSku = sku.trim();
   return (
     <section
       data-testid="intake-center-stage"
       className="min-h-0 space-y-3 overflow-y-auto rounded-xl border border-slate-200 bg-white p-3"
     >
       <div data-testid="intake-product-media" className="space-y-3">
-        <div>
-          <h3 className="text-sm font-semibold text-slate-900">Product media (Mode B)</h3>
-          <p className="mt-1 text-xs text-slate-700">
-            Direct-to-Supabase signed upload — images, .mp4 video, .glb model, .pdf. SHA-256 is
-            computed in your browser before commit.
-          </p>
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <div>
+            <h3 className="text-sm font-semibold text-slate-900">Product media (Mode B)</h3>
+            <p className="mt-1 text-xs text-slate-700">
+              Direct-to-Supabase signed upload — images, .mp4 video, .glb model, .pdf. SHA-256 is
+              computed in your browser before commit.
+            </p>
+          </div>
+          {previewSku ? (
+            <a
+              href={`/viewer/3d/${encodeURIComponent(previewSku.toUpperCase())}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              data-testid={`preview-3d-ar-intake-${previewSku}`}
+              className="inline-flex shrink-0 items-center rounded-lg border border-sky-400 bg-sky-50 px-2.5 py-1.5 text-[11px] font-semibold text-sky-900 hover:bg-sky-100"
+            >
+              Preview 3D / AR
+            </a>
+          ) : null}
         </div>
         <label className={LABEL}>
           Product SKU

@@ -17,11 +17,12 @@ import {
   suggestedNearest5,
   PRICE_REVIEW_MISSING,
   PRICE_REVIEW_ODD,
+  viewer3dHref,
 } from "@/server/ecommerce/two-tab-portal";
 import type { EcommerceListing } from "../actions";
 import type { WooSyncStatus } from "@/server/woocommerce/woo-catalog-sync";
 
-/** Compact 3D status: green when a .glb is stored, else a crisp "+ Stage Media / 3D" opener. */
+/** Compact 3D status: Preview 3D / AR when a .glb is stored, else "+ Stage Media / 3D". */
 export function Model3dCell({
   glbUrl,
   sku,
@@ -33,19 +34,32 @@ export function Model3dCell({
 }) {
   if (glbUrl) {
     return (
-      <button
-        type="button"
-        onClick={(e) => {
-          e.stopPropagation();
-          onOpen?.();
-        }}
-        disabled={!onOpen}
-        title="3D model uploaded - click to manage"
-        data-testid={`model-3d-ready-${sku}`}
-        className="cursor-pointer whitespace-nowrap rounded-full border border-emerald-300 bg-emerald-50 px-2.5 py-1 text-[10px] font-bold text-emerald-800 hover:bg-emerald-100"
-      >
-        3D .GLB Ready
-      </button>
+      <div className="flex flex-col items-start gap-1" data-testid={`model-3d-cell-${sku}`}>
+        <a
+          href={viewer3dHref(sku)}
+          target="_blank"
+          rel="noopener noreferrer"
+          onClick={(e) => e.stopPropagation()}
+          data-testid={`preview-3d-ar-${sku}`}
+          className="whitespace-nowrap rounded-full border border-sky-400 bg-sky-50 px-2.5 py-1 text-[10px] font-bold text-sky-900 hover:bg-sky-100"
+          title="Open photoreal 3D / AR viewer"
+        >
+          Preview 3D / AR
+        </a>
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            onOpen?.();
+          }}
+          disabled={!onOpen}
+          title="3D model uploaded — click to manage files"
+          data-testid={`model-3d-ready-${sku}`}
+          className="cursor-pointer whitespace-nowrap rounded-full border border-emerald-300 bg-emerald-50 px-2.5 py-1 text-[10px] font-bold text-emerald-800 hover:bg-emerald-100"
+        >
+          3D .GLB Ready
+        </button>
+      </div>
     );
   }
   return (

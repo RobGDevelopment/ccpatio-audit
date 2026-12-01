@@ -275,3 +275,115 @@ export function matchesPhase2SubFilter(
       return false;
   }
 }
+
+/* ─── Phase A: purpose-built ops workspace views ─── */
+
+export type OpsWorkspaceView = "catalog" | "studio3d" | "orders" | "sync";
+
+export type OpsWorkspaceViewDef = {
+  id: OpsWorkspaceView;
+  label: string;
+  testId: string;
+  /** Sync & Health is labeled System Tools so daily catalog work stays separate. */
+  systemTools?: boolean;
+  description: string;
+};
+
+export const OPS_WORKSPACE_VIEWS: readonly OpsWorkspaceViewDef[] = [
+  {
+    id: "catalog",
+    label: "Catalog & Swatches",
+    testId: "workspace-view-catalog",
+    description: "Product curation, finishes, and variation add/remove.",
+  },
+  {
+    id: "studio3d",
+    label: "3D & AR Studio",
+    testId: "workspace-view-studio3d",
+    description: "Media and 3D assets with Preview 3D / AR.",
+  },
+  {
+    id: "orders",
+    label: "Orders & Fulfillment",
+    testId: "workspace-view-orders",
+    description: "Live Orders and Order Desk — no catalog mutation controls.",
+  },
+  {
+    id: "sync",
+    label: "Sync & Health",
+    testId: "workspace-view-sync",
+    systemTools: true,
+    description: "Staging push, Woo probe, DLQ, stack health, shipping tester.",
+  },
+] as const;
+
+/** Deep link to the photoreal / AR viewer for a storefront or hub SKU. */
+export function viewer3dHref(sku: string): string {
+  const clean = sku.trim().toUpperCase();
+  return `/viewer/3d/${encodeURIComponent(clean)}`;
+}
+
+export type PortalEmptyCta = "clear_filters" | "open_sync";
+
+export type PortalEmptyStateCopy = {
+  title: string;
+  body: string;
+  cta: PortalEmptyCta;
+  ctaLabel: string;
+};
+
+/**
+ * Plain-English empty state for the products grid.
+ * Distinguishes active filters from an empty / unsynced catalog.
+ */
+export function catalogProductsEmptyState(input: {
+  hasActiveFilters: boolean;
+  listingsLoadedCount: number;
+}): PortalEmptyStateCopy {
+  if (input.hasActiveFilters) {
+    return {
+      title: "No products match these filters",
+      body: "A product type, readiness, shape, or search filter is active. Clear filters to see the full catalog again.",
+      cta: "clear_filters",
+      ctaLabel: "Clear filters",
+    };
+  }
+  if (input.listingsLoadedCount === 0) {
+    return {
+      title: "No storefront products loaded yet",
+      body: "Nothing has synced into this catalog view yet. Open Sync & Health to check the Woo connection or run a staging pull.",
+      cta: "open_sync",
+      ctaLabel: "Open Sync & Health",
+    };
+  }
+  return {
+    title: "No products to show",
+    body: "The catalog is loaded, but this view has nothing to display. Try Sync & Health if you expected rows here.",
+    cta: "open_sync",
+    ctaLabel: "Open Sync & Health",
+  };
+}
+
+export function workspaceViewFromPortalTab(
+  tab: "products" | "finishes" | "intake" | "needs_review" | "sync",
+): OpsWorkspaceView {
+  if (tab === "intake") return "studio3d";
+  if (tab === "sync") return "sync";
+  return "catalog";
+}
+
+export function defaultPortalTabForWorkspace(
+  view: OpsWorkspaceView,
+): "products" | "finishes" | "intake" | "needs_review" | "sync" {
+  switch (view) {
+    case "studio3d":
+      return "intake";
+    case "sync":
+      return "sync";
+    case "orders":
+      // Orders is workspace-only; keep a safe catalog landing if a tab is required.
+      return "products";
+    default:
+      return "products";
+  }
+}

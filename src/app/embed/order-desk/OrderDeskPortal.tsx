@@ -167,9 +167,16 @@ function CustomerSearchHub({
             </p>
           ) : null}
           {status === "done" && results.length === 0 ? (
-            <p data-testid="customer-search-empty" className="py-6 text-center text-sm text-slate-500">
-              No customers found. Check the spelling or try an email address or phone number.
-            </p>
+            <div
+              data-testid="customer-search-empty"
+              className="space-y-2 py-6 text-center text-sm text-slate-700"
+            >
+              <p className="font-semibold text-slate-900">No customers or opportunities matched</p>
+              <p>
+                Your search did not return GoHighLevel contacts. Check the spelling, try an email or
+                phone number, or clear the search box to start over.
+              </p>
+            </div>
           ) : null}
           {status === "done" && results.length > 0 ? (
             <ul

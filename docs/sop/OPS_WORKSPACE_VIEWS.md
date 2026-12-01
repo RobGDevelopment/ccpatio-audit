@@ -1,0 +1,36 @@
+# Ops Workspace Views (Phase A)
+
+**Audience:** GHL / Hub operators  
+**Goal:** Day-to-day work stays in the right place so catalog edits never collide with order or sync tools.
+
+---
+
+## The four views
+
+| View | Use it for | Do **not** use it for |
+| --- | --- | --- |
+| **Catalog & Swatches** | Products, finishes, Needs Review, variation add/remove (**Single / Size / Arm / Left / Right**) | Staging push, DLQ retry, shipping testers |
+| **3D & AR Studio** | Swatch intake, product media uploads, 3D file management | Editing order fulfillment or QBO |
+| **Orders & Fulfillment** | Opening **Live Orders** or **Order Desk** only | Changing products, prices, or swatches |
+| **Sync & Health** (System Tools) | Woo probe, staging push, DLQ, stack health, shipping tester | Daily product curation |
+
+---
+
+## Empty screens — what they mean
+
+- **“No products match these filters”** → a filter or search is on. Click **Clear filters**.
+- **“No storefront products loaded yet”** → nothing has synced into this view. Click **Open Sync & Health**.
+- **Live Orders empty with a search** → clear search / URL filters.
+- **Live Orders empty with no search** → orders may not have synced yet — check Sync & Health.
+
+---
+
+## Preview 3D / AR
+
+On any product with a `.glb`, use **Preview 3D / AR** (grid cell, 3D Media drawer, or Product Media stage). It opens `/viewer/3d/[sku]` in a new tab.
+
+---
+
+## Catalog ↔ orders isolation
+
+Orders & Fulfillment is navigation only. Catalog mutation drawers do not appear there. Keep order replays and staging pushes inside **Sync & Health**.

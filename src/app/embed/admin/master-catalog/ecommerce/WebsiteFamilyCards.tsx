@@ -215,7 +215,7 @@ export default function WebsiteFamilyCards({
                     ) : (
                       <Plus className="h-3 w-3" />
                     )}
-                    {isAdding ? "Opening…" : "Add Size / Config"}
+                    {isAdding ? "Opening…" : "Add Size / Arm / Left-Right"}
                   </button>
                 ) : null}
                 {onSyncFamily ? (

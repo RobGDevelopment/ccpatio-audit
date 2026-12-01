@@ -1,12 +1,137 @@
 {
-  "phase_id": "full-system-audit-shipping-zip-and-woo-ghl-qbo",
-  "completed_at": "2026-11-30T19:40:00.000Z",
-  "verdict": "CERTIFIED_LOCAL",
-  "summary": "Prior workstreams already on origin/main through 793b119. Hardened ZIP-only zone-matrix banding when plugin omits city/state; added shipping + Woo→GHL/QBO gate tests. Vitest/tsc/lint/qa:lifecycle exit 0. Ops remain: migrate 0070–0073, redeploy Hub, re-upload shipping ZIP v1.5.5, align WOOCOMMERCE_URL host, flip GHL_ECOM/WOO/QBO modes to live.",
-  "proof": {
-    "vitest_targeted": "23 passed (shipping-destination-zip-quote + woo-ghl-qbo-order-sync-gates)",
-    "tsc": 0,
-    "lint": 0,
-    "qa_lifecycle": 0
-  }
+  "phase_id": "ops-workspace-ia-empty-states",
+  "base_ref": "HEAD",
+  "blast_radius": 19,
+  "counts": {
+    "files": 19,
+    "tracked": 14,
+    "untracked": 5,
+    "insertions": 880,
+    "deletions": 102
+  },
+  "files": [
+    {
+      "status": "??",
+      "path": "docs/data_sheets/E-Commerce - Website Product Info - Website Products.pdf",
+      "insertions": 0,
+      "deletions": 0
+    },
+    {
+      "status": "??",
+      "path": "docs/sop/OPS_WORKSPACE_VIEWS.md",
+      "insertions": 0,
+      "deletions": 0
+    },
+    {
+      "status": "??",
+      "path": "src/app/embed/admin/master-catalog/ecommerce/OrdersFulfillmentWorkspace.tsx",
+      "insertions": 0,
+      "deletions": 0
+    },
+    {
+      "status": "??",
+      "path": "src/app/embed/admin/master-catalog/ecommerce/PortalEmptyState.tsx",
+      "insertions": 0,
+      "deletions": 0
+    },
+    {
+      "status": "??",
+      "path": "tests/e2e/ops-workspace-ia-empty-states.spec.ts",
+      "insertions": 0,
+      "deletions": 0
+    },
+    {
+      "status": "M",
+      "path": ".cursor/phase.lock",
+      "insertions": 22,
+      "deletions": 13
+    },
+    {
+      "status": "M",
+      "path": ".cursor/session-stamp.json",
+      "insertions": 2,
+      "deletions": 2
+    },
+    {
+      "status": "M",
+      "path": "BUILD_PLAN.md",
+      "insertions": 393,
+      "deletions": 9
+    },
+    {
+      "status": "M",
+      "path": "src/app/embed/admin/master-catalog/ecommerce/AddFamilyVariantModal.tsx",
+      "insertions": 5,
+      "deletions": 1
+    },
+    {
+      "status": "M",
+      "path": "src/app/embed/admin/master-catalog/ecommerce/EcommerceCertificationPortal.tsx",
+      "insertions": 159,
+      "deletions": 41
+    },
+    {
+      "status": "M",
+      "path": "src/app/embed/admin/master-catalog/ecommerce/IntakeMediaStudio.tsx",
+      "insertions": 31,
+      "deletions": 7
+    },
+    {
+      "status": "M",
+      "path": "src/app/embed/admin/master-catalog/ecommerce/Phase1PortalViews.tsx",
+      "insertions": 28,
+      "deletions": 14
+    },
+    {
+      "status": "M",
+      "path": "src/app/embed/admin/master-catalog/ecommerce/Product3dMediaDrawer.tsx",
+      "insertions": 14,
+      "deletions": 1
+    },
+    {
+      "status": "M",
+      "path": "src/app/embed/admin/master-catalog/ecommerce/WebsiteFamilyCards.tsx",
+      "insertions": 1,
+      "deletions": 1
+    },
+    {
+      "status": "M",
+      "path": "src/app/embed/order-desk/OrderDeskPortal.tsx",
+      "insertions": 10,
+      "deletions": 3
+    },
+    {
+      "status": "M",
+      "path": "src/app/embed/orders/LiveOrdersPortal.tsx",
+      "insertions": 16,
+      "deletions": 4
+    },
+    {
+      "status": "M",
+      "path": "src/server/ecommerce/two-tab-portal.ts",
+      "insertions": 112,
+      "deletions": 0
+    },
+    {
+      "status": "M",
+      "path": "tests/e2e/ecommerce-two-tab.spec.ts",
+      "insertions": 23,
+      "deletions": 6
+    },
+    {
+      "status": "M",
+      "path": "tests/embed-copy-guard.test.ts",
+      "insertions": 64,
+      "deletions": 0
+    }
+  ],
+  "untracked": [
+    "docs/data_sheets/E-Commerce - Website Product Info - Website Products.pdf",
+    "docs/sop/OPS_WORKSPACE_VIEWS.md",
+    "src/app/embed/admin/master-catalog/ecommerce/OrdersFulfillmentWorkspace.tsx",
+    "src/app/embed/admin/master-catalog/ecommerce/PortalEmptyState.tsx",
+    "tests/e2e/ops-workspace-ia-empty-states.spec.ts"
+  ],
+  "file_list_sha256": "8fc4a8582554e3ed076754df3453ca411cd163b9da2dce9ae8d303d78b89565e",
+  "notes": ""
 }
