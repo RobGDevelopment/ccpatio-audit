@@ -124,10 +124,12 @@ function stripHtml(raw: string): string {
     .trim();
 }
 
-function productToCandidate(p: ProductHit): WooMatchCandidate {
+type HarvestWooProduct = ProductHit & { slug?: string | null };
+
+function productToCandidate(p: HarvestWooProduct): WooMatchCandidate {
   return {
     sku: p.sku || null,
-    slug: (p as { slug?: string }).slug ?? null,
+    slug: p.slug ?? null,
     name: p.name || null,
     collection: null,
     lengthIn: null,
@@ -135,19 +137,65 @@ function productToCandidate(p: ProductHit): WooMatchCandidate {
   };
 }
 
-async function paginateWooProducts(fetchFn: WooProvisionFetch): Promise<ProductHit[]> {
-  const out: ProductHit[] = [];
+function enrichParsedWithSlug(
+  parsed: ProductHit[],
+  rawJson: unknown,
+): HarvestWooProduct[] {
+  const rawRows = Array.isArray(rawJson) ? rawJson : [];
+  const slugById = new Map<number, string>();
+  for (const row of rawRows) {
+    if (!row || typeof row !== "object") continue;
+    const r = row as Record<string, unknown>;
+    const id = typeof r.id === "number" ? r.id : Number(r.id);
+    const slug = String(r.slug ?? "").trim().toLowerCase();
+    if (Number.isFinite(id) && slug) slugById.set(id, slug);
+  }
+  return parsed.map((p) => ({
+    ...p,
+    slug: slugById.get(p.id) ?? null,
+  }));
+}
+
+async function paginateWooProducts(
+  fetchFn: WooProvisionFetch,
+): Promise<HarvestWooProduct[]> {
+  const out: HarvestWooProduct[] = [];
   const seen = new Set<number>();
   for (let page = 1; page <= 10; page += 1) {
     const res = await fetchFn(`/products?status=any&per_page=100&page=${page}`);
     if (!res.ok) break;
-    const rows = parseProducts(res.json);
+    const rows = enrichParsedWithSlug(parseProducts(res.json), res.json);
     for (const p of rows) {
       if (seen.has(p.id)) continue;
       seen.add(p.id);
       out.push(p);
     }
     if (rows.length < 100) break;
+  }
+  // Variations often carry the real SKU / media after Yardi parent regrouping.
+  for (const parent of out.filter((p) => p.type === "variable")) {
+    for (let page = 1; page <= 5; page += 1) {
+      const res = await fetchFn(
+        `/products/${parent.id}/variations?per_page=100&page=${page}`,
+      );
+      if (!res.ok) break;
+      const rows = enrichParsedWithSlug(parseProducts(res.json), res.json).map(
+        (v) => ({
+          ...v,
+          parent_id: parent.id,
+          type: "variation" as const,
+          // Inherit parent slug for title/slug fallback when variation slug is blank.
+          slug: v.slug || parent.slug || null,
+          name: v.name || parent.name,
+        }),
+      );
+      for (const p of rows) {
+        if (seen.has(p.id)) continue;
+        seen.add(p.id);
+        out.push(p);
+      }
+      if (rows.length < 100) break;
+    }
   }
   return out;
 }
@@ -281,7 +329,7 @@ export async function runWooHarvestCatalog(input: {
   const diffs: HarvestCatalogDiff[] = [];
   const batchId = mode === "apply" ? createPortalAuditBatchId() : null;
 
-  let products: ProductHit[] = [];
+  let products: HarvestWooProduct[] = [];
   try {
     const fetchFn = await createHarvestWooFetch();
     products = await paginateWooProducts(fetchFn);
@@ -309,12 +357,19 @@ export async function runWooHarvestCatalog(input: {
     if (!canAutoFillWooMatch(match) || !match.candidate) {
       continue;
     }
-    const woo = products.find(
-      (p) =>
-        String(p.sku ?? "").toUpperCase() ===
-          String(match.candidate?.sku ?? "").toUpperCase() ||
-        normalizeSlug(p.name) === normalizeSlug(match.candidate?.name),
-    );
+    // Resolve Woo row by SKU, slug, or normalized title — never rewrite Hub FIN-*.
+    const woo: HarvestWooProduct | undefined = products.find((p) => {
+      const candSku = String(match.candidate?.sku ?? "").toUpperCase();
+      const pSku = String(p.sku ?? "").toUpperCase();
+      if (candSku && pSku && candSku === pSku) return true;
+      const candSlug = normalizeSlug(match.candidate?.slug);
+      const pSlug = normalizeSlug(p.slug ?? null);
+      if (candSlug && pSlug && candSlug === pSlug) return true;
+      return (
+        normalizeSlug(p.name) === normalizeSlug(match.candidate?.name) &&
+        Boolean(match.candidate?.name)
+      );
+    });
     if (!woo) continue;
 
     // Descriptions

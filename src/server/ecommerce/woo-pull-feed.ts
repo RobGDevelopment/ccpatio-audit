@@ -20,7 +20,15 @@ export const WOO_PULL_FEED_HUB_SSOT_KEYS = [
   "parentSku",
   "_ccpatio_glb_url",
   "_ccpatio_usdz_url",
+  "_ccpatio_addons_json",
+  "_ccpatio_addons_exclusive",
 ] as const;
+
+/**
+ * When true, WP must render ONLY the add-ons listed in `_ccpatio_addons_json`
+ * for that product — global / unassigned Product Add-Ons are cleared/omitted.
+ */
+export const WOO_ADDONS_EXCLUSIVE_META = true as const;
 
 import { asc, eq, isNull } from "drizzle-orm";
 import { getDb } from "@/server/db/client";
@@ -124,6 +132,8 @@ export type WooPullFeedFamily = {
   acf_dekton_swatches_json: string;
   storefrontAddons: ResolvedStorefrontAddon[];
   _ccpatio_addons_json: string;
+  /** Hub-assigned add-ons only — WP must not merge global/unassigned add-ons. */
+  _ccpatio_addons_exclusive: true;
   /** Optional Mia callout under the product title; empty string when unset. */
   subheaderText: string | null;
   _ccpatio_subheader_text: string;
@@ -191,6 +201,7 @@ export type WooPullFeedBundle = {
     _ccpatio_katana_variant_id: string | null;
     storefrontAddons: ResolvedStorefrontAddon[];
     _ccpatio_addons_json: string;
+    _ccpatio_addons_exclusive: true;
     customerDocuments: ResolvedCustomerDocument[];
     _ccpatio_documents_json: string;
   }>;
@@ -581,6 +592,7 @@ export async function buildWooPullFeedBundle(
             .map((ch) => listings.find((l) => l.globalSku === ch.globalSku)?.assignedAddons)
             .find((a) => a && a.length > 0)) ?? [];
     // Defense: never emit retired ADD-QDR-COR / legacy pillow SKUs even if stale JSON remains.
+    // Assigned-only: empty Hub assignment → empty JSON so Woo clears/unassigns global add-ons.
     const familyAssigned = sanitizeInboundAssignedAddons(familyAssignedRaw);
     const familyAddonsResolved = resolveListingStorefrontAddons(familyAssigned, activeAddons, {
       globalSku: anchorSku,
@@ -611,6 +623,7 @@ export async function buildWooPullFeedBundle(
       acf_dekton_swatches_json: filteredSwatches.dektonSwatchesJson,
       storefrontAddons: familyAddons,
       _ccpatio_addons_json: JSON.stringify(familyAddons),
+      _ccpatio_addons_exclusive: WOO_ADDONS_EXCLUSIVE_META,
       subheaderText: familySubheader,
       _ccpatio_subheader_text: familySubheader ?? "",
       customerDocuments: familyDocs,
@@ -647,6 +660,7 @@ export async function buildWooPullFeedBundle(
       ? listing!.galleryImageUrls
       : [];
     const price = canonicalPriceForProduct(p);
+    // Assigned-only push: unassigned / removed Hub add-ons are omitted so Woo clears them.
     const skuAddons = serializeAddonsForWooFeed(
       resolveListingStorefrontAddons(
         sanitizeInboundAssignedAddons(listing?.assignedAddons),
@@ -711,6 +725,7 @@ export async function buildWooPullFeedBundle(
       _ccpatio_katana_variant_id: null,
       storefrontAddons: skuAddons,
       _ccpatio_addons_json: JSON.stringify(skuAddons),
+      _ccpatio_addons_exclusive: WOO_ADDONS_EXCLUSIVE_META,
       customerDocuments: skuDocs,
       _ccpatio_documents_json: JSON.stringify(skuDocs),
     };

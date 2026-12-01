@@ -1,19 +1,31 @@
 {
-  "phase_id": "woo-yardi-merge-and-actor-filter",
-  "base_ref": "HEAD",
-  "blast_radius": 7,
+  "phase_id": "woo-hub-parity-audit-and-addons",
+  "base_ref": "HEAD~1",
+  "blast_radius": 11,
   "counts": {
-    "files": 7,
-    "tracked": 7,
-    "untracked": 0,
-    "insertions": 478,
-    "deletions": 37
+    "files": 11,
+    "tracked": 9,
+    "untracked": 2,
+    "insertions": 1251,
+    "deletions": 72
   },
   "files": [
     {
+      "status": "??",
+      "path": "scripts/ops/audit-woo-vs-hub-parity.ts",
+      "insertions": 0,
+      "deletions": 0
+    },
+    {
+      "status": "??",
+      "path": "src/app/embed/admin/master-catalog/ecommerce/actions.ts",
+      "insertions": 0,
+      "deletions": 0
+    },
+    {
       "status": "M",
       "path": ".cursor/phase.lock",
-      "insertions": 11,
+      "insertions": 13,
       "deletions": 15
     },
     {
@@ -24,6 +36,18 @@
     },
     {
       "status": "M",
+      "path": "src/app/embed/admin/master-catalog/ecommerce/EcommerceCertificationPortal.tsx",
+      "insertions": 50,
+      "deletions": 3
+    },
+    {
+      "status": "M",
+      "path": "src/app/embed/admin/master-catalog/ecommerce/Phase1PortalViews.tsx",
+      "insertions": 368,
+      "deletions": 1
+    },
+    {
+      "status": "M",
       "path": "src/server/ecommerce/portal-audit-log.ts",
       "insertions": 89,
       "deletions": 20
@@ -31,29 +55,32 @@
     {
       "status": "M",
       "path": "src/server/ecommerce/woo-harvest-3d.ts",
-      "insertions": 47,
-      "deletions": 1
+      "insertions": 222,
+      "deletions": 20
     },
     {
       "status": "M",
       "path": "src/server/ecommerce/woo-harvest-catalog.ts",
-      "insertions": 169,
-      "deletions": 1
+      "insertions": 236,
+      "deletions": 13
     },
     {
       "status": "M",
       "path": "src/server/ecommerce/woo-pull-feed.ts",
-      "insertions": 19,
+      "insertions": 34,
       "deletions": 0
     },
     {
       "status": "M",
       "path": "tests/woo-inbound-portal-preservation.test.ts",
-      "insertions": 138,
+      "insertions": 234,
       "deletions": 0
     }
   ],
-  "untracked": [],
-  "file_list_sha256": "c88520fe0abe90be2b68b69d0c03ba5de656129b1ae94931cd381f178bd2def8",
+  "untracked": [
+    "scripts/ops/audit-woo-vs-hub-parity.ts",
+    "src/app/embed/admin/master-catalog/ecommerce/actions.ts"
+  ],
+  "file_list_sha256": "8b38440d987908dd11e01218a17061f3ab71859294e2d4d5345448af9698786f",
   "notes": ""
 }

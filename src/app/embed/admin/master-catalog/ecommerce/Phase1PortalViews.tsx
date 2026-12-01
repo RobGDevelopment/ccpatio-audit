@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Loader2 } from "lucide-react";
 import {
   PHASE1_LAUNCH_BANNER,
@@ -20,10 +20,21 @@ import {
   PRICE_REVIEW_ODD,
   viewer3dHref,
 } from "@/server/ecommerce/two-tab-portal";
+import {
+  isRemovedStorefrontAddon,
+  STOREFRONT_ADDON_ARCHETYPES,
+  type StorefrontAddonView,
+} from "@/server/ecommerce/storefront-addons";
 import { useEmbedSession } from "@/components/embed/EmbedSessionProvider";
 import type { EcommerceListing } from "../actions";
 import type { WooSyncStatus } from "@/server/woocommerce/woo-catalog-sync";
 import { uploadEmbedAsset } from "./SwatchesFinishesDrawer";
+import { listStorefrontAddonsAction } from "../actions";
+import {
+  createStorefrontAddonAction,
+  removeStorefrontAddonAction,
+  setProductAddonAssignmentAction,
+} from "./actions";
 
 /** Compact 3D status: Preview 3D / AR when a .glb is stored, else Attach / Stage Media. */
 export function Model3dCell({
@@ -498,6 +509,362 @@ export function Phase1FlatGrid({
         </tbody>
       </table>
     </div>
+  );
+}
+
+/**
+ * Hub add-on create / remove / assign panel for Mia & CC Patio ops.
+ * Every mutation is audited via ecommerce/actions.ts → portal_audit_log.
+ */
+export function Phase1AddonsManager({
+  listings = [],
+  onToast,
+}: {
+  listings?: Array<Pick<Phase1Listing, "id" | "globalSku" | "productName" | "assignedAddons">>;
+  onToast?: (msg: string) => void;
+}) {
+  const { embedToken } = useEmbedSession();
+  const [addons, setAddons] = useState<StorefrontAddonView[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [busySku, setBusySku] = useState<string | null>(null);
+  const [newOpen, setNewOpen] = useState(false);
+  const [newSku, setNewSku] = useState("");
+  const [newName, setNewName] = useState("");
+  const [newPrice, setNewPrice] = useState("0");
+  const [newDesc, setNewDesc] = useState("");
+  const [newArchs, setNewArchs] = useState<string[]>(["seating"]);
+  const [assignSku, setAssignSku] = useState("");
+  const [assignAddon, setAssignAddon] = useState("");
+
+  const refresh = useCallback(async () => {
+    setLoading(true);
+    const res = await listStorefrontAddonsAction(embedToken).catch(() => null);
+    setLoading(false);
+    if (res?.ok) setAddons(res.addons);
+  }, [embedToken]);
+
+  useEffect(() => {
+    void refresh();
+  }, [refresh]);
+
+  const activeAddons = addons.filter(
+    (a) => a.isActive && !isRemovedStorefrontAddon(a.addonSku),
+  );
+
+  return (
+    <section
+      data-testid="phase1-addons-manager"
+      className="space-y-4 rounded-2xl border border-slate-200 bg-white p-4"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h3 className="text-sm font-semibold text-slate-900">
+            Storefront Add-Ons — Create / Remove / Assign
+          </h3>
+          <p className="mt-0.5 text-[11px] text-slate-600">
+            Only add-ons assigned here are pushed to WooCommerce. Unassign or remove to clear
+            them from the customer storefront (global catalog entries are not auto-enabled).
+          </p>
+        </div>
+        <div className="flex gap-2">
+          <button
+            type="button"
+            data-testid="phase1-addons-refresh"
+            onClick={() => void refresh()}
+            className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
+          >
+            {loading ? "Loading…" : "Refresh"}
+          </button>
+          <button
+            type="button"
+            data-testid="phase1-addons-new-toggle"
+            onClick={() => setNewOpen((v) => !v)}
+            className="rounded-lg bg-slate-900 px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-slate-800"
+          >
+            {newOpen ? "Cancel" : "+ New Add-On"}
+          </button>
+        </div>
+      </div>
+
+      {newOpen ? (
+        <div
+          data-testid="phase1-addons-create-form"
+          className="grid gap-2 rounded-xl border border-sky-200 bg-sky-50/40 p-3 sm:grid-cols-2"
+        >
+          <label className="text-[10px] font-semibold uppercase text-slate-700">
+            Add-On SKU
+            <input
+              value={newSku}
+              onChange={(e) => setNewSku(e.target.value.toUpperCase())}
+              placeholder="ADD-NEW-OPT"
+              data-testid="phase1-addons-new-sku"
+              className="mt-0.5 w-full rounded border border-slate-300 bg-white px-2 py-1.5 font-mono text-xs"
+            />
+          </label>
+          <label className="text-[10px] font-semibold uppercase text-slate-700">
+            Display name
+            <input
+              value={newName}
+              onChange={(e) => setNewName(e.target.value)}
+              data-testid="phase1-addons-new-name"
+              className="mt-0.5 w-full rounded border border-slate-300 bg-white px-2 py-1.5 text-xs"
+            />
+          </label>
+          <label className="text-[10px] font-semibold uppercase text-slate-700">
+            Price delta ($)
+            <input
+              value={newPrice}
+              onChange={(e) => setNewPrice(e.target.value)}
+              inputMode="decimal"
+              data-testid="phase1-addons-new-price"
+              className="mt-0.5 w-full rounded border border-slate-300 bg-white px-2 py-1.5 font-mono text-xs"
+            />
+          </label>
+          <label className="text-[10px] font-semibold uppercase text-slate-700">
+            Helper text
+            <input
+              value={newDesc}
+              onChange={(e) => setNewDesc(e.target.value)}
+              data-testid="phase1-addons-new-desc"
+              className="mt-0.5 w-full rounded border border-slate-300 bg-white px-2 py-1.5 text-xs"
+            />
+          </label>
+          <div className="sm:col-span-2">
+            <p className="text-[10px] font-semibold uppercase text-slate-700">Archetypes</p>
+            <div className="mt-1 flex flex-wrap gap-2">
+              {STOREFRONT_ADDON_ARCHETYPES.map((arch) => {
+                const on = newArchs.includes(arch);
+                return (
+                  <button
+                    key={arch}
+                    type="button"
+                    data-testid={`phase1-addons-new-arch-${arch}`}
+                    onClick={() =>
+                      setNewArchs((prev) =>
+                        on ? prev.filter((a) => a !== arch) : [...prev, arch],
+                      )
+                    }
+                    className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${
+                      on
+                        ? "border-sky-600 bg-sky-600 text-white"
+                        : "border-slate-300 bg-white text-slate-700"
+                    }`}
+                  >
+                    {arch}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+          <button
+            type="button"
+            data-testid="phase1-addons-create-submit"
+            disabled={busySku === "__create__"}
+            onClick={() => {
+              void (async () => {
+                setBusySku("__create__");
+                const res = await createStorefrontAddonAction({
+                  addonSku: newSku,
+                  displayName: newName,
+                  description: newDesc,
+                  priceDelta: newPrice,
+                  applicableArchetypes: newArchs,
+                  embedToken,
+                });
+                setBusySku(null);
+                if (!res.ok) {
+                  onToast?.(res.error);
+                  return;
+                }
+                setAddons((prev) => {
+                  const without = prev.filter((a) => a.addonSku !== res.addon.addonSku);
+                  return [...without, res.addon].sort(
+                    (a, b) => a.sortOrder - b.sortOrder || a.addonSku.localeCompare(b.addonSku),
+                  );
+                });
+                setNewOpen(false);
+                setNewSku("");
+                setNewName("");
+                setNewPrice("0");
+                setNewDesc("");
+                onToast?.(`Created add-on ${res.addon.addonSku}`);
+              })();
+            }}
+            className="rounded-lg bg-emerald-700 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-emerald-800 disabled:opacity-50 sm:col-span-2"
+          >
+            {busySku === "__create__" ? "Creating…" : "Create Add-On"}
+          </button>
+        </div>
+      ) : null}
+
+      <div className="overflow-auto rounded-xl border border-slate-200">
+        <table className="min-w-full text-left text-xs">
+          <thead className="bg-slate-50 text-[10px] uppercase tracking-wider text-slate-500">
+            <tr>
+              <th className="px-2 py-2">SKU</th>
+              <th className="px-2 py-2">Name</th>
+              <th className="px-2 py-2">Price</th>
+              <th className="px-2 py-2">Archetypes</th>
+              <th className="px-2 py-2" />
+            </tr>
+          </thead>
+          <tbody>
+            {activeAddons.length === 0 ? (
+              <tr>
+                <td colSpan={5} className="px-3 py-6 text-center text-slate-500">
+                  No active storefront add-ons yet.
+                </td>
+              </tr>
+            ) : (
+              activeAddons.map((addon) => (
+                <tr
+                  key={addon.addonSku}
+                  data-testid={`phase1-addon-row-${addon.addonSku}`}
+                  className="border-t border-slate-100"
+                >
+                  <td className="px-2 py-2 font-mono text-[11px]">{addon.addonSku}</td>
+                  <td className="px-2 py-2 font-medium text-slate-800">{addon.displayName}</td>
+                  <td className="px-2 py-2 font-mono">+${addon.priceDelta.toFixed(2)}</td>
+                  <td className="px-2 py-2 text-slate-600">
+                    {addon.applicableArchetypes.join(", ") || "—"}
+                  </td>
+                  <td className="px-2 py-2 text-right">
+                    <button
+                      type="button"
+                      data-testid={`phase1-addon-remove-${addon.addonSku}`}
+                      disabled={busySku === addon.addonSku}
+                      onClick={() => {
+                        void (async () => {
+                          if (
+                            !window.confirm(
+                              `Remove add-on ${addon.addonSku}? It will be deactivated and unassigned from all products (undoable in Activity Log).`,
+                            )
+                          ) {
+                            return;
+                          }
+                          setBusySku(addon.addonSku);
+                          const res = await removeStorefrontAddonAction({
+                            addonSku: addon.addonSku,
+                            embedToken,
+                          });
+                          setBusySku(null);
+                          if (!res.ok) {
+                            onToast?.(res.error);
+                            return;
+                          }
+                          setAddons((prev) =>
+                            prev.map((a) =>
+                              a.addonSku === addon.addonSku ? res.addon : a,
+                            ),
+                          );
+                          onToast?.(
+                            `Removed ${addon.addonSku} (unassigned from ${res.unassignedCount} product(s))`,
+                          );
+                        })();
+                      }}
+                      className="rounded-lg border border-rose-300 bg-white px-2 py-1 text-[10px] font-semibold text-rose-800 hover:bg-rose-50 disabled:opacity-50"
+                    >
+                      {busySku === addon.addonSku ? "Removing…" : "Remove"}
+                    </button>
+                  </td>
+                </tr>
+              ))
+            )}
+          </tbody>
+        </table>
+      </div>
+
+      <div
+        data-testid="phase1-addons-assign-panel"
+        className="grid gap-2 rounded-xl border border-slate-200 bg-slate-50/60 p-3 sm:grid-cols-3"
+      >
+        <label className="text-[10px] font-semibold uppercase text-slate-700">
+          Product FIN-*
+          <input
+            list="phase1-addon-assign-skus"
+            value={assignSku}
+            onChange={(e) => setAssignSku(e.target.value.toUpperCase())}
+            data-testid="phase1-addons-assign-sku"
+            className="mt-0.5 w-full rounded border border-slate-300 bg-white px-2 py-1.5 font-mono text-xs"
+          />
+          <datalist id="phase1-addon-assign-skus">
+            {listings.map((l) => (
+              <option key={l.id} value={l.globalSku}>
+                {l.productName}
+              </option>
+            ))}
+          </datalist>
+        </label>
+        <label className="text-[10px] font-semibold uppercase text-slate-700">
+          Add-on
+          <select
+            value={assignAddon}
+            onChange={(e) => setAssignAddon(e.target.value)}
+            data-testid="phase1-addons-assign-addon"
+            className="mt-0.5 w-full rounded border border-slate-300 bg-white px-2 py-1.5 text-xs"
+          >
+            <option value="">Select…</option>
+            {activeAddons.map((a) => (
+              <option key={a.addonSku} value={a.addonSku}>
+                {a.addonSku} — {a.displayName}
+              </option>
+            ))}
+          </select>
+        </label>
+        <div className="flex items-end gap-2">
+          <button
+            type="button"
+            data-testid="phase1-addons-assign-btn"
+            disabled={busySku === "__assign__"}
+            onClick={() => {
+              void (async () => {
+                setBusySku("__assign__");
+                const res = await setProductAddonAssignmentAction({
+                  globalSku: assignSku,
+                  addonSku: assignAddon,
+                  enabled: true,
+                  embedToken,
+                });
+                setBusySku(null);
+                if (!res.ok) {
+                  onToast?.(res.error);
+                  return;
+                }
+                onToast?.(`Assigned ${assignAddon} → ${res.globalSku}`);
+              })();
+            }}
+            className="rounded-lg bg-slate-900 px-2.5 py-1.5 text-[11px] font-semibold text-white disabled:opacity-50"
+          >
+            Assign
+          </button>
+          <button
+            type="button"
+            data-testid="phase1-addons-unassign-btn"
+            disabled={busySku === "__unassign__"}
+            onClick={() => {
+              void (async () => {
+                setBusySku("__unassign__");
+                const res = await setProductAddonAssignmentAction({
+                  globalSku: assignSku,
+                  addonSku: assignAddon,
+                  enabled: false,
+                  embedToken,
+                });
+                setBusySku(null);
+                if (!res.ok) {
+                  onToast?.(res.error);
+                  return;
+                }
+                onToast?.(`Unassigned ${assignAddon} from ${res.globalSku}`);
+              })();
+            }}
+            className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 disabled:opacity-50"
+          >
+            Unassign
+          </button>
+        </div>
+      </div>
+    </section>
   );
 }
 

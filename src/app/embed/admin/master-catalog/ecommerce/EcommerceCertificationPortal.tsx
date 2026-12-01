@@ -101,6 +101,7 @@ import {
   seedArizonaGaapLedgerAction,
   getExecutiveStackHealthAction,
 } from "../actions";
+import { removeStorefrontAddonAction } from "./actions";
 import ActionGuideTooltip from "@/components/ui/ActionGuideTooltip";
 import type { MaskedWooConnectionStatus } from "@/server/woocommerce/woo-credentials-store";
 import type { PartnerPortalPolicy } from "@/server/ecommerce/partner-portal-access";
@@ -115,7 +116,11 @@ import { deriveStorefrontDisplayTitle } from "@/server/ecommerce/title-clean";
 import ShippingTaxjarConsole from "@/components/shipping/ShippingTaxjarConsole";
 import { DropButton, uploadEmbedAsset } from "./SwatchesFinishesDrawer";
 import IntakeMediaStudio from "./IntakeMediaStudio";
-import { Model3dCell, type Phase1Listing } from "./Phase1PortalViews";
+import {
+  Model3dCell,
+  Phase1AddonsManager,
+  type Phase1Listing,
+} from "./Phase1PortalViews";
 import FullResImageLightbox from "./FullResImageLightbox";
 import KatanaMatchPicker from "./KatanaMatchPicker";
 import ExecutiveStackHealthStrip from "./ExecutiveStackHealthStrip";
@@ -1909,16 +1914,26 @@ export default function EcommerceCertificationPortal({
             ) : null}
             {finishSubFilter === "addons" ? (
               <section
-                className="rounded-2xl border border-slate-200 bg-white p-5"
+                className="space-y-4"
                 data-testid="storefront-addons-editor"
               >
+                <Phase1AddonsManager
+                  listings={listings.map((l) => ({
+                    id: l.id,
+                    globalSku: l.globalSku,
+                    productName: l.productName,
+                    assignedAddons: l.assignedAddons,
+                  }))}
+                  onToast={onToast}
+                />
+                <div className="rounded-2xl border border-slate-200 bg-white p-5">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div>
                     <h2 className="text-sm font-semibold text-slate-900">
                       Storefront Add-Ons Editor ({addons.length})
                     </h2>
                     <p className="mt-1 text-xs text-slate-700">
-                      Edit optional add-ons, prices (+$), applicable archetypes, and Katana SKU links. Changes sync straight to WooCommerce Pull &amp; Sync.
+                      Edit optional add-ons, prices (+$), applicable archetypes, and Katana SKU links. Assigned-only push clears unassigned add-ons on Woo. Changes sync via Pull &amp; Sync.
                     </p>
                   </div>
                   <button
@@ -2264,10 +2279,42 @@ export default function EcommerceCertificationPortal({
                           >
                             {busy ? "Saving…" : "Save Add-On"}
                           </button>
+                          <button
+                            type="button"
+                            data-testid={`addon-remove-${addon.addonSku}`}
+                            disabled={busy}
+                            onClick={async () => {
+                              if (
+                                !window.confirm(
+                                  `Remove ${addon.addonSku}? Deactivates and unassigns from all products (undoable in Activity Log).`,
+                                )
+                              ) {
+                                return;
+                              }
+                              setAddonBusySku(addon.addonSku);
+                              const res = await removeStorefrontAddonAction({
+                                addonSku: addon.addonSku,
+                                embedToken,
+                              });
+                              setAddonBusySku(null);
+                              if (!res.ok) {
+                                onToast(res.error);
+                                return;
+                              }
+                              onToast(
+                                `Removed ${addon.addonSku} (unassigned from ${res.unassignedCount} product(s))`,
+                              );
+                              await loadAddons();
+                            }}
+                            className="rounded-lg border border-rose-300 bg-white px-3 py-1.5 text-[11px] font-semibold text-rose-800 hover:bg-rose-50 disabled:opacity-50"
+                          >
+                            Remove
+                          </button>
                         </div>
                       </div>
                     );
                   })}
+                </div>
                 </div>
               </section>
             ) : null}

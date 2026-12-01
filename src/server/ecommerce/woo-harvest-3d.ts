@@ -21,6 +21,12 @@ import {
   type PortalAuditActor,
 } from "@/server/ecommerce/portal-audit-log";
 import {
+  canAutoFillWooMatch,
+  pickBestWooMatch,
+  type HubMatchTarget,
+  type WooMatchCandidate,
+} from "@/server/ecommerce/woo-sku-matcher";
+import {
   extractWp3dMeta,
   parseProducts,
   type ProductHit,
@@ -81,6 +87,9 @@ export type HarvestListingRow = {
   id: string;
   global_sku: string;
   woo_sku: string | null;
+  product_name?: string | null;
+  slug?: string | null;
+  collection_label?: string | null;
   model_3d_glb_url: string | null;
   model_3d_usdz_url: string | null;
   operator_locked_fields: string[] | null;
@@ -91,6 +100,92 @@ export type HarvestListingRow = {
   catalog_locked_fields?: string[] | null;
   catalog_na_fields?: string[] | null;
 };
+
+/** Woo ships a generic placeholder when a product has no photo — never harvest it. */
+function isPlaceholderImage(url: string): boolean {
+  return /woocommerce-placeholder|placeholder\.(?:png|jpe?g|webp)/i.test(url);
+}
+
+/** Preview-safe media extract — does not require Woo SKU to be FIN-* (Hub identity stays Hub). */
+export function extractHarvestMediaLoose(product: ProductHit): {
+  glbUrl: string | null;
+  usdzUrl: string | null;
+  imageUrl: string | null;
+} {
+  const meta = extractWp3dMeta(product.meta_data);
+  const imageUrl = (product.primary_image_url ?? "").trim();
+  const safeImage =
+    /^https?:\/\//i.test(imageUrl) && !isPlaceholderImage(imageUrl) ? imageUrl : null;
+  return {
+    glbUrl: meta.glbUrl,
+    usdzUrl: meta.usdzUrl,
+    imageUrl: safeImage,
+  };
+}
+
+function productToMatchCandidate(
+  product: ProductHit & { slug?: string | null },
+): WooMatchCandidate {
+  return {
+    sku: product.sku || null,
+    slug: product.slug ?? null,
+    name: product.name || null,
+    collection: null,
+    lengthIn: null,
+    depthIn: null,
+  };
+}
+
+function listingToMatchTarget(row: HarvestListingRow): HubMatchTarget {
+  return {
+    globalSku: row.global_sku,
+    wooSku: row.woo_sku,
+    slug: row.slug ?? null,
+    productName: row.product_name ?? null,
+    collectionLabel: row.collection_label ?? null,
+  };
+}
+
+/**
+ * Resolve a Woo product (often missing FIN-* after Yardi restructures) onto a Hub
+ * FIN-* listing via exact SKU / woo_sku / slug / high-confidence title match.
+ * Never returns a mutation of Hub global_sku — callers use the Hub row as identity.
+ */
+export function resolveHubListingForWooProduct(
+  product: ProductHit & { slug?: string | null },
+  listings: readonly HarvestListingRow[],
+): { listing: HarvestListingRow; confidence: number; reason: string } | null {
+  if (listings.length === 0) return null;
+  const wooSku = product.sku.trim().toUpperCase();
+  if (wooSku.startsWith("FIN-")) {
+    const exact =
+      listings.find((l) => l.global_sku.trim().toUpperCase() === wooSku) ??
+      listings.find(
+        (l) => (l.woo_sku ?? "").trim().toUpperCase() === wooSku,
+      );
+    if (exact) {
+      return { listing: exact, confidence: 1, reason: "exact_fin_sku" };
+    }
+  }
+  const candidates = [productToMatchCandidate(product)];
+  let best: {
+    listing: HarvestListingRow;
+    confidence: number;
+    reason: string;
+  } | null = null;
+  for (const listing of listings) {
+    const scored = pickBestWooMatch(listingToMatchTarget(listing), candidates);
+    if (!canAutoFillWooMatch(scored) || !scored.candidate) continue;
+    if (!best || scored.confidence > best.confidence) {
+      best = {
+        listing,
+        confidence: scored.confidence,
+        reason: scored.reason,
+      };
+    }
+  }
+  return best;
+}
 
 const IMAGE_LOCK_KEYS = ["image_url", "image", "hero_image", "media"] as const;
 
@@ -126,11 +221,6 @@ export function pickHarvestUrls(product: ProductHit): {
   return { sku, glbUrl: meta.glbUrl, usdzUrl: meta.usdzUrl };
 }
 
-/** Woo ships a generic placeholder when a product has no photo — never harvest it. */
-function isPlaceholderImage(url: string): boolean {
-  return /woocommerce-placeholder|placeholder\.(?:png|jpe?g|webp)/i.test(url);
-}
-
 export function pickHarvestImage(product: ProductHit): {
   sku: string;
   imageUrl: string;
@@ -161,10 +251,29 @@ function formatHarvestWooError(status: number, text: string): string {
   return `WooCommerce HTTP ${status || 0}${snippet ? `: ${snippet}` : ""}`;
 }
 
+function enrichProductsWithSlug(
+  parsed: ProductHit[],
+  rawJson: unknown,
+): Array<ProductHit & { slug?: string | null }> {
+  const rawRows = Array.isArray(rawJson) ? rawJson : [];
+  const slugById = new Map<number, string>();
+  for (const row of rawRows) {
+    if (!row || typeof row !== "object") continue;
+    const r = row as Record<string, unknown>;
+    const id = typeof r.id === "number" ? r.id : Number(r.id);
+    const slug = String(r.slug ?? "").trim().toLowerCase();
+    if (Number.isFinite(id) && slug) slugById.set(id, slug);
+  }
+  return parsed.map((p) => {
+    const slug = slugById.get(p.id);
+    return slug ? { ...p, slug } : p;
+  });
+}
+
 async function defaultPaginateProducts(
   fetchFn: WooProvisionFetch,
-): Promise<ProductHit[]> {
-  const out: ProductHit[] = [];
+): Promise<Array<ProductHit & { slug?: string | null }>> {
+  const out: Array<ProductHit & { slug?: string | null }> = [];
   const seen = new Set<number>();
   for (let page = 1; page <= 10; page += 1) {
     const res = await fetchFn(
@@ -176,7 +285,7 @@ async function defaultPaginateProducts(
         res.status || 500,
       );
     }
-    const rows = parseProducts(res.json);
+    const rows = enrichProductsWithSlug(parseProducts(res.json), res.json);
     for (const p of rows) {
       if (seen.has(p.id)) continue;
       seen.add(p.id);
@@ -196,11 +305,13 @@ async function defaultPaginateProducts(
           res.status || 500,
         );
       }
-      const rows = parseProducts(res.json).map((v) => ({
-        ...v,
-        parent_id: parent.id,
-        type: "variation",
-      }));
+      const rows = enrichProductsWithSlug(parseProducts(res.json), res.json).map(
+        (v) => ({
+          ...v,
+          parent_id: parent.id,
+          type: "variation" as const,
+        }),
+      );
       for (const p of rows) {
         if (seen.has(p.id)) continue;
         seen.add(p.id);
@@ -226,14 +337,18 @@ export type Harvest3dDeps = {
 };
 
 async function defaultListListingsBySkus(skus: string[]): Promise<HarvestListingRow[]> {
-  if (skus.length === 0) return [];
   const db = getDb();
-  const upper = skus.map((s) => s.toUpperCase());
+  const upper = skus.map((s) => s.toUpperCase()).filter(Boolean);
+  // When SKUs are known, prefer that subset; otherwise load the full active Hub
+  // roster so title/slug fallback can resolve Woo rows missing FIN-* SKUs.
   const rows = await db
     .select({
       id: ecommerce_listings.id,
       global_sku: ecommerce_listings.global_sku,
       woo_sku: ecommerce_listings.woo_sku,
+      product_name: ecommerce_listings.product_name,
+      slug: ecommerce_listings.slug,
+      collection_label: ecommerce_listings.collection_label,
       model_3d_glb_url: ecommerce_listings.model_3d_glb_url,
       model_3d_usdz_url: ecommerce_listings.model_3d_usdz_url,
       operator_locked_fields: ecommerce_listings.operator_locked_fields,
@@ -250,10 +365,14 @@ async function defaultListListingsBySkus(skus: string[]): Promise<HarvestListing
     .where(
       and(
         isNull(ecommerce_listings.archived_at),
-        or(
-          inArray(sql`upper(${ecommerce_listings.global_sku})`, upper),
-          inArray(sql`upper(coalesce(${ecommerce_listings.woo_sku}, ''))`, upper),
-        ),
+        upper.length === 0
+          ? sql`true`
+          : or(
+              inArray(sql`upper(${ecommerce_listings.global_sku})`, upper),
+              inArray(sql`upper(coalesce(${ecommerce_listings.woo_sku}, ''))`, upper),
+              // Always include FIN-* Hub rows so title-fallback can map non-FIN Woo.
+              sql`upper(${ecommerce_listings.global_sku}) like 'FIN-%'`,
+            ),
       ),
     );
   return rows.map(({ catalog_sku, ...r }) => ({
@@ -393,6 +512,7 @@ export async function runWooHarvest3d(
     .map(pickHarvestUrls)
     .filter((c): c is NonNullable<typeof c> => Boolean(c));
 
+  // Path A — exact FIN-* Woo SKUs (legacy / post-cutover stores).
   const bySku = new Map<string, { sku: string; wooProductId: number; glbUrl: string | null; usdzUrl: string | null }>();
   for (const p of products) {
     const picked = pickHarvestUrls(p);
@@ -426,6 +546,7 @@ export async function runWooHarvest3d(
   const skus = [...new Set([...bySku.keys(), ...imageBySku.keys()])];
   let listings: HarvestListingRow[] = [];
   try {
+    // Load Hub FIN-* roster (title/slug fallback needs names even when Woo SKUs are blank).
     listings = await listListings(skus);
   } catch (err) {
     errors.push(err instanceof Error ? err.message : String(err));
@@ -435,6 +556,41 @@ export async function runWooHarvest3d(
   for (const row of listings) {
     listingBySku.set(row.global_sku.trim().toUpperCase(), row);
     if (row.woo_sku) listingBySku.set(row.woo_sku.trim().toUpperCase(), row);
+  }
+
+  // Path B — title / slug / woo_sku fallback for Woo rows missing FIN-* SKUs.
+  // Hub global_sku is the only identity written; Woo SKUs are never copied onto Hub.
+  const claimedHubSkus = new Set<string>([...bySku.keys(), ...imageBySku.keys()]);
+  for (const p of products) {
+    const wooSku = p.sku.trim().toUpperCase();
+    if (wooSku.startsWith("FIN-")) continue;
+    const media = extractHarvestMediaLoose(p);
+    if (!media.glbUrl && !media.usdzUrl && !media.imageUrl) continue;
+    const resolved = resolveHubListingForWooProduct(p, listings);
+    if (!resolved) continue;
+    const hubSku = resolved.listing.global_sku.trim().toUpperCase();
+    if (!hubSku.startsWith("FIN-")) continue;
+    if (claimedHubSkus.has(hubSku)) continue;
+    claimedHubSkus.add(hubSku);
+    listingBySku.set(hubSku, resolved.listing);
+    if (resolved.listing.woo_sku) {
+      listingBySku.set(resolved.listing.woo_sku.trim().toUpperCase(), resolved.listing);
+    }
+    if (media.glbUrl || media.usdzUrl) {
+      bySku.set(hubSku, {
+        sku: hubSku,
+        wooProductId: p.id,
+        glbUrl: media.glbUrl,
+        usdzUrl: media.usdzUrl,
+      });
+    }
+    if (media.imageUrl && !imageBySku.has(hubSku)) {
+      imageBySku.set(hubSku, {
+        sku: hubSku,
+        wooProductId: p.id,
+        imageUrl: media.imageUrl,
+      });
+    }
   }
 
   let wouldUpdate = 0;

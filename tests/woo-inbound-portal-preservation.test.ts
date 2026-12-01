@@ -40,6 +40,11 @@ import {
   extractWooSwatchPreviewMeta,
   WOO_HARVEST_SSOT_DENYLIST,
 } from "@/server/ecommerce/woo-harvest-catalog";
+import {
+  extractHarvestMediaLoose,
+  resolveHubListingForWooProduct,
+  type HarvestListingRow,
+} from "@/server/ecommerce/woo-harvest-3d";
 import { WOO_PULL_FEED_HUB_SSOT_KEYS } from "@/server/ecommerce/woo-pull-feed";
 import {
   isParentShellSku,
@@ -286,11 +291,16 @@ describe("wiring · harvest + pull-feed + webhook source gate", () => {
     expect(harvest).toContain("extractWooSwatchPreviewMeta");
     expect(harvest).toContain("model_3d_glb_url");
     expect(harvest).toContain("writePortalAuditEntry");
+    expect(harvest).toContain("enrichParsedWithSlug");
+    expect(harvest).toContain("pickBestWooMatch");
 
     const harvest3d = read("src/server/ecommerce/woo-harvest-3d.ts");
     expect(harvest3d).toContain("isOperatorFieldLocked");
     expect(harvest3d).toContain("writePortalAuditEntry");
     expect(harvest3d).toContain("woo_harvest_applied");
+    expect(harvest3d).toContain("resolveHubListingForWooProduct");
+    expect(harvest3d).toContain("extractHarvestMediaLoose");
+    expect(harvest3d).toContain("canAutoFillWooMatch");
   });
 
   it("pull-feed sanitizes assigned addons and excludes -PARENT shells", () => {
@@ -300,14 +310,51 @@ describe("wiring · harvest + pull-feed + webhook source gate", () => {
     expect(feed).toContain("isParentShellSku");
     expect(feed).toContain("_ccpatio_subheader_text");
     expect(feed).toContain("_ccpatio_documents_json");
+    expect(feed).toContain("_ccpatio_addons_exclusive");
+    expect(feed).toContain("WOO_ADDONS_EXCLUSIVE_META");
     expect(WOO_PULL_FEED_HUB_SSOT_KEYS).toEqual(
       expect.arrayContaining([
         "aluminumMsrp",
         "freight",
         "acf_fabric_swatches_json",
         "parentSku",
+        "_ccpatio_addons_json",
+        "_ccpatio_addons_exclusive",
       ]),
     );
+  });
+
+  it("Hub add-on create/remove/assign actions + Phase1 manager are wired", () => {
+    const actions = read(
+      "src/app/embed/admin/master-catalog/ecommerce/actions.ts",
+    );
+    expect(actions).toContain("createStorefrontAddonAction");
+    expect(actions).toContain("removeStorefrontAddonAction");
+    expect(actions).toContain("setProductAddonAssignmentAction");
+    expect(actions).toContain("writePortalAuditEntry");
+    expect(actions).toContain("assigned_addons");
+    // "use server" files may only export async functions (no re-export barrels).
+    expect(actions).not.toMatch(/export\s*\{[\s\S]*listStorefrontAddonsAction/);
+
+    const views = read(
+      "src/app/embed/admin/master-catalog/ecommerce/Phase1PortalViews.tsx",
+    );
+    expect(views).toContain("Phase1AddonsManager");
+    expect(views).toContain("phase1-addons-manager");
+    expect(views).toContain("createStorefrontAddonAction");
+    expect(views).toContain("removeStorefrontAddonAction");
+    expect(views).toContain('from "../actions"');
+  });
+
+  it("parity audit script exists and is read-only", () => {
+    const audit = read("scripts/ops/audit-woo-vs-hub-parity.ts");
+    expect(audit).toContain("READ-ONLY");
+    expect(audit).toContain("matchedNameMissingOrMismatchedSku");
+    expect(audit).toContain("parentVariantRestructures");
+    expect(audit).toContain("_product_addons");
+    expect(audit).not.toMatch(/drizzle-kit\s+push/);
+    expect(audit).not.toMatch(/method:\s*["']POST["']/);
+    expect(audit).not.toMatch(/method:\s*["']PUT["']/);
   });
 
   it("order webhook keeps x-wc-webhook-source host alignment", () => {
@@ -315,6 +362,55 @@ describe("wiring · harvest + pull-feed + webhook source gate", () => {
     expect(route).toContain("x-wc-webhook-source");
     expect(route).toContain("normalizeWooHostname");
     expect(route).toContain("woo-webhook-source-mismatch");
+  });
+});
+
+describe("title/slug fallback matching without overwriting Hub FIN-*", () => {
+  it("extractHarvestMediaLoose reads media from non-FIN Woo SKUs", () => {
+    const media = extractHarvestMediaLoose({
+      id: 42,
+      sku: "YARDI-OTT-34",
+      status: "publish",
+      type: "simple",
+      parent_id: 0,
+      name: "Bravada Ottoman 34",
+      meta_data: [{ key: "_ccpatio_glb_url", value: "https://cdn.example/ott.glb" }],
+      primary_image_url: "https://cdn.example/ott.jpg",
+    });
+    expect(media.glbUrl).toBe("https://cdn.example/ott.glb");
+    expect(media.imageUrl).toBe("https://cdn.example/ott.jpg");
+  });
+
+  it("resolveHubListingForWooProduct maps title match onto Hub FIN-* without rewriting SKU", () => {
+    const listings: HarvestListingRow[] = [
+      {
+        id: "l1",
+        global_sku: "FIN-BRV-OTT-34X34",
+        woo_sku: null,
+        product_name: "Bravada Ottoman 34",
+        slug: "bravada-ottoman-34",
+        collection_label: "Bravada",
+        model_3d_glb_url: null,
+        model_3d_usdz_url: null,
+        operator_locked_fields: [],
+      },
+    ];
+    const resolved = resolveHubListingForWooProduct(
+      {
+        id: 9,
+        sku: "",
+        status: "publish",
+        type: "simple",
+        parent_id: 0,
+        name: "Bravada Ottoman 34",
+        slug: "bravada-ottoman-34",
+        meta_data: [],
+      },
+      listings,
+    );
+    expect(resolved).not.toBeNull();
+    expect(resolved!.listing.global_sku).toBe("FIN-BRV-OTT-34X34");
+    expect(resolved!.confidence).toBeGreaterThanOrEqual(0.92);
   });
 });
 
