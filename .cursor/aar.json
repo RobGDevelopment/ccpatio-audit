@@ -1,74 +1,59 @@
 {
-  "phase_id": "ops-copy-capability-toggles",
+  "phase_id": "drawer-glb-batch-ergonomics",
   "base_ref": "HEAD",
-  "blast_radius": 9,
+  "blast_radius": 7,
   "counts": {
-    "files": 9,
+    "files": 7,
     "tracked": 7,
-    "untracked": 2,
-    "insertions": 686,
-    "deletions": 292
+    "untracked": 0,
+    "insertions": 902,
+    "deletions": 365
   },
   "files": [
-    {
-      "status": "??",
-      "path": "src/server/ecommerce/operator-capabilities.ts",
-      "insertions": 0,
-      "deletions": 0
-    },
-    {
-      "status": "??",
-      "path": "tests/operator-capabilities.test.ts",
-      "insertions": 0,
-      "deletions": 0
-    },
     {
       "status": "M",
       "path": ".cursor/phase.lock",
       "insertions": 10,
-      "deletions": 10
-    },
-    {
-      "status": "M",
-      "path": "src/app/embed/admin/master-catalog/ecommerce/ExecutiveStackHealthStrip.tsx",
-      "insertions": 138,
-      "deletions": 64
-    },
-    {
-      "status": "M",
-      "path": "src/app/embed/admin/master-catalog/ecommerce/WooHarvestDiffModal.tsx",
-      "insertions": 84,
       "deletions": 13
     },
     {
       "status": "M",
-      "path": "src/lib/sku-engine.ts",
-      "insertions": 214,
-      "deletions": 191
+      "path": "src/app/api/assets/commit-upload/route.ts",
+      "insertions": 60,
+      "deletions": 1
     },
     {
       "status": "M",
-      "path": "src/server/ecommerce/shipping-pickup-policy.ts",
-      "insertions": 95,
-      "deletions": 8
+      "path": "src/app/embed/admin/master-catalog/ecommerce/IntakeMediaStudio.tsx",
+      "insertions": 24,
+      "deletions": 2
     },
     {
       "status": "M",
-      "path": "src/server/ghl/hold-actor.ts",
-      "insertions": 66,
-      "deletions": 6
+      "path": "src/app/embed/admin/master-catalog/ecommerce/Phase1PortalViews.tsx",
+      "insertions": 89,
+      "deletions": 15
     },
     {
       "status": "M",
-      "path": "tests/embed-copy-guard.test.ts",
-      "insertions": 79,
+      "path": "src/app/embed/admin/master-catalog/ecommerce/PortalProductDrawer.tsx",
+      "insertions": 162,
+      "deletions": 35
+    },
+    {
+      "status": "M",
+      "path": "src/app/embed/admin/master-catalog/ecommerce/Product3dMediaDrawer.tsx",
+      "insertions": 464,
+      "deletions": 299
+    },
+    {
+      "status": "M",
+      "path": "tests/storefront-listing-modal-variations.test.ts",
+      "insertions": 93,
       "deletions": 0
     }
   ],
-  "untracked": [
-    "src/server/ecommerce/operator-capabilities.ts",
-    "tests/operator-capabilities.test.ts"
-  ],
-  "file_list_sha256": "d3394af00900735dbe132f6da17a6062ab5652e8d62f5f1dca8ccbb4e4532faa",
+  "untracked": [],
+  "file_list_sha256": "42e2f48ef2921ef6ad5247ccbaaa9fbf11da1f1efd0f48dfdfb8eee8845f2ba2",
   "notes": ""
 }

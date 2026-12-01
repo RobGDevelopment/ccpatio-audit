@@ -80,11 +80,14 @@ export async function POST(request: Request) {
 
     // Real crypto sha256 of the landed object — never placeholder hashes.
     let sha256Hex: string | null = null;
+    let downloadedBytes: Uint8Array | null = null;
     try {
       const downloaded = await getVaultStorage().download(target.bucket, target.path);
+      downloadedBytes = downloaded.bytes;
       sha256Hex = createHash("sha256").update(downloaded.bytes).digest("hex");
     } catch {
       sha256Hex = null;
+      downloadedBytes = null;
     }
 
     if (target.kind === "finish_swatch") {
@@ -119,6 +122,62 @@ export async function POST(request: Request) {
     });
     if (!listing.ok) return bad(listing.status, listing.reason);
 
+    const db = getDb();
+    const forceConfirm = body.forceConfirm === true || body.force_confirm === true;
+
+    /** Mesh preview for .glb commits — freight dims never written from mesh bounds. */
+    let meshPreview: {
+      severity: string;
+      reason: string | null;
+      boundsMeters: [number, number, number] | null;
+      freightSafe: true;
+    } | null = null;
+
+    if (target.slot === "glb" && downloadedBytes) {
+      const { inspectGlbBytes, validateMeshScaleAgainstDisplayDims } = await import(
+        "@/lib/intake/glb-mesh-inspect"
+      );
+      const inspect = inspectGlbBytes(downloadedBytes);
+      const displayDims =
+        body.displayDimsInches &&
+        typeof body.displayDimsInches === "object" &&
+        !Array.isArray(body.displayDimsInches)
+          ? (body.displayDimsInches as {
+              widthIn?: number | null;
+              depthIn?: number | null;
+              heightIn?: number | null;
+            })
+          : null;
+      const scale = validateMeshScaleAgainstDisplayDims({
+        boundsMeters: inspect.boundsMeters ?? null,
+        unitsLookOdd: inspect.unitsLookOdd,
+        displayDimsInches: displayDims,
+      });
+      meshPreview = {
+        severity: scale.severity,
+        reason: scale.reason,
+        boundsMeters: scale.boundsMeters,
+        freightSafe: true,
+      };
+
+      if (scale.severity === "reject" && !forceConfirm) {
+        const [prior] = await db
+          .select({
+            glb: ecommerce_listings.model_3d_glb_url,
+            usdz: ecommerce_listings.model_3d_usdz_url,
+          })
+          .from(ecommerce_listings)
+          .where(eq(ecommerce_listings.id, listing.id))
+          .limit(1);
+        if (prior?.glb) {
+          return bad(
+            409,
+            `Mesh scale rejected (${scale.reason ?? "scale_reject"}). Prior .glb/.usdz URLs kept. Re-export in meters or pass forceConfirm after operator review.`,
+          );
+        }
+      }
+    }
+
     const now = new Date();
     const set: Partial<typeof ecommerce_listings.$inferInsert> = {
       model_3d_uploaded_by: auth.actor,
@@ -132,7 +191,6 @@ export async function POST(request: Request) {
     } else {
       set.model_3d_poster_url = publicUrl;
     }
-    const db = getDb();
     const [row] = await db
       .update(ecommerce_listings)
       .set(set)
@@ -303,6 +361,7 @@ export async function POST(request: Request) {
       sha256: sha256Hex,
       listing: row,
       ...(autoUsdz ? { autoUsdz } : {}),
+      ...(meshPreview ? { meshPreview } : {}),
       auditRow: "skipped: product_asset_kind enum has no swatch/3D kind",
     });
   } catch (error: unknown) {

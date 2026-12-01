@@ -187,3 +187,96 @@ describe("3D .GLB viewer test flow documentation", () => {
     );
   });
 });
+
+describe("Phase G2 drawer + batch GLB ergonomics", () => {
+  it("PortalProductDrawer has summary strip, collapsible sections, and sticky save", () => {
+    const drawer = read(
+      "src/app/embed/admin/master-catalog/ecommerce/PortalProductDrawer.tsx",
+    );
+    expect(drawer).toContain('data-testid="portal-drawer-summary-strip"');
+    expect(drawer).toContain('data-testid="portal-drawer-summary-dims"');
+    expect(drawer).toContain('data-testid="portal-drawer-summary-3d"');
+    expect(drawer).toContain('data-testid="portal-drawer-summary-approval"');
+    expect(drawer).toContain("CollapsibleDrawerSection");
+    expect(drawer).toContain("Customer Description");
+    expect(drawer).toContain("Sub-Builder / Add-On Checkboxes");
+    expect(drawer).toContain("Freight Packaging");
+    expect(drawer).toContain("3D & Gallery Studio");
+    expect(drawer).toContain('data-testid="portal-drawer-save"');
+    expect(drawer).toContain("sticky bottom-0");
+  });
+
+  it("Model3dCell exposes one-click Attach / Upload .GLB with SKU pre-fill", () => {
+    const views = read(
+      "src/app/embed/admin/master-catalog/ecommerce/Phase1PortalViews.tsx",
+    );
+    expect(views).toContain("Attach / Upload .GLB");
+    expect(views).toContain("model-3d-attach-glb-");
+    expect(views).toContain("uploadEmbedAsset");
+    expect(views).toContain("kind: \"product_3d\"");
+    expect(views).toContain("slot: \"glb\"");
+    expect(views).toContain("sku,");
+  });
+
+  it("BatchGlbMatcher reuses woo-sku-matcher + glb-mesh-inspect and gates on capability", () => {
+    const media = read(
+      "src/app/embed/admin/master-catalog/ecommerce/Product3dMediaDrawer.tsx",
+    );
+    expect(media).toContain("BatchGlbMatcher");
+    expect(media).toContain("matchGlbFilenameToCatalog");
+    expect(media).toContain("previewGlbMeshBytes");
+    expect(media).toContain("skuHintFromGlbFilename");
+    expect(media).toContain("pickBestWooMatch");
+    expect(media).toContain("inspectGlbBytes");
+    expect(media).toContain("validateMeshScaleAgainstDisplayDims");
+    expect(media).toContain("batch_glb_auto_match");
+    expect(media).toContain("capabilityEnabled");
+    expect(media).toContain("product-3d-drawer-retired-banner");
+    expect(media).toContain('data-testid="batch-glb-matcher"');
+
+    const intake = read(
+      "src/app/embed/admin/master-catalog/ecommerce/IntakeMediaStudio.tsx",
+    );
+    expect(intake).toContain("BatchGlbMatcher");
+    expect(intake).toContain("batchGlbAutoMatchEnabled");
+    expect(intake).toContain("catalogRowsFromNeedsMedia");
+  });
+
+  it("commit-upload returns meshPreview and refuses reject-scale overwrite without forceConfirm", () => {
+    const route = read("src/app/api/assets/commit-upload/route.ts");
+    expect(route).toContain("meshPreview");
+    expect(route).toContain("forceConfirm");
+    expect(route).toContain("validateMeshScaleAgainstDisplayDims");
+    expect(route).toContain("Prior .glb/.usdz URLs kept");
+  });
+});
+
+describe("Phase G2 batch GLB pure helpers", () => {
+  it("skuHintFromGlbFilename + matchGlbFilenameToCatalog score exact FIN SKUs", async () => {
+    const {
+      skuHintFromGlbFilename,
+      matchGlbFilenameToCatalog,
+    } = await import(
+      "@/app/embed/admin/master-catalog/ecommerce/Product3dMediaDrawer"
+    );
+    expect(skuHintFromGlbFilename("FIN-BRV-SOF-96X34.glb")).toBe("FIN-BRV-SOF-96X34");
+    expect(skuHintFromGlbFilename("path/to/fin-brv-sof-96x34_PARENT.GLB")).toBe(
+      "FIN-BRV-SOF-96X34",
+    );
+    const preview = matchGlbFilenameToCatalog("FIN-BRV-SOF-96X34.glb", [
+      {
+        globalSku: "FIN-BRV-SOF-96X34",
+        wooSku: "FIN-BRV-SOF-96X34",
+        productName: "Bravada Sofa 96",
+      },
+      {
+        globalSku: "FIN-OTHER-CHF-36",
+        wooSku: "FIN-OTHER-CHF-36",
+        productName: "Other Chair",
+      },
+    ]);
+    expect(preview.autoFill).toBe(true);
+    expect(preview.suggestedSku).toBe("FIN-BRV-SOF-96X34");
+    expect(preview.match.confidence).toBeGreaterThanOrEqual(0.92);
+  });
+});

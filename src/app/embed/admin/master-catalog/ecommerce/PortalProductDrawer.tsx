@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
-import { Loader2, Lock, Save, UploadCloud, X } from "lucide-react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { ChevronDown, ChevronRight, Loader2, Lock, Save, UploadCloud, X } from "lucide-react";
 import { useEmbedSession } from "@/components/embed/EmbedSessionProvider";
 import {
   confirmCustomerDocumentUploadAction,
@@ -115,6 +115,57 @@ const PILL_INFO =
 const SECTION_CLASS = "rounded-xl border border-slate-200 bg-slate-50 p-4";
 const LABEL_CLASS = "text-[11px] font-semibold uppercase tracking-wide text-slate-700";
 const SMALL_LABEL_CLASS = "text-[10px] font-semibold uppercase text-slate-700";
+
+type DrawerSectionKey = "description" | "addons" | "freight" | "media";
+
+function CollapsibleDrawerSection({
+  sectionKey,
+  title,
+  open,
+  onToggle,
+  badge,
+  testId,
+  sectionRef,
+  children,
+}: {
+  sectionKey: DrawerSectionKey;
+  title: string;
+  open: boolean;
+  onToggle: (key: DrawerSectionKey) => void;
+  badge?: ReactNode;
+  testId: string;
+  sectionRef?: React.RefObject<HTMLElement | null>;
+  children: ReactNode;
+}) {
+  return (
+    <section
+      ref={sectionRef as React.RefObject<HTMLElement>}
+      className={SECTION_CLASS}
+      data-testid={testId}
+      data-section-key={sectionKey}
+      data-collapsed={open ? "false" : "true"}
+    >
+      <button
+        type="button"
+        data-testid={`${testId}-toggle`}
+        aria-expanded={open}
+        onClick={() => onToggle(sectionKey)}
+        className="flex w-full items-center justify-between gap-2 text-left"
+      >
+        <span className="flex min-w-0 items-center gap-2">
+          {open ? (
+            <ChevronDown className="h-3.5 w-3.5 shrink-0 text-slate-600" />
+          ) : (
+            <ChevronRight className="h-3.5 w-3.5 shrink-0 text-slate-600" />
+          )}
+          <h3 className={LABEL_CLASS}>{title}</h3>
+        </span>
+        {badge ? <span className="shrink-0">{badge}</span> : null}
+      </button>
+      {open ? <div className="mt-3">{children}</div> : null}
+    </section>
+  );
+}
 
 function numericText(v: string | null | undefined): string {
   if (!v) return "";
@@ -278,16 +329,31 @@ export default function PortalProductDrawer({
   const [docTitle, setDocTitle] = useState("");
   const [docType, setDocType] = useState<CustomerDocumentType>("mounting_specs");
   const [docAssignBusyId, setDocAssignBusyId] = useState<string | null>(null);
+  const [openSections, setOpenSections] = useState<Record<DrawerSectionKey, boolean>>(() => ({
+    description: focusSection === "title" || focusSection === "general" || !focusSection,
+    addons: focusSection === "addons",
+    freight: focusSection === "freight" || focusSection === "dims",
+    media: focusSection === "media",
+  }));
 
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const katanaRef = useRef<HTMLDivElement>(null);
   const titleRef = useRef<HTMLInputElement>(null);
   const addonsRef = useRef<HTMLElement>(null);
+  const descriptionRef = useRef<HTMLElement>(null);
   const documentsRef = useRef<HTMLElement>(null);
   const surfaceRef = useRef<HTMLSelectElement>(null);
   const freightRef = useRef<HTMLElement>(null);
   const mediaRef = useRef<HTMLElement>(null);
   const mediaPostHydrateScrolledRef = useRef<string | null>(null);
+
+  function toggleSection(key: DrawerSectionKey) {
+    setOpenSections((prev) => ({ ...prev, [key]: !prev[key] }));
+  }
+
+  function expandSection(key: DrawerSectionKey) {
+    setOpenSections((prev) => (prev[key] ? prev : { ...prev, [key]: true }));
+  }
 
   // Latest roster row without making it an effect dependency (list refreshes must not refetch).
   const initialListingRef = useRef(initialListing);
@@ -472,6 +538,12 @@ export default function PortalProductDrawer({
     if (!open) {
       mediaPostHydrateScrolledRef.current = null;
       return;
+    }
+    if (focusSection === "addons") expandSection("addons");
+    if (focusSection === "freight" || focusSection === "dims") expandSection("freight");
+    if (focusSection === "media") expandSection("media");
+    if (focusSection === "title" || focusSection === "general" || !focusSection) {
+      expandSection("description");
     }
     if (!focusSection || focusSection === "general" || focusSection === "title") {
       if (scrollContainerRef.current) {
@@ -843,6 +915,39 @@ export default function PortalProductDrawer({
         </header>
 
         <div
+          data-testid="portal-drawer-summary-strip"
+          className="flex flex-wrap items-center gap-1.5 border-b border-slate-200 bg-white px-5 py-2"
+        >
+          <span className={PILL_INFO} title="SKU">
+            SKU {sku}
+          </span>
+          <span
+            className={dimsBadge === "Ready" ? PILL_READY : PILL_AMBER}
+            data-testid="portal-drawer-summary-dims"
+          >
+            Dims {dimsBadge}
+          </span>
+          <span
+            className={glbUrl ? PILL_READY : PILL_AMBER}
+            data-testid="portal-drawer-summary-3d"
+          >
+            3D {glbUrl && usdzUrl ? "Ready" : glbUrl ? "GLB only" : "Not ready"}
+          </span>
+          <span
+            className={
+              (detail?.miaApproved ?? initialListing?.miaApproved)
+                ? PILL_READY
+                : PILL_INFO
+            }
+            data-testid="portal-drawer-summary-approval"
+          >
+            {(detail?.miaApproved ?? initialListing?.miaApproved)
+              ? "Mia Approved"
+              : "Approval pending"}
+          </span>
+        </div>
+
+        <div
           ref={scrollContainerRef}
           data-testid="portal-drawer-scroll"
           className="min-h-0 flex-1 overflow-y-auto px-5 py-4 pb-24"
@@ -961,7 +1066,14 @@ export default function PortalProductDrawer({
               </p>
             </section>
 
-            <section>
+            <CollapsibleDrawerSection
+              sectionKey="description"
+              title="Customer Description"
+              open={openSections.description}
+              onToggle={toggleSection}
+              testId="portal-drawer-customer-description"
+              sectionRef={descriptionRef}
+            >
               <label className={LABEL_CLASS}>
                 Short Description
                 <textarea
@@ -985,7 +1097,7 @@ export default function PortalProductDrawer({
                   className={inputClass}
                 />
               </label>
-            </section>
+            </CollapsibleDrawerSection>
 
             <section>
               <label className={LABEL_CLASS}>
@@ -1001,18 +1113,23 @@ export default function PortalProductDrawer({
               </label>
             </section>
 
-            <section
-              ref={addonsRef}
-              className={SECTION_CLASS}
-              data-testid="portal-drawer-addons"
+            <CollapsibleDrawerSection
+              sectionKey="addons"
+              title="Sub-Builder / Add-On Checkboxes"
+              open={openSections.addons}
+              onToggle={toggleSection}
+              testId="portal-drawer-addons"
+              sectionRef={addonsRef}
+              badge={
+                <span className={PILL_INFO}>
+                  {(assignedAddons ?? []).filter((a) => a.enabled).length} on
+                </span>
+              }
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <h3 className={LABEL_CLASS}>Storefront Add-Ons (WooCommerce Checkout +$)</h3>
-                  <p className="mt-0.5 text-[11px] text-slate-600">
-                    Optional customer upgrades rendered on the product page &amp; added to cart price.
-                  </p>
-                </div>
+                <p className="text-[11px] text-slate-600">
+                  Optional customer upgrades rendered on the product page &amp; added to cart price.
+                </p>
                 <div className="flex flex-wrap gap-1">
                   <button
                     type="button"
@@ -1288,7 +1405,7 @@ export default function PortalProductDrawer({
                 />
                 <span>Apply Add-Ons to all sizes in this Website Family</span>
               </label>
-            </section>
+            </CollapsibleDrawerSection>
 
             <section
               ref={documentsRef}
@@ -1537,21 +1654,23 @@ export default function PortalProductDrawer({
               </section>
             ) : null}
 
-            <section
-              ref={freightRef}
-              className={SECTION_CLASS}
-              data-testid="portal-drawer-freight"
-            >
-              <div className="flex items-center justify-between gap-2">
-                <h3 className={LABEL_CLASS}>Freight Packaging</h3>
+            <CollapsibleDrawerSection
+              sectionKey="freight"
+              title="Freight Packaging"
+              open={openSections.freight}
+              onToggle={toggleSection}
+              testId="portal-drawer-freight"
+              sectionRef={freightRef}
+              badge={
                 <span
                   className={dimsBadge === "Ready" ? PILL_READY : PILL_AMBER}
                   data-testid="portal-drawer-freight-badge"
                 >
                   {dimsBadge}
                 </span>
-              </div>
-              <div className="mt-3 grid grid-cols-2 gap-2">
+              }
+            >
+              <div className="grid grid-cols-2 gap-2">
                 <label className={SMALL_LABEL_CLASS}>
                   Weight lbs
                   <input
@@ -1672,7 +1791,7 @@ export default function PortalProductDrawer({
                   Stackable on multi-item LTL skids (uncheck for non-stackable crates)
                 </span>
               </label>
-            </section>
+            </CollapsibleDrawerSection>
 
             <section className="grid grid-cols-1 gap-3 sm:grid-cols-3">
               <div className={SECTION_CLASS}>
@@ -1706,16 +1825,24 @@ export default function PortalProductDrawer({
               </div>
             </section>
 
-            <section
-              ref={mediaRef}
-              className={SECTION_CLASS}
-              data-testid="portal-drawer-3d-studio"
+            <CollapsibleDrawerSection
+              sectionKey="media"
+              title="3D & Gallery Studio"
+              open={openSections.media}
+              onToggle={toggleSection}
+              testId="portal-drawer-3d-studio"
+              sectionRef={mediaRef}
+              badge={
+                <span className={glbUrl ? PILL_READY : PILL_AMBER}>
+                  {glbUrl ? "GLB Ready" : "Missing GLB"}
+                </span>
+              }
             >
-              <h3 className={`flex items-center gap-2 ${LABEL_CLASS}`}>
+              <p className="mb-2 flex items-center gap-2 text-[11px] text-slate-600">
                 <UploadCloud className="h-3.5 w-3.5" />
-                3D &amp; Gallery Studio
-              </h3>
-              <dl className="mt-3 grid grid-cols-2 gap-2 text-[11px] sm:grid-cols-4">
+                Upload photos, .glb, and .usdz — prior URLs stay until the new pair verifies.
+              </p>
+              <dl className="grid grid-cols-2 gap-2 text-[11px] sm:grid-cols-4">
                 <div>
                   <dt className="font-semibold text-slate-700">GLB</dt>
                   <dd className="truncate text-slate-900">{glbUrl ? "Ready" : "Missing"}</dd>
@@ -1908,11 +2035,11 @@ export default function PortalProductDrawer({
                   </span>
                 </span>
               </label>
-            </section>
+            </CollapsibleDrawerSection>
           </div>
         </div>
 
-        <footer className="border-t border-slate-200 bg-white px-5 py-3">
+        <footer className="sticky bottom-0 border-t border-slate-200 bg-white px-5 py-3">
           <button
             type="button"
             disabled={!detail || saving}

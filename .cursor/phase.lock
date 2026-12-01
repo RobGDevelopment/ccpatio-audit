@@ -1,20 +1,17 @@
 {
-  "phase_id": "ops-copy-capability-toggles",
-  "phase": "ops-copy-capability-toggles",
+  "phase": "drawer-glb-batch-ergonomics",
+  "phase_id": "drawer-glb-batch-ergonomics",
   "status": "authorized",
-  "mode": "edit",
   "base_ref": "HEAD",
-  "target_test": "npx vitest run tests/embed-copy-guard.test.ts tests/sku-engine.test.ts tests/operator-capabilities.test.ts",
-  "expected_blast_radius": 9,
+  "target_test": "npx vitest run tests/storefront-listing-modal-variations.test.ts tests/woo-3d-asset-harvest.test.ts",
+  "expected_blast_radius": 7,
   "allowed_files": [
     ".cursor/phase.lock",
-    "src/lib/sku-engine.ts",
-    "src/server/ecommerce/shipping-pickup-policy.ts",
-    "src/server/ecommerce/operator-capabilities.ts",
-    "src/server/ghl/hold-actor.ts",
-    "src/app/embed/admin/master-catalog/ecommerce/WooHarvestDiffModal.tsx",
-    "src/app/embed/admin/master-catalog/ecommerce/ExecutiveStackHealthStrip.tsx",
-    "tests/embed-copy-guard.test.ts",
-    "tests/operator-capabilities.test.ts"
+    "src/app/embed/admin/master-catalog/ecommerce/PortalProductDrawer.tsx",
+    "src/app/embed/admin/master-catalog/ecommerce/Product3dMediaDrawer.tsx",
+    "src/app/embed/admin/master-catalog/ecommerce/IntakeMediaStudio.tsx",
+    "src/app/embed/admin/master-catalog/ecommerce/Phase1PortalViews.tsx",
+    "src/app/api/assets/commit-upload/route.ts",
+    "tests/storefront-listing-modal-variations.test.ts"
   ]
 }

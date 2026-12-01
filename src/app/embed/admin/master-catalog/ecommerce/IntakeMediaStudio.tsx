@@ -33,6 +33,10 @@ import {
 } from "../actions";
 import { resolveEmbedUploadToken } from "./SwatchesFinishesDrawer";
 import IntakeCropOverlay from "./IntakeCropOverlay";
+import {
+  BatchGlbMatcher,
+  catalogRowsFromNeedsMedia,
+} from "./Product3dMediaDrawer";
 import { ECOMMERCE_32_FINISH_COUNT } from "@/lib/ecommerce-roster";
 
 /* ───────────────────────── constants ───────────────────────── */
@@ -1787,6 +1791,10 @@ function ProductMediaCenter({
           onUploaded={onUploaded}
           onQueueCountChange={onQueueCountChange}
         />
+        <p className="text-[10px] text-slate-600">
+          Prefer Batch .GLB Matcher below for multi-file SKU matching, or Attach / Upload .GLB on
+          the catalog grid for one-click row attach.
+        </p>
         {mine.length > 0 ? (
           <div className="grid grid-cols-3 gap-2" data-testid="intake-media-previews">
             {mine.map((u) => (
@@ -1933,8 +1941,8 @@ function HowToAddCards({ onDismiss }: { onDismiss: () => void }) {
       <div className="rounded-lg bg-white px-3 py-2.5 shadow-sm" data-testid="intake-howto-glb">
         <p className="text-[11px] font-semibold text-slate-800">3. 3D Mesh (.glb)</p>
         <p className="mt-1 text-[10px] leading-relaxed text-slate-600">
-          Upload .glb via Upload New Media / Product 3D assets (not the swatch cropper) and attach to
-          the parent product SKU.
+          Use row <strong>Attach / Upload .GLB</strong>, Edit Details → 3D &amp; Gallery Studio, or
+          Batch .GLB Matcher (capability-gated) for filename → SKU preview before commit.
         </p>
       </div>
     </div>
@@ -1955,6 +1963,11 @@ export type IntakeMediaStudioProps = {
   onOpenMiaResolution?: () => void;
   miaResolutionCount?: number;
   certifiedPhotoshootCount?: number;
+  /**
+   * Phase G2 — enable Batch .GLB Matcher (filename → SKU + mesh preview).
+   * Fail-closed: omit / false keeps the matcher locked until `batch_glb_auto_match` is on.
+   */
+  batchGlbAutoMatchEnabled?: boolean;
 };
 
 const SPLIT_GRID =
@@ -1970,6 +1983,7 @@ export default function IntakeMediaStudio({
   onOpenMiaResolution,
   miaResolutionCount = 0,
   certifiedPhotoshootCount = 27,
+  batchGlbAutoMatchEnabled = false,
 }: IntakeMediaStudioProps) {
   const { embedToken } = useEmbedSession();
   const [items, setItems] = useState<FinishIntakeView[]>(initialItems);
@@ -2257,6 +2271,14 @@ export default function IntakeMediaStudio({
           <UploadResults items={uploaded} />
         </div>
       ) : null}
+
+      <BatchGlbMatcher
+        catalog={catalogRowsFromNeedsMedia(productsNeedingMedia)}
+        embedToken={embedToken}
+        capabilityEnabled={batchGlbAutoMatchEnabled}
+        onToast={(msg) => setToast(msg)}
+        onCommitted={() => onRefresh?.()}
+      />
 
       {banner ? (
         <p

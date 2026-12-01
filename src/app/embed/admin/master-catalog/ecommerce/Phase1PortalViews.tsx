@@ -1,6 +1,7 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
+import { Loader2 } from "lucide-react";
 import {
   PHASE1_LAUNCH_BANNER,
   PHASE1_VIEW_LABELS,
@@ -19,19 +20,88 @@ import {
   PRICE_REVIEW_ODD,
   viewer3dHref,
 } from "@/server/ecommerce/two-tab-portal";
+import { useEmbedSession } from "@/components/embed/EmbedSessionProvider";
 import type { EcommerceListing } from "../actions";
 import type { WooSyncStatus } from "@/server/woocommerce/woo-catalog-sync";
+import { uploadEmbedAsset } from "./SwatchesFinishesDrawer";
 
-/** Compact 3D status: Preview 3D / AR when a .glb is stored, else "+ Stage Media / 3D". */
+/** Compact 3D status: Preview 3D / AR when a .glb is stored, else Attach / Stage Media. */
 export function Model3dCell({
   glbUrl,
   sku,
   onOpen,
+  onAttached,
+  onToast,
 }: {
   glbUrl?: string | null;
   sku: string;
   onOpen?: () => void;
+  /** Fired after a successful one-click .glb attach (SKU pre-filled from the row). */
+  onAttached?: (sku: string) => void;
+  onToast?: (msg: string) => void;
 }) {
+  const { embedToken } = useEmbedSession();
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  const [uploading, setUploading] = useState(false);
+
+  async function attachGlb(file: File) {
+    const lower = file.name.toLowerCase();
+    if (!/\.glb$/.test(lower) && !lower.endsWith(".gltf")) {
+      onToast?.("Choose a .glb file.");
+      return;
+    }
+    if (lower.endsWith(".gltf")) {
+      onToast?.("Upload a binary .glb (not .gltf).");
+      return;
+    }
+    setUploading(true);
+    const res = await uploadEmbedAsset({
+      embedToken,
+      kind: "product_3d",
+      slot: "glb",
+      sku,
+      file,
+    });
+    setUploading(false);
+    if (!res.ok) {
+      onToast?.(res.error);
+      return;
+    }
+    onToast?.(`${sku}: .glb attached`);
+    onAttached?.(sku);
+  }
+
+  const attachControl = (
+    <>
+      <button
+        type="button"
+        onClick={(e) => {
+          e.stopPropagation();
+          inputRef.current?.click();
+        }}
+        disabled={uploading}
+        title={`Attach / Upload .GLB for ${sku}`}
+        data-testid={`model-3d-attach-glb-${sku}`}
+        className="inline-flex cursor-pointer items-center gap-1 whitespace-nowrap rounded-full border border-sky-500 bg-white px-2.5 py-1 text-[10px] font-bold text-sky-900 hover:bg-sky-50 disabled:opacity-50"
+      >
+        {uploading ? <Loader2 className="h-3 w-3 animate-spin" /> : null}
+        Attach / Upload .GLB
+      </button>
+      <input
+        ref={inputRef}
+        type="file"
+        accept=".glb,model/gltf-binary"
+        className="hidden"
+        data-testid={`model-3d-attach-input-${sku}`}
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          e.target.value = "";
+          if (f) void attachGlb(f);
+        }}
+      />
+    </>
+  );
+
   if (glbUrl) {
     return (
       <div className="flex flex-col items-start gap-1" data-testid={`model-3d-cell-${sku}`}>
@@ -59,23 +129,27 @@ export function Model3dCell({
         >
           3D .GLB Ready
         </button>
+        {attachControl}
       </div>
     );
   }
   return (
-    <button
-      type="button"
-      onClick={(e) => {
-        e.stopPropagation();
-        onOpen?.();
-      }}
-      disabled={!onOpen}
-      title="Open 3D & Gallery Studio for this product"
-      data-testid={`model-3d-add-${sku}`}
-      className="cursor-pointer whitespace-nowrap rounded-full border border-dashed border-slate-400 bg-white px-2.5 py-1 text-[10px] font-semibold text-slate-700 hover:border-slate-900 hover:bg-slate-50 hover:text-slate-900"
-    >
-      + Stage Media / 3D
-    </button>
+    <div className="flex flex-col items-start gap-1" data-testid={`model-3d-cell-${sku}`}>
+      {attachControl}
+      <button
+        type="button"
+        onClick={(e) => {
+          e.stopPropagation();
+          onOpen?.();
+        }}
+        disabled={!onOpen}
+        title="Open 3D & Gallery Studio for this product"
+        data-testid={`model-3d-add-${sku}`}
+        className="cursor-pointer whitespace-nowrap rounded-full border border-dashed border-slate-400 bg-white px-2.5 py-1 text-[10px] font-semibold text-slate-700 hover:border-slate-900 hover:bg-slate-50 hover:text-slate-900"
+      >
+        + Stage Media / 3D
+      </button>
+    </div>
   );
 }
 
