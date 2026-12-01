@@ -120,6 +120,8 @@ export type WooProvisionResult = {
   erpLocksIntact: {
     DOWNSTREAM_MUTATIONS: string;
     WOO_LEDGER_MODE: string;
+    QBO_LEDGER_MODE: string;
+    CLOVER_LEDGER_MODE: string;
   };
 };
 
@@ -316,6 +318,8 @@ function erpLocksSnapshot(env: NodeJS.Dict<string> = process.env) {
   return {
     DOWNSTREAM_MUTATIONS: (env.DOWNSTREAM_MUTATIONS ?? "false").trim() || "false",
     WOO_LEDGER_MODE: (env.WOO_LEDGER_MODE ?? "log").trim() || "log",
+    QBO_LEDGER_MODE: (env.QBO_LEDGER_MODE ?? "log").trim() || "log",
+    CLOVER_LEDGER_MODE: (env.CLOVER_LEDGER_MODE ?? "log").trim() || "log",
   };
 }
 

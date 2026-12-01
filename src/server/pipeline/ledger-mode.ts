@@ -64,3 +64,240 @@ export function canMutateLedger(
 ): boolean {
   return mode === "live";
 }
+
+/**
+ * Fail-closed master outbound gate. Unset / anything other than `"true"` → false.
+ * Badge-only helper — never flips the env value.
+ */
+export function isDownstreamMutationsEnabled(
+  env: Record<string, string | undefined> = process.env,
+): boolean {
+  return (env.DOWNSTREAM_MUTATIONS ?? "false").trim().toLowerCase() === "true";
+}
+
+export type HubRuntimeEnvironment = "production" | "preview" | "development";
+
+/** Prefer VERCEL_ENV; fall back to NODE_ENV; unknown → development (fail soft for badge). */
+export function resolveHubRuntimeEnvironment(
+  env: Record<string, string | undefined> = process.env,
+): HubRuntimeEnvironment {
+  const vercel = (env.VERCEL_ENV ?? "").trim().toLowerCase();
+  if (vercel === "production" || vercel === "preview" || vercel === "development") {
+    return vercel;
+  }
+  const node = (env.NODE_ENV ?? "").trim().toLowerCase();
+  if (node === "production") return "production";
+  if (node === "test") return "development";
+  return "development";
+}
+
+export type EnvGuardrailsBadgeSnapshot = {
+  hubEnvironment: HubRuntimeEnvironment;
+  downstreamMutations: boolean;
+  downstreamMutationsRaw: string;
+  wooLedgerMode: LedgerPipelineMode;
+  qboLedgerMode: LedgerPipelineMode;
+  cloverLedgerMode: LedgerPipelineMode;
+  /** Host from WOOCOMMERCE_URL only (portal-saved override may differ). */
+  wooEnvHost: string | null;
+};
+
+/**
+ * Pure env badge snapshot for embed chrome. Never mutates env; fail-closed modes.
+ */
+export function buildEnvGuardrailsBadgeSnapshot(
+  env: Record<string, string | undefined> = process.env,
+): EnvGuardrailsBadgeSnapshot {
+  const wooUrl = (env.WOOCOMMERCE_URL ?? "").trim();
+  let wooEnvHost: string | null = null;
+  if (wooUrl) {
+    try {
+      const withProto = /^https?:\/\//i.test(wooUrl) ? wooUrl : `https://${wooUrl}`;
+      wooEnvHost = new URL(withProto).host.replace(/^www\./i, "") || null;
+    } catch {
+      wooEnvHost = wooUrl.replace(/^https?:\/\//i, "").split("/")[0] || null;
+    }
+  }
+  return {
+    hubEnvironment: resolveHubRuntimeEnvironment(env),
+    downstreamMutations: isDownstreamMutationsEnabled(env),
+    downstreamMutationsRaw:
+      (env.DOWNSTREAM_MUTATIONS ?? "false").trim() || "false",
+    wooLedgerMode: getLedgerMode("woo", env),
+    qboLedgerMode: getLedgerMode("qbo", env),
+    cloverLedgerMode: getLedgerMode("clover", env),
+    wooEnvHost,
+  };
+}
+
+/** Operator-facing Woo destination class for badge + push target lock. */
+export type WooTargetEnvironment = "Staging" | "Production" | "Unknown";
+
+export const PREFLIGHT_IDEMPOTENCY_NOTE =
+  "Retries will not create duplicates — Hub uses idempotent keys for sync and order replay.";
+
+export const PREFLIGHT_ROLLBACK_NOTE =
+  "Ledger failures retry; paid orders are never deleted.";
+
+/**
+ * Classify a Woo store host as Staging vs Production.
+ * - `*.primeview.com`, `*staging*`, `ccpatiodev*`, localhost → Staging
+ * - `ccpatio.com` store hosts (not hub.ccpatio.com) → Production
+ */
+export function classifyWooTargetEnvironment(
+  hostOrUrl: string | null | undefined,
+): WooTargetEnvironment {
+  const raw = (hostOrUrl ?? "").trim().toLowerCase();
+  if (!raw) return "Unknown";
+  let host = raw;
+  try {
+    const withProto = /^https?:\/\//i.test(raw) ? raw : `https://${raw}`;
+    host = new URL(withProto).host.toLowerCase().replace(/^www\./, "");
+  } catch {
+    host = raw
+      .replace(/^https?:\/\//i, "")
+      .split("/")[0]
+      ?.replace(/^www\./, "") ?? raw;
+  }
+  if (!host) return "Unknown";
+  if (host === "hub.ccpatio.com") return "Unknown";
+  if (
+    host === "localhost" ||
+    host.startsWith("127.") ||
+    host.includes("staging") ||
+    host.includes("ccpatiodev") ||
+    host.endsWith(".primeview.com") ||
+    host.endsWith(".vercel.app")
+  ) {
+    return "Staging";
+  }
+  if (host === "ccpatio.com" || host.endsWith(".ccpatio.com")) {
+    return "Production";
+  }
+  return "Unknown";
+}
+
+export type SyncTargetLockInput = {
+  /** Active connected Woo host (badge). */
+  activeHost: string | null | undefined;
+  /** Operator-selected destination class. */
+  selectedDestination: WooTargetEnvironment | string | null | undefined;
+  /** Required when selectedDestination is Production — must type "Production". */
+  typedEnvironmentConfirmation?: string | null;
+};
+
+export type SyncTargetLockResult =
+  | { ok: true; activeEnvironment: WooTargetEnvironment; activeHost: string | null }
+  | { ok: false; error: string; activeEnvironment: WooTargetEnvironment; activeHost: string | null };
+
+/**
+ * Hard-stop: badge host class must match selected destination.
+ * Production also requires typing the environment name "Production".
+ * Never flips env flags.
+ */
+export function assertSyncTargetLock(input: SyncTargetLockInput): SyncTargetLockResult {
+  const activeHost = (input.activeHost ?? "").trim() || null;
+  const activeEnvironment = classifyWooTargetEnvironment(activeHost);
+  const selectedRaw = String(input.selectedDestination ?? "").trim();
+  const selected =
+    selectedRaw === "Staging" || selectedRaw === "Production" || selectedRaw === "Unknown"
+      ? selectedRaw
+      : classifyWooTargetEnvironment(selectedRaw);
+
+  if (!activeHost || activeEnvironment === "Unknown") {
+    return {
+      ok: false,
+      error:
+        "WooCommerce target host is unknown. Connect the store and confirm Staging vs Production on the environment badge before pushing.",
+      activeEnvironment,
+      activeHost,
+    };
+  }
+
+  if (selected === "Unknown") {
+    return {
+      ok: false,
+      error: "Select Staging or Production as the push destination.",
+      activeEnvironment,
+      activeHost,
+    };
+  }
+
+  if (selected !== activeEnvironment) {
+    return {
+      ok: false,
+      error: `Push blocked: badge host is ${activeEnvironment} (${activeHost}) but destination is ${selected}. Match the destination to the connected store.`,
+      activeEnvironment,
+      activeHost,
+    };
+  }
+
+  if (selected === "Production") {
+    const typed = (input.typedEnvironmentConfirmation ?? "").trim();
+    if (typed.toLowerCase() !== "production") {
+      return {
+        ok: false,
+        error:
+          'Production push requires typing "Production" to confirm the destination environment.',
+        activeEnvironment,
+        activeHost,
+      };
+    }
+  }
+
+  return { ok: true, activeEnvironment, activeHost };
+}
+
+export type MutationPreflightKind =
+  | "bulk_sync"
+  | "staging_push"
+  | "certified_catalog_push"
+  | "order_replay";
+
+export type MutationPreflightSummary = {
+  kind: MutationPreflightKind;
+  title: string;
+  affectedCount: number;
+  sampleIds: string[];
+  destinations: string[];
+  activeHost: string | null;
+  activeEnvironment: WooTargetEnvironment;
+  idempotencyNote: string;
+  rollbackNote: string;
+};
+
+/**
+ * Pure pre-flight summary for operator modal. Advisory + hard-stop copy only —
+ * never writes preview sync rows.
+ */
+export function buildMutationPreflightSummary(input: {
+  kind: MutationPreflightKind;
+  affectedCount: number;
+  sampleIds?: string[];
+  destinations?: string[];
+  activeHost?: string | null;
+}): MutationPreflightSummary {
+  const activeHost = (input.activeHost ?? "").trim() || null;
+  const activeEnvironment = classifyWooTargetEnvironment(activeHost);
+  const titles: Record<MutationPreflightKind, string> = {
+    bulk_sync: "Pre-flight · Bulk Sync",
+    staging_push: "Pre-flight · Staging Push",
+    certified_catalog_push: "Pre-flight · Certified Catalog Push",
+    order_replay: "Pre-flight · Live Order Replay",
+  };
+  const defaultDest =
+    activeEnvironment === "Unknown"
+      ? "WooCommerce (host unknown)"
+      : `WooCommerce ${activeEnvironment}${activeHost ? ` · ${activeHost}` : ""}`;
+  return {
+    kind: input.kind,
+    title: titles[input.kind],
+    affectedCount: Math.max(0, Math.floor(input.affectedCount)),
+    sampleIds: (input.sampleIds ?? []).filter(Boolean).slice(0, 8),
+    destinations: input.destinations?.length ? input.destinations : [defaultDest],
+    activeHost,
+    activeEnvironment,
+    idempotencyNote: PREFLIGHT_IDEMPOTENCY_NOTE,
+    rollbackNote: PREFLIGHT_ROLLBACK_NOTE,
+  };
+}

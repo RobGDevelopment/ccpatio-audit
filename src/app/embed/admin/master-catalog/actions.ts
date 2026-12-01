@@ -179,6 +179,16 @@ import {
 } from "@/server/ecommerce/website-families";
 import { WOO_BUILD_DIM_ATTRIBUTE_NAMES } from "@/server/ecommerce/woo-store-provisioner";
 import {
+  assertSyncTargetLock,
+  buildEnvGuardrailsBadgeSnapshot,
+  buildMutationPreflightSummary,
+  classifyWooTargetEnvironment,
+  type EnvGuardrailsBadgeSnapshot,
+  type MutationPreflightKind,
+  type MutationPreflightSummary,
+  type WooTargetEnvironment,
+} from "@/server/pipeline/ledger-mode";
+import {
   inferProductArchetype,
   deriveFreightFromBuildDims,
   preferShipOverLegacyDim,
@@ -205,7 +215,11 @@ import {
   type AssignedAddonEntry,
   type StorefrontAddonView,
 } from "@/server/ecommerce/storefront-addons";
-import { sanitizePortalActionError } from "@/server/ecommerce/portal-action-errors";
+import {
+  sanitizePortalActionError,
+  sanitizeReplayPortalError,
+  sanitizeSyncPortalError,
+} from "@/server/ecommerce/portal-action-errors";
 import { filterSwatchesBySurfaceProfile } from "@/server/ecommerce/storefront-swatches";
 import {
   isPartnerSession,
@@ -4785,7 +4799,7 @@ export async function getSystemHealthAction(
   } catch (error: unknown) {
     return {
       ok: false,
-      error: error instanceof Error ? error.message : "System health probe failed",
+      error: sanitizePortalActionError(error, "System health probe failed"),
     };
   }
 }
@@ -4822,16 +4836,104 @@ export async function requestKatanaSelfHealAction(): Promise<
 
 export async function replayHeldWooOrderAction(
   quarantineId: number,
+  opts?: {
+    embedToken?: string | null;
+    /** Operator acknowledged pre-flight modal (required for live replay). */
+    confirmPreflight?: boolean;
+  },
 ): Promise<{ ok: true; message: string } | { ok: false; error: string }> {
-  const session = await getPimSession();
+  const session = await resolvePortalSession(opts?.embedToken);
   if (!session) return { ok: false, error: "Unauthorized embed session." };
-  const { replayWooQuarantinedOrder } = await import(
-    "@/app/admin/quarantine/woo-actions"
-  );
-  const result = await replayWooQuarantinedOrder(quarantineId);
-  if (!result.ok) return { ok: false, error: result.error };
-  revalidatePath("/embed/admin/master-catalog");
-  return { ok: true, message: result.message };
+  if (opts?.confirmPreflight !== true) {
+    return {
+      ok: false,
+      error:
+        "Confirm the pre-flight summary before replaying a held order. Retries will not create duplicates; paid orders are never deleted.",
+    };
+  }
+  try {
+    const { replayWooQuarantinedOrder } = await import(
+      "@/app/admin/quarantine/woo-actions"
+    );
+    const result = await replayWooQuarantinedOrder(quarantineId);
+    if (!result.ok) {
+      return { ok: false, error: sanitizeReplayPortalError(result.error) };
+    }
+    revalidatePath("/embed/admin/master-catalog");
+    return { ok: true, message: result.message };
+  } catch (error: unknown) {
+    return { ok: false, error: sanitizeReplayPortalError(error) };
+  }
+}
+
+/** Read-only env badge snapshot for embed chrome / Sync & Health (never flips modes). */
+export async function getEnvGuardrailsBadgeAction(
+  embedToken?: string | null,
+): Promise<
+  | {
+      ok: true;
+      badge: EnvGuardrailsBadgeSnapshot & {
+        wooActiveHost: string | null;
+        wooTargetEnvironment: WooTargetEnvironment;
+      };
+    }
+  | { ok: false; error: string }
+> {
+  const session = await resolvePortalSession(embedToken);
+  if (!session) return { ok: false, error: "Unauthorized embed session." };
+  try {
+    const { hydrateWooConnectionFromDb } = await import(
+      "@/server/woocommerce/woo-credentials-store"
+    );
+    await hydrateWooConnectionFromDb().catch(() => undefined);
+  } catch {
+    // soft — env snapshot still works
+  }
+  const snap = buildEnvGuardrailsBadgeSnapshot();
+  const conn = resolveWooConnection();
+  const wooActiveHost = conn.configured ? conn.host : snap.wooEnvHost;
+  return {
+    ok: true,
+    badge: {
+      ...snap,
+      wooActiveHost,
+      wooTargetEnvironment: classifyWooTargetEnvironment(wooActiveHost),
+    },
+  };
+}
+
+/** Assemble a pre-flight summary without writing any sync / replay rows. */
+export async function getMutationPreflightAction(input: {
+  kind: MutationPreflightKind;
+  affectedCount: number;
+  sampleIds?: string[];
+  destinations?: string[];
+  embedToken?: string | null;
+}): Promise<{ ok: true; summary: MutationPreflightSummary } | { ok: false; error: string }> {
+  const session = await resolvePortalSession(input.embedToken);
+  if (!session) return { ok: false, error: "Unauthorized embed session." };
+  try {
+    const { hydrateWooConnectionFromDb } = await import(
+      "@/server/woocommerce/woo-credentials-store"
+    );
+    await hydrateWooConnectionFromDb().catch(() => undefined);
+  } catch {
+    // soft
+  }
+  const conn = resolveWooConnection();
+  const activeHost = conn.configured
+    ? conn.host
+    : buildEnvGuardrailsBadgeSnapshot().wooEnvHost;
+  return {
+    ok: true,
+    summary: buildMutationPreflightSummary({
+      kind: input.kind,
+      affectedCount: input.affectedCount,
+      sampleIds: input.sampleIds,
+      destinations: input.destinations,
+      activeHost,
+    }),
+  };
 }
 
 export type PortalProductDetail = {
@@ -5752,6 +5854,12 @@ export async function runPortalStagingPush(input: {
   /** Max parent families per chunk (default 8). */
   limit?: number;
   embedToken?: string | null;
+  /** Operator-selected Staging | Production — must match badge host. */
+  selectedDestination?: WooTargetEnvironment | string | null;
+  /** Required when destination is Production — type "Production". */
+  typedEnvironmentConfirmation?: string | null;
+  /** Embed live pushes require an acknowledged pre-flight modal. */
+  confirmPreflight?: boolean;
 }): Promise<
   | {
       ok: true;
@@ -5774,6 +5882,39 @@ export async function runPortalStagingPush(input: {
     confirmLiveCatalogPush: input.confirmLiveCatalogPush === true,
   });
   const mutationMode: "simulated" | "live" = guard.liveWrite ? "live" : "simulated";
+
+  // Embed live catalog / staging pushes: pre-flight + host target lock (never flips env).
+  if (mutationMode === "live" && !input.authorizedByApiRoute) {
+    if (input.confirmPreflight !== true) {
+      return {
+        ok: false,
+        error: sanitizeSyncPortalError(
+          "Confirm the pre-flight summary before pushing. Retries will not create duplicates; paid orders are never deleted.",
+        ),
+      };
+    }
+    try {
+      const { hydrateWooConnectionFromDb } = await import(
+        "@/server/woocommerce/woo-credentials-store"
+      );
+      await hydrateWooConnectionFromDb().catch(() => undefined);
+    } catch {
+      // soft — resolveWooConnection still reads env
+    }
+    const conn = resolveWooConnection();
+    const activeHost = conn.configured ? conn.host : null;
+    const selectedDestination =
+      input.selectedDestination ?? classifyWooTargetEnvironment(activeHost);
+    const lock = assertSyncTargetLock({
+      activeHost,
+      selectedDestination,
+      typedEnvironmentConfirmation: input.typedEnvironmentConfirmation,
+    });
+    if (!lock.ok) {
+      return { ok: false, error: sanitizeSyncPortalError(lock.error) };
+    }
+  }
+
   const overwriteLegacy =
     input.overwrite_legacy_media === true || input.preserveWpImages === false;
   const preserveWpGalleryWhenEmpty = !overwriteLegacy;
@@ -5802,9 +5943,11 @@ export async function runPortalStagingPush(input: {
       if (mutationMode === "live") {
         return {
           ok: false,
-          error: `WooCommerce pre-flight failed${
-            probe.httpStatus ? ` (HTTP ${probe.httpStatus})` : ""
-          }: ${probe.reason}. Fix WordPress before live catalog push.`,
+          error: sanitizeSyncPortalError(
+            `WooCommerce pre-flight failed${
+              probe.httpStatus ? ` (HTTP ${probe.httpStatus})` : ""
+            }: ${probe.reason}. Fix WordPress before live catalog push.`,
+          ),
         };
       }
     }

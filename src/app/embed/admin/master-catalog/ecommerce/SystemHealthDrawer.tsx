@@ -8,6 +8,12 @@ import {
   replayHeldWooOrderAction,
   type SystemHealthSnapshot,
 } from "../actions";
+import {
+  assertSyncTargetLock,
+  buildMutationPreflightSummary,
+  type MutationPreflightSummary,
+  type WooTargetEnvironment,
+} from "@/server/pipeline/ledger-mode";
 
 type Lamp = SystemHealthSnapshot["katanaSyncAge"];
 
@@ -68,6 +74,181 @@ const RUNBOOK = [
   },
 ];
 
+export type PreflightModalProps = {
+  open: boolean;
+  summary: MutationPreflightSummary | null;
+  selectedDestination: WooTargetEnvironment;
+  onDestinationChange: (next: WooTargetEnvironment) => void;
+  typedConfirmation: string;
+  onTypedConfirmationChange: (next: string) => void;
+  /** Catalog push / staging sync enforce host match; order replay skips host lock. */
+  requireTargetLock?: boolean;
+  confirmLabel?: string;
+  busy?: boolean;
+  lockError?: string | null;
+  onCancel: () => void;
+  onConfirm: () => void;
+};
+
+/** Shared pre-flight modal for catalog push / order replay (no writes until Confirm). */
+export function PreflightSummaryModal({
+  open,
+  summary,
+  selectedDestination,
+  onDestinationChange,
+  typedConfirmation,
+  onTypedConfirmationChange,
+  requireTargetLock = true,
+  confirmLabel = "Confirm & Continue",
+  busy = false,
+  lockError = null,
+  onCancel,
+  onConfirm,
+}: PreflightModalProps) {
+  if (!open || !summary) return null;
+
+  const productionNeedsType =
+    requireTargetLock && selectedDestination === "Production";
+  const lock = requireTargetLock
+    ? assertSyncTargetLock({
+        activeHost: summary.activeHost,
+        selectedDestination,
+        typedEnvironmentConfirmation: typedConfirmation,
+      })
+    : ({ ok: true as const, activeEnvironment: selectedDestination, activeHost: summary.activeHost });
+  const canConfirm = lock.ok && !busy;
+
+  return (
+    <div
+      className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-[2px]"
+      data-testid="preflight-summary-modal"
+      role="dialog"
+      aria-modal="true"
+      aria-label={summary.title}
+    >
+      <div className="w-full max-w-lg rounded-2xl border border-slate-200 bg-white shadow-2xl">
+        <header className="flex items-start justify-between gap-3 border-b border-slate-200 px-4 py-3">
+          <div>
+            <h2 className="text-sm font-semibold text-slate-900">{summary.title}</h2>
+            <p className="mt-0.5 text-[11px] text-slate-500">
+              Review the affected set before any Hub write or Inngest emit.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onCancel}
+            className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100"
+            aria-label="Cancel pre-flight"
+            data-testid="preflight-cancel-x"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </header>
+
+        <div className="space-y-3 px-4 py-4 text-sm text-slate-800">
+          <p data-testid="preflight-affected-count">
+            <span className="font-semibold">{summary.affectedCount}</span> item
+            {summary.affectedCount === 1 ? "" : "s"} affected
+          </p>
+          {summary.sampleIds.length > 0 ? (
+            <div data-testid="preflight-sample-ids">
+              <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+                Sample IDs
+              </p>
+              <p className="mt-1 font-mono text-[11px] text-slate-700">
+                {summary.sampleIds.join(", ")}
+              </p>
+            </div>
+          ) : null}
+          <div>
+            <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+              Destinations
+            </p>
+            <ul className="mt-1 list-disc pl-4 text-xs text-slate-700">
+              {summary.destinations.map((d) => (
+                <li key={d}>{d}</li>
+              ))}
+            </ul>
+          </div>
+          <p
+            className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-950"
+            data-testid="preflight-idempotency-note"
+          >
+            {summary.idempotencyNote}
+          </p>
+          <p
+            className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-700"
+            data-testid="preflight-rollback-note"
+          >
+            {summary.rollbackNote}
+          </p>
+
+          {requireTargetLock ? (
+            <label className="block text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+              Push destination (must match badge host)
+              <select
+                data-testid="preflight-destination-select"
+                className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs font-semibold text-slate-900"
+                value={selectedDestination}
+                onChange={(e) =>
+                  onDestinationChange(e.target.value as WooTargetEnvironment)
+                }
+              >
+                <option value="Staging">Staging</option>
+                <option value="Production">Production</option>
+              </select>
+            </label>
+          ) : null}
+
+          {productionNeedsType ? (
+            <label className="block text-[10px] font-semibold uppercase tracking-wide text-rose-700">
+              Type <span className="font-mono">Production</span> to confirm
+              <input
+                data-testid="preflight-typed-confirmation"
+                className="mt-1 w-full rounded-lg border border-rose-300 bg-white px-2.5 py-2 font-mono text-xs text-slate-900"
+                value={typedConfirmation}
+                onChange={(e) => onTypedConfirmationChange(e.target.value)}
+                placeholder="Production"
+                autoComplete="off"
+              />
+            </label>
+          ) : null}
+
+          {!lock.ok || lockError ? (
+            <p
+              className="rounded-lg bg-rose-50 px-3 py-2 text-xs text-rose-800"
+              data-testid="preflight-lock-error"
+            >
+              {lockError || (!lock.ok ? lock.error : "Push blocked.")}
+            </p>
+          ) : null}
+        </div>
+
+        <footer className="flex justify-end gap-2 border-t border-slate-200 px-4 py-3">
+          <button
+            type="button"
+            data-testid="preflight-cancel"
+            onClick={onCancel}
+            className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700"
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            data-testid="preflight-confirm"
+            disabled={!canConfirm}
+            onClick={onConfirm}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50"
+          >
+            {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
+            {confirmLabel}
+          </button>
+        </footer>
+      </div>
+    </div>
+  );
+}
+
 export default function SystemHealthDrawer({
   open,
   onClose,
@@ -79,6 +260,14 @@ export default function SystemHealthDrawer({
   const [snapshot, setSnapshot] = useState<SystemHealthSnapshot | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+  const [replayTarget, setReplayTarget] = useState<{
+    id: number;
+    externalId: string;
+  } | null>(null);
+  const [preflightSummary, setPreflightSummary] =
+    useState<MutationPreflightSummary | null>(null);
+  const [destination, setDestination] = useState<WooTargetEnvironment>("Staging");
+  const [typedConfirmation, setTypedConfirmation] = useState("");
 
   function reload() {
     startTransition(async () => {
@@ -96,6 +285,20 @@ export default function SystemHealthDrawer({
     if (open) reload();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
+
+  function openReplayPreflight(row: { id: number; externalId: string }) {
+    const summary = buildMutationPreflightSummary({
+      kind: "order_replay",
+      affectedCount: 1,
+      sampleIds: [row.externalId],
+      destinations: ["Hub order ledger · Woo held-order replay (idempotent)"],
+      activeHost: null,
+    });
+    setReplayTarget(row);
+    setPreflightSummary(summary);
+    setDestination("Staging");
+    setTypedConfirmation("");
+  }
 
   if (!open) return null;
 
@@ -203,13 +406,7 @@ export default function SystemHealthDrawer({
                         <button
                           type="button"
                           disabled={pending || row.status !== "pending_review"}
-                          onClick={() => {
-                            startTransition(async () => {
-                              const result = await replayHeldWooOrderAction(row.id);
-                              setToast(result.ok ? result.message : result.error);
-                              reload();
-                            });
-                          }}
+                          onClick={() => openReplayPreflight(row)}
                           className="mt-2 rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-1.5 text-[11px] font-semibold text-amber-900 disabled:opacity-50"
                         >
                           Re-Verify SKU &amp; Replay Order
@@ -238,6 +435,34 @@ export default function SystemHealthDrawer({
           ) : null}
         </div>
       </aside>
+
+      <PreflightSummaryModal
+        open={Boolean(replayTarget && preflightSummary)}
+        summary={preflightSummary}
+        selectedDestination={destination}
+        onDestinationChange={setDestination}
+        typedConfirmation={typedConfirmation}
+        onTypedConfirmationChange={setTypedConfirmation}
+        requireTargetLock={false}
+        confirmLabel="Confirm Replay"
+        busy={pending}
+        onCancel={() => {
+          setReplayTarget(null);
+          setPreflightSummary(null);
+        }}
+        onConfirm={() => {
+          if (!replayTarget) return;
+          startTransition(async () => {
+            const result = await replayHeldWooOrderAction(replayTarget.id, {
+              confirmPreflight: true,
+            });
+            setToast(result.ok ? result.message : result.error);
+            setReplayTarget(null);
+            setPreflightSummary(null);
+            reload();
+          });
+        }}
+      />
     </div>
   );
 }

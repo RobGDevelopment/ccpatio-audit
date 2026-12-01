@@ -49,7 +49,12 @@ type ProvisionResponse = {
   remediations?: string[];
   errors?: string[];
   error?: string;
-  erpLocksIntact?: { DOWNSTREAM_MUTATIONS?: string; WOO_LEDGER_MODE?: string };
+  erpLocksIntact?: {
+    DOWNSTREAM_MUTATIONS?: string;
+    WOO_LEDGER_MODE?: string;
+    QBO_LEDGER_MODE?: string;
+    CLOVER_LEDGER_MODE?: string;
+  };
 };
 
 const ZIP_PRESETS = [
@@ -351,8 +356,8 @@ export default function ShippingTaxjarConsole({
           WooCommerce Store Readiness &amp; 1-Click Auto-Provision
         </h3>
         <p className="mt-1 text-[11px] text-slate-700">
-          Read-only audit first. Auto-configure requires explicit confirmation and never flips{" "}
-          <code className="text-slate-900">DOWNSTREAM_MUTATIONS</code> / ledger modes.
+          Read-only audit first. Auto-configure requires explicit confirmation and never flips
+          downstream mutation or ledger mode flags.
         </p>
         <div className="mt-3 flex flex-wrap items-center gap-2">
           <ActionGuideTooltip
@@ -433,6 +438,21 @@ export default function ShippingTaxjarConsole({
               </li>
             ))}
           </ul>
+        ) : null}
+        {provision?.erpLocksIntact ? (
+          <p
+            className="mt-3 text-[10px] text-slate-700"
+            data-testid={`${testIdPrefix}-erp-locks-intact`}
+            title={`DOWNSTREAM_MUTATIONS=${provision.erpLocksIntact.DOWNSTREAM_MUTATIONS ?? "false"}; WOO_LEDGER_MODE=${provision.erpLocksIntact.WOO_LEDGER_MODE ?? "log"}; QBO_LEDGER_MODE=${provision.erpLocksIntact.QBO_LEDGER_MODE ?? "log"}; CLOVER_LEDGER_MODE=${provision.erpLocksIntact.CLOVER_LEDGER_MODE ?? "log"}`}
+          >
+            ERP locks intact · Downstream mutations{" "}
+            {(provision.erpLocksIntact.DOWNSTREAM_MUTATIONS ?? "false") === "true"
+              ? "on"
+              : "off"}{" "}
+            · Woo ledger {provision.erpLocksIntact.WOO_LEDGER_MODE ?? "log"} · QBO
+            ledger {provision.erpLocksIntact.QBO_LEDGER_MODE ?? "log"} · Clover
+            ledger {provision.erpLocksIntact.CLOVER_LEDGER_MODE ?? "log"}
+          </p>
         ) : null}
       </div>
 

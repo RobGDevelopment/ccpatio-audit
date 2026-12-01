@@ -5,6 +5,7 @@ import { X } from "lucide-react";
 import { useEmbedSession } from "@/components/embed/EmbedSessionProvider";
 import {
   buildWooDiagnosticReportAction,
+  getEnvGuardrailsBadgeAction,
   getExecutiveStackHealthAction,
   resetKatanaBucketAndSyncAction,
   runKatanaSyncNowAction,
@@ -19,6 +20,7 @@ import {
   QBO_OAUTH_COMPLETE_MESSAGE_TYPE,
   QBO_OAUTH_RESULT_MESSAGE_TYPE,
 } from "@/server/integrations/qbo/oauth";
+import type { WooTargetEnvironment } from "@/server/pipeline/ledger-mode";
 
 const LAMP_CLASS: Record<StackLampStatus, string> = {
   Healthy: "bg-emerald-50 text-emerald-900 border border-emerald-300",
@@ -58,19 +60,42 @@ export default function ExecutiveStackHealthStrip({
   const [busy, setBusy] = useState<string | null>(null);
   const [busyLabel, setBusyLabel] = useState<string | null>(null);
   const [openLayer, setOpenLayer] = useState<StackLayerPill["id"] | null>(null);
+  const [envBadge, setEnvBadge] = useState<{
+    hubEnvironment: string;
+    wooActiveHost: string | null;
+    wooTargetEnvironment: WooTargetEnvironment;
+    downstreamMutationsRaw: string;
+    wooLedgerMode: string;
+    qboLedgerMode: string;
+    cloverLedgerMode: string;
+  } | null>(null);
 
   const refresh = useCallback(async (force = false) => {
     setLoading(true);
     try {
-      const res = await getExecutiveStackHealthAction(
-        embedToken,
-        force ? { force: true } : undefined,
-      );
+      const [res, badgeRes] = await Promise.all([
+        getExecutiveStackHealthAction(
+          embedToken,
+          force ? { force: true } : undefined,
+        ),
+        getEnvGuardrailsBadgeAction(embedToken),
+      ]);
       if (res.ok) {
         setLayers(res.health.layers);
       } else {
         onToast(res.error);
         setLayers(probeFailedStackLayers());
+      }
+      if (badgeRes.ok) {
+        setEnvBadge({
+          hubEnvironment: badgeRes.badge.hubEnvironment,
+          wooActiveHost: badgeRes.badge.wooActiveHost,
+          wooTargetEnvironment: badgeRes.badge.wooTargetEnvironment,
+          downstreamMutationsRaw: badgeRes.badge.downstreamMutationsRaw,
+          wooLedgerMode: badgeRes.badge.wooLedgerMode,
+          qboLedgerMode: badgeRes.badge.qboLedgerMode,
+          cloverLedgerMode: badgeRes.badge.cloverLedgerMode,
+        });
       }
     } catch (err) {
       onToast(err instanceof Error ? err.message : "Stack health probe failed");
@@ -194,6 +219,48 @@ export default function ExecutiveStackHealthStrip({
 
   return (
     <div className="mb-4">
+      {envBadge ? (
+        <div
+          className="mb-2 flex flex-wrap gap-1.5"
+          data-testid="stack-env-guardrails-badge"
+        >
+          <span className="rounded-full border border-slate-300 bg-white px-2 py-0.5 text-[10px] font-semibold text-slate-800">
+            Hub · {envBadge.hubEnvironment}
+          </span>
+          <span
+            className="rounded-full border border-slate-300 bg-white px-2 py-0.5 text-[10px] font-semibold text-slate-800"
+            data-woo-environment={envBadge.wooTargetEnvironment}
+          >
+            Woo · {envBadge.wooTargetEnvironment}
+            {envBadge.wooActiveHost ? ` · ${envBadge.wooActiveHost}` : ""}
+          </span>
+          <span
+            className="rounded-full border border-slate-300 bg-white px-2 py-0.5 text-[10px] font-semibold text-slate-800"
+            title={`DOWNSTREAM_MUTATIONS=${envBadge.downstreamMutationsRaw}`}
+          >
+            Downstream mutations ·{" "}
+            {envBadge.downstreamMutationsRaw === "true" ? "on" : "off"}
+          </span>
+          <span
+            className="rounded-full border border-slate-300 bg-white px-2 py-0.5 text-[10px] font-semibold text-slate-800"
+            title={`WOO_LEDGER_MODE=${envBadge.wooLedgerMode}`}
+          >
+            Woo ledger · {envBadge.wooLedgerMode}
+          </span>
+          <span
+            className="rounded-full border border-slate-300 bg-white px-2 py-0.5 text-[10px] font-semibold text-slate-800"
+            title={`QBO_LEDGER_MODE=${envBadge.qboLedgerMode}`}
+          >
+            QBO ledger · {envBadge.qboLedgerMode}
+          </span>
+          <span
+            className="rounded-full border border-slate-300 bg-white px-2 py-0.5 text-[10px] font-semibold text-slate-800"
+            title={`CLOVER_LEDGER_MODE=${envBadge.cloverLedgerMode}`}
+          >
+            Clover ledger · {envBadge.cloverLedgerMode}
+          </span>
+        </div>
+      ) : null}
       {/* ───── Compact pill bar ───── */}
       <div
         className="flex flex-nowrap gap-1.5 overflow-x-auto pb-1"

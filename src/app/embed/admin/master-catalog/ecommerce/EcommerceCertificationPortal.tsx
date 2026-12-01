@@ -139,6 +139,14 @@ import { storefrontMissingFreightDims } from "@/server/ecommerce/freight-dims-ce
 import FreightDimsCensusPanel from "./FreightDimsCensusPanel";
 import PortalEmptyState from "./PortalEmptyState";
 import OrdersFulfillmentWorkspace from "./OrdersFulfillmentWorkspace";
+import { PreflightSummaryModal } from "./SystemHealthDrawer";
+import {
+  buildMutationPreflightSummary,
+  classifyWooTargetEnvironment,
+  type MutationPreflightSummary,
+  type WooTargetEnvironment,
+} from "@/server/pipeline/ledger-mode";
+import { sanitizeSyncPortalError } from "@/server/ecommerce/portal-action-errors";
 
 type PortalTab = "products" | "finishes" | "intake" | "needs_review" | "sync";
 type CatalogSubTab = "products" | "finishes" | "needs_review";
@@ -915,6 +923,16 @@ export default function EcommerceCertificationPortal({
     null,
   );
   const [stagingNote, setStagingNote] = useState<string | null>(null);
+  const [pushPreflight, setPushPreflight] = useState<{
+    kind: "swatches_scales" | "certified_catalog" | "family_sku";
+    family?: WebsiteFamilyCard;
+    sku?: string;
+  } | null>(null);
+  const [pushPreflightSummary, setPushPreflightSummary] =
+    useState<MutationPreflightSummary | null>(null);
+  const [pushDestination, setPushDestination] =
+    useState<WooTargetEnvironment>("Staging");
+  const [pushTypedConfirmation, setPushTypedConfirmation] = useState("");
   const [lightboxAsset, setLightboxAsset] = useState<FinishAssetView | null>(null);
   const [productLightbox, setProductLightbox] = useState<{
     sku: string;
@@ -2537,36 +2555,27 @@ export default function EcommerceCertificationPortal({
                     onToast(`Cannot sync ${family.familyTitle} — no child SKUs.`);
                     return;
                   }
-                  setSyncingFamilyKey(family.familyKey);
-                  setFamilyActionBanner({
-                    tone: "ok",
-                    text: `Syncing ${family.familyTitle} to WooCommerce…`,
-                  });
-                  try {
-                    const res = await runPortalStagingPush({
-                      kind: "certified_catalog",
-                      mode: "sku",
-                      sku,
-                      confirmLiveCatalogPush: true,
-                      overwrite_legacy_media: true,
-                      embedToken,
-                    });
-                    const msg = res.ok
-                      ? `Family sync ${res.simulated ? "simulated" : "queued"} · ${family.familyTitle}`
-                      : res.error;
-                    setFamilyActionBanner({
-                      tone: res.ok ? "ok" : "error",
-                      text: msg,
-                    });
-                    onToast(msg);
-                  } catch (err) {
-                    const msg =
-                      err instanceof Error ? err.message : "Family sync failed";
-                    setFamilyActionBanner({ tone: "error", text: msg });
-                    onToast(msg);
-                  } finally {
-                    setSyncingFamilyKey(null);
-                  }
+                  const activeHost =
+                    wooConnConfig?.host ||
+                    (wooProbe.state === "ok" ? wooProbe.host : null);
+                  const env = classifyWooTargetEnvironment(activeHost);
+                  setPushDestination(env === "Unknown" ? "Staging" : env);
+                  setPushTypedConfirmation("");
+                  setPushPreflight({ kind: "family_sku", family, sku });
+                  setPushPreflightSummary(
+                    buildMutationPreflightSummary({
+                      kind: "bulk_sync",
+                      affectedCount: family.children.length || 1,
+                      sampleIds: family.children
+                        .map((c) => c.globalSku)
+                        .filter(Boolean)
+                        .slice(0, 8),
+                      activeHost,
+                      destinations: [
+                        `WooCommerce family sync · ${family.familyTitle}`,
+                      ],
+                    }),
+                  );
                 }}
               />
             ) : productRows.length === 0 ? (
@@ -3775,53 +3784,27 @@ export default function EcommerceCertificationPortal({
                     type="button"
                     data-testid="push-swatches-staging"
                     disabled={stagingBusy !== null}
-                    onClick={async () => {
-                      setStagingBusy("swatches_scales");
-                      let cursor: number | null = 0;
-                      let lastOk: Awaited<ReturnType<typeof runPortalStagingPush>> | null =
-                        null;
-                      let wrote = 0;
-                      while (cursor != null) {
-                        const res = await runPortalStagingPush({
-                          kind: "swatches_scales",
-                          mode: "finishes",
-                          confirmLiveCatalogPush: true,
-                          overwrite_legacy_media: true,
-                          embedToken,
-                          cursor,
-                          limit: 15,
-                        });
-                        lastOk = res;
-                        if (!res.ok) {
-                          setStagingBusy(null);
-                          onToast(res.error);
-                          return;
-                        }
-                        wrote += res.summary.updatedWooProductIds ?? 0;
-                        if (res.summary.finishesMessage) {
-                          setStagingNote(res.summary.finishesMessage);
-                        }
-                        cursor =
-                          typeof res.summary.nextCursor === "number"
-                            ? res.summary.nextCursor
-                            : null;
-                      }
-                      setStagingBusy(null);
-                      const msg =
-                        lastOk?.ok && lastOk.summary.finishesMessage
-                          ? lastOk.summary.finishesMessage
-                          : lastOk?.ok && lastOk.simulated
-                            ? `Simulation OK · ${lastOk.guardrail} · finishes ${lastOk.readiness.finishes}/32`
-                            : `Live swatch push · ${wrote} FIN-* products · finishes ${lastOk?.ok ? lastOk.readiness.finishes : "?"}/32`;
-                      setStagingNote(msg);
-                      setDryRunJson(
-                        JSON.stringify(
-                          lastOk?.ok ? (lastOk.preview ?? lastOk) : lastOk,
-                          null,
-                          2,
-                        ),
+                    onClick={() => {
+                      const activeHost =
+                        wooConnConfig?.host ||
+                        (wooProbe.state === "ok" ? wooProbe.host : null);
+                      const env = classifyWooTargetEnvironment(activeHost);
+                      setPushDestination(env === "Unknown" ? "Staging" : env);
+                      setPushTypedConfirmation("");
+                      setPushPreflight({ kind: "swatches_scales" });
+                      setPushPreflightSummary(
+                        buildMutationPreflightSummary({
+                          kind: "staging_push",
+                          affectedCount: ECOMMERCE_32_FINISH_COUNT,
+                          sampleIds: ECOMMERCE_32_FINISHES.slice(0, 8).map(
+                            (f) => f.sku,
+                          ),
+                          activeHost,
+                          destinations: [
+                            "WooCommerce · 32 certified finishes / swatch scales",
+                          ],
+                        }),
                       );
-                      onToast(msg);
                     }}
                     className="rounded-xl border border-amber-300 bg-amber-50 border border-amber-300 px-3 py-1.5 text-xs font-semibold text-amber-950 disabled:opacity-50"
                   >
@@ -3841,62 +3824,29 @@ export default function EcommerceCertificationPortal({
                     type="button"
                     data-testid="push-catalog-staging"
                     disabled={stagingBusy !== null}
-                    onClick={async () => {
-                      setStagingBusy("certified_catalog");
-                      let cursor: number | null = 0;
-                      let lastOk: Awaited<ReturnType<typeof runPortalStagingPush>> | null = null;
-                      let totalFamilies = 0;
-                      let wrote = 0;
-                      while (cursor != null) {
-                        const completed = lastOk?.ok
-                          ? (lastOk.summary.completedFamilies ?? 0)
-                          : 0;
-                        const total = lastOk?.ok
-                          ? (lastOk.summary.totalFamilies ?? 0)
-                          : 0;
-                        if (total > 0) {
-                          setStagingNote(
-                            `Pushing certified families ${completed} / ${total}...`,
-                          );
-                        }
-                        const res = await runPortalStagingPush({
-                          kind: "certified_catalog",
-                          mode: "catalog",
-                          confirmLiveCatalogPush: true,
-                          overwrite_legacy_media: true,
-                          preserveWpImages: false,
-                          embedToken,
-                          cursor,
-                          limit: 8,
-                        });
-                        lastOk = res;
-                        if (!res.ok) {
-                          setStagingBusy(null);
-                          onToast(res.error);
-                          return;
-                        }
-                        totalFamilies = res.summary.totalFamilies ?? totalFamilies;
-                        wrote += res.summary.updatedWooProductIds ?? 0;
-                        cursor =
-                          typeof res.summary.nextCursor === "number"
-                            ? res.summary.nextCursor
-                            : null;
-                        setStagingNote(
-                          `Pushing certified families ${res.summary.completedFamilies ?? 0} / ${res.summary.totalFamilies ?? totalFamilies}...`,
-                        );
-                      }
-                      setStagingBusy(null);
-                      const summary = lastOk?.ok
-                        ? ` · ${lastOk.summary.totalFamilies ?? totalFamilies} families · ${lastOk.summary.mutationMode} · wrote ${wrote} woo ids`
-                        : "";
-                      const msg = lastOk?.ok
-                        ? lastOk.simulated
-                          ? `Simulation OK · ${lastOk.guardrail}${summary}`
-                          : `Live certified catalog push complete${summary}`
-                        : "Catalog push failed";
-                      setStagingNote(msg);
-                      setDryRunJson(JSON.stringify(lastOk?.ok ? lastOk.preview ?? lastOk : lastOk, null, 2));
-                      onToast(msg);
+                    onClick={() => {
+                      const activeHost =
+                        wooConnConfig?.host ||
+                        (wooProbe.state === "ok" ? wooProbe.host : null);
+                      const env = classifyWooTargetEnvironment(activeHost);
+                      const certified = listings.filter((l) => l.miaApproved);
+                      setPushDestination(env === "Unknown" ? "Staging" : env);
+                      setPushTypedConfirmation("");
+                      setPushPreflight({ kind: "certified_catalog" });
+                      setPushPreflightSummary(
+                        buildMutationPreflightSummary({
+                          kind: "certified_catalog_push",
+                          affectedCount: certified.length || approvedShown,
+                          sampleIds: certified
+                            .map((l) => l.globalSku)
+                            .filter(Boolean)
+                            .slice(0, 8),
+                          activeHost,
+                          destinations: [
+                            "WooCommerce · Mia-approved certified catalog",
+                          ],
+                        }),
+                      );
                     }}
                     className="rounded-xl border border-amber-300 bg-amber-50 border border-amber-300 px-3 py-1.5 text-xs font-semibold text-amber-950 disabled:opacity-50"
                   >
@@ -4144,6 +4094,176 @@ export default function EcommerceCertificationPortal({
           isProductPhoto
         />
       ) : null}
+
+      <PreflightSummaryModal
+        open={Boolean(pushPreflight && pushPreflightSummary)}
+        summary={pushPreflightSummary}
+        selectedDestination={pushDestination}
+        onDestinationChange={setPushDestination}
+        typedConfirmation={pushTypedConfirmation}
+        onTypedConfirmationChange={setPushTypedConfirmation}
+        requireTargetLock
+        confirmLabel="Confirm Push"
+        busy={stagingBusy !== null || syncingFamilyKey !== null}
+        onCancel={() => {
+          setPushPreflight(null);
+          setPushPreflightSummary(null);
+        }}
+        onConfirm={() => {
+          void (async () => {
+            if (!pushPreflight) return;
+            const destination = pushDestination;
+            const typed = pushTypedConfirmation;
+            const intent = pushPreflight;
+            setPushPreflight(null);
+            setPushPreflightSummary(null);
+
+            if (intent.kind === "family_sku" && intent.family && intent.sku) {
+              setSyncingFamilyKey(intent.family.familyKey);
+              setFamilyActionBanner({
+                tone: "ok",
+                text: `Syncing ${intent.family.familyTitle} to WooCommerce…`,
+              });
+              try {
+                const res = await runPortalStagingPush({
+                  kind: "certified_catalog",
+                  mode: "sku",
+                  sku: intent.sku,
+                  confirmLiveCatalogPush: true,
+                  confirmPreflight: true,
+                  selectedDestination: destination,
+                  typedEnvironmentConfirmation: typed,
+                  overwrite_legacy_media: true,
+                  embedToken,
+                });
+                const msg = res.ok
+                  ? `Family sync ${res.simulated ? "simulated" : "queued"} · ${intent.family.familyTitle}`
+                  : sanitizeSyncPortalError(res.error);
+                setFamilyActionBanner({
+                  tone: res.ok ? "ok" : "error",
+                  text: msg,
+                });
+                onToast(msg);
+              } catch (err) {
+                const msg = sanitizeSyncPortalError(err);
+                setFamilyActionBanner({ tone: "error", text: msg });
+                onToast(msg);
+              } finally {
+                setSyncingFamilyKey(null);
+              }
+              return;
+            }
+
+            if (intent.kind === "swatches_scales") {
+              setStagingBusy("swatches_scales");
+              let cursor: number | null = 0;
+              let lastOk: Awaited<ReturnType<typeof runPortalStagingPush>> | null =
+                null;
+              let wrote = 0;
+              while (cursor != null) {
+                const res = await runPortalStagingPush({
+                  kind: "swatches_scales",
+                  mode: "finishes",
+                  confirmLiveCatalogPush: true,
+                  confirmPreflight: true,
+                  selectedDestination: destination,
+                  typedEnvironmentConfirmation: typed,
+                  overwrite_legacy_media: true,
+                  embedToken,
+                  cursor,
+                  limit: 15,
+                });
+                lastOk = res;
+                if (!res.ok) {
+                  setStagingBusy(null);
+                  onToast(sanitizeSyncPortalError(res.error));
+                  return;
+                }
+                wrote += res.summary.updatedWooProductIds ?? 0;
+                if (res.summary.finishesMessage) {
+                  setStagingNote(res.summary.finishesMessage);
+                }
+                cursor =
+                  typeof res.summary.nextCursor === "number"
+                    ? res.summary.nextCursor
+                    : null;
+              }
+              setStagingBusy(null);
+              const msg =
+                lastOk?.ok && lastOk.summary.finishesMessage
+                  ? lastOk.summary.finishesMessage
+                  : lastOk?.ok && lastOk.simulated
+                    ? `Simulation OK · ${lastOk.guardrail} · finishes ${lastOk.readiness.finishes}/32`
+                    : `Live swatch push · ${wrote} FIN-* products · finishes ${lastOk?.ok ? lastOk.readiness.finishes : "?"}/32`;
+              setStagingNote(msg);
+              setDryRunJson(
+                JSON.stringify(
+                  lastOk?.ok ? (lastOk.preview ?? lastOk) : lastOk,
+                  null,
+                  2,
+                ),
+              );
+              onToast(msg);
+              return;
+            }
+
+            setStagingBusy("certified_catalog");
+            let cursor: number | null = 0;
+            let lastOk: Awaited<ReturnType<typeof runPortalStagingPush>> | null =
+              null;
+            let totalFamilies = 0;
+            let wrote = 0;
+            while (cursor != null) {
+              const res = await runPortalStagingPush({
+                kind: "certified_catalog",
+                mode: "catalog",
+                confirmLiveCatalogPush: true,
+                confirmPreflight: true,
+                selectedDestination: destination,
+                typedEnvironmentConfirmation: typed,
+                overwrite_legacy_media: true,
+                preserveWpImages: false,
+                embedToken,
+                cursor,
+                limit: 8,
+              });
+              lastOk = res;
+              if (!res.ok) {
+                setStagingBusy(null);
+                onToast(sanitizeSyncPortalError(res.error));
+                return;
+              }
+              totalFamilies = res.summary.totalFamilies ?? totalFamilies;
+              wrote += res.summary.updatedWooProductIds ?? 0;
+              cursor =
+                typeof res.summary.nextCursor === "number"
+                  ? res.summary.nextCursor
+                  : null;
+              setStagingNote(
+                `Pushing certified families ${res.summary.completedFamilies ?? 0} / ${res.summary.totalFamilies ?? totalFamilies}...`,
+              );
+            }
+            setStagingBusy(null);
+            const summary = lastOk?.ok
+              ? ` · ${lastOk.summary.totalFamilies ?? totalFamilies} families · ${lastOk.summary.mutationMode} · wrote ${wrote} woo ids`
+              : "";
+            const msg = lastOk?.ok
+              ? lastOk.simulated
+                ? `Simulation OK · ${lastOk.guardrail}${summary}`
+                : `Live certified catalog push complete${summary}`
+              : "Catalog push failed";
+            setStagingNote(msg);
+            setDryRunJson(
+              JSON.stringify(
+                lastOk?.ok ? lastOk.preview ?? lastOk : lastOk,
+                null,
+                2,
+              ),
+            );
+            onToast(msg);
+          })();
+        }}
+      />
     </div>
   );
 }

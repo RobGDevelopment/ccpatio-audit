@@ -1,25 +1,21 @@
-{
-  "phase_id": "ops-workspace-ia-empty-states",
-  "phase": "ops-workspace-ia-empty-states",
+﻿{
+  "phase": "env-guardrails-preflight-rollback",
   "status": "authorized",
-  "mode": "edit",
-  "base_ref": "HEAD",
-  "target_test": "npx vitest run tests/embed-copy-guard.test.ts",
-  "expected_blast_radius": 19,
   "allowed_files": [
-    ".cursor/phase.lock",
-    ".cursor/aar.json",
-    ".cursor/session-stamp.json",
-    "BUILD_PLAN.md",
-    "src/app/embed/admin/master-catalog",
-    "src/app/embed/orders",
-    "src/app/embed/order-desk",
     "src/app/embed/layout.tsx",
-    "src/server/ecommerce/two-tab-portal.ts",
-    "src/server/ecommerce/phase1-portal.ts",
-    "tests/e2e",
-    "tests/embed-copy-guard.test.ts",
-    "docs/sop/OPS_WORKSPACE_VIEWS.md",
-    "docs/data_sheets/E-Commerce - Website Product Info - Website Products.pdf"
+    "src/app/embed/admin/master-catalog/ecommerce/ExecutiveStackHealthStrip.tsx",
+    "src/app/embed/admin/master-catalog/ecommerce/SystemHealthDrawer.tsx",
+    "src/app/embed/admin/master-catalog/ecommerce/EcommerceCertificationPortal.tsx",
+    "src/app/embed/admin/master-catalog/actions.ts",
+    "src/server/ecommerce/executive-stack-health.ts",
+    "src/server/ecommerce/portal-action-errors.ts",
+    "src/server/ecommerce/woo-store-provisioner.ts",
+    "src/server/pipeline/ledger-mode.ts",
+    "src/components/shipping/ShippingTaxjarConsole.tsx",
+    "tests/ledger-mode.test.ts",
+    "tests/woo-static-guards.test.ts",
+    "tests/env.test.ts",
+    "tests/**/preflight*.test.ts",
+    "docs/sop/ENV_AND_PREFLIGHT.md"
   ]
 }
