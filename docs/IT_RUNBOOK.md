@@ -250,3 +250,102 @@ Suggested SO payload fields: customer identity, idempotency key, `sales_order_ro
 2. Rotate the named credential or fix the Quarantine row.
 3. Retry the Inngest run.
 4. Escalate to a developer only if Retry still fails with a **payload / schema** error after credentials are confirmed good.
+
+---
+
+## 10. Naming & schema standards (Phase F guards)
+
+Use these conventions for every new product. Vitest locks them in `tests/intake-naming.test.ts`.
+
+### SKU mint patterns
+
+| Prefix | Use | Example |
+|--------|-----|---------|
+| `FIN-*` | Finished / storefront goods (Hub mint) | `FIN-FLY-LEF-ARM-SOF` |
+| `FAB-*` | Fabric / cushion swatches | `FAB-CAB-CLA` |
+| `PWD-*` | Powder coat finishes | `PWD-FANUC-GRAY` |
+| `DEC-*` / Dekton roster | Tabletop stone swatches | roster `dekton` category |
+| `JOB-{CLIENT}-{ITEM}(-Vn)` | Client / factory intake SKUs | `JOB-SMITH-CHAIR-V2` |
+| `RM-*` / `SA-*` / `3P-*` | Raw materials / sub-assemblies / third-party | see §6 |
+
+Reserved mint collisions: never mint finished goods under `RM-`, `PWD-`, `FAB-`, `ASM-`, `SA-`.
+
+### Finish / swatch fields
+
+| Surface | Hub category | Manifest key | Must not appear as |
+|---------|--------------|--------------|--------------------|
+| Cushion fabric | `fabric` | `fabric_sku` + `acf_fabric_swatches_json` | powder / Dekton copy |
+| Frame powder | `powder` | `powder_sku` + `acf_powder_swatches_json` | fabric material type |
+| Tabletop stone | `dekton` | `dekton_sku` + `acf_dekton_swatches_json` | fabric / powder labels |
+
+`filterSwatchesBySurfaceProfile` keeps profiles honest (e.g. Frame-only products do not ship fabric JSON).
+
+### 3D asset field map (`ecommerce_listings`)
+
+| Field | Meaning |
+|-------|---------|
+| `model_3d_glb_url` | Source GLB (Hub + Android) |
+| `model_3d_usdz_url` | Paired USDZ (iOS Quick Look) |
+| `model_3d_poster_url` | Still / poster |
+| `model_3d_material_slots` | Four slots: Frame Powder Coat, Cushion Fabric, Tabletop Stone (Dekton), Accent / Welt |
+
+Viewer: `/viewer/3d/[sku]` — orbit, scroll zoom, **R** resets framing.
+
+### Woo meta keys (Yardi / PrimeView W3D plugin)
+
+| Meta key | Role |
+|----------|------|
+| `_w3d_enabled` | Plugin on/off |
+| `_w3d_model_url` | Model URL (often `.obj` on live) |
+| `_w3d_model_type` | Format hint |
+| `_w3d_frame_material` | Frame mesh / material name |
+| `_w3d_swatch_material` | Cushion / fabric binding |
+| `_w3d_pillow_material` | Accent / welt binding |
+
+Storefront ACF manifests: `acf_fabric_swatches_json`, `acf_powder_swatches_json`, `acf_dekton_swatches_json`.
+
+---
+
+## 11. Operator Playbooks (one screen each)
+
+Cross-linked from **Training Hub** (`TrainingHub` → Hub Operator Playbooks) and **Sync & Health** Help. Prefer the dedicated SOP when one exists.
+
+### Add a product
+
+1. Open **Catalog & Swatches** (not Sync & Health).
+2. Create / mint a `FIN-*` (or add Size / Arm / Left / Right variation on an existing family).
+3. Fill MSRP, display dims, story, and surface profile.
+4. Attach fabric / powder / Dekton swatches only for categories that match the surface profile.
+5. Optional: upload 3D (see below) before promote.
+6. Promote to Live E-Commerce only after pre-flight — Hub never auto-publishes from CAD.
+
+### Upload 3D models
+
+→ Full guide: [`docs/sop/ADD_3D_MODEL.md`](./sop/ADD_3D_MODEL.md)
+
+Short path: product row → **+ Stage Media / 3D** → drop `.glb` → confirm four material slots → **Preview 3D / AR**. Press **R** (or Reset view) if zoom drifts into a wall/plane.
+
+### Run a test order
+
+→ [`docs/sop/TEST_ORDER_PLAYBOOK.md`](./sop/TEST_ORDER_PLAYBOOK.md)
+
+Confirm the environment badge (Hub / Woo Staging|Production / ledger `log`|`live`) before checkout. Leave ledgers on **`log`** unless cutover is authorized.
+
+### Handle a failed sync
+
+→ [`docs/sop/FAILED_SYNC_PLAYBOOK.md`](./sop/FAILED_SYNC_PLAYBOOK.md)
+
+Read the Order · Ledger strip → fix the cause → Phase B pre-flight replay. **Retries do not create duplicates. Paid orders are never deleted.** There is no `/api/admin/redrive`.
+
+### Environment badge & pre-flight checklist
+
+→ [`docs/sop/ENV_AND_PREFLIGHT.md`](./sop/ENV_AND_PREFLIGHT.md)
+
+| Chip / state | Means |
+|--------------|--------|
+| `Woo · not configured` | No Woo host in env — **not** a ledger mode |
+| `Woo ledger · log` / `live` | Configured lane mode (fail-closed unset → `log`) |
+| Stack pill `Probe Failed` / `HTTP 500` | Live probe error — **not** “Not configured” |
+| Pre-flight modal | Counts, sample SKUs/orders, destinations, idempotency + rollback notes |
+
+Never flip `DOWNSTREAM_MUTATIONS` or `*_LEDGER_MODE` from the UI.

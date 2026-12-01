@@ -1,7 +1,15 @@
 "use client";
 
-import React, { Suspense, useEffect, useMemo, useState } from "react";
-import { Canvas } from "@react-three/fiber";
+import React, {
+  Suspense,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { Canvas, useThree } from "@react-three/fiber";
 import {
   ContactShadows,
   Environment,
@@ -9,6 +17,7 @@ import {
   useGLTF,
   Center,
 } from "@react-three/drei";
+import type { OrbitControls as OrbitControlsImpl } from "three-stdlib";
 import * as THREE from "three";
 
 export type ViewerSwatchSelection = {
@@ -38,6 +47,15 @@ type Props = {
   swatches?: ViewerSwatchSelection;
   className?: string;
   autoRotate?: boolean;
+};
+
+type CameraPose = {
+  position: THREE.Vector3;
+  target: THREE.Vector3;
+  near: number;
+  far: number;
+  minDistance: number;
+  maxDistance: number;
 };
 
 const SLOT_PBR: Record<
@@ -152,16 +170,131 @@ function applySlotMaterials(
   });
 }
 
+/** Compute a full-product framing pose from world-space bounds (meters). */
+function computeFitPose(
+  root: THREE.Object3D,
+  camera: THREE.PerspectiveCamera,
+): CameraPose | null {
+  const box = new THREE.Box3().setFromObject(root);
+  if (box.isEmpty()) return null;
+
+  const size = box.getSize(new THREE.Vector3());
+  const center = box.getCenter(new THREE.Vector3());
+  const maxDim = Math.max(size.x, size.y, size.z, 0.08);
+  const fov = (camera.fov * Math.PI) / 180;
+  // Fit the longest axis with padding so walls/planes are not clipped at rest.
+  const fitDist = (maxDim * 0.72) / Math.tan(fov / 2);
+  const dist = Math.max(fitDist * 1.65, maxDim * 1.8);
+
+  const near = Math.max(maxDim / 250, 0.001);
+  const far = Math.max(maxDim * 80, dist * 12, 80);
+  // Keep zoom from diving into cushions / back planes; still allow close inspection.
+  const minDistance = Math.max(maxDim * 0.95, 0.35);
+  const maxDistance = Math.max(maxDim * 14, dist * 2.4);
+
+  const position = new THREE.Vector3(
+    center.x + dist * 0.7,
+    center.y + dist * 0.38,
+    center.z + dist * 0.82,
+  );
+
+  return { position, target: center.clone(), near, far, minDistance, maxDistance };
+}
+
+function applyPose(
+  camera: THREE.PerspectiveCamera,
+  controls: OrbitControlsImpl | null | undefined,
+  pose: CameraPose,
+) {
+  camera.near = pose.near;
+  camera.far = pose.far;
+  camera.position.copy(pose.position);
+  camera.updateProjectionMatrix();
+  if (controls) {
+    controls.target.copy(pose.target);
+    controls.minDistance = pose.minDistance;
+    controls.maxDistance = pose.maxDistance;
+    controls.update();
+  }
+}
+
+function CameraFitController({
+  root,
+  controlsRef,
+  resetRef,
+}: {
+  root: THREE.Object3D | null;
+  controlsRef: React.MutableRefObject<OrbitControlsImpl | null>;
+  resetRef: React.MutableRefObject<(() => void) | null>;
+}) {
+  const camera = useThree((s) => s.camera);
+  const poseRef = useRef<CameraPose | null>(null);
+
+  const fit = useCallback(() => {
+    if (!root) return;
+    const perspective = camera as THREE.PerspectiveCamera;
+    if (!perspective.isPerspectiveCamera) return;
+    // Wait a frame so <Center> has applied its offset.
+    root.updateWorldMatrix(true, true);
+    const pose = computeFitPose(root, perspective);
+    if (!pose) return;
+    poseRef.current = pose;
+    applyPose(perspective, controlsRef.current, pose);
+  }, [root, camera, controlsRef]);
+
+  const reset = useCallback(() => {
+    const pose = poseRef.current;
+    if (!pose) {
+      fit();
+      return;
+    }
+    applyPose(camera as THREE.PerspectiveCamera, controlsRef.current, pose);
+  }, [camera, controlsRef, fit]);
+
+  useLayoutEffect(() => {
+    const id = requestAnimationFrame(() => fit());
+    return () => cancelAnimationFrame(id);
+  }, [fit]);
+
+  useEffect(() => {
+    resetRef.current = reset;
+    return () => {
+      resetRef.current = null;
+    };
+  }, [reset, resetRef]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "r" || e.key === "R") {
+        const tag = (e.target as HTMLElement | null)?.tagName;
+        if (tag === "INPUT" || tag === "TEXTAREA") return;
+        e.preventDefault();
+        reset();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [reset]);
+
+  return null;
+}
+
 function ProductModel({
   url,
   slots,
   swatches,
+  controlsRef,
+  resetRef,
 }: {
   url: string;
   slots: ViewerMaterialSlot[];
   swatches: ViewerSwatchSelection;
+  controlsRef: React.MutableRefObject<OrbitControlsImpl | null>;
+  resetRef: React.MutableRefObject<(() => void) | null>;
 }) {
   const gltf = useGLTF(url, true, true);
+  const wrapperRef = useRef<THREE.Group>(null);
+  const [framedRoot, setFramedRoot] = useState<THREE.Object3D | null>(null);
 
   useEffect(() => {
     applySlotMaterials(gltf.scene, slots, swatches);
@@ -173,10 +306,25 @@ function ProductModel({
     };
   }, [url]);
 
+  useLayoutEffect(() => {
+    // After Center mounts, the wrapper holds the world-space framed product.
+    const id = requestAnimationFrame(() => {
+      setFramedRoot(wrapperRef.current);
+    });
+    return () => cancelAnimationFrame(id);
+  }, [gltf.scene]);
+
   return (
-    <Center>
-      <primitive object={gltf.scene} />
-    </Center>
+    <group ref={wrapperRef}>
+      <Center>
+        <primitive object={gltf.scene} />
+      </Center>
+      <CameraFitController
+        root={framedRoot}
+        controlsRef={controlsRef}
+        resetRef={resetRef}
+      />
+    </group>
   );
 }
 
@@ -186,7 +334,9 @@ function buildArHref(opts: {
 }): { href: string; label: string } | null {
   if (typeof navigator === "undefined") return null;
   const ua = navigator.userAgent || "";
-  const isIOS = /iPad|iPhone|iPod/.test(ua) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  const isIOS =
+    /iPad|iPhone|iPod/.test(ua) ||
+    (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
   const isAndroid = /Android/i.test(ua);
   if (isIOS && opts.usdzUrl) {
     return { href: opts.usdzUrl, label: "View in AR (Quick Look)" };
@@ -215,6 +365,8 @@ export default function PhotorealisticProductViewer({
   autoRotate = true,
 }: Props) {
   const [contextLost, setContextLost] = useState(false);
+  const controlsRef = useRef<OrbitControlsImpl | null>(null);
+  const resetRef = useRef<(() => void) | null>(null);
   const ar = useMemo(
     () => buildArHref({ glbUrl, usdzUrl }),
     [glbUrl, usdzUrl],
@@ -251,7 +403,7 @@ export default function PhotorealisticProductViewer({
           toneMappingExposure: 1.05,
           powerPreference: "high-performance",
         }}
-        camera={{ position: [2.4, 1.6, 2.8], fov: 40, near: 0.01, far: 100 }}
+        camera={{ position: [2.4, 1.6, 2.8], fov: 40, near: 0.01, far: 200 }}
         onCreated={({ gl }) => {
           gl.domElement.addEventListener(
             "webglcontextlost",
@@ -275,29 +427,49 @@ export default function PhotorealisticProductViewer({
         <Suspense fallback={null}>
           {/* Studio / outdoor HDRI environment for PBR reflections */}
           <Environment preset="park" background={false} environmentIntensity={0.85} />
-          <ProductModel url={glbUrl} slots={materialSlots} swatches={swatches} />
+          <ProductModel
+            url={glbUrl}
+            slots={materialSlots}
+            swatches={swatches}
+            controlsRef={controlsRef}
+            resetRef={resetRef}
+          />
           <ContactShadows
             position={[0, -0.001, 0]}
             opacity={0.45}
-            scale={12}
+            scale={16}
             blur={2.4}
-            far={4}
+            far={8}
           />
         </Suspense>
         <OrbitControls
+          ref={controlsRef}
           makeDefault
           enablePan={false}
-          minDistance={0.8}
-          maxDistance={8}
-          maxPolarAngle={Math.PI * 0.49}
+          // Defaults replaced by CameraFitController after mesh bounds resolve.
+          minDistance={0.5}
+          maxDistance={40}
+          zoomSpeed={0.72}
+          maxPolarAngle={Math.PI * 0.495}
           autoRotate={autoRotate}
           autoRotateSpeed={0.55}
-          target={[0, 0.35, 0]}
+          target={[0, 0, 0]}
         />
       </Canvas>
 
-      <div className="pointer-events-none absolute bottom-3 left-3 rounded bg-black/45 px-2 py-1 text-[10px] text-white/90 backdrop-blur-sm">
-        Drag to orbit · Scroll to zoom · 360°
+      <div className="pointer-events-none absolute bottom-3 left-3 flex flex-wrap items-center gap-2">
+        <span className="rounded bg-black/45 px-2 py-1 text-[10px] text-white/90 backdrop-blur-sm">
+          Drag to orbit · Scroll to zoom · R reset
+        </span>
+        <button
+          type="button"
+          data-testid="viewer-camera-reset"
+          className="pointer-events-auto rounded bg-slate-900/85 px-2.5 py-1 text-[10px] font-semibold text-white shadow backdrop-blur hover:bg-slate-800"
+          onClick={() => resetRef.current?.()}
+          title="Reset camera framing (R)"
+        >
+          Reset view [R]
+        </button>
       </div>
 
       {ar ? (

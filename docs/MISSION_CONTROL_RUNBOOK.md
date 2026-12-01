@@ -76,3 +76,29 @@ If you see these structural errors persisting in the Inbox:
 1. Do *not* continually press Retry.
 2. Leave the failed tasks in the Inbox (they are safely frozen).
 3. Await instructions or a patch deployment from the architectural team.
+
+---
+
+## 6. Hub Operator Playbooks & Health Clarity (Phase F)
+
+Shop-floor Katana training stays in the **Training Hub**. Catalog / Sync operators use these one-screen playbooks (also listed under Training Hub → **Hub Operator Playbooks** and Sync & Health Help):
+
+| Playbook | Doc |
+|----------|-----|
+| Add a product | [`docs/IT_RUNBOOK.md`](./IT_RUNBOOK.md) §11 |
+| Upload 3D models | [`docs/sop/ADD_3D_MODEL.md`](./sop/ADD_3D_MODEL.md) |
+| Run a test order | [`docs/sop/TEST_ORDER_PLAYBOOK.md`](./sop/TEST_ORDER_PLAYBOOK.md) |
+| Handle a failed sync | [`docs/sop/FAILED_SYNC_PLAYBOOK.md`](./sop/FAILED_SYNC_PLAYBOOK.md) |
+| Environment badge & pre-flight | [`docs/sop/ENV_AND_PREFLIGHT.md`](./sop/ENV_AND_PREFLIGHT.md) |
+| Naming / schema standards | [`docs/IT_RUNBOOK.md`](./IT_RUNBOOK.md) §10 |
+
+### Status badge wording (do not conflate)
+
+| You see | It means | It does **not** mean |
+|---------|----------|----------------------|
+| `Woo · not configured` | No Woo host configured on the Hub | A ledger lane in `log` mode |
+| `Woo ledger · log` / `QBO ledger · live` | Explicit lane mode (unset → `log`) | Missing credentials / “Not configured” |
+| Stack / Woo probe `HTTP 500` or `Probe Failed` | Live stack probe returned an error | Environment simply not wired |
+| `Connected · {host}` | Probe succeeded | Permission to flip modes |
+
+Pre-flight before every bulk sync, staging push, or live order replay. Paid orders are never deleted; ledger failures retry.

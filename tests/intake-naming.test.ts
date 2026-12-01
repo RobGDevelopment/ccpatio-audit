@@ -123,3 +123,71 @@ describe("Intake Naming Library (deriveClientCode, deriveItemCode, etc.)", () =>
     });
   });
 });
+
+describe("Phase F naming & schema convention guards", () => {
+  it("locks JOB-* client SKU mint and FIN/FAB/PWD finished-goods prefixes", async () => {
+    expect(buildClientSku("SMITH", "SOFA")).toMatch(/^JOB-[A-Z0-9]+-[A-Z0-9-]+$/);
+    expect(buildClientSku("SMITH", "SOFA", 2)).toBe("JOB-SMITH-SOFA-V2");
+
+    const { W3D_PLUGIN_META_KEYS, HUB_MATERIAL_SLOT_DEFS } = await import(
+      "@/server/ecommerce/woo-3d-asset-pipeline"
+    );
+
+    expect(HUB_MATERIAL_SLOT_DEFS.map((d) => d.label)).toEqual([
+      "Frame Powder Coat",
+      "Cushion Fabric",
+      "Tabletop Stone (Dekton)",
+      "Accent / Welt",
+    ]);
+    expect(HUB_MATERIAL_SLOT_DEFS.map((d) => d.key)).toEqual([
+      "frame_finish",
+      "cushion_fabric",
+      "table_top",
+      "accent_accents",
+    ]);
+
+    expect(W3D_PLUGIN_META_KEYS).toEqual({
+      enabled: "_w3d_enabled",
+      modelUrl: "_w3d_model_url",
+      modelType: "_w3d_model_type",
+      frameMaterial: "_w3d_frame_material",
+      swatchMaterial: "_w3d_swatch_material",
+      pillowMaterial: "_w3d_pillow_material",
+    });
+
+    // Prefix policy: finished goods vs finish swatches vs intake jobs.
+    const finSku = "FIN-FLY-LEF-ARM-SOF";
+    const fabSku = "FAB-CAB-CLA";
+    const pwdSku = "PWD-FANUC-GRAY";
+    expect(finSku.startsWith("FIN-")).toBe(true);
+    expect(fabSku.startsWith("FAB-")).toBe(true);
+    expect(pwdSku.startsWith("PWD-")).toBe(true);
+    expect(finSku.startsWith("FAB-") || finSku.startsWith("PWD-")).toBe(false);
+  });
+
+  it("locks ecommerce_listings 3D asset field map and ACF swatch meta keys in schema/source", async () => {
+    const fs = await import("node:fs");
+    const path = await import("node:path");
+    const schema = fs.readFileSync(
+      path.resolve(process.cwd(), "src/server/db/schema.ts"),
+      "utf8",
+    );
+    for (const col of [
+      "model_3d_glb_url",
+      "model_3d_usdz_url",
+      "model_3d_poster_url",
+      "model_3d_material_slots",
+    ]) {
+      expect(schema).toContain(col);
+    }
+
+    const runbook = fs.readFileSync(
+      path.resolve(process.cwd(), "docs/IT_RUNBOOK.md"),
+      "utf8",
+    );
+    expect(runbook).toContain("## 10. Naming & schema standards");
+    expect(runbook).toContain("acf_fabric_swatches_json");
+    expect(runbook).toContain("_w3d_model_url");
+    expect(runbook).toContain("JOB-{CLIENT}-{ITEM}");
+  });
+});

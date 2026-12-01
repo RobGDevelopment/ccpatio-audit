@@ -3,10 +3,10 @@
 | Field | Value |
 | --- | --- |
 | Program ID | `institutional-ops-workspace-hardening` |
-| Status | **Plan only** — not an authorization to edit application code |
+| Status | **Phases A–E shipped** · Phase F (`schemas-health-playbooks`) **in progress** under `.cursor/phase.lock` |
 | Binding truth | `FINAL_INTEGRATION_ROADMAP.md` (overrides legacy bans); blueprint remains binding where roadmap is silent |
 | Stack ground truth | Next.js 16.3.2 · App Router · Drizzle · Supabase SSR · Inngest · Tailwind 4 (`PROJECT_STATE.md`) |
-| Current phase.lock | `storefront-listing-modal-fix` — **must be replaced** before any phase below may edit files |
+| Current phase.lock | `schemas-health-playbooks` — explicit `allowed_files` only (no globs); `base_ref: HEAD` |
 | Overall blast radius | High (UI shell + env badges + 3D pipeline + shipping + ledger UX). Data mutations stay fail-closed. |
 
 ---
@@ -310,9 +310,9 @@ docs/sop/TEST_ORDER_PLAYBOOK.md
 | Field | Value |
 | --- | --- |
 | Phase ID | `schemas-health-playbooks` |
-| Intent | Long-term maintainability: naming/schema consistency, automated health/regression, short operator playbooks |
-| Target test | `npm run typecheck` + `npm run qa:phase0-unit` + docs presence checks / embed-copy-guard |
-| Blast radius | 4 (docs + CI wiring + naming guards; minimal app code) |
+| Intent | Long-term maintainability: naming/schema consistency, automated health/regression, short operator playbooks; 3D viewer camera framing polish |
+| Target test | `npx vitest run tests/embed-copy-guard.test.ts tests/intake-naming.test.ts` (+ `npm run typecheck`, `npm run lint`, `npm run qa:lifecycle`) |
+| Blast radius | 9 (lock + viewer camera + Training Hub + runbooks + guards + plan/state) |
 
 #### Outcomes
 
@@ -325,25 +325,25 @@ docs/sop/TEST_ORDER_PLAYBOOK.md
    - Handle a failed sync
    - Environment badge & pre-flight checklist
 4. Cross-link from Training Hub / Sync & Health “Help” to these SOPs.
+5. **3D viewer camera**: bounding-box fit, near/far, OrbitControls min/max + zoom sensitivity, **R** / Reset view on `/viewer/3d/[sku]`.
 
-#### Allowed files (proposed lock)
+#### Allowed files (authorized lock — explicit paths only)
 
 ```
-docs/sop/**
+.cursor/phase.lock
+src/components/viewer/PhotorealisticProductViewer.tsx
+src/components/mission-control/TrainingHub.tsx
 docs/IT_RUNBOOK.md
 docs/MISSION_CONTROL_RUNBOOK.md
-src/components/mission-control/TrainingHub.tsx
 tests/embed-copy-guard.test.ts
 tests/intake-naming.test.ts
-package.json
-.github/**
 BUILD_PLAN.md
 PROJECT_STATE.md
 ```
 
 #### Data protection
 
-- Documentation and CI only unless a naming guard requires a pure helper under existing PIM/SKU modules (then widen lock explicitly).
+- Documentation, guards, and viewer framing only. No mode flips. No schema DDL.
 - Refresh `PROJECT_STATE.md` if framework versions drift from `package.json`.
 
 #### Acceptance

@@ -686,6 +686,68 @@ export function TrainingHub() {
         )}
       </div>
 
+      {/* Hub / Sync & Health operator playbooks (Phase F) */}
+      <section
+        className={card}
+        aria-label="Hub operator playbooks"
+        data-testid="operator-playbooks"
+      >
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <div className={eyebrow}>Sync &amp; Health · Help</div>
+            <h2 className="mt-1 text-lg font-bold tracking-tight text-slate-900">
+              Hub Operator Playbooks
+            </h2>
+            <p className="mt-1 max-w-2xl text-sm text-slate-500">
+              One-screen guides for catalog, 3D, test orders, failed syncs, and environment
+              pre-flight. Full copies live in the IT / Mission Control runbooks and{" "}
+              <code className="rounded bg-slate-100 px-1 text-[11px]">docs/sop/</code>.
+            </p>
+          </div>
+          <span className={badge}>Read-only SOPs</span>
+        </div>
+        <ul className="mt-4 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+          {[
+            {
+              title: "Add a product",
+              path: "docs/IT_RUNBOOK.md § Operator Playbooks",
+              detail: "Mint FIN-* in Catalog & Swatches → enrich → promote deliberately.",
+            },
+            {
+              title: "Upload 3D models",
+              path: "docs/sop/ADD_3D_MODEL.md",
+              detail: "Drop .glb → auto .usdz → Preview 3D / AR. Press R to reset framing.",
+            },
+            {
+              title: "Run a test order",
+              path: "docs/sop/TEST_ORDER_PLAYBOOK.md",
+              detail: "Staging first. Leave ledger modes on log unless cutover is authorized.",
+            },
+            {
+              title: "Handle a failed sync",
+              path: "docs/sop/FAILED_SYNC_PLAYBOOK.md",
+              detail: "Read the status strip → fix cause → pre-flight replay. Never delete paid orders.",
+            },
+            {
+              title: "Environment badge & pre-flight",
+              path: "docs/sop/ENV_AND_PREFLIGHT.md",
+              detail: "Badge chips ≠ Not configured. log/live lanes stay distinct from probe HTTP 500.",
+            },
+            {
+              title: "Naming & schema guards",
+              path: "docs/IT_RUNBOOK.md § Naming & schema standards",
+              detail: "SKU mint, finish/swatch fields, 3D asset map, Woo meta keys.",
+            },
+          ].map((item) => (
+            <li key={item.title} className={`${innerCard} space-y-1 p-3`}>
+              <p className="text-sm font-semibold text-slate-900">{item.title}</p>
+              <p className="text-[11px] leading-snug text-slate-500">{item.detail}</p>
+              <p className="font-mono text-[10px] text-slate-400">{item.path}</p>
+            </li>
+          ))}
+        </ul>
+      </section>
+
       {/* PHASE 1: THE GATEKEEPER (PROGRESSIVE RULES) OR COLLAPSED FOREST GREEN BANNER */}
       <AnimatePresence mode="wait">
         {!protocolSigned ? (

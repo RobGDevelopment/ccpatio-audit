@@ -236,3 +236,129 @@ describe("Phase A ops workspace IA helpers", () => {
     expect(body.toLowerCase()).not.toContain("0 items");
   });
 });
+
+describe("Phase F swatch, catalog & stack health clarity", () => {
+  it("keeps fabric/powder/dekton swatch keys distinct from contradictory material copy", () => {
+    const swatchesPath = path.resolve(
+      process.cwd(),
+      "src/server/ecommerce/storefront-swatches.ts",
+    );
+    const src = fs.readFileSync(swatchesPath, "utf8");
+    expect(src).toContain("fabric_sku");
+    expect(src).toContain("powder_sku");
+    expect(src).toContain("dekton_sku");
+    expect(src).toContain("acf_fabric_swatches_json");
+    expect(src).toContain("acf_powder_swatches_json");
+    expect(src).toContain("acf_dekton_swatches_json");
+    expect(src).toContain("filterSwatchesBySurfaceProfile");
+    // Fabric manifest builders must not stamp powder_sku onto fabric rows.
+    expect(src).toMatch(/category === ["']fabric["']/);
+    expect(src).toMatch(/ecommerceFinishesByCategory\(["']powder["']\)/);
+    expect(src).toMatch(/ecommerceFinishesByCategory\(["']dekton["']\)/);
+  });
+
+  it("keeps catalog variation / SKU labels explicit in the certification portal", () => {
+    const portalPath = path.resolve(
+      process.cwd(),
+      "src/app/embed/admin/master-catalog/ecommerce/EcommerceCertificationPortal.tsx",
+    );
+    const src = fs.readFileSync(portalPath, "utf8");
+    expect(src).toContain('CatalogShapeFilter = "all" | "parents" | "variations"');
+    expect(src).toContain("Product &amp; Finish SKU");
+    expect(src).toContain("System-generated SKU — locked");
+    expect(src).toContain("Vendor / Mill SKU");
+    expect(src).toContain('title="fabric_sku"');
+    expect(src).toContain('title="powder_coat"');
+  });
+
+  it("distinguishes Not configured, lane log/live modes, and probe HTTP 500", () => {
+    const layout = fs.readFileSync(
+      path.resolve(process.cwd(), "src/app/embed/layout.tsx"),
+      "utf8",
+    );
+    expect(layout).toContain("Woo · not configured");
+    expect(layout).toContain("Woo ledger · {snap.wooLedgerMode}");
+    expect(layout).toContain("QBO ledger · {snap.qboLedgerMode}");
+    expect(layout).toContain("Clover ledger · {snap.cloverLedgerMode}");
+    // Ledger chips render mode values, not the "not configured" host string.
+    expect(layout).not.toMatch(/Woo ledger · not configured/i);
+
+    const stack = fs.readFileSync(
+      path.resolve(process.cwd(), "src/server/ecommerce/executive-stack-health.ts"),
+      "utf8",
+    );
+    expect(stack).toContain("Probe Failed — Click to Diagnose & Retry");
+    expect(stack).toMatch(/HTTP \$\{input\.httpStatus \|\| 500\}/);
+    expect(stack).toContain("WordPress PHP Critical Error");
+
+    const portal = fs.readFileSync(
+      path.resolve(
+        process.cwd(),
+        "src/app/embed/admin/master-catalog/ecommerce/EcommerceCertificationPortal.tsx",
+      ),
+      "utf8",
+    );
+    expect(portal).toContain("Checking Woo…");
+    expect(portal).toContain("HTTP ${wooProbe.httpStatus}");
+    expect(portal).toContain("Action Required —");
+    expect(portal).toContain("Connected · ${wooProbe.host}");
+  });
+
+  it("ships Phase F operator playbooks and Training Hub cross-links", () => {
+    const playbooks = [
+      "docs/sop/ADD_3D_MODEL.md",
+      "docs/sop/TEST_ORDER_PLAYBOOK.md",
+      "docs/sop/FAILED_SYNC_PLAYBOOK.md",
+      "docs/sop/ENV_AND_PREFLIGHT.md",
+      "docs/IT_RUNBOOK.md",
+      "docs/MISSION_CONTROL_RUNBOOK.md",
+    ];
+    for (const rel of playbooks) {
+      const full = path.resolve(process.cwd(), rel);
+      expect(fs.existsSync(full), rel).toBe(true);
+    }
+
+    const itRunbook = fs.readFileSync(
+      path.resolve(process.cwd(), "docs/IT_RUNBOOK.md"),
+      "utf8",
+    );
+    expect(itRunbook).toContain("## 11. Operator Playbooks");
+    expect(itRunbook).toContain("### Add a product");
+    expect(itRunbook).toContain("### Upload 3D models");
+    expect(itRunbook).toContain("### Run a test order");
+    expect(itRunbook).toContain("### Handle a failed sync");
+    expect(itRunbook).toContain("### Environment badge & pre-flight checklist");
+    expect(itRunbook).toContain("Woo · not configured");
+    expect(itRunbook).toContain("Probe Failed");
+
+    const mc = fs.readFileSync(
+      path.resolve(process.cwd(), "docs/MISSION_CONTROL_RUNBOOK.md"),
+      "utf8",
+    );
+    expect(mc).toContain("Hub Operator Playbooks");
+    expect(mc).toContain("docs/sop/ENV_AND_PREFLIGHT.md");
+
+    const training = fs.readFileSync(
+      path.resolve(process.cwd(), "src/components/mission-control/TrainingHub.tsx"),
+      "utf8",
+    );
+    expect(training).toContain('data-testid="operator-playbooks"');
+    expect(training).toContain("Hub Operator Playbooks");
+    expect(training).toContain("docs/sop/ADD_3D_MODEL.md");
+    expect(training).toContain("docs/sop/FAILED_SYNC_PLAYBOOK.md");
+  });
+
+  it("frames the 3D viewer with fit pose, near/far, and R reset", () => {
+    const viewer = fs.readFileSync(
+      path.resolve(process.cwd(), "src/components/viewer/PhotorealisticProductViewer.tsx"),
+      "utf8",
+    );
+    expect(viewer).toContain("computeFitPose");
+    expect(viewer).toContain("minDistance");
+    expect(viewer).toContain("maxDistance");
+    expect(viewer).toContain("zoomSpeed");
+    expect(viewer).toContain('e.key === "r"');
+    expect(viewer).toContain("Reset view [R]");
+    expect(viewer).toContain('data-testid="viewer-camera-reset"');
+  });
+});

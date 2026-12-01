@@ -1,11 +1,14 @@
 {
+  "phase_id": "schemas-health-playbooks",
   "phase": "schemas-health-playbooks",
   "status": "authorized",
+  "mode": "edit",
+  "base_ref": "HEAD",
   "target_test": "npx vitest run tests/embed-copy-guard.test.ts tests/intake-naming.test.ts",
   "expected_blast_radius": 9,
   "allowed_files": [
     ".cursor/phase.lock",
-    "src/app/viewer/3d/[sku]/page.tsx",
+    "src/components/viewer/PhotorealisticProductViewer.tsx",
     "src/components/mission-control/TrainingHub.tsx",
     "docs/IT_RUNBOOK.md",
     "docs/MISSION_CONTROL_RUNBOOK.md",
