@@ -1,59 +1,71 @@
 {
-  "phase_id": "drawer-glb-batch-ergonomics",
+  "phase_id": "photoreal-viewer-pbr-studio",
   "base_ref": "HEAD",
-  "blast_radius": 7,
+  "blast_radius": 9,
   "counts": {
-    "files": 7,
-    "tracked": 7,
+    "files": 9,
+    "tracked": 9,
     "untracked": 0,
-    "insertions": 902,
-    "deletions": 365
+    "insertions": 1092,
+    "deletions": 133
   },
   "files": [
     {
       "status": "M",
       "path": ".cursor/phase.lock",
-      "insertions": 10,
-      "deletions": 13
+      "insertions": 12,
+      "deletions": 10
     },
     {
       "status": "M",
-      "path": "src/app/api/assets/commit-upload/route.ts",
-      "insertions": 60,
-      "deletions": 1
+      "path": "src/app/api/viewer/3d/[sku]/route.ts",
+      "insertions": 37,
+      "deletions": 11
     },
     {
       "status": "M",
-      "path": "src/app/embed/admin/master-catalog/ecommerce/IntakeMediaStudio.tsx",
-      "insertions": 24,
+      "path": "src/app/viewer/3d/[sku]/page.tsx",
+      "insertions": 107,
+      "deletions": 14
+    },
+    {
+      "status": "M",
+      "path": "src/components/viewer/PhotorealisticProductViewer.tsx",
+      "insertions": 634,
+      "deletions": 93
+    },
+    {
+      "status": "M",
+      "path": "src/components/viewer/PhotorealisticProductViewerLazy.tsx",
+      "insertions": 13,
       "deletions": 2
     },
     {
       "status": "M",
-      "path": "src/app/embed/admin/master-catalog/ecommerce/Phase1PortalViews.tsx",
-      "insertions": 89,
-      "deletions": 15
+      "path": "src/server/assets/finish-assets.ts",
+      "insertions": 96,
+      "deletions": 0
     },
     {
       "status": "M",
-      "path": "src/app/embed/admin/master-catalog/ecommerce/PortalProductDrawer.tsx",
-      "insertions": 162,
-      "deletions": 35
+      "path": "src/server/ecommerce/glb-usdz-convert.ts",
+      "insertions": 26,
+      "deletions": 0
     },
     {
       "status": "M",
-      "path": "src/app/embed/admin/master-catalog/ecommerce/Product3dMediaDrawer.tsx",
-      "insertions": 464,
-      "deletions": 299
+      "path": "src/server/ecommerce/woo-3d-asset-pipeline.ts",
+      "insertions": 54,
+      "deletions": 3
     },
     {
       "status": "M",
-      "path": "tests/storefront-listing-modal-variations.test.ts",
-      "insertions": 93,
+      "path": "tests/woo-3d-asset-harvest.test.ts",
+      "insertions": 113,
       "deletions": 0
     }
   ],
   "untracked": [],
-  "file_list_sha256": "42e2f48ef2921ef6ad5247ccbaaa9fbf11da1f1efd0f48dfdfb8eee8845f2ba2",
+  "file_list_sha256": "b5b97f9968014e594c523fdcaccb5e835dab57c6f51f5dde1461cd4292d6a293",
   "notes": ""
 }

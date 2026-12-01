@@ -310,6 +310,102 @@ export async function listFinishAssets(
   return rows;
 }
 
+/** PBR maps + hex for the photoreal viewer (not hex-only tint). */
+export type ViewerFinishPbrMaps = {
+  sku: string | null;
+  hex: string | null;
+  texture_2k_url: string | null;
+  normal_map_url: string | null;
+  roughness_map_url: string | null;
+  finish_category: FinishCategory | null;
+};
+
+const FINISH_SKU_RE = /^(FAB|PWD|DEC|DKT|STN-DKT|STN)-[A-Z0-9-]+$/i;
+
+/** True when a query param looks like a finish SKU rather than a CSS/hex color. */
+export function looksLikeFinishSku(raw: string | null | undefined): boolean {
+  if (!raw?.trim()) return false;
+  const t = raw.trim();
+  if (t.startsWith("#") || /^[0-9a-f]{3,8}$/i.test(t)) return false;
+  if (t.startsWith("rgb") || t.startsWith("hsl")) return false;
+  return FINISH_SKU_RE.test(t) || Boolean(finishCategoryForSku(t));
+}
+
+/**
+ * Pure binder: map an `ecommerce_finish_assets` row onto viewer PBR fields.
+ * Hex-only rows still return maps as null (studio falls back to tint).
+ */
+export function viewerFinishPbrFromAsset(
+  row:
+    | Pick<
+        EcommerceFinishAssetRow,
+        | "sku"
+        | "hex_code"
+        | "texture_2k_url"
+        | "normal_map_url"
+        | "roughness_map_url"
+        | "finish_category"
+        | "texture_sha256"
+      >
+    | null
+    | undefined,
+  hexFallback?: string | null,
+): ViewerFinishPbrMaps {
+  if (!row) {
+    return {
+      sku: null,
+      hex: hexFallback?.trim() || null,
+      texture_2k_url: null,
+      normal_map_url: null,
+      roughness_map_url: null,
+      finish_category: null,
+    };
+  }
+  const sha = row.texture_sha256?.trim() ?? "";
+  const bust = (url: string | null | undefined): string | null => {
+    if (!url?.trim()) return null;
+    return sha ? withCacheBustQuery(url.trim(), sha) : url.trim();
+  };
+  return {
+    sku: row.sku,
+    hex: row.hex_code?.trim() || hexFallback?.trim() || null,
+    texture_2k_url: bust(row.texture_2k_url),
+    normal_map_url: bust(row.normal_map_url),
+    roughness_map_url: bust(row.roughness_map_url),
+    finish_category: row.finish_category,
+  };
+}
+
+/**
+ * Resolve a viewer query value (finish SKU or hex/CSS color) into PBR maps.
+ * SKUs pull `texture_2k_url` / `normal_map_url` / `roughness_map_url` from the vault.
+ */
+export async function resolveViewerFinishPbr(
+  raw: string | null | undefined,
+): Promise<ViewerFinishPbrMaps> {
+  const value = raw?.trim() || null;
+  if (!value) {
+    return viewerFinishPbrFromAsset(null);
+  }
+  if (!looksLikeFinishSku(value)) {
+    return viewerFinishPbrFromAsset(null, value);
+  }
+  const sku = value.toUpperCase();
+  const [row] = await listFinishAssets({ sku });
+  if (!row) {
+    const def = ecommerceFinishBySku(sku);
+    return {
+      sku,
+      hex: def?.hex ?? null,
+      texture_2k_url: null,
+      normal_map_url: null,
+      roughness_map_url: null,
+      finish_category: finishCategoryForSku(sku),
+    };
+  }
+  return viewerFinishPbrFromAsset(row);
+}
+
 export type FinishAssetPatch = Partial<{
   display_name: string;
   hex_code: string | null;

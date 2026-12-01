@@ -1,21 +1,30 @@
 /**
  * GET /api/viewer/3d/:sku
  * Public (storefront) payload for the photorealistic 360° PBR + AR viewer.
- * Returns Hub .GLB / .USDZ URLs + material slot bindings. No auth — URLs are
- * already on the public cad-models bucket.
+ * Returns Hub .GLB / .USDZ URLs + material slot bindings + optional finish PBR maps.
+ * No auth — URLs are already on the public cad-models / finishes buckets.
  */
 import { NextResponse } from "next/server";
 import { and, eq, isNull, or, sql } from "drizzle-orm";
 import { getDb } from "@/server/db/client";
 import { ecommerce_listings } from "@/server/db/schema";
-import { HUB_MATERIAL_SLOT_DEFS } from "@/server/ecommerce/woo-3d-asset-pipeline";
+import {
+  canonicalizeMaterialSlotKey,
+  HUB_MATERIAL_SLOT_DEFS,
+} from "@/server/ecommerce/woo-3d-asset-pipeline";
+import { resolveViewerFinishPbr } from "@/server/assets/finish-assets";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 type Params = { params: Promise<{ sku: string }> };
 
-export async function GET(_request: Request, { params }: Params) {
+function pickQuery(url: URL, key: string): string | null {
+  const v = url.searchParams.get(key);
+  return v?.trim() ? v.trim() : null;
+}
+
+export async function GET(request: Request, { params }: Params) {
   const { sku: raw } = await params;
   const sku = (raw ?? "").trim().toUpperCase();
   if (!sku || sku.length > 80) {
@@ -51,25 +60,36 @@ export async function GET(_request: Request, { params }: Params) {
     }
     if (!row.glbUrl && !row.usdzUrl) {
       return NextResponse.json(
-        { ok: false, error: "no_3d_assets" },
+        { ok: false, error: "no_3d_assets", emptyState: true },
         { status: 404 },
       );
     }
 
     const rawSlots = Array.isArray(row.materialSlots) ? row.materialSlots : [];
     const slots = HUB_MATERIAL_SLOT_DEFS.map((def) => {
-      const hit = rawSlots.find(
-        (s) =>
-          s &&
-          typeof s === "object" &&
-          (s as { slot?: string }).slot === def.key,
-      ) as { mesh_name?: string | null } | undefined;
+      const hit = rawSlots.find((s) => {
+        if (!s || typeof s !== "object") return false;
+        return canonicalizeMaterialSlotKey((s as { slot?: string }).slot) === def.key;
+      }) as { mesh_name?: string | null } | undefined;
       return {
         slot: def.key,
         label: def.label,
         mesh_name: hit?.mesh_name?.trim() || null,
       };
     });
+
+    const url = new URL(request.url);
+    const frameRaw = pickQuery(url, "frame") ?? pickQuery(url, "powder");
+    const fabricRaw = pickQuery(url, "fabric") ?? pickQuery(url, "cushion");
+    const dektonRaw = pickQuery(url, "dekton") ?? pickQuery(url, "stone");
+    const accentRaw = pickQuery(url, "accent") ?? pickQuery(url, "welt");
+
+    const [frame, fabric, dekton, accent] = await Promise.all([
+      resolveViewerFinishPbr(frameRaw),
+      resolveViewerFinishPbr(fabricRaw),
+      resolveViewerFinishPbr(dektonRaw),
+      resolveViewerFinishPbr(accentRaw),
+    ]);
 
     return NextResponse.json({
       ok: true,
@@ -80,6 +100,12 @@ export async function GET(_request: Request, { params }: Params) {
       posterUrl: row.posterUrl,
       fileSize: row.fileSize,
       materialSlots: slots,
+      finishPbr: {
+        frame_finish: frame,
+        cushion_fabric: fabric,
+        table_top: dekton,
+        accent_accents: accent,
+      },
       viewerPath: `/viewer/3d/${encodeURIComponent(row.wooSku?.trim() || row.globalSku)}`,
       ar: {
         iosQuickLook: row.usdzUrl,

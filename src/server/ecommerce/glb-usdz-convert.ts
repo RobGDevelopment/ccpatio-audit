@@ -11,6 +11,7 @@ import {
   type GlbMeshInspect,
   type MeshScaleValidation,
 } from "@/lib/intake/glb-mesh-inspect";
+import { floorPivotOffsetY } from "@/server/ecommerce/woo-3d-asset-pipeline";
 
 export type GlbToUsdzResult = {
   ok: true;
@@ -24,6 +25,23 @@ export type GlbToUsdzResult = {
   inspect: GlbMeshInspect;
   scale: MeshScaleValidation;
 };
+
+/**
+ * Floor-pivot normalize a loaded glTF root so AABB min.y = 0 before USDZ export.
+ * Keeps Quick Look / Scene Viewer products grounded on the real-world floor plane.
+ */
+export function applyFloorPivotToObject3D(
+  root: {
+    position: { y: number };
+    updateMatrixWorld?: (force?: boolean) => void;
+  },
+  boundsMinY: number,
+): number {
+  const dy = floorPivotOffsetY(boundsMinY);
+  root.position.y += dy;
+  root.updateMatrixWorld?.(true);
+  return dy;
+}
 
 async function convertWithThree(glbBytes: Uint8Array): Promise<Uint8Array> {
   const THREE = await import("three");
@@ -46,6 +64,14 @@ async function convertWithThree(glbBytes: Uint8Array): Promise<Uint8Array> {
       );
     },
   );
+
+  // Asset prep: ground the mesh (y = 0) so AR pairs match Hub viewer ContactShadows.
+  gltf.scene.updateWorldMatrix(true, true);
+  const box = new THREE.Box3().setFromObject(gltf.scene);
+  if (!box.isEmpty()) {
+    gltf.scene.position.y += floorPivotOffsetY(box.min.y);
+    gltf.scene.updateWorldMatrix(true, true);
+  }
 
   const scene = new THREE.Scene();
   scene.add(gltf.scene);

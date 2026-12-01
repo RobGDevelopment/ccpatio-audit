@@ -16,6 +16,54 @@ export const HUB_MATERIAL_SLOT_DEFS = [
 
 export type HubMaterialSlotKey = (typeof HUB_MATERIAL_SLOT_DEFS)[number]["key"];
 
+/** Legacy slot keys from older drawers / W3D harvest → canonical Hub keys. */
+export const LEGACY_MATERIAL_SLOT_ALIASES: Readonly<Record<string, HubMaterialSlotKey>> = {
+  frame_metal: "frame_finish",
+  frame_powder: "frame_finish",
+  powder_coat: "frame_finish",
+  powder: "frame_finish",
+  fabric: "cushion_fabric",
+  cushion: "cushion_fabric",
+  stone_top: "table_top",
+  dekton: "table_top",
+  tabletop: "table_top",
+  accent_pillow: "accent_accents",
+  accent_welt: "accent_accents",
+  welt: "accent_accents",
+  pillow: "accent_accents",
+};
+
+/**
+ * Canonicalize a material slot key (legacy aliases → Hub four-slot contract).
+ * Returns null when the input is empty or unknown.
+ */
+export function canonicalizeMaterialSlotKey(
+  raw: string | null | undefined,
+): HubMaterialSlotKey | null {
+  if (!raw?.trim()) return null;
+  const key = raw.trim().toLowerCase();
+  if (HUB_MATERIAL_SLOT_DEFS.some((d) => d.key === key)) {
+    return key as HubMaterialSlotKey;
+  }
+  return LEGACY_MATERIAL_SLOT_ALIASES[key] ?? null;
+}
+
+/**
+ * Translate so mesh AABB min.y lands at world y = 0 (floor pivot).
+ * Positive result means "raise the model"; negative means "lower".
+ */
+export function floorPivotOffsetY(boundsMinY: number): number {
+  if (!Number.isFinite(boundsMinY)) return 0;
+  const dy = -boundsMinY;
+  return Object.is(dy, -0) ? 0 : dy;
+}
+
+/** True when the mesh bottom is already within epsilon of the ground plane. */
+export function isFloorGrounded(boundsMinY: number, epsilon = 1e-3): boolean {
+  if (!Number.isFinite(boundsMinY)) return false;
+  return Math.abs(boundsMinY) <= epsilon;
+}
+
 export type MaterialSlotMapping = {
   slot: HubMaterialSlotKey;
   mesh_name: string | null;
@@ -311,10 +359,13 @@ export function mergeMaterialSlots(
   existing: Array<{ slot: string; mesh_name?: string | null }> | null | undefined,
   harvested: MaterialSlotMapping[],
 ): MaterialSlotMapping[] {
-  const bySlot = new Map<string, string | null>();
+  const bySlot = new Map<HubMaterialSlotKey, string | null>();
   for (const e of existing ?? []) {
-    if (typeof e?.slot === "string") {
-      bySlot.set(e.slot, e.mesh_name?.trim() || null);
+    const canonical = canonicalizeMaterialSlotKey(e?.slot);
+    if (!canonical) continue;
+    // Prefer an already-canonical binding over a legacy alias when both appear.
+    if (!bySlot.has(canonical) || e.slot === canonical) {
+      bySlot.set(canonical, e.mesh_name?.trim() || null);
     }
   }
   return HUB_MATERIAL_SLOT_DEFS.map((def) => {

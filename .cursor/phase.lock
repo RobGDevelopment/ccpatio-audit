@@ -1,17 +1,19 @@
 {
-  "phase": "drawer-glb-batch-ergonomics",
-  "phase_id": "drawer-glb-batch-ergonomics",
+  "phase": "photoreal-viewer-pbr-studio",
+  "phase_id": "photoreal-viewer-pbr-studio",
   "status": "authorized",
   "base_ref": "HEAD",
-  "target_test": "npx vitest run tests/storefront-listing-modal-variations.test.ts tests/woo-3d-asset-harvest.test.ts",
-  "expected_blast_radius": 7,
+  "target_test": "npx vitest run tests/woo-3d-asset-harvest.test.ts tests/highrez-swatch-pipeline.test.ts",
+  "expected_blast_radius": 9,
   "allowed_files": [
     ".cursor/phase.lock",
-    "src/app/embed/admin/master-catalog/ecommerce/PortalProductDrawer.tsx",
-    "src/app/embed/admin/master-catalog/ecommerce/Product3dMediaDrawer.tsx",
-    "src/app/embed/admin/master-catalog/ecommerce/IntakeMediaStudio.tsx",
-    "src/app/embed/admin/master-catalog/ecommerce/Phase1PortalViews.tsx",
-    "src/app/api/assets/commit-upload/route.ts",
-    "tests/storefront-listing-modal-variations.test.ts"
+    "src/components/viewer/PhotorealisticProductViewer.tsx",
+    "src/components/viewer/PhotorealisticProductViewerLazy.tsx",
+    "src/app/viewer/3d/[sku]/page.tsx",
+    "src/app/api/viewer/3d/[sku]/route.ts",
+    "src/server/ecommerce/woo-3d-asset-pipeline.ts",
+    "src/server/ecommerce/glb-usdz-convert.ts",
+    "src/server/assets/finish-assets.ts",
+    "tests/woo-3d-asset-harvest.test.ts"
   ]
 }

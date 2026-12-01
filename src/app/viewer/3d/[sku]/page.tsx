@@ -1,9 +1,21 @@
-import { notFound } from "next/navigation";
+import Link from "next/link";
 import { and, eq, isNull, or, sql } from "drizzle-orm";
 import { getDb } from "@/server/db/client";
 import { ecommerce_listings } from "@/server/db/schema";
-import { HUB_MATERIAL_SLOT_DEFS } from "@/server/ecommerce/woo-3d-asset-pipeline";
+import {
+  canonicalizeMaterialSlotKey,
+  HUB_MATERIAL_SLOT_DEFS,
+} from "@/server/ecommerce/woo-3d-asset-pipeline";
+import {
+  resolveViewerFinishPbr,
+  type ViewerFinishPbrMaps,
+} from "@/server/assets/finish-assets";
+import {
+  canActivate,
+  loadOperatorCapabilities,
+} from "@/server/ecommerce/operator-capabilities";
 import PhotorealisticProductViewerLazy from "@/components/viewer/PhotorealisticProductViewerLazy";
+import type { ViewerSwatchSelection } from "@/components/viewer/PhotorealisticProductViewer";
 
 export const dynamicParams = true;
 export const revalidate = 60;
@@ -18,11 +30,66 @@ function pickSwatch(sp: Record<string, string | string[] | undefined>, key: stri
   return typeof v === "string" && v.trim() ? v.trim() : null;
 }
 
+function toSlotMaps(pbr: ViewerFinishPbrMaps) {
+  return {
+    sku: pbr.sku,
+    hex: pbr.hex,
+    texture_2k_url: pbr.texture_2k_url,
+    normal_map_url: pbr.normal_map_url,
+    roughness_map_url: pbr.roughness_map_url,
+  };
+}
+
+function EmptyGlbState({ sku, embed }: { sku: string; embed: boolean }) {
+  return (
+    <main
+      className={
+        embed
+          ? "flex min-h-screen w-full items-center justify-center bg-stone-50 p-6"
+          : "mx-auto flex min-h-screen max-w-xl flex-col justify-center gap-4 bg-stone-50 px-4 py-10"
+      }
+      data-testid="viewer-3d-empty-state"
+    >
+      <div className="rounded-2xl border border-stone-200 bg-white p-6 shadow-sm">
+        <p className="text-xs font-semibold uppercase tracking-wide text-stone-500">
+          CC Patio · 3D Viewer
+        </p>
+        <h1 className="mt-1 text-xl font-semibold text-stone-900">
+          3D model not ready for {sku}
+        </h1>
+        <p className="mt-2 text-sm text-stone-600">
+          This SKU does not have a verified .GLB yet. Stage a model in Catalog media (3D &amp;
+          Gallery Studio), wait for the paired .USDZ to verify, then reopen Preview 3D / AR.
+        </p>
+        <div className="mt-4 flex flex-wrap gap-2">
+          <Link
+            href="/embed/admin/master-catalog?tab=intake"
+            className="inline-flex items-center rounded-lg bg-slate-900 px-3 py-2 text-sm font-semibold text-white hover:bg-slate-800"
+            data-testid="viewer-3d-empty-cta"
+          >
+            Open 3D media staging
+          </Link>
+          <Link
+            href="/embed/admin/master-catalog"
+            className="inline-flex items-center rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm font-medium text-stone-700 hover:bg-stone-50"
+          >
+            Back to catalog
+          </Link>
+        </div>
+      </div>
+    </main>
+  );
+}
+
 export default async function Product3dViewerPage({ params, searchParams }: PageProps) {
   const { sku: raw } = await params;
   const sp = await searchParams;
   const sku = (raw ?? "").trim().toUpperCase();
-  if (!sku) notFound();
+  if (!sku) {
+    return <EmptyGlbState sku="(missing SKU)" embed={false} />;
+  }
+
+  const embed = pickSwatch(sp, "embed") === "1";
 
   const db = getDb();
   const [row] = await db
@@ -46,14 +113,17 @@ export default async function Product3dViewerPage({ params, searchParams }: Page
     )
     .limit(1);
 
-  if (!row?.glbUrl) notFound();
+  if (!row?.glbUrl) {
+    return <EmptyGlbState sku={sku} embed={embed} />;
+  }
 
   const rawSlots = Array.isArray(row.materialSlots) ? row.materialSlots : [];
   const materialSlots = HUB_MATERIAL_SLOT_DEFS.map((def) => {
-    const hit = rawSlots.find(
-      (s) =>
-        s && typeof s === "object" && (s as { slot?: string }).slot === def.key,
-    ) as { mesh_name?: string | null } | undefined;
+    const hit = rawSlots.find((s) => {
+      if (!s || typeof s !== "object") return false;
+      const slot = (s as { slot?: string }).slot;
+      return canonicalizeMaterialSlotKey(slot) === def.key;
+    }) as { mesh_name?: string | null } | undefined;
     return {
       slot: def.key,
       label: def.label,
@@ -61,14 +131,36 @@ export default async function Product3dViewerPage({ params, searchParams }: Page
     };
   });
 
-  const swatches = {
-    framePowderCoat: pickSwatch(sp, "frame") ?? pickSwatch(sp, "powder"),
-    cushionFabric: pickSwatch(sp, "fabric") ?? pickSwatch(sp, "cushion"),
-    tabletopStone: pickSwatch(sp, "dekton") ?? pickSwatch(sp, "stone"),
-    accentWelt: pickSwatch(sp, "accent") ?? pickSwatch(sp, "welt"),
+  // Query params accept finish SKUs (preferred) or hex/CSS colors.
+  const frameRaw = pickSwatch(sp, "frame") ?? pickSwatch(sp, "powder");
+  const fabricRaw = pickSwatch(sp, "fabric") ?? pickSwatch(sp, "cushion");
+  const dektonRaw = pickSwatch(sp, "dekton") ?? pickSwatch(sp, "stone");
+  const accentRaw = pickSwatch(sp, "accent") ?? pickSwatch(sp, "welt");
+
+  const [framePbr, fabricPbr, dektonPbr, accentPbr] = await Promise.all([
+    resolveViewerFinishPbr(frameRaw),
+    resolveViewerFinishPbr(fabricRaw),
+    resolveViewerFinishPbr(dektonRaw),
+    resolveViewerFinishPbr(accentRaw),
+  ]);
+
+  const swatches: ViewerSwatchSelection = {
+    framePowderCoat: framePbr.hex ?? frameRaw,
+    framePowderCoatMaps: toSlotMaps(framePbr),
+    cushionFabric: fabricPbr.hex ?? fabricRaw,
+    cushionFabricMap: fabricPbr.texture_2k_url,
+    cushionFabricMaps: toSlotMaps(fabricPbr),
+    tabletopStone: dektonPbr.hex ?? dektonRaw,
+    tabletopStoneMap: dektonPbr.texture_2k_url,
+    tabletopStoneMaps: toSlotMaps(dektonPbr),
+    accentWelt: accentPbr.hex ?? accentRaw,
+    accentWeltMaps: toSlotMaps(accentPbr),
   };
 
-  const embed = pickSwatch(sp, "embed") === "1";
+  const caps = await loadOperatorCapabilities().catch(() => null);
+  const studioControlsEnabled = caps
+    ? canActivate("3d_viewer_studio_controls", caps).ok
+    : false;
 
   return (
     <main
@@ -119,6 +211,7 @@ export default async function Product3dViewerPage({ params, searchParams }: Page
           materialSlots={materialSlots}
           swatches={swatches}
           autoRotate={!embed}
+          studioControlsEnabled={studioControlsEnabled}
         />
       </div>
     </main>

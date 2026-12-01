@@ -4,12 +4,15 @@ import { join } from "node:path";
 import {
   assertScaleResultDoesNotTouchFreight,
   buildUsdzPairingMeta,
+  canonicalizeMaterialSlotKey,
   discoverGlbUrlsFromWooProduct,
   discoverUsdzUrlsFromWooProduct,
+  floorPivotOffsetY,
   FREIGHT_DIM_FIELD_DENYLIST,
   harvestedModelStoragePath,
   HUB_MATERIAL_SLOT_DEFS,
   infer3dModelFormat,
+  isFloorGrounded,
   mapMeshNamesToMaterialSlots,
   mapW3dPluginMaterialsToSlots,
   mergeMaterialSlots,
@@ -25,6 +28,11 @@ import {
   validateMeshScaleAgainstDisplayDims,
 } from "@/lib/intake/glb-mesh-inspect";
 import { normalizeModelBytesToGlb } from "@/server/ecommerce/obj-to-glb";
+import { applyFloorPivotToObject3D } from "@/server/ecommerce/glb-usdz-convert";
+import {
+  looksLikeFinishSku,
+  viewerFinishPbrFromAsset,
+} from "@/server/assets/finish-assets";
 
 function buildMockGlb(jsonContent: object): Uint8Array {
   const jsonStr = JSON.stringify(jsonContent);
@@ -422,6 +430,7 @@ describe("storefront viewer + plugin shortcode wiring", () => {
     expect(viewer).toContain("ACESFilmicToneMapping");
     expect(viewer).toContain("Environment");
     expect(viewer).toContain("ContactShadows");
+    expect(viewer).toContain('Environment preset="park"');
     expect(viewer).toContain("rel=\"ar\"");
     expect(viewer).toContain("scene-viewer");
     expect(viewer).toContain("frame_finish");
@@ -439,6 +448,110 @@ describe("storefront viewer + plugin shortcode wiring", () => {
     expect(php).toContain("/viewer/3d/");
     expect(php).toContain("ccpatio_hub_3d_viewer_shortcode");
     expect(php).toContain("xr-spatial-tracking");
+  });
+});
+
+describe("Phase G3 photoreal PBR studio", () => {
+  it("canonicalizes legacy material slot aliases onto Hub keys", () => {
+    expect(canonicalizeMaterialSlotKey("frame_metal")).toBe("frame_finish");
+    expect(canonicalizeMaterialSlotKey("stone_top")).toBe("table_top");
+    expect(canonicalizeMaterialSlotKey("accent_pillow")).toBe("accent_accents");
+    expect(canonicalizeMaterialSlotKey("cushion_fabric")).toBe("cushion_fabric");
+    expect(canonicalizeMaterialSlotKey("nope")).toBeNull();
+
+    const merged = mergeMaterialSlots(
+      [
+        { slot: "frame_metal", mesh_name: "Legacy_Frame" },
+        { slot: "stone_top", mesh_name: "Dekton_Top" },
+      ],
+      mapMeshNamesToMaterialSlots(["Cushion_Fabric"]),
+    );
+    expect(merged.find((m) => m.slot === "frame_finish")?.mesh_name).toBe("Legacy_Frame");
+    expect(merged.find((m) => m.slot === "table_top")?.mesh_name).toBe("Dekton_Top");
+    expect(merged.find((m) => m.slot === "cushion_fabric")?.mesh_name).toBe("Cushion_Fabric");
+  });
+
+  it("computes floor-pivot offsets so AABB min.y lands at 0", () => {
+    expect(floorPivotOffsetY(-0.12)).toBeCloseTo(0.12, 6);
+    expect(floorPivotOffsetY(0)).toBe(0);
+    expect(isFloorGrounded(0)).toBe(true);
+    expect(isFloorGrounded(0.002)).toBe(false);
+    const root = { position: { y: 0 }, updateMatrixWorld() {} };
+    expect(applyFloorPivotToObject3D(root, -0.4)).toBeCloseTo(0.4, 6);
+    expect(root.position.y).toBeCloseTo(0.4, 6);
+  });
+
+  it("binds finish vault PBR maps (texture/normal/roughness) not hex-only", () => {
+    expect(looksLikeFinishSku("FAB-CAB-CLA")).toBe(true);
+    expect(looksLikeFinishSku("#aabbcc")).toBe(false);
+    expect(looksLikeFinishSku("rgb(1,2,3)")).toBe(false);
+
+    const maps = viewerFinishPbrFromAsset({
+      sku: "FAB-CAB-CLA",
+      hex_code: "#c4b59a",
+      texture_2k_url: "https://cdn.example/finishes/FAB-CAB-CLA/texture-2048.jpg",
+      normal_map_url: "https://cdn.example/finishes/FAB-CAB-CLA/normal.jpg",
+      roughness_map_url: "https://cdn.example/finishes/FAB-CAB-CLA/roughness.jpg",
+      finish_category: "fabric",
+      texture_sha256: "abc123",
+    });
+    expect(maps.texture_2k_url).toContain("texture-2048.jpg");
+    expect(maps.texture_2k_url).toContain("abc123");
+    expect(maps.normal_map_url).toContain("normal.jpg");
+    expect(maps.roughness_map_url).toContain("roughness.jpg");
+    expect(maps.hex).toBe("#c4b59a");
+  });
+
+  it("ships studio controls, demand frameloop, Raw vs Studio, and empty GLB state", () => {
+    const viewer = readFileSync(
+      join(rootSafe(), "src/components/viewer/PhotorealisticProductViewer.tsx"),
+      "utf8",
+    );
+    expect(viewer).toContain('frameloop="demand"');
+    expect(viewer).toContain("invalidate(");
+    expect(viewer).toContain("Outdoor Patio");
+    expect(viewer).toContain("Showroom Studio");
+    expect(viewer).toContain("Soft Daylight");
+    expect(viewer).toContain("3/4 View");
+    expect(viewer).toContain("Raw vs. Studio PBR");
+    expect(viewer).toContain("texture_2k_url");
+    expect(viewer).toContain("normal_map_url");
+    expect(viewer).toContain("roughness_map_url");
+    expect(viewer).toContain("studioControlsEnabled");
+    expect(viewer).toContain("disableY");
+    expect(viewer).toContain("floorPivotOffsetY");
+
+    const page = readFileSync(
+      join(rootSafe(), "src/app/viewer/3d/[sku]/page.tsx"),
+      "utf8",
+    );
+    expect(page).toContain("viewer-3d-empty-state");
+    expect(page).toContain("3D model not ready");
+    expect(page).not.toContain("notFound(");
+    expect(page).toContain("resolveViewerFinishPbr");
+    expect(page).toContain("3d_viewer_studio_controls");
+    expect(page).toContain("studioControlsEnabled");
+
+    const api = readFileSync(
+      join(rootSafe(), "src/app/api/viewer/3d/[sku]/route.ts"),
+      "utf8",
+    );
+    expect(api).toContain("finishPbr");
+    expect(api).toContain("resolveViewerFinishPbr");
+    expect(api).toContain("emptyState");
+
+    const convert = readFileSync(
+      join(rootSafe(), "src/server/ecommerce/glb-usdz-convert.ts"),
+      "utf8",
+    );
+    expect(convert).toContain("floorPivotOffsetY");
+    expect(convert).toContain("applyFloorPivotToObject3D");
+
+    const lazy = readFileSync(
+      join(rootSafe(), "src/components/viewer/PhotorealisticProductViewerLazy.tsx"),
+      "utf8",
+    );
+    expect(lazy).toContain("studio control");
   });
 });
 
