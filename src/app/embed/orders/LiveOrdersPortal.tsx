@@ -4,6 +4,10 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { AlertTriangle, Search } from "lucide-react";
 import { useEmbedSession } from "@/components/embed/EmbedSessionProvider";
 import { LiveOrdersCockpit } from "@/app/embed/orders/LiveOrdersCockpit";
+import {
+  OrderLedgerStatusStrip,
+  type OrderLedgerPipelineView,
+} from "@/app/embed/orders/OrderLedgerStatusStrip";
 import { card, eyebrow } from "@/app/showroom/showroom-ui";
 import type {
   LiveOrderDetail,
@@ -16,6 +20,7 @@ const SEARCH_DEBOUNCE_MS = 220;
 type Props = {
   initialOrders: LiveOrderListItem[];
   initialSelected: LiveOrderDetail | null;
+  initialPipelines?: Record<string, OrderLedgerPipelineView>;
   initialFilters: LiveOrdersUrlFilters;
   loadError: string | null;
   ghlUserId?: string;
@@ -45,6 +50,7 @@ function stagePillClass(stage: string, needsAttention: boolean): string {
 export function LiveOrdersPortal({
   initialOrders,
   initialSelected,
+  initialPipelines = {},
   initialFilters,
   loadError,
   ghlUserId,
@@ -53,6 +59,7 @@ export function LiveOrdersPortal({
   const { embedFetch } = useEmbedSession();
   const [query, setQuery] = useState(initialFilters.q ?? "");
   const [orders, setOrders] = useState(initialOrders);
+  const [pipelines, setPipelines] = useState(initialPipelines);
   const [selectedId, setSelectedId] = useState<string | null>(
     initialSelected?.id ?? initialOrders[0]?.id ?? null,
   );
@@ -92,10 +99,21 @@ export function LiveOrdersPortal({
           error?: string;
           selected?: LiveOrderDetail | null;
           orders?: LiveOrderListItem[];
+          pipelines?: Record<string, OrderLedgerPipelineView>;
+          selectedPipeline?: OrderLedgerPipelineView | null;
         };
         if (!res.ok || data.ok === false) {
           setDetailStatus("error");
           return;
+        }
+        if (data.pipelines) {
+          setPipelines((prev) => ({ ...prev, ...data.pipelines }));
+        }
+        if (data.selectedPipeline) {
+          setPipelines((prev) => ({
+            ...prev,
+            [data.selectedPipeline!.wooOrderId]: data.selectedPipeline!,
+          }));
         }
         if (data.selected) {
           setSelected(data.selected);
@@ -133,6 +151,7 @@ export function LiveOrdersPortal({
           error?: string;
           orders?: LiveOrderListItem[];
           selected?: LiveOrderDetail | null;
+          pipelines?: Record<string, OrderLedgerPipelineView>;
         };
         if (!res.ok || data.ok === false) {
           setStatus("error");
@@ -141,6 +160,7 @@ export function LiveOrdersPortal({
         }
         const nextOrders = data.orders ?? [];
         setOrders(nextOrders);
+        if (data.pipelines) setPipelines((prev) => ({ ...prev, ...data.pipelines }));
         setError(null);
         setStatus("idle");
         if (data.selected) {
@@ -324,6 +344,32 @@ export function LiveOrdersPortal({
                         <span className="rounded-full bg-white px-2 py-0.5 text-[11px] font-medium text-slate-600 ring-1 ring-slate-200">
                           {order.fulfillmentLabel}
                         </span>
+                        {pipelines[order.wooOrderId]?.sagaStatus ===
+                        "SAGA_FAILED_REQUIRES_MANUAL_INTERVENTION" ? (
+                          <span
+                            data-testid="list-saga-failed-badge"
+                            className="rounded-full bg-rose-100 px-2 py-0.5 text-[11px] font-semibold text-rose-900"
+                          >
+                            Saga failed
+                          </span>
+                        ) : null}
+                        {pipelines[order.wooOrderId]?.quarantineId != null ? (
+                          <span
+                            data-testid="list-quarantine-badge"
+                            className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-950"
+                          >
+                            Quarantine
+                          </span>
+                        ) : null}
+                        {pipelines[order.wooOrderId]?.currentStep ===
+                        "ledger_staged_for_qbo" ? (
+                          <span
+                            data-testid="list-ledger-staged-badge"
+                            className="rounded-full bg-sky-100 px-2 py-0.5 text-[11px] font-semibold text-sky-950"
+                          >
+                            Staged for QBO
+                          </span>
+                        ) : null}
                       </div>
                     </button>
                   </li>
@@ -346,16 +392,22 @@ export function LiveOrdersPortal({
               Loading cockpit…
             </div>
           ) : selected ? (
-            <LiveOrdersCockpit
-              detail={selected}
-              ghlUserId={ghlUserId}
-              ghlUserEmail={ghlUserEmail}
-              embedFetch={embedFetch}
-              onMutated={(wooOrderId) => {
-                void loadDetail(wooOrderId);
-                void runSearch(query);
-              }}
-            />
+            <div className="space-y-4">
+              {pipelines[selected.wooOrderId] ? (
+                <OrderLedgerStatusStrip pipeline={pipelines[selected.wooOrderId]!} />
+              ) : null}
+              <LiveOrdersCockpit
+                detail={selected}
+                pipeline={pipelines[selected.wooOrderId] ?? null}
+                ghlUserId={ghlUserId}
+                ghlUserEmail={ghlUserEmail}
+                embedFetch={embedFetch}
+                onMutated={(wooOrderId) => {
+                  void loadDetail(wooOrderId);
+                  void runSearch(query);
+                }}
+              />
+            </div>
           ) : (
             <div className={`${card} px-5 py-5 sm:px-6`}>
               <p className={eyebrow}>Order cockpit</p>

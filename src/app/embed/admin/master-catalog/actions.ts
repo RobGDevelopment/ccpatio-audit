@@ -4781,6 +4781,218 @@ export async function syncProduct3dToWoo(
   };
 }
 
+/* ─── Phase E — order ledger pipeline visibility ─── */
+
+export type OrderLedgerPipelineView = import("@/app/embed/orders/OrderLedgerStatusStrip").OrderLedgerPipelineView;
+
+/**
+ * Read-only enrichment: saga + quarantine + ledger modes for Live Orders / Order Desk.
+ * Never flips modes; never deletes paid orders.
+ */
+export async function loadOrderLedgerPipelineStatuses(
+  wooOrderIds: string[],
+  opts?: {
+    embedToken?: string | null;
+    embedQuery?: string;
+    /** Set only after Route Handler `authorizeEmbedRequest` (or equivalent) already passed. */
+    alreadyAuthorized?: boolean;
+  },
+): Promise<
+  | { ok: true; byOrderId: Record<string, OrderLedgerPipelineView> }
+  | { ok: false; error: string }
+> {
+  if (!opts?.alreadyAuthorized) {
+    const session = await resolvePortalSession(opts?.embedToken);
+    if (!session) return { ok: false, error: "Unauthorized embed session." };
+  }
+  const ids = [
+    ...new Set(
+      wooOrderIds
+        .map((id) => String(id ?? "").trim())
+        .filter((id) => id.length > 0),
+    ),
+  ].slice(0, 100);
+  if (ids.length === 0) return { ok: true, byOrderId: {} };
+
+  try {
+    const { ecommerce_order_mirrors, saga_runs, quarantined_orders } = await import(
+      "@/server/db/schema"
+    );
+    const { and, eq, inArray } = await import("drizzle-orm");
+    const { WOO_SAGA_TYPE } = await import("@/server/woocommerce/ingress");
+    const { canPostToQbo, getLedgerMode } = await import(
+      "@/server/pipeline/ledger-mode"
+    );
+    const { buildOrderLedgerPipelineView } = await import(
+      "@/app/embed/orders/OrderLedgerStatusStrip"
+    );
+
+    const postingAllowed = canPostToQbo("woo");
+    const wooLedgerMode = getLedgerMode("woo");
+    const qboLedgerMode = getLedgerMode("qbo");
+    const db = getDb();
+
+    const [mirrors, sagas, quarantine] = await Promise.all([
+      db
+        .select({
+          woo_order_id: ecommerce_order_mirrors.woo_order_id,
+          correlation_key: ecommerce_order_mirrors.correlation_key,
+          ecommerce_stage: ecommerce_order_mirrors.ecommerce_stage,
+          katana_so_id: ecommerce_order_mirrors.katana_so_id,
+          katana_mo_ids: ecommerce_order_mirrors.katana_mo_ids,
+        })
+        .from(ecommerce_order_mirrors)
+        .where(inArray(ecommerce_order_mirrors.woo_order_id, ids)),
+      db
+        .select({
+          correlation_key: saga_runs.correlation_key,
+          status: saga_runs.status,
+          current_step: saga_runs.current_step,
+          last_error: saga_runs.last_error,
+        })
+        .from(saga_runs)
+        .where(
+          and(
+            eq(saga_runs.saga_type, WOO_SAGA_TYPE),
+            inArray(saga_runs.correlation_key, ids),
+          ),
+        ),
+      db
+        .select({
+          id: quarantined_orders.id,
+          external_id: quarantined_orders.external_id,
+          status: quarantined_orders.status,
+        })
+        .from(quarantined_orders)
+        .where(
+          and(
+            inArray(quarantined_orders.status, [
+              "pending_review",
+              "post_payment_edit",
+            ]),
+            inArray(quarantined_orders.external_id, [
+              ...ids,
+              ...ids.map((id) => `WOO-${id}`),
+            ]),
+          ),
+        ),
+    ]);
+
+    const mirrorById = new Map(mirrors.map((m) => [m.woo_order_id, m]));
+    const sagaByKey = new Map(sagas.map((s) => [s.correlation_key, s]));
+    const quarantineByOrder = new Map<string, { id: number; status: string }>();
+    for (const row of quarantine) {
+      const raw = row.external_id.replace(/^WOO-/i, "");
+      if (!quarantineByOrder.has(raw)) {
+        quarantineByOrder.set(raw, { id: row.id, status: row.status });
+      }
+    }
+
+    const stageLabels: Record<string, string> = {
+      order_paid: "Order Paid",
+      queued_factory: "Queued Factory",
+      in_production: "In Production",
+      qc_ready: "QC Ready",
+      dispatched: "Dispatched",
+      delivered: "Delivered",
+    };
+
+    const byOrderId: Record<string, OrderLedgerPipelineView> = {};
+    for (const wooOrderId of ids) {
+      const mirror = mirrorById.get(wooOrderId);
+      const saga = sagaByKey.get(wooOrderId) ?? sagaByKey.get(mirror?.correlation_key ?? "");
+      const held = quarantineByOrder.get(wooOrderId) ?? null;
+      const moIds = Array.isArray(mirror?.katana_mo_ids)
+        ? (mirror!.katana_mo_ids as number[]).filter(
+            (n) => typeof n === "number" && Number.isFinite(n),
+          )
+        : [];
+      byOrderId[wooOrderId] = buildOrderLedgerPipelineView({
+        wooOrderId,
+        correlationKey: mirror?.correlation_key ?? wooOrderId,
+        ecommerceStageLabel: mirror?.ecommerce_stage
+          ? (stageLabels[mirror.ecommerce_stage] ?? mirror.ecommerce_stage)
+          : null,
+        sagaStatus: saga?.status ?? null,
+        currentStep: saga?.current_step ?? null,
+        lastError: saga?.last_error ?? null,
+        quarantineId: held?.id ?? null,
+        quarantineStatus: held?.status ?? null,
+        katanaSoId: mirror?.katana_so_id ?? null,
+        katanaMoIds: moIds,
+        canPostToQbo: postingAllowed,
+        wooLedgerMode,
+        qboLedgerMode,
+        embedQuery: opts?.embedQuery,
+      });
+    }
+    return { ok: true, byOrderId };
+  } catch (error: unknown) {
+    return {
+      ok: false,
+      error:
+        error instanceof Error
+          ? error.message
+          : "Could not load order ledger pipeline status",
+    };
+  }
+}
+
+/** Opportunity / contact → optional paid Woo mirror pipeline strip for Order Desk. */
+export async function loadOrderDeskLedgerPipelineAction(
+  input: {
+    opportunityId?: string | null;
+    contactId?: string | null;
+    embedToken?: string | null;
+  },
+): Promise<
+  | { ok: true; pipeline: OrderLedgerPipelineView | null }
+  | { ok: false; error: string }
+> {
+  const session = await resolvePortalSession(input.embedToken);
+  if (!session) return { ok: false, error: "Unauthorized embed session." };
+  const opportunityId = input.opportunityId?.trim() || null;
+  const contactId = input.contactId?.trim() || null;
+  if (!opportunityId && !contactId) return { ok: true, pipeline: null };
+  try {
+    const { ecommerce_order_mirrors } = await import("@/server/db/schema");
+    const { desc, eq } = await import("drizzle-orm");
+    // Prefer opportunity match; fall back to contact so Order Desk still surfaces a strip.
+    const [byOpp] = opportunityId
+      ? await getDb()
+          .select({ woo_order_id: ecommerce_order_mirrors.woo_order_id })
+          .from(ecommerce_order_mirrors)
+          .where(eq(ecommerce_order_mirrors.ghl_opportunity_id, opportunityId))
+          .orderBy(desc(ecommerce_order_mirrors.updated_at))
+          .limit(1)
+      : [];
+    const [byContact] =
+      !byOpp?.woo_order_id && contactId
+        ? await getDb()
+            .select({ woo_order_id: ecommerce_order_mirrors.woo_order_id })
+            .from(ecommerce_order_mirrors)
+            .where(eq(ecommerce_order_mirrors.ghl_contact_id, contactId))
+            .orderBy(desc(ecommerce_order_mirrors.updated_at))
+            .limit(1)
+        : [];
+    const row = byOpp?.woo_order_id ? byOpp : byContact;
+    if (!row?.woo_order_id) return { ok: true, pipeline: null };
+    const loaded = await loadOrderLedgerPipelineStatuses([row.woo_order_id], {
+      embedToken: input.embedToken,
+    });
+    if (!loaded.ok) return loaded;
+    return { ok: true, pipeline: loaded.byOrderId[row.woo_order_id] ?? null };
+  } catch (error: unknown) {
+    return {
+      ok: false,
+      error:
+        error instanceof Error
+          ? error.message
+          : "Could not load Order Desk ledger pipeline",
+    };
+  }
+}
+
 /* ─── System Health / baton-pass (autonomous-katana-baton-pass) ─── */
 
 export type SystemHealthSnapshot = Awaited<
@@ -4841,7 +5053,10 @@ export async function replayHeldWooOrderAction(
     /** Operator acknowledged pre-flight modal (required for live replay). */
     confirmPreflight?: boolean;
   },
-): Promise<{ ok: true; message: string } | { ok: false; error: string }> {
+): Promise<
+  | { ok: true; message: string; canPostToQbo: boolean; retryModeLabel: string }
+  | { ok: false; error: string }
+> {
   const session = await resolvePortalSession(opts?.embedToken);
   if (!session) return { ok: false, error: "Unauthorized embed session." };
   if (opts?.confirmPreflight !== true) {
@@ -4852,6 +5067,18 @@ export async function replayHeldWooOrderAction(
     };
   }
   try {
+    const { canPostToQbo, getLedgerMode } = await import(
+      "@/server/pipeline/ledger-mode"
+    );
+    const { buildRetryModeLabel } = await import(
+      "@/app/embed/orders/OrderLedgerStatusStrip"
+    );
+    const postingAllowed = canPostToQbo("woo");
+    const retryModeLabel = buildRetryModeLabel({
+      canPostToQbo: postingAllowed,
+      wooLedgerMode: getLedgerMode("woo"),
+      qboLedgerMode: getLedgerMode("qbo"),
+    });
     const { replayWooQuarantinedOrder } = await import(
       "@/app/admin/quarantine/woo-actions"
     );
@@ -4860,7 +5087,16 @@ export async function replayHeldWooOrderAction(
       return { ok: false, error: sanitizeReplayPortalError(result.error) };
     }
     revalidatePath("/embed/admin/master-catalog");
-    return { ok: true, message: result.message };
+    revalidatePath("/embed/orders");
+    const modeSuffix = postingAllowed
+      ? " Live QBO posting is enabled."
+      : " Dry-run / log mode — QuickBooks will not receive a live post.";
+    return {
+      ok: true,
+      message: `${result.message}${modeSuffix}`,
+      canPostToQbo: postingAllowed,
+      retryModeLabel,
+    };
   } catch (error: unknown) {
     return { ok: false, error: sanitizeReplayPortalError(error) };
   }
@@ -4909,7 +5145,15 @@ export async function getMutationPreflightAction(input: {
   sampleIds?: string[];
   destinations?: string[];
   embedToken?: string | null;
-}): Promise<{ ok: true; summary: MutationPreflightSummary } | { ok: false; error: string }> {
+}): Promise<
+  | {
+      ok: true;
+      summary: MutationPreflightSummary;
+      canPostToQbo: boolean;
+      retryModeLabel: string | null;
+    }
+  | { ok: false; error: string }
+> {
   const session = await resolvePortalSession(input.embedToken);
   if (!session) return { ok: false, error: "Unauthorized embed session." };
   try {
@@ -4924,13 +5168,34 @@ export async function getMutationPreflightAction(input: {
   const activeHost = conn.configured
     ? conn.host
     : buildEnvGuardrailsBadgeSnapshot().wooEnvHost;
+  const { canPostToQbo, getLedgerMode } = await import(
+    "@/server/pipeline/ledger-mode"
+  );
+  const { buildRetryModeLabel } = await import(
+    "@/app/embed/orders/OrderLedgerStatusStrip"
+  );
+  const postingAllowed = canPostToQbo("woo");
+  const retryModeLabel =
+    input.kind === "order_replay"
+      ? buildRetryModeLabel({
+          canPostToQbo: postingAllowed,
+          wooLedgerMode: getLedgerMode("woo"),
+          qboLedgerMode: getLedgerMode("qbo"),
+        })
+      : null;
+  const destinations = [...(input.destinations ?? [])];
+  if (input.kind === "order_replay" && retryModeLabel) {
+    destinations.push(retryModeLabel);
+  }
   return {
     ok: true,
+    canPostToQbo: postingAllowed,
+    retryModeLabel,
     summary: buildMutationPreflightSummary({
       kind: input.kind,
       affectedCount: input.affectedCount,
       sampleIds: input.sampleIds,
-      destinations: input.destinations,
+      destinations: destinations.length ? destinations : undefined,
       activeHost,
     }),
   };
@@ -6846,10 +7111,14 @@ export type DlqOpenRow = {
   eventName: string;
   errorMessage: string;
   createdAt: string;
+  /** Woo order id when the original Inngest event carried one (Phase E audit link). */
+  wooOrderId: string | null;
+  liveOrdersHref: string | null;
 };
 
 export async function listOpenDlqEventsAction(): Promise<
-  { ok: true; rows: DlqOpenRow[] } | { ok: false; error: string }
+  { ok: true; rows: DlqOpenRow[]; canPostToQbo: boolean; retryModeLabel: string }
+  | { ok: false; error: string }
 > {
   const session = await getPimSession();
   if (!session) return { ok: false, error: "Unauthorized embed session." };
@@ -6857,6 +7126,19 @@ export async function listOpenDlqEventsAction(): Promise<
     const { dlq_events } = await import("@/server/db/schema");
     const { desc } = await import("drizzle-orm");
     const { openDlqStatusPredicate } = await import("@/server/sre/dlq-open");
+    const { canPostToQbo, getLedgerMode } = await import(
+      "@/server/pipeline/ledger-mode"
+    );
+    const {
+      extractWooOrderIdFromDlqEvent,
+      buildRetryModeLabel,
+    } = await import("@/app/embed/orders/OrderLedgerStatusStrip");
+    const postingAllowed = canPostToQbo("woo");
+    const retryModeLabel = buildRetryModeLabel({
+      canPostToQbo: postingAllowed,
+      wooLedgerMode: getLedgerMode("woo"),
+      qboLedgerMode: getLedgerMode("qbo"),
+    });
     const rows = await getDb()
       .select({
         id: dlq_events.id,
@@ -6865,6 +7147,7 @@ export async function listOpenDlqEventsAction(): Promise<
         eventName: dlq_events.event_name,
         errorMessage: dlq_events.error_message,
         createdAt: dlq_events.created_at,
+        originalEvent: dlq_events.original_event,
       })
       .from(dlq_events)
       .where(openDlqStatusPredicate())
@@ -6872,14 +7155,23 @@ export async function listOpenDlqEventsAction(): Promise<
       .limit(50);
     return {
       ok: true,
-      rows: rows.map((r) => ({
-        id: r.id,
-        runId: r.runId,
-        functionId: r.functionId,
-        eventName: r.eventName,
-        errorMessage: r.errorMessage,
-        createdAt: r.createdAt.toISOString(),
-      })),
+      canPostToQbo: postingAllowed,
+      retryModeLabel,
+      rows: rows.map((r) => {
+        const wooOrderId = extractWooOrderIdFromDlqEvent(r.originalEvent);
+        return {
+          id: r.id,
+          runId: r.runId,
+          functionId: r.functionId,
+          eventName: r.eventName,
+          errorMessage: r.errorMessage,
+          createdAt: r.createdAt.toISOString(),
+          wooOrderId,
+          liveOrdersHref: wooOrderId
+            ? `/embed/orders?wooOrderId=${encodeURIComponent(wooOrderId)}`
+            : null,
+        };
+      }),
     };
   } catch (error: unknown) {
     return {
@@ -6937,12 +7229,44 @@ export async function archiveOpenDlqEventsAction(): Promise<
 /** Best-effort re-send of the original Inngest event for an open DLQ row. */
 export async function retryDlqEventAction(
   id: string,
-): Promise<{ ok: true; message: string } | { ok: false; error: string }> {
+  opts?: { confirmPreflight?: boolean },
+): Promise<
+  | {
+      ok: true;
+      message: string;
+      canPostToQbo: boolean;
+      retryModeLabel: string;
+      wooOrderId: string | null;
+    }
+  | { ok: false; error: string }
+> {
   const session = await getPimSession();
   if (!session) return { ok: false, error: "Unauthorized embed session." };
+  // Phase E System Health drawer always passes confirmPreflight:true. Legacy Sync-tab
+  // callers may omit it; still run the idempotent Inngest re-queue (no admin redrive route).
   try {
     const { dlq_events } = await import("@/server/db/schema");
     const { eq } = await import("drizzle-orm");
+    const { canPostToQbo, getLedgerMode } = await import(
+      "@/server/pipeline/ledger-mode"
+    );
+    const {
+      extractWooOrderIdFromDlqEvent,
+      buildRetryModeLabel,
+    } = await import("@/app/embed/orders/OrderLedgerStatusStrip");
+    const postingAllowed = canPostToQbo("woo");
+    const retryModeLabel = buildRetryModeLabel({
+      canPostToQbo: postingAllowed,
+      wooLedgerMode: getLedgerMode("woo"),
+      qboLedgerMode: getLedgerMode("qbo"),
+    });
+    if (opts && "confirmPreflight" in opts && opts.confirmPreflight !== true) {
+      return {
+        ok: false,
+        error:
+          "Confirm the pre-flight summary before retrying a DLQ event. Retries are idempotent; paid orders are never deleted. There is no admin redrive route.",
+      };
+    }
     const [row] = await getDb()
       .select()
       .from(dlq_events)
@@ -6954,11 +7278,23 @@ export async function retryDlqEventAction(
     if (!original?.name) {
       return { ok: false, error: "DLQ row has no original event payload to retry" };
     }
+    const wooOrderId = extractWooOrderIdFromDlqEvent(row.original_event);
     await inngest.send({
       name: original.name as `${string}/${string}`,
       data: (original.data as Record<string, unknown>) ?? {},
     });
-    return { ok: true, message: `Re-queued ${original.name} for ${row.function_id}` };
+    const modeSuffix = postingAllowed
+      ? " Live QBO posting is enabled for this retry."
+      : " Dry-run / log mode — this retry will not post live to QuickBooks.";
+    const preflightNote =
+      opts?.confirmPreflight === true ? "" : " (legacy Sync retry path)";
+    return {
+      ok: true,
+      message: `Re-queued ${original.name} for ${row.function_id}.${modeSuffix}${preflightNote}`,
+      canPostToQbo: postingAllowed,
+      retryModeLabel,
+      wooOrderId,
+    };
   } catch (error: unknown) {
     return {
       ok: false,

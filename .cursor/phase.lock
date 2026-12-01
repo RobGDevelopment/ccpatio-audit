@@ -1,25 +1,17 @@
 {
-  "phase_id": "shipping-willcall-fedex-rules",
-  "intent": "FedEx LTL + Will Call Factory Phoenix $0 checkout rules; shipping console env/methods; SOP + freight tests",
+  "phase": "schemas-health-playbooks",
   "status": "authorized",
-  "mode": "edit",
-  "base_ref": "HEAD",
-  "target_test": "npx vitest run tests/phase13-fedex-freight.test.ts",
-  "expected_blast_radius": 13,
-  "override_blast_cap": true,
+  "target_test": "npx vitest run tests/embed-copy-guard.test.ts tests/intake-naming.test.ts",
+  "expected_blast_radius": 9,
   "allowed_files": [
     ".cursor/phase.lock",
-    "src/lib/freight/fedex-freight.ts",
-    "src/server/ecommerce/shipping-pickup-policy.ts",
-    "src/server/shipping/woo-checkout-quote.ts",
-    "src/server/shipping/woo-shipping-plugin-zip.ts",
-    "src/app/api/shipping/quote/route.ts",
-    "src/app/embed/admin/master-catalog/actions.ts",
-    "src/components/shipping/ShippingTaxjarConsole.tsx",
-    "tests/phase13-fedex-freight.test.ts",
-    "tests/woo-shipping-bridge-and-taxjar.test.ts",
-    "tests/shipping-destination-zip-quote.test.ts",
-    "tests/arizona-gaap-asc606-solana-pickup.test.ts",
-    "docs/sop/SHIPPING_AND_WILL_CALL.md"
+    "src/app/viewer/3d/[sku]/page.tsx",
+    "src/components/mission-control/TrainingHub.tsx",
+    "docs/IT_RUNBOOK.md",
+    "docs/MISSION_CONTROL_RUNBOOK.md",
+    "tests/embed-copy-guard.test.ts",
+    "tests/intake-naming.test.ts",
+    "BUILD_PLAN.md",
+    "PROJECT_STATE.md"
   ]
 }

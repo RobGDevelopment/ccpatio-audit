@@ -5,6 +5,10 @@ import { Lock, Plus, Search, Trash2, Unlock, X } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { card, eyebrow } from "@/app/showroom/showroom-ui";
 import {
+  OrderLedgerStatusStrip,
+  type OrderLedgerPipelineView,
+} from "@/app/embed/orders/OrderLedgerStatusStrip";
+import {
   orderDeskPathForCustomer,
   orderDeskSearchPathFromHref,
   readActorFromHref,
@@ -355,11 +359,14 @@ function promiseErrorLabel(error: string | null): string | null {
 
 export function OrderDeskPortal({
   initial,
+  initialLedgerPipeline = null,
   ghlUserId,
   ghlUserEmail,
   fromShowroom = false,
 }: {
   initial: OrderDeskModel;
+  /** Phase E: paid Woo mirror pipeline for this opportunity/contact when present. */
+  initialLedgerPipeline?: OrderLedgerPipelineView | null;
   ghlUserId?: string;
   ghlUserEmail?: string;
   fromShowroom?: boolean;
@@ -1159,6 +1166,27 @@ export function OrderDeskPortal({
           ) : null}
         </div>
       </header>
+
+      {initialLedgerPipeline ? (
+        <div data-testid="order-desk-ledger-strip" className="space-y-2">
+          <OrderLedgerStatusStrip pipeline={initialLedgerPipeline} compact />
+          <p className="text-xs text-slate-500">
+            Open{" "}
+            <a
+              href={initialLedgerPipeline.liveOrdersHref}
+              className="font-medium text-slate-800 underline underline-offset-2"
+            >
+              Live Orders
+            </a>{" "}
+            for cockpit actions. Quarantine replay stays on Sync &amp; Health (pre-flight
+            required;{" "}
+            {initialLedgerPipeline.canPostToQbo
+              ? "live QBO posting enabled"
+              : "dry-run / log only"}
+            ).
+          </p>
+        </div>
+      ) : null}
 
       <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_22rem]">
         <div className="flex min-w-0 flex-col gap-5">

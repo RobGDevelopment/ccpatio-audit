@@ -7,6 +7,7 @@ import {
   buildCockpitViewModel,
   type CockpitViewModel,
 } from "@/server/ecommerce/live-orders-cockpit";
+import type { OrderLedgerPipelineView } from "@/app/embed/orders/OrderLedgerStatusStrip";
 import type { LiveOrderDetail } from "@/server/ecommerce/live-orders-lookup";
 import type { FulfillmentCarrierMode } from "@/types/freight";
 
@@ -47,6 +48,8 @@ function stepIcon(status: "pending" | "active" | "done") {
 
 type Props = {
   detail: LiveOrderDetail;
+  /** Phase E ledger strip data (also rendered above by LiveOrdersPortal). */
+  pipeline?: OrderLedgerPipelineView | null;
   ghlUserId?: string;
   ghlUserEmail?: string;
   embedFetch: (input: string, init?: RequestInit) => Promise<Response>;
@@ -55,6 +58,7 @@ type Props = {
 
 export function LiveOrdersCockpit({
   detail,
+  pipeline = null,
   ghlUserId,
   ghlUserEmail,
   embedFetch,
@@ -162,6 +166,19 @@ export function LiveOrdersCockpit({
           </div>
         </div>
         <p className="mt-2 text-xs text-slate-500">{cockpit.fulfillment.dispatchHint}</p>
+        {pipeline ? (
+          <p
+            data-testid="cockpit-ledger-retry-hint"
+            className="mt-2 text-xs text-slate-600"
+          >
+            Ledger retry mode:{" "}
+            <span className="font-medium">
+              {pipeline.canPostToQbo ? "live QBO posting" : "dry-run / log only"}
+            </span>
+            . Quarantine replay stays on Sync &amp; Health with Phase B pre-flight — paid
+            orders are never deleted.
+          </p>
+        ) : null}
         {cockpit.trackingOrBol ? (
           <p
             data-testid="cockpit-tracking"

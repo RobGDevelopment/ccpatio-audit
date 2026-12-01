@@ -1,97 +1,105 @@
 {
-  "phase_id": "shipping-willcall-fedex-rules",
+  "phase_id": "order-ledger-pipeline-visibility",
   "base_ref": "HEAD",
-  "blast_radius": 13,
+  "blast_radius": 14,
   "counts": {
-    "files": 13,
-    "tracked": 12,
-    "untracked": 1,
-    "insertions": 524,
-    "deletions": 18
+    "files": 14,
+    "tracked": 11,
+    "untracked": 3,
+    "insertions": 799,
+    "deletions": 69
   },
   "files": [
     {
       "status": "??",
-      "path": "docs/sop/SHIPPING_AND_WILL_CALL.md",
+      "path": "docs/sop/FAILED_SYNC_PLAYBOOK.md",
+      "insertions": 0,
+      "deletions": 0
+    },
+    {
+      "status": "??",
+      "path": "docs/sop/TEST_ORDER_PLAYBOOK.md",
+      "insertions": 0,
+      "deletions": 0
+    },
+    {
+      "status": "??",
+      "path": "src/app/embed/orders/OrderLedgerStatusStrip.tsx",
       "insertions": 0,
       "deletions": 0
     },
     {
       "status": "M",
       "path": ".cursor/phase.lock",
-      "insertions": 13,
-      "deletions": 3
+      "insertions": 17,
+      "deletions": 15
     },
     {
       "status": "M",
-      "path": "src/app/api/shipping/quote/route.ts",
-      "insertions": 3,
+      "path": ".cursor/session-stamp.json",
+      "insertions": 2,
       "deletions": 2
+    },
+    {
+      "status": "M",
+      "path": "docs/sop/GHL_ECOM_LIVE_ORDERS_SOP.md",
+      "insertions": 28,
+      "deletions": 8
+    },
+    {
+      "status": "M",
+      "path": "src/app/api/embed/orders/route.ts",
+      "insertions": 26,
+      "deletions": 1
     },
     {
       "status": "M",
       "path": "src/app/embed/admin/master-catalog/actions.ts",
-      "insertions": 65,
+      "insertions": 351,
+      "deletions": 15
+    },
+    {
+      "status": "M",
+      "path": "src/app/embed/admin/master-catalog/ecommerce/SystemHealthDrawer.tsx",
+      "insertions": 227,
+      "deletions": 16
+    },
+    {
+      "status": "M",
+      "path": "src/app/embed/order-desk/OrderDeskPortal.tsx",
+      "insertions": 28,
       "deletions": 0
     },
     {
       "status": "M",
-      "path": "src/components/shipping/ShippingTaxjarConsole.tsx",
-      "insertions": 149,
-      "deletions": 5
-    },
-    {
-      "status": "M",
-      "path": "src/lib/freight/fedex-freight.ts",
-      "insertions": 24,
-      "deletions": 0
-    },
-    {
-      "status": "M",
-      "path": "src/server/ecommerce/shipping-pickup-policy.ts",
-      "insertions": 70,
-      "deletions": 0
-    },
-    {
-      "status": "M",
-      "path": "src/server/shipping/woo-checkout-quote.ts",
-      "insertions": 32,
-      "deletions": 1
-    },
-    {
-      "status": "M",
-      "path": "src/server/shipping/woo-shipping-plugin-zip.ts",
-      "insertions": 18,
-      "deletions": 3
-    },
-    {
-      "status": "M",
-      "path": "tests/arizona-gaap-asc606-solana-pickup.test.ts",
-      "insertions": 9,
+      "path": "src/app/embed/order-desk/page.tsx",
+      "insertions": 19,
       "deletions": 2
     },
     {
       "status": "M",
-      "path": "tests/phase13-fedex-freight.test.ts",
-      "insertions": 124,
+      "path": "src/app/embed/orders/LiveOrdersCockpit.tsx",
+      "insertions": 17,
       "deletions": 0
     },
     {
       "status": "M",
-      "path": "tests/shipping-destination-zip-quote.test.ts",
-      "insertions": 3,
-      "deletions": 1
+      "path": "src/app/embed/orders/LiveOrdersPortal.tsx",
+      "insertions": 62,
+      "deletions": 10
     },
     {
       "status": "M",
-      "path": "tests/woo-shipping-bridge-and-taxjar.test.ts",
-      "insertions": 14,
-      "deletions": 1
+      "path": "src/app/embed/orders/page.tsx",
+      "insertions": 22,
+      "deletions": 0
     }
   ],
   "untracked": [
-    "docs/sop/SHIPPING_AND_WILL_CALL.md"
+    "docs/sop/FAILED_SYNC_PLAYBOOK.md",
+    "docs/sop/TEST_ORDER_PLAYBOOK.md",
+    "src/app/embed/orders/OrderLedgerStatusStrip.tsx"
   ],
-  "file_list_sha256": "d5453aa68f991d32be7281edf6a9ba597c00b48922d44e84be2c0d8f4b021dff",
+  "file_list_sha256": "98cbdf1e51f371208b2127b6152cf4275af201ea1df7c74cc863ca4b6214acbc",
   "notes": ""
 }

@@ -77,13 +77,32 @@ Auth matches Order Desk / showroom embeds (`GHL_EMBED_SECRET` + `ccpatio-embed-a
 
 ---
 
-## 3. CSR operating procedure
+## 3. Ledger pipeline visibility (Phase E)
+
+Every Live Orders detail (and Order Desk when a paid Woo mirror exists) shows an **Order · Ledger pipeline** strip:
+
+| Lane | Plain-English examples |
+|---|---|
+| WooCommerce | Paid order mirrored · Held in quarantine |
+| Hub ledger | In progress · Completed · Staged for QuickBooks (`ledger_staged_for_qbo`) · Failed — requires manual intervention (`SAGA_FAILED_REQUIRES_MANUAL_INTERVENTION`) |
+| Katana | SO / MO refs · Waiting for sales order |
+| QuickBooks Online | Dry-run / log · Staged for QBO · Ledger leg completed (CC Patio Scottsdale LLC) |
+
+**Retry badge:** `Retry → live QBO` only when `canPostToQbo` is true; otherwise `Retry → dry-run / log`. Quarantine replay and DLQ retry stay on **Sync & Health** with Phase B pre-flight. Paid orders are never deleted. There is no `/api/admin/redrive`.
+
+`GHL_ECOM_SYNC_MODE` remains distinct from `WOO_LEDGER_MODE` / Path A.
+
+See also: `docs/sop/FAILED_SYNC_PLAYBOOK.md`, `docs/sop/TEST_ORDER_PLAYBOOK.md`.
+
+---
+
+## 4. CSR operating procedure
 
 ### Daily scan
 
 1. Open the E-Commerce Orders pipeline board **or** the Live Orders iframe.
-2. Triage `Needs Attention` first.
-3. Open the cockpit for finish / VIP / Trade / swatch checks (no Katana login).
+2. Triage `Needs Attention` first (and list badges: Quarantine / Saga failed / Staged for QBO).
+3. Read the ledger strip, then open the cockpit for finish / VIP / Trade / swatch checks (no Katana login).
 
 ### Mark Picked Up (showroom)
 
@@ -115,7 +134,7 @@ Auth matches Order Desk / showroom embeds (`GHL_EMBED_SECRET` + `ccpatio-embed-a
 
 ---
 
-## 4. Automations (stage change)
+## 5. Automations (stage change)
 
 Suggested GHL workflows (location-owned SMS/email — not Hub Twilio):
 
@@ -128,7 +147,7 @@ Suggested GHL workflows (location-owned SMS/email — not Hub Twilio):
 
 ---
 
-## 5. Sales-manager report definition
+## 6. Sales-manager report definition
 
 **Source of truth for e-commerce pipeline cards:** GHL Opportunities in `GHL_ECOM_PIPELINE_ID` only.
 
@@ -144,7 +163,7 @@ Do **not** merge these Opportunities into the factory reverse-sync pipeline for 
 
 ---
 
-## 6. Env checklist (no secrets)
+## 7. Env checklist (no secrets)
 
 See `.env.example` section **GHL E-Commerce Live Orders**. Required for live CRM sync:
 
@@ -157,10 +176,11 @@ See `.env.example` section **GHL E-Commerce Live Orders**. Required for live CRM
 
 ---
 
-## 7. Explicit non-goals
+## 8. Explicit non-goals
 
 - No Katana staff UI links in the iframe
 - No merge into Produce Factory Order / Path A intake
-- No DLQ UI / redrive admin
+- No `/api/admin/redrive` (DLQ is acknowledge / idempotent Inngest retry only in Sync & Health)
 - No auto-Approve of CAD catalog products
 - Never delete a paid Woo order; ledger failures retry
+- Never flip `DOWNSTREAM_MUTATIONS` or `*_LEDGER_MODE` from the UI

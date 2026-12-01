@@ -7,6 +7,8 @@ import {
 import { getPimSession } from "@/lib/pim-audit";
 import { parseLiveOrdersUrlFilters } from "@/server/ecommerce/live-orders-lookup";
 import { lookupLiveOrders } from "@/server/ecommerce/live-orders-query";
+import { loadOrderLedgerPipelineStatuses } from "@/app/embed/admin/master-catalog/actions";
+import type { OrderLedgerPipelineView } from "@/app/embed/orders/OrderLedgerStatusStrip";
 
 export const dynamic = "force-dynamic";
 
@@ -51,11 +53,30 @@ export default async function EmbedLiveOrdersPage({
 
   let initialOrders: Awaited<ReturnType<typeof lookupLiveOrders>>["orders"] = [];
   let initialSelected: Awaited<ReturnType<typeof lookupLiveOrders>>["selected"] = null;
+  let initialPipelines: Record<string, OrderLedgerPipelineView> = {};
   let loadError: string | null = null;
   try {
     const result = await lookupLiveOrders(filters);
     initialOrders = result.orders;
     initialSelected = result.selected;
+    const wooIds = [
+      ...new Set(
+        [
+          ...result.orders.map((o) => o.wooOrderId),
+          result.selected?.wooOrderId,
+        ].filter((id): id is string => Boolean(id)),
+      ),
+    ];
+    if (wooIds.length > 0) {
+      const qs = new URLSearchParams();
+      if (actor.ghlUserId) qs.set("ghlUserId", actor.ghlUserId);
+      if (actor.ghlUserEmail) qs.set("ghlUserEmail", actor.ghlUserEmail);
+      const enriched = await loadOrderLedgerPipelineStatuses(wooIds, {
+        embedQuery: qs.toString(),
+        alreadyAuthorized: true,
+      });
+      if (enriched.ok) initialPipelines = enriched.byOrderId;
+    }
   } catch (error: unknown) {
     loadError = error instanceof Error ? error.message : "Could not load live orders.";
   }
@@ -65,6 +86,7 @@ export default async function EmbedLiveOrdersPage({
       <LiveOrdersPortal
         initialOrders={initialOrders}
         initialSelected={initialSelected}
+        initialPipelines={initialPipelines}
         initialFilters={filters}
         loadError={loadError}
         ghlUserId={actor.ghlUserId}

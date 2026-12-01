@@ -8,6 +8,8 @@ import {
 } from "@/lib/embed-actor-params";
 import { getPimSession } from "@/lib/pim-audit";
 import { loadOrderDesk } from "@/server/quotes/load-order-desk";
+import { loadOrderDeskLedgerPipelineAction } from "@/app/embed/admin/master-catalog/actions";
+import type { OrderLedgerPipelineView } from "@/app/embed/orders/OrderLedgerStatusStrip";
 
 export const dynamic = "force-dynamic";
 
@@ -45,19 +47,34 @@ export default async function EmbedOrderDeskPage({
   const fromRaw = params.from;
   const fromValue = Array.isArray(fromRaw) ? fromRaw[0] : fromRaw;
   const fromShowroom = fromValue === "showroom";
+  const opportunityId = readOpportunityIdFromSearchRecord(params);
+  const contactId = readContactIdFromSearchRecord(params);
   const model = await loadOrderDesk({
-    opportunityId: readOpportunityIdFromSearchRecord(params),
+    opportunityId,
     quoteId: readQuoteIdFromSearchRecord(params),
-    contactId: readContactIdFromSearchRecord(params),
+    contactId,
     locationId: readLocationIdFromSearchRecord(params),
     ghlUserId: actor.ghlUserId,
     ghlUserEmail: actor.ghlUserEmail,
   });
 
+  let initialLedgerPipeline: OrderLedgerPipelineView | null = null;
+  try {
+    const pipelineResult = await loadOrderDeskLedgerPipelineAction({
+      opportunityId,
+      contactId,
+      embedToken: null,
+    });
+    if (pipelineResult.ok) initialLedgerPipeline = pipelineResult.pipeline;
+  } catch {
+    initialLedgerPipeline = null;
+  }
+
   return (
     <div className="min-h-screen w-full flex-1 overflow-x-hidden bg-[#FAFAFA] text-slate-900">
       <OrderDeskPortal
         initial={model}
+        initialLedgerPipeline={initialLedgerPipeline}
         ghlUserId={actor.ghlUserId}
         ghlUserEmail={actor.ghlUserEmail}
         fromShowroom={fromShowroom}
