@@ -8456,6 +8456,71 @@ export async function getShippingPickupPolicyAction(
   return { ok: true, policy };
 }
 
+/**
+ * Read-only shipping console status: FedEx sandbox|production path, origin ZIP,
+ * and which pickup / will-call methods are active. Never flips ledger modes.
+ */
+export async function getShippingConsoleStatusAction(
+  embedToken?: string | null,
+): Promise<
+  | {
+      ok: true;
+      fedexEnvironment: "sandbox" | "production";
+      fedexConfigured: boolean;
+      originZip: string;
+      allowSolanaBeachPickup: boolean;
+      activeMethods: Array<{
+        id: string;
+        label: string;
+        costLabel: string;
+        taxable: boolean;
+        alwaysOn: boolean;
+      }>;
+      erpLocksIntact: {
+        DOWNSTREAM_MUTATIONS: string;
+        WOO_LEDGER_MODE: string;
+        QBO_LEDGER_MODE: string;
+        CLOVER_LEDGER_MODE: string;
+      };
+    }
+  | { ok: false; error: string }
+> {
+  const session = await resolvePortalSession(embedToken);
+  if (!session) return { ok: false, error: "Unauthorized embed session." };
+  const [
+    { loadShippingPickupPolicy, listActiveShippingMethods },
+    { resolveFedExFreightEnvironment, isFedExFreightConfigured },
+    { CCPATIO_FREIGHT_ORIGIN_ZIP },
+  ] = await Promise.all([
+    import("@/server/ecommerce/shipping-pickup-policy"),
+    import("@/lib/freight/fedex-freight"),
+    import("@/server/shipping/woo-checkout-quote"),
+  ]);
+  const policy = await loadShippingPickupPolicy();
+  const activeMethods = listActiveShippingMethods(policy).map((m) => ({
+    id: m.id,
+    label: m.label,
+    costLabel: m.costLabel,
+    taxable: m.taxable,
+    alwaysOn: m.alwaysOn,
+  }));
+  return {
+    ok: true,
+    fedexEnvironment: resolveFedExFreightEnvironment(),
+    fedexConfigured: isFedExFreightConfigured(),
+    originZip:
+      process.env.CCPATIO_FREIGHT_ORIGIN_ZIP?.trim() || CCPATIO_FREIGHT_ORIGIN_ZIP,
+    allowSolanaBeachPickup: policy.allowSolanaBeachPickup === true,
+    activeMethods,
+    erpLocksIntact: {
+      DOWNSTREAM_MUTATIONS: process.env.DOWNSTREAM_MUTATIONS?.trim() || "false",
+      WOO_LEDGER_MODE: process.env.WOO_LEDGER_MODE?.trim() || "log",
+      QBO_LEDGER_MODE: process.env.QBO_LEDGER_MODE?.trim() || "log",
+      CLOVER_LEDGER_MODE: process.env.CLOVER_LEDGER_MODE?.trim() || "log",
+    },
+  };
+}
+
 export async function saveShippingPickupPolicyAction(input: {
   allowSolanaBeachPickup: boolean;
   embedToken?: string | null;

@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState, useTransition } from "react";
 import { Box, Download, Loader2, Package, ShieldCheck, Truck } from "lucide-react";
 import ActionGuideTooltip from "@/components/ui/ActionGuideTooltip";
+import { getShippingConsoleStatusAction } from "@/app/embed/admin/master-catalog/actions";
 
 export type ShippingSimulatorSku = {
   sku: string;
@@ -22,6 +23,7 @@ type QuoteResponse = {
   ok?: boolean;
   quoteId?: string;
   originZip?: string;
+  fedexEnvironment?: "sandbox" | "production";
   palletSummary?: {
     palletCount: number;
     totalWeightLbs: number;
@@ -30,6 +32,46 @@ type QuoteResponse = {
   rates?: QuoteRate[];
   error?: string;
 };
+
+type ConsoleMethod = {
+  id: string;
+  label: string;
+  costLabel: string;
+  taxable: boolean;
+  alwaysOn: boolean;
+};
+
+/** Static catalog so partner handoff (no embed action) still shows active methods. */
+const STATIC_METHOD_CATALOG: ConsoleMethod[] = [
+  {
+    id: "ccpatio_fedex_ltl_curbside",
+    label: "FedEx LTL Curbside Freight (Residential & Liftgate Included)",
+    costLabel: "Live FedEx LTL (never silent $0)",
+    taxable: true,
+    alwaysOn: true,
+  },
+  {
+    id: "ccpatio_willcall_factory_phoenix",
+    label: "Will Call — Factory Phoenix, Arizona (85043)",
+    costLabel: "$0",
+    taxable: false,
+    alwaysOn: true,
+  },
+  {
+    id: "ccpatio_pickup_scottsdale",
+    label: "Showroom Pickup — Scottsdale, AZ (15037 N Scottsdale Rd)",
+    costLabel: "$0",
+    taxable: false,
+    alwaysOn: true,
+  },
+  {
+    id: "ccpatio_pickup_solana",
+    label: "Showroom Pickup — Solana Beach, CA (312 S. Cedros Ave)",
+    costLabel: "$0 (policy-gated)",
+    taxable: false,
+    alwaysOn: false,
+  },
+];
 
 type ProvisionCheckStatus = "ready" | "needs_fix" | "blocked" | "install_in_wp_admin";
 
@@ -136,6 +178,14 @@ export default function ShippingTaxjarConsole({
   const [harvestBusy, startHarvest] = useTransition();
   const [harvest, setHarvest] = useState<Harvest3dResponse | null>(null);
   const [harvestError, setHarvestError] = useState<string | null>(null);
+  const [consoleMethods, setConsoleMethods] =
+    useState<ConsoleMethod[]>(STATIC_METHOD_CATALOG);
+  const [fedexEnvironment, setFedexEnvironment] = useState<
+    "sandbox" | "production" | "unknown"
+  >("unknown");
+  const [fedexConfigured, setFedexConfigured] = useState<boolean | null>(null);
+  const [originZipBadge, setOriginZipBadge] = useState("85043");
+  const [solanaEnabled, setSolanaEnabled] = useState(false);
 
   useEffect(() => {
     if (!sku && skuOptions[0]?.sku) setSku(skuOptions[0].sku);
@@ -143,6 +193,22 @@ export default function ShippingTaxjarConsole({
       setSku(skuOptions[0].sku);
     }
   }, [sku, skuOptions]);
+
+  useEffect(() => {
+    if (!embedToken) return;
+    let cancelled = false;
+    void getShippingConsoleStatusAction(embedToken).then((res) => {
+      if (cancelled || !res.ok) return;
+      setFedexEnvironment(res.fedexEnvironment);
+      setFedexConfigured(res.fedexConfigured);
+      setOriginZipBadge(res.originZip);
+      setSolanaEnabled(res.allowSolanaBeachPickup);
+      setConsoleMethods(res.activeMethods);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [embedToken]);
 
   const dest = useMemo(() => {
     // Custom ZIP: send postcode only — Hub resolves city/state from ZIP5
@@ -205,6 +271,10 @@ export default function ShippingTaxjarConsole({
           return;
         }
         setResult(json);
+        if (json.fedexEnvironment === "sandbox" || json.fedexEnvironment === "production") {
+          setFedexEnvironment(json.fedexEnvironment);
+        }
+        if (json.originZip) setOriginZipBadge(json.originZip);
       } catch (e) {
         setResult(null);
         setError(e instanceof Error ? e.message : "Quote request failed");
@@ -339,10 +409,74 @@ export default function ShippingTaxjarConsole({
         </li>
         <li>
           TaxJar Professional: ship-from Phoenix factory <code className="text-slate-900">85043</code>;
-          nexus AZ Scottsdale + CA Solana Beach.
+          nexus AZ Scottsdale + CA Solana Beach. Will Call / showroom pickups are tax-exempt shipping lines.
         </li>
         <li>Do NOT connect QuickBooks Online inside TaxJar — Hub passes exact TaxJar totals to QBO.</li>
+        <li>
+          After Hub shipping policy or rate-label changes, download a fresh ZIP here and redeploy in WP Admin —
+          Hub-config alone does not update the live storefront plugin.
+        </li>
       </ol>
+
+      <div
+        className="mt-5 rounded-xl border border-slate-200 bg-slate-50 p-4"
+        data-testid={`${testIdPrefix}-active-methods`}
+      >
+        <h3
+          className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-slate-700"
+          data-testid={`${testIdPrefix}-active-methods-heading`}
+        >
+          <Truck className="h-3.5 w-3.5" />
+          Active shipping / pickup methods
+        </h3>
+        <div
+          className="mt-2 flex flex-wrap gap-2 text-[11px]"
+          data-testid={`${testIdPrefix}-env-mode`}
+        >
+          <span className="rounded border border-slate-300 bg-white px-2 py-0.5 text-slate-800">
+            FedEx path:{" "}
+            <strong className="text-slate-900">
+              {fedexEnvironment === "unknown" ? "unknown (simulate to refresh)" : fedexEnvironment}
+            </strong>
+            {fedexConfigured == null
+              ? ""
+              : fedexConfigured
+                ? " · credentials present"
+                : " · credentials missing"}
+          </span>
+          <span className="rounded border border-slate-300 bg-white px-2 py-0.5 text-slate-800">
+            Origin ZIP: <strong className="text-slate-900">{originZipBadge}</strong>
+          </span>
+          <span className="rounded border border-slate-300 bg-white px-2 py-0.5 text-slate-800">
+            Solana Beach pickup:{" "}
+            <strong className="text-slate-900">{solanaEnabled ? "On" : "Off (default)"}</strong>
+          </span>
+        </div>
+        <ul className="mt-3 space-y-1.5" data-testid={`${testIdPrefix}-method-list`}>
+          {consoleMethods.map((m) => (
+            <li
+              key={m.id}
+              className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] text-slate-800"
+              data-testid={`${testIdPrefix}-method-${m.id}`}
+            >
+              <span className="font-semibold text-slate-900">{m.label}</span>
+              {" · "}
+              {m.costLabel}
+              {m.taxable ? " · taxable" : " · tax-exempt"}
+              {m.alwaysOn ? "" : " · gated"}
+            </li>
+          ))}
+          {!solanaEnabled &&
+          !consoleMethods.some((m) => m.id === "ccpatio_pickup_solana") ? (
+            <li
+              className="rounded-lg border border-dashed border-slate-300 bg-white/60 px-2.5 py-1.5 text-[11px] text-slate-600"
+              data-testid={`${testIdPrefix}-method-ccpatio_pickup_solana-off`}
+            >
+              Showroom Pickup — Solana Beach, CA — off (Master Catalog toggle)
+            </li>
+          ) : null}
+        </ul>
+      </div>
 
       <div
         className="mt-5 rounded-xl border border-slate-200 bg-slate-50 p-4"
@@ -601,8 +735,8 @@ export default function ShippingTaxjarConsole({
         </div>
         <ActionGuideTooltip
           what="Sends a live test cart to Hub's freight palletizer & FedEx LTL engine for the selected SKU, quantity, and destination ZIP."
-          when="Whenever you want to verify live shipping rates and showroom pickup options before checkout."
-          expected="Displays exact pallet count, total weight, FedEx LTL Curbside rate, and Scottsdale / Solana Beach pickup options."
+          when="Whenever you want to verify live shipping rates, Factory Will Call, and showroom pickup options before checkout."
+          expected="Displays pallet count, weight, FedEx LTL Curbside, Will Call Factory Phoenix $0, and Scottsdale / Solana Beach pickups."
           className="mt-3"
         >
           <button
@@ -643,11 +777,21 @@ export default function ShippingTaxjarConsole({
                 Origin: <strong className="text-slate-900">{result.originZip ?? "—"}</strong>
               </span>
               <span>
+                FedEx:{" "}
+                <strong className="text-slate-900">
+                  {result.fedexEnvironment ?? fedexEnvironment}
+                </strong>
+              </span>
+              <span>
                 Quote: <code className="text-slate-900">{result.quoteId}</code>
               </span>
               {result.palletSummary?.usedFallbackDims ? (
-                <span className="rounded border border-amber-300 bg-amber-50 px-2 py-0.5 text-amber-950">
-                  usedFallbackDims
+                <span
+                  className="rounded border border-amber-300 bg-amber-50 px-2 py-0.5 text-amber-950"
+                  data-testid={`${testIdPrefix}-missing-dims-warning`}
+                >
+                  Missing freight dims — category fallback used. This is NOT a $0 freight quote;
+                  fix Build/Crate dims in Catalog before trusting live rates.
                 </span>
               ) : null}
             </div>

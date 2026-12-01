@@ -6,8 +6,9 @@
  * interactive dry-runs in Partner / GHL portals.
  *
  * Pickup policy (`allowSolanaBeachPickup`, default false): always returns FedEx LTL
- * + Scottsdale $0 pickup; Solana Beach $0 pickup is included only when the Master
- * Catalog admin toggle is enabled. Solana Beach remains hard-excluded from Arizona QBO.
+ * + Will Call Factory Phoenix $0 + Scottsdale $0 pickup; Solana Beach $0 pickup is
+ * included only when the Master Catalog admin toggle is enabled. Solana Beach remains
+ * hard-excluded from Arizona QBO. Factory will-call uses origin ZIP 85043 (tax-exempt).
  *
  * When live FedEx fails, the JSON includes a non-secret `fallbackReason` (and the
  * LTL rate `meta.fallbackReason`) so operators can tell OAuth (`invalid_client`),

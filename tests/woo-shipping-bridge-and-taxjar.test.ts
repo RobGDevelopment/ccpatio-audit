@@ -14,6 +14,7 @@ import {
   RATE_ID_FEDEX_LTL,
   RATE_ID_PICKUP_SCOTTSDALE,
   RATE_ID_PICKUP_SOLANA,
+  RATE_ID_WILLCALL_FACTORY_PHOENIX,
   resolveCartItems,
   shippingSecretMatches,
   type CatalogDimRow,
@@ -190,7 +191,7 @@ describe("woo-shipping-bridge-and-taxjar · pallet math + quote", () => {
     expect(resolved[0]!.lengthIn).toBeLessThanOrEqual(LTL_PALLET_MAX_LENGTH_IN);
   });
 
-  it("returns taxable LTL + $0 Scottsdale pickup (Solana off by default) with deterministic fallback", async () => {
+  it("returns taxable LTL + $0 Factory Will Call + Scottsdale (Solana off by default) with deterministic fallback", async () => {
     const dimMap = new Map<string, CatalogDimRow>([
       ["FIN-SOFA-84", dim("FIN-SOFA-84", 84, 36, 32, 140)],
     ]);
@@ -217,6 +218,7 @@ describe("woo-shipping-bridge-and-taxjar · pallet math + quote", () => {
     expect(quote.palletSummary.palletCount).toBeGreaterThanOrEqual(1);
     expect(quote.rates.map((r) => r.id)).toEqual([
       RATE_ID_FEDEX_LTL,
+      RATE_ID_WILLCALL_FACTORY_PHOENIX,
       RATE_ID_PICKUP_SCOTTSDALE,
     ]);
     expect(quote.rates.find((r) => r.id === RATE_ID_PICKUP_SOLANA)).toBeUndefined();
@@ -229,6 +231,11 @@ describe("woo-shipping-bridge-and-taxjar · pallet math + quote", () => {
     expect(ltl.label).toContain("FedEx LTL");
     expect(ltl.label).toContain("Residential");
     expect(ltl.label).toContain("Liftgate");
+
+    const willCall = quote.rates.find((r) => r.id === RATE_ID_WILLCALL_FACTORY_PHOENIX)!;
+    expect(willCall.cost).toBe(0);
+    expect(willCall.taxable).toBe(false);
+    expect(willCall.rateSource).toBe("factory_will_call");
 
     const scottsdale = quote.rates.find((r) => r.id === RATE_ID_PICKUP_SCOTTSDALE)!;
     expect(scottsdale.cost).toBe(0);
@@ -266,6 +273,7 @@ describe("woo-shipping-bridge-and-taxjar · pallet math + quote", () => {
     expect(quote.rates.map((r) => r.id)).toEqual(
       expect.arrayContaining([
         RATE_ID_FEDEX_LTL,
+        RATE_ID_WILLCALL_FACTORY_PHOENIX,
         RATE_ID_PICKUP_SCOTTSDALE,
         RATE_ID_PICKUP_SOLANA,
       ]),
@@ -304,6 +312,11 @@ describe("woo-shipping-bridge-and-taxjar · plugin ZIP", () => {
     expect(CCPATIO_HUB_SHIPPING_PHP).toContain(
       "Estimated LTL Freight — Enter ZIP for Live Rate",
     );
+    expect(CCPATIO_HUB_SHIPPING_PHP).toContain("ccpatio_willcall_factory_phoenix");
+    expect(CCPATIO_HUB_SHIPPING_PHP).toContain(
+      "Will Call — Factory Phoenix, Arizona (85043)",
+    );
+    expect(CCPATIO_HUB_SHIPPING_PHP).toContain("factory_will_call");
     expect(CCPATIO_HUB_SHIPPING_PHP).not.toContain("396.00");
     // IEEE CRC-32 of "123456789" is the classic check value 0xCBF43926.
     expect(crc32(Buffer.from("123456789"))).toBe(0xcbf43926);

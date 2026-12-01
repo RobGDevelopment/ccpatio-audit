@@ -14,6 +14,7 @@ import {
 import {
   RATE_ID_FEDEX_LTL,
   RATE_ID_PICKUP_SCOTTSDALE,
+  RATE_ID_WILLCALL_FACTORY_PHOENIX,
   buildWooCheckoutQuote,
   computeFallbackLtlRate,
   isCompleteUsZip5,
@@ -148,7 +149,7 @@ describe("buildWooCheckoutQuote · rates across destination ZIPs", () => {
     ["FIN-OTT-32", dim("FIN-OTT-32", 32, 32, 18, 40)],
   ]);
 
-  it("returns LTL + Scottsdale pickup for default AZ ZIP", async () => {
+  it("returns LTL + Factory Will Call + Scottsdale pickup for default AZ ZIP", async () => {
     const quote = await buildWooCheckoutQuote(
       {
         destination: { postcode: "85254", state: "AZ", city: "Scottsdale", residential: true },
@@ -160,6 +161,7 @@ describe("buildWooCheckoutQuote · rates across destination ZIPs", () => {
     expect(quote.destination.postcode).toBe("85254");
     expect(quote.rates.map((r) => r.id)).toEqual([
       RATE_ID_FEDEX_LTL,
+      RATE_ID_WILLCALL_FACTORY_PHOENIX,
       RATE_ID_PICKUP_SCOTTSDALE,
     ]);
     expect(quote.rates.find((r) => r.id === RATE_ID_FEDEX_LTL)!.cost).toBeGreaterThan(0);

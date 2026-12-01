@@ -12,6 +12,7 @@ import {
   describeFedExFreightFailure,
   getFedExFreightQuote,
   isFedExFreightConfigured,
+  resolveFedExFreightEnvironment,
   resolveFedExPostalPlace,
   resolveFedExPostalPlaceSync,
   type FedExDeps,
@@ -45,11 +46,15 @@ export const FEDEX_QUOTE_TIMEOUT_MS = 4500;
 export const QUOTE_TTL_MS = 15 * 60 * 1000;
 
 export const RATE_ID_FEDEX_LTL = "ccpatio_fedex_ltl_curbside";
+/** $0 factory dock will-call at Phoenix 85043 (always offered). */
+export const RATE_ID_WILLCALL_FACTORY_PHOENIX = "ccpatio_willcall_factory_phoenix";
 export const RATE_ID_PICKUP_SCOTTSDALE = "ccpatio_pickup_scottsdale";
 export const RATE_ID_PICKUP_SOLANA = "ccpatio_pickup_solana";
 
 export const RATE_LABEL_FEDEX_LTL =
   "FedEx LTL Curbside Freight (Residential & Liftgate Included)";
+export const RATE_LABEL_WILLCALL_FACTORY_PHOENIX =
+  "Will Call — Factory Phoenix, Arizona (85043)";
 export const RATE_LABEL_PICKUP_SCOTTSDALE =
   "Showroom Pickup — Scottsdale, AZ (15037 N Scottsdale Rd)";
 export const RATE_LABEL_PICKUP_SOLANA =
@@ -357,7 +362,11 @@ export type ShippingRateOption = {
   label: string;
   cost: number;
   taxable: boolean;
-  rateSource: "fedex_ltl_live" | "fallback_zone_matrix" | "showroom_pickup";
+  rateSource:
+    | "fedex_ltl_live"
+    | "fallback_zone_matrix"
+    | "showroom_pickup"
+    | "factory_will_call";
   estimatedTransitDays: number | null;
   meta: Record<string, string | number | boolean | null>;
 };
@@ -367,6 +376,8 @@ export type ShippingQuoteResult = {
   quoteId: string;
   expiresAt: string;
   originZip: string;
+  /** FedEx Freight sandbox vs production path used for this Hub quote (never secrets). */
+  fedexEnvironment: "sandbox" | "production";
   destination: {
     country: string;
     state: string;
@@ -1145,10 +1156,29 @@ export type BuildPickupRatesOptions = {
   allowSolanaBeachPickup?: boolean;
 };
 
+/**
+ * $0 pickup / will-call rates. Factory Phoenix will-call and Scottsdale showroom
+ * pickup are always offered. Solana Beach remains gated by admin policy.
+ */
 export function buildPickupRates(
   options: BuildPickupRatesOptions = {},
 ): ShippingRateOption[] {
   const rates: ShippingRateOption[] = [
+    {
+      id: RATE_ID_WILLCALL_FACTORY_PHOENIX,
+      label: RATE_LABEL_WILLCALL_FACTORY_PHOENIX,
+      cost: 0,
+      taxable: false,
+      rateSource: "factory_will_call",
+      estimatedTransitDays: 0,
+      meta: {
+        location: "factory_phoenix",
+        postalCode: CCPATIO_FREIGHT_ORIGIN_ZIP,
+        city: "Phoenix",
+        state: "AZ",
+        address: "Phoenix Factory Dock",
+      },
+    },
     {
       id: RATE_ID_PICKUP_SCOTTSDALE,
       label: RATE_LABEL_PICKUP_SCOTTSDALE,
@@ -1262,6 +1292,7 @@ export async function buildWooCheckoutQuote(
     quoteId,
     expiresAt,
     originZip,
+    fedexEnvironment: resolveFedExFreightEnvironment(),
     destination: {
       country: (request.destination.country || "US").toUpperCase(),
       state: (destState || "").toUpperCase(),

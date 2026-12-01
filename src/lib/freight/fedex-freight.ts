@@ -360,6 +360,30 @@ export function isFedExFreightConfigured(env: Env = process.env): boolean {
   return fedexFreightConfigGaps(env).length === 0;
 }
 
+/**
+ * Non-secret operator badge for the shipping console: sandbox vs production path
+ * plus whether credentials are present. Never returns secret values.
+ */
+export function describeFedExFreightOperatorStatus(env: Env = process.env): {
+  environment: FedExFreightEnvironment;
+  configured: boolean;
+  shipperPostalCode: string;
+} {
+  const configAttempt = (() => {
+    try {
+      return readFedExFreightConfig(env);
+    } catch {
+      return null;
+    }
+  })();
+  return {
+    environment: resolveFedExFreightEnvironment(env),
+    configured: isFedExFreightConfigured(env),
+    shipperPostalCode:
+      configAttempt?.shipper.postalCode || FEDEX_FREIGHT_DEFAULT_SHIPPER.postalCode,
+  };
+}
+
 function assertHttps(url: string, label: string): string {
   let parsed: URL;
   try {

@@ -302,7 +302,7 @@ function ccpatio_hub_shipping_init() {
 
                 /**
                  * Never leave checkout with zero rates (P0-10).
-                 * Estimated LTL Freight $395 + $0 Scottsdale / Solana Beach pickups.
+                 * Estimated LTL Freight $395 + $0 Factory Will Call / Scottsdale / Solana Beach pickups.
                  */
                 private function add_emergency_checkout_rates() {
                         $fallback = (float) $this->get_option( 'emergency_fallback_cost', '395.00' );
@@ -318,6 +318,19 @@ function ccpatio_hub_shipping_init() {
                                                 '_ccpatio_pallet_count'     => 1,
                                                 '_ccpatio_total_weight_lbs' => 0,
                                                 '_ccpatio_rate_source'      => 'emergency_fallback',
+                                        ),
+                                )
+                        );
+                        $this->add_rate(
+                                array(
+                                        'id'        => $this->get_rate_id( 'ccpatio_willcall_factory_phoenix' ),
+                                        'label'     => __( 'Will Call — Factory Phoenix, Arizona (85043)', 'ccpatio-hub-shipping' ),
+                                        'cost'      => 0,
+                                        'taxes'     => false,
+                                        'calc_tax'  => 'per_order',
+                                        'meta_data' => array(
+                                                '_ccpatio_quote_id'    => 'emergency',
+                                                '_ccpatio_rate_source' => 'factory_will_call',
                                         ),
                                 )
                         );
@@ -2913,9 +2926,11 @@ native Optional Add-Ons dynamic cart pricing, and APF → canonical Katana SKU o
 
 == Notes ==
 * Taxable LTL freight uses taxes => '' so TaxJar taxes (Subtotal + Shipping).
-* $0 showroom pickup uses taxes => false.
+* $0 Will Call — Factory Phoenix (85043) and $0 showroom pickups use taxes => false.
+* Hub quote origin and TaxJar ship-from are Phoenix factory 85043.
 * Responses cache 900s in WC session + transient keyed by ccp_ship_{md5}.
-* If Hub is unreachable, an emergency fallback ("Estimated LTL Freight — Enter ZIP for Live Rate", default $395.00) keeps checkout alive alongside $0 Scottsdale / Solana Beach pickups.
+* If Hub is unreachable, an emergency fallback ("Estimated LTL Freight — Enter ZIP for Live Rate", default $395.00) keeps checkout alive alongside $0 Factory Will Call / Scottsdale / Solana Beach pickups.
+* After Hub shipping policy or rate-label changes, regenerate and redeploy this ZIP from the Hub shipping console — Hub-config alone does not update the live storefront plugin.
 * Catalog pull respects overwrite_legacy_media; big_image_size_threshold is disabled during Hub sideloads (2048×2048).
 * Auto-Configure runs entirely inside WP Admin (firewall-proof when staging blocks inbound REST from Vercel).
 * Shortcode [ccpatio_3d_viewer] embeds Hub photorealistic 360° PBR + AR viewer (/viewer/3d/{sku}); auto-injects on product pages with _ccpatio_glb_url.

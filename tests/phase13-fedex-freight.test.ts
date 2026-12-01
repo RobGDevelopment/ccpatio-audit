@@ -13,6 +13,8 @@ import {
   FedExFreightNotConfiguredError,
   buildFedExRateRequest,
   describeFedExFreightFailure,
+  describeFedExFreightOperatorStatus,
+  FEDEX_FREIGHT_DEFAULT_SHIPPER,
   fedexFreightCarrierCodes,
   fedexFreightConfigGaps,
   getFedExFreightQuote,
@@ -27,6 +29,20 @@ import {
 } from "@/lib/freight/fedex-freight";
 import { fedexCarrierQuoteId, rateFedExCarrier } from "@/server/freight/fedex-carrier";
 import { FreightRatingError, getPriority1Quote } from "@/server/freight/priority1";
+import {
+  RATE_ID_FEDEX_LTL,
+  RATE_ID_PICKUP_SCOTTSDALE,
+  RATE_ID_PICKUP_SOLANA,
+  RATE_ID_WILLCALL_FACTORY_PHOENIX,
+  RATE_LABEL_WILLCALL_FACTORY_PHOENIX,
+  buildPickupRates,
+  buildWooCheckoutQuote,
+  type CatalogDimRow,
+} from "@/server/shipping/woo-checkout-quote";
+import {
+  listActiveShippingMethods,
+  SHIPPING_METHOD_CATALOG,
+} from "@/server/ecommerce/shipping-pickup-policy";
 
 const ENV = {
   FEDEX_FREIGHT_CLIENT_ID: "client-id-123",
@@ -673,5 +689,113 @@ describe("no mocked freight table survives in src", () => {
       }
     }
     expect(offenders).toEqual([]);
+  });
+});
+
+describe("Will Call — Factory Phoenix + FedEx origin alignment", () => {
+  it("defaults FedEx shipper to Phoenix factory 85043", () => {
+    expect(FEDEX_FREIGHT_DEFAULT_SHIPPER).toMatchObject({
+      city: "PHOENIX",
+      stateOrProvinceCode: "AZ",
+      postalCode: "85043",
+      countryCode: "US",
+      residential: false,
+    });
+    const status = describeFedExFreightOperatorStatus({});
+    expect(status.shipperPostalCode).toBe("85043");
+    expect(status.environment).toBe("sandbox");
+    expect(status.configured).toBe(false);
+  });
+
+  it("always offers $0 Factory Will Call alongside Scottsdale; Solana stays gated", () => {
+    const off = buildPickupRates();
+    expect(off.map((r) => r.id)).toEqual([
+      RATE_ID_WILLCALL_FACTORY_PHOENIX,
+      RATE_ID_PICKUP_SCOTTSDALE,
+    ]);
+    const willCall = off.find((r) => r.id === RATE_ID_WILLCALL_FACTORY_PHOENIX)!;
+    expect(willCall.label).toBe(RATE_LABEL_WILLCALL_FACTORY_PHOENIX);
+    expect(willCall.cost).toBe(0);
+    expect(willCall.taxable).toBe(false);
+    expect(willCall.rateSource).toBe("factory_will_call");
+    expect(willCall.meta.postalCode).toBe("85043");
+
+    const on = buildPickupRates({ allowSolanaBeachPickup: true });
+    expect(on.map((r) => r.id)).toEqual([
+      RATE_ID_WILLCALL_FACTORY_PHOENIX,
+      RATE_ID_PICKUP_SCOTTSDALE,
+      RATE_ID_PICKUP_SOLANA,
+    ]);
+  });
+
+  it("quotes FedEx LTL + Factory Will Call + Scottsdale without fabricating $0 freight", async () => {
+    const dimMap = new Map<string, CatalogDimRow>([
+      [
+        "FIN-SOFA-84",
+        {
+          globalSku: "FIN-SOFA-84",
+          lengthIn: 84,
+          widthIn: 36,
+          heightIn: 32,
+          weightLb: 140,
+          shipMode: "ltl",
+          ltlClass: "175",
+        },
+      ],
+    ]);
+    const quote = await buildWooCheckoutQuote(
+      {
+        destination: { postcode: "10001", state: "NY", city: "New York", residential: true },
+        items: [{ sku: "FIN-SOFA-84", quantity: 1 }],
+      },
+      {
+        resolveAliases: async (skus) => {
+          const m = new Map<string, string>();
+          for (const s of skus) m.set(s, s);
+          return m;
+        },
+        loadDims: async () => dimMap,
+        forceFallback: true,
+        originZip: "85043",
+        allowSolanaBeachPickup: false,
+      },
+    );
+    expect(quote.originZip).toBe("85043");
+    expect(quote.fedexEnvironment === "sandbox" || quote.fedexEnvironment === "production").toBe(
+      true,
+    );
+    expect(quote.rates.map((r) => r.id)).toEqual([
+      RATE_ID_FEDEX_LTL,
+      RATE_ID_WILLCALL_FACTORY_PHOENIX,
+      RATE_ID_PICKUP_SCOTTSDALE,
+    ]);
+    const ltl = quote.rates.find((r) => r.id === RATE_ID_FEDEX_LTL)!;
+    expect(ltl.cost).toBeGreaterThan(0);
+    expect(ltl.taxable).toBe(true);
+    const factory = quote.rates.find((r) => r.id === RATE_ID_WILLCALL_FACTORY_PHOENIX)!;
+    expect(factory.cost).toBe(0);
+    expect(factory.taxable).toBe(false);
+  });
+
+  it("lists active methods with Solana gated by policy catalog", () => {
+    expect(SHIPPING_METHOD_CATALOG.some((m) => m.id === RATE_ID_WILLCALL_FACTORY_PHOENIX)).toBe(
+      true,
+    );
+    const activeOff = listActiveShippingMethods({
+      allowSolanaBeachPickup: false,
+      updatedAt: "",
+      updatedByEmail: null,
+    });
+    expect(activeOff.map((m) => m.id)).toEqual([
+      RATE_ID_FEDEX_LTL,
+      RATE_ID_WILLCALL_FACTORY_PHOENIX,
+      RATE_ID_PICKUP_SCOTTSDALE,
+    ]);
+    const activeOn = listActiveShippingMethods({
+      allowSolanaBeachPickup: true,
+      updatedAt: "",
+      updatedByEmail: null,
+    });
+    expect(activeOn.map((m) => m.id)).toContain(RATE_ID_PICKUP_SOLANA);
   });
 });

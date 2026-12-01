@@ -6,6 +6,7 @@ import {
   RATE_ID_FEDEX_LTL,
   RATE_ID_PICKUP_SCOTTSDALE,
   RATE_ID_PICKUP_SOLANA,
+  RATE_ID_WILLCALL_FACTORY_PHOENIX,
   buildPickupRates,
   buildWooCheckoutQuote,
   type CatalogDimRow,
@@ -70,15 +71,19 @@ const ACCOUNTS = {
 };
 
 describe("allowSolanaBeachPickup shipping quote gating", () => {
-  it("defaults to Scottsdale-only pickup (Solana excluded)", () => {
+  it("defaults to Factory Will Call + Scottsdale (Solana excluded)", () => {
     const rates = buildPickupRates();
-    expect(rates.map((r) => r.id)).toEqual([RATE_ID_PICKUP_SCOTTSDALE]);
+    expect(rates.map((r) => r.id)).toEqual([
+      RATE_ID_WILLCALL_FACTORY_PHOENIX,
+      RATE_ID_PICKUP_SCOTTSDALE,
+    ]);
     expect(rates.find((r) => r.id === RATE_ID_PICKUP_SOLANA)).toBeUndefined();
   });
 
   it("includes Solana Beach when allowSolanaBeachPickup=true", () => {
     const rates = buildPickupRates({ allowSolanaBeachPickup: true });
     expect(rates.map((r) => r.id)).toEqual([
+      RATE_ID_WILLCALL_FACTORY_PHOENIX,
       RATE_ID_PICKUP_SCOTTSDALE,
       RATE_ID_PICKUP_SOLANA,
     ]);
@@ -111,6 +116,7 @@ describe("allowSolanaBeachPickup shipping quote gating", () => {
     );
     expect(off.rates.map((r) => r.id)).toEqual([
       RATE_ID_FEDEX_LTL,
+      RATE_ID_WILLCALL_FACTORY_PHOENIX,
       RATE_ID_PICKUP_SCOTTSDALE,
     ]);
 
@@ -124,6 +130,7 @@ describe("allowSolanaBeachPickup shipping quote gating", () => {
     expect(on.rates.map((r) => r.id)).toEqual(
       expect.arrayContaining([
         RATE_ID_FEDEX_LTL,
+        RATE_ID_WILLCALL_FACTORY_PHOENIX,
         RATE_ID_PICKUP_SCOTTSDALE,
         RATE_ID_PICKUP_SOLANA,
       ]),

@@ -1,67 +1,97 @@
 {
-  "phase_id": "3d-ar-pipeline-institutional",
+  "phase_id": "shipping-willcall-fedex-rules",
   "base_ref": "HEAD",
-  "blast_radius": 8,
+  "blast_radius": 13,
   "counts": {
-    "files": 8,
-    "tracked": 7,
+    "files": 13,
+    "tracked": 12,
     "untracked": 1,
-    "insertions": 479,
-    "deletions": 43
+    "insertions": 524,
+    "deletions": 18
   },
   "files": [
     {
       "status": "??",
-      "path": "docs/sop/ADD_3D_MODEL.md",
+      "path": "docs/sop/SHIPPING_AND_WILL_CALL.md",
       "insertions": 0,
       "deletions": 0
     },
     {
       "status": "M",
       "path": ".cursor/phase.lock",
-      "insertions": 21,
-      "deletions": 18
+      "insertions": 13,
+      "deletions": 3
     },
     {
       "status": "M",
-      "path": "src/app/embed/admin/master-catalog/ecommerce/Product3dMediaDrawer.tsx",
-      "insertions": 40,
-      "deletions": 14
+      "path": "src/app/api/shipping/quote/route.ts",
+      "insertions": 3,
+      "deletions": 2
     },
     {
       "status": "M",
-      "path": "src/app/viewer/3d/[sku]/page.tsx",
-      "insertions": 14,
+      "path": "src/app/embed/admin/master-catalog/actions.ts",
+      "insertions": 65,
+      "deletions": 0
+    },
+    {
+      "status": "M",
+      "path": "src/components/shipping/ShippingTaxjarConsole.tsx",
+      "insertions": 149,
+      "deletions": 5
+    },
+    {
+      "status": "M",
+      "path": "src/lib/freight/fedex-freight.ts",
+      "insertions": 24,
+      "deletions": 0
+    },
+    {
+      "status": "M",
+      "path": "src/server/ecommerce/shipping-pickup-policy.ts",
+      "insertions": 70,
+      "deletions": 0
+    },
+    {
+      "status": "M",
+      "path": "src/server/shipping/woo-checkout-quote.ts",
+      "insertions": 32,
       "deletions": 1
     },
     {
       "status": "M",
-      "path": "src/lib/intake/glb-mesh-inspect.ts",
-      "insertions": 183,
+      "path": "src/server/shipping/woo-shipping-plugin-zip.ts",
+      "insertions": 18,
+      "deletions": 3
+    },
+    {
+      "status": "M",
+      "path": "tests/arizona-gaap-asc606-solana-pickup.test.ts",
+      "insertions": 9,
+      "deletions": 2
+    },
+    {
+      "status": "M",
+      "path": "tests/phase13-fedex-freight.test.ts",
+      "insertions": 124,
       "deletions": 0
     },
     {
       "status": "M",
-      "path": "src/server/ecommerce/glb-usdz-convert.ts",
-      "insertions": 54,
-      "deletions": 9
+      "path": "tests/shipping-destination-zip-quote.test.ts",
+      "insertions": 3,
+      "deletions": 1
     },
     {
       "status": "M",
-      "path": "src/server/ecommerce/woo-3d-asset-pipeline.ts",
-      "insertions": 78,
-      "deletions": 0
-    },
-    {
-      "status": "M",
-      "path": "tests/woo-3d-asset-harvest.test.ts",
-      "insertions": 89,
+      "path": "tests/woo-shipping-bridge-and-taxjar.test.ts",
+      "insertions": 14,
       "deletions": 1
     }
   ],
   "untracked": [
-    "docs/sop/ADD_3D_MODEL.md"
+    "docs/sop/SHIPPING_AND_WILL_CALL.md"
   ],
-  "file_list_sha256": "39a40d21eba32d50a1fcb4b9d4f60b28deb0cccfb2e28d82181fce5fd0a812cc",
+  "file_list_sha256": "d5453aa68f991d32be7281edf6a9ba597c00b48922d44e84be2c0d8f4b021dff",
   "notes": ""
 }
