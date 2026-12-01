@@ -50,6 +50,31 @@ import type { FulfillmentMethod } from "@/types/freight";
 const FREIGHT_DEBOUNCE_MS = 1500;
 const CUSTOMER_SEARCH_DEBOUNCE_MS = 300;
 
+/** Must match `CONTINUE_AS_SHOWROOM_OPERATOR_LABEL` in hold-actor (client-safe copy). */
+const CONTINUE_AS_SHOWROOM_OPERATOR_LABEL = "Continue as Showroom Operator";
+const SHOWROOM_OPERATOR_FALLBACK_HINT =
+  "This embed link has no GoHighLevel user id. Choose Continue as Showroom Operator to proceed, or open Order Desk from a GHL menu link that includes your user id.";
+
+function readContinueFlagFromHref(href: string): boolean {
+  try {
+    const url = new URL(href, "https://ccpatio.local");
+    const raw =
+      url.searchParams.get("continueAsShowroomOperator") ??
+      url.searchParams.get("continueasshowroomoperator");
+    if (!raw) return false;
+    const normalized = raw.trim().toLowerCase();
+    return normalized === "1" || normalized === "true" || normalized === "yes";
+  } catch {
+    return false;
+  }
+}
+
+function withContinueAsShowroomOperator(href: string): string {
+  const url = new URL(href, "https://ccpatio.local");
+  url.searchParams.set("continueAsShowroomOperator", "true");
+  return `${url.pathname}${url.search}${url.hash}`;
+}
+
 /** "+14805551212" becomes "(480) 555-1212". Anything that is not a US number is shown as typed. */
 function phoneLabel(phone: string | null | undefined): string {
   const raw = phone?.trim() ?? "";
@@ -362,6 +387,7 @@ export function OrderDeskPortal({
   initialLedgerPipeline = null,
   ghlUserId,
   ghlUserEmail,
+  continueAsShowroomOperator: continueAsShowroomOperatorProp = false,
   fromShowroom = false,
 }: {
   initial: OrderDeskModel;
@@ -369,6 +395,8 @@ export function OrderDeskPortal({
   initialLedgerPipeline?: OrderLedgerPipelineView | null;
   ghlUserId?: string;
   ghlUserEmail?: string;
+  /** Explicit G1 opt-in — never auto-assign a fallback salesperson when iframe userId is missing. */
+  continueAsShowroomOperator?: boolean;
   fromShowroom?: boolean;
 }) {
   const router = useRouter();
@@ -377,6 +405,16 @@ export function OrderDeskPortal({
   const [showroomHref, setShowroomHref] = useState(() =>
     showroomBackHref({ embedToken, ghlUserId, ghlUserEmail }),
   );
+  const [continueAsShowroomOperator, setContinueAsShowroomOperator] = useState(
+    continueAsShowroomOperatorProp,
+  );
+  useEffect(() => {
+    if (continueAsShowroomOperatorProp) {
+      setContinueAsShowroomOperator(true);
+      return;
+    }
+    setContinueAsShowroomOperator(readContinueFlagFromHref(window.location.href));
+  }, [continueAsShowroomOperatorProp]);
   useEffect(() => {
     setShowroomHref(
       showroomBackHref({
@@ -507,15 +545,19 @@ export function OrderDeskPortal({
     const opportunityId = readOpportunityIdFromHref(window.location.href);
     if (!opportunityId) return;
     const actor = readActorFromHref(window.location.href);
+    const continueFlag =
+      continueAsShowroomOperator || readContinueFlagFromHref(window.location.href);
     startTransition(async () => {
       const next = await openOrderDesk({
         opportunityId,
         ghlUserId: actor.ghlUserId ?? ghlUserId,
         ghlUserEmail: actor.ghlUserEmail ?? ghlUserEmail,
+        continueAsShowroomOperator: continueFlag || undefined,
       });
       store.hydrateModel(next);
     });
-  }, [ghlUserEmail, ghlUserId, initial]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- hydrate once per initial model / actor
+  }, [continueAsShowroomOperator, ghlUserEmail, ghlUserId, initial]);
 
   // Search inside Add Furniture Takeover Modal
   useEffect(() => {
@@ -626,10 +668,61 @@ export function OrderDeskPortal({
 
   function actorFromWindow() {
     const actor = readActorFromHref(window.location.href);
+    const continueFlag =
+      continueAsShowroomOperator || readContinueFlagFromHref(window.location.href);
     return {
       ghlUserId: actor.ghlUserId ?? ghlUserId,
       ghlUserEmail: actor.ghlUserEmail ?? ghlUserEmail,
+      continueAsShowroomOperator: continueFlag ? true : undefined,
     };
+  }
+
+  const missingGhlUserId = !ghlUserId?.trim();
+  const needsShowroomOperatorCta = missingGhlUserId && !continueAsShowroomOperator;
+
+  function continueAsShowroomOperatorAction() {
+    setContinueAsShowroomOperator(true);
+    setNotice(null);
+    const nextHref = withContinueAsShowroomOperator(window.location.href);
+    const opportunityId = readOpportunityIdFromHref(nextHref);
+    startTransition(async () => {
+      if (opportunityId) {
+        const actor = readActorFromHref(nextHref);
+        const next = await openOrderDesk({
+          opportunityId,
+          ghlUserId: actor.ghlUserId ?? ghlUserId,
+          ghlUserEmail: actor.ghlUserEmail ?? ghlUserEmail,
+          continueAsShowroomOperator: true,
+        });
+        store.hydrateModel(next);
+        if (next.state === "error") {
+          setNotice(next.message);
+        }
+      }
+      router.replace(nextHref);
+    });
+  }
+
+  function ShowroomOperatorCtaBanner({ compact = false }: { compact?: boolean }) {
+    if (!needsShowroomOperatorCta) return null;
+    return (
+      <section
+        role="status"
+        data-testid="order-desk-showroom-operator-cta"
+        className={`${card} ${compact ? "px-4 py-3" : "px-5 py-4"} border-amber-200 bg-amber-50`}
+      >
+        <p className="text-sm font-medium text-amber-950">{SHOWROOM_OPERATOR_FALLBACK_HINT}</p>
+        <button
+          type="button"
+          data-testid="order-desk-continue-as-showroom-operator"
+          onClick={continueAsShowroomOperatorAction}
+          disabled={pending}
+          className="mt-3 inline-flex items-center justify-center rounded-full bg-slate-900 px-4 py-2 text-sm font-semibold text-white transition hover:bg-slate-800 disabled:opacity-60"
+        >
+          {CONTINUE_AS_SHOWROOM_OPERATOR_LABEL}
+        </button>
+      </section>
+    );
   }
 
   /**
@@ -641,8 +734,12 @@ export function OrderDeskPortal({
     if (!hit.opportunityId) return;
     setSelection({ opportunityId: hit.opportunityId, contactId: hit.contactId });
     startTransition(() => {
+      const href =
+        continueAsShowroomOperator || readContinueFlagFromHref(window.location.href)
+          ? withContinueAsShowroomOperator(window.location.href)
+          : window.location.href;
       router.replace(
-        orderDeskPathForCustomer(window.location.href, {
+        orderDeskPathForCustomer(href, {
           opportunityId: hit.opportunityId ?? "",
           contactId: hit.contactId,
         }),
@@ -691,6 +788,7 @@ export function OrderDeskPortal({
           opportunityId: model.opportunityId,
           ghlUserId: actor.ghlUserId,
           ghlUserEmail: actor.ghlUserEmail,
+          continueAsShowroomOperator: actor.continueAsShowroomOperator,
           ...commercialInput(),
         });
         if (!result.ok) {
@@ -727,6 +825,7 @@ export function OrderDeskPortal({
           qty: 1,
           ghlUserId: actor.ghlUserId,
           ghlUserEmail: actor.ghlUserEmail,
+          continueAsShowroomOperator: actor.continueAsShowroomOperator,
         });
         if (!result.ok) {
           setNotice(result.error);
@@ -768,6 +867,7 @@ export function OrderDeskPortal({
           unitPrice: price,
           ghlUserId: actor.ghlUserId,
           ghlUserEmail: actor.ghlUserEmail,
+          continueAsShowroomOperator: actor.continueAsShowroomOperator,
         });
         if (!result.ok) {
           setNotice(result.error);
@@ -803,6 +903,7 @@ export function OrderDeskPortal({
             opportunityId: model.opportunityId,
             ghlUserId: actor.ghlUserId,
             ghlUserEmail: actor.ghlUserEmail,
+            continueAsShowroomOperator: actor.continueAsShowroomOperator,
             ...commercialInput(),
           });
           if (!saved.ok) {
@@ -980,6 +1081,7 @@ export function OrderDeskPortal({
           opportunityId: model.opportunityId,
           ghlUserId: actor.ghlUserId,
           ghlUserEmail: actor.ghlUserEmail,
+          continueAsShowroomOperator: actor.continueAsShowroomOperator,
           ...commercialInput(),
         });
         if (!saved.ok) {
@@ -992,6 +1094,7 @@ export function OrderDeskPortal({
           expectedVersion: saved.version,
           ghlUserId: actor.ghlUserId,
           ghlUserEmail: actor.ghlUserEmail,
+          continueAsShowroomOperator: actor.continueAsShowroomOperator,
         });
         if (!result.ok) {
           setNotice(result.error);
@@ -1120,6 +1223,9 @@ export function OrderDeskPortal({
     return (
       <div className="mx-auto flex min-h-screen w-full max-w-2xl flex-col px-4 py-6 sm:px-6">
         {backToShowroom ? <div className="mb-4">{backToShowroom}</div> : null}
+        <div className="mb-4">
+          <ShowroomOperatorCtaBanner />
+        </div>
         <CustomerSearchHub
           onSelect={startQuote}
           busyOpportunityId={pending && selection ? selection.opportunityId : null}
@@ -1131,6 +1237,7 @@ export function OrderDeskPortal({
   return (
     <div className="mx-auto flex min-h-screen w-full max-w-6xl flex-col gap-5 px-4 py-6 sm:px-6">
       {backToShowroom}
+      <ShowroomOperatorCtaBanner />
       {/* Plain English Header */}
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div>
@@ -1193,6 +1300,18 @@ export function OrderDeskPortal({
           {model.state === "error" ? (
             <section role="alert" data-testid="order-desk-error" className={`${card} px-6 py-6`}>
               <p className="text-sm font-medium text-rose-700">{model.message}</p>
+              {needsShowroomOperatorCta ||
+              /Continue as Showroom Operator/i.test(model.message) ? (
+                <button
+                  type="button"
+                  data-testid="order-desk-continue-as-showroom-operator-error"
+                  onClick={continueAsShowroomOperatorAction}
+                  disabled={pending}
+                  className="mt-4 inline-flex items-center justify-center rounded-full bg-slate-900 px-4 py-2 text-sm font-semibold text-white transition hover:bg-slate-800 disabled:opacity-60"
+                >
+                  {CONTINUE_AS_SHOWROOM_OPERATOR_LABEL}
+                </button>
+              ) : null}
             </section>
           ) : null}
 

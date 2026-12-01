@@ -6,8 +6,13 @@
 
 **Foundation (prior program):** `institutional-ops-workspace-hardening` Phases A–F — ops workspace IA · env guardrails / pre-flight · 3D/AR pipeline · FedEx + Will Call Phoenix · order ledger visibility · schemas/health/playbooks.
 
-**Active phase.lock:** `ops-copy-capability-toggles` (Phase G1) — copy/label cleanup, shipping + operator capability checkboxes, showroom operator fallback, harvest preflight clarity.
+**Active phase.lock:** `expansion-discovery-certify` (Phase G5) — program closeout certified: Order Desk Continue as Showroom Operator CTA, discovery polish, `qa:lifecycle` + QCA.
 
-**Program phases (G1–G5):** Copy + capability/shipping toggles · drawer/GLB batch ergonomics · photoreal PBR studio · cad-cut-list-and-build-plan (staged airlock only) · expansion discovery & certify — see `BUILD_PLAN.md`.
+**Program phases (G1–G5):**  
+- G1 `ops-copy-capability-toggles` — **certified**  
+- G2 `drawer-glb-batch-ergonomics` — **certified**  
+- G3 `photoreal-viewer-pbr-studio` — **certified**  
+- G4 `cad-cut-list-and-build-plan` — **certified** (staged airlock only)  
+- G5 `expansion-discovery-certify` — **certified** (program complete)
 
-**Data protection (always on):** No `drizzle-kit push` against live. Additive migrations only. No silent flips of `DOWNSTREAM_MUTATIONS` / `*_LEDGER_MODE` / GHL e-com sync mode. Ledger failures retry; paid orders are never deleted. Katana is a single live tenant. Capability checkboxes never flip ledger modes. Cut lists / shop build plans from `.glb`/`.dae` stay staged for factory review (no silent Katana MRP or Woo publish).
+**Data protection (always on):** No `drizzle-kit push` against live. Additive migrations only. No silent flips of `DOWNSTREAM_MUTATIONS` / `*_LEDGER_MODE` / GHL e-com sync mode. Ledger failures retry; paid orders are never deleted. Katana is a single live tenant. Capability checkboxes never flip ledger modes. Cut lists / shop build plans from `.glb`/`.dae` stay staged for factory review (no silent Katana MRP or Woo publish). Missing GHL `userId` never silent-ghosts — explicit **Continue as Showroom Operator** only.

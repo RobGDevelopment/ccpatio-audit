@@ -5,7 +5,11 @@ import { revalidatePath } from "next/cache";
 import { SHOWROOM_HOLD_TTL_DAYS } from "@/lib/inventory-holds";
 import { getDb } from "@/server/db/client";
 import { inventory_holds } from "@/server/db/schema";
-import { fetchHoldOpportunity, resolveHoldActor } from "@/server/ghl/hold-actor";
+import {
+  fetchHoldOpportunity,
+  resolveHoldActor,
+  SHOWROOM_OPERATOR_ACTOR_ID,
+} from "@/server/ghl/hold-actor";
 import { createHold as insertHold, type CreateHoldResult } from "@/server/stock/create-hold";
 import { extendActiveHold } from "@/server/stock/extend-hold";
 import { releaseHoldById } from "@/server/stock/release-hold";
@@ -13,6 +17,8 @@ import { releaseHoldById } from "@/server/stock/release-hold";
 export type HoldActorHint = {
   ghlUserId?: string;
   ghlUserEmail?: string;
+  /** Explicit Continue as Showroom Operator opt-in (never silent ghost). */
+  continueAsShowroomOperator?: boolean;
 };
 
 export type CreateInventoryHoldInput = {
@@ -23,7 +29,21 @@ export type CreateInventoryHoldInput = {
   note: string;
   ghlUserId?: string;
   ghlUserEmail?: string;
+  continueAsShowroomOperator?: boolean;
 };
+
+function resolveActorFromHint(hint?: HoldActorHint) {
+  const rawId = hint?.ghlUserId?.trim() ?? "";
+  const isShowroomOperator = rawId === SHOWROOM_OPERATOR_ACTOR_ID;
+  return resolveHoldActor({
+    // Synthetic showroom-operator id must re-enter via the explicit CTA path,
+    // not a GHL /users lookup.
+    ghlUserId: isShowroomOperator ? null : hint?.ghlUserId,
+    ghlUserEmail: hint?.ghlUserEmail,
+    continueAsShowroomOperator:
+      hint?.continueAsShowroomOperator === true || isShowroomOperator,
+  });
+}
 
 function revalidateHoldSurfaces() {
   revalidatePath("/showroom");
@@ -54,9 +74,10 @@ async function refreshVariantSnapshot(variantId: number): Promise<void> {
  * ignored for a direct showroom login. Expiry is now + 14 days.
  */
 export async function createHold(input: CreateInventoryHoldInput): Promise<CreateHoldResult> {
-  const actor = await resolveHoldActor({
+  const actor = await resolveActorFromHint({
     ghlUserId: input.ghlUserId,
     ghlUserEmail: input.ghlUserEmail,
+    continueAsShowroomOperator: input.continueAsShowroomOperator,
   });
   if (!actor.ok) return actor;
 
@@ -86,7 +107,7 @@ export async function releaseHold(
   holdId: string,
   actorHint?: HoldActorHint,
 ): Promise<{ ok: true } | { ok: false; error: string }> {
-  const actor = await resolveHoldActor(actorHint ?? {});
+  const actor = await resolveActorFromHint(actorHint ?? {});
   if (!actor.ok) return actor;
 
   const dbPeek = getDb();
@@ -121,7 +142,7 @@ export async function extendHold(
   days: number = SHOWROOM_HOLD_TTL_DAYS,
   actorHint?: HoldActorHint,
 ): Promise<{ ok: true; expiresAt: string } | { ok: false; error: string }> {
-  const actor = await resolveHoldActor(actorHint ?? {});
+  const actor = await resolveActorFromHint(actorHint ?? {});
   if (!actor.ok) return actor;
 
   const result = await extendActiveHold(holdId, days);

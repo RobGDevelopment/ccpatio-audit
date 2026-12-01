@@ -1,65 +1,89 @@
 {
-  "phase_id": "cad-cut-list-and-build-plan",
+  "phase_id": "expansion-discovery-certify",
   "base_ref": "HEAD",
-  "blast_radius": 8,
+  "blast_radius": 12,
   "counts": {
-    "files": 8,
-    "tracked": 8,
+    "files": 12,
+    "tracked": 12,
     "untracked": 0,
-    "insertions": 712,
-    "deletions": 180
+    "insertions": 360,
+    "deletions": 49
   },
   "files": [
     {
       "status": "M",
       "path": ".cursor/phase.lock",
-      "insertions": 11,
-      "deletions": 12
+      "insertions": 15,
+      "deletions": 11
     },
     {
       "status": "M",
-      "path": "src/app/admin/factory-airlock/page.tsx",
-      "insertions": 74,
-      "deletions": 0
+      "path": "BUILD_PLAN.md",
+      "insertions": 31,
+      "deletions": 23
     },
     {
       "status": "M",
-      "path": "src/app/factory/cut-cards/[token]/page.tsx",
-      "insertions": 27,
+      "path": "PROJECT_STATE.md",
+      "insertions": 8,
       "deletions": 3
     },
     {
       "status": "M",
-      "path": "src/lib/intake/glb-mesh-inspect.ts",
-      "insertions": 77,
+      "path": "src/app/embed/admin/master-catalog/ecommerce/Phase1PortalViews.tsx",
+      "insertions": 27,
+      "deletions": 1
+    },
+    {
+      "status": "M",
+      "path": "src/app/embed/order-desk/OrderDeskPortal.tsx",
+      "insertions": 121,
+      "deletions": 2
+    },
+    {
+      "status": "M",
+      "path": "src/app/embed/order-desk/page.tsx",
+      "insertions": 16,
       "deletions": 0
     },
     {
       "status": "M",
-      "path": "src/lib/sketchup-cutlist/parse-dae-weldment.ts",
-      "insertions": 80,
+      "path": "src/components/shipping/ShippingTaxjarConsole.tsx",
+      "insertions": 21,
       "deletions": 1
     },
     {
       "status": "M",
-      "path": "src/lib/sketchup-cutlist/parse-glb-weldment.ts",
-      "insertions": 102,
-      "deletions": 1
+      "path": "src/server/actions/inventory.ts",
+      "insertions": 25,
+      "deletions": 4
     },
     {
       "status": "M",
-      "path": "src/server/factory-bom/cut-card-token.ts",
-      "insertions": 63,
-      "deletions": 5
+      "path": "src/server/actions/order-desk.ts",
+      "insertions": 34,
+      "deletions": 4
     },
     {
       "status": "M",
-      "path": "src/server/factory-bom/shop-drawing.ts",
-      "insertions": 278,
-      "deletions": 158
+      "path": "src/server/actions/quote.ts",
+      "insertions": 6,
+      "deletions": 0
+    },
+    {
+      "status": "M",
+      "path": "src/server/quotes/load-order-desk.ts",
+      "insertions": 3,
+      "deletions": 0
+    },
+    {
+      "status": "M",
+      "path": "tests/embed-copy-guard.test.ts",
+      "insertions": 53,
+      "deletions": 0
     }
   ],
   "untracked": [],
-  "file_list_sha256": "00550f0d20f6c26cce70bc0b2a574c4b78239e27d55e9d3ff538cdf478120c3d",
+  "file_list_sha256": "f9ef0756e3862dc89fdc96a1833e82301b5454d33c02e7c0ef8f366a27131c1b",
   "notes": ""
 }

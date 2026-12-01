@@ -3,11 +3,11 @@
 | Field | Value |
 | --- | --- |
 | Program ID | `ops-capabilities-and-photoreal-studio` |
-| Status | **Active** — Gate 0 / foundation A–F closed; Phase G1 (`ops-copy-capability-toggles`) under `.cursor/phase.lock` |
+| Status | **Complete** — Gate 0 / A–F + G1–G5 certified (`expansion-discovery-certify` closes the program) |
 | Foundation | Phases A–F of `institutional-ops-workspace-hardening` (ops IA, env/preflight, 3D/AR pipeline, FedEx + Will Call Phoenix, order ledger visibility, schemas/health/playbooks) |
 | Binding truth | `FINAL_INTEGRATION_ROADMAP.md` (overrides legacy bans); blueprint remains binding where roadmap is silent |
 | Stack ground truth | Next.js 16.3.2 · App Router · Drizzle · Supabase SSR · Inngest · Tailwind 4 (`PROJECT_STATE.md`) |
-| Current phase.lock | `ops-copy-capability-toggles` (Phase G1) — explicit `allowed_files` only; `base_ref: HEAD` |
+| Current phase.lock | `expansion-discovery-certify` (Phase G5) — explicit `allowed_files` only; `base_ref: HEAD` |
 | Overall blast radius | High (operator UX + capability registry + photoreal viewer + factory cut/build staging). Data mutations stay fail-closed. |
 
 ---
@@ -380,40 +380,48 @@ PROJECT_STATE.md
 | Phase ID | `expansion-discovery-certify` |
 | Wave | 3 — Codebase expansion discovery & full certification |
 | Intent | Audit remaining routes/components for safe add-ons; targeted tests; full program certification |
-| Target test | `npx tsc --noEmit`, `npm run lint`, phase regression suites, `npm run qa:lifecycle`, QCA |
-| Blast radius | 9 (cross-cutting audit + tests + docs/state; still fail-closed on mutations) |
+| Target test | `npx vitest run tests/embed-copy-guard.test.ts tests/operator-capabilities.test.ts tests/dae-weldment.test.ts tests/glb-weldment.test.ts` (+ `tsc`, lint, `qa:lifecycle`, QCA) |
+| Blast radius | 12 (Order Desk handoff plumbing + catalog/shipping polish + docs/state/tests; fail-closed on mutations) |
+| Status | **CERTIFIED** |
+
+#### Discovery notes (G5)
+
+| Area | Finding | Resolution in lock |
+| --- | --- | --- |
+| Order Desk missing `ghlUserId` | G1 helper existed; UI + loaders/actions did not thread `continueAsShowroomOperator` → dead-end error | Explicit **Continue as Showroom Operator** CTA in `OrderDeskPortal`; page/loader/actions/inventory pass the flag (no silent ghost) |
+| Catalog variation/pricing | Empty Phase 1 grids were blank; expanded row lacked aluminum website clarity | `Phase1PortalViews` empty state + family/aluminum summary on expand |
+| Shipping / TaxJar parity | Empty rate results looked unfinished; TaxJar/QBO boundary easy to miss | `ShippingTaxjarConsole` empty-rates guidance + TaxJar parity chip |
+| Cut-list / CAD | G4 already stages airlock only; capability default OFF | No change; keep mesh estimates out of live Katana/Woo |
+| Swatch→3D / viewer empty | G3 shipped finish maps + missing-GLB empty state | No additional lock edits required |
 
 #### Outcomes
 
 1. **Discovery checklist** (file-grounded expansions):
-   - Swatch-to-3D texture library completeness (Studio → `/viewer/3d/[sku]`)
-   - Customer / Quote / Order Desk handoff when embed params missing
-   - Catalog variation & pricing clarity (families, sizes, arms, L/R, base pricing in grid + Edit Details)
-   - Shipping & TaxJar quote parity (`/api/shipping/quote`, `ShippingTaxjarConsole`, Woo plugin ZIP)
+   - Swatch-to-3D texture library completeness (Studio → `/viewer/3d/[sku]`) — covered by G3
+   - Customer / Quote / Order Desk handoff when embed params missing — **wired in G5**
+   - Catalog variation & pricing clarity (families, sizes, arms, L/R, base pricing in grid + Edit Details) — **empty + expand polish in G5**
+   - Shipping & TaxJar quote parity (`/api/shipping/quote`, `ShippingTaxjarConsole`, Woo plugin ZIP) — **parity copy + empty rates in G5**
    - Dead-end empty states / disabled buttons / raw error text across `/embed/admin/master-catalog`, `/embed/orders`, `/embed/order-desk`, `/viewer/3d/[sku]`
-   - Cut-list capability gated end-to-end; no live Katana drift from mesh estimates
+   - Cut-list capability gated end-to-end; no live Katana drift from mesh estimates — G4
 2. Add targeted Vitest / Playwright coverage for gaps found; do not weaken tests to force pass.
 3. Refresh playbooks / Training Hub links if new operator flows shipped.
 4. Program-level Proof of Life: `npm run qa:lifecycle` exit 0; QCA CERTIFIED only on exit 0.
 
-#### Allowed files (proposed lock)
+#### Allowed files (lock — explicit paths only)
 
 ```
-src/app/embed/admin/master-catalog/**
-src/app/embed/orders/**
-src/app/embed/order-desk/**
-src/app/viewer/3d/**
-src/components/shipping/**
-src/server/ecommerce/two-tab-portal.ts
-src/server/ecommerce/operator-capabilities.ts
-src/components/mission-control/TrainingHub.tsx
-tests/**
-docs/sop/**
-docs/IT_RUNBOOK.md
-docs/MISSION_CONTROL_RUNBOOK.md
+.cursor/phase.lock
+src/app/embed/order-desk/OrderDeskPortal.tsx
+src/app/embed/order-desk/page.tsx
+src/server/quotes/load-order-desk.ts
+src/server/actions/order-desk.ts
+src/server/actions/quote.ts
+src/server/actions/inventory.ts
+src/app/embed/admin/master-catalog/ecommerce/Phase1PortalViews.tsx
+src/components/shipping/ShippingTaxjarConsole.tsx
 BUILD_PLAN.md
 PROJECT_STATE.md
-.cursor/phase.lock
+tests/embed-copy-guard.test.ts
 ```
 
 #### Data protection

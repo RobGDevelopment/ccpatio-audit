@@ -422,6 +422,7 @@ export async function loadOrderDesk(input: {
   locationId?: string | null;
   ghlUserId?: string | null;
   ghlUserEmail?: string | null;
+  continueAsShowroomOperator?: boolean | null;
 }): Promise<OrderDeskModel> {
   const session = await getPimSession();
   if (!session) return { state: "error", message: "Sign in to open Order Desk." };
@@ -432,6 +433,7 @@ export async function loadOrderDesk(input: {
     const actor = await resolveHoldActor({
       ghlUserId: input.ghlUserId,
       ghlUserEmail: input.ghlUserEmail,
+      continueAsShowroomOperator: input.continueAsShowroomOperator,
     });
     if (!actor.ok) return { state: "error", message: actor.error };
     const quote = await loadQuoteDocumentById(quoteId);
@@ -443,6 +445,7 @@ export async function loadOrderDesk(input: {
   const actor = await resolveHoldActor({
     ghlUserId: input.ghlUserId,
     ghlUserEmail: input.ghlUserEmail,
+    continueAsShowroomOperator: input.continueAsShowroomOperator,
   });
   if (!actor.ok) return { state: "error", message: actor.error };
 

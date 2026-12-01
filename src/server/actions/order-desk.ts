@@ -90,22 +90,28 @@ function present(result: QuoteHoldMutation): QuoteHoldMutation {
 function actorHint(input?: {
   ghlUserId?: string | null;
   ghlUserEmail?: string | null;
+  continueAsShowroomOperator?: boolean | null;
 }): HoldActorHint {
   return {
     ghlUserId: input?.ghlUserId ?? undefined,
     ghlUserEmail: input?.ghlUserEmail ?? undefined,
+    continueAsShowroomOperator: input?.continueAsShowroomOperator === true,
   };
 }
 
 async function holdPorts(hint?: {
   ghlUserId?: string | null;
   ghlUserEmail?: string | null;
+  continueAsShowroomOperator?: boolean | null;
 }): Promise<{ ok: true; ports: QuoteHoldPorts } | { ok: false; error: string }> {
   const actor = await resolveHoldActor(actorHint(hint));
   if (!actor.ok) return actor;
   const releasedBy = actorHint({
     ghlUserId: actor.ghlUserId,
     ghlUserEmail: actor.ghlUserEmail,
+    // Keep the explicit showroom-operator path on nested hold create/release.
+    continueAsShowroomOperator:
+      actor.showroomOperatorFallback === true || hint?.continueAsShowroomOperator === true,
   });
 
   const ports: QuoteHoldPorts = {
@@ -160,6 +166,7 @@ export async function createDispatchEstimate(input: {
   variantSkus?: readonly string[];
   ghlUserId?: string | null;
   ghlUserEmail?: string | null;
+  continueAsShowroomOperator?: boolean | null;
 }): Promise<
   | { ok: true; quoteId: string; opportunityId: string | null }
   | { ok: false; error: string }
@@ -184,6 +191,7 @@ export async function createDispatchEstimate(input: {
   const actor = await resolveHoldActor({
     ghlUserId: input.ghlUserId,
     ghlUserEmail: input.ghlUserEmail,
+    continueAsShowroomOperator: input.continueAsShowroomOperator,
   });
   if (!actor.ok) return { ok: false, error: actor.error };
 
@@ -193,6 +201,7 @@ export async function createDispatchEstimate(input: {
       opportunityId,
       ghlUserId: input.ghlUserId,
       ghlUserEmail: input.ghlUserEmail,
+      continueAsShowroomOperator: input.continueAsShowroomOperator,
     });
     if (model.state !== "quote") {
       return {
@@ -235,6 +244,7 @@ export async function openOrderDesk(input: {
   opportunityId: string;
   ghlUserId?: string | null;
   ghlUserEmail?: string | null;
+  continueAsShowroomOperator?: boolean | null;
 }): Promise<OrderDeskModel> {
   return loadOrderDesk(input);
 }
@@ -246,6 +256,7 @@ export async function saveOrderDeskDraft(
     opportunityId: string | null;
     ghlUserId?: string | null;
     ghlUserEmail?: string | null;
+    continueAsShowroomOperator?: boolean | null;
   } & QuoteCommercialInput,
 ): Promise<{ ok: true; version: number } | { ok: false; error: string }> {
   const session = await getPimSession();
@@ -254,6 +265,7 @@ export async function saveOrderDeskDraft(
   const actor = await resolveHoldActor({
     ghlUserId: input.ghlUserId,
     ghlUserEmail: input.ghlUserEmail,
+    continueAsShowroomOperator: input.continueAsShowroomOperator,
   });
   if (!actor.ok) return { ok: false, error: actor.error };
 
@@ -308,6 +320,7 @@ export async function addCustomLine(input: {
   unitPrice: number;
   ghlUserId?: string | null;
   ghlUserEmail?: string | null;
+  continueAsShowroomOperator?: boolean | null;
 }): Promise<
   | {
       ok: true;
@@ -323,6 +336,7 @@ export async function addCustomLine(input: {
   const actor = await resolveHoldActor({
     ghlUserId: input.ghlUserId,
     ghlUserEmail: input.ghlUserEmail,
+    continueAsShowroomOperator: input.continueAsShowroomOperator,
   });
   if (!actor.ok) return { ok: false, error: actor.error };
 
@@ -349,7 +363,11 @@ export async function removeQuoteLine(
   quoteId: string,
   lineId: string,
   expectedVersion: number,
-  actorHintInput?: { ghlUserId?: string | null; ghlUserEmail?: string | null },
+  actorHintInput?: {
+    ghlUserId?: string | null;
+    ghlUserEmail?: string | null;
+    continueAsShowroomOperator?: boolean | null;
+  },
 ): Promise<QuoteHoldMutation> {
   const ready = await holdPorts(actorHintInput);
   if (!ready.ok) return ready;
@@ -368,7 +386,11 @@ export async function swapQuoteLine(
   newVariantId: number,
   newQty: number,
   expectedVersion: number,
-  actorHintInput?: { ghlUserId?: string | null; ghlUserEmail?: string | null },
+  actorHintInput?: {
+    ghlUserId?: string | null;
+    ghlUserEmail?: string | null;
+    continueAsShowroomOperator?: boolean | null;
+  },
 ): Promise<QuoteHoldMutation> {
   const ready = await holdPorts(actorHintInput);
   if (!ready.ok) return ready;
@@ -392,7 +414,11 @@ export async function swapQuoteLine(
 /** Retry after a swap whose old hold is still active. */
 export async function releasePreviousHold(
   holdId: string,
-  actorHintInput?: { ghlUserId?: string | null; ghlUserEmail?: string | null },
+  actorHintInput?: {
+    ghlUserId?: string | null;
+    ghlUserEmail?: string | null;
+    continueAsShowroomOperator?: boolean | null;
+  },
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   const ready = await holdPorts(actorHintInput);
   if (!ready.ok) return ready;
@@ -530,7 +556,11 @@ function presentSendError(error: SendQuoteError | RevertQuoteError): string {
 export async function sendQuote(
   quoteId: string,
   expectedVersion: number,
-  actorHintInput?: { ghlUserId?: string | null; ghlUserEmail?: string | null },
+  actorHintInput?: {
+    ghlUserId?: string | null;
+    ghlUserEmail?: string | null;
+    continueAsShowroomOperator?: boolean | null;
+  },
 ): Promise<
   | {
       ok: true;

@@ -760,7 +760,21 @@ export default function ShippingTaxjarConsole({
           </p>
         ) : null}
 
-        {result?.rates ? (
+        {!busy && !error && result && (!result.rates || result.rates.length === 0) ? (
+          <div
+            className="mt-3 rounded-lg border border-dashed border-slate-300 bg-white px-3 py-3 text-xs text-slate-700"
+            data-testid={`${testIdPrefix}-rates-empty`}
+          >
+            <p className="font-semibold text-slate-900">No checkout rates returned</p>
+            <p className="mt-1">
+              Hub quote parity expects FedEx LTL Curbside plus Will Call / showroom pickups when
+              policy is on. Confirm SKU freight dims, destination ZIP, and that TaxJar stays on Woo
+              only (do not connect QBO inside TaxJar).
+            </p>
+          </div>
+        ) : null}
+
+        {result?.rates && result.rates.length > 0 ? (
           <div className="mt-4 space-y-3" data-testid={`${testIdPrefix}-result`}>
             <div className="flex flex-wrap gap-3 text-xs text-slate-700">
               <span>
@@ -784,6 +798,12 @@ export default function ShippingTaxjarConsole({
               </span>
               <span>
                 Quote: <code className="text-slate-900">{result.quoteId}</code>
+              </span>
+              <span
+                className="rounded border border-slate-300 bg-white px-2 py-0.5 text-slate-800"
+                data-testid={`${testIdPrefix}-taxjar-parity`}
+              >
+                TaxJar: Woo checkout totals only · Hub → QBO exact amounts
               </span>
               {result.palletSummary?.usedFallbackDims ? (
                 <span

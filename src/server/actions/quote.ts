@@ -79,6 +79,7 @@ export async function addCatalogFurnitureLine(input: {
   qty?: number;
   ghlUserId?: string | null;
   ghlUserEmail?: string | null;
+  continueAsShowroomOperator?: boolean | null;
 }): Promise<
   | {
       ok: true;
@@ -94,6 +95,7 @@ export async function addCatalogFurnitureLine(input: {
   const actor = await resolveHoldActor({
     ghlUserId: input.ghlUserId,
     ghlUserEmail: input.ghlUserEmail,
+    continueAsShowroomOperator: input.continueAsShowroomOperator,
   });
   if (!actor.ok) return { ok: false, error: actor.error };
 
@@ -255,6 +257,7 @@ export async function upsertQuoteDraft(
     opportunityId: string | null;
     ghlUserId?: string | null;
     ghlUserEmail?: string | null;
+    continueAsShowroomOperator?: boolean | null;
     depositPct?: number | string | null;
     shippingCost?: string | number | null;
     lines?: QuoteLinePatchInput[];
@@ -275,6 +278,7 @@ export async function upsertQuoteDraft(
   const actor = await resolveHoldActor({
     ghlUserId: input.ghlUserId,
     ghlUserEmail: input.ghlUserEmail,
+    continueAsShowroomOperator: input.continueAsShowroomOperator,
   });
   if (!actor.ok) return { ok: false, error: actor.error };
 
@@ -698,6 +702,7 @@ export async function finalizeAndSyncQuoteToGhl(input: {
   expectedVersion: number;
   ghlUserId?: string | null;
   ghlUserEmail?: string | null;
+  continueAsShowroomOperator?: boolean | null;
 }): Promise<
   | {
       ok: true;
@@ -715,6 +720,7 @@ export async function finalizeAndSyncQuoteToGhl(input: {
   const actor = await resolveHoldActor({
     ghlUserId: input.ghlUserId ?? undefined,
     ghlUserEmail: input.ghlUserEmail ?? undefined,
+    continueAsShowroomOperator: input.continueAsShowroomOperator,
   });
   if (!actor.ok) return { ok: false, error: actor.error };
 

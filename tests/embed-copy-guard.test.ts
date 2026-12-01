@@ -424,6 +424,59 @@ describe("Phase G1 copy, harvest preflight & capability clarity", () => {
     expect(hold).toContain("order_desk_operator_fallback");
     expect(hold).not.toMatch(/GHL_GHOST_USER_ID/);
     expect(hold).toContain("never auto-assigns a fallback salesperson");
+
+    const portal = fs.readFileSync(
+      path.resolve(process.cwd(), "src/app/embed/order-desk/OrderDeskPortal.tsx"),
+      "utf8",
+    );
+    expect(portal).toContain("Continue as Showroom Operator");
+    expect(portal).toContain("continueAsShowroomOperator");
+    expect(portal).toContain("order-desk-continue-as-showroom-operator");
+    expect(portal).not.toMatch(/GHL_GHOST_USER_ID/);
+    expect(portal).not.toMatch(/auto-assign a fallback salesperson without/i);
+
+    const page = fs.readFileSync(
+      path.resolve(process.cwd(), "src/app/embed/order-desk/page.tsx"),
+      "utf8",
+    );
+    expect(page).toContain("continueAsShowroomOperator");
+    expect(page).toContain("never silently ghosts");
+
+    const load = fs.readFileSync(
+      path.resolve(process.cwd(), "src/server/quotes/load-order-desk.ts"),
+      "utf8",
+    );
+    expect(load).toContain("continueAsShowroomOperator");
+
+    const inventory = fs.readFileSync(
+      path.resolve(process.cwd(), "src/server/actions/inventory.ts"),
+      "utf8",
+    );
+    expect(inventory).toContain("continueAsShowroomOperator");
+    expect(inventory).toContain("SHOWROOM_OPERATOR_ACTOR_ID");
+  });
+
+  it("keeps Phase 1 empty states and TaxJar quote parity copy operator-safe", () => {
+    const phase1 = fs.readFileSync(
+      path.resolve(
+        process.cwd(),
+        "src/app/embed/admin/master-catalog/ecommerce/Phase1PortalViews.tsx",
+      ),
+      "utf8",
+    );
+    expect(phase1).toContain("phase1-flat-empty");
+    expect(phase1).toContain("Aluminum website");
+    expect(phase1).not.toMatch(/DOWNSTREAM_MUTATIONS/);
+
+    const shipping = fs.readFileSync(
+      path.resolve(process.cwd(), "src/components/shipping/ShippingTaxjarConsole.tsx"),
+      "utf8",
+    );
+    expect(shipping).toContain("rates-empty");
+    expect(shipping).toContain("taxjar-parity");
+    expect(shipping).toContain("do not connect QBO inside TaxJar");
+    expect(shipping).toContain("never flips");
+    expect(shipping).not.toMatch(/WOO_LEDGER_MODE\s*=\s*["']live["']/);
   });
 
   it("registers cad_cut_list_and_build_plan default OFF in operator-capabilities", () => {

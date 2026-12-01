@@ -13,6 +13,16 @@ import type { OrderLedgerPipelineView } from "@/app/embed/orders/OrderLedgerStat
 
 export const dynamic = "force-dynamic";
 
+function readContinueAsShowroomOperator(
+  params: Record<string, string | string[] | undefined>,
+): boolean {
+  const raw = params.continueAsShowroomOperator ?? params.continueasshowroomoperator;
+  const value = Array.isArray(raw) ? raw[0] : raw;
+  if (!value) return false;
+  const normalized = value.trim().toLowerCase();
+  return normalized === "1" || normalized === "true" || normalized === "yes";
+}
+
 /**
  * GoHighLevel custom menu:
  * /embed/order-desk?embedKey=<GHL_EMBED_SECRET>&ghlUserId={{user.id}}&ghlUserEmail={{user.email}}&opportunityId={{opportunity.id}}
@@ -21,6 +31,9 @@ export const dynamic = "force-dynamic";
  * the customer search, and picking a customer there reloads this page with that customer's
  * `opportunityId` and `contactId` in the URL. Either way `loadOrderDesk` reads the latest contact
  * and opportunity from GoHighLevel and brings an open draft in line with them before it renders.
+ *
+ * Missing `ghlUserId` never silently ghosts — operators must pass
+ * `continueAsShowroomOperator=true` (or click the Order Desk CTA) with the capability enabled.
  */
 export default async function EmbedOrderDeskPage({
   searchParams,
@@ -44,6 +57,7 @@ export default async function EmbedOrderDeskPage({
 
   const params = await searchParams;
   const actor = readActorFromSearchRecord(params);
+  const continueAsShowroomOperator = readContinueAsShowroomOperator(params);
   const fromRaw = params.from;
   const fromValue = Array.isArray(fromRaw) ? fromRaw[0] : fromRaw;
   const fromShowroom = fromValue === "showroom";
@@ -56,6 +70,7 @@ export default async function EmbedOrderDeskPage({
     locationId: readLocationIdFromSearchRecord(params),
     ghlUserId: actor.ghlUserId,
     ghlUserEmail: actor.ghlUserEmail,
+    continueAsShowroomOperator,
   });
 
   let initialLedgerPipeline: OrderLedgerPipelineView | null = null;
@@ -77,6 +92,7 @@ export default async function EmbedOrderDeskPage({
         initialLedgerPipeline={initialLedgerPipeline}
         ghlUserId={actor.ghlUserId}
         ghlUserEmail={actor.ghlUserEmail}
+        continueAsShowroomOperator={continueAsShowroomOperator}
         fromShowroom={fromShowroom}
       />
     </div>

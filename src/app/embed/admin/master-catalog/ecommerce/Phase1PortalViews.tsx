@@ -266,6 +266,24 @@ export function Phase1FlatGrid({
     );
   }, [listings, spotCheckOnly]);
 
+  if (sorted.length === 0) {
+    return (
+      <div
+        data-testid="phase1-flat-empty"
+        className="rounded-2xl border border-dashed border-slate-300 bg-white px-6 py-10 text-center"
+      >
+        <p className="text-sm font-semibold text-slate-900">
+          {spotCheckOnly ? "No Mia spot-check rows in this view" : "No catalog rows to show"}
+        </p>
+        <p className="mt-2 text-xs text-slate-600">
+          {spotCheckOnly
+            ? "Clear the Mia spot-check filter or open Edit Details on a parent SKU to review family, size, arm, and L/R pricing."
+            : "Switch Phase 1 views, clear filters, or open Edit Details to confirm variation and aluminum website pricing."}
+        </p>
+      </div>
+    );
+  }
+
   return (
     <div className="overflow-auto rounded-2xl border border-slate-200 bg-white">
       <table className="min-w-full text-left text-xs">
@@ -366,10 +384,18 @@ export function Phase1FlatGrid({
                     </span>
                   ) : null}
                   {expanded === row.id ? (
-                    <p className="mt-1 text-[10px] text-slate-500" title={steelTip}>
+                    <p
+                      className="mt-1 text-[10px] text-slate-500"
+                      title={steelTip}
+                      data-testid={`phase1-variation-clarity-${row.globalSku}`}
+                    >
                       {row.thirdParty ? "Resale" : "Make"} · ship {ship}
+                      {row.collectionLabel ? ` · Family ${row.collectionLabel}` : ""}
                       {row.hubArmHeight ? ` · Arm ${row.hubArmHeight}` : ""}
                       {row.hubSitHeight ? ` · Seat ${row.hubSitHeight}` : ""}
+                      {aluVal != null
+                        ? ` · Aluminum website $${aluVal.toFixed(2)}`
+                        : " · Aluminum website price missing"}
                       {row.msrpValue != null
                         ? ` · Steel ref $${row.msrpValue.toFixed(2)}`
                         : ""}

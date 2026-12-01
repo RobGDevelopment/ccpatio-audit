@@ -1,18 +1,22 @@
 {
-  "phase": "cad-cut-list-and-build-plan",
-  "phase_id": "cad-cut-list-and-build-plan",
+  "phase": "expansion-discovery-certify",
+  "phase_id": "expansion-discovery-certify",
   "status": "authorized",
   "base_ref": "HEAD",
-  "target_test": "npx vitest run tests/dae-weldment.test.ts tests/glb-weldment.test.ts tests/factory-cut-card-token.test.ts tests/shop-drawing.test.ts",
-  "expected_blast_radius": 8,
+  "target_test": "npx vitest run tests/embed-copy-guard.test.ts tests/operator-capabilities.test.ts tests/dae-weldment.test.ts tests/glb-weldment.test.ts",
+  "expected_blast_radius": 12,
   "allowed_files": [
     ".cursor/phase.lock",
-    "src/lib/sketchup-cutlist/parse-dae-weldment.ts",
-    "src/lib/sketchup-cutlist/parse-glb-weldment.ts",
-    "src/lib/intake/glb-mesh-inspect.ts",
-    "src/server/factory-bom/shop-drawing.ts",
-    "src/server/factory-bom/cut-card-token.ts",
-    "src/app/admin/factory-airlock/page.tsx",
-    "src/app/factory/cut-cards/[token]/page.tsx"
+    "src/app/embed/order-desk/OrderDeskPortal.tsx",
+    "src/app/embed/order-desk/page.tsx",
+    "src/server/quotes/load-order-desk.ts",
+    "src/server/actions/order-desk.ts",
+    "src/server/actions/quote.ts",
+    "src/server/actions/inventory.ts",
+    "src/app/embed/admin/master-catalog/ecommerce/Phase1PortalViews.tsx",
+    "src/components/shipping/ShippingTaxjarConsole.tsx",
+    "BUILD_PLAN.md",
+    "PROJECT_STATE.md",
+    "tests/embed-copy-guard.test.ts"
   ]
 }
