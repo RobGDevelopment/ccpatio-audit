@@ -610,6 +610,8 @@ export interface EcommerceListing {
   model3dMaterialSlots?: unknown[];
   galleryImageUrls?: string[];
   assignedAddons?: AssignedAddonEntry[];
+  /** Storefront launch cohort: `phase_1` | `later` (default later). */
+  launchPhase?: "phase_1" | "later" | string | null;
 }
 
 export interface EcommerceRosterGap {
@@ -694,6 +696,7 @@ interface ListingFields {
   model3dMaterialSlots?: unknown[] | null;
   galleryImageUrls?: string[] | null;
   assignedAddons?: AssignedAddonEntry[] | null;
+  launchPhase?: string | null;
 }
 
 /** A null steel MSRP displays as an em dash and sorts last (never "$0.00"). */
@@ -776,6 +779,12 @@ function toListing(r: ListingFields, factory: FactoryReadiness): EcommerceListin
     model3dUpdatedAt: r.model3dUpdatedAt ? r.model3dUpdatedAt.toISOString() : null,
     model3dMaterialSlots: Array.isArray(r.model3dMaterialSlots) ? r.model3dMaterialSlots : [],
     galleryImageUrls: Array.isArray(r.galleryImageUrls) ? r.galleryImageUrls : [],
+    launchPhase:
+      r.launchPhase === "phase_1" || r.launchPhase === "later"
+        ? r.launchPhase
+        : r.launchPhase
+          ? String(r.launchPhase)
+          : "later",
   };
 }
 
@@ -1056,6 +1065,7 @@ export async function getEcommerceRoster(
         model3dMaterialSlots: ecommerce_listings.model_3d_material_slots,
         galleryImageUrls: ecommerce_listings.gallery_image_urls,
         assignedAddons: ecommerce_listings.assigned_addons,
+        launchPhase: ecommerce_listings.launch_phase,
       })
       .from(ecommerce_listings)
       .innerJoin(
@@ -6109,6 +6119,11 @@ export async function runPortalStagingPush(input: {
   /** Batch mode: catalog (all certified), finishes, or single sku. */
   mode?: StagingPushMode;
   sku?: string | null;
+  /**
+   * When `phase1_only` (default for portal batch), restrict certified push to
+   * listings with launch_phase='phase_1'. Single-SKU Sync This Item ignores this.
+   */
+  phaseScope?: "phase1_only" | "all_phases" | null;
   /** Explicit operator authorization for live Woo storefront catalog upsert. */
   confirmLiveCatalogPush?: boolean;
   overwrite_legacy_media?: boolean;
@@ -6463,9 +6478,24 @@ export async function runPortalStagingPush(input: {
 
   // Catalog / single-SKU path — HARD GATE: only Mia-certified products.
   const roster = await getPhase1PortalRows("phase1_flat");
-  const certified = (roster.listings as PortalListingRow[]).filter(
+  const { filterByLaunchPhaseScope } = await import(
+    "@/server/ecommerce/launch-phase"
+  );
+  let certified = (roster.listings as PortalListingRow[]).filter(
     (l) => l.miaApproved === true,
   );
+  // Batch catalog export respects Phase 1 Only scope; 1-by-1 SKU mode does not.
+  if (mode !== "sku") {
+    const scope =
+      input.phaseScope === "all_phases" ? "all_phases" : "phase1_only";
+    certified = filterByLaunchPhaseScope(
+      certified.map((l) => ({
+        ...l,
+        launchPhase: (l as EcommerceListing).launchPhase ?? "later",
+      })),
+      scope,
+    ) as PortalListingRow[];
+  }
   const families = buildCertifiedWebsiteFamilies(
     mode === "sku" && input.sku
       ? certified.filter(

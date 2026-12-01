@@ -52,6 +52,7 @@ const ACTION_TYPES = [
   { value: "mia_resolution_reopened", label: "Resolution Reopened" },
   { value: "product_saved", label: "Product Saved" },
   { value: "product_approval_changed", label: "Approval Changed" },
+  { value: "listing_launch_phase_changed", label: "Launch Phase Changed" },
   { value: "product_minted", label: "Product Minted" },
   { value: "finish_saved", label: "Finish Saved" },
   { value: "finish_promoted", label: "Finish Promoted" },

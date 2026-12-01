@@ -397,6 +397,128 @@ export async function setProductAddonAssignmentAction(input: {
   }
 }
 
+/**
+ * 1-click Phase 1 Launch toggle on a single ecommerce listing.
+ * Flips launch_phase between 'phase_1' and 'later' with undoable audit.
+ * Never mutates prices, descriptions, or mia_approved.
+ */
+export async function toggleListingLaunchPhaseAction(input: {
+  globalSku: string;
+  listingId?: string | null;
+  /** Explicit next phase; when omitted, toggles current value. */
+  launchPhase?: "phase_1" | "later" | null;
+  embedToken?: string | null;
+}): Promise<
+  | { ok: true; globalSku: string; launchPhase: "phase_1" | "later" }
+  | { ok: false; error: string }
+> {
+  const session = await resolvePortalSession(input.embedToken);
+  if (!session) return { ok: false, error: "Unauthorized embed session." };
+  if (
+    !canEditCatalogMerchandising({
+      email: session.email,
+      role: session.ghl_role,
+      embedSession: isEmbedPrincipal(session),
+      partnerSession: isPartnerSession(session),
+    })
+  ) {
+    return { ok: false, error: "Forbidden: catalog merchandising edit denied." };
+  }
+
+  const globalSku = input.globalSku.trim().toUpperCase();
+  if (!globalSku) return { ok: false, error: "Product SKU is required." };
+
+  try {
+    const {
+      normalizeLaunchPhase,
+      toggleLaunchPhase,
+      launchPhaseLabel,
+    } = await import("@/server/ecommerce/launch-phase");
+    const db = getDb();
+    const [listing] = await db
+      .select({
+        id: ecommerce_listings.id,
+        globalSku: ecommerce_listings.global_sku,
+        launchPhase: ecommerce_listings.launch_phase,
+      })
+      .from(ecommerce_listings)
+      .where(
+        and(
+          isNull(ecommerce_listings.archived_at),
+          input.listingId
+            ? eq(ecommerce_listings.id, input.listingId)
+            : eq(ecommerce_listings.global_sku, globalSku),
+        ),
+      )
+      .limit(1);
+
+    if (!listing) return { ok: false, error: `Listing ${globalSku} not found.` };
+
+    const beforePhase = normalizeLaunchPhase(listing.launchPhase);
+    const afterPhase = input.launchPhase
+      ? normalizeLaunchPhase(input.launchPhase)
+      : toggleLaunchPhase(beforePhase);
+
+    if (beforePhase === afterPhase) {
+      return { ok: true, globalSku: listing.globalSku, launchPhase: afterPhase };
+    }
+
+    await db
+      .update(ecommerce_listings)
+      .set({ launch_phase: afterPhase, updated_at: new Date() })
+      .where(eq(ecommerce_listings.id, listing.id));
+
+    try {
+      const { writePortalAuditEntry, resolvePortalActorLabel } = await import(
+        "@/server/ecommerce/portal-audit-log"
+      );
+      await writePortalAuditEntry({
+        actor: {
+          email: session.email,
+          label: resolvePortalActorLabel(session.email, session.name),
+        },
+        actionType: "listing_launch_phase_changed",
+        entityType: "product",
+        entityId: listing.id,
+        entitySku: listing.globalSku,
+        summary: `Set ${listing.globalSku} launch phase to ${launchPhaseLabel(afterPhase)}`,
+        beforeState: {
+          listings: [
+            {
+              id: listing.id,
+              global_sku: listing.globalSku,
+              launch_phase: beforePhase,
+            },
+          ],
+        },
+        afterState: {
+          listings: [
+            {
+              id: listing.id,
+              global_sku: listing.globalSku,
+              launch_phase: afterPhase,
+            },
+          ],
+        },
+        undoable: true,
+      });
+    } catch {
+      // Audit must never block the mutation
+    }
+
+    revalidatePath("/embed/admin/master-catalog");
+    return { ok: true, globalSku: listing.globalSku, launchPhase: afterPhase };
+  } catch (error: unknown) {
+    return {
+      ok: false,
+      error: sanitizePortalActionError(
+        error,
+        "Failed to toggle listing launch phase",
+      ),
+    };
+  }
+}
+
 /** Read-only Hub vs Woo (dev2) discrepancy preview for one catalog row. */
 export async function previewWooHubRowDiscrepancyAction(input: {
   globalSku: string;

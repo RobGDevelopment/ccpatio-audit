@@ -1,138 +1,112 @@
 {
-  "phase_id": "catalog-row-woo-diff-and-full-addon-editor",
+  "phase_id": "catalog-phase1-launch-filter-and-toggle",
   "base_ref": "HEAD",
-  "blast_radius": 19,
+  "blast_radius": 15,
   "counts": {
-    "files": 19,
-    "tracked": 13,
-    "untracked": 6,
-    "insertions": 997,
-    "deletions": 577
+    "files": 15,
+    "tracked": 11,
+    "untracked": 4,
+    "insertions": 376,
+    "deletions": 59
   },
   "files": [
     {
       "status": "??",
-      "path": "docs/data_sheets/Copy of E-Commerce - Website Product Info.xlsx",
+      "path": "scripts/ops/seed-ecommerce-listing-launch-phase.ts",
       "insertions": 0,
       "deletions": 0
     },
     {
       "status": "??",
-      "path": "docs/data_sheets/E-Commerce - Website Product Info - Website Products.pdf",
+      "path": "src/server/db/migrations/0077_ecommerce_listing_launch_phase.sql",
       "insertions": 0,
       "deletions": 0
     },
     {
       "status": "??",
-      "path": "docs/data_sheets/E-Commerce - Website Product Info.xlsx",
+      "path": "src/server/ecommerce/launch-phase.ts",
       "insertions": 0,
       "deletions": 0
     },
     {
       "status": "??",
-      "path": "src/server/db/migrations/0076_storefront_addon_3d_urls.sql",
-      "insertions": 0,
-      "deletions": 0
-    },
-    {
-      "status": "??",
-      "path": "src/server/ecommerce/woo-row-discrepancy.ts",
-      "insertions": 0,
-      "deletions": 0
-    },
-    {
-      "status": "??",
-      "path": "tests/catalog-row-woo-diff-and-addon-editor.test.ts",
+      "path": "tests/catalog-phase1-launch-filter-and-toggle.test.ts",
       "insertions": 0,
       "deletions": 0
     },
     {
       "status": "M",
       "path": ".cursor/phase.lock",
-      "insertions": 22,
-      "deletions": 14
+      "insertions": 14,
+      "deletions": 18
     },
     {
       "status": "M",
       "path": "BUILD_PLAN.md",
-      "insertions": 32,
-      "deletions": 477
+      "insertions": 22,
+      "deletions": 28
     },
     {
       "status": "M",
       "path": "PROJECT_STATE.md",
       "insertions": 4,
-      "deletions": 11
+      "deletions": 4
     },
     {
       "status": "M",
       "path": "src/app/embed/admin/master-catalog/actions.ts",
-      "insertions": 50,
+      "insertions": 31,
+      "deletions": 1
+    },
+    {
+      "status": "M",
+      "path": "src/app/embed/admin/master-catalog/ecommerce/ActivityUndoDrawer.tsx",
+      "insertions": 1,
       "deletions": 0
     },
     {
       "status": "M",
       "path": "src/app/embed/admin/master-catalog/ecommerce/EcommerceCertificationPortal.tsx",
-      "insertions": 32,
-      "deletions": 25
+      "insertions": 116,
+      "deletions": 3
     },
     {
       "status": "M",
       "path": "src/app/embed/admin/master-catalog/ecommerce/Phase1PortalViews.tsx",
-      "insertions": 579,
-      "deletions": 50
+      "insertions": 49,
+      "deletions": 5
     },
     {
       "status": "M",
       "path": "src/app/embed/admin/master-catalog/ecommerce/actions.ts",
-      "insertions": 218,
+      "insertions": 122,
+      "deletions": 0
+    },
+    {
+      "status": "M",
+      "path": "src/server/db/migrations/meta/_journal.json",
+      "insertions": 7,
       "deletions": 0
     },
     {
       "status": "M",
       "path": "src/server/db/schema.ts",
-      "insertions": 3,
+      "insertions": 6,
       "deletions": 0
     },
     {
       "status": "M",
       "path": "src/server/ecommerce/portal-audit-log.ts",
-      "insertions": 15,
-      "deletions": 0
-    },
-    {
-      "status": "M",
-      "path": "src/server/ecommerce/storefront-addons.ts",
-      "insertions": 12,
-      "deletions": 0
-    },
-    {
-      "status": "M",
-      "path": "src/server/ecommerce/woo-pull-feed.ts",
-      "insertions": 10,
-      "deletions": 0
-    },
-    {
-      "status": "M",
-      "path": "tests/metal-white-ux-undo-log-and-restore.test.ts",
-      "insertions": 14,
-      "deletions": 0
-    },
-    {
-      "status": "M",
-      "path": "tests/woo-inbound-portal-preservation.test.ts",
-      "insertions": 6,
+      "insertions": 4,
       "deletions": 0
     }
   ],
   "untracked": [
-    "docs/data_sheets/Copy of E-Commerce - Website Product Info.xlsx",
-    "docs/data_sheets/E-Commerce - Website Product Info - Website Products.pdf",
-    "docs/data_sheets/E-Commerce - Website Product Info.xlsx",
-    "src/server/db/migrations/0076_storefront_addon_3d_urls.sql",
-    "src/server/ecommerce/woo-row-discrepancy.ts",
-    "tests/catalog-row-woo-diff-and-addon-editor.test.ts"
+    "scripts/ops/seed-ecommerce-listing-launch-phase.ts",
+    "src/server/db/migrations/0077_ecommerce_listing_launch_phase.sql",
+    "src/server/ecommerce/launch-phase.ts",
+    "tests/catalog-phase1-launch-filter-and-toggle.test.ts"
   ],
-  "file_list_sha256": "82ff8330ca828603010a7892fc20dcad1abbd0d59fd3a92797c933bbc4be69df",
+  "file_list_sha256": "7c86f258744fcc20a9a6440ba7866200598ac86e727edcb70afca74a04558f61",
   "notes": ""
 }

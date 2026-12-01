@@ -42,8 +42,13 @@ import {
   removeStorefrontAddonAction,
   resolveAndSyncHubWooRowAction,
   setProductAddonAssignmentAction,
+  toggleListingLaunchPhaseAction,
   updateStorefrontAddonAction,
 } from "./actions";
+import {
+  isPhase1Launch,
+  launchPhaseLabel,
+} from "@/server/ecommerce/launch-phase";
 
 function formatDiffValue(v: string | number | null): string {
   if (v == null || v === "") return "—";
@@ -403,6 +408,8 @@ export type Phase1Listing = EcommerceListing & {
   miaApprovedAt?: string | null;
   wooSyncStatus?: WooSyncStatus;
   attributes?: Record<string, unknown> | null;
+  /** Storefront launch cohort from ecommerce_listings.launch_phase. */
+  launchPhase?: "phase_1" | "later" | string | null;
 };
 
 const VIEW_KEYS: Phase1PortalView[] = [
@@ -485,6 +492,7 @@ export function Phase1FlatGrid({
   onRoundNearest5,
   onOpen3d,
   onToast,
+  onLaunchPhaseChange,
   spotCheckOnly = false,
 }: {
   listings: Phase1Listing[];
@@ -495,6 +503,10 @@ export function Phase1FlatGrid({
   onRoundNearest5?: (listingId: string) => void;
   onOpen3d?: (sku: string, productName: string) => void;
   onToast?: (msg: string) => void;
+  onLaunchPhaseChange?: (
+    listingId: string,
+    launchPhase: "phase_1" | "later",
+  ) => void;
   spotCheckOnly?: boolean;
 }) {
   void onPush;
@@ -733,11 +745,43 @@ export function Phase1FlatGrid({
                   />
                 </td>
                 <td className="px-2 py-2">
-                  <HubWooRowSyncControls
-                    globalSku={row.globalSku}
-                    onToast={onToast}
-                    compact
-                  />
+                  <div className="flex flex-col items-start gap-1">
+                    <button
+                      type="button"
+                      data-testid={`toggle-phase1-${row.globalSku}`}
+                      title={
+                        isPhase1Launch(row.launchPhase)
+                          ? "Remove from Phase 1 Launch"
+                          : "Assign to Phase 1 Launch"
+                      }
+                      onClick={async () => {
+                        const result = await toggleListingLaunchPhaseAction({
+                          globalSku: row.globalSku,
+                          listingId: row.id,
+                        });
+                        if (!result.ok) {
+                          onToast?.(result.error);
+                          return;
+                        }
+                        onLaunchPhaseChange?.(row.id, result.launchPhase);
+                        onToast?.(
+                          `${row.globalSku} → ${launchPhaseLabel(result.launchPhase)}`,
+                        );
+                      }}
+                      className={`rounded-full px-2 py-0.5 text-[10px] font-semibold border ${
+                        isPhase1Launch(row.launchPhase)
+                          ? "border-emerald-400 bg-emerald-50 text-emerald-900"
+                          : "border-slate-300 bg-white text-slate-700"
+                      }`}
+                    >
+                      {launchPhaseLabel(row.launchPhase)}
+                    </button>
+                    <HubWooRowSyncControls
+                      globalSku={row.globalSku}
+                      onToast={onToast}
+                      compact
+                    />
+                  </div>
                 </td>
               </tr>
             );

@@ -1604,6 +1604,12 @@ export const ecommerce_listings = pgTable(
      * `standard` | `LS` | `RS` | `armless` | `with_arms`.
      */
     orientation_mode: text("orientation_mode"),
+    /**
+     * Storefront launch cohort: `phase_1` | `later` (default `later`).
+     * Seeded from workbook E-Commerce=TRUE rows; toggled in Catalog portal.
+     * Never mutates prices / descriptions / mia_approved.
+     */
+    launch_phase: text("launch_phase").notNull().default("later"),
   },
   (table) => [
     index("ecommerce_listings_global_sku_idx").on(table.global_sku),

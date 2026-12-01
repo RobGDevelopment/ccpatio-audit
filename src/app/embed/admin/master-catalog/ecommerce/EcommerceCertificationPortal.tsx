@@ -101,7 +101,18 @@ import {
   seedArizonaGaapLedgerAction,
   getExecutiveStackHealthAction,
 } from "../actions";
-import { removeStorefrontAddonAction } from "./actions";
+import {
+  removeStorefrontAddonAction,
+  toggleListingLaunchPhaseAction,
+} from "./actions";
+import {
+  countLaunchPhases,
+  filterByLaunchPhaseScope,
+  isPhase1Launch,
+  launchPhaseLabel,
+  type LaunchPhaseScope,
+  DEFAULT_LAUNCH_PHASE_SCOPE,
+} from "@/server/ecommerce/launch-phase";
 import ActionGuideTooltip from "@/components/ui/ActionGuideTooltip";
 import type { MaskedWooConnectionStatus } from "@/server/woocommerce/woo-credentials-store";
 import type { PartnerPortalPolicy } from "@/server/ecommerce/partner-portal-access";
@@ -872,6 +883,9 @@ export default function EcommerceCertificationPortal({
   const [tab3View, setTab3View] = useState<
     "all" | "certified" | "needs_attention" | "families" | "mia_resolution"
   >("all");
+  const [launchPhaseScope, setLaunchPhaseScope] = useState<LaunchPhaseScope>(
+    DEFAULT_LAUNCH_PHASE_SCOPE,
+  );
   const [mintOpen, setMintOpen] = useState(false);
   const [addVariantFamily, setAddVariantFamily] = useState<WebsiteFamilyCard | null>(null);
   const [syncingFamilyKey, setSyncingFamilyKey] = useState<string | null>(null);
@@ -1465,6 +1479,15 @@ export default function EcommerceCertificationPortal({
       });
     }
 
+    // Phase 1 Launch scope (default Phase 1 Only) — Mia focuses launch cohort.
+    filtered = filterByLaunchPhaseScope(
+      filtered.map((l) => ({
+        ...l,
+        launchPhase: l.launchPhase ?? "later",
+      })),
+      launchPhaseScope,
+    );
+
     return filtered;
   }, [
     listings,
@@ -1475,13 +1498,23 @@ export default function EcommerceCertificationPortal({
     readinessFilter,
     catalogShapeFilter,
     tab3View,
+    launchPhaseScope,
   ]);
+
+  const launchPhaseCounts = useMemo(
+    () =>
+      countLaunchPhases(
+        listings.map((l) => ({ launchPhase: l.launchPhase ?? "later" })),
+      ),
+    [listings],
+  );
 
   const hasActiveProductFilters =
     productTypeFilter !== "all" ||
     readinessFilter !== "none" ||
     catalogShapeFilter !== "all" ||
     statusFilter !== "all" ||
+    launchPhaseScope !== DEFAULT_LAUNCH_PHASE_SCOPE ||
     Boolean(search.trim()) ||
     Boolean(collection.trim());
 
@@ -1495,6 +1528,7 @@ export default function EcommerceCertificationPortal({
     setReadinessFilter("none");
     setCatalogShapeFilter("all");
     setStatusFilter("all");
+    setLaunchPhaseScope(DEFAULT_LAUNCH_PHASE_SCOPE);
     setSearch("");
     setCollection("");
   }
@@ -2505,6 +2539,37 @@ export default function EcommerceCertificationPortal({
                   Website Families
                 </button>
               </div>
+              {/* Phase 1 Launch scope — default Phase 1 Only */}
+              <div
+                className="inline-flex items-center gap-1 rounded-lg border border-emerald-300 bg-emerald-50/60 p-0.5"
+                data-testid="launch-phase-scope-toggle"
+                title="Phase 1 Launch filter"
+              >
+                <button
+                  type="button"
+                  data-testid="launch-phase-scope-phase1"
+                  onClick={() => setLaunchPhaseScope("phase1_only")}
+                  className={`rounded-md px-3 py-1 text-[10px] font-semibold transition-colors ${
+                    launchPhaseScope === "phase1_only"
+                      ? "bg-emerald-700 text-white"
+                      : "text-emerald-900 hover:bg-emerald-100"
+                  }`}
+                >
+                  Phase 1 Only ({launchPhaseCounts.phase1})
+                </button>
+                <button
+                  type="button"
+                  data-testid="launch-phase-scope-all"
+                  onClick={() => setLaunchPhaseScope("all_phases")}
+                  className={`rounded-md px-3 py-1 text-[10px] font-semibold transition-colors ${
+                    launchPhaseScope === "all_phases"
+                      ? "bg-emerald-700 text-white"
+                      : "text-emerald-900 hover:bg-emerald-100"
+                  }`}
+                >
+                  All Phases ({launchPhaseCounts.total})
+                </button>
+              </div>
               <div className="flex-1" />
               <button
                 type="button"
@@ -3007,6 +3072,43 @@ export default function EcommerceCertificationPortal({
                                 onToast={onToast}
                               />
                               <div className="flex flex-wrap gap-1.5">
+                                <button
+                                  type="button"
+                                  data-testid={`toggle-phase1-${row.globalSku}`}
+                                  title={
+                                    isPhase1Launch(row.launchPhase)
+                                      ? "Remove from Phase 1 Launch (move to Later Phase)"
+                                      : "Assign to Phase 1 Launch"
+                                  }
+                                  onClick={async () => {
+                                    const result = await toggleListingLaunchPhaseAction({
+                                      globalSku: row.globalSku,
+                                      listingId: row.id,
+                                      embedToken,
+                                    });
+                                    if (!result.ok) {
+                                      onToast(result.error);
+                                      return;
+                                    }
+                                    onListingsChange(
+                                      listings.map((l) =>
+                                        l.id === row.id
+                                          ? { ...l, launchPhase: result.launchPhase }
+                                          : l,
+                                      ),
+                                    );
+                                    onToast(
+                                      `${row.globalSku} → ${launchPhaseLabel(result.launchPhase)}`,
+                                    );
+                                  }}
+                                  className={`rounded-full px-2.5 py-1 text-[10px] font-semibold border ${
+                                    isPhase1Launch(row.launchPhase)
+                                      ? "border-emerald-400 bg-emerald-50 text-emerald-900"
+                                      : "border-slate-300 bg-white text-slate-700 hover:border-slate-400"
+                                  }`}
+                                >
+                                  {launchPhaseLabel(row.launchPhase)}
+                                </button>
                                 <button
                                   type="button"
                                   data-testid={`edit-details-${row.globalSku}`}
@@ -3883,7 +3985,15 @@ export default function EcommerceCertificationPortal({
                         wooConnConfig?.host ||
                         (wooProbe.state === "ok" ? wooProbe.host : null);
                       const env = classifyWooTargetEnvironment(activeHost);
-                      const certified = listings.filter((l) => l.miaApproved);
+                      const certified = filterByLaunchPhaseScope(
+                        listings
+                          .filter((l) => l.miaApproved)
+                          .map((l) => ({
+                            ...l,
+                            launchPhase: l.launchPhase ?? "later",
+                          })),
+                        launchPhaseScope,
+                      );
                       setPushDestination(env === "Unknown" ? "Staging" : env);
                       setPushTypedConfirmation("");
                       setPushPreflight({ kind: "certified_catalog" });
@@ -3897,7 +4007,9 @@ export default function EcommerceCertificationPortal({
                             .slice(0, 8),
                           activeHost,
                           destinations: [
-                            "WooCommerce · Mia-approved certified catalog",
+                            launchPhaseScope === "phase1_only"
+                              ? "WooCommerce · Mia-approved Phase 1 Launch"
+                              : "WooCommerce · Mia-approved certified catalog",
                           ],
                         }),
                       );
@@ -4271,6 +4383,7 @@ export default function EcommerceCertificationPortal({
               const res = await runPortalStagingPush({
                 kind: "certified_catalog",
                 mode: "catalog",
+                phaseScope: launchPhaseScope,
                 confirmLiveCatalogPush: true,
                 confirmPreflight: true,
                 selectedDestination: destination,

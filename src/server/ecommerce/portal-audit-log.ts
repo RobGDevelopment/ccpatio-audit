@@ -85,6 +85,7 @@ export type PortalActionType =
   | "catalog_hydrate_applied"
   | "woo_harvest_applied"
   | "woo_discrepancy_resolved"
+  | "listing_launch_phase_changed"
   | "audit_undo_executed"
   | "audit_batch_undo_executed";
 
@@ -292,6 +293,7 @@ async function restoreListings(before: Record<string, unknown>): Promise<void> {
       "gallery_image_urls",
       "slug",
       "product_url",
+      "launch_phase",
     ] as const) {
       if (key in row) patch[key] = row[key];
     }
@@ -598,6 +600,7 @@ export async function undoPortalAuditEntry(
       "model_3d_usdz_url",
       "aluminum_msrp",
       "assigned_addons",
+      "launch_phase",
     ] as const;
     if (listingKeys.some((k) => k in before)) {
       normalized.listings = [
@@ -775,6 +778,7 @@ export async function snapshotListingsForSkus(skus: string[]): Promise<ListingPa
       marketing_description: ecommerce_listings.marketing_description,
       model_3d_glb_url: ecommerce_listings.model_3d_glb_url,
       model_3d_usdz_url: ecommerce_listings.model_3d_usdz_url,
+      launch_phase: ecommerce_listings.launch_phase,
     })
     .from(ecommerce_listings)
     .where(
