@@ -1710,6 +1710,9 @@ export const ecommerce_storefront_addons = pgTable("ecommerce_storefront_addons"
   katana_matched_sku: text("katana_matched_sku"),
   katana_matched_name: text("katana_matched_name"),
   image_url: text("image_url"),
+  /** Optional add-on .glb / .usdz for storefront AR (additive 0076). */
+  model_3d_glb_url: text("model_3d_glb_url"),
+  model_3d_usdz_url: text("model_3d_usdz_url"),
   is_active: boolean("is_active").notNull().default(true),
   sort_order: integer("sort_order").notNull().default(0),
   updated_at: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),

@@ -1,13 +1,13 @@
 {
-  "phase_id": "measurement-aware-sku-normalizer-wire",
-  "base_ref": "HEAD~1",
-  "blast_radius": 12,
+  "phase_id": "catalog-row-woo-diff-and-full-addon-editor",
+  "base_ref": "HEAD",
+  "blast_radius": 19,
   "counts": {
-    "files": 12,
-    "tracked": 7,
-    "untracked": 5,
-    "insertions": 1309,
-    "deletions": 19
+    "files": 19,
+    "tracked": 13,
+    "untracked": 6,
+    "insertions": 997,
+    "deletions": 577
   },
   "files": [
     {
@@ -30,56 +30,98 @@
     },
     {
       "status": "??",
-      "path": "scripts/ops/preview-measurement-aware-sku-normalizer.ts",
+      "path": "src/server/db/migrations/0076_storefront_addon_3d_urls.sql",
       "insertions": 0,
       "deletions": 0
     },
     {
       "status": "??",
-      "path": "src/server/ecommerce/hub-sku-roster.ts",
+      "path": "src/server/ecommerce/woo-row-discrepancy.ts",
       "insertions": 0,
       "deletions": 0
     },
     {
-      "status": "A",
-      "path": "src/server/ecommerce/measurement-aware-sku-normalizer.ts",
-      "insertions": 635,
-      "deletions": 0
-    },
-    {
-      "status": "A",
-      "path": "tests/measurement-aware-sku-normalizer.test.ts",
-      "insertions": 398,
+      "status": "??",
+      "path": "tests/catalog-row-woo-diff-and-addon-editor.test.ts",
+      "insertions": 0,
       "deletions": 0
     },
     {
       "status": "M",
       "path": ".cursor/phase.lock",
+      "insertions": 22,
+      "deletions": 14
+    },
+    {
+      "status": "M",
+      "path": "BUILD_PLAN.md",
+      "insertions": 32,
+      "deletions": 477
+    },
+    {
+      "status": "M",
+      "path": "PROJECT_STATE.md",
+      "insertions": 4,
+      "deletions": 11
+    },
+    {
+      "status": "M",
+      "path": "src/app/embed/admin/master-catalog/actions.ts",
+      "insertions": 50,
+      "deletions": 0
+    },
+    {
+      "status": "M",
+      "path": "src/app/embed/admin/master-catalog/ecommerce/EcommerceCertificationPortal.tsx",
+      "insertions": 32,
+      "deletions": 25
+    },
+    {
+      "status": "M",
+      "path": "src/app/embed/admin/master-catalog/ecommerce/Phase1PortalViews.tsx",
+      "insertions": 579,
+      "deletions": 50
+    },
+    {
+      "status": "M",
+      "path": "src/app/embed/admin/master-catalog/ecommerce/actions.ts",
+      "insertions": 218,
+      "deletions": 0
+    },
+    {
+      "status": "M",
+      "path": "src/server/db/schema.ts",
+      "insertions": 3,
+      "deletions": 0
+    },
+    {
+      "status": "M",
+      "path": "src/server/ecommerce/portal-audit-log.ts",
       "insertions": 15,
-      "deletions": 13
+      "deletions": 0
     },
     {
       "status": "M",
-      "path": "src/server/ecommerce/woo-harvest-3d.ts",
-      "insertions": 53,
-      "deletions": 4
+      "path": "src/server/ecommerce/storefront-addons.ts",
+      "insertions": 12,
+      "deletions": 0
     },
     {
       "status": "M",
-      "path": "src/server/ecommerce/woo-harvest-catalog.ts",
-      "insertions": 83,
-      "deletions": 1
+      "path": "src/server/ecommerce/woo-pull-feed.ts",
+      "insertions": 10,
+      "deletions": 0
     },
     {
       "status": "M",
-      "path": "src/server/factory-bom/resolve-linked-sku.ts",
-      "insertions": 76,
-      "deletions": 1
+      "path": "tests/metal-white-ux-undo-log-and-restore.test.ts",
+      "insertions": 14,
+      "deletions": 0
     },
     {
       "status": "M",
-      "path": "src/server/woocommerce/sku-resolver.ts",
-      "insertions": 49,
+      "path": "tests/woo-inbound-portal-preservation.test.ts",
+      "insertions": 6,
       "deletions": 0
     }
   ],
@@ -87,9 +129,10 @@
     "docs/data_sheets/Copy of E-Commerce - Website Product Info.xlsx",
     "docs/data_sheets/E-Commerce - Website Product Info - Website Products.pdf",
     "docs/data_sheets/E-Commerce - Website Product Info.xlsx",
-    "scripts/ops/preview-measurement-aware-sku-normalizer.ts",
-    "src/server/ecommerce/hub-sku-roster.ts"
+    "src/server/db/migrations/0076_storefront_addon_3d_urls.sql",
+    "src/server/ecommerce/woo-row-discrepancy.ts",
+    "tests/catalog-row-woo-diff-and-addon-editor.test.ts"
   ],
-  "file_list_sha256": "6a227af0d11530ff0cacd147a84cf771d09d2a20bfe6f7672e21c0eb1530d570",
+  "file_list_sha256": "82ff8330ca828603010a7892fc20dcad1abbd0d59fd3a92797c933bbc4be69df",
   "notes": ""
 }

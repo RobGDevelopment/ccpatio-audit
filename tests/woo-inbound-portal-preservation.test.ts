@@ -331,6 +331,9 @@ describe("wiring · harvest + pull-feed + webhook source gate", () => {
     expect(actions).toContain("createStorefrontAddonAction");
     expect(actions).toContain("removeStorefrontAddonAction");
     expect(actions).toContain("setProductAddonAssignmentAction");
+    expect(actions).toContain("previewWooHubRowDiscrepancyAction");
+    expect(actions).toContain("resolveAndSyncHubWooRowAction");
+    expect(actions).toContain("updateStorefrontAddonAction");
     expect(actions).toContain("writePortalAuditEntry");
     expect(actions).toContain("assigned_addons");
     // "use server" files may only export async functions (no re-export barrels).
@@ -341,8 +344,11 @@ describe("wiring · harvest + pull-feed + webhook source gate", () => {
     );
     expect(views).toContain("Phase1AddonsManager");
     expect(views).toContain("phase1-addons-manager");
+    expect(views).toContain("HubWooRowSyncControls");
+    expect(views).toContain("sync-this-item-");
     expect(views).toContain("createStorefrontAddonAction");
     expect(views).toContain("removeStorefrontAddonAction");
+    expect(views).toContain("updateStorefrontAddonAction");
     expect(views).toContain('from "../actions"');
   });
 

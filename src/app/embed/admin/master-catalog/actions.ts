@@ -8064,10 +8064,22 @@ function toStorefrontAddonView(
     katanaMatchedSku: a.katana_matched_sku ?? null,
     katanaMatchedName: a.katana_matched_name ?? null,
     imageUrl: a.image_url ?? null,
+    model3dGlbUrl: a.model_3d_glb_url ?? null,
+    model3dUsdzUrl: a.model_3d_usdz_url ?? null,
     isActive: a.is_active,
     sortOrder: a.sort_order,
     updatedAt: a.updated_at.toISOString(),
   };
+}
+
+function normalizeOptionalMediaUrl(raw: string | null | undefined): string | null {
+  if (raw == null) return null;
+  const trimmed = String(raw).trim();
+  if (!trimmed) return null;
+  if (!/^https?:\/\//i.test(trimmed) && !trimmed.startsWith("/")) {
+    return trimmed; // allow relative vault paths
+  }
+  return trimmed;
 }
 
 export async function listStorefrontAddonsAction(
@@ -8106,6 +8118,9 @@ export async function saveStorefrontAddonAction(input: {
   isActive: boolean;
   sortOrder?: number;
   pricingMode?: string | null;
+  imageUrl?: string | null;
+  model3dGlbUrl?: string | null;
+  model3dUsdzUrl?: string | null;
   /** When updating an existing add-on, must match the row SKU — renames are rejected. */
   expectedAddonSku?: string | null;
   embedToken?: string | null;
@@ -8129,6 +8144,18 @@ export async function saveStorefrontAddonAction(input: {
   const displayName = input.displayName.trim();
   const priceNum = Number(String(input.priceDelta ?? 0).replace(/[^0-9.-]+/g, ""));
   const pricingMode = normalizePricingMode(input.pricingMode, addonSku);
+  const imageUrl =
+    "imageUrl" in input
+      ? normalizeOptionalMediaUrl(input.imageUrl)
+      : undefined;
+  const model3dGlbUrl =
+    "model3dGlbUrl" in input
+      ? normalizeOptionalMediaUrl(input.model3dGlbUrl)
+      : undefined;
+  const model3dUsdzUrl =
+    "model3dUsdzUrl" in input
+      ? normalizeOptionalMediaUrl(input.model3dUsdzUrl)
+      : undefined;
   if (!addonSku || !/^[A-Z0-9][A-Z0-9-]{2,48}$/.test(addonSku)) {
     return { ok: false, error: "Enter a valid Add-On SKU (letters, numbers, hyphens)." };
   }
@@ -8170,6 +8197,17 @@ export async function saveStorefrontAddonAction(input: {
         ? Math.floor(Number(input.sortOrder))
         : existing?.sort_order ?? 100;
 
+    const resolvedImageUrl =
+      imageUrl !== undefined ? imageUrl : (existing?.image_url ?? null);
+    const resolvedGlb =
+      model3dGlbUrl !== undefined
+        ? model3dGlbUrl
+        : (existing?.model_3d_glb_url ?? null);
+    const resolvedUsdz =
+      model3dUsdzUrl !== undefined
+        ? model3dUsdzUrl
+        : (existing?.model_3d_usdz_url ?? null);
+
     // Upsert by PK — addon_sku is never rewritten on conflict (immutable identity).
     const [saved] = await db
       .insert(ecommerce_storefront_addons)
@@ -8180,6 +8218,9 @@ export async function saveStorefrontAddonAction(input: {
         price_delta: priceNum.toFixed(2),
         pricing_mode: pricingMode,
         applicable_archetypes: archetypes,
+        image_url: resolvedImageUrl,
+        model_3d_glb_url: resolvedGlb,
+        model_3d_usdz_url: resolvedUsdz,
         is_active: input.isActive,
         sort_order: sortOrder,
         updated_at: new Date(),
@@ -8192,6 +8233,9 @@ export async function saveStorefrontAddonAction(input: {
           price_delta: priceNum.toFixed(2),
           pricing_mode: pricingMode,
           applicable_archetypes: archetypes,
+          image_url: resolvedImageUrl,
+          model_3d_glb_url: resolvedGlb,
+          model_3d_usdz_url: resolvedUsdz,
           is_active: input.isActive,
           sort_order: sortOrder,
           updated_at: new Date(),
@@ -8230,6 +8274,9 @@ export async function saveStorefrontAddonAction(input: {
                   applicable_archetypes: existing.applicable_archetypes,
                   is_active: existing.is_active,
                   sort_order: existing.sort_order,
+                  image_url: existing.image_url,
+                  model_3d_glb_url: existing.model_3d_glb_url,
+                  model_3d_usdz_url: existing.model_3d_usdz_url,
                 },
               ],
             }
@@ -8241,6 +8288,9 @@ export async function saveStorefrontAddonAction(input: {
           pricing_mode: pricingMode,
           applicable_archetypes: saved.applicable_archetypes,
           is_active: saved.is_active,
+          image_url: saved.image_url,
+          model_3d_glb_url: saved.model_3d_glb_url,
+          model_3d_usdz_url: saved.model_3d_usdz_url,
         },
         undoable: true,
       });

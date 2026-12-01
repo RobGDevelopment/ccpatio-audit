@@ -23,18 +23,252 @@ import {
 import {
   isRemovedStorefrontAddon,
   STOREFRONT_ADDON_ARCHETYPES,
+  STOREFRONT_ADDON_PRICING_MODES,
   type StorefrontAddonView,
 } from "@/server/ecommerce/storefront-addons";
 import { useEmbedSession } from "@/components/embed/EmbedSessionProvider";
 import type { EcommerceListing } from "../actions";
 import type { WooSyncStatus } from "@/server/woocommerce/woo-catalog-sync";
+import type {
+  WooFieldChoice,
+  WooHubDiffField,
+  WooHubRowDiscrepancy,
+} from "@/server/ecommerce/woo-row-discrepancy";
 import { uploadEmbedAsset } from "./SwatchesFinishesDrawer";
 import { listStorefrontAddonsAction } from "../actions";
 import {
   createStorefrontAddonAction,
+  previewWooHubRowDiscrepancyAction,
   removeStorefrontAddonAction,
+  resolveAndSyncHubWooRowAction,
   setProductAddonAssignmentAction,
+  updateStorefrontAddonAction,
 } from "./actions";
+
+function formatDiffValue(v: string | number | null): string {
+  if (v == null || v === "") return "—";
+  if (typeof v === "number") return `$${v.toFixed(2)}`;
+  const s = String(v);
+  return s.length > 48 ? `${s.slice(0, 45)}…` : s;
+}
+
+/**
+ * Per-row Hub vs Woo discrepancy + Sync This Item for live catalog calls.
+ */
+export function HubWooRowSyncControls({
+  globalSku,
+  onToast,
+  compact = false,
+}: {
+  globalSku: string;
+  onToast?: (msg: string) => void;
+  compact?: boolean;
+}) {
+  const { embedToken } = useEmbedSession();
+  const [open, setOpen] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [syncing, setSyncing] = useState(false);
+  const [discrepancy, setDiscrepancy] = useState<WooHubRowDiscrepancy | null>(
+    null,
+  );
+  const [choices, setChoices] = useState<
+    Partial<Record<WooHubDiffField, WooFieldChoice>>
+  >({});
+
+  const loadPreview = useCallback(async () => {
+    setLoading(true);
+    const res = await previewWooHubRowDiscrepancyAction({
+      globalSku,
+      embedToken,
+    }).catch(() => null);
+    setLoading(false);
+    if (!res?.ok) {
+      onToast?.(res && "error" in res ? res.error : "Failed to load Woo diff");
+      return;
+    }
+    setDiscrepancy(res.discrepancy);
+    const next: Partial<Record<WooHubDiffField, WooFieldChoice>> = {};
+    for (const f of res.discrepancy.fields) {
+      next[f.field] = f.defaultChoice;
+    }
+    setChoices(next);
+    setOpen(true);
+  }, [embedToken, globalSku, onToast]);
+
+  const runSync = useCallback(async () => {
+    setSyncing(true);
+    const res = await resolveAndSyncHubWooRowAction({
+      globalSku,
+      fieldChoices: choices,
+      embedToken,
+    }).catch(() => null);
+    setSyncing(false);
+    if (!res?.ok) {
+      onToast?.(res && "error" in res ? res.error : "Sync failed");
+      return;
+    }
+    setOpen(false);
+    onToast?.(
+      res.pushed
+        ? `Synced ${globalSku}${res.appliedFields.length ? ` (accepted: ${res.appliedFields.join(", ")})` : " (Keep Hub)"}`
+        : `Hub updated for ${globalSku}; Woo push failed: ${res.pushError ?? "unknown"}`,
+    );
+  }, [choices, embedToken, globalSku, onToast]);
+
+  const diffCount = discrepancy?.diffCount ?? 0;
+
+  return (
+    <div className="relative flex flex-col items-stretch gap-1" data-testid={`hub-woo-diff-${globalSku}`}>
+      <div className="flex flex-wrap gap-1">
+        <button
+          type="button"
+          data-testid={`hub-woo-diff-toggle-${globalSku}`}
+          onClick={(e) => {
+            e.stopPropagation();
+            if (open) {
+              setOpen(false);
+              return;
+            }
+            void loadPreview();
+          }}
+          disabled={loading}
+          className={`rounded-lg border px-2 py-1 text-[10px] font-semibold ${
+            diffCount > 0 && open
+              ? "border-amber-400 bg-amber-50 text-amber-950"
+              : "border-slate-300 bg-white text-slate-800 hover:bg-slate-50"
+          } disabled:opacity-50`}
+        >
+          {loading ? "Loading…" : open ? "Hide Diff" : "Hub vs Woo"}
+        </button>
+        <button
+          type="button"
+          data-testid={`sync-this-item-${globalSku}`}
+          onClick={(e) => {
+            e.stopPropagation();
+            void (async () => {
+              if (!discrepancy) {
+                await loadPreview();
+              }
+              await runSync();
+            })();
+          }}
+          disabled={syncing}
+          className="rounded-lg bg-slate-900 px-2 py-1 text-[10px] font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
+        >
+          {syncing ? "Syncing…" : compact ? "Sync" : "Sync This Item"}
+        </button>
+      </div>
+      {open && discrepancy ? (
+        <div
+          data-testid={`hub-woo-diff-panel-${globalSku}`}
+          className="z-20 mt-1 w-[min(100vw-2rem,22rem)] rounded-xl border border-slate-200 bg-white p-2 shadow-lg"
+          onClick={(e) => e.stopPropagation()}
+        >
+          {!discrepancy.woo ? (
+            <p className="text-[11px] text-slate-600">
+              No matching Woo (`dev2`) product found for this SKU.
+            </p>
+          ) : (
+            <>
+              {discrepancy.priceConflict ? (
+                <p
+                  data-testid={`hub-woo-price-conflict-${globalSku}`}
+                  className="mb-2 rounded border border-amber-300 bg-amber-50 px-2 py-1 text-[10px] font-semibold text-amber-950"
+                >
+                  Price conflict — Hub SSOT preserved by default
+                  {discrepancy.priceConflictReason
+                    ? `: ${discrepancy.priceConflictReason}`
+                    : ""}
+                </p>
+              ) : null}
+              <p className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+                {diffCount} field{diffCount === 1 ? "" : "s"} differ
+              </p>
+              <ul className="max-h-56 space-y-2 overflow-auto">
+                {discrepancy.fields
+                  .filter((f) => f.differs || f.field === "aluminum_msrp")
+                  .map((f) => (
+                    <li
+                      key={f.field}
+                      data-testid={`hub-woo-field-${globalSku}-${f.field}`}
+                      className="rounded-lg border border-slate-100 bg-slate-50/80 p-1.5"
+                    >
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="text-[10px] font-bold text-slate-800">
+                          {f.label}
+                          {f.ssotProtected ? (
+                            <span className="ml-1 rounded bg-rose-100 px-1 text-[9px] font-semibold text-rose-800">
+                              SSOT
+                            </span>
+                          ) : null}
+                        </span>
+                      </div>
+                      <p className="mt-0.5 font-mono text-[9px] text-slate-600">
+                        Hub: {formatDiffValue(f.hubValue)}
+                      </p>
+                      <p className="font-mono text-[9px] text-slate-600">
+                        Woo: {formatDiffValue(f.wooValue)}
+                      </p>
+                      {f.differs || f.field === "aluminum_msrp" ? (
+                        <div className="mt-1 flex gap-2">
+                          <label className="flex items-center gap-1 text-[10px] text-slate-800">
+                            <input
+                              type="radio"
+                              name={`choice-${globalSku}-${f.field}`}
+                              data-testid={`keep-hub-${globalSku}-${f.field}`}
+                              checked={(choices[f.field] ?? "keep_hub") === "keep_hub"}
+                              onChange={() =>
+                                setChoices((prev) => ({
+                                  ...prev,
+                                  [f.field]: "keep_hub",
+                                }))
+                              }
+                            />
+                            Keep Hub
+                          </label>
+                          <label
+                            className={`flex items-center gap-1 text-[10px] ${
+                              f.acceptAllowed
+                                ? "text-slate-800"
+                                : "text-slate-400"
+                            }`}
+                          >
+                            <input
+                              type="radio"
+                              name={`choice-${globalSku}-${f.field}`}
+                              data-testid={`accept-woo-${globalSku}-${f.field}`}
+                              disabled={!f.acceptAllowed}
+                              checked={choices[f.field] === "accept_woo"}
+                              onChange={() =>
+                                setChoices((prev) => ({
+                                  ...prev,
+                                  [f.field]: "accept_woo",
+                                }))
+                              }
+                            />
+                            Accept Woo
+                          </label>
+                        </div>
+                      ) : null}
+                    </li>
+                  ))}
+              </ul>
+              <button
+                type="button"
+                data-testid={`sync-this-item-apply-${globalSku}`}
+                disabled={syncing}
+                onClick={() => void runSync()}
+                className="mt-2 w-full rounded-lg bg-emerald-700 px-2 py-1.5 text-[11px] font-semibold text-white hover:bg-emerald-800 disabled:opacity-50"
+              >
+                {syncing ? "Applying & Syncing…" : "Apply Choices & Sync This Item"}
+              </button>
+            </>
+          )}
+        </div>
+      ) : null}
+    </div>
+  );
+}
 
 /** Compact 3D status: Preview 3D / AR when a .glb is stored, else Attach / Stage Media. */
 export function Model3dCell({
@@ -250,16 +484,20 @@ export function Phase1FlatGrid({
   onSaveAluPrice,
   onRoundNearest5,
   onOpen3d,
+  onToast,
   spotCheckOnly = false,
 }: {
   listings: Phase1Listing[];
   onToggleMia: (sku: string, approved: boolean) => void;
-  onPush: (sku: string) => void;
+  /** @deprecated Prefer Sync This Item — kept for callers that still pass Push. */
+  onPush?: (sku: string) => void;
   onSaveAluPrice?: (listingId: string, price: string) => void;
   onRoundNearest5?: (listingId: string) => void;
   onOpen3d?: (sku: string, productName: string) => void;
+  onToast?: (msg: string) => void;
   spotCheckOnly?: boolean;
 }) {
+  void onPush;
   const [expanded, setExpanded] = useState<string | null>(null);
   const [draftPrices, setDraftPrices] = useState<Record<string, string>>({});
   const sorted = useMemo(() => {
@@ -495,13 +733,11 @@ export function Phase1FlatGrid({
                   />
                 </td>
                 <td className="px-2 py-2">
-                  <button
-                    type="button"
-                    onClick={() => onPush(row.globalSku)}
-                    className="rounded-lg bg-slate-900 px-2 py-1 text-[10px] font-semibold text-white"
-                  >
-                    Push to Woo
-                  </button>
+                  <HubWooRowSyncControls
+                    globalSku={row.globalSku}
+                    onToast={onToast}
+                    compact
+                  />
                 </td>
               </tr>
             );
@@ -532,9 +768,24 @@ export function Phase1AddonsManager({
   const [newName, setNewName] = useState("");
   const [newPrice, setNewPrice] = useState("0");
   const [newDesc, setNewDesc] = useState("");
+  const [newMode, setNewMode] = useState<"flat" | "per_arm">("flat");
+  const [newImage, setNewImage] = useState("");
+  const [newGlb, setNewGlb] = useState("");
+  const [newUsdz, setNewUsdz] = useState("");
   const [newArchs, setNewArchs] = useState<string[]>(["seating"]);
   const [assignSku, setAssignSku] = useState("");
   const [assignAddon, setAssignAddon] = useState("");
+  const [editSku, setEditSku] = useState<string | null>(null);
+  const [editDraft, setEditDraft] = useState<{
+    displayName: string;
+    description: string;
+    priceDelta: string;
+    pricingMode: "flat" | "per_arm";
+    applicableArchetypes: string[];
+    imageUrl: string;
+    model3dGlbUrl: string;
+    model3dUsdzUrl: string;
+  } | null>(null);
 
   const refresh = useCallback(async () => {
     setLoading(true);
@@ -551,6 +802,20 @@ export function Phase1AddonsManager({
     (a) => a.isActive && !isRemovedStorefrontAddon(a.addonSku),
   );
 
+  function openEdit(addon: StorefrontAddonView) {
+    setEditSku(addon.addonSku);
+    setEditDraft({
+      displayName: addon.displayName,
+      description: addon.description,
+      priceDelta: addon.priceDelta.toFixed(2),
+      pricingMode: addon.pricingMode === "per_arm" ? "per_arm" : "flat",
+      applicableArchetypes: [...addon.applicableArchetypes],
+      imageUrl: addon.imageUrl ?? "",
+      model3dGlbUrl: addon.model3dGlbUrl ?? "",
+      model3dUsdzUrl: addon.model3dUsdzUrl ?? "",
+    });
+  }
+
   return (
     <section
       data-testid="phase1-addons-manager"
@@ -559,11 +824,11 @@ export function Phase1AddonsManager({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h3 className="text-sm font-semibold text-slate-900">
-            Storefront Add-Ons — Create / Remove / Assign
+            Storefront Add-Ons — Create / Edit / Remove / Assign
           </h3>
           <p className="mt-0.5 text-[11px] text-slate-600">
-            Only add-ons assigned here are pushed to WooCommerce. Unassign or remove to clear
-            them from the customer storefront (global catalog entries are not auto-enabled).
+            Only Hub-assigned add-ons are pushed to WooCommerce (`_ccpatio_addons_exclusive`).
+            Edit image + 3D URLs here; every change is undoable in Activity Log.
           </p>
         </div>
         <div className="flex gap-2">
@@ -621,12 +886,59 @@ export function Phase1AddonsManager({
             />
           </label>
           <label className="text-[10px] font-semibold uppercase text-slate-700">
+            Pricing mode
+            <select
+              value={newMode}
+              onChange={(e) =>
+                setNewMode(e.target.value === "per_arm" ? "per_arm" : "flat")
+              }
+              data-testid="phase1-addons-new-pricing-mode"
+              className="mt-0.5 w-full rounded border border-slate-300 bg-white px-2 py-1.5 text-xs"
+            >
+              {STOREFRONT_ADDON_PRICING_MODES.map((m) => (
+                <option key={m} value={m}>
+                  {m}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="text-[10px] font-semibold uppercase text-slate-700 sm:col-span-2">
             Helper text
             <input
               value={newDesc}
               onChange={(e) => setNewDesc(e.target.value)}
               data-testid="phase1-addons-new-desc"
               className="mt-0.5 w-full rounded border border-slate-300 bg-white px-2 py-1.5 text-xs"
+            />
+          </label>
+          <label className="text-[10px] font-semibold uppercase text-slate-700">
+            Image URL
+            <input
+              value={newImage}
+              onChange={(e) => setNewImage(e.target.value)}
+              data-testid="phase1-addons-new-image"
+              placeholder="https://…"
+              className="mt-0.5 w-full rounded border border-slate-300 bg-white px-2 py-1.5 font-mono text-[11px]"
+            />
+          </label>
+          <label className="text-[10px] font-semibold uppercase text-slate-700">
+            3D .glb URL
+            <input
+              value={newGlb}
+              onChange={(e) => setNewGlb(e.target.value)}
+              data-testid="phase1-addons-new-glb"
+              placeholder="https://….glb"
+              className="mt-0.5 w-full rounded border border-slate-300 bg-white px-2 py-1.5 font-mono text-[11px]"
+            />
+          </label>
+          <label className="text-[10px] font-semibold uppercase text-slate-700 sm:col-span-2">
+            AR .usdz URL
+            <input
+              value={newUsdz}
+              onChange={(e) => setNewUsdz(e.target.value)}
+              data-testid="phase1-addons-new-usdz"
+              placeholder="https://….usdz"
+              className="mt-0.5 w-full rounded border border-slate-300 bg-white px-2 py-1.5 font-mono text-[11px]"
             />
           </label>
           <div className="sm:col-span-2">
@@ -669,6 +981,10 @@ export function Phase1AddonsManager({
                   description: newDesc,
                   priceDelta: newPrice,
                   applicableArchetypes: newArchs,
+                  pricingMode: newMode,
+                  imageUrl: newImage || null,
+                  model3dGlbUrl: newGlb || null,
+                  model3dUsdzUrl: newUsdz || null,
                   embedToken,
                 });
                 setBusySku(null);
@@ -687,6 +1003,9 @@ export function Phase1AddonsManager({
                 setNewName("");
                 setNewPrice("0");
                 setNewDesc("");
+                setNewImage("");
+                setNewGlb("");
+                setNewUsdz("");
                 onToast?.(`Created add-on ${res.addon.addonSku}`);
               })();
             }}
@@ -704,6 +1023,7 @@ export function Phase1AddonsManager({
               <th className="px-2 py-2">SKU</th>
               <th className="px-2 py-2">Name</th>
               <th className="px-2 py-2">Price</th>
+              <th className="px-2 py-2">Media</th>
               <th className="px-2 py-2">Archetypes</th>
               <th className="px-2 py-2" />
             </tr>
@@ -711,7 +1031,7 @@ export function Phase1AddonsManager({
           <tbody>
             {activeAddons.length === 0 ? (
               <tr>
-                <td colSpan={5} className="px-3 py-6 text-center text-slate-500">
+                <td colSpan={6} className="px-3 py-6 text-center text-slate-500">
                   No active storefront add-ons yet.
                 </td>
               </tr>
@@ -724,48 +1044,66 @@ export function Phase1AddonsManager({
                 >
                   <td className="px-2 py-2 font-mono text-[11px]">{addon.addonSku}</td>
                   <td className="px-2 py-2 font-medium text-slate-800">{addon.displayName}</td>
-                  <td className="px-2 py-2 font-mono">+${addon.priceDelta.toFixed(2)}</td>
+                  <td className="px-2 py-2 font-mono">
+                    +${addon.priceDelta.toFixed(2)}
+                    {addon.pricingMode === "per_arm" ? " /arm" : ""}
+                  </td>
+                  <td className="px-2 py-2 text-[10px] text-slate-600">
+                    {addon.imageUrl ? "img" : "—"}
+                    {addon.model3dGlbUrl ? " · glb" : ""}
+                    {addon.model3dUsdzUrl ? " · usdz" : ""}
+                  </td>
                   <td className="px-2 py-2 text-slate-600">
                     {addon.applicableArchetypes.join(", ") || "—"}
                   </td>
                   <td className="px-2 py-2 text-right">
-                    <button
-                      type="button"
-                      data-testid={`phase1-addon-remove-${addon.addonSku}`}
-                      disabled={busySku === addon.addonSku}
-                      onClick={() => {
-                        void (async () => {
-                          if (
-                            !window.confirm(
-                              `Remove add-on ${addon.addonSku}? It will be deactivated and unassigned from all products (undoable in Activity Log).`,
-                            )
-                          ) {
-                            return;
-                          }
-                          setBusySku(addon.addonSku);
-                          const res = await removeStorefrontAddonAction({
-                            addonSku: addon.addonSku,
-                            embedToken,
-                          });
-                          setBusySku(null);
-                          if (!res.ok) {
-                            onToast?.(res.error);
-                            return;
-                          }
-                          setAddons((prev) =>
-                            prev.map((a) =>
-                              a.addonSku === addon.addonSku ? res.addon : a,
-                            ),
-                          );
-                          onToast?.(
-                            `Removed ${addon.addonSku} (unassigned from ${res.unassignedCount} product(s))`,
-                          );
-                        })();
-                      }}
-                      className="rounded-lg border border-rose-300 bg-white px-2 py-1 text-[10px] font-semibold text-rose-800 hover:bg-rose-50 disabled:opacity-50"
-                    >
-                      {busySku === addon.addonSku ? "Removing…" : "Remove"}
-                    </button>
+                    <div className="flex flex-wrap justify-end gap-1">
+                      <button
+                        type="button"
+                        data-testid={`phase1-addon-edit-${addon.addonSku}`}
+                        onClick={() => openEdit(addon)}
+                        className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-[10px] font-semibold text-slate-800 hover:bg-slate-50"
+                      >
+                        Edit
+                      </button>
+                      <button
+                        type="button"
+                        data-testid={`phase1-addon-remove-${addon.addonSku}`}
+                        disabled={busySku === addon.addonSku}
+                        onClick={() => {
+                          void (async () => {
+                            if (
+                              !window.confirm(
+                                `Remove add-on ${addon.addonSku}? It will be deactivated and unassigned from all products (undoable in Activity Log).`,
+                              )
+                            ) {
+                              return;
+                            }
+                            setBusySku(addon.addonSku);
+                            const res = await removeStorefrontAddonAction({
+                              addonSku: addon.addonSku,
+                              embedToken,
+                            });
+                            setBusySku(null);
+                            if (!res.ok) {
+                              onToast?.(res.error);
+                              return;
+                            }
+                            setAddons((prev) =>
+                              prev.map((a) =>
+                                a.addonSku === addon.addonSku ? res.addon : a,
+                              ),
+                            );
+                            onToast?.(
+                              `Removed ${addon.addonSku} (unassigned from ${res.unassignedCount} product(s))`,
+                            );
+                          })();
+                        }}
+                        className="rounded-lg border border-rose-300 bg-white px-2 py-1 text-[10px] font-semibold text-rose-800 hover:bg-rose-50 disabled:opacity-50"
+                      >
+                        {busySku === addon.addonSku ? "Removing…" : "Remove"}
+                      </button>
+                    </div>
                   </td>
                 </tr>
               ))
@@ -773,6 +1111,197 @@ export function Phase1AddonsManager({
           </tbody>
         </table>
       </div>
+
+      {editSku && editDraft ? (
+        <div
+          data-testid={`phase1-addon-edit-form-${editSku}`}
+          className="grid gap-2 rounded-xl border border-emerald-200 bg-emerald-50/40 p-3 sm:grid-cols-2"
+        >
+          <p className="sm:col-span-2 text-[11px] font-semibold text-slate-800">
+            Edit {editSku}{" "}
+            <span className="font-normal text-slate-500">(SKU immutable)</span>
+          </p>
+          <label className="text-[10px] font-semibold uppercase text-slate-700">
+            Display name
+            <input
+              value={editDraft.displayName}
+              onChange={(e) =>
+                setEditDraft((d) => (d ? { ...d, displayName: e.target.value } : d))
+              }
+              data-testid={`phase1-addon-edit-name-${editSku}`}
+              className="mt-0.5 w-full rounded border border-slate-300 bg-white px-2 py-1.5 text-xs"
+            />
+          </label>
+          <label className="text-[10px] font-semibold uppercase text-slate-700">
+            Price delta ($)
+            <input
+              value={editDraft.priceDelta}
+              onChange={(e) =>
+                setEditDraft((d) => (d ? { ...d, priceDelta: e.target.value } : d))
+              }
+              data-testid={`phase1-addon-edit-price-${editSku}`}
+              className="mt-0.5 w-full rounded border border-slate-300 bg-white px-2 py-1.5 font-mono text-xs"
+            />
+          </label>
+          <label className="text-[10px] font-semibold uppercase text-slate-700">
+            Pricing mode
+            <select
+              value={editDraft.pricingMode}
+              onChange={(e) =>
+                setEditDraft((d) =>
+                  d
+                    ? {
+                        ...d,
+                        pricingMode:
+                          e.target.value === "per_arm" ? "per_arm" : "flat",
+                      }
+                    : d,
+                )
+              }
+              data-testid={`phase1-addon-edit-pricing-mode-${editSku}`}
+              className="mt-0.5 w-full rounded border border-slate-300 bg-white px-2 py-1.5 text-xs"
+            >
+              {STOREFRONT_ADDON_PRICING_MODES.map((m) => (
+                <option key={m} value={m}>
+                  {m}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="text-[10px] font-semibold uppercase text-slate-700">
+            Description
+            <input
+              value={editDraft.description}
+              onChange={(e) =>
+                setEditDraft((d) => (d ? { ...d, description: e.target.value } : d))
+              }
+              data-testid={`phase1-addon-edit-desc-${editSku}`}
+              className="mt-0.5 w-full rounded border border-slate-300 bg-white px-2 py-1.5 text-xs"
+            />
+          </label>
+          <label className="text-[10px] font-semibold uppercase text-slate-700">
+            Image URL
+            <input
+              value={editDraft.imageUrl}
+              onChange={(e) =>
+                setEditDraft((d) => (d ? { ...d, imageUrl: e.target.value } : d))
+              }
+              data-testid={`phase1-addon-edit-image-${editSku}`}
+              className="mt-0.5 w-full rounded border border-slate-300 bg-white px-2 py-1.5 font-mono text-[11px]"
+            />
+          </label>
+          <label className="text-[10px] font-semibold uppercase text-slate-700">
+            3D .glb URL
+            <input
+              value={editDraft.model3dGlbUrl}
+              onChange={(e) =>
+                setEditDraft((d) =>
+                  d ? { ...d, model3dGlbUrl: e.target.value } : d,
+                )
+              }
+              data-testid={`phase1-addon-edit-glb-${editSku}`}
+              className="mt-0.5 w-full rounded border border-slate-300 bg-white px-2 py-1.5 font-mono text-[11px]"
+            />
+          </label>
+          <label className="text-[10px] font-semibold uppercase text-slate-700 sm:col-span-2">
+            AR .usdz URL
+            <input
+              value={editDraft.model3dUsdzUrl}
+              onChange={(e) =>
+                setEditDraft((d) =>
+                  d ? { ...d, model3dUsdzUrl: e.target.value } : d,
+                )
+              }
+              data-testid={`phase1-addon-edit-usdz-${editSku}`}
+              className="mt-0.5 w-full rounded border border-slate-300 bg-white px-2 py-1.5 font-mono text-[11px]"
+            />
+          </label>
+          <div className="sm:col-span-2">
+            <p className="text-[10px] font-semibold uppercase text-slate-700">Archetypes</p>
+            <div className="mt-1 flex flex-wrap gap-2">
+              {STOREFRONT_ADDON_ARCHETYPES.map((arch) => {
+                const on = editDraft.applicableArchetypes.includes(arch);
+                return (
+                  <button
+                    key={arch}
+                    type="button"
+                    data-testid={`phase1-addon-edit-arch-${editSku}-${arch}`}
+                    onClick={() =>
+                      setEditDraft((d) =>
+                        d
+                          ? {
+                              ...d,
+                              applicableArchetypes: on
+                                ? d.applicableArchetypes.filter((a) => a !== arch)
+                                : [...d.applicableArchetypes, arch],
+                            }
+                          : d,
+                      )
+                    }
+                    className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${
+                      on
+                        ? "border-emerald-700 bg-emerald-700 text-white"
+                        : "border-slate-300 bg-white text-slate-700"
+                    }`}
+                  >
+                    {arch}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+          <div className="flex gap-2 sm:col-span-2">
+            <button
+              type="button"
+              data-testid={`phase1-addon-edit-save-${editSku}`}
+              disabled={busySku === `__edit__${editSku}`}
+              onClick={() => {
+                void (async () => {
+                  if (!editDraft || !editSku) return;
+                  setBusySku(`__edit__${editSku}`);
+                  const res = await updateStorefrontAddonAction({
+                    addonSku: editSku,
+                    displayName: editDraft.displayName,
+                    description: editDraft.description,
+                    priceDelta: editDraft.priceDelta,
+                    pricingMode: editDraft.pricingMode,
+                    applicableArchetypes: editDraft.applicableArchetypes,
+                    imageUrl: editDraft.imageUrl || null,
+                    model3dGlbUrl: editDraft.model3dGlbUrl || null,
+                    model3dUsdzUrl: editDraft.model3dUsdzUrl || null,
+                    embedToken,
+                  });
+                  setBusySku(null);
+                  if (!res.ok) {
+                    onToast?.(res.error);
+                    return;
+                  }
+                  setAddons((prev) =>
+                    prev.map((a) => (a.addonSku === editSku ? res.addon : a)),
+                  );
+                  setEditSku(null);
+                  setEditDraft(null);
+                  onToast?.(`Saved add-on ${res.addon.addonSku}`);
+                })();
+              }}
+              className="rounded-lg bg-emerald-700 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-emerald-800 disabled:opacity-50"
+            >
+              Save Changes
+            </button>
+            <button
+              type="button"
+              data-testid={`phase1-addon-edit-cancel-${editSku}`}
+              onClick={() => {
+                setEditSku(null);
+                setEditDraft(null);
+              }}
+              className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-[11px] font-semibold text-slate-700"
+            >
+              Cancel
+            </button>
+          </div>
+        </div>
+      ) : null}
 
       <div
         data-testid="phase1-addons-assign-panel"

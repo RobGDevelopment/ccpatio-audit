@@ -170,6 +170,9 @@ export type WooPullFeedBundle = {
     addonSku?: string;
     priceDelta?: number;
     pricingMode?: "flat" | "per_arm";
+    imageUrl?: string | null;
+    model3dGlbUrl?: string | null;
+    model3dUsdzUrl?: string | null;
   }>;
   productFamilies: WebsiteFamilyCard[];
   /** Structured Variable/Simple families for PHP Variable importer (P1-3). */
@@ -394,6 +397,10 @@ export async function buildWooPullFeedBundle(
     katanaMatchedSku: a.katana_matched_sku ?? null,
     katanaMatchedName: a.katana_matched_name ?? null,
     imageUrl: a.image_url ?? null,
+    model3dGlbUrl:
+      (a as { model_3d_glb_url?: string | null }).model_3d_glb_url ?? null,
+    model3dUsdzUrl:
+      (a as { model_3d_usdz_url?: string | null }).model_3d_usdz_url ?? null,
     isActive: a.is_active,
     sortOrder: a.sort_order,
     updatedAt: a.updated_at.toISOString(),
@@ -756,6 +763,9 @@ export async function buildWooPullFeedBundle(
               addonSku: edited.addonSku,
               priceDelta: edited.priceDelta,
               pricingMode: edited.pricingMode,
+              imageUrl: a.imageUrl ?? null,
+              model3dGlbUrl: a.model3dGlbUrl ?? null,
+              model3dUsdzUrl: a.model3dUsdzUrl ?? null,
             };
           })
         : ADDONS.map((a) => ({

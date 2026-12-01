@@ -96,6 +96,20 @@ describe("metal-white-ux-undo-log-and-restore", () => {
       expect(src).toContain("export async function listPortalAuditEntries");
     });
 
+    it("storefront addon undo restores image_url, pricing_mode, and 3D URLs", () => {
+      const src = read("src/server/ecommerce/portal-audit-log.ts");
+      expect(src).toContain("image_url");
+      expect(src).toContain("pricing_mode");
+      expect(src).toContain("model_3d_glb_url");
+      expect(src).toContain("model_3d_usdz_url");
+      expect(src).toContain("woo_discrepancy_resolved");
+      const mig = read(
+        "src/server/db/migrations/0076_storefront_addon_3d_urls.sql",
+      );
+      expect(mig).toContain('ADD COLUMN IF NOT EXISTS "model_3d_glb_url"');
+      expect(mig).toContain('ADD COLUMN IF NOT EXISTS "model_3d_usdz_url"');
+    });
+
     it("GET/POST /api/ecommerce/audit-log exists with auth", () => {
       const src = read("src/app/api/ecommerce/audit-log/route.ts");
       expect(src).toContain("export async function GET");

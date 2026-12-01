@@ -84,6 +84,7 @@ export type PortalActionType =
   | "storefront_addon_bulk_applied"
   | "catalog_hydrate_applied"
   | "woo_harvest_applied"
+  | "woo_discrepancy_resolved"
   | "audit_undo_executed"
   | "audit_batch_undo_executed";
 
@@ -497,12 +498,16 @@ async function restoreStorefrontAddons(before: Record<string, unknown>): Promise
     display_name?: string;
     description?: string;
     price_delta?: string | number;
+    pricing_mode?: string | null;
     applicable_archetypes?: string[];
     is_active?: boolean;
     sort_order?: number;
     katana_variant_id?: number | null;
     katana_matched_sku?: string | null;
     katana_matched_name?: string | null;
+    image_url?: string | null;
+    model_3d_glb_url?: string | null;
+    model_3d_usdz_url?: string | null;
   }>;
   for (const addon of addons) {
     if (!addon?.addon_sku) continue;
@@ -512,6 +517,9 @@ async function restoreStorefrontAddons(before: Record<string, unknown>): Promise
         ...(addon.display_name !== undefined ? { display_name: addon.display_name } : {}),
         ...(addon.description !== undefined ? { description: addon.description } : {}),
         ...(addon.price_delta !== undefined ? { price_delta: String(addon.price_delta) } : {}),
+        ...(addon.pricing_mode !== undefined
+          ? { pricing_mode: addon.pricing_mode ?? "flat" }
+          : {}),
         ...(addon.applicable_archetypes !== undefined
           ? { applicable_archetypes: addon.applicable_archetypes }
           : {}),
@@ -525,6 +533,13 @@ async function restoreStorefrontAddons(before: Record<string, unknown>): Promise
           : {}),
         ...(addon.katana_matched_name !== undefined
           ? { katana_matched_name: addon.katana_matched_name }
+          : {}),
+        ...(addon.image_url !== undefined ? { image_url: addon.image_url } : {}),
+        ...(addon.model_3d_glb_url !== undefined
+          ? { model_3d_glb_url: addon.model_3d_glb_url }
+          : {}),
+        ...(addon.model_3d_usdz_url !== undefined
+          ? { model_3d_usdz_url: addon.model_3d_usdz_url }
           : {}),
         updated_at: new Date(),
       })

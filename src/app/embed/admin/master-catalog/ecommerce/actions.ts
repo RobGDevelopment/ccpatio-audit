@@ -58,6 +58,8 @@ function toStorefrontAddonView(
     katanaMatchedSku: a.katana_matched_sku ?? null,
     katanaMatchedName: a.katana_matched_name ?? null,
     imageUrl: a.image_url ?? null,
+    model3dGlbUrl: a.model_3d_glb_url ?? null,
+    model3dUsdzUrl: a.model_3d_usdz_url ?? null,
     isActive: a.is_active,
     sortOrder: a.sort_order,
     updatedAt: a.updated_at.toISOString(),
@@ -72,6 +74,9 @@ export async function createStorefrontAddonAction(input: {
   priceDelta: number | string;
   applicableArchetypes?: string[];
   pricingMode?: string | null;
+  imageUrl?: string | null;
+  model3dGlbUrl?: string | null;
+  model3dUsdzUrl?: string | null;
   sortOrder?: number;
   embedToken?: string | null;
 }): Promise<
@@ -86,6 +91,44 @@ export async function createStorefrontAddonAction(input: {
     applicableArchetypes: input.applicableArchetypes ?? [],
     isActive: true,
     pricingMode: input.pricingMode,
+    imageUrl: input.imageUrl,
+    model3dGlbUrl: input.model3dGlbUrl,
+    model3dUsdzUrl: input.model3dUsdzUrl,
+    sortOrder: input.sortOrder,
+    embedToken: input.embedToken,
+  });
+}
+
+/** Update an existing storefront add-on (full details including image/3D URLs). */
+export async function updateStorefrontAddonAction(input: {
+  addonSku: string;
+  displayName: string;
+  description?: string;
+  priceDelta: number | string;
+  applicableArchetypes?: string[];
+  pricingMode?: string | null;
+  imageUrl?: string | null;
+  model3dGlbUrl?: string | null;
+  model3dUsdzUrl?: string | null;
+  isActive?: boolean;
+  sortOrder?: number;
+  embedToken?: string | null;
+}): Promise<
+  { ok: true; addon: StorefrontAddonView } | { ok: false; error: string }
+> {
+  const { saveStorefrontAddonAction } = await import("../actions");
+  return saveStorefrontAddonAction({
+    addonSku: input.addonSku,
+    expectedAddonSku: input.addonSku,
+    displayName: input.displayName,
+    description: input.description,
+    priceDelta: input.priceDelta,
+    applicableArchetypes: input.applicableArchetypes ?? [],
+    isActive: input.isActive ?? true,
+    pricingMode: input.pricingMode,
+    imageUrl: input.imageUrl,
+    model3dGlbUrl: input.model3dGlbUrl,
+    model3dUsdzUrl: input.model3dUsdzUrl,
     sortOrder: input.sortOrder,
     embedToken: input.embedToken,
   });
@@ -202,6 +245,9 @@ export async function removeStorefrontAddonAction(input: {
               applicable_archetypes: existing.applicable_archetypes,
               is_active: existing.is_active,
               sort_order: existing.sort_order,
+              image_url: existing.image_url,
+              model_3d_glb_url: existing.model_3d_glb_url,
+              model_3d_usdz_url: existing.model_3d_usdz_url,
             },
           ],
           listings: beforeListings,
@@ -346,6 +392,178 @@ export async function setProductAddonAssignmentAction(input: {
       error: sanitizePortalActionError(
         error,
         "Failed to update product add-on assignment",
+      ),
+    };
+  }
+}
+
+/** Read-only Hub vs Woo (dev2) discrepancy preview for one catalog row. */
+export async function previewWooHubRowDiscrepancyAction(input: {
+  globalSku: string;
+  embedToken?: string | null;
+}): Promise<
+  | {
+      ok: true;
+      discrepancy: import("@/server/ecommerce/woo-row-discrepancy").WooHubRowDiscrepancy;
+    }
+  | { ok: false; error: string }
+> {
+  const session = await resolvePortalSession(input.embedToken);
+  if (!session) return { ok: false, error: "Unauthorized embed session." };
+
+  try {
+    const {
+      loadHubRowSnapshot,
+      fetchWooSnapshotForHubSku,
+      computeWooHubRowDiffs,
+      attachPriceConflictBanner,
+    } = await import("@/server/ecommerce/woo-row-discrepancy");
+    const { loadHubSkuRoster } = await import(
+      "@/server/ecommerce/hub-sku-roster"
+    );
+
+    const hub = await loadHubRowSnapshot(input.globalSku);
+    if (!hub) {
+      return { ok: false, error: `Listing ${input.globalSku} not found.` };
+    }
+    const woo = await fetchWooSnapshotForHubSku(hub.wooSku || hub.globalSku);
+    let discrepancy = computeWooHubRowDiffs({ hub, woo });
+    try {
+      const roster = await loadHubSkuRoster();
+      discrepancy = attachPriceConflictBanner(discrepancy, roster);
+    } catch {
+      // Roster optional for preview banner
+    }
+    return { ok: true, discrepancy };
+  } catch (error: unknown) {
+    return {
+      ok: false,
+      error: sanitizePortalActionError(
+        error,
+        "Failed to preview Hub vs Woo discrepancy",
+      ),
+    };
+  }
+}
+
+/**
+ * Apply operator Keep Hub / Accept Woo choices for one SKU, then 1-by-1 push
+ * to Woo (Hub-assigned add-ons exclusive, media/3D, catalog fields).
+ */
+export async function resolveAndSyncHubWooRowAction(input: {
+  globalSku: string;
+  fieldChoices?: Partial<
+    Record<
+      import("@/server/ecommerce/woo-row-discrepancy").WooHubDiffField,
+      import("@/server/ecommerce/woo-row-discrepancy").WooFieldChoice
+    >
+  >;
+  embedToken?: string | null;
+}): Promise<
+  | {
+      ok: true;
+      globalSku: string;
+      appliedFields: string[];
+      pushed: boolean;
+      pushError?: string;
+    }
+  | { ok: false; error: string }
+> {
+  const session = await resolvePortalSession(input.embedToken);
+  if (!session) return { ok: false, error: "Unauthorized embed session." };
+  if (
+    !canEditCatalogMerchandising({
+      email: session.email,
+      role: session.ghl_role,
+      embedSession: isEmbedPrincipal(session),
+      partnerSession: isPartnerSession(session),
+    })
+  ) {
+    return { ok: false, error: "Forbidden: catalog merchandising edit denied." };
+  }
+
+  const globalSku = input.globalSku.trim().toUpperCase();
+  if (!globalSku) return { ok: false, error: "Product SKU is required." };
+
+  try {
+    const {
+      loadHubRowSnapshot,
+      fetchWooSnapshotForHubSku,
+      computeWooHubRowDiffs,
+      applyWooHubFieldChoices,
+    } = await import("@/server/ecommerce/woo-row-discrepancy");
+    const { resolvePortalActorLabel, writePortalAuditEntry } = await import(
+      "@/server/ecommerce/portal-audit-log"
+    );
+    const { pushSkuToWoo } = await import("../actions");
+
+    const hub = await loadHubRowSnapshot(globalSku);
+    if (!hub) return { ok: false, error: `Listing ${globalSku} not found.` };
+
+    const woo = await fetchWooSnapshotForHubSku(hub.wooSku || hub.globalSku);
+    const discrepancy = computeWooHubRowDiffs({ hub, woo });
+    const actor = {
+      email: session.email,
+      label: resolvePortalActorLabel(session.email, session.name),
+    };
+
+    const applied = await applyWooHubFieldChoices({
+      hub,
+      fields: discrepancy.fields,
+      choices: input.fieldChoices ?? {},
+      actor,
+    });
+
+    const pushed = await pushSkuToWoo(globalSku, input.embedToken);
+    try {
+      await writePortalAuditEntry({
+        actor,
+        actionType: "woo_catalog_pushed",
+        entityType: "woo_sync",
+        entityId: hub.id,
+        entitySku: globalSku,
+        summary: pushed.ok
+          ? `Sync This Item pushed ${globalSku} to Woo (applied: ${applied.applied.map((a) => a.field).join(", ") || "keep_hub"})`
+          : `Sync This Item push failed for ${globalSku}: ${"error" in pushed ? pushed.error : "unknown"}`,
+        beforeState: {
+          fieldChoices: input.fieldChoices ?? {},
+          applied: applied.applied,
+        },
+        afterState: {
+          pushOk: pushed.ok,
+          ...(pushed.ok
+            ? { productId: "productId" in pushed ? pushed.productId : null }
+            : { error: "error" in pushed ? pushed.error : null }),
+        },
+        undoable: false,
+        batchId: applied.batchId,
+      });
+    } catch {
+      // never block
+    }
+
+    revalidatePath("/embed/admin/master-catalog");
+    if (!pushed.ok) {
+      return {
+        ok: true,
+        globalSku,
+        appliedFields: applied.applied.map((a) => a.field),
+        pushed: false,
+        pushError: pushed.error,
+      };
+    }
+    return {
+      ok: true,
+      globalSku,
+      appliedFields: applied.applied.map((a) => a.field),
+      pushed: true,
+    };
+  } catch (error: unknown) {
+    return {
+      ok: false,
+      error: sanitizePortalActionError(
+        error,
+        "Failed to resolve/sync Hub vs Woo row",
       ),
     };
   }

@@ -1,0 +1,513 @@
+/**
+ * Per-row Hub vs Woo (dev2) discrepancy preview + operator-choice apply.
+ * Price / aluminum_msrp defaults to Keep Hub; Accept Woo requires explicit choice.
+ * Never flips ledger modes. Batch harvest stays fill-empty-only elsewhere.
+ */
+
+import { and, eq, isNull } from "drizzle-orm";
+import { getDb } from "@/server/db/client";
+import {
+  ecommerce_listings,
+  finished_goods_catalog,
+} from "@/server/db/schema";
+import {
+  decideWooInboundFieldUpdate,
+  isWooInboundPortalOwnedField,
+} from "@/server/ecommerce/portal-merchandising";
+import { WOO_HARVEST_SSOT_DENYLIST } from "@/server/ecommerce/woo-harvest-catalog";
+import {
+  resolveInboundProductToHubSku,
+  type HubSkuRosterEntry,
+} from "@/server/ecommerce/measurement-aware-sku-normalizer";
+import {
+  createPortalAuditBatchId,
+  writePortalAuditEntry,
+  type PortalAuditActor,
+} from "@/server/ecommerce/portal-audit-log";
+import {
+  catalogSkuLookupCandidates,
+  wooV3Fetch,
+} from "@/server/woocommerce/woo-catalog-sync";
+import { extractWp3dMeta } from "@/server/ecommerce/woo-store-provisioner";
+
+export type WooFieldChoice = "keep_hub" | "accept_woo";
+
+export type WooHubDiffField =
+  | "aluminum_msrp"
+  | "storefront_display_title"
+  | "marketing_description"
+  | "seo_description"
+  | "image_url"
+  | "model_3d_glb_url"
+  | "model_3d_usdz_url"
+  | "slug";
+
+export type WooHubFieldDiff = {
+  field: WooHubDiffField;
+  label: string;
+  hubValue: string | number | null;
+  wooValue: string | number | null;
+  differs: boolean;
+  /** Default operator choice — price + SSOT denylist always keep_hub. */
+  defaultChoice: WooFieldChoice;
+  /** True when Accept Woo would overwrite Hub SSOT (requires explicit confirm). */
+  ssotProtected: boolean;
+  acceptAllowed: boolean;
+};
+
+export type WooProductSnapshot = {
+  wooProductId: number | null;
+  sku: string;
+  name: string;
+  slug: string | null;
+  regularPrice: number | null;
+  description: string | null;
+  shortDescription: string | null;
+  imageUrl: string | null;
+  glbUrl: string | null;
+  usdzUrl: string | null;
+};
+
+export type HubRowSnapshot = {
+  id: string;
+  globalSku: string;
+  wooSku: string | null;
+  productName: string | null;
+  storefrontDisplayTitle: string | null;
+  marketingDescription: string | null;
+  seoDescription: string | null;
+  slug: string | null;
+  aluminumMsrp: number | null;
+  imageUrl: string | null;
+  model3dGlbUrl: string | null;
+  model3dUsdzUrl: string | null;
+  operatorLockedFields?: string[] | null;
+};
+
+export type WooHubRowDiscrepancy = {
+  globalSku: string;
+  woo: WooProductSnapshot | null;
+  fields: WooHubFieldDiff[];
+  diffCount: number;
+  priceConflict: boolean;
+  priceConflictReason: string | null;
+};
+
+const FIELD_LABELS: Record<WooHubDiffField, string> = {
+  aluminum_msrp: "Website Price (Aluminum)",
+  storefront_display_title: "Storefront Title",
+  marketing_description: "Long Description",
+  seo_description: "Short Description",
+  image_url: "Primary Image",
+  model_3d_glb_url: "3D Model (.glb)",
+  model_3d_usdz_url: "AR Model (.usdz)",
+  slug: "Slug",
+};
+
+const SSOT_DENY = new Set<string>(WOO_HARVEST_SSOT_DENYLIST);
+
+function normText(v: unknown): string | null {
+  if (v == null) return null;
+  const s = String(v).trim();
+  return s.length ? s : null;
+}
+
+function normPrice(v: unknown): number | null {
+  if (v == null || v === "") return null;
+  const n = Number(String(v).replace(/[^0-9.-]+/g, ""));
+  return Number.isFinite(n) ? Math.round(n * 100) / 100 : null;
+}
+
+function valuesEqual(
+  a: string | number | null,
+  b: string | number | null,
+): boolean {
+  if (a == null && b == null) return true;
+  if (a == null || b == null) return false;
+  if (typeof a === "number" || typeof b === "number") {
+    return normPrice(a) === normPrice(b);
+  }
+  return String(a).trim() === String(b).trim();
+}
+
+function stripHtml(raw: string): string {
+  return raw
+    .replace(/\[\/?[\w\-]+[^\]]*\]/g, " ")
+    .replace(/<script[\s\S]*?<\/script>/gi, " ")
+    .replace(/<style[\s\S]*?<\/style>/gi, " ")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/&nbsp;/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/** Pure: build field diffs + default Keep Hub on SSOT price. */
+export function computeWooHubRowDiffs(input: {
+  hub: HubRowSnapshot;
+  woo: WooProductSnapshot | null;
+  portalEditedLocks?: Set<string> | null;
+}): WooHubRowDiscrepancy {
+  const { hub, woo } = input;
+  const locks = input.portalEditedLocks ?? null;
+  const operatorLocked = hub.operatorLockedFields ?? [];
+
+  const candidates: Array<{
+    field: WooHubDiffField;
+    hubValue: string | number | null;
+    wooValue: string | number | null;
+  }> = [
+    {
+      field: "aluminum_msrp",
+      hubValue: hub.aluminumMsrp,
+      wooValue: woo?.regularPrice ?? null,
+    },
+    {
+      field: "storefront_display_title",
+      hubValue: normText(hub.storefrontDisplayTitle) ?? normText(hub.productName),
+      wooValue: normText(woo?.name),
+    },
+    {
+      field: "marketing_description",
+      hubValue: normText(hub.marketingDescription),
+      wooValue: woo?.description ? stripHtml(woo.description) || null : null,
+    },
+    {
+      field: "seo_description",
+      hubValue: normText(hub.seoDescription),
+      wooValue: woo?.shortDescription
+        ? stripHtml(woo.shortDescription) || null
+        : null,
+    },
+    {
+      field: "image_url",
+      hubValue: normText(hub.imageUrl),
+      wooValue: normText(woo?.imageUrl),
+    },
+    {
+      field: "model_3d_glb_url",
+      hubValue: normText(hub.model3dGlbUrl),
+      wooValue: normText(woo?.glbUrl),
+    },
+    {
+      field: "model_3d_usdz_url",
+      hubValue: normText(hub.model3dUsdzUrl),
+      wooValue: normText(woo?.usdzUrl),
+    },
+    {
+      field: "slug",
+      hubValue: normText(hub.slug),
+      wooValue: normText(woo?.slug),
+    },
+  ];
+
+  const fields: WooHubFieldDiff[] = candidates.map((c) => {
+    const differs = !valuesEqual(c.hubValue, c.wooValue) && c.wooValue != null;
+    const priceField = c.field === "aluminum_msrp";
+    const ssotProtected = SSOT_DENY.has(c.field) || priceField;
+    const portalOwned = isWooInboundPortalOwnedField(c.field);
+    const decision = decideWooInboundFieldUpdate({
+      field: c.field,
+      existingValue: c.hubValue,
+      proposedValue: c.wooValue,
+      operatorLockedFields: operatorLocked,
+      portalEditedLocks: locks,
+      sku: hub.globalSku,
+      fillEmptyOnly: false,
+    });
+    const skipReason =
+      decision.action === "skip" ? decision.reason : null;
+    const lockedOrOwned =
+      skipReason === "immutable_sku" ||
+      skipReason === "portal_owned" ||
+      skipReason === "locked" ||
+      portalOwned;
+    // Price: Accept Woo is offered but never the default (Hub SSOT).
+    // Other fields: Accept only when Woo has a differing value and field is not owned/locked.
+    const canAccept = priceField
+      ? c.wooValue != null
+      : Boolean(differs && c.wooValue != null && !ssotProtected && !lockedOrOwned);
+
+    return {
+      field: c.field,
+      label: FIELD_LABELS[c.field],
+      hubValue: c.hubValue,
+      wooValue: c.wooValue,
+      differs,
+      defaultChoice: "keep_hub" as const,
+      ssotProtected,
+      acceptAllowed: canAccept,
+    };
+  });
+
+  return {
+    globalSku: hub.globalSku,
+    woo,
+    fields,
+    diffCount: fields.filter((f) => f.differs).length,
+    priceConflict: false,
+    priceConflictReason: null,
+  };
+}
+
+/** Attach measurement-aware price_conflict banner (pure when roster provided). */
+export function attachPriceConflictBanner(
+  discrepancy: WooHubRowDiscrepancy,
+  hubRoster: HubSkuRosterEntry[],
+): WooHubRowDiscrepancy {
+  if (!discrepancy.woo) return discrepancy;
+  const guarded = resolveInboundProductToHubSku(
+    {
+      title: discrepancy.woo.name,
+      externalSku: discrepancy.woo.sku || discrepancy.globalSku,
+      slug: discrepancy.woo.slug,
+      aluminumMsrp: discrepancy.woo.regularPrice,
+    },
+    hubRoster,
+  );
+  if (guarded.result.collision === "price_conflict") {
+    return {
+      ...discrepancy,
+      priceConflict: true,
+      priceConflictReason:
+        guarded.result.reasons[0] ??
+        "Hub price SSOT preserved — Accept Woo on price only if intentional",
+    };
+  }
+  return discrepancy;
+}
+
+/**
+ * Pure apply planner: which fields would write given operator choices.
+ * aluminum_msrp only when choice === accept_woo (never implicit).
+ */
+export function planWooHubFieldApplies(input: {
+  fields: WooHubFieldDiff[];
+  choices: Partial<Record<WooHubDiffField, WooFieldChoice>>;
+}): Array<{ field: WooHubDiffField; wooValue: string | number; hubBefore: string | number | null }> {
+  const out: Array<{
+    field: WooHubDiffField;
+    wooValue: string | number;
+    hubBefore: string | number | null;
+  }> = [];
+  for (const row of input.fields) {
+    const choice = input.choices[row.field] ?? row.defaultChoice;
+    if (choice !== "accept_woo") continue;
+    if (row.wooValue == null) continue;
+    if (!row.acceptAllowed && row.field !== "aluminum_msrp") continue;
+    // Explicit Accept Woo on price is the only path past SSOT denylist.
+    if (row.field === "aluminum_msrp" || row.ssotProtected) {
+      if (choice !== "accept_woo") continue;
+    }
+    out.push({
+      field: row.field,
+      wooValue: row.wooValue,
+      hubBefore: row.hubValue,
+    });
+  }
+  return out;
+}
+
+function parseWooProductRow(raw: Record<string, unknown>): WooProductSnapshot {
+  const metaRaw = Array.isArray(raw.meta_data) ? raw.meta_data : [];
+  const meta = metaRaw
+    .filter((m): m is Record<string, unknown> => Boolean(m && typeof m === "object"))
+    .map((m) => ({ key: String(m.key ?? ""), value: m.value }));
+  const threeD = extractWp3dMeta(meta);
+  const images = Array.isArray(raw.images) ? raw.images : [];
+  const firstImg =
+    images.find((i) => i && typeof i === "object" && typeof (i as { src?: string }).src === "string") as
+      | { src?: string }
+      | undefined;
+  const imageUrl =
+    (typeof firstImg?.src === "string" && firstImg.src.trim()) ||
+    (typeof raw.primary_image_url === "string" ? raw.primary_image_url : null);
+
+  return {
+    wooProductId:
+      typeof raw.id === "number"
+        ? raw.id
+        : Number.isFinite(Number(raw.id))
+          ? Number(raw.id)
+          : null,
+    sku: String(raw.sku ?? "").trim().toUpperCase(),
+    name: String(raw.name ?? ""),
+    slug: normText(raw.slug),
+    regularPrice: normPrice(raw.regular_price ?? raw.price),
+    description: normText(raw.description),
+    shortDescription: normText(raw.short_description),
+    imageUrl: normText(imageUrl),
+    glbUrl: threeD.glbUrl,
+    usdzUrl: threeD.usdzUrl,
+  };
+}
+
+export async function fetchWooSnapshotForHubSku(
+  globalSku: string,
+): Promise<WooProductSnapshot | null> {
+  const sku = globalSku.trim().toUpperCase();
+  if (!sku) return null;
+  const candidates = catalogSkuLookupCandidates(sku, {
+    isVariable: /-PARENT$/i.test(sku),
+  });
+  for (const candidate of candidates) {
+    const res = await wooV3Fetch<unknown[]>(
+      `/products?sku=${encodeURIComponent(candidate)}&status=any&per_page=5`,
+    );
+    const rows = Array.isArray(res.data) ? res.data : [];
+    for (const row of rows) {
+      if (!row || typeof row !== "object") continue;
+      const snap = parseWooProductRow(row as Record<string, unknown>);
+      if (snap.sku || snap.wooProductId) return snap;
+    }
+  }
+  return null;
+}
+
+export async function loadHubRowSnapshot(
+  globalSku: string,
+): Promise<HubRowSnapshot | null> {
+  const sku = globalSku.trim().toUpperCase();
+  const db = getDb();
+  const [row] = await db
+    .select({
+      id: ecommerce_listings.id,
+      globalSku: ecommerce_listings.global_sku,
+      wooSku: ecommerce_listings.woo_sku,
+      productName: ecommerce_listings.product_name,
+      storefrontDisplayTitle: ecommerce_listings.storefront_display_title,
+      marketingDescription: ecommerce_listings.marketing_description,
+      seoDescription: ecommerce_listings.seo_description,
+      slug: ecommerce_listings.slug,
+      aluminumMsrp: ecommerce_listings.aluminum_msrp,
+      model3dGlbUrl: ecommerce_listings.model_3d_glb_url,
+      model3dUsdzUrl: ecommerce_listings.model_3d_usdz_url,
+      operatorLockedFields: ecommerce_listings.operator_locked_fields,
+      imageUrl: finished_goods_catalog.image_url,
+    })
+    .from(ecommerce_listings)
+    .leftJoin(
+      finished_goods_catalog,
+      eq(finished_goods_catalog.global_sku, ecommerce_listings.global_sku),
+    )
+    .where(
+      and(
+        isNull(ecommerce_listings.archived_at),
+        eq(ecommerce_listings.global_sku, sku),
+      ),
+    )
+    .limit(1);
+  if (!row) return null;
+  return {
+    id: row.id,
+    globalSku: row.globalSku,
+    wooSku: row.wooSku,
+    productName: row.productName,
+    storefrontDisplayTitle: row.storefrontDisplayTitle,
+    marketingDescription: row.marketingDescription,
+    seoDescription: row.seoDescription,
+    slug: row.slug,
+    aluminumMsrp: normPrice(row.aluminumMsrp),
+    imageUrl: row.imageUrl,
+    model3dGlbUrl: row.model3dGlbUrl,
+    model3dUsdzUrl: row.model3dUsdzUrl,
+    operatorLockedFields: Array.isArray(row.operatorLockedFields)
+      ? (row.operatorLockedFields as string[])
+      : [],
+  };
+}
+
+export async function applyWooHubFieldChoices(input: {
+  hub: HubRowSnapshot;
+  fields: WooHubFieldDiff[];
+  choices: Partial<Record<WooHubDiffField, WooFieldChoice>>;
+  actor: PortalAuditActor;
+}): Promise<{
+  applied: Array<{ field: WooHubDiffField; before: unknown; after: unknown }>;
+  batchId: string | null;
+}> {
+  const planned = planWooHubFieldApplies({
+    fields: input.fields,
+    choices: input.choices,
+  });
+  if (planned.length === 0) {
+    return { applied: [], batchId: null };
+  }
+
+  const db = getDb();
+  const batchId = createPortalAuditBatchId();
+  const listingSet: Record<string, unknown> = { updated_at: new Date() };
+  const catalogSet: Record<string, unknown> = {};
+  const beforeState: Record<string, unknown> = {};
+  const afterState: Record<string, unknown> = {};
+  const applied: Array<{ field: WooHubDiffField; before: unknown; after: unknown }> =
+    [];
+
+  for (const item of planned) {
+    beforeState[item.field] = item.hubBefore;
+    afterState[item.field] = item.wooValue;
+    applied.push({
+      field: item.field,
+      before: item.hubBefore,
+      after: item.wooValue,
+    });
+    switch (item.field) {
+      case "aluminum_msrp":
+        listingSet.aluminum_msrp = Number(item.wooValue).toFixed(2);
+        break;
+      case "storefront_display_title":
+        listingSet.storefront_display_title = String(item.wooValue);
+        break;
+      case "marketing_description":
+        listingSet.marketing_description = String(item.wooValue);
+        break;
+      case "seo_description":
+        listingSet.seo_description = String(item.wooValue);
+        break;
+      case "slug":
+        listingSet.slug = String(item.wooValue);
+        break;
+      case "model_3d_glb_url":
+        listingSet.model_3d_glb_url = String(item.wooValue);
+        listingSet.model_3d_updated_at = new Date();
+        break;
+      case "model_3d_usdz_url":
+        listingSet.model_3d_usdz_url = String(item.wooValue);
+        listingSet.model_3d_updated_at = new Date();
+        break;
+      case "image_url":
+        catalogSet.image_url = String(item.wooValue);
+        catalogSet.updated_at = new Date();
+        catalogSet.updated_by = "woo-row-discrepancy";
+        break;
+      default:
+        break;
+    }
+  }
+
+  await db
+    .update(ecommerce_listings)
+    .set(listingSet)
+    .where(eq(ecommerce_listings.id, input.hub.id));
+
+  if (Object.keys(catalogSet).length > 0) {
+    await db
+      .update(finished_goods_catalog)
+      .set(catalogSet)
+      .where(eq(finished_goods_catalog.global_sku, input.hub.globalSku));
+  }
+
+  await writePortalAuditEntry({
+    actor: input.actor,
+    actionType: "woo_discrepancy_resolved",
+    entityType: "product",
+    entityId: input.hub.id,
+    entitySku: input.hub.globalSku,
+    summary: `Accepted Woo values for ${input.hub.globalSku}: ${applied.map((a) => a.field).join(", ")}`,
+    beforeState,
+    afterState,
+    undoable: true,
+    batchId,
+  });
+
+  return { applied, batchId };
+}

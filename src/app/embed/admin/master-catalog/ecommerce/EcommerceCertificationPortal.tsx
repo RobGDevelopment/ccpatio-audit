@@ -117,6 +117,7 @@ import ShippingTaxjarConsole from "@/components/shipping/ShippingTaxjarConsole";
 import { DropButton, uploadEmbedAsset } from "./SwatchesFinishesDrawer";
 import IntakeMediaStudio from "./IntakeMediaStudio";
 import {
+  HubWooRowSyncControls,
   Model3dCell,
   Phase1AddonsManager,
   type Phase1Listing,
@@ -3000,31 +3001,37 @@ export default function EcommerceCertificationPortal({
                             })()}
                           </td>
                           <td className="px-3 py-2.5">
-                            <div className="flex flex-wrap gap-1.5">
-                              <button
-                                type="button"
-                                data-testid={`edit-details-${row.globalSku}`}
-                                onClick={() => onOpenProductEdit(row)}
-                                className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-semibold text-slate-700 hover:border-slate-400"
-                              >
-                                Edit Details
-                              </button>
-                              <button
-                                type="button"
-                                data-testid={`archive-product-${row.globalSku}`}
-                                onClick={() =>
-                                  setArchiveTarget({
-                                    kind: "product",
-                                    sku: row.globalSku,
-                                    productName: row.productName,
-                                    listingId: row.id,
-                                  })
-                                }
-                                className="inline-flex items-center gap-1 rounded-lg border border-rose-300 bg-rose-50 border border-rose-300 px-2.5 py-1 text-xs font-semibold text-rose-900 hover:bg-rose-100"
-                              >
-                                <Archive className="h-3 w-3" />
-                                Archive
-                              </button>
+                            <div className="flex flex-col items-start gap-1.5">
+                              <HubWooRowSyncControls
+                                globalSku={row.globalSku}
+                                onToast={onToast}
+                              />
+                              <div className="flex flex-wrap gap-1.5">
+                                <button
+                                  type="button"
+                                  data-testid={`edit-details-${row.globalSku}`}
+                                  onClick={() => onOpenProductEdit(row)}
+                                  className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-semibold text-slate-700 hover:border-slate-400"
+                                >
+                                  Edit Details
+                                </button>
+                                <button
+                                  type="button"
+                                  data-testid={`archive-product-${row.globalSku}`}
+                                  onClick={() =>
+                                    setArchiveTarget({
+                                      kind: "product",
+                                      sku: row.globalSku,
+                                      productName: row.productName,
+                                      listingId: row.id,
+                                    })
+                                  }
+                                  className="inline-flex items-center gap-1 rounded-lg border border-rose-300 bg-rose-50 border border-rose-300 px-2.5 py-1 text-xs font-semibold text-rose-900 hover:bg-rose-100"
+                                >
+                                  <Archive className="h-3 w-3" />
+                                  Archive
+                                </button>
+                              </div>
                             </div>
                           </td>
                         </tr>

@@ -108,6 +108,9 @@ export type StorefrontAddonView = {
   katanaMatchedSku: string | null;
   katanaMatchedName: string | null;
   imageUrl: string | null;
+  /** Optional storefront add-on .glb / .usdz URLs (Hub SSOT → pull feed). */
+  model3dGlbUrl?: string | null;
+  model3dUsdzUrl?: string | null;
   isActive: boolean;
   sortOrder: number;
   updatedAt: string;
@@ -135,6 +138,9 @@ export type ResolvedStorefrontAddon = {
   katanaSku: string | null;
   /** When true, storefront must collect a Dekton finish before checkout. */
   requiresDektonFinish: boolean;
+  imageUrl?: string | null;
+  model3dGlbUrl?: string | null;
+  model3dUsdzUrl?: string | null;
 };
 
 export type ResolveAddonContext = {
@@ -339,6 +345,9 @@ export function resolveListingStorefrontAddons(
         katanaVariantId: addon.katanaVariantId ?? null,
         katanaSku: addon.katanaMatchedSku ?? addon.addonSku,
         requiresDektonFinish,
+        imageUrl: addon.imageUrl ?? null,
+        model3dGlbUrl: addon.model3dGlbUrl ?? null,
+        model3dUsdzUrl: addon.model3dUsdzUrl ?? null,
         sortOrder: addon.sortOrder,
       });
       continue;
@@ -360,6 +369,9 @@ export function resolveListingStorefrontAddons(
       katanaVariantId: addon.katanaVariantId ?? null,
       katanaSku: addon.katanaMatchedSku ?? addon.addonSku,
       requiresDektonFinish,
+      imageUrl: addon.imageUrl ?? null,
+      model3dGlbUrl: addon.model3dGlbUrl ?? null,
+      model3dUsdzUrl: addon.model3dUsdzUrl ?? null,
       sortOrder: addon.sortOrder,
     });
   }
