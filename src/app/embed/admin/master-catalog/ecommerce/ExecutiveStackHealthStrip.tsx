@@ -45,6 +45,24 @@ type Props = {
   drawerExtras?: React.ReactNode;
 };
 
+function laneModeLabel(mode: string): string {
+  const normalized = mode.trim().toLowerCase();
+  if (normalized === "live") return "live";
+  if (normalized === "log") return "log";
+  return mode || "log";
+}
+
+function probeStatusFromDetail(detail: string): string | null {
+  const text = detail.trim();
+  if (!text) return null;
+  if (/not configured/i.test(text)) return "Not configured";
+  if (/probe failed/i.test(text)) return "Probe Failed";
+  const http = text.match(/\bHTTP\s+(\d{3})\b/i);
+  if (http) return `HTTP ${http[1]}`;
+  if (/\b500\b/.test(text) && /error|fail|critical/i.test(text)) return "HTTP 500";
+  return null;
+}
+
 export default function ExecutiveStackHealthStrip({
   onToast,
   onLayerClick,
@@ -146,6 +164,9 @@ export default function ExecutiveStackHealthStrip({
   }
 
   const selectedLayer = layers.find((l) => l.id === openLayer) ?? null;
+  const selectedProbeStatus = selectedLayer
+    ? probeStatusFromDetail(selectedLayer.detail)
+    : null;
 
   /* ── Internal action handlers (existing wired actions) ── */
   async function runAction(layerId: StackLayerPill["id"], actionId: string) {
@@ -221,44 +242,77 @@ export default function ExecutiveStackHealthStrip({
     <div className="mb-4">
       {envBadge ? (
         <div
-          className="mb-2 flex flex-wrap gap-1.5"
+          className="mb-2 space-y-1.5"
           data-testid="stack-env-guardrails-badge"
         >
-          <span className="rounded-full border border-slate-300 bg-white px-2 py-0.5 text-[10px] font-semibold text-slate-800">
-            Hub · {envBadge.hubEnvironment}
-          </span>
-          <span
-            className="rounded-full border border-slate-300 bg-white px-2 py-0.5 text-[10px] font-semibold text-slate-800"
-            data-woo-environment={envBadge.wooTargetEnvironment}
+          <div className="flex flex-wrap gap-1.5">
+            <span className="rounded-full border border-slate-300 bg-white px-2 py-0.5 text-[10px] font-semibold text-slate-800">
+              Hub · {envBadge.hubEnvironment}
+            </span>
+            <span
+              className="rounded-full border border-slate-300 bg-white px-2 py-0.5 text-[10px] font-semibold text-slate-800"
+              data-woo-environment={envBadge.wooTargetEnvironment}
+            >
+              Woo · {envBadge.wooTargetEnvironment}
+              {envBadge.wooActiveHost ? ` · ${envBadge.wooActiveHost}` : ""}
+            </span>
+            <span
+              className="rounded-full border border-slate-300 bg-white px-2 py-0.5 text-[10px] font-semibold text-slate-800"
+              data-testid="lane-mode-downstream"
+            >
+              Downstream mutations ·{" "}
+              {envBadge.downstreamMutationsRaw === "true" ? "on" : "off"}
+            </span>
+            <span
+              className="rounded-full border border-slate-300 bg-white px-2 py-0.5 text-[10px] font-semibold text-slate-800"
+              data-testid="lane-mode-woo-ledger"
+            >
+              Woo ledger · {laneModeLabel(envBadge.wooLedgerMode)}
+            </span>
+            <span
+              className="rounded-full border border-slate-300 bg-white px-2 py-0.5 text-[10px] font-semibold text-slate-800"
+              data-testid="lane-mode-qbo-ledger"
+            >
+              QBO ledger · {laneModeLabel(envBadge.qboLedgerMode)}
+            </span>
+            <span
+              className="rounded-full border border-slate-300 bg-white px-2 py-0.5 text-[10px] font-semibold text-slate-800"
+              data-testid="lane-mode-clover-ledger"
+            >
+              Clover ledger · {laneModeLabel(envBadge.cloverLedgerMode)}
+            </span>
+          </div>
+          <p className="text-[10px] text-slate-500">
+            Lane modes above are configured write policy (`log` / `live`). Live
+            connection health is shown on each stack pill (Not configured / Probe
+            Failed / HTTP status) — not mixed into lane chips.
+          </p>
+          <details
+            className="rounded-md border border-slate-200 bg-slate-50 px-3 py-2"
+            data-testid="stack-technical-details"
           >
-            Woo · {envBadge.wooTargetEnvironment}
-            {envBadge.wooActiveHost ? ` · ${envBadge.wooActiveHost}` : ""}
-          </span>
-          <span
-            className="rounded-full border border-slate-300 bg-white px-2 py-0.5 text-[10px] font-semibold text-slate-800"
-            title={`DOWNSTREAM_MUTATIONS=${envBadge.downstreamMutationsRaw}`}
-          >
-            Downstream mutations ·{" "}
-            {envBadge.downstreamMutationsRaw === "true" ? "on" : "off"}
-          </span>
-          <span
-            className="rounded-full border border-slate-300 bg-white px-2 py-0.5 text-[10px] font-semibold text-slate-800"
-            title={`WOO_LEDGER_MODE=${envBadge.wooLedgerMode}`}
-          >
-            Woo ledger · {envBadge.wooLedgerMode}
-          </span>
-          <span
-            className="rounded-full border border-slate-300 bg-white px-2 py-0.5 text-[10px] font-semibold text-slate-800"
-            title={`QBO_LEDGER_MODE=${envBadge.qboLedgerMode}`}
-          >
-            QBO ledger · {envBadge.qboLedgerMode}
-          </span>
-          <span
-            className="rounded-full border border-slate-300 bg-white px-2 py-0.5 text-[10px] font-semibold text-slate-800"
-            title={`CLOVER_LEDGER_MODE=${envBadge.cloverLedgerMode}`}
-          >
-            Clover ledger · {envBadge.cloverLedgerMode}
-          </span>
+            <summary className="cursor-pointer text-[10px] font-semibold uppercase tracking-wide text-slate-700">
+              Technical Details
+            </summary>
+            <dl className="mt-2 space-y-1 font-mono text-[10px] text-slate-700">
+              <div className="flex flex-wrap gap-x-2">
+                <dt className="text-slate-500">DOWNSTREAM_MUTATIONS</dt>
+                <dd>{envBadge.downstreamMutationsRaw || "(empty)"}</dd>
+              </div>
+              <div className="flex flex-wrap gap-x-2">
+                <dt className="text-slate-500">WOO_LEDGER_MODE</dt>
+                <dd>{envBadge.wooLedgerMode}</dd>
+              </div>
+              <div className="flex flex-wrap gap-x-2">
+                <dt className="text-slate-500">QBO_LEDGER_MODE</dt>
+                <dd>{envBadge.qboLedgerMode}</dd>
+              </div>
+              <div className="flex flex-wrap gap-x-2">
+                <dt className="text-slate-500">CLOVER_LEDGER_MODE</dt>
+                <dd>{envBadge.cloverLedgerMode}</dd>
+              </div>
+            </dl>
+          </details>
         </div>
       ) : null}
       {/* ───── Compact pill bar ───── */}
@@ -269,31 +323,38 @@ export default function ExecutiveStackHealthStrip({
         data-probing={loading ? "true" : "false"}
         style={{ maxHeight: openLayer ? undefined : 90 }}
       >
-        {layers.map((layer) => (
-          <button
-            key={layer.id}
-            type="button"
-            data-testid={`stack-layer-${layer.id}`}
-            data-layer-status={layer.status}
-            data-fedex-reason={
-              layer.id === "fedex" ? layer.errorSnippet ?? undefined : undefined
-            }
-            title={layer.detail}
-            onClick={() => toggleDrawer(layer.id)}
-            className={`flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1.5 text-[11px] font-semibold transition hover:brightness-95 ${LAMP_CLASS[layer.status]} ${
-              openLayer === layer.id ? "ring-2 ring-slate-400" : ""
-            }`}
-          >
-            <span
-              className={`inline-block h-2 w-2 shrink-0 rounded-full ${LAMP_DOT[layer.status]}`}
-              aria-hidden="true"
-            />
-            <span className="leading-tight">
-              {layer.label}
-              {loading ? " …" : ""}
-            </span>
-          </button>
-        ))}
+        {layers.map((layer) => {
+          const probe = probeStatusFromDetail(layer.detail);
+          return (
+            <button
+              key={layer.id}
+              type="button"
+              data-testid={`stack-layer-${layer.id}`}
+              data-layer-status={layer.status}
+              data-probe-status={probe ?? undefined}
+              data-fedex-reason={
+                layer.id === "fedex" ? layer.errorSnippet ?? undefined : undefined
+              }
+              title={layer.detail}
+              onClick={() => toggleDrawer(layer.id)}
+              className={`flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1.5 text-[11px] font-semibold transition hover:brightness-95 ${LAMP_CLASS[layer.status]} ${
+                openLayer === layer.id ? "ring-2 ring-slate-400" : ""
+              }`}
+            >
+              <span
+                className={`inline-block h-2 w-2 shrink-0 rounded-full ${LAMP_DOT[layer.status]}`}
+                aria-hidden="true"
+              />
+              <span className="leading-tight">
+                {layer.label}
+                {probe ? (
+                  <span className="ml-1 font-medium opacity-80">· {probe}</span>
+                ) : null}
+                {loading ? " …" : ""}
+              </span>
+            </button>
+          );
+        })}
       </div>
 
       {/* ───── Diagnostic drawer (Metal-White) ───── */}
@@ -314,6 +375,14 @@ export default function ExecutiveStackHealthStrip({
                   />
                   {selectedLayer.status}
                 </span>
+                {selectedProbeStatus ? (
+                  <span
+                    className="ml-2 inline-flex items-center rounded-full border border-slate-300 bg-slate-50 px-2 py-0.5 text-[10px] font-semibold text-slate-800"
+                    data-testid="stack-probe-status-chip"
+                  >
+                    Probe · {selectedProbeStatus}
+                  </span>
+                ) : null}
               </h3>
               <p className="mt-1 text-xs text-slate-700">{selectedLayer.detail}</p>
               {busyLabel && openLayer === selectedLayer.id ? (
@@ -343,16 +412,21 @@ export default function ExecutiveStackHealthStrip({
           {selectedLayer.errorSnippet && selectedLayer.id === "woocommerce" ? (
             <details className="mt-2 rounded-md border border-slate-300 bg-slate-50 px-3 py-2">
               <summary className="cursor-pointer text-[10px] font-semibold uppercase tracking-wide text-slate-700">
-                Raw diagnostic (JSON / HTML)
+                Technical Details
               </summary>
               <pre className="mt-2 max-h-32 overflow-auto font-mono text-[10px] leading-relaxed text-rose-900 whitespace-pre-wrap break-all">
                 {selectedLayer.errorSnippet}
               </pre>
             </details>
           ) : selectedLayer.errorSnippet ? (
-            <pre className="mt-2 max-h-24 overflow-auto rounded-md border border-slate-200 bg-slate-50 px-3 py-2 font-mono text-[10px] leading-relaxed text-rose-900">
-              {selectedLayer.errorSnippet}
-            </pre>
+            <details className="mt-2 rounded-md border border-slate-200 bg-slate-50 px-3 py-2">
+              <summary className="cursor-pointer text-[10px] font-semibold uppercase tracking-wide text-slate-700">
+                Technical Details
+              </summary>
+              <pre className="mt-2 max-h-24 overflow-auto font-mono text-[10px] leading-relaxed text-rose-900 whitespace-pre-wrap break-all">
+                {selectedLayer.errorSnippet}
+              </pre>
+            </details>
           ) : null}
 
           {selectedLayer.actions?.length ? (

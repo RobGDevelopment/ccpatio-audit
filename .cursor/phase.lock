@@ -1,20 +1,20 @@
 {
-  "phase_id": "schemas-health-playbooks",
-  "phase": "schemas-health-playbooks",
+  "phase_id": "ops-copy-capability-toggles",
+  "phase": "ops-copy-capability-toggles",
   "status": "authorized",
   "mode": "edit",
   "base_ref": "HEAD",
-  "target_test": "npx vitest run tests/embed-copy-guard.test.ts tests/intake-naming.test.ts",
+  "target_test": "npx vitest run tests/embed-copy-guard.test.ts tests/sku-engine.test.ts tests/operator-capabilities.test.ts",
   "expected_blast_radius": 9,
   "allowed_files": [
     ".cursor/phase.lock",
-    "src/components/viewer/PhotorealisticProductViewer.tsx",
-    "src/components/mission-control/TrainingHub.tsx",
-    "docs/IT_RUNBOOK.md",
-    "docs/MISSION_CONTROL_RUNBOOK.md",
+    "src/lib/sku-engine.ts",
+    "src/server/ecommerce/shipping-pickup-policy.ts",
+    "src/server/ecommerce/operator-capabilities.ts",
+    "src/server/ghl/hold-actor.ts",
+    "src/app/embed/admin/master-catalog/ecommerce/WooHarvestDiffModal.tsx",
+    "src/app/embed/admin/master-catalog/ecommerce/ExecutiveStackHealthStrip.tsx",
     "tests/embed-copy-guard.test.ts",
-    "tests/intake-naming.test.ts",
-    "BUILD_PLAN.md",
-    "PROJECT_STATE.md"
+    "tests/operator-capabilities.test.ts"
   ]
 }

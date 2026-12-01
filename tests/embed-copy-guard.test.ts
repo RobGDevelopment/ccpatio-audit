@@ -362,3 +362,82 @@ describe("Phase F swatch, catalog & stack health clarity", () => {
     expect(viewer).toContain('data-testid="viewer-camera-reset"');
   });
 });
+
+describe("Phase G1 copy, harvest preflight & capability clarity", () => {
+  it("splits Half Back vs Fly Leg SKU stems and keeps Solana at 312 S. Cedros", async () => {
+    const { resolveCatCode, resolveCatDisplayLabel, formatCustomerDisplayName } =
+      await import("@/lib/sku-engine");
+    expect(resolveCatCode("HALF BACK BARSTOOL")).toBe("HAF-BST");
+    expect(resolveCatCode("FLY LEG BARSTOOL")).toBe("FLY-BST");
+    expect(resolveCatDisplayLabel("HAF-BST")).toBe("Half Back Barstool");
+    expect(resolveCatDisplayLabel("FLY-BST")).toBe("Fly Leg Barstool");
+    expect(formatCustomerDisplayName("acme patio co")).toBe("Acme Patio Co");
+
+    const shipping = fs.readFileSync(
+      path.resolve(process.cwd(), "src/server/ecommerce/shipping-pickup-policy.ts"),
+      "utf8",
+    );
+    expect(shipping).toContain("312 S. Cedros Ave");
+    expect(shipping).toContain("allowWhiteGloveDeskDispatch");
+    expect(shipping).toContain('surface: "desk_only"');
+  });
+
+  it("keeps powder / fabric / dekton material classes from contradictory copy in harvest + health UI", () => {
+    const harvest = fs.readFileSync(
+      path.resolve(
+        process.cwd(),
+        "src/app/embed/admin/master-catalog/ecommerce/WooHarvestDiffModal.tsx",
+      ),
+      "utf8",
+    );
+    expect(harvest).toContain("Preview Pull (Dry Run)");
+    expect(harvest).toContain("Queue Fill-Blank Pull");
+    expect(harvest).toContain("Pre-action scope preview");
+    expect(harvest).toContain("Matching SKUs with fills");
+    expect(harvest).toContain("protected");
+    expect(harvest.toLowerCase()).not.toContain("powdercoat");
+
+    const health = fs.readFileSync(
+      path.resolve(
+        process.cwd(),
+        "src/app/embed/admin/master-catalog/ecommerce/ExecutiveStackHealthStrip.tsx",
+      ),
+      "utf8",
+    );
+    expect(health).toContain("Technical Details");
+    expect(health).toContain("Lane modes above are configured write policy");
+    expect(health).toContain("Not configured");
+    expect(health).toContain("Probe Failed");
+    expect(health).toContain("HTTP");
+    // Raw env keys stay behind Technical Details — not on lane chip titles.
+    expect(health).not.toMatch(/title=\{`DOWNSTREAM_MUTATIONS=/);
+    expect(health).not.toMatch(/title=\{`WOO_LEDGER_MODE=/);
+  });
+
+  it("wires Continue as Showroom Operator instead of silent ghost fallback", () => {
+    const hold = fs.readFileSync(
+      path.resolve(process.cwd(), "src/server/ghl/hold-actor.ts"),
+      "utf8",
+    );
+    expect(hold).toContain("Continue as Showroom Operator");
+    expect(hold).toContain("continueAsShowroomOperator");
+    expect(hold).toContain("order_desk_operator_fallback");
+    expect(hold).not.toMatch(/GHL_GHOST_USER_ID/);
+    expect(hold).toContain("never auto-assigns a fallback salesperson");
+  });
+
+  it("registers cad_cut_list_and_build_plan default OFF in operator-capabilities", () => {
+    const caps = fs.readFileSync(
+      path.resolve(process.cwd(), "src/server/ecommerce/operator-capabilities.ts"),
+      "utf8",
+    );
+    expect(caps).toContain("cad_cut_list_and_build_plan");
+    expect(caps).toContain("3d_viewer_studio_controls");
+    expect(caps).toContain("batch_glb_auto_match");
+    expect(caps).toContain("order_desk_operator_fallback");
+    expect(caps).toContain("verbose_health_probe_details");
+    expect(caps).toMatch(/id:\s*"cad_cut_list_and_build_plan"[\s\S]*?defaultEnabled:\s*false/);
+    expect(caps).not.toMatch(/DOWNSTREAM_MUTATIONS\s*=/);
+    expect(caps).not.toMatch(/WOO_LEDGER_MODE\s*=/);
+  });
+});

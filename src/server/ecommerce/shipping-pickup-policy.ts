@@ -6,6 +6,9 @@
  * Factory Phoenix will-call ($0 at 85043) is always offered at checkout — it is not
  * gated by this policy. Regenerating/deploying the WooCommerce plugin ZIP is required
  * before storefront customers see Hub policy / rate-label changes.
+ *
+ * White Glove / Inside Placement is a desk/dispatch capability only — never a silent
+ * Woo $0 freight rate.
  */
 import { eq } from "drizzle-orm";
 import { getDb } from "@/server/db/client";
@@ -13,14 +16,22 @@ import { vendor_credentials } from "@/server/db/schema";
 
 export const SHIPPING_PICKUP_POLICY_SERVICE_NAME = "ecommerce_shipping_pickup_policy";
 
+export const SOLANA_BEACH_SHOWROOM_ADDRESS = "312 S. Cedros Ave";
+
 export type ShippingPickupPolicy = {
   allowSolanaBeachPickup: boolean;
+  /**
+   * Desk/dispatch UX only — never invents a Woo checkout $0 freight rate.
+   * Optional for backward-compatible callers; treated as false when omitted.
+   */
+  allowWhiteGloveDeskDispatch?: boolean;
   updatedAt: string;
   updatedByEmail: string | null;
 };
 
 export const DEFAULT_SHIPPING_PICKUP_POLICY: ShippingPickupPolicy = {
   allowSolanaBeachPickup: false,
+  allowWhiteGloveDeskDispatch: false,
   updatedAt: "",
   updatedByEmail: null,
 };
@@ -32,7 +43,10 @@ export type ShippingMethodCatalogEntry = {
   costLabel: string;
   taxable: boolean;
   alwaysOn: boolean;
-  gatedBy: "none" | "allowSolanaBeachPickup";
+  gatedBy: "none" | "allowSolanaBeachPickup" | "allowWhiteGloveDeskDispatch";
+  /** Woo checkout rates require plugin ZIP regen when toggled; desk_only never does. */
+  surface: "woo_checkout" | "desk_only";
+  requiresPluginZipOnToggle: boolean;
   notes: string;
 };
 
@@ -48,6 +62,8 @@ export const SHIPPING_METHOD_CATALOG: readonly ShippingMethodCatalogEntry[] = [
     taxable: true,
     alwaysOn: true,
     gatedBy: "none",
+    surface: "woo_checkout",
+    requiresPluginZipOnToggle: false,
     notes:
       "Ship-from Phoenix factory 85043. Missing freight dims surface as usedFallbackDims — not a free freight quote.",
   },
@@ -58,6 +74,8 @@ export const SHIPPING_METHOD_CATALOG: readonly ShippingMethodCatalogEntry[] = [
     taxable: false,
     alwaysOn: true,
     gatedBy: "none",
+    surface: "woo_checkout",
+    requiresPluginZipOnToggle: false,
     notes: "Factory dock will-call at Phoenix 85043. Tax-exempt shipping line.",
   },
   {
@@ -67,28 +85,91 @@ export const SHIPPING_METHOD_CATALOG: readonly ShippingMethodCatalogEntry[] = [
     taxable: false,
     alwaysOn: true,
     gatedBy: "none",
+    surface: "woo_checkout",
+    requiresPluginZipOnToggle: false,
     notes: "Showroom pickup. Tax-exempt shipping line.",
   },
   {
     id: "ccpatio_pickup_solana",
-    label: "Showroom Pickup — Solana Beach, CA (312 S. Cedros Ave)",
+    label: `Showroom Pickup — Solana Beach, CA (${SOLANA_BEACH_SHOWROOM_ADDRESS})`,
     costLabel: "$0",
     taxable: false,
     alwaysOn: false,
     gatedBy: "allowSolanaBeachPickup",
+    surface: "woo_checkout",
+    requiresPluginZipOnToggle: true,
     notes: "Default OFF. Excluded from Arizona QBO books when selected.",
+  },
+  {
+    id: "ccpatio_white_glove_inside_placement",
+    label: "White Glove / Inside Placement (Desk & Dispatch)",
+    costLabel: "Quoted at Order Desk — not Woo $0 freight",
+    taxable: false,
+    alwaysOn: false,
+    gatedBy: "allowWhiteGloveDeskDispatch",
+    surface: "desk_only",
+    requiresPluginZipOnToggle: false,
+    notes:
+      "Enables Order Desk / dispatch UX only. Never posts a silent Woo checkout $0 freight rate.",
   },
 ] as const;
 
+function methodAllowedByPolicy(
+  entry: ShippingMethodCatalogEntry,
+  policy: ShippingPickupPolicy,
+): boolean {
+  if (entry.gatedBy === "allowSolanaBeachPickup") {
+    return policy.allowSolanaBeachPickup === true;
+  }
+  if (entry.gatedBy === "allowWhiteGloveDeskDispatch") {
+    return policy.allowWhiteGloveDeskDispatch === true; // fail-closed when omitted
+  }
+  return true;
+}
+
+/** Woo checkout rates only (excludes desk-only White Glove). */
 export function listActiveShippingMethods(
   policy: ShippingPickupPolicy = DEFAULT_SHIPPING_PICKUP_POLICY,
 ): ShippingMethodCatalogEntry[] {
-  return SHIPPING_METHOD_CATALOG.filter((entry) => {
-    if (entry.gatedBy === "allowSolanaBeachPickup") {
-      return policy.allowSolanaBeachPickup === true;
-    }
-    return true;
-  });
+  return SHIPPING_METHOD_CATALOG.filter(
+    (entry) =>
+      entry.surface === "woo_checkout" && methodAllowedByPolicy(entry, policy),
+  );
+}
+
+/** Desk/dispatch capabilities (White Glove, etc.) — never Woo checkout rates. */
+export function listActiveDeskDispatchMethods(
+  policy: ShippingPickupPolicy = DEFAULT_SHIPPING_PICKUP_POLICY,
+): ShippingMethodCatalogEntry[] {
+  return SHIPPING_METHOD_CATALOG.filter(
+    (entry) =>
+      entry.surface === "desk_only" && methodAllowedByPolicy(entry, policy),
+  );
+}
+
+/**
+ * Plain-English notice when a policy toggle requires regenerating/deploying the
+ * WooCommerce Hub shipping plugin ZIP before storefront customers see the change.
+ */
+export function pluginZipDeployRequiredForPolicyChange(
+  before: ShippingPickupPolicy,
+  after: ShippingPickupPolicy,
+): { required: boolean; reason: string } {
+  if (before.allowSolanaBeachPickup !== after.allowSolanaBeachPickup) {
+    return {
+      required: true,
+      reason:
+        "Solana Beach showroom pickup changed — regenerate and deploy the WooCommerce Hub shipping plugin ZIP so checkout rates match Hub policy.",
+    };
+  }
+  if (before.allowWhiteGloveDeskDispatch !== after.allowWhiteGloveDeskDispatch) {
+    return {
+      required: false,
+      reason:
+        "White Glove / Inside Placement is desk/dispatch only — no Woo plugin ZIP deploy required (and no silent $0 freight rate).",
+    };
+  }
+  return { required: false, reason: "No storefront shipping rate change." };
 }
 
 let policyOverrideForTest: ShippingPickupPolicy | null = null;
@@ -105,6 +186,7 @@ function parsePolicyJson(raw: string | null | undefined): ShippingPickupPolicy {
     const parsed = JSON.parse(raw) as Partial<ShippingPickupPolicy>;
     return {
       allowSolanaBeachPickup: parsed.allowSolanaBeachPickup === true,
+      allowWhiteGloveDeskDispatch: parsed.allowWhiteGloveDeskDispatch === true,
       updatedAt: typeof parsed.updatedAt === "string" ? parsed.updatedAt : "",
       updatedByEmail:
         typeof parsed.updatedByEmail === "string" ? parsed.updatedByEmail : null,
@@ -127,11 +209,16 @@ export async function loadShippingPickupPolicy(): Promise<ShippingPickupPolicy> 
 
 export async function saveShippingPickupPolicy(input: {
   allowSolanaBeachPickup: boolean;
+  allowWhiteGloveDeskDispatch?: boolean;
   updatedByEmail?: string | null;
 }): Promise<{ before: ShippingPickupPolicy; after: ShippingPickupPolicy }> {
   const before = await loadShippingPickupPolicy();
   const after: ShippingPickupPolicy = {
     allowSolanaBeachPickup: input.allowSolanaBeachPickup === true,
+    allowWhiteGloveDeskDispatch:
+      input.allowWhiteGloveDeskDispatch === undefined
+        ? before.allowWhiteGloveDeskDispatch === true
+        : input.allowWhiteGloveDeskDispatch === true,
     updatedAt: new Date().toISOString(),
     updatedByEmail: input.updatedByEmail?.trim() || null,
   };

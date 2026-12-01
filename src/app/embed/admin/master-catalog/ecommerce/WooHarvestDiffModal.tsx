@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * Sync-tab side-by-side Woo harvest preview (Strike M1).
+ * Sync-tab side-by-side Woo harvest preview (Strike M1 / Phase G1).
  * Fill Empty Only is checked + locked ON so Mia's portal edits stay protected.
  */
 import { useMemo, useState, useTransition } from "react";
@@ -26,10 +26,16 @@ export type WooHarvestDiffModalProps = {
 };
 
 const FIELD_GROUPS = [
-  { id: "descriptions", label: "Descriptions" },
-  { id: "gallery", label: "Hero + Multi-Photo Gallery" },
-  { id: "models_3d", label: "3D (.glb / .usdz)" },
-  { id: "slugs", label: "Product URLs / Slugs" },
+  { id: "descriptions", label: "Descriptions", write: true },
+  { id: "gallery", label: "Hero + Multi-Photo Gallery", write: true },
+  { id: "models_3d", label: "3D (.glb / .usdz)", write: true },
+  { id: "slugs", label: "Product URLs / Slugs", write: true },
+] as const;
+
+const READ_ONLY_PREVIEW_NOTES = [
+  "Matching is read-only until you queue a fill-blank pull.",
+  "Existing portal copy, photos, and 3D assets stay protected (Fill Empty Only).",
+  "Approved / operator-locked fields are never overwritten by this harvest.",
 ] as const;
 
 function previewValue(v: unknown): string {
@@ -56,12 +62,31 @@ export function WooHarvestDiffModal({
   const [batchId, setBatchId] = useState<string | null>(null);
   const [summary, setSummary] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [scanned, setScanned] = useState(0);
+  const [wouldUpdate, setWouldUpdate] = useState(0);
+  const [updated, setUpdated] = useState(0);
   const fillEmptyOnly = true; // locked ON
 
   const actionable = useMemo(
     () => diffs.filter((d) => d.action === "would_update" || d.action === "updated"),
     [diffs],
   );
+
+  const matchedSkuCount = useMemo(() => {
+    return new Set(actionable.map((d) => d.sku)).size;
+  }, [actionable]);
+
+  const skippedProtectedCount = useMemo(() => {
+    return diffs.filter(
+      (d) =>
+        d.action === "skip_protected" ||
+        d.action === "skipped" ||
+        /protect|lock|non.?empty|fill.?empty/i.test(d.reason ?? ""),
+    ).length;
+  }, [diffs]);
+
+  const writeFieldCount = groups.length;
+  const readOnlyFieldCount = 0; // harvest groups are write-capable; preview itself is dry-run
 
   if (!open) return null;
 
@@ -91,12 +116,16 @@ export function WooHarvestDiffModal({
     if (!res.ok || json.ok === false) {
       throw new Error(json.error || json.errors?.[0] || `HTTP ${res.status}`);
     }
-    setDiffs(json.diffs ?? []);
+    const nextDiffs = json.diffs ?? [];
+    setDiffs(nextDiffs);
     setBatchId(json.batchId ?? null);
+    setScanned(json.scanned ?? 0);
+    setWouldUpdate(json.wouldUpdate ?? 0);
+    setUpdated(json.updated ?? 0);
     setSummary(
       mode === "apply"
-        ? `Applied ${json.updated ?? 0} fills (scanned ${json.scanned ?? 0})`
-        : `Dry run: ${json.wouldUpdate ?? 0} fills available (scanned ${json.scanned ?? 0})`,
+        ? `Queued fill-blank pull applied ${json.updated ?? 0} empty fields (scanned ${json.scanned ?? 0} products).`
+        : `Dry run ready: ${json.wouldUpdate ?? 0} empty fields can be filled (scanned ${json.scanned ?? 0} products).`,
     );
     return json;
   }
@@ -125,7 +154,8 @@ export function WooHarvestDiffModal({
               Pull Copy, Photos &amp; 3D from WooCommerce
             </h2>
             <p className="mt-1 text-[12px] text-slate-600">
-              Preview matched diffs, apply fill-blank-only, then undo the whole batch in one click.
+              Preview what would change (dry run), then queue a fill-blank-only pull.
+              Protected portal edits are never overwritten.
             </p>
           </div>
           <button
@@ -139,6 +169,43 @@ export function WooHarvestDiffModal({
         </div>
 
         <div className="space-y-3 overflow-auto px-5 py-4">
+          <div
+            className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2"
+            data-testid="woo-harvest-preflight-scope"
+          >
+            <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-600">
+              Pre-action scope preview
+            </p>
+            <ul className="mt-1.5 grid gap-1 text-[12px] text-slate-800 sm:grid-cols-2">
+              <li>
+                Products scanned: <strong>{scanned}</strong>
+              </li>
+              <li>
+                Matching SKUs with fills: <strong>{matchedSkuCount}</strong>
+              </li>
+              <li>
+                Fields that would write: <strong>{wouldUpdate || actionable.length}</strong>
+              </li>
+              <li>
+                Fields already applied: <strong>{updated}</strong>
+              </li>
+              <li>
+                Write-capable groups selected: <strong>{writeFieldCount}</strong>
+              </li>
+              <li>
+                Read-only preview groups: <strong>{readOnlyFieldCount}</strong>
+              </li>
+              <li className="sm:col-span-2">
+                Protected / skipped notes: <strong>{skippedProtectedCount}</strong>
+              </li>
+            </ul>
+            <div className="mt-2 space-y-1 text-[11px] text-slate-600">
+              {READ_ONLY_PREVIEW_NOTES.map((note) => (
+                <p key={note}>• {note}</p>
+              ))}
+            </div>
+          </div>
+
           <div className="flex flex-wrap gap-3">
             {FIELD_GROUPS.map((g) => (
               <label
@@ -157,6 +224,9 @@ export function WooHarvestDiffModal({
                   }}
                 />
                 {g.label}
+                <span className="text-[10px] font-semibold uppercase text-amber-800">
+                  write if empty
+                </span>
               </label>
             ))}
           </div>
@@ -198,7 +268,7 @@ export function WooHarvestDiffModal({
                 {actionable.length === 0 ? (
                   <tr>
                     <td colSpan={5} className="px-3 py-6 text-center text-slate-500">
-                      Run a dry-run preview to see matched fill-blank diffs.
+                      Run Preview Pull (Dry Run) to see matched fill-blank diffs.
                     </td>
                   </tr>
                 ) : (
@@ -255,7 +325,8 @@ export function WooHarvestDiffModal({
             }
             className="rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700"
           >
-            {busy ? <Loader2 className="inline h-3.5 w-3.5 animate-spin" /> : null} Preview Diff
+            {busy ? <Loader2 className="inline h-3.5 w-3.5 animate-spin" /> : null}{" "}
+            Preview Pull (Dry Run)
           </button>
           <button
             type="button"
@@ -266,7 +337,7 @@ export function WooHarvestDiffModal({
                 try {
                   const json = await postHarvest("apply");
                   onToast?.(
-                    `Applied ${json.updated ?? 0} Woo harvest fills${json.batchId ? ` · batch ${json.batchId}` : ""}`,
+                    `Queued fill-blank pull for ${json.updated ?? 0} fields${json.batchId ? ` · batch ${json.batchId}` : ""}`,
                   );
                 } catch (e) {
                   setError(e instanceof Error ? e.message : String(e));
@@ -275,7 +346,7 @@ export function WooHarvestDiffModal({
             }
             className="rounded-xl bg-amber-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-amber-800"
           >
-            Apply Fill-Blank Harvest
+            Queue Fill-Blank Pull
           </button>
         </div>
       </div>

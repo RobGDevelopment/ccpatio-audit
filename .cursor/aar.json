@@ -1,105 +1,74 @@
 {
-  "phase_id": "order-ledger-pipeline-visibility",
+  "phase_id": "ops-copy-capability-toggles",
   "base_ref": "HEAD",
-  "blast_radius": 14,
+  "blast_radius": 9,
   "counts": {
-    "files": 14,
-    "tracked": 11,
-    "untracked": 3,
-    "insertions": 799,
-    "deletions": 69
+    "files": 9,
+    "tracked": 7,
+    "untracked": 2,
+    "insertions": 686,
+    "deletions": 292
   },
   "files": [
     {
       "status": "??",
-      "path": "docs/sop/FAILED_SYNC_PLAYBOOK.md",
+      "path": "src/server/ecommerce/operator-capabilities.ts",
       "insertions": 0,
       "deletions": 0
     },
     {
       "status": "??",
-      "path": "docs/sop/TEST_ORDER_PLAYBOOK.md",
-      "insertions": 0,
-      "deletions": 0
-    },
-    {
-      "status": "??",
-      "path": "src/app/embed/orders/OrderLedgerStatusStrip.tsx",
+      "path": "tests/operator-capabilities.test.ts",
       "insertions": 0,
       "deletions": 0
     },
     {
       "status": "M",
       "path": ".cursor/phase.lock",
-      "insertions": 17,
-      "deletions": 15
-    },
-    {
-      "status": "M",
-      "path": ".cursor/session-stamp.json",
-      "insertions": 2,
-      "deletions": 2
-    },
-    {
-      "status": "M",
-      "path": "docs/sop/GHL_ECOM_LIVE_ORDERS_SOP.md",
-      "insertions": 28,
-      "deletions": 8
-    },
-    {
-      "status": "M",
-      "path": "src/app/api/embed/orders/route.ts",
-      "insertions": 26,
-      "deletions": 1
-    },
-    {
-      "status": "M",
-      "path": "src/app/embed/admin/master-catalog/actions.ts",
-      "insertions": 351,
-      "deletions": 15
-    },
-    {
-      "status": "M",
-      "path": "src/app/embed/admin/master-catalog/ecommerce/SystemHealthDrawer.tsx",
-      "insertions": 227,
-      "deletions": 16
-    },
-    {
-      "status": "M",
-      "path": "src/app/embed/order-desk/OrderDeskPortal.tsx",
-      "insertions": 28,
-      "deletions": 0
-    },
-    {
-      "status": "M",
-      "path": "src/app/embed/order-desk/page.tsx",
-      "insertions": 19,
-      "deletions": 2
-    },
-    {
-      "status": "M",
-      "path": "src/app/embed/orders/LiveOrdersCockpit.tsx",
-      "insertions": 17,
-      "deletions": 0
-    },
-    {
-      "status": "M",
-      "path": "src/app/embed/orders/LiveOrdersPortal.tsx",
-      "insertions": 62,
+      "insertions": 10,
       "deletions": 10
     },
     {
       "status": "M",
-      "path": "src/app/embed/orders/page.tsx",
-      "insertions": 22,
+      "path": "src/app/embed/admin/master-catalog/ecommerce/ExecutiveStackHealthStrip.tsx",
+      "insertions": 138,
+      "deletions": 64
+    },
+    {
+      "status": "M",
+      "path": "src/app/embed/admin/master-catalog/ecommerce/WooHarvestDiffModal.tsx",
+      "insertions": 84,
+      "deletions": 13
+    },
+    {
+      "status": "M",
+      "path": "src/lib/sku-engine.ts",
+      "insertions": 214,
+      "deletions": 191
+    },
+    {
+      "status": "M",
+      "path": "src/server/ecommerce/shipping-pickup-policy.ts",
+      "insertions": 95,
+      "deletions": 8
+    },
+    {
+      "status": "M",
+      "path": "src/server/ghl/hold-actor.ts",
+      "insertions": 66,
+      "deletions": 6
+    },
+    {
+      "status": "M",
+      "path": "tests/embed-copy-guard.test.ts",
+      "insertions": 79,
       "deletions": 0
     }
   ],
   "untracked": [
-    "docs/sop/FAILED_SYNC_PLAYBOOK.md",
-    "docs/sop/TEST_ORDER_PLAYBOOK.md",
-    "src/app/embed/orders/OrderLedgerStatusStrip.tsx"
+    "src/server/ecommerce/operator-capabilities.ts",
+    "tests/operator-capabilities.test.ts"
   ],
-  "file_list_sha256": "98cbdf1e51f371208b2127b6152cf4275af201ea1df7c74cc863ca4b6214acbc",
+  "file_list_sha256": "d3394af00900735dbe132f6da17a6062ab5652e8d62f5f1dca8ccbb4e4532faa",
   "notes": ""
 }

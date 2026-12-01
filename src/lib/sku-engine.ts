@@ -50,7 +50,9 @@ const CATEGORY_RULES: ReadonlyArray<[RegExp, string]> = [
   [/\bSOFA\b/i, "SOF"],
   [/DAYBED/i, "DYB"],
   [/CLUB\s+CHAIR/i, "CLB-CHA"],
-  [/HALF\s+BACK\s+BARSTOOL|FLY\s+LEG\s+BARSTOOL/i, "FLY-BST"],
+  // Half Back and Fly Leg must not share FLY-BST (collision breaks SKU uniqueness).
+  [/HALF\s+BACK\s+BARSTOOL/i, "HAF-BST"],
+  [/FLY\s+LEG\s+BARSTOOL/i, "FLY-BST"],
   [/BARSTOOL/i, "BST"],
   [/DINING\s+BENCH/i, "DIN-BCH"],
   [/\bBENCH\b/i, "BCH"],
@@ -117,6 +119,27 @@ export function resolveCatCode(nameOrMemo: string): string {
   }
 
   return "MIS";
+}
+
+/** Operator / customer-facing labels for category stems (display only). */
+export function resolveCatDisplayLabel(catCode: string): string {
+  const code = catCode.trim().toUpperCase();
+  if (code === "HAF-BST") return "Half Back Barstool";
+  if (code === "FLY-BST") return "Fly Leg Barstool";
+  return code;
+}
+
+/**
+ * Display-only Title Case for customer names.
+ * Search/compare callers should keep using case-insensitive normalization separately.
+ */
+export function formatCustomerDisplayName(name: string): string {
+  const collapsed = name.trim().replace(/\s+/g, " ");
+  if (!collapsed) return "";
+  return collapsed.replace(/[A-Za-z0-9]+(?:['’][A-Za-z]+)?/g, (token) => {
+    if (token.length <= 2 && token === token.toUpperCase()) return token.toUpperCase();
+    return token.charAt(0).toUpperCase() + token.slice(1).toLowerCase();
+  });
 }
 
 function healDimensions(

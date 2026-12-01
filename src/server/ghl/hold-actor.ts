@@ -3,11 +3,20 @@ import { createClient } from "@/utils/supabase/server";
 import { asGhlRecord, ghlGet } from "./private-api";
 import { headers } from "next/headers";
 import { EMBED_CONTEXT_HEADER } from "@/lib/embed-auth";
+import { formatCustomerDisplayName } from "@/lib/sku-engine";
+import {
+  canActivate,
+  isCapabilityEnabled,
+  loadOperatorCapabilities,
+  type OperatorCapabilitiesPolicy,
+} from "@/server/ecommerce/operator-capabilities";
 
 export type HoldActor = {
   ghlUserId: string;
   ghlUserName: string;
   ghlUserEmail: string | null;
+  /** True when the actor opted into Continue as Showroom Operator. */
+  showroomOperatorFallback?: boolean;
 };
 
 export type HoldOpportunity = {
@@ -16,6 +25,15 @@ export type HoldOpportunity = {
   contactId: string;
   status: "open" | "won";
 };
+
+/** Stable synthetic id for explicit showroom-operator fallback (opt-in only). */
+export const SHOWROOM_OPERATOR_ACTOR_ID = "showroom-operator";
+export const SHOWROOM_OPERATOR_DISPLAY_NAME = "Showroom Operator";
+export const CONTINUE_AS_SHOWROOM_OPERATOR_LABEL = "Continue as Showroom Operator";
+export const MISSING_GHL_USER_ID_ERROR =
+  "This embed link has no GoHighLevel user id.";
+export const SHOWROOM_OPERATOR_FALLBACK_REQUIRED_ERROR =
+  "This embed link has no GoHighLevel user id. Choose Continue as Showroom Operator to proceed, or open Order Desk from a GHL menu link that includes your user id.";
 
 function text(value: unknown): string {
   return typeof value === "string" ? value.trim() : "";
@@ -46,8 +64,10 @@ function userInLocation(user: Record<string, unknown>, locationId: string): bool
 
 function displayName(user: Record<string, unknown>): string {
   const name = text(user.name);
-  if (name) return name;
-  return `${text(user.firstName)} ${text(user.lastName)}`.trim();
+  if (name) return formatCustomerDisplayName(name);
+  return formatCustomerDisplayName(
+    `${text(user.firstName)} ${text(user.lastName)}`.trim(),
+  );
 }
 
 async function directActorId(email: string): Promise<string> {
@@ -61,14 +81,27 @@ async function directActorId(email: string): Promise<string> {
   return email;
 }
 
+export function showroomOperatorFallbackAllowed(
+  policy?: OperatorCapabilitiesPolicy | null,
+): boolean {
+  if (!policy) return false;
+  return isCapabilityEnabled("order_desk_operator_fallback", policy);
+}
+
 /**
  * Salesperson stored on the hold. Embed callers are named by the Users API.
  * A display name in the request is never accepted.
+ *
+ * Missing iframe `ghlUserId` never auto-assigns a fallback salesperson.
+ * Callers may pass `continueAsShowroomOperator: true` (and have the
+ * `order_desk_operator_fallback` capability enabled) for an explicit path.
  */
 export async function resolveHoldActor(input: {
   ghlUserId?: string | null;
   ghlUserEmail?: string | null;
-}): Promise<{ ok: true } & HoldActor | { ok: false; error: string }> {
+  continueAsShowroomOperator?: boolean | null;
+  capabilitiesPolicy?: OperatorCapabilitiesPolicy | null;
+}): Promise<{ ok: true } & HoldActor | { ok: false; error: string; cta?: string }> {
   const session = await getPimSession();
   if (!session) return { ok: false, error: "Sign in to place a hold." };
 
@@ -87,13 +120,40 @@ export async function resolveHoldActor(input: {
     return {
       ok: true,
       ghlUserId: await directActorId(session.email),
-      ghlUserName: session.name.trim() || session.email,
+      ghlUserName: formatCustomerDisplayName(session.name.trim() || session.email),
       ghlUserEmail: session.email,
     };
   }
 
   if (!userId) {
-    return { ok: false, error: "This embed link has no GoHighLevel user id." };
+    const wantsFallback = input.continueAsShowroomOperator === true;
+    if (!wantsFallback) {
+      return {
+        ok: false,
+        error: SHOWROOM_OPERATOR_FALLBACK_REQUIRED_ERROR,
+        cta: CONTINUE_AS_SHOWROOM_OPERATOR_LABEL,
+      };
+    }
+
+    const policy =
+      input.capabilitiesPolicy ?? (await loadOperatorCapabilities());
+    const gate = canActivate("order_desk_operator_fallback", policy);
+    if (!gate.ok) {
+      return {
+        ok: false,
+        error:
+          "Continue as Showroom Operator is turned off. Enable Order Desk Showroom Operator Fallback in Sync & Health, or open Order Desk from a GHL menu link that includes your user id.",
+        cta: CONTINUE_AS_SHOWROOM_OPERATOR_LABEL,
+      };
+    }
+
+    return {
+      ok: true,
+      ghlUserId: SHOWROOM_OPERATOR_ACTOR_ID,
+      ghlUserName: SHOWROOM_OPERATOR_DISPLAY_NAME,
+      ghlUserEmail: session.email === GHL_EMBED_PRINCIPAL_EMAIL ? null : session.email,
+      showroomOperatorFallback: true,
+    };
   }
 
   const loaded = await ghlGet(`/users/${encodeURIComponent(userId)}`);
@@ -168,7 +228,7 @@ export async function fetchHoldOpportunity(
   return {
     ok: true,
     id: returnedId || id,
-    name,
+    name: formatCustomerDisplayName(name),
     contactId,
     status,
   };
