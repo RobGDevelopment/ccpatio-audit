@@ -618,6 +618,7 @@ export const FILENAME_HELPER_PRODUCT_TYPES = [
 ] as const;
 
 export const FILENAME_HELPER_ADDON_CATS = [
+  { code: "N/A", label: "N/A — no add-on category" },
   { code: "PIL", label: "Pillow" },
   { code: "COV", label: "Cover" },
   { code: "ACC", label: "Accent" },
@@ -625,14 +626,41 @@ export const FILENAME_HELPER_ADDON_CATS = [
   { code: "TBL", label: "Table upgrade" },
 ] as const;
 
+/** Orientation / height-tier specs — N/A is explicit (not blank). */
 export const FILENAME_HELPER_SPECS = [
-  { code: "", label: "(none)" },
+  { code: "N/A", label: "N/A — no orientation / height tier" },
   { code: "LS", label: "Left-side facing" },
   { code: "RS", label: "Right-side facing" },
   { code: "BAR", label: "Bar height" },
   { code: "CNT", label: "Counter height" },
   { code: "DIN", label: "Dining height" },
 ] as const;
+
+/** Seat Height (SH) dropdown for Filename Helper build specs. */
+export const FILENAME_HELPER_SEAT_HEIGHTS = [
+  { code: "N/A", label: "N/A — no seat height" },
+  { code: "16", label: '16" SH' },
+  { code: "17", label: '17" SH' },
+  { code: "18", label: '18" SH' },
+  { code: "24", label: '24" SH (Counter)' },
+  { code: "30", label: '30" SH (Bar)' },
+] as const;
+
+/** Back Height (BH) dropdown for Filename Helper build specs. */
+export const FILENAME_HELPER_BACK_HEIGHTS = [
+  { code: "N/A", label: "N/A — no back height" },
+  { code: "12", label: '12" BH' },
+  { code: "24", label: '24" BH' },
+  { code: "27", label: '27" BH' },
+  { code: "31", label: '31" BH' },
+  { code: "34", label: '34" BH' },
+] as const;
+
+function normalizeHelperToken(raw: string | null | undefined): string {
+  const t = (raw ?? "").trim().toUpperCase();
+  if (!t || t === "N/A" || t === "NA" || t === "(NONE)") return "";
+  return t;
+}
 
 export function buildHelperFilename(input: {
   assetKind: SketchUpAssetKind;
@@ -645,15 +673,32 @@ export function buildHelperFilename(input: {
   extension: SketchUpCadExtension;
 }): string {
   const col = input.collectionCode.trim().toUpperCase();
-  const type = input.typeOrCatCode.trim().toUpperCase();
+  const type = normalizeHelperToken(input.typeOrCatCode);
   const dims = `${Math.round(input.widthIn)}X${Math.round(input.depthIn)}`;
-  const spec = (input.spec ?? "").trim().toUpperCase();
+  const spec = normalizeHelperToken(input.spec);
   const ext = input.extension.toLowerCase();
   if (input.assetKind === "product") {
     const stem = ["FIN", col, type, dims, spec].filter(Boolean).join("-");
     return `${stem}.${ext}`;
   }
   const name = (input.nameToken ?? "OPT").trim().toUpperCase() || "OPT";
-  const stem = ["ADDON", col, type, name, dims, spec].filter(Boolean).join("-");
+  const stem = ["ADDON", col, type || "OPT", name, dims, spec].filter(Boolean).join("-");
   return `${stem}.${ext}`;
+}
+
+/** Fabrication note for Katana / BOM from helper SH + BH selections. */
+export function helperBuildSpecsSummary(input: {
+  seatHeightCode?: string | null;
+  backHeightCode?: string | null;
+  widthIn?: number | null;
+  depthIn?: number | null;
+}): string {
+  const parts: string[] = [];
+  if (input.widthIn != null) parts.push(`W ${input.widthIn}"`);
+  if (input.depthIn != null) parts.push(`D ${input.depthIn}"`);
+  const sh = normalizeHelperToken(input.seatHeightCode);
+  const bh = normalizeHelperToken(input.backHeightCode);
+  parts.push(sh ? `SH ${sh}"` : "SH N/A");
+  parts.push(bh ? `BH ${bh}"` : "BH N/A");
+  return parts.join(" · ");
 }

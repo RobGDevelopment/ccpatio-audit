@@ -39,6 +39,10 @@ import {
 } from "@/server/ecommerce/portal-readiness";
 import { syncDiameterRadius } from "@/server/ecommerce/build-dims";
 import {
+  fieldIsNa,
+  toggleNaFieldList,
+} from "@/server/ecommerce/portal-build-specs";
+import {
   isFreightWeightOperatorLocked,
   recalculateFreightFromBuildDimensions,
 } from "@/server/ecommerce/portal-merchandising";
@@ -73,6 +77,11 @@ export type PortalDrawerInitialListing = {
   hubWeight?: string | null;
   hubArmHeight?: string | null;
   hubSitHeight?: string | null;
+  hubNaFields?: string[];
+  seatHeightIn?: string | null;
+  backHeightIn?: string | null;
+  armHeightIn?: string | null;
+  tableHeightIn?: string | null;
   imageUrl?: string | null;
   galleryImageUrls?: string[];
   model3dGlbUrl?: string | null;
@@ -252,10 +261,10 @@ function buildSeedDetail(
       netWeightLbs: numOrNull(l.hubWeight),
       diameterIn: null,
       radiusIn: null,
-      seatHeightIn: numOrNull(l.hubSitHeight),
-      backHeightIn: null,
-      armHeightIn: numOrNull(l.hubArmHeight),
-      tableHeightIn: null,
+      seatHeightIn: numOrNull(l.seatHeightIn ?? l.hubSitHeight),
+      backHeightIn: numOrNull(l.backHeightIn),
+      armHeightIn: numOrNull(l.armHeightIn ?? l.hubArmHeight),
+      tableHeightIn: numOrNull(l.tableHeightIn),
     },
   };
 }
@@ -319,10 +328,19 @@ export default function PortalProductDrawer({
   const [bdDiameter, setBdDiameter] = useState("");
   const [bdRadius, setBdRadius] = useState("");
   const [bdWeight, setBdWeight] = useState(() => numericText(initialListing?.hubWeight));
-  const [bdSeatHeight, setBdSeatHeight] = useState(() => numericText(initialListing?.hubSitHeight));
-  const [bdBackHeight, setBdBackHeight] = useState("");
-  const [bdArmHeight, setBdArmHeight] = useState(() => numericText(initialListing?.hubArmHeight));
-  const [bdTableHeight, setBdTableHeight] = useState("");
+  const [bdSeatHeight, setBdSeatHeight] = useState(() =>
+    numericText(initialListing?.seatHeightIn ?? initialListing?.hubSitHeight),
+  );
+  const [bdBackHeight, setBdBackHeight] = useState(() =>
+    numericText(initialListing?.backHeightIn),
+  );
+  const [bdArmHeight, setBdArmHeight] = useState(() =>
+    numericText(initialListing?.armHeightIn ?? initialListing?.hubArmHeight),
+  );
+  const [bdTableHeight, setBdTableHeight] = useState(() =>
+    numericText(initialListing?.tableHeightIn),
+  );
+  const [naFields, setNaFields] = useState<string[]>(() => initialListing?.hubNaFields ?? []);
   const [uploadBusy, setUploadBusy] = useState<"photo" | "glb" | "usdz" | null>(null);
   const [materialTags, setMaterialTags] = useState<Set<SlotKey>>(new Set());
   const [productLightboxUrl, setProductLightboxUrl] = useState<string | null>(null);
@@ -737,10 +755,10 @@ export default function PortalProductDrawer({
         netWeightLbs: parseBd(bdWeight),
         diameterIn: parseBd(bdDiameter),
         radiusIn: parseBd(bdRadius),
-        seatHeightIn: parseBd(bdSeatHeight),
-        backHeightIn: parseBd(bdBackHeight),
-        armHeightIn: parseBd(bdArmHeight),
-        tableHeightIn: parseBd(bdTableHeight),
+        seatHeightIn: fieldIsNa(naFields, "seat_height") ? null : parseBd(bdSeatHeight),
+        backHeightIn: fieldIsNa(naFields, "back_height") ? null : parseBd(bdBackHeight),
+        armHeightIn: fieldIsNa(naFields, "arm_height") ? null : parseBd(bdArmHeight),
+        tableHeightIn: fieldIsNa(naFields, "table_height") ? null : parseBd(bdTableHeight),
       },
       embedToken,
     });
@@ -1143,7 +1161,7 @@ export default function PortalProductDrawer({
 
             <CollapsibleDrawerSection
               sectionKey="addons"
-              title="Sub-Builder / Add-On Checkboxes"
+              title="Storefront Add-Ons (not Finishes)"
               open={openSections.addons}
               onToggle={toggleSection}
               testId="portal-drawer-addons"
@@ -1156,7 +1174,9 @@ export default function PortalProductDrawer({
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <p className="text-[11px] text-slate-600">
-                  Optional customer upgrades rendered on the product page &amp; added to cart price.
+                  Optional customer upgrades (pillows, covers, accents) — separate from
+                  Finish FAB/PWD/DKT swatches. Manage catalog rows under Finishes →
+                  Storefront Add-Ons or edit prices here.
                 </p>
                 <div className="flex flex-wrap gap-1">
                   <button
@@ -1693,42 +1713,46 @@ export default function PortalProductDrawer({
                   </label>
                 </div>
                 <div className="mt-2 grid grid-cols-4 gap-2">
-                  <label className={SMALL_LABEL_CLASS}>
-                    Seat Height
-                    <input
-                      value={bdSeatHeight}
-                      onChange={(e) => touch("bdSeatHeight", setBdSeatHeight)(e.target.value)}
-                      className={inputClass}
-                      data-testid="portal-drawer-bd-seat-height"
-                    />
-                  </label>
-                  <label className={SMALL_LABEL_CLASS}>
-                    Back Height
-                    <input
-                      value={bdBackHeight}
-                      onChange={(e) => touch("bdBackHeight", setBdBackHeight)(e.target.value)}
-                      className={inputClass}
-                      data-testid="portal-drawer-bd-back-height"
-                    />
-                  </label>
-                  <label className={SMALL_LABEL_CLASS}>
-                    Arm Height
-                    <input
-                      value={bdArmHeight}
-                      onChange={(e) => touch("bdArmHeight", setBdArmHeight)(e.target.value)}
-                      className={inputClass}
-                      data-testid="portal-drawer-bd-arm-height"
-                    />
-                  </label>
-                  <label className={SMALL_LABEL_CLASS}>
-                    Table Height
-                    <input
-                      value={bdTableHeight}
-                      onChange={(e) => touch("bdTableHeight", setBdTableHeight)(e.target.value)}
-                      className={inputClass}
-                      data-testid="portal-drawer-bd-table-height"
-                    />
-                  </label>
+                  {(
+                    [
+                      ["seat_height", "Seat Height (SH)", bdSeatHeight, setBdSeatHeight, "bdSeatHeight", "portal-drawer-bd-seat-height"],
+                      ["back_height", "Back Height (BH)", bdBackHeight, setBdBackHeight, "bdBackHeight", "portal-drawer-bd-back-height"],
+                      ["arm_height", "Arm Height", bdArmHeight, setBdArmHeight, "bdArmHeight", "portal-drawer-bd-arm-height"],
+                      ["table_height", "Table Height", bdTableHeight, setBdTableHeight, "bdTableHeight", "portal-drawer-bd-table-height"],
+                    ] as const
+                  ).map(([naKey, label, value, setter, touchKey, testId]) => {
+                    const na = fieldIsNa(naFields, naKey);
+                    return (
+                      <label key={naKey} className={SMALL_LABEL_CLASS}>
+                        <span className="flex items-center justify-between gap-1">
+                          {label}
+                          <span className="inline-flex items-center gap-1 text-[9px] font-semibold normal-case tracking-normal text-slate-600">
+                            <input
+                              type="checkbox"
+                              checked={na}
+                              data-testid={`${testId}-na`}
+                              onChange={() => {
+                                setNaFields((prev) => toggleNaFieldList(prev, naKey));
+                                if (!na) {
+                                  touchedRef.current.add(touchKey);
+                                  setter("");
+                                }
+                              }}
+                            />
+                            N/A
+                          </span>
+                        </span>
+                        <input
+                          value={na ? "" : value}
+                          disabled={na}
+                          placeholder={na ? "N/A" : undefined}
+                          onChange={(e) => touch(touchKey, setter)(e.target.value)}
+                          className={inputClass}
+                          data-testid={testId}
+                        />
+                      </label>
+                    );
+                  })}
                 </div>
               </section>
             ) : null}

@@ -29,6 +29,12 @@ export const FAMILY_CONFIG_OPTIONS: ReadonlyArray<{
   { mode: "bar", label: 'Bar Height (30" SH)' },
 ];
 
+/** Explicit N/A option for orientation / facing selectors (not a mint mode). */
+export const FAMILY_ORIENTATION_NA_OPTION = {
+  value: "N/A",
+  label: "N/A — not handed / no orientation",
+} as const;
+
 export type AddFamilyVariantInput = {
   seedListingId: string;
   seedGlobalSku: string;
@@ -185,6 +191,9 @@ export type FamilySeedBundle = {
     overallHeightIn?: number | null;
     diameterIn?: number | null;
     netWeightLbs?: number | null;
+    seatHeightIn?: number | null;
+    backHeightIn?: number | null;
+    armHeightIn?: number | null;
     isWebVisible?: boolean | null;
   } | null;
   ship: {
@@ -381,6 +390,11 @@ export type FamilyVariantRowPayload = {
     overall_height_in: string | null;
     diameter_in: string | null;
     net_weight_lbs: string | null;
+    seat_height_in: string | null;
+    back_height_in: string | null;
+    arm_height_in: string | null;
+    sit_height: string | null;
+    back_height: string | null;
     operator_locked_fields: string[];
   };
   shipProfile: {
@@ -454,6 +468,15 @@ export function buildFamilyVariantRowPayloads(
       ? Math.round(seedWeight * ((newW * newD) / (seedW * seedD)))
       : null;
   const height = input.heightIn && input.heightIn > 0 ? input.heightIn : (seed.fgc?.overallHeightIn ?? null);
+  // Inherit SH / BH fabrication specs from seed (Counter/Bar modes override SH).
+  const seatHeight =
+    input.configMode === "counter"
+      ? 24
+      : input.configMode === "bar"
+        ? 30
+        : (seed.fgc?.seatHeightIn ?? null);
+  const backHeight = seed.fgc?.backHeightIn ?? null;
+  const armHeight = seed.fgc?.armHeightIn ?? null;
 
   const freight = deriveFreightFromBuildDims({
     overallWidthIn: newW,
@@ -512,6 +535,11 @@ export function buildFamilyVariantRowPayloads(
         overall_height_in: numStr(height),
         diameter_in: numStr(input.diameterIn),
         net_weight_lbs: numStr(netWeight),
+        seat_height_in: numStr(seatHeight),
+        back_height_in: numStr(backHeight),
+        arm_height_in: numStr(armHeight),
+        sit_height: fmtText(seatHeight),
+        back_height: fmtText(backHeight),
         operator_locked_fields: LOCKED_FIELDS,
       },
       shipProfile: {

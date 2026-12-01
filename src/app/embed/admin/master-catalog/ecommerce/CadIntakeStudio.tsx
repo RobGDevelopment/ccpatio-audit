@@ -19,15 +19,23 @@ import {
 } from "./cad-intake-actions";
 import {
   FILENAME_HELPER_ADDON_CATS,
+  FILENAME_HELPER_BACK_HEIGHTS,
   FILENAME_HELPER_COLLECTIONS,
   FILENAME_HELPER_PRODUCT_TYPES,
+  FILENAME_HELPER_SEAT_HEIGHTS,
   FILENAME_HELPER_SPECS,
   VALID_FILENAME_EXAMPLES,
   buildHelperFilename,
+  helperBuildSpecsSummary,
   parseSketchUpFilename,
   type SketchUpAssetKind,
   type SketchUpCadExtension,
 } from "@/server/ecommerce/sketchup-filename-minter";
+import {
+  ADDON_WORKFLOW_LABEL,
+  FINISH_WORKFLOW_LABEL,
+  PILLOW_OPTIONS,
+} from "@/server/ecommerce/portal-build-specs";
 
 type Props = {
   onToast?: (msg: string, tone?: "ok" | "err") => void;
@@ -42,7 +50,11 @@ export default function CadIntakeStudio({ onToast }: Props) {
   const [addonName, setAddonName] = useState("SQB");
   const [widthIn, setWidthIn] = useState(72);
   const [depthIn, setDepthIn] = useState(34);
-  const [spec, setSpec] = useState("");
+  const [spec, setSpec] = useState("N/A");
+  const [seatHeightCode, setSeatHeightCode] = useState("N/A");
+  const [backHeightCode, setBackHeightCode] = useState("N/A");
+  const [pillowCode, setPillowCode] = useState("N/A");
+  const [orientationCode, setOrientationCode] = useState("N/A");
   const [extension, setExtension] = useState<SketchUpCadExtension>("glb");
   const [copied, setCopied] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -221,10 +233,11 @@ export default function CadIntakeStudio({ onToast }: Props) {
         <h3 className="text-sm font-semibold text-slate-900">Filename Helper / Builder</h3>
         <p className="mt-1 text-[11px] text-slate-600">
           Pick Collection → Type → Dimensions → Spec, then 1-click copy the exact
-          export name SketchUp should use.
+          export name SketchUp should use. Finish materials and Storefront Add-Ons
+          use separate workflows — do not mix FAB/PWD/DKT with ADDON- names.
         </p>
 
-        <div className="mt-3 flex flex-wrap gap-2">
+        <div className="mt-3 flex flex-wrap gap-2" data-testid="cad-helper-kind-toggle">
           <button
             type="button"
             data-testid="cad-helper-kind-product"
@@ -235,7 +248,7 @@ export default function CadIntakeStudio({ onToast }: Props) {
                 : "border-slate-300 bg-white text-slate-700"
             }`}
           >
-            Finished good (FIN-)
+            {FINISH_WORKFLOW_LABEL} · Finished good (FIN-)
           </button>
           <button
             type="button"
@@ -247,7 +260,7 @@ export default function CadIntakeStudio({ onToast }: Props) {
                 : "border-slate-300 bg-white text-slate-700"
             }`}
           >
-            Add-on (ADDON-)
+            {ADDON_WORKFLOW_LABEL} (ADDON-)
           </button>
         </div>
 
@@ -340,20 +353,72 @@ export default function CadIntakeStudio({ onToast }: Props) {
             />
           </label>
           <label className="text-[11px] font-medium text-slate-700">
-            Spec
+            Orientation / height tier
             <select
               data-testid="cad-helper-spec"
               className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2 py-2 text-xs"
               value={spec}
-              onChange={(e) => setSpec(e.target.value)}
+              onChange={(e) => {
+                setSpec(e.target.value);
+                setOrientationCode(e.target.value === "LS" || e.target.value === "RS" ? e.target.value : "N/A");
+              }}
             >
               {FILENAME_HELPER_SPECS.map((s) => (
-                <option key={s.code || "none"} value={s.code}>
+                <option key={s.code || "na"} value={s.code}>
                   {s.label}
                 </option>
               ))}
             </select>
           </label>
+          {assetKind === "product" ? (
+            <>
+              <label className="text-[11px] font-medium text-slate-700">
+                Seat Height (SH)
+                <select
+                  data-testid="cad-helper-seat-height"
+                  className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2 py-2 text-xs"
+                  value={seatHeightCode}
+                  onChange={(e) => setSeatHeightCode(e.target.value)}
+                >
+                  {FILENAME_HELPER_SEAT_HEIGHTS.map((s) => (
+                    <option key={s.code} value={s.code}>
+                      {s.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="text-[11px] font-medium text-slate-700">
+                Back Height (BH)
+                <select
+                  data-testid="cad-helper-back-height"
+                  className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2 py-2 text-xs"
+                  value={backHeightCode}
+                  onChange={(e) => setBackHeightCode(e.target.value)}
+                >
+                  {FILENAME_HELPER_BACK_HEIGHTS.map((s) => (
+                    <option key={s.code} value={s.code}>
+                      {s.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="text-[11px] font-medium text-slate-700">
+                Pillow
+                <select
+                  data-testid="cad-helper-pillow"
+                  className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2 py-2 text-xs"
+                  value={pillowCode}
+                  onChange={(e) => setPillowCode(e.target.value)}
+                >
+                  {PILLOW_OPTIONS.map((s) => (
+                    <option key={s.value} value={s.value}>
+                      {s.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </>
+          ) : null}
           <label className="text-[11px] font-medium text-slate-700">
             Extension
             <select
@@ -367,6 +432,29 @@ export default function CadIntakeStudio({ onToast }: Props) {
             </select>
           </label>
         </div>
+
+        <p
+          className="mt-3 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-[11px] text-slate-700"
+          data-testid="cad-helper-build-specs"
+        >
+          Katana build specs:{" "}
+          <span className="font-semibold text-slate-900">
+            {helperBuildSpecsSummary({
+              seatHeightCode,
+              backHeightCode,
+              widthIn,
+              depthIn,
+            })}
+          </span>
+          {orientationCode !== "N/A" ? (
+            <span className="ml-2">· Orient {orientationCode}</span>
+          ) : (
+            <span className="ml-2">· Orient N/A</span>
+          )}
+          {assetKind === "product" ? (
+            <span className="ml-2">· Pillow {pillowCode}</span>
+          ) : null}
+        </p>
 
         <div className="mt-4 flex flex-wrap items-center gap-2">
           <code

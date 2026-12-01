@@ -340,7 +340,10 @@ export default function NewStorefrontProductModal({
                                   row.id === v.id
                                     ? {
                                         ...row,
-                                        facing: e.target.value as "LS" | "RS",
+                                        facing:
+                                          e.target.value === "N/A"
+                                            ? "standard"
+                                            : (e.target.value as "LS" | "RS"),
                                       }
                                     : row,
                                 ),
@@ -348,6 +351,7 @@ export default function NewStorefrontProductModal({
                             }
                             className="h-8 rounded border border-slate-300 bg-white px-2 text-[11px] text-slate-900"
                           >
+                            <option value="N/A">N/A — not handed</option>
                             <option value="LS">Left-Side (-LS)</option>
                             <option value="RS">Right-Side (-RS)</option>
                           </select>
@@ -362,7 +366,10 @@ export default function NewStorefrontProductModal({
                                   row.id === v.id
                                     ? {
                                         ...row,
-                                        armStyle: e.target.value as MintArmStyle,
+                                        armStyle:
+                                          e.target.value === "N/A"
+                                            ? null
+                                            : (e.target.value as MintArmStyle),
                                       }
                                     : row,
                                 ),
@@ -370,6 +377,7 @@ export default function NewStorefrontProductModal({
                             }
                             className="h-8 rounded border border-slate-300 bg-white px-2 text-[11px] text-slate-900"
                           >
+                            <option value="N/A">N/A — no arm / add-on</option>
                             <option value="armless">Armless</option>
                             <option value="with_arms">With Arms</option>
                           </select>
@@ -392,35 +400,81 @@ export default function NewStorefrontProductModal({
                           ["lengthIn", "W"],
                           ["depthIn", "D"],
                           ["heightIn", "H"],
+                          ["seatHeightIn", "SH"],
+                          ["backHeightIn", "BH"],
                           ["netWeightLbs", "lbs"],
                           ["aluminumMsrp", "MSRP"],
                         ] as const
-                      ).map(([key, label]) => (
-                        <label
-                          key={key}
-                          className="text-[9px] font-semibold uppercase tracking-wide text-slate-700"
-                        >
-                          {label}
-                          <input
-                            inputMode="decimal"
-                            value={v[key] ?? ""}
-                            onChange={(e) => {
-                              const n = Number(e.target.value);
-                              setVariations((prev) =>
-                                prev.map((row) =>
-                                  row.id === v.id
-                                    ? {
-                                        ...row,
-                                        [key]: Number.isFinite(n) ? n : null,
-                                      }
-                                    : row,
-                                ),
-                              );
-                            }}
-                            className="mt-0.5 block h-8 w-16 rounded border border-slate-300 bg-white px-1 text-center font-mono text-[11px] text-slate-900 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
-                          />
-                        </label>
-                      ))}
+                      ).map(([key, label]) => {
+                        const isHeightSpec = key === "seatHeightIn" || key === "backHeightIn";
+                        const raw = v[key];
+                        const isNa = isHeightSpec && (raw == null || Number(raw) <= 0);
+                        return (
+                          <label
+                            key={key}
+                            className="text-[9px] font-semibold uppercase tracking-wide text-slate-700"
+                            data-testid={
+                              isHeightSpec ? `mint-variation-${label.toLowerCase()}-${idx}` : undefined
+                            }
+                          >
+                            {label}
+                            {isHeightSpec ? (
+                              <select
+                                value={isNa ? "N/A" : String(raw)}
+                                onChange={(e) => {
+                                  const next =
+                                    e.target.value === "N/A"
+                                      ? null
+                                      : Number(e.target.value);
+                                  setVariations((prev) =>
+                                    prev.map((row) =>
+                                      row.id === v.id
+                                        ? {
+                                            ...row,
+                                            [key]:
+                                              next != null && Number.isFinite(next)
+                                                ? next
+                                                : null,
+                                          }
+                                        : row,
+                                    ),
+                                  );
+                                }}
+                                className="mt-0.5 block h-8 w-[4.5rem] rounded border border-slate-300 bg-white px-1 text-center font-mono text-[11px] text-slate-900"
+                              >
+                                <option value="N/A">N/A</option>
+                                {(key === "seatHeightIn"
+                                  ? [16, 17, 18, 24, 30]
+                                  : [12, 24, 27, 31, 34]
+                                ).map((n) => (
+                                  <option key={n} value={String(n)}>
+                                    {n}&quot;
+                                  </option>
+                                ))}
+                              </select>
+                            ) : (
+                              <input
+                                inputMode="decimal"
+                                value={v[key] ?? ""}
+                                onChange={(e) => {
+                                  const n = Number(e.target.value);
+                                  setVariations((prev) =>
+                                    prev.map((row) =>
+                                      row.id === v.id
+                                        ? {
+                                            ...row,
+                                            [key]: Number.isFinite(n) ? n : null,
+                                          }
+                                        : row,
+                                    ),
+                                  );
+                                }}
+                                className="mt-0.5 block h-8 w-16 rounded border border-slate-300 bg-white px-1 text-center font-mono text-[11px] text-slate-900 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                              />
+                            )}
+                          </label>
+                        );
+                      })}
                     </div>
                   </div>
                 );

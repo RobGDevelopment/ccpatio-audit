@@ -127,6 +127,8 @@ export const finished_goods_catalog = pgTable("finished_goods_catalog", {
   height: text("height"),
   arm_height: text("arm_height"),
   sit_height: text("sit_height"),
+  /** Legacy text mirror for Back Height (BH); numeric SSOT is back_height_in. */
+  back_height: text("back_height"),
   weight: text("weight"),
   description: text("description"),
   image_url: text("image_url"),
@@ -137,8 +139,8 @@ export const finished_goods_catalog = pgTable("finished_goods_catalog", {
   seo_description: text("seo_description"),
   /**
    * PIM fields explicitly marked Not Applicable (e.g. arm_height on a table).
-   * Values are DataHealthField keys: msrp | length | depth | height |
-   * arm_height | sit_height | image
+   * Keys: msrp | length | depth | height | arm_height | sit_height | seat_height |
+   * back_height | table_height | pillow | orientation | arm_style | addon_arm | image
    */
   na_fields: jsonb("na_fields").$type<string[]>().notNull().default([]),
   is_web_visible: boolean("is_web_visible").default(false),

@@ -330,6 +330,8 @@ export type PortalEmptyStateCopy = {
   body: string;
   cta: PortalEmptyCta;
   ctaLabel: string;
+  /** Active filter chips for zero-result progressive disclosure. */
+  filterChips?: Array<{ id: string; label: string; count: number | null }>;
 };
 
 /**
@@ -339,6 +341,7 @@ export type PortalEmptyStateCopy = {
 export function catalogProductsEmptyState(input: {
   hasActiveFilters: boolean;
   listingsLoadedCount: number;
+  filterChips?: Array<{ id: string; label: string; count: number | null }>;
 }): PortalEmptyStateCopy {
   if (input.hasActiveFilters) {
     return {
@@ -346,6 +349,7 @@ export function catalogProductsEmptyState(input: {
       body: "A product type, readiness, shape, or search filter is active. Clear filters to see the full catalog again.",
       cta: "clear_filters",
       ctaLabel: "Clear filters",
+      filterChips: input.filterChips ?? [],
     };
   }
   if (input.listingsLoadedCount === 0) {
@@ -363,6 +367,10 @@ export function catalogProductsEmptyState(input: {
     ctaLabel: "Open Sync & Health",
   };
 }
+
+/** Catalog sub-nav: Finishes stay separate from Storefront Add-Ons. */
+export const CATALOG_FINISH_NAV_LABEL = "Finishes";
+export const CATALOG_ADDON_NAV_LABEL = "Storefront Add-Ons";
 
 export function workspaceViewFromPortalTab(
   tab: "products" | "finishes" | "intake" | "needs_review" | "sync",

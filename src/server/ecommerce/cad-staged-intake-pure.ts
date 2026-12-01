@@ -3,6 +3,12 @@
  * No DB / network / ledger-mode I/O. Hub SSOT prices are never in the promote patch.
  */
 
+import {
+  buildKatanaBuildSpecs,
+  enrichBomWithBuildSpecs,
+  type KatanaBuildSpecs,
+} from "@/server/ecommerce/portal-build-specs";
+
 export type CadVisualStatus = "pending" | "approved" | "rejected";
 export type CadBomStatus = "pending" | "approved" | "rejected";
 export type CadAssetKind = "product" | "addon";
@@ -262,6 +268,31 @@ export function planBomApprovalUndo(beforeBomStatus: CadBomStatus): {
   return {
     bomStatus: beforeBomStatus === "approved" ? "approved" : "pending",
     touchesPricing: false,
+  };
+}
+
+/**
+ * Attach unambiguous SH / BH / W×D×H fabrication specs onto staged BOM JSON
+ * before Katana MRP recipe promotion. Never injects pricing keys.
+ */
+export function attachBuildSpecsToBom(input: {
+  bom: Record<string, unknown> | null | undefined;
+  widthIn?: number | null;
+  depthIn?: number | null;
+  heightIn?: number | null;
+  seatHeightIn?: number | null;
+  backHeightIn?: number | null;
+  armHeightIn?: number | null;
+  tableHeightIn?: number | null;
+  naFields?: readonly string[] | null;
+  orientation?: string | null;
+  pillow?: string | null;
+  armStyle?: string | null;
+}): { bom: Record<string, unknown>; specs: KatanaBuildSpecs } {
+  const specs = buildKatanaBuildSpecs(input);
+  return {
+    bom: enrichBomWithBuildSpecs(input.bom, specs),
+    specs,
   };
 }
 

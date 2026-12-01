@@ -245,6 +245,7 @@ export function mirrorBuildDimsToFgcText(build: Partial<{
   depth?: string;
   height?: string;
   sit_height?: string;
+  back_height?: string;
   arm_height?: string;
   weight?: string;
 } {
@@ -257,6 +258,8 @@ export function mirrorBuildDimsToFgcText(build: Partial<{
   if (h) out.height = h;
   const sh = formatFgcTextDim(build.seatHeightIn);
   if (sh) out.sit_height = sh;
+  const bh = formatFgcTextDim(build.backHeightIn);
+  if (bh) out.back_height = bh;
   const ah = formatFgcTextDim(build.armHeightIn);
   if (ah) out.arm_height = ah;
   const wt = build.netWeightLbs;

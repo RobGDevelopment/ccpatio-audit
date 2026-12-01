@@ -902,11 +902,21 @@ export function Phase1FlatGrid({
                     >
                       {launchPhaseLabel(row.launchPhase)}
                     </button>
-                    <HubWooRowSyncControls
-                      globalSku={row.globalSku}
-                      onToast={onToast}
-                      compact
-                    />
+                    <details
+                      className="w-full"
+                      data-testid={`phase1-row-advanced-${row.globalSku}`}
+                    >
+                      <summary className="cursor-pointer text-[10px] font-semibold text-slate-600">
+                        Advanced / Hub vs Woo
+                      </summary>
+                      <div className="mt-1">
+                        <HubWooRowSyncControls
+                          globalSku={row.globalSku}
+                          onToast={onToast}
+                          compact
+                        />
+                      </div>
+                    </details>
                   </div>
                 </td>
               </tr>
@@ -920,6 +930,7 @@ export function Phase1FlatGrid({
 
 /**
  * Hub add-on create / remove / assign panel for Mia & CC Patio ops.
+ * Distinct from Finish FAB/PWD/DKT workflows — pillows/covers/upgrades only.
  * Every mutation is audited via ecommerce/actions.ts → portal_audit_log.
  */
 export function Phase1AddonsManager({
@@ -997,8 +1008,9 @@ export function Phase1AddonsManager({
             Storefront Add-Ons — Create / Edit / Remove / Assign
           </h3>
           <p className="mt-0.5 text-[11px] text-slate-600">
-            Only Hub-assigned add-ons are pushed to WooCommerce (`_ccpatio_addons_exclusive`).
-            Edit image + 3D URLs here; every change is undoable in Activity Log.
+            Separate from Finishes (FAB / PWD / DKT). Only Hub-assigned add-ons
+            push to WooCommerce (`_ccpatio_addons_exclusive`). Edit image + 3D
+            URLs here; every change is undoable in Activity Log.
           </p>
         </div>
         <div className="flex gap-2">
