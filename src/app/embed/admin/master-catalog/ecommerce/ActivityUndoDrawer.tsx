@@ -35,11 +35,15 @@ type Props = {
   onToast: (msg: string) => void;
 };
 
+/** Always include Yardi (matches PrimeView (Yardi) server-side) + John + System. */
 const ACTOR_FILTERS = [
   { value: "all", label: "All Actors" },
+  { value: "System", label: "System" },
   { value: "Mia", label: "Mia" },
   { value: "Rob", label: "Rob" },
   { value: "Kian", label: "Kian" },
+  { value: "Yardi", label: "Yardi" },
+  { value: "John", label: "John" },
 ];
 
 const ACTION_TYPES = [
@@ -52,6 +56,7 @@ const ACTION_TYPES = [
   { value: "finish_saved", label: "Finish Saved" },
   { value: "finish_promoted", label: "Finish Promoted" },
   { value: "media_uploaded", label: "Media Uploaded" },
+  { value: "woo_harvest_applied", label: "Woo Harvest" },
   { value: "audit_undo_executed", label: "Undo Executed" },
 ];
 

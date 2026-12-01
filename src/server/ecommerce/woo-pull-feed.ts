@@ -1,7 +1,26 @@
 /**
  * SSOT bundle for GET /api/ecommerce/woo-pull-feed and the WP 1-click importer.
  * Built strictly from resolveFinishSSOT / resolveProductSSOT (+ family grouping).
+ *
+ * Direction is Hub → Woo only. Yardi store edits never flow back through this
+ * feed: ALU10 pricing floors, Katana links, freight dims, finish swatches, and
+ * `-PARENT` shell rules remain Hub-authoritative. Inbound Woo → Hub merges go
+ * through woo-harvest-catalog / woo-harvest-3d with fill-empty + audit undo.
  */
+
+/** Columns / payloads this feed emits from Hub SSOT (never inverted by Woo). */
+export const WOO_PULL_FEED_HUB_SSOT_KEYS = [
+  "aluminumMsrp",
+  "regularPrice",
+  "katanaVariantId",
+  "freight",
+  "acf_fabric_swatches_json",
+  "acf_powder_swatches_json",
+  "acf_dekton_swatches_json",
+  "parentSku",
+  "_ccpatio_glb_url",
+  "_ccpatio_usdz_url",
+] as const;
 
 import { asc, eq, isNull } from "drizzle-orm";
 import { getDb } from "@/server/db/client";

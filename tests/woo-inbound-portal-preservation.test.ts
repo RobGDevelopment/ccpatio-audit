@@ -2,6 +2,7 @@
  * WooCommerce → portal preservation guards.
  * Ensures Yardi store edits / harvest never clobber locked merchandising,
  * immutable SKUs, retired ADD-QDR-COR, freight/add-on state, or shipping SSOT.
+ * Also covers Activity Log actor filters (Yardi / John) + harvest preview diffs.
  */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -30,6 +31,17 @@ import {
   WOO_INBOUND_PORTAL_OWNED_FIELDS,
 } from "@/server/ecommerce/portal-merchandising";
 import {
+  matchesPortalActorFilter,
+  PORTAL_AUDIT_ACTOR_FILTERS,
+  resolvePortalActorLabel,
+} from "@/server/ecommerce/portal-audit-log";
+import {
+  buildParentVariantPreviewDiff,
+  extractWooSwatchPreviewMeta,
+  WOO_HARVEST_SSOT_DENYLIST,
+} from "@/server/ecommerce/woo-harvest-catalog";
+import { WOO_PULL_FEED_HUB_SSOT_KEYS } from "@/server/ecommerce/woo-pull-feed";
+import {
   isParentShellSku,
   wooParentContainerSku,
 } from "@/server/woocommerce/woo-catalog-sync";
@@ -39,6 +51,7 @@ import {
   LTL_PALLET_MAX_LENGTH_IN,
   LTL_PALLET_MAX_WIDTH_IN,
 } from "@/server/shipping/woo-checkout-quote";
+import type { ProductHit } from "@/server/ecommerce/woo-store-provisioner";
 
 const ROOT = process.cwd();
 
@@ -269,9 +282,15 @@ describe("wiring · harvest + pull-feed + webhook source gate", () => {
     expect(harvest).toContain("isOperatorFieldLocked");
     expect(harvest).toContain("canHarvestListingField");
     expect(harvest).toContain("fillEmptyOnly: true");
+    expect(harvest).toContain("buildParentVariantPreviewDiff");
+    expect(harvest).toContain("extractWooSwatchPreviewMeta");
+    expect(harvest).toContain("model_3d_glb_url");
+    expect(harvest).toContain("writePortalAuditEntry");
 
     const harvest3d = read("src/server/ecommerce/woo-harvest-3d.ts");
     expect(harvest3d).toContain("isOperatorFieldLocked");
+    expect(harvest3d).toContain("writePortalAuditEntry");
+    expect(harvest3d).toContain("woo_harvest_applied");
   });
 
   it("pull-feed sanitizes assigned addons and excludes -PARENT shells", () => {
@@ -281,6 +300,14 @@ describe("wiring · harvest + pull-feed + webhook source gate", () => {
     expect(feed).toContain("isParentShellSku");
     expect(feed).toContain("_ccpatio_subheader_text");
     expect(feed).toContain("_ccpatio_documents_json");
+    expect(WOO_PULL_FEED_HUB_SSOT_KEYS).toEqual(
+      expect.arrayContaining([
+        "aluminumMsrp",
+        "freight",
+        "acf_fabric_swatches_json",
+        "parentSku",
+      ]),
+    );
   });
 
   it("order webhook keeps x-wc-webhook-source host alignment", () => {
@@ -288,5 +315,116 @@ describe("wiring · harvest + pull-feed + webhook source gate", () => {
     expect(route).toContain("x-wc-webhook-source");
     expect(route).toContain("normalizeWooHostname");
     expect(route).toContain("woo-webhook-source-mismatch");
+  });
+});
+
+describe("Yardi merge · parent/variant + swatch preview + SSOT denylist", () => {
+  it("never allows harvest to target ALU10 / Katana / freight / SKU / swatch SSOT fields", () => {
+    expect(WOO_HARVEST_SSOT_DENYLIST).toEqual(
+      expect.arrayContaining([
+        "aluminum_msrp",
+        "katana_variant_id",
+        "parentSku",
+        "freight_weight_lb",
+        "acf_fabric_swatches_json",
+      ]),
+    );
+    const harvest = read("src/server/ecommerce/woo-harvest-catalog.ts");
+    for (const field of [
+      "aluminum_msrp",
+      "katana_variant_id",
+      "freight_weight_lb",
+    ]) {
+      // Apply path must not `.set({ aluminum_msrp` etc.
+      expect(harvest).not.toMatch(
+        new RegExp(`\\.set\\(\\{[^}]*\\b${field}\\b`),
+      );
+    }
+  });
+
+  it("surfaces Woo variation re-parenting as skipped Hub-SSOT preview diff", () => {
+    const woo = {
+      id: 501,
+      sku: "FIN-BRV-OTT-34X34",
+      status: "publish",
+      type: "variation",
+      parent_id: 42,
+      name: "Bravada Ottoman 34",
+      meta_data: [],
+    } satisfies ProductHit;
+    const diff = buildParentVariantPreviewDiff({
+      sku: "FIN-BRV-OTT-34X34",
+      woo,
+      confidence: 1,
+      reason: "exact_sku",
+    });
+    expect(diff).not.toBeNull();
+    expect(diff!.field).toBe("woo_parent_variant_relationship");
+    expect(diff!.action).toBe("skipped_hub_has_value");
+    expect(diff!.before).toEqual(
+      expect.objectContaining({
+        hubParentSku: "FIN-BRV-OTT-34X34-PARENT",
+      }),
+    );
+    expect(diff!.after).toEqual(
+      expect.objectContaining({ wooParentId: 42, wooType: "variation" }),
+    );
+  });
+
+  it("extracts Woo/Yardi swatch meta for dry-run without applying Hub finish SSOT", () => {
+    const woo = {
+      id: 9,
+      sku: "FIN-BRV-SWV-CHAIR",
+      status: "publish",
+      type: "simple",
+      parent_id: 0,
+      name: "Bravada Swivel",
+      meta_data: [
+        { key: "_w3d_swatch_material", value: "Cushion" },
+        { key: "acf_fabric_swatches_json", value: '[{"label":"Canvas"}]' },
+        { key: "unrelated", value: "x" },
+      ],
+    } satisfies ProductHit;
+    const meta = extractWooSwatchPreviewMeta(woo);
+    expect(meta).toEqual(
+      expect.objectContaining({
+        _w3d_swatch_material: "Cushion",
+        acf_fabric_swatches_json: '[{"label":"Canvas"}]',
+      }),
+    );
+    expect(meta).not.toHaveProperty("unrelated");
+  });
+});
+
+describe("Activity Log actors · Yardi + John filter", () => {
+  it("dropdown always lists System, Yardi, and John", () => {
+    const values = PORTAL_AUDIT_ACTOR_FILTERS.map((f) => f.value);
+    expect(values).toEqual(
+      expect.arrayContaining(["all", "System", "Yardi", "John", "Mia", "Rob", "Kian"]),
+    );
+    const drawer = read(
+      "src/app/embed/admin/master-catalog/ecommerce/ActivityUndoDrawer.tsx",
+    );
+    expect(drawer).toContain('{ value: "Yardi", label: "Yardi" }');
+    expect(drawer).toContain('{ value: "John", label: "John" }');
+    expect(drawer).toContain('{ value: "System", label: "System" }');
+  });
+
+  it("Yardi filter matches both Yardi and PrimeView (Yardi)", () => {
+    expect(matchesPortalActorFilter("Yardi", "Yardi")).toBe(true);
+    expect(matchesPortalActorFilter("PrimeView (Yardi)", "Yardi")).toBe(true);
+    expect(matchesPortalActorFilter("Mia", "Yardi")).toBe(false);
+    expect(resolvePortalActorLabel("yardi@primeview.com", "Yardi")).toBe(
+      "PrimeView (Yardi)",
+    );
+  });
+
+  it("John filter matches John and PrimeView (John) / john@", () => {
+    expect(matchesPortalActorFilter("John", "John")).toBe(true);
+    expect(matchesPortalActorFilter("PrimeView (John)", "John")).toBe(true);
+    expect(
+      matchesPortalActorFilter("PrimeView (john@primeview.com)", "John"),
+    ).toBe(true);
+    expect(matchesPortalActorFilter("Kian", "John")).toBe(false);
   });
 });

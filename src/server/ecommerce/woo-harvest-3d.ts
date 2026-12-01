@@ -4,15 +4,22 @@
  * - Photos: finished_goods_catalog.image_url (the showroom / portal image SSOT), empty
  *   unlocked field only, matched through the FIN-* listing's global_sku.
  * Non-destructive: never overwrites locked/non-empty Hub values.
+ * Never touches Hub SSOT pricing floors (ALU10), Katana links, freight dims, or SKUs.
  *
  * Strike M1: generalized field-group harvest (Copy + Gallery + 3D + Slugs) lives in
  * `woo-harvest-catalog.ts` and re-uses `runWooHarvest3d` for the 3D/hero path.
+ * Apply writes undoable portal_audit_log rows (before/after) attributable to the
+ * import actor (Yardi / PrimeView (Yardi) / System / …).
  */
 
 import { and, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import { getDb } from "@/server/db/client";
 import { ecommerce_listings, finished_goods_catalog } from "@/server/db/schema";
 import { isOperatorFieldLocked } from "@/server/ecommerce/portal-merchandising";
+import {
+  writePortalAuditEntry,
+  type PortalAuditActor,
+} from "@/server/ecommerce/portal-audit-log";
 import {
   extractWp3dMeta,
   parseProducts,
@@ -327,10 +334,19 @@ export async function createHarvestWooFetch(): Promise<WooProvisionFetch> {
 }
 
 export async function runWooHarvest3d(
-  input: { mode: Harvest3dMode },
+  input: {
+    mode: Harvest3dMode;
+    actor?: PortalAuditActor;
+    batchId?: string | null;
+  },
   deps: Harvest3dDeps = {},
 ): Promise<Harvest3dResult> {
   const mode: Harvest3dMode = input.mode === "apply" ? "apply" : "dry_run";
+  const actor: PortalAuditActor = input.actor ?? {
+    email: "system@ccpatio.com",
+    label: "System",
+  };
+  const batchId = input.batchId ?? null;
   const errors: string[] = [];
   const hits: Harvest3dHit[] = [];
   const fetchFn = deps.fetch ?? (await createHarvestWooFetch());
@@ -509,10 +525,29 @@ export async function runWooHarvest3d(
     }
 
     try {
+      const beforeState = {
+        model_3d_glb_url: listing.model_3d_glb_url,
+        model_3d_usdz_url: listing.model_3d_usdz_url,
+      };
+      const afterState = {
+        model_3d_glb_url: wantGlb ? cand.glbUrl : listing.model_3d_glb_url,
+        model_3d_usdz_url: wantUsdz ? cand.usdzUrl : listing.model_3d_usdz_url,
+      };
       await updateListing({
         id: listing.id,
         glbUrl: wantGlb ? cand.glbUrl : undefined,
         usdzUrl: wantUsdz ? cand.usdzUrl : undefined,
+      });
+      await writePortalAuditEntry({
+        actor,
+        actionType: "woo_harvest_applied",
+        entityType: "product",
+        entityId: listing.id,
+        entitySku: listing.global_sku,
+        summary: `Harvested 3D model URLs for ${listing.global_sku}`,
+        beforeState,
+        afterState,
+        batchId,
       });
       updated += 1;
       hits.push({
@@ -573,6 +608,17 @@ export async function runWooHarvest3d(
         imageUrl: cand.imageUrl,
       });
       if (wrote) {
+        await writePortalAuditEntry({
+          actor,
+          actionType: "woo_harvest_applied",
+          entityType: "product",
+          entityId: listing.id,
+          entitySku: listing.global_sku,
+          summary: `Harvested hero image for ${listing.global_sku}`,
+          beforeState: { image_url: listing.catalog_image_url ?? null },
+          afterState: { image_url: cand.imageUrl },
+          batchId,
+        });
         imagesUpdated += 1;
         imageHits.push({ ...base, action: "updated" });
       } else {

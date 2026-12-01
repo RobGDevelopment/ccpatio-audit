@@ -1,89 +1,59 @@
 {
-  "phase_id": "expansion-discovery-certify",
+  "phase_id": "woo-yardi-merge-and-actor-filter",
   "base_ref": "HEAD",
-  "blast_radius": 12,
+  "blast_radius": 7,
   "counts": {
-    "files": 12,
-    "tracked": 12,
+    "files": 7,
+    "tracked": 7,
     "untracked": 0,
-    "insertions": 360,
-    "deletions": 49
+    "insertions": 478,
+    "deletions": 37
   },
   "files": [
     {
       "status": "M",
       "path": ".cursor/phase.lock",
-      "insertions": 15,
-      "deletions": 11
+      "insertions": 11,
+      "deletions": 15
     },
     {
       "status": "M",
-      "path": "BUILD_PLAN.md",
-      "insertions": 31,
-      "deletions": 23
+      "path": "src/app/embed/admin/master-catalog/ecommerce/ActivityUndoDrawer.tsx",
+      "insertions": 5,
+      "deletions": 0
     },
     {
       "status": "M",
-      "path": "PROJECT_STATE.md",
-      "insertions": 8,
-      "deletions": 3
+      "path": "src/server/ecommerce/portal-audit-log.ts",
+      "insertions": 89,
+      "deletions": 20
     },
     {
       "status": "M",
-      "path": "src/app/embed/admin/master-catalog/ecommerce/Phase1PortalViews.tsx",
-      "insertions": 27,
+      "path": "src/server/ecommerce/woo-harvest-3d.ts",
+      "insertions": 47,
       "deletions": 1
     },
     {
       "status": "M",
-      "path": "src/app/embed/order-desk/OrderDeskPortal.tsx",
-      "insertions": 121,
-      "deletions": 2
-    },
-    {
-      "status": "M",
-      "path": "src/app/embed/order-desk/page.tsx",
-      "insertions": 16,
-      "deletions": 0
-    },
-    {
-      "status": "M",
-      "path": "src/components/shipping/ShippingTaxjarConsole.tsx",
-      "insertions": 21,
+      "path": "src/server/ecommerce/woo-harvest-catalog.ts",
+      "insertions": 169,
       "deletions": 1
     },
     {
       "status": "M",
-      "path": "src/server/actions/inventory.ts",
-      "insertions": 25,
-      "deletions": 4
-    },
-    {
-      "status": "M",
-      "path": "src/server/actions/order-desk.ts",
-      "insertions": 34,
-      "deletions": 4
-    },
-    {
-      "status": "M",
-      "path": "src/server/actions/quote.ts",
-      "insertions": 6,
+      "path": "src/server/ecommerce/woo-pull-feed.ts",
+      "insertions": 19,
       "deletions": 0
     },
     {
       "status": "M",
-      "path": "src/server/quotes/load-order-desk.ts",
-      "insertions": 3,
-      "deletions": 0
-    },
-    {
-      "status": "M",
-      "path": "tests/embed-copy-guard.test.ts",
-      "insertions": 53,
+      "path": "tests/woo-inbound-portal-preservation.test.ts",
+      "insertions": 138,
       "deletions": 0
     }
   ],
   "untracked": [],
-  "file_list_sha256": "f9ef0756e3862dc89fdc96a1833e82301b5454d33c02e7c0ef8f366a27131c1b",
+  "file_list_sha256": "c88520fe0abe90be2b68b69d0c03ba5de656129b1ae94931cd381f178bd2def8",
   "notes": ""
 }

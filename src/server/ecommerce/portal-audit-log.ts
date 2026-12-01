@@ -20,9 +20,49 @@ export type PortalActorLabel =
   | "Rob"
   | "Mia"
   | "Kian"
+  | "Yardi"
+  | "John"
   | "PrimeView Partner"
   | "System"
   | "Executive";
+
+/** Activity Log & Undo dropdown — always includes Yardi + John + System. */
+export const PORTAL_AUDIT_ACTOR_FILTERS = [
+  { value: "all", label: "All Actors" },
+  { value: "System", label: "System" },
+  { value: "Mia", label: "Mia" },
+  { value: "Rob", label: "Rob" },
+  { value: "Kian", label: "Kian" },
+  { value: "Yardi", label: "Yardi" },
+  { value: "John", label: "John" },
+] as const;
+
+/**
+ * True when a stored `actor_label` matches the Activity Log filter value.
+ * `Yardi` matches both `Yardi` and `PrimeView (Yardi)`; `John` matches
+ * `John`, `PrimeView (John)`, and `PrimeView (john@…)`.
+ */
+export function matchesPortalActorFilter(
+  storedLabel: string | null | undefined,
+  filterValue: string | null | undefined,
+): boolean {
+  const filter = (filterValue ?? "").trim();
+  if (!filter || filter === "all") return true;
+  const label = (storedLabel ?? "").trim();
+  if (!label) return false;
+  if (filter === "Yardi") {
+    return /^yardi$/i.test(label) || /\byardi\b/i.test(label);
+  }
+  if (filter === "John") {
+    return (
+      /^john$/i.test(label) ||
+      /\(john\)/i.test(label) ||
+      /\bjohn@/i.test(label) ||
+      /^primeview \(john\b/i.test(label)
+    );
+  }
+  return label === filter;
+}
 
 export type PortalActionType =
   | "mia_resolution_applied"
@@ -106,6 +146,8 @@ export function resolvePortalActorLabel(
   if (/^rob\b/i.test(blob)) return "Rob";
   if (/^mia\b/i.test(blob)) return "Mia";
   if (/^kian\b/i.test(blob)) return "Kian";
+  if (/^yardi\b/i.test(blob)) return "Yardi";
+  if (/^john\b/i.test(blob)) return "John";
   if (/executive|superadmin/i.test(blob)) return "Executive";
   return cleanName || cleanEmail.split("@")[0] || "System";
 }
@@ -150,8 +192,26 @@ export async function listPortalAuditEntries(filters: PortalAuditListFilters = {
   const db = getDb();
   const limit = Math.min(Math.max(filters.limit ?? 100, 1), 500);
   const clauses = [];
-  if (filters.actorLabel && filters.actorLabel !== "all") {
-    clauses.push(eq(portal_audit_log.actor_label, filters.actorLabel));
+  const actorFilter = (filters.actorLabel ?? "").trim();
+  if (actorFilter && actorFilter !== "all") {
+    if (actorFilter === "Yardi") {
+      clauses.push(
+        or(
+          eq(portal_audit_log.actor_label, "Yardi"),
+          ilike(portal_audit_log.actor_label, "%Yardi%"),
+        )!,
+      );
+    } else if (actorFilter === "John") {
+      clauses.push(
+        or(
+          eq(portal_audit_log.actor_label, "John"),
+          ilike(portal_audit_log.actor_label, "%(John)%"),
+          ilike(portal_audit_log.actor_label, "%john@%"),
+        )!,
+      );
+    } else {
+      clauses.push(eq(portal_audit_log.actor_label, actorFilter));
+    }
   }
   if (filters.actionType && filters.actionType !== "all") {
     clauses.push(eq(portal_audit_log.action_type, filters.actionType));
@@ -165,29 +225,38 @@ export async function listPortalAuditEntries(filters: PortalAuditListFilters = {
       )!,
     );
   }
+  // Over-fetch slightly when Yardi/John alias filters are active, then exact-match
+  // in JS so "Bryan" etc. never leak through loose ILIKE.
+  const fetchLimit =
+    actorFilter === "Yardi" || actorFilter === "John"
+      ? Math.min(limit * 3, 500)
+      : limit;
   const rows = await db
     .select()
     .from(portal_audit_log)
     .where(clauses.length ? and(...clauses) : undefined)
     .orderBy(desc(portal_audit_log.created_at))
-    .limit(limit);
-  return rows.map((r) => ({
-    id: r.id,
-    createdAt: r.created_at.toISOString(),
-    actorEmail: r.actor_email,
-    actorLabel: r.actor_label,
-    actionType: r.action_type,
-    entityType: r.entity_type,
-    entityId: r.entity_id,
-    entitySku: r.entity_sku,
-    summary: r.summary,
-    beforeState: r.before_state,
-    afterState: r.after_state,
-    undoable: r.undoable && !r.reverted_at,
-    revertedAt: r.reverted_at?.toISOString() ?? null,
-    revertedBy: r.reverted_by,
-    batchId: r.batch_id ?? null,
-  }));
+    .limit(fetchLimit);
+  return rows
+    .filter((r) => matchesPortalActorFilter(r.actor_label, actorFilter || "all"))
+    .slice(0, limit)
+    .map((r) => ({
+      id: r.id,
+      createdAt: r.created_at.toISOString(),
+      actorEmail: r.actor_email,
+      actorLabel: r.actor_label,
+      actionType: r.action_type,
+      entityType: r.entity_type,
+      entityId: r.entity_id,
+      entitySku: r.entity_sku,
+      summary: r.summary,
+      beforeState: r.before_state,
+      afterState: r.after_state,
+      undoable: r.undoable && !r.reverted_at,
+      revertedAt: r.reverted_at?.toISOString() ?? null,
+      revertedBy: r.reverted_by,
+      batchId: r.batch_id ?? null,
+    }));
 }
 
 type ListingPatch = {

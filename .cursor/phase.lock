@@ -1,22 +1,18 @@
 {
-  "phase": "expansion-discovery-certify",
-  "phase_id": "expansion-discovery-certify",
+  "phase_id": "woo-yardi-merge-and-actor-filter",
+  "phase": "woo-yardi-merge-and-actor-filter",
   "status": "authorized",
+  "mode": "edit",
   "base_ref": "HEAD",
-  "target_test": "npx vitest run tests/embed-copy-guard.test.ts tests/operator-capabilities.test.ts tests/dae-weldment.test.ts tests/glb-weldment.test.ts",
-  "expected_blast_radius": 12,
+  "target_test": "npx vitest run tests/woo-inbound-portal-preservation.test.ts tests/woo-3d-asset-harvest.test.ts tests/metal-white-ux-undo-log-and-restore.test.ts",
+  "expected_blast_radius": 7,
   "allowed_files": [
     ".cursor/phase.lock",
-    "src/app/embed/order-desk/OrderDeskPortal.tsx",
-    "src/app/embed/order-desk/page.tsx",
-    "src/server/quotes/load-order-desk.ts",
-    "src/server/actions/order-desk.ts",
-    "src/server/actions/quote.ts",
-    "src/server/actions/inventory.ts",
-    "src/app/embed/admin/master-catalog/ecommerce/Phase1PortalViews.tsx",
-    "src/components/shipping/ShippingTaxjarConsole.tsx",
-    "BUILD_PLAN.md",
-    "PROJECT_STATE.md",
-    "tests/embed-copy-guard.test.ts"
+    "src/server/ecommerce/woo-harvest-catalog.ts",
+    "src/server/ecommerce/woo-harvest-3d.ts",
+    "src/server/ecommerce/woo-pull-feed.ts",
+    "src/server/ecommerce/portal-audit-log.ts",
+    "src/app/embed/admin/master-catalog/ecommerce/ActivityUndoDrawer.tsx",
+    "tests/woo-inbound-portal-preservation.test.ts"
   ]
 }

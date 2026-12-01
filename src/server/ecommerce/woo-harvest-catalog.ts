@@ -2,6 +2,11 @@
  * Generalized Woo → Hub catalog harvester (Strike M1).
  * Field groups: descriptions · hero+gallery · 3D · product URLs/slugs.
  * Fill-empty-only + portal_audit_log.batch_id for 1-click undo.
+ *
+ * Hub SSOT preserved on every inbound merge: never overwrite canonical SKUs,
+ * Katana links, ALU10 pricing floors, verified freight dims, or finish swatches.
+ * Parent ↔ variant restructures from Woo are surfaced in Preview Pull (Dry Run)
+ * as skipped/portal-owned so operators can inspect before Apply.
  */
 import { and, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import { getDb } from "@/server/db/client";
@@ -36,6 +41,30 @@ import {
   type ProductHit,
   type WooProvisionFetch,
 } from "@/server/ecommerce/woo-store-provisioner";
+import {
+  isParentShellSku,
+  wooParentContainerSku,
+} from "@/server/woocommerce/woo-catalog-sync";
+
+/** Fields that inbound Woo harvest must never write (Hub SSOT / identity). */
+export const WOO_HARVEST_SSOT_DENYLIST = [
+  "global_sku",
+  "sku",
+  "parentSku",
+  "parent_sku",
+  "woo_sku",
+  "katana_variant_id",
+  "katanaVariantId",
+  "aluminum_msrp",
+  "steel_msrp",
+  "freight_weight_lb",
+  "freight_length_in",
+  "freight_width_in",
+  "freight_height_in",
+  "acf_fabric_swatches_json",
+  "acf_powder_swatches_json",
+  "acf_dekton_swatches_json",
+] as const;
 
 export type HarvestFieldGroup =
   | "descriptions"
@@ -503,12 +532,79 @@ export async function runWooHarvestCatalog(input: {
         }
       }
     }
+
+    // Parent ↔ variant relationship preview (never applied — Hub SSOT).
+    const parentPreview = buildParentVariantPreviewDiff({
+      sku: listing.global_sku,
+      woo,
+      confidence: match.confidence,
+      reason: match.reason,
+    });
+    if (parentPreview) {
+      diffs.push(parentPreview);
+      skipped += 1;
+    }
+
+    // Finish / W3D swatch meta preview (Hub finish SSOT never overwritten).
+    const swatchMeta = extractWooSwatchPreviewMeta(woo);
+    if (swatchMeta) {
+      diffs.push({
+        sku: listing.global_sku,
+        field: "finish_swatches",
+        before: {
+          note: "Hub finish / ACF swatch SSOT preserved (pull-feed is authoritative)",
+        },
+        after: swatchMeta,
+        confidence: match.confidence,
+        reason: "preview_only_hub_ssot_swatches_preserved",
+        action: "skipped_hub_has_value",
+      });
+      skipped += 1;
+    }
   }
 
   let legacy3d: Harvest3dResult | undefined;
   if (fieldGroups.includes("models_3d") || fieldGroups.includes("gallery")) {
     try {
-      legacy3d = await runWooHarvest3d({ mode });
+      legacy3d = await runWooHarvest3d({ mode, actor, batchId });
+      // Fold 3D + hero image hits into diffs so Preview Pull surfaces them clearly.
+      for (const hit of legacy3d.hits) {
+        if (hit.action !== "would_update" && hit.action !== "updated") continue;
+        if (hit.glbUrl) {
+          diffs.push({
+            sku: hit.sku,
+            field: "model_3d_glb_url",
+            before: null,
+            after: hit.glbUrl,
+            confidence: 1,
+            reason: "woo_3d_harvest",
+            action: hit.action,
+          });
+        }
+        if (hit.usdzUrl) {
+          diffs.push({
+            sku: hit.sku,
+            field: "model_3d_usdz_url",
+            before: null,
+            after: hit.usdzUrl,
+            confidence: 1,
+            reason: "woo_3d_harvest",
+            action: hit.action,
+          });
+        }
+      }
+      for (const hit of legacy3d.imageHits) {
+        if (hit.action !== "would_update" && hit.action !== "updated") continue;
+        diffs.push({
+          sku: hit.sku,
+          field: "image_url",
+          before: null,
+          after: hit.imageUrl,
+          confidence: 1,
+          reason: "woo_image_harvest",
+          action: hit.action,
+        });
+      }
       if (mode === "dry_run") {
         wouldUpdate += (legacy3d.wouldUpdate ?? 0) + (legacy3d.imagesWouldUpdate ?? 0);
       } else {
@@ -543,4 +639,76 @@ function normalizeSlug(value: string | null | undefined): string {
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-|-$/g, "");
+}
+
+/** Read Yardi / ACF swatch-related meta keys without mutating Hub finish SSOT. */
+export function extractWooSwatchPreviewMeta(
+  product: ProductHit,
+): Record<string, string> | null {
+  const meta = Array.isArray(product.meta_data) ? product.meta_data : [];
+  const out: Record<string, string> = {};
+  for (const row of meta) {
+    if (!row || typeof row !== "object") continue;
+    const key = String((row as { key?: string }).key ?? "").trim();
+    if (!key) continue;
+    const lower = key.toLowerCase();
+    if (
+      !/swatch|fabric_swatches|powder_swatches|dekton_swatches|_w3d_swatch/i.test(
+        lower,
+      )
+    ) {
+      continue;
+    }
+    const raw = (row as { value?: unknown }).value;
+    const value =
+      typeof raw === "string"
+        ? raw.trim()
+        : raw == null
+          ? ""
+          : JSON.stringify(raw).slice(0, 240);
+    if (value) out[key] = value;
+  }
+  return Object.keys(out).length > 0 ? out : null;
+}
+
+/**
+ * Preview-only parent ↔ variant relationship from Woo (never applied).
+ * Hub keeps `-PARENT` / anchor SSOT; Yardi restructures show up in dry-run diffs.
+ */
+export function buildParentVariantPreviewDiff(input: {
+  sku: string;
+  woo: ProductHit;
+  confidence: number;
+  reason: string;
+}): HarvestCatalogDiff | null {
+  const woo = input.woo;
+  const isVariation =
+    String(woo.type ?? "").toLowerCase() === "variation" ||
+    (typeof woo.parent_id === "number" && woo.parent_id > 0);
+  const isVariableParent = String(woo.type ?? "").toLowerCase() === "variable";
+  if (!isVariation && !isVariableParent) return null;
+
+  const hubParentSku = wooParentContainerSku(input.sku, true);
+  const hubIsShell = isParentShellSku(input.sku);
+  return {
+    sku: input.sku,
+    field: "woo_parent_variant_relationship",
+    before: {
+      hubParentSku,
+      hubIsParentShell: hubIsShell,
+      note: "Hub SSOT parent/anchor preserved",
+    },
+    after: {
+      wooProductId: woo.id,
+      wooType: woo.type,
+      wooParentId: woo.parent_id ?? 0,
+      wooSku: woo.sku || null,
+      note: isVariation
+        ? "Woo variation under parent — Hub parent SKU not rewritten"
+        : "Woo variable parent — Hub -PARENT shell rules unchanged",
+    },
+    confidence: input.confidence,
+    reason: "preview_only_hub_ssot_parent_preserved",
+    action: "skipped_hub_has_value",
+  };
 }
