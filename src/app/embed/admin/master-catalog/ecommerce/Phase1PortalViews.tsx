@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Loader2 } from "lucide-react";
+import { Loader2, X } from "lucide-react";
 import {
   PHASE1_LAUNCH_BANNER,
   PHASE1_VIEW_LABELS,
@@ -50,15 +50,16 @@ import {
   launchPhaseLabel,
 } from "@/server/ecommerce/launch-phase";
 
-function formatDiffValue(v: string | number | null): string {
+/** Full, untruncated Hub/Woo field text for the discrepancy modal. */
+function formatDiffValueFull(v: string | number | null): string {
   if (v == null || v === "") return "—";
   if (typeof v === "number") return `$${v.toFixed(2)}`;
-  const s = String(v);
-  return s.length > 48 ? `${s.slice(0, 45)}…` : s;
+  return String(v);
 }
 
 /**
  * Per-row Hub vs Woo discrepancy + Sync This Item for live catalog calls.
+ * Opens a large full-text modal (not a row-constrained popup).
  */
 export function HubWooRowSyncControls({
   globalSku,
@@ -100,6 +101,8 @@ export function HubWooRowSyncControls({
     setOpen(true);
   }, [embedToken, globalSku, onToast]);
 
+  const closeModal = useCallback(() => setOpen(false), []);
+
   const runSync = useCallback(async () => {
     setSyncing(true);
     const res = await resolveAndSyncHubWooRowAction({
@@ -121,6 +124,9 @@ export function HubWooRowSyncControls({
   }, [choices, embedToken, globalSku, onToast]);
 
   const diffCount = discrepancy?.diffCount ?? 0;
+  const visibleFields =
+    discrepancy?.fields.filter((f) => f.differs || f.field === "aluminum_msrp") ??
+    [];
 
   return (
     <div className="relative flex flex-col items-stretch gap-1" data-testid={`hub-woo-diff-${globalSku}`}>
@@ -131,7 +137,7 @@ export function HubWooRowSyncControls({
           onClick={(e) => {
             e.stopPropagation();
             if (open) {
-              setOpen(false);
+              closeModal();
               return;
             }
             void loadPreview();
@@ -166,109 +172,180 @@ export function HubWooRowSyncControls({
       {open && discrepancy ? (
         <div
           data-testid={`hub-woo-diff-panel-${globalSku}`}
-          className="z-20 mt-1 w-[min(100vw-2rem,22rem)] rounded-xl border border-slate-200 bg-white p-2 shadow-lg"
-          onClick={(e) => e.stopPropagation()}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 p-3 sm:p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Hub vs Woo discrepancy for ${globalSku}`}
+          onClick={(e) => {
+            e.stopPropagation();
+            if (e.target === e.currentTarget) closeModal();
+          }}
         >
-          {!discrepancy.woo ? (
-            <p className="text-[11px] text-slate-600">
-              No matching Woo (`dev2`) product found for this SKU.
-            </p>
-          ) : (
-            <>
-              {discrepancy.priceConflict ? (
-                <p
-                  data-testid={`hub-woo-price-conflict-${globalSku}`}
-                  className="mb-2 rounded border border-amber-300 bg-amber-50 px-2 py-1 text-[10px] font-semibold text-amber-950"
-                >
-                  Price conflict — Hub SSOT preserved by default
-                  {discrepancy.priceConflictReason
-                    ? `: ${discrepancy.priceConflictReason}`
-                    : ""}
+          <div
+            className="flex max-h-[88vh] w-[95vw] max-w-6xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3 border-b border-slate-100 px-5 py-4">
+              <div className="min-w-0">
+                <h2 className="text-base font-semibold text-slate-900">
+                  Hub vs Woo — {globalSku}
+                </h2>
+                <p className="mt-1 text-[12px] text-slate-600">
+                  Full-text field comparison. Price defaults to Keep Hub (Hub SSOT).
+                  {" "}
+                  {diffCount} field{diffCount === 1 ? "" : "s"} differ.
                 </p>
-              ) : null}
-              <p className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-slate-500">
-                {diffCount} field{diffCount === 1 ? "" : "s"} differ
-              </p>
-              <ul className="max-h-56 space-y-2 overflow-auto">
-                {discrepancy.fields
-                  .filter((f) => f.differs || f.field === "aluminum_msrp")
-                  .map((f) => (
-                    <li
-                      key={f.field}
-                      data-testid={`hub-woo-field-${globalSku}-${f.field}`}
-                      className="rounded-lg border border-slate-100 bg-slate-50/80 p-1.5"
-                    >
-                      <div className="flex items-center justify-between gap-1">
-                        <span className="text-[10px] font-bold text-slate-800">
-                          {f.label}
-                          {f.ssotProtected ? (
-                            <span className="ml-1 rounded bg-rose-100 px-1 text-[9px] font-semibold text-rose-800">
-                              SSOT
-                            </span>
-                          ) : null}
-                        </span>
-                      </div>
-                      <p className="mt-0.5 font-mono text-[9px] text-slate-600">
-                        Hub: {formatDiffValue(f.hubValue)}
-                      </p>
-                      <p className="font-mono text-[9px] text-slate-600">
-                        Woo: {formatDiffValue(f.wooValue)}
-                      </p>
-                      {f.differs || f.field === "aluminum_msrp" ? (
-                        <div className="mt-1 flex gap-2">
-                          <label className="flex items-center gap-1 text-[10px] text-slate-800">
-                            <input
-                              type="radio"
-                              name={`choice-${globalSku}-${f.field}`}
-                              data-testid={`keep-hub-${globalSku}-${f.field}`}
-                              checked={(choices[f.field] ?? "keep_hub") === "keep_hub"}
-                              onChange={() =>
-                                setChoices((prev) => ({
-                                  ...prev,
-                                  [f.field]: "keep_hub",
-                                }))
-                              }
-                            />
-                            Keep Hub
-                          </label>
-                          <label
-                            className={`flex items-center gap-1 text-[10px] ${
-                              f.acceptAllowed
-                                ? "text-slate-800"
-                                : "text-slate-400"
-                            }`}
-                          >
-                            <input
-                              type="radio"
-                              name={`choice-${globalSku}-${f.field}`}
-                              data-testid={`accept-woo-${globalSku}-${f.field}`}
-                              disabled={!f.acceptAllowed}
-                              checked={choices[f.field] === "accept_woo"}
-                              onChange={() =>
-                                setChoices((prev) => ({
-                                  ...prev,
-                                  [f.field]: "accept_woo",
-                                }))
-                              }
-                            />
-                            Accept Woo
-                          </label>
-                        </div>
-                      ) : null}
-                    </li>
-                  ))}
-              </ul>
+              </div>
               <button
                 type="button"
-                data-testid={`sync-this-item-apply-${globalSku}`}
-                disabled={syncing}
-                onClick={() => void runSync()}
-                className="mt-2 w-full rounded-lg bg-emerald-700 px-2 py-1.5 text-[11px] font-semibold text-white hover:bg-emerald-800 disabled:opacity-50"
+                onClick={closeModal}
+                className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100"
+                aria-label="Close Hub vs Woo diff"
+                data-testid={`hub-woo-diff-close-${globalSku}`}
               >
-                {syncing ? "Applying & Syncing…" : "Apply Choices & Sync This Item"}
+                <X className="h-4 w-4" />
               </button>
-            </>
-          )}
+            </div>
+
+            <div className="min-h-0 flex-1 space-y-3 overflow-auto px-5 py-4">
+              {!discrepancy.woo ? (
+                <p className="text-sm text-slate-600">
+                  No matching Woo (`dev2`) product found for this SKU.
+                </p>
+              ) : (
+                <>
+                  {discrepancy.priceConflict ? (
+                    <p
+                      data-testid={`hub-woo-price-conflict-${globalSku}`}
+                      className="rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-[12px] font-semibold text-amber-950"
+                    >
+                      Price conflict — Hub SSOT preserved by default
+                      {discrepancy.priceConflictReason
+                        ? `: ${discrepancy.priceConflictReason}`
+                        : ""}
+                    </p>
+                  ) : null}
+
+                  <ul className="space-y-3">
+                    {visibleFields.map((f) => {
+                      const choice = choices[f.field] ?? "keep_hub";
+                      return (
+                        <li
+                          key={f.field}
+                          data-testid={`hub-woo-field-${globalSku}-${f.field}`}
+                          className="rounded-xl border border-slate-200 bg-slate-50/60 p-3"
+                        >
+                          <div className="mb-2 flex flex-wrap items-center gap-2">
+                            <span className="text-[13px] font-bold text-slate-900">
+                              {f.label}
+                            </span>
+                            {f.differs ? (
+                              <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-amber-900">
+                                Diff
+                              </span>
+                            ) : (
+                              <span className="rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-emerald-900">
+                                Match
+                              </span>
+                            )}
+                            {f.ssotProtected ? (
+                              <span className="rounded bg-rose-100 px-1.5 py-0.5 text-[10px] font-semibold text-rose-800">
+                                SSOT
+                              </span>
+                            ) : null}
+                          </div>
+
+                          <div className="grid gap-3 md:grid-cols-2">
+                            <div className="rounded-lg border border-slate-200 bg-white p-2.5">
+                              <p className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+                                Hub
+                              </p>
+                              <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words font-mono text-[12px] leading-relaxed text-slate-800">
+                                {formatDiffValueFull(f.hubValue)}
+                              </pre>
+                            </div>
+                            <div className="rounded-lg border border-slate-200 bg-white p-2.5">
+                              <p className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+                                Woo
+                              </p>
+                              <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words font-mono text-[12px] leading-relaxed text-slate-800">
+                                {formatDiffValueFull(f.wooValue)}
+                              </pre>
+                            </div>
+                          </div>
+
+                          {f.differs || f.field === "aluminum_msrp" ? (
+                            <div className="mt-3 flex flex-wrap gap-4">
+                              <label className="flex items-center gap-1.5 text-[12px] font-medium text-slate-800">
+                                <input
+                                  type="radio"
+                                  name={`choice-${globalSku}-${f.field}`}
+                                  data-testid={`keep-hub-${globalSku}-${f.field}`}
+                                  checked={choice === "keep_hub"}
+                                  onChange={() =>
+                                    setChoices((prev) => ({
+                                      ...prev,
+                                      [f.field]: "keep_hub",
+                                    }))
+                                  }
+                                />
+                                Keep Hub
+                              </label>
+                              <label
+                                className={`flex items-center gap-1.5 text-[12px] font-medium ${
+                                  f.acceptAllowed
+                                    ? "text-slate-800"
+                                    : "text-slate-400"
+                                }`}
+                              >
+                                <input
+                                  type="radio"
+                                  name={`choice-${globalSku}-${f.field}`}
+                                  data-testid={`accept-woo-${globalSku}-${f.field}`}
+                                  disabled={!f.acceptAllowed}
+                                  checked={choice === "accept_woo"}
+                                  onChange={() =>
+                                    setChoices((prev) => ({
+                                      ...prev,
+                                      [f.field]: "accept_woo",
+                                    }))
+                                  }
+                                />
+                                Accept Woo
+                              </label>
+                            </div>
+                          ) : null}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center justify-end gap-2 border-t border-slate-100 bg-slate-50 px-5 py-3">
+              <button
+                type="button"
+                onClick={closeModal}
+                className="rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                Cancel
+              </button>
+              {discrepancy.woo ? (
+                <button
+                  type="button"
+                  data-testid={`sync-this-item-apply-${globalSku}`}
+                  disabled={syncing}
+                  onClick={() => void runSync()}
+                  className="rounded-xl bg-emerald-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-50"
+                >
+                  {syncing
+                    ? "Applying & Syncing…"
+                    : "Apply Choices & Sync This Item"}
+                </button>
+              ) : null}
+            </div>
+          </div>
         </div>
       ) : null}
     </div>
