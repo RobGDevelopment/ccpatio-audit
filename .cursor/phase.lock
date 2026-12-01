@@ -1,14 +1,22 @@
 {
-  "phase_id": "measurement-aware-sku-normalizer",
-  "phase": "measurement-aware-sku-normalizer",
+  "phase_id": "measurement-aware-sku-normalizer-wire",
+  "phase": "measurement-aware-sku-normalizer-wire",
   "status": "authorized",
-  "target_test": "npx vitest run tests/measurement-aware-sku-normalizer.test.ts",
-  "expected_blast_radius": 3,
+  "target_test": "npx vitest run tests/measurement-aware-sku-normalizer.test.ts tests/woo-inbound-portal-preservation.test.ts tests/woo-3d-asset-harvest.test.ts",
+  "expected_blast_radius": 12,
   "allowed_files": [
     ".cursor/phase.lock",
     "src/server/ecommerce/measurement-aware-sku-normalizer.ts",
+    "src/server/ecommerce/hub-sku-roster.ts",
+    "src/server/ecommerce/woo-harvest-catalog.ts",
+    "src/server/ecommerce/woo-harvest-3d.ts",
+    "src/server/woocommerce/sku-resolver.ts",
+    "src/server/factory-bom/resolve-linked-sku.ts",
     "tests/measurement-aware-sku-normalizer.test.ts",
-    "src/server/factory-bom/resolve-linked-sku.ts"
+    "scripts/ops/preview-measurement-aware-sku-normalizer.ts",
+    "docs/data_sheets/Copy of E-Commerce - Website Product Info.xlsx",
+    "docs/data_sheets/E-Commerce - Website Product Info - Website Products.pdf",
+    "docs/data_sheets/E-Commerce - Website Product Info.xlsx"
   ],
-  "notes": "Autonomous measurement-aware FIN-* normalizer + collision fail-safe before Katana/QBO/GHL/factory. No drizzle-kit push. No silent ledger mode flips. Hub SSOT preserved; aliases only."
+  "notes": "Wire measurement-aware FIN-* normalizer + collision guard into live Woo harvest, order/webhook ingress, and factory BOM resolution. Read-only dry-run vs workbook+Hub. No drizzle-kit push. No silent ledger mode flips. Preserve Hub SSOT price on FIN-BRV-ARM-SOF-72X34. Data-sheet paths listed only so pre-existing untracked workbook/PDF references do not fail QCA scope; this phase does not mutate them."
 }

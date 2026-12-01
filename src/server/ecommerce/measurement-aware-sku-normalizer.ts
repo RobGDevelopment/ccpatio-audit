@@ -599,3 +599,37 @@ export function assertSafeForAllDownstream(
   }
   return result;
 }
+
+/**
+ * Harvest / order ingress helper: resolve a Woo (or workbook) product onto a Hub
+ * FIN-* without minting duplicates. Returns null when the row must quarantine
+ * (price/dim/generic-stem) so callers skip auto-fill and keep Hub SSOT intact.
+ */
+export function resolveInboundProductToHubSku(
+  input: NormalizeSkuInput,
+  roster: HubSkuRosterEntry[],
+): {
+  hubSku: string | null;
+  result: SkuNormalizationResult;
+  quarantine: boolean;
+} {
+  const result = normalizeAndResolveSku(input, roster);
+  if (result.blockDownstream || result.action === "quarantine") {
+    return { hubSku: result.canonicalSku, result, quarantine: true };
+  }
+  const hubSku = (result.canonicalSku ?? result.proposedSku)?.toUpperCase() || null;
+  if (!hubSku) {
+    return { hubSku: null, result, quarantine: true };
+  }
+  const gate = guardDownstreamDispatch(result, "woocommerce");
+  if (!gate.allowed) {
+    return { hubSku, result, quarantine: true };
+  }
+  return { hubSku, result, quarantine: false };
+}
+
+/** True for bare FIN-*-MIS / FIN-*-CHA stems that historically collided Kindle/Tenjam. */
+export function isAmbiguousGenericFinStem(sku: string | null | undefined): boolean {
+  if (!sku) return false;
+  return isGenericStemSku(sku.trim().toUpperCase());
+}

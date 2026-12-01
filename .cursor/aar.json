@@ -1,86 +1,95 @@
 {
-  "phase_id": "woo-hub-parity-audit-and-addons",
+  "phase_id": "measurement-aware-sku-normalizer-wire",
   "base_ref": "HEAD~1",
-  "blast_radius": 11,
+  "blast_radius": 12,
   "counts": {
-    "files": 11,
-    "tracked": 9,
-    "untracked": 2,
-    "insertions": 1251,
-    "deletions": 72
+    "files": 12,
+    "tracked": 7,
+    "untracked": 5,
+    "insertions": 1309,
+    "deletions": 19
   },
   "files": [
     {
       "status": "??",
-      "path": "scripts/ops/audit-woo-vs-hub-parity.ts",
+      "path": "docs/data_sheets/Copy of E-Commerce - Website Product Info.xlsx",
       "insertions": 0,
       "deletions": 0
     },
     {
       "status": "??",
-      "path": "src/app/embed/admin/master-catalog/ecommerce/actions.ts",
+      "path": "docs/data_sheets/E-Commerce - Website Product Info - Website Products.pdf",
       "insertions": 0,
+      "deletions": 0
+    },
+    {
+      "status": "??",
+      "path": "docs/data_sheets/E-Commerce - Website Product Info.xlsx",
+      "insertions": 0,
+      "deletions": 0
+    },
+    {
+      "status": "??",
+      "path": "scripts/ops/preview-measurement-aware-sku-normalizer.ts",
+      "insertions": 0,
+      "deletions": 0
+    },
+    {
+      "status": "??",
+      "path": "src/server/ecommerce/hub-sku-roster.ts",
+      "insertions": 0,
+      "deletions": 0
+    },
+    {
+      "status": "A",
+      "path": "src/server/ecommerce/measurement-aware-sku-normalizer.ts",
+      "insertions": 635,
+      "deletions": 0
+    },
+    {
+      "status": "A",
+      "path": "tests/measurement-aware-sku-normalizer.test.ts",
+      "insertions": 398,
       "deletions": 0
     },
     {
       "status": "M",
       "path": ".cursor/phase.lock",
-      "insertions": 13,
-      "deletions": 15
-    },
-    {
-      "status": "M",
-      "path": "src/app/embed/admin/master-catalog/ecommerce/ActivityUndoDrawer.tsx",
-      "insertions": 5,
-      "deletions": 0
-    },
-    {
-      "status": "M",
-      "path": "src/app/embed/admin/master-catalog/ecommerce/EcommerceCertificationPortal.tsx",
-      "insertions": 50,
-      "deletions": 3
-    },
-    {
-      "status": "M",
-      "path": "src/app/embed/admin/master-catalog/ecommerce/Phase1PortalViews.tsx",
-      "insertions": 368,
-      "deletions": 1
-    },
-    {
-      "status": "M",
-      "path": "src/server/ecommerce/portal-audit-log.ts",
-      "insertions": 89,
-      "deletions": 20
-    },
-    {
-      "status": "M",
-      "path": "src/server/ecommerce/woo-harvest-3d.ts",
-      "insertions": 222,
-      "deletions": 20
-    },
-    {
-      "status": "M",
-      "path": "src/server/ecommerce/woo-harvest-catalog.ts",
-      "insertions": 236,
+      "insertions": 15,
       "deletions": 13
     },
     {
       "status": "M",
-      "path": "src/server/ecommerce/woo-pull-feed.ts",
-      "insertions": 34,
-      "deletions": 0
+      "path": "src/server/ecommerce/woo-harvest-3d.ts",
+      "insertions": 53,
+      "deletions": 4
     },
     {
       "status": "M",
-      "path": "tests/woo-inbound-portal-preservation.test.ts",
-      "insertions": 234,
+      "path": "src/server/ecommerce/woo-harvest-catalog.ts",
+      "insertions": 83,
+      "deletions": 1
+    },
+    {
+      "status": "M",
+      "path": "src/server/factory-bom/resolve-linked-sku.ts",
+      "insertions": 76,
+      "deletions": 1
+    },
+    {
+      "status": "M",
+      "path": "src/server/woocommerce/sku-resolver.ts",
+      "insertions": 49,
       "deletions": 0
     }
   ],
   "untracked": [
-    "scripts/ops/audit-woo-vs-hub-parity.ts",
-    "src/app/embed/admin/master-catalog/ecommerce/actions.ts"
+    "docs/data_sheets/Copy of E-Commerce - Website Product Info.xlsx",
+    "docs/data_sheets/E-Commerce - Website Product Info - Website Products.pdf",
+    "docs/data_sheets/E-Commerce - Website Product Info.xlsx",
+    "scripts/ops/preview-measurement-aware-sku-normalizer.ts",
+    "src/server/ecommerce/hub-sku-roster.ts"
   ],
-  "file_list_sha256": "8b38440d987908dd11e01218a17061f3ab71859294e2d4d5345448af9698786f",
+  "file_list_sha256": "6a227af0d11530ff0cacd147a84cf771d09d2a20bfe6f7672e21c0eb1530d570",
   "notes": ""
 }

@@ -62,6 +62,13 @@ import {
   isProvisionalShell,
   PROVISIONAL_RECIPE,
 } from "@/server/ecommerce/provisional-shell";
+import { loadHubSkuRoster } from "@/server/ecommerce/hub-sku-roster";
+import {
+  guardDownstreamDispatch,
+  isAmbiguousGenericFinStem,
+  normalizeAndResolveSku,
+  resolveInboundProductToHubSku,
+} from "@/server/ecommerce/measurement-aware-sku-normalizer";
 
 export type SkuRecord = {
   sku: string;
@@ -291,6 +298,21 @@ export async function resolveWooOrder(
     const lineIssuesBefore = issues.length;
     let baseOk = false;
     const skipMo = await isResale(spec.sku);
+
+    // Collision fail-safe: bare FIN-*-MIS / FIN-*-CHA never enter Katana / factory.
+    if (isAmbiguousGenericFinStem(spec.sku)) {
+      const blocked = normalizeAndResolveSku({
+        externalSku: spec.sku,
+        title: spec.sku,
+      });
+      const gate = guardDownstreamDispatch(blocked, "katana");
+      if (!gate.allowed) {
+        issues.push({
+          path: skuPath,
+          message: `SKU ${spec.sku} quarantined by measurement-aware collision guard: ${gate.reason}`,
+        });
+      }
+    }
 
     if (!base) {
       issues.push({ path: skuPath, message: `SKU ${spec.sku} is not in the hub (sku_mappings).` });
@@ -923,6 +945,33 @@ export async function resolveAliasesFromHub(skus: string[]): Promise<Map<string,
     const resolved = resolveEcommerceFinishSku(upper);
     if (resolved && resolved !== upper) {
       out.set(upper, resolved);
+    }
+  }
+
+  // Measurement-aware FIN-* / Yardi alias fallback against Hub roster.
+  // Maps external/woo SKUs onto canonical Hub FIN-* without minting duplicates.
+  const unresolved = skus
+    .map((s) => s.trim().toUpperCase())
+    .filter((s) => s && !out.has(s));
+  if (unresolved.length > 0) {
+    try {
+      const roster = await loadHubSkuRoster();
+      for (const external of unresolved) {
+        const hit = resolveInboundProductToHubSku(
+          { externalSku: external, title: external },
+          roster,
+        );
+        if (
+          !hit.quarantine &&
+          hit.hubSku &&
+          hit.hubSku !== external &&
+          (hit.result.action === "alias" || hit.result.action === "reuse")
+        ) {
+          out.set(external, hit.hubSku);
+        }
+      }
+    } catch {
+      // Alias enrichment is best-effort; hubResolveDeps still works without it.
     }
   }
   return out;

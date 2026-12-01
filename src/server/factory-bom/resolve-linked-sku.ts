@@ -17,20 +17,84 @@ import {
   sku_mappings,
 } from "@/server/db/schema";
 import { subAssemblySku } from "@/lib/heuristic-bom";
+import { loadHubSkuRoster } from "@/server/ecommerce/hub-sku-roster";
+import {
+  assertSafeForAllDownstream,
+  guardDownstreamDispatch,
+  isAmbiguousGenericFinStem,
+  normalizeAndResolveSku,
+  resolveInboundProductToHubSku,
+} from "@/server/ecommerce/measurement-aware-sku-normalizer";
 import type { FactoryProductRow } from "./list-factory-products";
 
 export {
   assertSafeForAllDownstream,
   guardDownstreamDispatch,
   normalizeAndResolveSku,
+  resolveInboundProductToHubSku,
 } from "@/server/ecommerce/measurement-aware-sku-normalizer";
 
+/**
+ * Factory cut-list / BOM gate: resolve aliases onto Hub FIN-*, then refuse
+ * ambiguous generic stems before Katana / cut-list publish.
+ */
+export async function assertFactorySkuSafeForDownstream(
+  skuRaw: string,
+): Promise<{ ok: true; canonicalSku: string } | { ok: false; reason: string }> {
+  const roster = await loadHubSkuRoster();
+  const resolved = resolveInboundProductToHubSku(
+    { externalSku: skuRaw, title: skuRaw },
+    roster,
+  );
+  if (resolved.quarantine || !resolved.hubSku) {
+    return {
+      ok: false,
+      reason:
+        resolved.result.reasons[0] ??
+        `SKU ${skuRaw} quarantined (${resolved.result.collision})`,
+    };
+  }
+  if (isAmbiguousGenericFinStem(resolved.hubSku)) {
+    return {
+      ok: false,
+      reason: `Generic stem ${resolved.hubSku} blocked for factory`,
+    };
+  }
+  try {
+    assertSafeForAllDownstream(
+      { externalSku: resolved.hubSku, title: resolved.hubSku },
+      roster,
+    );
+  } catch (err) {
+    return {
+      ok: false,
+      reason: err instanceof Error ? err.message : String(err),
+    };
+  }
+  return { ok: true, canonicalSku: resolved.hubSku };
+}
 
 export async function resolveLinkedFinishedGood(
   skuRaw: string,
 ): Promise<FactoryProductRow | null> {
-  const sku = skuRaw.trim().toUpperCase();
+  let sku = skuRaw.trim().toUpperCase();
   if (!sku) return null;
+
+  // Alias / measurement-aware resolution before Hub identity lookup.
+  try {
+    const roster = await loadHubSkuRoster();
+    const resolved = resolveInboundProductToHubSku(
+      { externalSku: sku, title: sku },
+      roster,
+    );
+    if (resolved.quarantine) return null;
+    if (resolved.hubSku) sku = resolved.hubSku;
+  } catch {
+    // Fall through to exact SKU lookup when roster load fails.
+  }
+
+  if (isAmbiguousGenericFinStem(sku)) return null;
+
   const db = getDb();
 
   const [row] = await db

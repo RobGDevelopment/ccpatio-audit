@@ -1,12 +1,21 @@
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   assertSafeForAllDownstream,
   buildUniformFinSku,
   guardDownstreamDispatch,
+  isAmbiguousGenericFinStem,
   normalizeAndResolveSku,
   parseProductMeasurements,
+  resolveInboundProductToHubSku,
   type HubSkuRosterEntry,
 } from "@/server/ecommerce/measurement-aware-sku-normalizer";
+
+const ROOT = process.cwd();
+function read(rel: string): string {
+  return readFileSync(join(ROOT, rel), "utf8");
+}
 
 const BRAVADA_72_HUB: HubSkuRosterEntry = {
   globalSku: "FIN-BRV-ARM-SOF-72X34",
@@ -329,5 +338,61 @@ describe("factory / order downstream guardrails", () => {
         collection: "Kindle",
       }),
     ).toThrow(/sku-normalizer/);
+  });
+
+  it("resolveInboundProductToHubSku quarantines Row 19 price conflict without minting", () => {
+    const hit = resolveInboundProductToHubSku(
+      {
+        title: 'BRAVADA ARMLESS SOFA 72" x 34" x 31" BH',
+        externalSku: "FIN-BRV-ARM-SOF-72X34",
+        steelMsrp: 3360,
+        aluminumMsrp: 3864,
+      },
+      [BRAVADA_72_HUB],
+    );
+    expect(hit.quarantine).toBe(true);
+    expect(hit.hubSku).toBe("FIN-BRV-ARM-SOF-72X34");
+    expect(hit.result.collision).toBe("price_conflict");
+  });
+
+  it("isAmbiguousGenericFinStem detects bare MIS/CHA only", () => {
+    expect(isAmbiguousGenericFinStem("FIN-KIN-MIS")).toBe(true);
+    expect(isAmbiguousGenericFinStem("FIN-KIN-MIS-HEATER")).toBe(false);
+    expect(isAmbiguousGenericFinStem("FIN-BRV-ARM-SOF-72X34")).toBe(false);
+  });
+});
+
+describe("live harvest + order ingress + factory wiring", () => {
+  it("wires normalizer into woo-harvest-3d / catalog / sku-resolver / resolve-linked-sku", () => {
+    const harvest3d = read("src/server/ecommerce/woo-harvest-3d.ts");
+    expect(harvest3d).toContain("resolveInboundProductToHubSku");
+    expect(harvest3d).toContain("loadHubSkuRoster");
+    expect(harvest3d).toContain("normalizer_");
+
+    const harvest = read("src/server/ecommerce/woo-harvest-catalog.ts");
+    expect(harvest).toContain("resolveInboundProductToHubSku");
+    expect(harvest).toContain("loadHubSkuRoster");
+    expect(harvest).toContain("skipped_quarantine");
+    expect(harvest).toContain("WOO_HARVEST_SSOT_DENYLIST");
+
+    const resolver = read("src/server/woocommerce/sku-resolver.ts");
+    expect(resolver).toContain("resolveInboundProductToHubSku");
+    expect(resolver).toContain("guardDownstreamDispatch");
+    expect(resolver).toContain("isAmbiguousGenericFinStem");
+    expect(resolver).toContain("measurement-aware collision guard");
+
+    const factory = read("src/server/factory-bom/resolve-linked-sku.ts");
+    expect(factory).toContain("assertFactorySkuSafeForDownstream");
+    expect(factory).toContain("resolveInboundProductToHubSku");
+    expect(factory).toContain("guardDownstreamDispatch");
+
+    expect(
+      existsSync(join(ROOT, "src/server/ecommerce/hub-sku-roster.ts")),
+    ).toBe(true);
+    expect(
+      existsSync(
+        join(ROOT, "scripts/ops/preview-measurement-aware-sku-normalizer.ts"),
+      ),
+    ).toBe(true);
   });
 });

@@ -20,6 +20,11 @@ import {
   writePortalAuditEntry,
   type PortalAuditActor,
 } from "@/server/ecommerce/portal-audit-log";
+import { loadHubSkuRoster } from "@/server/ecommerce/hub-sku-roster";
+import {
+  resolveInboundProductToHubSku,
+  type HubSkuRosterEntry,
+} from "@/server/ecommerce/measurement-aware-sku-normalizer";
 import {
   canAutoFillWooMatch,
   pickBestWooMatch,
@@ -148,17 +153,58 @@ function listingToMatchTarget(row: HarvestListingRow): HubMatchTarget {
 
 /**
  * Resolve a Woo product (often missing FIN-* after Yardi restructures) onto a Hub
- * FIN-* listing via exact SKU / woo_sku / slug / high-confidence title match.
+ * FIN-* listing via measurement-aware normalizer, then exact SKU / woo_sku / slug /
+ * high-confidence title match.
  * Never returns a mutation of Hub global_sku — callers use the Hub row as identity.
+ * Quarantined collisions (price/dim/generic stem) return null so harvest skips.
  */
 export function resolveHubListingForWooProduct(
-  product: ProductHit & { slug?: string | null },
+  product: ProductHit & { slug?: string | null; price?: number | string | null },
   listings: readonly HarvestListingRow[],
+  roster: readonly HubSkuRosterEntry[] = [],
 ): { listing: HarvestListingRow; confidence: number; reason: string } | null {
   if (listings.length === 0) return null;
+  const listingBySku = new Map<string, HarvestListingRow>();
+  for (const row of listings) {
+    listingBySku.set(row.global_sku.trim().toUpperCase(), row);
+    if (row.woo_sku) listingBySku.set(row.woo_sku.trim().toUpperCase(), row);
+  }
+
+  if (roster.length > 0) {
+    const resolved = resolveInboundProductToHubSku(
+      {
+        title: product.name,
+        externalSku: product.sku || null,
+        slug: product.slug ?? null,
+        // Omit inbound price — harvest never writes Hub MSRP; price conflicts
+        // must not block fill-empty of photos/3D (Hub SSOT prices stay intact).
+      },
+      [...roster],
+    );
+    const hardCollision =
+      resolved.result.collision === "dimension_conflict" ||
+      resolved.result.collision === "generic_stem_collision" ||
+      resolved.result.collision === "unresolved_duplicate" ||
+      resolved.result.collision === "height_collision";
+    if (resolved.quarantine && hardCollision) {
+      return null;
+    }
+    if (!resolved.quarantine && resolved.hubSku) {
+      const listing = listingBySku.get(resolved.hubSku);
+      if (listing) {
+        return {
+          listing,
+          confidence: 0.99,
+          reason: `normalizer_${resolved.result.action}`,
+        };
+      }
+    }
+  }
+
   const wooSku = product.sku.trim().toUpperCase();
   if (wooSku.startsWith("FIN-")) {
     const exact =
+      listingBySku.get(wooSku) ??
       listings.find((l) => l.global_sku.trim().toUpperCase() === wooSku) ??
       listings.find(
         (l) => (l.woo_sku ?? "").trim().toUpperCase() === wooSku,
@@ -545,9 +591,11 @@ export async function runWooHarvest3d(
 
   const skus = [...new Set([...bySku.keys(), ...imageBySku.keys()])];
   let listings: HarvestListingRow[] = [];
+  let hubRoster: HubSkuRosterEntry[] = [];
   try {
     // Load Hub FIN-* roster (title/slug fallback needs names even when Woo SKUs are blank).
     listings = await listListings(skus);
+    hubRoster = await loadHubSkuRoster();
   } catch (err) {
     errors.push(err instanceof Error ? err.message : String(err));
   }
@@ -558,7 +606,8 @@ export async function runWooHarvest3d(
     if (row.woo_sku) listingBySku.set(row.woo_sku.trim().toUpperCase(), row);
   }
 
-  // Path B — title / slug / woo_sku fallback for Woo rows missing FIN-* SKUs.
+  // Path B — measurement-aware normalizer + title / slug / woo_sku fallback for
+  // Woo rows missing FIN-* SKUs. Quarantined collisions never auto-fill.
   // Hub global_sku is the only identity written; Woo SKUs are never copied onto Hub.
   const claimedHubSkus = new Set<string>([...bySku.keys(), ...imageBySku.keys()]);
   for (const p of products) {
@@ -566,7 +615,7 @@ export async function runWooHarvest3d(
     if (wooSku.startsWith("FIN-")) continue;
     const media = extractHarvestMediaLoose(p);
     if (!media.glbUrl && !media.usdzUrl && !media.imageUrl) continue;
-    const resolved = resolveHubListingForWooProduct(p, listings);
+    const resolved = resolveHubListingForWooProduct(p, listings, hubRoster);
     if (!resolved) continue;
     const hubSku = resolved.listing.global_sku.trim().toUpperCase();
     if (!hubSku.startsWith("FIN-")) continue;

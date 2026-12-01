@@ -21,6 +21,11 @@ import {
   type Harvest3dMode,
   type Harvest3dResult,
 } from "@/server/ecommerce/woo-harvest-3d";
+import { loadHubSkuRoster } from "@/server/ecommerce/hub-sku-roster";
+import {
+  resolveInboundProductToHubSku,
+  type HubSkuRosterEntry,
+} from "@/server/ecommerce/measurement-aware-sku-normalizer";
 import {
   canAutoFillWooMatch,
   pickBestWooMatch,
@@ -81,7 +86,13 @@ export type HarvestCatalogDiff = {
   after: unknown;
   confidence: number;
   reason: string;
-  action: "would_update" | "updated" | "skipped_hub_has_value" | "skipped_locked" | "skipped_low_confidence";
+  action:
+    | "would_update"
+    | "updated"
+    | "skipped_hub_has_value"
+    | "skipped_locked"
+    | "skipped_low_confidence"
+    | "skipped_quarantine";
 };
 
 export type HarvestCatalogResult = {
@@ -339,6 +350,12 @@ export async function runWooHarvestCatalog(input: {
 
   const listings = await loadActiveListings();
   const locks = await loadPortalEditedFieldLocks();
+  let hubRoster: HubSkuRosterEntry[] = [];
+  try {
+    hubRoster = await loadHubSkuRoster();
+  } catch (err) {
+    errors.push(err instanceof Error ? err.message : String(err));
+  }
   const candidates: WooMatchCandidate[] = products.map(productToCandidate);
 
   let wouldUpdate = 0;
@@ -371,6 +388,71 @@ export async function runWooHarvestCatalog(input: {
       );
     });
     if (!woo) continue;
+
+    // Measurement-aware collision guard. Price conflicts are logged but do NOT
+    // block fill-empty of descriptions/media — Hub pricing stays on the SSOT
+    // denylist (FIN-BRV-ARM-SOF-72X34 never overwritten by Woo Row 19 / $3864).
+    // Hard collisions (dims / generic stem / unresolved duplicates) skip auto-fill.
+    if (hubRoster.length > 0) {
+      const inboundPrice =
+        (woo as { price?: number | string | null }).price ?? null;
+      const guarded = resolveInboundProductToHubSku(
+        {
+          title: woo.name,
+          externalSku: woo.sku || listing.global_sku,
+          slug: woo.slug ?? null,
+          collection: listing.collection_label,
+          aluminumMsrp: inboundPrice,
+        },
+        hubRoster,
+      );
+      const hardCollision =
+        guarded.result.collision === "dimension_conflict" ||
+        guarded.result.collision === "generic_stem_collision" ||
+        guarded.result.collision === "unresolved_duplicate" ||
+        guarded.result.collision === "height_collision";
+      if (guarded.quarantine && hardCollision) {
+        skipped += 1;
+        diffs.push({
+          sku: listing.global_sku,
+          field: "sku_collision_guard",
+          before: listing.global_sku,
+          after: guarded.result.proposedSku,
+          confidence: match.confidence,
+          reason: guarded.result.reasons[0] ?? guarded.result.collision,
+          action: "skipped_quarantine",
+        });
+        continue;
+      }
+      if (guarded.quarantine && guarded.result.collision === "price_conflict") {
+        diffs.push({
+          sku: listing.global_sku,
+          field: "sku_collision_guard",
+          before: listing.global_sku,
+          after: guarded.result.proposedSku,
+          confidence: match.confidence,
+          reason: `${guarded.result.reasons[0] ?? "price_conflict"} (Hub price SSOT preserved; media/copy fill-empty still allowed)`,
+          action: "skipped_quarantine",
+        });
+        // continue into field fills — prices remain denylisted
+      } else if (
+        guarded.hubSku &&
+        !guarded.quarantine &&
+        guarded.hubSku !== listing.global_sku.trim().toUpperCase()
+      ) {
+        skipped += 1;
+        diffs.push({
+          sku: listing.global_sku,
+          field: "sku_collision_guard",
+          before: listing.global_sku,
+          after: guarded.hubSku,
+          confidence: match.confidence,
+          reason: `normalizer_canonical_mismatch:${guarded.hubSku}`,
+          action: "skipped_quarantine",
+        });
+        continue;
+      }
+    }
 
     // Descriptions
     if (fieldGroups.includes("descriptions")) {
