@@ -31,6 +31,10 @@ export async function GET(request: Request) {
   const q = url.searchParams.get("q")?.trim() ?? "";
   const targetSku = url.searchParams.get("targetSku")?.trim() ?? "";
   const targetName = url.searchParams.get("targetName")?.trim() ?? "";
+  const aliasSkus = (url.searchParams.get("aliasSkus") ?? "")
+    .split(",")
+    .map((s) => s.trim().toUpperCase())
+    .filter(Boolean);
   const kindRaw = url.searchParams.get("kind")?.trim() ?? "product";
   const kind: KatanaCandidateKind =
     kindRaw === "finish" || kindRaw === "addon" ? kindRaw : "product";
@@ -94,6 +98,7 @@ export async function GET(request: Request) {
       q,
       targetSku,
       targetName,
+      aliasSkus,
       kind,
       limit,
     });

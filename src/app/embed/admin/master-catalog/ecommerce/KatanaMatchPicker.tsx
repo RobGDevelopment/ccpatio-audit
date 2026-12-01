@@ -19,6 +19,8 @@ export type KatanaMatchState = {
 type Props = {
   hubSku: string;
   hubName?: string | null;
+  /** Prior / suggested SKUs so size remints still find factory matches. */
+  aliasSkus?: string[] | null;
   targetKind: KatanaCandidateKind;
   variant?: "card" | "compact";
   katanaVariantId?: number | null;
@@ -32,6 +34,7 @@ type Props = {
 export default function KatanaMatchPicker({
   hubSku,
   hubName,
+  aliasSkus = null,
   targetKind,
   variant = "card",
   katanaVariantId = null,
@@ -77,6 +80,12 @@ export default function KatanaMatchPicker({
           targetName: hubName ?? "",
           kind: targetKind,
         });
+        const aliases = (aliasSkus ?? [])
+          .map((s) => s.trim().toUpperCase())
+          .filter(Boolean);
+        if (aliases.length) {
+          params.set("aliasSkus", aliases.join(","));
+        }
         const res = await embedFetch(`/api/ecommerce/katana-candidates?${params.toString()}`);
         const json = (await res.json()) as
           | { ok: true; candidates: KatanaCandidate[] }
@@ -93,7 +102,7 @@ export default function KatanaMatchPicker({
         setLoading(false);
       }
     },
-    [embedFetch, hubSku, hubName, targetKind],
+    [embedFetch, hubSku, hubName, aliasSkus, targetKind],
   );
 
   useEffect(() => {

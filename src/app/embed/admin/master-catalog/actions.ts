@@ -6083,6 +6083,72 @@ export async function savePortalProductDetail(input: {
   }
 }
 
+/**
+ * 1-click Apply New SKU after Edit Details dimension change.
+ * Cascades global_sku, writes sku_aliases + previous_skus, audits for undo.
+ * Never mutates Hub SSOT aluminum/steel floors.
+ */
+export async function remintFinSkuFromDimsAction(input: {
+  currentSku: string;
+  suggestedSku?: string | null;
+  dims: {
+    overallWidthIn?: number | null;
+    overallDepthIn?: number | null;
+    diameterIn?: number | null;
+    widthIn?: number | null;
+    depthIn?: number | null;
+  };
+  embedToken?: string | null;
+}): Promise<
+  | { ok: true; fromSku: string; toSku: string; listingId: string | null }
+  | { ok: false; error: string }
+> {
+  const session = await resolvePortalSession(input.embedToken);
+  if (!session) return { ok: false, error: "Unauthorized embed session." };
+  if (
+    !canEditCatalogMerchandising({
+      email: session.email,
+      role: session.ghl_role,
+      embedSession: isEmbedPrincipal(session),
+      partnerSession: isPartnerSession(session),
+    })
+  ) {
+    return { ok: false, error: "Forbidden: catalog merchandising edit denied." };
+  }
+
+  try {
+    const { remintFinSkuFromDims } = await import(
+      "@/server/ecommerce/remint-fin-sku-from-dims"
+    );
+    const { resolvePortalActorLabel } = await import(
+      "@/server/ecommerce/portal-audit-log"
+    );
+    const result = await remintFinSkuFromDims({
+      currentSku: input.currentSku,
+      suggestedSku: input.suggestedSku,
+      dims: input.dims,
+      actor: {
+        email: session.email,
+        label: resolvePortalActorLabel(session.email, session.name),
+      },
+      persistDims: true,
+    });
+    if (!result.ok) return result;
+    revalidatePath("/embed/admin/master-catalog");
+    return {
+      ok: true,
+      fromSku: result.fromSku,
+      toSku: result.toSku,
+      listingId: result.listingId,
+    };
+  } catch (error: unknown) {
+    return {
+      ok: false,
+      error: sanitizePortalActionError(error, "Could not remint SKU from dimensions"),
+    };
+  }
+}
+
 export type StagingPushKind = "swatches_scales" | "certified_catalog";
 export type StagingPushMode = "catalog" | "finishes" | "sku";
 

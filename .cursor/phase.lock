@@ -1,22 +1,26 @@
 {
-  "phase_id": "grant-ghl-embed-hub-access-alejandra-paula",
-  "phase": "grant-ghl-embed-hub-access-alejandra-paula",
-  "status": "active",
+  "phase_id": "auto-dimension-sku-remint-and-variation-sync",
+  "phase": "auto-dimension-sku-remint-and-variation-sync",
+  "status": "certified",
   "base_ref": "HEAD",
-  "target_test": "npx vitest run tests/ghl-ecommerce-32-finish-portal.test.ts tests/metal-white-ux-undo-log-and-restore.test.ts tests/woo-inbound-portal-preservation.test.ts",
-  "expected_blast_radius": 10,
+  "target_test": "npx vitest run tests/auto-dimension-sku-remint-and-variation-sync.test.ts tests/measurement-aware-sku-normalizer.test.ts tests/metal-white-ux-undo-log-and-restore.test.ts tests/catalog-row-woo-diff-and-addon-editor.test.ts",
+  "expected_blast_radius": 15,
   "allowed_files": [
     ".cursor/phase.lock",
     "BUILD_PLAN.md",
     "PROJECT_STATE.md",
-    "src/server/ecommerce/ecommerce-32-finish-roster.ts",
+    "src/server/ecommerce/fin-sku-dim-remint-pure.ts",
+    "src/server/ecommerce/remint-fin-sku-from-dims.ts",
     "src/server/ecommerce/portal-audit-log.ts",
-    "src/server/ecommerce/master-catalog-embed-auth.ts",
-    "src/app/embed/admin/master-catalog/MasterCatalogClient.tsx",
-    "src/app/embed/admin/master-catalog/ecommerce/ActivityUndoDrawer.tsx",
-    "tests/ghl-ecommerce-32-finish-portal.test.ts",
-    "tests/metal-white-ux-undo-log-and-restore.test.ts",
-    "tests/woo-inbound-portal-preservation.test.ts"
+    "src/server/ecommerce/woo-row-discrepancy.ts",
+    "src/server/ecommerce/katana-match-ranking.ts",
+    "src/app/api/ecommerce/katana-candidates/route.ts",
+    "src/app/embed/admin/master-catalog/actions.ts",
+    "src/app/embed/admin/master-catalog/ecommerce/actions.ts",
+    "src/app/embed/admin/master-catalog/ecommerce/PortalProductDrawer.tsx",
+    "src/app/embed/admin/master-catalog/ecommerce/Phase1PortalViews.tsx",
+    "src/app/embed/admin/master-catalog/ecommerce/KatanaMatchPicker.tsx",
+    "tests/auto-dimension-sku-remint-and-variation-sync.test.ts"
   ],
-  "notes": "Grant /embed/admin/master-catalog executive allowlist access to Alejandra & Paula (operator tier, not SuperAdmin). Keep GHL_EMBED_SECRET / cookie / CSP intact. Actor labels + Activity Log filters resolve cleanly for portal_audit_log attribution. No ledger mode flips."
+  "notes": "Auto SKU re-mint on Edit Details dimension change with sku_aliases + previous_skus + portal_audit_log undo. Variation-aware Hub vs Woo full-text reconciliation. No ledger mode flips. Hub SSOT pricing floors preserved unless Accept Woo."
 }

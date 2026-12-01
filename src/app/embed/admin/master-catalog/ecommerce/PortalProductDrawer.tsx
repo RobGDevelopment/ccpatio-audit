@@ -9,6 +9,7 @@ import {
   listCustomerDocumentsForProductAction,
   listStorefrontAddonsAction,
   presignCustomerDocumentUploadAction,
+  remintFinSkuFromDimsAction,
   savePortalProductDetail,
   saveProduct3dMaterialSlots,
   saveStorefrontAddonAction,
@@ -18,6 +19,7 @@ import {
   type PortalProductDetail,
   type Product3dSlots,
 } from "../actions";
+import { proposeFinSkuFromBuildDims } from "@/server/ecommerce/fin-sku-dim-remint-pure";
 import {
   computeDefaultAssignedAddons,
   formatAddonPriceLabel,
@@ -663,6 +665,31 @@ export default function PortalProductDrawer({
     [sku, initialListing],
   );
 
+  const liveSku = (detail?.parentSku ?? sku).trim().toUpperCase();
+  const remintSuggestion = useMemo(
+    () =>
+      proposeFinSkuFromBuildDims({
+        currentSku: liveSku,
+        dims: {
+          overallWidthIn: numOrNull(bdWidth),
+          overallDepthIn: numOrNull(bdDepth),
+          diameterIn: numOrNull(bdDiameter),
+        },
+      }),
+    [liveSku, bdWidth, bdDepth, bdDiameter],
+  );
+  const previousSkusForKatana = useMemo(() => {
+    const attrs = (detail as { attributes?: Record<string, unknown> } | null)?.attributes;
+    const fromAttrs = Array.isArray(attrs?.previous_skus)
+      ? (attrs!.previous_skus as unknown[]).filter((s): s is string => typeof s === "string")
+      : [];
+    if (remintSuggestion.changed) {
+      return [...fromAttrs, remintSuggestion.currentSku, remintSuggestion.suggestedSku];
+    }
+    return fromAttrs;
+  }, [detail, remintSuggestion]);
+  const [reminting, setReminting] = useState(false);
+
   if (!open) return null;
 
   // Display model: real detail wins, seed fills in until it arrives.
@@ -991,6 +1018,7 @@ export default function PortalProductDrawer({
               <KatanaMatchPicker
                 hubSku={view?.parentSku ?? sku}
                 hubName={detail?.storefrontTitle || title || view?.factoryName}
+                aliasSkus={previousSkusForKatana}
                 targetKind="product"
                 variant="card"
                 katanaVariantId={detail?.katanaVariantId ?? initialListing?.katanaVariantId ?? null}
@@ -1557,6 +1585,57 @@ export default function PortalProductDrawer({
                     <span className={PILL_READY}>Auto-derived from Build Dims</span>
                   ) : null}
                 </div>
+                {remintSuggestion.changed ? (
+                  <div
+                    className="mt-3 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2.5"
+                    data-testid="portal-drawer-suggested-sku-banner"
+                  >
+                    <p className="text-[12px] font-semibold text-amber-950">
+                      Suggested SKU ({remintSuggestion.suggestedSku})
+                    </p>
+                    <p className="mt-1 text-[11px] text-amber-900">
+                      Dimensions no longer match {remintSuggestion.currentSku}
+                      {remintSuggestion.sizeLabel
+                        ? ` — footprint ${remintSuggestion.sizeLabel}`
+                        : ""}
+                      . Apply remints the Hub SKU, keeps the old code as an alias, and
+                      preserves Hub pricing floors.
+                    </p>
+                    <button
+                      type="button"
+                      data-testid="portal-drawer-apply-new-sku"
+                      disabled={reminting || saving}
+                      onClick={() => {
+                        setReminting(true);
+                        void (async () => {
+                          const res = await remintFinSkuFromDimsAction({
+                            currentSku: remintSuggestion.currentSku,
+                            suggestedSku: remintSuggestion.suggestedSku,
+                            dims: {
+                              overallWidthIn: numOrNull(bdWidth),
+                              overallDepthIn: numOrNull(bdDepth),
+                              diameterIn: numOrNull(bdDiameter),
+                            },
+                            embedToken,
+                          });
+                          setReminting(false);
+                          if (!res.ok) {
+                            onToast(res.error);
+                            return;
+                          }
+                          onToast(
+                            `SKU reminted ${res.fromSku} → ${res.toSku} (alias retained)`,
+                          );
+                          onSaved?.();
+                          onClose();
+                        })();
+                      }}
+                      className="mt-2 rounded-lg bg-amber-900 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-amber-950 disabled:opacity-50"
+                    >
+                      {reminting ? "Applying…" : "1-Click Apply New SKU"}
+                    </button>
+                  </div>
+                ) : null}
                 <div className="mt-3 grid grid-cols-3 gap-2">
                   <label className={SMALL_LABEL_CLASS}>
                     Width (W)

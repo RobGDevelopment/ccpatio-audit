@@ -111,6 +111,8 @@ export function rankKatanaCandidates(
     q?: string | null;
     targetSku?: string | null;
     targetName?: string | null;
+    /** Prior / suggested remint SKUs included in target scoring. */
+    aliasSkus?: ReadonlyArray<string> | null;
     kind?: KatanaCandidateKind;
     limit?: number;
   } = {},
@@ -121,13 +123,20 @@ export function rankKatanaCandidates(
   const qTokens = tokenizeMatchText(q);
   const targetSku = (opts.targetSku ?? "").trim();
   const targetUpper = targetSku.toUpperCase();
+  const aliasUppers = new Set(
+    (opts.aliasSkus ?? [])
+      .map((s) => s.trim().toUpperCase())
+      .filter((s) => s && s !== targetUpper),
+  );
   const targetTokens = new Set([
     ...tokenizeMatchText(targetSku),
     ...tokenizeMatchText(opts.targetName),
+    ...[...aliasUppers].flatMap((a) => tokenizeMatchText(a)),
   ]);
   const targetDims = new Set([
     ...extractDimensionTokens(targetSku),
     ...extractDimensionTokens(opts.targetName),
+    ...[...aliasUppers].flatMap((a) => extractDimensionTokens(a)),
   ]);
   const kind = opts.kind ?? "product";
   const limit = opts.limit ?? (q ? 40 : 10);
@@ -171,8 +180,16 @@ export function rankKatanaCandidates(
     let score = 0;
     const cUpper = c.katanaSku.toUpperCase();
     if (targetUpper && cUpper === targetUpper) score += 250;
+    else if (aliasUppers.has(cUpper)) score += 220;
     else if (targetUpper && (cUpper.includes(targetUpper) || targetUpper.includes(cUpper))) {
       score += 90;
+    } else {
+      for (const alias of aliasUppers) {
+        if (cUpper.includes(alias) || alias.includes(cUpper)) {
+          score += 85;
+          break;
+        }
+      }
     }
 
     const cTokens = tokenizeMatchText(`${c.katanaSku} ${c.katanaName}`);

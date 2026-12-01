@@ -539,6 +539,7 @@ export async function previewWooHubRowDiscrepancyAction(input: {
       fetchWooSnapshotForHubSku,
       computeWooHubRowDiffs,
       attachPriceConflictBanner,
+      loadHubFamilyVariationSides,
     } = await import("@/server/ecommerce/woo-row-discrepancy");
     const { loadHubSkuRoster } = await import(
       "@/server/ecommerce/hub-sku-roster"
@@ -548,8 +549,11 @@ export async function previewWooHubRowDiscrepancyAction(input: {
     if (!hub) {
       return { ok: false, error: `Listing ${input.globalSku} not found.` };
     }
-    const woo = await fetchWooSnapshotForHubSku(hub.wooSku || hub.globalSku);
-    let discrepancy = computeWooHubRowDiffs({ hub, woo });
+    const [woo, hubVariations] = await Promise.all([
+      fetchWooSnapshotForHubSku(hub.wooSku || hub.globalSku),
+      loadHubFamilyVariationSides(hub.globalSku),
+    ]);
+    let discrepancy = computeWooHubRowDiffs({ hub, woo, hubVariations });
     try {
       const roster = await loadHubSkuRoster();
       discrepancy = attachPriceConflictBanner(discrepancy, roster);
@@ -613,6 +617,7 @@ export async function resolveAndSyncHubWooRowAction(input: {
       fetchWooSnapshotForHubSku,
       computeWooHubRowDiffs,
       applyWooHubFieldChoices,
+      loadHubFamilyVariationSides,
     } = await import("@/server/ecommerce/woo-row-discrepancy");
     const { resolvePortalActorLabel, writePortalAuditEntry } = await import(
       "@/server/ecommerce/portal-audit-log"
@@ -622,8 +627,11 @@ export async function resolveAndSyncHubWooRowAction(input: {
     const hub = await loadHubRowSnapshot(globalSku);
     if (!hub) return { ok: false, error: `Listing ${globalSku} not found.` };
 
-    const woo = await fetchWooSnapshotForHubSku(hub.wooSku || hub.globalSku);
-    const discrepancy = computeWooHubRowDiffs({ hub, woo });
+    const [woo, hubVariations] = await Promise.all([
+      fetchWooSnapshotForHubSku(hub.wooSku || hub.globalSku),
+      loadHubFamilyVariationSides(hub.globalSku),
+    ]);
+    const discrepancy = computeWooHubRowDiffs({ hub, woo, hubVariations });
     const actor = {
       email: session.email,
       label: resolvePortalActorLabel(session.email, session.name),

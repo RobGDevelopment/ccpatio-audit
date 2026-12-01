@@ -1,50 +1,44 @@
 {
-  "phase_id": "catalog-phase1-launch-filter-and-toggle",
+  "phase_id": "auto-dimension-sku-remint-and-variation-sync",
   "base_ref": "HEAD",
   "blast_radius": 15,
   "counts": {
     "files": 15,
-    "tracked": 11,
-    "untracked": 4,
-    "insertions": 376,
-    "deletions": 59
+    "tracked": 12,
+    "untracked": 3,
+    "insertions": 502,
+    "deletions": 51
   },
   "files": [
     {
       "status": "??",
-      "path": "scripts/ops/seed-ecommerce-listing-launch-phase.ts",
+      "path": "src/server/ecommerce/fin-sku-dim-remint-pure.ts",
       "insertions": 0,
       "deletions": 0
     },
     {
       "status": "??",
-      "path": "src/server/db/migrations/0077_ecommerce_listing_launch_phase.sql",
+      "path": "src/server/ecommerce/remint-fin-sku-from-dims.ts",
       "insertions": 0,
       "deletions": 0
     },
     {
       "status": "??",
-      "path": "src/server/ecommerce/launch-phase.ts",
-      "insertions": 0,
-      "deletions": 0
-    },
-    {
-      "status": "??",
-      "path": "tests/catalog-phase1-launch-filter-and-toggle.test.ts",
+      "path": "tests/auto-dimension-sku-remint-and-variation-sync.test.ts",
       "insertions": 0,
       "deletions": 0
     },
     {
       "status": "M",
       "path": ".cursor/phase.lock",
-      "insertions": 14,
-      "deletions": 18
+      "insertions": 17,
+      "deletions": 13
     },
     {
       "status": "M",
       "path": "BUILD_PLAN.md",
-      "insertions": 22,
-      "deletions": 28
+      "insertions": 13,
+      "deletions": 23
     },
     {
       "status": "M",
@@ -54,59 +48,64 @@
     },
     {
       "status": "M",
-      "path": "src/app/embed/admin/master-catalog/actions.ts",
-      "insertions": 31,
-      "deletions": 1
-    },
-    {
-      "status": "M",
-      "path": "src/app/embed/admin/master-catalog/ecommerce/ActivityUndoDrawer.tsx",
-      "insertions": 1,
+      "path": "src/app/api/ecommerce/katana-candidates/route.ts",
+      "insertions": 5,
       "deletions": 0
     },
     {
       "status": "M",
-      "path": "src/app/embed/admin/master-catalog/ecommerce/EcommerceCertificationPortal.tsx",
-      "insertions": 116,
-      "deletions": 3
+      "path": "src/app/embed/admin/master-catalog/actions.ts",
+      "insertions": 66,
+      "deletions": 0
+    },
+    {
+      "status": "M",
+      "path": "src/app/embed/admin/master-catalog/ecommerce/KatanaMatchPicker.tsx",
+      "insertions": 10,
+      "deletions": 1
     },
     {
       "status": "M",
       "path": "src/app/embed/admin/master-catalog/ecommerce/Phase1PortalViews.tsx",
       "insertions": 49,
-      "deletions": 5
+      "deletions": 0
+    },
+    {
+      "status": "M",
+      "path": "src/app/embed/admin/master-catalog/ecommerce/PortalProductDrawer.tsx",
+      "insertions": 79,
+      "deletions": 0
     },
     {
       "status": "M",
       "path": "src/app/embed/admin/master-catalog/ecommerce/actions.ts",
-      "insertions": 122,
-      "deletions": 0
+      "insertions": 12,
+      "deletions": 4
     },
     {
       "status": "M",
-      "path": "src/server/db/migrations/meta/_journal.json",
-      "insertions": 7,
-      "deletions": 0
-    },
-    {
-      "status": "M",
-      "path": "src/server/db/schema.ts",
-      "insertions": 6,
+      "path": "src/server/ecommerce/katana-match-ranking.ts",
+      "insertions": 17,
       "deletions": 0
     },
     {
       "status": "M",
       "path": "src/server/ecommerce/portal-audit-log.ts",
-      "insertions": 4,
+      "insertions": 12,
       "deletions": 0
+    },
+    {
+      "status": "M",
+      "path": "src/server/ecommerce/woo-row-discrepancy.ts",
+      "insertions": 218,
+      "deletions": 6
     }
   ],
   "untracked": [
-    "scripts/ops/seed-ecommerce-listing-launch-phase.ts",
-    "src/server/db/migrations/0077_ecommerce_listing_launch_phase.sql",
-    "src/server/ecommerce/launch-phase.ts",
-    "tests/catalog-phase1-launch-filter-and-toggle.test.ts"
+    "src/server/ecommerce/fin-sku-dim-remint-pure.ts",
+    "src/server/ecommerce/remint-fin-sku-from-dims.ts",
+    "tests/auto-dimension-sku-remint-and-variation-sync.test.ts"
   ],
-  "file_list_sha256": "7c86f258744fcc20a9a6440ba7866200598ac86e727edcb70afca74a04558f61",
+  "file_list_sha256": "1b12c0c6ff1b1b0659861f96e193746d5b01e6bc44f6b17999e8f33f098fb463",
   "notes": ""
 }

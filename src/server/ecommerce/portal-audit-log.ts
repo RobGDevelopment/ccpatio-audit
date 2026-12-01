@@ -90,6 +90,7 @@ export type PortalActionType =
   | "woo_harvest_applied"
   | "woo_discrepancy_resolved"
   | "listing_launch_phase_changed"
+  | "product_sku_reminted"
   | "audit_undo_executed"
   | "audit_batch_undo_executed";
 
@@ -655,6 +656,17 @@ export async function undoPortalAuditEntry(
   await restoreKatanaMatch(normalized);
   await restoreStorefrontAddons(normalized);
   await restoreCreatedFamilyVariants(normalized);
+  if (
+    entry.action_type === "product_sku_reminted" ||
+    (before.remint &&
+      typeof before.remint === "object" &&
+      (before.remint as { from_sku?: string }).from_sku)
+  ) {
+    const { restoreSkuRemint } = await import(
+      "@/server/ecommerce/remint-fin-sku-from-dims"
+    );
+    await restoreSkuRemint(normalized);
+  }
 
   const policySnapshot = before.partner_portal_policy as
     | {

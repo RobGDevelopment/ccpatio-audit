@@ -226,6 +226,55 @@ export function HubWooRowSyncControls({
                     </p>
                   ) : null}
 
+                  {(discrepancy.variations?.length ?? 0) > 0 ? (
+                    <div
+                      data-testid={`hub-woo-variations-${globalSku}`}
+                      className="rounded-xl border border-slate-200 bg-white p-3"
+                    >
+                      <div className="mb-2 flex flex-wrap items-center gap-2">
+                        <span className="text-[13px] font-bold text-slate-900">
+                          Size Variations
+                        </span>
+                        {(discrepancy.variationDiffCount ?? 0) > 0 ? (
+                          <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-amber-900">
+                            {discrepancy.variationDiffCount} differ
+                          </span>
+                        ) : (
+                          <span className="rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-emerald-900">
+                            Match
+                          </span>
+                        )}
+                      </div>
+                      <ul className="space-y-1.5">
+                        {discrepancy.variations.map((v, idx) => (
+                          <li
+                            key={`${v.hubSku ?? "h"}-${v.wooSku ?? "w"}-${idx}`}
+                            data-testid={`hub-woo-variation-row-${globalSku}-${idx}`}
+                            data-status={v.status}
+                            className="grid gap-2 rounded-lg border border-slate-100 bg-slate-50/80 px-2.5 py-2 text-[11px] md:grid-cols-3"
+                          >
+                            <span className="font-mono text-slate-800">
+                              Hub: {v.hubSku ?? "—"}
+                              {v.hubSizeLabel ? ` · ${v.hubSizeLabel}` : ""}
+                            </span>
+                            <span className="font-mono text-slate-800">
+                              Woo: {v.wooSku ?? "—"}
+                              {v.wooSizeLabel ? ` · ${v.wooSizeLabel}` : ""}
+                            </span>
+                            <span className="font-semibold uppercase tracking-wide text-slate-600">
+                              {v.status.replace("_", " ")}
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                      <p className="mt-2 text-[11px] text-slate-600">
+                        Keep Hub + Sync pushes Hub family sizes to Woo. Accept Woo on
+                        Size Variations records the Woo set for undo; remint Hub SKUs
+                        from Edit Details when dimensions changed first in Woo.
+                      </p>
+                    </div>
+                  ) : null}
+
                   <ul className="space-y-3">
                     {visibleFields.map((f) => {
                       const choice = choices[f.field] ?? "keep_hub";

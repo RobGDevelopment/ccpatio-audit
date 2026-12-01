@@ -4,7 +4,7 @@
  * Never flips ledger modes. Batch harvest stays fill-empty-only elsewhere.
  */
 
-import { and, eq, isNull } from "drizzle-orm";
+import { and, eq, ilike, isNull } from "drizzle-orm";
 import { getDb } from "@/server/db/client";
 import {
   ecommerce_listings,
@@ -29,6 +29,13 @@ import {
   wooV3Fetch,
 } from "@/server/woocommerce/woo-catalog-sync";
 import { extractWp3dMeta } from "@/server/ecommerce/woo-store-provisioner";
+import { deriveFamilyStem, familyVariantSizeLabel } from "@/server/ecommerce/family-variant-builder-pure";
+import {
+  diffHubWooVariations,
+  formatVariationDiffSummary,
+  type HubWooVariationDiffRow,
+  type HubWooVariationSide,
+} from "@/server/ecommerce/fin-sku-dim-remint-pure";
 
 export type WooFieldChoice = "keep_hub" | "accept_woo";
 
@@ -40,7 +47,8 @@ export type WooHubDiffField =
   | "image_url"
   | "model_3d_glb_url"
   | "model_3d_usdz_url"
-  | "slug";
+  | "slug"
+  | "variations";
 
 export type WooHubFieldDiff = {
   field: WooHubDiffField;
@@ -55,6 +63,13 @@ export type WooHubFieldDiff = {
   acceptAllowed: boolean;
 };
 
+export type WooVariationSnapshot = {
+  id: number | null;
+  sku: string;
+  sizeLabel: string | null;
+  regularPrice: number | null;
+};
+
 export type WooProductSnapshot = {
   wooProductId: number | null;
   sku: string;
@@ -66,6 +81,8 @@ export type WooProductSnapshot = {
   imageUrl: string | null;
   glbUrl: string | null;
   usdzUrl: string | null;
+  productType?: string | null;
+  variations?: WooVariationSnapshot[];
 };
 
 export type HubRowSnapshot = {
@@ -82,6 +99,9 @@ export type HubRowSnapshot = {
   model3dGlbUrl: string | null;
   model3dUsdzUrl: string | null;
   operatorLockedFields?: string[] | null;
+  overallWidthIn?: number | null;
+  overallDepthIn?: number | null;
+  diameterIn?: number | null;
 };
 
 export type WooHubRowDiscrepancy = {
@@ -91,6 +111,10 @@ export type WooHubRowDiscrepancy = {
   diffCount: number;
   priceConflict: boolean;
   priceConflictReason: string | null;
+  /** Structured variation rows for the full-text Hub vs Woo modal. */
+  variations: HubWooVariationDiffRow[];
+  variationDiffCount: number;
+  variationChoiceDefault: WooFieldChoice;
 };
 
 const FIELD_LABELS: Record<WooHubDiffField, string> = {
@@ -102,6 +126,7 @@ const FIELD_LABELS: Record<WooHubDiffField, string> = {
   model_3d_glb_url: "3D Model (.glb)",
   model_3d_usdz_url: "AR Model (.usdz)",
   slug: "Slug",
+  variations: "Size Variations",
 };
 
 const SSOT_DENY = new Set<string>(WOO_HARVEST_SSOT_DENYLIST);
@@ -141,15 +166,56 @@ function stripHtml(raw: string): string {
     .trim();
 }
 
+function sizeLabelFromHubDims(hub: {
+  overallWidthIn?: number | null;
+  overallDepthIn?: number | null;
+  diameterIn?: number | null;
+  productName?: string | null;
+}): string | null {
+  const fromDims = familyVariantSizeLabel({
+    widthIn: hub.overallWidthIn,
+    depthIn: hub.overallDepthIn,
+    diameterIn: hub.diameterIn,
+  });
+  if (fromDims) return fromDims;
+  return null;
+}
+
 /** Pure: build field diffs + default Keep Hub on SSOT price. */
 export function computeWooHubRowDiffs(input: {
   hub: HubRowSnapshot;
   woo: WooProductSnapshot | null;
   portalEditedLocks?: Set<string> | null;
+  hubVariations?: HubWooVariationSide[] | null;
 }): WooHubRowDiscrepancy {
   const { hub, woo } = input;
   const locks = input.portalEditedLocks ?? null;
   const operatorLocked = hub.operatorLockedFields ?? [];
+
+  const hubVariations: HubWooVariationSide[] =
+    input.hubVariations && input.hubVariations.length > 0
+      ? input.hubVariations
+      : [
+          {
+            sku: hub.globalSku,
+            sizeLabel:
+              sizeLabelFromHubDims(hub) ||
+              normText(hub.storefrontDisplayTitle) ||
+              normText(hub.productName),
+          },
+        ];
+  const wooVariations: HubWooVariationSide[] = (woo?.variations ?? [])
+    .filter((v) => v.sku || v.sizeLabel)
+    .map((v) => ({ sku: v.sku || `woo-${v.id ?? "x"}`, sizeLabel: v.sizeLabel }));
+  // Simple products: treat the parent itself as the lone Woo variation when none listed.
+  if (woo && wooVariations.length === 0 && (woo.sku || woo.name)) {
+    wooVariations.push({
+      sku: woo.sku || hub.globalSku,
+      sizeLabel: sizeLabelFromHubDims(hub) ? null : normText(woo.name),
+    });
+  }
+  const variationRows = diffHubWooVariations(hubVariations, wooVariations);
+  const variationSummary = formatVariationDiffSummary(variationRows);
 
   const candidates: Array<{
     field: WooHubDiffField;
@@ -198,10 +264,18 @@ export function computeWooHubRowDiffs(input: {
       hubValue: normText(hub.slug),
       wooValue: normText(woo?.slug),
     },
+    {
+      field: "variations",
+      hubValue: variationSummary.hubText,
+      wooValue: variationSummary.wooText === "—" ? null : variationSummary.wooText,
+    },
   ];
 
   const fields: WooHubFieldDiff[] = candidates.map((c) => {
-    const differs = !valuesEqual(c.hubValue, c.wooValue) && c.wooValue != null;
+    const variationField = c.field === "variations";
+    const differs = variationField
+      ? variationSummary.diffCount > 0
+      : !valuesEqual(c.hubValue, c.wooValue) && c.wooValue != null;
     const priceField = c.field === "aluminum_msrp";
     const ssotProtected = SSOT_DENY.has(c.field) || priceField;
     const portalOwned = isWooInboundPortalOwnedField(c.field);
@@ -222,10 +296,13 @@ export function computeWooHubRowDiffs(input: {
       skipReason === "locked" ||
       portalOwned;
     // Price: Accept Woo is offered but never the default (Hub SSOT).
+    // Variations: Accept Woo allowed when Woo has extras/changes (dims may remint later).
     // Other fields: Accept only when Woo has a differing value and field is not owned/locked.
     const canAccept = priceField
       ? c.wooValue != null
-      : Boolean(differs && c.wooValue != null && !ssotProtected && !lockedOrOwned);
+      : variationField
+        ? variationSummary.diffCount > 0 && Boolean(c.wooValue)
+        : Boolean(differs && c.wooValue != null && !ssotProtected && !lockedOrOwned);
 
     return {
       field: c.field,
@@ -234,7 +311,7 @@ export function computeWooHubRowDiffs(input: {
       wooValue: c.wooValue,
       differs,
       defaultChoice: "keep_hub" as const,
-      ssotProtected,
+      ssotProtected: variationField ? false : ssotProtected,
       acceptAllowed: canAccept,
     };
   });
@@ -246,6 +323,9 @@ export function computeWooHubRowDiffs(input: {
     diffCount: fields.filter((f) => f.differs).length,
     priceConflict: false,
     priceConflictReason: null,
+    variations: variationRows,
+    variationDiffCount: variationSummary.diffCount,
+    variationChoiceDefault: "keep_hub",
   };
 }
 
@@ -267,6 +347,9 @@ export function attachPriceConflictBanner(
   if (guarded.result.collision === "price_conflict") {
     return {
       ...discrepancy,
+      variations: discrepancy.variations ?? [],
+      variationDiffCount: discrepancy.variationDiffCount ?? 0,
+      variationChoiceDefault: discrepancy.variationChoiceDefault ?? "keep_hub",
       priceConflict: true,
       priceConflictReason:
         guarded.result.reasons[0] ??
@@ -307,6 +390,42 @@ export function planWooHubFieldApplies(input: {
   return out;
 }
 
+function wooSizeLabelFromAttributes(attrs: unknown): string | null {
+  if (!Array.isArray(attrs)) return null;
+  for (const a of attrs) {
+    if (!a || typeof a !== "object") continue;
+    const row = a as { name?: unknown; option?: unknown; options?: unknown };
+    const name = String(row.name ?? "").toLowerCase();
+    if (!/size|dimension|width|depth|diameter/.test(name)) continue;
+    if (typeof row.option === "string" && row.option.trim()) return row.option.trim();
+    if (Array.isArray(row.options) && row.options.length === 1) {
+      const only = row.options[0];
+      if (typeof only === "string" && only.trim()) return only.trim();
+    }
+  }
+  // Fall back: first attribute option on a variation.
+  for (const a of attrs) {
+    if (!a || typeof a !== "object") continue;
+    const row = a as { option?: unknown };
+    if (typeof row.option === "string" && row.option.trim()) return row.option.trim();
+  }
+  return null;
+}
+
+function parseWooVariationRow(raw: Record<string, unknown>): WooVariationSnapshot {
+  return {
+    id:
+      typeof raw.id === "number"
+        ? raw.id
+        : Number.isFinite(Number(raw.id))
+          ? Number(raw.id)
+          : null,
+    sku: String(raw.sku ?? "").trim().toUpperCase(),
+    sizeLabel: wooSizeLabelFromAttributes(raw.attributes),
+    regularPrice: normPrice(raw.regular_price ?? raw.price),
+  };
+}
+
 function parseWooProductRow(raw: Record<string, unknown>): WooProductSnapshot {
   const metaRaw = Array.isArray(raw.meta_data) ? raw.meta_data : [];
   const meta = metaRaw
@@ -338,7 +457,24 @@ function parseWooProductRow(raw: Record<string, unknown>): WooProductSnapshot {
     imageUrl: normText(imageUrl),
     glbUrl: threeD.glbUrl,
     usdzUrl: threeD.usdzUrl,
+    productType: normText(raw.type),
+    variations: [],
   };
+}
+
+async function fetchWooVariationsForProduct(
+  productId: number,
+): Promise<WooVariationSnapshot[]> {
+  const res = await wooV3Fetch<unknown[]>(
+    `/products/${productId}/variations?per_page=100&status=any`,
+  );
+  const rows = Array.isArray(res.data) ? res.data : [];
+  const out: WooVariationSnapshot[] = [];
+  for (const row of rows) {
+    if (!row || typeof row !== "object") continue;
+    out.push(parseWooVariationRow(row as Record<string, unknown>));
+  }
+  return out;
 }
 
 export async function fetchWooSnapshotForHubSku(
@@ -357,10 +493,73 @@ export async function fetchWooSnapshotForHubSku(
     for (const row of rows) {
       if (!row || typeof row !== "object") continue;
       const snap = parseWooProductRow(row as Record<string, unknown>);
-      if (snap.sku || snap.wooProductId) return snap;
+      if (!snap.sku && !snap.wooProductId) continue;
+      if (
+        snap.wooProductId &&
+        (snap.productType === "variable" || /-PARENT$/i.test(snap.sku))
+      ) {
+        try {
+          snap.variations = await fetchWooVariationsForProduct(snap.wooProductId);
+        } catch {
+          snap.variations = [];
+        }
+      }
+      return snap;
     }
   }
   return null;
+}
+
+/** Hub family size sides for variation-aware Hub vs Woo diff (stem siblings). */
+export async function loadHubFamilyVariationSides(
+  globalSku: string,
+): Promise<HubWooVariationSide[]> {
+  const sku = globalSku.trim().toUpperCase();
+  if (!sku) return [];
+  const stem = deriveFamilyStem(sku);
+  const db = getDb();
+  const rows = await db
+    .select({
+      globalSku: ecommerce_listings.global_sku,
+      wooSku: ecommerce_listings.woo_sku,
+      productName: ecommerce_listings.product_name,
+      storefrontDisplayTitle: ecommerce_listings.storefront_display_title,
+      overallWidthIn: finished_goods_catalog.overall_width_in,
+      overallDepthIn: finished_goods_catalog.overall_depth_in,
+      diameterIn: finished_goods_catalog.diameter_in,
+    })
+    .from(ecommerce_listings)
+    .leftJoin(
+      finished_goods_catalog,
+      eq(finished_goods_catalog.global_sku, ecommerce_listings.global_sku),
+    )
+    .where(
+      and(
+        isNull(ecommerce_listings.archived_at),
+        ilike(ecommerce_listings.global_sku, `${stem}%`),
+      ),
+    );
+
+  const sides: HubWooVariationSide[] = [];
+  for (const row of rows) {
+    const width = normPrice(row.overallWidthIn);
+    const depth = normPrice(row.overallDepthIn);
+    const diameter = normPrice(row.diameterIn);
+    const sizeLabel =
+      familyVariantSizeLabel({
+        widthIn: width,
+        depthIn: depth,
+        diameterIn: diameter,
+      }) || null;
+    sides.push({
+      sku: row.globalSku,
+      sizeLabel,
+    });
+  }
+  if (sides.length === 0) {
+    sides.push({ sku, sizeLabel: null });
+  }
+  return sides;
 }
 
 export async function loadHubRowSnapshot(
@@ -383,6 +582,9 @@ export async function loadHubRowSnapshot(
       model3dUsdzUrl: ecommerce_listings.model_3d_usdz_url,
       operatorLockedFields: ecommerce_listings.operator_locked_fields,
       imageUrl: finished_goods_catalog.image_url,
+      overallWidthIn: finished_goods_catalog.overall_width_in,
+      overallDepthIn: finished_goods_catalog.overall_depth_in,
+      diameterIn: finished_goods_catalog.diameter_in,
     })
     .from(ecommerce_listings)
     .leftJoin(
@@ -413,6 +615,9 @@ export async function loadHubRowSnapshot(
     operatorLockedFields: Array.isArray(row.operatorLockedFields)
       ? (row.operatorLockedFields as string[])
       : [],
+    overallWidthIn: normPrice(row.overallWidthIn),
+    overallDepthIn: normPrice(row.overallDepthIn),
+    diameterIn: normPrice(row.diameterIn),
   };
 }
 
@@ -478,6 +683,13 @@ export async function applyWooHubFieldChoices(input: {
         catalogSet.image_url = String(item.wooValue);
         catalogSet.updated_at = new Date();
         catalogSet.updated_by = "woo-row-discrepancy";
+        break;
+      case "variations":
+        // Variation Accept Woo is audited for undo; Hub size remint is operator-driven
+        // via Edit Details Suggested SKU (never silent price overwrite).
+        beforeState.variations_note =
+          "Accepted Woo variation set snapshot; pushSkuToWoo may rebuild Hub→Woo on Keep Hub.";
+        afterState.variations_woo = item.wooValue;
         break;
       default:
         break;
