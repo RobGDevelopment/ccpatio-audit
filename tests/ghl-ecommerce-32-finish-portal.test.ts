@@ -144,9 +144,11 @@ describe("auto-SKU generation + SKU lock", () => {
 });
 
 describe("E-Commerce portal role access", () => {
-  it("allows Mia, Kian, Rob (rjg.cal), Superadmin, and GHL embed; denies Ops_Manager", () => {
+  it("allows Mia, Kian, Alejandra, Paula, Rob (rjg.cal), Superadmin, and GHL embed; denies Ops_Manager", () => {
     expect(canAccessEcommercePortal({ email: "mia@ccpatio.com", role: "Designer" })).toBe(true);
     expect(canAccessEcommercePortal({ email: "kian@ccpatio.com", role: null })).toBe(true);
+    expect(canAccessEcommercePortal({ email: "alejandra@ccpatio.com", role: null })).toBe(true);
+    expect(canAccessEcommercePortal({ email: "PAULA@CCPATIO.COM", role: "Designer" })).toBe(true);
     expect(canAccessEcommercePortal({ email: "RJG.CAL@GMAIL.COM", role: null })).toBe(true);
     expect(canAccessEcommercePortal({ email: "rjg.cal@gmail.com", role: "Designer" })).toBe(true);
     expect(canAccessEcommercePortal({ email: "ops@ccpatio.com", role: "SuperAdmin" })).toBe(true);
@@ -159,8 +161,12 @@ describe("E-Commerce portal role access", () => {
     );
     expect(canAccessFullMasterCatalog({ role: "SuperAdmin" })).toBe(true);
     expect(canAccessFullMasterCatalog({ email: "rjg.cal@gmail.com", role: null })).toBe(true);
+    expect(canAccessFullMasterCatalog({ email: "alejandra@ccpatio.com", role: null })).toBe(false);
+    expect(canAccessFullMasterCatalog({ email: "paula@ccpatio.com", role: null })).toBe(false);
     expect(canAccessFullMasterCatalog({ role: "Ops_Manager" })).toBe(false);
     expect(canEditCatalogMerchandising({ email: "mia@ccpatio.com" })).toBe(true);
+    expect(canEditCatalogMerchandising({ email: "alejandra@ccpatio.com" })).toBe(true);
+    expect(canEditCatalogMerchandising({ email: "paula@ccpatio.com" })).toBe(true);
     expect(canEditCatalogMerchandising({ partnerSession: true })).toBe(true);
     expect(canEditWooInfrastructureSecrets({ partnerSession: true })).toBe(false);
     expect(canEditWooInfrastructureSecrets({ partnerSession: false })).toBe(true);

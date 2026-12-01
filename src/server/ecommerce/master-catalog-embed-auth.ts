@@ -91,7 +91,7 @@ export async function resolveMasterCatalogEmbedAuth(
         ok: false,
         reason: "email_denied",
         message:
-          "Limited to Mia, Kian, Rob (rjg.cal@gmail.com), SuperAdmin, and authorized executive GHL embed sessions.",
+          "Limited to Mia, Kian, Alejandra, Paula, Rob (rjg.cal@gmail.com), SuperAdmin, and authorized executive GHL embed sessions.",
         setupUrl: SETUP_HINT,
       };
     }
@@ -108,7 +108,7 @@ export async function resolveMasterCatalogEmbedAuth(
       ok: false,
       reason: "email_denied",
       message:
-        "Limited to Mia, Kian, Rob (rjg.cal@gmail.com), SuperAdmin, and authorized executive GHL embed sessions.",
+        "Limited to Mia, Kian, Alejandra, Paula, Rob (rjg.cal@gmail.com), SuperAdmin, and authorized executive GHL embed sessions.",
       setupUrl: SETUP_HINT,
     };
   }

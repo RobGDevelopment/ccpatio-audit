@@ -36,12 +36,15 @@ export const ECOMMERCE_FINISH_DISABLED_SENTINEL = "ecommerce:disabled";
 export const ECOMMERCE_PORTAL_ROLES = ["SuperAdmin"] as const;
 
 /**
- * Operator emails (case-insensitive) treated as Executive merchandisers /
- * SuperAdmins: Mia, Kian, and Rob (GHL/Google admin).
+ * Operator emails (case-insensitive) treated as Executive merchandisers:
+ * Mia, Kian, Alejandra, Paula, and Rob (GHL/Google admin).
+ * SuperAdmin jump stays on ECOMMERCE_PORTAL_SUPERADMIN_EMAILS only.
  */
 export const ECOMMERCE_PORTAL_OPERATOR_EMAILS = [
   "mia@ccpatio.com",
   "kian@ccpatio.com",
+  "alejandra@ccpatio.com",
+  "paula@ccpatio.com",
   "rjg.cal@gmail.com",
 ] as const;
 
@@ -377,8 +380,8 @@ export type EcommercePortalAccessInput = {
 };
 
 /**
- * Executive Control Center gate: Mia, Kian, SuperAdmin, or a valid
- * executive GHL embed session. Non-executive showroom/floor roles are denied.
+ * Executive Control Center gate: Mia, Kian, Alejandra, Paula, SuperAdmin, or a
+ * valid executive GHL embed session. Non-executive showroom/floor roles are denied.
  */
 export function canAccessEcommercePortal(input: EcommercePortalAccessInput): boolean {
   if (input.embedSession) return true;
@@ -411,9 +414,10 @@ export function canAccessFullMasterCatalog(input: {
 }
 
 /**
- * Merchandising / catalog / showroom editors (Mia, Kian, Rob, SuperAdmin, valid
- * GHL embed, or authorized partner_ecommerce handoff) may edit product copy,
- * weights, dims, stackability, and add-on labels/prices. SKUs stay immutable.
+ * Merchandising / catalog / showroom editors (Mia, Kian, Alejandra, Paula, Rob,
+ * SuperAdmin, valid GHL embed, or authorized partner_ecommerce handoff) may edit
+ * product copy, weights, dims, stackability, and add-on labels/prices. SKUs stay
+ * immutable.
  */
 export function canEditCatalogMerchandising(
   input: EcommercePortalAccessInput & { partnerSession?: boolean },

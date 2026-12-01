@@ -1,26 +1,22 @@
 {
-  "phase_id": "catalog-phase1-launch-filter-and-toggle",
-  "phase": "catalog-phase1-launch-filter-and-toggle",
-  "status": "certified",
+  "phase_id": "grant-ghl-embed-hub-access-alejandra-paula",
+  "phase": "grant-ghl-embed-hub-access-alejandra-paula",
+  "status": "active",
   "base_ref": "HEAD",
-  "target_test": "npx vitest run tests/catalog-phase1-launch-filter-and-toggle.test.ts tests/measurement-aware-sku-normalizer.test.ts tests/metal-white-ux-undo-log-and-restore.test.ts",
-  "expected_blast_radius": 15,
+  "target_test": "npx vitest run tests/ghl-ecommerce-32-finish-portal.test.ts tests/metal-white-ux-undo-log-and-restore.test.ts tests/woo-inbound-portal-preservation.test.ts",
+  "expected_blast_radius": 10,
   "allowed_files": [
     ".cursor/phase.lock",
     "BUILD_PLAN.md",
     "PROJECT_STATE.md",
-    "src/server/db/schema.ts",
-    "src/server/db/migrations/0077_ecommerce_listing_launch_phase.sql",
-    "src/server/db/migrations/meta/_journal.json",
-    "src/server/ecommerce/launch-phase.ts",
+    "src/server/ecommerce/ecommerce-32-finish-roster.ts",
     "src/server/ecommerce/portal-audit-log.ts",
-    "src/app/embed/admin/master-catalog/ecommerce/actions.ts",
-    "src/app/embed/admin/master-catalog/actions.ts",
-    "src/app/embed/admin/master-catalog/ecommerce/EcommerceCertificationPortal.tsx",
-    "src/app/embed/admin/master-catalog/ecommerce/Phase1PortalViews.tsx",
+    "src/server/ecommerce/master-catalog-embed-auth.ts",
+    "src/app/embed/admin/master-catalog/MasterCatalogClient.tsx",
     "src/app/embed/admin/master-catalog/ecommerce/ActivityUndoDrawer.tsx",
-    "scripts/ops/seed-ecommerce-listing-launch-phase.ts",
-    "tests/catalog-phase1-launch-filter-and-toggle.test.ts"
+    "tests/ghl-ecommerce-32-finish-portal.test.ts",
+    "tests/metal-white-ux-undo-log-and-restore.test.ts",
+    "tests/woo-inbound-portal-preservation.test.ts"
   ],
-  "notes": "Phase 1 launch_phase column + seed of Mia's exact 23 Initial Launch families (all size/L-R/single-double variants via websiteFamilyKeyFor); Phase 1 Only filter toggle; 1-click Phase 1/Later pill with portal_audit_log before/after undo. Additive migration 0077 only — no drizzle-kit push. No silent ledger mode flips. Hub SSOT prices/descriptions/mia_approved untouched by seed."
+  "notes": "Grant /embed/admin/master-catalog executive allowlist access to Alejandra & Paula (operator tier, not SuperAdmin). Keep GHL_EMBED_SECRET / cookie / CSP intact. Actor labels + Activity Log filters resolve cleanly for portal_audit_log attribution. No ledger mode flips."
 }

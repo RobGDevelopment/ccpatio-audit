@@ -873,7 +873,7 @@ function MasterCatalogAdminInner({
     return (
       <div data-testid="ecommerce-access-denied">
         <ExecutiveAuthGate
-          message="Limited to Mia, Kian, Rob (rjg.cal@gmail.com), SuperAdmin, and authorized executive GHL embed sessions. Showroom / floor roles cannot open this surface."
+          message="Limited to Mia, Kian, Alejandra, Paula, Rob (rjg.cal@gmail.com), SuperAdmin, and authorized executive GHL embed sessions. Showroom / floor roles cannot open this surface."
           setupUrl="/embed/admin/master-catalog?key=<GHL_EMBED_SECRET>&email={{user.email}}"
         />
       </div>

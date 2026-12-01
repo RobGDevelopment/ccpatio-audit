@@ -55,10 +55,12 @@ describe("metal-white-ux-undo-log-and-restore", () => {
   });
 
   describe("2 · portal audit engine", () => {
-    it("resolvePortalActorLabel maps emails to Rob/Mia/Kian/System", () => {
+    it("resolvePortalActorLabel maps emails to Rob/Mia/Kian/Alejandra/Paula/System", () => {
       expect(resolvePortalActorLabel("mia@ccpatio.com")).toBe("Mia");
       expect(resolvePortalActorLabel("rob@ccpatio.com")).toBe("Rob");
       expect(resolvePortalActorLabel("kian@ccpatio.com")).toBe("Kian");
+      expect(resolvePortalActorLabel("alejandra@ccpatio.com")).toBe("Alejandra");
+      expect(resolvePortalActorLabel("paula@ccpatio.com", "Paula")).toBe("Paula");
       expect(resolvePortalActorLabel("ghl-embed@ccpatio.com")).toBe("System");
     });
 

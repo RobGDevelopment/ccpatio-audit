@@ -42,6 +42,8 @@ const ACTOR_FILTERS = [
   { value: "Mia", label: "Mia" },
   { value: "Rob", label: "Rob" },
   { value: "Kian", label: "Kian" },
+  { value: "Alejandra", label: "Alejandra" },
+  { value: "Paula", label: "Paula" },
   { value: "Yardi", label: "Yardi" },
   { value: "John", label: "John" },
 ];

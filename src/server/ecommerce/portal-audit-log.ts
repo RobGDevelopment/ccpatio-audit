@@ -20,6 +20,8 @@ export type PortalActorLabel =
   | "Rob"
   | "Mia"
   | "Kian"
+  | "Alejandra"
+  | "Paula"
   | "Yardi"
   | "John"
   | "PrimeView Partner"
@@ -33,6 +35,8 @@ export const PORTAL_AUDIT_ACTOR_FILTERS = [
   { value: "Mia", label: "Mia" },
   { value: "Rob", label: "Rob" },
   { value: "Kian", label: "Kian" },
+  { value: "Alejandra", label: "Alejandra" },
+  { value: "Paula", label: "Paula" },
   { value: "Yardi", label: "Yardi" },
   { value: "John", label: "John" },
 ] as const;
@@ -122,6 +126,8 @@ const EMAIL_LABELS: Array<{ match: RegExp; label: PortalActorLabel }> = [
   { match: /mia@/i, label: "Mia" },
   { match: /rob@|robert@/i, label: "Rob" },
   { match: /kian@/i, label: "Kian" },
+  { match: /alejandra@/i, label: "Alejandra" },
+  { match: /paula@/i, label: "Paula" },
   { match: /system@|ghl-embed@/i, label: "System" },
 ];
 
@@ -148,6 +154,8 @@ export function resolvePortalActorLabel(
   if (/^rob\b/i.test(blob)) return "Rob";
   if (/^mia\b/i.test(blob)) return "Mia";
   if (/^kian\b/i.test(blob)) return "Kian";
+  if (/^alejandra\b/i.test(blob)) return "Alejandra";
+  if (/^paula\b/i.test(blob)) return "Paula";
   if (/^yardi\b/i.test(blob)) return "Yardi";
   if (/^john\b/i.test(blob)) return "John";
   if (/executive|superadmin/i.test(blob)) return "Executive";

@@ -502,7 +502,17 @@ describe("Activity Log actors · Yardi + John filter", () => {
   it("dropdown always lists System, Yardi, and John", () => {
     const values = PORTAL_AUDIT_ACTOR_FILTERS.map((f) => f.value);
     expect(values).toEqual(
-      expect.arrayContaining(["all", "System", "Yardi", "John", "Mia", "Rob", "Kian"]),
+      expect.arrayContaining([
+        "all",
+        "System",
+        "Yardi",
+        "John",
+        "Mia",
+        "Rob",
+        "Kian",
+        "Alejandra",
+        "Paula",
+      ]),
     );
     const drawer = read(
       "src/app/embed/admin/master-catalog/ecommerce/ActivityUndoDrawer.tsx",
@@ -510,6 +520,8 @@ describe("Activity Log actors · Yardi + John filter", () => {
     expect(drawer).toContain('{ value: "Yardi", label: "Yardi" }');
     expect(drawer).toContain('{ value: "John", label: "John" }');
     expect(drawer).toContain('{ value: "System", label: "System" }');
+    expect(drawer).toContain('{ value: "Alejandra", label: "Alejandra" }');
+    expect(drawer).toContain('{ value: "Paula", label: "Paula" }');
   });
 
   it("Yardi filter matches both Yardi and PrimeView (Yardi)", () => {
