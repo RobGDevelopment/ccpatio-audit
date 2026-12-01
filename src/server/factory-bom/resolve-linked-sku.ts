@@ -2,6 +2,10 @@
  * Resolve a `?sku=` deep link (e.g. from the Master Catalog Factory band) to a
  * hub finished good that is NOT in the vividworks sidebar list. Read-only.
  * Returns null when the SKU is not a `finished_good` row in sku_mappings.
+ *
+ * Mutation paths (Katana MRP / cut-list publish / QBO / GHL) must call
+ * `guardDownstreamDispatch` from the measurement-aware SKU normalizer before
+ * writing — ambiguous FIN-*-MIS / price collisions stay quarantined.
  */
 import { eq, inArray } from "drizzle-orm";
 import { rollupReviewStatus } from "@/app/admin/factory-bom/factory-bom-ui";
@@ -14,6 +18,13 @@ import {
 } from "@/server/db/schema";
 import { subAssemblySku } from "@/lib/heuristic-bom";
 import type { FactoryProductRow } from "./list-factory-products";
+
+export {
+  assertSafeForAllDownstream,
+  guardDownstreamDispatch,
+  normalizeAndResolveSku,
+} from "@/server/ecommerce/measurement-aware-sku-normalizer";
+
 
 export async function resolveLinkedFinishedGood(
   skuRaw: string,

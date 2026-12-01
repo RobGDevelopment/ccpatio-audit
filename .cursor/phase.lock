@@ -1,20 +1,14 @@
 {
-  "phase_id": "woo-hub-parity-audit-and-addons",
-  "phase": "woo-hub-parity-audit-and-addons",
+  "phase_id": "measurement-aware-sku-normalizer",
+  "phase": "measurement-aware-sku-normalizer",
   "status": "authorized",
-  "target_test": "npx vitest run tests/woo-inbound-portal-preservation.test.ts tests/woo-3d-asset-harvest.test.ts tests/metal-white-ux-undo-log-and-restore.test.ts",
-  "expected_blast_radius": 11,
+  "target_test": "npx vitest run tests/measurement-aware-sku-normalizer.test.ts",
+  "expected_blast_radius": 3,
   "allowed_files": [
     ".cursor/phase.lock",
-    "scripts/ops/audit-woo-vs-hub-parity.ts",
-    "src/server/ecommerce/woo-harvest-catalog.ts",
-    "src/server/ecommerce/woo-harvest-3d.ts",
-    "src/server/ecommerce/woo-pull-feed.ts",
-    "src/server/ecommerce/portal-audit-log.ts",
-    "src/app/embed/admin/master-catalog/ecommerce/Phase1PortalViews.tsx",
-    "src/app/embed/admin/master-catalog/ecommerce/actions.ts",
-    "src/app/embed/admin/master-catalog/ecommerce/EcommerceCertificationPortal.tsx",
-    "src/app/embed/admin/master-catalog/ecommerce/ActivityUndoDrawer.tsx",
-    "tests/woo-inbound-portal-preservation.test.ts"
-  ]
+    "src/server/ecommerce/measurement-aware-sku-normalizer.ts",
+    "tests/measurement-aware-sku-normalizer.test.ts",
+    "src/server/factory-bom/resolve-linked-sku.ts"
+  ],
+  "notes": "Autonomous measurement-aware FIN-* normalizer + collision fail-safe before Katana/QBO/GHL/factory. No drizzle-kit push. No silent ledger mode flips. Hub SSOT preserved; aliases only."
 }
