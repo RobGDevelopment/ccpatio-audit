@@ -1,22 +1,27 @@
 {
-  "phase_id": "cad-dae-matrix-and-cutlist-accuracy",
-  "phase": "cad-dae-matrix-and-cutlist-accuracy",
+  "phase_id": "cad-three-hash-lineage-and-stale-bom",
+  "phase": "cad-three-hash-lineage-and-stale-bom",
   "status": "certified",
-  "base_ref": "59c7eb91ac97ad519e2f61856617c6c05416738c",
-  "target_test": "npx vitest run tests/cad-dae-matrix-and-cutlist-accuracy.test.ts",
-  "expected_blast_radius": 10,
+  "base_ref": "633c126fc1b6daf4032f5184f98c3e4d3dcaade1",
+  "target_test": "npx vitest run tests/cad-three-hash-lineage-and-stale-bom.test.ts",
+  "expected_blast_radius": 15,
   "mode": "edit",
   "allowed_files": [
     ".cursor/phase.lock",
     "BUILD_PLAN.md",
     "PROJECT_STATE.md",
-    "docs/cad_3d_bom_build_plan.md",
-    "src/lib/sketchup-cutlist/parse-dae-weldment.ts",
-    "src/lib/sketchup-cutlist/index.ts",
-    "src/lib/obj-cutlist/profile-crosswalk.ts",
+    "src/server/db/migrations/0080_cad_three_hash_lineage_and_bom_lines.sql",
+    "src/server/db/schema.ts",
+    "src/lib/cad/three-hash-lineage.ts",
+    "src/server/ecommerce/sketchup-filename-minter.ts",
+    "src/server/ecommerce/cad-staged-intake-pure.ts",
+    "src/server/ecommerce/cad-stale-bom.ts",
+    "src/server/ecommerce/remint-fin-sku-from-dims.ts",
+    "src/server/ecommerce/portal-audit-log.ts",
+    "src/app/embed/admin/master-catalog/ecommerce/cad-intake-actions.ts",
+    "src/app/embed/admin/master-catalog/ecommerce/CadIntakeStudio.tsx",
     "src/app/embed/admin/master-catalog/actions.ts",
-    "tests/cad-dae-matrix-and-cutlist-accuracy.test.ts",
-    "tests/e2e/ecc-compact-stack-lightbox.spec.ts"
+    "tests/cad-three-hash-lineage-and-stale-bom.test.ts"
   ],
-  "notes": "Phase A CERTIFIED: COLLADA row-major matrix fix; face-normal stock snap; ordered classification; gate extractCadDimensions; E2E finish-workflow-addons selector. qa:lifecycle exit 0."
+  "notes": "Phase B CERTIFIED: three-hash lineage (source/geometry/bom digests), flat cad_bom_lines (0080), per-SKU SHA scope, digest-bound BOM approval, stale-BOM on dimension edits without matching CAD. qa:lifecycle exit 0. No ledger mode flips."
 }

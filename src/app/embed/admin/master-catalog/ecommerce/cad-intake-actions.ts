@@ -6,10 +6,22 @@
  */
 
 import { revalidatePath } from "next/cache";
-import { desc, eq } from "drizzle-orm";
+import { and, desc, eq, gt } from "drizzle-orm";
+import {
+  CAD_EXTRACTOR_VERSION,
+  CAD_STOCK_TABLE_VERSION,
+  bomLinesFromExtractedJson,
+  bomLinesFromGeometryParts,
+  buildKatanaDigestTransition,
+  computeBomDigest,
+  computeGeometryDigest,
+  computeLineDigest,
+  type GeometryPartMeasurement,
+} from "@/lib/cad/three-hash-lineage";
 import { getDb } from "@/server/db/client";
 import {
   cad_asset_revisions,
+  cad_bom_lines,
   ecommerce_listings,
   ecommerce_storefront_addons,
   sku_aliases,
@@ -80,6 +92,15 @@ function rowToSnapshot(
     usdzUrl: row.usdz_url,
     renderUrls: Array.isArray(row.render_urls) ? row.render_urls : [],
     extractedBomJson: (row.extracted_bom_json as Record<string, unknown> | null) ?? null,
+    geometryDigest: row.geometry_digest ?? null,
+    bomDigest: row.bom_digest ?? null,
+    approvedBomDigest: row.approved_bom_digest ?? null,
+    extractorVersion: row.extractor_version ?? null,
+    supersedesRevisionId: row.supersedes_revision_id ?? null,
+    bomStale: Boolean(row.bom_stale),
+    bomStaleReason: row.bom_stale_reason ?? null,
+    katanaPushedDigest: row.katana_pushed_digest ?? null,
+    katanaReadbackDigest: row.katana_readback_digest ?? null,
     visualStatus: row.visual_status,
     bomStatus: row.bom_status,
     uploadedByEmail: row.uploaded_by_email,
@@ -87,6 +108,49 @@ function rowToSnapshot(
     approvedVisualsBy: row.approved_visuals_by,
     approvedBomBy: row.approved_bom_by,
   };
+}
+
+function resolveLineageDigests(input: {
+  extractedBomJson?: Record<string, unknown> | null;
+  geometryParts?: GeometryPartMeasurement[] | null;
+}): {
+  geometryDigest: string | null;
+  bomDigest: string | null;
+  lines: ReturnType<typeof bomLinesFromGeometryParts>;
+} {
+  const parts = input.geometryParts ?? [];
+  const linesFromParts = parts.length > 0 ? bomLinesFromGeometryParts(parts) : [];
+  const linesFromJson =
+    linesFromParts.length === 0
+      ? bomLinesFromExtractedJson(input.extractedBomJson)
+      : [];
+  const lines = linesFromParts.length > 0 ? linesFromParts : linesFromJson;
+  const geometryDigest =
+    parts.length > 0
+      ? computeGeometryDigest(parts)
+      : lines.length > 0
+        ? computeGeometryDigest(
+            lines.map((l) => ({
+              partClass: l.partClass,
+              longPointIn: l.longPointIn,
+              shortPointIn: l.shortPointIn,
+              miterDegA: l.miterDegA,
+              miterDegB: l.miterDegB,
+              stockCode: l.stockCode,
+              mirrored: l.handedness === "mirrored",
+              nodeName: l.notes,
+            })),
+          )
+        : null;
+  const bomDigest =
+    lines.length > 0
+      ? computeBomDigest({
+          lines,
+          extractorVersion: CAD_EXTRACTOR_VERSION,
+          stockTableVersion: CAD_STOCK_TABLE_VERSION,
+        })
+      : null;
+  return { geometryDigest, bomDigest, lines };
 }
 
 async function loadExistingRefs(): Promise<ExistingCadRevisionRef[]> {
@@ -147,6 +211,7 @@ export type CadRevisionView = CadRevisionSnapshot & {
   dimMismatchSummary: string | null;
   createdAt: string;
   updatedAt: string;
+  sourceSha256: string;
 };
 
 export async function listCadAssetRevisionsAction(input?: {
@@ -174,6 +239,7 @@ export async function listCadAssetRevisionsAction(input?: {
           dimMismatchSummary: raw.dim_mismatch_summary,
           createdAt: raw.created_at.toISOString(),
           updatedAt: raw.updated_at.toISOString(),
+          sourceSha256: raw.file_sha256,
         };
       }),
     };
@@ -195,6 +261,8 @@ export async function stageCadAssetRevisionAction(input: {
   usdzUrl?: string | null;
   renderUrls?: string[];
   extractedBomJson?: Record<string, unknown> | null;
+  /** Optional Phase A parser measurements for geometry_digest. */
+  geometryParts?: GeometryPartMeasurement[] | null;
   boundingBox?: BoundingBoxInches | null;
   embedToken?: string | null;
 }): Promise<
@@ -234,7 +302,26 @@ export async function stageCadAssetRevisionAction(input: {
     const glbUrl =
       input.glbUrl ?? (ext === "glb" ? input.daeUrl ?? null : null);
 
+    const lineage = resolveLineageDigests({
+      extractedBomJson: input.extractedBomJson,
+      geometryParts: input.geometryParts,
+    });
+
     const db = getDb();
+
+    // Immutable lineage: new revision supersedes the latest approved BOM revision.
+    const [priorApproved] = await db
+      .select({ id: cad_asset_revisions.id })
+      .from(cad_asset_revisions)
+      .where(
+        and(
+          eq(cad_asset_revisions.canonical_sku, decision.canonicalSku),
+          eq(cad_asset_revisions.bom_status, "approved"),
+        ),
+      )
+      .orderBy(desc(cad_asset_revisions.revision))
+      .limit(1);
+
     const [inserted] = await db
       .insert(cad_asset_revisions)
       .values({
@@ -248,6 +335,13 @@ export async function stageCadAssetRevisionAction(input: {
         usdz_url: input.usdzUrl ?? null,
         render_urls: input.renderUrls ?? [],
         extracted_bom_json: input.extractedBomJson ?? null,
+        geometry_digest: lineage.geometryDigest,
+        bom_digest: lineage.bomDigest,
+        extractor_version: lineage.bomDigest ? CAD_EXTRACTOR_VERSION : null,
+        stock_table_version: lineage.bomDigest ? CAD_STOCK_TABLE_VERSION : null,
+        supersedes_revision_id: priorApproved?.id ?? null,
+        bom_stale: false,
+        bom_stale_reason: null,
         visual_status: "pending",
         bom_status: "pending",
         uploaded_by_email: session.email,
@@ -257,6 +351,33 @@ export async function stageCadAssetRevisionAction(input: {
       .returning();
 
     if (!inserted) return { ok: false, error: "Failed to stage CAD revision." };
+
+    if (lineage.lines.length > 0) {
+      await db.insert(cad_bom_lines).values(
+        lineage.lines.map((line) => ({
+          revision_id: inserted.id,
+          canonical_sku: decision.canonicalSku,
+          line_order: line.lineOrder,
+          part_class: line.partClass,
+          stock_code: line.stockCode,
+          material_name: line.materialName,
+          quantity: String(line.quantity),
+          unit: line.unit,
+          long_point_in:
+            line.longPointIn != null ? String(line.longPointIn) : null,
+          short_point_in:
+            line.shortPointIn != null ? String(line.shortPointIn) : null,
+          miter_deg_a: line.miterDegA != null ? String(line.miterDegA) : null,
+          miter_deg_b: line.miterDegB != null ? String(line.miterDegB) : null,
+          miter_face: line.miterFace,
+          handedness: line.handedness,
+          flags_json: line.flags,
+          line_digest: computeLineDigest(line),
+          notes: line.notes,
+          review_required: line.reviewRequired,
+        })),
+      );
+    }
 
     const snapshot = rowToSnapshot(inserted);
     const { writePortalAuditEntry, resolvePortalActorLabel } = await import(
@@ -280,6 +401,10 @@ export async function stageCadAssetRevisionAction(input: {
         dim_mismatch: decision.dimCheck,
         previous_skus:
           decision.action === "revise_existing" ? decision.previousSkus : [],
+        geometry_digest: lineage.geometryDigest,
+        bom_digest: lineage.bomDigest,
+        bom_line_count: lineage.lines.length,
+        supersedes_revision_id: priorApproved?.id ?? null,
       },
     });
 
@@ -303,6 +428,7 @@ export async function stageCadAssetRevisionAction(input: {
         dimMismatchSummary: inserted.dim_mismatch_summary,
         createdAt: inserted.created_at.toISOString(),
         updatedAt: inserted.updated_at.toISOString(),
+        sourceSha256: inserted.file_sha256,
       },
       dimMismatchSummary: inserted.dim_mismatch_summary,
     };
@@ -487,6 +613,7 @@ export async function approveCadVisualsAction(input: {
         dimMismatchSummary: updated!.dim_mismatch_summary,
         createdAt: updated!.created_at.toISOString(),
         updatedAt: updated!.updated_at.toISOString(),
+        sourceSha256: updated!.file_sha256,
       },
     };
   } catch (error: unknown) {
@@ -496,10 +623,13 @@ export async function approveCadVisualsAction(input: {
 
 /**
  * Approve Cut List / BOM for Katana MRP. Independent of visuals.
- * Never mutates Hub prices.
+ * Digest-bound: requires the reviewed bom_digest; rejects conflicts.
+ * Never mutates Hub prices. Approved revisions remain immutable.
  */
 export async function approveCadBomAction(input: {
   revisionId: string;
+  /** Required — operator-reviewed bom_digest for conflict detection. */
+  bomDigest: string;
   embedToken?: string | null;
 }): Promise<{ ok: true; revision: CadRevisionView } | { ok: false; error: string }> {
   const session = await resolvePortalSession(input.embedToken);
@@ -516,16 +646,41 @@ export async function approveCadBomAction(input: {
       .limit(1);
     if (!row) return { ok: false, error: "CAD revision not found." };
 
+    const [newer] = await db
+      .select({ id: cad_asset_revisions.id })
+      .from(cad_asset_revisions)
+      .where(
+        and(
+          eq(cad_asset_revisions.canonical_sku, row.canonical_sku),
+          gt(cad_asset_revisions.revision, row.revision),
+        ),
+      )
+      .orderBy(desc(cad_asset_revisions.revision))
+      .limit(1);
+
     const snapshot = rowToSnapshot(row);
-    const gate = canApproveBom(snapshot);
-    if (!gate.ok) return { ok: false, error: gate.reason ?? "Cannot approve BOM." };
+    const gate = canApproveBom({
+      ...snapshot,
+      reviewedBomDigest: input.bomDigest,
+      supersededByNewerRevision: Boolean(newer),
+    });
+    if (!gate.ok) {
+      return {
+        ok: false,
+        error: gate.reason ?? "Cannot approve BOM.",
+      };
+    }
 
     const actorLabel = `${session.name ?? session.email}`;
+    const approvedDigest = (row.bom_digest ?? input.bomDigest).trim().toLowerCase();
     const [updated] = await db
       .update(cad_asset_revisions)
       .set({
         bom_status: "approved",
         approved_bom_by: actorLabel,
+        approved_bom_digest: approvedDigest,
+        bom_stale: false,
+        bom_stale_reason: null,
         updated_at: new Date(),
       })
       .where(eq(cad_asset_revisions.id, row.id))
@@ -547,11 +702,16 @@ export async function approveCadBomAction(input: {
         cad_asset_revision: {
           id: snapshot.id,
           bom_status: snapshot.bomStatus,
+          bom_digest: snapshot.bomDigest ?? null,
+          approved_bom_digest: snapshot.approvedBomDigest ?? null,
           extracted_bom_json: snapshot.extractedBomJson,
         },
         bom_undo: undoPlan,
       },
-      afterExtra: { hub_pricing_untouched: true },
+      afterExtra: {
+        hub_pricing_untouched: true,
+        approved_bom_digest: approvedDigest,
+      },
     });
 
     await writePortalAuditEntry({
@@ -574,6 +734,99 @@ export async function approveCadBomAction(input: {
         dimMismatchSummary: updated!.dim_mismatch_summary,
         createdAt: updated!.created_at.toISOString(),
         updatedAt: updated!.updated_at.toISOString(),
+        sourceSha256: updated!.file_sha256,
+      },
+    };
+  } catch (error: unknown) {
+    return { ok: false, error: sanitizePortalActionError(error) };
+  }
+}
+
+/**
+ * Record Katana push + read-your-write digests after MRP recipe promotion.
+ * Logs before/after in portal_audit_log. Never mutates Hub prices.
+ */
+export async function recordCadKatanaDigestsAction(input: {
+  revisionId: string;
+  pushedDigest: string;
+  readbackDigest: string;
+  embedToken?: string | null;
+}): Promise<{ ok: true; revision: CadRevisionView } | { ok: false; error: string }> {
+  const session = await resolvePortalSession(input.embedToken);
+  if (!session) return { ok: false, error: "Unauthorized embed session." };
+  const denied = requireMerch(session);
+  if (denied) return { ok: false, error: denied };
+
+  const pushed = input.pushedDigest.trim().toLowerCase();
+  const readback = input.readbackDigest.trim().toLowerCase();
+  if (!pushed || !readback) {
+    return { ok: false, error: "Katana pushed and readback digests are required." };
+  }
+
+  try {
+    const db = getDb();
+    const [row] = await db
+      .select()
+      .from(cad_asset_revisions)
+      .where(eq(cad_asset_revisions.id, input.revisionId))
+      .limit(1);
+    if (!row) return { ok: false, error: "CAD revision not found." };
+
+    const before = rowToSnapshot(row);
+    const [updated] = await db
+      .update(cad_asset_revisions)
+      .set({
+        katana_pushed_digest: pushed,
+        katana_readback_digest: readback,
+        updated_at: new Date(),
+      })
+      .where(eq(cad_asset_revisions.id, row.id))
+      .returning();
+
+    const next = rowToSnapshot(updated!);
+    const transition = buildKatanaDigestTransition({
+      revisionId: row.id,
+      canonicalSku: row.canonical_sku,
+      beforePushed: before.katanaPushedDigest ?? null,
+      beforeReadback: before.katanaReadbackDigest ?? null,
+      pushedDigest: pushed,
+      readbackDigest: readback,
+    });
+
+    const { writePortalAuditEntry, resolvePortalActorLabel } = await import(
+      "@/server/ecommerce/portal-audit-log"
+    );
+    const label = resolvePortalActorLabel(session.email, session.name);
+    const envelope = buildCadAuditEnvelope({
+      action: "cad_katana_digests_recorded",
+      revision: next,
+      actorName: session.name ?? label,
+      actorEmail: session.email,
+      before: transition.before,
+      afterExtra: transition.after,
+    });
+
+    await writePortalAuditEntry({
+      actor: { email: session.email, label },
+      actionType: envelope.action,
+      entityType: before.assetKind === "addon" ? "addon" : "product",
+      entityId: next.id,
+      entitySku: envelope.entitySku,
+      summary: envelope.summary,
+      beforeState: envelope.beforeState,
+      afterState: envelope.afterState,
+      undoable: false,
+    });
+
+    revalidatePath("/embed/admin/master-catalog");
+    return {
+      ok: true,
+      revision: {
+        ...next,
+        dimMismatchSummary: updated!.dim_mismatch_summary,
+        createdAt: updated!.created_at.toISOString(),
+        updatedAt: updated!.updated_at.toISOString(),
+        sourceSha256: updated!.file_sha256,
       },
     };
   } catch (error: unknown) {

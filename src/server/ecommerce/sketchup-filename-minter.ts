@@ -541,24 +541,28 @@ export function decideSketchUpCadMint(input: {
     };
   }
 
-  const shaHit = input.existing.find(
-    (row) => normalizeSha(row.fileSha256) === sha,
-  );
-  if (shaHit) {
-    return {
-      action: "reject_sha_duplicate",
-      parse,
-      existing: shaHit,
-      message: `Identical file already staged as ${shaHit.canonicalSku} ${formatRevisionLabel(shaHit.revision)} (SHA-256 match). Re-uploads of the exact same bytes are blocked — export a changed model to create ${formatRevisionLabel(shaHit.revision + 1)}.`,
-    };
-  }
-
   const hub = resolveFilenameAgainstHubRoster(parse.canonicalSku, input.roster ?? []);
   const canonicalSku = hub.hubCanonical ?? parse.canonicalSku;
   const dimCheck = crossCheckFilenameDimsAgainstBoundingBox(
     parse.dims,
     input.boundingBox,
   );
+
+  // Per-SKU source_sha256 scope: identical bytes may be reused across different
+  // SKUs (shared geometry), but same-SKU re-uploads are blocked cleanly.
+  const shaHit = input.existing.find(
+    (row) =>
+      row.canonicalSku.toUpperCase() === canonicalSku.toUpperCase() &&
+      normalizeSha(row.fileSha256) === sha,
+  );
+  if (shaHit) {
+    return {
+      action: "reject_sha_duplicate",
+      parse,
+      existing: shaHit,
+      message: `Identical file already staged as ${shaHit.canonicalSku} ${formatRevisionLabel(shaHit.revision)} (SHA-256 match for this SKU). Re-uploads of the exact same bytes on the same SKU are blocked — export a changed model to create ${formatRevisionLabel(shaHit.revision + 1)}. Shared geometry on a different SKU is allowed.`,
+    };
+  }
 
   const sameSkuRevs = input.existing
     .filter((r) => r.canonicalSku.toUpperCase() === canonicalSku.toUpperCase())

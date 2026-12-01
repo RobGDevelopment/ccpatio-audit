@@ -4,6 +4,9 @@
  */
 
 import {
+  evaluateDigestBoundBomApproval,
+} from "@/lib/cad/three-hash-lineage";
+import {
   buildKatanaBuildSpecs,
   enrichBomWithBuildSpecs,
   type KatanaBuildSpecs,
@@ -25,6 +28,16 @@ export type CadRevisionSnapshot = {
   usdzUrl: string | null;
   renderUrls: string[];
   extractedBomJson: Record<string, unknown> | null;
+  /** Phase B three-hash lineage — optional on legacy fixtures. */
+  geometryDigest?: string | null;
+  bomDigest?: string | null;
+  approvedBomDigest?: string | null;
+  extractorVersion?: string | null;
+  supersedesRevisionId?: string | null;
+  bomStale?: boolean;
+  bomStaleReason?: string | null;
+  katanaPushedDigest?: string | null;
+  katanaReadbackDigest?: string | null;
   visualStatus: CadVisualStatus;
   bomStatus: CadBomStatus;
   uploadedByEmail: string | null;
@@ -62,17 +75,51 @@ export function canApproveVisuals(revision: Pick<CadRevisionSnapshot, "visualSta
   return { ok: true };
 }
 
-export function canApproveBom(revision: Pick<CadRevisionSnapshot, "bomStatus" | "extractedBomJson">): {
+export function canApproveBom(
+  revision: Pick<CadRevisionSnapshot, "bomStatus" | "extractedBomJson"> & {
+    bomDigest?: string | null;
+    /**
+     * When provided (including null), enforce digest-bound approval.
+     * Omit for legacy status-only callers; server actions always pass this.
+     */
+    reviewedBomDigest?: string | null;
+    supersededByNewerRevision?: boolean;
+  },
+): {
   ok: boolean;
   reason?: string;
+  code?: "conflict" | "invalid";
 } {
+  const extractedPresent = Boolean(
+    revision.extractedBomJson && Object.keys(revision.extractedBomJson).length > 0,
+  );
+
+  // Digest-bound path (Phase B): only when caller supplies reviewedBomDigest.
+  if ("reviewedBomDigest" in revision) {
+    const gate = evaluateDigestBoundBomApproval({
+      revisionBomStatus: revision.bomStatus,
+      revisionBomDigest: revision.bomDigest,
+      reviewedBomDigest: revision.reviewedBomDigest,
+      supersededByNewerRevision: revision.supersededByNewerRevision,
+      extractedBomPresent: extractedPresent,
+    });
+    if (!gate.ok) {
+      return { ok: false, reason: gate.reason, code: gate.code };
+    }
+    return { ok: true };
+  }
+
+  // Legacy status-only gate (pre–three-hash callers / fixtures).
   if (revision.bomStatus === "approved") {
     return { ok: false, reason: "Cut list / BOM already approved for this revision." };
   }
   if (revision.bomStatus === "rejected") {
-    return { ok: false, reason: "Cut list / BOM was rejected — upload a new revision first." };
+    return {
+      ok: false,
+      reason: "Cut list / BOM was rejected — upload a new revision first.",
+    };
   }
-  if (!revision.extractedBomJson || Object.keys(revision.extractedBomJson).length === 0) {
+  if (!extractedPresent) {
     return {
       ok: false,
       reason: "No extracted aluminum tube cut list is staged yet for this revision.",
@@ -155,9 +202,11 @@ export type CadAuditEnvelope = {
     | "cad_upload_staged"
     | "cad_revision_staged"
     | "cad_visuals_approved"
-    | "cad_bom_approved"
-    | "cad_visuals_rejected"
-    | "cad_bom_rejected";
+  | "cad_bom_approved"
+  | "cad_visuals_rejected"
+  | "cad_bom_rejected"
+  | "cad_bom_marked_stale"
+  | "cad_katana_digests_recorded";
   entitySku: string;
   summary: string;
   beforeState: Record<string, unknown>;
@@ -189,6 +238,8 @@ export function buildCadAuditEnvelope(input: {
     cad_bom_approved: `Approved cut list / BOM for ${input.revision.canonicalSku} v${input.revision.revision} (Katana MRP recipe)`,
     cad_visuals_rejected: `Rejected visuals for ${input.revision.canonicalSku} v${input.revision.revision}`,
     cad_bom_rejected: `Rejected cut list / BOM for ${input.revision.canonicalSku} v${input.revision.revision}`,
+    cad_bom_marked_stale: `Marked BOM stale for ${input.revision.canonicalSku} v${input.revision.revision} (dimensions changed without matching CAD)`,
+    cad_katana_digests_recorded: `Recorded Katana push/readback digests for ${input.revision.canonicalSku} v${input.revision.revision}`,
   };
 
   const beforeState = {
@@ -207,6 +258,14 @@ export function buildCadAuditEnvelope(input: {
       usdz_url: input.revision.usdzUrl,
       dae_url: input.revision.daeUrl,
       render_urls: input.revision.renderUrls,
+      geometry_digest: input.revision.geometryDigest ?? null,
+      bom_digest: input.revision.bomDigest ?? null,
+      approved_bom_digest: input.revision.approvedBomDigest ?? null,
+      bom_stale: Boolean(input.revision.bomStale),
+      bom_stale_reason: input.revision.bomStaleReason ?? null,
+      katana_pushed_digest: input.revision.katanaPushedDigest ?? null,
+      katana_readback_digest: input.revision.katanaReadbackDigest ?? null,
+      supersedes_revision_id: input.revision.supersedesRevisionId ?? null,
     },
     actor_name: actor.actor_name,
     actor_email: actor.actor_email,
@@ -296,12 +355,13 @@ export function attachBuildSpecsToBom(input: {
   };
 }
 
-/** Queue sort: pending visuals/BOM first, then newest revision. */
+/** Queue sort: stale BOMs + pending visuals/BOM first, then newest revision. */
 export function sortStagedReviewQueue(
   rows: CadRevisionSnapshot[],
 ): CadRevisionSnapshot[] {
   const rank = (r: CadRevisionSnapshot) => {
     let score = 0;
+    if (r.bomStale) score += 8;
     if (r.visualStatus === "pending") score += 4;
     if (r.bomStatus === "pending") score += 2;
     if (r.visualStatus === "rejected" || r.bomStatus === "rejected") score += 1;

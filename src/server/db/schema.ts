@@ -1741,9 +1741,10 @@ export const ecommerce_storefront_addons = pgTable("ecommerce_storefront_addons"
 export type EcommerceStorefrontAddonRow = typeof ecommerce_storefront_addons.$inferSelect;
 
 /**
- * Staged SketchUp CAD revisions (migration 0078).
+ * Staged SketchUp CAD revisions (migrations 0078 + 0080).
  * Dual-gated: visual_status vs bom_status approve independently.
- * SHA-256 unique — identical byte re-uploads are rejected by the minter.
+ * file_sha256 is source_sha256 of raw bytes; duplicate guard is per
+ * (canonical_sku, file_sha256) so shared geometry across SKUs is allowed.
  */
 export const cad_asset_revisions = pgTable(
   "cad_asset_revisions",
@@ -1759,6 +1760,19 @@ export const cad_asset_revisions = pgTable(
     usdz_url: text("usdz_url"),
     render_urls: jsonb("render_urls").$type<string[]>().notNull().default(sql`'[]'::jsonb`),
     extracted_bom_json: jsonb("extracted_bom_json").$type<Record<string, unknown> | null>(),
+    geometry_digest: text("geometry_digest"),
+    bom_digest: text("bom_digest"),
+    extractor_version: text("extractor_version"),
+    stock_table_version: text("stock_table_version"),
+    approved_bom_digest: text("approved_bom_digest"),
+    katana_pushed_digest: text("katana_pushed_digest"),
+    katana_readback_digest: text("katana_readback_digest"),
+    supersedes_revision_id: uuid("supersedes_revision_id").references(
+      (): AnyPgColumn => cad_asset_revisions.id,
+      { onDelete: "set null" },
+    ),
+    bom_stale: boolean("bom_stale").notNull().default(false),
+    bom_stale_reason: text("bom_stale_reason"),
     visual_status: text("visual_status")
       .$type<"pending" | "approved" | "rejected">()
       .notNull()
@@ -1780,10 +1794,19 @@ export const cad_asset_revisions = pgTable(
       table.canonical_sku,
       table.revision,
     ),
-    uniqueIndex("cad_asset_revisions_file_sha256_uidx").on(table.file_sha256),
+    uniqueIndex("cad_asset_revisions_sku_file_sha256_uidx").on(
+      table.canonical_sku,
+      table.file_sha256,
+    ),
     index("cad_asset_revisions_canonical_sku_idx").on(table.canonical_sku),
     index("cad_asset_revisions_visual_status_idx").on(table.visual_status),
     index("cad_asset_revisions_bom_status_idx").on(table.bom_status),
+    index("cad_asset_revisions_supersedes_revision_id_idx").on(
+      table.supersedes_revision_id,
+    ),
+    index("cad_asset_revisions_bom_stale_idx").on(table.bom_stale),
+    index("cad_asset_revisions_geometry_digest_idx").on(table.geometry_digest),
+    index("cad_asset_revisions_bom_digest_idx").on(table.bom_digest),
     check(
       "cad_asset_revisions_asset_kind_check",
       sql`${table.asset_kind} IN ('product','addon')`,
@@ -1800,6 +1823,50 @@ export const cad_asset_revisions = pgTable(
 );
 
 export type CadAssetRevisionRow = typeof cad_asset_revisions.$inferSelect;
+
+/**
+ * Flat CAD BOM / cut-list lines (migration 0080). No nested JSONB BOM trees.
+ */
+export const cad_bom_lines = pgTable(
+  "cad_bom_lines",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    revision_id: uuid("revision_id")
+      .notNull()
+      .references(() => cad_asset_revisions.id, { onDelete: "cascade" }),
+    canonical_sku: text("canonical_sku").notNull(),
+    line_order: integer("line_order").notNull(),
+    part_class: text("part_class").notNull(),
+    stock_code: text("stock_code"),
+    material_name: text("material_name"),
+    quantity: numeric("quantity", { precision: 12, scale: 4 }).notNull().default("1"),
+    unit: text("unit").notNull().default("ea"),
+    long_point_in: numeric("long_point_in", { precision: 12, scale: 4 }),
+    short_point_in: numeric("short_point_in", { precision: 12, scale: 4 }),
+    miter_deg_a: numeric("miter_deg_a", { precision: 10, scale: 4 }),
+    miter_deg_b: numeric("miter_deg_b", { precision: 10, scale: 4 }),
+    miter_face: text("miter_face"),
+    handedness: text("handedness"),
+    flags_json: jsonb("flags_json")
+      .$type<Record<string, unknown>>()
+      .notNull()
+      .default(sql`'{}'::jsonb`),
+    line_digest: text("line_digest"),
+    notes: text("notes"),
+    review_required: boolean("review_required").notNull().default(false),
+    created_at: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    uniqueIndex("cad_bom_lines_revision_line_order_uidx").on(
+      table.revision_id,
+      table.line_order,
+    ),
+    index("cad_bom_lines_revision_id_idx").on(table.revision_id),
+    index("cad_bom_lines_canonical_sku_idx").on(table.canonical_sku),
+  ],
+);
+
+export type CadBomLineRow = typeof cad_bom_lines.$inferSelect;
 
 /**
  * Shared customer-facing product documents (PDFs) — mounting specs, FAQs/install, care guides.

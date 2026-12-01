@@ -5990,6 +5990,27 @@ export async function savePortalProductDetail(input: {
             .update(finished_goods_catalog)
             .set(merged)
             .where(eq(finished_goods_catalog.global_sku, row.globalSku));
+
+          // Dimension edit without matching new CAD → mark linked BOM stale.
+          try {
+            const { flagStaleBomForDimensionChange } = await import(
+              "@/server/ecommerce/cad-stale-bom"
+            );
+            const { resolvePortalActorLabel } = await import(
+              "@/server/ecommerce/portal-audit-log"
+            );
+            await flagStaleBomForDimensionChange({
+              canonicalSku: row.globalSku,
+              dimensionsChanged: true,
+              matchingNewCadGeometryDigest: null,
+              actor: {
+                email: session.email,
+                label: resolvePortalActorLabel(session.email, session.name),
+              },
+            });
+          } catch {
+            // Stale-BOM bookkeeping must never block product save.
+          }
         }
       }
 

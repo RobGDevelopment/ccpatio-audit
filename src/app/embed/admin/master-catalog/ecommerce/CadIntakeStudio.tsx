@@ -203,9 +203,20 @@ export default function CadIntakeStudio({ onToast }: Props) {
     setBusy(false);
   }
 
-  async function onApproveBom(id: string) {
+  async function onApproveBom(id: string, bomDigest: string | null | undefined) {
+    if (!bomDigest?.trim()) {
+      onToast?.(
+        "Cannot approve BOM — missing bom_digest. Re-stage the CAD cut list.",
+        "err",
+      );
+      return;
+    }
     setBusy(true);
-    const res = await approveCadBomAction({ revisionId: id, embedToken });
+    const res = await approveCadBomAction({
+      revisionId: id,
+      bomDigest,
+      embedToken,
+    });
     if (!res.ok) onToast?.(res.error, "err");
     else onToast?.(`Cut list / BOM approved for Katana MRP`, "ok");
     await refreshQueue();
@@ -605,6 +616,21 @@ export default function CadIntakeStudio({ onToast }: Props) {
                     {rev.bomStatus}
                     {rev.approvedBomBy ? ` · ${rev.approvedBomBy}` : ""}
                   </p>
+                  {rev.bomStale ? (
+                    <p
+                      className="text-[11px] font-medium text-rose-800"
+                      data-testid={`cad-bom-stale-${rev.id}`}
+                    >
+                      Stale BOM
+                      {rev.bomStaleReason ? ` — ${rev.bomStaleReason}` : ""}
+                      . Re-verify CAD geometry after dimension change.
+                    </p>
+                  ) : null}
+                  {rev.bomDigest ? (
+                    <p className="truncate font-mono text-[10px] text-slate-400">
+                      bom_digest {rev.bomDigest.slice(0, 12)}…
+                    </p>
+                  ) : null}
                   {rev.dimMismatchSummary ? (
                     <p className="text-[11px] text-amber-800">{rev.dimMismatchSummary}</p>
                   ) : null}
@@ -625,10 +651,11 @@ export default function CadIntakeStudio({ onToast }: Props) {
                     disabled={
                       busy ||
                       rev.bomStatus !== "pending" ||
+                      !rev.bomDigest ||
                       !rev.extractedBomJson ||
                       Object.keys(rev.extractedBomJson).length === 0
                     }
-                    onClick={() => void onApproveBom(rev.id)}
+                    onClick={() => void onApproveBom(rev.id, rev.bomDigest)}
                     className="rounded-lg border border-sky-300 bg-sky-50 px-3 py-1.5 text-[11px] font-semibold text-sky-900 disabled:cursor-not-allowed disabled:opacity-50"
                   >
                     Approve Cut List / BOM

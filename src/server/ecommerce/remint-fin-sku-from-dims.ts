@@ -243,6 +243,28 @@ export async function remintFinSkuFromDims(input: {
     undoable: true,
   });
 
+  // Dimension-driven remint without matching new CAD → flag linked BOMs stale.
+  try {
+    const { flagStaleBomForDimensionChange } = await import(
+      "@/server/ecommerce/cad-stale-bom"
+    );
+    await flagStaleBomForDimensionChange({
+      canonicalSku: toSku,
+      dimensionsChanged: true,
+      matchingNewCadGeometryDigest: null,
+      actor: input.actor,
+    });
+    // Also flag prior SKU lineage rows that have not yet cascaded.
+    await flagStaleBomForDimensionChange({
+      canonicalSku: fromSku,
+      dimensionsChanged: true,
+      matchingNewCadGeometryDigest: null,
+      actor: input.actor,
+    });
+  } catch {
+    // Stale-BOM bookkeeping must never block remint.
+  }
+
   return {
     ok: true,
     fromSku,

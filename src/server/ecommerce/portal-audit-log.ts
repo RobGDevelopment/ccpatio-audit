@@ -98,6 +98,8 @@ export type PortalActionType =
   | "cad_bom_approved"
   | "cad_visuals_rejected"
   | "cad_bom_rejected"
+  | "cad_bom_marked_stale"
+  | "cad_katana_digests_recorded"
   | "audit_undo_executed"
   | "audit_batch_undo_executed";
 
