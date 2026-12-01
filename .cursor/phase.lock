@@ -1,19 +1,18 @@
 {
-  "phase": "photoreal-viewer-pbr-studio",
-  "phase_id": "photoreal-viewer-pbr-studio",
+  "phase": "cad-cut-list-and-build-plan",
+  "phase_id": "cad-cut-list-and-build-plan",
   "status": "authorized",
   "base_ref": "HEAD",
-  "target_test": "npx vitest run tests/woo-3d-asset-harvest.test.ts tests/highrez-swatch-pipeline.test.ts",
-  "expected_blast_radius": 9,
+  "target_test": "npx vitest run tests/dae-weldment.test.ts tests/glb-weldment.test.ts tests/factory-cut-card-token.test.ts tests/shop-drawing.test.ts",
+  "expected_blast_radius": 8,
   "allowed_files": [
     ".cursor/phase.lock",
-    "src/components/viewer/PhotorealisticProductViewer.tsx",
-    "src/components/viewer/PhotorealisticProductViewerLazy.tsx",
-    "src/app/viewer/3d/[sku]/page.tsx",
-    "src/app/api/viewer/3d/[sku]/route.ts",
-    "src/server/ecommerce/woo-3d-asset-pipeline.ts",
-    "src/server/ecommerce/glb-usdz-convert.ts",
-    "src/server/assets/finish-assets.ts",
-    "tests/woo-3d-asset-harvest.test.ts"
+    "src/lib/sketchup-cutlist/parse-dae-weldment.ts",
+    "src/lib/sketchup-cutlist/parse-glb-weldment.ts",
+    "src/lib/intake/glb-mesh-inspect.ts",
+    "src/server/factory-bom/shop-drawing.ts",
+    "src/server/factory-bom/cut-card-token.ts",
+    "src/app/admin/factory-airlock/page.tsx",
+    "src/app/factory/cut-cards/[token]/page.tsx"
   ]
 }

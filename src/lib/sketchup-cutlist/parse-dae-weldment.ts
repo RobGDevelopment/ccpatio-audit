@@ -1,12 +1,17 @@
 /**
  * Option B — Collada (.dae) weldment AABB extractor (library).
  * Accepts file path or XML string/Buffer for upload pipeline / CLI.
+ * Phase G4: cut-list / shop build-plan extraction tagged `exact_cad`.
  */
 import fs from "node:fs";
 import path from "node:path";
 import * as cheerio from "cheerio";
 import type { ProfileCode, WalkerExport, WalkerStick } from "./types";
 import { resolveProfile } from "./parse-component-name";
+import {
+  mapConfidenceToSourceAccuracy,
+  type SourceAccuracy,
+} from "@/lib/intake/glb-mesh-inspect";
 
 type Vec3 = [number, number, number];
 type Mat4 = number[];
@@ -28,6 +33,25 @@ export type TubeRollup = {
   qty: number;
   shortAxes: [number, number];
   nodeSamples: string[];
+  /** DAE weldment measurements are exact CAD for factory review staging. */
+  sourceAccuracy: SourceAccuracy;
+};
+
+export type DaeCutListLine = {
+  profile: string;
+  profileCode: ProfileCode;
+  lengthIn: number;
+  qtyEa: number;
+  sourceName: string;
+  confidence: "stated" | "inferred" | "low";
+  sourceAccuracy: SourceAccuracy;
+};
+
+export type DaeShopBuildPlanStep = {
+  sequence: number;
+  title: string;
+  detail: string;
+  sourceAccuracy: SourceAccuracy;
 };
 
 export type ParseDaeResult = {
@@ -36,7 +60,14 @@ export type ParseDaeResult = {
   instances: number;
   hits: InstanceHit[];
   rollup: TubeRollup[];
-  draft: Array<{ profile: string; length: number; qty: number }>;
+  draft: Array<{
+    profile: string;
+    length: number;
+    qty: number;
+    sourceAccuracy: SourceAccuracy;
+  }>;
+  cutList: DaeCutListLine[];
+  buildPlan: DaeShopBuildPlanStep[];
   walker: WalkerExport;
 };
 
@@ -232,12 +263,53 @@ export function rollupTubes(hits: InstanceHit[]): TubeRollup[] {
         qty: 1,
         shortAxes: classified.shortAxes,
         nodeSamples: [hit.nodeName],
+        sourceAccuracy: "exact_cad",
       });
     }
   }
   return [...buckets.values()].sort(
     (a, b) => b.length - a.length || a.profile.localeCompare(b.profile),
   );
+}
+
+/** Stageable cut list from DAE rollups — always `exact_cad`. */
+export function extractDaeCutList(rollup: TubeRollup[]): DaeCutListLine[] {
+  return rollup.map((r) => ({
+    profile: r.profile,
+    profileCode: r.profileCode,
+    lengthIn: r.length,
+    qtyEa: r.qty,
+    sourceName: r.nodeSamples[0] ?? `${r.profile} ${r.length}"`,
+    confidence: "low" as const,
+    sourceAccuracy: mapConfidenceToSourceAccuracy("low", "dae"),
+  }));
+}
+
+/** Shop fabrication sequence derived from DAE cut inventory (staged review only). */
+export function extractDaeShopBuildPlan(rollup: TubeRollup[]): DaeShopBuildPlanStep[] {
+  const accuracy = mapConfidenceToSourceAccuracy("low", "dae");
+  const tubeQty = rollup.reduce((sum, r) => sum + r.qty, 0);
+  const profiles = [...new Set(rollup.map((r) => r.profile))].join(", ") || "n/a";
+  return [
+    {
+      sequence: 10,
+      title: "Cut schedule",
+      detail: `Cut ${tubeQty} tube segment(s) across profile(s) ${profiles} per exact CAD lengths.`,
+      sourceAccuracy: accuracy,
+    },
+    {
+      sequence: 20,
+      title: "Weld / assemble frame",
+      detail: "Assemble weldment per Collada node hierarchy; mitres default 90/90 until CAD ends are named.",
+      sourceAccuracy: accuracy,
+    },
+    {
+      sequence: 30,
+      title: "Finish & hardware notes",
+      detail: "Powder / fabric / Dekton / hardware remain staged for factory review — no silent Katana or Woo publish.",
+      sourceAccuracy: accuracy,
+    },
+  ];
 }
 
 function toWalkerExport(
@@ -297,6 +369,8 @@ function toWalkerExport(
       "mitres_defaulted_to_90_90",
       `collada_unit=${unitName}`,
       `tube_rollups=${rollup.length}`,
+      "source_accuracy=exact_cad",
+      "staged_factory_review_only",
     ],
     auditBucket: "nested_groups",
   };
@@ -324,6 +398,8 @@ export function parseDaeWeldmentFromXml(
   ] as Vec3 : null;
 
   const rollup = rollupTubes(hits);
+  const cutList = extractDaeCutList(rollup);
+  const buildPlan = extractDaeShopBuildPlan(rollup);
   return {
     unit: unitName,
     geometries: geometries.size,
@@ -334,7 +410,10 @@ export function parseDaeWeldmentFromXml(
       profile: r.profile,
       length: r.length,
       qty: r.qty,
+      sourceAccuracy: r.sourceAccuracy,
     })),
+    cutList,
+    buildPlan,
     walker: toWalkerExport(sourceLabel, hits, rollup, unitName, scaledGlobalAabb),
   };
 }

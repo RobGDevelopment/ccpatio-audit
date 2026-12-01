@@ -1,12 +1,28 @@
 import { jsPDF } from "jspdf";
 import { type AirlockCutLine } from "./airlock.schema";
+import {
+  SOURCE_ACCURACY_LABELS,
+  mapConfidenceToSourceAccuracy,
+  type SourceAccuracy,
+} from "@/lib/intake/glb-mesh-inspect";
+
+export type ShopBuildPlanStep = {
+  sequence: number;
+  title: string;
+  detail: string;
+  sourceAccuracy: SourceAccuracy;
+};
+
+export type ShopDrawingCutLine = AirlockCutLine & {
+  sourceAccuracy?: SourceAccuracy;
+};
 
 export type ShopDrawingInput = {
   rootSku: string;
   originalName: string;
   cadExt: "dae" | "glb";
   cadSha256: string;
-  cutList: AirlockCutLine[];
+  cutList: ShopDrawingCutLine[];
   geometrySnapshot: {
     components: Array<{
       name: string;
@@ -14,14 +30,62 @@ export type ShopDrawingInput = {
       material?: string;
       profile?: string;
       lengthIn?: number;
+      confidence?: string;
+      sourceAccuracy?: SourceAccuracy;
     }>;
   };
+  /** Optional staged shop fabrication steps (Phase G4). */
+  buildPlan?: ShopBuildPlanStep[];
 };
 
 function cmp(a: string, b: string): number {
   if (a < b) return -1;
   if (a > b) return 1;
   return 0;
+}
+
+function resolveCutAccuracy(
+  cut: ShopDrawingCutLine,
+  cadExt: "dae" | "glb",
+): SourceAccuracy {
+  if (cut.sourceAccuracy === "exact_cad" || cut.sourceAccuracy === "glb_mesh_estimate") {
+    return cut.sourceAccuracy;
+  }
+  return mapConfidenceToSourceAccuracy(cut.confidence, cadExt);
+}
+
+/** Derive a staged shop build plan when callers omit one. */
+export function deriveShopBuildPlan(input: {
+  cadExt: "dae" | "glb";
+  cutList: ShopDrawingCutLine[];
+}): ShopBuildPlanStep[] {
+  const accuracies = input.cutList.map((c) => resolveCutAccuracy(c, input.cadExt));
+  const exact = accuracies.filter((a) => a === "exact_cad").length;
+  const estimate = accuracies.filter((a) => a === "glb_mesh_estimate").length;
+  const dominant: SourceAccuracy =
+    input.cadExt === "dae" || (exact > 0 && estimate === 0)
+      ? "exact_cad"
+      : "glb_mesh_estimate";
+  return [
+    {
+      sequence: 10,
+      title: "Source accuracy review",
+      detail: `${exact} exact CAD · ${estimate} GLB mesh estimate — estimates are not verified factory lengths.`,
+      sourceAccuracy: dominant,
+    },
+    {
+      sequence: 20,
+      title: "Cut members",
+      detail: `Cut ${input.cutList.length} line(s) per schedule; prefer paired DAE when mesh estimates dominate.`,
+      sourceAccuracy: dominant,
+    },
+    {
+      sequence: 30,
+      title: "Weld / assemble / finish",
+      detail: "Follow role order and finishing notes. Packet stays staged for factory review only.",
+      sourceAccuracy: dominant,
+    },
+  ];
 }
 
 export function renderShopDrawingPdf(input: ShopDrawingInput): Uint8Array {
@@ -45,8 +109,14 @@ export function renderShopDrawingPdf(input: ShopDrawingInput): Uint8Array {
   doc.text(`Name: ${input.originalName}`, 0.5, 0.75);
   doc.text(`CAD Source: ${input.cadExt.toUpperCase()}`, 0.5, 0.95);
   doc.text(`SHA256: ${input.cadSha256}`, 0.5, 1.15);
+  doc.setFontSize(9);
+  doc.text(
+    "STAGED FOR FACTORY REVIEW — not an auto-publish to Woo or live Katana MRP.",
+    0.5,
+    1.35,
+  );
 
-  let y = 1.6;
+  let y = 1.65;
 
   // Render Cut Schedule. Sort by code point so the same cuts always land in the same order.
   doc.setFont("helvetica", "bold");
@@ -74,14 +144,14 @@ export function renderShopDrawingPdf(input: ShopDrawingInput): Uint8Array {
     y += 0.2;
   } else {
     doc.text("Part", 0.4, y);
-    doc.text("Role", 1.45, y);
-    doc.text("Profile", 2.05, y);
-    doc.text("Len", 3.15, y);
-    doc.text("A", 3.7, y);
-    doc.text("B", 4.05, y);
-    doc.text("Qty", 4.4, y);
-    doc.text("Conv", 4.85, y);
-    doc.text("Source", 5.7, y);
+    doc.text("Role", 1.2, y);
+    doc.text("Profile", 1.7, y);
+    doc.text("Len", 2.7, y);
+    doc.text("A", 3.15, y);
+    doc.text("B", 3.45, y);
+    doc.text("Qty", 3.75, y);
+    doc.text("Acc", 4.15, y);
+    doc.text("Source", 5.35, y);
     y += 0.18;
 
     for (const cut of cuts) {
@@ -89,20 +159,65 @@ export function renderShopDrawingPdf(input: ShopDrawingInput): Uint8Array {
         doc.addPage();
         y = 0.5;
       }
+      const accuracy = resolveCutAccuracy(cut, input.cadExt);
       doc.text(cut.drawingPartNumber ?? "", 0.4, y);
-      doc.text(cut.role, 1.45, y);
-      doc.text(cut.profile, 2.05, y);
-      doc.text(cut.lengthIn.toFixed(2), 3.15, y);
-      doc.text(String(cut.endA), 3.7, y);
-      doc.text(String(cut.endB), 4.05, y);
-      doc.text(String(cut.qtyEa), 4.4, y);
-      doc.text(cut.lengthConvention, 4.85, y);
-      doc.text(cut.sourceName, 5.7, y);
+      doc.text(cut.role, 1.2, y);
+      doc.text(cut.profile, 1.7, y);
+      doc.text(cut.lengthIn.toFixed(2), 2.7, y);
+      doc.text(String(cut.endA), 3.15, y);
+      doc.text(String(cut.endB), 3.45, y);
+      doc.text(String(cut.qtyEa), 3.75, y);
+      doc.text(SOURCE_ACCURACY_LABELS[accuracy], 4.15, y);
+      doc.text(cut.sourceName, 5.35, y);
       y += 0.18;
     }
   }
 
   y += 0.3;
+  if (y > 10) {
+    doc.addPage();
+    y = 0.5;
+  }
+
+  // Shop build plan (fabrication sequence)
+  const buildPlan =
+    input.buildPlan && input.buildPlan.length > 0
+      ? [...input.buildPlan].sort((a, b) => a.sequence - b.sequence)
+      : deriveShopBuildPlan({ cadExt: input.cadExt, cutList: cuts });
+
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(14);
+  doc.text("Shop Build Plan (staged)", 0.5, y);
+  y += 0.25;
+
+  doc.setFont("helvetica", "normal");
+  doc.setFontSize(9);
+  for (const step of buildPlan) {
+    if (y > 10) {
+      doc.addPage();
+      y = 0.5;
+    }
+    doc.setFont("helvetica", "bold");
+    doc.text(
+      `${step.sequence}. ${step.title} [${SOURCE_ACCURACY_LABELS[step.sourceAccuracy]}]`,
+      0.5,
+      y,
+    );
+    y += 0.18;
+    doc.setFont("helvetica", "normal");
+    const lines = doc.splitTextToSize(step.detail, 7.5) as string[];
+    for (const line of lines) {
+      if (y > 10) {
+        doc.addPage();
+        y = 0.5;
+      }
+      doc.text(line, 0.6, y);
+      y += 0.16;
+    }
+    y += 0.08;
+  }
+
+  y += 0.2;
   if (y > 10) {
     doc.addPage();
     y = 0.5;
@@ -116,7 +231,7 @@ export function renderShopDrawingPdf(input: ShopDrawingInput): Uint8Array {
 
   doc.setFont("helvetica", "normal");
   doc.setFontSize(10);
-  
+
   if (!input.geometrySnapshot?.components || input.geometrySnapshot.components.length === 0) {
     doc.text("No components found in geometry snapshot.", 0.5, y);
     y += 0.2;
@@ -124,6 +239,7 @@ export function renderShopDrawingPdf(input: ShopDrawingInput): Uint8Array {
     // Header
     doc.text("Name", 0.5, y);
     doc.text("Length (in)", 3.0, y);
+    doc.text("Accuracy", 4.5, y);
     y += 0.2;
 
     const components = [...input.geometrySnapshot.components].sort((a, b) => {
@@ -137,8 +253,12 @@ export function renderShopDrawingPdf(input: ShopDrawingInput): Uint8Array {
         doc.addPage();
         y = 0.5;
       }
+      const accuracy =
+        comp.sourceAccuracy ??
+        mapConfidenceToSourceAccuracy(comp.confidence, input.cadExt);
       doc.text(comp.name, 0.5, y);
       doc.text(typeof comp.lengthIn === "number" ? comp.lengthIn.toFixed(2) : "N/A", 3.0, y);
+      doc.text(SOURCE_ACCURACY_LABELS[accuracy], 4.5, y);
       y += 0.2;
     }
   }

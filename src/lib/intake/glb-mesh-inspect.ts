@@ -386,3 +386,80 @@ export function validateMeshScaleAgainstDisplayDims(input: {
     freightSafe: true,
   };
 }
+
+/**
+ * Phase G4 — operator-facing source accuracy for cut lists / shop build plans.
+ * Distinct from hygiene confidence (`stated` / `inferred` / `low`) so Phoenix
+ * can see exact CAD vs mesh/AABB estimation without losing confidence nuance.
+ */
+export type SourceAccuracy = "exact_cad" | "glb_mesh_estimate";
+
+export const SOURCE_ACCURACY_LABELS: Record<SourceAccuracy, string> = {
+  exact_cad: "Exact CAD",
+  glb_mesh_estimate: "GLB mesh estimate",
+};
+
+/**
+ * Map CAD extension + hygiene confidence onto source accuracy.
+ * DAE weldments and stated component measurements → `exact_cad`.
+ * GLB AABB / mesh heuristics → `glb_mesh_estimate`.
+ */
+export function mapConfidenceToSourceAccuracy(
+  confidence: string | null | undefined,
+  cadExt: "dae" | "glb" | string | null | undefined,
+): SourceAccuracy {
+  const ext = String(cadExt ?? "").toLowerCase();
+  if (ext === "dae") return "exact_cad";
+  if (confidence === "stated") return "exact_cad";
+  return "glb_mesh_estimate";
+}
+
+export type EstimatedCutSegment = {
+  sourceName: string;
+  lengthIn: number | null;
+  profileHint: string | null;
+  sourceAccuracy: SourceAccuracy;
+  confidence: "stated" | "inferred" | "low";
+};
+
+/**
+ * Lightweight cut-segment hints from GLB JSON names + meter bounds.
+ * Always tagged `glb_mesh_estimate` — never presented as verified factory lengths.
+ */
+export function estimateCutSegmentsFromGlbInspect(
+  inspect: GlbMeshInspect,
+): EstimatedCutSegment[] {
+  if (!inspect.valid) return [];
+  const names = inspect.nodeNames.length > 0 ? inspect.nodeNames : inspect.meshNames;
+  const boundsIn =
+    inspect.boundsMeters != null
+      ? Math.max(...inspect.boundsMeters.map(metersToInches))
+      : null;
+  return names.map((sourceName) => {
+    const stated = sourceName.match(/(?:^|[-_])(\d+(?:\.\d+)?)(?:[-_](?:45|90)){0,2}$/i);
+    const statedLength = stated ? Number(stated[1]) : null;
+    const profileHint =
+      sourceName.match(/\b(2X2|2X1|15X075|FB125|SQ2|SQ2X1)\b/i)?.[1]?.toUpperCase() ??
+      null;
+    const hasStated = statedLength != null && Number.isFinite(statedLength);
+    return {
+      sourceName,
+      lengthIn: hasStated ? statedLength : boundsIn != null ? Number(boundsIn.toFixed(2)) : null,
+      profileHint,
+      sourceAccuracy: hasStated ? ("exact_cad" as const) : ("glb_mesh_estimate" as const),
+      confidence: hasStated ? ("stated" as const) : ("inferred" as const),
+    };
+  });
+}
+
+export function summarizeSourceAccuracy(
+  items: Array<{ sourceAccuracy?: SourceAccuracy | null }>,
+): { exact_cad: number; glb_mesh_estimate: number } {
+  let exact_cad = 0;
+  let glb_mesh_estimate = 0;
+  for (const item of items) {
+    if (item.sourceAccuracy === "exact_cad") exact_cad += 1;
+    else if (item.sourceAccuracy === "glb_mesh_estimate") glb_mesh_estimate += 1;
+  }
+  return { exact_cad, glb_mesh_estimate };
+}

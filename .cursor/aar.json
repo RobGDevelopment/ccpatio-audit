@@ -1,71 +1,65 @@
 {
-  "phase_id": "photoreal-viewer-pbr-studio",
+  "phase_id": "cad-cut-list-and-build-plan",
   "base_ref": "HEAD",
-  "blast_radius": 9,
+  "blast_radius": 8,
   "counts": {
-    "files": 9,
-    "tracked": 9,
+    "files": 8,
+    "tracked": 8,
     "untracked": 0,
-    "insertions": 1092,
-    "deletions": 133
+    "insertions": 712,
+    "deletions": 180
   },
   "files": [
     {
       "status": "M",
       "path": ".cursor/phase.lock",
-      "insertions": 12,
-      "deletions": 10
+      "insertions": 11,
+      "deletions": 12
     },
     {
       "status": "M",
-      "path": "src/app/api/viewer/3d/[sku]/route.ts",
-      "insertions": 37,
-      "deletions": 11
-    },
-    {
-      "status": "M",
-      "path": "src/app/viewer/3d/[sku]/page.tsx",
-      "insertions": 107,
-      "deletions": 14
-    },
-    {
-      "status": "M",
-      "path": "src/components/viewer/PhotorealisticProductViewer.tsx",
-      "insertions": 634,
-      "deletions": 93
-    },
-    {
-      "status": "M",
-      "path": "src/components/viewer/PhotorealisticProductViewerLazy.tsx",
-      "insertions": 13,
-      "deletions": 2
-    },
-    {
-      "status": "M",
-      "path": "src/server/assets/finish-assets.ts",
-      "insertions": 96,
+      "path": "src/app/admin/factory-airlock/page.tsx",
+      "insertions": 74,
       "deletions": 0
     },
     {
       "status": "M",
-      "path": "src/server/ecommerce/glb-usdz-convert.ts",
-      "insertions": 26,
-      "deletions": 0
-    },
-    {
-      "status": "M",
-      "path": "src/server/ecommerce/woo-3d-asset-pipeline.ts",
-      "insertions": 54,
+      "path": "src/app/factory/cut-cards/[token]/page.tsx",
+      "insertions": 27,
       "deletions": 3
     },
     {
       "status": "M",
-      "path": "tests/woo-3d-asset-harvest.test.ts",
-      "insertions": 113,
+      "path": "src/lib/intake/glb-mesh-inspect.ts",
+      "insertions": 77,
       "deletions": 0
+    },
+    {
+      "status": "M",
+      "path": "src/lib/sketchup-cutlist/parse-dae-weldment.ts",
+      "insertions": 80,
+      "deletions": 1
+    },
+    {
+      "status": "M",
+      "path": "src/lib/sketchup-cutlist/parse-glb-weldment.ts",
+      "insertions": 102,
+      "deletions": 1
+    },
+    {
+      "status": "M",
+      "path": "src/server/factory-bom/cut-card-token.ts",
+      "insertions": 63,
+      "deletions": 5
+    },
+    {
+      "status": "M",
+      "path": "src/server/factory-bom/shop-drawing.ts",
+      "insertions": 278,
+      "deletions": 158
     }
   ],
   "untracked": [],
-  "file_list_sha256": "b5b97f9968014e594c523fdcaccb5e835dab57c6f51f5dde1461cd4292d6a293",
+  "file_list_sha256": "00550f0d20f6c26cce70bc0b2a574c4b78239e27d55e9d3ff538cdf478120c3d",
   "notes": ""
 }

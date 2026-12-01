@@ -2,6 +2,98 @@ import { NodeIO, type mat4, type vec3 } from "@gltf-transform/core";
 import { evaluateComponentHygiene, isStructuralNode, type ProfileType } from "./component-hygiene";
 import { calculatePowder, calculateWeight, calculateJoinery, calculateArgon, calculateSand, calculateFreight } from "./derived-heuristics";
 import { measureInchPrism } from "@/lib/obj-cutlist/parse-obj-weldment";
+import {
+  mapConfidenceToSourceAccuracy,
+  type SourceAccuracy,
+} from "@/lib/intake/glb-mesh-inspect";
+
+export type GlbCutListLine = {
+  role: string;
+  profile: string;
+  lengthIn: number;
+  endA: "45" | "90";
+  endB: "45" | "90";
+  qtyEa: number;
+  lengthConvention: string;
+  sourceName: string;
+  confidence: string;
+  sourceAccuracy: SourceAccuracy;
+};
+
+export type GlbShopBuildPlanStep = {
+  sequence: number;
+  title: string;
+  detail: string;
+  sourceAccuracy: SourceAccuracy;
+};
+
+export function extractGlbCutList(
+  components: Array<{
+    name: string;
+    role?: string;
+    profile?: string;
+    lengthIn?: number;
+    endA?: string | null;
+    endB?: string | null;
+    lengthConvention?: string;
+    confidence?: string;
+    sourceAccuracy?: SourceAccuracy;
+  }>,
+): GlbCutListLine[] {
+  const lines: GlbCutListLine[] = [];
+  for (const comp of components) {
+    if (!comp.profile || comp.lengthIn == null) continue;
+    const confidence = comp.confidence ?? "inferred";
+    const sourceAccuracy =
+      comp.sourceAccuracy ?? mapConfidenceToSourceAccuracy(confidence, "glb");
+    lines.push({
+      role: comp.role ?? "FRM",
+      profile: comp.profile,
+      lengthIn: comp.lengthIn,
+      endA: comp.endA === "45" ? "45" : "90",
+      endB: comp.endB === "45" ? "45" : "90",
+      qtyEa: 1,
+      lengthConvention: comp.lengthConvention ?? "square",
+      sourceName: comp.name,
+      confidence,
+      sourceAccuracy,
+    });
+  }
+  return lines;
+}
+
+export function extractGlbShopBuildPlan(cutList: GlbCutListLine[]): GlbShopBuildPlanStep[] {
+  const exact = cutList.filter((c) => c.sourceAccuracy === "exact_cad").length;
+  const estimate = cutList.filter((c) => c.sourceAccuracy === "glb_mesh_estimate").length;
+  const dominant: SourceAccuracy =
+    exact > 0 && estimate === 0 ? "exact_cad" : "glb_mesh_estimate";
+  return [
+    {
+      sequence: 10,
+      title: "Verify source accuracy",
+      detail: `${exact} exact CAD length(s), ${estimate} GLB mesh estimate(s). Do not treat estimates as verified factory lengths.`,
+      sourceAccuracy: dominant,
+    },
+    {
+      sequence: 20,
+      title: "Cut schedule",
+      detail: `Cut ${cutList.length} member(s) per tagged lengths/profiles; prefer paired DAE when estimates dominate.`,
+      sourceAccuracy: dominant,
+    },
+    {
+      sequence: 30,
+      title: "Weld / assemble",
+      detail: "Follow role order (LEG → FRM → ARM → SEAT/BACK). Ends from hygiene tokens when present.",
+      sourceAccuracy: dominant,
+    },
+    {
+      sequence: 40,
+      title: "Stage for factory review",
+      detail: "Output stays in airlock / cut-card staging — no silent Katana MRP or Woo publish.",
+      sourceAccuracy: dominant,
+    },
+  ];
+}
 
 function transformPoint(matrix: mat4, point: vec3): vec3 {
   const [x, y, z] = point;
@@ -118,6 +210,7 @@ export async function parseGlbWeldment(glbBuffer: Uint8Array) {
       if (!isCushion) {
         const measured = measureInchPrism(inchVerts, inchFaces);
         if (measured.kind === "stick") {
+          const confidence = "inferred" as const;
           components.push({
             name,
             role: "FRM",
@@ -126,7 +219,8 @@ export async function parseGlbWeldment(glbBuffer: Uint8Array) {
             lengthIn: measured.lengthIn,
             statedLengthIn: null,
             lengthSource: "edge",
-            confidence: "inferred",
+            confidence,
+            sourceAccuracy: mapConfidenceToSourceAccuracy(confidence, "glb"),
             aabb: { min: meshMin, max: meshMax },
             endA: measured.endA === 45 ? "45" : "90",
             endB: measured.endB === 45 ? "45" : "90",
@@ -160,6 +254,7 @@ export async function parseGlbWeldment(glbBuffer: Uint8Array) {
       statedLengthIn: hygieneResult.statedLengthIn,
       lengthSource: hygieneResult.lengthSource,
       confidence: hygieneResult.confidence,
+      sourceAccuracy: mapConfidenceToSourceAccuracy(hygieneResult.confidence, "glb"),
       aabb: { min, max },
       endA: hygieneResult.endA,
       endB: hygieneResult.endB,
@@ -178,6 +273,7 @@ export async function parseGlbWeldment(glbBuffer: Uint8Array) {
   
   if (hasFailures || noStructural || flags.length > 0) {
     const flagFailures = flags.map((flag) => ({ name: flag.name, reason: flag.reason }));
+    const cutList = extractGlbCutList(components);
     return {
       unit: "inch",
       hygiene: "fail",
@@ -190,6 +286,8 @@ export async function parseGlbWeldment(glbBuffer: Uint8Array) {
             : failures,
       flags,
       components,
+      cutList,
+      buildPlan: extractGlbShopBuildPlan(cutList),
       derived: null
     };
   }
@@ -207,6 +305,7 @@ export async function parseGlbWeldment(glbBuffer: Uint8Array) {
   const sand = calculateSand(derivedComps);
   const freight = calculateFreight(globalUnion, weight.aluminumLbs);
 
+  const cutList = extractGlbCutList(components);
   return {
     unit: "inch",
     hygiene: "pass",
@@ -214,6 +313,8 @@ export async function parseGlbWeldment(glbBuffer: Uint8Array) {
     failures: [],
     flags,
     components,
+    cutList,
+    buildPlan: extractGlbShopBuildPlan(cutList),
     globalAabb: globalUnion,
     cushionAabb: cushionUnion.min[0] !== Infinity ? cushionUnion : null,
     derived: {
