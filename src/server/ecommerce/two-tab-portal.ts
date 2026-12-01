@@ -300,7 +300,7 @@ export const OPS_WORKSPACE_VIEWS: readonly OpsWorkspaceViewDef[] = [
     id: "studio3d",
     label: "3D & AR Studio",
     testId: "workspace-view-studio3d",
-    description: "Media and 3D assets with Preview 3D / AR.",
+    description: "SketchUp filename minting, CAD staging, and Preview 3D / AR media.",
   },
   {
     id: "orders",

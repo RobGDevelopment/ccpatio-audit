@@ -1610,6 +1610,11 @@ export const ecommerce_listings = pgTable(
      * Never mutates prices / descriptions / mia_approved.
      */
     launch_phase: text("launch_phase").notNull().default("later"),
+    /**
+     * Staged CAD lineage pointer (additive 0078). Paper trail from SketchUp
+     * upload → visual/BOM approval → storefront / Katana fulfillment.
+     */
+    cad_asset_lineage_id: uuid("cad_asset_lineage_id"),
   },
   (table) => [
     index("ecommerce_listings_global_sku_idx").on(table.global_sku),
@@ -1622,6 +1627,7 @@ export const ecommerce_listings = pgTable(
     uniqueIndex("ecommerce_listings_slug_active_uidx")
       .on(table.slug)
       .where(sql`${table.archived_at} IS NULL AND ${table.slug} IS NOT NULL`),
+    index("ecommerce_listings_cad_asset_lineage_id_idx").on(table.cad_asset_lineage_id),
   ],
 );
 
@@ -1719,12 +1725,79 @@ export const ecommerce_storefront_addons = pgTable("ecommerce_storefront_addons"
   /** Optional add-on .glb / .usdz for storefront AR (additive 0076). */
   model_3d_glb_url: text("model_3d_glb_url"),
   model_3d_usdz_url: text("model_3d_usdz_url"),
+  /** Staged CAD lineage pointer (additive 0078). */
+  cad_asset_lineage_id: uuid("cad_asset_lineage_id"),
   is_active: boolean("is_active").notNull().default(true),
   sort_order: integer("sort_order").notNull().default(0),
   updated_at: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
-});
+}, (table) => [
+  index("ecommerce_storefront_addons_cad_asset_lineage_id_idx").on(
+    table.cad_asset_lineage_id,
+  ),
+]);
 
 export type EcommerceStorefrontAddonRow = typeof ecommerce_storefront_addons.$inferSelect;
+
+/**
+ * Staged SketchUp CAD revisions (migration 0078).
+ * Dual-gated: visual_status vs bom_status approve independently.
+ * SHA-256 unique — identical byte re-uploads are rejected by the minter.
+ */
+export const cad_asset_revisions = pgTable(
+  "cad_asset_revisions",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    canonical_sku: text("canonical_sku").notNull(),
+    asset_kind: text("asset_kind").$type<"product" | "addon">().notNull(),
+    revision: integer("revision").notNull().default(1),
+    file_sha256: text("file_sha256").notNull(),
+    source_filename: text("source_filename").notNull(),
+    dae_url: text("dae_url"),
+    glb_url: text("glb_url"),
+    usdz_url: text("usdz_url"),
+    render_urls: jsonb("render_urls").$type<string[]>().notNull().default(sql`'[]'::jsonb`),
+    extracted_bom_json: jsonb("extracted_bom_json").$type<Record<string, unknown> | null>(),
+    visual_status: text("visual_status")
+      .$type<"pending" | "approved" | "rejected">()
+      .notNull()
+      .default("pending"),
+    bom_status: text("bom_status")
+      .$type<"pending" | "approved" | "rejected">()
+      .notNull()
+      .default("pending"),
+    uploaded_by_email: text("uploaded_by_email"),
+    uploaded_by_name: text("uploaded_by_name"),
+    approved_visuals_by: text("approved_visuals_by"),
+    approved_bom_by: text("approved_bom_by"),
+    dim_mismatch_summary: text("dim_mismatch_summary"),
+    created_at: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updated_at: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    uniqueIndex("cad_asset_revisions_sku_revision_uidx").on(
+      table.canonical_sku,
+      table.revision,
+    ),
+    uniqueIndex("cad_asset_revisions_file_sha256_uidx").on(table.file_sha256),
+    index("cad_asset_revisions_canonical_sku_idx").on(table.canonical_sku),
+    index("cad_asset_revisions_visual_status_idx").on(table.visual_status),
+    index("cad_asset_revisions_bom_status_idx").on(table.bom_status),
+    check(
+      "cad_asset_revisions_asset_kind_check",
+      sql`${table.asset_kind} IN ('product','addon')`,
+    ),
+    check(
+      "cad_asset_revisions_visual_status_check",
+      sql`${table.visual_status} IN ('pending','approved','rejected')`,
+    ),
+    check(
+      "cad_asset_revisions_bom_status_check",
+      sql`${table.bom_status} IN ('pending','approved','rejected')`,
+    ),
+  ],
+);
+
+export type CadAssetRevisionRow = typeof cad_asset_revisions.$inferSelect;
 
 /**
  * Shared customer-facing product documents (PDFs) — mounting specs, FAQs/install, care guides.

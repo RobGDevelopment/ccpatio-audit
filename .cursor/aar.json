@@ -1,44 +1,62 @@
 {
-  "phase_id": "auto-dimension-sku-remint-and-variation-sync",
+  "phase_id": "sketchup-filename-sku-minter-and-staged-intake",
   "base_ref": "HEAD",
-  "blast_radius": 15,
+  "blast_radius": 13,
   "counts": {
-    "files": 15,
-    "tracked": 12,
-    "untracked": 3,
-    "insertions": 502,
-    "deletions": 51
+    "files": 13,
+    "tracked": 7,
+    "untracked": 6,
+    "insertions": 160,
+    "deletions": 35
   },
   "files": [
     {
       "status": "??",
-      "path": "src/server/ecommerce/fin-sku-dim-remint-pure.ts",
+      "path": "src/app/embed/admin/master-catalog/ecommerce/CadIntakeStudio.tsx",
       "insertions": 0,
       "deletions": 0
     },
     {
       "status": "??",
-      "path": "src/server/ecommerce/remint-fin-sku-from-dims.ts",
+      "path": "src/app/embed/admin/master-catalog/ecommerce/cad-intake-actions.ts",
       "insertions": 0,
       "deletions": 0
     },
     {
       "status": "??",
-      "path": "tests/auto-dimension-sku-remint-and-variation-sync.test.ts",
+      "path": "src/server/db/migrations/0078_cad_asset_lineage_staging.sql",
+      "insertions": 0,
+      "deletions": 0
+    },
+    {
+      "status": "??",
+      "path": "src/server/ecommerce/cad-staged-intake-pure.ts",
+      "insertions": 0,
+      "deletions": 0
+    },
+    {
+      "status": "??",
+      "path": "src/server/ecommerce/sketchup-filename-minter.ts",
+      "insertions": 0,
+      "deletions": 0
+    },
+    {
+      "status": "??",
+      "path": "tests/sketchup-filename-sku-minter-and-staged-intake.test.ts",
       "insertions": 0,
       "deletions": 0
     },
     {
       "status": "M",
       "path": ".cursor/phase.lock",
-      "insertions": 17,
-      "deletions": 13
+      "insertions": 14,
+      "deletions": 16
     },
     {
       "status": "M",
       "path": "BUILD_PLAN.md",
-      "insertions": 13,
-      "deletions": 23
+      "insertions": 14,
+      "deletions": 13
     },
     {
       "status": "M",
@@ -48,64 +66,37 @@
     },
     {
       "status": "M",
-      "path": "src/app/api/ecommerce/katana-candidates/route.ts",
-      "insertions": 5,
+      "path": "src/app/embed/admin/master-catalog/ecommerce/EcommerceCertificationPortal.tsx",
+      "insertions": 2,
       "deletions": 0
     },
     {
       "status": "M",
-      "path": "src/app/embed/admin/master-catalog/actions.ts",
-      "insertions": 66,
-      "deletions": 0
-    },
-    {
-      "status": "M",
-      "path": "src/app/embed/admin/master-catalog/ecommerce/KatanaMatchPicker.tsx",
-      "insertions": 10,
+      "path": "src/server/db/schema.ts",
+      "insertions": 74,
       "deletions": 1
     },
     {
       "status": "M",
-      "path": "src/app/embed/admin/master-catalog/ecommerce/Phase1PortalViews.tsx",
-      "insertions": 49,
-      "deletions": 0
-    },
-    {
-      "status": "M",
-      "path": "src/app/embed/admin/master-catalog/ecommerce/PortalProductDrawer.tsx",
-      "insertions": 79,
-      "deletions": 0
-    },
-    {
-      "status": "M",
-      "path": "src/app/embed/admin/master-catalog/ecommerce/actions.ts",
-      "insertions": 12,
-      "deletions": 4
-    },
-    {
-      "status": "M",
-      "path": "src/server/ecommerce/katana-match-ranking.ts",
-      "insertions": 17,
-      "deletions": 0
-    },
-    {
-      "status": "M",
       "path": "src/server/ecommerce/portal-audit-log.ts",
-      "insertions": 12,
+      "insertions": 51,
       "deletions": 0
     },
     {
       "status": "M",
-      "path": "src/server/ecommerce/woo-row-discrepancy.ts",
-      "insertions": 218,
-      "deletions": 6
+      "path": "src/server/ecommerce/two-tab-portal.ts",
+      "insertions": 1,
+      "deletions": 1
     }
   ],
   "untracked": [
-    "src/server/ecommerce/fin-sku-dim-remint-pure.ts",
-    "src/server/ecommerce/remint-fin-sku-from-dims.ts",
-    "tests/auto-dimension-sku-remint-and-variation-sync.test.ts"
+    "src/app/embed/admin/master-catalog/ecommerce/CadIntakeStudio.tsx",
+    "src/app/embed/admin/master-catalog/ecommerce/cad-intake-actions.ts",
+    "src/server/db/migrations/0078_cad_asset_lineage_staging.sql",
+    "src/server/ecommerce/cad-staged-intake-pure.ts",
+    "src/server/ecommerce/sketchup-filename-minter.ts",
+    "tests/sketchup-filename-sku-minter-and-staged-intake.test.ts"
   ],
-  "file_list_sha256": "1b12c0c6ff1b1b0659861f96e193746d5b01e6bc44f6b17999e8f33f098fb463",
+  "file_list_sha256": "b579d45c03dd970c92dffe6ec55de469602c9b1383aaa6804a5fb3fdba713b5c",
   "notes": ""
 }

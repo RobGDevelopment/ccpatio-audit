@@ -1,0 +1,556 @@
+"use client";
+
+/**
+ * 3D & CAD Intake — Filename Helper/Builder + drag-drop .dae/.glb uploader
+ * + Staged 3D & BOM Review dual approval queue.
+ */
+
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { CheckCircle2, Copy, Loader2, UploadCloud } from "lucide-react";
+import { useEmbedSession } from "@/components/embed/EmbedSessionProvider";
+import { uploadEmbedAsset } from "./SwatchesFinishesDrawer";
+import { sha256Hex } from "./IntakeMediaStudio";
+import {
+  approveCadBomAction,
+  approveCadVisualsAction,
+  listCadAssetRevisionsAction,
+  stageCadAssetRevisionAction,
+  type CadRevisionView,
+} from "./cad-intake-actions";
+import {
+  FILENAME_HELPER_ADDON_CATS,
+  FILENAME_HELPER_COLLECTIONS,
+  FILENAME_HELPER_PRODUCT_TYPES,
+  FILENAME_HELPER_SPECS,
+  VALID_FILENAME_EXAMPLES,
+  buildHelperFilename,
+  parseSketchUpFilename,
+  type SketchUpAssetKind,
+  type SketchUpCadExtension,
+} from "@/server/ecommerce/sketchup-filename-minter";
+
+type Props = {
+  onToast?: (msg: string, tone?: "ok" | "err") => void;
+};
+
+export default function CadIntakeStudio({ onToast }: Props) {
+  const { embedToken } = useEmbedSession();
+  const [assetKind, setAssetKind] = useState<SketchUpAssetKind>("product");
+  const [collection, setCollection] = useState("BRV");
+  const [typeCode, setTypeCode] = useState("ARM-SOF");
+  const [addonCat, setAddonCat] = useState("PIL");
+  const [addonName, setAddonName] = useState("SQB");
+  const [widthIn, setWidthIn] = useState(72);
+  const [depthIn, setDepthIn] = useState(34);
+  const [spec, setSpec] = useState("");
+  const [extension, setExtension] = useState<SketchUpCadExtension>("glb");
+  const [copied, setCopied] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [progress, setProgress] = useState<number | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [examples, setExamples] = useState<string[] | null>(null);
+  const [revisions, setRevisions] = useState<CadRevisionView[]>([]);
+  const [loadingQueue, setLoadingQueue] = useState(true);
+
+  const suggestedFilename = useMemo(
+    () =>
+      buildHelperFilename({
+        assetKind,
+        collectionCode: collection,
+        typeOrCatCode: assetKind === "product" ? typeCode : addonCat,
+        nameToken: addonName,
+        widthIn,
+        depthIn,
+        spec,
+        extension,
+      }),
+    [assetKind, collection, typeCode, addonCat, addonName, widthIn, depthIn, spec, extension],
+  );
+
+  const previewParse = useMemo(
+    () => parseSketchUpFilename(suggestedFilename),
+    [suggestedFilename],
+  );
+
+  const refreshQueue = useCallback(async () => {
+    setLoadingQueue(true);
+    const res = await listCadAssetRevisionsAction({ embedToken });
+    if (res.ok) setRevisions(res.revisions);
+    else setError(res.error);
+    setLoadingQueue(false);
+  }, [embedToken]);
+
+  useEffect(() => {
+    void refreshQueue();
+  }, [refreshQueue]);
+
+  async function copyFilename() {
+    try {
+      await navigator.clipboard.writeText(suggestedFilename);
+      setCopied(true);
+      onToast?.(`Copied ${suggestedFilename}`, "ok");
+      window.setTimeout(() => setCopied(false), 1600);
+    } catch {
+      onToast?.("Clipboard copy failed — select and copy manually.", "err");
+    }
+  }
+
+  async function handleFiles(fileList: FileList | null) {
+    if (!fileList?.length) return;
+    const file = fileList[0]!;
+    setError(null);
+    setExamples(null);
+    setBusy(true);
+    setProgress(0);
+    try {
+      const parsed = parseSketchUpFilename(file.name);
+      if (!parsed.ok) {
+        setError(parsed.error);
+        setExamples(parsed.examples);
+        onToast?.(parsed.error, "err");
+        return;
+      }
+
+      const sha = await sha256Hex(file);
+      let glbUrl: string | null = null;
+      let daeUrl: string | null = null;
+
+      if (parsed.extension === "glb") {
+        const upload = await uploadEmbedAsset({
+          embedToken,
+          kind: "product_3d",
+          slot: "glb",
+          sku: parsed.canonicalSku,
+          file,
+          onProgress: setProgress,
+        });
+        if (!upload.ok) {
+          setError(upload.error);
+          onToast?.(upload.error, "err");
+          return;
+        }
+        glbUrl = upload.publicUrl;
+      } else {
+        // .dae is factory cut-list source — stage by SHA + deferred cad-models URI
+        // (product_3d bucket accepts .glb/.usdz only). Visuals still need a .glb.
+        daeUrl = `staged-cad-models://${parsed.canonicalSku}/${encodeURIComponent(file.name)}`;
+        setProgress(100);
+      }
+
+      const staged = await stageCadAssetRevisionAction({
+        filename: file.name,
+        fileSha256: sha,
+        glbUrl,
+        daeUrl,
+        // Starter BOM envelope so dual-approval can run after staging; cut_list
+        // fills in when the factory extract job lands.
+        extractedBomJson:
+          parsed.assetKind === "product"
+            ? {
+                source: "filename_staged",
+                canonical_sku: parsed.canonicalSku,
+                dims: parsed.dims,
+                cut_list: [],
+              }
+            : null,
+        embedToken,
+      });
+
+      if (!staged.ok) {
+        setError(staged.error);
+        setExamples(staged.examples ?? null);
+        onToast?.(staged.error, "err");
+        return;
+      }
+
+      if (staged.dimMismatchSummary) {
+        onToast?.(staged.dimMismatchSummary, "err");
+      } else {
+        onToast?.(
+          `Staged ${staged.revision.canonicalSku} v${staged.revision.revision}`,
+          "ok",
+        );
+      }
+      await refreshQueue();
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : "CAD upload failed";
+      setError(msg);
+      onToast?.(msg, "err");
+    } finally {
+      setBusy(false);
+      setProgress(null);
+    }
+  }
+
+  async function onApproveVisuals(id: string) {
+    setBusy(true);
+    const res = await approveCadVisualsAction({ revisionId: id, embedToken });
+    if (!res.ok) onToast?.(res.error, "err");
+    else onToast?.(`Visuals approved — ready for Sync This Item`, "ok");
+    await refreshQueue();
+    setBusy(false);
+  }
+
+  async function onApproveBom(id: string) {
+    setBusy(true);
+    const res = await approveCadBomAction({ revisionId: id, embedToken });
+    if (!res.ok) onToast?.(res.error, "err");
+    else onToast?.(`Cut list / BOM approved for Katana MRP`, "ok");
+    await refreshQueue();
+    setBusy(false);
+  }
+
+  return (
+    <div className="mt-6 space-y-6 px-5" data-testid="cad-intake-studio">
+      <header className="space-y-1">
+        <h2 className="text-base font-semibold text-slate-900">3D &amp; CAD Intake</h2>
+        <p className="max-w-3xl text-xs text-slate-600">
+          Name the SketchUp export with the helper below, drop the{" "}
+          <code className="rounded bg-slate-100 px-1">.dae</code> /{" "}
+          <code className="rounded bg-slate-100 px-1">.glb</code>, then approve
+          visuals and cut list independently. Hub prices are never changed by CAD
+          upload or approval.
+        </p>
+      </header>
+
+      {/* Filename Helper / Builder */}
+      <section
+        className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm"
+        data-testid="cad-filename-helper"
+      >
+        <h3 className="text-sm font-semibold text-slate-900">Filename Helper / Builder</h3>
+        <p className="mt-1 text-[11px] text-slate-600">
+          Pick Collection → Type → Dimensions → Spec, then 1-click copy the exact
+          export name SketchUp should use.
+        </p>
+
+        <div className="mt-3 flex flex-wrap gap-2">
+          <button
+            type="button"
+            data-testid="cad-helper-kind-product"
+            onClick={() => setAssetKind("product")}
+            className={`rounded-lg border px-3 py-1.5 text-[11px] font-semibold ${
+              assetKind === "product"
+                ? "border-slate-900 bg-slate-900 text-white"
+                : "border-slate-300 bg-white text-slate-700"
+            }`}
+          >
+            Finished good (FIN-)
+          </button>
+          <button
+            type="button"
+            data-testid="cad-helper-kind-addon"
+            onClick={() => setAssetKind("addon")}
+            className={`rounded-lg border px-3 py-1.5 text-[11px] font-semibold ${
+              assetKind === "addon"
+                ? "border-slate-900 bg-slate-900 text-white"
+                : "border-slate-300 bg-white text-slate-700"
+            }`}
+          >
+            Add-on (ADDON-)
+          </button>
+        </div>
+
+        <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <label className="text-[11px] font-medium text-slate-700">
+            Collection
+            <select
+              data-testid="cad-helper-collection"
+              className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2 py-2 text-xs"
+              value={collection}
+              onChange={(e) => setCollection(e.target.value)}
+            >
+              {FILENAME_HELPER_COLLECTIONS.filter((c) =>
+                assetKind === "product" ? c.code !== "ALL" : true,
+              ).map((c) => (
+                <option key={c.code} value={c.code}>
+                  {c.code} — {c.label}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          {assetKind === "product" ? (
+            <label className="text-[11px] font-medium text-slate-700">
+              Base type
+              <select
+                data-testid="cad-helper-type"
+                className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2 py-2 text-xs"
+                value={typeCode}
+                onChange={(e) => setTypeCode(e.target.value)}
+              >
+                {FILENAME_HELPER_PRODUCT_TYPES.map((t) => (
+                  <option key={t.code} value={t.code}>
+                    {t.code} — {t.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+          ) : (
+            <>
+              <label className="text-[11px] font-medium text-slate-700">
+                Add-on category
+                <select
+                  data-testid="cad-helper-addon-cat"
+                  className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2 py-2 text-xs"
+                  value={addonCat}
+                  onChange={(e) => setAddonCat(e.target.value)}
+                >
+                  {FILENAME_HELPER_ADDON_CATS.map((t) => (
+                    <option key={t.code} value={t.code}>
+                      {t.code} — {t.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="text-[11px] font-medium text-slate-700">
+                Name token
+                <input
+                  data-testid="cad-helper-addon-name"
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-2 py-2 text-xs uppercase"
+                  value={addonName}
+                  onChange={(e) =>
+                    setAddonName(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ""))
+                  }
+                />
+              </label>
+            </>
+          )}
+
+          <label className="text-[11px] font-medium text-slate-700">
+            Width (in)
+            <input
+              data-testid="cad-helper-width"
+              type="number"
+              min={1}
+              className="mt-1 w-full rounded-lg border border-slate-300 px-2 py-2 text-xs"
+              value={widthIn}
+              onChange={(e) => setWidthIn(Number(e.target.value) || 1)}
+            />
+          </label>
+          <label className="text-[11px] font-medium text-slate-700">
+            Depth (in)
+            <input
+              data-testid="cad-helper-depth"
+              type="number"
+              min={1}
+              className="mt-1 w-full rounded-lg border border-slate-300 px-2 py-2 text-xs"
+              value={depthIn}
+              onChange={(e) => setDepthIn(Number(e.target.value) || 1)}
+            />
+          </label>
+          <label className="text-[11px] font-medium text-slate-700">
+            Spec
+            <select
+              data-testid="cad-helper-spec"
+              className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2 py-2 text-xs"
+              value={spec}
+              onChange={(e) => setSpec(e.target.value)}
+            >
+              {FILENAME_HELPER_SPECS.map((s) => (
+                <option key={s.code || "none"} value={s.code}>
+                  {s.label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="text-[11px] font-medium text-slate-700">
+            Extension
+            <select
+              data-testid="cad-helper-ext"
+              className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2 py-2 text-xs"
+              value={extension}
+              onChange={(e) => setExtension(e.target.value as SketchUpCadExtension)}
+            >
+              <option value="glb">.glb (storefront / AR)</option>
+              <option value="dae">.dae (factory cut list)</option>
+            </select>
+          </label>
+        </div>
+
+        <div className="mt-4 flex flex-wrap items-center gap-2">
+          <code
+            data-testid="cad-helper-preview"
+            className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-900"
+          >
+            {suggestedFilename}
+          </code>
+          <button
+            type="button"
+            data-testid="cad-helper-copy"
+            onClick={() => void copyFilename()}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-[11px] font-semibold text-slate-800 hover:bg-slate-50"
+          >
+            {copied ? <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
+            {copied ? "Copied" : "1-click copy"}
+          </button>
+          {previewParse.ok ? (
+            <span className="text-[11px] text-emerald-700">Valid filename</span>
+          ) : (
+            <span className="text-[11px] text-rose-700">{previewParse.error}</span>
+          )}
+        </div>
+      </section>
+
+      {/* Drag-and-drop uploader */}
+      <section
+        className="rounded-xl border border-dashed border-slate-300 bg-white p-6 text-center"
+        data-testid="cad-dropzone"
+        onDragOver={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+        }}
+        onDrop={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          void handleFiles(e.dataTransfer.files);
+        }}
+      >
+        <UploadCloud className="mx-auto h-8 w-8 text-slate-500" />
+        <p className="mt-2 text-sm font-semibold text-slate-900">
+          Drop SketchUp <code>.dae</code> or <code>.glb</code> here
+        </p>
+        <p className="mt-1 text-[11px] text-slate-600">
+          Filename must already match FIN-… or ADDON-… (use the helper above).
+          Identical byte re-uploads are blocked; a changed model becomes the next
+          revision (v2, v3…).
+        </p>
+        <label className="mt-4 inline-flex cursor-pointer items-center gap-2 rounded-lg border border-slate-300 bg-slate-50 px-4 py-2 text-[11px] font-semibold text-slate-800 hover:bg-slate-100">
+          {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
+          Choose file
+          <input
+            type="file"
+            accept=".dae,.glb,model/gltf-binary,model/vnd.collada+xml"
+            className="hidden"
+            data-testid="cad-file-input"
+            disabled={busy}
+            onChange={(e) => void handleFiles(e.target.files)}
+          />
+        </label>
+        {progress != null ? (
+          <p className="mt-2 text-[11px] text-slate-600">Uploading… {progress}%</p>
+        ) : null}
+        {error ? (
+          <div
+            className="mx-auto mt-3 max-w-xl rounded-lg border border-rose-200 bg-rose-50 p-3 text-left text-[11px] text-rose-900"
+            data-testid="cad-upload-error"
+          >
+            <p className="font-semibold">{error}</p>
+            {examples?.length ? (
+              <ul className="mt-2 list-disc space-y-0.5 pl-4">
+                {examples.map((ex) => (
+                  <li key={ex}>
+                    <code>{ex}</code>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <ul className="mt-2 list-disc space-y-0.5 pl-4 text-rose-800">
+                {VALID_FILENAME_EXAMPLES.slice(0, 3).map((ex) => (
+                  <li key={ex}>
+                    <code>{ex}</code>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        ) : null}
+      </section>
+
+      {/* Staged 3D & BOM Review */}
+      <section
+        className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm"
+        data-testid="cad-staged-review-queue"
+      >
+        <div className="flex items-center justify-between gap-3">
+          <div>
+            <h3 className="text-sm font-semibold text-slate-900">
+              Staged 3D &amp; BOM Review
+            </h3>
+            <p className="text-[11px] text-slate-600">
+              Approve Visuals promotes .glb / .usdz / renders for Sync This Item.
+              Approve Cut List / BOM unlocks the aluminum tube recipe for Katana
+              MRP. Each action is undoable in Activity Log.
+            </p>
+          </div>
+          <button
+            type="button"
+            className="rounded-lg border border-slate-300 px-3 py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
+            onClick={() => void refreshQueue()}
+            data-testid="cad-queue-refresh"
+          >
+            Refresh
+          </button>
+        </div>
+
+        {loadingQueue ? (
+          <p className="mt-4 flex items-center gap-2 text-xs text-slate-600">
+            <Loader2 className="h-3.5 w-3.5 animate-spin" /> Loading staged revisions…
+          </p>
+        ) : revisions.length === 0 ? (
+          <p
+            className="mt-4 rounded-lg border border-slate-200 bg-slate-50 px-3 py-4 text-xs text-slate-600"
+            data-testid="cad-queue-empty"
+          >
+            No staged CAD revisions yet. Drop a correctly named .dae / .glb to begin.
+          </p>
+        ) : (
+          <ul className="mt-4 divide-y divide-slate-100">
+            {revisions.map((rev) => (
+              <li
+                key={rev.id}
+                className="flex flex-wrap items-start justify-between gap-3 py-3"
+                data-testid={`cad-revision-row-${rev.canonicalSku}-v${rev.revision}`}
+              >
+                <div className="min-w-0 space-y-1">
+                  <p className="text-xs font-semibold text-slate-900">
+                    {rev.canonicalSku}{" "}
+                    <span className="font-medium text-slate-500">v{rev.revision}</span>
+                    <span className="ml-2 rounded border border-slate-200 px-1.5 py-px text-[10px] uppercase text-slate-600">
+                      {rev.assetKind}
+                    </span>
+                  </p>
+                  <p className="truncate text-[11px] text-slate-600">{rev.sourceFilename}</p>
+                  <p className="text-[10px] text-slate-500">
+                    Visuals: {rev.visualStatus}
+                    {rev.approvedVisualsBy ? ` · ${rev.approvedVisualsBy}` : ""} · BOM:{" "}
+                    {rev.bomStatus}
+                    {rev.approvedBomBy ? ` · ${rev.approvedBomBy}` : ""}
+                  </p>
+                  {rev.dimMismatchSummary ? (
+                    <p className="text-[11px] text-amber-800">{rev.dimMismatchSummary}</p>
+                  ) : null}
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    data-testid={`cad-approve-visuals-${rev.id}`}
+                    disabled={busy || rev.visualStatus !== "pending"}
+                    onClick={() => void onApproveVisuals(rev.id)}
+                    className="rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-1.5 text-[11px] font-semibold text-emerald-900 disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    Approve Visuals
+                  </button>
+                  <button
+                    type="button"
+                    data-testid={`cad-approve-bom-${rev.id}`}
+                    disabled={
+                      busy ||
+                      rev.bomStatus !== "pending" ||
+                      !rev.extractedBomJson ||
+                      Object.keys(rev.extractedBomJson).length === 0
+                    }
+                    onClick={() => void onApproveBom(rev.id)}
+                    className="rounded-lg border border-sky-300 bg-sky-50 px-3 py-1.5 text-[11px] font-semibold text-sky-900 disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    Approve Cut List / BOM
+                  </button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+    </div>
+  );
+}

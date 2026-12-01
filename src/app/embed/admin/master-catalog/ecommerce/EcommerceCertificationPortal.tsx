@@ -127,6 +127,7 @@ import { deriveStorefrontDisplayTitle } from "@/server/ecommerce/title-clean";
 import ShippingTaxjarConsole from "@/components/shipping/ShippingTaxjarConsole";
 import { DropButton, uploadEmbedAsset } from "./SwatchesFinishesDrawer";
 import IntakeMediaStudio from "./IntakeMediaStudio";
+import CadIntakeStudio from "./CadIntakeStudio";
 import {
   HubWooRowSyncControls,
   Model3dCell,
@@ -1802,6 +1803,7 @@ export default function EcommerceCertificationPortal({
 
         {workspace !== "orders" && tab === "intake" ? (
           <>
+            <CadIntakeStudio onToast={onToast} />
             {intakeError ? (
               <p
                 className="mt-6 rounded-lg bg-rose-50 border border-rose-300 p-3 text-xs text-rose-900"

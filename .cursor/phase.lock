@@ -1,26 +1,24 @@
 {
-  "phase_id": "auto-dimension-sku-remint-and-variation-sync",
-  "phase": "auto-dimension-sku-remint-and-variation-sync",
+  "phase_id": "sketchup-filename-sku-minter-and-staged-intake",
+  "phase": "sketchup-filename-sku-minter-and-staged-intake",
   "status": "certified",
   "base_ref": "HEAD",
-  "target_test": "npx vitest run tests/auto-dimension-sku-remint-and-variation-sync.test.ts tests/measurement-aware-sku-normalizer.test.ts tests/metal-white-ux-undo-log-and-restore.test.ts tests/catalog-row-woo-diff-and-addon-editor.test.ts",
-  "expected_blast_radius": 15,
+  "target_test": "npx vitest run tests/sketchup-filename-sku-minter-and-staged-intake.test.ts",
+  "expected_blast_radius": 13,
   "allowed_files": [
     ".cursor/phase.lock",
     "BUILD_PLAN.md",
     "PROJECT_STATE.md",
-    "src/server/ecommerce/fin-sku-dim-remint-pure.ts",
-    "src/server/ecommerce/remint-fin-sku-from-dims.ts",
+    "src/server/ecommerce/sketchup-filename-minter.ts",
+    "src/server/ecommerce/cad-staged-intake-pure.ts",
+    "src/server/db/migrations/0078_cad_asset_lineage_staging.sql",
+    "src/server/db/schema.ts",
     "src/server/ecommerce/portal-audit-log.ts",
-    "src/server/ecommerce/woo-row-discrepancy.ts",
-    "src/server/ecommerce/katana-match-ranking.ts",
-    "src/app/api/ecommerce/katana-candidates/route.ts",
-    "src/app/embed/admin/master-catalog/actions.ts",
-    "src/app/embed/admin/master-catalog/ecommerce/actions.ts",
-    "src/app/embed/admin/master-catalog/ecommerce/PortalProductDrawer.tsx",
-    "src/app/embed/admin/master-catalog/ecommerce/Phase1PortalViews.tsx",
-    "src/app/embed/admin/master-catalog/ecommerce/KatanaMatchPicker.tsx",
-    "tests/auto-dimension-sku-remint-and-variation-sync.test.ts"
+    "src/server/ecommerce/two-tab-portal.ts",
+    "src/app/embed/admin/master-catalog/ecommerce/CadIntakeStudio.tsx",
+    "src/app/embed/admin/master-catalog/ecommerce/cad-intake-actions.ts",
+    "src/app/embed/admin/master-catalog/ecommerce/EcommerceCertificationPortal.tsx",
+    "tests/sketchup-filename-sku-minter-and-staged-intake.test.ts"
   ],
-  "notes": "Auto SKU re-mint on Edit Details dimension change with sku_aliases + previous_skus + portal_audit_log undo. Variation-aware Hub vs Woo full-text reconciliation. No ledger mode flips. Hub SSOT pricing floors preserved unless Accept Woo."
+  "notes": "Filename-driven SketchUp SKU minter with SHA-256 duplicate guard + revision bump; additive cad_asset_revisions staging + lineage refs; dual visual/BOM approval queue; Hub SSOT prices untouched; portal_audit_log before/after with GHL actor attribution."
 }

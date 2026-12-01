@@ -5,6 +5,7 @@
 import { and, desc, eq, ilike, inArray, isNull, or } from "drizzle-orm";
 import { getDb } from "@/server/db/client";
 import {
+  cad_asset_revisions,
   catalog_ship_profiles,
   ecommerce_finish_assets,
   ecommerce_listings,
@@ -91,6 +92,12 @@ export type PortalActionType =
   | "woo_discrepancy_resolved"
   | "listing_launch_phase_changed"
   | "product_sku_reminted"
+  | "cad_upload_staged"
+  | "cad_revision_staged"
+  | "cad_visuals_approved"
+  | "cad_bom_approved"
+  | "cad_visuals_rejected"
+  | "cad_bom_rejected"
   | "audit_undo_executed"
   | "audit_batch_undo_executed";
 
@@ -574,6 +581,42 @@ async function restoreCreatedFamilyVariants(before: Record<string, unknown>): Pr
 }
 
 /**
+ * Undo CAD staging / dual approval. Restores visual URLs + lineage id and
+ * visual/bom status. Never writes steel_msrp / aluminum_msrp / sale_price /
+ * price_delta (Hub SSOT floors stay intact).
+ */
+async function restoreCadAssetLineage(before: Record<string, unknown>): Promise<void> {
+  const db = getDb();
+  const rev = before.cad_asset_revision as
+    | {
+        id?: string;
+        visual_status?: "pending" | "approved" | "rejected";
+        bom_status?: "pending" | "approved" | "rejected";
+      }
+    | null
+    | undefined;
+
+  if (rev?.id) {
+    const patch: Record<string, unknown> = { updated_at: new Date() };
+    if (rev.visual_status) patch.visual_status = rev.visual_status;
+    if (rev.bom_status) patch.bom_status = rev.bom_status;
+    if (rev.visual_status === "pending") patch.approved_visuals_by = null;
+    if (rev.bom_status === "pending") patch.approved_bom_by = null;
+    await db
+      .update(cad_asset_revisions)
+      .set(patch as never)
+      .where(eq(cad_asset_revisions.id, rev.id));
+  }
+
+  // Upload / revision stage undo: remove the staged row when before marks null prior.
+  if (before.cad_asset_revision === null && typeof before.staged_revision_id === "string") {
+    await db
+      .delete(cad_asset_revisions)
+      .where(eq(cad_asset_revisions.id, before.staged_revision_id));
+  }
+}
+
+/**
  * Atomically restore `before_state` for an audit entry and mark it reverted.
  */
 export async function undoPortalAuditEntry(
@@ -666,6 +709,14 @@ export async function undoPortalAuditEntry(
       "@/server/ecommerce/remint-fin-sku-from-dims"
     );
     await restoreSkuRemint(normalized);
+  }
+  if (
+    entry.action_type.startsWith("cad_") ||
+    before.cad_asset_revision !== undefined ||
+    before.visual_undo !== undefined ||
+    before.bom_undo !== undefined
+  ) {
+    await restoreCadAssetLineage(normalized);
   }
 
   const policySnapshot = before.partner_portal_policy as
