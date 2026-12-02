@@ -1,117 +1,35 @@
 {
   "phase_id": "swatch-update-tuning-and-failsafe-replace",
   "base_ref": "HEAD",
-  "blast_radius": 16,
+  "blast_radius": 3,
   "counts": {
-    "files": 16,
-    "tracked": 13,
-    "untracked": 3,
-    "insertions": 962,
-    "deletions": 317
+    "files": 3,
+    "tracked": 3,
+    "untracked": 0,
+    "insertions": 17,
+    "deletions": 13
   },
   "files": [
     {
-      "status": "??",
-      "path": "src/lib/swatch-visual-tune.ts",
-      "insertions": 0,
-      "deletions": 0
-    },
-    {
-      "status": "??",
-      "path": "tests/e2e/swatch-update-tuning-and-failsafe-replace.spec.ts",
-      "insertions": 0,
-      "deletions": 0
-    },
-    {
-      "status": "??",
-      "path": "tests/swatch-update-tuning-and-failsafe-replace.test.ts",
-      "insertions": 0,
-      "deletions": 0
-    },
-    {
       "status": "M",
       "path": ".cursor/phase.lock",
-      "insertions": 14,
-      "deletions": 26
-    },
-    {
-      "status": "M",
-      "path": "BUILD_PLAN.md",
-      "insertions": 10,
-      "deletions": 17
-    },
-    {
-      "status": "M",
-      "path": "PROJECT_STATE.md",
-      "insertions": 1,
-      "deletions": 1
-    },
-    {
-      "status": "M",
-      "path": "docs/cad_3d_bom_build_plan.md",
-      "insertions": 8,
-      "deletions": 0
-    },
-    {
-      "status": "M",
-      "path": "src/app/api/assets/commit-upload/route.ts",
-      "insertions": 47,
-      "deletions": 19
-    },
-    {
-      "status": "M",
-      "path": "src/app/embed/admin/master-catalog/ecommerce/EcommerceCertificationPortal.tsx",
-      "insertions": 87,
-      "deletions": 17
-    },
-    {
-      "status": "M",
-      "path": "src/app/embed/admin/master-catalog/ecommerce/FullResImageLightbox.tsx",
       "insertions": 2,
       "deletions": 2
     },
     {
       "status": "M",
-      "path": "src/app/embed/admin/master-catalog/ecommerce/IntakeMediaStudio.tsx",
-      "insertions": 10,
-      "deletions": 0
-    },
-    {
-      "status": "M",
       "path": "src/app/embed/admin/master-catalog/ecommerce/StagedMediaReplacePanel.tsx",
-      "insertions": 705,
-      "deletions": 214
+      "insertions": 13,
+      "deletions": 11
     },
     {
       "status": "M",
-      "path": "src/app/embed/admin/master-catalog/ecommerce/SwatchesFinishesDrawer.tsx",
-      "insertions": 66,
-      "deletions": 19
-    },
-    {
-      "status": "M",
-      "path": "src/server/ecommerce/portal-audit-log.ts",
-      "insertions": 5,
-      "deletions": 1
-    },
-    {
-      "status": "M",
-      "path": "tests/e2e/swatch-and-image-replace-with-cancel-and-error-clarity.spec.ts",
-      "insertions": 5,
-      "deletions": 0
-    },
-    {
-      "status": "M",
-      "path": "tests/swatch-and-image-replace-with-cancel-and-error-clarity.test.ts",
+      "path": "tests/swatch-update-tuning-and-failsafe-replace.test.ts",
       "insertions": 2,
-      "deletions": 1
+      "deletions": 0
     }
   ],
-  "untracked": [
-    "src/lib/swatch-visual-tune.ts",
-    "tests/e2e/swatch-update-tuning-and-failsafe-replace.spec.ts",
-    "tests/swatch-update-tuning-and-failsafe-replace.test.ts"
-  ],
-  "file_list_sha256": "555551e2daadcee910e98cc8e41c44dd5c648bca00fcc970382895498d7240f0",
+  "untracked": [],
+  "file_list_sha256": "a2cce047073452a609633e071772db9aea8bcb05b00c987b0cd19a4903403901",
   "notes": ""
 }

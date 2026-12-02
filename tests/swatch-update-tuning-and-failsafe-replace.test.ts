@@ -94,6 +94,8 @@ describe("swatch-update-tuning-and-failsafe-replace", () => {
     expect(panel).toContain('data-testid="staged-replace-reset-tune"');
     expect(panel).toContain('data-testid="staged-replace-preview-tile"');
     expect(panel).toContain('data-testid="staged-replace-load-existing"');
+    expect(panel).toContain('data-testid="staged-replace-change-file"');
+    expect(panel).toContain("Upload new replacement");
     expect(panel).toContain('data-testid="staged-replace-confirm-everywhere"');
     expect(panel).toContain('data-testid="staged-replace-go-back"');
     expect(panel).toContain('data-testid="staged-replace-propagation"');

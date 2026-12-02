@@ -752,6 +752,19 @@ export default function StagedMediaReplacePanel({
                 ) : null}
               </div>
 
+              {stagedFile ? (
+                <button
+                  type="button"
+                  data-testid="staged-replace-change-file"
+                  disabled={busy}
+                  onClick={() => inputRef.current?.click()}
+                  className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-amber-400 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-950 hover:bg-amber-100 disabled:opacity-50"
+                >
+                  <UploadCloud className="h-3.5 w-3.5" />
+                  Upload new replacement
+                </button>
+              ) : null}
+
               {!stagedFile || !previewUrl ? (
                 <div className="flex flex-col gap-2">
                   <button
@@ -923,17 +936,6 @@ export default function StagedMediaReplacePanel({
                 </div>
               ) : null}
 
-              {stagedFile ? (
-                <button
-                  type="button"
-                  data-testid="staged-replace-change-file"
-                  disabled={busy}
-                  onClick={() => inputRef.current?.click()}
-                  className="self-start text-[11px] font-semibold text-slate-700 underline hover:text-slate-900 disabled:opacity-50"
-                >
-                  Choose different file
-                </button>
-              ) : null}
               <input
                 ref={inputRef}
                 type="file"

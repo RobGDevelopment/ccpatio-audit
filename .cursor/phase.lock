@@ -19,11 +19,11 @@
     "tests/swatch-and-image-replace-with-cancel-and-error-clarity.test.ts",
     "tests/e2e/swatch-and-image-replace-with-cancel-and-error-clarity.spec.ts"
   ],
-  "expected_blast_radius": 16,
+  "expected_blast_radius": 3,
   "target_test": "npx vitest run tests/swatch-update-tuning-and-failsafe-replace.test.ts",
   "mode": "edit",
   "base_ref": "HEAD",
   "override_blast_cap": true,
   "status": "certified",
-  "notes": "Phase I CERTIFIED after H. Right-panel Update Swatch Image + visual tune + fail-safe Are you sure? + stack-wide Hub/3D/Woo cache-bust audit. qa:lifecycle exit 0; QCA CERTIFIED. No drizzle-kit push; no DOWNSTREAM_MUTATIONS / *_LEDGER_MODE flips; FIN-BRV floors preserved; CAD add-on isolation preserved."
+  "notes": "UX polish CERTIFIED: Upload new replacement button atop New Tuned Preview. qa:lifecycle exit 0."
 }
