@@ -188,10 +188,29 @@ function isAbortError(error: unknown): boolean {
   );
 }
 
-function classifyStageError(error: string): string {
+function classifyStageError(error: string, phase: "load" | "upload" | "bake" = "upload"): string {
   const lower = error.toLowerCase();
   if (lower.includes("abort") || lower.includes("cancel")) {
-    return "Upload cancelled. Your current image was not changed.";
+    return phase === "upload"
+      ? "Upload cancelled. Your current image was not changed."
+      : "Load cancelled. Your current image was not changed.";
+  }
+  // Existing-image load failures must NEVER be labeled as upload network errors —
+  // CORS / remote fetch issues are load problems with Retry on the same source URL.
+  if (phase === "load") {
+    if (
+      lower.includes("network") ||
+      lower.includes("failed to fetch") ||
+      lower.includes("load failed") ||
+      lower.includes("cors") ||
+      lower.includes("could not load")
+    ) {
+      return "Could not load the existing image for preview. Retry, pick another source, or Cancel / Keep Current.";
+    }
+    return `${error}. Your current image was kept.`;
+  }
+  if (phase === "bake") {
+    return `${error}. Adjust crop/tune and try again, or Cancel / Keep Current.`;
   }
   if (
     lower.includes("network") ||
@@ -320,16 +339,79 @@ async function bakeTunedSwatchFile(opts: {
   return new File([blob], `${base}-tuned.${ext}`, { type: mime });
 }
 
-async function fetchUrlAsFile(url: string, fallbackName: string): Promise<File> {
-  const res = await fetch(url, { credentials: "omit", mode: "cors" });
-  if (!res.ok) throw new Error(`Could not load existing swatch image (HTTP ${res.status})`);
-  const blob = await res.blob();
-  if (!blob.size) throw new Error("Existing swatch image was empty");
-  const type = blob.type || "image/jpeg";
+async function fetchUrlAsFileViaProxy(
+  url: string,
+  fallbackName: string,
+  embedToken: string | null,
+): Promise<File> {
+  const headers: Record<string, string> = { "content-type": "application/json" };
+  if (embedToken) headers["x-ccpatio-embed-token"] = embedToken;
+  const res = await fetch("/api/assets/fetch-remote-image", {
+    method: "POST",
+    credentials: "include",
+    headers,
+    body: JSON.stringify({ url, token: embedToken }),
+  });
+  const json = (await res.json().catch(() => ({}))) as {
+    ok?: boolean;
+    error?: string;
+    base64?: string;
+    contentType?: string;
+  };
+  if (!res.ok || json.ok !== true || !json.base64) {
+    throw new Error(
+      String(json.error ?? `Could not load existing image (HTTP ${res.status})`),
+    );
+  }
+  const bin = atob(json.base64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  const type = json.contentType || "image/jpeg";
   const ext =
     type.includes("png") ? "png" : type.includes("webp") ? "webp" : "jpg";
-  const name = fallbackName.replace(/\.[^.]+$/, "") || "existing-swatch";
-  return new File([blob], `${name}.${ext}`, { type });
+  const name = fallbackName.replace(/\.[^.]+$/, "") || "existing-image";
+  return new File([bytes], `${name}.${ext}`, { type });
+}
+
+/**
+ * Load an existing image URL as a File for tune/crop.
+ * Tries browser CORS fetch first; on failure uses authenticated server proxy
+ * so Woo/CDN/Hub Storage URLs do not surface a false "Network error during upload".
+ */
+async function fetchUrlAsFile(
+  url: string,
+  fallbackName: string,
+  embedToken: string | null = null,
+): Promise<File> {
+  try {
+    const res = await fetch(url, { credentials: "omit", mode: "cors" });
+    if (!res.ok) throw new Error(`Could not load existing image (HTTP ${res.status})`);
+    const blob = await res.blob();
+    if (!blob.size) throw new Error("Existing image was empty");
+    const type = blob.type || "image/jpeg";
+    const ext =
+      type.includes("png") ? "png" : type.includes("webp") ? "webp" : "jpg";
+    const name = fallbackName.replace(/\.[^.]+$/, "") || "existing-image";
+    return new File([blob], `${name}.${ext}`, { type });
+  } catch (directErr: unknown) {
+    // Blob / same-origin URLs cannot use the proxy — rethrow.
+    if (url.startsWith("blob:") || url.startsWith("data:")) {
+      throw directErr instanceof Error
+        ? directErr
+        : new Error("Could not load existing image");
+    }
+    try {
+      return await fetchUrlAsFileViaProxy(url, fallbackName, embedToken);
+    } catch (proxyErr: unknown) {
+      const msg =
+        proxyErr instanceof Error
+          ? proxyErr.message
+          : directErr instanceof Error
+            ? directErr.message
+            : "Could not load existing image";
+      throw new Error(msg);
+    }
+  }
 }
 
 function slotLabel(slot: StagedMediaReplaceSlot, kind: StagedMediaReplaceKind): string {
@@ -478,19 +560,28 @@ export default function StagedMediaReplacePanel({
     try {
       const name =
         currentMeta?.filename?.split(/[/\\]/).pop() ||
-        `${sku}-existing-swatch.jpg`;
-      const file = await fetchUrlAsFile(existingSource, name);
+        `${sku}-existing-image.jpg`;
+      const file = await fetchUrlAsFile(existingSource, name, embedToken);
       stageFile(file);
     } catch (err: unknown) {
       setError(
         classifyStageError(
-          err instanceof Error ? err.message : "Could not load existing swatch image",
+          err instanceof Error ? err.message : "Could not load existing image",
+          "load",
         ),
       );
     } finally {
       setLoadingExisting(false);
     }
-  }, [busy, currentMeta?.filename, existingSource, loadingExisting, sku, stageFile]);
+  }, [
+    busy,
+    currentMeta?.filename,
+    embedToken,
+    existingSource,
+    loadingExisting,
+    sku,
+    stageFile,
+  ]);
 
   useEffect(() => {
     if (!open) {
@@ -598,7 +689,10 @@ export default function StagedMediaReplacePanel({
       setStep("confirm");
     } catch (err: unknown) {
       setError(
-        classifyStageError(err instanceof Error ? err.message : "Could not bake tuned preview"),
+        classifyStageError(
+          err instanceof Error ? err.message : "Could not bake tuned preview",
+          "bake",
+        ),
       );
     } finally {
       setBusy(false);

@@ -12,6 +12,7 @@ import { getDb } from "@/server/db/client";
 import {
   ecommerce_listings,
   ecommerce_storefront_addons,
+  finished_goods_catalog,
 } from "@/server/db/schema";
 import {
   isRemovedStorefrontAddon,
@@ -695,6 +696,392 @@ export async function resolveAndSyncHubWooRowAction(input: {
         error,
         "Failed to resolve/sync Hub vs Woo row",
       ),
+    };
+  }
+}
+
+/** Discover multi-source photo candidates for the +Photo line-item picker. */
+export async function discoverProductPhotoCandidatesAction(input: {
+  globalSku: string;
+  embedToken?: string | null;
+}): Promise<
+  | {
+      ok: true;
+      candidates: import("@/lib/photo-picker-candidates").PhotoCandidate[];
+    }
+  | { ok: false; error: string }
+> {
+  const session = await resolvePortalSession(input.embedToken);
+  if (!session) return { ok: false, error: "Unauthorized embed session." };
+
+  const globalSku = input.globalSku.trim().toUpperCase();
+  if (!globalSku) return { ok: false, error: "Product SKU is required." };
+
+  try {
+    const { collectPhotoCandidates } = await import("@/lib/photo-picker-candidates");
+    const { getDb } = await import("@/server/db/client");
+    const { and, desc, eq, isNull } = await import("drizzle-orm");
+    const {
+      ecommerce_listings,
+      finished_goods_catalog,
+      cad_asset_revisions,
+    } = await import("@/server/db/schema");
+    const { fetchWooSnapshotForHubSku } = await import(
+      "@/server/ecommerce/woo-row-discrepancy"
+    );
+
+    const db = getDb();
+    const [listing] = await db
+      .select({
+        globalSku: ecommerce_listings.global_sku,
+        wooSku: ecommerce_listings.woo_sku,
+        posterUrl: ecommerce_listings.model_3d_poster_url,
+        galleryImageUrls: ecommerce_listings.gallery_image_urls,
+        imageUrl: finished_goods_catalog.image_url,
+      })
+      .from(ecommerce_listings)
+      .leftJoin(
+        finished_goods_catalog,
+        eq(finished_goods_catalog.global_sku, ecommerce_listings.global_sku),
+      )
+      .where(
+        and(
+          isNull(ecommerce_listings.archived_at),
+          eq(ecommerce_listings.global_sku, globalSku),
+        ),
+      )
+      .limit(1);
+
+    if (!listing) {
+      return { ok: false, error: `Listing ${globalSku} not found.` };
+    }
+
+    const [cadRow] = await db
+      .select({
+        renderUrls: cad_asset_revisions.render_urls,
+        glbUrl: cad_asset_revisions.glb_url,
+      })
+      .from(cad_asset_revisions)
+      .where(eq(cad_asset_revisions.canonical_sku, globalSku))
+      .orderBy(desc(cad_asset_revisions.revision))
+      .limit(1);
+
+    let wooPrimary: string | null = null;
+    let wooGallery: string[] = [];
+    let wooVariationUrls: string[] = [];
+    try {
+      const woo = await fetchWooSnapshotForHubSku(listing.wooSku || globalSku);
+      wooPrimary = woo?.imageUrl ?? null;
+      wooGallery = woo?.galleryImageUrls ?? [];
+      wooVariationUrls = (woo?.variations ?? [])
+        .map((v) => v.imageUrl)
+        .filter((u): u is string => Boolean(u));
+    } catch {
+      // Woo optional for candidate discovery
+    }
+
+    const cadRenders = Array.isArray(cadRow?.renderUrls)
+      ? (cadRow!.renderUrls as string[])
+      : [];
+
+    const candidates = collectPhotoCandidates({
+      hubImageUrl: listing.imageUrl,
+      posterUrl: listing.posterUrl,
+      galleryUrls: Array.isArray(listing.galleryImageUrls)
+        ? (listing.galleryImageUrls as string[])
+        : [],
+      wooPrimaryUrl: wooPrimary,
+      wooGalleryUrls: wooGallery,
+      wooVariationUrls,
+      cadRenderUrls: cadRenders,
+      katanaImageUrl: null,
+      drizzleUrls: [
+        listing.imageUrl,
+        listing.posterUrl,
+        ...(Array.isArray(listing.galleryImageUrls)
+          ? (listing.galleryImageUrls as string[])
+          : []),
+      ].filter((u): u is string => typeof u === "string" && u.trim().length > 0),
+    });
+
+    return { ok: true, candidates };
+  } catch (error: unknown) {
+    return {
+      ok: false,
+      error: sanitizePortalActionError(
+        error,
+        "Failed to discover product photo candidates",
+      ),
+    };
+  }
+}
+
+/** Set Hub primary image (+ listing poster) from an existing URL ? undoable. */
+export async function setProductPrimaryImageAction(input: {
+  globalSku: string;
+  imageUrl: string;
+  embedToken?: string | null;
+}): Promise<{ ok: true; imageUrl: string } | { ok: false; error: string }> {
+  const session = await resolvePortalSession(input.embedToken);
+  if (!session) return { ok: false, error: "Unauthorized embed session." };
+  if (
+    !canEditCatalogMerchandising({
+      email: session.email,
+      role: session.ghl_role,
+      embedSession: isEmbedPrincipal(session),
+      partnerSession: isPartnerSession(session),
+    })
+  ) {
+    return { ok: false, error: "Forbidden: catalog merchandising edit denied." };
+  }
+
+  const globalSku = input.globalSku.trim().toUpperCase();
+  const imageUrl = input.imageUrl.trim();
+  if (!globalSku) return { ok: false, error: "Product SKU is required." };
+  if (!imageUrl || !/^https?:\/\//i.test(imageUrl)) {
+    return { ok: false, error: "A valid http(s) image URL is required." };
+  }
+  if (/\.(glb|gltf|usdz)(\?|$)/i.test(imageUrl)) {
+    return { ok: false, error: "Mesh URLs cannot be set as the primary photo." };
+  }
+
+  try {
+    const db = getDb();
+    const [listing] = await db
+      .select({
+        id: ecommerce_listings.id,
+        globalSku: ecommerce_listings.global_sku,
+        wooSku: ecommerce_listings.woo_sku,
+        posterUrl: ecommerce_listings.model_3d_poster_url,
+      })
+      .from(ecommerce_listings)
+      .where(
+        and(
+          isNull(ecommerce_listings.archived_at),
+          eq(ecommerce_listings.global_sku, globalSku),
+        ),
+      )
+      .limit(1);
+    if (!listing) return { ok: false, error: `Listing ${globalSku} not found.` };
+
+    const [catalog] = await db
+      .select({ imageUrl: finished_goods_catalog.image_url })
+      .from(finished_goods_catalog)
+      .where(eq(finished_goods_catalog.global_sku, globalSku))
+      .limit(1);
+
+    const before = {
+      image_url: catalog?.imageUrl ?? null,
+      model_3d_poster_url: listing.posterUrl ?? null,
+    };
+    const after = {
+      image_url: imageUrl,
+      model_3d_poster_url: imageUrl,
+    };
+
+    await db
+      .insert(finished_goods_catalog)
+      .values({
+        global_sku: globalSku,
+        image_url: imageUrl,
+        updated_at: new Date(),
+        updated_by: session.email,
+      })
+      .onConflictDoUpdate({
+        target: finished_goods_catalog.global_sku,
+        set: {
+          image_url: imageUrl,
+          updated_at: new Date(),
+          updated_by: session.email,
+        },
+      });
+
+    await db
+      .update(ecommerce_listings)
+      .set({
+        model_3d_poster_url: imageUrl,
+        model_3d_updated_at: new Date(),
+        updated_at: new Date(),
+      })
+      .where(eq(ecommerce_listings.id, listing.id));
+
+    try {
+      const { writePortalAuditEntry, resolvePortalActorLabel } = await import(
+        "@/server/ecommerce/portal-audit-log"
+      );
+      await writePortalAuditEntry({
+        actor: {
+          email: session.email,
+          label: resolvePortalActorLabel(session.email, session.name),
+        },
+        actionType: "media_uploaded",
+        entityType: "product",
+        entityId: listing.id,
+        entitySku: globalSku,
+        summary: `Set primary product photo for ${globalSku} from existing source`,
+        beforeState: {
+          listings: [
+            {
+              id: listing.id,
+              global_sku: listing.globalSku,
+              woo_sku: listing.wooSku,
+              model_3d_poster_url: before.model_3d_poster_url,
+            },
+          ],
+          catalog: [{ global_sku: globalSku, image_url: before.image_url }],
+        },
+        afterState: {
+          listings: [
+            {
+              id: listing.id,
+              global_sku: listing.globalSku,
+              woo_sku: listing.wooSku,
+              model_3d_poster_url: after.model_3d_poster_url,
+            },
+          ],
+          catalog: [{ global_sku: globalSku, image_url: after.image_url }],
+        },
+        undoable: true,
+      });
+    } catch {
+      // audit must never block
+    }
+
+    revalidatePath("/embed/admin/master-catalog");
+    return { ok: true, imageUrl };
+  } catch (error: unknown) {
+    return {
+      ok: false,
+      error: sanitizePortalActionError(error, "Failed to set primary product image"),
+    };
+  }
+}
+
+/** Clear Hub primary image (+ listing poster) ? undoable. */
+export async function clearProductPrimaryImageAction(input: {
+  globalSku: string;
+  embedToken?: string | null;
+}): Promise<{ ok: true } | { ok: false; error: string }> {
+  const session = await resolvePortalSession(input.embedToken);
+  if (!session) return { ok: false, error: "Unauthorized embed session." };
+  if (
+    !canEditCatalogMerchandising({
+      email: session.email,
+      role: session.ghl_role,
+      embedSession: isEmbedPrincipal(session),
+      partnerSession: isPartnerSession(session),
+    })
+  ) {
+    return { ok: false, error: "Forbidden: catalog merchandising edit denied." };
+  }
+
+  const globalSku = input.globalSku.trim().toUpperCase();
+  if (!globalSku) return { ok: false, error: "Product SKU is required." };
+
+  try {
+    const db = getDb();
+    const [listing] = await db
+      .select({
+        id: ecommerce_listings.id,
+        globalSku: ecommerce_listings.global_sku,
+        wooSku: ecommerce_listings.woo_sku,
+        posterUrl: ecommerce_listings.model_3d_poster_url,
+      })
+      .from(ecommerce_listings)
+      .where(
+        and(
+          isNull(ecommerce_listings.archived_at),
+          eq(ecommerce_listings.global_sku, globalSku),
+        ),
+      )
+      .limit(1);
+    if (!listing) return { ok: false, error: `Listing ${globalSku} not found.` };
+
+    const [catalog] = await db
+      .select({ imageUrl: finished_goods_catalog.image_url })
+      .from(finished_goods_catalog)
+      .where(eq(finished_goods_catalog.global_sku, globalSku))
+      .limit(1);
+
+    const before = {
+      image_url: catalog?.imageUrl ?? null,
+      model_3d_poster_url: listing.posterUrl ?? null,
+    };
+
+    await db
+      .insert(finished_goods_catalog)
+      .values({
+        global_sku: globalSku,
+        image_url: null,
+        updated_at: new Date(),
+        updated_by: session.email,
+      })
+      .onConflictDoUpdate({
+        target: finished_goods_catalog.global_sku,
+        set: {
+          image_url: null,
+          updated_at: new Date(),
+          updated_by: session.email,
+        },
+      });
+
+    await db
+      .update(ecommerce_listings)
+      .set({
+        model_3d_poster_url: null,
+        model_3d_updated_at: new Date(),
+        updated_at: new Date(),
+      })
+      .where(eq(ecommerce_listings.id, listing.id));
+
+    try {
+      const { writePortalAuditEntry, resolvePortalActorLabel } = await import(
+        "@/server/ecommerce/portal-audit-log"
+      );
+      await writePortalAuditEntry({
+        actor: {
+          email: session.email,
+          label: resolvePortalActorLabel(session.email, session.name),
+        },
+        actionType: "media_uploaded",
+        entityType: "product",
+        entityId: listing.id,
+        entitySku: globalSku,
+        summary: `Cleared primary product photo for ${globalSku}`,
+        beforeState: {
+          listings: [
+            {
+              id: listing.id,
+              global_sku: listing.globalSku,
+              woo_sku: listing.wooSku,
+              model_3d_poster_url: before.model_3d_poster_url,
+            },
+          ],
+          catalog: [{ global_sku: globalSku, image_url: before.image_url }],
+        },
+        afterState: {
+          listings: [
+            {
+              id: listing.id,
+              global_sku: listing.globalSku,
+              woo_sku: listing.wooSku,
+              model_3d_poster_url: null,
+            },
+          ],
+          catalog: [{ global_sku: globalSku, image_url: null }],
+        },
+        undoable: true,
+      });
+    } catch {
+      // audit must never block
+    }
+
+    revalidatePath("/embed/admin/master-catalog");
+    return { ok: true };
+  } catch (error: unknown) {
+    return {
+      ok: false,
+      error: sanitizePortalActionError(error, "Failed to clear primary product image"),
     };
   }
 }

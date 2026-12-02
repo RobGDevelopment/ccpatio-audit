@@ -49,12 +49,76 @@ import {
   isPhase1Launch,
   launchPhaseLabel,
 } from "@/server/ecommerce/launch-phase";
+import {
+  isImageDiffField,
+  looksLikeImageUrl,
+  splitGallerySummary,
+} from "@/lib/photo-picker-candidates";
+import {
+  fieldSyncPresentation,
+  liveEcommerceSyncPresentation,
+} from "@/lib/ecommerce-sync-status";
 
 /** Full, untruncated Hub/Woo field text for the discrepancy modal. */
 function formatDiffValueFull(v: string | number | null): string {
   if (v == null || v === "") return "—";
   if (typeof v === "number") return `$${v.toFixed(2)}`;
   return String(v);
+}
+
+/** Image thumbnails for Hub vs Woo — never render N/A when a Hub/Woo image URL exists. */
+function DiffImageSide({
+  side,
+  value,
+  globalSku,
+  field,
+}: {
+  side: "hub" | "woo";
+  value: string | number | null;
+  globalSku: string;
+  field: string;
+}) {
+  const urls =
+    field === "gallery_images"
+      ? splitGallerySummary(value)
+      : looksLikeImageUrl(value)
+        ? [String(value)]
+        : [];
+  if (urls.length === 0) {
+    return (
+      <p
+        className="text-[12px] text-slate-500"
+        data-testid={`hub-woo-${side}-empty-${globalSku}-${field}`}
+      >
+        —
+      </p>
+    );
+  }
+  return (
+    <div
+      className="flex flex-wrap gap-2"
+      data-testid={`hub-woo-${side}-thumbs-${globalSku}-${field}`}
+    >
+      {urls.map((url, idx) => (
+        <a
+          key={`${side}-${idx}-${url}`}
+          href={url}
+          target="_blank"
+          rel="noreferrer"
+          className="block h-20 w-20 overflow-hidden rounded-lg border border-slate-200 bg-slate-50"
+          title={url}
+        >
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            src={url}
+            alt={`${side} ${field} ${idx + 1}`}
+            className="h-full w-full object-cover"
+            data-testid={`hub-woo-${side}-img-${globalSku}-${field}-${idx}`}
+          />
+        </a>
+      ))}
+    </div>
+  );
 }
 
 /**
@@ -65,10 +129,13 @@ export function HubWooRowSyncControls({
   globalSku,
   onToast,
   compact = false,
+  wooSyncStatus,
 }: {
   globalSku: string;
   onToast?: (msg: string) => void;
   compact?: boolean;
+  /** Precomputed listing sync status for green/red badge before modal opens. */
+  wooSyncStatus?: WooSyncStatus;
 }) {
   const { embedToken } = useEmbedSession();
   const [open, setOpen] = useState(false);
@@ -124,13 +191,53 @@ export function HubWooRowSyncControls({
   }, [choices, embedToken, globalSku, onToast]);
 
   const diffCount = discrepancy?.diffCount ?? 0;
+  const rowSync = discrepancy
+    ? liveEcommerceSyncPresentation(
+        discrepancy.woo ? (diffCount > 0 ? "dirty" : "synced") : "never",
+        {
+          fieldDiffers: diffCount > 0,
+          wooMissing: !discrepancy.woo,
+        },
+      )
+    : liveEcommerceSyncPresentation(wooSyncStatus);
   const visibleFields =
-    discrepancy?.fields.filter((f) => f.differs || f.field === "aluminum_msrp") ??
-    [];
+    discrepancy?.fields.filter(
+      (f) =>
+        f.differs ||
+        f.field === "aluminum_msrp" ||
+        (isImageDiffField(f.field) &&
+          (f.hubValue != null || f.wooValue != null)),
+    ) ?? [];
+
+  const applyBulkChoice = useCallback(
+    (choice: WooFieldChoice) => {
+      if (!discrepancy) return;
+      const next: Partial<Record<WooHubDiffField, WooFieldChoice>> = { ...choices };
+      for (const f of discrepancy.fields) {
+        if (!f.differs && f.field !== "aluminum_msrp") continue;
+        if (choice === "accept_woo" && !f.acceptAllowed) {
+          next[f.field] = "keep_hub";
+          continue;
+        }
+        next[f.field] = choice;
+      }
+      setChoices(next);
+    },
+    [choices, discrepancy],
+  );
 
   return (
     <div className="relative flex flex-col items-stretch gap-1" data-testid={`hub-woo-diff-${globalSku}`}>
-      <div className="flex flex-wrap gap-1">
+      <div className="flex flex-wrap items-center gap-1">
+        <span
+          data-testid={`ecom-sync-status-${globalSku}`}
+          data-sync-state={rowSync.state}
+          title={rowSync.title}
+          className={`inline-flex items-center gap-1 rounded-full border px-1.5 py-0.5 text-[9px] font-semibold ${rowSync.pillClass}`}
+        >
+          <span className={`inline-block h-1.5 w-1.5 rounded-full ${rowSync.dotClass}`} />
+          {rowSync.label}
+        </span>
         <button
           type="button"
           data-testid={`hub-woo-diff-toggle-${globalSku}`}
@@ -145,7 +252,7 @@ export function HubWooRowSyncControls({
           disabled={loading}
           className={`rounded-lg border px-2 py-1 text-[10px] font-semibold ${
             diffCount > 0 && open
-              ? "border-amber-400 bg-amber-50 text-amber-950"
+              ? "border-rose-400 bg-rose-50 text-rose-950"
               : "border-slate-300 bg-white text-slate-800 hover:bg-slate-50"
           } disabled:opacity-50`}
         >
@@ -191,10 +298,18 @@ export function HubWooRowSyncControls({
                   Hub vs Woo — {globalSku}
                 </h2>
                 <p className="mt-1 text-[12px] text-slate-600">
-                  Full-text field comparison. Price defaults to Keep Hub (Hub SSOT).
+                  Full plain-view comparison with image thumbnails. Price defaults to Keep Hub (Hub SSOT).
                   {" "}
                   {diffCount} field{diffCount === 1 ? "" : "s"} differ.
                 </p>
+                <span
+                  data-testid={`hub-woo-modal-sync-${globalSku}`}
+                  data-sync-state={rowSync.state}
+                  className={`mt-2 inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-semibold ${rowSync.pillClass}`}
+                >
+                  <span className={`inline-block h-1.5 w-1.5 rounded-full ${rowSync.dotClass}`} />
+                  {rowSync.label}
+                </span>
               </div>
               <button
                 type="button"
@@ -214,6 +329,30 @@ export function HubWooRowSyncControls({
                 </p>
               ) : (
                 <>
+                  <div
+                    className="flex flex-wrap items-center gap-2"
+                    data-testid={`hub-woo-bulk-actions-${globalSku}`}
+                  >
+                    <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                      Fast select
+                    </span>
+                    <button
+                      type="button"
+                      data-testid={`hub-woo-use-hub-all-${globalSku}`}
+                      onClick={() => applyBulkChoice("keep_hub")}
+                      className="rounded-lg border border-emerald-400 bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-900 hover:bg-emerald-100"
+                    >
+                      Use Hub (all)
+                    </button>
+                    <button
+                      type="button"
+                      data-testid={`hub-woo-use-woo-all-${globalSku}`}
+                      onClick={() => applyBulkChoice("accept_woo")}
+                      className="rounded-lg border border-indigo-300 bg-indigo-50 px-2.5 py-1 text-[11px] font-semibold text-indigo-900 hover:bg-indigo-100"
+                    >
+                      Use Woo (allowed)
+                    </button>
+                  </div>
                   {discrepancy.priceConflict ? (
                     <p
                       data-testid={`hub-woo-price-conflict-${globalSku}`}
@@ -278,25 +417,33 @@ export function HubWooRowSyncControls({
                   <ul className="space-y-3">
                     {visibleFields.map((f) => {
                       const choice = choices[f.field] ?? "keep_hub";
+                      const fieldSync = fieldSyncPresentation(f.differs);
+                      const imageField = isImageDiffField(f.field);
                       return (
                         <li
                           key={f.field}
                           data-testid={`hub-woo-field-${globalSku}-${f.field}`}
-                          className="rounded-xl border border-slate-200 bg-slate-50/60 p-3"
+                          data-sync-state={fieldSync.state}
+                          className={`rounded-xl border p-3 ${
+                            f.differs
+                              ? "border-rose-200 bg-rose-50/40"
+                              : "border-slate-200 bg-slate-50/60"
+                          }`}
                         >
                           <div className="mb-2 flex flex-wrap items-center gap-2">
                             <span className="text-[13px] font-bold text-slate-900">
                               {f.label}
                             </span>
-                            {f.differs ? (
-                              <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-amber-900">
-                                Diff
-                              </span>
-                            ) : (
-                              <span className="rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-emerald-900">
-                                Match
-                              </span>
-                            )}
+                            <span
+                              data-testid={`hub-woo-field-sync-${globalSku}-${f.field}`}
+                              data-sync-state={fieldSync.state}
+                              className={`inline-flex items-center gap-1 rounded-full border px-1.5 py-0.5 text-[9px] font-semibold ${fieldSync.pillClass}`}
+                            >
+                              <span
+                                className={`inline-block h-1.5 w-1.5 rounded-full ${fieldSync.dotClass}`}
+                              />
+                              {f.differs ? "Out of Sync" : "Live / Synced"}
+                            </span>
                             {f.ssotProtected ? (
                               <span className="rounded bg-rose-100 px-1.5 py-0.5 text-[10px] font-semibold text-rose-800">
                                 SSOT
@@ -309,17 +456,35 @@ export function HubWooRowSyncControls({
                               <p className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-slate-500">
                                 Hub
                               </p>
-                              <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words font-mono text-[12px] leading-relaxed text-slate-800">
-                                {formatDiffValueFull(f.hubValue)}
-                              </pre>
+                              {imageField ? (
+                                <DiffImageSide
+                                  side="hub"
+                                  value={f.hubValue}
+                                  globalSku={globalSku}
+                                  field={f.field}
+                                />
+                              ) : (
+                                <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words font-mono text-[12px] leading-relaxed text-slate-800">
+                                  {formatDiffValueFull(f.hubValue)}
+                                </pre>
+                              )}
                             </div>
                             <div className="rounded-lg border border-slate-200 bg-white p-2.5">
                               <p className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-slate-500">
                                 Woo
                               </p>
-                              <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words font-mono text-[12px] leading-relaxed text-slate-800">
-                                {formatDiffValueFull(f.wooValue)}
-                              </pre>
+                              {imageField ? (
+                                <DiffImageSide
+                                  side="woo"
+                                  value={f.wooValue}
+                                  globalSku={globalSku}
+                                  field={f.field}
+                                />
+                              ) : (
+                                <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words font-mono text-[12px] leading-relaxed text-slate-800">
+                                  {formatDiffValueFull(f.wooValue)}
+                                </pre>
+                              )}
                             </div>
                           </div>
 
@@ -338,7 +503,7 @@ export function HubWooRowSyncControls({
                                     }))
                                   }
                                 />
-                                Keep Hub
+                                Use Hub
                               </label>
                               <label
                                 className={`flex items-center gap-1.5 text-[12px] font-medium ${
@@ -360,7 +525,7 @@ export function HubWooRowSyncControls({
                                     }))
                                   }
                                 />
-                                Accept Woo
+                                Use Woo
                               </label>
                             </div>
                           ) : null}
@@ -546,29 +711,11 @@ const VIEW_KEYS: Phase1PortalView[] = [
 ];
 
 function wooDotClass(status: WooSyncStatus | undefined): string {
-  switch (status) {
-    case "synced":
-      return "bg-emerald-500";
-    case "dirty":
-      return "bg-amber-400";
-    case "error":
-      return "bg-rose-500";
-    default:
-      return "bg-slate-300";
-  }
+  return liveEcommerceSyncPresentation(status).dotClass;
 }
 
 function wooTitle(status: WooSyncStatus | undefined): string {
-  switch (status) {
-    case "synced":
-      return "Synced to Woo";
-    case "dirty":
-      return "Modified in Hub — Needs Push";
-    case "error":
-      return "Last Sync Error";
-    default:
-      return "Not Pushed Yet";
-  }
+  return liveEcommerceSyncPresentation(status).title;
 }
 
 export function Phase1ViewSwitcher({
@@ -860,6 +1007,8 @@ export function Phase1FlatGrid({
                 <td className="px-2 py-2">
                   <span
                     title={wooTitle(row.wooSyncStatus)}
+                    data-testid={`phase1-ecom-sync-${row.globalSku}`}
+                    data-sync-state={liveEcommerceSyncPresentation(row.wooSyncStatus).state}
                     className={`inline-block h-3 w-3 rounded-full ${wooDotClass(row.wooSyncStatus)}`}
                   />
                 </td>
@@ -914,6 +1063,7 @@ export function Phase1FlatGrid({
                           globalSku={row.globalSku}
                           onToast={onToast}
                           compact
+                          wooSyncStatus={row.wooSyncStatus}
                         />
                       </div>
                     </details>

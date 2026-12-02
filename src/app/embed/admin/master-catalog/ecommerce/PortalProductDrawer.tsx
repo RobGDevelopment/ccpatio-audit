@@ -48,6 +48,7 @@ import {
 } from "@/server/ecommerce/portal-merchandising";
 import { DropButton, uploadEmbedAsset } from "./SwatchesFinishesDrawer";
 import StagedMediaReplacePanel from "./StagedMediaReplacePanel";
+import LineItemPhotoPicker from "./LineItemPhotoPicker";
 import KatanaMatchPicker from "./KatanaMatchPicker";
 import FullResImageLightbox from "./FullResImageLightbox";
 
@@ -347,6 +348,7 @@ export default function PortalProductDrawer({
   const [stagedPhotoReplace, setStagedPhotoReplace] = useState<{
     initialFile: File | null;
   } | null>(null);
+  const [photoPickerOpen, setPhotoPickerOpen] = useState(false);
   const [materialTags, setMaterialTags] = useState<Set<SlotKey>>(new Set());
   const [productLightboxUrl, setProductLightboxUrl] = useState<string | null>(null);
   const [customerDocs, setCustomerDocs] = useState<CustomerDocumentRecord[]>([]);
@@ -2007,37 +2009,29 @@ export default function PortalProductDrawer({
                 className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-3"
                 data-testid="portal-drawer-upload-dropzones"
               >
-                <label
+                <div
                   data-testid="portal-drawer-photo-upload"
-                  onDragOver={(e) => e.preventDefault()}
-                  onDrop={(e) => {
-                    e.preventDefault();
-                    const f = e.dataTransfer.files?.[0];
-                    if (f && uploadBusy === null) openStagedPhoto(f);
-                  }}
-                  className={`flex cursor-pointer flex-col items-center justify-center gap-1 rounded-xl border-2 border-dashed border-slate-300 bg-white px-3 py-3 text-center transition hover:border-slate-900 hover:bg-slate-50 ${
+                  className={`flex flex-col items-center justify-center gap-1 rounded-xl border-2 border-dashed border-slate-300 bg-white px-3 py-3 text-center ${
                     uploadBusy !== null ? "pointer-events-none opacity-50" : ""
                   }`}
                 >
                   <UploadCloud className="h-4 w-4 text-slate-700" />
                   <span className="text-xs font-semibold text-slate-900">
-                    Replace Product Photo (JPG/PNG/WebP)
+                    Product Photo
                   </span>
                   <span className="text-[10px] text-slate-600">
-                    Opens Current vs New — Cancel keeps live photo
+                    Woo · Hub · Katana · upload · tune · clear
                   </span>
-                  <input
-                    type="file"
-                    accept="image/jpeg,image/png,image/webp"
-                    className="hidden"
+                  <button
+                    type="button"
+                    data-testid="portal-drawer-photo-picker"
                     disabled={uploadBusy !== null}
-                    onChange={(e) => {
-                      const f = e.target.files?.[0] ?? null;
-                      e.target.value = "";
-                      openStagedPhoto(f);
-                    }}
-                  />
-                </label>
+                    onClick={() => setPhotoPickerOpen(true)}
+                    className="mt-1 rounded-lg bg-slate-900 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
+                  >
+                    + Photo / Manage
+                  </button>
+                </div>
                 <div className="flex flex-col justify-center rounded-xl border-2 border-dashed border-slate-300 bg-white p-2 text-center hover:border-slate-900">
                   <DropButton
                     label="Upload 3D Model (.GLB)"
@@ -2223,6 +2217,40 @@ export default function PortalProductDrawer({
           onReplace={() => {
             setProductLightboxUrl(null);
             openStagedPhoto(null);
+          }}
+        />
+      ) : null}
+      {photoPickerOpen ? (
+        <LineItemPhotoPicker
+          open
+          globalSku={(detail?.parentSku ?? view?.parentSku ?? sku).trim().toUpperCase()}
+          wooSku={detail?.parentSku ?? view?.parentSku ?? sku}
+          currentImageUrl={
+            slots?.posterUrl ??
+            view?.media.imageUrl ??
+            initialListing?.imageUrl ??
+            initialListing?.model3dPosterUrl ??
+            null
+          }
+          onClose={() => setPhotoPickerOpen(false)}
+          onToast={onToast}
+          onUploadNew={(file) => {
+            setPhotoPickerOpen(false);
+            openStagedPhoto(file ?? null);
+          }}
+          onTuneCrop={(sourceUrl) => {
+            setPhotoPickerOpen(false);
+            openStagedPhoto(null);
+            // Staged panel preferLoadExisting uses currentUrl; source is already current.
+            void sourceUrl;
+          }}
+          onPrimaryChanged={async () => {
+            const targetSku = detail?.parentSku ?? view?.parentSku ?? sku;
+            if (targetSku) {
+              const refreshed = await getProduct3dSlots(targetSku, embedToken);
+              if (refreshed.ok) setSlots(refreshed.slots);
+            }
+            onSaved?.();
           }}
         />
       ) : null}

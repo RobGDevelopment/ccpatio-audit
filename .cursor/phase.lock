@@ -1,6 +1,6 @@
 {
-  "phase_id": "swatch-side-by-side-zoom-and-on-product-preview",
-  "intent": "Phase K: synchronized side-by-side zoom/pan (Fit/100%/2x/4x + Reset) for Current Live vs New Tuned; Tile 2x2 seam inspect; live On-Product 3D preview (fabric cushion / powder frame / stone slab) with Showroom Daylight / Warm Indoor / Direct Sun presets. Zoom/pan/lighting/3D wrap are inspection-only — never baked into export. Preserve fail-safe replace, audit, AbortSignal, FIN-BRV floors, CAD add-on isolation.",
+  "phase_id": "photo-picker-hub-woo-diff-and-sync-status",
+  "intent": "Phase L: Smart +Photo multi-source picker (Woo/Hub/Katana/Drizzle/CAD) with select/upload/tune/set-main/remove; fix false Network error on existing-image load via CORS-safe proxy; Hub vs Woo full plain-view diff with image thumbnails (never false N/A), gallery/stock/sku/attrs, bulk Use Hub/Use Woo; green/red Live/Synced indicators on catalog rows and diff. No schema/ledger/mode flips; FIN-BRV floors + CAD add-on isolation preserved.",
   "allowed_files": [
     ".cursor/phase.lock",
     "BUILD_PLAN.md",
@@ -8,21 +8,27 @@
     "docs/cad_3d_bom_build_plan.md",
     "docs/ghl-audit/CCPATIO-GHL-MASTER-AUDIT.md",
     "docs/ghl-audit/CCPATIO-TEAM-BLUEPRINT.md",
-    "src/lib/swatch-on-product-preview.ts",
+    "docs/ghl-audit/cc_patio_ghl_master_build_plan_setupghl_prompt.md",
+    "src/lib/photo-picker-candidates.ts",
+    "src/lib/ecommerce-sync-status.ts",
+    "src/app/embed/admin/master-catalog/ecommerce/LineItemPhotoPicker.tsx",
     "src/app/embed/admin/master-catalog/ecommerce/StagedMediaReplacePanel.tsx",
-    "src/app/embed/admin/master-catalog/ecommerce/SwatchOnProductPreview.tsx",
-    "src/app/embed/admin/master-catalog/ecommerce/SwatchOnProductPreviewLazy.tsx",
-    "src/app/embed/admin/master-catalog/ecommerce/SwatchesFinishesDrawer.tsx",
     "src/app/embed/admin/master-catalog/ecommerce/EcommerceCertificationPortal.tsx",
-    "tests/swatch-side-by-side-zoom-and-on-product-preview.test.ts",
-    "tests/e2e/swatch-side-by-side-zoom-and-on-product-preview.spec.ts",
-    "tests/swatch-update-tuning-and-failsafe-replace.test.ts"
+    "src/app/embed/admin/master-catalog/ecommerce/PortalProductDrawer.tsx",
+    "src/app/embed/admin/master-catalog/ecommerce/Phase1PortalViews.tsx",
+    "src/app/embed/admin/master-catalog/ecommerce/actions.ts",
+    "src/server/ecommerce/woo-row-discrepancy.ts",
+    "src/app/api/assets/commit-upload/route.ts",
+    "src/app/api/assets/fetch-remote-image/route.ts",
+    "tests/photo-picker-hub-woo-diff-and-sync-status.test.ts",
+    "tests/e2e/photo-picker-hub-woo-diff-and-sync-status.spec.ts",
+    "tests/catalog-row-woo-diff-and-addon-editor.test.ts"
   ],
-  "expected_blast_radius": 14,
-  "target_test": "npx vitest run tests/swatch-side-by-side-zoom-and-on-product-preview.test.ts",
+  "expected_blast_radius": 21,
+  "target_test": "npx vitest run tests/photo-picker-hub-woo-diff-and-sync-status.test.ts",
   "mode": "edit",
   "base_ref": "HEAD",
   "override_blast_cap": true,
   "status": "certified",
-  "notes": "Phase K CERTIFIED: sync zoom/pan · Tile 2x2 · on-product R3F preview · lighting presets · non-destructive inspection. qa:lifecycle exit 0 · QCA CERTIFIED."
+  "notes": "Phase L CERTIFIED: multi-source photo picker · upload/load reliability · Hub vs Woo thumbnails + full diff · green/red sync status. qa:lifecycle exit 0 · QCA CERTIFIED."
 }

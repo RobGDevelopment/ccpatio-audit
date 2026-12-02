@@ -11,7 +11,12 @@ import {
 } from "@/server/assets/finish-assets";
 import { getDb } from "@/server/db/client";
 import { revalidateShowroomMedia } from "@/server/showroom/revalidate-showroom-media";
-import { ecommerce_finish_assets, ecommerce_listings, sku_mappings } from "@/server/db/schema";
+import {
+  ecommerce_finish_assets,
+  ecommerce_listings,
+  finished_goods_catalog,
+  sku_mappings,
+} from "@/server/db/schema";
 import {
   getPublicObjectUrl,
   getStorageObjectInfo,
@@ -328,6 +333,35 @@ export async function POST(request: Request) {
       });
     if (!row) return bad(404, "Listing disappeared during commit");
 
+    // Poster commits also write Hub SSOT catalog.image_url so Hub vs Woo Primary Image
+    // and catalog thumbs stay aligned with the staged replace (no schema change).
+    let catalogImageBefore: string | null = null;
+    if (target.slot === "poster" && row.global_sku) {
+      const [prevCatalog] = await db
+        .select({ image_url: finished_goods_catalog.image_url })
+        .from(finished_goods_catalog)
+        .where(eq(finished_goods_catalog.global_sku, row.global_sku))
+        .limit(1);
+      catalogImageBefore = prevCatalog?.image_url ?? null;
+      await db
+        .insert(finished_goods_catalog)
+        .values({
+          global_sku: row.global_sku,
+          image_url: publicUrl,
+          updated_at: now,
+          updated_by: String(auth.actor),
+        })
+        .onConflictDoUpdate({
+          target: finished_goods_catalog.global_sku,
+          set: {
+            image_url: publicUrl,
+            updated_at: now,
+            updated_by: String(auth.actor),
+          },
+        });
+      revalidateShowroomMedia();
+    }
+
     let listingAuditRow: string | { id: string } = "pending";
     if (target.slot === "poster" || target.slot === "glb" || target.slot === "usdz") {
       const { writePortalAuditEntry, resolvePortalActorLabel } = await import(
@@ -346,6 +380,9 @@ export async function POST(request: Request) {
         model_3d_poster_url: prevListing?.model_3d_poster_url ?? null,
         model_3d_glb_url: prevListing?.model_3d_glb_url ?? null,
         model_3d_usdz_url: prevListing?.model_3d_usdz_url ?? null,
+        ...(target.slot === "poster"
+          ? { catalog_image_url: catalogImageBefore }
+          : {}),
       };
       const afterListing = {
         id: row.id,
@@ -355,6 +392,7 @@ export async function POST(request: Request) {
           target.slot === "poster" ? publicUrl : row.model_3d_poster_url,
         model_3d_glb_url: target.slot === "glb" ? publicUrl : row.model_3d_glb_url,
         model_3d_usdz_url: target.slot === "usdz" ? publicUrl : row.model_3d_usdz_url,
+        ...(target.slot === "poster" ? { catalog_image_url: publicUrl } : {}),
       };
       const written = await writePortalAuditEntry({
         actor: {

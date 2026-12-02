@@ -175,8 +175,10 @@ describe("catalog-row-woo-diff-and-addon-editor", () => {
       );
       expect(views).toContain("HubWooRowSyncControls");
       expect(views).toContain("sync-this-item-");
-      expect(views).toContain("Keep Hub");
-      expect(views).toContain("Accept Woo");
+      expect(views).toContain("Use Hub");
+      expect(views).toContain("Use Woo");
+      expect(views).toContain("keep_hub");
+      expect(views).toContain("accept_woo");
       expect(views).toContain("phase1-addon-edit-image-");
       expect(views).toContain("phase1-addon-edit-glb-");
       expect(views).toContain("phase1-addon-edit-usdz-");

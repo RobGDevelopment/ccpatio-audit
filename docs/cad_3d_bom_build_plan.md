@@ -138,6 +138,14 @@ Every phase and pull request in `C:\Workspace\ccpatio-audit` must uphold these r
 - **Guardrails preserved:** No schema / `drizzle-kit push`, no silent ledger/mode flips (`DOWNSTREAM_MUTATIONS` / ledger modes), Hub SSOT floors intact (`FIN-BRV-ARM-SOF-72X34` @ `$2,880` / `$3,875`), CAD/3D/BOM remains a toggleable add-on.
 - **Verification:** Vitest + Playwright + `tsc` + `qa:schema-drift` + `qa:lifecycle` + QCA `CERTIFIED`.
 
+### Phase L — `photo-picker-hub-woo-diff-and-sync-status` (CERTIFIED)
+- **Smart +Photo multi-source picker:** `LineItemPhotoPicker` gathers candidates from Woo (featured/gallery/variation), Hub Storage (primary/poster/gallery), Katana/CAD lineage (`render_urls`), and Drizzle catalog records; actions: Select Existing, Upload New File, Tune/Crop/Re-Crop, Set as Main Image, Remove/Clear (undoable `media_uploaded` audit).
+- **Upload & existing-image reliability:** CORS-safe `/api/assets/fetch-remote-image` proxy; staged panel classifies load vs upload vs bake errors (no false `"Network error during upload"` on existing-image load); poster commit also writes `finished_goods_catalog.image_url`.
+- **Full Hub vs Woo plain-view diff:** Image thumbnails for Hub & Woo primary/gallery (never false N/A when an image URL exists); fields include Primary Image, Gallery, Title, Price/MSRP, SKU, Stock/Status, Category/Attributes, Variants; bulk **Use Hub** / **Use Woo** plus per-field fast select.
+- **Green / Red live e-com sync:** `Live / Synced` (green) vs `Out of Sync / Not Live` (red) on catalog rows, Hub vs Woo controls/field rows — no ledger/mutation mode flips.
+- **Guardrails preserved:** No schema / `drizzle-kit push`, no silent `DOWNSTREAM_MUTATIONS` / `*_LEDGER_MODE` / GHL e-com sync flips, Hub SSOT floors intact (`FIN-BRV-ARM-SOF-72X34` @ `$2,880` / `$3,875`), CAD/3D/BOM remains a toggleable add-on.
+- **Verification:** Vitest + Playwright + `tsc` + `qa:schema-drift` + `qa:lifecycle` + QCA `CERTIFIED`.
+
 ---
 
 ## 3. Mandatory Verification & Certification Gate Per Phase

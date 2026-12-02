@@ -148,6 +148,8 @@ import StagedMediaReplacePanel, {
   type StagedMediaReplaceKind,
   type StagedMediaReplaceSlot,
 } from "./StagedMediaReplacePanel";
+import LineItemPhotoPicker from "./LineItemPhotoPicker";
+import { liveEcommerceSyncPresentation } from "@/lib/ecommerce-sync-status";
 import KatanaMatchPicker from "./KatanaMatchPicker";
 import ExecutiveStackHealthStrip from "./ExecutiveStackHealthStrip";
 import ArchiveImpactModal, { type ArchiveImpactTarget } from "./ArchiveImpactModal";
@@ -895,11 +897,13 @@ export default function EcommerceCertificationPortal({
     initialFile?: File | null;
     wooSku?: string | null;
   } | null>(null);
+  const [photoPickerSku, setPhotoPickerSku] = useState<string | null>(null);
   /** Leaving workspace / sub-tab / finish filter must not leave a stuck staged spinner or error. */
   useEffect(() => {
     setStagedReplace(null);
     setLightboxAsset(null);
     setProductLightbox(null);
+    setPhotoPickerSku(null);
   }, [tab, workspace, finishSubFilter]);
   const [catalogShapeFilter, setCatalogShapeFilter] = useState<CatalogShapeFilter>("all");
   const [operatorInfoOpen, setOperatorInfoOpen] = useState(false);
@@ -2473,33 +2477,44 @@ export default function EcommerceCertificationPortal({
                           <td className="px-3 py-2.5">
                             <div className="flex items-start gap-2.5">
                               {rowThumbUrl ? (
-                                <button
-                                  type="button"
-                                  data-testid={`product-thumb-${row.globalSku}`}
-                                  onClick={() =>
-                                    setProductLightbox({
-                                      sku: row.globalSku,
-                                      title: primaryTitle,
-                                      imageUrl: rowThumbUrl,
-                                      collection: row.collectionLabel,
-                                    })
-                                  }
-                                  title="Inspect product photo & pixel dimensions"
-                                  className="group relative h-10 w-10 shrink-0 overflow-hidden rounded-lg border border-slate-200 bg-slate-50 hover:border-slate-400"
-                                >
-                                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                                  <img
-                                    src={rowThumbUrl}
-                                    alt={primaryTitle}
-                                    className="h-full w-full object-cover transition-transform group-hover:scale-105"
-                                  />
-                                </button>
+                                <div className="flex shrink-0 flex-col items-center gap-0.5">
+                                  <button
+                                    type="button"
+                                    data-testid={`product-thumb-${row.globalSku}`}
+                                    onClick={() =>
+                                      setProductLightbox({
+                                        sku: row.globalSku,
+                                        title: primaryTitle,
+                                        imageUrl: rowThumbUrl,
+                                        collection: row.collectionLabel,
+                                      })
+                                    }
+                                    title="Inspect product photo & pixel dimensions"
+                                    className="group relative h-10 w-10 overflow-hidden rounded-lg border border-slate-200 bg-slate-50 hover:border-slate-400"
+                                  >
+                                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                                    <img
+                                      src={rowThumbUrl}
+                                      alt={primaryTitle}
+                                      className="h-full w-full object-cover transition-transform group-hover:scale-105"
+                                    />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    data-testid={`product-thumb-add-${row.globalSku}`}
+                                    onClick={() => setPhotoPickerSku(row.globalSku)}
+                                    title="Manage product photos (Woo / Hub / Katana / upload)"
+                                    className="text-[9px] font-semibold text-slate-500 hover:text-slate-900"
+                                  >
+                                    Photos
+                                  </button>
+                                </div>
                               ) : (
                                 <button
                                   type="button"
                                   data-testid={`product-thumb-add-${row.globalSku}`}
-                                  onClick={() => onOpenProductEdit(row, "media")}
-                                  title="Add product photo in 3D & Gallery Studio"
+                                  onClick={() => setPhotoPickerSku(row.globalSku)}
+                                  title="Add product photo — pick from Woo / Hub / Katana or upload"
                                   className="flex h-10 w-10 shrink-0 flex-col items-center justify-center rounded-lg border border-dashed border-slate-300 bg-slate-50 text-[9px] font-semibold text-slate-500 hover:border-slate-500 hover:text-slate-800"
                                 >
                                   + Photo
@@ -2527,6 +2542,22 @@ export default function EcommerceCertificationPortal({
                                   </div>
                                 ) : null}
                                 <div className="text-[11px] text-slate-700">{row.collectionLabel}</div>
+                                {(() => {
+                                  const sync = liveEcommerceSyncPresentation(row.wooSyncStatus);
+                                  return (
+                                    <span
+                                      data-testid={`product-ecom-sync-${row.globalSku}`}
+                                      data-sync-state={sync.state}
+                                      title={sync.title}
+                                      className={`mt-1 inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-semibold ${sync.pillClass}`}
+                                    >
+                                      <span
+                                        className={`inline-block h-1.5 w-1.5 rounded-full ${sync.dotClass}`}
+                                      />
+                                      {sync.label}
+                                    </span>
+                                  );
+                                })()}
                                 {needsSpot ? (
                                   <span
                                     className="mt-1 inline-flex rounded-full bg-amber-50 border border-amber-300 px-2 py-0.5 text-[10px] font-medium text-amber-950"
@@ -2788,6 +2819,7 @@ export default function EcommerceCertificationPortal({
                                   globalSku={row.globalSku}
                                   onToast={onToast}
                                   compact
+                                  wooSyncStatus={row.wooSyncStatus}
                                 />
                                 <button
                                   type="button"
@@ -4421,6 +4453,87 @@ export default function EcommerceCertificationPortal({
             setStagedReplace(null);
             setLightboxAsset(null);
             setProductLightbox(null);
+          }}
+        />
+      ) : null}
+      {photoPickerSku ? (
+        <LineItemPhotoPicker
+          open
+          globalSku={photoPickerSku}
+          wooSku={
+            listings.find((l) => l.globalSku === photoPickerSku)?.wooSku ?? photoPickerSku
+          }
+          currentImageUrl={
+            (() => {
+              const row = listings.find((l) => l.globalSku === photoPickerSku);
+              return (
+                row?.imageUrl ||
+                row?.galleryImageUrls?.[0] ||
+                row?.model3dPosterUrl ||
+                null
+              );
+            })()
+          }
+          onClose={() => setPhotoPickerSku(null)}
+          onToast={onToast}
+          onUploadNew={(file) => {
+            const row = listings.find((l) => l.globalSku === photoPickerSku);
+            const current =
+              row?.imageUrl ||
+              row?.galleryImageUrls?.[0] ||
+              row?.model3dPosterUrl ||
+              null;
+            setStagedReplace({
+              sku: photoPickerSku,
+              slot: "poster",
+              kind: "product_3d",
+              currentUrl: current,
+              currentThumbUrl: current,
+              sourceUrl: current,
+              preferLoadExisting: false,
+              displayName: row?.storefrontDisplayTitle || row?.productName || photoPickerSku,
+              initialFile: file ?? null,
+              wooSku: row?.wooSku || photoPickerSku,
+            });
+            setPhotoPickerSku(null);
+          }}
+          onTuneCrop={(sourceUrl) => {
+            const row = listings.find((l) => l.globalSku === photoPickerSku);
+            const current =
+              sourceUrl ||
+              row?.imageUrl ||
+              row?.galleryImageUrls?.[0] ||
+              row?.model3dPosterUrl ||
+              null;
+            setStagedReplace({
+              sku: photoPickerSku,
+              slot: "poster",
+              kind: "product_3d",
+              currentUrl: current,
+              currentThumbUrl: current,
+              sourceUrl: current,
+              preferLoadExisting: Boolean(current),
+              displayName: row?.storefrontDisplayTitle || row?.productName || photoPickerSku,
+              initialFile: null,
+              wooSku: row?.wooSku || photoPickerSku,
+            });
+            setPhotoPickerSku(null);
+          }}
+          onPrimaryChanged={(nextUrl) => {
+            const skuKey = photoPickerSku.trim().toUpperCase();
+            onListingsChange(
+              listings.map((l) => {
+                const rowSku = (l.wooSku || l.globalSku || "").trim().toUpperCase();
+                const global = (l.globalSku || "").trim().toUpperCase();
+                if (rowSku !== skuKey && global !== skuKey) return l;
+                return {
+                  ...l,
+                  imageUrl: nextUrl,
+                  model3dPosterUrl: nextUrl,
+                };
+              }),
+            );
+            onRetryListings?.();
           }}
         />
       ) : null}

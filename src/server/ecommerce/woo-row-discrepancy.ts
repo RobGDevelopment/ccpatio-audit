@@ -36,6 +36,7 @@ import {
   type HubWooVariationDiffRow,
   type HubWooVariationSide,
 } from "@/server/ecommerce/fin-sku-dim-remint-pure";
+import { joinGallerySummary } from "@/lib/photo-picker-candidates";
 
 export type WooFieldChoice = "keep_hub" | "accept_woo";
 
@@ -45,6 +46,10 @@ export type WooHubDiffField =
   | "marketing_description"
   | "seo_description"
   | "image_url"
+  | "gallery_images"
+  | "sku"
+  | "stock_status"
+  | "category_attributes"
   | "model_3d_glb_url"
   | "model_3d_usdz_url"
   | "slug"
@@ -68,6 +73,7 @@ export type WooVariationSnapshot = {
   sku: string;
   sizeLabel: string | null;
   regularPrice: number | null;
+  imageUrl?: string | null;
 };
 
 export type WooProductSnapshot = {
@@ -79,6 +85,10 @@ export type WooProductSnapshot = {
   description: string | null;
   shortDescription: string | null;
   imageUrl: string | null;
+  galleryImageUrls?: string[];
+  stockStatus?: string | null;
+  categoriesSummary?: string | null;
+  attributesSummary?: string | null;
   glbUrl: string | null;
   usdzUrl: string | null;
   productType?: string | null;
@@ -96,8 +106,13 @@ export type HubRowSnapshot = {
   slug: string | null;
   aluminumMsrp: number | null;
   imageUrl: string | null;
+  galleryImageUrls?: string[] | null;
+  model3dPosterUrl?: string | null;
   model3dGlbUrl: string | null;
   model3dUsdzUrl: string | null;
+  isWebVisible?: boolean | null;
+  syncToWoo?: boolean | null;
+  categoryAttributesSummary?: string | null;
   operatorLockedFields?: string[] | null;
   overallWidthIn?: number | null;
   overallDepthIn?: number | null;
@@ -123,11 +138,55 @@ const FIELD_LABELS: Record<WooHubDiffField, string> = {
   marketing_description: "Long Description",
   seo_description: "Short Description",
   image_url: "Primary Image",
+  gallery_images: "Gallery Images",
+  sku: "SKU",
+  stock_status: "Stock / Status",
+  category_attributes: "Category / Attributes",
   model_3d_glb_url: "3D Model (.glb)",
   model_3d_usdz_url: "AR Model (.usdz)",
   slug: "Slug",
   variations: "Size Variations",
 };
+
+function hubStockStatusLabel(hub: HubRowSnapshot): string | null {
+  if (hub.syncToWoo === false) return "hub_not_syncing";
+  if (hub.isWebVisible === true) return "web_visible";
+  if (hub.isWebVisible === false) return "web_hidden";
+  return null;
+}
+
+function summarizeWooCategories(raw: unknown): string | null {
+  if (!Array.isArray(raw) || raw.length === 0) return null;
+  const names = raw
+    .map((c) => {
+      if (!c || typeof c !== "object") return null;
+      const name = (c as { name?: unknown }).name;
+      return typeof name === "string" && name.trim() ? name.trim() : null;
+    })
+    .filter((n): n is string => Boolean(n));
+  return names.length ? names.join(", ") : null;
+}
+
+function summarizeWooAttributes(raw: unknown): string | null {
+  if (!Array.isArray(raw) || raw.length === 0) return null;
+  const parts: string[] = [];
+  for (const a of raw) {
+    if (!a || typeof a !== "object") continue;
+    const row = a as { name?: unknown; options?: unknown; option?: unknown };
+    const name = typeof row.name === "string" ? row.name.trim() : "";
+    if (!name) continue;
+    let opts = "";
+    if (Array.isArray(row.options)) {
+      opts = row.options
+        .filter((o): o is string => typeof o === "string" && o.trim().length > 0)
+        .join("|");
+    } else if (typeof row.option === "string" && row.option.trim()) {
+      opts = row.option.trim();
+    }
+    parts.push(opts ? `${name}: ${opts}` : name);
+  }
+  return parts.length ? parts.join("; ") : null;
+}
 
 const SSOT_DENY = new Set<string>(WOO_HARVEST_SSOT_DENYLIST);
 
@@ -217,6 +276,16 @@ export function computeWooHubRowDiffs(input: {
   const variationRows = diffHubWooVariations(hubVariations, wooVariations);
   const variationSummary = formatVariationDiffSummary(variationRows);
 
+  const hubPrimaryImage =
+    normText(hub.imageUrl) || normText(hub.model3dPosterUrl);
+  const hubGallery = joinGallerySummary(hub.galleryImageUrls ?? null);
+  const wooGallery = joinGallerySummary(woo?.galleryImageUrls ?? null);
+  const hubCategoryAttrs = normText(hub.categoryAttributesSummary);
+  const wooCategoryAttrs =
+    [normText(woo?.categoriesSummary), normText(woo?.attributesSummary)]
+      .filter(Boolean)
+      .join(" · ") || null;
+
   const candidates: Array<{
     field: WooHubDiffField;
     hubValue: string | number | null;
@@ -246,8 +315,28 @@ export function computeWooHubRowDiffs(input: {
     },
     {
       field: "image_url",
-      hubValue: normText(hub.imageUrl),
+      hubValue: hubPrimaryImage,
       wooValue: normText(woo?.imageUrl),
+    },
+    {
+      field: "gallery_images",
+      hubValue: hubGallery,
+      wooValue: wooGallery,
+    },
+    {
+      field: "sku",
+      hubValue: normText(hub.wooSku) ?? normText(hub.globalSku),
+      wooValue: normText(woo?.sku),
+    },
+    {
+      field: "stock_status",
+      hubValue: hubStockStatusLabel(hub),
+      wooValue: normText(woo?.stockStatus),
+    },
+    {
+      field: "category_attributes",
+      hubValue: hubCategoryAttrs,
+      wooValue: wooCategoryAttrs,
     },
     {
       field: "model_3d_glb_url",
@@ -273,11 +362,16 @@ export function computeWooHubRowDiffs(input: {
 
   const fields: WooHubFieldDiff[] = candidates.map((c) => {
     const variationField = c.field === "variations";
+    const skuField = c.field === "sku";
+    // Diff when either side has a value and they disagree — includes Hub-only
+    // media (not yet live on Woo) so operators see red Out of Sync, not a false Match.
+    const unequal = !valuesEqual(c.hubValue, c.wooValue);
+    const eitherPresent = c.hubValue != null || c.wooValue != null;
     const differs = variationField
       ? variationSummary.diffCount > 0
-      : !valuesEqual(c.hubValue, c.wooValue) && c.wooValue != null;
+      : Boolean(woo) && unequal && eitherPresent;
     const priceField = c.field === "aluminum_msrp";
-    const ssotProtected = SSOT_DENY.has(c.field) || priceField;
+    const ssotProtected = SSOT_DENY.has(c.field) || priceField || skuField;
     const portalOwned = isWooInboundPortalOwnedField(c.field);
     const decision = decideWooInboundFieldUpdate({
       field: c.field,
@@ -297,12 +391,17 @@ export function computeWooHubRowDiffs(input: {
       portalOwned;
     // Price: Accept Woo is offered but never the default (Hub SSOT).
     // Variations: Accept Woo allowed when Woo has extras/changes (dims may remint later).
+    // SKU: never Accept Woo (immutable identity).
     // Other fields: Accept only when Woo has a differing value and field is not owned/locked.
-    const canAccept = priceField
-      ? c.wooValue != null
-      : variationField
-        ? variationSummary.diffCount > 0 && Boolean(c.wooValue)
-        : Boolean(differs && c.wooValue != null && !ssotProtected && !lockedOrOwned);
+    const informationalOnly =
+      c.field === "stock_status" || c.field === "category_attributes";
+    const canAccept = skuField || informationalOnly
+      ? false
+      : priceField
+        ? c.wooValue != null
+        : variationField
+          ? variationSummary.diffCount > 0 && Boolean(c.wooValue)
+          : Boolean(differs && c.wooValue != null && !ssotProtected && !lockedOrOwned);
 
     return {
       field: c.field,
@@ -363,6 +462,13 @@ export function attachPriceConflictBanner(
  * Pure apply planner: which fields would write given operator choices.
  * aluminum_msrp only when choice === accept_woo (never implicit).
  */
+/** Fields that are informational in Hub vs Woo — never written back on Accept Woo. */
+const NON_WRITABLE_DIFF_FIELDS = new Set<WooHubDiffField>([
+  "sku",
+  "stock_status",
+  "category_attributes",
+]);
+
 export function planWooHubFieldApplies(input: {
   fields: WooHubFieldDiff[];
   choices: Partial<Record<WooHubDiffField, WooFieldChoice>>;
@@ -373,6 +479,7 @@ export function planWooHubFieldApplies(input: {
     hubBefore: string | number | null;
   }> = [];
   for (const row of input.fields) {
+    if (NON_WRITABLE_DIFF_FIELDS.has(row.field)) continue;
     const choice = input.choices[row.field] ?? row.defaultChoice;
     if (choice !== "accept_woo") continue;
     if (row.wooValue == null) continue;
@@ -413,6 +520,10 @@ function wooSizeLabelFromAttributes(attrs: unknown): string | null {
 }
 
 function parseWooVariationRow(raw: Record<string, unknown>): WooVariationSnapshot {
+  const img =
+    raw.image && typeof raw.image === "object"
+      ? (raw.image as { src?: unknown }).src
+      : null;
   return {
     id:
       typeof raw.id === "number"
@@ -423,6 +534,7 @@ function parseWooVariationRow(raw: Record<string, unknown>): WooVariationSnapsho
     sku: String(raw.sku ?? "").trim().toUpperCase(),
     sizeLabel: wooSizeLabelFromAttributes(raw.attributes),
     regularPrice: normPrice(raw.regular_price ?? raw.price),
+    imageUrl: typeof img === "string" ? normText(img) : null,
   };
 }
 
@@ -433,13 +545,17 @@ function parseWooProductRow(raw: Record<string, unknown>): WooProductSnapshot {
     .map((m) => ({ key: String(m.key ?? ""), value: m.value }));
   const threeD = extractWp3dMeta(meta);
   const images = Array.isArray(raw.images) ? raw.images : [];
-  const firstImg =
-    images.find((i) => i && typeof i === "object" && typeof (i as { src?: string }).src === "string") as
-      | { src?: string }
-      | undefined;
+  const imageSrcs = images
+    .map((i) => {
+      if (!i || typeof i !== "object") return null;
+      const src = (i as { src?: unknown }).src;
+      return typeof src === "string" ? normText(src) : null;
+    })
+    .filter((s): s is string => Boolean(s));
   const imageUrl =
-    (typeof firstImg?.src === "string" && firstImg.src.trim()) ||
-    (typeof raw.primary_image_url === "string" ? raw.primary_image_url : null);
+    imageSrcs[0] ||
+    (typeof raw.primary_image_url === "string" ? normText(raw.primary_image_url) : null);
+  const galleryImageUrls = imageSrcs.slice(1);
 
   return {
     wooProductId:
@@ -455,6 +571,10 @@ function parseWooProductRow(raw: Record<string, unknown>): WooProductSnapshot {
     description: normText(raw.description),
     shortDescription: normText(raw.short_description),
     imageUrl: normText(imageUrl),
+    galleryImageUrls,
+    stockStatus: normText(raw.stock_status) ?? (raw.in_stock === false ? "outofstock" : null),
+    categoriesSummary: summarizeWooCategories(raw.categories),
+    attributesSummary: summarizeWooAttributes(raw.attributes),
     glbUrl: threeD.glbUrl,
     usdzUrl: threeD.usdzUrl,
     productType: normText(raw.type),
@@ -580,8 +700,11 @@ export async function loadHubRowSnapshot(
       aluminumMsrp: ecommerce_listings.aluminum_msrp,
       model3dGlbUrl: ecommerce_listings.model_3d_glb_url,
       model3dUsdzUrl: ecommerce_listings.model_3d_usdz_url,
+      model3dPosterUrl: ecommerce_listings.model_3d_poster_url,
+      galleryImageUrls: ecommerce_listings.gallery_image_urls,
       operatorLockedFields: ecommerce_listings.operator_locked_fields,
       imageUrl: finished_goods_catalog.image_url,
+      isWebVisible: finished_goods_catalog.is_web_visible,
       overallWidthIn: finished_goods_catalog.overall_width_in,
       overallDepthIn: finished_goods_catalog.overall_depth_in,
       diameterIn: finished_goods_catalog.diameter_in,
@@ -610,8 +733,15 @@ export async function loadHubRowSnapshot(
     slug: row.slug,
     aluminumMsrp: normPrice(row.aluminumMsrp),
     imageUrl: row.imageUrl,
+    galleryImageUrls: Array.isArray(row.galleryImageUrls)
+      ? (row.galleryImageUrls as string[])
+      : [],
+    model3dPosterUrl: row.model3dPosterUrl,
     model3dGlbUrl: row.model3dGlbUrl,
     model3dUsdzUrl: row.model3dUsdzUrl,
+    isWebVisible: row.isWebVisible ?? null,
+    syncToWoo: null,
+    categoryAttributesSummary: null,
     operatorLockedFields: Array.isArray(row.operatorLockedFields)
       ? (row.operatorLockedFields as string[])
       : [],
@@ -683,6 +813,21 @@ export async function applyWooHubFieldChoices(input: {
         catalogSet.image_url = String(item.wooValue);
         catalogSet.updated_at = new Date();
         catalogSet.updated_by = "woo-row-discrepancy";
+        listingSet.model_3d_poster_url = String(item.wooValue);
+        listingSet.model_3d_updated_at = new Date();
+        break;
+      case "gallery_images": {
+        const urls = String(item.wooValue)
+          .split(/\n+|\s*\|\s*/)
+          .map((s) => s.trim())
+          .filter(Boolean);
+        listingSet.gallery_image_urls = urls;
+        break;
+      }
+      case "stock_status":
+      case "category_attributes":
+      case "sku":
+        // Display / sync indicators only — never mutate Hub SKU or invent stock from Woo.
         break;
       case "variations":
         // Variation Accept Woo is audited for undo; Hub size remint is operator-driven

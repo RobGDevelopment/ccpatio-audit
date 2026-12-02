@@ -1,24 +1,23 @@
-# BUILD PLAN — swatch-side-by-side-zoom-and-on-product-preview
+# BUILD PLAN — photo-picker-hub-woo-diff-and-sync-status
 
 | Field | Value |
 | --- | --- |
-| Phase ID | `swatch-side-by-side-zoom-and-on-product-preview` |
-| Status | **CERTIFIED** — Phase K synchronized side-by-side zoom/pan + live On-Product 3D swatch preview; `qa:lifecycle` exit 0 · QCA `CERTIFIED` |
+| Phase ID | `photo-picker-hub-woo-diff-and-sync-status` |
+| Status | **CERTIFIED** — Phase L smart +Photo multi-source picker, upload/load reliability, full Hub vs Woo diff + green/red sync status; `qa:lifecycle` exit 0 · QCA `CERTIFIED` |
 | Binding truth | `docs/cad_3d_bom_build_plan.md` invariants + add-on isolation; `FINAL_INTEGRATION_ROADMAP.md` (supreme); `docs/MDM_MASTER_BLUEPRINT.md` where the roadmap is silent |
 | Stack ground truth | Next.js 16.3.2 · App Router · React 19.2.8 · Drizzle 0.45.2 · Supabase SSR · Inngest · Tailwind 4 (`PROJECT_STATE.md`) |
-| Current phase.lock | `swatch-side-by-side-zoom-and-on-product-preview` — explicit `allowed_files` only; `base_ref` = `HEAD` |
-| Target test | `npx vitest run tests/swatch-side-by-side-zoom-and-on-product-preview.test.ts` |
-| Expected blast radius | 14 |
+| Current phase.lock | `photo-picker-hub-woo-diff-and-sync-status` — explicit `allowed_files` only; `base_ref` = `HEAD` |
+| Target test | `npx vitest run tests/photo-picker-hub-woo-diff-and-sync-status.test.ts` |
+| Expected blast radius | 21 |
 
 ---
 
 ## Intent
 
-1. **Synchronized zoom / lockstep pan** — Fit · 100% Native · 2x · 4x · Reset Zoom above Current Live vs New Tuned; pan either pane past Fit moves both.
-2. **Tile 2×2** — Seam + micro-texture inspect alongside zoom (replaces prior 3×3 tile size for this control).
-3. **On-Product 3D preview** — R3F representative meshes by material class (fabric cushion / powder frame / Dekton slab) with live tuned texture + Showroom Daylight / Warm Indoor / Direct Sun lighting.
-4. **Non-destructive** — zoom, pan, lighting, and 3D wrap never enter `bakeTunedSwatchFile`; reset on Reset Adjustments / Cancel Discard (revoke object URLs).
-5. **Preserve** fail-safe confirm, stack propagation, `confirmLockRef`, AbortSignal, undoable `media_uploaded` audit.
+1. **Smart +Photo multi-source picker** — Line-item action sheet gathers candidates from Woo / Hub Storage / Katana·CAD lineage / Drizzle catalog records; actions: Select Existing, Upload New, Tune/Crop, Set as Main, Remove/Clear (undoable audit).
+2. **Upload & existing-image reliability** — Stop false `"Network error during upload"` when loading a valid existing image (CORS-safe proxy + accurate error classification); AbortSignal, retry/cancel, no partial corrupt state.
+3. **Full Hub vs Woo plain-view diff** — Thumbnails for Hub & Woo primary/gallery (never false N/A when Hub image exists); every differing field listed with fast per-field and bulk Use Hub / Use Woo selection.
+4. **Green / Red live e-com sync indicators** — `Live / Synced` (green) vs `Out of Sync / Not Live` (red) on catalog rows, Hub vs Woo diff rows, and sync controls — without flipping ledger/mutation mode flags.
 
 ---
 
