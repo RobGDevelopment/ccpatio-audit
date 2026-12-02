@@ -96,6 +96,7 @@ import {
   listOpenMiaResolutions,
   type MiaResolutionRow,
   listStorefrontAddonsAction,
+  listSkusWithOpenQcNotesAction,
   getWooConnectionConfigAction,
   saveWooConnectionConfigAction,
   getPartnerPortalPolicyAction,
@@ -133,6 +134,7 @@ import {
 } from "@/server/ecommerce/storefront-addons";
 import type { FinishIntakeView } from "@/server/ecommerce/finish-intake";
 import { deriveStorefrontDisplayTitle } from "@/server/ecommerce/title-clean";
+import { attributesHaveOpenQcNotes } from "@/server/ecommerce/line-item-qc-notepad-pure";
 import ShippingTaxjarConsole from "@/components/shipping/ShippingTaxjarConsole";
 import { DropButton, uploadEmbedAsset } from "./SwatchesFinishesDrawer";
 /** CadIntakeStudio mounts via StudioUploadShell Step 1 (product / addon / 3D model). */
@@ -203,7 +205,8 @@ type ReadinessFilter =
   | "approved"
   | "archived"
   | "needs_price"
-  | "unlinked_sku";
+  | "unlinked_sku"
+  | "open_qc";
 
 type Props = {
   listings: Phase1Listing[];
@@ -825,6 +828,7 @@ export default function EcommerceCertificationPortal({
   const [search, setSearch] = useState("");
   const [collection, setCollection] = useState("");
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
+  const [openQcSkus, setOpenQcSkus] = useState<ReadonlySet<string>>(() => new Set());
   const [downloadUrls, setDownloadUrls] = useState<{
     csv: string;
     spec: string;
@@ -905,6 +909,18 @@ export default function EcommerceCertificationPortal({
     setProductLightbox(null);
     setPhotoPickerSku(null);
   }, [tab, workspace, finishSubFilter]);
+
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      const res = await listSkusWithOpenQcNotesAction({ embedToken });
+      if (cancelled || !res.ok) return;
+      setOpenQcSkus(new Set(res.skus.map((s) => s.trim().toUpperCase())));
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [embedToken, listings]);
   const [catalogShapeFilter, setCatalogShapeFilter] = useState<CatalogShapeFilter>("all");
   const [operatorInfoOpen, setOperatorInfoOpen] = useState(false);
   const [policyInfoOpen, setPolicyInfoOpen] = useState(false);
@@ -1341,6 +1357,12 @@ export default function EcommerceCertificationPortal({
         }
         if (readinessFilter === "approved" && !l.miaApproved) return false;
         if (readinessFilter === "archived") return false;
+        if (readinessFilter === "open_qc") {
+          const sku = l.globalSku.trim().toUpperCase();
+          const hasOpen =
+            openQcSkus.has(sku) || attributesHaveOpenQcNotes(l.attributes);
+          if (!hasOpen) return false;
+        }
         if (!q) return true;
         return (
           l.productName.toLowerCase().includes(q) ||
@@ -1425,6 +1447,7 @@ export default function EcommerceCertificationPortal({
     catalogShapeFilter,
     tab3View,
     launchPhaseScope,
+    openQcSkus,
   ]);
 
   const launchPhaseCounts = useMemo(
@@ -2192,6 +2215,7 @@ export default function EcommerceCertificationPortal({
                 <option value="none">All Statuses</option>
                 <option value="approved">Certified &amp; Complete</option>
                 <option value="spot_check">Needs Attention</option>
+                <option value="open_qc">Open QC Notes</option>
                 <option value="missing_dims">Missing Build/Crate Dims</option>
                 <option value="needs_price">Mia Approved · Needs Price</option>
                 <option value="unlinked_sku">Mia Approved · Unlinked SKU</option>
@@ -2446,6 +2470,9 @@ export default function EcommerceCertificationPortal({
                         wooSku: row.wooSku,
                         miaApproved: row.miaApproved,
                       });
+                      const hasOpenQc =
+                        openQcSkus.has(row.globalSku.trim().toUpperCase()) ||
+                        attributesHaveOpenQcNotes(row.attributes);
                       const rowThumbUrl =
                         row.imageUrl ||
                         row.galleryImageUrls?.[0] ||
@@ -2473,6 +2500,7 @@ export default function EcommerceCertificationPortal({
                           key={row.id}
                           className="border-t border-slate-100 text-slate-700"
                           data-testid={`product-row-${row.globalSku}`}
+                          data-has-qc-note={hasOpenQc ? "true" : undefined}
                         >
                           <td className="px-3 py-2.5">
                             <div className="flex items-start gap-2.5">
@@ -2532,6 +2560,15 @@ export default function EcommerceCertificationPortal({
                                       </span>
                                     ) : null;
                                   })()}
+                                  {hasOpenQc ? (
+                                    <span
+                                      className="ml-2 inline-flex rounded-full border border-sky-300 bg-sky-50 px-1.5 py-0.5 text-[9px] font-semibold text-sky-900"
+                                      title="Open Line-Item QC note(s)"
+                                      data-testid={`product-qc-note-${row.globalSku}`}
+                                    >
+                                      QC note
+                                    </span>
+                                  ) : null}
                                 </div>
                                 {showFactorySubtitle ? (
                                   <div

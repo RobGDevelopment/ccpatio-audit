@@ -157,24 +157,23 @@ describe("ssot-sku-name-remint-and-addon-visibility", () => {
   });
 
   describe("wiring / phase lock", () => {
-    it("phase.lock targets this phase with remint + addon files", () => {
-      const lock = JSON.parse(read(".cursor/phase.lock")) as {
-        phase_id: string;
-        allowed_files: string[];
-        target_test: string;
-      };
-      expect(lock.phase_id).toBe("ssot-sku-name-remint-and-addon-visibility");
-      expect(lock.target_test).toContain(
-        "tests/ssot-sku-name-remint-and-addon-visibility.test.ts",
-      );
-      expect(lock.allowed_files).toEqual(
-        expect.arrayContaining([
-          "src/server/ecommerce/fin-sku-name-remint-pure.ts",
-          "src/server/ecommerce/remint-sku-from-name.ts",
-          "src/server/ecommerce/ssot-hub-data-cleanup.ts",
-          "docs/sop/SSOT_SKU_ADDON_STAGING_AND_CUTOVER.md",
-        ]),
-      );
+    it("Phase M remint + addon surfaces remain wired (certified prior phase)", () => {
+      // Phase lock may advance; assert certified Phase M artifacts still exist.
+      expect(
+        existsSync(join(ROOT, "docs/sop/SSOT_SKU_ADDON_STAGING_AND_CUTOVER.md")),
+      ).toBe(true);
+      expect(
+        existsSync(join(ROOT, "src/server/ecommerce/fin-sku-name-remint-pure.ts")),
+      ).toBe(true);
+      expect(
+        existsSync(join(ROOT, "src/server/ecommerce/remint-sku-from-name.ts")),
+      ).toBe(true);
+      expect(
+        existsSync(join(ROOT, "src/server/ecommerce/ssot-hub-data-cleanup.ts")),
+      ).toBe(true);
+      const remintPure = read("src/server/ecommerce/fin-sku-name-remint-pure.ts");
+      expect(remintPure).toContain("proposeFinishSkuFromDisplayName");
+      expect(remintPure).toContain("proposeFinSkuFromProductName");
     });
 
     it("UI + actions expose Update SKU to Match Name and Active toggles", () => {

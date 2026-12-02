@@ -21,6 +21,7 @@ import {
   proposeFinishSkuFromDisplayName,
 } from "@/server/ecommerce/fin-sku-name-remint-pure";
 import StagedMediaReplacePanel from "./StagedMediaReplacePanel";
+import LineItemQcNotepad from "./LineItemQcNotepad";
 
 /* ───────────────────────── shared upload helper (embed) ───────────────────────── */
 
@@ -589,6 +590,14 @@ function FinishRow({
           Save
         </button>
         {note ? <span className={`text-[11px] ${noteClass}`}>{note.text}</span> : null}
+      </div>
+      <div className="mt-2" data-testid={`finish-qc-notepad-wrap-${asset.sku}`}>
+        <LineItemQcNotepad
+          globalSku={asset.sku}
+          entityKind="finish"
+          onToast={onToast}
+          compact
+        />
       </div>
     </li>
   );

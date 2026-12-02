@@ -1,80 +1,62 @@
 {
-  "phase_id": "ssot-sku-name-remint-and-addon-visibility",
+  "phase_id": "hub-ssot-item-audit-and-line-item-notepad",
   "base_ref": "HEAD",
-  "blast_radius": 20,
+  "blast_radius": 18,
   "counts": {
-    "files": 20,
-    "tracked": 11,
-    "untracked": 9,
-    "insertions": 709,
-    "deletions": 85
+    "files": 18,
+    "tracked": 12,
+    "untracked": 6,
+    "insertions": 484,
+    "deletions": 58
   },
   "files": [
     {
       "status": "??",
-      "path": "docs/ghl-audit/CCPATIO-GHL-MASTER-AUDIT.md",
+      "path": "src/app/embed/admin/master-catalog/ecommerce/LineItemQcNotepad.tsx",
       "insertions": 0,
       "deletions": 0
     },
     {
       "status": "??",
-      "path": "docs/ghl-audit/CCPATIO-TEAM-BLUEPRINT.md",
+      "path": "src/server/ecommerce/hub-ssot-item-audit.ts",
       "insertions": 0,
       "deletions": 0
     },
     {
       "status": "??",
-      "path": "docs/ghl-audit/cc_patio_ghl_master_build_plan_setupghl_prompt.md",
+      "path": "src/server/ecommerce/line-item-qc-notepad-pure.ts",
       "insertions": 0,
       "deletions": 0
     },
     {
       "status": "??",
-      "path": "docs/sop/SSOT_SKU_ADDON_STAGING_AND_CUTOVER.md",
+      "path": "src/server/ecommerce/line-item-qc-notepad.ts",
       "insertions": 0,
       "deletions": 0
     },
     {
       "status": "??",
-      "path": "src/server/ecommerce/fin-sku-name-remint-pure.ts",
+      "path": "tests/e2e/hub-ssot-item-audit-and-line-item-notepad.spec.ts",
       "insertions": 0,
       "deletions": 0
     },
     {
       "status": "??",
-      "path": "src/server/ecommerce/remint-sku-from-name.ts",
-      "insertions": 0,
-      "deletions": 0
-    },
-    {
-      "status": "??",
-      "path": "src/server/ecommerce/ssot-hub-data-cleanup.ts",
-      "insertions": 0,
-      "deletions": 0
-    },
-    {
-      "status": "??",
-      "path": "tests/e2e/ssot-sku-name-remint-and-addon-visibility.spec.ts",
-      "insertions": 0,
-      "deletions": 0
-    },
-    {
-      "status": "??",
-      "path": "tests/ssot-sku-name-remint-and-addon-visibility.test.ts",
+      "path": "tests/hub-ssot-item-audit-and-line-item-notepad.test.ts",
       "insertions": 0,
       "deletions": 0
     },
     {
       "status": "M",
       "path": ".cursor/phase.lock",
-      "insertions": 16,
-      "deletions": 17
+      "insertions": 14,
+      "deletions": 15
     },
     {
       "status": "M",
       "path": "BUILD_PLAN.md",
       "insertions": 11,
-      "deletions": 10
+      "deletions": 12
     },
     {
       "status": "M",
@@ -91,57 +73,60 @@
     {
       "status": "M",
       "path": "src/app/embed/admin/master-catalog/actions.ts",
-      "insertions": 345,
-      "deletions": 3
+      "insertions": 166,
+      "deletions": 2
+    },
+    {
+      "status": "M",
+      "path": "src/app/embed/admin/master-catalog/ecommerce/EcommerceCertificationPortal.tsx",
+      "insertions": 38,
+      "deletions": 1
     },
     {
       "status": "M",
       "path": "src/app/embed/admin/master-catalog/ecommerce/Phase1PortalViews.tsx",
-      "insertions": 166,
-      "deletions": 46
+      "insertions": 39,
+      "deletions": 6
     },
     {
       "status": "M",
       "path": "src/app/embed/admin/master-catalog/ecommerce/PortalProductDrawer.tsx",
-      "insertions": 66,
-      "deletions": 1
+      "insertions": 7,
+      "deletions": 0
     },
     {
       "status": "M",
       "path": "src/app/embed/admin/master-catalog/ecommerce/SwatchesFinishesDrawer.tsx",
-      "insertions": 67,
+      "insertions": 9,
       "deletions": 0
-    },
-    {
-      "status": "M",
-      "path": "src/app/embed/admin/master-catalog/ecommerce/actions.ts",
-      "insertions": 14,
-      "deletions": 1
     },
     {
       "status": "M",
       "path": "src/server/ecommerce/portal-audit-log.ts",
-      "insertions": 13,
-      "deletions": 4
+      "insertions": 17,
+      "deletions": 0
     },
     {
       "status": "M",
-      "path": "src/server/ecommerce/remint-fin-sku-from-dims.ts",
-      "insertions": 1,
-      "deletions": 0
+      "path": "src/server/ecommerce/ssot-hub-data-cleanup.ts",
+      "insertions": 156,
+      "deletions": 1
+    },
+    {
+      "status": "M",
+      "path": "tests/ssot-sku-name-remint-and-addon-visibility.test.ts",
+      "insertions": 17,
+      "deletions": 18
     }
   ],
   "untracked": [
-    "docs/ghl-audit/CCPATIO-GHL-MASTER-AUDIT.md",
-    "docs/ghl-audit/CCPATIO-TEAM-BLUEPRINT.md",
-    "docs/ghl-audit/cc_patio_ghl_master_build_plan_setupghl_prompt.md",
-    "docs/sop/SSOT_SKU_ADDON_STAGING_AND_CUTOVER.md",
-    "src/server/ecommerce/fin-sku-name-remint-pure.ts",
-    "src/server/ecommerce/remint-sku-from-name.ts",
-    "src/server/ecommerce/ssot-hub-data-cleanup.ts",
-    "tests/e2e/ssot-sku-name-remint-and-addon-visibility.spec.ts",
-    "tests/ssot-sku-name-remint-and-addon-visibility.test.ts"
+    "src/app/embed/admin/master-catalog/ecommerce/LineItemQcNotepad.tsx",
+    "src/server/ecommerce/hub-ssot-item-audit.ts",
+    "src/server/ecommerce/line-item-qc-notepad-pure.ts",
+    "src/server/ecommerce/line-item-qc-notepad.ts",
+    "tests/e2e/hub-ssot-item-audit-and-line-item-notepad.spec.ts",
+    "tests/hub-ssot-item-audit-and-line-item-notepad.test.ts"
   ],
-  "file_list_sha256": "3abaf4b92433c36973e1c9c53a90e50e1172723e7b5790dd94947e758e50e00e",
+  "file_list_sha256": "d2d34b82699fc3b8660689eb504edff859e1fde6af1324cc3a642b8233b941f6",
   "notes": ""
 }

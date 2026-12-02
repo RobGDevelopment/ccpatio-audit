@@ -153,6 +153,13 @@ Every phase and pull request in `C:\Workspace\ccpatio-audit` must uphold these r
 - **Guardrails preserved:** No schema / `drizzle-kit push`, no silent ledger/mode flips, Hub SSOT floors intact, CAD/3D/BOM toggleable add-on, Phase L surfaces unchanged.
 - **Verification:** Vitest + Playwright + `tsc` + `qa:schema-drift` + `qa:lifecycle` + QCA `CERTIFIED`.
 
+### Phase N — `hub-ssot-item-audit-and-line-item-notepad` (CERTIFIED)
+- **Line-Item QC Notepad:** In-portal notes on product + finish drawers (author attribution, timestamp, Open/Resolved) so Mia / Alejandra / Yardi / John can QC without Google Docs. Persistence via existing `staff_notes` (`panel_location = line_item_qc`) + optional `sku_mappings.attributes.qc_open_count` stamp; undoable `portal_audit_log` (`qc_notepad_note_added` / `_resolved` / `_reopened`). Catalog list shows subtle **QC note** indicator + **Open QC Notes** readiness filter.
+- **Hub SSOT item/finish/add-on verification:** Editable display/image/SKU/description/option paths remain wired for Entzo (`DKT-EDORA`) / Nilium, powder coats, Bravada Single Chaise (arm add-on selectors), Mini Loveseat (scrub erroneous “Bar Height”), Corner Chaise (L/R facing + sizing), Daybed (fly table & umbrella holder pricing/qty keys). Active/Inactive multi-select continues to suppress `ADD-PRO-COV` / `ADD-QDR-COR` while Dekton-conditional add-ons (slide table / side arm) stay intact.
+- **Cleanup action:** `runSsotHubDataCleanupAction` aligns Entzo/Nilium, deactivates Weather-Proof Covers, and scrubs Mini Loveseat Bar Height copy.
+- **Guardrails preserved:** No schema / `drizzle-kit push`, no silent ledger/mode flips, Hub SSOT floors intact (`FIN-BRV-ARM-SOF-72X34` @ `$2,880` / `$3,875`), CAD/3D/BOM toggleable add-on, Phases L–M surfaces unchanged.
+- **Verification:** Vitest + Playwright + `tsc` + `qa:schema-drift` + `qa:lifecycle` + QCA `CERTIFIED`.
+
 ---
 
 ## 3. Mandatory Verification & Certification Gate Per Phase

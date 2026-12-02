@@ -2,15 +2,17 @@
  * Phase N Hub data cleanup helpers (pure + transactional).
  * - Entzo / Nilium Cosentino SSOT display expectations
  * - Soft-deactivate Weather-Proof Covers (ADD-PRO-COV) + strip assignments
+ * - Strip erroneous “Bar Height” from Mini Loveseat merchandising copy
  * No schema changes. No ledger/mode flips.
  */
 
-import { eq, isNull } from "drizzle-orm";
+import { eq, ilike, isNull, or } from "drizzle-orm";
 import { getDb } from "@/server/db/client";
 import {
   ecommerce_finish_assets,
   ecommerce_listings,
   ecommerce_storefront_addons,
+  sku_mappings,
 } from "@/server/db/schema";
 import {
   COSENTINO_ENTZO_DISPLAY_NAME,
@@ -19,6 +21,10 @@ import {
   NILIUM_FINISH_SKU,
   finishSsotDisplayExpectation,
 } from "@/server/ecommerce/fin-sku-name-remint-pure";
+import {
+  miniLoveseatHasErroneousBarHeight,
+  stripErroneousBarHeightText,
+} from "@/server/ecommerce/hub-ssot-item-audit";
 import {
   WEATHER_PROOF_COVER_ADDON_SKU,
   isRemovedStorefrontAddon,
@@ -226,11 +232,120 @@ export function shouldExcludeAddonFromWooFeed(input: {
   return false;
 }
 
+/**
+ * Strip erroneous “Bar Height” from Mini Loveseat product name / title / subheader / config_pill.
+ */
+export async function scrubMiniLoveseatBarHeightCopy(input: {
+  actor: PortalAuditActor;
+}): Promise<{ ok: true; updatedSkus: string[] } | { ok: false; error: string }> {
+  const db = getDb();
+  const listings = await db
+    .select({
+      id: ecommerce_listings.id,
+      globalSku: ecommerce_listings.global_sku,
+      productName: ecommerce_listings.product_name,
+      storefrontDisplayTitle: ecommerce_listings.storefront_display_title,
+      subheaderText: ecommerce_listings.subheader_text,
+    })
+    .from(ecommerce_listings)
+    .where(
+      andLikeMiniLoveseat(
+        ecommerce_listings.global_sku,
+        ecommerce_listings.product_name,
+      ),
+    );
+
+  const updatedSkus: string[] = [];
+  const beforeListings: Array<Record<string, unknown>> = [];
+
+  for (const row of listings) {
+    const [map] = await db
+      .select({ attributes: sku_mappings.attributes })
+      .from(sku_mappings)
+      .where(eq(sku_mappings.global_sku, row.globalSku))
+      .limit(1);
+    const attrs = (map?.attributes ?? {}) as Record<string, unknown>;
+    const configPill =
+      typeof attrs.config_pill === "string" ? attrs.config_pill : null;
+    const dirty = miniLoveseatHasErroneousBarHeight({
+      globalSku: row.globalSku,
+      productName: row.productName,
+      storefrontDisplayTitle: row.storefrontDisplayTitle,
+      subheaderText: row.subheaderText,
+      configPill,
+    });
+    if (!dirty) continue;
+
+    const nextName = stripErroneousBarHeightText(row.productName);
+    const nextTitle = stripErroneousBarHeightText(row.storefrontDisplayTitle);
+    const nextSub = stripErroneousBarHeightText(row.subheaderText);
+    const nextPill = stripErroneousBarHeightText(configPill);
+
+    beforeListings.push({
+      id: row.id,
+      global_sku: row.globalSku,
+      product_name: row.productName,
+      storefront_display_title: row.storefrontDisplayTitle,
+      subheader_text: row.subheaderText,
+      attributes: attrs,
+    });
+
+    await db
+      .update(ecommerce_listings)
+      .set({
+        product_name: nextName || row.productName,
+        storefront_display_title: nextTitle || null,
+        subheader_text: nextSub || null,
+        updated_at: new Date(),
+      })
+      .where(eq(ecommerce_listings.id, row.id));
+
+    if (map && configPill && nextPill !== configPill) {
+      const nextAttrs = { ...attrs };
+      if (nextPill) nextAttrs.config_pill = nextPill;
+      else delete nextAttrs.config_pill;
+      await db
+        .update(sku_mappings)
+        .set({ attributes: nextAttrs, updated_at: new Date() })
+        .where(eq(sku_mappings.global_sku, row.globalSku));
+    }
+
+    updatedSkus.push(row.globalSku);
+  }
+
+  if (updatedSkus.length > 0) {
+    await writePortalAuditEntry({
+      actor: input.actor,
+      actionType: "product_saved",
+      entityType: "product",
+      entityId: updatedSkus.join(","),
+      entitySku: updatedSkus[0] ?? null,
+      summary: `Scrubbed erroneous Bar Height from Mini Loveseat: ${updatedSkus.join(", ")}`,
+      beforeState: { listings: beforeListings },
+      afterState: { scrubbed: updatedSkus },
+      undoable: true,
+    });
+  }
+
+  return { ok: true, updatedSkus };
+}
+
+function andLikeMiniLoveseat(
+  globalSkuCol: typeof ecommerce_listings.global_sku,
+  productNameCol: typeof ecommerce_listings.product_name,
+) {
+  return or(
+    ilike(globalSkuCol, "%MIN-LOV%"),
+    ilike(productNameCol, "%Mini Loveseat%"),
+  );
+}
+
 /** Lightweight DB probe for cleanup status (no mode flips). */
 export async function hubDataCleanupStatus(): Promise<{
   finishSsot: FinishSsotRow[];
   weatherProofCoversActive: boolean | null;
   quickDryHardRetired: boolean;
+  miniLoveseatBarHeightDirty: number;
 }> {
   const finishSsot = await auditFinishSsotDisplayNames();
   const db = getDb();
@@ -239,10 +354,50 @@ export async function hubDataCleanupStatus(): Promise<{
     .from(ecommerce_storefront_addons)
     .where(eq(ecommerce_storefront_addons.addon_sku, WEATHER_PROOF_COVER_ADDON_SKU))
     .limit(1);
+
+  const miniRows = await db
+    .select({
+      globalSku: ecommerce_listings.global_sku,
+      productName: ecommerce_listings.product_name,
+      storefrontDisplayTitle: ecommerce_listings.storefront_display_title,
+      subheaderText: ecommerce_listings.subheader_text,
+    })
+    .from(ecommerce_listings)
+    .where(
+      andLikeMiniLoveseat(
+        ecommerce_listings.global_sku,
+        ecommerce_listings.product_name,
+      ),
+    )
+    .limit(50);
+
+  let miniLoveseatBarHeightDirty = 0;
+  for (const row of miniRows) {
+    const [map] = await db
+      .select({ attributes: sku_mappings.attributes })
+      .from(sku_mappings)
+      .where(eq(sku_mappings.global_sku, row.globalSku))
+      .limit(1);
+    const attrs = (map?.attributes ?? {}) as Record<string, unknown>;
+    if (
+      miniLoveseatHasErroneousBarHeight({
+        globalSku: row.globalSku,
+        productName: row.productName,
+        storefrontDisplayTitle: row.storefrontDisplayTitle,
+        subheaderText: row.subheaderText,
+        configPill:
+          typeof attrs.config_pill === "string" ? attrs.config_pill : null,
+      })
+    ) {
+      miniLoveseatBarHeightDirty += 1;
+    }
+  }
+
   return {
     finishSsot,
     weatherProofCoversActive: cover ? cover.isActive : null,
     quickDryHardRetired: isRemovedStorefrontAddon("ADD-QDR-COR"),
+    miniLoveseatBarHeightDirty,
   };
 }
 

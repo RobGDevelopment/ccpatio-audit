@@ -51,6 +51,7 @@ import {
 import { DropButton, uploadEmbedAsset } from "./SwatchesFinishesDrawer";
 import StagedMediaReplacePanel from "./StagedMediaReplacePanel";
 import LineItemPhotoPicker from "./LineItemPhotoPicker";
+import LineItemQcNotepad from "./LineItemQcNotepad";
 import KatanaMatchPicker from "./KatanaMatchPicker";
 import FullResImageLightbox from "./FullResImageLightbox";
 
@@ -1114,6 +1115,12 @@ export default function PortalProductDrawer({
                 {view.spotCheckNote}
               </p>
             ) : null}
+
+            <LineItemQcNotepad
+              globalSku={view?.parentSku ?? sku}
+              entityKind="product"
+              onToast={onToast}
+            />
 
             <section>
               <label className={LABEL_CLASS}>

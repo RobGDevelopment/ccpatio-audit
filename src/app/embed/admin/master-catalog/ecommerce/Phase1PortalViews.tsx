@@ -20,6 +20,7 @@ import {
   PRICE_REVIEW_ODD,
   viewer3dHref,
 } from "@/server/ecommerce/two-tab-portal";
+import { attributesHaveOpenQcNotes } from "@/server/ecommerce/line-item-qc-notepad-pure";
 import {
   isRemovedStorefrontAddon,
   STOREFRONT_ADDON_ARCHETYPES,
@@ -768,6 +769,8 @@ export function Phase1FlatGrid({
   onToast,
   onLaunchPhaseChange,
   spotCheckOnly = false,
+  qcNotesOnly = false,
+  openQcSkus,
 }: {
   listings: Phase1Listing[];
   onToggleMia: (sku: string, approved: boolean) => void;
@@ -782,12 +785,16 @@ export function Phase1FlatGrid({
     launchPhase: "phase_1" | "later",
   ) => void;
   spotCheckOnly?: boolean;
+  /** When true, only rows with open Line-Item QC notes. */
+  qcNotesOnly?: boolean;
+  /** Uppercase SKUs known to have open QC notes (from staff_notes). */
+  openQcSkus?: ReadonlySet<string>;
 }) {
   void onPush;
   const [expanded, setExpanded] = useState<string | null>(null);
   const [draftPrices, setDraftPrices] = useState<Record<string, string>>({});
   const sorted = useMemo(() => {
-    const filtered = spotCheckOnly
+    let filtered = spotCheckOnly
       ? listings.filter((l) =>
           needsMiaSpotCheck({
             globalSku: l.globalSku,
@@ -796,10 +803,17 @@ export function Phase1FlatGrid({
           }),
         )
       : listings;
+    if (qcNotesOnly) {
+      filtered = filtered.filter((l) => {
+        const sku = l.globalSku.trim().toUpperCase();
+        if (openQcSkus?.has(sku)) return true;
+        return attributesHaveOpenQcNotes(l.attributes);
+      });
+    }
     return [...filtered].sort(
       (a, b) => a.sheetOrder - b.sheetOrder || a.globalSku.localeCompare(b.globalSku),
     );
-  }, [listings, spotCheckOnly]);
+  }, [listings, spotCheckOnly, qcNotesOnly, openQcSkus]);
 
   if (sorted.length === 0) {
     return (
@@ -808,12 +822,18 @@ export function Phase1FlatGrid({
         className="rounded-2xl border border-dashed border-slate-300 bg-white px-6 py-10 text-center"
       >
         <p className="text-sm font-semibold text-slate-900">
-          {spotCheckOnly ? "No Mia spot-check rows in this view" : "No catalog rows to show"}
+          {qcNotesOnly
+            ? "No open QC notes in this view"
+            : spotCheckOnly
+              ? "No Mia spot-check rows in this view"
+              : "No catalog rows to show"}
         </p>
         <p className="mt-2 text-xs text-slate-600">
-          {spotCheckOnly
-            ? "Clear the Mia spot-check filter or open Edit Details on a parent SKU to review family, size, arm, and L/R pricing."
-            : "Switch Phase 1 views, clear filters, or open Edit Details to confirm variation and aluminum website pricing."}
+          {qcNotesOnly
+            ? "Clear the Open QC Notes filter or add a note inside Edit Details."
+            : spotCheckOnly
+              ? "Clear the Mia spot-check filter or open Edit Details on a parent SKU to review family, size, arm, and L/R pricing."
+              : "Switch Phase 1 views, clear filters, or open Edit Details to confirm variation and aluminum website pricing."}
         </p>
       </div>
     );
@@ -858,6 +878,9 @@ export function Phase1FlatGrid({
               attributes: row.attributes,
               wooSku: row.wooSku,
             });
+            const hasOpenQc =
+              openQcSkus?.has(row.globalSku.trim().toUpperCase()) ||
+              attributesHaveOpenQcNotes(row.attributes);
             const draft =
               draftPrices[row.id] ??
               (aluVal != null ? aluVal.toFixed(2) : "");
@@ -873,6 +896,7 @@ export function Phase1FlatGrid({
                 }`}
                 data-testid={`live-row-${row.globalSku}`}
                 data-price-review={flag ?? undefined}
+                data-has-qc-note={hasOpenQc ? "true" : undefined}
               >
                 <td className="px-2 py-2 tabular-nums text-slate-400">{idx + 1}</td>
                 <td className="px-2 py-2 text-slate-600">{row.collectionLabel}</td>
@@ -916,6 +940,15 @@ export function Phase1FlatGrid({
                         }
                         return "Odd $ in PDF — Needs Mia Spot-Check";
                       })()}
+                    </span>
+                  ) : null}
+                  {hasOpenQc ? (
+                    <span
+                      className="ml-2 inline-flex items-center rounded-full border border-sky-300 bg-sky-50 px-1.5 py-0.5 text-[10px] font-semibold text-sky-900"
+                      title="Open Line-Item QC note(s) — open Edit Details to review"
+                      data-testid={`live-row-qc-note-${row.globalSku}`}
+                    >
+                      QC note
                     </span>
                   ) : null}
                   {expanded === row.id ? (

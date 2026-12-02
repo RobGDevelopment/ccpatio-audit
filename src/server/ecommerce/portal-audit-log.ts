@@ -103,6 +103,9 @@ export type PortalActionType =
   | "hub_connection_check_run"
   | "hub_test_order_check_run"
   | "woo_test_order_detected"
+  | "qc_notepad_note_added"
+  | "qc_notepad_note_resolved"
+  | "qc_notepad_note_reopened"
   | "audit_undo_executed"
   | "audit_batch_undo_executed";
 
@@ -747,6 +750,20 @@ export async function undoPortalAuditEntry(
     before.bom_undo !== undefined
   ) {
     await restoreCadAssetLineage(normalized);
+  }
+
+  if (
+    entry.action_type.startsWith("qc_notepad_") ||
+    Array.isArray(before.staff_notes) ||
+    Array.isArray((entry.after_state as Record<string, unknown> | null)?.staff_notes)
+  ) {
+    const { restoreQcNotepadFromAudit } = await import(
+      "@/server/ecommerce/line-item-qc-notepad"
+    );
+    await restoreQcNotepadFromAudit(
+      before,
+      (entry.after_state ?? {}) as Record<string, unknown>,
+    );
   }
 
   const policySnapshot = before.partner_portal_policy as

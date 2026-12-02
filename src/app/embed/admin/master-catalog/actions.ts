@@ -6406,16 +6406,18 @@ export async function remintFinishSkuFromDisplayNameAction(input: {
 }
 
 
-/** Phase N: align Entzo/Nilium display SSOT + deactivate Weather-Proof Covers. */
+/** Phase N: align Entzo/Nilium display SSOT + deactivate Weather-Proof Covers + Mini Loveseat scrub. */
 export async function runSsotHubDataCleanupAction(input?: {
   embedToken?: string | null;
   alignFinishes?: boolean;
   deactivateWeatherCovers?: boolean;
+  scrubMiniLoveseat?: boolean;
 }): Promise<
   | {
       ok: true;
       finishUpdated: string[];
       weatherProof: { deactivated: boolean; unassignedCount: number };
+      miniLoveseatScrubbed: string[];
       status: Awaited<
         ReturnType<
           typeof import("@/server/ecommerce/ssot-hub-data-cleanup").hubDataCleanupStatus
@@ -6441,6 +6443,7 @@ export async function runSsotHubDataCleanupAction(input?: {
     const {
       alignFinishSsotDisplayNames,
       deactivateWeatherProofCovers,
+      scrubMiniLoveseatBarHeightCopy,
       hubDataCleanupStatus,
     } = await import("@/server/ecommerce/ssot-hub-data-cleanup");
     const { resolvePortalActorLabel } = await import(
@@ -6468,9 +6471,16 @@ export async function runSsotHubDataCleanupAction(input?: {
       };
     }
 
+    let miniLoveseatScrubbed: string[] = [];
+    if (input?.scrubMiniLoveseat !== false) {
+      const scrubbed = await scrubMiniLoveseatBarHeightCopy({ actor });
+      if (!scrubbed.ok) return scrubbed;
+      miniLoveseatScrubbed = scrubbed.updatedSkus;
+    }
+
     const status = await hubDataCleanupStatus();
     revalidatePath("/embed/admin/master-catalog");
-    return { ok: true, finishUpdated, weatherProof, status };
+    return { ok: true, finishUpdated, weatherProof, miniLoveseatScrubbed, status };
   } catch (error: unknown) {
     return {
       ok: false,
@@ -6501,6 +6511,160 @@ export async function getSsotHubDataCleanupStatusAction(embedToken?: string | nu
     return {
       ok: false,
       error: sanitizePortalActionError(error, "Could not load Hub cleanup status"),
+    };
+  }
+}
+
+/** Line-Item QC Notepad — list notes for a product or finish SKU. */
+export async function listLineItemQcNotesAction(input: {
+  globalSku: string;
+  includeResolved?: boolean;
+  embedToken?: string | null;
+}): Promise<
+  | {
+      ok: true;
+      notes: Awaited<
+        ReturnType<
+          typeof import("@/server/ecommerce/line-item-qc-notepad").listLineItemQcNotes
+        >
+      >;
+      openCount: number;
+    }
+  | { ok: false; error: string }
+> {
+  const session = await resolvePortalSession(input.embedToken);
+  if (!session) return { ok: false, error: "Unauthorized embed session." };
+  try {
+    const { listLineItemQcNotes, countOpenQcNotes } = await import(
+      "@/server/ecommerce/line-item-qc-notepad"
+    );
+    const notes = await listLineItemQcNotes({
+      globalSku: input.globalSku,
+      includeResolved: input.includeResolved !== false,
+    });
+    return { ok: true, notes, openCount: countOpenQcNotes(notes) };
+  } catch (error: unknown) {
+    return {
+      ok: false,
+      error: sanitizePortalActionError(error, "Could not load QC notes"),
+    };
+  }
+}
+
+export async function addLineItemQcNoteAction(input: {
+  globalSku: string;
+  body: string;
+  embedToken?: string | null;
+}): Promise<
+  | {
+      ok: true;
+      note: import("@/server/ecommerce/line-item-qc-notepad").LineItemQcNote;
+      openCount: number;
+    }
+  | { ok: false; error: string }
+> {
+  const session = await resolvePortalSession(input.embedToken);
+  if (!session) return { ok: false, error: "Unauthorized embed session." };
+  if (
+    !canEditCatalogMerchandising({
+      email: session.email,
+      role: session.ghl_role,
+      embedSession: isEmbedPrincipal(session),
+      partnerSession: isPartnerSession(session),
+    })
+  ) {
+    return { ok: false, error: "Forbidden: catalog merchandising edit denied." };
+  }
+  try {
+    const { addLineItemQcNote } = await import(
+      "@/server/ecommerce/line-item-qc-notepad"
+    );
+    const { resolvePortalActorLabel } = await import(
+      "@/server/ecommerce/portal-audit-log"
+    );
+    const result = await addLineItemQcNote({
+      globalSku: input.globalSku,
+      body: input.body,
+      actor: {
+        email: session.email,
+        label: resolvePortalActorLabel(session.email, session.name),
+      },
+    });
+    if (!result.ok) return result;
+    revalidatePath("/embed/admin/master-catalog");
+    return result;
+  } catch (error: unknown) {
+    return {
+      ok: false,
+      error: sanitizePortalActionError(error, "Could not add QC note"),
+    };
+  }
+}
+
+export async function setLineItemQcNoteStatusAction(input: {
+  noteId: string;
+  status: "open" | "resolved";
+  embedToken?: string | null;
+}): Promise<
+  | {
+      ok: true;
+      note: import("@/server/ecommerce/line-item-qc-notepad").LineItemQcNote;
+      openCount: number;
+    }
+  | { ok: false; error: string }
+> {
+  const session = await resolvePortalSession(input.embedToken);
+  if (!session) return { ok: false, error: "Unauthorized embed session." };
+  if (
+    !canEditCatalogMerchandising({
+      email: session.email,
+      role: session.ghl_role,
+      embedSession: isEmbedPrincipal(session),
+      partnerSession: isPartnerSession(session),
+    })
+  ) {
+    return { ok: false, error: "Forbidden: catalog merchandising edit denied." };
+  }
+  try {
+    const { setLineItemQcNoteStatus } = await import(
+      "@/server/ecommerce/line-item-qc-notepad"
+    );
+    const { resolvePortalActorLabel } = await import(
+      "@/server/ecommerce/portal-audit-log"
+    );
+    const result = await setLineItemQcNoteStatus({
+      noteId: input.noteId,
+      status: input.status,
+      actor: {
+        email: session.email,
+        label: resolvePortalActorLabel(session.email, session.name),
+      },
+    });
+    if (!result.ok) return result;
+    revalidatePath("/embed/admin/master-catalog");
+    return result;
+  } catch (error: unknown) {
+    return {
+      ok: false,
+      error: sanitizePortalActionError(error, "Could not update QC note status"),
+    };
+  }
+}
+
+export async function listSkusWithOpenQcNotesAction(input?: {
+  embedToken?: string | null;
+}): Promise<{ ok: true; skus: string[] } | { ok: false; error: string }> {
+  const session = await resolvePortalSession(input?.embedToken);
+  if (!session) return { ok: false, error: "Unauthorized embed session." };
+  try {
+    const { listSkusWithOpenQcNotes } = await import(
+      "@/server/ecommerce/line-item-qc-notepad"
+    );
+    return { ok: true, skus: await listSkusWithOpenQcNotes() };
+  } catch (error: unknown) {
+    return {
+      ok: false,
+      error: sanitizePortalActionError(error, "Could not list open QC note SKUs"),
     };
   }
 }
