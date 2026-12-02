@@ -58,6 +58,28 @@ export type SsotFloorSnapshot = {
   detail: string;
 };
 
+export type LaunchPreflightSyncStatus = {
+  id: "qbo" | "katana";
+  label: string;
+  state: "healthy" | "degraded" | "critical" | "unknown";
+  detail: string;
+};
+
+/** Concise Sync & Health pre-flight readiness (read-only — never flips modes). */
+export type LaunchPreflightReadiness = {
+  storeUrl: string | null;
+  storeEnvironment: WooTargetEnvironment;
+  webhookConfigured: boolean;
+  webhookReachable: boolean;
+  webhookDetail: string;
+  qboSync: LaunchPreflightSyncStatus;
+  katanaSync: LaunchPreflightSyncStatus;
+  ledgerModes: LedgerModeSnapshot;
+  modeBadges: Array<{ id: string; label: string; value: string }>;
+  overallReady: boolean;
+  summary: string;
+};
+
 export type HubConnectionCheckResult = {
   checkedAt: string;
   targetStoreUrl: string | null;
@@ -82,6 +104,8 @@ export type HubConnectionCheckResult = {
   badge: EnvGuardrailsBadgeSnapshot;
   steps: ChecklistStep[];
   overallPass: boolean;
+  /** Launch pre-flight summary — populated by connection check; modes never mutated. */
+  preflightReadiness: LaunchPreflightReadiness;
 };
 
 export type TaggedTestOrderCheckResult = {
@@ -289,6 +313,121 @@ function overallFromSteps(steps: ChecklistStep[]): boolean {
   return steps.every((s) => s.status === "pass" || s.status === "skip");
 }
 
+export function buildModeBadges(
+  ledgerModes: LedgerModeSnapshot,
+): LaunchPreflightReadiness["modeBadges"] {
+  return [
+    { id: "downstream", label: "DOWNSTREAM_MUTATIONS", value: ledgerModes.DOWNSTREAM_MUTATIONS },
+    { id: "woo", label: "WOO_LEDGER_MODE", value: ledgerModes.WOO_LEDGER_MODE },
+    { id: "qbo", label: "QBO_LEDGER_MODE", value: ledgerModes.QBO_LEDGER_MODE },
+    { id: "clover", label: "CLOVER_LEDGER_MODE", value: ledgerModes.CLOVER_LEDGER_MODE },
+  ];
+}
+
+/**
+ * Pure readiness assembly from already-probed connection + optional QBO/Katana lamps.
+ * Never flips ledger / mutation flags.
+ */
+export function buildLaunchPreflightReadiness(input: {
+  storeUrl: string | null;
+  storeEnvironment: WooTargetEnvironment;
+  webhookConfigured: boolean;
+  webhookReachable: boolean;
+  webhookDetail: string;
+  ledgerModes: LedgerModeSnapshot;
+  qboSync?: LaunchPreflightSyncStatus | null;
+  katanaSync?: LaunchPreflightSyncStatus | null;
+  connectionOverallPass?: boolean;
+}): LaunchPreflightReadiness {
+  const qboSync: LaunchPreflightSyncStatus = input.qboSync ?? {
+    id: "qbo",
+    label: "QuickBooks sync",
+    state: "unknown",
+    detail: "QBO status not probed yet",
+  };
+  const katanaSync: LaunchPreflightSyncStatus = input.katanaSync ?? {
+    id: "katana",
+    label: "Katana sync",
+    state: "unknown",
+    detail: "Katana status not probed yet",
+  };
+  const modeBadges = buildModeBadges(input.ledgerModes);
+  const syncOk =
+    (qboSync.state === "healthy" || qboSync.state === "unknown") &&
+    (katanaSync.state === "healthy" || katanaSync.state === "unknown");
+  const overallReady =
+    Boolean(input.storeUrl) &&
+    input.webhookConfigured &&
+    (input.connectionOverallPass !== false) &&
+    syncOk &&
+    qboSync.state !== "critical" &&
+    katanaSync.state !== "critical";
+
+  const summary = [
+    `Store ${input.storeUrl ?? "unset"} (${input.storeEnvironment})`,
+    `webhook ${input.webhookConfigured ? (input.webhookReachable ? "ok" : "secret ok / reachability check") : "not configured"}`,
+    `QBO=${qboSync.state}`,
+    `Katana=${katanaSync.state}`,
+    `WOO=${input.ledgerModes.WOO_LEDGER_MODE}`,
+    `QBO_MODE=${input.ledgerModes.QBO_LEDGER_MODE}`,
+    `DOWNSTREAM=${input.ledgerModes.DOWNSTREAM_MUTATIONS}`,
+  ].join(" · ");
+
+  return {
+    storeUrl: input.storeUrl,
+    storeEnvironment: input.storeEnvironment,
+    webhookConfigured: input.webhookConfigured,
+    webhookReachable: input.webhookReachable,
+    webhookDetail: input.webhookDetail,
+    qboSync,
+    katanaSync,
+    ledgerModes: input.ledgerModes,
+    modeBadges,
+    overallReady,
+    summary,
+  };
+}
+
+async function probeLaunchSyncStatuses(): Promise<{
+  qbo: LaunchPreflightSyncStatus;
+  katana: LaunchPreflightSyncStatus;
+}> {
+  try {
+    const { getSystemHealthSnapshot } = await import("@/server/ops/keepalive");
+    const snap = await getSystemHealthSnapshot();
+    return {
+      qbo: {
+        id: "qbo",
+        label: "QuickBooks sync",
+        state: snap.qbo.state,
+        detail: snap.qbo.detail,
+      },
+      katana: {
+        id: "katana",
+        label: "Katana sync",
+        state: snap.katanaSyncAge.state,
+        detail: snap.katanaSyncAge.detail,
+      },
+    };
+  } catch (error: unknown) {
+    const detail = error instanceof Error ? error.message : String(error);
+    return {
+      qbo: {
+        id: "qbo",
+        label: "QuickBooks sync",
+        state: "unknown",
+        detail: `QBO probe soft-failed: ${detail}`,
+      },
+      katana: {
+        id: "katana",
+        label: "Katana sync",
+        state: "unknown",
+        detail: `Katana probe soft-failed: ${detail}`,
+      },
+    };
+  }
+}
+
 export async function runHubConnectionCheck(options?: {
   probeRest?: boolean;
   probeWebhookHttp?: boolean;
@@ -342,6 +481,7 @@ export async function runHubConnectionCheck(options?: {
     : { reachable: false, detail: "Webhook HTTP probe skipped" };
 
   const ssotFloors = await loadCanarySsotFloors();
+  const syncStatuses = await probeLaunchSyncStatuses();
 
   const steps: ChecklistStep[] = [
     {
@@ -384,7 +524,44 @@ export async function runHubConnectionCheck(options?: {
       status: "pass",
       detail: `DOWNSTREAM_MUTATIONS=${ledgerModes.DOWNSTREAM_MUTATIONS}; WOO=${ledgerModes.WOO_LEDGER_MODE}; QBO=${ledgerModes.QBO_LEDGER_MODE}; CLOVER=${ledgerModes.CLOVER_LEDGER_MODE}`,
     },
+    {
+      id: "qbo_sync",
+      label: "QBO sync status (read-only)",
+      status:
+        syncStatuses.qbo.state === "critical"
+          ? "fail"
+          : syncStatuses.qbo.state === "unknown"
+            ? "skip"
+            : "pass",
+      detail: syncStatuses.qbo.detail,
+    },
+    {
+      id: "katana_sync",
+      label: "Katana sync status (read-only)",
+      status:
+        syncStatuses.katana.state === "critical"
+          ? "fail"
+          : syncStatuses.katana.state === "unknown"
+            ? "skip"
+            : syncStatuses.katana.state === "degraded"
+              ? "fail"
+              : "pass",
+      detail: syncStatuses.katana.detail,
+    },
   ];
+
+  const overallPass = overallFromSteps(steps);
+  const preflightReadiness = buildLaunchPreflightReadiness({
+    storeUrl: targetStoreUrl,
+    storeEnvironment: wooTargetEnvironment,
+    webhookConfigured: secretConfigured && pathOk,
+    webhookReachable: reach.reachable,
+    webhookDetail: reach.detail,
+    ledgerModes,
+    qboSync: syncStatuses.qbo,
+    katanaSync: syncStatuses.katana,
+    connectionOverallPass: overallPass,
+  });
 
   return {
     checkedAt,
@@ -404,7 +581,8 @@ export async function runHubConnectionCheck(options?: {
     ledgerModes,
     badge,
     steps,
-    overallPass: overallFromSteps(steps),
+    overallPass,
+    preflightReadiness,
   };
 }
 

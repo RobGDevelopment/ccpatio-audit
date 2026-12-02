@@ -15,7 +15,7 @@
 | **Catalog** | Products · Finishes & Add-Ons · Needs Review | Product curation, finishes, variation add/remove | Staging push, DLQ retry, shipping testers |
 | **3D & Studio** | Upload Studio · Swatch Queue | Step 1 upload-type selector (Swatch / New Product / New Add-On / 3D Model), CAD dual approval, swatch crop certify | Editing order fulfillment or QBO |
 | **Orders & Fulfillment** | *(none — dedicated shell)* | Opening **Live Orders** or **Order Desk** only | Changing products, prices, or swatches |
-| **Sync & Health** (System Tools) | WooCommerce Sync · Stack & Ledger Health | Woo probe, connection/webhook/SSOT check, tagged `TEST-SMOKE` dry-run, staging push, DLQ, stack lamps, GAAP seed | Daily product curation |
+| **Sync & Health** (System Tools) | WooCommerce Sync · Stack & Ledger Health | Woo probe, pre-flight readiness (store/webhook/QBO/Katana + mode badges), connection/SSOT check, tagged `TEST-SMOKE` dry-run, staging push, DLQ, stack lamps, GAAP seed | Daily product curation |
 
 ---
 

@@ -4889,13 +4889,16 @@ export async function loadOrderLedgerPipelineStatuses(
     const { buildOrderLedgerPipelineView } = await import(
       "@/app/embed/orders/OrderLedgerStatusStrip"
     );
+    const { loadTestOrderFlagsByWooIds } = await import(
+      "@/server/woocommerce/test-order-markers"
+    );
 
     const postingAllowed = canPostToQbo("woo");
     const wooLedgerMode = getLedgerMode("woo");
     const qboLedgerMode = getLedgerMode("qbo");
     const db = getDb();
 
-    const [mirrors, sagas, quarantine] = await Promise.all([
+    const [mirrors, sagas, quarantine, testOrderFlags] = await Promise.all([
       db
         .select({
           woo_order_id: ecommerce_order_mirrors.woo_order_id,
@@ -4939,6 +4942,7 @@ export async function loadOrderLedgerPipelineStatuses(
             ]),
           ),
         ),
+      loadTestOrderFlagsByWooIds(ids).catch(() => new Map()),
     ]);
 
     const mirrorById = new Map(mirrors.map((m) => [m.woo_order_id, m]));
@@ -4970,6 +4974,7 @@ export async function loadOrderLedgerPipelineStatuses(
             (n) => typeof n === "number" && Number.isFinite(n),
           )
         : [];
+      const testFlag = testOrderFlags.get(wooOrderId);
       byOrderId[wooOrderId] = buildOrderLedgerPipelineView({
         wooOrderId,
         correlationKey: mirror?.correlation_key ?? wooOrderId,
@@ -4987,6 +4992,8 @@ export async function loadOrderLedgerPipelineStatuses(
         wooLedgerMode,
         qboLedgerMode,
         embedQuery: opts?.embedQuery,
+        isTestOrder: testFlag?.isTestOrder === true,
+        testOrderBadge: testFlag?.badgeLabel ?? null,
       });
     }
     return { ok: true, byOrderId };

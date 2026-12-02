@@ -66,6 +66,12 @@ import {
   hydrateWooConnectionFromDb,
   normalizeWooHostname,
 } from "@/server/woocommerce/woo-credentials-store";
+import {
+  detectTestOrderMarkers,
+  recordTestOrderAuditOnce,
+  WOO_TEST_ORDER_EVENT_FIELD,
+  type TestOrderDetection,
+} from "@/server/woocommerce/test-order-markers";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -125,6 +131,54 @@ async function markAudit(
   } catch (error) {
     logRoute("error", "woo-audit-mark-failed", { orderId, status, error: errorText(error) });
   }
+}
+
+/**
+ * Surface test-order markers in portal_audit_log once per Woo order.
+ * Never skips signature / SKU resolution — call after parse, best-effort on write failure.
+ */
+async function noteTestOrderIfMarked(input: {
+  orderId: string;
+  detection: TestOrderDetection;
+  topic: string;
+  deliveryKey: string;
+  orderClass: string;
+}): Promise<{ noted: boolean; created: boolean }> {
+  if (!input.detection.isTestOrder) return { noted: false, created: false };
+  try {
+    const result = await recordTestOrderAuditOnce({
+      wooOrderId: input.orderId,
+      detection: input.detection,
+      topic: input.topic,
+      deliveryKey: input.deliveryKey,
+      orderClass: input.orderClass,
+    });
+    logRoute("log", "woo-test-order-marked", {
+      orderId: input.orderId,
+      created: result.created,
+      markers: input.detection.markers.map((m) => m.label),
+    });
+    return { noted: true, created: result.created };
+  } catch (error) {
+    logRoute("error", "woo-test-order-audit-failed", {
+      orderId: input.orderId,
+      error: errorText(error),
+    });
+    return { noted: false, created: false };
+  }
+}
+
+/** Only attach test-order fields when marked — keeps non-test response contracts stable. */
+function testOrderResponseFields(
+  detection: TestOrderDetection,
+  note: { created: boolean },
+): Record<string, unknown> {
+  if (!detection.isTestOrder) return {};
+  return {
+    isTestOrder: true,
+    testOrderBadge: detection.badgeLabel,
+    testOrderAuditCreated: note.created,
+  };
 }
 
 /** Persist a `pending_review` quarantine row, alert once, and answer 202. */
@@ -232,6 +286,8 @@ export async function POST(req: Request) {
   const order = parsed.data;
   const orderId = String(order.id);
   const orderClass = classifyWooOrder(order);
+  // Marker detection never skips HMAC (already verified) or SKU/floor resolution below.
+  const testOrder = detectTestOrderMarkers(order);
 
   // A cancelled/refunded/failed order whose saga already exists was paid at some point, even if
   // the payload no longer says so. That is a human case, never an automatic Katana delete.
@@ -265,6 +321,14 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "persistence_failed" }, { status: 500 });
   }
 
+  const testOrderNote = await noteTestOrderIfMarked({
+    orderId,
+    detection: testOrder,
+    topic,
+    deliveryKey,
+    orderClass,
+  });
+
   if (terminalAfterPaid) {
     if (audit === "inserted") {
       await alertBestEffort({
@@ -275,11 +339,26 @@ export async function POST(req: Request) {
         resolutionPath: resolutionPathFor(orderId),
       });
     }
-    return NextResponse.json({ accepted: true, needsHuman: true }, { status: 200 });
+    return NextResponse.json(
+      {
+        accepted: true,
+        needsHuman: true,
+        ...testOrderResponseFields(testOrder, testOrderNote),
+      },
+      { status: 200 },
+    );
   }
 
   if (orderClass === "terminal_unpaid") {
-    return NextResponse.json({ accepted: true, ignored: true, reason: "terminal_unpaid" }, { status: 200 });
+    return NextResponse.json(
+      {
+        accepted: true,
+        ignored: true,
+        reason: "terminal_unpaid",
+        ...testOrderResponseFields(testOrder, testOrderNote),
+      },
+      { status: 200 },
+    );
   }
 
   if (orderClass === "awaiting_payment") {
@@ -295,7 +374,14 @@ export async function POST(req: Request) {
     if (!early.ok) {
       return quarantineInvalid({ externalId: orderId, rawPayload: order, issues: early.issues });
     }
-    return NextResponse.json({ accepted: true, awaiting_payment: true }, { status: 200 });
+    return NextResponse.json(
+      {
+        accepted: true,
+        awaiting_payment: true,
+        ...testOrderResponseFields(testOrder, testOrderNote),
+      },
+      { status: 200 },
+    );
   }
 
   // ---- Paid ------------------------------------------------------------------------------
@@ -321,7 +407,14 @@ export async function POST(req: Request) {
       "processed",
       `Order ${orderId}: no manufacturing change since the paid delivery; acknowledged.`,
     );
-    return NextResponse.json({ accepted: true, unchanged: true }, { status: 200 });
+    return NextResponse.json(
+      {
+        accepted: true,
+        unchanged: true,
+        ...testOrderResponseFields(testOrder, testOrderNote),
+      },
+      { status: 200 },
+    );
   }
 
   if (decision.kind === "edited") {
@@ -356,7 +449,12 @@ export async function POST(req: Request) {
     }
     await markAudit(deliveryKey, orderId, "processed", `Order ${orderId}: post-payment edit quarantined.`);
     return NextResponse.json(
-      { accepted: true, quarantined: true, reason: "post_payment_edit" },
+      {
+        accepted: true,
+        quarantined: true,
+        reason: "post_payment_edit",
+        ...testOrderResponseFields(testOrder, testOrderNote),
+      },
       { status: 202 },
     );
   }
@@ -408,6 +506,14 @@ export async function POST(req: Request) {
         [WOO_DELIVERY_KEY_FIELD]: deliveryKey,
         _ccpatio_taxjar: taxjarTelemetry,
         _ccpatio_qbo_tax_passthrough: qboTaxPassthrough,
+        [WOO_TEST_ORDER_EVENT_FIELD]: testOrder.isTestOrder
+          ? {
+              isTestOrder: true,
+              badgeLabel: testOrder.badgeLabel,
+              markers: testOrder.markers,
+              auditCreated: testOrderNote.created,
+            }
+          : { isTestOrder: false },
       },
     });
   } catch (error) {
@@ -439,7 +545,12 @@ export async function POST(req: Request) {
   }
 
   return NextResponse.json(
-    { accepted: true, orderId: order.id, pipelineMode: getOrderPipelineMode() },
+    {
+      accepted: true,
+      orderId: order.id,
+      pipelineMode: getOrderPipelineMode(),
+      ...testOrderResponseFields(testOrder, testOrderNote),
+    },
     { status: 202 },
   );
 }

@@ -102,6 +102,7 @@ export type PortalActionType =
   | "cad_katana_digests_recorded"
   | "hub_connection_check_run"
   | "hub_test_order_check_run"
+  | "woo_test_order_detected"
   | "audit_undo_executed"
   | "audit_batch_undo_executed";
 
@@ -114,6 +115,7 @@ export type PortalEntityType =
   | "woo_credentials"
   | "partner_access"
   | "hub_health"
+  | "woo_order"
   | "audit";
 
 export type PortalAuditActor = {

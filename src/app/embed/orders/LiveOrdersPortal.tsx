@@ -370,6 +370,15 @@ export function LiveOrdersPortal({
                             Staged for QBO
                           </span>
                         ) : null}
+                        {pipelines[order.wooOrderId]?.isTestOrder ? (
+                          <span
+                            data-testid="list-test-order-badge"
+                            className="rounded-full bg-rose-100 px-2 py-0.5 text-[11px] font-semibold tracking-wide text-rose-950 uppercase"
+                          >
+                            {pipelines[order.wooOrderId]?.testOrderBadge ??
+                              "TEST ORDER — DO NOT BUILD"}
+                          </span>
+                        ) : null}
                       </div>
                     </button>
                   </li>

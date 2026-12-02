@@ -25,8 +25,10 @@ const h = vi.hoisted(() => ({
   sagaGet: vi.fn(),
   quarantineOnce: vi.fn(),
   resolvePending: vi.fn(),
+  recordTestOrder: vi.fn(),
   log: null as unknown as ReturnType<typeof import("./helpers/woo-fakes").makeIncomingLogFake>,
   hub: null as unknown as ReturnType<typeof import("./helpers/woo-fakes").makeHub>,
+  testOrderAuditIds: new Map<string, string>(),
 }));
 
 vi.mock("@/inngest/client", () => ({ inngest: { send: h.send } }));
@@ -53,6 +55,13 @@ vi.mock("@/server/woocommerce/sku-resolver", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/server/woocommerce/sku-resolver")>()),
   hubResolveDeps: () => h.hub,
 }));
+vi.mock("@/server/woocommerce/test-order-markers", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/server/woocommerce/test-order-markers")>();
+  return {
+    ...actual,
+    recordTestOrderAuditOnce: h.recordTestOrder,
+  };
+});
 
 import { POST } from "@/app/api/webhooks/woocommerce/route";
 import { wooBaselineKey } from "@/server/woocommerce/paid-baseline";
@@ -82,6 +91,7 @@ beforeEach(() => {
   h.calls.length = 0;
   h.log = makeIncomingLogFake();
   h.hub = makeHub();
+  h.testOrderAuditIds.clear();
   h.send.mockReset().mockResolvedValue({ ids: ["x"] });
   h.alert.mockReset().mockImplementation(async () => {
     h.calls.push("alert");
@@ -93,6 +103,17 @@ beforeEach(() => {
     return "inserted";
   });
   h.resolvePending.mockReset().mockResolvedValue(0);
+  h.recordTestOrder.mockReset().mockImplementation(async (input: {
+    wooOrderId: string | number;
+  }) => {
+    const key = String(input.wooOrderId);
+    const existing = h.testOrderAuditIds.get(key);
+    if (existing) return { id: existing, created: false };
+    const id = `audit-${key}-${h.testOrderAuditIds.size + 1}`;
+    h.testOrderAuditIds.set(key, id);
+    h.calls.push("test-order-audit");
+    return { id, created: true };
+  });
   vi.stubEnv("WOOCOMMERCE_WEBHOOK_SECRET", SECRET);
   vi.stubEnv("ORDER_PIPELINE_MODE", "");
   vi.spyOn(console, "error").mockImplementation(() => undefined);
@@ -375,7 +396,10 @@ describe("POST /api/webhooks/woocommerce", () => {
     for (const status of ["pending", "on-hold", "checkout-draft"]) {
       const res = await post(wooOrder({ status, date_paid: null }));
       expect(res.status).toBe(200);
-      expect(await res.json()).toEqual({ accepted: true, awaiting_payment: true });
+      expect(await res.json()).toEqual({
+        accepted: true,
+        awaiting_payment: true,
+      });
     }
     expect(h.send).not.toHaveBeenCalled();
   });
@@ -399,7 +423,11 @@ describe("POST /api/webhooks/woocommerce", () => {
   it("paid: sends woo.order.validated with id woo:order:<id>:paid, pins the baseline, resolves old review rows", async () => {
     const res = await post(wooOrder());
     expect(res.status).toBe(202);
-    expect(await res.json()).toEqual({ accepted: true, orderId: 1042, pipelineMode: "log" });
+    expect(await res.json()).toEqual({
+      accepted: true,
+      orderId: 1042,
+      pipelineMode: "log",
+    });
 
     expect(h.send).toHaveBeenCalledTimes(1);
     const sent = h.send.mock.calls[0]![0] as { id: string; name: string; data: Record<string, unknown> };
@@ -424,7 +452,10 @@ describe("POST /api/webhooks/woocommerce", () => {
     await post(wooOrder(), { topic: "order.created", delivery: "d-a" });
     const res = await post(wooOrder({ status: "completed" }), { topic: "order.updated", delivery: "d-b" });
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ accepted: true, unchanged: true });
+    expect(await res.json()).toEqual({
+      accepted: true,
+      unchanged: true,
+    });
     expect(h.send).toHaveBeenCalledTimes(1);
     expect(h.log.rows.get("woo-delivery:d-b")?.status).toBe("processed");
   });
@@ -526,5 +557,56 @@ describe("POST /api/webhooks/woocommerce", () => {
     h.alert.mockResolvedValue({ ok: false, error: "no OH_CRAP_ADMIN_EMAIL" });
     const res = await post(wooOrder({ line_items: [wooLine({ sku: "NOT-A-SKU" })] }));
     expect(res.status).toBe(202);
+  });
+
+  describe("test-order markers + idempotent audit", () => {
+    it("detects TEST-SMOKE / DO NOT BUILD without skipping signature or SKU resolve", async () => {
+      const res = await post(
+        wooOrder({
+          customer_note: "TEST-SMOKE-20261202010000 — TEST ORDER - DO NOT BUILD",
+        }),
+      );
+      expect(res.status).toBe(202);
+      const body = await res.json();
+      expect(body.isTestOrder).toBe(true);
+      expect(body.testOrderBadge).toMatch(/DO NOT BUILD/i);
+      expect(body.testOrderAuditCreated).toBe(true);
+      expect(h.recordTestOrder).toHaveBeenCalledTimes(1);
+      expect(h.send).toHaveBeenCalledTimes(1);
+      const eventData = h.send.mock.calls[0]![0].data as Record<string, unknown>;
+      expect(eventData._ccpatio_test_order).toMatchObject({ isTestOrder: true });
+    });
+
+    it("rapid order.created / order.updated retries do not duplicate portal_audit_log rows", async () => {
+      const order = wooOrder({
+        customer_note: "DO NOT BUILD — operator smoke",
+      });
+      const first = await post(order, { topic: "order.created", delivery: "d-created" });
+      // Same fingerprint → unchanged acknowledgements (no second manufacturing enqueue).
+      const second = await post(order, { topic: "order.updated", delivery: "d-updated" });
+      const third = await post(order, { topic: "order.updated", delivery: "d-retry" });
+
+      expect(first.status).toBe(202);
+      expect(second.status).toBe(200);
+      expect(third.status).toBe(200);
+
+      expect(h.recordTestOrder).toHaveBeenCalledTimes(3);
+      expect(h.testOrderAuditIds.size).toBe(1);
+      expect((await first.json()).testOrderAuditCreated).toBe(true);
+      expect((await second.json()).testOrderAuditCreated).toBe(false);
+      expect((await third.json()).testOrderAuditCreated).toBe(false);
+      // Paid work enqueued once; later deliveries are unchanged acknowledgements.
+      expect(h.send).toHaveBeenCalledTimes(1);
+    });
+
+    it("401 invalid_signature still wins before any test-order audit write", async () => {
+      const res = await post(
+        wooOrder({ customer_note: "DO NOT BUILD" }),
+        { signature: "not-a-valid-signature============" },
+      );
+      expect(res.status).toBe(401);
+      expect(h.recordTestOrder).not.toHaveBeenCalled();
+      expect(h.send).not.toHaveBeenCalled();
+    });
   });
 });

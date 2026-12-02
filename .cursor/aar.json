@@ -1,56 +1,44 @@
 {
-  "phase_id": "adaptive-studio-redesign-and-build-plan",
+  "phase_id": "launch-test-readiness-and-test-order-guardrails",
   "base_ref": "HEAD",
-  "blast_radius": 19,
+  "blast_radius": 18,
   "counts": {
-    "files": 19,
-    "tracked": 14,
-    "untracked": 5,
-    "insertions": 254,
-    "deletions": 219
+    "files": 18,
+    "tracked": 15,
+    "untracked": 3,
+    "insertions": 668,
+    "deletions": 117
   },
   "files": [
     {
       "status": "??",
-      "path": "src/app/embed/admin/master-catalog/ecommerce/StudioGuideModal.tsx",
+      "path": "src/server/woocommerce/test-order-markers.ts",
       "insertions": 0,
       "deletions": 0
     },
     {
       "status": "??",
-      "path": "src/app/embed/admin/master-catalog/ecommerce/StudioUploadShell.tsx",
+      "path": "tests/e2e/launch-test-readiness-and-test-order-guardrails.spec.ts",
       "insertions": 0,
       "deletions": 0
     },
     {
       "status": "??",
-      "path": "src/server/ecommerce/studio-upload-types.ts",
-      "insertions": 0,
-      "deletions": 0
-    },
-    {
-      "status": "??",
-      "path": "tests/adaptive-studio-redesign-and-build-plan.test.ts",
-      "insertions": 0,
-      "deletions": 0
-    },
-    {
-      "status": "??",
-      "path": "tests/e2e/adaptive-studio-redesign-and-build-plan.spec.ts",
+      "path": "tests/launch-test-readiness-and-test-order-guardrails.test.ts",
       "insertions": 0,
       "deletions": 0
     },
     {
       "status": "M",
       "path": ".cursor/phase.lock",
-      "insertions": 19,
-      "deletions": 12
+      "insertions": 17,
+      "deletions": 18
     },
     {
       "status": "M",
       "path": "BUILD_PLAN.md",
-      "insertions": 58,
-      "deletions": 18
+      "insertions": 38,
+      "deletions": 63
     },
     {
       "status": "M",
@@ -61,77 +49,81 @@
     {
       "status": "M",
       "path": "docs/cad_3d_bom_build_plan.md",
-      "insertions": 9,
+      "insertions": 7,
       "deletions": 0
     },
     {
       "status": "M",
       "path": "docs/sop/OPS_WORKSPACE_VIEWS.md",
-      "insertions": 13,
+      "insertions": 1,
       "deletions": 1
     },
     {
       "status": "M",
-      "path": "src/app/embed/admin/master-catalog/ecommerce/CadIntakeStudio.tsx",
-      "insertions": 91,
-      "deletions": 45
-    },
-    {
-      "status": "M",
-      "path": "src/app/embed/admin/master-catalog/ecommerce/EcommerceCertificationPortal.tsx",
-      "insertions": 8,
+      "path": "docs/sop/TEST_ORDER_PLAYBOOK.md",
+      "insertions": 15,
       "deletions": 9
     },
     {
       "status": "M",
-      "path": "src/app/embed/admin/master-catalog/ecommerce/IntakeMediaStudio.tsx",
-      "insertions": 20,
-      "deletions": 98
+      "path": "src/app/api/webhooks/woocommerce/route.ts",
+      "insertions": 117,
+      "deletions": 6
     },
     {
       "status": "M",
-      "path": "src/server/ecommerce/two-tab-portal.ts",
-      "insertions": 3,
-      "deletions": 3
+      "path": "src/app/embed/admin/master-catalog/actions.ts",
+      "insertions": 8,
+      "deletions": 1
     },
     {
       "status": "M",
-      "path": "tests/e2e/contrast-instant-ui-and-clean-media.spec.ts",
+      "path": "src/app/embed/admin/master-catalog/ecommerce/EcommerceCertificationPortal.tsx",
+      "insertions": 146,
+      "deletions": 1
+    },
+    {
+      "status": "M",
+      "path": "src/app/embed/orders/LiveOrdersPortal.tsx",
+      "insertions": 9,
+      "deletions": 0
+    },
+    {
+      "status": "M",
+      "path": "src/app/embed/orders/OrderLedgerStatusStrip.tsx",
+      "insertions": 37,
+      "deletions": 11
+    },
+    {
+      "status": "M",
+      "path": "src/server/ecommerce/hub-connection-test-order-check.ts",
+      "insertions": 179,
+      "deletions": 1
+    },
+    {
+      "status": "M",
+      "path": "src/server/ecommerce/portal-audit-log.ts",
       "insertions": 2,
       "deletions": 0
     },
     {
       "status": "M",
-      "path": "tests/e2e/ecommerce-two-tab.spec.ts",
-      "insertions": 2,
-      "deletions": 1
+      "path": "tests/hub-no-code-connection-and-test-order-check.test.ts",
+      "insertions": 4,
+      "deletions": 0
     },
     {
       "status": "M",
-      "path": "tests/e2e/portal-nav-hierarchy-and-3d-studio-restructure.spec.ts",
-      "insertions": 10,
-      "deletions": 4
-    },
-    {
-      "status": "M",
-      "path": "tests/intake-media-certification-studio.test.ts",
-      "insertions": 7,
-      "deletions": 4
-    },
-    {
-      "status": "M",
-      "path": "tests/portal-nav-hierarchy-and-3d-studio-restructure.test.ts",
-      "insertions": 9,
-      "deletions": 21
+      "path": "tests/woo-webhook-route.test.ts",
+      "insertions": 85,
+      "deletions": 3
     }
   ],
   "untracked": [
-    "src/app/embed/admin/master-catalog/ecommerce/StudioGuideModal.tsx",
-    "src/app/embed/admin/master-catalog/ecommerce/StudioUploadShell.tsx",
-    "src/server/ecommerce/studio-upload-types.ts",
-    "tests/adaptive-studio-redesign-and-build-plan.test.ts",
-    "tests/e2e/adaptive-studio-redesign-and-build-plan.spec.ts"
+    "src/server/woocommerce/test-order-markers.ts",
+    "tests/e2e/launch-test-readiness-and-test-order-guardrails.spec.ts",
+    "tests/launch-test-readiness-and-test-order-guardrails.test.ts"
   ],
-  "file_list_sha256": "3f5f0bfed4fb825f73a4784f33bae2aa6c5498a90865ef1010449f89430b1a57",
+  "file_list_sha256": "ad75ec19ec3633dd7ef2a40f3863fb101f2f0f95b64a157eabb0d8ce5821552f",
   "notes": ""
 }

@@ -33,6 +33,9 @@ export type OrderLedgerPipelineView = {
   retryModeLabel: string;
   summary: string;
   liveOrdersHref: string;
+  /** Launch prep: TEST-SMOKE / DO NOT BUILD markers from Woo ingress audit. */
+  isTestOrder?: boolean;
+  testOrderBadge?: string | null;
 };
 
 const LANE_LABELS: Record<OrderLedgerLaneKey, string> = {
@@ -125,6 +128,8 @@ export function buildOrderLedgerPipelineView(input: {
   wooLedgerMode: "log" | "live";
   qboLedgerMode: "log" | "live";
   embedQuery?: string;
+  isTestOrder?: boolean;
+  testOrderBadge?: string | null;
 }): OrderLedgerPipelineView {
   const wooOrderId = String(input.wooOrderId);
   const correlationKey = (input.correlationKey ?? wooOrderId).trim() || wooOrderId;
@@ -222,8 +227,16 @@ export function buildOrderLedgerPipelineView(input: {
     qboLedgerMode: input.qboLedgerMode,
   });
 
+  const isTestOrder = input.isTestOrder === true;
+  const testOrderBadge = isTestOrder
+    ? (input.testOrderBadge?.trim() || "TEST ORDER — DO NOT BUILD")
+    : null;
+
   let summary: string;
-  if (held) {
+  if (isTestOrder) {
+    summary =
+      "TEST ORDER detected (TEST-SMOKE / DO NOT BUILD). Void or refund across WooCommerce, Katana, and QBO — do not manufacture.";
+  } else if (held) {
     summary =
       "Order is held in quarantine. Fix the SKU/finish issue, then replay from Sync & Health (pre-flight required).";
   } else if (sagaStatus === "SAGA_FAILED_REQUIRES_MANUAL_INTERVENTION") {
@@ -271,6 +284,8 @@ export function buildOrderLedgerPipelineView(input: {
     retryModeLabel,
     summary,
     liveOrdersHref: `/embed/orders?${qs.toString()}`,
+    isTestOrder,
+    testOrderBadge,
   };
 }
 
@@ -307,6 +322,7 @@ export function OrderLedgerStatusStrip({
       data-woo-order-id={pipeline.wooOrderId}
       data-saga-status={pipeline.sagaStatus ?? ""}
       data-can-post-to-qbo={pipeline.canPostToQbo ? "true" : "false"}
+      data-is-test-order={pipeline.isTestOrder ? "true" : "false"}
       className={
         compact
           ? "rounded-xl border border-slate-200 bg-white px-3 py-2.5"
@@ -324,16 +340,26 @@ export function OrderLedgerStatusStrip({
             {pipeline.ecommerceStageLabel ? ` · ${pipeline.ecommerceStageLabel}` : ""}
           </p>
         </div>
-        <p
-          data-testid="order-ledger-retry-mode"
-          className={`rounded-full px-2.5 py-1 text-[11px] font-medium ${
-            pipeline.canPostToQbo
-              ? "bg-emerald-100 text-emerald-900"
-              : "bg-amber-100 text-amber-950"
-          }`}
-        >
-          {pipeline.canPostToQbo ? "Retry → live QBO" : "Retry → dry-run / log"}
-        </p>
+        <div className="flex flex-wrap items-center gap-2">
+          {pipeline.isTestOrder ? (
+            <span
+              data-testid="order-ledger-test-order-badge"
+              className="rounded-full bg-rose-100 px-2.5 py-1 text-[11px] font-semibold tracking-wide text-rose-950 uppercase"
+            >
+              {pipeline.testOrderBadge ?? "TEST ORDER — DO NOT BUILD"}
+            </span>
+          ) : null}
+          <p
+            data-testid="order-ledger-retry-mode"
+            className={`rounded-full px-2.5 py-1 text-[11px] font-medium ${
+              pipeline.canPostToQbo
+                ? "bg-emerald-100 text-emerald-900"
+                : "bg-amber-100 text-amber-950"
+            }`}
+          >
+            {pipeline.canPostToQbo ? "Retry → live QBO" : "Retry → dry-run / log"}
+          </p>
+        </div>
       </div>
 
       <ol

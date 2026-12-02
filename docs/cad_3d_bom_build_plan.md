@@ -83,6 +83,13 @@ Every phase and pull request in `C:\Workspace\ccpatio-audit` must uphold these r
 - **Hierarchy preserved:** Top workspace bar unchanged; studio3d sub-tabs labeled Upload Studio / Swatch Queue.
 - **Verification:** Vitest + Playwright for selector, conditional visibility, guide modal, no inline howto cards; `tsc`, `qa:schema-drift`, `qa:lifecycle`, QCA `CERTIFIED`.
 
+### Phase F — `launch-test-readiness-and-test-order-guardrails` (pre-launch smoke)
+- **Test-order marker recognition:** Detect `TEST-SMOKE-…`, `TEST ORDER - DO NOT BUILD`, and `DO NOT BUILD` in Woo order/customer/note/meta fields during webhook intake without skipping HMAC or SKU/floor resolution.
+- **Audit + badge:** Idempotent `portal_audit_log` (`woo_test_order_detected`, one row per Woo order id) plus Live Orders / ledger-strip **TEST ORDER — DO NOT BUILD** badge so operators can void/refund across Woo · Katana · QBO.
+- **Pre-flight readiness:** Sync & Health Connection card shows store URL, webhook config, QBO/Katana sync, and ledger/mutation mode badges without mutating any flags.
+- **Guardrails preserved:** No `drizzle-kit push`, no silent `DOWNSTREAM_MUTATIONS` / `*_LEDGER_MODE` flips, Hub SSOT floors intact, CAD/3D/BOM remains a toggleable add-on.
+- **Verification:** Vitest + Playwright + `tsc` + `qa:schema-drift` + `qa:lifecycle` + QCA `CERTIFIED`.
+
 ---
 
 ## 3. Mandatory Verification & Certification Gate Per Phase

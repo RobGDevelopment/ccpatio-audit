@@ -155,6 +155,8 @@ describe("hub-no-code-connection-and-test-order-check", () => {
     expect(portal).toContain('data-testid="hub-run-test-order-check-btn"');
     expect(portal).toContain('data-testid="hub-test-order-target-url"');
     expect(portal).toContain('data-testid="hub-test-order-ledger-badge"');
+    expect(portal).toContain('data-testid="hub-preflight-readiness"');
+    expect(portal).toContain('data-testid="hub-preflight-mode-badges"');
     expect(portal).toContain("runHubConnectionCheckAction");
     expect(portal).toContain("runTaggedTestOrderCheckAction");
     expect(portal).not.toMatch(/process\.env\.(DOWNSTREAM_MUTATIONS|WOO_LEDGER_MODE)\s*=/);
@@ -176,6 +178,7 @@ describe("hub-no-code-connection-and-test-order-check", () => {
     expect(core).toContain("2880");
     expect(core).toContain("3875");
     expect(core).toContain("FIN-BRV-ARM-SOF-72X34");
+    expect(core).toContain("buildLaunchPreflightReadiness");
     expect(core).not.toMatch(/process\.env\.(DOWNSTREAM_MUTATIONS|WOO_LEDGER_MODE)\s*=/);
 
     const orders = read(
@@ -186,5 +189,6 @@ describe("hub-no-code-connection-and-test-order-check", () => {
     const sop = read("docs/sop/TEST_ORDER_PLAYBOOK.md");
     expect(sop).toContain("Run Connection Check");
     expect(sop).toContain("TEST-SMOKE");
+    expect(sop).toContain("DO NOT BUILD");
   });
 });

@@ -110,6 +110,7 @@ import {
 import type {
   ChecklistStep,
   HubConnectionCheckResult,
+  LaunchPreflightReadiness,
   TaggedTestOrderCheckResult,
 } from "@/server/ecommerce/hub-connection-test-order-check";
 import {
@@ -3219,7 +3220,9 @@ export default function EcommerceCertificationPortal({
                   <p className="mt-1 max-w-2xl text-xs text-slate-700">
                     Admin/operator only. Read-only store + webhook + SSOT floor check, then an optional
                     tagged <code className="font-mono text-[11px]">TEST-SMOKE-…</code> dry-run that never
-                    posts unpaid orders to live QBO or flips ledger modes.
+                    posts unpaid orders to live QBO or flips ledger modes. Pre-flight readiness never
+                    mutates <code className="font-mono text-[11px]">DOWNSTREAM_MUTATIONS</code> or
+                    ledger modes.
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
@@ -3249,6 +3252,148 @@ export default function EcommerceCertificationPortal({
                   </span>
                 </div>
               </div>
+
+              {(() => {
+                const readiness: LaunchPreflightReadiness | null =
+                  connectionCheckResult?.preflightReadiness ?? null;
+                const ledger =
+                  readiness?.ledgerModes ??
+                  connectionCheckResult?.ledgerModes ??
+                  testOrderCheckResult?.ledgerModesAfter ??
+                  null;
+                const modeBadges = readiness?.modeBadges ??
+                  (ledger
+                    ? [
+                        {
+                          id: "downstream",
+                          label: "DOWNSTREAM_MUTATIONS",
+                          value: ledger.DOWNSTREAM_MUTATIONS,
+                        },
+                        {
+                          id: "woo",
+                          label: "WOO_LEDGER_MODE",
+                          value: ledger.WOO_LEDGER_MODE,
+                        },
+                        {
+                          id: "qbo",
+                          label: "QBO_LEDGER_MODE",
+                          value: ledger.QBO_LEDGER_MODE,
+                        },
+                        {
+                          id: "clover",
+                          label: "CLOVER_LEDGER_MODE",
+                          value: ledger.CLOVER_LEDGER_MODE,
+                        },
+                      ]
+                    : [
+                        { id: "downstream", label: "DOWNSTREAM_MUTATIONS", value: "unset" },
+                        { id: "woo", label: "WOO_LEDGER_MODE", value: "log" },
+                        { id: "qbo", label: "QBO_LEDGER_MODE", value: "log" },
+                        { id: "clover", label: "CLOVER_LEDGER_MODE", value: "log" },
+                      ]);
+                const storeUrl =
+                  readiness?.storeUrl ||
+                  connectionCheckResult?.targetStoreUrl ||
+                  testOrderCheckResult?.targetStoreUrl ||
+                  (wooProbe.state === "ok" ? `https://${wooProbe.host}` : null) ||
+                  wooUrlInput.trim() ||
+                  wooConnConfig?.baseUrl ||
+                  null;
+                return (
+                  <div
+                    className="mt-4 rounded-xl border border-slate-200 bg-slate-50/80 px-3 py-3"
+                    data-testid="hub-preflight-readiness"
+                    data-overall-ready={readiness?.overallReady ? "true" : "false"}
+                  >
+                    <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                      Pre-flight launch readiness{" "}
+                      <span className="font-normal normal-case text-slate-600">
+                        (read-only · no mode flips)
+                      </span>
+                    </p>
+                    <dl className="mt-2 grid gap-2 sm:grid-cols-2">
+                      <div>
+                        <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+                          Store URL
+                        </dt>
+                        <dd
+                          data-testid="hub-preflight-store-url"
+                          className="mt-0.5 font-mono text-xs font-semibold text-slate-800"
+                        >
+                          {storeUrl || "Store URL unset"}
+                        </dd>
+                      </div>
+                      <div>
+                        <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+                          Webhook config
+                        </dt>
+                        <dd
+                          data-testid="hub-preflight-webhook-status"
+                          className="mt-0.5 text-xs font-semibold text-slate-800"
+                        >
+                          {readiness
+                            ? readiness.webhookConfigured
+                              ? readiness.webhookReachable
+                                ? "Configured · reachable"
+                                : "Configured · reachability pending/fail"
+                              : "Not configured"
+                            : "Run Connection Check"}
+                        </dd>
+                      </div>
+                      <div>
+                        <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+                          QBO sync
+                        </dt>
+                        <dd
+                          data-testid="hub-preflight-qbo-status"
+                          className="mt-0.5 text-xs font-semibold text-slate-800"
+                          data-state={readiness?.qboSync.state ?? "unknown"}
+                        >
+                          {readiness
+                            ? `${readiness.qboSync.state} — ${readiness.qboSync.detail}`
+                            : "Run Connection Check"}
+                        </dd>
+                      </div>
+                      <div>
+                        <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+                          Katana sync
+                        </dt>
+                        <dd
+                          data-testid="hub-preflight-katana-status"
+                          className="mt-0.5 text-xs font-semibold text-slate-800"
+                          data-state={readiness?.katanaSync.state ?? "unknown"}
+                        >
+                          {readiness
+                            ? `${readiness.katanaSync.state} — ${readiness.katanaSync.detail}`
+                            : "Run Connection Check"}
+                        </dd>
+                      </div>
+                    </dl>
+                    <div
+                      className="mt-3 flex flex-wrap gap-1.5"
+                      data-testid="hub-preflight-mode-badges"
+                    >
+                      {modeBadges.map((badge) => (
+                        <span
+                          key={badge.id}
+                          data-testid={`hub-preflight-mode-${badge.id}`}
+                          className="rounded-full border border-slate-300 bg-white px-2 py-0.5 font-mono text-[10px] font-semibold text-slate-800"
+                        >
+                          {badge.label}={badge.value}
+                        </span>
+                      ))}
+                    </div>
+                    {readiness?.summary ? (
+                      <p
+                        data-testid="hub-preflight-summary"
+                        className="mt-2 text-[11px] leading-relaxed text-slate-600"
+                      >
+                        {readiness.summary}
+                      </p>
+                    ) : null}
+                  </div>
+                );
+              })()}
 
               <div className="mt-4 flex flex-wrap items-center gap-2">
                 <ActionGuideTooltip
