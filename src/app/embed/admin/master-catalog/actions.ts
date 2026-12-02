@@ -220,6 +220,10 @@ import {
   sanitizeReplayPortalError,
   sanitizeSyncPortalError,
 } from "@/server/ecommerce/portal-action-errors";
+import {
+  describeRosterLoadFailure,
+  type RosterLoadFailureCode,
+} from "@/server/ecommerce/roster-load-error";
 import { filterSwatchesBySurfaceProfile } from "@/server/ecommerce/storefront-swatches";
 import {
   isPartnerSession,
@@ -3388,6 +3392,32 @@ export async function getInitialEcommerceBundleAction(
     liveListings,
     phase2Listings,
   };
+}
+
+type InitialEcommerceBundle = Awaited<ReturnType<typeof getInitialEcommerceBundleAction>>;
+
+export type InitialEcommerceBundleResult =
+  | ({ ok: true } & InitialEcommerceBundle)
+  | { ok: false; code: RosterLoadFailureCode; error: string };
+
+/**
+ * Portal boot entry point for the roster. Same single-pass bundle as above, but
+ * a failure comes back as data the operator can read instead of a thrown error
+ * (which a production build redacts to "Minified React error #441").
+ * The raw error is logged at error level so it still shows up in Vercel logs.
+ */
+export async function loadInitialEcommerceBundleAction(
+  phase2Filter: "phase2_sow" | "hub_library" | "ready_to_promote" | "needs_fields" = "phase2_sow",
+  embedToken?: string | null,
+): Promise<InitialEcommerceBundleResult> {
+  try {
+    const bundle = await getInitialEcommerceBundleAction(phase2Filter, embedToken);
+    return { ok: true, ...bundle };
+  } catch (error: unknown) {
+    const failure = describeRosterLoadFailure(error);
+    console.error(`[master-catalog] roster load failed (${failure.code})`, error);
+    return { ok: false, code: failure.code, error: failure.error };
+  }
 }
 
 /** Promote a staging FIN/3P into Live E-Commerce (sync_to_woo=true, draft Woo until web visible). */

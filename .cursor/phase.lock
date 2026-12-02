@@ -1,27 +1,22 @@
 {
-  "phase_id": "cad-three-hash-lineage-and-stale-bom",
-  "phase": "cad-three-hash-lineage-and-stale-bom",
-  "status": "certified",
-  "base_ref": "633c126fc1b6daf4032f5184f98c3e4d3dcaade1",
-  "target_test": "npx vitest run tests/cad-three-hash-lineage-and-stale-bom.test.ts",
-  "expected_blast_radius": 15,
-  "mode": "edit",
+  "phase_id": "hotfix-roster-schema-drift-guard",
+  "intent": "Hotfix follow-up to the 2026-12-01 production outages caused by schema drift: migration 0079 reached only the local test DB, so finished_goods_catalog.back_height was missing on live and every roster load on /embed/admin/master-catalog returned 500 / React #441; migration 0080 was then deployed in code before it was applied to live. Add a read-only schema drift check (schema.ts vs information_schema) as a QA gate and a pre-deploy live check, return a structured operator-readable roster load error instead of the redacted React #441 text, and add a Playwright spec that fails (never skips) when the roster does not load or Retry does not recover. No schema changes, no price or mode-flag changes.",
   "allowed_files": [
     ".cursor/phase.lock",
     "BUILD_PLAN.md",
     "PROJECT_STATE.md",
-    "src/server/db/migrations/0080_cad_three_hash_lineage_and_bom_lines.sql",
-    "src/server/db/schema.ts",
-    "src/lib/cad/three-hash-lineage.ts",
-    "src/server/ecommerce/sketchup-filename-minter.ts",
-    "src/server/ecommerce/cad-staged-intake-pure.ts",
-    "src/server/ecommerce/cad-stale-bom.ts",
-    "src/server/ecommerce/remint-fin-sku-from-dims.ts",
-    "src/server/ecommerce/portal-audit-log.ts",
-    "src/app/embed/admin/master-catalog/ecommerce/cad-intake-actions.ts",
-    "src/app/embed/admin/master-catalog/ecommerce/CadIntakeStudio.tsx",
+    "package.json",
+    "scripts/qa/schema-drift-check.ts",
+    "src/server/db/schema-drift.ts",
+    "src/server/ecommerce/roster-load-error.ts",
     "src/app/embed/admin/master-catalog/actions.ts",
-    "tests/cad-three-hash-lineage-and-stale-bom.test.ts"
+    "src/app/embed/admin/master-catalog/MasterCatalogClient.tsx",
+    "tests/hotfix-roster-schema-drift-guard.test.ts",
+    "tests/e2e/master-catalog-roster-load.spec.ts"
   ],
-  "notes": "Phase B CERTIFIED: three-hash lineage (source/geometry/bom digests), flat cad_bom_lines (0080), per-SKU SHA scope, digest-bound BOM approval, stale-BOM on dimension edits without matching CAD. qa:lifecycle exit 0. No ledger mode flips."
+  "expected_blast_radius": 11,
+  "target_test": "npx vitest run tests/hotfix-roster-schema-drift-guard.test.ts",
+  "mode": "edit",
+  "base_ref": "HEAD",
+  "override_blast_cap": true
 }

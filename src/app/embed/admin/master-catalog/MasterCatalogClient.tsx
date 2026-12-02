@@ -24,6 +24,7 @@ import {
   getQuarantineQueue,
   getEcommerceRoster,
   getInitialEcommerceBundleAction,
+  loadInitialEcommerceBundleAction,
   getPhase1PortalRows,
   getLiveEcommerceRows,
   getPhase2PortalRows,
@@ -100,6 +101,7 @@ import {
   needsMiaSpotCheck,
   STOREFRONT_POLICY_BANNER,
 } from "@/server/ecommerce/two-tab-portal";
+import { rosterTransportErrorMessage } from "@/server/ecommerce/roster-load-error";
 import {
   PHASE1_PARENT_COUNT,
   PHASE1_PURCHASABLE_SKU_COUNT,
@@ -416,7 +418,7 @@ function MasterCatalogAdminInner({
     setEcommerceError(null);
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
-      const work = getInitialEcommerceBundleAction(phase2Filter, embedToken);
+      const work = loadInitialEcommerceBundleAction(phase2Filter, embedToken);
       const timeout = new Promise<null>((resolve) => {
         timer = setTimeout(() => resolve(null), 20_000);
       });
@@ -425,15 +427,21 @@ function MasterCatalogAdminInner({
         setEcommerceError("Timed out loading the E-Commerce roster (20s). Click Retry.");
         return;
       }
+      if (!res.ok) {
+        // Server-side failure, already logged there with the raw error.
+        console.error(`Failed to load E-Commerce roster (${res.code}):`, res.error);
+        setEcommerceError(`Could not load the E-Commerce roster: ${res.error}`);
+        return;
+      }
       setEcommerce(res.roster);
       setPhase1Listings(res.liveListings as Phase1Listing[]);
       setPhase2Listings(res.phase2Listings as Phase2Listing[]);
     } catch (err) {
+      // The call itself failed (network, HTTP 500, replaced deploy). Production
+      // redacts that message to a React error code, so never show it raw.
       console.error("Failed to load E-Commerce roster:", err);
       setEcommerceError(
-        err instanceof Error && err.message
-          ? `Could not load the E-Commerce roster: ${err.message}`
-          : "Could not load the E-Commerce roster. Click Retry.",
+        `Could not load the E-Commerce roster: ${rosterTransportErrorMessage(err)}`,
       );
     } finally {
       if (timer) clearTimeout(timer);
