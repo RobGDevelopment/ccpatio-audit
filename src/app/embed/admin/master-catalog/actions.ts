@@ -1399,6 +1399,31 @@ export async function updateListingInDrawer(
     // If salePrice is cleared, force saleEndsAt to null
     payload.saleEndsAt = null;
   }
+
+  const { HUB_SSOT_CANARY_SKU, HUB_SSOT_STEEL_FLOOR, HUB_SSOT_ALUMINUM_FLOOR } = await import(
+    "@/server/ecommerce/hub-connection-test-order-check"
+  );
+  const [floorGuardListing] = await db
+    .select({ sku: ecommerce_listings.global_sku })
+    .from(ecommerce_listings)
+    .where(eq(ecommerce_listings.id, id))
+    .limit(1);
+  if (floorGuardListing?.sku?.toUpperCase() === HUB_SSOT_CANARY_SKU) {
+    if (parsedPrice !== null && !Number.isNaN(parsedPrice) && parsedPrice < HUB_SSOT_STEEL_FLOOR) {
+      throw new Error(
+        `Cannot underfloor Hub SSOT steel for ${HUB_SSOT_CANARY_SKU} (floor $${HUB_SSOT_STEEL_FLOOR}).`,
+      );
+    }
+    if (
+      parsedAlumPrice !== null &&
+      !Number.isNaN(parsedAlumPrice) &&
+      parsedAlumPrice < HUB_SSOT_ALUMINUM_FLOOR
+    ) {
+      throw new Error(
+        `Cannot underfloor Hub SSOT aluminum for ${HUB_SSOT_CANARY_SKU} (floor $${HUB_SSOT_ALUMINUM_FLOOR}).`,
+      );
+    }
+  }
   
   const legacyNormal = payload.legacyBaseSku ? normalizeLegacySku(payload.legacyBaseSku) : ({ ok: true, value: null } as const);
   if (!legacyNormal.ok) throw new Error(legacyNormal.error);
@@ -3800,6 +3825,18 @@ export async function updateListingAluminumMsrp(
     .where(eq(ecommerce_listings.id, listingId))
     .limit(1);
   if (!listing) return { ok: false, error: "Listing not found." };
+  const { HUB_SSOT_CANARY_SKU, HUB_SSOT_ALUMINUM_FLOOR } = await import(
+    "@/server/ecommerce/hub-connection-test-order-check"
+  );
+  if (
+    listing.sku?.toUpperCase() === HUB_SSOT_CANARY_SKU &&
+    parsed < HUB_SSOT_ALUMINUM_FLOOR
+  ) {
+    return {
+      ok: false,
+      error: `Cannot underfloor Hub SSOT aluminum for ${HUB_SSOT_CANARY_SKU} (floor $${HUB_SSOT_ALUMINUM_FLOOR}).`,
+    };
+  }
   const attrs = {
     ...((listing.attributes as Record<string, unknown>) ?? {}),
     mia_price_locked: true,

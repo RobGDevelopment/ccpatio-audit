@@ -47,6 +47,7 @@ import {
   recalculateFreightFromBuildDimensions,
 } from "@/server/ecommerce/portal-merchandising";
 import { DropButton, uploadEmbedAsset } from "./SwatchesFinishesDrawer";
+import StagedMediaReplacePanel from "./StagedMediaReplacePanel";
 import KatanaMatchPicker from "./KatanaMatchPicker";
 import FullResImageLightbox from "./FullResImageLightbox";
 
@@ -341,7 +342,11 @@ export default function PortalProductDrawer({
     numericText(initialListing?.tableHeightIn),
   );
   const [naFields, setNaFields] = useState<string[]>(() => initialListing?.hubNaFields ?? []);
-  const [uploadBusy, setUploadBusy] = useState<"photo" | "glb" | "usdz" | null>(null);
+  const [uploadBusy, setUploadBusy] = useState<"glb" | "usdz" | null>(null);
+  const uploadAbortRef = useRef<AbortController | null>(null);
+  const [stagedPhotoReplace, setStagedPhotoReplace] = useState<{
+    initialFile: File | null;
+  } | null>(null);
   const [materialTags, setMaterialTags] = useState<Set<SlotKey>>(new Set());
   const [productLightboxUrl, setProductLightboxUrl] = useState<string | null>(null);
   const [customerDocs, setCustomerDocs] = useState<CustomerDocumentRecord[]>([]);
@@ -791,28 +796,54 @@ export default function PortalProductDrawer({
     onSaved?.();
   }
 
-  async function uploadMedia(kind: "photo" | "glb" | "usdz", file: File) {
+  function cancelMeshUpload() {
+    uploadAbortRef.current?.abort();
+    uploadAbortRef.current = null;
+    setUploadBusy(null);
+  }
+
+  async function uploadMesh(kind: "glb" | "usdz", file: File) {
     const targetSku = detail?.parentSku ?? view?.parentSku ?? sku;
     if (!targetSku) return;
+    uploadAbortRef.current?.abort();
+    const ac = new AbortController();
+    uploadAbortRef.current = ac;
     setUploadBusy(kind);
-    const res = await uploadEmbedAsset({
-      embedToken,
-      kind: "product_3d",
-      slot: kind === "photo" ? "poster" : kind,
-      wooSku: targetSku,
-      file,
-    });
-    setUploadBusy(null);
-    onToast(
-      res.ok
-        ? `${kind === "photo" ? "Photo" : `.${kind}`} uploaded`
-        : res.error,
-    );
-    if (res.ok) {
-      const refreshed = await getProduct3dSlots(targetSku, embedToken);
-      if (refreshed.ok) setSlots(refreshed.slots);
-      onSaved?.();
+    try {
+      const res = await uploadEmbedAsset({
+        embedToken,
+        kind: "product_3d",
+        slot: kind,
+        wooSku: targetSku,
+        file,
+        signal: ac.signal,
+      });
+      if (ac.signal.aborted) return;
+      onToast(
+        res.ok
+          ? `.${kind} attached (Activity Log Undo does not reverse mesh — re-upload to replace)`
+          : res.error,
+      );
+      if (res.ok) {
+        const refreshed = await getProduct3dSlots(targetSku, embedToken);
+        if (refreshed.ok) setSlots(refreshed.slots);
+        onSaved?.();
+      }
+    } catch (error: unknown) {
+      const aborted =
+        (error instanceof DOMException && error.name === "AbortError") ||
+        (error instanceof Error && error.name === "AbortError");
+      if (!aborted) {
+        onToast(error instanceof Error ? error.message : "Mesh upload failed");
+      }
+    } finally {
+      if (uploadAbortRef.current === ac) uploadAbortRef.current = null;
+      setUploadBusy((prev) => (prev === kind ? null : prev));
     }
+  }
+
+  function openStagedPhoto(file: File | null = null) {
+    setStagedPhotoReplace({ initialFile: file });
   }
 
   async function uploadCustomerDocument(file: File) {
@@ -1982,29 +2013,28 @@ export default function PortalProductDrawer({
                   onDrop={(e) => {
                     e.preventDefault();
                     const f = e.dataTransfer.files?.[0];
-                    if (f && uploadBusy === null) void uploadMedia("photo", f);
+                    if (f && uploadBusy === null) openStagedPhoto(f);
                   }}
                   className={`flex cursor-pointer flex-col items-center justify-center gap-1 rounded-xl border-2 border-dashed border-slate-300 bg-white px-3 py-3 text-center transition hover:border-slate-900 hover:bg-slate-50 ${
                     uploadBusy !== null ? "pointer-events-none opacity-50" : ""
                   }`}
                 >
-                  {uploadBusy === "photo" ? (
-                    <Loader2 className="h-4 w-4 animate-spin text-slate-900" />
-                  ) : (
-                    <UploadCloud className="h-4 w-4 text-slate-700" />
-                  )}
+                  <UploadCloud className="h-4 w-4 text-slate-700" />
                   <span className="text-xs font-semibold text-slate-900">
-                    Upload Product Photo (JPG/PNG/WebP)
+                    Replace Product Photo (JPG/PNG/WebP)
                   </span>
-                  <span className="text-[10px] text-slate-600">Drop or click to upload</span>
+                  <span className="text-[10px] text-slate-600">
+                    Opens Current vs New — Cancel keeps live photo
+                  </span>
                   <input
                     type="file"
                     accept="image/jpeg,image/png,image/webp"
                     className="hidden"
                     disabled={uploadBusy !== null}
                     onChange={(e) => {
-                      const f = e.target.files?.[0];
-                      if (f) void uploadMedia("photo", f);
+                      const f = e.target.files?.[0] ?? null;
+                      e.target.value = "";
+                      openStagedPhoto(f);
                     }}
                   />
                 </label>
@@ -2014,10 +2044,20 @@ export default function PortalProductDrawer({
                     accept=".glb,model/gltf-binary"
                     busy={uploadBusy === "glb"}
                     disabled={uploadBusy !== null}
-                    onFile={(f) => void uploadMedia("glb", f)}
+                    onFile={(f) => void uploadMesh("glb", f)}
                     testId="portal-drawer-glb"
                   />
                   <span className="mt-1 text-[10px] text-slate-600">Desktop &amp; Android 3D</span>
+                  {uploadBusy === "glb" ? (
+                    <button
+                      type="button"
+                      data-testid="portal-drawer-glb-cancel"
+                      className="mt-1 text-[10px] font-semibold text-rose-800 underline"
+                      onClick={() => cancelMeshUpload()}
+                    >
+                      Cancel Upload
+                    </button>
+                  ) : null}
                 </div>
                 <div className="flex flex-col justify-center rounded-xl border-2 border-dashed border-slate-300 bg-white p-2 text-center hover:border-slate-900">
                   <DropButton
@@ -2025,10 +2065,20 @@ export default function PortalProductDrawer({
                     accept=".usdz"
                     busy={uploadBusy === "usdz"}
                     disabled={uploadBusy !== null}
-                    onFile={(f) => void uploadMedia("usdz", f)}
+                    onFile={(f) => void uploadMesh("usdz", f)}
                     testId="portal-drawer-usdz"
                   />
                   <span className="mt-1 text-[10px] text-slate-600">Apple Quick Look AR</span>
+                  {uploadBusy === "usdz" ? (
+                    <button
+                      type="button"
+                      data-testid="portal-drawer-usdz-cancel"
+                      className="mt-1 text-[10px] font-semibold text-rose-800 underline"
+                      onClick={() => cancelMeshUpload()}
+                    >
+                      Cancel Upload
+                    </button>
+                  ) : null}
                 </div>
               </div>
 
@@ -2170,6 +2220,48 @@ export default function PortalProductDrawer({
           thumbUrl={productLightboxUrl}
           fullResUrl={productLightboxUrl}
           isProductPhoto
+          onReplace={() => {
+            setProductLightboxUrl(null);
+            openStagedPhoto(null);
+          }}
+        />
+      ) : null}
+      {stagedPhotoReplace ? (
+        <StagedMediaReplacePanel
+          open
+          sku={detail?.parentSku ?? view?.parentSku ?? sku}
+          slot="poster"
+          kind="product_3d"
+          currentUrl={
+            slots?.posterUrl ??
+            view?.media.imageUrl ??
+            initialListing?.imageUrl ??
+            initialListing?.model3dPosterUrl ??
+            null
+          }
+          currentThumbUrl={
+            slots?.posterUrl ??
+            view?.media.imageUrl ??
+            initialListing?.imageUrl ??
+            null
+          }
+          currentMeta={{
+            displayName: detail?.storefrontTitle || title || sku,
+          }}
+          embedToken={embedToken}
+          initialFile={stagedPhotoReplace.initialFile}
+          wooSku={detail?.parentSku ?? view?.parentSku ?? sku}
+          onClose={() => setStagedPhotoReplace(null)}
+          onSuccess={async () => {
+            const targetSku = detail?.parentSku ?? view?.parentSku ?? sku;
+            setStagedPhotoReplace(null);
+            if (targetSku) {
+              const refreshed = await getProduct3dSlots(targetSku, embedToken);
+              if (refreshed.ok) setSlots(refreshed.slots);
+            }
+            onToast("Product photo replaced");
+            onSaved?.();
+          }}
         />
       ) : null}
     </div>

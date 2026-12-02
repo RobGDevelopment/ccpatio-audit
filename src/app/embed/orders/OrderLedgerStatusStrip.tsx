@@ -235,7 +235,7 @@ export function buildOrderLedgerPipelineView(input: {
   let summary: string;
   if (isTestOrder) {
     summary =
-      "TEST ORDER detected (TEST-SMOKE / DO NOT BUILD). Void or refund across WooCommerce, Katana, and QBO — do not manufacture.";
+      "TEST ORDER marker detected — Path B Katana SO/MO manufacturing is gated. Void/refund any residual across Woo · Katana · QBO.";
   } else if (held) {
     summary =
       "Order is held in quarantine. Fix the SKU/finish issue, then replay from Sync & Health (pre-flight required).";

@@ -106,6 +106,7 @@ export async function POST(request: Request) {
           texture_2k_url: ecommerce_finish_assets.texture_2k_url,
           swatch_thumb_url: ecommerce_finish_assets.swatch_thumb_url,
           texture_sha256: ecommerce_finish_assets.texture_sha256,
+          quality_status: ecommerce_finish_assets.quality_status,
         })
         .from(ecommerce_finish_assets)
         .where(eq(ecommerce_finish_assets.sku, subject.sku))
@@ -125,16 +126,31 @@ export async function POST(request: Request) {
         const { writePortalAuditEntry, resolvePortalActorLabel } = await import(
           "@/server/ecommerce/portal-audit-log"
         );
+        // First-upload before-state must still encode "no prior URL" so undo clears fields
+        // instead of no-opping on an empty finish_assets array.
+        const beforeAsset = prevAsset ?? {
+          sku: subject.sku,
+          display_name: null,
+          texture_2k_url: null,
+          swatch_thumb_url: null,
+          texture_sha256: null,
+          quality_status: null,
+        };
         const afterAsset = {
           sku: subject.sku,
-          display_name: row.display_name ?? prevAsset?.display_name ?? null,
+          display_name: row.display_name ?? beforeAsset.display_name ?? null,
           texture_2k_url:
-            column === "texture_2k_url" ? publicUrl : (row.texture_2k_url ?? prevAsset?.texture_2k_url ?? null),
+            column === "texture_2k_url"
+              ? publicUrl
+              : (row.texture_2k_url ?? beforeAsset.texture_2k_url ?? null),
           swatch_thumb_url:
             column === "swatch_thumb_url"
               ? publicUrl
-              : (row.swatch_thumb_url ?? prevAsset?.swatch_thumb_url ?? null),
-          texture_sha256: sha256Hex ?? prevAsset?.texture_sha256 ?? null,
+              : (row.swatch_thumb_url ?? beforeAsset.swatch_thumb_url ?? null),
+          texture_sha256: sha256Hex ?? beforeAsset.texture_sha256 ?? null,
+          quality_status: verified
+            ? ("photoshoot_verified" as const)
+            : (row.quality_status ?? beforeAsset.quality_status ?? null),
         };
         const written = await writePortalAuditEntry({
           actor: {
@@ -146,7 +162,7 @@ export async function POST(request: Request) {
           entityId: subject.sku,
           entitySku: subject.sku,
           summary: `Replaced finish ${target.slot} for ${subject.sku}`,
-          beforeState: prevAsset ? { finish_assets: [prevAsset] } : { finish_assets: [] },
+          beforeState: { finish_assets: [beforeAsset] },
           afterState: { finish_assets: [afterAsset] },
           undoable: true,
         });
@@ -162,6 +178,20 @@ export async function POST(request: Request) {
         sha256: sha256Hex,
         asset: row,
         auditRow,
+      });
+    }
+
+    // CAD cut-list .dae: vault bytes only — no ecommerce_listings column write.
+    if (target.slot === "dae") {
+      return NextResponse.json({
+        ok: true,
+        kind: target.kind,
+        slot: target.slot,
+        publicUrl,
+        byteSize,
+        sha256: sha256Hex,
+        listing: null,
+        auditRow: "skipped: dae vault upload does not mutate listings",
       });
     }
 
@@ -270,12 +300,34 @@ export async function POST(request: Request) {
       });
     if (!row) return bad(404, "Listing disappeared during commit");
 
-    let listingAuditRow: string | { id: string } =
-      "skipped: product_asset_kind enum has no swatch/3D kind";
-    if (target.slot === "poster") {
+    let listingAuditRow: string | { id: string } = "pending";
+    if (target.slot === "poster" || target.slot === "glb" || target.slot === "usdz") {
       const { writePortalAuditEntry, resolvePortalActorLabel } = await import(
         "@/server/ecommerce/portal-audit-log"
       );
+      const slotLabel =
+        target.slot === "poster"
+          ? "product poster"
+          : target.slot === "glb"
+            ? ".glb mesh"
+            : ".usdz mesh";
+      const beforeListing = {
+        id: prevListing?.id ?? row.id,
+        woo_sku: prevListing?.woo_sku ?? row.woo_sku,
+        global_sku: prevListing?.global_sku ?? row.global_sku,
+        model_3d_poster_url: prevListing?.model_3d_poster_url ?? null,
+        model_3d_glb_url: prevListing?.model_3d_glb_url ?? null,
+        model_3d_usdz_url: prevListing?.model_3d_usdz_url ?? null,
+      };
+      const afterListing = {
+        id: row.id,
+        woo_sku: row.woo_sku,
+        global_sku: row.global_sku,
+        model_3d_poster_url:
+          target.slot === "poster" ? publicUrl : row.model_3d_poster_url,
+        model_3d_glb_url: target.slot === "glb" ? publicUrl : row.model_3d_glb_url,
+        model_3d_usdz_url: target.slot === "usdz" ? publicUrl : row.model_3d_usdz_url,
+      };
       const written = await writePortalAuditEntry({
         actor: {
           email: null,
@@ -285,27 +337,9 @@ export async function POST(request: Request) {
         entityType: "listing",
         entityId: row.id,
         entitySku: row.global_sku ?? row.woo_sku,
-        summary: `Replaced product poster for ${row.woo_sku ?? row.global_sku}`,
-        beforeState: {
-          listings: [
-            {
-              id: prevListing?.id ?? row.id,
-              woo_sku: prevListing?.woo_sku ?? row.woo_sku,
-              global_sku: prevListing?.global_sku ?? row.global_sku,
-              model_3d_poster_url: prevListing?.model_3d_poster_url ?? null,
-            },
-          ],
-        },
-        afterState: {
-          listings: [
-            {
-              id: row.id,
-              woo_sku: row.woo_sku,
-              global_sku: row.global_sku,
-              model_3d_poster_url: publicUrl,
-            },
-          ],
-        },
+        summary: `Replaced ${slotLabel} for ${row.woo_sku ?? row.global_sku}`,
+        beforeState: { listings: [beforeListing] },
+        afterState: { listings: [afterListing] },
         undoable: true,
       });
       listingAuditRow = { id: written.id };

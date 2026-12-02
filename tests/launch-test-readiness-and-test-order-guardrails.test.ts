@@ -123,7 +123,7 @@ describe("launch-test-readiness-and-test-order-guardrails", () => {
     expect(view.isTestOrder).toBe(true);
     expect(view.testOrderBadge).toBe(TEST_ORDER_BADGE_LABEL);
     expect(view.summary).toMatch(/TEST ORDER/i);
-    expect(view.summary).toMatch(/do not manufacture/i);
+    expect(view.summary).toMatch(/Path B Katana SO\/MO manufacturing is gated/i);
   });
 
   it("wires webhook route + portal_audit action + Sync & Health preflight without mode flips", () => {

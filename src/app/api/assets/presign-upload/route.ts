@@ -48,7 +48,8 @@ export async function POST(request: Request) {
     if (plan.kind === "finish_swatch") {
       const subject = await resolveFinishSubject(String(body.sku));
       if (!subject) return bad(404, `Unknown finish SKU ${String(body.sku)}`);
-    } else {
+    } else if (plan.slot !== "dae") {
+      // .dae is CAD cut-list vault only — may stage before an ecommerce_listings row exists.
       const target = await resolveListing3dTarget({
         woo_sku: typeof body.woo_sku === "string" ? body.woo_sku : null,
         sku: typeof body.sku === "string" ? body.sku : null,

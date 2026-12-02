@@ -297,8 +297,9 @@ describe("portal-ux-cleanup-na-and-build-specs", () => {
       expect(cad).toMatch(/cad-helper-seat-height/);
       expect(cad).toMatch(/cad-helper-back-height/);
       expect(cad).toMatch(/cad-helper-pillow/);
-      expect(cad).toMatch(/FINISH_WORKFLOW_LABEL/);
+      expect(cad).toMatch(/PRODUCT_WORKFLOW_LABEL/);
       expect(cad).toMatch(/ADDON_WORKFLOW_LABEL/);
+      expect(cad).not.toMatch(/FINISH_WORKFLOW_LABEL/);
 
       const mint = read(
         "src/app/embed/admin/master-catalog/ecommerce/NewStorefrontProductModal.tsx",

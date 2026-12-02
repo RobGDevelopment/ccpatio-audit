@@ -64,6 +64,7 @@ import {
   type ResolvedWooLine,
   type WooResolveDeps,
 } from "@/server/woocommerce/sku-resolver";
+import { readWooTestOrderGate } from "@/server/woocommerce/test-order-markers";
 
 export type WooSagaStep = {
   run: <T>(id: string, fn: () => Promise<T>) => Promise<T>;
@@ -230,6 +231,7 @@ export async function runWooOrderSaga({
   // Phase B1: the Katana order number is strictly `WOO-<id>` (the Woo display `number` is ignored).
   const orderNo = katanaOrderNo("woo", order.id);
   const deliveryKey = readDeliveryKey(event.data);
+  const testOrderGate = readWooTestOrderGate(event.data);
   const lineCount = order.line_items.length;
 
   const markAudit = async (status: "processed" | "failed", message?: string) => {
@@ -280,6 +282,59 @@ export async function runWooOrderSaga({
   // 2. Mode gates, read once and memoized so one run cannot straddle a flip.
   const modes = await step.run("resolve-modes", async () => deps.getModes());
   const mode = modes.orderMode;
+
+  // 2b. TEST ORDER Path B manufacturing hard-gate (log + live). HMAC already verified at
+  // ingress; SKU/floor resolve still runs. Katana SO/MO + QBO manufacturing are skipped.
+  if (testOrderGate.isTestOrder) {
+    const gatedLines = await step.run("resolve-specs-test-order-gate", async () => {
+      try {
+        return await resolveLines(false);
+      } catch (error) {
+        await markAudit(
+          "failed",
+          error instanceof Error ? error.message.slice(0, 500) : "spec validation failed",
+        );
+        throw error;
+      }
+    });
+    await step.run("test-order-path-b-gate", async () => {
+      console.log(
+        JSON.stringify({
+          tag: "woo-order-test-order-path-b-gated",
+          orderId: order.id,
+          orderNo,
+          lineCount,
+          mode,
+          ledgerMode: modes.ledgerMode,
+          badgeLabel: testOrderGate.badgeLabel,
+          lines: gatedLines.map((l) => ({
+            sku: l.spec.sku,
+            quantity: l.spec.quantity,
+          })),
+        }),
+      );
+      if (start.inserted || start.status === "PENDING") {
+        await deps.store.setStatus(WOO_SAGA_TYPE, orderKey, "PENDING", {
+          currentStep: "test_order_path_b_gated",
+        });
+      }
+      await markAudit(
+        "processed",
+        `TEST ORDER marker: Path B Katana SO/MO manufacturing gated (ORDER_PIPELINE_MODE=${mode}, WOO_LEDGER_MODE=${modes.ledgerMode}). HMAC/SKU/floors validated (${gatedLines.length} lines); no Katana/QBO manufacturing.`,
+      );
+    });
+    return {
+      ok: true as const,
+      orderId: order.id,
+      orderNo,
+      pipelineMode: mode,
+      ledgerMode: modes.ledgerMode,
+      dryRun: true as const,
+      testOrderGated: true as const,
+      pathBManufacturing: "gated" as const,
+      badgeLabel: testOrderGate.badgeLabel,
+    };
+  }
 
   if (!canMutateKatanaOrders(mode)) {
     // Validate against the hub even in a dry run, so the log shows exactly what a live run would

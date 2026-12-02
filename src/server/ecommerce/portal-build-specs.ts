@@ -236,6 +236,8 @@ export function buildSpecAuditEnvelope(input: {
 /* ── Portal IA: Finish vs Add-On + filter chips ───────────────────── */
 
 export const FINISH_WORKFLOW_LABEL = "Finishes (FAB / PWD / DKT)";
+/** Finished-good / FIN- product workflow — do not reuse FINISH_WORKFLOW_LABEL for product kind badges. */
+export const PRODUCT_WORKFLOW_LABEL = "Finished good (FIN-)";
 export const ADDON_WORKFLOW_LABEL = "Storefront Add-Ons";
 
 export type PortalFilterChip = {

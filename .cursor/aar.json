@@ -1,44 +1,38 @@
 {
-  "phase_id": "swatch-and-image-replace-with-cancel-and-error-clarity",
+  "phase_id": "h1-h10-ux-and-intake-hardening",
   "base_ref": "HEAD",
-  "blast_radius": 13,
+  "blast_radius": 22,
   "counts": {
-    "files": 13,
-    "tracked": 10,
-    "untracked": 3,
-    "insertions": 398,
-    "deletions": 170
+    "files": 22,
+    "tracked": 20,
+    "untracked": 2,
+    "insertions": 600,
+    "deletions": 321
   },
   "files": [
     {
       "status": "??",
-      "path": "src/app/embed/admin/master-catalog/ecommerce/StagedMediaReplacePanel.tsx",
+      "path": "tests/e2e/h1-h10-ux-and-intake-hardening.spec.ts",
       "insertions": 0,
       "deletions": 0
     },
     {
       "status": "??",
-      "path": "tests/e2e/swatch-and-image-replace-with-cancel-and-error-clarity.spec.ts",
-      "insertions": 0,
-      "deletions": 0
-    },
-    {
-      "status": "??",
-      "path": "tests/swatch-and-image-replace-with-cancel-and-error-clarity.test.ts",
+      "path": "tests/h1-h10-ux-and-intake-hardening.test.ts",
       "insertions": 0,
       "deletions": 0
     },
     {
       "status": "M",
       "path": ".cursor/phase.lock",
-      "insertions": 13,
-      "deletions": 18
+      "insertions": 25,
+      "deletions": 10
     },
     {
       "status": "M",
       "path": "BUILD_PLAN.md",
-      "insertions": 27,
-      "deletions": 29
+      "insertions": 21,
+      "deletions": 39
     },
     {
       "status": "M",
@@ -49,51 +43,110 @@
     {
       "status": "M",
       "path": "docs/cad_3d_bom_build_plan.md",
-      "insertions": 10,
+      "insertions": 14,
       "deletions": 0
     },
     {
       "status": "M",
       "path": "src/app/api/assets/commit-upload/route.ts",
-      "insertions": 106,
-      "deletions": 3
+      "insertions": 63,
+      "deletions": 29
+    },
+    {
+      "status": "M",
+      "path": "src/app/api/assets/presign-upload/route.ts",
+      "insertions": 2,
+      "deletions": 1
+    },
+    {
+      "status": "M",
+      "path": "src/app/embed/admin/master-catalog/actions.ts",
+      "insertions": 37,
+      "deletions": 0
+    },
+    {
+      "status": "M",
+      "path": "src/app/embed/admin/master-catalog/ecommerce/CadIntakeStudio.tsx",
+      "insertions": 170,
+      "deletions": 40
     },
     {
       "status": "M",
       "path": "src/app/embed/admin/master-catalog/ecommerce/EcommerceCertificationPortal.tsx",
-      "insertions": 118,
-      "deletions": 48
-    },
-    {
-      "status": "M",
-      "path": "src/app/embed/admin/master-catalog/ecommerce/FullResImageLightbox.tsx",
-      "insertions": 7,
-      "deletions": 3
+      "insertions": 25,
+      "deletions": 146
     },
     {
       "status": "M",
       "path": "src/app/embed/admin/master-catalog/ecommerce/IntakeMediaStudio.tsx",
-      "insertions": 13,
-      "deletions": 6
+      "insertions": 5,
+      "deletions": 12
+    },
+    {
+      "status": "M",
+      "path": "src/app/embed/admin/master-catalog/ecommerce/PortalProductDrawer.tsx",
+      "insertions": 123,
+      "deletions": 31
     },
     {
       "status": "M",
       "path": "src/app/embed/admin/master-catalog/ecommerce/SwatchesFinishesDrawer.tsx",
-      "insertions": 100,
-      "deletions": 62
+      "insertions": 1,
+      "deletions": 1
     },
     {
       "status": "M",
-      "path": "src/server/ecommerce/portal-audit-log.ts",
-      "insertions": 3,
+      "path": "src/app/embed/orders/OrderLedgerStatusStrip.tsx",
+      "insertions": 1,
+      "deletions": 1
+    },
+    {
+      "status": "M",
+      "path": "src/inngest/woo-order.ts",
+      "insertions": 55,
       "deletions": 0
+    },
+    {
+      "status": "M",
+      "path": "src/server/assets/presign-policy.ts",
+      "insertions": 25,
+      "deletions": 6
+    },
+    {
+      "status": "M",
+      "path": "src/server/ecommerce/portal-build-specs.ts",
+      "insertions": 2,
+      "deletions": 0
+    },
+    {
+      "status": "M",
+      "path": "src/server/woocommerce/test-order-markers.ts",
+      "insertions": 25,
+      "deletions": 1
+    },
+    {
+      "status": "M",
+      "path": "tests/embed-copy-guard.test.ts",
+      "insertions": 2,
+      "deletions": 1
+    },
+    {
+      "status": "M",
+      "path": "tests/launch-test-readiness-and-test-order-guardrails.test.ts",
+      "insertions": 1,
+      "deletions": 1
+    },
+    {
+      "status": "M",
+      "path": "tests/portal-ux-cleanup-na-and-build-specs.test.ts",
+      "insertions": 2,
+      "deletions": 1
     }
   ],
   "untracked": [
-    "src/app/embed/admin/master-catalog/ecommerce/StagedMediaReplacePanel.tsx",
-    "tests/e2e/swatch-and-image-replace-with-cancel-and-error-clarity.spec.ts",
-    "tests/swatch-and-image-replace-with-cancel-and-error-clarity.test.ts"
+    "tests/e2e/h1-h10-ux-and-intake-hardening.spec.ts",
+    "tests/h1-h10-ux-and-intake-hardening.test.ts"
   ],
-  "file_list_sha256": "cd971610f317f8d34b75acb856bc4ae5d4a469f5aaa33e44f44eb48012f0eab4",
+  "file_list_sha256": "25cd875d40271d749d05d819e6e21c6d24688fbf7f001a06b37f25d71420a078",
   "notes": ""
 }

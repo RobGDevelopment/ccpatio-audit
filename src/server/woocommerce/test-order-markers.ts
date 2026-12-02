@@ -174,7 +174,7 @@ export function detectTestOrderMarkers(
   const isTestOrder = hits.length > 0;
   const labels = [...new Set(hits.map((h) => h.label))];
   const summary = isTestOrder
-    ? `Test order markers (${labels.join(", ")}) on Woo #${order.id} — void/refund in Woo · Katana · QBO; do not build.`
+    ? `Test order markers (${labels.join(", ")}) on Woo #${order.id} — Path B Katana SO/MO manufacturing is gated; HMAC, SKU, and floors are still validated. Void/refund any residual across Woo · Katana · QBO.`
     : `No test-order markers on Woo #${order.id}.`;
 
   return {
@@ -183,6 +183,30 @@ export function detectTestOrderMarkers(
     badgeLabel: isTestOrder ? TEST_ORDER_BADGE_LABEL : null,
     summary,
   };
+}
+
+/**
+ * Read the Path B test-order gate payload stamped onto the Inngest event by the
+ * Woo webhook route. Pure — never flips env/ledger modes.
+ */
+export function readWooTestOrderGate(data: unknown): {
+  isTestOrder: boolean;
+  badgeLabel: string | null;
+} {
+  if (!data || typeof data !== "object") {
+    return { isTestOrder: false, badgeLabel: null };
+  }
+  const raw = (data as Record<string, unknown>)[WOO_TEST_ORDER_EVENT_FIELD];
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return { isTestOrder: false, badgeLabel: null };
+  }
+  const obj = raw as Record<string, unknown>;
+  const isTestOrder = obj.isTestOrder === true;
+  const badgeLabel =
+    typeof obj.badgeLabel === "string" && obj.badgeLabel.trim()
+      ? obj.badgeLabel.trim()
+      : null;
+  return { isTestOrder, badgeLabel };
 }
 
 export function testOrderAuditEntityId(wooOrderId: string | number): string {

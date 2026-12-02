@@ -5,7 +5,7 @@
  * + Staged 3D & BOM Review dual approval queue.
  */
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CheckCircle2, Copy, Loader2, UploadCloud } from "lucide-react";
 import { useEmbedSession } from "@/components/embed/EmbedSessionProvider";
 import { uploadEmbedAsset } from "./SwatchesFinishesDrawer";
@@ -33,8 +33,8 @@ import {
 } from "@/server/ecommerce/sketchup-filename-minter";
 import {
   ADDON_WORKFLOW_LABEL,
-  FINISH_WORKFLOW_LABEL,
   PILLOW_OPTIONS,
+  PRODUCT_WORKFLOW_LABEL,
 } from "@/server/ecommerce/portal-build-specs";
 
 type Props = {
@@ -55,12 +55,12 @@ export default function CadIntakeStudio({
 }: Props) {
   const { embedToken } = useEmbedSession();
   const [assetKind, setAssetKind] = useState<SketchUpAssetKind>(initialAssetKind);
-  const [collection, setCollection] = useState("BRV");
-  const [typeCode, setTypeCode] = useState("ARM-SOF");
-  const [addonCat, setAddonCat] = useState("PIL");
-  const [addonName, setAddonName] = useState("SQB");
-  const [widthIn, setWidthIn] = useState(72);
-  const [depthIn, setDepthIn] = useState(34);
+  const [collection, setCollection] = useState("");
+  const [typeCode, setTypeCode] = useState("");
+  const [addonCat, setAddonCat] = useState("");
+  const [addonName, setAddonName] = useState("");
+  const [widthIn, setWidthIn] = useState<number | "">("");
+  const [depthIn, setDepthIn] = useState<number | "">("");
   const [spec, setSpec] = useState("N/A");
   const [seatHeightCode, setSeatHeightCode] = useState("N/A");
   const [backHeightCode, setBackHeightCode] = useState("N/A");
@@ -76,21 +76,48 @@ export default function CadIntakeStudio({
   const [loadingQueue, setLoadingQueue] = useState(true);
   const [optionalSpecsOpen, setOptionalSpecsOpen] = useState(false);
   const [uploadStatus, setUploadStatus] = useState<string | null>(null);
+  const uploadAbortRef = useRef<AbortController | null>(null);
 
-  const suggestedFilename = useMemo(
-    () =>
-      buildHelperFilename({
-        assetKind,
-        collectionCode: collection,
-        typeOrCatCode: assetKind === "product" ? typeCode : addonCat,
-        nameToken: addonName,
-        widthIn,
-        depthIn,
-        spec,
-        extension,
-      }),
-    [assetKind, collection, typeCode, addonCat, addonName, widthIn, depthIn, spec, extension],
-  );
+  const helperComplete = useMemo(() => {
+    const dimsOk =
+      typeof widthIn === "number" &&
+      widthIn > 0 &&
+      typeof depthIn === "number" &&
+      depthIn > 0;
+    if (!dimsOk || !collection) return false;
+    return assetKind === "product"
+      ? Boolean(typeCode)
+      : Boolean(addonCat) && Boolean(addonName.trim());
+  }, [assetKind, collection, typeCode, addonCat, addonName, widthIn, depthIn]);
+
+  const suggestedFilename = useMemo(() => {
+    if (!helperComplete || widthIn === "" || depthIn === "") {
+      return assetKind === "product"
+        ? `FIN-…choose-collection-type-dims.${extension}`
+        : `ADDON-…choose-collection-category-name-dims.${extension}`;
+    }
+    return buildHelperFilename({
+      assetKind,
+      collectionCode: collection,
+      typeOrCatCode: assetKind === "product" ? typeCode : addonCat,
+      nameToken: addonName,
+      widthIn,
+      depthIn,
+      spec,
+      extension,
+    });
+  }, [
+    helperComplete,
+    assetKind,
+    collection,
+    typeCode,
+    addonCat,
+    addonName,
+    widthIn,
+    depthIn,
+    spec,
+    extension,
+  ]);
 
   const previewParse = useMemo(
     () => parseSketchUpFilename(suggestedFilename),
@@ -100,10 +127,12 @@ export default function CadIntakeStudio({
   const refreshQueue = useCallback(async () => {
     setLoadingQueue(true);
     const res = await listCadAssetRevisionsAction({ embedToken });
-    if (res.ok) setRevisions(res.revisions);
-    else setError(res.error);
+    if (res.ok) {
+      // Action returns all kinds — keep product vs add-on panels separate.
+      setRevisions(res.revisions.filter((r) => r.assetKind === assetKind));
+    } else setError(res.error);
     setLoadingQueue(false);
-  }, [embedToken]);
+  }, [embedToken, assetKind]);
 
   useEffect(() => {
     void refreshQueue();
@@ -113,7 +142,18 @@ export default function CadIntakeStudio({
     setAssetKind(initialAssetKind);
   }, [initialAssetKind]);
 
+  useEffect(() => {
+    return () => {
+      uploadAbortRef.current?.abort();
+    };
+  }, []);
+
+  function cancelUpload() {
+    uploadAbortRef.current?.abort();
+  }
+
   async function copyFilename() {
+    if (!helperComplete) return;
     try {
       await navigator.clipboard.writeText(suggestedFilename);
       setCopied(true);
@@ -127,6 +167,11 @@ export default function CadIntakeStudio({
   async function handleFiles(fileList: FileList | null) {
     if (!fileList?.length) return;
     const file = fileList[0]!;
+    uploadAbortRef.current?.abort();
+    const controller = new AbortController();
+    uploadAbortRef.current = controller;
+    const { signal } = controller;
+    const cancelled = () => setUploadStatus("Upload cancelled");
     setError(null);
     setExamples(null);
     setBusy(true);
@@ -144,6 +189,10 @@ export default function CadIntakeStudio({
 
       setUploadStatus(`Hashing ${parsed.canonicalSku} (${parsed.extension})…`);
       const sha = await sha256Hex(file);
+      if (signal.aborted) {
+        cancelled();
+        return;
+      }
       let glbUrl: string | null = null;
       let daeUrl: string | null = null;
 
@@ -156,7 +205,12 @@ export default function CadIntakeStudio({
           sku: parsed.canonicalSku,
           file,
           onProgress: setProgress,
+          signal,
         });
+        if (signal.aborted) {
+          cancelled();
+          return;
+        }
         if (!upload.ok) {
           setError(upload.error);
           setUploadStatus(`Upload failed for ${file.name}`);
@@ -165,11 +219,35 @@ export default function CadIntakeStudio({
         }
         glbUrl = upload.publicUrl;
       } else {
-        // .dae is factory cut-list source — stage by SHA + deferred cad-models URI
-        // (product_3d bucket accepts .glb/.usdz only). Visuals still need a .glb.
-        daeUrl = `staged-cad-models://${parsed.canonicalSku}/${encodeURIComponent(file.name)}`;
-        setProgress(100);
-        setUploadStatus(`Staging .dae cut-list source for ${parsed.canonicalSku}…`);
+        // .dae is factory cut-list source — real bytes go to the cad-models vault.
+        // Visuals still need a .glb.
+        setUploadStatus("Uploading .dae cut-list source to vault…");
+        const upload = await uploadEmbedAsset({
+          embedToken,
+          kind: "product_3d",
+          slot: "dae",
+          sku: parsed.canonicalSku,
+          file,
+          onProgress: setProgress,
+          signal,
+        });
+        if (signal.aborted) {
+          cancelled();
+          return;
+        }
+        if (!upload.ok) {
+          setError(upload.error);
+          setUploadStatus(`Upload failed for ${file.name}`);
+          onToast?.(upload.error, "err");
+          return;
+        }
+        daeUrl = upload.publicUrl;
+        setUploadStatus("Staged .dae bytes in cad-models");
+      }
+
+      if (signal.aborted) {
+        cancelled();
+        return;
       }
 
       setUploadStatus(`Writing staged revision for ${parsed.canonicalSku}…`);
@@ -187,6 +265,18 @@ export default function CadIntakeStudio({
                 canonical_sku: parsed.canonicalSku,
                 dims: parsed.dims,
                 cut_list: [],
+                build_specs: {
+                  seat_height: seatHeightCode,
+                  back_height: backHeightCode,
+                  pillow: pillowCode,
+                  orientation:
+                    orientationCode !== "N/A"
+                      ? orientationCode
+                      : spec === "LS" || spec === "RS"
+                        ? spec
+                        : "N/A",
+                  filename_spec: spec,
+                },
               }
             : null,
         embedToken,
@@ -213,13 +303,20 @@ export default function CadIntakeStudio({
       }
       await refreshQueue();
     } catch (err: unknown) {
+      if (signal.aborted || (err instanceof Error && err.name === "AbortError")) {
+        setUploadStatus("Upload cancelled");
+        return;
+      }
       const msg = err instanceof Error ? err.message : "CAD upload failed";
       setError(msg);
       setUploadStatus(msg);
       onToast?.(msg, "err");
     } finally {
-      setBusy(false);
-      setProgress(null);
+      if (uploadAbortRef.current === controller) {
+        uploadAbortRef.current = null;
+        setBusy(false);
+        setProgress(null);
+      }
     }
   }
 
@@ -271,7 +368,7 @@ export default function CadIntakeStudio({
           >
             {assetKind === "addon"
               ? `${ADDON_WORKFLOW_LABEL} (ADDON-)`
-              : `${FINISH_WORKFLOW_LABEL} · Finished good (FIN-)`}
+              : PRODUCT_WORKFLOW_LABEL}
           </p>
         ) : (
           <div className="mt-3 flex flex-wrap gap-2" data-testid="cad-helper-kind-toggle">
@@ -285,7 +382,7 @@ export default function CadIntakeStudio({
                   : "border-slate-300 bg-white text-slate-700"
               }`}
             >
-              {FINISH_WORKFLOW_LABEL} · Finished good (FIN-)
+              {PRODUCT_WORKFLOW_LABEL}
             </button>
             <button
               type="button"
@@ -311,6 +408,7 @@ export default function CadIntakeStudio({
               value={collection}
               onChange={(e) => setCollection(e.target.value)}
             >
+              <option value="">Select collection…</option>
               {FILENAME_HELPER_COLLECTIONS.filter((c) =>
                 assetKind === "product" ? c.code !== "ALL" : true,
               ).map((c) => (
@@ -330,6 +428,7 @@ export default function CadIntakeStudio({
                 value={typeCode}
                 onChange={(e) => setTypeCode(e.target.value)}
               >
+                <option value="">Select piece type…</option>
                 {FILENAME_HELPER_PRODUCT_TYPES.map((t) => (
                   <option key={t.code} value={t.code}>
                     {t.code} — {t.label}
@@ -347,6 +446,7 @@ export default function CadIntakeStudio({
                   value={addonCat}
                   onChange={(e) => setAddonCat(e.target.value)}
                 >
+                  <option value="">Select category…</option>
                   {FILENAME_HELPER_ADDON_CATS.map((t) => (
                     <option key={t.code} value={t.code}>
                       {t.code} — {t.label}
@@ -360,6 +460,7 @@ export default function CadIntakeStudio({
                   data-testid="cad-helper-addon-name"
                   className="mt-1 w-full rounded-lg border border-slate-300 px-2 py-2 text-xs uppercase"
                   value={addonName}
+                  placeholder="e.g. SQB"
                   onChange={(e) =>
                     setAddonName(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ""))
                   }
@@ -376,7 +477,10 @@ export default function CadIntakeStudio({
               min={1}
               className="mt-1 w-full rounded-lg border border-slate-300 px-2 py-2 text-xs"
               value={widthIn}
-              onChange={(e) => setWidthIn(Number(e.target.value) || 1)}
+              onChange={(e) => {
+                const n = Number(e.target.value);
+                setWidthIn(e.target.value === "" || !Number.isFinite(n) || n < 1 ? "" : n);
+              }}
             />
           </label>
           <label className="text-[11px] font-medium text-slate-700">
@@ -387,7 +491,10 @@ export default function CadIntakeStudio({
               min={1}
               className="mt-1 w-full rounded-lg border border-slate-300 px-2 py-2 text-xs"
               value={depthIn}
-              onChange={(e) => setDepthIn(Number(e.target.value) || 1)}
+              onChange={(e) => {
+                const n = Number(e.target.value);
+                setDepthIn(e.target.value === "" || !Number.isFinite(n) || n < 1 ? "" : n);
+              }}
             />
           </label>
           <label className="text-[11px] font-medium text-slate-700">
@@ -415,6 +522,10 @@ export default function CadIntakeStudio({
             {optionalSpecsOpen ? "Hide Optional Specs" : "Optional Specs"}{" "}
             <span className="font-normal text-slate-500">(SH · BH · Pillow · Orientation · N/A)</span>
           </button>
+          <p className="mt-2 text-[11px] text-slate-600" data-testid="cad-optional-specs-note">
+            LS/RS enters the filename stem; SH · BH · Pillow persist as Katana build specs
+            when you stage.
+          </p>
           {optionalSpecsOpen ? (
             <div
               className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4"
@@ -504,8 +615,8 @@ export default function CadIntakeStudio({
             {helperBuildSpecsSummary({
               seatHeightCode,
               backHeightCode,
-              widthIn,
-              depthIn,
+              widthIn: widthIn === "" ? null : widthIn,
+              depthIn: depthIn === "" ? null : depthIn,
             })}
           </span>
           {orientationCode !== "N/A" ? (
@@ -528,8 +639,9 @@ export default function CadIntakeStudio({
           <button
             type="button"
             data-testid="cad-helper-copy"
+            disabled={!helperComplete}
             onClick={() => void copyFilename()}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-[11px] font-semibold text-slate-800 hover:bg-slate-50"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-[11px] font-semibold text-slate-800 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
           >
             {copied ? <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
             {copied ? "Copied" : "1-click copy"}
@@ -579,6 +691,16 @@ export default function CadIntakeStudio({
             onChange={(e) => void handleFiles(e.target.files)}
           />
         </label>
+        {busy ? (
+          <button
+            type="button"
+            data-testid="cad-upload-cancel"
+            onClick={cancelUpload}
+            className="ml-2 mt-4 inline-flex items-center gap-2 rounded-lg border border-rose-300 bg-rose-50 px-4 py-2 text-[11px] font-semibold text-rose-900 hover:bg-rose-100"
+          >
+            Cancel Upload
+          </button>
+        ) : null}
         {uploadStatus ? (
           <p
             className="mt-3 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-left text-[11px] text-slate-800"
@@ -713,12 +835,20 @@ export default function CadIntakeStudio({
                   <button
                     type="button"
                     data-testid={`cad-approve-visuals-${rev.id}`}
-                    disabled={busy || rev.visualStatus !== "pending"}
+                    disabled={busy || rev.visualStatus !== "pending" || !rev.glbUrl}
                     onClick={() => void onApproveVisuals(rev.id)}
                     className="rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-1.5 text-[11px] font-semibold text-emerald-900 disabled:cursor-not-allowed disabled:opacity-50"
                   >
                     Approve Visuals
                   </button>
+                  {!rev.glbUrl ? (
+                    <span
+                      className="self-center text-[10px] text-amber-800"
+                      data-testid={`cad-needs-glb-${rev.id}`}
+                    >
+                      Needs .glb for visuals
+                    </span>
+                  ) : null}
                   <button
                     type="button"
                     data-testid={`cad-approve-bom-${rev.id}`}

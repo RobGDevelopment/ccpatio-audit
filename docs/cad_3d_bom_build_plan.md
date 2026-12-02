@@ -100,6 +100,20 @@ Every phase and pull request in `C:\Workspace\ccpatio-audit` must uphold these r
 - **Guardrails preserved:** No schema changes / `drizzle-kit push`, no silent ledger/mode flips, Hub SSOT floors intact, CAD/3D/BOM remains a toggleable add-on.
 - **Verification:** Vitest + Playwright + `tsc` + `qa:schema-drift` + `qa:lifecycle` + QCA `CERTIFIED`.
 
+### Phase H — `h1-h10-ux-and-intake-hardening` (CERTIFIED)
+- **H1:** PortalProductDrawer photo opens `StagedMediaReplacePanel`; mesh uploads honor `AbortSignal` + Cancel Upload.
+- **H2:** `.dae` uploads real bytes to `cad-models` (`slot: dae`); never fake 100% progress for SHA-only deferred URIs.
+- **H3:** CadIntake AbortController — Change type / unmount / Cancel aborts and must not call `stageCadAssetRevisionAction`.
+- **H4:** ECC product poster Confirm patches listing `imageUrl` / `model3dPosterUrl` (+ `onRetryListings`), not only `loadAssets()`.
+- **H5:** Mesh `glb`/`usdz` commits write undoable `media_uploaded` audits restored via `restoreListings`.
+- **H6/H7:** First-upload finish before-state encodes empty URLs; `quality_status` snapshotted and restored on undo.
+- **H8:** TEST ORDER Path B Katana SO/MO manufacturing hard-gated in `woo-order` (HMAC/SKU/floors still run); operator copy unambiguous.
+- **H9:** CadIntake helper defaults empty — suggested filename ≠ `FIN-BRV-ARM-SOF-72X34` until operator chooses values.
+- **H10:** Optional Specs (SH/BH/pillow/orientation) persist in staged `extractedBomJson.build_specs`; LS/RS remains filename stem.
+- **Mediums:** lightbox clear on workspace change · review queue kind filter · Approve Visuals requires `glbUrl` · remove dead `phase2` · `PRODUCT_WORKFLOW_LABEL` · MSRP canary floors · dead Save replaced · preflight “Not checked yet” · delete `MediaUploadZone`.
+- **Guardrails preserved:** No schema / `drizzle-kit push`, no silent ledger/mode flips, Hub SSOT floors intact, CAD/3D/BOM remains a toggleable add-on.
+- **Verification:** Vitest + Playwright + `tsc` + `qa:schema-drift` + `qa:lifecycle` + QCA `CERTIFIED`.
+
 ---
 
 ## 3. Mandatory Verification & Certification Gate Per Phase

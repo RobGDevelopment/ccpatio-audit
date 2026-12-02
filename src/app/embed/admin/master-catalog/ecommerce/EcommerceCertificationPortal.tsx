@@ -199,7 +199,6 @@ type ReadinessFilter =
   | "missing_media"
   | "spot_check"
   | "approved"
-  | "phase2"
   | "archived"
   | "needs_price"
   | "unlinked_sku";
@@ -279,7 +278,6 @@ const FAMILY_GROUPS = [
 /** Client-side ceiling for a live Woo probe before the badge falls back to an actionable failure. */
 const WOO_PROBE_TIMEOUT_MS = 10_000;
 const IMAGE_ACCEPT = "image/jpeg,image/png,image/webp,.jpg,.png,.webp";
-const MEDIA_ACCEPT = `${IMAGE_ACCEPT},.glb,model/gltf-binary`;
 const FINISH_INPUT =
   "border border-slate-300 bg-white text-slate-900 placeholder:text-slate-400 focus:border-amber-400";
 
@@ -644,142 +642,6 @@ function DarkFinishRow({
   );
 }
 
-function MediaUploadZone({
-  listings,
-  finishSkus,
-  embedToken,
-  onToast,
-}: {
-  listings: Phase1Listing[];
-  finishSkus: string[];
-  embedToken: string | null;
-  onToast: (msg: string) => void;
-}) {
-  const [query, setQuery] = useState("");
-  const [wooSku, setWooSku] = useState(listings[0]?.wooSku || listings[0]?.globalSku || "");
-  const [busy, setBusy] = useState(false);
-  const [progress, setProgress] = useState<number | null>(null);
-  const [open, setOpen] = useState(false);
-
-  const options = useMemo(() => {
-    const productOpts = listings.map((l) => ({
-      sku: (l.wooSku || l.globalSku).toUpperCase(),
-      label: stripFinBracketsFromTitle(l.productName) || l.productName,
-      kind: "product" as const,
-    }));
-    const finishOpts = finishSkus.map((sku) => {
-      const def = ECOMMERCE_32_FINISHES.find((f) => f.sku === sku);
-      return {
-        sku,
-        label: def?.displayName ?? sku,
-        kind: "finish" as const,
-      };
-    });
-    const all = [...productOpts, ...finishOpts];
-    const q = query.trim().toLowerCase();
-    if (!q) return all.slice(0, 40);
-    return all
-      .filter(
-        (o) =>
-          o.sku.toLowerCase().includes(q) || o.label.toLowerCase().includes(q),
-      )
-      .slice(0, 40);
-  }, [listings, finishSkus, query]);
-
-  useEffect(() => {
-    if (!wooSku && listings[0]) {
-      setWooSku(listings[0].wooSku || listings[0].globalSku);
-    }
-  }, [listings, wooSku]);
-
-  return (
-    <div className="flex flex-col gap-3 sm:flex-row sm:items-end" data-testid="glb-upload-zone">
-      <div className="relative min-w-[14rem] flex-1">
-        <label className="text-[10px] font-semibold uppercase tracking-wide text-slate-700">
-          Product &amp; Finish SKU
-          <input
-            value={query || wooSku}
-            onChange={(e) => {
-              setQuery(e.target.value);
-              setWooSku(e.target.value);
-              setOpen(true);
-            }}
-            onFocus={() => setOpen(true)}
-            placeholder="Search SKU or name…"
-            data-testid="portal-sku-combobox"
-            className={`mt-0.5 block w-full rounded px-2 py-1.5 font-mono text-xs ${FINISH_INPUT}`}
-          />
-        </label>
-        {open ? (
-          <ul
-            className="absolute z-30 mt-1 max-h-56 w-full overflow-auto rounded-lg border border-slate-200 bg-white py-1 text-slate-900 shadow-lg"
-            data-testid="portal-sku-combobox-list"
-          >
-            {options.map((o) => (
-              <li key={`${o.kind}-${o.sku}`}>
-                <button
-                  type="button"
-                  className="flex w-full flex-col px-3 py-1.5 text-left hover:bg-amber-100"
-                  onClick={() => {
-                    setWooSku(o.sku);
-                    setQuery(o.sku);
-                    setOpen(false);
-                  }}
-                >
-                  <span className="font-mono text-[11px] text-slate-700">{o.sku}</span>
-                  <span className="text-[10px] text-slate-700">
-                    {o.kind}: {o.label}
-                  </span>
-                </button>
-              </li>
-            ))}
-          </ul>
-        ) : null}
-      </div>
-      <div className="min-w-[12rem] flex-1">
-        <DropButton
-          label="Upload Photo / .glb"
-          accept={MEDIA_ACCEPT}
-          busy={busy}
-          disabled={!wooSku.trim() || busy}
-          progress={progress}
-          testId="glb-upload-btn"
-          onFile={async (file) => {
-            setBusy(true);
-            setProgress(0);
-            const isGlb = /\.glb$/i.test(file.name) || file.type.includes("gltf");
-            const isFinish = finishSkus.includes(wooSku.trim().toUpperCase());
-            const res = isFinish
-              ? await uploadEmbedAsset({
-                  embedToken,
-                  kind: "finish_swatch",
-                  slot: "texture_2k",
-                  sku: wooSku.trim().toUpperCase(),
-                  file,
-                  onProgress: (pct) => setProgress(pct),
-                })
-              : await uploadEmbedAsset({
-                  embedToken,
-                  kind: "product_3d",
-                  slot: isGlb ? "glb" : "poster",
-                  wooSku: wooSku.trim(),
-                  file,
-                  onProgress: (pct) => setProgress(pct),
-                });
-            setBusy(false);
-            setProgress(null);
-            onToast(
-              res.ok
-                ? `${isGlb ? ".glb" : "Image"} uploaded for ${wooSku.trim()}`
-                : res.error,
-            );
-          }}
-        />
-      </div>
-    </div>
-  );
-}
-
 /**
  * Unified dark E-Commerce Certification & Handoff Portal —
  * default surface for `/embed/admin/master-catalog` (GHL tab).
@@ -1006,6 +868,8 @@ export default function EcommerceCertificationPortal({
   /** Leaving workspace / sub-tab / finish filter must not leave a stuck staged spinner or error. */
   useEffect(() => {
     setStagedReplace(null);
+    setLightboxAsset(null);
+    setProductLightbox(null);
   }, [tab, workspace, finishSubFilter]);
   const [catalogShapeFilter, setCatalogShapeFilter] = useState<CatalogShapeFilter>("all");
   const [operatorInfoOpen, setOperatorInfoOpen] = useState(false);
@@ -2229,7 +2093,6 @@ export default function EcommerceCertificationPortal({
                 <option value="needs_price">Mia Approved · Needs Price</option>
                 <option value="unlinked_sku">Mia Approved · Unlinked SKU</option>
                 <option value="missing_media">Legacy Media Only</option>
-                <option value="phase2">Needs Spot-Check</option>
                 <option value="archived">Archived</option>
               </select>
               {/* Segmented All SKUs | Website Families */}
@@ -3280,11 +3143,11 @@ export default function EcommerceCertificationPortal({
                     WOO=
                     {connectionCheckResult?.ledgerModes.WOO_LEDGER_MODE ||
                       testOrderCheckResult?.ledgerModesAfter.WOO_LEDGER_MODE ||
-                      "log"}
+                      "Not checked yet"}
                     {" · "}QBO=
                     {connectionCheckResult?.ledgerModes.QBO_LEDGER_MODE ||
                       testOrderCheckResult?.ledgerModesAfter.QBO_LEDGER_MODE ||
-                      "log"}
+                      "Not checked yet"}
                   </span>
                 </div>
               </div>
@@ -3322,10 +3185,10 @@ export default function EcommerceCertificationPortal({
                         },
                       ]
                     : [
-                        { id: "downstream", label: "DOWNSTREAM_MUTATIONS", value: "unset" },
-                        { id: "woo", label: "WOO_LEDGER_MODE", value: "log" },
-                        { id: "qbo", label: "QBO_LEDGER_MODE", value: "log" },
-                        { id: "clover", label: "CLOVER_LEDGER_MODE", value: "log" },
+                        { id: "downstream", label: "DOWNSTREAM_MUTATIONS", value: "Not checked yet" },
+                        { id: "woo", label: "WOO_LEDGER_MODE", value: "Not checked yet" },
+                        { id: "qbo", label: "QBO_LEDGER_MODE", value: "Not checked yet" },
+                        { id: "clover", label: "CLOVER_LEDGER_MODE", value: "Not checked yet" },
                       ]);
                 const storeUrl =
                   readiness?.storeUrl ||
@@ -4433,8 +4296,24 @@ export default function EcommerceCertificationPortal({
           initialFile={stagedReplace.initialFile}
           wooSku={stagedReplace.wooSku}
           onClose={() => setStagedReplace(null)}
-          onSuccess={() => {
+          onSuccess={(result) => {
             void loadAssets();
+            if (stagedReplace.kind === "product_3d" && stagedReplace.slot === "poster") {
+              const skuKey = stagedReplace.sku.trim().toUpperCase();
+              onListingsChange(
+                listings.map((l) => {
+                  const rowSku = (l.wooSku || l.globalSku || "").trim().toUpperCase();
+                  const global = (l.globalSku || "").trim().toUpperCase();
+                  if (rowSku !== skuKey && global !== skuKey) return l;
+                  return {
+                    ...l,
+                    imageUrl: result.publicUrl,
+                    model3dPosterUrl: result.publicUrl,
+                  };
+                }),
+              );
+              onRetryListings?.();
+            }
             onToast(
               `Replaced ${stagedReplace.slot} for ${stagedReplace.sku}`,
             );

@@ -8,7 +8,7 @@ export const ASSET_KINDS = ["finish_swatch", "product_3d"] as const;
 export type AssetKind = (typeof ASSET_KINDS)[number];
 
 export const FINISH_SLOTS = ["thumb", "texture_2k", "normal_map", "roughness_map"] as const;
-export const PRODUCT_3D_SLOTS = ["glb", "usdz", "poster"] as const;
+export const PRODUCT_3D_SLOTS = ["glb", "usdz", "poster", "dae"] as const;
 export const ASSET_SLOTS = [...FINISH_SLOTS, ...PRODUCT_3D_SLOTS] as const;
 export type FinishSlot = (typeof FINISH_SLOTS)[number];
 export type Product3dSlot = (typeof PRODUCT_3D_SLOTS)[number];
@@ -29,15 +29,20 @@ const IMAGE_MIME: Record<string, readonly string[]> = {
   webp: ["image/webp"],
 };
 
-const MODEL_EXTS: Record<"glb" | "usdz", readonly string[]> = {
+const MODEL_EXTS: Record<"glb" | "usdz" | "dae", readonly string[]> = {
   glb: ["glb", "gltf"],
   usdz: ["usdz"],
+  dae: ["dae"],
 };
 
 const MODEL_MIME: Record<string, { canonical: string; accepts: readonly string[] }> = {
   glb: { canonical: "model/gltf-binary", accepts: ["model/gltf-binary", "application/octet-stream"] },
   gltf: { canonical: "model/gltf+json", accepts: ["model/gltf+json", "application/octet-stream"] },
   usdz: { canonical: "model/vnd.usdz+zip", accepts: ["model/vnd.usdz+zip", "application/octet-stream"] },
+  dae: {
+    canonical: "model/vnd.collada+xml",
+    accepts: ["model/vnd.collada+xml", "application/xml", "text/xml", "application/octet-stream"],
+  },
 };
 
 /** Executable / scriptable / markup extensions - rejected anywhere in a dotted filename. */
@@ -97,7 +102,9 @@ export function bucketForKind(kind: AssetKind): string {
 
 /** 3D model slots allow 100 MB; every image slot (incl. the 3D poster) allows 25 MB. */
 export function maxBytesForSlot(slot: AssetSlot): number {
-  return slot === "glb" || slot === "usdz" ? MODEL_MAX_BYTES : IMAGE_MAX_BYTES;
+  return slot === "glb" || slot === "usdz" || slot === "dae"
+    ? MODEL_MAX_BYTES
+    : IMAGE_MAX_BYTES;
 }
 
 /** Normalizes + validates a SKU path segment (no separators, no `..`). Returns null if unsafe. */
@@ -128,7 +135,7 @@ export function validateFilename(filename: unknown): { ok: true; ext: string } |
 
 function resolveContentType(slot: AssetSlot, ext: string, provided: unknown): string | PolicyFailure {
   const given = typeof provided === "string" ? provided.trim().toLowerCase().split(";")[0]!.trim() : "";
-  if (slot === "glb" || slot === "usdz") {
+  if (slot === "glb" || slot === "usdz" || slot === "dae") {
     const spec = MODEL_MIME[ext]!;
     if (given && !spec.accepts.includes(given)) {
       return fail(`contentType ${given} does not match .${ext}`);
@@ -174,7 +181,13 @@ export function planPresignedUpload(
   const ext = name.ext;
 
   const allowedExts: readonly string[] =
-    slot === "glb" ? MODEL_EXTS.glb : slot === "usdz" ? MODEL_EXTS.usdz : IMAGE_EXTS;
+    slot === "glb"
+      ? MODEL_EXTS.glb
+      : slot === "usdz"
+        ? MODEL_EXTS.usdz
+        : slot === "dae"
+          ? MODEL_EXTS.dae
+          : IMAGE_EXTS;
   if (!allowedExts.includes(ext)) {
     return fail(`slot ${slot} accepts only: ${allowedExts.map((e) => `.${e}`).join(", ")}`);
   }
@@ -240,7 +253,13 @@ export function validateCommitTarget(input: {
   if (!m) return fail("path does not match a server-issued upload key for this sku/slot");
   const ext = m[1]!;
   const allowedExts: readonly string[] =
-    slot === "glb" ? MODEL_EXTS.glb : slot === "usdz" ? MODEL_EXTS.usdz : IMAGE_EXTS;
+    slot === "glb"
+      ? MODEL_EXTS.glb
+      : slot === "usdz"
+        ? MODEL_EXTS.usdz
+        : slot === "dae"
+          ? MODEL_EXTS.dae
+          : IMAGE_EXTS;
   if (!allowedExts.includes(ext)) return fail(`extension .${ext} is not valid for slot ${slot}`);
   return { ok: true, kind, slot, bucket, path, subject, ext };
 }

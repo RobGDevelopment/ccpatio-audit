@@ -1873,19 +1873,12 @@ function ProductSavePanel({
         </label>
         <p className="text-[11px] text-slate-700">
           {uploadedCount} file{uploadedCount === 1 ? "" : "s"} uploaded this session. Uploads commit
-          straight to storage; title / description certification for products is not wired in this
-          panel yet.
+          straight to storage.
         </p>
-        <button
-          type="button"
-          disabled
-          data-testid="intake-product-save"
-          title="Product certify actions are not wired yet"
-          className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50"
-        >
-          <Save className="h-3.5 w-3.5" />
-          Save
-        </button>
+        <p data-testid="intake-product-save-unwired" className="text-[11px] font-semibold text-slate-700">
+          Product title/description certify is not available in Swatch Queue — edit products in
+          Catalog / Edit Details.
+        </p>
       </div>
     </section>
   );

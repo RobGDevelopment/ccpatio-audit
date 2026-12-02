@@ -267,7 +267,8 @@ describe("Phase F swatch, catalog & stack health clarity", () => {
     );
     const src = fs.readFileSync(portalPath, "utf8");
     expect(src).toContain('CatalogShapeFilter = "all" | "parents" | "variations"');
-    expect(src).toContain("Product &amp; Finish SKU");
+    // Dead MediaUploadZone (fire-and-forget) removed in h1-h10 — do not require its label.
+    expect(src).not.toContain("function MediaUploadZone");
     expect(src).toContain("System-generated SKU — locked");
     expect(src).toContain("Vendor / Mill SKU");
     expect(src).toContain('title="fabric_sku"');
