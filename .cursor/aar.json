@@ -1,129 +1,99 @@
 {
-  "phase_id": "launch-test-readiness-and-test-order-guardrails",
+  "phase_id": "swatch-and-image-replace-with-cancel-and-error-clarity",
   "base_ref": "HEAD",
-  "blast_radius": 18,
+  "blast_radius": 13,
   "counts": {
-    "files": 18,
-    "tracked": 15,
+    "files": 13,
+    "tracked": 10,
     "untracked": 3,
-    "insertions": 668,
-    "deletions": 117
+    "insertions": 398,
+    "deletions": 170
   },
   "files": [
     {
       "status": "??",
-      "path": "src/server/woocommerce/test-order-markers.ts",
+      "path": "src/app/embed/admin/master-catalog/ecommerce/StagedMediaReplacePanel.tsx",
       "insertions": 0,
       "deletions": 0
     },
     {
       "status": "??",
-      "path": "tests/e2e/launch-test-readiness-and-test-order-guardrails.spec.ts",
+      "path": "tests/e2e/swatch-and-image-replace-with-cancel-and-error-clarity.spec.ts",
       "insertions": 0,
       "deletions": 0
     },
     {
       "status": "??",
-      "path": "tests/launch-test-readiness-and-test-order-guardrails.test.ts",
+      "path": "tests/swatch-and-image-replace-with-cancel-and-error-clarity.test.ts",
       "insertions": 0,
       "deletions": 0
     },
     {
       "status": "M",
       "path": ".cursor/phase.lock",
-      "insertions": 17,
+      "insertions": 13,
       "deletions": 18
     },
     {
       "status": "M",
       "path": "BUILD_PLAN.md",
-      "insertions": 38,
-      "deletions": 63
+      "insertions": 27,
+      "deletions": 29
     },
     {
       "status": "M",
       "path": "PROJECT_STATE.md",
-      "insertions": 3,
-      "deletions": 3
-    },
-    {
-      "status": "M",
-      "path": "docs/cad_3d_bom_build_plan.md",
-      "insertions": 7,
-      "deletions": 0
-    },
-    {
-      "status": "M",
-      "path": "docs/sop/OPS_WORKSPACE_VIEWS.md",
       "insertions": 1,
       "deletions": 1
     },
     {
       "status": "M",
-      "path": "docs/sop/TEST_ORDER_PLAYBOOK.md",
-      "insertions": 15,
-      "deletions": 9
+      "path": "docs/cad_3d_bom_build_plan.md",
+      "insertions": 10,
+      "deletions": 0
     },
     {
       "status": "M",
-      "path": "src/app/api/webhooks/woocommerce/route.ts",
-      "insertions": 117,
-      "deletions": 6
-    },
-    {
-      "status": "M",
-      "path": "src/app/embed/admin/master-catalog/actions.ts",
-      "insertions": 8,
-      "deletions": 1
+      "path": "src/app/api/assets/commit-upload/route.ts",
+      "insertions": 106,
+      "deletions": 3
     },
     {
       "status": "M",
       "path": "src/app/embed/admin/master-catalog/ecommerce/EcommerceCertificationPortal.tsx",
-      "insertions": 146,
-      "deletions": 1
+      "insertions": 118,
+      "deletions": 48
     },
     {
       "status": "M",
-      "path": "src/app/embed/orders/LiveOrdersPortal.tsx",
-      "insertions": 9,
-      "deletions": 0
+      "path": "src/app/embed/admin/master-catalog/ecommerce/FullResImageLightbox.tsx",
+      "insertions": 7,
+      "deletions": 3
     },
     {
       "status": "M",
-      "path": "src/app/embed/orders/OrderLedgerStatusStrip.tsx",
-      "insertions": 37,
-      "deletions": 11
+      "path": "src/app/embed/admin/master-catalog/ecommerce/IntakeMediaStudio.tsx",
+      "insertions": 13,
+      "deletions": 6
     },
     {
       "status": "M",
-      "path": "src/server/ecommerce/hub-connection-test-order-check.ts",
-      "insertions": 179,
-      "deletions": 1
+      "path": "src/app/embed/admin/master-catalog/ecommerce/SwatchesFinishesDrawer.tsx",
+      "insertions": 100,
+      "deletions": 62
     },
     {
       "status": "M",
       "path": "src/server/ecommerce/portal-audit-log.ts",
-      "insertions": 2,
+      "insertions": 3,
       "deletions": 0
-    },
-    {
-      "status": "M",
-      "path": "tests/hub-no-code-connection-and-test-order-check.test.ts",
-      "insertions": 4,
-      "deletions": 0
-    },
-    {
-      "status": "M",
-      "path": "tests/woo-webhook-route.test.ts",
-      "insertions": 85,
-      "deletions": 3
     }
   ],
   "untracked": [
-    "src/server/woocommerce/test-order-markers.ts",
-    "tests/e2e/launch-test-readiness-and-test-order-guardrails.spec.ts",
-    "tests/launch-test-readiness-and-test-order-guardrails.test.ts"
+    "src/app/embed/admin/master-catalog/ecommerce/StagedMediaReplacePanel.tsx",
+    "tests/e2e/swatch-and-image-replace-with-cancel-and-error-clarity.spec.ts",
+    "tests/swatch-and-image-replace-with-cancel-and-error-clarity.test.ts"
   ],
-  "file_list_sha256": "ad75ec19ec3633dd7ef2a40f3863fb101f2f0f95b64a157eabb0d8ce5821552f",
+  "file_list_sha256": "cd971610f317f8d34b75acb856bc4ae5d4a469f5aaa33e44f44eb48012f0eab4",
   "notes": ""
 }

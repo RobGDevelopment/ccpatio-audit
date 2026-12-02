@@ -90,6 +90,16 @@ Every phase and pull request in `C:\Workspace\ccpatio-audit` must uphold these r
 - **Guardrails preserved:** No `drizzle-kit push`, no silent `DOWNSTREAM_MUTATIONS` / `*_LEDGER_MODE` flips, Hub SSOT floors intact, CAD/3D/BOM remains a toggleable add-on.
 - **Verification:** Vitest + Playwright + `tsc` + `qa:schema-drift` + `qa:lifecycle` + QCA `CERTIFIED`.
 
+### Phase G — `swatch-and-image-replace-with-cancel-and-error-clarity` (CERTIFIED)
+- **Staged Current vs New replace:** `StagedMediaReplacePanel` replaces fire-and-forget swatch/image uploads — Current | New preview, 1:1 crop for finish slots (`IntakeCropOverlay` + `intake-crop-math`), fit preview for product `poster`, Confirm disabled while in-flight.
+- **Cancel / Discard / Retry:** Abort active upload (`AbortSignal` on `putWithProgress` / `uploadEmbedAsset`), revoke object URLs, clear crop/file/error; on failure show plain-language banner with **Retry** (reuse staged file/crop) and **Cancel / Keep Current** — live assets untouched until Confirm succeeds.
+- **Wire surfaces:** ECC finish lightbox + `DarkFinishRow` DropButtons, Swatches drawer `FinishRow`, product lightbox `onReplace` (`kind: product_3d`, `slot: poster`) — all open staged panel (no immediate upload).
+- **Undoable audit:** `/api/assets/commit-upload` writes `portal_audit_log` (`media_uploaded`, undoable) for finish swatches + product poster; `restoreFinishAssets` restores `swatch_thumb_url`; listing restore includes `model_3d_poster_url`.
+- **Certified re-crop:** IntakeMediaStudio shows crop overlay again when certified and `rawUrl` exists (**Re-Crop & Update Certified Swatch** via existing audited server path).
+- **Out of scope:** multi-slot gallery array editor, showroom `ImageUploadModal`, `.glb`/`.usdz` replace rewrite.
+- **Guardrails preserved:** No schema changes / `drizzle-kit push`, no silent ledger/mode flips, Hub SSOT floors intact, CAD/3D/BOM remains a toggleable add-on.
+- **Verification:** Vitest + Playwright + `tsc` + `qa:schema-drift` + `qa:lifecycle` + QCA `CERTIFIED`.
+
 ---
 
 ## 3. Mandatory Verification & Certification Gate Per Phase

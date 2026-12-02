@@ -144,6 +144,10 @@ import {
   type Phase1Listing,
 } from "./Phase1PortalViews";
 import FullResImageLightbox from "./FullResImageLightbox";
+import StagedMediaReplacePanel, {
+  type StagedMediaReplaceKind,
+  type StagedMediaReplaceSlot,
+} from "./StagedMediaReplacePanel";
 import KatanaMatchPicker from "./KatanaMatchPicker";
 import ExecutiveStackHealthStrip from "./ExecutiveStackHealthStrip";
 import ArchiveImpactModal, { type ArchiveImpactTarget } from "./ArchiveImpactModal";
@@ -296,6 +300,7 @@ function DarkFinishRow({
   restoreMode = false,
   onRestore,
   onInspect,
+  onRequestReplace,
 }: {
   asset: FinishAssetView;
   embedToken: string | null;
@@ -305,6 +310,8 @@ function DarkFinishRow({
   restoreMode?: boolean;
   onRestore?: (sku: string) => void;
   onInspect?: () => void;
+  /** Opens staged Current vs New panel — never fire-and-forget upload. */
+  onRequestReplace?: (slot: "thumb" | "texture_2k", file: File) => void;
 }) {
   const [displayName, setDisplayName] = useState(asset.displayName);
   const [repeatW, setRepeatW] = useState(asset.patternRepeatWIn?.toString() ?? "");
@@ -312,8 +319,6 @@ function DarkFinishRow({
   const [textureScale, setTextureScale] = useState(
     asset.patternRepeatWIn?.toString() ?? asset.sampleWidthIn?.toString() ?? "",
   );
-  const [busy, setBusy] = useState<"thumb" | "texture_2k" | null>(null);
-  const [progress, setProgress] = useState<Partial<Record<"thumb" | "texture_2k", number>>>({});
   const [saving, setSaving] = useState(false);
   const [saveFeedback, setSaveFeedback] = useState<"idle" | "saving" | "saved">("idle");
   const [imgBroken, setImgBroken] = useState(false);
@@ -328,24 +333,12 @@ function DarkFinishRow({
     setImgBroken(false);
   }, [asset]);
 
-  async function upload(slot: "thumb" | "texture_2k", file: File) {
-    setBusy(slot);
-    setProgress((p) => ({ ...p, [slot]: 0 }));
-    const res = await uploadEmbedAsset({
-      embedToken,
-      kind: "finish_swatch",
-      slot,
-      sku: asset.sku,
-      file,
-      onProgress: (pct) => setProgress((p) => ({ ...p, [slot]: pct })),
-    });
-    setBusy(null);
-    if (!res.ok) {
-      onToast(res.error);
+  function requestReplace(slot: "thumb" | "texture_2k", file: File) {
+    if (onRequestReplace) {
+      onRequestReplace(slot, file);
       return;
     }
-    onToast(`${asset.sku}: ${slot === "thumb" ? "swatch" : "2048px texture"} uploaded`);
-    onChanged();
+    onToast("Staged replace unavailable");
   }
 
   function fieldDirty() {
@@ -410,6 +403,7 @@ function DarkFinishRow({
         <button
           type="button"
           className="block cursor-pointer"
+          data-testid={`finish-inspect-${asset.sku}`}
           onClick={() => onInspect?.()}
           aria-label={`Inspect ${asset.displayName}`}
         >
@@ -609,19 +603,17 @@ function DarkFinishRow({
           <DropButton
             label="↑ Swatch"
             accept={IMAGE_ACCEPT}
-            busy={busy === "thumb"}
-            disabled={busy !== null || saving}
-            progress={progress.thumb}
-            onFile={(f) => void upload("thumb", f)}
+            busy={false}
+            disabled={saving}
+            onFile={(f) => requestReplace("thumb", f)}
             testId={`upload-thumb-${asset.sku}`}
           />
           <DropButton
             label="↑ 2048px"
             accept={IMAGE_ACCEPT}
-            busy={busy === "texture_2k"}
-            disabled={busy !== null || saving}
-            progress={progress.texture_2k}
-            onFile={(f) => void upload("texture_2k", f)}
+            busy={false}
+            disabled={saving}
+            onFile={(f) => requestReplace("texture_2k", f)}
             testId={`upload-texture-${asset.sku}`}
           />
         </div>
@@ -999,6 +991,22 @@ export default function EcommerceCertificationPortal({
     imageUrl: string;
     collection: string;
   } | null>(null);
+  const [stagedReplace, setStagedReplace] = useState<{
+    sku: string;
+    slot: StagedMediaReplaceSlot;
+    kind: StagedMediaReplaceKind;
+    currentUrl: string | null;
+    currentThumbUrl?: string | null;
+    displayName?: string | null;
+    filename?: string | null;
+    sha256?: string | null;
+    initialFile?: File | null;
+    wooSku?: string | null;
+  } | null>(null);
+  /** Leaving workspace / sub-tab / finish filter must not leave a stuck staged spinner or error. */
+  useEffect(() => {
+    setStagedReplace(null);
+  }, [tab, workspace, finishSubFilter]);
   const [catalogShapeFilter, setCatalogShapeFilter] = useState<CatalogShapeFilter>("all");
   const [operatorInfoOpen, setOperatorInfoOpen] = useState(false);
   const [policyInfoOpen, setPolicyInfoOpen] = useState(false);
@@ -1988,6 +1996,20 @@ export default function EcommerceCertificationPortal({
                           onToast={onToast}
                           onArchive={() => {}}
                           restoreMode
+                          onRequestReplace={(slot, file) => {
+                            setStagedReplace({
+                              sku: a.sku,
+                              slot,
+                              kind: "finish_swatch",
+                              currentUrl:
+                                slot === "thumb" ? a.swatchThumbUrl : a.texture2kUrl,
+                              currentThumbUrl: a.swatchThumbUrl,
+                              displayName: a.displayName,
+                              filename: a.sourceFilename,
+                              sha256: a.textureSha256,
+                              initialFile: file,
+                            });
+                          }}
                           onRestore={(sku) => {
                             setStagedChanges((prev) => [
                               ...prev,
@@ -2130,6 +2152,20 @@ export default function EcommerceCertificationPortal({
                                   setArchiveTarget({ kind: "finish", sku, displayName })
                                 }
                                 onInspect={() => setLightboxAsset(a)}
+                                onRequestReplace={(slot, file) => {
+                                  setStagedReplace({
+                                    sku: a.sku,
+                                    slot,
+                                    kind: "finish_swatch",
+                                    currentUrl:
+                                      slot === "thumb" ? a.swatchThumbUrl : a.texture2kUrl,
+                                    currentThumbUrl: a.swatchThumbUrl,
+                                    displayName: a.displayName,
+                                    filename: a.sourceFilename,
+                                    sha256: a.textureSha256,
+                                    initialFile: file,
+                                  });
+                                }}
                               />
                             ))
                           )}
@@ -4333,28 +4369,22 @@ export default function EcommerceCertificationPortal({
             if (i >= 0 && i < assets.length - 1) setLightboxAsset(assets[i + 1]!);
           }}
           onReplace={(slot) => {
-            const input = document.createElement("input");
-            input.type = "file";
-            input.accept = IMAGE_ACCEPT;
-            input.onchange = () => {
-              const file = input.files?.[0];
-              if (!file) return;
-              void uploadEmbedAsset({
-                embedToken,
-                kind: "finish_swatch",
-                slot,
-                sku: lightboxAsset.sku,
-                file,
-              }).then((res) => {
-                if (res.ok) {
-                  void loadAssets();
-                  onToast(`Replaced ${slot} for ${lightboxAsset.sku}`);
-                } else {
-                  onToast(res.error);
-                }
-              });
-            };
-            input.click();
+            const resolvedSlot: StagedMediaReplaceSlot =
+              slot === "poster" ? "texture_2k" : slot;
+            setStagedReplace({
+              sku: lightboxAsset.sku,
+              slot: resolvedSlot === "thumb" ? "thumb" : "texture_2k",
+              kind: "finish_swatch",
+              currentUrl:
+                resolvedSlot === "thumb"
+                  ? lightboxAsset.swatchThumbUrl
+                  : lightboxAsset.texture2kUrl,
+              currentThumbUrl: lightboxAsset.swatchThumbUrl,
+              displayName: lightboxAsset.displayName,
+              filename: lightboxAsset.sourceFilename,
+              sha256: lightboxAsset.textureSha256,
+              initialFile: null,
+            });
           }}
         />
       ) : null}
@@ -4372,6 +4402,46 @@ export default function EcommerceCertificationPortal({
           thumbUrl={productLightbox.imageUrl}
           fullResUrl={productLightbox.imageUrl}
           isProductPhoto
+          onReplace={() => {
+            setStagedReplace({
+              sku: productLightbox.sku,
+              slot: "poster",
+              kind: "product_3d",
+              currentUrl: productLightbox.imageUrl,
+              currentThumbUrl: productLightbox.imageUrl,
+              displayName: productLightbox.title,
+              initialFile: null,
+              wooSku: productLightbox.sku,
+            });
+          }}
+        />
+      ) : null}
+      {stagedReplace ? (
+        <StagedMediaReplacePanel
+          open
+          sku={stagedReplace.sku}
+          slot={stagedReplace.slot}
+          kind={stagedReplace.kind}
+          currentUrl={stagedReplace.currentUrl}
+          currentThumbUrl={stagedReplace.currentThumbUrl}
+          currentMeta={{
+            displayName: stagedReplace.displayName,
+            filename: stagedReplace.filename,
+            sha256: stagedReplace.sha256,
+          }}
+          embedToken={embedToken}
+          initialFile={stagedReplace.initialFile}
+          wooSku={stagedReplace.wooSku}
+          onClose={() => setStagedReplace(null)}
+          onSuccess={() => {
+            void loadAssets();
+            onToast(
+              `Replaced ${stagedReplace.slot} for ${stagedReplace.sku}`,
+            );
+            setStagedReplace(null);
+            setLightboxAsset(null);
+            setProductLightbox(null);
+          }}
         />
       ) : null}
 

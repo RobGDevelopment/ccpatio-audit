@@ -15,6 +15,7 @@ import {
   type FinishAssetCategory,
   type FinishAssetView,
 } from "../actions";
+import StagedMediaReplacePanel from "./StagedMediaReplacePanel";
 
 /* ───────────────────────── shared upload helper (embed) ───────────────────────── */
 
@@ -48,24 +49,50 @@ export function resolveEmbedUploadToken(embedToken: string | null): string | nul
   return embedToken || readCookie(EMBED_TOKEN_HEADER);
 }
 
+function isAbortError(error: unknown): boolean {
+  return (
+    (error instanceof DOMException && error.name === "AbortError") ||
+    (error instanceof Error && error.name === "AbortError")
+  );
+}
+
 function putWithProgress(
   url: string,
   file: File,
   contentType: string,
   onProgress?: (pct: number) => void,
+  signal?: AbortSignal,
 ): Promise<void> {
   return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new DOMException("Aborted", "AbortError"));
+      return;
+    }
     const xhr = new XMLHttpRequest();
+    const onAbort = () => {
+      xhr.abort();
+      reject(new DOMException("Aborted", "AbortError"));
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
     xhr.open("PUT", url);
     xhr.setRequestHeader("Content-Type", contentType);
     xhr.upload.onprogress = (e) => {
       if (e.lengthComputable) onProgress?.(Math.round((e.loaded / e.total) * 100));
     };
-    xhr.onload = () =>
+    xhr.onload = () => {
+      signal?.removeEventListener("abort", onAbort);
       xhr.status >= 200 && xhr.status < 300
         ? resolve()
         : reject(new Error(`Storage upload failed (HTTP ${xhr.status})`));
-    xhr.onerror = () => reject(new Error("Network error during upload"));
+    };
+    xhr.onerror = () => {
+      signal?.removeEventListener("abort", onAbort);
+      reject(new Error("Network error during upload"));
+    };
+    xhr.onabort = () => {
+      signal?.removeEventListener("abort", onAbort);
+      reject(new DOMException("Aborted", "AbortError"));
+    };
     xhr.send(file);
   });
 }
@@ -90,6 +117,8 @@ export async function uploadEmbedAsset(opts: {
   wooSku?: string;
   file: File;
   onProgress?: (pct: number) => void;
+  /** Mid-upload Cancel / Discard — aborts XHR + fetch; callers treat AbortError as silent. */
+  signal?: AbortSignal;
 }): Promise<StudioUploadResult> {
   const token = resolveEmbedUploadToken(opts.embedToken);
   const headers: Record<string, string> = { "content-type": "application/json" };
@@ -101,10 +130,12 @@ export async function uploadEmbedAsset(opts: {
     ...(opts.wooSku ? { woo_sku: opts.wooSku } : {}),
   };
   try {
+    if (opts.signal?.aborted) throw new DOMException("Aborted", "AbortError");
     const presignRes = await fetch("/api/assets/presign-upload", {
       method: "POST",
       credentials: "include",
       headers,
+      signal: opts.signal,
       body: JSON.stringify({
         ...base,
         filename: opts.file.name,
@@ -121,11 +152,14 @@ export async function uploadEmbedAsset(opts: {
       opts.file,
       String(presign.contentType ?? (opts.file.type || "application/octet-stream")),
       opts.onProgress,
+      opts.signal,
     );
+    if (opts.signal?.aborted) throw new DOMException("Aborted", "AbortError");
     const commitRes = await fetch("/api/assets/commit-upload", {
       method: "POST",
       credentials: "include",
       headers,
+      signal: opts.signal,
       body: JSON.stringify({
         ...base,
         bucket: presign.bucket,
@@ -143,6 +177,7 @@ export async function uploadEmbedAsset(opts: {
       byteSize: typeof commit.byteSize === "number" ? commit.byteSize : null,
     };
   } catch (error: unknown) {
+    if (isAbortError(error)) throw error;
     return { ok: false, error: error instanceof Error ? error.message : "Upload failed" };
   }
 }
@@ -244,23 +279,6 @@ const DEFAULT_COUNT: Partial<Record<TabKey, number>> = { fabric: 20, powder: 6, 
 
 const IMAGE_ACCEPT = "image/jpeg,image/png,image/webp";
 
-/** Best-effort pixel-size read so a sub-2048px texture is flagged (never blocked). */
-function readImageSize(file: File): Promise<{ w: number; h: number } | null> {
-  return new Promise((resolve) => {
-    const url = URL.createObjectURL(file);
-    const img = new Image();
-    img.onload = () => {
-      URL.revokeObjectURL(url);
-      resolve({ w: img.naturalWidth, h: img.naturalHeight });
-    };
-    img.onerror = () => {
-      URL.revokeObjectURL(url);
-      resolve(null);
-    };
-    img.src = url;
-  });
-}
-
 function QualityBadge({ status }: { status: FinishAssetView["qualityStatus"] }) {
   return status === "photoshoot_verified" ? (
     <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-700">
@@ -307,17 +325,17 @@ function FinishRow({
   onChanged,
   onToast,
   onRemove,
+  onRequestReplace,
 }: {
   asset: FinishAssetView;
   embedToken: string | null;
   onChanged: () => void;
   onToast: (msg: string) => void;
   onRemove: (sku: string) => void;
+  onRequestReplace: (slot: "thumb" | "texture_2k", file: File) => void;
 }) {
   const [draft, setDraft] = useState<CalDraft>(() => draftFromAsset(asset));
   const [displayName, setDisplayName] = useState(asset.displayName);
-  const [progress, setProgress] = useState<Partial<Record<"thumb" | "texture_2k", number>>>({});
-  const [busy, setBusy] = useState<"thumb" | "texture_2k" | null>(null);
   const [saving, setSaving] = useState(false);
   const [note, setNote] = useState<{ tone: "ok" | "warn" | "err"; text: string } | null>(null);
   const skuLocked = isFinishSkuLocked(asset.sku);
@@ -333,39 +351,6 @@ function FinishRow({
     setDisplayName(asset.displayName);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [calKey, asset.displayName]);
-
-  async function upload(slot: "thumb" | "texture_2k", file: File) {
-    setNote(null);
-    let warn: string | null = null;
-    if (slot === "texture_2k") {
-      const size = await readImageSize(file);
-      if (size && Math.max(size.w, size.h) < 2048) {
-        warn = `Texture is ${size.w}×${size.h}px — 2048px recommended.`;
-      }
-    }
-    setBusy(slot);
-    setProgress((p) => ({ ...p, [slot]: 0 }));
-    const res = await uploadEmbedAsset({
-      embedToken,
-      kind: "finish_swatch",
-      slot,
-      sku: asset.sku,
-      file,
-      onProgress: (pct) => setProgress((p) => ({ ...p, [slot]: pct })),
-    });
-    setBusy(null);
-    if (!res.ok) {
-      setNote({ tone: "err", text: res.error });
-      return;
-    }
-    setNote(
-      warn
-        ? { tone: "warn", text: `Uploaded. ${warn}` }
-        : { tone: "ok", text: slot === "thumb" ? "UI swatch updated" : "3D texture updated" },
-    );
-    onToast(`${asset.sku}: ${slot === "thumb" ? "UI swatch" : "3D texture"} uploaded`);
-    onChanged();
-  }
 
   async function save() {
     const parsed = {
@@ -465,19 +450,17 @@ function FinishRow({
           <DropButton
             label="UI Swatch"
             accept={IMAGE_ACCEPT}
-            busy={busy === "thumb"}
-            disabled={busy !== null}
-            progress={progress.thumb}
-            onFile={(f) => void upload("thumb", f)}
+            busy={false}
+            disabled={saving}
+            onFile={(f) => onRequestReplace("thumb", f)}
             testId={`upload-thumb-${asset.sku}`}
           />
           <DropButton
             label="3D Texture 2048px"
             accept={IMAGE_ACCEPT}
-            busy={busy === "texture_2k"}
-            disabled={busy !== null}
-            progress={progress.texture_2k}
-            onFile={(f) => void upload("texture_2k", f)}
+            busy={false}
+            disabled={saving}
+            onFile={(f) => onRequestReplace("texture_2k", f)}
             testId={`upload-texture-${asset.sku}`}
           />
         </div>
@@ -528,6 +511,16 @@ export default function SwatchesFinishesDrawer({
   const [error, setError] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
   const [newName, setNewName] = useState("");
+  const [stagedReplace, setStagedReplace] = useState<{
+    sku: string;
+    slot: "thumb" | "texture_2k";
+    currentUrl: string | null;
+    currentThumbUrl: string | null;
+    displayName: string;
+    filename: string | null;
+    sha256: string | null;
+    initialFile: File;
+  } | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -543,7 +536,12 @@ export default function SwatchesFinishesDrawer({
 
   useEffect(() => {
     if (open) void load();
+    else setStagedReplace(null);
   }, [open, load]);
+
+  useEffect(() => {
+    setStagedReplace(null);
+  }, [tab]);
 
   const counts = useMemo(() => {
     const c: Record<FinishAssetCategory, number> = { fabric: 0, powder: 0, dekton: 0 };
@@ -702,6 +700,19 @@ export default function SwatchesFinishesDrawer({
                       onChanged={() => void load()}
                       onToast={(m) => onToast?.(m)}
                       onRemove={(sku) => void handleRemove(sku)}
+                      onRequestReplace={(slot, file) => {
+                        setStagedReplace({
+                          sku: a.sku,
+                          slot,
+                          currentUrl:
+                            slot === "thumb" ? a.swatchThumbUrl : a.texture2kUrl,
+                          currentThumbUrl: a.swatchThumbUrl,
+                          displayName: a.displayName,
+                          filename: a.sourceFilename ?? null,
+                          sha256: a.textureSha256 ?? null,
+                          initialFile: file,
+                        });
+                      }}
                     />
                   ))}
                 </ul>
@@ -710,6 +721,33 @@ export default function SwatchesFinishesDrawer({
           )}
         </div>
       </aside>
+      {stagedReplace ? (
+        <StagedMediaReplacePanel
+          open
+          sku={stagedReplace.sku}
+          slot={stagedReplace.slot}
+          kind="finish_swatch"
+          currentUrl={stagedReplace.currentUrl}
+          currentThumbUrl={stagedReplace.currentThumbUrl}
+          currentMeta={{
+            displayName: stagedReplace.displayName,
+            filename: stagedReplace.filename,
+            sha256: stagedReplace.sha256,
+          }}
+          embedToken={embedToken}
+          initialFile={stagedReplace.initialFile}
+          onClose={() => setStagedReplace(null)}
+          onSuccess={() => {
+            onToast?.(
+              `${stagedReplace.sku}: ${
+                stagedReplace.slot === "thumb" ? "UI swatch" : "3D texture"
+              } uploaded`,
+            );
+            setStagedReplace(null);
+            void load();
+          }}
+        />
+      ) : null}
     </div>
   );
 }

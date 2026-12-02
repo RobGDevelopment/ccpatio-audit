@@ -1305,7 +1305,10 @@ function FinishStudioDetail({
   const rawUrl = item.rawReferenceUrl;
   const certifiedPreviewUrl =
     item.texture2048Url || item.thumb512Url || item.rawReferenceUrl || null;
-  const showCertifiedPreview = certified && Boolean(certifiedPreviewUrl);
+  /** Certified + raw master → show crop overlay for Re-Crop & Update (audited server path). */
+  const showCertifiedRecrop = certified && Boolean(rawUrl);
+  const showCertifiedStaticPreview =
+    certified && !rawUrl && Boolean(certifiedPreviewUrl);
 
   return (
     <>
@@ -1326,7 +1329,7 @@ function FinishStudioDetail({
             </p>
           </div>
           <div className="flex items-center gap-2">
-            {cropDirty && !certified ? (
+            {cropDirty ? (
               <span
                 data-testid="intake-unsaved-crop"
                 className="rounded-full border border-amber-300 bg-amber-50 px-2 py-0.5 text-[10px] font-medium text-amber-950"
@@ -1349,7 +1352,7 @@ function FinishStudioDetail({
           </div>
         </header>
 
-        {showCertifiedPreview ? (
+        {showCertifiedStaticPreview ? (
           <div
             className="flex max-h-[520px] justify-center"
             data-testid="intake-certified-preview"
@@ -1362,7 +1365,10 @@ function FinishStudioDetail({
             />
           </div>
         ) : rawUrl ? (
-          <div className="flex max-h-[520px] justify-center">
+          <div
+            className="flex max-h-[520px] justify-center"
+            data-testid={showCertifiedRecrop ? "intake-certified-recrop" : undefined}
+          >
             <IntakeCropOverlay
               imageUrl={rawUrl}
               alt={`${item.originalFilename} — uncropped reference`}
@@ -1381,14 +1387,15 @@ function FinishStudioDetail({
           </div>
         )}
 
-        {!showCertifiedPreview && crop && dims ? (
+        {rawUrl && crop && dims ? (
           <p className="font-mono text-[10px] text-slate-700" data-testid="intake-crop-readout">
             x {crop.cropX} · y {crop.cropY} · side {crop.cropSidePx}px
             {cropDirty ? " · unsaved" : ""}
+            {showCertifiedRecrop ? " · re-crop certified" : ""}
           </p>
         ) : null}
 
-        {showCertifiedPreview ? (
+        {showCertifiedStaticPreview ? (
           <div
             className="grid max-h-[520px] grid-cols-3 gap-2"
             data-testid="intake-live-canvas-strip"

@@ -27,7 +27,8 @@ export type FullResImageLightboxProps = {
   thumbUrl: string | null;
   fullResUrl: string | null;
   isProductPhoto?: boolean;
-  onReplace?: (slot: "thumb" | "texture_2k") => void;
+  /** Parent opens staged replace panel — never fire-and-forget upload from here. */
+  onReplace?: (slot: "thumb" | "texture_2k" | "poster") => void;
   /** Optional navigation across the active finish list. */
   onPrev?: () => void;
   onNext?: () => void;
@@ -347,10 +348,13 @@ export default function FullResImageLightbox({
               <button
                 type="button"
                 data-testid="lightbox-replace"
-                onClick={() => onReplace("texture_2k")}
+                onClick={() => onReplace(isProductPhoto ? "poster" : "texture_2k")}
                 className="flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-800 transition hover:bg-slate-50"
               >
-                <Replace size={13} /> ↑ Replace Swatch / 2048px Image
+                <Replace size={13} />{" "}
+                {isProductPhoto
+                  ? "↑ Replace Product Photo"
+                  : "↑ Replace Swatch / 2048px Image"}
               </button>
             ) : null}
           </aside>

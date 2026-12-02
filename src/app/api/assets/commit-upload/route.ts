@@ -11,7 +11,7 @@ import {
 } from "@/server/assets/finish-assets";
 import { getDb } from "@/server/db/client";
 import { revalidateShowroomMedia } from "@/server/showroom/revalidate-showroom-media";
-import { ecommerce_listings, sku_mappings } from "@/server/db/schema";
+import { ecommerce_finish_assets, ecommerce_listings, sku_mappings } from "@/server/db/schema";
 import {
   getPublicObjectUrl,
   getStorageObjectInfo,
@@ -97,13 +97,62 @@ export async function POST(request: Request) {
 
       const column = FINISH_SLOT_COLUMN[target.slot as keyof typeof FINISH_SLOT_COLUMN];
       const verified = target.slot === "thumb" || target.slot === "texture_2k";
+
+      const db = getDb();
+      const [prevAsset] = await db
+        .select({
+          sku: ecommerce_finish_assets.sku,
+          display_name: ecommerce_finish_assets.display_name,
+          texture_2k_url: ecommerce_finish_assets.texture_2k_url,
+          swatch_thumb_url: ecommerce_finish_assets.swatch_thumb_url,
+          texture_sha256: ecommerce_finish_assets.texture_sha256,
+        })
+        .from(ecommerce_finish_assets)
+        .where(eq(ecommerce_finish_assets.sku, subject.sku))
+        .limit(1);
+
       const row = await updateFinishAsset(subject.sku, {
         [column]: publicUrl,
         uploaded_by: auth.actor,
         ...(verified ? { quality_status: "photoshoot_verified" as const } : {}),
+        ...(sha256Hex && verified ? { texture_sha256: sha256Hex } : {}),
       });
       if (!row) return bad(404, `Finish asset ${subject.sku} disappeared during commit`);
       if (verified) revalidateShowroomMedia();
+
+      let auditRow: string | { id: string } = "skipped: non-verified finish slot";
+      if (verified) {
+        const { writePortalAuditEntry, resolvePortalActorLabel } = await import(
+          "@/server/ecommerce/portal-audit-log"
+        );
+        const afterAsset = {
+          sku: subject.sku,
+          display_name: row.display_name ?? prevAsset?.display_name ?? null,
+          texture_2k_url:
+            column === "texture_2k_url" ? publicUrl : (row.texture_2k_url ?? prevAsset?.texture_2k_url ?? null),
+          swatch_thumb_url:
+            column === "swatch_thumb_url"
+              ? publicUrl
+              : (row.swatch_thumb_url ?? prevAsset?.swatch_thumb_url ?? null),
+          texture_sha256: sha256Hex ?? prevAsset?.texture_sha256 ?? null,
+        };
+        const written = await writePortalAuditEntry({
+          actor: {
+            email: null,
+            label: resolvePortalActorLabel(null, String(auth.actor)),
+          },
+          actionType: "media_uploaded",
+          entityType: "finish",
+          entityId: subject.sku,
+          entitySku: subject.sku,
+          summary: `Replaced finish ${target.slot} for ${subject.sku}`,
+          beforeState: prevAsset ? { finish_assets: [prevAsset] } : { finish_assets: [] },
+          afterState: { finish_assets: [afterAsset] },
+          undoable: true,
+        });
+        auditRow = written?.id ? { id: written.id } : "written";
+      }
+
       return NextResponse.json({
         ok: true,
         kind: target.kind,
@@ -112,7 +161,7 @@ export async function POST(request: Request) {
         byteSize,
         sha256: sha256Hex,
         asset: row,
-        auditRow: "skipped: product_asset_kind enum has no swatch/3D kind",
+        auditRow,
       });
     }
 
@@ -178,6 +227,19 @@ export async function POST(request: Request) {
       }
     }
 
+    const [prevListing] = await db
+      .select({
+        id: ecommerce_listings.id,
+        woo_sku: ecommerce_listings.woo_sku,
+        global_sku: ecommerce_listings.global_sku,
+        model_3d_glb_url: ecommerce_listings.model_3d_glb_url,
+        model_3d_usdz_url: ecommerce_listings.model_3d_usdz_url,
+        model_3d_poster_url: ecommerce_listings.model_3d_poster_url,
+      })
+      .from(ecommerce_listings)
+      .where(eq(ecommerce_listings.id, listing.id))
+      .limit(1);
+
     const now = new Date();
     const set: Partial<typeof ecommerce_listings.$inferInsert> = {
       model_3d_uploaded_by: auth.actor,
@@ -207,6 +269,47 @@ export async function POST(request: Request) {
         model_3d_updated_at: ecommerce_listings.model_3d_updated_at,
       });
     if (!row) return bad(404, "Listing disappeared during commit");
+
+    let listingAuditRow: string | { id: string } =
+      "skipped: product_asset_kind enum has no swatch/3D kind";
+    if (target.slot === "poster") {
+      const { writePortalAuditEntry, resolvePortalActorLabel } = await import(
+        "@/server/ecommerce/portal-audit-log"
+      );
+      const written = await writePortalAuditEntry({
+        actor: {
+          email: null,
+          label: resolvePortalActorLabel(null, String(auth.actor)),
+        },
+        actionType: "media_uploaded",
+        entityType: "listing",
+        entityId: row.id,
+        entitySku: row.global_sku ?? row.woo_sku,
+        summary: `Replaced product poster for ${row.woo_sku ?? row.global_sku}`,
+        beforeState: {
+          listings: [
+            {
+              id: prevListing?.id ?? row.id,
+              woo_sku: prevListing?.woo_sku ?? row.woo_sku,
+              global_sku: prevListing?.global_sku ?? row.global_sku,
+              model_3d_poster_url: prevListing?.model_3d_poster_url ?? null,
+            },
+          ],
+        },
+        afterState: {
+          listings: [
+            {
+              id: row.id,
+              woo_sku: row.woo_sku,
+              global_sku: row.global_sku,
+              model_3d_poster_url: publicUrl,
+            },
+          ],
+        },
+        undoable: true,
+      });
+      listingAuditRow = { id: written.id };
+    }
 
     if (sha256Hex && (target.slot === "glb" || target.slot === "usdz")) {
       const [mapping] = await db
@@ -362,7 +465,7 @@ export async function POST(request: Request) {
       listing: row,
       ...(autoUsdz ? { autoUsdz } : {}),
       ...(meshPreview ? { meshPreview } : {}),
-      auditRow: "skipped: product_asset_kind enum has no swatch/3D kind",
+      auditRow: listingAuditRow,
     });
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : "Commit failed";
