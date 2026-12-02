@@ -312,6 +312,15 @@ export function HubWooRowSyncControls({
                   <span className={`inline-block h-1.5 w-1.5 rounded-full ${rowSync.dotClass}`} />
                   {rowSync.label}
                 </span>
+                {discrepancy.productShapeLabel ? (
+                  <span
+                    data-testid={`hub-woo-product-shape-${globalSku}`}
+                    data-shape={discrepancy.productShape}
+                    className="mt-2 ml-2 inline-flex items-center rounded-full border border-slate-300 bg-slate-50 px-2 py-0.5 text-[10px] font-semibold text-slate-800"
+                  >
+                    {discrepancy.productShapeLabel}
+                  </span>
+                ) : null}
               </div>
               <button
                 type="button"
@@ -365,6 +374,25 @@ export function HubWooRowSyncControls({
                         ? `: ${discrepancy.priceConflictReason}`
                         : ""}
                     </p>
+                  ) : null}
+
+                  {(discrepancy.duplicateStandaloneWooPages?.length ?? 0) > 0 ? (
+                    <div
+                      data-testid={`hub-woo-duplicate-simples-${globalSku}`}
+                      className="rounded-xl border border-rose-300 bg-rose-50 px-3 py-2 text-[12px] text-rose-950"
+                    >
+                      <p className="font-semibold">
+                        Duplicate standalone Woo page(s) — archive/redirect after Variable push
+                      </p>
+                      <ul className="mt-1 list-disc space-y-0.5 pl-4 font-mono text-[11px]">
+                        {discrepancy.duplicateStandaloneWooPages.map((d) => (
+                          <li key={`${d.sku}-${d.wooProductId ?? "x"}`}>
+                            {d.sku}
+                            {d.wooProductId != null ? ` (#${d.wooProductId})` : ""}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
                   ) : null}
 
                   {(discrepancy.variations?.length ?? 0) > 0 ? (

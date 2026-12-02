@@ -15,6 +15,7 @@ import {
   parseConfigFromRawTitle,
 } from "@/server/ecommerce/title-clean";
 import { stripFacingSuffix, facingSuffix } from "@/server/ecommerce/grouped-sku-resolve";
+import { resolveSizeFamilyKey } from "@/server/ecommerce/woo-size-family-membership-pure";
 
 export type FamilyAxisMode =
   /** Exactly one SKU: static spec pill, no dropdowns. */
@@ -217,9 +218,15 @@ function stripFacingWords(title: string): string {
 
 /** Shared Website Family bucket key (LS/RS siblings and size variants nest together). */
 export function websiteFamilyKeyFor(
-  row: Pick<WebsiteFamilySourceRow, "globalSku" | "productName" | "storefrontDisplayTitle">,
+  row: Pick<
+    WebsiteFamilySourceRow,
+    "globalSku" | "productName" | "storefrontDisplayTitle" | "attributes"
+  >,
 ): string {
-  return familyKeyFor(row as WebsiteFamilySourceRow);
+  return resolveSizeFamilyKey({
+    attributes: row.attributes,
+    heuristicFamilyKey: familyKeyFor(row as WebsiteFamilySourceRow),
+  });
 }
 
 function cleanSource(row: Pick<WebsiteFamilySourceRow, "productName" | "storefrontDisplayTitle">) {
@@ -483,7 +490,11 @@ export function buildWebsiteFamilyCards(
 ): WebsiteFamilyCard[] {
   const buckets = new Map<string, WebsiteFamilySourceRow[]>();
   for (const row of rows) {
-    const key = familyKeyFor(row);
+    // Explicit woo_size_parent_key (operator membership) overrides title heuristics.
+    const key = resolveSizeFamilyKey({
+      attributes: row.attributes,
+      heuristicFamilyKey: familyKeyFor(row),
+    });
     const list = buckets.get(key) ?? [];
     list.push(row);
     buckets.set(key, list);

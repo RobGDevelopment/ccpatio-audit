@@ -159,24 +159,29 @@ describe("hub-ssot-item-audit-and-line-item-notepad", () => {
   });
 
   describe("wiring / phase lock", () => {
-    it("phase.lock targets this phase with notepad + audit files", () => {
-      const lock = JSON.parse(read(".cursor/phase.lock")) as {
-        phase_id: string;
-        allowed_files: string[];
-        target_test: string;
-      };
-      expect(lock.phase_id).toBe("hub-ssot-item-audit-and-line-item-notepad");
-      expect(lock.target_test).toContain(
-        "tests/hub-ssot-item-audit-and-line-item-notepad.test.ts",
+    it("Phase N remains CERTIFIED in PROJECT_STATE with notepad + audit files present", () => {
+      const state = read("PROJECT_STATE.md");
+      expect(state).toContain("hub-ssot-item-audit-and-line-item-notepad");
+      expect(state).toMatch(
+        /hub-ssot-item-audit-and-line-item-notepad.*CERTIFIED|CERTIFIED \(Phase N\)/i,
       );
-      expect(lock.allowed_files).toEqual(
-        expect.arrayContaining([
-          "src/server/ecommerce/line-item-qc-notepad-pure.ts",
-          "src/server/ecommerce/line-item-qc-notepad.ts",
-          "src/server/ecommerce/hub-ssot-item-audit.ts",
-          "src/app/embed/admin/master-catalog/ecommerce/LineItemQcNotepad.tsx",
-        ]),
-      );
+      expect(
+        existsSync(join(ROOT, "src/server/ecommerce/line-item-qc-notepad-pure.ts")),
+      ).toBe(true);
+      expect(
+        existsSync(join(ROOT, "src/server/ecommerce/line-item-qc-notepad.ts")),
+      ).toBe(true);
+      expect(
+        existsSync(join(ROOT, "src/server/ecommerce/hub-ssot-item-audit.ts")),
+      ).toBe(true);
+      expect(
+        existsSync(
+          join(
+            ROOT,
+            "src/app/embed/admin/master-catalog/ecommerce/LineItemQcNotepad.tsx",
+          ),
+        ),
+      ).toBe(true);
     });
 
     it("UI + actions expose QC notepad and Open QC Notes filter", () => {

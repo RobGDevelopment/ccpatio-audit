@@ -106,6 +106,8 @@ export type PortalActionType =
   | "qc_notepad_note_added"
   | "qc_notepad_note_resolved"
   | "qc_notepad_note_reopened"
+  | "woo_size_family_membership_set"
+  | "woo_size_family_membership_cleared"
   | "audit_undo_executed"
   | "audit_batch_undo_executed";
 

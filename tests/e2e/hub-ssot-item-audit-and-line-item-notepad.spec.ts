@@ -48,14 +48,17 @@ test.describe("hub-ssot-item-audit-and-line-item-notepad e2e contract", () => {
     expect(phase1).toContain("data-has-qc-note");
   });
 
-  test("phase lock + build plan + PROJECT_STATE reference this phase", () => {
-    const lock = JSON.parse(read(".cursor/phase.lock")) as { phase_id: string };
-    expect(lock.phase_id).toBe("hub-ssot-item-audit-and-line-item-notepad");
+  test("PROJECT_STATE + cad build plan keep Phase N CERTIFIED history", () => {
     expect(existsSync(join(ROOT, "BUILD_PLAN.md"))).toBe(true);
-    expect(read("BUILD_PLAN.md")).toContain("hub-ssot-item-audit-and-line-item-notepad");
-    expect(read("PROJECT_STATE.md")).toContain("hub-ssot-item-audit-and-line-item-notepad");
+    expect(read("PROJECT_STATE.md")).toContain(
+      "hub-ssot-item-audit-and-line-item-notepad",
+    );
     expect(read("docs/cad_3d_bom_build_plan.md")).toContain(
       "hub-ssot-item-audit-and-line-item-notepad",
     );
+    expect(read("docs/cad_3d_bom_build_plan.md")).toMatch(
+      /Phase N — `hub-ssot-item-audit-and-line-item-notepad` \(CERTIFIED\)/,
+    );
   });
 });
+

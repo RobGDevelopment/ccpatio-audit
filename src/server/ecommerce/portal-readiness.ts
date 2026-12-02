@@ -13,6 +13,7 @@ import {
   deriveStorefrontDisplayTitle,
 } from "@/server/ecommerce/title-clean";
 import { inferProductArchetype } from "@/server/ecommerce/build-dims";
+import { formatSizeVariableFacingLabel } from "@/server/ecommerce/woo-size-family-membership-pure";
 
 export type SurfaceProfile =
   | "Cushion + Frame"
@@ -63,7 +64,7 @@ export function storefrontDisplayTitle(raw: string | null | undefined): string {
   );
 }
 
-/** Format Variations / Facing cell: Simple vs 2 Vars (-LS / -RS). */
+/** Format Variations / Facing cell: Simple vs 2 Vars (-LS / -RS) vs Variable · N sizes. */
 export function formatVariationsFacing(input: {
   globalSku: string;
   wooSku?: string | null;
@@ -71,8 +72,18 @@ export function formatVariationsFacing(input: {
   hasLsRsPair?: boolean;
   productName?: string | null;
   collectionLabel?: string | null;
+  /** Multi-size Website Family child count (coffee tables, sofas, etc.). */
+  sizeVariationCount?: number | null;
+  familyProductKind?: "variable_parent" | "simple" | null;
 }): string {
-  // Heaters / lamps / loungers / daybeds / tables / etc. are freestanding Simple.
+  const sizeLabel = formatSizeVariableFacingLabel({
+    sizeVariationCount: input.sizeVariationCount,
+    familyProductKind: input.familyProductKind,
+  });
+  if (sizeLabel) return sizeLabel;
+
+  // Heaters / lamps / loungers / daybeds / tables / etc. are freestanding Simple
+  // unless they belong to a multi-size Variable family (handled above).
   if (
     isFreestandingNonSectionalProduct({
       productName: input.productName,

@@ -4,11 +4,12 @@
  * Never flips ledger modes. Batch harvest stays fill-empty-only elsewhere.
  */
 
-import { and, eq, ilike, isNull } from "drizzle-orm";
+import { and, eq, ilike, isNull, or, sql } from "drizzle-orm";
 import { getDb } from "@/server/db/client";
 import {
   ecommerce_listings,
   finished_goods_catalog,
+  sku_mappings,
 } from "@/server/db/schema";
 import {
   decideWooInboundFieldUpdate,
@@ -37,6 +38,14 @@ import {
   type HubWooVariationSide,
 } from "@/server/ecommerce/fin-sku-dim-remint-pure";
 import { joinGallerySummary } from "@/lib/photo-picker-candidates";
+import {
+  flagDuplicateStandaloneWooPages,
+  parseWooSizeFamilyMembership,
+  resolveWooProductShape,
+  wooProductShapeLabel,
+  type DuplicateStandaloneWooFlag,
+  type WooProductShapeKind,
+} from "@/server/ecommerce/woo-size-family-membership-pure";
 
 export type WooFieldChoice = "keep_hub" | "accept_woo";
 
@@ -117,6 +126,8 @@ export type HubRowSnapshot = {
   overallWidthIn?: number | null;
   overallDepthIn?: number | null;
   diameterIn?: number | null;
+  /** sku_mappings.attributes — size-family membership overrides. */
+  attributes?: Record<string, unknown> | null;
 };
 
 export type WooHubRowDiscrepancy = {
@@ -130,6 +141,11 @@ export type WooHubRowDiscrepancy = {
   variations: HubWooVariationDiffRow[];
   variationDiffCount: number;
   variationChoiceDefault: WooFieldChoice;
+  /** Hub/Woo product shape for operator clarity. */
+  productShape: WooProductShapeKind;
+  productShapeLabel: string;
+  /** Top-level Woo simples that collide with Hub size-family children. */
+  duplicateStandaloneWooPages: DuplicateStandaloneWooFlag[];
 };
 
 const FIELD_LABELS: Record<WooHubDiffField, string> = {
@@ -415,6 +431,29 @@ export function computeWooHubRowDiffs(input: {
     };
   });
 
+  const membership = parseWooSizeFamilyMembership(hub.attributes);
+  const hubVariationCount = hubVariations.length;
+  const hubExpectsVariable =
+    hubVariationCount > 1 || membership.wooSizeVariationOf;
+  const productShape = resolveWooProductShape({
+    membership,
+    hubVariationCount,
+    wooProductType: woo?.productType ?? null,
+    familyProductKind: hubExpectsVariable ? "variable_parent" : "simple",
+  });
+  const duplicateStandaloneWooPages = flagDuplicateStandaloneWooPages({
+    hubChildSkus: hubVariations.map((v) => v.sku),
+    wooProducts: [],
+    matchedWoo: woo
+      ? {
+          sku: woo.sku,
+          wooProductId: woo.wooProductId,
+          productType: woo.productType,
+        }
+      : null,
+    hubExpectsVariable,
+  });
+
   return {
     globalSku: hub.globalSku,
     woo,
@@ -425,6 +464,9 @@ export function computeWooHubRowDiffs(input: {
     variations: variationRows,
     variationDiffCount: variationSummary.diffCount,
     variationChoiceDefault: "keep_hub",
+    productShape,
+    productShapeLabel: wooProductShapeLabel(productShape),
+    duplicateStandaloneWooPages,
   };
 }
 
@@ -630,7 +672,7 @@ export async function fetchWooSnapshotForHubSku(
   return null;
 }
 
-/** Hub family size sides for variation-aware Hub vs Woo diff (stem siblings). */
+/** Hub family size sides for variation-aware Hub vs Woo diff (stem + explicit parent key). */
 export async function loadHubFamilyVariationSides(
   globalSku: string,
 ): Promise<HubWooVariationSide[]> {
@@ -638,6 +680,17 @@ export async function loadHubFamilyVariationSides(
   if (!sku) return [];
   const stem = deriveFamilyStem(sku);
   const db = getDb();
+
+  const [seedAttr] = await db
+    .select({ attributes: sku_mappings.attributes })
+    .from(sku_mappings)
+    .where(eq(sku_mappings.global_sku, sku))
+    .limit(1);
+  const membership = parseWooSizeFamilyMembership(
+    (seedAttr?.attributes as Record<string, unknown> | null) ?? null,
+  );
+  const parentKey = membership.wooSizeParentKey;
+
   const rows = await db
     .select({
       globalSku: ecommerce_listings.global_sku,
@@ -647,21 +700,44 @@ export async function loadHubFamilyVariationSides(
       overallWidthIn: finished_goods_catalog.overall_width_in,
       overallDepthIn: finished_goods_catalog.overall_depth_in,
       diameterIn: finished_goods_catalog.diameter_in,
+      attributes: sku_mappings.attributes,
     })
     .from(ecommerce_listings)
     .leftJoin(
       finished_goods_catalog,
       eq(finished_goods_catalog.global_sku, ecommerce_listings.global_sku),
     )
+    .leftJoin(
+      sku_mappings,
+      eq(sku_mappings.global_sku, ecommerce_listings.global_sku),
+    )
     .where(
       and(
         isNull(ecommerce_listings.archived_at),
-        ilike(ecommerce_listings.global_sku, `${stem}%`),
+        parentKey
+          ? or(
+              ilike(ecommerce_listings.global_sku, `${stem}%`),
+              sql`lower(coalesce(${sku_mappings.attributes}->>'woo_size_parent_key', '')) = ${parentKey}`,
+            )
+          : ilike(ecommerce_listings.global_sku, `${stem}%`),
       ),
     );
 
+  const seen = new Set<string>();
   const sides: HubWooVariationSide[] = [];
   for (const row of rows) {
+    const rowSku = row.globalSku.trim().toUpperCase();
+    if (seen.has(rowSku)) continue;
+    // When an explicit parent key is set, only keep stem siblings OR same parent key.
+    if (parentKey) {
+      const rowMembership = parseWooSizeFamilyMembership(
+        (row.attributes as Record<string, unknown> | null) ?? null,
+      );
+      const stemHit = rowSku.startsWith(stem);
+      const keyHit = rowMembership.wooSizeParentKey === parentKey;
+      if (!stemHit && !keyHit) continue;
+    }
+    seen.add(rowSku);
     const width = normPrice(row.overallWidthIn);
     const depth = normPrice(row.overallDepthIn);
     const diameter = normPrice(row.diameterIn);
@@ -708,12 +784,14 @@ export async function loadHubRowSnapshot(
       overallWidthIn: finished_goods_catalog.overall_width_in,
       overallDepthIn: finished_goods_catalog.overall_depth_in,
       diameterIn: finished_goods_catalog.diameter_in,
+      attributes: sku_mappings.attributes,
     })
     .from(ecommerce_listings)
     .leftJoin(
       finished_goods_catalog,
       eq(finished_goods_catalog.global_sku, ecommerce_listings.global_sku),
     )
+    .leftJoin(sku_mappings, eq(sku_mappings.global_sku, ecommerce_listings.global_sku))
     .where(
       and(
         isNull(ecommerce_listings.archived_at),
@@ -748,6 +826,7 @@ export async function loadHubRowSnapshot(
     overallWidthIn: normPrice(row.overallWidthIn),
     overallDepthIn: normPrice(row.overallDepthIn),
     diameterIn: normPrice(row.diameterIn),
+    attributes: (row.attributes as Record<string, unknown> | null) ?? null,
   };
 }
 

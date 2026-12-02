@@ -58,6 +58,8 @@ import {
   surfaceBadgeFromProfile,
 } from "@/server/ecommerce/portal-readiness";
 import { sameGroupedParent } from "@/server/ecommerce/grouped-sku-resolve";
+import { deriveFamilyStem } from "@/server/ecommerce/family-variant-builder-pure";
+import { websiteFamilyKeyFor } from "@/server/ecommerce/website-families";
 import {
   COMPACT_NUM_INPUT,
   resolvePatternRepeatUi,
@@ -1601,6 +1603,27 @@ export default function EcommerceCertificationPortal({
     return parents;
   }, [listings]);
 
+  /** Size-family child counts (stem + explicit woo_size_parent_key / title key). */
+  const sizeFamilyCounts = useMemo(() => {
+    const byKey = new Map<string, Set<string>>();
+    for (const l of listings) {
+      const sku = l.globalSku.trim().toUpperCase();
+      if (!sku) continue;
+      const stem = deriveFamilyStem(sku);
+      const titleKey = websiteFamilyKeyFor({
+        globalSku: sku,
+        productName: l.productName,
+        storefrontDisplayTitle: l.storefrontDisplayTitle,
+        attributes: l.attributes ?? null,
+      });
+      for (const key of [stem, titleKey].filter(Boolean)) {
+        if (!byKey.has(key)) byKey.set(key, new Set());
+        byKey.get(key)!.add(sku);
+      }
+    }
+    return byKey;
+  }, [listings]);
+
   return (
     <div
       className="h-[100dvh] max-h-[100dvh] min-h-0 overflow-y-auto overscroll-contain bg-slate-100 pb-24 text-slate-900"
@@ -2439,6 +2462,17 @@ export default function EcommerceCertificationPortal({
                             o.id !== row.id &&
                             sameGroupedParent(o.globalSku, row.globalSku),
                         );
+                      const sizeStem = deriveFamilyStem(row.globalSku);
+                      const sizeTitleKey = websiteFamilyKeyFor({
+                        globalSku: row.globalSku,
+                        productName: row.productName,
+                        storefrontDisplayTitle: row.storefrontDisplayTitle,
+                        attributes: row.attributes ?? null,
+                      });
+                      const sizeVariationCount = Math.max(
+                        sizeFamilyCounts.get(sizeStem)?.size ?? 1,
+                        sizeFamilyCounts.get(sizeTitleKey)?.size ?? 1,
+                      );
                       const variationsLabel = formatVariationsFacing({
                         globalSku: row.globalSku,
                         wooSku: row.wooSku,
@@ -2446,6 +2480,9 @@ export default function EcommerceCertificationPortal({
                         variationCount: pairSize,
                         productName: row.productName,
                         collectionLabel: row.collectionLabel,
+                        sizeVariationCount,
+                        familyProductKind:
+                          sizeVariationCount > 1 ? "variable_parent" : "simple",
                       });
                       const surface = inferSurfaceProfile({
                         productName: row.productName,

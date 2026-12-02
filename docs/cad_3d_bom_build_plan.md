@@ -160,6 +160,13 @@ Every phase and pull request in `C:\Workspace\ccpatio-audit` must uphold these r
 - **Guardrails preserved:** No schema / `drizzle-kit push`, no silent ledger/mode flips, Hub SSOT floors intact (`FIN-BRV-ARM-SOF-72X34` @ `$2,880` / `$3,875`), CAD/3D/BOM toggleable add-on, Phases L–M surfaces unchanged.
 - **Verification:** Vitest + Playwright + `tsc` + `qa:schema-drift` + `qa:lifecycle` + QCA `CERTIFIED`.
 
+### Phase O — `woo-size-variation-grouping-and-parent-sync` (CERTIFIED)
+- **Explicit size-family membership:** Persist `woo_size_variation_of` / `woo_size_parent_key` / `woo_size_anchor_sku` on `sku_mappings.attributes` (no schema change). Explicit keys override title/stem heuristics in Website Family cards, family push, and Hub vs Woo variation sides; unset attrs keep prior heuristic grouping.
+- **Hub operator UX:** PortalProductDrawer **Size variation of a base parent product** checkbox + parent family selector; undoable `portal_audit_log` (`woo_size_family_membership_set` / `_cleared`). Hub vs Woo badges: Standalone Simple · Size Variation · Variable Parent Group; flag duplicate top-level Woo simples for operator archive/redirect (never auto-trash).
+- **Readiness label:** Multi-size freestanding families (coffee tables, etc.) show `Variable · N sizes` instead of hard-coded `Simple`.
+- **Invariants:** Each FIN-* keeps Hub SKU, price floor, and Katana link; Woo Variable parent shell remains `{ANCHOR}-PARENT`. No `drizzle-kit push`, no silent ledger/mode flips, CAD/3D/BOM toggleable add-on, Phases L–N unchanged.
+- **Verification:** Vitest + Playwright + `tsc` + `qa:schema-drift` + `qa:lifecycle` + QCA `CERTIFIED`.
+
 ---
 
 ## 3. Mandatory Verification & Certification Gate Per Phase

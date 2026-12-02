@@ -258,6 +258,11 @@ function buildSeedDetail(
     operatorLockedFields: [],
     configPill: null,
     assignedAddons: l.assignedAddons ?? [],
+    wooSizeVariationOf: false,
+    wooSizeParentKey: null,
+    wooSizeAnchorSku: null,
+    suggestedSizeParentKey: null,
+    sizeFamilySiblingSkus: [],
     // Always seed buildDims so operators can enter missing dims (never hide the section).
     buildDims: {
       overallWidthIn: numOrNull(l.hubLength),
@@ -315,6 +320,9 @@ export default function PortalProductDrawer({
   const [surfaceProfile, setSurfaceProfile] = useState<SurfaceProfile>("Cushion + Frame");
   const [preserveWp, setPreserveWp] = useState(true);
   const [applyFamilyTitle, setApplyFamilyTitle] = useState(true);
+  const [wooSizeVariationOf, setWooSizeVariationOf] = useState(false);
+  const [wooSizeParentKey, setWooSizeParentKey] = useState("");
+  const [wooSizeAnchorSku, setWooSizeAnchorSku] = useState("");
   const [weightLb, setWeightLb] = useState(() => seedFreightFromListing(initialListing).weightLb);
   const [lengthIn, setLengthIn] = useState(() => seedFreightFromListing(initialListing).lengthIn);
   const [widthIn, setWidthIn] = useState(() => seedFreightFromListing(initialListing).widthIn);
@@ -511,6 +519,13 @@ export default function PortalProductDrawer({
         merge("surface", setSurfaceProfile, d.surfaceProfile);
         merge("preserveWp", setPreserveWp, d.preserveWpGallery);
         merge("assignedAddons", setAssignedAddons, d.assignedAddons ?? []);
+        merge("wooSizeVariationOf", setWooSizeVariationOf, Boolean(d.wooSizeVariationOf));
+        merge(
+          "wooSizeParentKey",
+          setWooSizeParentKey,
+          d.wooSizeParentKey || d.suggestedSizeParentKey || "",
+        );
+        merge("wooSizeAnchorSku", setWooSizeAnchorSku, d.wooSizeAnchorSku || "");
         merge("weightLb", setWeightLb, d.freight.weightLb || fallbackFreight.weightLb);
         merge("lengthIn", setLengthIn, d.freight.lengthIn || fallbackFreight.lengthIn);
         merge("widthIn", setWidthIn, d.freight.widthIn || fallbackFreight.widthIn);
@@ -771,6 +786,9 @@ export default function PortalProductDrawer({
       applyFamilyTitle,
       assignedAddons,
       applyFamilyAddons,
+      wooSizeVariationOf,
+      wooSizeParentKey: wooSizeVariationOf ? wooSizeParentKey.trim() || null : null,
+      wooSizeAnchorSku: wooSizeVariationOf ? wooSizeAnchorSku.trim() || null : null,
       buildDims: {
         overallWidthIn: parseBd(bdWidth),
         overallDepthIn: parseBd(bdDepth),
@@ -1079,6 +1097,84 @@ export default function PortalProductDrawer({
                     </p>
                   )}
               </div>
+            </section>
+
+            <section
+              className={SECTION_CLASS}
+              data-testid="portal-drawer-size-family-section"
+            >
+              <h3 className={LABEL_CLASS}>Woo Size Family</h3>
+              <label className="mt-2 flex items-start gap-2 text-xs text-slate-700">
+                <input
+                  type="checkbox"
+                  checked={wooSizeVariationOf}
+                  onChange={(e) => {
+                    const on = e.target.checked;
+                    setWooSizeVariationOf(on);
+                    if (on && !wooSizeParentKey.trim()) {
+                      setWooSizeParentKey(
+                        detail?.suggestedSizeParentKey ||
+                          view?.suggestedSizeParentKey ||
+                          "",
+                      );
+                    }
+                  }}
+                  data-testid="portal-drawer-size-variation-of-parent"
+                  className="mt-0.5"
+                />
+                <span>
+                  Size variation of a base parent product
+                  <span className="mt-0.5 block text-[10px] text-slate-500">
+                    Hub SKU, price floor, and Katana link stay on this size. Woo shows it under
+                    one Variable product ({`{ANCHOR}-PARENT`}).
+                  </span>
+                </span>
+              </label>
+              {wooSizeVariationOf ? (
+                <div className="mt-3 space-y-2">
+                  <label className={`block ${LABEL_CLASS}`}>
+                    Parent family key
+                    <input
+                      value={wooSizeParentKey}
+                      onChange={(e) => setWooSizeParentKey(e.target.value)}
+                      list="portal-drawer-size-parent-options"
+                      data-testid="portal-drawer-size-parent-key"
+                      className={inputClass}
+                      placeholder='e.g. bravada coffee table'
+                    />
+                  </label>
+                  <datalist id="portal-drawer-size-parent-options">
+                    {(detail?.suggestedSizeParentKey
+                      ? [detail.suggestedSizeParentKey]
+                      : []
+                    ).map((k) => (
+                      <option key={k} value={k} />
+                    ))}
+                    {(detail?.sizeFamilySiblingSkus ?? []).map((s) => (
+                      <option key={`sib-${s}`} value={s} />
+                    ))}
+                  </datalist>
+                  <label className={`block ${LABEL_CLASS}`}>
+                    Preferred Woo parent anchor SKU (optional)
+                    <select
+                      value={wooSizeAnchorSku}
+                      onChange={(e) => setWooSizeAnchorSku(e.target.value)}
+                      data-testid="portal-drawer-size-anchor-sku"
+                      className={inputClass}
+                    >
+                      <option value="">Auto (first family member)</option>
+                      {(detail?.sizeFamilySiblingSkus?.length
+                        ? detail.sizeFamilySiblingSkus
+                        : [detail?.parentSku ?? sku]
+                      ).map((s) => (
+                        <option key={s} value={s}>
+                          {s}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
+              ) : null}
             </section>
 
             <div ref={katanaRef}>

@@ -32,7 +32,7 @@ import {
   mia_resolution_items,
   sku_aliases,
 } from "@/server/db/schema";
-import { eq, desc, asc, count, and, inArray, sql, max, or, not, like, isNull } from "drizzle-orm";
+import { eq, desc, asc, count, and, inArray, sql, max, or, not, like, ilike, isNull } from "drizzle-orm";
 import {
   buildFactoryEvidence,
   deriveFactoryReadiness,
@@ -177,6 +177,12 @@ import {
   websiteFamilyKeyFor,
   type WebsiteFamilyCard,
 } from "@/server/ecommerce/website-families";
+import {
+  applyWooSizeFamilyMembership,
+  membershipSnapshot,
+  parseWooSizeFamilyMembership,
+} from "@/server/ecommerce/woo-size-family-membership-pure";
+import { deriveFamilyStem } from "@/server/ecommerce/family-variant-builder-pure";
 import { WOO_BUILD_DIM_ATTRIBUTE_NAMES } from "@/server/ecommerce/woo-store-provisioner";
 import {
   assertSyncTargetLock,
@@ -2946,8 +2952,23 @@ async function buildHubParentForFamilyPush(input: {
     card?.familyTitle ||
     storefrontDisplayTitle(seed.productName) ||
     seed.productName;
+  // Prefer operator-declared woo_size_anchor_sku when present on any family member.
+  const explicitAnchorSku = variationRows
+    .map((l) => {
+      const attrs = (l.attributes ?? {}) as Record<string, unknown>;
+      const raw = attrs.woo_size_anchor_sku;
+      return typeof raw === "string" ? raw.trim().toUpperCase() : "";
+    })
+    .find((s) => Boolean(s));
+  const anchorFromMembership = explicitAnchorSku
+    ? variationRows.find((l) => l.globalSku.toUpperCase() === explicitAnchorSku) ??
+      null
+    : null;
   const anchor =
-    variationRows.find((l) => l.wooProductId) ?? variationRows[0] ?? seed;
+    anchorFromMembership ??
+    variationRows.find((l) => l.wooProductId) ??
+    variationRows[0] ??
+    seed;
   const lrFacing = variationRows.some((l) =>
     Boolean(wooFacingOptionFromSku(l.wooSku || l.globalSku)),
   );
@@ -5349,6 +5370,14 @@ export type PortalProductDetail = {
   operatorLockedFields: string[];
   configPill: string | null;
   assignedAddons: AssignedAddonEntry[];
+  /** Woo size-family membership (sku_mappings.attributes). */
+  wooSizeVariationOf: boolean;
+  wooSizeParentKey: string | null;
+  wooSizeAnchorSku: string | null;
+  /** Suggested parent family key from title heuristics. */
+  suggestedSizeParentKey: string | null;
+  /** Sibling FIN-* SKUs in the same size family (stem + explicit key). */
+  sizeFamilySiblingSkus: string[];
   buildDims: {
     overallWidthIn: number | null;
     overallDepthIn: number | null;
@@ -5546,6 +5575,15 @@ export async function getPortalProductDetail(
           operatorLockedFields: [],
           configPill: null,
           assignedAddons: [],
+          wooSizeVariationOf: false,
+          wooSizeParentKey: null,
+          wooSizeAnchorSku: null,
+          suggestedSizeParentKey: websiteFamilyKeyFor({
+            globalSku: hub.globalSku,
+            productName: hub.productName,
+            storefrontDisplayTitle: null,
+          }),
+          sizeFamilySiblingSkus: [],
           buildDims: {
             overallWidthIn: null,
             overallDepthIn: null,
@@ -5563,6 +5601,59 @@ export async function getPortalProductDetail(
     }
 
     const attrs = (detailBase.attributes as Record<string, unknown> | null) ?? null;
+    const sizeMembership = parseWooSizeFamilyMembership(attrs);
+    const suggestedSizeParentKey = websiteFamilyKeyFor({
+      globalSku: detailBase.globalSku,
+      productName: detailBase.productName,
+      storefrontDisplayTitle: detailBase.storefrontDisplayTitle,
+      attributes: null, // heuristic suggestion only
+    });
+    const sizeFamilySiblingSkus: string[] = [];
+    {
+      const stem = deriveFamilyStem(detailBase.globalSku);
+      const parentKey =
+        sizeMembership.wooSizeParentKey || suggestedSizeParentKey;
+      // listingHits is LS/RS-scoped — also load stem / explicit-key siblings for size families.
+      const stemHits = await db
+        .select({
+          globalSku: ecommerce_listings.global_sku,
+          attributes: sku_mappings.attributes,
+        })
+        .from(ecommerce_listings)
+        .leftJoin(
+          sku_mappings,
+          eq(sku_mappings.global_sku, ecommerce_listings.global_sku),
+        )
+        .where(
+          and(
+            isNull(ecommerce_listings.archived_at),
+            parentKey
+              ? or(
+                  ilike(ecommerce_listings.global_sku, `${stem}%`),
+                  sql`lower(coalesce(${sku_mappings.attributes}->>'woo_size_parent_key', '')) = ${parentKey}`,
+                )
+              : ilike(ecommerce_listings.global_sku, `${stem}%`),
+          ),
+        )
+        .limit(48);
+      for (const h of [...listingHits, ...stemHits]) {
+        const s = h.globalSku.trim().toUpperCase();
+        if (!s || sizeFamilySiblingSkus.includes(s)) continue;
+        if (s.startsWith(stem)) {
+          sizeFamilySiblingSkus.push(s);
+          continue;
+        }
+        const hMembership = parseWooSizeFamilyMembership(
+          (h.attributes as Record<string, unknown> | null) ?? null,
+        );
+        if (parentKey && hMembership.wooSizeParentKey === parentKey) {
+          sizeFamilySiblingSkus.push(s);
+        }
+      }
+      if (!sizeFamilySiblingSkus.includes(detailBase.globalSku.toUpperCase())) {
+        sizeFamilySiblingSkus.unshift(detailBase.globalSku.toUpperCase());
+      }
+    }
     const surface = inferSurfaceProfile({
       productName: detailBase.productName,
       collectionLabel: detailBase.collectionLabel,
@@ -5688,6 +5779,11 @@ export async function getPortalProductDetail(
         operatorLockedFields: locked,
         configPill,
         assignedAddons: Array.isArray(detailBase.assignedAddons) ? detailBase.assignedAddons : [],
+        wooSizeVariationOf: sizeMembership.wooSizeVariationOf,
+        wooSizeParentKey: sizeMembership.wooSizeParentKey,
+        wooSizeAnchorSku: sizeMembership.wooSizeAnchorSku,
+        suggestedSizeParentKey,
+        sizeFamilySiblingSkus,
         buildDims: {
           overallWidthIn,
           overallDepthIn,
@@ -5747,6 +5843,10 @@ export async function savePortalProductDetail(input: {
   applyFamilyTitle?: boolean;
   assignedAddons?: AssignedAddonEntry[];
   applyFamilyAddons?: boolean;
+  /** Mark this FIN-* as a Woo size variation of a base parent family. */
+  wooSizeVariationOf?: boolean;
+  wooSizeParentKey?: string | null;
+  wooSizeAnchorSku?: string | null;
   embedToken?: string | null;
 }): Promise<{ ok: true } | { ok: false; error: string }> {
   // parentSku / listingId are routing keys only — never written onto sku_mappings /
@@ -6164,6 +6264,70 @@ export async function savePortalProductDetail(input: {
             .update(ecommerce_listings)
             .set(sibPatch as typeof ecommerce_listings.$inferInsert)
             .where(eq(ecommerce_listings.id, sib.id));
+        }
+      }
+
+      // ── Woo size-family membership (explicit parent key on attributes). ──
+      if (safeInput.wooSizeVariationOf !== undefined) {
+        const prevAttrs = (row.attributes as Record<string, unknown> | null) ?? {};
+        const beforeMembership = parseWooSizeFamilyMembership(prevAttrs);
+        const heuristicKey = websiteFamilyKeyFor({
+          globalSku: row.globalSku,
+          productName: row.productName,
+          storefrontDisplayTitle: safeInput.storefrontTitle.trim() || null,
+          attributes: null,
+        });
+        const nextMembership = {
+          wooSizeVariationOf: Boolean(safeInput.wooSizeVariationOf),
+          wooSizeParentKey: safeInput.wooSizeVariationOf
+            ? (safeInput.wooSizeParentKey?.trim() || heuristicKey || null)
+            : null,
+          wooSizeAnchorSku: safeInput.wooSizeVariationOf
+            ? (safeInput.wooSizeAnchorSku?.trim().toUpperCase() || null)
+            : null,
+        };
+        const nextAttrs = applyWooSizeFamilyMembership(prevAttrs, nextMembership);
+        const changed =
+          beforeMembership.wooSizeVariationOf !== nextMembership.wooSizeVariationOf ||
+          beforeMembership.wooSizeParentKey !== (nextMembership.wooSizeParentKey ?? null) ||
+          beforeMembership.wooSizeAnchorSku !== (nextMembership.wooSizeAnchorSku ?? null);
+        if (changed) {
+          await db
+            .update(sku_mappings)
+            .set({
+              attributes: nextAttrs,
+              sync_to_woo: true,
+              updated_at: new Date(),
+              version: (row.skuVersion ?? 0) + 1,
+            })
+            .where(eq(sku_mappings.global_sku, row.globalSku));
+          const { writePortalAuditEntry, resolvePortalActorLabel } = await import(
+            "@/server/ecommerce/portal-audit-log"
+          );
+          await writePortalAuditEntry({
+            actor: {
+              email: session.email,
+              label: resolvePortalActorLabel(session.email, session.name),
+            },
+            actionType: nextMembership.wooSizeVariationOf
+              ? "woo_size_family_membership_set"
+              : "woo_size_family_membership_cleared",
+            entityType: "product",
+            entityId: safeInput.listingId,
+            entitySku: row.globalSku,
+            summary: nextMembership.wooSizeVariationOf
+              ? `Marked ${row.globalSku} as size variation of parent "${nextMembership.wooSizeParentKey}"`
+              : `Cleared Woo size-family membership for ${row.globalSku}`,
+            beforeState: {
+              attributes: { ...prevAttrs },
+              membership: membershipSnapshot(beforeMembership),
+            },
+            afterState: {
+              attributes: nextAttrs,
+              membership: membershipSnapshot(parseWooSizeFamilyMembership(nextAttrs)),
+            },
+            undoable: true,
+          });
         }
       }
 
