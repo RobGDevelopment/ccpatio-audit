@@ -1,6 +1,12 @@
 import Link from "next/link";
 import { LandingRegisterForm } from "./LandingRegisterForm";
 import { ExecutiveLaunchpad } from "@/components/ExecutiveLaunchpad";
+import { LaunchpadUnauthorized } from "@/components/LaunchpadUnauthorized";
+import { modulesForIds } from "@/lib/launchpad-modules";
+import {
+  listActiveModulesForAccess,
+  resolveLaunchpadAccess,
+} from "@/lib/launchpad-rbac";
 import { getPimSession } from "@/lib/pim-audit";
 import { createClient } from "@/utils/supabase/server";
 
@@ -17,43 +23,70 @@ function safeInternalNext(value: string | undefined): string {
   ) {
     return nextPath;
   }
-  return "/admin/quarantine";
+  return "/";
+}
+
+async function resolveSessionRole(): Promise<string | null> {
+  try {
+    const supabase = await createClient();
+    const {
+      data: { user },
+    } = await supabase.auth.getUser();
+    if (!user) return null;
+    const { data: roleData } = await supabase
+      .from("user_roles")
+      .select("role")
+      .eq("id", user.id)
+      .single();
+    return roleData?.role ?? null;
+  } catch {
+    return null;
+  }
 }
 
 export default async function HomePage({
   searchParams,
 }: {
-  searchParams: Promise<{ next?: string | string[] }>;
+  searchParams: Promise<{ next?: string | string[]; denied?: string | string[] }>;
 }) {
   const params = await searchParams;
   const rawNext = Array.isArray(params.next) ? params.next[0] : params.next;
   const nextPath = safeInternalNext(rawNext);
+  const deniedRaw = Array.isArray(params.denied) ? params.denied[0] : params.denied;
+  const deniedModule = (deniedRaw ?? "").trim() || null;
   const session = await getPimSession();
 
-  let isAdmin = false;
   if (session) {
-    try {
-      const supabase = await createClient();
-      const { data: { user } } = await supabase.auth.getUser();
-      if (user) {
-        const { data: roleData } = await supabase
-          .from("user_roles")
-          .select("role")
-          .eq("id", user.id)
-          .single();
-        if (roleData && (roleData.role === "SuperAdmin" || roleData.role === "IT_Admin")) {
-          isAdmin = true;
-        }
-      }
-    } catch {
-      // Ignored
+    const role = await resolveSessionRole();
+    const access = resolveLaunchpadAccess({ email: session.email, role });
+
+    if (!access.approved) {
+      return (
+        <LaunchpadUnauthorized
+          operatorEmail={session.email}
+          operatorName={session.name}
+          reason="unapproved"
+        />
+      );
     }
 
+    if (deniedModule) {
+      return (
+        <LaunchpadUnauthorized
+          operatorEmail={session.email}
+          operatorName={session.name}
+          reason="module_denied"
+          deniedModuleTitle={deniedModule}
+        />
+      );
+    }
+
+    const modules = modulesForIds(listActiveModulesForAccess(access));
     return (
       <ExecutiveLaunchpad
         operatorEmail={session.email}
         operatorName={session.name}
-        isAdmin={isAdmin}
+        modules={modules}
       />
     );
   }
@@ -69,33 +102,33 @@ export default async function HomePage({
             Executive Launchpad
           </h1>
           <p className="max-w-xl text-base leading-relaxed text-zinc-400">
-            One secure entry point for the Global SKU Dictionary, topology
-            blueprint, operations command center, and middleware health checks.
-            Register with your CC Patio email to open the module selector.
+            Secure entry for CC Patio catalog, materials, freight, and shipping
+            bridge operators. Access is allowlist-only — register with your
+            assigned CC Patio email.
           </p>
           <ul className="grid gap-3 text-sm text-zinc-300 sm:grid-cols-2">
             <li className="rounded-lg border border-zinc-800/80 bg-zinc-950/40 px-4 py-3">
-              <span className="font-medium text-emerald-300">PIM Dictionary</span>
+              <span className="font-medium text-emerald-300">Global SKU Dictionary</span>
               <p className="mt-1 text-zinc-400">
-                Finished goods, raw materials, and integration field completion.
+                Catalog, pricing floors, and WooCommerce sync.
               </p>
             </li>
             <li className="rounded-lg border border-zinc-800/80 bg-zinc-950/40 px-4 py-3">
-              <span className="font-medium text-emerald-300">Topology Blueprint</span>
+              <span className="font-medium text-emerald-300">Raw Materials</span>
               <p className="mt-1 text-zinc-400">
-                E2E lifecycle zones, pipelines, and manufacturing sequences.
+                Inventory and Katana material attributes.
               </p>
             </li>
             <li className="rounded-lg border border-zinc-800/80 bg-zinc-950/40 px-4 py-3">
-              <span className="font-medium text-emerald-300">Command Center</span>
+              <span className="font-medium text-emerald-300">Logistics & Freight</span>
               <p className="mt-1 text-zinc-400">
-                Executive briefings, training gates, and margin visibility.
+                Freight dimensions, NMFC class, and live LTL quotes.
               </p>
             </li>
             <li className="rounded-lg border border-zinc-800/80 bg-zinc-950/40 px-4 py-3">
-              <span className="font-medium text-emerald-300">Audit & Health</span>
+              <span className="font-medium text-emerald-300">Sync & Shipping Bridge</span>
               <p className="mt-1 text-zinc-400">
-                Change logs and deployment diagnostics in one place.
+                System health, sync diagnostics, and plugin download.
               </p>
             </li>
           </ul>
@@ -105,7 +138,8 @@ export default async function HomePage({
           <div className="pim-glass rounded-xl p-6 sm:p-8">
             <h2 className="text-lg font-semibold text-zinc-100">Team access</h2>
             <p className="mt-2 text-sm text-zinc-400">
-              Register with your CC Patio email to unlock the module selector.
+              Register with your assigned CC Patio email to unlock modules for
+              your role.
             </p>
             <div className="mt-6">
               <LandingRegisterForm nextPath={nextPath} />

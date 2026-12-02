@@ -1,44 +1,74 @@
 {
-  "phase_id": "shipping-plugin-will-call-and-hub-assurance",
+  "phase_id": "ccpatio-launchpad-rbac",
   "base_ref": "HEAD",
-  "blast_radius": 29,
+  "blast_radius": 22,
   "counts": {
-    "files": 29,
-    "tracked": 27,
-    "untracked": 2,
-    "insertions": 376,
-    "deletions": 309
+    "files": 22,
+    "tracked": 15,
+    "untracked": 7,
+    "insertions": 878,
+    "deletions": 797
   },
   "files": [
     {
       "status": "??",
-      "path": "tests/e2e/shipping-plugin-will-call-and-hub-assurance.spec.ts",
+      "path": "src/app/admin/sync-shipping/page.tsx",
       "insertions": 0,
       "deletions": 0
     },
     {
       "status": "??",
-      "path": "tests/shipping-plugin-will-call-and-hub-assurance.test.ts",
+      "path": "src/app/api/admin/shipping-plugin/route.ts",
+      "insertions": 0,
+      "deletions": 0
+    },
+    {
+      "status": "??",
+      "path": "src/components/LaunchpadUnauthorized.tsx",
+      "insertions": 0,
+      "deletions": 0
+    },
+    {
+      "status": "??",
+      "path": "src/lib/launchpad-rbac.ts",
+      "insertions": 0,
+      "deletions": 0
+    },
+    {
+      "status": "??",
+      "path": "src/server/launchpad/require-module.ts",
+      "insertions": 0,
+      "deletions": 0
+    },
+    {
+      "status": "??",
+      "path": "tests/ccpatio-launchpad-rbac.test.ts",
+      "insertions": 0,
+      "deletions": 0
+    },
+    {
+      "status": "??",
+      "path": "tests/e2e/ccpatio-launchpad-rbac.spec.ts",
       "insertions": 0,
       "deletions": 0
     },
     {
       "status": "M",
       "path": ".cursor/phase.lock",
-      "insertions": 29,
-      "deletions": 14
+      "insertions": 23,
+      "deletions": 30
     },
     {
       "status": "M",
       "path": "BUILD_PLAN.md",
-      "insertions": 12,
-      "deletions": 12
+      "insertions": 16,
+      "deletions": 13
     },
     {
       "status": "M",
       "path": "PROJECT_STATE.md",
-      "insertions": 3,
-      "deletions": 3
+      "insertions": 1,
+      "deletions": 1
     },
     {
       "status": "M",
@@ -48,147 +78,80 @@
     },
     {
       "status": "M",
-      "path": "docs/sop/SHIPPING_AND_WILL_CALL.md",
-      "insertions": 33,
-      "deletions": 17
+      "path": "src/app/LandingRegisterForm.tsx",
+      "insertions": 117,
+      "deletions": 117
     },
     {
       "status": "M",
-      "path": "docs/sop/SSOT_SKU_ADDON_STAGING_AND_CUTOVER.md",
-      "insertions": 1,
-      "deletions": 1
+      "path": "src/app/admin/dictionary/page.tsx",
+      "insertions": 264,
+      "deletions": 262
     },
     {
       "status": "M",
-      "path": "src/app/api/shipping/quote/route.ts",
-      "insertions": 6,
-      "deletions": 6
-    },
-    {
-      "status": "M",
-      "path": "src/app/embed/admin/master-catalog/ecommerce/EcommerceCertificationPortal.tsx",
+      "path": "src/app/admin/logistics/page.tsx",
       "insertions": 2,
-      "deletions": 2
+      "deletions": 0
     },
     {
       "status": "M",
-      "path": "src/app/partner/primeview-handoff/PartnerHandoffClient.tsx",
-      "insertions": 1,
-      "deletions": 1
+      "path": "src/app/admin/raw-materials/page.tsx",
+      "insertions": 21,
+      "deletions": 19
     },
     {
       "status": "M",
-      "path": "src/components/shipping/ShippingTaxjarConsole.tsx",
-      "insertions": 22,
-      "deletions": 36
+      "path": "src/app/page.tsx",
+      "insertions": 157,
+      "deletions": 123
     },
     {
       "status": "M",
-      "path": "src/server/ecommerce/shipping-pickup-policy.ts",
-      "insertions": 26,
-      "deletions": 21
+      "path": "src/app/register-actions.ts",
+      "insertions": 101,
+      "deletions": 100
     },
     {
       "status": "M",
-      "path": "src/server/ecommerce/woo-store-provisioner.ts",
-      "insertions": 1,
-      "deletions": 1
+      "path": "src/components/ExecutiveLaunchpad.tsx",
+      "insertions": 29,
+      "deletions": 50
     },
     {
       "status": "M",
-      "path": "src/server/shipping/woo-checkout-quote.ts",
-      "insertions": 22,
-      "deletions": 44
+      "path": "src/lib/launchpad-modules.ts",
+      "insertions": 24,
+      "deletions": 56
     },
     {
       "status": "M",
-      "path": "src/server/shipping/woo-shipping-plugin-zip.ts",
-      "insertions": 114,
-      "deletions": 48
+      "path": "src/proxy.ts",
+      "insertions": 95,
+      "deletions": 8
     },
     {
       "status": "M",
-      "path": "tests/arizona-gaap-asc606-solana-pickup.test.ts",
+      "path": "tests/e2e/auth.spec.ts",
       "insertions": 14,
-      "deletions": 24
+      "deletions": 16
     },
     {
       "status": "M",
-      "path": "tests/e2e/woo-shipping-bridge-and-taxjar.spec.ts",
-      "insertions": 5,
+      "path": "tests/e2e/helpers/god-mode-auth.ts",
+      "insertions": 7,
       "deletions": 2
-    },
-    {
-      "status": "M",
-      "path": "tests/finishes-32-ready-resolve-ghost-conflicts-and-woo-pill.test.ts",
-      "insertions": 1,
-      "deletions": 1
-    },
-    {
-      "status": "M",
-      "path": "tests/mia-addons-woo-waf-and-db-stability.test.ts",
-      "insertions": 4,
-      "deletions": 4
-    },
-    {
-      "status": "M",
-      "path": "tests/operator-capabilities.test.ts",
-      "insertions": 10,
-      "deletions": 5
-    },
-    {
-      "status": "M",
-      "path": "tests/phase13-fedex-freight.test.ts",
-      "insertions": 11,
-      "deletions": 15
-    },
-    {
-      "status": "M",
-      "path": "tests/qbo-permanent-fix-zero-touch-katana-and-prelaunch-p0s.test.ts",
-      "insertions": 3,
-      "deletions": 3
-    },
-    {
-      "status": "M",
-      "path": "tests/shipping-destination-zip-quote.test.ts",
-      "insertions": 3,
-      "deletions": 3
-    },
-    {
-      "status": "M",
-      "path": "tests/single-sku-parent-dedupe-v155.test.ts",
-      "insertions": 5,
-      "deletions": 5
-    },
-    {
-      "status": "M",
-      "path": "tests/strike-m1-5-qbo-diagnostics-and-families-ux.test.ts",
-      "insertions": 1,
-      "deletions": 1
-    },
-    {
-      "status": "M",
-      "path": "tests/strike-m1-wp-sync-fix-and-safe-data-hydration.test.ts",
-      "insertions": 17,
-      "deletions": 13
-    },
-    {
-      "status": "M",
-      "path": "tests/woo-chunked-variable-sync-and-zip-v13.test.ts",
-      "insertions": 14,
-      "deletions": 9
-    },
-    {
-      "status": "M",
-      "path": "tests/woo-shipping-bridge-and-taxjar.test.ts",
-      "insertions": 9,
-      "deletions": 18
     }
   ],
   "untracked": [
-    "tests/e2e/shipping-plugin-will-call-and-hub-assurance.spec.ts",
-    "tests/shipping-plugin-will-call-and-hub-assurance.test.ts"
+    "src/app/admin/sync-shipping/page.tsx",
+    "src/app/api/admin/shipping-plugin/route.ts",
+    "src/components/LaunchpadUnauthorized.tsx",
+    "src/lib/launchpad-rbac.ts",
+    "src/server/launchpad/require-module.ts",
+    "tests/ccpatio-launchpad-rbac.test.ts",
+    "tests/e2e/ccpatio-launchpad-rbac.spec.ts"
   ],
-  "file_list_sha256": "4a63f4e3957429a92de56237d3f14200aada0932ef7961c16aa34c4ef2bdfc5d",
+  "file_list_sha256": "2c2dce8cf247fd8339d35a1fda883122bc4189159320fd772e3a126426d397cc",
   "notes": ""
 }

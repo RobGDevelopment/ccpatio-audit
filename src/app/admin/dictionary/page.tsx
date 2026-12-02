@@ -10,6 +10,7 @@ import { getPimSession } from "@/lib/pim-audit";
 import Link from "next/link";
 import { DictionaryHeaderActions } from "./DictionaryHeaderActions";
 import { DictionaryTour } from "./DictionaryTour";
+import { requireLaunchpadModule } from "@/server/launchpad/require-module";
 
 export const dynamic = "force-dynamic";
 
@@ -26,6 +27,7 @@ const AUTO_DRAFT_SQL = sql<boolean>`coalesce((
 ), false)`.mapWith(Boolean);
 
 export default async function DictionaryPage() {
+  await requireLaunchpadModule("dictionary");
   const session = await getPimSession();
   const db = getDb();
   const rows = await db

@@ -15,8 +15,8 @@ export async function registerPimOperator(
 ): Promise<RegisterResult> {
   const email = String(formData.get("email") ?? "").trim().toLowerCase();
   const password = String(formData.get("password") ?? "");
-  const nextPath = String(formData.get("next") ?? "/admin/quarantine").trim();
-  
+  const nextPath = String(formData.get("next") ?? "/").trim();
+
   if (!email || !password) {
     return { ok: false, error: "Email and password are required." };
   }
@@ -31,7 +31,7 @@ export async function registerPimOperator(
     if (error) {
       return { ok: false, error: error.message };
     }
-    
+
     await logPimAudit({
       operatorEmail: email,
       action: "login",
@@ -48,8 +48,8 @@ export async function registerPimOperator(
     !nextPath.includes("//") &&
     !nextPath.startsWith("/api")
       ? nextPath
-      : "/admin/quarantine";
-  
+      : "/";
+
   redirect(safeNext);
 }
 
@@ -96,5 +96,6 @@ export async function staffSignUpAction(
     return { ok: false, error: message };
   }
 
-  redirect("/admin/dictionary");
+  // Land on the launchpad; module RBAC decides cards vs Unauthorized screen.
+  redirect("/");
 }

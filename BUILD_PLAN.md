@@ -1,24 +1,27 @@
-# BUILD PLAN — shipping-plugin-will-call-and-hub-assurance
+# BUILD PLAN — ccpatio-launchpad-rbac
 
 | Field | Value |
 | --- | --- |
-| Phase ID | `shipping-plugin-will-call-and-hub-assurance` |
-| Status | **CERTIFIED** — Will Call Phoenix-only shipping plugin + Hub assurance |
+| Phase ID | `ccpatio-launchpad-rbac` |
+| Status | **CERTIFIED** — CC Patio-only Executive Launchpad + strict user/module RBAC |
 | Binding truth | `docs/cad_3d_bom_build_plan.md` invariants + add-on isolation; `FINAL_INTEGRATION_ROADMAP.md` (supreme); `docs/MDM_MASTER_BLUEPRINT.md` where the roadmap is silent |
 | Stack ground truth | Next.js 16.3.2 · App Router · React 19.2.8 · Drizzle 0.45.2 · Supabase SSR · Inngest · Tailwind 4 (`PROJECT_STATE.md`) |
-| Prior phases | `woo-size-variation-grouping-and-parent-sync` (Phase O) · `hub-simulated-woo-order-proof-harness` (Phase P) — both **CERTIFIED** (do not rebuild) |
-| Current phase.lock | `shipping-plugin-will-call-and-hub-assurance` — explicit `allowed_files` only; `base_ref` = `HEAD` |
-| Target test | `npx vitest run tests/shipping-plugin-will-call-and-hub-assurance.test.ts` |
-| Expected blast radius | 29 |
+| Prior phases | `woo-size-variation-grouping-and-parent-sync` (Phase O) · `hub-simulated-woo-order-proof-harness` (Phase P) · `shipping-plugin-will-call-and-hub-assurance` (Phase Q) — all **CERTIFIED** (do not rebuild) |
+| Current phase.lock | `ccpatio-launchpad-rbac` — explicit `allowed_files` only; `base_ref` = `HEAD` |
+| Target test | `npx vitest run tests/ccpatio-launchpad-rbac.test.ts` |
+| Expected blast radius | 22 |
 
 ---
 
 ## Intent
 
-1. **Plugin generator fix** — `ccpatio-hub-shipping` emergency_fallback and live Hub quotes offer FedEx LTL + **Phoenix Factory Will Call ($0)** only; remove Scottsdale / Solana Beach showroom pickup rates from Woo checkout.
-2. **Identifiable build** — Bump plugin to **v1.6.0** with explicit build metadata so staging can prove the newly generated ZIP is installed.
-3. **Reduce false Hub-unreachable** — Prefer baked Hub URL / `X-CCPatio-Shipping-Secret` when shipping-method instance settings are empty; document exact staging config for WordPress.
-4. **Hub assurance** — Evidence-backed audit of quote auth, Woo sync/size/add-ons, and webhook/downstream fail-closed paths vs. what must be verified on `ccpatiodev2.primeviewmedia.com`.
+1. **Active modules only on `/`** — Remove inactive/dimmed launchpad cards (`Factory Order Triage`, `Product Quarantine`, `Factory BOM Builder`, `PIM Audit Trail`, `Path A Custom Builds`, Mission Control card). Show only:
+   - Global SKU Dictionary
+   - Raw Materials Catalog
+   - Logistics & Freight
+   - Sync & Shipping Bridge (admin / authorized ops / assigned external dev)
+2. **Strict allowlist + module RBAC** — Explicit approved emails/roles; unapproved authenticated users see Unauthorized / Access Not Assigned + Sign Out (zero cards); each approved user sees only assigned cards; unassigned module routes return `403` at proxy/page; preserve `/embed/*` GHL isolation.
+3. **No schema / ledger / mode flips.**
 
 ---
 
@@ -27,8 +30,8 @@
 - No `drizzle-kit push` / no destructive migrations / zero schema changes
 - No silent flips of `DOWNSTREAM_MUTATIONS` / `WOO_LEDGER_MODE` / `QBO_LEDGER_MODE` / `CLOVER_LEDGER_MODE` / GHL e-com sync
 - Hub SSOT floors (`FIN-BRV-ARM-SOF-72X34` @ `$2,880` / `$3,875`) unchanged
-- CAD/3D/BOM remains a toggleable add-on (nullable core FKs)
-- Historical rate IDs (`ccpatio_pickup_scottsdale` / `ccpatio_pickup_solana`) remain recognizable for ASC606 / order history — they are simply no longer offered at checkout
+- CAD/3D/BOM remains a toggleable add-on
+- `/embed/*` continues to authenticate via `GHL_EMBED_SECRET` / `ccpatio-embed-auth`
 
 ---
 

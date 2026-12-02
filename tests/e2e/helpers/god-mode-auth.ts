@@ -21,9 +21,14 @@ export const GODMODE_EMAIL =
  * header so Playwright never touches magic links. The HMAC uses the local
  * built-in secret (Next's proxy isolate does not receive E2E_GODMODE_SECRET).
  * Never set E2E_GODMODE_SECRET in Vercel production.
+ *
+ * Optional `email` selects the launchpad allowlist principal (module RBAC).
  */
-export async function injectGodModeSession(context: BrowserContext): Promise<void> {
-  const token = await signE2eGodModeCookie(GODMODE_EMAIL, E2E_GODMODE_LOCAL_SECRET);
+export async function injectGodModeSession(
+  context: BrowserContext,
+  email: string = GODMODE_EMAIL,
+): Promise<void> {
+  const token = await signE2eGodModeCookie(email, E2E_GODMODE_LOCAL_SECRET);
   await context.addCookies([
     {
       name: E2E_GODMODE_COOKIE,

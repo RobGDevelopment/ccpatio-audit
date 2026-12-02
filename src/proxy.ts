@@ -33,6 +33,11 @@ import {
   MissionControlUnauthorizedError,
   assertMissionControlGrant,
 } from "@/server/mission-control/require-role";
+import {
+  evaluateLaunchpadRouteAccess,
+  type LaunchpadModuleId,
+} from "@/lib/launchpad-rbac";
+import { LAUNCHPAD_MODULES } from "@/lib/launchpad-modules";
 
 const PUBLIC_PATHS = new Set(["/", "/api/health"]);
 const STOCK_CHECKER_PATH = "/tools/stock-checker";
@@ -40,6 +45,7 @@ const LOGISTICS_PATH = "/admin/logistics";
 const EMBED_PREFIX = "/embed";
 const PROTECTED_PREFIXES = [
   "/admin",
+  "/api/admin",
   "/showroom",
   "/embed",
   "/topology",
@@ -48,8 +54,70 @@ const PROTECTED_PREFIXES = [
 ];
 const SUPER_ADMIN_PREFIXES = ["/mission-control", "/admin/keys"];
 const BYPASS_PREFIXES = ["/api/inngest", "/api/webhooks"];
+/** Hub routes that require launchpad allowlist (never applied to /embed/*). */
+const LAUNCHPAD_GATED_PREFIXES = ["/admin", "/api/admin"];
 const GHL_FRAME_ANCESTORS =
   "frame-ancestors 'self' https://app.gohighlevel.com https://*.gohighlevel.com https://*.leadconnectorhq.com https://*.highlevel.com https://*.msgsndr.com";
+
+function isLaunchpadGatedPath(pathname: string): boolean {
+  return LAUNCHPAD_GATED_PREFIXES.some(
+    (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`),
+  );
+}
+
+function deniedModuleLabel(moduleId: LaunchpadModuleId | null): string {
+  if (!moduleId) return "module";
+  const active = LAUNCHPAD_MODULES.find((m) => m.id === moduleId);
+  return active?.title ?? moduleId;
+}
+
+function launchpadDenyResponse(
+  request: NextRequest,
+  pathname: string,
+  reason: "unapproved" | "module_denied",
+  moduleId: LaunchpadModuleId | null,
+): NextResponse {
+  if (reason === "module_denied") {
+    // API surfaces stay hard 403; HTML navigations bounce to Unauthorized UI.
+    if (pathname.startsWith("/api/")) {
+      return applyFramePolicy(
+        NextResponse.json(
+          {
+            ok: false,
+            error: "forbidden",
+            message: "Module access not assigned.",
+            moduleId,
+          },
+          { status: 403 },
+        ),
+        pathname,
+        request,
+      );
+    }
+    const deniedUrl = request.nextUrl.clone();
+    deniedUrl.pathname = "/";
+    deniedUrl.search = "";
+    deniedUrl.searchParams.set("denied", deniedModuleLabel(moduleId));
+    return applyFramePolicy(NextResponse.redirect(deniedUrl), pathname, request);
+  }
+
+  const homeUrl = request.nextUrl.clone();
+  homeUrl.pathname = "/";
+  homeUrl.search = "";
+  return applyFramePolicy(NextResponse.redirect(homeUrl), pathname, request);
+}
+
+function enforceLaunchpadGate(
+  request: NextRequest,
+  pathname: string,
+  email: string | null | undefined,
+  role: string | null | undefined,
+): NextResponse | null {
+  if (!isLaunchpadGatedPath(pathname) || isEmbedPath(pathname)) return null;
+  const decision = evaluateLaunchpadRouteAccess({ pathname, email, role });
+  if (decision.allowed || decision.reason === "ok") return null;
+  return launchpadDenyResponse(request, pathname, decision.reason, decision.moduleId);
+}
 
 function isPublicAsset(pathname: string): boolean {
   return (
@@ -245,6 +313,14 @@ export async function proxy(request: NextRequest) {
     request.headers.get("x-ccpatio-e2e-godmode");
   const e2e = await verifyE2eGodModeCookie(e2eToken, getE2eGodModeSecret());
   if (e2e && !isMissionControlPath(pathname)) {
+    // God-mode skips login only — module grants still follow the cookie email allowlist.
+    const launchpadDenied = enforceLaunchpadGate(
+      request,
+      pathname,
+      e2e.email,
+      null,
+    );
+    if (launchpadDenied) return launchpadDenied;
     return applyFramePolicy(continueWithRequest(requestHeaders), pathname, request);
   }
 
@@ -304,25 +380,36 @@ export async function proxy(request: NextRequest) {
     return applyFramePolicy(NextResponse.redirect(loginUrl), pathname, request);
   }
 
-  if (requiresSuperAdmin(pathname)) {
-    const { data: roleData, error } = await supabase
-      .from("user_roles")
-      .select("role")
-      .eq("id", user.id)
-      .single();
+  const { data: roleData, error: roleError } = await supabase
+    .from("user_roles")
+    .select("role")
+    .eq("id", user.id)
+    .single();
+  const role = roleError || !roleData ? null : roleData.role;
 
+  if (requiresSuperAdmin(pathname)) {
     try {
       assertMissionControlGrant({
         email: user.email,
-        role: error || !roleData ? null : roleData.role,
+        role,
       });
     } catch (err) {
       if (!(err instanceof MissionControlUnauthorizedError)) throw err;
       const unauthorizedUrl = request.nextUrl.clone();
-      unauthorizedUrl.pathname = "/admin";
+      unauthorizedUrl.pathname = "/";
+      unauthorizedUrl.search = "";
+      unauthorizedUrl.searchParams.set("denied", "Mission Control");
       return applyFramePolicy(NextResponse.redirect(unauthorizedUrl), pathname, request);
     }
   }
+
+  const launchpadDenied = enforceLaunchpadGate(
+    request,
+    pathname,
+    user.email,
+    role,
+  );
+  if (launchpadDenied) return launchpadDenied;
 
   return applyFramePolicy(supabaseResponse, pathname, request);
 }

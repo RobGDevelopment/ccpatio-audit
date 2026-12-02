@@ -68,7 +68,9 @@ test.describe("Gatekeeper Auth Proof", () => {
     ).toBeVisible();
   });
 
-  test("accepts authorized domain, creates session, and redirects", async ({ page }) => {
+  test("accepts @ccpatio.com signup but unallowlisted emails see Unauthorized (zero cards)", async ({
+    page,
+  }) => {
     await deleteQaUser(QA_EMAIL);
 
     try {
@@ -81,18 +83,16 @@ test.describe("Gatekeeper Auth Proof", () => {
       await page.fill('input[name="password"]', QA_PASSWORD);
       await page.click('button:has-text("Create @ccpatio.com Account")');
 
-      // `commit` resolves when the dictionary URL is committed. It does not wait
-      // for the full SKU table's load event, which is what burned the 120s budget
-      // and aborted the dev compile.
       const outcome = await page.waitForFunction(
         () => {
           const error = document.querySelector(".text-rose-500")?.textContent?.trim() ?? "";
           if (error) return `error:${error}`;
+          const unauthorized = document.querySelector(
+            '[data-testid="launchpad-unauthorized"]',
+          );
+          if (unauthorized) return "unauthorized";
           const heading = document.querySelector("h1")?.textContent ?? "";
           if (heading.includes("couldn") && heading.includes("load")) return "server-lost";
-          if (location.pathname.startsWith("/admin/dictionary")) return "dictionary";
-          const next = new URLSearchParams(location.search).get("next") ?? "";
-          if (next.includes("/admin/dictionary")) return "bounced";
           return "";
         },
         null,
@@ -103,17 +103,15 @@ test.describe("Gatekeeper Auth Proof", () => {
         throw new Error(`Sign up failed with error displayed on page: ${status.slice("error:".length)}`);
       }
       if (status === "server-lost") {
-        throw new Error(
-          "Signup navigation died on the Next.js error page. The app server stopped serving /admin/dictionary.",
-        );
-      }
-      if (status === "bounced") {
-        throw new Error(
-          "Signup returned to the login page. /admin/dictionary requires a session, and this signup did not leave one.",
-        );
+        throw new Error("Signup navigation died on the Next.js error page.");
       }
 
-      await expect(page).toHaveURL(/\/admin\/dictionary/, { timeout: 15_000 });
+      await expect(page.getByTestId("launchpad-unauthorized")).toBeVisible({
+        timeout: 15_000,
+      });
+      await expect(page.getByTestId("launchpad-card-count")).toContainText("0");
+      await expect(page.getByTestId("launchpad-card-dictionary")).toHaveCount(0);
+      await expect(page.getByRole("button", { name: /Sign out/i })).toBeVisible();
     } finally {
       await deleteQaUser(QA_EMAIL);
     }

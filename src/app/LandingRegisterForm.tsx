@@ -7,7 +7,7 @@ const DOMAIN_DENIED =
   "Access denied. Must use a @ccpatio.com email address.";
 
 export function LandingRegisterForm({
-  nextPath = "/admin/quarantine",
+  nextPath = "/",
 }: {
   nextPath?: string;
 }) {

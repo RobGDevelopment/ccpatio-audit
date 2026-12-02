@@ -3,38 +3,24 @@
 import Link from "next/link";
 import { LogoutButton } from "@/app/admin/LogoutButton";
 import {
-  LAUNCHPAD_MODULES,
   STATUS_STYLES,
   type LaunchpadModule,
 } from "@/lib/launchpad-modules";
 import { cn } from "@/lib/utils";
 
-const HIGHLIGHTED_PIM_TITLES = new Set([
-  "Global SKU Dictionary",
-  "Raw Materials Catalog",
-  "Logistics & Freight",
-]);
-
 type ExecutiveLaunchpadProps = {
   operatorEmail: string;
   operatorName: string;
-  isAdmin?: boolean;
+  modules: LaunchpadModule[];
 };
 
-function ModuleCard({ module, isHighlightedOverride }: { module: LaunchpadModule, isHighlightedOverride?: boolean }) {
-  const isExternal =
-    module.href.startsWith("http://") ||
-    module.href.startsWith("https://") ||
-    module.href.startsWith("/api/");
-  const isHighlighted = isHighlightedOverride || HIGHLIGHTED_PIM_TITLES.has(module.title);
-
+function ModuleCard({ module }: { module: LaunchpadModule }) {
   const card = (
     <article
+      data-testid={`launchpad-card-${module.id}`}
       className={cn(
-        "group pim-glass flex h-full flex-col rounded-xl p-5 transition-all duration-300",
-        isHighlighted
-          ? "border-emerald-500/50 shadow-[0_0_20px_rgba(16,185,129,0.15)] bg-zinc-900 hover:border-emerald-500/80 hover:shadow-[0_0_30px_rgba(16,185,129,0.3)]"
-          : "opacity-40 grayscale blur-[1px] hover:opacity-100 hover:grayscale-0 hover:blur-none hover:border-zinc-700 hover:bg-zinc-900 hover:shadow-[inset_-12px_0_24px_-12px_rgba(0,0,0,0.5)]",
+        "group pim-glass flex h-full flex-col rounded-xl border-emerald-500/50 bg-zinc-900 p-5 shadow-[0_0_20px_rgba(16,185,129,0.15)] transition-all duration-300",
+        "hover:border-emerald-500/80 hover:shadow-[0_0_30px_rgba(16,185,129,0.3)]",
       )}
     >
       <div className="mb-3 flex items-start justify-between gap-3">
@@ -56,24 +42,19 @@ function ModuleCard({ module, isHighlightedOverride }: { module: LaunchpadModule
     </article>
   );
 
-  if (isExternal) {
-    return (
-      <a href={module.href} target="_blank" rel="noopener noreferrer">
-        {card}
-      </a>
-    );
-  }
-
   return <Link href={module.href}>{card}</Link>;
 }
 
 export function ExecutiveLaunchpad({
   operatorEmail,
   operatorName,
-  isAdmin,
+  modules,
 }: ExecutiveLaunchpadProps) {
   return (
-    <main className="pim-carbon-shell min-h-screen text-zinc-50">
+    <main
+      className="pim-carbon-shell min-h-screen text-zinc-50"
+      data-testid="executive-launchpad"
+    >
       <div className="mx-auto max-w-6xl px-4 py-10 sm:px-6 lg:py-14">
         <header className="pim-glass mb-8 rounded-xl px-6 py-5 sm:px-8">
           <div className="flex flex-wrap items-start justify-between gap-4">
@@ -99,29 +80,27 @@ export function ExecutiveLaunchpad({
             <h2 className="text-sm font-semibold uppercase tracking-[0.18em] text-zinc-500">
               Active modules
             </h2>
-            <p className="text-xs text-zinc-600">
-              {LAUNCHPAD_MODULES.length + (isAdmin ? 1 : 0)} tools available
+            <p
+              className="text-xs text-zinc-600"
+              data-testid="launchpad-card-count"
+            >
+              {modules.length} tools available
             </p>
           </div>
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            {LAUNCHPAD_MODULES.map((module) => (
-              <ModuleCard key={module.id} module={module} />
-            ))}
-            
-            {isAdmin && (
-              <ModuleCard
-                module={{
-                  id: "mission-control",
-                  title: "Mission Control",
-                  description: "System Health, Key Rotation, and Error Recovery (IT Only)",
-                  href: "/mission-control",
-                  status: "Live",
-                  requiresAuth: true
-                }}
-                isHighlightedOverride={true}
-              />
-            )}
-          </div>
+          {modules.length === 0 ? (
+            <p
+              className="rounded-xl border border-zinc-800/80 bg-zinc-950/40 px-4 py-6 text-sm text-zinc-400"
+              data-testid="launchpad-empty-modules"
+            >
+              No modules are assigned to this account.
+            </p>
+          ) : (
+            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-2">
+              {modules.map((module) => (
+                <ModuleCard key={module.id} module={module} />
+              ))}
+            </div>
+          )}
         </section>
       </div>
     </main>
