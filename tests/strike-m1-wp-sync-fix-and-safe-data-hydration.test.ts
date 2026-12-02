@@ -1,5 +1,5 @@
 /**
- * Strike M1 — WP Pull & Sync v1.5.5 + safe hydrate + Woo harvest matcher.
+ * Strike M1 — WP Pull & Sync v1.6.0 + safe hydrate + Woo harvest matcher.
  */
 import { describe, expect, it } from "vitest";
 import { existsSync, readFileSync } from "node:fs";
@@ -29,14 +29,14 @@ function read(rel: string) {
 }
 
 describe("strike-m1-wp-sync-fix-and-safe-data-hydration", () => {
-  describe("WS1 · WP plugin v1.5.5 Pull & Sync armor", () => {
-    it("ships Version 1.5.5 in PHP + README", () => {
-      expect(CCPATIO_HUB_SHIPPING_PHP).toContain("Version: 1.5.5");
-      expect(CCPATIO_HUB_SHIPPING_README).toContain("Stable tag: 1.5.5");
-      expect(CCPATIO_HUB_SHIPPING_README).toContain("v1.5.5");
+  describe("WS1 · WP plugin v1.6.0 Pull & Sync armor", () => {
+    it("ships Version 1.6.0 in PHP + README", () => {
+      expect(CCPATIO_HUB_SHIPPING_PHP).toContain("Version: 1.6.0");
+      expect(CCPATIO_HUB_SHIPPING_README).toContain("Stable tag: 1.6.0");
+      expect(CCPATIO_HUB_SHIPPING_README).toContain("v1.6.0");
     });
 
-    it("emergency fallback is $395.00 with customer-friendly label + $0 showroom pickups", () => {
+    it("emergency fallback is $395.00 + Phoenix Will Call only (showrooms retired)", () => {
       expect(CCPATIO_HUB_SHIPPING_PHP).toContain("add_emergency_checkout_rates");
       expect(CCPATIO_HUB_SHIPPING_PHP).toContain("'default' => '395.00'");
       expect(CCPATIO_HUB_SHIPPING_PHP).toContain(
@@ -47,10 +47,14 @@ describe("strike-m1-wp-sync-fix-and-safe-data-hydration", () => {
       );
       expect(CCPATIO_HUB_SHIPPING_PHP).not.toContain("Hub unreachable");
       expect(CCPATIO_HUB_SHIPPING_PHP).not.toContain("396.00");
-      expect(CCPATIO_HUB_SHIPPING_PHP).toContain("Showroom Pickup — Scottsdale, AZ");
-      expect(CCPATIO_HUB_SHIPPING_PHP).toContain("Showroom Pickup — Solana Beach, CA");
-      expect(CCPATIO_HUB_SHIPPING_PHP).toContain("ccpatio_pickup_scottsdale");
-      expect(CCPATIO_HUB_SHIPPING_PHP).toContain("ccpatio_pickup_solana");
+      expect(CCPATIO_HUB_SHIPPING_PHP).toContain("ccpatio_willcall_factory_phoenix");
+      expect(CCPATIO_HUB_SHIPPING_PHP).toContain(
+        "Will Call — Factory Phoenix, Arizona (85043)",
+      );
+      expect(CCPATIO_HUB_SHIPPING_PHP).not.toContain("Showroom Pickup — Scottsdale, AZ");
+      expect(CCPATIO_HUB_SHIPPING_PHP).not.toContain("Showroom Pickup — Solana Beach, CA");
+      expect(CCPATIO_HUB_SHIPPING_PHP).not.toContain("ccpatio_pickup_scottsdale");
+      expect(CCPATIO_HUB_SHIPPING_PHP).not.toContain("ccpatio_pickup_solana");
       expect(CCPATIO_HUB_SHIPPING_README).toContain("$395.00");
       expect(CCPATIO_HUB_SHIPPING_README).toContain(
         "Estimated LTL Freight — Enter ZIP for Live Rate",
@@ -104,11 +108,11 @@ describe("strike-m1-wp-sync-fix-and-safe-data-hydration", () => {
       expect(feedSrc).toMatch(/!isParentShellSku\(ch\.globalSku\)/);
     });
 
-    it("portal Sync tab labels plugin zip v1.5.5", () => {
+    it("portal Sync tab labels plugin zip v1.6.0", () => {
       const portal = read(
         "src/app/embed/admin/master-catalog/ecommerce/EcommerceCertificationPortal.tsx",
       );
-      expect(portal).toContain("v1.5.5");
+      expect(portal).toContain("v1.6.0");
       expect(portal).toContain("WooHarvestDiffModal");
       expect(portal).toContain("open-woo-harvest-diff-modal");
     });

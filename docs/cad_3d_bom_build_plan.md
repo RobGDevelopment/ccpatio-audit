@@ -175,6 +175,13 @@ Every phase and pull request in `C:\Workspace\ccpatio-audit` must uphold these r
 - **Guardrails preserved:** No schema / `drizzle-kit push`, no silent `DOWNSTREAM_MUTATIONS` / `*_LEDGER_MODE` / GHL e-com sync flips, Hub SSOT floors intact (`FIN-BRV-ARM-SOF-72X34` @ `$2,880` / `$3,875`), CAD/3D/BOM toggleable add-on, Phase O surfaces unchanged.
 - **Verification:** Vitest + Playwright + `tsc` + `qa:schema-drift` + `qa:lifecycle` + QCA `CERTIFIED`.
 
+### Phase Q — `shipping-plugin-will-call-and-hub-assurance` (CERTIFIED)
+- **Root cause:** Staging `$395` + Scottsdale/Solana pickups came from `ccpatio-hub-shipping` `emergency_fallback` (Hub unreachable / auth fail / mid-ZIP) which still hard-coded showroom pickups; Yardi's "Hub unreachable" label is absent from current Hub PHP (stale WP plugin on `ccpatiodev2`).
+- **Fix:** Plugin **v1.6.0 / will-call-phoenix-only** — emergency + Hub `/api/shipping/quote` offer FedEx LTL + Phoenix Factory Will Call $0 only; baked Hub URL/secret fallback when shipping-method settings empty; showroom rate IDs retained for ASC606 history only.
+- **Deliver to Yardi:** Download ZIP from Hub Shipping console → WP Admin upload/replace → confirm Plugins Version **1.6.0** + Build **will-call-phoenix-only** → verify cart shows live LTL (non-$395 when Hub reachable) + Will Call Phoenix only.
+- **Guardrails preserved:** No schema / `drizzle-kit push`, no silent ledger/mode flips, Hub SSOT floors intact, CAD/3D/BOM toggleable add-on.
+- **Verification:** Vitest + Playwright + `tsc` + `qa:schema-drift` + `qa:lifecycle` + QCA `CERTIFIED`.
+
 ---
 
 ## 3. Mandatory Verification & Certification Gate Per Phase

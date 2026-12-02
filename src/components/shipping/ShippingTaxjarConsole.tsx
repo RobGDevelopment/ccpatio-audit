@@ -57,20 +57,6 @@ const STATIC_METHOD_CATALOG: ConsoleMethod[] = [
     taxable: false,
     alwaysOn: true,
   },
-  {
-    id: "ccpatio_pickup_scottsdale",
-    label: "Showroom Pickup — Scottsdale, AZ (15037 N Scottsdale Rd)",
-    costLabel: "$0",
-    taxable: false,
-    alwaysOn: true,
-  },
-  {
-    id: "ccpatio_pickup_solana",
-    label: "Showroom Pickup — Solana Beach, CA (312 S. Cedros Ave)",
-    costLabel: "$0 (policy-gated)",
-    taxable: false,
-    alwaysOn: false,
-  },
 ];
 
 type ProvisionCheckStatus = "ready" | "needs_fix" | "blocked" | "install_in_wp_admin";
@@ -378,7 +364,7 @@ export default function ShippingTaxjarConsole({
         </div>
         <ActionGuideTooltip
           stepBadge="Step 1"
-          what="Downloads the pre-configured CC Patio WordPress plugin (.zip v1.5.5) with your Hub URL and shipping secret baked in."
+          what="Downloads the pre-configured CC Patio WordPress plugin (.zip v1.6.0 / will-call-phoenix-only) with your Hub URL and shipping secret baked in."
           when="Before your first sync, or whenever CC Patio releases a new plugin version."
           expected="Your browser downloads ccpatio-hub-shipping.zip ready to upload in WP Admin → Plugins → Add New."
         >
@@ -388,7 +374,7 @@ export default function ShippingTaxjarConsole({
             className="inline-flex items-center justify-center gap-2 rounded-lg bg-slate-900 px-4 py-2.5 text-sm font-semibold text-white hover:bg-slate-800"
           >
             <Download className="h-4 w-4" />
-            Download ccpatio-hub-shipping.zip (v1.5.5)
+            Download ccpatio-hub-shipping.zip (v1.6.0)
           </a>
         </ActionGuideTooltip>
       </div>
@@ -398,18 +384,21 @@ export default function ShippingTaxjarConsole({
         data-testid={`${testIdPrefix}-setup-steps`}
       >
         <li>
-          Upload &amp; activate <code className="text-slate-900">ccpatio-hub-shipping.zip (v1.5.5)</code> on WooCommerce;
-          run <strong className="font-semibold text-slate-900">WP Admin → WooCommerce → CC Patio Hub Sync → Pull &amp; Sync</strong>{" "}
+          Upload &amp; activate <code className="text-slate-900">ccpatio-hub-shipping.zip (v1.6.0 / will-call-phoenix-only)</code> on WooCommerce;
+          confirm Plugins shows Version <code className="text-slate-900">1.6.0</code>; then run{" "}
+          <strong className="font-semibold text-slate-900">WP Admin → WooCommerce → CC Patio Hub Sync → Pull &amp; Sync</strong>{" "}
           (also attaches <code className="text-slate-900">CC Patio Hub Freight</code>, Add-Ons cart pricing, and 32 finishes).
         </li>
         <li>
           Hub URL <code className="text-slate-900">https://hub.ccpatio.com</code> · header{" "}
-          <code className="text-slate-900">X-CCPatio-Shipping-Secret</code> · endpoint{" "}
+          <code className="text-slate-900">X-CCPatio-Shipping-Secret</code> (= Hub{" "}
+          <code className="text-slate-900">WOO_SHIPPING_QUOTE_SECRET</code>) · endpoint{" "}
           <code className="text-slate-900">POST /api/shipping/quote</code>.
         </li>
         <li>
           TaxJar Professional: ship-from Phoenix factory <code className="text-slate-900">85043</code>;
-          nexus AZ Scottsdale + CA Solana Beach. Will Call / showroom pickups are tax-exempt shipping lines.
+          nexus AZ Scottsdale + CA Solana Beach. Phoenix Factory Will Call is a tax-exempt shipping line.
+          Showroom Scottsdale / Solana Beach pickups are retired from Woo checkout (v1.6.0).
         </li>
         <li>Do NOT connect QuickBooks Online inside TaxJar — Hub passes exact TaxJar totals to QBO.</li>
         <li>
@@ -448,8 +437,8 @@ export default function ShippingTaxjarConsole({
             Origin ZIP: <strong className="text-slate-900">{originZipBadge}</strong>
           </span>
           <span className="rounded border border-slate-300 bg-white px-2 py-0.5 text-slate-800">
-            Solana Beach pickup:{" "}
-            <strong className="text-slate-900">{solanaEnabled ? "On" : "Off (default)"}</strong>
+            Pickup:{" "}
+            <strong className="text-slate-900">Phoenix Factory Will Call only (v1.6.0)</strong>
           </span>
         </div>
         <ul className="mt-3 space-y-1.5" data-testid={`${testIdPrefix}-method-list`}>
@@ -466,15 +455,13 @@ export default function ShippingTaxjarConsole({
               {m.alwaysOn ? "" : " · gated"}
             </li>
           ))}
-          {!solanaEnabled &&
-          !consoleMethods.some((m) => m.id === "ccpatio_pickup_solana") ? (
-            <li
-              className="rounded-lg border border-dashed border-slate-300 bg-white/60 px-2.5 py-1.5 text-[11px] text-slate-600"
-              data-testid={`${testIdPrefix}-method-ccpatio_pickup_solana-off`}
-            >
-              Showroom Pickup — Solana Beach, CA — off (Master Catalog toggle)
-            </li>
-          ) : null}
+          <li
+            className="rounded-lg border border-dashed border-slate-300 bg-white/60 px-2.5 py-1.5 text-[11px] text-slate-600"
+            data-testid={`${testIdPrefix}-method-showroom-pickups-retired`}
+          >
+            Showroom Scottsdale / Solana Beach pickups — retired from Woo checkout (v1.6.0)
+            {solanaEnabled ? " · legacy Solana toggle still On (no storefront effect)" : ""}
+          </li>
         </ul>
       </div>
 
@@ -735,8 +722,8 @@ export default function ShippingTaxjarConsole({
         </div>
         <ActionGuideTooltip
           what="Sends a live test cart to Hub's freight palletizer & FedEx LTL engine for the selected SKU, quantity, and destination ZIP."
-          when="Whenever you want to verify live shipping rates, Factory Will Call, and showroom pickup options before checkout."
-          expected="Displays pallet count, weight, FedEx LTL Curbside, Will Call Factory Phoenix $0, and Scottsdale / Solana Beach pickups."
+          when="Whenever you want to verify live shipping rates and Phoenix Factory Will Call before checkout."
+          expected="Displays pallet count, weight, FedEx LTL Curbside, and Will Call Factory Phoenix $0 (no showroom pickups)."
           className="mt-3"
         >
           <button
@@ -767,9 +754,8 @@ export default function ShippingTaxjarConsole({
           >
             <p className="font-semibold text-slate-900">No checkout rates returned</p>
             <p className="mt-1">
-              Hub quote parity expects FedEx LTL Curbside plus Will Call / showroom pickups when
-              policy is on. Confirm SKU freight dims, destination ZIP, and that TaxJar stays on Woo
-              only (do not connect QBO inside TaxJar).
+              Hub quote parity expects FedEx LTL Curbside plus Phoenix Factory Will Call $0.
+              Confirm SKU freight dims, destination ZIP, and that TaxJar stays on Woo only (do not connect QBO inside TaxJar).
             </p>
           </div>
         ) : null}

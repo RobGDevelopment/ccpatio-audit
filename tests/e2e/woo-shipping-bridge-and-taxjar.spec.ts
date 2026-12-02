@@ -69,9 +69,12 @@ test.describe("woo-shipping-bridge-and-taxjar", () => {
       page.getByTestId("portal-shipping-taxjar-rate-ccpatio_fedex_ltl_curbside"),
     ).toBeVisible();
     await expect(
-      page.getByTestId("portal-shipping-taxjar-rate-ccpatio_pickup_scottsdale"),
+      page.getByTestId("portal-shipping-taxjar-rate-ccpatio_willcall_factory_phoenix"),
     ).toBeVisible();
-    // allowSolanaBeachPickup defaults false — Solana Beach must not appear unless toggled on.
+    // Showroom pickups retired from Woo checkout (v1.6.0).
+    await expect(
+      page.getByTestId("portal-shipping-taxjar-rate-ccpatio_pickup_scottsdale"),
+    ).toHaveCount(0);
     await expect(
       page.getByTestId("portal-shipping-taxjar-rate-ccpatio_pickup_solana"),
     ).toHaveCount(0);

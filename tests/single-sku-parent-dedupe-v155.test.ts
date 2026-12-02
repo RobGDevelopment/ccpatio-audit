@@ -66,11 +66,11 @@ describe("single-sku-parent-dedupe-v155", () => {
     });
   });
 
-  describe("plugin v1.5.5 PHP armor", () => {
-    it("ships Version 1.5.5 + candidate lookup + sku_match_log", () => {
-      expect(CCPATIO_HUB_SHIPPING_PHP).toContain("Version: 1.5.5");
-      expect(CCPATIO_HUB_SHIPPING_README).toContain("Stable tag: 1.5.5");
-      expect(CCPATIO_HUB_SHIPPING_README).toContain("v1.5.5");
+  describe("plugin v1.6.0 PHP armor", () => {
+    it("ships Version 1.6.0 + candidate lookup + sku_match_log", () => {
+      expect(CCPATIO_HUB_SHIPPING_PHP).toContain("Version: 1.6.0");
+      expect(CCPATIO_HUB_SHIPPING_README).toContain("Stable tag: 1.6.0");
+      expect(CCPATIO_HUB_SHIPPING_README).toContain("v1.6.0");
       expect(hubShippingPhpHasV153NeverParentVariationsArmor()).toBe(true);
       expect(CCPATIO_HUB_SHIPPING_PHP).toContain(
         "ccpatio_hub_catalog_sku_lookup_candidates",

@@ -149,7 +149,7 @@ describe("buildWooCheckoutQuote · rates across destination ZIPs", () => {
     ["FIN-OTT-32", dim("FIN-OTT-32", 32, 32, 18, 40)],
   ]);
 
-  it("returns LTL + Factory Will Call + Scottsdale pickup for default AZ ZIP", async () => {
+  it("returns LTL + Factory Will Call only for default AZ ZIP (showrooms retired)", async () => {
     const quote = await buildWooCheckoutQuote(
       {
         destination: { postcode: "85254", state: "AZ", city: "Scottsdale", residential: true },
@@ -162,7 +162,6 @@ describe("buildWooCheckoutQuote · rates across destination ZIPs", () => {
     expect(quote.rates.map((r) => r.id)).toEqual([
       RATE_ID_FEDEX_LTL,
       RATE_ID_WILLCALL_FACTORY_PHOENIX,
-      RATE_ID_PICKUP_SCOTTSDALE,
     ]);
     expect(quote.rates.find((r) => r.id === RATE_ID_FEDEX_LTL)!.cost).toBeGreaterThan(0);
   });
@@ -309,7 +308,8 @@ describe("buildWooCheckoutQuote · rates across destination ZIPs", () => {
     expect(quote.ok).toBe(true);
     const ltl = quote.rates.find((r) => r.id === RATE_ID_FEDEX_LTL)!;
     expect(ltl.cost).toBeGreaterThan(0);
-    expect(quote.rates.map((r) => r.id)).toContain(RATE_ID_PICKUP_SCOTTSDALE);
+    expect(quote.rates.map((r) => r.id)).toContain(RATE_ID_WILLCALL_FACTORY_PHOENIX);
+    expect(quote.rates.map((r) => r.id)).not.toContain(RATE_ID_PICKUP_SCOTTSDALE);
   });
 });
 

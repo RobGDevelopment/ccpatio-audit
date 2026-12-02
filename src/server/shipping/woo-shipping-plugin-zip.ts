@@ -8,6 +8,11 @@ const PLUGIN_SLUG = "ccpatio-hub-shipping";
 const PHP_PATH = `${PLUGIN_SLUG}/${PLUGIN_SLUG}.php`;
 const README_PATH = `${PLUGIN_SLUG}/README.txt`;
 
+/** Identifiable storefront plugin version — bump whenever checkout rate policy changes. */
+export const HUB_SHIPPING_PLUGIN_VERSION = "1.6.0";
+/** Build stamp baked into PHP header so staging can prove the new ZIP is installed. */
+export const HUB_SHIPPING_PLUGIN_BUILD = "will-call-phoenix-only";
+
 /** CRC-32 (ISO 3309 / PNG / ZIP). */
 export function crc32(buf: Buffer): number {
   let crc = 0xffffffff;
@@ -135,12 +140,13 @@ export const CCPATIO_HUB_SHIPPING_PHP = `<?php
 /**
  * Plugin Name: CC Patio Hub Shipping
  * Description: Hub freight quotes (POST /api/shipping/quote) + WooCommerce → CC Patio Hub Sync (1-Click Pull) + local 1-Click Auto-Configure Store + APF canonical SKU guard + native Storefront Add-Ons cart pricing.
- * Version: 1.5.5
+ * Version: 1.6.0
  * Author: CC Patio
  * Requires at least: 5.8
  * Requires PHP: 7.4
  * WC requires at least: 6.0
  * Text Domain: ccpatio-hub-shipping
+ * CC Patio Build: will-call-phoenix-only
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -148,6 +154,8 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 define( 'CCPATIO_HUB_SHIPPING_FILE', __FILE__ );
+define( 'CCPATIO_HUB_SHIPPING_VERSION', '1.6.0' );
+define( 'CCPATIO_HUB_SHIPPING_BUILD', 'will-call-phoenix-only' );
 define( 'CCPATIO_HUB_BAKED_HUB_URL', '${BAKE_HUB_URL}' );
 define( 'CCPATIO_HUB_BAKED_SHARED_SECRET', '${BAKE_SHARED_SECRET}' );
 define( 'CCPATIO_HUB_BAKED_PULL_TOKEN', '${BAKE_PULL_TOKEN}' );
@@ -247,7 +255,12 @@ function ccpatio_hub_shipping_init() {
                         $this->id                 = 'ccpatio_hub_shipping';
                         $this->instance_id        = absint( $instance_id );
                         $this->method_title       = __( 'CC Patio Hub Freight', 'ccpatio-hub-shipping' );
-                        $this->method_description = __( 'Live Hub LTL quotes (FedEx + showroom pickup) for TaxJar-accurate checkout.', 'ccpatio-hub-shipping' );
+                        $this->method_description = sprintf(
+                                /* translators: 1: plugin version 2: build stamp */
+                                __( 'Live Hub LTL quotes (FedEx + Phoenix Factory Will Call). Plugin v%s (%s).', 'ccpatio-hub-shipping' ),
+                                CCPATIO_HUB_SHIPPING_VERSION,
+                                CCPATIO_HUB_SHIPPING_BUILD
+                        );
                         $this->supports           = array(
                                 'shipping-zones',
                                 'instance-settings',
@@ -266,7 +279,38 @@ function ccpatio_hub_shipping_init() {
                         );
                 }
 
+                /**
+                 * Resolve Hub URL — prefer instance setting, else baked constant, else production default.
+                 * Prevents empty/stale shipping-method settings from forcing emergency_fallback.
+                 */
+                private function resolve_hub_url() {
+                        $hub = untrailingslashit( (string) $this->get_option( 'hub_url', '' ) );
+                        if ( '' === $hub && defined( 'CCPATIO_HUB_BAKED_HUB_URL' ) && CCPATIO_HUB_BAKED_HUB_URL && false === strpos( CCPATIO_HUB_BAKED_HUB_URL, '%%CCPATIO_' ) ) {
+                                $hub = untrailingslashit( (string) CCPATIO_HUB_BAKED_HUB_URL );
+                        }
+                        if ( '' === $hub ) {
+                                $hub = 'https://hub.ccpatio.com';
+                        }
+                        return $hub;
+                }
+
+                /**
+                 * Resolve shared secret — prefer instance setting, else baked constant.
+                 * Must match Hub env WOO_SHIPPING_QUOTE_SECRET (or WOOCOMMERCE_WEBHOOK_SECRET).
+                 */
+                private function resolve_shared_secret() {
+                        $secret = (string) $this->get_option( 'shared_secret', '' );
+                        if ( '' === $secret && defined( 'CCPATIO_HUB_BAKED_SHARED_SECRET' ) && CCPATIO_HUB_BAKED_SHARED_SECRET && false === strpos( CCPATIO_HUB_BAKED_SHARED_SECRET, '%%CCPATIO_' ) ) {
+                                $secret = (string) CCPATIO_HUB_BAKED_SHARED_SECRET;
+                        }
+                        return $secret;
+                }
+
                 public function init_form_fields() {
+                        $baked_hub = 'https://hub.ccpatio.com';
+                        if ( defined( 'CCPATIO_HUB_BAKED_HUB_URL' ) && CCPATIO_HUB_BAKED_HUB_URL && false === strpos( CCPATIO_HUB_BAKED_HUB_URL, '%%CCPATIO_' ) ) {
+                                $baked_hub = (string) CCPATIO_HUB_BAKED_HUB_URL;
+                        }
                         $this->instance_form_fields = array(
                                 'title'                   => array(
                                         'title'   => __( 'Method title', 'ccpatio-hub-shipping' ),
@@ -276,14 +320,18 @@ function ccpatio_hub_shipping_init() {
                                 'hub_url'                 => array(
                                         'title'       => __( 'Hub URL', 'ccpatio-hub-shipping' ),
                                         'type'        => 'text',
-                                        'description' => __( 'Base URL for Hub Middleware.', 'ccpatio-hub-shipping' ),
-                                        'default'     => 'https://hub.ccpatio.com',
+                                        'description' => sprintf(
+                                                /* translators: %s: plugin version */
+                                                __( 'Base URL for Hub Middleware (POST /api/shipping/quote). Plugin v%s.', 'ccpatio-hub-shipping' ),
+                                                CCPATIO_HUB_SHIPPING_VERSION
+                                        ),
+                                        'default'     => $baked_hub,
                                         'desc_tip'    => true,
                                 ),
                                 'shared_secret'           => array(
                                         'title'       => __( 'Shared secret', 'ccpatio-hub-shipping' ),
                                         'type'        => 'password',
-                                        'description' => __( 'Sent as X-CCPatio-Shipping-Secret.', 'ccpatio-hub-shipping' ),
+                                        'description' => __( 'Sent as X-CCPatio-Shipping-Secret. Must match Hub WOO_SHIPPING_QUOTE_SECRET.', 'ccpatio-hub-shipping' ),
                                         'default'     => '',
                                         'desc_tip'    => true,
                                 ),
@@ -302,7 +350,8 @@ function ccpatio_hub_shipping_init() {
 
                 /**
                  * Never leave checkout with zero rates (P0-10).
-                 * Estimated LTL Freight $395 + $0 Factory Will Call / Scottsdale / Solana Beach pickups.
+                 * Estimated LTL Freight $395 + $0 Phoenix Factory Will Call only (v1.6.0).
+                 * Scottsdale / Solana Beach showroom pickups are intentionally omitted.
                  */
                 private function add_emergency_checkout_rates() {
                         $fallback = (float) $this->get_option( 'emergency_fallback_cost', '395.00' );
@@ -318,6 +367,8 @@ function ccpatio_hub_shipping_init() {
                                                 '_ccpatio_pallet_count'     => 1,
                                                 '_ccpatio_total_weight_lbs' => 0,
                                                 '_ccpatio_rate_source'      => 'emergency_fallback',
+                                                '_ccpatio_plugin_version'   => CCPATIO_HUB_SHIPPING_VERSION,
+                                                '_ccpatio_plugin_build'     => CCPATIO_HUB_SHIPPING_BUILD,
                                         ),
                                 )
                         );
@@ -329,34 +380,10 @@ function ccpatio_hub_shipping_init() {
                                         'taxes'     => false,
                                         'calc_tax'  => 'per_order',
                                         'meta_data' => array(
-                                                '_ccpatio_quote_id'    => 'emergency',
-                                                '_ccpatio_rate_source' => 'factory_will_call',
-                                        ),
-                                )
-                        );
-                        $this->add_rate(
-                                array(
-                                        'id'        => $this->get_rate_id( 'ccpatio_pickup_scottsdale' ),
-                                        'label'     => __( 'Showroom Pickup — Scottsdale, AZ (15037 N Scottsdale Rd)', 'ccpatio-hub-shipping' ),
-                                        'cost'      => 0,
-                                        'taxes'     => false,
-                                        'calc_tax'  => 'per_order',
-                                        'meta_data' => array(
-                                                '_ccpatio_quote_id'    => 'emergency',
-                                                '_ccpatio_rate_source' => 'showroom_pickup',
-                                        ),
-                                )
-                        );
-                        $this->add_rate(
-                                array(
-                                        'id'        => $this->get_rate_id( 'ccpatio_pickup_solana' ),
-                                        'label'     => __( 'Showroom Pickup — Solana Beach, CA (312 S. Cedros Ave)', 'ccpatio-hub-shipping' ),
-                                        'cost'      => 0,
-                                        'taxes'     => false,
-                                        'calc_tax'  => 'per_order',
-                                        'meta_data' => array(
-                                                '_ccpatio_quote_id'    => 'emergency',
-                                                '_ccpatio_rate_source' => 'showroom_pickup',
+                                                '_ccpatio_quote_id'      => 'emergency',
+                                                '_ccpatio_rate_source'   => 'factory_will_call',
+                                                '_ccpatio_plugin_version'=> CCPATIO_HUB_SHIPPING_VERSION,
+                                                '_ccpatio_plugin_build'  => CCPATIO_HUB_SHIPPING_BUILD,
                                         ),
                                 )
                         );
@@ -461,8 +488,8 @@ function ccpatio_hub_shipping_init() {
                         if ( is_array( $cached ) && ! empty( $cached['rates'] ) ) {
                                 $body = $cached;
                         } else {
-                                $hub_url = untrailingslashit( $this->get_option( 'hub_url', 'https://hub.ccpatio.com' ) );
-                                $secret  = (string) $this->get_option( 'shared_secret', '' );
+                                $hub_url = $this->resolve_hub_url();
+                                $secret  = $this->resolve_shared_secret();
                                 $timeout = max( 2, (int) $this->get_option( 'timeout_sec', 12 ) );
                                 $url     = $hub_url . '/api/shipping/quote';
 
@@ -2908,28 +2935,40 @@ Contributors: ccpatio
 Requires at least: 5.8
 Tested up to: 6.7
 Requires PHP: 7.4
-Stable tag: 1.5.5
+Stable tag: 1.6.0
 License: Proprietary
 
 Bridges WooCommerce checkout shipping to Hub Middleware (https://hub.ccpatio.com/api/shipping/quote),
 provides WooCommerce → CC Patio Hub Sync (1-Click Pull & Sync), local 1-Click Auto-Configure Store,
 native Optional Add-Ons dynamic cart pricing, and APF → canonical Katana SKU order-meta guard (_ccpatio_cushion_sku / _ccpatio_frame_sku / _ccpatio_tabletop_sku / _ccpatio_addons_selected_json).
 
+Build: will-call-phoenix-only (v1.6.0) — Woo checkout rates = FedEx LTL + Will Call Factory Phoenix $0 only.
+
 == Setup ==
-1. Upload and activate this plugin (v1.5.5) on your WooCommerce store.
-2. Activation auto-sets lbs/in/calc_taxes and attaches CC Patio Hub Freight to the US zone when possible.
-3. Authenticated Hub downloads pre-bake Hub URL + shared secret (still editable under WP Admin → WooCommerce → CC Patio Hub Sync).
-4. Click "1-Click Auto-Configure Store Settings, Webhooks, Shipping Zone & TaxJar Flags".
-5. Run WP Admin → WooCommerce → CC Patio Hub Sync → Pull & Sync ("Pull & Sync Certified Finishes + Products from CC Patio Hub").
-6. Enable TaxJar Professional in WooCommerce. Ship-from = Phoenix factory (85043). Nexus = AZ Scottsdale + CA Solana Beach.
-7. Do NOT connect QuickBooks Online inside TaxJar — Hub passes exact TaxJar totals into QBO.
+1. Upload and activate this plugin (v1.6.0 / build will-call-phoenix-only) on your WooCommerce store.
+2. Confirm Plugins list shows Version 1.6.0 (and CC Patio Build: will-call-phoenix-only in the plugin header).
+3. Activation auto-sets lbs/in/calc_taxes and attaches CC Patio Hub Freight to the US zone when possible.
+4. Authenticated Hub downloads pre-bake Hub URL + shared secret (still editable under WP Admin → WooCommerce → CC Patio Hub Sync AND the shipping method instance settings).
+5. Click "1-Click Auto-Configure Store Settings, Webhooks, Shipping Zone & TaxJar Flags".
+6. Run WP Admin → WooCommerce → CC Patio Hub Sync → Pull & Sync ("Pull & Sync Certified Finishes + Products from CC Patio Hub").
+7. Enable TaxJar Professional in WooCommerce. Ship-from = Phoenix factory (85043). Nexus = AZ Scottsdale + CA Solana Beach.
+8. Do NOT connect QuickBooks Online inside TaxJar — Hub passes exact TaxJar totals into QBO.
+
+== Staging config (exact) ==
+* Hub URL: https://hub.ccpatio.com
+* Endpoint: POST {Hub URL}/api/shipping/quote
+* Auth header: X-CCPatio-Shipping-Secret = Hub env WOO_SHIPPING_QUOTE_SECRET (fallback WOOCOMMERCE_WEBHOOK_SECRET)
+* Request JSON: { currency, destination: { country, postcode (ZIP5), address_1?, residential }, items: [{ sku, quantity }] }
+* Success response: { ok, quoteId, rates: [{ id, label, cost, taxable, rateSource }], palletSummary }
+* 401 / network / empty rates → emergency_fallback ($395 Estimated LTL) + Will Call Factory Phoenix $0
 
 == Notes ==
 * Taxable LTL freight uses taxes => '' so TaxJar taxes (Subtotal + Shipping).
-* $0 Will Call — Factory Phoenix (85043) and $0 showroom pickups use taxes => false.
+* $0 Will Call — Factory Phoenix (85043) uses taxes => false. Showroom Scottsdale / Solana Beach pickups are NOT offered (retired v1.6.0).
 * Hub quote origin and TaxJar ship-from are Phoenix factory 85043.
 * Responses cache 900s in WC session + transient keyed by ccp_ship_{md5}.
-* If Hub is unreachable, an emergency fallback ("Estimated LTL Freight — Enter ZIP for Live Rate", default $395.00) keeps checkout alive alongside $0 Factory Will Call / Scottsdale / Solana Beach pickups.
+* If Hub is unreachable (or auth fails), emergency fallback ("Estimated LTL Freight — Enter ZIP for Live Rate", default $395.00) keeps checkout alive alongside $0 Phoenix Factory Will Call only.
+* Empty shipping-method Hub URL / secret fall back to baked CCPATIO_HUB_BAKED_* constants from the authenticated Hub ZIP download.
 * After Hub shipping policy or rate-label changes, regenerate and redeploy this ZIP from the Hub shipping console — Hub-config alone does not update the live storefront plugin.
 * Catalog pull respects overwrite_legacy_media; big_image_size_threshold is disabled during Hub sideloads (2048×2048).
 * Auto-Configure runs entirely inside WP Admin (firewall-proof when staging blocks inbound REST from Vercel).
@@ -2999,13 +3038,18 @@ export function hubShippingPhpHasV152VariationFirstArmor(
   return hubShippingPhpHasV153NeverParentVariationsArmor(php);
 }
 
-/** Hotfix v1.5.5: never mint *-PARENT variations + ANCHOR↔ANCHOR-PARENT single-SKU dedupe. */
+/** Hotfix v1.5.5 armor retained; v1.6.0 adds Will Call Phoenix-only + build stamp. */
 export function hubShippingPhpHasV153NeverParentVariationsArmor(
   php = CCPATIO_HUB_SHIPPING_PHP,
 ): boolean {
   return (
     hubShippingPhpHasCatalogSyncBridge(php) &&
-    php.includes("Version: 1.5.5") &&
+    php.includes(`Version: ${HUB_SHIPPING_PLUGIN_VERSION}`) &&
+    php.includes("CCPATIO_HUB_SHIPPING_VERSION") &&
+    php.includes("CCPATIO_HUB_SHIPPING_BUILD") &&
+    php.includes(HUB_SHIPPING_PLUGIN_BUILD) &&
+    php.includes("resolve_hub_url") &&
+    php.includes("resolve_shared_secret") &&
     php.includes("overallWidthIn") &&
     php.includes("overallDepthIn") &&
     php.includes("overallHeightIn") &&
@@ -3034,6 +3078,28 @@ export function hubShippingPhpHasV153NeverParentVariationsArmor(
     php.includes("Retry Batch") &&
     php.includes("set_gallery_image_ids") &&
     php.includes("wp-admin/includes/file.php")
+  );
+}
+
+/** v1.6.0: emergency fallback offers Phoenix Factory Will Call only (no showroom pickups). */
+export function hubShippingPhpHasWillCallPhoenixOnlyEmergency(
+  php = CCPATIO_HUB_SHIPPING_PHP,
+): boolean {
+  const emergencyIdx = php.indexOf("function add_emergency_checkout_rates");
+  if (emergencyIdx < 0) return false;
+  const calculateIdx = php.indexOf("function calculate_shipping", emergencyIdx);
+  const emergencyBlock =
+    calculateIdx > emergencyIdx
+      ? php.slice(emergencyIdx, calculateIdx)
+      : php.slice(emergencyIdx, emergencyIdx + 3500);
+  return (
+    hubShippingPhpHasV153NeverParentVariationsArmor(php) &&
+    emergencyBlock.includes("ccpatio_willcall_factory_phoenix") &&
+    emergencyBlock.includes("Will Call — Factory Phoenix, Arizona (85043)") &&
+    !emergencyBlock.includes("ccpatio_pickup_scottsdale") &&
+    !emergencyBlock.includes("ccpatio_pickup_solana") &&
+    !emergencyBlock.includes("Showroom Pickup — Scottsdale") &&
+    !emergencyBlock.includes("Showroom Pickup — Solana Beach")
   );
 }
 

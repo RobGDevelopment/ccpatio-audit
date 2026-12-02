@@ -5,7 +5,7 @@
 **Staging store:** `https://ccpatiodev2.primeview.com` (also `ccpatiodev2.primeviewmedia.com`)  
 **Production store:** `https://ccpatio.com`  
 **Payments:** **NMI** (not Stripe)  
-**Freight:** Hub FedEx LTL via `/api/shipping/quote`. Flat **$395** = emergency fallback only when Hub quote is unreachable.
+**Freight:** Hub FedEx LTL via `/api/shipping/quote` + Phoenix Factory Will Call $0 (plugin **v1.6.0 / will-call-phoenix-only**). Flat **$395** = emergency fallback only when Hub quote is unreachable/unauthorized. Showroom Scottsdale / Solana Beach pickups are retired from Woo checkout.
 
 ---
 

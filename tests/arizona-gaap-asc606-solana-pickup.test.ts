@@ -71,28 +71,20 @@ const ACCOUNTS = {
 };
 
 describe("allowSolanaBeachPickup shipping quote gating", () => {
-  it("defaults to Factory Will Call + Scottsdale (Solana excluded)", () => {
+  it("offers Phoenix Factory Will Call only (showrooms retired v1.6.0)", () => {
     const rates = buildPickupRates();
-    expect(rates.map((r) => r.id)).toEqual([
-      RATE_ID_WILLCALL_FACTORY_PHOENIX,
-      RATE_ID_PICKUP_SCOTTSDALE,
-    ]);
+    expect(rates.map((r) => r.id)).toEqual([RATE_ID_WILLCALL_FACTORY_PHOENIX]);
+    expect(rates.find((r) => r.id === RATE_ID_PICKUP_SCOTTSDALE)).toBeUndefined();
     expect(rates.find((r) => r.id === RATE_ID_PICKUP_SOLANA)).toBeUndefined();
   });
 
-  it("includes Solana Beach when allowSolanaBeachPickup=true", () => {
+  it("ignores allowSolanaBeachPickup=true — Solana stays retired from checkout", () => {
     const rates = buildPickupRates({ allowSolanaBeachPickup: true });
-    expect(rates.map((r) => r.id)).toEqual([
-      RATE_ID_WILLCALL_FACTORY_PHOENIX,
-      RATE_ID_PICKUP_SCOTTSDALE,
-      RATE_ID_PICKUP_SOLANA,
-    ]);
-    const solana = rates.find((r) => r.id === RATE_ID_PICKUP_SOLANA)!;
-    expect(solana.cost).toBe(0);
-    expect(solana.meta.address).toBe("312 S. Cedros Ave");
+    expect(rates.map((r) => r.id)).toEqual([RATE_ID_WILLCALL_FACTORY_PHOENIX]);
+    expect(rates.find((r) => r.id === RATE_ID_PICKUP_SOLANA)).toBeUndefined();
   });
 
-  it("buildWooCheckoutQuote excludes Solana by default and includes when enabled", async () => {
+  it("buildWooCheckoutQuote never returns showroom pickups (ASC606 IDs remain for history)", async () => {
     const dimMap = new Map<string, CatalogDimRow>([
       ["FIN-SOFA-84", dim("FIN-SOFA-84", 84, 36, 32, 140)],
     ]);
@@ -117,7 +109,6 @@ describe("allowSolanaBeachPickup shipping quote gating", () => {
     expect(off.rates.map((r) => r.id)).toEqual([
       RATE_ID_FEDEX_LTL,
       RATE_ID_WILLCALL_FACTORY_PHOENIX,
-      RATE_ID_PICKUP_SCOTTSDALE,
     ]);
 
     const on = await buildWooCheckoutQuote(
@@ -127,14 +118,13 @@ describe("allowSolanaBeachPickup shipping quote gating", () => {
       },
       { ...depsBase, allowSolanaBeachPickup: true },
     );
-    expect(on.rates.map((r) => r.id)).toEqual(
-      expect.arrayContaining([
-        RATE_ID_FEDEX_LTL,
-        RATE_ID_WILLCALL_FACTORY_PHOENIX,
-        RATE_ID_PICKUP_SCOTTSDALE,
-        RATE_ID_PICKUP_SOLANA,
-      ]),
-    );
+    expect(on.rates.map((r) => r.id)).toEqual([
+      RATE_ID_FEDEX_LTL,
+      RATE_ID_WILLCALL_FACTORY_PHOENIX,
+    ]);
+    // Historical rate IDs still exported for ASC606 detection below.
+    expect(RATE_ID_PICKUP_SOLANA).toBe("ccpatio_pickup_solana");
+    expect(RATE_ID_PICKUP_SCOTTSDALE).toBe("ccpatio_pickup_scottsdale");
   });
 });
 

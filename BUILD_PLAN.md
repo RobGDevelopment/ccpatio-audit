@@ -1,23 +1,24 @@
-# BUILD PLAN — hub-simulated-woo-order-proof-harness
+# BUILD PLAN — shipping-plugin-will-call-and-hub-assurance
 
 | Field | Value |
 | --- | --- |
-| Phase ID | `hub-simulated-woo-order-proof-harness` |
-| Status | **CERTIFIED** — Phase P one-click simulated Woo order + pipeline proof view |
+| Phase ID | `shipping-plugin-will-call-and-hub-assurance` |
+| Status | **CERTIFIED** — Will Call Phoenix-only shipping plugin + Hub assurance |
 | Binding truth | `docs/cad_3d_bom_build_plan.md` invariants + add-on isolation; `FINAL_INTEGRATION_ROADMAP.md` (supreme); `docs/MDM_MASTER_BLUEPRINT.md` where the roadmap is silent |
 | Stack ground truth | Next.js 16.3.2 · App Router · React 19.2.8 · Drizzle 0.45.2 · Supabase SSR · Inngest · Tailwind 4 (`PROJECT_STATE.md`) |
-| Prior phase | `woo-size-variation-grouping-and-parent-sync` — **CERTIFIED** (do not rebuild) |
-| Current phase.lock | `hub-simulated-woo-order-proof-harness` — explicit `allowed_files` only; `base_ref` = `HEAD` |
-| Target test | `npx vitest run tests/hub-simulated-woo-order-proof-harness.test.ts` |
-| Expected blast radius | 14 |
+| Prior phases | `woo-size-variation-grouping-and-parent-sync` (Phase O) · `hub-simulated-woo-order-proof-harness` (Phase P) — both **CERTIFIED** (do not rebuild) |
+| Current phase.lock | `shipping-plugin-will-call-and-hub-assurance` — explicit `allowed_files` only; `base_ref` = `HEAD` |
+| Target test | `npx vitest run tests/shipping-plugin-will-call-and-hub-assurance.test.ts` |
+| Expected blast radius | 29 |
 
 ---
 
 ## Intent
 
-1. **One-click simulated paid Woo order** — Build a realistic paid WooCommerce payload (`FIN-*` SKU + shipping line + `TEST-SMOKE-…` / `DO NOT BUILD` markers) and run it through the Hub's real `/api/webhooks/woocommerce` HMAC → ingress → enqueue path. Never silently flip fail-closed modes.
-2. **Single-screen pipeline proof** — Sync & Health card shows step confirmation for ingress, `incoming_webhooks`, `saga_runs`, `ecommerce_order_mirrors`, and Katana / QBO / GHL status plus IDs/notes for manual controller cleanup when a live-mode test was run.
-3. **Operator clarity** — Surface `ORDER_PIPELINE_MODE`, `WOO_LEDGER_MODE`, `QBO_LEDGER_MODE`, `GHL_ECOM_SYNC_MODE` (and related badges). Copy states that deleting a Hub row does **not** delete QBO or Katana entries.
+1. **Plugin generator fix** — `ccpatio-hub-shipping` emergency_fallback and live Hub quotes offer FedEx LTL + **Phoenix Factory Will Call ($0)** only; remove Scottsdale / Solana Beach showroom pickup rates from Woo checkout.
+2. **Identifiable build** — Bump plugin to **v1.6.0** with explicit build metadata so staging can prove the newly generated ZIP is installed.
+3. **Reduce false Hub-unreachable** — Prefer baked Hub URL / `X-CCPatio-Shipping-Secret` when shipping-method instance settings are empty; document exact staging config for WordPress.
+4. **Hub assurance** — Evidence-backed audit of quote auth, Woo sync/size/add-ons, and webhook/downstream fail-closed paths vs. what must be verified on `ccpatiodev2.primeviewmedia.com`.
 
 ---
 
@@ -27,8 +28,7 @@
 - No silent flips of `DOWNSTREAM_MUTATIONS` / `WOO_LEDGER_MODE` / `QBO_LEDGER_MODE` / `CLOVER_LEDGER_MODE` / GHL e-com sync
 - Hub SSOT floors (`FIN-BRV-ARM-SOF-72X34` @ `$2,880` / `$3,875`) unchanged
 - CAD/3D/BOM remains a toggleable add-on (nullable core FKs)
-- Phase O surfaces stay certified
-- Paid Hub ledger rows are never auto-deleted; live-mode test orders must be explicitly labeled and purged in QBO and Katana by operators
+- Historical rate IDs (`ccpatio_pickup_scottsdale` / `ccpatio_pickup_solana`) remain recognizable for ASC606 / order history — they are simply no longer offered at checkout
 
 ---
 

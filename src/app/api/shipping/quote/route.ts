@@ -1,14 +1,14 @@
 /**
  * POST /api/shipping/quote
  *
- * Hub LTL palletizer + FedEx Freight (live or deterministic fallback) + showroom
- * pickup rates for WooCommerce checkout (via ccpatio-hub-shipping bridge) and
+ * Hub LTL palletizer + FedEx Freight (live or deterministic fallback) + Phoenix
+ * Factory Will Call for WooCommerce checkout (via ccpatio-hub-shipping bridge) and
  * interactive dry-runs in Partner / GHL portals.
  *
- * Pickup policy (`allowSolanaBeachPickup`, default false): always returns FedEx LTL
- * + Will Call Factory Phoenix $0 + Scottsdale $0 pickup; Solana Beach $0 pickup is
- * included only when the Master Catalog admin toggle is enabled. Solana Beach remains
- * hard-excluded from Arizona QBO. Factory will-call uses origin ZIP 85043 (tax-exempt).
+ * v1.6.0+ checkout rates: FedEx LTL Curbside + Will Call — Factory Phoenix (85043) $0
+ * only. Scottsdale / Solana Beach showroom pickups are retired from Woo checkout
+ * (historical rate IDs still recognized for ASC606 / order history). Factory will-call
+ * uses origin ZIP 85043 (tax-exempt shipping line).
  *
  * When live FedEx fails, the JSON includes a non-secret `fallbackReason` (and the
  * LTL rate `meta.fallbackReason`) so operators can tell OAuth (`invalid_client`),

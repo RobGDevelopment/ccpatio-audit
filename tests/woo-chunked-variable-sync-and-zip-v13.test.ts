@@ -148,7 +148,8 @@ describe("P1-1 / P2-2 facing + family grouping + Build-Dims", () => {
     });
     const attrs = built.product.attributes as Array<Record<string, unknown>>;
     const names = attrs.map((a) => a.name);
-    expect(names).toContain("Select Size");
+    // Facing-only family: both vars share one sizeLabel — singleton Select Size is suppressed.
+    expect(names).not.toContain("Select Size");
     expect(names).toContain("Select Facing");
     expect(names).toContain("Overall Dimensions");
     const facing = attrs.find((a) => a.name === "Select Facing");
@@ -276,9 +277,9 @@ describe("P1-2 / P1-5 / P2-3 woo-pull-feed parity", () => {
 });
 
 describe("P0-4 / P0-10 / P1-3 / P1-4 shipping ZIP v1.4", () => {
-  it("plugin version is 1.5.5 and stamps Woo dims from build specs", () => {
-    expect(CCPATIO_HUB_SHIPPING_PHP).toContain("Version: 1.5.5");
-    expect(CCPATIO_HUB_SHIPPING_README).toContain("Stable tag: 1.5.5");
+  it("plugin version is 1.6.0 and stamps Woo dims from build specs", () => {
+    expect(CCPATIO_HUB_SHIPPING_PHP).toContain("Version: 1.6.0");
+    expect(CCPATIO_HUB_SHIPPING_README).toContain("Stable tag: 1.6.0");
     // FIN-TAY-BST-19X23-BAR → Woo L×W×H from build.overall* (19×23×30), not freight crates.
     expect(CCPATIO_HUB_SHIPPING_PHP).toContain("overallWidthIn");
     expect(CCPATIO_HUB_SHIPPING_PHP).toContain("overallDepthIn");
@@ -288,7 +289,7 @@ describe("P0-4 / P0-10 / P1-3 / P1-4 shipping ZIP v1.4", () => {
     expect(CCPATIO_HUB_SHIPPING_PHP).toContain("set_height( (string) $build_dims['overallHeightIn'] )");
   });
 
-  it("empty cart / empty Hub rates always emit emergency + showroom pickups", () => {
+  it("empty cart / empty Hub rates always emit emergency + Phoenix Will Call only", () => {
     expect(CCPATIO_HUB_SHIPPING_PHP).toContain("add_emergency_checkout_rates");
     expect(CCPATIO_HUB_SHIPPING_PHP).toContain("emergency_fallback");
     expect(CCPATIO_HUB_SHIPPING_PHP).toContain("'default' => '395.00'");
@@ -296,10 +297,14 @@ describe("P0-4 / P0-10 / P1-3 / P1-4 shipping ZIP v1.4", () => {
       "Estimated LTL Freight — Enter ZIP for Live Rate",
     );
     expect(CCPATIO_HUB_SHIPPING_PHP).not.toContain("396.00");
-    expect(CCPATIO_HUB_SHIPPING_PHP).toContain("ccpatio_pickup_scottsdale");
-    expect(CCPATIO_HUB_SHIPPING_PHP).toContain("ccpatio_pickup_solana");
-    expect(CCPATIO_HUB_SHIPPING_PHP).toContain("Showroom Pickup — Scottsdale");
-    expect(CCPATIO_HUB_SHIPPING_PHP).toContain("Showroom Pickup — Solana Beach");
+    expect(CCPATIO_HUB_SHIPPING_PHP).toContain("ccpatio_willcall_factory_phoenix");
+    expect(CCPATIO_HUB_SHIPPING_PHP).toContain(
+      "Will Call — Factory Phoenix, Arizona (85043)",
+    );
+    expect(CCPATIO_HUB_SHIPPING_PHP).not.toContain("ccpatio_pickup_scottsdale");
+    expect(CCPATIO_HUB_SHIPPING_PHP).not.toContain("ccpatio_pickup_solana");
+    expect(CCPATIO_HUB_SHIPPING_PHP).not.toContain("Showroom Pickup — Scottsdale");
+    expect(CCPATIO_HUB_SHIPPING_PHP).not.toContain("Showroom Pickup — Solana Beach");
     // Must not bare-return on empty items anymore.
     expect(CCPATIO_HUB_SHIPPING_PHP).toContain("if ( empty( $items ) ) {");
     expect(CCPATIO_HUB_SHIPPING_PHP).toContain("$this->add_emergency_checkout_rates();");

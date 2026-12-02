@@ -100,11 +100,11 @@ describe("operator capability registry (fail-closed)", () => {
 });
 
 describe("shipping pickup policy capability toggles", () => {
-  it("keeps Solana Beach at 312 S. Cedros and gates White Glove as desk-only", () => {
+  it("keeps Solana Beach address for history and gates White Glove as desk-only", () => {
     expect(SOLANA_BEACH_SHOWROOM_ADDRESS).toBe("312 S. Cedros Ave");
     const solana = SHIPPING_METHOD_CATALOG.find((m) => m.id === "ccpatio_pickup_solana");
     expect(solana?.label).toContain("312 S. Cedros Ave");
-    expect(solana?.surface).toBe("woo_checkout");
+    expect(solana?.surface).toBe("retired_historical");
 
     const whiteGlove = SHIPPING_METHOD_CATALOG.find(
       (m) => m.id === "ccpatio_white_glove_inside_placement",
@@ -114,7 +114,12 @@ describe("shipping pickup policy capability toggles", () => {
     expect(whiteGlove?.notes.toLowerCase()).toContain("$0");
 
     const off = listActiveShippingMethods(DEFAULT_SHIPPING_PICKUP_POLICY);
+    expect(off.map((m) => m.id)).toEqual([
+      "ccpatio_fedex_ltl_curbside",
+      "ccpatio_willcall_factory_phoenix",
+    ]);
     expect(off.map((m) => m.id)).not.toContain("ccpatio_pickup_solana");
+    expect(off.map((m) => m.id)).not.toContain("ccpatio_pickup_scottsdale");
     expect(off.map((m) => m.id)).not.toContain(
       "ccpatio_white_glove_inside_placement",
     );
@@ -127,13 +132,13 @@ describe("shipping pickup policy capability toggles", () => {
     expect(on.map((m) => m.id)).toEqual(["ccpatio_white_glove_inside_placement"]);
   });
 
-  it("flags Woo plugin ZIP deploy only for storefront rate toggles", () => {
+  it("Solana toggle no longer requires plugin ZIP (retired from Woo checkout)", () => {
     const solanaFlip = pluginZipDeployRequiredForPolicyChange(
       { ...DEFAULT_SHIPPING_PICKUP_POLICY, allowSolanaBeachPickup: false },
       { ...DEFAULT_SHIPPING_PICKUP_POLICY, allowSolanaBeachPickup: true },
     );
-    expect(solanaFlip.required).toBe(true);
-    expect(solanaFlip.reason.toLowerCase()).toContain("plugin");
+    expect(solanaFlip.required).toBe(false);
+    expect(solanaFlip.reason.toLowerCase()).toContain("retired");
 
     const whiteGloveFlip = pluginZipDeployRequiredForPolicyChange(
       { ...DEFAULT_SHIPPING_PICKUP_POLICY, allowWhiteGloveDeskDispatch: false },

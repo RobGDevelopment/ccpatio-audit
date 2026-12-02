@@ -191,7 +191,7 @@ describe("woo-shipping-bridge-and-taxjar · pallet math + quote", () => {
     expect(resolved[0]!.lengthIn).toBeLessThanOrEqual(LTL_PALLET_MAX_LENGTH_IN);
   });
 
-  it("returns taxable LTL + $0 Factory Will Call + Scottsdale (Solana off by default) with deterministic fallback", async () => {
+  it("returns taxable LTL + $0 Factory Will Call only (showrooms retired) with deterministic fallback", async () => {
     const dimMap = new Map<string, CatalogDimRow>([
       ["FIN-SOFA-84", dim("FIN-SOFA-84", 84, 36, 32, 140)],
     ]);
@@ -219,8 +219,8 @@ describe("woo-shipping-bridge-and-taxjar · pallet math + quote", () => {
     expect(quote.rates.map((r) => r.id)).toEqual([
       RATE_ID_FEDEX_LTL,
       RATE_ID_WILLCALL_FACTORY_PHOENIX,
-      RATE_ID_PICKUP_SCOTTSDALE,
     ]);
+    expect(quote.rates.find((r) => r.id === RATE_ID_PICKUP_SCOTTSDALE)).toBeUndefined();
     expect(quote.rates.find((r) => r.id === RATE_ID_PICKUP_SOLANA)).toBeUndefined();
     const ltl = quote.rates.find((r) => r.id === RATE_ID_FEDEX_LTL)!;
     expect(ltl.taxable).toBe(true);
@@ -237,10 +237,6 @@ describe("woo-shipping-bridge-and-taxjar · pallet math + quote", () => {
     expect(willCall.taxable).toBe(false);
     expect(willCall.rateSource).toBe("factory_will_call");
 
-    const scottsdale = quote.rates.find((r) => r.id === RATE_ID_PICKUP_SCOTTSDALE)!;
-    expect(scottsdale.cost).toBe(0);
-    expect(scottsdale.taxable).toBe(false);
-
     const expected = computeFallbackLtlRate({
       state: "NY",
       palletCount: quote.palletSummary.palletCount,
@@ -249,7 +245,7 @@ describe("woo-shipping-bridge-and-taxjar · pallet math + quote", () => {
     expect(ltl.cost).toBe(expected.cost);
   });
 
-  it("includes Solana Beach pickup when allowSolanaBeachPickup=true", async () => {
+  it("ignores allowSolanaBeachPickup=true — showroom pickups stay retired from checkout", async () => {
     const dimMap = new Map<string, CatalogDimRow>([
       ["FIN-SOFA-84", dim("FIN-SOFA-84", 84, 36, 32, 140)],
     ]);
@@ -270,17 +266,12 @@ describe("woo-shipping-bridge-and-taxjar · pallet math + quote", () => {
         allowSolanaBeachPickup: true,
       },
     );
-    expect(quote.rates.map((r) => r.id)).toEqual(
-      expect.arrayContaining([
-        RATE_ID_FEDEX_LTL,
-        RATE_ID_WILLCALL_FACTORY_PHOENIX,
-        RATE_ID_PICKUP_SCOTTSDALE,
-        RATE_ID_PICKUP_SOLANA,
-      ]),
-    );
-    const solana = quote.rates.find((r) => r.id === RATE_ID_PICKUP_SOLANA)!;
-    expect(solana.cost).toBe(0);
-    expect(solana.taxable).toBe(false);
+    expect(quote.rates.map((r) => r.id)).toEqual([
+      RATE_ID_FEDEX_LTL,
+      RATE_ID_WILLCALL_FACTORY_PHOENIX,
+    ]);
+    expect(quote.rates.find((r) => r.id === RATE_ID_PICKUP_SOLANA)).toBeUndefined();
+    expect(quote.rates.find((r) => r.id === RATE_ID_PICKUP_SCOTTSDALE)).toBeUndefined();
   });
 
   it("parseQuoteRequest validates destination.postcode + items", () => {

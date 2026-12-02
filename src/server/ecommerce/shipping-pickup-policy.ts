@@ -1,11 +1,12 @@
 /**
  * E-Commerce shipping pickup policy (Master Catalog admin).
  * Persisted in `vendor_credentials` as `ecommerce_shipping_pickup_policy`.
- * Default: Solana Beach showroom pickup is OFF (Arizona + Scottsdale only).
  *
- * Factory Phoenix will-call ($0 at 85043) is always offered at checkout — it is not
- * gated by this policy. Regenerating/deploying the WooCommerce plugin ZIP is required
- * before storefront customers see Hub policy / rate-label changes.
+ * v1.6.0+: Woo checkout offers FedEx LTL + Phoenix Factory Will Call ($0) only.
+ * Scottsdale / Solana Beach showroom pickups are retired from storefront rates
+ * (rate IDs remain for ASC606 / historical order detection). Regenerating/deploying
+ * the WooCommerce plugin ZIP is required before storefront customers see Hub
+ * rate-label / emergency-fallback changes.
  *
  * White Glove / Inside Placement is a desk/dispatch capability only — never a silent
  * Woo $0 freight rate.
@@ -19,6 +20,10 @@ export const SHIPPING_PICKUP_POLICY_SERVICE_NAME = "ecommerce_shipping_pickup_po
 export const SOLANA_BEACH_SHOWROOM_ADDRESS = "312 S. Cedros Ave";
 
 export type ShippingPickupPolicy = {
+  /**
+   * @deprecated Showroom pickups retired from Woo checkout (v1.6.0).
+   * Persisted for backward compat; no longer affects `/api/shipping/quote` rates.
+   */
   allowSolanaBeachPickup: boolean;
   /**
    * Desk/dispatch UX only — never invents a Woo checkout $0 freight rate.
@@ -45,7 +50,7 @@ export type ShippingMethodCatalogEntry = {
   alwaysOn: boolean;
   gatedBy: "none" | "allowSolanaBeachPickup" | "allowWhiteGloveDeskDispatch";
   /** Woo checkout rates require plugin ZIP regen when toggled; desk_only never does. */
-  surface: "woo_checkout" | "desk_only";
+  surface: "woo_checkout" | "desk_only" | "retired_historical";
   requiresPluginZipOnToggle: boolean;
   notes: string;
 };
@@ -76,29 +81,31 @@ export const SHIPPING_METHOD_CATALOG: readonly ShippingMethodCatalogEntry[] = [
     gatedBy: "none",
     surface: "woo_checkout",
     requiresPluginZipOnToggle: false,
-    notes: "Factory dock will-call at Phoenix 85043. Tax-exempt shipping line.",
+    notes: "Factory dock will-call at Phoenix 85043. Tax-exempt shipping line. Sole pickup option at Woo checkout (v1.6.0+).",
   },
   {
     id: "ccpatio_pickup_scottsdale",
     label: "Showroom Pickup — Scottsdale, AZ (15037 N Scottsdale Rd)",
-    costLabel: "$0",
+    costLabel: "$0 (retired)",
     taxable: false,
-    alwaysOn: true,
+    alwaysOn: false,
     gatedBy: "none",
-    surface: "woo_checkout",
+    surface: "retired_historical",
     requiresPluginZipOnToggle: false,
-    notes: "Showroom pickup. Tax-exempt shipping line.",
+    notes:
+      "Retired from Woo checkout in plugin v1.6.0. Rate ID retained for historical order / ASC606 detection only.",
   },
   {
     id: "ccpatio_pickup_solana",
     label: `Showroom Pickup — Solana Beach, CA (${SOLANA_BEACH_SHOWROOM_ADDRESS})`,
-    costLabel: "$0",
+    costLabel: "$0 (retired)",
     taxable: false,
     alwaysOn: false,
     gatedBy: "allowSolanaBeachPickup",
-    surface: "woo_checkout",
-    requiresPluginZipOnToggle: true,
-    notes: "Default OFF. Excluded from Arizona QBO books when selected.",
+    surface: "retired_historical",
+    requiresPluginZipOnToggle: false,
+    notes:
+      "Retired from Woo checkout in plugin v1.6.0. Historical Solana Beach orders remain excluded from Arizona QBO books.",
   },
   {
     id: "ccpatio_white_glove_inside_placement",
@@ -127,14 +134,12 @@ function methodAllowedByPolicy(
   return true;
 }
 
-/** Woo checkout rates only (excludes desk-only White Glove). */
+/** Woo checkout rates only (excludes desk-only White Glove and retired showroom pickups). */
 export function listActiveShippingMethods(
   policy: ShippingPickupPolicy = DEFAULT_SHIPPING_PICKUP_POLICY,
 ): ShippingMethodCatalogEntry[] {
-  return SHIPPING_METHOD_CATALOG.filter(
-    (entry) =>
-      entry.surface === "woo_checkout" && methodAllowedByPolicy(entry, policy),
-  );
+  void policy; // showroom gating retired — catalog filter is surface-based
+  return SHIPPING_METHOD_CATALOG.filter((entry) => entry.surface === "woo_checkout");
 }
 
 /** Desk/dispatch capabilities (White Glove, etc.) — never Woo checkout rates. */
@@ -157,9 +162,9 @@ export function pluginZipDeployRequiredForPolicyChange(
 ): { required: boolean; reason: string } {
   if (before.allowSolanaBeachPickup !== after.allowSolanaBeachPickup) {
     return {
-      required: true,
+      required: false,
       reason:
-        "Solana Beach showroom pickup changed — regenerate and deploy the WooCommerce Hub shipping plugin ZIP so checkout rates match Hub policy.",
+        "Solana Beach showroom pickup is retired from Woo checkout (v1.6.0) — toggle no longer changes storefront rates; no plugin ZIP deploy required.",
     };
   }
   if (before.allowWhiteGloveDeskDispatch !== after.allowWhiteGloveDeskDispatch) {

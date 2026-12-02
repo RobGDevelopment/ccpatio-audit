@@ -1,37 +1,31 @@
 {
-  "phase_id": "hub-simulated-woo-order-proof-harness",
+  "phase_id": "shipping-plugin-will-call-and-hub-assurance",
   "base_ref": "HEAD",
-  "blast_radius": 14,
+  "blast_radius": 29,
   "counts": {
-    "files": 14,
-    "tracked": 11,
-    "untracked": 3,
-    "insertions": 367,
-    "deletions": 38
+    "files": 29,
+    "tracked": 27,
+    "untracked": 2,
+    "insertions": 376,
+    "deletions": 309
   },
   "files": [
     {
       "status": "??",
-      "path": "src/server/ecommerce/hub-simulated-woo-order-proof.ts",
+      "path": "tests/e2e/shipping-plugin-will-call-and-hub-assurance.spec.ts",
       "insertions": 0,
       "deletions": 0
     },
     {
       "status": "??",
-      "path": "tests/e2e/hub-simulated-woo-order-proof-harness.spec.ts",
-      "insertions": 0,
-      "deletions": 0
-    },
-    {
-      "status": "??",
-      "path": "tests/hub-simulated-woo-order-proof-harness.test.ts",
+      "path": "tests/shipping-plugin-will-call-and-hub-assurance.test.ts",
       "insertions": 0,
       "deletions": 0
     },
     {
       "status": "M",
       "path": ".cursor/phase.lock",
-      "insertions": 11,
+      "insertions": 29,
       "deletions": 14
     },
     {
@@ -43,63 +37,158 @@
     {
       "status": "M",
       "path": "PROJECT_STATE.md",
+      "insertions": 3,
+      "deletions": 3
+    },
+    {
+      "status": "M",
+      "path": "docs/cad_3d_bom_build_plan.md",
+      "insertions": 7,
+      "deletions": 0
+    },
+    {
+      "status": "M",
+      "path": "docs/sop/SHIPPING_AND_WILL_CALL.md",
+      "insertions": 33,
+      "deletions": 17
+    },
+    {
+      "status": "M",
+      "path": "docs/sop/SSOT_SKU_ADDON_STAGING_AND_CUTOVER.md",
       "insertions": 1,
       "deletions": 1
     },
     {
       "status": "M",
-      "path": "docs/cad_3d_bom_build_plan.md",
-      "insertions": 8,
-      "deletions": 0
-    },
-    {
-      "status": "M",
-      "path": "docs/sop/TEST_ORDER_PLAYBOOK.md",
-      "insertions": 3,
-      "deletions": 0
-    },
-    {
-      "status": "M",
-      "path": "src/app/embed/admin/master-catalog/actions.ts",
-      "insertions": 84,
-      "deletions": 0
+      "path": "src/app/api/shipping/quote/route.ts",
+      "insertions": 6,
+      "deletions": 6
     },
     {
       "status": "M",
       "path": "src/app/embed/admin/master-catalog/ecommerce/EcommerceCertificationPortal.tsx",
-      "insertions": 235,
-      "deletions": 0
+      "insertions": 2,
+      "deletions": 2
     },
     {
       "status": "M",
-      "path": "src/app/embed/admin/master-catalog/ecommerce/OrdersFulfillmentWorkspace.tsx",
-      "insertions": 4,
-      "deletions": 3
-    },
-    {
-      "status": "M",
-      "path": "src/server/ecommerce/portal-audit-log.ts",
+      "path": "src/app/partner/primeview-handoff/PartnerHandoffClient.tsx",
       "insertions": 1,
-      "deletions": 0
+      "deletions": 1
     },
     {
       "status": "M",
-      "path": "tests/e2e/woo-size-variation-grouping-and-parent-sync.spec.ts",
+      "path": "src/components/shipping/ShippingTaxjarConsole.tsx",
+      "insertions": 22,
+      "deletions": 36
+    },
+    {
+      "status": "M",
+      "path": "src/server/ecommerce/shipping-pickup-policy.ts",
+      "insertions": 26,
+      "deletions": 21
+    },
+    {
+      "status": "M",
+      "path": "src/server/ecommerce/woo-store-provisioner.ts",
+      "insertions": 1,
+      "deletions": 1
+    },
+    {
+      "status": "M",
+      "path": "src/server/shipping/woo-checkout-quote.ts",
+      "insertions": 22,
+      "deletions": 44
+    },
+    {
+      "status": "M",
+      "path": "src/server/shipping/woo-shipping-plugin-zip.ts",
+      "insertions": 114,
+      "deletions": 48
+    },
+    {
+      "status": "M",
+      "path": "tests/arizona-gaap-asc606-solana-pickup.test.ts",
+      "insertions": 14,
+      "deletions": 24
+    },
+    {
+      "status": "M",
+      "path": "tests/e2e/woo-shipping-bridge-and-taxjar.spec.ts",
+      "insertions": 5,
+      "deletions": 2
+    },
+    {
+      "status": "M",
+      "path": "tests/finishes-32-ready-resolve-ghost-conflicts-and-woo-pill.test.ts",
+      "insertions": 1,
+      "deletions": 1
+    },
+    {
+      "status": "M",
+      "path": "tests/mia-addons-woo-waf-and-db-stability.test.ts",
       "insertions": 4,
+      "deletions": 4
+    },
+    {
+      "status": "M",
+      "path": "tests/operator-capabilities.test.ts",
+      "insertions": 10,
+      "deletions": 5
+    },
+    {
+      "status": "M",
+      "path": "tests/phase13-fedex-freight.test.ts",
+      "insertions": 11,
+      "deletions": 15
+    },
+    {
+      "status": "M",
+      "path": "tests/qbo-permanent-fix-zero-touch-katana-and-prelaunch-p0s.test.ts",
+      "insertions": 3,
       "deletions": 3
     },
     {
       "status": "M",
-      "path": "tests/woo-size-variation-grouping-and-parent-sync.test.ts",
-      "insertions": 4,
+      "path": "tests/shipping-destination-zip-quote.test.ts",
+      "insertions": 3,
+      "deletions": 3
+    },
+    {
+      "status": "M",
+      "path": "tests/single-sku-parent-dedupe-v155.test.ts",
+      "insertions": 5,
       "deletions": 5
+    },
+    {
+      "status": "M",
+      "path": "tests/strike-m1-5-qbo-diagnostics-and-families-ux.test.ts",
+      "insertions": 1,
+      "deletions": 1
+    },
+    {
+      "status": "M",
+      "path": "tests/strike-m1-wp-sync-fix-and-safe-data-hydration.test.ts",
+      "insertions": 17,
+      "deletions": 13
+    },
+    {
+      "status": "M",
+      "path": "tests/woo-chunked-variable-sync-and-zip-v13.test.ts",
+      "insertions": 14,
+      "deletions": 9
+    },
+    {
+      "status": "M",
+      "path": "tests/woo-shipping-bridge-and-taxjar.test.ts",
+      "insertions": 9,
+      "deletions": 18
     }
   ],
   "untracked": [
-    "src/server/ecommerce/hub-simulated-woo-order-proof.ts",
-    "tests/e2e/hub-simulated-woo-order-proof-harness.spec.ts",
-    "tests/hub-simulated-woo-order-proof-harness.test.ts"
+    "tests/e2e/shipping-plugin-will-call-and-hub-assurance.spec.ts",
+    "tests/shipping-plugin-will-call-and-hub-assurance.test.ts"
   ],
-  "file_list_sha256": "806b020c8c4cb794b9fc25f4129b15c735133f444baec617ed2953541439af47",
+  "file_list_sha256": "4a63f4e3957429a92de56237d3f14200aada0932ef7961c16aa34c4ef2bdfc5d",
   "notes": ""
 }

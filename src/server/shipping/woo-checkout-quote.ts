@@ -46,17 +46,24 @@ export const FEDEX_QUOTE_TIMEOUT_MS = 4500;
 export const QUOTE_TTL_MS = 15 * 60 * 1000;
 
 export const RATE_ID_FEDEX_LTL = "ccpatio_fedex_ltl_curbside";
-/** $0 factory dock will-call at Phoenix 85043 (always offered). */
+/** $0 factory dock will-call at Phoenix 85043 (always offered at checkout). */
 export const RATE_ID_WILLCALL_FACTORY_PHOENIX = "ccpatio_willcall_factory_phoenix";
+/**
+ * Retired from Woo checkout (v1.6.0+). Kept for ASC606 / historical order detection only.
+ * Do not re-offer at storefront without an explicit product decision + plugin ZIP redeploy.
+ */
 export const RATE_ID_PICKUP_SCOTTSDALE = "ccpatio_pickup_scottsdale";
+/** Retired from Woo checkout (v1.6.0+). Kept for ASC606 / historical order detection only. */
 export const RATE_ID_PICKUP_SOLANA = "ccpatio_pickup_solana";
 
 export const RATE_LABEL_FEDEX_LTL =
   "FedEx LTL Curbside Freight (Residential & Liftgate Included)";
 export const RATE_LABEL_WILLCALL_FACTORY_PHOENIX =
   "Will Call — Factory Phoenix, Arizona (85043)";
+/** Historical label only — not returned by buildPickupRates after v1.6.0. */
 export const RATE_LABEL_PICKUP_SCOTTSDALE =
   "Showroom Pickup — Scottsdale, AZ (15037 N Scottsdale Rd)";
+/** Historical label only — not returned by buildPickupRates after v1.6.0. */
 export const RATE_LABEL_PICKUP_SOLANA =
   "Showroom Pickup — Solana Beach, CA (312 S. Cedros Ave)";
 
@@ -1152,18 +1159,22 @@ async function rateFedExOrFallback(input: {
 }
 
 export type BuildPickupRatesOptions = {
-  /** Admin Master Catalog toggle. Default false — Solana Beach excluded. */
+  /**
+   * @deprecated Showroom pickups retired from Woo checkout (v1.6.0).
+   * Accepted for API compat; ignored — only Phoenix Factory Will Call is offered.
+   */
   allowSolanaBeachPickup?: boolean;
 };
 
 /**
- * $0 pickup / will-call rates. Factory Phoenix will-call and Scottsdale showroom
- * pickup are always offered. Solana Beach remains gated by admin policy.
+ * $0 pickup / will-call rates for Woo checkout.
+ * v1.6.0+: Phoenix Factory Will Call only (Scottsdale / Solana Beach showroom
+ * pickups retired from storefront; rate IDs remain for historical ASC606 detection).
  */
 export function buildPickupRates(
-  options: BuildPickupRatesOptions = {},
+  _options: BuildPickupRatesOptions = {},
 ): ShippingRateOption[] {
-  const rates: ShippingRateOption[] = [
+  return [
     {
       id: RATE_ID_WILLCALL_FACTORY_PHOENIX,
       label: RATE_LABEL_WILLCALL_FACTORY_PHOENIX,
@@ -1179,28 +1190,7 @@ export function buildPickupRates(
         address: "Phoenix Factory Dock",
       },
     },
-    {
-      id: RATE_ID_PICKUP_SCOTTSDALE,
-      label: RATE_LABEL_PICKUP_SCOTTSDALE,
-      cost: 0,
-      taxable: false,
-      rateSource: "showroom_pickup",
-      estimatedTransitDays: 0,
-      meta: { showroom: "scottsdale", address: "15037 N Scottsdale Rd" },
-    },
   ];
-  if (options.allowSolanaBeachPickup === true) {
-    rates.push({
-      id: RATE_ID_PICKUP_SOLANA,
-      label: RATE_LABEL_PICKUP_SOLANA,
-      cost: 0,
-      taxable: false,
-      rateSource: "showroom_pickup",
-      estimatedTransitDays: 0,
-      meta: { showroom: "solana_beach", address: "312 S. Cedros Ave" },
-    });
-  }
-  return rates;
 }
 
 export async function buildWooCheckoutQuote(
@@ -1249,22 +1239,10 @@ export async function buildWooCheckoutQuote(
   const quoteId = `ccp-ship-${randomUUID()}`;
   const expiresAt = new Date(now() + QUOTE_TTL_MS).toISOString();
 
-  let allowSolanaBeachPickup = deps.allowSolanaBeachPickup === true;
-  if (deps.allowSolanaBeachPickup === undefined) {
-    if (deps.loadAllowSolanaBeachPickup) {
-      allowSolanaBeachPickup = (await deps.loadAllowSolanaBeachPickup()) === true;
-    } else {
-      try {
-        const { loadShippingPickupPolicy } = await import(
-          "@/server/ecommerce/shipping-pickup-policy"
-        );
-        const policy = await loadShippingPickupPolicy();
-        allowSolanaBeachPickup = policy.allowSolanaBeachPickup === true;
-      } catch {
-        allowSolanaBeachPickup = false;
-      }
-    }
-  }
+  // Showroom pickups retired from Woo checkout (v1.6.0). Policy load retained only
+  // so callers/tests that stub allowSolanaBeachPickup keep working; rates ignore it.
+  void deps.allowSolanaBeachPickup;
+  void deps.loadAllowSolanaBeachPickup;
 
   const rates: ShippingRateOption[] = [
     {
@@ -1284,7 +1262,7 @@ export async function buildWooCheckoutQuote(
           : {}),
       },
     },
-    ...buildPickupRates({ allowSolanaBeachPickup }),
+    ...buildPickupRates(),
   ];
 
   return {
