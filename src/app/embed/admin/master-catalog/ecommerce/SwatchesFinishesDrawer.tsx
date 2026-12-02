@@ -550,6 +550,7 @@ export default function SwatchesFinishesDrawer({
     currentThumbUrl: string | null;
     sourceUrl: string | null;
     displayName: string;
+    finishCategory: string;
     filename: string | null;
     sha256: string | null;
     initialFile: File | null;
@@ -743,6 +744,7 @@ export default function SwatchesFinishesDrawer({
                           currentThumbUrl: a.swatchThumbUrl,
                           sourceUrl: a.texture2kUrl || a.swatchThumbUrl,
                           displayName: a.displayName,
+                          finishCategory: a.finishCategory,
                           filename: a.sourceFilename ?? null,
                           sha256: a.textureSha256 ?? null,
                           initialFile: file,
@@ -758,6 +760,7 @@ export default function SwatchesFinishesDrawer({
                           currentThumbUrl: a.swatchThumbUrl,
                           sourceUrl: a.texture2kUrl || a.swatchThumbUrl,
                           displayName: a.displayName,
+                          finishCategory: a.finishCategory,
                           filename: a.sourceFilename ?? null,
                           sha256: a.textureSha256 ?? null,
                           initialFile: null,
@@ -784,6 +787,7 @@ export default function SwatchesFinishesDrawer({
           currentThumbUrl={stagedReplace.currentThumbUrl}
           sourceUrl={stagedReplace.sourceUrl}
           preferLoadExisting={stagedReplace.preferLoadExisting}
+          finishCategory={stagedReplace.finishCategory}
           currentMeta={{
             displayName: stagedReplace.displayName,
             filename: stagedReplace.filename,

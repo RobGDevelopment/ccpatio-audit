@@ -17,6 +17,18 @@ import {
   type CropBox,
 } from "@/lib/intake-crop-math";
 import {
+  clampPanOffset,
+  DEFAULT_ON_PRODUCT_LIGHTING,
+  DEFAULT_SWATCH_PAN,
+  isZoomPannable,
+  resetSwatchZoomPan,
+  swatchCompareTransform,
+  SWATCH_TILE_2X2_BACKGROUND_SIZE,
+  type OnProductLightingPreset,
+  type SwatchPanOffset,
+  type SwatchZoomMode,
+} from "@/lib/swatch-on-product-preview";
+import {
   applyTuneToImageData,
   bakeOutputMime,
   DEFAULT_SWATCH_TUNE,
@@ -32,6 +44,7 @@ import {
   type SwatchTuneAdjustments,
 } from "@/lib/swatch-visual-tune";
 import IntakeCropOverlay from "./IntakeCropOverlay";
+import SwatchOnProductPreviewLazy from "./SwatchOnProductPreviewLazy";
 import { uploadEmbedAsset, type StudioUploadSlot } from "./SwatchesFinishesDrawer";
 
 export type StagedMediaReplaceSlot = "thumb" | "texture_2k" | "poster";
@@ -58,6 +71,8 @@ export type StagedMediaReplacePanelProps = {
     byteSize?: number | null;
     displayName?: string | null;
   };
+  /** Hub finish category for on-product material mesh (`fabric` | `powder` | `dekton`). */
+  finishCategory?: string | null;
   embedToken: string | null;
   /** When opened from a DropButton that already picked a file. */
   initialFile?: File | null;
@@ -67,6 +82,104 @@ export type StagedMediaReplacePanelProps = {
   onClose: () => void;
   onSuccess: (result: { publicUrl: string; slot: StagedMediaReplaceSlot }) => void;
 };
+
+const ZOOM_MODES: ReadonlyArray<{ id: SwatchZoomMode; label: string }> = [
+  { id: "fit", label: "Fit" },
+  { id: "1x", label: "100% Native" },
+  { id: "2x", label: "2x" },
+  { id: "4x", label: "4x" },
+];
+
+function SyncZoomImage(props: {
+  src: string;
+  alt: string;
+  zoomMode: SwatchZoomMode;
+  pan: SwatchPanOffset;
+  onPanChange: (next: SwatchPanOffset) => void;
+  filter?: string;
+  rotateDeg?: number;
+  square?: boolean;
+  testId: string;
+  disabled?: boolean;
+}) {
+  const {
+    src,
+    alt,
+    zoomMode,
+    pan,
+    onPanChange,
+    filter = "none",
+    rotateDeg = 0,
+    square = true,
+    testId,
+    disabled = false,
+  } = props;
+  const dragRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+    origin: SwatchPanOffset;
+  } | null>(null);
+  const visual = swatchCompareTransform(zoomMode, pan);
+  const pannable = isZoomPannable(zoomMode) && !disabled;
+
+  return (
+    <div
+      data-testid={testId}
+      className={`relative w-full overflow-hidden rounded-md border border-slate-200 bg-white ${
+        square ? "aspect-square" : "max-h-72 min-h-48"
+      }`}
+      style={{ cursor: pannable ? visual.cursor : "default", touchAction: "none" }}
+      onPointerDown={(e) => {
+        if (!pannable) return;
+        (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+        dragRef.current = {
+          pointerId: e.pointerId,
+          startX: e.clientX,
+          startY: e.clientY,
+          origin: { ...pan },
+        };
+      }}
+      onPointerMove={(e) => {
+        const drag = dragRef.current;
+        if (!drag || drag.pointerId !== e.pointerId) return;
+        const dx = e.clientX - drag.startX;
+        const dy = e.clientY - drag.startY;
+        onPanChange(
+          clampPanOffset({
+            x: drag.origin.x + dx,
+            y: drag.origin.y + dy,
+          }),
+        );
+      }}
+      onPointerUp={(e) => {
+        if (dragRef.current?.pointerId === e.pointerId) dragRef.current = null;
+      }}
+      onPointerCancel={() => {
+        dragRef.current = null;
+      }}
+    >
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img
+        src={src}
+        alt={alt}
+        draggable={false}
+        className="h-full w-full select-none"
+        style={{
+          objectFit: visual.objectFit,
+          filter,
+          transform:
+            visual.transform === "none"
+              ? rotateDeg
+                ? `rotate(${rotateDeg}deg)`
+                : undefined
+              : `${visual.transform}${rotateDeg ? ` rotate(${rotateDeg}deg)` : ""}`,
+          transformOrigin: "center center",
+        }}
+      />
+    </div>
+  );
+}
 
 function isAbortError(error: unknown): boolean {
   return (
@@ -110,6 +223,8 @@ async function loadImageElement(imageUrl: string): Promise<HTMLImageElement> {
 
 /**
  * Bake crop + rotation + visual tune into a clean File (no UI chrome).
+ * Intentionally omits zoom/pan/lighting/on-product inspection state — those
+ * never enter the committed export blob.
  */
 async function bakeTunedSwatchFile(opts: {
   imageUrl: string;
@@ -237,6 +352,7 @@ export default function StagedMediaReplacePanel({
   currentThumbUrl = null,
   sourceUrl = null,
   currentMeta,
+  finishCategory = null,
   embedToken,
   initialFile = null,
   preferLoadExisting = false,
@@ -253,6 +369,11 @@ export default function StagedMediaReplacePanel({
   const [crop, setCrop] = useState<CropBox | null>(null);
   const [tune, setTune] = useState<SwatchTuneAdjustments>(DEFAULT_SWATCH_TUNE);
   const [previewMode, setPreviewMode] = useState<"fit" | "tile">("fit");
+  /** Inspection-only zoom — never passed into bakeTunedSwatchFile. */
+  const [zoomMode, setZoomMode] = useState<SwatchZoomMode>("fit");
+  const [pan, setPan] = useState<SwatchPanOffset>({ ...DEFAULT_SWATCH_PAN });
+  const [lightingPreset, setLightingPreset] =
+    useState<OnProductLightingPreset>(DEFAULT_ON_PRODUCT_LIGHTING);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState<number | null>(null);
@@ -266,6 +387,13 @@ export default function StagedMediaReplacePanel({
   const confirmPreviewRef = useRef<string | null>(null);
   const confirmLockRef = useRef(false);
   const openedWithFileRef = useRef(false);
+
+  const resetInspectionTools = useCallback(() => {
+    const z = resetSwatchZoomPan();
+    setZoomMode(z.zoomMode);
+    setPan(z.pan);
+    setLightingPreset(DEFAULT_ON_PRODUCT_LIGHTING);
+  }, []);
 
   const existingSource =
     sourceUrl || currentUrl || currentThumbUrl || null;
@@ -296,6 +424,7 @@ export default function StagedMediaReplacePanel({
     setCrop(null);
     setTune(resetSwatchTune());
     setPreviewMode("fit");
+    resetInspectionTools();
     setError(null);
     setBusy(false);
     setProgress(null);
@@ -305,7 +434,7 @@ export default function StagedMediaReplacePanel({
     confirmLockRef.current = false;
     openedWithFileRef.current = false;
     if (inputRef.current) inputRef.current.value = "";
-  }, [revokeConfirmPreview, revokePreview]);
+  }, [resetInspectionTools, revokeConfirmPreview, revokePreview]);
 
   const discardAndClose = useCallback(() => {
     resetStaged();
@@ -336,9 +465,10 @@ export default function StagedMediaReplacePanel({
       setNatural(null);
       setCrop(null);
       setTune(resetSwatchTune());
+      resetInspectionTools();
       setStep(enableVisualTune ? "tune" : "stage");
     },
-    [enableVisualTune, revokeConfirmPreview, revokePreview],
+    [enableVisualTune, resetInspectionTools, revokeConfirmPreview, revokePreview],
   );
 
   const loadExistingSource = useCallback(async () => {
@@ -648,6 +778,51 @@ export default function StagedMediaReplacePanel({
           </div>
         ) : (
           <div className="grid min-h-0 flex-1 gap-3 overflow-auto p-3 lg:grid-cols-[1fr_1.2fr]">
+            {enableVisualTune && stagedFile ? (
+              <div
+                className="lg:col-span-2 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2"
+                data-testid="staged-replace-zoom-controls"
+              >
+                <div className="inline-flex flex-wrap rounded-md border border-slate-200 bg-slate-50 p-0.5">
+                  {ZOOM_MODES.map((z) => (
+                    <button
+                      key={z.id}
+                      type="button"
+                      data-testid={`staged-replace-zoom-${z.id}`}
+                      disabled={busy}
+                      onClick={() => {
+                        setZoomMode(z.id);
+                        if (z.id === "fit") setPan({ ...DEFAULT_SWATCH_PAN });
+                      }}
+                      className={`rounded px-2 py-0.5 text-[10px] font-semibold ${
+                        zoomMode === z.id
+                          ? "bg-slate-900 text-white"
+                          : "text-slate-700 hover:bg-slate-100"
+                      }`}
+                    >
+                      {z.label}
+                    </button>
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  data-testid="staged-replace-zoom-reset"
+                  disabled={busy}
+                  onClick={() => {
+                    const z = resetSwatchZoomPan();
+                    setZoomMode(z.zoomMode);
+                    setPan(z.pan);
+                  }}
+                  className="rounded-md border border-slate-300 bg-white px-2 py-1 text-[10px] font-semibold text-slate-800 hover:bg-slate-100 disabled:opacity-50"
+                >
+                  Reset Zoom
+                </button>
+                <p className="w-full text-[10px] text-slate-500 sm:w-auto">
+                  Zoom / pan is inspection-only and never baked into the exported swatch.
+                  {isZoomPannable(zoomMode) ? " Drag either pane to pan both in lockstep." : ""}
+                </p>
+              </div>
+            ) : null}
             <section
               data-testid="staged-replace-current"
               className="flex flex-col gap-2 rounded-lg border border-slate-200 bg-slate-50 p-3"
@@ -656,14 +831,28 @@ export default function StagedMediaReplacePanel({
                 Current Live Swatch
               </h3>
               {currentDisplayUrl ? (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img
-                  src={currentDisplayUrl}
-                  alt={`Current ${sku}`}
-                  className={`w-full rounded-md border border-slate-200 bg-white object-contain ${
-                    needsSquareCrop ? "aspect-square" : "max-h-72"
-                  }`}
-                />
+                enableVisualTune && isZoomPannable(zoomMode) ? (
+                  <SyncZoomImage
+                    src={currentDisplayUrl}
+                    alt={`Current ${sku}`}
+                    zoomMode={zoomMode}
+                    pan={pan}
+                    onPanChange={setPan}
+                    square={needsSquareCrop}
+                    testId="staged-replace-current-zoom"
+                    disabled={busy}
+                  />
+                ) : (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img
+                    src={currentDisplayUrl}
+                    alt={`Current ${sku}`}
+                    data-testid="staged-replace-current-fit"
+                    className={`w-full rounded-md border border-slate-200 bg-white object-contain ${
+                      needsSquareCrop ? "aspect-square" : "max-h-72"
+                    }`}
+                  />
+                )
               ) : (
                 <div
                   data-testid="staged-replace-current-empty"
@@ -746,7 +935,7 @@ export default function StagedMediaReplacePanel({
                           : "text-slate-700 hover:bg-slate-100"
                       }`}
                     >
-                      <Grid3X3 className="h-3 w-3" /> Tile / Repeat
+                      <Grid3X3 className="h-3 w-3" /> Tile 2×2
                     </button>
                   </div>
                 ) : null}
@@ -798,13 +987,26 @@ export default function StagedMediaReplacePanel({
                   className="aspect-square w-full overflow-hidden rounded-md border border-slate-200"
                   style={{
                     backgroundImage: `url(${previewUrl})`,
-                    backgroundSize: "33.333% 33.333%",
+                    backgroundSize: SWATCH_TILE_2X2_BACKGROUND_SIZE,
                     backgroundRepeat: "repeat",
                     filter: cssFilter,
                     transform: rotDeg ? `rotate(${rotDeg}deg) scale(1.15)` : undefined,
                   }}
                   role="img"
-                  aria-label={`Tile repeat preview for ${sku}`}
+                  aria-label={`Tile 2×2 seamless preview for ${sku}`}
+                />
+              ) : enableVisualTune && isZoomPannable(zoomMode) ? (
+                <SyncZoomImage
+                  src={previewUrl}
+                  alt={`New ${sku}`}
+                  zoomMode={zoomMode}
+                  pan={pan}
+                  onPanChange={setPan}
+                  filter={cssFilter}
+                  rotateDeg={rotDeg}
+                  square={needsSquareCrop}
+                  testId="staged-replace-new-zoom"
+                  disabled={busy}
                 />
               ) : needsSquareCrop ? (
                 <div
@@ -890,6 +1092,7 @@ export default function StagedMediaReplacePanel({
                       onClick={() => {
                         setTune(resetSwatchTune());
                         if (natural) setCrop(defaultCenteredCrop(natural.w, natural.h));
+                        resetInspectionTools();
                       }}
                       className="rounded-md border border-slate-300 bg-white px-2 py-1 text-[11px] font-semibold text-slate-800 hover:bg-slate-100 disabled:opacity-50"
                     >
@@ -948,6 +1151,21 @@ export default function StagedMediaReplacePanel({
                 }}
               />
             </section>
+
+            {enableVisualTune && stagedFile && previewUrl ? (
+              <div className="lg:col-span-2" data-testid="staged-replace-on-product-host">
+                <SwatchOnProductPreviewLazy
+                  imageUrl={previewUrl}
+                  tune={tune}
+                  finishCategory={finishCategory}
+                  sku={sku}
+                  displayName={currentMeta?.displayName ?? null}
+                  lightingPreset={lightingPreset}
+                  onLightingPresetChange={setLightingPreset}
+                  disabled={busy}
+                />
+              </div>
+            ) : null}
           </div>
         )}
 

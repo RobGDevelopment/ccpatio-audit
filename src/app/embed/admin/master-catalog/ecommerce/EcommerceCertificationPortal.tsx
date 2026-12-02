@@ -1,4 +1,4 @@
-"use client";
+﻿"use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -889,6 +889,7 @@ export default function EcommerceCertificationPortal({
     sourceUrl?: string | null;
     preferLoadExisting?: boolean;
     displayName?: string | null;
+    finishCategory?: string | null;
     filename?: string | null;
     sha256?: string | null;
     initialFile?: File | null;
@@ -1789,6 +1790,7 @@ export default function EcommerceCertificationPortal({
                     item.texture2048Url ||
                     item.thumb512Url,
                   displayName: item.displayName,
+                  finishCategory: item.materialClass ?? null,
                   filename: item.originalFilename,
                   sha256: item.textureSha256,
                   initialFile: null,
@@ -1923,6 +1925,7 @@ export default function EcommerceCertificationPortal({
                               currentThumbUrl: a.swatchThumbUrl,
                               sourceUrl: a.texture2kUrl || a.swatchThumbUrl,
                               displayName: a.displayName,
+                              finishCategory: a.finishCategory,
                               filename: a.sourceFilename,
                               sha256: a.textureSha256,
                               initialFile: file,
@@ -1939,6 +1942,7 @@ export default function EcommerceCertificationPortal({
                               currentThumbUrl: a.swatchThumbUrl,
                               sourceUrl: a.texture2kUrl || a.swatchThumbUrl,
                               displayName: a.displayName,
+                              finishCategory: a.finishCategory,
                               filename: a.sourceFilename,
                               sha256: a.textureSha256,
                               initialFile: null,
@@ -2099,6 +2103,7 @@ export default function EcommerceCertificationPortal({
                                     currentThumbUrl: a.swatchThumbUrl,
                                     sourceUrl: a.texture2kUrl || a.swatchThumbUrl,
                                     displayName: a.displayName,
+                                    finishCategory: a.finishCategory,
                                     filename: a.sourceFilename,
                                     sha256: a.textureSha256,
                                     initialFile: file,
@@ -2115,6 +2120,7 @@ export default function EcommerceCertificationPortal({
                                     currentThumbUrl: a.swatchThumbUrl,
                                     sourceUrl: a.texture2kUrl || a.swatchThumbUrl,
                                     displayName: a.displayName,
+                                    finishCategory: a.finishCategory,
                                     filename: a.sourceFilename,
                                     sha256: a.textureSha256,
                                     initialFile: null,
@@ -4333,6 +4339,7 @@ export default function EcommerceCertificationPortal({
               // Operator chooses disk vs Load existing — do not auto-fetch (CORS / race).
               preferLoadExisting: false,
               displayName: lightboxAsset.displayName,
+              finishCategory: lightboxAsset.finishCategory,
               filename: lightboxAsset.sourceFilename,
               sha256: lightboxAsset.textureSha256,
               initialFile: null,
@@ -4380,6 +4387,7 @@ export default function EcommerceCertificationPortal({
           currentThumbUrl={stagedReplace.currentThumbUrl}
           sourceUrl={stagedReplace.sourceUrl}
           preferLoadExisting={stagedReplace.preferLoadExisting}
+          finishCategory={stagedReplace.finishCategory}
           currentMeta={{
             displayName: stagedReplace.displayName,
             filename: stagedReplace.filename,

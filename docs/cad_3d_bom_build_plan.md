@@ -130,6 +130,14 @@ Every phase and pull request in `C:\Workspace\ccpatio-audit` must uphold these r
 - **Guardrails preserved:** No schema / `drizzle-kit push`, no silent ledger/mode flips, Hub SSOT floors intact (`FIN-BRV-ARM-SOF-72X34` @ `$2,880` / `$3,875`), CAD/3D/BOM remains a toggleable add-on.
 - **Verification:** Vitest + Playwright + `tsc` + `qa:schema-drift` + `qa:lifecycle` + QCA `CERTIFIED`.
 
+### Phase K — `swatch-side-by-side-zoom-and-on-product-preview` (CERTIFIED)
+- **Synchronized zoom / lockstep pan:** `StagedMediaReplacePanel` Fit · 100% Native · 2x · 4x · Reset Zoom; pan either Current Live or New Tuned past Fit moves both over the same offsets (`swatch-on-product-preview` helpers).
+- **Tile 2×2:** Seam + micro-texture inspect (`SWATCH_TILE_2X2_BACKGROUND_SIZE`) alongside zoom; 1:1 crop retained at Fit.
+- **On-Product 3D preview:** Lazy R3F panel wraps the live tuned swatch onto fabric cushion / powder frame / Dekton slab meshes by `finishCategory` (SKU/name fallback); lighting presets Showroom Daylight · Warm Indoor · Direct Sun.
+- **Non-destructive inspection:** Zoom, pan, lighting, and 3D wrap never enter `bakeTunedSwatchFile`; reset on Reset Adjustments / Cancel Discard (AbortSignal + revoke object URLs). Fail-safe confirm / `confirmLockRef` / undoable `media_uploaded` audit preserved.
+- **Guardrails preserved:** No schema / `drizzle-kit push`, no silent ledger/mode flips (`DOWNSTREAM_MUTATIONS` / ledger modes), Hub SSOT floors intact (`FIN-BRV-ARM-SOF-72X34` @ `$2,880` / `$3,875`), CAD/3D/BOM remains a toggleable add-on.
+- **Verification:** Vitest + Playwright + `tsc` + `qa:schema-drift` + `qa:lifecycle` + QCA `CERTIFIED`.
+
 ---
 
 ## 3. Mandatory Verification & Certification Gate Per Phase
