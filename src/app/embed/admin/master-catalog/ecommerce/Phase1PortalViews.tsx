@@ -42,6 +42,7 @@ import {
   removeStorefrontAddonAction,
   resolveAndSyncHubWooRowAction,
   setProductAddonAssignmentAction,
+  setStorefrontAddonActiveAction,
   toggleListingLaunchPhaseAction,
   updateStorefrontAddonAction,
 } from "./actions";
@@ -1105,7 +1106,7 @@ export function Phase1AddonsManager({
   const [newUsdz, setNewUsdz] = useState("");
   const [newArchs, setNewArchs] = useState<string[]>(["seating"]);
   const [assignSku, setAssignSku] = useState("");
-  const [assignAddon, setAssignAddon] = useState("");
+  const [assignAddonSkus, setAssignAddonSkus] = useState<string[]>([]);
   const [editSku, setEditSku] = useState<string | null>(null);
   const [editDraft, setEditDraft] = useState<{
     displayName: string;
@@ -1116,6 +1117,7 @@ export function Phase1AddonsManager({
     imageUrl: string;
     model3dGlbUrl: string;
     model3dUsdzUrl: string;
+    isActive: boolean;
   } | null>(null);
 
   const refresh = useCallback(async () => {
@@ -1132,6 +1134,7 @@ export function Phase1AddonsManager({
   const activeAddons = addons.filter(
     (a) => a.isActive && !isRemovedStorefrontAddon(a.addonSku),
   );
+  const visibleAddons = addons.filter((a) => !isRemovedStorefrontAddon(a.addonSku));
 
   function openEdit(addon: StorefrontAddonView) {
     setEditSku(addon.addonSku);
@@ -1144,7 +1147,14 @@ export function Phase1AddonsManager({
       imageUrl: addon.imageUrl ?? "",
       model3dGlbUrl: addon.model3dGlbUrl ?? "",
       model3dUsdzUrl: addon.model3dUsdzUrl ?? "",
+      isActive: addon.isActive,
     });
+  }
+
+  function toggleAssignAddon(sku: string) {
+    setAssignAddonSkus((prev) =>
+      prev.includes(sku) ? prev.filter((s) => s !== sku) : [...prev, sku],
+    );
   }
 
   return (
@@ -1355,30 +1365,72 @@ export function Phase1AddonsManager({
               <th className="px-2 py-2">SKU</th>
               <th className="px-2 py-2">Name</th>
               <th className="px-2 py-2">Price</th>
+              <th className="px-2 py-2">Active</th>
               <th className="px-2 py-2">Media</th>
               <th className="px-2 py-2">Archetypes</th>
               <th className="px-2 py-2" />
             </tr>
           </thead>
           <tbody>
-            {activeAddons.length === 0 ? (
+            {visibleAddons.length === 0 ? (
               <tr>
-                <td colSpan={6} className="px-3 py-6 text-center text-slate-500">
-                  No active storefront add-ons yet.
+                <td colSpan={7} className="px-3 py-6 text-center text-slate-500">
+                  No storefront add-ons yet.
                 </td>
               </tr>
             ) : (
-              activeAddons.map((addon) => (
+              visibleAddons.map((addon) => (
                 <tr
                   key={addon.addonSku}
                   data-testid={`phase1-addon-row-${addon.addonSku}`}
-                  className="border-t border-slate-100"
+                  className={`border-t border-slate-100 ${addon.isActive ? "" : "bg-slate-50/80 opacity-80"}`}
                 >
                   <td className="px-2 py-2 font-mono text-[11px]">{addon.addonSku}</td>
                   <td className="px-2 py-2 font-medium text-slate-800">{addon.displayName}</td>
                   <td className="px-2 py-2 font-mono">
                     +${addon.priceDelta.toFixed(2)}
                     {addon.pricingMode === "per_arm" ? " /arm" : ""}
+                  </td>
+                  <td className="px-2 py-2">
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={addon.isActive}
+                      data-testid={`phase1-addon-active-toggle-${addon.addonSku}`}
+                      disabled={busySku === `__active__${addon.addonSku}`}
+                      onClick={() => {
+                        void (async () => {
+                          setBusySku(`__active__${addon.addonSku}`);
+                          const res = await setStorefrontAddonActiveAction({
+                            addonSku: addon.addonSku,
+                            isActive: !addon.isActive,
+                            embedToken,
+                          });
+                          setBusySku(null);
+                          if (!res.ok) {
+                            onToast?.(res.error);
+                            return;
+                          }
+                          setAddons((prev) =>
+                            prev.map((a) =>
+                              a.addonSku === addon.addonSku ? res.addon : a,
+                            ),
+                          );
+                          onToast?.(
+                            res.addon.isActive
+                              ? `Activated ${addon.addonSku}`
+                              : `Deactivated ${addon.addonSku} (hidden from Woo)`,
+                          );
+                        })();
+                      }}
+                      className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                        addon.isActive
+                          ? "bg-emerald-100 text-emerald-900"
+                          : "bg-slate-200 text-slate-700"
+                      }`}
+                    >
+                      {addon.isActive ? "Active" : "Hidden"}
+                    </button>
                   </td>
                   <td className="px-2 py-2 text-[10px] text-slate-600">
                     {addon.imageUrl ? "img" : "—"}
@@ -1453,6 +1505,17 @@ export function Phase1AddonsManager({
             Edit {editSku}{" "}
             <span className="font-normal text-slate-500">(SKU immutable)</span>
           </p>
+          <label className="sm:col-span-2 flex items-center gap-2 text-[11px] font-semibold text-slate-800">
+            <input
+              type="checkbox"
+              checked={editDraft.isActive}
+              onChange={(e) =>
+                setEditDraft((d) => (d ? { ...d, isActive: e.target.checked } : d))
+              }
+              data-testid={`phase1-addon-edit-active-${editSku}`}
+            />
+            Active on storefront (included in Woo `_ccpatio_addons_json` when assigned)
+          </label>
           <label className="text-[10px] font-semibold uppercase text-slate-700">
             Display name
             <input
@@ -1601,6 +1664,7 @@ export function Phase1AddonsManager({
                     imageUrl: editDraft.imageUrl || null,
                     model3dGlbUrl: editDraft.model3dGlbUrl || null,
                     model3dUsdzUrl: editDraft.model3dUsdzUrl || null,
+                    isActive: editDraft.isActive,
                     embedToken,
                   });
                   setBusySku(null);
@@ -1637,8 +1701,12 @@ export function Phase1AddonsManager({
 
       <div
         data-testid="phase1-addons-assign-panel"
-        className="grid gap-2 rounded-xl border border-slate-200 bg-slate-50/60 p-3 sm:grid-cols-3"
+        className="grid gap-3 rounded-xl border border-slate-200 bg-slate-50/60 p-3"
       >
+        <p className="text-[11px] text-slate-600">
+          Assign with a single multi-select control (checkboxes). No dropdown + checkbox
+          conflict — select one or more active add-ons, then Assign / Unassign.
+        </p>
         <label className="text-[10px] font-semibold uppercase text-slate-700">
           Product FIN-*
           <input
@@ -1646,7 +1714,7 @@ export function Phase1AddonsManager({
             value={assignSku}
             onChange={(e) => setAssignSku(e.target.value.toUpperCase())}
             data-testid="phase1-addons-assign-sku"
-            className="mt-0.5 w-full rounded border border-slate-300 bg-white px-2 py-1.5 font-mono text-xs"
+            className="mt-0.5 w-full max-w-md rounded border border-slate-300 bg-white px-2 py-1.5 font-mono text-xs"
           />
           <datalist id="phase1-addon-assign-skus">
             {listings.map((l) => (
@@ -1656,72 +1724,124 @@ export function Phase1AddonsManager({
             ))}
           </datalist>
         </label>
-        <label className="text-[10px] font-semibold uppercase text-slate-700">
-          Add-on
-          <select
-            value={assignAddon}
-            onChange={(e) => setAssignAddon(e.target.value)}
-            data-testid="phase1-addons-assign-addon"
-            className="mt-0.5 w-full rounded border border-slate-300 bg-white px-2 py-1.5 text-xs"
+        <div
+          data-testid="phase1-addons-assign-multiselect"
+          className="grid max-h-48 gap-1 overflow-auto rounded-lg border border-slate-200 bg-white p-2 sm:grid-cols-2"
+        >
+          {activeAddons.length === 0 ? (
+            <p className="col-span-full px-1 py-2 text-[11px] text-slate-500">
+              No active add-ons available to assign.
+            </p>
+          ) : (
+            activeAddons.map((a) => {
+              const checked = assignAddonSkus.includes(a.addonSku);
+              return (
+                <label
+                  key={a.addonSku}
+                  className="flex cursor-pointer items-start gap-2 rounded px-1.5 py-1 text-[11px] text-slate-800 hover:bg-slate-50"
+                >
+                  <input
+                    type="checkbox"
+                    checked={checked}
+                    onChange={() => toggleAssignAddon(a.addonSku)}
+                    data-testid={`phase1-addons-assign-check-${a.addonSku}`}
+                    className="mt-0.5"
+                  />
+                  <span>
+                    <span className="font-mono text-[10px]">{a.addonSku}</span>
+                    <span className="block text-slate-600">{a.displayName}</span>
+                  </span>
+                </label>
+              );
+            })
+          )}
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            data-testid="phase1-addons-assign-select-all"
+            onClick={() => setAssignAddonSkus(activeAddons.map((a) => a.addonSku))}
+            className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-[10px] font-semibold text-slate-700"
           >
-            <option value="">Select…</option>
-            {activeAddons.map((a) => (
-              <option key={a.addonSku} value={a.addonSku}>
-                {a.addonSku} — {a.displayName}
-              </option>
-            ))}
-          </select>
-        </label>
-        <div className="flex items-end gap-2">
+            Select All
+          </button>
+          <button
+            type="button"
+            data-testid="phase1-addons-assign-clear"
+            onClick={() => setAssignAddonSkus([])}
+            className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-[10px] font-semibold text-slate-700"
+          >
+            Clear
+          </button>
           <button
             type="button"
             data-testid="phase1-addons-assign-btn"
-            disabled={busySku === "__assign__"}
+            disabled={busySku === "__assign__" || assignAddonSkus.length === 0}
             onClick={() => {
               void (async () => {
-                setBusySku("__assign__");
-                const res = await setProductAddonAssignmentAction({
-                  globalSku: assignSku,
-                  addonSku: assignAddon,
-                  enabled: true,
-                  embedToken,
-                });
-                setBusySku(null);
-                if (!res.ok) {
-                  onToast?.(res.error);
+                if (!assignSku.trim() || assignAddonSkus.length === 0) {
+                  onToast?.("Select a product SKU and at least one add-on.");
                   return;
                 }
-                onToast?.(`Assigned ${assignAddon} → ${res.globalSku}`);
+                setBusySku("__assign__");
+                const failures: string[] = [];
+                for (const addonSku of assignAddonSkus) {
+                  const res = await setProductAddonAssignmentAction({
+                    globalSku: assignSku,
+                    addonSku,
+                    enabled: true,
+                    embedToken,
+                  });
+                  if (!res.ok) failures.push(`${addonSku}: ${res.error}`);
+                }
+                setBusySku(null);
+                if (failures.length) {
+                  onToast?.(failures.join("; "));
+                  return;
+                }
+                onToast?.(
+                  `Assigned ${assignAddonSkus.length} add-on(s) → ${assignSku.trim().toUpperCase()}`,
+                );
               })();
             }}
             className="rounded-lg bg-slate-900 px-2.5 py-1.5 text-[11px] font-semibold text-white disabled:opacity-50"
           >
-            Assign
+            Assign Selected
           </button>
           <button
             type="button"
             data-testid="phase1-addons-unassign-btn"
-            disabled={busySku === "__unassign__"}
+            disabled={busySku === "__unassign__" || assignAddonSkus.length === 0}
             onClick={() => {
               void (async () => {
-                setBusySku("__unassign__");
-                const res = await setProductAddonAssignmentAction({
-                  globalSku: assignSku,
-                  addonSku: assignAddon,
-                  enabled: false,
-                  embedToken,
-                });
-                setBusySku(null);
-                if (!res.ok) {
-                  onToast?.(res.error);
+                if (!assignSku.trim() || assignAddonSkus.length === 0) {
+                  onToast?.("Select a product SKU and at least one add-on.");
                   return;
                 }
-                onToast?.(`Unassigned ${assignAddon} from ${res.globalSku}`);
+                setBusySku("__unassign__");
+                const failures: string[] = [];
+                for (const addonSku of assignAddonSkus) {
+                  const res = await setProductAddonAssignmentAction({
+                    globalSku: assignSku,
+                    addonSku,
+                    enabled: false,
+                    embedToken,
+                  });
+                  if (!res.ok) failures.push(`${addonSku}: ${res.error}`);
+                }
+                setBusySku(null);
+                if (failures.length) {
+                  onToast?.(failures.join("; "));
+                  return;
+                }
+                onToast?.(
+                  `Unassigned ${assignAddonSkus.length} add-on(s) from ${assignSku.trim().toUpperCase()}`,
+                );
               })();
             }}
             className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 disabled:opacity-50"
           >
-            Unassign
+            Unassign Selected
           </button>
         </div>
       </div>

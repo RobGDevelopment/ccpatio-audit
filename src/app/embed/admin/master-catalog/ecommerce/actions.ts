@@ -125,7 +125,8 @@ export async function updateStorefrontAddonAction(input: {
     description: input.description,
     priceDelta: input.priceDelta,
     applicableArchetypes: input.applicableArchetypes ?? [],
-    isActive: input.isActive ?? true,
+    // Preserve existing Active state when the editor omits the flag (never force-on).
+    ...(input.isActive !== undefined ? { isActive: input.isActive } : {}),
     pricingMode: input.pricingMode,
     imageUrl: input.imageUrl,
     model3dGlbUrl: input.model3dGlbUrl,
@@ -133,6 +134,18 @@ export async function updateStorefrontAddonAction(input: {
     sortOrder: input.sortOrder,
     embedToken: input.embedToken,
   });
+}
+
+/** One-click Active / storefront visibility toggle for a storefront add-on. */
+export async function setStorefrontAddonActiveAction(input: {
+  addonSku: string;
+  isActive: boolean;
+  embedToken?: string | null;
+}): Promise<
+  { ok: true; addon: StorefrontAddonView } | { ok: false; error: string }
+> {
+  const { setStorefrontAddonActiveFlagAction } = await import("../actions");
+  return setStorefrontAddonActiveFlagAction(input);
 }
 
 /**

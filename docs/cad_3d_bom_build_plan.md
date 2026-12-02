@@ -146,6 +146,13 @@ Every phase and pull request in `C:\Workspace\ccpatio-audit` must uphold these r
 - **Guardrails preserved:** No schema / `drizzle-kit push`, no silent `DOWNSTREAM_MUTATIONS` / `*_LEDGER_MODE` / GHL e-com sync flips, Hub SSOT floors intact (`FIN-BRV-ARM-SOF-72X34` @ `$2,880` / `$3,875`), CAD/3D/BOM remains a toggleable add-on.
 - **Verification:** Vitest + Playwright + `tsc` + `qa:schema-drift` + `qa:lifecycle` + QCA `CERTIFIED`.
 
+### Phase M — `ssot-sku-name-remint-and-addon-visibility` (CERTIFIED)
+- **Name-driven SKU remint:** Preview auto SKU from display name for finishes (`DKT-`/`FAB-`/`PWD-`) and FIN products; one-click **Update SKU to Match Name** with confirm modal; `sku_aliases` + `previous_skus` + undoable `portal_audit_log`; mark `sync_to_woo` dirty. Certified roster finishes (`DKT-EDORA`=Entzo Cosentino SSOT, `DKT-NILIUM`, etc.) keep immutable SKU identity — display rename alone never remints roster keys. `STN-DKT-*` remain aliases only.
+- **Add-on multi-select + Active toggles:** Single Hub multi-select assigner (no dropdown+checkbox conflict); per-add-on Active/storefront visibility; Weather-Proof Covers (`ADD-PRO-COV`) deactivated and excluded from Woo `_ccpatio_addons_json` (Quick-Dry already hard-retired).
+- **Ops follow-on:** Hub data cleanup → staging E2E on `ccpatiodev2.primeview.com` (NMI test order, FedEx non-$395 proof) → production cutover SOP (`docs/sop/SSOT_SKU_ADDON_STAGING_AND_CUTOVER.md`).
+- **Guardrails preserved:** No schema / `drizzle-kit push`, no silent ledger/mode flips, Hub SSOT floors intact, CAD/3D/BOM toggleable add-on, Phase L surfaces unchanged.
+- **Verification:** Vitest + Playwright + `tsc` + `qa:schema-drift` + `qa:lifecycle` + QCA `CERTIFIED`.
+
 ---
 
 ## 3. Mandatory Verification & Certification Gate Per Phase

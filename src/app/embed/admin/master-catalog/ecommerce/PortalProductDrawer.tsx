@@ -10,6 +10,7 @@ import {
   listStorefrontAddonsAction,
   presignCustomerDocumentUploadAction,
   remintFinSkuFromDimsAction,
+  remintFinSkuFromProductNameAction,
   savePortalProductDetail,
   saveProduct3dMaterialSlots,
   saveStorefrontAddonAction,
@@ -20,6 +21,7 @@ import {
   type Product3dSlots,
 } from "../actions";
 import { proposeFinSkuFromBuildDims } from "@/server/ecommerce/fin-sku-dim-remint-pure";
+import { proposeFinSkuFromProductName } from "@/server/ecommerce/fin-sku-name-remint-pure";
 import {
   computeDefaultAssignedAddons,
   formatAddonPriceLabel,
@@ -703,6 +705,16 @@ export default function PortalProductDrawer({
       }),
     [liveSku, bdWidth, bdDepth, bdDiameter],
   );
+  const nameRemintSuggestion = useMemo(
+    () =>
+      proposeFinSkuFromProductName({
+        currentSku: liveSku,
+        productName: title.trim() || liveSku,
+        length: bdWidth || undefined,
+        depth: bdDepth || undefined,
+      }),
+    [liveSku, title, bdWidth, bdDepth],
+  );
   const previousSkusForKatana = useMemo(() => {
     const attrs = (detail as { attributes?: Record<string, unknown> } | null)?.attributes;
     const fromAttrs = Array.isArray(attrs?.previous_skus)
@@ -711,8 +723,11 @@ export default function PortalProductDrawer({
     if (remintSuggestion.changed) {
       return [...fromAttrs, remintSuggestion.currentSku, remintSuggestion.suggestedSku];
     }
+    if (nameRemintSuggestion.changed) {
+      return [...fromAttrs, nameRemintSuggestion.currentSku, nameRemintSuggestion.suggestedSku];
+    }
     return fromAttrs;
-  }, [detail, remintSuggestion]);
+  }, [detail, remintSuggestion, nameRemintSuggestion]);
   const [reminting, setReminting] = useState(false);
 
   if (!open) return null;
@@ -1111,6 +1126,56 @@ export default function PortalProductDrawer({
                   className={inputClass}
                 />
               </label>
+              {nameRemintSuggestion.changed && !remintSuggestion.changed ? (
+                <div
+                  className="mt-3 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2.5"
+                  data-testid="portal-drawer-name-sku-banner"
+                >
+                  <p className="text-[12px] font-semibold text-amber-950">
+                    Suggested SKU ({nameRemintSuggestion.suggestedSku})
+                  </p>
+                  <p className="mt-1 text-[11px] text-amber-900">
+                    Display title no longer matches {nameRemintSuggestion.currentSku}. Update SKU
+                    to Match Name remints the Hub SKU, keeps the old code as an alias, marks
+                    sync_to_woo, and preserves Hub pricing floors.
+                  </p>
+                  <button
+                    type="button"
+                    data-testid="portal-drawer-update-sku-to-match-name"
+                    disabled={reminting || saving}
+                    onClick={() => {
+                      const ok = window.confirm(
+                        `Update SKU ${nameRemintSuggestion.currentSku} → ${nameRemintSuggestion.suggestedSku}?\n\nThe previous SKU stays as a legacy alias for Katana/Woo/QBO. This cannot silently flip ledger modes.`,
+                      );
+                      if (!ok) return;
+                      setReminting(true);
+                      void (async () => {
+                        const res = await remintFinSkuFromProductNameAction({
+                          currentSku: nameRemintSuggestion.currentSku,
+                          productName: title.trim(),
+                          suggestedSku: nameRemintSuggestion.suggestedSku,
+                          length: bdWidth || undefined,
+                          depth: bdDepth || undefined,
+                          embedToken,
+                        });
+                        setReminting(false);
+                        if (!res.ok) {
+                          onToast(res.error);
+                          return;
+                        }
+                        onToast(
+                          `SKU reminted ${res.fromSku} → ${res.toSku} (alias retained, sync_to_woo)`,
+                        );
+                        onSaved?.();
+                        onClose();
+                      })();
+                    }}
+                    className="mt-2 rounded-lg bg-amber-900 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-amber-950 disabled:opacity-50"
+                  >
+                    {reminting ? "Updating…" : "Update SKU to Match Name"}
+                  </button>
+                </div>
+              ) : null}
               <p className="mt-1 text-[10px] text-slate-700">
                 Factory name: {view?.factoryName ?? sku}
                 {" · "}Preserve acronyms BH / SH / OD / LED

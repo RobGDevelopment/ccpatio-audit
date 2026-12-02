@@ -10,11 +10,16 @@ import {
   addFinishRowForPortal,
   disableFinishRowForPortal,
   listFinishAssetsForPortal,
+  remintFinishSkuFromDisplayNameAction,
   saveFinishCalibration,
   updateFinishDisplayForPortal,
   type FinishAssetCategory,
   type FinishAssetView,
 } from "../actions";
+import {
+  isCertifiedRosterFinishSku,
+  proposeFinishSkuFromDisplayName,
+} from "@/server/ecommerce/fin-sku-name-remint-pure";
 import StagedMediaReplacePanel from "./StagedMediaReplacePanel";
 
 /* ───────────────────────── shared upload helper (embed) ───────────────────────── */
@@ -340,8 +345,19 @@ function FinishRow({
   const [draft, setDraft] = useState<CalDraft>(() => draftFromAsset(asset));
   const [displayName, setDisplayName] = useState(asset.displayName);
   const [saving, setSaving] = useState(false);
+  const [reminting, setReminting] = useState(false);
   const [note, setNote] = useState<{ tone: "ok" | "warn" | "err"; text: string } | null>(null);
   const skuLocked = isFinishSkuLocked(asset.sku);
+  const rosterLocked = isCertifiedRosterFinishSku(asset.sku);
+  const nameRemint = useMemo(
+    () =>
+      proposeFinishSkuFromDisplayName({
+        currentSku: asset.sku,
+        displayName,
+        category: asset.finishCategory as FinishAssetCategory,
+      }),
+    [asset.sku, asset.finishCategory, displayName],
+  );
 
   const calKey = [
     asset.sampleWidthIn,
@@ -448,6 +464,57 @@ function FinishRow({
               className="mt-0.5 block w-full max-w-xs rounded border border-slate-300 px-1.5 py-1 text-[12px] font-medium normal-case text-slate-900"
             />
           </label>
+          {nameRemint.changed && !rosterLocked ? (
+            <div
+              className="mt-2 rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-2"
+              data-testid={`finish-name-sku-banner-${asset.sku}`}
+            >
+              <p className="text-[11px] font-semibold text-amber-950">
+                Suggested SKU ({nameRemint.suggestedSku})
+              </p>
+              <p className="mt-0.5 text-[10px] text-amber-900">{nameRemint.reason}</p>
+              <button
+                type="button"
+                data-testid={`finish-update-sku-to-match-name-${asset.sku}`}
+                disabled={saving || reminting}
+                onClick={() => {
+                  const ok = window.confirm(
+                    `Update finish SKU ${nameRemint.currentSku} → ${nameRemint.suggestedSku}?\n\nPrevious SKU is kept as a legacy alias. Certified roster finishes cannot remint.`,
+                  );
+                  if (!ok) return;
+                  setReminting(true);
+                  void (async () => {
+                    const res = await remintFinishSkuFromDisplayNameAction({
+                      currentSku: nameRemint.currentSku,
+                      displayName: displayName.trim(),
+                      suggestedSku: nameRemint.suggestedSku,
+                      category: asset.finishCategory as FinishAssetCategory,
+                    });
+                    setReminting(false);
+                    if (!res.ok) {
+                      setNote({ tone: "err", text: res.error });
+                      return;
+                    }
+                    setNote({
+                      tone: "ok",
+                      text: `SKU reminted ${res.fromSku} → ${res.toSku} (alias retained)`,
+                    });
+                    onChanged();
+                  })();
+                }}
+                className="mt-1.5 rounded-md bg-amber-900 px-2.5 py-1 text-[10px] font-semibold text-white hover:bg-amber-950 disabled:opacity-50"
+              >
+                {reminting ? "Updating…" : "Update SKU to Match Name"}
+              </button>
+            </div>
+          ) : rosterLocked && displayName.trim() && displayName.trim() !== asset.displayName ? (
+            <p
+              className="mt-1 text-[10px] text-slate-600"
+              data-testid={`finish-roster-sku-locked-note-${asset.sku}`}
+            >
+              Certified roster SKU stays {asset.sku} (display rename only).
+            </p>
+          ) : null}
         </div>
         <div className="flex w-64 shrink-0 flex-col gap-1.5">
           <button

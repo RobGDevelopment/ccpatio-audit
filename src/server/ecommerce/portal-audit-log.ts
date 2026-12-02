@@ -726,10 +726,19 @@ export async function undoPortalAuditEntry(
       typeof before.remint === "object" &&
       (before.remint as { from_sku?: string }).from_sku)
   ) {
-    const { restoreSkuRemint } = await import(
-      "@/server/ecommerce/remint-fin-sku-from-dims"
-    );
-    await restoreSkuRemint(normalized);
+    const remintReason = (before.remint as { reason?: string } | undefined)?.reason;
+    const hasFinishRemint = Array.isArray(before.finish_assets) && before.finish_assets.length > 0;
+    if (remintReason === "name_remint" || hasFinishRemint) {
+      const { restoreNameRemint } = await import(
+        "@/server/ecommerce/remint-sku-from-name"
+      );
+      await restoreNameRemint(normalized);
+    } else {
+      const { restoreSkuRemint } = await import(
+        "@/server/ecommerce/remint-fin-sku-from-dims"
+      );
+      await restoreSkuRemint(normalized);
+    }
   }
   if (
     entry.action_type.startsWith("cad_") ||

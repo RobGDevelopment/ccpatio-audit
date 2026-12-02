@@ -6282,6 +6282,229 @@ export async function remintFinSkuFromDimsAction(input: {
   }
 }
 
+/**
+ * One-click Update SKU to Match Name after product rename.
+ * Cascades global_sku, writes sku_aliases + previous_skus, marks sync_to_woo, audits for undo.
+ */
+export async function remintFinSkuFromProductNameAction(input: {
+  currentSku: string;
+  productName: string;
+  suggestedSku?: string | null;
+  collection?: string | null;
+  length?: string | null;
+  depth?: string | null;
+  embedToken?: string | null;
+}): Promise<
+  | { ok: true; fromSku: string; toSku: string; listingId: string | null }
+  | { ok: false; error: string }
+> {
+  const session = await resolvePortalSession(input.embedToken);
+  if (!session) return { ok: false, error: "Unauthorized embed session." };
+  if (
+    !canEditCatalogMerchandising({
+      email: session.email,
+      role: session.ghl_role,
+      embedSession: isEmbedPrincipal(session),
+      partnerSession: isPartnerSession(session),
+    })
+  ) {
+    return { ok: false, error: "Forbidden: catalog merchandising edit denied." };
+  }
+
+  try {
+    const { remintFinSkuFromProductName } = await import(
+      "@/server/ecommerce/remint-sku-from-name"
+    );
+    const { resolvePortalActorLabel } = await import(
+      "@/server/ecommerce/portal-audit-log"
+    );
+    const result = await remintFinSkuFromProductName({
+      currentSku: input.currentSku,
+      productName: input.productName,
+      suggestedSku: input.suggestedSku,
+      collection: input.collection,
+      length: input.length,
+      depth: input.depth,
+      actor: {
+        email: session.email,
+        label: resolvePortalActorLabel(session.email, session.name),
+      },
+    });
+    if (!result.ok) return result;
+    revalidatePath("/embed/admin/master-catalog");
+    return {
+      ok: true,
+      fromSku: result.fromSku,
+      toSku: result.toSku,
+      listingId: result.listingId,
+    };
+  } catch (error: unknown) {
+    return {
+      ok: false,
+      error: sanitizePortalActionError(error, "Could not remint SKU from product name"),
+    };
+  }
+}
+
+/**
+ * One-click Update SKU to Match Name for finishes (non-roster).
+ * Certified roster finishes (DKT-EDORA / Entzo, etc.) are rejected.
+ */
+export async function remintFinishSkuFromDisplayNameAction(input: {
+  currentSku: string;
+  displayName: string;
+  suggestedSku?: string | null;
+  category?: "fabric" | "powder" | "dekton" | null;
+  embedToken?: string | null;
+}): Promise<
+  | { ok: true; fromSku: string; toSku: string }
+  | { ok: false; error: string }
+> {
+  const session = await resolvePortalSession(input.embedToken);
+  if (!session) return { ok: false, error: "Unauthorized embed session." };
+  if (
+    !canEditCatalogMerchandising({
+      email: session.email,
+      role: session.ghl_role,
+      embedSession: isEmbedPrincipal(session),
+      partnerSession: isPartnerSession(session),
+    })
+  ) {
+    return { ok: false, error: "Forbidden: catalog merchandising edit denied." };
+  }
+
+  try {
+    const { remintFinishSkuFromDisplayName } = await import(
+      "@/server/ecommerce/remint-sku-from-name"
+    );
+    const { resolvePortalActorLabel } = await import(
+      "@/server/ecommerce/portal-audit-log"
+    );
+    const result = await remintFinishSkuFromDisplayName({
+      currentSku: input.currentSku,
+      displayName: input.displayName,
+      suggestedSku: input.suggestedSku,
+      category: input.category,
+      actor: {
+        email: session.email,
+        label: resolvePortalActorLabel(session.email, session.name),
+      },
+    });
+    if (!result.ok) return result;
+    revalidatePath("/embed/admin/master-catalog");
+    return {
+      ok: true,
+      fromSku: result.fromSku,
+      toSku: result.toSku,
+    };
+  } catch (error: unknown) {
+    return {
+      ok: false,
+      error: sanitizePortalActionError(error, "Could not remint finish SKU from display name"),
+    };
+  }
+}
+
+
+/** Phase N: align Entzo/Nilium display SSOT + deactivate Weather-Proof Covers. */
+export async function runSsotHubDataCleanupAction(input?: {
+  embedToken?: string | null;
+  alignFinishes?: boolean;
+  deactivateWeatherCovers?: boolean;
+}): Promise<
+  | {
+      ok: true;
+      finishUpdated: string[];
+      weatherProof: { deactivated: boolean; unassignedCount: number };
+      status: Awaited<
+        ReturnType<
+          typeof import("@/server/ecommerce/ssot-hub-data-cleanup").hubDataCleanupStatus
+        >
+      >;
+    }
+  | { ok: false; error: string }
+> {
+  const session = await resolvePortalSession(input?.embedToken);
+  if (!session) return { ok: false, error: "Unauthorized embed session." };
+  if (
+    !canEditCatalogMerchandising({
+      email: session.email,
+      role: session.ghl_role,
+      embedSession: isEmbedPrincipal(session),
+      partnerSession: isPartnerSession(session),
+    })
+  ) {
+    return { ok: false, error: "Forbidden: catalog merchandising edit denied." };
+  }
+
+  try {
+    const {
+      alignFinishSsotDisplayNames,
+      deactivateWeatherProofCovers,
+      hubDataCleanupStatus,
+    } = await import("@/server/ecommerce/ssot-hub-data-cleanup");
+    const { resolvePortalActorLabel } = await import(
+      "@/server/ecommerce/portal-audit-log"
+    );
+    const actor = {
+      email: session.email,
+      label: resolvePortalActorLabel(session.email, session.name),
+    };
+
+    let finishUpdated: string[] = [];
+    if (input?.alignFinishes !== false) {
+      const aligned = await alignFinishSsotDisplayNames({ actor });
+      if (!aligned.ok) return aligned;
+      finishUpdated = aligned.updated;
+    }
+
+    let weatherProof = { deactivated: false, unassignedCount: 0 };
+    if (input?.deactivateWeatherCovers !== false) {
+      const covers = await deactivateWeatherProofCovers({ actor });
+      if (!covers.ok) return covers;
+      weatherProof = {
+        deactivated: covers.deactivated,
+        unassignedCount: covers.unassignedCount,
+      };
+    }
+
+    const status = await hubDataCleanupStatus();
+    revalidatePath("/embed/admin/master-catalog");
+    return { ok: true, finishUpdated, weatherProof, status };
+  } catch (error: unknown) {
+    return {
+      ok: false,
+      error: sanitizePortalActionError(error, "Hub SSOT data cleanup failed"),
+    };
+  }
+}
+
+export async function getSsotHubDataCleanupStatusAction(embedToken?: string | null): Promise<
+  | {
+      ok: true;
+      status: Awaited<
+        ReturnType<
+          typeof import("@/server/ecommerce/ssot-hub-data-cleanup").hubDataCleanupStatus
+        >
+      >;
+    }
+  | { ok: false; error: string }
+> {
+  const session = await resolvePortalSession(embedToken);
+  if (!session) return { ok: false, error: "Unauthorized embed session." };
+  try {
+    const { hubDataCleanupStatus } = await import(
+      "@/server/ecommerce/ssot-hub-data-cleanup"
+    );
+    return { ok: true, status: await hubDataCleanupStatus() };
+  } catch (error: unknown) {
+    return {
+      ok: false,
+      error: sanitizePortalActionError(error, "Could not load Hub cleanup status"),
+    };
+  }
+}
+
 export type StagingPushKind = "swatches_scales" | "certified_catalog";
 export type StagingPushMode = "catalog" | "finishes" | "sku";
 
@@ -8344,7 +8567,8 @@ export async function saveStorefrontAddonAction(input: {
   description?: string;
   priceDelta: number | string;
   applicableArchetypes: string[];
-  isActive: boolean;
+  /** When omitted on update, preserves the existing Active flag (never force-on). */
+  isActive?: boolean;
   sortOrder?: number;
   pricingMode?: string | null;
   imageUrl?: string | null;
@@ -8436,6 +8660,10 @@ export async function saveStorefrontAddonAction(input: {
       model3dUsdzUrl !== undefined
         ? model3dUsdzUrl
         : (existing?.model_3d_usdz_url ?? null);
+    const resolvedIsActive =
+      input.isActive !== undefined
+        ? Boolean(input.isActive)
+        : (existing?.is_active ?? true);
 
     // Upsert by PK — addon_sku is never rewritten on conflict (immutable identity).
     const [saved] = await db
@@ -8450,7 +8678,7 @@ export async function saveStorefrontAddonAction(input: {
         image_url: resolvedImageUrl,
         model_3d_glb_url: resolvedGlb,
         model_3d_usdz_url: resolvedUsdz,
-        is_active: input.isActive,
+        is_active: resolvedIsActive,
         sort_order: sortOrder,
         updated_at: new Date(),
       })
@@ -8465,7 +8693,7 @@ export async function saveStorefrontAddonAction(input: {
           image_url: resolvedImageUrl,
           model_3d_glb_url: resolvedGlb,
           model_3d_usdz_url: resolvedUsdz,
-          is_active: input.isActive,
+          is_active: resolvedIsActive,
           sort_order: sortOrder,
           updated_at: new Date(),
         },
@@ -8534,6 +8762,120 @@ export async function saveStorefrontAddonAction(input: {
     return {
       ok: false,
       error: sanitizePortalActionError(error, "Failed to save storefront add-on"),
+    };
+  }
+}
+
+/** One-click Active / storefront visibility toggle (does not delete the add-on). */
+export async function setStorefrontAddonActiveFlagAction(input: {
+  addonSku: string;
+  isActive: boolean;
+  embedToken?: string | null;
+}): Promise<
+  { ok: true; addon: StorefrontAddonView } | { ok: false; error: string }
+> {
+  const session = await resolvePortalSession(input.embedToken);
+  if (!session) return { ok: false, error: "Unauthorized embed session." };
+  if (
+    !canEditCatalogMerchandising({
+      email: session.email,
+      role: session.ghl_role,
+      embedSession: isEmbedPrincipal(session),
+      partnerSession: isPartnerSession(session),
+    })
+  ) {
+    return { ok: false, error: "Forbidden: catalog merchandising edit denied." };
+  }
+
+  const addonSku = input.addonSku.trim().toUpperCase();
+  if (!addonSku) return { ok: false, error: "Add-On SKU is required." };
+  if (input.isActive && isRemovedStorefrontAddon(addonSku)) {
+    return {
+      ok: false,
+      error: `${addonSku} has been retired and cannot be reactivated.`,
+    };
+  }
+
+  try {
+    const db = getDb();
+    const [existing] = await db
+      .select()
+      .from(ecommerce_storefront_addons)
+      .where(eq(ecommerce_storefront_addons.addon_sku, addonSku))
+      .limit(1);
+    if (!existing) return { ok: false, error: `Unknown add-on ${addonSku}` };
+
+    const [saved] = await db
+      .update(ecommerce_storefront_addons)
+      .set({ is_active: Boolean(input.isActive), updated_at: new Date() })
+      .where(eq(ecommerce_storefront_addons.addon_sku, addonSku))
+      .returning();
+    if (!saved) return { ok: false, error: "Failed to update add-on Active flag." };
+
+    if (!input.isActive) {
+      const listings = await db
+        .select({
+          id: ecommerce_listings.id,
+          assignedAddons: ecommerce_listings.assigned_addons,
+        })
+        .from(ecommerce_listings)
+        .where(isNull(ecommerce_listings.archived_at));
+      for (const row of listings) {
+        const current = Array.isArray(row.assignedAddons) ? row.assignedAddons : [];
+        const next = current.map((e) =>
+          e.addonSku.trim().toUpperCase() === addonSku
+            ? { ...e, enabled: false }
+            : e,
+        );
+        if (JSON.stringify(current) === JSON.stringify(next)) continue;
+        await db
+          .update(ecommerce_listings)
+          .set({ assigned_addons: next, updated_at: new Date() })
+          .where(eq(ecommerce_listings.id, row.id));
+      }
+    }
+
+    try {
+      const { writePortalAuditEntry, resolvePortalActorLabel } = await import(
+        "@/server/ecommerce/portal-audit-log"
+      );
+      await writePortalAuditEntry({
+        actor: {
+          email: session.email,
+          label: resolvePortalActorLabel(session.email, session.name),
+        },
+        actionType: "storefront_addon_saved",
+        entityType: "addon",
+        entityId: addonSku,
+        entitySku: addonSku,
+        summary: input.isActive
+          ? `Activated storefront add-on ${addonSku}`
+          : `Deactivated storefront add-on ${addonSku} (hidden from Woo feed)`,
+        beforeState: {
+          storefront_addons: [
+            {
+              addon_sku: existing.addon_sku,
+              is_active: existing.is_active,
+              display_name: existing.display_name,
+            },
+          ],
+        },
+        afterState: {
+          addon_sku: saved.addon_sku,
+          is_active: saved.is_active,
+        },
+        undoable: true,
+      });
+    } catch {
+      // Audit must never block toggle
+    }
+
+    revalidatePath("/embed/admin/master-catalog");
+    return { ok: true, addon: toStorefrontAddonView(saved) };
+  } catch (error: unknown) {
+    return {
+      ok: false,
+      error: sanitizePortalActionError(error, "Failed to toggle add-on Active flag"),
     };
   }
 }

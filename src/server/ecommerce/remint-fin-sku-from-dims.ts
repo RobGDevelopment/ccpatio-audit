@@ -178,6 +178,7 @@ export async function remintFinSkuFromDims(input: {
       .set({
         global_sku: toSku,
         attributes: nextAttrs,
+        sync_to_woo: true,
         updated_at: new Date(),
         updated_by: input.actor.email ?? "portal-dim-remint",
         version: (existing.version ?? 0) + 1,
