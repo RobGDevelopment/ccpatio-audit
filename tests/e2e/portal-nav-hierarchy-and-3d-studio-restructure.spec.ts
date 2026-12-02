@@ -72,23 +72,29 @@ test.describe("portal nav hierarchy + 3D studio restructure", () => {
     );
     await expect(page.getByTestId("portal-panel-stack-health")).toBeVisible();
 
-    // 3D & Studio — SketchUp vs Swatches split
+    // 3D & Studio — Upload Studio Step 1 + Swatch Queue
     await page.getByTestId("workspace-view-studio3d").click();
     await expect(page.getByTestId("portal-pill-tabs").getByRole("tab")).toHaveCount(2);
     await expect(page.getByTestId("portal-tab-intake")).toHaveAttribute(
       "aria-selected",
       "true",
     );
-    await expect(page.getByTestId("cad-intake-studio")).toBeVisible();
+    await expect(page.getByTestId("studio-upload-shell")).toBeVisible();
+    await expect(page.getByTestId("studio-upload-type-selector")).toBeVisible();
+    await expect(page.getByTestId("studio-upload-empty")).toBeVisible();
+    await expect(page.getByTestId("cad-intake-studio")).toHaveCount(0);
     await expect(page.getByTestId("portal-panel-intake")).toHaveCount(0);
-    await expect(page.getByTestId("cad-optional-specs-toggle")).toBeVisible();
-    await expect(page.getByTestId("cad-upload-status-idle")).toBeVisible();
 
     await page.getByTestId("portal-tab-swatches-media").click();
     await expect(page.getByTestId("workspace-view-studio3d")).toHaveAttribute(
       "aria-selected",
       "true",
     );
+    await expect(page.getByTestId("studio-upload-type-swatch")).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    await expect(page.getByTestId("studio-panel-swatch")).toBeVisible();
     await expect(page.getByTestId("portal-panel-intake")).toBeVisible();
     await expect(page.getByTestId("cad-intake-studio")).toHaveCount(0);
 

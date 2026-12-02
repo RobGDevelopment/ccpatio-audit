@@ -44,7 +44,7 @@ test.describe("ecommerce handoff portal (default route)", () => {
     );
     await expect(page.getByTestId("portal-products-toolbar")).toBeVisible();
 
-    // 3D & Studio → SketchUp Upload & BOM
+    // 3D & Studio → Upload Studio (Step 1)
     await page.getByTestId("workspace-view-studio3d").click();
     await expect(page.getByTestId("workspace-view-studio3d")).toHaveAttribute(
       "aria-selected",
@@ -56,6 +56,7 @@ test.describe("ecommerce handoff portal (default route)", () => {
       "true",
     );
     await expect(page.getByTestId("portal-tab-swatches-media")).toBeVisible();
+    await expect(page.getByTestId("studio-upload-shell")).toBeVisible();
 
     // Certified Finishes (return to Catalog first)
     await page.getByTestId("workspace-view-catalog").click();

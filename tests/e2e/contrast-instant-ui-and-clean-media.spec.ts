@@ -56,6 +56,8 @@ test.describe("contrast-instant-ui-and-clean-media", () => {
     expect(darkPanels).toBe(0);
 
     // Products → Edit Details opens instantly (no Loading product…)
+    // Catalog sub-tabs are contextual — leave Sync & Health first.
+    await page.getByTestId("workspace-view-catalog").click();
     await page.getByTestId("portal-tab-products").click();
     const editBtn = page.getByRole("button", { name: /Edit Details/i }).first();
     if ((await editBtn.count()) === 0) {

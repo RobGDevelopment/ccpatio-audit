@@ -148,7 +148,7 @@ describe("intake-media-certification-studio", () => {
     expect(portal).toContain("portalSubTabsForWorkspace");
     expect(portal).toContain('tab === "swatches_media"');
     expect(portal).toContain("portal-panel-stack-health");
-    expect(portal).toMatch(/Swatches &amp; Media|Swatches & Media/);
+    expect(portal).toContain("StudioUploadShell");
     expect(portal).toMatch(/WooCommerce Sync/);
     expect(portal).toContain("portal-activity-log-btn");
     expect(portal).toContain("sync-sku-combobox");
@@ -158,6 +158,8 @@ describe("intake-media-certification-studio", () => {
     expect(helpers).toContain('testId: "portal-tab-swatches-media"');
     expect(helpers).toContain('testId: "portal-tab-needs-review"');
     expect(helpers).toContain('testId: "portal-tab-products"');
+    expect(helpers).toContain('label: "Upload Studio"');
+    expect(helpers).toContain('label: "Swatch Queue"');
 
     const studio = read(
       "src/app/embed/admin/master-catalog/ecommerce/IntakeMediaStudio.tsx",
@@ -180,9 +182,10 @@ describe("intake-media-certification-studio", () => {
     expect(studio).toContain("Invalid file type or empty");
     expect(studio).toContain("intake-glb-redirect-banner");
     expect(studio).toContain("Route to 3D Product Media");
-    expect(studio).toContain("intake-howto-toggle");
-    expect(studio).toContain("? How to Add");
-    expect(studio).toContain("intake-howto-cards");
+    // Phase E — inline How-to-Add removed; Guide lives in StudioGuideModal
+    expect(studio).not.toContain("intake-howto-toggle");
+    expect(studio).not.toContain("intake-howto-cards");
+    expect(studio).not.toContain("? How to Add");
     expect(studio).toContain("Pending Needs Crop");
     // Rejected chips must never be download anchors
     expect(studio).not.toMatch(/intake-upload-chip-invalid[\s\S]{0,400}<a[^>]+download/);

@@ -134,8 +134,8 @@ import type { FinishIntakeView } from "@/server/ecommerce/finish-intake";
 import { deriveStorefrontDisplayTitle } from "@/server/ecommerce/title-clean";
 import ShippingTaxjarConsole from "@/components/shipping/ShippingTaxjarConsole";
 import { DropButton, uploadEmbedAsset } from "./SwatchesFinishesDrawer";
-import IntakeMediaStudio from "./IntakeMediaStudio";
-import CadIntakeStudio from "./CadIntakeStudio";
+/** CadIntakeStudio mounts via StudioUploadShell Step 1 (product / addon / 3D model). */
+import StudioUploadShell from "./StudioUploadShell";
 import {
   HubWooRowSyncControls,
   Model3dCell,
@@ -1834,11 +1834,7 @@ export default function EcommerceCertificationPortal({
 
         {workspace === "orders" ? <OrdersFulfillmentWorkspace /> : null}
 
-        {workspace === "studio3d" && tab === "intake" ? (
-          <CadIntakeStudio onToast={onToast} />
-        ) : null}
-
-        {workspace === "studio3d" && tab === "swatches_media" ? (
+        {workspace === "studio3d" && (tab === "intake" || tab === "swatches_media") ? (
           <>
             {intakeError ? (
               <p
@@ -1853,7 +1849,10 @@ export default function EcommerceCertificationPortal({
                 <Loader2 className="h-3.5 w-3.5 animate-spin" /> Refreshing intake queue…
               </p>
             ) : null}
-            <IntakeMediaStudio
+            <StudioUploadShell
+              key={tab}
+              initialType={tab === "swatches_media" ? "swatch" : null}
+              onToast={onToast}
               initialItems={intakeItems}
               onRefresh={() => void refreshIntake()}
               productsNeedingMedia={productsNeedingMedia}
@@ -2091,7 +2090,7 @@ export default function EcommerceCertificationPortal({
                           onClick={() => goWorkspaceTab("studio3d", "swatches_media")}
                           className="inline-flex items-center gap-1 rounded-lg bg-slate-900 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-slate-800"
                         >
-                          {`+ Stage New ${group.title} in Swatches & Media →`}
+                          {`+ Stage New ${group.title} in 3D & Studio →`}
                         </button>
                       </div>
                     </div>

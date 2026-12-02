@@ -6,7 +6,6 @@ import {
   ChevronDown,
   ChevronUp,
   Crop,
-  HelpCircle,
   Loader2,
   RefreshCw,
   Save,
@@ -1885,70 +1884,6 @@ function ProductSavePanel({
   );
 }
 
-/* ───────────────────────── How to Add (ultra-minimalist) ───────────────────────── */
-
-function HowToAddToggle({
-  open,
-  onToggle,
-}: {
-  open: boolean;
-  onToggle: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      data-testid="intake-howto-toggle"
-      aria-expanded={open}
-      onClick={onToggle}
-      className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-white/80 px-2.5 py-1 text-[11px] font-medium text-slate-500 hover:border-slate-300 hover:text-slate-700"
-    >
-      <HelpCircle className="h-3 w-3" />
-      ? How to Add
-      {open ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
-    </button>
-  );
-}
-
-function HowToAddCards({ onDismiss }: { onDismiss: () => void }) {
-  return (
-    <div
-      className="relative grid gap-2 rounded-xl border border-slate-200 bg-slate-50/80 p-3 sm:grid-cols-3"
-      data-testid="intake-howto-cards"
-    >
-      <button
-        type="button"
-        data-testid="intake-howto-dismiss"
-        aria-label="Dismiss how to add"
-        onClick={onDismiss}
-        className="absolute right-2 top-2 inline-flex h-6 w-6 items-center justify-center rounded-full text-slate-400 hover:bg-white hover:text-slate-700"
-      >
-        <X className="h-3.5 w-3.5" />
-      </button>
-      <div className="rounded-lg bg-white px-3 py-2.5 shadow-sm" data-testid="intake-howto-swatch">
-        <p className="text-[11px] font-semibold text-slate-800">1. New Fabric / Swatch</p>
-        <p className="mt-1 text-[10px] leading-relaxed text-slate-600">
-          Upload a square .jpg / .png / .webp → Crop → Set Display Name &amp; Material Class (Fabric,
-          Dekton, Powder Coat) → Approve &amp; Promote to Certified.
-        </p>
-      </div>
-      <div className="rounded-lg bg-white px-3 py-2.5 shadow-sm" data-testid="intake-howto-sku">
-        <p className="text-[11px] font-semibold text-slate-800">2. New Furniture Product / SKU</p>
-        <p className="mt-1 text-[10px] leading-relaxed text-slate-600">
-          Mint the item in Katana MRP (or Products tab) → Run WooCommerce Sync to publish to the
-          storefront.
-        </p>
-      </div>
-      <div className="rounded-lg bg-white px-3 py-2.5 shadow-sm" data-testid="intake-howto-glb">
-        <p className="text-[11px] font-semibold text-slate-800">3. 3D Mesh (.glb)</p>
-        <p className="mt-1 text-[10px] leading-relaxed text-slate-600">
-          Use row <strong>Attach / Upload .GLB</strong>, Edit Details → 3D &amp; Gallery Studio, or
-          Batch .GLB Matcher (capability-gated) for filename → SKU preview before commit.
-        </p>
-      </div>
-    </div>
-  );
-}
-
 /* ───────────────────────── studio ───────────────────────── */
 
 export type IntakeMediaStudioProps = {
@@ -1968,6 +1903,13 @@ export type IntakeMediaStudioProps = {
    * Fail-closed: omit / false keeps the matcher locked until `batch_glb_auto_match` is on.
    */
   batchGlbAutoMatchEnabled?: boolean;
+  /**
+   * Phase E — inline How-to-Add cards removed; guide lives in StudioGuideModal.
+   * Kept for callers that previously toggled the banner (always treated as true now).
+   */
+  hideInlineGuide?: boolean;
+  /** When embedded under StudioUploadShell, tighten the header copy. */
+  compactHeader?: boolean;
 };
 
 const SPLIT_GRID =
@@ -1984,6 +1926,8 @@ export default function IntakeMediaStudio({
   miaResolutionCount = 0,
   certifiedPhotoshootCount = 27,
   batchGlbAutoMatchEnabled = false,
+  hideInlineGuide: _hideInlineGuide = true,
+  compactHeader = false,
 }: IntakeMediaStudioProps) {
   const { embedToken } = useEmbedSession();
   const [items, setItems] = useState<FinishIntakeView[]>(initialItems);
@@ -2002,9 +1946,8 @@ export default function IntakeMediaStudio({
   const [bust, setBust] = useState<Record<string, number>>({});
   const [banner, setBanner] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
-  const [uploadQueueCount, setUploadQueueCount] = useState(0);
-  const [howToForced, setHowToForced] = useState(false);
-  const [howToDismissed, setHowToDismissed] = useState(false);
+  const [, setUploadQueueCount] = useState(0);
+  void _hideInlineGuide;
 
   // Re-sync when the parent hands down a refreshed queue (adjust-state-during-render pattern).
   if (initialItems !== prevInitial) {
@@ -2019,9 +1962,6 @@ export default function IntakeMediaStudio({
   }, [toast]);
 
   const allPending = useMemo(() => items.filter((i) => i.status !== "certified"), [items]);
-  /** Auto-expand How to Add only when Pending Needs Crop is 0 and nothing is queued. */
-  const howToAutoOpen = allPending.length === 0 && uploadQueueCount === 0 && !howToDismissed;
-  const howToOpen = howToForced || howToAutoOpen;
   const photoshoot = useMemo(() => items.filter((i) => i.rawSourceFile != null), [items]);
   const recentCertified = useMemo(
     () =>
@@ -2134,39 +2074,21 @@ export default function IntakeMediaStudio({
   }));
 
   return (
-    <div className="mt-6 space-y-3" data-testid="portal-panel-intake">
+    <div className={compactHeader ? "space-y-3" : "mt-6 space-y-3"} data-testid="portal-panel-intake">
       <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0 flex-1 space-y-2" data-testid="intake-howto-guide">
+        <div className="min-w-0 flex-1 space-y-2" data-testid="intake-swatch-header">
           <div className="flex flex-wrap items-center gap-2">
             <h2 className="text-sm font-semibold uppercase tracking-wide text-slate-700">
               Swatch &amp; Media Studio
             </h2>
-            <HowToAddToggle
-              open={howToOpen}
-              onToggle={() => {
-                if (howToOpen) {
-                  setHowToForced(false);
-                  setHowToDismissed(true);
-                } else {
-                  setHowToDismissed(false);
-                  setHowToForced(true);
-                }
-              }}
-            />
           </div>
-          {howToOpen ? (
-            <HowToAddCards
-              onDismiss={() => {
-                setHowToForced(false);
-                setHowToDismissed(true);
-              }}
-            />
-          ) : null}
-          <p className="max-w-2xl text-xs text-slate-700">
-            Crop each studio photo to an exact 1:1 square, classify it, then Approve &amp; Promote —
-            SKU binding and cloud file naming happen on approval. Nothing reaches WooCommerce until
-            it is Certified.
-          </p>
+          {compactHeader ? null : (
+            <p className="max-w-2xl text-xs text-slate-700">
+              Crop each studio photo to an exact 1:1 square, classify it, then Approve &amp; Promote —
+              SKU binding and cloud file naming happen on approval. Nothing reaches WooCommerce until
+              it is Certified.
+            </p>
+          )}
           <p
             className="inline-flex rounded-full border border-emerald-300 bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-900"
             data-testid="intake-certified-roster-count"

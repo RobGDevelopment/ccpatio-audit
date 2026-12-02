@@ -300,7 +300,7 @@ export const OPS_WORKSPACE_VIEWS: readonly OpsWorkspaceViewDef[] = [
     id: "studio3d",
     label: "3D & Studio",
     testId: "workspace-view-studio3d",
-    description: "SketchUp Upload & BOM, plus Swatches & Media (separate sub-tabs).",
+    description: "Upload Studio (Step 1 type selector) and Swatch Queue.",
   },
   {
     id: "orders",
@@ -359,12 +359,12 @@ export function portalSubTabsForWorkspace(
       return [
         {
           id: "intake",
-          label: "SketchUp Upload & BOM",
+          label: "Upload Studio",
           testId: "portal-tab-intake",
         },
         {
           id: "swatches_media",
-          label: "Swatches & Media",
+          label: "Swatch Queue",
           testId: "portal-tab-swatches-media",
         },
       ];

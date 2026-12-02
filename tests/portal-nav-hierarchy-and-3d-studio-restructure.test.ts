@@ -46,8 +46,8 @@ describe("portal-nav-hierarchy-and-3d-studio-restructure", () => {
       "swatches_media",
     ]);
     expect(portalSubTabsForWorkspace("studio3d").map((t) => t.label)).toEqual([
-      "SketchUp Upload & BOM",
-      "Swatches & Media",
+      "Upload Studio",
+      "Swatch Queue",
     ]);
 
     expect(portalSubTabsForWorkspace("orders")).toEqual([]);
@@ -77,7 +77,7 @@ describe("portal-nav-hierarchy-and-3d-studio-restructure", () => {
     expect(empty.ctaLabel).toBe("Clear All Filters");
   });
 
-  it("portal goTab never mutates workspace; studio panels are split", () => {
+  it("portal goTab never mutates workspace; studio panels use Step 1 shell", () => {
     const portal = read(
       "src/app/embed/admin/master-catalog/ecommerce/EcommerceCertificationPortal.tsx",
     );
@@ -86,28 +86,16 @@ describe("portal-nav-hierarchy-and-3d-studio-restructure", () => {
     expect(portal).toMatch(
       /Contextual sub-tab click — never mutates the top workspace selector/,
     );
-    expect(portal).toContain('workspace === "studio3d" && tab === "intake"');
-    expect(portal).toContain('workspace === "studio3d" && tab === "swatches_media"');
+    expect(portal).toContain('tab === "intake" || tab === "swatches_media"');
+    expect(portal).toContain("StudioUploadShell");
     expect(portal).toContain('workspace === "sync" && tab === "stack_health"');
     expect(portal).toContain("portal-panel-stack-health");
     const helpers = read("src/server/ecommerce/two-tab-portal.ts");
     expect(helpers).toContain('testId: "portal-tab-swatches-media"');
     expect(helpers).toContain('testId: "portal-tab-stack-health"');
     expect(helpers).toContain('testId: "portal-tab-intake"');
-    // Split: SketchUp tab is Cad-only; Swatches tab hosts IntakeMediaStudio
-    expect(portal).toContain('workspace === "studio3d" && tab === "intake"');
-    expect(portal).toContain("<CadIntakeStudio");
-    expect(portal).toContain('workspace === "studio3d" && tab === "swatches_media"');
-    expect(portal).toContain("<IntakeMediaStudio");
-    const intakeIdx = portal.indexOf('workspace === "studio3d" && tab === "intake"');
-    const swatchIdx = portal.indexOf('workspace === "studio3d" && tab === "swatches_media"');
-    const cadIdx = portal.indexOf("<CadIntakeStudio");
-    const mediaIdx = portal.indexOf("<IntakeMediaStudio");
-    expect(intakeIdx).toBeGreaterThan(-1);
-    expect(swatchIdx).toBeGreaterThan(intakeIdx);
-    expect(cadIdx).toBeGreaterThan(intakeIdx);
-    expect(cadIdx).toBeLessThan(swatchIdx);
-    expect(mediaIdx).toBeGreaterThan(swatchIdx);
+    expect(helpers).toContain('label: "Upload Studio"');
+    expect(helpers).toContain('label: "Swatch Queue"');
   });
 
   it("CadIntakeStudio surfaces core naming + optional specs + upload status", () => {
@@ -129,8 +117,8 @@ describe("portal-nav-hierarchy-and-3d-studio-restructure", () => {
     const sop = read("docs/sop/OPS_WORKSPACE_VIEWS.md");
     expect(sop).toContain("Catalog");
     expect(sop).toContain("3D & Studio");
-    expect(sop).toContain("SketchUp Upload & BOM");
-    expect(sop).toContain("Swatches & Media");
+    expect(sop).toContain("Upload Studio");
+    expect(sop).toContain("Swatch Queue");
     expect(sop).toContain("Stack & Ledger Health");
     expect(sop).toContain("Clear All Filters");
     expect(sop).toContain("never changes the top workspace");

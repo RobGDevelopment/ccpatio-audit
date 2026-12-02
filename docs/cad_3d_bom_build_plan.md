@@ -76,6 +76,15 @@ Every phase and pull request in `C:\Workspace\ccpatio-audit` must uphold these r
 
 ---
 
+### Phase E — `adaptive-studio-redesign-and-build-plan`
+- **Step 1 Upload-Type Selector:** Unmistakable first choice — Swatch · New Product · New Add-On · 3D Model. Photos/Media folds into Swatch + New Product (no fifth card).
+- **Conditional Panels:** `StudioUploadShell` mounts only the matching studio (`IntakeMediaStudio` or `CadIntakeStudio` with locked kind / dropzone-first layout).
+- **Contextual Guide Modal:** Remove inline 3-card How-to-Add banner; `StudioGuideModal` presents short visual steps on demand.
+- **Hierarchy preserved:** Top workspace bar unchanged; studio3d sub-tabs labeled Upload Studio / Swatch Queue.
+- **Verification:** Vitest + Playwright for selector, conditional visibility, guide modal, no inline howto cards; `tsc`, `qa:schema-drift`, `qa:lifecycle`, QCA `CERTIFIED`.
+
+---
+
 ## 3. Mandatory Verification & Certification Gate Per Phase
 
 Before marking any phase `CERTIFIED`:

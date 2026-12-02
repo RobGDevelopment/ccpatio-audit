@@ -1,44 +1,56 @@
 {
-  "phase_id": "hub-no-code-connection-and-test-order-check",
+  "phase_id": "adaptive-studio-redesign-and-build-plan",
   "base_ref": "HEAD",
-  "blast_radius": 12,
+  "blast_radius": 19,
   "counts": {
-    "files": 12,
-    "tracked": 9,
-    "untracked": 3,
-    "insertions": 423,
-    "deletions": 57
+    "files": 19,
+    "tracked": 14,
+    "untracked": 5,
+    "insertions": 254,
+    "deletions": 219
   },
   "files": [
     {
       "status": "??",
-      "path": "src/server/ecommerce/hub-connection-test-order-check.ts",
+      "path": "src/app/embed/admin/master-catalog/ecommerce/StudioGuideModal.tsx",
       "insertions": 0,
       "deletions": 0
     },
     {
       "status": "??",
-      "path": "tests/e2e/hub-no-code-connection-and-test-order-check.spec.ts",
+      "path": "src/app/embed/admin/master-catalog/ecommerce/StudioUploadShell.tsx",
       "insertions": 0,
       "deletions": 0
     },
     {
       "status": "??",
-      "path": "tests/hub-no-code-connection-and-test-order-check.test.ts",
+      "path": "src/server/ecommerce/studio-upload-types.ts",
+      "insertions": 0,
+      "deletions": 0
+    },
+    {
+      "status": "??",
+      "path": "tests/adaptive-studio-redesign-and-build-plan.test.ts",
+      "insertions": 0,
+      "deletions": 0
+    },
+    {
+      "status": "??",
+      "path": "tests/e2e/adaptive-studio-redesign-and-build-plan.spec.ts",
       "insertions": 0,
       "deletions": 0
     },
     {
       "status": "M",
       "path": ".cursor/phase.lock",
-      "insertions": 11,
-      "deletions": 20
+      "insertions": 19,
+      "deletions": 12
     },
     {
       "status": "M",
       "path": "BUILD_PLAN.md",
-      "insertions": 17,
-      "deletions": 31
+      "insertions": 58,
+      "deletions": 18
     },
     {
       "status": "M",
@@ -48,46 +60,78 @@
     },
     {
       "status": "M",
-      "path": "docs/sop/OPS_WORKSPACE_VIEWS.md",
-      "insertions": 1,
-      "deletions": 1
-    },
-    {
-      "status": "M",
-      "path": "docs/sop/TEST_ORDER_PLAYBOOK.md",
-      "insertions": 13,
-      "deletions": 2
-    },
-    {
-      "status": "M",
-      "path": "src/app/embed/admin/master-catalog/actions.ts",
-      "insertions": 143,
-      "deletions": 0
-    },
-    {
-      "status": "M",
-      "path": "src/app/embed/admin/master-catalog/ecommerce/EcommerceCertificationPortal.tsx",
-      "insertions": 223,
-      "deletions": 0
-    },
-    {
-      "status": "M",
-      "path": "src/app/embed/admin/master-catalog/ecommerce/OrdersFulfillmentWorkspace.tsx",
+      "path": "docs/cad_3d_bom_build_plan.md",
       "insertions": 9,
       "deletions": 0
     },
     {
       "status": "M",
-      "path": "src/server/ecommerce/portal-audit-log.ts",
+      "path": "docs/sop/OPS_WORKSPACE_VIEWS.md",
+      "insertions": 13,
+      "deletions": 1
+    },
+    {
+      "status": "M",
+      "path": "src/app/embed/admin/master-catalog/ecommerce/CadIntakeStudio.tsx",
+      "insertions": 91,
+      "deletions": 45
+    },
+    {
+      "status": "M",
+      "path": "src/app/embed/admin/master-catalog/ecommerce/EcommerceCertificationPortal.tsx",
+      "insertions": 8,
+      "deletions": 9
+    },
+    {
+      "status": "M",
+      "path": "src/app/embed/admin/master-catalog/ecommerce/IntakeMediaStudio.tsx",
+      "insertions": 20,
+      "deletions": 98
+    },
+    {
+      "status": "M",
+      "path": "src/server/ecommerce/two-tab-portal.ts",
       "insertions": 3,
+      "deletions": 3
+    },
+    {
+      "status": "M",
+      "path": "tests/e2e/contrast-instant-ui-and-clean-media.spec.ts",
+      "insertions": 2,
       "deletions": 0
+    },
+    {
+      "status": "M",
+      "path": "tests/e2e/ecommerce-two-tab.spec.ts",
+      "insertions": 2,
+      "deletions": 1
+    },
+    {
+      "status": "M",
+      "path": "tests/e2e/portal-nav-hierarchy-and-3d-studio-restructure.spec.ts",
+      "insertions": 10,
+      "deletions": 4
+    },
+    {
+      "status": "M",
+      "path": "tests/intake-media-certification-studio.test.ts",
+      "insertions": 7,
+      "deletions": 4
+    },
+    {
+      "status": "M",
+      "path": "tests/portal-nav-hierarchy-and-3d-studio-restructure.test.ts",
+      "insertions": 9,
+      "deletions": 21
     }
   ],
   "untracked": [
-    "src/server/ecommerce/hub-connection-test-order-check.ts",
-    "tests/e2e/hub-no-code-connection-and-test-order-check.spec.ts",
-    "tests/hub-no-code-connection-and-test-order-check.test.ts"
+    "src/app/embed/admin/master-catalog/ecommerce/StudioGuideModal.tsx",
+    "src/app/embed/admin/master-catalog/ecommerce/StudioUploadShell.tsx",
+    "src/server/ecommerce/studio-upload-types.ts",
+    "tests/adaptive-studio-redesign-and-build-plan.test.ts",
+    "tests/e2e/adaptive-studio-redesign-and-build-plan.spec.ts"
   ],
-  "file_list_sha256": "392c5baa0dcaad900aa827d3945f001f8a7f827e11b652ce52bf5be9405af2dd",
+  "file_list_sha256": "3f5f0bfed4fb825f73a4784f33bae2aa6c5498a90865ef1010449f89430b1a57",
   "notes": ""
 }

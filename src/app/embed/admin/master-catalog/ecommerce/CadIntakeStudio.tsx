@@ -39,11 +39,22 @@ import {
 
 type Props = {
   onToast?: (msg: string, tone?: "ok" | "err") => void;
+  /** Step 1 shell can force FIN- vs ADDON- mode. */
+  initialAssetKind?: SketchUpAssetKind;
+  /** When true, hide the product/addon kind toggle (shell owns Step 1). */
+  lockAssetKind?: boolean;
+  /** `dropzone_first` puts the .dae/.glb dropzone above the filename helper. */
+  layout?: "standard" | "dropzone_first";
 };
 
-export default function CadIntakeStudio({ onToast }: Props) {
+export default function CadIntakeStudio({
+  onToast,
+  initialAssetKind = "product",
+  lockAssetKind = false,
+  layout = "standard",
+}: Props) {
   const { embedToken } = useEmbedSession();
-  const [assetKind, setAssetKind] = useState<SketchUpAssetKind>("product");
+  const [assetKind, setAssetKind] = useState<SketchUpAssetKind>(initialAssetKind);
   const [collection, setCollection] = useState("BRV");
   const [typeCode, setTypeCode] = useState("ARM-SOF");
   const [addonCat, setAddonCat] = useState("PIL");
@@ -97,6 +108,10 @@ export default function CadIntakeStudio({ onToast }: Props) {
   useEffect(() => {
     void refreshQueue();
   }, [refreshQueue]);
+
+  useEffect(() => {
+    setAssetKind(initialAssetKind);
+  }, [initialAssetKind]);
 
   async function copyFilename() {
     try {
@@ -237,20 +252,7 @@ export default function CadIntakeStudio({ onToast }: Props) {
     setBusy(false);
   }
 
-  return (
-    <div className="mt-6 space-y-6 px-5" data-testid="cad-intake-studio">
-      <header className="space-y-1">
-        <h2 className="text-base font-semibold text-slate-900">SketchUp Upload &amp; BOM</h2>
-        <p className="max-w-3xl text-xs text-slate-600">
-          Set Collection, Piece Type, and Width × Depth, drop the{" "}
-          <code className="rounded bg-slate-100 px-1">.dae</code> /{" "}
-          <code className="rounded bg-slate-100 px-1">.glb</code>, then approve
-          Visuals and Cut List / BOM independently. Hub prices are never changed by CAD
-          upload or approval.
-        </p>
-      </header>
-
-      {/* Filename Helper / Builder */}
+  const filenameHelper = (
       <section
         className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm"
         data-testid="cad-filename-helper"
@@ -258,36 +260,47 @@ export default function CadIntakeStudio({ onToast }: Props) {
         <h3 className="text-sm font-semibold text-slate-900">Filename Helper / Builder</h3>
         <p className="mt-1 text-[11px] text-slate-600">
           Core naming first — Collection → Piece Type → Width × Depth — then optional
-          build specs. Finish materials stay on Swatches &amp; Media; do not mix FAB/PWD/DKT
+          build specs. Finish materials stay on Swatch; do not mix FAB/PWD/DKT
           with ADDON- names.
         </p>
 
-        <div className="mt-3 flex flex-wrap gap-2" data-testid="cad-helper-kind-toggle">
-          <button
-            type="button"
-            data-testid="cad-helper-kind-product"
-            onClick={() => setAssetKind("product")}
-            className={`rounded-lg border px-3 py-1.5 text-[11px] font-semibold ${
-              assetKind === "product"
-                ? "border-slate-900 bg-slate-900 text-white"
-                : "border-slate-300 bg-white text-slate-700"
-            }`}
+        {lockAssetKind ? (
+          <p
+            className="mt-3 inline-flex rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-semibold text-slate-700"
+            data-testid="cad-helper-kind-locked"
           >
-            {FINISH_WORKFLOW_LABEL} · Finished good (FIN-)
-          </button>
-          <button
-            type="button"
-            data-testid="cad-helper-kind-addon"
-            onClick={() => setAssetKind("addon")}
-            className={`rounded-lg border px-3 py-1.5 text-[11px] font-semibold ${
-              assetKind === "addon"
-                ? "border-slate-900 bg-slate-900 text-white"
-                : "border-slate-300 bg-white text-slate-700"
-            }`}
-          >
-            {ADDON_WORKFLOW_LABEL} (ADDON-)
-          </button>
-        </div>
+            {assetKind === "addon"
+              ? `${ADDON_WORKFLOW_LABEL} (ADDON-)`
+              : `${FINISH_WORKFLOW_LABEL} · Finished good (FIN-)`}
+          </p>
+        ) : (
+          <div className="mt-3 flex flex-wrap gap-2" data-testid="cad-helper-kind-toggle">
+            <button
+              type="button"
+              data-testid="cad-helper-kind-product"
+              onClick={() => setAssetKind("product")}
+              className={`rounded-lg border px-3 py-1.5 text-[11px] font-semibold ${
+                assetKind === "product"
+                  ? "border-slate-900 bg-slate-900 text-white"
+                  : "border-slate-300 bg-white text-slate-700"
+              }`}
+            >
+              {FINISH_WORKFLOW_LABEL} · Finished good (FIN-)
+            </button>
+            <button
+              type="button"
+              data-testid="cad-helper-kind-addon"
+              onClick={() => setAssetKind("addon")}
+              className={`rounded-lg border px-3 py-1.5 text-[11px] font-semibold ${
+                assetKind === "addon"
+                  ? "border-slate-900 bg-slate-900 text-white"
+                  : "border-slate-300 bg-white text-slate-700"
+              }`}
+            >
+              {ADDON_WORKFLOW_LABEL} (ADDON-)
+            </button>
+          </div>
+        )}
 
         <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
           <label className="text-[11px] font-medium text-slate-700">
@@ -528,8 +541,9 @@ export default function CadIntakeStudio({ onToast }: Props) {
           )}
         </div>
       </section>
+  );
 
-      {/* Drag-and-drop uploader */}
+  const dropzone = (
       <section
         className="rounded-xl border border-dashed border-slate-300 bg-white p-6 text-center"
         data-testid="cad-dropzone"
@@ -548,7 +562,8 @@ export default function CadIntakeStudio({ onToast }: Props) {
           Drop SketchUp <code>.dae</code> or <code>.glb</code> here
         </p>
         <p className="mt-1 text-[11px] text-slate-600">
-          Filename must already match FIN-… or ADDON-… (use the helper above).
+          Filename must already match FIN-… or ADDON-… (use the helper
+          {layout === "dropzone_first" ? " below" : " above"}).
           Identical byte re-uploads are blocked; a changed model becomes the next
           revision (v2, v3…).
         </p>
@@ -610,8 +625,9 @@ export default function CadIntakeStudio({ onToast }: Props) {
           </div>
         ) : null}
       </section>
+  );
 
-      {/* Staged 3D & BOM Review */}
+  const reviewQueue = (
       <section
         className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm"
         data-testid="cad-staged-review-queue"
@@ -724,6 +740,36 @@ export default function CadIntakeStudio({ onToast }: Props) {
           </ul>
         )}
       </section>
+  );
+
+  return (
+    <div
+      className="space-y-6"
+      data-testid="cad-intake-studio"
+      data-layout={layout}
+    >
+      <header className="space-y-1">
+        <h2 className="text-base font-semibold text-slate-900">SketchUp Upload &amp; BOM</h2>
+        <p className="max-w-3xl text-xs text-slate-600">
+          {layout === "dropzone_first"
+            ? "Drop the .dae / .glb first when the filename is already correct, then confirm naming and approve Visuals and Cut List / BOM independently."
+            : "Set Collection, Piece Type, and Width × Depth, drop the .dae / .glb, then approve Visuals and Cut List / BOM independently."}{" "}
+          Hub prices are never changed by CAD upload or approval.
+        </p>
+      </header>
+
+      {layout === "dropzone_first" ? (
+        <>
+          {dropzone}
+          {filenameHelper}
+        </>
+      ) : (
+        <>
+          {filenameHelper}
+          {dropzone}
+        </>
+      )}
+      {reviewQueue}
     </div>
   );
 }

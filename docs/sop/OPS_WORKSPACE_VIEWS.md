@@ -13,9 +13,21 @@
 | Top workspace | Sub-tabs | Use it for | Do **not** use it for |
 | --- | --- | --- | --- |
 | **Catalog** | Products · Finishes & Add-Ons · Needs Review | Product curation, finishes, variation add/remove | Staging push, DLQ retry, shipping testers |
-| **3D & Studio** | SketchUp Upload & BOM · Swatches & Media | CAD filename minting / dual approval, swatch & media intake | Editing order fulfillment or QBO |
+| **3D & Studio** | Upload Studio · Swatch Queue | Step 1 upload-type selector (Swatch / New Product / New Add-On / 3D Model), CAD dual approval, swatch crop certify | Editing order fulfillment or QBO |
 | **Orders & Fulfillment** | *(none — dedicated shell)* | Opening **Live Orders** or **Order Desk** only | Changing products, prices, or swatches |
 | **Sync & Health** (System Tools) | WooCommerce Sync · Stack & Ledger Health | Woo probe, connection/webhook/SSOT check, tagged `TEST-SMOKE` dry-run, staging push, DLQ, stack lamps, GAAP seed | Daily product curation |
+
+---
+
+## 3D & Studio — Step 1
+
+1. Open **3D & Studio → Upload Studio**.
+2. Pick the item type: **Swatch · New Product · New Add-On · 3D Model**.
+3. Only the matching steps appear. Use **Guide** for a short visual modal (no inline How-to-Add cards).
+4. **Swatch Queue** pre-selects Swatch for mid-crop operators.
+5. Photos / Media folds into Swatch (finish tiles) and New Product (gallery / dims) — there is no fifth Step 1 card.
+
+Clicking a sub-tab never changes the top workspace.
 
 ---
 
