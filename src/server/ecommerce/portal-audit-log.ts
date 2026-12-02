@@ -413,7 +413,6 @@ async function restoreFinishAssets(before: Record<string, unknown>): Promise<voi
     for (const key of [
       "display_name",
       "texture_2k_url",
-      "swatch_url",
       "swatch_thumb_url",
       "texture_sha256",
       "quality_status",
@@ -421,6 +420,11 @@ async function restoreFinishAssets(before: Record<string, unknown>): Promise<voi
       "vendor_sku",
     ]) {
       if (key in row) patch[key] = row[key];
+    }
+    // `swatch_url` is an audit synonym (not a DB column). Restore into texture_2k_url
+    // when the before-state omitted texture_2k_url but recorded swatch_url.
+    if ("swatch_url" in row && !("texture_2k_url" in patch)) {
+      patch.texture_2k_url = row.swatch_url;
     }
     await db
       .update(ecommerce_finish_assets)

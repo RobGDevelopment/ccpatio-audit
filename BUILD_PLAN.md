@@ -1,29 +1,23 @@
-# BUILD PLAN — h1-h10-ux-and-intake-hardening
+# BUILD PLAN — swatch-update-tuning-and-failsafe-replace
 
 | Field | Value |
 | --- | --- |
-| Phase ID | `h1-h10-ux-and-intake-hardening` |
-| Status | **CERTIFIED** — H1–H10 + Mediums · `qa:lifecycle` exit 0 · QCA `CERTIFIED` |
+| Phase ID | `swatch-update-tuning-and-failsafe-replace` |
+| Status | **CERTIFIED** — right-panel Update Swatch Image · visual tune · fail-safe Are you sure? · stack-wide Hub/3D/Woo cache-bust · `qa:lifecycle` exit 0 · QCA `CERTIFIED` |
 | Binding truth | `docs/cad_3d_bom_build_plan.md` invariants + add-on isolation; `FINAL_INTEGRATION_ROADMAP.md` (supreme); `docs/MDM_MASTER_BLUEPRINT.md` where the roadmap is silent |
 | Stack ground truth | Next.js 16.3.2 · App Router · React 19.2.8 · Drizzle 0.45.2 · Supabase SSR · Inngest · Tailwind 4 (`PROJECT_STATE.md`) |
-| Current phase.lock | `h1-h10-ux-and-intake-hardening` — explicit `allowed_files` only; `base_ref` = `HEAD` |
-| Target test | `npx vitest run tests/h1-h10-ux-and-intake-hardening.test.ts` |
-| Expected blast radius | 22 |
+| Current phase.lock | `swatch-update-tuning-and-failsafe-replace` — explicit `allowed_files` only; `base_ref` = `HEAD` |
+| Target test | `npx vitest run tests/swatch-update-tuning-and-failsafe-replace.test.ts` |
+| Expected blast radius | 16 |
 
 ---
 
 ## Intent
 
-1. **H1** — PortalProductDrawer photo opens `StagedMediaReplacePanel`; mesh uploads honor `AbortSignal` + Cancel Upload.
-2. **H2** — Honest `.dae` staging: real bytes to `cad-models` when possible; never fake 100% “uploaded” for SHA-only.
-3. **H3** — Abortable CadIntake upload; Change type / tab unmount aborts and does not stage.
-4. **H4** — Product poster Confirm refreshes listings / thumb, not only `loadAssets()`.
-5. **H5** — Mesh attach audit contract (undoable restore **or** explicit not-undoable copy).
-6. **H6/H7** — First-upload undo clears URLs; `quality_status` snapshotted + restored.
-7. **H8** — TEST ORDER badge ≠ fake factory kill-switch; Path B Katana/QBO manufacturing gated when marker present (HMAC/SKU/floors still run).
-8. **H9** — CadIntake helper defaults ≠ canary `FIN-BRV-ARM-SOF-72X34`.
-9. **H10** — Optional Specs wired into stage payload (and/or clearly scoped) — no dead binding controls.
-10. **Mediums** — lightbox clear, queue kind scope, Approve Visuals without glb blocked, remove `phase2`, product-kind label, MSRP floor asserts, dead Save, mode badges, delete `MediaUploadZone`.
+1. **Right-panel Update Swatch Image** — FinishRow / DarkFinishRow / lightbox entry beside SKU, finish name, thumb/2K status; choose disk file **or** load existing raw/source for tuning.
+2. **Visual fine-tuning** — Current Live vs New Tuned + tile/repeat; 1:1 crop; rotate/level; brightness/contrast/saturation/warmth/clarity; canvas bake; Reset + Cancel/Discard with AbortSignal.
+3. **Fail-safe confirmation** — Are you sure? Current vs Final Tuned + stack-wide Hub SSOT / 3D / Woo cache-bust summary; Yes, Replace Everywhere or Go Back; Retry / Keep Current on failure; double-submit lock.
+4. **Audit undo** — `media_uploaded` with `swatch_url` + `swatch_thumb_url` before/after; restore maps `swatch_url` safely.
 
 ---
 
@@ -33,7 +27,6 @@
 - No silent flips of `DOWNSTREAM_MUTATIONS` / `WOO_LEDGER_MODE` / `QBO_LEDGER_MODE` / `CLOVER_LEDGER_MODE` / GHL e-com sync
 - Hub SSOT floors (`FIN-BRV-ARM-SOF-72X34` @ `$2,880` / `$3,875`) unchanged
 - CAD/3D/BOM remains a toggleable add-on (nullable core FKs)
-- Out of scope: multi-slot gallery editor, showroom `ImageUploadModal`, full staged `.glb`/`.usdz` Current-vs-New rewrite
 
 ---
 

@@ -28,7 +28,8 @@ describe("swatch-and-image-replace-with-cancel-and-error-clarity", () => {
     expect(panel).toContain('"finish_swatch" | "product_3d"');
     expect(panel).toContain("confirmLockRef");
     expect(panel).toContain("Cancel / Keep Current");
-    expect(panel).toContain("Confirm Replace");
+    expect(panel).toContain("Review & Confirm");
+    expect(panel).toContain("Yes, Replace Everywhere");
   });
 
   it("uploadEmbedAsset / putWithProgress accept AbortSignal and abort XHR cleanly", () => {

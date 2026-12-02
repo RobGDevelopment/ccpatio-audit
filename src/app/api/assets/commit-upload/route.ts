@@ -128,25 +128,37 @@ export async function POST(request: Request) {
         );
         // First-upload before-state must still encode "no prior URL" so undo clears fields
         // instead of no-opping on an empty finish_assets array.
-        const beforeAsset = prevAsset ?? {
-          sku: subject.sku,
-          display_name: null,
-          texture_2k_url: null,
-          swatch_thumb_url: null,
-          texture_sha256: null,
-          quality_status: null,
-        };
+        const beforeThumb = prevAsset?.swatch_thumb_url ?? null;
+        const beforeTexture = prevAsset?.texture_2k_url ?? null;
+        const beforeAsset = prevAsset
+          ? {
+              ...prevAsset,
+              // Audit synonym for undo — maps back to texture_2k_url / thumb in restoreFinishAssets.
+              swatch_url: beforeTexture ?? beforeThumb,
+            }
+          : {
+              sku: subject.sku,
+              display_name: null,
+              texture_2k_url: null,
+              swatch_thumb_url: null,
+              swatch_url: null,
+              texture_sha256: null,
+              quality_status: null,
+            };
+        const afterTexture =
+          column === "texture_2k_url"
+            ? publicUrl
+            : (row.texture_2k_url ?? beforeTexture ?? null);
+        const afterThumb =
+          column === "swatch_thumb_url"
+            ? publicUrl
+            : (row.swatch_thumb_url ?? beforeThumb ?? null);
         const afterAsset = {
           sku: subject.sku,
           display_name: row.display_name ?? beforeAsset.display_name ?? null,
-          texture_2k_url:
-            column === "texture_2k_url"
-              ? publicUrl
-              : (row.texture_2k_url ?? beforeAsset.texture_2k_url ?? null),
-          swatch_thumb_url:
-            column === "swatch_thumb_url"
-              ? publicUrl
-              : (row.swatch_thumb_url ?? beforeAsset.swatch_thumb_url ?? null),
+          texture_2k_url: afterTexture,
+          swatch_thumb_url: afterThumb,
+          swatch_url: afterTexture ?? afterThumb,
           texture_sha256: sha256Hex ?? beforeAsset.texture_sha256 ?? null,
           quality_status: verified
             ? ("photoshoot_verified" as const)
@@ -161,9 +173,25 @@ export async function POST(request: Request) {
           entityType: "finish",
           entityId: subject.sku,
           entitySku: subject.sku,
-          summary: `Replaced finish ${target.slot} for ${subject.sku}`,
-          beforeState: { finish_assets: [beforeAsset] },
-          afterState: { finish_assets: [afterAsset] },
+          summary: `Replaced finish ${target.slot} for ${subject.sku} (Hub + studio; Woo cache-bust ready)`,
+          beforeState: {
+            finish_assets: [beforeAsset],
+            propagation: {
+              hub_ssot: true,
+              showroom_revalidated: verified,
+              woo_cache_bust_ready: true,
+              ledger_mode_flips: false,
+            },
+          },
+          afterState: {
+            finish_assets: [afterAsset],
+            propagation: {
+              hub_ssot: true,
+              showroom_revalidated: verified,
+              woo_cache_bust_ready: true,
+              ledger_mode_flips: false,
+            },
+          },
           undoable: true,
         });
         auditRow = written?.id ? { id: written.id } : "written";

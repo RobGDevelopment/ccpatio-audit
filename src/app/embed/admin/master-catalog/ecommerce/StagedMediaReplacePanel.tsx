@@ -1,22 +1,42 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AlertTriangle, Loader2, Replace, UploadCloud, X } from "lucide-react";
+import {
+  AlertTriangle,
+  Grid3X3,
+  Loader2,
+  Replace,
+  RotateCw,
+  UploadCloud,
+  X,
+} from "lucide-react";
 import {
   clampCropBox,
   defaultCenteredCrop,
   MIN_CROP_SIDE_PX,
   type CropBox,
 } from "@/lib/intake-crop-math";
+import {
+  applyTuneToImageData,
+  bakeOutputMime,
+  DEFAULT_SWATCH_TUNE,
+  hasSwatchTuneAdjustments,
+  isSupportedSwatchImageFile,
+  nextRotation90,
+  normalizeSwatchTune,
+  resetSwatchTune,
+  SWATCH_IMAGE_ACCEPT,
+  swatchReplacePropagationSummary,
+  swatchTuneCssFilter,
+  totalRotationDeg,
+  type SwatchTuneAdjustments,
+} from "@/lib/swatch-visual-tune";
 import IntakeCropOverlay from "./IntakeCropOverlay";
 import { uploadEmbedAsset, type StudioUploadSlot } from "./SwatchesFinishesDrawer";
 
-const IMAGE_ACCEPT = "image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp";
-const SUPPORTED_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
-const SUPPORTED_EXT = /\.(jpe?g|png|webp)$/i;
-
 export type StagedMediaReplaceSlot = "thumb" | "texture_2k" | "poster";
 export type StagedMediaReplaceKind = "finish_swatch" | "product_3d";
+export type StagedReplaceStep = "stage" | "tune" | "confirm";
 
 export type StagedMediaReplacePanelProps = {
   open: boolean;
@@ -27,6 +47,11 @@ export type StagedMediaReplacePanelProps = {
   currentUrl: string | null;
   /** Optional secondary current asset (finish thumb when replacing texture, etc.). */
   currentThumbUrl?: string | null;
+  /**
+   * Existing raw/source swatch image (or best available live asset) the operator can
+   * load for re-crop / visual tuning without picking a new disk file.
+   */
+  sourceUrl?: string | null;
   currentMeta?: {
     filename?: string | null;
     sha256?: string | null;
@@ -36,6 +61,8 @@ export type StagedMediaReplacePanelProps = {
   embedToken: string | null;
   /** When opened from a DropButton that already picked a file. */
   initialFile?: File | null;
+  /** Open directly into tune after loading sourceUrl (Update Swatch Image). */
+  preferLoadExisting?: boolean;
   wooSku?: string | null;
   onClose: () => void;
   onSuccess: (result: { publicUrl: string; slot: StagedMediaReplaceSlot }) => void;
@@ -46,12 +73,6 @@ function isAbortError(error: unknown): boolean {
     (error instanceof DOMException && error.name === "AbortError") ||
     (error instanceof Error && error.name === "AbortError")
   );
-}
-
-function isSupportedImageFile(file: File): boolean {
-  if (!file.size || file.size <= 0) return false;
-  if (SUPPORTED_TYPES.has(file.type)) return true;
-  return SUPPORTED_EXT.test(file.name);
 }
 
 function classifyStageError(error: string): string {
@@ -75,47 +96,125 @@ function classifyStageError(error: string): string {
   return `${error}. Your current image was kept.`;
 }
 
-async function cropSourceToFile(
-  imageUrl: string,
-  crop: CropBox,
-  filename: string,
-): Promise<File> {
-  const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+async function loadImageElement(imageUrl: string): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
     const el = new Image();
     el.onload = () => resolve(el);
-    el.onerror = () => reject(new Error("Could not decode staged image for crop"));
-    // Object URLs are same-origin; only remote URLs need CORS.
+    el.onerror = () => reject(new Error("Could not decode staged image"));
     if (!imageUrl.startsWith("blob:") && !imageUrl.startsWith("data:")) {
       el.crossOrigin = "anonymous";
     }
     el.src = imageUrl;
   });
-  const side = Math.max(1, Math.floor(crop.cropSidePx));
-  const canvas = document.createElement("canvas");
-  canvas.width = side;
-  canvas.height = side;
-  const ctx = canvas.getContext("2d");
-  if (!ctx) throw new Error("Canvas unavailable for crop");
-  ctx.drawImage(
-    img,
-    Math.floor(crop.cropX),
-    Math.floor(crop.cropY),
-    side,
-    side,
-    0,
-    0,
-    side,
-    side,
-  );
+}
+
+/**
+ * Bake crop + rotation + visual tune into a clean File (no UI chrome).
+ */
+async function bakeTunedSwatchFile(opts: {
+  imageUrl: string;
+  crop: CropBox | null;
+  needsSquareCrop: boolean;
+  tune: SwatchTuneAdjustments;
+  filename: string;
+  sourceType?: string;
+}): Promise<File> {
+  const img = await loadImageElement(opts.imageUrl);
+  const tune = normalizeSwatchTune(opts.tune);
+  const rotation = totalRotationDeg(tune);
+  const crop = opts.needsSquareCrop && opts.crop ? opts.crop : null;
+  const side = crop ? Math.max(1, Math.floor(crop.cropSidePx)) : Math.max(img.naturalWidth, 1);
+  const outW = crop ? side : img.naturalWidth;
+  const outH = crop ? side : img.naturalHeight;
+
+  // Draw source (optionally cropped) onto a working canvas, then rotate into final.
+  const srcCanvas = document.createElement("canvas");
+  srcCanvas.width = outW;
+  srcCanvas.height = outH;
+  const srcCtx = srcCanvas.getContext("2d");
+  if (!srcCtx) throw new Error("Canvas unavailable for tune bake");
+
+  if (crop) {
+    srcCtx.drawImage(
+      img,
+      Math.floor(crop.cropX),
+      Math.floor(crop.cropY),
+      side,
+      side,
+      0,
+      0,
+      side,
+      side,
+    );
+  } else {
+    srcCtx.drawImage(img, 0, 0);
+  }
+
+  if (hasSwatchTuneAdjustments({ ...tune, rotation90: 0, fineAngleDeg: 0 })) {
+    const raw = srcCtx.getImageData(0, 0, outW, outH);
+    const tuned = applyTuneToImageData(raw, {
+      ...tune,
+      rotation90: 0,
+      fineAngleDeg: 0,
+    });
+    raw.data.set(tuned.data);
+    srcCtx.putImageData(raw, 0, 0);
+  }
+
+  let finalCanvas = srcCanvas;
+  if (rotation !== 0) {
+    const rad = (rotation * Math.PI) / 180;
+    const cos = Math.abs(Math.cos(rad));
+    const sin = Math.abs(Math.sin(rad));
+    const rw = Math.max(1, Math.round(outW * cos + outH * sin));
+    const rh = Math.max(1, Math.round(outW * sin + outH * cos));
+    const rotCanvas = document.createElement("canvas");
+    rotCanvas.width = opts.needsSquareCrop ? Math.max(rw, rh) : rw;
+    rotCanvas.height = opts.needsSquareCrop ? Math.max(rw, rh) : rh;
+    const rotCtx = rotCanvas.getContext("2d");
+    if (!rotCtx) throw new Error("Canvas unavailable for rotation");
+    rotCtx.translate(rotCanvas.width / 2, rotCanvas.height / 2);
+    rotCtx.rotate(rad);
+    rotCtx.drawImage(srcCanvas, -outW / 2, -outH / 2);
+    if (opts.needsSquareCrop) {
+      // Re-center square crop of rotated result.
+      const sq = Math.min(rotCanvas.width, rotCanvas.height);
+      const sqCanvas = document.createElement("canvas");
+      sqCanvas.width = sq;
+      sqCanvas.height = sq;
+      const sqCtx = sqCanvas.getContext("2d");
+      if (!sqCtx) throw new Error("Canvas unavailable for square rotate");
+      const ox = Math.floor((rotCanvas.width - sq) / 2);
+      const oy = Math.floor((rotCanvas.height - sq) / 2);
+      sqCtx.drawImage(rotCanvas, ox, oy, sq, sq, 0, 0, sq, sq);
+      finalCanvas = sqCanvas;
+    } else {
+      finalCanvas = rotCanvas;
+    }
+  }
+
+  const { mime, ext, quality } = bakeOutputMime(opts.filename, opts.sourceType);
   const blob = await new Promise<Blob>((resolve, reject) => {
-    canvas.toBlob(
-      (b) => (b ? resolve(b) : reject(new Error("Crop encode failed"))),
-      "image/jpeg",
-      0.92,
+    finalCanvas.toBlob(
+      (b) => (b ? resolve(b) : reject(new Error("Tune encode failed"))),
+      mime,
+      quality,
     );
   });
-  const base = filename.replace(/\.[^.]+$/, "") || "replacement";
-  return new File([blob], `${base}-crop.jpg`, { type: "image/jpeg" });
+  const base = opts.filename.replace(/\.[^.]+$/, "") || "replacement";
+  return new File([blob], `${base}-tuned.${ext}`, { type: mime });
+}
+
+async function fetchUrlAsFile(url: string, fallbackName: string): Promise<File> {
+  const res = await fetch(url, { credentials: "omit", mode: "cors" });
+  if (!res.ok) throw new Error(`Could not load existing swatch image (HTTP ${res.status})`);
+  const blob = await res.blob();
+  if (!blob.size) throw new Error("Existing swatch image was empty");
+  const type = blob.type || "image/jpeg";
+  const ext =
+    type.includes("png") ? "png" : type.includes("webp") ? "webp" : "jpg";
+  const name = fallbackName.replace(/\.[^.]+$/, "") || "existing-swatch";
+  return new File([blob], `${name}.${ext}`, { type });
 }
 
 function slotLabel(slot: StagedMediaReplaceSlot, kind: StagedMediaReplaceKind): string {
@@ -125,8 +224,9 @@ function slotLabel(slot: StagedMediaReplaceSlot, kind: StagedMediaReplaceKind): 
 }
 
 /**
- * Staged Current vs New media replace — crop (finish), Cancel/Discard, Retry / Keep Current,
- * abortable upload. Never fire-and-forget; live assets stay untouched until Confirm succeeds.
+ * Staged Current vs New media replace — crop + visual tune (finish), fail-safe
+ * "Are you sure?" confirmation, Cancel/Discard, Retry / Keep Current, abortable upload.
+ * Live assets stay untouched until Yes, Replace Everywhere succeeds.
  */
 export default function StagedMediaReplacePanel({
   open,
@@ -135,25 +235,40 @@ export default function StagedMediaReplacePanel({
   kind,
   currentUrl,
   currentThumbUrl = null,
+  sourceUrl = null,
   currentMeta,
   embedToken,
   initialFile = null,
+  preferLoadExisting = false,
   wooSku = null,
   onClose,
   onSuccess,
 }: StagedMediaReplacePanelProps) {
   const needsSquareCrop = kind === "finish_swatch" && (slot === "thumb" || slot === "texture_2k");
+  const enableVisualTune = kind === "finish_swatch";
+  const [step, setStep] = useState<StagedReplaceStep>("stage");
   const [stagedFile, setStagedFile] = useState<File | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [natural, setNatural] = useState<{ w: number; h: number } | null>(null);
   const [crop, setCrop] = useState<CropBox | null>(null);
+  const [tune, setTune] = useState<SwatchTuneAdjustments>(DEFAULT_SWATCH_TUNE);
+  const [previewMode, setPreviewMode] = useState<"fit" | "tile">("fit");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState<number | null>(null);
+  const [loadingExisting, setLoadingExisting] = useState(false);
+  const [confirmPreviewUrl, setConfirmPreviewUrl] = useState<string | null>(null);
+  /** Baked upload candidate — separate from staged source so Go Back keeps original tune state. */
+  const [uploadCandidate, setUploadCandidate] = useState<File | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const previewUrlRef = useRef<string | null>(null);
+  const confirmPreviewRef = useRef<string | null>(null);
   const confirmLockRef = useRef(false);
+  const openedWithFileRef = useRef(false);
+
+  const existingSource =
+    sourceUrl || currentUrl || currentThumbUrl || null;
 
   const revokePreview = useCallback(() => {
     if (previewUrlRef.current) {
@@ -163,19 +278,34 @@ export default function StagedMediaReplacePanel({
     setPreviewUrl(null);
   }, []);
 
+  const revokeConfirmPreview = useCallback(() => {
+    if (confirmPreviewRef.current) {
+      URL.revokeObjectURL(confirmPreviewRef.current);
+      confirmPreviewRef.current = null;
+    }
+    setConfirmPreviewUrl(null);
+  }, []);
+
   const resetStaged = useCallback(() => {
     abortRef.current?.abort();
     abortRef.current = null;
     revokePreview();
+    revokeConfirmPreview();
     setStagedFile(null);
     setNatural(null);
     setCrop(null);
+    setTune(resetSwatchTune());
+    setPreviewMode("fit");
     setError(null);
     setBusy(false);
     setProgress(null);
+    setLoadingExisting(false);
+    setUploadCandidate(null);
+    setStep("stage");
     confirmLockRef.current = false;
+    openedWithFileRef.current = false;
     if (inputRef.current) inputRef.current.value = "";
-  }, [revokePreview]);
+  }, [revokeConfirmPreview, revokePreview]);
 
   const discardAndClose = useCallback(() => {
     resetStaged();
@@ -185,7 +315,7 @@ export default function StagedMediaReplacePanel({
   const stageFile = useCallback(
     (file: File) => {
       setError(null);
-      if (!isSupportedImageFile(file)) {
+      if (!isSupportedSwatchImageFile(file)) {
         setError(
           "Unsupported or empty image file. Use JPEG, PNG, or WebP. Your current image was kept.",
         );
@@ -193,31 +323,74 @@ export default function StagedMediaReplacePanel({
         revokePreview();
         setNatural(null);
         setCrop(null);
+        setStep("stage");
         return;
       }
       revokePreview();
+      revokeConfirmPreview();
       const url = URL.createObjectURL(file);
       previewUrlRef.current = url;
       setPreviewUrl(url);
       setStagedFile(file);
+      setUploadCandidate(null);
       setNatural(null);
       setCrop(null);
+      setTune(resetSwatchTune());
+      setStep(enableVisualTune ? "tune" : "stage");
     },
-    [revokePreview],
+    [enableVisualTune, revokeConfirmPreview, revokePreview],
   );
+
+  const loadExistingSource = useCallback(async () => {
+    if (!existingSource || busy || loadingExisting) return;
+    setLoadingExisting(true);
+    setError(null);
+    try {
+      const name =
+        currentMeta?.filename?.split(/[/\\]/).pop() ||
+        `${sku}-existing-swatch.jpg`;
+      const file = await fetchUrlAsFile(existingSource, name);
+      stageFile(file);
+    } catch (err: unknown) {
+      setError(
+        classifyStageError(
+          err instanceof Error ? err.message : "Could not load existing swatch image",
+        ),
+      );
+    } finally {
+      setLoadingExisting(false);
+    }
+  }, [busy, currentMeta?.filename, existingSource, loadingExisting, sku, stageFile]);
 
   useEffect(() => {
     if (!open) {
       resetStaged();
       return;
     }
-    if (initialFile) stageFile(initialFile);
-  }, [open, initialFile, resetStaged, stageFile]);
+    if (initialFile) {
+      openedWithFileRef.current = true;
+      stageFile(initialFile);
+      return;
+    }
+    if (preferLoadExisting && existingSource && !openedWithFileRef.current) {
+      openedWithFileRef.current = true;
+      void loadExistingSource();
+    }
+  }, [
+    open,
+    initialFile,
+    preferLoadExisting,
+    existingSource,
+    resetStaged,
+    stageFile,
+    loadExistingSource,
+  ]);
 
   useEffect(() => {
     return () => {
       abortRef.current?.abort();
       if (previewUrlRef.current) URL.revokeObjectURL(previewUrlRef.current);
+      if (confirmPreviewRef.current) URL.revokeObjectURL(confirmPreviewRef.current);
     };
   }, []);
 
@@ -241,15 +414,70 @@ export default function StagedMediaReplacePanel({
     return true;
   }, [needsSquareCrop, natural, crop]);
 
-  const canConfirm =
+  const canAdvanceToConfirm =
     Boolean(stagedFile) &&
     !busy &&
+    !loadingExisting &&
     !error?.toLowerCase().includes("unsupported") &&
     cropValid &&
     (!needsSquareCrop || (natural != null && crop != null));
 
-  async function confirmReplace() {
-    if (!canConfirm || !stagedFile || confirmLockRef.current) return;
+  const canConfirmReplace =
+    canAdvanceToConfirm && step === "confirm" && !confirmLockRef.current;
+
+  const propagationLines = useMemo(
+    () => swatchReplacePropagationSummary({ sku, slot, kind }),
+    [sku, slot, kind],
+  );
+
+  const cssFilter = enableVisualTune ? swatchTuneCssFilter(tune) : "none";
+  const rotDeg = enableVisualTune ? totalRotationDeg(tune) : 0;
+
+  async function prepareConfirmStep() {
+    if (!canAdvanceToConfirm || !stagedFile || !previewUrl) return;
+    setBusy(true);
+    setError(null);
+    try {
+      let safeCrop = crop;
+      if (needsSquareCrop) {
+        if (!natural || !crop) {
+          setError(`Crop must be at least ${MIN_CROP_SIDE_PX}px on each side.`);
+          setBusy(false);
+          return;
+        }
+        safeCrop = clampCropBox(crop, natural.w, natural.h);
+        if (safeCrop.cropSidePx < MIN_CROP_SIDE_PX) {
+          setError(`Crop must be at least ${MIN_CROP_SIDE_PX}px on each side.`);
+          setBusy(false);
+          return;
+        }
+      }
+      const baked = await bakeTunedSwatchFile({
+        imageUrl: previewUrl,
+        crop: safeCrop,
+        needsSquareCrop,
+        tune: enableVisualTune ? tune : DEFAULT_SWATCH_TUNE,
+        filename: stagedFile.name,
+        sourceType: stagedFile.type,
+      });
+      revokeConfirmPreview();
+      const url = URL.createObjectURL(baked);
+      confirmPreviewRef.current = url;
+      setConfirmPreviewUrl(url);
+      setUploadCandidate(baked);
+      setStep("confirm");
+    } catch (err: unknown) {
+      setError(
+        classifyStageError(err instanceof Error ? err.message : "Could not bake tuned preview"),
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function confirmReplaceEverywhere() {
+    const fileToUpload = uploadCandidate || stagedFile;
+    if (step !== "confirm" || !fileToUpload || confirmLockRef.current || busy) return;
     confirmLockRef.current = true;
     setBusy(true);
     setProgress(0);
@@ -257,23 +485,6 @@ export default function StagedMediaReplacePanel({
     const ac = new AbortController();
     abortRef.current = ac;
     try {
-      let fileToUpload = stagedFile;
-      if (needsSquareCrop) {
-        if (!previewUrl || !crop || !natural) {
-          setError(`Crop must be at least ${MIN_CROP_SIDE_PX}px on each side.`);
-          setBusy(false);
-          confirmLockRef.current = false;
-          return;
-        }
-        const safe = clampCropBox(crop, natural.w, natural.h);
-        if (safe.cropSidePx < MIN_CROP_SIDE_PX) {
-          setError(`Crop must be at least ${MIN_CROP_SIDE_PX}px on each side.`);
-          setBusy(false);
-          confirmLockRef.current = false;
-          return;
-        }
-        fileToUpload = await cropSourceToFile(previewUrl, safe, stagedFile.name);
-      }
       if (ac.signal.aborted) throw new DOMException("Aborted", "AbortError");
       const res = await uploadEmbedAsset({
         embedToken,
@@ -303,7 +514,6 @@ export default function StagedMediaReplacePanel({
       onClose();
     } catch (err: unknown) {
       if (isAbortError(err)) {
-        // Cancel / Discard mid-upload — silent; live assets untouched.
         setBusy(false);
         setProgress(null);
         confirmLockRef.current = false;
@@ -322,13 +532,20 @@ export default function StagedMediaReplacePanel({
 
   function retryUpload() {
     setError(null);
-    void confirmReplace();
+    if (step === "confirm") {
+      void confirmReplaceEverywhere();
+      return;
+    }
+    void prepareConfirmStep();
   }
 
   if (!open) return null;
 
   const currentDisplayUrl = currentUrl || currentThumbUrl;
-  const title = `Replace ${slotLabel(slot, kind)} · ${sku}`;
+  const title =
+    step === "confirm"
+      ? `Are you sure? Replace ${slotLabel(slot, kind)} · ${sku}`
+      : `Update Swatch Image · ${slotLabel(slot, kind)} · ${sku}`;
 
   return (
     <div
@@ -336,17 +553,20 @@ export default function StagedMediaReplacePanel({
       data-slot={slot}
       data-kind={kind}
       data-sku={sku}
+      data-step={step}
       className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-900/50 p-3 backdrop-blur-sm"
       role="dialog"
       aria-modal="true"
       aria-label={title}
     >
-      <div className="flex max-h-[calc(100dvh-1.5rem)] w-full max-w-4xl flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-2xl">
+      <div className="flex max-h-[calc(100dvh-1.5rem)] w-full max-w-5xl flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-2xl">
         <header className="flex shrink-0 items-center justify-between gap-2 border-b border-slate-200 bg-slate-50 px-3 py-2">
           <div className="min-w-0">
             <h2 className="truncate text-sm font-semibold text-slate-900">{title}</h2>
             <p className="text-[10px] text-slate-600">
-              Current vs New — Confirm commits; Cancel / Discard leaves live assets unchanged.
+              {step === "confirm"
+                ? "Fail-safe confirmation — Yes replaces Hub / 3D / Woo-linked assets; Go Back keeps live images."
+                : "Current vs Tuned — Confirm only after Are you sure?; Cancel / Discard leaves live assets unchanged."}
             </p>
           </div>
           <button
@@ -361,140 +581,373 @@ export default function StagedMediaReplacePanel({
           </button>
         </header>
 
-        <div className="grid min-h-0 flex-1 gap-3 overflow-auto p-3 md:grid-cols-2">
-          <section
-            data-testid="staged-replace-current"
-            className="flex flex-col gap-2 rounded-lg border border-slate-200 bg-slate-50 p-3"
-          >
-            <h3 className="text-[11px] font-semibold uppercase tracking-wide text-slate-700">
-              Current Image
-            </h3>
-            {currentDisplayUrl ? (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img
-                src={currentDisplayUrl}
-                alt={`Current ${sku}`}
-                className={`w-full rounded-md border border-slate-200 bg-white object-contain ${
-                  needsSquareCrop ? "aspect-square" : "max-h-72"
-                }`}
-              />
-            ) : (
-              <div
-                data-testid="staged-replace-current-empty"
-                className="flex aspect-square items-center justify-center rounded-md border border-dashed border-slate-300 bg-white text-xs text-slate-600"
-              >
-                No prior image — Confirm will set the first asset.
-              </div>
-            )}
-            <dl className="space-y-1 text-[11px] text-slate-700">
-              <div>
-                <dt className="font-semibold text-slate-500">SKU</dt>
-                <dd className="font-mono">{sku}</dd>
-              </div>
-              {currentMeta?.displayName ? (
-                <div>
-                  <dt className="font-semibold text-slate-500">Name</dt>
-                  <dd>{currentMeta.displayName}</dd>
-                </div>
-              ) : null}
-              {currentMeta?.filename ? (
-                <div>
-                  <dt className="font-semibold text-slate-500">File</dt>
-                  <dd className="break-all">{currentMeta.filename}</dd>
-                </div>
-              ) : null}
-              {currentMeta?.sha256 ? (
-                <div>
-                  <dt className="font-semibold text-slate-500">SHA-256</dt>
-                  <dd className="font-mono">{currentMeta.sha256.slice(0, 12)}…</dd>
-                </div>
-              ) : null}
-            </dl>
-          </section>
-
-          <section
-            data-testid="staged-replace-new"
-            className="flex flex-col gap-2 rounded-lg border border-slate-200 bg-white p-3"
-          >
-            <h3 className="text-[11px] font-semibold uppercase tracking-wide text-slate-700">
-              New Replacement Preview
-            </h3>
-            {!stagedFile || !previewUrl ? (
-              <button
-                type="button"
-                data-testid="staged-replace-choose-file"
-                disabled={busy}
-                onClick={() => inputRef.current?.click()}
-                className="flex aspect-square flex-col items-center justify-center gap-2 rounded-md border-2 border-dashed border-slate-300 bg-slate-50 text-xs font-semibold text-slate-700 hover:border-amber-400 hover:bg-amber-50 disabled:opacity-50"
-              >
-                <UploadCloud className="h-5 w-5" />
-                Choose JPEG / PNG / WebP
-              </button>
-            ) : needsSquareCrop ? (
-              <div className="flex max-h-[360px] justify-center overflow-auto">
-                <IntakeCropOverlay
-                  imageUrl={previewUrl}
-                  alt={`New ${sku}`}
-                  sourceWidth={natural?.w ?? null}
-                  sourceHeight={natural?.h ?? null}
-                  crop={
-                    crop ??
-                    (natural ? defaultCenteredCrop(natural.w, natural.h) : null)
-                  }
-                  onChange={handleCropChange}
-                  onNaturalSize={(w, h) => {
-                    setNatural((prev) => (prev?.w === w && prev?.h === h ? prev : { w, h }));
-                    setCrop((prev) => prev ?? defaultCenteredCrop(w, h));
-                  }}
-                  disabled={busy}
+        {step === "confirm" ? (
+          <div className="grid min-h-0 flex-1 gap-3 overflow-auto p-3 md:grid-cols-2">
+            <section
+              data-testid="staged-replace-confirm-current"
+              className="flex flex-col gap-2 rounded-lg border border-slate-200 bg-slate-50 p-3"
+            >
+              <h3 className="text-[11px] font-semibold uppercase tracking-wide text-slate-700">
+                Current Image
+              </h3>
+              {currentDisplayUrl ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img
+                  src={currentDisplayUrl}
+                  alt={`Current ${sku}`}
+                  className={`w-full rounded-md border border-slate-200 bg-white object-contain ${
+                    needsSquareCrop ? "aspect-square" : "max-h-72"
+                  }`}
                 />
+              ) : (
+                <div className="flex aspect-square items-center justify-center rounded-md border border-dashed border-slate-300 bg-white text-xs text-slate-600">
+                  No prior image — Replace will set the first asset.
+                </div>
+              )}
+            </section>
+            <section
+              data-testid="staged-replace-confirm-final"
+              className="flex flex-col gap-2 rounded-lg border border-amber-300 bg-amber-50/40 p-3"
+            >
+              <h3 className="text-[11px] font-semibold uppercase tracking-wide text-amber-950">
+                Final Tuned Image
+              </h3>
+              {confirmPreviewUrl ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img
+                  src={confirmPreviewUrl}
+                  alt={`Final tuned ${sku}`}
+                  className={`w-full rounded-md border border-amber-200 bg-white object-contain ${
+                    needsSquareCrop ? "aspect-square" : "max-h-72"
+                  }`}
+                />
+              ) : (
+                <div className="flex aspect-square items-center justify-center text-xs text-slate-600">
+                  Preparing final preview…
+                </div>
+              )}
+            </section>
+            <section
+              data-testid="staged-replace-propagation"
+              className="md:col-span-2 rounded-lg border border-slate-200 bg-white p-3"
+            >
+              <h3 className="text-[11px] font-semibold uppercase tracking-wide text-slate-700">
+                Stack-wide update · {sku}
+                {currentMeta?.displayName ? ` · ${currentMeta.displayName}` : ""}
+              </h3>
+              <ul className="mt-2 list-disc space-y-1 pl-5 text-[12px] text-slate-800">
+                {propagationLines.map((line) => (
+                  <li key={line}>{line}</li>
+                ))}
+              </ul>
+              <p className="mt-2 text-[11px] text-slate-600">
+                Are you sure? This writes Hub SSOT finish/swatch fields and revalidates studio
+                previews. Woo picks up cache-busted URLs without flipping ledger or mutation modes.
+              </p>
+            </section>
+          </div>
+        ) : (
+          <div className="grid min-h-0 flex-1 gap-3 overflow-auto p-3 lg:grid-cols-[1fr_1.2fr]">
+            <section
+              data-testid="staged-replace-current"
+              className="flex flex-col gap-2 rounded-lg border border-slate-200 bg-slate-50 p-3"
+            >
+              <h3 className="text-[11px] font-semibold uppercase tracking-wide text-slate-700">
+                Current Live Swatch
+              </h3>
+              {currentDisplayUrl ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img
+                  src={currentDisplayUrl}
+                  alt={`Current ${sku}`}
+                  className={`w-full rounded-md border border-slate-200 bg-white object-contain ${
+                    needsSquareCrop ? "aspect-square" : "max-h-72"
+                  }`}
+                />
+              ) : (
+                <div
+                  data-testid="staged-replace-current-empty"
+                  className="flex aspect-square items-center justify-center rounded-md border border-dashed border-slate-300 bg-white text-xs text-slate-600"
+                >
+                  No prior image — Confirm will set the first asset.
+                </div>
+              )}
+              <dl className="space-y-1 text-[11px] text-slate-700">
+                <div>
+                  <dt className="font-semibold text-slate-500">SKU</dt>
+                  <dd className="font-mono">{sku}</dd>
+                </div>
+                {currentMeta?.displayName ? (
+                  <div>
+                    <dt className="font-semibold text-slate-500">Finish</dt>
+                    <dd>{currentMeta.displayName}</dd>
+                  </div>
+                ) : null}
+                <div>
+                  <dt className="font-semibold text-slate-500">Assets</dt>
+                  <dd className="text-[10px]">
+                    Thumb: {currentThumbUrl || currentUrl ? "yes" : "missing"} · 2K:{" "}
+                    {slot === "texture_2k" && currentUrl
+                      ? "yes"
+                      : currentUrl && slot !== "thumb"
+                        ? "yes"
+                        : "—"}
+                  </dd>
+                </div>
+                {currentMeta?.filename ? (
+                  <div>
+                    <dt className="font-semibold text-slate-500">File</dt>
+                    <dd className="break-all">{currentMeta.filename}</dd>
+                  </div>
+                ) : null}
+                {currentMeta?.sha256 ? (
+                  <div>
+                    <dt className="font-semibold text-slate-500">SHA-256</dt>
+                    <dd className="font-mono">{currentMeta.sha256.slice(0, 12)}…</dd>
+                  </div>
+                ) : null}
+              </dl>
+            </section>
+
+            <section
+              data-testid="staged-replace-new"
+              className="flex flex-col gap-2 rounded-lg border border-slate-200 bg-white p-3"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-[11px] font-semibold uppercase tracking-wide text-slate-700">
+                  New Tuned Preview
+                </h3>
+                {stagedFile && needsSquareCrop ? (
+                  <div
+                    className="inline-flex rounded-md border border-slate-200 bg-slate-50 p-0.5"
+                    data-testid="staged-replace-preview-mode"
+                  >
+                    <button
+                      type="button"
+                      data-testid="staged-replace-preview-fit"
+                      disabled={busy}
+                      onClick={() => setPreviewMode("fit")}
+                      className={`rounded px-2 py-0.5 text-[10px] font-semibold ${
+                        previewMode === "fit"
+                          ? "bg-slate-900 text-white"
+                          : "text-slate-700 hover:bg-slate-100"
+                      }`}
+                    >
+                      1:1 Crop
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="staged-replace-preview-tile"
+                      disabled={busy}
+                      onClick={() => setPreviewMode("tile")}
+                      className={`inline-flex items-center gap-1 rounded px-2 py-0.5 text-[10px] font-semibold ${
+                        previewMode === "tile"
+                          ? "bg-slate-900 text-white"
+                          : "text-slate-700 hover:bg-slate-100"
+                      }`}
+                    >
+                      <Grid3X3 className="h-3 w-3" /> Tile / Repeat
+                    </button>
+                  </div>
+                ) : null}
               </div>
-            ) : (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img
-                src={previewUrl}
-                alt={`New ${sku}`}
-                className="max-h-72 w-full rounded-md border border-slate-200 object-contain"
+
+              {!stagedFile || !previewUrl ? (
+                <div className="flex flex-col gap-2">
+                  <button
+                    type="button"
+                    data-testid="staged-replace-choose-file"
+                    disabled={busy || loadingExisting}
+                    onClick={() => inputRef.current?.click()}
+                    className="flex aspect-[4/3] flex-col items-center justify-center gap-2 rounded-md border-2 border-dashed border-slate-300 bg-slate-50 text-xs font-semibold text-slate-700 hover:border-amber-400 hover:bg-amber-50 disabled:opacity-50"
+                  >
+                    <UploadCloud className="h-5 w-5" />
+                    Choose JPEG / PNG / WebP from disk
+                  </button>
+                  {existingSource ? (
+                    <button
+                      type="button"
+                      data-testid="staged-replace-load-existing"
+                      disabled={busy || loadingExisting}
+                      onClick={() => void loadExistingSource()}
+                      className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-50"
+                    >
+                      {loadingExisting ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : null}
+                      Load existing raw / source swatch for tuning
+                    </button>
+                  ) : null}
+                </div>
+              ) : previewMode === "tile" && needsSquareCrop ? (
+                <div
+                  data-testid="staged-replace-tile-preview"
+                  className="aspect-square w-full overflow-hidden rounded-md border border-slate-200"
+                  style={{
+                    backgroundImage: `url(${previewUrl})`,
+                    backgroundSize: "33.333% 33.333%",
+                    backgroundRepeat: "repeat",
+                    filter: cssFilter,
+                    transform: rotDeg ? `rotate(${rotDeg}deg) scale(1.15)` : undefined,
+                  }}
+                  role="img"
+                  aria-label={`Tile repeat preview for ${sku}`}
+                />
+              ) : needsSquareCrop ? (
+                <div
+                  className="flex max-h-[360px] justify-center overflow-auto"
+                  style={{ filter: cssFilter }}
+                >
+                  <div style={{ transform: rotDeg ? `rotate(${rotDeg}deg)` : undefined }}>
+                    <IntakeCropOverlay
+                      imageUrl={previewUrl}
+                      alt={`New ${sku}`}
+                      sourceWidth={natural?.w ?? null}
+                      sourceHeight={natural?.h ?? null}
+                      crop={
+                        crop ??
+                        (natural ? defaultCenteredCrop(natural.w, natural.h) : null)
+                      }
+                      onChange={handleCropChange}
+                      onNaturalSize={(w, h) => {
+                        setNatural((prev) =>
+                          prev?.w === w && prev?.h === h ? prev : { w, h },
+                        );
+                        setCrop((prev) => prev ?? defaultCenteredCrop(w, h));
+                      }}
+                      disabled={busy}
+                    />
+                  </div>
+                </div>
+              ) : (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img
+                  src={previewUrl}
+                  alt={`New ${sku}`}
+                  className="max-h-72 w-full rounded-md border border-slate-200 object-contain"
+                  style={{
+                    filter: cssFilter,
+                    transform: rotDeg ? `rotate(${rotDeg}deg)` : undefined,
+                  }}
+                />
+              )}
+
+              {stagedFile ? (
+                <p className="text-[11px] text-slate-600" data-testid="staged-replace-file-meta">
+                  {stagedFile.name} · {(stagedFile.size / 1024).toFixed(1)} KB
+                  {natural ? ` · ${natural.w}×${natural.h}px` : ""}
+                </p>
+              ) : null}
+              {needsSquareCrop && crop && natural ? (
+                <p
+                  className="font-mono text-[10px] text-slate-600"
+                  data-testid="staged-replace-crop-readout"
+                >
+                  crop x {crop.cropX} · y {crop.cropY} · side {crop.cropSidePx}px
+                  {crop.cropSidePx < MIN_CROP_SIDE_PX
+                    ? ` · below min ${MIN_CROP_SIDE_PX}px`
+                    : ""}
+                </p>
+              ) : null}
+
+              {enableVisualTune && stagedFile ? (
+                <div
+                  data-testid="staged-replace-tune-controls"
+                  className="space-y-2 rounded-lg border border-slate-100 bg-slate-50 p-2"
+                >
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      data-testid="staged-replace-rotate-90"
+                      disabled={busy}
+                      onClick={() =>
+                        setTune((t) => ({
+                          ...t,
+                          rotation90: nextRotation90(t.rotation90),
+                        }))
+                      }
+                      className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2 py-1 text-[11px] font-semibold text-slate-800 hover:bg-slate-100 disabled:opacity-50"
+                    >
+                      <RotateCw className="h-3 w-3" /> Rotate 90°
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="staged-replace-reset-tune"
+                      disabled={busy}
+                      onClick={() => {
+                        setTune(resetSwatchTune());
+                        if (natural) setCrop(defaultCenteredCrop(natural.w, natural.h));
+                      }}
+                      className="rounded-md border border-slate-300 bg-white px-2 py-1 text-[11px] font-semibold text-slate-800 hover:bg-slate-100 disabled:opacity-50"
+                    >
+                      Reset Adjustments
+                    </button>
+                  </div>
+                  {(
+                    [
+                      ["fineAngleDeg", "Level (°)", -15, 15, 0.1],
+                      ["brightness", "Brightness", -100, 100, 1],
+                      ["contrast", "Contrast", -100, 100, 1],
+                      ["saturation", "Saturation", -100, 100, 1],
+                      ["warmth", "Warmth / WB", -100, 100, 1],
+                      ["clarity", "Texture clarity", 0, 100, 1],
+                    ] as const
+                  ).map(([key, label, min, max, stepSize]) => (
+                    <label
+                      key={key}
+                      className="grid grid-cols-[7rem_1fr_2.5rem] items-center gap-2 text-[10px] font-semibold uppercase tracking-wide text-slate-500"
+                    >
+                      {label}
+                      <input
+                        type="range"
+                        min={min}
+                        max={max}
+                        step={stepSize}
+                        value={tune[key]}
+                        data-testid={`staged-replace-tune-${key}`}
+                        disabled={busy}
+                        onChange={(e) =>
+                          setTune((t) =>
+                            normalizeSwatchTune({
+                              ...t,
+                              [key]: Number(e.target.value),
+                            }),
+                          )
+                        }
+                      />
+                      <span className="font-mono text-[10px] normal-case text-slate-700">
+                        {tune[key]}
+                      </span>
+                    </label>
+                  ))}
+                </div>
+              ) : null}
+
+              {stagedFile ? (
+                <button
+                  type="button"
+                  data-testid="staged-replace-change-file"
+                  disabled={busy}
+                  onClick={() => inputRef.current?.click()}
+                  className="self-start text-[11px] font-semibold text-slate-700 underline hover:text-slate-900 disabled:opacity-50"
+                >
+                  Choose different file
+                </button>
+              ) : null}
+              <input
+                ref={inputRef}
+                type="file"
+                accept={SWATCH_IMAGE_ACCEPT}
+                className="hidden"
+                data-testid="staged-replace-file-input"
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  if (file) stageFile(file);
+                }}
               />
-            )}
-            {stagedFile ? (
-              <p className="text-[11px] text-slate-600" data-testid="staged-replace-file-meta">
-                {stagedFile.name} · {(stagedFile.size / 1024).toFixed(1)} KB
-                {natural ? ` · ${natural.w}×${natural.h}px` : ""}
-              </p>
-            ) : null}
-            {needsSquareCrop && crop && natural ? (
-              <p className="font-mono text-[10px] text-slate-600" data-testid="staged-replace-crop-readout">
-                crop x {crop.cropX} · y {crop.cropY} · side {crop.cropSidePx}px
-                {crop.cropSidePx < MIN_CROP_SIDE_PX
-                  ? ` · below min ${MIN_CROP_SIDE_PX}px`
-                  : ""}
-              </p>
-            ) : null}
-            {stagedFile ? (
-              <button
-                type="button"
-                data-testid="staged-replace-change-file"
-                disabled={busy}
-                onClick={() => inputRef.current?.click()}
-                className="self-start text-[11px] font-semibold text-slate-700 underline hover:text-slate-900 disabled:opacity-50"
-              >
-                Choose different file
-              </button>
-            ) : null}
-            <input
-              ref={inputRef}
-              type="file"
-              accept={IMAGE_ACCEPT}
-              className="hidden"
-              data-testid="staged-replace-file-input"
-              onChange={(e) => {
-                const file = e.target.files?.[0];
-                if (file) stageFile(file);
-              }}
-            />
-          </section>
-        </div>
+            </section>
+          </div>
+        )}
 
         {error ? (
           <div
@@ -530,14 +983,30 @@ export default function StagedMediaReplacePanel({
         ) : null}
 
         <footer className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-slate-200 bg-slate-50 px-3 py-2">
-          <button
-            type="button"
-            data-testid="staged-replace-discard"
-            onClick={discardAndClose}
-            className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50"
-          >
-            {busy ? "Cancel Upload" : "Cancel / Discard"}
-          </button>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              data-testid="staged-replace-discard"
+              onClick={discardAndClose}
+              className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50"
+            >
+              {busy ? "Cancel Upload" : "Cancel / Discard"}
+            </button>
+            {step === "confirm" ? (
+              <button
+                type="button"
+                data-testid="staged-replace-go-back"
+                disabled={busy}
+                onClick={() => {
+                  setError(null);
+                  setStep(enableVisualTune ? "tune" : "stage");
+                }}
+                className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-40"
+              >
+                Go Back
+              </button>
+            ) : null}
+          </div>
           <div className="flex items-center gap-2">
             {busy && progress != null ? (
               <span
@@ -547,20 +1016,42 @@ export default function StagedMediaReplacePanel({
                 Uploading {progress}%
               </span>
             ) : null}
-            <button
-              type="button"
-              data-testid="staged-replace-confirm"
-              disabled={!canConfirm}
-              onClick={() => void confirmReplace()}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-40"
-            >
-              {busy ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              ) : (
-                <Replace className="h-3.5 w-3.5" />
-              )}
-              {busy ? "Replacing…" : "Confirm Replace"}
-            </button>
+            {step === "confirm" ? (
+              <button
+                type="button"
+                data-testid="staged-replace-confirm-everywhere"
+                disabled={
+                  !canConfirmReplace ||
+                  busy ||
+                  !confirmPreviewUrl ||
+                  !(uploadCandidate || stagedFile)
+                }
+                onClick={() => void confirmReplaceEverywhere()}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-amber-700 px-3 py-2 text-xs font-semibold text-white hover:bg-amber-800 disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                {busy ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Replace className="h-3.5 w-3.5" />
+                )}
+                {busy ? "Replacing…" : "Yes, Replace Everywhere"}
+              </button>
+            ) : (
+              <button
+                type="button"
+                data-testid="staged-replace-confirm"
+                disabled={!canAdvanceToConfirm || busy}
+                onClick={() => void prepareConfirmStep()}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                {busy ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Replace className="h-3.5 w-3.5" />
+                )}
+                {busy ? "Preparing…" : "Review & Confirm…"}
+              </button>
+            )}
           </div>
         </footer>
       </div>

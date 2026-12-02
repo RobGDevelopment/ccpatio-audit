@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AlertTriangle, CheckCircle2, Lock, Loader2, Minus, Plus, Save, UploadCloud, X } from "lucide-react";
+import { AlertTriangle, CheckCircle2, Lock, Loader2, Minus, Plus, Replace, Save, UploadCloud, X } from "lucide-react";
 import { useEmbedSession } from "@/components/embed/EmbedSessionProvider";
 import { EMBED_TOKEN_HEADER } from "@/lib/embed-auth";
 import { PHASE1_ADDON_ACF_KEYS } from "@/server/ecommerce/phase1-portal";
@@ -326,6 +326,7 @@ function FinishRow({
   onToast,
   onRemove,
   onRequestReplace,
+  onUpdateSwatchImage,
 }: {
   asset: FinishAssetView;
   embedToken: string | null;
@@ -333,6 +334,8 @@ function FinishRow({
   onToast: (msg: string) => void;
   onRemove: (sku: string) => void;
   onRequestReplace: (slot: "thumb" | "texture_2k", file: File) => void;
+  /** Opens Update Swatch Image tuner without requiring a disk pick first. */
+  onUpdateSwatchImage?: (slot: "thumb" | "texture_2k") => void;
 }) {
   const [draft, setDraft] = useState<CalDraft>(() => draftFromAsset(asset));
   const [displayName, setDisplayName] = useState(asset.displayName);
@@ -446,23 +449,44 @@ function FinishRow({
             />
           </label>
         </div>
-        <div className="grid w-64 shrink-0 grid-cols-2 gap-1.5">
-          <DropButton
-            label="UI Swatch"
-            accept={IMAGE_ACCEPT}
-            busy={false}
+        <div className="flex w-64 shrink-0 flex-col gap-1.5">
+          <button
+            type="button"
+            data-testid={`update-swatch-image-${asset.sku}`}
             disabled={saving}
-            onFile={(f) => onRequestReplace("thumb", f)}
-            testId={`upload-thumb-${asset.sku}`}
-          />
-          <DropButton
-            label="3D Texture 2048px"
-            accept={IMAGE_ACCEPT}
-            busy={false}
-            disabled={saving}
-            onFile={(f) => onRequestReplace("texture_2k", f)}
-            testId={`upload-texture-${asset.sku}`}
-          />
+            onClick={() =>
+              onUpdateSwatchImage?.(
+                asset.texture2kUrl || asset.swatchThumbUrl ? "texture_2k" : "thumb",
+              )
+            }
+            className="inline-flex items-center justify-center gap-1 rounded-lg border border-amber-300 bg-amber-50 px-2 py-1.5 text-[11px] font-semibold text-amber-950 hover:bg-amber-100 disabled:opacity-50"
+            title="Update swatch image with visual tuning + fail-safe confirm"
+          >
+            <Replace className="h-3 w-3" />
+            Update Swatch Image
+          </button>
+          <div className="grid grid-cols-2 gap-1.5">
+            <DropButton
+              label="UI Swatch"
+              accept={IMAGE_ACCEPT}
+              busy={false}
+              disabled={saving}
+              onFile={(f) => onRequestReplace("thumb", f)}
+              testId={`upload-thumb-${asset.sku}`}
+            />
+            <DropButton
+              label="3D Texture 2048px"
+              accept={IMAGE_ACCEPT}
+              busy={false}
+              disabled={saving}
+              onFile={(f) => onRequestReplace("texture_2k", f)}
+              testId={`upload-texture-${asset.sku}`}
+            />
+          </div>
+          <p className="text-[9px] leading-snug text-slate-500">
+            Thumb {asset.swatchThumbUrl ? "✓" : "—"} · 2K {asset.texture2kUrl ? "✓" : "—"} ·{" "}
+            {asset.displayName}
+          </p>
         </div>
       </div>
       <div className="mt-2 flex flex-wrap items-end gap-2 border-t border-slate-100 pt-2">
@@ -516,10 +540,12 @@ export default function SwatchesFinishesDrawer({
     slot: "thumb" | "texture_2k";
     currentUrl: string | null;
     currentThumbUrl: string | null;
+    sourceUrl: string | null;
     displayName: string;
     filename: string | null;
     sha256: string | null;
-    initialFile: File;
+    initialFile: File | null;
+    preferLoadExisting: boolean;
   } | null>(null);
 
   const load = useCallback(async () => {
@@ -707,10 +733,29 @@ export default function SwatchesFinishesDrawer({
                           currentUrl:
                             slot === "thumb" ? a.swatchThumbUrl : a.texture2kUrl,
                           currentThumbUrl: a.swatchThumbUrl,
+                          sourceUrl: a.texture2kUrl || a.swatchThumbUrl,
                           displayName: a.displayName,
                           filename: a.sourceFilename ?? null,
                           sha256: a.textureSha256 ?? null,
                           initialFile: file,
+                          preferLoadExisting: false,
+                        });
+                      }}
+                      onUpdateSwatchImage={(slot) => {
+                        setStagedReplace({
+                          sku: a.sku,
+                          slot,
+                          currentUrl:
+                            slot === "thumb" ? a.swatchThumbUrl : a.texture2kUrl,
+                          currentThumbUrl: a.swatchThumbUrl,
+                          sourceUrl: a.texture2kUrl || a.swatchThumbUrl,
+                          displayName: a.displayName,
+                          filename: a.sourceFilename ?? null,
+                          sha256: a.textureSha256 ?? null,
+                          initialFile: null,
+                          preferLoadExisting: Boolean(
+                            a.texture2kUrl || a.swatchThumbUrl,
+                          ),
                         });
                       }}
                     />
@@ -729,6 +774,8 @@ export default function SwatchesFinishesDrawer({
           kind="finish_swatch"
           currentUrl={stagedReplace.currentUrl}
           currentThumbUrl={stagedReplace.currentThumbUrl}
+          sourceUrl={stagedReplace.sourceUrl}
+          preferLoadExisting={stagedReplace.preferLoadExisting}
           currentMeta={{
             displayName: stagedReplace.displayName,
             filename: stagedReplace.filename,
@@ -741,7 +788,7 @@ export default function SwatchesFinishesDrawer({
             onToast?.(
               `${stagedReplace.sku}: ${
                 stagedReplace.slot === "thumb" ? "UI swatch" : "3D texture"
-              } uploaded`,
+              } replaced everywhere`,
             );
             setStagedReplace(null);
             void load();

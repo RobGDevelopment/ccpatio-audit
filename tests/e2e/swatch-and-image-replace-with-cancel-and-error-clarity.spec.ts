@@ -148,6 +148,11 @@ test.describe("swatch-and-image-replace-with-cancel-and-error-clarity", () => {
     await expect(confirm).toBeEnabled({ timeout: 15_000 });
     await confirm.click();
 
+    // Fail-safe Are you sure? step — upload only starts on Yes, Replace Everywhere.
+    const everywhere = page.getByTestId("staged-replace-confirm-everywhere");
+    await expect(everywhere).toBeVisible({ timeout: 20_000 });
+    await everywhere.click();
+
     const errorBanner = page.getByTestId("staged-replace-error");
     await expect(errorBanner).toBeVisible({ timeout: 20_000 });
     await expect(page.getByTestId("staged-replace-retry")).toBeVisible();

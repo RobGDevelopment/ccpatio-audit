@@ -349,12 +349,12 @@ export default function FullResImageLightbox({
                 type="button"
                 data-testid="lightbox-replace"
                 onClick={() => onReplace(isProductPhoto ? "poster" : "texture_2k")}
-                className="flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-800 transition hover:bg-slate-50"
+                className="flex items-center gap-1.5 rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-medium text-amber-950 transition hover:bg-amber-100"
               >
                 <Replace size={13} />{" "}
                 {isProductPhoto
                   ? "↑ Replace Product Photo"
-                  : "↑ Replace Swatch / 2048px Image"}
+                  : "Update Swatch Image"}
               </button>
             ) : null}
           </aside>

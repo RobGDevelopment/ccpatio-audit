@@ -1659,6 +1659,16 @@ function FinishStudioDetail({
                 ? "Re-Crop & Update Certified Swatch"
                 : "Apply Crop"}
           </button>
+          {certified ? (
+            <span
+              data-testid="intake-update-swatch-hint"
+              className="self-center text-[10px] text-slate-600"
+            >
+              Right-panel / finishes drawer also offers{" "}
+              <span className="font-semibold text-amber-900">Update Swatch Image</span>{" "}
+              (tune · compare · fail-safe replace).
+            </span>
+          ) : null}
           <button
             type="button"
             data-testid="intake-save-details"

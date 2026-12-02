@@ -114,6 +114,14 @@ Every phase and pull request in `C:\Workspace\ccpatio-audit` must uphold these r
 - **Guardrails preserved:** No schema / `drizzle-kit push`, no silent ledger/mode flips, Hub SSOT floors intact, CAD/3D/BOM remains a toggleable add-on.
 - **Verification:** Vitest + Playwright + `tsc` + `qa:schema-drift` + `qa:lifecycle` + QCA `CERTIFIED`.
 
+### Phase I — `swatch-update-tuning-and-failsafe-replace` (CERTIFIED)
+- **Right-panel Update Swatch Image:** `SwatchesFinishesDrawer` FinishRow, ECC `DarkFinishRow`, and finish lightbox expose a direct **Update Swatch Image** action beside SKU / finish / thumb+2K status — choose a disk file **or** Load existing raw/source for re-crop without re-upload.
+- **Visual fine-tuning:** `StagedMediaReplacePanel` Current Live vs New Tuned Preview + tile/repeat inspect; zoom/pan/1:1 crop (`IntakeCropOverlay` + `intake-crop-math`); 90° + fine leveling; brightness/contrast/saturation/warmth/clarity sliders baked via `<canvas>` (`swatch-visual-tune`); Reset Adjustments + Cancel / Discard (AbortSignal, revoke object URLs).
+- **Fail-safe confirmation:** Explicit **Are you sure?** step with Current vs Final Tuned, SKU/finish, and stack-wide Hub SSOT / 3D-studio / Woo cache-bust summary; **Yes, Replace Everywhere** or **Go Back / Cancel**. Error banner with Retry + Cancel / Keep Current. Double-submit lock via `confirmLockRef`.
+- **Audit / undo:** `commit-upload` `media_uploaded` undoable with `swatch_url` + `swatch_thumb_url` (+ `texture_2k_url`) before/after; `restoreFinishAssets` maps `swatch_url` → `texture_2k_url` (not a DB column). No ledger/mode flips.
+- **Guardrails preserved:** No schema / `drizzle-kit push`, no silent ledger/mode flips, Hub SSOT floors intact (`FIN-BRV-ARM-SOF-72X34` @ `$2,880` / `$3,875`), CAD/3D/BOM remains a toggleable add-on.
+- **Verification:** Vitest + Playwright + `tsc` + `qa:schema-drift` + `qa:lifecycle` + QCA `CERTIFIED`.
+
 ---
 
 ## 3. Mandatory Verification & Certification Gate Per Phase

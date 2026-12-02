@@ -299,6 +299,7 @@ function DarkFinishRow({
   onRestore,
   onInspect,
   onRequestReplace,
+  onUpdateSwatchImage,
 }: {
   asset: FinishAssetView;
   embedToken: string | null;
@@ -310,6 +311,8 @@ function DarkFinishRow({
   onInspect?: () => void;
   /** Opens staged Current vs New panel — never fire-and-forget upload. */
   onRequestReplace?: (slot: "thumb" | "texture_2k", file: File) => void;
+  /** Direct Update Swatch Image (tune existing or pick new) without DropButton. */
+  onUpdateSwatchImage?: (slot: "thumb" | "texture_2k") => void;
 }) {
   const [displayName, setDisplayName] = useState(asset.displayName);
   const [repeatW, setRepeatW] = useState(asset.patternRepeatWIn?.toString() ?? "");
@@ -597,23 +600,39 @@ function DarkFinishRow({
         />
       </td>
       <td className="px-3 py-2.5">
-        <div className="flex min-w-[12rem] flex-row gap-1">
-          <DropButton
-            label="↑ Swatch"
-            accept={IMAGE_ACCEPT}
-            busy={false}
+        <div className="flex min-w-[12rem] flex-col gap-1">
+          <button
+            type="button"
+            data-testid={`update-swatch-image-${asset.sku}`}
             disabled={saving}
-            onFile={(f) => requestReplace("thumb", f)}
-            testId={`upload-thumb-${asset.sku}`}
-          />
-          <DropButton
-            label="↑ 2048px"
-            accept={IMAGE_ACCEPT}
-            busy={false}
-            disabled={saving}
-            onFile={(f) => requestReplace("texture_2k", f)}
-            testId={`upload-texture-${asset.sku}`}
-          />
+            onClick={() =>
+              onUpdateSwatchImage?.(
+                asset.texture2kUrl || asset.swatchThumbUrl ? "texture_2k" : "thumb",
+              )
+            }
+            className="inline-flex items-center justify-center gap-1 rounded-md border border-amber-300 bg-amber-50 px-2 py-1 text-[10px] font-semibold text-amber-950 hover:bg-amber-100 disabled:opacity-50"
+            title="Update Swatch Image — tune, compare, fail-safe replace"
+          >
+            Update Swatch Image
+          </button>
+          <div className="flex flex-row gap-1">
+            <DropButton
+              label="↑ Swatch"
+              accept={IMAGE_ACCEPT}
+              busy={false}
+              disabled={saving}
+              onFile={(f) => requestReplace("thumb", f)}
+              testId={`upload-thumb-${asset.sku}`}
+            />
+            <DropButton
+              label="↑ 2048px"
+              accept={IMAGE_ACCEPT}
+              busy={false}
+              disabled={saving}
+              onFile={(f) => requestReplace("texture_2k", f)}
+              testId={`upload-texture-${asset.sku}`}
+            />
+          </div>
         </div>
       </td>
       <td className="px-3 py-2.5">
@@ -859,6 +878,8 @@ export default function EcommerceCertificationPortal({
     kind: StagedMediaReplaceKind;
     currentUrl: string | null;
     currentThumbUrl?: string | null;
+    sourceUrl?: string | null;
+    preferLoadExisting?: boolean;
     displayName?: string | null;
     filename?: string | null;
     sha256?: string | null;
@@ -1868,10 +1889,30 @@ export default function EcommerceCertificationPortal({
                               currentUrl:
                                 slot === "thumb" ? a.swatchThumbUrl : a.texture2kUrl,
                               currentThumbUrl: a.swatchThumbUrl,
+                              sourceUrl: a.texture2kUrl || a.swatchThumbUrl,
                               displayName: a.displayName,
                               filename: a.sourceFilename,
                               sha256: a.textureSha256,
                               initialFile: file,
+                              preferLoadExisting: false,
+                            });
+                          }}
+                          onUpdateSwatchImage={(slot) => {
+                            setStagedReplace({
+                              sku: a.sku,
+                              slot,
+                              kind: "finish_swatch",
+                              currentUrl:
+                                slot === "thumb" ? a.swatchThumbUrl : a.texture2kUrl,
+                              currentThumbUrl: a.swatchThumbUrl,
+                              sourceUrl: a.texture2kUrl || a.swatchThumbUrl,
+                              displayName: a.displayName,
+                              filename: a.sourceFilename,
+                              sha256: a.textureSha256,
+                              initialFile: null,
+                              preferLoadExisting: Boolean(
+                                a.texture2kUrl || a.swatchThumbUrl,
+                              ),
                             });
                           }}
                           onRestore={(sku) => {
@@ -2024,10 +2065,30 @@ export default function EcommerceCertificationPortal({
                                     currentUrl:
                                       slot === "thumb" ? a.swatchThumbUrl : a.texture2kUrl,
                                     currentThumbUrl: a.swatchThumbUrl,
+                                    sourceUrl: a.texture2kUrl || a.swatchThumbUrl,
                                     displayName: a.displayName,
                                     filename: a.sourceFilename,
                                     sha256: a.textureSha256,
                                     initialFile: file,
+                                    preferLoadExisting: false,
+                                  });
+                                }}
+                                onUpdateSwatchImage={(slot) => {
+                                  setStagedReplace({
+                                    sku: a.sku,
+                                    slot,
+                                    kind: "finish_swatch",
+                                    currentUrl:
+                                      slot === "thumb" ? a.swatchThumbUrl : a.texture2kUrl,
+                                    currentThumbUrl: a.swatchThumbUrl,
+                                    sourceUrl: a.texture2kUrl || a.swatchThumbUrl,
+                                    displayName: a.displayName,
+                                    filename: a.sourceFilename,
+                                    sha256: a.textureSha256,
+                                    initialFile: null,
+                                    preferLoadExisting: Boolean(
+                                      a.texture2kUrl || a.swatchThumbUrl,
+                                    ),
                                   });
                                 }}
                               />
@@ -4234,6 +4295,8 @@ export default function EcommerceCertificationPortal({
           onReplace={(slot) => {
             const resolvedSlot: StagedMediaReplaceSlot =
               slot === "poster" ? "texture_2k" : slot;
+            const source =
+              lightboxAsset.texture2kUrl || lightboxAsset.swatchThumbUrl;
             setStagedReplace({
               sku: lightboxAsset.sku,
               slot: resolvedSlot === "thumb" ? "thumb" : "texture_2k",
@@ -4243,6 +4306,9 @@ export default function EcommerceCertificationPortal({
                   ? lightboxAsset.swatchThumbUrl
                   : lightboxAsset.texture2kUrl,
               currentThumbUrl: lightboxAsset.swatchThumbUrl,
+              sourceUrl: source,
+              // Operator chooses disk vs Load existing — do not auto-fetch (CORS / race).
+              preferLoadExisting: false,
               displayName: lightboxAsset.displayName,
               filename: lightboxAsset.sourceFilename,
               sha256: lightboxAsset.textureSha256,
@@ -4272,6 +4338,8 @@ export default function EcommerceCertificationPortal({
               kind: "product_3d",
               currentUrl: productLightbox.imageUrl,
               currentThumbUrl: productLightbox.imageUrl,
+              sourceUrl: productLightbox.imageUrl,
+              preferLoadExisting: Boolean(productLightbox.imageUrl),
               displayName: productLightbox.title,
               initialFile: null,
               wooSku: productLightbox.sku,
@@ -4287,6 +4355,8 @@ export default function EcommerceCertificationPortal({
           kind={stagedReplace.kind}
           currentUrl={stagedReplace.currentUrl}
           currentThumbUrl={stagedReplace.currentThumbUrl}
+          sourceUrl={stagedReplace.sourceUrl}
+          preferLoadExisting={stagedReplace.preferLoadExisting}
           currentMeta={{
             displayName: stagedReplace.displayName,
             filename: stagedReplace.filename,
@@ -4315,7 +4385,7 @@ export default function EcommerceCertificationPortal({
               onRetryListings?.();
             }
             onToast(
-              `Replaced ${stagedReplace.slot} for ${stagedReplace.sku}`,
+              `Replaced ${stagedReplace.slot} for ${stagedReplace.sku} (Hub + studio; Woo cache-bust ready)`,
             );
             setStagedReplace(null);
             setLightboxAsset(null);
