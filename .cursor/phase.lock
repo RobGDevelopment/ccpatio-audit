@@ -1,29 +1,27 @@
 {
-  "phase_id": "swatch-update-tuning-and-failsafe-replace",
-  "intent": "Right-panel Update Swatch Image with interactive visual fine-tuning (crop/rotate/sliders), live Current vs Tuned comparison + tile inspect, fail-safe Are You Sure confirmation with stack-wide Hub/3D/Woo propagation summary, undoable media_uploaded audit (swatch_url + swatch_thumb_url), cancel/retry/double-submit guards. No schema/ledger/mode flips; CAD add-on isolation; FIN-BRV floors preserved.",
+  "phase_id": "hub-ux-discoverability-promote-primary-ctas",
+  "intent": "Phase J P0: promote buried Hub CTAs — Studio Update Swatch Image button (not tip text), Hub vs Woo beside Edit Details, finish-row Update primary with DropButtons secondary. Same spirit as Upload new replacement. No schema/ledger/mode flips; CAD add-on isolation; FIN-BRV floors preserved.",
   "allowed_files": [
     ".cursor/phase.lock",
+    ".gitignore",
     "BUILD_PLAN.md",
     "PROJECT_STATE.md",
     "docs/cad_3d_bom_build_plan.md",
-    "src/lib/swatch-visual-tune.ts",
-    "src/app/embed/admin/master-catalog/ecommerce/StagedMediaReplacePanel.tsx",
-    "src/app/embed/admin/master-catalog/ecommerce/SwatchesFinishesDrawer.tsx",
-    "src/app/embed/admin/master-catalog/ecommerce/EcommerceCertificationPortal.tsx",
-    "src/app/embed/admin/master-catalog/ecommerce/FullResImageLightbox.tsx",
     "src/app/embed/admin/master-catalog/ecommerce/IntakeMediaStudio.tsx",
-    "src/app/api/assets/commit-upload/route.ts",
-    "src/server/ecommerce/portal-audit-log.ts",
+    "src/app/embed/admin/master-catalog/ecommerce/StudioUploadShell.tsx",
+    "src/app/embed/admin/master-catalog/ecommerce/EcommerceCertificationPortal.tsx",
+    "src/app/embed/admin/master-catalog/ecommerce/SwatchesFinishesDrawer.tsx",
+    "tests/hub-ux-discoverability-promote-primary-ctas.test.ts",
+    "tests/e2e/hub-ux-discoverability-promote-primary-ctas.spec.ts",
     "tests/swatch-update-tuning-and-failsafe-replace.test.ts",
     "tests/e2e/swatch-update-tuning-and-failsafe-replace.spec.ts",
-    "tests/swatch-and-image-replace-with-cancel-and-error-clarity.test.ts",
-    "tests/e2e/swatch-and-image-replace-with-cancel-and-error-clarity.spec.ts"
+    "tests/portal-ux-cleanup-na-and-build-specs.test.ts"
   ],
-  "expected_blast_radius": 3,
-  "target_test": "npx vitest run tests/swatch-update-tuning-and-failsafe-replace.test.ts",
+  "expected_blast_radius": 14,
+  "target_test": "npx vitest run tests/hub-ux-discoverability-promote-primary-ctas.test.ts",
   "mode": "edit",
   "base_ref": "HEAD",
   "override_blast_cap": true,
   "status": "certified",
-  "notes": "UX polish CERTIFIED: Upload new replacement button atop New Tuned Preview. qa:lifecycle exit 0."
+  "notes": "Phase J P0 CERTIFIED: Studio Update Swatch Image button · Hub vs Woo beside Edit Details · finish Quick pick file hierarchy. qa:lifecycle exit 0 · QCA CERTIFIED."
 }

@@ -122,6 +122,14 @@ Every phase and pull request in `C:\Workspace\ccpatio-audit` must uphold these r
 - **Guardrails preserved:** No schema / `drizzle-kit push`, no silent ledger/mode flips, Hub SSOT floors intact (`FIN-BRV-ARM-SOF-72X34` @ `$2,880` / `$3,875`), CAD/3D/BOM remains a toggleable add-on.
 - **Verification:** Vitest + Playwright + `tsc` + `qa:schema-drift` + `qa:lifecycle` + QCA `CERTIFIED`.
 
+### Phase J — `hub-ux-discoverability-promote-primary-ctas` (CERTIFIED)
+- **P0-1 Studio Update Swatch Image:** Replace tip-only `intake-update-swatch-hint` in `IntakeMediaStudio` with a primary **Update Swatch Image** button that opens `StagedMediaReplacePanel` via `StudioUploadShell` → portal `setStagedReplace` (same fail-safe tune/compare/confirm path as Catalog Finishes).
+- **P0-2 Hub vs Woo promote:** Move `HubWooRowSyncControls` out of product-row Advanced/diagnostics into the action cluster beside Edit Details / Archive.
+- **P0-3 Finish hierarchy:** DarkFinishRow + FinishRow keep **Update Swatch Image** as amber primary; demote ↑ Swatch / ↑ 2048 DropButtons under a secondary “Quick pick file” row (still staged, never fire-and-forget).
+- **Out of scope (later):** SEO/slug drawer (P1-1), WP Pull & Sync button (P1-2), operator-capabilities UI (P1-3), Stack Health consolidate (P1-4), dead-import cleanup (P2).
+- **Guardrails preserved:** No schema / `drizzle-kit push`, no silent ledger/mode flips, Hub SSOT floors intact (`FIN-BRV-ARM-SOF-72X34` @ `$2,880` / `$3,875`), CAD/3D/BOM remains a toggleable add-on.
+- **Verification:** Vitest + Playwright + `tsc` + `qa:schema-drift` + `qa:lifecycle` + QCA `CERTIFIED`.
+
 ---
 
 ## 3. Mandatory Verification & Certification Gate Per Phase

@@ -1,35 +1,104 @@
 {
-  "phase_id": "swatch-update-tuning-and-failsafe-replace",
+  "phase_id": "hub-ux-discoverability-promote-primary-ctas",
   "base_ref": "HEAD",
-  "blast_radius": 3,
+  "blast_radius": 14,
   "counts": {
-    "files": 3,
-    "tracked": 3,
-    "untracked": 0,
-    "insertions": 17,
-    "deletions": 13
+    "files": 14,
+    "tracked": 12,
+    "untracked": 2,
+    "insertions": 149,
+    "deletions": 85
   },
   "files": [
     {
-      "status": "M",
-      "path": ".cursor/phase.lock",
-      "insertions": 2,
-      "deletions": 2
+      "status": "??",
+      "path": "tests/e2e/hub-ux-discoverability-promote-primary-ctas.spec.ts",
+      "insertions": 0,
+      "deletions": 0
+    },
+    {
+      "status": "??",
+      "path": "tests/hub-ux-discoverability-promote-primary-ctas.test.ts",
+      "insertions": 0,
+      "deletions": 0
     },
     {
       "status": "M",
-      "path": "src/app/embed/admin/master-catalog/ecommerce/StagedMediaReplacePanel.tsx",
-      "insertions": 13,
-      "deletions": 11
+      "path": ".cursor/phase.lock",
+      "insertions": 12,
+      "deletions": 14
+    },
+    {
+      "status": "M",
+      "path": ".gitignore",
+      "insertions": 3,
+      "deletions": 0
+    },
+    {
+      "status": "M",
+      "path": "BUILD_PLAN.md",
+      "insertions": 10,
+      "deletions": 10
+    },
+    {
+      "status": "M",
+      "path": "PROJECT_STATE.md",
+      "insertions": 1,
+      "deletions": 1
+    },
+    {
+      "status": "M",
+      "path": "docs/cad_3d_bom_build_plan.md",
+      "insertions": 8,
+      "deletions": 0
+    },
+    {
+      "status": "M",
+      "path": "src/app/embed/admin/master-catalog/ecommerce/EcommerceCertificationPortal.tsx",
+      "insertions": 54,
+      "deletions": 31
+    },
+    {
+      "status": "M",
+      "path": "src/app/embed/admin/master-catalog/ecommerce/IntakeMediaStudio.tsx",
+      "insertions": 21,
+      "deletions": 8
+    },
+    {
+      "status": "M",
+      "path": "src/app/embed/admin/master-catalog/ecommerce/StudioUploadShell.tsx",
+      "insertions": 4,
+      "deletions": 0
+    },
+    {
+      "status": "M",
+      "path": "src/app/embed/admin/master-catalog/ecommerce/SwatchesFinishesDrawer.tsx",
+      "insertions": 25,
+      "deletions": 17
+    },
+    {
+      "status": "M",
+      "path": "tests/e2e/swatch-update-tuning-and-failsafe-replace.spec.ts",
+      "insertions": 6,
+      "deletions": 1
+    },
+    {
+      "status": "M",
+      "path": "tests/portal-ux-cleanup-na-and-build-specs.test.ts",
+      "insertions": 2,
+      "deletions": 1
     },
     {
       "status": "M",
       "path": "tests/swatch-update-tuning-and-failsafe-replace.test.ts",
-      "insertions": 2,
-      "deletions": 0
+      "insertions": 3,
+      "deletions": 2
     }
   ],
-  "untracked": [],
-  "file_list_sha256": "a2cce047073452a609633e071772db9aea8bcb05b00c987b0cd19a4903403901",
+  "untracked": [
+    "tests/e2e/hub-ux-discoverability-promote-primary-ctas.spec.ts",
+    "tests/hub-ux-discoverability-promote-primary-ctas.test.ts"
+  ],
+  "file_list_sha256": "e3a88c9dcd0603dcde15aa2f2acf6a66277eb3a91ca8a0832875b96715930e84",
   "notes": ""
 }

@@ -152,14 +152,15 @@ describe("swatch-update-tuning-and-failsafe-replace", () => {
     expect(restoreFinish).toContain("texture_2k_url");
   });
 
-  it("IntakeMediaStudio keeps certified re-crop and points operators at Update Swatch Image", () => {
+  it("IntakeMediaStudio keeps certified re-crop and exposes Update Swatch Image button", () => {
     const intake = read(
       "src/app/embed/admin/master-catalog/ecommerce/IntakeMediaStudio.tsx",
     );
     expect(intake).toContain("showCertifiedRecrop");
     expect(intake).toContain("Re-Crop & Update Certified Swatch");
-    expect(intake).toContain('data-testid="intake-update-swatch-hint"');
+    expect(intake).toContain('data-testid="intake-update-swatch-image"');
     expect(intake).toContain("Update Swatch Image");
+    expect(intake).not.toContain('data-testid="intake-update-swatch-hint"');
   });
 
   it("preserves FIN-BRV floors and does not flip ledger / mutation modes", () => {

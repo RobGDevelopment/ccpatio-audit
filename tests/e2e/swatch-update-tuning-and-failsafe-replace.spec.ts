@@ -44,7 +44,12 @@ test.describe("swatch-update-tuning-and-failsafe-replace", () => {
     const loadExisting = page.getByTestId("staged-replace-load-existing");
     const hasTune = await tune.isVisible().catch(() => false);
     if (!hasTune) {
-      await expect(choose.or(loadExisting)).toBeVisible();
+      // Avoid locator.or() strict-mode when both chooser CTAs are in the DOM.
+      const chooseVisible = await choose.isVisible().catch(() => false);
+      const loadVisible = await loadExisting.isVisible().catch(() => false);
+      expect(chooseVisible || loadVisible).toBe(true);
+      // Wait until a chooser CTA is enabled (preferLoadExisting may briefly disable both).
+      await expect(choose.or(loadExisting).first()).toBeEnabled({ timeout: 15_000 });
       const fileInput = page.getByTestId("staged-replace-file-input");
       const jpegBuf = await page.evaluate(async () => {
         const canvas = document.createElement("canvas");

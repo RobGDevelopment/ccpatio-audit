@@ -615,23 +615,31 @@ function DarkFinishRow({
           >
             Update Swatch Image
           </button>
-          <div className="flex flex-row gap-1">
-            <DropButton
-              label="↑ Swatch"
-              accept={IMAGE_ACCEPT}
-              busy={false}
-              disabled={saving}
-              onFile={(f) => requestReplace("thumb", f)}
-              testId={`upload-thumb-${asset.sku}`}
-            />
-            <DropButton
-              label="↑ 2048px"
-              accept={IMAGE_ACCEPT}
-              busy={false}
-              disabled={saving}
-              onFile={(f) => requestReplace("texture_2k", f)}
-              testId={`upload-texture-${asset.sku}`}
-            />
+          <div
+            className="flex flex-col gap-0.5"
+            data-testid={`finish-quick-pick-${asset.sku}`}
+          >
+            <span className="text-[8px] font-semibold uppercase tracking-wide text-slate-500">
+              Quick pick file
+            </span>
+            <div className="flex flex-row gap-1">
+              <DropButton
+                label="↑ Swatch"
+                accept={IMAGE_ACCEPT}
+                busy={false}
+                disabled={saving}
+                onFile={(f) => requestReplace("thumb", f)}
+                testId={`upload-thumb-${asset.sku}`}
+              />
+              <DropButton
+                label="↑ 2048px"
+                accept={IMAGE_ACCEPT}
+                busy={false}
+                disabled={saving}
+                onFile={(f) => requestReplace("texture_2k", f)}
+                testId={`upload-texture-${asset.sku}`}
+              />
+            </div>
           </div>
         </div>
       </td>
@@ -1767,6 +1775,30 @@ export default function EcommerceCertificationPortal({
               onOpenMiaResolution={() => {
                 goWorkspaceTab("catalog", "needs_review");
               }}
+              onUpdateSwatchImage={(item) => {
+                const sku = (item.canonicalSku ?? "").trim().toUpperCase();
+                if (!sku) return;
+                setStagedReplace({
+                  sku,
+                  slot: item.texture2048Url || item.thumb512Url ? "texture_2k" : "thumb",
+                  kind: "finish_swatch",
+                  currentUrl: item.texture2048Url || item.thumb512Url,
+                  currentThumbUrl: item.thumb512Url,
+                  sourceUrl:
+                    item.rawReferenceUrl ||
+                    item.texture2048Url ||
+                    item.thumb512Url,
+                  displayName: item.displayName,
+                  filename: item.originalFilename,
+                  sha256: item.textureSha256,
+                  initialFile: null,
+                  preferLoadExisting: Boolean(
+                    item.rawReferenceUrl ||
+                      item.texture2048Url ||
+                      item.thumb512Url,
+                  ),
+                });
+              }}
             />
           </>
         ) : null}
@@ -2746,6 +2778,11 @@ export default function EcommerceCertificationPortal({
                                 >
                                   Edit Details
                                 </button>
+                                <HubWooRowSyncControls
+                                  globalSku={row.globalSku}
+                                  onToast={onToast}
+                                  compact
+                                />
                                 <button
                                   type="button"
                                   data-testid={`archive-product-${row.globalSku}`}
@@ -2763,20 +2800,6 @@ export default function EcommerceCertificationPortal({
                                   Archive
                                 </button>
                               </div>
-                              <details
-                                className="w-full"
-                                data-testid={`product-row-advanced-${row.globalSku}`}
-                              >
-                                <summary className="cursor-pointer text-[10px] font-semibold text-slate-600 hover:text-slate-900">
-                                  Advanced / diagnostics
-                                </summary>
-                                <div className="mt-1.5 space-y-1.5">
-                                  <HubWooRowSyncControls
-                                    globalSku={row.globalSku}
-                                    onToast={onToast}
-                                  />
-                                </div>
-                              </details>
                             </div>
                           </td>
                         </tr>

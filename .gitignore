@@ -84,3 +84,6 @@ exports/
 # SID / intelligence audits (local only — never commit)
 audits/
 scripts/ghl-sid-audit/
+.cursor/mcp.json
+run-ghl-full-audit.ps1
+ccpatio-ghl-audit/

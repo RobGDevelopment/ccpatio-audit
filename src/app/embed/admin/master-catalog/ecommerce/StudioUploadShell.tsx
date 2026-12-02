@@ -33,6 +33,8 @@ export type StudioUploadShellProps = {
   miaResolutionCount?: number;
   certifiedPhotoshootCount?: number;
   batchGlbAutoMatchEnabled?: boolean;
+  /** Phase J — open StagedMediaReplacePanel from certified Upload Studio detail. */
+  onUpdateSwatchImage?: (item: FinishIntakeView) => void;
 };
 
 export default function StudioUploadShell({
@@ -48,6 +50,7 @@ export default function StudioUploadShell({
   miaResolutionCount = 0,
   certifiedPhotoshootCount = 27,
   batchGlbAutoMatchEnabled = false,
+  onUpdateSwatchImage,
 }: StudioUploadShellProps) {
   const [uploadType, setUploadType] = useState<StudioUploadType | null>(initialType);
   const [guideOpen, setGuideOpen] = useState(false);
@@ -174,6 +177,7 @@ export default function StudioUploadShell({
             batchGlbAutoMatchEnabled={batchGlbAutoMatchEnabled}
             hideInlineGuide
             compactHeader
+            onUpdateSwatchImage={onUpdateSwatchImage}
           />
         </div>
       ) : null}

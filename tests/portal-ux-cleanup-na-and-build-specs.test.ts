@@ -279,7 +279,8 @@ describe("portal-ux-cleanup-na-and-build-specs", () => {
       expect(portal).toMatch(/finish-workflow-addons/);
       expect(portal).toMatch(/portal-addons-only-manager/);
       expect(portal).toMatch(/product-build-freight-pill-/);
-      expect(portal).toMatch(/product-row-advanced-/);
+      expect(portal).toMatch(/HubWooRowSyncControls/);
+      expect(portal).toMatch(/edit-details-/);
       expect(portal).toMatch(/catalogActiveFilterChips/);
 
       const drawer = read(

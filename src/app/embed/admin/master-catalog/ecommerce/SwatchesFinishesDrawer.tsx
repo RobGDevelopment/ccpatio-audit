@@ -465,23 +465,31 @@ function FinishRow({
             <Replace className="h-3 w-3" />
             Update Swatch Image
           </button>
-          <div className="grid grid-cols-2 gap-1.5">
-            <DropButton
-              label="UI Swatch"
-              accept={IMAGE_ACCEPT}
-              busy={false}
-              disabled={saving}
-              onFile={(f) => onRequestReplace("thumb", f)}
-              testId={`upload-thumb-${asset.sku}`}
-            />
-            <DropButton
-              label="3D Texture 2048px"
-              accept={IMAGE_ACCEPT}
-              busy={false}
-              disabled={saving}
-              onFile={(f) => onRequestReplace("texture_2k", f)}
-              testId={`upload-texture-${asset.sku}`}
-            />
+          <div
+            className="flex flex-col gap-0.5"
+            data-testid={`finish-quick-pick-${asset.sku}`}
+          >
+            <span className="text-[8px] font-semibold uppercase tracking-wide text-slate-500">
+              Quick pick file
+            </span>
+            <div className="grid grid-cols-2 gap-1.5">
+              <DropButton
+                label="UI Swatch"
+                accept={IMAGE_ACCEPT}
+                busy={false}
+                disabled={saving}
+                onFile={(f) => onRequestReplace("thumb", f)}
+                testId={`upload-thumb-${asset.sku}`}
+              />
+              <DropButton
+                label="3D Texture 2048px"
+                accept={IMAGE_ACCEPT}
+                busy={false}
+                disabled={saving}
+                onFile={(f) => onRequestReplace("texture_2k", f)}
+                testId={`upload-texture-${asset.sku}`}
+              />
+            </div>
           </div>
           <p className="text-[9px] leading-snug text-slate-500">
             Thumb {asset.swatchThumbUrl ? "✓" : "—"} · 2K {asset.texture2kUrl ? "✓" : "—"} ·{" "}

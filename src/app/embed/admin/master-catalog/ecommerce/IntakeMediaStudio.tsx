@@ -1090,12 +1090,15 @@ function FinishStudioDetail({
   onItemUpdated,
   onPromoted,
   onToast,
+  onUpdateSwatchImage,
 }: {
   item: FinishIntakeView;
   embedToken: string | null;
   onItemUpdated: (next: FinishIntakeView) => void;
   onPromoted: (next: FinishIntakeView, canonicalSku: string) => void;
   onToast: (text: string) => void;
+  /** Opens StagedMediaReplacePanel (tune · compare · fail-safe replace) for certified finishes. */
+  onUpdateSwatchImage?: (item: FinishIntakeView) => void;
 }) {
   const { embedFetch } = useEmbedSession();
   const certified = item.status === "certified";
@@ -1659,15 +1662,18 @@ function FinishStudioDetail({
                 ? "Re-Crop & Update Certified Swatch"
                 : "Apply Crop"}
           </button>
-          {certified ? (
-            <span
-              data-testid="intake-update-swatch-hint"
-              className="self-center text-[10px] text-slate-600"
+          {certified && onUpdateSwatchImage ? (
+            <button
+              type="button"
+              data-testid="intake-update-swatch-image"
+              disabled={busy !== null || !item.canonicalSku}
+              onClick={() => onUpdateSwatchImage(item)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-amber-400 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-950 hover:bg-amber-100 disabled:cursor-not-allowed disabled:opacity-50"
+              title="Tune, compare Current vs New, fail-safe replace everywhere"
             >
-              Right-panel / finishes drawer also offers{" "}
-              <span className="font-semibold text-amber-900">Update Swatch Image</span>{" "}
-              (tune · compare · fail-safe replace).
-            </span>
+              <UploadCloud className="h-3.5 w-3.5" />
+              Update Swatch Image
+            </button>
           ) : null}
           <button
             type="button"
@@ -1920,6 +1926,11 @@ export type IntakeMediaStudioProps = {
   hideInlineGuide?: boolean;
   /** When embedded under StudioUploadShell, tighten the header copy. */
   compactHeader?: boolean;
+  /**
+   * Phase J — open StagedMediaReplacePanel for a certified finish from Upload Studio
+   * (replaces tip-only hint pointing at Catalog Finishes).
+   */
+  onUpdateSwatchImage?: (item: FinishIntakeView) => void;
 };
 
 const SPLIT_GRID =
@@ -1938,6 +1949,7 @@ export default function IntakeMediaStudio({
   batchGlbAutoMatchEnabled = false,
   hideInlineGuide: _hideInlineGuide = true,
   compactHeader = false,
+  onUpdateSwatchImage,
 }: IntakeMediaStudioProps) {
   const { embedToken } = useEmbedSession();
   const [items, setItems] = useState<FinishIntakeView[]>(initialItems);
@@ -2344,6 +2356,7 @@ export default function IntakeMediaStudio({
             onItemUpdated={replaceItem}
             onPromoted={handlePromoted}
             onToast={setToast}
+            onUpdateSwatchImage={onUpdateSwatchImage}
           />
         </div>
       )}
