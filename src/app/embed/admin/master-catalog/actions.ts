@@ -6038,8 +6038,23 @@ export async function savePortalProductDetail(input: {
                 label: resolvePortalActorLabel(session.email, session.name),
               },
             });
-          } catch {
+          } catch (error: unknown) {
             // Stale-BOM bookkeeping must never block product save.
+            console.error(
+              "[cad-stale-bom] flag after dimension edit failed (non-blocking)",
+              {
+                canonicalSku: row.globalSku,
+                reason: "dimensions_changed_without_cad",
+                error:
+                  error instanceof Error
+                    ? {
+                        name: error.name,
+                        message: error.message,
+                        stack: error.stack,
+                      }
+                    : { message: String(error) },
+              },
+            );
           }
         }
       }

@@ -1,38 +1,24 @@
-# BUILD PLAN — hotfix-roster-schema-drift-guard
+# BUILD PLAN — cad-three-hash-lineage-and-stale-bom
 
 | Field | Value |
 | --- | --- |
-| Phase ID | `hotfix-roster-schema-drift-guard` |
-| Status | **CERTIFIED** — schema drift gate · structured roster load error · roster e2e that never skips · `qa:lifecycle` exit 0 |
-| Binding truth | `FINAL_INTEGRATION_ROADMAP.md` (supreme); `docs/MDM_MASTER_BLUEPRINT.md` where the roadmap is silent |
+| Phase ID | `cad-three-hash-lineage-and-stale-bom` |
+| Status | **CERTIFIED** — three-hash lineage · flat `cad_bom_lines` (`0080`) · digest-bound BOM approval · stale-BOM drift protection · structured stale-BOM logging · `qa:lifecycle` exit 0 · QCA `CERTIFIED` |
+| Binding truth | `docs/CAD_3D_BOM_BUILD_PLAN.md` Phase B; `FINAL_INTEGRATION_ROADMAP.md` (supreme); `docs/MDM_MASTER_BLUEPRINT.md` where the roadmap is silent |
 | Stack ground truth | Next.js 16.3.2 · App Router · React 19.2.8 · Drizzle 0.45.2 · Supabase SSR · Inngest · Tailwind 4 (`PROJECT_STATE.md`) |
-| Current phase.lock | `hotfix-roster-schema-drift-guard` — explicit `allowed_files` only; `base_ref` pinned to pre-phase HEAD (`e4ea2eb`) |
-| Target test | `npx vitest run tests/hotfix-roster-schema-drift-guard.test.ts` |
-| Expected blast radius | 11 |
-
----
-
-## Why this phase exists
-
-Two production incidents on 2026-12-01, same cause: `schema.ts` was deployed ahead of the live database.
-
-1. **Migration `0079`** was applied with `.env.test.local` loaded first, so it went to the local test database, not live. `finished_goods_catalog.back_height` was missing in production and every roster load on `/embed/admin/master-catalog` returned HTTP 500. Operators saw "Could not load the E-Commerce roster: Minified React error #441". Fixed by applying `0079` to live at 15:07.
-2. **Migration `0080`** was deployed in code at 15:48 before it was applied to live. The CAD intake queue failed until `0080` was applied to live at 15:56.
-
-Neither was caught because the QA gauntlet runs against the local test database, which was itself 19 migrations behind, and the existing embed specs `test.skip` when the portal or a product row is missing.
-
-Migrations `0076`, `0078`, `0079` and `0080` are not in the drizzle journal, so `db:migrate` never applies them. They are applied by hand, per database.
+| Current phase.lock | `cad-three-hash-lineage-and-stale-bom` — explicit `allowed_files` only; `base_ref` = `HEAD` |
+| Target test | `npx vitest run tests/cad-three-hash-lineage-and-stale-bom.test.ts` |
+| Expected blast radius | 6 |
 
 ---
 
 ## Intent
 
-1. **Schema drift gate** — `src/server/db/schema-drift.ts` (pure) and `scripts/qa/schema-drift-check.ts` compare every table and column in `schema.ts` with `information_schema.columns`, inside a read-only transaction. `--expect local|remote` is required and the script refuses when the resolved host is the other kind.
-   - `npm run qa:schema-drift` — local test database; now the second step of `qa:lifecycle`.
-   - `npm run db:drift:live` — live database (`.env.local` only); run before every production deploy.
-2. **Readable roster error** — `loadInitialEcommerceBundleAction` wraps the roster bundle and returns `{ ok: false, code, error }` instead of throwing; the raw error is logged with `console.error`. `src/server/ecommerce/roster-load-error.ts` classifies missing column/table, expired session and connection failures, and maps anything the client still catches to plain language. The banner never shows a redacted React error code.
-3. **Roster e2e that fails instead of skipping** — `tests/e2e/master-catalog-roster-load.spec.ts`: the portal must render, the roster action must answer 200, no error banner, no hydration error; and with the roster call forced to 500, the banner is readable and Retry recovers in place.
-4. **Certify** — Vitest + `tsc` + lint + `qa:lifecycle` + QCA `CERTIFIED`.
+1. **Three-hash lineage** — `source_sha256` (raw bytes / `file_sha256`), `geometry_digest` (sorted quantized 1/64 in part measurements), `bom_digest` (RFC 8785 canonical sorted `cad_bom_lines` + `extractor_version`).
+2. **Flat BOM lines** — additive migration `0080` + `cad_bom_lines` child table (no nested JSONB BOM trees); per-SKU `(canonical_sku, file_sha256)` duplicate scope.
+3. **Digest-bound approval & stale-BOM** — BOM approve requires matching `bom_digest`; dimension edits / SKU remints without matching CAD set `bom_stale = true` (`dimensions_changed_without_cad`); Katana push/readback digests + `portal_audit_log` before/after.
+4. **Error hygiene** — replace swallowed `catch {}` around stale-BOM bookkeeping with structured `console.error` logging while keeping catalog remint/save non-blocking.
+5. **Certify** — Vitest + `tsc` + `qa:schema-drift` + `qa:lifecycle` + QCA `CERTIFIED`.
 
 ---
 
@@ -41,28 +27,18 @@ Migrations `0076`, `0078`, `0079` and `0080` are not in the drizzle journal, so 
 - `.cursor/phase.lock`
 - `BUILD_PLAN.md`
 - `PROJECT_STATE.md`
-- `package.json`
-- `scripts/qa/schema-drift-check.ts`
-- `src/server/db/schema-drift.ts`
-- `src/server/ecommerce/roster-load-error.ts`
+- `src/server/ecommerce/cad-stale-bom.ts`
+- `src/server/ecommerce/remint-fin-sku-from-dims.ts`
 - `src/app/embed/admin/master-catalog/actions.ts`
-- `src/app/embed/admin/master-catalog/MasterCatalogClient.tsx`
-- `tests/hotfix-roster-schema-drift-guard.test.ts`
-- `tests/e2e/master-catalog-roster-load.spec.ts`
 
 ---
 
 ## Data Protection Charter (mandatory)
 
-1. **No `drizzle-kit push`** and no schema change in this phase. The drift check is read-only.
+1. **No `drizzle-kit push`** and no destructive migrations. Migration `0080` is additive only (`ADD COLUMN IF NOT EXISTS`, `CREATE TABLE IF NOT EXISTS`).
 2. **No silent flips** of `DOWNSTREAM_MUTATIONS`, `WOO_LEDGER_MODE`, `QBO_LEDGER_MODE`, `CLOVER_LEDGER_MODE`, or GHL e-com sync mode.
-3. **Preserve Hub SSOT** pricing floors (e.g. `FIN-BRV-ARM-SOF-72X34` at `$2,880` steel / `$3,875` aluminum) and certified portal capabilities. The roster bundle query is unchanged; only its error path is wrapped.
-
----
-
-## Deploy rule added by this phase
-
-Before `npx vercel --prod`, run `npm run db:drift:live`. If it reports drift, apply the named migration to live first (`.env.local` alone, never layered with `.env.test.local`), then re-run it.
+3. **Preserve Hub SSOT** pricing floors (e.g. `FIN-BRV-ARM-SOF-72X34` at `$2,880` steel / `$3,875` aluminum) and certified portal capabilities.
+4. **CAD/3D/BOM add-on isolation** — links from core catalog / listings / add-ons to CAD lineage remain nullable; core Woo/Clover/QBO/GHL/Katana order flows stay safe when the add-on is disabled.
 
 ---
 
@@ -70,6 +46,6 @@ Before `npx vercel --prod`, run `npm run db:drift:live`. If it reports drift, ap
 
 1. Phase `target_test` exit 0  
 2. `npx tsc --noEmit`  
-3. `npm run lint`  
+3. `npm run qa:schema-drift`  
 4. `npm run qa:lifecycle` exit 0  
 5. `node .cursor/skills/qca/scripts/qca.mjs` → JSON `verdict: CERTIFIED`

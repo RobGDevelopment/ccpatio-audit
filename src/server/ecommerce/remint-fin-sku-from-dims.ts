@@ -261,8 +261,17 @@ export async function remintFinSkuFromDims(input: {
       matchingNewCadGeometryDigest: null,
       actor: input.actor,
     });
-  } catch {
+  } catch (error: unknown) {
     // Stale-BOM bookkeeping must never block remint.
+    console.error("[cad-stale-bom] flag after SKU remint failed (non-blocking)", {
+      fromSku,
+      toSku,
+      reason: "dimensions_changed_without_cad",
+      error:
+        error instanceof Error
+          ? { name: error.name, message: error.message, stack: error.stack }
+          : { message: String(error) },
+    });
   }
 
   return {

@@ -115,8 +115,17 @@ export async function flagStaleBomForDimensionChange(input: {
           undoable: true,
         });
       }
-    } catch {
+    } catch (error: unknown) {
       // Audit must never block catalog dimension / remint writes.
+      console.error("[cad-stale-bom] portal_audit_log write failed after marking BOM stale", {
+        canonicalSku: sku,
+        revisionIds: ids,
+        reason,
+        error:
+          error instanceof Error
+            ? { name: error.name, message: error.message, stack: error.stack }
+            : { message: String(error) },
+      });
     }
   }
 

@@ -1,89 +1,53 @@
 {
-  "phase_id": "hotfix-roster-schema-drift-guard",
+  "phase_id": "cad-three-hash-lineage-and-stale-bom",
   "base_ref": "HEAD",
-  "blast_radius": 11,
+  "blast_radius": 6,
   "counts": {
-    "files": 11,
+    "files": 6,
     "tracked": 6,
-    "untracked": 5,
-    "insertions": 113,
-    "deletions": 40
+    "untracked": 0,
+    "insertions": 68,
+    "deletions": 62
   },
   "files": [
     {
-      "status": "??",
-      "path": "scripts/qa/schema-drift-check.ts",
-      "insertions": 0,
-      "deletions": 0
-    },
-    {
-      "status": "??",
-      "path": "src/server/db/schema-drift.ts",
-      "insertions": 0,
-      "deletions": 0
-    },
-    {
-      "status": "??",
-      "path": "src/server/ecommerce/roster-load-error.ts",
-      "insertions": 0,
-      "deletions": 0
-    },
-    {
-      "status": "??",
-      "path": "tests/e2e/master-catalog-roster-load.spec.ts",
-      "insertions": 0,
-      "deletions": 0
-    },
-    {
-      "status": "??",
-      "path": "tests/hotfix-roster-schema-drift-guard.test.ts",
-      "insertions": 0,
-      "deletions": 0
-    },
-    {
       "status": "M",
       "path": ".cursor/phase.lock",
-      "insertions": 14,
-      "deletions": 19
-    },
-    {
-      "status": "M",
-      "path": "BUILD_PLAN.md",
-      "insertions": 49,
+      "insertions": 10,
       "deletions": 13
     },
     {
       "status": "M",
+      "path": "BUILD_PLAN.md",
+      "insertions": 18,
+      "deletions": 42
+    },
+    {
+      "status": "M",
       "path": "PROJECT_STATE.md",
-      "insertions": 5,
-      "deletions": 3
-    },
-    {
-      "status": "M",
-      "path": "package.json",
-      "insertions": 3,
-      "deletions": 1
-    },
-    {
-      "status": "M",
-      "path": "src/app/embed/admin/master-catalog/MasterCatalogClient.tsx",
-      "insertions": 12,
+      "insertions": 4,
       "deletions": 4
     },
     {
       "status": "M",
       "path": "src/app/embed/admin/master-catalog/actions.ts",
-      "insertions": 30,
-      "deletions": 0
+      "insertions": 16,
+      "deletions": 1
+    },
+    {
+      "status": "M",
+      "path": "src/server/ecommerce/cad-stale-bom.ts",
+      "insertions": 10,
+      "deletions": 1
+    },
+    {
+      "status": "M",
+      "path": "src/server/ecommerce/remint-fin-sku-from-dims.ts",
+      "insertions": 10,
+      "deletions": 1
     }
   ],
-  "untracked": [
-    "scripts/qa/schema-drift-check.ts",
-    "src/server/db/schema-drift.ts",
-    "src/server/ecommerce/roster-load-error.ts",
-    "tests/e2e/master-catalog-roster-load.spec.ts",
-    "tests/hotfix-roster-schema-drift-guard.test.ts"
-  ],
-  "file_list_sha256": "e84bdc5183ad5bec10e5394b2e6e271aef7c8cd579fb58781133b58908b8ebb4",
+  "untracked": [],
+  "file_list_sha256": "5f2a167e0f3c18fc20715c0c5d568be754dcdb1e69fc4ddb49dc575ed9c253f1",
   "notes": ""
 }
