@@ -58,6 +58,15 @@ export default function OrdersFulfillmentWorkspace() {
             </span>
           </a>
         </div>
+        <p
+          className="mt-4 text-xs text-slate-600"
+          data-testid="orders-test-order-check-hint"
+        >
+          Need a no-code connection or tagged{" "}
+          <code className="font-mono text-[11px]">TEST-SMOKE</code> intake check? Run it from{" "}
+          <strong className="font-semibold text-slate-800">Sync &amp; Health → WooCommerce Sync</strong>{" "}
+          so ledger modes stay untouched and live QBO is never polluted.
+        </p>
       </div>
     </div>
   );

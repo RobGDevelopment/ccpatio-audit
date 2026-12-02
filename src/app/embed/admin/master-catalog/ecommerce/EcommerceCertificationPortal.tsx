@@ -104,7 +104,14 @@ import {
   saveShippingPickupPolicyAction,
   seedArizonaGaapLedgerAction,
   getExecutiveStackHealthAction,
+  runHubConnectionCheckAction,
+  runTaggedTestOrderCheckAction,
 } from "../actions";
+import type {
+  ChecklistStep,
+  HubConnectionCheckResult,
+  TaggedTestOrderCheckResult,
+} from "@/server/ecommerce/hub-connection-test-order-check";
 import {
   toggleListingLaunchPhaseAction,
 } from "./actions";
@@ -959,6 +966,14 @@ export default function EcommerceCertificationPortal({
   const [shippingPickupSaving, setShippingPickupSaving] = useState(false);
   const [gaapSeedBusy, setGaapSeedBusy] = useState(false);
   const [gaapSeedNote, setGaapSeedNote] = useState<string | null>(null);
+  const [connectionCheckBusy, setConnectionCheckBusy] = useState(false);
+  const [connectionCheckResult, setConnectionCheckResult] =
+    useState<HubConnectionCheckResult | null>(null);
+  const [connectionCheckError, setConnectionCheckError] = useState<string | null>(null);
+  const [testOrderCheckBusy, setTestOrderCheckBusy] = useState(false);
+  const [testOrderCheckResult, setTestOrderCheckResult] =
+    useState<TaggedTestOrderCheckResult | null>(null);
+  const [testOrderCheckError, setTestOrderCheckError] = useState<string | null>(null);
   const [webhookUrl, setWebhookUrl] = useState("https://hub.ccpatio.com/api/webhooks/woocommerce");
   const [dryRunJson, setDryRunJson] = useState<string | null>(null);
   const [addErrors, setAddErrors] = useState<Partial<Record<FinishAssetCategory, string>>>({});
@@ -3189,6 +3204,214 @@ export default function EcommerceCertificationPortal({
                   </dd>
                 </div>
               </dl>
+            </section>
+
+            {/* ───── One-click connection + tagged TEST-SMOKE check (Phase D) ───── */}
+            <section
+              className="rounded-2xl border border-slate-200 bg-white p-5"
+              data-testid="hub-connection-test-order-card"
+            >
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <h2 className="flex items-center gap-2 text-sm font-semibold uppercase tracking-wide text-slate-700">
+                    <Shield className="h-4 w-4 text-slate-700" />
+                    Connection &amp; Test Order Check
+                  </h2>
+                  <p className="mt-1 max-w-2xl text-xs text-slate-700">
+                    Admin/operator only. Read-only store + webhook + SSOT floor check, then an optional
+                    tagged <code className="font-mono text-[11px]">TEST-SMOKE-…</code> dry-run that never
+                    posts unpaid orders to live QBO or flips ledger modes.
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span
+                    data-testid="hub-test-order-target-url"
+                    className="rounded-full border border-slate-300 bg-slate-50 px-2.5 py-0.5 font-mono text-[11px] font-semibold text-slate-800"
+                  >
+                    {connectionCheckResult?.targetStoreUrl ||
+                      testOrderCheckResult?.targetStoreUrl ||
+                      (wooProbe.state === "ok" ? `https://${wooProbe.host}` : null) ||
+                      wooUrlInput.trim() ||
+                      wooConnConfig?.baseUrl ||
+                      "Store URL unset"}
+                  </span>
+                  <span
+                    data-testid="hub-test-order-ledger-badge"
+                    className="rounded-full border border-amber-300 bg-amber-50 px-2.5 py-0.5 text-[11px] font-semibold text-amber-950"
+                  >
+                    WOO=
+                    {connectionCheckResult?.ledgerModes.WOO_LEDGER_MODE ||
+                      testOrderCheckResult?.ledgerModesAfter.WOO_LEDGER_MODE ||
+                      "log"}
+                    {" · "}QBO=
+                    {connectionCheckResult?.ledgerModes.QBO_LEDGER_MODE ||
+                      testOrderCheckResult?.ledgerModesAfter.QBO_LEDGER_MODE ||
+                      "log"}
+                  </span>
+                </div>
+              </div>
+
+              <div className="mt-4 flex flex-wrap items-center gap-2">
+                <ActionGuideTooltip
+                  what="Runs a read-only check of the active Woo store URL, REST auth, webhook reachability, FIN-BRV-ARM-SOF-72X34 SSOT floors, and current ledger mode flags."
+                  when="Before a cutover or whenever Sync & Health looks wrong — never flips modes."
+                  expected="Shows a pass/fail checklist and writes a non-undoable Activity Log entry."
+                >
+                  <button
+                    type="button"
+                    data-testid="hub-run-connection-check-btn"
+                    disabled={connectionCheckBusy || isPartnerLinkSession}
+                    onClick={async () => {
+                      setConnectionCheckBusy(true);
+                      setConnectionCheckError(null);
+                      const res = await runHubConnectionCheckAction(embedToken);
+                      setConnectionCheckBusy(false);
+                      if (!res.ok) {
+                        setConnectionCheckResult(null);
+                        setConnectionCheckError(res.error);
+                        onToast(res.error);
+                        return;
+                      }
+                      setConnectionCheckResult(res.result);
+                      onToast(
+                        res.result.overallPass
+                          ? "Connection check passed"
+                          : "Connection check found issues",
+                      );
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
+                  >
+                    {connectionCheckBusy ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : null}
+                    Run Connection Check
+                  </button>
+                </ActionGuideTooltip>
+                <ActionGuideTooltip
+                  what="Runs a tagged TEST-SMOKE dry-run: parse webhook payload, Hub SKU lookup, finish/spec resolution, and SSOT floor integrity — no live Woo/QBO posts."
+                  when="After Connection Check is green, or to prove Path B intake without placing a real cart order."
+                  expected="Pass/fail checklist + portal_audit_log before/after; ledger modes and FIN-BRV floors stay unchanged."
+                >
+                  <button
+                    type="button"
+                    data-testid="hub-run-test-order-check-btn"
+                    disabled={testOrderCheckBusy || isPartnerLinkSession}
+                    onClick={async () => {
+                      setTestOrderCheckBusy(true);
+                      setTestOrderCheckError(null);
+                      const res = await runTaggedTestOrderCheckAction(embedToken);
+                      setTestOrderCheckBusy(false);
+                      if (!res.ok) {
+                        setTestOrderCheckResult(null);
+                        setTestOrderCheckError(res.error);
+                        onToast(res.error);
+                        return;
+                      }
+                      setTestOrderCheckResult(res.result);
+                      onToast(
+                        res.result.overallPass
+                          ? `${res.result.marker} passed`
+                          : `${res.result.marker} failed`,
+                      );
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-900 hover:bg-slate-50 disabled:opacity-50"
+                  >
+                    {testOrderCheckBusy ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : null}
+                    Run Test Order Check
+                  </button>
+                </ActionGuideTooltip>
+              </div>
+
+              {connectionCheckError ? (
+                <p
+                  className="mt-3 text-xs font-medium text-rose-800"
+                  data-testid="hub-connection-check-error"
+                >
+                  {connectionCheckError}
+                </p>
+              ) : null}
+              {testOrderCheckError ? (
+                <p
+                  className="mt-3 text-xs font-medium text-rose-800"
+                  data-testid="hub-test-order-check-error"
+                >
+                  {testOrderCheckError}
+                </p>
+              ) : null}
+
+              {connectionCheckResult ? (
+                <div className="mt-4" data-testid="hub-connection-check-checklist">
+                  <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                    Connection check ·{" "}
+                    <span
+                      data-testid="hub-connection-check-overall"
+                      className={
+                        connectionCheckResult.overallPass ? "text-emerald-800" : "text-rose-800"
+                      }
+                    >
+                      {connectionCheckResult.overallPass ? "PASS" : "FAIL"}
+                    </span>
+                  </p>
+                  <ul className="mt-2 space-y-1.5">
+                    {connectionCheckResult.steps.map((step: ChecklistStep) => (
+                      <li
+                        key={step.id}
+                        data-testid={`hub-connection-step-${step.id}`}
+                        data-status={step.status}
+                        className="flex gap-2 text-xs text-slate-800"
+                      >
+                        <span className="w-12 shrink-0 font-semibold uppercase">
+                          {step.status}
+                        </span>
+                        <span>
+                          <span className="font-medium">{step.label}</span>
+                          <span className="mt-0.5 block text-slate-600">{step.detail}</span>
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ) : null}
+
+              {testOrderCheckResult ? (
+                <div className="mt-4" data-testid="hub-test-order-check-checklist">
+                  <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                    Tagged test order ·{" "}
+                    <span data-testid="hub-test-order-marker" className="font-mono text-slate-800">
+                      {testOrderCheckResult.marker}
+                    </span>{" "}
+                    ·{" "}
+                    <span
+                      data-testid="hub-test-order-check-overall"
+                      className={
+                        testOrderCheckResult.overallPass ? "text-emerald-800" : "text-rose-800"
+                      }
+                    >
+                      {testOrderCheckResult.overallPass ? "PASS" : "FAIL"}
+                    </span>
+                  </p>
+                  <ul className="mt-2 space-y-1.5">
+                    {testOrderCheckResult.steps.map((step: ChecklistStep) => (
+                      <li
+                        key={step.id}
+                        data-testid={`hub-test-order-step-${step.id}`}
+                        data-status={step.status}
+                        className="flex gap-2 text-xs text-slate-800"
+                      >
+                        <span className="w-12 shrink-0 font-semibold uppercase">
+                          {step.status}
+                        </span>
+                        <span>
+                          <span className="font-medium">{step.label}</span>
+                          <span className="mt-0.5 block text-slate-600">{step.detail}</span>
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ) : null}
             </section>
 
             {/* ───── Encrypted In-Portal WooCommerce Store Connector ───── */}

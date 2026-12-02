@@ -1,38 +1,44 @@
 {
-  "phase_id": "portal-nav-hierarchy-and-3d-studio-restructure",
+  "phase_id": "hub-no-code-connection-and-test-order-check",
   "base_ref": "HEAD",
-  "blast_radius": 21,
+  "blast_radius": 12,
   "counts": {
-    "files": 21,
-    "tracked": 19,
-    "untracked": 2,
-    "insertions": 561,
-    "deletions": 248
+    "files": 12,
+    "tracked": 9,
+    "untracked": 3,
+    "insertions": 423,
+    "deletions": 57
   },
   "files": [
     {
       "status": "??",
-      "path": "tests/e2e/portal-nav-hierarchy-and-3d-studio-restructure.spec.ts",
+      "path": "src/server/ecommerce/hub-connection-test-order-check.ts",
       "insertions": 0,
       "deletions": 0
     },
     {
       "status": "??",
-      "path": "tests/portal-nav-hierarchy-and-3d-studio-restructure.test.ts",
+      "path": "tests/e2e/hub-no-code-connection-and-test-order-check.spec.ts",
+      "insertions": 0,
+      "deletions": 0
+    },
+    {
+      "status": "??",
+      "path": "tests/hub-no-code-connection-and-test-order-check.test.ts",
       "insertions": 0,
       "deletions": 0
     },
     {
       "status": "M",
       "path": ".cursor/phase.lock",
-      "insertions": 23,
-      "deletions": 8
+      "insertions": 11,
+      "deletions": 20
     },
     {
       "status": "M",
       "path": "BUILD_PLAN.md",
-      "insertions": 40,
-      "deletions": 21
+      "insertions": 17,
+      "deletions": 31
     },
     {
       "status": "M",
@@ -43,104 +49,45 @@
     {
       "status": "M",
       "path": "docs/sop/OPS_WORKSPACE_VIEWS.md",
-      "insertions": 13,
-      "deletions": 10
-    },
-    {
-      "status": "M",
-      "path": "src/app/embed/admin/master-catalog/MasterCatalogClient.tsx",
-      "insertions": 8,
+      "insertions": 1,
       "deletions": 1
     },
     {
       "status": "M",
-      "path": "src/app/embed/admin/master-catalog/ecommerce/CadIntakeStudio.tsx",
-      "insertions": 131,
-      "deletions": 73
+      "path": "docs/sop/TEST_ORDER_PLAYBOOK.md",
+      "insertions": 13,
+      "deletions": 2
+    },
+    {
+      "status": "M",
+      "path": "src/app/embed/admin/master-catalog/actions.ts",
+      "insertions": 143,
+      "deletions": 0
     },
     {
       "status": "M",
       "path": "src/app/embed/admin/master-catalog/ecommerce/EcommerceCertificationPortal.tsx",
-      "insertions": 186,
-      "deletions": 76
+      "insertions": 223,
+      "deletions": 0
     },
     {
       "status": "M",
       "path": "src/app/embed/admin/master-catalog/ecommerce/OrdersFulfillmentWorkspace.tsx",
-      "insertions": 1,
-      "deletions": 2
-    },
-    {
-      "status": "M",
-      "path": "src/server/ecommerce/two-tab-portal.ts",
-      "insertions": 89,
-      "deletions": 15
-    },
-    {
-      "status": "M",
-      "path": "tests/e2e/contrast-instant-ui-and-clean-media.spec.ts",
-      "insertions": 1,
+      "insertions": 9,
       "deletions": 0
     },
     {
       "status": "M",
-      "path": "tests/e2e/ecommerce-two-tab.spec.ts",
-      "insertions": 11,
-      "deletions": 8
-    },
-    {
-      "status": "M",
-      "path": "tests/e2e/metal-white-ux-undo-log-and-restore.spec.ts",
-      "insertions": 4,
-      "deletions": 3
-    },
-    {
-      "status": "M",
-      "path": "tests/e2e/ops-workspace-ia-empty-states.spec.ts",
-      "insertions": 1,
-      "deletions": 1
-    },
-    {
-      "status": "M",
-      "path": "tests/e2e/primeview-handoff-ssot-parity.spec.ts",
-      "insertions": 12,
-      "deletions": 7
-    },
-    {
-      "status": "M",
-      "path": "tests/e2e/woocommerce-payload-pricing-integrity.spec.ts",
-      "insertions": 1,
+      "path": "src/server/ecommerce/portal-audit-log.ts",
+      "insertions": 3,
       "deletions": 0
-    },
-    {
-      "status": "M",
-      "path": "tests/embed-copy-guard.test.ts",
-      "insertions": 8,
-      "deletions": 5
-    },
-    {
-      "status": "M",
-      "path": "tests/ghl-ecommerce-32-finish-portal.test.ts",
-      "insertions": 10,
-      "deletions": 4
-    },
-    {
-      "status": "M",
-      "path": "tests/intake-media-certification-studio.test.ts",
-      "insertions": 13,
-      "deletions": 9
-    },
-    {
-      "status": "M",
-      "path": "tests/metal-white-ux-undo-log-and-restore.test.ts",
-      "insertions": 6,
-      "deletions": 2
     }
   ],
   "untracked": [
-    "tests/e2e/portal-nav-hierarchy-and-3d-studio-restructure.spec.ts",
-    "tests/portal-nav-hierarchy-and-3d-studio-restructure.test.ts"
+    "src/server/ecommerce/hub-connection-test-order-check.ts",
+    "tests/e2e/hub-no-code-connection-and-test-order-check.spec.ts",
+    "tests/hub-no-code-connection-and-test-order-check.test.ts"
   ],
-  "file_list_sha256": "631594ca3f64ca2f40180338cca24e8a25e71025ef9df125bb9bca20283325d0",
+  "file_list_sha256": "392c5baa0dcaad900aa827d3945f001f8a7f827e11b652ce52bf5be9405af2dd",
   "notes": ""
 }

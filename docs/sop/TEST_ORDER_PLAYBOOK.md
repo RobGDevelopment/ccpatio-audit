@@ -1,12 +1,23 @@
 # Test Order Playbook
 
 **Audience:** Hub admins cutting over or validating Path B  
-**Phase:** `order-ledger-pipeline-visibility`  
+**Phase:** `hub-no-code-connection-and-test-order-check` (extends `order-ledger-pipeline-visibility`)  
 **Goal:** Prove Woo → Hub → Katana → QBO visibility without risking live catalog or accidental live ledger posts.
 
 ---
 
-## Before you place a test order
+## No-code Hub checks (preferred first)
+
+From **Sync & Health → WooCommerce Sync**:
+
+1. **Run Connection Check** — read-only Woo target URL, REST auth, `/api/webhooks/woocommerce` reachability, `FIN-BRV-ARM-SOF-72X34` floors (`$2,880` / `$3,875`), and current ledger mode badges (never mutated).
+2. **Run Test Order Check** — tagged `TEST-SMOKE-…` dry-run that parses a synthetic unpaid payload, resolves SKU/finishes against Hub, and writes `portal_audit_log` before/after. Does **not** create a live Woo order or QBO post.
+
+Only CC Patio internal operators (Alejandra, Paula, Mia, Kian, Rob / SuperAdmin) may run these. Partner sessions receive a clear Forbidden error.
+
+---
+
+## Before you place a real cart test order
 
 1. Read the **environment badge** on any embed view (`docs/sop/ENV_AND_PREFLIGHT.md`).
 2. Confirm:

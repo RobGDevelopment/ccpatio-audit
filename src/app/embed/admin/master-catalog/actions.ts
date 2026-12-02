@@ -9452,3 +9452,146 @@ export async function undoPortalHarvestBatchAction(
     label: resolvePortalActorLabel(session.email, session.name),
   });
 }
+
+/**
+ * Phase D — read-only Woo connection / webhook / SSOT / ledger-mode check.
+ * Never flips DOWNSTREAM_MUTATIONS or *_LEDGER_MODE. Never posts orders.
+ */
+export async function runHubConnectionCheckAction(
+  embedToken?: string | null,
+): Promise<
+  | {
+      ok: true;
+      result: import("@/server/ecommerce/hub-connection-test-order-check").HubConnectionCheckResult;
+    }
+  | { ok: false; error: string }
+> {
+  const session = await resolvePortalSession(embedToken);
+  if (!session) {
+    return { ok: false, error: "Unauthorized: valid admin/operator session required." };
+  }
+  if (isPartnerSession(session)) {
+    return {
+      ok: false,
+      error: "Forbidden: only CC Patio internal operators may run the connection check.",
+    };
+  }
+  try {
+    const { runHubConnectionCheck } = await import(
+      "@/server/ecommerce/hub-connection-test-order-check"
+    );
+    const { writePortalAuditEntry, resolvePortalActorLabel } = await import(
+      "@/server/ecommerce/portal-audit-log"
+    );
+    const result = await runHubConnectionCheck();
+    try {
+      await writePortalAuditEntry({
+        actor: {
+          email: session.email,
+          label: resolvePortalActorLabel(session.email, session.name),
+        },
+        actionType: "hub_connection_check_run",
+        entityType: "hub_health",
+        entityId: result.targetHost ?? "woo-unconfigured",
+        entitySku: result.ssotFloors.sku,
+        summary: `Connection check ${result.overallPass ? "PASS" : "FAIL"} · ${result.targetStoreUrl ?? "no store"} · WOO=${result.ledgerModes.WOO_LEDGER_MODE}`,
+        beforeState: {
+          ledgerModes: result.ledgerModes,
+          ssotFloors: result.ssotFloors,
+        },
+        afterState: {
+          overallPass: result.overallPass,
+          steps: result.steps,
+          webhook: result.webhook,
+          restConnectivity: result.restConnectivity,
+          ledgerModes: result.ledgerModes,
+          ssotFloors: result.ssotFloors,
+        },
+        undoable: false,
+      });
+    } catch {
+      // never block the operator on audit write failure
+    }
+    return { ok: true, result };
+  } catch (error: unknown) {
+    return {
+      ok: false,
+      error: sanitizePortalActionError(error, "Connection check failed"),
+    };
+  }
+}
+
+/**
+ * Phase D — no-code tagged TEST-SMOKE dry-run. Validates SKU / finishes / floors /
+ * webhook parse without creating live Woo orders or QBO posts. Audited.
+ */
+export async function runTaggedTestOrderCheckAction(
+  embedToken?: string | null,
+): Promise<
+  | {
+      ok: true;
+      result: import("@/server/ecommerce/hub-connection-test-order-check").TaggedTestOrderCheckResult;
+      auditId: string | null;
+    }
+  | { ok: false; error: string }
+> {
+  const session = await resolvePortalSession(embedToken);
+  if (!session) {
+    return { ok: false, error: "Unauthorized: valid admin/operator session required." };
+  }
+  if (isPartnerSession(session)) {
+    return {
+      ok: false,
+      error: "Forbidden: only CC Patio internal operators may run the tagged test order check.",
+    };
+  }
+  try {
+    const { runTaggedTestOrderCheck } = await import(
+      "@/server/ecommerce/hub-connection-test-order-check"
+    );
+    const { writePortalAuditEntry, resolvePortalActorLabel } = await import(
+      "@/server/ecommerce/portal-audit-log"
+    );
+    const result = await runTaggedTestOrderCheck();
+    let auditId: string | null = null;
+    try {
+      const written = await writePortalAuditEntry({
+        actor: {
+          email: session.email,
+          label: resolvePortalActorLabel(session.email, session.name),
+        },
+        actionType: "hub_test_order_check_run",
+        entityType: "hub_health",
+        entityId: result.runId,
+        entitySku: result.ssotFloorsAfter.sku,
+        summary: result.auditSummary,
+        beforeState: {
+          ledgerModes: result.ledgerModesBefore,
+          ssotFloors: result.ssotFloorsBefore,
+          targetStoreUrl: result.targetStoreUrl,
+          marker: result.marker,
+        },
+        afterState: {
+          ledgerModes: result.ledgerModesAfter,
+          ssotFloors: result.ssotFloorsAfter,
+          overallPass: result.overallPass,
+          modesUnchanged: result.modesUnchanged,
+          floorsUnchanged: result.floorsUnchanged,
+          steps: result.steps,
+          targetStoreUrl: result.targetStoreUrl,
+          checkedAt: result.checkedAt,
+        },
+        undoable: false,
+      });
+      auditId = written.id;
+    } catch {
+      // never block
+    }
+    return { ok: true, result, auditId };
+  } catch (error: unknown) {
+    return {
+      ok: false,
+      error: sanitizePortalActionError(error, "Tagged test order check failed"),
+    };
+  }
+}

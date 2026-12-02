@@ -100,6 +100,8 @@ export type PortalActionType =
   | "cad_bom_rejected"
   | "cad_bom_marked_stale"
   | "cad_katana_digests_recorded"
+  | "hub_connection_check_run"
+  | "hub_test_order_check_run"
   | "audit_undo_executed"
   | "audit_batch_undo_executed";
 
@@ -111,6 +113,7 @@ export type PortalEntityType =
   | "woo_sync"
   | "woo_credentials"
   | "partner_access"
+  | "hub_health"
   | "audit";
 
 export type PortalAuditActor = {
