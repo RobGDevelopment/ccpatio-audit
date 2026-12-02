@@ -13,8 +13,11 @@ From **Sync & Health → WooCommerce Sync**:
 1. **Pre-flight launch readiness** — read-only summary on the Connection card: store URL, webhook config, QBO/Katana sync lamps, and `DOWNSTREAM_MUTATIONS` / `*_LEDGER_MODE` badges (**never mutated** by the UI).
 2. **Run Connection Check** — read-only Woo target URL, REST auth, `/api/webhooks/woocommerce` reachability, `FIN-BRV-ARM-SOF-72X34` floors (`$2,880` / `$3,875`), and current ledger mode badges (never mutated).
 3. **Run Test Order Check** — tagged `TEST-SMOKE-…` dry-run that parses a synthetic unpaid payload, resolves SKU/finishes against Hub, and writes `portal_audit_log` before/after. Does **not** create a live Woo order or QBO post.
+4. **Run Simulated Paid Pipeline Proof** — builds a paid `TEST-SMOKE-…` / `DO NOT BUILD` payload (canary `FIN-*` + shipping line), POSTs through the real Hub webhook HMAC path, and shows a single-screen proof for `incoming_webhooks` → `saga_runs` → mirrors / Katana · QBO · GHL with fail-closed mode badges. Still never flips modes. Prefer this after the unpaid dry-run and **before** a real cart smoke.
 
 Only CC Patio internal operators (Alejandra, Paula, Mia, Kian, Rob / SuperAdmin) may run these. Partner sessions receive a clear Forbidden error.
+
+**Manual purge:** Deleting a Hub row does **not** delete QBO or Katana entries. If any lane was `live` during a simulated or cart test, void/refund in Woo · Katana · QBO using the proof panel IDs and the `TEST-SMOKE` / `DO NOT BUILD` label.
 
 ---
 

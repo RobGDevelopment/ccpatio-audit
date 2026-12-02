@@ -102,6 +102,7 @@ export type PortalActionType =
   | "cad_katana_digests_recorded"
   | "hub_connection_check_run"
   | "hub_test_order_check_run"
+  | "hub_simulated_woo_order_proof_run"
   | "woo_test_order_detected"
   | "qc_notepad_note_added"
   | "qc_notepad_note_resolved"

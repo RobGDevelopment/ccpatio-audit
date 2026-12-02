@@ -10309,3 +10309,87 @@ export async function runTaggedTestOrderCheckAction(
     };
   }
 }
+
+/**
+ * Phase P — one-click simulated paid Woo TEST-SMOKE order through the real
+ * webhook/saga ingress path, returning a single-screen pipeline proof.
+ * Never flips DOWNSTREAM_MUTATIONS / *_LEDGER_MODE / GHL_ECOM_SYNC_MODE.
+ */
+export async function runSimulatedWooOrderProofAction(
+  embedToken?: string | null,
+): Promise<
+  | {
+      ok: true;
+      result: import("@/server/ecommerce/hub-simulated-woo-order-proof").SimulatedWooOrderProofResult;
+      auditId: string | null;
+    }
+  | { ok: false; error: string }
+> {
+  const session = await resolvePortalSession(embedToken);
+  if (!session) {
+    return { ok: false, error: "Unauthorized: valid admin/operator session required." };
+  }
+  if (isPartnerSession(session)) {
+    return {
+      ok: false,
+      error:
+        "Forbidden: only CC Patio internal operators may run the simulated Woo order proof.",
+    };
+  }
+  try {
+    const { runSimulatedWooOrderProof } = await import(
+      "@/server/ecommerce/hub-simulated-woo-order-proof"
+    );
+    const { writePortalAuditEntry, resolvePortalActorLabel } = await import(
+      "@/server/ecommerce/portal-audit-log"
+    );
+    const result = await runSimulatedWooOrderProof();
+    let auditId: string | null = null;
+    try {
+      const written = await writePortalAuditEntry({
+        actor: {
+          email: session.email,
+          label: resolvePortalActorLabel(session.email, session.name),
+        },
+        actionType: "hub_simulated_woo_order_proof_run",
+        entityType: "hub_health",
+        entityId: result.runId,
+        entitySku: result.ssotFloorsAfter.sku,
+        summary: result.auditSummary,
+        beforeState: {
+          failClosedModes: result.failClosedModes,
+          ledgerModes: result.ledgerModesBefore,
+          ssotFloors: result.ssotFloorsBefore,
+          targetStoreUrl: result.targetStoreUrl,
+          marker: result.marker,
+        },
+        afterState: {
+          failClosedModes: result.failClosedModes,
+          ledgerModes: result.ledgerModesAfter,
+          ssotFloors: result.ssotFloorsAfter,
+          overallPass: result.overallPass,
+          modesUnchanged: result.modesUnchanged,
+          floorsUnchanged: result.floorsUnchanged,
+          wooOrderId: result.wooOrderId,
+          deliveryKey: result.deliveryKey,
+          webhookHttpStatus: result.webhookHttpStatus,
+          webhookAccepted: result.webhookAccepted,
+          pipelineLanes: result.pipelineLanes,
+          purgeReference: result.purgeReference,
+          steps: result.steps,
+          checkedAt: result.checkedAt,
+        },
+        undoable: false,
+      });
+      auditId = written.id;
+    } catch {
+      // never block the operator on audit write failure
+    }
+    return { ok: true, result, auditId };
+  } catch (error: unknown) {
+    return {
+      ok: false,
+      error: sanitizePortalActionError(error, "Simulated Woo order proof failed"),
+    };
+  }
+}

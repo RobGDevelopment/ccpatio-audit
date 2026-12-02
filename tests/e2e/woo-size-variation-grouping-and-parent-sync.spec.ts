@@ -47,9 +47,7 @@ test.describe("woo-size-variation-grouping-and-parent-sync e2e contract", () => 
     );
   });
 
-  test("phase lock + build plan + PROJECT_STATE reference this phase", () => {
-    const lock = JSON.parse(read(".cursor/phase.lock")) as { phase_id: string };
-    expect(lock.phase_id).toBe("woo-size-variation-grouping-and-parent-sync");
+  test("PROJECT_STATE + cad build plan keep Phase O CERTIFIED history", () => {
     expect(existsSync(join(ROOT, "BUILD_PLAN.md"))).toBe(true);
     expect(read("BUILD_PLAN.md")).toContain(
       "woo-size-variation-grouping-and-parent-sync",
@@ -59,6 +57,9 @@ test.describe("woo-size-variation-grouping-and-parent-sync e2e contract", () => 
     );
     expect(read("docs/cad_3d_bom_build_plan.md")).toContain(
       "woo-size-variation-grouping-and-parent-sync",
+    );
+    expect(read("docs/cad_3d_bom_build_plan.md")).toMatch(
+      /Phase O — `woo-size-variation-grouping-and-parent-sync` \(CERTIFIED\)/,
     );
   });
 });

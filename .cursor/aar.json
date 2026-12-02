@@ -1,123 +1,105 @@
 {
-  "phase_id": "woo-size-variation-grouping-and-parent-sync",
+  "phase_id": "hub-simulated-woo-order-proof-harness",
   "base_ref": "HEAD",
-  "blast_radius": 17,
+  "blast_radius": 14,
   "counts": {
-    "files": 17,
-    "tracked": 14,
+    "files": 14,
+    "tracked": 11,
     "untracked": 3,
-    "insertions": 503,
-    "deletions": 60
+    "insertions": 367,
+    "deletions": 38
   },
   "files": [
     {
       "status": "??",
-      "path": "src/server/ecommerce/woo-size-family-membership-pure.ts",
+      "path": "src/server/ecommerce/hub-simulated-woo-order-proof.ts",
       "insertions": 0,
       "deletions": 0
     },
     {
       "status": "??",
-      "path": "tests/e2e/woo-size-variation-grouping-and-parent-sync.spec.ts",
+      "path": "tests/e2e/hub-simulated-woo-order-proof-harness.spec.ts",
       "insertions": 0,
       "deletions": 0
     },
     {
       "status": "??",
-      "path": "tests/woo-size-variation-grouping-and-parent-sync.test.ts",
+      "path": "tests/hub-simulated-woo-order-proof-harness.test.ts",
       "insertions": 0,
       "deletions": 0
     },
     {
       "status": "M",
       "path": ".cursor/phase.lock",
-      "insertions": 12,
+      "insertions": 11,
       "deletions": 14
     },
     {
       "status": "M",
       "path": "BUILD_PLAN.md",
-      "insertions": 13,
-      "deletions": 11
+      "insertions": 12,
+      "deletions": 12
     },
     {
       "status": "M",
       "path": "PROJECT_STATE.md",
-      "insertions": 3,
-      "deletions": 3
+      "insertions": 1,
+      "deletions": 1
     },
     {
       "status": "M",
       "path": "docs/cad_3d_bom_build_plan.md",
-      "insertions": 7,
+      "insertions": 8,
+      "deletions": 0
+    },
+    {
+      "status": "M",
+      "path": "docs/sop/TEST_ORDER_PLAYBOOK.md",
+      "insertions": 3,
       "deletions": 0
     },
     {
       "status": "M",
       "path": "src/app/embed/admin/master-catalog/actions.ts",
-      "insertions": 166,
-      "deletions": 2
+      "insertions": 84,
+      "deletions": 0
     },
     {
       "status": "M",
       "path": "src/app/embed/admin/master-catalog/ecommerce/EcommerceCertificationPortal.tsx",
-      "insertions": 37,
+      "insertions": 235,
       "deletions": 0
     },
     {
       "status": "M",
-      "path": "src/app/embed/admin/master-catalog/ecommerce/Phase1PortalViews.tsx",
-      "insertions": 28,
-      "deletions": 0
-    },
-    {
-      "status": "M",
-      "path": "src/app/embed/admin/master-catalog/ecommerce/PortalProductDrawer.tsx",
-      "insertions": 96,
-      "deletions": 0
+      "path": "src/app/embed/admin/master-catalog/ecommerce/OrdersFulfillmentWorkspace.tsx",
+      "insertions": 4,
+      "deletions": 3
     },
     {
       "status": "M",
       "path": "src/server/ecommerce/portal-audit-log.ts",
-      "insertions": 2,
+      "insertions": 1,
       "deletions": 0
     },
     {
       "status": "M",
-      "path": "src/server/ecommerce/portal-readiness.ts",
-      "insertions": 13,
-      "deletions": 2
-    },
-    {
-      "status": "M",
-      "path": "src/server/ecommerce/website-families.ts",
-      "insertions": 14,
+      "path": "tests/e2e/woo-size-variation-grouping-and-parent-sync.spec.ts",
+      "insertions": 4,
       "deletions": 3
     },
     {
       "status": "M",
-      "path": "src/server/ecommerce/woo-row-discrepancy.ts",
-      "insertions": 82,
-      "deletions": 3
-    },
-    {
-      "status": "M",
-      "path": "tests/e2e/hub-ssot-item-audit-and-line-item-notepad.spec.ts",
-      "insertions": 8,
+      "path": "tests/woo-size-variation-grouping-and-parent-sync.test.ts",
+      "insertions": 4,
       "deletions": 5
-    },
-    {
-      "status": "M",
-      "path": "tests/hub-ssot-item-audit-and-line-item-notepad.test.ts",
-      "insertions": 22,
-      "deletions": 17
     }
   ],
   "untracked": [
-    "src/server/ecommerce/woo-size-family-membership-pure.ts",
-    "tests/e2e/woo-size-variation-grouping-and-parent-sync.spec.ts",
-    "tests/woo-size-variation-grouping-and-parent-sync.test.ts"
+    "src/server/ecommerce/hub-simulated-woo-order-proof.ts",
+    "tests/e2e/hub-simulated-woo-order-proof-harness.spec.ts",
+    "tests/hub-simulated-woo-order-proof-harness.test.ts"
   ],
-  "file_list_sha256": "3c700e07e8ded2ca5b226b0953bd4e0bfec3abbaa2909a00d2e12b46c67ed1e7",
+  "file_list_sha256": "806b020c8c4cb794b9fc25f4129b15c735133f444baec617ed2953541439af47",
   "notes": ""
 }

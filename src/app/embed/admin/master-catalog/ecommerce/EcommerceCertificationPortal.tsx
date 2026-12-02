@@ -109,6 +109,7 @@ import {
   getExecutiveStackHealthAction,
   runHubConnectionCheckAction,
   runTaggedTestOrderCheckAction,
+  runSimulatedWooOrderProofAction,
 } from "../actions";
 import type {
   ChecklistStep,
@@ -116,6 +117,7 @@ import type {
   LaunchPreflightReadiness,
   TaggedTestOrderCheckResult,
 } from "@/server/ecommerce/hub-connection-test-order-check";
+import type { SimulatedWooOrderProofResult } from "@/server/ecommerce/hub-simulated-woo-order-proof";
 import {
   toggleListingLaunchPhaseAction,
 } from "./actions";
@@ -864,6 +866,10 @@ export default function EcommerceCertificationPortal({
   const [testOrderCheckResult, setTestOrderCheckResult] =
     useState<TaggedTestOrderCheckResult | null>(null);
   const [testOrderCheckError, setTestOrderCheckError] = useState<string | null>(null);
+  const [simulatedProofBusy, setSimulatedProofBusy] = useState(false);
+  const [simulatedProofResult, setSimulatedProofResult] =
+    useState<SimulatedWooOrderProofResult | null>(null);
+  const [simulatedProofError, setSimulatedProofError] = useState<string | null>(null);
   const [webhookUrl, setWebhookUrl] = useState("https://hub.ccpatio.com/api/webhooks/woocommerce");
   const [dryRunJson, setDryRunJson] = useState<string | null>(null);
   const [addErrors, setAddErrors] = useState<Partial<Record<FinishAssetCategory, string>>>({});
@@ -3649,6 +3655,235 @@ export default function EcommerceCertificationPortal({
                       </li>
                     ))}
                   </ul>
+                </div>
+              ) : null}
+            </section>
+
+            {/* ───── One-click simulated paid Woo pipeline proof (Phase P) ───── */}
+            <section
+              className="rounded-2xl border border-slate-200 bg-white p-5"
+              data-testid="hub-pipeline-proof-card"
+            >
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <h2 className="flex items-center gap-2 text-sm font-semibold uppercase tracking-wide text-slate-700">
+                    <Shield className="h-4 w-4 text-slate-700" />
+                    Simulated Paid Pipeline Proof
+                  </h2>
+                  <p className="mt-1 max-w-2xl text-xs text-slate-700">
+                    Admin/operator only. Builds a paid{" "}
+                    <code className="font-mono text-[11px]">TEST-SMOKE-…</code> /{" "}
+                    <code className="font-mono text-[11px]">DO NOT BUILD</code> Woo payload
+                    (canary <code className="font-mono text-[11px]">FIN-*</code> + shipping) and
+                    runs it through the real Hub webhook ingress. Surfaces fail-closed modes so
+                    you know whether Katana / QBO / GHL writes are dry-run or live. Never flips
+                    modes.
+                  </p>
+                </div>
+              </div>
+
+              <div
+                className="mt-4 flex flex-wrap gap-1.5"
+                data-testid="hub-pipeline-proof-mode-badges"
+              >
+                {(
+                  simulatedProofResult?.modeBadges ?? [
+                    {
+                      id: "order_pipeline",
+                      label: "ORDER_PIPELINE_MODE",
+                      value: "Not checked yet",
+                      liveRisk: false,
+                    },
+                    {
+                      id: "woo_ledger",
+                      label: "WOO_LEDGER_MODE",
+                      value: "Not checked yet",
+                      liveRisk: false,
+                    },
+                    {
+                      id: "qbo_ledger",
+                      label: "QBO_LEDGER_MODE",
+                      value: "Not checked yet",
+                      liveRisk: false,
+                    },
+                    {
+                      id: "ghl_ecom",
+                      label: "GHL_ECOM_SYNC_MODE",
+                      value: "Not checked yet",
+                      liveRisk: false,
+                    },
+                  ]
+                ).map((badge) => (
+                  <span
+                    key={badge.id}
+                    data-testid={`hub-pipeline-proof-mode-${badge.id}`}
+                    className={`rounded-full border px-2 py-0.5 font-mono text-[10px] font-semibold ${
+                      badge.liveRisk
+                        ? "border-amber-400 bg-amber-50 text-amber-950"
+                        : "border-slate-300 bg-white text-slate-800"
+                    }`}
+                  >
+                    {badge.label}={badge.value}
+                  </span>
+                ))}
+              </div>
+
+              <div className="mt-4 flex flex-wrap items-center gap-2">
+                <ActionGuideTooltip
+                  what="Posts a simulated paid TEST-SMOKE Woo order through /api/webhooks/woocommerce (HMAC + SKU/floors), then reads incoming_webhooks / saga_runs / mirrors for a single-screen proof."
+                  when="After Connection + unpaid Test Order Check are green, and before a real cart smoke — especially when proving Path B without polluting live controllers."
+                  expected="Pass/fail steps + mode badges + purge reference. Modes and FIN-BRV floors stay unchanged. Hub deletes never remove QBO/Katana rows."
+                >
+                  <button
+                    type="button"
+                    data-testid="hub-run-simulated-woo-proof-btn"
+                    disabled={simulatedProofBusy || isPartnerLinkSession}
+                    onClick={async () => {
+                      setSimulatedProofBusy(true);
+                      setSimulatedProofError(null);
+                      const res = await runSimulatedWooOrderProofAction(embedToken);
+                      setSimulatedProofBusy(false);
+                      if (!res.ok) {
+                        setSimulatedProofResult(null);
+                        setSimulatedProofError(res.error);
+                        onToast(res.error);
+                        return;
+                      }
+                      setSimulatedProofResult(res.result);
+                      onToast(
+                        res.result.overallPass
+                          ? `${res.result.marker} pipeline proof passed`
+                          : `${res.result.marker} pipeline proof failed`,
+                      );
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
+                  >
+                    {simulatedProofBusy ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : null}
+                    Run Simulated Paid Pipeline Proof
+                  </button>
+                </ActionGuideTooltip>
+              </div>
+
+              {simulatedProofError ? (
+                <p
+                  className="mt-3 text-xs font-medium text-rose-800"
+                  data-testid="hub-pipeline-proof-error"
+                >
+                  {simulatedProofError}
+                </p>
+              ) : null}
+
+              {simulatedProofResult ? (
+                <div className="mt-4 space-y-4" data-testid="hub-pipeline-proof-panel">
+                  <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                    Simulated paid proof ·{" "}
+                    <span
+                      data-testid="hub-pipeline-proof-marker"
+                      className="font-mono text-slate-800"
+                    >
+                      {simulatedProofResult.marker}
+                    </span>{" "}
+                    · woo=
+                    <span
+                      data-testid="hub-pipeline-proof-woo-order-id"
+                      className="font-mono text-slate-800"
+                    >
+                      {simulatedProofResult.wooOrderId}
+                    </span>{" "}
+                    ·{" "}
+                    <span
+                      data-testid="hub-pipeline-proof-overall"
+                      className={
+                        simulatedProofResult.overallPass
+                          ? "text-emerald-800"
+                          : "text-rose-800"
+                      }
+                    >
+                      {simulatedProofResult.overallPass ? "PASS" : "FAIL"}
+                    </span>
+                  </p>
+
+                  <ul
+                    className="space-y-1.5"
+                    data-testid="hub-pipeline-proof-lanes"
+                  >
+                    {simulatedProofResult.pipelineLanes.map((lane) => (
+                      <li
+                        key={lane.id}
+                        data-testid={`hub-pipeline-proof-lane-${lane.id}`}
+                        data-status={lane.status}
+                        className="flex gap-2 text-xs text-slate-800"
+                      >
+                        <span className="w-12 shrink-0 font-semibold uppercase">
+                          {lane.status}
+                        </span>
+                        <span>
+                          <span className="font-medium">{lane.label}</span>
+                          <span className="mt-0.5 block text-slate-600">{lane.detail}</span>
+                          {lane.referencedId ? (
+                            <span className="mt-0.5 block font-mono text-[10px] text-slate-500">
+                              id={lane.referencedId}
+                            </span>
+                          ) : null}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+
+                  <ul className="space-y-1.5" data-testid="hub-pipeline-proof-checklist">
+                    {simulatedProofResult.steps.map((step: ChecklistStep) => (
+                      <li
+                        key={step.id}
+                        data-testid={`hub-pipeline-proof-step-${step.id}`}
+                        data-status={step.status}
+                        className="flex gap-2 text-xs text-slate-800"
+                      >
+                        <span className="w-12 shrink-0 font-semibold uppercase">
+                          {step.status}
+                        </span>
+                        <span>
+                          <span className="font-medium">{step.label}</span>
+                          <span className="mt-0.5 block text-slate-600">{step.detail}</span>
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+
+                  <div
+                    className="rounded-xl border border-amber-300 bg-amber-50/80 px-3 py-3"
+                    data-testid="hub-pipeline-proof-purge-reference"
+                    data-live-risk={
+                      simulatedProofResult.purgeReference.liveModeRisk
+                        ? "true"
+                        : "false"
+                    }
+                  >
+                    <p className="text-[11px] font-semibold uppercase tracking-wide text-amber-950">
+                      Manual purge reference
+                    </p>
+                    <p
+                      className="mt-1 text-xs leading-relaxed text-amber-950"
+                      data-testid="hub-pipeline-proof-purge-warning"
+                    >
+                      {simulatedProofResult.purgeReference.warning}
+                    </p>
+                    <ul className="mt-2 space-y-1 text-xs text-amber-950">
+                      {simulatedProofResult.purgeReference.externalControllers.map(
+                        (ctrl) => (
+                          <li key={ctrl.system}>
+                            <span className="font-semibold">{ctrl.system}:</span> {ctrl.note}
+                            {ctrl.id ? (
+                              <span className="mt-0.5 block font-mono text-[10px]">
+                                id={ctrl.id}
+                              </span>
+                            ) : null}
+                          </li>
+                        ),
+                      )}
+                    </ul>
+                  </div>
                 </div>
               ) : null}
             </section>

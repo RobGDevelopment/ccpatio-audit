@@ -1,30 +1,27 @@
 {
-  "phase_id": "woo-size-variation-grouping-and-parent-sync",
-  "intent": "Phase O: unify Woo variable size grouping (coffee tables, sofas, chaises) via explicit sku_mappings.attributes membership (woo_size_parent_key) + Hub drawer checkbox/parent picker; Hub vs Woo shape badges + duplicate-simple flags; readiness Variable · N sizes label. No schema/ledger/mode flips; Hub FIN-* SKUs/floors/Katana links preserved.",
+  "phase_id": "hub-simulated-woo-order-proof-harness",
+  "intent": "Phase P: one-click simulated paid Woo TEST-SMOKE order through real webhook/saga ingress + single-screen pipeline proof panel (incoming_webhooks / saga_runs / mirrors / Katana·QBO·GHL status) with fail-closed mode badges and manual purge reference. No schema/ledger/mode flips; Hub FIN-* floors preserved; CAD add-on isolation intact.",
   "allowed_files": [
     ".cursor/phase.lock",
     "BUILD_PLAN.md",
     "PROJECT_STATE.md",
     "docs/cad_3d_bom_build_plan.md",
-    "src/server/ecommerce/woo-size-family-membership-pure.ts",
-    "src/server/ecommerce/website-families.ts",
-    "src/server/ecommerce/woo-row-discrepancy.ts",
-    "src/server/ecommerce/portal-readiness.ts",
+    "docs/sop/TEST_ORDER_PLAYBOOK.md",
+    "src/server/ecommerce/hub-simulated-woo-order-proof.ts",
     "src/server/ecommerce/portal-audit-log.ts",
     "src/app/embed/admin/master-catalog/actions.ts",
-    "src/app/embed/admin/master-catalog/ecommerce/PortalProductDrawer.tsx",
-    "src/app/embed/admin/master-catalog/ecommerce/Phase1PortalViews.tsx",
     "src/app/embed/admin/master-catalog/ecommerce/EcommerceCertificationPortal.tsx",
+    "src/app/embed/admin/master-catalog/ecommerce/OrdersFulfillmentWorkspace.tsx",
+    "tests/hub-simulated-woo-order-proof-harness.test.ts",
+    "tests/e2e/hub-simulated-woo-order-proof-harness.spec.ts",
     "tests/woo-size-variation-grouping-and-parent-sync.test.ts",
-    "tests/e2e/woo-size-variation-grouping-and-parent-sync.spec.ts",
-    "tests/hub-ssot-item-audit-and-line-item-notepad.test.ts",
-    "tests/e2e/hub-ssot-item-audit-and-line-item-notepad.spec.ts"
+    "tests/e2e/woo-size-variation-grouping-and-parent-sync.spec.ts"
   ],
-  "expected_blast_radius": 17,
-  "target_test": "npx vitest run tests/woo-size-variation-grouping-and-parent-sync.test.ts",
+  "expected_blast_radius": 14,
+  "target_test": "npx vitest run tests/hub-simulated-woo-order-proof-harness.test.ts",
   "mode": "edit",
   "base_ref": "HEAD",
   "override_blast_cap": true,
   "status": "certified",
-  "notes": "Phase O CERTIFIED: explicit size-family membership attrs; drawer checkbox; Hub vs Woo shape/dupe flags; Variable · N sizes readiness. qa:lifecycle exit 0 · QCA CERTIFIED. No schema/ledger/mode flips; Hub FIN-* SKUs/floors/Katana links preserved."
+  "notes": "Phase P CERTIFIED: one-click simulated paid Woo TEST-SMOKE proof harness + single-screen pipeline proof UI with fail-closed mode badges and manual purge reference. qa:lifecycle exit 0 · QCA CERTIFIED. Phase O history contracts preserved. No schema/ledger/mode flips; Hub FIN-* floors preserved."
 }

@@ -167,6 +167,14 @@ Every phase and pull request in `C:\Workspace\ccpatio-audit` must uphold these r
 - **Invariants:** Each FIN-* keeps Hub SKU, price floor, and Katana link; Woo Variable parent shell remains `{ANCHOR}-PARENT`. No `drizzle-kit push`, no silent ledger/mode flips, CAD/3D/BOM toggleable add-on, Phases L–N unchanged.
 - **Verification:** Vitest + Playwright + `tsc` + `qa:schema-drift` + `qa:lifecycle` + QCA `CERTIFIED`.
 
+### Phase P — `hub-simulated-woo-order-proof-harness` (CERTIFIED)
+- **One-click simulated paid Woo runner:** Sync & Health action builds a realistic paid WooCommerce order payload (`FIN-*` canary SKU + shipping line + `TEST-SMOKE-…` / `TEST ORDER - DO NOT BUILD` markers) and POSTs it through the real Hub webhook HMAC → validation → `incoming_webhooks` → Inngest enqueue path. Does not flip fail-closed modes.
+- **Fail-closed mode surfacing:** Proof card shows `ORDER_PIPELINE_MODE`, `WOO_LEDGER_MODE`, `QBO_LEDGER_MODE`, `GHL_ECOM_SYNC_MODE` (plus related badges) so operators know whether Katana / QBO / GHL writes are dry-run (`log`) or live.
+- **Single-screen pipeline proof:** Step checklist for ingress/validation, Hub tables (`incoming_webhooks`, `saga_runs`, `ecommerce_order_mirrors`, ledger/triage), and Katana / QBO / GHL execution status with created/referenced IDs when present.
+- **Manual purge reference:** Explicit UI copy that deleting a Hub record does **not** delete QBO or Katana entries — live-mode test orders must stay labeled and be purged in those controllers by hand.
+- **Guardrails preserved:** No schema / `drizzle-kit push`, no silent `DOWNSTREAM_MUTATIONS` / `*_LEDGER_MODE` / GHL e-com sync flips, Hub SSOT floors intact (`FIN-BRV-ARM-SOF-72X34` @ `$2,880` / `$3,875`), CAD/3D/BOM toggleable add-on, Phase O surfaces unchanged.
+- **Verification:** Vitest + Playwright + `tsc` + `qa:schema-drift` + `qa:lifecycle` + QCA `CERTIFIED`.
+
 ---
 
 ## 3. Mandatory Verification & Certification Gate Per Phase
