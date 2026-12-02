@@ -36,6 +36,7 @@ test.describe("contrast-instant-ui-and-clean-media", () => {
     expect(portalCls).not.toContain("bg-slate-950");
 
     // WooCommerce Sync — zero pitch-black cards
+    await page.getByTestId("workspace-view-sync").click();
     await page.getByTestId("portal-tab-sync").click();
     await expect(
       page.getByTestId("portal-shipping-taxjar-store-readiness").or(

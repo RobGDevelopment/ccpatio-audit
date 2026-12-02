@@ -30,12 +30,13 @@ test.describe("metal-white-ux-undo-log-and-restore", () => {
 
     await expect(portal).toBeVisible();
 
-    // Top primary tabs
+    // Top workspaces + Catalog contextual sub-tabs
+    await expect(page.getByTestId("portal-workspace-views")).toBeVisible();
     await expect(page.getByTestId("portal-tab-products")).toBeVisible();
     await expect(page.getByTestId("portal-tab-finishes")).toBeVisible();
-    await expect(page.getByTestId("portal-tab-intake")).toBeVisible();
     await expect(page.getByTestId("portal-tab-needs-review")).toBeVisible();
-    await expect(page.getByTestId("portal-tab-sync")).toBeVisible();
+    await expect(page.getByTestId("portal-tab-intake")).toHaveCount(0);
+    await expect(page.getByTestId("portal-tab-sync")).toHaveCount(0);
     await expect(page.getByTestId("portal-activity-log-btn")).toBeVisible();
 
     const portalCls = (await portal.getAttribute("class")) ?? "";

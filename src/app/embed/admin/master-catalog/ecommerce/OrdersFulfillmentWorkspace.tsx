@@ -22,8 +22,7 @@ export default function OrdersFulfillmentWorkspace() {
         <h2 className="text-sm font-semibold text-slate-900">Orders &amp; Fulfillment</h2>
         <p className="mt-1 max-w-2xl text-sm text-slate-700">
           This workspace opens order tools only. Product editing, swatches, and staging sync stay in
-          Catalog &amp; Swatches or Sync &amp; Health so catalog work cannot collide with live order
-          processing.
+          Catalog or Sync &amp; Health so catalog work cannot collide with live order processing.
         </p>
         <div className="mt-5 grid gap-3 sm:grid-cols-2">
           <a

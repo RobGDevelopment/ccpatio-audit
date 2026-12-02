@@ -19,7 +19,7 @@ function partnerToken(): string | null {
 test.describe("primeview-handoff-ssot-parity", () => {
   test.use({ viewport: { width: 1400, height: 900 } });
 
-  test("partner portal routes to unified 5-tab Metal-White portal opening on WooCommerce Sync", async ({
+  test("partner portal routes to Sync & Health workspace opening on WooCommerce Sync", async ({
     page,
   }) => {
     const token = partnerToken();
@@ -32,12 +32,16 @@ test.describe("primeview-handoff-ssot-parity", () => {
     await expect(portal).toHaveAttribute("data-force-dynamic", "true");
     await expect(page.getByTestId("ecommerce-certification-portal")).toBeVisible();
 
-    // Opens directly onto WooCommerce Sync with all 5 tabs present
-    await expect(page.getByTestId("portal-tab-products")).toBeVisible();
-    await expect(page.getByTestId("portal-tab-finishes")).toBeVisible();
-    await expect(page.getByTestId("portal-tab-intake")).toBeVisible();
-    await expect(page.getByTestId("portal-tab-needs-review")).toBeVisible();
+    // Opens on Sync & Health with contextual Woo / Stack sub-tabs only
+    await expect(page.getByTestId("workspace-view-sync")).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    await expect(page.getByTestId("portal-pill-tabs").getByRole("tab")).toHaveCount(2);
     await expect(page.getByTestId("portal-tab-sync")).toHaveAttribute("aria-selected", "true");
+    await expect(page.getByTestId("portal-tab-stack-health")).toBeVisible();
+    await expect(page.getByTestId("portal-tab-products")).toHaveCount(0);
+    await expect(page.getByTestId("portal-tab-intake")).toHaveCount(0);
     await expect(page.getByTestId("portal-panel-sync")).toBeVisible();
 
     // Partner sees Connect WooCommerce Store, NOT internal GHL Partner Link Control bar
@@ -54,7 +58,8 @@ test.describe("primeview-handoff-ssot-parity", () => {
     await expect(page.getByTestId("test-woo-connection")).toBeVisible();
     await expect(page.getByTestId("copy-woo-diagnostic-primeview")).toBeVisible();
 
-    // Finishes tab + FullResImageLightbox
+    // Finishes tab + FullResImageLightbox (via Catalog workspace)
+    await page.getByTestId("workspace-view-catalog").click();
     await page.getByTestId("portal-tab-finishes").click();
     await expect(page.getByTestId("portal-panel-finishes")).toBeVisible();
     const firstFinishThumb = page

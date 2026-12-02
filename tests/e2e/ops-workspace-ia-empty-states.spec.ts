@@ -49,7 +49,7 @@ test.describe("ops workspace IA + empty states", () => {
       const empty = page.getByTestId("portal-products-empty");
       const emptyVisible = await empty.isVisible().catch(() => false);
       if (emptyVisible) {
-        await expect(empty).toContainText(/filter|Clear filters|No products/i);
+        await expect(empty).toContainText(/filter|Clear All Filters|Clear filters|No products/i);
         const clearBtn = page.getByTestId("portal-products-empty-clear-filters");
         if (await clearBtn.isVisible().catch(() => false)) {
           await clearBtn.click();

@@ -190,8 +190,8 @@ describe("Phase A ops workspace IA helpers", () => {
       "sync",
     ]);
     expect(OPS_WORKSPACE_VIEWS.map((v) => v.label)).toEqual([
-      "Catalog & Swatches",
-      "3D & AR Studio",
+      "Catalog",
+      "3D & Studio",
       "Orders & Fulfillment",
       "Sync & Health",
     ]);
@@ -207,7 +207,7 @@ describe("Phase A ops workspace IA helpers", () => {
       listingsLoadedCount: 40,
     });
     expect(filtered.cta).toBe("clear_filters");
-    expect(filtered.ctaLabel).toBe("Clear filters");
+    expect(filtered.ctaLabel).toBe("Clear All Filters");
     expect(filtered.title.toLowerCase()).not.toContain("0 items");
 
     const unsynced = catalogProductsEmptyState({
@@ -218,7 +218,9 @@ describe("Phase A ops workspace IA helpers", () => {
     expect(unsynced.ctaLabel).toBe("Open Sync & Health");
 
     expect(workspaceViewFromPortalTab("intake")).toBe("studio3d");
+    expect(workspaceViewFromPortalTab("swatches_media")).toBe("studio3d");
     expect(workspaceViewFromPortalTab("sync")).toBe("sync");
+    expect(workspaceViewFromPortalTab("stack_health")).toBe("sync");
     expect(workspaceViewFromPortalTab("products")).toBe("catalog");
     expect(defaultPortalTabForWorkspace("studio3d")).toBe("intake");
     expect(defaultPortalTabForWorkspace("orders")).toBe("products");
@@ -228,11 +230,12 @@ describe("Phase A ops workspace IA helpers", () => {
     const sop = path.resolve(process.cwd(), "docs/sop/OPS_WORKSPACE_VIEWS.md");
     expect(fs.existsSync(sop)).toBe(true);
     const body = fs.readFileSync(sop, "utf8");
-    expect(body).toContain("Catalog & Swatches");
-    expect(body).toContain("3D & AR Studio");
+    expect(body).toContain("Catalog");
+    expect(body).toContain("3D & Studio");
     expect(body).toContain("Orders & Fulfillment");
     expect(body).toContain("Sync & Health");
     expect(body).toContain("Preview 3D / AR");
+    expect(body).toContain("Clear All Filters");
     expect(body.toLowerCase()).not.toContain("0 items");
   });
 });

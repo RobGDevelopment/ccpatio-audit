@@ -1,19 +1,34 @@
 {
-  "phase_id": "cad-three-hash-lineage-and-stale-bom",
-  "intent": "Phase B: three-hash lineage (source_sha256 / geometry_digest / bom_digest), flat cad_bom_lines, per-SKU SHA duplicate scope, digest-bound BOM approval, stale-BOM on dimension edits/remints without matching CAD, structured logging around stale-BOM bookkeeping (no swallowed catch {}), katana push/readback digests + portal_audit_log before/after. Additive migration 0080 only. No ledger mode flips. CAD links remain nullable add-on.",
+  "phase_id": "portal-nav-hierarchy-and-3d-studio-restructure",
+  "intent": "Phase C (portal UX): top bar = primary workspace selector; second row = contextual sub-tabs only. Catalog→Products/Finishes & Add-Ons/Needs Review; 3D & Studio→SketchUp Upload & BOM / Swatches & Media (split stacked studio); Orders→no catalog sub-tabs; Sync & Health→WooCommerce Sync / Stack & Ledger Health. CadIntakeStudio optional specs toggle + immediate upload status. Clear All Filters on zero-result catalog views. No schema/ledger/mode flips. CAD add-on isolation preserved.",
   "allowed_files": [
     ".cursor/phase.lock",
     "BUILD_PLAN.md",
     "PROJECT_STATE.md",
-    "src/server/ecommerce/cad-stale-bom.ts",
-    "src/server/ecommerce/remint-fin-sku-from-dims.ts",
-    "src/app/embed/admin/master-catalog/actions.ts"
+    "docs/sop/OPS_WORKSPACE_VIEWS.md",
+    "src/server/ecommerce/two-tab-portal.ts",
+    "src/app/embed/admin/master-catalog/MasterCatalogClient.tsx",
+    "src/app/embed/admin/master-catalog/ecommerce/EcommerceCertificationPortal.tsx",
+    "src/app/embed/admin/master-catalog/ecommerce/CadIntakeStudio.tsx",
+    "src/app/embed/admin/master-catalog/ecommerce/OrdersFulfillmentWorkspace.tsx",
+    "tests/portal-nav-hierarchy-and-3d-studio-restructure.test.ts",
+    "tests/e2e/portal-nav-hierarchy-and-3d-studio-restructure.spec.ts",
+    "tests/embed-copy-guard.test.ts",
+    "tests/e2e/ecommerce-two-tab.spec.ts",
+    "tests/e2e/ops-workspace-ia-empty-states.spec.ts",
+    "tests/intake-media-certification-studio.test.ts",
+    "tests/e2e/primeview-handoff-ssot-parity.spec.ts",
+    "tests/e2e/metal-white-ux-undo-log-and-restore.spec.ts",
+    "tests/e2e/contrast-instant-ui-and-clean-media.spec.ts",
+    "tests/e2e/woocommerce-payload-pricing-integrity.spec.ts",
+    "tests/ghl-ecommerce-32-finish-portal.test.ts",
+    "tests/metal-white-ux-undo-log-and-restore.test.ts"
   ],
-  "expected_blast_radius": 6,
-  "target_test": "npx vitest run tests/cad-three-hash-lineage-and-stale-bom.test.ts",
+  "expected_blast_radius": 21,
+  "target_test": "npx vitest run tests/portal-nav-hierarchy-and-3d-studio-restructure.test.ts",
   "mode": "edit",
   "base_ref": "HEAD",
   "override_blast_cap": true,
   "status": "certified",
-  "notes": "Phase B CERTIFIED: three-hash lineage (source/geometry/bom digests), flat cad_bom_lines (0080 at e4ea2eb), per-SKU SHA scope, digest-bound BOM approval, stale-BOM on dimension edits without matching CAD, structured console.error around stale-BOM bookkeeping (no empty catch {}). qa:lifecycle exit 0. QCA CERTIFIED. No ledger mode flips."
+  "notes": "Phase C CERTIFIED: contextual portal sub-tabs; SketchUp Upload & BOM vs Swatches & Media split; Orders hides catalog pills; Sync splits Woo vs Stack & Ledger Health; CadIntakeStudio optional specs + upload status; Clear All Filters. qa:lifecycle exit 0. QCA CERTIFIED. No ledger mode flips."
 }

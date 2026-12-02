@@ -138,23 +138,26 @@ describe("intake-media-certification-studio", () => {
     expect(paths.thumb).toBe("finishes/FAB-CAB-CLA/FAB-CAB-CLA-cabana-classic-512.jpg");
   });
 
-  it("5-tab metal-white portal defaults to products; studio + crop overlay wired", () => {
+  it("contextual portal defaults to products; studio + crop overlay wired", () => {
     const portal = read(
       "src/app/embed/admin/master-catalog/ecommerce/EcommerceCertificationPortal.tsx",
     );
-    expect(portal).toMatch(
-      /PortalTab\s*=\s*\"products\"\s*\|\s*\"finishes\"\s*\|\s*\"intake\"\s*\|\s*\"needs_review\"\s*\|\s*\"sync\"/,
-    );
+    expect(portal).toMatch(/type PortalTab/);
     expect(portal).toMatch(/initialTab\s*=\s*\"products\"/);
     expect(portal).toMatch(/useState(?:<PortalTab>)?\(initialTab\)/);
-    expect(portal).toContain("portal-tab-intake");
-    expect(portal).toContain("portal-tab-needs-review");
-    expect(portal).toMatch(/Swatch &amp; Media Studio|Swatch & Media Studio/);
-    expect(portal).toContain("portal-tab-products");
+    expect(portal).toContain("portalSubTabsForWorkspace");
+    expect(portal).toContain('tab === "swatches_media"');
+    expect(portal).toContain("portal-panel-stack-health");
+    expect(portal).toMatch(/Swatches &amp; Media|Swatches & Media/);
     expect(portal).toMatch(/WooCommerce Sync/);
     expect(portal).toContain("portal-activity-log-btn");
     expect(portal).toContain("sync-sku-combobox");
     expect(portal).toContain("certified-gate-note");
+    const helpers = read("src/server/ecommerce/two-tab-portal.ts");
+    expect(helpers).toContain('testId: "portal-tab-intake"');
+    expect(helpers).toContain('testId: "portal-tab-swatches-media"');
+    expect(helpers).toContain('testId: "portal-tab-needs-review"');
+    expect(helpers).toContain('testId: "portal-tab-products"');
 
     const studio = read(
       "src/app/embed/admin/master-catalog/ecommerce/IntakeMediaStudio.tsx",
@@ -252,9 +255,10 @@ describe("intake-media-certification-studio", () => {
     );
   });
 
-  it("e2e specs cover 5-tab metal-white portal with studio tab", () => {
+  it("e2e specs cover workspace + contextual catalog/studio tabs", () => {
     const two = read("tests/e2e/ecommerce-two-tab.spec.ts");
     expect(two).toContain("portal-tab-intake");
+    expect(two).toContain("portal-tab-swatches-media");
     expect(two).toContain("portal-tab-needs-review");
     expect(two).toContain("portal-tab-products");
     expect(two).toContain("portal-activity-log-btn");

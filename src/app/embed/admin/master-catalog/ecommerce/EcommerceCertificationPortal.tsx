@@ -38,8 +38,11 @@ import {
   catalogProductsEmptyState,
   needsMiaSpotCheck,
   OPS_WORKSPACE_VIEWS,
+  portalSubTabsForWorkspace,
+  portalTabBelongsToWorkspace,
   STOREFRONT_POLICY_BANNER,
   type OpsWorkspaceView,
+  type PortalTab,
   workspaceViewFromPortalTab,
 } from "@/server/ecommerce/two-tab-portal";
 import { catalogActiveFilterChips } from "@/server/ecommerce/portal-build-specs";
@@ -164,8 +167,9 @@ import {
 } from "@/server/pipeline/ledger-mode";
 import { sanitizeSyncPortalError } from "@/server/ecommerce/portal-action-errors";
 
-type PortalTab = "products" | "finishes" | "intake" | "needs_review" | "sync";
 type CatalogSubTab = "products" | "finishes" | "needs_review";
+type StudioSubTab = "intake" | "swatches_media";
+type SyncSubTab = "sync" | "stack_health";
 type StatusFilter = "all" | "spot_check" | "approved";
 type FinishSubFilter =
   | "all_active"
@@ -815,16 +819,23 @@ export default function EcommerceCertificationPortal({
   const [catalogSubTab, setCatalogSubTab] = useState<CatalogSubTab>(() =>
     initialTab === "finishes" || initialTab === "needs_review" ? initialTab : "products",
   );
+  const [studioSubTab, setStudioSubTab] = useState<StudioSubTab>(() =>
+    initialTab === "swatches_media" ? "swatches_media" : "intake",
+  );
+  const [syncSubTab, setSyncSubTab] = useState<SyncSubTab>(() =>
+    initialTab === "stack_health" ? "stack_health" : "sync",
+  );
 
+  /** Contextual sub-tab click — never mutates the top workspace selector. */
   function goTab(next: PortalTab) {
+    if (!portalTabBelongsToWorkspace(next, workspace)) return;
     setTab(next);
     if (next === "products" || next === "finishes" || next === "needs_review") {
       setCatalogSubTab(next);
-      setWorkspace("catalog");
-    } else if (next === "intake") {
-      setWorkspace("studio3d");
-    } else {
-      setWorkspace("sync");
+    } else if (next === "intake" || next === "swatches_media") {
+      setStudioSubTab(next);
+    } else if (next === "sync" || next === "stack_health") {
+      setSyncSubTab(next);
     }
   }
 
@@ -833,11 +844,24 @@ export default function EcommerceCertificationPortal({
     if (view === "catalog") {
       setTab(catalogSubTab);
     } else if (view === "studio3d") {
-      setTab("intake");
+      setTab(studioSubTab);
     } else if (view === "sync") {
-      setTab("sync");
+      setTab(syncSubTab);
     }
-    // orders: workspace-only shell — leave last tab intact but hide catalog mutation panels
+    // orders: workspace-only shell — leave last tab intact; second row hides
+  }
+
+  /** Cross-workspace deep link (top selector + sub-tab together). */
+  function goWorkspaceTab(view: OpsWorkspaceView, next: PortalTab) {
+    setWorkspace(view);
+    setTab(next);
+    if (next === "products" || next === "finishes" || next === "needs_review") {
+      setCatalogSubTab(next);
+    } else if (next === "intake" || next === "swatches_media") {
+      setStudioSubTab(next);
+    } else if (next === "sync" || next === "stack_health") {
+      setSyncSubTab(next);
+    }
   }
   const [activityDrawerOpen, setActivityDrawerOpen] = useState(false);
   const [intakeItems, setIntakeItems] = useState<FinishIntakeView[]>(() => initialIntake ?? []);
@@ -1173,7 +1197,7 @@ export default function EcommerceCertificationPortal({
             : res.error,
         );
       } else if (actionId === "fedex_view_missing_dims") {
-        goTab("products");
+        goWorkspaceTab("catalog", "products");
         setReadinessFilter("missing_dims");
         const localSkus = listings
           .filter((l) =>
@@ -1741,61 +1765,66 @@ export default function EcommerceCertificationPortal({
           })}
         </nav>
 
-        <nav
-          className="sticky top-[5.5rem] z-20 flex items-center gap-0 border-b border-slate-200 bg-slate-50 px-5"
-          role="tablist"
-          aria-label="Catalog sections"
-          data-testid="portal-pill-tabs"
-        >
-          {(
-            [
-              [
-                "products",
-                listingsLoading && listings.length === 0 && !purchasableSkuCount
-                  ? "Products (…)"
-                  : `Products (${purchasableSkuCount})`,
-                "portal-tab-products",
-              ],
-              ["finishes", `Finishes (${assets.length})`, "portal-tab-finishes"],
-              ["intake", "Swatch & Media Studio", "portal-tab-intake"],
-              ["needs_review", null, "portal-tab-needs-review"],
-              ["sync", "WooCommerce Sync", "portal-tab-sync"],
-            ] as const
-          ).map(([key, label, testId]) => (
-            <button
-              key={key}
-              type="button"
-              role="tab"
-              aria-selected={workspace !== "orders" && tab === key}
-              data-testid={testId}
-              onClick={() => goTab(key)}
-              className={`relative px-4 py-2.5 text-[11px] font-semibold transition-colors ${
-                workspace !== "orders" && tab === key
-                  ? "text-slate-900 after:absolute after:bottom-0 after:left-0 after:right-0 after:h-0.5 after:bg-slate-900"
-                  : "text-slate-700 hover:text-slate-900"
-              }`}
-            >
-              {key === "needs_review" ? (
-                <span className="inline-flex items-center gap-1.5">
-                  Needs Review
-                  {miaResolutionCount > 0 ? (
-                    <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full border border-amber-300 bg-amber-50 px-1.5 text-[10px] font-medium text-amber-950">
-                      {miaResolutionCount}
+        {portalSubTabsForWorkspace(workspace).length > 0 ? (
+          <nav
+            className="sticky top-[5.5rem] z-20 flex items-center gap-0 border-b border-slate-200 bg-slate-50 px-5"
+            role="tablist"
+            aria-label={`${OPS_WORKSPACE_VIEWS.find((v) => v.id === workspace)?.label ?? "Workspace"} sections`}
+            data-testid="portal-pill-tabs"
+          >
+            {portalSubTabsForWorkspace(workspace).map((sub) => {
+              const selected = tab === sub.id;
+              let label = sub.label;
+              if (sub.id === "products") {
+                label =
+                  listingsLoading && listings.length === 0 && !purchasableSkuCount
+                    ? "Products (…)"
+                    : `Products (${purchasableSkuCount})`;
+              } else if (sub.id === "finishes") {
+                label = `Finishes & Add-Ons (${assets.length})`;
+              }
+              return (
+                <button
+                  key={sub.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={selected}
+                  data-testid={sub.testId}
+                  onClick={() => goTab(sub.id)}
+                  className={`relative px-4 py-2.5 text-[11px] font-semibold transition-colors ${
+                    selected
+                      ? "text-slate-900 after:absolute after:bottom-0 after:left-0 after:right-0 after:h-0.5 after:bg-slate-900"
+                      : "text-slate-700 hover:text-slate-900"
+                  }`}
+                >
+                  {sub.id === "needs_review" ? (
+                    <span className="inline-flex items-center gap-1.5">
+                      Needs Review
+                      {miaResolutionCount > 0 ? (
+                        <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full border border-amber-300 bg-amber-50 px-1.5 text-[10px] font-medium text-amber-950">
+                          {miaResolutionCount}
+                        </span>
+                      ) : null}
                     </span>
-                  ) : null}
-                </span>
-              ) : (
-                label
-              )}
-            </button>
-          ))}
-        </nav>
+                  ) : (
+                    label
+                  )}
+                </button>
+              );
+            })}
+          </nav>
+        ) : (
+          <div data-testid="portal-pill-tabs-empty" className="hidden" aria-hidden="true" />
+        )}
 
         {workspace === "orders" ? <OrdersFulfillmentWorkspace /> : null}
 
-        {workspace !== "orders" && tab === "intake" ? (
+        {workspace === "studio3d" && tab === "intake" ? (
+          <CadIntakeStudio onToast={onToast} />
+        ) : null}
+
+        {workspace === "studio3d" && tab === "swatches_media" ? (
           <>
-            <CadIntakeStudio onToast={onToast} />
             {intakeError ? (
               <p
                 className="mt-6 rounded-lg bg-rose-50 border border-rose-300 p-3 text-xs text-rose-900"
@@ -1816,23 +1845,25 @@ export default function EcommerceCertificationPortal({
               miaResolutionCount={miaResolutionCount}
               certifiedPhotoshootCount={27}
               onSwitchToProductsTab={() => {
-                goTab("products");
+                goWorkspaceTab("catalog", "products");
                 setReadinessFilter("missing_dims");
                 setGuidance("Filtered to products needing photos or dimensions.");
               }}
-              onOpenCertifiedFinishes={() => goTab("finishes")}
+              onOpenCertifiedFinishes={() => {
+                goWorkspaceTab("catalog", "finishes");
+              }}
               onOpenMasterProducts={() => {
-                goTab("products");
+                goWorkspaceTab("catalog", "products");
                 setTab3View("all");
               }}
               onOpenMiaResolution={() => {
-                goTab("needs_review");
+                goWorkspaceTab("catalog", "needs_review");
               }}
             />
           </>
         ) : null}
 
-        {workspace !== "orders" && tab === "needs_review" ? (
+        {workspace === "catalog" && tab === "needs_review" ? (
           <div className="mt-6 px-5 space-y-4" data-testid="portal-panel-needs-review">
             <MiaResolutionCards
               initialOpenItems={miaItems}
@@ -1842,7 +1873,7 @@ export default function EcommerceCertificationPortal({
           </div>
         ) : null}
 
-        {workspace !== "orders" && tab === "finishes" ? (
+        {workspace === "catalog" && tab === "finishes" ? (
           <div className="mt-6 space-y-6" data-testid="portal-panel-finishes">
                         <div className="space-y-3" data-testid="portal-finish-addon-ia">
               <div className="flex flex-wrap gap-2" data-testid="portal-finish-vs-addon">
@@ -2042,10 +2073,10 @@ export default function EcommerceCertificationPortal({
                         <button
                           type="button"
                           data-testid={`finish-stage-intake-${group.category}`}
-                          onClick={() => goTab("intake")}
+                          onClick={() => goWorkspaceTab("studio3d", "swatches_media")}
                           className="inline-flex items-center gap-1 rounded-lg bg-slate-900 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-slate-800"
                         >
-                          {`+ Stage New ${group.title} in Intake →`}
+                          {`+ Stage New ${group.title} in Swatches & Media →`}
                         </button>
                       </div>
                     </div>
@@ -2097,7 +2128,7 @@ export default function EcommerceCertificationPortal({
           </div>
         ) : null}
 
-        {workspace !== "orders" && tab === "products" ? (
+        {workspace === "catalog" && tab === "products" ? (
           <div className="mt-6 space-y-4 px-5" data-testid="portal-panel-products">
             {/* Compact single-row toolbar */}
             <div
@@ -2334,7 +2365,7 @@ export default function EcommerceCertificationPortal({
                 copy={productsEmptyCopy}
                 testId="portal-products-empty"
                 onClearFilters={clearProductFilters}
-                onOpenSync={() => goTab("sync")}
+                onOpenSync={() => goWorkspaceTab("sync", "sync")}
               />
             ) : (
               <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white">
@@ -2847,18 +2878,97 @@ export default function EcommerceCertificationPortal({
           </div>
         ) : null}
 
-        {workspace !== "orders" && tab === "sync" ? (
+        {workspace === "sync" && tab === "stack_health" ? (
+          <div className="mt-6 space-y-6 px-5" data-testid="portal-panel-stack-health">
+            <div
+              className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3"
+              data-testid="stack-health-system-tools-banner"
+            >
+              <p className="text-xs font-bold uppercase tracking-wide text-amber-950">
+                System Tools · Stack &amp; Ledger Health
+              </p>
+              <p className="mt-1 text-xs text-amber-950/90">
+                Live stack lamps, Katana/QBO/Woo lane health, and Arizona GAAP ledger seeding. Woo
+                staging push and harvest stay on WooCommerce Sync.
+              </p>
+            </div>
+            <div
+              className="rounded-2xl border border-slate-200 bg-white p-5"
+              data-testid="stack-health-strip-panel"
+            >
+              <h2 className="text-sm font-semibold text-slate-900">Executive Stack Health</h2>
+              <p className="mt-1 text-xs text-slate-600">
+                Probe each integration lane. Modes are read-only here — never flipped from this
+                panel.
+              </p>
+              <div className="mt-4">
+                <ExecutiveStackHealthStrip
+                  onToast={onToast}
+                  initialLayers={initialStackLayers ?? null}
+                />
+              </div>
+            </div>
+            {!isPartnerLinkSession ? (
+              <div
+                className="rounded-xl border border-slate-200 bg-white p-4"
+                data-testid="stack-health-gaap-card"
+              >
+                <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                  Arizona GAAP Ledger
+                </p>
+                <h3 className="mt-1 text-sm font-semibold text-slate-900">
+                  Seed Live Arizona QBO GAAP Chart of Accounts
+                </h3>
+                <p className="mt-1 max-w-xl text-xs text-slate-600">
+                  Additive CoA seed only. Does not flip ledger modes or delete paid orders.
+                </p>
+                <div className="mt-3 flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    data-testid="stack-health-seed-arizona-gaap-btn"
+                    disabled={gaapSeedBusy}
+                    onClick={async () => {
+                      setGaapSeedBusy(true);
+                      setGaapSeedNote(null);
+                      const res = await seedArizonaGaapLedgerAction(embedToken);
+                      setGaapSeedBusy(false);
+                      if (!res.ok) {
+                        setGaapSeedNote(res.error);
+                        onToast(res.error);
+                        return;
+                      }
+                      const note = `Seeded ${res.companyName} (${res.realmId}) · created ${res.createdAccountKeys.length} accounts`;
+                      setGaapSeedNote(note);
+                      onToast(note);
+                    }}
+                    className="rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
+                  >
+                    {gaapSeedBusy ? "Seeding Arizona GAAP…" : "Seed Live Arizona QBO GAAP CoA"}
+                  </button>
+                  {gaapSeedNote ? (
+                    <span className="text-xs text-slate-600" data-testid="stack-health-gaap-seed-note">
+                      {gaapSeedNote}
+                    </span>
+                  ) : null}
+                </div>
+              </div>
+            ) : null}
+          </div>
+        ) : null}
+
+        {workspace === "sync" && tab === "sync" ? (
           <div className="mt-6 space-y-6" data-testid="portal-panel-sync">
             <div
               className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3"
               data-testid="sync-system-tools-banner"
             >
               <p className="text-xs font-bold uppercase tracking-wide text-amber-950">
-                System Tools · Sync &amp; Health
+                System Tools · WooCommerce Sync
               </p>
               <p className="mt-1 text-xs text-amber-950/90">
-                Staging push, Woo probe, DLQ, stack health, and shipping testers live here — keep them
-                out of daily Catalog &amp; Swatches work so live storefront data stays protected.
+                Staging push, Woo probe, DLQ, and shipping testers live here — keep them out of daily
+                Catalog work so live storefront data stays protected. Stack lamps live under Stack
+                &amp; Ledger Health.
               </p>
             </div>
             {/* ───── Partner Link & Certified Access Control (GHL Operators Only) ───── */}
@@ -3763,7 +3873,7 @@ export default function EcommerceCertificationPortal({
         onToast={onToast}
         onCreated={() => {
           onListingsChange([...listings]);
-          goTab("products");
+          goWorkspaceTab("catalog", "products");
           setTab3View("all" as "all" | "certified" | "needs_attention" | "families" | "mia_resolution");
         }}
       />
@@ -3783,7 +3893,7 @@ export default function EcommerceCertificationPortal({
         onCreated={() => {
           // Refresh the family card in place: reload listings, stay on Website Families.
           onRetryListings?.();
-          goTab("products");
+          goWorkspaceTab("catalog", "products");
           setTab3View("families");
           setFamilyActionBanner({
             tone: "ok",

@@ -2,8 +2,8 @@ import { expect, test } from "@playwright/test";
 
 /**
  * Default `/embed/admin/master-catalog` uses four purpose-built workspace views
- * (Catalog & Swatches · 3D & AR Studio · Orders & Fulfillment · Sync & Health).
- * Catalog sub-tabs: Products · Finishes · Needs Review.
+ * (Catalog · 3D & Studio · Orders & Fulfillment · Sync & Health).
+ * Catalog sub-tabs are contextual: Products · Finishes & Add-Ons · Needs Review.
  * Auth may gate the embed; soft-skip when the session cookie is absent.
  */
 test.describe("ecommerce handoff portal (default route)", () => {
@@ -25,15 +25,15 @@ test.describe("ecommerce handoff portal (default route)", () => {
     await expect(page.getByTestId("workspace-system-tools-badge")).toBeVisible();
 
     await expect(page.getByTestId("portal-pill-tabs")).toBeVisible();
-    await expect(page.getByTestId("portal-pill-tabs").getByRole("tab")).toHaveCount(5);
+    await expect(page.getByTestId("portal-pill-tabs").getByRole("tab")).toHaveCount(3);
     await expect(page.getByTestId("portal-tab-products")).toBeVisible();
     await expect(page.getByTestId("portal-tab-finishes")).toBeVisible();
-    await expect(page.getByTestId("portal-tab-intake")).toBeVisible();
     await expect(page.getByTestId("portal-tab-needs-review")).toBeVisible();
-    await expect(page.getByTestId("portal-tab-sync")).toBeVisible();
+    await expect(page.getByTestId("portal-tab-intake")).toHaveCount(0);
+    await expect(page.getByTestId("portal-tab-sync")).toHaveCount(0);
     await expect(page.getByTestId("portal-activity-log-btn")).toBeVisible();
 
-    // Default tab = Products under Catalog & Swatches
+    // Default tab = Products under Catalog
     await expect(page.getByTestId("workspace-view-catalog")).toHaveAttribute(
       "aria-selected",
       "true",
@@ -44,18 +44,21 @@ test.describe("ecommerce handoff portal (default route)", () => {
     );
     await expect(page.getByTestId("portal-products-toolbar")).toBeVisible();
 
-    // 3D & AR Studio / Swatch & Media Studio
+    // 3D & Studio → SketchUp Upload & BOM
     await page.getByTestId("workspace-view-studio3d").click();
     await expect(page.getByTestId("workspace-view-studio3d")).toHaveAttribute(
       "aria-selected",
       "true",
     );
+    await expect(page.getByTestId("portal-pill-tabs").getByRole("tab")).toHaveCount(2);
     await expect(page.getByTestId("portal-tab-intake")).toHaveAttribute(
       "aria-selected",
       "true",
     );
+    await expect(page.getByTestId("portal-tab-swatches-media")).toBeVisible();
 
-    // Certified Finishes
+    // Certified Finishes (return to Catalog first)
+    await page.getByTestId("workspace-view-catalog").click();
     await page.getByTestId("portal-tab-finishes").click();
     await expect(page.getByTestId("portal-panel-finishes")).toBeVisible();
 

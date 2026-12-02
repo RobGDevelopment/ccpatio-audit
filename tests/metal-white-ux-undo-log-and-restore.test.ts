@@ -156,14 +156,18 @@ describe("metal-white-ux-undo-log-and-restore", () => {
       const portal = read(
         "src/app/embed/admin/master-catalog/ecommerce/EcommerceCertificationPortal.tsx",
       );
-      expect(portal).toContain("portal-tab-needs-review");
+      expect(portal).toContain("portalSubTabsForWorkspace");
       expect(portal).toContain("portal-activity-log-btn");
       expect(portal).toContain("portal-products-toolbar");
       expect(portal).toContain('"needs_review"');
       expect(portal).toContain("ActivityUndoDrawer");
       // Mia cards live only under Needs Review — never above Intake studio
       expect(portal).toMatch(/tab === "needs_review"[\s\S]*MiaResolutionCards/);
-      const intakePanel = portal.match(/\{tab === "intake" \? \([\s\S]*?\) : null\}/);
+      const helpers = read("src/server/ecommerce/two-tab-portal.ts");
+      expect(helpers).toContain('testId: "portal-tab-needs-review"');
+      const intakePanel = portal.match(
+        /workspace === "studio3d" && tab === "intake" \? \([\s\S]*?\) : null/,
+      );
       if (intakePanel) {
         expect(intakePanel[0]).not.toContain("<MiaResolutionCards");
       }

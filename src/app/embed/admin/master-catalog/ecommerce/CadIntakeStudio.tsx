@@ -63,6 +63,8 @@ export default function CadIntakeStudio({ onToast }: Props) {
   const [examples, setExamples] = useState<string[] | null>(null);
   const [revisions, setRevisions] = useState<CadRevisionView[]>([]);
   const [loadingQueue, setLoadingQueue] = useState(true);
+  const [optionalSpecsOpen, setOptionalSpecsOpen] = useState(false);
+  const [uploadStatus, setUploadStatus] = useState<string | null>(null);
 
   const suggestedFilename = useMemo(
     () =>
@@ -114,20 +116,24 @@ export default function CadIntakeStudio({ onToast }: Props) {
     setExamples(null);
     setBusy(true);
     setProgress(0);
+    setUploadStatus(`Selected ${file.name} — parsing filename…`);
     try {
       const parsed = parseSketchUpFilename(file.name);
       if (!parsed.ok) {
         setError(parsed.error);
         setExamples(parsed.examples);
+        setUploadStatus(`Filename rejected for ${file.name}`);
         onToast?.(parsed.error, "err");
         return;
       }
 
+      setUploadStatus(`Hashing ${parsed.canonicalSku} (${parsed.extension})…`);
       const sha = await sha256Hex(file);
       let glbUrl: string | null = null;
       let daeUrl: string | null = null;
 
       if (parsed.extension === "glb") {
+        setUploadStatus(`Uploading ${file.name}…`);
         const upload = await uploadEmbedAsset({
           embedToken,
           kind: "product_3d",
@@ -138,6 +144,7 @@ export default function CadIntakeStudio({ onToast }: Props) {
         });
         if (!upload.ok) {
           setError(upload.error);
+          setUploadStatus(`Upload failed for ${file.name}`);
           onToast?.(upload.error, "err");
           return;
         }
@@ -147,8 +154,10 @@ export default function CadIntakeStudio({ onToast }: Props) {
         // (product_3d bucket accepts .glb/.usdz only). Visuals still need a .glb.
         daeUrl = `staged-cad-models://${parsed.canonicalSku}/${encodeURIComponent(file.name)}`;
         setProgress(100);
+        setUploadStatus(`Staging .dae cut-list source for ${parsed.canonicalSku}…`);
       }
 
+      setUploadStatus(`Writing staged revision for ${parsed.canonicalSku}…`);
       const staged = await stageCadAssetRevisionAction({
         filename: file.name,
         fileSha256: sha,
@@ -171,10 +180,14 @@ export default function CadIntakeStudio({ onToast }: Props) {
       if (!staged.ok) {
         setError(staged.error);
         setExamples(staged.examples ?? null);
+        setUploadStatus(`Staging failed for ${file.name}`);
         onToast?.(staged.error, "err");
         return;
       }
 
+      setUploadStatus(
+        `Staged ${staged.revision.canonicalSku} v${staged.revision.revision} — approve Visuals and Cut List / BOM below`,
+      );
       if (staged.dimMismatchSummary) {
         onToast?.(staged.dimMismatchSummary, "err");
       } else {
@@ -187,6 +200,7 @@ export default function CadIntakeStudio({ onToast }: Props) {
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : "CAD upload failed";
       setError(msg);
+      setUploadStatus(msg);
       onToast?.(msg, "err");
     } finally {
       setBusy(false);
@@ -226,12 +240,12 @@ export default function CadIntakeStudio({ onToast }: Props) {
   return (
     <div className="mt-6 space-y-6 px-5" data-testid="cad-intake-studio">
       <header className="space-y-1">
-        <h2 className="text-base font-semibold text-slate-900">3D &amp; CAD Intake</h2>
+        <h2 className="text-base font-semibold text-slate-900">SketchUp Upload &amp; BOM</h2>
         <p className="max-w-3xl text-xs text-slate-600">
-          Name the SketchUp export with the helper below, drop the{" "}
+          Set Collection, Piece Type, and Width × Depth, drop the{" "}
           <code className="rounded bg-slate-100 px-1">.dae</code> /{" "}
           <code className="rounded bg-slate-100 px-1">.glb</code>, then approve
-          visuals and cut list independently. Hub prices are never changed by CAD
+          Visuals and Cut List / BOM independently. Hub prices are never changed by CAD
           upload or approval.
         </p>
       </header>
@@ -243,9 +257,9 @@ export default function CadIntakeStudio({ onToast }: Props) {
       >
         <h3 className="text-sm font-semibold text-slate-900">Filename Helper / Builder</h3>
         <p className="mt-1 text-[11px] text-slate-600">
-          Pick Collection → Type → Dimensions → Spec, then 1-click copy the exact
-          export name SketchUp should use. Finish materials and Storefront Add-Ons
-          use separate workflows — do not mix FAB/PWD/DKT with ADDON- names.
+          Core naming first — Collection → Piece Type → Width × Depth — then optional
+          build specs. Finish materials stay on Swatches &amp; Media; do not mix FAB/PWD/DKT
+          with ADDON- names.
         </p>
 
         <div className="mt-3 flex flex-wrap gap-2" data-testid="cad-helper-kind-toggle">
@@ -296,7 +310,7 @@ export default function CadIntakeStudio({ onToast }: Props) {
 
           {assetKind === "product" ? (
             <label className="text-[11px] font-medium text-slate-700">
-              Base type
+              Piece Type
               <select
                 data-testid="cad-helper-type"
                 className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2 py-2 text-xs"
@@ -364,73 +378,6 @@ export default function CadIntakeStudio({ onToast }: Props) {
             />
           </label>
           <label className="text-[11px] font-medium text-slate-700">
-            Orientation / height tier
-            <select
-              data-testid="cad-helper-spec"
-              className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2 py-2 text-xs"
-              value={spec}
-              onChange={(e) => {
-                setSpec(e.target.value);
-                setOrientationCode(e.target.value === "LS" || e.target.value === "RS" ? e.target.value : "N/A");
-              }}
-            >
-              {FILENAME_HELPER_SPECS.map((s) => (
-                <option key={s.code || "na"} value={s.code}>
-                  {s.label}
-                </option>
-              ))}
-            </select>
-          </label>
-          {assetKind === "product" ? (
-            <>
-              <label className="text-[11px] font-medium text-slate-700">
-                Seat Height (SH)
-                <select
-                  data-testid="cad-helper-seat-height"
-                  className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2 py-2 text-xs"
-                  value={seatHeightCode}
-                  onChange={(e) => setSeatHeightCode(e.target.value)}
-                >
-                  {FILENAME_HELPER_SEAT_HEIGHTS.map((s) => (
-                    <option key={s.code} value={s.code}>
-                      {s.label}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="text-[11px] font-medium text-slate-700">
-                Back Height (BH)
-                <select
-                  data-testid="cad-helper-back-height"
-                  className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2 py-2 text-xs"
-                  value={backHeightCode}
-                  onChange={(e) => setBackHeightCode(e.target.value)}
-                >
-                  {FILENAME_HELPER_BACK_HEIGHTS.map((s) => (
-                    <option key={s.code} value={s.code}>
-                      {s.label}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="text-[11px] font-medium text-slate-700">
-                Pillow
-                <select
-                  data-testid="cad-helper-pillow"
-                  className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2 py-2 text-xs"
-                  value={pillowCode}
-                  onChange={(e) => setPillowCode(e.target.value)}
-                >
-                  {PILLOW_OPTIONS.map((s) => (
-                    <option key={s.value} value={s.value}>
-                      {s.label}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            </>
-          ) : null}
-          <label className="text-[11px] font-medium text-slate-700">
             Extension
             <select
               data-testid="cad-helper-ext"
@@ -442,6 +389,97 @@ export default function CadIntakeStudio({ onToast }: Props) {
               <option value="dae">.dae (factory cut list)</option>
             </select>
           </label>
+        </div>
+
+        <div className="mt-4">
+          <button
+            type="button"
+            data-testid="cad-optional-specs-toggle"
+            aria-expanded={optionalSpecsOpen}
+            onClick={() => setOptionalSpecsOpen((open) => !open)}
+            className="rounded-lg border border-slate-300 bg-slate-50 px-3 py-1.5 text-[11px] font-semibold text-slate-800 hover:bg-slate-100"
+          >
+            {optionalSpecsOpen ? "Hide Optional Specs" : "Optional Specs"}{" "}
+            <span className="font-normal text-slate-500">(SH · BH · Pillow · Orientation · N/A)</span>
+          </button>
+          {optionalSpecsOpen ? (
+            <div
+              className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4"
+              data-testid="cad-optional-specs-panel"
+            >
+              <label className="text-[11px] font-medium text-slate-700">
+                Orientation / height tier
+                <select
+                  data-testid="cad-helper-spec"
+                  className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2 py-2 text-xs"
+                  value={spec}
+                  onChange={(e) => {
+                    setSpec(e.target.value);
+                    setOrientationCode(
+                      e.target.value === "LS" || e.target.value === "RS"
+                        ? e.target.value
+                        : "N/A",
+                    );
+                  }}
+                >
+                  {FILENAME_HELPER_SPECS.map((s) => (
+                    <option key={s.code || "na"} value={s.code}>
+                      {s.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              {assetKind === "product" ? (
+                <>
+                  <label className="text-[11px] font-medium text-slate-700">
+                    Seat Height (SH)
+                    <select
+                      data-testid="cad-helper-seat-height"
+                      className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2 py-2 text-xs"
+                      value={seatHeightCode}
+                      onChange={(e) => setSeatHeightCode(e.target.value)}
+                    >
+                      {FILENAME_HELPER_SEAT_HEIGHTS.map((s) => (
+                        <option key={s.code} value={s.code}>
+                          {s.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="text-[11px] font-medium text-slate-700">
+                    Back Height (BH)
+                    <select
+                      data-testid="cad-helper-back-height"
+                      className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2 py-2 text-xs"
+                      value={backHeightCode}
+                      onChange={(e) => setBackHeightCode(e.target.value)}
+                    >
+                      {FILENAME_HELPER_BACK_HEIGHTS.map((s) => (
+                        <option key={s.code} value={s.code}>
+                          {s.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="text-[11px] font-medium text-slate-700">
+                    Pillow
+                    <select
+                      data-testid="cad-helper-pillow"
+                      className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2 py-2 text-xs"
+                      value={pillowCode}
+                      onChange={(e) => setPillowCode(e.target.value)}
+                    >
+                      {PILLOW_OPTIONS.map((s) => (
+                        <option key={s.value} value={s.value}>
+                          {s.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                </>
+              ) : null}
+            </div>
+          ) : null}
         </div>
 
         <p
@@ -526,9 +564,26 @@ export default function CadIntakeStudio({ onToast }: Props) {
             onChange={(e) => void handleFiles(e.target.files)}
           />
         </label>
-        {progress != null ? (
+        {uploadStatus ? (
+          <p
+            className="mt-3 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-left text-[11px] text-slate-800"
+            data-testid="cad-upload-status"
+            role="status"
+            aria-live="polite"
+          >
+            {uploadStatus}
+            {progress != null ? ` · ${progress}%` : ""}
+          </p>
+        ) : progress != null ? (
           <p className="mt-2 text-[11px] text-slate-600">Uploading… {progress}%</p>
-        ) : null}
+        ) : (
+          <p
+            className="mt-3 text-[11px] text-slate-500"
+            data-testid="cad-upload-status-idle"
+          >
+            No file selected yet — drop or choose a .dae / .glb to see parsing &amp; staging status here.
+          </p>
+        )}
         {error ? (
           <div
             className="mx-auto mt-3 max-w-xl rounded-lg border border-rose-200 bg-rose-50 p-3 text-left text-[11px] text-rose-900"
@@ -618,9 +673,12 @@ export default function CadIntakeStudio({ onToast }: Props) {
                   </p>
                   {rev.bomStale ? (
                     <p
-                      className="text-[11px] font-medium text-rose-800"
+                      className="inline-flex items-center gap-1.5 text-[11px] font-medium text-rose-800"
                       data-testid={`cad-bom-stale-${rev.id}`}
                     >
+                      <span className="rounded border border-rose-300 bg-rose-50 px-1.5 py-px text-[10px] font-bold uppercase tracking-wide text-rose-950">
+                        bom_stale
+                      </span>
                       Stale BOM
                       {rev.bomStaleReason ? ` — ${rev.bomStaleReason}` : ""}
                       . Re-verify CAD geometry after dimension change.

@@ -292,15 +292,15 @@ export type OpsWorkspaceViewDef = {
 export const OPS_WORKSPACE_VIEWS: readonly OpsWorkspaceViewDef[] = [
   {
     id: "catalog",
-    label: "Catalog & Swatches",
+    label: "Catalog",
     testId: "workspace-view-catalog",
-    description: "Product curation, finishes, and variation add/remove.",
+    description: "Product curation, finishes & add-ons, and Needs Review.",
   },
   {
     id: "studio3d",
-    label: "3D & AR Studio",
+    label: "3D & Studio",
     testId: "workspace-view-studio3d",
-    description: "SketchUp filename minting, CAD staging, and Preview 3D / AR media.",
+    description: "SketchUp Upload & BOM, plus Swatches & Media (separate sub-tabs).",
   },
   {
     id: "orders",
@@ -313,9 +313,87 @@ export const OPS_WORKSPACE_VIEWS: readonly OpsWorkspaceViewDef[] = [
     label: "Sync & Health",
     testId: "workspace-view-sync",
     systemTools: true,
-    description: "Staging push, Woo probe, DLQ, stack health, shipping tester.",
+    description: "WooCommerce Sync and Stack & Ledger Health (System Tools).",
   },
 ] as const;
+
+/** Portal sub-tab ids — always scoped under one top workspace. */
+export type PortalTab =
+  | "products"
+  | "finishes"
+  | "needs_review"
+  | "intake"
+  | "swatches_media"
+  | "sync"
+  | "stack_health";
+
+export type PortalSubTabDef = {
+  id: PortalTab;
+  label: string;
+  testId: string;
+};
+
+/**
+ * Contextual second-row tabs for the active top workspace.
+ * Orders has none — catalog/sync pills must never appear under Orders.
+ */
+export function portalSubTabsForWorkspace(
+  view: OpsWorkspaceView,
+): readonly PortalSubTabDef[] {
+  switch (view) {
+    case "catalog":
+      return [
+        { id: "products", label: "Products", testId: "portal-tab-products" },
+        {
+          id: "finishes",
+          label: "Finishes & Add-Ons",
+          testId: "portal-tab-finishes",
+        },
+        {
+          id: "needs_review",
+          label: "Needs Review",
+          testId: "portal-tab-needs-review",
+        },
+      ];
+    case "studio3d":
+      return [
+        {
+          id: "intake",
+          label: "SketchUp Upload & BOM",
+          testId: "portal-tab-intake",
+        },
+        {
+          id: "swatches_media",
+          label: "Swatches & Media",
+          testId: "portal-tab-swatches-media",
+        },
+      ];
+    case "sync":
+      return [
+        {
+          id: "sync",
+          label: "WooCommerce Sync",
+          testId: "portal-tab-sync",
+        },
+        {
+          id: "stack_health",
+          label: "Stack & Ledger Health",
+          testId: "portal-tab-stack-health",
+        },
+      ];
+    case "orders":
+    default:
+      return [];
+  }
+}
+
+/** True when a sub-tab belongs to the given workspace (guards cross-workspace clicks). */
+export function portalTabBelongsToWorkspace(
+  tab: PortalTab,
+  view: OpsWorkspaceView,
+): boolean {
+  return portalSubTabsForWorkspace(view).some((t) => t.id === tab);
+}
 
 /** Deep link to the photoreal / AR viewer for a storefront or hub SKU. */
 export function viewer3dHref(sku: string): string {
@@ -346,9 +424,9 @@ export function catalogProductsEmptyState(input: {
   if (input.hasActiveFilters) {
     return {
       title: "No products match these filters",
-      body: "A product type, readiness, shape, or search filter is active. Clear filters to see the full catalog again.",
+      body: "A product type, readiness, shape, or search filter is active. Clear All Filters to see the full catalog again.",
       cta: "clear_filters",
-      ctaLabel: "Clear filters",
+      ctaLabel: "Clear All Filters",
       filterChips: input.filterChips ?? [],
     };
   }
@@ -372,17 +450,13 @@ export function catalogProductsEmptyState(input: {
 export const CATALOG_FINISH_NAV_LABEL = "Finishes";
 export const CATALOG_ADDON_NAV_LABEL = "Storefront Add-Ons";
 
-export function workspaceViewFromPortalTab(
-  tab: "products" | "finishes" | "intake" | "needs_review" | "sync",
-): OpsWorkspaceView {
-  if (tab === "intake") return "studio3d";
-  if (tab === "sync") return "sync";
+export function workspaceViewFromPortalTab(tab: PortalTab): OpsWorkspaceView {
+  if (tab === "intake" || tab === "swatches_media") return "studio3d";
+  if (tab === "sync" || tab === "stack_health") return "sync";
   return "catalog";
 }
 
-export function defaultPortalTabForWorkspace(
-  view: OpsWorkspaceView,
-): "products" | "finishes" | "intake" | "needs_review" | "sync" {
+export function defaultPortalTabForWorkspace(view: OpsWorkspaceView): PortalTab {
   switch (view) {
     case "studio3d":
       return "intake";

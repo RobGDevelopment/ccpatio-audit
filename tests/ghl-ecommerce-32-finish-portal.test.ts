@@ -259,11 +259,17 @@ describe("default GHL route is dark Executive Control Center (no legacy chrome)"
     expect(loading).toContain("bg-slate-100");
     expect(loading).toContain("text-slate-700");
 
-    expect(portal).toContain("portal-tab-intake");
-    expect(portal).toContain("portal-tab-finishes");
-    expect(portal).toContain("portal-tab-products");
-    expect(portal).toContain("portal-tab-sync");
+    expect(portal).toContain("portalSubTabsForWorkspace");
+    expect(portal).toContain("portal-workspace-views");
     expect(portal).toMatch(/initialTab\s*=\s*"products"|useState<PortalTab>\(initialTab\)/);
+    const tabHelpers = readFileSync(
+      join(process.cwd(), "src/server/ecommerce/two-tab-portal.ts"),
+      "utf8",
+    );
+    expect(tabHelpers).toContain('testId: "portal-tab-intake"');
+    expect(tabHelpers).toContain('testId: "portal-tab-finishes"');
+    expect(tabHelpers).toContain('testId: "portal-tab-products"');
+    expect(tabHelpers).toContain('testId: "portal-tab-sync"');
     expect(portal).toContain("portal-search-input");
     expect(portal).toContain("CC Patio · Storefront Catalog");
     expect(portal).toContain("data-testid=\"ecommerce-certification-portal\"");

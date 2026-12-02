@@ -53,6 +53,7 @@ test.describe("woocommerce payload pricing integrity", () => {
     await expect(readiness.locator('option[value="archived"]')).toHaveCount(1);
 
     // Staging push batch under DOWNSTREAM_MUTATIONS=false
+    await page.getByTestId("workspace-view-sync").click();
     await page.getByTestId("portal-tab-sync").click();
     await expect(page.getByTestId("push-catalog-staging")).toBeVisible();
     await page.getByTestId("push-catalog-staging").click();

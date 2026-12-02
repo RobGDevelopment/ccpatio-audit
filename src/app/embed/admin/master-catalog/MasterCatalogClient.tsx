@@ -244,7 +244,14 @@ function StatusPill({
 export type MasterCatalogClientProps = {
   initialCanAccess?: boolean;
   initialCanFullCatalog?: boolean;
-  initialPortalTab?: "products" | "finishes" | "intake" | "needs_review" | "sync";
+  initialPortalTab?:
+    | "products"
+    | "finishes"
+    | "intake"
+    | "swatches_media"
+    | "needs_review"
+    | "sync"
+    | "stack_health";
   isPartnerLinkSession?: boolean;
   partnerToken?: string | null;
   partnerIdentity?: { email: string; name: string } | null;
