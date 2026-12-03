@@ -1,86 +1,69 @@
 {
-  "phase_id": "woo-hub-parity-audit-hardening",
+  "phase_id": "ccpatio-launchpad-rbac",
   "base_ref": "HEAD",
-  "blast_radius": 11,
+  "blast_radius": 8,
   "counts": {
-    "files": 11,
-    "tracked": 9,
-    "untracked": 2,
-    "insertions": 129,
-    "deletions": 61
+    "files": 8,
+    "tracked": 5,
+    "untracked": 3,
+    "insertions": 38,
+    "deletions": 29
   },
   "files": [
     {
       "status": "??",
-      "path": "src/lib/woo-hub-status-parity.ts",
+      "path": "scripts/ops/sync-ecommerce-finish-aliases.ts",
       "insertions": 0,
       "deletions": 0
     },
     {
       "status": "??",
-      "path": "tests/woo-hub-parity-hardening.test.ts",
+      "path": "src/server/ecommerce/sync-ecommerce-finish-aliases.ts",
+      "insertions": 0,
+      "deletions": 0
+    },
+    {
+      "status": "??",
+      "path": "tests/sync-ecommerce-finish-aliases.test.ts",
       "insertions": 0,
       "deletions": 0
     },
     {
       "status": "M",
       "path": ".cursor/phase.lock",
-      "insertions": 17,
-      "deletions": 26
+      "insertions": 24,
+      "deletions": 16
     },
     {
       "status": "M",
-      "path": "src/server/ecommerce/ecommerce-32-finish-roster.ts",
-      "insertions": 7,
-      "deletions": 6
+      "path": "BUILD_PLAN.md",
+      "insertions": 8,
+      "deletions": 11
     },
     {
       "status": "M",
-      "path": "src/server/ecommerce/woo-row-discrepancy.ts",
-      "insertions": 17,
-      "deletions": 5
-    },
-    {
-      "status": "M",
-      "path": "src/server/ecommerce/woo-sku-matcher.ts",
-      "insertions": 15,
+      "path": "PROJECT_STATE.md",
+      "insertions": 1,
       "deletions": 1
     },
     {
       "status": "M",
-      "path": "src/server/woocommerce/finish-keys.ts",
-      "insertions": 12,
-      "deletions": 0
+      "path": "docs/cad_3d_bom_build_plan.md",
+      "insertions": 2,
+      "deletions": 1
     },
     {
       "status": "M",
-      "path": "src/server/woocommerce/woo-catalog-sync.ts",
-      "insertions": 44,
-      "deletions": 17
-    },
-    {
-      "status": "M",
-      "path": "tests/photo-picker-hub-woo-diff-and-sync-status.test.ts",
-      "insertions": 7,
-      "deletions": 3
-    },
-    {
-      "status": "M",
-      "path": "tests/ultraleather-32-and-woo-var-parity.test.ts",
+      "path": "package.json",
       "insertions": 3,
-      "deletions": 3
-    },
-    {
-      "status": "M",
-      "path": "tests/woo-finish-keys.test.ts",
-      "insertions": 7,
       "deletions": 0
     }
   ],
   "untracked": [
-    "src/lib/woo-hub-status-parity.ts",
-    "tests/woo-hub-parity-hardening.test.ts"
+    "scripts/ops/sync-ecommerce-finish-aliases.ts",
+    "src/server/ecommerce/sync-ecommerce-finish-aliases.ts",
+    "tests/sync-ecommerce-finish-aliases.test.ts"
   ],
-  "file_list_sha256": "50149a201d07aec7feef1391ba571957d61212f482e4da7435a16e28bb68f413",
+  "file_list_sha256": "e04e3f9a6699afd598bfa5eea0209d0687bd0500c30f1a4d39629dba02693bde",
   "notes": ""
 }

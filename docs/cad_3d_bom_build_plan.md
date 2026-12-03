@@ -182,9 +182,10 @@ Every phase and pull request in `C:\Workspace\ccpatio-audit` must uphold these r
 - **Guardrails preserved:** No schema / `drizzle-kit push`, no silent ledger/mode flips, Hub SSOT floors intact, CAD/3D/BOM toggleable add-on.
 - **Verification:** Vitest + Playwright + `tsc` + `qa:schema-drift` + `qa:lifecycle` + QCA `CERTIFIED`.
 
-### Phase R — `ccpatio-launchpad-rbac` (CERTIFIED)
+### Phase R — `ccpatio-launchpad-rbac` (CERTIFIED — alias re-seed extension)
 - **CC Patio-only launchpad:** `/` shows only active production modules — Global SKU Dictionary, Raw Materials Catalog, Logistics & Freight, Sync & Shipping Bridge. Remove inactive/dimmed cards (Factory Order Triage, Product Quarantine, Factory BOM Builder, PIM Audit Trail, Path A Custom Builds).
 - **Strict allowlist + module RBAC:** Explicit approved emails/roles; unapproved authenticated users see Unauthorized / Access Not Assigned + Sign Out (zero cards); each approved user sees only assigned cards; unassigned module routes denied at proxy + page (`403` / denied screen). Sync & Shipping Bridge limited to admin/authorized ops + assigned external dev (Yardi).
+- **`sku_aliases` re-seed:** Idempotent upsert from `ecommerceFinishAliasRecords()` (`ops:sync-ecommerce-finish-aliases`) so DB aliases match hardened roster — `STN-DKT-EDORA` / `STN-DKT-ENTZO` → `DKT-EDORA` (Entzo), `STN-DKT-NILIUM` → `DKT-NILIUM`, Ultraleather fabric bridges. Skip active `sku_mappings` collisions.
 - **Preserve `/embed/*`:** GHL iframe routes continue via `GHL_EMBED_SECRET` / `ccpatio-embed-auth` with no launchpad allowlist interference.
 - **Guardrails preserved:** No schema / `drizzle-kit push`, no silent `DOWNSTREAM_MUTATIONS` / `*_LEDGER_MODE` / GHL e-com sync flips, Hub SSOT floors intact, CAD/3D/BOM toggleable add-on.
 - **Verification:** Vitest + Playwright + `tsc` + `qa:schema-drift` + `qa:lifecycle` + QCA `CERTIFIED`.

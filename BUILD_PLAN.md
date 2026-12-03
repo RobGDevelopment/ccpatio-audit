@@ -3,25 +3,22 @@
 | Field | Value |
 | --- | --- |
 | Phase ID | `ccpatio-launchpad-rbac` |
-| Status | **CERTIFIED** — CC Patio-only Executive Launchpad + strict user/module RBAC |
+| Status | **CERTIFIED** — finish-alias re-seed + CC Patio-only Executive Launchpad RBAC |
 | Binding truth | `docs/cad_3d_bom_build_plan.md` invariants + add-on isolation; `FINAL_INTEGRATION_ROADMAP.md` (supreme); `docs/MDM_MASTER_BLUEPRINT.md` where the roadmap is silent |
 | Stack ground truth | Next.js 16.3.2 · App Router · React 19.2.8 · Drizzle 0.45.2 · Supabase SSR · Inngest · Tailwind 4 (`PROJECT_STATE.md`) |
-| Prior phases | `woo-size-variation-grouping-and-parent-sync` (Phase O) · `hub-simulated-woo-order-proof-harness` (Phase P) · `shipping-plugin-will-call-and-hub-assurance` (Phase Q) — all **CERTIFIED** (do not rebuild) |
+| Prior phases | `woo-size-variation-grouping-and-parent-sync` (Phase O) · `hub-simulated-woo-order-proof-harness` (Phase P) · `shipping-plugin-will-call-and-hub-assurance` (Phase Q) · `woo-hub-parity-audit-hardening` — do not rebuild |
 | Current phase.lock | `ccpatio-launchpad-rbac` — explicit `allowed_files` only; `base_ref` = `HEAD` |
-| Target test | `npx vitest run tests/ccpatio-launchpad-rbac.test.ts` |
-| Expected blast radius | 22 |
+| Target test | `npx vitest run tests/sync-ecommerce-finish-aliases.test.ts tests/ccpatio-launchpad-rbac.test.ts` |
+| Expected blast radius | 8 |
 
 ---
 
 ## Intent
 
-1. **Active modules only on `/`** — Remove inactive/dimmed launchpad cards (`Factory Order Triage`, `Product Quarantine`, `Factory BOM Builder`, `PIM Audit Trail`, `Path A Custom Builds`, Mission Control card). Show only:
-   - Global SKU Dictionary
-   - Raw Materials Catalog
-   - Logistics & Freight
-   - Sync & Shipping Bridge (admin / authorized ops / assigned external dev)
-2. **Strict allowlist + module RBAC** — Explicit approved emails/roles; unapproved authenticated users see Unauthorized / Access Not Assigned + Sign Out (zero cards); each approved user sees only assigned cards; unassigned module routes return `403` at proxy/page; preserve `/embed/*` GHL isolation.
-3. **No schema / ledger / mode flips.**
+1. **Re-seed `sku_aliases`** from `ecommerceFinishAliasRecords()` (idempotent upsert) so persisted DB aliases match the hardened finish roster — including Dekton `STN-DKT-EDORA` / `STN-DKT-NILIUM` / Entzo bridges and Ultraleather fabric aliases. Skip active `sku_mappings` collisions (e.g. `FAB-BEA-BEA`).
+2. **Active modules only on `/`** — Global SKU Dictionary, Raw Materials Catalog, Logistics & Freight, Sync & Shipping Bridge. No inactive/dimmed legacy cards.
+3. **Strict allowlist + module RBAC** — UI + proxy/route enforcement; Unauthorized screen for unapproved users; preserve `/embed/*` GHL isolation.
+4. **No schema / ledger / mode flips.**
 
 ---
 
