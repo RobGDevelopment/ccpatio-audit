@@ -38,20 +38,16 @@ export async function probeBackofficeSession(options?: {
     const current = (aalData?.currentLevel ?? "aal1") as "aal1" | "aal2";
 
     const { data: factorsData } = await supabase.auth.mfa.listFactors();
-    const all = [
-      ...(factorsData?.totp ?? []).map((f) => ({
-        id: f.id,
-        status: f.status,
-        factor_type: "totp",
-      })),
-      ...(factorsData?.phone ?? []).map((f) => ({
-        id: f.id,
-        status: f.status,
-        factor_type: "phone",
-      })),
-    ];
-    const hasTotpFactor = (factorsData?.totp ?? []).some(
-      (f) => f.status === "verified" || f.status === "unverified",
+    // `all` includes unverified TOTP; `.totp` is verified-only in Supabase Auth.
+    const all = (factorsData?.all ?? []).map((f) => ({
+      id: f.id,
+      status: f.status,
+      factor_type: f.factor_type ?? "totp",
+    }));
+    // Verified-only: an abandoned unverified enroll must open the enroll UI
+    // (which clears stale factors) rather than a stuck challenge screen.
+    const hasTotpFactor = all.some(
+      (f) => f.factor_type === "totp" && f.status === "verified",
     );
 
     return {

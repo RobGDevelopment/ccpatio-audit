@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   evaluateBackofficeAccess,
   isBackofficeAllowedEmail,
@@ -6,6 +6,11 @@ import {
   shouldShowBackofficeLaunchpadLink,
 } from "@/server/backoffice/access";
 import { BACKOFFICE_ALLOWED_EMAIL } from "@/server/backoffice/types";
+import {
+  BACKOFFICE_TOTP_FRIENDLY_NAME,
+  clearUnverifiedTotpFactorsBeforeEnroll,
+  selectUnverifiedTotpFactorsToUnenroll,
+} from "@/server/backoffice/mfa";
 import { resolveLaunchpadAccess } from "@/lib/launchpad-rbac";
 
 describe("backoffice RBAC + AAL2 gate", () => {
@@ -95,5 +100,72 @@ describe("backoffice RBAC + AAL2 gate", () => {
     expect(isBackofficePath("/api/backoffice/export")).toBe(true);
     expect(isBackofficePath("/mission-control")).toBe(false);
     expect(isBackofficePath("/admin")).toBe(false);
+  });
+
+  it("clears unverified TOTP factors (friendlyName collision) before re-enrollment", async () => {
+    const staleId = "factor-unverified-ccpatio";
+    const otherUnverifiedId = "factor-unverified-other";
+    const verifiedId = "factor-verified";
+
+    const all = [
+      {
+        id: staleId,
+        status: "unverified",
+        factor_type: "totp",
+        friendly_name: BACKOFFICE_TOTP_FRIENDLY_NAME,
+      },
+      {
+        id: otherUnverifiedId,
+        status: "unverified",
+        factor_type: "totp",
+        friendly_name: "Scratch device",
+      },
+      {
+        id: verifiedId,
+        status: "verified",
+        factor_type: "totp",
+        friendly_name: "Phone",
+      },
+      {
+        id: "phone-unverified",
+        status: "unverified",
+        factor_type: "phone",
+        friendly_name: null,
+      },
+    ];
+
+    // `.totp` hides unverified rows — selection must use `data.all`.
+    const selected = selectUnverifiedTotpFactorsToUnenroll(all);
+    expect(selected.map((f) => f.id)).toEqual([staleId, otherUnverifiedId]);
+    expect(selected[0]?.friendly_name).toBe(BACKOFFICE_TOTP_FRIENDLY_NAME);
+
+    const unenroll = vi.fn(async ({ factorId }: { factorId: string }) => {
+      expect(["factor-unverified-ccpatio", "factor-unverified-other"]).toContain(
+        factorId,
+      );
+      return { error: null };
+    });
+    const listFactors = vi.fn(async () => ({
+      data: {
+        all,
+        // Mimic Supabase: verified-only on `.totp`
+        totp: all.filter((f) => f.factor_type === "totp" && f.status === "verified"),
+      },
+      error: null,
+    }));
+
+    const cleanup = await clearUnverifiedTotpFactorsBeforeEnroll({
+      listFactors,
+      unenroll,
+    });
+
+    expect(cleanup.ok).toBe(true);
+    expect(cleanup.unenrolledIds).toEqual([staleId, otherUnverifiedId]);
+    expect(listFactors).toHaveBeenCalledOnce();
+    expect(unenroll).toHaveBeenCalledTimes(2);
+    expect(unenroll).toHaveBeenNthCalledWith(1, { factorId: staleId });
+    expect(unenroll).toHaveBeenNthCalledWith(2, {
+      factorId: otherUnverifiedId,
+    });
   });
 });

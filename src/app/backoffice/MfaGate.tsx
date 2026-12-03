@@ -25,9 +25,33 @@ export function MfaGate({ hasTotpFactor, email }: MfaGateProps) {
     hasTotpFactor ? "challenge" : "enroll",
   );
 
+  const resetChallengeState = () => {
+    setFactorId(null);
+    setChallengeId(null);
+    setQrCode(null);
+    setSecret(null);
+    setCode("");
+    setError(null);
+  };
+
+  const switchToEnroll = () => {
+    resetChallengeState();
+    setMode("enroll");
+  };
+
+  const switchToChallenge = () => {
+    setQrCode(null);
+    setSecret(null);
+    setCode("");
+    setError(null);
+    setChallengeId(null);
+    setMode("challenge");
+  };
+
   const runEnroll = () => {
     setError(null);
     startTransition(async () => {
+      // Clears any leftover unverified TOTP (friendlyName collision) then enrolls.
       const res = await enrollBackofficeTotpAction();
       if (!res.ok || !res.factorId) {
         setError(res.error ?? "Enrollment failed");
@@ -36,6 +60,7 @@ export function MfaGate({ hasTotpFactor, email }: MfaGateProps) {
       setFactorId(res.factorId);
       setQrCode(res.qrCode ?? null);
       setSecret(res.secret ?? null);
+      setCode("");
       const challenge = await challengeBackofficeTotpAction(res.factorId);
       if (!challenge.ok || !challenge.challengeId) {
         setError(challenge.error ?? "Challenge failed after enroll");
@@ -54,10 +79,11 @@ export function MfaGate({ hasTotpFactor, email }: MfaGateProps) {
         const listed = await listBackofficeTotpFactorsAction();
         const preferred =
           listed.factors.find((f) => f.status === "verified") ??
+          listed.factors.find((f) => f.status === "unverified") ??
           listed.factors[0];
         if (!preferred) {
           setError("No TOTP factor enrolled. Generate a QR first.");
-          setMode("enroll");
+          switchToEnroll();
           return;
         }
         fid = preferred.id;
@@ -112,7 +138,7 @@ export function MfaGate({ hasTotpFactor, email }: MfaGateProps) {
         <div className="mt-8 space-y-4 rounded-xl border border-zinc-800 bg-zinc-950/60 p-5">
           <p className="text-sm text-zinc-300">
             No verified TOTP factor detected. Enroll an authenticator app to
-            continue.
+            continue. Any unfinished enrollment is cleared automatically.
           </p>
           <button
             type="button"
@@ -139,11 +165,40 @@ export function MfaGate({ hasTotpFactor, email }: MfaGateProps) {
               )}
             </div>
           )}
+          {hasTotpFactor && (
+            <button
+              type="button"
+              className="w-full text-xs text-zinc-500 underline"
+              onClick={switchToChallenge}
+            >
+              Already enrolled? Enter a code
+            </button>
+          )}
         </div>
       )}
 
       {mode === "challenge" && (
         <div className="mt-8 space-y-4 rounded-xl border border-zinc-800 bg-zinc-950/60 p-5">
+          {qrCode && (
+            <div className="space-y-2">
+              <p className="text-sm text-zinc-300">
+                Scan this QR in your authenticator, then enter the 6-digit code.
+              </p>
+              <div
+                className="overflow-hidden rounded-lg bg-white p-3"
+                dangerouslySetInnerHTML={{
+                  __html: qrCode.startsWith("data:")
+                    ? `<img alt="TOTP QR" src="${qrCode}" />`
+                    : qrCode,
+                }}
+              />
+              {secret && (
+                <p className="break-all font-mono text-xs text-zinc-500">
+                  Secret: {secret}
+                </p>
+              )}
+            </div>
+          )}
           {!challengeId && (
             <button
               type="button"
@@ -181,7 +236,7 @@ export function MfaGate({ hasTotpFactor, email }: MfaGateProps) {
             <button
               type="button"
               className="w-full text-xs text-zinc-500 underline"
-              onClick={() => setMode("enroll")}
+              onClick={switchToEnroll}
             >
               Need to enroll instead?
             </button>

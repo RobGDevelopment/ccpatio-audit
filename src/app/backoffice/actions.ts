@@ -2,6 +2,10 @@
 
 import { createClient } from "@/utils/supabase/server";
 import { isBackofficeAllowedEmail } from "@/server/backoffice/access";
+import {
+  BACKOFFICE_TOTP_FRIENDLY_NAME,
+  clearUnverifiedTotpFactorsBeforeEnroll,
+} from "@/server/backoffice/mfa";
 
 async function assertRobPrincipal() {
   const supabase = await createClient();
@@ -23,7 +27,11 @@ export async function listBackofficeTotpFactorsAction(): Promise<{
     const supabase = await assertRobPrincipal();
     const { data, error } = await supabase.auth.mfa.listFactors();
     if (error) return { ok: false, factors: [], error: error.message };
-    const factors = (data?.totp ?? []).map((f) => ({
+    // Prefer `all` so unverified TOTP rows are visible (`.totp` is verified-only).
+    const source = data?.all?.length
+      ? data.all.filter((f) => (f.factor_type ?? "totp") === "totp")
+      : (data?.totp ?? []);
+    const factors = source.map((f) => ({
       id: f.id,
       status: f.status,
       friendlyName: f.friendly_name ?? null,
@@ -47,9 +55,21 @@ export async function enrollBackofficeTotpAction(): Promise<{
 }> {
   try {
     const supabase = await assertRobPrincipal();
+
+    // Stale unverified factors (same friendlyName) cause HTTP 422 on re-enroll.
+    const cleanup = await clearUnverifiedTotpFactorsBeforeEnroll(
+      supabase.auth.mfa,
+    );
+    if (!cleanup.ok) {
+      return {
+        ok: false,
+        error: cleanup.error ?? "failed_to_clear_unverified_totp",
+      };
+    }
+
     const { data, error } = await supabase.auth.mfa.enroll({
       factorType: "totp",
-      friendlyName: "CC Patio Backoffice",
+      friendlyName: BACKOFFICE_TOTP_FRIENDLY_NAME,
     });
     if (error || !data) {
       return { ok: false, error: error?.message ?? "enroll_failed" };
