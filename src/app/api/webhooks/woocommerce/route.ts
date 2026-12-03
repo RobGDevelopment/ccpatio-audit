@@ -529,6 +529,13 @@ export async function POST(req: Request) {
       deliveryKey,
       fingerprint,
       storeHost: sourceHost,
+      penny: {
+        pennyBalanceOk: taxBalance.ok,
+        expectedTotal: taxBalance.expectedTotal,
+        actualTotal: taxBalance.actualTotal,
+        delta: taxBalance.delta,
+        feeLinesTotal: taxjarTelemetry.fee_lines_total,
+      },
     });
   } catch (error) {
     // The event is queued (Inngest dedupes a re-send). A 500 makes Woo redeliver, which re-pins

@@ -1805,6 +1805,10 @@ function ccpatio_hub_pull_sync_ajax() {
                 } else {
                         $product->update_meta_data( '_ccpatio_addons_json', '[]' );
                 }
+                // Hub exclusivity contract: when true, storefront uses only _ccpatio_addons_json (suppress ACF/APF option UI).
+                $exclusive_raw = isset( $family['_ccpatio_addons_exclusive'] ) ? $family['_ccpatio_addons_exclusive'] : true;
+                $exclusive = ( true === $exclusive_raw || 1 === $exclusive_raw || '1' === (string) $exclusive_raw || 'true' === strtolower( (string) $exclusive_raw ) );
+                $product->update_meta_data( '_ccpatio_addons_exclusive', $exclusive ? '1' : '0' );
 
                 // Optional Mia sub-header text rendered under the product title when non-empty.
                 $subheader = '';
@@ -2342,7 +2346,11 @@ function ccpatio_hub_stamp_finish_skus( $item, $cart_item_key, $values, $order )
  * Idempotent Price Calculation, and Cart/Checkout Display.
  */
 add_action( 'woocommerce_before_add_to_cart_button', 'ccpatio_hub_render_storefront_addons', 25 );
+add_action( 'wp', 'ccpatio_hub_suppress_legacy_addons_when_exclusive', 20 );
+add_filter( 'woocommerce_product_addons_get_product_addons', 'ccpatio_hub_filter_legacy_product_addons', 100, 2 );
+add_filter( 'woocommerce_product_addons_show_addons', 'ccpatio_hub_maybe_hide_legacy_addons_ui', 100, 2 );
 add_filter( 'woocommerce_add_cart_item_data', 'ccpatio_hub_add_cart_item_addons', 20, 3 );
+add_filter( 'woocommerce_add_cart_item_data', 'ccpatio_hub_strip_legacy_cart_addons_when_exclusive', 100, 3 );
 add_action( 'woocommerce_before_calculate_totals', 'ccpatio_hub_apply_addons_cart_pricing', 20, 1 );
 add_filter( 'woocommerce_get_item_data', 'ccpatio_hub_display_cart_item_addons', 20, 2 );
 
@@ -2402,6 +2410,81 @@ function ccpatio_hub_arm_count_for_addon( $sku ) {
                 }
         }
         return 2;
+}
+
+function ccpatio_hub_product_addons_exclusive( $product_id ) {
+        $raw = get_post_meta( (int) $product_id, '_ccpatio_addons_exclusive', true );
+        if ( true === $raw || 1 === $raw || '1' === (string) $raw || 'true' === strtolower( (string) $raw ) || 'yes' === strtolower( (string) $raw ) ) {
+                return true;
+        }
+        // Default exclusive when Hub catalog JSON is present but exclusive meta was never stamped.
+        if ( '' === (string) $raw || null === $raw || false === $raw ) {
+                $catalog = ccpatio_hub_read_product_addons( $product_id );
+                return ! empty( $catalog );
+        }
+        return false;
+}
+
+function ccpatio_hub_suppress_legacy_addons_when_exclusive() {
+        if ( ! function_exists( 'is_product' ) || ! is_product() ) {
+                return;
+        }
+        global $product;
+        if ( ! is_object( $product ) || ! method_exists( $product, 'get_id' ) ) {
+                return;
+        }
+        $pid = (int) $product->get_id();
+        if ( ! ccpatio_hub_product_addons_exclusive( $pid ) ) {
+                return;
+        }
+        if ( empty( ccpatio_hub_read_product_addons( $pid ) ) ) {
+                return;
+        }
+        // Best-effort removal of Woo Product Add-Ons / common APF display hooks so Hub checkboxes are SSOT.
+        remove_all_actions( 'woocommerce_before_add_to_cart_button', 10 );
+        // Re-register Hub storefront add-ons after clearing priority-10 legacy addon UIs.
+        if ( ! has_action( 'woocommerce_before_add_to_cart_button', 'ccpatio_hub_render_storefront_addons' ) ) {
+                add_action( 'woocommerce_before_add_to_cart_button', 'ccpatio_hub_render_storefront_addons', 25 );
+        }
+}
+
+function ccpatio_hub_filter_legacy_product_addons( $addons, $product = null ) {
+        $pid = 0;
+        if ( is_object( $product ) && method_exists( $product, 'get_id' ) ) {
+                $pid = (int) $product->get_id();
+        } elseif ( function_exists( 'get_the_ID' ) ) {
+                $pid = (int) get_the_ID();
+        }
+        if ( $pid > 0 && ccpatio_hub_product_addons_exclusive( $pid ) && ! empty( ccpatio_hub_read_product_addons( $pid ) ) ) {
+                return array();
+        }
+        return $addons;
+}
+
+function ccpatio_hub_maybe_hide_legacy_addons_ui( $show, $product = null ) {
+        $pid = 0;
+        if ( is_object( $product ) && method_exists( $product, 'get_id' ) ) {
+                $pid = (int) $product->get_id();
+        } elseif ( function_exists( 'get_the_ID' ) ) {
+                $pid = (int) get_the_ID();
+        }
+        if ( $pid > 0 && ccpatio_hub_product_addons_exclusive( $pid ) && ! empty( ccpatio_hub_read_product_addons( $pid ) ) ) {
+                return false;
+        }
+        return $show;
+}
+
+function ccpatio_hub_strip_legacy_cart_addons_when_exclusive( $cart_item_data, $product_id, $variation_id ) {
+        unset( $variation_id );
+        if ( ! ccpatio_hub_product_addons_exclusive( (int) $product_id ) ) {
+                return $cart_item_data;
+        }
+        if ( empty( ccpatio_hub_read_product_addons( (int) $product_id ) ) ) {
+                return $cart_item_data;
+        }
+        // Keep Hub _ccpatio_addons_selected; drop Woo Product Add-Ons / APF cart blobs that double-charge.
+        unset( $cart_item_data['addons'], $cart_item_data['product_addons'], $cart_item_data['addon_options'] );
+        return $cart_item_data;
 }
 
 function ccpatio_hub_read_product_addons( $product_id ) {
@@ -3100,6 +3183,20 @@ export function hubShippingPhpHasWillCallPhoenixOnlyEmergency(
     !emergencyBlock.includes("ccpatio_pickup_solana") &&
     !emergencyBlock.includes("Showroom Pickup — Scottsdale") &&
     !emergencyBlock.includes("Showroom Pickup — Solana Beach")
+  );
+}
+
+/** True when PHP enforces `_ccpatio_addons_exclusive` vs legacy ACF/APF add-on UI. */
+export function hubShippingPhpHasAddonsExclusiveGuard(
+  php = CCPATIO_HUB_SHIPPING_PHP,
+): boolean {
+  return (
+    php.includes("function ccpatio_hub_product_addons_exclusive") &&
+    php.includes("function ccpatio_hub_suppress_legacy_addons_when_exclusive") &&
+    php.includes("function ccpatio_hub_strip_legacy_cart_addons_when_exclusive") &&
+    php.includes("_ccpatio_addons_exclusive") &&
+    php.includes("woocommerce_product_addons_get_product_addons") &&
+    php.includes("woocommerce_product_addons_show_addons")
   );
 }
 

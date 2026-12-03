@@ -290,6 +290,7 @@ describe("Provisional-MO & ledger triage visibility", () => {
       total_tax: 5,
       cart_tax: 5,
       shipping_tax: 0,
+      fee_lines_total: 0,
       tax_lines: [],
       shipping_lines: [],
       exemption: {
@@ -306,9 +307,11 @@ describe("Provisional-MO & ledger triage visibility", () => {
     const ops = classifyOrderOpsVisibility({
       sagaStatus: "COMPLETED",
       pennyBalanceOk: false,
+      pennyBalanceMessage: formatted?.message,
     });
     expect(ops.verifiedComplete).toBe(false);
     expect(ops.flags.some((f) => f.code === "penny_balance_mismatch")).toBe(true);
+    expect(ops.flags.find((f) => f.code === "penny_balance_mismatch")?.message).toMatch(/Δ/);
   });
 
   it("quarantined paid order is never verifiedComplete", () => {

@@ -1,24 +1,25 @@
-# BUILD PLAN — backoffice-yoy-proforma-hud
+# BUILD PLAN — addon-exclusive-fee-lines-penny-ops
 
 | Field | Value |
 | --- | --- |
-| Phase ID | `backoffice-yoy-proforma-hud` |
+| Phase ID | `addon-exclusive-fee-lines-penny-ops` |
 | Status | **CERTIFIED** |
-| Binding truth | `FINAL_INTEGRATION_ROADMAP.md` (supreme); QBO read-only for institutional packaging |
+| Binding truth | `FINAL_INTEGRATION_ROADMAP.md` (supreme); prior audit Hub vs PrimeView attribution |
 | Stack ground truth | Next.js 16.3.2 · App Router · React 19.2.8 · Drizzle 0.45.2 · Supabase SSR · Inngest · Tailwind 4 (`PROJECT_STATE.md`) |
-| Prior phases | `launchpad-woohub-ghlhub` CERTIFIED · `clover-mto-asc606-phase1-phase2` CERTIFIED · `woo-size-variation-grouping-and-parent-sync` CERTIFIED (Phase O) — do not reopen launchpad card set, Clover MTO, or Phase O |
-| Current phase.lock | `backoffice-yoy-proforma-hud` — explicit `allowed_files` only; `base_ref` = `f546e0a548d4796eb566d8273b4c44f2bf3e8746` |
-| Target test | `npx vitest run tests/backoffice-proforma.test.ts tests/backoffice-rbac-mfa.test.ts` |
-| Expected blast radius | 25 |
+| Prior phases | `backoffice-yoy-proforma-hud` CERTIFIED — preserve `/backoffice` QBO read-only + `rjg.cal@gmail.com` AAL2; do not reopen YoY HUD · `woo-size-variation-grouping-and-parent-sync` CERTIFIED (Phase O) · `hub-simulated-woo-order-proof-harness` CERTIFIED (Phase P) · `shipping-plugin-will-call-and-hub-assurance` CERTIFIED (Phase Q) |
+| Current phase.lock | `addon-exclusive-fee-lines-penny-ops` — explicit `allowed_files` only; `base_ref` = `8aa42221d20dab4d63f4f5296d26ccaa18c16462` |
+| Target test | `npx vitest run tests/woo-shipping-bridge-and-taxjar.test.ts tests/woo-line-specs.test.ts tests/go-live-willcall-freight-triage-hardening.test.ts tests/hub-simulated-woo-order-proof-harness.test.ts tests/backoffice-rbac-mfa.test.ts tests/shipping-plugin-will-call-and-hub-assurance.test.ts tests/addon-exclusive-fee-lines-penny-ops.test.ts` |
+| Expected blast radius | 28 |
 
 ---
 
 ## Intent
 
-1. **QBO readiness audit (read-only)** — Inspect OAuth tokens/realm + historical P&L / Balance Sheet / Cash Flow / CoA / Undeposited Funds sufficiency; write `tmp/qbo-proforma-readiness.md`.
-2. **12-month YoY proforma + monthly burn-rate engine** — Aggregate monthly actuals, ASC 606 deposit exclusion from free-cash burn, forward proforma, CSV/JSON export.
-3. **`/backoffice` economic HUD** — Dark institutional read-only dashboard (KPI strip, YoY matrix, burn panels, data-quality banner). Never mutate QBO/Katana/Woo/GHL.
-4. **Single-user + TOTP MFA (AAL2)** — Restrict `/backoffice` + `/api/backoffice/*` to `rjg.cal@gmail.com` only; enforce authenticator enrollment/step-up; discreet `backoffice` link on `/` for that email only.
+1. **Add-on exclusivity** — Enforce `_ccpatio_addons_exclusive` in Hub-baked Woo plugin so Hub-native storefront add-ons suppress legacy ACF/APF option UI when exclusive + catalog present.
+2. **Ingress dedupe** — When `_ccpatio_addons_selected_json` coexists with ACF keys (`ironwood` / `arms` / …), prefer Hub-native and avoid duplicate Katana expansions.
+3. **fee_lines penny math** — Include `fee_lines` totals in `assertPennyExactOrderBalance`; keep ingress fail-open.
+4. **Live Orders UI** — Persist + surface `pennyBalanceOk` (and mismatch delta) on the order ledger ops strip.
+5. **Harness test hygiene** — Phase-lock assertions must not fail solely because a later certified phase advanced.
 
 ---
 
@@ -26,8 +27,8 @@
 
 - No `drizzle-kit push` / no destructive migrations
 - No silent flips of `DOWNSTREAM_MUTATIONS` / `ORDER_PIPELINE_MODE` / `*_LEDGER_MODE` / GHL e-com sync
-- Strictly read-only against QBO from `/backoffice` and `/api/backoffice/*`
-- Do not add backoffice as a launchpad card — footer/inline link only for `rjg.cal@gmail.com`
+- `/backoffice` remains QBO read-only and locked to `rjg.cal@gmail.com` + AAL2
+- Penny mismatch never drops a valid paid order (fail-open enqueue)
 
 ---
 
@@ -40,6 +41,5 @@ See `.cursor/phase.lock` `allowed_files`.
 ## Verification gate
 
 1. `npx tsc --noEmit`
-2. Targeted Vitest (`target_test` above)
-3. `npm run qa:schema-drift`
-4. `node .cursor/skills/qca/scripts/qca.mjs` → transcribe JSON stdout verbatim
+2. Target Vitest suites (above) exit 0
+3. `npm run qa:lifecycle` exit 0

@@ -44,6 +44,8 @@ export type OrderLedgerPipelineView = {
   /** False when triage / provisional / quarantine / penny drift remain open. */
   verifiedComplete: boolean;
   opsFlags: OpsVisibilityFlag[];
+  /** null when baseline has no penny telemetry yet. */
+  pennyBalanceOk: boolean | null;
 };
 
 const LANE_LABELS: Record<OrderLedgerLaneKey, string> = {
@@ -144,8 +146,10 @@ export function buildOrderLedgerPipelineView(input: {
   provisionalShellLines?: number | null;
   /** Finish / recipe SKUs (e.g. RM-FAB-GENERIC) for provisional risk detection. */
   finishSkus?: ReadonlyArray<string | null | undefined> | null;
-  /** Result of assertPennyExactOrderBalance — false when tax/shipping drift. */
+  /** Result of assertPennyExactOrderBalance — false when tax/shipping/fees drift. */
   pennyBalanceOk?: boolean | null;
+  /** Operator-facing penny mismatch detail (Δ, fees) when present. */
+  pennyBalanceMessage?: string | null;
 }): OrderLedgerPipelineView {
   const wooOrderId = String(input.wooOrderId);
   const correlationKey = (input.correlationKey ?? wooOrderId).trim() || wooOrderId;
@@ -167,6 +171,7 @@ export function buildOrderLedgerPipelineView(input: {
     provisionalShellLines: input.provisionalShellLines,
     finishSkus: input.finishSkus,
     pennyBalanceOk: input.pennyBalanceOk,
+    pennyBalanceMessage: input.pennyBalanceMessage,
   });
   const triaged = currentStep === "ledger_triaged_for_qbo";
   const provisionalWarn = ops.flags.some((f) => f.code === "provisional_shell_mo");
@@ -338,6 +343,8 @@ export function buildOrderLedgerPipelineView(input: {
     testOrderBadge,
     verifiedComplete: isTestOrder ? false : ops.verifiedComplete,
     opsFlags: ops.flags,
+    pennyBalanceOk:
+      typeof input.pennyBalanceOk === "boolean" ? input.pennyBalanceOk : null,
   };
 }
 
@@ -375,6 +382,13 @@ export function OrderLedgerStatusStrip({
       data-saga-status={pipeline.sagaStatus ?? ""}
       data-can-post-to-qbo={pipeline.canPostToQbo ? "true" : "false"}
       data-is-test-order={pipeline.isTestOrder ? "true" : "false"}
+      data-penny-balance-ok={
+        pipeline.pennyBalanceOk === true
+          ? "true"
+          : pipeline.pennyBalanceOk === false
+            ? "false"
+            : "unknown"
+      }
       className={
         compact
           ? "rounded-xl border border-slate-200 bg-white px-3 py-2.5"

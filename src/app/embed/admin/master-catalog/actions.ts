@@ -4950,13 +4950,19 @@ export async function loadOrderLedgerPipelineStatuses(
     const { loadTestOrderFlagsByWooIds } = await import(
       "@/server/woocommerce/test-order-markers"
     );
+    const { loadPennyBalanceByWooIds } = await import(
+      "@/server/woocommerce/paid-baseline"
+    );
+    const { formatPennyBalanceOpsWarning } = await import(
+      "@/server/woocommerce/taxjar-passthrough"
+    );
 
     const postingAllowed = canPostToQbo("woo");
     const wooLedgerMode = getLedgerMode("woo");
     const qboLedgerMode = getLedgerMode("qbo");
     const db = getDb();
 
-    const [mirrors, sagas, quarantine, testOrderFlags] = await Promise.all([
+    const [mirrors, sagas, quarantine, testOrderFlags, pennyByOrder] = await Promise.all([
       db
         .select({
           woo_order_id: ecommerce_order_mirrors.woo_order_id,
@@ -5001,6 +5007,7 @@ export async function loadOrderLedgerPipelineStatuses(
           ),
         ),
       loadTestOrderFlagsByWooIds(ids).catch(() => new Map()),
+      loadPennyBalanceByWooIds(ids).catch(() => new Map()),
     ]);
 
     const mirrorById = new Map(mirrors.map((m) => [m.woo_order_id, m]));
@@ -5033,6 +5040,17 @@ export async function loadOrderLedgerPipelineStatuses(
           )
         : [];
       const testFlag = testOrderFlags.get(wooOrderId);
+      const penny = pennyByOrder.get(wooOrderId) ?? null;
+      const pennyWarning =
+        penny && penny.pennyBalanceOk === false
+          ? formatPennyBalanceOpsWarning({
+              ok: false,
+              expectedTotal: penny.expectedTotal,
+              actualTotal: penny.actualTotal,
+              delta: penny.delta,
+              feeLinesTotal: penny.feeLinesTotal,
+            })
+          : null;
       byOrderId[wooOrderId] = buildOrderLedgerPipelineView({
         wooOrderId,
         correlationKey: mirror?.correlation_key ?? wooOrderId,
@@ -5052,6 +5070,8 @@ export async function loadOrderLedgerPipelineStatuses(
         embedQuery: opts?.embedQuery,
         isTestOrder: testFlag?.isTestOrder === true,
         testOrderBadge: testFlag?.badgeLabel ?? null,
+        pennyBalanceOk: penny ? penny.pennyBalanceOk : null,
+        pennyBalanceMessage: pennyWarning?.message ?? null,
       });
     }
     return { ok: true, byOrderId };

@@ -104,6 +104,57 @@ describe("extractWooLineSpecs", () => {
     ]);
   });
 
+  it("prefers _ccpatio_addons_selected_json over coexisting ACF ironwood/arms (no double expansion)", () => {
+    const { specs, issues } = extractWooLineSpecs(
+      wooOrder({
+        line_items: [
+          wooLine({
+            meta_data: [
+              {
+                key: "_ccpatio_addons_selected_json",
+                value: JSON.stringify([
+                  {
+                    addonSku: "FIN-ESY-MIS-ADDIRONWOOD",
+                    label: "Ironwood Accents",
+                    qty: 2,
+                    unitPriceDelta: 100,
+                  },
+                ]),
+              },
+              { key: "ironwood", value: "1" },
+              { key: "arms", value: "1" },
+            ],
+          }),
+        ],
+      }),
+    );
+    expect(issues).toEqual([]);
+    expect(specs[0]!.addons).toHaveLength(1);
+    expect(specs[0]!.addons[0]).toMatchObject({
+      sku: "FIN-ESY-MIS-ADDIRONWOOD",
+      fromStorefrontAddonsJson: true,
+      quantity: 2,
+      unitPriceDelta: 100,
+    });
+  });
+
+  it("empty Hub storefront add-ons JSON still suppresses legacy ACF companions on the line", () => {
+    const { specs, issues } = extractWooLineSpecs(
+      wooOrder({
+        line_items: [
+          wooLine({
+            meta_data: [
+              { key: "_ccpatio_addons_selected_json", value: "[]" },
+              { key: "ironwood", value: "1" },
+            ],
+          }),
+        ],
+      }),
+    );
+    expect(issues).toEqual([]);
+    expect(specs[0]!.addons).toEqual([]);
+  });
+
   it("quarantines custom_welded_fly_table with custom_quote_addon_requires_sales", () => {
     const { specs, issues } = extractWooLineSpecs(
       wooOrder({

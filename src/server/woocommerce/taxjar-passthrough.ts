@@ -47,6 +47,8 @@ export type TaxJarOrderTelemetry = {
   discount_total: number;
   order_total: number;
   line_items_subtotal: number;
+  /** Sum of Woo `fee_lines[].total` (ex-tax). Included in penny-exact balance. */
+  fee_lines_total: number;
   tax_lines: TaxJarTaxLine[];
   shipping_lines: CcpatioShippingLineMeta[];
   exemption: {
@@ -92,6 +94,7 @@ export function extractTaxJarTelemetry(order: {
     subtotal?: unknown;
     total?: unknown;
   }>;
+  fee_lines?: unknown[];
   tax_lines?: unknown[];
   shipping_lines?: unknown[];
   meta_data?: Array<{ key?: string; value?: unknown }>;
@@ -142,6 +145,15 @@ export function extractTaxJarTelemetry(order: {
     }
   }
 
+  let feeLinesTotal = 0;
+  if (Array.isArray(order.fee_lines)) {
+    for (const row of order.fee_lines) {
+      if (!row || typeof row !== "object") continue;
+      const r = row as Record<string, unknown>;
+      feeLinesTotal = round2(feeLinesTotal + moneyToNumber(r.total));
+    }
+  }
+
   const totalTax = moneyToNumber(order.total_tax);
   const shippingTax = moneyToNumber(order.shipping_tax);
   // Prefer explicit cart_tax; else derive from total_tax - shipping_tax.
@@ -159,6 +171,7 @@ export function extractTaxJarTelemetry(order: {
     discount_total: moneyToNumber(order.discount_total),
     order_total: moneyToNumber(order.total),
     line_items_subtotal: lineItemsSubtotal,
+    fee_lines_total: feeLinesTotal,
     tax_lines: taxLines,
     shipping_lines: shippingLines,
     exemption: {
@@ -176,15 +189,20 @@ export function extractTaxJarTelemetry(order: {
   };
 }
 
-/** Penny-exact Woo balance: items - discounts + shipping + tax === total. */
+/** Penny-exact Woo balance: items - discounts + fees + shipping + tax === total. */
 export function assertPennyExactOrderBalance(t: TaxJarOrderTelemetry): {
   ok: boolean;
   expectedTotal: number;
   actualTotal: number;
   delta: number;
 } {
+  const feeLinesTotal = Number.isFinite(t.fee_lines_total) ? t.fee_lines_total : 0;
   const expectedTotal = round2(
-    t.line_items_subtotal - t.discount_total + t.shipping_total + t.total_tax,
+    t.line_items_subtotal -
+      t.discount_total +
+      feeLinesTotal +
+      t.shipping_total +
+      t.total_tax,
   );
   const actualTotal = round2(t.order_total);
   const delta = round2(expectedTotal - actualTotal);
@@ -201,12 +219,17 @@ export function formatPennyBalanceOpsWarning(balance: {
   expectedTotal: number;
   actualTotal: number;
   delta: number;
+  feeLinesTotal?: number | null;
 }): { code: "penny_balance_mismatch"; severity: "warn"; message: string } | null {
   if (balance.ok) return null;
+  const feeNote =
+    balance.feeLinesTotal != null && Number.isFinite(balance.feeLinesTotal) && balance.feeLinesTotal !== 0
+      ? ` · fees $${Number(balance.feeLinesTotal).toFixed(2)}`
+      : "";
   return {
     code: "penny_balance_mismatch",
     severity: "warn",
-    message: `Penny-balance mismatch · expected $${balance.expectedTotal.toFixed(2)} vs actual $${balance.actualTotal.toFixed(2)} (Δ $${balance.delta.toFixed(2)}) — do not treat ledger amounts as verified.`,
+    message: `Penny-balance mismatch · expected $${balance.expectedTotal.toFixed(2)} vs actual $${balance.actualTotal.toFixed(2)} (Δ $${balance.delta.toFixed(2)}${feeNote}) — do not treat ledger amounts as verified.`,
   };
 }
 

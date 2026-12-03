@@ -401,9 +401,28 @@ describe("woo-shipping-bridge-and-taxjar · TaxJar pass-through + QBO", () => {
     expect(telemetry.shipping_lines[0]?.pallet_count).toBe(2);
     expect(telemetry.shipping_lines[0]?.rate_source).toBe("fallback_zone_matrix");
 
+    expect(telemetry.fee_lines_total).toBe(0);
     const balance = assertPennyExactOrderBalance(telemetry);
     expect(balance.ok).toBe(true);
-    expect(round2(835 - 0 + 365 + 95.87)).toBe(1295.87);
+    expect(round2(835 - 0 + 0 + 365 + 95.87)).toBe(1295.87);
+
+    const withFees = extractTaxJarTelemetry({
+      total: "1345.87",
+      total_tax: "95.87",
+      cart_tax: "82.50",
+      shipping_tax: "13.37",
+      shipping_total: "365.00",
+      discount_total: "0",
+      line_items: [{ subtotal: "835.00" }],
+      fee_lines: [{ name: "White Glove", total: "50.00" }],
+      tax_lines: [],
+      shipping_lines: [],
+      meta_data: [],
+    });
+    expect(withFees.fee_lines_total).toBe(50);
+    const feeBalance = assertPennyExactOrderBalance(withFees);
+    expect(feeBalance.ok).toBe(true);
+    expect(feeBalance.expectedTotal).toBe(1345.87);
 
     const qbo = buildQboTaxPassthroughPayload(telemetry);
     expect(qbo.GlobalTaxCalculation).toBe("NotApplicable");

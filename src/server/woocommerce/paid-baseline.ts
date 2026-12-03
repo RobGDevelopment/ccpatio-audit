@@ -48,10 +48,24 @@ export function wooBaselineKey(
     : `woo-paid-baseline:${orderId}`;
 }
 
+export type BaselinePennyTelemetry = {
+  pennyBalanceOk: boolean;
+  expectedTotal: number;
+  actualTotal: number;
+  delta: number;
+  feeLinesTotal: number;
+};
+
 export type BaselinePayload = {
   orderId: string;
   deliveryKey: string;
   fingerprint: string;
+  /** TaxJar / fee_lines penny check from paid ingress (ops Live Orders). */
+  pennyBalanceOk?: boolean;
+  pennyExpectedTotal?: number;
+  pennyActualTotal?: number;
+  pennyDelta?: number;
+  feeLinesTotal?: number;
 };
 
 export type BaselineDeps = {
@@ -76,6 +90,15 @@ export type BaselineDecision =
   | { kind: "unchanged" }
   | { kind: "edited"; previousFingerprint: string | null };
 
+function readOptionalNumber(raw: unknown): number | undefined {
+  if (typeof raw === "number" && Number.isFinite(raw)) return raw;
+  if (typeof raw === "string" && raw.trim()) {
+    const n = Number(raw.trim());
+    return Number.isFinite(n) ? n : undefined;
+  }
+  return undefined;
+}
+
 function readBaselinePayload(payload: unknown): Partial<BaselinePayload> {
   if (!payload || typeof payload !== "object") return {};
   const p = payload as Record<string, unknown>;
@@ -83,6 +106,27 @@ function readBaselinePayload(payload: unknown): Partial<BaselinePayload> {
     orderId: typeof p.orderId === "string" ? p.orderId : undefined,
     deliveryKey: typeof p.deliveryKey === "string" ? p.deliveryKey : undefined,
     fingerprint: typeof p.fingerprint === "string" ? p.fingerprint : undefined,
+    pennyBalanceOk:
+      typeof p.pennyBalanceOk === "boolean" ? p.pennyBalanceOk : undefined,
+    pennyExpectedTotal: readOptionalNumber(p.pennyExpectedTotal),
+    pennyActualTotal: readOptionalNumber(p.pennyActualTotal),
+    pennyDelta: readOptionalNumber(p.pennyDelta),
+    feeLinesTotal: readOptionalNumber(p.feeLinesTotal),
+  };
+}
+
+/** Pure reader for Live Orders / tests — extracts penny telemetry from a baseline payload. */
+export function readBaselinePennyTelemetry(
+  payload: unknown,
+): BaselinePennyTelemetry | null {
+  const baseline = readBaselinePayload(payload);
+  if (typeof baseline.pennyBalanceOk !== "boolean") return null;
+  return {
+    pennyBalanceOk: baseline.pennyBalanceOk,
+    expectedTotal: baseline.pennyExpectedTotal ?? 0,
+    actualTotal: baseline.pennyActualTotal ?? 0,
+    delta: baseline.pennyDelta ?? 0,
+    feeLinesTotal: baseline.feeLinesTotal ?? 0,
   };
 }
 
@@ -135,6 +179,7 @@ export async function markBaselineEnqueued(
     deliveryKey: string;
     fingerprint: string;
     storeHost?: string | null;
+    penny?: BaselinePennyTelemetry | null;
   },
   deps: BaselineDeps = defaultBaselineDeps,
 ): Promise<void> {
@@ -143,5 +188,44 @@ export async function markBaselineEnqueued(
     deliveryKey: input.deliveryKey,
     fingerprint: input.fingerprint,
   };
+  if (input.penny) {
+    payload.pennyBalanceOk = input.penny.pennyBalanceOk;
+    payload.pennyExpectedTotal = input.penny.expectedTotal;
+    payload.pennyActualTotal = input.penny.actualTotal;
+    payload.pennyDelta = input.penny.delta;
+    payload.feeLinesTotal = input.penny.feeLinesTotal;
+  }
   await deps.set(wooBaselineKey(input.orderId, input.storeHost), "processed", payload);
+}
+
+/**
+ * Load penny-balance telemetry pinned on paid baselines for Live Orders ops UI.
+ * Tries host-scoped keys first, then legacy unscoped keys.
+ */
+export async function loadPennyBalanceByWooIds(
+  wooOrderIds: ReadonlyArray<string>,
+  opts?: { storeHost?: string | null; deps?: BaselineDeps },
+): Promise<Map<string, BaselinePennyTelemetry>> {
+  const deps = opts?.deps ?? defaultBaselineDeps;
+  const out = new Map<string, BaselinePennyTelemetry>();
+  const ids = [...new Set(wooOrderIds.map((id) => String(id ?? "").trim()).filter(Boolean))];
+  await Promise.all(
+    ids.map(async (orderId) => {
+      const keys = [
+        wooBaselineKey(orderId, opts?.storeHost),
+        wooBaselineKey(orderId, null),
+      ];
+      const uniqueKeys = [...new Set(keys)];
+      for (const key of uniqueKeys) {
+        const row = await deps.get(key);
+        if (!row) continue;
+        const penny = readBaselinePennyTelemetry(row.payload);
+        if (penny) {
+          out.set(orderId, penny);
+          return;
+        }
+      }
+    }),
+  );
+  return out;
 }

@@ -161,6 +161,35 @@ export function wooLineKey(
   return spec.addonKey ? `${base}:addon:${spec.addonKey}` : base;
 }
 
+/**
+ * Prefer Hub-native `_ccpatio_addons_selected_json` over legacy ACF checkboxes when both
+ * channels appear on the same Woo line (prevents double Katana SO expansion for Ironwood etc.).
+ */
+export function dedupeLineAddonsPreferringStorefront(
+  addons: WooLineAddon[],
+  opts?: { storefrontJsonPresent?: boolean },
+): WooLineAddon[] {
+  const storefrontPresent =
+    opts?.storefrontJsonPresent === true ||
+    addons.some((a) => a.fromStorefrontAddonsJson === true);
+  if (storefrontPresent) {
+    // Hub stamped the native channel — drop every ACF/legacy companion on this line.
+    return addons.filter((a) => a.fromStorefrontAddonsJson === true);
+  }
+  // No Hub JSON: still collapse duplicate SKUs that arrived twice via ACF aliases.
+  const seenSku = new Set<string>();
+  const out: WooLineAddon[] = [];
+  for (const addon of addons) {
+    const sku = (addon.sku ?? "").trim().toUpperCase();
+    if (sku) {
+      if (seenSku.has(sku)) continue;
+      seenSku.add(sku);
+    }
+    out.push(addon);
+  }
+  return out;
+}
+
 export function extractWooLineSpecs(order: WooOrderWebhook): ExtractedLineSpecs {
   const issues: SkuIngressIssue[] = [];
   const specs: WooLineSpec[] = [];
@@ -179,6 +208,7 @@ export function extractWooLineSpecs(order: WooOrderWebhook): ExtractedLineSpecs 
   order.line_items.forEach((item, index) => {
     const finishes: Partial<Record<FinishSlot, string>> = {};
     const addons: WooLineAddon[] = [];
+    let storefrontJsonPresent = false;
 
     item.meta_data.forEach((entry, metaIndex) => {
       const keyPath = `line_items.${index}.meta_data.${metaIndex}`;
@@ -189,6 +219,7 @@ export function extractWooLineSpecs(order: WooOrderWebhook): ExtractedLineSpecs 
         resolvedKey.trim().toLowerCase() === "_ccpatio_addons_selected_json" ||
         addonKey === "ccpatio_addons_selected_json"
       ) {
+        storefrontJsonPresent = true;
         let parsedList: unknown = entry.value;
         if (typeof parsedList === "string" && parsedList.trim()) {
           try {
@@ -334,7 +365,7 @@ export function extractWooLineSpecs(order: WooOrderWebhook): ExtractedLineSpecs 
       sku: normalizeSku(item.sku),
       quantity: item.quantity,
       finishes,
-      addons,
+      addons: dedupeLineAddonsPreferringStorefront(addons, { storefrontJsonPresent }),
     });
   });
 

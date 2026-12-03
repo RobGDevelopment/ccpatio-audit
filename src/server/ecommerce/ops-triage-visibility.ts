@@ -67,6 +67,8 @@ export function classifyOrderOpsVisibility(input: {
   provisionalShellLines?: number | null;
   finishSkus?: ReadonlyArray<string | null | undefined> | null;
   pennyBalanceOk?: boolean | null;
+  /** Optional operator-facing detail (expected vs actual Δ, fee_lines note). */
+  pennyBalanceMessage?: string | null;
 }): OrderOpsVisibility {
   const flags: OpsVisibilityFlag[] = [];
 
@@ -116,7 +118,8 @@ export function classifyOrderOpsVisibility(input: {
       code: "penny_balance_mismatch",
       severity: "warn",
       message:
-        "Woo order penny-balance check failed — tax/shipping math drift; do not treat ledger amounts as verified.",
+        input.pennyBalanceMessage?.trim() ||
+        "Woo order penny-balance check failed — line items + fees/discounts/shipping/tax do not match order.total; do not treat ledger amounts as verified.",
     });
   }
 
