@@ -38,6 +38,10 @@ import {
   type LaunchpadModuleId,
 } from "@/lib/launchpad-rbac";
 import { LAUNCHPAD_MODULES } from "@/lib/launchpad-modules";
+import {
+  isBackofficeAllowedEmail,
+  isBackofficePath,
+} from "@/server/backoffice/access";
 
 const PUBLIC_PATHS = new Set(["/", "/api/health"]);
 const STOCK_CHECKER_PATH = "/tools/stock-checker";
@@ -51,6 +55,8 @@ const PROTECTED_PREFIXES = [
   "/topology",
   "/presentation",
   "/mission-control",
+  "/backoffice",
+  "/api/backoffice",
 ];
 const SUPER_ADMIN_PREFIXES = ["/mission-control", "/admin/keys"];
 const BYPASS_PREFIXES = ["/api/inngest", "/api/webhooks"];
@@ -147,6 +153,32 @@ function isMissionControlPath(pathname: string): boolean {
   return pathname === "/mission-control" || pathname.startsWith("/mission-control/");
 }
 
+function backofficeDenyResponse(
+  request: NextRequest,
+  pathname: string,
+): NextResponse {
+  if (pathname.startsWith("/api/")) {
+    return applyFramePolicy(
+      NextResponse.json(
+        {
+          ok: false,
+          error: "forbidden",
+          message: "Backoffice access is restricted.",
+          reason: "email_denied",
+        },
+        { status: 403 },
+      ),
+      pathname,
+      request,
+    );
+  }
+  const deniedUrl = request.nextUrl.clone();
+  deniedUrl.pathname = "/";
+  deniedUrl.search = "";
+  deniedUrl.searchParams.set("denied", "Backoffice");
+  return applyFramePolicy(NextResponse.redirect(deniedUrl), pathname, request);
+}
+
 function isGhlFrameablePath(pathname: string): boolean {
   if (isMissionControlPath(pathname)) return false;
   return isEmbedPath(pathname) || pathname === STOCK_CHECKER_PATH || isLogisticsPath(pathname);
@@ -172,7 +204,8 @@ function isUnframeablePath(pathname: string): boolean {
     pathname === "/admin" ||
     pathname.startsWith("/admin/") ||
     isCutCardsPath(pathname) ||
-    isMissionControlPath(pathname)
+    isMissionControlPath(pathname) ||
+    isBackofficePath(pathname)
   );
 }
 
@@ -313,6 +346,10 @@ export async function proxy(request: NextRequest) {
     request.headers.get("x-ccpatio-e2e-godmode");
   const e2e = await verifyE2eGodModeCookie(e2eToken, getE2eGodModeSecret());
   if (e2e && !isMissionControlPath(pathname)) {
+    // God-mode never unlocks /backoffice unless the cookie email is the institutional principal.
+    if (isBackofficePath(pathname) && !isBackofficeAllowedEmail(e2e.email)) {
+      return backofficeDenyResponse(request, pathname);
+    }
     // God-mode skips login only — module grants still follow the cookie email allowlist.
     const launchpadDenied = enforceLaunchpadGate(
       request,
@@ -386,6 +423,11 @@ export async function proxy(request: NextRequest) {
     .eq("id", user.id)
     .single();
   const role = roleError || !roleData ? null : roleData.role;
+
+  // Institutional backoffice: email allowlist only (AAL2 enforced in RSC/API).
+  if (isBackofficePath(pathname) && !isBackofficeAllowedEmail(user.email)) {
+    return backofficeDenyResponse(request, pathname);
+  }
 
   if (requiresSuperAdmin(pathname)) {
     try {

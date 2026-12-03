@@ -12,6 +12,8 @@ type ExecutiveLaunchpadProps = {
   operatorEmail: string;
   operatorName: string;
   modules: LaunchpadModule[];
+  /** Discreet footer link — only for rjg.cal@gmail.com (server-gated). */
+  showBackofficeLink?: boolean;
 };
 
 function ModuleCard({ module }: { module: LaunchpadModule }) {
@@ -49,6 +51,7 @@ export function ExecutiveLaunchpad({
   operatorEmail,
   operatorName,
   modules,
+  showBackofficeLink = false,
 }: ExecutiveLaunchpadProps) {
   return (
     <main
@@ -102,6 +105,18 @@ export function ExecutiveLaunchpad({
             </div>
           )}
         </section>
+
+        {showBackofficeLink ? (
+          <footer className="mt-10 border-t border-zinc-900 pt-4">
+            <Link
+              href="/backoffice"
+              className="text-[11px] tracking-wide text-zinc-600 hover:text-zinc-400"
+              data-testid="launchpad-backoffice-link"
+            >
+              backoffice
+            </Link>
+          </footer>
+        ) : null}
       </div>
     </main>
   );

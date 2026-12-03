@@ -1,25 +1,133 @@
 {
-  "phase_id": "launchpad-woohub-ghlhub",
-  "base_ref": "HEAD",
-  "blast_radius": 12,
+  "phase_id": "backoffice-yoy-proforma-hud",
+  "base_ref": "f546e0a548d4796eb566d8273b4c44f2bf3e8746",
+  "blast_radius": 25,
   "counts": {
-    "files": 12,
-    "tracked": 12,
-    "untracked": 0,
-    "insertions": 227,
-    "deletions": 160
+    "files": 25,
+    "tracked": 7,
+    "untracked": 18,
+    "insertions": 98,
+    "deletions": 32
   },
   "files": [
     {
+      "status": "??",
+      "path": "scripts/qa/qbo-proforma-readiness.ts",
+      "insertions": 0,
+      "deletions": 0
+    },
+    {
+      "status": "??",
+      "path": "src/app/api/backoffice/export/route.ts",
+      "insertions": 0,
+      "deletions": 0
+    },
+    {
+      "status": "??",
+      "path": "src/app/api/backoffice/proforma/route.ts",
+      "insertions": 0,
+      "deletions": 0
+    },
+    {
+      "status": "??",
+      "path": "src/app/backoffice/BackofficeHud.tsx",
+      "insertions": 0,
+      "deletions": 0
+    },
+    {
+      "status": "??",
+      "path": "src/app/backoffice/MfaGate.tsx",
+      "insertions": 0,
+      "deletions": 0
+    },
+    {
+      "status": "??",
+      "path": "src/app/backoffice/actions.ts",
+      "insertions": 0,
+      "deletions": 0
+    },
+    {
+      "status": "??",
+      "path": "src/app/backoffice/layout.tsx",
+      "insertions": 0,
+      "deletions": 0
+    },
+    {
+      "status": "??",
+      "path": "src/app/backoffice/page.tsx",
+      "insertions": 0,
+      "deletions": 0
+    },
+    {
+      "status": "??",
+      "path": "src/server/backoffice/access.ts",
+      "insertions": 0,
+      "deletions": 0
+    },
+    {
+      "status": "??",
+      "path": "src/server/backoffice/export.ts",
+      "insertions": 0,
+      "deletions": 0
+    },
+    {
+      "status": "??",
+      "path": "src/server/backoffice/hud-data.ts",
+      "insertions": 0,
+      "deletions": 0
+    },
+    {
+      "status": "??",
+      "path": "src/server/backoffice/proforma-engine.ts",
+      "insertions": 0,
+      "deletions": 0
+    },
+    {
+      "status": "??",
+      "path": "src/server/backoffice/readiness.ts",
+      "insertions": 0,
+      "deletions": 0
+    },
+    {
+      "status": "??",
+      "path": "src/server/backoffice/session.ts",
+      "insertions": 0,
+      "deletions": 0
+    },
+    {
+      "status": "??",
+      "path": "src/server/backoffice/types.ts",
+      "insertions": 0,
+      "deletions": 0
+    },
+    {
+      "status": "??",
+      "path": "src/server/integrations/qbo/reports.ts",
+      "insertions": 0,
+      "deletions": 0
+    },
+    {
+      "status": "??",
+      "path": "tests/backoffice-proforma.test.ts",
+      "insertions": 0,
+      "deletions": 0
+    },
+    {
+      "status": "??",
+      "path": "tests/backoffice-rbac-mfa.test.ts",
+      "insertions": 0,
+      "deletions": 0
+    },
+    {
       "status": "M",
       "path": ".cursor/phase.lock",
-      "insertions": 15,
-      "deletions": 15
+      "insertions": 19,
+      "deletions": 16
     },
     {
       "status": "M",
       "path": "BUILD_PLAN.md",
-      "insertions": 13,
+      "insertions": 14,
       "deletions": 12
     },
     {
@@ -30,60 +138,49 @@
     },
     {
       "status": "M",
-      "path": "src/app/admin/sync-shipping/page.tsx",
-      "insertions": 4,
-      "deletions": 3
-    },
-    {
-      "status": "M",
-      "path": "src/app/api/admin/shipping-plugin/route.ts",
-      "insertions": 4,
-      "deletions": 4
-    },
-    {
-      "status": "M",
       "path": "src/app/page.tsx",
-      "insertions": 7,
-      "deletions": 19
-    },
-    {
-      "status": "M",
-      "path": "src/lib/launchpad-modules.ts",
-      "insertions": 11,
-      "deletions": 28
-    },
-    {
-      "status": "M",
-      "path": "src/lib/launchpad-rbac.ts",
-      "insertions": 42,
-      "deletions": 16
-    },
-    {
-      "status": "M",
-      "path": "src/server/ecommerce/master-catalog-embed-auth.ts",
-      "insertions": 53,
-      "deletions": 5
-    },
-    {
-      "status": "M",
-      "path": "src/server/launchpad/require-module.ts",
       "insertions": 3,
+      "deletions": 0
+    },
+    {
+      "status": "M",
+      "path": "src/components/ExecutiveLaunchpad.tsx",
+      "insertions": 15,
+      "deletions": 0
+    },
+    {
+      "status": "M",
+      "path": "src/proxy.ts",
+      "insertions": 43,
       "deletions": 1
     },
     {
       "status": "M",
-      "path": "tests/ccpatio-launchpad-rbac.test.ts",
-      "insertions": 40,
-      "deletions": 40
-    },
-    {
-      "status": "M",
-      "path": "tests/e2e/ccpatio-launchpad-rbac.spec.ts",
-      "insertions": 34,
-      "deletions": 16
+      "path": "supabase/config.toml",
+      "insertions": 3,
+      "deletions": 2
     }
   ],
-  "untracked": [],
-  "file_list_sha256": "526eb2805998ae75181bd19703f9507bc9e1326c19e641e502ae29934aee2ac2",
+  "untracked": [
+    "scripts/qa/qbo-proforma-readiness.ts",
+    "src/app/api/backoffice/export/route.ts",
+    "src/app/api/backoffice/proforma/route.ts",
+    "src/app/backoffice/BackofficeHud.tsx",
+    "src/app/backoffice/MfaGate.tsx",
+    "src/app/backoffice/actions.ts",
+    "src/app/backoffice/layout.tsx",
+    "src/app/backoffice/page.tsx",
+    "src/server/backoffice/access.ts",
+    "src/server/backoffice/export.ts",
+    "src/server/backoffice/hud-data.ts",
+    "src/server/backoffice/proforma-engine.ts",
+    "src/server/backoffice/readiness.ts",
+    "src/server/backoffice/session.ts",
+    "src/server/backoffice/types.ts",
+    "src/server/integrations/qbo/reports.ts",
+    "tests/backoffice-proforma.test.ts",
+    "tests/backoffice-rbac-mfa.test.ts"
+  ],
+  "file_list_sha256": "d173f10f1c2ff05a1fe364f8940efed9f197dd94dde80e9bd984355286885c8d",
   "notes": ""
 }

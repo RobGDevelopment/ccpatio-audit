@@ -8,6 +8,7 @@ import {
   resolveLaunchpadAccess,
 } from "@/lib/launchpad-rbac";
 import { getPimSession } from "@/lib/pim-audit";
+import { shouldShowBackofficeLaunchpadLink } from "@/server/backoffice/access";
 import { createClient } from "@/utils/supabase/server";
 
 export const dynamic = "force-dynamic";
@@ -82,11 +83,13 @@ export default async function HomePage({
     }
 
     const modules = modulesForIds(listActiveModulesForAccess(access));
+    const showBackofficeLink = shouldShowBackofficeLaunchpadLink(session.email);
     return (
       <ExecutiveLaunchpad
         operatorEmail={session.email}
         operatorName={session.name}
         modules={modules}
+        showBackofficeLink={showBackofficeLink}
       />
     );
   }
