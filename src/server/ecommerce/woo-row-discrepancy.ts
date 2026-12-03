@@ -55,18 +55,58 @@ export type WooFieldChoice = "keep_hub" | "accept_woo";
 
 export type WooHubDiffField =
   | "aluminum_msrp"
+  | "sale_price"
   | "storefront_display_title"
   | "marketing_description"
   | "seo_description"
+  | "subheader_text"
   | "image_url"
   | "gallery_images"
   | "sku"
   | "stock_status"
   | "category_attributes"
+  | "dimensions_summary"
   | "model_3d_glb_url"
   | "model_3d_usdz_url"
+  | "product_video_url"
+  | "acf_meta_summary"
   | "slug"
   | "variations";
+
+/**
+ * Canonical Hub vs Woo comparison field registry (completeness gate for tests).
+ * Sync direction is the operator-facing SSOT rule for the discrepancy modal.
+ */
+export const WOO_HUB_COMPARISON_FIELD_SPECS = [
+  { field: "aluminum_msrp" as const, wooKey: "regular_price", hubTarget: "ecommerce_listings.aluminum_msrp", sync: "Bidirectional/Choice", ssot: true },
+  { field: "sale_price" as const, wooKey: "sale_price", hubTarget: "ecommerce_listings.sale_price", sync: "Bidirectional/Choice", ssot: false },
+  { field: "storefront_display_title" as const, wooKey: "name", hubTarget: "ecommerce_listings.storefront_display_title", sync: "Bidirectional/Choice", ssot: false },
+  { field: "marketing_description" as const, wooKey: "description", hubTarget: "ecommerce_listings.marketing_description", sync: "Bidirectional/Choice", ssot: false },
+  { field: "seo_description" as const, wooKey: "short_description", hubTarget: "ecommerce_listings.seo_description", sync: "Bidirectional/Choice", ssot: false },
+  { field: "subheader_text" as const, wooKey: "meta:_ccpatio_subheader_text", hubTarget: "ecommerce_listings.subheader_text", sync: "Bidirectional/Choice", ssot: false },
+  { field: "image_url" as const, wooKey: "images[0].src", hubTarget: "finished_goods_catalog.image_url", sync: "Bidirectional/Choice", ssot: false },
+  { field: "gallery_images" as const, wooKey: "images[1..]", hubTarget: "ecommerce_listings.gallery_image_urls", sync: "Bidirectional/Choice", ssot: false },
+  { field: "sku" as const, wooKey: "sku", hubTarget: "ecommerce_listings.woo_sku / global_sku", sync: "Hub -> Woo", ssot: true },
+  { field: "stock_status" as const, wooKey: "stock_status", hubTarget: "finished_goods_catalog.is_web_visible + sku_mappings.sync_to_woo", sync: "Unmapped/Omitted", ssot: false },
+  { field: "category_attributes" as const, wooKey: "categories + attributes", hubTarget: "ecommerce_listings.collection_label / drawing_section (display)", sync: "Unmapped/Omitted", ssot: false },
+  { field: "dimensions_summary" as const, wooKey: "weight + dimensions", hubTarget: "finished_goods_catalog.overall_*_in / net_weight_lbs", sync: "Bidirectional/Choice", ssot: false },
+  { field: "model_3d_glb_url" as const, wooKey: "meta:_ccpatio_glb_url|acf_3d_model_glb_url", hubTarget: "ecommerce_listings.model_3d_glb_url", sync: "Bidirectional/Choice", ssot: false },
+  { field: "model_3d_usdz_url" as const, wooKey: "meta:_ccpatio_usdz_url|acf_3d_model_usdz_url", hubTarget: "ecommerce_listings.model_3d_usdz_url", sync: "Bidirectional/Choice", ssot: false },
+  { field: "product_video_url" as const, wooKey: "meta:_ccpatio_product_video_url", hubTarget: "ecommerce_listings.product_video_url", sync: "Bidirectional/Choice", ssot: false },
+  { field: "acf_meta_summary" as const, wooKey: "meta:acf_* / addon price keys", hubTarget: "MISSING ON HUB (derived from finishes/addons)", sync: "Unmapped/Omitted", ssot: false },
+  { field: "slug" as const, wooKey: "slug", hubTarget: "ecommerce_listings.slug", sync: "Bidirectional/Choice", ssot: false },
+  { field: "variations" as const, wooKey: "variations[]", hubTarget: "sku_mappings size-family + dims", sync: "Bidirectional/Choice", ssot: false },
+] as const;
+
+/** Copy / text fields that support Use Woo fill-empty backfill into Hub. */
+export const WOO_HUB_TEXT_BACKFILL_FIELDS: ReadonlySet<WooHubDiffField> = new Set([
+  "marketing_description",
+  "seo_description",
+  "subheader_text",
+  "storefront_display_title",
+  "slug",
+  "product_video_url",
+]);
 
 export type WooHubFieldDiff = {
   field: WooHubDiffField;
@@ -95,15 +135,24 @@ export type WooProductSnapshot = {
   name: string;
   slug: string | null;
   regularPrice: number | null;
+  salePrice?: number | null;
   description: string | null;
   shortDescription: string | null;
+  subheaderText?: string | null;
   imageUrl: string | null;
   galleryImageUrls?: string[];
   stockStatus?: string | null;
   categoriesSummary?: string | null;
   attributesSummary?: string | null;
+  dimensionsSummary?: string | null;
+  weightLb?: number | null;
+  lengthIn?: number | null;
+  widthIn?: number | null;
+  heightIn?: number | null;
   glbUrl: string | null;
   usdzUrl: string | null;
+  productVideoUrl?: string | null;
+  acfMetaSummary?: string | null;
   productType?: string | null;
   variations?: WooVariationSnapshot[];
 };
@@ -116,19 +165,26 @@ export type HubRowSnapshot = {
   storefrontDisplayTitle: string | null;
   marketingDescription: string | null;
   seoDescription: string | null;
+  subheaderText?: string | null;
   slug: string | null;
   aluminumMsrp: number | null;
+  salePrice?: number | null;
   imageUrl: string | null;
   galleryImageUrls?: string[] | null;
   model3dPosterUrl?: string | null;
   model3dGlbUrl: string | null;
   model3dUsdzUrl: string | null;
+  productVideoUrl?: string | null;
   isWebVisible?: boolean | null;
   syncToWoo?: boolean | null;
   categoryAttributesSummary?: string | null;
+  collectionLabel?: string | null;
+  drawingSection?: string | null;
   operatorLockedFields?: string[] | null;
   overallWidthIn?: number | null;
   overallDepthIn?: number | null;
+  overallHeightIn?: number | null;
+  netWeightLbs?: number | null;
   diameterIn?: number | null;
   /** sku_mappings.attributes — size-family membership overrides. */
   attributes?: Record<string, unknown> | null;
@@ -154,16 +210,21 @@ export type WooHubRowDiscrepancy = {
 
 const FIELD_LABELS: Record<WooHubDiffField, string> = {
   aluminum_msrp: "Website Price (Aluminum)",
+  sale_price: "Sale Price",
   storefront_display_title: "Storefront Title",
   marketing_description: "Long Description",
   seo_description: "Short Description",
+  subheader_text: "Subheader / Callout",
   image_url: "Primary Image",
   gallery_images: "Gallery Images",
   sku: "SKU",
   stock_status: "Stock / Status",
   category_attributes: "Category / Attributes",
+  dimensions_summary: "Dimensions / Weight",
   model_3d_glb_url: "3D Model (.glb)",
   model_3d_usdz_url: "AR Model (.usdz)",
+  product_video_url: "Product Video",
+  acf_meta_summary: "ACF / Custom Meta",
   slug: "Slug",
   variations: "Size Variations",
 };
@@ -206,6 +267,107 @@ function summarizeWooAttributes(raw: unknown): string | null {
     parts.push(opts ? `${name}: ${opts}` : name);
   }
   return parts.length ? parts.join("; ") : null;
+}
+
+const SUBHEADER_META_KEYS = [
+  "_ccpatio_subheader_text",
+  "ccpatio_subheader_text",
+] as const;
+
+const ACF_META_SUMMARY_KEYS = [
+  "acf_fabric_swatches_json",
+  "acf_powder_swatches_json",
+  "acf_dekton_swatches_json",
+  "acf_3d_model_glb_url",
+  "acf_3d_model_usdz_url",
+  "_ccpatio_addons_json",
+  "_ccpatio_surface_profile",
+  "ironwood_price",
+  "dekton_sidearm_price",
+  "arms_price",
+  "casters_price",
+  "fly_tables_price",
+  "umbrella_holder_price",
+] as const;
+
+function metaStringByKeys(
+  meta: Array<{ key: string; value: unknown }>,
+  keys: readonly string[],
+): string | null {
+  for (const want of keys) {
+    for (const row of meta) {
+      if (row.key !== want) continue;
+      if (typeof row.value === "string" && row.value.trim()) return row.value.trim();
+      if (row.value != null && typeof row.value !== "object") {
+        const s = String(row.value).trim();
+        if (s) return s;
+      }
+    }
+  }
+  return null;
+}
+
+function summarizeAcfMeta(
+  meta: Array<{ key: string; value: unknown }>,
+): string | null {
+  const parts: string[] = [];
+  for (const key of ACF_META_SUMMARY_KEYS) {
+    const hit = meta.find((m) => m.key === key);
+    if (!hit) continue;
+    const raw = hit.value;
+    if (raw == null || raw === "") continue;
+    const preview =
+      typeof raw === "string"
+        ? raw.length > 48
+          ? `${raw.slice(0, 45)}…`
+          : raw
+        : typeof raw === "number"
+          ? String(raw)
+          : "[set]";
+    parts.push(`${key}=${preview}`);
+  }
+  return parts.length ? parts.join("; ") : null;
+}
+
+/** Normalize Hub / Woo dim+weight into a comparable plain summary. */
+export function formatDimensionsSummary(input: {
+  lengthIn?: number | null;
+  widthIn?: number | null;
+  heightIn?: number | null;
+  weightLb?: number | null;
+  diameterIn?: number | null;
+}): string | null {
+  const parts: string[] = [];
+  const L = normPrice(input.lengthIn);
+  const W = normPrice(input.widthIn);
+  const H = normPrice(input.heightIn);
+  const D = normPrice(input.diameterIn);
+  const Wt = normPrice(input.weightLb);
+  if (L != null || W != null || H != null) {
+    parts.push(
+      `L${L ?? "—"}×W${W ?? "—"}×H${H ?? "—"} in`,
+    );
+  }
+  if (D != null) parts.push(`⌀${D} in`);
+  if (Wt != null) parts.push(`${Wt} lb`);
+  return parts.length ? parts.join(" · ") : null;
+}
+
+function hubCategoryAttributesSummary(hub: HubRowSnapshot): string | null {
+  if (normText(hub.categoryAttributesSummary)) {
+    return normText(hub.categoryAttributesSummary);
+  }
+  const parts = [
+    normText(hub.collectionLabel),
+    normText(hub.drawingSection),
+  ].filter(Boolean);
+  return parts.length ? parts.join(" · ") : null;
+}
+
+function isHubValueEmpty(v: string | number | null | undefined): boolean {
+  if (v == null) return true;
+  if (typeof v === "number") return false;
+  return String(v).trim().length === 0;
 }
 
 const SSOT_DENY = new Set<string>(WOO_HARVEST_SSOT_DENYLIST);
@@ -300,11 +462,26 @@ export function computeWooHubRowDiffs(input: {
     normText(hub.imageUrl) || normText(hub.model3dPosterUrl);
   const hubGallery = joinGallerySummary(hub.galleryImageUrls ?? null);
   const wooGallery = joinGallerySummary(woo?.galleryImageUrls ?? null);
-  const hubCategoryAttrs = normText(hub.categoryAttributesSummary);
+  const hubCategoryAttrs = hubCategoryAttributesSummary(hub);
   const wooCategoryAttrs =
     [normText(woo?.categoriesSummary), normText(woo?.attributesSummary)]
       .filter(Boolean)
       .join(" · ") || null;
+  const hubDims = formatDimensionsSummary({
+    lengthIn: hub.overallWidthIn,
+    widthIn: hub.overallDepthIn,
+    heightIn: hub.overallHeightIn,
+    weightLb: hub.netWeightLbs,
+    diameterIn: hub.diameterIn,
+  });
+  const wooDims =
+    normText(woo?.dimensionsSummary) ||
+    formatDimensionsSummary({
+      lengthIn: woo?.lengthIn,
+      widthIn: woo?.widthIn,
+      heightIn: woo?.heightIn,
+      weightLb: woo?.weightLb,
+    });
 
   const candidates: Array<{
     field: WooHubDiffField;
@@ -315,6 +492,11 @@ export function computeWooHubRowDiffs(input: {
       field: "aluminum_msrp",
       hubValue: hub.aluminumMsrp,
       wooValue: woo?.regularPrice ?? null,
+    },
+    {
+      field: "sale_price",
+      hubValue: hub.salePrice ?? null,
+      wooValue: woo?.salePrice ?? null,
     },
     {
       field: "storefront_display_title",
@@ -332,6 +514,11 @@ export function computeWooHubRowDiffs(input: {
       wooValue: woo?.shortDescription
         ? stripHtml(woo.shortDescription) || null
         : null,
+    },
+    {
+      field: "subheader_text",
+      hubValue: normText(hub.subheaderText),
+      wooValue: normText(woo?.subheaderText),
     },
     {
       field: "image_url",
@@ -359,6 +546,11 @@ export function computeWooHubRowDiffs(input: {
       wooValue: wooCategoryAttrs,
     },
     {
+      field: "dimensions_summary",
+      hubValue: hubDims,
+      wooValue: wooDims,
+    },
+    {
       field: "model_3d_glb_url",
       hubValue: normText(hub.model3dGlbUrl),
       wooValue: normText(woo?.glbUrl),
@@ -367,6 +559,16 @@ export function computeWooHubRowDiffs(input: {
       field: "model_3d_usdz_url",
       hubValue: normText(hub.model3dUsdzUrl),
       wooValue: normText(woo?.usdzUrl),
+    },
+    {
+      field: "product_video_url",
+      hubValue: normText(hub.productVideoUrl),
+      wooValue: normText(woo?.productVideoUrl),
+    },
+    {
+      field: "acf_meta_summary",
+      hubValue: null,
+      wooValue: normText(woo?.acfMetaSummary),
     },
     {
       field: "slug",
@@ -412,18 +614,27 @@ export function computeWooHubRowDiffs(input: {
     });
     const skipReason =
       decision.action === "skip" ? decision.reason : null;
+    // Hub vs Woo is an explicit operator choice: allow Use Woo fill-empty backfill
+    // even for portal-owned copy fields when Hub is empty. Locked fields stay blocked.
+    const fillEmptyBackfill =
+      isHubValueEmpty(c.hubValue) && c.wooValue != null;
     const lockedOrOwned =
       skipReason === "immutable_sku" ||
-      skipReason === "portal_owned" ||
       skipReason === "locked" ||
-      portalOwned;
+      (skipReason === "portal_owned" && !fillEmptyBackfill) ||
+      (portalOwned && !fillEmptyBackfill);
     // Price: Accept Woo is offered but never the default (Hub SSOT).
     // Variations: Accept Woo allowed when Woo has extras/changes (dims may remint later).
     // SKU: never Accept Woo (immutable identity).
     // Other fields: Accept only when Woo has a differing value and field is not owned/locked.
+    // Dimensions: Use Woo only when Hub dims are empty (never clobber Hub build SSOT).
     const informationalOnly =
-      c.field === "stock_status" || c.field === "category_attributes";
-    const canAccept = skuField || informationalOnly
+      c.field === "stock_status" ||
+      c.field === "category_attributes" ||
+      c.field === "acf_meta_summary";
+    const dimsFillEmptyOnly =
+      c.field === "dimensions_summary" && !fillEmptyBackfill;
+    const canAccept = skuField || informationalOnly || dimsFillEmptyOnly
       ? false
       : priceField
         ? c.wooValue != null
@@ -521,6 +732,7 @@ const NON_WRITABLE_DIFF_FIELDS = new Set<WooHubDiffField>([
   "sku",
   "stock_status",
   "category_attributes",
+  "acf_meta_summary",
 ]);
 
 export function planWooHubFieldApplies(input: {
@@ -592,6 +804,42 @@ function parseWooVariationRow(raw: Record<string, unknown>): WooVariationSnapsho
   };
 }
 
+function parseWooDimensions(raw: Record<string, unknown>): {
+  lengthIn: number | null;
+  widthIn: number | null;
+  heightIn: number | null;
+  weightLb: number | null;
+  dimensionsSummary: string | null;
+} {
+  const dims =
+    raw.dimensions && typeof raw.dimensions === "object"
+      ? (raw.dimensions as Record<string, unknown>)
+      : {};
+  const lengthIn = normPrice(dims.length);
+  const widthIn = normPrice(dims.width);
+  const heightIn = normPrice(dims.height);
+  const weightLb = normPrice(raw.weight);
+  return {
+    lengthIn,
+    widthIn,
+    heightIn,
+    weightLb,
+    dimensionsSummary: formatDimensionsSummary({
+      lengthIn,
+      widthIn,
+      heightIn,
+      weightLb,
+    }),
+  };
+}
+
+/** Exported for Vitest — parse a raw Woo REST product into Hub vs Woo snapshot. */
+export function parseWooProductRowForDiff(
+  raw: Record<string, unknown>,
+): WooProductSnapshot {
+  return parseWooProductRow(raw);
+}
+
 function parseWooProductRow(raw: Record<string, unknown>): WooProductSnapshot {
   const metaRaw = Array.isArray(raw.meta_data) ? raw.meta_data : [];
   const meta = metaRaw
@@ -610,6 +858,7 @@ function parseWooProductRow(raw: Record<string, unknown>): WooProductSnapshot {
     imageSrcs[0] ||
     (typeof raw.primary_image_url === "string" ? normText(raw.primary_image_url) : null);
   const galleryImageUrls = imageSrcs.slice(1);
+  const dimParsed = parseWooDimensions(raw);
 
   return {
     wooProductId:
@@ -622,15 +871,24 @@ function parseWooProductRow(raw: Record<string, unknown>): WooProductSnapshot {
     name: String(raw.name ?? ""),
     slug: normText(raw.slug),
     regularPrice: normPrice(raw.regular_price ?? raw.price),
+    salePrice: normPrice(raw.sale_price),
     description: normText(raw.description),
     shortDescription: normText(raw.short_description),
+    subheaderText: metaStringByKeys(meta, SUBHEADER_META_KEYS),
     imageUrl: normText(imageUrl),
     galleryImageUrls,
     stockStatus: normText(raw.stock_status) ?? (raw.in_stock === false ? "outofstock" : null),
     categoriesSummary: summarizeWooCategories(raw.categories),
     attributesSummary: summarizeWooAttributes(raw.attributes),
+    dimensionsSummary: dimParsed.dimensionsSummary,
+    lengthIn: dimParsed.lengthIn,
+    widthIn: dimParsed.widthIn,
+    heightIn: dimParsed.heightIn,
+    weightLb: dimParsed.weightLb,
     glbUrl: threeD.glbUrl,
     usdzUrl: threeD.usdzUrl,
+    productVideoUrl: threeD.videoUrl,
+    acfMetaSummary: summarizeAcfMeta(meta),
     productType: normText(raw.type),
     variations: [],
   };
@@ -784,19 +1042,27 @@ export async function loadHubRowSnapshot(
       storefrontDisplayTitle: ecommerce_listings.storefront_display_title,
       marketingDescription: ecommerce_listings.marketing_description,
       seoDescription: ecommerce_listings.seo_description,
+      subheaderText: ecommerce_listings.subheader_text,
       slug: ecommerce_listings.slug,
       aluminumMsrp: ecommerce_listings.aluminum_msrp,
+      salePrice: ecommerce_listings.sale_price,
       model3dGlbUrl: ecommerce_listings.model_3d_glb_url,
       model3dUsdzUrl: ecommerce_listings.model_3d_usdz_url,
       model3dPosterUrl: ecommerce_listings.model_3d_poster_url,
       galleryImageUrls: ecommerce_listings.gallery_image_urls,
+      productVideoUrl: ecommerce_listings.product_video_url,
+      collectionLabel: ecommerce_listings.collection_label,
+      drawingSection: ecommerce_listings.drawing_section,
       operatorLockedFields: ecommerce_listings.operator_locked_fields,
       imageUrl: finished_goods_catalog.image_url,
       isWebVisible: finished_goods_catalog.is_web_visible,
       overallWidthIn: finished_goods_catalog.overall_width_in,
       overallDepthIn: finished_goods_catalog.overall_depth_in,
+      overallHeightIn: finished_goods_catalog.overall_height_in,
+      netWeightLbs: finished_goods_catalog.net_weight_lbs,
       diameterIn: finished_goods_catalog.diameter_in,
       attributes: sku_mappings.attributes,
+      syncToWoo: sku_mappings.sync_to_woo,
     })
     .from(ecommerce_listings)
     .leftJoin(
@@ -820,8 +1086,10 @@ export async function loadHubRowSnapshot(
     storefrontDisplayTitle: row.storefrontDisplayTitle,
     marketingDescription: row.marketingDescription,
     seoDescription: row.seoDescription,
+    subheaderText: row.subheaderText,
     slug: row.slug,
     aluminumMsrp: normPrice(row.aluminumMsrp),
+    salePrice: normPrice(row.salePrice),
     imageUrl: row.imageUrl,
     galleryImageUrls: Array.isArray(row.galleryImageUrls)
       ? (row.galleryImageUrls as string[])
@@ -829,16 +1097,40 @@ export async function loadHubRowSnapshot(
     model3dPosterUrl: row.model3dPosterUrl,
     model3dGlbUrl: row.model3dGlbUrl,
     model3dUsdzUrl: row.model3dUsdzUrl,
+    productVideoUrl: row.productVideoUrl,
     isWebVisible: row.isWebVisible ?? null,
-    syncToWoo: null,
+    syncToWoo: row.syncToWoo ?? null,
+    collectionLabel: row.collectionLabel,
+    drawingSection: row.drawingSection,
     categoryAttributesSummary: null,
     operatorLockedFields: Array.isArray(row.operatorLockedFields)
       ? (row.operatorLockedFields as string[])
       : [],
     overallWidthIn: normPrice(row.overallWidthIn),
     overallDepthIn: normPrice(row.overallDepthIn),
+    overallHeightIn: normPrice(row.overallHeightIn),
+    netWeightLbs: normPrice(row.netWeightLbs),
     diameterIn: normPrice(row.diameterIn),
     attributes: (row.attributes as Record<string, unknown> | null) ?? null,
+  };
+}
+
+/** Parse `L72×W34×H30 in · 80 lb` summaries written by formatDimensionsSummary. */
+export function parseDimensionsSummaryForApply(summary: string): {
+  lengthIn: number | null;
+  widthIn: number | null;
+  heightIn: number | null;
+  weightLb: number | null;
+} {
+  const L = summary.match(/L([0-9.]+|—)/i)?.[1];
+  const W = summary.match(/W([0-9.]+|—)/i)?.[1];
+  const H = summary.match(/H([0-9.]+|—)/i)?.[1];
+  const Wt = summary.match(/([0-9.]+)\s*lb/i)?.[1];
+  return {
+    lengthIn: L && L !== "—" ? normPrice(L) : null,
+    widthIn: W && W !== "—" ? normPrice(W) : null,
+    heightIn: H && H !== "—" ? normPrice(H) : null,
+    weightLb: Wt ? normPrice(Wt) : null,
   };
 }
 
@@ -880,6 +1172,9 @@ export async function applyWooHubFieldChoices(input: {
       case "aluminum_msrp":
         listingSet.aluminum_msrp = Number(item.wooValue).toFixed(2);
         break;
+      case "sale_price":
+        listingSet.sale_price = Number(item.wooValue).toFixed(2);
+        break;
       case "storefront_display_title":
         listingSet.storefront_display_title = String(item.wooValue);
         break;
@@ -888,6 +1183,9 @@ export async function applyWooHubFieldChoices(input: {
         break;
       case "seo_description":
         listingSet.seo_description = String(item.wooValue);
+        break;
+      case "subheader_text":
+        listingSet.subheader_text = String(item.wooValue);
         break;
       case "slug":
         listingSet.slug = String(item.wooValue);
@@ -898,6 +1196,10 @@ export async function applyWooHubFieldChoices(input: {
         break;
       case "model_3d_usdz_url":
         listingSet.model_3d_usdz_url = String(item.wooValue);
+        listingSet.model_3d_updated_at = new Date();
+        break;
+      case "product_video_url":
+        listingSet.product_video_url = String(item.wooValue);
         listingSet.model_3d_updated_at = new Date();
         break;
       case "image_url":
@@ -915,8 +1217,20 @@ export async function applyWooHubFieldChoices(input: {
         listingSet.gallery_image_urls = urls;
         break;
       }
+      case "dimensions_summary": {
+        // Fill-empty only (acceptAllowed gated): parse Woo L×W×H / weight into Hub build dims.
+        const parsed = parseDimensionsSummaryForApply(String(item.wooValue));
+        if (parsed.lengthIn != null) catalogSet.overall_width_in = String(parsed.lengthIn);
+        if (parsed.widthIn != null) catalogSet.overall_depth_in = String(parsed.widthIn);
+        if (parsed.heightIn != null) catalogSet.overall_height_in = String(parsed.heightIn);
+        if (parsed.weightLb != null) catalogSet.net_weight_lbs = String(parsed.weightLb);
+        catalogSet.updated_at = new Date();
+        catalogSet.updated_by = "woo-row-discrepancy";
+        break;
+      }
       case "stock_status":
       case "category_attributes":
+      case "acf_meta_summary":
       case "sku":
         // Display / sync indicators only — never mutate Hub SKU or invent stock from Woo.
         break;

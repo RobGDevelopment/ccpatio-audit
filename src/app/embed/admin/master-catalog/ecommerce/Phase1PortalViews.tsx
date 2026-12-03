@@ -35,6 +35,7 @@ import type {
   WooHubDiffField,
   WooHubRowDiscrepancy,
 } from "@/server/ecommerce/woo-row-discrepancy";
+import { WOO_HUB_TEXT_BACKFILL_FIELDS } from "@/server/ecommerce/woo-row-discrepancy";
 import { uploadEmbedAsset } from "./SwatchesFinishesDrawer";
 import { listStorefrontAddonsAction } from "../actions";
 import {
@@ -207,6 +208,14 @@ export function HubWooRowSyncControls({
       (f) =>
         f.differs ||
         f.field === "aluminum_msrp" ||
+        f.field === "sale_price" ||
+        // Always surface copy/text when either side has content so empty Hub +
+        // filled Woo (Use Woo backfill) is never hidden from the modal.
+        (WOO_HUB_TEXT_BACKFILL_FIELDS.has(f.field) &&
+          (f.hubValue != null || f.wooValue != null)) ||
+        (f.field === "dimensions_summary" &&
+          (f.hubValue != null || f.wooValue != null)) ||
+        (f.field === "acf_meta_summary" && f.wooValue != null) ||
         (isImageDiffField(f.field) &&
           (f.hubValue != null || f.wooValue != null)),
     ) ?? [];

@@ -1,44 +1,32 @@
 {
-  "phase_id": "ccpatio-launchpad-rbac",
+  "phase_id": "woo-hub-full-field-matrix",
   "base_ref": "HEAD",
-  "blast_radius": 8,
+  "blast_radius": 6,
   "counts": {
-    "files": 8,
+    "files": 6,
     "tracked": 5,
-    "untracked": 3,
-    "insertions": 38,
-    "deletions": 29
+    "untracked": 1,
+    "insertions": 357,
+    "deletions": 47
   },
   "files": [
     {
       "status": "??",
-      "path": "scripts/ops/sync-ecommerce-finish-aliases.ts",
-      "insertions": 0,
-      "deletions": 0
-    },
-    {
-      "status": "??",
-      "path": "src/server/ecommerce/sync-ecommerce-finish-aliases.ts",
-      "insertions": 0,
-      "deletions": 0
-    },
-    {
-      "status": "??",
-      "path": "tests/sync-ecommerce-finish-aliases.test.ts",
+      "path": "tests/woo-hub-full-field-matrix.test.ts",
       "insertions": 0,
       "deletions": 0
     },
     {
       "status": "M",
       "path": ".cursor/phase.lock",
-      "insertions": 24,
-      "deletions": 16
+      "insertions": 11,
+      "deletions": 22
     },
     {
       "status": "M",
       "path": "BUILD_PLAN.md",
-      "insertions": 8,
-      "deletions": 11
+      "insertions": 16,
+      "deletions": 18
     },
     {
       "status": "M",
@@ -48,22 +36,20 @@
     },
     {
       "status": "M",
-      "path": "docs/cad_3d_bom_build_plan.md",
-      "insertions": 2,
-      "deletions": 1
+      "path": "src/app/embed/admin/master-catalog/ecommerce/Phase1PortalViews.tsx",
+      "insertions": 9,
+      "deletions": 0
     },
     {
       "status": "M",
-      "path": "package.json",
-      "insertions": 3,
-      "deletions": 0
+      "path": "src/server/ecommerce/woo-row-discrepancy.ts",
+      "insertions": 320,
+      "deletions": 6
     }
   ],
   "untracked": [
-    "scripts/ops/sync-ecommerce-finish-aliases.ts",
-    "src/server/ecommerce/sync-ecommerce-finish-aliases.ts",
-    "tests/sync-ecommerce-finish-aliases.test.ts"
+    "tests/woo-hub-full-field-matrix.test.ts"
   ],
-  "file_list_sha256": "e04e3f9a6699afd598bfa5eea0209d0687bd0500c30f1a4d39629dba02693bde",
+  "file_list_sha256": "6803436309050239ea5697c66a959a7996a683ca5e87f114e4348532022afab2",
   "notes": ""
 }
