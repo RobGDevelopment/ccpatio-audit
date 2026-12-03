@@ -1,10 +1,33 @@
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { inngest } from "@/inngest/client";
-import { fetchCloverOrder } from "@/server/integrations/clover/client";
-import { pushToQBO } from "@/server/integrations/qbo/client";
+import { fetchCloverPaymentHydration } from "@/server/integrations/clover/client";
+import {
+  findOrCreateQboCustomer,
+  postQboCustomerDepositJournalEntry,
+  resolveQboDepositAccounts,
+} from "@/server/integrations/qbo/client";
 import { getDb } from "@/server/db/client";
-import { pos_receipts, sku_mappings } from "@/server/db/schema";
-import { eq } from "drizzle-orm";
+import { ledger_triage, pos_receipts } from "@/server/db/schema";
 import { canPostToQbo } from "@/server/pipeline/ledger-mode";
+import {
+  buildCustomerDepositEntry,
+  ledgerAccountsFromEnv,
+  stripCloverPaymentPrefix,
+  type LedgerTriageReason,
+} from "@/server/ledger/customer-deposit";
+import {
+  CLOVER_MTO_UNLINKED_QUARANTINE,
+  classifyCloverPaymentLeg,
+  cloverMtoRequestId,
+  cloverMtoUnlinkedIgnoreReason,
+  cloverMtoUnlinkedTriageDetail,
+  cloverMtoUnlinkedTriageReason,
+  describeCloverMtoQuarantine,
+  extractCloverCustomerEmail,
+  extractCloverQuoteRef,
+  type CloverMtoPaymentLeg,
+  type CloverOrderLinkFields,
+} from "@/server/ledger/clover-mto";
 import {
   isSolanaBeachExcluded,
   solanaBeachSkipped,
@@ -34,9 +57,172 @@ function isWooCommerceCloverOrder(cloverOrder: Record<string, unknown>): boolean
   );
 }
 
+function paymentCreatedAtMs(payment: { createdTime?: number }): number {
+  const raw = payment.createdTime;
+  if (typeof raw === "number" && Number.isFinite(raw) && raw > 0) {
+    // Clover usually reports epoch ms; tolerate seconds.
+    return raw < 1_000_000_000_000 ? raw * 1000 : raw;
+  }
+  return Date.now();
+}
+
+async function countPriorReceiptsForQuote(quoteRef: string, barePaymentId: string): Promise<number> {
+  const db = getDb();
+  const rows = await db
+    .select({ id: pos_receipts.id })
+    .from(pos_receipts)
+    .where(
+      and(
+        eq(pos_receipts.quote_ref, quoteRef),
+        inArray(pos_receipts.status, ["pending", "posted", "triaged"]),
+        sql`${pos_receipts.clover_payment_id} <> ${barePaymentId}`,
+      ),
+    );
+  return rows.length;
+}
+
+async function recordIgnoredReceipt(input: {
+  merchantId: string;
+  barePaymentId: string;
+  cloverOrderId: string | null;
+  quoteRef: string | null;
+  customerEmail: string | null;
+  amountCents: number | null;
+  qboRequestId: string;
+  reason: string;
+}): Promise<{ id: string } | null> {
+  const db = getDb();
+  const inserted = await db
+    .insert(pos_receipts)
+    .values({
+      merchant_id: input.merchantId,
+      clover_payment_id: input.barePaymentId,
+      clover_order_id: input.cloverOrderId,
+      quote_ref: input.quoteRef,
+      customer_email: input.customerEmail,
+      status: "ignored",
+      amount_cents: input.amountCents != null && input.amountCents > 0 ? input.amountCents : null,
+      currency: "USD",
+      qbo_doc_type: "JournalEntry",
+      qbo_request_id: input.qboRequestId,
+      last_error: input.reason,
+    })
+    .onConflictDoNothing()
+    .returning({ id: pos_receipts.id });
+  if (inserted[0]?.id) return inserted[0];
+  const [existing] = await db
+    .select({ id: pos_receipts.id })
+    .from(pos_receipts)
+    .where(
+      and(
+        eq(pos_receipts.merchant_id, input.merchantId),
+        eq(pos_receipts.clover_payment_id, input.barePaymentId),
+      ),
+    )
+    .limit(1);
+  return existing ?? null;
+}
+
+async function recordPendingOrTriagedReceipt(input: {
+  merchantId: string;
+  barePaymentId: string;
+  cloverOrderId: string | null;
+  quoteRef: string | null;
+  customerEmail: string | null;
+  qboCustomerId: string | null;
+  amountCents: number | null;
+  txnDate: string | null;
+  qboRequestId: string;
+  status: "pending" | "triaged" | "ignored";
+  lastError: string | null;
+}) {
+  const db = getDb();
+  const now = new Date();
+  await db
+    .insert(pos_receipts)
+    .values({
+      merchant_id: input.merchantId,
+      clover_payment_id: input.barePaymentId,
+      clover_order_id: input.cloverOrderId,
+      quote_ref: input.quoteRef,
+      customer_email: input.customerEmail,
+      qbo_customer_id: input.qboCustomerId,
+      status: input.status,
+      amount_cents: input.amountCents != null && input.amountCents > 0 ? input.amountCents : null,
+      currency: "USD",
+      txn_date: input.txnDate,
+      qbo_doc_type: "JournalEntry",
+      qbo_request_id: input.qboRequestId,
+      last_error: input.lastError,
+      updated_at: now,
+    })
+    .onConflictDoUpdate({
+      target: [pos_receipts.merchant_id, pos_receipts.clover_payment_id],
+      set: {
+        clover_order_id: input.cloverOrderId,
+        quote_ref: input.quoteRef,
+        customer_email: input.customerEmail,
+        qbo_customer_id: input.qboCustomerId,
+        status: input.status,
+        amount_cents: input.amountCents != null && input.amountCents > 0 ? input.amountCents : null,
+        txn_date: input.txnDate,
+        qbo_request_id: input.qboRequestId,
+        last_error: input.lastError,
+        updated_at: now,
+      },
+    });
+}
+
+async function parkTriage(input: {
+  merchantId: string;
+  barePaymentId: string;
+  cloverOrderId: string | null;
+  quoteRef: string | null;
+  reason: LedgerTriageReason;
+  detail: string | null;
+  snapshot: Record<string, unknown>;
+  /** When already resolved by the caller (avoids a second select after insert). */
+  posReceiptId?: string | null;
+}) {
+  const db = getDb();
+  let receiptId = input.posReceiptId ?? null;
+  if (!receiptId) {
+    const [receipt] = await db
+      .select({ id: pos_receipts.id })
+      .from(pos_receipts)
+      .where(
+        and(
+          eq(pos_receipts.merchant_id, input.merchantId),
+          eq(pos_receipts.clover_payment_id, input.barePaymentId),
+        ),
+      )
+      .limit(1);
+    receiptId = receipt?.id ?? null;
+  }
+  if (!receiptId) return;
+  await db
+    .insert(ledger_triage)
+    .values({
+      pos_receipt_id: receiptId,
+      merchant_id: input.merchantId,
+      clover_payment_id: input.barePaymentId,
+      clover_order_id: input.cloverOrderId,
+      quote_ref: input.quoteRef,
+      reason: input.reason,
+      detail: input.detail,
+      snapshot: input.snapshot,
+      status: "open",
+    })
+    .onConflictDoNothing();
+}
+
 /**
  * Handler body, exported so the ledger containment gate can be unit tested
  * without an Inngest runtime.
+ *
+ * ASC 606 / go-live B5: showroom MTO swipes post Customer Deposit JournalEntries
+ * (deposit or final_balance legs). Never SalesReceipt. Fail-closed when
+ * `canPostToQbo("clover")` is false.
  */
 export async function runCloverPaymentSync({
   event,
@@ -45,194 +231,379 @@ export async function runCloverPaymentSync({
   event: { data: unknown };
   step: { run: <T>(id: string, fn: () => Promise<T>) => Promise<T> };
 }) {
-    const { merchantId, paymentId } = event.data as { merchantId: string, paymentId: string };
-    // Schema and Clover REST API require bare Clover payment ids (never raw webhook `P:` prefix).
-    const barePaymentId = paymentId.startsWith("P:") ? paymentId.slice(2) : paymentId;
+  const { merchantId, paymentId } = event.data as { merchantId: string; paymentId: string };
+  const barePaymentId = stripCloverPaymentPrefix(paymentId);
+  const allowed = canPostToQbo("clover");
+  const mode = allowed ? ("live" as const) : ("log" as const);
 
-    // Step 1: Hydrate using barePaymentId so `/payments/${barePaymentId}` never 404s on `P:...`.
-    const cloverOrder = await step.run("fetch-clover-order", async () => {
-      return await fetchCloverOrder(merchantId, barePaymentId);
-    }) as Awaited<ReturnType<typeof fetchCloverOrder>>;
+  const hydrated = await step.run("fetch-clover-payment", async () => {
+    return await fetchCloverPaymentHydration(merchantId, barePaymentId);
+  });
 
-    // Deterministic QBO requestId derived from bare Clover payment ID
-    const qboRequestId = `clover-${barePaymentId}`;
-    const allowed = canPostToQbo("clover");
-    const mode = allowed ? ("live" as const) : ("log" as const);
+  const order = (hydrated.order ?? {}) as Record<string, unknown> & CloverOrderLinkFields;
+  const cloverOrderId =
+    typeof order.id === "string" && order.id.trim() ? order.id.trim() : null;
+  const paymentAmount =
+    typeof hydrated.payment.amount === "number" && Number.isSafeInteger(hydrated.payment.amount)
+      ? hydrated.payment.amount
+      : null;
+  const paymentResult =
+    typeof hydrated.payment.result === "string" ? hydrated.payment.result : "SUCCESS";
 
-    // Step 2: Translate + deduplicate WooCommerce gateway orders / non-POS payments cleanly.
-    const translation = await step.run("translate-line-items", async () => {
-      const orderRecord = (cloverOrder ?? {}) as Record<string, unknown>;
-      // Arizona single-realm boundary: Solana Beach Clover terminal never posts to AZ QBO.
-      if (
-        isSolanaBeachExcluded({
-          cloverMerchantId: merchantId,
-        })
-      ) {
-        const skip = solanaBeachSkipped();
-        return {
-          skipped: true as const,
-          reason: skip.reason,
-          items: [] as Array<{ qboItemId: string; name: string; price: number; qty: number }>,
-        };
-      }
-      if (isWooCommerceCloverOrder(orderRecord)) {
-        return {
-          skipped: true as const,
-          reason: "woocommerce_gateway_order" as const,
-          items: [] as Array<{ qboItemId: string; name: string; price: number; qty: number }>,
-        };
-      }
-
-      const lineItems = cloverOrder?.lineItems?.elements || [];
-      if (lineItems.length === 0) {
-        return {
-          skipped: true as const,
-          reason: "no_pos_line_items" as const,
-          items: [] as Array<{ qboItemId: string; name: string; price: number; qty: number }>,
-        };
-      }
-
-      const translated: Array<{ qboItemId: string, name: string, price: number, qty: number }> = [];
-      const db = getDb();
-
-      for (const item of lineItems) {
-        if (!item?.id) {
-          return {
-            skipped: true as const,
-            reason: "unmapped_custom_pos_item" as const,
-            items: [] as Array<{ qboItemId: string; name: string; price: number; qty: number }>,
-          };
-        }
-        const [mapping] = await db
-          .select({ qbo_item_id: sku_mappings.qbo_item_id })
-          .from(sku_mappings)
-          .where(eq(sku_mappings.clover_item_id, item.id))
-          .limit(1);
-
-        if (!mapping || !mapping.qbo_item_id) {
-          return {
-            skipped: true as const,
-            reason: "missing_clover_item_mapping" as const,
-            items: [] as Array<{ qboItemId: string; name: string; price: number; qty: number }>,
-          };
-        }
-
-        translated.push({
-          qboItemId: mapping.qbo_item_id,
-          name: item.name,
-          price: item.price,
-          qty: item.unitQty || 1,
-        });
-      }
-      return { skipped: false as const, reason: null, items: translated };
-    });
-
-    if (translation.skipped) {
-      await step.run("record-pos-receipt-ignored", async () => {
-        const db = getDb();
-        await db
-          .insert(pos_receipts)
-          .values({
-            merchant_id: merchantId,
-            clover_payment_id: barePaymentId,
-            clover_order_id: cloverOrder?.id ?? null,
-            status: "ignored",
-            amount_cents: null,
-            currency: "USD",
-            qbo_request_id: qboRequestId,
-            last_error: translation.reason,
-          })
-          .onConflictDoNothing();
+  // Arizona single-realm boundary: Solana Beach Clover terminal never posts to AZ QBO.
+  if (isSolanaBeachExcluded({ cloverMerchantId: merchantId })) {
+    const skip = solanaBeachSkipped();
+    const requestId = cloverMtoRequestId(merchantId, barePaymentId, "deposit");
+    await step.run("record-pos-receipt-solana-skip", async () => {
+      await recordIgnoredReceipt({
+        merchantId,
+        barePaymentId,
+        cloverOrderId,
+        quoteRef: extractCloverQuoteRef(order),
+        customerEmail: extractCloverCustomerEmail(order),
+        amountCents: paymentAmount,
+        qboRequestId: requestId,
+        reason: skip.reason,
       });
-      return {
-        success: true as const,
-        dryRun: !allowed,
-        mode,
-        skipped: true as const,
-        reason: translation.reason,
-      };
-    }
+    });
+    return {
+      success: true as const,
+      dryRun: !allowed,
+      mode,
+      skipped: true as const,
+      reason: skip.reason,
+      docType: "JournalEntry" as const,
+    };
+  }
 
-    const translatedLineItems = translation.items;
+  if (isWooCommerceCloverOrder(order)) {
+    const requestId = cloverMtoRequestId(merchantId, barePaymentId, "deposit");
+    await step.run("record-pos-receipt-woo-skip", async () => {
+      await recordIgnoredReceipt({
+        merchantId,
+        barePaymentId,
+        cloverOrderId,
+        quoteRef: null,
+        customerEmail: null,
+        amountCents: paymentAmount,
+        qboRequestId: requestId,
+        reason: "woocommerce_gateway_order",
+      });
+    });
+    return {
+      success: true as const,
+      dryRun: !allowed,
+      mode,
+      skipped: true as const,
+      reason: "woocommerce_gateway_order" as const,
+      docType: "JournalEntry" as const,
+    };
+  }
 
-    // Step 3: Format — resolve CustomerRef (block hardcoded "1" in live mode)
-    const qboPayload = await step.run("format-qbo-payload", async () => {
-      const resolvedCustomerId = process.env.QBO_POS_WALKIN_CUSTOMER_ID?.trim() || "";
+  const quoteRef = extractCloverQuoteRef(order);
+  const customerEmail = extractCloverCustomerEmail(order);
 
-      // In live mode, a hardcoded "1" or empty customer ref is a config error.
-      if (allowed && (!resolvedCustomerId || resolvedCustomerId === "1")) {
-        throw new Error(
-          "QBO_POS_WALKIN_CUSTOMER_ID is missing or still set to '1'. " +
-          "Configure a real QBO Customer Id before enabling live Clover→QBO posting.",
-        );
+  if (!quoteRef) {
+    const ignoreReason = cloverMtoUnlinkedIgnoreReason();
+    const triageReason = cloverMtoUnlinkedTriageReason();
+    const triageDetail = cloverMtoUnlinkedTriageDetail();
+    const requestId = cloverMtoRequestId(merchantId, barePaymentId, "deposit");
+    const quarantine = describeCloverMtoQuarantine({
+      merchantId,
+      paymentId: barePaymentId,
+      cloverOrderId,
+      reason: ignoreReason,
+    });
+    // Quarantine: pos_receipts.ignored + open ledger_triage so showroom/accounting
+    // ops see unlinked swipes without digging through Inngest logs. Triage reason is
+    // schema-CHECK `quote_ref_invalid` (no_quote_attached is ignore-only).
+    await step.run("record-pos-receipt-unlinked", async () => {
+      const receipt = await recordIgnoredReceipt({
+        merchantId,
+        barePaymentId,
+        cloverOrderId,
+        quoteRef: null,
+        customerEmail,
+        amountCents: paymentAmount,
+        qboRequestId: requestId,
+        reason: ignoreReason,
+      });
+      await parkTriage({
+        merchantId,
+        barePaymentId,
+        cloverOrderId,
+        quoteRef: null,
+        reason: triageReason,
+        detail: triageDetail,
+        posReceiptId: receipt?.id ?? null,
+        snapshot: {
+          ignoreReason,
+          quarantineCode: CLOVER_MTO_UNLINKED_QUARANTINE,
+          amountCents: paymentAmount,
+          customerEmail,
+        },
+      });
+    });
+    console.log(JSON.stringify({ tag: "clover-mto-quarantine", ...quarantine }));
+    return {
+      success: true as const,
+      dryRun: true as const,
+      mode,
+      skipped: true as const,
+      reason: ignoreReason,
+      triage: true as const,
+      triageReason,
+      quarantine,
+      docType: "JournalEntry" as const,
+    };
+  }
+
+  const priorCount = await step.run("count-prior-quote-receipts", async () => {
+    return await countPriorReceiptsForQuote(quoteRef, barePaymentId);
+  });
+
+  const paymentLeg: CloverMtoPaymentLeg = classifyCloverPaymentLeg({
+    order,
+    priorPostedOrPendingCountForQuote: priorCount,
+  });
+  const requestId = cloverMtoRequestId(merchantId, barePaymentId, paymentLeg);
+
+  const accountsFromEnv = ledgerAccountsFromEnv(process.env);
+  let clearingAccountId = accountsFromEnv.clearingAccountId;
+  let customerDepositsAccountId = accountsFromEnv.customerDepositsAccountId;
+
+  if (!clearingAccountId || !customerDepositsAccountId) {
+    const resolved = await step.run("resolve-qbo-deposit-accounts", async () => {
+      return await resolveQboDepositAccounts(process.env);
+    });
+    clearingAccountId = resolved.clearingAccountId;
+    customerDepositsAccountId = resolved.customerDepositsAccountId;
+  }
+
+  let qboCustomerId: string | null = null;
+  if (customerEmail) {
+    qboCustomerId = await step.run("resolve-qbo-customer", async () => {
+      if (!allowed) {
+        // Dry-run: do not mint customers in QBO while ledger is log.
+        return "0";
       }
-
-      return {
-        Line: translatedLineItems.map(item => ({
-          DetailType: "SalesItemLineDetail",
-          Amount: item.price / 100,
-          SalesItemLineDetail: {
-            ItemRef: {
-              value: item.qboItemId
-            },
-            Qty: item.qty,
-            UnitPrice: item.price / 100
-          }
-        })),
-        CustomerRef: {
-          value: resolvedCustomerId || "1"
-        }
-      };
+      const cust = await findOrCreateQboCustomer({
+        email: customerEmail,
+        displayName: customerEmail,
+      });
+      return cust.id;
     });
+    if (qboCustomerId === "0") qboCustomerId = null;
+  }
 
-    // Record pos_receipt idempotently (onConflict on merchant_id + clover_payment_id)
-    const totalCents = translatedLineItems.reduce(
-      (sum, item) => sum + item.price * (item.qty || 1),
-      0,
+  // In log mode, supply a synthetic numeric customer so the pure builder can
+  // still produce the JournalEntry payload for containment proofs.
+  const decisionCustomerId =
+    qboCustomerId ?? (allowed ? null : customerEmail ? "999999" : null);
+
+  const decision = buildCustomerDepositEntry({
+    payment: {
+      id: barePaymentId,
+      merchantId,
+      amountCents: paymentAmount ?? 0,
+      currency: "USD",
+      result: paymentResult,
+      refunded: false,
+      createdAtMs: paymentCreatedAtMs(hydrated.payment),
+    },
+    cloverOrderId,
+    quote: { ref: quoteRef, approved: true },
+    customer: { email: customerEmail, qboCustomerId: decisionCustomerId },
+    accounts: {
+      clearingAccountId,
+      customerDepositsAccountId,
+    },
+  });
+
+  if (decision.outcome === "ignore") {
+    await step.run("record-pos-receipt-ignored-sale", async () => {
+      await recordIgnoredReceipt({
+        merchantId,
+        barePaymentId,
+        cloverOrderId,
+        quoteRef,
+        customerEmail,
+        amountCents: paymentAmount,
+        qboRequestId: requestId,
+        reason: decision.reason,
+      });
+    });
+    return {
+      success: true as const,
+      dryRun: true as const,
+      mode,
+      skipped: true as const,
+      reason: decision.reason,
+      paymentLeg,
+      docType: "JournalEntry" as const,
+    };
+  }
+
+  if (decision.outcome === "triage") {
+    await step.run("record-pos-receipt-triaged", async () => {
+      await recordPendingOrTriagedReceipt({
+        merchantId,
+        barePaymentId,
+        cloverOrderId,
+        quoteRef,
+        customerEmail,
+        qboCustomerId,
+        amountCents: paymentAmount,
+        txnDate: null,
+        qboRequestId: requestId,
+        status: "triaged",
+        lastError: decision.reason,
+      });
+      await parkTriage({
+        merchantId,
+        barePaymentId,
+        cloverOrderId,
+        quoteRef,
+        reason: decision.reason,
+        detail: decision.detail,
+        snapshot: {
+          paymentLeg,
+          amountCents: paymentAmount,
+          customerEmail,
+        },
+      });
+    });
+    return {
+      success: true as const,
+      dryRun: true as const,
+      mode,
+      skipped: true as const,
+      reason: decision.reason,
+      triage: true as const,
+      paymentLeg,
+      docType: "JournalEntry" as const,
+    };
+  }
+
+  // outcome === "post" — rewrite requestId for deposit vs balance leg clarity.
+  const journalBody = {
+    ...decision.body,
+    PrivateNote: `${decision.body.PrivateNote} | Leg ${paymentLeg}`,
+  };
+  const qboPayload = {
+    docType: "JournalEntry" as const,
+    paymentLeg,
+    requestId,
+    endpoint: decision.endpoint,
+    body: journalBody,
+    amountCents: decision.amountCents,
+    quoteRef: decision.quoteRef,
+  };
+
+  await step.run("record-pos-receipt-pending", async () => {
+    await recordPendingOrTriagedReceipt({
+      merchantId,
+      barePaymentId,
+      cloverOrderId,
+      quoteRef: decision.quoteRef,
+      customerEmail: decision.customerEmail,
+      qboCustomerId: decisionCustomerId,
+      amountCents: decision.amountCents,
+      txnDate: decision.txnDate,
+      qboRequestId: requestId,
+      status: allowed ? "pending" : "ignored",
+      lastError: allowed ? null : "ledger_containment_log_mode",
+    });
+  });
+
+  if (!allowed) {
+    console.log(
+      JSON.stringify({
+        tag: "ledger-containment",
+        fn: "clover-payment-sync",
+        mode,
+        dryRun: true,
+        paymentId,
+        paymentLeg,
+        docType: "JournalEntry",
+        amountCents: decision.amountCents,
+        quoteRef: decision.quoteRef,
+      }),
     );
-    await step.run("record-pos-receipt", async () => {
-      const db = getDb();
-      await db
-        .insert(pos_receipts)
-        .values({
-          merchant_id: merchantId,
-          clover_payment_id: barePaymentId,
-          clover_order_id: cloverOrder.id ?? null,
-          status: allowed ? "pending" : "ignored",
-          amount_cents: totalCents > 0 ? totalCents : null,
-          currency: "USD",
-          qbo_request_id: qboRequestId,
-        })
-        .onConflictDoNothing();
+    return {
+      success: true as const,
+      dryRun: true as const,
+      mode,
+      paymentLeg,
+      docType: "JournalEntry" as const,
+      qboPayload,
+    };
+  }
+
+  const posted = await step.run("push-customer-deposit-je", async () => {
+    return await postQboCustomerDepositJournalEntry(journalBody as Record<string, unknown>, {
+      requestId,
     });
+  });
 
-    if (!allowed) {
-      console.log(
-        JSON.stringify({
-          tag: "ledger-containment",
-          fn: "clover-payment-sync",
-          mode,
-          dryRun: true,
-          paymentId,
-          lineCount: translatedLineItems.length,
-        }),
-      );
-      return { success: true as const, dryRun: true as const, mode, qboPayload };
-    }
+  await step.run("record-pos-receipt-posted", async () => {
+    const db = getDb();
+    const now = new Date();
+    await db
+      .insert(pos_receipts)
+      .values({
+        merchant_id: merchantId,
+        clover_payment_id: barePaymentId,
+        clover_order_id: cloverOrderId,
+        quote_ref: decision.quoteRef,
+        customer_email: decision.customerEmail,
+        qbo_customer_id: decisionCustomerId,
+        status: "posted",
+        amount_cents: decision.amountCents,
+        currency: "USD",
+        paid_at: new Date(paymentCreatedAtMs(hydrated.payment)),
+        txn_date: decision.txnDate,
+        qbo_doc_type: "JournalEntry",
+        qbo_request_id: requestId,
+        qbo_journal_entry_id: posted.journalEntryId,
+        posted_at: now,
+        last_error: null,
+        updated_at: now,
+      })
+      .onConflictDoUpdate({
+        target: [pos_receipts.merchant_id, pos_receipts.clover_payment_id],
+        set: {
+          status: "posted",
+          qbo_journal_entry_id: posted.journalEntryId,
+          posted_at: now,
+          last_error: null,
+          updated_at: now,
+          amount_cents: decision.amountCents,
+          quote_ref: decision.quoteRef,
+          customer_email: decision.customerEmail,
+          qbo_customer_id: decisionCustomerId,
+          txn_date: decision.txnDate,
+          qbo_request_id: requestId,
+        },
+      });
+  });
 
-    // Step 4: Push with deterministic requestId
-    const result = await step.run("push-to-qbo", async () => {
-      return await pushToQBO(qboPayload, { requestId: qboRequestId });
-    });
-
-    return { success: true as const, dryRun: false as const, mode, qboResult: result };
+  return {
+    success: true as const,
+    dryRun: false as const,
+    mode,
+    paymentLeg,
+    docType: "JournalEntry" as const,
+    qboResult: posted,
+    qboPayload,
+  };
 }
 
 export const syncCloverPayment = inngest.createFunction(
   {
-    id: 'clover-payment-sync',
+    id: "clover-payment-sync",
     idempotency: "event.data.paymentId",
-    triggers: [{ event: 'clover/payment.created' }]
+    triggers: [{ event: "clover/payment.created" }],
   },
   async ({ event, step }) => runCloverPaymentSync({ event, step: step as never }),
 );

@@ -1,38 +1,38 @@
 {
-  "phase_id": "go-live-willcall-freight-triage-hardening",
+  "phase_id": "clover-mto-asc606-phase1-phase2",
   "base_ref": "HEAD",
-  "blast_radius": 21,
+  "blast_radius": 11,
   "counts": {
-    "files": 21,
-    "tracked": 19,
+    "files": 11,
+    "tracked": 9,
     "untracked": 2,
-    "insertions": 378,
-    "deletions": 57
+    "insertions": 868,
+    "deletions": 270
   },
   "files": [
     {
       "status": "??",
-      "path": "src/server/ecommerce/ops-triage-visibility.ts",
+      "path": "src/server/ledger/clover-mto.ts",
       "insertions": 0,
       "deletions": 0
     },
     {
       "status": "??",
-      "path": "tests/go-live-willcall-freight-triage-hardening.test.ts",
+      "path": "tests/clover-mto-phase1-phase2.test.ts",
       "insertions": 0,
       "deletions": 0
     },
     {
       "status": "M",
       "path": ".cursor/phase.lock",
-      "insertions": 24,
-      "deletions": 21
+      "insertions": 14,
+      "deletions": 24
     },
     {
       "status": "M",
       "path": "BUILD_PLAN.md",
-      "insertions": 14,
-      "deletions": 18
+      "insertions": 12,
+      "deletions": 13
     },
     {
       "status": "M",
@@ -42,105 +42,45 @@
     },
     {
       "status": "M",
-      "path": "src/app/api/shipping/quote/route.ts",
-      "insertions": 3,
-      "deletions": 0
+      "path": "src/inngest/clover-sync.ts",
+      "insertions": 545,
+      "deletions": 174
     },
     {
       "status": "M",
-      "path": "src/app/embed/orders/LiveOrdersCockpit.tsx",
+      "path": "src/lib/clover-catalog.ts",
       "insertions": 2,
-      "deletions": 0
-    },
-    {
-      "status": "M",
-      "path": "src/app/embed/orders/OrderLedgerStatusStrip.tsx",
-      "insertions": 93,
-      "deletions": 8
-    },
-    {
-      "status": "M",
-      "path": "src/components/shipping/ShippingTaxjarConsole.tsx",
-      "insertions": 21,
-      "deletions": 0
-    },
-    {
-      "status": "M",
-      "path": "src/server/ecommerce/ecom-fulfillment-actions.ts",
-      "insertions": 13,
       "deletions": 5
     },
     {
       "status": "M",
-      "path": "src/server/ecommerce/ecom-order-stage.ts",
-      "insertions": 2,
+      "path": "src/server/integrations/clover/client.ts",
+      "insertions": 96,
+      "deletions": 22
+    },
+    {
+      "status": "M",
+      "path": "src/server/integrations/clover/credentials.ts",
+      "insertions": 23,
       "deletions": 0
     },
     {
       "status": "M",
-      "path": "src/server/ecommerce/live-orders-cockpit.ts",
-      "insertions": 16,
-      "deletions": 2
-    },
-    {
-      "status": "M",
-      "path": "src/server/ecommerce/live-orders-lookup.ts",
-      "insertions": 1,
+      "path": "tests/clover-credentials.test.ts",
+      "insertions": 23,
       "deletions": 0
     },
     {
       "status": "M",
-      "path": "src/server/ecommerce/provisional-shell.ts",
-      "insertions": 31,
-      "deletions": 0
-    },
-    {
-      "status": "M",
-      "path": "src/server/ghl/ecom-order-upsert.ts",
-      "insertions": 20,
-      "deletions": 0
-    },
-    {
-      "status": "M",
-      "path": "src/server/shipping/woo-checkout-quote.ts",
-      "insertions": 75,
-      "deletions": 1
-    },
-    {
-      "status": "M",
-      "path": "src/server/woocommerce/taxjar-passthrough.ts",
-      "insertions": 19,
-      "deletions": 0
-    },
-    {
-      "status": "M",
-      "path": "tests/ghl-ecom-cockpit-lines-progress.test.ts",
-      "insertions": 6,
-      "deletions": 0
-    },
-    {
-      "status": "M",
-      "path": "tests/ghl-ecom-fulfillment-pickup-gaap.test.ts",
-      "insertions": 20,
-      "deletions": 0
-    },
-    {
-      "status": "M",
-      "path": "tests/ghl-ecom-woo-ghl-upsert.test.ts",
-      "insertions": 13,
-      "deletions": 1
-    },
-    {
-      "status": "M",
-      "path": "tests/woo-shipping-bridge-and-taxjar.test.ts",
-      "insertions": 4,
-      "deletions": 0
+      "path": "tests/ledger-mode.test.ts",
+      "insertions": 152,
+      "deletions": 31
     }
   ],
   "untracked": [
-    "src/server/ecommerce/ops-triage-visibility.ts",
-    "tests/go-live-willcall-freight-triage-hardening.test.ts"
+    "src/server/ledger/clover-mto.ts",
+    "tests/clover-mto-phase1-phase2.test.ts"
   ],
-  "file_list_sha256": "62afa51e517f400be4b125b30b7d196ee7e7e612b32cf2744e5378dbb74bc874",
+  "file_list_sha256": "70f5c5cc819522fadd9b9935d549db8fece5633a94cc19680d322a1b2a2bf1f1",
   "notes": ""
 }

@@ -1,27 +1,52 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const pushToQBO = vi.fn();
-const fetchCloverOrder = vi.fn();
+const postQboCustomerDepositJournalEntry = vi.fn();
+const findOrCreateQboCustomer = vi.fn();
+const resolveQboDepositAccounts = vi.fn();
+const fetchCloverPaymentHydration = vi.fn();
 
 vi.mock("@/server/integrations/qbo/client", () => ({
   pushToQBO: (...args: unknown[]) => pushToQBO(...args),
+  postQboCustomerDepositJournalEntry: (...args: unknown[]) =>
+    postQboCustomerDepositJournalEntry(...args),
+  findOrCreateQboCustomer: (...args: unknown[]) => findOrCreateQboCustomer(...args),
+  resolveQboDepositAccounts: (...args: unknown[]) => resolveQboDepositAccounts(...args),
 }));
 vi.mock("@/server/integrations/clover/client", () => ({
-  fetchCloverOrder: (...args: unknown[]) => fetchCloverOrder(...args),
+  fetchCloverPaymentHydration: (...args: unknown[]) => fetchCloverPaymentHydration(...args),
+  fetchCloverOrder: async (...args: unknown[]) =>
+    (await fetchCloverPaymentHydration(...args)).order,
 }));
 vi.mock("@/server/db/client", () => ({
   getDb: () => ({
     select: () => ({
       from: () => ({
-        where: () => ({
-          limit: async () => [{ qbo_item_id: "QBO-1" }],
-        }),
+        where: () => {
+          const rows: unknown[] = [];
+          const thenable = Promise.resolve(rows) as Promise<unknown[]> & {
+            limit: (n: number) => Promise<unknown[]>;
+          };
+          thenable.limit = async () => rows;
+          return thenable;
+        },
       }),
     }),
     insert: () => ({
-      values: () => ({
-        onConflictDoNothing: async () => undefined,
-      }),
+      values: () => {
+        const chain = {
+          onConflictDoNothing: () => chain,
+          onConflictDoUpdate: () => chain,
+          returning: async () => [] as Array<{ id: string }>,
+          then: undefined as unknown,
+        };
+        // Allow `await insert().values().onConflictDoNothing()` without returning().
+        (chain as { then?: unknown }).then = (
+          resolve: (v: unknown) => unknown,
+          reject?: (e: unknown) => unknown,
+        ) => Promise.resolve(undefined).then(resolve, reject);
+        return chain;
+      },
     }),
   }),
 }));
@@ -48,13 +73,57 @@ function fakeStep() {
 
 const event = { data: { merchantId: "M1", paymentId: "P:123" } };
 
+function mtoHydration(overrides?: {
+  note?: string;
+  email?: string;
+  amount?: number;
+}) {
+  return {
+    paymentId: "123",
+    payment: {
+      id: "123",
+      amount: overrides?.amount ?? 50_000,
+      result: "SUCCESS",
+      createdTime: Date.UTC(2026, 9, 15, 19, 0, 0),
+      order: { id: "ORD1" },
+    },
+    order: {
+      id: "ORD1",
+      note: overrides?.note ?? "GHL-opp_showroom1 DEPOSIT",
+      customers: {
+        elements: [
+          {
+            emailAddresses: {
+              elements: [{ emailAddress: overrides?.email ?? "buyer@example.com" }],
+            },
+          },
+        ],
+      },
+      lineItems: { elements: [{ id: "ITEM1", name: "Cushion", price: 25000, unitQty: 2 }] },
+    },
+  };
+}
+
 beforeEach(() => {
   pushToQBO.mockReset();
-  fetchCloverOrder.mockReset();
-  fetchCloverOrder.mockResolvedValue({
-    lineItems: { elements: [{ id: "ITEM1", name: "Cushion", price: 12500, unitQty: 2 }] },
+  postQboCustomerDepositJournalEntry.mockReset();
+  findOrCreateQboCustomer.mockReset();
+  resolveQboDepositAccounts.mockReset();
+  fetchCloverPaymentHydration.mockReset();
+  fetchCloverPaymentHydration.mockResolvedValue(mtoHydration());
+  postQboCustomerDepositJournalEntry.mockResolvedValue({
+    journalEntryId: "88",
+    docNumber: null,
   });
-  pushToQBO.mockResolvedValue({ SalesReceipt: { Id: "99" } });
+  findOrCreateQboCustomer.mockResolvedValue({ id: "58", displayName: "buyer@example.com" });
+  resolveQboDepositAccounts.mockResolvedValue({
+    clearingAccountId: "41",
+    customerDepositsAccountId: "77",
+    clearingAccountName: "env",
+    customerDepositsAccountName: "env",
+  });
+  process.env.QBO_GATEWAY_CLEARING_ACCOUNT_ID = "41";
+  process.env.QBO_CUSTOMER_DEPOSIT_ACCOUNT_ID = "77";
 });
 
 afterEach(() => {
@@ -135,7 +204,7 @@ describe("env schema", () => {
   });
 });
 
-describe("clover-sync containment", () => {
+describe("clover-sync containment (ASC 606 JournalEntry — no SalesReceipt)", () => {
   const ORIGINAL_QBO = process.env.QBO_LEDGER_MODE;
   const ORIGINAL_CLOVER = process.env.CLOVER_LEDGER_MODE;
 
@@ -152,49 +221,101 @@ describe("clover-sync containment", () => {
     else process.env.CLOVER_LEDGER_MODE = ORIGINAL_CLOVER;
   });
 
-  it("log mode (unset) never calls pushToQBO and returns a dry-run result", async () => {
+  it("log mode (unset) never posts QBO and returns a JournalEntry dry-run", async () => {
     isolateLegacyLedgerEnv();
     delete process.env.LEDGER_PIPELINE_MODE;
     const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
     const result = await runCloverPaymentSync({ event, step: fakeStep() });
 
     expect(pushToQBO).toHaveBeenCalledTimes(0);
-    expect(result).toMatchObject({ success: true, dryRun: true, mode: "log" });
+    expect(postQboCustomerDepositJournalEntry).toHaveBeenCalledTimes(0);
+    expect(result).toMatchObject({
+      success: true,
+      dryRun: true,
+      mode: "log",
+      docType: "JournalEntry",
+      paymentLeg: "deposit",
+    });
     expect(result).toHaveProperty("qboPayload");
-    expect(
-      (result as { qboPayload: { Line: unknown[] } }).qboPayload.Line,
-    ).toHaveLength(1);
+    const payload = (result as { qboPayload: { docType: string; body: { Line: unknown[] } } })
+      .qboPayload;
+    expect(payload.docType).toBe("JournalEntry");
+    expect(payload.body.Line).toHaveLength(2);
     const logged = logSpy.mock.calls.map((c) => String(c[0])).join("\n");
     expect(logged).toContain("P:123");
     expect(logged).toContain("ledger-containment");
+    expect(logged).toContain("JournalEntry");
   });
 
   it.each(["log", "garbage", "", "approve", "liv"])(
-    "mode %j never calls pushToQBO",
+    "mode %j never posts Customer Deposit JE",
     async (raw) => {
       isolateLegacyLedgerEnv();
       process.env.LEDGER_PIPELINE_MODE = raw;
       vi.spyOn(console, "log").mockImplementation(() => {});
       const result = await runCloverPaymentSync({ event, step: fakeStep() });
       expect(pushToQBO).toHaveBeenCalledTimes(0);
-      expect(result).toMatchObject({ dryRun: true, mode: "log" });
+      expect(postQboCustomerDepositJournalEntry).toHaveBeenCalledTimes(0);
+      expect(result).toMatchObject({ dryRun: true, mode: "log", docType: "JournalEntry" });
     },
   );
 
-  it.each(["live", " LIVE ", "Live"])("mode %j calls pushToQBO exactly once", async (raw) => {
+  it.each(["live", " LIVE ", "Live"])(
+    "mode %j posts Customer Deposit JournalEntry exactly once (never SalesReceipt)",
+    async (raw) => {
+      isolateLegacyLedgerEnv();
+      process.env.LEDGER_PIPELINE_MODE = raw;
+      const result = await runCloverPaymentSync({ event, step: fakeStep() });
+      expect(pushToQBO).toHaveBeenCalledTimes(0);
+      expect(postQboCustomerDepositJournalEntry).toHaveBeenCalledTimes(1);
+      expect(postQboCustomerDepositJournalEntry).toHaveBeenCalledWith(
+        expect.objectContaining({
+          Line: expect.any(Array),
+          PrivateNote: expect.stringContaining("Customer deposit"),
+        }),
+        expect.objectContaining({ requestId: expect.any(String) }),
+      );
+      expect(result).toMatchObject({
+        success: true,
+        dryRun: false,
+        mode: "live",
+        docType: "JournalEntry",
+        paymentLeg: "deposit",
+      });
+    },
+  );
+
+  it("quarantines unlinked showroom swipes (no GHL quote) without QBO post", async () => {
     isolateLegacyLedgerEnv();
-    process.env.LEDGER_PIPELINE_MODE = raw;
-    process.env.QBO_POS_WALKIN_CUSTOMER_ID = "42";
+    delete process.env.LEDGER_PIPELINE_MODE;
+    fetchCloverPaymentHydration.mockResolvedValue(mtoHydration({ note: "walk-in no hub link" }));
+    const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
     const result = await runCloverPaymentSync({ event, step: fakeStep() });
-    expect(pushToQBO).toHaveBeenCalledTimes(1);
-    expect(pushToQBO).toHaveBeenCalledWith(
-      expect.objectContaining({
-        CustomerRef: { value: "42" },
-      }),
-      expect.objectContaining({ requestId: "clover-123" }),
+    expect(postQboCustomerDepositJournalEntry).toHaveBeenCalledTimes(0);
+    expect(result).toMatchObject({
+      skipped: true,
+      reason: "no_quote_attached",
+      triage: true,
+      triageReason: "quote_ref_invalid",
+      quarantine: { code: "clover_mto_unlinked_no_quote" },
+    });
+    expect(logSpy.mock.calls.map((c) => String(c[0])).join("\n")).toContain("clover-mto-quarantine");
+  });
+
+  it("classifies FINAL BALANCE linked swipe as final_balance leg in log mode", async () => {
+    isolateLegacyLedgerEnv();
+    delete process.env.LEDGER_PIPELINE_MODE;
+    fetchCloverPaymentHydration.mockResolvedValue(
+      mtoHydration({ note: "GHL-opp_showroom1 FINAL BALANCE" }),
     );
-    expect(result).toMatchObject({ success: true, dryRun: false, mode: "live" });
-    delete process.env.QBO_POS_WALKIN_CUSTOMER_ID;
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    const result = await runCloverPaymentSync({ event, step: fakeStep() });
+    expect(postQboCustomerDepositJournalEntry).toHaveBeenCalledTimes(0);
+    expect(result).toMatchObject({
+      dryRun: true,
+      paymentLeg: "final_balance",
+      docType: "JournalEntry",
+    });
   });
 });
 

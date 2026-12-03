@@ -4,6 +4,7 @@
  */
 import type { CloverItemPayload } from "@/mappers/clover";
 import {
+  cloverApiHeaders,
   resolveCloverApiBase,
   resolveCloverBearerToken,
 } from "@/server/integrations/clover/credentials";
@@ -39,11 +40,7 @@ async function cloverFetch<T = unknown>(
   const url = `${base}/v3/merchants/${merchantId}${pathname}`;
   const response = await fetch(url, {
     method: options.method ?? "GET",
-    headers: {
-      Authorization: `Bearer ${token}`,
-      Accept: "application/json",
-      ...(options.body ? { "Content-Type": "application/json" } : {}),
-    },
+    headers: cloverApiHeaders(token, { jsonBody: Boolean(options.body) }),
     body: options.body ? JSON.stringify(options.body) : undefined,
   });
 

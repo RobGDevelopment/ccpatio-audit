@@ -1,23 +1,22 @@
-# BUILD PLAN — go-live-willcall-freight-triage-hardening
+# BUILD PLAN — clover-mto-asc606-phase1-phase2
 
 | Field | Value |
 | --- | --- |
-| Phase ID | `go-live-willcall-freight-triage-hardening` |
+| Phase ID | `clover-mto-asc606-phase1-phase2` |
 | Status | **CERTIFIED** |
-| Binding truth | `FINAL_INTEGRATION_ROADMAP.md` (supreme); `tmp/go-live-readiness-audit.md` for B1/B2/B4/B7 |
+| Binding truth | `FINAL_INTEGRATION_ROADMAP.md` (supreme); `tmp/clover-mto-build-plan.md`; go-live B5 in `tmp/go-live-readiness-audit.md` |
 | Stack ground truth | Next.js 16.3.2 · App Router · React 19.2.8 · Drizzle 0.45.2 · Supabase SSR · Inngest · Tailwind 4 (`PROJECT_STATE.md`) |
-| Prior phases | `woo-hub-mapping-sync-pricing-hardening` CERTIFIED · `woo-hub-full-field-matrix` CERTIFIED · `woo-size-variation-grouping-and-parent-sync` CERTIFIED (Phase O) — do not reopen |
-| Current phase.lock | `go-live-willcall-freight-triage-hardening` — explicit `allowed_files` only; `base_ref` = `HEAD` |
-| Target test | `npx vitest run tests/go-live-willcall-freight-triage-hardening.test.ts tests/ghl-ecom-woo-ghl-upsert.test.ts tests/ghl-ecom-fulfillment-pickup-gaap.test.ts tests/ghl-ecom-cockpit-lines-progress.test.ts tests/woo-shipping-bridge-and-taxjar.test.ts` |
-| Expected blast radius | 21 |
+| Prior phases | `go-live-willcall-freight-triage-hardening` CERTIFIED · `woo-size-variation-grouping-and-parent-sync` CERTIFIED (Phase O) — do not reopen |
+| Current phase.lock | `clover-mto-asc606-phase1-phase2` — explicit `allowed_files` only; `base_ref` = `HEAD` |
+| Target test | `npx vitest run tests/clover-mto-phase1-phase2.test.ts tests/clover-credentials.test.ts tests/ledger-mode.test.ts tests/phase14-customer-deposit.test.ts` |
+| Expected blast radius | 11 |
 
 ---
 
 ## Intent
 
-1. **Will Call detection** — Map `ccpatio_willcall_factory_phoenix` to `FACTORY_WILL_CALL_PHOENIX` (not silent `FEDEX_LTL`); wire labels, tags, cockpit pickup actions, ASC 606 pickup plan.
-2. **Freight fallback guards** — Flag missing/fallback dims and zone-matrix / forceFallback rates as **unverified** so operators/checkout do not treat them as live verified LTL.
-3. **Provisional-MO & triage visibility** — Surface `ledger_triaged_for_qbo`, provisional generic RM shells, quarantine, and penny-balance mismatches so they cannot read as completed/verified.
+1. **Phase 1** — Clover REST `User-Agent` compliance (April 2026+), payment+order hydration, webhook auth/idempotency Vitest coverage.
+2. **Phase 2** — Replace Clover MTO `SalesReceipt` posting with ASC 606 Customer Deposit JournalEntries (deposit vs final_balance legs); quarantine unlinked swipes into `pos_receipts` + `ledger_triage` (CHECK-legal `quote_ref_invalid` carrying `no_quote_attached`); keep `CLOVER_LEDGER_MODE` fail-closed.
 
 ---
 
@@ -25,7 +24,7 @@
 
 - No `drizzle-kit push` / no destructive migrations
 - No silent flips of `DOWNSTREAM_MUTATIONS` / `ORDER_PIPELINE_MODE` / `*_LEDGER_MODE` / GHL e-com sync
-- `fulfillment_mode` remains TypeScript-enforced (migration 0069 — no SQL CHECK); additive enum value only
+- No native Clover → QBO app enablement (ops checklist only)
 
 ---
 
@@ -39,5 +38,5 @@ See `.cursor/phase.lock` `allowed_files`.
 
 1. `npx tsc --noEmit`
 2. Targeted Vitest (`target_test` above)
-3. `npm run qa:lifecycle` (when appropriate)
-4. `node .cursor/skills/qca/scripts/qca.mjs` → `CERTIFIED`
+3. `npm run qa:schema-drift`
+4. `node .cursor/skills/qca/scripts/qca.mjs` → transcribe JSON stdout verbatim
