@@ -12,43 +12,26 @@ export type LaunchpadModule = {
 };
 
 /**
- * Active CC Patio production modules only.
- * Inactive/dimmed legacy cards are intentionally absent from this list.
+ * Active CC Patio production modules only (WOOHUB + GHLHUB).
+ * Deferred catalog/logistics cards and retired legacy cards are intentionally
+ * absent from this list so `/` stays a two-card launchpad.
  */
 export const LAUNCHPAD_MODULES: LaunchpadModule[] = [
   {
-    id: "dictionary",
-    title: "Global SKU Dictionary",
+    id: "woohub",
+    title: "WOOHUB",
     description:
-      "Catalog, pricing floors & WooCommerce sync — finished goods SSOT for Hub operators.",
-    href: "/admin/dictionary",
-    status: "Live",
-    requiresAuth: true,
-  },
-  {
-    id: "raw-materials",
-    title: "Raw Materials Catalog",
-    description:
-      "Inventory & Katana materials — metal, fabric, powder, and component attributes.",
-    href: "/admin/raw-materials",
-    status: "Live",
-    requiresAuth: true,
-  },
-  {
-    id: "logistics",
-    title: "Logistics & Freight",
-    description:
-      "Freight dimensions, NMFC class & live LTL quotes for packaged Katana variants.",
-    href: "/admin/logistics",
-    status: "Live",
-    requiresAuth: true,
-  },
-  {
-    id: "sync-shipping",
-    title: "Sync & Shipping Bridge",
-    description:
-      "System health, WooCommerce sync diagnostics & ccpatio-hub-shipping plugin download.",
+      "WooCommerce sync, shipping bridge, store provisioning, and TaxJar / ccpatio-hub-shipping plugin tooling.",
     href: "/admin/sync-shipping",
+    status: "Live",
+    requiresAuth: true,
+  },
+  {
+    id: "ghlhub",
+    title: "GHLHUB",
+    description:
+      "GHL Portal Hub — master catalog, showroom, order desk, factory BOM, and ops inventory embeds.",
+    href: "/embed/admin/master-catalog",
     status: "Live",
     requiresAuth: true,
   },

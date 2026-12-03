@@ -2,6 +2,11 @@
  * SSR auth gate for `/embed/admin/master-catalog`.
  * Mints embed tokens for valid GHL `?key=` / `?access_key=` / `?embedKey=`
  * and enforces the executive email allowlist when a real email is present.
+ *
+ * Authenticated Hub (Supabase / god-mode) sessions with launchpad `ghlhub`
+ * grant may enter without an embed key. External GHL iframes still require
+ * `GHL_EMBED_SECRET` / minted `ccpatio-embed-auth` — this path does not
+ * weaken iframe isolation.
  */
 
 import {
@@ -21,7 +26,12 @@ import {
   verifyEmbedSessionToken,
 } from "@/lib/embed-auth";
 import { readActorFromSearchRecord } from "@/lib/embed-actor-params";
+import {
+  canAccessLaunchpadModule,
+  resolveLaunchpadAccess,
+} from "@/lib/launchpad-rbac";
 import { getPimSession, isEmbedPrincipal } from "@/lib/pim-audit";
+import { createClient } from "@/utils/supabase/server";
 
 export type MasterCatalogAuthOk = {
   ok: true;
@@ -44,6 +54,30 @@ export type MasterCatalogAuthResult = MasterCatalogAuthOk | MasterCatalogAuthDen
 const SETUP_HINT =
   "/embed/admin/master-catalog?key=<GHL_EMBED_SECRET>&email={{user.email}}";
 
+async function resolveHubRoleForEmail(
+  email: string | null | undefined,
+): Promise<string | null> {
+  if (!email) return null;
+  try {
+    const supabase = await createClient();
+    const {
+      data: { user },
+    } = await supabase.auth.getUser();
+    if (!user?.id) return null;
+    if ((user.email ?? "").trim().toLowerCase() !== email.trim().toLowerCase()) {
+      return null;
+    }
+    const { data: roleData } = await supabase
+      .from("user_roles")
+      .select("role")
+      .eq("id", user.id)
+      .single();
+    return roleData?.role ?? null;
+  } catch {
+    return null;
+  }
+}
+
 export async function resolveMasterCatalogEmbedAuth(
   searchParams: Record<string, string | string[] | undefined>,
 ): Promise<MasterCatalogAuthResult> {
@@ -63,12 +97,11 @@ export async function resolveMasterCatalogEmbedAuth(
     );
 
   const session = await getPimSession();
+  const hubSession = Boolean(session && !isEmbedPrincipal(session));
   const embedSession = isEmbedPrincipal(session) || keyOk;
 
-  let role: string | null = null;
-  // Session cookie path — role resolved by callers that need DB; email/role
-  // from session is enough for the gate when no query email is present.
   const sessionEmail = session?.email ?? null;
+  const role = hubSession ? await resolveHubRoleForEmail(sessionEmail) : null;
 
   if (!keyOk && !session) {
     return {
@@ -98,11 +131,18 @@ export async function resolveMasterCatalogEmbedAuth(
   }
 
   const effectiveEmail = emailRaw ?? sessionEmail;
-  const canAccess = canAccessEcommercePortal({
+  const portalOk = canAccessEcommercePortal({
     email: effectiveEmail,
     role,
     embedSession,
   });
+  const hubGhlhubOk =
+    hubSession &&
+    canAccessLaunchpadModule(
+      resolveLaunchpadAccess({ email: sessionEmail, role }),
+      "ghlhub",
+    );
+  const canAccess = portalOk || hubGhlhubOk;
   if (!canAccess) {
     return {
       ok: false,
@@ -121,7 +161,15 @@ export async function resolveMasterCatalogEmbedAuth(
   if (existingToken && (await verifyEmbedSessionToken(existingToken, secret))) {
     embedToken = existingToken;
   } else if (secret) {
-    embedToken = await mintEmbedSessionToken(secret);
+    // Stamp Hub operator identity onto the minted embed token so Server Actions
+    // keep a stable principal inside the portal without exposing GHL_EMBED_SECRET.
+    embedToken = await mintEmbedSessionToken(
+      secret,
+      Math.floor(Date.now() / 1000),
+      hubSession && sessionEmail
+        ? { email: sessionEmail, name: session?.name ?? sessionEmail }
+        : undefined,
+    );
   }
 
   if (!embedToken && !session) {

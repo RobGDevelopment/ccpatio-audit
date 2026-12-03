@@ -1,26 +1,26 @@
 {
-  "phase_id": "clover-mto-asc606-phase1-phase2",
-  "intent": "Clover showroom MTO: Phase 1 User-Agent + webhook hardening; Phase 2 ASC 606 Customer Deposit JE (deposit vs final_balance) replacing SalesReceipt; fail-closed CLOVER_LEDGER_MODE. No mode flips; no drizzle-kit push.",
+  "phase_id": "launchpad-woohub-ghlhub",
+  "intent": "Executive Launchpad: show only WOOHUB (renamed Sync & Shipping Bridge → /admin/sync-shipping) and GHLHUB (/embed/admin/master-catalog). Hide dictionary/raw-materials/logistics cards while retaining routes + RBAC grants. Hub sessions open GHL Portal without weakening embed isolation.",
   "allowed_files": [
     ".cursor/phase.lock",
     ".cursor/aar.json",
     "BUILD_PLAN.md",
     "PROJECT_STATE.md",
-    "tmp/clover-mto-build-plan.md",
-    "src/server/integrations/clover/credentials.ts",
-    "src/server/integrations/clover/client.ts",
-    "src/lib/clover-catalog.ts",
-    "src/server/ledger/clover-mto.ts",
-    "src/inngest/clover-sync.ts",
-    "tests/clover-credentials.test.ts",
-    "tests/clover-mto-phase1-phase2.test.ts",
-    "tests/ledger-mode.test.ts"
+    "src/lib/launchpad-rbac.ts",
+    "src/lib/launchpad-modules.ts",
+    "src/app/page.tsx",
+    "src/app/admin/sync-shipping/page.tsx",
+    "src/app/api/admin/shipping-plugin/route.ts",
+    "src/server/launchpad/require-module.ts",
+    "src/server/ecommerce/master-catalog-embed-auth.ts",
+    "tests/ccpatio-launchpad-rbac.test.ts",
+    "tests/e2e/ccpatio-launchpad-rbac.spec.ts"
   ],
-  "expected_blast_radius": 11,
-  "target_test": "npx vitest run tests/clover-mto-phase1-phase2.test.ts tests/clover-credentials.test.ts tests/ledger-mode.test.ts tests/phase14-customer-deposit.test.ts",
+  "expected_blast_radius": 12,
+  "target_test": "npx vitest run tests/ccpatio-launchpad-rbac.test.ts",
   "mode": "edit",
   "base_ref": "HEAD",
   "override_blast_cap": true,
   "status": "certified",
-  "notes": "CERTIFIED: Phase 1 User-Agent + webhook tests; Phase 2 ASC 606 Customer Deposit JE (deposit/final_balance) replaces SalesReceipt; unlinked no_quote_attached also parks ledger_triage (quote_ref_invalid). Keep CLOVER_LEDGER_MODE=log. tmp/ build plan may be gitignored."
+  "notes": "CERTIFIED: WOOHUB + GHLHUB launchpad; deferred dictionary/raw-materials/logistics; Hub ghlhub → /embed/admin/master-catalog without weakening GHL_EMBED_SECRET. No schema / drizzle-kit push / ledger-mode flips."
 }

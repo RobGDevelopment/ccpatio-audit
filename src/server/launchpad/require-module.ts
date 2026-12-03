@@ -88,8 +88,10 @@ function moduleHref(moduleId: LaunchpadModuleId): string {
       return "/admin/raw-materials";
     case "logistics":
       return "/admin/logistics";
-    case "sync-shipping":
+    case "woohub":
       return "/admin/sync-shipping";
+    case "ghlhub":
+      return "/embed/admin/master-catalog";
     case "order-triage":
       return "/admin/order-triage";
     case "quarantine":

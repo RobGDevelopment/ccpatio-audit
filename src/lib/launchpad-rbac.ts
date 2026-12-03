@@ -4,11 +4,17 @@
  * Does not read or write ledger / DOWNSTREAM_MUTATIONS / e-com sync modes.
  */
 
-export type ActiveLaunchpadModuleId =
+/** Cards shown on `/` (exactly WOOHUB + GHLHUB). */
+export type ActiveLaunchpadModuleId = "woohub" | "ghlhub";
+
+/**
+ * Production modules hidden from `/` cards but still route-mapped + grantable
+ * so they can be re-enabled later without recreating RBAC.
+ */
+export type DeferredLaunchpadModuleId =
   | "dictionary"
   | "raw-materials"
-  | "logistics"
-  | "sync-shipping";
+  | "logistics";
 
 /** Retired launchpad cards — hidden on `/`, still route-mapped for 403 / super-admin continuity. */
 export type RetiredLaunchpadModuleId =
@@ -19,14 +25,18 @@ export type RetiredLaunchpadModuleId =
   | "path-a"
   | "health";
 
-export type LaunchpadModuleId = ActiveLaunchpadModuleId | RetiredLaunchpadModuleId;
+export type LaunchpadModuleId =
+  | ActiveLaunchpadModuleId
+  | DeferredLaunchpadModuleId
+  | RetiredLaunchpadModuleId;
 
 export const ACTIVE_LAUNCHPAD_MODULE_IDS: readonly ActiveLaunchpadModuleId[] = [
-  "dictionary",
-  "raw-materials",
-  "logistics",
-  "sync-shipping",
+  "woohub",
+  "ghlhub",
 ] as const;
+
+export const DEFERRED_LAUNCHPAD_MODULE_IDS: readonly DeferredLaunchpadModuleId[] =
+  ["dictionary", "raw-materials", "logistics"] as const;
 
 export const RETIRED_LAUNCHPAD_MODULE_IDS: readonly RetiredLaunchpadModuleId[] = [
   "order-triage",
@@ -40,19 +50,31 @@ export const RETIRED_LAUNCHPAD_MODULE_IDS: readonly RetiredLaunchpadModuleId[] =
 const ALL_ACTIVE = [...ACTIVE_LAUNCHPAD_MODULE_IDS] as ActiveLaunchpadModuleId[];
 const ALL_MODULES = [
   ...ACTIVE_LAUNCHPAD_MODULE_IDS,
+  ...DEFERRED_LAUNCHPAD_MODULE_IDS,
   ...RETIRED_LAUNCHPAD_MODULE_IDS,
 ] as LaunchpadModuleId[];
 
-/** Catalog / ops cards (no Sync & Shipping Bridge). */
-const CATALOG_OPS_MODULES: readonly ActiveLaunchpadModuleId[] = [
+/** Deferred catalog/ops routes retained for deep links (hidden from `/` cards). */
+const CATALOG_DEFERRED_MODULES: readonly DeferredLaunchpadModuleId[] = [
   "dictionary",
   "raw-materials",
   "logistics",
 ] as const;
 
-/** External Woo/shipping bridge operators (Yardi / PrimeView). */
+/**
+ * Catalog operators who also receive the GHLHUB card (matches ecommerce portal
+ * merchandiser set; john@ stays deferred-only).
+ */
+export const LAUNCHPAD_GHLHUB_OPS_EMAILS = [
+  "mia@ccpatio.com",
+  "kian@ccpatio.com",
+  "alejandra@ccpatio.com",
+  "paula@ccpatio.com",
+] as const;
+
+/** External Woo/shipping bridge operators (Yardi / PrimeView) — WOOHUB only. */
 const EXTERNAL_DEV_MODULES: readonly ActiveLaunchpadModuleId[] = [
-  "sync-shipping",
+  "woohub",
 ] as const;
 
 /**
@@ -135,11 +157,15 @@ export function resolveLaunchpadAccess(input: {
   }
 
   if (includesEmail(LAUNCHPAD_CATALOG_OPS_EMAILS, email)) {
+    const modules: LaunchpadModuleId[] = [...CATALOG_DEFERRED_MODULES];
+    if (includesEmail(LAUNCHPAD_GHLHUB_OPS_EMAILS, email)) {
+      modules.push("ghlhub");
+    }
     return {
       email,
       approved: true,
       isSuperAdmin: false,
-      modules: [...CATALOG_OPS_MODULES],
+      modules,
     };
   }
 
@@ -178,14 +204,14 @@ const MODULE_ROUTE_PREFIXES: ReadonlyArray<{
   { prefix: "/admin/dictionary", moduleId: "dictionary" },
   { prefix: "/admin/raw-materials", moduleId: "raw-materials" },
   { prefix: "/admin/logistics", moduleId: "logistics" },
-  { prefix: "/admin/sync-shipping", moduleId: "sync-shipping" },
+  { prefix: "/admin/sync-shipping", moduleId: "woohub" },
   { prefix: "/admin/order-triage", moduleId: "order-triage" },
   { prefix: "/admin/quarantine", moduleId: "quarantine" },
   { prefix: "/admin/factory-bom", moduleId: "factory-bom" },
   { prefix: "/admin/factory-airlock", moduleId: "factory-bom" },
   { prefix: "/admin/audit", moduleId: "audit" },
   { prefix: "/admin/path-a", moduleId: "path-a" },
-  { prefix: "/api/admin/shipping-plugin", moduleId: "sync-shipping" },
+  { prefix: "/api/admin/shipping-plugin", moduleId: "woohub" },
 ];
 
 export function launchpadModuleForPath(
@@ -232,7 +258,7 @@ export function evaluateLaunchpadRouteAccess(input: {
   return { access, moduleId, allowed: true, reason: "ok" };
 }
 
-/** Super-admin active card count contract (exactly the 4 production modules). */
+/** Super-admin active card count contract (exactly the 2 launchpad modules). */
 export function expectedSuperAdminActiveCardCount(): number {
   return ALL_ACTIVE.length;
 }

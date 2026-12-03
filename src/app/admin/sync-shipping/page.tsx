@@ -6,7 +6,7 @@ import { requireLaunchpadModule } from "@/server/launchpad/require-module";
 export const dynamic = "force-dynamic";
 
 export default async function SyncShippingBridgePage() {
-  const operator = await requireLaunchpadModule("sync-shipping");
+  const operator = await requireLaunchpadModule("woohub");
 
   return (
     <main
@@ -21,10 +21,11 @@ export default async function SyncShippingBridgePage() {
                 CC Patio · Active module
               </p>
               <h1 className="mt-1 text-2xl font-semibold tracking-tight text-zinc-50">
-                Sync &amp; Shipping Bridge
+                WOOHUB
               </h1>
               <p className="mt-2 max-w-2xl text-sm text-zinc-400">
-                System health, WooCommerce sync diagnostics, and{" "}
+                WooCommerce sync, shipping bridge, store provisioning, TaxJar
+                tooling, and{" "}
                 <code className="text-zinc-300">ccpatio-hub-shipping</code> plugin
                 download for authorized ops and assigned external developers.
               </p>

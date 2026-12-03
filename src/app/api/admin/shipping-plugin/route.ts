@@ -1,8 +1,8 @@
 /**
  * GET /api/admin/shipping-plugin
  *
- * Hub-native ZIP download for Sync & Shipping Bridge operators.
- * Requires launchpad `sync-shipping` grant (not embed-only).
+ * Hub-native ZIP download for WOOHUB operators.
+ * Requires launchpad `woohub` grant (not embed-only).
  */
 import { NextResponse } from "next/server";
 import { getPimSession } from "@/lib/pim-audit";
@@ -48,8 +48,8 @@ export async function GET() {
 
   const role = await resolveRole();
   const access = resolveLaunchpadAccess({ email: session.email, role });
-  if (!access.approved || !canAccessLaunchpadModule(access, "sync-shipping")) {
-    return launchpadForbiddenResponse("sync-shipping");
+  if (!access.approved || !canAccessLaunchpadModule(access, "woohub")) {
+    return launchpadForbiddenResponse("woohub");
   }
 
   const sharedSecret = resolveShippingQuoteSecret();

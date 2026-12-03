@@ -1,22 +1,23 @@
-# BUILD PLAN — clover-mto-asc606-phase1-phase2
+# BUILD PLAN — launchpad-woohub-ghlhub
 
 | Field | Value |
 | --- | --- |
-| Phase ID | `clover-mto-asc606-phase1-phase2` |
+| Phase ID | `launchpad-woohub-ghlhub` |
 | Status | **CERTIFIED** |
-| Binding truth | `FINAL_INTEGRATION_ROADMAP.md` (supreme); `tmp/clover-mto-build-plan.md`; go-live B5 in `tmp/go-live-readiness-audit.md` |
+| Binding truth | `FINAL_INTEGRATION_ROADMAP.md` (supreme); launchpad Phase R history in `docs/cad_3d_bom_build_plan.md` |
 | Stack ground truth | Next.js 16.3.2 · App Router · React 19.2.8 · Drizzle 0.45.2 · Supabase SSR · Inngest · Tailwind 4 (`PROJECT_STATE.md`) |
-| Prior phases | `go-live-willcall-freight-triage-hardening` CERTIFIED · `woo-size-variation-grouping-and-parent-sync` CERTIFIED (Phase O) — do not reopen |
-| Current phase.lock | `clover-mto-asc606-phase1-phase2` — explicit `allowed_files` only; `base_ref` = `HEAD` |
-| Target test | `npx vitest run tests/clover-mto-phase1-phase2.test.ts tests/clover-credentials.test.ts tests/ledger-mode.test.ts tests/phase14-customer-deposit.test.ts` |
-| Expected blast radius | 11 |
+| Prior phases | `clover-mto-asc606-phase1-phase2` CERTIFIED · `woo-size-variation-grouping-and-parent-sync` CERTIFIED (Phase O) · `ccpatio-launchpad-rbac` CERTIFIED — do not reopen Clover MTO / Phase O |
+| Current phase.lock | `launchpad-woohub-ghlhub` — explicit `allowed_files` only; `base_ref` = `HEAD` |
+| Target test | `npx vitest run tests/ccpatio-launchpad-rbac.test.ts` |
+| Expected blast radius | 12 |
 
 ---
 
 ## Intent
 
-1. **Phase 1** — Clover REST `User-Agent` compliance (April 2026+), payment+order hydration, webhook auth/idempotency Vitest coverage.
-2. **Phase 2** — Replace Clover MTO `SalesReceipt` posting with ASC 606 Customer Deposit JournalEntries (deposit vs final_balance legs); quarantine unlinked swipes into `pos_receipts` + `ledger_triage` (CHECK-legal `quote_ref_invalid` carrying `no_quote_attached`); keep `CLOVER_LEDGER_MODE` fail-closed.
+1. **WOOHUB** — Rename launchpad card (and `/admin/sync-shipping` chrome) from Sync & Shipping Bridge; keep route `/admin/sync-shipping`.
+2. **GHLHUB** — New launchpad card → `/embed/admin/master-catalog` (GHL Portal Hub). Authenticated Hub sessions must open cleanly; do not weaken `/embed/*` iframe secret/cookie isolation.
+3. **Hide** Global SKU Dictionary, Raw Materials Catalog, Logistics & Freight from `/` cards; retain pages, routes, server actions, RBAC grants, and tests for later re-enable.
 
 ---
 
@@ -24,7 +25,7 @@
 
 - No `drizzle-kit push` / no destructive migrations
 - No silent flips of `DOWNSTREAM_MUTATIONS` / `ORDER_PIPELINE_MODE` / `*_LEDGER_MODE` / GHL e-com sync
-- No native Clover → QBO app enablement (ops checklist only)
+- Do not delete `/admin/dictionary`, `/admin/raw-materials`, or `/admin/logistics`
 
 ---
 
@@ -38,5 +39,5 @@ See `.cursor/phase.lock` `allowed_files`.
 
 1. `npx tsc --noEmit`
 2. Targeted Vitest (`target_test` above)
-3. `npm run qa:schema-drift`
+3. Targeted Playwright `tests/e2e/ccpatio-launchpad-rbac.spec.ts`
 4. `node .cursor/skills/qca/scripts/qca.mjs` → transcribe JSON stdout verbatim

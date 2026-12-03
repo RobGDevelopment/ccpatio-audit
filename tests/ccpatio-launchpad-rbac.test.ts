@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { LAUNCHPAD_MODULES, modulesForIds } from "@/lib/launchpad-modules";
 import {
   ACTIVE_LAUNCHPAD_MODULE_IDS,
+  DEFERRED_LAUNCHPAD_MODULE_IDS,
   canAccessLaunchpadModule,
   evaluateLaunchpadRouteAccess,
   expectedSuperAdminActiveCardCount,
@@ -11,23 +12,26 @@ import {
 } from "@/lib/launchpad-rbac";
 
 describe("ccpatio-launchpad-rbac — active modules only", () => {
-  it("exposes exactly the 4 active CC Patio production modules (no dimmed legacy cards)", () => {
-    expect(LAUNCHPAD_MODULES.map((m) => m.id)).toEqual([
+  it("exposes exactly WOOHUB + GHLHUB on the launchpad (deferred catalog cards hidden)", () => {
+    expect(LAUNCHPAD_MODULES.map((m) => m.id)).toEqual(["woohub", "ghlhub"]);
+    expect(LAUNCHPAD_MODULES.map((m) => m.title)).toEqual(["WOOHUB", "GHLHUB"]);
+    expect(LAUNCHPAD_MODULES.find((m) => m.id === "woohub")?.href).toBe(
+      "/admin/sync-shipping",
+    );
+    expect(LAUNCHPAD_MODULES.find((m) => m.id === "ghlhub")?.href).toBe(
+      "/embed/admin/master-catalog",
+    );
+    const blob = LAUNCHPAD_MODULES.map((m) => m.title).join(" | ");
+    expect(blob).not.toMatch(
+      /Global SKU Dictionary|Raw Materials|Logistics|Factory Order Triage|Product Quarantine|Factory BOM|PIM Audit|Path A|Sync & Shipping/i,
+    );
+    expect(ACTIVE_LAUNCHPAD_MODULE_IDS).toHaveLength(2);
+    expect(DEFERRED_LAUNCHPAD_MODULE_IDS).toEqual([
       "dictionary",
       "raw-materials",
       "logistics",
-      "sync-shipping",
     ]);
-    expect(LAUNCHPAD_MODULES.map((m) => m.title)).toEqual([
-      "Global SKU Dictionary",
-      "Raw Materials Catalog",
-      "Logistics & Freight",
-      "Sync & Shipping Bridge",
-    ]);
-    const blob = LAUNCHPAD_MODULES.map((m) => m.title).join(" | ");
-    expect(blob).not.toMatch(/Factory Order Triage|Product Quarantine|Factory BOM|PIM Audit|Path A/i);
-    expect(ACTIVE_LAUNCHPAD_MODULE_IDS).toHaveLength(4);
-    expect(expectedSuperAdminActiveCardCount()).toBe(4);
+    expect(expectedSuperAdminActiveCardCount()).toBe(2);
   });
 });
 
@@ -40,39 +44,34 @@ describe("ccpatio-launchpad-rbac — allowlist grants", () => {
     expect(modulesForIds(listActiveModulesForAccess(access))).toHaveLength(0);
   });
 
-  it("scoped catalog ops (Mia) see only the 3 catalog cards — not Sync & Shipping", () => {
+  it("scoped catalog ops (Mia) see GHLHUB only — deferred catalog grants remain for deep links", () => {
     const access = resolveLaunchpadAccess({ email: "mia@ccpatio.com" });
     expect(access.approved).toBe(true);
-    expect(listActiveModulesForAccess(access)).toEqual([
-      "dictionary",
-      "raw-materials",
-      "logistics",
-    ]);
-    expect(canAccessLaunchpadModule(access, "sync-shipping")).toBe(false);
+    expect(listActiveModulesForAccess(access)).toEqual(["ghlhub"]);
+    expect(canAccessLaunchpadModule(access, "woohub")).toBe(false);
+    expect(canAccessLaunchpadModule(access, "dictionary")).toBe(true);
+    expect(canAccessLaunchpadModule(access, "raw-materials")).toBe(true);
+    expect(canAccessLaunchpadModule(access, "logistics")).toBe(true);
     expect(canAccessLaunchpadModule(access, "quarantine")).toBe(false);
     const cards = modulesForIds(listActiveModulesForAccess(access));
-    expect(cards).toHaveLength(3);
-    expect(cards.map((c) => c.id)).not.toContain("sync-shipping");
+    expect(cards).toHaveLength(1);
+    expect(cards.map((c) => c.id)).toEqual(["ghlhub"]);
   });
 
-  it("external dev (Yardi) is scoped to Sync & Shipping Bridge only", () => {
+  it("external dev (Yardi) is scoped to WOOHUB only", () => {
     const access = resolveLaunchpadAccess({ email: "yardi@primeview.com" });
     expect(access.approved).toBe(true);
-    expect(listActiveModulesForAccess(access)).toEqual(["sync-shipping"]);
+    expect(listActiveModulesForAccess(access)).toEqual(["woohub"]);
     expect(canAccessLaunchpadModule(access, "dictionary")).toBe(false);
+    expect(canAccessLaunchpadModule(access, "ghlhub")).toBe(false);
   });
 
-  it("super-admin email sees all 4 active cards including Sync & Shipping Bridge", () => {
+  it("super-admin email sees both active cards (WOOHUB + GHLHUB)", () => {
     const access = resolveLaunchpadAccess({ email: "rjg.cal@gmail.com" });
     expect(access.approved).toBe(true);
     expect(access.isSuperAdmin).toBe(true);
-    expect(listActiveModulesForAccess(access)).toEqual([
-      "dictionary",
-      "raw-materials",
-      "logistics",
-      "sync-shipping",
-    ]);
-    expect(modulesForIds(listActiveModulesForAccess(access))).toHaveLength(4);
+    expect(listActiveModulesForAccess(access)).toEqual(["woohub", "ghlhub"]);
+    expect(modulesForIds(listActiveModulesForAccess(access))).toHaveLength(2);
   });
 
   it("SuperAdmin / IT_Admin roles unlock full module set even without email match", () => {
@@ -83,24 +82,25 @@ describe("ccpatio-launchpad-rbac — allowlist grants", () => {
     expect(access.approved).toBe(true);
     expect(access.isSuperAdmin).toBe(true);
     expect(canAccessLaunchpadModule(access, "factory-bom")).toBe(true);
-    expect(canAccessLaunchpadModule(access, "sync-shipping")).toBe(true);
+    expect(canAccessLaunchpadModule(access, "woohub")).toBe(true);
+    expect(canAccessLaunchpadModule(access, "ghlhub")).toBe(true);
   });
 
   it("godmode test principal is treated as super-admin", () => {
     const access = resolveLaunchpadAccess({ email: "godmode@ccpatio.com" });
     expect(access.approved).toBe(true);
-    expect(listActiveModulesForAccess(access)).toHaveLength(4);
+    expect(listActiveModulesForAccess(access)).toHaveLength(2);
   });
 });
 
 describe("ccpatio-launchpad-rbac — route enforcement helpers", () => {
-  it("maps active and retired admin paths to module ids", () => {
+  it("maps active, deferred, and retired admin paths to module ids", () => {
     expect(launchpadModuleForPath("/admin/dictionary")).toBe("dictionary");
     expect(launchpadModuleForPath("/admin/dictionary/bom/FIN-X")).toBe("dictionary");
     expect(launchpadModuleForPath("/admin/raw-materials")).toBe("raw-materials");
     expect(launchpadModuleForPath("/admin/logistics")).toBe("logistics");
-    expect(launchpadModuleForPath("/admin/sync-shipping")).toBe("sync-shipping");
-    expect(launchpadModuleForPath("/api/admin/shipping-plugin")).toBe("sync-shipping");
+    expect(launchpadModuleForPath("/admin/sync-shipping")).toBe("woohub");
+    expect(launchpadModuleForPath("/api/admin/shipping-plugin")).toBe("woohub");
     expect(launchpadModuleForPath("/admin/quarantine")).toBe("quarantine");
     expect(launchpadModuleForPath("/admin/factory-bom")).toBe("factory-bom");
     expect(launchpadModuleForPath("/embed/admin/master-catalog")).toBeNull();
@@ -122,10 +122,10 @@ describe("ccpatio-launchpad-rbac — route enforcement helpers", () => {
     });
     expect(denied.allowed).toBe(false);
     expect(denied.reason).toBe("module_denied");
-    expect(denied.moduleId).toBe("sync-shipping");
+    expect(denied.moduleId).toBe("woohub");
   });
 
-  it("allows assigned modules and refuses retired cards for catalog ops", () => {
+  it("allows deferred catalog routes and refuses retired cards for catalog ops", () => {
     expect(
       evaluateLaunchpadRouteAccess({
         pathname: "/admin/logistics",
@@ -140,7 +140,7 @@ describe("ccpatio-launchpad-rbac — route enforcement helpers", () => {
     ).toMatchObject({ allowed: false, reason: "module_denied" });
   });
 
-  it("allows super-admin on Sync & Shipping Bridge", () => {
+  it("allows super-admin on WOOHUB", () => {
     expect(
       evaluateLaunchpadRouteAccess({
         pathname: "/admin/sync-shipping",

@@ -102,33 +102,21 @@ export default async function HomePage({
             Executive Launchpad
           </h1>
           <p className="max-w-xl text-base leading-relaxed text-zinc-400">
-            Secure entry for CC Patio catalog, materials, freight, and shipping
-            bridge operators. Access is allowlist-only — register with your
-            assigned CC Patio email.
+            Secure entry for WOOHUB and GHLHUB operators. Access is
+            allowlist-only — register with your assigned CC Patio email.
           </p>
           <ul className="grid gap-3 text-sm text-zinc-300 sm:grid-cols-2">
             <li className="rounded-lg border border-zinc-800/80 bg-zinc-950/40 px-4 py-3">
-              <span className="font-medium text-emerald-300">Global SKU Dictionary</span>
+              <span className="font-medium text-emerald-300">WOOHUB</span>
               <p className="mt-1 text-zinc-400">
-                Catalog, pricing floors, and WooCommerce sync.
+                WooCommerce sync, shipping bridge, store provisioning, and
+                TaxJar / plugin tooling.
               </p>
             </li>
             <li className="rounded-lg border border-zinc-800/80 bg-zinc-950/40 px-4 py-3">
-              <span className="font-medium text-emerald-300">Raw Materials</span>
+              <span className="font-medium text-emerald-300">GHLHUB</span>
               <p className="mt-1 text-zinc-400">
-                Inventory and Katana material attributes.
-              </p>
-            </li>
-            <li className="rounded-lg border border-zinc-800/80 bg-zinc-950/40 px-4 py-3">
-              <span className="font-medium text-emerald-300">Logistics & Freight</span>
-              <p className="mt-1 text-zinc-400">
-                Freight dimensions, NMFC class, and live LTL quotes.
-              </p>
-            </li>
-            <li className="rounded-lg border border-zinc-800/80 bg-zinc-950/40 px-4 py-3">
-              <span className="font-medium text-emerald-300">Sync & Shipping Bridge</span>
-              <p className="mt-1 text-zinc-400">
-                System health, sync diagnostics, and plugin download.
+                GHL Portal Hub — catalog, showroom, order desk, and ops embeds.
               </p>
             </li>
           </ul>

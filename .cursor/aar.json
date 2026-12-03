@@ -1,38 +1,26 @@
 {
-  "phase_id": "clover-mto-asc606-phase1-phase2",
+  "phase_id": "launchpad-woohub-ghlhub",
   "base_ref": "HEAD",
-  "blast_radius": 11,
+  "blast_radius": 12,
   "counts": {
-    "files": 11,
-    "tracked": 9,
-    "untracked": 2,
-    "insertions": 868,
-    "deletions": 270
+    "files": 12,
+    "tracked": 12,
+    "untracked": 0,
+    "insertions": 227,
+    "deletions": 160
   },
   "files": [
     {
-      "status": "??",
-      "path": "src/server/ledger/clover-mto.ts",
-      "insertions": 0,
-      "deletions": 0
-    },
-    {
-      "status": "??",
-      "path": "tests/clover-mto-phase1-phase2.test.ts",
-      "insertions": 0,
-      "deletions": 0
-    },
-    {
       "status": "M",
       "path": ".cursor/phase.lock",
-      "insertions": 14,
-      "deletions": 24
+      "insertions": 15,
+      "deletions": 15
     },
     {
       "status": "M",
       "path": "BUILD_PLAN.md",
-      "insertions": 12,
-      "deletions": 13
+      "insertions": 13,
+      "deletions": 12
     },
     {
       "status": "M",
@@ -42,45 +30,60 @@
     },
     {
       "status": "M",
-      "path": "src/inngest/clover-sync.ts",
-      "insertions": 545,
-      "deletions": 174
+      "path": "src/app/admin/sync-shipping/page.tsx",
+      "insertions": 4,
+      "deletions": 3
     },
     {
       "status": "M",
-      "path": "src/lib/clover-catalog.ts",
-      "insertions": 2,
+      "path": "src/app/api/admin/shipping-plugin/route.ts",
+      "insertions": 4,
+      "deletions": 4
+    },
+    {
+      "status": "M",
+      "path": "src/app/page.tsx",
+      "insertions": 7,
+      "deletions": 19
+    },
+    {
+      "status": "M",
+      "path": "src/lib/launchpad-modules.ts",
+      "insertions": 11,
+      "deletions": 28
+    },
+    {
+      "status": "M",
+      "path": "src/lib/launchpad-rbac.ts",
+      "insertions": 42,
+      "deletions": 16
+    },
+    {
+      "status": "M",
+      "path": "src/server/ecommerce/master-catalog-embed-auth.ts",
+      "insertions": 53,
       "deletions": 5
     },
     {
       "status": "M",
-      "path": "src/server/integrations/clover/client.ts",
-      "insertions": 96,
-      "deletions": 22
+      "path": "src/server/launchpad/require-module.ts",
+      "insertions": 3,
+      "deletions": 1
     },
     {
       "status": "M",
-      "path": "src/server/integrations/clover/credentials.ts",
-      "insertions": 23,
-      "deletions": 0
+      "path": "tests/ccpatio-launchpad-rbac.test.ts",
+      "insertions": 40,
+      "deletions": 40
     },
     {
       "status": "M",
-      "path": "tests/clover-credentials.test.ts",
-      "insertions": 23,
-      "deletions": 0
-    },
-    {
-      "status": "M",
-      "path": "tests/ledger-mode.test.ts",
-      "insertions": 152,
-      "deletions": 31
+      "path": "tests/e2e/ccpatio-launchpad-rbac.spec.ts",
+      "insertions": 34,
+      "deletions": 16
     }
   ],
-  "untracked": [
-    "src/server/ledger/clover-mto.ts",
-    "tests/clover-mto-phase1-phase2.test.ts"
-  ],
-  "file_list_sha256": "70f5c5cc819522fadd9b9935d549db8fece5633a94cc19680d322a1b2a2bf1f1",
+  "untracked": [],
+  "file_list_sha256": "526eb2805998ae75181bd19703f9507bc9e1326c19e641e502ae29934aee2ac2",
   "notes": ""
 }
