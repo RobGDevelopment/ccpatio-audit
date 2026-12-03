@@ -1,32 +1,38 @@
 {
-  "phase_id": "woo-hub-full-field-matrix",
+  "phase_id": "woo-hub-mapping-sync-pricing-hardening",
   "base_ref": "HEAD",
-  "blast_radius": 6,
+  "blast_radius": 13,
   "counts": {
-    "files": 6,
-    "tracked": 5,
-    "untracked": 1,
-    "insertions": 357,
-    "deletions": 47
+    "files": 13,
+    "tracked": 11,
+    "untracked": 2,
+    "insertions": 273,
+    "deletions": 86
   },
   "files": [
     {
       "status": "??",
-      "path": "tests/woo-hub-full-field-matrix.test.ts",
+      "path": "src/server/ecommerce/woo-hub-comparison-fields-pure.ts",
+      "insertions": 0,
+      "deletions": 0
+    },
+    {
+      "status": "??",
+      "path": "tests/woo-hub-mapping-sync-pricing-hardening.test.ts",
       "insertions": 0,
       "deletions": 0
     },
     {
       "status": "M",
       "path": ".cursor/phase.lock",
-      "insertions": 11,
-      "deletions": 22
+      "insertions": 17,
+      "deletions": 7
     },
     {
       "status": "M",
       "path": "BUILD_PLAN.md",
-      "insertions": 16,
-      "deletions": 18
+      "insertions": 15,
+      "deletions": 12
     },
     {
       "status": "M",
@@ -37,19 +43,56 @@
     {
       "status": "M",
       "path": "src/app/embed/admin/master-catalog/ecommerce/Phase1PortalViews.tsx",
-      "insertions": 9,
+      "insertions": 1,
+      "deletions": 1
+    },
+    {
+      "status": "M",
+      "path": "src/mappers/woocommerce.ts",
+      "insertions": 15,
+      "deletions": 2
+    },
+    {
+      "status": "M",
+      "path": "src/server/ecommerce/woo-pull-feed.ts",
+      "insertions": 43,
       "deletions": 0
     },
     {
       "status": "M",
       "path": "src/server/ecommerce/woo-row-discrepancy.ts",
-      "insertions": 320,
-      "deletions": 6
+      "insertions": 6,
+      "deletions": 54
+    },
+    {
+      "status": "M",
+      "path": "src/server/ecommerce/woo-store-provisioner.ts",
+      "insertions": 56,
+      "deletions": 0
+    },
+    {
+      "status": "M",
+      "path": "src/server/woocommerce/woo-catalog-sync.ts",
+      "insertions": 76,
+      "deletions": 5
+    },
+    {
+      "status": "M",
+      "path": "tests/ghl-inventory-and-woo-sync.test.ts",
+      "insertions": 3,
+      "deletions": 2
+    },
+    {
+      "status": "M",
+      "path": "tests/mappers.test.ts",
+      "insertions": 40,
+      "deletions": 2
     }
   ],
   "untracked": [
-    "tests/woo-hub-full-field-matrix.test.ts"
+    "src/server/ecommerce/woo-hub-comparison-fields-pure.ts",
+    "tests/woo-hub-mapping-sync-pricing-hardening.test.ts"
   ],
-  "file_list_sha256": "6803436309050239ea5697c66a959a7996a683ca5e87f114e4348532022afab2",
+  "file_list_sha256": "4df359b4351c3eca8a49073889f2d9b208b19dc75f4e8ec97a606bab3a52e044",
   "notes": ""
 }

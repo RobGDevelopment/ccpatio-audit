@@ -1,23 +1,33 @@
 {
-  "phase_id": "woo-hub-full-field-matrix",
-  "intent": "Full WooCommerce↔Hub field inventory matrix; expose missing text/catalog fields (subheader, sale_price, product_video, dimensions, ACF meta) in Hub vs Woo comparison with Use Woo fill-empty backfill; keep Hub SSOT on price/identity. No schema drops; no ledger/mode flips.",
+  "phase_id": "woo-hub-mapping-sync-pricing-hardening",
+  "intent": "Fix flagged Woo↔Hub gaps from full-field matrix: Mapper C description/short_description alignment, pull-feed family description, harvest parseProducts field completeness, non-destructive _w3d_enabled/sale_price REST push, Ultraleather/Dekton SSOT verification, matrix gap resolution. No schema drops; no ledger/mode flips.",
   "allowed_files": [
     ".cursor/phase.lock",
     ".cursor/aar.json",
     "BUILD_PLAN.md",
     "PROJECT_STATE.md",
     "tmp/woo-hub-full-field-matrix.md",
+    "src/mappers/woocommerce.ts",
+    "src/server/ecommerce/woo-pull-feed.ts",
+    "src/server/ecommerce/woo-store-provisioner.ts",
     "src/server/ecommerce/woo-row-discrepancy.ts",
+    "src/server/ecommerce/woo-hub-comparison-fields-pure.ts",
+    "src/server/woocommerce/woo-catalog-sync.ts",
     "src/app/embed/admin/master-catalog/ecommerce/Phase1PortalViews.tsx",
+    "tests/mappers.test.ts",
+    "tests/woo-hub-mapping-sync-pricing-hardening.test.ts",
+    "tests/woo-hub-parity-hardening.test.ts",
     "tests/woo-hub-full-field-matrix.test.ts",
-    "tests/catalog-row-woo-diff-and-addon-editor.test.ts",
-    "tests/woo-hub-parity-hardening.test.ts"
+    "tests/ghl-inventory-and-woo-sync.test.ts",
+    "tests/resolve-inventory-media.test.ts",
+    "tests/ultraleather-32-and-woo-var-parity.test.ts",
+    "tests/woo-finish-keys.test.ts"
   ],
-  "expected_blast_radius": 6,
-  "target_test": "npx vitest run tests/woo-hub-full-field-matrix.test.ts tests/catalog-row-woo-diff-and-addon-editor.test.ts tests/woo-hub-parity-hardening.test.ts",
+  "expected_blast_radius": 13,
+  "target_test": "npx vitest run tests/mappers.test.ts tests/woo-hub-mapping-sync-pricing-hardening.test.ts tests/woo-hub-parity-hardening.test.ts tests/ghl-inventory-and-woo-sync.test.ts tests/resolve-inventory-media.test.ts tests/ultraleather-32-and-woo-var-parity.test.ts tests/woo-finish-keys.test.ts",
   "mode": "edit",
   "base_ref": "HEAD",
   "override_blast_cap": true,
   "status": "certified",
-  "notes": "CERTIFIED: full Woo↔Hub field matrix + Hub vs Woo surfaces subheader/sale_price/product_video/dimensions/ACF meta with Use Woo fill-empty for text. Never drizzle-kit push. Never flip DOWNSTREAM_MUTATIONS / *_LEDGER_MODE / GHL_ECOM_SYNC_MODE. Preserve Hub SSOT price floors and identity."
+  "notes": "CERTIFIED: Mapper C copy alignment · pull-feed family description · harvest parseProducts completeness · non-destructive _w3d_enabled/sale_price · Ultraleather/Dekton verified · client-safe comparison fields pure module. Never drizzle-kit push. Never flip DOWNSTREAM_MUTATIONS / *_LEDGER_MODE / GHL_ECOM_SYNC_MODE. Preserve Hub SSOT price floors and identity."
 }

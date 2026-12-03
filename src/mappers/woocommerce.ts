@@ -5,6 +5,12 @@
 import type { HubFinishedGoodCommerce } from "@/mappers/types";
 import { parseMoney } from "@/mappers/types";
 
+/** Trim + collapse whitespace; empty/HTML-whitespace-only → "". */
+export function normalizeCopy(value: string | null | undefined): string {
+  if (typeof value !== "string") return "";
+  return value.replace(/\s+/g, " ").trim();
+}
+
 export type WooProductPayload = {
   name: string;
   type: "simple";
@@ -42,13 +48,20 @@ export function mapFinishedGoodToWooCommerce(
   const regularPrice =
     price != null ? price.toFixed(2) : (commerce.msrp?.trim() || "0.00");
 
+  // Hub SSOT alignment (matches Hub vs Woo / discrepancy):
+  // Woo `description` ← marketing copy (`commerce.description`)
+  // Woo `short_description` ← SEO blurb (`commerce.seoDescription`)
+  // Never invert: seoDescription must not land in the long body field.
+  const marketing = normalizeCopy(commerce.description);
+  const seoBlurb = normalizeCopy(commerce.seoDescription);
+
   const payload: WooProductPayload = {
     name: commerce.name || commerce.globalSku,
     type: "simple",
     sku: commerce.globalSku,
     regular_price: regularPrice,
-    description: commerce.seoDescription?.trim() || commerce.description?.trim() || "",
-    short_description: commerce.seoTitle?.trim() || commerce.name || "",
+    description: marketing,
+    short_description: seoBlurb,
     status: "publish",
     manage_stock: false,
     meta_data: [

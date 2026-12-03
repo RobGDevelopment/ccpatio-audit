@@ -380,6 +380,16 @@ export type ProductHit = {
   meta_data: Array<{ key: string; value: unknown }>;
   /** Primary Woo photo (images[0].src, or variation image.src). Present only when Woo returns one. */
   primary_image_url?: string;
+  /** Long HTML/plain description from Woo REST (products); omitted when absent/blank. */
+  description?: string;
+  /** Short description from Woo REST; omitted when absent/blank. */
+  short_description?: string;
+  /** Gallery image srcs (products). Empty/malformed entries dropped. */
+  images?: Array<{ src: string }>;
+  /** Effective display price (Woo `price`); string form preserved when numeric-ish. */
+  price?: string;
+  regular_price?: string;
+  sale_price?: string;
 };
 
 export type Wp3dMeta = {
@@ -433,6 +443,40 @@ export function extractWp3dMeta(
   return { glbUrl, usdzUrl, videoUrl };
 }
 
+/** Coerce Woo price fields safely — never throw on objects/arrays/NaN. */
+export function parseWooPriceField(value: unknown): string | null {
+  if (value == null) return null;
+  if (typeof value === "number") {
+    return Number.isFinite(value) ? String(value) : null;
+  }
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    if (!trimmed) return null;
+    return trimmed;
+  }
+  return null;
+}
+
+/** Extract http(s) image srcs from Woo `images[]` without crashing on junk rows. */
+export function parseWooImageSrcs(images: unknown): Array<{ src: string }> {
+  if (!Array.isArray(images)) return [];
+  const out: Array<{ src: string }> = [];
+  for (const row of images) {
+    if (!row || typeof row !== "object") continue;
+    const src = (row as Record<string, unknown>).src;
+    if (typeof src !== "string") continue;
+    const trimmed = src.trim();
+    if (/^https?:\/\//i.test(trimmed)) out.push({ src: trimmed });
+  }
+  return out;
+}
+
+function optionalNonEmptyString(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.trim();
+  return trimmed ? trimmed : undefined;
+}
+
 export function parseProducts(json: unknown): ProductHit[] {
   if (!Array.isArray(json)) return [];
   return json
@@ -449,6 +493,12 @@ export function parseProducts(json: unknown): ProductHit[] {
           value: m.value,
         }));
       const primaryImage = wooPrimaryImageUrl(r);
+      const images = parseWooImageSrcs(r.images);
+      const description = optionalNonEmptyString(r.description);
+      const short_description = optionalNonEmptyString(r.short_description);
+      const price = parseWooPriceField(r.price);
+      const regular_price = parseWooPriceField(r.regular_price);
+      const sale_price = parseWooPriceField(r.sale_price);
       return {
         id,
         sku: String(r.sku ?? "").trim().toUpperCase(),
@@ -459,6 +509,12 @@ export function parseProducts(json: unknown): ProductHit[] {
         name: String(r.name ?? ""),
         meta_data,
         ...(primaryImage ? { primary_image_url: primaryImage } : {}),
+        ...(description ? { description } : {}),
+        ...(short_description ? { short_description } : {}),
+        ...(images.length > 0 ? { images } : {}),
+        ...(price != null ? { price } : {}),
+        ...(regular_price != null ? { regular_price } : {}),
+        ...(sale_price != null ? { sale_price } : {}),
       };
     })
     .filter((x): x is ProductHit => Boolean(x));

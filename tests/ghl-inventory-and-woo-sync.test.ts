@@ -229,13 +229,14 @@ describe("WooCommerce REST v3 surgical payload builder", () => {
     expect(shippingClassFromWeightLb(49.9)).toBe("parcel");
   });
 
-  it("includes acf_fabric_swatches_json, _w3d_enabled, and all 16 ACF add-on price keys", () => {
+  it("includes acf_fabric_swatches_json and all 16 ACF add-on price keys; omits blank _w3d_enabled", () => {
     const built = buildSurgicalWooPayload(parent, {
       weightUnit: "lb",
       dimensionUnit: "in",
     });
     const meta = built.product.meta_data as Array<{ key: string; value: string }>;
-    expect(meta.find((m) => m.key === "_w3d_enabled")?.value).toBe("");
+    // Blank Hub must not wipe Yardi — omit key entirely when no deliberate value.
+    expect(meta.some((m) => m.key === "_w3d_enabled")).toBe(false);
     expect(meta.find((m) => m.key === "acf_fabric_swatches_json")?.value).toContain("FAB-ACT-ASH");
     for (const key of ACF_ADDON_PRICE_KEYS) {
       expect(meta.some((m) => m.key === key), key).toBe(true);

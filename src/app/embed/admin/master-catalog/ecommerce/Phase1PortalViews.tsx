@@ -35,7 +35,7 @@ import type {
   WooHubDiffField,
   WooHubRowDiscrepancy,
 } from "@/server/ecommerce/woo-row-discrepancy";
-import { WOO_HUB_TEXT_BACKFILL_FIELDS } from "@/server/ecommerce/woo-row-discrepancy";
+import { WOO_HUB_TEXT_BACKFILL_FIELDS } from "@/server/ecommerce/woo-hub-comparison-fields-pure";
 import { uploadEmbedAsset } from "./SwatchesFinishesDrawer";
 import { listStorefrontAddonsAction } from "../actions";
 import {

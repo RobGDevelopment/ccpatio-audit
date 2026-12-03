@@ -121,6 +121,12 @@ export type WooPullFeedFamily = {
   familyTitle: string;
   /** Deterministic parent container SKU (`ANCHOR-PARENT` when variable). */
   parentSku: string;
+  /**
+   * Family-level long description for PHP Variable importer
+   * (`$family['description']` blank-only fill). Prefer listing marketing copy;
+   * never invent when every child is empty.
+   */
+  description: string | null;
   surfaceProfile: SurfaceProfile;
   selectSizeOptions: string[];
   selectFacingOptions: string[];
@@ -141,6 +147,34 @@ export type WooPullFeedFamily = {
   _ccpatio_documents_json: string;
   variations: WooPullFeedFamilyVariation[];
 };
+
+/**
+ * Resolve family-level Woo product description for the pull-feed importer.
+ * Precedence (first non-empty wins):
+ * 1. Seed listing `marketing_description` (anchor / first child)
+ * 2. Any other child listing marketing description
+ * 3. Seed ProductSSOT `description` (finished_goods_catalog fallback)
+ *
+ * Item-level `flatSkus[].description` remains authoritative for per-SKU rows;
+ * this only feeds the parent Variable/Simple product body.
+ */
+export function resolveFamilyDescription(input: {
+  seedMarketingDescription?: string | null;
+  childMarketingDescriptions?: Array<string | null | undefined>;
+  seedProductDescription?: string | null;
+}): string | null {
+  const candidates: Array<string | null | undefined> = [
+    input.seedMarketingDescription,
+    ...(input.childMarketingDescriptions ?? []),
+    input.seedProductDescription,
+  ];
+  for (const raw of candidates) {
+    if (typeof raw !== "string") continue;
+    const trimmed = raw.replace(/\s+/g, " ").trim();
+    if (trimmed) return trimmed;
+  }
+  return null;
+}
 
 export type WooPullFeedBundle = {
   generatedAt: string;
@@ -614,11 +648,20 @@ export async function buildWooPullFeedBundle(
           .find((t) => normalizeOptionalSubheaderText(t) != null) ??
         null,
     );
+    const childMarketingDescriptions = card.children.map(
+      (ch) => listings.find((l) => l.globalSku === ch.globalSku)?.marketingDescription,
+    );
+    const familyDescription = resolveFamilyDescription({
+      seedMarketingDescription: seedListing?.marketingDescription,
+      childMarketingDescriptions,
+      seedProductDescription: seed?.description ?? null,
+    });
     return {
       type: isVariable ? "variable" : "simple",
       familyKey: card.familyKey,
       familyTitle: card.familyTitle,
       parentSku: wooParentContainerSku(anchorSku, isVariable),
+      description: familyDescription,
       surfaceProfile,
       selectSizeOptions: axes.selectSizeOptions,
       selectFacingOptions: axes.selectFacingOptions,

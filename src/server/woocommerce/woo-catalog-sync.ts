@@ -241,6 +241,11 @@ export type HubParentInput = {
   /** Parent-level native WebGL model URLs. Never sent in images[]. */
   model3dGlbUrl?: string | null;
   model3dUsdzUrl?: string | null;
+  /**
+   * Optional Hub override for Yardi `_w3d_enabled`. When null/omitted, surgical
+   * push preserves existing Woo meta (never sends blank `""`).
+   */
+  w3dEnabled?: string | boolean | number | null;
   addonPrices?: Partial<Record<AcfAddonPriceKey, string | number | null>>;
   optionBadges?: {
     fabrics24?: boolean;
@@ -304,6 +309,62 @@ export function resolveInherited3dUrl(
   parentUrl: string | null | undefined,
 ): string | null {
   return nonEmptyUrl(variationUrl) ?? nonEmptyUrl(parentUrl);
+}
+
+/**
+ * Non-destructive sale_price for REST PUT.
+ * Returns a money string only when Hub has a real sale price; otherwise null
+ * so the caller omits `sale_price` and Woo keeps any existing sale.
+ * Empty string / null / NaN never emit `""` (which clears Woo sales).
+ */
+export function buildNonDestructiveSalePrice(
+  value: string | number | null | undefined,
+): string | null {
+  if (value == null) return null;
+  if (typeof value === "string" && !value.trim()) return null;
+  const cleaned = String(value).replace(/[^0-9.-]+/g, "").trim();
+  if (!cleaned || cleaned === "-" || cleaned === "." || cleaned === "-.") return null;
+  const n = Number(cleaned);
+  if (!Number.isFinite(n) || n < 0) return null;
+  // Explicit 0 is a valid "on sale for free" edge — still a deliberate Hub value.
+  return n.toFixed(2);
+}
+
+/**
+ * Normalize `_w3d_enabled` for surgical meta.
+ * - Explicit Hub/boolean/string truthy → "1" / "0"
+ * - Null/empty/omitted → null (omit key; never send "" which wipes Yardi flag)
+ * - When Hub omits, optionally preserve a prior Woo meta value by re-emitting it
+ */
+export function resolveW3dEnabledMetaValue(input: {
+  hubValue?: string | boolean | number | null;
+  existingMeta?: Array<{ key: string; value: unknown }>;
+}): string | null {
+  const normalize = (raw: unknown): string | null => {
+    if (raw == null || raw === "") return null;
+    if (typeof raw === "boolean") return raw ? "1" : "0";
+    if (typeof raw === "number") {
+      if (!Number.isFinite(raw)) return null;
+      return raw === 0 ? "0" : "1";
+    }
+    if (typeof raw === "string") {
+      const t = raw.trim().toLowerCase();
+      if (!t) return null;
+      if (t === "0" || t === "false" || t === "no" || t === "off") return "0";
+      if (t === "1" || t === "true" || t === "yes" || t === "on") return "1";
+      // Preserve unknown non-empty plugin tokens as-is (non-destructive).
+      return raw.trim();
+    }
+    return null;
+  };
+
+  const fromHub = normalize(input.hubValue);
+  if (fromHub != null) return fromHub;
+
+  const existing = (input.existingMeta ?? []).find(
+    (m) => typeof m.key === "string" && m.key === "_w3d_enabled",
+  );
+  return existing ? normalize(existing.value) : null;
 }
 
 export function shippingClassFromWeightLb(weightLb: number | null | undefined): "parcel" | "freight-ltl" {
@@ -405,9 +466,16 @@ export function buildSurgicalWooPayload(
   });
 
   const includeCopy = options.includeCopy === true;
-  const meta_data: Array<{ key: string; value: string }> = [
-    { key: "_w3d_enabled", value: "" },
-  ];
+  const meta_data: Array<{ key: string; value: string }> = [];
+  // Never blank-wipe Yardi `_w3d_enabled` — omit when Hub has no deliberate value
+  // and Woo has none; re-emit existing Woo value when Hub omits.
+  const w3dEnabled = resolveW3dEnabledMetaValue({
+    hubValue: parent.w3dEnabled,
+    existingMeta: parent.existingMeta,
+  });
+  if (w3dEnabled != null) {
+    meta_data.push({ key: "_w3d_enabled", value: w3dEnabled });
+  }
   if (parent.surfaceProfile) {
     const filteredSwatches = filterSwatchesBySurfaceProfile(parent.surfaceProfile, {
       fabricJson: parent.fabricSwatchesJson ?? "[]",
@@ -592,7 +660,9 @@ export function buildSurgicalWooPayload(
     const seed = parent.variations[0];
     if (seed) {
       product.regular_price = moneyString(seed.regularPrice);
-      product.sale_price = moneyString(seed.salePrice);
+      // Non-destructive: omit sale_price when Hub has none so Woo sales survive.
+      const simpleSale = buildNonDestructiveSalePrice(seed.salePrice);
+      if (simpleSale != null) product.sale_price = simpleSale;
       if (seed.weightLb != null) {
         product.weight = convertWeightForStore(seed.weightLb, units);
       }
@@ -661,12 +731,13 @@ export function buildSurgicalWooPayload(
       const body: Record<string, unknown> = {
         sku: variation.sku,
         regular_price: moneyString(variation.regularPrice),
-        sale_price: moneyString(variation.salePrice),
         weight,
         shipping_class: shippingClassFromWeightLb(variation.weightLb),
         attributes: attrs,
         meta_data: varMeta,
       };
+      const varSale = buildNonDestructiveSalePrice(variation.salePrice);
+      if (varSale != null) body.sale_price = varSale;
       // Omit dimensions entirely when Hub has no dims — blank "" axes wipe Woo.
       if (dims) body.dimensions = dims;
       const existingVarId =

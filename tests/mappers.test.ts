@@ -137,8 +137,9 @@ describe("WooCommerce mapper", () => {
       type: "simple",
       sku: "FIN-OCN-SOF-96X38",
       regular_price: "4850.00",
-      description: "Luxury fully-welded outdoor sofa with wood-grain finish.",
-      short_description: "Ocean Sofa 96x38 | CC Patio",
+      // description ← marketing (commerce.description); short ← seoDescription
+      description: "Fully welded aluminum outdoor sofa",
+      short_description: "Luxury fully-welded outdoor sofa with wood-grain finish.",
       slug: "ocean-sofa-96x38",
       status: "publish",
       manage_stock: false,
@@ -150,6 +151,43 @@ describe("WooCommerce mapper", () => {
       ],
       meta_data: [{ key: "_ccpatio_global_sku", value: "FIN-OCN-SOF-96X38" }],
     });
+  });
+
+  it("does not invert description and short_description (marketing vs seo)", () => {
+    const result = mapFinishedGoodToWooCommerce({
+      ...OCEAN_SOFA_GRAPH.commerce,
+      description: "Marketing long body",
+      seoDescription: "SEO short blurb",
+      seoTitle: "Title Only | CC Patio",
+    });
+    expect(result.skip).toBe(false);
+    if (result.skip) return;
+    expect(result.payload.description).toBe("Marketing long body");
+    expect(result.payload.short_description).toBe("SEO short blurb");
+    expect(result.payload.short_description).not.toBe("Title Only | CC Patio");
+    expect(result.payload.description).not.toBe("SEO short blurb");
+  });
+
+  it("normalizes empty / whitespace / HTML-ish copy to empty strings", () => {
+    const empty = mapFinishedGoodToWooCommerce({
+      ...OCEAN_SOFA_GRAPH.commerce,
+      description: "   ",
+      seoDescription: "\n\t  ",
+    });
+    expect(empty.skip).toBe(false);
+    if (empty.skip) return;
+    expect(empty.payload.description).toBe("");
+    expect(empty.payload.short_description).toBe("");
+
+    const spaced = mapFinishedGoodToWooCommerce({
+      ...OCEAN_SOFA_GRAPH.commerce,
+      description: "  Line   one\n\ntwo  ",
+      seoDescription: "  short   blurb  ",
+    });
+    expect(spaced.skip).toBe(false);
+    if (spaced.skip) return;
+    expect(spaced.payload.description).toBe("Line one two");
+    expect(spaced.payload.short_description).toBe("short blurb");
   });
 
   it("skips when sync_to_woo is false", () => {
