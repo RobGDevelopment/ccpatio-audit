@@ -1,157 +1,86 @@
 {
-  "phase_id": "ccpatio-launchpad-rbac",
+  "phase_id": "woo-hub-parity-audit-hardening",
   "base_ref": "HEAD",
-  "blast_radius": 22,
+  "blast_radius": 11,
   "counts": {
-    "files": 22,
-    "tracked": 15,
-    "untracked": 7,
-    "insertions": 878,
-    "deletions": 797
+    "files": 11,
+    "tracked": 9,
+    "untracked": 2,
+    "insertions": 129,
+    "deletions": 61
   },
   "files": [
     {
       "status": "??",
-      "path": "src/app/admin/sync-shipping/page.tsx",
+      "path": "src/lib/woo-hub-status-parity.ts",
       "insertions": 0,
       "deletions": 0
     },
     {
       "status": "??",
-      "path": "src/app/api/admin/shipping-plugin/route.ts",
-      "insertions": 0,
-      "deletions": 0
-    },
-    {
-      "status": "??",
-      "path": "src/components/LaunchpadUnauthorized.tsx",
-      "insertions": 0,
-      "deletions": 0
-    },
-    {
-      "status": "??",
-      "path": "src/lib/launchpad-rbac.ts",
-      "insertions": 0,
-      "deletions": 0
-    },
-    {
-      "status": "??",
-      "path": "src/server/launchpad/require-module.ts",
-      "insertions": 0,
-      "deletions": 0
-    },
-    {
-      "status": "??",
-      "path": "tests/ccpatio-launchpad-rbac.test.ts",
-      "insertions": 0,
-      "deletions": 0
-    },
-    {
-      "status": "??",
-      "path": "tests/e2e/ccpatio-launchpad-rbac.spec.ts",
+      "path": "tests/woo-hub-parity-hardening.test.ts",
       "insertions": 0,
       "deletions": 0
     },
     {
       "status": "M",
       "path": ".cursor/phase.lock",
-      "insertions": 23,
-      "deletions": 30
+      "insertions": 17,
+      "deletions": 26
     },
     {
       "status": "M",
-      "path": "BUILD_PLAN.md",
-      "insertions": 16,
-      "deletions": 13
+      "path": "src/server/ecommerce/ecommerce-32-finish-roster.ts",
+      "insertions": 7,
+      "deletions": 6
     },
     {
       "status": "M",
-      "path": "PROJECT_STATE.md",
-      "insertions": 1,
+      "path": "src/server/ecommerce/woo-row-discrepancy.ts",
+      "insertions": 17,
+      "deletions": 5
+    },
+    {
+      "status": "M",
+      "path": "src/server/ecommerce/woo-sku-matcher.ts",
+      "insertions": 15,
       "deletions": 1
     },
     {
       "status": "M",
-      "path": "docs/cad_3d_bom_build_plan.md",
-      "insertions": 7,
+      "path": "src/server/woocommerce/finish-keys.ts",
+      "insertions": 12,
       "deletions": 0
     },
     {
       "status": "M",
-      "path": "src/app/LandingRegisterForm.tsx",
-      "insertions": 117,
-      "deletions": 117
+      "path": "src/server/woocommerce/woo-catalog-sync.ts",
+      "insertions": 44,
+      "deletions": 17
     },
     {
       "status": "M",
-      "path": "src/app/admin/dictionary/page.tsx",
-      "insertions": 264,
-      "deletions": 262
-    },
-    {
-      "status": "M",
-      "path": "src/app/admin/logistics/page.tsx",
-      "insertions": 2,
-      "deletions": 0
-    },
-    {
-      "status": "M",
-      "path": "src/app/admin/raw-materials/page.tsx",
-      "insertions": 21,
-      "deletions": 19
-    },
-    {
-      "status": "M",
-      "path": "src/app/page.tsx",
-      "insertions": 157,
-      "deletions": 123
-    },
-    {
-      "status": "M",
-      "path": "src/app/register-actions.ts",
-      "insertions": 101,
-      "deletions": 100
-    },
-    {
-      "status": "M",
-      "path": "src/components/ExecutiveLaunchpad.tsx",
-      "insertions": 29,
-      "deletions": 50
-    },
-    {
-      "status": "M",
-      "path": "src/lib/launchpad-modules.ts",
-      "insertions": 24,
-      "deletions": 56
-    },
-    {
-      "status": "M",
-      "path": "src/proxy.ts",
-      "insertions": 95,
-      "deletions": 8
-    },
-    {
-      "status": "M",
-      "path": "tests/e2e/auth.spec.ts",
-      "insertions": 14,
-      "deletions": 16
-    },
-    {
-      "status": "M",
-      "path": "tests/e2e/helpers/god-mode-auth.ts",
+      "path": "tests/photo-picker-hub-woo-diff-and-sync-status.test.ts",
       "insertions": 7,
-      "deletions": 2
+      "deletions": 3
+    },
+    {
+      "status": "M",
+      "path": "tests/ultraleather-32-and-woo-var-parity.test.ts",
+      "insertions": 3,
+      "deletions": 3
+    },
+    {
+      "status": "M",
+      "path": "tests/woo-finish-keys.test.ts",
+      "insertions": 7,
+      "deletions": 0
     }
   ],
   "untracked": [
-    "src/app/admin/sync-shipping/page.tsx",
-    "src/app/api/admin/shipping-plugin/route.ts",
-    "src/components/LaunchpadUnauthorized.tsx",
-    "src/lib/launchpad-rbac.ts",
-    "src/server/launchpad/require-module.ts",
-    "tests/ccpatio-launchpad-rbac.test.ts",
-    "tests/e2e/ccpatio-launchpad-rbac.spec.ts"
+    "src/lib/woo-hub-status-parity.ts",
+    "tests/woo-hub-parity-hardening.test.ts"
   ],
-  "file_list_sha256": "2c2dce8cf247fd8339d35a1fda883122bc4189159320fd772e3a126426d397cc",
+  "file_list_sha256": "50149a201d07aec7feef1391ba571957d61212f482e4da7435a16e28bb68f413",
   "notes": ""
 }

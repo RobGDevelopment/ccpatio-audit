@@ -115,6 +115,13 @@ describe("finish keys (Phase B1 / pipe-hardening)", () => {
     expect(resolveFinishValueToSku("Ash (+$0.00)", "fabric")).toBe("FAB-ACT-ASH");
   });
 
+  it("bridges full STN-DKT-EDORA / STN-DKT-NILIUM (and Entzo/Edora spellings) to roster SKUs", () => {
+    expect(resolveFinishValueToSku("STN-DKT-EDORA", "dekton")).toBe("DKT-EDORA");
+    expect(resolveFinishValueToSku("STN-DKT-NILIUM", "dekton")).toBe("DKT-NILIUM");
+    expect(resolveFinishValueToSku("Entzo", "dekton")).toBe("DKT-EDORA");
+    expect(resolveFinishValueToSku("Edora", "dekton")).toBe("DKT-EDORA");
+  });
+
   it("honors display_key / display_value over raw key/value", () => {
     expect(
       metaKeyFromEntry({

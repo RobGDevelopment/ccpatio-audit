@@ -42,6 +42,12 @@ const GENERIC_NAME_BLOCKLIST = [
   /^side\s+table$/i,
   /^ottoman$/i,
   /^lounge\s+chair$/i,
+  /^sofa$/i,
+  /^loveseat$/i,
+  /^chaise$/i,
+  /^daybed$/i,
+  /^armchair$/i,
+  /^sectional$/i,
 ];
 
 export function normalizeMatchToken(value: string | null | undefined): string {
@@ -152,9 +158,17 @@ export function scoreWooCandidate(
   const candPiece = normalizeMatchToken(candidate.pieceType);
   if (hubPiece && candPiece && hubPiece === candPiece) score += 0.05;
 
-  const confidence = Math.min(1, Math.round(score * 1000) / 1000);
+  let confidence = Math.min(1, Math.round(score * 1000) / 1000);
   if (confidence < 0.8) {
     return { tier: 0, confidence, reason: "below_review_threshold", candidate: null };
+  }
+  // Guardrail: never auto-fill on substring/token name alone without dims.
+  // Exact name OR (collection + matching dims) required for ≥0.92 auto-apply.
+  const exactName = hubName === candName;
+  const hasCollection = Boolean(hubCol && candCol && hubCol === candCol);
+  const hasDims = dimsClose(hubL, candL) && dimsClose(hubD, candD);
+  if (confidence >= 0.92 && !exactName && !(hasCollection && hasDims)) {
+    confidence = 0.91;
   }
   return {
     tier: 5,

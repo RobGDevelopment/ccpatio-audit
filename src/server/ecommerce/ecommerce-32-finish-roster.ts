@@ -87,13 +87,14 @@ export const ECOMMERCE_32_FINISHES: readonly EcommerceFinishDefinition[] = [
   // ── Dekton (6) — DKT-* e-commerce SKUs ───────────────────────────────
   // Thickness-suffixed STN-DKT-*1.2 / *2.0 aliases match DKT-NILIUM so showroom
   // / order ingress can resolve slab SKUs back to the certified e-com finish.
-  { sku: "DKT-ALDEM", displayName: "Aldem", family: "dekton", category: "dekton", hex: "#8C867D", patternRepeatIn: null, wooMetaKey: "dekton", aliases: ["DEC-ALDEM", "D-ALDEM-1.2CM", "D-ALDEM-2CM", "STN-DKT-ALD", "STN-DKT-ALD1.2", "STN-DKT-ALD2.0"] },
+  { sku: "DKT-ALDEM", displayName: "Aldem", family: "dekton", category: "dekton", hex: "#8C867D", patternRepeatIn: null, wooMetaKey: "dekton", aliases: ["DEC-ALDEM", "D-ALDEM-1.2CM", "D-ALDEM-2CM", "STN-DKT-ALDEM", "STN-DKT-ALD", "STN-DKT-ALD1.2", "STN-DKT-ALD2.0"] },
   // Cosentino color is Entzo; keep SKU key DKT-EDORA for certified-roster continuity + bridge ENTZO aliases.
-  { sku: "DKT-EDORA", displayName: "Entzo", family: "dekton", category: "dekton", hex: "#5E5A56", patternRepeatIn: null, wooMetaKey: "dekton", aliases: ["DKT-ENTZO", "DEC-EDORA", "DEC-ENTZO", "D-EDORA-1.2CM", "D-EDORA-2CM", "D-ENTZO-1.2CM", "D-ENTZO-2CM", "STN-DKT-EDO", "STN-DKT-ENT", "STN-DKT-EDO1.2", "STN-DKT-EDO2.0", "STN-DKT-ENT1.2", "STN-DKT-ENT2.0"] },
-  { sku: "DKT-AURA", displayName: "Aura", family: "dekton", category: "dekton", hex: "#9A978F", patternRepeatIn: null, wooMetaKey: "dekton", aliases: ["DEC-AURA", "D-AURA-1.2CM", "D-AURA-2CM", "STN-DKT-AUR", "STN-DKT-AUR1.2", "STN-DKT-AUR2.0"] },
-  { sku: "DKT-LUMINA", displayName: "Lumina", family: "dekton", category: "dekton", hex: "#B8B4A8", patternRepeatIn: null, wooMetaKey: "dekton", aliases: ["DEC-LUMINA", "D-LUMINA-1.2CM", "D-LUMINA-2CM", "STN-DKT-LUM", "STN-DKT-LUM1.2", "STN-DKT-LUM2.0"] },
-  { sku: "DKT-NILIUM", displayName: "Nilium", family: "dekton", category: "dekton", hex: "#4A4D52", patternRepeatIn: null, wooMetaKey: "dekton", aliases: ["DEC-NILIUM", "D-NILIUM-1.2CM", "D-NILIUM-2CM", "STN-DKT-NIL1.2", "STN-DKT-NIL2.0", "STN-DKT-NIL"] },
-  { sku: "DKT-STRATO", displayName: "Strato", family: "dekton", category: "dekton", hex: "#7A7D7B", patternRepeatIn: null, wooMetaKey: "dekton", aliases: ["DEC-STRATO", "D-STRATO-1.2CM", "D-STRATO-2CM", "STN-DKT-STR", "STN-DKT-STR1.2", "STN-DKT-STR2.0"] },
+  // Full STN-DKT-EDORA / STN-DKT-ENTZO mirror dekton-master-map so ops remediations + order ingress stay aligned.
+  { sku: "DKT-EDORA", displayName: "Entzo", family: "dekton", category: "dekton", hex: "#5E5A56", patternRepeatIn: null, wooMetaKey: "dekton", aliases: ["DKT-ENTZO", "DEC-EDORA", "DEC-ENTZO", "D-EDORA-1.2CM", "D-EDORA-2CM", "D-ENTZO-1.2CM", "D-ENTZO-2CM", "STN-DKT-EDORA", "STN-DKT-ENTZO", "STN-DKT-EDO", "STN-DKT-ENT", "STN-DKT-EDO1.2", "STN-DKT-EDO2.0", "STN-DKT-ENT1.2", "STN-DKT-ENT2.0"] },
+  { sku: "DKT-AURA", displayName: "Aura", family: "dekton", category: "dekton", hex: "#9A978F", patternRepeatIn: null, wooMetaKey: "dekton", aliases: ["DEC-AURA", "D-AURA-1.2CM", "D-AURA-2CM", "STN-DKT-AURA", "STN-DKT-AUR", "STN-DKT-AUR1.2", "STN-DKT-AUR2.0"] },
+  { sku: "DKT-LUMINA", displayName: "Lumina", family: "dekton", category: "dekton", hex: "#B8B4A8", patternRepeatIn: null, wooMetaKey: "dekton", aliases: ["DEC-LUMINA", "D-LUMINA-1.2CM", "D-LUMINA-2CM", "STN-DKT-LUMINA", "STN-DKT-LUM", "STN-DKT-LUM1.2", "STN-DKT-LUM2.0"] },
+  { sku: "DKT-NILIUM", displayName: "Nilium", family: "dekton", category: "dekton", hex: "#4A4D52", patternRepeatIn: null, wooMetaKey: "dekton", aliases: ["DEC-NILIUM", "D-NILIUM-1.2CM", "D-NILIUM-2CM", "STN-DKT-NILIUM", "STN-DKT-NIL1.2", "STN-DKT-NIL2.0", "STN-DKT-NIL"] },
+  { sku: "DKT-STRATO", displayName: "Strato", family: "dekton", category: "dekton", hex: "#7A7D7B", patternRepeatIn: null, wooMetaKey: "dekton", aliases: ["DEC-STRATO", "D-STRATO-1.2CM", "D-STRATO-2CM", "STN-DKT-STRATO", "STN-DKT-STR", "STN-DKT-STR1.2", "STN-DKT-STR2.0"] },
 
   // ── Frame Powder Coat (6) — Aluminum frames only on storefront ───────
   // Canonical beige is PWD-LITE-BEIGE; PWD-BEIGE is retired into aliases (never a 7th active).

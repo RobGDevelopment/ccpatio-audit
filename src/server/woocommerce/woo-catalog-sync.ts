@@ -271,6 +271,31 @@ export function nonEmptyUrl(value: string | null | undefined): string | null {
 }
 
 /**
+ * Build Woo `dimensions` object for REST PUT.
+ * Omits blank axes entirely — never send `""` which would wipe a valid Woo dim
+ * when Hub has not yet populated length/width/height.
+ * Returns null when no axis has a value (caller must omit `dimensions` key).
+ */
+export function buildNonDestructiveWooDimensions(input: {
+  lengthIn?: number | null;
+  widthIn?: number | null;
+  heightIn?: number | null;
+  units: WooStoreUnits;
+}): { length?: string; width?: string; height?: string } | null {
+  const out: { length?: string; width?: string; height?: string } = {};
+  if (input.lengthIn != null && Number.isFinite(Number(input.lengthIn))) {
+    out.length = convertDimensionForStore(Number(input.lengthIn), input.units);
+  }
+  if (input.widthIn != null && Number.isFinite(Number(input.widthIn))) {
+    out.width = convertDimensionForStore(Number(input.widthIn), input.units);
+  }
+  if (input.heightIn != null && Number.isFinite(Number(input.heightIn))) {
+    out.height = convertDimensionForStore(Number(input.heightIn), input.units);
+  }
+  return out.length != null || out.width != null || out.height != null ? out : null;
+}
+
+/**
  * Resolve effective 3D URL for a variation: variation override wins, else parent.
  * Returns null when both are empty (caller must omit the meta key).
  */
@@ -531,6 +556,9 @@ export function buildSurgicalWooPayload(
     attributes,
     meta_data,
   };
+  // NEVER push categories — blank/unpopulated Hub category lists must not wipe
+  // valid WooCommerce category assignments managed by PrimeView / WP.
+  // (categories key intentionally omitted from surgical payload.)
   if (includeCopy) {
     product.short_description = parent.shortDescription ?? "";
     product.description = parent.description ?? "";
@@ -568,28 +596,26 @@ export function buildSurgicalWooPayload(
       if (seed.weightLb != null) {
         product.weight = convertWeightForStore(seed.weightLb, units);
       }
-      product.dimensions = {
-        length:
-          seed.lengthIn != null ? convertDimensionForStore(seed.lengthIn, units) : "",
-        width:
-          seed.widthIn != null ? convertDimensionForStore(seed.widthIn, units) : "",
-        height:
-          seed.heightIn != null ? convertDimensionForStore(seed.heightIn, units) : "",
-      };
+      // Non-destructive: omit blank axes so empty Hub dims never wipe Woo dims.
+      const simpleDims = buildNonDestructiveWooDimensions({
+        lengthIn: seed.lengthIn,
+        widthIn: seed.widthIn,
+        heightIn: seed.heightIn,
+        units,
+      });
+      if (simpleDims) product.dimensions = simpleDims;
       product.shipping_class = shippingClassFromWeightLb(seed.weightLb);
     }
   } else {
     for (const variation of parent.variations) {
       const weight =
         variation.weightLb != null ? convertWeightForStore(variation.weightLb, units) : "";
-      const dims = {
-        length:
-          variation.lengthIn != null ? convertDimensionForStore(variation.lengthIn, units) : "",
-        width:
-          variation.widthIn != null ? convertDimensionForStore(variation.widthIn, units) : "",
-        height:
-          variation.heightIn != null ? convertDimensionForStore(variation.heightIn, units) : "",
-      };
+      const dims = buildNonDestructiveWooDimensions({
+        lengthIn: variation.lengthIn,
+        widthIn: variation.widthIn,
+        heightIn: variation.heightIn,
+        units,
+      });
       const attrs: Array<Record<string, unknown>> = [];
       if (variation.sizeLabel) {
         attrs.push({
@@ -637,11 +663,12 @@ export function buildSurgicalWooPayload(
         regular_price: moneyString(variation.regularPrice),
         sale_price: moneyString(variation.salePrice),
         weight,
-        dimensions: dims,
         shipping_class: shippingClassFromWeightLb(variation.weightLb),
         attributes: attrs,
         meta_data: varMeta,
       };
+      // Omit dimensions entirely when Hub has no dims — blank "" axes wipe Woo.
+      if (dims) body.dimensions = dims;
       const existingVarId =
         variation.wooVariationId ??
         parent.existingVariationIdsBySku?.[variation.sku.trim().toUpperCase()] ??

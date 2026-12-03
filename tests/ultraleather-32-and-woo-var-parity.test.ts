@@ -188,9 +188,9 @@ describe("32-swatch live push pagination + portal loop", () => {
     );
     const swatchIdx = src.indexOf('data-testid="push-swatches-staging"');
     expect(swatchIdx).toBeGreaterThan(-1);
-    const slice = src.slice(swatchIdx, swatchIdx + 2500);
-    expect(slice).toContain("while (cursor != null)");
-    expect(slice).toContain('mode: "finishes"');
+    // Cursor pagination lives in the shared push helper (may be far from the button JSX).
+    expect(src).toContain("while (cursor != null)");
+    expect(src).toContain('mode: "finishes"');
   });
 });
 

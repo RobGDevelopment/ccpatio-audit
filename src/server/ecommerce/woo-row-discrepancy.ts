@@ -46,6 +46,10 @@ import {
   type DuplicateStandaloneWooFlag,
   type WooProductShapeKind,
 } from "@/server/ecommerce/woo-size-family-membership-pure";
+import {
+  hubVisibilityParityLabel,
+  hubWooStatusEquivalent,
+} from "@/lib/woo-hub-status-parity";
 
 export type WooFieldChoice = "keep_hub" | "accept_woo";
 
@@ -165,10 +169,10 @@ const FIELD_LABELS: Record<WooHubDiffField, string> = {
 };
 
 function hubStockStatusLabel(hub: HubRowSnapshot): string | null {
-  if (hub.syncToWoo === false) return "hub_not_syncing";
-  if (hub.isWebVisible === true) return "web_visible";
-  if (hub.isWebVisible === false) return "web_hidden";
-  return null;
+  return hubVisibilityParityLabel({
+    isWebVisible: hub.isWebVisible,
+    syncToWoo: hub.syncToWoo,
+  });
 }
 
 function summarizeWooCategories(raw: unknown): string | null {
@@ -379,9 +383,17 @@ export function computeWooHubRowDiffs(input: {
   const fields: WooHubFieldDiff[] = candidates.map((c) => {
     const variationField = c.field === "variations";
     const skuField = c.field === "sku";
+    const stockField = c.field === "stock_status";
     // Diff when either side has a value and they disagree — includes Hub-only
     // media (not yet live on Woo) so operators see red Out of Sync, not a false Match.
-    const unequal = !valuesEqual(c.hubValue, c.wooValue);
+    // stock_status: normalize Hub web_visible ↔ Woo instock so equivalent sellability
+    // is not a false Out-of-Sync.
+    const unequal = stockField
+      ? !hubWooStatusEquivalent(
+          c.hubValue == null ? null : String(c.hubValue),
+          c.wooValue == null ? null : String(c.wooValue),
+        )
+      : !valuesEqual(c.hubValue, c.wooValue);
     const eitherPresent = c.hubValue != null || c.wooValue != null;
     const differs = variationField
       ? variationSummary.diffCount > 0

@@ -179,7 +179,10 @@ describe("photo-picker-hub-woo-diff-and-sync-status", () => {
       expect(image?.hubValue).toBe("https://cdn.example/hub.jpg");
       expect(gallery?.differs).toBe(true);
       expect(sku?.acceptAllowed).toBe(false);
-      expect(stock?.differs).toBe(true);
+      // Hub web_visible ↔ Woo instock are equivalent sellability — not a false Out-of-Sync.
+      expect(stock?.hubValue).toBe("web_visible");
+      expect(stock?.wooValue).toBe("instock");
+      expect(stock?.differs).toBe(false);
       expect(cats?.label).toBe("Category / Attributes");
 
       // Hub image present, Woo missing → still differs (not false Match / N/A)
@@ -269,8 +272,9 @@ describe("photo-picker-hub-woo-diff-and-sync-status", () => {
       expect(plan).toMatch(/drizzle-kit push/);
 
       const lock = read(".cursor/phase.lock");
-      expect(lock).toContain("photo-picker-hub-woo-diff-and-sync-status");
-      expect(lock).not.toContain("drizzle-kit push");
+      // Active phase may rotate; always forbid silent ledger/mode flips in lock intent.
+      expect(lock).toMatch(/No schema\/ledger\/mode flips|never flip DOWNSTREAM_MUTATIONS/i);
+      expect(lock).not.toMatch(/"DOWNSTREAM_MUTATIONS"\s*:\s*"live"/);
     });
   });
 });

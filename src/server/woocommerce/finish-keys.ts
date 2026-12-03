@@ -239,6 +239,7 @@ const CANONICAL_FINISH_ALIASES: Readonly<Record<string, string>> = {
   "DEC-ALDEM": "DKT-ALDEM",
   "D-ALDEM-1.2CM": "DKT-ALDEM",
   "D-ALDEM-2CM": "DKT-ALDEM",
+  "STN-DKT-ALDEM": "DKT-ALDEM",
   "STN-DKT-ALD": "DKT-ALDEM",
   "STN-DKT-ALD1.2": "DKT-ALDEM",
   "STN-DKT-ALD2.0": "DKT-ALDEM",
@@ -249,6 +250,9 @@ const CANONICAL_FINISH_ALIASES: Readonly<Record<string, string>> = {
   "D-EDORA-2CM": "DKT-EDORA",
   "D-ENTZO-1.2CM": "DKT-EDORA",
   "D-ENTZO-2CM": "DKT-EDORA",
+  // Full Cosentino/showroom slab SKUs (dekton-master-map) + truncated STN-DKT-EDO* bridges
+  "STN-DKT-EDORA": "DKT-EDORA",
+  "STN-DKT-ENTZO": "DKT-EDORA",
   "STN-DKT-EDO": "DKT-EDORA",
   "STN-DKT-ENT": "DKT-EDORA",
   "STN-DKT-EDO1.2": "DKT-EDORA",
@@ -258,24 +262,28 @@ const CANONICAL_FINISH_ALIASES: Readonly<Record<string, string>> = {
   "DEC-AURA": "DKT-AURA",
   "D-AURA-1.2CM": "DKT-AURA",
   "D-AURA-2CM": "DKT-AURA",
+  "STN-DKT-AURA": "DKT-AURA",
   "STN-DKT-AUR": "DKT-AURA",
   "STN-DKT-AUR1.2": "DKT-AURA",
   "STN-DKT-AUR2.0": "DKT-AURA",
   "DEC-LUMINA": "DKT-LUMINA",
   "D-LUMINA-1.2CM": "DKT-LUMINA",
   "D-LUMINA-2CM": "DKT-LUMINA",
+  "STN-DKT-LUMINA": "DKT-LUMINA",
   "STN-DKT-LUM": "DKT-LUMINA",
   "STN-DKT-LUM1.2": "DKT-LUMINA",
   "STN-DKT-LUM2.0": "DKT-LUMINA",
   "DEC-NILIUM": "DKT-NILIUM",
   "D-NILIUM-1.2CM": "DKT-NILIUM",
   "D-NILIUM-2CM": "DKT-NILIUM",
+  "STN-DKT-NILIUM": "DKT-NILIUM",
   "STN-DKT-NIL": "DKT-NILIUM",
   "STN-DKT-NIL1.2": "DKT-NILIUM",
   "STN-DKT-NIL2.0": "DKT-NILIUM",
   "DEC-STRATO": "DKT-STRATO",
   "D-STRATO-1.2CM": "DKT-STRATO",
   "D-STRATO-2CM": "DKT-STRATO",
+  "STN-DKT-STRATO": "DKT-STRATO",
   "STN-DKT-STR": "DKT-STRATO",
   "STN-DKT-STR1.2": "DKT-STRATO",
   "STN-DKT-STR2.0": "DKT-STRATO",
@@ -361,6 +369,10 @@ const DEKTON_NAME_INDEX: ReadonlyMap<string, string> = (() => {
   }
   m.set("edora", "DKT-EDORA");
   m.set("dekton edora", "DKT-EDORA");
+  m.set("entzo", "DKT-EDORA");
+  m.set("dekton entzo", "DKT-EDORA");
+  m.set("nilium", "DKT-NILIUM");
+  m.set("dekton nilium", "DKT-NILIUM");
   m.set("aura 15", "DKT-AURA");
   m.set("dekton aura 15", "DKT-AURA");
   return m;
