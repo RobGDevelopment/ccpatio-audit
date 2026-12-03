@@ -3,6 +3,11 @@
  * Pure presentation + plain-English mapping (no DB I/O).
  */
 
+import {
+  classifyOrderOpsVisibility,
+  type OpsVisibilityFlag,
+} from "@/server/ecommerce/ops-triage-visibility";
+
 export type OrderLedgerLaneKey = "woo" | "hub" | "katana" | "qbo";
 
 export type OrderLedgerLaneTone = "ok" | "warn" | "error" | "neutral" | "staged";
@@ -36,6 +41,9 @@ export type OrderLedgerPipelineView = {
   /** Launch prep: TEST-SMOKE / DO NOT BUILD markers from Woo ingress audit. */
   isTestOrder?: boolean;
   testOrderBadge?: string | null;
+  /** False when triage / provisional / quarantine / penny drift remain open. */
+  verifiedComplete: boolean;
+  opsFlags: OpsVisibilityFlag[];
 };
 
 const LANE_LABELS: Record<OrderLedgerLaneKey, string> = {
@@ -89,6 +97,8 @@ export function plainEnglishLedgerStep(step: string | null | undefined): string 
   switch (step) {
     case "ledger_staged_for_qbo":
       return "Staged for QuickBooks (ledger_staged_for_qbo)";
+    case "ledger_triaged_for_qbo":
+      return "Parked in ledger_triage — QBO unresolved (ledger_triaged_for_qbo)";
     case "so_created":
       return "Sales order created in Katana";
     case "mo_created":
@@ -130,6 +140,12 @@ export function buildOrderLedgerPipelineView(input: {
   embedQuery?: string;
   isTestOrder?: boolean;
   testOrderBadge?: string | null;
+  /** Count of Make lines that resolved as provisional_shell. */
+  provisionalShellLines?: number | null;
+  /** Finish / recipe SKUs (e.g. RM-FAB-GENERIC) for provisional risk detection. */
+  finishSkus?: ReadonlyArray<string | null | undefined> | null;
+  /** Result of assertPennyExactOrderBalance — false when tax/shipping drift. */
+  pennyBalanceOk?: boolean | null;
 }): OrderLedgerPipelineView {
   const wooOrderId = String(input.wooOrderId);
   const correlationKey = (input.correlationKey ?? wooOrderId).trim() || wooOrderId;
@@ -144,6 +160,16 @@ export function buildOrderLedgerPipelineView(input: {
     sagaStatus === "SAGA_FAILED_REQUIRES_MANUAL_INTERVENTION" ||
     sagaStatus === "COMPENSATED";
   const held = quarantineId != null;
+  const ops = classifyOrderOpsVisibility({
+    sagaStatus,
+    currentStep,
+    quarantineId,
+    provisionalShellLines: input.provisionalShellLines,
+    finishSkus: input.finishSkus,
+    pennyBalanceOk: input.pennyBalanceOk,
+  });
+  const triaged = currentStep === "ledger_triaged_for_qbo";
+  const provisionalWarn = ops.flags.some((f) => f.code === "provisional_shell_mo");
 
   const wooLane: OrderLedgerLaneStatus = {
     key: "woo",
@@ -163,6 +189,9 @@ export function buildOrderLedgerPipelineView(input: {
     hubState = "Quarantined — replay from Sync & Health";
   } else if (failed) {
     hubTone = "error";
+  } else if (triaged) {
+    hubTone = "warn";
+    hubState = plainEnglishLedgerStep(currentStep);
   } else if (sagaStatus === "COMPLETED") {
     hubTone = currentStep === "ledger_staged_for_qbo" ? "staged" : "ok";
     if (currentStep === "ledger_staged_for_qbo") {
@@ -184,17 +213,29 @@ export function buildOrderLedgerPipelineView(input: {
     key: "katana",
     label: LANE_LABELS.katana,
     state:
-      input.katanaSoId != null
-        ? `SO ${input.katanaSoId}${katanaMoIds.length ? ` · MO ${katanaMoIds.join(", ")}` : ""}`
-        : sagaStatus === "IN_PROGRESS" || sagaStatus === "PENDING"
-          ? "Waiting for sales order"
-          : "No Katana sales order yet",
-    tone: input.katanaSoId != null ? "ok" : failed || held ? "warn" : "neutral",
+      provisionalWarn && input.katanaSoId != null
+        ? `SO ${input.katanaSoId}${katanaMoIds.length ? ` · MO ${katanaMoIds.join(", ")}` : ""} · PROVISIONAL SHELL`
+        : input.katanaSoId != null
+          ? `SO ${input.katanaSoId}${katanaMoIds.length ? ` · MO ${katanaMoIds.join(", ")}` : ""}`
+          : sagaStatus === "IN_PROGRESS" || sagaStatus === "PENDING"
+            ? "Waiting for sales order"
+            : "No Katana sales order yet",
+    tone:
+      provisionalWarn
+        ? "warn"
+        : input.katanaSoId != null
+          ? "ok"
+          : failed || held
+            ? "warn"
+            : "neutral",
   };
 
   let qboTone: OrderLedgerLaneTone = "neutral";
   let qboState: string;
-  if (currentStep === "ledger_staged_for_qbo") {
+  if (triaged) {
+    qboTone = "warn";
+    qboState = "Ledger triage open — QBO not verified";
+  } else if (currentStep === "ledger_staged_for_qbo") {
     qboTone = input.canPostToQbo ? "staged" : "staged";
     qboState = input.canPostToQbo
       ? "Staged — ready for live QBO post when enabled"
@@ -242,12 +283,21 @@ export function buildOrderLedgerPipelineView(input: {
   } else if (sagaStatus === "SAGA_FAILED_REQUIRES_MANUAL_INTERVENTION") {
     summary =
       "Saga failed and needs manual intervention. Do not delete the paid order — retry the ledger leg after fixing the root cause.";
+  } else if (triaged) {
+    summary =
+      "Hub saga may show COMPLETED but QBO is parked in ledger_triage — accounting is NOT verified until triage is resolved.";
+  } else if (provisionalWarn) {
+    summary =
+      "Provisional-shell MO detected (RM-FAB-GENERIC / RM-PWD-GENERIC). Complete Factory BOM before treating manufacturing as verified.";
   } else if (currentStep === "ledger_staged_for_qbo") {
     summary = input.canPostToQbo
       ? "Hub marked this order ledger_staged_for_qbo. Live QBO posting is allowed by current modes."
       : "Hub marked this order ledger_staged_for_qbo. Retries stay dry-run until WOO and QBO ledger modes are both live.";
-  } else if (sagaStatus === "COMPLETED") {
+  } else if (sagaStatus === "COMPLETED" && ops.verifiedComplete) {
     summary = "Path B saga completed across Hub → Katana → ledger.";
+  } else if (sagaStatus === "COMPLETED" && !ops.verifiedComplete) {
+    summary =
+      "Saga marked COMPLETED but open ops flags remain — do not treat as verified until triage/provisional/penny issues clear.";
   } else if (!sagaStatus) {
     summary = "Mirror exists but Path B saga has not started yet.";
   } else {
@@ -286,6 +336,8 @@ export function buildOrderLedgerPipelineView(input: {
     liveOrdersHref: `/embed/orders?${qs.toString()}`,
     isTestOrder,
     testOrderBadge,
+    verifiedComplete: isTestOrder ? false : ops.verifiedComplete,
+    opsFlags: ops.flags,
   };
 }
 
@@ -386,6 +438,39 @@ export function OrderLedgerStatusStrip({
       >
         {pipeline.summary}
       </p>
+      <p
+        data-testid="order-ledger-verified-complete"
+        data-verified-complete={pipeline.verifiedComplete ? "true" : "false"}
+        className={`mt-1 text-[11px] font-medium ${
+          pipeline.verifiedComplete ? "text-emerald-800" : "text-amber-950"
+        }`}
+      >
+        {pipeline.verifiedComplete
+          ? "Ops status: verified complete"
+          : "Ops status: NOT verified — open triage / provisional / quarantine flags"}
+      </p>
+      {pipeline.opsFlags.length > 0 ? (
+        <ul
+          data-testid="order-ledger-ops-flags"
+          className="mt-2 space-y-1"
+          aria-label="Open ops triage flags"
+        >
+          {pipeline.opsFlags.map((flag) => (
+            <li
+              key={flag.code}
+              data-testid={`order-ledger-ops-flag-${flag.code}`}
+              data-severity={flag.severity}
+              className={`rounded-lg px-2.5 py-1.5 text-[11px] ${
+                flag.severity === "error"
+                  ? "bg-rose-50 text-rose-900"
+                  : "bg-amber-50 text-amber-950"
+              }`}
+            >
+              {flag.message}
+            </li>
+          ))}
+        </ul>
+      ) : null}
       <p
         data-testid="order-ledger-retry-mode-detail"
         className="mt-1 text-[11px] text-slate-500"

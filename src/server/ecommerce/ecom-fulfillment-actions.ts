@@ -98,7 +98,7 @@ export type CarrierFlipPlan =
 export type PickupActionPlan =
   | {
       action: "recognize_and_deliver";
-      mode: "SCOTTSDALE_PICKUP";
+      mode: "SCOTTSDALE_PICKUP" | "FACTORY_WILL_CALL_PHOENIX";
       targetStage: "delivered";
       carrierModeForBuilder: FulfillmentCarrierMode;
     }
@@ -212,7 +212,8 @@ export function planMarkPickedUp(input: {
   }
   if (
     input.fulfillmentMode !== "SCOTTSDALE_PICKUP" &&
-    input.fulfillmentMode !== "SOLANA_BEACH_PICKUP"
+    input.fulfillmentMode !== "SOLANA_BEACH_PICKUP" &&
+    input.fulfillmentMode !== "FACTORY_WILL_CALL_PHOENIX"
   ) {
     return { action: "reject", reason: "not_pickup_mode" };
   }
@@ -243,11 +244,15 @@ export function planMarkPickedUp(input: {
       code: gate.code,
     };
   }
+  const pickupMode =
+    input.fulfillmentMode === "FACTORY_WILL_CALL_PHOENIX"
+      ? ("FACTORY_WILL_CALL_PHOENIX" as const)
+      : ("SCOTTSDALE_PICKUP" as const);
   return {
     action: "recognize_and_deliver",
-    mode: "SCOTTSDALE_PICKUP",
+    mode: pickupMode,
     targetStage: "delivered",
-    carrierModeForBuilder: carrierModeForRecognition("SCOTTSDALE_PICKUP"),
+    carrierModeForBuilder: carrierModeForRecognition(pickupMode),
   };
 }
 
@@ -526,7 +531,10 @@ export async function markEcommerceOrderPickedUp(input: {
       correlationKey: mirror.correlation_key,
       amounts: input.amounts,
       carrierMode: plan.carrierModeForBuilder,
-      note: `WOO-${wooOrderId} Scottsdale pickup ASC 606 recognition`,
+      note:
+        plan.mode === "FACTORY_WILL_CALL_PHOENIX"
+          ? `WOO-${wooOrderId} Phoenix Factory Will Call ASC 606 recognition`
+          : `WOO-${wooOrderId} Scottsdale pickup ASC 606 recognition`,
       deps,
     });
   }

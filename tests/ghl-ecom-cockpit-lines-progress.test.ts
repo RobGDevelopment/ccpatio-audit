@@ -137,11 +137,17 @@ describe("fulfillment + SLA + CRM badges", () => {
     expect(buildCockpitFulfillmentBadge("SOLANA_BEACH_PICKUP").kind).toBe(
       "solana_beach_pickup",
     );
+    expect(buildCockpitFulfillmentBadge("FACTORY_WILL_CALL_PHOENIX").kind).toBe(
+      "factory_will_call_phoenix",
+    );
     expect(buildCockpitFulfillmentBadge("SCOTTSDALE_PICKUP").label).toBe(
       "Scottsdale Pickup",
     );
     expect(buildCockpitFulfillmentBadge("SOLANA_BEACH_PICKUP").label).toBe(
       "Solana Beach Pickup",
+    );
+    expect(buildCockpitFulfillmentBadge("FACTORY_WILL_CALL_PHOENIX").label).toMatch(
+      /Will Call/i,
     );
   });
 

@@ -44,7 +44,9 @@ export function cockpitFulfillmentActions(input: {
     : null;
   const stage = isEcommerceStage(input.ecommerceStage) ? input.ecommerceStage : null;
   const canMarkPickedUp =
-    (mode === "SCOTTSDALE_PICKUP" || mode === "SOLANA_BEACH_PICKUP") &&
+    (mode === "SCOTTSDALE_PICKUP" ||
+      mode === "SOLANA_BEACH_PICKUP" ||
+      mode === "FACTORY_WILL_CALL_PHOENIX") &&
     stage != null &&
     stage !== "delivered";
   const canFlipCarrierMode =
@@ -102,7 +104,12 @@ export type CockpitMoStepper = {
 export type CockpitFulfillmentBadge = {
   mode: EcomFulfillmentMode;
   label: string;
-  kind: "fedex_ltl" | "factory_delivery" | "scottsdale_pickup" | "solana_beach_pickup";
+  kind:
+    | "fedex_ltl"
+    | "factory_delivery"
+    | "scottsdale_pickup"
+    | "solana_beach_pickup"
+    | "factory_will_call_phoenix";
   dispatchHint: string;
 };
 
@@ -273,6 +280,13 @@ export function buildCockpitFulfillmentBadge(
         label: fulfillmentModeLabel(resolved),
         kind: "solana_beach_pickup",
         dispatchHint: "Customer pickup — Solana Beach (separate books)",
+      };
+    case "FACTORY_WILL_CALL_PHOENIX":
+      return {
+        mode: resolved,
+        label: fulfillmentModeLabel(resolved),
+        kind: "factory_will_call_phoenix",
+        dispatchHint: "Customer will-call — Phoenix factory dock (85043)",
       };
   }
 }

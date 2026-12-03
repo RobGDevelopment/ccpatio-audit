@@ -29,6 +29,13 @@ type QuoteResponse = {
     totalWeightLbs: number;
     usedFallbackDims?: boolean;
   };
+  integrity?: {
+    dimsVerified?: boolean;
+    ltlRateVerified?: boolean;
+    quoteVerified?: boolean;
+    reasons?: string[];
+  };
+  fallbackReason?: string | null;
   rates?: QuoteRate[];
   error?: string;
 };
@@ -798,6 +805,20 @@ export default function ShippingTaxjarConsole({
                 >
                   Missing freight dims — category fallback used. This is NOT a $0 freight quote;
                   fix Build/Crate dims in Catalog before trusting live rates.
+                </span>
+              ) : null}
+              {result.integrity && result.integrity.quoteVerified === false ? (
+                <span
+                  className="rounded border border-amber-300 bg-amber-50 px-2 py-0.5 text-amber-950"
+                  data-testid={`${testIdPrefix}-unverified-quote-warning`}
+                >
+                  UNVERIFIED LTL estimate
+                  {result.fallbackReason
+                    ? ` — ${result.fallbackReason}`
+                    : result.integrity.reasons?.length
+                      ? ` — ${result.integrity.reasons.join(", ")}`
+                      : ""}
+                  . Do not treat as a verified live FedEx rate.
                 </span>
               ) : null}
             </div>

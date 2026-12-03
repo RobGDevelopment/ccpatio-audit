@@ -80,6 +80,7 @@ const STAGE_LABELS: Record<EcommerceStage, string> = {
 const FULFILLMENT_LABELS: Record<EcomFulfillmentMode, string> = {
   SCOTTSDALE_PICKUP: "Scottsdale Pickup",
   SOLANA_BEACH_PICKUP: "Solana Beach Pickup",
+  FACTORY_WILL_CALL_PHOENIX: "Will Call — Factory Phoenix",
   FEDEX_LTL: "FedEx LTL",
   FACTORY_DELIVERY_TEAM: "Factory Delivery Team",
 };

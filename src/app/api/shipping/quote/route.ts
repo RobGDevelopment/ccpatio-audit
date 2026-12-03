@@ -13,6 +13,9 @@
  * When live FedEx fails, the JSON includes a non-secret `fallbackReason` (and the
  * LTL rate `meta.fallbackReason`) so operators can tell OAuth (`invalid_client`),
  * account linkage (`NOT.AUTHORIZED.ERROR`), or payload/endpoint issues apart.
+ *
+ * Catch-all forceFallback + missing/category dims always set `integrity.quoteVerified=false`
+ * and mark the LTL rate label/meta as unverified — never silently “live verified.”
  */
 import { NextResponse } from "next/server";
 import {

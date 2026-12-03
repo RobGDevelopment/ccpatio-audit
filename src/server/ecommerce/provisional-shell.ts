@@ -1,10 +1,16 @@
 /**
  * Zero-quarantine provisional Katana shell helpers.
  * ONLY used when product_bom has 0 edges for a Make SKU.
+ *
+ * Ops must never treat a provisional-shell MO as a completed/verified recipe —
+ * see `buildProvisionalMoOpsWarning` + `classifyOrderOpsVisibility`.
  */
 
 export const PROVISIONAL_BOM_STATUS = "provisional_shell" as const;
 export const PROVISIONAL_RECIPE = ["RM-FAB-GENERIC", "RM-PWD-GENERIC"] as const;
+
+export const PROVISIONAL_MO_OPS_WARNING =
+  "PROVISIONAL SHELL MO — recipe uses RM-FAB-GENERIC / RM-PWD-GENERIC; complete Factory BOM before treating as verified.";
 
 export type ProvisionalShellSpec = {
   sku: string;
@@ -73,4 +79,29 @@ export function buildProvisionalBomEdges(parentSku: string): ProvisionalBomEdge[
     unit_of_measure: "ea",
     notes: "provisional_shell starter row",
   }));
+}
+
+/** Operator-facing warning when an MO / line still rides a provisional shell. */
+export function buildProvisionalMoOpsWarning(input: {
+  provisionalShell: boolean;
+  sku?: string | null;
+  fabricSku?: string | null;
+  powderSku?: string | null;
+}): {
+  code: "provisional_shell_mo";
+  severity: "warn";
+  message: string;
+} | null {
+  if (!input.provisionalShell) return null;
+  const parts = [
+    PROVISIONAL_MO_OPS_WARNING,
+    input.sku ? `sku=${input.sku}` : null,
+    `fabric=${input.fabricSku ?? "RM-FAB-GENERIC"}`,
+    `powder=${input.powderSku ?? "RM-PWD-GENERIC"}`,
+  ].filter(Boolean);
+  return {
+    code: "provisional_shell_mo",
+    severity: "warn",
+    message: parts.join(" | "),
+  };
 }

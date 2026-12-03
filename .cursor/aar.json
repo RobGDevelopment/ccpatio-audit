@@ -1,38 +1,38 @@
 {
-  "phase_id": "woo-hub-mapping-sync-pricing-hardening",
+  "phase_id": "go-live-willcall-freight-triage-hardening",
   "base_ref": "HEAD",
-  "blast_radius": 13,
+  "blast_radius": 21,
   "counts": {
-    "files": 13,
-    "tracked": 11,
+    "files": 21,
+    "tracked": 19,
     "untracked": 2,
-    "insertions": 273,
-    "deletions": 86
+    "insertions": 378,
+    "deletions": 57
   },
   "files": [
     {
       "status": "??",
-      "path": "src/server/ecommerce/woo-hub-comparison-fields-pure.ts",
+      "path": "src/server/ecommerce/ops-triage-visibility.ts",
       "insertions": 0,
       "deletions": 0
     },
     {
       "status": "??",
-      "path": "tests/woo-hub-mapping-sync-pricing-hardening.test.ts",
+      "path": "tests/go-live-willcall-freight-triage-hardening.test.ts",
       "insertions": 0,
       "deletions": 0
     },
     {
       "status": "M",
       "path": ".cursor/phase.lock",
-      "insertions": 17,
-      "deletions": 7
+      "insertions": 24,
+      "deletions": 21
     },
     {
       "status": "M",
       "path": "BUILD_PLAN.md",
-      "insertions": 15,
-      "deletions": 12
+      "insertions": 14,
+      "deletions": 18
     },
     {
       "status": "M",
@@ -42,57 +42,105 @@
     },
     {
       "status": "M",
-      "path": "src/app/embed/admin/master-catalog/ecommerce/Phase1PortalViews.tsx",
-      "insertions": 1,
-      "deletions": 1
-    },
-    {
-      "status": "M",
-      "path": "src/mappers/woocommerce.ts",
-      "insertions": 15,
-      "deletions": 2
-    },
-    {
-      "status": "M",
-      "path": "src/server/ecommerce/woo-pull-feed.ts",
-      "insertions": 43,
+      "path": "src/app/api/shipping/quote/route.ts",
+      "insertions": 3,
       "deletions": 0
     },
     {
       "status": "M",
-      "path": "src/server/ecommerce/woo-row-discrepancy.ts",
-      "insertions": 6,
-      "deletions": 54
-    },
-    {
-      "status": "M",
-      "path": "src/server/ecommerce/woo-store-provisioner.ts",
-      "insertions": 56,
+      "path": "src/app/embed/orders/LiveOrdersCockpit.tsx",
+      "insertions": 2,
       "deletions": 0
     },
     {
       "status": "M",
-      "path": "src/server/woocommerce/woo-catalog-sync.ts",
-      "insertions": 76,
+      "path": "src/app/embed/orders/OrderLedgerStatusStrip.tsx",
+      "insertions": 93,
+      "deletions": 8
+    },
+    {
+      "status": "M",
+      "path": "src/components/shipping/ShippingTaxjarConsole.tsx",
+      "insertions": 21,
+      "deletions": 0
+    },
+    {
+      "status": "M",
+      "path": "src/server/ecommerce/ecom-fulfillment-actions.ts",
+      "insertions": 13,
       "deletions": 5
     },
     {
       "status": "M",
-      "path": "tests/ghl-inventory-and-woo-sync.test.ts",
-      "insertions": 3,
+      "path": "src/server/ecommerce/ecom-order-stage.ts",
+      "insertions": 2,
+      "deletions": 0
+    },
+    {
+      "status": "M",
+      "path": "src/server/ecommerce/live-orders-cockpit.ts",
+      "insertions": 16,
       "deletions": 2
     },
     {
       "status": "M",
-      "path": "tests/mappers.test.ts",
-      "insertions": 40,
-      "deletions": 2
+      "path": "src/server/ecommerce/live-orders-lookup.ts",
+      "insertions": 1,
+      "deletions": 0
+    },
+    {
+      "status": "M",
+      "path": "src/server/ecommerce/provisional-shell.ts",
+      "insertions": 31,
+      "deletions": 0
+    },
+    {
+      "status": "M",
+      "path": "src/server/ghl/ecom-order-upsert.ts",
+      "insertions": 20,
+      "deletions": 0
+    },
+    {
+      "status": "M",
+      "path": "src/server/shipping/woo-checkout-quote.ts",
+      "insertions": 75,
+      "deletions": 1
+    },
+    {
+      "status": "M",
+      "path": "src/server/woocommerce/taxjar-passthrough.ts",
+      "insertions": 19,
+      "deletions": 0
+    },
+    {
+      "status": "M",
+      "path": "tests/ghl-ecom-cockpit-lines-progress.test.ts",
+      "insertions": 6,
+      "deletions": 0
+    },
+    {
+      "status": "M",
+      "path": "tests/ghl-ecom-fulfillment-pickup-gaap.test.ts",
+      "insertions": 20,
+      "deletions": 0
+    },
+    {
+      "status": "M",
+      "path": "tests/ghl-ecom-woo-ghl-upsert.test.ts",
+      "insertions": 13,
+      "deletions": 1
+    },
+    {
+      "status": "M",
+      "path": "tests/woo-shipping-bridge-and-taxjar.test.ts",
+      "insertions": 4,
+      "deletions": 0
     }
   ],
   "untracked": [
-    "src/server/ecommerce/woo-hub-comparison-fields-pure.ts",
-    "tests/woo-hub-mapping-sync-pricing-hardening.test.ts"
+    "src/server/ecommerce/ops-triage-visibility.ts",
+    "tests/go-live-willcall-freight-triage-hardening.test.ts"
   ],
-  "file_list_sha256": "4df359b4351c3eca8a49073889f2d9b208b19dc75f4e8ec97a606bab3a52e044",
+  "file_list_sha256": "62afa51e517f400be4b125b30b7d196ee7e7e612b32cf2744e5378dbb74bc874",
   "notes": ""
 }

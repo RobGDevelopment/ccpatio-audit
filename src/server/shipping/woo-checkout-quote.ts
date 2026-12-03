@@ -58,6 +58,9 @@ export const RATE_ID_PICKUP_SOLANA = "ccpatio_pickup_solana";
 
 export const RATE_LABEL_FEDEX_LTL =
   "FedEx LTL Curbside Freight (Residential & Liftgate Included)";
+/** Appended when dims/fallback make the LTL amount an estimate, not a verified live rate. */
+export const RATE_LABEL_FEDEX_LTL_UNVERIFIED_SUFFIX =
+  " — ESTIMATE (unverified dims / fallback)";
 export const RATE_LABEL_WILLCALL_FACTORY_PHOENIX =
   "Will Call — Factory Phoenix, Arizona (85043)";
 /** Historical label only — not returned by buildPickupRates after v1.6.0. */
@@ -378,6 +381,18 @@ export type ShippingRateOption = {
   meta: Record<string, string | number | boolean | null>;
 };
 
+/**
+ * Operator / checkout guard: never treat fallback or missing-dim LTL as a
+ * verified live carrier rate.
+ */
+export type FreightQuoteIntegrity = {
+  dimsVerified: boolean;
+  ltlRateVerified: boolean;
+  /** True only when catalog dims are complete AND FedEx live rating succeeded. */
+  quoteVerified: boolean;
+  reasons: string[];
+};
+
 export type ShippingQuoteResult = {
   ok: true;
   quoteId: string;
@@ -402,7 +417,49 @@ export type ShippingQuoteResult = {
   rates: ShippingRateOption[];
   /** Non-secret FedEx blocker when LTL used zone-matrix fallback. */
   fallbackReason?: string | null;
+  /** Explicit verified/unverified classification for fallback / missing dims. */
+  integrity: FreightQuoteIntegrity;
 };
+
+/** Pure classifier — unit-tested; no I/O. */
+export function classifyFreightQuoteIntegrity(input: {
+  usedFallbackDims: boolean;
+  rateSource: ShippingRateOption["rateSource"] | "emergency_fallback";
+  forceFallback?: boolean;
+  fallbackReason?: string | null;
+}): FreightQuoteIntegrity {
+  const reasons: string[] = [];
+  const dimsVerified = !input.usedFallbackDims;
+  if (!dimsVerified) {
+    reasons.push("missing_or_fallback_dims");
+  }
+  if (input.forceFallback) {
+    reasons.push("force_fallback");
+  }
+  const isLive = input.rateSource === "fedex_ltl_live";
+  const isFallbackMatrix = input.rateSource === "fallback_zone_matrix";
+  const isEmergency = input.rateSource === "emergency_fallback";
+  if (isFallbackMatrix) {
+    reasons.push("fallback_zone_matrix");
+  }
+  if (isEmergency) {
+    reasons.push("emergency_fallback");
+  }
+  if (input.fallbackReason?.trim()) {
+    reasons.push(`reason:${input.fallbackReason.trim()}`);
+  }
+  const ltlRateVerified = isLive && dimsVerified && !input.forceFallback;
+  const quoteVerified = ltlRateVerified;
+  if (!ltlRateVerified && isLive && !dimsVerified) {
+    reasons.push("live_rate_on_unverified_dims");
+  }
+  return {
+    dimsVerified,
+    ltlRateVerified,
+    quoteVerified,
+    reasons: [...new Set(reasons)],
+  };
+}
 
 export type CatalogDimRow = {
   globalSku: string;
@@ -1244,10 +1301,21 @@ export async function buildWooCheckoutQuote(
   void deps.allowSolanaBeachPickup;
   void deps.loadAllowSolanaBeachPickup;
 
+  const integrity = classifyFreightQuoteIntegrity({
+    usedFallbackDims,
+    rateSource: fedex.rateSource,
+    forceFallback: deps.forceFallback === true,
+    fallbackReason: fedex.fallbackReason,
+  });
+
+  const ltlLabel = integrity.quoteVerified
+    ? RATE_LABEL_FEDEX_LTL
+    : `${RATE_LABEL_FEDEX_LTL}${RATE_LABEL_FEDEX_LTL_UNVERIFIED_SUFFIX}`;
+
   const rates: ShippingRateOption[] = [
     {
       id: RATE_ID_FEDEX_LTL,
-      label: RATE_LABEL_FEDEX_LTL,
+      label: ltlLabel,
       cost: fedex.cost,
       taxable: true,
       rateSource: fedex.rateSource,
@@ -1257,6 +1325,11 @@ export async function buildWooCheckoutQuote(
         liftgate: true,
         palletCount: pallets.length,
         totalWeightLbs,
+        quoteVerified: integrity.quoteVerified,
+        dimsVerified: integrity.dimsVerified,
+        ltlRateVerified: integrity.ltlRateVerified,
+        unverified: !integrity.quoteVerified,
+        usedFallbackDims,
         ...(fedex.fallbackReason
           ? { fallbackReason: fedex.fallbackReason }
           : {}),
@@ -1286,6 +1359,7 @@ export async function buildWooCheckoutQuote(
       parcelItemCount,
     },
     rates,
+    integrity,
     ...(fedex.fallbackReason ? { fallbackReason: fedex.fallbackReason } : {}),
   };
 }

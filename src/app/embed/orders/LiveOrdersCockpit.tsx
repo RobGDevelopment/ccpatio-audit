@@ -21,6 +21,8 @@ function fulfillmentBadgeClass(kind: CockpitViewModel["fulfillment"]["kind"]): s
       return "bg-emerald-700 text-white";
     case "solana_beach_pickup":
       return "bg-teal-700 text-white";
+    case "factory_will_call_phoenix":
+      return "bg-amber-800 text-white";
   }
 }
 

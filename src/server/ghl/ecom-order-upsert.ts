@@ -29,6 +29,7 @@ import {
   RATE_ID_FEDEX_LTL,
   RATE_ID_PICKUP_SCOTTSDALE,
   RATE_ID_PICKUP_SOLANA,
+  RATE_ID_WILLCALL_FACTORY_PHOENIX,
 } from "@/server/shipping/woo-checkout-quote";
 import { extractWooLineSpecs } from "@/server/woocommerce/line-specs";
 import type { WooOrderWebhook } from "@/server/woocommerce/ingress.schema";
@@ -77,6 +78,7 @@ export const ONLINE_CHECKOUT_TAG = "Online Checkout Completed" as const;
 export const FULFILLMENT_MODE_TAGS: Record<EcomFulfillmentMode, string> = {
   SCOTTSDALE_PICKUP: "Scottsdale Pickup",
   SOLANA_BEACH_PICKUP: "Solana Beach Pickup",
+  FACTORY_WILL_CALL_PHOENIX: "Factory Will Call Phoenix",
   FEDEX_LTL: "FedEx LTL",
   FACTORY_DELIVERY_TEAM: "Factory Delivery",
 };
@@ -114,6 +116,16 @@ export function detectFulfillmentModeFromWoo(order: {
     if (hay.includes(RATE_ID_PICKUP_SCOTTSDALE) || hay.includes("scottsdale")) {
       return "SCOTTSDALE_PICKUP";
     }
+    // Must run before factory-delivery / FedEx heuristics — rate id contains "factory"
+    // but must never silently classify as FEDEX_LTL or FACTORY_DELIVERY_TEAM.
+    if (
+      hay.includes(RATE_ID_WILLCALL_FACTORY_PHOENIX) ||
+      hay.includes("willcall") ||
+      hay.includes("will call") ||
+      hay.includes("will_call")
+    ) {
+      return "FACTORY_WILL_CALL_PHOENIX";
+    }
     if (
       hay.includes("factory delivery") ||
       hay.includes("factory_delivery") ||
@@ -133,6 +145,14 @@ export function detectFulfillmentModeFromWoo(order: {
     if (key.includes("fulfillment") || key.includes("shipping") || key.includes("pickup")) {
       if (value.includes("solana")) return "SOLANA_BEACH_PICKUP";
       if (value.includes("scottsdale")) return "SCOTTSDALE_PICKUP";
+      if (
+        value.includes("willcall") ||
+        value.includes("will call") ||
+        value.includes("will_call") ||
+        value.includes("factory_phoenix")
+      ) {
+        return "FACTORY_WILL_CALL_PHOENIX";
+      }
       if (value.includes("factory")) return "FACTORY_DELIVERY_TEAM";
     }
   }

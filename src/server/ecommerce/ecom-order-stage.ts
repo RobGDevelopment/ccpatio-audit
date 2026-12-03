@@ -34,6 +34,8 @@ export const ECOMMERCE_STAGE_RANK: Record<EcommerceStage, number> = {
 export const ECOM_FULFILLMENT_MODES = [
   "SCOTTSDALE_PICKUP",
   "SOLANA_BEACH_PICKUP",
+  /** $0 Phoenix factory dock will-call (`ccpatio_willcall_factory_phoenix`). */
+  "FACTORY_WILL_CALL_PHOENIX",
   "FEDEX_LTL",
   "FACTORY_DELIVERY_TEAM",
 ] as const;

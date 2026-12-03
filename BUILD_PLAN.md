@@ -1,35 +1,31 @@
-# BUILD PLAN — woo-hub-mapping-sync-pricing-hardening
+# BUILD PLAN — go-live-willcall-freight-triage-hardening
 
 | Field | Value |
 | --- | --- |
-| Phase ID | `woo-hub-mapping-sync-pricing-hardening` |
-| Status | **CERTIFIED** — Mapper C copy, pull-feed family description, harvest `parseProducts`, non-destructive `_w3d_enabled`/`sale_price`, Ultraleather/Dekton verify |
-| Binding truth | `FINAL_INTEGRATION_ROADMAP.md` (supreme); `docs/MDM_MASTER_BLUEPRINT.md` where the roadmap is silent |
+| Phase ID | `go-live-willcall-freight-triage-hardening` |
+| Status | **CERTIFIED** |
+| Binding truth | `FINAL_INTEGRATION_ROADMAP.md` (supreme); `tmp/go-live-readiness-audit.md` for B1/B2/B4/B7 |
 | Stack ground truth | Next.js 16.3.2 · App Router · React 19.2.8 · Drizzle 0.45.2 · Supabase SSR · Inngest · Tailwind 4 (`PROJECT_STATE.md`) |
-| Prior phases | `woo-hub-full-field-matrix` CERTIFIED · `woo-hub-parity-audit-hardening` CERTIFIED · `woo-size-variation-grouping-and-parent-sync` CERTIFIED (Phase O) — do not rebuild |
-| Current phase.lock | `woo-hub-mapping-sync-pricing-hardening` — explicit `allowed_files` only; `base_ref` = `HEAD` |
-| Target test | `npx vitest run tests/mappers.test.ts tests/woo-hub-mapping-sync-pricing-hardening.test.ts tests/woo-hub-parity-hardening.test.ts tests/ghl-inventory-and-woo-sync.test.ts tests/resolve-inventory-media.test.ts tests/ultraleather-32-and-woo-var-parity.test.ts tests/woo-finish-keys.test.ts` |
-| Expected blast radius | 13 |
+| Prior phases | `woo-hub-mapping-sync-pricing-hardening` CERTIFIED · `woo-hub-full-field-matrix` CERTIFIED · `woo-size-variation-grouping-and-parent-sync` CERTIFIED (Phase O) — do not reopen |
+| Current phase.lock | `go-live-willcall-freight-triage-hardening` — explicit `allowed_files` only; `base_ref` = `HEAD` |
+| Target test | `npx vitest run tests/go-live-willcall-freight-triage-hardening.test.ts tests/ghl-ecom-woo-ghl-upsert.test.ts tests/ghl-ecom-fulfillment-pickup-gaap.test.ts tests/ghl-ecom-cockpit-lines-progress.test.ts tests/woo-shipping-bridge-and-taxjar.test.ts` |
+| Expected blast radius | 21 |
 
 ---
 
 ## Intent
 
-1. **Align MDM Mapper C** so Woo `description` ← marketing / `short_description` ← `seoDescription` (no inversion).
-2. **Wire pull-feed** `families[].description` via `resolveFamilyDescription` (PHP blank-only fill).
-3. **Complete harvest `parseProducts`** with description / images / price fields.
-4. **Non-destructive REST push** for `_w3d_enabled` and `sale_price` (omit blanks; preserve existing Woo).
-5. **Verify Ultraleather + Dekton** SSOT/swatch/pricing; update `tmp/woo-hub-full-field-matrix.md`.
-6. **Fix client bundle boundary** — Hub vs Woo field constants live in `woo-hub-comparison-fields-pure.ts` so portal clients never import DB/`next/headers`.
+1. **Will Call detection** — Map `ccpatio_willcall_factory_phoenix` to `FACTORY_WILL_CALL_PHOENIX` (not silent `FEDEX_LTL`); wire labels, tags, cockpit pickup actions, ASC 606 pickup plan.
+2. **Freight fallback guards** — Flag missing/fallback dims and zone-matrix / forceFallback rates as **unverified** so operators/checkout do not treat them as live verified LTL.
+3. **Provisional-MO & triage visibility** — Surface `ledger_triaged_for_qbo`, provisional generic RM shells, quarantine, and penny-balance mismatches so they cannot read as completed/verified.
 
 ---
 
 ## Guardrails
 
 - No `drizzle-kit push` / no destructive migrations
-- No silent flips of `DOWNSTREAM_MUTATIONS` / `WOO_LEDGER_MODE` / `QBO_LEDGER_MODE` / `CLOVER_LEDGER_MODE` / GHL e-com sync
-- Hub SSOT floors (`FIN-BRV-ARM-SOF-72X34`) unchanged unless operator explicitly Accepts Woo on price
-- CAD/3D/BOM remains a toggleable add-on
+- No silent flips of `DOWNSTREAM_MUTATIONS` / `ORDER_PIPELINE_MODE` / `*_LEDGER_MODE` / GHL e-com sync
+- `fulfillment_mode` remains TypeScript-enforced (migration 0069 — no SQL CHECK); additive enum value only
 
 ---
 
@@ -43,5 +39,5 @@ See `.cursor/phase.lock` `allowed_files`.
 
 1. `npx tsc --noEmit`
 2. Targeted Vitest (`target_test` above)
-3. `npm run qa:lifecycle` (build · schema-drift · DB proof · unit · e2e)
+3. `npm run qa:lifecycle` (when appropriate)
 4. `node .cursor/skills/qca/scripts/qca.mjs` → `CERTIFIED`

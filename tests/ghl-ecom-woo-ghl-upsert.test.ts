@@ -239,7 +239,7 @@ describe("opportunity title + deep link + fulfillment detect", () => {
     );
   });
 
-  it("detects Scottsdale / Solana / FedEx LTL / Factory Delivery", () => {
+  it("detects Scottsdale / Solana / FedEx LTL / Factory Delivery / Will Call Phoenix", () => {
     expect(
       detectFulfillmentModeFromWoo({
         shipping_lines: [{ method_id: "ccpatio_pickup_scottsdale" }],
@@ -261,12 +261,24 @@ describe("opportunity title + deep link + fulfillment detect", () => {
       }),
     ).toBe("FACTORY_DELIVERY_TEAM");
     expect(
+      detectFulfillmentModeFromWoo({
+        shipping_lines: [{ method_id: "ccpatio_willcall_factory_phoenix" }],
+      }),
+    ).toBe("FACTORY_WILL_CALL_PHOENIX");
+    expect(
       planContactTagsToAppend({
         existingTags: [],
         fulfillmentMode: "FACTORY_DELIVERY_TEAM",
         isRepeatBuyer: false,
       }),
     ).toContain("Factory Delivery");
+    expect(
+      planContactTagsToAppend({
+        existingTags: [],
+        fulfillmentMode: "FACTORY_WILL_CALL_PHOENIX",
+        isRepeatBuyer: false,
+      }),
+    ).toContain("Factory Will Call Phoenix");
   });
 });
 

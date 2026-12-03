@@ -192,6 +192,25 @@ export function assertPennyExactOrderBalance(t: TaxJarOrderTelemetry): {
 }
 
 /**
+ * Operator-facing message when penny balance fails — never silent.
+ * Ingress still enqueues (fail-open for manufacturing), but ops visibility
+ * must surface the drift via `classifyOrderOpsVisibility({ pennyBalanceOk: false })`.
+ */
+export function formatPennyBalanceOpsWarning(balance: {
+  ok: boolean;
+  expectedTotal: number;
+  actualTotal: number;
+  delta: number;
+}): { code: "penny_balance_mismatch"; severity: "warn"; message: string } | null {
+  if (balance.ok) return null;
+  return {
+    code: "penny_balance_mismatch",
+    severity: "warn",
+    message: `Penny-balance mismatch · expected $${balance.expectedTotal.toFixed(2)} vs actual $${balance.actualTotal.toFixed(2)} (Δ $${balance.delta.toFixed(2)}) — do not treat ledger amounts as verified.`,
+  };
+}
+
+/**
  * QBO Invoice / SalesReceipt tax block — Never let QBO recalculate.
  * Uses TaxJar's exact cart_tax + shipping_tax as a single TxnTaxDetail total.
  */

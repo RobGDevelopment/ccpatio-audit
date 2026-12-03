@@ -215,6 +215,10 @@ describe("woo-shipping-bridge-and-taxjar · pallet math + quote", () => {
 
     expect(quote.ok).toBe(true);
     expect(quote.originZip).toBe("85043");
+    expect(quote.integrity.quoteVerified).toBe(false);
+    expect(quote.integrity.reasons).toEqual(
+      expect.arrayContaining(["force_fallback", "fallback_zone_matrix"]),
+    );
     expect(quote.palletSummary.palletCount).toBeGreaterThanOrEqual(1);
     expect(quote.rates.map((r) => r.id)).toEqual([
       RATE_ID_FEDEX_LTL,

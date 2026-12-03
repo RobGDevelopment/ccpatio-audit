@@ -131,6 +131,20 @@ describe("planMarkPickedUp", () => {
     expect(plan.code).toBe("SOLANA_BEACH_EXCLUDED");
   });
 
+  it("plans Phoenix Factory Will Call JE path to delivered", () => {
+    const plan = planMarkPickedUp({
+      fulfillmentMode: "FACTORY_WILL_CALL_PHOENIX",
+      ecommerceStage: "qc_ready",
+      actor: ACTOR,
+    });
+    expect(plan).toEqual({
+      action: "recognize_and_deliver",
+      mode: "FACTORY_WILL_CALL_PHOENIX",
+      targetStage: "delivered",
+      carrierModeForBuilder: "FEDEX_LTL",
+    });
+  });
+
   it("requires confirm + embed actor", () => {
     expect(
       planMarkPickedUp({
@@ -511,6 +525,12 @@ describe("cockpit action flags + source guards", () => {
     expect(
       cockpitFulfillmentActions({
         fulfillmentMode: "SCOTTSDALE_PICKUP",
+        ecommerceStage: "qc_ready",
+      }).canMarkPickedUp,
+    ).toBe(true);
+    expect(
+      cockpitFulfillmentActions({
+        fulfillmentMode: "FACTORY_WILL_CALL_PHOENIX",
         ecommerceStage: "qc_ready",
       }).canMarkPickedUp,
     ).toBe(true);
