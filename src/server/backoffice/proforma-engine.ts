@@ -2,9 +2,11 @@ import {
   DEFAULT_PROFORMA_ASSUMPTIONS,
   MONTH_LABELS,
   type AccountLineItem,
+  type BurnDirection,
   type BurnRateSnapshot,
   type CogsCategoryKey,
   type DataQualityNote,
+  type ForensicFlag,
   type MonthIndex,
   type MonthlyActual,
   type OpexCategoryKey,
@@ -44,6 +46,7 @@ function emptyOpex(): Record<OpexCategoryKey, number> {
     marketing_ads: 0,
     software_integrations: 0,
     ga: 0,
+    travel_auto: 0,
     other: 0,
   };
 }
@@ -77,19 +80,31 @@ export function classifyCogs(accountName: string): CogsCategoryKey {
 
 export function classifyOpex(accountName: string): OpexCategoryKey {
   const n = accountName.toLowerCase();
-  if (/payroll|salary|wage|benefit|401|health|insurance.?employee|payroll tax/.test(n)) {
+  if (/airfare|car rental|transportation|travel|mileage|uber|lyft|parking/.test(n)) {
+    return "travel_auto";
+  }
+  if (/payroll|salary|salaries|wage|benefit|401|health|insurance.?employee|payroll tax|fica|futa|suta/.test(n)) {
     return "payroll_benefits";
   }
-  if (/rent|lease|occupancy|utilities|factory|showroom.?rent|property/.test(n)) {
+  // Occupancy / facility — exclude travel "rental" already handled above
+  if (
+    /rent|lease|occupancy|utilities|factory|showroom.?rent|property tax|aps\b|city of phoenix|pest control/.test(
+      n,
+    )
+  ) {
     return "occupancy";
   }
-  if (/marketing|advertis|ads|meta|google.?ads|promo|brand/.test(n)) {
+  if (
+    /marketing|advertis|ads|meta|facebook|instagram|google|linkedin|promo|brand|primeview|dragonfly|exhibition|conference|truck wrap|upwork|itrade/.test(
+      n,
+    )
+  ) {
     return "marketing_ads";
   }
   if (/software|saas|subscription|integration|quickbooks|katana|shopify|hosting|aws|cloud/.test(n)) {
     return "software_integrations";
   }
-  if (/legal|accounting|office|g.?&.?a|admin|insurance|bank|professional/.test(n)) {
+  if (/legal|accounting|office|g.?&.?a|admin|insurance|bank charge|professional|tax preparation|depreciation|merchant fee/.test(n)) {
     return "ga";
   }
   return "other";
@@ -113,6 +128,71 @@ function avg(nums: number[]): number {
   return nums.reduce((a, b) => a + b, 0) / nums.length;
 }
 
+export function burnDirection(signed: number): BurnDirection {
+  return signed < 0 ? "BURN" : "CASH_GEN";
+}
+
+export function monthHasActivity(m: MonthlyActual): boolean {
+  return (
+    m.totalRevenue !== 0 ||
+    m.totalCogs !== 0 ||
+    m.totalOpex !== 0 ||
+    m.ebitda !== 0 ||
+    m.workingCapitalDelta !== 0 ||
+    m.cashBalance !== 0 ||
+    m.customerDepositLiability !== 0
+  );
+}
+
+/**
+ * Detect customer-deposit / unearned-revenue accounts for ASC 606 exclusion.
+ */
+export function isCustomerDepositAccount(name: string): boolean {
+  const n = name.toLowerCase();
+  return /customer.?deposit|unearned|deferred.?revenue|asc\s*606|liability.?deposit/.test(
+    n,
+  );
+}
+
+export function isUndepositedFundsAccount(name: string): boolean {
+  const n = name.toLowerCase();
+  return /undeposited|payments to deposit|gateway clearing|merchant clearing/.test(
+    n,
+  );
+}
+
+/**
+ * True bank cash only — never Undeposited Funds, never loans/LOC/credit cards.
+ * Prefer the Bank Accounts section; name heuristics are secondary.
+ */
+export function isBankCashAccount(accountName: string, group = ""): boolean {
+  if (isUndepositedFundsAccount(accountName) || isUndepositedFundsAccount(group)) {
+    return false;
+  }
+  const n = accountName.toLowerCase();
+  const g = group.toLowerCase();
+
+  if (
+    /loan|line of credit|credit card|payable|liability|webbank|debt|note payable|mortgage|draw/.test(
+      n,
+    )
+  ) {
+    return false;
+  }
+  if (/liabilit|credit card|long.?term|loan|payable|equity/.test(g)) {
+    return false;
+  }
+
+  // QBO "Bank Accounts" / "Bank" asset section
+  if (/\bbank accounts?\b|\bbanks?\b/.test(g) && !/liabilit/.test(g)) {
+    return true;
+  }
+
+  return /^(cash|petty cash)\b|cash on hand|checking|savings|money market|operating account/.test(
+    n,
+  );
+}
+
 export function buildEmptyMonth(
   year: number,
   month: MonthIndex,
@@ -133,6 +213,7 @@ export function buildEmptyMonth(
     ebitda: 0,
     netIncome: 0,
     workingCapitalDelta: 0,
+    grossMonthlyCashBurn: 0,
     operatingCashBurn: 0,
     customerDepositInflow: 0,
     netCashBurn: 0,
@@ -151,10 +232,12 @@ function finalizeMonth(m: MonthlyActual): MonthlyActual {
   const grossMarginPct = totalRevenue === 0 ? 0 : grossMargin / totalRevenue;
   const ebitda = grossMargin - totalOpex;
   const netIncome = m.netIncome !== 0 ? m.netIncome : ebitda;
-  // Operating cash burn: negative ebitda adjusted for WC; deposits excluded.
-  const operatingCashBurn = ebitda - m.workingCapitalDelta;
-  const netCashBurn = operatingCashBurn; // ASC 606 deposits already excluded
-  const freeCashFlow = operatingCashBurn;
+  const grossMonthlyCashBurn = totalCogs + totalOpex;
+  // Operating cash (ex-WC, ex-deposits) = EBITDA
+  const operatingCashBurn = ebitda;
+  // Total net cash incl. WC delta; ASC 606 deposits already excluded
+  const netCashBurn = ebitda - m.workingCapitalDelta;
+  const freeCashFlow = netCashBurn;
 
   return {
     ...m,
@@ -165,27 +248,11 @@ function finalizeMonth(m: MonthlyActual): MonthlyActual {
     grossMarginPct,
     ebitda,
     netIncome,
+    grossMonthlyCashBurn,
     operatingCashBurn,
     netCashBurn,
     freeCashFlow,
   };
-}
-
-/**
- * Detect customer-deposit / unearned-revenue accounts for ASC 606 exclusion.
- */
-export function isCustomerDepositAccount(name: string): boolean {
-  const n = name.toLowerCase();
-  return /customer.?deposit|unearned|deferred.?revenue|asc\s*606|liability.?deposit/.test(
-    n,
-  );
-}
-
-export function isUndepositedFundsAccount(name: string): boolean {
-  const n = name.toLowerCase();
-  return /undeposited|payments to deposit|gateway clearing|merchant clearing/.test(
-    n,
-  );
 }
 
 /**
@@ -221,21 +288,20 @@ export function aggregateMonthlyActuals(input: {
       const group = `${sectionHint} ${row.group} ${row.accountName}`.toLowerCase();
       if (/income|revenue|sales/.test(group) && !/cogs|cost of|expense/.test(group)) {
         const channel = classifyRevenueChannel(row.accountName);
-        // QBO income is usually positive; discounts may be negative
         month.revenueByChannel[channel] += raw;
         return;
       }
       if (/cogs|cost of goods|cost of sales|direct cost/.test(group)) {
-        month.cogsByCategory[classifyCogs(row.accountName)] += Math.abs(raw);
+        // Preserve sign so year-end reversals remain visible in category totals
+        month.cogsByCategory[classifyCogs(row.accountName)] += raw;
         return;
       }
       if (/expense|operating|payroll|rent|marketing|sg.?&.?a/.test(group)) {
-        month.opexByCategory[classifyOpex(row.accountName)] += Math.abs(raw);
+        month.opexByCategory[classifyOpex(row.accountName)] += raw;
         return;
       }
-      // Fallback: expense-like account names
       if (/expense|payroll|rent|wage|software|insurance|utilities/.test(row.accountName.toLowerCase())) {
-        month.opexByCategory[classifyOpex(row.accountName)] += Math.abs(raw);
+        month.opexByCategory[classifyOpex(row.accountName)] += raw;
       }
     });
   };
@@ -244,7 +310,7 @@ export function aggregateMonthlyActuals(input: {
     applyPlRow(row, row.group);
   }
 
-  // Balance sheet: cash + customer deposit liability ending balances
+  // Balance sheet: bank cash + customer deposit liability ending balances
   if (balanceSheet) {
     for (const row of balanceSheet.rows) {
       const name = row.accountName;
@@ -254,8 +320,7 @@ export function aggregateMonthlyActuals(input: {
         if (!month) return;
         const raw = Number(row.values[idx] ?? 0);
         if (!Number.isFinite(raw)) return;
-        if (/^cash\b|checking|savings|bank|money market/i.test(name) || /cash/i.test(row.group)) {
-          // Prefer the largest cash-like balance if multiple accounts accumulate
+        if (isBankCashAccount(name, row.group)) {
           month.cashBalance += raw;
         }
         if (isCustomerDepositAccount(name) || isCustomerDepositAccount(row.group)) {
@@ -275,7 +340,6 @@ export function aggregateMonthlyActuals(input: {
         const raw = Number(row.values[idx] ?? 0);
         if (!Number.isFinite(raw) || raw === 0) return;
         if (isCustomerDepositAccount(row.accountName) || isCustomerDepositAccount(row.group)) {
-          // Positive = deposit cash received (liability increase) — exclude from free cash
           month.customerDepositInflow += raw;
           return;
         }
@@ -305,43 +369,64 @@ export function aggregateMonthlyActuals(input: {
   );
 }
 
+export function latestCompletedMonth(
+  months: MonthlyActual[],
+  opts?: { asOf?: { year: number; month: MonthIndex } },
+): MonthlyActual | undefined {
+  const completed = months.filter((m) => !m.isProforma && monthHasActivity(m));
+  if (completed.length === 0) return undefined;
+  if (opts?.asOf) {
+    return (
+      completed.find(
+        (m) => m.year === opts.asOf!.year && m.month === opts.asOf!.month,
+      ) ?? completed[completed.length - 1]
+    );
+  }
+  return completed[completed.length - 1];
+}
+
 export function computeBurnRate(
   months: MonthlyActual[],
   opts?: { asOf?: { year: number; month: MonthIndex } },
 ): BurnRateSnapshot {
-  const completed = months.filter((m) => !m.isProforma);
-  let cursor = completed[completed.length - 1];
-  if (opts?.asOf) {
-    cursor =
-      completed.find(
-        (m) => m.year === opts.asOf!.year && m.month === opts.asOf!.month,
-      ) ?? cursor;
-  }
-  if (!cursor) {
-    return {
-      currentMonthNetBurn: 0,
-      trailing3MonthAvgBurn: 0,
-      trailing6MonthAvgBurn: 0,
-      grossCashBurn: 0,
-      cashOnHand: 0,
-      customerDepositLiability: 0,
-      monthsRunway: null,
-      depositExcludedFromFreeCash: true,
-    };
-  }
+  const empty: BurnRateSnapshot = {
+    asOfLabel: "n/a",
+    asOfYear: 0,
+    asOfMonth: 1,
+    grossMonthlyCashBurn: 0,
+    operatingCashBurnAbs: 0,
+    operatingCashBurnSigned: 0,
+    operatingDirection: "CASH_GEN",
+    totalNetCashBurnAbs: 0,
+    totalNetCashBurnSigned: 0,
+    burnDirection: "CASH_GEN",
+    trailing3MonthAvgBurn: 0,
+    trailing3MonthAvgBurnAbs: 0,
+    trailing3Direction: "CASH_GEN",
+    trailing6MonthAvgBurn: 0,
+    trailing6MonthAvgBurnAbs: 0,
+    trailing6Direction: "CASH_GEN",
+    currentMonthNetBurn: 0,
+    grossCashBurn: 0,
+    cashOnHand: 0,
+    customerDepositLiability: 0,
+    monthsRunway: null,
+    depositExcludedFromFreeCash: true,
+  };
 
-  const idx = completed.findIndex(
-    (m) => m.year === cursor!.year && m.month === cursor!.month,
+  const active = months.filter((m) => !m.isProforma && monthHasActivity(m));
+  const cursor = latestCompletedMonth(months, opts);
+  if (!cursor) return empty;
+
+  const idx = active.findIndex(
+    (m) => m.year === cursor.year && m.month === cursor.month,
   );
   const window = (n: number) =>
-    completed.slice(Math.max(0, idx - n + 1), idx + 1).map((m) => m.netCashBurn);
+    active.slice(Math.max(0, idx - n + 1), idx + 1).map((m) => m.netCashBurn);
 
-  const trailing3 = window(3);
-  const trailing6 = window(6);
-  const trailing3MonthAvgBurn = avg(trailing3);
-  const trailing6MonthAvgBurn = avg(trailing6);
+  const trailing3MonthAvgBurn = avg(window(3));
+  const trailing6MonthAvgBurn = avg(window(6));
 
-  // Burn for runway: use absolute average of negative net cash (burn); generation → null runway
   const burnForRunway =
     trailing3MonthAvgBurn < 0
       ? Math.abs(trailing3MonthAvgBurn)
@@ -353,16 +438,28 @@ export function computeBurnRate(
   const monthsRunway =
     burnForRunway > 0 ? Number((cashOnHand / burnForRunway).toFixed(2)) : null;
 
-  const grossCashBurn =
-    cursor.operatingCashBurn < 0
-      ? Math.abs(cursor.operatingCashBurn)
-      : Math.abs(Math.min(0, trailing3MonthAvgBurn));
+  const totalNetCashBurnSigned = cursor.netCashBurn;
+  const operatingCashBurnSigned = cursor.operatingCashBurn;
 
   return {
-    currentMonthNetBurn: cursor.netCashBurn,
+    asOfLabel: cursor.label,
+    asOfYear: cursor.year,
+    asOfMonth: cursor.month,
+    grossMonthlyCashBurn: cursor.grossMonthlyCashBurn,
+    operatingCashBurnAbs: Math.abs(operatingCashBurnSigned),
+    operatingCashBurnSigned,
+    operatingDirection: burnDirection(operatingCashBurnSigned),
+    totalNetCashBurnAbs: Math.abs(totalNetCashBurnSigned),
+    totalNetCashBurnSigned,
+    burnDirection: burnDirection(totalNetCashBurnSigned),
     trailing3MonthAvgBurn,
+    trailing3MonthAvgBurnAbs: Math.abs(trailing3MonthAvgBurn),
+    trailing3Direction: burnDirection(trailing3MonthAvgBurn),
     trailing6MonthAvgBurn,
-    grossCashBurn,
+    trailing6MonthAvgBurnAbs: Math.abs(trailing6MonthAvgBurn),
+    trailing6Direction: burnDirection(trailing6MonthAvgBurn),
+    currentMonthNetBurn: totalNetCashBurnSigned,
+    grossCashBurn: cursor.grossMonthlyCashBurn,
     cashOnHand,
     customerDepositLiability: cursor.customerDepositLiability,
     monthsRunway,
@@ -370,19 +467,103 @@ export function computeBurnRate(
   };
 }
 
+function blendMonths(a: MonthlyActual, b: MonthlyActual, year: number, month: MonthIndex): MonthlyActual {
+  const revenueByChannel = emptyRevenue();
+  (Object.keys(revenueByChannel) as RevenueChannelKey[]).forEach((k) => {
+    revenueByChannel[k] = (a.revenueByChannel[k] + b.revenueByChannel[k]) / 2;
+  });
+  const cogsByCategory = emptyCogs();
+  (Object.keys(cogsByCategory) as CogsCategoryKey[]).forEach((k) => {
+    cogsByCategory[k] = (a.cogsByCategory[k] + b.cogsByCategory[k]) / 2;
+  });
+  const opexByCategory = emptyOpex();
+  (Object.keys(opexByCategory) as OpexCategoryKey[]).forEach((k) => {
+    opexByCategory[k] = (a.opexByCategory[k] + b.opexByCategory[k]) / 2;
+  });
+  return finalizeMonth({
+    ...buildEmptyMonth(year, month),
+    revenueByChannel,
+    cogsByCategory,
+    opexByCategory,
+    workingCapitalDelta: (a.workingCapitalDelta + b.workingCapitalDelta) / 2,
+    cashBalance: (a.cashBalance + b.cashBalance) / 2,
+    customerDepositLiability:
+      (a.customerDepositLiability + b.customerDepositLiability) / 2,
+  });
+}
+
+function ttmMonthlyRunRate(history: MonthlyActual[], month: MonthIndex): MonthlyActual {
+  const active = history.filter((m) => !m.isProforma && monthHasActivity(m));
+  const last = active[active.length - 1];
+  const year = last?.year ?? new Date().getUTCFullYear();
+  if (active.length === 0) return buildEmptyMonth(year, month);
+
+  const slice = active.slice(-12);
+  const n = slice.length;
+  const revenueByChannel = emptyRevenue();
+  const cogsByCategory = emptyCogs();
+  const opexByCategory = emptyOpex();
+  for (const m of slice) {
+    (Object.keys(revenueByChannel) as RevenueChannelKey[]).forEach((k) => {
+      revenueByChannel[k] += m.revenueByChannel[k] / n;
+    });
+    (Object.keys(cogsByCategory) as CogsCategoryKey[]).forEach((k) => {
+      cogsByCategory[k] += m.cogsByCategory[k] / n;
+    });
+    (Object.keys(opexByCategory) as OpexCategoryKey[]).forEach((k) => {
+      opexByCategory[k] += m.opexByCategory[k] / n;
+    });
+  }
+  return finalizeMonth({
+    ...buildEmptyMonth(year, month),
+    revenueByChannel,
+    cogsByCategory,
+    opexByCategory,
+    workingCapitalDelta: avg(slice.map((m) => m.workingCapitalDelta)),
+    cashBalance: last?.cashBalance ?? 0,
+    customerDepositLiability: last?.customerDepositLiability ?? 0,
+  });
+}
+
+/**
+ * Resolve a seasonal baseline for proforma when the same month in the base year
+ * is empty/incomplete (e.g. Dec 2026 YTD → Dec 2027 must not be $0 × 1.12).
+ */
+export function resolveProformaBaseMonth(
+  month: MonthIndex,
+  baseYearMonths: MonthlyActual[],
+  historyMonths: MonthlyActual[],
+): MonthlyActual {
+  const direct = baseYearMonths.find((m) => m.month === month);
+  if (direct && monthHasActivity(direct)) return direct;
+
+  const priors = historyMonths
+    .filter((m) => m.month === month && !m.isProforma && monthHasActivity(m))
+    .sort((a, b) => b.year - a.year);
+
+  if (priors.length >= 2) {
+    return blendMonths(priors[0]!, priors[1]!, priors[0]!.year, month);
+  }
+  if (priors.length === 1) return priors[0]!;
+  return ttmMonthlyRunRate(historyMonths, month);
+}
+
 export function projectProformaYear(
   baseYearMonths: MonthlyActual[],
   targetYear: number,
   assumptions: ProformaAssumptions = DEFAULT_PROFORMA_ASSUMPTIONS,
+  historyMonths: MonthlyActual[] = baseYearMonths,
 ): MonthlyActual[] {
-  const baseByMonth = new Map(baseYearMonths.map((m) => [m.month, m]));
-  let cash = baseYearMonths[baseYearMonths.length - 1]?.cashBalance ?? 0;
-  let deposit = baseYearMonths[baseYearMonths.length - 1]?.customerDepositLiability ?? 0;
+  const lastActive =
+    latestCompletedMonth(historyMonths) ??
+    baseYearMonths.filter((m) => monthHasActivity(m)).at(-1);
+  let cash = lastActive?.cashBalance ?? 0;
+  let deposit = lastActive?.customerDepositLiability ?? 0;
 
   const out: MonthlyActual[] = [];
   for (let m = 1; m <= 12; m++) {
     const month = monthIndex(m);
-    const base = baseByMonth.get(month) ?? buildEmptyMonth(targetYear - 1, month);
+    const base = resolveProformaBaseMonth(month, baseYearMonths, historyMonths);
     const revenueByChannel = emptyRevenue();
     (Object.keys(revenueByChannel) as RevenueChannelKey[]).forEach((k) => {
       revenueByChannel[k] = base.revenueByChannel[k] * (1 + assumptions.revenueGrowthRate);
@@ -402,7 +583,6 @@ export function projectProformaYear(
     });
 
     const workingCapitalDelta = totalRevenue * assumptions.workingCapitalPctOfRevenue * 0.08;
-    // Deposits: hold flat for proforma (do not treat as free cash)
     const customerDepositInflow = 0;
 
     let draft = {
@@ -418,7 +598,7 @@ export function projectProformaYear(
       customerDepositInflow,
     };
     draft = finalizeMonth(draft);
-    cash = Math.max(0, cash + draft.operatingCashBurn);
+    cash = Math.max(0, cash + draft.netCashBurn);
     draft.cashBalance = cash;
     draft.customerDepositLiability = deposit;
     out.push(finalizeMonth(draft));
@@ -442,7 +622,7 @@ function yearTotals(months: MonthlyActual[]): YearMatrix["totals"] {
     seed.customerDepositInflow += m.customerDepositInflow;
     seed.netIncome += m.netIncome;
   }
-  const last = months[months.length - 1];
+  const last = months.filter((m) => monthHasActivity(m)).at(-1) ?? months[months.length - 1];
   seed.cashBalance = last?.cashBalance ?? 0;
   seed.customerDepositLiability = last?.customerDepositLiability ?? 0;
   const fin = finalizeMonth(seed);
@@ -484,6 +664,7 @@ export function computeYoY(
 export function extractAccountLines(
   profitAndLoss: QboNormalizedReport,
   year: number,
+  balanceSheet?: QboNormalizedReport | null,
 ): AccountLineItem[] {
   const monthCols = profitAndLoss.columns
     .map((c, idx) => ({ c, idx }))
@@ -514,19 +695,57 @@ export function extractAccountLines(
     }
 
     lines.push({
+      year,
       accountId: row.accountId,
       accountName: row.accountName,
+      qboSection: row.group || section,
       section,
       channelOrCategory,
       monthly,
       annual,
     });
   }
+
+  if (balanceSheet) {
+    const bsCols = balanceSheet.columns
+      .map((c, idx) => ({ c, idx }))
+      .filter((x) => x.c.year === year && x.c.month);
+    for (const row of balanceSheet.rows) {
+      if (!row.accountName || /total/i.test(row.accountName)) continue;
+      const isCash = isBankCashAccount(row.accountName, row.group);
+      const isDeposit =
+        isCustomerDepositAccount(row.accountName) ||
+        isCustomerDepositAccount(row.group);
+      const isUndep = isUndepositedFundsAccount(row.accountName);
+      if (!isCash && !isDeposit && !isUndep) continue;
+
+      const monthly = Array.from({ length: 12 }, () => 0);
+      for (const { c, idx } of bsCols) {
+        monthly[(c.month as number) - 1] = Number(row.values[idx] ?? 0) || 0;
+      }
+      if (monthly.every((v) => v === 0)) continue;
+      lines.push({
+        year,
+        accountId: row.accountId,
+        accountName: row.accountName,
+        qboSection: row.group || "Balance Sheet",
+        section: "bs",
+        channelOrCategory: isCash
+          ? "cash"
+          : isUndep
+            ? "undeposited_funds"
+            : "deposit_liability",
+        monthly,
+        annual: monthly.reduce((a, b) => a + b, 0),
+      });
+    }
+  }
+
   return lines;
 }
 
 export function ttmRevenue(months: MonthlyActual[], asOf?: MonthlyActual): number {
-  const completed = months.filter((m) => !m.isProforma);
+  const completed = months.filter((m) => !m.isProforma && monthHasActivity(m));
   if (completed.length === 0) return 0;
   const end = asOf ?? completed[completed.length - 1]!;
   const idx = completed.findIndex((m) => m.year === end.year && m.month === end.month);
@@ -545,6 +764,7 @@ export function buildProformaPackage(input: {
   proformaYear?: number;
   assumptions?: ProformaAssumptions;
   dataQuality?: DataQualityNote[];
+  forensicFlags?: ForensicFlag[];
 }): ProformaPackage {
   const assumptions = input.assumptions ?? DEFAULT_PROFORMA_ASSUMPTIONS;
   const allYears = [...input.actualYears];
@@ -579,6 +799,7 @@ export function buildProformaPackage(input: {
       baseForProforma,
       input.proformaYear,
       assumptions,
+      monthly,
     );
     years.push(buildYearMatrix(input.proformaYear, projected, "proforma"));
   }
@@ -589,7 +810,7 @@ export function buildProformaPackage(input: {
   }
 
   const burn = computeBurnRate(monthly);
-  const lastActual = monthly.filter((m) => !m.isProforma).at(-1);
+  const lastActual = latestCompletedMonth(monthly);
   const ttm = ttmRevenue(monthly, lastActual);
   const gm =
     lastActual && lastActual.totalRevenue !== 0
@@ -597,7 +818,7 @@ export function buildProformaPackage(input: {
       : years.at(-2)?.totals.grossMarginPct ?? years[0]?.totals.grossMarginPct ?? 0;
 
   const accountLines = input.actualYears.flatMap((y) =>
-    extractAccountLines(input.profitAndLoss, y),
+    extractAccountLines(input.profitAndLoss, y, input.balanceSheet),
   );
 
   return {
@@ -608,16 +829,27 @@ export function buildProformaPackage(input: {
     yoy,
     burn,
     kpis: {
+      asOfLabel: burn.asOfLabel,
       ttmRevenue: ttm,
       grossMarginPct: gm,
-      monthlyNetBurn: burn.currentMonthNetBurn,
+      monthlyNetBurn: burn.totalNetCashBurnSigned,
+      monthlyNetBurnAbs: burn.totalNetCashBurnAbs,
+      monthlyNetBurnDirection: burn.burnDirection,
       trailing3MonthAvgBurn: burn.trailing3MonthAvgBurn,
+      trailing3MonthAvgBurnAbs: burn.trailing3MonthAvgBurnAbs,
+      trailing3Direction: burn.trailing3Direction,
       trailing6MonthAvgBurn: burn.trailing6MonthAvgBurn,
+      trailing6MonthAvgBurnAbs: burn.trailing6MonthAvgBurnAbs,
+      trailing6Direction: burn.trailing6Direction,
+      grossMonthlyCashBurn: burn.grossMonthlyCashBurn,
+      operatingCashBurnAbs: burn.operatingCashBurnAbs,
+      operatingDirection: burn.operatingDirection,
       cashOnHand: burn.cashOnHand,
       asc606DepositLiability: burn.customerDepositLiability,
       ebitda: lastActual?.ebitda ?? years[0]?.totals.ebitda ?? 0,
     },
     accountLines,
+    forensicFlags: input.forensicFlags ?? [],
     dataQuality: input.dataQuality ?? [],
     assumptions,
   };
@@ -650,7 +882,6 @@ export function buildSyntheticPlReport(
     years.forEach((year, yi) => {
       const factor = 1 + growth * yi;
       for (let m = 1; m <= 12; m++) {
-        // mild seasonality
         const season = 1 + 0.05 * Math.sin(((m - 1) / 12) * Math.PI * 2);
         values.push(sign * base * factor * season);
       }
@@ -754,13 +985,15 @@ export function buildSyntheticBalanceSheet(
   const cashValues = [0];
   const depositValues = [0];
   const undepositedValues = [0];
+  const locValues = [0];
   for (let i = 0; i < years.length * 12; i++) {
     cash += opts.monthlyCashDelta;
     deposit += opts.monthlyDepositDelta;
     cashValues.push(cash);
     depositValues.push(deposit);
-    // Simulate a sticky Undeposited Funds backlog (~$684.9k) for diligence notes
     undepositedValues.push(684_900);
+    // Liability that must NOT be treated as cash (name contains "bank")
+    locValues.push(-120_000);
   }
 
   return {
@@ -769,11 +1002,20 @@ export function buildSyntheticBalanceSheet(
     endDate: `${years[years.length - 1]}-12-31`,
     columns,
     rows: [
-      { group: "Bank Accounts", accountName: "Cash Checking", values: cashValues },
+      {
+        group: "Bank Accounts",
+        accountName: "Operating Checking",
+        values: cashValues,
+      },
       {
         group: "Other Current Assets",
         accountName: "Undeposited Funds",
         values: undepositedValues,
+      },
+      {
+        group: "Long Term Liabilities",
+        accountName: "Line of Credit - WEBBANK",
+        values: locValues,
       },
       {
         group: "Other Current Liabilities",

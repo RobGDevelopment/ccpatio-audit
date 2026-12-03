@@ -32,6 +32,7 @@ export type OpexCategoryKey =
   | "marketing_ads"
   | "software_integrations"
   | "ga"
+  | "travel_auto"
   | "other";
 
 export type CogsCategoryKey =
@@ -40,6 +41,8 @@ export type CogsCategoryKey =
   | "direct_shop_labor"
   | "freight_in"
   | "other";
+
+export type BurnDirection = "BURN" | "CASH_GEN";
 
 export type MonthlyActual = {
   year: number;
@@ -56,11 +59,13 @@ export type MonthlyActual = {
   ebitda: number;
   netIncome: number;
   workingCapitalDelta: number;
-  /** Operating cash burn/generation excluding ASC 606 customer deposit inflows. */
+  /** Gross monthly cash outflow = COGS + OpEx (≥ 0). */
+  grossMonthlyCashBurn: number;
+  /** Operating cash result ex-WC & ex-deposits (= EBITDA). Negative = burn. */
   operatingCashBurn: number;
   /** Unearned deposit cash inflows (liability) — excluded from free-cash burn. */
   customerDepositInflow: number;
-  /** Net of operating cash only (deposits already excluded). Negative = burn. */
+  /** Net of operating cash incl. WC delta, deposits excluded. Negative = burn. */
   netCashBurn: number;
   cashBalance: number;
   customerDepositLiability: number;
@@ -69,9 +74,28 @@ export type MonthlyActual = {
 };
 
 export type BurnRateSnapshot = {
-  currentMonthNetBurn: number;
+  asOfLabel: string;
+  asOfYear: number;
+  asOfMonth: MonthIndex;
+  /** Gross monthly cash outflow (COGS+OpEx), always ≥ 0. */
+  grossMonthlyCashBurn: number;
+  /** |Operating burn| from EBITDA path; paired with operatingDirection. */
+  operatingCashBurnAbs: number;
+  operatingCashBurnSigned: number;
+  operatingDirection: BurnDirection;
+  /** |Total net burn| incl. WC, ex-deposits. */
+  totalNetCashBurnAbs: number;
+  totalNetCashBurnSigned: number;
+  burnDirection: BurnDirection;
   trailing3MonthAvgBurn: number;
+  trailing3MonthAvgBurnAbs: number;
+  trailing3Direction: BurnDirection;
   trailing6MonthAvgBurn: number;
+  trailing6MonthAvgBurnAbs: number;
+  trailing6Direction: BurnDirection;
+  /** @deprecated Prefer totalNetCashBurnSigned — kept for export compat. */
+  currentMonthNetBurn: number;
+  /** @deprecated Prefer grossMonthlyCashBurn. */
   grossCashBurn: number;
   cashOnHand: number;
   customerDepositLiability: number;
@@ -113,12 +137,36 @@ export type YoYVariance = {
 };
 
 export type AccountLineItem = {
+  year: number;
   accountId?: string;
   accountName: string;
-  section: "revenue" | "cogs" | "opex" | "other";
+  qboSection: string;
+  section: "revenue" | "cogs" | "opex" | "bs" | "other";
   channelOrCategory: string;
   monthly: number[]; // length 12
   annual: number;
+};
+
+export type ForensicSeverity =
+  | "HIGH_PROBABILITY_ERROR"
+  | "ACCOUNTING_RECLASS_NEEDED"
+  | "TIMING_YEAR_END_DUMP";
+
+export type ForensicFlag = {
+  id: string;
+  severity: ForensicSeverity;
+  code: string;
+  title: string;
+  message: string;
+  year: number;
+  month: MonthIndex | null;
+  accountName: string;
+  accountId?: string;
+  amount: number;
+  section: AccountLineItem["section"];
+  channelOrCategory: string;
+  /** When true, strip/neutralize this amount in Normalized View. */
+  normalizable: boolean;
 };
 
 export type ProformaPackage = {
@@ -129,16 +177,27 @@ export type ProformaPackage = {
   yoy: YoYVariance[];
   burn: BurnRateSnapshot;
   kpis: {
+    asOfLabel: string;
     ttmRevenue: number;
     grossMarginPct: number;
     monthlyNetBurn: number;
+    monthlyNetBurnAbs: number;
+    monthlyNetBurnDirection: BurnDirection;
     trailing3MonthAvgBurn: number;
+    trailing3MonthAvgBurnAbs: number;
+    trailing3Direction: BurnDirection;
     trailing6MonthAvgBurn: number;
+    trailing6MonthAvgBurnAbs: number;
+    trailing6Direction: BurnDirection;
+    grossMonthlyCashBurn: number;
+    operatingCashBurnAbs: number;
+    operatingDirection: BurnDirection;
     cashOnHand: number;
     asc606DepositLiability: number;
     ebitda: number;
   };
   accountLines: AccountLineItem[];
+  forensicFlags: ForensicFlag[];
   dataQuality: DataQualityNote[];
   assumptions: ProformaAssumptions;
 };
@@ -180,3 +239,13 @@ export type BackofficeAccessDecision =
       aal: "aal1" | "aal2" | null;
       hasTotpFactor: boolean;
     };
+
+/** Matrix cell identity for CoA drill-down. */
+export type DrillDownTarget = {
+  year: number;
+  month: MonthIndex | "annual";
+  lineKey: string;
+  section: AccountLineItem["section"] | "summary";
+  channelOrCategory?: string;
+  label: string;
+};

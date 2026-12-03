@@ -1,7 +1,19 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import type { ProformaPackage, YearMatrix } from "@/server/backoffice/types";
+import { CoaDrillDown } from "@/app/backoffice/CoaDrillDown";
+import {
+  buildNormalizedProformaPackage,
+  severityLabel,
+} from "@/server/backoffice/anomalies";
+import type {
+  BurnDirection,
+  DrillDownTarget,
+  ForensicFlag,
+  MonthIndex,
+  ProformaPackage,
+  YearMatrix,
+} from "@/server/backoffice/types";
 import { MONTH_LABELS } from "@/server/backoffice/types";
 
 function money(n: number): string {
@@ -18,19 +30,37 @@ function pct(n: number): string {
   return `${(n * 100).toFixed(1)}%`;
 }
 
+function BurnBadge({ direction }: { direction: BurnDirection }) {
+  const burn = direction === "BURN";
+  return (
+    <span
+      className={`ml-2 inline-flex rounded px-1.5 py-0.5 text-[9px] font-semibold tracking-wide ${
+        burn
+          ? "bg-rose-500/20 text-rose-200"
+          : "bg-emerald-500/20 text-emerald-200"
+      }`}
+    >
+      {direction === "BURN" ? "BURN" : "CASH GEN"}
+    </span>
+  );
+}
+
 function Kpi({
   label,
   value,
   hint,
+  direction,
 }: {
   label: string;
   value: string;
   hint?: string;
+  direction?: BurnDirection;
 }) {
   return (
     <div className="rounded-xl border border-zinc-800/80 bg-zinc-950/50 px-4 py-3">
       <p className="text-[10px] font-medium uppercase tracking-[0.16em] text-zinc-500">
         {label}
+        {direction ? <BurnBadge direction={direction} /> : null}
       </p>
       <p className="mt-1 text-xl font-semibold tabular-nums text-zinc-50">
         {value}
@@ -116,26 +146,227 @@ function BurnTrend({ values }: { values: number[] }) {
         stroke="#3f3f46"
         strokeDasharray="4 4"
       />
-      <polyline
-        fill="none"
-        stroke="#34d399"
-        strokeWidth={2}
-        points={pts}
-      />
+      <polyline fill="none" stroke="#34d399" strokeWidth={2} points={pts} />
     </svg>
   );
 }
 
+type MatrixLine = {
+  key: string;
+  label: string;
+  section: DrillDownTarget["section"];
+  channelOrCategory?: string;
+  pick: (m: YearMatrix["months"][number]) => number;
+  annualMode?: "sum" | "ending";
+  burnRow?: boolean;
+};
+
+const MATRIX_LINES: MatrixLine[] = [
+  { key: "revenue", label: "Revenue", section: "revenue", pick: (m) => m.totalRevenue },
+  {
+    key: "rev_ecommerce",
+    label: "  · E-commerce",
+    section: "revenue",
+    channelOrCategory: "ecommerce",
+    pick: (m) => m.revenueByChannel.ecommerce,
+  },
+  {
+    key: "rev_showroom",
+    label: "  · Showroom MTO",
+    section: "revenue",
+    channelOrCategory: "showroom_mto",
+    pick: (m) => m.revenueByChannel.showroom_mto,
+  },
+  {
+    key: "rev_freight",
+    label: "  · Freight / Add-ons",
+    section: "revenue",
+    channelOrCategory: "freight_addons",
+    pick: (m) => m.revenueByChannel.freight_addons,
+  },
+  {
+    key: "rev_discounts",
+    label: "  · Discounts / Refunds",
+    section: "revenue",
+    channelOrCategory: "discounts_refunds",
+    pick: (m) => m.revenueByChannel.discounts_refunds,
+  },
+  {
+    key: "rev_other",
+    label: "  · Other Revenue",
+    section: "revenue",
+    channelOrCategory: "other",
+    pick: (m) => m.revenueByChannel.other,
+  },
+  { key: "cogs", label: "COGS", section: "cogs", pick: (m) => m.totalCogs },
+  {
+    key: "cogs_alum",
+    label: "  · Aluminum / Materials",
+    section: "cogs",
+    channelOrCategory: "aluminum_materials",
+    pick: (m) => m.cogsByCategory.aluminum_materials,
+  },
+  {
+    key: "cogs_fabric",
+    label: "  · Sunbrella / Dekton",
+    section: "cogs",
+    channelOrCategory: "sunbrella_ultraleather_dekton",
+    pick: (m) => m.cogsByCategory.sunbrella_ultraleather_dekton,
+  },
+  {
+    key: "cogs_labor",
+    label: "  · Direct Shop Labor",
+    section: "cogs",
+    channelOrCategory: "direct_shop_labor",
+    pick: (m) => m.cogsByCategory.direct_shop_labor,
+  },
+  {
+    key: "cogs_freight",
+    label: "  · Freight-In",
+    section: "cogs",
+    channelOrCategory: "freight_in",
+    pick: (m) => m.cogsByCategory.freight_in,
+  },
+  {
+    key: "cogs_other",
+    label: "  · Other COGS",
+    section: "cogs",
+    channelOrCategory: "other",
+    pick: (m) => m.cogsByCategory.other,
+  },
+  { key: "gm", label: "Gross Margin", section: "summary", pick: (m) => m.grossMargin },
+  { key: "opex", label: "OpEx", section: "opex", pick: (m) => m.totalOpex },
+  {
+    key: "opex_payroll",
+    label: "  · Payroll / Benefits",
+    section: "opex",
+    channelOrCategory: "payroll_benefits",
+    pick: (m) => m.opexByCategory.payroll_benefits,
+  },
+  {
+    key: "opex_occ",
+    label: "  · Occupancy",
+    section: "opex",
+    channelOrCategory: "occupancy",
+    pick: (m) => m.opexByCategory.occupancy,
+  },
+  {
+    key: "opex_mkt",
+    label: "  · Marketing / Ads",
+    section: "opex",
+    channelOrCategory: "marketing_ads",
+    pick: (m) => m.opexByCategory.marketing_ads,
+  },
+  {
+    key: "opex_soft",
+    label: "  · Software / Integrations",
+    section: "opex",
+    channelOrCategory: "software_integrations",
+    pick: (m) => m.opexByCategory.software_integrations,
+  },
+  {
+    key: "opex_ga",
+    label: "  · G&A",
+    section: "opex",
+    channelOrCategory: "ga",
+    pick: (m) => m.opexByCategory.ga,
+  },
+  {
+    key: "opex_travel",
+    label: "  · Travel / Auto",
+    section: "opex",
+    channelOrCategory: "travel_auto",
+    pick: (m) => m.opexByCategory.travel_auto,
+  },
+  {
+    key: "opex_other",
+    label: "  · Other OpEx",
+    section: "opex",
+    channelOrCategory: "other",
+    pick: (m) => m.opexByCategory.other,
+  },
+  { key: "ebitda", label: "EBITDA", section: "summary", pick: (m) => m.ebitda },
+  {
+    key: "wc",
+    label: "Working Capital Delta",
+    section: "summary",
+    pick: (m) => m.workingCapitalDelta,
+  },
+  {
+    key: "gross_burn",
+    label: "Gross Cash Burn (COGS+OpEx)",
+    section: "summary",
+    pick: (m) => m.grossMonthlyCashBurn,
+    burnRow: true,
+  },
+  {
+    key: "op_burn",
+    label: "Operating Burn (ex-WC, ex-dep)",
+    section: "summary",
+    pick: (m) => m.operatingCashBurn,
+    burnRow: true,
+  },
+  {
+    key: "net_burn",
+    label: "Total Net Burn (incl WC, ex-dep)",
+    section: "summary",
+    pick: (m) => m.netCashBurn,
+    burnRow: true,
+  },
+  {
+    key: "cash",
+    label: "Cash Balance",
+    section: "bs",
+    channelOrCategory: "cash",
+    pick: (m) => m.cashBalance,
+    annualMode: "ending",
+  },
+  {
+    key: "deposits",
+    label: "Deposit Liability",
+    section: "bs",
+    channelOrCategory: "deposit_liability",
+    pick: (m) => m.customerDepositLiability,
+    annualMode: "ending",
+  },
+];
+
+function cellFlags(
+  flags: ForensicFlag[],
+  year: number,
+  month: MonthIndex | null,
+  line: MatrixLine,
+): ForensicFlag[] {
+  return flags.filter((f) => {
+    if (f.year !== year) return false;
+    if (month != null && f.month != null && f.month !== month) return false;
+    if (line.channelOrCategory && f.channelOrCategory === line.channelOrCategory) {
+      return true;
+    }
+    if (line.section === "summary") {
+      return month == null || f.month == null || f.month === month;
+    }
+    return f.section === line.section;
+  });
+}
+
 export function BackofficeHud({
-  pkg,
+  pkg: rawPkg,
   source,
 }: {
   pkg: ProformaPackage;
   source: "qbo" | "synthetic_fallback";
 }) {
+  const [viewMode, setViewMode] = useState<"raw" | "normalized">("raw");
+  const pkg = useMemo(
+    () => (viewMode === "normalized" ? buildNormalizedProformaPackage(rawPkg) : rawPkg),
+    [rawPkg, viewMode],
+  );
+
   const yearOptions = pkg.years.map((y) => y.year);
   const [year, setYear] = useState(yearOptions[yearOptions.length - 2] ?? yearOptions[0]!);
   const [expanded, setExpanded] = useState(false);
+  const [drill, setDrill] = useState<DrillDownTarget | null>(null);
 
   const matrix: YearMatrix | undefined = pkg.years.find((y) => y.year === year);
   const channelMix = useMemo(() => {
@@ -154,6 +385,20 @@ export function BackofficeHud({
   }, [matrix]);
 
   const trendYear = pkg.years.find((y) => y.kind !== "proforma") ?? pkg.years[0];
+  const forensic = pkg.forensicFlags ?? [];
+
+  const openCell = (line: MatrixLine, month: MonthIndex | "annual") => {
+    setDrill({
+      year,
+      month,
+      lineKey: line.key,
+      section: line.section,
+      channelOrCategory: line.channelOrCategory,
+      label: `${line.label.trim()} · ${year}${
+        month === "annual" ? " Annual" : ` ${MONTH_LABELS[month - 1]}`
+      }`,
+    });
+  };
 
   return (
     <main className="mx-auto max-w-7xl px-4 py-8 sm:px-6" data-testid="backoffice-hud">
@@ -168,9 +413,38 @@ export function BackofficeHud({
           <p className="mt-1 text-sm text-zinc-400">
             {pkg.companyName ?? "CC Patio"} · read-only QBO telemetry · generated{" "}
             {new Date(pkg.generatedAt).toLocaleString()}
+            {" · KPIs as of "}
+            <span className="text-zinc-200">{pkg.kpis.asOfLabel}</span>
           </p>
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
+          <div
+            className="flex rounded-lg border border-zinc-700 p-0.5"
+            data-testid="backoffice-view-toggle"
+          >
+            <button
+              type="button"
+              onClick={() => setViewMode("raw")}
+              className={`rounded-md px-2.5 py-1.5 text-xs ${
+                viewMode === "raw"
+                  ? "bg-zinc-100 text-zinc-900"
+                  : "text-zinc-400 hover:text-zinc-200"
+              }`}
+            >
+              Raw QBO Books
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode("normalized")}
+              className={`rounded-md px-2.5 py-1.5 text-xs ${
+                viewMode === "normalized"
+                  ? "bg-emerald-600 text-white"
+                  : "text-zinc-400 hover:text-zinc-200"
+              }`}
+            >
+              Normalized View
+            </button>
+          </div>
           <a
             href="/api/backoffice/export?format=csv"
             className="rounded-lg border border-zinc-700 px-3 py-2 text-xs text-zinc-300 hover:border-zinc-500"
@@ -207,6 +481,9 @@ export function BackofficeHud({
           {source === "synthetic_fallback"
             ? " — not for buyer distribution until live QBO reconnect."
             : " — live QBO read-only."}
+          {viewMode === "normalized"
+            ? " · Showing Normalized View (year-end dumps & intercompany wash stripped)."
+            : " · Showing Raw QBO Books."}
         </p>
         <ul className="mt-2 space-y-1">
           {pkg.dataQuality.map((n) => (
@@ -228,15 +505,31 @@ export function BackofficeHud({
         </ul>
       </section>
 
-      <section className="mb-8 grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
+      <section className="mb-8 grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
         <Kpi label="TTM Revenue" value={money(pkg.kpis.ttmRevenue)} />
         <Kpi label="Gross Margin %" value={pct(pkg.kpis.grossMarginPct)} />
         <Kpi
-          label="Monthly Net Burn"
-          value={money(pkg.kpis.monthlyNetBurn)}
-          hint={`3M ${money(pkg.kpis.trailing3MonthAvgBurn)} · 6M ${money(pkg.kpis.trailing6MonthAvgBurn)}`}
+          label="Gross Monthly Cash Burn"
+          value={money(pkg.kpis.grossMonthlyCashBurn)}
+          hint={`COGS + OpEx · as of ${pkg.kpis.asOfLabel}`}
         />
-        <Kpi label="Cash on Hand" value={money(pkg.kpis.cashOnHand)} />
+        <Kpi
+          label="Operating Burn (ex-WC)"
+          value={money(pkg.kpis.operatingCashBurnAbs)}
+          direction={pkg.kpis.operatingDirection}
+          hint="EBITDA path before WC / deposits"
+        />
+        <Kpi
+          label="Total Net Burn"
+          value={money(pkg.kpis.monthlyNetBurnAbs)}
+          direction={pkg.kpis.monthlyNetBurnDirection}
+          hint={`3M ${money(pkg.kpis.trailing3MonthAvgBurnAbs)} ${pkg.kpis.trailing3Direction} · 6M ${money(pkg.kpis.trailing6MonthAvgBurnAbs)} ${pkg.kpis.trailing6Direction}`}
+        />
+        <Kpi
+          label="Cash on Hand"
+          value={money(pkg.kpis.cashOnHand)}
+          hint={`As of ${pkg.kpis.asOfLabel} · Undeposited Funds excluded`}
+        />
         <Kpi
           label="ASC 606 Deposits"
           value={money(pkg.kpis.asc606DepositLiability)}
@@ -252,6 +545,43 @@ export function BackofficeHud({
           }
         />
       </section>
+
+      {forensic.length > 0 && (
+        <section
+          className="mb-8 rounded-xl border border-rose-500/30 bg-rose-950/20 p-4"
+          data-testid="backoffice-forensic-panel"
+        >
+          <h2 className="text-sm font-semibold text-rose-100">
+            Forensic Audit & Probable Inaccuracies
+          </h2>
+          <p className="mt-1 text-[11px] text-zinc-400">
+            Deterministic rules over {pkg.accountLines.length} CoA lines. Toggle
+            Normalized View to strip year-end dumps & intercompany wash.
+          </p>
+          <ul className="mt-3 max-h-64 space-y-2 overflow-auto">
+            {forensic.slice(0, 40).map((f) => (
+              <li
+                key={f.id}
+                className="rounded-lg border border-zinc-800/80 bg-zinc-950/40 px-3 py-2 text-xs text-zinc-300"
+              >
+                <span
+                  className={`mr-2 inline-flex rounded px-1.5 py-0.5 text-[9px] font-semibold ${
+                    f.severity === "HIGH_PROBABILITY_ERROR"
+                      ? "bg-rose-500/25 text-rose-200"
+                      : f.severity === "ACCOUNTING_RECLASS_NEEDED"
+                        ? "bg-amber-500/25 text-amber-100"
+                        : "bg-orange-500/20 text-orange-100"
+                  }`}
+                >
+                  {severityLabel(f.severity)}
+                </span>
+                <span className="text-zinc-100">{f.title}</span>
+                <p className="mt-1 text-[11px] text-zinc-400">{f.message}</p>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
 
       <section className="mb-8 grid gap-4 lg:grid-cols-2">
         <div className="rounded-xl border border-zinc-800 bg-zinc-950/40 p-4">
@@ -286,8 +616,9 @@ export function BackofficeHud({
             <BurnTrend values={trendYear.months.map((m) => m.netCashBurn)} />
           )}
           <p className="mt-2 text-[11px] text-zinc-500">
-            Positive = cash generation; negative = operating burn. ASC 606
-            customer deposit inflows are excluded.
+            Chart uses signed convention (positive = cash generation; negative =
+            burn). KPI cards show absolute outflow with explicit BURN / CASH GEN
+            badges. ASC 606 deposit inflows are excluded.
           </p>
         </div>
       </section>
@@ -353,48 +684,74 @@ export function BackofficeHud({
               <thead>
                 <tr className="border-b border-zinc-800 text-zinc-500">
                   <th className="py-2 pr-3 font-medium">Line</th>
-                  {MONTH_LABELS.map((m) => (
+                  {MONTH_LABELS.map((m, mi) => (
                     <th key={m} className="px-1 py-2 font-medium">
-                      {m}
+                      <button
+                        type="button"
+                        className="hover:text-emerald-300 hover:underline"
+                        title={`Inspect full-month CoA for ${m} ${year}`}
+                        onClick={() =>
+                          setDrill({
+                            year,
+                            month: (mi + 1) as MonthIndex,
+                            lineKey: "month_ledger",
+                            section: "summary",
+                            label: `Full-month CoA · ${m} ${year}`,
+                          })
+                        }
+                      >
+                        {m}
+                      </button>
                     </th>
                   ))}
                   <th className="py-2 pl-2 font-medium">Annual</th>
                 </tr>
               </thead>
               <tbody className="text-zinc-300">
-                {(
-                  [
-                    ["Revenue", (m: YearMatrix["months"][number]) => m.totalRevenue],
-                    ["COGS", (m) => m.totalCogs],
-                    ["Gross Margin", (m) => m.grossMargin],
-                    ["OpEx", (m) => m.totalOpex],
-                    ["EBITDA", (m) => m.ebitda],
-                    ["Net Income", (m) => m.netIncome],
-                    ["Net Burn (ex-dep)", (m) => m.netCashBurn],
-                    ["Cash Balance", (m) => m.cashBalance],
-                    ["Deposit Liability", (m) => m.customerDepositLiability],
-                  ] as Array<[string, (m: YearMatrix["months"][number]) => number]>
-                ).map(([label, pick]) => {
-                  const vals = matrix.months.map(pick);
-                  const annual = vals.reduce((a, b) => a + b, 0);
-                  const isBurn = label.startsWith("Net Burn");
+                {MATRIX_LINES.map((line) => {
+                  const vals = matrix.months.map(line.pick);
+                  const annual =
+                    line.annualMode === "ending"
+                      ? (vals[vals.length - 1] ?? 0)
+                      : vals.reduce((a, b) => a + b, 0);
                   return (
                     <tr
-                      key={label}
-                      className={`border-b border-zinc-900/80 ${isBurn ? "bg-rose-500/5 text-rose-100" : ""}`}
+                      key={line.key}
+                      className={`border-b border-zinc-900/80 ${
+                        line.burnRow ? "bg-rose-500/5 text-rose-100" : ""
+                      }`}
                     >
-                      <td className="py-1.5 pr-3 font-medium text-zinc-200">
-                        {label}
+                      <td className="py-1.5 pr-3 font-medium text-zinc-200 whitespace-nowrap">
+                        {line.label}
                       </td>
-                      {vals.map((v, i) => (
-                        <td key={i} className="px-1 py-1.5 whitespace-nowrap">
-                          {money(v)}
-                        </td>
-                      ))}
-                      <td className="py-1.5 pl-2 font-medium text-zinc-100">
-                        {label === "Cash Balance" || label === "Deposit Liability"
-                          ? money(vals[vals.length - 1] ?? 0)
-                          : money(annual)}
+                      {vals.map((v, i) => {
+                        const month = (i + 1) as MonthIndex;
+                        const flags = cellFlags(forensic, year, month, line);
+                        return (
+                          <td key={i} className="px-1 py-1.5 whitespace-nowrap">
+                            <button
+                              type="button"
+                              className="rounded px-0.5 hover:bg-emerald-500/10 hover:text-emerald-200"
+                              onClick={() => openCell(line, month)}
+                              title="Open CoA drill-down"
+                              data-testid={`matrix-cell-${line.key}-${month}`}
+                            >
+                              {flags.length > 0 ? (
+                                <span className="mr-0.5 text-amber-300">⚠</span>
+                              ) : null}
+                              {money(v)}
+                            </button>
+                          </td>
+                        );
+                      })}
+                      <td className="py-1.5 pl-2 font-medium text-zinc-100 whitespace-nowrap">
+                        <button
+                          type="button"
+                          className="rounded px-0.5 hover:bg-emerald-500/10 hover:text-emerald-200"
+                          onClick={() => openCell(line, "annual")}
+                        >
+                          {money(annual)}
+                        </button>
                       </td>
                     </tr>
                   );
@@ -429,6 +786,7 @@ export function BackofficeHud({
             <table className="min-w-full text-left text-[11px]">
               <thead>
                 <tr className="border-b border-zinc-800 text-zinc-500">
+                  <th className="px-2 py-2">Year</th>
                   <th className="px-2 py-2">Account</th>
                   <th className="px-2 py-2">Section</th>
                   <th className="px-2 py-2">Category</th>
@@ -441,9 +799,10 @@ export function BackofficeHud({
                   .slice(0, 200)
                   .map((l) => (
                     <tr
-                      key={`${l.accountName}-${l.section}-${l.channelOrCategory}`}
+                      key={`${l.year}-${l.accountName}-${l.section}-${l.channelOrCategory}`}
                       className="border-b border-zinc-900 text-zinc-400"
                     >
+                      <td className="px-2 py-1">{l.year}</td>
                       <td className="px-2 py-1 text-zinc-200">{l.accountName}</td>
                       <td className="px-2 py-1">{l.section}</td>
                       <td className="px-2 py-1">{l.channelOrCategory}</td>
@@ -455,6 +814,10 @@ export function BackofficeHud({
           </div>
         )}
       </section>
+
+      {drill && (
+        <CoaDrillDown pkg={pkg} target={drill} onClose={() => setDrill(null)} />
+      )}
     </main>
   );
 }

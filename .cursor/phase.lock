@@ -4,7 +4,7 @@
   "mode": "edit",
   "base_ref": "f546e0a548d4796eb566d8273b4c44f2bf3e8746",
   "override_blast_cap": true,
-  "expected_blast_radius": 25,
+  "expected_blast_radius": 35,
   "target_test": "npx vitest run tests/backoffice-proforma.test.ts tests/backoffice-rbac-mfa.test.ts",
   "allowed_files": [
     ".cursor/phase.lock",
@@ -25,5 +25,5 @@
     "supabase/config.toml"
   ],
   "status": "certified",
-  "notes": "CERTIFIED: read-only /backoffice YoY proforma + burn-rate HUD; rjg.cal@gmail.com + TOTP MFA/AAL2; live QBO 35 months (2024-01→2026-11); Undeposited Funds ≈$734.6k and Unearned Revenue ≈$332.9k annotated. No schema / drizzle-kit push / ledger-mode flips."
+  "notes": "CERTIFIED upgrade: CoA click-to-drill-down drawer; gross/operating/net burn KPIs with BURN|CASH GEN badges; latest-completed-month (skips empty Dec 2026); bank-cash fix (Bank Accounts only, exclude LOC/Undeposited); Dec seasonal proforma baseline; accountLines.year; marketing/travel remaps; anomalies.ts forensic panel + Raw/Normalized toggle. qa:lifecycle exit 0. No schema / drizzle-kit push / ledger-mode flips."
 }

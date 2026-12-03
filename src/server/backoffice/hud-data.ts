@@ -10,7 +10,9 @@ import {
   buildProformaPackage,
   buildSyntheticBalanceSheet,
   buildSyntheticPlReport,
+  monthHasActivity,
 } from "@/server/backoffice/proforma-engine";
+import { detectForensicAnomalies } from "@/server/backoffice/anomalies";
 import {
   analyzeReportCoverage,
   buildDataQualityNotes,
@@ -20,6 +22,22 @@ import {
 } from "@/server/backoffice/readiness";
 import type { ProformaAssumptions, ProformaPackage } from "@/server/backoffice/types";
 import { DEFAULT_PROFORMA_ASSUMPTIONS } from "@/server/backoffice/types";
+
+function attachForensicFlags(pkg: ProformaPackage): ProformaPackage {
+  const months = pkg.years.flatMap((y) => y.months).filter((m) => !m.isProforma);
+  const undepositedLatest =
+    pkg.accountLines
+      .filter((l) => l.channelOrCategory === "undeposited_funds")
+      .flatMap((l) => l.monthly)
+      .filter((v) => v !== 0)
+      .at(-1) ?? null;
+  const forensicFlags = detectForensicAnomalies({
+    accountLines: pkg.accountLines,
+    months: months.filter(monthHasActivity),
+    undepositedLatest,
+  });
+  return { ...pkg, forensicFlags };
+}
 
 function currentYear(): number {
   return new Date().getUTCFullYear();
@@ -149,7 +167,7 @@ export async function loadBackofficeProformaPackage(options?: {
         notes,
       });
 
-      return { pkg, readinessMarkdown, source: "qbo" };
+      return { pkg: attachForensicFlags(pkg), readinessMarkdown, source: "qbo" };
     } catch (err) {
       error = err instanceof Error ? err.message : String(err);
       connected = false;
@@ -225,5 +243,5 @@ export async function loadBackofficeProformaPackage(options?: {
     error,
   });
 
-  return { pkg, readinessMarkdown, source: "synthetic_fallback" };
+  return { pkg: attachForensicFlags(pkg), readinessMarkdown, source: "synthetic_fallback" };
 }

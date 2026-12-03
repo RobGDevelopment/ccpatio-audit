@@ -119,12 +119,34 @@ function parseColumnTitle(title: string): Pick<QboReportColumn, "year" | "month"
     const year = Number(m1[2]);
     if (month && year) return { year, month };
   }
+  // "Jan 31, 2024" / "January 31, 2024"
+  const m1b = clean.match(/^([A-Za-z]+)\s+\d{1,2},?\s+(\d{4})$/);
+  if (m1b) {
+    const month = MONTH_NAME_TO_INDEX[m1b[1]!.toLowerCase()];
+    const year = Number(m1b[2]);
+    if (month && year) return { year, month };
+  }
+  // "As of Jan 31, 2024"
+  const mAsOf = clean.match(/as of\s+([A-Za-z]+)\s+\d{1,2},?\s+(\d{4})/i);
+  if (mAsOf) {
+    const month = MONTH_NAME_TO_INDEX[mAsOf[1]!.toLowerCase()];
+    const year = Number(mAsOf[2]);
+    if (month && year) return { year, month };
+  }
   // "2024-01" / "2024-01-31"
   const m2 = clean.match(/^(\d{4})-(\d{2})/);
   if (m2) {
     return {
       year: Number(m2[1]),
       month: Number(m2[2]) as MonthIndex,
+    };
+  }
+  // "01/31/2024" / "1/31/2024"
+  const m3 = clean.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+  if (m3) {
+    return {
+      year: Number(m3[3]),
+      month: Number(m3[1]) as MonthIndex,
     };
   }
   return {};
