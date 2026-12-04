@@ -2,17 +2,21 @@
  * Strike: shipping-plugin-will-call-and-hub-assurance
  * Phoenix Factory Will Call only · plugin v1.7.0 / buyer-options-ssot · emergency_fallback without showrooms.
  */
+import { inflateRawSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { GET as shippingPluginGet } from "@/app/api/partner/primeview-handoff/shipping-plugin/route";
 import {
   RATE_ID_FEDEX_LTL,
   RATE_ID_PICKUP_SCOTTSDALE,
   RATE_ID_PICKUP_SOLANA,
   RATE_ID_WILLCALL_FACTORY_PHOENIX,
   RATE_LABEL_WILLCALL_FACTORY_PHOENIX,
+  authorizeShippingQuoteRequest,
   buildPickupRates,
   buildWooCheckoutQuote,
+  resolveWooShippingQuoteSecret,
   type CatalogDimRow,
 } from "@/server/shipping/woo-checkout-quote";
 import {
@@ -20,8 +24,10 @@ import {
   CCPATIO_HUB_SHIPPING_README,
   HUB_SHIPPING_PLUGIN_BUILD,
   HUB_SHIPPING_PLUGIN_VERSION,
+  buildCcpatioHubShippingZip,
   hubShippingPhpHasWillCallPhoenixOnlyEmergency,
   hubShippingPhpHasV153NeverParentVariationsArmor,
+  hubShippingZipContainsPhp,
 } from "@/server/shipping/woo-shipping-plugin-zip";
 import {
   SHIPPING_METHOD_CATALOG,
@@ -46,6 +52,20 @@ function dim(
     shipMode: "ltl",
     ltlClass: "175",
   };
+}
+
+function extractPhpFromZip(zip: Buffer): string {
+  expect(zip[0]).toBe(0x50);
+  expect(zip[1]).toBe(0x4b);
+  const nameLen = zip.readUInt16LE(26);
+  const extraLen = zip.readUInt16LE(28);
+  const method = zip.readUInt16LE(8);
+  const compSize = zip.readUInt32LE(18);
+  const dataStart = 30 + nameLen + extraLen;
+  expect(method).toBe(8);
+  return inflateRawSync(zip.subarray(dataStart, dataStart + compSize)).toString(
+    "utf8",
+  );
 }
 
 describe("shipping-plugin-will-call-and-hub-assurance", () => {
@@ -183,5 +203,87 @@ describe("shipping-plugin-will-call-and-hub-assurance", () => {
     );
     expect(portal).toContain("plugin v1.7.0");
     expect(portal).toContain("ccpatio-hub-shipping.zip v1.7.0");
+  });
+
+  it("ccpatio-hub-shipping.zip downloads with explicit or derived secret; quote API matches baked header", async () => {
+    const prevPartner = process.env.PRIMEVIEW_HANDOFF_TOKEN;
+    const prevQuote = process.env.WOO_SHIPPING_QUOTE_SECRET;
+    const prevHub = process.env.HUB_INTERNAL_API_SECRET;
+    const prevWebhook = process.env.WOOCOMMERCE_WEBHOOK_SECRET;
+    const prevEmbed = process.env.GHL_EMBED_SECRET;
+    process.env.PRIMEVIEW_HANDOFF_TOKEN = "will-call-zip-token";
+    process.env.WOOCOMMERCE_WEBHOOK_SECRET = "webhook-must-never-bake";
+    delete process.env.GHL_EMBED_SECRET;
+
+    try {
+      // Explicit env path
+      process.env.WOO_SHIPPING_QUOTE_SECRET = " explicit-will-call-secret ";
+      delete process.env.HUB_INTERNAL_API_SECRET;
+      const explicit = resolveWooShippingQuoteSecret();
+      expect(explicit.source).toBe("explicit_env");
+      expect(explicit.secret).toBe("explicit-will-call-secret");
+
+      let res = await shippingPluginGet(
+        new Request(
+          "http://localhost/api/partner/primeview-handoff/shipping-plugin?token=will-call-zip-token",
+        ),
+      );
+      expect(res.status).toBe(200);
+      let buf = Buffer.from(await res.arrayBuffer());
+      expect(hubShippingZipContainsPhp(buf)).toBe(true);
+      expect(extractPhpFromZip(buf)).toContain("explicit-will-call-secret");
+      expect(extractPhpFromZip(buf)).not.toContain("webhook-must-never-bake");
+
+      const explicitAuth = await authorizeShippingQuoteRequest(
+        new Request("http://localhost/api/shipping/quote", {
+          headers: { "X-CCPatio-Shipping-Secret": "explicit-will-call-secret" },
+        }),
+      );
+      expect(explicitAuth.ok).toBe(true);
+
+      // Derived fallback path (no WOO_SHIPPING_QUOTE_SECRET)
+      delete process.env.WOO_SHIPPING_QUOTE_SECRET;
+      process.env.HUB_INTERNAL_API_SECRET = "hub-internal-will-call";
+      const derived = resolveWooShippingQuoteSecret();
+      expect(derived.source).toBe("derived_fallback");
+      expect(derived.readinessWarning).toMatch(/WOO_SHIPPING_QUOTE_SECRET unset/);
+
+      res = await shippingPluginGet(
+        new Request(
+          "http://localhost/api/partner/primeview-handoff/shipping-plugin?token=will-call-zip-token",
+        ),
+      );
+      expect(res.status).toBe(200);
+      buf = Buffer.from(await res.arrayBuffer());
+      const php = extractPhpFromZip(buf);
+      expect(php).toContain(derived.secret);
+      expect(php).not.toContain("webhook-must-never-bake");
+      expect(php).not.toContain("Shipping quote service is not configured.");
+
+      const zip = buildCcpatioHubShippingZip({
+        hubUrl: "https://hub.ccpatio.com",
+        sharedSecret: derived.secret,
+      });
+      expect(extractPhpFromZip(zip)).toContain(derived.secret);
+
+      const derivedAuth = await authorizeShippingQuoteRequest(
+        new Request("http://localhost/api/shipping/quote", {
+          headers: { "X-CCPatio-Shipping-Secret": derived.secret },
+        }),
+      );
+      expect(derivedAuth.ok).toBe(true);
+      if (derivedAuth.ok) expect(derivedAuth.via).toBe("shipping_secret");
+    } finally {
+      if (prevPartner === undefined) delete process.env.PRIMEVIEW_HANDOFF_TOKEN;
+      else process.env.PRIMEVIEW_HANDOFF_TOKEN = prevPartner;
+      if (prevQuote === undefined) delete process.env.WOO_SHIPPING_QUOTE_SECRET;
+      else process.env.WOO_SHIPPING_QUOTE_SECRET = prevQuote;
+      if (prevHub === undefined) delete process.env.HUB_INTERNAL_API_SECRET;
+      else process.env.HUB_INTERNAL_API_SECRET = prevHub;
+      if (prevWebhook === undefined) delete process.env.WOOCOMMERCE_WEBHOOK_SECRET;
+      else process.env.WOOCOMMERCE_WEBHOOK_SECRET = prevWebhook;
+      if (prevEmbed === undefined) delete process.env.GHL_EMBED_SECRET;
+      else process.env.GHL_EMBED_SECRET = prevEmbed;
+    }
   });
 });

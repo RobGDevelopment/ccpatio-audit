@@ -81,6 +81,15 @@ describe("Wave 1 storefront QA corrective", () => {
         WOOCOMMERCE_WEBHOOK_SECRET: "webhook",
       }),
     ).toBe("quote-only");
+    // Server-derived HMAC is allowed when WOO_SHIPPING_QUOTE_SECRET is unset,
+    // but WOOCOMMERCE_WEBHOOK_SECRET must never be the baked/shared secret.
+    const derived = resolveShippingQuoteSecret({
+      HUB_INTERNAL_API_SECRET: "hub-internal-only",
+      WOOCOMMERCE_WEBHOOK_SECRET: "webhook-must-not-be-used",
+    });
+    expect(derived).toBeTruthy();
+    expect(derived).not.toBe("webhook-must-not-be-used");
+    expect(derived).not.toBe("hub-internal-only");
   });
 
   it("mounts MasterCatalogClient on the partner page and quarantines the orphan client", () => {

@@ -8,7 +8,7 @@
 import { NextResponse } from "next/server";
 import { authenticateAssetStudioRequest } from "@/server/assets/asset-studio-auth";
 import { authorizeEmbedRequest } from "@/server/showroom/embed-route-auth";
-import { resolveShippingQuoteSecret } from "@/server/shipping/woo-checkout-quote";
+import { resolveWooShippingQuoteSecret } from "@/server/shipping/woo-checkout-quote";
 import {
   buildCcpatioHubShippingZip,
   hubShippingZipFilename,
@@ -28,17 +28,21 @@ export async function GET(request: Request) {
     );
   }
 
-  const sharedSecret = resolveShippingQuoteSecret();
-  if (!sharedSecret) {
+  // Same resolver as POST /api/shipping/quote — explicit env or server-derived.
+  const shippingSecret = resolveWooShippingQuoteSecret();
+  if (!shippingSecret.secret) {
     return NextResponse.json(
-      { error: "Shipping quote service is not configured." },
+      {
+        error: "Shipping quote service is not configured.",
+        readiness: shippingSecret.readinessWarning,
+      },
       { status: 503 },
     );
   }
   const pullToken = (process.env.PRIMEVIEW_HANDOFF_TOKEN ?? "").trim();
   const zip = buildCcpatioHubShippingZip({
     hubUrl: "https://hub.ccpatio.com",
-    sharedSecret,
+    sharedSecret: shippingSecret.secret,
     pullToken,
   });
   const filename = hubShippingZipFilename();

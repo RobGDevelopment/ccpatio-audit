@@ -17,11 +17,12 @@ import {
   EMERGENCY_LTL_FALLBACK_USD,
   formatFedExLtlQuoteProbeDetail,
   type FedExLtlQuoteProbeKind,
+  type ShippingQuoteSecretSourceLamp,
 } from "@/server/ecommerce/fedex-ltl-connection-status";
 import {
   CCPATIO_FREIGHT_ORIGIN_ZIP,
   FEDEX_QUOTE_TIMEOUT_MS,
-  resolveShippingQuoteSecret,
+  resolveWooShippingQuoteSecret,
 } from "@/server/shipping/woo-checkout-quote";
 
 export {
@@ -30,6 +31,7 @@ export {
   EMERGENCY_LTL_FALLBACK_USD,
   formatFedExLtlQuoteProbeDetail,
   type FedExLtlQuoteProbeKind,
+  type ShippingQuoteSecretSourceLamp,
 } from "@/server/ecommerce/fedex-ltl-connection-status";
 
 export type FedExLtlQuoteProbeResult = {
@@ -45,6 +47,10 @@ export type FedExLtlQuoteProbeResult = {
     | null;
   costUsd: number | null;
   shippingSecretConfigured: boolean;
+  /** How Hub resolved the shipping-quote shared secret (Sync & Health). */
+  shippingSecretSource: ShippingQuoteSecretSourceLamp;
+  /** Server-only readiness note; never includes secret material. */
+  shippingSecretReadinessWarning: string | null;
   fedexConfigured: boolean;
   checkedAt: string;
 };
@@ -96,7 +102,10 @@ export async function probeFedExLtlLiveQuote(options?: {
   }
 
   const env = options?.env ?? process.env;
-  const shippingSecretConfigured = Boolean(resolveShippingQuoteSecret(env));
+  const shippingSecret = resolveWooShippingQuoteSecret(env);
+  const shippingSecretConfigured = Boolean(shippingSecret.secret);
+  const shippingSecretSource = shippingSecret.source;
+  const shippingSecretReadinessWarning = shippingSecret.readinessWarning;
   const isConfigured = options?.isConfigured ?? isFedExFreightConfigured;
   const fedexConfigured = isConfigured(env);
   const quoteFn = options?.quoteFn ?? getFedExFreightQuote;
@@ -122,11 +131,15 @@ export async function probeFedExLtlLiveQuote(options?: {
         shippingSecretConfigured,
         fedexConfigured,
         fallbackReason,
+        shippingSecretSource,
+        shippingSecretReadinessWarning,
       }),
       fallbackReason,
       rateSource: "emergency_fallback_395",
       costUsd: EMERGENCY_LTL_FALLBACK_USD,
       shippingSecretConfigured,
+      shippingSecretSource,
+      shippingSecretReadinessWarning,
       fedexConfigured,
       checkedAt,
     };
@@ -169,11 +182,15 @@ export async function probeFedExLtlLiveQuote(options?: {
         costUsd: timed.rate,
         shippingSecretConfigured,
         fedexConfigured,
+        shippingSecretSource,
+        shippingSecretReadinessWarning,
       }),
       fallbackReason: null,
       rateSource: "fedex_ltl_live",
       costUsd: timed.rate,
       shippingSecretConfigured,
+      shippingSecretSource,
+      shippingSecretReadinessWarning,
       fedexConfigured,
       checkedAt,
     };
@@ -197,11 +214,15 @@ export async function probeFedExLtlLiveQuote(options?: {
         shippingSecretConfigured,
         fedexConfigured,
         fallbackReason: described.summary,
+        shippingSecretSource,
+        shippingSecretReadinessWarning,
       }),
       fallbackReason: described.summary,
       rateSource: kind === "error" ? null : "fallback_zone_matrix",
       costUsd: kind === "error" ? null : EMERGENCY_LTL_FALLBACK_USD,
       shippingSecretConfigured,
+      shippingSecretSource,
+      shippingSecretReadinessWarning,
       fedexConfigured,
       checkedAt,
     };

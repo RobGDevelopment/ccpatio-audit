@@ -5,7 +5,7 @@
  * LTL (Residential + Liftgate) with a hard 4500ms timeout and a deterministic
  * zone/pallet fallback so checkout is never blocked.
  */
-import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import { inArray, or } from "drizzle-orm";
 import {
   FedExFreightError,
@@ -521,10 +521,86 @@ export function normalizeShippingSecret(raw: string | null | undefined): string 
   return raw.trim().replace(/^["']+|["']+$/g, "").replace(/[\r\n]+/g, "");
 }
 
+/** Purpose tag for deterministic HMAC derivation (never logs material). */
+const WOO_SHIPPING_QUOTE_DERIVE_PURPOSE = "ccpatio-woo-shipping-quote-v1";
+
+export type WooShippingQuoteSecretSource =
+  | "explicit_env"
+  | "derived_fallback"
+  | "missing";
+
+export type WooShippingQuoteSecretResolution = {
+  /** Shared secret for ZIP bake + `X-CCPatio-Shipping-Secret` verifier. */
+  secret: string;
+  source: WooShippingQuoteSecretSource;
+  /** Server-only Sync & Health note; never includes secret material. */
+  readinessWarning: string | null;
+};
+
+/**
+ * Prefer explicit `WOO_SHIPPING_QUOTE_SECRET`. When unset, derive a deterministic
+ * HMAC-SHA256 shipping-quote token from a server-only secret so ZIP downloads and
+ * `POST /api/shipping/quote` stay aligned without baking `WOOCOMMERCE_WEBHOOK_SECRET`.
+ */
+function pickShippingQuoteDerivationMaterial(
+  env: NodeJS.Dict<string>,
+): string {
+  for (const key of [
+    "HUB_INTERNAL_API_SECRET",
+    "SUPABASE_SERVICE_ROLE_KEY",
+    "CRON_SECRET",
+  ] as const) {
+    const value = normalizeShippingSecret(env[key]);
+    if (value) return value;
+  }
+  return "";
+}
+
+function deriveWooShippingQuoteSecret(material: string): string {
+  return createHmac("sha256", material)
+    .update(WOO_SHIPPING_QUOTE_DERIVE_PURPOSE)
+    .digest("hex");
+}
+
+/**
+ * Canonical resolver for plugin ZIP bake + quote-route auth.
+ * Never falls back to `WOOCOMMERCE_WEBHOOK_SECRET`.
+ */
+export function resolveWooShippingQuoteSecret(
+  env: NodeJS.Dict<string> = process.env,
+): WooShippingQuoteSecretResolution {
+  const explicit = normalizeShippingSecret(env.WOO_SHIPPING_QUOTE_SECRET);
+  if (explicit) {
+    return {
+      secret: explicit,
+      source: "explicit_env",
+      readinessWarning: null,
+    };
+  }
+
+  const material = pickShippingQuoteDerivationMaterial(env);
+  if (material) {
+    return {
+      secret: deriveWooShippingQuoteSecret(material),
+      source: "derived_fallback",
+      readinessWarning:
+        "WOO_SHIPPING_QUOTE_SECRET unset — using server-derived shipping-quote token. Set an explicit WOO_SHIPPING_QUOTE_SECRET in Vercel Production (never reuse WOOCOMMERCE_WEBHOOK_SECRET).",
+    };
+  }
+
+  return {
+    secret: "",
+    source: "missing",
+    readinessWarning:
+      "WOO_SHIPPING_QUOTE_SECRET missing and no server derivation material (HUB_INTERNAL_API_SECRET / SUPABASE_SERVICE_ROLE_KEY / CRON_SECRET) — shipping ZIP download and quote auth unavailable.",
+  };
+}
+
+/** Shared secret string for ZIP bake + POST /api/shipping/quote verifier. */
 export function resolveShippingQuoteSecret(
   env: NodeJS.Dict<string> = process.env,
 ): string {
-  return normalizeShippingSecret(env.WOO_SHIPPING_QUOTE_SECRET || "");
+  return resolveWooShippingQuoteSecret(env).secret;
 }
 
 /** Constant-time compare of shipping shared secrets. */

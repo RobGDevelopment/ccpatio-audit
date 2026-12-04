@@ -13,6 +13,12 @@ export type FedExLtlQuoteProbeKind =
   | "unconfigured"
   | "error";
 
+/** Mirrors `WooShippingQuoteSecretSource` without importing the heavy quote module. */
+export type ShippingQuoteSecretSourceLamp =
+  | "explicit_env"
+  | "derived_fallback"
+  | "missing";
+
 /**
  * Pure classifier — unit-tested for green / amber / red without network I/O.
  * Auth / account-linkage provider codes force red even when the typed code is RATE_FAILED.
@@ -69,30 +75,43 @@ export function formatFedExLtlQuoteProbeDetail(input: {
   fedexConfigured: boolean;
   /** Non-secret reason token (e.g. OAuth blocker · invalid_client). */
   fallbackReason?: string | null;
+  /** How Hub resolved the shipping-quote shared secret (Sync & Health). */
+  shippingSecretSource?: ShippingQuoteSecretSourceLamp;
+  /** Server-only readiness note when secret is derived / missing (never secret material). */
+  shippingSecretReadinessWarning?: string | null;
 }): string {
   const reason = input.fallbackReason?.trim() || null;
+  const derivedNote =
+    input.shippingSecretSource === "derived_fallback"
+      ? " · Readiness · WOO_SHIPPING_QUOTE_SECRET unset — using server-derived shipping-quote token (set explicit env in Vercel Production)"
+      : "";
   if (input.kind === "live") {
     const cost =
       input.costUsd != null && Number.isFinite(input.costUsd)
         ? `$${input.costUsd.toFixed(2)}`
         : "live rate";
-    return `Live FedEx LTL quote OK · ${cost}`;
+    return `Live FedEx LTL quote OK · ${cost}${derivedNote}`;
   }
   if (input.kind === "unconfigured") {
     if (!input.shippingSecretConfigured && !input.fedexConfigured) {
       return `Unconfigured · shipping secret + FedEx Freight missing — checkout falls back to $${EMERGENCY_LTL_FALLBACK_USD.toFixed(2)}`;
     }
     if (!input.shippingSecretConfigured) {
-      return `Unconfigured · WOO_SHIPPING_QUOTE_SECRET missing — checkout falls back to $${EMERGENCY_LTL_FALLBACK_USD.toFixed(2)}`;
+      const missingNote =
+        input.shippingSecretReadinessWarning?.trim() ||
+        `WOO_SHIPPING_QUOTE_SECRET missing — checkout falls back to $${EMERGENCY_LTL_FALLBACK_USD.toFixed(2)}`;
+      return `Unconfigured · ${missingNote}`;
     }
     return `Unconfigured · FedEx Freight credentials incomplete — checkout falls back to $${EMERGENCY_LTL_FALLBACK_USD.toFixed(2)}`;
   }
   if (input.kind === "error") {
-    return reason
+    const base = reason
       ? `FedEx LTL disconnected · ${reason} — Reconnect credentials`
       : "FedEx LTL disconnected / auth failed — Reconnect credentials";
+    return `${base}${derivedNote}`;
   }
-  return reason
+  const degraded = reason
     ? `Degraded · ${reason} — falling back to $${EMERGENCY_LTL_FALLBACK_USD.toFixed(2)} / zone matrix`
     : `Degraded · live carrier quote unavailable — falling back to $${EMERGENCY_LTL_FALLBACK_USD.toFixed(2)} / zone matrix`;
+  return `${degraded}${derivedNote}`;
 }

@@ -208,6 +208,8 @@ describe("live connection status pills · green / amber / red", () => {
     expect(live.ok).toBe(true);
     expect(live.rateSource).toBe("fedex_ltl_live");
     expect(live.costUsd).toBe(742.1);
+    expect(live.shippingSecretSource).toBe("explicit_env");
+    expect(live.shippingSecretReadinessWarning).toBeNull();
     expect(
       deriveFedExLtlConnectionLamp({
         quoteProbe: live.kind,
@@ -225,12 +227,40 @@ describe("live connection status pills · green / amber / red", () => {
     expect(empty.kind).toBe("unconfigured");
     expect(empty.rateSource).toBe("emergency_fallback_395");
     expect(empty.costUsd).toBe(395);
+    expect(empty.shippingSecretSource).toBe("missing");
+    expect(empty.shippingSecretReadinessWarning).toMatch(
+      /WOO_SHIPPING_QUOTE_SECRET missing/,
+    );
     expect(
       deriveFedExLtlConnectionLamp({
         quoteProbe: empty.kind,
         storefrontMissingCount: 0,
       }),
     ).toBe("Degraded");
+  });
+
+  it("probeFedExLtlLiveQuote: Sync & Health readiness warns on derived shipping-quote secret", async () => {
+    const env = {
+      HUB_INTERNAL_API_SECRET: "hub-internal-probe",
+    } as unknown as NodeJS.ProcessEnv;
+    const live = await probeFedExLtlLiveQuote({
+      force: true,
+      env,
+      isConfigured: () => true,
+      quoteFn: async () => ({
+        carrier: "FedEx Freight",
+        rate: 501.25,
+        days: 2,
+        serviceType: "FEDEX_FREIGHT_ECONOMY",
+      }),
+    });
+    expect(live.kind).toBe("live");
+    expect(live.shippingSecretConfigured).toBe(true);
+    expect(live.shippingSecretSource).toBe("derived_fallback");
+    expect(live.detail).toMatch(/server-derived shipping-quote token/);
+    expect(live.shippingSecretReadinessWarning).toMatch(
+      /WOO_SHIPPING_QUOTE_SECRET unset/,
+    );
   });
 
   it("probeFedExLtlLiveQuote: amber on timeout fallback; red on AUTH_FAILED", async () => {

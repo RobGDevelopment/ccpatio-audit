@@ -11,7 +11,7 @@ import {
   resolveLaunchpadAccess,
 } from "@/lib/launchpad-rbac";
 import { launchpadForbiddenResponse } from "@/server/launchpad/require-module";
-import { resolveShippingQuoteSecret } from "@/server/shipping/woo-checkout-quote";
+import { resolveWooShippingQuoteSecret } from "@/server/shipping/woo-checkout-quote";
 import {
   buildCcpatioHubShippingZip,
   hubShippingZipFilename,
@@ -52,11 +52,21 @@ export async function GET() {
     return launchpadForbiddenResponse("woohub");
   }
 
-  const sharedSecret = resolveShippingQuoteSecret();
+  // Same resolver as partner ZIP + POST /api/shipping/quote.
+  const shippingSecret = resolveWooShippingQuoteSecret();
+  if (!shippingSecret.secret) {
+    return NextResponse.json(
+      {
+        error: "Shipping quote service is not configured.",
+        readiness: shippingSecret.readinessWarning,
+      },
+      { status: 503 },
+    );
+  }
   const pullToken = (process.env.PRIMEVIEW_HANDOFF_TOKEN ?? "").trim();
   const zip = buildCcpatioHubShippingZip({
     hubUrl: "https://hub.ccpatio.com",
-    sharedSecret,
+    sharedSecret: shippingSecret.secret,
     pullToken,
   });
   const filename = hubShippingZipFilename();
