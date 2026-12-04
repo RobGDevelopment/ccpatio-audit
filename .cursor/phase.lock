@@ -1,24 +1,22 @@
 {
-  "phase_id": "top-addon-migration-to-hub-json",
-  "intent": "Phase A2: consolidate legacy top add-on checkboxes (Dekton Sidearm, Ironwood, Arms, Casters, Fly Tables, Umbrella Holder) and Optional Add-Ons (pillows + per-product cover $170/$185/$235/$375) into Hub _ccpatio_addons_json with always-visible upfront prices; enforce exclusive=1; strip ADD-QDR-COR; align Bravada Club Chair canonical assignment; keep line-specs dual-read. No mutation-mode flips, no drizzle-kit push, /backoffice stays QBO read-only.",
+  "phase_id": "conditional-dekton-and-surface-profile-enforcement",
+  "intent": "Phase A3: require Dekton on ATC only when surface_profile is Dekton Tabletop + Frame OR a requiresDektonFinish add-on (Fly Table 15x30 / Sidearm) is checked — fix Bravada Daybed forcing Dekton with Fly Table unchecked; emit Dekton swatches strictly from Hub 32 roster (Aldem/Entzo/Aura/Lumina/Nilium/Strato) and strip drifted Adami/Cirrus/Edora/Bromo/Sirocco/Olimpo. No mutation-mode flips, no drizzle-kit push, /backoffice stays QBO read-only.",
   "mode": "edit",
   "base_ref": "HEAD",
   "override_blast_cap": true,
-  "expected_blast_radius": 11,
-  "target_test": "npx vitest run tests/top-addon-migration-to-hub-json.test.ts tests/addon-exclusive-fee-lines-penny-ops.test.ts && npx tsc --noEmit && npm run qa:lifecycle",
+  "expected_blast_radius": 9,
+  "target_test": "npx vitest run tests/conditional-dekton-and-surface-profile-enforcement.test.ts && npx tsc --noEmit && npm run qa:lifecycle",
   "allowed_files": [
     ".cursor/phase.lock",
     ".cursor/aar.json",
     "BUILD_PLAN.md",
     "PROJECT_STATE.md",
-    "src/server/ecommerce/storefront-addons.ts",
+    "src/server/shipping/woo-shipping-plugin-zip.ts",
     "src/server/ecommerce/woo-pull-feed.ts",
     "src/server/woocommerce/woo-catalog-sync.ts",
-    "src/server/shipping/woo-shipping-plugin-zip.ts",
-    "src/server/woocommerce/line-specs.ts",
-    "tests/addon-exclusive-fee-lines-penny-ops.test.ts",
-    "tests/top-addon-migration-to-hub-json.test.ts"
+    "src/server/ecommerce/website-families.ts",
+    "tests/conditional-dekton-and-surface-profile-enforcement.test.ts"
   ],
   "status": "complete",
-  "notes": "Phase A2 certified. Online Product matrix → Hub _ccpatio_addons_json with upfront prices; exclusive=1 on pull+surgical sync; QDR stripped; Club Chair 2-item canonical; line-specs dual-read. tsc + A2 vitest (23) + qa:lifecycle exit 0. Next lock: conditional-dekton-and-surface-profile-enforcement (A3)."
+  "notes": "Phase A3 certified. Conditional Dekton ATC + Hub 32 palette; Daybed dekton_required=0 until Fly Table 15x30; tables force Hub 32 roster. tsc + A3 vitest (10) + qa:lifecycle exit 0. Next lock: finish-label-ssot-and-interactive-fabric-swatches (A4)."
 }

@@ -1792,10 +1792,17 @@ function ccpatio_hub_pull_sync_ajax() {
                 $raw_pwd = isset( $family['acf_powder_swatches_json'] ) && is_string( $family['acf_powder_swatches_json'] ) ? $family['acf_powder_swatches_json'] : '[]';
                 $raw_dkt = isset( $family['acf_dekton_swatches_json'] ) && is_string( $family['acf_dekton_swatches_json'] ) ? $family['acf_dekton_swatches_json'] : '[]';
                 $filtered_swatches = ccpatio_hub_filter_swatches_by_profile( $surface_profile, $raw_fab, $raw_pwd, $raw_dkt );
+                // Phase A3: Hub 32-only Dekton names; full roster when tabletop profile.
+                $force_hub32 = ccpatio_hub_surface_profile_requires_dekton( $surface_profile );
+                $sanitized_dkt = ccpatio_hub_sanitize_dekton_swatches_json( $filtered_swatches['dekton'], $force_hub32 );
+                $dekton_required = isset( $family['_ccpatio_dekton_required'] )
+                        ? ( ( true === $family['_ccpatio_dekton_required'] || 1 === $family['_ccpatio_dekton_required'] || '1' === (string) $family['_ccpatio_dekton_required'] ) ? '1' : '0' )
+                        : ( $force_hub32 ? '1' : '0' );
                 $product->update_meta_data( '_ccpatio_surface_profile', $surface_profile );
+                $product->update_meta_data( '_ccpatio_dekton_required', $dekton_required );
                 $product->update_meta_data( 'acf_fabric_swatches_json', $filtered_swatches['fabric'] );
                 $product->update_meta_data( 'acf_powder_swatches_json', $filtered_swatches['powder'] );
-                $product->update_meta_data( 'acf_dekton_swatches_json', $filtered_swatches['dekton'] );
+                $product->update_meta_data( 'acf_dekton_swatches_json', $sanitized_dkt );
 
                 // Persist Mia Storefront Add-Ons payload (_ccpatio_addons_json) on parent product.
                 if ( isset( $family['_ccpatio_addons_json'] ) && is_string( $family['_ccpatio_addons_json'] ) ) {
@@ -2367,6 +2374,7 @@ function ccpatio_hub_stamp_finish_skus( $item, $cart_item_key, $values, $order )
  * Idempotent Price Calculation, and Cart/Checkout Display.
  */
 add_action( 'woocommerce_before_add_to_cart_button', 'ccpatio_hub_render_storefront_addons', 25 );
+add_action( 'woocommerce_before_add_to_cart_button', 'ccpatio_hub_conditional_dekton_storefront_ui', 26 );
 add_action( 'wp', 'ccpatio_hub_suppress_legacy_addons_when_exclusive', 20 );
 add_filter( 'woocommerce_product_addons_get_product_addons', 'ccpatio_hub_filter_legacy_product_addons', 100, 2 );
 add_filter( 'woocommerce_product_addons_show_addons', 'ccpatio_hub_maybe_hide_legacy_addons_ui', 100, 2 );
@@ -2374,6 +2382,7 @@ add_filter( 'woocommerce_add_cart_item_data', 'ccpatio_hub_add_cart_item_addons'
 add_filter( 'woocommerce_add_cart_item_data', 'ccpatio_hub_strip_legacy_cart_addons_when_exclusive', 100, 3 );
 add_action( 'woocommerce_before_calculate_totals', 'ccpatio_hub_apply_addons_cart_pricing', 20, 1 );
 add_filter( 'woocommerce_get_item_data', 'ccpatio_hub_display_cart_item_addons', 20, 2 );
+add_filter( 'woocommerce_add_to_cart_validation', 'ccpatio_hub_validate_conditional_dekton', 25, 3 );
 
 /**
  * Render optional Mia product subtitle / size line directly beneath the product
@@ -2619,8 +2628,8 @@ function ccpatio_hub_read_product_addons( $product_id ) {
                         ? max( 0, (float) $row['unitPrice'] )
                         : ( isset( $row['priceDelta'] ) ? max( 0, (float) $row['priceDelta'] ) : 0 );
                 $requires_dekton = ! empty( $row['requiresDektonFinish'] );
-                // Welded Slide Table + Dekton Side Arm always require a Dekton finish pick.
-                if ( 'ADD-SLD-TBL' === $sku || 'FIN-ESY-MIS-DKT-SIDEARM' === $sku ) {
+                // Welded Slide Table + Dekton Side Arm + Daybed Fly Table always require Dekton.
+                if ( 'ADD-SLD-TBL' === $sku || 'FIN-ESY-MIS-DKT-SIDEARM' === $sku || 'FIN-ESY-MIS-FLYTBL-15X30' === $sku ) {
                         $requires_dekton = true;
                 }
                 $out[ $sku ] = array(
@@ -2672,31 +2681,8 @@ function ccpatio_hub_render_storefront_addons() {
                 }
                 echo '</div>';
                 if ( $needs_dekton ) {
-                        $dekton_json = get_post_meta( (int) $product->get_id(), 'acf_dekton_swatches_json', true );
-                        $dekton_opts = array();
-                        if ( is_string( $dekton_json ) && '' !== trim( $dekton_json ) ) {
-                                $decoded_dkt = json_decode( $dekton_json, true );
-                                if ( is_array( $decoded_dkt ) ) {
-                                        foreach ( $decoded_dkt as $dkt_row ) {
-                                                if ( ! is_array( $dkt_row ) ) {
-                                                        continue;
-                                                }
-                                                $dkt_sku = '';
-                                                if ( ! empty( $dkt_row['dekton_sku'] ) ) {
-                                                        $dkt_sku = sanitize_text_field( (string) $dkt_row['dekton_sku'] );
-                                                } elseif ( ! empty( $dkt_row['sku'] ) ) {
-                                                        $dkt_sku = sanitize_text_field( (string) $dkt_row['sku'] );
-                                                }
-                                                $dkt_name = ! empty( $dkt_row['display_name'] )
-                                                        ? sanitize_text_field( (string) $dkt_row['display_name'] )
-                                                        : ( ! empty( $dkt_row['name'] ) ? sanitize_text_field( (string) $dkt_row['name'] ) : $dkt_sku );
-                                                if ( '' === $dkt_sku ) {
-                                                        continue;
-                                                }
-                                                $dekton_opts[ $dkt_sku ] = $dkt_name;
-                                        }
-                                }
-                        }
+                        // Prefer product meta; fall back to Hub 32 roster when seating profiles emit [].
+                        $dekton_opts = ccpatio_hub_dekton_options_for_product( (int) $product->get_id() );
                         echo '<div class="ccpatio-addon-dekton" data-addon-sku="' . esc_attr( $sku ) . '" style="margin:0 0 10px 24px;font-size:12px;">';
                         echo '<label>' . esc_html__( 'Dekton finish', 'ccpatio-hub-shipping' ) . ' ';
                         echo '<select class="ccpatio-addon-dekton-sel" name="ccpatio_addons_dekton[' . esc_attr( $sku ) . ']" data-sku="' . esc_attr( $sku ) . '" required disabled>';
@@ -2903,6 +2889,257 @@ function ccpatio_hub_filter_swatches_by_profile( $surface_profile, $fabric_json,
                 'powder' => $powder_json,
                 'dekton' => '[]',
         );
+}
+
+/** Phase A3: base-product Dekton required only for Dekton Tabletop + Frame. */
+function ccpatio_hub_surface_profile_requires_dekton( $surface_profile ) {
+        return 'Dekton Tabletop + Frame' === trim( (string) $surface_profile );
+}
+
+function ccpatio_hub_product_dekton_required( $product_id ) {
+        $flag = get_post_meta( (int) $product_id, '_ccpatio_dekton_required', true );
+        if ( '1' === (string) $flag || 1 === $flag || true === $flag ) {
+                return true;
+        }
+        if ( '0' === (string) $flag || 0 === $flag || false === $flag ) {
+                return false;
+        }
+        $profile = get_post_meta( (int) $product_id, '_ccpatio_surface_profile', true );
+        return ccpatio_hub_surface_profile_requires_dekton( is_string( $profile ) ? $profile : '' );
+}
+
+/** Certified Hub 32 Dekton roster (Entzo display; SKU key DKT-EDORA). */
+function ccpatio_hub32_dekton_roster() {
+        return array(
+                'DKT-ALDEM'  => 'Aldem',
+                'DKT-EDORA'  => 'Entzo',
+                'DKT-AURA'   => 'Aura',
+                'DKT-LUMINA' => 'Lumina',
+                'DKT-NILIUM' => 'Nilium',
+                'DKT-STRATO' => 'Strato',
+        );
+}
+
+function ccpatio_hub_hub32_dekton_json() {
+        $rows = array();
+        foreach ( ccpatio_hub32_dekton_roster() as $sku => $name ) {
+                $rows[] = array(
+                        'label'        => $name,
+                        'display_name' => $name,
+                        'name'         => $name,
+                        'dekton_sku'   => $sku,
+                        'sku'          => $sku,
+                );
+        }
+        return wp_json_encode( $rows );
+}
+
+function ccpatio_hub_resolve_hub32_dekton_sku( $raw_sku, $raw_name ) {
+        $sku = strtoupper( trim( (string) $raw_sku ) );
+        $aliases = array(
+                'DKT-ALDEM' => 'DKT-ALDEM', 'DKT-EDORA' => 'DKT-EDORA', 'DKT-ENTZO' => 'DKT-EDORA',
+                'DKT-AURA' => 'DKT-AURA', 'DKT-LUMINA' => 'DKT-LUMINA', 'DKT-NILIUM' => 'DKT-NILIUM', 'DKT-STRATO' => 'DKT-STRATO',
+                'DEC-ALDEM' => 'DKT-ALDEM', 'DEC-EDORA' => 'DKT-EDORA', 'DEC-ENTZO' => 'DKT-EDORA',
+                'DEC-AURA' => 'DKT-AURA', 'DEC-LUMINA' => 'DKT-LUMINA', 'DEC-NILIUM' => 'DKT-NILIUM', 'DEC-STRATO' => 'DKT-STRATO',
+        );
+        if ( '' !== $sku && isset( $aliases[ $sku ] ) ) {
+                return $aliases[ $sku ];
+        }
+        if ( 0 === strpos( $sku, 'STN-DKT-' ) ) {
+                $token = substr( $sku, 8 );
+                if ( 0 === strpos( $token, 'ALD' ) ) { return 'DKT-ALDEM'; }
+                if ( 0 === strpos( $token, 'EDO' ) || 0 === strpos( $token, 'ENT' ) ) { return 'DKT-EDORA'; }
+                if ( 0 === strpos( $token, 'AUR' ) ) { return 'DKT-AURA'; }
+                if ( 0 === strpos( $token, 'LUM' ) ) { return 'DKT-LUMINA'; }
+                if ( 0 === strpos( $token, 'NIL' ) ) { return 'DKT-NILIUM'; }
+                if ( 0 === strpos( $token, 'STR' ) ) { return 'DKT-STRATO'; }
+        }
+        $name = strtolower( trim( (string) $raw_name ) );
+        $by_name = array(
+                'aldem' => 'DKT-ALDEM', 'entzo' => 'DKT-EDORA', 'edora' => 'DKT-EDORA',
+                'aura' => 'DKT-AURA', 'lumina' => 'DKT-LUMINA', 'nilium' => 'DKT-NILIUM', 'strato' => 'DKT-STRATO',
+        );
+        return isset( $by_name[ $name ] ) ? $by_name[ $name ] : '';
+}
+
+/**
+ * Strip drifted Adami/Cirrus/Edora/Bromo/Sirocco/Olimpo display sets; rewrite to Hub 32.
+ * When $force_full_roster, always emit all 6 certified stones (tabletop products).
+ */
+function ccpatio_hub_sanitize_dekton_swatches_json( $json, $force_full_roster = false ) {
+        if ( $force_full_roster ) {
+                return ccpatio_hub_hub32_dekton_json();
+        }
+        $raw = trim( (string) $json );
+        if ( '' === $raw || '[]' === $raw ) {
+                return '[]';
+        }
+        $decoded = json_decode( $raw, true );
+        if ( ! is_array( $decoded ) ) {
+                return '[]';
+        }
+        $roster = ccpatio_hub32_dekton_roster();
+        $seen   = array();
+        $out    = array();
+        foreach ( $decoded as $row ) {
+                if ( ! is_array( $row ) ) {
+                        continue;
+                }
+                $raw_sku  = ! empty( $row['dekton_sku'] ) ? (string) $row['dekton_sku'] : ( ! empty( $row['sku'] ) ? (string) $row['sku'] : '' );
+                $raw_name = ! empty( $row['display_name'] ) ? (string) $row['display_name'] : ( ! empty( $row['label'] ) ? (string) $row['label'] : ( ! empty( $row['name'] ) ? (string) $row['name'] : '' ) );
+                $canon    = ccpatio_hub_resolve_hub32_dekton_sku( $raw_sku, $raw_name );
+                if ( '' === $canon || isset( $seen[ $canon ] ) || ! isset( $roster[ $canon ] ) ) {
+                        continue;
+                }
+                $seen[ $canon ] = true;
+                $out[] = array(
+                        'label'        => $roster[ $canon ],
+                        'display_name' => $roster[ $canon ],
+                        'name'         => $roster[ $canon ],
+                        'dekton_sku'   => $canon,
+                        'sku'          => $canon,
+                );
+        }
+        return wp_json_encode( $out );
+}
+
+function ccpatio_hub_dekton_options_for_product( $product_id ) {
+        $json = get_post_meta( (int) $product_id, 'acf_dekton_swatches_json', true );
+        $sanitized = ccpatio_hub_sanitize_dekton_swatches_json( is_string( $json ) ? $json : '[]', false );
+        $decoded = json_decode( $sanitized, true );
+        $opts = array();
+        if ( is_array( $decoded ) && ! empty( $decoded ) ) {
+                foreach ( $decoded as $row ) {
+                        if ( ! is_array( $row ) ) {
+                                continue;
+                        }
+                        $sku = ! empty( $row['dekton_sku'] ) ? (string) $row['dekton_sku'] : ( ! empty( $row['sku'] ) ? (string) $row['sku'] : '' );
+                        $name = ! empty( $row['display_name'] ) ? (string) $row['display_name'] : ( ! empty( $row['label'] ) ? (string) $row['label'] : $sku );
+                        if ( '' !== $sku ) {
+                                $opts[ $sku ] = $name;
+                        }
+                }
+        }
+        if ( empty( $opts ) ) {
+                $opts = ccpatio_hub32_dekton_roster();
+        }
+        return $opts;
+}
+
+/**
+ * Phase A3 storefront: when base Dekton is not required, strip required attrs from
+ * theme/ACF Dekton fields and hide until a requiresDektonFinish add-on is checked.
+ */
+function ccpatio_hub_conditional_dekton_storefront_ui() {
+        global $product;
+        if ( ! is_object( $product ) || ! method_exists( $product, 'get_id' ) ) {
+                return;
+        }
+        $product_id = (int) $product->get_id();
+        $base_required = ccpatio_hub_product_dekton_required( $product_id ) ? '1' : '0';
+        echo '<div class="ccpatio-conditional-dekton" data-base-required="' . esc_attr( $base_required ) . '" style="display:none;" aria-hidden="true"></div>';
+        // Hide theme/ACF Dekton accordion when base not required (Daybed). Addon Dekton selects stay in Hub add-ons UI.
+        echo '<script>(function(){var marker=document.currentScript&&document.currentScript.previousElementSibling;if(!marker)return;var base=marker.getAttribute("data-base-required")==="1";function isHubAddonUi(el){return !!(el&&el.closest&&(el.closest(".ccpatio-storefront-addons")||el.closest(".ccpatio-addon-dekton")||el.closest(".ccpatio-conditional-dekton")));}function dektonRoots(){var roots=[];document.querySelectorAll("label,legend,h2,h3,h4,p,span,strong,div").forEach(function(el){if(isHubAddonUi(el))return;var t=(el.childNodes&&el.childNodes.length===1?(el.textContent||""):(el.childNodes[0]&&el.childNodes[0].textContent)||(el.textContent||"")).trim();if(!/^dekton\\b/i.test(t)&&!/\\bdekton\\s*\\*/i.test(t))return;var root=el.closest(".elementor-widget,.elementor-element,.acf-field,.form-row,fieldset,li,.swatch-wrapper,.variable-items-wrapper,.jet-woo,.woodmart-scroll")||el.parentElement||el;if(root&&!isHubAddonUi(root)&&roots.indexOf(root)<0)roots.push(root);});return roots;}function setThemeDektonRequired(on){document.querySelectorAll("input,select,textarea").forEach(function(el){if(isHubAddonUi(el))return;var n=((el.getAttribute("name")||"")+" "+(el.getAttribute("id")||"")+" "+(el.getAttribute("aria-label")||"")).toLowerCase();var near=(el.closest("label,fieldset,div,li")&&(el.closest("label,fieldset,div,li").textContent||"")||"").toLowerCase();if(n.indexOf("dekton")<0&&near.indexOf("dekton")<0)return;if(on){el.setAttribute("required","required");el.setAttribute("aria-required","true");}else{el.removeAttribute("required");el.removeAttribute("aria-required");el.required=false;}});}}function sync(){dektonRoots().forEach(function(el){el.style.display=base?"":"none";});setThemeDektonRequired(base);}sync();})();</script>';
+}
+
+/**
+ * Phase A3 ATC: block only when base tabletop Dekton is required without a pick,
+ * or when a requiresDektonFinish add-on is checked without its Dekton finish.
+ * Bravada Daybed (base not required) may ATC with Fly Table unchecked.
+ */
+function ccpatio_hub_validate_conditional_dekton( $passed, $product_id, $quantity ) {
+        unset( $quantity );
+        if ( ! $passed ) {
+                return $passed;
+        }
+        $product_id = (int) $product_id;
+        if ( ccpatio_hub_product_dekton_required( $product_id ) ) {
+                $found = ccpatio_hub_posted_base_dekton_sku();
+                if ( '' === $found ) {
+                        if ( function_exists( 'wc_add_notice' ) ) {
+                                wc_add_notice(
+                                        __( 'Select a Dekton finish before adding this table to cart.', 'ccpatio-hub-shipping' ),
+                                        'error'
+                                );
+                        }
+                        return false;
+                }
+        }
+        // Add-on Dekton is enforced in ccpatio_hub_add_cart_item_addons (notice + skip).
+        // Also hard-block ATC when a Dekton-required add-on is checked without finish.
+        if ( empty( $_POST['ccpatio_addons'] ) || ! is_array( $_POST['ccpatio_addons'] ) ) {
+                return $passed;
+        }
+        $catalog = ccpatio_hub_read_product_addons( $product_id );
+        $posted_dekton = isset( $_POST['ccpatio_addons_dekton'] ) && is_array( $_POST['ccpatio_addons_dekton'] )
+                ? $_POST['ccpatio_addons_dekton']
+                : array();
+        foreach ( $_POST['ccpatio_addons'] as $raw_sku => $checked ) {
+                if ( empty( $checked ) ) {
+                        continue;
+                }
+                $sku = strtoupper( sanitize_text_field( wp_unslash( (string) $raw_sku ) ) );
+                if ( ! isset( $catalog[ $sku ] ) || empty( $catalog[ $sku ]['requiresDektonFinish'] ) ) {
+                        continue;
+                }
+                $raw_dkt = isset( $posted_dekton[ $raw_sku ] ) ? $posted_dekton[ $raw_sku ] : ( isset( $posted_dekton[ $sku ] ) ? $posted_dekton[ $sku ] : '' );
+                $dekton_sku = strtoupper( sanitize_text_field( wp_unslash( (string) $raw_dkt ) ) );
+                if ( '' === $dekton_sku ) {
+                        if ( function_exists( 'wc_add_notice' ) ) {
+                                wc_add_notice(
+                                        sprintf(
+                                                /* translators: %s: add-on label */
+                                                __( 'Select a Dekton finish for %s before adding to cart.', 'ccpatio-hub-shipping' ),
+                                                $catalog[ $sku ]['label']
+                                        ),
+                                        'error'
+                                );
+                        }
+                        return false;
+                }
+        }
+        return $passed;
+}
+
+function ccpatio_hub_posted_base_dekton_sku() {
+        $candidates = array(
+                'ccpatio_dekton', 'dekton', 'attribute_dekton', 'attribute_pa_dekton',
+                'acf_dekton', 'tabletop', 'attribute_tabletop',
+        );
+        foreach ( $candidates as $key ) {
+                if ( empty( $_POST[ $key ] ) ) {
+                        continue;
+                }
+                $val = $_POST[ $key ];
+                if ( is_array( $val ) ) {
+                        $val = reset( $val );
+                }
+                $sku = ccpatio_hub_resolve_hub32_dekton_sku( wp_unslash( (string) $val ), wp_unslash( (string) $val ) );
+                if ( '' !== $sku ) {
+                        return $sku;
+                }
+                $raw = strtoupper( sanitize_text_field( wp_unslash( (string) $val ) ) );
+                if ( '' !== $raw ) {
+                        return $raw;
+                }
+        }
+        foreach ( $_POST as $key => $val ) {
+                $lk = strtolower( (string) $key );
+                if ( false === strpos( $lk, 'dekton' ) && false === strpos( $lk, 'tabletop' ) ) {
+                        continue;
+                }
+                if ( 0 === strpos( $lk, 'ccpatio_addons' ) ) {
+                        continue;
+                }
+                if ( is_array( $val ) ) {
+                        $val = reset( $val );
+                }
+                $sku = ccpatio_hub_resolve_hub32_dekton_sku( wp_unslash( (string) $val ), wp_unslash( (string) $val ) );
+                if ( '' !== $sku ) {
+                        return $sku;
+                }
+        }
+        return '';
 }
 
 function ccpatio_hub_guess_finish_slot( $label, $sku = '' ) {
@@ -3306,6 +3543,28 @@ export function hubShippingPhpHasAddonsExclusiveGuard(
     // Upfront price always visible next to unchecked Hub add-on labels.
     php.includes("(+$") &&
     php.includes("esc_html( $price_fmt )")
+  );
+}
+
+/** Phase A3: conditional Dekton ATC + Hub 32 palette sanitization in plugin PHP. */
+export function hubShippingPhpHasConditionalDektonGuard(
+  php = CCPATIO_HUB_SHIPPING_PHP,
+): boolean {
+  return (
+    php.includes("function ccpatio_hub_surface_profile_requires_dekton") &&
+    php.includes("function ccpatio_hub_sanitize_dekton_swatches_json") &&
+    php.includes("function ccpatio_hub_validate_conditional_dekton") &&
+    php.includes("function ccpatio_hub_conditional_dekton_storefront_ui") &&
+    php.includes("function ccpatio_hub32_dekton_roster") &&
+    php.includes("_ccpatio_dekton_required") &&
+    php.includes("FIN-ESY-MIS-FLYTBL-15X30") &&
+    php.includes("'DKT-ALDEM'") &&
+    php.includes("'Entzo'") &&
+    !php.includes("'Adami'") &&
+    !php.includes("'Cirrus'") &&
+    !php.includes("'Bromo'") &&
+    !php.includes("'Sirocco'") &&
+    !php.includes("'Olimpo'")
   );
 }
 

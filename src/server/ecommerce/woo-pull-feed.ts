@@ -76,9 +76,12 @@ import {
 } from "@/server/ecommerce/ecommerce-32-finish-roster";
 import {
   buildWebsiteFamilyCards,
+  dektonRequiredMetaValue,
   pruneSingletonAxisAttributes,
   pruneVariationsToAllowedSizes,
   resolveFeedVariationAxes,
+  sanitizeDektonSwatchesJsonToHub32,
+  surfaceProfileRequiresDekton,
   type WebsiteFamilyCard,
   type WooVariationAxisAttributeName,
 } from "@/server/ecommerce/website-families";
@@ -145,6 +148,11 @@ export type WooPullFeedFamily = {
   acf_fabric_swatches_json: string;
   acf_powder_swatches_json: string;
   acf_dekton_swatches_json: string;
+  /**
+   * Phase A3: "1" when surface_profile is Dekton Tabletop + Frame (base Dekton
+   * required). "0" for seating like Bravada Daybed — Dekton only via add-on.
+   */
+  _ccpatio_dekton_required: "0" | "1";
   storefrontAddons: ResolvedStorefrontAddon[];
   _ccpatio_addons_json: string;
   /** Hub-assigned add-ons only — WP must not merge global/unassigned add-ons. */
@@ -656,6 +664,12 @@ export async function buildWooPullFeedBundle(
       collectionLabel: seedListing?.collectionLabel ?? null,
     });
     const filteredSwatches = filterSwatchesBySurfaceProfile(surfaceProfile, baseSwatchManifests);
+    // Phase A3: Hub 32-only Dekton palette; full roster for tabletop profiles.
+    const dektonSwatchesJson = sanitizeDektonSwatchesJsonToHub32(
+      filteredSwatches.dektonSwatchesJson,
+      { forceFullRoster: surfaceProfileRequiresDekton(surfaceProfile) },
+    );
+    const dektonRequired = dektonRequiredMetaValue(surfaceProfile);
     const familyAssignedRaw =
       (seedListing?.assignedAddons && seedListing.assignedAddons.length > 0
         ? seedListing.assignedAddons
@@ -704,7 +718,8 @@ export async function buildWooPullFeedBundle(
       allowsTableTop: seed?.allowsTableTop ?? false,
       acf_fabric_swatches_json: filteredSwatches.fabricSwatchesJson,
       acf_powder_swatches_json: filteredSwatches.powderSwatchesJson,
-      acf_dekton_swatches_json: filteredSwatches.dektonSwatchesJson,
+      acf_dekton_swatches_json: dektonSwatchesJson,
+      _ccpatio_dekton_required: dektonRequired,
       storefrontAddons: familyAddons,
       _ccpatio_addons_json: JSON.stringify(familyAddons),
       _ccpatio_addons_exclusive: WOO_ADDONS_EXCLUSIVE_META,

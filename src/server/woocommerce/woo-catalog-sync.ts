@@ -15,7 +15,13 @@ import {
   wooAttributeSlug,
 } from "@/server/ecommerce/woo-store-provisioner";
 import { filterSwatchesBySurfaceProfile } from "@/server/ecommerce/storefront-swatches";
-import { resolveFeedVariationAxes } from "@/server/ecommerce/website-families";
+import {
+  buildHub32DektonSwatchesJson,
+  dektonRequiredMetaValue,
+  resolveFeedVariationAxes,
+  sanitizeDektonSwatchesJsonToHub32,
+  surfaceProfileRequiresDekton,
+} from "@/server/ecommerce/website-families";
 import {
   getCachedWooCredentialsOverride,
   hydrateWooConnectionFromDb,
@@ -487,10 +493,19 @@ export function buildSurgicalWooPayload(
       powderJson: parent.powderSwatchesJson ?? "[]",
       dektonJson: parent.dektonSwatchesJson ?? "[]",
     });
+    // Sanitize to Hub 32 names; only fill the full roster when tabletop would otherwise be empty.
+    let dektonJson = sanitizeDektonSwatchesJsonToHub32(filteredSwatches.dektonSwatchesJson);
+    if (surfaceProfileRequiresDekton(parent.surfaceProfile) && dektonJson === "[]") {
+      dektonJson = buildHub32DektonSwatchesJson();
+    }
     meta_data.push({ key: "_ccpatio_surface_profile", value: parent.surfaceProfile });
+    meta_data.push({
+      key: "_ccpatio_dekton_required",
+      value: dektonRequiredMetaValue(parent.surfaceProfile),
+    });
     meta_data.push({ key: "acf_fabric_swatches_json", value: filteredSwatches.fabricSwatchesJson });
     meta_data.push({ key: "acf_powder_swatches_json", value: filteredSwatches.powderSwatchesJson });
-    meta_data.push({ key: "acf_dekton_swatches_json", value: filteredSwatches.dektonSwatchesJson });
+    meta_data.push({ key: "acf_dekton_swatches_json", value: dektonJson });
   } else {
     if (parent.fabricSwatchesJson) {
       meta_data.push({ key: "acf_fabric_swatches_json", value: parent.fabricSwatchesJson });
@@ -499,7 +514,10 @@ export function buildSurgicalWooPayload(
       meta_data.push({ key: "acf_powder_swatches_json", value: parent.powderSwatchesJson });
     }
     if (parent.dektonSwatchesJson) {
-      meta_data.push({ key: "acf_dekton_swatches_json", value: parent.dektonSwatchesJson });
+      meta_data.push({
+        key: "acf_dekton_swatches_json",
+        value: sanitizeDektonSwatchesJsonToHub32(parent.dektonSwatchesJson),
+      });
     }
   }
   if (parent.storefrontAddonsJson) {

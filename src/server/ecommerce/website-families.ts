@@ -639,3 +639,229 @@ export function collectChildVariationSkus(
   }
   return out;
 }
+
+// ── Phase A3: Conditional Dekton + Hub 32 palette ─────────────────────────
+
+/** Certified Hub 32 Dekton display names (never Adami/Cirrus/Edora/…). */
+export const HUB32_DEKTON_DISPLAY_NAMES = [
+  "Aldem",
+  "Entzo",
+  "Aura",
+  "Lumina",
+  "Nilium",
+  "Strato",
+] as const;
+
+/** Drifted Woo/theme Dekton names that must never ship after A3. */
+export const DRIFTED_DEKTON_DISPLAY_NAMES = [
+  "Adami",
+  "Cirrus",
+  "Edora",
+  "Bromo",
+  "Sirocco",
+  "Olimpo",
+] as const;
+
+/** Canonical Hub 32 Dekton roster (SKU key DKT-EDORA keeps display name Entzo). */
+export const HUB32_DEKTON_ROSTER = [
+  { sku: "DKT-ALDEM", displayName: "Aldem" },
+  { sku: "DKT-EDORA", displayName: "Entzo" },
+  { sku: "DKT-AURA", displayName: "Aura" },
+  { sku: "DKT-LUMINA", displayName: "Lumina" },
+  { sku: "DKT-NILIUM", displayName: "Nilium" },
+  { sku: "DKT-STRATO", displayName: "Strato" },
+] as const;
+
+const HUB32_DEKTON_BY_SKU: ReadonlyMap<string, (typeof HUB32_DEKTON_ROSTER)[number]> = new Map(
+  HUB32_DEKTON_ROSTER.map((r) => [r.sku, r] as const),
+);
+
+/** Lowercased display/alias → canonical DKT-* SKU. Edora display maps to Entzo/DKT-EDORA. */
+const DEKTON_NAME_TO_SKU: ReadonlyMap<string, string> = new Map([
+  ["aldem", "DKT-ALDEM"],
+  ["entzo", "DKT-EDORA"],
+  ["edora", "DKT-EDORA"],
+  ["aura", "DKT-AURA"],
+  ["lumina", "DKT-LUMINA"],
+  ["nilium", "DKT-NILIUM"],
+  ["strato", "DKT-STRATO"],
+]);
+
+const DEKTON_SKU_ALIASES: ReadonlyMap<string, string> = new Map([
+  ["DKT-ALDEM", "DKT-ALDEM"],
+  ["DKT-EDORA", "DKT-EDORA"],
+  ["DKT-ENTZO", "DKT-EDORA"],
+  ["DKT-AURA", "DKT-AURA"],
+  ["DKT-LUMINA", "DKT-LUMINA"],
+  ["DKT-NILIUM", "DKT-NILIUM"],
+  ["DKT-STRATO", "DKT-STRATO"],
+  ["DEC-ALDEM", "DKT-ALDEM"],
+  ["DEC-EDORA", "DKT-EDORA"],
+  ["DEC-ENTZO", "DKT-EDORA"],
+  ["DEC-AURA", "DKT-AURA"],
+  ["DEC-LUMINA", "DKT-LUMINA"],
+  ["DEC-NILIUM", "DKT-NILIUM"],
+  ["DEC-STRATO", "DKT-STRATO"],
+]);
+
+/** Base-product Dekton is required only for Dekton tabletop surface profiles. */
+export function surfaceProfileRequiresDekton(
+  surfaceProfile: string | null | undefined,
+): boolean {
+  return (surfaceProfile ?? "").trim() === "Dekton Tabletop + Frame";
+}
+
+/** Woo meta `_ccpatio_dekton_required` value ("1" | "0"). */
+export function dektonRequiredMetaValue(
+  surfaceProfile: string | null | undefined,
+): "0" | "1" {
+  return surfaceProfileRequiresDekton(surfaceProfile) ? "1" : "0";
+}
+
+export function buildHub32DektonSwatchesJson(): string {
+  return JSON.stringify(
+    HUB32_DEKTON_ROSTER.map((r) => ({
+      label: r.displayName,
+      display_name: r.displayName,
+      name: r.displayName,
+      dekton_sku: r.sku,
+      sku: r.sku,
+    })),
+  );
+}
+
+function resolveHub32DektonSku(rawSku: string, rawName: string): string | null {
+  const skuKey = rawSku.trim().toUpperCase();
+  if (skuKey) {
+    const viaAlias = DEKTON_SKU_ALIASES.get(skuKey);
+    if (viaAlias) return viaAlias;
+    // STN-DKT-ALD / STN-DKT-ALDEM1.2 style aliases
+    const stn = skuKey.match(/^STN-DKT-([A-Z]+)/);
+    if (stn) {
+      const token = stn[1]!;
+      for (const [name, sku] of DEKTON_NAME_TO_SKU) {
+        if (token.startsWith(name.slice(0, 3).toUpperCase()) || token.startsWith(name.toUpperCase())) {
+          return sku;
+        }
+      }
+      if (token.startsWith("ALD")) return "DKT-ALDEM";
+      if (token.startsWith("EDO") || token.startsWith("ENT")) return "DKT-EDORA";
+      if (token.startsWith("AUR")) return "DKT-AURA";
+      if (token.startsWith("LUM")) return "DKT-LUMINA";
+      if (token.startsWith("NIL")) return "DKT-NILIUM";
+      if (token.startsWith("STR")) return "DKT-STRATO";
+    }
+  }
+  const nameKey = rawName.trim().toLowerCase();
+  if (!nameKey) return null;
+  // Drifted names with no Hub stone (Adami/Cirrus/Bromo/Sirocco/Olimpo) → drop.
+  // Edora is rewritten to Entzo via DEKTON_NAME_TO_SKU.
+  return DEKTON_NAME_TO_SKU.get(nameKey) ?? null;
+}
+
+/**
+ * Rewrite Dekton swatch JSON to the certified Hub 32 roster only.
+ * - Rewrites Edora → Entzo (DKT-EDORA)
+ * - Drops Adami / Cirrus / Bromo / Sirocco / Olimpo
+ * - When `forceFullRoster`, always emits all 6 Hub stones (tabletop products)
+ */
+export function sanitizeDektonSwatchesJsonToHub32(
+  json: string | null | undefined,
+  options: { forceFullRoster?: boolean } = {},
+): string {
+  if (options.forceFullRoster) {
+    return buildHub32DektonSwatchesJson();
+  }
+  const raw = (json ?? "").trim();
+  if (!raw || raw === "[]") return "[]";
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return "[]";
+  }
+  if (!Array.isArray(parsed)) return "[]";
+
+  // Fast path: already Hub-safe (no drifted display names, every row maps to Hub 32).
+  // Preserve original JSON shape so surgical sync fixtures stay byte-stable.
+  if (!dektonJsonContainsDriftedNames(raw)) {
+    let allMapped = true;
+    for (const row of parsed) {
+      if (!row || typeof row !== "object") continue;
+      const rec = row as Record<string, unknown>;
+      const rawSku = String(rec.dekton_sku ?? rec.sku ?? "");
+      const rawName = String(rec.display_name ?? rec.displayName ?? rec.label ?? rec.name ?? "");
+      if (!rawSku && !rawName) continue;
+      if (!resolveHub32DektonSku(rawSku, rawName)) {
+        allMapped = false;
+        break;
+      }
+    }
+    if (allMapped) return raw;
+  }
+
+  const seen = new Set<string>();
+  const out: Array<{
+    label: string;
+    display_name: string;
+    name: string;
+    dekton_sku: string;
+    sku: string;
+    color?: string;
+    image_url?: string | null;
+  }> = [];
+
+  for (const row of parsed) {
+    if (!row || typeof row !== "object") continue;
+    const rec = row as Record<string, unknown>;
+    const rawSku = String(rec.dekton_sku ?? rec.sku ?? "");
+    const rawName = String(rec.display_name ?? rec.displayName ?? rec.label ?? rec.name ?? "");
+    const canonicalSku = resolveHub32DektonSku(rawSku, rawName);
+    if (!canonicalSku || seen.has(canonicalSku)) continue;
+    const def = HUB32_DEKTON_BY_SKU.get(canonicalSku);
+    if (!def) continue;
+    seen.add(canonicalSku);
+    const next: (typeof out)[number] = {
+      label: def.displayName,
+      display_name: def.displayName,
+      name: def.displayName,
+      dekton_sku: def.sku,
+      sku: def.sku,
+    };
+    if (typeof rec.color === "string") next.color = rec.color;
+    if (typeof rec.image_url === "string" || rec.image_url === null) {
+      next.image_url = rec.image_url as string | null;
+    }
+    out.push(next);
+  }
+
+  return JSON.stringify(out);
+}
+
+/** True when a Dekton JSON payload still uses drifted *display* names (not SKU keys). */
+export function dektonJsonContainsDriftedNames(json: string | null | undefined): boolean {
+  const raw = (json ?? "").trim();
+  if (!raw) return false;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    // Fallback: quoted display-name tokens only (avoid matching DKT-EDORA SKU).
+    const drifted = new Set(DRIFTED_DEKTON_DISPLAY_NAMES.map((n) => n.toLowerCase()));
+    for (const m of raw.matchAll(/"(?:label|display_name|name)"\s*:\s*"([^"]+)"/gi)) {
+      if (drifted.has(m[1]!.toLowerCase())) return true;
+    }
+    return false;
+  }
+  if (!Array.isArray(parsed)) return false;
+  const drifted = new Set(DRIFTED_DEKTON_DISPLAY_NAMES.map((n) => n.toLowerCase()));
+  for (const row of parsed) {
+    if (!row || typeof row !== "object") continue;
+    const rec = row as Record<string, unknown>;
+    for (const key of ["label", "display_name", "displayName", "name"] as const) {
+      const val = rec[key];
+      if (typeof val === "string" && drifted.has(val.trim().toLowerCase())) return true;
+    }
+  }
+  return false;
+}
