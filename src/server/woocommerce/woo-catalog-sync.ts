@@ -221,6 +221,11 @@ export type HubParentInput = {
   name: string;
   shortDescription?: string | null;
   description?: string | null;
+  /**
+   * Optional under-title subtitle / size line on the website product page.
+   * Synced to Woo meta `_ccpatio_subheader_text` (Hub → Woo).
+   */
+  subheaderText?: string | null;
   status: "publish" | "draft";
   /**
    * When `"simple"`, push as a true Woo Simple product owning `sku` with no
@@ -511,6 +516,14 @@ export function buildSurgicalWooPayload(
   if (parentUsdz) {
     meta_data.push({ key: "acf_3d_model_usdz_url", value: parentUsdz });
     meta_data.push({ key: "_ccpatio_usdz_url", value: parentUsdz });
+  }
+  // Under-title product subtitle / size line (Elementor `.price__changing-text`).
+  // Always emit when Hub provides a string (including "") so clears sync Hub → Woo.
+  if (typeof parent.subheaderText === "string") {
+    meta_data.push({
+      key: "_ccpatio_subheader_text",
+      value: parent.subheaderText.trim(),
+    });
   }
 
   for (const key of ACF_ADDON_PRICE_KEYS) {

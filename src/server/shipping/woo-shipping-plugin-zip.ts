@@ -2355,8 +2355,10 @@ add_action( 'woocommerce_before_calculate_totals', 'ccpatio_hub_apply_addons_car
 add_filter( 'woocommerce_get_item_data', 'ccpatio_hub_display_cart_item_addons', 20, 2 );
 
 /**
- * Render optional Mia sub-header text directly beneath the product title
- * (woocommerce_single_product_summary title is priority 5).
+ * Render optional Mia product subtitle / size line directly beneath the product
+ * title (woocommerce_single_product_summary title is priority 5).
+ * Elementor product templates often hide this hook — see
+ * ccpatio_hub_subheader_price_line_script for the under-title price line.
  */
 add_action( 'woocommerce_single_product_summary', 'ccpatio_hub_render_subheader_text', 6 );
 function ccpatio_hub_render_subheader_text() {
@@ -2376,6 +2378,55 @@ function ccpatio_hub_render_subheader_text() {
                 return;
         }
         echo '<p class="ccpatio-product-subheader" style="margin:0.25rem 0 0.75rem;font-size:0.95em;opacity:0.85;">' . esc_html( $text ) . '</p>';
+}
+
+/**
+ * Apply Hub product subtitle / size line to Elementor's under-title slot
+ * (.product-item__price .price__changing-text), which normally shows the
+ * selected size + " at" or the default "Starting at".
+ */
+add_action( 'wp_footer', 'ccpatio_hub_subheader_price_line_script', 30 );
+function ccpatio_hub_subheader_price_line_script() {
+        if ( ! function_exists( 'is_product' ) || ! is_product() ) {
+                return;
+        }
+        $product_id = get_the_ID();
+        if ( ! $product_id ) {
+                return;
+        }
+        $text = get_post_meta( (int) $product_id, '_ccpatio_subheader_text', true );
+        if ( ! is_string( $text ) ) {
+                return;
+        }
+        $text = trim( $text );
+        if ( '' === $text ) {
+                return;
+        }
+        // Match PrimeView's under-title pattern: "{size label} at" + price.
+        $line = preg_match( '/\bat\s*$/i', $text ) ? $text : ( $text . ' at' );
+        $json = wp_json_encode( $line );
+        if ( ! is_string( $json ) || '' === $json ) {
+                return;
+        }
+        echo "<script id=\"ccpatio-hub-subheader-price-line\">\n";
+        echo "(function () {\n";
+        echo "  var hubSubtitleLine = " . $json . ";\n";
+        echo "  function applyHubSubtitle() {\n";
+        echo "    var nodes = document.querySelectorAll('.product-item__price .price__changing-text');\n";
+        echo "    if (!nodes.length) { return; }\n";
+        echo "    for (var i = 0; i < nodes.length; i++) { nodes[i].textContent = hubSubtitleLine; }\n";
+        echo "  }\n";
+        echo "  if (document.readyState === 'loading') {\n";
+        echo "    document.addEventListener('DOMContentLoaded', applyHubSubtitle);\n";
+        echo "  } else {\n";
+        echo "    applyHubSubtitle();\n";
+        echo "  }\n";
+        echo "  if (window.jQuery) {\n";
+        echo "    jQuery(document.body).on('found_variation reset_data woocommerce_variation_has_changed', 'form.variations_form', function () { setTimeout(applyHubSubtitle, 0); });\n";
+        echo "    jQuery(document).on('change', '[name=\"attribute_pa_size\"]', function () { setTimeout(applyHubSubtitle, 0); });\n";
+        echo "  }\n";
+        echo "})();\n";
+        echo "</script>\n";
 }
 
 /**

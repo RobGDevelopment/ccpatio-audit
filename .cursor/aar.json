@@ -1,38 +1,38 @@
 {
-  "phase_id": "catalog-first-paint-skeleton",
-  "base_ref": "039b8a0d19bb2768447671dc5d02ad9672c991aa",
-  "blast_radius": 8,
+  "phase_id": "hub-woo-smart-guidance-subtitle-sync",
+  "base_ref": "b01d437",
+  "blast_radius": 12,
   "counts": {
-    "files": 8,
-    "tracked": 6,
+    "files": 12,
+    "tracked": 10,
     "untracked": 2,
-    "insertions": 51,
-    "deletions": 54
+    "insertions": 258,
+    "deletions": 93
   },
   "files": [
     {
       "status": "??",
-      "path": "src/app/embed/admin/master-catalog/CatalogFirstPaintSkeleton.tsx",
+      "path": "src/server/ecommerce/hub-woo-smart-guidance.ts",
       "insertions": 0,
       "deletions": 0
     },
     {
       "status": "??",
-      "path": "tests/catalog-first-paint-skeleton.test.ts",
+      "path": "tests/hub-woo-smart-guidance-subtitle-sync.test.ts",
       "insertions": 0,
       "deletions": 0
     },
     {
       "status": "M",
       "path": ".cursor/phase.lock",
-      "insertions": 11,
-      "deletions": 13
+      "insertions": 15,
+      "deletions": 11
     },
     {
       "status": "M",
       "path": "BUILD_PLAN.md",
       "insertions": 12,
-      "deletions": 12
+      "deletions": 13
     },
     {
       "status": "M",
@@ -42,27 +42,51 @@
     },
     {
       "status": "M",
-      "path": "src/app/embed/admin/master-catalog/ecommerce/EcommerceCertificationPortal.tsx",
+      "path": "src/app/embed/admin/master-catalog/actions.ts",
+      "insertions": 29,
+      "deletions": 0
+    },
+    {
+      "status": "M",
+      "path": "src/app/embed/admin/master-catalog/ecommerce/Phase1PortalViews.tsx",
+      "insertions": 106,
+      "deletions": 46
+    },
+    {
+      "status": "M",
+      "path": "src/app/embed/admin/master-catalog/ecommerce/PortalProductDrawer.tsx",
+      "insertions": 7,
+      "deletions": 3
+    },
+    {
+      "status": "M",
+      "path": "src/server/ecommerce/woo-row-discrepancy.ts",
+      "insertions": 17,
+      "deletions": 17
+    },
+    {
+      "status": "M",
+      "path": "src/server/shipping/woo-shipping-plugin-zip.ts",
+      "insertions": 53,
+      "deletions": 2
+    },
+    {
+      "status": "M",
+      "path": "src/server/woocommerce/woo-catalog-sync.ts",
       "insertions": 13,
-      "deletions": 14
+      "deletions": 0
     },
     {
       "status": "M",
-      "path": "src/app/embed/admin/master-catalog/ecommerce/WebsiteFamilyCards.tsx",
+      "path": "tests/optional-subheader-and-remove-qdr-cor.test.ts",
       "insertions": 5,
-      "deletions": 6
-    },
-    {
-      "status": "M",
-      "path": "src/app/embed/admin/master-catalog/loading.tsx",
-      "insertions": 9,
-      "deletions": 8
+      "deletions": 0
     }
   ],
   "untracked": [
-    "src/app/embed/admin/master-catalog/CatalogFirstPaintSkeleton.tsx",
-    "tests/catalog-first-paint-skeleton.test.ts"
+    "src/server/ecommerce/hub-woo-smart-guidance.ts",
+    "tests/hub-woo-smart-guidance-subtitle-sync.test.ts"
   ],
-  "file_list_sha256": "a68e6c812b703a88ec0023f30e84c8dcea219d7d4bc5326465f38a44bb8cf310",
+  "file_list_sha256": "2f00e53990eb025886ddaa31600f19e9e95f25db124696ea6a990fee81d08156",
   "notes": ""
 }

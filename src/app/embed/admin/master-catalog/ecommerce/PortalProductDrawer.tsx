@@ -1297,7 +1297,7 @@ export default function PortalProductDrawer({
                 <span className={`mt-2 inline-flex ${PILL_INFO}`}>{view.configPill}</span>
               ) : null}
               <label className={`mt-3 block ${LABEL_CLASS}`}>
-                Sub-header text (optional)
+                Product Subtitle / Size Line (Shown Under Title on Website)
                 <input
                   value={subheaderText}
                   onChange={(e) =>
@@ -1305,11 +1305,15 @@ export default function PortalProductDrawer({
                   }
                   data-testid="portal-drawer-subheader-text"
                   className={inputClass}
-                  placeholder='e.g. Back Height: 31"'
+                  placeholder='e.g. 34" x 34" x 31" BH (Club Chair)'
                 />
               </label>
               <p className="mt-1 text-[10px] text-slate-700">
-                Shown directly under the product title on WooCommerce when non-empty. Clear anytime.
+                This is the line shoppers see under the product title and above the
+                price on the website (for example, a size callout). Leave blank to
+                keep the website&apos;s default &quot;Starting at&quot; text when
+                there is no size menu. Saving here and syncing Hub → Website updates
+                that exact line.
               </p>
             </section>
 

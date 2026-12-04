@@ -36,6 +36,7 @@ import type {
   WooHubRowDiscrepancy,
 } from "@/server/ecommerce/woo-row-discrepancy";
 import { WOO_HUB_TEXT_BACKFILL_FIELDS } from "@/server/ecommerce/woo-hub-comparison-fields-pure";
+import { buildHubWooSmartGuidance } from "@/server/ecommerce/hub-woo-smart-guidance";
 import { uploadEmbedAsset } from "./SwatchesFinishesDrawer";
 import { listStorefrontAddonsAction } from "../actions";
 import {
@@ -309,7 +310,10 @@ export function HubWooRowSyncControls({
                   Hub vs Woo — {globalSku}
                 </h2>
                 <p className="mt-1 text-[12px] text-slate-600">
-                  Full plain-view comparison with image thumbnails. Price defaults to Keep Hub (Hub SSOT).
+                  Side-by-side comparison of the main product record and the website
+                  listing. Price defaults to Use Hub (approved showroom price).
+                  {" "}
+                  Each section includes a plain-English recommendation.
                   {" "}
                   {diffCount} field{diffCount === 1 ? "" : "s"} differ.
                 </p>
@@ -378,7 +382,7 @@ export function HubWooRowSyncControls({
                       data-testid={`hub-woo-price-conflict-${globalSku}`}
                       className="rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-[12px] font-semibold text-amber-950"
                     >
-                      Price conflict — Hub SSOT preserved by default
+                      Price conflict — Hub approved price kept by default
                       {discrepancy.priceConflictReason
                         ? `: ${discrepancy.priceConflictReason}`
                         : ""}
@@ -458,6 +462,16 @@ export function HubWooRowSyncControls({
                       const choice = choices[f.field] ?? "keep_hub";
                       const fieldSync = fieldSyncPresentation(f.differs);
                       const imageField = isImageDiffField(f.field);
+                      const guidance = buildHubWooSmartGuidance({
+                        field: f.field,
+                        acceptAllowed: f.acceptAllowed,
+                        ssotProtected: f.ssotProtected,
+                        differs: f.differs,
+                        hubValue: f.hubValue,
+                        wooValue: f.wooValue,
+                      });
+                      const showChoices =
+                        f.differs || f.field === "aluminum_msrp";
                       return (
                         <li
                           key={f.field}
@@ -471,7 +485,7 @@ export function HubWooRowSyncControls({
                         >
                           <div className="mb-2 flex flex-wrap items-center gap-2">
                             <span className="text-[13px] font-bold text-slate-900">
-                              {f.label}
+                              {guidance.plainLabel}
                             </span>
                             <span
                               data-testid={`hub-woo-field-sync-${globalSku}-${f.field}`}
@@ -483,17 +497,42 @@ export function HubWooRowSyncControls({
                               />
                               {f.differs ? "Out of Sync" : "Live / Synced"}
                             </span>
+                            <span
+                              data-testid={`hub-woo-recommend-${globalSku}-${f.field}`}
+                              data-recommended={guidance.recommended}
+                              className="rounded-full border border-emerald-300 bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-900"
+                            >
+                              {guidance.recommendedBadge}
+                            </span>
                             {f.ssotProtected ? (
-                              <span className="rounded bg-rose-100 px-1.5 py-0.5 text-[10px] font-semibold text-rose-800">
-                                SSOT
+                              <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-900">
+                                Hub-owned price / code
                               </span>
                             ) : null}
+                          </div>
+
+                          <div
+                            data-testid={`hub-woo-guidance-${globalSku}-${f.field}`}
+                            className="mb-3 rounded-lg border border-sky-200 bg-sky-50/70 px-3 py-2 text-[11px] leading-relaxed text-slate-800"
+                          >
+                            <p>
+                              <span className="font-semibold text-slate-900">
+                                Why it&apos;s recommended:{" "}
+                              </span>
+                              {guidance.whyRecommended}
+                            </p>
+                            <p className="mt-1">
+                              <span className="font-semibold text-slate-900">
+                                If you pick the other option:{" "}
+                              </span>
+                              {guidance.otherOptionConsequence}
+                            </p>
                           </div>
 
                           <div className="grid gap-3 md:grid-cols-2">
                             <div className="rounded-lg border border-slate-200 bg-white p-2.5">
                               <p className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-slate-500">
-                                Hub
+                                Hub (main product record)
                               </p>
                               {imageField ? (
                                 <DiffImageSide
@@ -510,7 +549,7 @@ export function HubWooRowSyncControls({
                             </div>
                             <div className="rounded-lg border border-slate-200 bg-white p-2.5">
                               <p className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-slate-500">
-                                Woo
+                                Website listing
                               </p>
                               {imageField ? (
                                 <DiffImageSide
@@ -527,45 +566,66 @@ export function HubWooRowSyncControls({
                             </div>
                           </div>
 
-                          {f.differs || f.field === "aluminum_msrp" ? (
-                            <div className="mt-3 flex flex-wrap gap-4">
-                              <label className="flex items-center gap-1.5 text-[12px] font-medium text-slate-800">
-                                <input
-                                  type="radio"
-                                  name={`choice-${globalSku}-${f.field}`}
-                                  data-testid={`keep-hub-${globalSku}-${f.field}`}
-                                  checked={choice === "keep_hub"}
-                                  onChange={() =>
-                                    setChoices((prev) => ({
-                                      ...prev,
-                                      [f.field]: "keep_hub",
-                                    }))
-                                  }
-                                />
-                                Use Hub
-                              </label>
-                              <label
-                                className={`flex items-center gap-1.5 text-[12px] font-medium ${
-                                  f.acceptAllowed
-                                    ? "text-slate-800"
-                                    : "text-slate-400"
-                                }`}
-                              >
-                                <input
-                                  type="radio"
-                                  name={`choice-${globalSku}-${f.field}`}
-                                  data-testid={`accept-woo-${globalSku}-${f.field}`}
-                                  disabled={!f.acceptAllowed}
-                                  checked={choice === "accept_woo"}
-                                  onChange={() =>
-                                    setChoices((prev) => ({
-                                      ...prev,
-                                      [f.field]: "accept_woo",
-                                    }))
-                                  }
-                                />
-                                Use Woo
-                              </label>
+                          {showChoices ? (
+                            <div className="mt-3 flex flex-col gap-2">
+                              <div className="flex flex-wrap gap-4">
+                                <label className="flex items-center gap-1.5 text-[12px] font-medium text-slate-800">
+                                  <input
+                                    type="radio"
+                                    name={`choice-${globalSku}-${f.field}`}
+                                    data-testid={`keep-hub-${globalSku}-${f.field}`}
+                                    checked={choice === "keep_hub"}
+                                    onChange={() =>
+                                      setChoices((prev) => ({
+                                        ...prev,
+                                        [f.field]: "keep_hub",
+                                      }))
+                                    }
+                                  />
+                                  Use Hub
+                                </label>
+                                <label
+                                  className={`flex items-center gap-1.5 text-[12px] font-medium ${
+                                    f.acceptAllowed
+                                      ? "text-slate-800"
+                                      : "text-slate-400"
+                                  }`}
+                                >
+                                  <input
+                                    type="radio"
+                                    name={`choice-${globalSku}-${f.field}`}
+                                    data-testid={`accept-woo-${globalSku}-${f.field}`}
+                                    disabled={!f.acceptAllowed}
+                                    checked={choice === "accept_woo"}
+                                    onChange={() =>
+                                      setChoices((prev) => ({
+                                        ...prev,
+                                        [f.field]: "accept_woo",
+                                      }))
+                                    }
+                                  />
+                                  Use Website
+                                </label>
+                              </div>
+                              {!f.acceptAllowed &&
+                              guidance.useWooDisabledReason ? (
+                                <p
+                                  data-testid={`hub-woo-disabled-reason-${globalSku}-${f.field}`}
+                                  className="text-[11px] font-medium text-amber-900"
+                                >
+                                  Why Use Website is turned off:{" "}
+                                  {guidance.useWooDisabledReason}
+                                </p>
+                              ) : null}
+                              {guidance.useHubDisabledReason ? (
+                                <p
+                                  data-testid={`hub-woo-hub-disabled-reason-${globalSku}-${f.field}`}
+                                  className="text-[11px] font-medium text-amber-900"
+                                >
+                                  Why Use Hub is turned off:{" "}
+                                  {guidance.useHubDisabledReason}
+                                </p>
+                              ) : null}
                             </div>
                           ) : null}
                         </li>

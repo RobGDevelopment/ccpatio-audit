@@ -2957,6 +2957,33 @@ async function buildHubParentForFamilyPush(input: {
   const hasHighResMedia = variationRows.some(
     (l) => Boolean(l.imageUrl) || Boolean(l.model3dGlbUrl),
   );
+  // Product subtitle / size line — Hub → Woo `_ccpatio_subheader_text`.
+  // Prefer seed listing; fall back to first non-empty family sibling.
+  const { normalizeOptionalSubheaderText } = await import(
+    "@/server/ecommerce/portal-merchandising"
+  );
+  const familySkus = variationRows.map((r) => r.globalSku);
+  const subheaderRows = await db
+    .select({
+      globalSku: ecommerce_listings.global_sku,
+      subheaderText: ecommerce_listings.subheader_text,
+    })
+    .from(ecommerce_listings)
+    .where(
+      familySkus.length === 1
+        ? eq(ecommerce_listings.global_sku, familySkus[0]!)
+        : inArray(ecommerce_listings.global_sku, familySkus),
+    );
+  const seedSubheader = normalizeOptionalSubheaderText(
+    subheaderRows.find(
+      (r) => r.globalSku.toUpperCase() === seed.globalSku.toUpperCase(),
+    )?.subheaderText,
+  );
+  const familySubheader =
+    seedSubheader ??
+    normalizeOptionalSubheaderText(
+      subheaderRows.map((r) => r.subheaderText).find((t) => Boolean(t?.trim())),
+    );
   const familyTitle =
     card?.familyTitle ||
     storefrontDisplayTitle(seed.productName) ||
@@ -3014,6 +3041,8 @@ async function buildHubParentForFamilyPush(input: {
     name: familyTitle,
     shortDescription: seed.marketingDescription,
     description: seed.constructionDetails,
+    // Always pass string ("" clears) so surgical push emits `_ccpatio_subheader_text`.
+    subheaderText: familySubheader ?? "",
     status: seed.isWebVisible ? "publish" : "draft",
     heroImageUrl: input.dryRun
       ? seed.imageUrl

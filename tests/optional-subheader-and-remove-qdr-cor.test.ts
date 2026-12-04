@@ -120,6 +120,9 @@ describe("optional product sub-header text", () => {
     );
     expect(drawer).toContain("portal-drawer-subheader-text");
     expect(drawer).toContain("subheaderText");
+    expect(drawer).toContain(
+      "Product Subtitle / Size Line (Shown Under Title on Website)",
+    );
 
     const feed = read("src/server/ecommerce/woo-pull-feed.ts");
     expect(feed).toContain("_ccpatio_subheader_text");
@@ -130,6 +133,8 @@ describe("optional product sub-header text", () => {
     expect(plugin).toContain("_ccpatio_subheader_text");
     expect(plugin).toContain("ccpatio_hub_render_subheader_text");
     expect(plugin).toContain("woocommerce_single_product_summary");
+    expect(plugin).toContain("ccpatio_hub_subheader_price_line_script");
+    expect(plugin).toContain("price__changing-text");
   });
 
   it("serializes non-empty sub-header into feed meta shape and clears blanks", () => {
