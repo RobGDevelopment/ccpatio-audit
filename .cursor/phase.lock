@@ -20,7 +20,10 @@
     "src/app/embed/admin/master-catalog/ecommerce/actions.ts",
     "src/server/ecommerce/woo-pull-feed.ts",
     "src/server/ecommerce/primeview-handoff-ssot.ts",
-    "src/app/partner/primeview-handoff/PartnerHandoffClient.tsx"
+    "src/app/partner/primeview-handoff/PartnerHandoffClient.tsx",
+    "tests/mia-addons-woo-waf-and-db-stability.test.ts",
+    "tests/e2e/portal-nav-hierarchy-and-3d-studio-restructure.spec.ts",
+    "tests/e2e/ecommerce-two-tab.spec.ts"
   ],
   "status": "complete",
   "notes": "Phase A6 re-certified after audit-gap cure. Live partner path wires buildPartnerStorefrontLayoutHandoff via getPartnerStorefrontLayoutHandoffAction + PartnerStorefrontLayoutHandoffPanel; guided Daybed Fly Table co-shows Dekton on Step 4; A6 vitest 10 + tsc + qa:lifecycle exit 0. Theme bind remains B1; A5 staging ZIP install remains operator."

@@ -26,13 +26,14 @@ test.describe("portal nav hierarchy + 3D studio restructure", () => {
       "true",
     );
 
-    // Catalog contextual sub-tabs only
+    // Catalog contextual sub-tabs only (A6 adds Layout Preview)
     const pills = page.getByTestId("portal-pill-tabs");
     await expect(pills).toBeVisible();
-    await expect(pills.getByRole("tab")).toHaveCount(3);
+    await expect(pills.getByRole("tab")).toHaveCount(4);
     await expect(page.getByTestId("portal-tab-products")).toBeVisible();
     await expect(page.getByTestId("portal-tab-finishes")).toBeVisible();
     await expect(page.getByTestId("portal-tab-needs-review")).toBeVisible();
+    await expect(page.getByTestId("portal-tab-layout-preview")).toBeVisible();
     await expect(page.getByTestId("portal-tab-intake")).toHaveCount(0);
     await expect(page.getByTestId("portal-tab-sync")).toHaveCount(0);
 

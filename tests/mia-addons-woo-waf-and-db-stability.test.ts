@@ -313,9 +313,9 @@ describe("Strike E WS3 — Outbound _ccpatio_addons_json, WAF 403 retry & v1.4.0
     }
   });
 
-  it("ccpatio-hub-shipping.zip v1.6.0 has balanced PHP braces, idempotent cart pricing, and UI labels", () => {
-    expect(CCPATIO_HUB_SHIPPING_PHP).toContain("Version: 1.6.0");
-    expect(CCPATIO_HUB_SHIPPING_README).toContain("Stable tag: 1.6.0");
+  it("ccpatio-hub-shipping.zip v1.7.0 has balanced PHP braces, idempotent cart pricing, and UI labels", () => {
+    expect(CCPATIO_HUB_SHIPPING_PHP).toContain("Version: 1.7.0");
+    expect(CCPATIO_HUB_SHIPPING_README).toContain("Stable tag: 1.7.0");
 
     const zip = buildCcpatioHubShippingZip({
       hubUrl: "https://hub.ccpatio.com",
@@ -340,15 +340,74 @@ describe("Strike E WS3 — Outbound _ccpatio_addons_json, WAF 403 retry & v1.4.0
     expect(php).toContain("ccpatio_hub_arm_count_for_addon");
     expect(php).toContain("'per_arm'");
 
-    // Brace balance check across PHP outside quoted strings
-    const stripped = php
-      .replace(/'(?:\\.|[^'\\])*'/g, "''")
-      .replace(/"(?:\\.|[^"\\])*"/g, '""');
+    // Brace balance outside quotes/comments (string-aware; regex strip false-positives on long echo JS).
     let depth = 0;
-    for (const ch of stripped) {
+    let i = 0;
+    let inSq = false;
+    let inDq = false;
+    let inLineComment = false;
+    let inBlockComment = false;
+    while (i < php.length) {
+      const ch = php[i]!;
+      const next = php[i + 1];
+      if (inLineComment) {
+        if (ch === "\n") inLineComment = false;
+        i += 1;
+        continue;
+      }
+      if (inBlockComment) {
+        if (ch === "*" && next === "/") {
+          inBlockComment = false;
+          i += 2;
+          continue;
+        }
+        i += 1;
+        continue;
+      }
+      if (inSq) {
+        if (ch === "\\" && (next === "\\" || next === "'")) {
+          i += 2;
+          continue;
+        }
+        if (ch === "'") inSq = false;
+        i += 1;
+        continue;
+      }
+      if (inDq) {
+        if (ch === "\\" && next) {
+          i += 2;
+          continue;
+        }
+        if (ch === '"') inDq = false;
+        i += 1;
+        continue;
+      }
+      if (ch === "/" && next === "/") {
+        inLineComment = true;
+        i += 2;
+        continue;
+      }
+      if (ch === "/" && next === "*") {
+        inBlockComment = true;
+        i += 2;
+        continue;
+      }
+      if (ch === "'") {
+        inSq = true;
+        i += 1;
+        continue;
+      }
+      if (ch === '"') {
+        inDq = true;
+        i += 1;
+        continue;
+      }
       if (ch === "{") depth += 1;
-      else if (ch === "}") depth -= 1;
-      expect(depth).toBeGreaterThanOrEqual(0);
+      else if (ch === "}") {
+        depth -= 1;
+        expect(depth).toBeGreaterThanOrEqual(0);
+      }
+      i += 1;
     }
     expect(depth).toBe(0);
 
@@ -356,7 +415,7 @@ describe("Strike E WS3 — Outbound _ccpatio_addons_json, WAF 403 retry & v1.4.0
       path.resolve(process.cwd(), "src/components/shipping/ShippingTaxjarConsole.tsx"),
       "utf8",
     );
-    expect(consoleSrc).toContain("Download ccpatio-hub-shipping.zip (v1.6.0)");
+    expect(consoleSrc).toContain("Download ccpatio-hub-shipping.zip (v1.7.0)");
     expect(consoleSrc).toContain("WP Admin → WooCommerce → CC Patio Hub Sync → Pull &amp; Sync");
 
     const pullFeedSrc = fs.readFileSync(
