@@ -8,10 +8,10 @@ const PLUGIN_SLUG = "ccpatio-hub-shipping";
 const PHP_PATH = `${PLUGIN_SLUG}/${PLUGIN_SLUG}.php`;
 const README_PATH = `${PLUGIN_SLUG}/README.txt`;
 
-/** Identifiable storefront plugin version — bump whenever checkout rate policy changes. */
-export const HUB_SHIPPING_PLUGIN_VERSION = "1.6.0";
+/** Identifiable storefront plugin version — bump whenever checkout rate policy or Track A storefront contracts change. */
+export const HUB_SHIPPING_PLUGIN_VERSION = "1.7.0";
 /** Build stamp baked into PHP header so staging can prove the new ZIP is installed. */
-export const HUB_SHIPPING_PLUGIN_BUILD = "will-call-phoenix-only";
+export const HUB_SHIPPING_PLUGIN_BUILD = "buyer-options-ssot";
 
 /** CRC-32 (ISO 3309 / PNG / ZIP). */
 export function crc32(buf: Buffer): number {
@@ -140,13 +140,13 @@ export const CCPATIO_HUB_SHIPPING_PHP = `<?php
 /**
  * Plugin Name: CC Patio Hub Shipping
  * Description: Hub freight quotes (POST /api/shipping/quote) + WooCommerce → CC Patio Hub Sync (1-Click Pull) + local 1-Click Auto-Configure Store + APF canonical SKU guard + native Storefront Add-Ons cart pricing.
- * Version: 1.6.0
+ * Version: 1.7.0
  * Author: CC Patio
  * Requires at least: 5.8
  * Requires PHP: 7.4
  * WC requires at least: 6.0
  * Text Domain: ccpatio-hub-shipping
- * CC Patio Build: will-call-phoenix-only
+ * CC Patio Build: buyer-options-ssot
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -154,8 +154,8 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 define( 'CCPATIO_HUB_SHIPPING_FILE', __FILE__ );
-define( 'CCPATIO_HUB_SHIPPING_VERSION', '1.6.0' );
-define( 'CCPATIO_HUB_SHIPPING_BUILD', 'will-call-phoenix-only' );
+define( 'CCPATIO_HUB_SHIPPING_VERSION', '1.7.0' );
+define( 'CCPATIO_HUB_SHIPPING_BUILD', 'buyer-options-ssot' );
 define( 'CCPATIO_HUB_BAKED_HUB_URL', '${BAKE_HUB_URL}' );
 define( 'CCPATIO_HUB_BAKED_SHARED_SECRET', '${BAKE_SHARED_SECRET}' );
 define( 'CCPATIO_HUB_BAKED_PULL_TOKEN', '${BAKE_PULL_TOKEN}' );
@@ -350,7 +350,7 @@ function ccpatio_hub_shipping_init() {
 
                 /**
                  * Never leave checkout with zero rates (P0-10).
-                 * Estimated LTL Freight $395 + $0 Phoenix Factory Will Call only (v1.6.0).
+                 * Estimated LTL Freight $395 + $0 Phoenix Factory Will Call only (v1.7.0 / buyer-options-ssot).
                  * Scottsdale / Solana Beach showroom pickups are intentionally omitted.
                  */
                 private function add_emergency_checkout_rates() {
@@ -3699,18 +3699,20 @@ Contributors: ccpatio
 Requires at least: 5.8
 Tested up to: 6.7
 Requires PHP: 7.4
-Stable tag: 1.6.0
+Stable tag: 1.7.0
 License: Proprietary
 
 Bridges WooCommerce checkout shipping to Hub Middleware (https://hub.ccpatio.com/api/shipping/quote),
 provides WooCommerce → CC Patio Hub Sync (1-Click Pull & Sync), local 1-Click Auto-Configure Store,
-native Optional Add-Ons dynamic cart pricing, and APF → canonical Katana SKU order-meta guard (_ccpatio_cushion_sku / _ccpatio_frame_sku / _ccpatio_tabletop_sku / _ccpatio_addons_selected_json).
+native Optional Add-Ons dynamic cart pricing, Track A buyer-option contracts (singleton axis prune,
+exclusive upfront add-ons, conditional Dekton, interactive fabric color), and APF → canonical Katana
+SKU order-meta guard (_ccpatio_cushion_sku / _ccpatio_frame_sku / _ccpatio_tabletop_sku / _ccpatio_addons_selected_json).
 
-Build: will-call-phoenix-only (v1.6.0) — Woo checkout rates = FedEx LTL + Will Call Factory Phoenix $0 only.
+Build: buyer-options-ssot (v1.7.0) — FedEx LTL + Will Call Factory Phoenix $0; Track A1–A4 storefront hooks.
 
 == Setup ==
-1. Upload and activate this plugin (v1.6.0 / build will-call-phoenix-only) on your WooCommerce store.
-2. Confirm Plugins list shows Version 1.6.0 (and CC Patio Build: will-call-phoenix-only in the plugin header).
+1. Upload and activate this plugin (v1.7.0 / build buyer-options-ssot) on your WooCommerce store.
+2. Confirm Plugins list shows Version 1.7.0 (and CC Patio Build: buyer-options-ssot in the plugin header).
 3. Activation auto-sets lbs/in/calc_taxes and attaches CC Patio Hub Freight to the US zone when possible.
 4. Authenticated Hub downloads pre-bake Hub URL + shared secret (still editable under WP Admin → WooCommerce → CC Patio Hub Sync AND the shipping method instance settings).
 5. Click "1-Click Auto-Configure Store Settings, Webhooks, Shipping Zone & TaxJar Flags".
@@ -3720,6 +3722,7 @@ Build: will-call-phoenix-only (v1.6.0) — Woo checkout rates = FedEx LTL + Will
 
 == Staging config (exact) ==
 * Hub URL: https://hub.ccpatio.com
+* Staging store: https://ccpatiodesign2.primeview.com
 * Endpoint: POST {Hub URL}/api/shipping/quote
 * Auth header: X-CCPatio-Shipping-Secret = Hub env WOO_SHIPPING_QUOTE_SECRET (fallback WOOCOMMERCE_WEBHOOK_SECRET)
 * Request JSON: { currency, destination: { country, postcode (ZIP5), address_1?, residential }, items: [{ sku, quantity }] }
@@ -3733,7 +3736,7 @@ Build: will-call-phoenix-only (v1.6.0) — Woo checkout rates = FedEx LTL + Will
 * Responses cache 900s in WC session + transient keyed by ccp_ship_{md5}.
 * If Hub is unreachable (or auth fails), emergency fallback ("Estimated LTL Freight — Enter ZIP for Live Rate", default $395.00) keeps checkout alive alongside $0 Phoenix Factory Will Call only.
 * Empty shipping-method Hub URL / secret fall back to baked CCPATIO_HUB_BAKED_* constants from the authenticated Hub ZIP download.
-* After Hub shipping policy or rate-label changes, regenerate and redeploy this ZIP from the Hub shipping console — Hub-config alone does not update the live storefront plugin.
+* After Hub shipping policy, rate-label, or Track A buyer-option contract changes, regenerate and redeploy this ZIP from the Hub shipping console — Hub-config alone does not update the live storefront plugin.
 * Catalog pull respects overwrite_legacy_media; big_image_size_threshold is disabled during Hub sideloads (2048×2048).
 * Auto-Configure runs entirely inside WP Admin (firewall-proof when staging blocks inbound REST from Vercel).
 * Shortcode [ccpatio_3d_viewer] embeds Hub photorealistic 360° PBR + AR viewer (/viewer/3d/{sku}); auto-injects on product pages with _ccpatio_glb_url.
@@ -3802,7 +3805,7 @@ export function hubShippingPhpHasV152VariationFirstArmor(
   return hubShippingPhpHasV153NeverParentVariationsArmor(php);
 }
 
-/** Hotfix v1.5.5 armor retained; v1.6.0 adds Will Call Phoenix-only + build stamp. */
+/** Hotfix v1.5.5 armor retained; Will Call Phoenix-only + build stamp required on every regen. */
 export function hubShippingPhpHasV153NeverParentVariationsArmor(
   php = CCPATIO_HUB_SHIPPING_PHP,
 ): boolean {
@@ -3845,7 +3848,7 @@ export function hubShippingPhpHasV153NeverParentVariationsArmor(
   );
 }
 
-/** v1.6.0: emergency fallback offers Phoenix Factory Will Call only (no showroom pickups). */
+/** Emergency fallback offers Phoenix Factory Will Call only (no showroom pickups). */
 export function hubShippingPhpHasWillCallPhoenixOnlyEmergency(
   php = CCPATIO_HUB_SHIPPING_PHP,
 ): boolean {
@@ -3942,5 +3945,32 @@ export function hubShippingPhpHasAutoProvisionAndApfGuard(
     php.includes("big_image_size_threshold") &&
     php.includes("register_activation_hook") &&
     php.includes("ccpatio_hub_finish_map")
+  );
+}
+
+/**
+ * Phase A5: generated plugin PHP carries every Track A1–A4 storefront contract
+ * (under-title guidance, singleton prune, exclusive add-ons, conditional Dekton, interactive fabric).
+ */
+export function hubShippingPhpHasTrackABuyerOptionsContracts(
+  php = CCPATIO_HUB_SHIPPING_PHP,
+): boolean {
+  return (
+    php.includes(`Version: ${HUB_SHIPPING_PLUGIN_VERSION}`) &&
+    php.includes(HUB_SHIPPING_PLUGIN_BUILD) &&
+    // Under-title Mia guidance (hub-woo-smart-guidance-subtitle-sync)
+    php.includes("price__changing-text") &&
+    php.includes("ccpatio_hub_subheader_price_line_script") &&
+    // A1 — singleton axis prune on pull
+    php.includes("Actively clear taxonomy term bindings for suppressed singleton axes") &&
+    php.includes("Always set variation attributes (even empty) so singleton") &&
+    // A2 — exclusive upfront-priced Hub add-ons
+    hubShippingPhpHasAddonsExclusiveGuard(php) &&
+    // A3 — conditional Dekton + Hub 32 palette
+    hubShippingPhpHasConditionalDektonGuard(php) &&
+    // A4 — interactive fabric color + Bone/Bronze powder + coastal note
+    hubShippingPhpHasInteractiveFabricGuard(php) &&
+    // Shipping policy retained
+    hubShippingPhpHasWillCallPhoenixOnlyEmergency(php)
   );
 }

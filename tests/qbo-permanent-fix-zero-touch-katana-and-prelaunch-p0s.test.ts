@@ -639,9 +639,9 @@ describe("Strike L — WS3: Catalog, BOM, Swatches, Variation Batch Safety, Plug
     ).toThrow(/Duplicate SKU/);
   });
 
-  it("ships ccpatio-hub-shipping.zip v1.6.0 with 12s timeout, wc_attribute_taxonomy_name_by_id, surface_profile swatch filter, and White powder guard", () => {
-    expect(CCPATIO_HUB_SHIPPING_PHP).toContain("Version: 1.6.0");
-    expect(CCPATIO_HUB_SHIPPING_README).toContain("Stable tag: 1.6.0");
+  it("ships ccpatio-hub-shipping.zip v1.7.0 with 12s timeout, wc_attribute_taxonomy_name_by_id, surface_profile swatch filter, and White powder guard", () => {
+    expect(CCPATIO_HUB_SHIPPING_PHP).toContain("Version: 1.7.0");
+    expect(CCPATIO_HUB_SHIPPING_README).toContain("Stable tag: 1.7.0");
     const php = buildCcpatioHubShippingPhp({
       hubUrl: "https://hub.ccpatio.com",
       sharedSecret: "sec",

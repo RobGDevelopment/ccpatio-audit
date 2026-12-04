@@ -1,6 +1,6 @@
 /**
  * Strike: shipping-plugin-will-call-and-hub-assurance
- * Phoenix Factory Will Call only · plugin v1.6.0 · emergency_fallback without showrooms.
+ * Phoenix Factory Will Call only · plugin v1.7.0 / buyer-options-ssot · emergency_fallback without showrooms.
  */
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
@@ -49,9 +49,9 @@ function dim(
 }
 
 describe("shipping-plugin-will-call-and-hub-assurance", () => {
-  it("ships identifiable plugin v1.6.0 / will-call-phoenix-only metadata", () => {
-    expect(HUB_SHIPPING_PLUGIN_VERSION).toBe("1.6.0");
-    expect(HUB_SHIPPING_PLUGIN_BUILD).toBe("will-call-phoenix-only");
+  it("ships identifiable plugin v1.7.0 / buyer-options-ssot metadata", () => {
+    expect(HUB_SHIPPING_PLUGIN_VERSION).toBe("1.7.0");
+    expect(HUB_SHIPPING_PLUGIN_BUILD).toBe("buyer-options-ssot");
     expect(CCPATIO_HUB_SHIPPING_PHP).toContain(`Version: ${HUB_SHIPPING_PLUGIN_VERSION}`);
     expect(CCPATIO_HUB_SHIPPING_PHP).toContain(
       `define( 'CCPATIO_HUB_SHIPPING_VERSION', '${HUB_SHIPPING_PLUGIN_VERSION}' )`,
@@ -163,16 +163,16 @@ describe("shipping-plugin-will-call-and-hub-assurance", () => {
     expect(zip.required).toBe(false);
   });
 
-  it("console + portal label plugin v1.6.0 and Will Call-only copy", () => {
+  it("console + portal label plugin v1.7.0 and Will Call-only copy", () => {
     const consoleUi = readFileSync(
       join(process.cwd(), "src/components/shipping/ShippingTaxjarConsole.tsx"),
       "utf8",
     );
-    expect(consoleUi).toContain("Download ccpatio-hub-shipping.zip (v1.6.0)");
-    expect(consoleUi).toContain("will-call-phoenix-only");
-    expect(consoleUi).toContain("Phoenix Factory Will Call only (v1.6.0)");
+    expect(consoleUi).toContain("Download ccpatio-hub-shipping.zip (v1.7.0)");
+    expect(consoleUi).toContain("buyer-options-ssot");
+    expect(consoleUi).toContain("Phoenix Factory Will Call only (v1.7.0)");
     expect(consoleUi).toContain("method-showroom-pickups-retired");
-    expect(consoleUi).not.toContain("Download ccpatio-hub-shipping.zip (v1.5.5)");
+    expect(consoleUi).not.toContain("Download ccpatio-hub-shipping.zip (v1.6.0)");
 
     const portal = readFileSync(
       join(
@@ -181,7 +181,7 @@ describe("shipping-plugin-will-call-and-hub-assurance", () => {
       ),
       "utf8",
     );
-    expect(portal).toContain("plugin v1.6.0");
-    expect(portal).toContain("ccpatio-hub-shipping.zip v1.6.0");
+    expect(portal).toContain("plugin v1.7.0");
+    expect(portal).toContain("ccpatio-hub-shipping.zip v1.7.0");
   });
 });

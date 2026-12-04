@@ -1,24 +1,27 @@
 {
-  "phase_id": "finish-label-ssot-and-interactive-fabric-swatches",
-  "intent": "Phase A4: push full selectable Sunbrella (16) + Ultraleather (4) swatch data with family tags; capture buyer fabric color on ATC/ingress via _ccpatio_cushion_sku → line-specs fabric slot; normalize frame swatch names to Bone/Bronze/etc.; emit unified section label + coastal aluminum note meta. No mutation-mode flips, no drizzle-kit push, /backoffice stays QBO read-only.",
+  "phase_id": "plugin-zip-regen-and-staging-pull-gate",
+  "intent": "Phase A5: bump ccpatio-hub-shipping to v1.7.0 / buyer-options-ssot; verify generated ZIP contains Track A1–A4 hooks (under-title price__changing-text, singleton axis prune, exclusive upfront add-ons, conditional Dekton, interactive fabric); document staging ZIP install + Hub Pull & Sync operator steps. No mutation-mode flips, no drizzle-kit push, /backoffice stays QBO read-only.",
   "mode": "edit",
   "base_ref": "HEAD",
   "override_blast_cap": true,
-  "expected_blast_radius": 12,
-  "target_test": "npx vitest run tests/finish-label-ssot-and-interactive-fabric-swatches.test.ts && npx tsc --noEmit && npm run qa:lifecycle",
+  "expected_blast_radius": 14,
+  "target_test": "npx vitest run tests/plugin-zip-regen-and-staging-pull-gate.test.ts tests/shipping-plugin-will-call-and-hub-assurance.test.ts && npx tsc --noEmit && npm run qa:lifecycle",
   "allowed_files": [
     ".cursor/phase.lock",
     ".cursor/aar.json",
     "BUILD_PLAN.md",
     "PROJECT_STATE.md",
-    "src/server/ecommerce/website-families.ts",
-    "src/server/ecommerce/storefront-swatches.ts",
-    "src/server/ecommerce/woo-pull-feed.ts",
-    "src/server/woocommerce/woo-catalog-sync.ts",
     "src/server/shipping/woo-shipping-plugin-zip.ts",
-    "src/server/woocommerce/line-specs.ts",
-    "tests/finish-label-ssot-and-interactive-fabric-swatches.test.ts"
+    "src/components/shipping/ShippingTaxjarConsole.tsx",
+    "src/app/embed/admin/master-catalog/ecommerce/EcommerceCertificationPortal.tsx",
+    "src/server/ecommerce/woo-store-provisioner.ts",
+    "tests/plugin-zip-regen-and-staging-pull-gate.test.ts",
+    "tests/shipping-plugin-will-call-and-hub-assurance.test.ts",
+    "tests/e2e/shipping-plugin-will-call-and-hub-assurance.spec.ts",
+    "tests/qbo-permanent-fix-zero-touch-katana-and-prelaunch-p0s.test.ts",
+    "tests/woo-chunked-variable-sync-and-zip-v13.test.ts",
+    "tests/strike-m1-5-qbo-diagnostics-and-families-ux.test.ts"
   ],
   "status": "complete",
-  "notes": "Phase A4 certified. Family-tagged fabric JSON (16+4); Bone/Bronze powder SSOT; section/coastal meta; interactive fabric ATC → _ccpatio_cushion_sku/_ccpatio_fabric_sku; line-specs fabric capture. tsc + A4 vitest (11) + qa:lifecycle exit 0. Next lock: plugin-zip-regen-and-staging-pull-gate (A5)."
+  "notes": "Phase A5 certified. Plugin v1.7.0 / buyer-options-ssot; Track A1–A4 ZIP contracts proven; tsc + A5 vitest (16) + qa:lifecycle exit 0. Staging WP ZIP install + Hub Pull & Sync remain operator steps before PrimeView B1."
 }

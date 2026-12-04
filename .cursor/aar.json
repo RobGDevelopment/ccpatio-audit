@@ -1,31 +1,34 @@
 {
-  "phase_id": "finish-label-ssot-and-interactive-fabric-swatches",
+  "phase_id": "plugin-zip-regen-and-staging-pull-gate",
   "base_ref": "HEAD",
-  "blast_radius": 11,
+  "blast_radius": 14,
   "counts": {
-    "files": 11,
-    "tracked": 10,
+    "files": 14,
+    "tracked": 13,
     "untracked": 1,
-    "insertions": 883,
-    "deletions": 69
+    "insertions": 141,
+    "deletions": 91
   },
   "files": [
-    { "status": "M", "path": ".cursor/phase.lock", "insertions": 0, "deletions": 0 },
+    { "status": "M", "path": ".cursor/phase.lock", "insertions": 15, "deletions": 12 },
     { "status": "M", "path": ".cursor/aar.json", "insertions": 0, "deletions": 0 },
-    { "status": "M", "path": "BUILD_PLAN.md", "insertions": 0, "deletions": 0 },
-    { "status": "M", "path": "PROJECT_STATE.md", "insertions": 0, "deletions": 0 },
-    { "status": "M", "path": "src/server/ecommerce/storefront-swatches.ts", "insertions": 3, "deletions": 0 },
-    { "status": "M", "path": "src/server/ecommerce/website-families.ts", "insertions": 356, "deletions": 0 },
-    { "status": "M", "path": "src/server/ecommerce/woo-pull-feed.ts", "insertions": 91, "deletions": 0 },
-    { "status": "M", "path": "src/server/shipping/woo-shipping-plugin-zip.ts", "insertions": 377, "deletions": 0 },
-    { "status": "M", "path": "src/server/woocommerce/line-specs.ts", "insertions": 9, "deletions": 0 },
-    { "status": "M", "path": "src/server/woocommerce/woo-catalog-sync.ts", "insertions": 52, "deletions": 0 },
-    { "status": "A", "path": "tests/finish-label-ssot-and-interactive-fabric-swatches.test.ts", "insertions": 0, "deletions": 0 }
+    { "status": "M", "path": "BUILD_PLAN.md", "insertions": 29, "deletions": 21 },
+    { "status": "M", "path": "PROJECT_STATE.md", "insertions": 2, "deletions": 2 },
+    { "status": "M", "path": "src/server/shipping/woo-shipping-plugin-zip.ts", "insertions": 46, "deletions": 16 },
+    { "status": "M", "path": "src/components/shipping/ShippingTaxjarConsole.tsx", "insertions": 5, "deletions": 5 },
+    { "status": "M", "path": "src/app/embed/admin/master-catalog/ecommerce/EcommerceCertificationPortal.tsx", "insertions": 2, "deletions": 2 },
+    { "status": "M", "path": "src/server/ecommerce/woo-store-provisioner.ts", "insertions": 1, "deletions": 1 },
+    { "status": "A", "path": "tests/plugin-zip-regen-and-staging-pull-gate.test.ts", "insertions": 115, "deletions": 0 },
+    { "status": "M", "path": "tests/shipping-plugin-will-call-and-hub-assurance.test.ts", "insertions": 11, "deletions": 11 },
+    { "status": "M", "path": "tests/e2e/shipping-plugin-will-call-and-hub-assurance.spec.ts", "insertions": 8, "deletions": 8 },
+    { "status": "M", "path": "tests/qbo-permanent-fix-zero-touch-katana-and-prelaunch-p0s.test.ts", "insertions": 17, "deletions": 8 },
+    { "status": "M", "path": "tests/woo-chunked-variable-sync-and-zip-v13.test.ts", "insertions": 3, "deletions": 3 },
+    { "status": "M", "path": "tests/strike-m1-5-qbo-diagnostics-and-families-ux.test.ts", "insertions": 1, "deletions": 1 }
   ],
   "verification": {
     "tsc": "exit 0",
-    "vitest_a4": "11 passed",
+    "vitest_a5": "16 passed (9 A5 + 7 will-call)",
     "qa_lifecycle": "exit 0"
   },
-  "notes": "Family-tagged fabric + Bone/Bronze powder + section/coastal meta + interactive fabric ATC. Ready for A5 plugin-zip-regen-and-staging-pull-gate. Staging plugin ZIP install + Hub pull still needed in A5. Pillow fabric stays deferred; PrimeView theme bind remains B1."
+  "notes": "Plugin v1.7.0 / buyer-options-ssot with Track A1–A4 ZIP contracts. Ready for staging ZIP install on ccpatiodesign2.primeview.com + Hub Pull & Sync, then PrimeView B1. No mutation-mode flips; showroom retirement historical notes remain v1.6.0."
 }
