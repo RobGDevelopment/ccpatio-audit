@@ -117,6 +117,8 @@ export type PartnerStorefrontLayoutHandoff = {
   label: string;
   updatedAt: string;
   updatedByEmail: string | null;
+  /** True when Hub still shows factory default Clean Stacked Sections pending Mia's Save. */
+  isDefaultPending: boolean;
   summary: string;
   sectionOrder: string[];
   alwaysVisible: string[];
@@ -465,6 +467,7 @@ export function buildPartnerWooDiagnostic(probe: PartnerWooProbe): string {
 export async function buildPartnerStorefrontLayoutHandoff(): Promise<PartnerStorefrontLayoutHandoff> {
   const {
     buildPrimeViewLayoutDirectives,
+    isStorefrontLayoutPendingMiaSave,
     loadStorefrontLayoutPolicy,
     storefrontLayoutLabel,
   } = await import("@/server/ecommerce/storefront-layout-policy");
@@ -475,6 +478,7 @@ export async function buildPartnerStorefrontLayoutHandoff(): Promise<PartnerStor
     label: storefrontLayoutLabel(policy.layoutId),
     updatedAt: policy.updatedAt,
     updatedByEmail: policy.updatedByEmail,
+    isDefaultPending: isStorefrontLayoutPendingMiaSave(policy),
     summary: directive.summary,
     sectionOrder: [...directive.sectionOrder],
     alwaysVisible: [...directive.alwaysVisible],

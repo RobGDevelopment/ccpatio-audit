@@ -99,16 +99,47 @@ export function PartnerStorefrontLayoutHandoffPanel(props: {
   storefrontLayout: PartnerStorefrontLayoutHandoff;
 }) {
   const layout = props.storefrontLayout;
+  const pendingDefault = layout.isDefaultPending;
   return (
     <section
       className="rounded-xl border border-slate-300 bg-white p-4"
       data-testid="partner-storefront-layout-handoff"
     >
-      <p className="text-xs font-semibold uppercase tracking-wide text-slate-700">
-        Storefront layout for the PrimeView build
-      </p>
-      <h2 className="mt-1 text-lg font-semibold text-slate-900">{layout.label}</h2>
-      <p className="mt-1 text-sm text-slate-700">{layout.summary}</p>
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div>
+          <p className="text-xs font-semibold uppercase tracking-wide text-slate-700">
+            Storefront layout for the PrimeView build
+          </p>
+          <h2
+            className="mt-1 text-lg font-semibold text-slate-900"
+            data-testid="partner-layout-label"
+          >
+            {layout.label}
+          </h2>
+        </div>
+        <span
+          className={`inline-flex items-center rounded-full border px-2.5 py-1 text-[11px] font-semibold ${
+            pendingDefault
+              ? "border-amber-300 bg-amber-50 text-amber-950"
+              : "border-emerald-300 bg-emerald-50 text-emerald-900"
+          }`}
+          data-testid="partner-layout-status-badge"
+        >
+          {pendingDefault
+            ? "Default pending Mia's final save"
+            : "Mia's saved layout"}
+        </span>
+      </div>
+      {pendingDefault ? (
+        <p
+          className="mt-3 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-medium text-amber-950"
+          data-testid="partner-layout-pending-warning"
+        >
+          Still on the default Clean Stacked Sections — waiting for Mia&apos;s final save
+          before you bind the live product page.
+        </p>
+      ) : null}
+      <p className="mt-2 text-sm text-slate-700">{layout.summary}</p>
       <div className="mt-3 grid gap-3 sm:grid-cols-2">
         <div data-testid="partner-layout-section-order">
           <p className="text-[11px] font-semibold uppercase text-slate-600">Section order</p>
@@ -156,7 +187,7 @@ export function PartnerStorefrontLayoutHandoffPanel(props: {
         </div>
       </div>
       <p className="mt-3 text-[11px] text-slate-600" data-testid="partner-layout-chosen-meta">
-        Chosen layout: {layout.label}
+        {pendingDefault ? "Default layout on file" : "Mia's saved layout"}: {layout.label}
         {layout.updatedByEmail ? ` · Set by ${layout.updatedByEmail}` : ""}
         {layout.updatedAt ? ` · ${new Date(layout.updatedAt).toLocaleString()}` : ""}
       </p>
@@ -327,7 +358,7 @@ export default function PartnerHandoffClient(props: Props) {
       return;
     }
     setWooProbe(res.probe);
-    showToast(res.probe.state === "ok" ? "Staging REST healthy" : res.probe.reason);
+    showToast(res.probe.state === "ok" ? "Staging connection healthy" : res.probe.reason);
   }
 
   async function copyDiagnostic() {
@@ -383,7 +414,7 @@ export default function PartnerHandoffClient(props: Props) {
             </div>
             <div className="flex flex-col items-end gap-2">
               <p className="text-[11px] text-slate-700" data-testid="partner-last-synced">
-                Last Synced from Hub SSOT (UTC):{" "}
+                Last synced from Hub (UTC):{" "}
                 <span className="font-mono text-slate-700">{props.generatedAtUtc}</span>
                 <span className="ml-2 text-slate-700">· {props.generatedAtMst} MST</span>
               </p>
@@ -420,7 +451,7 @@ export default function PartnerHandoffClient(props: Props) {
             <div className="min-w-0 flex-1">
               <p className="text-sm font-semibold" data-testid="partner-staging-status">
                 {wooProbe.state === "ok"
-                  ? `${wooProbe.host || "WooCommerce"}: Connected · REST API Healthy — Ready for Sync`
+                  ? `${wooProbe.host || "WooCommerce"}: Connected · Store link healthy — ready for sync`
                   : wooProbe.reason}
               </p>
               <p className="mt-0.5 text-[11px] opacity-80">
@@ -439,7 +470,7 @@ export default function PartnerHandoffClient(props: Props) {
               ) : (
                 <RefreshCw className="h-3.5 w-3.5" />
               )}
-              Re-Test Staging REST API
+              Re-Test Staging Connection
             </button>
             <button
               type="button"
@@ -573,7 +604,7 @@ export default function PartnerHandoffClient(props: Props) {
           >
             <span className="inline-flex items-center gap-1.5">
               <ShoppingBag className="h-3.5 w-3.5" />
-              WooCommerce Payloads, ACF Schema &amp; Downloads
+              WooCommerce Sync &amp; Downloads
             </span>
           </button>
         </nav>
@@ -958,7 +989,7 @@ export default function PartnerHandoffClient(props: Props) {
                             ) : null}
                             {row.model3dGlbUrl ? (
                               <span className="rounded-full bg-emerald-50 border border-emerald-300 px-2 py-0.5 text-[10px] font-medium text-emerald-900">
-                                3D .glb
+                                3D model ready
                               </span>
                             ) : null}
                           </div>
@@ -981,7 +1012,8 @@ export default function PartnerHandoffClient(props: Props) {
                 Zero-Code WooCommerce Push
               </h2>
               <p className="mt-1 text-xs text-slate-700">
-                Authorized storefront catalog push — ERP DOWNSTREAM_MUTATIONS stays false. If inbound REST is WAF-blocked, run{" "}
+                Authorized storefront catalog push — Hub stays read-safe (no live order writes from this
+                screen). If the store blocks inbound Hub calls, run{" "}
                 <strong className="font-semibold text-slate-900">
                   WP Admin → WooCommerce → CC Patio Hub Sync → Pull &amp; Sync
                 </strong>{" "}
@@ -1058,7 +1090,7 @@ export default function PartnerHandoffClient(props: Props) {
             </section>
             <section className="rounded-2xl border border-slate-200 bg-white p-5">
               <h2 className="text-sm font-semibold uppercase tracking-wide text-slate-700">
-                Searchable SKU / Finish Payload Inspector
+                Searchable SKU / Finish Preview
               </h2>
               <div className="relative mt-3 max-w-md">
                 <input
@@ -1099,7 +1131,7 @@ export default function PartnerHandoffClient(props: Props) {
               </div>
               {payloadBusy ? (
                 <p className="mt-3 flex items-center gap-2 text-xs text-slate-700">
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" /> Building dry-run payload…
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" /> Building dry-run preview…
                 </p>
               ) : null}
               {payloadJson ? (
@@ -1111,9 +1143,8 @@ export default function PartnerHandoffClient(props: Props) {
                 </pre>
               ) : (
                 <p className="mt-3 text-xs text-slate-700">
-                  Select a SKU to inspect live WooCommerce REST v3 + ACF schema (
-                  <code className="text-slate-700">acf_*_swatches_json</code>,{" "}
-                  <code className="text-slate-700">_ccpatio_product_video_url</code>).
+                  Select a SKU to preview the live WooCommerce product record Hub would send
+                  (finish swatches, video link, and add-on prices).
                 </p>
               )}
             </section>
@@ -1145,7 +1176,7 @@ export default function PartnerHandoffClient(props: Props) {
                   className="inline-flex items-center justify-center gap-2 rounded-lg bg-slate-900 px-4 py-3 text-sm font-semibold text-white hover:bg-slate-800"
                 >
                   <Download className="h-4 w-4" />
-                  Download 32 Certified Finishes (JSON)
+                  Download 32 Certified Finishes (structured file)
                 </a>
                 <a
                   href={downloadHref("finishes-csv", props.token)}
@@ -1169,7 +1200,7 @@ export default function PartnerHandoffClient(props: Props) {
                   className="inline-flex items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-3 text-sm font-semibold text-slate-700 hover:bg-slate-50"
                 >
                   <Download className="h-4 w-4" />
-                  Download 107 Certified Aluminum Products (REST JSON)
+                  Download 107 Certified Aluminum Products (structured file)
                 </a>
                 <a
                   href={downloadHref("addons-json", props.token)}
@@ -1177,7 +1208,7 @@ export default function PartnerHandoffClient(props: Props) {
                   className="inline-flex items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-3 text-sm font-semibold text-slate-700 hover:bg-slate-50"
                 >
                   <Download className="h-4 w-4" />
-                  Download Storefront Add-Ons &amp; APF Slot Mapping (JSON)
+                  Download Storefront Add-Ons &amp; Finish Slot Mapping
                 </a>
                 <a
                   href={downloadHref("spec", props.token)}
@@ -1269,7 +1300,7 @@ export default function PartnerHandoffClient(props: Props) {
                 target="_blank"
                 rel="noreferrer"
               >
-                Download .glb <ExternalLink className="h-3 w-3" />
+                Download 3D model <ExternalLink className="h-3 w-3" />
               </a>
             ) : null}
             {drawerProduct.imageUrl ? (
@@ -1308,7 +1339,7 @@ export default function PartnerHandoffClient(props: Props) {
                   setDrawerSku(null);
                 }}
               >
-                Inspect Woo REST JSON
+                Inspect Woo product preview
               </button>
               <button
                 type="button"

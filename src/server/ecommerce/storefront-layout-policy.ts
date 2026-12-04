@@ -137,7 +137,7 @@ const DIRECTIVES: Record<StorefrontLayoutId, StorefrontLayoutDirective> = {
     notesForPrimeView: [
       "Preserve Frame → Fabric → conditional surface → optional extras → price/cart → Details & Care order.",
       "Do not hide Dekton rules, fabric colors, or priced add-ons behind a second click.",
-      "Match Hub sync layout key stacked after Pull & Sync.",
+      "After Hub Pull & Sync, bind the product page to Clean Stacked Sections.",
     ],
   },
   guided: {
@@ -169,7 +169,7 @@ const DIRECTIVES: Record<StorefrontLayoutId, StorefrontLayoutDirective> = {
     notesForPrimeView: [
       "Keep the sticky Your choices panel visible on desktop and stacked under steps on mobile.",
       "Daybed Fly Table must turn Dekton on and off live when checked, with Dekton colors visible beside the add-on on Step 4 — not only on a separate earlier step.",
-      "Match Hub sync layout key guided after Pull & Sync.",
+      "After Hub Pull & Sync, bind the product page to Step-by-Step Guided Flow.",
     ],
   },
   showroom: {
@@ -197,7 +197,7 @@ const DIRECTIVES: Record<StorefrontLayoutId, StorefrontLayoutDirective> = {
     notesForPrimeView: [
       "Mobile must stack the price rail above the tabs without dropping any options.",
       "Conditional Dekton appears in Finishes, and again beside Extras when an add-on requires it so shoppers do not hunt another tab.",
-      "Match Hub sync layout key showroom after Pull & Sync.",
+      "After Hub Pull & Sync, bind the product page to Split / Tabbed Showroom View.",
     ],
   },
 };
@@ -307,6 +307,21 @@ export function storefrontLayoutLabel(layoutId: StorefrontLayoutId): string {
   );
 }
 
+/**
+ * True when Hub still holds the factory default (Clean Stacked Sections) and Mia
+ * has not yet made an explicit Save — Phase B1 should wait for her final choice.
+ */
+export function isStorefrontLayoutPendingMiaSave(
+  policy: Pick<StorefrontLayoutPolicy, "layoutId" | "updatedAt" | "updatedByEmail">,
+): boolean {
+  const neverSaved =
+    !policy.updatedAt?.trim() || !policy.updatedByEmail?.trim();
+  return policy.layoutId === DEFAULT_STOREFRONT_LAYOUT_POLICY.layoutId && neverSaved;
+}
+
+export const STOREFRONT_LAYOUT_PENDING_MIA_WARNING =
+  "Still on the default Clean Stacked Sections — waiting for Mia's final save before you bind the live product page.";
+
 export function guidanceForLayout(layoutId: StorefrontLayoutId): StorefrontLayoutGuidance {
   return (
     STOREFRONT_LAYOUT_GUIDANCE.find((g) => g.layoutId === layoutId) ??
@@ -381,6 +396,7 @@ export function collectPlainEnglishLayoutCopy(
     guidance.bestFor,
     guidance.whatShoppersSee,
     STOREFRONT_LAYOUT_CONSEQUENCE_WARNING,
+    STOREFRONT_LAYOUT_PENDING_MIA_WARNING,
     "Currently Active Layout",
     "Set By",
     "Date",
@@ -393,6 +409,8 @@ export function collectPlainEnglishLayoutCopy(
     "Add To Cart",
     "Details & Care",
     "Your choices",
+    "Mia's saved layout",
+    "Default pending Mia's final save",
     LAYOUT_PREVIEW_PRODUCT_PICKER_LABEL,
     LAYOUT_PREVIEW_FEATURED_PICKS_LABEL,
     LAYOUT_PREVIEW_ALL_PRODUCTS_LABEL,

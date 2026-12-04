@@ -4363,9 +4363,9 @@ export default function EcommerceCertificationPortal({
                 data-testid="certified-gate-note"
               >
                 Certified-only gate: only Certified finishes and Mia-approved products are pushed to
-                WooCommerce. Items still in Intake never sync. If PrimeView WAF blocks inbound REST, run{" "}
+                WooCommerce. Items still in Intake never sync. If the store blocks inbound Hub calls, run{" "}
                 <span className="underline">WP Admin → WooCommerce → CC Patio Hub Sync → Pull &amp; Sync</span>{" "}
-                (ccpatio-hub-shipping.zip v1.7.0 / buyer-options-ssot).
+                (ccpatio-hub-shipping.zip v1.7.0).
               </p>
               <div className="relative mt-3 max-w-md">
                 <label className="text-[10px] font-semibold uppercase tracking-wide text-slate-700">

@@ -13,6 +13,7 @@ import {
   STOREFRONT_LAYOUT_GUIDANCE,
   STOREFRONT_LAYOUT_IDS,
   STOREFRONT_LAYOUT_META_KEY,
+  STOREFRONT_LAYOUT_PENDING_MIA_WARNING,
   STOREFRONT_LAYOUT_POLICY_SERVICE_NAME,
   assertNoBannedJargon,
   buildAllLayoutPreviewDescriptors,
@@ -25,6 +26,7 @@ import {
   findBannedJargonInText,
   guidedStepShowsDekton,
   isDaybedFlyTableSku,
+  isStorefrontLayoutPendingMiaSave,
   loadStorefrontLayoutPolicy,
   previewRequiresDekton,
   saveStorefrontLayoutPolicy,
@@ -60,6 +62,13 @@ describe("storefront-experience-layout-selector (Phase A6)", () => {
     setStorefrontLayoutPolicyOverrideForTest({ ...DEFAULT_STOREFRONT_LAYOUT_POLICY });
     const policy = await loadStorefrontLayoutPolicy();
     expect(policy.layoutId).toBe("stacked");
+    expect(isStorefrontLayoutPendingMiaSave(policy)).toBe(true);
+    expect(STOREFRONT_LAYOUT_PENDING_MIA_WARNING).toMatch(/Clean Stacked Sections/i);
+    expect(STOREFRONT_LAYOUT_PENDING_MIA_WARNING).toMatch(/Mia's final save/i);
+    assertNoBannedJargon(
+      [STOREFRONT_LAYOUT_PENDING_MIA_WARNING],
+      "pending Mia warning",
+    );
     expect(STOREFRONT_LAYOUT_POLICY_SERVICE_NAME).toBe("storefront_layout_policy");
     expect(storefrontLayoutMetaValue(null)).toBe("stacked");
     expect(storefrontLayoutMetaValue(undefined)).toBe("stacked");
@@ -238,10 +247,14 @@ describe("storefront-experience-layout-selector (Phase A6)", () => {
     expect(handoff.layoutId).toBe("guided");
     expect(handoff.label).toBe("Step-by-Step Guided Flow");
     expect(handoff.updatedByEmail).toBe("mia@ccpatio.com");
+    expect(handoff.isDefaultPending).toBe(false);
     expect(handoff.sectionOrder.length).toBeGreaterThanOrEqual(3);
     expect(handoff.alwaysVisible.length).toBeGreaterThan(0);
     expect(handoff.movesIntoStepsOrTabs.length).toBeGreaterThan(0);
     expect(handoff.notesForPrimeView.length).toBeGreaterThan(0);
+    expect(handoff.notesForPrimeView.join(" ")).toMatch(
+      /bind the product page to Step-by-Step Guided Flow/i,
+    );
     assertNoBannedJargon(
       [
         handoff.label,
@@ -255,6 +268,15 @@ describe("storefront-experience-layout-selector (Phase A6)", () => {
     );
   });
 
+  it("partner handoff flags default Clean Stacked Sections pending Mia's final save", async () => {
+    setStorefrontLayoutPolicyOverrideForTest({ ...DEFAULT_STOREFRONT_LAYOUT_POLICY });
+    const handoff = await buildPartnerStorefrontLayoutHandoff();
+    expect(handoff.layoutId).toBe("stacked");
+    expect(handoff.label).toBe("Clean Stacked Sections");
+    expect(handoff.isDefaultPending).toBe(true);
+    expect(isStorefrontLayoutPendingMiaSave(handoff)).toBe(true);
+  });
+
   it("loadPartnerHandoffSsot includes storefront layout with every directive field", async () => {
     setStorefrontLayoutPolicyOverrideForTest({
       layoutId: "showroom",
@@ -264,6 +286,7 @@ describe("storefront-experience-layout-selector (Phase A6)", () => {
     const ssot = await loadPartnerHandoffSsot();
     expect(ssot.storefrontLayout.layoutId).toBe("showroom");
     expect(ssot.storefrontLayout.label).toBe("Split / Tabbed Showroom View");
+    expect(ssot.storefrontLayout.isDefaultPending).toBe(false);
     expect(ssot.storefrontLayout.sectionOrder.length).toBeGreaterThan(0);
     expect(ssot.storefrontLayout.alwaysVisible.length).toBeGreaterThan(0);
     expect(ssot.storefrontLayout.movesIntoStepsOrTabs.length).toBeGreaterThan(0);
@@ -297,11 +320,17 @@ describe("storefront-experience-layout-selector (Phase A6)", () => {
     expect(partnerClient).toContain("alwaysVisible");
     expect(partnerClient).toContain("movesIntoStepsOrTabs");
     expect(partnerClient).toContain("notesForPrimeView");
+    expect(partnerClient).toContain("isDefaultPending");
     expect(partnerClient).toContain('data-testid="partner-storefront-layout-handoff"');
     expect(partnerClient).toContain('data-testid="partner-layout-section-order"');
     expect(partnerClient).toContain('data-testid="partner-layout-always-visible"');
     expect(partnerClient).toContain('data-testid="partner-layout-moves-into-steps"');
     expect(partnerClient).toContain('data-testid="partner-layout-notes"');
+    expect(partnerClient).toContain('data-testid="partner-layout-status-badge"');
+    expect(partnerClient).toContain('data-testid="partner-layout-pending-warning"');
+    expect(partnerClient).not.toMatch(/Hub SSOT/);
+    expect(partnerClient).not.toMatch(/\bACF\b/);
+    expect(partnerClient).not.toMatch(/v1\.6\.0/);
 
     expect(actions).toContain("getPartnerStorefrontLayoutHandoffAction");
     expect(actions).toContain("buildPartnerStorefrontLayoutHandoff");
@@ -311,11 +340,19 @@ describe("storefront-experience-layout-selector (Phase A6)", () => {
     expect(portal).toContain("isPartnerLinkSession");
     expect(portal).toContain('data-testid="partner-live-layout-handoff"');
     expect(portal).toContain("partnerStorefrontLayout");
+    expect(portal).not.toMatch(/buyer-options-ssot/);
 
     // Panel chrome must stay jargon-free for Yardi & John.
     const panelStart = partnerClient.indexOf("export function PartnerStorefrontLayoutHandoffPanel");
     expect(panelStart).toBeGreaterThanOrEqual(0);
-    const panelSlice = partnerClient.slice(panelStart, panelStart + 2800);
+    const panelEnd = partnerClient.indexOf(
+      "\nfunction chip(",
+      panelStart,
+    );
+    const panelSlice = partnerClient.slice(
+      panelStart,
+      panelEnd > panelStart ? panelEnd : panelStart + 4500,
+    );
     assertNoBannedJargon(
       [
         "Storefront layout for the PrimeView build",
@@ -323,8 +360,11 @@ describe("storefront-experience-layout-selector (Phase A6)", () => {
         "Always keep visible",
         "What moves into steps or tabs",
         "Build notes for Yardi & John",
-        "Chosen layout",
+        "Mia's saved layout",
+        "Default pending Mia's final save",
+        "Default layout on file",
         "Nothing moves into steps or tabs — keep the full page in one scroll.",
+        STOREFRONT_LAYOUT_PENDING_MIA_WARNING,
       ],
       "partner layout panel chrome",
     );
