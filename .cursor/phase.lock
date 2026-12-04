@@ -1,25 +1,23 @@
 {
-  "phase_id": "sync-health-woo-finish-activity-ux",
-  "intent": "Sync & Health UX polish: clarify Woo key-status vs form placeholders, show live finish asset count (N/32) on store audit, keep stack action button labels while busy, hide routine harvest/hydrate Activity Log noise by default, hydrate DB before getWooConnectionBadge. No ledger-mode flips, no schema/drizzle-kit push.",
+  "phase_id": "catalog-first-paint-skeleton",
+  "intent": "Master Catalog first-paint skeleton: replace spinner-only route loading and thin products/family loading placeholders with layout-stable header/controls/row-card skeletons. Preserve empty/error/search/filter/testid behavior and sync-health-woo-finish-activity-ux. No ledger-mode flips, no schema/drizzle-kit push.",
   "mode": "edit",
-  "base_ref": "HEAD",
+  "base_ref": "039b8a0d19bb2768447671dc5d02ad9672c991aa",
   "override_blast_cap": true,
-  "expected_blast_radius": 12,
-  "target_test": "npx vitest run tests/strike-m1-5-qbo-diagnostics-and-families-ux.test.ts tests/stack-live-sync-qbo-dlq.test.ts tests/partner-link-unified-portal-woo-connect-and-tooltips.test.ts",
+  "expected_blast_radius": 8,
+  "target_test": "npx vitest run tests/catalog-first-paint-skeleton.test.ts tests/roster-single-pass-titles-and-intake-sync.test.ts tests/sync-health-woo-finish-activity-ux.test.ts",
   "allowed_files": [
     ".cursor/phase.lock",
     ".cursor/aar.json",
     "BUILD_PLAN.md",
     "PROJECT_STATE.md",
+    "src/app/embed/admin/master-catalog/loading.tsx",
+    "src/app/embed/admin/master-catalog/CatalogFirstPaintSkeleton.tsx",
     "src/app/embed/admin/master-catalog/ecommerce/EcommerceCertificationPortal.tsx",
-    "src/app/embed/admin/master-catalog/ecommerce/ExecutiveStackHealthStrip.tsx",
-    "src/app/embed/admin/master-catalog/ecommerce/ActivityUndoDrawer.tsx",
-    "src/app/embed/admin/master-catalog/actions.ts",
-    "tests/strike-m1-5-qbo-diagnostics-and-families-ux.test.ts",
-    "tests/stack-live-sync-qbo-dlq.test.ts",
-    "tests/sync-health-woo-finish-activity-ux.test.ts",
+    "src/app/embed/admin/master-catalog/ecommerce/WebsiteFamilyCards.tsx",
+    "tests/catalog-first-paint-skeleton.test.ts",
     "tmp/"
   ],
   "status": "certified",
-  "notes": "CERTIFIED: Woo key-status clarity · live N/32 finish audit count · stack action labels while busy · Activity Log hide routine harvest/hydrate · getWooConnectionBadge hydrates DB first. qa:lifecycle EXIT:0. No schema / drizzle-kit push / ledger-mode flips."
+  "notes": "CERTIFIED: Master Catalog first-paint skeletons (route loading + products/family placeholders). Metal-White preserved. qa:lifecycle EXIT:0. QCA CERTIFIED. No ledger-mode flips, no schema/drizzle-kit push. sync-health-woo-finish-activity-ux intact."
 }

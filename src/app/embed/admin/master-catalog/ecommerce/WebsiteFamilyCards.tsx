@@ -10,6 +10,7 @@ import {
   type WebsiteFamilySourceRow,
 } from "@/server/ecommerce/website-families";
 import { miaApprovedReadinessFlags } from "@/server/ecommerce/mia-resolution";
+import { CatalogFamilyCardsSkeleton } from "../CatalogFirstPaintSkeleton";
 
 type Props = {
   rows: WebsiteFamilySourceRow[];
@@ -65,12 +66,10 @@ export default function WebsiteFamilyCards({
 
   if (loading && rows.length === 0) {
     return (
-      <div
-        className="rounded-2xl border border-slate-200 bg-white px-6 py-12 text-center text-sm text-slate-700"
-        data-testid={`${testIdPrefix}-loading`}
-      >
-        Loading certified catalog…
-      </div>
+      <CatalogFamilyCardsSkeleton
+        testId={`${testIdPrefix}-loading`}
+        statusText="Loading certified catalog…"
+      />
     );
   }
 

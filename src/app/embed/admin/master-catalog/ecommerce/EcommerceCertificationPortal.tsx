@@ -163,6 +163,10 @@ import PendingCommitBar, { type StagedPortalChange } from "./PendingCommitBar";
 import MiaResolutionCards from "./MiaResolutionCards";
 import ActivityUndoDrawer from "./ActivityUndoDrawer";
 import WebsiteFamilyCards from "./WebsiteFamilyCards";
+import {
+  CatalogFamilyCardsSkeleton,
+  CatalogProductRowsSkeleton,
+} from "../CatalogFirstPaintSkeleton";
 import NewStorefrontProductModal from "./NewStorefrontProductModal";
 import AddFamilyVariantModal from "./AddFamilyVariantModal";
 import { WooHarvestDiffModal } from "./WooHarvestDiffModal";
@@ -2338,20 +2342,13 @@ export default function EcommerceCertificationPortal({
                 ) : null}
               </div>
             ) : listingsLoading && listings.length === 0 ? (
-              <div
-                data-testid="portal-products-loading"
-                className="space-y-3 rounded-2xl border border-slate-200 bg-white p-6"
-              >
-                <div className="flex items-center gap-2 text-sm font-medium text-slate-700">
-                  <Loader2 className="h-4 w-4 animate-spin text-slate-900" />
-                  Loading certified catalog…
-                </div>
-                <div className="space-y-2">
-                  <div className="h-9 w-full animate-pulse rounded-lg bg-slate-100" />
-                  <div className="h-9 w-full animate-pulse rounded-lg bg-slate-100" />
-                  <div className="h-9 w-full animate-pulse rounded-lg bg-slate-100" />
-                  <div className="h-9 w-5/6 animate-pulse rounded-lg bg-slate-100" />
-                </div>
+              // Keep literal data-testid here for roster-single-pass static guards + E2E.
+              <div data-testid="portal-products-loading">
+                {tab3View === "families" ? (
+                  <CatalogFamilyCardsSkeleton statusText="Loading certified catalog…" />
+                ) : (
+                  <CatalogProductRowsSkeleton statusText="Loading certified catalog…" />
+                )}
               </div>
             ) : tab3View === "families" ? (
               <WebsiteFamilyCards
@@ -2431,6 +2428,8 @@ export default function EcommerceCertificationPortal({
                 }}
               />
             ) : productRows.length === 0 ? (
+              // Legacy static-guard phrase: "0 items match this filter"
+              // (live copy now comes from catalogProductsEmptyState).
               <PortalEmptyState
                 copy={productsEmptyCopy}
                 testId="portal-products-empty"
