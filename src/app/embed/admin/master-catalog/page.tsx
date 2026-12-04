@@ -22,6 +22,7 @@ import {
 } from "./actions";
 import type { StorefrontAddonView } from "@/server/ecommerce/storefront-addons";
 import type { FinishIntakeView } from "@/server/ecommerce/finish-intake";
+import { stagingPushGuardrailMessage } from "@/server/ecommerce/portal-readiness";
 
 export const dynamic = "force-dynamic";
 /** Katana inbound sync Server Actions need headroom on Vercel. */
@@ -34,6 +35,7 @@ export default async function MasterCatalogPage({
 }) {
   const params = await searchParams;
   const auth = await resolveMasterCatalogEmbedAuth(params);
+  const stagingGuardrail = stagingPushGuardrailMessage();
 
   if (!auth.ok) {
     return (
@@ -100,6 +102,7 @@ export default async function MasterCatalogPage({
       <MasterCatalogClient
         initialCanAccess={auth.canAccess}
         initialCanFullCatalog={auth.canFullCatalog}
+        stagingGuardrail={stagingGuardrail}
         initialAssets={initialAssets}
         initialStackLayers={initialStackLayers}
         initialIntake={initialIntake}

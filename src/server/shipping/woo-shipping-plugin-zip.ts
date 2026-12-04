@@ -296,7 +296,7 @@ function ccpatio_hub_shipping_init() {
 
                 /**
                  * Resolve shared secret — prefer instance setting, else baked constant.
-                 * Must match Hub env WOO_SHIPPING_QUOTE_SECRET (or WOOCOMMERCE_WEBHOOK_SECRET).
+                 * Must match Hub env WOO_SHIPPING_QUOTE_SECRET.
                  */
                 private function resolve_shared_secret() {
                         $secret = (string) $this->get_option( 'shared_secret', '' );
@@ -1829,6 +1829,14 @@ function ccpatio_hub_pull_sync_ajax() {
                 $exclusive_raw = isset( $family['_ccpatio_addons_exclusive'] ) ? $family['_ccpatio_addons_exclusive'] : true;
                 $exclusive = ( true === $exclusive_raw || 1 === $exclusive_raw || '1' === (string) $exclusive_raw || 'true' === strtolower( (string) $exclusive_raw ) );
                 $product->update_meta_data( '_ccpatio_addons_exclusive', $exclusive ? '1' : '0' );
+
+                $layout = isset( $family['_ccpatio_storefront_layout'] )
+                        ? sanitize_key( (string) $family['_ccpatio_storefront_layout'] )
+                        : '';
+                if ( in_array( $layout, array( 'stacked', 'guided', 'showroom' ), true ) ) {
+                        $product->update_meta_data( '_ccpatio_storefront_layout', $layout );
+                        update_option( 'ccpatio_storefront_layout', $layout, false );
+                }
 
                 // Optional Mia sub-header text rendered under the product title when non-empty.
                 $subheader = '';
@@ -3722,9 +3730,9 @@ Build: buyer-options-ssot (v1.7.0) — FedEx LTL + Will Call Factory Phoenix $0;
 
 == Staging config (exact) ==
 * Hub URL: https://hub.ccpatio.com
-* Staging store: https://ccpatiodesign2.primeview.com
+* Staging store: https://ccpatiodev2.primeview.com
 * Endpoint: POST {Hub URL}/api/shipping/quote
-* Auth header: X-CCPatio-Shipping-Secret = Hub env WOO_SHIPPING_QUOTE_SECRET (fallback WOOCOMMERCE_WEBHOOK_SECRET)
+* Auth header: X-CCPatio-Shipping-Secret = Hub env WOO_SHIPPING_QUOTE_SECRET
 * Request JSON: { currency, destination: { country, postcode (ZIP5), address_1?, residential }, items: [{ sku, quantity }] }
 * Success response: { ok, quoteId, rates: [{ id, label, cost, taxable, rateSource }], palletSummary }
 * 401 / network / empty rates → emergency_fallback ($395 Estimated LTL) + Will Call Factory Phoenix $0

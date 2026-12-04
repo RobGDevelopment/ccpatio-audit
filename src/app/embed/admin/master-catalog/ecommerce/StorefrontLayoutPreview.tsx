@@ -26,6 +26,20 @@ function guidedStepShowsDekton(
   return guidedStep === 3 || guidedStep === 4;
 }
 
+function surfaceProfileSupportsUpholstery(surfaceProfile: string): boolean {
+  return (
+    surfaceProfile !== "Dekton Tabletop + Frame" &&
+    surfaceProfile !== "Frame Only"
+  );
+}
+
+function upholsteryHeading(label: string): string {
+  const clean = label.trim();
+  return !clean || clean.toLowerCase() === "fabric"
+    ? "Fabric"
+    : `${clean} / Fabric`;
+}
+
 type PreviewViewport = "desktop" | "mobile";
 type FabricFamily = "sunbrella" | "ultraleather";
 type ShowroomPanel = "finishes" | "extras";
@@ -43,11 +57,17 @@ function money(n: number): string {
   return `$${n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 }
 
+const LAYOUT_TIMESTAMP_FORMATTER = new Intl.DateTimeFormat("en-US", {
+  timeZone: "America/Phoenix",
+  dateStyle: "medium",
+  timeStyle: "short",
+});
+
 function formatWhen(iso: string | null | undefined): string {
   if (!iso) return "Not set yet";
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return "Not set yet";
-  return d.toLocaleString();
+  return LAYOUT_TIMESTAMP_FORMATTER.format(d);
 }
 
 function layoutLabel(
@@ -297,15 +317,17 @@ function OptionBlocks(props: {
   const { product, selection, setSelection, showDekton } = props;
   const fabricSwatches =
     selection.fabricFamily === "sunbrella" ? product.sunbrella : product.ultraleather;
+  const upholstered = surfaceProfileSupportsUpholstery(product.surfaceProfile);
 
   const showFrames =
     props.mode === "stacked" ||
     props.mode === "showroom" ||
     props.guidedStep === 1;
   const showFabric =
-    props.mode === "stacked" ||
-    props.mode === "showroom" ||
-    props.guidedStep === 2;
+    upholstered &&
+    (props.mode === "stacked" ||
+      props.mode === "showroom" ||
+      props.guidedStep === 2);
   const showDektonBlock =
     showDekton &&
     (props.mode === "stacked" ||
@@ -339,7 +361,7 @@ function OptionBlocks(props: {
       {showFabric ? (
         <section data-testid="layout-preview-fabric">
           <h4 className="text-sm font-semibold text-slate-900">
-            {product.upholsteryLabel} / Fabric
+            {upholsteryHeading(product.upholsteryLabel)}
           </h4>
           <div className="mt-2 flex gap-2">
             <button
@@ -457,7 +479,7 @@ function OptionBlocks(props: {
             </ul>
           </section>
 
-          {product.pillowLabel ? (
+          {upholstered && product.pillowLabel ? (
             <section data-testid="layout-preview-pillow">
               <h4 className="text-sm font-semibold text-slate-900">{product.pillowLabel}</h4>
               <p className="mt-1 text-[11px] text-slate-600">
@@ -564,14 +586,27 @@ function PreviewShell(props: {
           ))}
         </div>
         <div className={props.viewport === "mobile" ? "space-y-3" : "grid gap-4 md:grid-cols-[1fr_240px]"}>
-          <OptionBlocks
-            product={props.product}
-            selection={props.selection}
-            setSelection={props.setSelection}
-            showDekton={props.showDekton}
-            mode="guided-step"
-            guidedStep={guidedStep}
-          />
+          {guidedStep === 3 && !props.showDekton ? (
+            <section
+              className="rounded-xl border border-dashed border-slate-300 bg-slate-50 p-4"
+              data-testid="layout-preview-guided-step3-empty"
+            >
+              <h4 className="text-sm font-semibold text-slate-900">Dekton Surface</h4>
+              <p className="mt-1 text-xs text-slate-600">
+                Dekton is not active for this product. Choose an add-on that requires a
+                Dekton finish to turn this step on.
+              </p>
+            </section>
+          ) : (
+            <OptionBlocks
+              product={props.product}
+              selection={props.selection}
+              setSelection={props.setSelection}
+              showDekton={props.showDekton}
+              mode="guided-step"
+              guidedStep={guidedStep}
+            />
+          )}
           <aside className="rounded-xl border border-slate-200 bg-slate-50 p-3" data-testid="layout-preview-your-choices">
             <p className="text-xs font-semibold uppercase tracking-wide text-slate-600">Your choices</p>
             <ul className="mt-2 space-y-1 text-xs text-slate-800">
@@ -580,12 +615,14 @@ function PreviewShell(props: {
                 {props.product.frames.find((f) => f.sku === props.selection.frameSku)?.displayName ??
                   "—"}
               </li>
-              <li>
-                Fabric:{" "}
-                {[...props.product.sunbrella, ...props.product.ultraleather].find(
-                  (f) => f.sku === props.selection.fabricSku,
-                )?.displayName ?? "—"}
-              </li>
+              {surfaceProfileSupportsUpholstery(props.product.surfaceProfile) ? (
+                <li>
+                  Fabric:{" "}
+                  {[...props.product.sunbrella, ...props.product.ultraleather].find(
+                    (f) => f.sku === props.selection.fabricSku,
+                  )?.displayName ?? "—"}
+                </li>
+              ) : null}
               <li>Add-ons: {props.selection.selectedAddonSkus.length}</li>
               {props.showDekton ? (
                 <li>
@@ -856,6 +893,8 @@ function ProductPickerDropdown(props: {
 type Props = {
   onToast?: (msg: string) => void;
   listings?: Phase1Listing[];
+  canSetLayout?: boolean;
+  readOnly?: boolean;
   onOpenProductEdit?: (
     listing: Phase1Listing,
     focus?: "general" | "freight" | "dims" | "media" | "surface" | "title" | "katana" | "addons",
@@ -865,6 +904,8 @@ type Props = {
 export default function StorefrontLayoutPreview({
   onToast,
   listings,
+  canSetLayout = true,
+  readOnly = false,
   onOpenProductEdit,
 }: Props) {
   const { embedToken } = useEmbedSession();
@@ -975,6 +1016,7 @@ export default function StorefrontLayoutPreview({
   }
 
   function saveLayout() {
+    if (readOnly || !canSetLayout) return;
     startTransition(() => {
       void setStorefrontLayoutPolicyAction({
         layoutId: draftLayoutId,
@@ -1163,15 +1205,17 @@ export default function StorefrontLayoutPreview({
           <Pencil className="h-3.5 w-3.5" />
           Quick Edit Details
         </button>
-        <button
-          type="button"
-          data-testid="layout-preview-set-layout"
-          disabled={pending}
-          onClick={() => setConfirmOpen(true)}
-          className="ml-auto rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white disabled:opacity-60"
-        >
-          Set as storefront layout
-        </button>
+        {!readOnly && canSetLayout ? (
+          <button
+            type="button"
+            data-testid="layout-preview-set-layout"
+            disabled={pending}
+            onClick={() => setConfirmOpen(true)}
+            className="ml-auto rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white disabled:opacity-60"
+          >
+            Set as storefront layout
+          </button>
+        ) : null}
       </div>
 
       <PreviewShell
@@ -1194,7 +1238,7 @@ export default function StorefrontLayoutPreview({
         </p>
       </details>
 
-      {confirmOpen ? (
+      {confirmOpen && !readOnly && canSetLayout ? (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
           data-testid="layout-preview-consequence-modal"

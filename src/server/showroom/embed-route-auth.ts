@@ -9,7 +9,12 @@ import {
   getGhlEmbedSecret,
   verifyEmbedSessionToken,
 } from "@/lib/embed-auth";
+import { isPartnerRestrictedInternalPath } from "@/lib/internal-route-guard";
 import { getPimSession } from "@/lib/pim-audit";
+import {
+  isPartnerSession,
+  loadPartnerPortalPolicy,
+} from "@/server/ecommerce/partner-portal-access";
 
 function cookieValue(request: Request, name: string): string | undefined {
   const cookieHeader = request.headers.get("cookie") ?? "";
@@ -23,8 +28,13 @@ function cookieValue(request: Request, name: string): string | undefined {
 }
 
 export async function authorizeEmbedRequest(request: Request): Promise<boolean> {
+  const pathname = new URL(request.url).pathname;
   const session = await getPimSession();
-  if (session) return true;
+  if (session) {
+    if (!isPartnerSession(session)) return true;
+    if (isPartnerRestrictedInternalPath(pathname)) return false;
+    return (await loadPartnerPortalPolicy()).enabled;
+  }
 
   const secret = getGhlEmbedSecret();
   if (!secret) return false;
@@ -32,14 +42,38 @@ export async function authorizeEmbedRequest(request: Request): Promise<boolean> 
   const headerToken =
     request.headers.get(EMBED_TOKEN_HEADER) ??
     new URL(request.url).searchParams.get("embedToken");
-  if (await verifyEmbedSessionToken(headerToken, secret)) return true;
-
-  const cookieToken = cookieValue(request, EMBED_AUTH_COOKIE);
-  if (await embedCookieIsValid(cookieToken, secret)) return true;
+  const headerClaims = await verifyEmbedSessionToken(headerToken, secret);
+  if (headerClaims) {
+    if (
+      isPartnerSession({
+        email: headerClaims.email,
+        ghl_role: headerClaims.role,
+      })
+    ) {
+      if (isPartnerRestrictedInternalPath(pathname)) return false;
+      return (await loadPartnerPortalPolicy()).enabled;
+    }
+    return true;
+  }
 
   // Client may mirror the HMAC session into a non-httpOnly cookie of the same header name.
   const mirrored = cookieValue(request, EMBED_TOKEN_HEADER);
-  if (await verifyEmbedSessionToken(mirrored, secret)) return true;
+  const mirroredClaims = await verifyEmbedSessionToken(mirrored, secret);
+  if (mirroredClaims) {
+    if (
+      isPartnerSession({
+        email: mirroredClaims.email,
+        ghl_role: mirroredClaims.role,
+      })
+    ) {
+      if (isPartnerRestrictedInternalPath(pathname)) return false;
+      return (await loadPartnerPortalPolicy()).enabled;
+    }
+    return true;
+  }
+
+  const cookieToken = cookieValue(request, EMBED_AUTH_COOKIE);
+  if (await embedCookieIsValid(cookieToken, secret)) return true;
 
   return false;
 }

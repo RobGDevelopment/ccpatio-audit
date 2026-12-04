@@ -372,7 +372,10 @@ function applySlotMaterials(
         !(mat as THREE.MeshPhysicalMaterial).isMeshPhysicalMaterial
       ) {
         const physical = new THREE.MeshPhysicalMaterial();
-        physical.copy(mat as THREE.MeshStandardMaterial);
+        THREE.MeshStandardMaterial.prototype.copy.call(
+          physical,
+          mat as THREE.MeshStandardMaterial,
+        );
         physical.clearcoat = pbr.clearcoat;
         physical.clearcoatRoughness = pbr.clearcoatRoughness ?? 0.25;
         if (Array.isArray(mesh.material)) {

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getPimSession } from "@/lib/pim-audit";
+import { isPartnerSession } from "@/server/ecommerce/partner-portal-access";
 import {
   listPortalAuditEntries,
   undoPortalAuditBatch,
@@ -14,6 +15,9 @@ export async function GET(req: NextRequest) {
   const session = await getPimSession();
   if (!session) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+  if (isPartnerSession(session)) {
+    return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
 
   const url = new URL(req.url);
@@ -35,6 +39,9 @@ export async function POST(req: NextRequest) {
   const session = await getPimSession();
   if (!session) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+  if (isPartnerSession(session)) {
+    return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
 
   const body = (await req.json()) as { auditId?: string; batchId?: string };

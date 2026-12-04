@@ -141,8 +141,10 @@ describe("storefront-experience-layout-selector (Phase A6)", () => {
 
     expect(club.sku).toBe("FIN-BRV-CLB-CHA-34X34");
     expect(club.title).toBe("Bravada Club Chair");
-    expect(daybed.sku).toBe("FIN-BRV-DAY-72X78");
+    expect(daybed.sku).toBe("FIN-BRV-DYB-72X72");
     expect(daybed.title).toBe("Bravada Daybed");
+    expect(club.surfaceProfile).toBe("Cushion + Frame");
+    expect(daybed.surfaceProfile).toBe("Cushion + Frame");
 
     for (const product of [club, daybed]) {
       expect(product.frameSectionLabel).toBe(FRAME_SECTION_LABEL);
@@ -308,6 +310,9 @@ describe("storefront-experience-layout-selector (Phase A6)", () => {
     const partnerClient = readRepo(
       "src/app/partner/primeview-handoff/PartnerHandoffClient.tsx",
     );
+    const partnerPanel = readRepo(
+      "src/app/partner/primeview-handoff/PartnerStorefrontLayoutHandoffPanel.tsx",
+    );
     const portal = readRepo(
       "src/app/embed/admin/master-catalog/ecommerce/EcommerceCertificationPortal.tsx",
     );
@@ -316,18 +321,18 @@ describe("storefront-experience-layout-selector (Phase A6)", () => {
     );
 
     expect(partnerClient).toContain("PartnerStorefrontLayoutHandoffPanel");
-    expect(partnerClient).toContain("sectionOrder");
-    expect(partnerClient).toContain("alwaysVisible");
-    expect(partnerClient).toContain("movesIntoStepsOrTabs");
-    expect(partnerClient).toContain("notesForPrimeView");
-    expect(partnerClient).toContain("isDefaultPending");
-    expect(partnerClient).toContain('data-testid="partner-storefront-layout-handoff"');
-    expect(partnerClient).toContain('data-testid="partner-layout-section-order"');
-    expect(partnerClient).toContain('data-testid="partner-layout-always-visible"');
-    expect(partnerClient).toContain('data-testid="partner-layout-moves-into-steps"');
-    expect(partnerClient).toContain('data-testid="partner-layout-notes"');
-    expect(partnerClient).toContain('data-testid="partner-layout-status-badge"');
-    expect(partnerClient).toContain('data-testid="partner-layout-pending-warning"');
+    expect(partnerPanel).toContain("sectionOrder");
+    expect(partnerPanel).toContain("alwaysVisible");
+    expect(partnerPanel).toContain("movesIntoStepsOrTabs");
+    expect(partnerPanel).toContain("notesForPrimeView");
+    expect(partnerPanel).toContain("isDefaultPending");
+    expect(partnerPanel).toContain('data-testid="partner-storefront-layout-handoff"');
+    expect(partnerPanel).toContain('data-testid="partner-layout-section-order"');
+    expect(partnerPanel).toContain('data-testid="partner-layout-always-visible"');
+    expect(partnerPanel).toContain('data-testid="partner-layout-moves-into-steps"');
+    expect(partnerPanel).toContain('data-testid="partner-layout-notes"');
+    expect(partnerPanel).toContain('data-testid="partner-layout-status-badge"');
+    expect(partnerPanel).toContain('data-testid="partner-layout-pending-warning"');
     expect(partnerClient).not.toMatch(/Hub SSOT/);
     expect(partnerClient).not.toMatch(/\bACF\b/);
     expect(partnerClient).not.toMatch(/v1\.6\.0/);
@@ -343,13 +348,10 @@ describe("storefront-experience-layout-selector (Phase A6)", () => {
     expect(portal).not.toMatch(/buyer-options-ssot/);
 
     // Panel chrome must stay jargon-free for Yardi & John.
-    const panelStart = partnerClient.indexOf("export function PartnerStorefrontLayoutHandoffPanel");
+    const panelStart = partnerPanel.indexOf("export function PartnerStorefrontLayoutHandoffPanel");
     expect(panelStart).toBeGreaterThanOrEqual(0);
-    const panelEnd = partnerClient.indexOf(
-      "\nfunction chip(",
-      panelStart,
-    );
-    const panelSlice = partnerClient.slice(
+    const panelEnd = partnerPanel.indexOf("\nexport default", panelStart);
+    const panelSlice = partnerPanel.slice(
       panelStart,
       panelEnd > panelStart ? panelEnd : panelStart + 4500,
     );
@@ -385,10 +387,11 @@ describe("storefront-experience-layout-selector (Phase A6)", () => {
   it("any-product picker pins Bravada favorites and builds full visuals/specs from catalog rows", () => {
     expect(LAYOUT_PREVIEW_FEATURED_SKUS).toEqual([
       "FIN-BRV-CLB-CHA-34X34",
-      "FIN-BRV-DAY-72X78",
+      "FIN-BRV-DYB-72X72",
     ]);
     expect(featuredIdForSku("FIN-BRV-CLB-CHA-34X34")).toBe("club_chair");
-    expect(featuredIdForSku("FIN-BRV-DAY-72X78")).toBe("daybed");
+    expect(featuredIdForSku("FIN-BRV-DYB-72X72")).toBe("daybed");
+    expect(featuredIdForSku("FIN-BRV-DAY-72X78")).toBeNull();
     expect(featuredIdForSku("FIN-OTHER-SKU")).toBeNull();
 
     const sorted = sortLayoutPreviewPickerOptions([
@@ -400,7 +403,7 @@ describe("storefront-experience-layout-selector (Phase A6)", () => {
         featuredId: null,
       },
       {
-        sku: "FIN-BRV-DAY-72X78",
+        sku: "FIN-BRV-DYB-72X72",
         title: "Bravada Daybed",
         listingId: "d",
         isFeatured: true,
@@ -423,7 +426,7 @@ describe("storefront-experience-layout-selector (Phase A6)", () => {
     ]);
     expect(sorted.map((o) => o.sku)).toEqual([
       "FIN-BRV-CLB-CHA-34X34",
-      "FIN-BRV-DAY-72X78",
+      "FIN-BRV-DYB-72X72",
       "FIN-AAA-CHAIR",
       "FIN-ZZZ-SOFA",
     ]);
@@ -457,6 +460,13 @@ describe("storefront-experience-layout-selector (Phase A6)", () => {
     expect(fromCatalog.activeNotes[0]).toMatch(/Back Height/i);
     expect(fromCatalog.frames.length).toBe(6);
     expect(fromCatalog.sunbrella.length).toBeGreaterThanOrEqual(8);
+
+    const catalogSurfaceWinsForFavorite = buildLayoutPreviewDescriptorFromCatalogRow({
+      sku: "FIN-BRV-CLB-CHA-34X34",
+      productName: "Bravada Club Chair",
+      attributes: { surface_profile: "Frame Only" },
+    });
+    expect(catalogSurfaceWinsForFavorite.surfaceProfile).toBe("Frame Only");
 
     const empty = buildLayoutPreviewDescriptorFromCatalogRow({
       sku: "FIN-EMPTY-1",
@@ -500,6 +510,12 @@ describe("storefront-experience-layout-selector (Phase A6)", () => {
     expect(preview).toMatch(/layout-preview-shell-stacked/);
     expect(preview).toMatch(/layout-preview-shell-guided/);
     expect(preview).toMatch(/layout-preview-shell-showroom/);
+    expect(preview).toContain('data-testid="layout-preview-guided-step3-empty"');
+    expect(preview).toContain('surfaceProfile !== "Dekton Tabletop + Frame"');
+    expect(preview).toContain('surfaceProfile !== "Frame Only"');
+    expect(preview).toContain('clean.toLowerCase() === "fabric"');
+    expect(preview).toContain("canSetLayout");
+    expect(preview).toMatch(/!readOnly && canSetLayout/);
 
     expect(actions).toContain("getStorefrontLayoutPreviewProductAction");
     expect(actions).toContain("pickerOptions");

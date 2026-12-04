@@ -29,6 +29,12 @@ export async function GET(request: Request) {
   }
 
   const sharedSecret = resolveShippingQuoteSecret();
+  if (!sharedSecret) {
+    return NextResponse.json(
+      { error: "Shipping quote service is not configured." },
+      { status: 503 },
+    );
+  }
   const pullToken = (process.env.PRIMEVIEW_HANDOFF_TOKEN ?? "").trim();
   const zip = buildCcpatioHubShippingZip({
     hubUrl: "https://hub.ccpatio.com",

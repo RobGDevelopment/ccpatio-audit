@@ -209,15 +209,13 @@ export const LAYOUT_PREVIEW_PRODUCTS = [
     title: "Bravada Club Chair",
     familyKey: "bravada club chair",
     basePriceUsd: BRAVADA_CLUB_ALU110,
-    surfaceProfile: "Frame Only",
   },
   {
     id: "daybed" as const,
-    sku: "FIN-BRV-DAY-72X78",
+    sku: "FIN-BRV-DYB-72X72",
     title: "Bravada Daybed",
     familyKey: "bravada daybed",
     basePriceUsd: 7480,
-    surfaceProfile: "Frame Only",
   },
 ] as const;
 
@@ -602,6 +600,10 @@ export function buildLayoutPreviewProductDescriptor(
 ): LayoutPreviewProductDescriptor {
   const product = LAYOUT_PREVIEW_PRODUCTS.find((p) => p.id === productId)!;
   const options = hubOptionBlocks({ familyKey: product.familyKey, sku: product.sku });
+  const surfaceProfile = inferSurfaceProfile({
+    productName: product.title,
+    attributes: null,
+  });
   const archetype = inferProductArchetype({
     productName: product.title,
     globalSku: product.sku,
@@ -614,18 +616,18 @@ export function buildLayoutPreviewProductDescriptor(
     title: product.title,
     familyKey: product.familyKey,
     basePriceUsd: product.basePriceUsd,
-    surfaceProfile: product.surfaceProfile,
+    surfaceProfile,
     heroImageUrl: null,
     galleryImageUrls: [],
     description: "",
     subheaderText: null,
     specs: buildLayoutPreviewSpecRows({
-      surfaceProfile: product.surfaceProfile,
+      surfaceProfile,
       productArchetype: archetype,
     }),
     activeNotes: [],
     ...options,
-    productRequiresDekton: surfaceProfileRequiresDekton(product.surfaceProfile),
+    productRequiresDekton: surfaceProfileRequiresDekton(surfaceProfile),
   };
 }
 
@@ -673,13 +675,11 @@ export function buildLayoutPreviewDescriptorFromCatalogRow(row: {
       storefrontDisplayTitle: row.storefrontDisplayTitle ?? title,
       attributes: row.attributes ?? null,
     });
-  const surfaceProfile =
-    featured?.surfaceProfile ||
-    inferSurfaceProfile({
-      productName: row.productName ?? title,
-      collectionLabel: row.collectionLabel ?? null,
-      attributes: row.attributes ?? null,
-    });
+  const surfaceProfile = inferSurfaceProfile({
+    productName: row.productName ?? title,
+    collectionLabel: row.collectionLabel ?? null,
+    attributes: row.attributes ?? null,
+  });
   const basePriceUsd =
     typeof row.aluminumMsrp === "number" && Number.isFinite(row.aluminumMsrp)
       ? row.aluminumMsrp

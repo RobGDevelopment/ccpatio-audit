@@ -385,7 +385,11 @@ function FinishRow({
     }
     setSaving(true);
     setNote(null);
-    if (displayName.trim() && displayName.trim() !== asset.displayName) {
+    if (
+      !rosterLocked &&
+      displayName.trim() &&
+      displayName.trim() !== asset.displayName
+    ) {
       const renamed = await updateFinishDisplayForPortal(asset.sku, {
         displayName: displayName.trim(),
       });
@@ -461,8 +465,13 @@ function FinishRow({
             <input
               value={displayName}
               onChange={(e) => setDisplayName(e.target.value)}
+              readOnly={rosterLocked}
+              aria-readonly={rosterLocked}
+              title={rosterLocked ? "Certified roster label — read-only" : undefined}
               data-testid={`finish-display-${asset.sku}`}
-              className="mt-0.5 block w-full max-w-xs rounded border border-slate-300 px-1.5 py-1 text-[12px] font-medium normal-case text-slate-900"
+              className={`mt-0.5 block w-full max-w-xs rounded border border-slate-300 px-1.5 py-1 text-[12px] font-medium normal-case text-slate-900 ${
+                rosterLocked ? "cursor-not-allowed bg-slate-50" : ""
+              }`}
             />
           </label>
           {nameRemint.changed && !rosterLocked ? (
@@ -508,12 +517,12 @@ function FinishRow({
                 {reminting ? "Updating…" : "Update SKU to Match Name"}
               </button>
             </div>
-          ) : rosterLocked && displayName.trim() && displayName.trim() !== asset.displayName ? (
+          ) : rosterLocked ? (
             <p
               className="mt-1 text-[10px] text-slate-600"
               data-testid={`finish-roster-sku-locked-note-${asset.sku}`}
             >
-              Certified roster SKU stays {asset.sku} (display rename only).
+              Certified roster label and SKU are read-only.
             </p>
           ) : null}
         </div>

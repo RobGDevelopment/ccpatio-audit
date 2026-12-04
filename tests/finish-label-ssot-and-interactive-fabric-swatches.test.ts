@@ -309,20 +309,22 @@ describe("finish-label-ssot · plugin interactive fabric + ingress", () => {
     expect(viaFabric.specs[0]?.finishes.fabric).toBe("FAB-BEA-ULT");
   });
 
-  it("phase.lock + BUILD_PLAN pin A4 allowed files and do not reopen A3", () => {
+  it("active Wave 1 lock keeps A4 certified and allows the finish SSOT regression", () => {
     const lock = JSON.parse(read(".cursor/phase.lock")) as {
       phase_id: string;
       allowed_files: string[];
       status: string;
     };
-    expect(lock.phase_id).toBe("finish-label-ssot-and-interactive-fabric-swatches");
+    expect(lock.phase_id).toBe("storefront-qa-corrective-wave1");
     expect(lock.allowed_files).toContain(
       "tests/finish-label-ssot-and-interactive-fabric-swatches.test.ts",
     );
-    expect(lock.allowed_files).toContain("src/server/woocommerce/line-specs.ts");
+    expect(lock.allowed_files).toContain(
+      "src/server/ecommerce/ecommerce-32-finish-roster.ts",
+    );
     const plan = read("BUILD_PLAN.md");
     expect(plan).toContain("finish-label-ssot-and-interactive-fabric-swatches");
-    expect(plan).toContain("Phase A3");
-    expect(plan).toMatch(/Phase A3[\s\S]*CERTIFIED/);
+    expect(plan).toMatch(/Phase A4[\s\S]*CERTIFIED/);
+    expect(plan).toContain("storefront-qa-corrective-wave1");
   });
 });

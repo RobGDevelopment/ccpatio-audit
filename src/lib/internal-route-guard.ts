@@ -3,7 +3,39 @@
  * local QA / sandbox API endpoints (/api/qa-test, /api/qa/*, /api/sandbox/*).
  */
 import type { PimSession } from "@/lib/pim-audit";
-import { canAccessEcommercePortal } from "@/server/ecommerce/ecommerce-32-finish-roster";
+import {
+  canAccessEcommercePortal,
+  canAccessFullMasterCatalog,
+} from "@/server/ecommerce/ecommerce-32-finish-roster";
+
+const PARTNER_RESTRICTED_INTERNAL_PREFIXES = [
+  "/embed/orders",
+  "/embed/order-desk",
+  "/embed/dispatch",
+  "/embed/factory-bom",
+  "/showroom",
+  "/api/ecommerce/audit-log",
+  "/api/embed/orders",
+] as const;
+
+export function isPartnerRestrictedInternalPath(pathname: string): boolean {
+  const clean = `/${pathname.trim().replace(/^\/+|\/+$/g, "")}`.toLowerCase();
+  return PARTNER_RESTRICTED_INTERNAL_PREFIXES.some(
+    (prefix) => clean === prefix || clean.startsWith(`${prefix}/`),
+  );
+}
+
+export function isPartnerPrincipalForInternalRoutes(
+  session: { email?: string | null; ghl_role?: string | null } | null | undefined,
+): boolean {
+  if (!session?.email) return false;
+  const email = session.email.trim().toLowerCase();
+  if (canAccessFullMasterCatalog({ email, role: session.ghl_role ?? null })) {
+    return false;
+  }
+  if (session.ghl_role === "partner_ecommerce") return true;
+  return email !== "ghl-embed@ccpatio.com" && !email.endsWith("@ccpatio.com");
+}
 
 export function isLocalhostHost(rawHost: string | null | undefined): boolean {
   const host = (rawHost ?? "").split(",")[0]?.trim().toLowerCase() ?? "";
@@ -37,9 +69,17 @@ export function isAuthorizedPortalOperatorSession(
 ): boolean {
   if (!session?.email) return false;
   const email = session.email.trim().toLowerCase();
+  if (
+    canAccessFullMasterCatalog({
+      email,
+      role: session.ghl_role ?? null,
+    })
+  ) {
+    return true;
+  }
+  if (isPartnerPrincipalForInternalRoutes(session)) return false;
   if (email === "ghl-embed@ccpatio.com") return true;
   if (email.endsWith("@ccpatio.com")) return true;
-  if (session.ghl_role === "partner_ecommerce") return true;
   return canAccessEcommercePortal({
     email,
     role: session.ghl_role ?? null,

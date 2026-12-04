@@ -522,11 +522,9 @@ export function normalizeShippingSecret(raw: string | null | undefined): string 
 }
 
 export function resolveShippingQuoteSecret(
-  env: NodeJS.ProcessEnv = process.env,
+  env: NodeJS.Dict<string> = process.env,
 ): string {
-  return normalizeShippingSecret(
-    env.WOO_SHIPPING_QUOTE_SECRET || env.WOOCOMMERCE_WEBHOOK_SECRET || "",
-  );
+  return normalizeShippingSecret(env.WOO_SHIPPING_QUOTE_SECRET || "");
 }
 
 /** Constant-time compare of shipping shared secrets. */

@@ -16,14 +16,17 @@ import {
 } from "@/server/ecommerce/partner-portal-access";
 import type { FinishIntakeView } from "@/server/ecommerce/finish-intake";
 import type { StorefrontAddonView } from "@/server/ecommerce/storefront-addons";
+import { stagingPushGuardrailMessage } from "@/server/ecommerce/portal-readiness";
 import {
   listFinishAssetsForPortal,
   listFinishIntakeAction,
+  getPhase1PortalRows,
   listOpenMiaResolutions,
   listStorefrontAddonsAction,
   type FinishAssetView,
   type MiaResolutionRow,
 } from "@/app/embed/admin/master-catalog/actions";
+import type { Phase1Listing } from "@/app/embed/admin/master-catalog/ecommerce/Phase1PortalViews";
 import ExecutiveAuthGate from "@/app/embed/admin/master-catalog/ecommerce/ExecutiveAuthGate";
 import MasterCatalogClient from "@/app/embed/admin/master-catalog/MasterCatalogClient";
 import PartnerCheckInGate from "./PartnerCheckInGate";
@@ -38,6 +41,7 @@ export default async function PrimeviewHandoffPartnerPage({
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   const params = await searchParams;
+  const stagingGuardrail = stagingPushGuardrailMessage();
   const raw = params.token;
   const token = Array.isArray(raw) ? raw[0] : raw;
   const auth = authenticatePrimeviewHandoffToken(token);
@@ -120,6 +124,7 @@ export default async function PrimeviewHandoffPartnerPage({
   let initialIntake: FinishIntakeView[] = [];
   let initialMiaResolutions: MiaResolutionRow[] = [];
   let initialAddons: StorefrontAddonView[] = [];
+  let initialPhase1Listings: Phase1Listing[] | undefined;
 
   const SSR_TIMEOUT_MS = 4_000;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -128,6 +133,7 @@ export default async function PrimeviewHandoffPartnerPage({
     listFinishIntakeAction({ embedToken: partnerEmbedToken, readOnly: true }).catch(() => null),
     listOpenMiaResolutions(partnerEmbedToken).catch(() => null),
     listStorefrontAddonsAction(partnerEmbedToken).catch(() => null),
+    getPhase1PortalRows("phase1_flat", partnerEmbedToken).catch(() => null),
   ]);
   const ssrTimeout = new Promise<null>((resolve) => {
     timer = setTimeout(() => resolve(null), SSR_TIMEOUT_MS);
@@ -139,11 +145,14 @@ export default async function PrimeviewHandoffPartnerPage({
     if (timer) clearTimeout(timer);
   }
   if (ssrResult) {
-    const [finishes, intake, miaRes, addonsRes] = ssrResult;
+    const [finishes, intake, miaRes, addonsRes, phase1Rows] = ssrResult;
     if (finishes && finishes.ok) initialAssets = finishes.assets;
     if (intake && intake.ok) initialIntake = intake.items;
     if (miaRes && miaRes.ok) initialMiaResolutions = miaRes.items;
     if (addonsRes && addonsRes.ok) initialAddons = addonsRes.addons;
+    if (phase1Rows) {
+      initialPhase1Listings = phase1Rows.listings as Phase1Listing[];
+    }
   }
 
   return (
@@ -154,6 +163,7 @@ export default async function PrimeviewHandoffPartnerPage({
           initialCanFullCatalog={false}
           initialPortalTab="sync"
           isPartnerLinkSession={true}
+          stagingGuardrail={stagingGuardrail}
           partnerToken={auth.token}
           partnerIdentity={verifiedIdentity}
           initialAssets={initialAssets}
@@ -161,6 +171,7 @@ export default async function PrimeviewHandoffPartnerPage({
           initialIntake={initialIntake}
           initialMiaResolutions={initialMiaResolutions}
           initialAddons={initialAddons}
+          initialPhase1Listings={initialPhase1Listings}
         />
       </EmbedSessionProvider>
     </div>

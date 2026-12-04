@@ -513,6 +513,7 @@ function addonView(input: {
   priceDelta: number;
   pricingMode?: StorefrontAddonPricingMode;
   archetypes?: string[];
+  katanaMatchedSku?: string;
   sortOrder: number;
 }): StorefrontAddonView {
   return {
@@ -523,7 +524,7 @@ function addonView(input: {
     pricingMode: input.pricingMode ?? "flat",
     applicableArchetypes: input.archetypes ?? ["seating", "lounger", "dining", "table"],
     katanaVariantId: null,
-    katanaMatchedSku: input.addonSku,
+    katanaMatchedSku: input.katanaMatchedSku ?? input.addonSku,
     katanaMatchedName: input.displayName,
     imageUrl: null,
     isActive: true,
@@ -534,7 +535,7 @@ function addonView(input: {
 
 /**
  * Synthetic catalog rows for legacy top checkboxes + cover/pillows so pull/sync
- * can resolve them even when DB rows are missing or soft-deactivated.
+ * can resolve them when DB rows are missing.
  */
 export function topAddonMigrationCatalogViews(): StorefrontAddonView[] {
   return [
@@ -614,7 +615,7 @@ export function topAddonMigrationCatalogViews(): StorefrontAddonView[] {
     }),
     addonView({
       addonSku: SQUARE_PILLOW_23_ADDON_SKU,
-      displayName: '24" × 24" Square Throw Pillow',
+      displayName: '23" × 23" Square Throw Pillow',
       description: "Large square throw pillow.",
       priceDelta: SQUARE_PILLOW_23_PRICE_USD,
       archetypes: ["seating", "lounger"],
@@ -622,7 +623,7 @@ export function topAddonMigrationCatalogViews(): StorefrontAddonView[] {
     }),
     addonView({
       addonSku: SQUARE_PILLOW_17_ADDON_SKU,
-      displayName: '20" × 20" Square Throw Pillow',
+      displayName: '17" × 17" Square Throw Pillow',
       description: "Medium square throw pillow.",
       priceDelta: SQUARE_PILLOW_17_PRICE_USD,
       archetypes: ["seating", "lounger"],
@@ -630,11 +631,20 @@ export function topAddonMigrationCatalogViews(): StorefrontAddonView[] {
     }),
     addonView({
       addonSku: SMALL_LUMBAR_ADDON_SKU,
-      displayName: '12" × 20" Lumbar Throw Pillow',
+      displayName: '12" × 22" Lumbar Throw Pillow',
       description: "Small lumbar throw pillow.",
       priceDelta: SMALL_LUMBAR_PRICE_USD,
       archetypes: ["seating", "lounger", "dining"],
       sortOrder: 42,
+    }),
+    addonView({
+      addonSku: LARGE_LUMBAR_ADDON_SKU,
+      displayName: '12" × 24" Pillow (Large Lumbar)',
+      description: "Large lumbar throw pillow.",
+      priceDelta: LARGE_LUMBAR_ADDON_PRICE_USD,
+      archetypes: ["seating", "lounger", "dining"],
+      katanaMatchedSku: "FIN-CAB-MIS-12X24",
+      sortOrder: 43,
     }),
     addonView({
       addonSku: WEATHER_PROOF_COVER_ADDON_SKU,
@@ -646,7 +656,7 @@ export function topAddonMigrationCatalogViews(): StorefrontAddonView[] {
   ];
 }
 
-/** Merge DB catalog with Phase A2 synthetic rows (synthetic fills gaps / reactivates cover). */
+/** Merge DB catalog with Phase A2 synthetic rows. Database rows always win; synthetic rows fill gaps only. */
 export function mergeAddonCatalogWithTopMigration(
   catalog: readonly StorefrontAddonView[],
 ): StorefrontAddonView[] {
@@ -661,19 +671,7 @@ export function mergeAddonCatalogWithTopMigration(
     const existing = bySku.get(key);
     if (!existing) {
       bySku.set(key, syn);
-      continue;
     }
-    // Force migration SKUs active so soft-deactivated covers / missing top add-ons still emit.
-    bySku.set(key, {
-      ...existing,
-      isActive: true,
-      displayName: existing.displayName || syn.displayName,
-      priceDelta:
-        Number.isFinite(existing.priceDelta) && existing.priceDelta > 0
-          ? existing.priceDelta
-          : syn.priceDelta,
-      pricingMode: existing.pricingMode ?? syn.pricingMode,
-    });
   }
   return [...bySku.values()].sort(
     (a, b) => a.sortOrder - b.sortOrder || a.addonSku.localeCompare(b.addonSku),
@@ -841,19 +839,70 @@ export function canonicalTopAddonAssignmentsForFamily(
 }
 
 /**
- * Merge Hub listing assignments with the Online Product migration matrix.
- * Matrix is SSOT for covered families (QDR always stripped). Unlisted families
- * keep existing assignments after normalize (still QDR-free).
+ * Keep normalized Hub listing assignments when present. The Online Product
+ * migration matrix is only a fallback for families with no saved assignments.
  */
 export function applyTopAddonMigrationAssignments(
   existing: readonly AssignedAddonEntry[] | null | undefined,
   familyKey: string | null | undefined,
 ): AssignedAddonEntry[] {
+  const normalizedExisting = normalizeAssignedAddonEntries(existing);
+  if (normalizedExisting.length > 0) {
+    return normalizedExisting;
+  }
   const canonical = canonicalTopAddonAssignmentsForFamily(familyKey);
   if (canonical) {
     return normalizeAssignedAddonEntries(canonical);
   }
-  return normalizeAssignedAddonEntries(existing);
+  return normalizedExisting;
+}
+
+export type TopAddonMigrationSeedRow = {
+  addon_sku: string;
+  display_name: string;
+  description: string;
+  price_delta: string;
+  pricing_mode: StorefrontAddonPricingMode;
+  applicable_archetypes: string[];
+  katana_matched_sku: string | null;
+  katana_matched_name: string | null;
+  is_active: boolean;
+  sort_order: number;
+};
+
+/**
+ * Missing-row seed definitions for the legacy top add-ons and pillow choices.
+ * Callers must insert with conflict-ignore semantics so existing rows stay untouched.
+ */
+export function topAddonMigrationSeedRows(): TopAddonMigrationSeedRow[] {
+  const seedSkus = new Set([
+    ARMS_ADDON_SKU,
+    CASTERS_ADDON_SKU,
+    FLY_TABLE_ADDON_SKU,
+    FLY_TABLE_13X30_ADDON_SKU,
+    FLY_TABLE_12X36_ADDON_SKU,
+    FLY_TABLE_12X48_ADDON_SKU,
+    FLY_TABLE_15X30_ADDON_SKU,
+    UMBRELLA_HOLDER_ADDON_SKU,
+    SQUARE_PILLOW_23_ADDON_SKU,
+    SQUARE_PILLOW_17_ADDON_SKU,
+    SMALL_LUMBAR_ADDON_SKU,
+    LARGE_LUMBAR_ADDON_SKU,
+  ]);
+  return topAddonMigrationCatalogViews()
+    .filter((row) => seedSkus.has(row.addonSku))
+    .map((row) => ({
+      addon_sku: row.addonSku,
+      display_name: row.displayName,
+      description: row.description,
+      price_delta: row.priceDelta.toFixed(2),
+      pricing_mode: normalizePricingMode(row.pricingMode, row.addonSku),
+      applicable_archetypes: [...row.applicableArchetypes],
+      katana_matched_sku: row.katanaMatchedSku ?? null,
+      katana_matched_name: row.katanaMatchedName ?? null,
+      is_active: row.isActive,
+      sort_order: row.sortOrder,
+    }));
 }
 
 /** True when every resolved add-on exposes a finite upfront dollar delta. */

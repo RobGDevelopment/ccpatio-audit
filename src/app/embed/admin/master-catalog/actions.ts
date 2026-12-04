@@ -135,6 +135,7 @@ import {
   ECOMMERCE_FINISH_DISABLED_SENTINEL,
   isEcommerce32FinishSku,
   isFinishSkuLocked,
+  storefrontFinishDisplayName,
 } from "@/server/ecommerce/ecommerce-32-finish-roster";
 import {
   detectsImmutableSkuMutation,
@@ -218,6 +219,7 @@ import {
   normalizeAssignedAddonEntries,
   normalizePricingMode,
   resolveListingStorefrontAddons,
+  topAddonMigrationSeedRows,
   type AssignedAddonEntry,
   type StorefrontAddonView,
 } from "@/server/ecommerce/storefront-addons";
@@ -2929,8 +2931,17 @@ async function buildHubParentForFamilyPush(input: {
     buildPowderSwatchesManifestJson,
     buildDektonSwatchesManifestJson,
   } = await import("@/server/assets/finish-assets");
+  const { loadStorefrontLayoutPolicy } = await import(
+    "@/server/ecommerce/storefront-layout-policy"
+  );
   const db = getDb();
-  const [fabricSwatchesJson, powderSwatchesJson, dektonSwatchesJson, addonCatalogRows] =
+  const [
+    fabricSwatchesJson,
+    powderSwatchesJson,
+    dektonSwatchesJson,
+    addonCatalogRows,
+    storefrontLayoutPolicy,
+  ] =
     await Promise.all([
       buildFabricSwatchesManifestJson(),
       buildPowderSwatchesManifestJson(),
@@ -2940,6 +2951,7 @@ async function buildHubParentForFamilyPush(input: {
         .from(ecommerce_storefront_addons)
         .where(eq(ecommerce_storefront_addons.is_active, true))
         .orderBy(asc(ecommerce_storefront_addons.sort_order)),
+      loadStorefrontLayoutPolicy(),
     ]);
 
   const addonViews: StorefrontAddonView[] = addonCatalogRows
@@ -3055,6 +3067,7 @@ async function buildHubParentForFamilyPush(input: {
     powderSwatchesJson: filteredSwatches.powderSwatchesJson,
     dektonSwatchesJson: filteredSwatches.dektonSwatchesJson,
     storefrontAddonsJson,
+    storefrontLayout: storefrontLayoutPolicy.layoutId,
     model3dGlbUrl: seed.model3dGlbUrl ?? null,
     model3dUsdzUrl: seed.model3dUsdzUrl ?? null,
     optionBadges: { lrFacing },
@@ -3987,7 +4000,7 @@ function toFinishAssetView(r: Awaited<ReturnType<typeof listFinishAssets>>[numbe
   return {
     sku: r.sku,
     finishCategory: r.finish_category,
-    displayName: r.display_name,
+    displayName: storefrontFinishDisplayName(r.sku, r.display_name),
     hexCode: r.hex_code,
     swatchThumbUrl: r.swatch_thumb_url,
     texture2kUrl: r.texture_2k_url,
@@ -4279,6 +4292,215 @@ export async function ensurePowderDisplayNamesAction(): Promise<
     return {
       ok: false,
       error: error instanceof Error ? error.message : "Could not patch powder display names",
+    };
+  }
+}
+
+export type StorefrontFinishSsotRepairResult =
+  | {
+      ok: true;
+      repairedDisplaySkus: string[];
+      clearedPowderVendorSkus: string[];
+      pwdWhiteLinkCleared: boolean;
+      pwdWhiteKatanaVariantId: null;
+      operatorFollowUp: string;
+    }
+  | { ok: false; error: string };
+
+/**
+ * One-shot, internal-operator repair for the Wave 1 finish SSOT audit.
+ * Keeps DKT-EDORA as Entzo, never mints DKT-ENTZO, preserves the
+ * PWD-WILD-RICE alias, and intentionally leaves PWD-WHITE unlinked.
+ */
+export async function repairStorefrontFinishSsotAction(
+  embedToken?: string | null,
+): Promise<StorefrontFinishSsotRepairResult> {
+  let session: PimSession;
+  try {
+    session = await requireInternalCatalogOperator(embedToken);
+  } catch (error: unknown) {
+    return {
+      ok: false,
+      error: error instanceof Error ? error.message : "Internal operator required.",
+    };
+  }
+
+  try {
+    const db = getDb();
+    const now = new Date();
+    const result = await db.transaction(async (tx) => {
+      const finishBefore = await tx
+        .select({
+          sku: ecommerce_finish_assets.sku,
+          finishCategory: ecommerce_finish_assets.finish_category,
+          displayName: ecommerce_finish_assets.display_name,
+          vendorSku: ecommerce_finish_assets.vendor_sku,
+        })
+        .from(ecommerce_finish_assets)
+        .where(
+          or(
+            inArray(ecommerce_finish_assets.sku, ["DKT-EDORA", "DKT-NILIUM"]),
+            eq(ecommerce_finish_assets.finish_category, "powder"),
+          ),
+        );
+
+      const mappingBefore = await tx
+        .select({
+          globalSku: sku_mappings.global_sku,
+          originalName: sku_mappings.original_name,
+          katanaVariantId: sku_mappings.katana_variant_id,
+          katanaMatchedSku: sku_mappings.katana_matched_sku,
+          katanaMatchedName: sku_mappings.katana_matched_name,
+          katanaMatchLocked: sku_mappings.katana_match_locked,
+          katanaMatchedAt: sku_mappings.katana_matched_at,
+          katanaMatchedBy: sku_mappings.katana_matched_by,
+        })
+        .from(sku_mappings)
+        .where(inArray(sku_mappings.global_sku, ["PWD-WHITE", "PWD-WILD-RICE"]));
+
+      const repairedDisplaySkus: string[] = [];
+      for (const [sku, displayName] of [
+        ["DKT-EDORA", "Entzo"],
+        ["DKT-NILIUM", "Nilium"],
+      ] as const) {
+        const row = finishBefore.find((candidate) => candidate.sku === sku);
+        if (!row || row.displayName === displayName) continue;
+        await tx
+          .update(ecommerce_finish_assets)
+          .set({ display_name: displayName, updated_at: now })
+          .where(eq(ecommerce_finish_assets.sku, sku));
+        repairedDisplaySkus.push(sku);
+      }
+
+      const clearedPowderVendorSkus = finishBefore
+        .filter((row) => {
+          if (row.finishCategory !== "powder") return false;
+          const vendorSku = row.vendorSku?.trim() ?? "";
+          return /^FAB-/i.test(vendorSku) || /^[0-9A-F]{8}$/i.test(vendorSku);
+        })
+        .map((row) => row.sku);
+      if (clearedPowderVendorSkus.length > 0) {
+        await tx
+          .update(ecommerce_finish_assets)
+          .set({ vendor_sku: null, updated_at: now })
+          .where(inArray(ecommerce_finish_assets.sku, clearedPowderVendorSkus));
+      }
+
+      const badWhiteMappings = mappingBefore.filter((row) => {
+        const matchedSku = row.katanaMatchedSku?.trim().toUpperCase() ?? "";
+        const matchedName = row.katanaMatchedName?.trim() ?? "";
+        if (row.globalSku === "PWD-WILD-RICE") {
+          return (
+            row.katanaVariantId != null ||
+            Boolean(matchedSku) ||
+            Boolean(matchedName) ||
+            row.katanaMatchLocked
+          );
+        }
+        return matchedSku === "PWD-WILD-RICE" || /WILD\s*RICE/i.test(matchedName);
+      });
+      if (badWhiteMappings.length > 0) {
+        await tx
+          .update(sku_mappings)
+          .set({
+            katana_variant_id: null,
+            katana_matched_sku: null,
+            katana_matched_name: null,
+            katana_match_locked: false,
+            katana_matched_at: null,
+            katana_matched_by: null,
+            updated_at: now,
+            updated_by: session.email,
+          })
+          .where(
+            inArray(
+              sku_mappings.global_sku,
+              badWhiteMappings.map((row) => row.globalSku),
+            ),
+          );
+      }
+
+      const finishAfter = await tx
+        .select({
+          sku: ecommerce_finish_assets.sku,
+          finishCategory: ecommerce_finish_assets.finish_category,
+          displayName: ecommerce_finish_assets.display_name,
+          vendorSku: ecommerce_finish_assets.vendor_sku,
+        })
+        .from(ecommerce_finish_assets)
+        .where(
+          or(
+            inArray(ecommerce_finish_assets.sku, ["DKT-EDORA", "DKT-NILIUM"]),
+            eq(ecommerce_finish_assets.finish_category, "powder"),
+          ),
+        );
+      const mappingAfter = await tx
+        .select({
+          globalSku: sku_mappings.global_sku,
+          originalName: sku_mappings.original_name,
+          katanaVariantId: sku_mappings.katana_variant_id,
+          katanaMatchedSku: sku_mappings.katana_matched_sku,
+          katanaMatchedName: sku_mappings.katana_matched_name,
+          katanaMatchLocked: sku_mappings.katana_match_locked,
+          katanaMatchedAt: sku_mappings.katana_matched_at,
+          katanaMatchedBy: sku_mappings.katana_matched_by,
+        })
+        .from(sku_mappings)
+        .where(inArray(sku_mappings.global_sku, ["PWD-WHITE", "PWD-WILD-RICE"]));
+
+      return {
+        finishBefore,
+        finishAfter,
+        mappingBefore,
+        mappingAfter,
+        repairedDisplaySkus,
+        clearedPowderVendorSkus,
+        pwdWhiteLinkCleared: badWhiteMappings.length > 0,
+      };
+    });
+
+    const { writePortalAuditEntry, resolvePortalActorLabel } = await import(
+      "@/server/ecommerce/portal-audit-log"
+    );
+    await writePortalAuditEntry({
+      actor: {
+        email: session.email,
+        label: resolvePortalActorLabel(session.email, session.name),
+      },
+      actionType: "finish_saved",
+      entityType: "finish",
+      entityId: "storefront-finish-ssot-wave1",
+      entitySku: "PWD-WHITE",
+      summary: "Repaired certified Dekton and powder storefront SSOT",
+      beforeState: {
+        finish_assets: result.finishBefore,
+        white_katana_mappings: result.mappingBefore,
+      },
+      afterState: {
+        finish_assets: result.finishAfter,
+        white_katana_mappings: result.mappingAfter,
+      },
+      undoable: false,
+    });
+
+    revalidateShowroomMedia();
+    revalidatePath("/embed/admin/master-catalog");
+    return {
+      ok: true,
+      repairedDisplaySkus: result.repairedDisplaySkus,
+      clearedPowderVendorSkus: result.clearedPowderVendorSkus,
+      pwdWhiteLinkCleared: result.pwdWhiteLinkCleared,
+      pwdWhiteKatanaVariantId: null,
+      operatorFollowUp:
+        "PWD-WHITE remains unlinked. Operator must pick the true White variant in the Katana matcher; do not reuse PWD-WILD-RICE.",
+    };
+  } catch (error: unknown) {
+    return {
+      ok: false,
+      error:
+        error instanceof Error
+          ? error.message
+          : "Could not repair storefront finish SSOT.",
     };
   }
 }
@@ -4686,8 +4908,21 @@ export async function updateFinishDisplayForPortal(
     if (!isFinishSkuLocked(sku)) {
       return { ok: false, error: "SKU lock invariant violated." };
     }
+    const rosterDef = ecommerceFinishBySku(sku);
+    if (
+      rosterDef &&
+      input.displayName !== undefined &&
+      input.displayName.trim() !== rosterDef.displayName
+    ) {
+      return {
+        ok: false,
+        error: `Certified roster display name is read-only (${rosterDef.displayName}).`,
+      };
+    }
     const row = await updateFinishAsset(sku, {
-      ...(input.displayName !== undefined ? { display_name: input.displayName } : {}),
+      ...(input.displayName !== undefined
+        ? { display_name: rosterDef?.displayName ?? input.displayName }
+        : {}),
       ...(input.hexCode !== undefined ? { hex_code: input.hexCode } : {}),
     });
     if (!row) return { ok: false, error: `Unknown finish SKU ${sku}` };
@@ -8943,6 +9178,58 @@ export async function listStorefrontAddonsAction(
     return {
       ok: false,
       error: error instanceof Error ? error.message : "Failed to load storefront add-ons",
+    };
+  }
+}
+
+/**
+ * Insert only missing legacy top add-ons. Existing rows, including inactive rows,
+ * are never updated or reactivated.
+ */
+export async function seedMissingTopStorefrontAddonsAction(
+  embedToken?: string | null,
+): Promise<
+  | { ok: true; insertedCount: number; insertedSkus: string[] }
+  | { ok: false; error: string }
+> {
+  const session = await resolvePortalSession(embedToken);
+  if (!session) return { ok: false, error: "Unauthorized embed session." };
+  if (
+    !canEditCatalogMerchandising({
+      email: session.email,
+      role: session.ghl_role,
+      embedSession: isEmbedPrincipal(session),
+      partnerSession: isPartnerSession(session),
+    })
+  ) {
+    return { ok: false, error: "Forbidden: catalog merchandising edit denied." };
+  }
+
+  try {
+    const db = getDb();
+    const inserted = await db
+      .insert(ecommerce_storefront_addons)
+      .values(topAddonMigrationSeedRows())
+      .onConflictDoNothing({
+        target: ecommerce_storefront_addons.addon_sku,
+      })
+      .returning();
+
+    for (const addon of inserted) {
+      await syncAddonToSkuMappings(db, addon, session.email);
+    }
+
+    revalidatePath("/embed/admin/master-catalog");
+    revalidatePath("/partner/primeview-handoff");
+    return {
+      ok: true,
+      insertedCount: inserted.length,
+      insertedSkus: inserted.map((row) => row.addon_sku),
+    };
+  } catch (error: unknown) {
+    return {
+      ok: false,
+      error: sanitizePortalActionError(error, "Failed to seed missing storefront add-ons"),
     };
   }
 }

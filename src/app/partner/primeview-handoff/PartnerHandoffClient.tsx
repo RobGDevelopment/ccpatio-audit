@@ -1,5 +1,13 @@
 "use client";
 
+/**
+ * @deprecated QUARANTINED ORPHAN.
+ * The mounted `/partner/primeview-handoff` route renders MasterCatalogClient.
+ * Production code must import the layout panel from
+ * `./PartnerStorefrontLayoutHandoffPanel`, never this default export.
+ */
+export { PartnerStorefrontLayoutHandoffPanel } from "./PartnerStorefrontLayoutHandoffPanel";
+
 import { useMemo, useState, useTransition } from "react";
 import {
   AlertTriangle,
@@ -60,6 +68,12 @@ type CatalogShapeFilter =
   | "families";
 type ReadinessFilter = "none" | "has_media" | "missing_dims";
 
+const LEGACY_PARTNER_TIMESTAMP_FORMATTER = new Intl.DateTimeFormat("en-US", {
+  timeZone: "America/Phoenix",
+  dateStyle: "medium",
+  timeStyle: "short",
+});
+
 type Props = {
   token: string;
   generatedAtUtc: string;
@@ -95,7 +109,7 @@ function downloadHref(artifact: Artifact, token: string) {
 }
 
 /** Plain-English storefront layout handoff for Yardi & John (live partner path + legacy client). */
-export function PartnerStorefrontLayoutHandoffPanel(props: {
+function LegacyPartnerStorefrontLayoutHandoffPanel(props: {
   storefrontLayout: PartnerStorefrontLayoutHandoff;
 }) {
   const layout = props.storefrontLayout;
@@ -189,7 +203,9 @@ export function PartnerStorefrontLayoutHandoffPanel(props: {
       <p className="mt-3 text-[11px] text-slate-600" data-testid="partner-layout-chosen-meta">
         {pendingDefault ? "Default layout on file" : "Mia's saved layout"}: {layout.label}
         {layout.updatedByEmail ? ` · Set by ${layout.updatedByEmail}` : ""}
-        {layout.updatedAt ? ` · ${new Date(layout.updatedAt).toLocaleString()}` : ""}
+        {layout.updatedAt
+          ? ` · ${LEGACY_PARTNER_TIMESTAMP_FORMATTER.format(new Date(layout.updatedAt))}`
+          : ""}
       </p>
     </section>
   );
@@ -234,7 +250,7 @@ const FAMILY_GROUPS = [
   },
 ];
 
-export default function PartnerHandoffClient(props: Props) {
+function LegacyPartnerHandoffClient(props: Props) {
   const [tab, setTab] = useState<PartnerTab>("finishes");
   const [finishSubFilter, setFinishSubFilter] = useState<FinishSubFilter>("all_active");
   const [finishQuery, setFinishQuery] = useState("");
@@ -432,7 +448,7 @@ export default function PartnerHandoffClient(props: Props) {
 
           {props.storefrontLayout ? (
             <div className="mt-5">
-              <PartnerStorefrontLayoutHandoffPanel
+              <LegacyPartnerStorefrontLayoutHandoffPanel
                 storefrontLayout={props.storefrontLayout}
               />
             </div>
@@ -1424,6 +1440,22 @@ export default function PartnerHandoffClient(props: Props) {
         finishes={ECOMMERCE_32_FINISH_COUNT};products={PHASE1_PURCHASABLE_SKU_COUNT};mia=
         {PHASE1_SOW_ITEM_COUNT};roster={ECOMMERCE_32_FINISHES.length}
       </span>
+    </div>
+  );
+}
+
+/**
+ * @deprecated This client is intentionally quarantined. The live route mounts
+ * MasterCatalogClient and EcommerceCertificationPortal instead.
+ */
+export default function DeprecatedPartnerHandoffClient() {
+  return (
+    <div
+      role="alert"
+      data-testid="partner-handoff-client-quarantined"
+      className="min-h-screen bg-slate-100 p-8 text-slate-900"
+    >
+      Deprecated partner client quarantined. Open the mounted PrimeView handoff portal.
     </div>
   );
 }

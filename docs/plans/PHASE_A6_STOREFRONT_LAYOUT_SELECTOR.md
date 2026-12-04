@@ -31,7 +31,7 @@ Live Elementor/theme implementation of the chosen layout is **Track B1**, not A6
 | A4 | `finish-label-ssot-and-interactive-fabric-swatches` | CERTIFIED |
 | A5 | `plugin-zip-regen-and-staging-pull-gate` | CERTIFIED · plugin v1.7.0 / buyer-options-ssot |
 
-**Operator reminder (outside A6 code):** staging WP may still need the v1.7.0 ZIP install + Hub Pull & Sync on `ccpatiodesign2.primeview.com` before shoppers see A1–A4 behavior. A6 does not re-open A5.
+**Operator reminder (outside A6 code):** staging WP may still need the v1.7.0 ZIP install + Hub Pull & Sync on **`ccpatiodev2.primeview.com`** (sole connected PrimeView staging host) before shoppers see A1–A4 behavior. A6 does not re-open A5. Post-A6 corrective work: `docs/plans/STOREFRONT_QA_CORRECTIVE_BUILD.md`.
 
 ---
 

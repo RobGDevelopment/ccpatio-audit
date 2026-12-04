@@ -7,6 +7,7 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { getDb } from "@/server/db/client";
 import { vendor_credentials } from "@/server/db/schema";
+import { ECOMMERCE_PORTAL_SUPERADMIN_EMAILS } from "@/server/ecommerce/ecommerce-32-finish-roster";
 
 export const PARTNER_POLICY_SERVICE_NAME = "partner_portal_policy";
 export const PARTNER_CHECKIN_COOKIE = "ccpatio-partner-checkin";
@@ -40,8 +41,16 @@ export function isPartnerSession(
   session: { email?: string | null; ghl_role?: string | null } | null | undefined,
 ): boolean {
   if (!session?.email) return false;
-  if (session.ghl_role === "partner_ecommerce") return true;
   const email = session.email.trim().toLowerCase();
+  if (
+    session.ghl_role === "SuperAdmin" ||
+    ECOMMERCE_PORTAL_SUPERADMIN_EMAILS.includes(
+      email as (typeof ECOMMERCE_PORTAL_SUPERADMIN_EMAILS)[number],
+    )
+  ) {
+    return false;
+  }
+  if (session.ghl_role === "partner_ecommerce") return true;
   if (email === "ghl-embed@ccpatio.com" || email.endsWith("@ccpatio.com")) {
     return false;
   }

@@ -124,6 +124,9 @@ export type PartnerStorefrontLayoutHandoff = {
   alwaysVisible: string[];
   movesIntoStepsOrTabs: string[];
   notesForPrimeView: string[];
+  productMetaKey: "_ccpatio_storefront_layout";
+  siteOptionKey: "ccpatio_storefront_layout";
+  allowedValues: Array<"stacked" | "guided" | "showroom">;
 };
 
 export type PartnerHandoffSsot = {
@@ -224,7 +227,7 @@ function toPartnerFinish(
     sku: r.sku,
     finishCategory: r.finish_category,
     family: def.family,
-    displayName: r.display_name || def.displayName,
+    displayName: def.displayName,
     hexCode: r.hex_code,
     vendorSku: def.aliases[0] ?? null,
     factorySkuRef: def.aliases.length ? def.aliases.join(", ") : null,
@@ -483,7 +486,15 @@ export async function buildPartnerStorefrontLayoutHandoff(): Promise<PartnerStor
     sectionOrder: [...directive.sectionOrder],
     alwaysVisible: [...directive.alwaysVisible],
     movesIntoStepsOrTabs: [...directive.movesIntoStepsOrTabs],
-    notesForPrimeView: [...directive.notesForPrimeView],
+    notesForPrimeView: [
+      ...directive.notesForPrimeView,
+      "Yardi and John: read each product's saved layout from the field named _ccpatio_storefront_layout.",
+      "When that product field is not set, use the site setting named ccpatio_storefront_layout.",
+      "Only stacked, guided, or showroom are accepted layout choices.",
+    ],
+    productMetaKey: "_ccpatio_storefront_layout",
+    siteOptionKey: "ccpatio_storefront_layout",
+    allowedValues: ["stacked", "guided", "showroom"],
   };
 }
 
@@ -563,24 +574,27 @@ export type CertifiedFinishExportRow = {
 export function buildCertifiedFinishExportRows(
   finishes: PartnerFinishView[],
 ): CertifiedFinishExportRow[] {
-  return finishes.map((f) => ({
-    sku: f.sku,
-    display_name: f.displayName,
-    material_class: f.family,
-    apf_group: f.apfGroup,
-    apf_slot_key: f.apfSlotKey,
-    vendor_sku: f.vendorSku,
-    swatch_512_url: f.swatchThumbUrl,
-    texture_2048_url: f.texture2kUrl,
-    pattern_repeat_in:
-      f.patternRepeatWIn != null && f.patternRepeatHIn != null
-        ? `${f.patternRepeatWIn}" × ${f.patternRepeatHIn}"`
-        : null,
-    repeat_w_in: f.patternRepeatWIn,
-    repeat_h_in: f.patternRepeatHIn,
-    texture_scale: f.textureScale,
-    sha256: f.textureSha256,
-  }));
+  return finishes.map((f) => {
+    const def = ecommerceFinishBySku(f.sku);
+    return {
+      sku: f.sku,
+      display_name: def?.displayName ?? f.displayName,
+      material_class: f.family,
+      apf_group: f.apfGroup,
+      apf_slot_key: f.apfSlotKey,
+      vendor_sku: f.vendorSku,
+      swatch_512_url: f.swatchThumbUrl,
+      texture_2048_url: f.texture2kUrl,
+      pattern_repeat_in:
+        f.patternRepeatWIn != null && f.patternRepeatHIn != null
+          ? `${f.patternRepeatWIn}" × ${f.patternRepeatHIn}"`
+          : null,
+      repeat_w_in: f.patternRepeatWIn,
+      repeat_h_in: f.patternRepeatHIn,
+      texture_scale: f.textureScale,
+      sha256: f.textureSha256,
+    };
+  });
 }
 
 export function certifiedFinishesToCsv(rows: CertifiedFinishExportRow[]): string {

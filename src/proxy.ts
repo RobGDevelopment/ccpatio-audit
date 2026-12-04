@@ -42,6 +42,10 @@ import {
   isBackofficeAllowedEmail,
   isBackofficePath,
 } from "@/server/backoffice/access";
+import {
+  isPartnerPrincipalForInternalRoutes,
+  isPartnerRestrictedInternalPath,
+} from "@/lib/internal-route-guard";
 
 const PUBLIC_PATHS = new Set(["/", "/api/health"]);
 const STOCK_CHECKER_PATH = "/tools/stock-checker";
@@ -179,6 +183,24 @@ function backofficeDenyResponse(
   return applyFramePolicy(NextResponse.redirect(deniedUrl), pathname, request);
 }
 
+function partnerRestrictedDenyResponse(
+  request: NextRequest,
+  pathname: string,
+): NextResponse {
+  return applyFramePolicy(
+    NextResponse.json(
+      {
+        ok: false,
+        error: "forbidden",
+        message: "Partner sessions cannot access this internal route.",
+      },
+      { status: 403 },
+    ),
+    pathname,
+    request,
+  );
+}
+
 function isGhlFrameablePath(pathname: string): boolean {
   if (isMissionControlPath(pathname)) return false;
   return isEmbedPath(pathname) || pathname === STOCK_CHECKER_PATH || isLogisticsPath(pathname);
@@ -308,7 +330,8 @@ export async function proxy(request: NextRequest) {
     );
   }
 
-  if (!isProtectedPath(pathname)) {
+  const partnerRestrictedPath = isPartnerRestrictedInternalPath(pathname);
+  if (!isProtectedPath(pathname) && !partnerRestrictedPath) {
     return continueWithRequest(requestHeadersFor(request, pathname, null));
   }
 
@@ -325,6 +348,19 @@ export async function proxy(request: NextRequest) {
   }
   const embedToken = mintedToken ?? existingToken;
   const requestHeaders = requestHeadersFor(request, pathname, embedKey, embedToken);
+  const embedClaims = embedToken
+    ? await verifyEmbedSessionToken(embedToken, secret)
+    : null;
+  if (
+    partnerRestrictedPath &&
+    embedClaims &&
+    isPartnerPrincipalForInternalRoutes({
+      email: embedClaims.email,
+      ghl_role: embedClaims.role,
+    })
+  ) {
+    return partnerRestrictedDenyResponse(request, pathname);
+  }
   if (isEmbedPath(pathname)) {
     const response = continueWithRequest(requestHeaders);
     if (embedKey && keyOk) {
@@ -341,11 +377,21 @@ export async function proxy(request: NextRequest) {
     return applyFramePolicy(response, pathname, request);
   }
 
+  if (partnerRestrictedPath && embedClaims) {
+    return applyFramePolicy(continueWithRequest(requestHeaders), pathname, request);
+  }
+
   const e2eToken =
     request.cookies.get(E2E_GODMODE_COOKIE)?.value ??
     request.headers.get("x-ccpatio-e2e-godmode");
   const e2e = await verifyE2eGodModeCookie(e2eToken, getE2eGodModeSecret());
   if (e2e && !isMissionControlPath(pathname)) {
+    if (
+      partnerRestrictedPath &&
+      isPartnerPrincipalForInternalRoutes({ email: e2e.email })
+    ) {
+      return partnerRestrictedDenyResponse(request, pathname);
+    }
     // God-mode never unlocks /backoffice unless the cookie email is the institutional principal.
     if (isBackofficePath(pathname) && !isBackofficeAllowedEmail(e2e.email)) {
       return backofficeDenyResponse(request, pathname);
@@ -423,6 +469,16 @@ export async function proxy(request: NextRequest) {
     .eq("id", user.id)
     .single();
   const role = roleError || !roleData ? null : roleData.role;
+
+  if (
+    partnerRestrictedPath &&
+    isPartnerPrincipalForInternalRoutes({
+      email: user.email,
+      ghl_role: role,
+    })
+  ) {
+    return partnerRestrictedDenyResponse(request, pathname);
+  }
 
   // Institutional backoffice: email allowlist only (AAL2 enforced in RSC/API).
   if (isBackofficePath(pathname) && !isBackofficeAllowedEmail(user.email)) {

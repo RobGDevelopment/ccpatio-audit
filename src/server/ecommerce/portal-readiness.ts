@@ -227,6 +227,13 @@ export function wooLedgerMode(): string {
   return (process.env.WOO_LEDGER_MODE ?? "log").trim().toLowerCase() || "log";
 }
 
+export type StagingPushGuardrail = {
+  liveWrite: boolean;
+  mode: string;
+  label: string;
+  catalogPushAuthorized: boolean;
+};
+
 /**
  * Staging push guardrail copy — never flips env flags.
  * When DOWNSTREAM_MUTATIONS=false, callers must run a verified non-mutating simulation
@@ -235,12 +242,7 @@ export function wooLedgerMode(): string {
  */
 export function stagingPushGuardrailMessage(opts?: {
   confirmLiveCatalogPush?: boolean;
-}): {
-  liveWrite: boolean;
-  mode: string;
-  label: string;
-  catalogPushAuthorized: boolean;
-} {
+}): StagingPushGuardrail {
   const envLive = downstreamMutationsEnabled() && wooLedgerMode() === "live";
   const catalogPushAuthorized = opts?.confirmLiveCatalogPush === true;
   const live = envLive || catalogPushAuthorized;

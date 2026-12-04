@@ -257,6 +257,8 @@ export type HubParentInput = {
   dektonSwatchesJson?: string | null;
   /** Optional Storefront Add-Ons JSON (`_ccpatio_addons_json`). */
   storefrontAddonsJson?: string | null;
+  /** Saved storefront product-page layout (`_ccpatio_storefront_layout`). */
+  storefrontLayout?: "stacked" | "guided" | "showroom" | null;
   /** Parent-level native WebGL model URLs. Never sent in images[]. */
   model3dGlbUrl?: string | null;
   model3dUsdzUrl?: string | null;
@@ -568,6 +570,16 @@ export function buildSurgicalWooPayload(
     meta_data.push({ key: "_ccpatio_addons_json", value: parent.storefrontAddonsJson });
     // Phase A2: Hub JSON is exclusive SSOT — stamp so WP suppresses legacy ACF/APF checkboxes.
     meta_data.push({ key: "_ccpatio_addons_exclusive", value: "1" });
+  }
+  if (
+    parent.storefrontLayout === "stacked" ||
+    parent.storefrontLayout === "guided" ||
+    parent.storefrontLayout === "showroom"
+  ) {
+    meta_data.push({
+      key: "_ccpatio_storefront_layout",
+      value: parent.storefrontLayout,
+    });
   }
   // Native .glb/.usdz — meta_data ONLY, never images[]. Omit when null/empty
   // so PrimeView-wired WP 3D assets are never wiped by empty Hub fields.

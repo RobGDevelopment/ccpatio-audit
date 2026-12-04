@@ -353,7 +353,7 @@ export async function buildWooPullFeedBundle(
     const sha = ssot?.textureSha256 ?? null;
     finishes32.push({
       sku: def.sku,
-      displayName: ssot?.displayName ?? def.displayName,
+      displayName: def.displayName,
       displayNameIsOperatorLocked: ssot?.displayNameIsOperatorLocked ?? false,
       finishCategory: def.category,
       texture2kUrl: bustFinishUrl(ssot?.texture2kUrl ?? null, sha),
@@ -374,7 +374,7 @@ export async function buildWooPullFeedBundle(
       // Phase A4: fabric rows use sunbrella/ultraleather so WP finish map can tier-filter.
       apf_group: def.family === "sunbrella" || def.family === "ultraleather" ? def.family : def.category,
       sku_aliases: [...def.aliases],
-      display_name: ssot?.displayName ?? def.displayName,
+      display_name: def.displayName,
       vendor_sku: ssot?.vendorSku ?? null,
     });
   }
@@ -407,7 +407,6 @@ export async function buildWooPullFeedBundle(
     db
       .select()
       .from(ecommerce_storefront_addons)
-      .where(eq(ecommerce_storefront_addons.is_active, true))
       .orderBy(asc(ecommerce_storefront_addons.sort_order)),
     db
       .select()

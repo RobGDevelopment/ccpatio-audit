@@ -28,6 +28,7 @@ import {
   PHASE1_SIMPLE_COUNT,
   PHASE1_SOW_ITEM_COUNT,
   PHASE1_VARIATION_COUNT,
+  isPhase1StorefrontRow,
   reconcileMiaApprovedCounts,
   sowKeyFromSku,
 } from "@/server/ecommerce/phase1-portal";
@@ -52,11 +53,11 @@ import {
   freightDimsBadge,
   inferSurfaceProfile,
   mediaBadge,
-  stagingPushGuardrailMessage,
   storefrontDisplayTitle,
   stripFinBracketsFromTitle,
   surfaceBadgeFromProfile,
 } from "@/server/ecommerce/portal-readiness";
+import type { StagingPushGuardrail } from "@/server/ecommerce/portal-readiness";
 import { sameGroupedParent } from "@/server/ecommerce/grouped-sku-resolve";
 import { deriveFamilyStem } from "@/server/ecommerce/family-variant-builder-pure";
 import { websiteFamilyKeyFor } from "@/server/ecommerce/website-families";
@@ -123,7 +124,7 @@ import {
   getPartnerStorefrontLayoutHandoffAction,
 } from "./actions";
 import type { PartnerStorefrontLayoutHandoff } from "@/server/ecommerce/primeview-handoff-ssot";
-import { PartnerStorefrontLayoutHandoffPanel } from "@/app/partner/primeview-handoff/PartnerHandoffClient";
+import { PartnerStorefrontLayoutHandoffPanel } from "@/app/partner/primeview-handoff/PartnerStorefrontLayoutHandoffPanel";
 import {
   countLaunchPhases,
   filterByLaunchPhaseScope,
@@ -220,6 +221,18 @@ type ReadinessFilter =
   | "unlinked_sku"
   | "open_qc";
 
+const PORTAL_TIMESTAMP_FORMATTER = new Intl.DateTimeFormat("en-US", {
+  timeZone: "America/Phoenix",
+  dateStyle: "medium",
+  timeStyle: "short",
+});
+
+function formatPortalTimestamp(value: string | null | undefined): string {
+  if (!value) return "—";
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? "—" : PORTAL_TIMESTAMP_FORMATTER.format(date);
+}
+
 type Props = {
   listings: Phase1Listing[];
   listingsLoading: boolean;
@@ -236,6 +249,7 @@ type Props = {
   isPartnerLinkSession?: boolean;
   partnerToken?: string | null;
   partnerIdentity?: { email: string; name: string } | null;
+  stagingGuardrail: StagingPushGuardrail;
   onToast: (msg: string) => void;
   onListingsChange: (next: Phase1Listing[]) => void;
   onOpenProductEdit: (
@@ -342,6 +356,7 @@ function DarkFinishRow({
   const [imgBroken, setImgBroken] = useState(false);
   const skuLocked = isFinishSkuLocked(asset.sku);
   const finishDef = ecommerceFinishBySku(asset.sku);
+  const rosterLocked = finishDef != null;
 
   useEffect(() => {
     setDisplayName(asset.displayName);
@@ -367,7 +382,9 @@ function DarkFinishRow({
       return Number.isFinite(n) && n >= 0 ? n : null;
     };
     return (
-      (displayName.trim() && displayName.trim() !== asset.displayName) ||
+      (!rosterLocked &&
+        displayName.trim() &&
+        displayName.trim() !== asset.displayName) ||
       parse(repeatW) !== asset.patternRepeatWIn ||
       parse(repeatH) !== asset.patternRepeatHIn ||
       parse(textureScale) !==
@@ -379,7 +396,11 @@ function DarkFinishRow({
     if (!fieldDirty()) return;
     setSaving(true);
     setSaveFeedback("saving");
-    if (displayName.trim() && displayName.trim() !== asset.displayName) {
+    if (
+      !rosterLocked &&
+      displayName.trim() &&
+      displayName.trim() !== asset.displayName
+    ) {
       const renamed = await updateFinishDisplayForPortal(asset.sku, {
         displayName: displayName.trim(),
       }, embedToken);
@@ -483,9 +504,14 @@ function DarkFinishRow({
               setDisplayName(e.target.value);
               setSaveFeedback("idle");
             }}
+            readOnly={rosterLocked}
+            aria-readonly={rosterLocked}
+            title={rosterLocked ? "Certified roster label — read-only" : undefined}
             onBlur={() => void save()}
             data-testid={`finish-display-${asset.sku}`}
-            className={`w-44 max-w-[200px] rounded px-2 py-1 text-xs ${FINISH_INPUT}`}
+            className={`w-44 max-w-[200px] rounded px-2 py-1 text-xs ${FINISH_INPUT} ${
+              rosterLocked ? "cursor-not-allowed bg-slate-50" : ""
+            }`}
           />
           {asset.vendorSku ? (
             <input
@@ -706,6 +732,7 @@ export default function EcommerceCertificationPortal({
   isPartnerLinkSession = false,
   partnerToken = null,
   partnerIdentity = null,
+  stagingGuardrail,
   onToast,
   onListingsChange,
   onOpenProductEdit,
@@ -1070,6 +1097,30 @@ export default function EcommerceCertificationPortal({
   );
   const approvedShown = listings.length ? reconciled.miaApprovedCount : miaApprovedCount;
   const sowShown = listings.length ? reconciled.sowItemCount : sowItemCount || PHASE1_SOW_ITEM_COUNT;
+  const quoteTesterSkus = useMemo(() => {
+    const source = isPartnerLinkSession
+      ? listings.filter((listing) => isPhase1StorefrontRow(listing))
+      : listings;
+    const seen = new Set<string>();
+    return source.flatMap((listing) => {
+      const sku = (listing.wooSku || listing.globalSku).trim();
+      const key = sku.toUpperCase();
+      if (!key || seen.has(key)) return [];
+      seen.add(key);
+      return [{
+        sku,
+        label:
+          `${listing.storefrontDisplayTitle ||
+            storefrontDisplayTitle(listing.productName) ||
+            stripFinBracketsFromTitle(listing.productName) ||
+            listing.productName}${
+            ((listing.attributes ?? {}) as Record<string, unknown>).config_pill
+              ? ` · ${String(((listing.attributes ?? {}) as Record<string, unknown>).config_pill)}`
+              : ""
+          }`,
+      }];
+    });
+  }, [isPartnerLinkSession, listings]);
 
   const loadAssets = useCallback(async () => {
     setAssetsLoading(true);
@@ -1711,15 +1762,17 @@ export default function EcommerceCertificationPortal({
                 />
               </div>
             </details>
-            <button
-              type="button"
-              data-testid="portal-activity-log-btn"
-              onClick={() => setActivityDrawerOpen(true)}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
-            >
-              <Activity className="h-3.5 w-3.5" />
-              Activity Log &amp; Undo
-            </button>
+            {!isPartnerLinkSession ? (
+              <button
+                type="button"
+                data-testid="portal-activity-log-btn"
+                onClick={() => setActivityDrawerOpen(true)}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                <Activity className="h-3.5 w-3.5" />
+                Activity Log &amp; Undo
+              </button>
+            ) : null}
           </div>
         </div>
 
@@ -1754,7 +1807,9 @@ export default function EcommerceCertificationPortal({
           aria-label="Workspace views"
           data-testid="portal-workspace-views"
         >
-          {OPS_WORKSPACE_VIEWS.map((view) => {
+          {OPS_WORKSPACE_VIEWS.filter(
+            (view) => !isPartnerLinkSession || view.id !== "orders",
+          ).map((view) => {
             const selected = workspace === view.id;
             return (
               <button
@@ -1839,7 +1894,9 @@ export default function EcommerceCertificationPortal({
           <div data-testid="portal-pill-tabs-empty" className="hidden" aria-hidden="true" />
         )}
 
-        {workspace === "orders" ? <OrdersFulfillmentWorkspace /> : null}
+        {!isPartnerLinkSession && workspace === "orders" ? (
+          <OrdersFulfillmentWorkspace />
+        ) : null}
 
         {workspace === "studio3d" && (tab === "intake" || tab === "swatches_media") ? (
           <>
@@ -1914,6 +1971,8 @@ export default function EcommerceCertificationPortal({
             onToast={onToast}
             listings={listings}
             onOpenProductEdit={onOpenProductEdit}
+            canSetLayout={!isPartnerLinkSession}
+            readOnly={isPartnerLinkSession}
           />
         ) : null}
 
@@ -3007,7 +3066,7 @@ export default function EcommerceCertificationPortal({
                             {p.globalSku}
                           </td>
                           <td className="px-3 py-2.5 text-xs text-slate-700">
-                            {p.archivedAt ? new Date(p.archivedAt).toLocaleString() : "—"}
+                            {formatPortalTimestamp(p.archivedAt)}
                           </td>
                           <td className="px-3 py-2.5">
                             <button
@@ -4253,18 +4312,7 @@ export default function EcommerceCertificationPortal({
                     ? `/api/partner/primeview-handoff/shipping-plugin?embedToken=${encodeURIComponent(embedToken)}`
                     : "/api/partner/primeview-handoff/shipping-plugin"
               }
-              skus={listings.slice(0, 107).map((l) => ({
-                sku: l.wooSku || l.globalSku,
-                label:
-                  `${(l as { storefrontDisplayTitle?: string | null }).storefrontDisplayTitle ||
-                    storefrontDisplayTitle(l.productName) ||
-                    stripFinBracketsFromTitle(l.productName) ||
-                    l.productName}${
-                    ((l.attributes ?? {}) as Record<string, unknown>).config_pill
-                      ? ` · ${String(((l.attributes ?? {}) as Record<string, unknown>).config_pill)}`
-                      : ""
-                  }`,
-              }))}
+              skus={quoteTesterSkus}
             />
 
             <section className="rounded-2xl border border-slate-200 bg-white p-5">
@@ -4356,7 +4404,7 @@ export default function EcommerceCertificationPortal({
                 className="mt-2 text-[11px] text-slate-700"
                 data-testid="staging-guardrail-note"
               >
-                {stagingPushGuardrailMessage().label}
+                {stagingGuardrail.label}
               </p>
               <p
                 className="mt-1 text-[11px] font-semibold text-amber-950"
@@ -4704,11 +4752,13 @@ export default function EcommerceCertificationPortal({
           }
         }}
       />
-      <ActivityUndoDrawer
-        open={activityDrawerOpen}
-        onClose={() => setActivityDrawerOpen(false)}
-        onToast={onToast}
-      />
+      {!isPartnerLinkSession ? (
+        <ActivityUndoDrawer
+          open={activityDrawerOpen}
+          onClose={() => setActivityDrawerOpen(false)}
+          onToast={onToast}
+        />
+      ) : null}
       {lightboxAsset ? (
         <FullResImageLightbox
           open

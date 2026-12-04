@@ -125,6 +125,17 @@ export function ecommerceFinishBySku(sku: string): EcommerceFinishDefinition | n
   return BY_SKU.get(sku.trim().toUpperCase()) ?? null;
 }
 
+/**
+ * Certified storefront labels are roster-owned. Stored names remain the
+ * fallback for operator-added finishes outside the exact 32.
+ */
+export function storefrontFinishDisplayName(
+  sku: string,
+  storedName: string,
+): string {
+  return ecommerceFinishBySku(sku)?.displayName ?? storedName;
+}
+
 /** Resolve alias or canonical to the active e-commerce SKU. */
 export function resolveEcommerceFinishSku(raw: string): string | null {
   const upper = raw.trim().toUpperCase();

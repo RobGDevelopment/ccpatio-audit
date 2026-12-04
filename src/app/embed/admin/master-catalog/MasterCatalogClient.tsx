@@ -67,6 +67,7 @@ import {
 } from "./actions";
 import type { StackLayerPill } from "@/server/ecommerce/executive-stack-health";
 import type { StorefrontAddonView } from "@/server/ecommerce/storefront-addons";
+import type { StagingPushGuardrail } from "@/server/ecommerce/portal-readiness";
 import SystemHealthDrawer from "./ecommerce/SystemHealthDrawer";
 import ExecutiveAuthGate from "./ecommerce/ExecutiveAuthGate";
 import {
@@ -255,11 +256,13 @@ export type MasterCatalogClientProps = {
   isPartnerLinkSession?: boolean;
   partnerToken?: string | null;
   partnerIdentity?: { email: string; name: string } | null;
+  stagingGuardrail: StagingPushGuardrail;
   initialAssets?: FinishAssetView[];
   initialStackLayers?: StackLayerPill[];
   initialIntake?: FinishIntakeView[];
   initialMiaResolutions?: MiaResolutionRow[];
   initialAddons?: StorefrontAddonView[];
+  initialPhase1Listings?: Phase1Listing[];
 };
 
 /* ───────────────────────── page ───────────────────────── */
@@ -285,11 +288,13 @@ function MasterCatalogAdminInner({
   isPartnerLinkSession = false,
   partnerToken = null,
   partnerIdentity = null,
+  stagingGuardrail,
   initialAssets,
   initialStackLayers,
   initialIntake,
   initialMiaResolutions,
   initialAddons,
+  initialPhase1Listings,
 }: MasterCatalogClientProps) {
   const { embedToken } = useEmbedSession();
   const router = useRouter();
@@ -328,11 +333,15 @@ function MasterCatalogAdminInner({
 
   // E-Commerce roster: loaded once in a single pass on mount
   const [ecommerce, setEcommerce] = useState<EcommerceRoster | null>(null);
-  const [phase1Listings, setPhase1Listings] = useState<Phase1Listing[]>([]);
+  const [phase1Listings, setPhase1Listings] = useState<Phase1Listing[]>(
+    () => initialPhase1Listings ?? [],
+  );
   const [phase2Listings, setPhase2Listings] = useState<Phase2Listing[]>([]);
-  const [ecommerceLoading, setEcommerceLoading] = useState(true);
+  const [ecommerceLoading, setEcommerceLoading] = useState(
+    initialPhase1Listings === undefined,
+  );
   const [ecommerceError, setEcommerceError] = useState<string | null>(null);
-  const initialRosterFetchRef = useRef(false);
+  const initialRosterFetchRef = useRef(initialPhase1Listings !== undefined);
   const [wooBadge, setWooBadge] = useState<{ configured: boolean; label: string } | null>(null);
   const [systemHealth, setSystemHealth] = useState<"Healthy" | "Attention Needed" | null>(null);
   const [healthDrawerOpen, setHealthDrawerOpen] = useState(false);
@@ -425,6 +434,12 @@ function MasterCatalogAdminInner({
     setEcommerceError(null);
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
+      if (isPartnerLinkSession) {
+        const phase1 = await getPhase1PortalRows("phase1_flat", embedToken);
+        setPhase1Listings(phase1.listings as Phase1Listing[]);
+        setPhase2Listings([]);
+        return;
+      }
       const work = loadInitialEcommerceBundleAction(phase2Filter, embedToken);
       const timeout = new Promise<null>((resolve) => {
         timer = setTimeout(() => resolve(null), 20_000);
@@ -454,7 +469,7 @@ function MasterCatalogAdminInner({
       if (timer) clearTimeout(timer);
       setEcommerceLoading(false);
     }
-  }, [embedToken, phase2Filter]);
+  }, [embedToken, isPartnerLinkSession, phase2Filter]);
 
   // Single-pass load of Live + Phase 2 rosters on initial mount
   useEffect(() => {
@@ -872,9 +887,16 @@ function MasterCatalogAdminInner({
 
   // legacy-admin spreadsheet retired — always unify into the dark Executive Control Center
   void searchParams.get("view");
+  const portalPhase1Listings = useMemo(
+    () =>
+      isPartnerLinkSession
+        ? phase1Listings.filter((listing) => isPhase1StorefrontRow(listing))
+        : phase1Listings,
+    [isPartnerLinkSession, phase1Listings],
+  );
   const miaCounts = useMemo(
-    () => reconcileMiaApprovedCounts(phase1Listings),
-    [phase1Listings],
+    () => reconcileMiaApprovedCounts(portalPhase1Listings),
+    [portalPhase1Listings],
   );
 
   if (loading) {
@@ -897,7 +919,7 @@ function MasterCatalogAdminInner({
   return (
     <>
       <EcommerceCertificationPortal
-        listings={phase1Listings}
+        listings={portalPhase1Listings}
         listingsLoading={ecommerceLoading || loading}
         listingsError={ecommerceError}
         miaApprovedCount={miaCounts.miaApprovedCount}
@@ -912,6 +934,7 @@ function MasterCatalogAdminInner({
         isPartnerLinkSession={isPartnerLinkSession}
         partnerToken={partnerToken}
         partnerIdentity={partnerIdentity}
+        stagingGuardrail={stagingGuardrail}
         onToast={setToast}
         onListingsChange={setPhase1Listings}
         onOpenProductEdit={(listing, focus) => {
