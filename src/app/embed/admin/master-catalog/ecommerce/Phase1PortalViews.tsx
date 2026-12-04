@@ -50,6 +50,7 @@ import { uploadEmbedAsset } from "./SwatchesFinishesDrawer";
 import { listStorefrontAddonsAction } from "../actions";
 import {
   createStorefrontAddonAction,
+  importWebsiteUpgradesToHubAction,
   previewWooHubRowDiscrepancyAction,
   removeStorefrontAddonAction,
   resolveAndSyncHubWooRowAction,
@@ -58,6 +59,11 @@ import {
   toggleListingLaunchPhaseAction,
   updateStorefrontAddonAction,
 } from "./actions";
+
+const HubWooInlineAddonsModalPanel = dynamic(
+  () => import("@/components/ecommerce/HubWooInlineAddonsModalPanel"),
+  { ssr: false },
+);
 import {
   isPhase1Launch,
   launchPhaseLabel,
@@ -160,17 +166,25 @@ export function HubWooRowSyncControls({
   onToast,
   compact = false,
   wooSyncStatus,
+  onOpenProductEdit,
 }: {
   globalSku: string;
   onToast?: (msg: string) => void;
   compact?: boolean;
   /** Precomputed listing sync status for green/red badge before modal opens. */
   wooSyncStatus?: WooSyncStatus;
+  /** Opens the existing product Edit Details drawer for this SKU. */
+  onOpenProductEdit?: () => void;
 }) {
   const { embedToken } = useEmbedSession();
   const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState(false);
   const [syncing, setSyncing] = useState(false);
+  const [inlineAddonsOpen, setInlineAddonsOpen] = useState(false);
+  const [importingUpgrades, setImportingUpgrades] = useState(false);
+  const [inlineAddonsBanner, setInlineAddonsBanner] = useState<string | null>(
+    null,
+  );
   const [filterMode, setFilterMode] = useState<"differences" | "all">(
     "differences",
   );
@@ -208,7 +222,51 @@ export function HubWooRowSyncControls({
     setOpen(true);
   }, [embedToken, globalSku, onToast]);
 
-  const closeModal = useCallback(() => setOpen(false), []);
+  const closeModal = useCallback(() => {
+    setOpen(false);
+    setInlineAddonsOpen(false);
+  }, []);
+
+  const handleOpenProductDrawer = useCallback(() => {
+    setOpen(false);
+    setInlineAddonsOpen(false);
+    if (onOpenProductEdit) {
+      onOpenProductEdit();
+      return;
+    }
+    if (typeof document !== "undefined") {
+      const btn = document.querySelector<HTMLButtonElement>(
+        `[data-testid="edit-details-${globalSku}"]`,
+      );
+      btn?.click();
+    }
+  }, [globalSku, onOpenProductEdit]);
+
+  const handleQuickImportWebsiteUpgrades = useCallback(async () => {
+    const rawExtras = discrepancy?.woo?.acfMetaSummary ?? null;
+    if (!rawExtras) return;
+    setImportingUpgrades(true);
+    setInlineAddonsBanner(null);
+    const res = await importWebsiteUpgradesToHubAction({
+      sku: globalSku,
+      websiteExtraFields: rawExtras,
+      embedToken,
+      cachedWoo: discrepancy?.woo ?? null,
+    }).catch(() => null);
+    setImportingUpgrades(false);
+    if (!res?.ok) {
+      const err =
+        res && "error" in res
+          ? res.error
+          : "Could not add website upgrades to Hub right now.";
+      onToast?.(err);
+      return;
+    }
+    if (res.discrepancy) setDiscrepancy(res.discrepancy);
+    const banner = "Saved in Hub — ready to sync to website";
+    setInlineAddonsBanner(banner);
+    onToast?.(banner);
+  }, [discrepancy?.woo, embedToken, globalSku, onToast]);
 
   const runSync = useCallback(async () => {
     const categoryProtection = resolveCategorySyncProtection(
@@ -329,6 +387,12 @@ export function HubWooRowSyncControls({
     filterMode === "differences" && accordionDiffCount > 0
       ? accordionSections.filter((s) => s.differs)
       : accordionSections;
+  const upgradeSummary = discrepancy?.extraFieldUpgradeSummary;
+  const hasUnimportedWebsiteUpgrades = Boolean(
+    upgradeSummary &&
+      (upgradeSummary.missingInHub.length > 0 ||
+        upgradeSummary.priceMismatches.length > 0),
+  );
 
   const applyBulkChoice = useCallback(
     (choice: WooFieldChoice) => {
@@ -493,18 +557,68 @@ export function HubWooRowSyncControls({
                     : `All ${visibleFields.length} items match between Hub and the website.`}
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={closeModal}
-                className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100"
-                aria-label="Close Hub vs Woo diff"
-                data-testid={`hub-woo-diff-close-${globalSku}`}
-              >
-                <X className="h-4 w-4" />
-              </button>
+              <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setInlineAddonsOpen((prev) => !prev)}
+                  data-testid={`hub-woo-open-inline-addons-${globalSku}`}
+                  className={`rounded-lg border px-2.5 py-1.5 text-[11px] font-semibold ${
+                    inlineAddonsOpen
+                      ? "border-indigo-600 bg-indigo-600 text-white"
+                      : "border-indigo-200 bg-indigo-50 text-indigo-900 hover:bg-indigo-100"
+                  }`}
+                >
+                  Edit Hub Add-Ons
+                </button>
+                <button
+                  type="button"
+                  onClick={handleOpenProductDrawer}
+                  data-testid={`hub-woo-open-product-drawer-${globalSku}`}
+                  className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
+                >
+                  Edit Full Product in Hub
+                </button>
+                <button
+                  type="button"
+                  onClick={closeModal}
+                  className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100"
+                  aria-label="Close Hub vs Woo diff"
+                  data-testid={`hub-woo-diff-close-${globalSku}`}
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
             </div>
 
             <div className="min-h-0 flex-1 space-y-2.5 overflow-auto bg-slate-50/40 px-5 py-3.5">
+              {inlineAddonsBanner && !inlineAddonsOpen ? (
+                <div
+                  data-testid={`hub-woo-inline-addons-banner-${globalSku}`}
+                  role="status"
+                  className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-[12px] font-medium text-emerald-950"
+                >
+                  {inlineAddonsBanner}
+                </div>
+              ) : null}
+              {inlineAddonsOpen ? (
+                <HubWooInlineAddonsModalPanel
+                  globalSku={globalSku}
+                  embedToken={embedToken}
+                  websiteExtraFields={discrepancy.woo?.acfMetaSummary ?? null}
+                  cachedWoo={discrepancy.woo}
+                  hasMissingWebsiteUpgrades={hasUnimportedWebsiteUpgrades}
+                  importingWebsiteUpgrades={importingUpgrades}
+                  onQuickImportWebsiteUpgrades={() =>
+                    void handleQuickImportWebsiteUpgrades()
+                  }
+                  onDiscrepancyUpdated={(nextDisc, msg) => {
+                    setDiscrepancy(nextDisc);
+                    setInlineAddonsBanner(msg);
+                  }}
+                  onClose={() => setInlineAddonsOpen(false)}
+                  onToast={onToast}
+                />
+              ) : null}
               {!discrepancy.woo ? (
                 <p className="text-sm text-slate-600">
                   No matching website product found for this item yet.
@@ -789,6 +903,41 @@ export function HubWooRowSyncControls({
                                     {guidance.warningBanner}
                                   </div>
                                 ) : null}
+                                {f.field === "acf_meta_summary" ? (
+                                  <div className="flex flex-wrap items-center gap-2 pt-1">
+                                    {upgradeSummary?.statusNote ? (
+                                      <span
+                                        data-testid={`hub-woo-upgrades-matched-${globalSku}`}
+                                        className="rounded-md border border-emerald-200 bg-emerald-50 px-2 py-1 text-[11px] font-semibold text-emerald-900"
+                                      >
+                                        {upgradeSummary.statusNote}
+                                      </span>
+                                    ) : null}
+                                    <button
+                                      type="button"
+                                      onClick={() => setInlineAddonsOpen(true)}
+                                      data-testid={`hub-woo-card-edit-addons-${globalSku}-extra-fields-match`}
+                                      className="rounded-md border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-[11px] font-semibold text-indigo-900 hover:bg-indigo-100"
+                                    >
+                                      Edit Hub Add-Ons
+                                    </button>
+                                    {hasUnimportedWebsiteUpgrades ? (
+                                      <button
+                                        type="button"
+                                        disabled={importingUpgrades}
+                                        onClick={() =>
+                                          void handleQuickImportWebsiteUpgrades()
+                                        }
+                                        data-testid={`hub-woo-import-website-upgrades-${globalSku}-extra-fields-match`}
+                                        className="rounded-md border border-emerald-300 bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-900 hover:bg-emerald-100 disabled:opacity-50"
+                                      >
+                                        {importingUpgrades
+                                          ? "Adding Upgrades…"
+                                          : "Add Website Upgrades to Hub"}
+                                      </button>
+                                    ) : null}
+                                  </div>
+                                ) : null}
                                 {showChoices ? (
                                   <div className="flex flex-col gap-1.5 pt-1">
                                     <div className="flex flex-wrap gap-4">
@@ -961,6 +1110,42 @@ export function HubWooRowSyncControls({
                               }`}
                             >
                               {guidance.warningBanner}
+                            </div>
+                          ) : null}
+
+                          {f.field === "acf_meta_summary" ? (
+                            <div className="mt-2 flex flex-wrap items-center gap-2">
+                              {upgradeSummary?.statusNote ? (
+                                <span
+                                  data-testid={`hub-woo-upgrades-matched-${globalSku}`}
+                                  className="rounded-md border border-emerald-200 bg-emerald-50 px-2 py-1 text-[11px] font-semibold text-emerald-900"
+                                >
+                                  {upgradeSummary.statusNote}
+                                </span>
+                              ) : null}
+                              <button
+                                type="button"
+                                onClick={() => setInlineAddonsOpen(true)}
+                                data-testid={`hub-woo-card-edit-addons-${globalSku}-extra-fields`}
+                                className="rounded-md border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-[11px] font-semibold text-indigo-900 hover:bg-indigo-100"
+                              >
+                                Edit Hub Add-Ons
+                              </button>
+                              {hasUnimportedWebsiteUpgrades ? (
+                                <button
+                                  type="button"
+                                  disabled={importingUpgrades}
+                                  onClick={() =>
+                                    void handleQuickImportWebsiteUpgrades()
+                                  }
+                                  data-testid={`hub-woo-import-website-upgrades-${globalSku}-extra-fields`}
+                                  className="rounded-md border border-emerald-300 bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-900 hover:bg-emerald-100 disabled:opacity-50"
+                                >
+                                  {importingUpgrades
+                                    ? "Adding Upgrades…"
+                                    : "Add Website Upgrades to Hub"}
+                                </button>
+                              ) : null}
                             </div>
                           ) : null}
 
@@ -1150,6 +1335,33 @@ export function HubWooRowSyncControls({
                               <span className="rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-900">
                                 {section.recommendation}
                               </span>
+                              {section.title === "Optional add-ons" ? (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => setInlineAddonsOpen(true)}
+                                    data-testid={`hub-woo-card-edit-addons-${globalSku}-buyer-options`}
+                                    className="rounded-md border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-[10.5px] font-semibold text-indigo-900 hover:bg-indigo-100"
+                                  >
+                                    Edit Hub Add-Ons
+                                  </button>
+                                  {hasUnimportedWebsiteUpgrades ? (
+                                    <button
+                                      type="button"
+                                      disabled={importingUpgrades}
+                                      onClick={() =>
+                                        void handleQuickImportWebsiteUpgrades()
+                                      }
+                                      data-testid={`hub-woo-import-website-upgrades-${globalSku}-buyer-options`}
+                                      className="rounded-md border border-emerald-300 bg-emerald-50 px-2 py-0.5 text-[10.5px] font-semibold text-emerald-900 hover:bg-emerald-100 disabled:opacity-50"
+                                    >
+                                      {importingUpgrades
+                                        ? "Adding Upgrades…"
+                                        : "Add Website Upgrades to Hub"}
+                                    </button>
+                                  ) : null}
+                                </>
+                              ) : null}
                             </div>
                             <p className="mb-1.5 text-[11px] text-slate-600">
                               {section.whyRecommended}

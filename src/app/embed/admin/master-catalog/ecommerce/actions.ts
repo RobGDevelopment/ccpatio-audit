@@ -563,9 +563,13 @@ export async function previewWooHubRowDiscrepancyAction(input: {
     if (!hub) {
       return { ok: false, error: `Listing ${input.globalSku} not found.` };
     }
-    const [woo, hubVariations] = await Promise.all([
+    const { loadMergedStorefrontAddonCatalog } = await import(
+      "@/server/ecommerce/standard-catalog-upgrades"
+    );
+    const [woo, hubVariations, catalogAddons] = await Promise.all([
       fetchWooSnapshotForHubSku(hub.wooSku || hub.globalSku),
       loadHubFamilyVariationSides(hub.globalSku),
+      loadMergedStorefrontAddonCatalog().catch(() => null),
     ]);
     const { stagingPushGuardrailMessage } = await import(
       "@/server/ecommerce/portal-readiness"
@@ -575,6 +579,7 @@ export async function previewWooHubRowDiscrepancyAction(input: {
       woo,
       hubVariations,
       liveWriteActive: stagingPushGuardrailMessage().liveWrite,
+      catalogAddons,
     });
     try {
       const roster = await loadHubSkuRoster();
@@ -1323,6 +1328,703 @@ export async function setStorefrontLayoutPolicyAction(input: {
     return {
       ok: false,
       error: sanitizePortalActionError(error, "Failed to save storefront layout"),
+    };
+  }
+}
+
+export type ModalHubAddonChecklistItem = {
+  addonSku: string;
+  displayName: string;
+  description: string;
+  catalogPrice: number;
+  pricingMode: "flat" | "per_arm";
+  enabled: boolean;
+  priceOverride: number | null;
+  effectivePrice: number;
+  websiteUpgradePrice: number | null;
+  websiteUpgradeLabel: string | null;
+};
+
+async function rebuildHubWooDiscrepancyForModal(input: {
+  globalSku: string;
+  cachedWoo?: import("@/server/ecommerce/woo-row-discrepancy").WooProductSnapshot | null;
+  catalogAddons?: StorefrontAddonView[] | null;
+}): Promise<
+  import("@/server/ecommerce/woo-row-discrepancy").WooHubRowDiscrepancy | null
+> {
+  const {
+    loadHubRowSnapshot,
+    fetchWooSnapshotForHubSku,
+    computeWooHubRowDiffs,
+    attachPriceConflictBanner,
+    loadHubFamilyVariationSides,
+  } = await import("@/server/ecommerce/woo-row-discrepancy");
+  const { loadMergedStorefrontAddonCatalog } = await import(
+    "@/server/ecommerce/standard-catalog-upgrades"
+  );
+  const { stagingPushGuardrailMessage } = await import(
+    "@/server/ecommerce/portal-readiness"
+  );
+  const { loadHubSkuRoster } = await import("@/server/ecommerce/hub-sku-roster");
+
+  const hub = await loadHubRowSnapshot(input.globalSku);
+  if (!hub) return null;
+
+  const [woo, hubVariations, catalogAddons] = await Promise.all([
+    input.cachedWoo !== undefined
+      ? Promise.resolve(input.cachedWoo)
+      : fetchWooSnapshotForHubSku(hub.wooSku || hub.globalSku),
+    loadHubFamilyVariationSides(hub.globalSku),
+    input.catalogAddons
+      ? Promise.resolve(input.catalogAddons)
+      : loadMergedStorefrontAddonCatalog().catch(() => null),
+  ]);
+
+  let discrepancy = computeWooHubRowDiffs({
+    hub,
+    woo,
+    hubVariations,
+    liveWriteActive: stagingPushGuardrailMessage().liveWrite,
+    catalogAddons,
+  });
+  try {
+    const roster = await loadHubSkuRoster();
+    discrepancy = attachPriceConflictBanner(discrepancy, roster);
+  } catch {
+    // Roster banner optional
+  }
+  return discrepancy;
+}
+
+/**
+ * Load all active Hub catalog add-ons + current SKU assignments + family siblings
+ * + detected website extra-field upgrades for the inline Hub vs Woo modal editor.
+ */
+export async function loadProductHubAddonsForModalAction(
+  input:
+    | string
+    | {
+        sku: string;
+        embedToken?: string | null;
+        websiteExtraFields?: string | null;
+      },
+): Promise<
+  | {
+      ok: true;
+      sku: string;
+      productName: string;
+      catalogAddons: StorefrontAddonView[];
+      assignedAddons: AssignedAddonEntry[];
+      items: ModalHubAddonChecklistItem[];
+      familySiblingSkus: string[];
+      familySiblingCount: number;
+      detectedWebsiteUpgrades: import("@/server/ecommerce/hub-woo-upgrade-matcher-pure").ParsedWebsiteUpgrade[];
+    }
+  | { ok: false; error: string }
+> {
+  const opts = typeof input === "string" ? { sku: input } : input;
+  const session = await resolvePortalSession(opts.embedToken);
+  if (!session) return { ok: false, error: "Unauthorized embed session." };
+
+  const sku = opts.sku.trim().toUpperCase();
+  if (!sku) return { ok: false, error: "Product code is required." };
+
+  try {
+    const { loadMergedStorefrontAddonCatalog } = await import(
+      "@/server/ecommerce/standard-catalog-upgrades"
+    );
+    const {
+      armCountForAddonPricing,
+      canonicalizeStorefrontAddonSku,
+      computeAddonLinePrice,
+      applyTopAddonMigrationAssignments,
+    } = await import("@/server/ecommerce/storefront-addons");
+    const { websiteFamilyKeyFor } = await import(
+      "@/server/ecommerce/website-families"
+    );
+    const {
+      matchCatalogAddonForUpgrade,
+      parseWebsiteExtraFieldUpgrades,
+    } = await import("@/server/ecommerce/hub-woo-upgrade-matcher-pure");
+
+    const db = getDb();
+    const [catalogAddons, [listing]] = await Promise.all([
+      loadMergedStorefrontAddonCatalog(),
+      db
+        .select({
+          id: ecommerce_listings.id,
+          globalSku: ecommerce_listings.global_sku,
+          productName: ecommerce_listings.product_name,
+          storefrontDisplayTitle: ecommerce_listings.storefront_display_title,
+          assignedAddons: ecommerce_listings.assigned_addons,
+        })
+        .from(ecommerce_listings)
+        .where(
+          and(
+            isNull(ecommerce_listings.archived_at),
+            eq(ecommerce_listings.global_sku, sku),
+          ),
+        )
+        .limit(1),
+    ]);
+
+    if (!listing) {
+      return { ok: false, error: `Product ${sku} was not found in Hub.` };
+    }
+
+    const targetFamilyKey = websiteFamilyKeyFor({
+      globalSku: listing.globalSku,
+      productName: listing.productName,
+      storefrontDisplayTitle: null,
+    });
+    const allListings = await db
+      .select({
+        id: ecommerce_listings.id,
+        globalSku: ecommerce_listings.global_sku,
+        productName: ecommerce_listings.product_name,
+      })
+      .from(ecommerce_listings)
+      .where(isNull(ecommerce_listings.archived_at));
+
+    const familySiblingSkus = allListings
+      .filter(
+        (row) =>
+          row.id !== listing.id &&
+          websiteFamilyKeyFor({
+            globalSku: row.globalSku,
+            productName: row.productName,
+            storefrontDisplayTitle: null,
+          }) === targetFamilyKey,
+      )
+      .map((row) => row.globalSku);
+
+    const assignedAddons = applyTopAddonMigrationAssignments(
+      Array.isArray(listing.assignedAddons)
+        ? (listing.assignedAddons as AssignedAddonEntry[])
+        : [],
+      targetFamilyKey,
+    );
+    const assignedBySku = new Map<string, AssignedAddonEntry>();
+    for (const entry of assignedAddons) {
+      assignedBySku.set(canonicalizeStorefrontAddonSku(entry.addonSku), entry);
+    }
+
+    const parsedExtras = parseWebsiteExtraFieldUpgrades(
+      opts.websiteExtraFields ?? null,
+    );
+    const upgradeByAddonSku = new Map<
+      string,
+      { price: number; label: string }
+    >();
+    for (const u of parsedExtras.upgrades) {
+      const catHit = matchCatalogAddonForUpgrade(catalogAddons, u.key);
+      const keySku = canonicalizeStorefrontAddonSku(
+        catHit?.addonSku ?? u.canonicalAddonSku,
+      );
+      upgradeByAddonSku.set(keySku, { price: u.websitePrice, label: u.label });
+    }
+
+    const armCount = armCountForAddonPricing(listing.globalSku);
+    const activeCatalog = catalogAddons.filter(
+      (a) => a.isActive && !isRemovedStorefrontAddon(a.addonSku),
+    );
+    const items: ModalHubAddonChecklistItem[] = activeCatalog.map((addon) => {
+      const canonical = canonicalizeStorefrontAddonSku(addon.addonSku);
+      const entry = assignedBySku.get(canonical);
+      const pricingMode = normalizePricingMode(addon.pricingMode, addon.addonSku);
+      const unit =
+        entry?.priceOverride != null && Number.isFinite(entry.priceOverride)
+          ? entry.priceOverride
+          : addon.priceDelta;
+      const computed = computeAddonLinePrice({
+        unitPrice: unit,
+        pricingMode,
+        armCount,
+      });
+      const webUpgrade = upgradeByAddonSku.get(canonical) ?? null;
+      return {
+        addonSku: addon.addonSku,
+        displayName: addon.displayName,
+        description: addon.description,
+        catalogPrice: addon.priceDelta,
+        pricingMode,
+        enabled: Boolean(entry?.enabled),
+        priceOverride: entry?.priceOverride ?? null,
+        effectivePrice: computed.priceDelta,
+        websiteUpgradePrice: webUpgrade?.price ?? null,
+        websiteUpgradeLabel: webUpgrade?.label ?? null,
+      };
+    });
+
+    return {
+      ok: true,
+      sku: listing.globalSku,
+      productName:
+        listing.storefrontDisplayTitle || listing.productName || listing.globalSku,
+      catalogAddons: activeCatalog,
+      assignedAddons,
+      items,
+      familySiblingSkus,
+      familySiblingCount: familySiblingSkus.length,
+      detectedWebsiteUpgrades: parsedExtras.upgrades,
+    };
+  } catch (error: unknown) {
+    return {
+      ok: false,
+      error: sanitizePortalActionError(
+        error,
+        "Failed to load Hub add-ons for this product",
+      ),
+    };
+  }
+}
+
+/**
+ * Save checked Hub add-ons & per-item prices from inside the Hub vs Woo modal,
+ * optionally applying to all sizes in the product family, and return updated
+ * Hub vs Woo comparison data so the modal refreshes in place without closing.
+ */
+export async function saveProductHubAddonsFromModalAction(input: {
+  sku: string;
+  assignments: AssignedAddonEntry[];
+  applyToWebsiteFamily?: boolean;
+  embedToken?: string | null;
+  cachedWoo?: import("@/server/ecommerce/woo-row-discrepancy").WooProductSnapshot | null;
+}): Promise<
+  | {
+      ok: true;
+      sku: string;
+      assignedAddons: AssignedAddonEntry[];
+      updatedSiblingSkus: string[];
+      discrepancy: import("@/server/ecommerce/woo-row-discrepancy").WooHubRowDiscrepancy | null;
+    }
+  | { ok: false; error: string }
+> {
+  const session = await resolvePortalSession(input.embedToken);
+  if (!session) return { ok: false, error: "Unauthorized embed session." };
+  if (
+    !canEditCatalogMerchandising({
+      email: session.email,
+      role: session.ghl_role,
+      embedSession: isEmbedPrincipal(session),
+      partnerSession: isPartnerSession(session),
+    })
+  ) {
+    return { ok: false, error: "Forbidden: catalog merchandising edit denied." };
+  }
+
+  const sku = input.sku.trim().toUpperCase();
+  if (!sku) return { ok: false, error: "Product code is required." };
+
+  try {
+    const { loadMergedStorefrontAddonCatalog } = await import(
+      "@/server/ecommerce/standard-catalog-upgrades"
+    );
+    const { websiteFamilyKeyFor } = await import(
+      "@/server/ecommerce/website-families"
+    );
+    const catalogAddons = await loadMergedStorefrontAddonCatalog();
+    const normalized = normalizeAssignedAddonEntries(input.assignments ?? []);
+
+    const db = getDb();
+    const [listing] = await db
+      .select({
+        id: ecommerce_listings.id,
+        globalSku: ecommerce_listings.global_sku,
+        productName: ecommerce_listings.product_name,
+        assignedAddons: ecommerce_listings.assigned_addons,
+      })
+      .from(ecommerce_listings)
+      .where(
+        and(
+          isNull(ecommerce_listings.archived_at),
+          eq(ecommerce_listings.global_sku, sku),
+        ),
+      )
+      .limit(1);
+
+    if (!listing) {
+      return { ok: false, error: `Product ${sku} was not found in Hub.` };
+    }
+
+    const beforePrimary = normalizeAssignedAddonEntries(
+      Array.isArray(listing.assignedAddons)
+        ? (listing.assignedAddons as AssignedAddonEntry[])
+        : [],
+    );
+
+    await db
+      .update(ecommerce_listings)
+      .set({ assigned_addons: normalized, updated_at: new Date() })
+      .where(eq(ecommerce_listings.id, listing.id));
+
+    const updatedSiblingSkus: string[] = [];
+    const beforeSiblings: Array<{
+      id: string;
+      global_sku: string;
+      assigned_addons: AssignedAddonEntry[];
+    }> = [];
+
+    if (input.applyToWebsiteFamily) {
+      const targetFamilyKey = websiteFamilyKeyFor({
+        globalSku: listing.globalSku,
+        productName: listing.productName,
+        storefrontDisplayTitle: null,
+      });
+      const allListings = await db
+        .select({
+          id: ecommerce_listings.id,
+          globalSku: ecommerce_listings.global_sku,
+          productName: ecommerce_listings.product_name,
+          assignedAddons: ecommerce_listings.assigned_addons,
+        })
+        .from(ecommerce_listings)
+        .where(isNull(ecommerce_listings.archived_at));
+
+      for (const sib of allListings) {
+        if (sib.id === listing.id) continue;
+        const sibKey = websiteFamilyKeyFor({
+          globalSku: sib.globalSku,
+          productName: sib.productName,
+          storefrontDisplayTitle: null,
+        });
+        if (sibKey !== targetFamilyKey) continue;
+        beforeSiblings.push({
+          id: sib.id,
+          global_sku: sib.globalSku,
+          assigned_addons: normalizeAssignedAddonEntries(
+            Array.isArray(sib.assignedAddons)
+              ? (sib.assignedAddons as AssignedAddonEntry[])
+              : [],
+          ),
+        });
+        await db
+          .update(ecommerce_listings)
+          .set({ assigned_addons: normalized, updated_at: new Date() })
+          .where(eq(ecommerce_listings.id, sib.id));
+        updatedSiblingSkus.push(sib.globalSku);
+      }
+    }
+
+    try {
+      const { writePortalAuditEntry, resolvePortalActorLabel } = await import(
+        "@/server/ecommerce/portal-audit-log"
+      );
+      const enabledCount = normalized.filter((a) => a.enabled).length;
+      await writePortalAuditEntry({
+        actor: {
+          email: session.email,
+          label: resolvePortalActorLabel(session.email, session.name),
+        },
+        actionType: "product_updated",
+        entityType: "product",
+        entityId: listing.id,
+        entitySku: listing.globalSku,
+        summary:
+          updatedSiblingSkus.length > 0
+            ? `Saved ${enabledCount} Hub add-on(s) on ${listing.globalSku} and ${updatedSiblingSkus.length} family size(s)`
+            : `Saved ${enabledCount} Hub add-on(s) on ${listing.globalSku}`,
+        beforeState: {
+          assigned_addons: beforePrimary,
+          family_siblings: beforeSiblings,
+        },
+        afterState: {
+          assigned_addons: normalized,
+          updated_sibling_skus: updatedSiblingSkus,
+        },
+        undoable: true,
+      });
+    } catch {
+      // Audit best-effort
+    }
+
+    revalidatePath("/embed/admin/master-catalog");
+    revalidatePath("/partner/primeview-handoff");
+
+    const discrepancy = await rebuildHubWooDiscrepancyForModal({
+      globalSku: listing.globalSku,
+      cachedWoo: input.cachedWoo,
+      catalogAddons,
+    });
+
+    return {
+      ok: true,
+      sku: listing.globalSku,
+      assignedAddons: normalized,
+      updatedSiblingSkus,
+      discrepancy,
+    };
+  } catch (error: unknown) {
+    return {
+      ok: false,
+      error: sanitizePortalActionError(
+        error,
+        "Failed to save Hub add-ons for this product",
+      ),
+    };
+  }
+}
+
+/**
+ * Create a brand-new Hub upgrade option from inside the Hub vs Woo modal and
+ * immediately assign it to the current SKU.
+ */
+export async function createCatalogAddonFromModalAction(input: {
+  label: string;
+  defaultPriceDollars: number | string;
+  description?: string;
+  sku?: string;
+  applyToWebsiteFamily?: boolean;
+  embedToken?: string | null;
+  cachedWoo?: import("@/server/ecommerce/woo-row-discrepancy").WooProductSnapshot | null;
+}): Promise<
+  | {
+      ok: true;
+      addon: StorefrontAddonView;
+      assignedAddons: AssignedAddonEntry[];
+      discrepancy: import("@/server/ecommerce/woo-row-discrepancy").WooHubRowDiscrepancy | null;
+    }
+  | { ok: false; error: string }
+> {
+  const session = await resolvePortalSession(input.embedToken);
+  if (!session) return { ok: false, error: "Unauthorized embed session." };
+  if (
+    !canEditCatalogMerchandising({
+      email: session.email,
+      role: session.ghl_role,
+      embedSession: isEmbedPrincipal(session),
+      partnerSession: isPartnerSession(session),
+    })
+  ) {
+    return { ok: false, error: "Forbidden: catalog merchandising edit denied." };
+  }
+
+  const label = (input.label ?? "").trim();
+  if (!label) return { ok: false, error: "Upgrade option name is required." };
+  const priceNum = Number(input.defaultPriceDollars);
+  if (!Number.isFinite(priceNum) || priceNum < 0) {
+    return { ok: false, error: "Price must be a valid dollar amount (0 or higher)." };
+  }
+
+  try {
+    const {
+      ensureStandardCatalogUpgradesSeeded,
+      loadMergedStorefrontAddonCatalog,
+    } = await import("@/server/ecommerce/standard-catalog-upgrades");
+    const { mintCustomAddonSku } = await import(
+      "@/server/ecommerce/storefront-addons"
+    );
+
+    await ensureStandardCatalogUpgradesSeeded().catch(() => null);
+    const db = getDb();
+    const existingRows = await db
+      .select({ addonSku: ecommerce_storefront_addons.addon_sku })
+      .from(ecommerce_storefront_addons);
+    const existingSet = new Set(
+      existingRows.map((r) => r.addonSku.trim().toUpperCase()),
+    );
+    const newSku = mintCustomAddonSku(label, existingSet);
+
+    const [created] = await db
+      .insert(ecommerce_storefront_addons)
+      .values({
+        addon_sku: newSku,
+        display_name: label,
+        description: (input.description ?? "").trim() || `${label} option.`,
+        price_delta: priceNum.toFixed(2),
+        pricing_mode: "flat",
+        applicable_archetypes: ["seating", "lounger", "dining", "table"],
+        is_active: true,
+        sort_order: 95,
+        updated_at: new Date(),
+      })
+      .returning();
+
+    if (!created) {
+      return { ok: false, error: "Failed to save new upgrade option." };
+    }
+
+    const addonView = toStorefrontAddonView(created);
+    let assignedAddons: AssignedAddonEntry[] = [];
+    let discrepancy:
+      | import("@/server/ecommerce/woo-row-discrepancy").WooHubRowDiscrepancy
+      | null = null;
+
+    if (input.sku?.trim()) {
+      const targetSku = input.sku.trim().toUpperCase();
+      const [listing] = await db
+        .select({
+          id: ecommerce_listings.id,
+          globalSku: ecommerce_listings.global_sku,
+          assignedAddons: ecommerce_listings.assigned_addons,
+        })
+        .from(ecommerce_listings)
+        .where(
+          and(
+            isNull(ecommerce_listings.archived_at),
+            eq(ecommerce_listings.global_sku, targetSku),
+          ),
+        )
+        .limit(1);
+
+      if (listing) {
+        const current = normalizeAssignedAddonEntries(
+          Array.isArray(listing.assignedAddons)
+            ? (listing.assignedAddons as AssignedAddonEntry[])
+            : [],
+        );
+        const merged = normalizeAssignedAddonEntries([
+          ...current.filter((e) => e.addonSku !== newSku),
+          { addonSku: newSku, enabled: true, priceOverride: null },
+        ]);
+        const saved = await saveProductHubAddonsFromModalAction({
+          sku: listing.globalSku,
+          assignments: merged,
+          applyToWebsiteFamily: input.applyToWebsiteFamily,
+          embedToken: input.embedToken,
+          cachedWoo: input.cachedWoo,
+        });
+        if (saved.ok) {
+          assignedAddons = saved.assignedAddons;
+          discrepancy = saved.discrepancy;
+        }
+      }
+    } else {
+      await loadMergedStorefrontAddonCatalog().catch(() => null);
+    }
+
+    revalidatePath("/embed/admin/master-catalog");
+    revalidatePath("/partner/primeview-handoff");
+
+    return { ok: true, addon: addonView, assignedAddons, discrepancy };
+  } catch (error: unknown) {
+    return {
+      ok: false,
+      error: sanitizePortalActionError(
+        error,
+        "Failed to create new upgrade option",
+      ),
+    };
+  }
+}
+
+/**
+ * 1-click "Add Website Upgrades to Hub": maps detected legacy website upgrade
+ * prices (Ironwood, Arm, Casters, Fly Table, Umbrella Holder) onto Hub add-ons
+ * at matching prices and refreshes Hub vs Woo comparison data in place.
+ */
+export async function importWebsiteUpgradesToHubAction(input: {
+  sku: string;
+  websiteExtraFields: string;
+  applyToWebsiteFamily?: boolean;
+  embedToken?: string | null;
+  cachedWoo?: import("@/server/ecommerce/woo-row-discrepancy").WooProductSnapshot | null;
+}): Promise<
+  | {
+      ok: true;
+      sku: string;
+      imported: Array<{ addonSku: string; label: string; price: number }>;
+      assignedAddons: AssignedAddonEntry[];
+      discrepancy: import("@/server/ecommerce/woo-row-discrepancy").WooHubRowDiscrepancy | null;
+    }
+  | { ok: false; error: string }
+> {
+  const session = await resolvePortalSession(input.embedToken);
+  if (!session) return { ok: false, error: "Unauthorized embed session." };
+  if (
+    !canEditCatalogMerchandising({
+      email: session.email,
+      role: session.ghl_role,
+      embedSession: isEmbedPrincipal(session),
+      partnerSession: isPartnerSession(session),
+    })
+  ) {
+    return { ok: false, error: "Forbidden: catalog merchandising edit denied." };
+  }
+
+  const sku = input.sku.trim().toUpperCase();
+  if (!sku) return { ok: false, error: "Product code is required." };
+
+  try {
+    const { loadMergedStorefrontAddonCatalog } = await import(
+      "@/server/ecommerce/standard-catalog-upgrades"
+    );
+    const { buildWebsiteUpgradeImportAssignments } = await import(
+      "@/server/ecommerce/hub-woo-upgrade-matcher-pure"
+    );
+    const { applyTopAddonMigrationAssignments } = await import(
+      "@/server/ecommerce/storefront-addons"
+    );
+    const { websiteFamilyKeyFor } = await import(
+      "@/server/ecommerce/website-families"
+    );
+
+    const db = getDb();
+    const [catalogAddons, [listing]] = await Promise.all([
+      loadMergedStorefrontAddonCatalog(),
+      db
+        .select({
+          id: ecommerce_listings.id,
+          globalSku: ecommerce_listings.global_sku,
+          productName: ecommerce_listings.product_name,
+          assignedAddons: ecommerce_listings.assigned_addons,
+        })
+        .from(ecommerce_listings)
+        .where(
+          and(
+            isNull(ecommerce_listings.archived_at),
+            eq(ecommerce_listings.global_sku, sku),
+          ),
+        )
+        .limit(1),
+    ]);
+
+    if (!listing) {
+      return { ok: false, error: `Product ${sku} was not found in Hub.` };
+    }
+
+    const familyKey = websiteFamilyKeyFor({
+      globalSku: listing.globalSku,
+      productName: listing.productName,
+      storefrontDisplayTitle: null,
+    });
+    const current = applyTopAddonMigrationAssignments(
+      Array.isArray(listing.assignedAddons)
+        ? (listing.assignedAddons as AssignedAddonEntry[])
+        : [],
+      familyKey,
+    );
+
+    const plan = buildWebsiteUpgradeImportAssignments({
+      currentAssignments: current,
+      catalogAddons,
+      parsedWebsiteExtraFields: input.websiteExtraFields,
+    });
+
+    const saved = await saveProductHubAddonsFromModalAction({
+      sku: listing.globalSku,
+      assignments: plan.nextAssignments,
+      applyToWebsiteFamily: input.applyToWebsiteFamily,
+      embedToken: input.embedToken,
+      cachedWoo: input.cachedWoo,
+    });
+
+    if (!saved.ok) return saved;
+
+    return {
+      ok: true,
+      sku: listing.globalSku,
+      imported: plan.imported,
+      assignedAddons: saved.assignedAddons,
+      discrepancy: saved.discrepancy,
+    };
+  } catch (error: unknown) {
+    return {
+      ok: false,
+      error: sanitizePortalActionError(
+        error,
+        "Failed to add website upgrades to Hub",
+      ),
     };
   }
 }

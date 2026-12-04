@@ -16,9 +16,11 @@ import {
 } from "@/server/ecommerce/website-families";
 import {
   applyTopAddonMigrationAssignments,
+  mergeAddonCatalogWithTopMigration,
   resolveListingStorefrontAddons,
   topAddonMigrationCatalogViews,
   type AssignedAddonEntry,
+  type StorefrontAddonView,
 } from "@/server/ecommerce/storefront-addons";
 import { inferSurfaceProfile } from "@/server/ecommerce/portal-readiness";
 import { guidanceCopyContainsForbiddenJargon } from "@/server/ecommerce/hub-woo-smart-guidance";
@@ -57,6 +59,8 @@ export type HubWooBuyerOptionsInput = {
   storefrontDisplayTitle?: string | null;
   attributes?: Record<string, unknown> | null;
   assignedAddons?: AssignedAddonEntry[] | null;
+  /** Optional database add-on catalog merged with standard upgrades. */
+  catalogAddons?: StorefrontAddonView[] | null;
   /** Website meta / attribute summaries already parsed for Hub vs Woo. */
   woo?: {
     upholsteryLabel?: string | null;
@@ -240,7 +244,10 @@ export function buildHubWooBuyerOptionsComparison(
     Array.isArray(input.assignedAddons) ? input.assignedAddons : [],
     familyKey,
   );
-  const catalog = topAddonMigrationCatalogViews();
+  const catalog =
+    input.catalogAddons && input.catalogAddons.length > 0
+      ? mergeAddonCatalogWithTopMigration(input.catalogAddons)
+      : topAddonMigrationCatalogViews();
   const resolvedAddons = resolveListingStorefrontAddons(assigned, catalog, {
     globalSku: input.globalSku,
   });

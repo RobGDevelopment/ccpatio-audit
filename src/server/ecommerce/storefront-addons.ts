@@ -20,6 +20,11 @@ export type StorefrontAddonPricingMode = (typeof STOREFRONT_ADDON_PRICING_MODES)
 export const IRONWOOD_ACCENTS_ADDON_SKU = "FIN-ESY-MIS-ADDIRONWOOD";
 export const IRONWOOD_ACCENTS_UNIT_PRICE_USD = 100;
 
+/** Flat Ironwood Frame Upgrade ($200) — matches legacy website ironwood_price upgrade. */
+export const IRONWOOD_FRAME_UPGRADE_ADDON_SKU = "ADDON-IRONWOOD-UPGRADE";
+export const IRONWOOD_FRAME_UPGRADE_PRICE_USD = 200;
+export const IRONWOOD_FRAME_UPGRADE_DISPLAY_NAME = "Ironwood Frame Upgrade";
+
 /** Welded Slide Table 12"×30" — flat optional add-on (requires Dekton finish). */
 export const SLIDE_TABLE_UPGRADE_ADDON_SKU = "ADD-SLD-TBL";
 export const SLIDE_TABLE_UPGRADE_PRICE_USD = 500;
@@ -98,6 +103,7 @@ export const TAYLOR_CHAIR_ARMLESS_SKU = "FIN-TAY-DIN-CHA-19X23";
 /** Opt-in add-ons: available for assignment but never auto-enabled by archetype defaults. */
 const OPT_IN_ONLY_ADDON_SKUS = new Set<string>([
   IRONWOOD_ACCENTS_ADDON_SKU,
+  IRONWOOD_FRAME_UPGRADE_ADDON_SKU,
   SLIDE_TABLE_UPGRADE_ADDON_SKU,
   DEKTON_SIDE_ARM_ADDON_SKU,
   "ADD-IRN-ACC",
@@ -558,6 +564,15 @@ export function topAddonMigrationCatalogViews(): StorefrontAddonView[] {
       sortOrder: 10,
     }),
     addonView({
+      addonSku: IRONWOOD_FRAME_UPGRADE_ADDON_SKU,
+      displayName: IRONWOOD_FRAME_UPGRADE_DISPLAY_NAME,
+      description: "Ironwood frame upgrade option.",
+      priceDelta: IRONWOOD_FRAME_UPGRADE_PRICE_USD,
+      pricingMode: "flat",
+      archetypes: ["seating", "lounger", "dining", "table"],
+      sortOrder: 12,
+    }),
+    addonView({
       addonSku: ARMS_ADDON_SKU,
       displayName: ARMS_DISPLAY_NAME,
       description: "Optional arms upgrade for chaise lounges.",
@@ -876,6 +891,7 @@ export type TopAddonMigrationSeedRow = {
  */
 export function topAddonMigrationSeedRows(): TopAddonMigrationSeedRow[] {
   const seedSkus = new Set([
+    IRONWOOD_FRAME_UPGRADE_ADDON_SKU,
     ARMS_ADDON_SKU,
     CASTERS_ADDON_SKU,
     FLY_TABLE_ADDON_SKU,
@@ -903,6 +919,35 @@ export function topAddonMigrationSeedRows(): TopAddonMigrationSeedRow[] {
       is_active: row.isActive,
       sort_order: row.sortOrder,
     }));
+}
+
+/**
+ * Standard catalog upgrade seed rows (idempotent conflict-ignore insert):
+ * ensures Ironwood Frame Upgrade ($200) sits alongside Casters, Arm Upgrade,
+ * Fly Table, and Umbrella Holder without duplicating existing rows.
+ */
+export function standardCatalogUpgradeSeedRows(): TopAddonMigrationSeedRow[] {
+  return topAddonMigrationSeedRows();
+}
+
+/** Mint a clean unique custom add-on code from a plain-English operator label. */
+export function mintCustomAddonSku(
+  label: string,
+  existingSkus?: ReadonlySet<string>,
+): string {
+  const slug = label
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 28);
+  const base = `ADDON-${slug || "CUSTOM-UPGRADE"}`;
+  if (!existingSkus || !existingSkus.has(base)) return base;
+  let suffix = 2;
+  while (existingSkus.has(`${base}-${suffix}`)) {
+    suffix += 1;
+  }
+  return `${base}-${suffix}`;
 }
 
 /** True when every resolved add-on exposes a finite upfront dollar delta. */

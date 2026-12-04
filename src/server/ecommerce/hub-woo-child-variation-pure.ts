@@ -319,6 +319,17 @@ export function formatHubWooExtraFieldsDisplay(
       : "None listed on website";
   }
 
+  // Already-formatted plain-English multi-line Hub summary (no raw key=value pairs).
+  if (side === "hub" && !text.includes("=")) {
+    const plainLines = text
+      .split(/\r?\n/)
+      .map((l) => stripExtraFieldJargon(l))
+      .filter((l) => Boolean(l) && !/^https?:\/\//i.test(l));
+    return plainLines.length > 0
+      ? plainLines.join("\n")
+      : "Managed in Hub (swatches, add-ons & 3D studio)";
+  }
+
   const segments = text
     .split(/\s*;\s*/)
     .map((s) => s.trim())

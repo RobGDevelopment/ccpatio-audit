@@ -59,7 +59,20 @@ import {
   type HubWooAccordionComparison,
   type HubWooBuyerOptionsComparison,
 } from "@/server/ecommerce/hub-woo-buyer-options-and-accordions-pure";
-import type { AssignedAddonEntry } from "@/server/ecommerce/storefront-addons";
+import {
+  parseWebsiteExtraFieldUpgrades,
+  summarizeHubUpgradesAgainstWebsiteExtraFields,
+  type HubUpgradeExtraFieldsSummary,
+} from "@/server/ecommerce/hub-woo-upgrade-matcher-pure";
+import {
+  applyTopAddonMigrationAssignments,
+  mergeAddonCatalogWithTopMigration,
+  resolveListingStorefrontAddons,
+  topAddonMigrationCatalogViews,
+  type AssignedAddonEntry,
+  type StorefrontAddonView,
+} from "@/server/ecommerce/storefront-addons";
+import { websiteFamilyKeyFor } from "@/server/ecommerce/website-families";
 import {
   hubVisibilityParityLabel,
   hubWooStatusEquivalent,
@@ -191,6 +204,8 @@ export type WooHubRowDiscrepancy = {
   buyerOptions: HubWooBuyerOptionsComparison;
   /** Bottom product-page expandable sections for the modal. */
   accordionSections: HubWooAccordionComparison;
+  /** Parsed Hub vs Website upgrade comparison for Website Extra Fields & 1-click import. */
+  extraFieldUpgradeSummary?: HubUpgradeExtraFieldsSummary;
 };
 
 const FIELD_LABELS: Record<WooHubDiffField, string> = {
@@ -415,6 +430,8 @@ export function computeWooHubRowDiffs(input: {
   hubVariations?: HubWooVariationSide[] | null;
   /** Optional live-write flag from the action layer (env read stays out of pure diffs). */
   liveWriteActive?: boolean;
+  /** Optional database add-on catalog merged with standard upgrades. */
+  catalogAddons?: StorefrontAddonView[] | null;
 }): WooHubRowDiscrepancy {
   const { hub, woo } = input;
   const locks = input.portalEditedLocks ?? null;
@@ -476,6 +493,42 @@ export function computeWooHubRowDiffs(input: {
       heightIn: woo?.heightIn,
       weightLb: woo?.weightLb,
     });
+
+  const familyKeyForAddons = websiteFamilyKeyFor({
+    globalSku: hub.globalSku,
+    productName: hub.productName ?? "",
+    storefrontDisplayTitle: hub.storefrontDisplayTitle,
+    attributes: hub.attributes ?? null,
+  });
+  const effectiveAddonCatalog =
+    input.catalogAddons && input.catalogAddons.length > 0
+      ? mergeAddonCatalogWithTopMigration(input.catalogAddons)
+      : topAddonMigrationCatalogViews();
+  const effectiveAssignedAddons = applyTopAddonMigrationAssignments(
+    Array.isArray(hub.assignedAddons) ? hub.assignedAddons : [],
+    familyKeyForAddons,
+  );
+  const resolvedHubAddons = resolveListingStorefrontAddons(
+    effectiveAssignedAddons,
+    effectiveAddonCatalog,
+    { globalSku: hub.globalSku },
+  );
+  const parsedWebsiteExtras = parseWebsiteExtraFieldUpgrades(
+    woo?.acfMetaSummary ?? null,
+  );
+  const extraFieldUpgradeSummary = summarizeHubUpgradesAgainstWebsiteExtraFields(
+    resolvedHubAddons.map((a) => ({
+      addonSku: a.addonSku,
+      label: a.label,
+      priceDelta: a.priceDelta,
+      unitPrice: a.unitPrice,
+    })),
+    parsedWebsiteExtras,
+  );
+  const acfHubSummaryValue =
+    resolvedHubAddons.length > 0 || parsedWebsiteExtras.upgrades.length > 0
+      ? extraFieldUpgradeSummary.hubDisplayText
+      : null;
 
   const candidates: Array<{
     field: WooHubDiffField;
@@ -561,7 +614,7 @@ export function computeWooHubRowDiffs(input: {
     },
     {
       field: "acf_meta_summary",
-      hubValue: null,
+      hubValue: acfHubSummaryValue,
       wooValue: normText(woo?.acfMetaSummary),
     },
     {
@@ -598,10 +651,15 @@ export function computeWooHubRowDiffs(input: {
           c.wooValue == null ? null : String(c.wooValue),
         )
       : !valuesEqual(c.hubValue, c.wooValue);
+    const acfUpgradeSetMatched =
+      c.field === "acf_meta_summary" &&
+      (c.wooValue == null ||
+        (extraFieldUpgradeSummary.onlyUpgradePricesOnWebsite &&
+          extraFieldUpgradeSummary.allWebsiteUpgradesMatchedInHub));
     const eitherPresent = c.hubValue != null || c.wooValue != null;
     const differs = variationField
       ? variationSummary.diffCount > 0
-      : slugGuard.blocked
+      : slugGuard.blocked || acfUpgradeSetMatched
         ? false
         : Boolean(woo) && unequal && eitherPresent;
     const priceField = c.field === "aluminum_msrp";
@@ -718,6 +776,7 @@ export function computeWooHubRowDiffs(input: {
     storefrontDisplayTitle: hub.storefrontDisplayTitle,
     attributes: hub.attributes ?? null,
     assignedAddons: hub.assignedAddons ?? null,
+    catalogAddons: effectiveAddonCatalog,
     woo: woo
       ? {
           ...(woo.buyerOptionMeta ?? {}),
@@ -757,6 +816,7 @@ export function computeWooHubRowDiffs(input: {
     }),
     buyerOptions,
     accordionSections,
+    extraFieldUpgradeSummary,
   };
 }
 
