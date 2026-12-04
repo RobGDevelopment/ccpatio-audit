@@ -504,6 +504,8 @@ export function buildSurgicalWooPayload(
   }
   if (parent.storefrontAddonsJson) {
     meta_data.push({ key: "_ccpatio_addons_json", value: parent.storefrontAddonsJson });
+    // Phase A2: Hub JSON is exclusive SSOT — stamp so WP suppresses legacy ACF/APF checkboxes.
+    meta_data.push({ key: "_ccpatio_addons_exclusive", value: "1" });
   }
   // Native .glb/.usdz — meta_data ONLY, never images[]. Omit when null/empty
   // so PrimeView-wired WP 3D assets are never wiped by empty Hub fields.

@@ -39,8 +39,10 @@ import {
   ecommerce_storefront_addons,
 } from "@/server/db/schema";
 import {
+  applyTopAddonMigrationAssignments,
   formatAddonPriceLabel,
   isRemovedStorefrontAddon,
+  mergeAddonCatalogWithTopMigration,
   normalizePricingMode,
   resolveListingStorefrontAddons,
   serializeAddonsForWooFeed,
@@ -422,30 +424,34 @@ export async function buildWooPullFeedBundle(
     return serializeDocumentsForWooFeed(applicable, hubOrigin);
   }
 
-  const activeAddons: StorefrontAddonView[] = addonRows
-    .filter((a) => !isRemovedStorefrontAddon(a.addon_sku))
-    .map((a) => ({
-    addonSku: a.addon_sku,
-    displayName: a.display_name,
-    description: a.description,
-    priceDelta: Number(a.price_delta ?? 0),
-    pricingMode: normalizePricingMode(
-      (a as { pricing_mode?: string | null }).pricing_mode,
-      a.addon_sku,
-    ),
-    applicableArchetypes: Array.isArray(a.applicable_archetypes) ? a.applicable_archetypes : [],
-    katanaVariantId: a.katana_variant_id != null ? Number(a.katana_variant_id) : null,
-    katanaMatchedSku: a.katana_matched_sku ?? null,
-    katanaMatchedName: a.katana_matched_name ?? null,
-    imageUrl: a.image_url ?? null,
-    model3dGlbUrl:
-      (a as { model_3d_glb_url?: string | null }).model_3d_glb_url ?? null,
-    model3dUsdzUrl:
-      (a as { model_3d_usdz_url?: string | null }).model_3d_usdz_url ?? null,
-    isActive: a.is_active,
-    sortOrder: a.sort_order,
-    updatedAt: a.updated_at.toISOString(),
-  }));
+  const activeAddons: StorefrontAddonView[] = mergeAddonCatalogWithTopMigration(
+    addonRows
+      .filter((a) => !isRemovedStorefrontAddon(a.addon_sku))
+      .map((a) => ({
+        addonSku: a.addon_sku,
+        displayName: a.display_name,
+        description: a.description,
+        priceDelta: Number(a.price_delta ?? 0),
+        pricingMode: normalizePricingMode(
+          (a as { pricing_mode?: string | null }).pricing_mode,
+          a.addon_sku,
+        ),
+        applicableArchetypes: Array.isArray(a.applicable_archetypes)
+          ? a.applicable_archetypes
+          : [],
+        katanaVariantId: a.katana_variant_id != null ? Number(a.katana_variant_id) : null,
+        katanaMatchedSku: a.katana_matched_sku ?? null,
+        katanaMatchedName: a.katana_matched_name ?? null,
+        imageUrl: a.image_url ?? null,
+        model3dGlbUrl:
+          (a as { model_3d_glb_url?: string | null }).model_3d_glb_url ?? null,
+        model3dUsdzUrl:
+          (a as { model_3d_usdz_url?: string | null }).model_3d_usdz_url ?? null,
+        isActive: a.is_active,
+        sortOrder: a.sort_order,
+        updatedAt: a.updated_at.toISOString(),
+      })),
+  );
 
   const products: ProductSSOT[] = [];
   for (const row of listings) {
@@ -657,8 +663,11 @@ export async function buildWooPullFeedBundle(
             .map((ch) => listings.find((l) => l.globalSku === ch.globalSku)?.assignedAddons)
             .find((a) => a && a.length > 0)) ?? [];
     // Defense: never emit retired ADD-QDR-COR / legacy pillow SKUs even if stale JSON remains.
-    // Assigned-only: empty Hub assignment → empty JSON so Woo clears/unassigns global add-ons.
-    const familyAssigned = sanitizeInboundAssignedAddons(familyAssignedRaw);
+    // Phase A2: Online Product families get canonical top+optional Hub assignments.
+    const familyAssigned = applyTopAddonMigrationAssignments(
+      sanitizeInboundAssignedAddons(familyAssignedRaw),
+      card.familyKey,
+    );
     const familyAddonsResolved = resolveListingStorefrontAddons(familyAssigned, activeAddons, {
       globalSku: anchorSku,
     });
@@ -736,9 +745,16 @@ export async function buildWooPullFeedBundle(
       : [];
     const price = canonicalPriceForProduct(p);
     // Assigned-only push: unassigned / removed Hub add-ons are omitted so Woo clears them.
+    // Phase A2 migration matrix applies when the SKU's website family is an Online Product.
+    const skuFamilyKey =
+      productFamilies.find((f) => f.children.some((c) => c.globalSku === p.globalSku))
+        ?.familyKey ?? listing?.storefrontDisplayTitle ?? p.storefrontDisplayTitle ?? null;
     const skuAddons = serializeAddonsForWooFeed(
       resolveListingStorefrontAddons(
-        sanitizeInboundAssignedAddons(listing?.assignedAddons),
+        applyTopAddonMigrationAssignments(
+          sanitizeInboundAssignedAddons(listing?.assignedAddons),
+          skuFamilyKey,
+        ),
         activeAddons,
         { globalSku: p.globalSku },
       ),

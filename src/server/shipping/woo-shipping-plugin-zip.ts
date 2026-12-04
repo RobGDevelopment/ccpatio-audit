@@ -2518,6 +2518,39 @@ function ccpatio_hub_suppress_legacy_addons_when_exclusive() {
         if ( ! has_action( 'woocommerce_before_add_to_cart_button', 'ccpatio_hub_render_storefront_addons' ) ) {
                 add_action( 'woocommerce_before_add_to_cart_button', 'ccpatio_hub_render_storefront_addons', 25 );
         }
+        // Hide legacy ACF/theme top-addon checkboxes that sit outside Woo Product Add-Ons.
+        add_action( 'wp_head', 'ccpatio_hub_hide_legacy_top_addon_fields_css', 99 );
+}
+
+function ccpatio_hub_hide_legacy_top_addon_fields_css() {
+        if ( ! function_exists( 'is_product' ) || ! is_product() ) {
+                return;
+        }
+        $names = array(
+                'ironwood',
+                'ironwood_arms',
+                'dekton_sidearm',
+                'arms',
+                'casters',
+                'wheels',
+                'fly_tables',
+                'fly_table',
+                'fly_table_13_x_30',
+                'fly_table_12_x_36_welded_on_back',
+                'fly_table_12_x_48_welded_on_back',
+                'fly_table_15_x_30',
+                'umbrella_holder',
+                'quick_dry',
+                'quick_dry_reticulated_foam_cushion_core_upgrade',
+                'add_qdr_cor',
+        );
+        $selectors = array();
+        foreach ( $names as $name ) {
+                $selectors[] = '.acf-field[data-name="' . $name . '"]';
+                $selectors[] = '.acf-field[data-name="' . str_replace( '_', '-', $name ) . '"]';
+                $selectors[] = '[data-addon-key="' . $name . '"]';
+        }
+        echo '<style id="ccpatio-hub-hide-legacy-top-addons">' . implode( ',', $selectors ) . '{display:none!important;}</style>';
 }
 
 function ccpatio_hub_filter_legacy_product_addons( $addons, $product = null ) {
@@ -3266,9 +3299,13 @@ export function hubShippingPhpHasAddonsExclusiveGuard(
     php.includes("function ccpatio_hub_product_addons_exclusive") &&
     php.includes("function ccpatio_hub_suppress_legacy_addons_when_exclusive") &&
     php.includes("function ccpatio_hub_strip_legacy_cart_addons_when_exclusive") &&
+    php.includes("function ccpatio_hub_hide_legacy_top_addon_fields_css") &&
     php.includes("_ccpatio_addons_exclusive") &&
     php.includes("woocommerce_product_addons_get_product_addons") &&
-    php.includes("woocommerce_product_addons_show_addons")
+    php.includes("woocommerce_product_addons_show_addons") &&
+    // Upfront price always visible next to unchecked Hub add-on labels.
+    php.includes("(+$") &&
+    php.includes("esc_html( $price_fmt )")
   );
 }
 

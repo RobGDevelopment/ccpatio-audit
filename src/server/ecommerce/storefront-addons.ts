@@ -30,22 +30,66 @@ export const DEKTON_SIDE_ARM_ADDON_SKU = "FIN-ESY-MIS-DKT-SIDEARM";
 export const DEKTON_SIDE_ARM_UNIT_PRICE_USD = 300;
 export const DEKTON_SIDE_ARM_DISPLAY_NAME = 'Welded Dekton Side Arm (8" Wide)';
 
-/** Weather-Proof Covers — flat optional add-on. */
+/** Weather-Proof / All-Weather Protective Furniture Cover — flat optional add-on. */
 export const WEATHER_PROOF_COVER_ADDON_SKU = "ADD-PRO-COV";
 export const WEATHER_PROOF_COVER_PRICE_USD = 250;
-export const WEATHER_PROOF_COVER_DISPLAY_NAME = "Weather-Proof Covers";
+export const WEATHER_PROOF_COVER_DISPLAY_NAME = "All-Weather Protective Furniture Cover";
 
 /** Square throw pillows (17×17 replaces retired 21×21; 23×23 stays). */
 export const SQUARE_PILLOW_17_ADDON_SKU = "FIN-SQB-MIS-17X17";
 export const SQUARE_PILLOW_17_PRICE_USD = 85;
 export const SQUARE_PILLOW_23_ADDON_SKU = "FIN-SQB-MIS-23X23";
+export const SQUARE_PILLOW_23_PRICE_USD = 95;
 /** Legacy Day-1 square pillow SKU — permanently retired by migration 0074. */
 export const LEGACY_SQUARE_PILLOW_21_ADDON_SKU = "FIN-SQB-MIS-21X21";
 
 /** Day-1 lumbar throw pillows (Small 12×22 + Large 12×24). */
 export const SMALL_LUMBAR_ADDON_SKU = "FIN-LMB-MIS-12X22";
+export const SMALL_LUMBAR_PRICE_USD = 75;
 export const LARGE_LUMBAR_ADDON_SKU = "FIN-LMB-MIS-12X24";
 export const LARGE_LUMBAR_ADDON_PRICE_USD = 90;
+
+/** Phase A2 — legacy top checkboxes migrated into Hub `_ccpatio_addons_json`. */
+export const CASTERS_ADDON_SKU = "FIN-ESY-CHS";
+export const CASTERS_PRICE_USD = 200;
+export const CASTERS_DISPLAY_NAME = "Casters (Wheels)";
+
+export const ARMS_ADDON_SKU = "FIN-ESY-MIS-ARMS";
+export const ARMS_PRICE_USD = 180;
+export const ARMS_DISPLAY_NAME = "Arms";
+
+export const FLY_TABLE_ADDON_SKU = "FIN-OCN-TAB-34X12";
+export const FLY_TABLE_PRICE_USD = 500;
+export const FLY_TABLE_DISPLAY_NAME = "Fly Table";
+
+export const FLY_TABLE_13X30_ADDON_SKU = "FIN-OCN-TAB-13X30";
+export const FLY_TABLE_13X30_PRICE_USD = 490;
+export const FLY_TABLE_13X30_DISPLAY_NAME = 'Fly Table 13" × 30"';
+
+export const FLY_TABLE_12X36_ADDON_SKU = "FIN-ESY-MIS-FLYTBL-12X36-WLD";
+export const FLY_TABLE_12X36_PRICE_USD = 550;
+export const FLY_TABLE_12X36_DISPLAY_NAME = 'Fly Table 12" × 36" (welded on back)';
+
+export const FLY_TABLE_12X48_ADDON_SKU = "FIN-ESY-MIS-FLYTBL-12X48-WLD";
+export const FLY_TABLE_12X48_PRICE_USD = 600;
+export const FLY_TABLE_12X48_DISPLAY_NAME = 'Fly Table 12" × 48" (welded on back)';
+
+/** Daybed welded fly table — requires Dekton finish when selected. */
+export const FLY_TABLE_15X30_ADDON_SKU = "FIN-ESY-MIS-FLYTBL-15X30";
+export const FLY_TABLE_15X30_PRICE_USD = 500;
+export const FLY_TABLE_15X30_DISPLAY_NAME = 'Fly Table 15" × 30"';
+
+export const UMBRELLA_HOLDER_ADDON_SKU = "FIN-ESY-MIS-UMBHOLDER";
+export const UMBRELLA_HOLDER_PRICE_USD = 90;
+export const UMBRELLA_HOLDER_DISPLAY_NAME = "Umbrella Holder";
+
+/** Audit cover price bands for Online Products Optional Add-Ons. */
+export const COVER_PRICE_OVERRIDE_USD = {
+  swivel: 170,
+  standard: 185,
+  corner: 235,
+  daybed: 375,
+} as const;
 
 /** Taylor Chair with Arms — Ironwood Accents enabled via migration 0072. */
 export const TAYLOR_CHAIR_WITH_ARMS_SKU = "FIN-TAY-DIN-CHA-24X23";
@@ -57,15 +101,24 @@ const OPT_IN_ONLY_ADDON_SKUS = new Set<string>([
   SLIDE_TABLE_UPGRADE_ADDON_SKU,
   DEKTON_SIDE_ARM_ADDON_SKU,
   "ADD-IRN-ACC",
+  CASTERS_ADDON_SKU,
+  ARMS_ADDON_SKU,
+  FLY_TABLE_ADDON_SKU,
+  FLY_TABLE_13X30_ADDON_SKU,
+  FLY_TABLE_12X36_ADDON_SKU,
+  FLY_TABLE_12X48_ADDON_SKU,
+  FLY_TABLE_15X30_ADDON_SKU,
+  UMBRELLA_HOLDER_ADDON_SKU,
 ]);
 
 /**
  * Add-ons that require a Dekton finish selection at checkout when toggled on.
- * Welded Slide Table + Welded Dekton Side Arm both need stone color/finish.
+ * Welded Slide Table + Welded Dekton Side Arm + Daybed Fly Table need stone color/finish.
  */
 const DEKTON_FINISH_REQUIRED_ADDON_SKUS = new Set<string>([
   SLIDE_TABLE_UPGRADE_ADDON_SKU,
   DEKTON_SIDE_ARM_ADDON_SKU,
+  FLY_TABLE_15X30_ADDON_SKU,
 ]);
 
 /**
@@ -449,4 +502,375 @@ export function mergeAssignedAddonsForBulkApply(
     list.push({ addonSku: targetSku, enabled: true, priceOverride: null });
   }
   return list;
+}
+
+// ─── Phase A2: top-addon migration → Hub `_ccpatio_addons_json` ─────────────
+
+function addonView(input: {
+  addonSku: string;
+  displayName: string;
+  description: string;
+  priceDelta: number;
+  pricingMode?: StorefrontAddonPricingMode;
+  archetypes?: string[];
+  sortOrder: number;
+}): StorefrontAddonView {
+  return {
+    addonSku: input.addonSku,
+    displayName: input.displayName,
+    description: input.description,
+    priceDelta: input.priceDelta,
+    pricingMode: input.pricingMode ?? "flat",
+    applicableArchetypes: input.archetypes ?? ["seating", "lounger", "dining", "table"],
+    katanaVariantId: null,
+    katanaMatchedSku: input.addonSku,
+    katanaMatchedName: input.displayName,
+    imageUrl: null,
+    isActive: true,
+    sortOrder: input.sortOrder,
+    updatedAt: "1970-01-01T00:00:00.000Z",
+  };
+}
+
+/**
+ * Synthetic catalog rows for legacy top checkboxes + cover/pillows so pull/sync
+ * can resolve them even when DB rows are missing or soft-deactivated.
+ */
+export function topAddonMigrationCatalogViews(): StorefrontAddonView[] {
+  return [
+    addonView({
+      addonSku: DEKTON_SIDE_ARM_ADDON_SKU,
+      displayName: DEKTON_SIDE_ARM_DISPLAY_NAME,
+      description: "Welded Dekton side arm priced per side.",
+      priceDelta: DEKTON_SIDE_ARM_UNIT_PRICE_USD,
+      pricingMode: "per_arm",
+      archetypes: ["seating", "lounger", "dining"],
+      sortOrder: 5,
+    }),
+    addonView({
+      addonSku: IRONWOOD_ACCENTS_ADDON_SKU,
+      displayName: "Ironwood Accents",
+      description: "Ironwood arm accents priced per arm.",
+      priceDelta: IRONWOOD_ACCENTS_UNIT_PRICE_USD,
+      pricingMode: "per_arm",
+      archetypes: ["seating", "lounger", "dining"],
+      sortOrder: 10,
+    }),
+    addonView({
+      addonSku: ARMS_ADDON_SKU,
+      displayName: ARMS_DISPLAY_NAME,
+      description: "Optional arms upgrade for chaise lounges.",
+      priceDelta: ARMS_PRICE_USD,
+      sortOrder: 15,
+    }),
+    addonView({
+      addonSku: CASTERS_ADDON_SKU,
+      displayName: CASTERS_DISPLAY_NAME,
+      description: "Caster wheels for chaise mobility.",
+      priceDelta: CASTERS_PRICE_USD,
+      sortOrder: 20,
+    }),
+    addonView({
+      addonSku: FLY_TABLE_ADDON_SKU,
+      displayName: FLY_TABLE_DISPLAY_NAME,
+      description: "Optional fly table add-on.",
+      priceDelta: FLY_TABLE_PRICE_USD,
+      sortOrder: 25,
+    }),
+    addonView({
+      addonSku: FLY_TABLE_13X30_ADDON_SKU,
+      displayName: FLY_TABLE_13X30_DISPLAY_NAME,
+      description: 'Fly table 13" × 30".',
+      priceDelta: FLY_TABLE_13X30_PRICE_USD,
+      sortOrder: 26,
+    }),
+    addonView({
+      addonSku: FLY_TABLE_12X36_ADDON_SKU,
+      displayName: FLY_TABLE_12X36_DISPLAY_NAME,
+      description: 'Fly table 12" × 36" welded on back.',
+      priceDelta: FLY_TABLE_12X36_PRICE_USD,
+      sortOrder: 27,
+    }),
+    addonView({
+      addonSku: FLY_TABLE_12X48_ADDON_SKU,
+      displayName: FLY_TABLE_12X48_DISPLAY_NAME,
+      description: 'Fly table 12" × 48" welded on back.',
+      priceDelta: FLY_TABLE_12X48_PRICE_USD,
+      sortOrder: 28,
+    }),
+    addonView({
+      addonSku: FLY_TABLE_15X30_ADDON_SKU,
+      displayName: FLY_TABLE_15X30_DISPLAY_NAME,
+      description: 'Daybed fly table 15" × 30" (Dekton finish required).',
+      priceDelta: FLY_TABLE_15X30_PRICE_USD,
+      sortOrder: 29,
+    }),
+    addonView({
+      addonSku: UMBRELLA_HOLDER_ADDON_SKU,
+      displayName: UMBRELLA_HOLDER_DISPLAY_NAME,
+      description: "Umbrella holder for daybeds.",
+      priceDelta: UMBRELLA_HOLDER_PRICE_USD,
+      sortOrder: 30,
+    }),
+    addonView({
+      addonSku: SQUARE_PILLOW_23_ADDON_SKU,
+      displayName: '24" × 24" Square Throw Pillow',
+      description: "Large square throw pillow.",
+      priceDelta: SQUARE_PILLOW_23_PRICE_USD,
+      archetypes: ["seating", "lounger"],
+      sortOrder: 40,
+    }),
+    addonView({
+      addonSku: SQUARE_PILLOW_17_ADDON_SKU,
+      displayName: '20" × 20" Square Throw Pillow',
+      description: "Medium square throw pillow.",
+      priceDelta: SQUARE_PILLOW_17_PRICE_USD,
+      archetypes: ["seating", "lounger"],
+      sortOrder: 41,
+    }),
+    addonView({
+      addonSku: SMALL_LUMBAR_ADDON_SKU,
+      displayName: '12" × 20" Lumbar Throw Pillow',
+      description: "Small lumbar throw pillow.",
+      priceDelta: SMALL_LUMBAR_PRICE_USD,
+      archetypes: ["seating", "lounger", "dining"],
+      sortOrder: 42,
+    }),
+    addonView({
+      addonSku: WEATHER_PROOF_COVER_ADDON_SKU,
+      displayName: WEATHER_PROOF_COVER_DISPLAY_NAME,
+      description: "Breathable all-weather protective furniture cover.",
+      priceDelta: WEATHER_PROOF_COVER_PRICE_USD,
+      sortOrder: 50,
+    }),
+  ];
+}
+
+/** Merge DB catalog with Phase A2 synthetic rows (synthetic fills gaps / reactivates cover). */
+export function mergeAddonCatalogWithTopMigration(
+  catalog: readonly StorefrontAddonView[],
+): StorefrontAddonView[] {
+  const bySku = new Map<string, StorefrontAddonView>();
+  for (const row of catalog) {
+    const key = canonicalizeStorefrontAddonSku(row.addonSku);
+    if (!key || isRemovedStorefrontAddon(key)) continue;
+    bySku.set(key, row);
+  }
+  for (const syn of topAddonMigrationCatalogViews()) {
+    const key = canonicalizeStorefrontAddonSku(syn.addonSku);
+    const existing = bySku.get(key);
+    if (!existing) {
+      bySku.set(key, syn);
+      continue;
+    }
+    // Force migration SKUs active so soft-deactivated covers / missing top add-ons still emit.
+    bySku.set(key, {
+      ...existing,
+      isActive: true,
+      displayName: existing.displayName || syn.displayName,
+      priceDelta:
+        Number.isFinite(existing.priceDelta) && existing.priceDelta > 0
+          ? existing.priceDelta
+          : syn.priceDelta,
+      pricingMode: existing.pricingMode ?? syn.pricingMode,
+    });
+  }
+  return [...bySku.values()].sort(
+    (a, b) => a.sortOrder - b.sortOrder || a.addonSku.localeCompare(b.addonSku),
+  );
+}
+
+function entry(
+  addonSku: string,
+  priceOverride: number | null = null,
+): AssignedAddonEntry {
+  return { addonSku, enabled: true, priceOverride };
+}
+
+function standardPillowsAndCover(coverUsd: number): AssignedAddonEntry[] {
+  return [
+    entry(SQUARE_PILLOW_23_ADDON_SKU, SQUARE_PILLOW_23_PRICE_USD),
+    entry(SQUARE_PILLOW_17_ADDON_SKU, SQUARE_PILLOW_17_PRICE_USD),
+    entry(SMALL_LUMBAR_ADDON_SKU, SMALL_LUMBAR_PRICE_USD),
+    entry(WEATHER_PROOF_COVER_ADDON_SKU, coverUsd),
+  ];
+}
+
+function coverOnly(coverUsd: number): AssignedAddonEntry[] {
+  return [entry(WEATHER_PROOF_COVER_ADDON_SKU, coverUsd)];
+}
+
+/** Canonical Bravada Club Chair Optional Add-Ons (2-item block — no Quick-Dry). */
+export function bravadaClubChairCanonicalAssignments(): AssignedAddonEntry[] {
+  return [
+    entry(DEKTON_SIDE_ARM_ADDON_SKU),
+    entry(IRONWOOD_ACCENTS_ADDON_SKU),
+    entry(SMALL_LUMBAR_ADDON_SKU, SMALL_LUMBAR_PRICE_USD),
+    entry(WEATHER_PROOF_COVER_ADDON_SKU, COVER_PRICE_OVERRIDE_USD.standard),
+  ];
+}
+
+/**
+ * Online Product family-key → Hub assigned_addons for Phase A2 migration.
+ * Keys are lowercase website-family keys (see `listingWebsiteFamilyKey`).
+ */
+export const ONLINE_PRODUCT_TOP_ADDON_ASSIGNMENTS: Readonly<
+  Record<string, readonly AssignedAddonEntry[]>
+> = {
+  "bravada club chair": bravadaClubChairCanonicalAssignments(),
+  "bravada swivel chair": [
+    entry(DEKTON_SIDE_ARM_ADDON_SKU),
+    entry(IRONWOOD_ACCENTS_ADDON_SKU),
+    ...standardPillowsAndCover(COVER_PRICE_OVERRIDE_USD.swivel),
+  ],
+  "bravada loveseat": [
+    entry(IRONWOOD_ACCENTS_ADDON_SKU),
+    ...standardPillowsAndCover(COVER_PRICE_OVERRIDE_USD.standard),
+  ],
+  "bravada mini loveseat": [
+    entry(IRONWOOD_ACCENTS_ADDON_SKU),
+    ...standardPillowsAndCover(COVER_PRICE_OVERRIDE_USD.standard),
+  ],
+  "bravada double chaise lounge": [
+    entry(ARMS_ADDON_SKU, ARMS_PRICE_USD),
+    entry(CASTERS_ADDON_SKU, CASTERS_PRICE_USD),
+    entry(FLY_TABLE_ADDON_SKU, FLY_TABLE_PRICE_USD),
+  ],
+  "bravada single chaise lounge": [
+    entry(ARMS_ADDON_SKU, ARMS_PRICE_USD),
+    entry(CASTERS_ADDON_SKU, CASTERS_PRICE_USD),
+    entry(FLY_TABLE_ADDON_SKU, FLY_TABLE_PRICE_USD),
+  ],
+  "bravada round daybed": [],
+  "bravada daybed": [
+    entry(FLY_TABLE_15X30_ADDON_SKU, FLY_TABLE_15X30_PRICE_USD),
+    entry(UMBRELLA_HOLDER_ADDON_SKU, UMBRELLA_HOLDER_PRICE_USD),
+    ...standardPillowsAndCover(COVER_PRICE_OVERRIDE_USD.daybed),
+  ],
+  "bravada corner chaise": [
+    ...standardPillowsAndCover(COVER_PRICE_OVERRIDE_USD.corner),
+  ],
+  "bravada coffee table": coverOnly(COVER_PRICE_OVERRIDE_USD.standard),
+  "bravada ottoman": [
+    ...standardPillowsAndCover(COVER_PRICE_OVERRIDE_USD.standard),
+  ],
+  "brooklyn double chaise lounge": [
+    entry(CASTERS_ADDON_SKU, CASTERS_PRICE_USD),
+    entry(FLY_TABLE_ADDON_SKU, FLY_TABLE_PRICE_USD),
+  ],
+  "brooklyn single chaise lounge": [
+    entry(CASTERS_ADDON_SKU, CASTERS_PRICE_USD),
+    entry(FLY_TABLE_ADDON_SKU, FLY_TABLE_PRICE_USD),
+  ],
+  "brooklyn transitional double chaise": [
+    entry(FLY_TABLE_13X30_ADDON_SKU, FLY_TABLE_13X30_PRICE_USD),
+    entry(FLY_TABLE_12X36_ADDON_SKU, FLY_TABLE_12X36_PRICE_USD),
+    entry(FLY_TABLE_12X48_ADDON_SKU, FLY_TABLE_12X48_PRICE_USD),
+  ],
+  "brooklyn transitional single chaise": [
+    entry(FLY_TABLE_13X30_ADDON_SKU, FLY_TABLE_13X30_PRICE_USD),
+    entry(FLY_TABLE_12X36_ADDON_SKU, FLY_TABLE_12X36_PRICE_USD),
+    entry(FLY_TABLE_12X48_ADDON_SKU, FLY_TABLE_12X48_PRICE_USD),
+    ...standardPillowsAndCover(COVER_PRICE_OVERRIDE_USD.standard),
+  ],
+  "ocean swivel chair": [
+    entry(DEKTON_SIDE_ARM_ADDON_SKU),
+    entry(IRONWOOD_ACCENTS_ADDON_SKU),
+    ...standardPillowsAndCover(COVER_PRICE_OVERRIDE_USD.swivel),
+  ],
+  "ocean club chair with metal arm": [
+    entry(DEKTON_SIDE_ARM_ADDON_SKU),
+    entry(IRONWOOD_ACCENTS_ADDON_SKU),
+    entry(FLY_TABLE_ADDON_SKU, FLY_TABLE_PRICE_USD),
+  ],
+  "ocean mini loveseat": [
+    entry(DEKTON_SIDE_ARM_ADDON_SKU),
+    entry(IRONWOOD_ACCENTS_ADDON_SKU),
+    ...standardPillowsAndCover(COVER_PRICE_OVERRIDE_USD.standard),
+  ],
+  "ocean loveseat": [
+    entry(DEKTON_SIDE_ARM_ADDON_SKU),
+    entry(IRONWOOD_ACCENTS_ADDON_SKU),
+    ...standardPillowsAndCover(COVER_PRICE_OVERRIDE_USD.standard),
+  ],
+  "ocean double chaise lounge": [
+    entry(ARMS_ADDON_SKU, ARMS_PRICE_USD),
+    entry(CASTERS_ADDON_SKU, CASTERS_PRICE_USD),
+    entry(IRONWOOD_ACCENTS_ADDON_SKU),
+  ],
+  "ocean single chaise lounge": [
+    entry(ARMS_ADDON_SKU, ARMS_PRICE_USD),
+    entry(CASTERS_ADDON_SKU, CASTERS_PRICE_USD),
+    entry(FLY_TABLE_ADDON_SKU, FLY_TABLE_PRICE_USD),
+  ],
+  "ocean coffee table": coverOnly(COVER_PRICE_OVERRIDE_USD.standard),
+  "ocean ottoman": [
+    ...standardPillowsAndCover(COVER_PRICE_OVERRIDE_USD.standard),
+  ],
+  "milan ottoman": [
+    ...standardPillowsAndCover(COVER_PRICE_OVERRIDE_USD.standard),
+  ],
+  "t table": coverOnly(COVER_PRICE_OVERRIDE_USD.standard),
+  "fly table": coverOnly(COVER_PRICE_OVERRIDE_USD.standard),
+  "cube ottoman": [],
+};
+
+export function normalizeOnlineProductFamilyKey(
+  familyKey: string | null | undefined,
+): string {
+  return String(familyKey ?? "")
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, " ");
+}
+
+/** Look up canonical Phase A2 assignments for an Online Product family key. */
+export function canonicalTopAddonAssignmentsForFamily(
+  familyKey: string | null | undefined,
+): AssignedAddonEntry[] | null {
+  const key = normalizeOnlineProductFamilyKey(familyKey);
+  if (!key) return null;
+  const direct = ONLINE_PRODUCT_TOP_ADDON_ASSIGNMENTS[key];
+  if (direct) return direct.map((e) => ({ ...e }));
+  // Ocean Club Chair catalog card alias → With Metal Arm PDP key.
+  if (key === "ocean club chair" || key.startsWith("ocean club chair ")) {
+    const ocean = ONLINE_PRODUCT_TOP_ADDON_ASSIGNMENTS["ocean club chair with metal arm"];
+    return ocean ? ocean.map((e) => ({ ...e })) : null;
+  }
+  return null;
+}
+
+/**
+ * Merge Hub listing assignments with the Online Product migration matrix.
+ * Matrix is SSOT for covered families (QDR always stripped). Unlisted families
+ * keep existing assignments after normalize (still QDR-free).
+ */
+export function applyTopAddonMigrationAssignments(
+  existing: readonly AssignedAddonEntry[] | null | undefined,
+  familyKey: string | null | undefined,
+): AssignedAddonEntry[] {
+  const canonical = canonicalTopAddonAssignmentsForFamily(familyKey);
+  if (canonical) {
+    return normalizeAssignedAddonEntries(canonical);
+  }
+  return normalizeAssignedAddonEntries(existing);
+}
+
+/** True when every resolved add-on exposes a finite upfront dollar delta. */
+export function storefrontAddonsHaveUpfrontPrices(
+  addons: readonly ResolvedStorefrontAddon[],
+): boolean {
+  return addons.every((a) => {
+    const unit = Number(a.unitPrice);
+    const delta = Number(a.priceDelta);
+    return Number.isFinite(unit) && unit >= 0 && Number.isFinite(delta) && delta >= 0;
+  });
+}
+
+/** Operator / plugin label with always-visible `+$X.XX` (or `/ arm`). */
+export function formatUpfrontAddonPriceLabel(
+  unitPrice: number,
+  pricingMode: StorefrontAddonPricingMode = "flat",
+): string {
+  return formatAddonPriceLabel(unitPrice, pricingMode);
 }

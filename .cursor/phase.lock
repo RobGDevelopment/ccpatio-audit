@@ -1,23 +1,24 @@
 {
-  "phase_id": "singleton-axis-prune-and-repull",
-  "intent": "Phase A1: prune leftover single-option Select Size attributes/dropdowns on Hub pull and surgical Hub→Woo sync for the 7 singleton-size Online Products, while keeping multi-option Size and 2-option Facing/Configuration axes (count >= 2) intact. No mutation-mode flips, no drizzle-kit push, /backoffice stays QBO read-only.",
+  "phase_id": "top-addon-migration-to-hub-json",
+  "intent": "Phase A2: consolidate legacy top add-on checkboxes (Dekton Sidearm, Ironwood, Arms, Casters, Fly Tables, Umbrella Holder) and Optional Add-Ons (pillows + per-product cover $170/$185/$235/$375) into Hub _ccpatio_addons_json with always-visible upfront prices; enforce exclusive=1; strip ADD-QDR-COR; align Bravada Club Chair canonical assignment; keep line-specs dual-read. No mutation-mode flips, no drizzle-kit push, /backoffice stays QBO read-only.",
   "mode": "edit",
   "base_ref": "HEAD",
   "override_blast_cap": true,
-  "expected_blast_radius": 10,
-  "target_test": "npx vitest run tests/singleton-axis-prune-and-repull.test.ts tests/portal-addons-pillows-and-size-only-dropdowns.test.ts && npx tsc --noEmit && npm run qa:lifecycle",
+  "expected_blast_radius": 11,
+  "target_test": "npx vitest run tests/top-addon-migration-to-hub-json.test.ts tests/addon-exclusive-fee-lines-penny-ops.test.ts && npx tsc --noEmit && npm run qa:lifecycle",
   "allowed_files": [
     ".cursor/phase.lock",
     ".cursor/aar.json",
     "BUILD_PLAN.md",
     "PROJECT_STATE.md",
-    "src/server/shipping/woo-shipping-plugin-zip.ts",
-    "src/server/woocommerce/woo-catalog-sync.ts",
+    "src/server/ecommerce/storefront-addons.ts",
     "src/server/ecommerce/woo-pull-feed.ts",
-    "src/server/ecommerce/website-families.ts",
-    "tests/portal-addons-pillows-and-size-only-dropdowns.test.ts",
-    "tests/singleton-axis-prune-and-repull.test.ts"
+    "src/server/woocommerce/woo-catalog-sync.ts",
+    "src/server/shipping/woo-shipping-plugin-zip.ts",
+    "src/server/woocommerce/line-specs.ts",
+    "tests/addon-exclusive-fee-lines-penny-ops.test.ts",
+    "tests/top-addon-migration-to-hub-json.test.ts"
   ],
   "status": "complete",
-  "notes": "Phase A1 certified. Singleton Select Size pruned on surgical sync + WP pull (always set_attributes + clear suppressed taxonomy terms). Multi-option Size and 2-option Facing/Configuration preserved. tsc + A1 vitest (20) + qa:lifecycle exit 0. Next lock: top-addon-migration-to-hub-json (A2)."
+  "notes": "Phase A2 certified. Online Product matrix → Hub _ccpatio_addons_json with upfront prices; exclusive=1 on pull+surgical sync; QDR stripped; Club Chair 2-item canonical; line-specs dual-read. tsc + A2 vitest (23) + qa:lifecycle exit 0. Next lock: conditional-dekton-and-surface-profile-enforcement (A3)."
 }

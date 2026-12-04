@@ -82,6 +82,59 @@ describe("addon-exclusive-fee-lines-penny-ops · ACF vs Hub-native dedupe", () =
     );
     expect(specs[0]!.addons.map((a) => a.sku)).toEqual(["FIN-ESY-MIS-ADDIRONWOOD"]);
   });
+
+  it("ingress dual-read keeps Ironwood / Casters / Fly / Sidearm Hub-native when both channels present", () => {
+    const { specs } = extractWooLineSpecs(
+      wooOrder({
+        line_items: [
+          wooLine({
+            meta_data: [
+              { key: "ironwood", value: "1" },
+              { key: "casters", value: "1" },
+              { key: "fly_tables", value: "1" },
+              { key: "dekton_sidearm", value: "1" },
+              {
+                key: "_ccpatio_addons_selected_json",
+                value: [
+                  {
+                    addonSku: "FIN-ESY-MIS-ADDIRONWOOD",
+                    qty: 2,
+                    unitPriceDelta: 100,
+                    label: "Ironwood Accents",
+                  },
+                  {
+                    addonSku: "FIN-ESY-CHS",
+                    qty: 1,
+                    unitPriceDelta: 200,
+                    label: "Casters (Wheels)",
+                  },
+                  {
+                    addonSku: "FIN-OCN-TAB-34X12",
+                    qty: 1,
+                    unitPriceDelta: 500,
+                    label: "Fly Table",
+                  },
+                  {
+                    addonSku: "FIN-ESY-MIS-DKT-SIDEARM",
+                    qty: 1,
+                    unitPriceDelta: 300,
+                    label: "Dekton Sidearm",
+                  },
+                ],
+              },
+            ],
+          }),
+        ],
+      }),
+    );
+    expect(specs[0]!.addons.map((a) => a.sku)).toEqual([
+      "FIN-ESY-MIS-ADDIRONWOOD",
+      "FIN-ESY-CHS",
+      "FIN-OCN-TAB-34X12",
+      "FIN-ESY-MIS-DKT-SIDEARM",
+    ]);
+    expect(specs[0]!.addons.every((a) => a.fromStorefrontAddonsJson === true)).toBe(true);
+  });
 });
 
 describe("addon-exclusive-fee-lines-penny-ops · fee_lines penny math", () => {

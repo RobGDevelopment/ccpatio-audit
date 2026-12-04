@@ -1,26 +1,27 @@
 {
-  "phase_id": "singleton-axis-prune-and-repull",
+  "phase_id": "top-addon-migration-to-hub-json",
   "base_ref": "HEAD",
-  "blast_radius": 9,
+  "blast_radius": 10,
   "counts": {
-    "files": 9,
-    "tracked": 8,
+    "files": 10,
+    "tracked": 9,
     "untracked": 1,
-    "insertions": 167,
-    "deletions": 60
+    "insertions": 0,
+    "deletions": 0
   },
   "files": [
     { "status": "M", "path": ".cursor/phase.lock", "insertions": 0, "deletions": 0 },
     { "status": "M", "path": ".cursor/aar.json", "insertions": 0, "deletions": 0 },
     { "status": "M", "path": "BUILD_PLAN.md", "insertions": 0, "deletions": 0 },
     { "status": "M", "path": "PROJECT_STATE.md", "insertions": 0, "deletions": 0 },
-    { "status": "M", "path": "src/server/ecommerce/website-families.ts", "insertions": 0, "deletions": 0 },
+    { "status": "M", "path": "src/server/ecommerce/storefront-addons.ts", "insertions": 0, "deletions": 0 },
     { "status": "M", "path": "src/server/ecommerce/woo-pull-feed.ts", "insertions": 0, "deletions": 0 },
     { "status": "M", "path": "src/server/shipping/woo-shipping-plugin-zip.ts", "insertions": 0, "deletions": 0 },
+    { "status": "M", "path": "src/server/woocommerce/line-specs.ts", "insertions": 0, "deletions": 0 },
     { "status": "M", "path": "src/server/woocommerce/woo-catalog-sync.ts", "insertions": 0, "deletions": 0 },
-    { "status": "M", "path": "tests/portal-addons-pillows-and-size-only-dropdowns.test.ts", "insertions": 0, "deletions": 0 },
-    { "status": "??", "path": "tests/singleton-axis-prune-and-repull.test.ts", "insertions": 0, "deletions": 0 }
+    { "status": "M", "path": "tests/addon-exclusive-fee-lines-penny-ops.test.ts", "insertions": 0, "deletions": 0 },
+    { "status": "??", "path": "tests/top-addon-migration-to-hub-json.test.ts", "insertions": 0, "deletions": 0 }
   ],
   "status": "complete",
-  "notes": "A1 singleton Select Size prune on Hub surgical sync + WP pull. tsc 0 · vitest 20/20 · qa:lifecycle 0 (phase0-unit 572 · e2e 71 passed / 26 skipped). Ready for A2 lock."
+  "notes": "A2 Hub _ccpatio_addons_json consolidation. tsc 0 · vitest 23/23 · qa:lifecycle 0 (phase0-unit 572 · e2e 73 passed / 24 skipped). Ready for A3 lock."
 }
