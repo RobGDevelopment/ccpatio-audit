@@ -53,6 +53,14 @@ import {
   resolveHubWooChildVariationContext,
 } from "@/server/ecommerce/hub-woo-child-variation-pure";
 import {
+  buildHubWooAccordionComparison,
+  buildHubWooBuyerOptionsComparison,
+  parseWooBuyerOptionMeta,
+  type HubWooAccordionComparison,
+  type HubWooBuyerOptionsComparison,
+} from "@/server/ecommerce/hub-woo-buyer-options-and-accordions-pure";
+import type { AssignedAddonEntry } from "@/server/ecommerce/storefront-addons";
+import {
   hubVisibilityParityLabel,
   hubWooStatusEquivalent,
 } from "@/lib/woo-hub-status-parity";
@@ -113,6 +121,8 @@ export type WooProductSnapshot = {
   acfMetaSummary?: string | null;
   productType?: string | null;
   variations?: WooVariationSnapshot[];
+  /** Parsed buyer-option meta for Hub vs Woo option/accordion panels. */
+  buyerOptionMeta?: ReturnType<typeof parseWooBuyerOptionMeta> | null;
 };
 
 export type HubRowSnapshot = {
@@ -146,6 +156,8 @@ export type HubRowSnapshot = {
   diameterIn?: number | null;
   /** sku_mappings.attributes — size-family membership overrides. */
   attributes?: Record<string, unknown> | null;
+  /** ecommerce_listings.assigned_addons — Hub optional extras for buyer-options panel. */
+  assignedAddons?: AssignedAddonEntry[] | null;
 };
 
 export type WooHubRowDiscrepancy = {
@@ -175,6 +187,10 @@ export type WooHubRowDiscrepancy = {
   liveWriteActive: boolean;
   /** Plain-English Apply Choices confirmation when live writes are on (else null). */
   liveSyncConfirmMessage: string | null;
+  /** Buyer selection options (frames / fabric / pillows / add-ons) for the modal. */
+  buyerOptions: HubWooBuyerOptionsComparison;
+  /** Bottom product-page expandable sections for the modal. */
+  accordionSections: HubWooAccordionComparison;
 };
 
 const FIELD_LABELS: Record<WooHubDiffField, string> = {
@@ -693,6 +709,22 @@ export function computeWooHubRowDiffs(input: {
       childCtx.isFacingChild,
   });
 
+  const buyerOptionsInput = {
+    globalSku: hub.globalSku,
+    productName: hub.productName,
+    storefrontDisplayTitle: hub.storefrontDisplayTitle,
+    attributes: hub.attributes ?? null,
+    assignedAddons: hub.assignedAddons ?? null,
+    woo: woo
+      ? {
+          ...(woo.buyerOptionMeta ?? {}),
+          attributesSummary: woo.attributesSummary ?? null,
+        }
+      : null,
+  };
+  const buyerOptions = buildHubWooBuyerOptionsComparison(buyerOptionsInput);
+  const accordionSections = buildHubWooAccordionComparison(buyerOptionsInput);
+
   return {
     globalSku: hub.globalSku,
     woo,
@@ -720,6 +752,8 @@ export function computeWooHubRowDiffs(input: {
       parentAnchorSku: childCtx.parentAnchorSku,
       liveWrite: liveWriteActive,
     }),
+    buyerOptions,
+    accordionSections,
   };
 }
 
@@ -921,6 +955,7 @@ function parseWooProductRow(raw: Record<string, unknown>): WooProductSnapshot {
     acfMetaSummary: summarizeAcfMeta(meta),
     productType: normText(raw.type),
     variations: [],
+    buyerOptionMeta: parseWooBuyerOptionMeta(meta),
   };
 }
 
@@ -1084,6 +1119,7 @@ export async function loadHubRowSnapshot(
       collectionLabel: ecommerce_listings.collection_label,
       drawingSection: ecommerce_listings.drawing_section,
       operatorLockedFields: ecommerce_listings.operator_locked_fields,
+      assignedAddons: ecommerce_listings.assigned_addons,
       imageUrl: finished_goods_catalog.image_url,
       isWebVisible: finished_goods_catalog.is_web_visible,
       overallWidthIn: finished_goods_catalog.overall_width_in,
@@ -1142,6 +1178,9 @@ export async function loadHubRowSnapshot(
     netWeightLbs: normPrice(row.netWeightLbs),
     diameterIn: normPrice(row.diameterIn),
     attributes: (row.attributes as Record<string, unknown> | null) ?? null,
+    assignedAddons: Array.isArray(row.assignedAddons)
+      ? (row.assignedAddons as AssignedAddonEntry[])
+      : [],
   };
 }
 

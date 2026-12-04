@@ -80,10 +80,11 @@ export function parentOwnedSlugNotice(parentAnchorSku: string | null): string {
 export function formatHubWooMediaFileDisplay(
   url: string | number | null | undefined,
   kind: "phone_ar" | "preview_3d",
+  side: "hub" | "woo" = "hub",
 ): string {
-  if (url == null || url === "") return "—";
+  if (url == null || url === "") return "Not staged";
   const raw = String(url).trim();
-  if (!raw || raw === "—") return "—";
+  if (!raw || raw === "—" || /^not staged$/i.test(raw)) return "Not staged";
 
   let filename = raw;
   try {
@@ -104,14 +105,18 @@ export function formatHubWooMediaFileDisplay(
   const cleanName = filename
     .replace(/\.(usdz|glb|gltf|zip|bin)(\?.*)?$/i, "")
     .replace(/[_+]+/g, " ")
+    .replace(/\s+/g, " ")
     .trim();
 
-  const label =
-    kind === "phone_ar"
-      ? "Phone AR file staged in Hub Studio"
-      : "3D preview file staged in Hub Studio";
+  const status =
+    side === "woo"
+      ? "Staged on website (Ready)"
+      : "Staged in Hub Studio (Ready)";
+  const assetLabel =
+    kind === "phone_ar" ? "Phone AR preview" : "3D preview";
 
-  return cleanName ? `${label} · ${cleanName}` : label;
+  if (!cleanName) return `${status} · ${assetLabel}`;
+  return `${status} · ${assetLabel}: ${cleanName}`;
 }
 
 /** True when a string looks like a raw storage / CDN media URL. */

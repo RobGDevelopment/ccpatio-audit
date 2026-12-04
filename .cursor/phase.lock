@@ -1,27 +1,23 @@
 {
-  "phase_id": "storefront-qa-corrective-wave1",
-  "intent": "Hotfix: shipping ZIP download fails when WOO_SHIPPING_QUOTE_SECRET unset — shared resolveWooShippingQuoteSecret (explicit env or server-derived HMAC, never webhook secret) for ZIP bake + POST /api/shipping/quote + Sync & Health readiness. No ledger/MTO WIP.",
+  "phase_id": "hub-woo-buyer-options-accordion-modal",
+  "intent": "Hub vs Woo modal: hide raw storage URLs with plain-English file status; surface buyer selection options (frames/fabric/pillows/add-ons) and bottom accordion sections (Product Details, Care, Frames, Fabrics, Dekton) in plain English. No ledger/MTO WIP; no mode flips.",
   "mode": "edit",
   "base_ref": "HEAD",
   "override_blast_cap": true,
-  "expected_blast_radius": 20,
-  "target_test": "npx tsc --noEmit && npx vitest run tests/plugin-zip-regen-and-staging-pull-gate.test.ts tests/shipping-plugin-will-call-and-hub-assurance.test.ts && npm run qa:lifecycle",
+  "expected_blast_radius": 12,
+  "target_test": "npx tsc --noEmit && npx vitest run tests/hub-woo-child-slug-and-ar-display.test.ts tests/hub-woo-buyer-options-and-accordions.test.ts tests/hub-woo-smart-guidance-subtitle-sync.test.ts tests/embed-copy-guard.test.ts && npm run qa:lifecycle",
   "allowed_files": [
     ".cursor/phase.lock",
     ".cursor/aar.json",
     "BUILD_PLAN.md",
     "PROJECT_STATE.md",
-    "src/server/shipping/woo-checkout-quote.ts",
-    "src/server/shipping/woo-shipping-plugin-zip.ts",
-    "src/app/api/partner/primeview-handoff/shipping-plugin/route.ts",
-    "src/app/api/admin/shipping-plugin/route.ts",
-    "src/server/ecommerce/fedex-ltl-connection-status.ts",
-    "src/server/ecommerce/fedex-ltl-quote-probe.ts",
-    "tests/plugin-zip-regen-and-staging-pull-gate.test.ts",
-    "tests/shipping-plugin-will-call-and-hub-assurance.test.ts",
-    "tests/storefront-qa-corrective-wave1.test.ts",
-    "tests/stack-live-connection-status-pills.test.ts"
+    "src/server/ecommerce/hub-woo-child-variation-pure.ts",
+    "src/server/ecommerce/hub-woo-buyer-options-and-accordions-pure.ts",
+    "src/server/ecommerce/woo-row-discrepancy.ts",
+    "src/app/embed/admin/master-catalog/ecommerce/Phase1PortalViews.tsx",
+    "tests/hub-woo-child-slug-and-ar-display.test.ts",
+    "tests/hub-woo-buyer-options-and-accordions.test.ts"
   ],
   "status": "complete_local",
-  "notes": "Shipping ZIP secret hotfix PASS_LOCAL 2026-12-04: tsc + 44 targeted vitest + qa:lifecycle exit 0. Do not touch MTO/QBO/Clover ledger dirty paths. Do not flip DOWNSTREAM_MUTATIONS / *_LEDGER_MODE."
+  "notes": "PASS_LOCAL 2026-12-04: tsc + 37 targeted vitest + qa:lifecycle exit 0 (unit 572 + e2e 69 passed / 28 skipped). Do not touch MTO/QBO/Clover ledger dirty paths. Do not flip DOWNSTREAM_MUTATIONS / *_LEDGER_MODE."
 }

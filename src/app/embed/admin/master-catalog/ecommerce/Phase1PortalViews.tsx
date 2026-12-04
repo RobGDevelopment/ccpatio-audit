@@ -68,15 +68,16 @@ import {
 function formatDiffValueFull(
   v: string | number | null,
   field?: WooHubDiffField,
+  side: "hub" | "woo" = "hub",
 ): string {
-  if (v == null || v === "") return "—";
-  if (typeof v === "number") return `$${v.toFixed(2)}`;
   if (field === "model_3d_usdz_url") {
-    return formatHubWooMediaFileDisplay(v, "phone_ar");
+    return formatHubWooMediaFileDisplay(v, "phone_ar", side);
   }
   if (field === "model_3d_glb_url") {
-    return formatHubWooMediaFileDisplay(v, "preview_3d");
+    return formatHubWooMediaFileDisplay(v, "preview_3d", side);
   }
+  if (v == null || v === "") return "—";
+  if (typeof v === "number") return `$${v.toFixed(2)}`;
   return String(v);
 }
 
@@ -243,6 +244,8 @@ export function HubWooRowSyncControls({
         (f.field === "dimensions_summary" &&
           (f.hubValue != null || f.wooValue != null)) ||
         (f.field === "acf_meta_summary" && f.wooValue != null) ||
+        ((f.field === "model_3d_glb_url" || f.field === "model_3d_usdz_url") &&
+          (f.hubValue != null || f.wooValue != null)) ||
         (isImageDiffField(f.field) &&
           (f.hubValue != null || f.wooValue != null)),
     ) ?? [];
@@ -519,6 +522,110 @@ export function HubWooRowSyncControls({
                     </div>
                   ) : null}
 
+                  {(discrepancy.buyerOptions?.sections?.length ?? 0) > 0 ? (
+                    <div
+                      data-testid={`hub-woo-buyer-options-${globalSku}`}
+                      className="rounded-xl border border-slate-200 bg-white p-3"
+                    >
+                      <div className="mb-2">
+                        <span className="text-[13px] font-bold text-slate-900">
+                          Buyer selection options
+                        </span>
+                        <p className="mt-1 text-[11px] text-slate-600">
+                          Frame colors, fabric / pillow choices, and optional
+                          add-ons shoppers can pick on the product page.
+                        </p>
+                      </div>
+                      <ul className="space-y-2">
+                        {discrepancy.buyerOptions.sections.map((section) => (
+                          <li
+                            key={section.title}
+                            data-testid={`hub-woo-buyer-option-${globalSku}`}
+                            data-section={section.title}
+                            className={`rounded-lg border px-2.5 py-2 ${
+                              section.differs
+                                ? "border-rose-200 bg-rose-50/40"
+                                : "border-slate-100 bg-slate-50/80"
+                            }`}
+                          >
+                            <div className="mb-1 flex flex-wrap items-center gap-2">
+                              <span className="text-[12px] font-semibold text-slate-900">
+                                {section.title}
+                              </span>
+                              <span className="rounded-full border border-emerald-300 bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-900">
+                                {section.recommendation}
+                              </span>
+                            </div>
+                            <p className="mb-2 text-[11px] text-slate-700">
+                              {section.whyRecommended}
+                            </p>
+                            <div className="grid gap-2 md:grid-cols-2">
+                              <pre className="whitespace-pre-wrap break-words rounded border border-slate-200 bg-white p-2 text-[11px] text-slate-800">
+                                Hub: {section.hubValue}
+                              </pre>
+                              <pre className="whitespace-pre-wrap break-words rounded border border-slate-200 bg-white p-2 text-[11px] text-slate-800">
+                                Website: {section.wooValue}
+                              </pre>
+                            </div>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  ) : null}
+
+                  {(discrepancy.accordionSections?.sections?.length ?? 0) > 0 ? (
+                    <div
+                      data-testid={`hub-woo-accordions-${globalSku}`}
+                      className="rounded-xl border border-slate-200 bg-white p-3"
+                    >
+                      <div className="mb-2">
+                        <span className="text-[13px] font-bold text-slate-900">
+                          Bottom expandable sections
+                        </span>
+                        <p className="mt-1 text-[11px] text-slate-600">
+                          The same expandable info blocks shoppers open at the
+                          bottom of the product page.
+                        </p>
+                      </div>
+                      <ul className="space-y-2">
+                        {discrepancy.accordionSections.sections.map((section) => (
+                          <details
+                            key={section.title}
+                            data-testid={`hub-woo-accordion-${globalSku}`}
+                            data-section={section.title}
+                            className={`rounded-lg border px-2.5 py-2 ${
+                              section.differs
+                                ? "border-rose-200 bg-rose-50/40"
+                                : "border-slate-100 bg-slate-50/80"
+                            }`}
+                          >
+                            <summary className="cursor-pointer list-none">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="text-[12px] font-semibold text-slate-900">
+                                  {section.title}
+                                </span>
+                                <span className="rounded-full border border-emerald-300 bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-900">
+                                  {section.recommendation}
+                                </span>
+                              </div>
+                            </summary>
+                            <p className="mt-2 text-[11px] text-slate-700">
+                              {section.whyRecommended}
+                            </p>
+                            <div className="mt-2 grid gap-2 md:grid-cols-2">
+                              <pre className="whitespace-pre-wrap break-words rounded border border-slate-200 bg-white p-2 text-[11px] text-slate-800">
+                                Hub: {section.hubValue}
+                              </pre>
+                              <pre className="whitespace-pre-wrap break-words rounded border border-slate-200 bg-white p-2 text-[11px] text-slate-800">
+                                Website: {section.wooValue}
+                              </pre>
+                            </div>
+                          </details>
+                        ))}
+                      </ul>
+                    </div>
+                  ) : null}
+
                   <ul className="space-y-3">
                     {visibleFields.map((f) => {
                       const choice = choices[f.field] ?? "keep_hub";
@@ -608,7 +715,7 @@ export function HubWooRowSyncControls({
                                   className="max-h-64 overflow-auto whitespace-pre-wrap break-words font-mono text-[12px] leading-relaxed text-slate-800"
                                   data-testid={`hub-woo-hub-value-${globalSku}-${f.field}`}
                                 >
-                                  {formatDiffValueFull(f.hubValue, f.field)}
+                                  {formatDiffValueFull(f.hubValue, f.field, "hub")}
                                 </pre>
                               )}
                             </div>
@@ -628,7 +735,7 @@ export function HubWooRowSyncControls({
                                   className="max-h-64 overflow-auto whitespace-pre-wrap break-words font-mono text-[12px] leading-relaxed text-slate-800"
                                   data-testid={`hub-woo-woo-value-${globalSku}-${f.field}`}
                                 >
-                                  {formatDiffValueFull(f.wooValue, f.field)}
+                                  {formatDiffValueFull(f.wooValue, f.field, "woo")}
                                 </pre>
                               )}
                             </div>

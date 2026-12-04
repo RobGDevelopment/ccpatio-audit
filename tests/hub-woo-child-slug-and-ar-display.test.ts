@@ -188,8 +188,9 @@ describe("hub-woo-child-slug-and-ar-display", () => {
       const raw =
         "https://xyz.supabase.co/storage/v1/object/public/media/bravada-corner-chaise-ar.usdz";
       expect(looksLikeRawMediaStorageUrl(raw)).toBe(true);
-      const display = formatHubWooMediaFileDisplay(raw, "phone_ar");
-      expect(display).toMatch(/^Phone AR file staged in Hub Studio/);
+      const display = formatHubWooMediaFileDisplay(raw, "phone_ar", "hub");
+      expect(display).toMatch(/^Staged in Hub Studio \(Ready\)/);
+      expect(display).toContain("Phone AR preview");
       expect(display).toContain("bravada-corner-chaise-ar");
       expect(display.toLowerCase()).not.toContain("usdz");
       expect(display).not.toContain("https://");
@@ -199,10 +200,17 @@ describe("hub-woo-child-slug-and-ar-display", () => {
       const glb = formatHubWooMediaFileDisplay(
         "https://cdn.example.com/models/sofa-preview.glb",
         "preview_3d",
+        "hub",
       );
-      expect(glb).toMatch(/^3D preview file staged in Hub Studio/);
+      expect(glb).toMatch(/^Staged in Hub Studio \(Ready\)/);
+      expect(glb).toContain("3D preview");
       expect(glb.toLowerCase()).not.toContain("glb");
       expect(guidanceCopyContainsForbiddenJargon(glb)).toBeNull();
+
+      expect(formatHubWooMediaFileDisplay(null, "phone_ar")).toBe("Not staged");
+      expect(
+        formatHubWooMediaFileDisplay(raw, "phone_ar", "woo"),
+      ).toMatch(/^Staged on website \(Ready\)/);
     });
   });
 
