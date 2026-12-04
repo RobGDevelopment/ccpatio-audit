@@ -112,6 +112,18 @@ export type PartnerWooProbe = {
   checkedAt: string;
 };
 
+export type PartnerStorefrontLayoutHandoff = {
+  layoutId: import("@/server/ecommerce/storefront-layout-policy").StorefrontLayoutId;
+  label: string;
+  updatedAt: string;
+  updatedByEmail: string | null;
+  summary: string;
+  sectionOrder: string[];
+  alwaysVisible: string[];
+  movesIntoStepsOrTabs: string[];
+  notesForPrimeView: string[];
+};
+
 export type PartnerHandoffSsot = {
   generatedAtUtc: string;
   generatedAtMst: string;
@@ -130,6 +142,8 @@ export type PartnerHandoffSsot = {
   wooProbe: PartnerWooProbe;
   finishesError: string | null;
   productsError: string | null;
+  /** Phase A6: chosen storefront layout + plain-English build notes for Yardi & John. */
+  storefrontLayout: PartnerStorefrontLayoutHandoff;
 };
 
 const APF_SLOT: Record<EcommerceFinishFamily, PartnerFinishView["apfSlotKey"]> = {
@@ -448,12 +462,34 @@ export function buildPartnerWooDiagnostic(probe: PartnerWooProbe): string {
   });
 }
 
+export async function buildPartnerStorefrontLayoutHandoff(): Promise<PartnerStorefrontLayoutHandoff> {
+  const {
+    buildPrimeViewLayoutDirectives,
+    loadStorefrontLayoutPolicy,
+    storefrontLayoutLabel,
+  } = await import("@/server/ecommerce/storefront-layout-policy");
+  const policy = await loadStorefrontLayoutPolicy();
+  const directive = buildPrimeViewLayoutDirectives(policy.layoutId);
+  return {
+    layoutId: policy.layoutId,
+    label: storefrontLayoutLabel(policy.layoutId),
+    updatedAt: policy.updatedAt,
+    updatedByEmail: policy.updatedByEmail,
+    summary: directive.summary,
+    sectionOrder: [...directive.sectionOrder],
+    alwaysVisible: [...directive.alwaysVisible],
+    movesIntoStepsOrTabs: [...directive.movesIntoStepsOrTabs],
+    notesForPrimeView: [...directive.notesForPrimeView],
+  };
+}
+
 export async function loadPartnerHandoffSsot(): Promise<PartnerHandoffSsot> {
-  const [finishRes, productRes, wooProbe, bundle] = await Promise.all([
+  const [finishRes, productRes, wooProbe, bundle, storefrontLayout] = await Promise.all([
     loadCertifiedPartnerFinishes(),
     loadCertifiedPartnerProducts(),
     probePartnerWooStaging(),
     generateLiveHandoffBundle().catch(() => null),
+    buildPartnerStorefrontLayoutHandoff(),
   ]);
 
   const powderNames = finishRes.finishes
@@ -498,6 +534,7 @@ export async function loadPartnerHandoffSsot(): Promise<PartnerHandoffSsot> {
     wooProbe,
     finishesError: finishRes.error,
     productsError: productRes.error,
+    storefrontLayout,
   };
 }
 

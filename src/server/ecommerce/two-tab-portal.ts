@@ -322,6 +322,7 @@ export type PortalTab =
   | "products"
   | "finishes"
   | "needs_review"
+  | "layout_preview"
   | "intake"
   | "swatches_media"
   | "sync"
@@ -353,6 +354,11 @@ export function portalSubTabsForWorkspace(
           id: "needs_review",
           label: "Needs Review",
           testId: "portal-tab-needs-review",
+        },
+        {
+          id: "layout_preview",
+          label: "Layout Preview",
+          testId: "portal-tab-layout-preview",
         },
       ];
     case "studio3d":

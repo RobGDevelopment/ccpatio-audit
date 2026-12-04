@@ -1098,3 +1098,93 @@ export async function clearProductPrimaryImageAction(input: {
     };
   }
 }
+
+export async function getStorefrontLayoutPolicyAction(
+  embedToken?: string | null,
+): Promise<
+  | {
+      ok: true;
+      policy: import("@/server/ecommerce/storefront-layout-policy").StorefrontLayoutPolicy;
+    }
+  | { ok: false; error: string }
+> {
+  const session = await resolvePortalSession(embedToken);
+  if (!session) return { ok: false, error: "Unauthorized embed session." };
+  const { loadStorefrontLayoutPolicy } = await import(
+    "@/server/ecommerce/storefront-layout-policy"
+  );
+  const policy = await loadStorefrontLayoutPolicy();
+  return { ok: true, policy };
+}
+
+/** Client-safe preview bundle — keeps DB policy module off the browser graph. */
+export async function getStorefrontLayoutPreviewBundleAction(
+  embedToken?: string | null,
+): Promise<
+  | {
+      ok: true;
+      policy: import("@/server/ecommerce/storefront-layout-policy").StorefrontLayoutPolicy;
+      guidance: readonly import("@/server/ecommerce/storefront-layout-policy").StorefrontLayoutGuidance[];
+      consequenceWarning: string;
+      products: import("@/server/ecommerce/storefront-layout-policy").LayoutPreviewProductDescriptor[];
+    }
+  | { ok: false; error: string }
+> {
+  const session = await resolvePortalSession(embedToken);
+  if (!session) return { ok: false, error: "Unauthorized embed session." };
+  const {
+    STOREFRONT_LAYOUT_CONSEQUENCE_WARNING,
+    STOREFRONT_LAYOUT_GUIDANCE,
+    buildAllLayoutPreviewDescriptors,
+    loadStorefrontLayoutPolicy,
+  } = await import("@/server/ecommerce/storefront-layout-policy");
+  const policy = await loadStorefrontLayoutPolicy();
+  return {
+    ok: true,
+    policy,
+    guidance: STOREFRONT_LAYOUT_GUIDANCE,
+    consequenceWarning: STOREFRONT_LAYOUT_CONSEQUENCE_WARNING,
+    products: buildAllLayoutPreviewDescriptors(),
+  };
+}
+
+export async function setStorefrontLayoutPolicyAction(input: {
+  layoutId: import("@/server/ecommerce/storefront-layout-policy").StorefrontLayoutId;
+  embedToken?: string | null;
+}): Promise<
+  | {
+      ok: true;
+      policy: import("@/server/ecommerce/storefront-layout-policy").StorefrontLayoutPolicy;
+    }
+  | { ok: false; error: string }
+> {
+  const session = await resolvePortalSession(input.embedToken);
+  if (!session) return { ok: false, error: "Unauthorized embed session." };
+  if (isPartnerSession(session)) {
+    return {
+      ok: false,
+      error: "Only CC Patio internal operators can change the storefront layout.",
+    };
+  }
+  const {
+    isStorefrontLayoutId,
+    saveStorefrontLayoutPolicy,
+  } = await import("@/server/ecommerce/storefront-layout-policy");
+  if (!isStorefrontLayoutId(input.layoutId)) {
+    return { ok: false, error: "Choose Clean Stacked Sections, Step-by-Step Guided Flow, or Split / Tabbed Showroom View." };
+  }
+  try {
+    const { after } = await saveStorefrontLayoutPolicy({
+      layoutId: input.layoutId,
+      updatedByEmail: session.email,
+    });
+    revalidatePath("/embed/admin/master-catalog");
+    revalidatePath("/partner/primeview-handoff");
+    return { ok: true, policy: after };
+  } catch (error: unknown) {
+    return {
+      ok: false,
+      error: sanitizePortalActionError(error, "Failed to save storefront layout"),
+    };
+  }
+}

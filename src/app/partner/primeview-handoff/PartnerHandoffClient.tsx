@@ -30,6 +30,7 @@ import {
 import type {
   PartnerFinishView,
   PartnerProductView,
+  PartnerStorefrontLayoutHandoff,
   PartnerWooProbe,
 } from "@/server/ecommerce/primeview-handoff-ssot";
 import {
@@ -78,6 +79,7 @@ type Props = {
   initialWooProbe: PartnerWooProbe;
   finishesError?: string | null;
   productsError?: string | null;
+  storefrontLayout?: PartnerStorefrontLayoutHandoff | null;
 };
 
 type Artifact =
@@ -302,11 +304,11 @@ export default function PartnerHandoffClient(props: Props) {
                 CC Patio × PrimeView Certified Storefront Handoff Portal
               </h1>
               <p className="mt-2 max-w-3xl text-sm text-slate-700">
-                Read-only live SSOT for Yardi on{" "}
+                Read-only live catalog for Yardi &amp; John on{" "}
                 <span className="font-mono text-slate-700">
                   {wooProbe.host || "connected WooCommerce store"}
-                </span>.
-                Aluminum-Only · Locked Canonical SKUs · No Hub mutations.
+                </span>
+                . Aluminum-only · locked product codes · no Hub changes from this page.
               </p>
             </div>
             <div className="flex flex-col items-end gap-2">
@@ -326,6 +328,50 @@ export default function PartnerHandoffClient(props: Props) {
               </button>
             </div>
           </div>
+
+          {props.storefrontLayout ? (
+            <section
+              className="mt-5 rounded-xl border border-slate-300 bg-white p-4"
+              data-testid="partner-storefront-layout-handoff"
+            >
+              <p className="text-xs font-semibold uppercase tracking-wide text-slate-700">
+                Storefront layout for the PrimeView build
+              </p>
+              <h2 className="mt-1 text-lg font-semibold text-slate-900">
+                {props.storefrontLayout.label}
+              </h2>
+              <p className="mt-1 text-sm text-slate-700">{props.storefrontLayout.summary}</p>
+              <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                <div>
+                  <p className="text-[11px] font-semibold uppercase text-slate-600">Section order</p>
+                  <ol className="mt-1 list-decimal space-y-1 pl-4 text-xs text-slate-800">
+                    {props.storefrontLayout.sectionOrder.map((line) => (
+                      <li key={line}>{line}</li>
+                    ))}
+                  </ol>
+                </div>
+                <div>
+                  <p className="text-[11px] font-semibold uppercase text-slate-600">
+                    Build notes for Yardi &amp; John
+                  </p>
+                  <ul className="mt-1 list-disc space-y-1 pl-4 text-xs text-slate-800">
+                    {props.storefrontLayout.notesForPrimeView.map((line) => (
+                      <li key={line}>{line}</li>
+                    ))}
+                  </ul>
+                </div>
+              </div>
+              <p className="mt-3 text-[11px] text-slate-600">
+                Chosen layout: {props.storefrontLayout.label}
+                {props.storefrontLayout.updatedByEmail
+                  ? ` · Set by ${props.storefrontLayout.updatedByEmail}`
+                  : ""}
+                {props.storefrontLayout.updatedAt
+                  ? ` · ${new Date(props.storefrontLayout.updatedAt).toLocaleString()}`
+                  : ""}
+              </p>
+            </section>
+          ) : null}
 
           {/* Staging telemetry banner */}
           <div

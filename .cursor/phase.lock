@@ -1,27 +1,27 @@
 {
-  "phase_id": "plugin-zip-regen-and-staging-pull-gate",
-  "intent": "Phase A5: bump ccpatio-hub-shipping to v1.7.0 / buyer-options-ssot; verify generated ZIP contains Track A1–A4 hooks (under-title price__changing-text, singleton axis prune, exclusive upfront add-ons, conditional Dekton, interactive fabric); document staging ZIP install + Hub Pull & Sync operator steps. No mutation-mode flips, no drizzle-kit push, /backoffice stays QBO read-only.",
+  "phase_id": "storefront-experience-layout-selector",
+  "intent": "Phase A6: Hub Layout Preview for Bravada Club Chair + Daybed across stacked/guided/showroom; Desktop/Mobile interactive simulation; global storefront_layout_policy in vendor_credentials; pull-feed _ccpatio_storefront_layout; plain-English PrimeView directives. No schema migration, no mutation-mode flips, /backoffice stays QBO read-only.",
   "mode": "edit",
   "base_ref": "HEAD",
   "override_blast_cap": true,
   "expected_blast_radius": 14,
-  "target_test": "npx vitest run tests/plugin-zip-regen-and-staging-pull-gate.test.ts tests/shipping-plugin-will-call-and-hub-assurance.test.ts && npx tsc --noEmit && npm run qa:lifecycle",
+  "target_test": "npx vitest run tests/storefront-experience-layout-selector.test.ts && npx tsc --noEmit && npm run qa:lifecycle",
   "allowed_files": [
     ".cursor/phase.lock",
     ".cursor/aar.json",
     "BUILD_PLAN.md",
     "PROJECT_STATE.md",
-    "src/server/shipping/woo-shipping-plugin-zip.ts",
-    "src/components/shipping/ShippingTaxjarConsole.tsx",
+    "docs/plans/PHASE_A6_STOREFRONT_LAYOUT_SELECTOR.md",
+    "src/server/ecommerce/storefront-layout-policy.ts",
+    "src/app/embed/admin/master-catalog/ecommerce/StorefrontLayoutPreview.tsx",
+    "tests/storefront-experience-layout-selector.test.ts",
+    "src/server/ecommerce/two-tab-portal.ts",
     "src/app/embed/admin/master-catalog/ecommerce/EcommerceCertificationPortal.tsx",
-    "src/server/ecommerce/woo-store-provisioner.ts",
-    "tests/plugin-zip-regen-and-staging-pull-gate.test.ts",
-    "tests/shipping-plugin-will-call-and-hub-assurance.test.ts",
-    "tests/e2e/shipping-plugin-will-call-and-hub-assurance.spec.ts",
-    "tests/qbo-permanent-fix-zero-touch-katana-and-prelaunch-p0s.test.ts",
-    "tests/woo-chunked-variable-sync-and-zip-v13.test.ts",
-    "tests/strike-m1-5-qbo-diagnostics-and-families-ux.test.ts"
+    "src/app/embed/admin/master-catalog/ecommerce/actions.ts",
+    "src/server/ecommerce/woo-pull-feed.ts",
+    "src/server/ecommerce/primeview-handoff-ssot.ts",
+    "src/app/partner/primeview-handoff/PartnerHandoffClient.tsx"
   ],
   "status": "complete",
-  "notes": "Phase A5 certified. Plugin v1.7.0 / buyer-options-ssot; Track A1–A4 ZIP contracts proven; tsc + A5 vitest (16) + qa:lifecycle exit 0. Staging WP ZIP install + Hub Pull & Sync remain operator steps before PrimeView B1."
+  "notes": "Phase A6 certified. Layout Preview tab + global storefront_layout_policy; pull-feed _ccpatio_storefront_layout; plain-English PrimeView directives. tsc + A6 vitest (7) + qa:lifecycle exit 0. Theme bind remains B1; A5 staging ZIP install remains operator."
 }

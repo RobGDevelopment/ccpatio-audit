@@ -1,34 +1,34 @@
 {
-  "phase_id": "plugin-zip-regen-and-staging-pull-gate",
+  "phase_id": "storefront-experience-layout-selector",
   "base_ref": "HEAD",
   "blast_radius": 14,
   "counts": {
     "files": 14,
-    "tracked": 13,
-    "untracked": 1,
-    "insertions": 141,
-    "deletions": 91
+    "tracked": 11,
+    "untracked": 3,
+    "insertions": 0,
+    "deletions": 0
   },
   "files": [
-    { "status": "M", "path": ".cursor/phase.lock", "insertions": 15, "deletions": 12 },
-    { "status": "M", "path": ".cursor/aar.json", "insertions": 0, "deletions": 0 },
-    { "status": "M", "path": "BUILD_PLAN.md", "insertions": 29, "deletions": 21 },
-    { "status": "M", "path": "PROJECT_STATE.md", "insertions": 2, "deletions": 2 },
-    { "status": "M", "path": "src/server/shipping/woo-shipping-plugin-zip.ts", "insertions": 46, "deletions": 16 },
-    { "status": "M", "path": "src/components/shipping/ShippingTaxjarConsole.tsx", "insertions": 5, "deletions": 5 },
-    { "status": "M", "path": "src/app/embed/admin/master-catalog/ecommerce/EcommerceCertificationPortal.tsx", "insertions": 2, "deletions": 2 },
-    { "status": "M", "path": "src/server/ecommerce/woo-store-provisioner.ts", "insertions": 1, "deletions": 1 },
-    { "status": "A", "path": "tests/plugin-zip-regen-and-staging-pull-gate.test.ts", "insertions": 115, "deletions": 0 },
-    { "status": "M", "path": "tests/shipping-plugin-will-call-and-hub-assurance.test.ts", "insertions": 11, "deletions": 11 },
-    { "status": "M", "path": "tests/e2e/shipping-plugin-will-call-and-hub-assurance.spec.ts", "insertions": 8, "deletions": 8 },
-    { "status": "M", "path": "tests/qbo-permanent-fix-zero-touch-katana-and-prelaunch-p0s.test.ts", "insertions": 17, "deletions": 8 },
-    { "status": "M", "path": "tests/woo-chunked-variable-sync-and-zip-v13.test.ts", "insertions": 3, "deletions": 3 },
-    { "status": "M", "path": "tests/strike-m1-5-qbo-diagnostics-and-families-ux.test.ts", "insertions": 1, "deletions": 1 }
+    { "status": "M", "path": ".cursor/phase.lock" },
+    { "status": "M", "path": ".cursor/aar.json" },
+    { "status": "M", "path": "BUILD_PLAN.md" },
+    { "status": "M", "path": "PROJECT_STATE.md" },
+    { "status": "M", "path": "docs/plans/PHASE_A6_STOREFRONT_LAYOUT_SELECTOR.md" },
+    { "status": "A", "path": "src/server/ecommerce/storefront-layout-policy.ts" },
+    { "status": "A", "path": "src/app/embed/admin/master-catalog/ecommerce/StorefrontLayoutPreview.tsx" },
+    { "status": "A", "path": "tests/storefront-experience-layout-selector.test.ts" },
+    { "status": "M", "path": "src/server/ecommerce/two-tab-portal.ts" },
+    { "status": "M", "path": "src/app/embed/admin/master-catalog/ecommerce/EcommerceCertificationPortal.tsx" },
+    { "status": "M", "path": "src/app/embed/admin/master-catalog/ecommerce/actions.ts" },
+    { "status": "M", "path": "src/server/ecommerce/woo-pull-feed.ts" },
+    { "status": "M", "path": "src/server/ecommerce/primeview-handoff-ssot.ts" },
+    { "status": "M", "path": "src/app/partner/primeview-handoff/PartnerHandoffClient.tsx" }
   ],
   "verification": {
     "tsc": "exit 0",
-    "vitest_a5": "16 passed (9 A5 + 7 will-call)",
+    "vitest_a6": "7 passed",
     "qa_lifecycle": "exit 0"
   },
-  "notes": "Plugin v1.7.0 / buyer-options-ssot with Track A1–A4 ZIP contracts. Ready for staging ZIP install on ccpatiodesign2.primeview.com + Hub Pull & Sync, then PrimeView B1. No mutation-mode flips; showroom retirement historical notes remain v1.6.0."
+  "notes": "A6 Layout Preview certified. vendor_credentials storefront_layout_policy; no schema migration; no mode flips. Next: B1 binds Mia's layout. Operator: A5 v1.7.0 ZIP still on staging."
 }

@@ -22,6 +22,7 @@ export const WOO_PULL_FEED_HUB_SSOT_KEYS = [
   "_ccpatio_usdz_url",
   "_ccpatio_addons_json",
   "_ccpatio_addons_exclusive",
+  "_ccpatio_storefront_layout",
 ] as const;
 
 /**
@@ -74,6 +75,10 @@ import {
   ECOMMERCE_32_FINISHES,
   ECOMMERCE_32_FINISH_COUNT,
 } from "@/server/ecommerce/ecommerce-32-finish-roster";
+import {
+  loadStorefrontLayoutPolicy,
+  storefrontLayoutMetaValue,
+} from "@/server/ecommerce/storefront-layout-policy";
 import {
   buildFinishLabelSectionMeta,
   buildWebsiteFamilyCards,
@@ -166,6 +171,8 @@ export type WooPullFeedFamily = {
   _ccpatio_coastal_frame_note: "0" | "1";
   /** Phase A4: coastal copy when note is on. */
   _ccpatio_coastal_frame_note_text: string;
+  /** Phase A6: global storefront layout key for PrimeView / theme bind. */
+  _ccpatio_storefront_layout: "stacked" | "guided" | "showroom";
   storefrontAddons: ResolvedStorefrontAddon[];
   _ccpatio_addons_json: string;
   /** Hub-assigned add-ons only — WP must not merge global/unassigned add-ons. */
@@ -567,6 +574,10 @@ export async function buildWooPullFeedBundle(
   };
 
   const bySku = new Map(products.map((p) => [p.globalSku, p]));
+  const storefrontLayoutId = storefrontLayoutMetaValue(
+    await loadStorefrontLayoutPolicy(),
+  );
+
   const families: WooPullFeedFamily[] = productFamilies.map((card) => {
     // Exclude -PARENT / synthetic grouping shells from variations[] — parentSku stays on family.
     const purchasableChildren = card.children.filter(
@@ -753,6 +764,7 @@ export async function buildWooPullFeedBundle(
       _ccpatio_frame_section_label: finishLabelMeta._ccpatio_frame_section_label,
       _ccpatio_coastal_frame_note: finishLabelMeta._ccpatio_coastal_frame_note,
       _ccpatio_coastal_frame_note_text: finishLabelMeta._ccpatio_coastal_frame_note_text,
+      _ccpatio_storefront_layout: storefrontLayoutId,
       storefrontAddons: familyAddons,
       _ccpatio_addons_json: JSON.stringify(familyAddons),
       _ccpatio_addons_exclusive: WOO_ADDONS_EXCLUSIVE_META,

@@ -163,6 +163,7 @@ import PendingCommitBar, { type StagedPortalChange } from "./PendingCommitBar";
 import MiaResolutionCards from "./MiaResolutionCards";
 import ActivityUndoDrawer from "./ActivityUndoDrawer";
 import WebsiteFamilyCards from "./WebsiteFamilyCards";
+import StorefrontLayoutPreview from "./StorefrontLayoutPreview";
 import {
   CatalogFamilyCardsSkeleton,
   CatalogProductRowsSkeleton,
@@ -191,7 +192,7 @@ import {
 } from "@/server/pipeline/ledger-mode";
 import { sanitizeSyncPortalError } from "@/server/ecommerce/portal-action-errors";
 
-type CatalogSubTab = "products" | "finishes" | "needs_review";
+type CatalogSubTab = "products" | "finishes" | "needs_review" | "layout_preview";
 type StudioSubTab = "intake" | "swatches_media";
 type SyncSubTab = "sync" | "stack_health";
 type StatusFilter = "all" | "spot_check" | "approved";
@@ -719,7 +720,11 @@ export default function EcommerceCertificationPortal({
     workspaceViewFromPortalTab(initialTab),
   );
   const [catalogSubTab, setCatalogSubTab] = useState<CatalogSubTab>(() =>
-    initialTab === "finishes" || initialTab === "needs_review" ? initialTab : "products",
+    initialTab === "finishes" ||
+    initialTab === "needs_review" ||
+    initialTab === "layout_preview"
+      ? initialTab
+      : "products",
   );
   const [studioSubTab, setStudioSubTab] = useState<StudioSubTab>(() =>
     initialTab === "swatches_media" ? "swatches_media" : "intake",
@@ -732,7 +737,12 @@ export default function EcommerceCertificationPortal({
   function goTab(next: PortalTab) {
     if (!portalTabBelongsToWorkspace(next, workspace)) return;
     setTab(next);
-    if (next === "products" || next === "finishes" || next === "needs_review") {
+    if (
+      next === "products" ||
+      next === "finishes" ||
+      next === "needs_review" ||
+      next === "layout_preview"
+    ) {
       setCatalogSubTab(next);
     } else if (next === "intake" || next === "swatches_media") {
       setStudioSubTab(next);
@@ -757,7 +767,12 @@ export default function EcommerceCertificationPortal({
   function goWorkspaceTab(view: OpsWorkspaceView, next: PortalTab) {
     setWorkspace(view);
     setTab(next);
-    if (next === "products" || next === "finishes" || next === "needs_review") {
+    if (
+      next === "products" ||
+      next === "finishes" ||
+      next === "needs_review" ||
+      next === "layout_preview"
+    ) {
       setCatalogSubTab(next);
     } else if (next === "intake" || next === "swatches_media") {
       setStudioSubTab(next);
@@ -1863,6 +1878,10 @@ export default function EcommerceCertificationPortal({
               }}
             />
           </>
+        ) : null}
+
+        {workspace === "catalog" && tab === "layout_preview" ? (
+          <StorefrontLayoutPreview onToast={onToast} />
         ) : null}
 
         {workspace === "catalog" && tab === "needs_review" ? (
