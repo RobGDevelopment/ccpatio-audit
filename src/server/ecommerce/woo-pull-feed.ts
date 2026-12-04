@@ -75,12 +75,15 @@ import {
   ECOMMERCE_32_FINISH_COUNT,
 } from "@/server/ecommerce/ecommerce-32-finish-roster";
 import {
+  buildFinishLabelSectionMeta,
   buildWebsiteFamilyCards,
   dektonRequiredMetaValue,
+  enrichFabricSwatchesWithFamily,
   pruneSingletonAxisAttributes,
   pruneVariationsToAllowedSizes,
   resolveFeedVariationAxes,
   sanitizeDektonSwatchesJsonToHub32,
+  sanitizePowderSwatchesJsonToHubCanonical,
   surfaceProfileRequiresDekton,
   type WebsiteFamilyCard,
   type WooVariationAxisAttributeName,
@@ -153,6 +156,16 @@ export type WooPullFeedFamily = {
    * required). "0" for seating like Bravada Daybed — Dekton only via add-on.
    */
   _ccpatio_dekton_required: "0" | "1";
+  /** Phase A4: Fabric | Cushion | "" (tables). */
+  _ccpatio_upholstery_label: string;
+  /** Phase A4: "Pillow" when selector applies, else "". */
+  _ccpatio_pillow_label: string;
+  /** Phase A4: always "Powder-Coated Frames". */
+  _ccpatio_frame_section_label: string;
+  /** Phase A4: coastal aluminum note flag. */
+  _ccpatio_coastal_frame_note: "0" | "1";
+  /** Phase A4: coastal copy when note is on. */
+  _ccpatio_coastal_frame_note_text: string;
   storefrontAddons: ResolvedStorefrontAddon[];
   _ccpatio_addons_json: string;
   /** Hub-assigned add-ons only — WP must not merge global/unassigned add-ons. */
@@ -351,7 +364,8 @@ export async function buildWooPullFeedBundle(
       textureScaleIn: def.patternRepeatIn?.w ?? null,
       hex: def.hex,
       wooMetaKey: def.wooMetaKey,
-      apf_group: def.category,
+      // Phase A4: fabric rows use sunbrella/ultraleather so WP finish map can tier-filter.
+      apf_group: def.family === "sunbrella" || def.family === "ultraleather" ? def.family : def.category,
       sku_aliases: [...def.aliases],
       display_name: ssot?.displayName ?? def.displayName,
       vendor_sku: ssot?.vendorSku ?? null,
@@ -506,32 +520,38 @@ export async function buildWooPullFeedBundle(
         : null;
 
   const baseSwatchManifests = {
-    fabricJson: JSON.stringify(
-      finishes32
-        .filter((f) => f.finishCategory === "fabric")
-        .map((f) => ({
-          label: f.displayName,
-          color: f.hex ?? "#CCCCCC",
-          image_url: f.swatchThumbUrl ?? f.texture2kUrl,
-          texture_2k_url: f.texture2kUrl,
-          pattern_repeat_w_in: f.patternRepeatWIn,
-          pattern_repeat_h_in: f.patternRepeatHIn,
-          quality_status: f.qualityStatus,
-          fabric_sku: f.sku,
-        })),
-    ) || buildActiveFabricSwatchesJson(),
-    powderJson: JSON.stringify(
-      finishes32
-        .filter((f) => f.finishCategory === "powder")
-        .map((f) => ({
-          label: f.displayName,
-          color: f.hex ?? "#CCCCCC",
-          image_url: f.swatchThumbUrl ?? f.texture2kUrl,
-          texture_2k_url: f.texture2kUrl,
-          quality_status: f.qualityStatus,
-          powder_sku: f.sku,
-        })),
-    ) || buildActivePowderSwatchesJson(),
+    fabricJson: enrichFabricSwatchesWithFamily(
+      JSON.stringify(
+        finishes32
+          .filter((f) => f.finishCategory === "fabric")
+          .map((f) => ({
+            label: f.displayName,
+            color: f.hex ?? "#CCCCCC",
+            image_url: f.swatchThumbUrl ?? f.texture2kUrl,
+            texture_2k_url: f.texture2kUrl,
+            pattern_repeat_w_in: f.patternRepeatWIn,
+            pattern_repeat_h_in: f.patternRepeatHIn,
+            quality_status: f.qualityStatus,
+            fabric_sku: f.sku,
+            family: f.family,
+          })),
+      ) || buildActiveFabricSwatchesJson(),
+    ),
+    powderJson: sanitizePowderSwatchesJsonToHubCanonical(
+      JSON.stringify(
+        finishes32
+          .filter((f) => f.finishCategory === "powder")
+          .map((f) => ({
+            label: f.displayName,
+            color: f.hex ?? "#CCCCCC",
+            image_url: f.swatchThumbUrl ?? f.texture2kUrl,
+            texture_2k_url: f.texture2kUrl,
+            quality_status: f.qualityStatus,
+            powder_sku: f.sku,
+            family: "powder" as const,
+          })),
+      ) || buildActivePowderSwatchesJson(),
+    ),
     dektonJson: JSON.stringify(
       finishes32
         .filter((f) => f.finishCategory === "dekton")
@@ -669,7 +689,15 @@ export async function buildWooPullFeedBundle(
       filteredSwatches.dektonSwatchesJson,
       { forceFullRoster: surfaceProfileRequiresDekton(surfaceProfile) },
     );
+    // Phase A4: family-tagged fabric + canonical powder labels + section/coastal meta.
+    const fabricSwatchesJson = enrichFabricSwatchesWithFamily(
+      filteredSwatches.fabricSwatchesJson,
+    );
+    const powderSwatchesJson = sanitizePowderSwatchesJsonToHubCanonical(
+      filteredSwatches.powderSwatchesJson,
+    );
     const dektonRequired = dektonRequiredMetaValue(surfaceProfile);
+    const finishLabelMeta = buildFinishLabelSectionMeta(card.familyKey);
     const familyAssignedRaw =
       (seedListing?.assignedAddons && seedListing.assignedAddons.length > 0
         ? seedListing.assignedAddons
@@ -716,10 +744,15 @@ export async function buildWooPullFeedBundle(
       prunedSingletonAxes,
       additionalInformation: seed ? additionalInfo(seed) : {},
       allowsTableTop: seed?.allowsTableTop ?? false,
-      acf_fabric_swatches_json: filteredSwatches.fabricSwatchesJson,
-      acf_powder_swatches_json: filteredSwatches.powderSwatchesJson,
+      acf_fabric_swatches_json: fabricSwatchesJson,
+      acf_powder_swatches_json: powderSwatchesJson,
       acf_dekton_swatches_json: dektonSwatchesJson,
       _ccpatio_dekton_required: dektonRequired,
+      _ccpatio_upholstery_label: finishLabelMeta._ccpatio_upholstery_label,
+      _ccpatio_pillow_label: finishLabelMeta._ccpatio_pillow_label,
+      _ccpatio_frame_section_label: finishLabelMeta._ccpatio_frame_section_label,
+      _ccpatio_coastal_frame_note: finishLabelMeta._ccpatio_coastal_frame_note,
+      _ccpatio_coastal_frame_note_text: finishLabelMeta._ccpatio_coastal_frame_note_text,
       storefrontAddons: familyAddons,
       _ccpatio_addons_json: JSON.stringify(familyAddons),
       _ccpatio_addons_exclusive: WOO_ADDONS_EXCLUSIVE_META,

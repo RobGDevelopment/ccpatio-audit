@@ -1,30 +1,31 @@
 {
-  "phase_id": "conditional-dekton-and-surface-profile-enforcement",
+  "phase_id": "finish-label-ssot-and-interactive-fabric-swatches",
   "base_ref": "HEAD",
-  "blast_radius": 9,
+  "blast_radius": 11,
   "counts": {
-    "files": 9,
-    "tracked": 8,
+    "files": 11,
+    "tracked": 10,
     "untracked": 1,
-    "insertions": 581,
-    "deletions": 63
+    "insertions": 883,
+    "deletions": 69
   },
   "files": [
     { "status": "M", "path": ".cursor/phase.lock", "insertions": 0, "deletions": 0 },
     { "status": "M", "path": ".cursor/aar.json", "insertions": 0, "deletions": 0 },
     { "status": "M", "path": "BUILD_PLAN.md", "insertions": 0, "deletions": 0 },
     { "status": "M", "path": "PROJECT_STATE.md", "insertions": 0, "deletions": 0 },
-    { "status": "M", "path": "src/server/ecommerce/website-families.ts", "insertions": 226, "deletions": 0 },
-    { "status": "M", "path": "src/server/ecommerce/woo-pull-feed.ts", "insertions": 0, "deletions": 0 },
-    { "status": "M", "path": "src/server/shipping/woo-shipping-plugin-zip.ts", "insertions": 0, "deletions": 0 },
-    { "status": "M", "path": "src/server/woocommerce/woo-catalog-sync.ts", "insertions": 0, "deletions": 0 },
-    { "status": "A", "path": "tests/conditional-dekton-and-surface-profile-enforcement.test.ts", "insertions": 0, "deletions": 0 }
+    { "status": "M", "path": "src/server/ecommerce/storefront-swatches.ts", "insertions": 3, "deletions": 0 },
+    { "status": "M", "path": "src/server/ecommerce/website-families.ts", "insertions": 356, "deletions": 0 },
+    { "status": "M", "path": "src/server/ecommerce/woo-pull-feed.ts", "insertions": 91, "deletions": 0 },
+    { "status": "M", "path": "src/server/shipping/woo-shipping-plugin-zip.ts", "insertions": 377, "deletions": 0 },
+    { "status": "M", "path": "src/server/woocommerce/line-specs.ts", "insertions": 9, "deletions": 0 },
+    { "status": "M", "path": "src/server/woocommerce/woo-catalog-sync.ts", "insertions": 52, "deletions": 0 },
+    { "status": "A", "path": "tests/finish-label-ssot-and-interactive-fabric-swatches.test.ts", "insertions": 0, "deletions": 0 }
   ],
-  "verdict": "CERTIFIED",
-  "tests": {
+  "verification": {
     "tsc": "exit 0",
-    "vitest_a3": "10 passed",
-    "qa_lifecycle": "exit 0 (phase2 ALL PHASES PASSED; phase0 572 passed; e2e 71 passed / 26 skipped)"
+    "vitest_a4": "11 passed",
+    "qa_lifecycle": "exit 0"
   },
-  "notes": "Conditional Dekton + Hub 32. Ready for A4 finish-label-ssot-and-interactive-fabric-swatches. Staging plugin ZIP install + Hub pull still needed in A5."
+  "notes": "Family-tagged fabric + Bone/Bronze powder + section/coastal meta + interactive fabric ATC. Ready for A5 plugin-zip-regen-and-staging-pull-gate. Staging plugin ZIP install + Hub pull still needed in A5. Pillow fabric stays deferred; PrimeView theme bind remains B1."
 }

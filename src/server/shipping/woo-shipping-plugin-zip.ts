@@ -1800,9 +1800,22 @@ function ccpatio_hub_pull_sync_ajax() {
                         : ( $force_hub32 ? '1' : '0' );
                 $product->update_meta_data( '_ccpatio_surface_profile', $surface_profile );
                 $product->update_meta_data( '_ccpatio_dekton_required', $dekton_required );
+                // Phase A4: keep Hub family-tagged fabric JSON; canonicalize powder Bone/Bronze labels.
                 $product->update_meta_data( 'acf_fabric_swatches_json', $filtered_swatches['fabric'] );
-                $product->update_meta_data( 'acf_powder_swatches_json', $filtered_swatches['powder'] );
+                $product->update_meta_data( 'acf_powder_swatches_json', ccpatio_hub_sanitize_powder_swatches_json( $filtered_swatches['powder'] ) );
                 $product->update_meta_data( 'acf_dekton_swatches_json', $sanitized_dkt );
+                // Phase A4: unified section labels + coastal aluminum note.
+                $product->update_meta_data( '_ccpatio_upholstery_label', isset( $family['_ccpatio_upholstery_label'] ) ? (string) $family['_ccpatio_upholstery_label'] : '' );
+                $product->update_meta_data( '_ccpatio_pillow_label', isset( $family['_ccpatio_pillow_label'] ) ? (string) $family['_ccpatio_pillow_label'] : '' );
+                $product->update_meta_data( '_ccpatio_frame_section_label', isset( $family['_ccpatio_frame_section_label'] ) ? (string) $family['_ccpatio_frame_section_label'] : 'Powder-Coated Frames' );
+                $coastal_note = isset( $family['_ccpatio_coastal_frame_note'] )
+                        ? ( ( true === $family['_ccpatio_coastal_frame_note'] || 1 === $family['_ccpatio_coastal_frame_note'] || '1' === (string) $family['_ccpatio_coastal_frame_note'] ) ? '1' : '0' )
+                        : '0';
+                $product->update_meta_data( '_ccpatio_coastal_frame_note', $coastal_note );
+                $coastal_text = isset( $family['_ccpatio_coastal_frame_note_text'] ) && is_string( $family['_ccpatio_coastal_frame_note_text'] )
+                        ? trim( $family['_ccpatio_coastal_frame_note_text'] )
+                        : ( '1' === $coastal_note ? 'Aluminum frame recommended for humid climates, or properties situated within 15 miles of the Coast.' : '' );
+                $product->update_meta_data( '_ccpatio_coastal_frame_note_text', $coastal_text );
 
                 // Persist Mia Storefront Add-Ons payload (_ccpatio_addons_json) on parent product.
                 if ( isset( $family['_ccpatio_addons_json'] ) && is_string( $family['_ccpatio_addons_json'] ) ) {
@@ -2287,6 +2300,13 @@ function ccpatio_hub_stamp_finish_skus( $item, $cart_item_key, $values, $order )
                 $map = array();
         }
         $candidates = array();
+        // Phase A4: Hub interactive fabric color wins over legacy APF tier-only values.
+        if ( ! empty( $values['_ccpatio_fabric_sku'] ) && is_string( $values['_ccpatio_fabric_sku'] ) ) {
+                $candidates[] = array(
+                        'label' => 'Fabric Color',
+                        'value' => (string) $values['_ccpatio_fabric_sku'],
+                );
+        }
         if ( isset( $values['wapf'] ) && is_array( $values['wapf'] ) ) {
                 foreach ( $values['wapf'] as $w ) {
                         if ( is_array( $w ) && isset( $w['value'] ) ) {
@@ -2344,6 +2364,13 @@ function ccpatio_hub_stamp_finish_skus( $item, $cart_item_key, $values, $order )
         }
         if ( $cushion ) {
                 $item->add_meta_data( '_ccpatio_cushion_sku', strtoupper( $cushion ), true );
+                // Phase A4: also stamp explicit fabric meta for ingress dual-read.
+                if ( 0 === strpos( strtoupper( $cushion ), 'FAB-' ) ) {
+                        $item->add_meta_data( '_ccpatio_fabric_sku', strtoupper( $cushion ), true );
+                        if ( ! empty( $values['_ccpatio_fabric_label'] ) && is_string( $values['_ccpatio_fabric_label'] ) ) {
+                                $item->add_meta_data( 'Fabric Color', (string) $values['_ccpatio_fabric_label'], true );
+                        }
+                }
         }
         if ( $frame ) {
                 $item->add_meta_data( '_ccpatio_frame_sku', strtoupper( $frame ), true );
@@ -2375,14 +2402,19 @@ function ccpatio_hub_stamp_finish_skus( $item, $cart_item_key, $values, $order )
  */
 add_action( 'woocommerce_before_add_to_cart_button', 'ccpatio_hub_render_storefront_addons', 25 );
 add_action( 'woocommerce_before_add_to_cart_button', 'ccpatio_hub_conditional_dekton_storefront_ui', 26 );
+add_action( 'woocommerce_before_add_to_cart_button', 'ccpatio_hub_interactive_fabric_storefront_ui', 24 );
+add_action( 'woocommerce_before_add_to_cart_button', 'ccpatio_hub_coastal_frame_note_ui', 27 );
 add_action( 'wp', 'ccpatio_hub_suppress_legacy_addons_when_exclusive', 20 );
 add_filter( 'woocommerce_product_addons_get_product_addons', 'ccpatio_hub_filter_legacy_product_addons', 100, 2 );
 add_filter( 'woocommerce_product_addons_show_addons', 'ccpatio_hub_maybe_hide_legacy_addons_ui', 100, 2 );
 add_filter( 'woocommerce_add_cart_item_data', 'ccpatio_hub_add_cart_item_addons', 20, 3 );
+add_filter( 'woocommerce_add_cart_item_data', 'ccpatio_hub_add_cart_item_fabric', 21, 3 );
 add_filter( 'woocommerce_add_cart_item_data', 'ccpatio_hub_strip_legacy_cart_addons_when_exclusive', 100, 3 );
 add_action( 'woocommerce_before_calculate_totals', 'ccpatio_hub_apply_addons_cart_pricing', 20, 1 );
 add_filter( 'woocommerce_get_item_data', 'ccpatio_hub_display_cart_item_addons', 20, 2 );
+add_filter( 'woocommerce_get_item_data', 'ccpatio_hub_display_cart_item_fabric', 21, 2 );
 add_filter( 'woocommerce_add_to_cart_validation', 'ccpatio_hub_validate_conditional_dekton', 25, 3 );
+add_filter( 'woocommerce_add_to_cart_validation', 'ccpatio_hub_validate_interactive_fabric', 26, 3 );
 
 /**
  * Render optional Mia product subtitle / size line directly beneath the product
@@ -3101,6 +3133,303 @@ function ccpatio_hub_validate_conditional_dekton( $passed, $product_id, $quantit
         return $passed;
 }
 
+/**
+ * Phase A4: canonicalize powder swatch JSON labels to Bone / Bronze / etc.
+ *
+ * @param string $json
+ * @return string
+ */
+function ccpatio_hub_sanitize_powder_swatches_json( $json ) {
+        $raw = is_string( $json ) ? trim( $json ) : '[]';
+        if ( '' === $raw || '[]' === $raw ) {
+                return '[]';
+        }
+        $parsed = json_decode( $raw, true );
+        if ( ! is_array( $parsed ) ) {
+                return '[]';
+        }
+        $name_to_sku = array(
+                'black'             => 'PWD-BLACK',
+                'white'             => 'PWD-WHITE',
+                'bronze'            => 'PWD-OIL-RUB-BRONZE',
+                'oil rubbed bronze' => 'PWD-OIL-RUB-BRONZE',
+                'oil rub bronze'    => 'PWD-OIL-RUB-BRONZE',
+                'beige'             => 'PWD-LITE-BEIGE',
+                'lite beige'        => 'PWD-LITE-BEIGE',
+                'bone'              => 'PWD-BONE',
+                'bone powder'       => 'PWD-BONE',
+                'bone powder coat'  => 'PWD-BONE',
+                'gray'              => 'PWD-FANUC-GRAY',
+                'grey'              => 'PWD-FANUC-GRAY',
+                'fanuc gray'        => 'PWD-FANUC-GRAY',
+        );
+        $sku_to_label = array(
+                'PWD-BLACK'          => 'Black',
+                'PWD-WHITE'          => 'White',
+                'PWD-OIL-RUB-BRONZE' => 'Bronze',
+                'PWD-LITE-BEIGE'     => 'Beige',
+                'PWD-BONE'           => 'Bone',
+                'PWD-FANUC-GRAY'     => 'Gray',
+                'PWD-BRONZE'         => 'Bronze',
+                'PWD-BEIGE'          => 'Beige',
+                'PWD-WILD-RICE'      => 'White',
+        );
+        $sku_alias = array(
+                'PWD-BRONZE'    => 'PWD-OIL-RUB-BRONZE',
+                'PWD-BEIGE'     => 'PWD-LITE-BEIGE',
+                'PWD-WILD-RICE' => 'PWD-WHITE',
+        );
+        $seen = array();
+        $out  = array();
+        foreach ( $parsed as $row ) {
+                if ( ! is_array( $row ) ) {
+                        continue;
+                }
+                $raw_sku = isset( $row['powder_sku'] ) ? strtoupper( trim( (string) $row['powder_sku'] ) ) : ( isset( $row['sku'] ) ? strtoupper( trim( (string) $row['sku'] ) ) : '' );
+                $raw_name = '';
+                foreach ( array( 'label', 'display_name', 'displayName', 'name' ) as $nk ) {
+                        if ( ! empty( $row[ $nk ] ) && is_string( $row[ $nk ] ) ) {
+                                $raw_name = strtolower( trim( (string) $row[ $nk ] ) );
+                                break;
+                        }
+                }
+                $canonical = '';
+                if ( '' !== $raw_sku ) {
+                        $canonical = isset( $sku_alias[ $raw_sku ] ) ? $sku_alias[ $raw_sku ] : ( isset( $sku_to_label[ $raw_sku ] ) ? $raw_sku : '' );
+                }
+                if ( '' === $canonical && '' !== $raw_name && isset( $name_to_sku[ $raw_name ] ) ) {
+                        $canonical = $name_to_sku[ $raw_name ];
+                }
+                if ( '' === $canonical || isset( $seen[ $canonical ] ) ) {
+                        continue;
+                }
+                $seen[ $canonical ] = true;
+                $label = isset( $sku_to_label[ $canonical ] ) ? $sku_to_label[ $canonical ] : $canonical;
+                $next = array(
+                        'label'       => $label,
+                        'display_name'=> $label,
+                        'name'        => $label,
+                        'powder_sku'  => $canonical,
+                        'sku'         => $canonical,
+                        'family'      => 'powder',
+                );
+                if ( isset( $row['color'] ) && is_string( $row['color'] ) ) {
+                        $next['color'] = $row['color'];
+                }
+                if ( array_key_exists( 'image_url', $row ) ) {
+                        $next['image_url'] = $row['image_url'];
+                }
+                $out[] = $next;
+        }
+        return wp_json_encode( array_values( $out ) );
+}
+
+/**
+ * Phase A4: read fabric swatch rows from product meta (family-tagged Hub JSON).
+ *
+ * @param int $product_id
+ * @return array<int,array{sku:string,label:string,family:string,color:string,image_url:string}>
+ */
+function ccpatio_hub_fabric_options_for_product( $product_id ) {
+        $json = get_post_meta( (int) $product_id, 'acf_fabric_swatches_json', true );
+        $parsed = json_decode( is_string( $json ) ? $json : '[]', true );
+        if ( ! is_array( $parsed ) ) {
+                return array();
+        }
+        $out = array();
+        foreach ( $parsed as $row ) {
+                if ( ! is_array( $row ) ) {
+                        continue;
+                }
+                $sku = isset( $row['fabric_sku'] ) ? strtoupper( trim( (string) $row['fabric_sku'] ) ) : ( isset( $row['sku'] ) ? strtoupper( trim( (string) $row['sku'] ) ) : '' );
+                if ( '' === $sku || 0 !== strpos( $sku, 'FAB-' ) ) {
+                        continue;
+                }
+                $label = '';
+                foreach ( array( 'label', 'display_name', 'displayName', 'name' ) as $nk ) {
+                        if ( ! empty( $row[ $nk ] ) && is_string( $row[ $nk ] ) ) {
+                                $label = trim( (string) $row[ $nk ] );
+                                break;
+                        }
+                }
+                if ( '' === $label ) {
+                        $label = $sku;
+                }
+                $family = isset( $row['family'] ) ? strtolower( trim( (string) $row['family'] ) ) : '';
+                if ( 'ultraleather' !== $family ) {
+                        $family = 'sunbrella';
+                }
+                $out[] = array(
+                        'sku'       => $sku,
+                        'label'     => $label,
+                        'family'    => $family,
+                        'color'     => isset( $row['color'] ) ? (string) $row['color'] : '#CCCCCC',
+                        'image_url' => isset( $row['image_url'] ) && is_string( $row['image_url'] ) ? (string) $row['image_url'] : '',
+                );
+        }
+        return $out;
+}
+
+/**
+ * Phase A4 storefront: interactive Sunbrella / Ultraleather color swatches.
+ * Tier radios (Premium Sunbrella® / Ultraleather®) filter the visible family;
+ * buyers must pick a color SKU (posted as ccpatio_fabric_sku).
+ */
+function ccpatio_hub_interactive_fabric_storefront_ui() {
+        global $product;
+        if ( ! is_object( $product ) || ! method_exists( $product, 'get_id' ) ) {
+                return;
+        }
+        $product_id = (int) $product->get_id();
+        $options = ccpatio_hub_fabric_options_for_product( $product_id );
+        if ( empty( $options ) ) {
+                return;
+        }
+        $upholstery = get_post_meta( $product_id, '_ccpatio_upholstery_label', true );
+        $section = is_string( $upholstery ) && '' !== trim( $upholstery ) ? trim( $upholstery ) : 'Fabric';
+        echo '<div class="ccpatio-interactive-fabric" data-ccpatio-fabric="1" style="margin:1rem 0;">';
+        echo '<p class="ccpatio-fabric-section-label" style="font-weight:600;margin:0 0 .5rem;">' . esc_html( $section ) . ' <span aria-hidden="true">*</span></p>';
+        echo '<div class="ccpatio-fabric-tier" style="display:flex;gap:1rem;margin-bottom:.75rem;">';
+        echo '<label><input type="radio" name="ccpatio_fabric_tier" value="sunbrella" checked="checked" /> ' . esc_html__( 'Premium Sunbrella®', 'ccpatio-hub-shipping' ) . '</label>';
+        echo '<label><input type="radio" name="ccpatio_fabric_tier" value="ultraleather" /> ' . esc_html__( 'Premium Ultraleather®', 'ccpatio-hub-shipping' ) . '</label>';
+        echo '</div>';
+        echo '<input type="hidden" name="ccpatio_fabric_sku" id="ccpatio_fabric_sku" value="" />';
+        echo '<div class="ccpatio-fabric-swatches" style="display:flex;flex-wrap:wrap;gap:.5rem;">';
+        foreach ( $options as $opt ) {
+                $img = $opt['image_url'];
+                $bg = $opt['color'];
+                echo '<button type="button" class="ccpatio-fabric-swatch" data-family="' . esc_attr( $opt['family'] ) . '" data-sku="' . esc_attr( $opt['sku'] ) . '" data-label="' . esc_attr( $opt['label'] ) . '" title="' . esc_attr( $opt['label'] ) . '" style="width:44px;height:44px;border:2px solid #ccc;border-radius:4px;padding:0;cursor:pointer;background:' . esc_attr( $bg ) . ( $img ? ';background-image:url(' . esc_url( $img ) . ');background-size:cover' : '' ) . ';" aria-label="' . esc_attr( $opt['label'] ) . '"></button>';
+        }
+        echo '</div>';
+        echo '<p class="ccpatio-fabric-selected" style="margin:.5rem 0 0;font-size:.9rem;color:#444;"></p>';
+        echo '</div>';
+        echo '<script>(function(){var root=document.currentScript&&document.currentScript.previousElementSibling;if(!root||!root.classList.contains("ccpatio-interactive-fabric"))return;var hidden=root.querySelector("#ccpatio_fabric_sku");var labelEl=root.querySelector(".ccpatio-fabric-selected");var swatches=[].slice.call(root.querySelectorAll(".ccpatio-fabric-swatch"));function tier(){var t=root.querySelector("input[name=ccpatio_fabric_tier]:checked");return t?t.value:"sunbrella";}function syncTier(){var t=tier();swatches.forEach(function(btn){btn.style.display=btn.getAttribute("data-family")===t?"":"none";});}function clearSel(){if(hidden)hidden.value="";if(labelEl)labelEl.textContent="";swatches.forEach(function(btn){btn.style.outline="";btn.setAttribute("aria-pressed","false");});}root.querySelectorAll("input[name=ccpatio_fabric_tier]").forEach(function(r){r.addEventListener("change",function(){clearSel();syncTier();});});swatches.forEach(function(btn){btn.addEventListener("click",function(e){e.preventDefault();if(btn.style.display==="none")return;swatches.forEach(function(b){b.style.outline="";b.setAttribute("aria-pressed","false");});btn.style.outline="2px solid #111";btn.setAttribute("aria-pressed","true");if(hidden)hidden.value=btn.getAttribute("data-sku")||"";if(labelEl)labelEl.textContent=btn.getAttribute("data-label")||"";});});syncTier();document.querySelectorAll("input[type=radio],input[type=checkbox]").forEach(function(el){var n=((el.getAttribute("name")||"")+" "+(el.getAttribute("id")||"")+" "+(el.closest("label")&&el.closest("label").textContent||"")).toLowerCase();if(n.indexOf("sunbrella")<0&&n.indexOf("ultraleather")<0)return;if(el.closest&&el.closest(".ccpatio-interactive-fabric"))return;el.addEventListener("change",function(){var txt=((el.getAttribute("value")||"")+" "+(el.closest("label")&&el.closest("label").textContent||"")).toLowerCase();var hub=root.querySelector("input[name=ccpatio_fabric_tier][value="+(txt.indexOf("ultra")>=0?"ultraleather":"sunbrella")+"]");if(hub){hub.checked=true;clearSel();syncTier();}});});})();</script>';
+}
+
+/**
+ * Phase A4: echo coastal aluminum note when Hub stamped the flag.
+ */
+function ccpatio_hub_coastal_frame_note_ui() {
+        global $product;
+        if ( ! is_object( $product ) || ! method_exists( $product, 'get_id' ) ) {
+                return;
+        }
+        $product_id = (int) $product->get_id();
+        $flag = get_post_meta( $product_id, '_ccpatio_coastal_frame_note', true );
+        if ( '1' !== (string) $flag && true !== $flag && 1 !== $flag ) {
+                return;
+        }
+        $text = get_post_meta( $product_id, '_ccpatio_coastal_frame_note_text', true );
+        if ( ! is_string( $text ) || '' === trim( $text ) ) {
+                $text = 'Aluminum frame recommended for humid climates, or properties situated within 15 miles of the Coast.';
+        }
+        $frame_label = get_post_meta( $product_id, '_ccpatio_frame_section_label', true );
+        if ( ! is_string( $frame_label ) || '' === trim( $frame_label ) ) {
+                $frame_label = 'Powder-Coated Frames';
+        }
+        echo '<div class="ccpatio-coastal-frame-note" style="margin:.75rem 0;padding:.5rem .75rem;border-left:3px solid #6b7f8a;background:#f7f9fa;font-size:.9rem;">';
+        echo '<strong>' . esc_html( $frame_label ) . '</strong><br />';
+        echo esc_html( trim( $text ) );
+        echo '</div>';
+}
+
+/**
+ * Phase A4 ATC: require a fabric COLOR swatch when Hub fabric JSON is present.
+ * Tier-only (Premium Sunbrella® / Ultraleather®) is not enough.
+ */
+function ccpatio_hub_validate_interactive_fabric( $passed, $product_id, $quantity ) {
+        unset( $quantity );
+        if ( ! $passed ) {
+                return $passed;
+        }
+        $options = ccpatio_hub_fabric_options_for_product( (int) $product_id );
+        if ( empty( $options ) ) {
+                return $passed;
+        }
+        $sku = ccpatio_hub_posted_fabric_sku();
+        if ( '' === $sku ) {
+                if ( function_exists( 'wc_add_notice' ) ) {
+                        wc_add_notice(
+                                __( 'Select a fabric or leather color swatch before adding to cart.', 'ccpatio-hub-shipping' ),
+                                'error'
+                        );
+                }
+                return false;
+        }
+        $allowed = array();
+        foreach ( $options as $opt ) {
+                $allowed[ $opt['sku'] ] = true;
+        }
+        if ( empty( $allowed[ $sku ] ) ) {
+                if ( function_exists( 'wc_add_notice' ) ) {
+                        wc_add_notice(
+                                __( 'Select a valid fabric or leather color swatch before adding to cart.', 'ccpatio-hub-shipping' ),
+                                'error'
+                        );
+                }
+                return false;
+        }
+        return $passed;
+}
+
+function ccpatio_hub_posted_fabric_sku() {
+        $candidates = array(
+                'ccpatio_fabric_sku', 'fabric_sku', 'fabric', 'attribute_fabric',
+                'attribute_pa_fabric', 'cushion', 'cushion_fabric',
+        );
+        foreach ( $candidates as $key ) {
+                if ( empty( $_POST[ $key ] ) ) {
+                        continue;
+                }
+                $val = $_POST[ $key ];
+                if ( is_array( $val ) ) {
+                        $val = reset( $val );
+                }
+                $raw = strtoupper( sanitize_text_field( wp_unslash( (string) $val ) ) );
+                if ( '' !== $raw && 0 === strpos( $raw, 'FAB-' ) ) {
+                        return $raw;
+                }
+        }
+        // Reject bare tier labels — they are not color SKUs.
+        return '';
+}
+
+function ccpatio_hub_add_cart_item_fabric( $cart_item_data, $product_id, $variation_id ) {
+        unset( $variation_id );
+        $options = ccpatio_hub_fabric_options_for_product( (int) $product_id );
+        if ( empty( $options ) ) {
+                return $cart_item_data;
+        }
+        $sku = ccpatio_hub_posted_fabric_sku();
+        if ( '' === $sku ) {
+                return $cart_item_data;
+        }
+        $label = $sku;
+        foreach ( $options as $opt ) {
+                if ( $opt['sku'] === $sku ) {
+                        $label = $opt['label'];
+                        break;
+                }
+        }
+        $cart_item_data['_ccpatio_fabric_sku'] = $sku;
+        $cart_item_data['_ccpatio_fabric_label'] = $label;
+        return $cart_item_data;
+}
+
+function ccpatio_hub_display_cart_item_fabric( $item_data, $cart_item ) {
+        if ( empty( $cart_item['_ccpatio_fabric_sku'] ) ) {
+                return $item_data;
+        }
+        $label = ! empty( $cart_item['_ccpatio_fabric_label'] )
+                ? (string) $cart_item['_ccpatio_fabric_label']
+                : (string) $cart_item['_ccpatio_fabric_sku'];
+        $item_data[] = array(
+                'key'   => __( 'Fabric Color', 'ccpatio-hub-shipping' ),
+                'value' => esc_html( $label ),
+        );
+        return $item_data;
+}
+
 function ccpatio_hub_posted_base_dekton_sku() {
         $candidates = array(
                 'ccpatio_dekton', 'dekton', 'attribute_dekton', 'attribute_pa_dekton',
@@ -3199,15 +3528,25 @@ function ccpatio_hub_resolve_finish_sku( $raw, $map, $slot_hint = '' ) {
                 return strtoupper( $m[1] );
         }
         $lower = strtolower( $clean );
+        // Phase A4: Hub canonical powder SKUs (Bone / Bronze — never PWD-BRONZE drift).
         $powder_exact = array(
-                'white'         => 'PWD-WHITE',
-                'white powder'  => 'PWD-WHITE',
-                'black'         => 'PWD-BLACK',
-                'black powder'  => 'PWD-BLACK',
-                'charcoal'      => 'PWD-CHARCOAL',
-                'bronze'        => 'PWD-BRONZE',
-                'silver'        => 'PWD-SILVER',
-                'sand'          => 'PWD-SAND',
+                'white'              => 'PWD-WHITE',
+                'white powder'       => 'PWD-WHITE',
+                'white powder coat'  => 'PWD-WHITE',
+                'black'              => 'PWD-BLACK',
+                'black powder'       => 'PWD-BLACK',
+                'black powder coat'  => 'PWD-BLACK',
+                'bronze'             => 'PWD-OIL-RUB-BRONZE',
+                'oil rubbed bronze'  => 'PWD-OIL-RUB-BRONZE',
+                'oil rub bronze'     => 'PWD-OIL-RUB-BRONZE',
+                'bone'               => 'PWD-BONE',
+                'bone powder'        => 'PWD-BONE',
+                'bone powder coat'   => 'PWD-BONE',
+                'beige'              => 'PWD-LITE-BEIGE',
+                'lite beige'         => 'PWD-LITE-BEIGE',
+                'gray'               => 'PWD-FANUC-GRAY',
+                'grey'               => 'PWD-FANUC-GRAY',
+                'fanuc gray'         => 'PWD-FANUC-GRAY',
         );
         if ( ( '' === $slot_hint || 'frame' === $slot_hint ) && isset( $powder_exact[ $lower ] ) ) {
                 return $powder_exact[ $lower ];
@@ -3565,6 +3904,26 @@ export function hubShippingPhpHasConditionalDektonGuard(
     !php.includes("'Bromo'") &&
     !php.includes("'Sirocco'") &&
     !php.includes("'Olimpo'")
+  );
+}
+
+/** Phase A4: interactive fabric color UI + Bone/Bronze powder + coastal note. */
+export function hubShippingPhpHasInteractiveFabricGuard(
+  php = CCPATIO_HUB_SHIPPING_PHP,
+): boolean {
+  return (
+    php.includes("function ccpatio_hub_interactive_fabric_storefront_ui") &&
+    php.includes("function ccpatio_hub_validate_interactive_fabric") &&
+    php.includes("function ccpatio_hub_sanitize_powder_swatches_json") &&
+    php.includes("function ccpatio_hub_coastal_frame_note_ui") &&
+    php.includes("function ccpatio_hub_add_cart_item_fabric") &&
+    php.includes("ccpatio_fabric_sku") &&
+    php.includes("_ccpatio_fabric_sku") &&
+    php.includes("_ccpatio_coastal_frame_note") &&
+    php.includes("PWD-OIL-RUB-BRONZE") &&
+    php.includes("PWD-BONE") &&
+    php.includes("'bone powder coat'") &&
+    !php.includes("'bronze'        => 'PWD-BRONZE'")
   );
 }
 

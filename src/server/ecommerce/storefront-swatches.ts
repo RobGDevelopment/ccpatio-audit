@@ -27,6 +27,8 @@ export type StorefrontSwatchManifestEntry = {
   repeat_h_in: number | null;
   texture_scale: number | null;
   quality_status: string;
+  /** Phase A4: sunbrella | ultraleather | powder | dekton for interactive tier filtering. */
+  family?: EcommerceFinishDefinition["family"];
   fabric_sku?: string;
   powder_sku?: string;
   dekton_sku?: string;
@@ -65,6 +67,7 @@ function entryFromDef(
     repeat_h_in: pr?.h ?? null,
     texture_scale: scale.texture_scale,
     quality_status: "placeholder_lowres",
+    family: def.family,
     [key]: def.sku,
   };
 }

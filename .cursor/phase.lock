@@ -1,22 +1,24 @@
 {
-  "phase_id": "conditional-dekton-and-surface-profile-enforcement",
-  "intent": "Phase A3: require Dekton on ATC only when surface_profile is Dekton Tabletop + Frame OR a requiresDektonFinish add-on (Fly Table 15x30 / Sidearm) is checked — fix Bravada Daybed forcing Dekton with Fly Table unchecked; emit Dekton swatches strictly from Hub 32 roster (Aldem/Entzo/Aura/Lumina/Nilium/Strato) and strip drifted Adami/Cirrus/Edora/Bromo/Sirocco/Olimpo. No mutation-mode flips, no drizzle-kit push, /backoffice stays QBO read-only.",
+  "phase_id": "finish-label-ssot-and-interactive-fabric-swatches",
+  "intent": "Phase A4: push full selectable Sunbrella (16) + Ultraleather (4) swatch data with family tags; capture buyer fabric color on ATC/ingress via _ccpatio_cushion_sku → line-specs fabric slot; normalize frame swatch names to Bone/Bronze/etc.; emit unified section label + coastal aluminum note meta. No mutation-mode flips, no drizzle-kit push, /backoffice stays QBO read-only.",
   "mode": "edit",
   "base_ref": "HEAD",
   "override_blast_cap": true,
-  "expected_blast_radius": 9,
-  "target_test": "npx vitest run tests/conditional-dekton-and-surface-profile-enforcement.test.ts && npx tsc --noEmit && npm run qa:lifecycle",
+  "expected_blast_radius": 12,
+  "target_test": "npx vitest run tests/finish-label-ssot-and-interactive-fabric-swatches.test.ts && npx tsc --noEmit && npm run qa:lifecycle",
   "allowed_files": [
     ".cursor/phase.lock",
     ".cursor/aar.json",
     "BUILD_PLAN.md",
     "PROJECT_STATE.md",
-    "src/server/shipping/woo-shipping-plugin-zip.ts",
+    "src/server/ecommerce/website-families.ts",
+    "src/server/ecommerce/storefront-swatches.ts",
     "src/server/ecommerce/woo-pull-feed.ts",
     "src/server/woocommerce/woo-catalog-sync.ts",
-    "src/server/ecommerce/website-families.ts",
-    "tests/conditional-dekton-and-surface-profile-enforcement.test.ts"
+    "src/server/shipping/woo-shipping-plugin-zip.ts",
+    "src/server/woocommerce/line-specs.ts",
+    "tests/finish-label-ssot-and-interactive-fabric-swatches.test.ts"
   ],
   "status": "complete",
-  "notes": "Phase A3 certified. Conditional Dekton ATC + Hub 32 palette; Daybed dekton_required=0 until Fly Table 15x30; tables force Hub 32 roster. tsc + A3 vitest (10) + qa:lifecycle exit 0. Next lock: finish-label-ssot-and-interactive-fabric-swatches (A4)."
+  "notes": "Phase A4 certified. Family-tagged fabric JSON (16+4); Bone/Bronze powder SSOT; section/coastal meta; interactive fabric ATC → _ccpatio_cushion_sku/_ccpatio_fabric_sku; line-specs fabric capture. tsc + A4 vitest (11) + qa:lifecycle exit 0. Next lock: plugin-zip-regen-and-staging-pull-gate (A5)."
 }

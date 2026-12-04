@@ -16,6 +16,10 @@ import {
 } from "@/server/ecommerce/title-clean";
 import { stripFacingSuffix, facingSuffix } from "@/server/ecommerce/grouped-sku-resolve";
 import { resolveSizeFamilyKey } from "@/server/ecommerce/woo-size-family-membership-pure";
+import {
+  ecommerceFinishBySku,
+  resolveEcommerceFinishSku,
+} from "@/server/ecommerce/ecommerce-32-finish-roster";
 
 export type FamilyAxisMode =
   /** Exactly one SKU: static spec pill, no dropdowns. */
@@ -836,6 +840,358 @@ export function sanitizeDektonSwatchesJsonToHub32(
   }
 
   return JSON.stringify(out);
+}
+
+// ── Phase A4: Finish label SSOT + fabric/coastal section meta ──────────────
+
+/** Canonical powder-coat storefront labels (never Bone Powder Coat / Oil Rubbed Bronze). */
+export const HUB_CANONICAL_POWDER_DISPLAY_NAMES = [
+  "Beige",
+  "Black",
+  "Bone",
+  "Bronze",
+  "Gray",
+  "White",
+] as const;
+
+/** Drifted accordion / factory powder labels that must never ship as storefront display names. */
+export const DRIFTED_POWDER_DISPLAY_NAMES = [
+  "Bone Powder Coat",
+  "Bone Powder",
+  "Oil Rubbed Bronze",
+  "Oil Rub Bronze",
+  "Fanuc Gray",
+  "Lite Beige",
+] as const;
+
+export const HUB_CANONICAL_POWDER_ROSTER = [
+  { sku: "PWD-BLACK", displayName: "Black" },
+  { sku: "PWD-WHITE", displayName: "White" },
+  { sku: "PWD-OIL-RUB-BRONZE", displayName: "Bronze" },
+  { sku: "PWD-LITE-BEIGE", displayName: "Beige" },
+  { sku: "PWD-BONE", displayName: "Bone" },
+  { sku: "PWD-FANUC-GRAY", displayName: "Gray" },
+] as const;
+
+const HUB_POWDER_BY_SKU: ReadonlyMap<string, (typeof HUB_CANONICAL_POWDER_ROSTER)[number]> =
+  new Map(HUB_CANONICAL_POWDER_ROSTER.map((r) => [r.sku, r] as const));
+
+const POWDER_NAME_TO_SKU: ReadonlyMap<string, string> = new Map([
+  ["black", "PWD-BLACK"],
+  ["white", "PWD-WHITE"],
+  ["bronze", "PWD-OIL-RUB-BRONZE"],
+  ["oil rubbed bronze", "PWD-OIL-RUB-BRONZE"],
+  ["oil rub bronze", "PWD-OIL-RUB-BRONZE"],
+  ["beige", "PWD-LITE-BEIGE"],
+  ["lite beige", "PWD-LITE-BEIGE"],
+  ["light beige", "PWD-LITE-BEIGE"],
+  ["bone", "PWD-BONE"],
+  ["bone powder", "PWD-BONE"],
+  ["bone powder coat", "PWD-BONE"],
+  ["gray", "PWD-FANUC-GRAY"],
+  ["grey", "PWD-FANUC-GRAY"],
+  ["fanuc gray", "PWD-FANUC-GRAY"],
+  ["fanuc grey", "PWD-FANUC-GRAY"],
+]);
+
+const POWDER_SKU_ALIASES: ReadonlyMap<string, string> = new Map([
+  ["PWD-BLACK", "PWD-BLACK"],
+  ["PWD-WHITE", "PWD-WHITE"],
+  ["PWD-WILD-RICE", "PWD-WHITE"],
+  ["PWD-OIL-RUB-BRONZE", "PWD-OIL-RUB-BRONZE"],
+  ["PWD-BRONZE", "PWD-OIL-RUB-BRONZE"],
+  ["PWD-LITE-BEIGE", "PWD-LITE-BEIGE"],
+  ["PWD-BEIGE", "PWD-LITE-BEIGE"],
+  ["PWD-BONE", "PWD-BONE"],
+  ["PWD-FANUC-GRAY", "PWD-FANUC-GRAY"],
+]);
+
+/** Unified Powder-Coated Frames section title for Hub + storefront. */
+export const FRAME_SECTION_LABEL = "Powder-Coated Frames";
+
+/**
+ * Plain-English coastal aluminum note (audit exact wording).
+ * Emitted only when `_ccpatio_coastal_frame_note` is `"1"`.
+ */
+export const COASTAL_ALUMINUM_FRAME_NOTE =
+  "Aluminum frame recommended for humid climates, or properties situated within 15 miles of the Coast.";
+
+export type UpholsterySectionLabel = "Fabric" | "Cushion" | "none";
+
+/**
+ * A0 parity matrix SSOT: upholstery section label by normalized website family key.
+ * Tables / non-upholstered → "none".
+ */
+const UPHOLSTERY_LABEL_BY_FAMILY_KEY: ReadonlyMap<string, UpholsterySectionLabel> = new Map([
+  ["bravada club chair", "Fabric"],
+  ["bravada swivel chair", "Fabric"],
+  ["bravada loveseat", "Fabric"],
+  ["bravada sofa", "Fabric"],
+  ["bravada mini loveseat", "Cushion"],
+  ["bravada double chaise lounge", "Cushion"],
+  ["bravada single chaise lounge", "Cushion"],
+  ["bravada round daybed", "Fabric"],
+  ["bravada daybed", "Fabric"],
+  ["bravada corner chaise", "Fabric"],
+  ["bravada coffee table", "none"],
+  ["bravada ottoman", "Cushion"],
+  ["brooklyn double chaise lounge", "Cushion"],
+  ["brooklyn single chaise lounge", "Fabric"],
+  ["brooklyn transitional double chaise", "Fabric"],
+  ["brooklyn transitional single chaise", "Fabric"],
+  ["ocean swivel chair", "Fabric"],
+  ["ocean club chair", "Cushion"],
+  ["ocean club chair with metal arm", "Cushion"],
+  ["ocean mini loveseat", "Cushion"],
+  ["ocean loveseat", "Fabric"],
+  ["ocean double chaise lounge", "Cushion"],
+  ["ocean single chaise lounge", "Cushion"],
+  ["ocean coffee table", "none"],
+  ["ocean ottoman", "Cushion"],
+  ["milan ottoman", "Cushion"],
+  ["t table", "none"],
+  ["fly table", "none"],
+  ["cube ottoman", "Fabric"],
+]);
+
+/** Families that show a Pillow * selector (A0 matrix). */
+const PILLOW_SELECTOR_FAMILY_KEYS: ReadonlySet<string> = new Set([
+  "bravada club chair",
+  "bravada swivel chair",
+  "bravada loveseat",
+  "bravada sofa",
+  "bravada mini loveseat",
+  "bravada double chaise lounge",
+  "bravada single chaise lounge",
+  "bravada round daybed",
+  "bravada daybed",
+  "bravada corner chaise",
+  "brooklyn double chaise lounge",
+  "brooklyn single chaise lounge",
+  "brooklyn transitional double chaise",
+  "brooklyn transitional single chaise",
+  "ocean swivel chair",
+  "ocean club chair",
+  "ocean club chair with metal arm",
+  "ocean mini loveseat",
+  "ocean loveseat",
+  "ocean double chaise lounge",
+  "ocean single chaise lounge",
+  "cube ottoman",
+]);
+
+/** Coastal aluminum note present on these audited Online Products only. */
+const COASTAL_FRAME_NOTE_FAMILY_KEYS: ReadonlySet<string> = new Set([
+  "bravada club chair",
+  "bravada swivel chair",
+  "bravada loveseat",
+  "bravada sofa",
+  "bravada daybed",
+  "bravada corner chaise",
+  "cube ottoman",
+]);
+
+function normalizeFamilyKey(familyKey: string | null | undefined): string {
+  return (familyKey ?? "").trim().toLowerCase().replace(/\s+/g, " ");
+}
+
+export function upholsterySectionLabelForFamilyKey(
+  familyKey: string | null | undefined,
+): UpholsterySectionLabel {
+  const key = normalizeFamilyKey(familyKey);
+  if (!key) return "none";
+  return UPHOLSTERY_LABEL_BY_FAMILY_KEY.get(key) ?? "none";
+}
+
+/** Woo meta `_ccpatio_upholstery_label` value (empty when none). */
+export function upholsteryLabelMetaValue(familyKey: string | null | undefined): string {
+  const label = upholsterySectionLabelForFamilyKey(familyKey);
+  return label === "none" ? "" : label;
+}
+
+/** Woo meta `_ccpatio_pillow_label` — "Pillow" when selector applies, else "". */
+export function pillowSectionLabelMeta(familyKey: string | null | undefined): string {
+  const key = normalizeFamilyKey(familyKey);
+  return PILLOW_SELECTOR_FAMILY_KEYS.has(key) ? "Pillow" : "";
+}
+
+/** Woo meta `_ccpatio_coastal_frame_note` ("1" | "0"). */
+export function coastalFrameNoteMetaValue(familyKey: string | null | undefined): "0" | "1" {
+  const key = normalizeFamilyKey(familyKey);
+  return COASTAL_FRAME_NOTE_FAMILY_KEYS.has(key) ? "1" : "0";
+}
+
+/** Woo meta `_ccpatio_coastal_frame_note_text` — copy when note is on, else "". */
+export function coastalFrameNoteTextMeta(familyKey: string | null | undefined): string {
+  return coastalFrameNoteMetaValue(familyKey) === "1" ? COASTAL_ALUMINUM_FRAME_NOTE : "";
+}
+
+function resolveHubPowderSku(rawSku: string, rawName: string): string | null {
+  const skuKey = rawSku.trim().toUpperCase();
+  if (skuKey) {
+    const viaAlias = POWDER_SKU_ALIASES.get(skuKey);
+    if (viaAlias) return viaAlias;
+  }
+  const nameKey = rawName.trim().toLowerCase().replace(/\s+/g, " ");
+  if (!nameKey) return null;
+  return POWDER_NAME_TO_SKU.get(nameKey) ?? null;
+}
+
+/**
+ * Rewrite powder swatch JSON to Hub canonical short labels (Bone / Bronze / …).
+ * When empty or unparseable and `forceFullRoster`, emit all 6 powders.
+ */
+export function sanitizePowderSwatchesJsonToHubCanonical(
+  json: string | null | undefined,
+  options: { forceFullRoster?: boolean } = {},
+): string {
+  const buildFull = () =>
+    JSON.stringify(
+      HUB_CANONICAL_POWDER_ROSTER.map((r) => ({
+        label: r.displayName,
+        display_name: r.displayName,
+        name: r.displayName,
+        powder_sku: r.sku,
+        sku: r.sku,
+        family: "powder" as const,
+      })),
+    );
+
+  if (options.forceFullRoster) return buildFull();
+
+  const raw = (json ?? "").trim();
+  if (!raw || raw === "[]") return "[]";
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return "[]";
+  }
+  if (!Array.isArray(parsed)) return "[]";
+
+  const seen = new Set<string>();
+  const out: Array<{
+    label: string;
+    display_name: string;
+    name: string;
+    powder_sku: string;
+    sku: string;
+    family: "powder";
+    color?: string;
+    image_url?: string | null;
+  }> = [];
+
+  for (const row of parsed) {
+    if (!row || typeof row !== "object") continue;
+    const rec = row as Record<string, unknown>;
+    const rawSku = String(rec.powder_sku ?? rec.sku ?? "");
+    const rawName = String(rec.display_name ?? rec.displayName ?? rec.label ?? rec.name ?? "");
+    const canonicalSku = resolveHubPowderSku(rawSku, rawName);
+    if (!canonicalSku || seen.has(canonicalSku)) continue;
+    const def = HUB_POWDER_BY_SKU.get(canonicalSku);
+    if (!def) continue;
+    seen.add(canonicalSku);
+    const next: (typeof out)[number] = {
+      label: def.displayName,
+      display_name: def.displayName,
+      name: def.displayName,
+      powder_sku: def.sku,
+      sku: def.sku,
+      family: "powder",
+    };
+    if (typeof rec.color === "string") next.color = rec.color;
+    if (typeof rec.image_url === "string" || rec.image_url === null) {
+      next.image_url = rec.image_url as string | null;
+    }
+    out.push(next);
+  }
+
+  return JSON.stringify(out);
+}
+
+/** True when powder JSON still uses drifted long display names. */
+export function powderJsonContainsDriftedNames(json: string | null | undefined): boolean {
+  const raw = (json ?? "").trim();
+  if (!raw) return false;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    const drifted = new Set(DRIFTED_POWDER_DISPLAY_NAMES.map((n) => n.toLowerCase()));
+    for (const m of raw.matchAll(/"(?:label|display_name|name)"\s*:\s*"([^"]+)"/gi)) {
+      if (drifted.has(m[1]!.toLowerCase())) return true;
+    }
+    return false;
+  }
+  if (!Array.isArray(parsed)) return false;
+  const drifted = new Set(DRIFTED_POWDER_DISPLAY_NAMES.map((n) => n.toLowerCase()));
+  for (const row of parsed) {
+    if (!row || typeof row !== "object") continue;
+    const rec = row as Record<string, unknown>;
+    for (const key of ["label", "display_name", "displayName", "name"] as const) {
+      const val = rec[key];
+      if (typeof val === "string" && drifted.has(val.trim().toLowerCase())) return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Ensure fabric swatch rows carry `family` (sunbrella | ultraleather) from Hub roster.
+ * Leaves non-fabric rows untouched; drops rows that cannot resolve to a fabric SKU.
+ */
+export function enrichFabricSwatchesWithFamily(json: string | null | undefined): string {
+  const raw = (json ?? "").trim();
+  if (!raw || raw === "[]") return "[]";
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return "[]";
+  }
+  if (!Array.isArray(parsed)) return "[]";
+
+  const out: unknown[] = [];
+  for (const row of parsed) {
+    if (!row || typeof row !== "object") continue;
+    const rec = { ...(row as Record<string, unknown>) };
+    const rawSku = String(rec.fabric_sku ?? rec.sku ?? "").trim().toUpperCase();
+    const canonical = rawSku ? resolveEcommerceFinishSku(rawSku) ?? rawSku : "";
+    const def = canonical ? ecommerceFinishBySku(canonical) : null;
+    if (def && def.category === "fabric") {
+      rec.fabric_sku = def.sku;
+      rec.sku = def.sku;
+      rec.family = def.family;
+      if (!rec.label && !rec.display_name && !rec.name) {
+        rec.label = def.displayName;
+      }
+      out.push(rec);
+      continue;
+    }
+    // Keep rows that already declare a fabric family even without roster hit.
+    const fam = String(rec.family ?? "").toLowerCase();
+    if (fam === "sunbrella" || fam === "ultraleather") {
+      out.push(rec);
+    }
+  }
+  return JSON.stringify(out);
+}
+
+/** Section-label + coastal meta bag for pull-feed / surgical sync. */
+export function buildFinishLabelSectionMeta(familyKey: string | null | undefined): {
+  _ccpatio_upholstery_label: string;
+  _ccpatio_pillow_label: string;
+  _ccpatio_frame_section_label: string;
+  _ccpatio_coastal_frame_note: "0" | "1";
+  _ccpatio_coastal_frame_note_text: string;
+} {
+  return {
+    _ccpatio_upholstery_label: upholsteryLabelMetaValue(familyKey),
+    _ccpatio_pillow_label: pillowSectionLabelMeta(familyKey),
+    _ccpatio_frame_section_label: FRAME_SECTION_LABEL,
+    _ccpatio_coastal_frame_note: coastalFrameNoteMetaValue(familyKey),
+    _ccpatio_coastal_frame_note_text: coastalFrameNoteTextMeta(familyKey),
+  };
 }
 
 /** True when a Dekton JSON payload still uses drifted *display* names (not SKU keys). */

@@ -309,6 +309,15 @@ export function extractWooLineSpecs(order: WooOrderWebhook): ExtractedLineSpecs 
       const normalizedMetaKey = normalizeFinishKey(resolvedKey);
       let keyClass = classifyFinishKey(resolvedKey);
       const rawEarly = metaValueFromEntry(entry) || scalarValue(entry.value);
+      // Phase A4: Hub interactive fabric color meta → fabric slot (alongside _ccpatio_cushion_sku).
+      if (
+        (normalizedMetaKey === "ccpatio_fabric_sku" ||
+          normalizedMetaKey === "fabric_color" ||
+          addonKey === "ccpatio_fabric_sku") &&
+        rawEarly
+      ) {
+        keyClass = { kind: "slot", slot: "fabric" };
+      }
       if (normalizedMetaKey === "ccpatio_frame_sku" && rawEarly) {
         const preview = resolveFinishValueToSku(String(rawEarly), undefined);
         if (/^MET-/i.test(preview)) {

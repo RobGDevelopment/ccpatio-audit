@@ -16,10 +16,13 @@ import {
 } from "@/server/ecommerce/woo-store-provisioner";
 import { filterSwatchesBySurfaceProfile } from "@/server/ecommerce/storefront-swatches";
 import {
+  buildFinishLabelSectionMeta,
   buildHub32DektonSwatchesJson,
   dektonRequiredMetaValue,
+  enrichFabricSwatchesWithFamily,
   resolveFeedVariationAxes,
   sanitizeDektonSwatchesJsonToHub32,
+  sanitizePowderSwatchesJsonToHubCanonical,
   surfaceProfileRequiresDekton,
 } from "@/server/ecommerce/website-families";
 import {
@@ -240,6 +243,11 @@ export type HubParentInput = {
    */
   productType?: "variable" | "simple";
   surfaceProfile?: string | null;
+  /**
+   * Phase A4: website family key for section-label / coastal note meta
+   * (falls back to `name` when omitted).
+   */
+  websiteFamilyKey?: string | null;
   heroImageUrl?: string | null;
   galleryImageUrls?: string[] | null;
   /** Existing Woo gallery — preserved unless heroImageUrl is set and ownership claimed. */
@@ -498,20 +506,30 @@ export function buildSurgicalWooPayload(
     if (surfaceProfileRequiresDekton(parent.surfaceProfile) && dektonJson === "[]") {
       dektonJson = buildHub32DektonSwatchesJson();
     }
+    const fabricJson = enrichFabricSwatchesWithFamily(filteredSwatches.fabricSwatchesJson);
+    const powderJson = sanitizePowderSwatchesJsonToHubCanonical(
+      filteredSwatches.powderSwatchesJson,
+    );
     meta_data.push({ key: "_ccpatio_surface_profile", value: parent.surfaceProfile });
     meta_data.push({
       key: "_ccpatio_dekton_required",
       value: dektonRequiredMetaValue(parent.surfaceProfile),
     });
-    meta_data.push({ key: "acf_fabric_swatches_json", value: filteredSwatches.fabricSwatchesJson });
-    meta_data.push({ key: "acf_powder_swatches_json", value: filteredSwatches.powderSwatchesJson });
+    meta_data.push({ key: "acf_fabric_swatches_json", value: fabricJson });
+    meta_data.push({ key: "acf_powder_swatches_json", value: powderJson });
     meta_data.push({ key: "acf_dekton_swatches_json", value: dektonJson });
   } else {
     if (parent.fabricSwatchesJson) {
-      meta_data.push({ key: "acf_fabric_swatches_json", value: parent.fabricSwatchesJson });
+      meta_data.push({
+        key: "acf_fabric_swatches_json",
+        value: enrichFabricSwatchesWithFamily(parent.fabricSwatchesJson),
+      });
     }
     if (parent.powderSwatchesJson) {
-      meta_data.push({ key: "acf_powder_swatches_json", value: parent.powderSwatchesJson });
+      meta_data.push({
+        key: "acf_powder_swatches_json",
+        value: sanitizePowderSwatchesJsonToHubCanonical(parent.powderSwatchesJson),
+      });
     }
     if (parent.dektonSwatchesJson) {
       meta_data.push({
@@ -519,6 +537,32 @@ export function buildSurgicalWooPayload(
         value: sanitizeDektonSwatchesJsonToHub32(parent.dektonSwatchesJson),
       });
     }
+  }
+  // Phase A4: unified section labels + coastal aluminum note.
+  {
+    const labelMeta = buildFinishLabelSectionMeta(
+      parent.websiteFamilyKey?.trim() || parent.name,
+    );
+    meta_data.push({
+      key: "_ccpatio_upholstery_label",
+      value: labelMeta._ccpatio_upholstery_label,
+    });
+    meta_data.push({
+      key: "_ccpatio_pillow_label",
+      value: labelMeta._ccpatio_pillow_label,
+    });
+    meta_data.push({
+      key: "_ccpatio_frame_section_label",
+      value: labelMeta._ccpatio_frame_section_label,
+    });
+    meta_data.push({
+      key: "_ccpatio_coastal_frame_note",
+      value: labelMeta._ccpatio_coastal_frame_note,
+    });
+    meta_data.push({
+      key: "_ccpatio_coastal_frame_note_text",
+      value: labelMeta._ccpatio_coastal_frame_note_text,
+    });
   }
   if (parent.storefrontAddonsJson) {
     meta_data.push({ key: "_ccpatio_addons_json", value: parent.storefrontAddonsJson });
