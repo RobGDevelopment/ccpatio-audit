@@ -25,6 +25,11 @@ export const IRONWOOD_FRAME_UPGRADE_ADDON_SKU = "ADDON-IRONWOOD-UPGRADE";
 export const IRONWOOD_FRAME_UPGRADE_PRICE_USD = 200;
 export const IRONWOOD_FRAME_UPGRADE_DISPLAY_NAME = "Ironwood Frame Upgrade";
 
+/** Flat Dekton Sidearm Upgrade ($300) — matches legacy website dekton_sidearm_price upgrade (requires Dekton finish). */
+export const DEKTON_SIDEARM_UPGRADE_ADDON_SKU = "ADDON-DEKTON-SIDEARM";
+export const DEKTON_SIDEARM_UPGRADE_PRICE_USD = 300;
+export const DEKTON_SIDEARM_UPGRADE_DISPLAY_NAME = "Dekton Sidearm Upgrade";
+
 /** Welded Slide Table 12"×30" — flat optional add-on (requires Dekton finish). */
 export const SLIDE_TABLE_UPGRADE_ADDON_SKU = "ADD-SLD-TBL";
 export const SLIDE_TABLE_UPGRADE_PRICE_USD = 500;
@@ -104,6 +109,7 @@ export const TAYLOR_CHAIR_ARMLESS_SKU = "FIN-TAY-DIN-CHA-19X23";
 const OPT_IN_ONLY_ADDON_SKUS = new Set<string>([
   IRONWOOD_ACCENTS_ADDON_SKU,
   IRONWOOD_FRAME_UPGRADE_ADDON_SKU,
+  DEKTON_SIDEARM_UPGRADE_ADDON_SKU,
   SLIDE_TABLE_UPGRADE_ADDON_SKU,
   DEKTON_SIDE_ARM_ADDON_SKU,
   "ADD-IRN-ACC",
@@ -119,11 +125,12 @@ const OPT_IN_ONLY_ADDON_SKUS = new Set<string>([
 
 /**
  * Add-ons that require a Dekton finish selection at checkout when toggled on.
- * Welded Slide Table + Welded Dekton Side Arm + Daybed Fly Table need stone color/finish.
+ * Welded Slide Table + Welded Dekton Side Arm + Dekton Sidearm Upgrade + Daybed Fly Table need stone color/finish.
  */
 const DEKTON_FINISH_REQUIRED_ADDON_SKUS = new Set<string>([
   SLIDE_TABLE_UPGRADE_ADDON_SKU,
   DEKTON_SIDE_ARM_ADDON_SKU,
+  DEKTON_SIDEARM_UPGRADE_ADDON_SKU,
   FLY_TABLE_15X30_ADDON_SKU,
 ]);
 
@@ -335,7 +342,12 @@ export function estimateAddonWeightLb(addonSku: string): number {
   if (upper === WEATHER_PROOF_COVER_ADDON_SKU) return 8;
   if (upper === IRONWOOD_ACCENTS_ADDON_SKU || upper === "ADD-IRN-ACC") return 3;
   if (upper === SLIDE_TABLE_UPGRADE_ADDON_SKU) return 18;
-  if (upper === DEKTON_SIDE_ARM_ADDON_SKU) return 10;
+  if (
+    upper === DEKTON_SIDE_ARM_ADDON_SKU ||
+    upper === DEKTON_SIDEARM_UPGRADE_ADDON_SKU
+  ) {
+    return 10;
+  }
   if (/^FIN-(SQB|LMB|CAB)-/.test(upper)) return 4;
   return 5;
 }
@@ -571,6 +583,15 @@ export function topAddonMigrationCatalogViews(): StorefrontAddonView[] {
       pricingMode: "flat",
       archetypes: ["seating", "lounger", "dining", "table"],
       sortOrder: 12,
+    }),
+    addonView({
+      addonSku: DEKTON_SIDEARM_UPGRADE_ADDON_SKU,
+      displayName: DEKTON_SIDEARM_UPGRADE_DISPLAY_NAME,
+      description: "Dekton sidearm upgrade option (stone finish required).",
+      priceDelta: DEKTON_SIDEARM_UPGRADE_PRICE_USD,
+      pricingMode: "flat",
+      archetypes: ["seating", "lounger", "dining"],
+      sortOrder: 13,
     }),
     addonView({
       addonSku: ARMS_ADDON_SKU,
@@ -892,6 +913,7 @@ export type TopAddonMigrationSeedRow = {
 export function topAddonMigrationSeedRows(): TopAddonMigrationSeedRow[] {
   const seedSkus = new Set([
     IRONWOOD_FRAME_UPGRADE_ADDON_SKU,
+    DEKTON_SIDEARM_UPGRADE_ADDON_SKU,
     ARMS_ADDON_SKU,
     CASTERS_ADDON_SKU,
     FLY_TABLE_ADDON_SKU,

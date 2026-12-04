@@ -657,9 +657,13 @@ export async function resolveAndSyncHubWooRowAction(input: {
     const hub = await loadHubRowSnapshot(globalSku);
     if (!hub) return { ok: false, error: `Listing ${globalSku} not found.` };
 
-    const [woo, hubVariations] = await Promise.all([
+    const { loadMergedStorefrontAddonCatalog } = await import(
+      "@/server/ecommerce/standard-catalog-upgrades"
+    );
+    const [woo, hubVariations, catalogAddons] = await Promise.all([
       fetchWooSnapshotForHubSku(hub.wooSku || hub.globalSku),
       loadHubFamilyVariationSides(hub.globalSku),
+      loadMergedStorefrontAddonCatalog().catch(() => null),
     ]);
     const { stagingPushGuardrailMessage } = await import(
       "@/server/ecommerce/portal-readiness"
@@ -671,6 +675,7 @@ export async function resolveAndSyncHubWooRowAction(input: {
       woo,
       hubVariations,
       liveWriteActive: stagingPushGuardrailMessage().liveWrite,
+      catalogAddons,
     });
     const actor = {
       email: session.email,
@@ -1349,6 +1354,7 @@ async function rebuildHubWooDiscrepancyForModal(input: {
   globalSku: string;
   cachedWoo?: import("@/server/ecommerce/woo-row-discrepancy").WooProductSnapshot | null;
   catalogAddons?: StorefrontAddonView[] | null;
+  assignedAddonsOverride?: AssignedAddonEntry[] | null;
 }): Promise<
   import("@/server/ecommerce/woo-row-discrepancy").WooHubRowDiscrepancy | null
 > {
@@ -1367,15 +1373,19 @@ async function rebuildHubWooDiscrepancyForModal(input: {
   );
   const { loadHubSkuRoster } = await import("@/server/ecommerce/hub-sku-roster");
 
-  const hub = await loadHubRowSnapshot(input.globalSku);
-  if (!hub) return null;
+  const loadedHub = await loadHubRowSnapshot(input.globalSku);
+  if (!loadedHub) return null;
+  const hub =
+    input.assignedAddonsOverride != null
+      ? { ...loadedHub, assignedAddons: input.assignedAddonsOverride }
+      : loadedHub;
 
   const [woo, hubVariations, catalogAddons] = await Promise.all([
-    input.cachedWoo !== undefined
+    input.cachedWoo != null
       ? Promise.resolve(input.cachedWoo)
       : fetchWooSnapshotForHubSku(hub.wooSku || hub.globalSku),
     loadHubFamilyVariationSides(hub.globalSku),
-    input.catalogAddons
+    input.catalogAddons && input.catalogAddons.length > 0
       ? Promise.resolve(input.catalogAddons)
       : loadMergedStorefrontAddonCatalog().catch(() => null),
   ]);
@@ -1745,6 +1755,7 @@ export async function saveProductHubAddonsFromModalAction(input: {
       globalSku: listing.globalSku,
       cachedWoo: input.cachedWoo,
       catalogAddons,
+      assignedAddonsOverride: normalized,
     });
 
     return {
@@ -1910,8 +1921,8 @@ export async function createCatalogAddonFromModalAction(input: {
 
 /**
  * 1-click "Add Website Upgrades to Hub": maps detected legacy website upgrade
- * prices (Ironwood, Arm, Casters, Fly Table, Umbrella Holder) onto Hub add-ons
- * at matching prices and refreshes Hub vs Woo comparison data in place.
+ * prices (Ironwood, Dekton Sidearm, Arm, Casters, Fly Table, Umbrella Holder)
+ * onto Hub add-ons at matching prices and refreshes Hub vs Woo comparison data in place.
  */
 export async function importWebsiteUpgradesToHubAction(input: {
   sku: string;

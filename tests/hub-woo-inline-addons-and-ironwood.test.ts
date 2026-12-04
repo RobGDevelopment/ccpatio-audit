@@ -10,11 +10,19 @@ import {
 import {
   ARMS_ADDON_SKU,
   CASTERS_ADDON_SKU,
+  DEKTON_SIDEARM_UPGRADE_ADDON_SKU,
+  DEKTON_SIDEARM_UPGRADE_DISPLAY_NAME,
+  DEKTON_SIDEARM_UPGRADE_PRICE_USD,
   FLY_TABLE_ADDON_SKU,
   IRONWOOD_FRAME_UPGRADE_ADDON_SKU,
   IRONWOOD_FRAME_UPGRADE_DISPLAY_NAME,
   IRONWOOD_FRAME_UPGRADE_PRICE_USD,
+  SMALL_LUMBAR_ADDON_SKU,
+  SQUARE_PILLOW_23_ADDON_SKU,
   UMBRELLA_HOLDER_ADDON_SKU,
+  WEATHER_PROOF_COVER_ADDON_SKU,
+  addonRequiresDektonFinish,
+  isOptInOnlyAddon,
   mergeAddonCatalogWithTopMigration,
   mintCustomAddonSku,
   standardCatalogUpgradeSeedRows,
@@ -124,14 +132,23 @@ describe("hub-woo-inline-addons-and-ironwood", () => {
         ["fly_table", 480],
       ]);
 
-      // Umbrella holder also detected; stone sidearm is never misclassified as generic Arm Upgrade.
+      // Umbrella holder & Dekton sidearm both detected cleanly; stone sidearm maps to
+      // ADDON-DEKTON-SIDEARM and is never misclassified as generic Arm Upgrade.
       const withUmbrellaAndSidearm = parseWebsiteExtraFieldUpgrades(
-        "umbrella_holder_price=90; dekton_sidearm_price=250",
+        "umbrella_holder_price=90; dekton_sidearm_price=300; arms_price=200",
       );
-      expect(withUmbrellaAndSidearm.upgrades.map((u) => u.key)).toEqual([
-        "umbrella_holder",
+      expect(
+        withUmbrellaAndSidearm.upgrades.map((u) => [
+          u.key,
+          u.canonicalAddonSku,
+          u.websitePrice,
+        ]),
+      ).toEqual([
+        ["umbrella_holder", UMBRELLA_HOLDER_ADDON_SKU, 90],
+        ["dekton_sidearm", DEKTON_SIDEARM_UPGRADE_ADDON_SKU, 300],
+        ["arm", ARMS_ADDON_SKU, 200],
       ]);
-      expect(withUmbrellaAndSidearm.onlyUpgradePrices).toBe(false);
+      expect(withUmbrellaAndSidearm.onlyUpgradePrices).toBe(true);
     });
 
     it("renders actual Hub upgrades & missing upgrade lines instead of a static placeholder", () => {
@@ -231,10 +248,26 @@ describe("hub-woo-inline-addons-and-ironwood", () => {
       const skus = seedRows.map((r) => r.addon_sku);
       expect(new Set(skus).size).toBe(skus.length);
       expect(skus).toContain(IRONWOOD_FRAME_UPGRADE_ADDON_SKU);
+      expect(skus).toContain(DEKTON_SIDEARM_UPGRADE_ADDON_SKU);
       expect(skus).toContain(ARMS_ADDON_SKU);
       expect(skus).toContain(CASTERS_ADDON_SKU);
       expect(skus).toContain(FLY_TABLE_ADDON_SKU);
       expect(skus).toContain(UMBRELLA_HOLDER_ADDON_SKU);
+
+      const dektonSidearm = seedRows.find(
+        (r) => r.addon_sku === DEKTON_SIDEARM_UPGRADE_ADDON_SKU,
+      );
+      expect(dektonSidearm).toMatchObject({
+        addon_sku: "ADDON-DEKTON-SIDEARM",
+        display_name: DEKTON_SIDEARM_UPGRADE_DISPLAY_NAME,
+        price_delta: DEKTON_SIDEARM_UPGRADE_PRICE_USD.toFixed(2),
+        pricing_mode: "flat",
+        is_active: true,
+      });
+      expect(isOptInOnlyAddon(DEKTON_SIDEARM_UPGRADE_ADDON_SKU)).toBe(true);
+      expect(addonRequiresDektonFinish(DEKTON_SIDEARM_UPGRADE_ADDON_SKU)).toBe(
+        true,
+      );
 
       const ironwood = seedRows.find(
         (r) => r.addon_sku === IRONWOOD_FRAME_UPGRADE_ADDON_SKU,
@@ -343,7 +376,104 @@ describe("hub-woo-inline-addons-and-ironwood", () => {
       );
     });
 
-    it("wires lazy inline panel, modal header quick-edit buttons, card buttons, and server actions without closing modal on save", () => {
+    it("parses & imports Dekton sidearm ($300) + Ironwood ($200), renders both in left hubValue, and resolves Live/Synced when studio lines match", () => {
+      const formattedWebsiteLines = [
+        "Dekton sidearm upgrade on website: $300.00",
+        "Ironwood upgrade on website: $200.00",
+      ].join("\n");
+      const parsedFormatted = parseWebsiteExtraFieldUpgrades(
+        formattedWebsiteLines,
+      );
+      expect(
+        parsedFormatted.upgrades.map((u) => [
+          u.key,
+          u.canonicalAddonSku,
+          u.websitePrice,
+        ]),
+      ).toEqual([
+        ["dekton_sidearm", DEKTON_SIDEARM_UPGRADE_ADDON_SKU, 300],
+        ["ironwood", IRONWOOD_FRAME_UPGRADE_ADDON_SKU, 200],
+      ]);
+
+      const catalog = topAddonMigrationCatalogViews();
+      const existingChairAddons = [
+        { addonSku: SQUARE_PILLOW_23_ADDON_SKU, enabled: true, priceOverride: 90 },
+        { addonSku: SMALL_LUMBAR_ADDON_SKU, enabled: true, priceOverride: 85 },
+        { addonSku: WEATHER_PROOF_COVER_ADDON_SKU, enabled: true, priceOverride: 250 },
+      ];
+      const wooFullExtras = [
+        "acf_fabric_swatches_json=[set]",
+        "acf_powder_swatches_json=[set]",
+        "acf_dekton_swatches_json=[]",
+        "acf_3d_model_glb_url=https://cdn.example.com/chair.glb",
+        "acf_3d_model_usdz_url=https://cdn.example.com/chair.usdz",
+        "_ccpatio_addons_json=[set]",
+        "_ccpatio_surface_profile=Cushion + Frame",
+        "ironwood_price=200",
+        "dekton_sidearm_price=300",
+      ].join("; ");
+
+      const plan = buildWebsiteUpgradeImportAssignments({
+        currentAssignments: existingChairAddons,
+        catalogAddons: catalog,
+        parsedWebsiteExtraFields: wooFullExtras,
+      });
+      expect(plan.imported.map((i) => [i.addonSku, i.price])).toEqual([
+        [IRONWOOD_FRAME_UPGRADE_ADDON_SKU, 200],
+        [DEKTON_SIDEARM_UPGRADE_ADDON_SKU, 300],
+      ]);
+
+      const hub = makeHub({
+        globalSku: "FIN-BRV-CLB-CHA-34X38",
+        wooSku: "FIN-BRV-CLB-CHA-34X38",
+        productName: "Bravada Club Chair",
+        storefrontDisplayTitle: "Bravada Club Chair",
+        model3dGlbUrl: "https://cdn.example.com/chair.glb",
+        model3dUsdzUrl: "https://cdn.example.com/chair.usdz",
+        assignedAddons: plan.nextAssignments,
+      });
+      const woo = makeWoo({
+        sku: "FIN-BRV-CLB-CHA-34X38",
+        name: "Bravada Club Chair",
+        glbUrl: "https://cdn.example.com/chair.glb",
+        usdzUrl: "https://cdn.example.com/chair.usdz",
+        acfMetaSummary: wooFullExtras,
+      });
+
+      const updatedDiff = computeWooHubRowDiffs({
+        hub,
+        woo,
+        catalogAddons: catalog,
+      });
+      const extraField = updatedDiff.fields.find(
+        (f) => f.field === "acf_meta_summary",
+      );
+      expect(extraField).toBeDefined();
+      const leftText = String(extraField?.hubValue ?? "");
+      // Both imported upgrades AND existing pillow/cover add-ons appear with $ prices.
+      expect(leftText).toContain("Ironwood Frame Upgrade in Hub: $200.00");
+      expect(leftText).toContain("Dekton Sidearm Upgrade in Hub: $300.00");
+      expect(leftText).toContain('23" × 23" Square Throw Pillow in Hub: $90.00');
+      expect(leftText).toContain('12" × 22" Lumbar Throw Pillow in Hub: $85.00');
+      expect(leftText).toContain(
+        "All-Weather Protective Furniture Cover in Hub: $250.00",
+      );
+      // Mirrored studio status lines resolve Website Extra Fields to Live / Synced.
+      expect(leftText).toContain("Fabric color swatches in Hub: Configured");
+      expect(leftText).toContain("Frame color swatches in Hub: Configured");
+      expect(leftText).toContain("Stone top color swatches in Hub: Configured");
+      expect(leftText).toContain("3D preview in Hub Studio: Staged (Ready)");
+      expect(leftText).toContain(
+        "Phone AR preview in Hub Studio: Staged (Ready)",
+      );
+      expect(extraField?.differs).toBe(false);
+      expect(
+        updatedDiff.extraFieldUpgradeSummary?.allExtraFieldsMatchedInHub,
+      ).toBe(true);
+      expect(guidanceCopyContainsForbiddenJargon(leftText)).toBeNull();
+    });
+
+    it("wires viewport-centered z-[80] overlay drawer, always-open Edit Hub Add-Ons buttons, unobstructed Edit Full Product, and server actions", () => {
       const actionsSrc = readSource(
         "src/app/embed/admin/master-catalog/ecommerce/actions.ts",
       );
@@ -359,6 +489,7 @@ describe("hub-woo-inline-addons-and-ironwood", () => {
       expect(actionsSrc).toContain(
         "export async function importWebsiteUpgradesToHubAction",
       );
+      expect(actionsSrc).toContain("assignedAddonsOverride: normalized");
 
       const viewsSrc = readSource(
         "src/app/embed/admin/master-catalog/ecommerce/Phase1PortalViews.tsx",
@@ -373,10 +504,25 @@ describe("hub-woo-inline-addons-and-ironwood", () => {
       expect(viewsSrc).toContain("hub-woo-upgrades-matched-");
       expect(viewsSrc).toContain("hub-woo-card-edit-addons-");
       expect(viewsSrc).toContain("hub-woo-import-website-upgrades-");
+      // Never toggle closed from any Edit Hub Add-Ons button — always open overlay.
+      expect(viewsSrc).not.toContain("setInlineAddonsOpen((prev) => !prev)");
+      // Hub vs Woo backdrop sits below PortalProductDrawer (z-50) and closes before opening drawer.
+      expect(viewsSrc).toContain("fixed inset-0 z-[45]");
+      const drawerSrc = readSource(
+        "src/app/embed/admin/master-catalog/ecommerce/PortalProductDrawer.tsx",
+      );
+      expect(drawerSrc).toContain("fixed inset-0 z-50");
 
       const panelSrc = readSource(
         "src/components/ecommerce/HubWooInlineAddonsModalPanel.tsx",
       );
+      expect(panelSrc).toContain(
+        "fixed inset-0 z-[80] flex items-center justify-center bg-slate-900/45 p-4",
+      );
+      expect(panelSrc).toContain("max-h-[82vh]");
+      expect(panelSrc).toContain("overflow-y-auto");
+      expect(panelSrc).toContain('event.key === "Escape"');
+      expect(panelSrc).toContain("panelRef.current?.focus()");
       expect(panelSrc).toContain("Save Add-Ons in Hub");
       expect(panelSrc).toContain("Saved in Hub — ready to sync to website");
       expect(panelSrc).toContain(

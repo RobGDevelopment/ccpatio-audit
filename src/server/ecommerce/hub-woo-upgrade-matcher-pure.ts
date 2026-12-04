@@ -6,6 +6,9 @@
 import {
   ARMS_ADDON_SKU,
   CASTERS_ADDON_SKU,
+  DEKTON_SIDE_ARM_ADDON_SKU,
+  DEKTON_SIDEARM_UPGRADE_ADDON_SKU,
+  DEKTON_SIDEARM_UPGRADE_PRICE_USD,
   FLY_TABLE_12X36_ADDON_SKU,
   FLY_TABLE_12X48_ADDON_SKU,
   FLY_TABLE_13X30_ADDON_SKU,
@@ -24,6 +27,7 @@ import {
 
 export type LegacyWebsiteUpgradeKey =
   | "ironwood"
+  | "dekton_sidearm"
   | "arm"
   | "casters"
   | "fly_table"
@@ -48,6 +52,16 @@ export const LEGACY_WEBSITE_UPGRADE_SPECS: readonly LegacyWebsiteUpgradeSpec[] =
       "ADD-IRN-ACC",
     ],
     defaultPriceUsd: IRONWOOD_FRAME_UPGRADE_PRICE_USD,
+  },
+  {
+    key: "dekton_sidearm",
+    label: "Dekton Sidearm Upgrade",
+    canonicalAddonSku: DEKTON_SIDEARM_UPGRADE_ADDON_SKU,
+    matchAddonSkus: [
+      DEKTON_SIDEARM_UPGRADE_ADDON_SKU,
+      DEKTON_SIDE_ARM_ADDON_SKU,
+    ],
+    defaultPriceUsd: DEKTON_SIDEARM_UPGRADE_PRICE_USD,
   },
   {
     key: "arm",
@@ -122,10 +136,21 @@ export type HubUpgradeComparisonLine = {
   priceMatchesWebsite: boolean;
 };
 
+export type HubStudioExtraFieldStatus = {
+  hasFabricSwatches?: boolean;
+  hasPowderSwatches?: boolean;
+  hasDektonSwatches?: boolean;
+  has3dPreview?: boolean;
+  hasPhoneArPreview?: boolean;
+  surfaceProfile?: string | null;
+};
+
 export type HubUpgradeExtraFieldsSummary = {
   hubDisplayText: string;
   statusNote: string | null;
   allWebsiteUpgradesMatchedInHub: boolean;
+  allNonUpgradeSegmentsMatchedInHub: boolean;
+  allExtraFieldsMatchedInHub: boolean;
   onlyUpgradePricesOnWebsite: boolean;
   missingInHub: ParsedWebsiteUpgrade[];
   priceMismatches: Array<{
@@ -149,8 +174,14 @@ function roundMoney(n: number): number {
 function classifyUpgradeKey(labelOrKey: string): LegacyWebsiteUpgradeKey | null {
   const s = labelOrKey.trim().toLowerCase();
   if (!s) return null;
-  // Never misclassify stone/dekton sidearm as a generic arm upgrade.
-  if (/side\s*arm|dekton/i.test(s)) return null;
+  // Match Dekton / stone sidearm BEFORE generic arm matching so Dekton sidearms
+  // map cleanly to ADDON-DEKTON-SIDEARM while standard arm upgrades map to FIN-ESY-MIS-ARMS.
+  if (
+    /(?:dekton|stone)[\s_-]*side[\s_-]*arm/i.test(s) ||
+    /^side[\s_-]*arm/i.test(s)
+  ) {
+    return "dekton_sidearm";
+  }
   if (/ironwood/i.test(s)) return "ironwood";
   if (/caster/i.test(s)) return "casters";
   if (/fly[\s_-]*table/i.test(s)) return "fly_table";
@@ -273,6 +304,9 @@ function addonMatchesUpgradeSpec(
   const text = (addon.label ?? addon.displayName ?? "").trim().toLowerCase();
   if (!text) return false;
   if (spec.key === "ironwood") return /ironwood/i.test(text);
+  if (spec.key === "dekton_sidearm") {
+    return /(?:dekton|stone)[\s_-]*side[\s_-]*arm|\bside[\s_-]*arm\b/i.test(text);
+  }
   if (spec.key === "casters") return /caster/i.test(text);
   if (spec.key === "fly_table") return /fly[\s_-]*table/i.test(text);
   if (spec.key === "umbrella_holder") return /umbrella/i.test(text);
@@ -320,14 +354,171 @@ export function matchCatalogAddonForUpgrade(
   return pool.find((a) => addonMatchesUpgradeSpec(a, spec)) ?? null;
 }
 
+function normalizeSimpleText(value: string): string {
+  return value.trim().toLowerCase().replace(/\s+/g, " ");
+}
+
+function mirrorNonUpgradeStudioSegment(
+  segment: string,
+  hubStudio: HubStudioExtraFieldStatus,
+  activeAddonCount: number,
+): { line: string | null; matched: boolean } {
+  let keyPart = segment;
+  let valuePart = "";
+  const eqIdx = segment.indexOf("=");
+  const colonIdx = segment.indexOf(":");
+  if (eqIdx !== -1 && (colonIdx === -1 || eqIdx < colonIdx)) {
+    keyPart = segment.slice(0, eqIdx).trim();
+    valuePart = segment.slice(eqIdx + 1).trim();
+  } else if (colonIdx !== -1) {
+    keyPart = segment.slice(0, colonIdx).trim();
+    valuePart = segment.slice(colonIdx + 1).trim();
+  }
+  const keyNorm = keyPart.toLowerCase();
+  const valNorm = valuePart.trim();
+  const isWooEmptyArray = valNorm === "[]" || valNorm === "";
+  const isWooNotStaged =
+    !valNorm || valNorm === "—" || /^not staged$/i.test(valNorm);
+
+  if (
+    keyNorm === "acf_fabric_swatches_json" ||
+    /^fabric color swatches\b/i.test(keyNorm)
+  ) {
+    if (hubStudio.hasFabricSwatches) {
+      return { line: "Fabric color swatches in Hub: Configured", matched: true };
+    }
+    if (isWooEmptyArray) {
+      return {
+        line: "Fabric color swatches in Hub: Not used on this product",
+        matched: true,
+      };
+    }
+    return {
+      line: "Fabric color swatches in Hub: Not configured",
+      matched: false,
+    };
+  }
+
+  if (
+    keyNorm === "acf_powder_swatches_json" ||
+    /^frame color swatches\b/i.test(keyNorm)
+  ) {
+    if (hubStudio.hasPowderSwatches) {
+      return { line: "Frame color swatches in Hub: Configured", matched: true };
+    }
+    if (isWooEmptyArray) {
+      return {
+        line: "Frame color swatches in Hub: Not used on this product",
+        matched: true,
+      };
+    }
+    return {
+      line: "Frame color swatches in Hub: Not configured",
+      matched: false,
+    };
+  }
+
+  if (
+    keyNorm === "acf_dekton_swatches_json" ||
+    /^stone top color swatches\b/i.test(keyNorm)
+  ) {
+    if (hubStudio.hasDektonSwatches) {
+      return {
+        line: "Stone top color swatches in Hub: Configured",
+        matched: true,
+      };
+    }
+    if (isWooEmptyArray) {
+      return {
+        line: "Stone top color swatches in Hub: Not required (none on website)",
+        matched: true,
+      };
+    }
+    return {
+      line: "Stone top color swatches in Hub: Not configured",
+      matched: false,
+    };
+  }
+
+  if (
+    keyNorm === "acf_3d_model_glb_url" ||
+    keyNorm === "_ccpatio_glb_url" ||
+    /^3d preview\b/i.test(keyNorm)
+  ) {
+    const wooStaged = !isWooNotStaged;
+    const hubStaged = Boolean(hubStudio.has3dPreview);
+    return {
+      line: hubStaged
+        ? "3D preview in Hub Studio: Staged (Ready)"
+        : "3D preview in Hub Studio: Not staged",
+      matched: hubStaged === wooStaged,
+    };
+  }
+
+  if (
+    keyNorm === "acf_3d_model_usdz_url" ||
+    keyNorm === "_ccpatio_usdz_url" ||
+    /^phone ar preview\b/i.test(keyNorm)
+  ) {
+    const wooStaged = !isWooNotStaged;
+    const hubStaged = Boolean(hubStudio.hasPhoneArPreview);
+    return {
+      line: hubStaged
+        ? "Phone AR preview in Hub Studio: Staged (Ready)"
+        : "Phone AR preview in Hub Studio: Not staged",
+      matched: hubStaged === wooStaged,
+    };
+  }
+
+  if (
+    keyNorm === "_ccpatio_addons_json" ||
+    /^optional add-ons\b/i.test(keyNorm)
+  ) {
+    const wooHasAddons = !isWooEmptyArray;
+    if (activeAddonCount > 0) {
+      return {
+        line: `Optional add-ons in Hub: Configured (${activeAddonCount} active)`,
+        matched: wooHasAddons,
+      };
+    }
+    return {
+      line: "Optional add-ons in Hub: None assigned",
+      matched: !wooHasAddons,
+    };
+  }
+
+  if (
+    keyNorm === "_ccpatio_surface_profile" ||
+    /^product finish type\b/i.test(keyNorm)
+  ) {
+    const hubProfile = (hubStudio.surfaceProfile ?? "").trim();
+    if (!hubProfile) {
+      return {
+        line: "Product finish type in Hub: Not set",
+        matched: !valNorm,
+      };
+    }
+    return {
+      line: `Product finish type in Hub: ${hubProfile}`,
+      matched:
+        !valNorm ||
+        normalizeSimpleText(hubProfile) === normalizeSimpleText(valNorm),
+    };
+  }
+
+  return { line: null, matched: false };
+}
+
 /**
  * Compare active Hub add-ons against parsed Website Extra Fields and build a
- * plain-English left-side summary showing actual Hub upgrades & prices instead
+ * plain-English left-side summary showing actual Hub upgrades & prices (plus
+ * mirrored Hub studio status lines when present on the website side) instead
  * of a static placeholder.
  */
 export function summarizeHubUpgradesAgainstWebsiteExtraFields(
   activeHubAddons: readonly ActiveHubAddonSummary[],
   parsedWebsiteExtraFields: ParsedWebsiteExtraFields | string | null | undefined,
+  hubStudioStatus?: HubStudioExtraFieldStatus | null,
 ): HubUpgradeExtraFieldsSummary {
   const parsed =
     typeof parsedWebsiteExtraFields === "string" ||
@@ -336,6 +527,7 @@ export function summarizeHubUpgradesAgainstWebsiteExtraFields(
       : parsedWebsiteExtraFields;
 
   const lines: HubUpgradeComparisonLine[] = [];
+  const studioLines: string[] = [];
   const textLines: string[] = [];
   const missingInHub: ParsedWebsiteUpgrade[] = [];
   const priceMismatches: Array<{
@@ -344,6 +536,26 @@ export function summarizeHubUpgradesAgainstWebsiteExtraFields(
     addonSku: string;
   }> = [];
   const matchedAddonSkus = new Set<string>();
+
+  let allNonUpgradeSegmentsMatchedInHub = parsed.nonUpgradeSegments.length === 0;
+  if (parsed.nonUpgradeSegments.length > 0 && hubStudioStatus) {
+    allNonUpgradeSegmentsMatchedInHub = true;
+    const seenStudio = new Set<string>();
+    for (const seg of parsed.nonUpgradeSegments) {
+      const mirrored = mirrorNonUpgradeStudioSegment(
+        seg,
+        hubStudioStatus,
+        activeHubAddons.length,
+      );
+      if (mirrored.line && !seenStudio.has(mirrored.line)) {
+        seenStudio.add(mirrored.line);
+        studioLines.push(mirrored.line);
+      }
+      if (!mirrored.matched) {
+        allNonUpgradeSegmentsMatchedInHub = false;
+      }
+    }
+  }
 
   for (const upgrade of parsed.upgrades) {
     const matched = matchActiveHubAddonForUpgrade(activeHubAddons, upgrade.key);
@@ -385,7 +597,7 @@ export function summarizeHubUpgradesAgainstWebsiteExtraFields(
     }
   }
 
-  // Also include other active Hub add-ons so operators see everything enabled in Hub.
+  // Also include every other active Hub add-on so operators see everything enabled in Hub.
   for (const addon of activeHubAddons) {
     const canonicalSku = canonicalizeStorefrontAddonSku(addon.addonSku);
     if (matchedAddonSkus.has(canonicalSku)) continue;
@@ -407,8 +619,16 @@ export function summarizeHubUpgradesAgainstWebsiteExtraFields(
     missingInHub.length === 0 &&
     priceMismatches.length === 0;
 
+  const allExtraFieldsMatchedInHub =
+    parsed.hasAnyEntries &&
+    (parsed.upgrades.length === 0 || allWebsiteUpgradesMatchedInHub) &&
+    allNonUpgradeSegmentsMatchedInHub;
+
+  const combinedLines = [...studioLines, ...textLines];
   const hubDisplayText =
-    textLines.length > 0 ? textLines.join("\n") : FALLBACK_MANAGED_IN_HUB_COPY;
+    combinedLines.length > 0
+      ? combinedLines.join("\n")
+      : FALLBACK_MANAGED_IN_HUB_COPY;
 
   return {
     hubDisplayText,
@@ -416,6 +636,8 @@ export function summarizeHubUpgradesAgainstWebsiteExtraFields(
       ? ALL_WEBSITE_UPGRADES_MATCHED_NOTE
       : null,
     allWebsiteUpgradesMatchedInHub,
+    allNonUpgradeSegmentsMatchedInHub,
+    allExtraFieldsMatchedInHub,
     onlyUpgradePricesOnWebsite: parsed.onlyUpgradePrices,
     missingInHub,
     priceMismatches,

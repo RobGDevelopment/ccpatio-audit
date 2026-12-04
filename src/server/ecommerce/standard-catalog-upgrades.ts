@@ -1,6 +1,7 @@
 /**
  * Idempotent seeding of standard catalog upgrades (Ironwood Frame Upgrade $200,
- * Casters, Arm Upgrade, Fly Table, Umbrella Holder) in `ecommerce_storefront_addons`.
+ * Dekton Sidearm Upgrade $300, Casters, Arm Upgrade, Fly Table, Umbrella Holder)
+ * in `ecommerce_storefront_addons`.
  * Zero schema changes; never duplicates or overwrites existing operator rows.
  */
 

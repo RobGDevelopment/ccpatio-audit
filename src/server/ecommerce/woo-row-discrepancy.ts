@@ -72,7 +72,11 @@ import {
   type AssignedAddonEntry,
   type StorefrontAddonView,
 } from "@/server/ecommerce/storefront-addons";
-import { websiteFamilyKeyFor } from "@/server/ecommerce/website-families";
+import {
+  surfaceProfileRequiresDekton,
+  websiteFamilyKeyFor,
+} from "@/server/ecommerce/website-families";
+import { inferSurfaceProfile } from "@/server/ecommerce/portal-readiness";
 import {
   hubVisibilityParityLabel,
   hubWooStatusEquivalent,
@@ -516,6 +520,21 @@ export function computeWooHubRowDiffs(input: {
   const parsedWebsiteExtras = parseWebsiteExtraFieldUpgrades(
     woo?.acfMetaSummary ?? null,
   );
+  const hubSurfaceProfile = inferSurfaceProfile({
+    productName: hub.productName ?? hub.storefrontDisplayTitle ?? null,
+    attributes: hub.attributes ?? null,
+  });
+  const hubHasFabricSwatches =
+    hubSurfaceProfile === "Cushion + Frame" ||
+    hubSurfaceProfile === "Cushion + Pillow + Frame" ||
+    hubSurfaceProfile === "Cushion Fabric Only" ||
+    hubSurfaceProfile === "Umbrella Canopy + Frame";
+  const hubHasPowderSwatches =
+    hubSurfaceProfile !== "Cushion Fabric Only" &&
+    hubSurfaceProfile !== "Finish / Hardware Only [Heaters, Lamps, Pool]";
+  const hubHasDektonSwatches =
+    surfaceProfileRequiresDekton(hubSurfaceProfile) ||
+    resolvedHubAddons.some((a) => a.requiresDektonFinish);
   const extraFieldUpgradeSummary = summarizeHubUpgradesAgainstWebsiteExtraFields(
     resolvedHubAddons.map((a) => ({
       addonSku: a.addonSku,
@@ -524,9 +543,17 @@ export function computeWooHubRowDiffs(input: {
       unitPrice: a.unitPrice,
     })),
     parsedWebsiteExtras,
+    {
+      hasFabricSwatches: hubHasFabricSwatches,
+      hasPowderSwatches: hubHasPowderSwatches,
+      hasDektonSwatches: hubHasDektonSwatches,
+      has3dPreview: Boolean(normText(hub.model3dGlbUrl)),
+      hasPhoneArPreview: Boolean(normText(hub.model3dUsdzUrl)),
+      surfaceProfile: hubSurfaceProfile,
+    },
   );
   const acfHubSummaryValue =
-    resolvedHubAddons.length > 0 || parsedWebsiteExtras.upgrades.length > 0
+    resolvedHubAddons.length > 0 || parsedWebsiteExtras.hasAnyEntries
       ? extraFieldUpgradeSummary.hubDisplayText
       : null;
 
@@ -653,9 +680,7 @@ export function computeWooHubRowDiffs(input: {
       : !valuesEqual(c.hubValue, c.wooValue);
     const acfUpgradeSetMatched =
       c.field === "acf_meta_summary" &&
-      (c.wooValue == null ||
-        (extraFieldUpgradeSummary.onlyUpgradePricesOnWebsite &&
-          extraFieldUpgradeSummary.allWebsiteUpgradesMatchedInHub));
+      (c.wooValue == null || extraFieldUpgradeSummary.allExtraFieldsMatchedInHub);
     const eitherPresent = c.hubValue != null || c.wooValue != null;
     const differs = variationField
       ? variationSummary.diffCount > 0

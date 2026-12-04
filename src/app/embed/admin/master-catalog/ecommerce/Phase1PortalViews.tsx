@@ -500,9 +500,10 @@ export function HubWooRowSyncControls({
         </div>
       ) : null}
       {open && discrepancy ? (
+        <>
         <div
           data-testid={`hub-woo-diff-panel-${globalSku}`}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 p-3 sm:p-4"
+          className="fixed inset-0 z-[45] flex items-center justify-center bg-slate-900/45 p-3 sm:p-4"
           role="dialog"
           aria-modal="true"
           aria-label={`Hub vs Woo discrepancy for ${globalSku}`}
@@ -560,7 +561,7 @@ export function HubWooRowSyncControls({
               <div className="flex shrink-0 flex-wrap items-center gap-1.5">
                 <button
                   type="button"
-                  onClick={() => setInlineAddonsOpen((prev) => !prev)}
+                  onClick={() => setInlineAddonsOpen(true)}
                   data-testid={`hub-woo-open-inline-addons-${globalSku}`}
                   className={`rounded-lg border px-2.5 py-1.5 text-[11px] font-semibold ${
                     inlineAddonsOpen
@@ -599,25 +600,6 @@ export function HubWooRowSyncControls({
                 >
                   {inlineAddonsBanner}
                 </div>
-              ) : null}
-              {inlineAddonsOpen ? (
-                <HubWooInlineAddonsModalPanel
-                  globalSku={globalSku}
-                  embedToken={embedToken}
-                  websiteExtraFields={discrepancy.woo?.acfMetaSummary ?? null}
-                  cachedWoo={discrepancy.woo}
-                  hasMissingWebsiteUpgrades={hasUnimportedWebsiteUpgrades}
-                  importingWebsiteUpgrades={importingUpgrades}
-                  onQuickImportWebsiteUpgrades={() =>
-                    void handleQuickImportWebsiteUpgrades()
-                  }
-                  onDiscrepancyUpdated={(nextDisc, msg) => {
-                    setDiscrepancy(nextDisc);
-                    setInlineAddonsBanner(msg);
-                  }}
-                  onClose={() => setInlineAddonsOpen(false)}
-                  onToast={onToast}
-                />
               ) : null}
               {!discrepancy.woo ? (
                 <p className="text-sm text-slate-600">
@@ -1504,6 +1486,24 @@ export function HubWooRowSyncControls({
             </div>
           </div>
         </div>
+        {inlineAddonsOpen ? (
+          <HubWooInlineAddonsModalPanel
+            globalSku={globalSku}
+            embedToken={embedToken}
+            websiteExtraFields={discrepancy.woo?.acfMetaSummary ?? null}
+            cachedWoo={discrepancy.woo}
+            hasMissingWebsiteUpgrades={hasUnimportedWebsiteUpgrades}
+            importingWebsiteUpgrades={importingUpgrades}
+            onQuickImportWebsiteUpgrades={handleQuickImportWebsiteUpgrades}
+            onDiscrepancyUpdated={(nextDisc, msg) => {
+              setDiscrepancy(nextDisc);
+              setInlineAddonsBanner(msg);
+            }}
+            onClose={() => setInlineAddonsOpen(false)}
+            onToast={onToast}
+          />
+        ) : null}
+        </>
       ) : null}
     </div>
   );
