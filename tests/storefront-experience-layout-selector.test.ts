@@ -541,4 +541,68 @@ describe("storefront-experience-layout-selector (Phase A6)", () => {
       "layout preview upgrade copy",
     );
   });
+
+  it("mobile preview uses a true 390px frame and stacks without viewport-breakpoint squish", () => {
+    const preview = readRepo(
+      "src/app/embed/admin/master-catalog/ecommerce/StorefrontLayoutPreview.tsx",
+    );
+    expect(preview).toContain('data-testid="layout-preview-frame"');
+    expect(preview).toContain("max-w-[390px]");
+    expect(preview).toContain('data-mobile-frame={isMobile ? "390" : undefined}');
+    // Compact/mobile path must force single-column specs (sm: still fires on desktop browsers).
+    expect(preview).toContain('props.compact ? "grid-cols-1" : "sm:grid-cols-2"');
+    expect(preview).toContain(
+      'isMobile ? "space-y-3" : "grid gap-4 md:grid-cols-[1fr_240px]"',
+    );
+    expect(preview).toContain(
+      'isMobile ? "space-y-4" : "grid gap-4 md:grid-cols-[280px_1fr]"',
+    );
+  });
+
+  it("hides Developer details from the buyer-facing preview chrome", () => {
+    const preview = readRepo(
+      "src/app/embed/admin/master-catalog/ecommerce/StorefrontLayoutPreview.tsx",
+    );
+    expect(preview).not.toContain("Developer details");
+    expect(preview).toContain("Details &amp; Care");
+    expect(preview).toContain('data-testid="layout-preview-details-care"');
+  });
+
+  it("shows an immediate save confirmation naming the layout and timestamp", () => {
+    const preview = readRepo(
+      "src/app/embed/admin/master-catalog/ecommerce/StorefrontLayoutPreview.tsx",
+    );
+    expect(preview).toContain('data-testid="layout-preview-save-confirmation"');
+    expect(preview).toContain("is now the storefront layout · Saved");
+    expect(preview).toContain("setSaveConfirmation(notice)");
+    expect(preview).toContain("aria-live=\"polite\"");
+    // Confirmation stays inline — no scrollIntoView / focus jump after save.
+    expect(preview).not.toContain("scrollIntoView");
+  });
+
+  it("keeps Option 1/2 preview selection from snapping back to Option 3 (showroom)", () => {
+    const preview = readRepo(
+      "src/app/embed/admin/master-catalog/ecommerce/StorefrontLayoutPreview.tsx",
+    );
+    // Guard against late/re-run bundle loads overwriting a local card click.
+    expect(preview).toContain("userPickedDraftLayoutRef");
+    expect(preview).toContain("function selectDraftLayout");
+    expect(preview).toContain("onClick={() => selectDraftLayout(card.layoutId)}");
+    expect(preview).toContain("if (!userPickedDraftLayoutRef.current)");
+    expect(preview).toContain("setDraftLayoutId(res.policy.layoutId)");
+    // Card click must mark the draft as user-owned before setState.
+    expect(preview).toMatch(
+      /function selectDraftLayout\(layoutId: StorefrontLayoutId\) \{\s*userPickedDraftLayoutRef\.current = true;\s*setDraftLayoutId\(layoutId\);/,
+    );
+    // Reset + successful save are the only paths that clear the user-pick guard.
+    expect(preview).toMatch(
+      /function resetToSaved\(\) \{[\s\S]*?userPickedDraftLayoutRef\.current = false;/,
+    );
+    expect(preview).toMatch(
+      /userPickedDraftLayoutRef\.current = false;\s*setSavedPolicy\(res\.policy\);/,
+    );
+    // Selecting stacked/guided must not hard-wire showroom as the draft.
+    expect(preview).toContain('data-testid={`layout-preview-card-${card.layoutId}`}');
+    expect(preview).toContain("draftLayoutId === card.layoutId");
+  });
 });

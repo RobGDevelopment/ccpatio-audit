@@ -279,7 +279,15 @@ function ProductStoryAndSpecs(props: {
         <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-600">
           Product details
         </p>
-        <dl className="mt-1 grid gap-1.5 text-xs text-slate-800 sm:grid-cols-2">
+        {/*
+          Mobile preview is a fixed 390px frame inside a desktop browser, so Tailwind
+          sm:/md: breakpoints still fire. Force a single column when compact.
+        */}
+        <dl
+          className={`mt-1 grid gap-1.5 text-xs text-slate-800 ${
+            props.compact ? "grid-cols-1" : "sm:grid-cols-2"
+          }`}
+        >
           {product.specs.map((row) => (
             <div
               key={row.label}
@@ -287,7 +295,7 @@ function ProductStoryAndSpecs(props: {
               data-testid={`layout-preview-spec-${row.label.toLowerCase().replace(/\s+/g, "-")}`}
             >
               <dt className="font-semibold text-slate-700">{row.label}</dt>
-              <dd>{row.value}</dd>
+              <dd className="break-words">{row.value}</dd>
             </div>
           ))}
         </dl>
@@ -537,11 +545,16 @@ function PreviewShell(props: {
 }) {
   const [guidedStep, setGuidedStep] = useState(1);
   const [showroomPanel, setShowroomPanel] = useState<ShowroomPanel>("finishes");
-  const frame = props.viewport === "mobile" ? "max-w-[390px]" : "max-w-4xl";
+  const isMobile = props.viewport === "mobile";
+  const frame = isMobile ? "max-w-[390px]" : "max-w-4xl";
+  const shellChrome = `mx-auto w-full ${frame} overflow-hidden rounded-2xl border border-slate-300 bg-white p-4 shadow-sm`;
 
   const titleBlock = (
     <div>
-      <h3 className="text-xl font-semibold text-slate-900" data-testid="layout-preview-product-title">
+      <h3
+        className={`${isMobile ? "text-lg" : "text-xl"} font-semibold text-slate-900`}
+        data-testid="layout-preview-product-title"
+      >
         {props.product.title}
       </h3>
       <p className="text-sm text-slate-600">Base {money(props.product.basePriceUsd)}</p>
@@ -554,18 +567,19 @@ function PreviewShell(props: {
         product={props.product}
         activeImageUrl={props.activeImageUrl}
         onSelectImage={props.onSelectImage}
-        compact={props.viewport === "mobile"}
+        compact={isMobile}
       />
-      <ProductStoryAndSpecs product={props.product} compact={props.viewport === "mobile"} />
+      <ProductStoryAndSpecs product={props.product} compact={isMobile} />
     </div>
   );
 
   if (props.layoutId === "guided") {
     return (
       <div
-        className={`mx-auto w-full ${frame} space-y-3 rounded-2xl border border-slate-300 bg-white p-4 shadow-sm`}
+        className={`${shellChrome} space-y-3`}
         data-testid="layout-preview-shell-guided"
         data-viewport={props.viewport}
+        data-mobile-frame={isMobile ? "390" : undefined}
       >
         {titleBlock}
         {mediaAndStory}
@@ -585,7 +599,8 @@ function PreviewShell(props: {
             </button>
           ))}
         </div>
-        <div className={props.viewport === "mobile" ? "space-y-3" : "grid gap-4 md:grid-cols-[1fr_240px]"}>
+        {/* Stack on mobile preview regardless of browser viewport breakpoints. */}
+        <div className={isMobile ? "space-y-3" : "grid gap-4 md:grid-cols-[1fr_240px]"}>
           {guidedStep === 3 && !props.showDekton ? (
             <section
               className="rounded-xl border border-dashed border-slate-300 bg-slate-50 p-4"
@@ -607,8 +622,13 @@ function PreviewShell(props: {
               guidedStep={guidedStep}
             />
           )}
-          <aside className="rounded-xl border border-slate-200 bg-slate-50 p-3" data-testid="layout-preview-your-choices">
-            <p className="text-xs font-semibold uppercase tracking-wide text-slate-600">Your choices</p>
+          <aside
+            className="rounded-xl border border-slate-200 bg-slate-50 p-3"
+            data-testid="layout-preview-your-choices"
+          >
+            <p className="text-xs font-semibold uppercase tracking-wide text-slate-600">
+              Your choices
+            </p>
             <ul className="mt-2 space-y-1 text-xs text-slate-800">
               <li>
                 Frame:{" "}
@@ -649,16 +669,13 @@ function PreviewShell(props: {
   if (props.layoutId === "showroom") {
     return (
       <div
-        className={`mx-auto w-full ${frame} space-y-3 rounded-2xl border border-slate-300 bg-white p-4 shadow-sm`}
+        className={`${shellChrome} space-y-3`}
         data-testid="layout-preview-shell-showroom"
         data-viewport={props.viewport}
+        data-mobile-frame={isMobile ? "390" : undefined}
       >
-        <div
-          className={
-            props.viewport === "mobile" ? "space-y-4" : "grid gap-4 md:grid-cols-[280px_1fr]"
-          }
-        >
-          <aside className="space-y-3 rounded-xl border border-slate-200 bg-slate-50 p-3">
+        <div className={isMobile ? "space-y-4" : "grid gap-4 md:grid-cols-[280px_1fr]"}>
+          <aside className="min-w-0 space-y-3 rounded-xl border border-slate-200 bg-slate-50 p-3">
             {titleBlock}
             <ProductVisuals
               product={props.product}
@@ -674,8 +691,8 @@ function PreviewShell(props: {
             />
             <DetailsCare items={props.product.detailsCare} />
           </aside>
-          <div>
-            <div className="mb-3 flex gap-2">
+          <div className="min-w-0">
+            <div className="mb-3 flex flex-wrap gap-2">
               <button
                 type="button"
                 className={`rounded-full border px-3 py-1 text-xs font-semibold ${
@@ -725,9 +742,10 @@ function PreviewShell(props: {
 
   return (
     <div
-      className={`mx-auto w-full ${frame} space-y-4 rounded-2xl border border-slate-300 bg-white p-4 shadow-sm`}
+      className={`${shellChrome} space-y-4`}
       data-testid="layout-preview-shell-stacked"
       data-viewport={props.viewport}
+      data-mobile-frame={isMobile ? "390" : undefined}
     >
       {titleBlock}
       {mediaAndStory}
@@ -924,10 +942,16 @@ export default function StorefrontLayoutPreview({
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [pending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
+  const [saveConfirmation, setSaveConfirmation] = useState<string | null>(null);
   const syncKey = listingsSyncKey(listings);
   const syncKeyRef = useRef(syncKey);
   syncKeyRef.current = syncKey;
   const lastSyncedSkuRef = useRef<string>("");
+  /**
+   * Local preview selection must stay independent of the saved policy until Save or Reset.
+   * Without this, a late/re-run bundle load (saved = showroom) snaps Option 1/2 back to Option 3.
+   */
+  const userPickedDraftLayoutRef = useRef(false);
 
   const applyProduct = useCallback((next: LayoutPreviewProductDescriptor) => {
     setProduct(next);
@@ -966,7 +990,10 @@ export default function StorefrontLayoutPreview({
         return;
       }
       setSavedPolicy(res.policy);
-      setDraftLayoutId(res.policy.layoutId);
+      // Never overwrite a layout the operator already clicked in this session.
+      if (!userPickedDraftLayoutRef.current) {
+        setDraftLayoutId(res.policy.layoutId);
+      }
       setGuidance(res.guidance);
       setConsequenceWarning(res.consequenceWarning);
       setPickerOptions(res.pickerOptions);
@@ -1009,9 +1036,16 @@ export default function StorefrontLayoutPreview({
     setSelectionBySku((prev) => ({ ...prev, [product.sku]: next }));
   }
 
+  function selectDraftLayout(layoutId: StorefrontLayoutId) {
+    userPickedDraftLayoutRef.current = true;
+    setDraftLayoutId(layoutId);
+  }
+
   function resetToSaved() {
     if (!savedPolicy) return;
+    userPickedDraftLayoutRef.current = false;
     setDraftLayoutId(savedPolicy.layoutId);
+    setSaveConfirmation(null);
     onToast?.("Preview reset to the saved storefront layout.");
   }
 
@@ -1028,11 +1062,15 @@ export default function StorefrontLayoutPreview({
           onToast?.(res.error);
           return;
         }
+        userPickedDraftLayoutRef.current = false;
         setSavedPolicy(res.policy);
         setDraftLayoutId(res.policy.layoutId);
-        onToast?.(
-          `${layoutLabel(res.policy.layoutId, guidance)} is now the storefront layout.`,
-        );
+        const label = layoutLabel(res.policy.layoutId, guidance);
+        const when = formatWhen(res.policy.updatedAt);
+        const notice = `${label} is now the storefront layout · Saved ${when}`;
+        setSaveConfirmation(notice);
+        setError(null);
+        onToast?.(notice);
       });
     });
   }
@@ -1125,6 +1163,17 @@ export default function StorefrontLayoutPreview({
         </div>
       </div>
 
+      {saveConfirmation ? (
+        <div
+          role="status"
+          aria-live="polite"
+          data-testid="layout-preview-save-confirmation"
+          className="rounded-xl border border-emerald-300 bg-emerald-50 px-4 py-3 text-sm font-semibold text-emerald-950"
+        >
+          {saveConfirmation}
+        </div>
+      ) : null}
+
       {error ? (
         <p className="rounded-lg border border-rose-300 bg-rose-50 px-3 py-2 text-xs text-rose-900">
           {error}
@@ -1139,7 +1188,8 @@ export default function StorefrontLayoutPreview({
               key={card.layoutId}
               type="button"
               data-testid={`layout-preview-card-${card.layoutId}`}
-              onClick={() => setDraftLayoutId(card.layoutId)}
+              data-selected={selected ? "true" : "false"}
+              onClick={() => selectDraftLayout(card.layoutId)}
               className={`rounded-xl border p-4 text-left transition ${
                 selected
                   ? "border-slate-900 bg-slate-900 text-white"
@@ -1218,25 +1268,27 @@ export default function StorefrontLayoutPreview({
         ) : null}
       </div>
 
-      <PreviewShell
-        layoutId={draftLayoutId}
-        viewport={viewport}
-        product={product}
-        selection={selection}
-        setSelection={setSelection}
-        runningTotal={runningTotal}
-        showDekton={showDekton}
-        activeImageUrl={activeImageUrl}
-        onSelectImage={setActiveImageUrl}
-      />
-
-      <details className="rounded-lg border border-dashed border-slate-300 bg-slate-50 p-3 text-xs text-slate-600">
-        <summary className="cursor-pointer font-semibold text-slate-800">Developer details</summary>
-        <p className="mt-2">
-          Preview product codes and sync key stay hidden from the main screen. Theme build uses the
-          layout Mia sets here after Hub sync.
-        </p>
-      </details>
+      <div
+        className={
+          viewport === "mobile"
+            ? "mx-auto w-full max-w-[390px]"
+            : "w-full"
+        }
+        data-testid="layout-preview-frame"
+        data-viewport={viewport}
+      >
+        <PreviewShell
+          layoutId={draftLayoutId}
+          viewport={viewport}
+          product={product}
+          selection={selection}
+          setSelection={setSelection}
+          runningTotal={runningTotal}
+          showDekton={showDekton}
+          activeImageUrl={activeImageUrl}
+          onSelectImage={setActiveImageUrl}
+        />
+      </div>
 
       {confirmOpen && !readOnly && canSetLayout ? (
         <div
