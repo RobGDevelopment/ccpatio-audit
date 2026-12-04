@@ -66,6 +66,8 @@ function presentSendError(error: SendQuoteError): string {
       return "A GoHighLevel opportunity is required before this quote can be sent.";
     case "opportunity_already_ordered":
       return "This opportunity already has a factory order.";
+    case "price_floor_violation":
+      return "One or more catalog lines are below the Hub price floor. An Ops Manager or Super Admin must attach an override reason to send.";
     default:
       return error;
   }
@@ -703,6 +705,8 @@ export async function finalizeAndSyncQuoteToGhl(input: {
   ghlUserId?: string | null;
   ghlUserEmail?: string | null;
   continueAsShowroomOperator?: boolean | null;
+  /** When set, requires a commercial override session (Ops_Manager / SuperAdmin). */
+  priceFloorOverrideReason?: string | null;
 }): Promise<
   | {
       ok: true;
@@ -724,10 +728,30 @@ export async function finalizeAndSyncQuoteToGhl(input: {
   });
   if (!actor.ok) return { ok: false, error: actor.error };
 
+  let priceFloorOverride: {
+    reason: string;
+    email: string | null;
+    role: string | null;
+  } | null = null;
+  const overrideReason = input.priceFloorOverrideReason?.trim();
+  if (overrideReason) {
+    const { requireCommercialOverride } = await import(
+      "@/server/quotes/freight-override"
+    );
+    const manager = await requireCommercialOverride();
+    if (!manager.ok) return manager;
+    priceFloorOverride = {
+      reason: overrideReason,
+      email: session.email,
+      role: manager.role,
+    };
+  }
+
   const frozen = await freezeQuote({
     quoteId: input.quoteId,
     expectedVersion: input.expectedVersion,
     actor,
+    priceFloorOverride,
     syncOpportunityValue: async (opportunityId, value) => {
       const synced = await updateOpportunityValue(opportunityId, value);
       if (!synced.ok) return synced;

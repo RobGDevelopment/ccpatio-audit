@@ -1,4 +1,4 @@
-import { eq } from "drizzle-orm";
+import { desc, eq } from "drizzle-orm";
 import { runKatanaStep } from "@/inngest/katana-step";
 import { NonRetriableError } from "inngest";
 import {
@@ -15,6 +15,7 @@ import { parseKatanaListPayload, parseMoTreeNode } from "@/lib/katana-mto";
 import { getDb } from "@/server/db/client";
 import {
   order_intake,
+  quotes,
   sku_mappings,
   type OrderIntakeMappedLine,
 } from "@/server/db/schema";
@@ -22,6 +23,12 @@ import {
   CC_MANUFACTURING_LOCATION_ID,
   ghlFactoryOrderNo,
 } from "@/server/ghl/hold-order";
+import {
+  buildProductionReleaseEvidence,
+  decideKatanaProductionRelease,
+  mappedLinesAreComplete,
+  readProductionReleaseRecord,
+} from "@/server/ghl/production-release-gates";
 import { canPushGhlFactoryOrders } from "@/server/pipeline/ghl-factory-mode";
 import {
   claimShowroomHolds,
@@ -137,12 +144,37 @@ export async function runApprovedFactoryOrder(input: {
   if (lines.length === 0) {
     throw new NonRetriableError(`order_intake ${loaded.id} has no mapped lines.`);
   }
+
+  // 3-gate fail-closed: deposit_paid prep must never create Katana MOs.
+  const quoteStatus = await runStep(input.step, "load-quote-status", async () => {
+    const db = getDb();
+    const [row] = await db
+      .select({ status: quotes.status })
+      .from(quotes)
+      .where(eq(quotes.ghl_opportunity_id, loaded.ghl_opportunity_id))
+      .orderBy(desc(quotes.updated_at))
+      .limit(1);
+    return row?.status ?? null;
+  });
+  const release = decideKatanaProductionRelease(
+    buildProductionReleaseEvidence({
+      record: readProductionReleaseRecord(loaded.raw_payload),
+      mappedLinesComplete: mappedLinesAreComplete(lines),
+      quoteStatus,
+    }),
+  );
+  if (!release.ok) {
+    await markFailed(loaded.id, release.message);
+    throw new NonRetriableError(release.message);
+  }
+
   if (!canPushGhlFactoryOrders()) {
     return {
       ok: true,
       dryRun: true,
       reason: "GHL_FACTORY_ORDERS=log",
       orderIntakeId: loaded.id,
+      productionReleaseOk: true,
     };
   }
 

@@ -1,6 +1,7 @@
-import { and, desc, eq, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { getDb } from "@/server/db/client";
 import {
+  finished_goods_catalog,
   logistics_settings,
   order_intake,
   quote_line_items,
@@ -13,6 +14,11 @@ import type { HoldActor } from "@/server/ghl/hold-actor";
 import { updateOpportunityValue } from "@/server/ghl/private-api";
 import { isDiscountType, quoteGrandTotal } from "@/lib/quote-financials";
 import { merchandiseTotal } from "@/server/quotes/msrp";
+import {
+  assertOrderDeskPriceFloor,
+  type OrderDeskPriceFloorOverride,
+  type OrderDeskPriceFloorViolation,
+} from "@/server/quotes/order-desk-price-floor";
 
 const DEFAULT_DEPOSIT_PCT = "50.00";
 
@@ -26,7 +32,8 @@ export type SendQuoteError =
   | "promise_missing"
   | "dest_zip_invalid"
   | "opportunity_missing"
-  | "opportunity_already_ordered";
+  | "opportunity_already_ordered"
+  | "price_floor_violation";
 
 export type RevertQuoteError = "quote_missing" | "stale_version" | "not_sent";
 
@@ -59,6 +66,13 @@ export type QuoteRevisionPayload = {
     ghlUserName: string;
     ghlUserEmail: string | null;
   };
+  /** Present only when a manager authorized a below-floor send. */
+  priceFloorOverride?: {
+    reason: string;
+    role: string;
+    email: string | null;
+    violations: OrderDeskPriceFloorViolation[];
+  } | null;
 };
 
 export type FrozenQuote = {
@@ -158,7 +172,16 @@ export async function freezeQuote(input: {
   expectedVersion: number;
   actor: HoldActor;
   syncOpportunityValue?: OpportunityValueSync;
-}): Promise<FrozenQuote | { ok: false; error: SendQuoteError }> {
+  /** Required when catalog lines are below Hub MSRP / Make-furniture floor. */
+  priceFloorOverride?: OrderDeskPriceFloorOverride | null;
+}): Promise<
+  | FrozenQuote
+  | {
+      ok: false;
+      error: SendQuoteError;
+      priceFloorViolations?: OrderDeskPriceFloorViolation[];
+    }
+> {
   const sync = input.syncOpportunityValue ?? updateOpportunityValue;
   const db = getDb();
 
@@ -227,6 +250,46 @@ export async function freezeQuote(input: {
     const destZip = zip5(quote.dest_zip);
     if (!destZip) return { ok: false as const, error: "dest_zip_invalid" as const };
 
+    const catalogSkus = [
+      ...new Set(
+        lines
+          .filter((line) => line.line_kind !== "custom")
+          .map((line) => line.sku.trim().toUpperCase())
+          .filter(Boolean),
+      ),
+    ];
+    const msrpBySku = new Map<string, string | null>();
+    if (catalogSkus.length > 0) {
+      const catalogRows = await tx
+        .select({
+          sku: finished_goods_catalog.global_sku,
+          msrp: finished_goods_catalog.msrp,
+        })
+        .from(finished_goods_catalog)
+        .where(inArray(finished_goods_catalog.global_sku, catalogSkus));
+      for (const row of catalogRows) {
+        msrpBySku.set(row.sku.trim().toUpperCase(), row.msrp);
+      }
+    }
+
+    const floorCheck = assertOrderDeskPriceFloor({
+      lines: lines.map((line) => ({
+        lineKind: line.line_kind,
+        sku: line.sku,
+        unitPrice: line.unit_price,
+        catalogMsrp: msrpBySku.get(line.sku.trim().toUpperCase()) ?? null,
+        description: line.description,
+      })),
+      override: input.priceFloorOverride,
+    });
+    if (!floorCheck.ok) {
+      return {
+        ok: false as const,
+        error: "price_floor_violation" as const,
+        priceFloorViolations: floorCheck.violations,
+      };
+    }
+
     const [intake] = await tx
       .select({ id: order_intake.id })
       .from(order_intake)
@@ -282,6 +345,15 @@ export async function freezeQuote(input: {
         ghlUserName: input.actor.ghlUserName,
         ghlUserEmail: input.actor.ghlUserEmail,
       },
+      priceFloorOverride:
+        floorCheck.overridden && input.priceFloorOverride
+          ? {
+              reason: input.priceFloorOverride.reason.trim(),
+              role: String(input.priceFloorOverride.role ?? ""),
+              email: input.priceFloorOverride.email,
+              violations: floorCheck.violations,
+            }
+          : null,
     };
 
     const [revision] = await tx

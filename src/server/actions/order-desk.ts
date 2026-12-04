@@ -548,6 +548,8 @@ function presentSendError(error: SendQuoteError | RevertQuoteError): string {
       return "A GoHighLevel opportunity is required before this quote can be sent.";
     case "opportunity_already_ordered":
       return "This opportunity already has a factory order.";
+    case "price_floor_violation":
+      return "One or more catalog lines are below the Hub price floor. An Ops Manager or Super Admin must attach an override reason to send.";
     default:
       return error;
   }
@@ -560,6 +562,8 @@ export async function sendQuote(
     ghlUserId?: string | null;
     ghlUserEmail?: string | null;
     continueAsShowroomOperator?: boolean | null;
+    /** When set, requires a commercial override session (Ops_Manager / SuperAdmin). */
+    priceFloorOverrideReason?: string | null;
   },
 ): Promise<
   | {
@@ -578,10 +582,27 @@ export async function sendQuote(
   const actor = await resolveHoldActor(actorHint(actorHintInput));
   if (!actor.ok) return { ok: false, error: actor.error };
 
+  let priceFloorOverride: {
+    reason: string;
+    email: string | null;
+    role: string | null;
+  } | null = null;
+  const overrideReason = actorHintInput?.priceFloorOverrideReason?.trim();
+  if (overrideReason) {
+    const manager = await requireCommercialOverride();
+    if (!manager.ok) return manager;
+    priceFloorOverride = {
+      reason: overrideReason,
+      email: session.email,
+      role: manager.role,
+    };
+  }
+
   const frozen = await freezeQuote({
     quoteId,
     expectedVersion,
     actor,
+    priceFloorOverride,
   });
   if (!frozen.ok) return { ok: false, error: presentSendError(frozen.error) };
 
