@@ -74,9 +74,11 @@ import {
 } from "@/server/ecommerce/ecommerce-32-finish-roster";
 import {
   buildWebsiteFamilyCards,
+  pruneSingletonAxisAttributes,
   pruneVariationsToAllowedSizes,
   resolveFeedVariationAxes,
   type WebsiteFamilyCard,
+  type WooVariationAxisAttributeName,
 } from "@/server/ecommerce/website-families";
 import { deriveCleanFamilyTitle, parseConfigFromRawTitle } from "@/server/ecommerce/title-clean";
 import {
@@ -131,6 +133,11 @@ export type WooPullFeedFamily = {
   selectSizeOptions: string[];
   selectFacingOptions: string[];
   selectConfigurationOptions: string[];
+  /**
+   * Variation-axis attribute names that must be deleted on Woo pull when Hub
+   * emits fewer than 2 options (singleton Select Size leftovers, etc.).
+   */
+  prunedSingletonAxes: WooVariationAxisAttributeName[];
   additionalInformation: Record<string, string | number | null>;
   allowsTableTop: boolean;
   acf_fabric_swatches_json: string;
@@ -599,14 +606,31 @@ export async function buildWooPullFeedBundle(
       configurationOptions: rawConfigurationOptions,
       facingOptions: rawFacingOptions,
     });
-    // When Configuration is suppressed (size-only / singleton), strip configLabel so Woo
-    // never materializes a Select Configuration attribute from variation attrs.
+    // When an axis is suppressed (size-only / singleton / count < 2), strip the
+    // matching variation labels so Woo never re-materializes leftover dropdowns.
     const variations: WooPullFeedFamilyVariation[] = axes.emitConfigurationAttribute
       ? prunedVariations
       : prunedVariations.map((v) => ({ ...v, configLabel: null }));
     const sizeScopedVariations = axes.emitSizeAttribute
       ? variations
       : variations.map((v) => ({ ...v, sizeLabel: null }));
+    const axisScopedVariations = axes.emitFacingAttribute
+      ? sizeScopedVariations
+      : sizeScopedVariations.map((v) => ({ ...v, facing: null }));
+    // Keep-list from Hub axes → invert to names Woo must delete on pull (singleton leftovers).
+    const keptAxisNames = new Set(
+      pruneSingletonAxisAttributes(
+        [
+          { name: "Select Size" as const },
+          { name: "Select Facing" as const },
+          { name: "Select Configuration" as const },
+        ],
+        axes,
+      ).map((row) => row.name),
+    );
+    const prunedSingletonAxes: WooVariationAxisAttributeName[] = (
+      ["Select Size", "Select Facing", "Select Configuration"] as const
+    ).filter((name) => !keptAxisNames.has(name));
     const isVariable = card.productKind === "variable_parent";
     // Anchor from first *purchasable* child — never a -PARENT grouping shell
     // (shell-first children previously minted ANCHOR-PARENT-PARENT / dup Simple).
@@ -666,6 +690,7 @@ export async function buildWooPullFeedBundle(
       selectSizeOptions: axes.selectSizeOptions,
       selectFacingOptions: axes.selectFacingOptions,
       selectConfigurationOptions: axes.selectConfigurationOptions,
+      prunedSingletonAxes,
       additionalInformation: seed ? additionalInfo(seed) : {},
       allowsTableTop: seed?.allowsTableTop ?? false,
       acf_fabric_swatches_json: filteredSwatches.fabricSwatchesJson,
@@ -678,7 +703,7 @@ export async function buildWooPullFeedBundle(
       _ccpatio_subheader_text: familySubheader ?? "",
       customerDocuments: familyDocs,
       _ccpatio_documents_json: JSON.stringify(familyDocs),
-      variations: sizeScopedVariations,
+      variations: axisScopedVariations,
     };
   });
 

@@ -587,7 +587,9 @@ export function buildSurgicalWooPayload(
           : [],
   });
   const attributes: Array<Record<string, unknown>> = [];
-  if (!isSimple && axes.selectSizeOptions.length > 0) {
+  // Emit variation axes only when count >= 2. Omitting singleton Select Size from the
+  // parent attributes array is how Hub surgical sync deletes leftover 1-option dropdowns.
+  if (!isSimple && axes.emitSizeAttribute && axes.selectSizeOptions.length > 0) {
     attributes.push({
       ...bindGlobal("Select Size"),
       name: "Select Size",
@@ -596,7 +598,7 @@ export function buildSurgicalWooPayload(
       options: axes.selectSizeOptions,
     });
   }
-  if (!isSimple && axes.selectFacingOptions.length > 0) {
+  if (!isSimple && axes.emitFacingAttribute && axes.selectFacingOptions.length > 0) {
     attributes.push({
       ...bindGlobal("Select Facing"),
       name: "Select Facing",
@@ -605,7 +607,11 @@ export function buildSurgicalWooPayload(
       options: axes.selectFacingOptions,
     });
   }
-  if (!isSimple && axes.selectConfigurationOptions.length > 0) {
+  if (
+    !isSimple &&
+    axes.emitConfigurationAttribute &&
+    axes.selectConfigurationOptions.length > 0
+  ) {
     attributes.push({
       ...bindGlobal("Select Configuration"),
       name: "Select Configuration",
@@ -699,22 +705,24 @@ export function buildSurgicalWooPayload(
         heightIn: variation.heightIn,
         units,
       });
+      // Gate variation attrs by the same count>=2 axis emit flags so singleton
+      // Select Size is cleared on children, not just omitted from the parent.
       const attrs: Array<Record<string, unknown>> = [];
-      if (variation.sizeLabel) {
+      if (axes.emitSizeAttribute && variation.sizeLabel) {
         attrs.push({
           ...bindGlobal("Select Size"),
           name: "Select Size",
           option: variation.sizeLabel,
         });
       }
-      if (variation.facing) {
+      if (axes.emitFacingAttribute && variation.facing) {
         attrs.push({
           ...bindGlobal("Select Facing"),
           name: "Select Facing",
           option: variation.facing,
         });
       }
-      if (variation.configLabel) {
+      if (axes.emitConfigurationAttribute && variation.configLabel) {
         attrs.push({
           ...bindGlobal("Select Configuration"),
           name: "Select Configuration",

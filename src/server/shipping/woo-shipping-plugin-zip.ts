@@ -1764,9 +1764,9 @@ function ccpatio_hub_pull_sync_ajax() {
                                 $attrs[ sanitize_title( (string) $attr_name ) ] = ccpatio_hub_build_product_attribute( (string) $attr_name, array( (string) $attr_val ), false );
                         }
                 }
-                if ( ! empty( $attrs ) ) {
-                        $product->set_attributes( $attrs );
-                }
+                // ALWAYS set_attributes (even empty) so leftover singleton Select Size /
+                // Facing / Configuration attributes are deleted rather than orphaned.
+                $product->set_attributes( $attrs );
 
                 // Non-destructive 3D / video from first variation with URLs.
                 foreach ( $variations as $vrow ) {
@@ -1828,6 +1828,27 @@ function ccpatio_hub_pull_sync_ajax() {
                 foreach ( $term_attach as $tax_name => $term_slugs ) {
                         if ( $parent_id && taxonomy_exists( $tax_name ) && ! empty( $term_slugs ) ) {
                                 wp_set_object_terms( $parent_id, $term_slugs, $tax_name, false );
+                        }
+                }
+                // Actively clear taxonomy term bindings for suppressed singleton axes
+                // (count < 2) so Select Size leftovers cannot linger after re-pull.
+                if ( $parent_id ) {
+                        $prune_axes = array(
+                                array( count( $size_opts ) < 2, 'Select Size', 'select-size' ),
+                                array( count( $face_opts ) < 2, 'Select Facing', 'select-facing' ),
+                                array( count( $conf_opts ) < 2, 'Select Configuration', 'select-configuration' ),
+                        );
+                        foreach ( $prune_axes as $prune_row ) {
+                                if ( ! $prune_row[0] ) {
+                                        continue;
+                                }
+                                $prune_id  = ccpatio_hub_global_attribute_id( $prune_row[1] );
+                                $prune_tax = $prune_id > 0
+                                        ? wc_attribute_taxonomy_name_by_id( $prune_id )
+                                        : wc_attribute_taxonomy_name( $prune_row[2] );
+                                if ( $prune_tax && taxonomy_exists( $prune_tax ) ) {
+                                        wp_set_object_terms( $parent_id, array(), $prune_tax, false );
+                                }
                         }
                 }
 
@@ -1930,9 +1951,9 @@ function ccpatio_hub_pull_sync_ajax() {
                                                 $vattrs['select-configuration'] = $label;
                                         }
                                 }
-                                if ( ! empty( $vattrs ) ) {
-                                        $variation->set_attributes( $vattrs );
-                                }
+                                // Always set variation attributes (even empty) so singleton
+                                // Select Size leftovers are pruned from child variations.
+                                $variation->set_attributes( $vattrs );
                                 if ( ! empty( $vrow['glbUrl'] ) ) {
                                         $variation->update_meta_data( '_ccpatio_glb_url', esc_url_raw( (string) $vrow['glbUrl'] ) );
                                 }

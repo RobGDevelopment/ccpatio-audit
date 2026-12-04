@@ -380,6 +380,16 @@ export function familyAxisMode(
   return "none";
 }
 
+/** Woo variation-axis attribute display names (emit only when option count >= 2). */
+export const WOO_VARIATION_AXIS_ATTRIBUTE_NAMES = [
+  "Select Size",
+  "Select Facing",
+  "Select Configuration",
+] as const;
+
+export type WooVariationAxisAttributeName =
+  (typeof WOO_VARIATION_AXIS_ATTRIBUTE_NAMES)[number];
+
 /**
  * Woo / pull-feed dropdown axes for a family.
  * - Size-only families never emit a Configuration dropdown (even if every child shares one label like "Armless").
@@ -397,6 +407,7 @@ export function resolveFeedVariationAxes(input: {
   selectFacingOptions: string[];
   emitConfigurationAttribute: boolean;
   emitSizeAttribute: boolean;
+  emitFacingAttribute: boolean;
 } {
   const sizes = [...new Set(input.sizeOptions.map((s) => s.trim()).filter(Boolean))];
   const configs = [
@@ -415,14 +426,49 @@ export function resolveFeedVariationAxes(input: {
     mode !== "simple" &&
     mode !== "none" &&
     configs.length >= 2;
+  const emitFacingAttribute = facings.length >= 2;
 
   return {
     selectSizeOptions: emitSizeAttribute ? sizes : [],
     selectConfigurationOptions: emitConfigurationAttribute ? configs : [],
-    selectFacingOptions: facings.length >= 2 ? facings : [],
+    selectFacingOptions: emitFacingAttribute ? facings : [],
     emitConfigurationAttribute,
     emitSizeAttribute,
+    emitFacingAttribute,
   };
+}
+
+/**
+ * Drop leftover singleton (or suppressed) Size / Facing / Configuration attributes
+ * from an existing Woo attribute list so pull/sync cannot leave orphan 1-option dropdowns.
+ * Non-axis attributes (Build-Dims, custom) are preserved unchanged.
+ */
+export function pruneSingletonAxisAttributes<
+  T extends { name?: string | null; options?: readonly string[] | null },
+>(
+  attributes: readonly T[],
+  axes: {
+    selectSizeOptions: readonly string[];
+    selectFacingOptions: readonly string[];
+    selectConfigurationOptions: readonly string[];
+  },
+): T[] {
+  const keep = new Set<string>();
+  if (axes.selectSizeOptions.length >= 2) keep.add("Select Size");
+  if (axes.selectFacingOptions.length >= 2) keep.add("Select Facing");
+  if (axes.selectConfigurationOptions.length >= 2) keep.add("Select Configuration");
+
+  return attributes.filter((attr) => {
+    const name = (attr.name ?? "").trim();
+    if (
+      name !== "Select Size" &&
+      name !== "Select Facing" &&
+      name !== "Select Configuration"
+    ) {
+      return true;
+    }
+    return keep.has(name);
+  });
 }
 
 /**

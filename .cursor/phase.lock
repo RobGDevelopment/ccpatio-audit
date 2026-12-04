@@ -1,19 +1,23 @@
 {
-  "phase_id": "buyer-options-parity-matrix",
-  "intent": "Phase A0 read-only parity audit: cross-reference all 27 Online Products from the WebsiteAudit buyer-options report (including Brooklyn Transitional Double Chaise and Ocean Single Chaise Lounge) against Hub launch_phase=phase_1 family keys, classify every row into the 6 discrepancy classes with Track A/B owners, and lock a deterministic Vitest fixture. Zero Woo writes, zero DB mutations, zero runtime app code edits.",
+  "phase_id": "singleton-axis-prune-and-repull",
+  "intent": "Phase A1: prune leftover single-option Select Size attributes/dropdowns on Hub pull and surgical Hub→Woo sync for the 7 singleton-size Online Products, while keeping multi-option Size and 2-option Facing/Configuration axes (count >= 2) intact. No mutation-mode flips, no drizzle-kit push, /backoffice stays QBO read-only.",
   "mode": "edit",
   "base_ref": "HEAD",
   "override_blast_cap": true,
-  "expected_blast_radius": 4,
-  "target_test": "npx vitest run tests/buyer-options-parity-matrix.test.ts && npx tsc --noEmit",
+  "expected_blast_radius": 10,
+  "target_test": "npx vitest run tests/singleton-axis-prune-and-repull.test.ts tests/portal-addons-pillows-and-size-only-dropdowns.test.ts && npx tsc --noEmit && npm run qa:lifecycle",
   "allowed_files": [
     ".cursor/phase.lock",
     ".cursor/aar.json",
     "BUILD_PLAN.md",
     "PROJECT_STATE.md",
-    "docs/WebsiteAudit/cc_patio_e_commerce_site_buyer_options_report.md",
-    "tests/buyer-options-parity-matrix.test.ts"
+    "src/server/shipping/woo-shipping-plugin-zip.ts",
+    "src/server/woocommerce/woo-catalog-sync.ts",
+    "src/server/ecommerce/woo-pull-feed.ts",
+    "src/server/ecommerce/website-families.ts",
+    "tests/portal-addons-pillows-and-size-only-dropdowns.test.ts",
+    "tests/singleton-axis-prune-and-repull.test.ts"
   ],
   "status": "complete",
-  "notes": "Phase A0 certified. tests/buyer-options-parity-matrix.test.ts locks all 27 Online Products + 6 discrepancy classes with Track A/B owners. Zero Woo/DB/runtime mutations. tsc + vitest exit 0. qa:lifecycle skipped (read-only gate). Next lock: singleton-axis-prune-and-repull (A1)."
+  "notes": "Phase A1 certified. Singleton Select Size pruned on surgical sync + WP pull (always set_attributes + clear suppressed taxonomy terms). Multi-option Size and 2-option Facing/Configuration preserved. tsc + A1 vitest (20) + qa:lifecycle exit 0. Next lock: top-addon-migration-to-hub-json (A2)."
 }

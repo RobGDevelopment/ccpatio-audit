@@ -395,5 +395,8 @@ describe("Size-only products — suppress Configuration + prune unmapped sizes",
     expect(php).toContain("requiresDektonFinish");
     expect(php).toContain("ccpatio_addons_dekton");
     expect(php).toContain("Dekton finish required");
+    // A1: leftover singleton Select Size must be deleted on pull, not skipped when $attrs empty.
+    expect(php).toContain("ALWAYS set_attributes (even empty)");
+    expect(php).toContain("Actively clear taxonomy term bindings for suppressed singleton axes");
   });
 });
