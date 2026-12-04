@@ -1,12 +1,12 @@
 {
-  "phase_id": "hub-woo-buyer-options-accordion-modal",
+  "phase_id": "hub-woo-modal-readability-and-sync-feedback",
   "follow_on": "none",
   "verdict": "PASS_LOCAL",
   "completed_at": "2026-12-04",
   "what_changed": [
-    "Hub vs Woo 3D / Phone AR rows show Staged in Hub Studio (Ready) / Staged on website (Ready) / Not staged — never raw storage URLs or .glb/.usdz",
-    "Hub vs Woo modal adds Buyer selection options (frames, fabric/pillow, optional add-ons, stone tops) with Hub vs Website values + recommendations",
-    "Hub vs Woo modal adds expandable bottom sections: Product Details, Care Instructions, Powder-Coated Frames, Sunbrella® & Ultraleather® Fabrics, Dekton®"
+    "Hub vs Woo modal adds Differences only vs All items toggle, compact collapsible matching rows, calm non-blue guidance disclosures, and unclipped sans-serif prose",
+    "Website Extra Fields (read-only) replaces raw acf_3d_model_glb_url / acf_3d_model_usdz_url keys, raw storage URLs, and .glb/.usdz extensions with plain-English labels",
+    "Apply Choices & Sync This Item renders a clear confirmation/error banner (inside modal + dismissible row strip) stating applied/kept fields and live vs logged delivery"
   ],
   "unchanged": [
     "DOWNSTREAM_MUTATIONS / *_LEDGER_MODE / GHL_FACTORY_ORDERS",
@@ -15,8 +15,8 @@
     "/backoffice QBO read-only + AAL2 gate"
   ],
   "commands": {
-    "tsc": "npx tsc --noEmit → exit 0",
-    "vitest_targeted": "4 files / 37 passed",
-    "qa_lifecycle": "exit 0 (build + schema drift + phase2 + unit 572 + e2e 69 passed / 28 skipped)"
+    "tsc": "npx tsc --noEmit -> exit 0",
+    "vitest_targeted": "5 files / 60 passed",
+    "qa_lifecycle": "pending final run"
   }
 }

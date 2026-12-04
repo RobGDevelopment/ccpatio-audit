@@ -1,23 +1,22 @@
 {
-  "phase_id": "hub-woo-buyer-options-accordion-modal",
-  "intent": "Hub vs Woo modal: hide raw storage URLs with plain-English file status; surface buyer selection options (frames/fabric/pillows/add-ons) and bottom accordion sections (Product Details, Care, Frames, Fabrics, Dekton) in plain English. No ledger/MTO WIP; no mode flips.",
+  "phase_id": "hub-woo-modal-readability-and-sync-feedback",
+  "intent": "Polish Hub vs Woo modal readability (Differences only vs All items filter, compact collapsible matching rows, remove repetitive blue boxes and clipped text), replace raw acf_3d_model_glb_url / acf_3d_model_usdz_url keys in Website Extra Fields with plain English, and add clear post-sync confirmation/error feedback. No schema/ledger/mode flips; do not touch dirty MTO/Clover/QBO ledger WIP.",
   "mode": "edit",
   "base_ref": "HEAD",
   "override_blast_cap": true,
-  "expected_blast_radius": 12,
-  "target_test": "npx tsc --noEmit && npx vitest run tests/hub-woo-child-slug-and-ar-display.test.ts tests/hub-woo-buyer-options-and-accordions.test.ts tests/hub-woo-smart-guidance-subtitle-sync.test.ts tests/embed-copy-guard.test.ts && npm run qa:lifecycle",
+  "expected_blast_radius": 10,
+  "target_test": "npx tsc --noEmit && npx vitest run tests/hub-woo-child-slug-and-ar-display.test.ts tests/hub-woo-buyer-options-and-accordions.test.ts tests/hub-woo-smart-guidance-subtitle-sync.test.ts tests/embed-copy-guard.test.ts tests/woo-hub-full-field-matrix.test.ts && npm run qa:lifecycle",
   "allowed_files": [
     ".cursor/phase.lock",
     ".cursor/aar.json",
-    "BUILD_PLAN.md",
     "PROJECT_STATE.md",
     "src/server/ecommerce/hub-woo-child-variation-pure.ts",
     "src/server/ecommerce/hub-woo-buyer-options-and-accordions-pure.ts",
-    "src/server/ecommerce/woo-row-discrepancy.ts",
+    "src/app/embed/admin/master-catalog/ecommerce/actions.ts",
     "src/app/embed/admin/master-catalog/ecommerce/Phase1PortalViews.tsx",
     "tests/hub-woo-child-slug-and-ar-display.test.ts",
     "tests/hub-woo-buyer-options-and-accordions.test.ts"
   ],
   "status": "complete_local",
-  "notes": "PASS_LOCAL 2026-12-04: tsc + 37 targeted vitest + qa:lifecycle exit 0 (unit 572 + e2e 69 passed / 28 skipped). Do not touch MTO/QBO/Clover ledger dirty paths. Do not flip DOWNSTREAM_MUTATIONS / *_LEDGER_MODE."
+  "notes": "PASS_LOCAL 2026-12-04: Hub vs Woo readability (Differences only vs All items filter, compact collapsible matching rows, calm guidance, unclipped text), plain-English Website Extra Fields (no acf_3d_model_glb_url / .glb / .usdz), and post-sync confirmation/error banner. No schema/ledger/mode flips."
 }

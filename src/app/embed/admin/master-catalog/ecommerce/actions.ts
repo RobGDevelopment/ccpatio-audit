@@ -613,6 +613,8 @@ export async function resolveAndSyncHubWooRowAction(input: {
       globalSku: string;
       appliedFields: string[];
       pushed: boolean;
+      dryRun?: boolean;
+      liveWriteActive?: boolean;
       pushError?: string;
     }
   | { ok: false; error: string }
@@ -729,6 +731,8 @@ export async function resolveAndSyncHubWooRowAction(input: {
         globalSku,
         appliedFields: applied.applied.map((a) => a.field),
         pushed: false,
+        dryRun: false,
+        liveWriteActive: discrepancy.liveWriteActive,
         pushError: pushed.error,
       };
     }
@@ -737,6 +741,8 @@ export async function resolveAndSyncHubWooRowAction(input: {
       globalSku,
       appliedFields: applied.applied.map((a) => a.field),
       pushed: true,
+      dryRun: "dryRun" in pushed ? Boolean(pushed.dryRun) : false,
+      liveWriteActive: discrepancy.liveWriteActive,
     };
   } catch (error: unknown) {
     return {

@@ -9,6 +9,8 @@ import {
   parseWooBuyerOptionMeta,
 } from "@/server/ecommerce/hub-woo-buyer-options-and-accordions-pure";
 import {
+  buildHubWooSyncFeedback,
+  formatHubWooExtraFieldsDisplay,
   formatHubWooMediaFileDisplay,
   looksLikeRawMediaStorageUrl,
 } from "@/server/ecommerce/hub-woo-child-variation-pure";
@@ -210,8 +212,152 @@ describe("hub-woo-buyer-options-and-accordions", () => {
       expect(views).toContain("discrepancy.buyerOptions");
       expect(views).toContain("discrepancy.accordionSections");
       expect(views).toContain("formatHubWooMediaFileDisplay");
+      expect(views).toContain("formatHubWooExtraFieldsDisplay");
       expect(views).toMatch(/formatDiffValueFull\([^)]*["']hub["']/);
       expect(views).toMatch(/formatDiffValueFull\([^)]*["']woo["']/);
+    });
+  });
+
+  describe("Website Extra Fields plain-English cleanup", () => {
+    it("replaces raw acf_3d_model_glb_url / usdz keys and extensions with clean labels", () => {
+      const raw = [
+        "acf_3d_model_glb_url=https://xyz.supabase.co/storage/v1/object/public/media/sofa.glb",
+        "acf_3d_model_usdz_url=https://xyz.supabase.co/storage/v1/object/pub…",
+        "acf_fabric_swatches_json=[set]",
+        "acf_powder_swatches_json=[set]",
+        "acf_dekton_swatches_json=[set]",
+        "_ccpatio_addons_json=[set]",
+        "_ccpatio_surface_profile=Cushion + Pillow + Frame",
+        "dekton_sidearm_price=250",
+        "ironwood_price=195",
+      ].join("; ");
+
+      const display = formatHubWooExtraFieldsDisplay(raw, "woo");
+      expect(display).toContain(
+        "3D preview file link on website: Staged on website (Ready)",
+      );
+      expect(display).toContain(
+        "Phone AR preview file link on website: Staged on website (Ready)",
+      );
+      expect(display).toContain("Fabric color swatches on website: Configured");
+      expect(display).toContain("Frame color swatches on website: Configured");
+      expect(display).toContain("Stone top color swatches on website: Configured");
+      expect(display).toContain("Optional add-ons on website: Configured");
+      expect(display).toContain(
+        "Product finish type on website: Cushion + Pillow + Frame",
+      );
+      expect(display).toContain(
+        "Stone sidearm upgrade price on website: $250.00",
+      );
+      expect(display).toContain("Ironwood upgrade price on website: $195.00");
+
+      expect(display.toLowerCase()).not.toContain("acf_");
+      expect(display.toLowerCase()).not.toContain("_ccpatio_");
+      expect(display.toLowerCase()).not.toContain(".glb");
+      expect(display.toLowerCase()).not.toContain(".usdz");
+      expect(display).not.toContain("https://");
+      expect(display).not.toContain("supabase");
+      expect(display).not.toContain("[set]");
+      expect(guidanceCopyContainsForbiddenJargon(display)).toBeNull();
+    });
+
+    it("formats empty Hub vs Website extra fields cleanly without jargon", () => {
+      const hubEmpty = formatHubWooExtraFieldsDisplay(null, "hub");
+      const wooEmpty = formatHubWooExtraFieldsDisplay("", "woo");
+      expect(hubEmpty).toContain("Managed in Hub");
+      expect(wooEmpty).toBe("None listed on website");
+      expect(guidanceCopyContainsForbiddenJargon(hubEmpty)).toBeNull();
+      expect(guidanceCopyContainsForbiddenJargon(wooEmpty)).toBeNull();
+    });
+  });
+
+  describe("modal readability & post-sync confirmation feedback", () => {
+    it("provides Differences only vs All items filter, compact matching rows, and unclipped text", () => {
+      const views = read(
+        "src/app/embed/admin/master-catalog/ecommerce/Phase1PortalViews.tsx",
+      );
+      const modalSlice = views.slice(
+        views.indexOf("export function HubWooRowSyncControls"),
+        views.indexOf("export function Model3dCell"),
+      );
+      expect(modalSlice).toContain("hub-woo-filter-toggle-");
+      expect(modalSlice).toContain("hub-woo-filter-diffs-");
+      expect(modalSlice).toContain("hub-woo-filter-all-");
+      expect(modalSlice).toContain("Differences only");
+      expect(modalSlice).toContain("All items");
+      expect(modalSlice).toContain("hub-woo-show-matching-");
+      expect(modalSlice).toContain('data-compact-match="true"');
+      // No repetitive sky-blue guidance boxes or height-clipped <pre> blocks in the modal.
+      expect(modalSlice).not.toContain("bg-sky-50/70");
+      expect(modalSlice).not.toContain("max-h-64 overflow-auto");
+      expect(modalSlice).not.toContain("<pre");
+    });
+
+    it("builds clear plain-English confirmation & error feedback for all sync outcomes", () => {
+      const liveSynced = buildHubWooSyncFeedback({
+        globalSku: CLUB,
+        ok: true,
+        appliedFields: ["marketing_description", "subheader_text"],
+        pushed: true,
+        dryRun: false,
+        liveWriteActive: true,
+      });
+      expect(liveSynced.tone).toBe("success");
+      expect(liveSynced.title).toMatch(/synced to live website/i);
+      expect(liveSynced.detail).toContain("Full Product Story");
+      expect(liveSynced.detail).toContain("Product Subtitle / Size Line");
+      expect(liveSynced.detail).not.toContain("marketing_description");
+      expect(liveSynced.detail).not.toContain("subheader_text");
+      expect(guidanceCopyContainsForbiddenJargon(liveSynced.title)).toBeNull();
+      expect(guidanceCopyContainsForbiddenJargon(liveSynced.detail)).toBeNull();
+
+      const loggedOnly = buildHubWooSyncFeedback({
+        globalSku: CLUB,
+        ok: true,
+        appliedFields: [],
+        pushed: true,
+        dryRun: true,
+        liveWriteActive: false,
+      });
+      expect(loggedOnly.tone).toBe("success");
+      expect(loggedOnly.title).toMatch(/logged/i);
+      expect(loggedOnly.detail).toMatch(/Kept Hub values/i);
+      expect(loggedOnly.detail).toMatch(/logged rather than pushed live/i);
+      expect(guidanceCopyContainsForbiddenJargon(loggedOnly.detail)).toBeNull();
+
+      const pushFailed = buildHubWooSyncFeedback({
+        globalSku: CLUB,
+        ok: true,
+        appliedFields: ["storefront_display_title"],
+        pushed: false,
+        pushError: "Website timed out",
+      });
+      expect(pushFailed.tone).toBe("warning");
+      expect(pushFailed.title).toMatch(/did not finish/i);
+      expect(pushFailed.detail).toContain("Product Title on Website");
+      expect(pushFailed.detail).toContain("Website timed out");
+
+      const actionError = buildHubWooSyncFeedback({
+        globalSku: CLUB,
+        ok: false,
+        error: "Session expired",
+      });
+      expect(actionError.tone).toBe("error");
+      expect(actionError.title).toMatch(/Could not apply/i);
+      expect(actionError.detail).toContain("Session expired");
+
+      const views = read(
+        "src/app/embed/admin/master-catalog/ecommerce/Phase1PortalViews.tsx",
+      );
+      expect(views).toContain("buildHubWooSyncFeedback");
+      expect(views).toContain("hub-woo-sync-feedback-");
+      expect(views).toContain("hub-woo-row-sync-feedback-");
+
+      const actions = read(
+        "src/app/embed/admin/master-catalog/ecommerce/actions.ts",
+      );
+      expect(actions).toContain("dryRun:");
+      expect(actions).toContain("liveWriteActive:");
     });
   });
 });

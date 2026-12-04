@@ -37,7 +37,12 @@ import type {
 } from "@/server/ecommerce/woo-row-discrepancy";
 import { WOO_HUB_TEXT_BACKFILL_FIELDS } from "@/server/ecommerce/woo-hub-comparison-fields-pure";
 import { buildHubWooSmartGuidance } from "@/server/ecommerce/hub-woo-smart-guidance";
-import { formatHubWooMediaFileDisplay } from "@/server/ecommerce/hub-woo-child-variation-pure";
+import {
+  buildHubWooSyncFeedback,
+  formatHubWooExtraFieldsDisplay,
+  formatHubWooMediaFileDisplay,
+  type HubWooSyncFeedback,
+} from "@/server/ecommerce/hub-woo-child-variation-pure";
 import { uploadEmbedAsset } from "./SwatchesFinishesDrawer";
 import { listStorefrontAddonsAction } from "../actions";
 import {
@@ -76,9 +81,16 @@ function formatDiffValueFull(
   if (field === "model_3d_glb_url") {
     return formatHubWooMediaFileDisplay(v, "preview_3d", side);
   }
+  if (field === "acf_meta_summary") {
+    return formatHubWooExtraFieldsDisplay(v, side);
+  }
   if (v == null || v === "") return "—";
   if (typeof v === "number") return `$${v.toFixed(2)}`;
   return String(v);
+}
+
+function isCodeLikeDiffField(field: WooHubDiffField): boolean {
+  return field === "sku" || field === "slug";
 }
 
 /** Image thumbnails for Hub vs Woo — never render N/A when a Hub/Woo image URL exists. */
@@ -156,6 +168,12 @@ export function HubWooRowSyncControls({
   const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState(false);
   const [syncing, setSyncing] = useState(false);
+  const [filterMode, setFilterMode] = useState<"differences" | "all">(
+    "differences",
+  );
+  const [syncFeedback, setSyncFeedback] = useState<HubWooSyncFeedback | null>(
+    null,
+  );
   const [discrepancy, setDiscrepancy] = useState<WooHubRowDiscrepancy | null>(
     null,
   );
@@ -165,16 +183,20 @@ export function HubWooRowSyncControls({
 
   const loadPreview = useCallback(async () => {
     setLoading(true);
+    setSyncFeedback(null);
     const res = await previewWooHubRowDiscrepancyAction({
       globalSku,
       embedToken,
     }).catch(() => null);
     setLoading(false);
     if (!res?.ok) {
-      onToast?.(res && "error" in res ? res.error : "Failed to load Woo diff");
+      onToast?.(
+        res && "error" in res ? res.error : "Failed to load Hub vs Woo preview",
+      );
       return;
     }
     setDiscrepancy(res.discrepancy);
+    setFilterMode(res.discrepancy.diffCount > 0 ? "differences" : "all");
     const next: Partial<Record<WooHubDiffField, WooFieldChoice>> = {};
     for (const f of res.discrepancy.fields) {
       next[f.field] = f.defaultChoice;
@@ -203,22 +225,40 @@ export function HubWooRowSyncControls({
       safeChoices.slug = "keep_hub";
     }
     setSyncing(true);
+    setSyncFeedback(null);
     const res = await resolveAndSyncHubWooRowAction({
       globalSku,
       fieldChoices: safeChoices,
       embedToken,
-    }).catch(() => null);
+    }).catch((err: unknown) => ({
+      ok: false as const,
+      error:
+        err instanceof Error && err.message
+          ? err.message
+          : "Network error while syncing this item.",
+    }));
     setSyncing(false);
     if (!res?.ok) {
-      onToast?.(res && "error" in res ? res.error : "Sync failed");
+      const feedback = buildHubWooSyncFeedback({
+        globalSku,
+        ok: false,
+        error: res && "error" in res ? res.error : "Sync failed",
+      });
+      setSyncFeedback(feedback);
+      onToast?.(feedback.toastText);
       return;
     }
-    setOpen(false);
-    onToast?.(
-      res.pushed
-        ? `Synced ${globalSku}${res.appliedFields.length ? ` (accepted: ${res.appliedFields.join(", ")})` : " (Keep Hub)"}`
-        : `Hub updated for ${globalSku}; Woo push failed: ${res.pushError ?? "unknown"}`,
-    );
+    const feedback = buildHubWooSyncFeedback({
+      globalSku,
+      ok: true,
+      appliedFields: res.appliedFields,
+      pushed: res.pushed,
+      dryRun: res.dryRun,
+      liveWriteActive: res.liveWriteActive ?? discrepancy?.liveWriteActive,
+      pushError: res.pushError ?? null,
+    });
+    setSyncFeedback(feedback);
+    onToast?.(feedback.toastText);
   }, [choices, discrepancy, embedToken, globalSku, onToast]);
 
   const diffCount = discrepancy?.diffCount ?? 0;
@@ -249,6 +289,27 @@ export function HubWooRowSyncControls({
         (isImageDiffField(f.field) &&
           (f.hubValue != null || f.wooValue != null)),
     ) ?? [];
+  const differingFields = visibleFields.filter((f) => f.differs);
+  const matchingFields = visibleFields.filter((f) => !f.differs);
+  const showingDiffsOnly =
+    filterMode === "differences" && differingFields.length > 0;
+  const displayedFields = showingDiffsOnly ? differingFields : visibleFields;
+  const buyerOptionSections = discrepancy
+    ? (discrepancy.buyerOptions?.sections ?? [])
+    : [];
+  const buyerOptionDiffCount = buyerOptionSections.filter((s) => s.differs).length;
+  const displayedBuyerOptions =
+    filterMode === "differences" && buyerOptionDiffCount > 0
+      ? buyerOptionSections.filter((s) => s.differs)
+      : buyerOptionSections;
+  const accordionSections = discrepancy
+    ? (discrepancy.accordionSections?.sections ?? [])
+    : [];
+  const accordionDiffCount = accordionSections.filter((s) => s.differs).length;
+  const displayedAccordions =
+    filterMode === "differences" && accordionDiffCount > 0
+      ? accordionSections.filter((s) => s.differs)
+      : accordionSections;
 
   const applyBulkChoice = useCallback(
     (choice: WooFieldChoice) => {
@@ -317,6 +378,36 @@ export function HubWooRowSyncControls({
           {syncing ? "Syncing…" : compact ? "Sync" : "Sync This Item"}
         </button>
       </div>
+      {!open && syncFeedback ? (
+        <div
+          data-testid={`hub-woo-row-sync-feedback-${globalSku}`}
+          data-tone={syncFeedback.tone}
+          role={syncFeedback.tone === "error" ? "alert" : "status"}
+          className={`flex items-start justify-between gap-2 rounded-lg border px-2 py-1 text-[10px] leading-snug ${
+            syncFeedback.tone === "success"
+              ? "border-emerald-300 bg-emerald-50 text-emerald-950"
+              : syncFeedback.tone === "warning"
+                ? "border-amber-300 bg-amber-50 text-amber-950"
+                : "border-rose-300 bg-rose-50 text-rose-950"
+          }`}
+        >
+          <span className="min-w-0">
+            <strong className="font-semibold">{syncFeedback.title}:</strong>{" "}
+            {syncFeedback.detail}
+          </span>
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              setSyncFeedback(null);
+            }}
+            aria-label="Dismiss sync notice"
+            className="shrink-0 rounded p-0.5 opacity-70 hover:opacity-100"
+          >
+            <X className="h-3 w-3" />
+          </button>
+        </div>
+      ) : null}
       {open && discrepancy ? (
         <div
           data-testid={`hub-woo-diff-panel-${globalSku}`}
@@ -333,48 +424,47 @@ export function HubWooRowSyncControls({
             className="flex max-h-[88vh] w-[95vw] max-w-6xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-start justify-between gap-3 border-b border-slate-100 px-5 py-4">
+            <div className="flex items-start justify-between gap-3 border-b border-slate-100 px-5 py-3.5">
               <div className="min-w-0">
-                <h2 className="text-base font-semibold text-slate-900">
-                  Hub vs Woo — {globalSku}
-                </h2>
+                <div className="flex flex-wrap items-center gap-2">
+                  <h2 className="text-[15px] font-semibold text-slate-900">
+                    Hub vs Woo — {globalSku}
+                  </h2>
+                  <span
+                    data-testid={`hub-woo-modal-sync-${globalSku}`}
+                    data-sync-state={rowSync.state}
+                    className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-semibold ${rowSync.pillClass}`}
+                  >
+                    <span className={`inline-block h-1.5 w-1.5 rounded-full ${rowSync.dotClass}`} />
+                    {rowSync.label}
+                  </span>
+                  {discrepancy.productShapeLabel ? (
+                    <span
+                      data-testid={`hub-woo-product-shape-${globalSku}`}
+                      data-shape={discrepancy.productShape}
+                      className="inline-flex items-center rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10px] font-medium text-slate-700"
+                    >
+                      {discrepancy.productShapeLabel}
+                    </span>
+                  ) : null}
+                  {discrepancy.isChildVariation ? (
+                    <span
+                      data-testid={`hub-woo-child-variation-${globalSku}`}
+                      data-parent-anchor={discrepancy.parentAnchorSku ?? ""}
+                      className="inline-flex items-center rounded-full border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-[10px] font-semibold text-indigo-900"
+                    >
+                      Child variation
+                      {discrepancy.parentAnchorSku
+                        ? ` · parent ${discrepancy.parentAnchorSku}`
+                        : ""}
+                    </span>
+                  ) : null}
+                </div>
                 <p className="mt-1 text-[12px] text-slate-600">
-                  Side-by-side comparison of the main product record and the website
-                  listing. Price defaults to Use Hub (approved showroom price).
-                  {" "}
-                  Each section includes a plain-English recommendation.
-                  {" "}
-                  {diffCount} field{diffCount === 1 ? "" : "s"} differ.
+                  {diffCount > 0
+                    ? `${diffCount} item${diffCount === 1 ? "" : "s"} out of sync · ${matchingFields.length} matching. Price always defaults to Use Hub.`
+                    : `All ${visibleFields.length} items match between Hub and the website.`}
                 </p>
-                <span
-                  data-testid={`hub-woo-modal-sync-${globalSku}`}
-                  data-sync-state={rowSync.state}
-                  className={`mt-2 inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-semibold ${rowSync.pillClass}`}
-                >
-                  <span className={`inline-block h-1.5 w-1.5 rounded-full ${rowSync.dotClass}`} />
-                  {rowSync.label}
-                </span>
-                {discrepancy.productShapeLabel ? (
-                  <span
-                    data-testid={`hub-woo-product-shape-${globalSku}`}
-                    data-shape={discrepancy.productShape}
-                    className="mt-2 ml-2 inline-flex items-center rounded-full border border-slate-300 bg-slate-50 px-2 py-0.5 text-[10px] font-semibold text-slate-800"
-                  >
-                    {discrepancy.productShapeLabel}
-                  </span>
-                ) : null}
-                {discrepancy.isChildVariation ? (
-                  <span
-                    data-testid={`hub-woo-child-variation-${globalSku}`}
-                    data-parent-anchor={discrepancy.parentAnchorSku ?? ""}
-                    className="mt-2 ml-2 inline-flex items-center rounded-full border border-indigo-300 bg-indigo-50 px-2 py-0.5 text-[10px] font-semibold text-indigo-950"
-                  >
-                    Child variation
-                    {discrepancy.parentAnchorSku
-                      ? ` · parent ${discrepancy.parentAnchorSku}`
-                      : ""}
-                  </span>
-                ) : null}
               </div>
               <button
                 type="button"
@@ -387,45 +477,82 @@ export function HubWooRowSyncControls({
               </button>
             </div>
 
-            <div className="min-h-0 flex-1 space-y-3 overflow-auto px-5 py-4">
+            <div className="min-h-0 flex-1 space-y-2.5 overflow-auto bg-slate-50/40 px-5 py-3.5">
               {!discrepancy.woo ? (
                 <p className="text-sm text-slate-600">
-                  No matching Woo (`dev2`) product found for this SKU.
+                  No matching website product found for this item yet.
                 </p>
               ) : (
                 <>
-                  <div
-                    className="flex flex-wrap items-center gap-2"
-                    data-testid={`hub-woo-bulk-actions-${globalSku}`}
-                  >
-                    <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
-                      Fast select
-                    </span>
-                    <button
-                      type="button"
-                      data-testid={`hub-woo-use-hub-all-${globalSku}`}
-                      onClick={() => applyBulkChoice("keep_hub")}
-                      className="rounded-lg border border-emerald-400 bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-900 hover:bg-emerald-100"
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200/80 bg-white px-3 py-2">
+                    <div
+                      className="inline-flex items-center rounded-lg border border-slate-200 bg-slate-50 p-0.5"
+                      role="group"
+                      aria-label="Filter compared items"
+                      data-testid={`hub-woo-filter-toggle-${globalSku}`}
                     >
-                      Use Hub (all)
-                    </button>
-                    <button
-                      type="button"
-                      data-testid={`hub-woo-use-woo-all-${globalSku}`}
-                      onClick={() => applyBulkChoice("accept_woo")}
-                      className="rounded-lg border border-indigo-300 bg-indigo-50 px-2.5 py-1 text-[11px] font-semibold text-indigo-900 hover:bg-indigo-100"
+                      <button
+                        type="button"
+                        data-testid={`hub-woo-filter-diffs-${globalSku}`}
+                        aria-pressed={filterMode === "differences"}
+                        onClick={() => setFilterMode("differences")}
+                        className={`rounded-md px-2.5 py-1 text-[11px] font-semibold transition-colors ${
+                          filterMode === "differences"
+                            ? "bg-white text-slate-900 shadow-xs"
+                            : "text-slate-600 hover:text-slate-900"
+                        }`}
+                      >
+                        Differences only ({differingFields.length})
+                      </button>
+                      <button
+                        type="button"
+                        data-testid={`hub-woo-filter-all-${globalSku}`}
+                        aria-pressed={filterMode === "all"}
+                        onClick={() => setFilterMode("all")}
+                        className={`rounded-md px-2.5 py-1 text-[11px] font-semibold transition-colors ${
+                          filterMode === "all"
+                            ? "bg-white text-slate-900 shadow-xs"
+                            : "text-slate-600 hover:text-slate-900"
+                        }`}
+                      >
+                        All items ({visibleFields.length})
+                      </button>
+                    </div>
+                    <div
+                      className="flex flex-wrap items-center gap-1.5"
+                      data-testid={`hub-woo-bulk-actions-${globalSku}`}
                     >
-                      Use Woo (allowed)
-                    </button>
+                      <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+                        Fast select
+                      </span>
+                      <button
+                        type="button"
+                        data-testid={`hub-woo-use-hub-all-${globalSku}`}
+                        onClick={() => applyBulkChoice("keep_hub")}
+                        className="rounded-lg border border-emerald-300 bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-900 hover:bg-emerald-100"
+                      >
+                        Use Hub (all)
+                      </button>
+                      <button
+                        type="button"
+                        data-testid={`hub-woo-use-woo-all-${globalSku}`}
+                        onClick={() => applyBulkChoice("accept_woo")}
+                        className="rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-[11px] font-semibold text-indigo-900 hover:bg-indigo-100"
+                      >
+                        Use Woo (allowed)
+                      </button>
+                    </div>
                   </div>
+
                   {discrepancy.priceConflict ? (
                     <p
                       data-testid={`hub-woo-price-conflict-${globalSku}`}
-                      className="rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-[12px] font-semibold text-amber-950"
+                      className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[12px] font-medium text-amber-950"
                     >
-                      Price conflict — Hub approved price kept by default
+                      <strong className="font-semibold">Price conflict:</strong>{" "}
+                      Hub approved price kept by default
                       {discrepancy.priceConflictReason
-                        ? `: ${discrepancy.priceConflictReason}`
+                        ? ` — ${discrepancy.priceConflictReason}`
                         : ""}
                     </p>
                   ) : null}
@@ -433,20 +560,20 @@ export function HubWooRowSyncControls({
                   {discrepancy.parentSlugNotice ? (
                     <div
                       data-testid={`hub-woo-parent-slug-notice-${globalSku}`}
-                      className="rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-[12px] text-amber-950"
+                      className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[12px] text-amber-950"
                     >
                       <p className="font-semibold">Website address locked to parent</p>
-                      <p className="mt-1">{discrepancy.parentSlugNotice}</p>
+                      <p className="mt-0.5 text-[11.5px]">{discrepancy.parentSlugNotice}</p>
                     </div>
                   ) : null}
 
                   {discrepancy.liveWriteActive ? (
                     <div
                       data-testid={`hub-woo-live-write-warning-${globalSku}`}
-                      className="rounded-xl border border-rose-300 bg-rose-50 px-3 py-2 text-[12px] text-rose-950"
+                      className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-[12px] text-rose-950"
                     >
                       <p className="font-semibold">Live website writes are on</p>
-                      <p className="mt-1">
+                      <p className="mt-0.5 text-[11.5px]">
                         Apply Choices &amp; Sync This Item will update the live website
                         listing. Child size / orientation rows still cannot change the
                         shared website address name owned by the parent product.
@@ -457,10 +584,10 @@ export function HubWooRowSyncControls({
                   {(discrepancy.duplicateStandaloneWooPages?.length ?? 0) > 0 ? (
                     <div
                       data-testid={`hub-woo-duplicate-simples-${globalSku}`}
-                      className="rounded-xl border border-rose-300 bg-rose-50 px-3 py-2 text-[12px] text-rose-950"
+                      className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-[12px] text-rose-950"
                     >
                       <p className="font-semibold">
-                        Duplicate standalone Woo page(s) — archive/redirect after Variable push
+                        Duplicate standalone website page(s) — archive/redirect after Variable push
                       </p>
                       <ul className="mt-1 list-disc space-y-0.5 pl-4 font-mono text-[11px]">
                         {discrepancy.duplicateStandaloneWooPages.map((d) => (
@@ -473,164 +600,12 @@ export function HubWooRowSyncControls({
                     </div>
                   ) : null}
 
-                  {(discrepancy.variations?.length ?? 0) > 0 ? (
-                    <div
-                      data-testid={`hub-woo-variations-${globalSku}`}
-                      className="rounded-xl border border-slate-200 bg-white p-3"
-                    >
-                      <div className="mb-2 flex flex-wrap items-center gap-2">
-                        <span className="text-[13px] font-bold text-slate-900">
-                          Size Variations
-                        </span>
-                        {(discrepancy.variationDiffCount ?? 0) > 0 ? (
-                          <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-amber-900">
-                            {discrepancy.variationDiffCount} differ
-                          </span>
-                        ) : (
-                          <span className="rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-emerald-900">
-                            Match
-                          </span>
-                        )}
-                      </div>
-                      <ul className="space-y-1.5">
-                        {discrepancy.variations.map((v, idx) => (
-                          <li
-                            key={`${v.hubSku ?? "h"}-${v.wooSku ?? "w"}-${idx}`}
-                            data-testid={`hub-woo-variation-row-${globalSku}-${idx}`}
-                            data-status={v.status}
-                            className="grid gap-2 rounded-lg border border-slate-100 bg-slate-50/80 px-2.5 py-2 text-[11px] md:grid-cols-3"
-                          >
-                            <span className="font-mono text-slate-800">
-                              Hub: {v.hubSku ?? "—"}
-                              {v.hubSizeLabel ? ` · ${v.hubSizeLabel}` : ""}
-                            </span>
-                            <span className="font-mono text-slate-800">
-                              Woo: {v.wooSku ?? "—"}
-                              {v.wooSizeLabel ? ` · ${v.wooSizeLabel}` : ""}
-                            </span>
-                            <span className="font-semibold uppercase tracking-wide text-slate-600">
-                              {v.status.replace("_", " ")}
-                            </span>
-                          </li>
-                        ))}
-                      </ul>
-                      <p className="mt-2 text-[11px] text-slate-600">
-                        Keep Hub + Sync pushes Hub family sizes to Woo. Accept Woo on
-                        Size Variations records the Woo set for undo; remint Hub SKUs
-                        from Edit Details when dimensions changed first in Woo.
-                      </p>
-                    </div>
-                  ) : null}
-
-                  {(discrepancy.buyerOptions?.sections?.length ?? 0) > 0 ? (
-                    <div
-                      data-testid={`hub-woo-buyer-options-${globalSku}`}
-                      className="rounded-xl border border-slate-200 bg-white p-3"
-                    >
-                      <div className="mb-2">
-                        <span className="text-[13px] font-bold text-slate-900">
-                          Buyer selection options
-                        </span>
-                        <p className="mt-1 text-[11px] text-slate-600">
-                          Frame colors, fabric / pillow choices, and optional
-                          add-ons shoppers can pick on the product page.
-                        </p>
-                      </div>
-                      <ul className="space-y-2">
-                        {discrepancy.buyerOptions.sections.map((section) => (
-                          <li
-                            key={section.title}
-                            data-testid={`hub-woo-buyer-option-${globalSku}`}
-                            data-section={section.title}
-                            className={`rounded-lg border px-2.5 py-2 ${
-                              section.differs
-                                ? "border-rose-200 bg-rose-50/40"
-                                : "border-slate-100 bg-slate-50/80"
-                            }`}
-                          >
-                            <div className="mb-1 flex flex-wrap items-center gap-2">
-                              <span className="text-[12px] font-semibold text-slate-900">
-                                {section.title}
-                              </span>
-                              <span className="rounded-full border border-emerald-300 bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-900">
-                                {section.recommendation}
-                              </span>
-                            </div>
-                            <p className="mb-2 text-[11px] text-slate-700">
-                              {section.whyRecommended}
-                            </p>
-                            <div className="grid gap-2 md:grid-cols-2">
-                              <pre className="whitespace-pre-wrap break-words rounded border border-slate-200 bg-white p-2 text-[11px] text-slate-800">
-                                Hub: {section.hubValue}
-                              </pre>
-                              <pre className="whitespace-pre-wrap break-words rounded border border-slate-200 bg-white p-2 text-[11px] text-slate-800">
-                                Website: {section.wooValue}
-                              </pre>
-                            </div>
-                          </li>
-                        ))}
-                      </ul>
-                    </div>
-                  ) : null}
-
-                  {(discrepancy.accordionSections?.sections?.length ?? 0) > 0 ? (
-                    <div
-                      data-testid={`hub-woo-accordions-${globalSku}`}
-                      className="rounded-xl border border-slate-200 bg-white p-3"
-                    >
-                      <div className="mb-2">
-                        <span className="text-[13px] font-bold text-slate-900">
-                          Bottom expandable sections
-                        </span>
-                        <p className="mt-1 text-[11px] text-slate-600">
-                          The same expandable info blocks shoppers open at the
-                          bottom of the product page.
-                        </p>
-                      </div>
-                      <ul className="space-y-2">
-                        {discrepancy.accordionSections.sections.map((section) => (
-                          <details
-                            key={section.title}
-                            data-testid={`hub-woo-accordion-${globalSku}`}
-                            data-section={section.title}
-                            className={`rounded-lg border px-2.5 py-2 ${
-                              section.differs
-                                ? "border-rose-200 bg-rose-50/40"
-                                : "border-slate-100 bg-slate-50/80"
-                            }`}
-                          >
-                            <summary className="cursor-pointer list-none">
-                              <div className="flex flex-wrap items-center gap-2">
-                                <span className="text-[12px] font-semibold text-slate-900">
-                                  {section.title}
-                                </span>
-                                <span className="rounded-full border border-emerald-300 bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-900">
-                                  {section.recommendation}
-                                </span>
-                              </div>
-                            </summary>
-                            <p className="mt-2 text-[11px] text-slate-700">
-                              {section.whyRecommended}
-                            </p>
-                            <div className="mt-2 grid gap-2 md:grid-cols-2">
-                              <pre className="whitespace-pre-wrap break-words rounded border border-slate-200 bg-white p-2 text-[11px] text-slate-800">
-                                Hub: {section.hubValue}
-                              </pre>
-                              <pre className="whitespace-pre-wrap break-words rounded border border-slate-200 bg-white p-2 text-[11px] text-slate-800">
-                                Website: {section.wooValue}
-                              </pre>
-                            </div>
-                          </details>
-                        ))}
-                      </ul>
-                    </div>
-                  ) : null}
-
-                  <ul className="space-y-3">
-                    {visibleFields.map((f) => {
+                  <ul className="space-y-2">
+                    {displayedFields.map((f) => {
                       const choice = choices[f.field] ?? "keep_hub";
                       const fieldSync = fieldSyncPresentation(f.differs);
                       const imageField = isImageDiffField(f.field);
+                      const codeField = isCodeLikeDiffField(f.field);
                       const guidance = buildHubWooSmartGuidance({
                         field: f.field,
                         acceptAllowed: f.acceptAllowed,
@@ -641,65 +616,230 @@ export function HubWooRowSyncControls({
                       });
                       const showChoices =
                         f.differs || f.field === "aluminum_msrp";
+                      const hubDisplay = formatDiffValueFull(
+                        f.hubValue,
+                        f.field,
+                        "hub",
+                      );
+                      const wooDisplay = formatDiffValueFull(
+                        f.wooValue,
+                        f.field,
+                        "woo",
+                      );
+
+                      if (!f.differs) {
+                        const previewText = imageField
+                          ? "Photos match"
+                          : hubDisplay.replace(/\s+/g, " ");
+                        return (
+                          <li
+                            key={f.field}
+                            data-testid={`hub-woo-field-${globalSku}-${f.field}`}
+                            data-sync-state={fieldSync.state}
+                            data-compact-match="true"
+                            className="rounded-lg border border-slate-200/80 bg-white/80"
+                          >
+                            <details className="group">
+                              <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-3 py-2 hover:bg-slate-50/80">
+                                <div className="flex min-w-0 flex-wrap items-center gap-2">
+                                  <span className="text-[12.5px] font-semibold text-slate-800">
+                                    {guidance.plainLabel}
+                                  </span>
+                                  <span
+                                    data-testid={`hub-woo-field-sync-${globalSku}-${f.field}`}
+                                    data-sync-state={fieldSync.state}
+                                    className={`inline-flex items-center gap-1 rounded-full border px-1.5 py-0.5 text-[9.5px] font-semibold ${fieldSync.pillClass}`}
+                                  >
+                                    <span
+                                      className={`inline-block h-1.5 w-1.5 rounded-full ${fieldSync.dotClass}`}
+                                    />
+                                    Live / Synced
+                                  </span>
+                                  <span className="max-w-md truncate text-[11px] text-slate-500">
+                                    {previewText}
+                                  </span>
+                                </div>
+                                <span className="shrink-0 text-[10.5px] font-medium text-slate-400 group-open:hidden">
+                                  Details
+                                </span>
+                                <span className="hidden shrink-0 text-[10.5px] font-medium text-slate-500 group-open:inline">
+                                  Hide
+                                </span>
+                              </summary>
+                              <div className="space-y-2 border-t border-slate-100 px-3 py-2.5">
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <span
+                                    data-testid={`hub-woo-recommend-${globalSku}-${f.field}`}
+                                    data-recommended={guidance.recommended}
+                                    className="rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-900"
+                                  >
+                                    {guidance.recommendedBadge}
+                                  </span>
+                                  {f.ssotProtected ? (
+                                    <span className="rounded bg-amber-50 px-1.5 py-0.5 text-[10px] font-medium text-amber-900">
+                                      Hub-owned price / code
+                                    </span>
+                                  ) : null}
+                                </div>
+                                <div className="grid gap-2 md:grid-cols-2">
+                                  <div className="rounded-md border border-slate-200/80 bg-slate-50/50 px-2.5 py-2">
+                                    <p className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+                                      Hub
+                                    </p>
+                                    {imageField ? (
+                                      <DiffImageSide
+                                        side="hub"
+                                        value={f.hubValue}
+                                        globalSku={globalSku}
+                                        field={f.field}
+                                      />
+                                    ) : (
+                                      <div
+                                        className={`whitespace-pre-wrap break-words text-[12px] leading-relaxed text-slate-800 ${
+                                          codeField ? "font-mono" : ""
+                                        }`}
+                                        data-testid={`hub-woo-hub-value-${globalSku}-${f.field}`}
+                                      >
+                                        {hubDisplay}
+                                      </div>
+                                    )}
+                                  </div>
+                                  <div className="rounded-md border border-slate-200/80 bg-slate-50/50 px-2.5 py-2">
+                                    <p className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+                                      Website
+                                    </p>
+                                    {imageField ? (
+                                      <DiffImageSide
+                                        side="woo"
+                                        value={f.wooValue}
+                                        globalSku={globalSku}
+                                        field={f.field}
+                                      />
+                                    ) : (
+                                      <div
+                                        className={`whitespace-pre-wrap break-words text-[12px] leading-relaxed text-slate-800 ${
+                                          codeField ? "font-mono" : ""
+                                        }`}
+                                        data-testid={`hub-woo-woo-value-${globalSku}-${f.field}`}
+                                      >
+                                        {wooDisplay}
+                                      </div>
+                                    )}
+                                  </div>
+                                </div>
+                                <div
+                                  data-testid={`hub-woo-guidance-${globalSku}-${f.field}`}
+                                  className="rounded-md bg-slate-50 px-2.5 py-1.5 text-[11px] leading-relaxed text-slate-600"
+                                >
+                                  <p>
+                                    <span className="font-semibold text-slate-700">
+                                      Why it&apos;s recommended:{" "}
+                                    </span>
+                                    {guidance.whyRecommended}
+                                  </p>
+                                  <p className="mt-0.5">
+                                    <span className="font-semibold text-slate-700">
+                                      If you pick the other option:{" "}
+                                    </span>
+                                    {guidance.otherOptionConsequence}
+                                  </p>
+                                </div>
+                                {showChoices ? (
+                                  <div className="flex flex-col gap-1.5 pt-1">
+                                    <div className="flex flex-wrap gap-4">
+                                      <label className="flex items-center gap-1.5 text-[12px] font-medium text-slate-800">
+                                        <input
+                                          type="radio"
+                                          name={`choice-${globalSku}-${f.field}`}
+                                          data-testid={`keep-hub-${globalSku}-${f.field}`}
+                                          checked={choice === "keep_hub"}
+                                          onChange={() =>
+                                            setChoices((prev) => ({
+                                              ...prev,
+                                              [f.field]: "keep_hub",
+                                            }))
+                                          }
+                                        />
+                                        Use Hub
+                                      </label>
+                                      <label
+                                        className={`flex items-center gap-1.5 text-[12px] font-medium ${
+                                          f.acceptAllowed
+                                            ? "text-slate-800"
+                                            : "text-slate-400"
+                                        }`}
+                                      >
+                                        <input
+                                          type="radio"
+                                          name={`choice-${globalSku}-${f.field}`}
+                                          data-testid={`accept-woo-${globalSku}-${f.field}`}
+                                          disabled={!f.acceptAllowed}
+                                          checked={choice === "accept_woo"}
+                                          onChange={() =>
+                                            setChoices((prev) => ({
+                                              ...prev,
+                                              [f.field]: "accept_woo",
+                                            }))
+                                          }
+                                        />
+                                        Use Website
+                                      </label>
+                                    </div>
+                                    {!f.acceptAllowed &&
+                                    guidance.useWooDisabledReason ? (
+                                      <p
+                                        data-testid={`hub-woo-disabled-reason-${globalSku}-${f.field}`}
+                                        className="text-[11px] font-medium text-amber-900"
+                                      >
+                                        Why Use Website is turned off:{" "}
+                                        {guidance.useWooDisabledReason}
+                                      </p>
+                                    ) : null}
+                                  </div>
+                                ) : null}
+                              </div>
+                            </details>
+                          </li>
+                        );
+                      }
+
                       return (
                         <li
                           key={f.field}
                           data-testid={`hub-woo-field-${globalSku}-${f.field}`}
                           data-sync-state={fieldSync.state}
-                          className={`rounded-xl border p-3 ${
-                            f.differs
-                              ? "border-rose-200 bg-rose-50/40"
-                              : "border-slate-200 bg-slate-50/60"
-                          }`}
+                          className="rounded-lg border border-rose-200/90 border-l-4 border-l-rose-400 bg-white p-3 shadow-2xs"
                         >
                           <div className="mb-2 flex flex-wrap items-center gap-2">
-                            <span className="text-[13px] font-bold text-slate-900">
+                            <span className="text-[13px] font-semibold text-slate-900">
                               {guidance.plainLabel}
                             </span>
                             <span
                               data-testid={`hub-woo-field-sync-${globalSku}-${f.field}`}
                               data-sync-state={fieldSync.state}
-                              className={`inline-flex items-center gap-1 rounded-full border px-1.5 py-0.5 text-[9px] font-semibold ${fieldSync.pillClass}`}
+                              className={`inline-flex items-center gap-1 rounded-full border px-1.5 py-0.5 text-[9.5px] font-semibold ${fieldSync.pillClass}`}
                             >
                               <span
                                 className={`inline-block h-1.5 w-1.5 rounded-full ${fieldSync.dotClass}`}
                               />
-                              {f.differs ? "Out of Sync" : "Live / Synced"}
+                              Out of Sync
                             </span>
                             <span
                               data-testid={`hub-woo-recommend-${globalSku}-${f.field}`}
                               data-recommended={guidance.recommended}
-                              className="rounded-full border border-emerald-300 bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-900"
+                              className="rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-900"
                             >
                               {guidance.recommendedBadge}
                             </span>
                             {f.ssotProtected ? (
-                              <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-900">
+                              <span className="rounded bg-amber-50 px-1.5 py-0.5 text-[10px] font-medium text-amber-900">
                                 Hub-owned price / code
                               </span>
                             ) : null}
                           </div>
 
-                          <div
-                            data-testid={`hub-woo-guidance-${globalSku}-${f.field}`}
-                            className="mb-3 rounded-lg border border-sky-200 bg-sky-50/70 px-3 py-2 text-[11px] leading-relaxed text-slate-800"
-                          >
-                            <p>
-                              <span className="font-semibold text-slate-900">
-                                Why it&apos;s recommended:{" "}
-                              </span>
-                              {guidance.whyRecommended}
-                            </p>
-                            <p className="mt-1">
-                              <span className="font-semibold text-slate-900">
-                                If you pick the other option:{" "}
-                              </span>
-                              {guidance.otherOptionConsequence}
-                            </p>
-                          </div>
-
-                          <div className="grid gap-3 md:grid-cols-2">
-                            <div className="rounded-lg border border-slate-200 bg-white p-2.5">
+                          <div className="grid gap-2.5 md:grid-cols-2">
+                            <div className="rounded-md border border-slate-200/80 bg-slate-50/50 px-2.5 py-2">
                               <p className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-slate-500">
                                 Hub (main product record)
                               </p>
@@ -711,15 +851,17 @@ export function HubWooRowSyncControls({
                                   field={f.field}
                                 />
                               ) : (
-                                <pre
-                                  className="max-h-64 overflow-auto whitespace-pre-wrap break-words font-mono text-[12px] leading-relaxed text-slate-800"
+                                <div
+                                  className={`whitespace-pre-wrap break-words text-[12px] leading-relaxed text-slate-800 ${
+                                    codeField ? "font-mono" : ""
+                                  }`}
                                   data-testid={`hub-woo-hub-value-${globalSku}-${f.field}`}
                                 >
-                                  {formatDiffValueFull(f.hubValue, f.field, "hub")}
-                                </pre>
+                                  {hubDisplay}
+                                </div>
                               )}
                             </div>
-                            <div className="rounded-lg border border-slate-200 bg-white p-2.5">
+                            <div className="rounded-md border border-slate-200/80 bg-slate-50/50 px-2.5 py-2">
                               <p className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-slate-500">
                                 Website listing
                               </p>
@@ -731,18 +873,41 @@ export function HubWooRowSyncControls({
                                   field={f.field}
                                 />
                               ) : (
-                                <pre
-                                  className="max-h-64 overflow-auto whitespace-pre-wrap break-words font-mono text-[12px] leading-relaxed text-slate-800"
+                                <div
+                                  className={`whitespace-pre-wrap break-words text-[12px] leading-relaxed text-slate-800 ${
+                                    codeField ? "font-mono" : ""
+                                  }`}
                                   data-testid={`hub-woo-woo-value-${globalSku}-${f.field}`}
                                 >
-                                  {formatDiffValueFull(f.wooValue, f.field, "woo")}
-                                </pre>
+                                  {wooDisplay}
+                                </div>
                               )}
                             </div>
                           </div>
 
+                          <details
+                            data-testid={`hub-woo-guidance-${globalSku}-${f.field}`}
+                            className="mt-2 rounded-md border border-slate-200/70 bg-slate-50/70 px-2.5 py-1.5 text-[11px] leading-relaxed text-slate-600"
+                          >
+                            <summary className="cursor-pointer list-none text-slate-700">
+                              <span className="font-semibold text-slate-800">
+                                Why it&apos;s recommended:{" "}
+                              </span>
+                              {guidance.whyRecommended}{" "}
+                              <span className="ml-1 text-[10.5px] font-medium text-slate-400 underline">
+                                What if I pick the other option?
+                              </span>
+                            </summary>
+                            <p className="mt-1 border-t border-slate-200/60 pt-1">
+                              <span className="font-semibold text-slate-800">
+                                If you pick the other option:{" "}
+                              </span>
+                              {guidance.otherOptionConsequence}
+                            </p>
+                          </details>
+
                           {showChoices ? (
-                            <div className="mt-3 flex flex-col gap-2">
+                            <div className="mt-2.5 flex flex-col gap-1.5">
                               <div className="flex flex-wrap gap-4">
                                 <label className="flex items-center gap-1.5 text-[12px] font-medium text-slate-800">
                                   <input
@@ -807,17 +972,248 @@ export function HubWooRowSyncControls({
                       );
                     })}
                   </ul>
+
+                  {showingDiffsOnly && matchingFields.length > 0 ? (
+                    <div className="flex items-center justify-between rounded-lg border border-dashed border-slate-200 bg-white/70 px-3 py-2 text-[11.5px] text-slate-600">
+                      <span>
+                        {matchingFields.length} matching item
+                        {matchingFields.length === 1 ? "" : "s"} hidden to keep
+                        scanning fast.
+                      </span>
+                      <button
+                        type="button"
+                        data-testid={`hub-woo-show-matching-${globalSku}`}
+                        onClick={() => setFilterMode("all")}
+                        className="font-semibold text-slate-800 underline hover:text-slate-950"
+                      >
+                        Show all {visibleFields.length} items
+                      </button>
+                    </div>
+                  ) : null}
+
+                  {(discrepancy.variations?.length ?? 0) > 0 ? (
+                    <details
+                      open={(discrepancy.variationDiffCount ?? 0) > 0}
+                      data-testid={`hub-woo-variations-${globalSku}`}
+                      className="rounded-lg border border-slate-200/80 bg-white px-3 py-2"
+                    >
+                      <summary className="flex cursor-pointer list-none flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-[12.5px] font-semibold text-slate-900">
+                            Size Variations
+                          </span>
+                          {(discrepancy.variationDiffCount ?? 0) > 0 ? (
+                            <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-900">
+                              {discrepancy.variationDiffCount} differ
+                            </span>
+                          ) : (
+                            <span className="rounded bg-emerald-50 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-800">
+                              Match ({discrepancy.variations.length})
+                            </span>
+                          )}
+                        </div>
+                        <span className="text-[10.5px] font-medium text-slate-400">
+                          Toggle
+                        </span>
+                      </summary>
+                      <ul className="mt-2 space-y-1">
+                        {discrepancy.variations.map((v, idx) => (
+                          <li
+                            key={`${v.hubSku ?? "h"}-${v.wooSku ?? "w"}-${idx}`}
+                            data-testid={`hub-woo-variation-row-${globalSku}-${idx}`}
+                            data-status={v.status}
+                            className="grid gap-2 rounded-md border border-slate-100 bg-slate-50/70 px-2.5 py-1.5 text-[11px] md:grid-cols-3"
+                          >
+                            <span className="font-mono text-slate-800">
+                              Hub: {v.hubSku ?? "—"}
+                              {v.hubSizeLabel ? ` · ${v.hubSizeLabel}` : ""}
+                            </span>
+                            <span className="font-mono text-slate-800">
+                              Website: {v.wooSku ?? "—"}
+                              {v.wooSizeLabel ? ` · ${v.wooSizeLabel}` : ""}
+                            </span>
+                            <span className="font-semibold uppercase tracking-wide text-slate-600">
+                              {v.status.replace("_", " ")}
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                      <p className="mt-1.5 text-[11px] text-slate-500">
+                        Use Hub + Sync pushes Hub sizes to the website. Use
+                        Website records the website size set for undo; update Hub
+                        sizes from Edit Details when needed.
+                      </p>
+                    </details>
+                  ) : null}
+
+                  {buyerOptionSections.length > 0 ? (
+                    <details
+                      open={
+                        buyerOptionDiffCount > 0 && filterMode === "all"
+                      }
+                      data-testid={`hub-woo-buyer-options-${globalSku}`}
+                      className="rounded-lg border border-slate-200/80 bg-white px-3 py-2"
+                    >
+                      <summary className="flex cursor-pointer list-none flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-[12.5px] font-semibold text-slate-900">
+                            Buyer selection options
+                          </span>
+                          {buyerOptionDiffCount > 0 ? (
+                            <span className="rounded bg-rose-50 px-1.5 py-0.5 text-[10px] font-semibold text-rose-800">
+                              {buyerOptionDiffCount} differ
+                            </span>
+                          ) : (
+                            <span className="rounded bg-emerald-50 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-800">
+                              All match ({buyerOptionSections.length})
+                            </span>
+                          )}
+                        </div>
+                        <span className="text-[10.5px] font-medium text-slate-400">
+                          Frame colors, fabrics &amp; add-ons
+                        </span>
+                      </summary>
+                      <ul className="mt-2 space-y-2">
+                        {displayedBuyerOptions.map((section) => (
+                          <li
+                            key={section.title}
+                            data-testid={`hub-woo-buyer-option-${globalSku}`}
+                            data-section={section.title}
+                            className={`rounded-md border px-2.5 py-2 ${
+                              section.differs
+                                ? "border-rose-200/80 bg-rose-50/25"
+                                : "border-slate-100 bg-slate-50/60"
+                            }`}
+                          >
+                            <div className="mb-1 flex flex-wrap items-center gap-2">
+                              <span className="text-[12px] font-semibold text-slate-900">
+                                {section.title}
+                              </span>
+                              <span className="rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-900">
+                                {section.recommendation}
+                              </span>
+                            </div>
+                            <p className="mb-1.5 text-[11px] text-slate-600">
+                              {section.whyRecommended}
+                            </p>
+                            <div className="grid gap-2 md:grid-cols-2">
+                              <div className="whitespace-pre-wrap break-words rounded border border-slate-200/80 bg-white px-2.5 py-2 text-[11.5px] leading-relaxed text-slate-800">
+                                <span className="mb-0.5 block text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+                                  Hub
+                                </span>
+                                {section.hubValue}
+                              </div>
+                              <div className="whitespace-pre-wrap break-words rounded border border-slate-200/80 bg-white px-2.5 py-2 text-[11.5px] leading-relaxed text-slate-800">
+                                <span className="mb-0.5 block text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+                                  Website
+                                </span>
+                                {section.wooValue}
+                              </div>
+                            </div>
+                          </li>
+                        ))}
+                      </ul>
+                    </details>
+                  ) : null}
+
+                  {accordionSections.length > 0 ? (
+                    <details
+                      data-testid={`hub-woo-accordions-${globalSku}`}
+                      className="rounded-lg border border-slate-200/80 bg-white px-3 py-2"
+                    >
+                      <summary className="flex cursor-pointer list-none flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-[12.5px] font-semibold text-slate-900">
+                            Bottom expandable sections
+                          </span>
+                          {accordionDiffCount > 0 ? (
+                            <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-700">
+                              {accordionDiffCount} to review
+                            </span>
+                          ) : (
+                            <span className="rounded bg-emerald-50 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-800">
+                              All match ({accordionSections.length})
+                            </span>
+                          )}
+                        </div>
+                        <span className="text-[10.5px] font-medium text-slate-400">
+                          Product Details, Care, Frames, Fabrics &amp; Dekton
+                        </span>
+                      </summary>
+                      <ul className="mt-2 space-y-1.5">
+                        {displayedAccordions.map((section) => (
+                          <details
+                            key={section.title}
+                            data-testid={`hub-woo-accordion-${globalSku}`}
+                            data-section={section.title}
+                            className={`rounded-md border px-2.5 py-1.5 ${
+                              section.differs
+                                ? "border-rose-200/80 bg-rose-50/25"
+                                : "border-slate-100 bg-slate-50/60"
+                            }`}
+                          >
+                            <summary className="cursor-pointer list-none">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="text-[12px] font-semibold text-slate-900">
+                                  {section.title}
+                                </span>
+                                <span className="rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-900">
+                                  {section.recommendation}
+                                </span>
+                              </div>
+                            </summary>
+                            <p className="mt-1.5 text-[11px] text-slate-600">
+                              {section.whyRecommended}
+                            </p>
+                            <div className="mt-1.5 grid gap-2 md:grid-cols-2">
+                              <div className="whitespace-pre-wrap break-words rounded border border-slate-200/80 bg-white px-2.5 py-2 text-[11.5px] leading-relaxed text-slate-800">
+                                <span className="mb-0.5 block text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+                                  Hub
+                                </span>
+                                {section.hubValue}
+                              </div>
+                              <div className="whitespace-pre-wrap break-words rounded border border-slate-200/80 bg-white px-2.5 py-2 text-[11.5px] leading-relaxed text-slate-800">
+                                <span className="mb-0.5 block text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+                                  Website
+                                </span>
+                                {section.wooValue}
+                              </div>
+                            </div>
+                          </details>
+                        ))}
+                      </ul>
+                    </details>
+                  ) : null}
                 </>
               )}
             </div>
+
+            {syncFeedback ? (
+              <div
+                data-testid={`hub-woo-sync-feedback-${globalSku}`}
+                data-tone={syncFeedback.tone}
+                role={syncFeedback.tone === "error" ? "alert" : "status"}
+                className={`border-t px-5 py-3 text-[12px] leading-relaxed ${
+                  syncFeedback.tone === "success"
+                    ? "border-emerald-200 bg-emerald-50 text-emerald-950"
+                    : syncFeedback.tone === "warning"
+                      ? "border-amber-200 bg-amber-50 text-amber-950"
+                      : "border-rose-200 bg-rose-50 text-rose-950"
+                }`}
+              >
+                <p className="font-semibold">{syncFeedback.title}</p>
+                <p className="mt-0.5 text-[11.5px]">{syncFeedback.detail}</p>
+              </div>
+            ) : null}
 
             <div className="flex flex-wrap items-center justify-end gap-2 border-t border-slate-100 bg-slate-50 px-5 py-3">
               <button
                 type="button"
                 onClick={closeModal}
+                data-testid={`hub-woo-modal-cancel-${globalSku}`}
                 className="rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
               >
-                Cancel
+                {syncFeedback?.tone === "success" ? "Done" : "Cancel"}
               </button>
               {discrepancy.woo ? (
                 <button
@@ -829,7 +1225,10 @@ export function HubWooRowSyncControls({
                 >
                   {syncing
                     ? "Applying & Syncing…"
-                    : "Apply Choices & Sync This Item"}
+                    : syncFeedback?.tone === "error" ||
+                        syncFeedback?.tone === "warning"
+                      ? "Retry Sync This Item"
+                      : "Apply Choices & Sync This Item"}
                 </button>
               ) : null}
             </div>
