@@ -1910,7 +1910,11 @@ export default function EcommerceCertificationPortal({
         ) : null}
 
         {workspace === "catalog" && tab === "layout_preview" ? (
-          <StorefrontLayoutPreview onToast={onToast} />
+          <StorefrontLayoutPreview
+            onToast={onToast}
+            listings={listings}
+            onOpenProductEdit={onOpenProductEdit}
+          />
         ) : null}
 
         {workspace === "catalog" && tab === "needs_review" ? (

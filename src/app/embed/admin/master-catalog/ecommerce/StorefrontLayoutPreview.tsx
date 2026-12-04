@@ -1,19 +1,21 @@
 "use client";
 
-import { useEffect, useMemo, useState, useTransition } from "react";
-import { Loader2, Monitor, RotateCcw, Smartphone } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState, useTransition } from "react";
+import { ChevronDown, Loader2, Monitor, Pencil, RotateCcw, Search, Smartphone } from "lucide-react";
 import { useEmbedSession } from "@/components/embed/EmbedSessionProvider";
 import type {
+  LayoutPreviewPickerOption,
   LayoutPreviewProductDescriptor,
-  LayoutPreviewProductId,
   StorefrontLayoutGuidance,
   StorefrontLayoutId,
   StorefrontLayoutPolicy,
 } from "@/server/ecommerce/storefront-layout-policy";
 import {
   getStorefrontLayoutPreviewBundleAction,
+  getStorefrontLayoutPreviewProductAction,
   setStorefrontLayoutPolicyAction,
 } from "./actions";
+import type { Phase1Listing } from "./Phase1PortalViews";
 
 /** Keep in sync with `guidedStepShowsDekton` in storefront-layout-policy (client-safe copy). */
 function guidedStepShowsDekton(
@@ -76,6 +78,17 @@ function selectionRequiresDekton(
   );
 }
 
+function listingsSyncKey(listings: Phase1Listing[] | undefined): string {
+  if (!listings?.length) return "0";
+  return listings
+    .slice(0, 120)
+    .map(
+      (l) =>
+        `${l.globalSku}:${l.version}:${l.storefrontDisplayTitle ?? ""}:${l.imageUrl ?? ""}:${l.aluminumMsrpValue ?? ""}`,
+    )
+    .join("|");
+}
+
 function SwatchButton(props: {
   label: string;
   hex: string;
@@ -126,6 +139,149 @@ function DetailsCare(props: { items: string[] }) {
           ))}
         </ul>
       ) : null}
+    </div>
+  );
+}
+
+function ProductVisuals(props: {
+  product: LayoutPreviewProductDescriptor;
+  activeImageUrl: string | null;
+  onSelectImage: (url: string) => void;
+  compact?: boolean;
+}) {
+  const { product, activeImageUrl, onSelectImage } = props;
+  const gallery = product.galleryImageUrls;
+  const hasHero = Boolean(activeImageUrl);
+
+  return (
+    <div className="space-y-3" data-testid="layout-preview-product-visuals">
+      <div
+        className={`overflow-hidden rounded-xl border border-slate-200 bg-slate-100 ${
+          props.compact ? "aspect-[4/3]" : "aspect-[16/10]"
+        }`}
+        data-testid="layout-preview-hero"
+      >
+        {hasHero ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img
+            src={activeImageUrl!}
+            alt={product.title}
+            className="h-full w-full object-cover"
+            data-testid="layout-preview-hero-image"
+          />
+        ) : (
+          <div
+            className="flex h-full w-full items-center justify-center px-4 text-center text-sm text-slate-600"
+            data-testid="layout-preview-hero-placeholder"
+          >
+            No main photo yet — add one in Edit Details.
+          </div>
+        )}
+      </div>
+
+      {gallery.length > 1 ? (
+        <div
+          className="flex gap-2 overflow-x-auto pb-1"
+          data-testid="layout-preview-gallery-strip"
+          role="list"
+        >
+          {gallery.map((url, idx) => {
+            const selected = url === activeImageUrl;
+            return (
+              <button
+                key={`${url}-${idx}`}
+                type="button"
+                role="listitem"
+                data-testid={`layout-preview-gallery-thumb-${idx}`}
+                aria-pressed={selected}
+                onClick={() => onSelectImage(url)}
+                className={`h-14 w-14 shrink-0 overflow-hidden rounded-lg border ${
+                  selected ? "border-slate-900 ring-2 ring-slate-900/20" : "border-slate-300"
+                }`}
+              >
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src={url} alt="" className="h-full w-full object-cover" />
+              </button>
+            );
+          })}
+        </div>
+      ) : gallery.length === 0 ? (
+        <p className="text-[11px] text-slate-500" data-testid="layout-preview-gallery-placeholder">
+          No extra photos yet — add them in Edit Details.
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
+function ProductStoryAndSpecs(props: {
+  product: LayoutPreviewProductDescriptor;
+  compact?: boolean;
+}) {
+  const { product } = props;
+  const story = product.description.trim();
+  return (
+    <div className="space-y-3" data-testid="layout-preview-story-specs">
+      <div>
+        <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-600">SKU</p>
+        <p className="text-sm font-medium text-slate-900" data-testid="layout-preview-product-sku">
+          {product.sku}
+        </p>
+        <p className="mt-1 text-sm text-slate-700" data-testid="layout-preview-product-price">
+          Base {money(product.basePriceUsd)}
+        </p>
+      </div>
+
+      <div>
+        <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-600">
+          Product story
+        </p>
+        {story ? (
+          <p
+            className={`mt-1 whitespace-pre-line text-sm text-slate-800 ${
+              props.compact ? "line-clamp-6" : ""
+            }`}
+            data-testid="layout-preview-product-description"
+          >
+            {story}
+          </p>
+        ) : (
+          <p
+            className="mt-1 text-sm text-slate-500"
+            data-testid="layout-preview-product-description-placeholder"
+          >
+            No product story yet — add one in Edit Details.
+          </p>
+        )}
+      </div>
+
+      <div data-testid="layout-preview-product-specs">
+        <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-600">
+          Product details
+        </p>
+        <dl className="mt-1 grid gap-1.5 text-xs text-slate-800 sm:grid-cols-2">
+          {product.specs.map((row) => (
+            <div
+              key={row.label}
+              className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5"
+              data-testid={`layout-preview-spec-${row.label.toLowerCase().replace(/\s+/g, "-")}`}
+            >
+              <dt className="font-semibold text-slate-700">{row.label}</dt>
+              <dd>{row.value}</dd>
+            </div>
+          ))}
+        </dl>
+        {product.activeNotes.length > 0 ? (
+          <ul
+            className="mt-2 list-disc space-y-1 pl-5 text-xs text-slate-700"
+            data-testid="layout-preview-active-notes"
+          >
+            {product.activeNotes.map((note) => (
+              <li key={note}>{note}</li>
+            ))}
+          </ul>
+        ) : null}
+      </div>
     </div>
   );
 }
@@ -354,6 +510,8 @@ function PreviewShell(props: {
   setSelection: (next: SelectionState) => void;
   runningTotal: number;
   showDekton: boolean;
+  activeImageUrl: string | null;
+  onSelectImage: (url: string) => void;
 }) {
   const [guidedStep, setGuidedStep] = useState(1);
   const [showroomPanel, setShowroomPanel] = useState<ShowroomPanel>("finishes");
@@ -368,6 +526,18 @@ function PreviewShell(props: {
     </div>
   );
 
+  const mediaAndStory = (
+    <div className="space-y-3">
+      <ProductVisuals
+        product={props.product}
+        activeImageUrl={props.activeImageUrl}
+        onSelectImage={props.onSelectImage}
+        compact={props.viewport === "mobile"}
+      />
+      <ProductStoryAndSpecs product={props.product} compact={props.viewport === "mobile"} />
+    </div>
+  );
+
   if (props.layoutId === "guided") {
     return (
       <div
@@ -376,6 +546,7 @@ function PreviewShell(props: {
         data-viewport={props.viewport}
       >
         {titleBlock}
+        {mediaAndStory}
         <div className="flex flex-wrap gap-2">
           {[1, 2, 3, 4].map((step) => (
             <button
@@ -452,6 +623,13 @@ function PreviewShell(props: {
         >
           <aside className="space-y-3 rounded-xl border border-slate-200 bg-slate-50 p-3">
             {titleBlock}
+            <ProductVisuals
+              product={props.product}
+              activeImageUrl={props.activeImageUrl}
+              onSelectImage={props.onSelectImage}
+              compact
+            />
+            <ProductStoryAndSpecs product={props.product} compact />
             <PriceCartBar
               basePriceUsd={props.product.basePriceUsd}
               runningTotal={props.runningTotal}
@@ -515,6 +693,7 @@ function PreviewShell(props: {
       data-viewport={props.viewport}
     >
       {titleBlock}
+      {mediaAndStory}
       <OptionBlocks
         product={props.product}
         selection={props.selection}
@@ -531,26 +710,210 @@ function PreviewShell(props: {
   );
 }
 
+function ProductPickerDropdown(props: {
+  options: LayoutPreviewPickerOption[];
+  selectedSku: string;
+  selectedTitle: string;
+  onSelect: (sku: string) => void;
+  loading?: boolean;
+}) {
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const rootRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    function onDocClick(e: MouseEvent) {
+      if (!rootRef.current?.contains(e.target as Node)) setOpen(false);
+    }
+    document.addEventListener("mousedown", onDocClick);
+    return () => document.removeEventListener("mousedown", onDocClick);
+  }, []);
+
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return props.options;
+    return props.options.filter(
+      (o) =>
+        o.title.toLowerCase().includes(q) ||
+        o.sku.toLowerCase().includes(q),
+    );
+  }, [props.options, query]);
+
+  const featured = filtered.filter((o) => o.isFeatured);
+  const rest = filtered.filter((o) => !o.isFeatured);
+
+  return (
+    <div className="relative min-w-[16rem] flex-1" ref={rootRef} data-testid="layout-preview-product-picker">
+      <button
+        type="button"
+        data-testid="layout-preview-product-picker-trigger"
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        onClick={() => setOpen((v) => !v)}
+        className="flex w-full items-center justify-between gap-2 rounded-lg border border-slate-300 bg-white px-3 py-2 text-left text-xs font-semibold text-slate-900"
+      >
+        <span className="truncate">
+          <span className="block text-[10px] font-semibold uppercase tracking-wide text-slate-600">
+            Choose a product to preview
+          </span>
+          {props.selectedTitle}
+        </span>
+        {props.loading ? (
+          <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
+        ) : (
+          <ChevronDown className="h-3.5 w-3.5 shrink-0" />
+        )}
+      </button>
+      {open ? (
+        <div
+          className="absolute z-30 mt-1 w-full min-w-[18rem] rounded-xl border border-slate-300 bg-white p-2 shadow-xl"
+          data-testid="layout-preview-product-picker-menu"
+        >
+          <div className="relative mb-2">
+            <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-500" />
+            <input
+              type="search"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Search by name or SKU"
+              data-testid="layout-preview-product-search"
+              className="w-full rounded-lg border border-slate-300 py-1.5 pl-7 pr-2 text-xs text-slate-900"
+              autoFocus
+            />
+          </div>
+          <div className="max-h-72 overflow-y-auto" role="listbox">
+            {featured.length > 0 ? (
+              <div className="mb-2">
+                <p className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wide text-slate-600">
+                  Favorites
+                </p>
+                {featured.map((o) => (
+                  <button
+                    key={`feat-${o.sku}`}
+                    type="button"
+                    role="option"
+                    aria-selected={o.sku === props.selectedSku}
+                    data-testid={`layout-preview-product-${o.featuredId ?? o.sku}`}
+                    onClick={() => {
+                      props.onSelect(o.sku);
+                      setOpen(false);
+                      setQuery("");
+                    }}
+                    className={`flex w-full flex-col rounded-lg px-2 py-1.5 text-left text-xs ${
+                      o.sku === props.selectedSku
+                        ? "bg-slate-900 text-white"
+                        : "text-slate-800 hover:bg-slate-100"
+                    }`}
+                  >
+                    <span className="font-semibold">{o.title}</span>
+                    <span className={o.sku === props.selectedSku ? "text-slate-300" : "text-slate-500"}>
+                      {o.sku}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            ) : null}
+            <div>
+              <p className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wide text-slate-600">
+                All Master Catalog products
+              </p>
+              {rest.length === 0 ? (
+                <p className="px-2 py-2 text-xs text-slate-600">No products match that search.</p>
+              ) : (
+                rest.map((o) => (
+                  <button
+                    key={o.sku}
+                    type="button"
+                    role="option"
+                    aria-selected={o.sku === props.selectedSku}
+                    data-testid={`layout-preview-product-${o.sku}`}
+                    onClick={() => {
+                      props.onSelect(o.sku);
+                      setOpen(false);
+                      setQuery("");
+                    }}
+                    className={`flex w-full flex-col rounded-lg px-2 py-1.5 text-left text-xs ${
+                      o.sku === props.selectedSku
+                        ? "bg-slate-900 text-white"
+                        : "text-slate-800 hover:bg-slate-100"
+                    }`}
+                  >
+                    <span className="font-semibold">{o.title}</span>
+                    <span className={o.sku === props.selectedSku ? "text-slate-300" : "text-slate-500"}>
+                      {o.sku}
+                    </span>
+                  </button>
+                ))
+              )}
+            </div>
+          </div>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 type Props = {
   onToast?: (msg: string) => void;
+  listings?: Phase1Listing[];
+  onOpenProductEdit?: (
+    listing: Phase1Listing,
+    focus?: "general" | "freight" | "dims" | "media" | "surface" | "title" | "katana" | "addons",
+  ) => void;
 };
 
-export default function StorefrontLayoutPreview({ onToast }: Props) {
+export default function StorefrontLayoutPreview({
+  onToast,
+  listings,
+  onOpenProductEdit,
+}: Props) {
   const { embedToken } = useEmbedSession();
   const [savedPolicy, setSavedPolicy] = useState<StorefrontLayoutPolicy | null>(null);
   const [guidance, setGuidance] = useState<readonly StorefrontLayoutGuidance[]>([]);
   const [consequenceWarning, setConsequenceWarning] = useState("");
-  const [descriptors, setDescriptors] = useState<LayoutPreviewProductDescriptor[]>([]);
+  const [pickerOptions, setPickerOptions] = useState<LayoutPreviewPickerOption[]>([]);
+  const [product, setProduct] = useState<LayoutPreviewProductDescriptor | null>(null);
+  const [selectedSku, setSelectedSku] = useState("FIN-BRV-CLB-CHA-34X34");
+  const [activeImageUrl, setActiveImageUrl] = useState<string | null>(null);
   const [draftLayoutId, setDraftLayoutId] = useState<StorefrontLayoutId>("stacked");
-  const [productId, setProductId] = useState<LayoutPreviewProductId>("club_chair");
   const [viewport, setViewport] = useState<PreviewViewport>("desktop");
-  const [selectionByProduct, setSelectionByProduct] = useState<
-    Partial<Record<LayoutPreviewProductId, SelectionState>>
-  >({});
+  const [selectionBySku, setSelectionBySku] = useState<Record<string, SelectionState>>({});
   const [loading, setLoading] = useState(true);
+  const [productLoading, setProductLoading] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [pending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
+  const syncKey = listingsSyncKey(listings);
+  const syncKeyRef = useRef(syncKey);
+  syncKeyRef.current = syncKey;
+  const lastSyncedSkuRef = useRef<string>("");
+
+  const applyProduct = useCallback((next: LayoutPreviewProductDescriptor) => {
+    setProduct(next);
+    setSelectedSku(next.sku);
+    setActiveImageUrl(next.heroImageUrl ?? next.galleryImageUrls[0] ?? null);
+    setSelectionBySku((prev) => ({
+      ...prev,
+      [next.sku]: prev[next.sku] ?? defaultSelection(next),
+    }));
+  }, []);
+
+  const loadProductBySku = useCallback(
+    async (sku: string, opts?: { quiet?: boolean }) => {
+      if (!opts?.quiet) setProductLoading(true);
+      const res = await getStorefrontLayoutPreviewProductAction({ sku, embedToken });
+      if (!opts?.quiet) setProductLoading(false);
+      if (!res.ok) {
+        setError(res.error);
+        onToast?.(res.error);
+        return null;
+      }
+      applyProduct(res.product);
+      lastSyncedSkuRef.current = `${res.product.sku}::${syncKeyRef.current}`;
+      return res.product;
+    },
+    [applyProduct, embedToken, onToast],
+  );
 
   useEffect(() => {
     let cancelled = false;
@@ -565,22 +928,27 @@ export default function StorefrontLayoutPreview({ onToast }: Props) {
       setDraftLayoutId(res.policy.layoutId);
       setGuidance(res.guidance);
       setConsequenceWarning(res.consequenceWarning);
-      setDescriptors(res.products);
-      const nextSel: Partial<Record<LayoutPreviewProductId, SelectionState>> = {};
-      for (const product of res.products) {
-        nextSel[product.id] = defaultSelection(product);
-      }
-      setSelectionByProduct(nextSel);
+      setPickerOptions(res.pickerOptions);
+      const initial =
+        res.products.find((p) => p.sku === "FIN-BRV-CLB-CHA-34X34") ?? res.products[0] ?? null;
+      if (initial) applyProduct(initial);
       setLoading(false);
     });
     return () => {
       cancelled = true;
     };
-  }, [embedToken]);
+  }, [embedToken, applyProduct]);
 
-  const product = descriptors.find((d) => d.id === productId) ?? descriptors[0];
+  // Live refresh after Catalog "Edit Details" saves update the roster.
+  useEffect(() => {
+    if (loading || !selectedSku) return;
+    if (lastSyncedSkuRef.current === `${selectedSku}::${syncKey}`) return;
+    lastSyncedSkuRef.current = `${selectedSku}::${syncKey}`;
+    void loadProductBySku(selectedSku, { quiet: true });
+  }, [syncKey, selectedSku, loading, loadProductBySku]);
+
   const selection =
-    (product ? selectionByProduct[product.id] : undefined) ??
+    (product ? selectionBySku[product.sku] : undefined) ??
     (product ? defaultSelection(product) : null);
 
   const showDekton = product && selection
@@ -597,7 +965,7 @@ export default function StorefrontLayoutPreview({ onToast }: Props) {
 
   function setSelection(next: SelectionState) {
     if (!product) return;
-    setSelectionByProduct((prev) => ({ ...prev, [product.id]: next }));
+    setSelectionBySku((prev) => ({ ...prev, [product.sku]: next }));
   }
 
   function resetToSaved() {
@@ -625,6 +993,51 @@ export default function StorefrontLayoutPreview({ onToast }: Props) {
         );
       });
     });
+  }
+
+  function openQuickEdit() {
+    if (!product || !onOpenProductEdit) {
+      onToast?.("Open Edit Details from the Products list if this preview cannot edit yet.");
+      return;
+    }
+    const hit =
+      listings?.find(
+        (l) =>
+          l.globalSku.trim().toUpperCase() === product.sku ||
+          (l.wooSku || "").trim().toUpperCase() === product.sku ||
+          (product.listingId != null && l.id === product.listingId),
+      ) ?? null;
+    if (hit) {
+      onOpenProductEdit(hit, "title");
+      onToast?.("Opened Edit Details — save there and this preview updates automatically.");
+      return;
+    }
+    if (product.listingId) {
+      onOpenProductEdit(
+        {
+          id: product.listingId,
+          globalSku: product.sku,
+          wooSku: product.sku,
+          productName: product.title,
+          storefrontDisplayTitle: product.title,
+          imageUrl: product.heroImageUrl,
+          galleryImageUrls: product.galleryImageUrls,
+          marketingDescription: product.description,
+          aluminumMsrpValue: product.basePriceUsd,
+          aluminumMsrp: money(product.basePriceUsd),
+          msrp: money(product.basePriceUsd),
+          msrpValue: product.basePriceUsd,
+          assignedAddons: [],
+          version: 0,
+        } as unknown as Phase1Listing,
+        "title",
+      );
+      onToast?.("Opened Edit Details — save there and this preview updates automatically.");
+      return;
+    }
+    onToast?.(
+      "This product is not in the current Products list yet. Open it from Products to edit details.",
+    );
   }
 
   if (loading || !product || !selection) {
@@ -710,21 +1123,15 @@ export default function StorefrontLayoutPreview({ onToast }: Props) {
       </div>
 
       <div className="flex flex-wrap items-center gap-2">
-        <div className="inline-flex rounded-lg border border-slate-300 bg-white p-1" role="group" aria-label="Preview product">
-          {descriptors.map((d) => (
-            <button
-              key={d.id}
-              type="button"
-              data-testid={`layout-preview-product-${d.id}`}
-              onClick={() => setProductId(d.id)}
-              className={`rounded-md px-3 py-1.5 text-xs font-semibold ${
-                productId === d.id ? "bg-slate-900 text-white" : "text-slate-800"
-              }`}
-            >
-              {d.title}
-            </button>
-          ))}
-        </div>
+        <ProductPickerDropdown
+          options={pickerOptions}
+          selectedSku={product.sku}
+          selectedTitle={product.title}
+          loading={productLoading}
+          onSelect={(sku) => {
+            void loadProductBySku(sku);
+          }}
+        />
         <div className="inline-flex rounded-lg border border-slate-300 bg-white p-1" role="group" aria-label="Desktop or Mobile preview">
           <button
             type="button"
@@ -749,6 +1156,15 @@ export default function StorefrontLayoutPreview({ onToast }: Props) {
         </div>
         <button
           type="button"
+          data-testid="layout-preview-quick-edit"
+          onClick={openQuickEdit}
+          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-900 hover:bg-slate-50"
+        >
+          <Pencil className="h-3.5 w-3.5" />
+          Quick Edit Details
+        </button>
+        <button
+          type="button"
           data-testid="layout-preview-set-layout"
           disabled={pending}
           onClick={() => setConfirmOpen(true)}
@@ -766,6 +1182,8 @@ export default function StorefrontLayoutPreview({ onToast }: Props) {
         setSelection={setSelection}
         runningTotal={runningTotal}
         showDekton={showDekton}
+        activeImageUrl={activeImageUrl}
+        onSelectImage={setActiveImageUrl}
       />
 
       <details className="rounded-lg border border-dashed border-slate-300 bg-slate-50 p-3 text-xs text-slate-600">

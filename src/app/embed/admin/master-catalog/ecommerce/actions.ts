@@ -1146,6 +1146,7 @@ export async function getStorefrontLayoutPreviewBundleAction(
       guidance: readonly import("@/server/ecommerce/storefront-layout-policy").StorefrontLayoutGuidance[];
       consequenceWarning: string;
       products: import("@/server/ecommerce/storefront-layout-policy").LayoutPreviewProductDescriptor[];
+      pickerOptions: import("@/server/ecommerce/storefront-layout-policy").LayoutPreviewPickerOption[];
     }
   | { ok: false; error: string }
 > {
@@ -1155,16 +1156,79 @@ export async function getStorefrontLayoutPreviewBundleAction(
     STOREFRONT_LAYOUT_CONSEQUENCE_WARNING,
     STOREFRONT_LAYOUT_GUIDANCE,
     buildAllLayoutPreviewDescriptors,
+    loadFeaturedLayoutPreviewDescriptors,
+    loadLayoutPreviewPickerOptions,
     loadStorefrontLayoutPolicy,
   } = await import("@/server/ecommerce/storefront-layout-policy");
   const policy = await loadStorefrontLayoutPolicy();
+  let products = buildAllLayoutPreviewDescriptors();
+  let pickerOptions: import("@/server/ecommerce/storefront-layout-policy").LayoutPreviewPickerOption[] =
+    [];
+  try {
+    const [featured, options] = await Promise.all([
+      loadFeaturedLayoutPreviewDescriptors(),
+      loadLayoutPreviewPickerOptions(),
+    ]);
+    products = featured;
+    pickerOptions = options;
+  } catch {
+    // Fall back to pure featured descriptors when catalog read is unavailable.
+    pickerOptions = products.map((p) => ({
+      sku: p.sku,
+      title: p.title,
+      listingId: p.listingId,
+      isFeatured: true,
+      featuredId: p.featuredId,
+    }));
+  }
   return {
     ok: true,
     policy,
     guidance: STOREFRONT_LAYOUT_GUIDANCE,
     consequenceWarning: STOREFRONT_LAYOUT_CONSEQUENCE_WARNING,
-    products: buildAllLayoutPreviewDescriptors(),
+    products,
+    pickerOptions,
   };
+}
+
+export async function getStorefrontLayoutPreviewProductAction(input: {
+  sku: string;
+  embedToken?: string | null;
+}): Promise<
+  | {
+      ok: true;
+      product: import("@/server/ecommerce/storefront-layout-policy").LayoutPreviewProductDescriptor;
+    }
+  | { ok: false; error: string }
+> {
+  const session = await resolvePortalSession(input.embedToken);
+  if (!session) return { ok: false, error: "Unauthorized embed session." };
+  const sku = String(input.sku ?? "").trim();
+  if (!sku) {
+    return { ok: false, error: "Choose a product to preview." };
+  }
+  try {
+    const {
+      loadLayoutPreviewProductDescriptor,
+      featuredIdForSku,
+      buildLayoutPreviewProductDescriptor,
+    } = await import("@/server/ecommerce/storefront-layout-policy");
+    const product = await loadLayoutPreviewProductDescriptor(sku);
+    if (product) return { ok: true, product };
+    const featuredId = featuredIdForSku(sku);
+    if (featuredId) {
+      return { ok: true, product: buildLayoutPreviewProductDescriptor(featuredId) };
+    }
+    return {
+      ok: false,
+      error: "That product was not found in the Master Catalog. Pick another product.",
+    };
+  } catch (error: unknown) {
+    return {
+      ok: false,
+      error: sanitizePortalActionError(error, "Failed to load product for layout preview"),
+    };
+  }
 }
 
 export async function setStorefrontLayoutPolicyAction(input: {

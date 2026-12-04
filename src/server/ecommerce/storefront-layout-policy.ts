@@ -16,13 +16,21 @@ import {
   normalizePricingMode,
   resolveListingStorefrontAddons,
   topAddonMigrationCatalogViews,
+  type AssignedAddonEntry,
   type ResolvedStorefrontAddon,
 } from "@/server/ecommerce/storefront-addons";
+import { inferProductArchetype } from "@/server/ecommerce/build-dims";
+import {
+  inferSurfaceProfile,
+  storefrontDisplayTitle,
+} from "@/server/ecommerce/portal-readiness";
 import {
   buildFinishLabelSectionMeta,
   FRAME_SECTION_LABEL,
   surfaceProfileRequiresDekton,
+  websiteFamilyKeyFor,
 } from "@/server/ecommerce/website-families";
+import { storyHtmlToPlainText } from "@/server/pim/html-sanitize";
 
 export const STOREFRONT_LAYOUT_POLICY_SERVICE_NAME = "storefront_layout_policy";
 
@@ -215,6 +223,20 @@ export const LAYOUT_PREVIEW_PRODUCTS = [
 
 export type LayoutPreviewProductId = (typeof LAYOUT_PREVIEW_PRODUCTS)[number]["id"];
 
+/** Featured quick-picks pinned at the top of the Layout Preview product picker. */
+export const LAYOUT_PREVIEW_FEATURED_SKUS = LAYOUT_PREVIEW_PRODUCTS.map((p) => p.sku);
+
+export const LAYOUT_PREVIEW_MISSING_HERO_LABEL =
+  "No main photo yet — add one in Edit Details.";
+export const LAYOUT_PREVIEW_MISSING_GALLERY_LABEL =
+  "No extra photos yet — add them in Edit Details.";
+export const LAYOUT_PREVIEW_MISSING_STORY_LABEL =
+  "No product story yet — add one in Edit Details.";
+export const LAYOUT_PREVIEW_QUICK_EDIT_LABEL = "Quick Edit Details";
+export const LAYOUT_PREVIEW_PRODUCT_PICKER_LABEL = "Choose a product to preview";
+export const LAYOUT_PREVIEW_FEATURED_PICKS_LABEL = "Favorites";
+export const LAYOUT_PREVIEW_ALL_PRODUCTS_LABEL = "All Master Catalog products";
+
 export type LayoutPreviewSwatch = {
   sku: string;
   displayName: string;
@@ -222,13 +244,35 @@ export type LayoutPreviewSwatch = {
   hex: string;
 };
 
+export type LayoutPreviewSpecRow = {
+  label: string;
+  value: string;
+};
+
+export type LayoutPreviewPickerOption = {
+  sku: string;
+  title: string;
+  listingId: string | null;
+  isFeatured: boolean;
+  featuredId: LayoutPreviewProductId | null;
+};
+
 export type LayoutPreviewProductDescriptor = {
-  id: LayoutPreviewProductId;
+  /** Featured id (`club_chair` / `daybed`) or the product SKU for any other catalog item. */
+  id: string;
+  featuredId: LayoutPreviewProductId | null;
+  listingId: string | null;
   sku: string;
   title: string;
   familyKey: string;
   basePriceUsd: number;
   surfaceProfile: string;
+  heroImageUrl: string | null;
+  galleryImageUrls: string[];
+  description: string;
+  subheaderText: string | null;
+  specs: LayoutPreviewSpecRow[];
+  activeNotes: string[];
   frameSectionLabel: string;
   upholsteryLabel: string;
   pillowLabel: string;
@@ -245,7 +289,7 @@ export type LayoutPreviewProductDescriptor = {
     requiresDektonFinish: boolean;
   }>;
   detailsCare: string[];
-  /** True when product profile itself always requires Dekton (neither preview subject). */
+  /** True when product profile itself always requires Dekton. */
   productRequiresDekton: boolean;
 };
 
@@ -349,6 +393,17 @@ export function collectPlainEnglishLayoutCopy(
     "Add To Cart",
     "Details & Care",
     "Your choices",
+    LAYOUT_PREVIEW_PRODUCT_PICKER_LABEL,
+    LAYOUT_PREVIEW_FEATURED_PICKS_LABEL,
+    LAYOUT_PREVIEW_ALL_PRODUCTS_LABEL,
+    LAYOUT_PREVIEW_QUICK_EDIT_LABEL,
+    LAYOUT_PREVIEW_MISSING_HERO_LABEL,
+    LAYOUT_PREVIEW_MISSING_GALLERY_LABEL,
+    LAYOUT_PREVIEW_MISSING_STORY_LABEL,
+    "Product details",
+    "SKU",
+    "Dimensions",
+    "Surface profile",
     directive.summary,
     ...directive.sectionOrder,
     ...directive.alwaysVisible,
@@ -368,28 +423,123 @@ function toPreviewSwatch(
   };
 }
 
-/** Hub-backed option catalog for the Layout Preview shells (no parallel fake list). */
-export function buildLayoutPreviewProductDescriptor(
-  productId: LayoutPreviewProductId,
-): LayoutPreviewProductDescriptor {
-  const product = LAYOUT_PREVIEW_PRODUCTS.find((p) => p.id === productId)!;
-  const finishMeta = buildFinishLabelSectionMeta(product.familyKey);
-  const assigned = applyTopAddonMigrationAssignments([], product.familyKey);
+function formatDimValue(raw: string | number | null | undefined): string | null {
+  if (raw == null) return null;
+  const text = String(raw).trim();
+  if (!text) return null;
+  const n = Number(text);
+  if (Number.isFinite(n)) return `${n}"`;
+  return text;
+}
+
+export function buildLayoutPreviewSpecRows(input: {
+  surfaceProfile: string;
+  overallWidthIn?: string | number | null;
+  overallDepthIn?: string | number | null;
+  overallHeightIn?: string | number | null;
+  seatHeightIn?: string | number | null;
+  backHeightIn?: string | number | null;
+  armHeightIn?: string | number | null;
+  tableHeightIn?: string | number | null;
+  diameterIn?: string | number | null;
+  productArchetype?: string | null;
+  variationNote?: string | null;
+}): LayoutPreviewSpecRow[] {
+  const rows: LayoutPreviewSpecRow[] = [
+    { label: "Surface profile", value: input.surfaceProfile || "Not set yet" },
+  ];
+  const w = formatDimValue(input.overallWidthIn);
+  const d = formatDimValue(input.overallDepthIn);
+  const h = formatDimValue(input.overallHeightIn);
+  if (w || d || h) {
+    rows.push({
+      label: "Dimensions",
+      value: [w && `W ${w}`, d && `D ${d}`, h && `H ${h}`].filter(Boolean).join(" × "),
+    });
+  } else {
+    rows.push({ label: "Dimensions", value: "Not set yet" });
+  }
+  const seat = formatDimValue(input.seatHeightIn);
+  const back = formatDimValue(input.backHeightIn);
+  const arm = formatDimValue(input.armHeightIn);
+  if (seat) rows.push({ label: "Seat height", value: seat });
+  if (back) rows.push({ label: "Back height", value: back });
+  if (arm) rows.push({ label: "Arm height", value: arm });
+  const tableH = formatDimValue(input.tableHeightIn);
+  if (tableH) rows.push({ label: "Table height", value: tableH });
+  const diameter = formatDimValue(input.diameterIn);
+  if (diameter) rows.push({ label: "Diameter", value: diameter });
+  if (input.productArchetype) {
+    const archetypeLabel: Record<string, string> = {
+      seating: "Seating",
+      daybed: "Daybed",
+      lounger: "Lounger",
+      sectional: "Sectional",
+      table: "Table",
+      fire_table: "Fire table",
+      umbrella: "Umbrella",
+      heater_lamp: "Heater / lamp",
+      pool: "Pool",
+      pillow_accessory: "Pillow / accessory",
+    };
+    rows.push({
+      label: "Frame / seating type",
+      value: archetypeLabel[input.productArchetype] ?? "Standard product",
+    });
+  }
+  if (input.variationNote?.trim()) {
+    rows.push({ label: "Size / facing options", value: input.variationNote.trim() });
+  }
+  return rows;
+}
+
+function resolveGalleryUrls(
+  heroImageUrl: string | null | undefined,
+  galleryImageUrls: unknown,
+): string[] {
+  const gallery = Array.isArray(galleryImageUrls)
+    ? galleryImageUrls.map((u) => String(u).trim()).filter(Boolean)
+    : [];
+  const hero = heroImageUrl?.trim() || null;
+  const out: string[] = [];
+  if (hero) out.push(hero);
+  for (const url of gallery) {
+    if (!out.includes(url)) out.push(url);
+  }
+  return out;
+}
+
+function hubOptionBlocks(input: {
+  familyKey: string;
+  sku: string;
+  assignedAddons?: AssignedAddonEntry[] | null;
+}): Pick<
+  LayoutPreviewProductDescriptor,
+  | "frameSectionLabel"
+  | "upholsteryLabel"
+  | "pillowLabel"
+  | "coastalFrameNote"
+  | "frames"
+  | "sunbrella"
+  | "ultraleather"
+  | "dekton"
+  | "addons"
+  | "detailsCare"
+> {
+  const finishMeta = buildFinishLabelSectionMeta(input.familyKey);
+  const assigned = applyTopAddonMigrationAssignments(
+    Array.isArray(input.assignedAddons) ? input.assignedAddons : [],
+    input.familyKey,
+  );
   const catalog = topAddonMigrationCatalogViews();
   const resolved: ResolvedStorefrontAddon[] = resolveListingStorefrontAddons(
     assigned,
     catalog,
-    { globalSku: product.sku },
+    { globalSku: input.sku },
   );
   const frames = ecommerceFinishesByCategory("powder").map(toPreviewSwatch);
   const fabrics = ecommerceFinishesByCategory("fabric");
   return {
-    id: product.id,
-    sku: product.sku,
-    title: product.title,
-    familyKey: product.familyKey,
-    basePriceUsd: product.basePriceUsd,
-    surfaceProfile: product.surfaceProfile,
     frameSectionLabel: FRAME_SECTION_LABEL,
     upholsteryLabel: finishMeta._ccpatio_upholstery_label || "Fabric",
     pillowLabel: finishMeta._ccpatio_pillow_label || "Pillow",
@@ -418,12 +568,355 @@ export function buildLayoutPreviewProductDescriptor(
       "Sunbrella® and Ultraleather® covers wipe clean with mild soap and water.",
       "Protective covers extend finish life in harsh sun and monsoon seasons.",
     ],
+  };
+}
+
+export function featuredIdForSku(sku: string): LayoutPreviewProductId | null {
+  const hit = LAYOUT_PREVIEW_PRODUCTS.find(
+    (p) => p.sku.toUpperCase() === sku.trim().toUpperCase(),
+  );
+  return hit?.id ?? null;
+}
+
+/** Hub-backed option catalog for the Layout Preview shells (no parallel fake list). */
+export function buildLayoutPreviewProductDescriptor(
+  productId: LayoutPreviewProductId,
+): LayoutPreviewProductDescriptor {
+  const product = LAYOUT_PREVIEW_PRODUCTS.find((p) => p.id === productId)!;
+  const options = hubOptionBlocks({ familyKey: product.familyKey, sku: product.sku });
+  const archetype = inferProductArchetype({
+    productName: product.title,
+    globalSku: product.sku,
+  });
+  return {
+    id: product.id,
+    featuredId: product.id,
+    listingId: null,
+    sku: product.sku,
+    title: product.title,
+    familyKey: product.familyKey,
+    basePriceUsd: product.basePriceUsd,
+    surfaceProfile: product.surfaceProfile,
+    heroImageUrl: null,
+    galleryImageUrls: [],
+    description: "",
+    subheaderText: null,
+    specs: buildLayoutPreviewSpecRows({
+      surfaceProfile: product.surfaceProfile,
+      productArchetype: archetype,
+    }),
+    activeNotes: [],
+    ...options,
     productRequiresDekton: surfaceProfileRequiresDekton(product.surfaceProfile),
+  };
+}
+
+/** Build a full preview descriptor from a Master Catalog / listing row. */
+export function buildLayoutPreviewDescriptorFromCatalogRow(row: {
+  listingId?: string | null;
+  sku: string;
+  productName?: string | null;
+  storefrontDisplayTitle?: string | null;
+  collectionLabel?: string | null;
+  marketingDescription?: string | null;
+  subheaderText?: string | null;
+  aluminumMsrp?: number | null;
+  imageUrl?: string | null;
+  galleryImageUrls?: unknown;
+  assignedAddons?: AssignedAddonEntry[] | null;
+  attributes?: Record<string, unknown> | null;
+  overallWidthIn?: string | number | null;
+  overallDepthIn?: string | number | null;
+  overallHeightIn?: string | number | null;
+  seatHeightIn?: string | number | null;
+  backHeightIn?: string | number | null;
+  armHeightIn?: string | number | null;
+  tableHeightIn?: string | number | null;
+  diameterIn?: string | number | null;
+  variationNote?: string | null;
+  activeNotes?: string[] | null;
+}): LayoutPreviewProductDescriptor {
+  const sku = row.sku.trim().toUpperCase();
+  const featuredId = featuredIdForSku(sku);
+  const featured = featuredId
+    ? LAYOUT_PREVIEW_PRODUCTS.find((p) => p.id === featuredId)
+    : null;
+  const title =
+    row.storefrontDisplayTitle?.trim() ||
+    storefrontDisplayTitle(row.productName) ||
+    row.productName?.trim() ||
+    featured?.title ||
+    sku;
+  const familyKey =
+    featured?.familyKey ||
+    websiteFamilyKeyFor({
+      globalSku: sku,
+      productName: row.productName ?? title,
+      storefrontDisplayTitle: row.storefrontDisplayTitle ?? title,
+      attributes: row.attributes ?? null,
+    });
+  const surfaceProfile =
+    featured?.surfaceProfile ||
+    inferSurfaceProfile({
+      productName: row.productName ?? title,
+      collectionLabel: row.collectionLabel ?? null,
+      attributes: row.attributes ?? null,
+    });
+  const basePriceUsd =
+    typeof row.aluminumMsrp === "number" && Number.isFinite(row.aluminumMsrp)
+      ? row.aluminumMsrp
+      : featured?.basePriceUsd ?? 0;
+  const galleryImageUrls = resolveGalleryUrls(row.imageUrl, row.galleryImageUrls);
+  const heroImageUrl = galleryImageUrls[0] ?? null;
+  const description = storyHtmlToPlainText(row.marketingDescription);
+  const archetype = inferProductArchetype({
+    productName: row.productName ?? title,
+    globalSku: sku,
+    collectionLabel: row.collectionLabel,
+  });
+  const options = hubOptionBlocks({
+    familyKey,
+    sku,
+    assignedAddons: row.assignedAddons,
+  });
+  const activeNotes = (row.activeNotes ?? [])
+    .map((n) => String(n).trim())
+    .filter(Boolean);
+  const subheader = row.subheaderText?.trim() || null;
+  if (subheader) activeNotes.unshift(subheader);
+
+  return {
+    id: featuredId ?? sku,
+    featuredId,
+    listingId: row.listingId?.trim() || null,
+    sku,
+    title,
+    familyKey,
+    basePriceUsd,
+    surfaceProfile,
+    heroImageUrl,
+    galleryImageUrls,
+    description,
+    subheaderText: subheader,
+    specs: buildLayoutPreviewSpecRows({
+      surfaceProfile,
+      overallWidthIn: row.overallWidthIn,
+      overallDepthIn: row.overallDepthIn,
+      overallHeightIn: row.overallHeightIn,
+      seatHeightIn: row.seatHeightIn,
+      backHeightIn: row.backHeightIn,
+      armHeightIn: row.armHeightIn,
+      tableHeightIn: row.tableHeightIn,
+      diameterIn: row.diameterIn,
+      productArchetype: archetype,
+      variationNote: row.variationNote,
+    }),
+    activeNotes,
+    ...options,
+    productRequiresDekton: surfaceProfileRequiresDekton(surfaceProfile),
   };
 }
 
 export function buildAllLayoutPreviewDescriptors(): LayoutPreviewProductDescriptor[] {
   return LAYOUT_PREVIEW_PRODUCTS.map((p) => buildLayoutPreviewProductDescriptor(p.id));
+}
+
+export function sortLayoutPreviewPickerOptions(
+  options: LayoutPreviewPickerOption[],
+): LayoutPreviewPickerOption[] {
+  const featuredOrder = new Map(
+    LAYOUT_PREVIEW_PRODUCTS.map((p, idx) => [p.sku.toUpperCase(), idx]),
+  );
+  return [...options].sort((a, b) => {
+    const aFeat = featuredOrder.has(a.sku.toUpperCase());
+    const bFeat = featuredOrder.has(b.sku.toUpperCase());
+    if (aFeat && bFeat) {
+      return (
+        (featuredOrder.get(a.sku.toUpperCase()) ?? 0) -
+        (featuredOrder.get(b.sku.toUpperCase()) ?? 0)
+      );
+    }
+    if (aFeat !== bFeat) return aFeat ? -1 : 1;
+    return a.title.localeCompare(b.title) || a.sku.localeCompare(b.sku);
+  });
+}
+
+/**
+ * Load searchable Master Catalog picker options (favorites pinned first).
+ * Dynamic DB import keeps Client Component type-imports safe.
+ */
+export async function loadLayoutPreviewPickerOptions(): Promise<
+  LayoutPreviewPickerOption[]
+> {
+  const { and, isNull, or, sql } = await import("drizzle-orm");
+  const { getDb } = await import("@/server/db/client");
+  const { ecommerce_listings } = await import("@/server/db/schema");
+  const db = getDb();
+  const rows = await db
+    .select({
+      listingId: ecommerce_listings.id,
+      sku: ecommerce_listings.global_sku,
+      wooSku: ecommerce_listings.woo_sku,
+      productName: ecommerce_listings.product_name,
+      storefrontDisplayTitle: ecommerce_listings.storefront_display_title,
+    })
+    .from(ecommerce_listings)
+    .where(
+      and(
+        isNull(ecommerce_listings.archived_at),
+        or(
+          sql`upper(${ecommerce_listings.global_sku}) like 'FIN-%'`,
+          sql`upper(${ecommerce_listings.global_sku}) like '3P-%'`,
+        ),
+      ),
+    )
+    .orderBy(ecommerce_listings.product_name)
+    .limit(800);
+
+  const bySku = new Map<string, LayoutPreviewPickerOption>();
+  for (const row of rows) {
+    const sku = (row.sku || row.wooSku || "").trim().toUpperCase();
+    if (!sku) continue;
+    if (/-(LS|RS)$/i.test(sku)) continue;
+    const featuredId = featuredIdForSku(sku);
+    const title =
+      row.storefrontDisplayTitle?.trim() ||
+      storefrontDisplayTitle(row.productName) ||
+      row.productName?.trim() ||
+      sku;
+    const existing = bySku.get(sku);
+    if (existing && existing.listingId) continue;
+    bySku.set(sku, {
+      sku,
+      title,
+      listingId: row.listingId,
+      isFeatured: featuredId != null,
+      featuredId,
+    });
+  }
+
+  // Ensure favorites always appear even if a listing row is temporarily missing.
+  for (const featured of LAYOUT_PREVIEW_PRODUCTS) {
+    if (!bySku.has(featured.sku)) {
+      bySku.set(featured.sku, {
+        sku: featured.sku,
+        title: featured.title,
+        listingId: null,
+        isFeatured: true,
+        featuredId: featured.id,
+      });
+    }
+  }
+
+  return sortLayoutPreviewPickerOptions([...bySku.values()]);
+}
+
+/**
+ * Load one catalog product into a Layout Preview descriptor (visuals + Hub options).
+ */
+export async function loadLayoutPreviewProductDescriptor(
+  rawSku: string,
+): Promise<LayoutPreviewProductDescriptor | null> {
+  const sku = rawSku.trim().toUpperCase();
+  if (!sku) return null;
+
+  const featuredId = featuredIdForSku(sku);
+  const { eq, or } = await import("drizzle-orm");
+  const { getDb } = await import("@/server/db/client");
+  const {
+    ecommerce_listings,
+    finished_goods_catalog,
+    sku_mappings,
+  } = await import("@/server/db/schema");
+  const db = getDb();
+
+  const [row] = await db
+    .select({
+      listingId: ecommerce_listings.id,
+      sku: ecommerce_listings.global_sku,
+      wooSku: ecommerce_listings.woo_sku,
+      productName: ecommerce_listings.product_name,
+      storefrontDisplayTitle: ecommerce_listings.storefront_display_title,
+      collectionLabel: ecommerce_listings.collection_label,
+      marketingDescription: ecommerce_listings.marketing_description,
+      subheaderText: ecommerce_listings.subheader_text,
+      aluminumMsrp: ecommerce_listings.aluminum_msrp,
+      assignedAddons: ecommerce_listings.assigned_addons,
+      galleryImageUrls: ecommerce_listings.gallery_image_urls,
+      imageUrl: finished_goods_catalog.image_url,
+      overallWidthIn: finished_goods_catalog.overall_width_in,
+      overallDepthIn: finished_goods_catalog.overall_depth_in,
+      overallHeightIn: finished_goods_catalog.overall_height_in,
+      seatHeightIn: finished_goods_catalog.seat_height_in,
+      backHeightIn: finished_goods_catalog.back_height_in,
+      armHeightIn: finished_goods_catalog.arm_height_in,
+      tableHeightIn: finished_goods_catalog.table_height_in,
+      diameterIn: finished_goods_catalog.diameter_in,
+      attributes: sku_mappings.attributes,
+    })
+    .from(ecommerce_listings)
+    .leftJoin(
+      finished_goods_catalog,
+      eq(finished_goods_catalog.global_sku, ecommerce_listings.global_sku),
+    )
+    .leftJoin(sku_mappings, eq(sku_mappings.global_sku, ecommerce_listings.global_sku))
+    .where(
+      or(
+        eq(ecommerce_listings.global_sku, sku),
+        eq(ecommerce_listings.woo_sku, sku),
+      ),
+    )
+    .limit(1);
+
+  if (!row) {
+    if (featuredId) return buildLayoutPreviewProductDescriptor(featuredId);
+    return null;
+  }
+
+  const msrpRaw = row.aluminumMsrp;
+  const msrp =
+    msrpRaw != null && String(msrpRaw).trim() !== ""
+      ? Number(String(msrpRaw).replace(/[^0-9.-]+/g, ""))
+      : null;
+
+  return buildLayoutPreviewDescriptorFromCatalogRow({
+    listingId: row.listingId,
+    sku: (row.sku || row.wooSku || sku).trim().toUpperCase(),
+    productName: row.productName,
+    storefrontDisplayTitle: row.storefrontDisplayTitle,
+    collectionLabel: row.collectionLabel,
+    marketingDescription: row.marketingDescription,
+    subheaderText: row.subheaderText,
+    aluminumMsrp: Number.isFinite(msrp) ? msrp : null,
+    imageUrl: row.imageUrl,
+    galleryImageUrls: row.galleryImageUrls,
+    assignedAddons: Array.isArray(row.assignedAddons)
+      ? (row.assignedAddons as AssignedAddonEntry[])
+      : [],
+    attributes:
+      row.attributes && typeof row.attributes === "object"
+        ? (row.attributes as Record<string, unknown>)
+        : null,
+    overallWidthIn: row.overallWidthIn,
+    overallDepthIn: row.overallDepthIn,
+    overallHeightIn: row.overallHeightIn,
+    seatHeightIn: row.seatHeightIn,
+    backHeightIn: row.backHeightIn,
+    armHeightIn: row.armHeightIn,
+    tableHeightIn: row.tableHeightIn,
+    diameterIn: row.diameterIn,
+  });
+}
+
+export async function loadFeaturedLayoutPreviewDescriptors(): Promise<
+  LayoutPreviewProductDescriptor[]
+> {
+  const out: LayoutPreviewProductDescriptor[] = [];
+  for (const featured of LAYOUT_PREVIEW_PRODUCTS) {
+    const loaded = await loadLayoutPreviewProductDescriptor(featured.sku);
+    out.push(loaded ?? buildLayoutPreviewProductDescriptor(featured.id));
+  }
+  return out;
 }
 
 /** Live Dekton gate for preview selection state (A3 rule). */

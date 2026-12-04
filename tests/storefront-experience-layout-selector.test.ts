@@ -3,6 +3,11 @@ import { join } from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
 import {
   DEFAULT_STOREFRONT_LAYOUT_POLICY,
+  LAYOUT_PREVIEW_FEATURED_SKUS,
+  LAYOUT_PREVIEW_MISSING_GALLERY_LABEL,
+  LAYOUT_PREVIEW_MISSING_HERO_LABEL,
+  LAYOUT_PREVIEW_MISSING_STORY_LABEL,
+  LAYOUT_PREVIEW_QUICK_EDIT_LABEL,
   STOREFRONT_LAYOUT_BANNED_JARGON,
   STOREFRONT_LAYOUT_CONSEQUENCE_WARNING,
   STOREFRONT_LAYOUT_GUIDANCE,
@@ -11,9 +16,12 @@ import {
   STOREFRONT_LAYOUT_POLICY_SERVICE_NAME,
   assertNoBannedJargon,
   buildAllLayoutPreviewDescriptors,
+  buildLayoutPreviewDescriptorFromCatalogRow,
   buildLayoutPreviewProductDescriptor,
+  buildLayoutPreviewSpecRows,
   buildPrimeViewLayoutDirectives,
   collectPlainEnglishLayoutCopy,
+  featuredIdForSku,
   findBannedJargonInText,
   guidedStepShowsDekton,
   isDaybedFlyTableSku,
@@ -21,6 +29,7 @@ import {
   previewRequiresDekton,
   saveStorefrontLayoutPolicy,
   setStorefrontLayoutPolicyOverrideForTest,
+  sortLayoutPreviewPickerOptions,
   storefrontLayoutLabel,
   storefrontLayoutMetaValue,
   type StorefrontLayoutId,
@@ -331,5 +340,149 @@ describe("storefront-experience-layout-selector (Phase A6)", () => {
         }
       }
     }
+  });
+
+  it("any-product picker pins Bravada favorites and builds full visuals/specs from catalog rows", () => {
+    expect(LAYOUT_PREVIEW_FEATURED_SKUS).toEqual([
+      "FIN-BRV-CLB-CHA-34X34",
+      "FIN-BRV-DAY-72X78",
+    ]);
+    expect(featuredIdForSku("FIN-BRV-CLB-CHA-34X34")).toBe("club_chair");
+    expect(featuredIdForSku("FIN-BRV-DAY-72X78")).toBe("daybed");
+    expect(featuredIdForSku("FIN-OTHER-SKU")).toBeNull();
+
+    const sorted = sortLayoutPreviewPickerOptions([
+      {
+        sku: "FIN-ZZZ-SOFA",
+        title: "Zulu Sofa",
+        listingId: "z",
+        isFeatured: false,
+        featuredId: null,
+      },
+      {
+        sku: "FIN-BRV-DAY-72X78",
+        title: "Bravada Daybed",
+        listingId: "d",
+        isFeatured: true,
+        featuredId: "daybed",
+      },
+      {
+        sku: "FIN-AAA-CHAIR",
+        title: "Alpha Chair",
+        listingId: "a",
+        isFeatured: false,
+        featuredId: null,
+      },
+      {
+        sku: "FIN-BRV-CLB-CHA-34X34",
+        title: "Bravada Club Chair",
+        listingId: "c",
+        isFeatured: true,
+        featuredId: "club_chair",
+      },
+    ]);
+    expect(sorted.map((o) => o.sku)).toEqual([
+      "FIN-BRV-CLB-CHA-34X34",
+      "FIN-BRV-DAY-72X78",
+      "FIN-AAA-CHAIR",
+      "FIN-ZZZ-SOFA",
+    ]);
+
+    const fromCatalog = buildLayoutPreviewDescriptorFromCatalogRow({
+      listingId: "listing-1",
+      sku: "FIN-AAA-CHAIR",
+      productName: "Alpha Lounge Chair",
+      storefrontDisplayTitle: "Alpha Lounge Chair",
+      marketingDescription: "<p>Deep seat comfort for sunny patios.</p>",
+      subheaderText: "Back Height: 31\"",
+      aluminumMsrp: 2100,
+      imageUrl: "https://cdn.example.com/alpha-hero.jpg",
+      galleryImageUrls: [
+        "https://cdn.example.com/alpha-hero.jpg",
+        "https://cdn.example.com/alpha-side.jpg",
+      ],
+      overallWidthIn: 34,
+      overallDepthIn: 36,
+      overallHeightIn: 31,
+      seatHeightIn: 17,
+    });
+    expect(fromCatalog.id).toBe("FIN-AAA-CHAIR");
+    expect(fromCatalog.featuredId).toBeNull();
+    expect(fromCatalog.title).toBe("Alpha Lounge Chair");
+    expect(fromCatalog.heroImageUrl).toBe("https://cdn.example.com/alpha-hero.jpg");
+    expect(fromCatalog.galleryImageUrls).toHaveLength(2);
+    expect(fromCatalog.description).toMatch(/Deep seat comfort/i);
+    expect(fromCatalog.specs.some((s) => s.label === "Dimensions")).toBe(true);
+    expect(fromCatalog.specs.some((s) => s.label === "Surface profile")).toBe(true);
+    expect(fromCatalog.activeNotes[0]).toMatch(/Back Height/i);
+    expect(fromCatalog.frames.length).toBe(6);
+    expect(fromCatalog.sunbrella.length).toBeGreaterThanOrEqual(8);
+
+    const empty = buildLayoutPreviewDescriptorFromCatalogRow({
+      sku: "FIN-EMPTY-1",
+      productName: "Empty Demo",
+    });
+    expect(empty.heroImageUrl).toBeNull();
+    expect(empty.galleryImageUrls).toEqual([]);
+    expect(empty.description).toBe("");
+    expect(buildLayoutPreviewSpecRows({ surfaceProfile: "Frame Only" })[0]?.value).toBe(
+      "Frame Only",
+    );
+  });
+
+  it("Layout Preview UI wires any-product picker, visuals, quick edit, and live roster refresh", () => {
+    const preview = readRepo(
+      "src/app/embed/admin/master-catalog/ecommerce/StorefrontLayoutPreview.tsx",
+    );
+    const portal = readRepo(
+      "src/app/embed/admin/master-catalog/ecommerce/EcommerceCertificationPortal.tsx",
+    );
+    const actions = readRepo(
+      "src/app/embed/admin/master-catalog/ecommerce/actions.ts",
+    );
+
+    expect(preview).toContain("layout-preview-product-picker");
+    expect(preview).toContain("Choose a product to preview");
+    expect(preview).toContain("Favorites");
+    expect(preview).toContain("All Master Catalog products");
+    expect(preview).toContain("layout-preview-hero");
+    expect(preview).toContain("layout-preview-gallery-strip");
+    expect(preview).toContain("layout-preview-product-description");
+    expect(preview).toContain("layout-preview-product-specs");
+    expect(preview).toContain("layout-preview-quick-edit");
+    expect(preview).toContain(LAYOUT_PREVIEW_QUICK_EDIT_LABEL);
+    expect(preview).toContain(LAYOUT_PREVIEW_MISSING_HERO_LABEL);
+    expect(preview).toContain(LAYOUT_PREVIEW_MISSING_GALLERY_LABEL);
+    expect(preview).toContain(LAYOUT_PREVIEW_MISSING_STORY_LABEL);
+    expect(preview).toContain("getStorefrontLayoutPreviewProductAction");
+    expect(preview).toContain("listingsSyncKey");
+    expect(preview).toContain("onOpenProductEdit");
+    expect(preview).toMatch(/layout-preview-shell-stacked/);
+    expect(preview).toMatch(/layout-preview-shell-guided/);
+    expect(preview).toMatch(/layout-preview-shell-showroom/);
+
+    expect(actions).toContain("getStorefrontLayoutPreviewProductAction");
+    expect(actions).toContain("pickerOptions");
+    expect(actions).toContain("loadLayoutPreviewPickerOptions");
+    expect(actions).toContain("loadFeaturedLayoutPreviewDescriptors");
+
+    expect(portal).toContain("onOpenProductEdit={onOpenProductEdit}");
+    expect(portal).toContain("listings={listings}");
+
+    assertNoBannedJargon(
+      [
+        LAYOUT_PREVIEW_QUICK_EDIT_LABEL,
+        LAYOUT_PREVIEW_MISSING_HERO_LABEL,
+        LAYOUT_PREVIEW_MISSING_GALLERY_LABEL,
+        LAYOUT_PREVIEW_MISSING_STORY_LABEL,
+        "Choose a product to preview",
+        "Favorites",
+        "All Master Catalog products",
+        "Product story",
+        "Product details",
+        "Opened Edit Details — save there and this preview updates automatically.",
+      ],
+      "layout preview upgrade copy",
+    );
   });
 });
