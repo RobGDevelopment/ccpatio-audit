@@ -405,7 +405,7 @@ export default function ShippingTaxjarConsole({
         <li>
           TaxJar Professional: ship-from Phoenix factory <code className="text-slate-900">85043</code>;
           nexus AZ Scottsdale + CA Solana Beach. Phoenix Factory Will Call is a tax-exempt shipping line.
-          Showroom Scottsdale / Solana Beach pickups are retired from Woo checkout (v1.6.0).
+          Checkout only offers Phoenix Factory Will Call — Scottsdale and Solana Beach showroom pickups are no longer available.
         </li>
         <li>Do NOT connect QuickBooks Online inside TaxJar — Hub passes exact TaxJar totals to QBO.</li>
         <li>
@@ -466,7 +466,7 @@ export default function ShippingTaxjarConsole({
             className="rounded-lg border border-dashed border-slate-300 bg-white/60 px-2.5 py-1.5 text-[11px] text-slate-600"
             data-testid={`${testIdPrefix}-method-showroom-pickups-retired`}
           >
-            Showroom Scottsdale / Solana Beach pickups — retired from Woo checkout (v1.6.0)
+            Scottsdale / Solana Beach showroom pickups — no longer offered at checkout (Phoenix Factory Will Call only)
             {solanaEnabled ? " · legacy Solana toggle still On (no storefront effect)" : ""}
           </li>
         </ul>
