@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import dynamic from "next/dynamic";
 import { Loader2, X } from "lucide-react";
 import {
   PHASE1_LAUNCH_BANNER,
@@ -1297,6 +1298,11 @@ export function HubWooRowSyncControls({
 }
 
 /** Compact 3D status: Preview 3D / AR when a .glb is stored, else Attach / Stage Media. */
+const GuidedAssetUploadModal = dynamic(
+  () => import("@/components/upload/GuidedAssetUploadModal"),
+  { ssr: false },
+);
+
 export function Model3dCell({
   glbUrl,
   sku,
@@ -1314,8 +1320,9 @@ export function Model3dCell({
   const { embedToken } = useEmbedSession();
   const inputRef = useRef<HTMLInputElement | null>(null);
   const [uploading, setUploading] = useState(false);
+  const [guidedOpen, setGuidedOpen] = useState(false);
 
-  async function attachGlb(file: File) {
+  async function attachGlb(file: File, sourceFiles?: File[]) {
     const lower = file.name.toLowerCase();
     if (!/\.glb$/.test(lower) && !lower.endsWith(".gltf")) {
       onToast?.("Choose a .glb file.");
@@ -1333,12 +1340,17 @@ export function Model3dCell({
       sku,
       file,
     });
+    if (res.ok && sourceFiles?.length) {
+      for (const srcFile of sourceFiles) {
+        await uploadEmbedAsset({ embedToken, kind: "product_3d", slot: "source", sku, file: srcFile });
+      }
+    }
     setUploading(false);
     if (!res.ok) {
       onToast?.(res.error);
       return;
     }
-    onToast?.(`${sku}: .glb attached`);
+    onToast?.(`${sku}: Interactive 3D Model attached`);
     onAttached?.(sku);
   }
 
@@ -1348,10 +1360,10 @@ export function Model3dCell({
         type="button"
         onClick={(e) => {
           e.stopPropagation();
-          inputRef.current?.click();
+          setGuidedOpen(true);
         }}
         disabled={uploading}
-        title={`Attach / Upload .GLB for ${sku}`}
+        title={`Guided 3D Upload (.obj or Interactive 3D) for ${sku}`}
         data-testid={`model-3d-attach-glb-${sku}`}
         className="inline-flex cursor-pointer items-center gap-1 whitespace-nowrap rounded-full border border-sky-500 bg-white px-2.5 py-1 text-[10px] font-bold text-sky-900 hover:bg-sky-50 disabled:opacity-50"
       >
@@ -1370,6 +1382,27 @@ export function Model3dCell({
           if (f) void attachGlb(f);
         }}
       />
+      {guidedOpen ? (
+        <GuidedAssetUploadModal
+          open
+          onClose={() => setGuidedOpen(false)}
+          productCode={sku}
+          initialCategory="studio_3d_model"
+          onConfirmUpload={async (result) => {
+            if (result.category === "studio_3d_model") {
+              await attachGlb(result.primaryFile, result.sourceFiles);
+            } else if (result.category === "phone_ar_preview") {
+              const res = await uploadEmbedAsset({ embedToken, kind: "product_3d", slot: "usdz", sku, file: result.primaryFile });
+              onToast?.(res.ok ? `${sku}: Phone AR Preview File attached` : res.error);
+              if (res.ok) onAttached?.(sku);
+            } else if (result.category === "product_image") {
+              const res = await uploadEmbedAsset({ embedToken, kind: "product_3d", slot: "poster", sku, file: result.primaryFile });
+              onToast?.(res.ok ? `${sku}: Product photo attached` : res.error);
+              if (res.ok) onAttached?.(sku);
+            }
+          }}
+        />
+      ) : null}
     </>
   );
 

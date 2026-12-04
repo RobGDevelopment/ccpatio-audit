@@ -6,7 +6,10 @@
  */
 
 import { useEffect, useState } from "react";
-import { HelpCircle, RotateCcw } from "lucide-react";
+import dynamic from "next/dynamic";
+import { HelpCircle, RotateCcw, UploadCloud } from "lucide-react";
+import { useEmbedSession } from "@/components/embed/EmbedSessionProvider";
+import { uploadEmbedAsset } from "./SwatchesFinishesDrawer";
 import {
   STUDIO_UPLOAD_TYPES,
   cadAssetKindForUploadType,
@@ -18,6 +21,11 @@ import type { FinishIntakeView } from "@/server/ecommerce/finish-intake";
 import IntakeMediaStudio from "./IntakeMediaStudio";
 import CadIntakeStudio from "./CadIntakeStudio";
 import StudioGuideModal from "./StudioGuideModal";
+
+const GuidedAssetUploadModal = dynamic(
+  () => import("@/components/upload/GuidedAssetUploadModal"),
+  { ssr: false },
+);
 
 export type StudioUploadShellProps = {
   /** Pre-select a type (e.g. Swatch Queue sub-tab). Null shows Step 1 only. */
@@ -52,8 +60,11 @@ export default function StudioUploadShell({
   batchGlbAutoMatchEnabled = false,
   onUpdateSwatchImage,
 }: StudioUploadShellProps) {
+  const { embedToken } = useEmbedSession();
   const [uploadType, setUploadType] = useState<StudioUploadType | null>(initialType);
   const [guideOpen, setGuideOpen] = useState(false);
+  const [guidedUploadOpen, setGuidedUploadOpen] = useState(false);
+  const guidedTargetSku = productsNeedingMedia[0]?.wooSku ?? "";
 
   useEffect(() => {
     setUploadType(initialType);
@@ -89,6 +100,15 @@ export default function StudioUploadShell({
               Change type
             </button>
           ) : null}
+          <button
+            type="button"
+            data-testid="studio-guided-upload-open"
+            onClick={() => setGuidedUploadOpen(true)}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-slate-800"
+          >
+            <UploadCloud className="h-3.5 w-3.5" />
+            Guided Upload (.obj / Photo / AR)
+          </button>
           <button
             type="button"
             data-testid="studio-guide-open"
@@ -230,6 +250,50 @@ export default function StudioUploadShell({
         onClose={() => setGuideOpen(false)}
         focusType={uploadType}
       />
+
+      {guidedUploadOpen ? (
+        <GuidedAssetUploadModal
+          open
+          onClose={() => setGuidedUploadOpen(false)}
+          productCode={guidedTargetSku || productsNeedingMedia[0]?.wooSku}
+          productLabel={
+            productsNeedingMedia.find((p) => p.wooSku === guidedTargetSku)?.title ??
+            productsNeedingMedia[0]?.title
+          }
+          initialCategory={uploadType === "model3d" ? "studio_3d_model" : undefined}
+          onConfirmUpload={async (result) => {
+            const targetSku = guidedTargetSku || productsNeedingMedia[0]?.wooSku;
+            if (!targetSku) {
+              onToast?.("Open a product from Catalog to attach this asset directly.", "err");
+              return;
+            }
+            const slot =
+              result.category === "studio_3d_model"
+                ? "glb"
+                : result.category === "phone_ar_preview"
+                  ? "usdz"
+                  : "poster";
+            const res = await uploadEmbedAsset({
+              embedToken,
+              kind: "product_3d",
+              slot,
+              wooSku: targetSku,
+              file: result.primaryFile,
+            });
+            if (!res.ok) {
+              onToast?.(res.error, "err");
+              return;
+            }
+            if (result.category === "studio_3d_model" && result.sourceFiles?.length) {
+              for (const srcFile of result.sourceFiles) {
+                await uploadEmbedAsset({ embedToken, kind: "product_3d", slot: "source", wooSku: targetSku, file: srcFile });
+              }
+            }
+            onToast?.(`${targetSku}: asset uploaded`, "ok");
+            onRefresh?.();
+          }}
+        />
+      ) : null}
     </div>
   );
 }

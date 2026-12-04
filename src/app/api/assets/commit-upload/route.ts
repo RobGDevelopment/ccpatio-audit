@@ -214,8 +214,8 @@ export async function POST(request: Request) {
       });
     }
 
-    // CAD cut-list .dae: vault bytes only — no ecommerce_listings column write.
-    if (target.slot === "dae") {
+    // CAD cut-list .dae and raw .obj/.mtl /source/ archival: vault bytes only — no ecommerce_listings column write.
+    if (target.slot === "dae" || target.slot === "source") {
       return NextResponse.json({
         ok: true,
         kind: target.kind,
@@ -224,7 +224,7 @@ export async function POST(request: Request) {
         byteSize,
         sha256: sha256Hex,
         listing: null,
-        auditRow: "skipped: dae vault upload does not mutate listings",
+        auditRow: `skipped: ${target.slot} vault upload does not mutate listings`,
       });
     }
 

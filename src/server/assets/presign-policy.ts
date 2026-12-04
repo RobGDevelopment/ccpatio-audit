@@ -8,7 +8,7 @@ export const ASSET_KINDS = ["finish_swatch", "product_3d"] as const;
 export type AssetKind = (typeof ASSET_KINDS)[number];
 
 export const FINISH_SLOTS = ["thumb", "texture_2k", "normal_map", "roughness_map"] as const;
-export const PRODUCT_3D_SLOTS = ["glb", "usdz", "poster", "dae"] as const;
+export const PRODUCT_3D_SLOTS = ["glb", "usdz", "poster", "dae", "source"] as const;
 export const ASSET_SLOTS = [...FINISH_SLOTS, ...PRODUCT_3D_SLOTS] as const;
 export type FinishSlot = (typeof FINISH_SLOTS)[number];
 export type Product3dSlot = (typeof PRODUCT_3D_SLOTS)[number];
@@ -29,10 +29,11 @@ const IMAGE_MIME: Record<string, readonly string[]> = {
   webp: ["image/webp"],
 };
 
-const MODEL_EXTS: Record<"glb" | "usdz" | "dae", readonly string[]> = {
+const MODEL_EXTS: Record<"glb" | "usdz" | "dae" | "source", readonly string[]> = {
   glb: ["glb", "gltf"],
   usdz: ["usdz"],
   dae: ["dae"],
+  source: ["obj", "mtl", "jpg", "jpeg", "png", "webp"],
 };
 
 const MODEL_MIME: Record<string, { canonical: string; accepts: readonly string[] }> = {
@@ -43,6 +44,8 @@ const MODEL_MIME: Record<string, { canonical: string; accepts: readonly string[]
     canonical: "model/vnd.collada+xml",
     accepts: ["model/vnd.collada+xml", "application/xml", "text/xml", "application/octet-stream"],
   },
+  obj: { canonical: "text/plain", accepts: ["text/plain", "model/obj", "application/octet-stream"] },
+  mtl: { canonical: "text/plain", accepts: ["text/plain", "model/mtl", "application/octet-stream"] },
 };
 
 /** Executable / scriptable / markup extensions - rejected anywhere in a dotted filename. */
@@ -100,9 +103,9 @@ export function bucketForKind(kind: AssetKind): string {
   return kind === "finish_swatch" ? FINISH_BUCKET : PRODUCT_3D_BUCKET;
 }
 
-/** 3D model slots allow 100 MB; every image slot (incl. the 3D poster) allows 25 MB. */
+/** 3D model & source slots allow 100 MB; every image slot (incl. the 3D poster) allows 25 MB. */
 export function maxBytesForSlot(slot: AssetSlot): number {
-  return slot === "glb" || slot === "usdz" || slot === "dae"
+  return slot === "glb" || slot === "usdz" || slot === "dae" || slot === "source"
     ? MODEL_MAX_BYTES
     : IMAGE_MAX_BYTES;
 }
@@ -135,7 +138,7 @@ export function validateFilename(filename: unknown): { ok: true; ext: string } |
 
 function resolveContentType(slot: AssetSlot, ext: string, provided: unknown): string | PolicyFailure {
   const given = typeof provided === "string" ? provided.trim().toLowerCase().split(";")[0]!.trim() : "";
-  if (slot === "glb" || slot === "usdz" || slot === "dae") {
+  if (slot === "glb" || slot === "usdz" || slot === "dae" || (slot === "source" && MODEL_MIME[ext])) {
     const spec = MODEL_MIME[ext]!;
     if (given && !spec.accepts.includes(given)) {
       return fail(`contentType ${given} does not match .${ext}`);
@@ -187,7 +190,9 @@ export function planPresignedUpload(
         ? MODEL_EXTS.usdz
         : slot === "dae"
           ? MODEL_EXTS.dae
-          : IMAGE_EXTS;
+          : slot === "source"
+            ? MODEL_EXTS.source
+            : IMAGE_EXTS;
   if (!allowedExts.includes(ext)) {
     return fail(`slot ${slot} accepts only: ${allowedExts.map((e) => `.${e}`).join(", ")}`);
   }
@@ -206,12 +211,16 @@ export function planPresignedUpload(
 
   const rand = opts.rand ?? randomSuffix();
   const prefix = kind === "finish_swatch" ? `finishes/${subject}` : `products/${subject}`;
+  const path =
+    slot === "source"
+      ? `${prefix}/source/source-${rand}.${ext}`
+      : `${prefix}/${slot}-${rand}.${ext}`;
   return {
     ok: true,
     kind,
     slot,
     bucket: bucketForKind(kind),
-    path: `${prefix}/${slot}-${rand}.${ext}`,
+    path,
     ext,
     contentType,
     byteSize,
@@ -246,9 +255,11 @@ export function validateCommitTarget(input: {
   const path = input.path;
   if (path.includes("..") || path.includes("\\")) return fail("invalid path");
   const prefix = kind === "finish_swatch" ? `finishes/${subject}` : `products/${subject}`;
-  const re = new RegExp(
-    `^${prefix.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")}/${slot}-[a-f0-9]{6,32}\\.([a-z0-9]{2,5})$`,
-  );
+  const escapedPrefix = prefix.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
+  const re =
+    slot === "source"
+      ? new RegExp(`^${escapedPrefix}/source/source-[a-f0-9]{6,32}\\.([a-z0-9]{2,5})$`)
+      : new RegExp(`^${escapedPrefix}/${slot}-[a-f0-9]{6,32}\\.([a-z0-9]{2,5})$`);
   const m = re.exec(path);
   if (!m) return fail("path does not match a server-issued upload key for this sku/slot");
   const ext = m[1]!;
@@ -259,7 +270,9 @@ export function validateCommitTarget(input: {
         ? MODEL_EXTS.usdz
         : slot === "dae"
           ? MODEL_EXTS.dae
-          : IMAGE_EXTS;
+          : slot === "source"
+            ? MODEL_EXTS.source
+            : IMAGE_EXTS;
   if (!allowedExts.includes(ext)) return fail(`extension .${ext} is not valid for slot ${slot}`);
   return { ok: true, kind, slot, bucket, path, subject, ext };
 }

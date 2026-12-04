@@ -1,7 +1,9 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import dynamic from "next/dynamic";
 import { ChevronDown, ChevronRight, Loader2, Lock, Save, UploadCloud, X } from "lucide-react";
+import type { UploadAssetCategory } from "@/lib/upload-intake/intake-inspector-pure";
 import { useEmbedSession } from "@/components/embed/EmbedSessionProvider";
 import {
   confirmCustomerDocumentUploadAction,
@@ -54,6 +56,11 @@ import LineItemPhotoPicker from "./LineItemPhotoPicker";
 import LineItemQcNotepad from "./LineItemQcNotepad";
 import KatanaMatchPicker from "./KatanaMatchPicker";
 import FullResImageLightbox from "./FullResImageLightbox";
+
+const GuidedAssetUploadModal = dynamic(
+  () => import("@/components/upload/GuidedAssetUploadModal"),
+  { ssr: false },
+);
 
 export type PortalDrawerFocus =
   | "general"
@@ -360,6 +367,10 @@ export default function PortalProductDrawer({
     initialFile: File | null;
   } | null>(null);
   const [photoPickerOpen, setPhotoPickerOpen] = useState(false);
+  const [guidedUpload, setGuidedUpload] = useState<{
+    open: boolean;
+    category?: UploadAssetCategory;
+  }>({ open: false });
   const [materialTags, setMaterialTags] = useState<Set<SlotKey>>(new Set());
   const [productLightboxUrl, setProductLightboxUrl] = useState<string | null>(null);
   const [customerDocs, setCustomerDocs] = useState<CustomerDocumentRecord[]>([]);
@@ -2176,6 +2187,42 @@ export default function PortalProductDrawer({
                 </div>
               </dl>
 
+              {/* Guided Asset Upload Wizard launcher (.obj / Photo / 3D / AR / Spec) */}
+              <div
+                className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-sky-200 bg-sky-50/70 px-3 py-2"
+                data-testid="portal-drawer-guided-upload-bar"
+              >
+                <span className="text-[11px] font-semibold text-sky-950">
+                  Guided Upload Wizard (.obj + .mtl, Photo, Interactive 3D, Phone AR, Spec)
+                </span>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    data-testid="portal-drawer-guided-3d-btn"
+                    onClick={() => setGuidedUpload({ open: true, category: "studio_3d_model" })}
+                    className="rounded-lg bg-slate-900 px-2.5 py-1 text-[10px] font-semibold text-white hover:bg-slate-800"
+                  >
+                    + Upload .obj / 3D
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="portal-drawer-guided-image-btn"
+                    onClick={() => setGuidedUpload({ open: true, category: "product_image" })}
+                    className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[10px] font-semibold text-slate-800 hover:bg-slate-50"
+                  >
+                    + Guided Photo
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="portal-drawer-guided-ar-btn"
+                    onClick={() => setGuidedUpload({ open: true, category: "phone_ar_preview" })}
+                    className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[10px] font-semibold text-slate-800 hover:bg-slate-50"
+                  >
+                    + Phone AR
+                  </button>
+                </div>
+              </div>
+
               {/* Prominent upload dropzones near top of 3D & Gallery Studio */}
               <div
                 className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-3"
@@ -2461,6 +2508,37 @@ export default function PortalProductDrawer({
             }
             onToast("Product photo replaced");
             onSaved?.();
+          }}
+        />
+      ) : null}
+      {guidedUpload.open ? (
+        <GuidedAssetUploadModal
+          open
+          onClose={() => setGuidedUpload({ open: false })}
+          productLabel={detail?.storefrontTitle || title || sku}
+          productCode={detail?.parentSku ?? view?.parentSku ?? sku}
+          initialCategory={guidedUpload.category}
+          catalogDimensions={{
+            widthInches: Number(bdWidth) || undefined,
+            depthInches: Number(bdDepth) || undefined,
+            heightInches: Number(bdHeight) || undefined,
+          }}
+          onConfirmUpload={async (result) => {
+            const targetSku = detail?.parentSku ?? view?.parentSku ?? sku;
+            if (result.category === "studio_3d_model") {
+              await uploadMesh("glb", result.primaryFile);
+              if (targetSku && result.sourceFiles?.length) {
+                for (const srcFile of result.sourceFiles) {
+                  await uploadEmbedAsset({ embedToken, kind: "product_3d", slot: "source", wooSku: targetSku, file: srcFile });
+                }
+              }
+            } else if (result.category === "phone_ar_preview") {
+              await uploadMesh("usdz", result.primaryFile);
+            } else if (result.category === "product_image") {
+              openStagedPhoto(result.primaryFile);
+            } else if (result.category === "spec_document") {
+              await uploadCustomerDocument(result.primaryFile);
+            }
           }}
         />
       ) : null}

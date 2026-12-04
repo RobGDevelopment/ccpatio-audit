@@ -25,7 +25,7 @@ import LineItemQcNotepad from "./LineItemQcNotepad";
 
 /* ───────────────────────── shared upload helper (embed) ───────────────────────── */
 
-export type StudioUploadSlot = "thumb" | "texture_2k" | "glb" | "usdz" | "poster" | "dae";
+export type StudioUploadSlot = "thumb" | "texture_2k" | "glb" | "usdz" | "poster" | "dae" | "source";
 
 export type StudioUploadResult =
   | { ok: true; publicUrl: string; byteSize: number | null }
