@@ -567,7 +567,15 @@ export async function previewWooHubRowDiscrepancyAction(input: {
       fetchWooSnapshotForHubSku(hub.wooSku || hub.globalSku),
       loadHubFamilyVariationSides(hub.globalSku),
     ]);
-    let discrepancy = computeWooHubRowDiffs({ hub, woo, hubVariations });
+    const { stagingPushGuardrailMessage } = await import(
+      "@/server/ecommerce/portal-readiness"
+    );
+    let discrepancy = computeWooHubRowDiffs({
+      hub,
+      woo,
+      hubVariations,
+      liveWriteActive: stagingPushGuardrailMessage().liveWrite,
+    });
     try {
       const roster = await loadHubSkuRoster();
       discrepancy = attachPriceConflictBanner(discrepancy, roster);
@@ -645,16 +653,44 @@ export async function resolveAndSyncHubWooRowAction(input: {
       fetchWooSnapshotForHubSku(hub.wooSku || hub.globalSku),
       loadHubFamilyVariationSides(hub.globalSku),
     ]);
-    const discrepancy = computeWooHubRowDiffs({ hub, woo, hubVariations });
+    const { stagingPushGuardrailMessage } = await import(
+      "@/server/ecommerce/portal-readiness"
+    );
+    const { blockChildSlugSyncChoice } = await import(
+      "@/server/ecommerce/hub-woo-child-variation-pure"
+    );
+    const discrepancy = computeWooHubRowDiffs({
+      hub,
+      woo,
+      hubVariations,
+      liveWriteActive: stagingPushGuardrailMessage().liveWrite,
+    });
     const actor = {
       email: session.email,
       label: resolvePortalActorLabel(session.email, session.name),
     };
 
+    // Hard guard: child -LS/-RS / size rows can never Accept Woo (or keep-hub push)
+    // a Website Address Name onto the shared parent product listing.
+    const safeChoices: Partial<
+      Record<
+        import("@/server/ecommerce/woo-row-discrepancy").WooHubDiffField,
+        import("@/server/ecommerce/woo-row-discrepancy").WooFieldChoice
+      >
+    > = { ...(input.fieldChoices ?? {}) };
+    const slugBlock = blockChildSlugSyncChoice({
+      field: "slug",
+      isChildVariation: discrepancy.isChildVariation,
+      slugOwnedByParent: discrepancy.slugOwnedByParent,
+    });
+    if (slugBlock.blocked) {
+      safeChoices.slug = "keep_hub";
+    }
+
     const applied = await applyWooHubFieldChoices({
       hub,
       fields: discrepancy.fields,
-      choices: input.fieldChoices ?? {},
+      choices: safeChoices,
       actor,
     });
 

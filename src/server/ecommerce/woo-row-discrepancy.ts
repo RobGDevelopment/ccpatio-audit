@@ -47,6 +47,12 @@ import {
   type WooProductShapeKind,
 } from "@/server/ecommerce/woo-size-family-membership-pure";
 import {
+  blockChildSlugSyncChoice,
+  hubWooLiveSyncConfirmMessage,
+  parentOwnedSlugNotice,
+  resolveHubWooChildVariationContext,
+} from "@/server/ecommerce/hub-woo-child-variation-pure";
+import {
   hubVisibilityParityLabel,
   hubWooStatusEquivalent,
 } from "@/lib/woo-hub-status-parity";
@@ -158,6 +164,17 @@ export type WooHubRowDiscrepancy = {
   productShapeLabel: string;
   /** Top-level Woo simples that collide with Hub size-family children. */
   duplicateStandaloneWooPages: DuplicateStandaloneWooFlag[];
+  /** -LS/-RS or explicit size-variation child — parent owns shared website address. */
+  isChildVariation: boolean;
+  isFacingChild: boolean;
+  parentAnchorSku: string | null;
+  slugOwnedByParent: boolean;
+  /** Plain-English note when Website Address Name is locked to the parent. */
+  parentSlugNotice: string | null;
+  /** True when live website catalog writes are currently enabled (env read-only). */
+  liveWriteActive: boolean;
+  /** Plain-English Apply Choices confirmation when live writes are on (else null). */
+  liveSyncConfirmMessage: string | null;
 };
 
 const FIELD_LABELS: Record<WooHubDiffField, string> = {
@@ -380,10 +397,19 @@ export function computeWooHubRowDiffs(input: {
   woo: WooProductSnapshot | null;
   portalEditedLocks?: Set<string> | null;
   hubVariations?: HubWooVariationSide[] | null;
+  /** Optional live-write flag from the action layer (env read stays out of pure diffs). */
+  liveWriteActive?: boolean;
 }): WooHubRowDiscrepancy {
   const { hub, woo } = input;
   const locks = input.portalEditedLocks ?? null;
   const operatorLocked = hub.operatorLockedFields ?? [];
+  const membershipEarly = parseWooSizeFamilyMembership(hub.attributes);
+  const childCtx = resolveHubWooChildVariationContext({
+    globalSku: hub.globalSku,
+    attributes: hub.attributes,
+    membership: membershipEarly,
+  });
+  const liveWriteActive = input.liveWriteActive === true;
 
   const hubVariations: HubWooVariationSide[] =
     input.hubVariations && input.hubVariations.length > 0
@@ -538,10 +564,18 @@ export function computeWooHubRowDiffs(input: {
     const variationField = c.field === "variations";
     const skuField = c.field === "sku";
     const stockField = c.field === "stock_status";
+    const slugField = c.field === "slug";
+    const slugGuard = blockChildSlugSyncChoice({
+      field: c.field,
+      isChildVariation: childCtx.isChildVariation,
+      slugOwnedByParent: childCtx.slugOwnedByParent,
+    });
     // Diff when either side has a value and they disagree — includes Hub-only
     // media (not yet live on Woo) so operators see red Out of Sync, not a false Match.
     // stock_status: normalize Hub web_visible ↔ Woo instock so equivalent sellability
     // is not a false Out-of-Sync.
+    // Child -LS/-RS / size rows: parent owns the shared website address name — never
+    // flag a variation-level Hub slug vs parent Woo slug as an Out of Sync conflict.
     const unequal = stockField
       ? !hubWooStatusEquivalent(
           c.hubValue == null ? null : String(c.hubValue),
@@ -551,9 +585,12 @@ export function computeWooHubRowDiffs(input: {
     const eitherPresent = c.hubValue != null || c.wooValue != null;
     const differs = variationField
       ? variationSummary.diffCount > 0
-      : Boolean(woo) && unequal && eitherPresent;
+      : slugGuard.blocked
+        ? false
+        : Boolean(woo) && unequal && eitherPresent;
     const priceField = c.field === "aluminum_msrp";
-    const ssotProtected = SSOT_DENY.has(c.field) || priceField || skuField;
+    const ssotProtected =
+      SSOT_DENY.has(c.field) || priceField || skuField || slugGuard.blocked;
     const portalOwned = isWooInboundPortalOwnedField(c.field);
     const decision = decideWooInboundFieldUpdate({
       field: c.field,
@@ -578,27 +615,44 @@ export function computeWooHubRowDiffs(input: {
     // Price: Accept Woo is offered but never the default (Hub SSOT).
     // Variations: Accept Woo allowed when Woo has extras/changes (dims may remint later).
     // SKU: never Accept Woo (immutable identity).
+    // Child slug: never Accept Woo / never push onto shared parent address.
     // Other fields: Accept only when Woo has a differing value and field is not owned/locked.
     // Dimensions: Use Woo only when Hub dims are empty (never clobber Hub build SSOT).
     const informationalOnly =
       c.field === "stock_status" ||
       c.field === "category_attributes" ||
-      c.field === "acf_meta_summary";
+      c.field === "acf_meta_summary" ||
+      slugGuard.blocked;
     const dimsFillEmptyOnly =
       c.field === "dimensions_summary" && !fillEmptyBackfill;
-    const canAccept = skuField || informationalOnly || dimsFillEmptyOnly
-      ? false
-      : priceField
-        ? c.wooValue != null
-        : variationField
-          ? variationSummary.diffCount > 0 && Boolean(c.wooValue)
-          : Boolean(differs && c.wooValue != null && !ssotProtected && !lockedOrOwned);
+    const canAccept =
+      skuField || informationalOnly || dimsFillEmptyOnly || slugGuard.blocked
+        ? false
+        : priceField
+          ? c.wooValue != null
+          : variationField
+            ? variationSummary.diffCount > 0 && Boolean(c.wooValue)
+            : Boolean(differs && c.wooValue != null && !ssotProtected && !lockedOrOwned);
+
+    // For parent-owned slug, surface the shared Woo parent address on both sides
+    // so operators see the locked parent URL — not a child-only Hub slug fight.
+    const hubValue =
+      slugField && slugGuard.blocked
+        ? (normText(woo?.slug) ??
+          (childCtx.parentAnchorSku
+            ? `Owned by ${childCtx.parentAnchorSku}`
+            : "Owned by parent product"))
+        : c.hubValue;
+    const wooValue =
+      slugField && slugGuard.blocked
+        ? (normText(woo?.slug) ?? c.wooValue)
+        : c.wooValue;
 
     return {
       field: c.field,
       label: FIELD_LABELS[c.field],
-      hubValue: c.hubValue,
-      wooValue: c.wooValue,
+      hubValue,
+      wooValue,
       differs,
       defaultChoice: "keep_hub" as const,
       ssotProtected: variationField ? false : ssotProtected,
@@ -606,15 +660,22 @@ export function computeWooHubRowDiffs(input: {
     };
   });
 
-  const membership = parseWooSizeFamilyMembership(hub.attributes);
+  const membership = membershipEarly;
   const hubVariationCount = hubVariations.length;
+  // Facing / size children are never the variable parent shell — even when the
+  // family has many siblings under the same stem.
   const hubExpectsVariable =
-    hubVariationCount > 1 || membership.wooSizeVariationOf;
+    !childCtx.isChildVariation &&
+    (hubVariationCount > 1 || membership.wooSizeVariationOf);
   const productShape = resolveWooProductShape({
     membership,
-    hubVariationCount,
-    wooProductType: woo?.productType ?? null,
+    hubVariationCount: childCtx.isChildVariation ? 1 : hubVariationCount,
+    wooProductType: childCtx.isChildVariation
+      ? null
+      : (woo?.productType ?? null),
     familyProductKind: hubExpectsVariable ? "variable_parent" : "simple",
+    isFacingChild: childCtx.isFacingChild,
+    globalSku: hub.globalSku,
   });
   const duplicateStandaloneWooPages = flagDuplicateStandaloneWooPages({
     hubChildSkus: hubVariations.map((v) => v.sku),
@@ -626,7 +687,10 @@ export function computeWooHubRowDiffs(input: {
           productType: woo.productType,
         }
       : null,
-    hubExpectsVariable,
+    hubExpectsVariable:
+      hubVariationCount > 1 ||
+      membership.wooSizeVariationOf ||
+      childCtx.isFacingChild,
   });
 
   return {
@@ -642,6 +706,20 @@ export function computeWooHubRowDiffs(input: {
     productShape,
     productShapeLabel: wooProductShapeLabel(productShape),
     duplicateStandaloneWooPages,
+    isChildVariation: childCtx.isChildVariation,
+    isFacingChild: childCtx.isFacingChild,
+    parentAnchorSku: childCtx.parentAnchorSku,
+    slugOwnedByParent: childCtx.slugOwnedByParent,
+    parentSlugNotice: childCtx.slugOwnedByParent
+      ? parentOwnedSlugNotice(childCtx.parentAnchorSku)
+      : null,
+    liveWriteActive,
+    liveSyncConfirmMessage: hubWooLiveSyncConfirmMessage({
+      globalSku: hub.globalSku,
+      isChildVariation: childCtx.isChildVariation,
+      parentAnchorSku: childCtx.parentAnchorSku,
+      liveWrite: liveWriteActive,
+    }),
   };
 }
 

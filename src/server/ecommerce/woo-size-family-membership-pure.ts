@@ -117,16 +117,25 @@ export function wooProductShapeLabel(kind: WooProductShapeKind): string {
 
 /**
  * Resolve Hub/Woo display shape for Hub vs Woo badges.
- * Explicit membership → Size Variation; multi-size Hub family → Variable Parent Group.
+ * - Explicit membership or -LS/-RS orientation child → Size Variation
+ * - Multi-size Hub family / Woo variable (parent rows only) → Variable Parent Group
+ * Facing children must never inherit Variable Parent Group from sibling counts.
  */
 export function resolveWooProductShape(input: {
   membership?: WooSizeFamilyMembership | null;
   hubVariationCount?: number | null;
   wooProductType?: string | null;
   familyProductKind?: "variable_parent" | "simple" | null;
+  /** When true (or SKU ends with -LS/-RS), force Size Variation. */
+  isFacingChild?: boolean;
+  globalSku?: string | null;
 }): WooProductShapeKind {
   const membership = input.membership ?? null;
   if (membership?.wooSizeVariationOf) return "size_variation";
+  const sku = (input.globalSku ?? "").trim().toUpperCase();
+  const facingChild =
+    input.isFacingChild === true || /-(LS|RS)$/i.test(sku);
+  if (facingChild) return "size_variation";
   const hubCount = input.hubVariationCount ?? 0;
   if (
     input.familyProductKind === "variable_parent" ||

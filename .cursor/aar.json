@@ -1,32 +1,23 @@
 {
   "phase_id": "storefront-qa-corrective-wave1",
-  "completed_at": "2026-12-04T19:55:55.048Z",
+  "follow_on": "hub-woo-child-slug-ar-sync-guardrail",
   "verdict": "PASS_LOCAL",
-  "summary": "Wave 1 QA corrective complete locally: layout meta persist, Dekton/Powder roster labels + repair action, DB-first add-ons, server-only staging banner, 3D material.copy fix, partner hydration/counts/controls, SuperAdmin+partner auth isolation, Layout Preview trust. Staging host ccpatiodev2.primeview.com only. No ledger/MTO WIP touched.",
-  "wave0": {
-    "dekton": "DKT-EDORA was Nilium / DKT-NILIUM was Edora (crossed)",
-    "pwd_white": "katana_variant_id null",
-    "addons_missing": ["Casters", "Fly Table variants", "Umbrella Holder", "Arms"],
-    "approved_source": "sku_mappings.attributes.mia_phase1_approved → reconcileMiaApprovedCounts",
-    "staging": "https://ccpatiodev2.primeview.com · plugin v1.7.0"
-  },
-  "commands": [
-    "npx tsc --noEmit (exit 0)",
-    "npx vitest run tests/storefront-experience-layout-selector.test.ts tests/mia-addons-woo-waf-and-db-stability.test.ts tests/storefront-qa-corrective-wave1.test.ts tests/photorealistic-viewer-material-copy.test.ts tests/finish-label-ssot-and-interactive-fabric-swatches.test.ts tests/embed-copy-guard.test.ts (6 files, 63 passed)",
-    "npm run qa:lifecycle (exit 0; unit 572 passed|1 skipped; e2e 71 passed|26 skipped)"
+  "completed_at": "2026-12-04",
+  "what_changed": [
+    "-LS/-RS Hub vs Woo rows resolve as Size Variation / Child variation; never Variable Parent Group from sibling counts",
+    "Parent-owned Website Address Name: no false Out of Sync vs child slug; Accept Woo + sync blocked for child slug",
+    "Phone AR Preview File shows plain-English staged summary (no raw storage URL / file-type jargon)",
+    "Apply Choices & Sync confirms when live writes on; forces keep_hub on child Website Address Name"
   ],
-  "untouched": [
-    "schema.ts ledger cutover fields (pre-existing dirty only)",
-    "0081_ledger_triage_pre_cutover.sql",
-    "Clover/QBO/MTO ledger WIP",
-    "mutation/ledger mode flags",
-    "Wave 2/3 scope"
+  "unchanged": [
+    "DOWNSTREAM_MUTATIONS / *_LEDGER_MODE / GHL_FACTORY_ORDERS",
+    "MTO/Clover/QBO ledger WIP files",
+    "No drizzle-kit push / no new migrations",
+    "/backoffice QBO read-only + AAL2 gate"
   ],
-  "manual_followups": [
-    "Deploy Hub build",
-    "Run repairStorefrontFinishSsotAction then pick true White via Katana matcher",
-    "Run seedMissingTopStorefrontAddonsAction",
-    "Install regenerated v1.7.0 ZIP on ccpatiodev2.primeview.com + Hub Pull & Sync",
-    "Live browser re-pass on Finishes, Layout Preview, Sync banner, Partner Handoff, 3D viewer"
-  ]
+  "commands": {
+    "tsc": "npx tsc --noEmit → exit 0",
+    "vitest_targeted": "4 files / 42 passed",
+    "qa_lifecycle": "exit 0 (build + schema drift + phase2 + unit 572 + e2e 72 passed / 25 skipped)"
+  }
 }

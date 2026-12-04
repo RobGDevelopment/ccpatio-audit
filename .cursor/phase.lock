@@ -1,11 +1,11 @@
 {
   "phase_id": "storefront-qa-corrective-wave1",
-  "intent": "Wave 1 QA corrective: persist _ccpatio_storefront_layout; repair Dekton/Powder/add-on SSOT without DKT remint; server-prop staging banner; 3D viewer crash; live partner hydration/counts/SKU list; SuperAdmin+partner auth isolation; Layout Preview trust fixes. No ledger/MTO WIP. Staging host ccpatiodev2.primeview.com only.",
+  "intent": "Wave 1 follow-on: Hub vs Woo -LS/-RS child vs Variable Parent Group / website address collision, plain-English Phone AR file display, Apply Choices child-slug sync guardrail. No ledger/MTO WIP. Staging host ccpatiodev2.primeview.com only.",
   "mode": "edit",
   "base_ref": "HEAD",
   "override_blast_cap": true,
-  "expected_blast_radius": 32,
-  "target_test": "npx tsc --noEmit && npx vitest run tests/storefront-experience-layout-selector.test.ts tests/mia-addons-woo-waf-and-db-stability.test.ts tests/storefront-qa-corrective-wave1.test.ts tests/photorealistic-viewer-material-copy.test.ts && npm run qa:lifecycle",
+  "expected_blast_radius": 40,
+  "target_test": "npx tsc --noEmit && npx vitest run tests/hub-woo-child-slug-and-ar-display.test.ts tests/woo-size-variation-grouping-and-parent-sync.test.ts tests/hub-woo-smart-guidance-subtitle-sync.test.ts tests/embed-copy-guard.test.ts && npm run qa:lifecycle",
   "allowed_files": [
     ".cursor/phase.lock",
     ".cursor/aar.json",
@@ -22,6 +22,10 @@
     "src/server/ecommerce/primeview-handoff-ssot.ts",
     "src/server/ecommerce/partner-portal-access.ts",
     "src/server/ecommerce/ecommerce-32-finish-roster.ts",
+    "src/server/ecommerce/woo-size-family-membership-pure.ts",
+    "src/server/ecommerce/woo-row-discrepancy.ts",
+    "src/server/ecommerce/hub-woo-smart-guidance.ts",
+    "src/server/ecommerce/hub-woo-child-variation-pure.ts",
     "src/server/showroom/embed-route-auth.ts",
     "src/proxy.ts",
     "src/lib/internal-route-guard.ts",
@@ -33,6 +37,7 @@
     "src/app/embed/admin/master-catalog/ecommerce/EcommerceCertificationPortal.tsx",
     "src/app/embed/admin/master-catalog/ecommerce/StorefrontLayoutPreview.tsx",
     "src/app/embed/admin/master-catalog/ecommerce/SwatchesFinishesDrawer.tsx",
+    "src/app/embed/admin/master-catalog/ecommerce/Phase1PortalViews.tsx",
     "src/app/embed/admin/master-catalog/ecommerce/actions.ts",
     "src/app/embed/admin/master-catalog/actions.ts",
     "src/app/partner/primeview-handoff/page.tsx",
@@ -45,8 +50,11 @@
     "tests/finish-label-ssot-and-interactive-fabric-swatches.test.ts",
     "tests/embed-copy-guard.test.ts",
     "tests/storefront-qa-corrective-wave1.test.ts",
-    "tests/photorealistic-viewer-material-copy.test.ts"
+    "tests/photorealistic-viewer-material-copy.test.ts",
+    "tests/hub-woo-child-slug-and-ar-display.test.ts",
+    "tests/woo-size-variation-grouping-and-parent-sync.test.ts",
+    "tests/hub-woo-smart-guidance-subtitle-sync.test.ts"
   ],
   "status": "complete_local",
-  "notes": "Wave 0+1 PASS_LOCAL 2026-12-04: tsc + 63 targeted vitest + qa:lifecycle exit 0. Live Hub re-pass + ZIP install still operator-gated. Do not start Wave 2/3. Do not touch MTO/QBO/Clover ledger dirty paths."
+  "notes": "Wave 1 follow-on Hub vs Woo child-SKU / AR / sync guardrail PASS_LOCAL 2026-12-04: tsc + 42 targeted vitest + qa:lifecycle exit 0. Do not touch MTO/QBO/Clover ledger dirty paths. Do not flip DOWNSTREAM_MUTATIONS / *_LEDGER_MODE."
 }

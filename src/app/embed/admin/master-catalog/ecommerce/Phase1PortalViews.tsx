@@ -37,6 +37,7 @@ import type {
 } from "@/server/ecommerce/woo-row-discrepancy";
 import { WOO_HUB_TEXT_BACKFILL_FIELDS } from "@/server/ecommerce/woo-hub-comparison-fields-pure";
 import { buildHubWooSmartGuidance } from "@/server/ecommerce/hub-woo-smart-guidance";
+import { formatHubWooMediaFileDisplay } from "@/server/ecommerce/hub-woo-child-variation-pure";
 import { uploadEmbedAsset } from "./SwatchesFinishesDrawer";
 import { listStorefrontAddonsAction } from "../actions";
 import {
@@ -64,9 +65,18 @@ import {
 } from "@/lib/ecommerce-sync-status";
 
 /** Full, untruncated Hub/Woo field text for the discrepancy modal. */
-function formatDiffValueFull(v: string | number | null): string {
+function formatDiffValueFull(
+  v: string | number | null,
+  field?: WooHubDiffField,
+): string {
   if (v == null || v === "") return "—";
   if (typeof v === "number") return `$${v.toFixed(2)}`;
+  if (field === "model_3d_usdz_url") {
+    return formatHubWooMediaFileDisplay(v, "phone_ar");
+  }
+  if (field === "model_3d_glb_url") {
+    return formatHubWooMediaFileDisplay(v, "preview_3d");
+  }
   return String(v);
 }
 
@@ -175,10 +185,26 @@ export function HubWooRowSyncControls({
   const closeModal = useCallback(() => setOpen(false), []);
 
   const runSync = useCallback(async () => {
+    const confirmMsg =
+      discrepancy?.liveSyncConfirmMessage ??
+      (discrepancy?.slugOwnedByParent
+        ? `This is a child size / orientation row. The shared website address name stays with ${discrepancy.parentAnchorSku ?? "the parent product"} and will not be overwritten. Continue syncing ${globalSku}?`
+        : null);
+    if (confirmMsg && typeof window !== "undefined") {
+      const ok = window.confirm(confirmMsg);
+      if (!ok) return;
+    }
+    // Child rows: force Website Address Name to stay with the parent (never push override).
+    const safeChoices: Partial<Record<WooHubDiffField, WooFieldChoice>> = {
+      ...choices,
+    };
+    if (discrepancy?.slugOwnedByParent) {
+      safeChoices.slug = "keep_hub";
+    }
     setSyncing(true);
     const res = await resolveAndSyncHubWooRowAction({
       globalSku,
-      fieldChoices: choices,
+      fieldChoices: safeChoices,
       embedToken,
     }).catch(() => null);
     setSyncing(false);
@@ -192,7 +218,7 @@ export function HubWooRowSyncControls({
         ? `Synced ${globalSku}${res.appliedFields.length ? ` (accepted: ${res.appliedFields.join(", ")})` : " (Keep Hub)"}`
         : `Hub updated for ${globalSku}; Woo push failed: ${res.pushError ?? "unknown"}`,
     );
-  }, [choices, embedToken, globalSku, onToast]);
+  }, [choices, discrepancy, embedToken, globalSku, onToast]);
 
   const diffCount = discrepancy?.diffCount ?? 0;
   const rowSync = discrepancy
@@ -334,6 +360,18 @@ export function HubWooRowSyncControls({
                     {discrepancy.productShapeLabel}
                   </span>
                 ) : null}
+                {discrepancy.isChildVariation ? (
+                  <span
+                    data-testid={`hub-woo-child-variation-${globalSku}`}
+                    data-parent-anchor={discrepancy.parentAnchorSku ?? ""}
+                    className="mt-2 ml-2 inline-flex items-center rounded-full border border-indigo-300 bg-indigo-50 px-2 py-0.5 text-[10px] font-semibold text-indigo-950"
+                  >
+                    Child variation
+                    {discrepancy.parentAnchorSku
+                      ? ` · parent ${discrepancy.parentAnchorSku}`
+                      : ""}
+                  </span>
+                ) : null}
               </div>
               <button
                 type="button"
@@ -387,6 +425,30 @@ export function HubWooRowSyncControls({
                         ? `: ${discrepancy.priceConflictReason}`
                         : ""}
                     </p>
+                  ) : null}
+
+                  {discrepancy.parentSlugNotice ? (
+                    <div
+                      data-testid={`hub-woo-parent-slug-notice-${globalSku}`}
+                      className="rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-[12px] text-amber-950"
+                    >
+                      <p className="font-semibold">Website address locked to parent</p>
+                      <p className="mt-1">{discrepancy.parentSlugNotice}</p>
+                    </div>
+                  ) : null}
+
+                  {discrepancy.liveWriteActive ? (
+                    <div
+                      data-testid={`hub-woo-live-write-warning-${globalSku}`}
+                      className="rounded-xl border border-rose-300 bg-rose-50 px-3 py-2 text-[12px] text-rose-950"
+                    >
+                      <p className="font-semibold">Live website writes are on</p>
+                      <p className="mt-1">
+                        Apply Choices &amp; Sync This Item will update the live website
+                        listing. Child size / orientation rows still cannot change the
+                        shared website address name owned by the parent product.
+                      </p>
+                    </div>
                   ) : null}
 
                   {(discrepancy.duplicateStandaloneWooPages?.length ?? 0) > 0 ? (
@@ -542,8 +604,11 @@ export function HubWooRowSyncControls({
                                   field={f.field}
                                 />
                               ) : (
-                                <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words font-mono text-[12px] leading-relaxed text-slate-800">
-                                  {formatDiffValueFull(f.hubValue)}
+                                <pre
+                                  className="max-h-64 overflow-auto whitespace-pre-wrap break-words font-mono text-[12px] leading-relaxed text-slate-800"
+                                  data-testid={`hub-woo-hub-value-${globalSku}-${f.field}`}
+                                >
+                                  {formatDiffValueFull(f.hubValue, f.field)}
                                 </pre>
                               )}
                             </div>
@@ -559,8 +624,11 @@ export function HubWooRowSyncControls({
                                   field={f.field}
                                 />
                               ) : (
-                                <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words font-mono text-[12px] leading-relaxed text-slate-800">
-                                  {formatDiffValueFull(f.wooValue)}
+                                <pre
+                                  className="max-h-64 overflow-auto whitespace-pre-wrap break-words font-mono text-[12px] leading-relaxed text-slate-800"
+                                  data-testid={`hub-woo-woo-value-${globalSku}-${f.field}`}
+                                >
+                                  {formatDiffValueFull(f.wooValue, f.field)}
                                 </pre>
                               )}
                             </div>

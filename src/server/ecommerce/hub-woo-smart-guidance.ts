@@ -252,13 +252,13 @@ export function buildHubWooSmartGuidance(
     case "slug":
       return recommendHub(
         field,
-        "The website address name should stay stable and be owned by the Hub listing.",
-        "Picking the website address name can change the product page link customers already use.",
+        "The website address name should stay stable. For left/right or size child rows, the shared address belongs to the parent product — not the child row.",
+        "Picking a different website address name can change the product page link customers already use, or fight the parent product's shared address.",
         acceptAllowed
           ? null
           : !hubEmpty
-            ? "Use Website is turned off because the Hub already has a website address name."
-            : "Use Website is turned off for this field right now.",
+            ? "Use Website is turned off because the Hub already has a website address name, or this child row cannot change the parent's shared address."
+            : "Use Website is turned off for this field right now — child rows cannot override the parent website address name.",
       );
 
     case "variations":
