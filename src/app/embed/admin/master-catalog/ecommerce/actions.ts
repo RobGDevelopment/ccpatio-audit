@@ -1117,6 +1117,25 @@ export async function getStorefrontLayoutPolicyAction(
   return { ok: true, policy };
 }
 
+/** Live partner / PrimeView handoff — saved layout + plain-English build directives. */
+export async function getPartnerStorefrontLayoutHandoffAction(
+  embedToken?: string | null,
+): Promise<
+  | {
+      ok: true;
+      storefrontLayout: import("@/server/ecommerce/primeview-handoff-ssot").PartnerStorefrontLayoutHandoff;
+    }
+  | { ok: false; error: string }
+> {
+  const session = await resolvePortalSession(embedToken);
+  if (!session) return { ok: false, error: "Unauthorized embed session." };
+  const { buildPartnerStorefrontLayoutHandoff } = await import(
+    "@/server/ecommerce/primeview-handoff-ssot"
+  );
+  const storefrontLayout = await buildPartnerStorefrontLayoutHandoff();
+  return { ok: true, storefrontLayout };
+}
+
 /** Client-safe preview bundle — keeps DB policy module off the browser graph. */
 export async function getStorefrontLayoutPreviewBundleAction(
   embedToken?: string | null,

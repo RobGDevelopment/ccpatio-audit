@@ -1,10 +1,10 @@
 {
   "phase_id": "storefront-experience-layout-selector",
-  "intent": "Phase A6: Hub Layout Preview for Bravada Club Chair + Daybed across stacked/guided/showroom; Desktop/Mobile interactive simulation; global storefront_layout_policy in vendor_credentials; pull-feed _ccpatio_storefront_layout; plain-English PrimeView directives. No schema migration, no mutation-mode flips, /backoffice stays QBO read-only.",
+  "intent": "Phase A6: Hub Layout Preview for Bravada Club Chair + Daybed across stacked/guided/showroom; Desktop/Mobile interactive simulation; global storefront_layout_policy in vendor_credentials; pull-feed _ccpatio_storefront_layout; plain-English PrimeView directives. Audit-gap cure: live partner handoff surface + guided Daybed Fly Table/Dekton co-visibility. No schema migration, no mutation-mode flips, /backoffice stays QBO read-only.",
   "mode": "edit",
   "base_ref": "HEAD",
   "override_blast_cap": true,
-  "expected_blast_radius": 14,
+  "expected_blast_radius": 10,
   "target_test": "npx vitest run tests/storefront-experience-layout-selector.test.ts && npx tsc --noEmit && npm run qa:lifecycle",
   "allowed_files": [
     ".cursor/phase.lock",
@@ -23,5 +23,5 @@
     "src/app/partner/primeview-handoff/PartnerHandoffClient.tsx"
   ],
   "status": "complete",
-  "notes": "Phase A6 certified. Layout Preview tab + global storefront_layout_policy; pull-feed _ccpatio_storefront_layout; plain-English PrimeView directives. tsc + A6 vitest (7) + qa:lifecycle exit 0. Theme bind remains B1; A5 staging ZIP install remains operator."
+  "notes": "Phase A6 re-certified after audit-gap cure. Live partner path wires buildPartnerStorefrontLayoutHandoff via getPartnerStorefrontLayoutHandoffAction + PartnerStorefrontLayoutHandoffPanel; guided Daybed Fly Table co-shows Dekton on Step 4; A6 vitest 10 + tsc + qa:lifecycle exit 0. Theme bind remains B1; A5 staging ZIP install remains operator."
 }

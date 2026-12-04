@@ -15,6 +15,15 @@ import {
   setStorefrontLayoutPolicyAction,
 } from "./actions";
 
+/** Keep in sync with `guidedStepShowsDekton` in storefront-layout-policy (client-safe copy). */
+function guidedStepShowsDekton(
+  guidedStep: number | undefined,
+  dektonRequired: boolean,
+): boolean {
+  if (!dektonRequired) return false;
+  return guidedStep === 3 || guidedStep === 4;
+}
+
 type PreviewViewport = "desktop" | "mobile";
 type FabricFamily = "sunbrella" | "ultraleather";
 type ShowroomPanel = "finishes" | "extras";
@@ -145,7 +154,7 @@ function OptionBlocks(props: {
     showDekton &&
     (props.mode === "stacked" ||
       props.mode === "showroom" ||
-      props.guidedStep === 3);
+      guidedStepShowsDekton(props.guidedStep, showDekton));
   const showExtras = props.mode === "stacked" || props.guidedStep === 4;
 
   return (

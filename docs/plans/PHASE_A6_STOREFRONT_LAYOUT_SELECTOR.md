@@ -1,6 +1,6 @@
 # Phase A6 — `storefront-experience-layout-selector`
 
-**Status:** CERTIFIED · `.cursor/phase.lock` `status: complete` · `a6-verify` exit 0 (tsc + vitest 7 + `qa:lifecycle`).  
+**Status:** CERTIFIED · `.cursor/phase.lock` `status: complete` · audit-gap cure re-certified · `a6-verify` exit 0 (tsc + vitest 10 + `qa:lifecycle`).  
 **Program:** `hub-woo-buyer-options-ssot` (Track A Hub + plugin · Track B PrimeView)  
 **Slot:** Immediately after Phase A5 `plugin-zip-regen-and-staging-pull-gate` (**CERTIFIED**) and before Phase B1 PrimeView template normalization.  
 **Binding truth:** `FINAL_INTEGRATION_ROADMAP.md` (supreme) · `BUILD_PLAN.md` · `docs/WebsiteAudit/cc_patio_e_commerce_site_buyer_options_report.md` · `PROJECT_STATE.md`  
@@ -238,6 +238,8 @@ Agents may refine wording but must keep the same meaning and the jargon ban.
 - [x] Internal ids / sync keys are hidden from Mia by default.
 - [x] Pull feed emits `_ccpatio_storefront_layout` matching the saved id.
 - [x] Partner/PrimeView handoff shows plain-English build directives with **no** banned jargon.
+- [x] Live partner path (`/partner/primeview-handoff` → `MasterCatalogClient` / `EcommerceCertificationPortal`) consumes `buildPartnerStorefrontLayoutHandoff` and renders all directive fields (`sectionOrder`, `alwaysVisible`, `movesIntoStepsOrTabs`, `notesForPrimeView`).
+- [x] Guided Daybed: toggling Fly Table co-shows Dekton swatches on Step 4 (same step as the add-on), not only on a separate earlier step.
 - [x] No schema migration; no mode flips; `/backoffice`, MTO, CDL, and A5 plugin paths are not reopened for unrelated edits.
 
 ---

@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Phase ID | `storefront-experience-layout-selector` |
-| Status | **CERTIFIED** (Phase A6 — Storefront Experience Layout Selector · tsc + vitest + qa:lifecycle exit 0) |
+| Status | **CERTIFIED** (Phase A6 — Storefront Experience Layout Selector · audit-gap cure re-certified · tsc + vitest 10 + qa:lifecycle exit 0) |
 | Program | `hub-woo-buyer-options-ssot` (Track A: Hub + Shipping Plugin · Track B: PrimeView Theme/Elementor) |
 | Binding truth | `FINAL_INTEGRATION_ROADMAP.md` (supreme) + `docs/WebsiteAudit/cc_patio_e_commerce_site_buyer_options_report.md` |
 | Stack ground truth | Next.js 16.3.2 · App Router · React 19.2.8 · Drizzle 0.45.2 · Supabase SSR · Inngest · Tailwind 4 (`PROJECT_STATE.md`) |
@@ -76,11 +76,13 @@ Give Mia a Hub **Layout Preview** where she can compare three real storefront cu
 - `src/server/ecommerce/primeview-handoff-ssot.ts` + Partner handoff client
 - `BUILD_PLAN.md` / `PROJECT_STATE.md` / `.cursor/phase.lock` / `.cursor/aar.json` / `docs/plans/PHASE_A6_STOREFRONT_LAYOUT_SELECTOR.md`
 
-### Verification (complete)
+### Verification (complete · audit-gap cure re-cert)
 
 1. `npx tsc --noEmit` — exit 0
-2. `npx vitest run tests/storefront-experience-layout-selector.test.ts` — 7 passed
+2. `npx vitest run tests/storefront-experience-layout-selector.test.ts` — 10 passed (live partner handoff fields + guided Daybed Dekton co-visibility)
 3. `npm run qa:lifecycle` — exit 0
+
+**Audit gaps cured:** live `/partner/primeview-handoff` → `MasterCatalogClient` path now loads `buildPartnerStorefrontLayoutHandoff` via `getPartnerStorefrontLayoutHandoffAction` and renders `PartnerStorefrontLayoutHandoffPanel` (`sectionOrder`, `alwaysVisible`, `movesIntoStepsOrTabs`, `notesForPrimeView`); guided Daybed Fly Table co-shows Dekton on Step 4.
 
 ---
 

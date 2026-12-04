@@ -94,6 +94,76 @@ function downloadHref(artifact: Artifact, token: string) {
   return `/api/partner/primeview-handoff/download?artifact=${artifact}&token=${encodeURIComponent(token)}`;
 }
 
+/** Plain-English storefront layout handoff for Yardi & John (live partner path + legacy client). */
+export function PartnerStorefrontLayoutHandoffPanel(props: {
+  storefrontLayout: PartnerStorefrontLayoutHandoff;
+}) {
+  const layout = props.storefrontLayout;
+  return (
+    <section
+      className="rounded-xl border border-slate-300 bg-white p-4"
+      data-testid="partner-storefront-layout-handoff"
+    >
+      <p className="text-xs font-semibold uppercase tracking-wide text-slate-700">
+        Storefront layout for the PrimeView build
+      </p>
+      <h2 className="mt-1 text-lg font-semibold text-slate-900">{layout.label}</h2>
+      <p className="mt-1 text-sm text-slate-700">{layout.summary}</p>
+      <div className="mt-3 grid gap-3 sm:grid-cols-2">
+        <div data-testid="partner-layout-section-order">
+          <p className="text-[11px] font-semibold uppercase text-slate-600">Section order</p>
+          <ol className="mt-1 list-decimal space-y-1 pl-4 text-xs text-slate-800">
+            {layout.sectionOrder.map((line) => (
+              <li key={line}>{line}</li>
+            ))}
+          </ol>
+        </div>
+        <div data-testid="partner-layout-always-visible">
+          <p className="text-[11px] font-semibold uppercase text-slate-600">
+            Always keep visible
+          </p>
+          <ul className="mt-1 list-disc space-y-1 pl-4 text-xs text-slate-800">
+            {layout.alwaysVisible.map((line) => (
+              <li key={line}>{line}</li>
+            ))}
+          </ul>
+        </div>
+        <div data-testid="partner-layout-moves-into-steps">
+          <p className="text-[11px] font-semibold uppercase text-slate-600">
+            What moves into steps or tabs
+          </p>
+          {layout.movesIntoStepsOrTabs.length > 0 ? (
+            <ul className="mt-1 list-disc space-y-1 pl-4 text-xs text-slate-800">
+              {layout.movesIntoStepsOrTabs.map((line) => (
+                <li key={line}>{line}</li>
+              ))}
+            </ul>
+          ) : (
+            <p className="mt-1 text-xs text-slate-700">
+              Nothing moves into steps or tabs — keep the full page in one scroll.
+            </p>
+          )}
+        </div>
+        <div data-testid="partner-layout-notes">
+          <p className="text-[11px] font-semibold uppercase text-slate-600">
+            Build notes for Yardi &amp; John
+          </p>
+          <ul className="mt-1 list-disc space-y-1 pl-4 text-xs text-slate-800">
+            {layout.notesForPrimeView.map((line) => (
+              <li key={line}>{line}</li>
+            ))}
+          </ul>
+        </div>
+      </div>
+      <p className="mt-3 text-[11px] text-slate-600" data-testid="partner-layout-chosen-meta">
+        Chosen layout: {layout.label}
+        {layout.updatedByEmail ? ` · Set by ${layout.updatedByEmail}` : ""}
+        {layout.updatedAt ? ` · ${new Date(layout.updatedAt).toLocaleString()}` : ""}
+      </p>
+    </section>
+  );
+}
+
 function chip(active: boolean) {
   return `rounded-full border px-3 py-1.5 text-xs font-semibold transition-all ${
     active
@@ -330,47 +400,11 @@ export default function PartnerHandoffClient(props: Props) {
           </div>
 
           {props.storefrontLayout ? (
-            <section
-              className="mt-5 rounded-xl border border-slate-300 bg-white p-4"
-              data-testid="partner-storefront-layout-handoff"
-            >
-              <p className="text-xs font-semibold uppercase tracking-wide text-slate-700">
-                Storefront layout for the PrimeView build
-              </p>
-              <h2 className="mt-1 text-lg font-semibold text-slate-900">
-                {props.storefrontLayout.label}
-              </h2>
-              <p className="mt-1 text-sm text-slate-700">{props.storefrontLayout.summary}</p>
-              <div className="mt-3 grid gap-3 sm:grid-cols-2">
-                <div>
-                  <p className="text-[11px] font-semibold uppercase text-slate-600">Section order</p>
-                  <ol className="mt-1 list-decimal space-y-1 pl-4 text-xs text-slate-800">
-                    {props.storefrontLayout.sectionOrder.map((line) => (
-                      <li key={line}>{line}</li>
-                    ))}
-                  </ol>
-                </div>
-                <div>
-                  <p className="text-[11px] font-semibold uppercase text-slate-600">
-                    Build notes for Yardi &amp; John
-                  </p>
-                  <ul className="mt-1 list-disc space-y-1 pl-4 text-xs text-slate-800">
-                    {props.storefrontLayout.notesForPrimeView.map((line) => (
-                      <li key={line}>{line}</li>
-                    ))}
-                  </ul>
-                </div>
-              </div>
-              <p className="mt-3 text-[11px] text-slate-600">
-                Chosen layout: {props.storefrontLayout.label}
-                {props.storefrontLayout.updatedByEmail
-                  ? ` · Set by ${props.storefrontLayout.updatedByEmail}`
-                  : ""}
-                {props.storefrontLayout.updatedAt
-                  ? ` · ${new Date(props.storefrontLayout.updatedAt).toLocaleString()}`
-                  : ""}
-              </p>
-            </section>
+            <div className="mt-5">
+              <PartnerStorefrontLayoutHandoffPanel
+                storefrontLayout={props.storefrontLayout}
+              />
+            </div>
           ) : null}
 
           {/* Staging telemetry banner */}

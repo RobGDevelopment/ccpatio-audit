@@ -156,10 +156,11 @@ const DIRECTIVES: Record<StorefrontLayoutId, StorefrontLayoutDirective> = {
       "Fabric / cushion swatches into Step 2",
       "Dekton into Step 3 when required",
       "Optional add-ons and pillows into Step 4",
+      "When Fly Table (or another Dekton-needed add-on) is checked on Step 4, show Dekton swatches on that same step",
     ],
     notesForPrimeView: [
       "Keep the sticky Your choices panel visible on desktop and stacked under steps on mobile.",
-      "Daybed Fly Table must turn Dekton on and off live when checked.",
+      "Daybed Fly Table must turn Dekton on and off live when checked, with Dekton colors visible beside the add-on on Step 4 — not only on a separate earlier step.",
       "Match Hub sync layout key guided after Pull & Sync.",
     ],
   },
@@ -182,11 +183,12 @@ const DIRECTIVES: Record<StorefrontLayoutId, StorefrontLayoutDirective> = {
     movesIntoStepsOrTabs: [
       "Powder-Coated Frames and fabric swatches into the Finishes tab",
       "Optional add-ons and pillows into the Extras tab",
+      "When a Dekton-needed add-on is checked on Extras, show Dekton swatches on that same Extras panel",
       "On mobile, stack the left rail above the tabs",
     ],
     notesForPrimeView: [
       "Mobile must stack the price rail above the tabs without dropping any options.",
-      "Conditional Dekton still appears in Finishes when an add-on requires it.",
+      "Conditional Dekton appears in Finishes, and again beside Extras when an add-on requires it so shoppers do not hunt another tab.",
       "Match Hub sync layout key showroom after Pull & Sync.",
     ],
   },
@@ -272,6 +274,19 @@ export function buildPrimeViewLayoutDirectives(
   layoutId: StorefrontLayoutId = "stacked",
 ): StorefrontLayoutDirective {
   return { ...DIRECTIVES[layoutId] };
+}
+
+/**
+ * Guided / Extras-step Dekton co-visibility.
+ * Step 3 is the dedicated Dekton step; Step 4 (optional add-ons) must also show
+ * Dekton swatches immediately when Fly Table or another Dekton-gated add-on is on.
+ */
+export function guidedStepShowsDekton(
+  guidedStep: number | undefined,
+  dektonRequired: boolean,
+): boolean {
+  if (!dektonRequired) return false;
+  return guidedStep === 3 || guidedStep === 4;
 }
 
 /** Pull-feed / meta helper — always a known layout id. */

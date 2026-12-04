@@ -120,7 +120,10 @@ import type {
 import type { SimulatedWooOrderProofResult } from "@/server/ecommerce/hub-simulated-woo-order-proof";
 import {
   toggleListingLaunchPhaseAction,
+  getPartnerStorefrontLayoutHandoffAction,
 } from "./actions";
+import type { PartnerStorefrontLayoutHandoff } from "@/server/ecommerce/primeview-handoff-ssot";
+import { PartnerStorefrontLayoutHandoffPanel } from "@/app/partner/primeview-handoff/PartnerHandoffClient";
 import {
   countLaunchPhases,
   filterByLaunchPhaseScope,
@@ -872,6 +875,8 @@ export default function EcommerceCertificationPortal({
   const [domainsInput, setDomainsInput] = useState("primeview.com, ccpatio.com");
   const [emailsInput, setEmailsInput] = useState("");
   const [policySaving, setPolicySaving] = useState(false);
+  const [partnerStorefrontLayout, setPartnerStorefrontLayout] =
+    useState<PartnerStorefrontLayoutHandoff | null>(null);
   const [shippingPickupPolicy, setShippingPickupPolicy] =
     useState<ShippingPickupPolicy | null>(null);
   const [shippingPickupSaving, setShippingPickupSaving] = useState(false);
@@ -1042,6 +1047,22 @@ export default function EcommerceCertificationPortal({
       });
     }
   }, [tab, runWooProbe, embedToken, isPartnerLinkSession]);
+
+  /** Live partner path: load saved storefront layout + PrimeView build directives. */
+  useEffect(() => {
+    if (!isPartnerLinkSession) {
+      setPartnerStorefrontLayout(null);
+      return;
+    }
+    let cancelled = false;
+    void getPartnerStorefrontLayoutHandoffAction(embedToken).then((res) => {
+      if (cancelled || !res.ok) return;
+      setPartnerStorefrontLayout(res.storefrontLayout);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [isPartnerLinkSession, embedToken]);
 
   const reconciled = useMemo(
     () => reconcileMiaApprovedCounts(listings),
@@ -1701,6 +1722,14 @@ export default function EcommerceCertificationPortal({
             </button>
           </div>
         </div>
+
+        {isPartnerLinkSession && partnerStorefrontLayout ? (
+          <div className="mx-5 mt-3" data-testid="partner-live-layout-handoff">
+            <PartnerStorefrontLayoutHandoffPanel
+              storefrontLayout={partnerStorefrontLayout}
+            />
+          </div>
+        ) : null}
 
         {guidance && tab === "products" ? (
           <div

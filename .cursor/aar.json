@@ -1,34 +1,77 @@
 {
   "phase_id": "storefront-experience-layout-selector",
   "base_ref": "HEAD",
-  "blast_radius": 14,
+  "blast_radius": 10,
   "counts": {
-    "files": 14,
-    "tracked": 11,
-    "untracked": 3,
-    "insertions": 0,
-    "deletions": 0
+    "files": 10,
+    "tracked": 10,
+    "untracked": 0,
+    "insertions": 309,
+    "deletions": 53
   },
   "files": [
-    { "status": "M", "path": ".cursor/phase.lock" },
-    { "status": "M", "path": ".cursor/aar.json" },
-    { "status": "M", "path": "BUILD_PLAN.md" },
-    { "status": "M", "path": "PROJECT_STATE.md" },
-    { "status": "M", "path": "docs/plans/PHASE_A6_STOREFRONT_LAYOUT_SELECTOR.md" },
-    { "status": "A", "path": "src/server/ecommerce/storefront-layout-policy.ts" },
-    { "status": "A", "path": "src/app/embed/admin/master-catalog/ecommerce/StorefrontLayoutPreview.tsx" },
-    { "status": "A", "path": "tests/storefront-experience-layout-selector.test.ts" },
-    { "status": "M", "path": "src/server/ecommerce/two-tab-portal.ts" },
-    { "status": "M", "path": "src/app/embed/admin/master-catalog/ecommerce/EcommerceCertificationPortal.tsx" },
-    { "status": "M", "path": "src/app/embed/admin/master-catalog/ecommerce/actions.ts" },
-    { "status": "M", "path": "src/server/ecommerce/woo-pull-feed.ts" },
-    { "status": "M", "path": "src/server/ecommerce/primeview-handoff-ssot.ts" },
-    { "status": "M", "path": "src/app/partner/primeview-handoff/PartnerHandoffClient.tsx" }
+    {
+      "status": "M",
+      "path": ".cursor/phase.lock",
+      "insertions": 3,
+      "deletions": 3
+    },
+    {
+      "status": "M",
+      "path": "BUILD_PLAN.md",
+      "insertions": 5,
+      "deletions": 3
+    },
+    {
+      "status": "M",
+      "path": "PROJECT_STATE.md",
+      "insertions": 1,
+      "deletions": 1
+    },
+    {
+      "status": "M",
+      "path": "docs/plans/PHASE_A6_STOREFRONT_LAYOUT_SELECTOR.md",
+      "insertions": 3,
+      "deletions": 1
+    },
+    {
+      "status": "M",
+      "path": "src/app/embed/admin/master-catalog/ecommerce/EcommerceCertificationPortal.tsx",
+      "insertions": 29,
+      "deletions": 0
+    },
+    {
+      "status": "M",
+      "path": "src/app/embed/admin/master-catalog/ecommerce/StorefrontLayoutPreview.tsx",
+      "insertions": 10,
+      "deletions": 1
+    },
+    {
+      "status": "M",
+      "path": "src/app/embed/admin/master-catalog/ecommerce/actions.ts",
+      "insertions": 19,
+      "deletions": 0
+    },
+    {
+      "status": "M",
+      "path": "src/app/partner/primeview-handoff/PartnerHandoffClient.tsx",
+      "insertions": 75,
+      "deletions": 41
+    },
+    {
+      "status": "M",
+      "path": "src/server/ecommerce/storefront-layout-policy.ts",
+      "insertions": 17,
+      "deletions": 2
+    },
+    {
+      "status": "M",
+      "path": "tests/storefront-experience-layout-selector.test.ts",
+      "insertions": 147,
+      "deletions": 1
+    }
   ],
-  "verification": {
-    "tsc": "exit 0",
-    "vitest_a6": "7 passed",
-    "qa_lifecycle": "exit 0"
-  },
-  "notes": "A6 Layout Preview certified. vendor_credentials storefront_layout_policy; no schema migration; no mode flips. Next: B1 binds Mia's layout. Operator: A5 v1.7.0 ZIP still on staging."
+  "untracked": [],
+  "file_list_sha256": "5d3191838dbf1df01d6d4369dcf5fcc9115aba6b679843b4cc6a07338e5f2324",
+  "notes": "A6 audit-gap cure re-certified. Live partner handoff renders all layout directives; guided Daybed Fly Table co-shows Dekton on Step 4; vitest 10 + tsc + qa:lifecycle + QCA CERTIFIED. No schema/mode flips. Next: B1 theme bind. Operator: A5 v1.7.0 ZIP still on staging."
 }
