@@ -321,7 +321,7 @@ export default function ExecutiveStackHealthStrip({
         data-testid="executive-stack-health-strip"
         data-collapsed-height="true"
         data-probing={loading ? "true" : "false"}
-        style={{ maxHeight: openLayer ? undefined : 90 }}
+        style={{ maxHeight: openLayer ? undefined : 120 }}
       >
         {layers.map((layer) => {
           const probe = probeStatusFromDetail(layer.detail);
@@ -431,24 +431,36 @@ export default function ExecutiveStackHealthStrip({
 
           {selectedLayer.actions?.length ? (
             <div className="mt-3 flex flex-wrap gap-1.5">
-              {selectedLayer.actions.map((a, idx) => (
-                <button
-                  key={a.id}
-                  type="button"
-                  data-testid={`stack-action-${selectedLayer.id}-${a.id}`}
-                  disabled={busy === `${selectedLayer.id}-${a.id}`}
-                  onClick={() => void runAction(selectedLayer.id, a.id)}
-                  className={
-                    idx === 0
-                      ? "rounded-md bg-slate-900 px-2.5 py-1 text-[10px] font-semibold uppercase text-white transition hover:bg-slate-800 disabled:opacity-50"
-                      : "rounded-md border border-slate-300 bg-white px-2.5 py-1 text-[10px] font-semibold uppercase text-slate-800 transition hover:bg-slate-50 disabled:opacity-50"
-                  }
-                >
-                  {busy === `${selectedLayer.id}-${a.id}`
-                    ? syncingLabel(a.id, busyLabel)
-                    : a.label}
-                </button>
-              ))}
+              {selectedLayer.actions.map((a, idx) => {
+                const isBusy = busy === `${selectedLayer.id}-${a.id}`;
+                const label = isBusy
+                  ? syncingLabel(a.id, a.label, busyLabel)
+                  : a.label;
+                return (
+                  <button
+                    key={a.id}
+                    type="button"
+                    data-testid={`stack-action-${selectedLayer.id}-${a.id}`}
+                    disabled={isBusy}
+                    title={a.label}
+                    aria-label={a.label}
+                    onClick={() => void runAction(selectedLayer.id, a.id)}
+                    className={
+                      idx === 0
+                        ? "inline-flex min-w-[4.5rem] items-center justify-center gap-1.5 rounded-md bg-slate-900 px-2.5 py-1 text-[10px] font-semibold normal-case tracking-normal text-white transition hover:bg-slate-800 disabled:opacity-50"
+                        : "inline-flex min-w-[4.5rem] items-center justify-center gap-1.5 rounded-md border border-slate-300 bg-white px-2.5 py-1 text-[10px] font-semibold normal-case tracking-normal text-slate-800 transition hover:bg-slate-50 disabled:opacity-50"
+                    }
+                  >
+                    {isBusy ? (
+                      <span
+                        className="inline-block h-2.5 w-2.5 shrink-0 animate-spin rounded-full border-2 border-current border-t-transparent"
+                        aria-hidden="true"
+                      />
+                    ) : null}
+                    {label}
+                  </button>
+                );
+              })}
             </div>
           ) : null}
 
@@ -462,12 +474,18 @@ export default function ExecutiveStackHealthStrip({
   );
 }
 
-function syncingLabel(actionId: string, busyLabel: string | null): string {
+/** Keep the action readable while busy — never replace the label with a bare "…". */
+function syncingLabel(
+  actionId: string,
+  actionLabel: string,
+  busyLabel: string | null,
+): string {
   if (
     (actionId === "katana_sync_now" || actionId === "katana_reset_bucket_sync") &&
     busyLabel
   ) {
     return busyLabel;
   }
-  return "…";
+  const base = actionLabel.trim() || "Working";
+  return base.endsWith("…") ? base : `${base}…`;
 }

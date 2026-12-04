@@ -2604,6 +2604,15 @@ export async function getWooConnectionBadge(opts?: { fast?: boolean }): Promise<
   httpStatus?: number;
   status?: "Healthy" | "Degraded" | "Action Required";
 }> {
+  // Match testWooConnection / Sync tab: portal-saved DB creds must hydrate before resolve.
+  try {
+    const { hydrateWooConnectionFromDb } = await import(
+      "@/server/woocommerce/woo-credentials-store"
+    );
+    await hydrateWooConnectionFromDb().catch(() => undefined);
+  } catch {
+    // soft — env defaults still apply
+  }
   const conn = resolveWooConnection();
   if (!conn.configured) {
     return {

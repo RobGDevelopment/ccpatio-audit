@@ -378,6 +378,9 @@ describe("Website Families / WooCommerce Sync feedback surfaces", () => {
     expect(src).toContain("woo-audit-key-status");
     expect(src).toContain("woo-audit-readiness-count");
     expect(src).toContain("plugin v1.6.0");
+    expect(src).toContain(
+      "${assets.length}/${ECOMMERCE_32_FINISH_COUNT} finishes",
+    );
     expect(src).toContain("FreightDimsCensusPanel");
     expect(src).toContain("needs_price");
     expect(src).toContain("unlinked_sku");
@@ -399,6 +402,7 @@ describe("Website Families / WooCommerce Sync feedback surfaces", () => {
     expect(drawer).toContain("Batch Undo");
     expect(drawer).toContain("activity-batch-undo-btn");
     expect(drawer).toContain("batchId");
+    expect(drawer).toContain("activity-hide-routine-noise");
     expect(route).toContain("undoPortalAuditBatch");
     expect(route).toContain("batchId");
   });

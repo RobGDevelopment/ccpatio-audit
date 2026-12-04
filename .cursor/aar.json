@@ -1,186 +1,20 @@
 {
-  "phase_id": "backoffice-yoy-proforma-hud",
-  "base_ref": "f546e0a548d4796eb566d8273b4c44f2bf3e8746",
-  "blast_radius": 25,
-  "counts": {
-    "files": 25,
-    "tracked": 7,
-    "untracked": 18,
-    "insertions": 98,
-    "deletions": 32
-  },
-  "files": [
-    {
-      "status": "??",
-      "path": "scripts/qa/qbo-proforma-readiness.ts",
-      "insertions": 0,
-      "deletions": 0
-    },
-    {
-      "status": "??",
-      "path": "src/app/api/backoffice/export/route.ts",
-      "insertions": 0,
-      "deletions": 0
-    },
-    {
-      "status": "??",
-      "path": "src/app/api/backoffice/proforma/route.ts",
-      "insertions": 0,
-      "deletions": 0
-    },
-    {
-      "status": "??",
-      "path": "src/app/backoffice/BackofficeHud.tsx",
-      "insertions": 0,
-      "deletions": 0
-    },
-    {
-      "status": "??",
-      "path": "src/app/backoffice/MfaGate.tsx",
-      "insertions": 0,
-      "deletions": 0
-    },
-    {
-      "status": "??",
-      "path": "src/app/backoffice/actions.ts",
-      "insertions": 0,
-      "deletions": 0
-    },
-    {
-      "status": "??",
-      "path": "src/app/backoffice/layout.tsx",
-      "insertions": 0,
-      "deletions": 0
-    },
-    {
-      "status": "??",
-      "path": "src/app/backoffice/page.tsx",
-      "insertions": 0,
-      "deletions": 0
-    },
-    {
-      "status": "??",
-      "path": "src/server/backoffice/access.ts",
-      "insertions": 0,
-      "deletions": 0
-    },
-    {
-      "status": "??",
-      "path": "src/server/backoffice/export.ts",
-      "insertions": 0,
-      "deletions": 0
-    },
-    {
-      "status": "??",
-      "path": "src/server/backoffice/hud-data.ts",
-      "insertions": 0,
-      "deletions": 0
-    },
-    {
-      "status": "??",
-      "path": "src/server/backoffice/proforma-engine.ts",
-      "insertions": 0,
-      "deletions": 0
-    },
-    {
-      "status": "??",
-      "path": "src/server/backoffice/readiness.ts",
-      "insertions": 0,
-      "deletions": 0
-    },
-    {
-      "status": "??",
-      "path": "src/server/backoffice/session.ts",
-      "insertions": 0,
-      "deletions": 0
-    },
-    {
-      "status": "??",
-      "path": "src/server/backoffice/types.ts",
-      "insertions": 0,
-      "deletions": 0
-    },
-    {
-      "status": "??",
-      "path": "src/server/integrations/qbo/reports.ts",
-      "insertions": 0,
-      "deletions": 0
-    },
-    {
-      "status": "??",
-      "path": "tests/backoffice-proforma.test.ts",
-      "insertions": 0,
-      "deletions": 0
-    },
-    {
-      "status": "??",
-      "path": "tests/backoffice-rbac-mfa.test.ts",
-      "insertions": 0,
-      "deletions": 0
-    },
-    {
-      "status": "M",
-      "path": ".cursor/phase.lock",
-      "insertions": 19,
-      "deletions": 16
-    },
-    {
-      "status": "M",
-      "path": "BUILD_PLAN.md",
-      "insertions": 14,
-      "deletions": 12
-    },
-    {
-      "status": "M",
-      "path": "PROJECT_STATE.md",
-      "insertions": 1,
-      "deletions": 1
-    },
-    {
-      "status": "M",
-      "path": "src/app/page.tsx",
-      "insertions": 3,
-      "deletions": 0
-    },
-    {
-      "status": "M",
-      "path": "src/components/ExecutiveLaunchpad.tsx",
-      "insertions": 15,
-      "deletions": 0
-    },
-    {
-      "status": "M",
-      "path": "src/proxy.ts",
-      "insertions": 43,
-      "deletions": 1
-    },
-    {
-      "status": "M",
-      "path": "supabase/config.toml",
-      "insertions": 3,
-      "deletions": 2
-    }
+  "phase_id": "sync-health-woo-finish-activity-ux",
+  "status": "CERTIFIED",
+  "qa_lifecycle_exit": 0,
+  "intent": "Sync & Health UX polish from operator punch list",
+  "delivered": [
+    "Woo key-status: URL-only vs Present vs unsaved form values; no mask placeholders when unconfigured",
+    "getWooConnectionBadge hydrates portal-saved DB creds before resolveWooConnection",
+    "Store audit readiness shows live assets.length/32 finishes with missing hint",
+    "Stack Health drawer keeps action labels while busy (spinner + label, not bare …)",
+    "Activity Log defaults to hiding routine woo_harvest_applied / catalog_hydrate_applied noise"
   ],
-  "untracked": [
-    "scripts/qa/qbo-proforma-readiness.ts",
-    "src/app/api/backoffice/export/route.ts",
-    "src/app/api/backoffice/proforma/route.ts",
-    "src/app/backoffice/BackofficeHud.tsx",
-    "src/app/backoffice/MfaGate.tsx",
-    "src/app/backoffice/actions.ts",
-    "src/app/backoffice/layout.tsx",
-    "src/app/backoffice/page.tsx",
-    "src/server/backoffice/access.ts",
-    "src/server/backoffice/export.ts",
-    "src/server/backoffice/hud-data.ts",
-    "src/server/backoffice/proforma-engine.ts",
-    "src/server/backoffice/readiness.ts",
-    "src/server/backoffice/session.ts",
-    "src/server/backoffice/types.ts",
-    "src/server/integrations/qbo/reports.ts",
-    "tests/backoffice-proforma.test.ts",
-    "tests/backoffice-rbac-mfa.test.ts"
+  "guardrails": [
+    "No ledger-mode / DOWNSTREAM_MUTATIONS flips",
+    "No drizzle-kit push / schema changes"
   ],
-  "file_list_sha256": "d173f10f1c2ff05a1fe364f8940efed9f197dd94dde80e9bd984355286885c8d",
-  "notes": ""
+  "target_tests_passed": 46,
+  "e2e_passed": 72,
+  "e2e_skipped": 25
 }

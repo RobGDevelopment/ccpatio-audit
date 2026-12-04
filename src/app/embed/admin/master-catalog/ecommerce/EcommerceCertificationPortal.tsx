@@ -3280,16 +3280,28 @@ export default function EcommerceCertificationPortal({
                   <dd
                     className="mt-1 text-xs font-medium text-slate-900"
                     data-testid="woo-audit-key-status"
+                    title={
+                      wooKeyInput.trim() || wooSecretInput.trim()
+                        ? "Form has unsaved key/secret — click Save & Connect before probing"
+                        : undefined
+                    }
                   >
-                    {wooConnConfig?.hasSecret || wooConnConfig?.maskedConsumerKey
-                      ? `Present · ${wooConnConfig.maskedConsumerKey ?? "ck_••••"}`
-                      : "Missing Consumer Key / Secret"}
+                    {!wooConnConfig
+                      ? "Checking keys…"
+                      : wooConnConfig.hasSecret || wooConnConfig.maskedConsumerKey
+                        ? `Present · ${wooConnConfig.maskedConsumerKey ?? "ck_••••"}`
+                        : wooConnConfig.baseUrl || wooUrlInput.trim()
+                          ? "URL only — keys missing (Save key + secret)"
+                          : "Missing Consumer Key / Secret"}
                     {" · "}
                     {wooProbe.state === "ok"
                       ? "Live OK"
                       : wooProbe.state === "probing"
                         ? "Probing…"
                         : "Action Required"}
+                    {wooKeyInput.trim() || wooSecretInput.trim()
+                      ? " · Unsaved form values"
+                      : null}
                   </dd>
                 </div>
                 <div>
@@ -3299,9 +3311,26 @@ export default function EcommerceCertificationPortal({
                   <dd
                     className="mt-1 text-xs font-medium text-slate-900"
                     data-testid="woo-audit-readiness-count"
+                    title={
+                      assets.length < ECOMMERCE_32_FINISH_COUNT
+                        ? `Active finish assets ${assets.length}/${ECOMMERCE_32_FINISH_COUNT}${
+                            archivedAssets.length
+                              ? ` · ${archivedAssets.length} archived`
+                              : ""
+                          }`
+                        : undefined
+                    }
                   >
-                    {ECOMMERCE_32_FINISH_COUNT}/{ECOMMERCE_32_FINISH_COUNT} finishes ·{" "}
-                    {purchasableSkuCount ?? listings.length} purchasable SKUs · plugin v1.6.0
+                    {assetsLoading && assets.length === 0
+                      ? `…/${ECOMMERCE_32_FINISH_COUNT} finishes`
+                      : `${assets.length}/${ECOMMERCE_32_FINISH_COUNT} finishes`}
+                    {assets.length > 0 &&
+                    assets.length < ECOMMERCE_32_FINISH_COUNT
+                      ? ` · ${ECOMMERCE_32_FINISH_COUNT - assets.length} missing`
+                      : ""}
+                    {" · "}
+                    {purchasableSkuCount ?? listings.length} purchasable SKUs ·{" "}
+                    plugin v1.6.0
                   </dd>
                 </div>
               </dl>
@@ -3964,7 +3993,12 @@ export default function EcommerceCertificationPortal({
                     type="text"
                     value={wooKeyInput}
                     onChange={(e) => setWooKeyInput(e.target.value)}
-                    placeholder={wooConnConfig?.maskedConsumerKey || "ck_..."}
+                    placeholder={
+                      wooConnConfig?.source !== "unconfigured" &&
+                      wooConnConfig?.maskedConsumerKey
+                        ? wooConnConfig.maskedConsumerKey
+                        : "ck_..."
+                    }
                     data-testid="woo-connect-key"
                     autoComplete="off"
                     className={`mt-1 block w-full rounded-lg px-2.5 py-2 font-mono text-xs ${FINISH_INPUT}`}
@@ -3976,7 +4010,12 @@ export default function EcommerceCertificationPortal({
                     type="password"
                     value={wooSecretInput}
                     onChange={(e) => setWooSecretInput(e.target.value)}
-                    placeholder={wooConnConfig?.hasSecret ? "cs_••••••••••••" : "cs_..."}
+                    placeholder={
+                      wooConnConfig?.source !== "unconfigured" &&
+                      wooConnConfig?.hasSecret
+                        ? "cs_••••••••••••"
+                        : "cs_..."
+                    }
                     data-testid="woo-connect-secret"
                     autoComplete="new-password"
                     className={`mt-1 block w-full rounded-lg px-2.5 py-2 font-mono text-xs ${FINISH_INPUT}`}

@@ -60,8 +60,26 @@ const ACTION_TYPES = [
   { value: "finish_promoted", label: "Finish Promoted" },
   { value: "media_uploaded", label: "Media Uploaded" },
   { value: "woo_harvest_applied", label: "Woo Harvest" },
+  { value: "catalog_hydrate_applied", label: "Catalog Hydrate" },
   { value: "audit_undo_executed", label: "Undo Executed" },
 ];
+
+/** Per-SKU harvest/hydrate noise that drowns out real errors in the Activity Log. */
+const ROUTINE_NOISE_ACTION_TYPES = new Set([
+  "woo_harvest_applied",
+  "catalog_hydrate_applied",
+]);
+
+const ROUTINE_NOISE_SUMMARY =
+  /^(Harvested|Hydrated)\s+(slug|hero image)\b/i;
+
+export function isRoutineActivityNoise(entry: {
+  actionType: string;
+  summary: string;
+}): boolean {
+  if (ROUTINE_NOISE_ACTION_TYPES.has(entry.actionType)) return true;
+  return ROUTINE_NOISE_SUMMARY.test(entry.summary.trim());
+}
 
 export default function ActivityUndoDrawer({ open, onClose, onToast }: Props) {
   const { embedFetch } = useEmbedSession();
@@ -69,6 +87,7 @@ export default function ActivityUndoDrawer({ open, onClose, onToast }: Props) {
   const [loading, setLoading] = useState(false);
   const [actorFilter, setActorFilter] = useState("all");
   const [actionFilter, setActionFilter] = useState("all");
+  const [hideRoutineNoise, setHideRoutineNoise] = useState(true);
   const [skuSearch, setSkuSearch] = useState("");
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [undoConfirmId, setUndoConfirmId] = useState<string | null>(null);
@@ -166,6 +185,16 @@ export default function ActivityUndoDrawer({ open, onClose, onToast }: Props) {
     ).length;
   }, [entries, undoConfirmBatchId]);
 
+  const visibleEntries = useMemo(() => {
+    if (!hideRoutineNoise) return entries;
+    return entries.filter((e) => !isRoutineActivityNoise(e));
+  }, [entries, hideRoutineNoise]);
+
+  const hiddenRoutineCount = useMemo(() => {
+    if (!hideRoutineNoise) return 0;
+    return entries.length - visibleEntries.length;
+  }, [entries.length, hideRoutineNoise, visibleEntries.length]);
+
   if (!open) return null;
 
   return (
@@ -228,6 +257,23 @@ export default function ActivityUndoDrawer({ open, onClose, onToast }: Props) {
               className="h-8 w-full rounded-lg border border-slate-300 bg-white pl-8 pr-3 text-xs text-slate-700 placeholder:text-slate-400"
             />
           </div>
+          <label
+            className="flex items-center gap-2 text-[11px] text-slate-700"
+            data-testid="activity-hide-routine-noise"
+          >
+            <input
+              type="checkbox"
+              checked={hideRoutineNoise}
+              onChange={(e) => setHideRoutineNoise(e.target.checked)}
+              className="rounded border-slate-300"
+            />
+            Hide routine harvest / hydrate noise
+            {hiddenRoutineCount > 0 ? (
+              <span className="font-semibold text-slate-500">
+                ({hiddenRoutineCount} hidden)
+              </span>
+            ) : null}
+          </label>
         </div>
 
         {/* List */}
@@ -236,13 +282,15 @@ export default function ActivityUndoDrawer({ open, onClose, onToast }: Props) {
             <div className="flex items-center justify-center gap-2 py-12 text-xs text-slate-400">
               <Loader2 className="h-4 w-4 animate-spin" /> Loading…
             </div>
-          ) : entries.length === 0 ? (
+          ) : visibleEntries.length === 0 ? (
             <p className="py-12 text-center text-xs text-slate-400">
-              No audit entries match.
+              {entries.length > 0 && hideRoutineNoise
+                ? "Only routine harvest/hydrate entries match — uncheck the filter to show them."
+                : "No audit entries match."}
             </p>
           ) : (
             <ul className="divide-y divide-slate-100">
-              {entries.map((entry) => {
+              {visibleEntries.map((entry) => {
                 const expanded = expandedId === entry.id;
                 const diffFields = Object.keys(entry.beforeState).length > 0;
                 return (

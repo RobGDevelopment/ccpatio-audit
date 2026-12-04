@@ -315,7 +315,7 @@ describe("Woo HTML strip + FedEx Amber dims-only", () => {
       "utf8",
     );
     expect(portal).toContain('actionId === "fedex_view_missing_dims"');
-    expect(portal).toContain('setTab("products")');
+    expect(portal).toContain('goWorkspaceTab("catalog", "products")');
     expect(portal).toContain('setReadinessFilter("missing_dims")');
 
     const strip = readFileSync(
@@ -326,8 +326,9 @@ describe("Woo HTML strip + FedEx Amber dims-only", () => {
       "utf8",
     );
     expect(strip).toContain("<details");
-    expect(strip).toContain("Raw diagnostic");
+    expect(strip).toContain("Technical Details");
     expect(strip).toContain("layer_recheck");
+    expect(strip).toContain("syncingLabel(a.id, a.label, busyLabel)");
     expect(strip).toContain(
       'Healthy: "bg-emerald-50 text-emerald-900 border border-emerald-300"',
     );
