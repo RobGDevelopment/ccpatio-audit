@@ -1,27 +1,19 @@
 {
-  "phase_id": "hub-woo-smart-guidance-subtitle-sync",
-  "intent": "Plain-English Smart Guidance on Hub vs Woo comparison sections (recommended choice, why, consequence, visible disabled-button reasons) + clearer Product Subtitle / Size Line field in Hub drawer mapped Hub→Woo via _ccpatio_subheader_text and Elementor under-title price line.",
+  "phase_id": "buyer-options-parity-matrix",
+  "intent": "Phase A0 read-only parity audit: cross-reference all 27 Online Products from the WebsiteAudit buyer-options report (including Brooklyn Transitional Double Chaise and Ocean Single Chaise Lounge) against Hub launch_phase=phase_1 family keys, classify every row into the 6 discrepancy classes with Track A/B owners, and lock a deterministic Vitest fixture. Zero Woo writes, zero DB mutations, zero runtime app code edits.",
   "mode": "edit",
-  "base_ref": "b01d437",
+  "base_ref": "HEAD",
   "override_blast_cap": true,
-  "expected_blast_radius": 12,
-  "target_test": "npx vitest run tests/hub-woo-smart-guidance-subtitle-sync.test.ts tests/optional-subheader-and-remove-qdr-cor.test.ts tests/woo-hub-full-field-matrix.test.ts",
+  "expected_blast_radius": 4,
+  "target_test": "npx vitest run tests/buyer-options-parity-matrix.test.ts && npx tsc --noEmit",
   "allowed_files": [
     ".cursor/phase.lock",
     ".cursor/aar.json",
     "BUILD_PLAN.md",
     "PROJECT_STATE.md",
-    "src/server/ecommerce/hub-woo-smart-guidance.ts",
-    "src/server/ecommerce/woo-row-discrepancy.ts",
-    "src/server/woocommerce/woo-catalog-sync.ts",
-    "src/server/shipping/woo-shipping-plugin-zip.ts",
-    "src/app/embed/admin/master-catalog/ecommerce/Phase1PortalViews.tsx",
-    "src/app/embed/admin/master-catalog/ecommerce/PortalProductDrawer.tsx",
-    "src/app/embed/admin/master-catalog/actions.ts",
-    "tests/hub-woo-smart-guidance-subtitle-sync.test.ts",
-    "tests/optional-subheader-and-remove-qdr-cor.test.ts",
-    "tmp/"
+    "docs/WebsiteAudit/cc_patio_e_commerce_site_buyer_options_report.md",
+    "tests/buyer-options-parity-matrix.test.ts"
   ],
-  "status": "certified",
-  "notes": "CERTIFIED: Hub vs Woo plain-English Smart Guidance + Product Subtitle/Size Line Hub→Woo (_ccpatio_subheader_text + Elementor under-title price line). qa:lifecycle EXIT:0. QCA CERTIFIED. No ledger-mode flips, no schema/drizzle-kit push. Migration 0073 column reused. /backoffice QBO read-only + rjg.cal@gmail.com AAL2 intact."
+  "status": "complete",
+  "notes": "Phase A0 certified. tests/buyer-options-parity-matrix.test.ts locks all 27 Online Products + 6 discrepancy classes with Track A/B owners. Zero Woo/DB/runtime mutations. tsc + vitest exit 0. qa:lifecycle skipped (read-only gate). Next lock: singleton-axis-prune-and-repull (A1)."
 }
