@@ -287,6 +287,12 @@ export type HubParentInput = {
   /** Meta keys already on the Woo product that we must never overwrite. */
   existingMeta?: Array<{ key: string; value: unknown }>;
   existingImages?: Array<{ id?: number; src?: string }>;
+  /**
+   * Optional explicit WooCommerce category assignments.
+   * Ignored unless `overrideCategories: true` is explicitly passed AND non-empty,
+   * so existing website featured/catalog category assignments are never wiped.
+   */
+  categories?: Array<{ id?: number; name?: string }> | null;
 };
 
 /** Non-empty string only — empty/null must be omitted so PUT never wipes staged WP 3D URLs. */
@@ -462,6 +468,13 @@ export type BuildSurgicalWooPayloadOptions = {
    * Set true only when creating a brand-new product or an explicit copy push.
    */
   includeCopy?: boolean;
+  /**
+   * When false (default), omit `categories` so WooCommerce keeps existing
+   * website category assignments (featured pages and main catalog pages).
+   * Only set true when an operator explicitly overrides categories AND
+   * non-empty valid category entries are supplied.
+   */
+  overrideCategories?: boolean;
 };
 
 /**
@@ -719,9 +732,26 @@ export function buildSurgicalWooPayload(
     attributes,
     meta_data,
   };
-  // NEVER push categories — blank/unpopulated Hub category lists must not wipe
-  // valid WooCommerce category assignments managed by PrimeView / WP.
-  // (categories key intentionally omitted from surgical payload.)
+  // Protect existing WooCommerce category assignments (featured pages & main catalog pages):
+  // omit `categories` by default (Use Website / no explicit override), and never emit an
+  // empty `categories: []` array that would wipe existing website categories.
+  const explicitCategories =
+    options.overrideCategories === true && Array.isArray(parent.categories)
+      ? parent.categories
+          .map((cat) => {
+            if (typeof cat?.id === "number" && Number.isFinite(cat.id) && cat.id > 0) {
+              return { id: Math.floor(cat.id) };
+            }
+            if (typeof cat?.name === "string" && cat.name.trim().length > 0) {
+              return { name: cat.name.trim() };
+            }
+            return null;
+          })
+          .filter((cat): cat is { id: number } | { name: string } => cat !== null)
+      : [];
+  if (explicitCategories.length > 0) {
+    product.categories = explicitCategories;
+  }
   if (includeCopy) {
     product.short_description = parent.shortDescription ?? "";
     product.description = parent.description ?? "";
@@ -859,6 +889,7 @@ export function buildSurgicalWooPayload(
       .filter((m) => typeof m.key === "string" && isProtectedMetaKey(m.key))
       .map((m) => m.key),
     imagesOmitted: !shouldWriteImages,
+    categoriesOmitted: !("categories" in product),
   };
 
   return {
@@ -1369,7 +1400,12 @@ export async function clearConflictingSimpleFinSku(
  */
 export async function pushParentToWoo(
   parent: HubParentInput,
-  options?: { dryRun?: boolean; includeCopy?: boolean; units?: WooStoreUnits },
+  options?: {
+    dryRun?: boolean;
+    includeCopy?: boolean;
+    overrideCategories?: boolean;
+    units?: WooStoreUnits;
+  },
 ): Promise<{
   dryRun: boolean;
   productId: string | null;
@@ -1500,7 +1536,10 @@ export async function pushParentToWoo(
       parent.existingVariationIdsBySku = varMap;
     }
   }
-  const built = buildSurgicalWooPayload(parent, units, { includeCopy });
+  const built = buildSurgicalWooPayload(parent, units, {
+    includeCopy,
+    overrideCategories: options?.overrideCategories === true,
+  });
 
   if (options?.dryRun || !resolveWooConnection().configured) {
     return {

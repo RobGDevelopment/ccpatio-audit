@@ -3185,7 +3185,11 @@ export async function dryRunWooPushForSku(
     dryRun: true,
   });
   if (!built.ok) return built;
-  const result = await pushParentToWoo(built.parent, { dryRun: true, includeCopy: false });
+  const result = await pushParentToWoo(built.parent, {
+    dryRun: true,
+    includeCopy: false,
+    overrideCategories: false,
+  });
   return {
     ok: true as const,
     ...result,
@@ -3198,6 +3202,7 @@ export async function dryRunWooPushForSku(
 export async function pushSkuToWoo(
   globalSku: string,
   embedToken?: string | null,
+  options?: { preserveWebsiteCategories?: boolean },
 ) {
   const session = await resolvePortalSession(embedToken);
   if (!session) return { ok: false as const, error: "Unauthorized embed session." };
@@ -3209,7 +3214,11 @@ export async function pushSkuToWoo(
   });
   if (!built.ok) return built;
   try {
-    const result = await pushParentToWoo(built.parent, { dryRun: false, includeCopy: false });
+    const result = await pushParentToWoo(built.parent, {
+      dryRun: false,
+      includeCopy: false,
+      overrideCategories: options?.preserveWebsiteCategories === false,
+    });
     const updated = await writebackWooProductIds({
       childSkus: built.childSkus,
       productId: result.productId,

@@ -1,12 +1,12 @@
 {
-  "phase_id": "hub-woo-modal-readability-and-sync-feedback",
+  "phase_id": "hub-woo-protect-website-categories-default",
   "follow_on": "none",
   "verdict": "PASS_LOCAL",
   "completed_at": "2026-12-04",
   "what_changed": [
-    "Hub vs Woo modal adds Differences only vs All items toggle, compact collapsible matching rows, calm non-blue guidance disclosures, and unclipped sans-serif prose",
-    "Website Extra Fields (read-only) replaces raw acf_3d_model_glb_url / acf_3d_model_usdz_url keys, raw storage URLs, and .glb/.usdz extensions with plain-English labels",
-    "Apply Choices & Sync This Item renders a clear confirmation/error banner (inside modal + dismissible row strip) stating applied/kept fields and live vs logged delivery"
+    "Website Categories & Options defaults to Use Website (accept_woo) in computeWooHubRowDiffs, Phase1PortalViews modal, and resolveAndSyncHubWooRowAction",
+    "Plain-English Smart Guidance and visible warning banner explain that overwriting website categories can hide products from featured pages and main catalog pages; bulk Use Hub (all) preserves Use Website on Website Categories & Options and explicit Use Hub triggers a confirmation warning",
+    "WooCommerce push/sync path (pushSkuToWoo -> pushParentToWoo -> buildSurgicalWooPayload) omits categories by default (Use Website / no explicit override) and never emits an empty categories array even on explicit override"
   ],
   "unchanged": [
     "DOWNSTREAM_MUTATIONS / *_LEDGER_MODE / GHL_FACTORY_ORDERS",
@@ -16,7 +16,7 @@
   ],
   "commands": {
     "tsc": "npx tsc --noEmit -> exit 0",
-    "vitest_targeted": "5 files / 60 passed",
-    "qa_lifecycle": "pending final run"
+    "vitest_targeted": "8 files / 113 passed + 5 Woo sync/guard files / 84 passed",
+    "qa_lifecycle": "npm run qa:lifecycle -> exit 0"
   }
 }

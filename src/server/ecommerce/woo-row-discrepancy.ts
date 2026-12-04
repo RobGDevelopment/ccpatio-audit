@@ -629,20 +629,23 @@ export function computeWooHubRowDiffs(input: {
       (skipReason === "portal_owned" && !fillEmptyBackfill) ||
       (portalOwned && !fillEmptyBackfill);
     // Price: Accept Woo is offered but never the default (Hub SSOT).
+    // Website Categories & Options: defaults to Use Website ("accept_woo") so
+    // featured pages and main catalog pages stay intact unless explicitly changed.
     // Variations: Accept Woo allowed when Woo has extras/changes (dims may remint later).
     // SKU: never Accept Woo (immutable identity).
     // Child slug: never Accept Woo / never push onto shared parent address.
     // Other fields: Accept only when Woo has a differing value and field is not owned/locked.
     // Dimensions: Use Woo only when Hub dims are empty (never clobber Hub build SSOT).
+    const categoryField = c.field === "category_attributes";
     const informationalOnly =
       c.field === "stock_status" ||
-      c.field === "category_attributes" ||
       c.field === "acf_meta_summary" ||
       slugGuard.blocked;
     const dimsFillEmptyOnly =
       c.field === "dimensions_summary" && !fillEmptyBackfill;
-    const canAccept =
-      skuField || informationalOnly || dimsFillEmptyOnly || slugGuard.blocked
+    const canAccept = categoryField
+      ? true
+      : skuField || informationalOnly || dimsFillEmptyOnly || slugGuard.blocked
         ? false
         : priceField
           ? c.wooValue != null
@@ -670,8 +673,8 @@ export function computeWooHubRowDiffs(input: {
       hubValue,
       wooValue,
       differs,
-      defaultChoice: "keep_hub" as const,
-      ssotProtected: variationField ? false : ssotProtected,
+      defaultChoice: (categoryField ? "accept_woo" : "keep_hub") as WooFieldChoice,
+      ssotProtected: variationField || categoryField ? false : ssotProtected,
       acceptAllowed: canAccept,
     };
   });

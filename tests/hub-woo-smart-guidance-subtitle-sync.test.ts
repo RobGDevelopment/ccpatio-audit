@@ -21,10 +21,10 @@ function read(rel: string) {
 
 describe("hub-woo-smart-guidance-subtitle-sync", () => {
   describe("plain-English Smart Guidance", () => {
-    it("covers every comparison field with Hub recommended and no forbidden jargon", () => {
+    it("covers every comparison field with recommended defaults and no forbidden jargon", () => {
       const fields = WOO_HUB_COMPARISON_FIELD_SPECS.map((spec) => ({
         field: spec.field,
-        acceptAllowed: false,
+        acceptAllowed: spec.field === "category_attributes",
         ssotProtected: spec.ssot,
         differs: true,
         hubValue: "Hub value",
@@ -34,11 +34,19 @@ describe("hub-woo-smart-guidance-subtitle-sync", () => {
       expect(guidance).toHaveLength(WOO_HUB_COMPARISON_FIELD_SPECS.length);
 
       for (const g of guidance) {
-        expect(g.recommended).toBe("hub");
-        expect(g.recommendedBadge).toBe("Recommended: Hub");
+        if (g.field === "category_attributes") {
+          expect(g.recommended).toBe("woo");
+          expect(g.recommendedBadge).toBe("Recommended: Website");
+          expect(g.useWooDisabledReason).toBeNull();
+          expect(g.warningBanner).toMatch(/featured pages/i);
+          expect(g.warningBanner).toMatch(/main catalog pages/i);
+        } else {
+          expect(g.recommended).toBe("hub");
+          expect(g.recommendedBadge).toBe("Recommended: Hub");
+          expect(g.useWooDisabledReason).toBeTruthy();
+        }
         expect(g.whyRecommended.length).toBeGreaterThan(20);
         expect(g.otherOptionConsequence.length).toBeGreaterThan(20);
-        expect(g.useWooDisabledReason).toBeTruthy();
         assertGuidancePlainEnglish(g);
       }
     });

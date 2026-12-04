@@ -615,6 +615,7 @@ export async function resolveAndSyncHubWooRowAction(input: {
       pushed: boolean;
       dryRun?: boolean;
       liveWriteActive?: boolean;
+      preservedWebsiteCategories?: boolean;
       pushError?: string;
     }
   | { ok: false; error: string }
@@ -658,9 +659,8 @@ export async function resolveAndSyncHubWooRowAction(input: {
     const { stagingPushGuardrailMessage } = await import(
       "@/server/ecommerce/portal-readiness"
     );
-    const { blockChildSlugSyncChoice } = await import(
-      "@/server/ecommerce/hub-woo-child-variation-pure"
-    );
+    const { blockChildSlugSyncChoice, resolveCategorySyncProtection } =
+      await import("@/server/ecommerce/hub-woo-child-variation-pure");
     const discrepancy = computeWooHubRowDiffs({
       hub,
       woo,
@@ -674,6 +674,9 @@ export async function resolveAndSyncHubWooRowAction(input: {
 
     // Hard guard: child -LS/-RS / size rows can never Accept Woo (or keep-hub push)
     // a Website Address Name onto the shared parent product listing.
+    // Category protection: Website Categories & Options defaults to Use Website
+    // ("accept_woo") so existing featured/catalog page assignments are preserved
+    // unless the operator explicitly chooses Use Hub ("keep_hub").
     const safeChoices: Partial<
       Record<
         import("@/server/ecommerce/woo-row-discrepancy").WooHubDiffField,
@@ -688,6 +691,10 @@ export async function resolveAndSyncHubWooRowAction(input: {
     if (slugBlock.blocked) {
       safeChoices.slug = "keep_hub";
     }
+    const categoryProtection = resolveCategorySyncProtection(
+      safeChoices.category_attributes,
+    );
+    safeChoices.category_attributes = categoryProtection.effectiveChoice;
 
     const applied = await applyWooHubFieldChoices({
       hub,
@@ -696,7 +703,9 @@ export async function resolveAndSyncHubWooRowAction(input: {
       actor,
     });
 
-    const pushed = await pushSkuToWoo(globalSku, input.embedToken);
+    const pushed = await pushSkuToWoo(globalSku, input.embedToken, {
+      preserveWebsiteCategories: categoryProtection.preserveWebsiteCategories,
+    });
     try {
       await writePortalAuditEntry({
         actor,
@@ -705,14 +714,16 @@ export async function resolveAndSyncHubWooRowAction(input: {
         entityId: hub.id,
         entitySku: globalSku,
         summary: pushed.ok
-          ? `Sync This Item pushed ${globalSku} to Woo (applied: ${applied.applied.map((a) => a.field).join(", ") || "keep_hub"})`
+          ? `Sync This Item pushed ${globalSku} to Woo (applied: ${applied.applied.map((a) => a.field).join(", ") || "keep_hub"}; website categories: ${categoryProtection.preserveWebsiteCategories ? "preserved" : "explicit_override"})`
           : `Sync This Item push failed for ${globalSku}: ${"error" in pushed ? pushed.error : "unknown"}`,
         beforeState: {
-          fieldChoices: input.fieldChoices ?? {},
+          fieldChoices: safeChoices,
+          preserveWebsiteCategories: categoryProtection.preserveWebsiteCategories,
           applied: applied.applied,
         },
         afterState: {
           pushOk: pushed.ok,
+          preserveWebsiteCategories: categoryProtection.preserveWebsiteCategories,
           ...(pushed.ok
             ? { productId: "productId" in pushed ? pushed.productId : null }
             : { error: "error" in pushed ? pushed.error : null }),
@@ -733,6 +744,7 @@ export async function resolveAndSyncHubWooRowAction(input: {
         pushed: false,
         dryRun: false,
         liveWriteActive: discrepancy.liveWriteActive,
+        preservedWebsiteCategories: categoryProtection.preserveWebsiteCategories,
         pushError: pushed.error,
       };
     }
@@ -743,6 +755,7 @@ export async function resolveAndSyncHubWooRowAction(input: {
       pushed: true,
       dryRun: "dryRun" in pushed ? Boolean(pushed.dryRun) : false,
       liveWriteActive: discrepancy.liveWriteActive,
+      preservedWebsiteCategories: categoryProtection.preserveWebsiteCategories,
     };
   } catch (error: unknown) {
     return {

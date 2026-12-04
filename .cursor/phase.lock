@@ -1,22 +1,26 @@
 {
-  "phase_id": "hub-woo-modal-readability-and-sync-feedback",
-  "intent": "Polish Hub vs Woo modal readability (Differences only vs All items filter, compact collapsible matching rows, remove repetitive blue boxes and clipped text), replace raw acf_3d_model_glb_url / acf_3d_model_usdz_url keys in Website Extra Fields with plain English, and add clear post-sync confirmation/error feedback. No schema/ledger/mode flips; do not touch dirty MTO/Clover/QBO ledger WIP.",
+  "phase_id": "hub-woo-protect-website-categories-default",
+  "intent": "Default Website Categories & Options to Use Website in Hub vs Woo modal and item/row sync handler, warn that overwriting website categories can hide products from featured and main catalog pages, and protect WooCommerce category assignments during push/sync unless explicitly overridden. No schema/ledger/mode flips; do not touch dirty MTO/Clover/QBO ledger WIP.",
   "mode": "edit",
   "base_ref": "HEAD",
   "override_blast_cap": true,
-  "expected_blast_radius": 10,
-  "target_test": "npx tsc --noEmit && npx vitest run tests/hub-woo-child-slug-and-ar-display.test.ts tests/hub-woo-buyer-options-and-accordions.test.ts tests/hub-woo-smart-guidance-subtitle-sync.test.ts tests/embed-copy-guard.test.ts tests/woo-hub-full-field-matrix.test.ts && npm run qa:lifecycle",
+  "expected_blast_radius": 13,
+  "target_test": "npx tsc --noEmit && npx vitest run tests/hub-woo-protect-website-categories.test.ts tests/hub-woo-smart-guidance-subtitle-sync.test.ts tests/hub-woo-buyer-options-and-accordions.test.ts tests/hub-woo-child-slug-and-ar-display.test.ts tests/woo-hub-full-field-matrix.test.ts tests/woo-hub-parity-hardening.test.ts tests/catalog-row-woo-diff-and-addon-editor.test.ts tests/embed-copy-guard.test.ts && npm run qa:lifecycle",
   "allowed_files": [
     ".cursor/phase.lock",
     ".cursor/aar.json",
     "PROJECT_STATE.md",
     "src/server/ecommerce/hub-woo-child-variation-pure.ts",
-    "src/server/ecommerce/hub-woo-buyer-options-and-accordions-pure.ts",
-    "src/app/embed/admin/master-catalog/ecommerce/actions.ts",
+    "src/server/ecommerce/hub-woo-smart-guidance.ts",
+    "src/server/ecommerce/woo-row-discrepancy.ts",
+    "src/server/woocommerce/woo-catalog-sync.ts",
     "src/app/embed/admin/master-catalog/ecommerce/Phase1PortalViews.tsx",
-    "tests/hub-woo-child-slug-and-ar-display.test.ts",
-    "tests/hub-woo-buyer-options-and-accordions.test.ts"
+    "src/app/embed/admin/master-catalog/ecommerce/actions.ts",
+    "src/app/embed/admin/master-catalog/actions.ts",
+    "tests/hub-woo-protect-website-categories.test.ts",
+    "tests/hub-woo-smart-guidance-subtitle-sync.test.ts",
+    "tests/woo-hub-parity-hardening.test.ts"
   ],
   "status": "complete_local",
-  "notes": "PASS_LOCAL 2026-12-04: Hub vs Woo readability (Differences only vs All items filter, compact collapsible matching rows, calm guidance, unclipped text), plain-English Website Extra Fields (no acf_3d_model_glb_url / .glb / .usdz), and post-sync confirmation/error banner. No schema/ledger/mode flips."
+  "notes": "PASS_LOCAL 2026-12-04: Website Categories & Options defaults to Use Website in Hub vs Woo modal & row sync handler, displays plain-English warning about hiding products from featured and main catalog pages, shields categories from Use Hub (all) bulk select, and omits WooCommerce categories during push/sync unless explicitly overridden with non-empty categories. No schema/ledger/mode flips."
 }

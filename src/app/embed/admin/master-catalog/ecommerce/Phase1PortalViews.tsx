@@ -41,6 +41,8 @@ import {
   buildHubWooSyncFeedback,
   formatHubWooExtraFieldsDisplay,
   formatHubWooMediaFileDisplay,
+  hubWooLiveSyncConfirmMessage,
+  resolveCategorySyncProtection,
   type HubWooSyncFeedback,
 } from "@/server/ecommerce/hub-woo-child-variation-pure";
 import { uploadEmbedAsset } from "./SwatchesFinishesDrawer";
@@ -208,8 +210,17 @@ export function HubWooRowSyncControls({
   const closeModal = useCallback(() => setOpen(false), []);
 
   const runSync = useCallback(async () => {
+    const categoryProtection = resolveCategorySyncProtection(
+      choices.category_attributes,
+    );
     const confirmMsg =
-      discrepancy?.liveSyncConfirmMessage ??
+      hubWooLiveSyncConfirmMessage({
+        globalSku,
+        isChildVariation: discrepancy?.isChildVariation ?? false,
+        parentAnchorSku: discrepancy?.parentAnchorSku ?? null,
+        liveWrite: discrepancy?.liveWriteActive ?? false,
+        overrideWebsiteCategories: categoryProtection.overrideCategories,
+      }) ??
       (discrepancy?.slugOwnedByParent
         ? `This is a child size / orientation row. The shared website address name stays with ${discrepancy.parentAnchorSku ?? "the parent product"} and will not be overwritten. Continue syncing ${globalSku}?`
         : null);
@@ -218,8 +229,10 @@ export function HubWooRowSyncControls({
       if (!ok) return;
     }
     // Child rows: force Website Address Name to stay with the parent (never push override).
+    // Website Categories & Options: default to Use Website ("accept_woo") unless explicitly changed.
     const safeChoices: Partial<Record<WooHubDiffField, WooFieldChoice>> = {
       ...choices,
+      category_attributes: categoryProtection.effectiveChoice,
     };
     if (discrepancy?.slugOwnedByParent) {
       safeChoices.slug = "keep_hub";
@@ -255,6 +268,9 @@ export function HubWooRowSyncControls({
       pushed: res.pushed,
       dryRun: res.dryRun,
       liveWriteActive: res.liveWriteActive ?? discrepancy?.liveWriteActive,
+      preservedWebsiteCategories:
+        res.preservedWebsiteCategories ??
+        categoryProtection.preserveWebsiteCategories,
       pushError: res.pushError ?? null,
     });
     setSyncFeedback(feedback);
@@ -282,6 +298,8 @@ export function HubWooRowSyncControls({
         (WOO_HUB_TEXT_BACKFILL_FIELDS.has(f.field) &&
           (f.hubValue != null || f.wooValue != null)) ||
         (f.field === "dimensions_summary" &&
+          (f.hubValue != null || f.wooValue != null)) ||
+        (f.field === "category_attributes" &&
           (f.hubValue != null || f.wooValue != null)) ||
         (f.field === "acf_meta_summary" && f.wooValue != null) ||
         ((f.field === "model_3d_glb_url" || f.field === "model_3d_usdz_url") &&
@@ -316,7 +334,15 @@ export function HubWooRowSyncControls({
       if (!discrepancy) return;
       const next: Partial<Record<WooHubDiffField, WooFieldChoice>> = { ...choices };
       for (const f of discrepancy.fields) {
-        if (!f.differs && f.field !== "aluminum_msrp") continue;
+        if (!f.differs && f.field !== "aluminum_msrp" && f.field !== "category_attributes") {
+          continue;
+        }
+        // Keep Website Categories & Options on Use Website during bulk "Use Hub (all)"
+        // so operators must explicitly choose to overwrite website categories.
+        if (choice === "keep_hub" && f.field === "category_attributes") {
+          next[f.field] = "accept_woo";
+          continue;
+        }
         if (choice === "accept_woo" && !f.acceptAllowed) {
           next[f.field] = "keep_hub";
           continue;
@@ -462,7 +488,7 @@ export function HubWooRowSyncControls({
                 </div>
                 <p className="mt-1 text-[12px] text-slate-600">
                   {diffCount > 0
-                    ? `${diffCount} item${diffCount === 1 ? "" : "s"} out of sync · ${matchingFields.length} matching. Price always defaults to Use Hub.`
+                    ? `${diffCount} item${diffCount === 1 ? "" : "s"} out of sync · ${matchingFields.length} matching. Price defaults to Use Hub. Website Categories & Options defaults to Use Website so featured and catalog pages stay intact.`
                     : `All ${visibleFields.length} items match between Hub and the website.`}
                 </p>
               </div>
@@ -602,7 +628,7 @@ export function HubWooRowSyncControls({
 
                   <ul className="space-y-2">
                     {displayedFields.map((f) => {
-                      const choice = choices[f.field] ?? "keep_hub";
+                      const choice = choices[f.field] ?? f.defaultChoice;
                       const fieldSync = fieldSyncPresentation(f.differs);
                       const imageField = isImageDiffField(f.field);
                       const codeField = isCodeLikeDiffField(f.field);
@@ -615,7 +641,13 @@ export function HubWooRowSyncControls({
                         wooValue: f.wooValue,
                       });
                       const showChoices =
-                        f.differs || f.field === "aluminum_msrp";
+                        f.differs ||
+                        f.field === "aluminum_msrp" ||
+                        f.field === "category_attributes";
+                      const recommendBadgeClass =
+                        guidance.recommended === "woo"
+                          ? "border-indigo-200 bg-indigo-50 text-indigo-900"
+                          : "border-emerald-200 bg-emerald-50 text-emerald-900";
                       const hubDisplay = formatDiffValueFull(
                         f.hubValue,
                         f.field,
@@ -671,7 +703,7 @@ export function HubWooRowSyncControls({
                                   <span
                                     data-testid={`hub-woo-recommend-${globalSku}-${f.field}`}
                                     data-recommended={guidance.recommended}
-                                    className="rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-900"
+                                    className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${recommendBadgeClass}`}
                                   >
                                     {guidance.recommendedBadge}
                                   </span>
@@ -744,6 +776,18 @@ export function HubWooRowSyncControls({
                                     {guidance.otherOptionConsequence}
                                   </p>
                                 </div>
+                                {guidance.warningBanner ? (
+                                  <div
+                                    data-testid={`hub-woo-category-warning-${globalSku}-${f.field}`}
+                                    className={`rounded-md border px-2.5 py-2 text-[11.5px] leading-relaxed ${
+                                      choice === "keep_hub"
+                                        ? "border-rose-300 bg-rose-50 font-medium text-rose-950"
+                                        : "border-amber-200 bg-amber-50 text-amber-950"
+                                    }`}
+                                  >
+                                    {guidance.warningBanner}
+                                  </div>
+                                ) : null}
                                 {showChoices ? (
                                   <div className="flex flex-col gap-1.5 pt-1">
                                     <div className="flex flex-wrap gap-4">
@@ -827,7 +871,7 @@ export function HubWooRowSyncControls({
                             <span
                               data-testid={`hub-woo-recommend-${globalSku}-${f.field}`}
                               data-recommended={guidance.recommended}
-                              className="rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-900"
+                              className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${recommendBadgeClass}`}
                             >
                               {guidance.recommendedBadge}
                             </span>
@@ -905,6 +949,19 @@ export function HubWooRowSyncControls({
                               {guidance.otherOptionConsequence}
                             </p>
                           </details>
+
+                          {guidance.warningBanner ? (
+                            <div
+                              data-testid={`hub-woo-category-warning-${globalSku}-${f.field}`}
+                              className={`mt-2 rounded-md border px-2.5 py-2 text-[11.5px] leading-relaxed ${
+                                choice === "keep_hub"
+                                  ? "border-rose-300 bg-rose-50 font-medium text-rose-950"
+                                  : "border-amber-200 bg-amber-50 text-amber-950"
+                              }`}
+                            >
+                              {guidance.warningBanner}
+                            </div>
+                          ) : null}
 
                           {showChoices ? (
                             <div className="mt-2.5 flex flex-col gap-1.5">

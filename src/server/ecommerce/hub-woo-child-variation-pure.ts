@@ -147,19 +147,60 @@ export function blockChildSlugSyncChoice(input: {
   };
 }
 
+export type WebsiteCategorySyncProtection = {
+  /** Effective choice after defaulting omitted choices to Use Website ("accept_woo"). */
+  effectiveChoice: "keep_hub" | "accept_woo";
+  /** True when existing website categories must be preserved untouched during sync. */
+  preserveWebsiteCategories: boolean;
+  /** True ONLY when the operator explicitly selected Use Hub ("keep_hub"). */
+  overrideCategories: boolean;
+};
+
+/**
+ * Website Categories & Options defaults to Use Website ("accept_woo") so
+ * featured pages and main catalog pages on the website never lose products.
+ * Only an explicit "keep_hub" choice opts into overriding website categories.
+ */
+export function resolveCategorySyncProtection(
+  choice: "keep_hub" | "accept_woo" | null | undefined,
+): WebsiteCategorySyncProtection {
+  if (choice === "keep_hub") {
+    return {
+      effectiveChoice: "keep_hub",
+      preserveWebsiteCategories: false,
+      overrideCategories: true,
+    };
+  }
+  return {
+    effectiveChoice: "accept_woo",
+    preserveWebsiteCategories: true,
+    overrideCategories: false,
+  };
+}
+
 /** Plain-English live-write warning for Apply Choices & Sync This Item. */
 export function hubWooLiveSyncConfirmMessage(input: {
   globalSku: string;
   isChildVariation: boolean;
   parentAnchorSku: string | null;
   liveWrite: boolean;
+  overrideWebsiteCategories?: boolean;
 }): string | null {
-  if (!input.liveWrite) return null;
+  const categoryWarning = input.overrideWebsiteCategories
+    ? "Warning: you chose Use Hub for Website Categories & Options. Overwriting website categories can hide this product from featured pages and main catalog pages."
+    : null;
+  if (!input.liveWrite) {
+    return categoryWarning
+      ? `${categoryWarning} Continue syncing ${input.globalSku}?`
+      : null;
+  }
   if (input.isChildVariation) {
     const anchor = input.parentAnchorSku ?? "the parent product";
-    return `Live website writes are on. Syncing ${input.globalSku} will update this child variation only. The shared website address name stays with ${anchor} and will not be overwritten. Continue?`;
+    const base = `Live website writes are on. Syncing ${input.globalSku} will update this child variation only. The shared website address name stays with ${anchor} and will not be overwritten.`;
+    return categoryWarning ? `${base} ${categoryWarning} Continue?` : `${base} Continue?`;
   }
-  return `Live website writes are on. Applying your choices will update the live website listing for ${input.globalSku}. Continue?`;
+  const base = `Live website writes are on. Applying your choices will update the live website listing for ${input.globalSku}.`;
+  return categoryWarning ? `${base} ${categoryWarning} Continue?` : `${base} Continue?`;
 }
 
 const EXTRA_FIELD_PLAIN_LABELS: Record<
@@ -392,6 +433,7 @@ export function buildHubWooSyncFeedback(input: {
   pushed?: boolean;
   dryRun?: boolean;
   liveWriteActive?: boolean;
+  preservedWebsiteCategories?: boolean;
   pushError?: string | null;
   error?: string | null;
 }): HubWooSyncFeedback {
@@ -417,13 +459,16 @@ export function buildHubWooSyncFeedback(input: {
     appliedLabels.length > 0
       ? `Applied from website to Hub: ${appliedLabels.join(", ")}.`
       : "Kept Hub values as the main product record.";
+  const categoryNote = input.preservedWebsiteCategories
+    ? " Existing website categories were kept intact."
+    : "";
 
   if (!input.pushed) {
     const errText =
       (input.pushError ?? "").trim() ||
       "Website did not confirm the update.";
     const title = "Hub choices saved — website sync did not finish";
-    const detail = `${choicesSummary} Website update failed for ${sku}: ${errText}`;
+    const detail = `${choicesSummary}${categoryNote} Website update failed for ${sku}: ${errText}`;
     return {
       tone: "warning",
       title,
@@ -434,12 +479,12 @@ export function buildHubWooSyncFeedback(input: {
 
   if (input.dryRun) {
     const title = "Choices saved — website sync logged (not pushed live)";
-    const detail = `${choicesSummary} Website writes are in preview/log mode for ${sku}, so this sync was logged rather than pushed live.`;
+    const detail = `${choicesSummary}${categoryNote} Website writes are in preview/log mode for ${sku}, so this sync was logged rather than pushed live.`;
     return {
       tone: "success",
       title,
       detail,
-      toastText: `${title} (${sku}). ${choicesSummary}`,
+      toastText: `${title} (${sku}). ${choicesSummary}${categoryNote}`,
     };
   }
 
@@ -449,11 +494,11 @@ export function buildHubWooSyncFeedback(input: {
   const deliveryNote = input.liveWriteActive
     ? `Live website listing updated for ${sku}.`
     : `Website listing updated for ${sku}.`;
-  const detail = `${choicesSummary} ${deliveryNote}`;
+  const detail = `${choicesSummary}${categoryNote} ${deliveryNote}`;
   return {
     tone: "success",
     title,
     detail,
-    toastText: `${title} (${sku}). ${choicesSummary}`,
+    toastText: `${title} (${sku}). ${choicesSummary}${categoryNote}`,
   };
 }

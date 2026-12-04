@@ -13,9 +13,11 @@ export type HubWooSmartGuidance = {
   /** Operator-facing section title (plain English). */
   plainLabel: string;
   recommended: SmartGuidanceSource;
-  recommendedBadge: "Recommended: Hub" | "Recommended: Woo";
+  recommendedBadge: "Recommended: Hub" | "Recommended: Website";
   whyRecommended: string;
   otherOptionConsequence: string;
+  /** Optional prominent warning shown on sensitive website-owned fields. */
+  warningBanner?: string | null;
   /** Always set when Use Woo is disabled; shown in the UI (not hover-only). */
   useWooDisabledReason: string | null;
   /** Always set when Use Hub would be disabled (rare); shown in the UI. */
@@ -71,7 +73,27 @@ function recommendHub(
     recommendedBadge: "Recommended: Hub",
     whyRecommended: why,
     otherOptionConsequence: other,
+    warningBanner: null,
     useWooDisabledReason,
+    useHubDisabledReason: null,
+  };
+}
+
+function recommendWebsite(
+  field: WooHubDiffField,
+  why: string,
+  other: string,
+  warningBanner: string | null = null,
+): HubWooSmartGuidance {
+  return {
+    field,
+    plainLabel: PLAIN_LABELS[field],
+    recommended: "woo",
+    recommendedBadge: "Recommended: Website",
+    whyRecommended: why,
+    otherOptionConsequence: other,
+    warningBanner,
+    useWooDisabledReason: null,
     useHubDisabledReason: null,
   };
 }
@@ -124,11 +146,11 @@ export function buildHubWooSmartGuidance(
       );
 
     case "category_attributes":
-      return recommendHub(
+      return recommendWebsite(
         field,
-        "Website categories and option labels are shown for awareness; Hub keeps the product record.",
-        "Copying website categories here is not supported — those are managed on the website side.",
-        "Use Website is turned off — categories and options are view-only in this comparison.",
+        "The website controls which featured pages and main catalog pages display this product. Keeping Use Website leaves existing website categories intact.",
+        "Warning: overwriting website categories can hide this product from featured pages and main catalog pages on the website.",
+        "Warning: overwriting website categories can hide this product from featured pages and main catalog pages. Keep Use Website selected unless you intentionally want to change categories on the website.",
       );
 
     case "acf_meta_summary":
@@ -317,6 +339,7 @@ export function assertGuidancePlainEnglish(g: HubWooSmartGuidance): void {
     g.recommendedBadge,
     g.whyRecommended,
     g.otherOptionConsequence,
+    g.warningBanner ?? "",
     g.useWooDisabledReason ?? "",
     g.useHubDisabledReason ?? "",
   ];

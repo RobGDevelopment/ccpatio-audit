@@ -324,8 +324,8 @@ describe("woo-hub-parity-hardening", () => {
     });
   });
 
-  describe("category_attributes informational-only", () => {
-    it("never allows Accept Woo on category_attributes (Hub SSOT / Woo WP-managed)", () => {
+  describe("category_attributes defaults to Use Website (Woo WP-managed)", () => {
+    it("defaults category_attributes to accept_woo (Use Website) so Woo categories stay intact", () => {
       const hub = hubBase({
         id: "1",
         globalSku: "FIN-X",
@@ -343,8 +343,8 @@ describe("woo-hub-parity-hardening", () => {
         (f) => f.field === "category_attributes",
       );
       expect(cats?.differs).toBe(true);
-      expect(cats?.acceptAllowed).toBe(false);
-      expect(cats?.defaultChoice).toBe("keep_hub");
+      expect(cats?.acceptAllowed).toBe(true);
+      expect(cats?.defaultChoice).toBe("accept_woo");
     });
   });
 });
