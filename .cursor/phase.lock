@@ -1,26 +1,19 @@
 {
-  "phase_id": "hub-woo-protect-website-categories-default",
-  "intent": "Default Website Categories & Options to Use Website in Hub vs Woo modal and item/row sync handler, warn that overwriting website categories can hide products from featured and main catalog pages, and protect WooCommerce category assignments during push/sync unless explicitly overridden. No schema/ledger/mode flips; do not touch dirty MTO/Clover/QBO ledger WIP.",
+  "phase_id": "hub-partner-self-signup-and-deploy-fix",
+  "intent": "Allow allowlisted Hub storefront partner emails (LAUNCHPAD_STOREFRONT_PARTNER_EMAILS / HUB_STOREFRONT_PARTNER_EMAILS / LAUNCHPAD_EXTERNAL_DEV_EMAILS) to self-register their password on the existing hub.ccpatio.com login form while keeping unallowlisted non-@ccpatio.com emails denied, update login copy, and revert accidental MTO test commit 29210fd on main without losing local dirty MTO/Clover/QBO WIP.",
   "mode": "edit",
   "base_ref": "HEAD",
-  "override_blast_cap": true,
-  "expected_blast_radius": 13,
-  "target_test": "npx tsc --noEmit && npx vitest run tests/hub-woo-protect-website-categories.test.ts tests/hub-woo-smart-guidance-subtitle-sync.test.ts tests/hub-woo-buyer-options-and-accordions.test.ts tests/hub-woo-child-slug-and-ar-display.test.ts tests/woo-hub-full-field-matrix.test.ts tests/woo-hub-parity-hardening.test.ts tests/catalog-row-woo-diff-and-addon-editor.test.ts tests/embed-copy-guard.test.ts && npm run qa:lifecycle",
+  "override_blast_cap": false,
+  "expected_blast_radius": 6,
+  "target_test": "npx tsc --noEmit && npx vitest run tests/sectional-bundle-and-partner-access.test.ts && npm run qa:lifecycle",
   "allowed_files": [
     ".cursor/phase.lock",
-    ".cursor/aar.json",
-    "PROJECT_STATE.md",
-    "src/server/ecommerce/hub-woo-child-variation-pure.ts",
-    "src/server/ecommerce/hub-woo-smart-guidance.ts",
-    "src/server/ecommerce/woo-row-discrepancy.ts",
-    "src/server/woocommerce/woo-catalog-sync.ts",
-    "src/app/embed/admin/master-catalog/ecommerce/Phase1PortalViews.tsx",
-    "src/app/embed/admin/master-catalog/ecommerce/actions.ts",
-    "src/app/embed/admin/master-catalog/actions.ts",
-    "tests/hub-woo-protect-website-categories.test.ts",
-    "tests/hub-woo-smart-guidance-subtitle-sync.test.ts",
-    "tests/woo-hub-parity-hardening.test.ts"
+    "src/lib/launchpad-rbac.ts",
+    "src/app/register-actions.ts",
+    "src/app/LandingRegisterForm.tsx",
+    "src/app/page.tsx",
+    "tests/sectional-bundle-and-partner-access.test.ts"
   ],
   "status": "complete_local",
-  "notes": "PASS_LOCAL 2026-12-04: Website Categories & Options defaults to Use Website in Hub vs Woo modal & row sync handler, displays plain-English warning about hiding products from featured and main catalog pages, shields categories from Use Hub (all) bulk select, and omits WooCommerce categories during push/sync unless explicitly overridden with non-empty categories. No schema/ledger/mode flips."
+  "notes": "PASS_LOCAL 2026-12-04: Allowlisted storefront partner emails can self-register on hub.ccpatio.com login form while unallowlisted external emails remain denied; reverted accidental MTO test commit 29210fd on main while preserving local dirty MTO/Clover/QBO WIP. tsc + targeted vitest + qa:lifecycle exit 0."
 }
