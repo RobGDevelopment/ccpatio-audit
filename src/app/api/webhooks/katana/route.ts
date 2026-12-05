@@ -27,6 +27,10 @@ import { KATANA_PO_RECEIVED_EVENT } from "@/inngest/katana-po-received";
 import { logError, logStructured } from "@/lib/log/structured";
 import { logPimAudit } from "@/lib/pim-audit";
 import {
+  formatVariantHealWindowBucket,
+  shouldEnqueueKatanaVariantHeal,
+} from "@/server/katana/variant-heal-prefilter";
+import {
   healKatanaVariantSku,
   readHoldDeletion,
   readVariantUpdate,
@@ -110,8 +114,28 @@ async function dispatch(payload: unknown, auditKey: string): Promise<Outcome> {
   if (update.kind === "invalid") return invalidEvent(update.message);
   if (update.kind === "update") {
     if (!update.sku) {
+      const prefilter =
+        typeof shouldEnqueueKatanaVariantHeal === "function"
+          ? await shouldEnqueueKatanaVariantHeal(update.variantId)
+          : { shouldEnqueue: true as const, reason: "db_select_unavailable" as const };
+      if (!prefilter.shouldEnqueue) {
+        logStructured("info", "katana-webhook-variant-heal-skipped", {
+          variantId: update.variantId,
+          reason: prefilter.reason,
+        });
+        return done({
+          ok: true,
+          queued: false,
+          skipped: prefilter.reason,
+          variantId: update.variantId,
+        });
+      }
+      const windowBucket =
+        typeof formatVariantHealWindowBucket === "function"
+          ? formatVariantHealWindowBucket()
+          : auditKey;
       await inngest.send({
-        id: inngestEventId("katana:variant", update.variantId, auditKey),
+        id: inngestEventId("katana:variant", update.variantId, windowBucket),
         name: KATANA_VARIANT_HEAL_EVENT,
         data: { variantId: update.variantId },
       });

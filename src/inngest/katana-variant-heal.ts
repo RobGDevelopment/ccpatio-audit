@@ -4,6 +4,7 @@ import { inngest } from "./client";
 import { runKatanaStep } from "./katana-step";
 import { logStructured } from "@/lib/log/structured";
 import { logPimAudit } from "@/lib/pim-audit";
+import { hasLocalVariantMapping } from "@/server/katana/variant-heal-prefilter";
 import {
   healKatanaVariantSku,
   loadKatanaVariantSku,
@@ -21,13 +22,23 @@ export const healKatanaVariantSkuFn = inngest.createFunction(
     id: "heal-katana-variant-sku",
     name: "Katana variant.updated -> heal local SKU",
     triggers: [{ event: KATANA_VARIANT_HEAL_EVENT }],
+    singleton: { key: "event.data.variantId", mode: "skip" },
+    priority: { run: "-50" },
     concurrency: [{ limit: 1, key: "event.data.variantId" }, KATANA_TENANT_CONCURRENCY],
+    throttle: { limit: 10, period: "1m" },
     retries: 3,
   },
   async ({ event, step }) => {
     const variantId = positiveInt(event.data.variantId);
     if (!variantId) {
       throw new NonRetriableError(`${KATANA_VARIANT_HEAL_EVENT} requires a positive variantId`);
+    }
+
+    const mappedLocally = await step.run("prefilter-local-mapping", () =>
+      hasLocalVariantMapping(variantId),
+    );
+    if (!mappedLocally) {
+      return { ok: true, variantId, healed: false, reason: "no_local_mapping" };
     }
 
     const sku = await runKatanaStep<string | null>(step, "fetch-katana-variant", () =>

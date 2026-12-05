@@ -138,6 +138,11 @@ export async function replayWooQuarantinedOrder(
       id: wooEventId(order),
       name: WOO_ORDER_EVENT,
       data: { ...order, [WOO_DELIVERY_KEY_FIELD]: deliveryKey },
+      meta: {
+        sessions: {
+          order_id: String(order.id),
+        },
+      },
     });
     await markBaselineEnqueued({ orderId, deliveryKey, fingerprint });
 

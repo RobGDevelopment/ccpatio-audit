@@ -17,6 +17,8 @@ export const katanaCatalogReconcile = inngest.createFunction(
       { cron: "0 */2 * * *" },
       { event: KATANA_RECONCILE_EVENT },
     ],
+    singleton: { mode: "skip" },
+    priority: { run: "-50" },
     concurrency: [{ limit: 1 }, KATANA_TENANT_CONCURRENCY],
     // ≤ 30 Katana-facing runs / minute across the env (defense in depth vs 429).
     throttle: { limit: 30, period: "1m" },

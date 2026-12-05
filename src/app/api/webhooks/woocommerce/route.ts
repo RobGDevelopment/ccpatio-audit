@@ -516,6 +516,11 @@ export async function POST(req: Request) {
             }
           : { isTestOrder: false, fullWriteThrough: false },
       },
+      meta: {
+        sessions: {
+          order_id: String(order.id),
+        },
+      },
     });
   } catch (error) {
     const message = `inngest.send failed: ${errorText(error)}`;

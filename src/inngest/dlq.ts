@@ -159,7 +159,13 @@ const defaultDeps: DlqDeps = {
 
 export type DlqOutcome =
   | { status: "ignored"; reason: "self_loop" }
-  | { status: "recorded"; inserted: boolean; alerted: boolean; synthetic?: true };
+  | {
+      status: "recorded";
+      inserted: boolean;
+      alerted: boolean;
+      alertFailure?: string;
+      synthetic?: true;
+    };
 
 /** Prefix on `error_message` when the failure event had no `run_id`. */
 export const DLQ_MALFORMED_PREFIX = "[malformed failure event: no run_id] ";
@@ -202,12 +208,6 @@ export function syntheticRunId(data: FunctionFailedData): string {
 /** The `attempt` / `maxAttempts` the Inngest handler context exposes (BaseContext). */
 export type DlqAttemptContext = { attempt?: number; maxAttempts?: number };
 
-function isFinalAttempt(ctx: DlqAttemptContext): boolean {
-  if (typeof ctx.attempt !== "number") return false;
-  const max = typeof ctx.maxAttempts === "number" ? ctx.maxAttempts : 1 + DLQ_HANDLER_RETRIES;
-  return ctx.attempt >= max - 1;
-}
-
 /** `retries` of `globalDlqHandler` (so total attempts = retries + 1). */
 export const DLQ_HANDLER_RETRIES = 4;
 
@@ -217,81 +217,118 @@ export const DLQ_HANDLER_RETRIES = 4;
  * NEVER DROPS a failure: the only ignored event is the DLQ handler's own failure (loop guard).
  * A missing `run_id` gets a synthetic deterministic key, a missing `function_id` records
  * `"unknown"`.
+ *
+ * Order of durability:
+ *   1. Persist `dlq_events` FIRST (throws on DB error so Inngest retries persistence).
+ *   2. Attempt the Oh-Crap alert best-effort. Once the durable DLQ row exists, an undeliverable
+ *      alert (e.g. unset OH_CRAP_ADMIN_EMAIL or Resend rejection) is logged loudly via
+ *      `dlq-alert-undelivered` and returns cleanly with `alerted: false` — never throwing an
+ *      unhandled error that turns `global-dlq-handler` into a 100% failure loop.
  */
 export async function handleFunctionFailed(
   data: FunctionFailedData,
   deps: DlqDeps = defaultDeps,
-  attemptCtx: DlqAttemptContext = {},
+  _attemptCtx: DlqAttemptContext = {},
 ): Promise<DlqOutcome> {
-  const functionId = data.function_id ?? "";
+  const safeData: FunctionFailedData =
+    data && typeof data === "object" ? data : {};
+  const functionId = typeof safeData.function_id === "string" ? safeData.function_id : "";
   if (isDlqHandlerFunction(functionId)) {
     return { status: "ignored", reason: "self_loop" };
   }
 
-  const synthetic = !data.run_id;
-  const runId = data.run_id || syntheticRunId(data);
-  const baseMessage = data.error?.message?.trim() || "Unknown error (no message on failure event)";
+  const synthetic = !safeData.run_id;
+  const runId = safeData.run_id || syntheticRunId(safeData);
+  const baseMessage =
+    safeData.error?.message?.trim() || "Unknown error (no message on failure event)";
   const errorMessage = synthetic ? `${DLQ_MALFORMED_PREFIX}${baseMessage}` : baseMessage;
 
   if (synthetic) {
     logStructured("error", "dlq-malformed-failure-event", {
       functionId: functionId || "unknown",
-      eventId: data.event?.id ?? null,
+      eventId: safeData.event?.id ?? null,
       syntheticRunId: runId,
     });
   }
 
-  // 1. DB row first (idempotent on run_id). If this throws, Inngest retries the handler.
+  // 1. DB row first (idempotent on run_id). If this throws, Inngest retries persistence.
   const inserted = await deps.record({
     runId,
     functionId: functionId || "unknown",
-    eventId: data.event?.id ?? null,
-    eventName: data.event?.name ?? "unknown",
-    errorName: data.error?.name ?? null,
+    eventId: safeData.event?.id ?? null,
+    eventName: safeData.event?.name ?? "unknown",
+    errorName: safeData.error?.name ?? null,
     errorMessage,
-    errorStack: data.error?.stack ?? null,
-    originalEvent: data.event ?? {},
+    errorStack: safeData.error?.stack ?? null,
+    originalEvent: safeData.event ?? {},
   });
-  const outcome = (alerted: boolean): DlqOutcome => ({
+  const outcome = (alerted: boolean, alertFailure?: string): DlqOutcome => ({
     status: "recorded",
     inserted,
     alerted,
+    ...(alertFailure ? { alertFailure } : {}),
     ...(synthetic ? { synthetic: true as const } : {}),
   });
 
   // Double delivery / retry after a successful alert must not alert twice.
-  if (await deps.isAlertSent(runId)) {
+  let alreadyAlerted = false;
+  try {
+    alreadyAlerted = await deps.isAlertSent(runId);
+  } catch (checkError) {
+    logError("dlq-alert-status-check-failed", checkError, {
+      runId,
+      functionId: functionId || "unknown",
+    });
+  }
+  if (alreadyAlerted) {
     return outcome(false);
   }
 
   // 2. The ONE alert for this run. Per-function id + resolution link come from the resolver
   //    (it replaced the old per-function onFailure alerts, which doubled every alert).
-  const context = resolveDlqContext(functionId, data.event);
-  const result = await deps.alert({
-    reason: "function_failed",
-    source: context.source ?? "system",
-    externalId: context.externalId ?? runId,
-    ...(context.sku ? { sku: context.sku } : {}),
-    ...(context.resolutionPath ? { resolutionPath: context.resolutionPath } : {}),
-    message: `${functionId || "unknown function"} exhausted retries: ${scrubSecretText(errorMessage).slice(0, 500)} [run ${runId}]`,
-  });
-  if (!result.ok) {
-    if (isFinalAttempt(attemptCtx)) {
-      // Final attempt, alert still undeliverable (e.g. no OH_CRAP_ADMIN_EMAIL). This handler
-      // cannot alert about itself (loop guard), so the row stays alert_sent=false and this
-      // line is the loud signal. No UI / redrive endpoint (out of scope).
-      logStructured("error", DLQ_ALERT_UNDELIVERED_TAG, {
-        runId,
-        functionId: functionId || "unknown",
-        ...classifyAlertFailure(result.error),
-      });
-    }
-    // ok:false => throw so Inngest retries (safe: row exists, run_id is unique).
-    throw new Error(`DLQ alert failed for run ${runId}: ${result.error}`);
+  const context = resolveDlqContext(functionId, safeData.event);
+  let result: OhCrapAlertResult;
+  try {
+    result = await deps.alert({
+      reason: "function_failed",
+      source: context.source ?? "system",
+      externalId: context.externalId ?? runId,
+      ...(context.sku ? { sku: context.sku } : {}),
+      ...(context.resolutionPath ? { resolutionPath: context.resolutionPath } : {}),
+      message: `${functionId || "unknown function"} exhausted retries: ${scrubSecretText(errorMessage).slice(0, 500)} [run ${runId}]`,
+    });
+  } catch (alertError) {
+    const errorText = alertError instanceof Error ? alertError.message : String(alertError);
+    const classified = classifyAlertFailure(errorText);
+    logStructured("error", DLQ_ALERT_UNDELIVERED_TAG, {
+      runId,
+      functionId: functionId || "unknown",
+      ...classified,
+    });
+    return outcome(false, classified.alertFailure);
   }
 
-  // 3. Mark delivered.
-  await deps.markAlertSent(runId);
+  if (!result.ok) {
+    // Row is already durably persisted in `dlq_events` with `alert_sent = false`.
+    // Log loudly with classified failure code and exit cleanly (no unhandled throw).
+    const classified = classifyAlertFailure(result.error);
+    logStructured("error", DLQ_ALERT_UNDELIVERED_TAG, {
+      runId,
+      functionId: functionId || "unknown",
+      ...classified,
+    });
+    return outcome(false, classified.alertFailure);
+  }
+
+  // 3. Mark delivered (best-effort after alert succeeded so handler never crashes post-alert).
+  try {
+    await deps.markAlertSent(runId);
+  } catch (markError) {
+    logError("dlq-mark-alert-sent-failed", markError, {
+      runId,
+      functionId: functionId || "unknown",
+    });
+  }
   return outcome(true);
 }
 
@@ -300,8 +337,12 @@ export const globalDlqHandler = inngest.createFunction(
     id: GLOBAL_DLQ_HANDLER_ID,
     name: "Global DLQ handler",
     retries: DLQ_HANDLER_RETRIES,
+    priority: { run: "-25" },
     triggers: [{ event: "inngest/function.failed" }],
   },
   async ({ event, attempt, maxAttempts }) =>
-    handleFunctionFailed(event.data as FunctionFailedData, undefined, { attempt, maxAttempts }),
+    handleFunctionFailed((event?.data ?? {}) as FunctionFailedData, undefined, {
+      attempt,
+      maxAttempts,
+    }),
 );

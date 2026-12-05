@@ -540,6 +540,7 @@ export const processWooCommerceOrder = inngest.createFunction(
     // Layer 2 of 4 against duplicates (1: event id, 2: this, 3: saga_runs unique key,
     // 4: Katana order_no lookup).
     idempotency: IDEMPOTENCY_BY_EVENT_ID,
+    priority: { run: "100" },
     // Per-order serialization AND the single-tenant Katana limit (Inngest allows 2 entries).
     concurrency: [{ limit: 1, key: "event.data.id" }, KATANA_TENANT_CONCURRENCY],
     retries: 3,

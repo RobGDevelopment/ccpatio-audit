@@ -231,34 +231,52 @@ describe("D5: alert undeliverable (no OH_CRAP_ADMIN_EMAIL)", () => {
   const failing = () => ({ ok: false as const, error: "OH_CRAP_ADMIN_EMAIL is not set" });
   const sample: FunctionFailedData = { function_id: "fn", run_id: "run-u", error: { message: "m" } };
 
-  it("throws every attempt (so Inngest retries) and emits ONE loud JSON line only on the final attempt", async () => {
+  it("persists cleanly without throwing, leaves alert_sent=false, and logs dlq-alert-undelivered once", async () => {
     const spy = vi.spyOn(console, "error").mockImplementation(() => {});
     try {
-      for (let attempt = 0; attempt < 5; attempt += 1) {
-        const deps = makeDeps({ alert: vi.fn(async () => failing()) });
-        await expect(
-          handleFunctionFailed(sample, deps, { attempt, maxAttempts: 5 }),
-        ).rejects.toThrow(/DLQ alert failed for run run-u/);
-        expect(deps.markAlertSent).not.toHaveBeenCalled(); // row stays alert_sent=false
-      }
+      const deps = makeDeps({ alert: vi.fn(async () => failing()) });
+      const out = await handleFunctionFailed(sample, deps, { attempt: 0, maxAttempts: 5 });
+      expect(out).toEqual({
+        status: "recorded",
+        inserted: true,
+        alerted: false,
+        alertFailure: "ADMIN_EMAIL_NOT_CONFIGURED",
+      });
+      expect(deps.record).toHaveBeenCalledTimes(1);
+      expect(deps.markAlertSent).not.toHaveBeenCalled(); // row stays alert_sent=false
       const loud = spy.mock.calls
         .map((c) => String(c[0]))
         .filter((l) => l.includes(DLQ_ALERT_UNDELIVERED_TAG));
       expect(loud).toHaveLength(1);
-      expect(JSON.parse(loud[0]!)).toMatchObject({ tag: "dlq-alert-undelivered", runId: "run-u" });
+      expect(JSON.parse(loud[0]!)).toMatchObject({
+        tag: "dlq-alert-undelivered",
+        runId: "run-u",
+        alertFailure: "ADMIN_EMAIL_NOT_CONFIGURED",
+      });
     } finally {
       spy.mockRestore();
     }
   });
 
-  it("stays quiet when no attempt context is supplied (non-final or unknown)", async () => {
+  it("catches thrown alert transport errors without failing the DLQ handler", async () => {
     const spy = vi.spyOn(console, "error").mockImplementation(() => {});
     try {
-      const deps = makeDeps({ alert: vi.fn(async () => failing()) });
-      await expect(handleFunctionFailed(sample, deps)).rejects.toThrow();
+      const deps = makeDeps({
+        alert: vi.fn(async () => {
+          throw new Error("Resend failed (503): service unavailable");
+        }),
+      });
+      const out = await handleFunctionFailed(sample, deps);
+      expect(out).toEqual({
+        status: "recorded",
+        inserted: true,
+        alerted: false,
+        alertFailure: "RESEND_HTTP_503",
+      });
+      expect(deps.markAlertSent).not.toHaveBeenCalled();
       expect(
         spy.mock.calls.map((c) => String(c[0])).some((l) => l.includes(DLQ_ALERT_UNDELIVERED_TAG)),
-      ).toBe(false);
+      ).toBe(true);
     } finally {
       spy.mockRestore();
     }
@@ -313,32 +331,54 @@ describe("handleFunctionFailed ordering", () => {
     );
   });
 
-  it("alert ok:false THROWS (so Inngest retries) and does not mark alert_sent", async () => {
-    const deps = makeDeps({
-      alert: vi.fn(async () => {
-        deps_calls.push("alert");
-        return { ok: false as const, error: "Resend failed (500)" };
-      }),
-    });
-    const deps_calls = deps.calls;
-    await expect(handleFunctionFailed(failure, deps)).rejects.toThrow(/DLQ alert failed for run run-123/);
-    expect(deps.record).toHaveBeenCalledTimes(1);
-    expect(deps.markAlertSent).not.toHaveBeenCalled();
-    // Row was written before the failing alert.
-    expect(deps.calls.indexOf("record")).toBeLessThan(deps.calls.indexOf("alert"));
+  it("alert ok:false persists the DLQ row, logs dlq-alert-undelivered, does not mark alert_sent, and returns cleanly without throwing", async () => {
+    const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const deps = makeDeps({
+        alert: vi.fn(async () => {
+          deps_calls.push("alert");
+          return { ok: false as const, error: "Resend failed (500)" };
+        }),
+      });
+      const deps_calls = deps.calls;
+      const out = await handleFunctionFailed(failure, deps);
+      expect(out).toEqual({
+        status: "recorded",
+        inserted: true,
+        alerted: false,
+        alertFailure: "RESEND_HTTP_500",
+      });
+      expect(deps.record).toHaveBeenCalledTimes(1);
+      expect(deps.markAlertSent).not.toHaveBeenCalled();
+      // Row was written before the failing alert.
+      expect(deps.calls.indexOf("record")).toBeLessThan(deps.calls.indexOf("alert"));
+    } finally {
+      spy.mockRestore();
+    }
   });
 
-  it("a retry after a failed alert is safe: record again is a no-op insert and the alert is re-sent", async () => {
-    const record = vi.fn().mockResolvedValueOnce(true).mockResolvedValueOnce(false);
-    const alert = vi
-      .fn()
-      .mockResolvedValueOnce({ ok: false, error: "down" })
-      .mockResolvedValueOnce({ ok: true, emailed: true, resolutionUrl: "u" });
-    const deps = makeDeps({ record, alert });
-    await expect(handleFunctionFailed(failure, deps)).rejects.toThrow();
-    const out = await handleFunctionFailed(failure, deps);
-    expect(out).toEqual({ status: "recorded", inserted: false, alerted: true });
-    expect(deps.markAlertSent).toHaveBeenCalledTimes(1);
+  it("a redelivery after a failed alert is safe: record again is a no-op insert and the alert is re-sent", async () => {
+    const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const record = vi.fn().mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+      const alert = vi
+        .fn()
+        .mockResolvedValueOnce({ ok: false as const, error: "down" })
+        .mockResolvedValueOnce({ ok: true as const, emailed: true, resolutionUrl: "u" });
+      const deps = makeDeps({ record, alert });
+      const first = await handleFunctionFailed(failure, deps);
+      expect(first).toEqual({
+        status: "recorded",
+        inserted: true,
+        alerted: false,
+        alertFailure: "ALERT_TRANSPORT_FAILED",
+      });
+      const out = await handleFunctionFailed(failure, deps);
+      expect(out).toEqual({ status: "recorded", inserted: false, alerted: true });
+      expect(deps.markAlertSent).toHaveBeenCalledTimes(1);
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it("double delivery after alert_sent=true does NOT alert again", async () => {

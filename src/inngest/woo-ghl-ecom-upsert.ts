@@ -61,6 +61,7 @@ export const wooGhlEcomUpsert = inngest.createFunction(
     name: "Woo → GHL E-Commerce Contact/Opportunity Upsert",
     triggers: [{ event: WOO_ORDER_EVENT }],
     idempotency: IDEMPOTENCY_BY_EVENT_ID,
+    priority: { run: "100" },
     concurrency: [{ limit: 1, key: "event.data.id" }],
     throttle: { limit: 20, period: "10s" },
     retries: 4,

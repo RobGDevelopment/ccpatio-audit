@@ -652,7 +652,12 @@ export type OrderStatusStepLike = {
   run: <T>(id: string, fn: () => Promise<T>) => Promise<T>;
   sendEvent: (
     id: string,
-    payload: { id?: string; name: string; data: { opportunityId: string } },
+    payload: {
+      id?: string;
+      name: string;
+      data: { opportunityId: string };
+      meta?: { sessions?: Record<string, string> };
+    },
   ) => Promise<unknown>;
 };
 
@@ -739,6 +744,11 @@ export async function runSyncKatanaOrderStatus(
           katanaMoIds: wooPersisted.moIds,
           moHints: { moStatus: wooPersisted.moStatus },
         } as unknown as { opportunityId: string },
+        meta: {
+          sessions: {
+            order_id: String(wooPersisted.wooOrderId),
+          },
+        },
       });
       ghlEventEmitted = true;
     }

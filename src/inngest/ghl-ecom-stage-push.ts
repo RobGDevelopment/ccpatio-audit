@@ -161,6 +161,7 @@ export const pushGhlEcomStage = inngest.createFunction(
     id: GHL_ECOM_STAGE_PUSH_FN_ID,
     name: "Push E-Commerce stage to GoHighLevel",
     triggers: [{ event: GHL_ECOM_STAGE_PUSH_EVENT }],
+    priority: { run: "100" },
     concurrency: [{ limit: 1, key: "event.data.wooOrderId" }],
     throttle: { limit: 20, period: "10s" },
     retries: 4,
