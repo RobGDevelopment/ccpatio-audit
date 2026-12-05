@@ -167,6 +167,7 @@ export async function listKatanaMoSnapshotsForSalesOrder(
 
   for (let page = 1; page <= MO_LISTING_MAX_PAGES; page += 1) {
     const query = new URLSearchParams();
+    query.set("is_linked_to_sales_order", "true");
     query.set("sales_order_id", String(salesOrderId));
     query.set("limit", String(MO_LISTING_PAGE_SIZE));
     query.set("page", String(page));
@@ -569,6 +570,7 @@ type PersistWooEcomMirrorOutcome =
       derivedStage: EcommerceStage | null;
       persistedStage: EcommerceStage | null;
       stageAdvanced: boolean;
+      ghlPushNeeded: boolean;
       moIds: number[];
       moStatus: KatanaMoStatusInput;
     };
@@ -583,6 +585,7 @@ async function persistWooEcomMirrorSnapshot(
     | {
         id: string;
         ecommerce_stage: string | null;
+        ghl_stage_pushed: string | null;
         katana_so_id: number | null;
         katana_mo_ids: number[] | null;
       }
@@ -592,6 +595,7 @@ async function persistWooEcomMirrorSnapshot(
       .select({
         id: ecommerce_order_mirrors.id,
         ecommerce_stage: ecommerce_order_mirrors.ecommerce_stage,
+        ghl_stage_pushed: ecommerce_order_mirrors.ghl_stage_pushed,
         katana_so_id: ecommerce_order_mirrors.katana_so_id,
         katana_mo_ids: ecommerce_order_mirrors.katana_mo_ids,
       })
@@ -618,6 +622,10 @@ async function persistWooEcomMirrorSnapshot(
   const persistedStage = stageAdvanced
     ? derivedStage
     : ((mirror.ecommerce_stage as EcommerceStage | null) ?? derivedStage);
+  const ghlPushNeeded =
+    persistedStage !== null &&
+    rankOfEcommerceStage(persistedStage) > rankOfEcommerceStage("order_paid") &&
+    rankOfEcommerceStage(persistedStage) > rankOfEcommerceStage(mirror.ghl_stage_pushed);
 
   const mergedMoIds = [
     ...new Set([
@@ -643,6 +651,7 @@ async function persistWooEcomMirrorSnapshot(
     derivedStage,
     persistedStage,
     stageAdvanced,
+    ghlPushNeeded,
     moIds: mergedMoIds,
     moStatus: summarizeWooMoStatus(so, mos),
   };
@@ -734,7 +743,11 @@ export async function runSyncKatanaOrderStatus(
 
     const canEmitEcomStage = canPushWooEcomReverseStage(deps.env ?? process.env);
     let ghlEventEmitted = false;
-    if (canEmitEcomStage && wooPersisted.stageAdvanced && wooPersisted.persistedStage) {
+    if (
+      canEmitEcomStage &&
+      wooPersisted.persistedStage &&
+      (wooPersisted.stageAdvanced || wooPersisted.ghlPushNeeded)
+    ) {
       await input.step.sendEvent("request-ghl-ecom-stage", {
         name: GHL_ECOM_STAGE_PUSH_EVENT,
         data: {
@@ -904,7 +917,40 @@ async function selectReconcileSalesOrderIds(
         createdAtMs: r.createdAt ? r.createdAt.getTime() : 0,
       }));
 
-  const clause1 = [...normalize(intakeSixHour), ...normalize(jobsSixHour)].sort(
+  let ecomMirrorsSixHour: Array<{
+    soId: number | null;
+    syncedAt: Date | null;
+    createdAt: Date;
+  }> = [];
+  try {
+    ecomMirrorsSixHour = await db
+      .select({
+        soId: ecommerce_order_mirrors.katana_so_id,
+        syncedAt: ecommerce_order_mirrors.ghl_stage_pushed_at,
+        createdAt: ecommerce_order_mirrors.created_at,
+      })
+      .from(ecommerce_order_mirrors)
+      .where(
+        and(
+          sql`${ecommerce_order_mirrors.katana_so_id} IS NOT NULL`,
+          sql`(${ecommerce_order_mirrors.ecommerce_stage} IS NULL OR ${ecommerce_order_mirrors.ecommerce_stage} <> 'delivered')`,
+          sql`(${ecommerce_order_mirrors.ghl_stage_pushed_at} IS NULL OR ${ecommerce_order_mirrors.updated_at} < ${sixHoursAgoIso}::timestamptz OR ${ecommerce_order_mirrors.ghl_stage_pushed} IS DISTINCT FROM ${ecommerce_order_mirrors.ecommerce_stage})`,
+        ),
+      )
+      .orderBy(
+        sql`${ecommerce_order_mirrors.ghl_stage_pushed_at} ASC NULLS FIRST`,
+        asc(ecommerce_order_mirrors.created_at),
+      )
+      .limit(RECONCILE_BATCH_LIMIT);
+  } catch (error) {
+    if (!isUndefinedTableError(error)) throw error;
+  }
+
+  const clause1 = [
+    ...normalize(intakeSixHour),
+    ...normalize(jobsSixHour),
+    ...normalize(ecomMirrorsSixHour),
+  ].sort(
     (a, b) => a.syncedAtMs - b.syncedAtMs || a.createdAtMs - b.createdAtMs,
   );
 
@@ -972,7 +1018,40 @@ async function selectReconcileSalesOrderIds(
     )
     .limit(RECONCILE_BATCH_LIMIT);
 
-  const clause2 = [...normalize(intakeOneHour), ...normalize(jobsOneHour)].sort(
+  let ecomMirrorsOneHour: Array<{
+    soId: number | null;
+    syncedAt: Date | null;
+    createdAt: Date;
+  }> = [];
+  try {
+    ecomMirrorsOneHour = await db
+      .select({
+        soId: ecommerce_order_mirrors.katana_so_id,
+        syncedAt: ecommerce_order_mirrors.updated_at,
+        createdAt: ecommerce_order_mirrors.created_at,
+      })
+      .from(ecommerce_order_mirrors)
+      .where(
+        and(
+          sql`${ecommerce_order_mirrors.katana_so_id} IS NOT NULL`,
+          sql`(${ecommerce_order_mirrors.ecommerce_stage} IS NULL OR ${ecommerce_order_mirrors.ecommerce_stage} IN ('order_paid', 'queued_factory', 'in_production'))`,
+          sql`${ecommerce_order_mirrors.updated_at} < ${oneHourAgoIso}::timestamptz`,
+        ),
+      )
+      .orderBy(
+        asc(ecommerce_order_mirrors.updated_at),
+        asc(ecommerce_order_mirrors.created_at),
+      )
+      .limit(RECONCILE_BATCH_LIMIT);
+  } catch (error) {
+    if (!isUndefinedTableError(error)) throw error;
+  }
+
+  const clause2 = [
+    ...normalize(intakeOneHour),
+    ...normalize(jobsOneHour),
+    ...normalize(ecomMirrorsOneHour),
+  ].sort(
     (a, b) => a.syncedAtMs - b.syncedAtMs || a.createdAtMs - b.createdAtMs,
   );
 
@@ -1042,7 +1121,9 @@ export const katanaOrderStatusReconcile = inngest.createFunction(
   {
     id: "katana-order-status-reconcile",
     name: "Reconcile open Katana order statuses",
-    triggers: [{ cron: "15 */3 * * *" }],
+    triggers: [{ cron: "15 */6 * * *" }],
+    priority: { run: "-50" },
+    singleton: { mode: "skip" },
     concurrency: { limit: 1 },
   },
   async ({ step }) =>

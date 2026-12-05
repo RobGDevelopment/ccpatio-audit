@@ -344,18 +344,33 @@ export async function syncEcommerceOrderStage(
     ghlPush = { skipped: "log_mode" };
   } else {
     const opportunityId = mirror.ghl_opportunity_id?.trim() ?? "";
+    const pushedRank = rankOfEcommerceStage(mirror.ghl_stage_pushed);
+    const hubRank = rankOfEcommerceStage(hubStage);
+    const targetGhlStage: EcommerceStage | null =
+      stagePlan.action === "advance"
+        ? rankOfEcommerceStage(stagePlan.toStage) > pushedRank
+          ? stagePlan.toStage
+          : null
+        : requestedStage &&
+            isEcommerceStage(requestedStage) &&
+            stagePlan.reason === "already_at_or_past" &&
+            hubRank > pushedRank &&
+            hubRank > rankOfEcommerceStage("order_paid")
+          ? hubStage
+          : null;
+
     if (!opportunityId) {
       ghlPush = { skipped: "no_opportunity" };
-    } else if (stagePlan.action === "advance") {
-      if (ecomStageIdFor(stagePlan.toStage, env) === null) {
+    } else if (targetGhlStage) {
+      if (ecomStageIdFor(targetGhlStage, env) === null) {
         ghlPush = { moved: false, reason: "stage_unconfigured" };
       } else {
         ghlPush = await moveEcomOpportunityStage(
-          { opportunityId, targetStage: stagePlan.toStage, env },
+          { opportunityId, targetStage: targetGhlStage, env },
           ghlDeps,
         );
         if (ghlPush.moved || ghlPush.reason === "already_at_or_past") {
-          patch.ghl_stage_pushed = stagePlan.toStage;
+          patch.ghl_stage_pushed = targetGhlStage;
           patch.ghl_stage_pushed_at = now;
         }
       }

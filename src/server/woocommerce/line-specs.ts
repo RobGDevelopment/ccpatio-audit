@@ -9,12 +9,14 @@ import {
   canonicalizeFinishSkuForDedupe,
   classifyFinishKey,
   FINISH_SLOTS,
+  isWapfFinishTierLabel,
   metaKeyFromEntry,
   metaValueFromEntry,
   normalizeFinishKey,
   normalizeSku,
   resolveFinishValueToSku,
   stripApfPriceSuffix,
+  WAPF_DISPLAY_FABRIC_SWATCH_KEYS,
   type FinishSlot,
 } from "./finish-keys";
 import type { SkuIngressIssue, WooOrderWebhook } from "./ingress.schema";
@@ -309,6 +311,18 @@ export function extractWooLineSpecs(order: WooOrderWebhook): ExtractedLineSpecs 
       const normalizedMetaKey = normalizeFinishKey(resolvedKey);
       let keyClass = classifyFinishKey(resolvedKey);
       const rawEarly = metaValueFromEntry(entry) || scalarValue(entry.value);
+      // Benign WAPF conditional tier-selector radio labels on custom sofa products
+      // (e.g. Bravada Armless Sofa #27660: `Fabric: "Premium Sunbrella®"`,
+      // `Pillow: "Premium Sunbrella®"`) select the UI swatch tier rather than a SKU.
+      // Ignore them so paid custom sofa orders are never falsely quarantined while
+      // genuine retired material values (e.g. `pillow: "FAB-CAN-WHI"`) stay blocked.
+      if (
+        rawEarly &&
+        (normalizedMetaKey === "pillow" || normalizedMetaKey === "fabric") &&
+        isWapfFinishTierLabel(rawEarly)
+      ) {
+        return;
+      }
       // Phase A4: Hub interactive fabric color meta → fabric slot (alongside _ccpatio_cushion_sku).
       if (
         (normalizedMetaKey === "ccpatio_fabric_sku" ||
@@ -361,6 +375,15 @@ export function extractWooLineSpecs(order: WooOrderWebhook): ExtractedLineSpecs 
         const canonicalIncoming = canonicalizeFinishSkuForDedupe(sku);
         if (canonicalExisting === canonicalIncoming) {
           finishes[keyClass.slot] = canonicalExisting;
+          return;
+        }
+        // Products with duplicate WAPF swatch labels (e.g. primary cushion + throw
+        // pillow both labeled `Premium Sunbrella® Fabrics`) already resolved a primary
+        // canonical fabric SKU — keep the primary cushion fabric rather than quarantining.
+        if (
+          keyClass.slot === "fabric" &&
+          WAPF_DISPLAY_FABRIC_SWATCH_KEYS.has(normalizedMetaKey)
+        ) {
           return;
         }
         issues.push({

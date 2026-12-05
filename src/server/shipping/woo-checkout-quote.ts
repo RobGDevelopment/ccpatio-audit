@@ -51,6 +51,7 @@ export const FEDEX_QUOTE_TIMEOUT_MS = 4500;
 export const QUOTE_TTL_MS = 15 * 60 * 1000;
 
 export const RATE_ID_FEDEX_LTL = "ccpatio_fedex_ltl_curbside";
+export const RATE_ID_NOT_SHIPPED_INCLUDED = "ccpatio_not_shipped_included";
 /** $0 factory dock will-call at Phoenix 85043 (always offered at checkout). */
 export const RATE_ID_WILLCALL_FACTORY_PHOENIX = "ccpatio_willcall_factory_phoenix";
 /**
@@ -63,7 +64,12 @@ export const RATE_ID_PICKUP_SOLANA = "ccpatio_pickup_solana";
 
 export const RATE_LABEL_FEDEX_LTL =
   "FedEx LTL Curbside Freight (Residential and Liftgate Included)";
-/** Appended when dims/fallback make the LTL amount an estimate, not a verified live rate. */
+export const RATE_LABEL_NOT_SHIPPED_INCLUDED =
+  "Included with Custom Furniture Order (No Additional Freight)";
+/**
+ * Deprecated customer-facing suffix retained as a named export for legacy
+ * callers; customer-facing rate labels never append internal diagnostics.
+ */
 export const RATE_LABEL_FEDEX_LTL_UNVERIFIED_SUFFIX =
   " — ESTIMATE (unverified dims / fallback)";
 export const RATE_LABEL_WILLCALL_FACTORY_PHOENIX =
@@ -328,8 +334,72 @@ export type QuoteDestination = {
   postcode: string;
   city?: string;
   address_1?: string;
+  address_2?: string;
   residential?: boolean;
 };
+
+export type StandardLtlEligibility =
+  | { eligible: true }
+  | {
+      eligible: false;
+      reason: "non_us_destination" | "po_box_not_supported" | "non_contiguous_us";
+      freightConciergeNotice: string;
+      allowPhoenixWillCall: boolean;
+    };
+
+const PO_BOX_RE = /\b(?:p\.?\s*o\.?\s*box|post\s+office\s+box|p\.?\s*o\.?\s*b\.?\s*\d+)\b/i;
+
+/**
+ * Pure guardrail preventing standard mainland FedEx LTL pricing on destinations
+ * that require a concierge quote or a physical street address:
+ * - Non-US destinations
+ * - PO Box addresses (`address_1` or `address_2`)
+ * - Hawaii (`HI`, ZIP `967xx`–`968xx`) and Alaska (`AK`, ZIP `995xx`–`999xx`)
+ */
+export function classifyStandardLtlEligibility(
+  destination: QuoteDestination,
+): StandardLtlEligibility {
+  const country = (destination.country ?? "US").trim().toUpperCase();
+  if (country && country !== "US" && country !== "USA") {
+    return {
+      eligible: false,
+      reason: "non_us_destination",
+      freightConciergeNotice:
+        "International freight requires a custom quote — please call CC Patio Concierge at (480) 949-4500.",
+      allowPhoenixWillCall: false,
+    };
+  }
+
+  const addr1 = (destination.address_1 ?? "").trim();
+  const addr2 = (destination.address_2 ?? "").trim();
+  if (PO_BOX_RE.test(addr1) || PO_BOX_RE.test(addr2)) {
+    return {
+      eligible: false,
+      reason: "po_box_not_supported",
+      freightConciergeNotice:
+        "Curbside freight delivery requires a physical street address (PO Boxes cannot receive LTL freight). Enter a street address or call CC Patio Concierge at (480) 949-4500.",
+      allowPhoenixWillCall: true,
+    };
+  }
+
+  const state = (destination.state ?? "").trim().toUpperCase();
+  const zip5 = normalizeDestinationZip(destination.postcode);
+  const zipPrefix3 = zip5.length === 5 ? Number(zip5.slice(0, 3)) : NaN;
+  const isHawaii = state === "HI" || zipPrefix3 === 967 || zipPrefix3 === 968;
+  const isAlaska =
+    state === "AK" || (Number.isFinite(zipPrefix3) && zipPrefix3 >= 995 && zipPrefix3 <= 999);
+  if (isHawaii || isAlaska) {
+    return {
+      eligible: false,
+      reason: "non_contiguous_us",
+      freightConciergeNotice:
+        "Hawaii and Alaska deliveries require a custom ocean or air freight quote — please call CC Patio Concierge at (480) 949-4500.",
+      allowPhoenixWillCall: true,
+    };
+  }
+
+  return { eligible: true };
+}
 
 export type QuoteCartItem = {
   sku: string;
@@ -381,7 +451,8 @@ export type ShippingRateOption = {
     | "fedex_ltl_live"
     | "fallback_zone_matrix"
     | "showroom_pickup"
-    | "factory_will_call";
+    | "factory_will_call"
+    | "not_shipped_included";
   estimatedTransitDays: number | null;
   meta: Record<string, string | number | boolean | null>;
 };
@@ -422,6 +493,10 @@ export type ShippingQuoteResult = {
   rates: ShippingRateOption[];
   /** Non-secret FedEx blocker when LTL used zone-matrix fallback. */
   fallbackReason?: string | null;
+  /** Set when standard mainland LTL is intentionally omitted (HI/AK, PO Box, non-US). */
+  ltlBlockedReason?: "non_us_destination" | "po_box_not_supported" | "non_contiguous_us" | null;
+  /** Plain-English concierge callout shown on checkout when standard LTL is omitted. */
+  freightConciergeNotice?: string | null;
   /** Explicit verified/unverified classification for fallback / missing dims. */
   integrity: FreightQuoteIntegrity;
   /** True when the live FedEx LTL rate was served from the short-TTL quote cache. */
@@ -873,6 +948,7 @@ export function parseQuoteRequest(body: unknown):
         postcode,
         city: optionalPlaceField(d.city),
         address_1: optionalPlaceField(d.address_1),
+        address_2: optionalPlaceField(d.address_2),
         residential: d.residential === false ? false : true,
       },
       items,
@@ -1427,7 +1503,7 @@ export function buildPickupRates(
         postalCode: CCPATIO_FREIGHT_ORIGIN_ZIP,
         city: "Phoenix",
         state: "AZ",
-        address: "2628 E Adams St (Phoenix Factory Dock)",
+        address: "2628 E Adams St, Phoenix, AZ 85043",
         pickupNote:
           "We will notify you as soon as fabrication and inspection are complete to schedule pickup.",
       },
@@ -1542,8 +1618,8 @@ export async function buildWooCheckoutQuote(
 
   const dimMap = await deps.loadDims(canonicals);
   const resolved = resolveCartItems(effectiveItems, aliasMap, dimMap);
-  const { pallets, parcelItemCount, usedFallbackDims } = consolidatePallets(resolved);
-  const totalWeightLbs = round1(pallets.reduce((s, p) => s + p.totalWeightLb, 0));
+  const allItemsNotShipped =
+    resolved.length > 0 && resolved.every((item) => item.shipMode === "not_shipped");
 
   const destZip =
     normalizeDestinationZip(request.destination.postcode) ||
@@ -1555,6 +1631,108 @@ export async function buildWooCheckoutQuote(
 
   const nowMs = now();
   const fedexEnv = resolveFedExFreightEnvironment(deps.fedex?.env);
+  const quoteId = `ccp-ship-${randomUUID()}`;
+
+  // Showroom pickups retired from Woo checkout (v1.6.0). Policy load retained only
+  // so callers/tests that stub allowSolanaBeachPickup keep working; rates ignore it.
+  void deps.allowSolanaBeachPickup;
+  void deps.loadAllowSolanaBeachPickup;
+
+  // Guard `not_shipped`-only (0 lb) carts (e.g. Quick-Dry Foam upgrade only) so
+  // FedEx LTL never throws `positive(0)` into a $285–$625 freight fallback.
+  if (allItemsNotShipped) {
+    const expiresAt = new Date(nowMs + QUOTE_TTL_MS).toISOString();
+    return {
+      ok: true,
+      quoteId,
+      expiresAt,
+      originZip,
+      fedexEnvironment: fedexEnv,
+      destination: {
+        country: (request.destination.country || "US").toUpperCase(),
+        state: (destState || "").toUpperCase(),
+        postcode: destZip,
+        city: destCity || "",
+        residential,
+      },
+      palletSummary: {
+        palletCount: 0,
+        totalWeightLbs: 0,
+        pallets: [],
+        usedFallbackDims: false,
+        parcelItemCount: 0,
+      },
+      rates: [
+        {
+          id: RATE_ID_NOT_SHIPPED_INCLUDED,
+          label: RATE_LABEL_NOT_SHIPPED_INCLUDED,
+          cost: 0,
+          taxable: false,
+          rateSource: "not_shipped_included",
+          estimatedTransitDays: 0,
+          meta: {
+            notShippedOnly: true,
+            palletCount: 0,
+            totalWeightLbs: 0,
+            quoteVerified: true,
+            dimsVerified: true,
+            ltlRateVerified: true,
+            unverified: false,
+          },
+        },
+        ...buildPickupRates(),
+      ],
+      integrity: {
+        dimsVerified: true,
+        ltlRateVerified: true,
+        quoteVerified: true,
+        reasons: [],
+      },
+      cacheHit: false,
+    };
+  }
+
+  const { pallets, parcelItemCount, usedFallbackDims } = consolidatePallets(resolved);
+  const totalWeightLbs = round1(pallets.reduce((s, p) => s + p.totalWeightLb, 0));
+
+  // Guard non-US destinations, PO Boxes, and Hawaii / Alaska so CC Patio never
+  // sells $625 mainland LTL ocean freight or dispatches freight trucks to PO Boxes.
+  const ltlEligibility = classifyStandardLtlEligibility(request.destination);
+  if (!ltlEligibility.eligible) {
+    const expiresAt = new Date(nowMs + QUOTE_TTL_MS).toISOString();
+    return {
+      ok: true,
+      quoteId,
+      expiresAt,
+      originZip,
+      fedexEnvironment: fedexEnv,
+      destination: {
+        country: (request.destination.country || "US").toUpperCase(),
+        state: (destState || "").toUpperCase(),
+        postcode: destZip,
+        city: destCity || "",
+        residential,
+      },
+      palletSummary: {
+        palletCount: pallets.length,
+        totalWeightLbs,
+        pallets,
+        usedFallbackDims,
+        parcelItemCount,
+      },
+      rates: ltlEligibility.allowPhoenixWillCall ? [...buildPickupRates()] : [],
+      ltlBlockedReason: ltlEligibility.reason,
+      freightConciergeNotice: ltlEligibility.freightConciergeNotice,
+      integrity: {
+        dimsVerified: !usedFallbackDims,
+        ltlRateVerified: false,
+        quoteVerified: false,
+        reasons: [ltlEligibility.reason],
+      },
+      cacheHit: false,
+    };
+  }
+
   const cachingEnabled =
     deps.nocache !== true &&
     deps.forceFallback !== true &&
@@ -1606,13 +1784,7 @@ export async function buildWooCheckoutQuote(
     }
   }
 
-  const quoteId = `ccp-ship-${randomUUID()}`;
   const expiresAt = new Date(expiresAtMs).toISOString();
-
-  // Showroom pickups retired from Woo checkout (v1.6.0). Policy load retained only
-  // so callers/tests that stub allowSolanaBeachPickup keep working; rates ignore it.
-  void deps.allowSolanaBeachPickup;
-  void deps.loadAllowSolanaBeachPickup;
 
   const integrity = classifyFreightQuoteIntegrity({
     usedFallbackDims,
@@ -1621,9 +1793,9 @@ export async function buildWooCheckoutQuote(
     fallbackReason: fedex.fallbackReason,
   });
 
-  const ltlLabel = integrity.quoteVerified
-    ? RATE_LABEL_FEDEX_LTL
-    : `${RATE_LABEL_FEDEX_LTL}${RATE_LABEL_FEDEX_LTL_UNVERIFIED_SUFFIX}`;
+  // Never expose internal diagnostic suffixes ("unverified dims / fallback") in
+  // customer-facing rate titles; verification flags live strictly in meta & integrity.
+  const ltlLabel = RATE_LABEL_FEDEX_LTL;
 
   const rates: ShippingRateOption[] = [
     {

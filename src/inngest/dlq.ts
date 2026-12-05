@@ -320,7 +320,18 @@ export async function handleFunctionFailed(
     return outcome(false, classified.alertFailure);
   }
 
-  // 3. Mark delivered (best-effort after alert succeeded so handler never crashes post-alert).
+  if (result.emailed !== true) {
+    // Alert transport logged locally only (e.g. RESEND_API_KEY unset on Vercel).
+    // Never falsely set alert_sent = true when zero alert email was actually delivered.
+    logStructured("error", DLQ_ALERT_UNDELIVERED_TAG, {
+      runId,
+      functionId: functionId || "unknown",
+      alertFailure: "RESEND_API_KEY_NOT_CONFIGURED",
+    });
+    return outcome(false, "RESEND_API_KEY_NOT_CONFIGURED");
+  }
+
+  // 3. Mark delivered (best-effort after email actually succeeded so handler never crashes post-alert).
   try {
     await deps.markAlertSent(runId);
   } catch (markError) {

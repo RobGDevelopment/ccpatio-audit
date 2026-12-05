@@ -10,7 +10,10 @@
 import { NextResponse } from "next/server";
 import { loadPartnerPortalPolicy } from "@/server/ecommerce/partner-portal-access";
 import { buildWooPullFeedBundle } from "@/server/ecommerce/woo-pull-feed";
-import { shippingSecretMatches } from "@/server/shipping/woo-checkout-quote";
+import {
+  resolveWooShippingQuoteSecret,
+  shippingSecretMatches,
+} from "@/server/shipping/woo-checkout-quote";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -24,9 +27,7 @@ function partnerTokenMatches(provided: string | null | undefined): boolean {
 
 async function authorizePull(request: Request): Promise<boolean> {
   const secretHeader = request.headers.get("x-ccpatio-shipping-secret");
-  const shipSecret =
-    (process.env.WOO_SHIPPING_QUOTE_SECRET ?? "").trim() ||
-    (process.env.WOOCOMMERCE_WEBHOOK_SECRET ?? "").trim();
+  const shipSecret = resolveWooShippingQuoteSecret().secret;
   if (shipSecret && shippingSecretMatches(secretHeader, shipSecret)) return true;
 
   const url = new URL(request.url);

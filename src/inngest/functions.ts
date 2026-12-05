@@ -279,10 +279,12 @@ export const syncGhlOpportunity = inngest.createFunction(
 );
 
 export const sendStaffFeedbackDigest = inngest.createFunction(
-  { 
-    id: "send-staff-feedback-digest", 
-    name: "Send Twice-Daily Staff Feedback Digest",
-    triggers: [{ cron: "0 9,17 * * *" }]
+  {
+    id: "send-staff-feedback-digest",
+    name: "Send Daily Staff Feedback Digest",
+    triggers: [{ cron: "0 16 * * *" }],
+    priority: { run: "-50" },
+    singleton: { mode: "skip" },
   },
   async ({ step }: any) => {
     const reportHTML = await step.run("fetch-and-compile-notes", async () => {
@@ -508,11 +510,13 @@ export const systemHealthPing = inngest.createFunction(
     id: "system-health-ping",
     name: "system.health.ping",
     triggers: [{ cron: "0 6 * * *" }],
+    priority: { run: "-50" },
+    singleton: { mode: "skip" },
     // Pings Katana directly (raw fetch, outside katanaFetch): serialize with the tenant limit.
     concurrency: KATANA_TENANT_CONCURRENCY,
   },
   async ({ step }) => {
-    return step.run("ping-catalog-spokes", async () => {
+    return runKatanaStep(step, "ping-catalog-spokes", async () => {
       const { runSpokeTokenHealthCheck } = await import(
         "@/server/mdm/token-health"
       );
@@ -723,8 +727,10 @@ export async function runQboTokenKeepalive(options?: {
 export const qboTokenKeepalive = inngest.createFunction(
   {
     id: "qbo-token-keepalive",
-    name: "QBO Token 45-Minute Keep-Alive",
-    triggers: [{ cron: "*/45 * * * *" }],
+    name: "QBO Token 6-Hour Keep-Alive",
+    triggers: [{ cron: "0 */6 * * *" }],
+    priority: { run: "-50" },
+    singleton: { mode: "skip" },
     concurrency: { limit: 1 },
     retries: 2,
   },
@@ -782,16 +788,18 @@ export async function runKatanaAutonomousHeartbeat(options?: {
 export const katanaAutonomousHeartbeat = inngest.createFunction(
   {
     id: "katana-autonomous-heartbeat",
-    name: "Katana 15-Minute Autonomous Heartbeat",
+    name: "Katana 3-Hour Autonomous Heartbeat",
     triggers: [
-      { cron: "*/15 * * * *" },
+      { cron: "0 */3 * * *" },
       { event: KATANA_AUTONOMOUS_SYNC_EVENT },
     ],
+    priority: { run: "-50" },
+    singleton: { mode: "skip" },
     concurrency: [{ limit: 1 }, KATANA_TENANT_CONCURRENCY],
     retries: 2,
   },
   async ({ step }) =>
-    step.run("sync-katana-showroom-and-alignments", () =>
+    runKatanaStep(step, "sync-katana-showroom-and-alignments", () =>
       runKatanaAutonomousHeartbeat(),
     ),
 );

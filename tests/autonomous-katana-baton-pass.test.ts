@@ -290,7 +290,7 @@ describe("Inngest registration", () => {
     const triggers = opts.triggers as Array<Record<string, unknown>>;
     expect(triggers).toEqual(
       expect.arrayContaining([
-        expect.objectContaining({ cron: "0 */2 * * *" }),
+        expect.objectContaining({ cron: "0 */6 * * *" }),
         expect.objectContaining({ event: KATANA_RECONCILE_EVENT }),
       ]),
     );

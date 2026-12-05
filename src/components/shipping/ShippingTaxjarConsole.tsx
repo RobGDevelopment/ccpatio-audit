@@ -371,7 +371,7 @@ export default function ShippingTaxjarConsole({
         </div>
         <ActionGuideTooltip
           stepBadge="Step 1"
-          what="Downloads the pre-configured CC Patio WordPress plugin (.zip v1.7.0 / buyer-options-ssot) with your Hub URL and shipping secret baked in."
+          what="Downloads the pre-configured CC Patio WordPress plugin (.zip v1.7.1 / buyer-options-ssot) with your Hub URL and shipping secret baked in."
           when="Before your first sync, or whenever CC Patio releases a new plugin version."
           expected="Your browser downloads ccpatio-hub-shipping.zip ready to upload in WP Admin → Plugins → Add New."
         >
@@ -381,7 +381,7 @@ export default function ShippingTaxjarConsole({
             className="inline-flex items-center justify-center gap-2 rounded-lg bg-slate-900 px-4 py-2.5 text-sm font-semibold text-white hover:bg-slate-800"
           >
             <Download className="h-4 w-4" />
-            Download ccpatio-hub-shipping.zip (v1.7.0)
+            Download ccpatio-hub-shipping.zip (v1.7.1)
           </a>
         </ActionGuideTooltip>
       </div>
@@ -391,8 +391,8 @@ export default function ShippingTaxjarConsole({
         data-testid={`${testIdPrefix}-setup-steps`}
       >
         <li>
-          Upload &amp; activate <code className="text-slate-900">ccpatio-hub-shipping.zip (v1.7.0 / buyer-options-ssot)</code> on WooCommerce;
-          confirm Plugins shows Version <code className="text-slate-900">1.7.0</code>; then run{" "}
+          Upload &amp; activate <code className="text-slate-900">ccpatio-hub-shipping.zip (v1.7.1 / buyer-options-ssot)</code> on WooCommerce;
+          confirm Plugins shows Version <code className="text-slate-900">1.7.1</code>; then run{" "}
           <strong className="font-semibold text-slate-900">WP Admin → WooCommerce → CC Patio Hub Sync → Pull &amp; Sync</strong>{" "}
           (also attaches <code className="text-slate-900">CC Patio Hub Freight</code>, Add-Ons cart pricing, and 32 finishes).
         </li>
@@ -445,7 +445,7 @@ export default function ShippingTaxjarConsole({
           </span>
           <span className="rounded border border-slate-300 bg-white px-2 py-0.5 text-slate-800">
             Pickup:{" "}
-            <strong className="text-slate-900">Phoenix Factory Will Call only (v1.7.0)</strong>
+            <strong className="text-slate-900">Phoenix Factory Will Call only (v1.7.1)</strong>
           </span>
         </div>
         <ul className="mt-3 space-y-1.5" data-testid={`${testIdPrefix}-method-list`}>

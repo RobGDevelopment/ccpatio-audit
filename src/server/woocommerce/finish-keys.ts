@@ -63,11 +63,17 @@ export const FINISH_KEY_ALIASES: Readonly<Record<string, FinishSlot>> = {
   cushion_fabric: "fabric",
   "cushion-fabric": "fabric",
   cushion: "fabric",
+  premium_sunbrella_fabrics: "fabric",
+  premium_ultraleather_fabrics: "fabric",
+  sunbrella_fabrics: "fabric",
+  ultraleather_fabrics: "fabric",
   // Human APF powder labels
   select_powder_coat: "powder_coat",
   choose_powder_coat: "powder_coat",
   powder_coat_finish: "powder_coat",
   powder_finish: "powder_coat",
+  "powder-coated_frames": "powder_coat",
+  powder_coated_frames: "powder_coat",
   select_finish: "powder_coat",
   powder: "powder_coat",
   "powder-coat": "powder_coat",
@@ -452,7 +458,10 @@ export function resolveFinishValueToSku(
  * cleanly; hyphens are preserved and aliased explicitly (`powder-coat` → powder_coat slot).
  */
 export function normalizeFinishKey(raw: string): string {
-  let key = stripApfPriceSuffix(raw.trim()).toLowerCase().replace(/\s+/g, "_");
+  let key = stripApfPriceSuffix(raw.trim())
+    .replace(/[®™]/g, "")
+    .toLowerCase()
+    .replace(/\s+/g, "_");
   // Strip nested Woo prefixes cleanly: attribute_pa_fabric → fabric, pa_attribute_frame → frame.
   let prev = "";
   while (key !== prev) {
@@ -461,6 +470,30 @@ export function normalizeFinishKey(raw: string): string {
   }
   return key;
 }
+
+/**
+ * Benign WAPF conditional tier-selector radio values emitted on custom sofa
+ * products (e.g. Bravada Armless Sofa #27660: `Fabric: "Premium Sunbrella®"` and
+ * `Pillow: "Premium Sunbrella®"`). These choose the swatch group UI, not a SKU.
+ */
+export function isWapfFinishTierLabel(raw: string): boolean {
+  const cleaned = stripApfPriceSuffix(raw.trim())
+    .replace(/[®™]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  return /^(?:premium\s+)?(?:sunbrella|ultraleather)(?:\s+fabrics?)?$/i.test(cleaned);
+}
+
+/**
+ * WAPF duplicate swatch display keys emitted twice on products that have both a
+ * primary cushion fabric swatch and a secondary throw-pillow swatch under the same label.
+ */
+export const WAPF_DISPLAY_FABRIC_SWATCH_KEYS: ReadonlySet<string> = new Set([
+  "premium_sunbrella_fabrics",
+  "premium_ultraleather_fabrics",
+  "sunbrella_fabrics",
+  "ultraleather_fabrics",
+]);
 
 /** Prefer Woo `display_key` when present; fall back to `key`. */
 export function metaKeyFromEntry(entry: {

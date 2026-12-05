@@ -10,6 +10,8 @@ export const opsKeepaliveMonitor = inngest.createFunction(
     id: "ops-keepalive-monitor",
     name: "Ops keep-alive & dead-man's switch",
     triggers: [{ cron: "0 11 * * *" }],
+    priority: { run: "-50" },
+    singleton: { mode: "skip" },
     concurrency: { limit: 1 },
     retries: 1,
   },

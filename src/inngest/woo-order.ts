@@ -86,6 +86,13 @@ export type WooSagaDeps = {
   ) => Promise<void>;
   /** Both gates, read once per run and memoized in a step. */
   getModes: () => { orderMode: OrderPipelineMode; ledgerMode: LedgerPipelineMode };
+  /** Persists katana_so_id & katana_mo_ids onto ecommerce_order_mirrors for Hop 8 reverse sync. */
+  syncMirrorKatanaLinks?: (input: {
+    wooOrderId: string;
+    katanaSoId: number;
+    katanaMoIds: number[];
+    order: WooOrderWebhook;
+  }) => Promise<void>;
   now: () => Date;
 };
 
@@ -99,6 +106,17 @@ export function defaultWooSagaDeps(): WooSagaDeps {
       orderMode: getOrderPipelineMode(),
       ledgerMode: getLedgerMode("woo"),
     }),
+    syncMirrorKatanaLinks: async ({ wooOrderId, katanaSoId, katanaMoIds, order }) => {
+      const { detectFulfillmentModeFromWoo, linkKatanaIdsToEcommerceMirror } = await import(
+        "@/server/ghl/ecom-order-upsert"
+      );
+      await linkKatanaIdsToEcommerceMirror({
+        wooOrderId,
+        katanaSoId,
+        katanaMoIds,
+        fulfillmentMode: detectFulfillmentModeFromWoo(order),
+      });
+    },
     now: () => new Date(),
   };
 }
@@ -472,6 +490,28 @@ export async function runWooOrderSaga({
     await step.run("saga-mo-created", () =>
       deps.store.setStep(WOO_SAGA_TYPE, orderKey, "mo_created"),
     );
+
+    if (deps.syncMirrorKatanaLinks) {
+      await step.run("sync-ecom-mirror-katana-links", async () => {
+        try {
+          await deps.syncMirrorKatanaLinks!({
+            wooOrderId: orderKey,
+            katanaSoId: soResult.salesOrderId,
+            katanaMoIds: [...moIds],
+            order,
+          });
+        } catch (mirrorErr) {
+          console.error(
+            JSON.stringify({
+              tag: "woo-order-mirror-katana-link-failed",
+              orderId: order.id,
+              salesOrderId: soResult.salesOrderId,
+              error: mirrorErr instanceof Error ? mirrorErr.message : String(mirrorErr),
+            }),
+          );
+        }
+      });
+    }
   } catch (error) {
     await step.run("saga-mark-failed", async () => {
       // A paid saga: never a delete. Phase 10 builds no Katana delete executor at all.

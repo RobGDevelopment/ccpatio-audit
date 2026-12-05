@@ -3,6 +3,7 @@
  * Binding: autonomous-katana-baton-pass.
  */
 import { inngest } from "@/inngest/client";
+import { runKatanaStep } from "./katana-step";
 import {
   KATANA_RECONCILE_EVENT,
   runKatanaCatalogReconcile,
@@ -14,7 +15,7 @@ export const katanaCatalogReconcile = inngest.createFunction(
     id: "katana-catalog-reconcile",
     name: "Katana catalog reconcile (self-heal)",
     triggers: [
-      { cron: "0 */2 * * *" },
+      { cron: "0 */6 * * *" },
       { event: KATANA_RECONCILE_EVENT },
     ],
     singleton: { mode: "skip" },
@@ -25,6 +26,8 @@ export const katanaCatalogReconcile = inngest.createFunction(
     retries: 2,
   },
   async ({ step }) => {
-    return step.run("reconcile-katana-catalog", () => runKatanaCatalogReconcile());
+    return runKatanaStep(step, "reconcile-katana-catalog", () =>
+      runKatanaCatalogReconcile(),
+    );
   },
 );

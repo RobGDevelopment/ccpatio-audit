@@ -25,6 +25,18 @@ export function wooManufacturingProjection(order: WooOrderWebhook): unknown {
       sku: spec.sku,
       qty: spec.quantity,
       finishes: FINISH_SLOTS.map((slot) => [slot, spec.finishes[slot] ?? null]),
+      addons: spec.addons
+        .map((addon) => ({
+          key: clean(addon.key),
+          sku: addon.sku ? addon.sku.trim().toUpperCase() : null,
+          qty: addon.quantity ?? 1,
+          rawValue: clean(addon.rawValue),
+        }))
+        .sort((a, b) =>
+          `${a.key}|${a.sku ?? ""}|${a.rawValue}`.localeCompare(
+            `${b.key}|${b.sku ?? ""}|${b.rawValue}`,
+          ),
+        ),
     })),
     ship: [
       clean(ship.first_name),

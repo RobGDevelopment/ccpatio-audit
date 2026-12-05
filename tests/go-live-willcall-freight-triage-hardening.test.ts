@@ -210,7 +210,9 @@ describe("Freight quote integrity · missing / fallback dims", () => {
     expect(quote.integrity.quoteVerified).toBe(false);
     expect(quote.palletSummary.usedFallbackDims).toBe(true);
     const ltl = quote.rates.find((r) => r.id === RATE_ID_FEDEX_LTL)!;
-    expect(ltl.label).toContain(RATE_LABEL_FEDEX_LTL_UNVERIFIED_SUFFIX);
+    // Customer-facing label never leaks internal diagnostic suffixes; flags live in meta & integrity.
+    expect(ltl.label).not.toContain(RATE_LABEL_FEDEX_LTL_UNVERIFIED_SUFFIX);
+    expect(ltl.label).not.toMatch(/unverified|fallback/i);
     expect(ltl.meta.unverified).toBe(true);
     expect(ltl.meta.quoteVerified).toBe(false);
     expect(ltl.rateSource).toBe("fallback_zone_matrix");

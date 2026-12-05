@@ -228,6 +228,28 @@ export function buildCheckoutPhoneDiscrepancyNote(input: {
   );
 }
 
+export function detectCheckoutEmailDiscrepancy(
+  crmEmail: string | null | undefined,
+  checkoutEmail: string | null | undefined,
+): boolean {
+  const crmNorm = normalizeGhlEmail(crmEmail);
+  const checkoutNorm = normalizeGhlEmail(checkoutEmail);
+  if (!crmNorm || !checkoutNorm) return false;
+  return crmNorm !== checkoutNorm;
+}
+
+export function buildCheckoutEmailDiscrepancyNote(input: {
+  wooOrderId: string | number;
+  checkoutEmail: string;
+  crmEmail: string;
+}): string {
+  return (
+    `Checkout Email Notice (WOO-#${input.wooOrderId}): ` +
+    `Buyer entered checkout email ${input.checkoutEmail}, which differs from stored CRM email ${input.crmEmail} (matched by phone). ` +
+    `Existing CRM Contact email was preserved; confirm preferred email before sending order updates.`
+  );
+}
+
 export function buildCrmContextFromContact(input: {
   assignedTo?: string | null;
   assignedToName?: string | null;
@@ -240,12 +262,17 @@ export function buildCrmContextFromContact(input: {
   customerPhone?: string | null;
   crmPhone?: string | null;
   checkoutPhoneDiffersFromCrm?: boolean;
+  crmEmail?: string | null;
+  checkoutEmailDiffersFromCrm?: boolean;
 }): EcomCrmContext {
   const tags = [...input.tags];
   const swatchTags = tags.filter(isSwatchOrSampleTag);
   const phoneDiffers =
     input.checkoutPhoneDiffersFromCrm === true ||
     detectCheckoutPhoneDiscrepancy(input.crmPhone, input.customerPhone);
+  const emailDiffers =
+    input.checkoutEmailDiffersFromCrm === true ||
+    detectCheckoutEmailDiscrepancy(input.crmEmail, input.customerEmail);
   return {
     assignedTo: input.assignedTo ?? null,
     assignedToName: input.assignedToName ?? null,
@@ -264,6 +291,12 @@ export function buildCrmContextFromContact(input: {
       ? {
           crmPhone: normalizeGhlPhoneE164(input.crmPhone) ?? input.crmPhone?.trim() ?? null,
           checkoutPhoneDiffersFromCrm: true,
+        }
+      : {}),
+    ...(emailDiffers
+      ? {
+          crmEmail: normalizeGhlEmail(input.crmEmail) ?? input.crmEmail?.trim().toLowerCase() ?? null,
+          checkoutEmailDiffersFromCrm: true,
         }
       : {}),
   };
@@ -632,7 +665,7 @@ function readEcomPipelineEnv(env: Record<string, string | undefined> = process.e
 function buildCustomFields(input: {
   env: ReturnType<typeof readEcomPipelineEnv>;
   wooOrderId: string;
-  buildStage: string;
+  buildStage: string | null;
   shipWindow: string | null;
   deepLink: string;
 }): Array<{ id: string; field_value: string }> {
@@ -640,7 +673,7 @@ function buildCustomFields(input: {
   if (input.env.fieldLastOrder) {
     fields.push({ id: input.env.fieldLastOrder, field_value: input.wooOrderId });
   }
-  if (input.env.fieldBuildStage) {
+  if (input.env.fieldBuildStage && input.buildStage) {
     fields.push({ id: input.env.fieldBuildStage, field_value: input.buildStage });
   }
   if (input.env.fieldShipWindow && input.shipWindow) {
@@ -654,6 +687,8 @@ function buildCustomFields(input: {
 
 export async function upsertGhlEcommerceOpportunity(input: {
   existingOpportunityId?: string | null;
+  /** Current stage ID on the existing opportunity — prevents replay regression to order_paid. */
+  existingOpportunityStageId?: string | null;
   contactId: string;
   title: string;
   monetaryValue: number;
@@ -671,10 +706,16 @@ export async function upsertGhlEcommerceOpportunity(input: {
   const config = readGhlConfig();
   if ("error" in config) throw new Error(config.error);
 
+  const existingStage = input.existingOpportunityStageId?.trim() || null;
+  const alreadyProgressed =
+    Boolean(input.existingOpportunityId?.trim()) &&
+    Boolean(existingStage) &&
+    existingStage !== envCfg.stageOrderPaid;
+
   const customFields = buildCustomFields({
     env: envCfg,
     wooOrderId: input.wooOrderId,
-    buildStage: "order_paid",
+    buildStage: alreadyProgressed ? null : "order_paid",
     shipWindow: input.promisedByIso ?? null,
     deepLink: buildEcomHubDeepLink(input.contactId),
   });
@@ -683,7 +724,7 @@ export async function upsertGhlEcommerceOpportunity(input: {
     name: input.title,
     status: "open",
     pipelineId: envCfg.pipelineId,
-    pipelineStageId: envCfg.stageOrderPaid,
+    ...(alreadyProgressed ? {} : { pipelineStageId: envCfg.stageOrderPaid }),
     monetaryValue: Number(input.monetaryValue.toFixed(2)),
     contactId: input.contactId,
     locationId: config.locationId,
@@ -771,10 +812,18 @@ export async function upsertEcommerceOrderMirrorRow(
       target: ecommerce_order_mirrors.woo_order_id,
       set: {
         correlation_key: sql`excluded.correlation_key`,
-        ghl_contact_id: sql`excluded.ghl_contact_id`,
-        ghl_opportunity_id: sql`excluded.ghl_opportunity_id`,
-        ecommerce_stage: sql`excluded.ecommerce_stage`,
-        promised_by: sql`excluded.promised_by`,
+        ghl_contact_id: sql`COALESCE(excluded.ghl_contact_id, ${ecommerce_order_mirrors.ghl_contact_id})`,
+        ghl_opportunity_id: sql`COALESCE(excluded.ghl_opportunity_id, ${ecommerce_order_mirrors.ghl_opportunity_id})`,
+        // Monotonic guard: replay of woo-ghl-ecom-upsert must never regress an advanced stage back to order_paid.
+        ecommerce_stage: sql`CASE
+          WHEN ${ecommerce_order_mirrors.ecommerce_stage} IN ('queued_factory', 'in_production', 'qc_ready', 'dispatched', 'delivered')
+            AND excluded.ecommerce_stage = 'order_paid'
+          THEN ${ecommerce_order_mirrors.ecommerce_stage}
+          ELSE excluded.ecommerce_stage
+        END`,
+        katana_so_id: sql`COALESCE(excluded.katana_so_id, ${ecommerce_order_mirrors.katana_so_id})`,
+        katana_mo_ids: sql`COALESCE(excluded.katana_mo_ids, ${ecommerce_order_mirrors.katana_mo_ids})`,
+        promised_by: sql`COALESCE(excluded.promised_by, ${ecommerce_order_mirrors.promised_by})`,
         fulfillment_mode: sql`excluded.fulfillment_mode`,
         line_snapshot: sql`excluded.line_snapshot`,
         crm_context: sql`excluded.crm_context`,
@@ -784,6 +833,79 @@ export async function upsertEcommerceOrderMirrorRow(
     .returning({ id: ecommerce_order_mirrors.id });
   if (!saved) throw new Error("Failed to upsert ecommerce_order_mirrors row.");
   return saved;
+}
+
+/**
+ * Race-safe Katana SO / MO linkage onto `ecommerce_order_mirrors` from `process-woocommerce-order`.
+ * If `woo-ghl-ecom-upsert` already inserted the row, updates `katana_so_id` + merges `katana_mo_ids`.
+ * If `woo-order` finished first, seeds the mirror row so `katanaMoDone` resolves immediately and
+ * `upsertEcommerceOrderMirrorRow` preserves these Katana IDs when GHL upsert lands moments later.
+ */
+export async function linkKatanaIdsToEcommerceMirror(input: {
+  wooOrderId: string;
+  katanaSoId: number;
+  katanaMoIds: readonly number[];
+  fulfillmentMode: EcomFulfillmentMode;
+  db?: MiddlewareDb;
+}): Promise<void> {
+  const db = input.db ?? getDb();
+  const wooOrderId = input.wooOrderId.trim();
+  if (!wooOrderId || !Number.isFinite(input.katanaSoId) || input.katanaSoId <= 0) return;
+
+  const cleanMoIds = [...new Set(input.katanaMoIds.filter((n) => Number.isFinite(n) && n > 0))].sort(
+    (a, b) => a - b,
+  );
+  const now = new Date();
+
+  const existing = await db
+    .select({
+      id: ecommerce_order_mirrors.id,
+      katana_mo_ids: ecommerce_order_mirrors.katana_mo_ids,
+    })
+    .from(ecommerce_order_mirrors)
+    .where(eq(ecommerce_order_mirrors.woo_order_id, wooOrderId))
+    .limit(1);
+
+  if (existing[0]) {
+    const merged = [
+      ...new Set([
+        ...(Array.isArray(existing[0].katana_mo_ids) ? existing[0].katana_mo_ids : []),
+        ...cleanMoIds,
+      ]),
+    ].sort((a, b) => a - b);
+    await db
+      .update(ecommerce_order_mirrors)
+      .set({
+        katana_so_id: input.katanaSoId,
+        katana_mo_ids: merged.length > 0 ? merged : null,
+        updated_at: now,
+      })
+      .where(eq(ecommerce_order_mirrors.id, existing[0].id));
+    return;
+  }
+
+  await db
+    .insert(ecommerce_order_mirrors)
+    .values({
+      woo_order_id: wooOrderId,
+      correlation_key: wooOrderId,
+      ecommerce_stage: "order_paid",
+      fulfillment_mode: input.fulfillmentMode,
+      katana_so_id: input.katanaSoId,
+      katana_mo_ids: cleanMoIds.length > 0 ? cleanMoIds : null,
+      updated_at: now,
+    })
+    .onConflictDoUpdate({
+      target: ecommerce_order_mirrors.woo_order_id,
+      set: {
+        katana_so_id: input.katanaSoId,
+        katana_mo_ids:
+          cleanMoIds.length > 0
+            ? cleanMoIds
+            : sql`${ecommerce_order_mirrors.katana_mo_ids}`,
+        updated_at: now,
+      },
+    });
 }
 
 /**
@@ -827,6 +949,8 @@ export async function upsertWooPaidOrderToGhl(
   let quoteTagApplied = false;
   let checkoutPhoneDiffersFromCrm = false;
   let existingCrmPhone: string | null = null;
+  let checkoutEmailDiffersFromCrm = false;
+  let existingCrmEmail: string | null = null;
 
   const firstName = text(order.billing?.first_name);
   const lastName = text(order.billing?.last_name);
@@ -872,6 +996,11 @@ export async function upsertWooPaidOrderToGhl(
       checkoutPhoneDiffersFromCrm = detectCheckoutPhoneDiscrepancy(
         contact!.phone,
         phoneE164,
+      );
+      existingCrmEmail = normalizeGhlEmail(contact!.email) ?? contact!.email;
+      checkoutEmailDiffersFromCrm = detectCheckoutEmailDiscrepancy(
+        contact!.email,
+        email,
       );
     }
 
@@ -941,10 +1070,23 @@ export async function upsertWooPaidOrderToGhl(
       );
     }
 
+    if (checkoutEmailDiffersFromCrm && email && existingCrmEmail) {
+      await createGhlContactNote(
+        contact.id,
+        buildCheckoutEmailDiscrepancyNote({
+          wooOrderId,
+          checkoutEmail: email,
+          crmEmail: existingCrmEmail,
+        }),
+        http,
+      );
+    }
+
     // Never overwrite assignedTo: inherit showroom rep onto the ecom opp only.
     const assignedTo = contact.assignedTo;
     const upserted = await upsertGhlEcommerceOpportunity({
       existingOpportunityId: existingEcomOpp?.id ?? null,
+      existingOpportunityStageId: existingEcomOpp?.pipelineStageId ?? null,
       contactId: contact.id,
       title: opportunityTitle,
       monetaryValue: Number.isFinite(monetaryValue) ? monetaryValue : 0,
@@ -991,6 +1133,8 @@ export async function upsertWooPaidOrderToGhl(
     customerPhone: phoneE164,
     crmPhone: existingCrmPhone,
     checkoutPhoneDiffersFromCrm,
+    crmEmail: existingCrmEmail,
+    checkoutEmailDiffersFromCrm,
   });
 
   const deepLink = contact ? buildEcomHubDeepLink(contact.id) : null;

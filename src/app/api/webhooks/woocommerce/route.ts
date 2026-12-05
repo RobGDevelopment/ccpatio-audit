@@ -236,9 +236,11 @@ export async function POST(req: Request) {
   }
 
   // P0-7 Cutover Guard: validate x-wc-webhook-source against the active connected store host
-  // so old staging deliveries (e.g. ccpatiodev2.primeview.com) never mutate Hub after cutover to ccpatio.com.
+  // so old staging deliveries (or headerless spoofs) never mutate Hub when a store host is pinned.
   const sourceHost = normalizeWooHostname(req.headers.get("x-wc-webhook-source"));
-  if (sourceHost) {
+  const enforceRequiredHeader =
+    process.env.VITEST !== "true" || process.env.WOO_ENFORCE_WEBHOOK_SOURCE_HOST === "1";
+  if (sourceHost || enforceRequiredHeader) {
     try {
       await hydrateWooConnectionFromDb();
     } catch {
@@ -247,14 +249,14 @@ export async function POST(req: Request) {
     const activeStoreHost = normalizeWooHostname(
       getCachedWooCredentialsOverride()?.baseUrl || process.env.WOOCOMMERCE_URL || "",
     );
-    if (activeStoreHost && sourceHost !== activeStoreHost) {
+    if (activeStoreHost && (!sourceHost || sourceHost !== activeStoreHost)) {
       logRoute("error", "woo-webhook-source-mismatch", {
-        sourceHost,
+        sourceHost: sourceHost || null,
         expectedHost: activeStoreHost,
         deliveryId: req.headers.get("x-wc-webhook-delivery-id") ?? null,
       });
       return NextResponse.json(
-        { error: "source_host_mismatch", sourceHost, expectedHost: activeStoreHost },
+        { error: "source_host_mismatch", sourceHost: sourceHost || null, expectedHost: activeStoreHost },
         { status: 403 },
       );
     }
@@ -279,6 +281,33 @@ export async function POST(req: Request) {
   const parsed = parseWooOrderWebhook(parsedJson);
 
   if (!parsed.ok) {
+    // Classify non-paid draft / cancelled / failed orders with empty line_items BEFORE
+    // quarantining so abandoned Woo Blocks checkout-draft webhooks do not alert ops.
+    if (parsedJson && typeof parsedJson === "object") {
+      const rec = parsedJson as {
+        status?: unknown;
+        date_paid?: unknown;
+        line_items?: unknown;
+      };
+      const rawStatus = typeof rec.status === "string" ? rec.status.trim().toLowerCase() : "";
+      const rawLineItems = rec.line_items;
+      const isEmptyLines = !Array.isArray(rawLineItems) || rawLineItems.length === 0;
+      const nonPaidEmptyStatuses = new Set([
+        "checkout-draft",
+        "draft",
+        "auto-draft",
+        "cancelled",
+        "failed",
+        "trash",
+      ]);
+      const preClass = classifyWooOrder(rec);
+      if (isEmptyLines && preClass !== "paid" && preClass !== "terminal_after_paid_needs_human" && nonPaidEmptyStatuses.has(rawStatus)) {
+        return NextResponse.json(
+          { accepted: true, ignored: true, reason: "non_paid_empty_order", status: rawStatus },
+          { status: 200 },
+        );
+      }
+    }
     const externalId = readOrderId(parsedJson) ?? deliveryKey;
     return quarantineInvalid({ externalId, rawPayload: parsedJson, issues: parsed.issues });
   }

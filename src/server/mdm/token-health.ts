@@ -192,7 +192,9 @@ async function pingWooCommerce(): Promise<SpokePingResult> {
 async function pingClover(): Promise<SpokePingResult> {
   const merchantId = process.env.CLOVER_MERCHANT_ID?.trim();
   const token = await getDecryptedVendorKey("clover");
-  if (!merchantId && !token) {
+  const cloverLive =
+    (process.env.CLOVER_LEDGER_MODE ?? "").trim().toLowerCase() === "live";
+  if ((!merchantId && !token) || (!cloverLive && (!merchantId || !token))) {
     return {
       spoke: "Clover",
       ok: true,

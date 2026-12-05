@@ -9,7 +9,7 @@ const PHP_PATH = `${PLUGIN_SLUG}/${PLUGIN_SLUG}.php`;
 const README_PATH = `${PLUGIN_SLUG}/README.txt`;
 
 /** Identifiable storefront plugin version — bump whenever checkout rate policy or Track A storefront contracts change. */
-export const HUB_SHIPPING_PLUGIN_VERSION = "1.7.0";
+export const HUB_SHIPPING_PLUGIN_VERSION = "1.7.1";
 /** Build stamp baked into PHP header so staging can prove the new ZIP is installed. */
 export const HUB_SHIPPING_PLUGIN_BUILD = "buyer-options-ssot";
 
@@ -130,17 +130,19 @@ export type HubShippingZipBakeOptions = {
   hubUrl?: string;
   sharedSecret?: string;
   pullToken?: string;
+  webhookSecret?: string;
 };
 
 const BAKE_HUB_URL = "%%CCPATIO_BAKED_HUB_URL%%";
 const BAKE_SHARED_SECRET = "%%CCPATIO_BAKED_SHARED_SECRET%%";
 const BAKE_PULL_TOKEN = "%%CCPATIO_BAKED_PULL_TOKEN%%";
+const BAKE_WEBHOOK_SECRET = "%%CCPATIO_BAKED_WEBHOOK_SECRET%%";
 
 export const CCPATIO_HUB_SHIPPING_PHP = `<?php
 /**
  * Plugin Name: CC Patio Hub Shipping
  * Description: Hub freight quotes (POST /api/shipping/quote) + WooCommerce → CC Patio Hub Sync (1-Click Pull) + local 1-Click Auto-Configure Store + APF canonical SKU guard + native Storefront Add-Ons cart pricing.
- * Version: 1.7.0
+ * Version: 1.7.1
  * Author: CC Patio
  * Requires at least: 5.8
  * Requires PHP: 7.4
@@ -154,11 +156,12 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 define( 'CCPATIO_HUB_SHIPPING_FILE', __FILE__ );
-define( 'CCPATIO_HUB_SHIPPING_VERSION', '1.7.0' );
+define( 'CCPATIO_HUB_SHIPPING_VERSION', '1.7.1' );
 define( 'CCPATIO_HUB_SHIPPING_BUILD', 'buyer-options-ssot' );
 define( 'CCPATIO_HUB_BAKED_HUB_URL', '${BAKE_HUB_URL}' );
 define( 'CCPATIO_HUB_BAKED_SHARED_SECRET', '${BAKE_SHARED_SECRET}' );
 define( 'CCPATIO_HUB_BAKED_PULL_TOKEN', '${BAKE_PULL_TOKEN}' );
+define( 'CCPATIO_HUB_BAKED_WEBHOOK_SECRET', '${BAKE_WEBHOOK_SECRET}' );
 
 register_activation_hook( __FILE__, 'ccpatio_hub_shipping_activate' );
 
@@ -350,7 +353,7 @@ function ccpatio_hub_shipping_init() {
 
                 /**
                  * Never leave checkout with zero rates (P0-10).
-                 * Estimated LTL Freight $395 + $0 Phoenix Factory Will Call only (v1.7.0 / buyer-options-ssot).
+                 * Estimated LTL Freight $395 + $0 Phoenix Factory Will Call only (v1.7.1 / buyer-options-ssot).
                  * Scottsdale / Solana Beach showroom pickups are intentionally omitted.
                  */
                 private function add_emergency_checkout_rates() {
@@ -470,6 +473,7 @@ function ccpatio_hub_shipping_init() {
                                         'country'     => isset( $dest['country'] ) && '' !== (string) $dest['country'] ? $dest['country'] : 'US',
                                         'postcode'    => $zip5,
                                         'address_1'   => isset( $dest['address'] ) ? $dest['address'] : ( isset( $dest['address_1'] ) ? $dest['address_1'] : '' ),
+                                        'address_2'   => isset( $dest['address_2'] ) ? $dest['address_2'] : '',
                                         'residential' => true,
                                 ),
                                 'items'       => $items,
@@ -514,16 +518,26 @@ function ccpatio_hub_shipping_init() {
                                 $code = (int) wp_remote_retrieve_response_code( $response );
                                 $raw  = wp_remote_retrieve_body( $response );
                                 $json = json_decode( $raw, true );
-                                if ( $code < 200 || $code >= 300 || ! is_array( $json ) || empty( $json['rates'] ) ) {
+                                if ( $code < 200 || $code >= 300 || ! is_array( $json ) || ( empty( $json['rates'] ) && empty( $json['ltlBlockedReason'] ) ) ) {
                                         $this->add_emergency_checkout_rates();
                                         return;
                                 }
 
                                 $body = $json;
-                                if ( function_exists( 'WC' ) && WC()->session ) {
-                                        WC()->session->set( $cache_key, $body );
+                                $quote_verified = ! empty( $body['integrity']['quoteVerified'] );
+                                if ( $quote_verified ) {
+                                        if ( function_exists( 'WC' ) && WC()->session ) {
+                                                WC()->session->set( $cache_key, $body );
+                                        }
+                                        set_transient( $cache_key, $body, 900 );
                                 }
-                                set_transient( $cache_key, $body, 900 );
+                        }
+
+                        if ( ! empty( $body['freightConciergeNotice'] ) && is_string( $body['freightConciergeNotice'] ) && function_exists( 'wc_add_notice' ) && function_exists( 'wc_has_notice' ) ) {
+                                $notice = (string) $body['freightConciergeNotice'];
+                                if ( ! wc_has_notice( $notice, 'notice' ) ) {
+                                        wc_add_notice( $notice, 'notice' );
+                                }
                         }
 
                         $quote_id     = isset( $body['quoteId'] ) ? (string) $body['quoteId'] : '';
@@ -599,6 +613,7 @@ function ccpatio_hub_sync_defaults() {
         $hub = 'https://hub.ccpatio.com';
         $secret = '';
         $token = '';
+        $webhook_secret = '';
         if ( defined( 'CCPATIO_HUB_BAKED_HUB_URL' ) && CCPATIO_HUB_BAKED_HUB_URL && false === strpos( CCPATIO_HUB_BAKED_HUB_URL, '%%CCPATIO_' ) ) {
                 $hub = CCPATIO_HUB_BAKED_HUB_URL;
         }
@@ -608,10 +623,14 @@ function ccpatio_hub_sync_defaults() {
         if ( defined( 'CCPATIO_HUB_BAKED_PULL_TOKEN' ) && CCPATIO_HUB_BAKED_PULL_TOKEN && false === strpos( CCPATIO_HUB_BAKED_PULL_TOKEN, '%%CCPATIO_' ) ) {
                 $token = CCPATIO_HUB_BAKED_PULL_TOKEN;
         }
+        if ( defined( 'CCPATIO_HUB_BAKED_WEBHOOK_SECRET' ) && CCPATIO_HUB_BAKED_WEBHOOK_SECRET && false === strpos( CCPATIO_HUB_BAKED_WEBHOOK_SECRET, '%%CCPATIO_' ) ) {
+                $webhook_secret = CCPATIO_HUB_BAKED_WEBHOOK_SECRET;
+        }
         return array(
-                'hub_url'       => $hub,
-                'shared_secret' => $secret,
-                'pull_token'    => $token,
+                'hub_url'        => $hub,
+                'shared_secret'  => $secret,
+                'pull_token'     => $token,
+                'webhook_secret' => $webhook_secret,
         );
 }
 
@@ -621,9 +640,10 @@ function ccpatio_hub_sync_render_page() {
         }
         $opts = wp_parse_args( get_option( 'ccpatio_hub_sync_settings', array() ), ccpatio_hub_sync_defaults() );
         if ( isset( $_POST['ccpatio_hub_sync_save'] ) && check_admin_referer( 'ccpatio_hub_sync_save' ) ) {
-                $opts['hub_url']       = isset( $_POST['hub_url'] ) ? esc_url_raw( wp_unslash( $_POST['hub_url'] ) ) : $opts['hub_url'];
-                $opts['shared_secret'] = isset( $_POST['shared_secret'] ) ? sanitize_text_field( wp_unslash( $_POST['shared_secret'] ) ) : '';
-                $opts['pull_token']    = isset( $_POST['pull_token'] ) ? sanitize_text_field( wp_unslash( $_POST['pull_token'] ) ) : ( isset( $opts['pull_token'] ) ? $opts['pull_token'] : '' );
+                $opts['hub_url']        = isset( $_POST['hub_url'] ) ? esc_url_raw( wp_unslash( $_POST['hub_url'] ) ) : $opts['hub_url'];
+                $opts['shared_secret']  = isset( $_POST['shared_secret'] ) ? sanitize_text_field( wp_unslash( $_POST['shared_secret'] ) ) : '';
+                $opts['pull_token']     = isset( $_POST['pull_token'] ) ? sanitize_text_field( wp_unslash( $_POST['pull_token'] ) ) : ( isset( $opts['pull_token'] ) ? $opts['pull_token'] : '' );
+                $opts['webhook_secret'] = isset( $_POST['webhook_secret'] ) ? sanitize_text_field( wp_unslash( $_POST['webhook_secret'] ) ) : ( isset( $opts['webhook_secret'] ) ? $opts['webhook_secret'] : '' );
                 update_option( 'ccpatio_hub_sync_settings', $opts );
                 echo '<div class="notice notice-success"><p>' . esc_html__( 'Settings saved.', 'ccpatio-hub-shipping' ) . '</p></div>';
         }
@@ -645,6 +665,10 @@ function ccpatio_hub_sync_render_page() {
                                 <tr>
                                         <th><label for="pull_token"><?php echo esc_html__( 'Pull-feed token (optional)', 'ccpatio-hub-shipping' ); ?></label></th>
                                         <td><input name="pull_token" id="pull_token" type="password" class="regular-text" value="<?php echo esc_attr( isset( $opts['pull_token'] ) ? $opts['pull_token'] : '' ); ?>" /></td>
+                                </tr>
+                                <tr>
+                                        <th><label for="webhook_secret"><?php echo esc_html__( 'Order webhook secret (optional — preserves existing if blank)', 'ccpatio-hub-shipping' ); ?></label></th>
+                                        <td><input name="webhook_secret" id="webhook_secret" type="password" class="regular-text" value="<?php echo esc_attr( isset( $opts['webhook_secret'] ) ? $opts['webhook_secret'] : '' ); ?>" /></td>
                                 </tr>
                         </table>
                         <p><button type="submit" name="ccpatio_hub_sync_save" class="button button-secondary"><?php echo esc_html__( 'Save settings', 'ccpatio-hub-shipping' ); ?></button></p>
@@ -2190,7 +2214,9 @@ function ccpatio_hub_auto_configure_ajax() {
                 $hub_raw = 'https://hub.ccpatio.com';
         }
         $hub  = untrailingslashit( $hub_raw );
-        $secret = isset( $opts['shared_secret'] ) ? (string) $opts['shared_secret'] : '';
+        // Order webhooks use WOOCOMMERCE_WEBHOOK_SECRET (separate from shipping quote shared_secret).
+        // Never overwrite an existing non-empty Woo webhook secret with $opts['shared_secret']!
+        $webhook_secret = isset( $opts['webhook_secret'] ) ? trim( (string) $opts['webhook_secret'] ) : '';
         $delivery = $hub . '/api/webhooks/woocommerce';
         $topics = array( 'order.created', 'order.updated' );
         if ( class_exists( 'WC_Webhook' ) ) {
@@ -2225,8 +2251,11 @@ function ccpatio_hub_auto_configure_ajax() {
                                 $stale = (string) $primary->get_delivery_url();
                                 $primary->set_delivery_url( $delivery );
                                 $primary->set_status( 'active' );
-                                if ( $secret ) {
-                                        $primary->set_secret( $secret );
+                                $existing_secret = method_exists( $primary, 'get_secret' ) ? trim( (string) $primary->get_secret() ) : '';
+                                if ( '' !== $webhook_secret ) {
+                                        $primary->set_secret( $webhook_secret );
+                                } elseif ( '' !== $existing_secret ) {
+                                        $log[] = 'Preserved existing non-empty webhook secret for ' . $topic;
                                 }
                                 $primary->save();
                                 $log[] = 'Healed webhook ' . $topic . ' delivery_url (was ' . $stale . ')';
@@ -2245,8 +2274,8 @@ function ccpatio_hub_auto_configure_ajax() {
                                 $wh->set_delivery_url( $delivery );
                                 $wh->set_status( 'active' );
                                 $wh->set_api_version( 'wp_api_v3' );
-                                if ( $secret ) {
-                                        $wh->set_secret( $secret );
+                                if ( '' !== $webhook_secret ) {
+                                        $wh->set_secret( $webhook_secret );
                                 }
                                 $wh->save();
                                 $log[] = 'Created webhook ' . $topic;
@@ -3707,7 +3736,7 @@ Contributors: ccpatio
 Requires at least: 5.8
 Tested up to: 6.7
 Requires PHP: 7.4
-Stable tag: 1.7.0
+Stable tag: 1.7.1
 License: Proprietary
 
 Bridges WooCommerce checkout shipping to Hub Middleware (https://hub.ccpatio.com/api/shipping/quote),
@@ -3716,11 +3745,11 @@ native Optional Add-Ons dynamic cart pricing, Track A buyer-option contracts (si
 exclusive upfront add-ons, conditional Dekton, interactive fabric color), and APF → canonical Katana
 SKU order-meta guard (_ccpatio_cushion_sku / _ccpatio_frame_sku / _ccpatio_tabletop_sku / _ccpatio_addons_selected_json).
 
-Build: buyer-options-ssot (v1.7.0) — FedEx LTL + Will Call Factory Phoenix $0; Track A1–A4 storefront hooks.
+Build: buyer-options-ssot (v1.7.1) — FedEx LTL + Will Call Factory Phoenix $0; Track A1–A4 storefront hooks.
 
 == Setup ==
-1. Upload and activate this plugin (v1.7.0 / build buyer-options-ssot) on your WooCommerce store.
-2. Confirm Plugins list shows Version 1.7.0 (and CC Patio Build: buyer-options-ssot in the plugin header).
+1. Upload and activate this plugin (v1.7.1 / build buyer-options-ssot) on your WooCommerce store.
+2. Confirm Plugins list shows Version 1.7.1 (and CC Patio Build: buyer-options-ssot in the plugin header).
 3. Activation auto-sets lbs/in/calc_taxes and attaches CC Patio Hub Freight to the US zone when possible.
 4. Authenticated Hub downloads pre-bake Hub URL + shared secret (still editable under WP Admin → WooCommerce → CC Patio Hub Sync AND the shipping method instance settings).
 5. Click "1-Click Auto-Configure Store Settings, Webhooks, Shipping Zone & TaxJar Flags".
@@ -3754,10 +3783,12 @@ export function applyBakePlaceholders(php: string, bake?: HubShippingZipBakeOpti
   const hub = (bake?.hubUrl ?? "https://hub.ccpatio.com").trim() || "https://hub.ccpatio.com";
   const secret = (bake?.sharedSecret ?? "").trim();
   const token = (bake?.pullToken ?? "").trim();
+  const webhookSecret = (bake?.webhookSecret ?? "").trim();
   return php
     .replaceAll(BAKE_HUB_URL, hub.replace(/\\/g, "\\\\").replace(/'/g, "\\'"))
     .replaceAll(BAKE_SHARED_SECRET, secret.replace(/\\/g, "\\\\").replace(/'/g, "\\'"))
-    .replaceAll(BAKE_PULL_TOKEN, token.replace(/\\/g, "\\\\").replace(/'/g, "\\'"));
+    .replaceAll(BAKE_PULL_TOKEN, token.replace(/\\/g, "\\\\").replace(/'/g, "\\'"))
+    .replaceAll(BAKE_WEBHOOK_SECRET, webhookSecret.replace(/\\/g, "\\\\").replace(/'/g, "\\'"));
 }
 
 /** Baked PHP source for authenticated downloads (pre-zip). */

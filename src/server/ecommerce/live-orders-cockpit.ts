@@ -7,6 +7,7 @@
 
 import { ecommerceFinishBySku } from "@/server/ecommerce/ecommerce-32-finish-roster";
 import {
+  canonicalizeFinishSkuForDedupe,
   CANONICAL_DEKTON_DISPLAY_NAMES,
   PHASE1_FABRIC_DISPLAY_NAMES,
   PHASE1_POWDER_DISPLAY_NAMES,
@@ -185,14 +186,19 @@ export const ORDER_FINISH_DISPLAY_NAME_OVERRIDES: Readonly<Record<string, string
 export function resolveOrderFinishDisplayName(raw: string): string {
   const value = raw.trim();
   if (!value) return value;
-  const fromRoster = ecommerceFinishBySku(value);
+  const canonical = canonicalizeFinishSkuForDedupe(value);
+  const fromRoster = ecommerceFinishBySku(value) ?? ecommerceFinishBySku(canonical);
   if (fromRoster?.displayName) return fromRoster.displayName;
   const upper = value.toUpperCase();
   return (
     ORDER_FINISH_DISPLAY_NAME_OVERRIDES[upper] ??
+    ORDER_FINISH_DISPLAY_NAME_OVERRIDES[canonical] ??
     PHASE1_FABRIC_DISPLAY_NAMES[upper] ??
+    PHASE1_FABRIC_DISPLAY_NAMES[canonical] ??
     PHASE1_POWDER_DISPLAY_NAMES[upper] ??
+    PHASE1_POWDER_DISPLAY_NAMES[canonical] ??
     CANONICAL_DEKTON_DISPLAY_NAMES[upper] ??
+    CANONICAL_DEKTON_DISPLAY_NAMES[canonical] ??
     value
   );
 }
