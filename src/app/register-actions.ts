@@ -1,6 +1,7 @@
 "use server";
 
 import { redirect } from "next/navigation";
+import { canSelfRegisterHubEmail } from "@/lib/launchpad-rbac";
 import { logPimAudit } from "@/lib/pim-audit";
 import { createClient } from "@/utils/supabase/server";
 
@@ -70,32 +71,53 @@ export async function staffSignUpAction(
     return { ok: false, error: "Email and password are required." };
   }
 
-  if (!email.endsWith("@ccpatio.com")) {
-    return { ok: false, error: "Access denied. Must use a @ccpatio.com email address." };
+  if (!canSelfRegisterHubEmail(email)) {
+    return {
+      ok: false,
+      error:
+        "Access denied. Must use a @ccpatio.com email address. Approved partner emails are also accepted.",
+    };
   }
 
   try {
     const supabase = await createClient();
-    const { error } = await supabase.auth.signUp({
+    const { data, error } = await supabase.auth.signUp({
       email,
       password,
     });
 
     if (error) {
+      if (/already registered/i.test(error.message)) {
+        return {
+          ok: false,
+          error:
+            'An account for this email already exists. Click "Enter Launchpad →" to sign in.',
+        };
+      }
       return { ok: false, error: error.message };
     }
 
     await logPimAudit({
       operatorEmail: email,
       action: "signup",
-      newValue: "Self-serve signup via @ccpatio.com",
+      newValue: email.endsWith("@ccpatio.com")
+        ? "Self-serve signup via @ccpatio.com"
+        : "Self-serve signup via approved partner allowlist",
     });
+
+    if (!data.session) {
+      return {
+        ok: false,
+        error:
+          'Account created. Confirm your email if prompted, then click "Enter Launchpad →" to sign in.',
+      };
+    }
   } catch (error: unknown) {
     const message =
       error instanceof Error ? error.message : "Registration failed";
     return { ok: false, error: message };
   }
 
-  // Land on the launchpad; module RBAC decides cards vs Unauthorized screen.
+  // Land on the launchpad; module RBAC decides cards vs auto-redirect vs Unauthorized screen.
   redirect("/");
 }

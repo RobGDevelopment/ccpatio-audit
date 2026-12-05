@@ -138,6 +138,28 @@ export function isStorefrontPartnerEmail(
   return storefrontPartnerEmailsFromEnv(env).includes(clean);
 }
 
+/**
+ * Self-serve Hub account creation gate on `hub.ccpatio.com`:
+ * - Any `@ccpatio.com` email (module RBAC still decides cards vs Unauthorized)
+ * - Any explicitly allowlisted Hub partner / external dev / super-admin email
+ *   (including `HUB_STOREFRONT_PARTNER_EMAILS`).
+ * Fail-closed: unallowlisted external emails are denied before touching Supabase Auth.
+ */
+export function canSelfRegisterHubEmail(
+  email: string | null | undefined,
+  env: NodeJS.Dict<string> = process.env,
+): boolean {
+  const clean = normalizeEmail(email);
+  if (!clean || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(clean)) return false;
+  if (clean.endsWith("@ccpatio.com")) return true;
+  if (isStorefrontPartnerEmail(clean, env)) return true;
+  return (
+    includesEmail(LAUNCHPAD_SUPER_ADMIN_EMAILS, clean) ||
+    includesEmail(LAUNCHPAD_CATALOG_OPS_EMAILS, clean) ||
+    includesEmail(LAUNCHPAD_EXTERNAL_DEV_EMAILS, clean)
+  );
+}
+
 export type LaunchpadAccess = {
   email: string;
   approved: boolean;

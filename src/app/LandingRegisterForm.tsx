@@ -3,9 +3,6 @@
 import { useActionState, useEffect, useRef, useState, useTransition } from "react";
 import { registerPimOperator, staffSignUpAction } from "./register-actions";
 
-const DOMAIN_DENIED =
-  "Access denied. Must use a @ccpatio.com email address.";
-
 export function LandingRegisterForm({
   nextPath = "/",
 }: {
@@ -20,7 +17,7 @@ export function LandingRegisterForm({
     staffSignUpAction,
     null,
   );
-  const [localError, setLocalError] = useState<string | null>(null);
+  const [lastAction, setLastAction] = useState<"signin" | "signup" | null>(null);
   const [hydrated, setHydrated] = useState(false);
   const [isSigningUp, startSignUp] = useTransition();
   const formRef = useRef<HTMLFormElement>(null);
@@ -30,21 +27,21 @@ export function LandingRegisterForm({
   }, []);
 
   const activeError =
-    localError ||
-    (state && !state.ok ? state.error : null) ||
-    (signUpState && !signUpState.ok ? signUpState.error : null);
+    lastAction === "signup"
+      ? signUpState && !signUpState.ok
+        ? signUpState.error
+        : null
+      : lastAction === "signin"
+        ? state && !state.ok
+          ? state.error
+          : null
+        : (state && !state.ok ? state.error : null) ||
+          (signUpState && !signUpState.ok ? signUpState.error : null);
 
   function createAccount(): void {
     const form = formRef.current;
     if (!form) return;
-    const email = String(new FormData(form).get("email") ?? "")
-      .trim()
-      .toLowerCase();
-    if (!email.endsWith("@ccpatio.com")) {
-      setLocalError(DOMAIN_DENIED);
-      return;
-    }
-    setLocalError(null);
+    setLastAction("signup");
     startSignUp(() => {
       signUpFormAction(new FormData(form));
     });
@@ -54,20 +51,21 @@ export function LandingRegisterForm({
     <form
       ref={formRef}
       action={formAction}
+      onSubmit={() => setLastAction("signin")}
       data-hydrated={hydrated ? "true" : "false"}
       className="space-y-4"
     >
       <input type="hidden" name="next" value={nextPath} />
       <label className="block">
         <span className="mb-1.5 block text-[11px] font-medium uppercase tracking-wider text-slate-400">
-          Work email
+          Work or partner email
         </span>
         <input
           type="email"
           name="email"
           required
           autoComplete="email"
-          placeholder="you@ccpatio.com"
+          placeholder="you@ccpatio.com or partner email"
           className="pim-input w-full py-2.5 text-sm"
         />
       </label>
@@ -105,12 +103,15 @@ export function LandingRegisterForm({
           onClick={createAccount}
           className="w-full rounded-lg border border-zinc-700 bg-zinc-800/50 px-4 py-3 text-sm font-semibold text-zinc-300 transition hover:bg-zinc-800 disabled:opacity-60"
         >
-          {isSignUpPending || isSigningUp ? "Creating Account…" : "Create @ccpatio.com Account"}
+          {isSignUpPending || isSigningUp
+            ? "Creating Account…"
+            : "Create @ccpatio.com Account (or Partner)"}
         </button>
       </div>
 
       <p className="text-center text-[11px] text-slate-500 pt-2">
-        Access is restricted to authorized personnel.
+        First time here? Enter your assigned email and choose a password, then
+        click Create Account.
       </p>
     </form>
   );

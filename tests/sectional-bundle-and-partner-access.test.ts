@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import fs from "node:fs";
 import path from "node:path";
 import {
+  canSelfRegisterHubEmail,
   evaluateLaunchpadRouteAccess,
   isStorefrontPartnerEmail,
   resolveLaunchpadAccess,
@@ -142,6 +143,35 @@ describe("1. Scoped Storefront Partner Access (johns@primeview.com & HUB_STOREFR
         ghl_role: "partner_ecommerce",
       } as never),
     ).toBe(false);
+  });
+
+  it("allows @ccpatio.com and allowlisted storefront partner emails to self-register while blocking unallowlisted external emails", () => {
+    const env = {
+      HUB_STOREFRONT_PARTNER_EMAILS:
+        "johnsamuel@primeview.com,yardifox@gmail.com,johns@primeview.com",
+    };
+    expect(canSelfRegisterHubEmail("qa.test@ccpatio.com", env)).toBe(true);
+    expect(canSelfRegisterHubEmail("johns@primeview.com", env)).toBe(true);
+    expect(canSelfRegisterHubEmail("johnsamuel@primeview.com", env)).toBe(true);
+    expect(canSelfRegisterHubEmail("yardifox@gmail.com", env)).toBe(true);
+    expect(canSelfRegisterHubEmail("YARDIFOX@GMAIL.COM", env)).toBe(true);
+    expect(canSelfRegisterHubEmail("yardi@primeview.com", env)).toBe(true);
+
+    // Unallowlisted external emails must stay fail-closed.
+    expect(canSelfRegisterHubEmail("rogue.user@gmail.com", env)).toBe(false);
+    expect(canSelfRegisterHubEmail("stranger@example.com", env)).toBe(false);
+    expect(canSelfRegisterHubEmail("", env)).toBe(false);
+
+    // Client form delegates domain/allowlist check to server action (so server-only HUB_STOREFRONT_PARTNER_EMAILS works).
+    const formSrc = readSource("src/app/LandingRegisterForm.tsx");
+    expect(formSrc).not.toContain('!email.endsWith("@ccpatio.com")');
+    expect(formSrc).toContain("Create @ccpatio.com Account");
+
+    const actionsSrc = readSource("src/app/register-actions.ts");
+    expect(actionsSrc).toContain("canSelfRegisterHubEmail(email)");
+    expect(actionsSrc).toContain(
+      "Access denied. Must use a @ccpatio.com email address.",
+    );
   });
 });
 

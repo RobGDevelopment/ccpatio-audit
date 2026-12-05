@@ -117,8 +117,9 @@ export default async function HomePage({
             Executive Launchpad
           </h1>
           <p className="max-w-xl text-base leading-relaxed text-zinc-400">
-            Secure entry for WOOHUB and GHLHUB operators. Access is
-            allowlist-only — register with your assigned CC Patio email.
+            Secure entry for WOOHUB and GHLHUB operators and approved storefront
+            partners. Access is allowlist-only — sign in or create an account
+            with your assigned CC Patio or partner email.
           </p>
           <ul className="grid gap-3 text-sm text-zinc-300 sm:grid-cols-2">
             <li className="rounded-lg border border-zinc-800/80 bg-zinc-950/40 px-4 py-3">
@@ -139,10 +140,10 @@ export default async function HomePage({
 
         <section className="mt-10 w-full max-w-md shrink-0 lg:mt-0">
           <div className="pim-glass rounded-xl p-6 sm:p-8">
-            <h2 className="text-lg font-semibold text-zinc-100">Team access</h2>
+            <h2 className="text-lg font-semibold text-zinc-100">Team &amp; Partner Access</h2>
             <p className="mt-2 text-sm text-zinc-400">
-              Register with your assigned CC Patio email to unlock modules for
-              your role.
+              Sign in or create an account with your assigned CC Patio or
+              approved partner email to unlock your workspace.
             </p>
             <div className="mt-6">
               <LandingRegisterForm nextPath={nextPath} />
