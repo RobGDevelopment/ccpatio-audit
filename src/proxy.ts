@@ -45,9 +45,19 @@ import {
 import {
   isPartnerPrincipalForInternalRoutes,
   isPartnerRestrictedInternalPath,
+  isPublicUnauthenticatedApiPath,
 } from "@/lib/internal-route-guard";
 
-const PUBLIC_PATHS = new Set(["/", "/api/health"]);
+const CANONICAL_HUB_ORIGIN = "https://hub.ccpatio.com";
+const CANONICAL_REDIRECT_EXEMPT_PREFIXES = [
+  "/api/inngest",
+  "/api/webhooks",
+  "/api/health",
+  "/api/build-version",
+  "/_next",
+] as const;
+
+const PUBLIC_PATHS = new Set(["/", "/api/health", "/api/build-version"]);
 const STOCK_CHECKER_PATH = "/tools/stock-checker";
 const LOGISTICS_PATH = "/admin/logistics";
 const EMBED_PREFIX = "/embed";
@@ -303,7 +313,51 @@ function continueWithRequest(requestHeaders: Headers): NextResponse {
   });
 }
 
+function isCanonicalRedirectExemptPath(pathname: string): boolean {
+  return CANONICAL_REDIRECT_EXEMPT_PREFIXES.some(
+    (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`),
+  );
+}
+
+function maybeRedirectVercelAppToCanonicalHub(
+  request: NextRequest,
+): NextResponse | null {
+  if (request.method !== "GET" && request.method !== "HEAD") return null;
+  const rawHost =
+    request.headers.get("x-forwarded-host") ||
+    request.headers.get("host") ||
+    request.nextUrl.host ||
+    "";
+  const host = rawHost.split(",")[0]?.trim().toLowerCase() ?? "";
+  if (!host) return null;
+  const hostname = host.startsWith("[")
+    ? host.slice(1, host.indexOf("]"))
+    : (host.split(":")[0] ?? "");
+  if (
+    hostname === "localhost" ||
+    hostname === "127.0.0.1" ||
+    hostname === "::1" ||
+    hostname === "hub.ccpatio.com"
+  ) {
+    return null;
+  }
+  if (!hostname.endsWith(".vercel.app")) return null;
+
+  const { pathname, search } = request.nextUrl;
+  if (isCanonicalRedirectExemptPath(pathname)) return null;
+
+  return NextResponse.redirect(
+    new URL(`${pathname}${search}`, CANONICAL_HUB_ORIGIN),
+    308,
+  );
+}
+
 export async function proxy(request: NextRequest) {
+  const canonicalRedirect = maybeRedirectVercelAppToCanonicalHub(request);
+  if (canonicalRedirect) {
+    return canonicalRedirect;
+  }
+
   const { pathname } = request.nextUrl;
 
   if (isPublicAsset(pathname) || isBypassedPath(pathname)) {
@@ -322,7 +376,7 @@ export async function proxy(request: NextRequest) {
     );
   }
 
-  if (PUBLIC_PATHS.has(pathname)) {
+  if (PUBLIC_PATHS.has(pathname) || isPublicUnauthenticatedApiPath(pathname)) {
     return applyFramePolicy(
       continueWithRequest(requestHeadersFor(request, pathname, null)),
       pathname,

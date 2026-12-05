@@ -24,8 +24,19 @@ const PARTNER_RESTRICTED_INTERNAL_PREFIXES = [
   "/api/auth/qbo",
 ] as const;
 
+export const PUBLIC_UNAUTHENTICATED_API_PATHS = [
+  "/api/health",
+  "/api/build-version",
+] as const;
+
+export function isPublicUnauthenticatedApiPath(pathname: string): boolean {
+  const clean = `/${pathname.trim().replace(/^\/+|\/+$/g, "")}`.toLowerCase();
+  return PUBLIC_UNAUTHENTICATED_API_PATHS.some((p) => clean === p);
+}
+
 export function isPartnerRestrictedInternalPath(pathname: string): boolean {
   const clean = `/${pathname.trim().replace(/^\/+|\/+$/g, "")}`.toLowerCase();
+  if (isPublicUnauthenticatedApiPath(clean)) return false;
   return PARTNER_RESTRICTED_INTERNAL_PREFIXES.some(
     (prefix) => clean === prefix || clean.startsWith(`${prefix}/`),
   );
@@ -92,4 +103,28 @@ export function isAuthorizedPortalOperatorSession(
     role: session.ghl_role ?? null,
     embedSession: false,
   });
+}
+
+export function shouldHideInternalLedgerPillsForEmbedTopBar(input: {
+  supabaseEmail?: string | null;
+  supabaseRole?: string | null;
+  embedClaims?: { email?: string | null; role?: string | null } | null;
+}): boolean {
+  const email = (input.supabaseEmail ?? "").trim().toLowerCase();
+  const role = (input.supabaseRole ?? "").trim();
+  if (email) {
+    return isPartnerPrincipalForInternalRoutes({
+      email,
+      ghl_role: role || null,
+    });
+  }
+  if (role === "partner_ecommerce") return true;
+  if (input.embedClaims?.role === "partner_ecommerce") return true;
+  if (input.embedClaims?.email) {
+    return isPartnerPrincipalForInternalRoutes({
+      email: input.embedClaims.email,
+      ghl_role: input.embedClaims.role ?? null,
+    });
+  }
+  return false;
 }

@@ -18,6 +18,7 @@ import {
   UploadCloud,
 } from "lucide-react";
 import { useEmbedSession } from "@/components/embed/EmbedSessionProvider";
+import BuildVersionGuard from "@/components/BuildVersionGuard";
 import {
   ECOMMERCE_32_FINISH_COUNT,
   ECOMMERCE_32_FINISHES,
@@ -1740,6 +1741,7 @@ export default function EcommerceCertificationPortal({
       className="h-[100dvh] max-h-[100dvh] min-h-0 overflow-y-auto overscroll-contain bg-slate-100 pb-24 text-slate-900"
       data-testid="ecommerce-certification-portal"
     >
+      <BuildVersionGuard />
       <div className="w-full max-w-none px-5 py-6 xl:px-8">
         {/* Row 1: Compact sticky header */}
         <div className="sticky top-0 z-30 flex h-12 items-center justify-between gap-3 border-b border-slate-200 bg-white px-5">
