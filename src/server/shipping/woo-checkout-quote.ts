@@ -27,6 +27,11 @@ import {
   finished_goods_catalog,
   sku_aliases,
 } from "@/server/db/schema";
+import {
+  expandCartItemsForSectionalBundles,
+  readSectionalBundleFromListingMeta,
+  type SectionalBundleConfig,
+} from "@/server/ecommerce/sectional-bundle-pure";
 
 /** Phoenix factory ship-from (TaxJar + FedEx LTL origin). Override via env. */
 export const CCPATIO_FREIGHT_ORIGIN_ZIP = "85043";
@@ -477,6 +482,10 @@ export type CatalogDimRow = {
 export type QuoteCatalogDeps = {
   resolveAliases: (skus: string[]) => Promise<Map<string, string>>;
   loadDims: (canonicalSkus: string[]) => Promise<Map<string, CatalogDimRow>>;
+  /** Optional loader for Multi-Piece Set / Sectional bundle definitions. */
+  loadSectionalBundles?: (
+    canonicalSkus: string[],
+  ) => Promise<Map<string, SectionalBundleConfig>>;
   fedex?: FedExDeps;
   now?: () => number;
   originZip?: string;
@@ -1324,6 +1333,49 @@ export function buildPickupRates(
   ];
 }
 
+async function defaultLoadSectionalBundles(
+  canonicalSkus: string[],
+): Promise<Map<string, SectionalBundleConfig>> {
+  const out = new Map<string, SectionalBundleConfig>();
+  const unique = [...new Set(canonicalSkus.map(normalizeSku).filter(Boolean))];
+  if (unique.length === 0) return out;
+  if (
+    !process.env.POSTGRES_URL?.trim() ||
+    (process.env.VITEST === "true" && process.env.RUN_DB_TESTS !== "1")
+  ) {
+    return out;
+  }
+  try {
+    const db = getDb();
+    const rows = await db
+      .select({
+        globalSku: ecommerce_listings.global_sku,
+        wooSku: ecommerce_listings.woo_sku,
+        slots: ecommerce_listings.model_3d_material_slots,
+      })
+      .from(ecommerce_listings)
+      .where(
+        or(
+          inArray(ecommerce_listings.global_sku, unique),
+          inArray(ecommerce_listings.woo_sku, unique),
+        ),
+      );
+    for (const row of rows) {
+      const bundle = readSectionalBundleFromListingMeta(row.slots);
+      if (!bundle) continue;
+      const g = normalizeSku(row.globalSku);
+      if (g) out.set(g, bundle);
+      if (row.wooSku) {
+        const w = normalizeSku(row.wooSku);
+        if (w) out.set(w, bundle);
+      }
+    }
+  } catch {
+    // Non-fatal: quote continues with item-level dims.
+  }
+  return out;
+}
+
 export async function buildWooCheckoutQuote(
   request: QuoteRequestBody,
   deps: QuoteCatalogDeps = {
@@ -1337,15 +1389,57 @@ export async function buildWooCheckoutQuote(
     process.env.CCPATIO_FREIGHT_ORIGIN_ZIP?.trim() ||
     CCPATIO_FREIGHT_ORIGIN_ZIP;
 
-  const skus = request.items.map((i) => normalizeSku(i.sku));
-  const aliasMap = await deps.resolveAliases(skus);
-  const canonicals = [
+  const initialSkus = request.items.map((i) => normalizeSku(i.sku));
+  const initialAliasMap = await deps.resolveAliases(initialSkus);
+  const initialCanonicals = [
     ...new Set(
-      skus.map((s) => normalizeSku(aliasMap.get(s) ?? s)).flatMap((c) => [c, baseSkuWithoutFacing(c)]),
+      initialSkus
+        .map((s) => normalizeSku(initialAliasMap.get(s) ?? s))
+        .flatMap((c) => [c, baseSkuWithoutFacing(c)]),
     ),
   ];
+
+  // Expand any Multi-Piece Set / Sectional SKUs into their component SKUs (sku × qty)
+  // so pallet consolidation and FedEx LTL weight/volume math sum all pieces accurately.
+  const bundleLoader =
+    deps.loadSectionalBundles ??
+    (deps.loadDims === defaultLoadDims ? defaultLoadSectionalBundles : null);
+  const bundleMap = bundleLoader
+    ? await bundleLoader(initialCanonicals)
+    : new Map<string, SectionalBundleConfig>();
+
+  let effectiveItems = request.items;
+  let aliasMap = initialAliasMap;
+  let canonicals = initialCanonicals;
+
+  if (bundleMap.size > 0) {
+    const canonicalizedItems = request.items.map((item) => ({
+      sku: normalizeSku(initialAliasMap.get(normalizeSku(item.sku)) ?? item.sku),
+      quantity: item.quantity,
+    }));
+    const { expandedItems, expandedSetSkus } = expandCartItemsForSectionalBundles(
+      canonicalizedItems,
+      bundleMap,
+    );
+    if (expandedSetSkus.length > 0) {
+      effectiveItems = expandedItems.map((i) => ({
+        sku: i.sku,
+        quantity: i.quantity,
+      }));
+      const expandedSkus = effectiveItems.map((i) => normalizeSku(i.sku));
+      aliasMap = await deps.resolveAliases(expandedSkus);
+      canonicals = [
+        ...new Set(
+          expandedSkus
+            .map((s) => normalizeSku(aliasMap.get(s) ?? s))
+            .flatMap((c) => [c, baseSkuWithoutFacing(c)]),
+        ),
+      ];
+    }
+  }
+
   const dimMap = await deps.loadDims(canonicals);
-  const resolved = resolveCartItems(request.items, aliasMap, dimMap);
+  const resolved = resolveCartItems(effectiveItems, aliasMap, dimMap);
   const { pallets, parcelItemCount, usedFallbackDims } = consolidatePallets(resolved);
   const totalWeightLbs = round1(pallets.reduce((s, p) => s + p.totalWeightLb, 0));
 

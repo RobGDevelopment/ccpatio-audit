@@ -12,10 +12,16 @@
 
 import {
   deriveCleanFamilyTitle,
+  normalizeSizeChildDisplayTitle,
   parseConfigFromRawTitle,
 } from "@/server/ecommerce/title-clean";
 import { stripFacingSuffix, facingSuffix } from "@/server/ecommerce/grouped-sku-resolve";
 import { resolveSizeFamilyKey } from "@/server/ecommerce/woo-size-family-membership-pure";
+import {
+  formatSectionalSetBadge,
+  readSectionalBundleFromListingMeta,
+  type SectionalBundleConfig,
+} from "@/server/ecommerce/sectional-bundle-pure";
 import {
   ecommerceFinishBySku,
   resolveEcommerceFinishSku,
@@ -59,6 +65,8 @@ export type WebsiteFamilyChild = {
   model3dGlbUrl?: string | null;
   miaApproved: boolean;
   listingId: string | null;
+  sectionalBundle?: SectionalBundleConfig | null;
+  sectionalSetBadge?: string | null;
 };
 
 export type WebsiteFamilyCard = {
@@ -76,6 +84,7 @@ export type WebsiteFamilyCard = {
   certifiedCount: number;
   readinessLabel: string;
   children: WebsiteFamilyChild[];
+  sectionalSetBadge?: string | null;
 };
 
 export type WebsiteFamilySourceRow = {
@@ -87,6 +96,8 @@ export type WebsiteFamilySourceRow = {
   aluminumMsrpValue?: number | null;
   aluminumMsrp?: string | null;
   attributes?: Record<string, unknown> | null;
+  model3dMaterialSlots?: unknown[] | null;
+  sectionalBundle?: SectionalBundleConfig | null;
   hubWeight?: number | string | null;
   hubLength?: number | string | null;
   hubDepth?: number | string | null;
@@ -263,7 +274,18 @@ function titleCaseHeightTier(label: string | null): string | null {
 
 function deriveChild(row: WebsiteFamilySourceRow): ChildDraft {
   const attrs = (row.attributes ?? {}) as Record<string, unknown>;
-  const source = cleanSource(row);
+  const rawSource = cleanSource(row);
+  const normalizedTitle = normalizeSizeChildDisplayTitle({
+    globalSku: row.globalSku,
+    title: stripFinBrackets(row.storefrontDisplayTitle) || rawSource,
+    productName: stripFinBrackets(row.productName),
+    widthIn: row.overallWidthIn ?? row.hubLength,
+    depthIn: row.overallDepthIn ?? row.hubDepth,
+    diameterIn: row.diameterIn,
+  });
+  const source = normalizedTitle.titleHadMismatchedSize
+    ? normalizedTitle.displayTitle
+    : rawSource;
   const extracted = extractConfigurationFromTitle(source);
   const parsed = parseConfigFromRawTitle(extracted.cleaned);
 
@@ -288,6 +310,8 @@ function deriveChild(row: WebsiteFamilySourceRow): ChildDraft {
     sizeLabel = `${fmt(widthN)}" × ${fmt(depthN)}"`;
   } else if (typeof attrs.size_label === "string" && attrs.size_label.trim()) {
     sizeLabel = footprintFromSizeLabel(attrs.size_label);
+  } else if (normalizedTitle.skuPrimarySizeIn != null) {
+    sizeLabel = `${fmt(normalizedTitle.skuPrimarySizeIn)}"`;
   }
 
   // ── CONFIGURATION: structural axis only (never the size) ──
@@ -331,11 +355,18 @@ function deriveChild(row: WebsiteFamilySourceRow): ChildDraft {
         ? attrs.katana_variant_id
         : null);
 
+  const sectionalBundle =
+    row.sectionalBundle ??
+    readSectionalBundleFromListingMeta(row.model3dMaterialSlots);
+  const sectionalSetBadge = formatSectionalSetBadge(sectionalBundle);
+
   const child: WebsiteFamilyChild = {
     globalSku: row.globalSku,
     wooSku: row.wooSku ?? null,
     storefrontDisplayTitle:
-      stripFinBrackets(row.storefrontDisplayTitle) ||
+      (normalizedTitle.titleHadMismatchedSize
+        ? normalizedTitle.displayTitle
+        : stripFinBrackets(row.storefrontDisplayTitle)) ||
       deriveCleanFamilyTitle(stripFinBrackets(row.productName)) ||
       stripFinBrackets(row.productName),
     configPill,
@@ -355,6 +386,8 @@ function deriveChild(row: WebsiteFamilySourceRow): ChildDraft {
     model3dGlbUrl: row.model3dGlbUrl ?? null,
     miaApproved: Boolean(row.miaApproved),
     listingId: row.id ?? null,
+    sectionalBundle,
+    sectionalSetBadge,
   };
   const heightN = toNum(row.overallHeightIn) ?? toNum(row.hubHeight);
   return { child, heightIn: heightN };
@@ -596,6 +629,9 @@ export function buildWebsiteFamilyCards(
           ? "Needs Attention"
           : `${certifiedCount}/${children.length} Certified`;
 
+    const familySetBadge =
+      children.find((c) => c.sectionalSetBadge)?.sectionalSetBadge ?? null;
+
     cards.push({
       familyKey,
       familyTitle,
@@ -609,6 +645,7 @@ export function buildWebsiteFamilyCards(
       certifiedCount,
       readinessLabel,
       children,
+      sectionalSetBadge: familySetBadge,
     });
   }
 

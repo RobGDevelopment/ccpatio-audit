@@ -358,6 +358,191 @@ export function formatDimPill(parts: DimPillParts): string {
   return segs.join(" · ");
 }
 
+// ── Cloned size-child title normalization ─────────────────────────
+
+export type SkuDimensionTokens = {
+  primaryIn: number | null;
+  secondaryIn: number | null;
+  isDiameter: boolean;
+};
+
+/**
+ * Extract canonical dimension numbers embedded in a Hub FIN-* SKU.
+ * Examples:
+ * - `FIN-BRV-SOF-84X34` → `{ primaryIn: 84, secondaryIn: 34, isDiameter: false }`
+ * - `FIN-BRV-SOF-96X34-LS` → `{ primaryIn: 96, secondaryIn: 34, isDiameter: false }`
+ * - `FIN-BRV-DAY-84RD` → `{ primaryIn: 84, secondaryIn: null, isDiameter: true }`
+ */
+export function extractSkuDimensionTokens(
+  globalSku: string | null | undefined,
+): SkuDimensionTokens {
+  const sku = (globalSku ?? "").trim().toUpperCase();
+  if (!sku) return { primaryIn: null, secondaryIn: null, isDiameter: false };
+
+  const wxd = sku.match(/-(\d{2,3}(?:\.\d+)?)X(\d{2,3}(?:\.\d+)?)(?:-|$)/);
+  if (wxd) {
+    return {
+      primaryIn: Number(wxd[1]),
+      secondaryIn: Number(wxd[2]),
+      isDiameter: false,
+    };
+  }
+
+  const diam = sku.match(/-(\d{2,3}(?:\.\d+)?)(?:RD|DIA|D)(?:-|$)/);
+  if (diam) {
+    return {
+      primaryIn: Number(diam[1]),
+      secondaryIn: null,
+      isDiameter: true,
+    };
+  }
+
+  const single = sku.match(/-(\d{2,3})(?:IN)?(?:-(?:LS|RS|ARMLESS|ARMS|4R|6R))?$/);
+  if (single) {
+    const n = Number(single[1]);
+    if (n >= 14 && n <= 240) {
+      return { primaryIn: n, secondaryIn: null, isDiameter: false };
+    }
+  }
+
+  return { primaryIn: null, secondaryIn: null, isDiameter: false };
+}
+
+export type NormalizedSizeChildTitle = {
+  /** Safe display title for SKU-level views (`All SKUs`, drawer preview). */
+  displayTitle: string;
+  /** Clean family title without size dimensions (`Website Families` grouping). */
+  familyTitle: string;
+  /** Primary inch size derived from SKU (or explicit width/diameter fallback). */
+  skuPrimarySizeIn: number | null;
+  /** True when the stored title baked in a sibling's dimension (e.g. `72"` on an `84X34` SKU). */
+  titleHadMismatchedSize: boolean;
+  /** The conflicting size token found in the stored title (e.g. `72"`). */
+  mismatchedSizeToken: string | null;
+  /** Idempotent corrected title suggested for 1-click persistence. */
+  suggestedTitle: string;
+};
+
+/**
+ * Safe, idempotent display-title normalizer for size-child SKUs.
+ *
+ * Fixes cloned sibling dimensions baked into stored titles (e.g. `FIN-BRV-SOF-84X34`
+ * or `FIN-BRV-SOF-96X34` displaying `"Bravada Sofa 72\""`) so `All SKUs` shows the
+ * true size (`"Bravada Sofa 84\""` / `"Bravada Sofa 96\""`) while `Website Families`
+ * groups cleanly under `"Bravada Sofa"`.
+ *
+ * Never mutates risers (`6" Risers`), seat/back/arm heights (`16" SH`, `31" BH`),
+ * or titles whose size already matches the SKU.
+ */
+export function normalizeSizeChildDisplayTitle(input: {
+  globalSku: string;
+  title?: string | null;
+  productName?: string | null;
+  widthIn?: number | string | null;
+  depthIn?: number | string | null;
+  diameterIn?: number | string | null;
+}): NormalizedSizeChildTitle {
+  const rawTitle =
+    deriveStorefrontDisplayTitle(input.title || input.productName || "") ||
+    (input.title ?? input.productName ?? "").trim();
+  const skuDims = extractSkuDimensionTokens(input.globalSku);
+  const fallbackWidth = num(input.diameterIn) ?? num(input.widthIn);
+  const fallbackDepth = num(input.depthIn);
+  const primaryIn = skuDims.primaryIn ?? fallbackWidth;
+  const secondaryIn = skuDims.secondaryIn ?? fallbackDepth;
+
+  const familyTitle = deriveCleanFamilyTitle(rawTitle) || rawTitle;
+
+  if (!rawTitle || primaryIn == null || primaryIn < 14) {
+    return {
+      displayTitle: rawTitle,
+      familyTitle,
+      skuPrimarySizeIn: primaryIn,
+      titleHadMismatchedSize: false,
+      mismatchedSizeToken: null,
+      suggestedTitle: rawTitle,
+    };
+  }
+
+  const allowedNums = new Set<number>([primaryIn]);
+  if (secondaryIn != null) allowedNums.add(secondaryIn);
+
+  // 1) Check W" × D" (or WxD) dimension pair in title first.
+  const pairRe = /\b(\d{2,3}(?:\.\d+)?)\s*"?\s*[Xx×]\s*(\d{2,3}(?:\.\d+)?)\s*"?/;
+  const pairMatch = pairRe.exec(rawTitle);
+  if (pairMatch) {
+    const tW = Number(pairMatch[1]);
+    const tD = Number(pairMatch[2]);
+    const pairMatchesSku =
+      (allowedNums.has(tW) && (secondaryIn == null || allowedNums.has(tD))) ||
+      (tW === primaryIn && tD === secondaryIn);
+    if (!pairMatchesSku && secondaryIn != null) {
+      const replacement = `${fmt(primaryIn)}" × ${fmt(secondaryIn)}"`;
+      const fixed = rawTitle
+        .replace(pairRe, replacement)
+        .replace(/\s{2,}/g, " ")
+        .trim();
+      return {
+        displayTitle: fixed,
+        familyTitle,
+        skuPrimarySizeIn: primaryIn,
+        titleHadMismatchedSize: true,
+        mismatchedSizeToken: pairMatch[0],
+        suggestedTitle: fixed,
+      };
+    }
+    return {
+      displayTitle: rawTitle,
+      familyTitle,
+      skuPrimarySizeIn: primaryIn,
+      titleHadMismatchedSize: false,
+      mismatchedSizeToken: null,
+      suggestedTitle: rawTitle,
+    };
+  }
+
+  // 2) Check standalone inch dimension like `72"` (ignoring risers / SH / BH / AH / small specs).
+  const singleRe = /\b(\d{2,3}(?:\.\d+)?)\s*"(?!\s*(?:Riser|Risers|SH|BH|AH|Seat|Back|Arm)\b)/gi;
+  let match: RegExpExecArray | null;
+  let mismatch: { token: string; index: number; length: number } | null = null;
+  while ((match = singleRe.exec(rawTitle)) !== null) {
+    const val = Number(match[1]);
+    if (!Number.isFinite(val) || val < 14) continue;
+    if (!allowedNums.has(val)) {
+      mismatch = { token: match[0], index: match.index, length: match[0].length };
+      break;
+    }
+  }
+
+  if (mismatch) {
+    const replacement = `${fmt(primaryIn)}"`;
+    const fixed = (
+      rawTitle.slice(0, mismatch.index) +
+      replacement +
+      rawTitle.slice(mismatch.index + mismatch.length)
+    )
+      .replace(/\s{2,}/g, " ")
+      .trim();
+    return {
+      displayTitle: fixed,
+      familyTitle,
+      skuPrimarySizeIn: primaryIn,
+      titleHadMismatchedSize: true,
+      mismatchedSizeToken: mismatch.token,
+      suggestedTitle: fixed,
+    };
+  }
+
+  return {
+    displayTitle: rawTitle,
+    familyTitle,
+    skuPrimarySizeIn: primaryIn,
+    titleHadMismatchedSize: false,
+    mismatchedSizeToken: null,
+    suggestedTitle: rawTitle,
+  };
+}
+
 // ── private formatters ──
 
 function num(v: number | string | null | undefined): number | null {

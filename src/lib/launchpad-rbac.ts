@@ -102,11 +102,49 @@ export const LAUNCHPAD_EXTERNAL_DEV_EMAILS = [
   "john@primeview.com",
 ] as const;
 
+/**
+ * Storefront Partner allowlist — scoped ONLY to the Storefront Master Catalog
+ * & 3D/Asset Studio (`/embed/admin/master-catalog` + `/api/partner/primeview-handoff`).
+ * NEVER grants `/backoffice`, financial/ledger endpoints, or mode-switch mutations.
+ */
+export const LAUNCHPAD_STOREFRONT_PARTNER_EMAILS = [
+  "johns@primeview.com",
+] as const;
+
+/** Parse optional comma-separated `HUB_STOREFRONT_PARTNER_EMAILS` env var. */
+export function storefrontPartnerEmailsFromEnv(
+  env: NodeJS.Dict<string> = process.env,
+): string[] {
+  const raw = (env.HUB_STOREFRONT_PARTNER_EMAILS ?? "").trim();
+  if (!raw) return [];
+  const out = new Set<string>();
+  for (const part of raw.split(/[\s,;]+/)) {
+    const clean = part.trim().toLowerCase();
+    if (clean && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(clean)) {
+      out.add(clean);
+    }
+  }
+  return [...out];
+}
+
+/** True when email is a configured Storefront Partner (static allowlist or env override). */
+export function isStorefrontPartnerEmail(
+  email: string | null | undefined,
+  env: NodeJS.Dict<string> = process.env,
+): boolean {
+  const clean = normalizeEmail(email);
+  if (!clean) return false;
+  if (includesEmail(LAUNCHPAD_STOREFRONT_PARTNER_EMAILS, clean)) return true;
+  return storefrontPartnerEmailsFromEnv(env).includes(clean);
+}
+
 export type LaunchpadAccess = {
   email: string;
   approved: boolean;
   /** True when SuperAdmin / IT_Admin role or super-admin email. */
   isSuperAdmin: boolean;
+  /** True when scoped Storefront Partner (`johns@primeview.com` or `HUB_STOREFRONT_PARTNER_EMAILS`). */
+  isStorefrontPartner?: boolean;
   modules: readonly LaunchpadModuleId[];
 };
 
@@ -170,15 +208,36 @@ export function resolveLaunchpadAccess(input: {
   }
 
   if (includesEmail(LAUNCHPAD_EXTERNAL_DEV_EMAILS, email)) {
+    const storefrontPartner = isStorefrontPartnerEmail(email);
+    const modules: LaunchpadModuleId[] = storefrontPartner
+      ? [...EXTERNAL_DEV_MODULES, "ghlhub"]
+      : [...EXTERNAL_DEV_MODULES];
     return {
       email,
       approved: true,
       isSuperAdmin: false,
-      modules: [...EXTERNAL_DEV_MODULES],
+      isStorefrontPartner: storefrontPartner,
+      modules,
     };
   }
 
-  return { email, approved: false, isSuperAdmin: false, modules: [] };
+  if (isStorefrontPartnerEmail(email)) {
+    return {
+      email,
+      approved: true,
+      isSuperAdmin: false,
+      isStorefrontPartner: true,
+      modules: ["ghlhub"],
+    };
+  }
+
+  return {
+    email,
+    approved: false,
+    isSuperAdmin: false,
+    isStorefrontPartner: false,
+    modules: [],
+  };
 }
 
 export function canAccessLaunchpadModule(
@@ -228,8 +287,36 @@ export function launchpadModuleForPath(
 }
 
 /**
+ * Financial, backoffice, ledger, and system mode-switch paths that Storefront
+ * Partners are ALWAYS explicitly blocked from accessing.
+ */
+const STOREFRONT_PARTNER_DENIED_PREFIXES = [
+  "/backoffice",
+  "/api/backoffice",
+  "/mission-control",
+  "/admin/keys",
+  "/api/auth/qbo",
+  "/api/embed/orders",
+  "/embed/orders",
+  "/embed/order-desk",
+  "/embed/dispatch",
+  "/embed/factory-bom",
+  "/api/ecommerce/audit-log",
+  "/api/webhooks/clover",
+  "/api/webhooks/woocommerce",
+] as const;
+
+export function isStorefrontPartnerDeniedPath(pathname: string): boolean {
+  const path = (pathname || "").split("?")[0]?.toLowerCase() || "";
+  return STOREFRONT_PARTNER_DENIED_PREFIXES.some(
+    (prefix) => path === prefix || path.startsWith(`${prefix}/`),
+  );
+}
+
+/**
  * Hub gate for protected non-embed paths.
  * - unapproved → deny (caller shows Unauthorized / redirects home)
+ * - Storefront Partner on backoffice / ledger / financial / mode-switch routes → deny (403)
  * - mapped module without grant → deny (403)
  * - unmapped path with approved user → allow
  */
@@ -251,6 +338,13 @@ export function evaluateLaunchpadRouteAccess(input: {
 
   if (!access.approved) {
     return { access, moduleId, allowed: false, reason: "unapproved" };
+  }
+  if (
+    access.isStorefrontPartner &&
+    !access.isSuperAdmin &&
+    isStorefrontPartnerDeniedPath(input.pathname)
+  ) {
+    return { access, moduleId, allowed: false, reason: "module_denied" };
   }
   if (moduleId && !canAccessLaunchpadModule(access, moduleId)) {
     return { access, moduleId, allowed: false, reason: "module_denied" };

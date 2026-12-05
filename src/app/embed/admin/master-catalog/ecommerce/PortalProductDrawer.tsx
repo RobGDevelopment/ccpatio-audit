@@ -24,6 +24,17 @@ import {
 } from "../actions";
 import { proposeFinSkuFromBuildDims } from "@/server/ecommerce/fin-sku-dim-remint-pure";
 import { proposeFinSkuFromProductName } from "@/server/ecommerce/fin-sku-name-remint-pure";
+import { normalizeSizeChildDisplayTitle } from "@/server/ecommerce/title-clean";
+import {
+  formatSectionalSetBadge,
+  type SectionalBundleConfig,
+} from "@/server/ecommerce/sectional-bundle-pure";
+import type { SectionalBuilderListingOption } from "@/components/ecommerce/SectionalBundleBuilderModal";
+
+const SectionalBundleBuilderModal = dynamic(
+  () => import("@/components/ecommerce/SectionalBundleBuilderModal"),
+  { ssr: false },
+);
 import {
   computeDefaultAssignedAddons,
   formatAddonPriceLabel,
@@ -105,6 +116,7 @@ export type PortalDrawerInitialListing = {
   katanaMatchLocked?: boolean;
   miaApproved?: boolean;
   assignedAddons?: AssignedAddonEntry[];
+  sectionalBundle?: SectionalBundleConfig | null;
 };
 
 const MATERIAL_SLOTS = [
@@ -126,6 +138,8 @@ type Props = {
   focusSection?: PortalDrawerFocus;
   /** Roster row used to paint the form instantly while the full detail hydrates. */
   initialListing?: PortalDrawerInitialListing | null;
+  /** Full catalog roster for picking included pieces in the Sectional Set Builder. */
+  allListings?: SectionalBuilderListingOption[];
   storefrontAddons?: StorefrontAddonView[];
 };
 
@@ -300,9 +314,11 @@ export default function PortalProductDrawer({
   onSaved,
   focusSection,
   initialListing,
+  allListings,
   storefrontAddons,
 }: Props) {
   const { embedFetch, embedToken } = useEmbedSession();
+  const [sectionalBuilderOpen, setSectionalBuilderOpen] = useState(false);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -1016,6 +1032,23 @@ export default function PortalProductDrawer({
             </h2>
             <p className="mt-1 flex items-center gap-2 whitespace-nowrap font-mono text-[11px] text-slate-700">
               {sku}
+              {formatSectionalSetBadge(initialListing?.sectionalBundle) ? (
+                <span className="inline-flex rounded-full border border-indigo-300 bg-indigo-50 px-2 py-0.5 font-sans text-[10px] font-bold text-indigo-800">
+                  {formatSectionalSetBadge(initialListing?.sectionalBundle)}
+                </span>
+              ) : null}
+              {allListings && allListings.length > 1 ? (
+                <button
+                  type="button"
+                  data-testid="drawer-open-sectional-builder-btn"
+                  onClick={() => setSectionalBuilderOpen(true)}
+                  className="inline-flex items-center rounded-md border border-indigo-300 bg-indigo-50 px-2 py-0.5 font-sans text-[10px] font-semibold text-indigo-900 hover:bg-indigo-100"
+                >
+                  {initialListing?.sectionalBundle?.isMultiPieceSet
+                    ? "Edit Sectional Set"
+                    : "+ Create / Edit Sectional Set"}
+                </button>
+              ) : null}
               {hydrating ? (
                 <span
                   className="inline-flex items-center gap-1 rounded-full border border-slate-300 bg-slate-100 px-2 py-0.5 font-sans text-[10px] font-semibold text-slate-800"
@@ -1240,6 +1273,40 @@ export default function PortalProductDrawer({
                   className={inputClass}
                 />
               </label>
+              {(() => {
+                const sizeFix = normalizeSizeChildDisplayTitle({
+                  globalSku: sku,
+                  title,
+                  productName: detail?.factoryName ?? initialListing?.productName,
+                  widthIn: bdWidth || initialListing?.hubLength,
+                  depthIn: bdDepth || initialListing?.hubDepth,
+                  diameterIn: bdDiameter,
+                });
+                if (!sizeFix.titleHadMismatchedSize) return null;
+                return (
+                  <div
+                    className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-[11px] text-amber-950"
+                    data-testid="portal-drawer-size-title-fix-banner"
+                  >
+                    <span>
+                      Stored title shows <strong>{sizeFix.mismatchedSizeToken}</strong>, but SKU{" "}
+                      <span className="font-mono">{sku}</span> is{" "}
+                      <strong>{sizeFix.skuPrimarySizeIn}&quot;</strong>.
+                    </span>
+                    <button
+                      type="button"
+                      data-testid="portal-drawer-fix-size-title-btn"
+                      onClick={() => {
+                        touch("title", setTitle)(sizeFix.suggestedTitle);
+                        onToast(`Title updated to "${sizeFix.suggestedTitle}" — click Save to persist`);
+                      }}
+                      className="rounded-md bg-amber-700 px-2.5 py-1 text-[10px] font-semibold text-white hover:bg-amber-800"
+                    >
+                      Fix Size Title → {sizeFix.suggestedTitle}
+                    </button>
+                  </div>
+                );
+              })()}
               {nameRemintSuggestion.changed && !remintSuggestion.changed ? (
                 <div
                   className="mt-3 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2.5"
@@ -2539,6 +2606,19 @@ export default function PortalProductDrawer({
             } else if (result.category === "spec_document") {
               await uploadCustomerDocument(result.primaryFile);
             }
+          }}
+        />
+      ) : null}
+      {sectionalBuilderOpen && allListings ? (
+        <SectionalBundleBuilderModal
+          open={sectionalBuilderOpen}
+          onClose={() => setSectionalBuilderOpen(false)}
+          listings={allListings}
+          initialTargetSku={sku}
+          embedToken={embedToken}
+          onToast={onToast}
+          onSaved={() => {
+            onSaved?.();
           }}
         />
       ) : null}

@@ -4,13 +4,19 @@
  * Never flips ledger modes. Batch harvest stays fill-empty-only elsewhere.
  */
 
-import { and, eq, ilike, isNull, or, sql } from "drizzle-orm";
+import { and, eq, ilike, inArray, isNull, or, sql } from "drizzle-orm";
 import { getDb } from "@/server/db/client";
 import {
   ecommerce_listings,
   finished_goods_catalog,
   sku_mappings,
 } from "@/server/db/schema";
+import {
+  readSectionalBundleFromListingMeta,
+  summarizeSectionalDimensions,
+  type SectionalBundleConfig,
+  type SectionalComponentCatalogInfo,
+} from "@/server/ecommerce/sectional-bundle-pure";
 import {
   decideWooInboundFieldUpdate,
   isWooInboundPortalOwnedField,
@@ -175,6 +181,11 @@ export type HubRowSnapshot = {
   attributes?: Record<string, unknown> | null;
   /** ecommerce_listings.assigned_addons — Hub optional extras for buyer-options panel. */
   assignedAddons?: AssignedAddonEntry[] | null;
+  /** ecommerce_listings.model_3d_material_slots — carries sectional bundle config when set. */
+  model3dMaterialSlots?: unknown[] | null;
+  /** Optional explicit Multi-Piece Sectional config + component metadata. */
+  sectionalBundle?: SectionalBundleConfig | null;
+  sectionalComponentsInfo?: SectionalComponentCatalogInfo[] | null;
 };
 
 export type WooHubRowDiscrepancy = {
@@ -557,6 +568,36 @@ export function computeWooHubRowDiffs(input: {
       ? extraFieldUpgradeSummary.hubDisplayText
       : null;
 
+  const activeSectional =
+    hub.sectionalBundle ??
+    readSectionalBundleFromListingMeta(hub.model3dMaterialSlots);
+  const sectionalSummary = (() => {
+    if (!activeSectional?.isMultiPieceSet || activeSectional.components.length < 2) {
+      return null;
+    }
+    const infoMap = new Map<string, SectionalComponentCatalogInfo>();
+    for (const c of hub.sectionalComponentsInfo ?? []) {
+      if (c?.sku) infoMap.set(c.sku.trim().toUpperCase(), c);
+    }
+    return summarizeSectionalDimensions(activeSectional, infoMap);
+  })();
+
+  const hubMarketingDisplay = (() => {
+    const base = normText(hub.marketingDescription);
+    if (!sectionalSummary) return base;
+    if (base && base.includes("Included Pieces & Dimensions")) return base;
+    return base
+      ? `${base}\n\n${sectionalSummary.includedPiecesPlainText}`
+      : sectionalSummary.includedPiecesPlainText;
+  })();
+
+  const hubDimsDisplay = (() => {
+    if (!sectionalSummary) return hubDims;
+    return hubDims
+      ? `${hubDims} · ${sectionalSummary.summaryText}`
+      : sectionalSummary.summaryText;
+  })();
+
   const candidates: Array<{
     field: WooHubDiffField;
     hubValue: string | number | null;
@@ -579,7 +620,7 @@ export function computeWooHubRowDiffs(input: {
     },
     {
       field: "marketing_description",
-      hubValue: normText(hub.marketingDescription),
+      hubValue: hubMarketingDisplay,
       wooValue: woo?.description ? stripHtml(woo.description) || null : null,
     },
     {
@@ -621,7 +662,7 @@ export function computeWooHubRowDiffs(input: {
     },
     {
       field: "dimensions_summary",
-      hubValue: hubDims,
+      hubValue: hubDimsDisplay,
       wooValue: wooDims,
     },
     {
@@ -1208,6 +1249,7 @@ export async function loadHubRowSnapshot(
       drawingSection: ecommerce_listings.drawing_section,
       operatorLockedFields: ecommerce_listings.operator_locked_fields,
       assignedAddons: ecommerce_listings.assigned_addons,
+      model3dMaterialSlots: ecommerce_listings.model_3d_material_slots,
       imageUrl: finished_goods_catalog.image_url,
       isWebVisible: finished_goods_catalog.is_web_visible,
       overallWidthIn: finished_goods_catalog.overall_width_in,
@@ -1269,6 +1311,46 @@ export async function loadHubRowSnapshot(
     assignedAddons: Array.isArray(row.assignedAddons)
       ? (row.assignedAddons as AssignedAddonEntry[])
       : [],
+    model3dMaterialSlots: Array.isArray(row.model3dMaterialSlots)
+      ? (row.model3dMaterialSlots as unknown[])
+      : [],
+    sectionalBundle: readSectionalBundleFromListingMeta(row.model3dMaterialSlots),
+    sectionalComponentsInfo: await (async () => {
+      const bundle = readSectionalBundleFromListingMeta(row.model3dMaterialSlots);
+      if (!bundle?.isMultiPieceSet || bundle.components.length === 0) return null;
+      const compSkus = bundle.components.map((c) => c.sku);
+      const compRows = await db
+        .select({
+          globalSku: ecommerce_listings.global_sku,
+          title: ecommerce_listings.storefront_display_title,
+          productName: ecommerce_listings.product_name,
+          aluminumMsrp: ecommerce_listings.aluminum_msrp,
+          overallWidthIn: finished_goods_catalog.overall_width_in,
+          overallDepthIn: finished_goods_catalog.overall_depth_in,
+          overallHeightIn: finished_goods_catalog.overall_height_in,
+          netWeightLbs: finished_goods_catalog.net_weight_lbs,
+        })
+        .from(ecommerce_listings)
+        .leftJoin(
+          finished_goods_catalog,
+          eq(finished_goods_catalog.global_sku, ecommerce_listings.global_sku),
+        )
+        .where(
+          and(
+            isNull(ecommerce_listings.archived_at),
+            inArray(ecommerce_listings.global_sku, compSkus),
+          ),
+        );
+      return compRows.map((c) => ({
+        sku: c.globalSku,
+        title: c.title || c.productName,
+        aluminumMsrp: normPrice(c.aluminumMsrp),
+        widthIn: normPrice(c.overallWidthIn),
+        depthIn: normPrice(c.overallDepthIn),
+        heightIn: normPrice(c.overallHeightIn),
+        weightLb: normPrice(c.netWeightLbs),
+      }));
+    })(),
   };
 }
 

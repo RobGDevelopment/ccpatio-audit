@@ -5,7 +5,10 @@ import {
   getGhlEmbedSecret,
   verifyEmbedSessionToken,
 } from "@/lib/embed-auth";
+import { isStorefrontPartnerEmail } from "@/lib/launchpad-rbac";
+import { getPimSession } from "@/lib/pim-audit";
 import { authenticatePrimeviewHandoffToken } from "@/lib/primeview-handoff-auth";
+import { canAccessEcommercePortal } from "@/server/ecommerce/ecommerce-32-finish-roster";
 import {
   isPartnerSession,
   loadPartnerPortalPolicy,
@@ -107,6 +110,33 @@ export async function authenticateAssetStudioRequest(
       };
     }
     return { ok: true, actor: "primeview_partner" };
+  }
+
+  try {
+    const pimSession = await getPimSession();
+    if (pimSession?.email) {
+      if (isStorefrontPartnerEmail(pimSession.email)) {
+        const policy = await loadPartnerPortalPolicy();
+        if (!policy.enabled) {
+          return {
+            ok: false,
+            status: 401,
+            reason: "Partner Portal Access is currently paused by CC Patio.",
+          };
+        }
+        return { ok: true, actor: "primeview_partner" };
+      }
+      if (
+        canAccessEcommercePortal({
+          email: pimSession.email,
+          role: pimSession.ghl_role ?? null,
+        })
+      ) {
+        return { ok: true, actor: "ghl_admin" };
+      }
+    }
+  } catch {
+    // No Next.js request cookie context (e.g. unit test direct Request).
   }
 
   return {

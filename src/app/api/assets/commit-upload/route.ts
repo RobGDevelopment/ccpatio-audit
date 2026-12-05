@@ -1,6 +1,10 @@
 import { NextResponse } from "next/server";
 import { createHash } from "node:crypto";
 import { eq } from "drizzle-orm";
+import {
+  extractPreservedSectionalMetaEntries,
+  stripSectionalMetaFromMaterialSlots,
+} from "@/server/ecommerce/sectional-bundle-pure";
 import { authenticateAssetStudioRequest } from "@/server/assets/asset-studio-auth";
 import { validateCommitTarget, maxBytesForSlot } from "@/server/assets/presign-policy";
 import {
@@ -478,9 +482,13 @@ export async function POST(request: Request) {
               .from(ecommerce_listings)
               .where(eq(ecommerce_listings.id, listing.id))
               .limit(1);
-            const priorSlots = Array.isArray(fresh?.slots)
-              ? (fresh.slots as Array<{ slot: string; mesh_name?: string | null }>)
-              : [];
+            const preservedSectional = extractPreservedSectionalMetaEntries(
+              fresh?.slots,
+            );
+            const priorSlots = stripSectionalMetaFromMaterialSlots<{
+              slot: string;
+              mesh_name?: string | null;
+            }>(fresh?.slots);
             const harvested = mapMeshNamesToMaterialSlots(
               converted.inspect.allNames ?? [],
             );
@@ -489,10 +497,13 @@ export async function POST(request: Request) {
               .update(ecommerce_listings)
               .set({
                 model_3d_usdz_url: usdzUrl,
-                model_3d_material_slots: merged.map(({ slot, mesh_name }) => ({
-                  slot,
-                  mesh_name,
-                })),
+                model_3d_material_slots: [
+                  ...merged.map(({ slot, mesh_name }) => ({
+                    slot,
+                    mesh_name,
+                  })),
+                  ...preservedSectional,
+                ],
                 model_3d_updated_at: new Date(),
               })
               .where(eq(ecommerce_listings.id, listing.id))

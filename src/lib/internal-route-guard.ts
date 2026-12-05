@@ -3,6 +3,7 @@
  * local QA / sandbox API endpoints (/api/qa-test, /api/qa/*, /api/sandbox/*).
  */
 import type { PimSession } from "@/lib/pim-audit";
+import { isStorefrontPartnerEmail } from "@/lib/launchpad-rbac";
 import {
   canAccessEcommercePortal,
   canAccessFullMasterCatalog,
@@ -16,6 +17,11 @@ const PARTNER_RESTRICTED_INTERNAL_PREFIXES = [
   "/showroom",
   "/api/ecommerce/audit-log",
   "/api/embed/orders",
+  "/backoffice",
+  "/api/backoffice",
+  "/mission-control",
+  "/admin/keys",
+  "/api/auth/qbo",
 ] as const;
 
 export function isPartnerRestrictedInternalPath(pathname: string): boolean {
@@ -34,6 +40,7 @@ export function isPartnerPrincipalForInternalRoutes(
     return false;
   }
   if (session.ghl_role === "partner_ecommerce") return true;
+  if (isStorefrontPartnerEmail(email)) return true;
   return email !== "ghl-embed@ccpatio.com" && !email.endsWith("@ccpatio.com");
 }
 

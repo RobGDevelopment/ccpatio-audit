@@ -6,6 +6,7 @@
 
 import { MET_ALUM_SKU, MET_STEEL_SKU } from "@/server/woocommerce/finish-keys";
 import { STEEL_DISCONTINUED_REASON } from "@/server/ecommerce/alu10-pricing";
+import { isStorefrontPartnerEmail } from "@/lib/launchpad-rbac";
 
 export type EcommerceFinishFamily =
   | "sunbrella"
@@ -401,7 +402,8 @@ export function canAccessEcommercePortal(input: EcommercePortalAccessInput): boo
   if (
     ECOMMERCE_PORTAL_OPERATOR_EMAILS.includes(
       email as (typeof ECOMMERCE_PORTAL_OPERATOR_EMAILS)[number],
-    )
+    ) ||
+    isStorefrontPartnerEmail(email)
   ) {
     return true;
   }

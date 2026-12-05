@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { redirect } from "next/navigation";
 import { LandingRegisterForm } from "./LandingRegisterForm";
 import { ExecutiveLaunchpad } from "@/components/ExecutiveLaunchpad";
 import { LaunchpadUnauthorized } from "@/components/LaunchpadUnauthorized";
@@ -80,6 +81,17 @@ export default async function HomePage({
           deniedModuleTitle={deniedModule}
         />
       );
+    }
+
+    // Scoped Storefront Partners (e.g. johns@primeview.com or HUB_STOREFRONT_PARTNER_EMAILS)
+    // auto-redirect straight to the Storefront Master Catalog & 3D/Asset Studio.
+    if (
+      access.isStorefrontPartner &&
+      !access.isSuperAdmin &&
+      access.modules.length === 1 &&
+      access.modules[0] === "ghlhub"
+    ) {
+      redirect("/embed/admin/master-catalog");
     }
 
     const modules = modulesForIds(listActiveModulesForAccess(access));

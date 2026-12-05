@@ -956,6 +956,7 @@ function MasterCatalogAdminInner({
           listingId={portalEditListing.id}
           storefrontAddons={storefrontAddons}
           initialListing={portalEditListing}
+          allListings={phase1Listings}
           focusSection={portalDrawerFocus}
           onClose={() => {
             setPortalEditListing(null);

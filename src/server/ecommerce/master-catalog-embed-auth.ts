@@ -28,6 +28,7 @@ import {
 import { readActorFromSearchRecord } from "@/lib/embed-actor-params";
 import {
   canAccessLaunchpadModule,
+  isStorefrontPartnerEmail,
   resolveLaunchpadAccess,
 } from "@/lib/launchpad-rbac";
 import { getPimSession, isEmbedPrincipal } from "@/lib/pim-audit";
@@ -157,6 +158,7 @@ export async function resolveMasterCatalogEmbedAuth(
   const existingToken =
     extractEmbedTokenFromHeaders((n) => hdrs.get(n)) ??
     hdrs.get(EMBED_TOKEN_HEADER);
+  const storefrontPartner = isStorefrontPartnerEmail(effectiveEmail);
   let embedToken: string | null = null;
   if (existingToken && (await verifyEmbedSessionToken(existingToken, secret))) {
     embedToken = existingToken;
@@ -167,7 +169,11 @@ export async function resolveMasterCatalogEmbedAuth(
       secret,
       Math.floor(Date.now() / 1000),
       hubSession && sessionEmail
-        ? { email: sessionEmail, name: session?.name ?? sessionEmail }
+        ? {
+            email: sessionEmail,
+            name: session?.name ?? sessionEmail,
+            ...(storefrontPartner ? { role: "partner_ecommerce" as const } : {}),
+          }
         : undefined,
     );
   }
@@ -188,10 +194,12 @@ export async function resolveMasterCatalogEmbedAuth(
     embedToken,
     email: effectiveEmail,
     canAccess: true,
-    canFullCatalog: canAccessFullMasterCatalog({
-      email: effectiveEmail,
-      role,
-    }),
+    canFullCatalog: storefrontPartner
+      ? false
+      : canAccessFullMasterCatalog({
+          email: effectiveEmail,
+          role,
+        }),
     embedAuthCookie,
   };
 }

@@ -1,6 +1,7 @@
 ﻿"use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import dynamic from "next/dynamic";
 import {
   Activity,
   CheckCircle2,
@@ -141,7 +142,17 @@ import {
   type StorefrontAddonView,
 } from "@/server/ecommerce/storefront-addons";
 import type { FinishIntakeView } from "@/server/ecommerce/finish-intake";
-import { deriveStorefrontDisplayTitle } from "@/server/ecommerce/title-clean";
+import {
+  deriveStorefrontDisplayTitle,
+  normalizeSizeChildDisplayTitle,
+} from "@/server/ecommerce/title-clean";
+import { formatSectionalSetBadge } from "@/server/ecommerce/sectional-bundle-pure";
+import { fixSizeChildTitleAction } from "./actions";
+
+const SectionalBundleBuilderModal = dynamic(
+  () => import("@/components/ecommerce/SectionalBundleBuilderModal"),
+  { ssr: false },
+);
 import { attributesHaveOpenQcNotes } from "@/server/ecommerce/line-item-qc-notepad-pure";
 import ShippingTaxjarConsole from "@/components/shipping/ShippingTaxjarConsole";
 import { DropButton, uploadEmbedAsset } from "./SwatchesFinishesDrawer";
@@ -852,11 +863,14 @@ export default function EcommerceCertificationPortal({
   });
   const [tab3View, setTab3View] = useState<
     "all" | "certified" | "needs_attention" | "families" | "mia_resolution"
-  >("all");
+  >("families");
   const [launchPhaseScope, setLaunchPhaseScope] = useState<LaunchPhaseScope>(
     DEFAULT_LAUNCH_PHASE_SCOPE,
   );
   const [mintOpen, setMintOpen] = useState(false);
+  const [sectionalBuilderOpen, setSectionalBuilderOpen] = useState(false);
+  const [sectionalBuilderTargetSku, setSectionalBuilderTargetSku] = useState<string | null>(null);
+  const [fixingSizeTitleSku, setFixingSizeTitleSku] = useState<string | null>(null);
   const [addVariantFamily, setAddVariantFamily] = useState<WebsiteFamilyCard | null>(null);
   const [syncingFamilyKey, setSyncingFamilyKey] = useState<string | null>(null);
   const [familyActionBanner, setFamilyActionBanner] = useState<{
@@ -2427,6 +2441,17 @@ export default function EcommerceCertificationPortal({
               <div className="flex-1" />
               <button
                 type="button"
+                data-testid="open-sectional-builder-btn"
+                onClick={() => {
+                  setSectionalBuilderTargetSku(null);
+                  setSectionalBuilderOpen(true);
+                }}
+                className="inline-flex items-center gap-1 rounded-lg border border-indigo-300 bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-indigo-900 hover:bg-indigo-100"
+              >
+                + Create / Edit Sectional Set
+              </button>
+              <button
+                type="button"
                 data-testid="soft-add-product"
                 onClick={() => setMintOpen(true)}
                 className="inline-flex items-center gap-1 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800"
@@ -2472,6 +2497,7 @@ export default function EcommerceCertificationPortal({
                   storefrontDisplayTitle:
                     (row as { storefrontDisplayTitle?: string | null }).storefrontDisplayTitle ??
                     null,
+                  sectionalBundle: row.sectionalBundle ?? null,
                   aluminumMsrpValue: row.aluminumMsrpValue ?? null,
                   aluminumMsrp: row.aluminumMsrp ?? null,
                   attributes: (row.attributes ?? {}) as Record<string, unknown>,
@@ -2631,13 +2657,23 @@ export default function EcommerceCertificationPortal({
                         row.galleryImageUrls?.[0] ||
                         row.model3dPosterUrl ||
                         null;
-                      const primaryTitle =
+                      const rawPrimaryTitle =
                         deriveStorefrontDisplayTitle(
                           (row as { storefrontDisplayTitle?: string | null }).storefrontDisplayTitle ||
                             row.productName,
                         ) ||
                         storefrontDisplayTitle(row.productName) ||
                         row.productName;
+                      const normalizedRowTitle = normalizeSizeChildDisplayTitle({
+                        globalSku: row.globalSku,
+                        title: rawPrimaryTitle,
+                        productName: row.productName,
+                        widthIn: row.overallWidthIn ?? row.hubLength,
+                        depthIn: row.overallDepthIn ?? row.hubDepth,
+                        diameterIn: row.diameterIn,
+                      });
+                      const primaryTitle = normalizedRowTitle.displayTitle || rawPrimaryTitle;
+                      const sectionalBadge = formatSectionalSetBadge(row.sectionalBundle);
                       const showFactorySubtitle =
                         isAllCapsFactoryTitle(row.productName) &&
                         row.productName.trim().toLowerCase() !== primaryTitle.trim().toLowerCase();
@@ -2704,6 +2740,54 @@ export default function EcommerceCertificationPortal({
                               <div className="min-w-0">
                                 <div className="font-medium text-slate-900">
                                   {primaryTitle}
+                                  {sectionalBadge ? (
+                                    <button
+                                      type="button"
+                                      data-testid={`product-sectional-badge-${row.globalSku}`}
+                                      onClick={() => {
+                                        setSectionalBuilderTargetSku(row.globalSku);
+                                        setSectionalBuilderOpen(true);
+                                      }}
+                                      title="Edit Multi-Piece Sectional Set"
+                                      className="ml-2 inline-flex rounded-full border border-indigo-300 bg-indigo-50 px-1.5 py-0.5 text-[9px] font-bold text-indigo-800 hover:bg-indigo-100"
+                                    >
+                                      {sectionalBadge}
+                                    </button>
+                                  ) : null}
+                                  {normalizedRowTitle.titleHadMismatchedSize ? (
+                                    <button
+                                      type="button"
+                                      disabled={fixingSizeTitleSku === row.globalSku}
+                                      data-testid={`fix-size-title-${row.globalSku}`}
+                                      onClick={async () => {
+                                        setFixingSizeTitleSku(row.globalSku);
+                                        const res = await fixSizeChildTitleAction({
+                                          listingId: row.id,
+                                          globalSku: row.globalSku,
+                                          embedToken,
+                                        });
+                                        setFixingSizeTitleSku(null);
+                                        if (!res.ok) {
+                                          onToast(res.error);
+                                          return;
+                                        }
+                                        onListingsChange(
+                                          listings.map((item) =>
+                                            item.id === row.id
+                                              ? { ...item, storefrontDisplayTitle: res.title }
+                                              : item,
+                                          ),
+                                        );
+                                        onToast(`Updated size title to "${res.title}"`);
+                                      }}
+                                      title={`Stored title had ${normalizedRowTitle.mismatchedSizeToken}; click to save "${normalizedRowTitle.suggestedTitle}"`}
+                                      className="ml-2 inline-flex rounded-full border border-amber-300 bg-amber-50 px-1.5 py-0.5 text-[9px] font-semibold text-amber-900 hover:bg-amber-100 disabled:opacity-50"
+                                    >
+                                      {fixingSizeTitleSku === row.globalSku
+                                        ? "Saving…"
+                                        : "Save Fixed Size Title"}
+                                    </button>
+                                  ) : null}
                                   {(() => {
                                     const attrs = (row.attributes ?? {}) as Record<string, unknown>;
                                     const pill = attrs.config_pill as string | undefined;
@@ -4738,6 +4822,38 @@ export default function EcommerceCertificationPortal({
           setAddVariantFamily(null);
         }}
       />
+      {sectionalBuilderOpen ? (
+        <SectionalBundleBuilderModal
+          open={sectionalBuilderOpen}
+          onClose={() => {
+            setSectionalBuilderOpen(false);
+            setSectionalBuilderTargetSku(null);
+          }}
+          listings={listings}
+          initialTargetSku={sectionalBuilderTargetSku}
+          embedToken={embedToken}
+          onToast={onToast}
+          onSaved={({ targetSku, config, effectiveMsrp }) => {
+            onListingsChange(
+              listings.map((item) =>
+                item.globalSku.toUpperCase() === targetSku.toUpperCase()
+                  ? {
+                      ...item,
+                      sectionalBundle: config,
+                      ...(effectiveMsrp != null
+                        ? {
+                            aluminumMsrpValue: effectiveMsrp,
+                            aluminumMsrp: `$${effectiveMsrp.toFixed(2)}`,
+                          }
+                        : {}),
+                    }
+                  : item,
+              ),
+            );
+            onRetryListings?.();
+          }}
+        />
+      ) : null}
       <FreightDimsCensusPanel
         open={censusPanelOpen}
         onClose={() => setCensusPanelOpen(false)}

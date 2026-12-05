@@ -103,6 +103,16 @@ import {
   type Phase1PortalView,
 } from "@/server/ecommerce/phase1-portal";
 import {
+  extractPreservedSectionalMetaEntries,
+  readSectionalBundleFromListingMeta,
+  readSectionalMemberLinksFromListingMeta,
+  shouldSuppressStandaloneWooPush,
+  stripSectionalMetaFromMaterialSlots,
+  type SectionalBundleConfig,
+  type SectionalComponentCatalogInfo,
+  type SectionalMemberLink,
+} from "@/server/ecommerce/sectional-bundle-pure";
+import {
   classifyFramePolicy,
   DEFAULT_ALU_UPCHARGE_PCT,
   hasHalfCent,
@@ -620,6 +630,10 @@ export interface EcommerceListing {
   model3dUploadedBy?: string | null;
   model3dUpdatedAt?: string | null;
   model3dMaterialSlots?: unknown[];
+  /** Multi-Piece Sectional / Set configuration stored in existing JSONB metadata. */
+  sectionalBundle?: SectionalBundleConfig | null;
+  /** Parent set links when this SKU is included as a component in a Multi-Piece Set. */
+  sectionalMemberLinks?: SectionalMemberLink[];
   galleryImageUrls?: string[];
   assignedAddons?: AssignedAddonEntry[];
   /** Storefront launch cohort: `phase_1` | `later` (default later). */
@@ -789,7 +803,9 @@ function toListing(r: ListingFields, factory: FactoryReadiness): EcommerceListin
     model3dUploadedBy: r.model3dUploadedBy ?? null,
     assignedAddons: Array.isArray(r.assignedAddons) ? r.assignedAddons : [],
     model3dUpdatedAt: r.model3dUpdatedAt ? r.model3dUpdatedAt.toISOString() : null,
-    model3dMaterialSlots: Array.isArray(r.model3dMaterialSlots) ? r.model3dMaterialSlots : [],
+    model3dMaterialSlots: stripSectionalMetaFromMaterialSlots(r.model3dMaterialSlots),
+    sectionalBundle: readSectionalBundleFromListingMeta(r.model3dMaterialSlots),
+    sectionalMemberLinks: readSectionalMemberLinksFromListingMeta(r.model3dMaterialSlots),
     galleryImageUrls: Array.isArray(r.galleryImageUrls) ? r.galleryImageUrls : [],
     launchPhase:
       r.launchPhase === "phase_1" || r.launchPhase === "later"
@@ -3045,6 +3061,44 @@ async function buildHubParentForFamilyPush(input: {
     ),
   );
 
+  const allBundles = input.listings
+    .filter((l) => l.sectionalBundle?.isMultiPieceSet)
+    .map((l) => ({
+      setSku: l.globalSku,
+      config: l.sectionalBundle!,
+    }));
+  const standaloneSuppression = shouldSuppressStandaloneWooPush(seed.globalSku, {
+    allBundles,
+  });
+  const seedBundle = seed.sectionalBundle?.isMultiPieceSet
+    ? seed.sectionalBundle
+    : null;
+  const sectionalComponentsInfo: SectionalComponentCatalogInfo[] | null = seedBundle
+    ? seedBundle.components.map((comp) => {
+        const matched = input.listings.find(
+          (l) => l.globalSku.toUpperCase() === comp.sku.toUpperCase(),
+        );
+        const toN = (v: string | number | null | undefined) => {
+          const n = v != null ? Number(v) : NaN;
+          return Number.isFinite(n) && n > 0 ? n : null;
+        };
+        return {
+          sku: comp.sku,
+          title:
+            matched?.storefrontDisplayTitle ||
+            matched?.productName ||
+            comp.pieceLabel,
+          aluminumMsrp: matched?.aluminumMsrpValue ?? null,
+          widthIn: toN(matched?.overallWidthIn ?? matched?.hubLength),
+          depthIn: toN(matched?.overallDepthIn ?? matched?.hubDepth),
+          heightIn: toN(matched?.overallHeightIn ?? matched?.hubHeight),
+          weightLb: toN(matched?.hubWeight),
+          katanaSku: matched?.globalSku ?? comp.sku,
+          katanaVariantId: matched?.katanaVariantId ?? null,
+        };
+      })
+    : null;
+
   const parent: HubParentInput = {
     wooProductId: anchor.wooProductId,
     sku: parentSku,
@@ -3055,7 +3109,14 @@ async function buildHubParentForFamilyPush(input: {
     description: seed.constructionDetails,
     // Always pass string ("" clears) so surgical push emits `_ccpatio_subheader_text`.
     subheaderText: familySubheader ?? "",
-    status: seed.isWebVisible ? "publish" : "draft",
+    status: standaloneSuppression.suppressed
+      ? "draft"
+      : seed.isWebVisible
+        ? "publish"
+        : "draft",
+    suppressStandaloneBecauseSetOnly: standaloneSuppression.suppressed,
+    sectionalBundle: seedBundle,
+    sectionalComponentsInfo,
     heroImageUrl: input.dryRun
       ? seed.imageUrl
       : hasHighResMedia
@@ -5143,9 +5204,21 @@ export async function saveProduct3dMaterialSlots(
     const target = await resolveProduct3dListing(wooSkuOrGlobalSku);
     if (!target.ok) return { ok: false, error: target.reason };
     const normalized = normalizeMaterialSlots(slots);
-    await getDb()
+    const db = getDb();
+    const [existingSlotsRow] = await db
+      .select({ slots: ecommerce_listings.model_3d_material_slots })
+      .from(ecommerce_listings)
+      .where(eq(ecommerce_listings.id, target.id))
+      .limit(1);
+    const preservedSectional = extractPreservedSectionalMetaEntries(
+      existingSlotsRow?.slots,
+    );
+    await db
       .update(ecommerce_listings)
-      .set({ model_3d_material_slots: normalized, model_3d_updated_at: new Date() })
+      .set({
+        model_3d_material_slots: [...normalized, ...preservedSectional],
+        model_3d_updated_at: new Date(),
+      })
       .where(eq(ecommerce_listings.id, target.id));
     await logPimAudit({
       operatorEmail: session.email,

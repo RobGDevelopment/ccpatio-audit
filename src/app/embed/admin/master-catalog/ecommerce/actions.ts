@@ -7,13 +7,23 @@
  */
 
 import { revalidatePath } from "next/cache";
-import { and, eq, isNull } from "drizzle-orm";
+import { and, eq, inArray, isNull } from "drizzle-orm";
 import { getDb } from "@/server/db/client";
 import {
   ecommerce_listings,
   ecommerce_storefront_addons,
   finished_goods_catalog,
 } from "@/server/db/schema";
+import {
+  calculateSectionalSetPrice,
+  normalizeSectionalBundleConfig,
+  readSectionalBundleFromListingMeta,
+  writeSectionalBundleToListingMeta,
+  writeSectionalMemberLinkToListingMeta,
+  type SectionalBundleConfig,
+  type SectionalComponentCatalogInfo,
+} from "@/server/ecommerce/sectional-bundle-pure";
+import { normalizeSizeChildDisplayTitle } from "@/server/ecommerce/title-clean";
 import {
   isRemovedStorefrontAddon,
   normalizeAssignedAddonEntries,
@@ -2035,6 +2045,286 @@ export async function importWebsiteUpgradesToHubAction(input: {
       error: sanitizePortalActionError(
         error,
         "Failed to add website upgrades to Hub",
+      ),
+    };
+  }
+}
+
+function canEditCatalog(session: PortalSession): boolean {
+  return canEditCatalogMerchandising({
+    email: session.email,
+    role: session.ghl_role ?? null,
+    embedSession: isEmbedPrincipal(session),
+    partnerSession: isPartnerSession(session),
+  });
+}
+
+/**
+ * 1-click idempotent persistence for a size-child SKU whose stored title baked in
+ * a sibling's dimension (e.g. `FIN-BRV-SOF-84X34` displaying `"Bravada Sofa 72\""`).
+ */
+export async function fixSizeChildTitleAction(input: {
+  listingId?: string | null;
+  globalSku: string;
+  embedToken?: string | null;
+}): Promise<
+  | { ok: true; globalSku: string; title: string; changed: boolean }
+  | { ok: false; error: string }
+> {
+  const session = await resolvePortalSession(input.embedToken);
+  if (!session || !canEditCatalog(session)) {
+    return { ok: false, error: "Unauthorized — catalog edit access required." };
+  }
+  const sku = input.globalSku.trim().toUpperCase();
+  if (!sku) return { ok: false, error: "Product SKU is required." };
+
+  try {
+    const db = getDb();
+    const [row] = await db
+      .select({
+        id: ecommerce_listings.id,
+        globalSku: ecommerce_listings.global_sku,
+        productName: ecommerce_listings.product_name,
+        storefrontDisplayTitle: ecommerce_listings.storefront_display_title,
+        overallWidthIn: finished_goods_catalog.overall_width_in,
+        overallDepthIn: finished_goods_catalog.overall_depth_in,
+        diameterIn: finished_goods_catalog.diameter_in,
+      })
+      .from(ecommerce_listings)
+      .leftJoin(
+        finished_goods_catalog,
+        eq(finished_goods_catalog.global_sku, ecommerce_listings.global_sku),
+      )
+      .where(
+        input.listingId
+          ? eq(ecommerce_listings.id, input.listingId)
+          : and(
+              isNull(ecommerce_listings.archived_at),
+              eq(ecommerce_listings.global_sku, sku),
+            ),
+      )
+      .limit(1);
+
+    if (!row) {
+      return { ok: false, error: `Product ${sku} was not found in Hub.` };
+    }
+
+    const normalized = normalizeSizeChildDisplayTitle({
+      globalSku: row.globalSku,
+      title: row.storefrontDisplayTitle || row.productName,
+      productName: row.productName,
+      widthIn: row.overallWidthIn,
+      depthIn: row.overallDepthIn,
+      diameterIn: row.diameterIn,
+    });
+
+    if (!normalized.titleHadMismatchedSize || !normalized.suggestedTitle) {
+      return {
+        ok: true,
+        globalSku: row.globalSku,
+        title: normalized.displayTitle,
+        changed: false,
+      };
+    }
+
+    await db
+      .update(ecommerce_listings)
+      .set({
+        storefront_display_title: normalized.suggestedTitle,
+        updated_at: new Date(),
+      })
+      .where(eq(ecommerce_listings.id, row.id));
+
+    revalidatePath("/embed/admin/master-catalog");
+    revalidatePath("/partner/primeview-handoff");
+
+    return {
+      ok: true,
+      globalSku: row.globalSku,
+      title: normalized.suggestedTitle,
+      changed: true,
+    };
+  } catch (error: unknown) {
+    return {
+      ok: false,
+      error: sanitizePortalActionError(error, "Could not update product size title."),
+    };
+  }
+}
+
+/**
+ * Persist a Multi-Piece Sectional / Set configuration directly in existing
+ * `ecommerce_listings.model_3d_material_slots` JSONB metadata (zero schema changes),
+ * update component standalone markers, and optionally sync the set's aluminum MSRP.
+ */
+export async function saveSectionalBundleAction(input: {
+  targetSku: string;
+  listingId?: string | null;
+  config: SectionalBundleConfig | null;
+  customSetMsrp?: number | null;
+  embedToken?: string | null;
+}): Promise<
+  | {
+      ok: true;
+      targetSku: string;
+      config: SectionalBundleConfig | null;
+      effectiveMsrp: number | null;
+      updatedComponentSkus: string[];
+    }
+  | { ok: false; error: string }
+> {
+  const session = await resolvePortalSession(input.embedToken);
+  if (!session || !canEditCatalog(session)) {
+    return { ok: false, error: "Unauthorized — catalog edit access required." };
+  }
+
+  const targetSku = input.targetSku.trim().toUpperCase();
+  if (!targetSku) {
+    return { ok: false, error: "Choose a target product for this sectional set." };
+  }
+
+  const normalized = normalizeSectionalBundleConfig(input.config);
+  if (input.config?.isMultiPieceSet && !normalized) {
+    return {
+      ok: false,
+      error: "Select at least 2 included pieces to save a Multi-Piece Set.",
+    };
+  }
+  if (
+    normalized &&
+    normalized.components.some((c) => c.sku.toUpperCase() === targetSku)
+  ) {
+    return {
+      ok: false,
+      error: "A sectional set cannot list itself as one of its own included pieces.",
+    };
+  }
+
+  try {
+    const db = getDb();
+    const [target] = await db
+      .select({
+        id: ecommerce_listings.id,
+        globalSku: ecommerce_listings.global_sku,
+        aluminumMsrp: ecommerce_listings.aluminum_msrp,
+        slots: ecommerce_listings.model_3d_material_slots,
+      })
+      .from(ecommerce_listings)
+      .where(
+        input.listingId
+          ? eq(ecommerce_listings.id, input.listingId)
+          : and(
+              isNull(ecommerce_listings.archived_at),
+              eq(ecommerce_listings.global_sku, targetSku),
+            ),
+      )
+      .limit(1);
+
+    if (!target) {
+      return { ok: false, error: `Target product ${targetSku} was not found.` };
+    }
+
+    const priorBundle = readSectionalBundleFromListingMeta(target.slots);
+    const priorSkus = new Set(
+      (priorBundle?.components ?? []).map((c) => c.sku.toUpperCase()),
+    );
+    const nextSkus = new Set(
+      (normalized?.components ?? []).map((c) => c.sku.toUpperCase()),
+    );
+    const allAffectedSkus = [...new Set([...priorSkus, ...nextSkus])];
+
+    const compRows =
+      allAffectedSkus.length > 0
+        ? await db
+            .select({
+              id: ecommerce_listings.id,
+              globalSku: ecommerce_listings.global_sku,
+              aluminumMsrp: ecommerce_listings.aluminum_msrp,
+              slots: ecommerce_listings.model_3d_material_slots,
+            })
+            .from(ecommerce_listings)
+            .where(
+              and(
+                isNull(ecommerce_listings.archived_at),
+                inArray(ecommerce_listings.global_sku, allAffectedSkus),
+              ),
+            )
+        : [];
+
+    const catalogMap = new Map<string, SectionalComponentCatalogInfo>();
+    for (const row of compRows) {
+      const priceNum = row.aluminumMsrp != null ? Number(row.aluminumMsrp) : null;
+      catalogMap.set(row.globalSku.toUpperCase(), {
+        sku: row.globalSku.toUpperCase(),
+        aluminumMsrp: Number.isFinite(priceNum) ? priceNum : null,
+      });
+    }
+
+    const existingSetPrice =
+      target.aluminumMsrp != null && Number.isFinite(Number(target.aluminumMsrp))
+        ? Number(target.aluminumMsrp)
+        : null;
+    const priceCalc = normalized
+      ? calculateSectionalSetPrice(
+          normalized,
+          catalogMap,
+          input.customSetMsrp ?? existingSetPrice,
+        )
+      : { effectiveMsrp: existingSetPrice };
+
+    const nextTargetSlots = writeSectionalBundleToListingMeta(
+      target.slots,
+      normalized,
+    );
+
+    const targetUpdate: Record<string, unknown> = {
+      model_3d_material_slots: nextTargetSlots,
+      updated_at: new Date(),
+    };
+    if (normalized && priceCalc.effectiveMsrp != null && priceCalc.effectiveMsrp > 0) {
+      targetUpdate.aluminum_msrp = priceCalc.effectiveMsrp.toFixed(2);
+    }
+
+    await db
+      .update(ecommerce_listings)
+      .set(targetUpdate)
+      .where(eq(ecommerce_listings.id, target.id));
+
+    const updatedComponentSkus: string[] = [];
+    for (const row of compRows) {
+      const skuKey = row.globalSku.toUpperCase();
+      const inNext = nextSkus.has(skuKey);
+      const nextCompSlots = writeSectionalMemberLinkToListingMeta(
+        row.slots,
+        target.globalSku,
+        inNext && normalized ? normalized.componentStandaloneMode : null,
+      );
+      await db
+        .update(ecommerce_listings)
+        .set({
+          model_3d_material_slots: nextCompSlots,
+          updated_at: new Date(),
+        })
+        .where(eq(ecommerce_listings.id, row.id));
+      updatedComponentSkus.push(skuKey);
+    }
+
+    revalidatePath("/embed/admin/master-catalog");
+    revalidatePath("/partner/primeview-handoff");
+
+    return {
+      ok: true,
+      targetSku: target.globalSku,
+      config: normalized,
+      effectiveMsrp: priceCalc.effectiveMsrp,
+      updatedComponentSkus,
+    };
+  } catch (error: unknown) {
+    return {
+      ok: false,
+      error: sanitizePortalActionError(
+        error,
+        "Could not save Multi-Piece Sectional configuration.",
       ),
     };
   }

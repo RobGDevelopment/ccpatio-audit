@@ -139,6 +139,14 @@ export default function WebsiteFamilyCards({
                     <ChevronRight className="h-4 w-4 text-slate-700" />
                   )}
                   <span className="text-sm font-semibold text-slate-900">{card.familyTitle}</span>
+                  {card.sectionalSetBadge ? (
+                    <span
+                      data-testid={`${testIdPrefix}-set-badge-${key}`}
+                      className="rounded-full border border-indigo-300 bg-indigo-50 px-2 py-0.5 text-[10px] font-bold text-indigo-800"
+                    >
+                      {card.sectionalSetBadge}
+                    </span>
+                  ) : null}
                 </button>
                 <p className="mt-1 pl-6 text-[11px] text-slate-700">
                   {card.variationSummary} · {card.childCount} SKU

@@ -1,5 +1,14 @@
 import { NextResponse } from "next/server";
+import {
+  EMBED_TOKEN_HEADER,
+  extractEmbedTokenFromHeaders,
+  getGhlEmbedSecret,
+  verifyEmbedSessionToken,
+} from "@/lib/embed-auth";
+import { isStorefrontPartnerEmail } from "@/lib/launchpad-rbac";
+import { getPimSession } from "@/lib/pim-audit";
 import { authenticatePrimeviewHandoffToken } from "@/lib/primeview-handoff-auth";
+import { canAccessEcommercePortal } from "@/server/ecommerce/ecommerce-32-finish-roster";
 import { loadPartnerPortalPolicy } from "@/server/ecommerce/partner-portal-access";
 import { generateLiveHandoffBundle } from "@/server/woocommerce/handoff-spec-generator";
 import {
@@ -48,10 +57,50 @@ function parseArtifact(raw: string | null): Artifact | null {
   return null;
 }
 
+async function hasAuthenticatedStorefrontPartnerSession(
+  request: Request,
+): Promise<boolean> {
+  const secret = getGhlEmbedSecret();
+  if (secret) {
+    const headerToken =
+      extractEmbedTokenFromHeaders((n) => request.headers.get(n)) ??
+      request.headers.get(EMBED_TOKEN_HEADER);
+    if (headerToken) {
+      const claims = await verifyEmbedSessionToken(headerToken, secret);
+      if (
+        claims?.email &&
+        (isStorefrontPartnerEmail(claims.email) ||
+          canAccessEcommercePortal({ email: claims.email, role: claims.role ?? null }))
+      ) {
+        return true;
+      }
+    }
+  }
+  try {
+    const session = await getPimSession();
+    if (
+      session?.email &&
+      (isStorefrontPartnerEmail(session.email) ||
+        canAccessEcommercePortal({
+          email: session.email,
+          role: session.ghl_role ?? null,
+        }))
+    ) {
+      return true;
+    }
+  } catch {
+    // No Next.js request cookie store (e.g. direct unit test Request).
+  }
+  return false;
+}
+
 export async function GET(request: Request) {
   const url = new URL(request.url);
   const auth = authenticatePrimeviewHandoffToken(url.searchParams.get("token"));
-  if (!auth.ok) {
+  const partnerSessionOk = auth.ok
+    ? true
+    : await hasAuthenticatedStorefrontPartnerSession(request);
+  if (!auth.ok && !partnerSessionOk) {
     return NextResponse.json({ error: auth.reason }, { status: auth.status });
   }
   const policy = await loadPartnerPortalPolicy();

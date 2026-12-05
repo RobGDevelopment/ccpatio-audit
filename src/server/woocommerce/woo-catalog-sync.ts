@@ -26,6 +26,13 @@ import {
   surfaceProfileRequiresDekton,
 } from "@/server/ecommerce/website-families";
 import {
+  appendIncludedPiecesToDescription,
+  calculateSectionalSetPrice,
+  summarizeSectionalDimensions,
+  type SectionalBundleConfig,
+  type SectionalComponentCatalogInfo,
+} from "@/server/ecommerce/sectional-bundle-pure";
+import {
   getCachedWooCredentialsOverride,
   hydrateWooConnectionFromDb,
   normalizeWooBaseUrl,
@@ -257,6 +264,12 @@ export type HubParentInput = {
   dektonSwatchesJson?: string | null;
   /** Optional Storefront Add-Ons JSON (`_ccpatio_addons_json`). */
   storefrontAddonsJson?: string | null;
+  /** Optional Multi-Piece Sectional / Set configuration. */
+  sectionalBundle?: SectionalBundleConfig | null;
+  /** Component catalog metadata used for itemized pieces breakdown & summed set pricing. */
+  sectionalComponentsInfo?: SectionalComponentCatalogInfo[] | null;
+  /** When true, component SKU is set-only — draft/hide from standalone Woo catalog push. */
+  suppressStandaloneBecauseSetOnly?: boolean;
   /** Saved storefront product-page layout (`_ccpatio_storefront_layout`). */
   storefrontLayout?: "stacked" | "guided" | "showroom" | null;
   /** Parent-level native WebGL model URLs. Never sent in images[]. */
@@ -724,10 +737,63 @@ export function buildSurgicalWooPayload(
     });
   }
 
+  // Multi-Piece Sectional / Set enrichment (preserves Use Website categories default).
+  const activeSectional =
+    parent.sectionalBundle?.isMultiPieceSet &&
+    parent.sectionalBundle.components.length >= 2
+      ? parent.sectionalBundle
+      : null;
+  let sectionalEffectivePrice: number | null = null;
+  let sectionalDescriptionHtml: string | null = null;
+
+  if (activeSectional) {
+    const infoMap = new Map<string, SectionalComponentCatalogInfo>();
+    for (const c of parent.sectionalComponentsInfo ?? []) {
+      if (c?.sku) infoMap.set(c.sku.trim().toUpperCase(), c);
+    }
+    const summary = summarizeSectionalDimensions(activeSectional, infoMap);
+    const seedPriceNum =
+      parent.variations[0]?.regularPrice != null
+        ? Number(parent.variations[0].regularPrice)
+        : null;
+    const priceCalc = calculateSectionalSetPrice(
+      activeSectional,
+      infoMap,
+      Number.isFinite(seedPriceNum) ? seedPriceNum : null,
+    );
+    sectionalEffectivePrice = priceCalc.effectiveMsrp;
+    sectionalDescriptionHtml = appendIncludedPiecesToDescription(
+      parent.description,
+      activeSectional,
+      infoMap,
+    );
+    meta_data.push({
+      key: "_ccpatio_sectional_bundle_json",
+      value: JSON.stringify(activeSectional),
+    });
+    meta_data.push({
+      key: "_ccpatio_included_pieces_html",
+      value: summary.includedPiecesHtml,
+    });
+    attributes.push({
+      ...bindGlobal("Included Pieces"),
+      name: "Included Pieces",
+      visible: true,
+      variation: false,
+      options: summary.pieceLines,
+    });
+  }
+
+  const effectiveStatus: "publish" | "draft" =
+    parent.suppressStandaloneBecauseSetOnly === true ? "draft" : parent.status;
+  if (parent.suppressStandaloneBecauseSetOnly === true) {
+    meta_data.push({ key: "_ccpatio_set_only_hidden", value: "1" });
+  }
+
   const product: Record<string, unknown> = {
     name: parent.name,
     sku: parent.sku,
-    status: parent.status,
+    status: effectiveStatus,
     type: isSimple ? "simple" : "variable",
     attributes,
     meta_data,
@@ -754,7 +820,9 @@ export function buildSurgicalWooPayload(
   }
   if (includeCopy) {
     product.short_description = parent.shortDescription ?? "";
-    product.description = parent.description ?? "";
+    product.description = sectionalDescriptionHtml ?? parent.description ?? "";
+  } else if (sectionalDescriptionHtml) {
+    product.description = sectionalDescriptionHtml;
   }
   if (parent.slug) product.slug = parent.slug;
 
@@ -784,7 +852,9 @@ export function buildSurgicalWooPayload(
     // True Simple product owns the anchor SKU — fold first variation onto parent.
     const seed = parent.variations[0];
     if (seed) {
-      product.regular_price = moneyString(seed.regularPrice);
+      product.regular_price = moneyString(
+        sectionalEffectivePrice ?? seed.regularPrice,
+      );
       // Non-destructive: omit sale_price when Hub has none so Woo sales survive.
       const simpleSale = buildNonDestructiveSalePrice(seed.salePrice);
       if (simpleSale != null) product.sale_price = simpleSale;
