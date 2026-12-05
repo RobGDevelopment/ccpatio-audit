@@ -138,15 +138,10 @@ describe("money-path static guards", () => {
 
 describe("POST /api/webhooks/clover", () => {
   const OLD_SECRET = process.env.CLOVER_WEBHOOK_SECRET;
-  const OLD_MERCHANT = process.env.CLOVER_MERCHANT_ID;
 
   beforeEach(() => {
     sendMock.mockReset();
-    auditLog.insert.mockReset();
-    auditLog.update.mockReset();
-    auditLog.insert.mockResolvedValue("inserted");
     process.env.CLOVER_WEBHOOK_SECRET = "clover-secret";
-    process.env.CLOVER_MERCHANT_ID = "M1";
     vi.spyOn(console, "error").mockImplementation(() => {});
     vi.spyOn(console, "warn").mockImplementation(() => {});
     vi.spyOn(console, "log").mockImplementation(() => {});
@@ -155,8 +150,6 @@ describe("POST /api/webhooks/clover", () => {
     vi.restoreAllMocks();
     if (OLD_SECRET === undefined) delete process.env.CLOVER_WEBHOOK_SECRET;
     else process.env.CLOVER_WEBHOOK_SECRET = OLD_SECRET;
-    if (OLD_MERCHANT === undefined) delete process.env.CLOVER_MERCHANT_ID;
-    else process.env.CLOVER_MERCHANT_ID = OLD_MERCHANT;
   });
 
   async function post(body: string, headers: Record<string, string> = {}) {
