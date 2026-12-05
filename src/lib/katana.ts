@@ -2737,13 +2737,17 @@ export async function listKatanaManufacturingOrderNodesForSalesOrder(
   for (let page = 1; page <= MO_LISTING_MAX_PAGES; page += 1) {
     const query = new URLSearchParams();
     query.set("sales_order_id", String(salesOrderId));
+    // Katana API v1 ignores `sales_order_id` on GET /manufacturing_orders and returns
+    // all unlinked shop-floor MOs unless `is_linked_to_sales_order=true` is passed.
+    // Filter client-side to `sales_order_id === salesOrderId` so foreign SO MOs are never adopted.
+    query.set("is_linked_to_sales_order", "true");
     query.set("limit", String(MO_LISTING_PAGE_SIZE));
     query.set("page", String(page));
     const { data } = await katanaFetch<unknown>(`/manufacturing_orders?${query.toString()}`);
     const records = parseKatanaListPayload(data);
     for (const record of records) {
       const node = parseMoTreeNode(record);
-      if (node) nodes.push(node);
+      if (node && node.sales_order_id === salesOrderId) nodes.push(node);
     }
     if (records.length < MO_LISTING_PAGE_SIZE) return nodes;
   }

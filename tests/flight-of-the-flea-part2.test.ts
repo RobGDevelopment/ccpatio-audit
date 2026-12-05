@@ -431,3 +431,35 @@ describe("Flight of the Flea Part 2 — ensureCanaryInKatana provisioning", () =
     expect(updated.katanaVariantId).toBe(8001);
   });
 });
+
+describe("Flight of the Flea Part 2 — Katana MO listing sales_order_id filter guard", () => {
+  it("passes is_linked_to_sales_order=true and filters strictly to matching sales_order_id", async () => {
+    const { listKatanaManufacturingOrderNodesForSalesOrder } = await import("@/lib/katana");
+    const requestedUrls: string[] = [];
+    const prevFetch = globalThis.fetch;
+    const prevKey = process.env.KATANA_API_KEY;
+    process.env.KATANA_API_KEY = "test-katana-key";
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      requestedUrls.push(String(input));
+      return new Response(
+        JSON.stringify({
+          data: [
+            { id: 101, order_no: "WOO-30735", sales_order_id: 56536210, sales_order_row_id: 1 },
+            { id: 102, order_no: "1875C13", sales_order_id: null, sales_order_row_id: null },
+            { id: 103, order_no: "WOO-99999", sales_order_id: 99999999, sales_order_row_id: 2 },
+          ],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    }) as unknown as typeof fetch;
+    try {
+      const nodes = await listKatanaManufacturingOrderNodesForSalesOrder(56536210);
+      expect(requestedUrls[0]).toContain("is_linked_to_sales_order=true");
+      expect(requestedUrls[0]).toContain("sales_order_id=56536210");
+      expect(nodes.map((n) => n.id)).toEqual([101]);
+    } finally {
+      globalThis.fetch = prevFetch;
+      process.env.KATANA_API_KEY = prevKey;
+    }
+  });
+});

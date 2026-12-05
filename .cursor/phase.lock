@@ -9,6 +9,7 @@
   "allowed_files": [
     ".cursor/phase.lock",
     "scripts/ops/option-a-canary-runner.ts",
+    "src/lib/katana.ts",
     "src/server/shipping/woo-checkout-quote.ts",
     "src/app/api/shipping/quote/route.ts",
     "src/server/ecommerce/ecom-order-stage.ts",

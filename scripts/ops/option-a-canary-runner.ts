@@ -26,6 +26,7 @@ import {
   findVariantBySku,
   katanaFetch,
   KatanaApiError,
+  listKatanaManufacturingOrderNodesForSalesOrder,
   replaceKatanaVariantRecipe,
 } from "@/lib/katana";
 import { closeDb, getDb } from "@/server/db/client";
@@ -826,11 +827,13 @@ async function pollHopState(wooOrderId: number, maxWaitMs = VERIFICATION_POLL_MS
     const hit = (soRes.data?.data ?? []).find((x) => x.order_no === orderNo);
     if (hit?.id) {
       katanaSalesOrderId = Number(hit.id);
-      const moRes = await katanaFetch<{ data?: Array<{ id?: number }> }>(
-        `/manufacturing_orders?sales_order_id=${katanaSalesOrderId}`,
+      const moNodes = await listKatanaManufacturingOrderNodesForSalesOrder(
+        katanaSalesOrderId,
       );
-      for (const mo of moRes.data?.data ?? []) {
-        if (mo.id) katanaMoIds.push(Number(mo.id));
+      for (const mo of moNodes) {
+        if (mo.id && mo.sales_order_id === katanaSalesOrderId) {
+          katanaMoIds.push(Number(mo.id));
+        }
       }
     }
   } catch {
