@@ -150,8 +150,8 @@ describe("Strike L — WS1: Permanent QBO Auth, Keep-Alive, Woo Deposit Ledger &
     expect(probeSrc).toContain("minorversion=75");
   });
 
-  it("auto-discovers Undeposited Funds + Customer Deposits from QBO Chart of Accounts and parks QBO errors in ledger_triage without failing saga", async () => {
-    const picked = pickDepositAccountsFromChart(
+  it("fail-closes deposit accounts when env ids are missing (no Undeposited Funds auto-discovery) and parks QBO errors in ledger_triage without failing saga", async () => {
+    const discovered = pickDepositAccountsFromChart(
       [
         {
           id: "41",
@@ -172,6 +172,13 @@ describe("Strike L — WS1: Permanent QBO Auth, Keep-Alive, Woo Deposit Ledger &
       ],
       {},
     );
+    expect(discovered.clearingAccountId).toBeNull();
+    expect(discovered.customerDepositsAccountId).toBeNull();
+
+    const picked = pickDepositAccountsFromChart([], {
+      QBO_GATEWAY_CLEARING_ACCOUNT_ID: "41",
+      QBO_CUSTOMER_DEPOSIT_ACCOUNT_ID: "88",
+    });
     expect(picked.clearingAccountId).toBe("41");
     expect(picked.customerDepositsAccountId).toBe("88");
 
@@ -264,11 +271,13 @@ describe("Strike L — WS1: Permanent QBO Auth, Keep-Alive, Woo Deposit Ledger &
     expect(parked).toHaveLength(1);
   });
 
-  it("passes barePaymentId (never P:...) to fetchCloverOrder and skips Woo gateway payments in clover-sync.ts", () => {
+  it("passes barePaymentId (never P:...) to fetchCloverPaymentHydration and skips Woo gateway payments in clover-sync.ts", () => {
     const cloverSrc = readRepoFile("src/inngest/clover-sync.ts");
-    expect(cloverSrc).toContain("fetchCloverOrder(merchantId, barePaymentId)");
-    expect(cloverSrc).not.toContain("fetchCloverOrder(merchantId, paymentId)");
+    expect(cloverSrc).toContain("fetchCloverPaymentHydration(merchantId, barePaymentId)");
+    expect(cloverSrc).not.toContain("fetchCloverPaymentHydration(merchantId, paymentId)");
     expect(cloverSrc).toContain("isWooCommerceCloverOrder");
+    expect(cloverSrc).toContain("isPreCutoverPayment");
+    expect(cloverSrc).toContain("PRE_CUTOVER_TRIAGE_REASON");
   });
 });
 

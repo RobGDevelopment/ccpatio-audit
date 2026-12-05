@@ -387,28 +387,43 @@ describe("fetchCloverPaymentHydration User-Agent + errors", () => {
 // ---------------------------------------------------------------------------
 
 const h = vi.hoisted(() => ({
-  send: vi.fn(),
+  send: vi.fn(async (_events: unknown) => ({ ids: ["1"] })),
+  insertOnce: vi.fn(async (_input: unknown) => "inserted" as const),
+  updateStatus: vi.fn(async (_key: string, _status: string, _errorMessage?: string) => undefined),
 }));
 
 vi.mock("@/inngest/client", () => ({
   inngest: {
-    send: (...args: unknown[]) => h.send(...args),
+    send: (events: unknown) => h.send(events),
     createFunction: (_opts: unknown, handler: unknown) => ({ handler }),
   },
+}));
+
+vi.mock("@/server/webhooks/incoming-log", () => ({
+  insertIncomingWebhookOnce: (input: unknown) => h.insertOnce(input),
+  updateIncomingWebhookStatus: (key: string, status: string, errorMessage?: string) =>
+    h.updateStatus(key, status, errorMessage),
 }));
 
 describe("POST /api/webhooks/clover", () => {
   const SECRET = "clover-test-secret";
   const ORIGINAL_SECRET = process.env.CLOVER_WEBHOOK_SECRET;
+  const ORIGINAL_MERCHANT = process.env.CLOVER_MERCHANT_ID;
 
   beforeEach(() => {
     h.send.mockReset();
+    h.insertOnce.mockReset();
+    h.updateStatus.mockReset();
+    h.insertOnce.mockResolvedValue("inserted");
     process.env.CLOVER_WEBHOOK_SECRET = SECRET;
+    process.env.CLOVER_MERCHANT_ID = "MERCH1";
   });
 
   afterEach(() => {
     if (ORIGINAL_SECRET === undefined) delete process.env.CLOVER_WEBHOOK_SECRET;
     else process.env.CLOVER_WEBHOOK_SECRET = ORIGINAL_SECRET;
+    if (ORIGINAL_MERCHANT === undefined) delete process.env.CLOVER_MERCHANT_ID;
+    else process.env.CLOVER_MERCHANT_ID = ORIGINAL_MERCHANT;
   });
 
   async function post(body: unknown, auth: string | null = SECRET) {
