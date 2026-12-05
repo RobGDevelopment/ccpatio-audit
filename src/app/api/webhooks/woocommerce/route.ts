@@ -509,11 +509,12 @@ export async function POST(req: Request) {
         [WOO_TEST_ORDER_EVENT_FIELD]: testOrder.isTestOrder
           ? {
               isTestOrder: true,
+              fullWriteThrough: testOrder.fullWriteThrough,
               badgeLabel: testOrder.badgeLabel,
               markers: testOrder.markers,
               auditCreated: testOrderNote.created,
             }
-          : { isTestOrder: false },
+          : { isTestOrder: false, fullWriteThrough: false },
       },
     });
   } catch (error) {

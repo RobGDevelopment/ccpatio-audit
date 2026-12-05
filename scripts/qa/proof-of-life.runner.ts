@@ -80,6 +80,11 @@ async function run() {
           "e2e-mirror-token",
         KATANA_WEBHOOK_SECRET:
           process.env.KATANA_WEBHOOK_SECRET || "qa-katana-webhook-secret",
+        // Never leak local QA events to production Inngest Cloud.
+        INNGEST_EVENT_KEY: "local",
+        INNGEST_SIGNING_KEY: "local",
+        INNGEST_EVENT_API_BASE_URL: "http://127.0.0.1:8288",
+        INNGEST_DEV: "1",
       },
     });
     if (!win) child.unref();

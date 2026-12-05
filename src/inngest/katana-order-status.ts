@@ -22,14 +22,20 @@ import { getDb, type MiddlewareDb } from "@/server/db/client";
 import {
   custom_build_job_items,
   custom_build_jobs,
+  ecommerce_order_mirrors,
   order_intake,
   saga_runs,
   type FactoryStage,
 } from "@/server/db/schema";
 import {
+  rankOfEcommerceStage,
+  type EcommerceStage,
+  type KatanaMoStatusInput,
+} from "@/server/ecommerce/ecom-order-stage";
+import {
   deriveFactoryStage,
-  laneForOrderNo,
   opportunityIdFromOrderNo,
+  parseOrderNoLane,
   rankOfFactoryStage,
   readManufacturingOrderSnapshot,
   readSalesOrderSnapshot,
@@ -41,16 +47,87 @@ import {
   KATANA_SO_STATUS_EVENT,
   positiveInt,
 } from "@/server/katana/webhook-events";
+import {
+  GHL_ECOM_STAGE_PUSH_EVENT,
+  canPushWooEcomReverseStage,
+} from "@/server/pipeline/ghl-ecom-sync-mode";
 import { GHL_FACTORY_STAGE_PUSH_EVENT } from "@/server/pipeline/katana-reverse-mode";
 import { PATH_A_SAGA_TYPE } from "@/server/path-a/events";
 import { inngestEventId } from "@/server/sre/idempotency";
 import { KATANA_TENANT_CONCURRENCY } from "@/server/sre/katana-throttle";
 
 export {
+  GHL_ECOM_STAGE_PUSH_EVENT,
   GHL_FACTORY_STAGE_PUSH_EVENT,
   KATANA_MO_DONE_EVENT,
   KATANA_SO_STATUS_EVENT,
 };
+
+function isUndefinedTableError(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  const code = (error as { code?: unknown; cause?: { code?: unknown } }).code ??
+    (error as { cause?: { code?: unknown } }).cause?.code;
+  if (code === "42P01") return true;
+  const msg = error instanceof Error ? error.message : String(error);
+  return /relation\s+"?ecommerce_order_mirrors"?\s+does not exist/i.test(msg);
+}
+
+/**
+ * Pure mapping from Katana SO/MO snapshot to E-Commerce GHL stage for `WOO-*` orders:
+ *  - `DELIVERED` → `delivered` (Completed / Delivered)
+ *  - `PACKED` or all MOs `DONE` (or SO `productionStatus === "DONE"`) → `dispatched` (Ready to Ship / LTL)
+ *  - `IN_PROGRESS` / `BLOCKED` / partial `DONE` MOs → `in_production` (In Production / Katana)
+ */
+export function deriveWooEcomStageFromKatana(
+  so: KatanaSoSnapshot,
+  mos: ReadonlyArray<KatanaMoSnapshot>,
+): EcommerceStage | null {
+  const soStatus = (so.status ?? "").trim().toUpperCase();
+  const prodStatus = (so.productionStatus ?? "").trim().toUpperCase();
+  const moStatuses = mos.map((m) => (m.status ?? "").trim().toUpperCase());
+
+  if (soStatus === "DELIVERED") return "delivered";
+  if (soStatus === "PACKED") return "dispatched";
+  if (moStatuses.length > 0 && moStatuses.every((s) => s === "DONE")) {
+    return "dispatched";
+  }
+  if (
+    moStatuses.some(
+      (s) => s === "IN_PROGRESS" || s === "BLOCKED" || s === "DONE",
+    ) ||
+    prodStatus === "IN_PROGRESS" ||
+    prodStatus === "BLOCKED"
+  ) {
+    return "in_production";
+  }
+  if (prodStatus === "DONE") return "dispatched";
+  return null;
+}
+
+function summarizeWooMoStatus(
+  so: KatanaSoSnapshot,
+  mos: ReadonlyArray<KatanaMoSnapshot>,
+): KatanaMoStatusInput {
+  const moStatuses = mos.map((m) => (m.status ?? "").trim().toUpperCase());
+  if (moStatuses.length > 0) {
+    if (moStatuses.every((s) => s === "DONE")) return "DONE";
+    if (moStatuses.some((s) => s === "BLOCKED")) return "BLOCKED";
+    if (moStatuses.some((s) => s === "IN_PROGRESS" || s === "DONE")) {
+      return "IN_PROGRESS";
+    }
+    if (moStatuses.some((s) => s === "NOT_STARTED")) return "NOT_STARTED";
+  }
+  const prod = (so.productionStatus ?? "").trim().toUpperCase();
+  if (
+    prod === "NOT_STARTED" ||
+    prod === "BLOCKED" ||
+    prod === "IN_PROGRESS" ||
+    prod === "DONE"
+  ) {
+    return prod;
+  }
+  return null;
+}
 
 const MO_LISTING_PAGE_SIZE = 50;
 const MO_LISTING_MAX_PAGES = 10;
@@ -173,6 +250,26 @@ async function lookupHubSalesOrderForMo(
       return { state: "hit", salesOrderId: itemHit.katana_sales_order_id };
     }
     return { state: "so_not_persisted_yet" };
+  }
+
+  // E-Commerce (`WOO-*`) mirror lookup (Postgres-only, zero external fetch calls).
+  try {
+    const [mirrorHit] = await db
+      .select({ katana_so_id: ecommerce_order_mirrors.katana_so_id })
+      .from(ecommerce_order_mirrors)
+      .where(
+        sql`${ecommerce_order_mirrors.katana_mo_ids} IS NOT NULL AND ${ecommerce_order_mirrors.katana_mo_ids} @> ${needleJson}::jsonb`,
+      )
+      .limit(1);
+
+    if (mirrorHit) {
+      if (mirrorHit.katana_so_id != null && mirrorHit.katana_so_id > 0) {
+        return { state: "hit", salesOrderId: mirrorHit.katana_so_id };
+      }
+      return { state: "so_not_persisted_yet" };
+    }
+  } catch (error) {
+    if (!isUndefinedTableError(error)) throw error;
   }
 
   return { state: "mo_not_in_hub" };
@@ -463,6 +560,94 @@ async function persistHubStatusSnapshot(
   };
 }
 
+type PersistWooEcomMirrorOutcome =
+  | { outcome: "skipped"; reason: "lane_woo" }
+  | {
+      outcome: "updated";
+      wooOrderId: string;
+      previousStage: string | null;
+      derivedStage: EcommerceStage | null;
+      persistedStage: EcommerceStage | null;
+      stageAdvanced: boolean;
+      moIds: number[];
+      moStatus: KatanaMoStatusInput;
+    };
+
+async function persistWooEcomMirrorSnapshot(
+  db: OrderStatusDb,
+  wooOrderId: string,
+  so: KatanaSoSnapshot,
+  mos: ReadonlyArray<KatanaMoSnapshot>,
+): Promise<PersistWooEcomMirrorOutcome> {
+  let mirror:
+    | {
+        id: string;
+        ecommerce_stage: string | null;
+        katana_so_id: number | null;
+        katana_mo_ids: number[] | null;
+      }
+    | undefined;
+  try {
+    const rows = await db
+      .select({
+        id: ecommerce_order_mirrors.id,
+        ecommerce_stage: ecommerce_order_mirrors.ecommerce_stage,
+        katana_so_id: ecommerce_order_mirrors.katana_so_id,
+        katana_mo_ids: ecommerce_order_mirrors.katana_mo_ids,
+      })
+      .from(ecommerce_order_mirrors)
+      .where(eq(ecommerce_order_mirrors.woo_order_id, wooOrderId))
+      .limit(1);
+    mirror = rows[0];
+  } catch (error) {
+    if (isUndefinedTableError(error)) {
+      return { outcome: "skipped", reason: "lane_woo" };
+    }
+    throw error;
+  }
+
+  // Preserves QA-15.4-06 & QA-R2-03: unknown WOO-* orders with no mirror skip with zero DB writes.
+  if (!mirror) {
+    return { outcome: "skipped", reason: "lane_woo" };
+  }
+
+  const derivedStage = deriveWooEcomStageFromKatana(so, mos);
+  const previousRank = rankOfEcommerceStage(mirror.ecommerce_stage);
+  const derivedRank = rankOfEcommerceStage(derivedStage);
+  const stageAdvanced = derivedStage !== null && derivedRank > previousRank;
+  const persistedStage = stageAdvanced
+    ? derivedStage
+    : ((mirror.ecommerce_stage as EcommerceStage | null) ?? derivedStage);
+
+  const mergedMoIds = [
+    ...new Set([
+      ...(Array.isArray(mirror.katana_mo_ids) ? mirror.katana_mo_ids : []),
+      ...mos.map((m) => m.id),
+    ]),
+  ].sort((a, b) => a - b);
+
+  await db
+    .update(ecommerce_order_mirrors)
+    .set({
+      katana_so_id: so.id,
+      katana_mo_ids: mergedMoIds,
+      ...(stageAdvanced && derivedStage ? { ecommerce_stage: derivedStage } : {}),
+      updated_at: new Date(),
+    })
+    .where(eq(ecommerce_order_mirrors.id, mirror.id));
+
+  return {
+    outcome: "updated",
+    wooOrderId,
+    previousStage: mirror.ecommerce_stage,
+    derivedStage,
+    persistedStage,
+    stageAdvanced,
+    moIds: mergedMoIds,
+    moStatus: summarizeWooMoStatus(so, mos),
+  };
+}
+
 export type OrderStatusStepLike = {
   run: <T>(id: string, fn: () => Promise<T>) => Promise<T>;
   sendEvent: (
@@ -476,6 +661,7 @@ export type SyncKatanaOrderStatusDeps = {
   fetchSalesOrder?: (salesOrderId: number) => Promise<KatanaSoSnapshot | null>;
   listMosForSalesOrder?: (salesOrderId: number) => Promise<KatanaMoSnapshot[]>;
   nowIso?: () => string;
+  env?: Record<string, string | undefined>;
 };
 
 export async function runSyncKatanaOrderStatus(
@@ -523,7 +709,49 @@ export async function runSyncKatanaOrderStatus(
   );
 
   // Step 3: Closed-prefix lane routing before any DB write (§15.4c, QA-15.4-06).
-  const lane = laneForOrderNo(so.orderNo);
+  const parsedLane = parseOrderNoLane(so.orderNo);
+  const lane = parsedLane.lane;
+
+  // E-Commerce (`WOO-*`) lane: never touches `order_intake` or `custom_build_jobs`.
+  // Routes against `ecommerce_order_mirrors` and emits `ghl/ecom_stage.push_requested`
+  // when a matching mirror exists and reverse sync is live.
+  if (lane === "woo" && parsedLane.externalId) {
+    const wooOrderId = parsedLane.externalId;
+    const wooPersisted = await input.step.run("persist-woo-ecom-mirror", () =>
+      persistWooEcomMirrorSnapshot(resolveDb(), wooOrderId, so, mos),
+    );
+    if (wooPersisted.outcome === "skipped") {
+      return {
+        ok: true as const,
+        skipped: "lane_woo" as const,
+      };
+    }
+
+    const canEmitEcomStage = canPushWooEcomReverseStage(deps.env ?? process.env);
+    let ghlEventEmitted = false;
+    if (canEmitEcomStage && wooPersisted.stageAdvanced && wooPersisted.persistedStage) {
+      await input.step.sendEvent("request-ghl-ecom-stage", {
+        name: GHL_ECOM_STAGE_PUSH_EVENT,
+        data: {
+          wooOrderId: wooPersisted.wooOrderId,
+          targetStage: wooPersisted.persistedStage,
+          katanaSoId: so.id,
+          katanaMoIds: wooPersisted.moIds,
+          moHints: { moStatus: wooPersisted.moStatus },
+        } as unknown as { opportunityId: string },
+      });
+      ghlEventEmitted = true;
+    }
+
+    return {
+      ok: true as const,
+      lane: "woo" as const,
+      wooOrderId: wooPersisted.wooOrderId,
+      stage: wooPersisted.persistedStage,
+      ghlEventEmitted,
+    };
+  }
+
   const laneInfo = opportunityIdFromOrderNo(so.orderNo);
   if (lane === "woo" || lane === "unknown" || !laneInfo) {
     return {
@@ -804,7 +1032,7 @@ export const katanaOrderStatusReconcile = inngest.createFunction(
   {
     id: "katana-order-status-reconcile",
     name: "Reconcile open Katana order statuses",
-    triggers: [{ cron: "15 * * * *" }],
+    triggers: [{ cron: "15 */3 * * *" }],
     concurrency: { limit: 1 },
   },
   async ({ step }) =>

@@ -62,6 +62,7 @@ export const wooGhlEcomUpsert = inngest.createFunction(
     triggers: [{ event: WOO_ORDER_EVENT }],
     idempotency: IDEMPOTENCY_BY_EVENT_ID,
     concurrency: [{ limit: 1, key: "event.data.id" }],
+    throttle: { limit: 20, period: "10s" },
     retries: 4,
     // No onFailure alert: global DLQ is the single alert authority.
   },

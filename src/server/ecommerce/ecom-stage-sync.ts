@@ -35,13 +35,14 @@ import {
 } from "@/server/ghl/ecom-opportunity-stage";
 import { ghlGet, ghlPost, ghlPut } from "@/server/ghl/private-api";
 import {
+  GHL_ECOM_STAGE_PUSH_EVENT,
   canMutateGhlEcom,
   getGhlEcomSyncMode,
   type GhlEcomSyncMode,
 } from "@/server/pipeline/ghl-ecom-sync-mode";
 
 /** Event consumed by `push-ghl-ecom-stage` Inngest worker. */
-export const GHL_ECOM_STAGE_PUSH_EVENT = "ghl/ecom_stage.push_requested" as const;
+export { GHL_ECOM_STAGE_PUSH_EVENT };
 
 export const NEEDS_ATTENTION_TAG = "Needs Attention" as const;
 

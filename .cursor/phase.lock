@@ -1,19 +1,31 @@
 {
-  "phase_id": "hub-partner-self-signup-and-deploy-fix",
-  "intent": "Allow allowlisted Hub storefront partner emails (LAUNCHPAD_STOREFRONT_PARTNER_EMAILS / HUB_STOREFRONT_PARTNER_EMAILS / LAUNCHPAD_EXTERNAL_DEV_EMAILS) to self-register their password on the existing hub.ccpatio.com login form while keeping unallowlisted non-@ccpatio.com emails denied, update login copy, and revert accidental MTO test commit 29210fd on main without losing local dirty MTO/Clover/QBO WIP.",
+  "phase_id": "p0-inngest-quota-woo-receipt-katana-ghl-woo-sync",
+  "intent": "P0 emergency remediation: Inngest burn-rate audit & safe cron/QA-isolation fixes, portal_audit_log.batch_id UUID fix, Katana->GHL WOO-* reverse sync, wooGhlEcomUpsert throttle, controlled FIN-TST-CANARY-01 full write-through option, system-health-ping Woo/Clover false-alarm fix, and Phoenix Will Call street address enrichment.",
   "mode": "edit",
   "base_ref": "HEAD",
   "override_blast_cap": false,
-  "expected_blast_radius": 6,
-  "target_test": "npx tsc --noEmit && npx vitest run tests/sectional-bundle-and-partner-access.test.ts && npm run qa:lifecycle",
+  "expected_blast_radius": 14,
+  "target_test": "npx tsc --noEmit && npx vitest run tests/phase15-reverse-flow-resilience.test.ts tests/woo-static-guards.test.ts tests/launch-test-readiness-and-test-order-guardrails.test.ts tests/p0-quota-woo-katana-ghl-remediation.test.ts && npm run qa:lifecycle",
   "allowed_files": [
     ".cursor/phase.lock",
-    "src/lib/launchpad-rbac.ts",
-    "src/app/register-actions.ts",
-    "src/app/LandingRegisterForm.tsx",
-    "src/app/page.tsx",
-    "tests/sectional-bundle-and-partner-access.test.ts"
+    "src/server/stock/sweep-expired-holds.ts",
+    "src/server/inngest/inventory-holds.ts",
+    "src/inngest/katana-order-status.ts",
+    "src/inngest/woo-ghl-ecom-upsert.ts",
+    "src/server/pipeline/ghl-ecom-sync-mode.ts",
+    "src/server/ecommerce/ecom-stage-sync.ts",
+    "src/server/woocommerce/test-order-markers.ts",
+    "src/app/api/webhooks/woocommerce/route.ts",
+    "src/inngest/woo-order.ts",
+    "src/lib/katana.ts",
+    "src/server/mdm/token-health.ts",
+    "src/server/shipping/woo-checkout-quote.ts",
+    "scripts/qa/proof-of-life.runner.ts",
+    "scripts/qa/simulate-webhooks.ts",
+    "playwright.config.ts",
+    "scripts/ops/option-a-canary-runner.ts",
+    "tests/p0-quota-woo-katana-ghl-remediation.test.ts"
   ],
   "status": "complete_local",
-  "notes": "PASS_LOCAL 2026-12-04: Allowlisted storefront partner emails can self-register on hub.ccpatio.com login form while unallowlisted external emails remain denied; reverted accidental MTO test commit 29210fd on main while preserving local dirty MTO/Clover/QBO WIP. tsc + targeted vitest + qa:lifecycle exit 0."
+  "notes": "PASS_LOCAL 2026-12-05: Ringfence preserved (zero edits to package.json, schema.ts, 0081_*, merchant-allowlist.ts, qbo-ledger-cutover.ts, clover-sync.ts, ledger-leg.ts, or the 5 MTO/ledger test files). tsc + targeted vitest (175/175) + qa:lifecycle exit 0."
 }

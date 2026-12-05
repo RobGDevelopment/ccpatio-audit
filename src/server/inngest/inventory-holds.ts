@@ -115,15 +115,15 @@ export const sendHoldExpirationWarnings = inngest.createFunction(
 );
 
 /**
- * Hourly. Releases holds past expires_at by deleting the HOLD- sales order.
- * Also resumes rows stuck in releasing or converting. The 15-minute sweeper
+ * Every 4 hours. Releases holds past expires_at by deleting the HOLD- sales order.
+ * Also resumes rows stuck in releasing or converting. The offset sweeper
  * remains registered and uses the same claim.
  */
 export const autoReleaseExpiredHolds = inngest.createFunction(
   {
     id: "auto-release-expired-holds",
     name: "Auto-release expired inventory holds",
-    triggers: [{ cron: "0 * * * *" }],
+    triggers: [{ cron: "0 */4 * * *" }],
     // Fn-scoped serialization (existing) plus the single-tenant Katana limit.
     concurrency: [{ limit: 1 }, KATANA_TENANT_CONCURRENCY],
   },

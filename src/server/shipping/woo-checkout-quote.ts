@@ -1327,7 +1327,9 @@ export function buildPickupRates(
         postalCode: CCPATIO_FREIGHT_ORIGIN_ZIP,
         city: "Phoenix",
         state: "AZ",
-        address: "Phoenix Factory Dock",
+        address: "2628 E Adams St (Phoenix Factory Dock)",
+        pickupNote:
+          "We will notify you as soon as fabrication & inspection are complete to schedule pickup.",
       },
     },
   ];

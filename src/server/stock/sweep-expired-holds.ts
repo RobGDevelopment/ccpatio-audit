@@ -204,12 +204,12 @@ export async function sweepExpiredHolds(now = new Date()): Promise<SweepExpiredH
   };
 }
 
-/** Every 15 minutes. Concurrency 1. Does not create sales orders. */
+/** Every 4 hours (offset :30 from hourly/4h release cron). Concurrency 1. Does not create sales orders. */
 export const sweepExpiredInventoryHolds = inngest.createFunction(
   {
     id: "sweep-expired-inventory-holds",
     name: "Sweep expired inventory holds",
-    triggers: [{ cron: "*/15 * * * *" }],
+    triggers: [{ cron: "30 */4 * * *" }],
     // Fn-scoped serialization (existing) plus the single-tenant Katana limit.
     concurrency: [{ limit: 1 }, KATANA_TENANT_CONCURRENCY],
   },

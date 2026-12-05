@@ -76,6 +76,11 @@ export default defineConfig({
         "e2e-mirror-token",
       E2E_GODMODE_SECRET:
         process.env.E2E_GODMODE_SECRET || "local-e2e-godmode-secret",
+      // Never leak local QA/E2E events to production Inngest Cloud.
+      INNGEST_EVENT_KEY: "local",
+      INNGEST_SIGNING_KEY: "local",
+      INNGEST_EVENT_API_BASE_URL: "http://127.0.0.1:8288",
+      INNGEST_DEV: "1",
     },
   },
 });

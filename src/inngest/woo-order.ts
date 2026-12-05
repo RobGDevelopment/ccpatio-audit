@@ -64,7 +64,10 @@ import {
   type ResolvedWooLine,
   type WooResolveDeps,
 } from "@/server/woocommerce/sku-resolver";
-import { readWooTestOrderGate } from "@/server/woocommerce/test-order-markers";
+import {
+  isControlledCanaryFullWriteThrough,
+  readWooTestOrderGate,
+} from "@/server/woocommerce/test-order-markers";
 
 export type WooSagaStep = {
   run: <T>(id: string, fn: () => Promise<T>) => Promise<T>;
@@ -284,8 +287,15 @@ export async function runWooOrderSaga({
   const mode = modes.orderMode;
 
   // 2b. TEST ORDER Path B manufacturing hard-gate (log + live). HMAC already verified at
-  // ingress; SKU/floor resolve still runs. Katana SO/MO + QBO manufacturing are skipped.
-  if (testOrderGate.isTestOrder) {
+  // ingress; SKU/floor resolve still runs. Katana SO/MO + QBO manufacturing are skipped
+  // UNLESS the controlled canary full write-through opt-in is explicitly set AND 100%
+  // of line items are FIN-TST-CANARY-01.
+  const allowControlledCanaryWriteThrough =
+    testOrderGate.isTestOrder &&
+    testOrderGate.fullWriteThrough &&
+    isControlledCanaryFullWriteThrough(order);
+
+  if (testOrderGate.isTestOrder && !allowControlledCanaryWriteThrough) {
     const gatedLines = await step.run("resolve-specs-test-order-gate", async () => {
       try {
         return await resolveLines(false);

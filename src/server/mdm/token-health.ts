@@ -1,4 +1,8 @@
 import { sendOhCrapAlert } from "@/server/alerts/oh-crap";
+import {
+  getCachedWooCredentialsOverride,
+  hydrateWooConnectionFromDb,
+} from "@/server/woocommerce/woo-credentials-store";
 import { getDecryptedVendorKey } from "@/utils/vault";
 
 export type SpokeName = "WordPressCore" | "Katana" | "WooCommerce" | "Clover";
@@ -50,14 +54,18 @@ async function pingWordPressCore(): Promise<SpokePingResult> {
 }
 
 async function pingKatana(): Promise<SpokePingResult> {
-  const token = await getDecryptedVendorKey("katana");
+  const token =
+    (await getDecryptedVendorKey("katana")) ||
+    process.env.KATANA_PERSONAL_ACCESS_TOKEN?.trim() ||
+    process.env.KATANA_API_KEY?.trim() ||
+    null;
   if (!token) {
     return {
       spoke: "Katana",
       ok: false,
       status: null,
       authFailed: true,
-      detail: "Katana API token is missing in Vault",
+      detail: "Katana API token is missing in Vault and env",
     };
   }
 
@@ -95,29 +103,64 @@ async function pingKatana(): Promise<SpokePingResult> {
   }
 }
 
+async function resolveWooPingAuth(): Promise<{
+  baseUrl: string | null;
+  authHeader: string | null;
+}> {
+  let baseUrl = process.env.WOOCOMMERCE_URL?.trim().replace(/\/$/, "") || null;
+
+  // Canonical Hub connection secret (`woocommerce_rest` AES-256-GCM in vendor_credentials).
+  try {
+    await hydrateWooConnectionFromDb();
+  } catch {
+    // Non-fatal in DB-free environments; fall through to legacy vault / env.
+  }
+  const override = getCachedWooCredentialsOverride();
+  if (override?.baseUrl && override.consumerKey && override.consumerSecret) {
+    return {
+      baseUrl: override.baseUrl.trim().replace(/\/$/, ""),
+      authHeader: `Basic ${Buffer.from(`${override.consumerKey.trim()}:${override.consumerSecret.trim()}`).toString("base64")}`,
+    };
+  }
+
+  const legacyToken = await getDecryptedVendorKey("woocommerce");
+  if (baseUrl && legacyToken) {
+    const auth = legacyToken.includes(":")
+      ? Buffer.from(legacyToken).toString("base64")
+      : legacyToken;
+    return { baseUrl, authHeader: `Basic ${auth}` };
+  }
+
+  const ck = process.env.WOOCOMMERCE_CONSUMER_KEY?.trim();
+  const cs = process.env.WOOCOMMERCE_CONSUMER_SECRET?.trim();
+  if (baseUrl && ck && cs) {
+    return {
+      baseUrl,
+      authHeader: `Basic ${Buffer.from(`${ck}:${cs}`).toString("base64")}`,
+    };
+  }
+  return { baseUrl, authHeader: null };
+}
+
 async function pingWooCommerce(): Promise<SpokePingResult> {
-  const baseUrl = process.env.WOOCOMMERCE_URL?.trim().replace(/\/$/, "");
-  const token = await getDecryptedVendorKey("woocommerce");
-  if (!baseUrl || !token) {
+  const { baseUrl, authHeader } = await resolveWooPingAuth();
+  if (!baseUrl || !authHeader) {
     return {
       spoke: "WooCommerce",
       ok: false,
       status: null,
       authFailed: true,
-      detail: "WOOCOMMERCE_URL or Woo token missing",
+      detail: "WOOCOMMERCE_URL or Woo credentials missing (vault & env)",
     };
   }
 
   try {
-    // If the user stored `key:secret`, base64 encode it. Otherwise, assume it's already encoded.
-    const auth = token.includes(":") ? Buffer.from(token).toString("base64") : token;
-    
     const response = await fetch(
       `${baseUrl}/wp-json/wc/v3/products?per_page=1`,
       {
         method: "GET",
         headers: {
-          Authorization: `Basic ${auth}`,
+          Authorization: authHeader,
           Accept: "application/json",
         },
       },
@@ -149,6 +192,15 @@ async function pingWooCommerce(): Promise<SpokePingResult> {
 async function pingClover(): Promise<SpokePingResult> {
   const merchantId = process.env.CLOVER_MERCHANT_ID?.trim();
   const token = await getDecryptedVendorKey("clover");
+  if (!merchantId && !token) {
+    return {
+      spoke: "Clover",
+      ok: true,
+      status: null,
+      authFailed: false,
+      detail: "Clover POS not configured — skipped",
+    };
+  }
   if (!merchantId || !token) {
     return {
       spoke: "Clover",

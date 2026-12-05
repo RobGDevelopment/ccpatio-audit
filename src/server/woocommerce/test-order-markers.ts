@@ -16,6 +16,9 @@ export const WOO_TEST_ORDER_ENTITY_TYPE = "woo_order" as const;
 export const WOO_TEST_ORDER_EVENT_FIELD = "_ccpatio_test_order" as const;
 
 export const TEST_ORDER_BADGE_LABEL = "TEST ORDER — DO NOT BUILD";
+export const CANARY_WRITE_THROUGH_SKU = "FIN-TST-CANARY-01" as const;
+export const CANARY_FULL_WRITE_THROUGH_META_KEY =
+  "_ccpatio_canary_full_write_through" as const;
 
 /** Explicit markers operators put on cart / notes / customer fields. */
 export const TEST_ORDER_MARKER_PATTERNS: ReadonlyArray<{
@@ -49,10 +52,38 @@ export type TestOrderMarkerHit = {
 
 export type TestOrderDetection = {
   isTestOrder: boolean;
+  fullWriteThrough: boolean;
   markers: TestOrderMarkerHit[];
   badgeLabel: string | null;
   summary: string;
 };
+
+/**
+ * Controlled canary opt-in: returns true ONLY when the order explicitly sets
+ * `_ccpatio_canary_full_write_through = "1"` AND 100% of line items are
+ * `FIN-TST-CANARY-01`. Never unlocks real customer or non-canary SKUs.
+ */
+export function isControlledCanaryFullWriteThrough(
+  order: Pick<WooOrderWebhook, "meta_data" | "line_items">,
+): boolean {
+  const metas = order.meta_data ?? [];
+  const hasFlag = metas.some((m) => {
+    if (!m || typeof m !== "object") return false;
+    const key = typeof m.key === "string" ? m.key.trim() : "";
+    if (key !== CANARY_FULL_WRITE_THROUGH_META_KEY) return false;
+    const val = m.value;
+    return val === "1" || val === 1 || val === true || String(val ?? "").trim() === "1";
+  });
+  if (!hasFlag) return false;
+
+  const lines = order.line_items ?? [];
+  if (lines.length === 0) return false;
+  return lines.every(
+    (line) =>
+      typeof line?.sku === "string" &&
+      line.sku.trim().toUpperCase() === CANARY_WRITE_THROUGH_SKU,
+  );
+}
 
 function pushHaystack(
   out: Array<{ field: string; value: string }>,
@@ -172,13 +203,17 @@ export function detectTestOrderMarkers(
   }
 
   const isTestOrder = hits.length > 0;
+  const fullWriteThrough = isTestOrder && isControlledCanaryFullWriteThrough(order);
   const labels = [...new Set(hits.map((h) => h.label))];
   const summary = isTestOrder
-    ? `Test order markers (${labels.join(", ")}) on Woo #${order.id} — Path B Katana SO/MO manufacturing is gated; HMAC, SKU, and floors are still validated. Void/refund any residual across Woo · Katana · QBO.`
+    ? fullWriteThrough
+      ? `Controlled canary full write-through (${CANARY_WRITE_THROUGH_SKU} only; markers: ${labels.join(", ")}) on Woo #${order.id} — Katana SO will carry TEST DO NOT BUILD.`
+      : `Test order markers (${labels.join(", ")}) on Woo #${order.id} — Path B Katana SO/MO manufacturing is gated; HMAC, SKU, and floors are still validated. Void/refund any residual across Woo · Katana · QBO.`
     : `No test-order markers on Woo #${order.id}.`;
 
   return {
     isTestOrder,
+    fullWriteThrough,
     markers: hits,
     badgeLabel: isTestOrder ? TEST_ORDER_BADGE_LABEL : null,
     summary,
@@ -191,22 +226,24 @@ export function detectTestOrderMarkers(
  */
 export function readWooTestOrderGate(data: unknown): {
   isTestOrder: boolean;
+  fullWriteThrough: boolean;
   badgeLabel: string | null;
 } {
   if (!data || typeof data !== "object") {
-    return { isTestOrder: false, badgeLabel: null };
+    return { isTestOrder: false, fullWriteThrough: false, badgeLabel: null };
   }
   const raw = (data as Record<string, unknown>)[WOO_TEST_ORDER_EVENT_FIELD];
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
-    return { isTestOrder: false, badgeLabel: null };
+    return { isTestOrder: false, fullWriteThrough: false, badgeLabel: null };
   }
   const obj = raw as Record<string, unknown>;
   const isTestOrder = obj.isTestOrder === true;
+  const fullWriteThrough = isTestOrder && obj.fullWriteThrough === true;
   const badgeLabel =
     typeof obj.badgeLabel === "string" && obj.badgeLabel.trim()
       ? obj.badgeLabel.trim()
       : null;
-  return { isTestOrder, badgeLabel };
+  return { isTestOrder, fullWriteThrough, badgeLabel };
 }
 
 export function testOrderAuditEntityId(wooOrderId: string | number): string {
@@ -259,14 +296,16 @@ export async function recordTestOrderAuditOnce(input: {
     beforeState: {},
     afterState: {
       isTestOrder: true,
+      fullWriteThrough: input.detection.fullWriteThrough,
       badgeLabel: input.detection.badgeLabel,
       markers: input.detection.markers,
       topic: input.topic ?? null,
       deliveryKey: input.deliveryKey ?? null,
       orderClass: input.orderClass ?? null,
+      testOrderBatchKey: `woo-test-order:${entityId}`,
     },
     undoable: false,
-    batchId: `woo-test-order:${entityId}`,
+    batchId: null,
   });
   return { id: written.id, created: true };
 }

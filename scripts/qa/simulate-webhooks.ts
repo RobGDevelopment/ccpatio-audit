@@ -108,6 +108,18 @@ async function post(body: string, signature?: string) {
 }
 
 async function simulateKatanaWebhook() {
+  const inngestBase = (process.env.INNGEST_EVENT_API_BASE_URL ?? "").trim();
+  const inngestKey = (process.env.INNGEST_EVENT_KEY ?? "").trim();
+  if (
+    inngestKey &&
+    inngestKey !== "local" &&
+    !inngestBase.includes("127.0.0.1") &&
+    !inngestBase.includes("localhost")
+  ) {
+    throw new Error(
+      "Refusing to run QA Phase 4 webhook simulation with a live INNGEST_EVENT_KEY and non-local INNGEST_EVENT_API_BASE_URL. Run via .env.test.local (INNGEST_EVENT_KEY=local, INNGEST_EVENT_API_BASE_URL=http://127.0.0.1:8288).",
+    );
+  }
   console.log("[QA PHASE 4] Katana webhook signature, SKU auto-heal, and Phase 15 reverse-flow enqueue...");
   const variantId = randomInt(1_900_000_000, 1_999_999_900);
   const soId = variantId + 1;

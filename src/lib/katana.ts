@@ -38,6 +38,7 @@ import {
 } from "@/server/ecommerce/alu10-pricing";
 import { buildProvisionalFactoryBomNote } from "@/server/ecommerce/provisional-shell";
 import { MET_ALUM_SKU } from "@/server/woocommerce/finish-keys";
+import { isControlledCanaryFullWriteThrough } from "@/server/woocommerce/test-order-markers";
 import { katanaOrderNo } from "@/server/sre/idempotency";
 import {
   katanaIsSellableProduct,
@@ -1834,6 +1835,9 @@ export function mapWooOrderToKatanaSalesOrder(
   });
 
   const showroomPickupStamp = extractWooShowroomPickupNote(order);
+  const canaryStamp = isControlledCanaryFullWriteThrough(order)
+    ? "TEST DO NOT BUILD"
+    : null;
 
   return {
     orderNo: katanaOrderNo("woo", order.id),
@@ -1850,6 +1854,7 @@ export function mapWooOrderToKatanaSalesOrder(
     },
     salesOrderRows: aluminumBoundRows,
     additionalInfo: [
+      canaryStamp,
       `source=woocommerce | woo_order=${order.id}`,
       showroomPickupStamp,
       ...lineSummaries,
