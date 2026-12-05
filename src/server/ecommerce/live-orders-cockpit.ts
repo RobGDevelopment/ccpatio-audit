@@ -7,6 +7,11 @@
 
 import { ecommerceFinishBySku } from "@/server/ecommerce/ecommerce-32-finish-roster";
 import {
+  CANONICAL_DEKTON_DISPLAY_NAMES,
+  PHASE1_FABRIC_DISPLAY_NAMES,
+  PHASE1_POWDER_DISPLAY_NAMES,
+} from "@/server/woocommerce/finish-keys";
+import {
   MO_STEPPER_KEYS,
   MO_STEPPER_LABELS,
   type EcomCrmContext,
@@ -165,9 +170,38 @@ function humanSlotLabel(slot: string): string {
 }
 
 /**
+ * Explicit human display-name overrides for legacy/showroom finish SKUs that
+ * appear on Woo order snapshots (keeps ECOMMERCE_32_FINISHES strictly 32).
+ */
+export const ORDER_FINISH_DISPLAY_NAME_OVERRIDES: Readonly<Record<string, string>> = {
+  "FAB-ACT-ASH": "Canvas Cast Slate",
+};
+
+/**
+ * Resolve any finish SKU (32-finish roster, explicit override, or Phase 1
+ * showroom legacy lookup) to a clean human display name so raw SKU codes never
+ * appear in `ecommerce_order_mirrors.line_snapshot` or the Order Cockpit.
+ */
+export function resolveOrderFinishDisplayName(raw: string): string {
+  const value = raw.trim();
+  if (!value) return value;
+  const fromRoster = ecommerceFinishBySku(value);
+  if (fromRoster?.displayName) return fromRoster.displayName;
+  const upper = value.toUpperCase();
+  return (
+    ORDER_FINISH_DISPLAY_NAME_OVERRIDES[upper] ??
+    PHASE1_FABRIC_DISPLAY_NAMES[upper] ??
+    PHASE1_POWDER_DISPLAY_NAMES[upper] ??
+    CANONICAL_DEKTON_DISPLAY_NAMES[upper] ??
+    value
+  );
+}
+
+/**
  * Resolve a finish value to a human display name.
  * Prefers roster displayName when the value (or alias) is a known SKU;
- * otherwise keeps an already-human label; drops opaque hashes.
+ * otherwise resolves legacy finish SKUs or keeps an already-human label;
+ * drops opaque hashes.
  */
 export function humanizeFinishLabel(raw: string | null | undefined): string | null {
   const value = (raw ?? "").trim();
@@ -178,9 +212,7 @@ export function humanizeFinishLabel(raw: string | null | undefined): string | nu
   if (/katana|katanamrp|\/mrp\//i.test(value)) {
     return null;
   }
-  const fromRoster = ecommerceFinishBySku(value);
-  if (fromRoster?.displayName) return fromRoster.displayName;
-  return value;
+  return resolveOrderFinishDisplayName(value);
 }
 
 export function buildCockpitLineCards(

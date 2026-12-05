@@ -62,7 +62,7 @@ export const RATE_ID_PICKUP_SCOTTSDALE = "ccpatio_pickup_scottsdale";
 export const RATE_ID_PICKUP_SOLANA = "ccpatio_pickup_solana";
 
 export const RATE_LABEL_FEDEX_LTL =
-  "FedEx LTL Curbside Freight (Residential & Liftgate Included)";
+  "FedEx LTL Curbside Freight (Residential and Liftgate Included)";
 /** Appended when dims/fallback make the LTL amount an estimate, not a verified live rate. */
 export const RATE_LABEL_FEDEX_LTL_UNVERIFIED_SUFFIX =
   " — ESTIMATE (unverified dims / fallback)";
@@ -424,6 +424,8 @@ export type ShippingQuoteResult = {
   fallbackReason?: string | null;
   /** Explicit verified/unverified classification for fallback / missing dims. */
   integrity: FreightQuoteIntegrity;
+  /** True when the live FedEx LTL rate was served from the short-TTL quote cache. */
+  cacheHit?: boolean;
 };
 
 /** Pure classifier — unit-tested; no I/O. */
@@ -497,7 +499,105 @@ export type QuoteCatalogDeps = {
    */
   allowSolanaBeachPickup?: boolean;
   loadAllowSolanaBeachPickup?: () => Promise<boolean>;
+  /** Bypass the 15-minute live FedEx LTL quote cache (e.g. `nocache=1`). */
+  nocache?: boolean;
+  /** Explicitly opt in/out of the quote cache (tests injecting `deps.fedex`). */
+  useCache?: boolean;
+  /** Optional isolated cache instance (defaults to module-scoped short-TTL cache). */
+  cache?: ShippingQuoteCache;
 };
+
+export const QUOTE_CACHE_TTL_MS = QUOTE_TTL_MS;
+const QUOTE_CACHE_MAX_ENTRIES = 500;
+
+export type CachedFedExRate = {
+  cost: number;
+  estimatedTransitDays: number | null;
+  rateSource: "fedex_ltl_live";
+  cachedAtMs: number;
+  expiresAtMs: number;
+};
+
+export type ShippingQuoteCache = {
+  get: (key: string, nowMs: number) => CachedFedExRate | null;
+  set: (key: string, entry: CachedFedExRate) => void;
+  clear: () => void;
+  size: () => number;
+};
+
+export function createShippingQuoteCache(
+  maxEntries = QUOTE_CACHE_MAX_ENTRIES,
+): ShippingQuoteCache {
+  const store = new Map<string, CachedFedExRate>();
+  return {
+    get(key, nowMs) {
+      const hit = store.get(key);
+      if (!hit) return null;
+      if (nowMs >= hit.expiresAtMs) {
+        store.delete(key);
+        return null;
+      }
+      // Refresh LRU position.
+      store.delete(key);
+      store.set(key, hit);
+      return hit;
+    },
+    set(key, entry) {
+      if (store.has(key)) {
+        store.delete(key);
+      } else if (store.size >= maxEntries) {
+        const oldestKey = store.keys().next().value;
+        if (oldestKey !== undefined) store.delete(oldestKey);
+      }
+      store.set(key, entry);
+    },
+    clear() {
+      store.clear();
+    },
+    size() {
+      return store.size;
+    },
+  };
+}
+
+const defaultShippingQuoteCache = createShippingQuoteCache();
+
+export function clearShippingQuoteCache(): void {
+  defaultShippingQuoteCache.clear();
+}
+
+/**
+ * Deterministic pallet signature for short-TTL quote caching.
+ * Captures physical rating dimensions, total weight, freight class, and oversized flag.
+ */
+export function buildPalletSignature(pallets: readonly BuiltPallet[]): string {
+  return pallets
+    .map(
+      (p) =>
+        `${p.lengthIn}x${p.widthIn}x${p.heightIn}:${p.totalWeightLb}:${p.freightClass || "175"}:${p.oversized ? "O" : "S"}`,
+    )
+    .sort()
+    .join("|");
+}
+
+/**
+ * Normalized cache key for 15-minute FedEx LTL quote caching:
+ * `originZip + destZip + residential + palletSignature` (scoped by FedEx env).
+ */
+export function buildShippingQuoteCacheKey(input: {
+  originZip: string;
+  destZip: string;
+  residential: boolean;
+  pallets: readonly BuiltPallet[];
+  fedexEnvironment?: "sandbox" | "production";
+}): string {
+  const originZip = normalizeDestinationZip(input.originZip) || input.originZip.trim();
+  const destZip = normalizeDestinationZip(input.destZip) || input.destZip.trim();
+  const residential = input.residential ? "res" : "com";
+  const envTag = input.fedexEnvironment ?? resolveFedExFreightEnvironment();
+  const palletSignature = buildPalletSignature(input.pallets);
+  return `${envTag}|${originZip}|${destZip}|${residential}|${palletSignature}`;
+}
 
 function round2(n: number): number {
   return Math.round((n + Number.EPSILON) * 100) / 100;
@@ -1329,7 +1429,7 @@ export function buildPickupRates(
         state: "AZ",
         address: "2628 E Adams St (Phoenix Factory Dock)",
         pickupNote:
-          "We will notify you as soon as fabrication & inspection are complete to schedule pickup.",
+          "We will notify you as soon as fabrication and inspection are complete to schedule pickup.",
       },
     },
   ];
@@ -1453,18 +1553,61 @@ export async function buildWooCheckoutQuote(
   const destCity = optionalPlaceField(request.destination.city);
   const destState = optionalPlaceField(request.destination.state);
 
-  const fedex = await rateFedExOrFallback({
-    originZip,
-    destZip,
-    city: destCity,
-    state: destState,
-    residential,
-    pallets,
-    deps,
-  });
+  const nowMs = now();
+  const fedexEnv = resolveFedExFreightEnvironment(deps.fedex?.env);
+  const cachingEnabled =
+    deps.nocache !== true &&
+    deps.forceFallback !== true &&
+    isCompleteUsZip5(destZip) &&
+    (deps.useCache === true || deps.cache !== undefined || deps.fedex === undefined);
+  const cache = deps.cache ?? defaultShippingQuoteCache;
+  const cacheKey = cachingEnabled
+    ? buildShippingQuoteCacheKey({
+        originZip,
+        destZip,
+        residential,
+        pallets,
+        fedexEnvironment: fedexEnv,
+      })
+    : null;
+
+  let cacheHit = false;
+  let fedex: Awaited<ReturnType<typeof rateFedExOrFallback>>;
+  let expiresAtMs = nowMs + QUOTE_TTL_MS;
+
+  const cachedRate = cacheKey ? cache.get(cacheKey, nowMs) : null;
+  if (cachedRate) {
+    cacheHit = true;
+    expiresAtMs = cachedRate.expiresAtMs;
+    fedex = {
+      cost: cachedRate.cost,
+      estimatedTransitDays: cachedRate.estimatedTransitDays,
+      rateSource: cachedRate.rateSource,
+      fallbackReason: null,
+    };
+  } else {
+    fedex = await rateFedExOrFallback({
+      originZip,
+      destZip,
+      city: destCity,
+      state: destState,
+      residential,
+      pallets,
+      deps,
+    });
+    if (cacheKey && fedex.rateSource === "fedex_ltl_live") {
+      cache.set(cacheKey, {
+        cost: fedex.cost,
+        estimatedTransitDays: fedex.estimatedTransitDays,
+        rateSource: "fedex_ltl_live",
+        cachedAtMs: nowMs,
+        expiresAtMs,
+      });
+    }
+  }
 
   const quoteId = `ccp-ship-${randomUUID()}`;
-  const expiresAt = new Date(now() + QUOTE_TTL_MS).toISOString();
+  const expiresAt = new Date(expiresAtMs).toISOString();
 
   // Showroom pickups retired from Woo checkout (v1.6.0). Policy load retained only
   // so callers/tests that stub allowSolanaBeachPickup keep working; rates ignore it.
@@ -1487,7 +1630,7 @@ export async function buildWooCheckoutQuote(
       id: RATE_ID_FEDEX_LTL,
       label: ltlLabel,
       cost: fedex.cost,
-      taxable: true,
+      taxable: false,
       rateSource: fedex.rateSource,
       estimatedTransitDays: fedex.estimatedTransitDays,
       meta: {
@@ -1500,6 +1643,7 @@ export async function buildWooCheckoutQuote(
         ltlRateVerified: integrity.ltlRateVerified,
         unverified: !integrity.quoteVerified,
         usedFallbackDims,
+        cacheHit,
         ...(fedex.fallbackReason
           ? { fallbackReason: fedex.fallbackReason }
           : {}),
@@ -1513,7 +1657,7 @@ export async function buildWooCheckoutQuote(
     quoteId,
     expiresAt,
     originZip,
-    fedexEnvironment: resolveFedExFreightEnvironment(),
+    fedexEnvironment: fedexEnv,
     destination: {
       country: (request.destination.country || "US").toUpperCase(),
       state: (destState || "").toUpperCase(),
@@ -1530,6 +1674,7 @@ export async function buildWooCheckoutQuote(
     },
     rates,
     integrity,
+    cacheHit,
     ...(fedex.fallbackReason ? { fallbackReason: fedex.fallbackReason } : {}),
   };
 }

@@ -765,7 +765,7 @@ describe("Will Call — Factory Phoenix + FedEx origin alignment", () => {
     ]);
     const ltl = quote.rates.find((r) => r.id === RATE_ID_FEDEX_LTL)!;
     expect(ltl.cost).toBeGreaterThan(0);
-    expect(ltl.taxable).toBe(true);
+    expect(ltl.taxable).toBe(false);
     const factory = quote.rates.find((r) => r.id === RATE_ID_WILLCALL_FACTORY_PHOENIX)!;
     expect(factory.cost).toBe(0);
     expect(factory.taxable).toBe(false);

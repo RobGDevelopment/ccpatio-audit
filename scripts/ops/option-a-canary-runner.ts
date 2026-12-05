@@ -22,10 +22,16 @@ import fs from "node:fs";
 import path from "node:path";
 import { and, eq, inArray, or, sql } from "drizzle-orm";
 import { inngest } from "@/inngest/client";
-import { katanaFetch, KatanaApiError } from "@/lib/katana";
+import {
+  findVariantBySku,
+  katanaFetch,
+  KatanaApiError,
+  replaceKatanaVariantRecipe,
+} from "@/lib/katana";
 import { closeDb, getDb } from "@/server/db/client";
 import {
   catalog_ship_profiles,
+  dlq_events,
   ecommerce_listings,
   ecommerce_order_mirrors,
   finished_goods_catalog,
@@ -58,13 +64,15 @@ import {
 
 export const CANARY_SKU = "FIN-TST-CANARY-01";
 export const CANARY_PRODUCT_NAME = "CC Patio Test Piece — TEST DO NOT BUILD";
+export const CANARY_KATANA_RM_PWD_VARIANT_ID = 42047075;
+export const CANARY_KATANA_RM_FAB_VARIANT_ID = 42062750;
 export const DEFAULT_MANIFEST_PATH = path.resolve(
   process.cwd(),
   ".tmp-canary-manifest.json",
 );
 
 const HUB_BASE_URL = "https://hub.ccpatio.com";
-const VERIFICATION_POLL_MS = 45_000;
+const VERIFICATION_POLL_MS = 65_000;
 const VERIFICATION_INTERVAL_MS = 3_000;
 
 export type CanaryCustomerProfile = {
@@ -290,10 +298,125 @@ export function appendRunToManifest(
 /* 1. --provision                                                             */
 /* -------------------------------------------------------------------------- */
 
+export type EnsureCanaryKatanaDeps = {
+  findVariantBySku?: typeof findVariantBySku;
+  katanaFetch?: typeof katanaFetch;
+  replaceKatanaVariantRecipe?: typeof replaceKatanaVariantRecipe;
+};
+
+/**
+ * Idempotently ensure FIN-TST-CANARY-01 exists as a producible finished-good
+ * product/variant in Katana Production with minimal provisional recipe rows
+ * (RM-PWD-GENERIC + RM-FAB-GENERIC) so Path B finish swaps work live.
+ */
+export async function ensureCanaryInKatana(
+  deps: EnsureCanaryKatanaDeps = {},
+): Promise<{
+  action: "created" | "updated";
+  katanaProductId: number;
+  katanaVariantId: number;
+  recipeEndpoint: "bom_rows" | "recipes";
+  recipeIngredientVariantIds: number[];
+}> {
+  const lookup = deps.findVariantBySku ?? findVariantBySku;
+  const kFetch = deps.katanaFetch ?? katanaFetch;
+  const setRecipe = deps.replaceKatanaVariantRecipe ?? replaceKatanaVariantRecipe;
+
+  const existing = await lookup(CANARY_SKU);
+  if (existing?.material_id && !existing.product_id) {
+    throw new Error(
+      `Canary SKU ${CANARY_SKU} already exists in Katana as a raw material (variant #${existing.id}); expected producible product.`,
+    );
+  }
+
+  let katanaProductId: number;
+  let katanaVariantId: number;
+  let action: "created" | "updated";
+
+  if (existing?.product_id) {
+    katanaProductId = existing.product_id;
+    katanaVariantId = existing.id;
+    action = "updated";
+    await kFetch(`/products/${katanaProductId}`, {
+      method: "PATCH",
+      body: {
+        name: CANARY_PRODUCT_NAME,
+        uom: "ea",
+        category_name: "INTERNAL_CANARY",
+        additional_info:
+          "Internal $1.00 Option A Checkout Canary — TEST DO NOT BUILD.",
+        is_sellable: true,
+        is_producible: true,
+        is_purchasable: false,
+      },
+    });
+    await kFetch(`/variants/${katanaVariantId}`, {
+      method: "PATCH",
+      body: { sales_price: 1.0 },
+    });
+  } else {
+    const created = await kFetch<Record<string, unknown>>("/products", {
+      method: "POST",
+      body: {
+        name: CANARY_PRODUCT_NAME,
+        uom: "ea",
+        category_name: "INTERNAL_CANARY",
+        additional_info:
+          "Internal $1.00 Option A Checkout Canary — TEST DO NOT BUILD.",
+        is_sellable: true,
+        is_producible: true,
+        is_purchasable: false,
+        variants: [{ sku: CANARY_SKU, sales_price: 1.0 }],
+      },
+    });
+    katanaProductId = Number(created.data?.id);
+    const variants = Array.isArray(created.data?.variants)
+      ? (created.data.variants as Array<Record<string, unknown>>)
+      : [];
+    katanaVariantId = Number(variants[0]?.id);
+    if (!Number.isFinite(katanaProductId) || !Number.isFinite(katanaVariantId)) {
+      throw new Error(
+        `Katana created ${CANARY_SKU} product without valid product/variant ids: ${JSON.stringify(created.data)}`,
+      );
+    }
+    action = "created";
+  }
+
+  const recipeRows = [
+    {
+      ingredientVariantId: CANARY_KATANA_RM_PWD_VARIANT_ID,
+      quantity: 1,
+      notes: "RM-PWD-GENERIC canary placeholder — TEST DO NOT BUILD",
+    },
+    {
+      ingredientVariantId: CANARY_KATANA_RM_FAB_VARIANT_ID,
+      quantity: 1,
+      notes: "RM-FAB-GENERIC canary placeholder — TEST DO NOT BUILD",
+    },
+  ];
+  const recipeEndpoint = await setRecipe(
+    katanaVariantId,
+    recipeRows,
+    `canary-provision-bom:${CANARY_SKU}:${katanaVariantId}`,
+  );
+
+  return {
+    action,
+    katanaProductId,
+    katanaVariantId,
+    recipeEndpoint,
+    recipeIngredientVariantIds: recipeRows.map((r) => r.ingredientVariantId),
+  };
+}
+
 export async function provisionCanaryProduct(): Promise<{
   sku: string;
   hubActiveCatalogBefore: number;
   hubActiveCatalogAfter: number;
+  katanaAction: "created" | "updated";
+  katanaProductId: number;
+  katanaVariantId: number;
+  katanaRecipeEndpoint: "bom_rows" | "recipes";
   wooProductId: number;
   wooPermalink: string;
   quoteCheck: {
@@ -310,7 +433,11 @@ export async function provisionCanaryProduct(): Promise<{
   );
   const hubActiveCatalogBefore = Number((beforeRow as { cnt?: number })?.cnt ?? 0);
 
-  // 1a. Upsert sku_mappings (provisional_shell so resolveWooOrder validates cleanly without polluting product_bom)
+  // 1a-katana. Idempotently ensure FIN-TST-CANARY-01 exists in Katana Production
+  //            with minimal provisional recipe rows (RM-PWD-GENERIC + RM-FAB-GENERIC).
+  const katana = await ensureCanaryInKatana();
+
+  // 1a. Upsert sku_mappings (provisional_shell + live katana_variant_id / katana_product_id)
   await db
     .insert(sku_mappings)
     .values({
@@ -322,11 +449,17 @@ export async function provisionCanaryProduct(): Promise<{
       item_type: "finished_good",
       sync_to_woo: true,
       sync_to_clover: false,
+      katana_variant_id: katana.katanaVariantId,
+      katana_matched_sku: CANARY_SKU,
+      katana_matched_name: CANARY_PRODUCT_NAME,
+      katana_matched_at: new Date(),
+      katana_matched_by: "option-a-canary-runner",
       attributes: {
         bom_status: "provisional_shell",
         bom_readiness: "no_bom_yet",
         canary_test: true,
         hidden: true,
+        katana_product_id: katana.katanaProductId,
       },
       updated_by: "option-a-canary-runner",
     })
@@ -336,11 +469,17 @@ export async function provisionCanaryProduct(): Promise<{
         original_name: CANARY_PRODUCT_NAME,
         is_active: true,
         sync_to_woo: true,
+        katana_variant_id: katana.katanaVariantId,
+        katana_matched_sku: CANARY_SKU,
+        katana_matched_name: CANARY_PRODUCT_NAME,
+        katana_matched_at: new Date(),
+        katana_matched_by: "option-a-canary-runner",
         attributes: {
           bom_status: "provisional_shell",
           bom_readiness: "no_bom_yet",
           canary_test: true,
           hidden: true,
+          katana_product_id: katana.katanaProductId,
         },
         updated_by: "option-a-canary-runner",
         updated_at: new Date(),
@@ -547,6 +686,10 @@ export async function provisionCanaryProduct(): Promise<{
     sku: CANARY_SKU,
     hubActiveCatalogBefore,
     hubActiveCatalogAfter,
+    katanaAction: katana.action,
+    katanaProductId: katana.katanaProductId,
+    katanaVariantId: katana.katanaVariantId,
+    katanaRecipeEndpoint: katana.recipeEndpoint,
     wooProductId: savedRes.data.id,
     wooPermalink: savedRes.data.permalink,
     quoteCheck: {
@@ -660,7 +803,16 @@ async function pollHopState(wooOrderId: number, maxWaitMs = VERIFICATION_POLL_MS
       .limit(1);
     if (a) auditMarkerCreated = true;
 
-    if (sagaRow && mirrorRow) break;
+    const sagaTerminal =
+      sagaRow != null &&
+      (sagaRow.status === "COMPLETED" ||
+        sagaRow.status === "SAGA_FAILED_REQUIRES_MANUAL_INTERVENTION" ||
+        sagaRow.status === "COMPENSATED" ||
+        (sagaRow.status === "PENDING" &&
+          (sagaRow.current_step === "test_order_path_b_gated" ||
+            sagaRow.current_step === "dry_run_logged")));
+
+    if (sagaTerminal && mirrorRow) break;
     await new Promise((r) => setTimeout(r, VERIFICATION_INTERVAL_MS));
   }
 
@@ -841,7 +993,7 @@ export async function runOptionAJourney(opts: {
             {
               key: "Pickup Note",
               value:
-                "We will notify you as soon as fabrication & inspection are complete to schedule pickup.",
+                "We will notify you as soon as fabrication and inspection are complete to schedule pickup.",
             },
             { key: "_ccpatio_frame_sku", value: "PWD-BLACK" },
             { key: "_ccpatio_cushion_sku", value: "FAB-ACT-ASH" },
@@ -862,7 +1014,7 @@ export async function runOptionAJourney(opts: {
             {
               key: "Pickup Instructions",
               value:
-                "We will notify you as soon as fabrication & inspection are complete to schedule pickup.",
+                "We will notify you as soon as fabrication and inspection are complete to schedule pickup.",
             },
           ],
         },
@@ -883,7 +1035,7 @@ export async function runOptionAJourney(opts: {
         {
           key: "_ccpatio_pickup_note",
           value:
-            "We will notify you as soon as fabrication & inspection are complete to schedule pickup.",
+            "We will notify you as soon as fabrication and inspection are complete to schedule pickup.",
         },
         ...(fullWriteThrough
           ? [{ key: "_ccpatio_canary_full_write_through", value: "1" }]
@@ -1121,7 +1273,7 @@ export async function runOptionAJourney(opts: {
           {
             key: "Pickup Note",
             value:
-              "We will notify you as soon as fabrication & inspection are complete to schedule pickup.",
+              "We will notify you as soon as fabrication and inspection are complete to schedule pickup.",
           },
           { key: "_ccpatio_frame_sku", value: "PWD-BLACK" },
           { key: "_ccpatio_cushion_sku", value: "FAB-ACT-ASH" },
@@ -1145,7 +1297,7 @@ export async function runOptionAJourney(opts: {
           {
             key: "Pickup Instructions",
             value:
-              "We will notify you as soon as fabrication & inspection are complete to schedule pickup.",
+              "We will notify you as soon as fabrication and inspection are complete to schedule pickup.",
           },
         ],
       },
@@ -1166,7 +1318,7 @@ export async function runOptionAJourney(opts: {
       {
         key: "_ccpatio_pickup_note",
         value:
-          "We will notify you as soon as fabrication & inspection are complete to schedule pickup.",
+          "We will notify you as soon as fabrication and inspection are complete to schedule pickup.",
       },
       ...(fullWriteThrough
         ? [{ key: "_ccpatio_canary_full_write_through", value: "1" }]
@@ -1506,6 +1658,7 @@ async function ghlDeleteOpportunityOnly(opportunityId: string): Promise<boolean>
 export async function cleanupCanaryManifest(opts: {
   runId?: string;
   manifestPath?: string;
+  deprovisionCanary?: boolean;
 }): Promise<{
   cleanedRunIds: string[];
   deletedQboJEs: string[];
@@ -1514,6 +1667,8 @@ export async function cleanupCanaryManifest(opts: {
   deletedGhlOpps: string[];
   trashedWooOrders: number[];
   deletedHubRows: Record<string, number>;
+  resolvedDlqEventIds: string[];
+  canaryVariantPreserved: boolean;
   contactsOrCustomersDeleted: 0;
   verification: {
     qboNetTestImpactUsd: number;
@@ -1531,6 +1686,7 @@ export async function cleanupCanaryManifest(opts: {
   const deletedKatanaSos: number[] = [];
   const deletedGhlOpps: string[] = [];
   const trashedWooOrders: number[] = [];
+  const resolvedDlqEventIds: string[] = [];
   const deletedHubRows: Record<string, number> = {
     ecommerce_order_mirrors: 0,
     saga_runs: 0,
@@ -1538,6 +1694,7 @@ export async function cleanupCanaryManifest(opts: {
     pos_receipts: 0,
     ledger_triage: 0,
     portal_audit_log: 0,
+    dlq_events_resolved: 0,
   };
 
   const db = getDb();
@@ -1740,12 +1897,52 @@ export async function cleanupCanaryManifest(opts: {
         )
         .returning({ id: portal_audit_log.id });
       deletedHubRows.portal_audit_log += aDel.length;
+
+      // Auto-resolve any open dlq_events rows tied to cleaned canary Woo order IDs.
+      const dlqConditions = orderIdStrings.flatMap((id) => [
+        sql`(${dlq_events.original_event}->'data'->>'id') = ${id}`,
+        sql`(${dlq_events.original_event}->'data'->>'wooOrderId') = ${id}`,
+        sql`(${dlq_events.original_event}->'event'->'data'->>'id') = ${id}`,
+        eq(dlq_events.event_id, `woo:order:${id}:paid`),
+      ]);
+      if (dlqConditions.length > 0) {
+        const dRes = await db
+          .update(dlq_events)
+          .set({ status: "resolved", updated_at: new Date() })
+          .where(and(eq(dlq_events.status, "open"), or(...dlqConditions)))
+          .returning({ id: dlq_events.id });
+        deletedHubRows.dlq_events_resolved += dRes.length;
+        for (const row of dRes) resolvedDlqEventIds.push(row.id);
+      }
     }
 
     run.cleanedAt = new Date().toISOString();
   }
 
   writeManifest(manifest, manifestPath);
+
+  // Reusable FIN-TST-CANARY-01 product/variant stays intact in Katana unless
+  // --deprovision-canary is explicitly passed.
+  let canaryVariantPreserved = true;
+  if (opts.deprovisionCanary === true) {
+    try {
+      const existingCanary = await findVariantBySku(CANARY_SKU);
+      if (existingCanary?.product_id && existingCanary.sku === CANARY_SKU) {
+        await katanaFetch(`/products/${existingCanary.product_id}`, {
+          method: "DELETE",
+        });
+        await db
+          .update(sku_mappings)
+          .set({ katana_variant_id: null, updated_at: new Date() })
+          .where(eq(sku_mappings.global_sku, CANARY_SKU));
+        canaryVariantPreserved = false;
+      }
+    } catch (e) {
+      if (!(e instanceof KatanaApiError && e.status === 404)) {
+        console.warn("[cleanup] Canary deprovision warning:", (e as Error).message);
+      }
+    }
+  }
 
   // Post-cleanup verification: Katana open TEST DO NOT BUILD orders + QBO net impact
   let katanaOpenTestOrders = 0;
@@ -1804,6 +2001,8 @@ export async function cleanupCanaryManifest(opts: {
     deletedGhlOpps,
     trashedWooOrders,
     deletedHubRows,
+    resolvedDlqEventIds,
+    canaryVariantPreserved,
     contactsOrCustomersDeleted: 0,
     verification: {
       qboNetTestImpactUsd: Number(qboNetTestImpactUsd.toFixed(2)),
@@ -1830,6 +2029,7 @@ function parseArgs(argv: string[]) {
     simulateStages: args.has("--simulate-stages"),
     keepOpen: args.has("--keep-open"),
     cleanup: args.has("--cleanup"),
+    deprovisionCanary: args.has("--deprovision-canary"),
     runId: valueOf("--run-id"),
     manifestPath: valueOf("--manifest") ?? DEFAULT_MANIFEST_PATH,
   };
@@ -1846,7 +2046,7 @@ async function main() {
   ) {
     console.log(
       "Usage: npx dotenv -e .env.local -- tsx scripts/ops/option-a-canary-runner.ts " +
-        "[--provision] [--run-journey [--keep-open] [--full-write-through]] [--single-verify [--keep-open] [--full-write-through]] [--simulate-stages --run-id <id>] [--cleanup [--run-id <id>] [--manifest <path>]]",
+        "[--provision] [--run-journey [--keep-open] [--full-write-through]] [--single-verify [--keep-open] [--full-write-through]] [--simulate-stages --run-id <id>] [--cleanup [--run-id <id>] [--deprovision-canary] [--manifest <path>]]",
     );
     process.exit(1);
   }
@@ -1879,6 +2079,7 @@ async function main() {
       const res = await cleanupCanaryManifest({
         runId: flags.runId,
         manifestPath: flags.manifestPath,
+        deprovisionCanary: flags.deprovisionCanary,
       });
       console.log("\n=== CLEANUP RESULT ===");
       console.log(JSON.stringify(res, null, 2));

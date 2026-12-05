@@ -65,6 +65,8 @@ export type LiveOrderDetail = LiveOrderListItem & {
     isRepeatBuyer: boolean;
     swatchTags: string[];
     assignedToName: string | null;
+    checkoutPhoneDiffersFromCrm?: boolean;
+    crmPhoneMasked?: string | null;
   };
 };
 
@@ -348,6 +350,12 @@ export function projectLiveOrderDetail(row: LiveOrderMirrorRowLike): LiveOrderDe
       isRepeatBuyer: crm?.isRepeatBuyer === true,
       swatchTags: [...(crm?.swatchTags ?? [])],
       assignedToName: crm?.assignedToName?.trim() || null,
+      ...(crm?.checkoutPhoneDiffersFromCrm
+        ? {
+            checkoutPhoneDiffersFromCrm: true,
+            crmPhoneMasked: maskPhone(crm.crmPhone),
+          }
+        : {}),
     },
   };
 }

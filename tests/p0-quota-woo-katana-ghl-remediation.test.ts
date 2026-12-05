@@ -381,7 +381,7 @@ describe("Part 2 — Phoenix Factory Will Call street address & token-health gua
     expect(rates[0]?.meta.postalCode).toBe("85043");
     expect(String(rates[0]?.meta.address)).toContain("2628 E Adams St");
     expect(String(rates[0]?.meta.pickupNote)).toContain(
-      "We will notify you as soon as fabrication & inspection are complete to schedule pickup",
+      "We will notify you as soon as fabrication and inspection are complete to schedule pickup",
     );
   });
 

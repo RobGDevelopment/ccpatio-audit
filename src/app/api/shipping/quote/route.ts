@@ -21,12 +21,23 @@ import { NextResponse } from "next/server";
 import {
   authorizeShippingQuoteRequest,
   buildWooCheckoutQuote,
+  defaultLoadDims,
+  defaultResolveAliases,
   parseQuoteRequest,
 } from "@/server/shipping/woo-checkout-quote";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
+
+function isNoCacheFlag(raw: unknown): boolean {
+  if (raw === true || raw === 1) return true;
+  if (typeof raw === "string") {
+    const v = raw.trim().toLowerCase();
+    return v === "1" || v === "true";
+  }
+  return false;
+}
 
 export async function POST(request: Request) {
   const auth = await authorizeShippingQuoteRequest(request);
@@ -55,11 +66,27 @@ export async function POST(request: Request) {
     );
   }
 
+  const url = new URL(request.url);
+  const bodyNoCache =
+    json && typeof json === "object"
+      ? (json as Record<string, unknown>).nocache
+      : undefined;
+  const nocache =
+    isNoCacheFlag(url.searchParams.get("nocache")) || isNoCacheFlag(bodyNoCache);
+
   try {
-    const quote = await buildWooCheckoutQuote(parsed.data);
+    const quote = await buildWooCheckoutQuote(parsed.data, {
+      resolveAliases: defaultResolveAliases,
+      loadDims: defaultLoadDims,
+      nocache,
+    });
+    const cacheStatus = nocache ? "BYPASS" : quote.cacheHit ? "HIT" : "MISS";
     return NextResponse.json(quote, {
       status: 200,
-      headers: { "Cache-Control": "no-store" },
+      headers: {
+        "Cache-Control": "no-store",
+        "X-CCPatio-Quote-Cache": cacheStatus,
+      },
     });
   } catch (error) {
     console.error(
@@ -77,10 +104,14 @@ export async function POST(request: Request) {
       },
       loadDims: async () => new Map(),
       forceFallback: true,
+      nocache: true,
     });
     return NextResponse.json(quote, {
       status: 200,
-      headers: { "Cache-Control": "no-store" },
+      headers: {
+        "Cache-Control": "no-store",
+        "X-CCPatio-Quote-Cache": "BYPASS",
+      },
     });
   }
 }

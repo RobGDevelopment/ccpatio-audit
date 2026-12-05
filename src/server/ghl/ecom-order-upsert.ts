@@ -19,7 +19,7 @@ import {
   type EcomFulfillmentMode,
   type EcomLineSnapshot,
 } from "@/server/db/schema";
-import { ecommerceFinishBySku } from "@/server/ecommerce/ecommerce-32-finish-roster";
+import { resolveOrderFinishDisplayName } from "@/server/ecommerce/live-orders-cockpit";
 import {
   canMutateGhlEcom,
   getGhlEcomSyncMode,
@@ -206,6 +206,28 @@ export function buildEcomHubDeepLink(contactId: string): string {
   return `https://hub.ccpatio.com/embed/orders?contactId=${encodeURIComponent(id)}`;
 }
 
+export function detectCheckoutPhoneDiscrepancy(
+  crmPhone: string | null | undefined,
+  checkoutPhone: string | null | undefined,
+): boolean {
+  const crmNorm = normalizeGhlPhoneE164(crmPhone);
+  const checkoutNorm = normalizeGhlPhoneE164(checkoutPhone);
+  if (!crmNorm || !checkoutNorm) return false;
+  return crmNorm.replace(/\D/g, "") !== checkoutNorm.replace(/\D/g, "");
+}
+
+export function buildCheckoutPhoneDiscrepancyNote(input: {
+  wooOrderId: string | number;
+  checkoutPhone: string;
+  crmPhone: string;
+}): string {
+  return (
+    `Checkout Phone Notice (WOO-#${input.wooOrderId}): ` +
+    `Buyer entered callback phone ${input.checkoutPhone} at checkout, which differs from stored CRM phone ${input.crmPhone}. ` +
+    `Existing CRM Contact phone was preserved; use checkout callback number for order updates.`
+  );
+}
+
 export function buildCrmContextFromContact(input: {
   assignedTo?: string | null;
   assignedToName?: string | null;
@@ -216,9 +238,14 @@ export function buildCrmContextFromContact(input: {
   customerName?: string | null;
   customerEmail?: string | null;
   customerPhone?: string | null;
+  crmPhone?: string | null;
+  checkoutPhoneDiffersFromCrm?: boolean;
 }): EcomCrmContext {
   const tags = [...input.tags];
   const swatchTags = tags.filter(isSwatchOrSampleTag);
+  const phoneDiffers =
+    input.checkoutPhoneDiffersFromCrm === true ||
+    detectCheckoutPhoneDiscrepancy(input.crmPhone, input.customerPhone);
   return {
     assignedTo: input.assignedTo ?? null,
     assignedToName: input.assignedToName ?? null,
@@ -233,6 +260,12 @@ export function buildCrmContextFromContact(input: {
     customerName: input.customerName?.trim() || null,
     customerEmail: input.customerEmail?.trim().toLowerCase() || null,
     customerPhone: input.customerPhone?.trim() || null,
+    ...(phoneDiffers
+      ? {
+          crmPhone: normalizeGhlPhoneE164(input.crmPhone) ?? input.crmPhone?.trim() ?? null,
+          checkoutPhoneDiffersFromCrm: true,
+        }
+      : {}),
   };
 }
 
@@ -332,8 +365,7 @@ export function buildHumanLineSnapshot(order: WooOrderWebhook): EcomLineSnapshot
           finishes[slot] = null;
           continue;
         }
-        const def = ecommerceFinishBySku(sku);
-        finishes[slot] = def?.displayName ?? sku;
+        finishes[slot] = resolveOrderFinishDisplayName(sku);
       }
     }
     return {
@@ -793,6 +825,8 @@ export async function upsertWooPaidOrderToGhl(
   let tagsToAppend: string[] = [];
   let isRepeatBuyer = false;
   let quoteTagApplied = false;
+  let checkoutPhoneDiffersFromCrm = false;
+  let existingCrmPhone: string | null = null;
 
   const firstName = text(order.billing?.first_name);
   const lastName = text(order.billing?.last_name);
@@ -834,6 +868,11 @@ export async function upsertWooPaidOrderToGhl(
           name: blankPatch.name ?? contact!.name,
         };
       }
+      existingCrmPhone = normalizeGhlPhoneE164(contact!.phone) ?? contact!.phone;
+      checkoutPhoneDiffersFromCrm = detectCheckoutPhoneDiscrepancy(
+        contact!.phone,
+        phoneE164,
+      );
     }
 
     if (!contact) throw new Error("GHL contact resolution failed.");
@@ -890,6 +929,18 @@ export async function upsertWooPaidOrderToGhl(
       await createGhlContactNote(contact.id, noteBody, http);
     }
 
+    if (checkoutPhoneDiffersFromCrm && phoneE164 && existingCrmPhone) {
+      await createGhlContactNote(
+        contact.id,
+        buildCheckoutPhoneDiscrepancyNote({
+          wooOrderId,
+          checkoutPhone: phoneE164,
+          crmPhone: existingCrmPhone,
+        }),
+        http,
+      );
+    }
+
     // Never overwrite assignedTo: inherit showroom rep onto the ecom opp only.
     const assignedTo = contact.assignedTo;
     const upserted = await upsertGhlEcommerceOpportunity({
@@ -938,6 +989,8 @@ export async function upsertWooPaidOrderToGhl(
     customerName,
     customerEmail: email,
     customerPhone: phoneE164,
+    crmPhone: existingCrmPhone,
+    checkoutPhoneDiffersFromCrm,
   });
 
   const deepLink = contact ? buildEcomHubDeepLink(contact.id) : null;

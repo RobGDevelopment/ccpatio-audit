@@ -102,6 +102,10 @@ export type EcomCrmContext = {
   customerName?: string | null;
   customerEmail?: string | null;
   customerPhone?: string | null;
+  /** Stored GHL Contact phone when it differs from the Woo checkout billing phone. */
+  crmPhone?: string | null;
+  /** True when reusing a GHL Contact whose stored phone differs from the checkout callback phone. */
+  checkoutPhoneDiffersFromCrm?: boolean;
 };
 
 export type KatanaMoStatusInput = "NOT_STARTED" | "BLOCKED" | "IN_PROGRESS" | "DONE" | null;
