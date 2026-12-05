@@ -191,9 +191,11 @@ describe("Phase 2.1 — Hop 8 WOO-* Katana → GHL Reverse-Loop Closure (All 4 P
     expect(putGhl).not.toHaveBeenCalled();
   });
 
-  it("katana-order-status filters MOs by is_linked_to_sales_order=true and reconciles open WOO-* ecommerce_order_mirrors", () => {
+  it("katana-order-status delegates to listKatanaLinkedMoRecordsForSalesOrder (is_linked_to_sales_order=true) and reconciles open WOO-* ecommerce_order_mirrors", () => {
     const src = readSrc("src/inngest/katana-order-status.ts");
-    expect(src).toContain('query.set("is_linked_to_sales_order", "true")');
+    const katanaLib = readSrc("src/lib/katana.ts");
+    expect(src).toContain("listKatanaLinkedMoRecordsForSalesOrder");
+    expect(katanaLib).toContain('query.set("is_linked_to_sales_order", "true")');
     expect(src).toContain("ecommerce_order_mirrors");
     expect(src).toContain("ghl_stage_pushed");
     expect(src).toContain("${ecommerce_order_mirrors.ecommerce_stage} <> 'delivered'");

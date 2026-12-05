@@ -2758,6 +2758,36 @@ export async function listKatanaManufacturingOrderNodesForSalesOrder(
 }
 
 /**
+ * Raw manufacturing-order records linked to a specific Katana sales order.
+ * Uses `is_linked_to_sales_order=true` plus client-side `sales_order_id`
+ * matching so >500 unlinked shop-floor MOs never trigger a 422 overflow.
+ */
+export async function listKatanaLinkedMoRecordsForSalesOrder(
+  salesOrderId: number,
+): Promise<Array<Record<string, unknown>>> {
+  const matched: Array<Record<string, unknown>> = [];
+  for (let page = 1; page <= MO_LISTING_MAX_PAGES; page += 1) {
+    const query = new URLSearchParams();
+    query.set("is_linked_to_sales_order", "true");
+    query.set("sales_order_id", String(salesOrderId));
+    query.set("limit", String(MO_LISTING_PAGE_SIZE));
+    query.set("page", String(page));
+    const { data } = await katanaFetch<unknown>(`/manufacturing_orders?${query.toString()}`);
+    const records = parseKatanaListPayload(data);
+    for (const record of records) {
+      if (Number(record.sales_order_id) === salesOrderId) {
+        matched.push(record);
+      }
+    }
+    if (records.length < MO_LISTING_PAGE_SIZE) return matched;
+  }
+  throw new KatanaApiError(
+    `Sales order ${salesOrderId} has more than ${MO_LISTING_MAX_PAGES * MO_LISTING_PAGE_SIZE} manufacturing orders; the listing cannot be exhausted.`,
+    { status: 422 },
+  );
+}
+
+/**
  * Pick the PARENT manufacturing order for a sales-order row. With `create_subassemblies`,
  * child MOs can carry the same `sales_order_row_id`; a child's order_no is `{parent} / n`, so the
  * root is the matching node that is not nested under another matching node. If order numbers do

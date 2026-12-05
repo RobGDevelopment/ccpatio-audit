@@ -15,7 +15,11 @@ import { and, asc, eq, ne, sql } from "drizzle-orm";
 import { NonRetriableError } from "inngest";
 import { inngest } from "./client";
 import { assertKatanaDeferContext, runKatanaStep } from "./katana-step";
-import { KatanaApiError, katanaFetch } from "@/lib/katana";
+import {
+  KatanaApiError,
+  katanaFetch,
+  listKatanaLinkedMoRecordsForSalesOrder,
+} from "@/lib/katana";
 import { parseKatanaListPayload } from "@/lib/katana-mto";
 import { logStructured } from "@/lib/log/structured";
 import { getDb, type MiddlewareDb } from "@/server/db/client";
@@ -163,34 +167,10 @@ export async function listKatanaMoSnapshotsForSalesOrder(
   salesOrderId: number,
 ): Promise<KatanaMoSnapshot[]> {
   assertKatanaDeferContext("listKatanaMoSnapshotsForSalesOrder");
-  const snapshots: KatanaMoSnapshot[] = [];
-
-  for (let page = 1; page <= MO_LISTING_MAX_PAGES; page += 1) {
-    const query = new URLSearchParams();
-    query.set("is_linked_to_sales_order", "true");
-    query.set("sales_order_id", String(salesOrderId));
-    query.set("limit", String(MO_LISTING_PAGE_SIZE));
-    query.set("page", String(page));
-
-    const { data } = await katanaFetch<unknown>(
-      `/manufacturing_orders?${query.toString()}`,
-    );
-    const records = parseKatanaListPayload(data);
-    for (const record of records) {
-      const snap = readManufacturingOrderSnapshot(record);
-      if (snap.salesOrderId === salesOrderId) {
-        snapshots.push(snap);
-      }
-    }
-    if (records.length < MO_LISTING_PAGE_SIZE) {
-      return snapshots;
-    }
-  }
-
-  throw new KatanaApiError(
-    `Sales order ${salesOrderId} has more than ${MO_LISTING_MAX_PAGES * MO_LISTING_PAGE_SIZE} manufacturing orders; the listing cannot be exhausted.`,
-    { status: 422 },
-  );
+  const records = await listKatanaLinkedMoRecordsForSalesOrder(salesOrderId);
+  return records
+    .map((record) => readManufacturingOrderSnapshot(record))
+    .filter((snap) => snap.salesOrderId === salesOrderId);
 }
 
 type OrderStatusDb = Pick<MiddlewareDb, "select" | "update" | "execute">;
