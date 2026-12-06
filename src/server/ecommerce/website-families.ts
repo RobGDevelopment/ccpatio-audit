@@ -258,7 +258,78 @@ function familyKeyFor(row: WebsiteFamilySourceRow): string {
   const base = stripFacingWords(
     parsed.familyTitle || deriveCleanFamilyTitle(source) || stripFacingSuffix(row.globalSku),
   );
-  return base.toLowerCase().replace(/\s+/g, " ");
+  return base
+    .toLowerCase()
+    .replace(/\blay['’]d\b/g, "laylo")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/**
+ * R3 P1-1: Structural configuration discriminator for family copy alignment and
+ * sibling copy propagation. Keeps Woo parent variation grouping intact where
+ * appropriate, while preventing structural config variants (`4" Risers` vs
+ * `No Risers`, `With Arms` vs armless, `Backless` vs `With Back`) from
+ * cross-seeding or overwriting each other's copy.
+ */
+export function copyConfigurationSubKeyFor(input: {
+  globalSku: string;
+  productName?: string | null;
+  storefrontDisplayTitle?: string | null;
+}): string {
+  const sku = (input.globalSku ?? "").trim().toUpperCase();
+  const text = [
+    stripFinBrackets(input.productName),
+    stripFinBrackets(input.storefrontDisplayTitle),
+  ]
+    .filter(Boolean)
+    .join(" ");
+
+  const parts: string[] = [];
+
+  // 1. Risers vs No Risers (e.g. FIN-TJM-MIS-LAYLO-4R vs FIN-TJM-MIS-LAYLO-NR)
+  const riserSkuMatch = sku.match(/(?:^|-)(\d+)R(?:-|$)/);
+  const riserTextNumMatch = text.match(
+    /\b(?:w\/|with)\s*(\d+(?:\.\d+)?)\s*(?:"|'|in\.?)?\s*risers?\b/i,
+  );
+  if (
+    /(?:^|-)NR(?:-|$)/.test(sku) ||
+    /\b(?:w\/no|w\/o|without|no)\s+risers?\b/i.test(text)
+  ) {
+    parts.push("no-risers");
+  } else if (riserSkuMatch || riserTextNumMatch) {
+    const height = riserSkuMatch?.[1] ?? riserTextNumMatch?.[1] ?? "";
+    parts.push(height ? `risers-${height}` : "risers");
+  } else if (/\b(?:w\/|with)\s+risers?\b/i.test(text)) {
+    parts.push("risers");
+  }
+
+  // 2. With Arms vs Armless (e.g. Taylor Chair / Barstool 24X23 w/ARMS vs armless 19X23)
+  if (/\b(?:armless|(?:w\/no|w\/o|without|no)\s+arms?)\b/i.test(text)) {
+    parts.push("armless");
+  } else if (
+    /\b(?:w\/|with)\s*(?:[a-z]+\s+)*arms?\b/i.test(text) ||
+    /(?:^|-)WARMS?(?:-|$)/.test(sku)
+  ) {
+    parts.push("with-arms");
+  }
+
+  // 3. Backless / Half-Back vs With Back
+  if (
+    /\b(?:backless|(?:w\/no|w\/o|without|no)\s+back)\b/i.test(text) ||
+    /(?:^|-)(?:BACKLESS|BKL)(?:-|$)/.test(sku)
+  ) {
+    parts.push("backless");
+  } else if (
+    /\bhalf[- ]?back\b/i.test(text) ||
+    /(?:^|-)HALFBACK(?:-|$)/.test(sku)
+  ) {
+    parts.push("half-back");
+  } else if (/\b(?:w\/|with)\s*(?:full\s+)?back\b/i.test(text)) {
+    parts.push("with-back");
+  }
+
+  return parts.join("|");
 }
 
 /* ───────────────────────── child derivation ───────────────────────── */

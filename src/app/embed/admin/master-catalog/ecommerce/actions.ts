@@ -34,6 +34,7 @@ import {
 import { getPimSession, isEmbedPrincipal } from "@/lib/pim-audit";
 import {
   AdminPriceGuardError,
+  hasAddonPriceOverrideMutation,
   hasPriceValueChanged,
   requireAdminPriceEditAccess,
 } from "@/server/ecommerce/admin-price-guard";
@@ -305,29 +306,6 @@ export async function removeStorefrontAddonAction(input: {
       error: sanitizePortalActionError(error, "Failed to remove storefront add-on"),
     };
   }
-}
-
-function hasAddonPriceOverrideMutation(
-  before: AssignedAddonEntry[],
-  after: AssignedAddonEntry[],
-): boolean {
-  const beforeMap = new Map<string, number | null>();
-  for (const e of before) {
-    beforeMap.set(e.addonSku.trim().toUpperCase(), e.priceOverride ?? null);
-  }
-  const afterMap = new Map<string, number | null>();
-  for (const e of after) {
-    afterMap.set(e.addonSku.trim().toUpperCase(), e.priceOverride ?? null);
-  }
-  const allSkus = new Set([...beforeMap.keys(), ...afterMap.keys()]);
-  for (const sku of allSkus) {
-    const prev = beforeMap.get(sku) ?? null;
-    const next = afterMap.get(sku) ?? null;
-    if (hasPriceValueChanged(prev, next)) {
-      return true;
-    }
-  }
-  return false;
 }
 
 /** Assign (enable) or unassign (remove) an add-on on a single Hub product. */

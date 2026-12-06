@@ -92,6 +92,33 @@ export function hasPriceValueChanged(
   return normalizeMoneyForCompare(before) !== normalizeMoneyForCompare(after);
 }
 
+/**
+ * R3 P1-3 / NEW P1-6: Returns true if any add-on `priceOverride` is added,
+ * removed, or modified between `before` and `after` assignment lists.
+ */
+export function hasAddonPriceOverrideMutation(
+  before: ReadonlyArray<{ addonSku: string; priceOverride?: number | null }>,
+  after: ReadonlyArray<{ addonSku: string; priceOverride?: number | null }>,
+): boolean {
+  const beforeMap = new Map<string, number | null>();
+  for (const e of before) {
+    beforeMap.set(e.addonSku.trim().toUpperCase(), e.priceOverride ?? null);
+  }
+  const afterMap = new Map<string, number | null>();
+  for (const e of after) {
+    afterMap.set(e.addonSku.trim().toUpperCase(), e.priceOverride ?? null);
+  }
+  const allSkus = new Set([...beforeMap.keys(), ...afterMap.keys()]);
+  for (const sku of allSkus) {
+    const prev = beforeMap.get(sku) ?? null;
+    const next = afterMap.get(sku) ?? null;
+    if (hasPriceValueChanged(prev, next)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 async function resolveDbRoleForAuthenticatedUser(
   sessionEmail: string,
 ): Promise<string | null> {

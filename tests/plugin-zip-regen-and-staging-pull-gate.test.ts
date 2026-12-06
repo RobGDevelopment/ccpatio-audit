@@ -1,7 +1,7 @@
 /**
  * Phase A5 — plugin-zip-regen-and-staging-pull-gate
  *
- * Bump ccpatio-hub-shipping to v1.7.4 / buyer-options-ssot and prove the
+ * Bump ccpatio-hub-shipping to v1.7.5 / buyer-options-ssot and prove the
  * generated ZIP still carries every Track A1–A4 storefront contract.
  */
 import { inflateRawSync } from "node:zlib";
@@ -45,20 +45,20 @@ function extractPhpFromZip(zip: Buffer): string {
 }
 
 describe("Phase A5 — plugin-zip-regen-and-staging-pull-gate", () => {
-  it("bumps identifiable plugin metadata to v1.7.4 / buyer-options-ssot", () => {
-    expect(HUB_SHIPPING_PLUGIN_VERSION).toBe("1.7.4");
+  it("bumps identifiable plugin metadata to v1.7.5 / buyer-options-ssot", () => {
+    expect(HUB_SHIPPING_PLUGIN_VERSION).toBe("1.7.5");
     expect(HUB_SHIPPING_PLUGIN_BUILD).toBe("buyer-options-ssot");
-    expect(CCPATIO_HUB_SHIPPING_PHP).toContain("Version: 1.7.4");
+    expect(CCPATIO_HUB_SHIPPING_PHP).toContain("Version: 1.7.5");
     expect(CCPATIO_HUB_SHIPPING_PHP).toContain(
       "CC Patio Build: buyer-options-ssot",
     );
     expect(CCPATIO_HUB_SHIPPING_PHP).toContain(
-      "define( 'CCPATIO_HUB_SHIPPING_VERSION', '1.7.4' )",
+      "define( 'CCPATIO_HUB_SHIPPING_VERSION', '1.7.5' )",
     );
     expect(CCPATIO_HUB_SHIPPING_PHP).toContain(
       "define( 'CCPATIO_HUB_SHIPPING_BUILD', 'buyer-options-ssot' )",
     );
-    expect(CCPATIO_HUB_SHIPPING_README).toContain("Stable tag: 1.7.4");
+    expect(CCPATIO_HUB_SHIPPING_README).toContain("Stable tag: 1.7.5");
     expect(CCPATIO_HUB_SHIPPING_README).toContain("buyer-options-ssot");
     expect(CCPATIO_HUB_SHIPPING_README).toContain(
       "ccpatiodev2.primeview.com",
@@ -75,7 +75,7 @@ describe("Phase A5 — plugin-zip-regen-and-staging-pull-gate", () => {
     expect(hubShippingZipContainsPhp(zip)).toBe(true);
 
     const php = extractPhpFromZip(zip);
-    expect(php).toContain("Version: 1.7.4");
+    expect(php).toContain("Version: 1.7.5");
     expect(php).toContain("buyer-options-ssot");
     expect(php).toContain("https://hub.ccpatio.com");
     expect(php).toContain("staging-secret");

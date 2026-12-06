@@ -42,7 +42,10 @@ import {
   ecommerceFinishBySku,
   resolveEcommerceFinishSku,
 } from "@/server/ecommerce/ecommerce-32-finish-roster";
-import { websiteFamilyKeyFor } from "@/server/ecommerce/website-families";
+import {
+  copyConfigurationSubKeyFor,
+  websiteFamilyKeyFor,
+} from "@/server/ecommerce/website-families";
 import { familyCollectionScopeKey } from "@/server/ecommerce/woo-row-discrepancy";
 import bundledHarvestSnapshot from "@/server/ecommerce/snapshots/three-way-harvest.snapshot.json";
 
@@ -518,6 +521,50 @@ const STANDALONE_FRIENDLY_LABELS: Record<
   },
 };
 
+/**
+ * R3 P1-1: Canonical narrative quality gate for family copy alignment.
+ * Rejects ALL-CAPS ERP memos (e.g. `BRAVADA DAYBED 84" x 72" x 27" BH`),
+ * short title-echoes (`< 80` chars for `marketing_description`, `< 50` chars
+ * for `construction_details`), and copy embedding specific `WxD` SKU dimensions
+ * (`84" x 72"`, `72x34`, etc.) — even when the source row is operator-locked.
+ */
+export function isQualifiedCanonicalFamilyCopy(
+  field: "marketing_description" | "construction_details",
+  value: string | null | undefined,
+): boolean {
+  const text = String(value ?? "").trim();
+  if (!text) return false;
+  const minLen = field === "marketing_description" ? 80 : 50;
+  if (text.length < minLen) return false;
+
+  // Reject ALL-CAPS ERP memos (ignoring standalone dimension separator "x")
+  const alphaOnly = text.replace(/\b[x×]\b/gi, "").replace(/[^a-zA-Z]/g, "");
+  if (alphaOnly.length >= 6) {
+    const upperCount = (alphaOnly.match(/[A-Z]/g) ?? []).length;
+    if (upperCount / alphaOnly.length >= 0.85) {
+      return false;
+    }
+  }
+  if (text === text.toUpperCase() && /[A-Z]{3,}/.test(text)) {
+    return false;
+  }
+
+  // Reject specific WxD (or WxDxH) SKU dimension strings such as `84" x 72"` or `72" x 34" x 27"`
+  const dimMatches = text.matchAll(
+    /\b(\d+(?:\.\d+)?)\s*(?:"|''|in\.?|inch(?:es)?)?\s*(?:[wldh]\s*)?[x×]\s*(\d+(?:\.\d+)?)\s*(?:"|''|in\.?|inch(?:es)?)?(?:\s*[x×]\s*(\d+(?:\.\d+)?)\s*(?:"|''|in\.?|inch(?:es)?)?)?/gi,
+  );
+  for (const m of dimMatches) {
+    const a = Number(m[1]);
+    const b = Number(m[2]);
+    const hasThird = Boolean(m[3]);
+    if (hasThird || Math.max(a, b) >= 10) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
 export async function buildNeedsReviewBackfillSummary(): Promise<NeedsReviewBackfillSummary> {
   const db = getDb();
   const truth = loadCachedHarvestTruth();
@@ -612,6 +659,7 @@ export async function buildNeedsReviewBackfillSummary(): Promise<NeedsReviewBack
         warrantyTermMonths: finished_goods_catalog.warranty_term_months,
         warrantyCovers: finished_goods_catalog.warranty_covers,
         productOrigin: sku_mappings.product_origin,
+        skuAttributes: sku_mappings.attributes,
       })
       .from(ecommerce_listings)
       .leftJoin(
@@ -1019,10 +1067,16 @@ export async function buildNeedsReviewBackfillSummary(): Promise<NeedsReviewBack
       globalSku: sku,
       productName: row.productName,
       storefrontDisplayTitle: row.storefrontDisplayTitle,
+      attributes: (row.skuAttributes as Record<string, unknown> | null) ?? null,
     });
     const collScope = familyCollectionScopeKey({
       globalSku: sku,
       collectionLabel: row.collectionLabel,
+    });
+    const configSubKey = copyConfigurationSubKeyFor({
+      globalSku: sku,
+      productName: row.productName,
+      storefrontDisplayTitle: row.storefrontDisplayTitle,
     });
     familyAlignmentEntries.push({
       listingId: row.listingId,
@@ -1031,7 +1085,7 @@ export async function buildNeedsReviewBackfillSummary(): Promise<NeedsReviewBack
       needsFriendlyName: nameCheck.needsFriendlyName,
       heroImageUrl: resolvedHeroUrl,
       isThirdParty: warranty.isThirdParty,
-      familyGroupKey: `${famKey}::${collScope}`,
+      familyGroupKey: `${famKey}::${collScope}::${configSubKey}`,
       locked,
       currentDesc,
       currentConstruction,
@@ -1055,8 +1109,9 @@ export async function buildNeedsReviewBackfillSummary(): Promise<NeedsReviewBack
     }
   }
 
-  // NEW P1-4: Surface drifted multi-size family copy in Needs Review so a 1-click fill
-  // brings all unlocked siblings into 100% copy harmony (converging cleanly to 0 post-apply).
+  // NEW P1-4 + R3 P1-1: Surface drifted multi-size family copy in Needs Review so a 1-click fill
+  // brings all unlocked siblings (in the same structural config sub-key) into 100% copy harmony,
+  // while blocking ALL-CAPS ERP memos, short title-echoes, and WxD SKU dims from seeding.
   const byFamilyGroup = new Map<string, typeof familyAlignmentEntries>();
   for (const entry of familyAlignmentEntries) {
     if (!entry.familyGroupKey || entry.familyGroupKey.startsWith("::")) continue;
@@ -1066,7 +1121,7 @@ export async function buildNeedsReviewBackfillSummary(): Promise<NeedsReviewBack
   }
   const normalizeForFacingCompare = (text: string) =>
     text
-      .replace(/\b(?:left|right)[- ]?(?:side|hand)?(?:\s+facing)?\b/gi, "<FACING>")
+      .replace(/\b(?:left|right)[- ]?(?:side|hand)?(?:\s+arm)?(?:\s+facing)?\b/gi, "<FACING>")
       .replace(/\s+/g, " ")
       .trim();
 
@@ -1098,20 +1153,30 @@ export async function buildNeedsReviewBackfillSummary(): Promise<NeedsReviewBack
           locked: spec.lockKeys.some((k) => m.locked.has(k)),
         }))
         .filter((x) => x.val.length > 0);
-      if (nonEmpty.length < 2) continue;
+      if (nonEmpty.length === 0) continue;
 
-      const distinctNorm = new Set(nonEmpty.map((x) => normalizeForFacingCompare(x.val)));
-      if (distinctNorm.size <= 1) continue;
+      const distinctAcrossMembers = new Set(
+        members.map((m) => normalizeForFacingCompare(spec.getEffective(m)?.trim() ?? "")),
+      );
+      if (distinctAcrossMembers.size <= 1) continue;
 
-      // Pick canonical family copy: prefer operator-locked sibling (longest), else mode (tie-break longest)
-      const lockedCandidates = nonEmpty.filter((x) => x.locked);
+      // R3 P1-1: Never allow an ALL-CAPS ERP memo, short title-echo, or specific WxD SKU
+      // dimension string to win as the canonical family copy seed — even if operator-locked!
+      const qualified = nonEmpty.filter((x) =>
+        isQualifiedCanonicalFamilyCopy(spec.field, x.val),
+      );
+      if (qualified.length === 0) continue;
+
+      // Pick canonical family copy from qualified candidates only:
+      // prefer operator-locked qualified sibling (longest), else mode (tie-break longest)
+      const lockedCandidates = qualified.filter((x) => x.locked);
       let canonicalRaw: string;
       if (lockedCandidates.length > 0) {
         lockedCandidates.sort((a, b) => b.val.length - a.val.length);
         canonicalRaw = lockedCandidates[0]!.val;
       } else {
         const freq = new Map<string, { count: number; sample: string }>();
-        for (const cand of nonEmpty) {
+        for (const cand of qualified) {
           const normKey = normalizeForFacingCompare(cand.val);
           const prev = freq.get(normKey);
           if (prev) {

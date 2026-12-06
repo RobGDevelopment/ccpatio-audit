@@ -583,6 +583,10 @@ async function main() {
       if (row.marketing_description) {
         body.description = String(row.marketing_description);
       }
+      // R3 P2-4: Clear legacy buy-box blurbs identically across all 3 Woo sync paths when syncing copy.
+      if (body.name || body.description || seoDesc || materialsCare) {
+        body.short_description = "";
+      }
       const res = await wooFetch(`/products/${wooId}`, { method: "PUT", body });
       if (res.ok) pushed += 1;
     }

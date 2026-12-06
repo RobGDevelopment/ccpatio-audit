@@ -314,6 +314,7 @@ async function restoreListings(before: Record<string, unknown>): Promise<void> {
     for (const key of [
       "aluminum_msrp",
       "steel_msrp",
+      "sale_price",
       "storefront_display_title",
       "marketing_description",
       "construction_details",
@@ -323,11 +324,13 @@ async function restoreListings(before: Record<string, unknown>): Promise<void> {
       "model_3d_glb_url",
       "model_3d_usdz_url",
       "model_3d_poster_url",
+      "product_video_url",
       "assigned_addons",
       "gallery_image_urls",
       "slug",
       "product_url",
       "launch_phase",
+      "operator_locked_fields",
     ] as const) {
       if (key in row) patch[key] = row[key];
     }
@@ -689,9 +692,12 @@ export async function undoPortalAuditEntry(
       "model_3d_glb_url",
       "model_3d_usdz_url",
       "model_3d_poster_url",
+      "product_video_url",
       "aluminum_msrp",
+      "sale_price",
       "assigned_addons",
       "launch_phase",
+      "operator_locked_fields",
     ] as const;
     if (listingKeys.some((k) => k in before)) {
       normalized.listings = [

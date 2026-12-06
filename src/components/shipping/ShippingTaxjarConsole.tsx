@@ -371,7 +371,7 @@ export default function ShippingTaxjarConsole({
         </div>
         <ActionGuideTooltip
           stepBadge="Step 1"
-          what="Downloads the pre-configured CC Patio WordPress plugin (.zip v1.7.4 / buyer-options-ssot) with your Hub URL and shipping secret baked in."
+          what="Downloads the pre-configured CC Patio WordPress plugin (.zip v1.7.5 / buyer-options-ssot) with your Hub URL and shipping secret baked in."
           when="Before your first sync, or whenever CC Patio releases a new plugin version."
           expected="Your browser downloads ccpatio-hub-shipping.zip ready to upload in WP Admin → Plugins → Add New."
         >
@@ -381,7 +381,7 @@ export default function ShippingTaxjarConsole({
             className="inline-flex items-center justify-center gap-2 rounded-lg bg-slate-900 px-4 py-2.5 text-sm font-semibold text-white hover:bg-slate-800"
           >
             <Download className="h-4 w-4" />
-            Download ccpatio-hub-shipping.zip (v1.7.4)
+            Download ccpatio-hub-shipping.zip (v1.7.5)
           </a>
         </ActionGuideTooltip>
       </div>
@@ -391,8 +391,8 @@ export default function ShippingTaxjarConsole({
         data-testid={`${testIdPrefix}-setup-steps`}
       >
         <li>
-          Upload &amp; activate <code className="text-slate-900">ccpatio-hub-shipping.zip (v1.7.4 / buyer-options-ssot)</code> on WooCommerce;
-          confirm Plugins shows Version <code className="text-slate-900">1.7.4</code>; then run{" "}
+          Upload &amp; activate <code className="text-slate-900">ccpatio-hub-shipping.zip (v1.7.5 / buyer-options-ssot)</code> on WooCommerce;
+          confirm Plugins shows Version <code className="text-slate-900">1.7.5</code>; then run{" "}
           <strong className="font-semibold text-slate-900">WP Admin → WooCommerce → CC Patio Hub Sync → Pull &amp; Sync</strong>{" "}
           (also attaches <code className="text-slate-900">CC Patio Hub Freight</code>, Add-Ons cart pricing, and 32 finishes).
         </li>
@@ -445,7 +445,7 @@ export default function ShippingTaxjarConsole({
           </span>
           <span className="rounded border border-slate-300 bg-white px-2 py-0.5 text-slate-800">
             Pickup:{" "}
-            <strong className="text-slate-900">Phoenix Factory Will Call only (v1.7.4)</strong>
+            <strong className="text-slate-900">Phoenix Factory Will Call only (v1.7.5)</strong>
           </span>
         </div>
         <ul className="mt-3 space-y-1.5" data-testid={`${testIdPrefix}-method-list`}>
@@ -598,7 +598,7 @@ export default function ShippingTaxjarConsole({
           </h3>
           <p className="mt-1 text-[11px] text-slate-700">
             Pull 3D (.glb) Models from WooCommerce after PrimeView wires .glb on staging, and bring
-            existing product photos into Hub SSOT. Only fills empty unlocked Hub fields — never
+            existing product photos into Hub Catalog. Only fills empty unlocked Hub fields — never
             overwrites locked or existing Hub media.
           </p>
           <div className="mt-3 flex flex-wrap items-center gap-2">
@@ -623,7 +623,7 @@ export default function ShippingTaxjarConsole({
               stepBadge="Step 5"
               what="Imports WooCommerce product photos and .glb/.usdz 3D links into empty, unlocked Hub fields."
               when="After Preview Harvest confirms the matched SKUs look right."
-              expected="Saves new media URLs into Hub SSOT while never overwriting locked or existing Hub photos/3D files."
+              expected="Saves new media URLs into Hub Catalog while never overwriting locked or existing Hub photos/3D files."
             >
               <button
                 type="button"

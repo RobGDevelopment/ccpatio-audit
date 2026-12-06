@@ -61,6 +61,7 @@ import { buildCompletenessSnapshot, scoreProduct, batchCompletenessSnapshots } f
 import { getPimSession, logPimAudit, isEmbedPrincipal, type PimSession } from "@/lib/pim-audit";
 import {
   AdminPriceGuardError,
+  hasAddonPriceOverrideMutation,
   hasPriceValueChanged,
   requireAdminPriceEditAccess,
 } from "@/server/ecommerce/admin-price-guard";
@@ -6412,7 +6413,19 @@ export async function savePortalProductDetail(input: {
           globalSku: ecommerce_listings.global_sku,
           productName: ecommerce_listings.product_name,
           storefrontDisplayTitle: ecommerce_listings.storefront_display_title,
+          collectionLabel: ecommerce_listings.collection_label,
           aluminumMsrp: ecommerce_listings.aluminum_msrp,
+          marketingDescription: ecommerce_listings.marketing_description,
+          constructionDetails: ecommerce_listings.construction_details,
+          subheaderText: ecommerce_listings.subheader_text,
+          seoTitle: ecommerce_listings.seo_title,
+          seoDescription: ecommerce_listings.seo_description,
+          slug: ecommerce_listings.slug,
+          galleryImageUrls: ecommerce_listings.gallery_image_urls,
+          model3dGlbUrl: ecommerce_listings.model_3d_glb_url,
+          model3dUsdzUrl: ecommerce_listings.model_3d_usdz_url,
+          model3dPosterUrl: ecommerce_listings.model_3d_poster_url,
+          productVideoUrl: ecommerce_listings.product_video_url,
           assignedAddons: ecommerce_listings.assigned_addons,
           version: ecommerce_listings.version,
           operatorLockedFields: ecommerce_listings.operator_locked_fields,
@@ -6425,23 +6438,35 @@ export async function savePortalProductDetail(input: {
         .limit(1);
       if (!row) return { ok: false, error: "Listing not found." };
 
-      const beforeListings: Array<{
-        id: string;
-        global_sku: string;
-        product_name: string;
-        storefront_display_title: string | null;
-        aluminum_msrp: string | null;
-        assigned_addons: AssignedAddonEntry[];
-      }> = [
-        {
-          id: row.id,
-          global_sku: row.globalSku,
-          product_name: row.productName,
-          storefront_display_title: row.storefrontDisplayTitle ?? null,
-          aluminum_msrp: row.aluminumMsrp ?? null,
-          assigned_addons: Array.isArray(row.assignedAddons) ? row.assignedAddons : [],
-        },
-      ];
+      const beforeListingsById = new Map<string, Record<string, unknown>>([
+        [
+          row.id,
+          {
+            id: row.id,
+            global_sku: row.globalSku,
+            product_name: row.productName,
+            storefront_display_title: row.storefrontDisplayTitle ?? null,
+            aluminum_msrp: row.aluminumMsrp ?? null,
+            marketing_description: row.marketingDescription ?? null,
+            construction_details: row.constructionDetails ?? null,
+            subheader_text: row.subheaderText ?? null,
+            seo_title: row.seoTitle ?? null,
+            seo_description: row.seoDescription ?? null,
+            slug: row.slug ?? null,
+            gallery_image_urls: Array.isArray(row.galleryImageUrls)
+              ? row.galleryImageUrls
+              : [],
+            model_3d_glb_url: row.model3dGlbUrl ?? null,
+            model_3d_usdz_url: row.model3dUsdzUrl ?? null,
+            model_3d_poster_url: row.model3dPosterUrl ?? null,
+            product_video_url: row.productVideoUrl ?? null,
+            assigned_addons: Array.isArray(row.assignedAddons) ? row.assignedAddons : [],
+            operator_locked_fields: Array.isArray(row.operatorLockedFields)
+              ? row.operatorLockedFields
+              : [],
+          },
+        ],
+      ]);
 
       const alu = safeInput.aluminumMsrp
         ? Number(String(safeInput.aluminumMsrp).replace(/[^0-9.-]+/g, ""))
@@ -6458,6 +6483,81 @@ export async function savePortalProductDetail(input: {
                 ? err.message
                 : "Forbidden: Only Hub Admin / SuperAdmin may edit product pricing.",
           };
+        }
+      }
+
+      // R3 P1-3: Lock assignedAddons[].priceOverride mutations on primary AND every target
+      // family sibling (when applyFamilyAddons is true) BEFORE any database write executes.
+      if (safeInput.assignedAddons !== undefined) {
+        const beforePrimaryAddons = normalizeAssignedAddonEntries(
+          Array.isArray(row.assignedAddons)
+            ? (row.assignedAddons as AssignedAddonEntry[])
+            : [],
+        );
+        const nextNormalizedAddons = normalizeAssignedAddonEntries(
+          safeInput.assignedAddons,
+        );
+        let anyAddonPriceOverrideMutation = hasAddonPriceOverrideMutation(
+          beforePrimaryAddons,
+          nextNormalizedAddons,
+        );
+        if (!anyAddonPriceOverrideMutation && safeInput.applyFamilyAddons) {
+          const targetFamilyKey = websiteFamilyKeyFor({
+            globalSku: row.globalSku,
+            productName: row.productName,
+            storefrontDisplayTitle: null,
+            attributes: (row.attributes as Record<string, unknown> | null) ?? null,
+          });
+          const siblingAddonRows = await db
+            .select({
+              id: ecommerce_listings.id,
+              globalSku: ecommerce_listings.global_sku,
+              productName: ecommerce_listings.product_name,
+              assignedAddons: ecommerce_listings.assigned_addons,
+              attributes: sku_mappings.attributes,
+            })
+            .from(ecommerce_listings)
+            .leftJoin(
+              sku_mappings,
+              eq(sku_mappings.global_sku, ecommerce_listings.global_sku),
+            )
+            .where(
+              and(
+                isNull(ecommerce_listings.archived_at),
+                sql`${ecommerce_listings.id} != ${safeInput.listingId}`,
+              ),
+            );
+          for (const sib of siblingAddonRows) {
+            const sibKey = websiteFamilyKeyFor({
+              globalSku: sib.globalSku,
+              productName: sib.productName,
+              storefrontDisplayTitle: null,
+              attributes: (sib.attributes as Record<string, unknown> | null) ?? null,
+            });
+            if (sibKey !== targetFamilyKey) continue;
+            const sibBeforeAddons = normalizeAssignedAddonEntries(
+              Array.isArray(sib.assignedAddons)
+                ? (sib.assignedAddons as AssignedAddonEntry[])
+                : [],
+            );
+            if (hasAddonPriceOverrideMutation(sibBeforeAddons, nextNormalizedAddons)) {
+              anyAddonPriceOverrideMutation = true;
+              break;
+            }
+          }
+        }
+        if (anyAddonPriceOverrideMutation) {
+          try {
+            await requireAdminPriceEditAccess(safeInput.embedToken);
+          } catch (err) {
+            return {
+              ok: false,
+              error:
+                err instanceof AdminPriceGuardError
+                  ? err.message
+                  : "Forbidden: Only Hub Admin / SuperAdmin may edit add-on price overrides.",
+            };
+          }
         }
       }
 
@@ -6546,13 +6646,21 @@ export async function savePortalProductDetail(input: {
       const { propagateSharedFamilyFieldsToSiblings } = await import(
         "@/server/ecommerce/woo-row-discrepancy"
       );
-      await propagateSharedFamilyFieldsToSiblings({
+      const siblingPropagation = await propagateSharedFamilyFieldsToSiblings({
         sourceListingId: safeInput.listingId,
         sourceGlobalSku: row.globalSku,
         sourceProductName: row.productName,
         sourceStorefrontDisplayTitle: safeInput.storefrontTitle.trim() || null,
+        sourceCollectionLabel: row.collectionLabel,
+        sourceAttributes: (row.attributes as Record<string, unknown> | null) ?? null,
         sharedFields: sharedFamilyPatch,
       });
+      // R3 P1-2: Capture exact pre-mutation snapshots for every sibling mutated by copy propagation.
+      for (const mutated of siblingPropagation.mutatedSiblings) {
+        if (!beforeListingsById.has(mutated.id)) {
+          beforeListingsById.set(mutated.id, mutated.beforeListing);
+        }
+      }
 
       const prev = (row.attributes as Record<string, unknown> | null) ?? {};
       const nextAttrs: Record<string, unknown> = {
@@ -6793,6 +6901,7 @@ export async function savePortalProductDetail(input: {
           globalSku: row.globalSku,
           productName: row.productName,
           storefrontDisplayTitle: null,
+          attributes: (row.attributes as Record<string, unknown> | null) ?? null,
         });
         const candidates = await db
           .select({
@@ -6801,9 +6910,26 @@ export async function savePortalProductDetail(input: {
             productName: ecommerce_listings.product_name,
             storefrontDisplayTitle: ecommerce_listings.storefront_display_title,
             aluminumMsrp: ecommerce_listings.aluminum_msrp,
+            marketingDescription: ecommerce_listings.marketing_description,
+            constructionDetails: ecommerce_listings.construction_details,
+            subheaderText: ecommerce_listings.subheader_text,
+            seoTitle: ecommerce_listings.seo_title,
+            seoDescription: ecommerce_listings.seo_description,
+            slug: ecommerce_listings.slug,
+            galleryImageUrls: ecommerce_listings.gallery_image_urls,
+            model3dGlbUrl: ecommerce_listings.model_3d_glb_url,
+            model3dUsdzUrl: ecommerce_listings.model_3d_usdz_url,
+            model3dPosterUrl: ecommerce_listings.model_3d_poster_url,
+            productVideoUrl: ecommerce_listings.product_video_url,
             assignedAddons: ecommerce_listings.assigned_addons,
+            operatorLockedFields: ecommerce_listings.operator_locked_fields,
+            attributes: sku_mappings.attributes,
           })
           .from(ecommerce_listings)
+          .leftJoin(
+            sku_mappings,
+            eq(sku_mappings.global_sku, ecommerce_listings.global_sku),
+          )
           .where(
             and(
               isNull(ecommerce_listings.archived_at),
@@ -6815,21 +6941,40 @@ export async function savePortalProductDetail(input: {
             globalSku: sib.globalSku,
             productName: sib.productName,
             storefrontDisplayTitle: null,
+            attributes: (sib.attributes as Record<string, unknown> | null) ?? null,
           });
           if (sibKey !== targetFamilyKey) continue;
-          beforeListings.push({
-            id: sib.id,
-            global_sku: sib.globalSku,
-            product_name: sib.productName,
-            storefront_display_title: sib.storefrontDisplayTitle ?? null,
-            aluminum_msrp: sib.aluminumMsrp ?? null,
-            assigned_addons: Array.isArray(sib.assignedAddons) ? sib.assignedAddons : [],
-          });
+          if (!beforeListingsById.has(sib.id)) {
+            beforeListingsById.set(sib.id, {
+              id: sib.id,
+              global_sku: sib.globalSku,
+              product_name: sib.productName,
+              storefront_display_title: sib.storefrontDisplayTitle ?? null,
+              aluminum_msrp: sib.aluminumMsrp ?? null,
+              marketing_description: sib.marketingDescription ?? null,
+              construction_details: sib.constructionDetails ?? null,
+              subheader_text: sib.subheaderText ?? null,
+              seo_title: sib.seoTitle ?? null,
+              seo_description: sib.seoDescription ?? null,
+              slug: sib.slug ?? null,
+              gallery_image_urls: Array.isArray(sib.galleryImageUrls)
+                ? sib.galleryImageUrls
+                : [],
+              model_3d_glb_url: sib.model3dGlbUrl ?? null,
+              model_3d_usdz_url: sib.model3dUsdzUrl ?? null,
+              model_3d_poster_url: sib.model3dPosterUrl ?? null,
+              product_video_url: sib.productVideoUrl ?? null,
+              assigned_addons: Array.isArray(sib.assignedAddons) ? sib.assignedAddons : [],
+              operator_locked_fields: Array.isArray(sib.operatorLockedFields)
+                ? sib.operatorLockedFields
+                : [],
+            });
+          }
           const sibPatch: Record<string, unknown> = { updated_at: new Date() };
           if (shouldSyncFamilyTitle) {
             sibPatch.storefront_display_title = safeInput.storefrontTitle.trim();
             sibPatch.operator_locked_fields = mergeLocked(
-              [],
+              Array.isArray(sib.operatorLockedFields) ? sib.operatorLockedFields : [],
               portalMerchandisingLockKeys({ title: true }),
             );
           }
@@ -6924,7 +7069,7 @@ export async function savePortalProductDetail(input: {
           entitySku: row.globalSku,
           summary: `Saved product detail for ${row.globalSku}`,
           beforeState: {
-            listings: beforeListings,
+            listings: Array.from(beforeListingsById.values()),
           },
           afterState: {
             storefront_display_title: safeInput.storefrontTitle.trim() || null,

@@ -865,7 +865,7 @@ export default function StagedMediaReplacePanel({
                 ))}
               </ul>
               <p className="mt-2 text-[11px] text-slate-600">
-                Are you sure? This writes Hub SSOT finish/swatch fields and revalidates studio
+                Are you sure? This writes Hub Catalog finish/swatch fields and revalidates studio
                 previews. Woo picks up cache-busted URLs without flipping ledger or mutation modes.
               </p>
             </section>

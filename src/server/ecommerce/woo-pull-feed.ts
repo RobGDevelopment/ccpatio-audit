@@ -38,7 +38,9 @@ import {
   ecommerce_customer_documents,
   ecommerce_listings,
   ecommerce_storefront_addons,
+  finished_goods_catalog,
 } from "@/server/db/schema";
+import { formatWarrantySummary } from "@/server/ecommerce/three-way-catalog-truth";
 import {
   applyTopAddonMigrationAssignments,
   formatAddonPriceLabel,
@@ -180,6 +182,11 @@ export type WooPullFeedFamily = {
   /** Optional Mia callout under the product title; empty string when unset. */
   subheaderText: string | null;
   _ccpatio_subheader_text: string;
+  /** R3 P2-1: Pull-sync WAF fallback parity for SEO, Materials & Care, and Warranty. */
+  seoTitle: string | null;
+  seoDescription: string | null;
+  materialsCare: string | null;
+  warrantySummary: string | null;
   customerDocuments: ResolvedCustomerDocument[];
   _ccpatio_documents_json: string;
   variations: WooPullFeedFamilyVariation[];
@@ -266,6 +273,11 @@ export type WooPullFeedBundle = {
     /** Optional Mia callout under the product title; null/empty when unset. */
     subheaderText?: string | null;
     _ccpatio_subheader_text: string;
+    /** R3 P2-1: Pull-sync WAF fallback parity for SEO, Materials & Care, and Warranty. */
+    seoTitle?: string | null;
+    seoDescription?: string | null;
+    materialsCare?: string | null;
+    warrantySummary?: string | null;
     additionalInformation: Record<string, string | number | null>;
     highResImageUrls: string[];
     overwrite_legacy_media: boolean;
@@ -380,7 +392,7 @@ export async function buildWooPullFeedBundle(
   }
 
   const db = getDb();
-  const [listings, addonRows, documentRows, documentLinks] = await Promise.all([
+  const [listings, addonRows, documentRows, documentLinks, fgWarrantyRows] = await Promise.all([
     db
       .select({
         id: ecommerce_listings.id,
@@ -399,6 +411,8 @@ export async function buildWooPullFeedBundle(
         galleryImageUrls: ecommerce_listings.gallery_image_urls,
         assignedAddons: ecommerce_listings.assigned_addons,
         marketingDescription: ecommerce_listings.marketing_description,
+        constructionDetails: ecommerce_listings.construction_details,
+        seoTitle: ecommerce_listings.seo_title,
         seoDescription: ecommerce_listings.seo_description,
         subheaderText: ecommerce_listings.subheader_text,
       })
@@ -414,7 +428,22 @@ export async function buildWooPullFeedBundle(
       .where(eq(ecommerce_customer_documents.is_published, true))
       .orderBy(asc(ecommerce_customer_documents.sort_order)),
     db.select().from(ecommerce_customer_document_products),
+    db
+      .select({
+        globalSku: finished_goods_catalog.global_sku,
+        warrantyTermMonths: finished_goods_catalog.warranty_term_months,
+        warrantyCovers: finished_goods_catalog.warranty_covers,
+      })
+      .from(finished_goods_catalog),
   ]);
+
+  const warrantyBySku = new Map<string, string | null>();
+  for (const fg of fgWarrantyRows) {
+    const summary = formatWarrantySummary(fg.warrantyTermMonths, fg.warrantyCovers);
+    if (summary) {
+      warrantyBySku.set(fg.globalSku.trim().toUpperCase(), summary);
+    }
+  }
 
   const skusByDocument = new Map<string, string[]>();
   for (const link of documentLinks) {
@@ -741,6 +770,31 @@ export async function buildWooPullFeedBundle(
       childMarketingDescriptions,
       seedProductDescription: seed?.description ?? null,
     });
+    const firstNonEmpty = (vals: Array<string | null | undefined>): string | null => {
+      for (const v of vals) {
+        const s = typeof v === "string" ? v.trim() : "";
+        if (s) return s;
+      }
+      return null;
+    };
+    const familySeoTitle = firstNonEmpty([
+      seedListing?.seoTitle,
+      ...card.children.map((ch) => listings.find((l) => l.globalSku === ch.globalSku)?.seoTitle),
+    ]);
+    const familySeoDescription = firstNonEmpty([
+      seedListing?.seoDescription,
+      ...card.children.map((ch) => listings.find((l) => l.globalSku === ch.globalSku)?.seoDescription),
+    ]);
+    const familyMaterialsCare = firstNonEmpty([
+      seedListing?.constructionDetails,
+      ...card.children.map(
+        (ch) => listings.find((l) => l.globalSku === ch.globalSku)?.constructionDetails,
+      ),
+    ]);
+    const familyWarrantySummary = firstNonEmpty([
+      warrantyBySku.get(anchorSku.toUpperCase()) ?? null,
+      ...card.children.map((ch) => warrantyBySku.get(ch.globalSku.toUpperCase()) ?? null),
+    ]);
     return {
       type: isVariable ? "variable" : "simple",
       familyKey: card.familyKey,
@@ -769,6 +823,10 @@ export async function buildWooPullFeedBundle(
       _ccpatio_addons_exclusive: WOO_ADDONS_EXCLUSIVE_META,
       subheaderText: familySubheader,
       _ccpatio_subheader_text: familySubheader ?? "",
+      seoTitle: familySeoTitle,
+      seoDescription: familySeoDescription,
+      materialsCare: familyMaterialsCare,
+      warrantySummary: familyWarrantySummary,
       customerDocuments: familyDocs,
       _ccpatio_documents_json: JSON.stringify(familyDocs),
       variations: axisScopedVariations,
@@ -860,6 +918,10 @@ export async function buildWooPullFeedBundle(
       description: listing?.marketingDescription?.trim() || p.description || null,
       subheaderText: skuSubheader,
       _ccpatio_subheader_text: skuSubheader ?? "",
+      seoTitle: listing?.seoTitle?.trim() || null,
+      seoDescription: listing?.seoDescription?.trim() || null,
+      materialsCare: listing?.constructionDetails?.trim() || null,
+      warrantySummary: warrantyBySku.get(p.globalSku.toUpperCase()) ?? null,
       additionalInformation: additionalInfo(p),
       highResImageUrls: gallery,
       overwrite_legacy_media: overwrite || p.overwriteLegacyMedia,

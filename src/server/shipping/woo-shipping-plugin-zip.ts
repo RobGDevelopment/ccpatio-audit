@@ -9,7 +9,7 @@ const PHP_PATH = `${PLUGIN_SLUG}/${PLUGIN_SLUG}.php`;
 const README_PATH = `${PLUGIN_SLUG}/README.txt`;
 
 /** Identifiable storefront plugin version — bump whenever checkout rate policy or Track A storefront contracts change. */
-export const HUB_SHIPPING_PLUGIN_VERSION = "1.7.4";
+export const HUB_SHIPPING_PLUGIN_VERSION = "1.7.5";
 /** Build stamp baked into PHP header so staging can prove the new ZIP is installed. */
 export const HUB_SHIPPING_PLUGIN_BUILD = "buyer-options-ssot";
 
@@ -142,7 +142,7 @@ export const CCPATIO_HUB_SHIPPING_PHP = `<?php
 /**
  * Plugin Name: CC Patio Hub Shipping
  * Description: Hub freight quotes (POST /api/shipping/quote) + WooCommerce → CC Patio Hub Sync (1-Click Pull) + local 1-Click Auto-Configure Store + APF canonical SKU guard + native Storefront Add-Ons cart pricing.
- * Version: 1.7.4
+ * Version: 1.7.5
  * Author: CC Patio
  * Requires at least: 5.8
  * Requires PHP: 7.4
@@ -156,7 +156,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 define( 'CCPATIO_HUB_SHIPPING_FILE', __FILE__ );
-define( 'CCPATIO_HUB_SHIPPING_VERSION', '1.7.4' );
+define( 'CCPATIO_HUB_SHIPPING_VERSION', '1.7.5' );
 define( 'CCPATIO_HUB_SHIPPING_BUILD', 'buyer-options-ssot' );
 define( 'CCPATIO_HUB_BAKED_HUB_URL', '${BAKE_HUB_URL}' );
 define( 'CCPATIO_HUB_BAKED_SHARED_SECRET', '${BAKE_SHARED_SECRET}' );
@@ -1899,8 +1899,72 @@ function ccpatio_hub_pull_sync_ajax() {
                         $product->update_meta_data( '_ccpatio_subheader_text', '' );
                 }
 
+                // v1.7.5 (R3 P2-1): Pull-Sync WAF fallback meta parity for Materials & Care, Warranty & SEO.
+                $materials_care   = ( isset( $family['materialsCare'] ) && is_string( $family['materialsCare'] ) ) ? trim( $family['materialsCare'] ) : '';
+                $warranty_summary = ( isset( $family['warrantySummary'] ) && is_string( $family['warrantySummary'] ) ) ? trim( $family['warrantySummary'] ) : '';
+                $seo_title        = ( isset( $family['seoTitle'] ) && is_string( $family['seoTitle'] ) ) ? trim( $family['seoTitle'] ) : '';
+                $seo_desc         = ( isset( $family['seoDescription'] ) && is_string( $family['seoDescription'] ) ) ? trim( $family['seoDescription'] ) : '';
+                if ( '' === $materials_care || '' === $warranty_summary || '' === $seo_title || '' === $seo_desc ) {
+                        $flat_meta_rows = ( isset( $json['flatSkus'] ) && is_array( $json['flatSkus'] ) ) ? $json['flatSkus'] : array();
+                        foreach ( $flat_meta_rows as $frow ) {
+                                if ( empty( $frow['globalSku'] ) || ! in_array( (string) $frow['globalSku'], $child_skus, true ) ) {
+                                        continue;
+                                }
+                                if ( '' === $materials_care && ! empty( $frow['materialsCare'] ) && is_string( $frow['materialsCare'] ) ) {
+                                        $materials_care = trim( $frow['materialsCare'] );
+                                }
+                                if ( '' === $warranty_summary && ! empty( $frow['warrantySummary'] ) && is_string( $frow['warrantySummary'] ) ) {
+                                        $warranty_summary = trim( $frow['warrantySummary'] );
+                                }
+                                if ( '' === $seo_title && ! empty( $frow['seoTitle'] ) && is_string( $frow['seoTitle'] ) ) {
+                                        $seo_title = trim( $frow['seoTitle'] );
+                                }
+                                if ( '' === $seo_desc && ! empty( $frow['seoDescription'] ) && is_string( $frow['seoDescription'] ) ) {
+                                        $seo_desc = trim( $frow['seoDescription'] );
+                                }
+                        }
+                }
+                $clean_materials_care   = '' !== $materials_care ? sanitize_textarea_field( wp_strip_all_tags( $materials_care ) ) : '';
+                $clean_warranty_summary = '' !== $warranty_summary ? sanitize_textarea_field( wp_strip_all_tags( $warranty_summary ) ) : '';
+                $clean_seo_title        = '' !== $seo_title ? sanitize_text_field( wp_strip_all_tags( $seo_title ) ) : '';
+                $clean_seo_desc         = '' !== $seo_desc ? sanitize_textarea_field( wp_strip_all_tags( $seo_desc ) ) : '';
+                if ( '' !== $clean_materials_care ) {
+                        $product->update_meta_data( '_ccpatio_materials_care', $clean_materials_care );
+                }
+                if ( '' !== $clean_warranty_summary ) {
+                        $product->update_meta_data( '_ccpatio_warranty', $clean_warranty_summary );
+                }
+                if ( '' !== $clean_seo_title ) {
+                        $product->update_meta_data( '_ccpatio_seo_title', $clean_seo_title );
+                        $product->update_meta_data( 'rank_math_title', $clean_seo_title );
+                        $product->update_meta_data( '_yoast_wpseo_title', $clean_seo_title );
+                }
+                if ( '' !== $clean_seo_desc ) {
+                        $product->update_meta_data( '_ccpatio_seo_description', $clean_seo_desc );
+                        $product->update_meta_data( 'rank_math_description', $clean_seo_desc );
+                        $product->update_meta_data( '_yoast_wpseo_metadesc', $clean_seo_desc );
+                }
+
                 $product->save();
                 $parent_id = $product->get_id();
+                if ( $parent_id > 0 ) {
+                        if ( '' !== $clean_materials_care ) {
+                                update_post_meta( $parent_id, '_ccpatio_materials_care', $clean_materials_care );
+                        }
+                        if ( '' !== $clean_warranty_summary ) {
+                                update_post_meta( $parent_id, '_ccpatio_warranty', $clean_warranty_summary );
+                        }
+                        if ( '' !== $clean_seo_title ) {
+                                update_post_meta( $parent_id, '_ccpatio_seo_title', $clean_seo_title );
+                                update_post_meta( $parent_id, 'rank_math_title', $clean_seo_title );
+                                update_post_meta( $parent_id, '_yoast_wpseo_title', $clean_seo_title );
+                        }
+                        if ( '' !== $clean_seo_desc ) {
+                                update_post_meta( $parent_id, '_ccpatio_seo_description', $clean_seo_desc );
+                                update_post_meta( $parent_id, 'rank_math_description', $clean_seo_desc );
+                                update_post_meta( $parent_id, '_yoast_wpseo_metadesc', $clean_seo_desc );
+                        }
+                }
                 foreach ( $term_attach as $tax_name => $term_slugs ) {
                         if ( $parent_id && taxonomy_exists( $tax_name ) && ! empty( $term_slugs ) ) {
                                 wp_set_object_terms( $parent_id, $term_slugs, $tax_name, false );
@@ -2934,6 +2998,16 @@ function ccpatio_hub_elementor_details_materials_warranty_bridge() {
         echo "      if (txt.indexOf('care') !== -1) { careEl = pdpDetails[i]; break; }\\n";
         echo "    }\\n";
         echo "    if (careEl && data.materialsHtml) {\\n";
+        echo "      var careChildren = Array.prototype.slice.call(careEl.children || []);\\n";
+        echo "      for (var ci = 0; ci < careChildren.length; ci++) {\\n";
+        echo "        var careChild = careChildren[ci];\\n";
+        echo "        var careTag = (careChild.tagName || '').toLowerCase();\\n";
+        echo "        if (careTag !== 'summary' && !careChild.classList.contains('ccpatio-hub-care-content')) {\\n";
+        echo "          careChild.setAttribute('hidden', 'hidden');\\n";
+        echo "          careChild.style.display = 'none';\\n";
+        echo "          careChild.setAttribute('data-ccpatio-replaced-care', '1');\\n";
+        echo "        }\\n";
+        echo "      }\\n";
         echo "      var careHost = careEl.querySelector('.ccpatio-hub-care-content');\\n";
         echo "      if (!careHost) {\\n";
         echo "        careHost = document.createElement('div');\\n";
@@ -2951,26 +3025,50 @@ function ccpatio_hub_elementor_details_materials_warranty_bridge() {
         echo "        return;\\n";
         echo "      }\\n";
         echo "    }\\n";
+        echo "    function buildClonedSummary(titleText) {\\n";
+        echo "      if (templateSummary) {\\n";
+        echo "        var cloned = templateSummary.cloneNode(true);\\n";
+        echo "        cloned.removeAttribute('id');\\n";
+        echo "        cloned.removeAttribute('data-accordion-index');\\n";
+        echo "        var titleNode = cloned.querySelector('.e-n-accordion-item-title-text') || cloned.querySelector('.e-n-accordion-item-title-header') || cloned.querySelector('h1, h2, h3, h4, h5, h6');\\n";
+        echo "        if (titleNode) {\\n";
+        echo "          titleNode.textContent = titleText;\\n";
+        echo "          return cloned;\\n";
+        echo "        }\\n";
+        echo "        var iconEl = cloned.querySelector('.e-n-accordion-item-title-icon');\\n";
+        echo "        cloned.textContent = '';\\n";
+        echo "        var titleSpan = document.createElement('span');\\n";
+        echo "        titleSpan.className = 'e-n-accordion-item-title-text';\\n";
+        echo "        titleSpan.textContent = titleText;\\n";
+        echo "        cloned.appendChild(titleSpan);\\n";
+        echo "        if (iconEl) { cloned.appendChild(iconEl); }\\n";
+        echo "        return cloned;\\n";
+        echo "      }\\n";
+        echo "      var plain = document.createElement('summary');\\n";
+        echo "      if (summaryClass) { plain.className = summaryClass; }\\n";
+        echo "      plain.textContent = titleText;\\n";
+        echo "      return plain;\\n";
+        echo "    }\\n";
         echo "    var acc = document.createElement('details');\\n";
         echo "    acc.className = (detailsClass ? detailsClass + ' ' : '') + 'ccpatio-hub-materials-warranty-accordion';\\n";
         echo "    acc.setAttribute('data-ccpatio-hub-accordion', '1');\\n";
-        echo "    var sumEl = document.createElement('summary');\\n";
-        echo "    if (summaryClass) { sumEl.className = summaryClass; }\\n";
         echo "    var bodyEl = document.createElement('div');\\n";
         echo "    bodyEl.className = 'ccpatio-hub-accordion-body';\\n";
+        echo "    var sumTitle = data.warrantyTitle;\\n";
         echo "    if (careEl && data.materialsHtml && data.warrantyHtml) {\\n";
-        echo "      sumEl.textContent = data.warrantyTitle;\\n";
+        echo "      sumTitle = data.warrantyTitle;\\n";
         echo "      bodyEl.innerHTML = data.warrantyHtml;\\n";
         echo "    } else if (data.materialsHtml && data.warrantyHtml) {\\n";
-        echo "      sumEl.textContent = data.combinedTitle;\\n";
+        echo "      sumTitle = data.combinedTitle;\\n";
         echo "      bodyEl.innerHTML = '<h4>' + data.careTitle + '</h4>' + data.materialsHtml + '<h4>' + data.warrantyTitle + '</h4>' + data.warrantyHtml;\\n";
         echo "    } else if (data.materialsHtml) {\\n";
-        echo "      sumEl.textContent = data.careTitle;\\n";
+        echo "      sumTitle = data.careTitle;\\n";
         echo "      bodyEl.innerHTML = data.materialsHtml;\\n";
         echo "    } else {\\n";
-        echo "      sumEl.textContent = data.warrantyTitle;\\n";
+        echo "      sumTitle = data.warrantyTitle;\\n";
         echo "      bodyEl.innerHTML = data.warrantyHtml;\\n";
         echo "    }\\n";
+        echo "    var sumEl = buildClonedSummary(sumTitle);\\n";
         echo "    acc.appendChild(sumEl);\\n";
         echo "    acc.appendChild(bodyEl);\\n";
         echo "    var anchor = careEl || templateDetails;\\n";
@@ -4359,7 +4457,7 @@ Contributors: ccpatio
 Requires at least: 5.8
 Tested up to: 6.7
 Requires PHP: 7.4
-Stable tag: 1.7.4
+Stable tag: 1.7.5
 License: Proprietary
 
 Bridges WooCommerce checkout shipping to Hub Middleware (https://hub.ccpatio.com/api/shipping/quote),
@@ -4368,11 +4466,11 @@ native Optional Add-Ons dynamic cart pricing, Track A buyer-option contracts (si
 exclusive upfront add-ons, conditional Dekton, interactive fabric color), and APF → canonical Katana
 SKU order-meta guard (_ccpatio_cushion_sku / _ccpatio_frame_sku / _ccpatio_tabletop_sku / _ccpatio_addons_selected_json).
 
-Build: buyer-options-ssot (v1.7.4) — FedEx LTL (50-state TaxJar governed) + Will Call Factory Phoenix $0 (85043 origin tax + street address); WAPF fabric auto-yield; toggleable custom-order terms (OFF by default); swatch cover CSS; dynamic selected-size & dimensions subheader under product H1 (ON by default); Elementor <details><summary> Materials/Warranty accordion bridge + guaranteed Rank Math SEO meta persistence on Woo REST v3 sync.
+Build: buyer-options-ssot (v1.7.5) — FedEx LTL (50-state TaxJar governed) + Will Call Factory Phoenix $0 (85043 origin tax + street address); WAPF fabric auto-yield; toggleable custom-order terms (OFF by default); swatch cover CSS; dynamic selected-size & dimensions subheader under product H1 (ON by default); Elementor <details><summary> Materials/Warranty accordion bridge (clean legacy Care replacement + cloned Elementor +/- icon) + guaranteed Rank Math/Yoast SEO & Care/Warranty meta persistence across both REST v3 and Pull & Sync WAF fallback.
 
 == Setup ==
-1. Upload and activate this plugin (v1.7.4 / build buyer-options-ssot) on your WooCommerce store.
-2. Confirm Plugins list shows Version 1.7.4 (and CC Patio Build: buyer-options-ssot in the plugin header).
+1. Upload and activate this plugin (v1.7.5 / build buyer-options-ssot) on your WooCommerce store.
+2. Confirm Plugins list shows Version 1.7.5 (and CC Patio Build: buyer-options-ssot in the plugin header).
 3. Activation auto-sets lbs/in/calc_taxes and attaches CC Patio Hub Freight to the US zone when possible.
 4. Authenticated Hub downloads pre-bake Hub URL + shared secret (still editable under WP Admin → WooCommerce → CC Patio Hub Sync AND the shipping method instance settings).
 5. Click "1-Click Auto-Configure Store Settings, Webhooks, Shipping Zone & TaxJar Flags".
@@ -4690,14 +4788,14 @@ export function hubShippingPhpHasV173DynamicSizeSubheader(
 }
 
 /**
- * v1.7.4 (NEW P1-1) Elementor <details><summary> Materials/Warranty bridge + Rank Math REST persistence contract.
+ * v1.7.4+ (NEW P1-1) Elementor <details><summary> Materials/Warranty bridge + Rank Math REST persistence contract.
  */
 export function hubShippingPhpHasV174ElementorAndRankMathBridge(
   php = CCPATIO_HUB_SHIPPING_PHP,
 ): boolean {
   return (
-    php.includes("Version: 1.7.4") &&
-    php.includes("define( 'CCPATIO_HUB_SHIPPING_VERSION', '1.7.4' )") &&
+    php.includes(`Version: ${HUB_SHIPPING_PLUGIN_VERSION}`) &&
+    php.includes(`define( 'CCPATIO_HUB_SHIPPING_VERSION', '${HUB_SHIPPING_PLUGIN_VERSION}' )`) &&
     php.includes("woocommerce_rest_insert_product_object") &&
     php.includes("ccpatio_hub_sync_rank_math_meta_on_rest_insert") &&
     php.includes("update_post_meta( $product_id, 'rank_math_title'") &&
@@ -4707,5 +4805,30 @@ export function hubShippingPhpHasV174ElementorAndRankMathBridge(
     php.includes("woocommerce_after_single_product_summary") &&
     php.includes("ccpatio_hub_register_materials_warranty_tab") &&
     hubShippingPhpHasV173DynamicSizeSubheader(php)
+  );
+}
+
+/**
+ * v1.7.5 (R3 P2-1 & R3 P2-2) Pull-Sync WAF fallback meta parity (Care/Warranty/Rank Math/Yoast)
+ * + Elementor <details> clean legacy Care replacement & cloned +/- title-icon summary.
+ */
+export function hubShippingPhpHasV175PullSyncAndElementorPolish(
+  php = CCPATIO_HUB_SHIPPING_PHP,
+): boolean {
+  return (
+    php.includes("Version: 1.7.5") &&
+    php.includes("define( 'CCPATIO_HUB_SHIPPING_VERSION', '1.7.5' )") &&
+    php.includes("update_meta_data( '_ccpatio_materials_care'") &&
+    php.includes("update_meta_data( '_ccpatio_warranty'") &&
+    php.includes("update_meta_data( '_ccpatio_seo_title'") &&
+    php.includes("update_meta_data( '_ccpatio_seo_description'") &&
+    php.includes("update_meta_data( 'rank_math_title'") &&
+    php.includes("update_meta_data( 'rank_math_description'") &&
+    php.includes("update_meta_data( '_yoast_wpseo_title'") &&
+    php.includes("update_meta_data( '_yoast_wpseo_metadesc'") &&
+    php.includes("data-ccpatio-replaced-care") &&
+    php.includes("templateSummary.cloneNode(true)") &&
+    php.includes("e-n-accordion-item-title-icon") &&
+    hubShippingPhpHasV174ElementorAndRankMathBridge(php)
   );
 }

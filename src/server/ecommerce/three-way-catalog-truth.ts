@@ -876,26 +876,56 @@ export function fixOrientationCopyForSku(
     return { changed: false, fixed: raw, expectedFacing: null };
   }
   // Ignore copy explicitly describing BOTH orientations ("left or right-side facing")
-  if (/\bleft[- ]?(?:side\s+)?(?:or|and|\/)\s*right[- ]?(?:side|facing|hand)\b/i.test(raw)) {
+  if (
+    /\bleft[- ]?(?:(?:side|hand)\s+)?(?:arm\s+)?(?:or|and|\/)\s*right[- ]?(?:side|facing|hand)(?:\s+arm)?\b/i.test(
+      raw,
+    )
+  ) {
     return { changed: false, fixed: raw, expectedFacing: isLs ? "left" : "right" };
   }
-  if (/\bright[- ]?(?:side\s+)?(?:or|and|\/)\s*left[- ]?(?:side|facing|hand)\b/i.test(raw)) {
+  if (
+    /\bright[- ]?(?:(?:side|hand)\s+)?(?:arm\s+)?(?:or|and|\/)\s*left[- ]?(?:side|facing|hand)(?:\s+arm)?\b/i.test(
+      raw,
+    )
+  ) {
     return { changed: false, fixed: raw, expectedFacing: isLs ? "left" : "right" };
   }
 
   let fixed = raw;
   if (isLs) {
     fixed = fixed
-      .replace(/\bright[- ]side\s+facing\b/gi, (m) => (m[0] === "R" ? "Left-side facing" : "left-side facing"))
-      .replace(/\bright[- ]facing\b/gi, (m) => (m[0] === "R" ? "Left-facing" : "left-facing"))
-      .replace(/\bright[- ]hand\s+facing\b/gi, (m) => (m[0] === "R" ? "Left-hand facing" : "left-hand facing"))
+      .replace(
+        /\bright([- ])side(\s+arm)?\s+facing\b/gi,
+        (m, sep: string, arm: string | undefined) =>
+          `${m[0] === "R" ? "Left" : "left"}${sep}side${arm ?? ""} facing`,
+      )
+      .replace(
+        /\bright([- ])facing\b/gi,
+        (m, sep: string) => `${m[0] === "R" ? "Left" : "left"}${sep}facing`,
+      )
+      .replace(
+        /\bright([- ])hand(\s+arm)?(\s+facing)?\b/gi,
+        (m, sep: string, arm: string | undefined, facing: string | undefined) =>
+          `${m[0] === "R" ? "Left" : "left"}${sep}hand${arm ?? ""}${facing ?? ""}`,
+      )
       .replace(/\(\s*right[- ]side\s*\)/gi, "(Left-Side)");
     return { changed: fixed !== raw, fixed, expectedFacing: "left" };
   }
   fixed = fixed
-    .replace(/\bleft[- ]side\s+facing\b/gi, (m) => (m[0] === "L" ? "Right-side facing" : "right-side facing"))
-    .replace(/\bleft[- ]facing\b/gi, (m) => (m[0] === "L" ? "Right-facing" : "right-facing"))
-    .replace(/\bleft[- ]hand\s+facing\b/gi, (m) => (m[0] === "L" ? "Right-hand facing" : "right-hand facing"))
+    .replace(
+      /\bleft([- ])side(\s+arm)?\s+facing\b/gi,
+      (m, sep: string, arm: string | undefined) =>
+        `${m[0] === "L" ? "Right" : "right"}${sep}side${arm ?? ""} facing`,
+    )
+    .replace(
+      /\bleft([- ])facing\b/gi,
+      (m, sep: string) => `${m[0] === "L" ? "Right" : "right"}${sep}facing`,
+    )
+    .replace(
+      /\bleft([- ])hand(\s+arm)?(\s+facing)?\b/gi,
+      (m, sep: string, arm: string | undefined, facing: string | undefined) =>
+        `${m[0] === "L" ? "Right" : "right"}${sep}hand${arm ?? ""}${facing ?? ""}`,
+    )
     .replace(/\(\s*left[- ]side\s*\)/gi, "(Right-Side)");
   return { changed: fixed !== raw, fixed, expectedFacing: "right" };
 }
