@@ -9,7 +9,7 @@ const PHP_PATH = `${PLUGIN_SLUG}/${PLUGIN_SLUG}.php`;
 const README_PATH = `${PLUGIN_SLUG}/README.txt`;
 
 /** Identifiable storefront plugin version — bump whenever checkout rate policy or Track A storefront contracts change. */
-export const HUB_SHIPPING_PLUGIN_VERSION = "1.7.1";
+export const HUB_SHIPPING_PLUGIN_VERSION = "1.7.2";
 /** Build stamp baked into PHP header so staging can prove the new ZIP is installed. */
 export const HUB_SHIPPING_PLUGIN_BUILD = "buyer-options-ssot";
 
@@ -142,7 +142,7 @@ export const CCPATIO_HUB_SHIPPING_PHP = `<?php
 /**
  * Plugin Name: CC Patio Hub Shipping
  * Description: Hub freight quotes (POST /api/shipping/quote) + WooCommerce → CC Patio Hub Sync (1-Click Pull) + local 1-Click Auto-Configure Store + APF canonical SKU guard + native Storefront Add-Ons cart pricing.
- * Version: 1.7.1
+ * Version: 1.7.2
  * Author: CC Patio
  * Requires at least: 5.8
  * Requires PHP: 7.4
@@ -156,7 +156,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 define( 'CCPATIO_HUB_SHIPPING_FILE', __FILE__ );
-define( 'CCPATIO_HUB_SHIPPING_VERSION', '1.7.1' );
+define( 'CCPATIO_HUB_SHIPPING_VERSION', '1.7.2' );
 define( 'CCPATIO_HUB_SHIPPING_BUILD', 'buyer-options-ssot' );
 define( 'CCPATIO_HUB_BAKED_HUB_URL', '${BAKE_HUB_URL}' );
 define( 'CCPATIO_HUB_BAKED_SHARED_SECRET', '${BAKE_SHARED_SECRET}' );
@@ -353,7 +353,7 @@ function ccpatio_hub_shipping_init() {
 
                 /**
                  * Never leave checkout with zero rates (P0-10).
-                 * Estimated LTL Freight $395 + $0 Phoenix Factory Will Call only (v1.7.1 / buyer-options-ssot).
+                 * Estimated LTL Freight $395 + $0 Phoenix Factory Will Call only (v1.7.2 / buyer-options-ssot).
                  * Scottsdale / Solana Beach showroom pickups are intentionally omitted.
                  */
                 private function add_emergency_checkout_rates() {
@@ -627,10 +627,12 @@ function ccpatio_hub_sync_defaults() {
                 $webhook_secret = CCPATIO_HUB_BAKED_WEBHOOK_SECRET;
         }
         return array(
-                'hub_url'        => $hub,
-                'shared_secret'  => $secret,
-                'pull_token'     => $token,
-                'webhook_secret' => $webhook_secret,
+                'hub_url'                   => $hub,
+                'shared_secret'             => $secret,
+                'pull_token'                => $token,
+                'webhook_secret'            => $webhook_secret,
+                // Lock #3 (v1.7.2): default OFF so PrimeView template checkbox is not duplicated.
+                'enable_custom_order_terms' => '0',
         );
 }
 
@@ -640,10 +642,11 @@ function ccpatio_hub_sync_render_page() {
         }
         $opts = wp_parse_args( get_option( 'ccpatio_hub_sync_settings', array() ), ccpatio_hub_sync_defaults() );
         if ( isset( $_POST['ccpatio_hub_sync_save'] ) && check_admin_referer( 'ccpatio_hub_sync_save' ) ) {
-                $opts['hub_url']        = isset( $_POST['hub_url'] ) ? esc_url_raw( wp_unslash( $_POST['hub_url'] ) ) : $opts['hub_url'];
-                $opts['shared_secret']  = isset( $_POST['shared_secret'] ) ? sanitize_text_field( wp_unslash( $_POST['shared_secret'] ) ) : '';
-                $opts['pull_token']     = isset( $_POST['pull_token'] ) ? sanitize_text_field( wp_unslash( $_POST['pull_token'] ) ) : ( isset( $opts['pull_token'] ) ? $opts['pull_token'] : '' );
-                $opts['webhook_secret'] = isset( $_POST['webhook_secret'] ) ? sanitize_text_field( wp_unslash( $_POST['webhook_secret'] ) ) : ( isset( $opts['webhook_secret'] ) ? $opts['webhook_secret'] : '' );
+                $opts['hub_url']                   = isset( $_POST['hub_url'] ) ? esc_url_raw( wp_unslash( $_POST['hub_url'] ) ) : $opts['hub_url'];
+                $opts['shared_secret']             = isset( $_POST['shared_secret'] ) ? sanitize_text_field( wp_unslash( $_POST['shared_secret'] ) ) : '';
+                $opts['pull_token']                = isset( $_POST['pull_token'] ) ? sanitize_text_field( wp_unslash( $_POST['pull_token'] ) ) : ( isset( $opts['pull_token'] ) ? $opts['pull_token'] : '' );
+                $opts['webhook_secret']            = isset( $_POST['webhook_secret'] ) ? sanitize_text_field( wp_unslash( $_POST['webhook_secret'] ) ) : ( isset( $opts['webhook_secret'] ) ? $opts['webhook_secret'] : '' );
+                $opts['enable_custom_order_terms'] = ! empty( $_POST['enable_custom_order_terms'] ) ? '1' : '0';
                 update_option( 'ccpatio_hub_sync_settings', $opts );
                 echo '<div class="notice notice-success"><p>' . esc_html__( 'Settings saved.', 'ccpatio-hub-shipping' ) . '</p></div>';
         }
@@ -669,6 +672,15 @@ function ccpatio_hub_sync_render_page() {
                                 <tr>
                                         <th><label for="webhook_secret"><?php echo esc_html__( 'Order webhook secret (optional — preserves existing if blank)', 'ccpatio-hub-shipping' ); ?></label></th>
                                         <td><input name="webhook_secret" id="webhook_secret" type="password" class="regular-text" value="<?php echo esc_attr( isset( $opts['webhook_secret'] ) ? $opts['webhook_secret'] : '' ); ?>" /></td>
+                                </tr>
+                                <tr>
+                                        <th><label for="enable_custom_order_terms"><?php echo esc_html__( 'Custom-Order Terms Checkout Checkbox', 'ccpatio-hub-shipping' ); ?></label></th>
+                                        <td>
+                                                <label>
+                                                        <input name="enable_custom_order_terms" id="enable_custom_order_terms" type="checkbox" value="1" <?php checked( '1', isset( $opts['enable_custom_order_terms'] ) ? (string) $opts['enable_custom_order_terms'] : '0' ); ?> />
+                                                        <?php echo esc_html__( 'Require non-refundable / 6–8 week custom-order acknowledgment at checkout (default OFF — leave OFF if theme checkout template already renders it).', 'ccpatio-hub-shipping' ); ?>
+                                                </label>
+                                        </td>
                                 </tr>
                         </table>
                         <p><button type="submit" name="ccpatio_hub_sync_save" class="button button-secondary"><?php echo esc_html__( 'Save settings', 'ccpatio-hub-shipping' ); ?></button></p>
@@ -3308,9 +3320,60 @@ function ccpatio_hub_fabric_options_for_product( $product_id ) {
 }
 
 /**
+ * v1.7.2: Detect whether the product already defines WAPF fabric/upholstery fields
+ * in _wapf_fieldgroup so the Hub interactive fabric picker and ATC validator
+ * auto-yield instead of rendering a duplicate 3rd required "Fabric *" field.
+ */
+function ccpatio_hub_product_has_wapf_fabric_fields( $product_id ) {
+        $group = get_post_meta( (int) $product_id, '_wapf_fieldgroup', true );
+        if ( is_string( $group ) && '' !== trim( $group ) ) {
+                $maybe = function_exists( 'maybe_unserialize' ) ? maybe_unserialize( $group ) : @unserialize( $group );
+                if ( is_array( $maybe ) ) {
+                        $group = $maybe;
+                } else {
+                        $decoded = json_decode( $group, true );
+                        if ( is_array( $decoded ) ) {
+                                $group = $decoded;
+                        }
+                }
+        }
+        if ( ! is_array( $group ) || empty( $group['fields'] ) || ! is_array( $group['fields'] ) ) {
+                return false;
+        }
+        foreach ( $group['fields'] as $field ) {
+                if ( ! is_array( $field ) ) {
+                        continue;
+                }
+                $label = isset( $field['label'] ) ? (string) $field['label'] : '';
+                if ( preg_match( '/\\b(fabric|fabrics|sunbrella|ultraleather|cushion|upholstery)\\b/i', $label ) ) {
+                        return true;
+                }
+                if ( ! empty( $field['options']['choices'] ) && is_array( $field['options']['choices'] ) ) {
+                        foreach ( $field['options']['choices'] as $choice ) {
+                                $clabel = is_array( $choice ) && isset( $choice['label'] ) ? (string) $choice['label'] : '';
+                                if ( preg_match( '/\\b(sunbrella|ultraleather|fabric)\\b/i', $clabel ) ) {
+                                        return true;
+                                }
+                        }
+                }
+        }
+        return false;
+}
+
+function ccpatio_hub_should_yield_hub_fabric_ui( $product_id ) {
+        $pid = (int) $product_id;
+        if ( function_exists( 'apply_filters' ) && apply_filters( 'ccpatio_force_hub_fabric_ui', false, $pid ) ) {
+                return false;
+        }
+        return ccpatio_hub_product_has_wapf_fabric_fields( $pid );
+}
+
+/**
  * Phase A4 storefront: interactive Sunbrella / Ultraleather color swatches.
  * Tier radios (Premium Sunbrella® / Ultraleather®) filter the visible family;
  * buyers must pick a color SKU (posted as ccpatio_fabric_sku).
+ * v1.7.2: Auto-yields whenever _wapf_fieldgroup already carries fabric fields
+ * (filterable via ccpatio_force_hub_fabric_ui).
  */
 function ccpatio_hub_interactive_fabric_storefront_ui() {
         global $product;
@@ -3318,6 +3381,9 @@ function ccpatio_hub_interactive_fabric_storefront_ui() {
                 return;
         }
         $product_id = (int) $product->get_id();
+        if ( ccpatio_hub_should_yield_hub_fabric_ui( $product_id ) ) {
+                return;
+        }
         $options = ccpatio_hub_fabric_options_for_product( $product_id );
         if ( empty( $options ) ) {
                 return;
@@ -3377,6 +3443,9 @@ function ccpatio_hub_coastal_frame_note_ui() {
 function ccpatio_hub_validate_interactive_fabric( $passed, $product_id, $quantity ) {
         unset( $quantity );
         if ( ! $passed ) {
+                return $passed;
+        }
+        if ( ccpatio_hub_should_yield_hub_fabric_ui( (int) $product_id ) ) {
                 return $passed;
         }
         $options = ccpatio_hub_fabric_options_for_product( (int) $product_id );
@@ -3728,6 +3797,113 @@ function ccpatio_hub_maybe_auto_3d_viewer() {
         }
         echo do_shortcode( '[ccpatio_3d_viewer]' );
 }
+
+/**
+ * v1.7.2 P0: Phoenix Factory Will Call (85043) origin-tax override.
+ * When the customer selects ccpatio_willcall_factory_phoenix, tax is governed by the
+ * Phoenix factory pickup dock (US / AZ / 85043 / Phoenix) even when billing is out-of-state
+ * (e.g. CA 92075).
+ */
+add_filter( 'woocommerce_customer_taxable_address', 'ccpatio_hub_willcall_origin_taxable_address', 20, 1 );
+function ccpatio_hub_willcall_origin_taxable_address( $address ) {
+        $chosen = array();
+        if ( function_exists( 'WC' ) && WC() && isset( WC()->session ) && is_object( WC()->session ) && method_exists( WC()->session, 'get' ) ) {
+                $sess_chosen = WC()->session->get( 'chosen_shipping_methods' );
+                if ( is_array( $sess_chosen ) ) {
+                        $chosen = array_merge( $chosen, $sess_chosen );
+                }
+        }
+        if ( ! empty( $_POST['shipping_method'] ) ) {
+                $posted = is_array( $_POST['shipping_method'] ) ? $_POST['shipping_method'] : array( $_POST['shipping_method'] );
+                foreach ( $posted as $m ) {
+                        $chosen[] = sanitize_text_field( wp_unslash( (string) $m ) );
+                }
+        }
+        foreach ( $chosen as $rate_id ) {
+                if ( is_string( $rate_id ) && false !== strpos( $rate_id, 'ccpatio_willcall_factory_phoenix' ) ) {
+                        return array( 'US', 'AZ', '85043', 'Phoenix' );
+                }
+        }
+        return $address;
+}
+
+/**
+ * v1.7.2 P0: Display explicit "$0.00" and factory dock street address
+ * ("2628 E Adams St, Phoenix, AZ 85043") on the checkout Will Call shipping label.
+ */
+add_filter( 'woocommerce_cart_shipping_method_full_label', 'ccpatio_hub_willcall_shipping_method_full_label', 20, 2 );
+function ccpatio_hub_willcall_shipping_method_full_label( $label, $method ) {
+        if ( ! is_object( $method ) || ! method_exists( $method, 'get_id' ) ) {
+                return $label;
+        }
+        $rate_id = (string) $method->get_id();
+        if ( false === strpos( $rate_id, 'ccpatio_willcall_factory_phoenix' ) ) {
+                return $label;
+        }
+        $out = (string) $label;
+        if ( false === strpos( $out, '0.00' ) ) {
+                $zero = function_exists( 'wc_price' ) ? wc_price( 0 ) : '$0.00';
+                $out .= ': ' . $zero;
+        }
+        if ( false === strpos( $out, '2628 E Adams St' ) ) {
+                $out .= ' <span class="ccpatio-willcall-address" style="display:block;font-size:0.85em;opacity:0.85;">2628 E Adams St, Phoenix, AZ 85043</span>';
+        }
+        return $out;
+}
+
+/**
+ * v1.7.2 P1 (Lock #3): Toggleable Custom-Order Terms checkout checkbox.
+ * Defaulted strictly to OFF ('0') in CC Patio Hub Sync settings so it never renders a
+ * duplicate checkbox alongside PrimeView's checkout template (Punch List Item 4B).
+ */
+function ccpatio_hub_custom_order_terms_enabled() {
+        $opts    = wp_parse_args( get_option( 'ccpatio_hub_sync_settings', array() ), ccpatio_hub_sync_defaults() );
+        $raw     = isset( $opts['enable_custom_order_terms'] ) ? $opts['enable_custom_order_terms'] : '0';
+        $enabled = ( '1' === (string) $raw || true === $raw || 1 === $raw );
+        if ( function_exists( 'apply_filters' ) ) {
+                $enabled = (bool) apply_filters( 'ccpatio_enable_custom_order_terms', $enabled );
+        }
+        return $enabled;
+}
+
+add_action( 'woocommerce_review_order_before_submit', 'ccpatio_hub_render_custom_order_terms_checkbox', 15 );
+function ccpatio_hub_render_custom_order_terms_checkbox() {
+        if ( ! ccpatio_hub_custom_order_terms_enabled() ) {
+                return;
+        }
+        echo '<p class="form-row validate-required ccpatio-custom-order-terms" style="margin:0.75rem 0;">';
+        echo '<label class="woocommerce-form__label woocommerce-form__label-for-checkbox checkbox">';
+        echo '<input type="checkbox" class="woocommerce-form__input woocommerce-form__input-checkbox input-checkbox" name="ccpatio_custom_order_terms" id="ccpatio_custom_order_terms" value="1" /> ';
+        echo '<span class="woocommerce-terms-and-conditions-checkbox-text">' . esc_html__( 'I understand that CC Patio furniture is custom built to order with a 6–8 week lead time and is non-refundable once production begins.', 'ccpatio-hub-shipping' ) . '</span> <span class="required">*</span>';
+        echo '</label>';
+        echo '</p>';
+}
+
+add_action( 'woocommerce_checkout_process', 'ccpatio_hub_validate_custom_order_terms_checkbox', 15 );
+function ccpatio_hub_validate_custom_order_terms_checkbox() {
+        if ( ! ccpatio_hub_custom_order_terms_enabled() ) {
+                return;
+        }
+        if ( empty( $_POST['ccpatio_custom_order_terms'] ) ) {
+                if ( function_exists( 'wc_add_notice' ) ) {
+                        wc_add_notice(
+                                __( 'Please acknowledge the custom-order non-refundable and 6–8 week lead-time terms before placing your order.', 'ccpatio-hub-shipping' ),
+                                'error'
+                        );
+                }
+        }
+}
+
+/**
+ * v1.7.2 UX: Scoped WAPF swatch image object-fit cover fallback (ON by default).
+ */
+add_action( 'wp_head', 'ccpatio_hub_wapf_swatch_cover_css', 98 );
+function ccpatio_hub_wapf_swatch_cover_css() {
+        if ( ! function_exists( 'is_product' ) || ! is_product() ) {
+                return;
+        }
+        echo '<style id="ccpatio-hub-wapf-swatch-cover">.wapf-swatch img { object-fit: cover; width: 100%; height: 100%; }</style>';
+}
 `;
 
 
@@ -3736,7 +3912,7 @@ Contributors: ccpatio
 Requires at least: 5.8
 Tested up to: 6.7
 Requires PHP: 7.4
-Stable tag: 1.7.1
+Stable tag: 1.7.2
 License: Proprietary
 
 Bridges WooCommerce checkout shipping to Hub Middleware (https://hub.ccpatio.com/api/shipping/quote),
@@ -3745,11 +3921,11 @@ native Optional Add-Ons dynamic cart pricing, Track A buyer-option contracts (si
 exclusive upfront add-ons, conditional Dekton, interactive fabric color), and APF → canonical Katana
 SKU order-meta guard (_ccpatio_cushion_sku / _ccpatio_frame_sku / _ccpatio_tabletop_sku / _ccpatio_addons_selected_json).
 
-Build: buyer-options-ssot (v1.7.1) — FedEx LTL + Will Call Factory Phoenix $0; Track A1–A4 storefront hooks.
+Build: buyer-options-ssot (v1.7.2) — FedEx LTL (50-state TaxJar governed) + Will Call Factory Phoenix $0 (85043 origin tax + street address); WAPF fabric auto-yield; toggleable custom-order terms (OFF by default); swatch cover CSS.
 
 == Setup ==
-1. Upload and activate this plugin (v1.7.1 / build buyer-options-ssot) on your WooCommerce store.
-2. Confirm Plugins list shows Version 1.7.1 (and CC Patio Build: buyer-options-ssot in the plugin header).
+1. Upload and activate this plugin (v1.7.2 / build buyer-options-ssot) on your WooCommerce store.
+2. Confirm Plugins list shows Version 1.7.2 (and CC Patio Build: buyer-options-ssot in the plugin header).
 3. Activation auto-sets lbs/in/calc_taxes and attaches CC Patio Hub Freight to the US zone when possible.
 4. Authenticated Hub downloads pre-bake Hub URL + shared secret (still editable under WP Admin → WooCommerce → CC Patio Hub Sync AND the shipping method instance settings).
 5. Click "1-Click Auto-Configure Store Settings, Webhooks, Shipping Zone & TaxJar Flags".
@@ -4011,5 +4187,32 @@ export function hubShippingPhpHasTrackABuyerOptionsContracts(
     hubShippingPhpHasInteractiveFabricGuard(php) &&
     // Shipping policy retained
     hubShippingPhpHasWillCallPhoenixOnlyEmergency(php)
+  );
+}
+
+/**
+ * v1.7.2 post-audit checkout, tax & UX safeguards:
+ *  - Phoenix Will Call (85043) origin-tax override
+ *  - Duplicate Hub Fabric * auto-yield when `_wapf_fieldgroup` already has fabric fields
+ *  - Will Call $0.00 + 2628 E Adams St, Phoenix, AZ 85043 checkout label
+ *  - Toggleable custom-order terms checkbox defaulted OFF ('0')
+ *  - Scoped `.wapf-swatch img { object-fit: cover; width: 100%; height: 100%; }` CSS fallback
+ */
+export function hubShippingPhpHasV172CheckoutAndUxSafeguards(
+  php = CCPATIO_HUB_SHIPPING_PHP,
+): boolean {
+  return (
+    php.includes("Version: 1.7.2") &&
+    php.includes("woocommerce_customer_taxable_address") &&
+    php.includes("ccpatio_hub_willcall_origin_taxable_address") &&
+    php.includes("array( 'US', 'AZ', '85043', 'Phoenix' )") &&
+    php.includes("function ccpatio_hub_product_has_wapf_fabric_fields") &&
+    php.includes("ccpatio_force_hub_fabric_ui") &&
+    php.includes("woocommerce_cart_shipping_method_full_label") &&
+    php.includes("2628 E Adams St, Phoenix, AZ 85043") &&
+    php.includes("'enable_custom_order_terms' => '0'") &&
+    php.includes("woocommerce_review_order_before_submit") &&
+    php.includes("woocommerce_checkout_process") &&
+    php.includes(".wapf-swatch img { object-fit: cover; width: 100%; height: 100%; }")
   );
 }

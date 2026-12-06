@@ -19,9 +19,17 @@ export type WooQuarantineStatus =
 
 export type QuarantineUpsertResult = "inserted" | "changed" | "unchanged";
 
+function isPgUniqueViolation(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  const rec = error as { code?: unknown; cause?: { code?: unknown } };
+  return rec.code === "23505" || rec.cause?.code === "23505";
+}
+
 /**
  * One open row per (order, status) across redeliveries. The payload is always refreshed.
  * `changed` means the issue set differs from what was last stored (alert-worthy for edits).
+ * Concurrent webhook races hitting `quarantined_orders_active_source_ext_uidx` (23505)
+ * cleanly retry the select+update path instead of failing the delivery.
  */
 export async function quarantineOnce(input: {
   externalId: string;
@@ -30,19 +38,22 @@ export async function quarantineOnce(input: {
   status: "pending_review" | "post_payment_edit";
 }): Promise<QuarantineUpsertResult> {
   const db = getDb();
-  const [existing] = await db
-    .select({ id: quarantined_orders.id, issues: quarantined_orders.issues })
-    .from(quarantined_orders)
-    .where(
-      and(
-        eq(quarantined_orders.source, "woocommerce"),
-        eq(quarantined_orders.external_id, input.externalId),
-        eq(quarantined_orders.status, input.status),
-      ),
-    )
-    .limit(1);
 
-  if (existing) {
+  const updateExisting = async (): Promise<QuarantineUpsertResult | null> => {
+    const [existing] = await db
+      .select({ id: quarantined_orders.id, issues: quarantined_orders.issues })
+      .from(quarantined_orders)
+      .where(
+        and(
+          eq(quarantined_orders.source, "woocommerce"),
+          eq(quarantined_orders.external_id, input.externalId),
+          eq(quarantined_orders.status, input.status),
+        ),
+      )
+      .limit(1);
+
+    if (!existing) return null;
+
     const same = JSON.stringify(existing.issues) === JSON.stringify(input.issues);
     await db
       .update(quarantined_orders)
@@ -53,17 +64,27 @@ export async function quarantineOnce(input: {
       })
       .where(eq(quarantined_orders.id, existing.id));
     return same ? "unchanged" : "changed";
-  }
+  };
 
-  await db.insert(quarantined_orders).values({
-    source: "woocommerce",
-    external_id: input.externalId,
-    raw_payload: input.rawPayload as object,
-    issues: input.issues,
-    status: input.status,
-    updated_at: new Date(),
-  });
-  return "inserted";
+  const firstUpdate = await updateExisting();
+  if (firstUpdate) return firstUpdate;
+
+  try {
+    await db.insert(quarantined_orders).values({
+      source: "woocommerce",
+      external_id: input.externalId,
+      raw_payload: input.rawPayload as object,
+      issues: input.issues,
+      status: input.status,
+      updated_at: new Date(),
+    });
+    return "inserted";
+  } catch (error) {
+    if (!isPgUniqueViolation(error)) throw error;
+    const retryUpdate = await updateExisting();
+    if (retryUpdate) return retryUpdate;
+    throw error;
+  }
 }
 
 /**

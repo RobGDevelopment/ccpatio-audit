@@ -5,15 +5,17 @@
 
 export const KATANA_SO_STATUS_EVENT = "katana/sales_order.status_changed";
 export const KATANA_MO_DONE_EVENT = "katana/manufacturing_order.done";
+export const KATANA_MO_IN_PROGRESS_EVENT = "katana/manufacturing_order.in_progress";
 export const KATANA_VARIANT_HEAL_EVENT = "katana/variant.heal.requested";
 
 export type KatanaSoStatusEventData = {
   salesOrderId: number;
   action: string;
-  source: "webhook" | "mo_done";
+  source: "webhook" | "mo_done" | "mo_in_progress";
 };
 
 export type KatanaMoDoneEventData = { manufacturingOrderId: number };
+export type KatanaMoInProgressEventData = { manufacturingOrderId: number };
 
 export type KatanaVariantHealEventData = { variantId: number };
 
@@ -177,4 +179,23 @@ export function readManufacturingOrderDone(payload: unknown): ManufacturingOrder
     return { kind: "invalid", message: `${action} is missing a manufacturing order id` };
   }
   return { kind: "manufacturing_order_done", manufacturingOrderId };
+}
+
+export type ManufacturingOrderInProgressRead =
+  | { kind: "ignore" }
+  | { kind: "invalid"; message: string }
+  | { kind: "manufacturing_order_in_progress"; manufacturingOrderId: number };
+
+export function readManufacturingOrderInProgress(
+  payload: unknown,
+): ManufacturingOrderInProgressRead {
+  const root = asRecord(payload);
+  if (!root) return { kind: "invalid", message: "Body must be a JSON object" };
+  const action = normalizedAction(root, "manufacturing_order");
+  if (action !== "manufacturing_order.in_progress") return { kind: "ignore" };
+  const manufacturingOrderId = resourceId(root, "manufacturing_order");
+  if (!manufacturingOrderId) {
+    return { kind: "invalid", message: `${action} is missing a manufacturing order id` };
+  }
+  return { kind: "manufacturing_order_in_progress", manufacturingOrderId };
 }

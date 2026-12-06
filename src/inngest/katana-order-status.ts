@@ -48,6 +48,7 @@ import {
 } from "@/server/katana/order-status";
 import {
   KATANA_MO_DONE_EVENT,
+  KATANA_MO_IN_PROGRESS_EVENT,
   KATANA_SO_STATUS_EVENT,
   positiveInt,
 } from "@/server/katana/webhook-events";
@@ -64,6 +65,7 @@ export {
   GHL_ECOM_STAGE_PUSH_EVENT,
   GHL_FACTORY_STAGE_PUSH_EVENT,
   KATANA_MO_DONE_EVENT,
+  KATANA_MO_IN_PROGRESS_EVENT,
   KATANA_SO_STATUS_EVENT,
 };
 
@@ -267,16 +269,20 @@ export type MoDoneStepLike = {
 
 export async function runKatanaMoDone(
   input: {
-    event: { data?: Record<string, unknown> | null };
+    event: { name?: string; data?: Record<string, unknown> | null };
     step: MoDoneStepLike;
   },
   deps: { getDb?: () => OrderStatusDb } = {},
 ) {
   const resolveDb = deps.getDb ?? getDb;
+  const isInProgress =
+    input.event.name === KATANA_MO_IN_PROGRESS_EVENT ||
+    input.event.data?.action === "manufacturing_order.in_progress";
+  const eventLabel = isInProgress ? KATANA_MO_IN_PROGRESS_EVENT : KATANA_MO_DONE_EVENT;
   const manufacturingOrderId = positiveInt(input.event.data?.manufacturingOrderId);
   if (!manufacturingOrderId) {
     throw new NonRetriableError(
-      `${KATANA_MO_DONE_EVENT} requires a positive manufacturingOrderId`,
+      `${eventLabel} requires a positive manufacturingOrderId`,
     );
   }
 
@@ -284,7 +290,7 @@ export async function runKatanaMoDone(
     lookupHubSalesOrderForMo(resolveDb(), manufacturingOrderId),
   );
 
-  // §VII S-1.3: if the MO finished before the push persisted `katana_mo_ids` / `katana_sales_order_id`,
+  // §VII S-1.3: if the MO transitioned before the push persisted `katana_mo_ids` / `katana_sales_order_id`,
   // sleep once and re-check before dropping to the hourly reconcile cron.
   if (lookup.state !== "hit") {
     await input.step.sleep("await-hub-persist", "2m");
@@ -297,17 +303,22 @@ export async function runKatanaMoDone(
     return { ok: true as const, skipped: lookup.state };
   }
 
+  const transitionAction = isInProgress
+    ? "manufacturing_order.in_progress"
+    : "manufacturing_order.done";
+  const transitionSource = isInProgress ? "mo_in_progress" : "mo_done";
+
   await input.step.sendEvent("emit-so-status", {
     id: inngestEventId(
       "katana:so",
       lookup.salesOrderId,
-      `mo_done:${manufacturingOrderId}`,
+      `${transitionSource}:${manufacturingOrderId}`,
     ),
     name: KATANA_SO_STATUS_EVENT,
     data: {
       salesOrderId: lookup.salesOrderId,
-      action: "manufacturing_order.done",
-      source: "mo_done",
+      action: transitionAction,
+      source: transitionSource,
     },
   });
 
@@ -320,14 +331,17 @@ export async function runKatanaMoDone(
 export const katanaMoDone = inngest.createFunction(
   {
     id: "katana-mo-done",
-    name: "Katana MO Done -> resolve sales order",
-    triggers: [{ event: KATANA_MO_DONE_EVENT }],
-    idempotency: "event.data.manufacturingOrderId",
+    name: "Katana MO In Progress / Done -> resolve sales order",
+    triggers: [
+      { event: KATANA_MO_DONE_EVENT },
+      { event: KATANA_MO_IN_PROGRESS_EVENT },
+    ],
+    idempotency: 'event.name + ":" + event.data.manufacturingOrderId',
     retries: 3,
   },
   async ({ event, step }) =>
     runKatanaMoDone({
-      event: { data: event.data as Record<string, unknown> },
+      event: { name: event.name, data: event.data as Record<string, unknown> },
       step: step as unknown as MoDoneStepLike,
     }),
 );

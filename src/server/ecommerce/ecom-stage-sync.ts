@@ -40,6 +40,11 @@ import {
   getGhlEcomSyncMode,
   type GhlEcomSyncMode,
 } from "@/server/pipeline/ghl-ecom-sync-mode";
+import {
+  writeWooDispatchUpdate,
+  type WooDispatchWritebackInput,
+  type WooDispatchWritebackResult,
+} from "@/server/woocommerce/order-writeback";
 
 /** Event consumed by `push-ghl-ecom-stage` Inngest worker. */
 export { GHL_ECOM_STAGE_PUSH_EVENT };
@@ -188,6 +193,10 @@ export type EcomStageSyncDeps = {
     contactId: string,
     tags: readonly string[],
   ) => Promise<void>;
+  /** Optional injectable Woo dispatch writeback (defaults to best-effort `note_only`). */
+  writeWooDispatch?: (
+    input: WooDispatchWritebackInput,
+  ) => Promise<WooDispatchWritebackResult>;
 };
 
 export type EcomStageSyncResult = {
@@ -202,6 +211,7 @@ export type EcomStageSyncResult = {
   sla: EcomSlaDecision;
   needsAttentionTagged: boolean;
   moProgress: EcomMoProgressSnapshot | null;
+  wooWriteback?: WooDispatchWritebackResult | null;
 };
 
 async function defaultAppendTags(contactId: string, tags: readonly string[]): Promise<void> {
@@ -386,6 +396,29 @@ export async function syncEcommerceOrderStage(
 
   await persistEcommerceMirrorPatch(db, mirror.id, patch);
 
+  // Best-effort Woo dispatch note writeback when advancing into `dispatched`.
+  // Strictly try/catch so Woo errors NEVER block or fail GHL stage sync.
+  let wooWriteback: WooDispatchWritebackResult | null = null;
+  if (stagePlan.action === "advance" && stagePlan.toStage === "dispatched") {
+    const doWriteback = deps.writeWooDispatch ?? writeWooDispatchUpdate;
+    try {
+      wooWriteback = await doWriteback({
+        wooOrderId,
+        trackingOrBol: event.trackingOrBol ?? mirror.tracking_or_bol ?? null,
+        katanaSoId: event.katanaSoId ?? mirror.katana_so_id ?? null,
+        katanaMoIds: event.katanaMoIds ?? mirror.katana_mo_ids ?? null,
+        env,
+      });
+    } catch (wbErr) {
+      const msg = wbErr instanceof Error ? wbErr.message : String(wbErr);
+      logStructured("warn", "ecom-stage-sync-woo-writeback-caught", {
+        wooOrderId,
+        error: msg.slice(0, 200),
+      });
+      wooWriteback = { ok: false, mode: "note_only", error: msg };
+    }
+  }
+
   return {
     ok: true,
     mode,
@@ -398,6 +431,7 @@ export async function syncEcommerceOrderStage(
     sla,
     needsAttentionTagged,
     moProgress: moProgress ?? null,
+    ...(wooWriteback ? { wooWriteback } : {}),
   };
 }
 

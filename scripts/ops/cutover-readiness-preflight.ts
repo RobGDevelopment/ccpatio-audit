@@ -122,7 +122,7 @@ async function checkTaxJarViaStoreApi(): Promise<void> {
   }
 
   // Probe TaxJar via Woo Store API cart (non-destructive, zero order created)
-  // OR check Woo TaxJar settings + Woo Store API cart taxes for CA (92075, 92887) & AZ (85043, 85251).
+  // using a $1,000+ item so penny rounding never masks 8.05% vs 9.10% Scottsdale TPT.
   const probes = [
     { state: "AZ", zip: "85043", city: "Phoenix" },
     { state: "AZ", zip: "85251", city: "Scottsdale" },
@@ -130,26 +130,46 @@ async function checkTaxJarViaStoreApi(): Promise<void> {
     { state: "CA", zip: "92887", city: "Yorba Linda" },
   ];
 
+  type StoreProduct = {
+    id: number;
+    name?: string;
+    type: string;
+    is_purchasable: boolean;
+    prices?: { price?: string; currency_minor_unit?: number };
+    variations?: Array<{ id: number }>;
+  };
+
   try {
-    // Find one published purchasable product ID from Store API
-    const prodRes = await fetch(`${base}/wp-json/wc/store/v1/products?per_page=10`);
+    // Find a $1,000+ published purchasable product/variation from Store API (fall back to highest priced).
+    const prodRes = await fetch(`${base}/wp-json/wc/store/v1/products?per_page=100`);
     if (!prodRes.ok) {
       record("taxjar_nexus", "TaxJar CA + AZ Cart Tax", "WARN", `Store API products HTTP ${prodRes.status}`);
       return;
     }
-    const products = (await prodRes.json()) as Array<{ id: number; type: string; is_purchasable: boolean; variations?: Array<{ id: number }> }>;
-    let targetId: number | null = null;
+    const products = (await prodRes.json()) as StoreProduct[];
+
+    const priceDollarsOf = (p: StoreProduct): number => {
+      const minor = Number(p.prices?.currency_minor_unit ?? 2);
+      const raw = Number(p.prices?.price ?? "0");
+      return Number.isFinite(raw) ? raw / Math.pow(10, minor) : 0;
+    };
+
+    const candidates: Array<{ id: number; name: string; dollars: number }> = [];
     for (const p of products) {
-      if (p.type === "simple" && p.is_purchasable) {
-        targetId = p.id;
-        break;
-      }
-      if (p.type === "variable" && p.variations && p.variations.length > 0) {
-        targetId = p.variations[0]!.id;
-        break;
+      const dollars = priceDollarsOf(p);
+      if (p.type === "simple" && p.is_purchasable && dollars > 0) {
+        candidates.push({ id: p.id, name: p.name ?? `#${p.id}`, dollars });
+      } else if (p.type === "variable" && p.variations && p.variations.length > 0 && dollars > 0) {
+        candidates.push({ id: p.variations[0]!.id, name: p.name ?? `#${p.id}`, dollars });
       }
     }
-    if (!targetId) {
+    candidates.sort((a, b) => b.dollars - a.dollars);
+    const chosen =
+      candidates.find((c) => c.dollars >= 1000) ??
+      candidates[0] ??
+      null;
+
+    if (!chosen) {
       record("taxjar_nexus", "TaxJar CA + AZ Cart Tax", "WARN", "No purchasable product/variation returned by Store API");
       return;
     }
@@ -163,24 +183,53 @@ async function checkTaxJarViaStoreApi(): Promise<void> {
       return;
     }
 
-    const addRes = await fetch(`${base}/wp-json/wc/store/v1/cart/add-item`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "Cart-Token": cartToken,
-        ...(nonce ? { Nonce: nonce } : {}),
-      },
-      body: JSON.stringify({ id: targetId, quantity: 1 }),
-    });
-    if (addRes.headers.get("cart-token")) cartToken = addRes.headers.get("cart-token")!;
-    if (addRes.headers.get("nonce")) nonce = addRes.headers.get("nonce")!;
-    if (!addRes.ok) {
-      record("taxjar_nexus", "TaxJar CA + AZ Cart Tax", "WARN", `Cart add-item HTTP ${addRes.status}`);
+    // Try candidate list in descending price order so any WAPF-required product falls back cleanly to a $1,000+ addable SKU.
+    let addedCandidate: { id: number; name: string; dollars: number } | null = null;
+    const orderedCandidates = [
+      ...candidates.filter((c) => c.dollars >= 1000),
+      ...candidates.filter((c) => c.dollars < 1000),
+    ].slice(0, 15);
+
+    for (const cand of orderedCandidates) {
+      const addRes = await fetch(`${base}/wp-json/wc/store/v1/cart/add-item`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "Cart-Token": cartToken,
+          ...(nonce ? { Nonce: nonce } : {}),
+        },
+        body: JSON.stringify({ id: cand.id, quantity: 1 }),
+      });
+      if (addRes.headers.get("cart-token")) cartToken = addRes.headers.get("cart-token")!;
+      if (addRes.headers.get("nonce")) nonce = addRes.headers.get("nonce")!;
+      if (addRes.ok) {
+        addedCandidate = cand;
+        break;
+      }
+    }
+
+    if (!addedCandidate) {
+      record("taxjar_nexus", "TaxJar CA + AZ Cart Tax", "WARN", "Could not add any Store API product to cart");
       return;
     }
 
+    type StoreCartJson = {
+      totals?: {
+        total_items?: string;
+        total_shipping?: string;
+        total_tax?: string;
+        currency_minor_unit?: number;
+      };
+      shipping_rates?: Array<{
+        package_id: number;
+        shipping_rates?: Array<{ rate_id: string; name?: string; selected?: boolean }>;
+      }>;
+    };
+
     const summaries: string[] = [];
     let allPositive = true;
+    let lastCartJson: StoreCartJson | null = null;
+
     for (const p of probes) {
       const upd = await fetch(`${base}/wp-json/wc/store/v1/cart/update-customer`, {
         method: "POST",
@@ -207,10 +256,14 @@ async function checkTaxJarViaStoreApi(): Promise<void> {
         }),
       });
       if (upd.headers.get("cart-token")) cartToken = upd.headers.get("cart-token")!;
-      const cartJson = (await upd.json()) as { totals?: { total_tax?: string; currency_minor_unit?: number } };
+      const cartJson = (await upd.json()) as StoreCartJson;
+      lastCartJson = cartJson;
       const minor = Number(cartJson.totals?.currency_minor_unit ?? 2);
-      const taxDollars = Number(cartJson.totals?.total_tax ?? "0") / Math.pow(10, minor);
-      summaries.push(`${p.state} ${p.zip}=$${taxDollars.toFixed(2)}`);
+      const scale = Math.pow(10, minor);
+      const itemsDollars = Number(cartJson.totals?.total_items ?? "0") / scale;
+      const taxDollars = Number(cartJson.totals?.total_tax ?? "0") / scale;
+      const effPct = itemsDollars > 0 ? (taxDollars / itemsDollars) * 100 : 0;
+      summaries.push(`${p.state} ${p.zip}=$${taxDollars.toFixed(2)} (${effPct.toFixed(2)}%)`);
       if (!(taxDollars > 0)) allPositive = false;
     }
 
@@ -218,8 +271,84 @@ async function checkTaxJarViaStoreApi(): Promise<void> {
       "taxjar_nexus",
       "TaxJar CA + AZ Cart Tax",
       allPositive ? "PASS" : "FAIL",
-      summaries.join(" | "),
+      `item=#${addedCandidate.id}($${addedCandidate.dollars.toFixed(2)}) | ${summaries.join(" | ")}`,
     );
+
+    // 5th Store API Probe: Out-of-State Billing (CA 92075) + Phoenix Factory Will Call (85043) -> AZ origin pickup tax > $0.00
+    const updCa = await fetch(`${base}/wp-json/wc/store/v1/cart/update-customer`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "Cart-Token": cartToken,
+        ...(nonce ? { Nonce: nonce } : {}),
+      },
+      body: JSON.stringify({
+        billing_address: {
+          country: "US",
+          state: "CA",
+          postcode: "92075",
+          city: "Solana Beach",
+          address_1: "312 S Cedros Ave",
+        },
+        shipping_address: {
+          country: "US",
+          state: "CA",
+          postcode: "92075",
+          city: "Solana Beach",
+          address_1: "312 S Cedros Ave",
+        },
+      }),
+    });
+    if (updCa.headers.get("cart-token")) cartToken = updCa.headers.get("cart-token")!;
+    const caCart = (await updCa.json()) as StoreCartJson;
+    const pkgs = caCart.shipping_rates ?? lastCartJson?.shipping_rates ?? [];
+    let willCallPkgId: number | null = null;
+    let willCallRateId: string | null = null;
+    for (const pkg of pkgs) {
+      const hit = (pkg.shipping_rates ?? []).find((r) =>
+        String(r.rate_id ?? "").includes("ccpatio_willcall_factory_phoenix"),
+      );
+      if (hit) {
+        willCallPkgId = pkg.package_id;
+        willCallRateId = hit.rate_id;
+        break;
+      }
+    }
+
+    if (willCallRateId == null || willCallPkgId == null) {
+      record(
+        "taxjar_willcall_origin",
+        "TaxJar Out-of-State CA Billing + Phoenix Will Call Origin Tax",
+        "WARN",
+        "ccpatio_willcall_factory_phoenix rate not present in Store API shipping_rates",
+      );
+    } else {
+      const selRes = await fetch(`${base}/wp-json/wc/store/v1/cart/select-shipping-rate`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "Cart-Token": cartToken,
+          ...(nonce ? { Nonce: nonce } : {}),
+        },
+        body: JSON.stringify({
+          package_id: willCallPkgId,
+          rate_id: willCallRateId,
+        }),
+      });
+      if (selRes.headers.get("cart-token")) cartToken = selRes.headers.get("cart-token")!;
+      const wcCart = (await selRes.json()) as StoreCartJson;
+      const minor = Number(wcCart.totals?.currency_minor_unit ?? 2);
+      const scale = Math.pow(10, minor);
+      const itemsDollars = Number(wcCart.totals?.total_items ?? "0") / scale;
+      const taxDollars = Number(wcCart.totals?.total_tax ?? "0") / scale;
+      const effPct = itemsDollars > 0 ? (taxDollars / itemsDollars) * 100 : 0;
+      record(
+        "taxjar_willcall_origin",
+        "TaxJar Out-of-State CA Billing + Phoenix Will Call Origin Tax",
+        taxDollars > 0 ? "PASS" : "FAIL",
+        `billing=CA 92075 | rate=${willCallRateId} | tax=$${taxDollars.toFixed(2)} (${effPct.toFixed(2)}%)`,
+      );
+    }
   } catch (err) {
     record("taxjar_nexus", "TaxJar CA + AZ Cart Tax", "WARN", err instanceof Error ? err.message : String(err));
   }

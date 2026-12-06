@@ -75,6 +75,39 @@ export const ECOM_TAG = "E-Commerce" as const;
 export const REPEAT_BUYER_TAG = "Repeat Buyer" as const;
 export const ONLINE_CHECKOUT_TAG = "Online Checkout Completed" as const;
 
+/** Default custom-order fabrication lead time (6 weeks = 42 days). Override via ECOM_DEFAULT_LEAD_TIME_DAYS. */
+export const ECOM_DEFAULT_LEAD_TIME_DAYS = 42;
+
+export function resolveEcomDefaultLeadTimeDays(
+  env: Record<string, string | undefined> = process.env,
+): number {
+  const raw = Number((env.ECOM_DEFAULT_LEAD_TIME_DAYS ?? "").trim());
+  if (Number.isFinite(raw) && raw >= 1 && raw <= 365) {
+    return Math.floor(raw);
+  }
+  return ECOM_DEFAULT_LEAD_TIME_DAYS;
+}
+
+export function computeDefaultPromisedBy(
+  order: Pick<WooOrderWebhook, "date_paid" | "date_created">,
+  env: Record<string, string | undefined> = process.env,
+  now: () => Date = () => new Date(),
+): Date {
+  const leadDays = resolveEcomDefaultLeadTimeDays(env);
+  const candidates = [order.date_paid, order.date_created];
+  let base = now();
+  for (const raw of candidates) {
+    if (typeof raw === "string" && raw.trim()) {
+      const parsed = new Date(raw.trim());
+      if (!Number.isNaN(parsed.getTime())) {
+        base = parsed;
+        break;
+      }
+    }
+  }
+  return new Date(base.getTime() + leadDays * 24 * 60 * 60 * 1000);
+}
+
 export const FULFILLMENT_MODE_TAGS: Record<EcomFulfillmentMode, string> = {
   SCOTTSDALE_PICKUP: "Scottsdale Pickup",
   SOLANA_BEACH_PICKUP: "Solana Beach Pickup",
@@ -938,6 +971,8 @@ export async function upsertWooPaidOrderToGhl(
   });
   const noteBody = buildConvertedCheckoutNote({ wooOrderId, total: totalRaw });
   const envCfg = readEcomPipelineEnv(env);
+  const promisedBy = computeDefaultPromisedBy(order, env, now);
+  const promisedByIso = promisedBy.toISOString();
 
   let contact: GhlContactRecord | null = null;
   let contactAction: EcomUpsertResult["contactAction"] = "skipped";
@@ -1091,7 +1126,7 @@ export async function upsertWooPaidOrderToGhl(
       title: opportunityTitle,
       monetaryValue: Number.isFinite(monetaryValue) ? monetaryValue : 0,
       assignedTo,
-      promisedByIso: null,
+      promisedByIso,
       wooOrderId,
       http,
       env,
@@ -1144,7 +1179,7 @@ export async function upsertWooPaidOrderToGhl(
     ghl_contact_id: contact?.id ?? null,
     ghl_opportunity_id: opportunityId,
     ecommerce_stage: "order_paid",
-    promised_by: null,
+    promised_by: promisedBy,
     fulfillment_mode: fulfillmentMode,
     line_snapshot: lineSnapshot,
     crm_context: crmContext,

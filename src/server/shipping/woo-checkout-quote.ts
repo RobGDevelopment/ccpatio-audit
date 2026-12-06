@@ -6,7 +6,7 @@
  * zone/pallet fallback so checkout is never blocked.
  */
 import { createHash, createHmac, randomUUID, timingSafeEqual } from "node:crypto";
-import { inArray, or } from "drizzle-orm";
+import { and, eq, gt, inArray, or } from "drizzle-orm";
 import {
   FedExFreightError,
   describeFedExFreightFailure,
@@ -25,6 +25,7 @@ import {
   catalog_ship_profiles,
   ecommerce_listings,
   finished_goods_catalog,
+  freight_rate_cache,
   sku_aliases,
 } from "@/server/db/schema";
 import {
@@ -580,6 +581,98 @@ export type QuoteCatalogDeps = {
   useCache?: boolean;
   /** Optional isolated cache instance (defaults to module-scoped short-TTL cache). */
   cache?: ShippingQuoteCache;
+  /** Optional L2 shared Postgres quote cache adapter (defaults to `freight_rate_cache`, fail-open). */
+  l2Cache?: ShippingQuoteL2Cache | null;
+};
+
+export type ShippingQuoteL2Cache = {
+  get: (cacheKey: string, nowMs: number) => Promise<CachedFedExRate | null>;
+  set: (cacheKey: string, destZip: string, entry: CachedFedExRate) => Promise<void>;
+};
+
+export function buildFreightRateCacheHash(cacheKey: string): string {
+  return createHash("sha256").update(`woo-ltl-v1:${cacheKey}`).digest("hex");
+}
+
+function shouldUseDefaultPostgresQuoteCache(deps: QuoteCatalogDeps): boolean {
+  if (deps.cache !== undefined) return false;
+  if (deps.l2Cache === null) return false;
+  if (!process.env.POSTGRES_URL?.trim()) return false;
+  if (process.env.VITEST === "true" && process.env.RUN_DB_TESTS !== "1") return false;
+  return true;
+}
+
+const defaultPostgresQuoteL2Cache: ShippingQuoteL2Cache = {
+  async get(cacheKey, nowMs) {
+    try {
+      const db = getDb();
+      const inputHash = buildFreightRateCacheHash(cacheKey);
+      const [row] = await db
+        .select({
+          plan: freight_rate_cache.plan,
+          expires_at: freight_rate_cache.expires_at,
+        })
+        .from(freight_rate_cache)
+        .where(
+          and(
+            eq(freight_rate_cache.input_hash, inputHash),
+            gt(freight_rate_cache.expires_at, new Date(nowMs)),
+          ),
+        )
+        .limit(1);
+      if (!row || !row.plan || typeof row.plan !== "object") return null;
+      const plan = row.plan as Record<string, unknown>;
+      const cost = Number(plan.cost);
+      if (!Number.isFinite(cost) || cost <= 0) return null;
+      if (plan.rateSource !== "fedex_ltl_live") return null;
+      const expiresAtMs = row.expires_at instanceof Date ? row.expires_at.getTime() : Number(plan.expiresAtMs);
+      if (!Number.isFinite(expiresAtMs) || nowMs >= expiresAtMs) return null;
+      const daysRaw = plan.estimatedTransitDays;
+      const estimatedTransitDays =
+        typeof daysRaw === "number" && Number.isFinite(daysRaw) ? daysRaw : null;
+      const cachedAtMs =
+        typeof plan.cachedAtMs === "number" && Number.isFinite(plan.cachedAtMs)
+          ? plan.cachedAtMs
+          : nowMs;
+      return {
+        cost,
+        estimatedTransitDays,
+        rateSource: "fedex_ltl_live",
+        cachedAtMs,
+        expiresAtMs,
+      };
+    } catch {
+      // Fail-open: never block checkout if Postgres L2 cache read fails.
+      return null;
+    }
+  },
+  async set(cacheKey, destZip, entry) {
+    try {
+      const db = getDb();
+      const inputHash = buildFreightRateCacheHash(cacheKey);
+      const zip5 = normalizeDestinationZip(destZip).padEnd(5, "0").slice(0, 5);
+      await db
+        .insert(freight_rate_cache)
+        .values({
+          input_hash: inputHash,
+          dest_zip: zip5,
+          plan: entry,
+          error: null,
+          expires_at: new Date(entry.expiresAtMs),
+        })
+        .onConflictDoUpdate({
+          target: freight_rate_cache.input_hash,
+          set: {
+            dest_zip: zip5,
+            plan: entry,
+            error: null,
+            expires_at: new Date(entry.expiresAtMs),
+          },
+        });
+    } catch {
+      // Fail-open: never block checkout if Postgres L2 cache write fails.
+    }
+  },
 };
 
 export const QUOTE_CACHE_TTL_MS = QUOTE_TTL_MS;
@@ -1753,7 +1846,26 @@ export async function buildWooCheckoutQuote(
   let fedex: Awaited<ReturnType<typeof rateFedExOrFallback>>;
   let expiresAtMs = nowMs + QUOTE_TTL_MS;
 
-  const cachedRate = cacheKey ? cache.get(cacheKey, nowMs) : null;
+  const l2Cache: ShippingQuoteL2Cache | null =
+    deps.l2Cache !== undefined
+      ? deps.l2Cache
+      : shouldUseDefaultPostgresQuoteCache(deps)
+        ? defaultPostgresQuoteL2Cache
+        : null;
+
+  let cachedRate = cacheKey ? cache.get(cacheKey, nowMs) : null;
+  if (!cachedRate && cacheKey && l2Cache) {
+    try {
+      const l2Hit = await l2Cache.get(cacheKey, nowMs);
+      if (l2Hit && nowMs < l2Hit.expiresAtMs) {
+        cachedRate = l2Hit;
+        cache.set(cacheKey, l2Hit);
+      }
+    } catch {
+      // Fail-open on L2 read error.
+    }
+  }
+
   if (cachedRate) {
     cacheHit = true;
     expiresAtMs = cachedRate.expiresAtMs;
@@ -1774,13 +1886,21 @@ export async function buildWooCheckoutQuote(
       deps,
     });
     if (cacheKey && fedex.rateSource === "fedex_ltl_live") {
-      cache.set(cacheKey, {
+      const entry: CachedFedExRate = {
         cost: fedex.cost,
         estimatedTransitDays: fedex.estimatedTransitDays,
         rateSource: "fedex_ltl_live",
         cachedAtMs: nowMs,
         expiresAtMs,
-      });
+      };
+      cache.set(cacheKey, entry);
+      if (l2Cache) {
+        try {
+          await l2Cache.set(cacheKey, destZip, entry);
+        } catch {
+          // Fail-open on L2 write error.
+        }
+      }
     }
   }
 
@@ -1802,7 +1922,9 @@ export async function buildWooCheckoutQuote(
       id: RATE_ID_FEDEX_LTL,
       label: ltlLabel,
       cost: fedex.cost,
-      taxable: false,
+      // 50-state freight taxability governed by TaxJar (PHP emits `'taxes' => ''`).
+      // Will Call ($0) and `not_shipped_included` ($0) remain `taxable: false`.
+      taxable: true,
       rateSource: fedex.rateSource,
       estimatedTransitDays: fedex.estimatedTransitDays,
       meta: {

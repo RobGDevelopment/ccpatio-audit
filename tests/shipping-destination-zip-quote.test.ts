@@ -97,18 +97,10 @@ describe("resolveFedExPostalPlace · ZIP is authoritative", () => {
     expect(place.stateOrProvinceCode).toBe("CA");
   });
 
-  it("Zippopotam result wins over stale checkout state (does not prefer args.state)", async () => {
-    const doFetch = vi.fn(async () =>
-      Response.json({
-        places: [
-          {
-            "place name": "Austin",
-            "state abbreviation": "TX",
-            state: "Texas",
-          },
-        ],
-      }),
-    );
+  it("deterministic US ZIP table wins over stale checkout state with zero external zippopotam calls", async () => {
+    const doFetch = vi.fn(async () => {
+      throw new Error("should not call external network");
+    });
     const place = await resolveFedExPostalPlace(
       {
         zip: "78701",
@@ -119,13 +111,13 @@ describe("resolveFedExPostalPlace · ZIP is authoritative", () => {
       },
       doFetch,
     );
-    expect(doFetch).toHaveBeenCalled();
+    expect(doFetch).not.toHaveBeenCalled();
     expect(place.postalCode).toBe("78701");
     expect(place.city).toBe("AUSTIN");
     expect(place.stateOrProvinceCode).toBe("TX");
   });
 
-  it("falls back to caller city/state when Zippopotam is unavailable", async () => {
+  it("resolves city/state deterministically without network when fetch would fail", async () => {
     const doFetch = vi.fn(async () => {
       throw new TypeError("fetch failed");
     });
@@ -138,6 +130,7 @@ describe("resolveFedExPostalPlace · ZIP is authoritative", () => {
       },
       doFetch,
     );
+    expect(doFetch).not.toHaveBeenCalled();
     expect(place.city).toBe("ATLANTA");
     expect(place.stateOrProvinceCode).toBe("GA");
   });
@@ -257,18 +250,10 @@ describe("buildWooCheckoutQuote · rates across destination ZIPs", () => {
     expect(ltl.cost).toBe(expected.cost);
   });
 
-  it("ZIP-only + injected Zippopotam enriches zone-matrix band (plugin omits city/state)", async () => {
-    const doFetch = vi.fn(async () =>
-      Response.json({
-        places: [
-          {
-            "place name": "Austin",
-            "state abbreviation": "TX",
-            state: "Texas",
-          },
-        ],
-      }),
-    );
+  it("ZIP-only deterministically enriches zone-matrix band offline without external network calls", async () => {
+    const doFetch = vi.fn(async () => {
+      throw new Error("should not call external network");
+    });
     const quote = await buildWooCheckoutQuote(
       {
         destination: { postcode: "78701", residential: true },
@@ -280,7 +265,7 @@ describe("buildWooCheckoutQuote · rates across destination ZIPs", () => {
       },
     );
     expect(quote.ok).toBe(true);
-    expect(doFetch).toHaveBeenCalled();
+    expect(doFetch).not.toHaveBeenCalled();
     const ltl = quote.rates.find((r) => r.id === RATE_ID_FEDEX_LTL)!;
     expect(ltl.rateSource).toBe("fallback_zone_matrix");
     const expected = computeFallbackLtlRate({

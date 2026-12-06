@@ -436,6 +436,14 @@ export async function runWooOrderSaga({
     // the Katana variant ids the MO binding needs. Memoized: one run sees one answer.
     const lines = await step.run("resolve-specs", () => resolveLines(true));
 
+    // Enforce the MO pagination cap AFTER storefront add-ons expand into physical Katana rows.
+    if (lines.length > WOO_MAX_LINE_ITEMS) {
+      throw new NonRetriableError(
+        `WooCommerce order ${order.id} expanded to ${lines.length} Katana lines (> ${WOO_MAX_LINE_ITEMS}); ` +
+          "the MO duplicate check cannot page that far. Manual review required.",
+      );
+    }
+
     salesOrder = await runKatanaStep<SalesOrderResult>(step, "ensure-katana-sales-order", () =>
       wooKatanaCall(() => ensureSalesOrder(order, orderNo, lines, deps.katana)),
     );

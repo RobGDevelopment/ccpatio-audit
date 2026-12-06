@@ -86,8 +86,8 @@ function mockFedExFetch(rateAmount: number) {
   return { fetchFn, getRateCalls: () => rateCalls };
 }
 
-describe("Flight of the Flea Part 2 — Shipping quote cache, HTML entity polish & taxable=false", () => {
-  it("eliminates & HTML entities in LTL label and Will Call pickupNote, and sets common-carrier LTL taxable=false", async () => {
+describe("Flight of the Flea Part 2 — Shipping quote cache, HTML entity polish & 50-state TaxJar LTL taxability", () => {
+  it("eliminates & HTML entities in LTL label and Will Call pickupNote, and sets FedEx LTL taxable=true (TaxJar governed)", async () => {
     expect(RATE_LABEL_FEDEX_LTL).toBe(
       "FedEx LTL Curbside Freight (Residential and Liftgate Included)",
     );
@@ -109,7 +109,7 @@ describe("Flight of the Flea Part 2 — Shipping quote cache, HTML entity polish
       },
     );
     const ltl = quote.rates.find((r) => r.id === RATE_ID_FEDEX_LTL)!;
-    expect(ltl.taxable).toBe(false);
+    expect(ltl.taxable).toBe(true);
     expect(ltl.label).not.toContain("&");
   });
 
@@ -147,7 +147,7 @@ describe("Flight of the Flea Part 2 — Shipping quote cache, HTML entity polish
     expect(getRateCalls()).toBe(1);
     const ltl1 = first.rates.find((r) => r.id === RATE_ID_FEDEX_LTL)!;
     expect(ltl1.rateSource).toBe("fedex_ltl_live");
-    expect(ltl1.taxable).toBe(false);
+    expect(ltl1.taxable).toBe(true);
 
     // Repeat within 15 minutes → instant cache HIT without calling FedEx again
     nowMs += 60_000;

@@ -38,10 +38,12 @@ import {
 } from "@/server/katana/variant-webhook";
 import {
   KATANA_MO_DONE_EVENT,
+  KATANA_MO_IN_PROGRESS_EVENT,
   KATANA_SO_STATUS_EVENT,
   KATANA_VARIANT_HEAL_EVENT,
   readKatanaEnvelope,
   readManufacturingOrderDone,
+  readManufacturingOrderInProgress,
   readPurchaseOrderReceipt,
   readSalesOrderStatus,
 } from "@/server/katana/webhook-events";
@@ -219,6 +221,21 @@ async function dispatch(payload: unknown, auditKey: string): Promise<Outcome> {
       data: { manufacturingOrderId: moDone.manufacturingOrderId },
     });
     return done({ ok: true, queued: true, action: "manufacturing_order.done" });
+  }
+
+  const moInProgress = readManufacturingOrderInProgress(payload);
+  if (moInProgress.kind === "invalid") return invalidEvent(moInProgress.message);
+  if (moInProgress.kind === "manufacturing_order_in_progress") {
+    await inngest.send({
+      id: inngestEventId(
+        "katana:mo",
+        moInProgress.manufacturingOrderId,
+        `manufacturing_order.in_progress:${auditKey}`,
+      ),
+      name: KATANA_MO_IN_PROGRESS_EVENT,
+      data: { manufacturingOrderId: moInProgress.manufacturingOrderId },
+    });
+    return done({ ok: true, queued: true, action: "manufacturing_order.in_progress" });
   }
 
   const env = readKatanaEnvelope(payload);

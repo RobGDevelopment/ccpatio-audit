@@ -227,7 +227,7 @@ describe("woo-shipping-bridge-and-taxjar · pallet math + quote", () => {
     expect(quote.rates.find((r) => r.id === RATE_ID_PICKUP_SCOTTSDALE)).toBeUndefined();
     expect(quote.rates.find((r) => r.id === RATE_ID_PICKUP_SOLANA)).toBeUndefined();
     const ltl = quote.rates.find((r) => r.id === RATE_ID_FEDEX_LTL)!;
-    expect(ltl.taxable).toBe(false);
+    expect(ltl.taxable).toBe(true);
     expect(ltl.cost).toBeGreaterThan(0);
     expect(ltl.rateSource).toBe("fallback_zone_matrix");
     expect(ltl.meta.fallbackReason).toBeTruthy();

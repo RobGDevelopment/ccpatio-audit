@@ -41,7 +41,7 @@ export type ProvisionCheckStatus = "ready" | "needs_fix" | "blocked" | "install_
 
 /** Crisp operator instruction when the WP plugins cannot be installed over REST. */
 export const WP_PLUGIN_INSTALL_DETAIL =
-  "Upload & activate ccpatio-hub-shipping.zip (v1.7.1 / buyer-options-ssot) in WP Admin → Plugins → Add New, and enable TaxJar in WooCommerce (keep QBO disconnected in TaxJar).";
+  "Upload & activate ccpatio-hub-shipping.zip (v1.7.2 / buyer-options-ssot) in WP Admin → Plugins → Add New, and enable TaxJar in WooCommerce (keep QBO disconnected in TaxJar).";
 
 /**
  * Pure classifier for Row `TaxJar & APF Bridge Audit`. WordPress `.zip` plugins cannot be
