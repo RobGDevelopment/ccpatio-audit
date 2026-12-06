@@ -15,6 +15,7 @@ import {
 import {
   buildArchetypeSafeMaterialsAndCare,
   evaluateIntelligentPreFill,
+  fixOrientationCopyForSku,
   formatWarrantySummary,
   generateCleanFriendlyProductName,
   generateCleanSeoMetadata,
@@ -1770,6 +1771,38 @@ export async function applyWooHubFieldChoices(input: {
     .set(listingSet)
     .where(eq(ecommerce_listings.id, input.hub.id));
 
+  // NEW P1-4: Propagate shared family-level merchandising fields to unlocked multi-size siblings
+  // (NEVER touches aluminum_msrp, sale_price, slug, variation_size, or dimensions).
+  const sharedFamilyPatch: SharedFamilyFieldPatch = {};
+  if ("marketing_description" in listingSet) {
+    sharedFamilyPatch.marketing_description = listingSet.marketing_description as string | null;
+  }
+  if ("construction_details" in listingSet) {
+    sharedFamilyPatch.construction_details = listingSet.construction_details as string | null;
+  }
+  if ("subheader_text" in listingSet) {
+    sharedFamilyPatch.subheader_text = listingSet.subheader_text as string | null;
+  }
+  if ("seo_title" in listingSet) {
+    sharedFamilyPatch.seo_title = listingSet.seo_title as string | null;
+  }
+  if ("seo_description" in listingSet) {
+    sharedFamilyPatch.seo_description = listingSet.seo_description as string | null;
+  }
+  if ("gallery_image_urls" in listingSet) {
+    sharedFamilyPatch.gallery_image_urls = listingSet.gallery_image_urls as string[];
+  }
+  if (Object.keys(sharedFamilyPatch).length > 0) {
+    await propagateSharedFamilyFieldsToSiblings({
+      sourceListingId: input.hub.id,
+      sourceGlobalSku: input.hub.globalSku,
+      sourceProductName: input.hub.productName ?? input.hub.globalSku,
+      sourceStorefrontDisplayTitle: input.hub.storefrontDisplayTitle,
+      sourceCollectionLabel: input.hub.collectionLabel,
+      sharedFields: sharedFamilyPatch,
+    });
+  }
+
   if (Object.keys(catalogSet).length > 0) {
     await db
       .update(finished_goods_catalog)
@@ -1791,4 +1824,157 @@ export async function applyWooHubFieldChoices(input: {
   });
 
   return { applied, batchId };
+}
+
+export type SharedFamilyFieldKey =
+  | "marketing_description"
+  | "construction_details"
+  | "subheader_text"
+  | "seo_title"
+  | "seo_description"
+  | "gallery_image_urls";
+
+export type SharedFamilyFieldPatch = Partial<{
+  marketing_description: string | null;
+  construction_details: string | null;
+  subheader_text: string | null;
+  seo_title: string | null;
+  seo_description: string | null;
+  gallery_image_urls: string[];
+}>;
+
+const SHARED_FAMILY_LOCK_ALIASES: Record<SharedFamilyFieldKey, readonly string[]> = {
+  marketing_description: ["marketing_description", "description"],
+  construction_details: ["construction_details"],
+  subheader_text: ["subheader_text", "subheaderText"],
+  seo_title: ["seo_title"],
+  seo_description: ["seo_description", "shortDescription", "short_description"],
+  gallery_image_urls: ["gallery_image_urls", "gallery_images"],
+};
+
+export function familyCollectionScopeKey(input: {
+  globalSku: string;
+  collectionLabel?: string | null;
+}): string {
+  const coll = String(input.collectionLabel ?? "").trim().toLowerCase();
+  if (coll && !/^(?:general|misc|miscellaneous|uncategorized|n\/a|none|other)$/i.test(coll)) {
+    return coll;
+  }
+  const m = input.globalSku.trim().toUpperCase().match(/^FIN-([A-Z0-9]{2,5})-/);
+  return m ? m[1].toLowerCase() : "";
+}
+
+/**
+ * NEW P1-4: Propagate shared family-level merchandising fields across sibling
+ * `ecommerce_listings` rows in the same parent family.
+ * - Skips any sibling column protected in `operator_locked_fields`.
+ * - NEVER touches size-specific `aluminum_msrp`, `sale_price`, `slug`, `variation_size`, or dimensions.
+ */
+export async function propagateSharedFamilyFieldsToSiblings(input: {
+  sourceListingId: string;
+  sourceGlobalSku: string;
+  sourceProductName: string;
+  sourceStorefrontDisplayTitle: string | null;
+  sourceCollectionLabel?: string | null;
+  sharedFields: SharedFamilyFieldPatch;
+}): Promise<{ updatedSiblingSkus: string[] }> {
+  const allowedKeys: SharedFamilyFieldKey[] = [
+    "marketing_description",
+    "construction_details",
+    "subheader_text",
+    "seo_title",
+    "seo_description",
+    "gallery_image_urls",
+  ];
+  const presentKeys = allowedKeys.filter(
+    (k) => input.sharedFields[k] !== undefined,
+  );
+  if (presentKeys.length === 0) {
+    return { updatedSiblingSkus: [] };
+  }
+
+  const db = getDb();
+  const targetFamilyKey = websiteFamilyKeyFor({
+    globalSku: input.sourceGlobalSku,
+    productName: input.sourceProductName,
+    storefrontDisplayTitle: input.sourceStorefrontDisplayTitle,
+  });
+  if (!targetFamilyKey) {
+    return { updatedSiblingSkus: [] };
+  }
+
+  const allActive = await db
+    .select({
+      id: ecommerce_listings.id,
+      globalSku: ecommerce_listings.global_sku,
+      productName: ecommerce_listings.product_name,
+      storefrontDisplayTitle: ecommerce_listings.storefront_display_title,
+      collectionLabel: ecommerce_listings.collection_label,
+      operatorLockedFields: ecommerce_listings.operator_locked_fields,
+    })
+    .from(ecommerce_listings)
+    .where(isNull(ecommerce_listings.archived_at));
+
+  const sourceRow = allActive.find((r) => r.id === input.sourceListingId);
+  const targetCollectionScope = familyCollectionScopeKey({
+    globalSku: input.sourceGlobalSku,
+    collectionLabel: input.sourceCollectionLabel ?? sourceRow?.collectionLabel ?? null,
+  });
+
+  const updatedSiblingSkus: string[] = [];
+  const now = new Date();
+
+  for (const sib of allActive) {
+    if (sib.id === input.sourceListingId) continue;
+    const sibFamilyKey = websiteFamilyKeyFor({
+      globalSku: sib.globalSku,
+      productName: sib.productName,
+      storefrontDisplayTitle: sib.storefrontDisplayTitle,
+    });
+    if (sibFamilyKey !== targetFamilyKey) continue;
+
+    const sibCollectionScope = familyCollectionScopeKey({
+      globalSku: sib.globalSku,
+      collectionLabel: sib.collectionLabel,
+    });
+    if (
+      targetCollectionScope &&
+      sibCollectionScope &&
+      sibCollectionScope !== targetCollectionScope
+    ) {
+      continue;
+    }
+
+    const lockedSet = new Set(
+      (Array.isArray(sib.operatorLockedFields) ? sib.operatorLockedFields : []).map(
+        (x) => String(x),
+      ),
+    );
+    const sibSet: Record<string, unknown> = {};
+    for (const key of presentKeys) {
+      const aliases = SHARED_FAMILY_LOCK_ALIASES[key];
+      if (aliases.some((alias) => lockedSet.has(alias))) {
+        continue;
+      }
+      const rawVal = input.sharedFields[key];
+      if (
+        (key === "marketing_description" || key === "construction_details") &&
+        typeof rawVal === "string"
+      ) {
+        sibSet[key] = fixOrientationCopyForSku(sib.globalSku, rawVal).fixed;
+      } else {
+        sibSet[key] = rawVal;
+      }
+    }
+
+    if (Object.keys(sibSet).length === 0) continue;
+    sibSet.updated_at = now;
+    await db
+      .update(ecommerce_listings)
+      .set(sibSet)
+      .where(eq(ecommerce_listings.id, sib.id));
+    updatedSiblingSkus.push(sib.globalSku);
+  }
+
+  return { updatedSiblingSkus };
 }

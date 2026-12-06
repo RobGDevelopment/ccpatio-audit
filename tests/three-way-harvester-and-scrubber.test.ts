@@ -178,7 +178,7 @@ describe("Hard Policy Scrubber, Clean #4 Titles, SEO & Brand Copy Reservoir", ()
       "Bravada Round Daybed",
     );
     expect(generateCleanFamilyTitle("Laylo Lounger W/4' Risers").cleanTitle).toBe(
-      `Lay'd Lounger With 4" Risers`,
+      `Laylo Lounger w/ 4" Risers`,
     );
     expect(cleanVariableParentTitle('Bravada Sofa 72" x 34"')).toBe("Bravada Sofa");
   });
@@ -370,11 +370,11 @@ describe("Admin-Only Price Edit RBAC Audit & Guard", () => {
   });
 });
 
-describe("Plugin v1.7.3 Dynamic Selected-Size Subheader (#5) + Clean #4 Variable Title + v1.7.2 Lock Regression", () => {
-  it("ships v1.7.3 with dynamic size subheader (ON by default), all v1.7.2 locks intact, and balanced PHP braces", () => {
-    expect(HUB_SHIPPING_PLUGIN_VERSION).toBe("1.7.3");
-    expect(CCPATIO_HUB_SHIPPING_PHP).toContain("Version: 1.7.3");
-    expect(CCPATIO_HUB_SHIPPING_README).toContain("Stable tag: 1.7.3");
+describe("Plugin v1.7.4 Dynamic Selected-Size Subheader (#5) + Clean #4 Variable Title + v1.7.2 Lock Regression", () => {
+  it("ships v1.7.4 with dynamic size subheader (ON by default), all v1.7.2 locks intact, and balanced PHP braces", () => {
+    expect(HUB_SHIPPING_PLUGIN_VERSION).toBe("1.7.4");
+    expect(CCPATIO_HUB_SHIPPING_PHP).toContain("Version: 1.7.4");
+    expect(CCPATIO_HUB_SHIPPING_README).toContain("Stable tag: 1.7.4");
 
     // v1.7.3 #5 Dynamic Selected-Size Subheader contract
     expect(hubShippingPhpHasV173DynamicSizeSubheader(CCPATIO_HUB_SHIPPING_PHP)).toBe(true);

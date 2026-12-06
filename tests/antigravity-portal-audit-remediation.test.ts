@@ -53,13 +53,17 @@ import {
   generateCleanSeoMetadata,
   plainEnglishReadinessPills,
   resolveWarrantyDefaults,
+  scrubPolicyCopy,
 } from "@/server/ecommerce/three-way-catalog-truth";
 import {
   buildNeedsReviewBackfillSummary,
+  isActionableFinishSwatchSku,
   loadCachedHarvestTruth,
   loadWebsitePageCleanupList,
   resetHarvestTruthCacheForTests,
+  sanitizeCleanupPlainEnglish,
 } from "@/server/ecommerce/three-way-harvest-store";
+import { propagateSharedFamilyFieldsToSiblings } from "@/server/ecommerce/woo-row-discrepancy";
 import { undoPortalAuditBatch } from "@/server/ecommerce/portal-audit-log";
 import {
   applyBlankHubFieldsAction,
@@ -76,11 +80,16 @@ import {
   saveStorefrontAddonAction,
 } from "@/app/embed/admin/master-catalog/actions";
 import { createRawMaterial } from "@/app/admin/raw-materials/actions";
-import { buildSurgicalWooPayload } from "@/server/woocommerce/woo-catalog-sync";
+import {
+  buildSurgicalWooPayload,
+  cleanVariableParentTitle,
+} from "@/server/woocommerce/woo-catalog-sync";
 import {
   CCPATIO_HUB_SHIPPING_PHP,
+  HUB_SHIPPING_PLUGIN_VERSION,
   hubShippingPhpHasV172CheckoutAndUxSafeguards,
   hubShippingPhpHasV173DynamicSizeSubheader,
+  hubShippingPhpHasV174ElementorAndRankMathBridge,
 } from "@/server/shipping/woo-shipping-plugin-zip";
 
 const hasDb = Boolean(process.env.POSTGRES_URL);
@@ -267,7 +276,7 @@ describe("Antigravity Portal Audit Remediation — Offline Contracts (P0-1, P0-4
     expect(pills.pills).toContain("Needs Factory Cost");
   });
 
-  it("P0-4: buildSurgicalWooPayload transmits Materials & Care, Warranty & SEO meta AND plugin v1.7.3 renders them safely", () => {
+  it("P0-4 & NEW P1-1: buildSurgicalWooPayload transmits Materials & Care, Warranty & SEO meta AND plugin v1.7.4 renders Elementor <details> + persists Rank Math meta", () => {
     const built = buildSurgicalWooPayload(
       {
         sku: "FIN-BRV-ARM-SOF-72X34",
@@ -309,16 +318,149 @@ describe("Antigravity Portal Audit Remediation — Offline Contracts (P0-1, P0-4
     expect(byKey.get("rank_math_description")).toContain("Bravada Armless Sofa");
     expect(byKey.get("_ccpatio_seo_description")).toContain("Bravada Armless Sofa");
 
-    // Plugin v1.7.3 retains all v1.7.2 + v1.7.3 subheader locks AND adds SEO/Materials/Warranty hooks
+    // Plugin v1.7.4 retains all v1.7.2 + v1.7.3 subheader locks AND adds Elementor <details> bridge + Rank Math REST persistence
+    expect(HUB_SHIPPING_PLUGIN_VERSION).toBe("1.7.4");
     expect(hubShippingPhpHasV172CheckoutAndUxSafeguards(CCPATIO_HUB_SHIPPING_PHP)).toBe(true);
     expect(hubShippingPhpHasV173DynamicSizeSubheader(CCPATIO_HUB_SHIPPING_PHP)).toBe(true);
+    expect(hubShippingPhpHasV174ElementorAndRankMathBridge(CCPATIO_HUB_SHIPPING_PHP)).toBe(true);
     expect(CCPATIO_HUB_SHIPPING_PHP).toContain("pre_get_document_title");
     expect(CCPATIO_HUB_SHIPPING_PHP).toContain("ccpatio_hub_fallback_seo_title");
     expect(CCPATIO_HUB_SHIPPING_PHP).toContain("ccpatio_hub_fallback_seo_meta_description");
     expect(CCPATIO_HUB_SHIPPING_PHP).toContain("woocommerce_product_tabs");
     expect(CCPATIO_HUB_SHIPPING_PHP).toContain("ccpatio_hub_register_materials_warranty_tab");
+    expect(CCPATIO_HUB_SHIPPING_PHP).toContain("ccpatio_hub_elementor_details_materials_warranty_bridge");
+    expect(CCPATIO_HUB_SHIPPING_PHP).toContain("ccpatio_hub_sync_rank_math_meta_on_rest_insert");
     expect(CCPATIO_HUB_SHIPPING_PHP).toContain("_ccpatio_materials_care");
     expect(CCPATIO_HUB_SHIPPING_PHP).toContain("_ccpatio_warranty");
+  });
+
+  it("Round 2 NEW P0-1, P1-2, P1-3, P1-5, P1-6, P2-2, P2-3, P2-4 offline contracts", () => {
+    // NEW P0-1: buildHubParentForFamilyPush NEVER injects seo_description into Woo shortDescription
+    const actionsSrc = fs.readFileSync(
+      path.join(process.cwd(), "src/app/embed/admin/master-catalog/actions.ts"),
+      "utf8",
+    );
+    expect(actionsSrc).not.toContain("resolvedShortDescription = resolvedSeoDescription");
+    expect(actionsSrc).toContain("const resolvedShortDescription: string | null = null;");
+
+    const wooPayload = buildSurgicalWooPayload(
+      {
+        wooProductId: "30713",
+        sku: "FIN-OCN-CLB-CHA-34X34",
+        productType: "simple",
+        name: "Ocean Club Chair",
+        status: "publish",
+        description: "Handcrafted marine-grade aluminum club chair.",
+        shortDescription: null,
+        seoTitle: "Ocean Club Chair | CC Patio",
+        seoDescription: "150-char Google Search Summary strictly for SEO meta.",
+        variations: [
+          { sku: "FIN-OCN-CLB-CHA-34X34", regularPrice: 2495, weightLb: 55, lengthIn: 34, widthIn: 34, heightIn: 31 },
+        ],
+      },
+      { weightUnit: "lb", dimensionUnit: "in" },
+      { includeCopy: true },
+    );
+    expect(wooPayload.product.short_description).toBe("");
+    const meta = wooPayload.product.meta_data as Array<{ key: string; value: string }>;
+    expect(meta.find((m) => m.key === "rank_math_description")?.value).toContain("150-char Google Search Summary");
+    expect(meta.find((m) => m.key === "_ccpatio_seo_description")?.value).toContain("150-char Google Search Summary");
+
+    // NEW P1-2: Zero "Hub Hub", zero "SSOT", zero raw FIN-* SKUs in summary, zero junk swatch SKUs
+    expect(sanitizeCleanupPlainEnglish("Storefront price drift (Hub SSOT $995.00 vs Live $895.00)")).toBe(
+      "Storefront price drift (Hub $995.00 vs Live $895.00)",
+    );
+    expect(sanitizeCleanupPlainEnglish("Read-only audit: Hub pricing remains SSOT")).not.toMatch(/\bSSOT\b/i);
+    expect(isActionableFinishSwatchSku("f")).toBe(false);
+    expect(isActionableFinishSwatchSku("STN-DKT-STE2.0")).toBe(false);
+    expect(isActionableFinishSwatchSku("DKT-BRK-TAB-072028")).toBe(false);
+    expect(isActionableFinishSwatchSku("PWD-WILD-RICE")).toBe(false);
+    expect(isActionableFinishSwatchSku("FAB-CAN-WHI")).toBe(true);
+    expect(isActionableFinishSwatchSku("FAB-DOL-OAS")).toBe(true);
+
+    resetHarvestTruthCacheForTests();
+    const cleanup = loadWebsitePageCleanupList();
+    for (const item of cleanup.items) {
+      expect(item.summary).not.toMatch(/Hub\s+Hub/i);
+      expect(item.summary).not.toMatch(/\bSSOT\b/i);
+      expect(item.detail).not.toMatch(/\bSSOT\b/i);
+      expect(item.suggestedFix).not.toMatch(/\bSSOT\b/i);
+      expect(item.summary).not.toMatch(/\bFIN-[A-Z0-9-]+/);
+      expect(item.detail).not.toContain("STN-DKT-STE2.0");
+      expect(item.id).not.toBe("C-SWATCH-SUMMARY");
+    }
+
+    // NEW P1-3: Umbrella/Cabana dimensions preserved; Laylo never "Lay'd"; HALFBACK friendly name
+    expect(cleanVariableParentTitle("Marina 2×2 Umbrella No Base")).toBe("Marina 2×2 Umbrella No Base");
+    expect(cleanVariableParentTitle("Marina 2x2 Umbrella No Base")).toBe("Marina 2x2 Umbrella No Base");
+    expect(cleanVariableParentTitle("Cabana 10x10 Canopy")).toBe("Cabana 10x10 Canopy");
+    expect(cleanVariableParentTitle("Shade 360 Umbrella")).toBe("Shade 360 Umbrella");
+    expect(cleanVariableParentTitle('Bravada Sofa 72" x 34"')).toBe("Bravada Sofa");
+    expect(generateCleanFriendlyProductName('LAYLO LOUNGER W/4" RISERS').cleanTitle).toBe('Laylo Lounger w/ 4" Risers');
+    expect(generateCleanFriendlyProductName("LAYLO LOUNGER, NO RISERS").cleanTitle).toBe("Laylo Lounger, No Risers");
+    expect(generateCleanFriendlyProductName("FIN-WFT-FLY-BST-17X21-HALFBACK").cleanTitle).toBe("Half Back Barstool");
+    expect(generateCleanFriendlyProductName("FIN-WFT-FLY-BST-17X21-HALFBACK").needsFriendlyName).toBe(false);
+
+    // NEW P1-5: Soft-Goods (Pillow / Cushion / Cover) archetype — zero aluminum-frame wording
+    for (const sku of [
+      "FIN-BRV-MIS-12X24",
+      "FIN-BRV-MIS-17",
+      "FIN-BRV-MIS-23",
+      "FIN-CAB-MIS-12X24",
+      "FIN-CAB-MIS-17X17",
+      "FIN-CAB-MIS-23X23",
+    ]) {
+      const arch = classifyProductMaterialArchetype({ globalSku: sku, productName: "Lumbar Pillow" });
+      expect(arch.isSoftGoods).toBe(true);
+      const desc = buildArchetypeSafeDescription({ cleanTitle: "Lumbar Pillow", globalSku: sku, productName: "Lumbar Pillow" });
+      const care = buildArchetypeSafeMaterialsAndCare({ globalSku: sku, productName: "Lumbar Pillow" });
+      const warr = resolveWarrantyDefaults({ globalSku: sku, productName: "Lumbar Pillow" });
+      expect(desc).not.toMatch(/aluminum\s+frame|rinse\s+frames/i);
+      expect(care).not.toMatch(/aluminum\s+frame|rinse\s+frames/i);
+      expect(warr.warrantyCovers).not.toMatch(/aluminum\s+frame|structural\s+weld/i);
+      expect(desc).toMatch(/Sunbrella|Ultraleather/i);
+      expect(care).toMatch(/mild\s+soap/i);
+    }
+
+    // NEW P1-6: quarantine/actions.ts preserves existing msrp/cost when blank "" and checks hasPriceValueChanged
+    const quarantineSrc = fs.readFileSync(
+      path.join(process.cwd(), "src/app/admin/quarantine/actions.ts"),
+      "utf8",
+    );
+    expect(quarantineSrc).toContain("hasPriceValueChanged");
+    expect(quarantineSrc).toContain("existingFg?.msrp ?? null");
+    expect(quarantineSrc).toContain("existingFg?.cost ?? null");
+
+    // NEW P2-3: Punctuation normalization `., ` -> `. `
+    expect(scrubPolicyCopy("Built for cleanability., High-Density foam.").cleaned).toBe(
+      "Built for cleanability. High-Density foam.",
+    );
+
+    // NEW P2-2 & P2-4: Batched audit insert + UI polish checks
+    const ecomActionsSrc = fs.readFileSync(
+      path.join(process.cwd(), "src/app/embed/admin/master-catalog/ecommerce/actions.ts"),
+      "utf8",
+    );
+    expect(ecomActionsSrc).toContain("await tx.insert(portal_audit_log).values(auditRows)");
+
+    const needsReviewPanelSrc = fs.readFileSync(
+      path.join(process.cwd(), "src/app/embed/admin/master-catalog/ecommerce/NeedsReviewBackfillPanel.tsx"),
+      "utf8",
+    );
+    expect(needsReviewPanelSrc).toContain("needs-review-reset-");
+
+    const portalSrc = fs.readFileSync(
+      path.join(process.cwd(), "src/app/embed/admin/master-catalog/ecommerce/EcommerceCertificationPortal.tsx"),
+      "utf8",
+    );
+    expect(portalSrc).not.toContain("SSOT floor");
+    expect(portalSrc).not.toContain("Hub's live SSOT");
+
+    const phase1ViewsSrc = fs.readFileSync(
+      path.join(process.cwd(), "src/app/embed/admin/master-catalog/ecommerce/Phase1PortalViews.tsx"),
+      "utf8",
+    );
+    expect(phase1ViewsSrc).toContain('f.field !== "subheader_text"');
   });
 });
 
@@ -707,6 +849,140 @@ describe.skipIf(!runDbTests)(
       if (!rawMatBlocked.ok) {
         expect(rawMatBlocked.error.toLowerCase()).toMatch(/admin|forbidden/);
       }
+    });
+
+    it("NEW P1-4 & NEW P1-6: Multi-size sibling copy propagation respects locks/prices AND applyToWebsiteFamily blocks sibling priceOverride mutations for non-admin", async () => {
+      const db = getDb();
+      const sibA = `FIN-QA-FAM-${suffix}-72X34`;
+      const sibB = `FIN-QA-FAM-${suffix}-84X34`;
+      const sibC = `FIN-QA-FAM-${suffix}-96X34`;
+      createdSkus.push(sibA, sibB, sibC);
+
+      for (const [sku, title, msrp, slug, locked, addons] of [
+        [
+          sibA,
+          `QA Coherence Sofa ${suffix} 72" x 34"`,
+          "3000.00",
+          `qa-coherence-${suffix}-72`,
+          [],
+          [{ addonSku: "ADD-CASTERS", enabled: true, priceOverride: null }],
+        ],
+        [
+          sibB,
+          `QA Coherence Sofa ${suffix} 84" x 34"`,
+          "3500.00",
+          `qa-coherence-${suffix}-84`,
+          [],
+          [{ addonSku: "ADD-CASTERS", enabled: true, priceOverride: 175 }],
+        ],
+        [
+          sibC,
+          `QA Coherence Sofa ${suffix} 96" x 34"`,
+          "4000.00",
+          `qa-coherence-${suffix}-96`,
+          ["marketing_description"],
+          [],
+        ],
+      ] as const) {
+        await db.insert(sku_mappings).values({
+          global_sku: sku,
+          category: "Bravada",
+          item_type: "finished_good",
+          original_name: title,
+          is_active: true,
+          sync_to_woo: true,
+        });
+        await db.insert(finished_goods_catalog).values({
+          global_sku: sku,
+          msrp,
+          cost: "1000.00",
+          description: title,
+          is_web_visible: true,
+        });
+        await db
+          .insert(ecommerce_listings)
+          .values({
+            global_sku: sku,
+            woo_sku: sku,
+            product_name: title,
+            storefront_display_title: title,
+            collection_label: "Bravada",
+            drawing_section: "Seating",
+            sheet_order: 999,
+            aluminum_msrp: msrp,
+            slug,
+            marketing_description: sku === sibC ? "Locked bespoke 96-inch copy." : `Old copy for ${sku}`,
+            construction_details: "Old care copy",
+            operator_locked_fields: [...locked],
+            assigned_addons: [...addons],
+          });
+      }
+
+      const [rowA] = await db
+        .select()
+        .from(ecommerce_listings)
+        .where(eq(ecommerce_listings.global_sku, sibA))
+        .limit(1);
+
+      // NEW P1-4: Propagate shared fields from sibA -> sibB (unlocked), skip sibC (locked marketing_description),
+      // and NEVER touch aluminum_msrp or slug on siblings!
+      const prop = await propagateSharedFamilyFieldsToSiblings({
+        sourceListingId: rowA!.id,
+        sourceGlobalSku: sibA,
+        sourceProductName: rowA!.product_name,
+        sourceStorefrontDisplayTitle: rowA!.storefront_display_title,
+        sourceCollectionLabel: "Bravada",
+        sharedFields: {
+          marketing_description: "Unified canonical Bravada sofa description.",
+          construction_details: "Unified marine-grade aluminum care.",
+        },
+      });
+      expect(prop.updatedSiblingSkus).toContain(sibB);
+
+      const afterRows = await db
+        .select()
+        .from(ecommerce_listings)
+        .where(inArray(ecommerce_listings.global_sku, [sibB, sibC]));
+      const afterB = afterRows.find((r) => r.global_sku === sibB)!;
+      const afterC = afterRows.find((r) => r.global_sku === sibC)!;
+
+      expect(afterB.marketing_description).toBe("Unified canonical Bravada sofa description.");
+      expect(afterB.construction_details).toBe("Unified marine-grade aluminum care.");
+      expect(afterB.aluminum_msrp).toBe("3500.00");
+      expect(afterB.slug).toBe(`qa-coherence-${suffix}-84`);
+
+      // sibC had marketing_description locked, so only unlocked construction_details updated
+      expect(afterC.marketing_description).toBe("Locked bespoke 96-inch copy.");
+      expect(afterC.construction_details).toBe("Unified marine-grade aluminum care.");
+      expect(afterC.aluminum_msrp).toBe("4000.00");
+
+      // NEW P1-6: Non-admin saving sibA with applyToWebsiteFamily=true when sibA's priceOverride
+      // did NOT change (null -> null) MUST STILL BE BLOCKED because sibB's priceOverride (175 -> null) would be cleared!
+      sessionState.current = {
+        email: "ghl-embed@ccpatio.com",
+        name: "GHL Embed Staff",
+        ghl_role: "user",
+        embed: true,
+      };
+      const familyAddonRes = await saveProductHubAddonsFromModalAction({
+        sku: sibA,
+        assignments: [{ addonSku: "ADD-CASTERS", enabled: true, priceOverride: null }],
+        applyToWebsiteFamily: true,
+      });
+      expect(familyAddonRes.ok).toBe(false);
+      if (!familyAddonRes.ok) {
+        expect(familyAddonRes.error.toLowerCase()).toMatch(/admin|forbidden/);
+      }
+
+      // Verify sibB's priceOverride of 175 was NOT mutated!
+      const [sibBAfterGuard] = await db
+        .select({ assigned_addons: ecommerce_listings.assigned_addons })
+        .from(ecommerce_listings)
+        .where(eq(ecommerce_listings.global_sku, sibB))
+        .limit(1);
+      expect(sibBAfterGuard?.assigned_addons).toEqual([
+        { addonSku: "ADD-CASTERS", enabled: true, priceOverride: 175 },
+      ]);
     });
   },
 );

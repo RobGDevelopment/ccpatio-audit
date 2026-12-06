@@ -317,6 +317,8 @@ export function scrubPolicyCopy(rawInput: string | null | undefined): ScrubResul
     .replace(/\(\s*\)/g, "")
     .replace(/[ \t]{2,}/g, " ")
     .replace(/\s+([,.;:!?])/g, "$1")
+    .replace(/([.!?])\s*,\s*/g, "$1 ")
+    .replace(/[ \t]{2,}/g, " ")
     .replace(/\n{3,}/g, "\n\n")
     .trim();
 
@@ -354,14 +356,20 @@ const PRESERVED_UPPER_TOKENS = new Set([
 
 function smartTitleCaseTitle(raw: string): string {
   const letters = raw.replace(/[^A-Za-z]/g, "");
-  const isAllCaps = letters.length >= 3 && letters === letters.toUpperCase();
+  const upperLetters = letters.replace(/[^A-Z]/g, "").length;
+  const isAllCaps =
+    letters.length >= 3 &&
+    (letters === letters.toUpperCase() || upperLetters / letters.length >= 0.6);
   if (!isAllCaps) {
-    return raw.replace(/\(([a-z])/g, (_m, ch: string) => `(${ch.toUpperCase()}`);
+    return raw
+      .replace(/\(([a-z])/g, (_m, ch: string) => `(${ch.toUpperCase()}`)
+      .replace(/\bW\/(?=\s*\d+"\s*Risers?\b)/g, "w/");
   }
   return raw
     .split(/\s+/)
     .filter(Boolean)
     .map((w) => {
+      if (/^w\/$/i.test(w)) return "w/";
       const bare = w.replace(/[^A-Za-z0-9']/g, "");
       if (PRESERVED_UPPER_TOKENS.has(bare.toUpperCase())) return w.toUpperCase();
       if (/^\d/.test(w)) return w;
@@ -384,7 +392,7 @@ function smartTitleCaseTitle(raw: string): string {
  *  - `Bravada Sofa 72" x 34"` -> `Bravada Sofa`
  *  - `BRAVADA SOFA 84X34` -> `Bravada Sofa`
  *  - `Bravada Round Daybed 84" Diameter` -> `Bravada Round Daybed`
- *  - `Laylo Lounger W/4' Risers` -> `Lay'd Lounger With 4" Risers`
+ *  - `Laylo Lounger W/4' Risers` -> `Laylo Lounger w/ 4" Risers`
  */
 export function generateCleanFamilyTitle(
   rawTitle: string | null | undefined,
@@ -406,30 +414,32 @@ export function generateCleanFamilyTitle(
     .replace(/SELECTED\s+VIA\s+THE\s+DROPDOWNS|slated\s+for\s+E-Commerce\s+now/gi, " ")
     .replace(/\b([2468])'\s*Risers?\b/gi, '$1" Risers')
     .replace(/\bBroklyn\b/g, "Brooklyn")
-    .replace(/\bLAYLO\b|\bLaylo\b/g, "Lay'd")
     .replace(/\bW\/NO\s+ARMS\b/gi, "Without Arms")
-    .replace(/\bW\/(\d+"\s*Risers?\b)/gi, "With $1")
+    .replace(/\bW\/\s*(\d+"\s*Risers?\b)/gi, "w/ $1")
     .replace(/\bW\/ARMS\b/gi, "With Arms")
     .replace(/\bW\/BASE\b/gi, "With Base")
     .replace(/\bW\/([A-Za-z0-9])/gi, "With $1")
     .trim();
 
+  const isShadeOrCabana = /\b(?:umbrella|canopy|cabana|pergola|pavilion)\b/i.test(work);
+
   // Protect riser tokens (`4" Risers`, `6" Risers`) temporarily so dimension stripper keeps them
   const protectedRisers: string[] = [];
   work = work.replace(/\b(\d+)\s*"\s*(Risers?)\b/gi, (_m, n, word) => {
     const idx = protectedRisers.length;
-    protectedRisers.push(`${n}" ${word}`);
+    const cap = word.charAt(0).toUpperCase() + word.slice(1).toLowerCase();
+    protectedRisers.push(`${n}" ${cap}`);
     return `__RISER_TOK_${idx}__`;
   });
 
   // 1. Strip WxDxH or WxD pairs (with or without quotes/spaces, e.g. 72" x 34", 72x34, 72" X 34" X 31")
-  // Preserve compact unitless ratios like `2×2` on umbrellas (`Marina 2×2 Umbrella No Base`)
+  // Preserve compact model/canopy ratios like `2×2`, `8x8`, `10x10` on umbrellas & cabanas
   work = work.replace(
     /\b(\d+(?:\.\d+)?)\s*("|''|in\.?)?\s*[xX×]\s*(\d+(?:\.\d+)?)\s*("|''|in\.?)?(?:\s*[xX×]\s*(\d+(?:\.\d+)?)\s*("|''|in\.?)?)?(?:\s*(SH|BH|AH|W|D|H))?(?=$|\s|[,.;:)\]-])/gi,
     (m, n1: string, u1: string | undefined, n2: string, u2: string | undefined, n3: string | undefined, u3: string | undefined, suffix: string | undefined) => {
       const hasUnit = Boolean(u1 || u2 || u3 || suffix);
       const maxNum = Math.max(Number(n1), Number(n2), n3 ? Number(n3) : 0);
-      if (!hasUnit && !n3 && maxNum < 10) {
+      if (!hasUnit && !n3 && (maxNum < 10 || (isShadeOrCabana && maxNum <= 14))) {
         return m;
       }
       strippedTokens.push(m.trim());
@@ -481,7 +491,7 @@ export function generateCleanFamilyTitle(
     .replace(/\s{2,}/g, " ")
     .trim();
 
-  const cleanTitle = smartTitleCaseTitle(work);
+  const cleanTitle = smartTitleCaseTitle(work).replace(/\b(?:Laylo|Lay'd)\b/gi, "Laylo");
 
   return {
     cleanTitle,
@@ -1372,6 +1382,13 @@ export function synthesizeBrandCopyFromReservoir(input: {
     ) {
       continue;
     }
+    // Never pull aluminum-frame passages onto soft goods (pillows / cushions / covers)
+    if (
+      arch.isSoftGoods &&
+      /\b(?:aluminum\s+frames?|powder[- ]coated|welded|rinse\s+frames?)\b/i.test(p.excerpt)
+    ) {
+      continue;
+    }
     let score = 0;
     const kwSet = new Set(p.keywords);
     for (const tok of titleTokens) {
@@ -1388,7 +1405,7 @@ export function synthesizeBrandCopyFromReservoir(input: {
 
   const intro = input.isThirdParty
     ? `Curated by CC Patio, the ${title} brings refined outdoor performance and enduring style to residential patios and luxury hospitality spaces.`
-    : arch.isNoCushionHardscape
+    : arch.isNoCushionHardscape || arch.isSoftGoods
       ? buildArchetypeSafeDescription({
           cleanTitle: title,
           collectionLabel: coll,

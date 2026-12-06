@@ -466,7 +466,7 @@ describe("3 · WebsiteFamilyCards Size vs Configuration axes", () => {
     expect(html).toContain(">Photo<");
     expect(html).toContain(">3D<");
     expect(html).toContain(">Edit<");
-    expect(html).toContain("Add Size / Config");
+    expect(html).toContain("Add Size / Arm / Left-Right");
     expect(html).toContain("add-variant");
   });
 

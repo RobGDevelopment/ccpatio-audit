@@ -3597,7 +3597,7 @@ export default function EcommerceCertificationPortal({
                       : ""}
                     {" · "}
                     {purchasableSkuCount ?? listings.length} purchasable SKUs ·{" "}
-                    plugin v1.7.3
+                    plugin v1.7.4
                   </dd>
                 </div>
               </dl>
@@ -3615,7 +3615,7 @@ export default function EcommerceCertificationPortal({
                     Connection &amp; Test Order Check
                   </h2>
                   <p className="mt-1 max-w-2xl text-xs text-slate-700">
-                    Admin/operator only. Read-only store + webhook + SSOT floor check, then an optional
+                    Admin/operator only. Read-only store + webhook + Hub Approved price floor check, then an optional
                     tagged <code className="font-mono text-[11px]">TEST-SMOKE-…</code> dry-run that never
                     posts unpaid orders to live QBO or flips ledger modes. Pre-flight readiness never
                     mutates <code className="font-mono text-[11px]">DOWNSTREAM_MUTATIONS</code> or
@@ -3794,7 +3794,7 @@ export default function EcommerceCertificationPortal({
 
               <div className="mt-4 flex flex-wrap items-center gap-2">
                 <ActionGuideTooltip
-                  what="Runs a read-only check of the active Woo store URL, REST auth, webhook reachability, FIN-BRV-ARM-SOF-72X34 SSOT floors, and current ledger mode flags."
+                  what="Runs a read-only check of the active Woo store URL, REST auth, webhook reachability, FIN-BRV-ARM-SOF-72X34 Hub Approved price floors, and current ledger mode flags."
                   when="Before a cutover or whenever Sync & Health looks wrong — never flips modes."
                   expected="Shows a pass/fail checklist and writes a non-undoable Activity Log entry."
                 >
@@ -3829,7 +3829,7 @@ export default function EcommerceCertificationPortal({
                   </button>
                 </ActionGuideTooltip>
                 <ActionGuideTooltip
-                  what="Runs a tagged TEST-SMOKE dry-run: parse webhook payload, Hub SKU lookup, finish/spec resolution, and SSOT floor integrity — no live Woo/QBO posts."
+                  what="Runs a tagged TEST-SMOKE dry-run: parse webhook payload, Hub SKU lookup, finish/spec resolution, and Hub Approved price floor integrity — no live Woo/QBO posts."
                   when="After Connection Check is green, or to prove Path B intake without placing a real cart order."
                   expected="Pass/fail checklist + portal_audit_log before/after; ledger modes and FIN-BRV floors stay unchanged."
                 >
@@ -4480,7 +4480,7 @@ export default function EcommerceCertificationPortal({
                 <ActionGuideTooltip
                   what="Downloads the live WooCommerce CSV of all certified aluminum products, variations, pricing, and dimensions."
                   when="If you want to inspect or import the certified product catalog via WooCommerce's CSV importer."
-                  expected="Downloads primeview-certified CSV directly from Hub's live SSOT."
+                  expected="Downloads primeview-certified CSV directly from Hub Catalog."
                 >
                   <a
                     href={downloadUrls?.csv ?? "#"}
@@ -4570,7 +4570,7 @@ export default function EcommerceCertificationPortal({
                 Certified-only gate: only Certified finishes and Mia-approved products are pushed to
                 WooCommerce. Items still in Intake never sync. If the store blocks inbound Hub calls, run{" "}
                 <span className="underline">WP Admin → WooCommerce → CC Patio Hub Sync → Pull &amp; Sync</span>{" "}
-                (ccpatio-hub-shipping.zip v1.7.3).
+                (ccpatio-hub-shipping.zip v1.7.4).
               </p>
               <div className="relative mt-3 max-w-md">
                 <label className="text-[10px] font-semibold uppercase tracking-wide text-slate-700">

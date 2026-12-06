@@ -269,6 +269,9 @@ export default function NeedsReviewBackfillPanel({
                       {item.fields.map((f) => {
                         const key = `${item.globalSku}::${f.field}`;
                         const currentVal = overrides[key] ?? f.proposedValue;
+                        const isFieldDirty =
+                          overrides[key] !== undefined &&
+                          overrides[key] !== f.proposedValue;
                         return (
                           <div
                             key={f.field}
@@ -287,10 +290,33 @@ export default function NeedsReviewBackfillPanel({
                                     {f.cleanedNotice}
                                   </span>
                                 ) : null}
+                                {isFieldDirty ? (
+                                  <span className="rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-900">
+                                    Edited
+                                  </span>
+                                ) : null}
                               </div>
-                              <span className="text-[10.5px] text-slate-500">
-                                {f.reason}
-                              </span>
+                              <div className="flex items-center gap-2">
+                                <span className="text-[10.5px] text-slate-500">
+                                  {f.reason}
+                                </span>
+                                {isFieldDirty ? (
+                                  <button
+                                    type="button"
+                                    data-testid={`needs-review-reset-${item.globalSku}-${f.field}`}
+                                    onClick={() =>
+                                      setOverrides((prev) => {
+                                        const next = { ...prev };
+                                        delete next[key];
+                                        return next;
+                                      })
+                                    }
+                                    className="rounded-md border border-slate-300 bg-white px-2 py-0.5 text-[10.5px] font-semibold text-slate-700 hover:bg-slate-50"
+                                  >
+                                    Reset
+                                  </button>
+                                ) : null}
+                              </div>
                             </div>
 
                             {f.field === "image_url" ||

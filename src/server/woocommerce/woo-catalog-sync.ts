@@ -511,12 +511,32 @@ export type BuildSurgicalWooPayloadOptions = {
 export function cleanVariableParentTitle(name: string): string {
   const raw = String(name ?? "").trim();
   if (!raw) return "";
+  const isShadeOrCabana = /\b(?:umbrella|canopy|cabana|pergola|pavilion)\b/i.test(raw);
   const stripped = raw
-    // Strip WxDxH or WxD pairs (with or without inch marks / spaces)
-    .replace(/\b\d+(?:\.\d+)?\s*"?\s*[xX×]\s*\d+(?:\.\d+)?\s*"?(?:\s*[xX×]\s*\d+(?:\.\d+)?\s*"?)?/g, " ")
+    // Strip WxDxH or WxD pairs (with or without inch marks / spaces),
+    // preserving compact model/canopy sizes like `2x2` / `2×2`, `8x8`, `10x10`, `12x12` on Umbrellas & Cabanas
+    .replace(
+      /\b(\d+(?:\.\d+)?)\s*(")?\s*[xX×]\s*(\d+(?:\.\d+)?)\s*(")?(?:\s*[xX×]\s*(\d+(?:\.\d+)?)\s*(")?)?/g,
+      (
+        m,
+        n1: string,
+        u1: string | undefined,
+        n2: string,
+        u2: string | undefined,
+        n3: string | undefined,
+        u3: string | undefined,
+      ) => {
+        const hasQuote = Boolean(u1 || u2 || u3);
+        const maxNum = Math.max(Number(n1), Number(n2), n3 ? Number(n3) : 0);
+        if (!hasQuote && !n3 && (maxNum < 10 || (isShadeOrCabana && maxNum <= 14))) {
+          return m;
+        }
+        return " ";
+      },
+    )
     // Strip diameter callouts like `84" Diameter` or `Diameter 84"`
     .replace(/\b(?:\d+(?:\.\d+)?\s*"\s*Diameter|Diameter\s*\d+(?:\.\d+)?\s*")/gi, " ")
-    // Strip trailing standalone furniture size like `72"` (preserve `6" Risers`, `SH`, `BH`, `AH`)
+    // Strip trailing standalone furniture size like `72"` (preserve `6" Risers`, `SH`, `BH`, `AH`, and model numbers like `360`)
     .replace(/\s+\b(?:1[4-9]|[2-9]\d|1\d{2}|2[0-4]\d)(?:\.\d+)?\s*"(?!\s*(?:Riser|Risers|SH|BH|AH|Seat|Back|Arm)\b)\s*$/i, "")
     .replace(/\(\s*\)/g, " ")
     .replace(/\s*[-–—|]+\s*$/g, "")

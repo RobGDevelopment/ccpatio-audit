@@ -3123,8 +3123,11 @@ async function buildHubParentForFamilyPush(input: {
     seedMeta?.seoDescription?.trim() ||
     metaRows.map((r) => r.seoDescription).find((t) => Boolean(t?.trim()))?.trim() ||
     null;
-  // In Hub schema, `seo_description` backs the product card blurb / Woo short_description
-  const resolvedShortDescription = resolvedSeoDescription;
+  // NEW P0-1: PrimeView's Elementor PDP renders `short_description` directly under <h1>
+  // inside the buy-box, whereas 82/82 live www.ccpatio.com products intentionally keep it blank.
+  // NEVER inject `seo_description` into Woo `shortDescription` — keep `seo_description` strictly
+  // in `rank_math_description` / `_yoast_wpseo_metadesc` / `_ccpatio_seo_description`.
+  const resolvedShortDescription: string | null = null;
   const seedWarranty =
     warrantyRows.find(
       (r) => r.globalSku.toUpperCase() === seed.globalSku.toUpperCase(),
@@ -6525,6 +6528,31 @@ export async function savePortalProductDetail(input: {
         .update(ecommerce_listings)
         .set(listingSet)
         .where(eq(ecommerce_listings.id, safeInput.listingId));
+
+      // NEW P1-4: Propagate shared family-level merchandising fields to unlocked multi-size siblings
+      // (NEVER touches size-specific aluminum_msrp, slug, variation_size, or dimensions).
+      const sharedFamilyPatch: Record<string, unknown> = {
+        marketing_description: safeInput.description,
+      };
+      if (safeInput.shortDescription !== undefined) {
+        sharedFamilyPatch.seo_description =
+          (safeInput.shortDescription ?? "").trim() || null;
+      }
+      if (safeInput.subheaderText !== undefined) {
+        sharedFamilyPatch.subheader_text = normalizeOptionalSubheaderText(
+          safeInput.subheaderText,
+        );
+      }
+      const { propagateSharedFamilyFieldsToSiblings } = await import(
+        "@/server/ecommerce/woo-row-discrepancy"
+      );
+      await propagateSharedFamilyFieldsToSiblings({
+        sourceListingId: safeInput.listingId,
+        sourceGlobalSku: row.globalSku,
+        sourceProductName: row.productName,
+        sourceStorefrontDisplayTitle: safeInput.storefrontTitle.trim() || null,
+        sharedFields: sharedFamilyPatch,
+      });
 
       const prev = (row.attributes as Record<string, unknown> | null) ?? {};
       const nextAttrs: Record<string, unknown> = {

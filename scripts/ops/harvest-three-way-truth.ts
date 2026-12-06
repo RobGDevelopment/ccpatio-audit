@@ -20,6 +20,10 @@ import postgres from "postgres";
 import * as cheerio from "cheerio";
 import { chromium } from "playwright";
 import { createDefaultWooProvisionFetch } from "@/server/ecommerce/woo-store-provisioner";
+import {
+  ecommerceFinishBySku,
+  resolveEcommerceFinishSku,
+} from "@/server/ecommerce/ecommerce-32-finish-roster";
 import { hydrateWooConnectionFromDb } from "@/server/woocommerce/woo-credentials-store";
 import {
   buildBrandCopyPassage,
@@ -946,10 +950,19 @@ async function main() {
   // ── 7. AUDIT SWATCH THUMBNAILS & ENLARGED HOVER-ZOOM PREVIEWS ─────────────
   let swatchWithThumb = 0;
   let swatchWith2k = 0;
+  const isValidFinishSwatchSku = (rawSku: string): boolean => {
+    const s = rawSku.trim().toUpperCase();
+    if (!s) return false;
+    if (ecommerceFinishBySku(s) != null) return true;
+    if (resolveEcommerceFinishSku(s) != null) return false;
+    if (/^(?:FAB|PWD)-[A-Z0-9]{2,}(?:-[A-Z0-9]{2,})+$/.test(s)) return true;
+    if (/^DKT-[A-Z]{3,}$/.test(s)) return true;
+    return false;
+  };
   for (const fa of finishAssets) {
     if (fa.swatch_thumb_url) swatchWithThumb += 1;
     if (fa.texture_2k_url) swatchWith2k += 1;
-    if (!fa.swatch_thumb_url || !fa.texture_2k_url) {
+    if ((!fa.swatch_thumb_url || !fa.texture_2k_url) && isValidFinishSwatchSku(String(fa.sku ?? ""))) {
       pushContradiction({
         severity: "info",
         category: "swatch_hover_gap",
@@ -1153,13 +1166,14 @@ async function main() {
           (stagingPrice != null && Math.abs(stagingPrice - effectiveHubPrice) >= 1)),
     );
     if (staleStorefrontPrice && (live?.product.permalink || stg?.parent.permalink)) {
+      const displayLabel = familyTitle || sku;
       pushContradiction({
         severity: "warning",
         category: "stale_storefront_price",
         url: live?.product.permalink || stg?.parent.permalink || LIVE_BASE,
         sku,
-        summary: `Storefront price drift on ${sku} (Hub SSOT $${effectiveHubPrice!.toFixed(2)} vs Live ${livePrice ? `$${livePrice.toFixed(2)}` : "—"} / Staging ${stagingPrice ? `$${stagingPrice.toFixed(2)}` : "—"})`,
-        evidence: `Read-only audit: Hub pricing remains SSOT and will overwrite storefront on next push.`,
+        summary: `Storefront price drift on ${displayLabel} (Hub $${effectiveHubPrice!.toFixed(2)} vs Live ${livePrice ? `$${livePrice.toFixed(2)}` : "—"} / Staging ${stagingPrice ? `$${stagingPrice.toFixed(2)}` : "—"})`,
+        evidence: `Read-only audit: Hub pricing remains the approved price and will overwrite storefront on next push.`,
         recommendedFix: "Do NOT edit Hub price in Studio; verify Hub Admin price and push Hub -> Woo.",
       });
     }
@@ -1183,7 +1197,7 @@ async function main() {
         safeFill: !currentDisplayTitle,
         operatorLocked: lockedFields.has("storefront_display_title") || lockedFields.has("title"),
         scrubDiffs: scrubPolicyCopy(currentDisplayTitle || rawTitle).diffs,
-        note: "Clean #4 family title (ZERO dimensions); exact sizes live on child variations + v1.7.3 #5 dynamic subheader.",
+        note: "Clean #4 family title (ZERO dimensions); exact sizes live on child variations + v1.7.4 #5 dynamic subheader.",
       });
     }
 
@@ -1576,15 +1590,15 @@ async function main() {
     { number: 2, label: "Primary Hero Photo", hubTarget: "finished_goods_catalog.image_url", populatedCount: listingRows.filter((l) => Boolean(fgBySku.get(String(l.global_sku).toUpperCase())?.image_url)).length, totalCount: liveCount, notes: `${verifiedMediaRewrites.size} HTTP-200 live upgrades` },
     { number: 3, label: "Collection Eyebrow", hubTarget: "ecommerce_listings.collection_label", populatedCount: listingRows.filter((l) => Boolean(l.collection_label?.trim())).length, totalCount: liveCount, notes: "Collection badge" },
     { number: 4, label: "Clean Product Title (NO SIZES)", hubTarget: "ecommerce_listings.storefront_display_title", populatedCount: listingRows.filter((l) => Boolean(l.storefront_display_title?.trim()) && !generateCleanFamilyTitle(l.storefront_display_title).hadDimensions).length, totalCount: liveCount, notes: "Zero dims in title; woo-catalog-sync cleans variable parents" },
-    { number: 5, label: "Dynamic Selected-Size Subheader", hubTarget: "ecommerce_listings.subheader_text + Plugin v1.7.3", populatedCount: listingRows.filter((l) => Boolean(l.subheader_text?.trim())).length, totalCount: liveCount, notes: "Live size/dims under H1 via v1.7.3 (default ON)" },
+    { number: 5, label: "Dynamic Selected-Size Subheader", hubTarget: "ecommerce_listings.subheader_text + Plugin v1.7.4", populatedCount: listingRows.filter((l) => Boolean(l.subheader_text?.trim())).length, totalCount: liveCount, notes: "Live size/dims under H1 via v1.7.4 (default ON)" },
     { number: 6, label: "Price Display (READ-ONLY / ADMIN-ONLY)", hubTarget: "ecommerce_listings.aluminum_msrp / fg.msrp", populatedCount: listingRows.filter((l) => parseMoney(l.aluminum_msrp) != null || parseMoney(fgBySku.get(String(l.global_sku).toUpperCase())?.msrp) != null).length, totalCount: liveCount, notes: "Hard-locked read-only in Harvester/Studio/Applier + Admin RBAC" },
-    { number: 7, label: "Customizability & Phoenix Lead-Time Callout", hubTarget: "Plugin v1.7.3 + construction_details", populatedCount: liveCount, totalCount: liveCount, notes: "Standard 6–8 wk Phoenix handcrafted policy" },
+    { number: 7, label: "Customizability & Phoenix Lead-Time Callout", hubTarget: "Plugin v1.7.4 + construction_details", populatedCount: liveCount, totalCount: liveCount, notes: "Standard 6–8 wk Phoenix handcrafted policy" },
     { number: 8, label: "Select Size Variation Dropdown", hubTarget: "pa_size -> child FIN-* SKUs", populatedCount: stagingVariations.length, totalCount: Math.max(stagingVariations.length, liveCount), notes: `${stagingParents.filter((p) => p.type === "variable").length} variable parents on Staging` },
     { number: 9, label: "Add-on Checkboxes", hubTarget: "ecommerce_storefront_addons / assigned_addons", populatedCount: listingRows.filter((l) => Array.isArray(l.assigned_addons) && (l.assigned_addons as unknown[]).length > 0).length, totalCount: liveCount, notes: `${addonsRows.length} active storefront add-ons` },
     { number: 10, label: "Powder-Coated Frames Swatches + Hover Zoom", hubTarget: "ecommerce_finish_assets (PWD-*)", populatedCount: finishAssets.filter((f) => f.finish_category === "powder" && Boolean(f.swatch_thumb_url)).length, totalCount: finishAssets.filter((f) => f.finish_category === "powder").length, notes: "2K hover-zoom texture audit in Tab 4" },
     { number: 11, label: "Frame Guidance Micro-Copy (Aluminum-Only)", hubTarget: "website-families.ts + Policy Scrubber", populatedCount: liveCount, totalCount: liveCount, notes: `${contradictions.filter((c) => c.category === "humid_climate_holdover").length} humid-climate holdovers flagged` },
     { number: 12, label: "Fabric Tier Radio & Conditional Swatch Grid", hubTarget: "ecommerce_finish_assets (FAB-*)", populatedCount: finishAssets.filter((f) => f.finish_category === "fabric" && Boolean(f.swatch_thumb_url)).length, totalCount: finishAssets.filter((f) => f.finish_category === "fabric").length, notes: `${swatchWithThumb}/${finishAssets.length} thumbs, ${swatchWith2k}/${finishAssets.length} 2K` },
-    { number: 13, label: "Pillow Accent Tier Radio & Swatch Grid", hubTarget: "ecommerce_finish_assets (FAB-* accent)", populatedCount: finishAssets.filter((f) => f.finish_category === "fabric").length, totalCount: finishAssets.filter((f) => f.finish_category === "fabric").length, notes: "WAPF auto-yield active (v1.7.2/v1.7.3)" },
+    { number: 13, label: "Pillow Accent Tier Radio & Swatch Grid", hubTarget: "ecommerce_finish_assets (FAB-* accent)", populatedCount: finishAssets.filter((f) => f.finish_category === "fabric").length, totalCount: finishAssets.filter((f) => f.finish_category === "fabric").length, notes: "WAPF auto-yield active (v1.7.2–v1.7.4)" },
     { number: 14, label: "Main Product Story Copy Below Hero", hubTarget: "ecommerce_listings.marketing_description", populatedCount: listingRows.filter((l) => (l.marketing_description ?? "").trim().length >= 40).length, totalCount: liveCount, notes: `Brand Reservoir: ${reservoir.length} passages` },
     { number: 15, label: "Dekton Stone / Tabletop Swatches + Hover Zoom", hubTarget: "ecommerce_finish_assets (DKT-*/DEC-*)", populatedCount: finishAssets.filter((f) => f.finish_category === "dekton" && Boolean(f.swatch_thumb_url)).length, totalCount: finishAssets.filter((f) => f.finish_category === "dekton").length, notes: "Conditional Dekton contract" },
     { number: 16, label: "Configuration / Orientation / Height Selector", hubTarget: "ecommerce_listings.orientation_mode / fg.height_tier", populatedCount: listingRows.filter((l) => Boolean(l.orientation_mode) || Boolean(fgBySku.get(String(l.global_sku).toUpperCase())?.height_tier)).length, totalCount: liveCount, notes: "LS/RS, Counter/Bar height" },

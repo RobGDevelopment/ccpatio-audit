@@ -10,6 +10,7 @@ import { inngest } from "@/inngest/client";
 import { logPimAudit, resolvePimOperator } from "@/lib/pim-audit";
 import {
   AdminPriceGuardError,
+  hasPriceValueChanged,
   requireAdminPriceEditAccess,
 } from "@/server/ecommerce/admin-price-guard";
 import { coerceHubItemType } from "@/lib/raw-material-sku";
@@ -112,9 +113,25 @@ export async function approveIntake(
     };
   }
 
+  const db = getDb();
+  const [existingFg] = await db
+    .select({
+      msrp: finished_goods_catalog.msrp,
+      cost: finished_goods_catalog.cost,
+    })
+    .from(finished_goods_catalog)
+    .where(eq(finished_goods_catalog.global_sku, canonicalSku))
+    .limit(1);
+
+  const incomingMsrp = enriched.msrp.trim();
+  const incomingCost = enriched.cost.trim();
+  // NEW P1-6: Never overwrite existing non-null msrp or cost to null when input is blank "".
+  const effectiveMsrp = incomingMsrp ? incomingMsrp : (existingFg?.msrp ?? null);
+  const effectiveCost = incomingCost ? incomingCost : (existingFg?.cost ?? null);
+
   if (
     (enriched.syncToWoo || enriched.syncToClover) &&
-    !enriched.msrp.trim()
+    !effectiveMsrp
   ) {
     return {
       ok: false,
@@ -123,7 +140,10 @@ export async function approveIntake(
     };
   }
 
-  if (enriched.msrp.trim() || enriched.cost.trim()) {
+  const msrpMutated = hasPriceValueChanged(existingFg?.msrp ?? null, effectiveMsrp);
+  const costMutated = hasPriceValueChanged(existingFg?.cost ?? null, effectiveCost);
+
+  if (msrpMutated || costMutated) {
     try {
       await requireAdminPriceEditAccess();
     } catch (err) {
@@ -139,7 +159,6 @@ export async function approveIntake(
   }
 
   const operator = await resolvePimOperator();
-  const db = getDb();
 
   const intake = await db.query.product_intake.findFirst({
     where: eq(product_intake.export_id, exportId),
@@ -253,8 +272,8 @@ export async function approveIntake(
         .insert(finished_goods_catalog)
         .values({
           global_sku: canonicalSku,
-          msrp: enriched.msrp.trim() || null,
-          cost: enriched.cost.trim() || null,
+          msrp: effectiveMsrp,
+          cost: effectiveCost,
           length: draft.dimensions.length ?? null,
           depth: draft.dimensions.depth ?? null,
           height: draft.dimensions.height ?? null,
@@ -271,8 +290,8 @@ export async function approveIntake(
         .onConflictDoUpdate({
           target: finished_goods_catalog.global_sku,
           set: {
-            msrp: enriched.msrp.trim() || null,
-            cost: enriched.cost.trim() || null,
+            msrp: effectiveMsrp,
+            cost: effectiveCost,
             length: draft.dimensions.length ?? null,
             depth: draft.dimensions.depth ?? null,
             height: draft.dimensions.height ?? null,

@@ -133,7 +133,7 @@ describe("WooCommerce REST v3 surgical payload builder", () => {
     status: "publish",
     shortDescription: "Short",
     description: "Full",
-    fabricSwatchesJson: '[{"sku":"FAB-ACT-ASH"}]',
+    fabricSwatchesJson: '[{"sku":"FAB-CAN-WHI"}]',
     addonPrices: {
       ironwood_price: 250,
       arms_price: 180,
@@ -237,7 +237,7 @@ describe("WooCommerce REST v3 surgical payload builder", () => {
     const meta = built.product.meta_data as Array<{ key: string; value: string }>;
     // Blank Hub must not wipe Yardi — omit key entirely when no deliberate value.
     expect(meta.some((m) => m.key === "_w3d_enabled")).toBe(false);
-    expect(meta.find((m) => m.key === "acf_fabric_swatches_json")?.value).toContain("FAB-ACT-ASH");
+    expect(meta.find((m) => m.key === "acf_fabric_swatches_json")?.value).toContain("FAB-CAN-WHI");
     for (const key of ACF_ADDON_PRICE_KEYS) {
       expect(meta.some((m) => m.key === key), key).toBe(true);
     }

@@ -3,18 +3,18 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 /**
- * Contract e2e: generated plugin + shipping console reflect Will Call Phoenix-only (v1.7.3).
+ * Contract e2e: generated plugin + shipping console reflect Will Call Phoenix-only (v1.7.4).
  * Does not hit live WordPress — proves Hub artifact / UI wiring for Yardi redeploy.
  */
 test.describe("shipping-plugin-will-call-and-hub-assurance", () => {
-  test("plugin PHP emergency path is Phoenix Will Call only with v1.7.3 build stamp", () => {
+  test("plugin PHP emergency path is Phoenix Will Call only with v1.7.4 build stamp", () => {
     const src = readFileSync(
       join(process.cwd(), "src/server/shipping/woo-shipping-plugin-zip.ts"),
       "utf8",
     );
-    expect(src).toContain('HUB_SHIPPING_PLUGIN_VERSION = "1.7.3"');
+    expect(src).toContain('HUB_SHIPPING_PLUGIN_VERSION = "1.7.4"');
     expect(src).toContain('HUB_SHIPPING_PLUGIN_BUILD = "buyer-options-ssot"');
-    expect(src).toContain("Version: 1.7.3");
+    expect(src).toContain("Version: 1.7.4");
     expect(src).toContain("buyer-options-ssot");
     expect(src).toContain("resolve_hub_url");
     expect(src).toContain("resolve_shared_secret");
@@ -29,12 +29,12 @@ test.describe("shipping-plugin-will-call-and-hub-assurance", () => {
     expect(block).not.toContain("ccpatio_pickup_solana");
   });
 
-  test("shipping console download CTA and active methods are v1.7.3 Will Call-only", () => {
+  test("shipping console download CTA and active methods are v1.7.4 Will Call-only", () => {
     const ui = readFileSync(
       join(process.cwd(), "src/components/shipping/ShippingTaxjarConsole.tsx"),
       "utf8",
     );
-    expect(ui).toContain("Download ccpatio-hub-shipping.zip (v1.7.3)");
+    expect(ui).toContain("Download ccpatio-hub-shipping.zip (v1.7.4)");
     expect(ui).toContain("ccpatio_willcall_factory_phoenix");
     expect(ui).toContain("method-showroom-pickups-retired");
     expect(ui).not.toContain('id: "ccpatio_pickup_scottsdale"');

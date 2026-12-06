@@ -60,7 +60,7 @@ describe("Strike F — WS1: Instant E-Commerce Portal Boot", () => {
       "src/app/embed/admin/master-catalog/ecommerce/ExecutiveStackHealthStrip.tsx",
     );
     expect(strip).toContain("useEmbedSession");
-    expect(strip).toContain("getExecutiveStackHealthAction(embedToken)");
+    expect(strip).toMatch(/getExecutiveStackHealthAction\(\s*embedToken/);
   });
 
   it("DB pool defaults to max=8, finish-intake supports readOnly, and testWooConnection supports fast=true (4s /products?per_page=1)", () => {

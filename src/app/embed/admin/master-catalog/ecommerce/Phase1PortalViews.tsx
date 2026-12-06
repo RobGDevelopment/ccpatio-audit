@@ -962,7 +962,7 @@ export function HubWooRowSyncControls({
                         "woo",
                       );
 
-                      if (!f.differs && !f.shouldGlowRecommend) {
+                      if (!f.differs && !f.shouldGlowRecommend && f.field !== "subheader_text") {
                         const previewText = f.adminPriceOnly
                           ? `Hub Price: ${formatHubPriceCalm(f.hubValue)} (Admin Only)`
                           : imageField
@@ -1288,9 +1288,11 @@ export function HubWooRowSyncControls({
                           data-testid={`hub-woo-field-${globalSku}-${f.field}`}
                           data-sync-state={fieldSync.state}
                           className={`rounded-xl border bg-white p-3.5 shadow-2xs ${
-                            f.shouldGlowRecommend && isRecommendedSelected
-                              ? "border-emerald-200/80"
-                              : "border-rose-200/90 border-l-4 border-l-rose-400"
+                            !f.differs && !f.shouldGlowRecommend
+                              ? "border-slate-200/90"
+                              : f.shouldGlowRecommend && isRecommendedSelected
+                                ? "border-emerald-200/80"
+                                : "border-rose-200/90 border-l-4 border-l-rose-400"
                           }`}
                         >
                           <div className="mb-2 flex flex-wrap items-center gap-2">
@@ -1305,7 +1307,11 @@ export function HubWooRowSyncControls({
                               <span
                                 className={`inline-block h-1.5 w-1.5 rounded-full ${fieldSync.dotClass}`}
                               />
-                              {f.shouldGlowRecommend ? "Pre-Filled Recommendation" : "Out of Sync"}
+                              {!f.differs && !f.shouldGlowRecommend
+                                ? "Live / Synced"
+                                : f.shouldGlowRecommend
+                                  ? "Pre-Filled Recommendation"
+                                  : "Out of Sync"}
                             </span>
                             <span
                               data-testid={`hub-woo-recommend-${globalSku}-${f.field}`}

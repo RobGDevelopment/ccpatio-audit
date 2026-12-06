@@ -38,6 +38,12 @@ import {
   upgradeStagingMediaUrlToLive,
   type PlainReadinessPill,
 } from "@/server/ecommerce/three-way-catalog-truth";
+import {
+  ecommerceFinishBySku,
+  resolveEcommerceFinishSku,
+} from "@/server/ecommerce/ecommerce-32-finish-roster";
+import { websiteFamilyKeyFor } from "@/server/ecommerce/website-families";
+import { familyCollectionScopeKey } from "@/server/ecommerce/woo-row-discrepancy";
 import bundledHarvestSnapshot from "@/server/ecommerce/snapshots/three-way-harvest.snapshot.json";
 
 export type LiveWebsiteProductSnapshot = {
@@ -634,6 +640,21 @@ export async function buildNeedsReviewBackfillSummary(): Promise<NeedsReviewBack
   }
 
   const items: NeedsReviewProductBackfill[] = [];
+  const itemByListingId = new Map<string, NeedsReviewProductBackfill>();
+  const familyAlignmentEntries: Array<{
+    listingId: string;
+    globalSku: string;
+    friendlyName: string;
+    needsFriendlyName: boolean;
+    heroImageUrl: string | null;
+    isThirdParty: boolean;
+    familyGroupKey: string;
+    locked: Set<string>;
+    currentDesc: string | null;
+    currentConstruction: string | null;
+    effectiveDesc: string | null;
+    effectiveConstruction: string | null;
+  }> = [];
   const counts = {
     photos: 0,
     descriptions: 0,
@@ -651,10 +672,21 @@ export async function buildNeedsReviewBackfillSummary(): Promise<NeedsReviewBack
       ),
     );
     const cached = cachedBySku.get(sku);
-    const nameCheck = generateCleanFriendlyProductName(row.storefrontDisplayTitle, [
-      row.productName,
-      cached?.liveTitle,
-    ]);
+    const hasLaydOrMissingRiser =
+      /\bLay'd\b/i.test(row.storefrontDisplayTitle ?? "") ||
+      (/\bW\/\s*Risers?\b/i.test(row.storefrontDisplayTitle ?? "") &&
+        /\b\d+"\s*Risers?\b/i.test(row.productName ?? ""));
+    const nameCheck = hasLaydOrMissingRiser
+      ? generateCleanFriendlyProductName(row.productName, [
+          row.storefrontDisplayTitle,
+          cached?.liveTitle,
+          sku,
+        ])
+      : generateCleanFriendlyProductName(row.storefrontDisplayTitle, [
+          row.productName,
+          cached?.liveTitle,
+          sku,
+        ]);
     const archetypeCtx = {
       globalSku: sku,
       productName: nameCheck.cleanTitle || row.productName,
@@ -671,15 +703,22 @@ export async function buildNeedsReviewBackfillSummary(): Promise<NeedsReviewBack
 
     const fields: NeedsReviewBlankFieldItem[] = [];
 
-    // 0. Product Name cleanup (embedded size mismatch like 36"x36" on 42X42, or orientation mismatch)
+    // 0. Product Name cleanup (embedded size mismatch like 36"x36" on 42X42, Lay'd/riser repair, or orientation mismatch)
     const currentDisplayTitle = normText(row.storefrontDisplayTitle);
     if (!locked.has("storefront_display_title") && !locked.has("title")) {
       if (currentDisplayTitle) {
         const sizeMismatch = detectSkuTitleSizeMismatch(sku, currentDisplayTitle);
-        const titleClean = generateCleanFriendlyProductName(currentDisplayTitle, [
-          row.productName,
-          cached?.liveTitle,
-        ]);
+        const titleClean = hasLaydOrMissingRiser
+          ? generateCleanFriendlyProductName(row.productName, [
+              currentDisplayTitle,
+              cached?.liveTitle,
+              sku,
+            ])
+          : generateCleanFriendlyProductName(currentDisplayTitle, [
+              row.productName,
+              cached?.liveTitle,
+              sku,
+            ]);
         const orientTitle = fixOrientationCopyForSku(sku, currentDisplayTitle);
         const targetTitle = orientTitle.changed
           ? generateCleanFriendlyProductName(orientTitle.fixed).cleanTitle || orientTitle.fixed
@@ -689,7 +728,8 @@ export async function buildNeedsReviewBackfillSummary(): Promise<NeedsReviewBack
           !looksLikeRawSku(targetTitle) &&
           (sizeMismatch.mismatched ||
             titleClean.hadDimensions ||
-            orientTitle.changed) &&
+            orientTitle.changed ||
+            hasLaydOrMissingRiser) &&
           targetTitle !== currentDisplayTitle
         ) {
           fields.push({
@@ -697,12 +737,16 @@ export async function buildNeedsReviewBackfillSummary(): Promise<NeedsReviewBack
             plainLabel: "Product Name",
             proposedValue: targetTitle,
             sourceLabel: "CC Patio Naming Standard",
-            cleanedNotice: "Fixed Size/Orientation",
-            reason: sizeMismatch.mismatched
-              ? `Title size (${sizeMismatch.titleSize}) did not match SKU (${sizeMismatch.skuSize})`
-              : orientTitle.changed
-                ? "Aligned Left/Right orientation wording with SKU"
-                : "Removed embedded size from main title (shown dynamically under title)",
+            cleanedNotice: hasLaydOrMissingRiser
+              ? "Fixed Name / Risers"
+              : "Fixed Size/Orientation",
+            reason: hasLaydOrMissingRiser
+              ? "Restored canonical Laylo name and riser specification"
+              : sizeMismatch.mismatched
+                ? `Title size (${sizeMismatch.titleSize}) did not match SKU (${sizeMismatch.skuSize})`
+                : orientTitle.changed
+                  ? "Aligned Left/Right orientation wording with SKU"
+                  : "Removed embedded size from main title (shown dynamically under title)",
           });
           counts.descriptions += 1;
         }
@@ -960,23 +1004,175 @@ export async function buildNeedsReviewBackfillSummary(): Promise<NeedsReviewBack
       }
     }
 
+    const proposedDescField = fields.find((f) => f.field === "marketing_description");
+    const proposedConsField = fields.find((f) => f.field === "construction_details");
+    const resolvedHeroUrl =
+      upgradeStagingMediaUrlToLive(currentImage) ??
+      currentImage ??
+      cached?.liveImage ??
+      null;
+    const friendlyName = nameCheck.needsFriendlyName
+      ? `Needs Friendly Name (${sku})`
+      : nameCheck.cleanTitle;
+
+    const famKey = websiteFamilyKeyFor({
+      globalSku: sku,
+      productName: row.productName,
+      storefrontDisplayTitle: row.storefrontDisplayTitle,
+    });
+    const collScope = familyCollectionScopeKey({
+      globalSku: sku,
+      collectionLabel: row.collectionLabel,
+    });
+    familyAlignmentEntries.push({
+      listingId: row.listingId,
+      globalSku: sku,
+      friendlyName,
+      needsFriendlyName: nameCheck.needsFriendlyName,
+      heroImageUrl: resolvedHeroUrl,
+      isThirdParty: warranty.isThirdParty,
+      familyGroupKey: `${famKey}::${collScope}`,
+      locked,
+      currentDesc,
+      currentConstruction,
+      effectiveDesc: proposedDescField?.proposedValue ?? currentDesc,
+      effectiveConstruction: proposedConsField?.proposedValue ?? currentConstruction,
+    });
+
     if (fields.length > 0) {
       totalBlankFieldsReady += fields.length;
-      items.push({
+      const item: NeedsReviewProductBackfill = {
         listingId: row.listingId,
         globalSku: sku,
-        friendlyName: nameCheck.needsFriendlyName
-          ? `Needs Friendly Name (${sku})`
-          : nameCheck.cleanTitle,
+        friendlyName,
         needsFriendlyName: nameCheck.needsFriendlyName,
-        heroImageUrl:
-          upgradeStagingMediaUrlToLive(currentImage) ??
-          currentImage ??
-          cached?.liveImage ??
-          null,
+        heroImageUrl: resolvedHeroUrl,
         isThirdParty: warranty.isThirdParty,
         fields,
-      });
+      };
+      items.push(item);
+      itemByListingId.set(row.listingId, item);
+    }
+  }
+
+  // NEW P1-4: Surface drifted multi-size family copy in Needs Review so a 1-click fill
+  // brings all unlocked siblings into 100% copy harmony (converging cleanly to 0 post-apply).
+  const byFamilyGroup = new Map<string, typeof familyAlignmentEntries>();
+  for (const entry of familyAlignmentEntries) {
+    if (!entry.familyGroupKey || entry.familyGroupKey.startsWith("::")) continue;
+    const list = byFamilyGroup.get(entry.familyGroupKey) ?? [];
+    list.push(entry);
+    byFamilyGroup.set(entry.familyGroupKey, list);
+  }
+  const normalizeForFacingCompare = (text: string) =>
+    text
+      .replace(/\b(?:left|right)[- ]?(?:side|hand)?(?:\s+facing)?\b/gi, "<FACING>")
+      .replace(/\s+/g, " ")
+      .trim();
+
+  for (const members of byFamilyGroup.values()) {
+    if (members.length < 2) continue;
+
+    for (const spec of [
+      {
+        field: "marketing_description" as const,
+        plainLabel: "Product Description",
+        lockKeys: ["marketing_description", "description"],
+        getCurrent: (m: (typeof familyAlignmentEntries)[number]) => m.currentDesc,
+        getEffective: (m: (typeof familyAlignmentEntries)[number]) => m.effectiveDesc,
+        countKey: "descriptions" as const,
+      },
+      {
+        field: "construction_details" as const,
+        plainLabel: "Materials & Care",
+        lockKeys: ["construction_details"],
+        getCurrent: (m: (typeof familyAlignmentEntries)[number]) => m.currentConstruction,
+        getEffective: (m: (typeof familyAlignmentEntries)[number]) => m.effectiveConstruction,
+        countKey: "materialsAndCare" as const,
+      },
+    ]) {
+      const nonEmpty = members
+        .map((m) => ({
+          member: m,
+          val: spec.getEffective(m)?.trim() ?? "",
+          locked: spec.lockKeys.some((k) => m.locked.has(k)),
+        }))
+        .filter((x) => x.val.length > 0);
+      if (nonEmpty.length < 2) continue;
+
+      const distinctNorm = new Set(nonEmpty.map((x) => normalizeForFacingCompare(x.val)));
+      if (distinctNorm.size <= 1) continue;
+
+      // Pick canonical family copy: prefer operator-locked sibling (longest), else mode (tie-break longest)
+      const lockedCandidates = nonEmpty.filter((x) => x.locked);
+      let canonicalRaw: string;
+      if (lockedCandidates.length > 0) {
+        lockedCandidates.sort((a, b) => b.val.length - a.val.length);
+        canonicalRaw = lockedCandidates[0]!.val;
+      } else {
+        const freq = new Map<string, { count: number; sample: string }>();
+        for (const cand of nonEmpty) {
+          const normKey = normalizeForFacingCompare(cand.val);
+          const prev = freq.get(normKey);
+          if (prev) {
+            prev.count += 1;
+            if (cand.val.length > prev.sample.length) prev.sample = cand.val;
+          } else {
+            freq.set(normKey, { count: 1, sample: cand.val });
+          }
+        }
+        const ranked = [...freq.values()].sort(
+          (a, b) => b.count - a.count || b.sample.length - a.sample.length,
+        );
+        canonicalRaw = ranked[0]!.sample;
+      }
+
+      const canonicalClean = scrubPolicyCopy(canonicalRaw).cleaned;
+      if (!canonicalClean) continue;
+
+      for (const m of members) {
+        const isLocked = spec.lockKeys.some((k) => m.locked.has(k));
+        if (isLocked) continue;
+        const targetVal = fixOrientationCopyForSku(m.globalSku, canonicalClean).fixed;
+        const currentEff = spec.getEffective(m)?.trim() ?? "";
+        if (normalizeForFacingCompare(currentEff) === normalizeForFacingCompare(targetVal)) {
+          continue;
+        }
+        const currentDb = spec.getCurrent(m)?.trim() ?? "";
+        if (currentDb === targetVal) continue;
+
+        let item = itemByListingId.get(m.listingId);
+        if (!item) {
+          item = {
+            listingId: m.listingId,
+            globalSku: m.globalSku,
+            friendlyName: m.friendlyName,
+            needsFriendlyName: m.needsFriendlyName,
+            heroImageUrl: m.heroImageUrl,
+            isThirdParty: m.isThirdParty,
+            fields: [],
+          };
+          items.push(item);
+          itemByListingId.set(m.listingId, item);
+        }
+
+        const existingIdx = item.fields.findIndex((f) => f.field === spec.field);
+        const proposal: NeedsReviewBlankFieldItem = {
+          field: spec.field,
+          plainLabel: spec.plainLabel,
+          proposedValue: targetVal,
+          sourceLabel: "Family Copy Alignment",
+          cleanedNotice: "Aligned Family Copy",
+          reason: "Aligns sibling copy across multi-size family for storefront consistency",
+        };
+        if (existingIdx >= 0) {
+          item.fields[existingIdx] = proposal;
+        } else {
+          item.fields.push(proposal);
+          totalBlankFieldsReady += 1;
+          counts[spec.countKey] += 1;
+        }
+      }
     }
   }
 
@@ -1121,7 +1317,7 @@ export async function listOffWebsiteFactoryCatalog(input: {
   ]);
 
   const rows: OffWebsiteFactoryCatalogRow[] = dataRows.map((r) => {
-    const nameRes = generateCleanFriendlyProductName(r.originalName);
+    const nameRes = generateCleanFriendlyProductName(r.originalName, [r.globalSku]);
     const msrp = normMoney(r.fgMsrp);
     const cost = normMoney(r.fgCost) ?? normMoney(r.baseCost);
     const hasBoxSize =
@@ -1238,6 +1434,45 @@ const CLEANUP_CATEGORY_MAP: Record<
   },
 };
 
+export function isActionableFinishSwatchSku(sku: string | null | undefined): boolean {
+  const s = String(sku ?? "").trim().toUpperCase();
+  if (!s) return false;
+  // Always keep any of the 32 canonical e-commerce finishes
+  if (ecommerceFinishBySku(s) != null) return true;
+  // Drop retired aliases whose canonical 32 finish already owns the swatch (e.g. PWD-WILD-RICE, DEC-NILIUM)
+  if (resolveEcommerceFinishSku(s) != null) return false;
+  // Drop junk ("f"), legacy STN-*/DEC-* slab codes, and cutlist tabletop DKT-* codes with numeric dimensions
+  if (/^(?:FAB|PWD)-[A-Z0-9]{2,}(?:-[A-Z0-9]{2,})+$/.test(s)) return true;
+  if (/^DKT-[A-Z]{3,}$/.test(s)) return true;
+  return false;
+}
+
+export function sanitizeCleanupPlainEnglish(
+  text: string | null | undefined,
+  skuToNameMap?: ReadonlyMap<string, string>,
+): string {
+  let out = String(text ?? "");
+  if (!out.trim()) return "";
+  // Replace "Hub SSOT" BEFORE standalone "SSOT" so "Hub Hub" can NEVER appear
+  out = out
+    .replace(/\bHub\s+SSOT\b/gi, "Hub")
+    .replace(/\.pu-price/gi, "gallery popup")
+    .replace(/\bElementor\b/gi, "page builder")
+    .replace(/\bSSOT\b/gi, "Hub")
+    .replace(/\bHub\s+Hub\b/gi, "Hub")
+    .replace(/\bsync_to_woo\b/gi, "website visibility")
+    .replace(/\bin Tab 1\b/gi, "in Needs Review")
+    .replace(/`4" Risers`/g, '4" Risers');
+
+  if (skuToNameMap && skuToNameMap.size > 0) {
+    out = out.replace(/\b(?:FIN|3P)-[A-Z0-9]+(?:-[A-Z0-9]+)+\b/gi, (rawSku) => {
+      const friendly = skuToNameMap.get(rawSku.toUpperCase());
+      return friendly ? friendly : rawSku;
+    });
+  }
+  return out.replace(/\s{2,}/g, " ").trim();
+}
+
 export function loadWebsitePageCleanupList(): {
   generatedAt: string | null;
   items: WebsitePageCleanupItem[];
@@ -1246,14 +1481,71 @@ export function loadWebsitePageCleanupList(): {
   const truth = loadCachedHarvestTruth();
   const raw = truth?.tab4Contradictions ?? [];
 
+  // Build SKU -> friendly product name lookup from snapshot families & catalog rows
+  const skuToFriendlyName = new Map<string, string>();
+  for (const fam of truth?.tab1Families ?? []) {
+    const cleanFam = generateCleanFriendlyProductName(fam.cleanFamilyTitle).cleanTitle || fam.cleanFamilyTitle;
+    for (const s of fam.globalSkus ?? []) {
+      if (s && cleanFam && !looksLikeRawSku(cleanFam)) {
+        skuToFriendlyName.set(String(s).toUpperCase(), cleanFam);
+      }
+    }
+    for (const ps of fam.perSkuProposals ?? []) {
+      const psName = (ps as { productName?: string | null }).productName ?? null;
+      const clean = generateCleanFriendlyProductName(psName, [cleanFam, ps.globalSku]).cleanTitle;
+      if (ps.globalSku && clean && !looksLikeRawSku(clean)) {
+        skuToFriendlyName.set(String(ps.globalSku).toUpperCase(), clean);
+      }
+    }
+  }
+  for (const row of truth?.tab3CatalogRows ?? []) {
+    const key = String(row.globalSku ?? "").toUpperCase();
+    if (!key || skuToFriendlyName.has(key)) continue;
+    const extra = row as { cleanTitle?: string | null; productName?: string | null };
+    const clean = generateCleanFriendlyProductName(extra.cleanTitle ?? null, [extra.productName ?? null, key]).cleanTitle;
+    if (clean && !looksLikeRawSku(clean)) {
+      skuToFriendlyName.set(key, clean);
+    }
+  }
+
   const items: WebsitePageCleanupItem[] = [];
   const counts = new Map<string, number>();
   const seenKeys = new Set<string>();
-  let swatchGapCount = 0;
+  const swatchGapsByFamily = new Map<
+    string,
+    Array<{ sku: string; displayName: string; isRoster32: boolean; missingDesc: string }>
+  >();
+  const seenSwatchSkus = new Set<string>();
 
   for (const r of raw) {
     if (r.category === "swatch_hover_gap") {
-      swatchGapCount += 1;
+      const sku = String(r.sku ?? "").trim().toUpperCase();
+      if (!isActionableFinishSwatchSku(sku) || seenSwatchSkus.has(sku)) {
+        continue;
+      }
+      seenSwatchSkus.add(sku);
+      const rosterDef = ecommerceFinishBySku(sku);
+      const nameMatch = r.summary.match(/\(([^)]+)\)/);
+      const rawDisplay = rosterDef?.displayName || nameMatch?.[1]?.trim() || sku;
+      const displayName = rawDisplay.toUpperCase() === sku ? sku : `${rawDisplay} (${sku})`;
+      const familyLabel = sku.startsWith("PWD-")
+        ? "Powder Coat"
+        : sku.startsWith("DKT-")
+          ? "Dekton"
+          : "Fabric";
+      const missingDesc = /swatch_thumb_url/.test(r.summary) && /texture_2k_url/.test(r.summary)
+        ? "thumbnail & 2K hover-zoom"
+        : /texture_2k_url/.test(r.summary)
+          ? "2K hover-zoom"
+          : "swatch thumbnail";
+      const bucket = swatchGapsByFamily.get(familyLabel) ?? [];
+      bucket.push({
+        sku,
+        displayName,
+        isRoster32: rosterDef != null,
+        missingDesc,
+      });
+      swatchGapsByFamily.set(familyLabel, bucket);
       continue;
     }
     const mapped = CLEANUP_CATEGORY_MAP[r.category];
@@ -1285,21 +1577,13 @@ export function loadWebsitePageCleanupList(): {
     if (seenKeys.has(dedupKey)) continue;
     seenKeys.add(dedupKey);
 
-    const cleanSummary = r.summary
-      .replace(/\.pu-price/gi, "gallery popup")
-      .replace(/\bElementor\b/gi, "page builder")
-      .replace(/\bSSOT\b/gi, "Hub")
-      .replace(/\bsync_to_woo\b/gi, "website visibility");
+    const cleanSummary = sanitizeCleanupPlainEnglish(r.summary, skuToFriendlyName);
     const rawFix =
       r.category === "humid_climate_holdover"
         ? COASTAL_ALUMINUM_PDP_REPLACEMENT
         : r.recommendedFix || mapped.defaultFix;
-    const cleanFix = rawFix
-      .replace(/\.pu-price/gi, "gallery popup")
-      .replace(/\bElementor\b/gi, "page builder")
-      .replace(/\bSSOT\b/gi, "Hub")
-      .replace(/\bin Tab 1\b/gi, "in Needs Review")
-      .replace(/`4" Risers`/g, '4" Risers');
+    const cleanFix = sanitizeCleanupPlainEnglish(rawFix, skuToFriendlyName);
+    const cleanDetail = sanitizeCleanupPlainEnglish(r.evidence, skuToFriendlyName).slice(0, 220);
 
     items.push({
       id: r.id,
@@ -1308,25 +1592,50 @@ export function loadWebsitePageCleanupList(): {
       pageUrl: r.url,
       productCode: r.sku && !looksLikeRawSku(r.sku) ? r.sku : null,
       summary: cleanSummary,
-      detail: r.evidence.slice(0, 220),
+      detail: cleanDetail,
       suggestedFix: cleanFix,
     });
     counts.set(mapped.issueType, (counts.get(mapped.issueType) ?? 0) + 1);
   }
 
-  if (swatchGapCount > 0) {
-    const issueType = "Finish Swatch Preview Gaps";
-    items.push({
-      id: "C-SWATCH-SUMMARY",
-      priority: "Low",
-      issueType,
-      pageUrl: "https://www.ccpatio.com/online-product/",
-      productCode: null,
-      summary: `${swatchGapCount} finish swatches are missing thumbnail or enlarged hover-zoom textures`,
-      detail: `${swatchGapCount} active finishes need thumbnail or 2K hover-zoom assets in Finishes Studio.`,
-      suggestedFix: "Upload high-resolution swatch thumbnails and 2K hover-zoom textures in Finishes.",
-    });
-    counts.set(issueType, 1);
+  // Emit actionable Finish Swatch Preview Gaps:
+  // - Individual rows for any active 32 e-commerce finish missing assets
+  // - Clean family-grouped rows listing exact finish names + codes for extended showroom finishes
+  const swatchIssueType = "Finish Swatch Preview Gaps";
+  for (const [familyLabel, entries] of swatchGapsByFamily.entries()) {
+    const roster32Entries = entries.filter((e) => e.isRoster32);
+    const showroomEntries = entries
+      .filter((e) => !e.isRoster32)
+      .sort((a, b) => a.sku.localeCompare(b.sku));
+
+    for (const entry of roster32Entries) {
+      items.push({
+        id: `C-SWATCH-${entry.sku}`,
+        priority: "High",
+        issueType: swatchIssueType,
+        pageUrl: "https://www.ccpatio.com/online-product/",
+        productCode: entry.sku,
+        summary: `Active ${familyLabel} swatch ${entry.displayName} is missing ${entry.missingDesc}`,
+        detail: `${entry.displayName} (${familyLabel}) requires a high-resolution swatch thumbnail and 2K hover-zoom texture in Finishes Studio.`,
+        suggestedFix: "Upload high-resolution swatch thumbnail and 2K hover-zoom texture in Finishes.",
+      });
+      counts.set(swatchIssueType, (counts.get(swatchIssueType) ?? 0) + 1);
+    }
+
+    if (showroomEntries.length > 0) {
+      const codeList = showroomEntries.map((e) => e.displayName).join(", ");
+      items.push({
+        id: `C-SWATCH-FAMILY-${familyLabel.toUpperCase().replace(/\s+/g, "-")}`,
+        priority: "Low",
+        issueType: swatchIssueType,
+        pageUrl: "https://www.ccpatio.com/online-product/",
+        productCode: null,
+        summary: `${showroomEntries.length} ${familyLabel} finish swatch${showroomEntries.length === 1 ? "" : "es"} missing 2K hover-zoom textures`,
+        detail: `${familyLabel} finishes needing 2K hover textures (${showroomEntries.length}): ${codeList}`,
+        suggestedFix: "Upload 2K hover-zoom textures and thumbnails for these finishes in Finishes Studio.",
+      });
+      counts.set(swatchIssueType, (counts.get(swatchIssueType) ?? 0) + 1);
+    }
   }
 
   return {

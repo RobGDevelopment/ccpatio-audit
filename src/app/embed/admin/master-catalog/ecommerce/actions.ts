@@ -1758,16 +1758,6 @@ export async function saveProductHubAddonsFromModalAction(input: {
         : [],
     );
 
-    if (hasAddonPriceOverrideMutation(beforePrimary, normalized)) {
-      await requireAdminPriceEditAccess(input.embedToken);
-    }
-
-    await db
-      .update(ecommerce_listings)
-      .set({ assigned_addons: normalized, updated_at: new Date() })
-      .where(eq(ecommerce_listings.id, listing.id));
-
-    const updatedSiblingSkus: string[] = [];
     const beforeSiblings: Array<{
       id: string;
       global_sku: string;
@@ -1807,12 +1797,32 @@ export async function saveProductHubAddonsFromModalAction(input: {
               : [],
           ),
         });
-        await db
-          .update(ecommerce_listings)
-          .set({ assigned_addons: normalized, updated_at: new Date() })
-          .where(eq(ecommerce_listings.id, sib.id));
-        updatedSiblingSkus.push(sib.globalSku);
       }
+    }
+
+    // NEW P1-6: Check priceOverride mutations across primary AND every target family sibling
+    // BEFORE executing any database write.
+    const anyPriceOverrideMutation =
+      hasAddonPriceOverrideMutation(beforePrimary, normalized) ||
+      beforeSiblings.some((sib) =>
+        hasAddonPriceOverrideMutation(sib.assigned_addons, normalized),
+      );
+    if (anyPriceOverrideMutation) {
+      await requireAdminPriceEditAccess(input.embedToken);
+    }
+
+    await db
+      .update(ecommerce_listings)
+      .set({ assigned_addons: normalized, updated_at: new Date() })
+      .where(eq(ecommerce_listings.id, listing.id));
+
+    const updatedSiblingSkus: string[] = [];
+    for (const sib of beforeSiblings) {
+      await db
+        .update(ecommerce_listings)
+        .set({ assigned_addons: normalized, updated_at: new Date() })
+        .where(eq(ecommerce_listings.id, sib.id));
+      updatedSiblingSkus.push(sib.global_sku);
     }
 
     try {
@@ -2588,6 +2598,7 @@ export async function applyBlankHubFieldsAction(input: {
       let productsUpdated = 0;
       let fieldsUpdated = 0;
       const now = new Date();
+      const auditRows: Array<typeof portal_audit_log.$inferInsert> = [];
 
       for (const item of targets) {
         const prevListing = listingById.get(item.listingId);
@@ -2724,7 +2735,7 @@ export async function applyBlankHubFieldsAction(input: {
             .where(eq(finished_goods_catalog.global_sku, item.globalSku));
         }
 
-        await tx.insert(portal_audit_log).values({
+        auditRows.push({
           actor_email: actor.email,
           actor_label: actor.label,
           action_type: "woo_harvest_applied",
@@ -2740,6 +2751,11 @@ export async function applyBlankHubFieldsAction(input: {
 
         productsUpdated += 1;
         fieldsUpdated += fieldCountForRow;
+      }
+
+      // NEW P2-2: Single batched multi-row INSERT for all audit entries in this transaction.
+      if (auditRows.length > 0) {
+        await tx.insert(portal_audit_log).values(auditRows);
       }
 
       return { updatedProducts: productsUpdated, updatedFields: fieldsUpdated };
