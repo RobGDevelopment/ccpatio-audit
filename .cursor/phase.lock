@@ -8,6 +8,7 @@
   "target_test": "npx tsc --noEmit && npx vitest run tests/antigravity-portal-audit-remediation.test.ts tests/three-way-harvester-and-scrubber.test.ts tests/dictionary-system.test.ts && npm run qa:lifecycle",
   "allowed_files": [
     ".cursor/phase.lock",
+    ".github/workflows/middleware.yml",
     "scripts/ops/harvest-three-way-truth.ts",
     "scripts/ops/lib/three-way-scrubber.ts",
     "scripts/ops/apply-three-way-hub-backfill.ts",

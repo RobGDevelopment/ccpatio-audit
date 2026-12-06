@@ -142,4 +142,6 @@ jobs:
           tests/shipping-plugin-will-call-and-hub-assurance.test.ts
           tests/go-live-willcall-freight-triage-hardening.test.ts
           tests/post-audit-hardening-v172.test.ts
+          tests/three-way-harvester-and-scrubber.test.ts
+          tests/antigravity-portal-audit-remediation.test.ts
       - run: npm run db:check

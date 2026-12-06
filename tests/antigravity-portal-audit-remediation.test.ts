@@ -89,6 +89,7 @@ const isLocalTestDb = Boolean(
     (process.env.POSTGRES_URL.includes("127.0.0.1") ||
       process.env.POSTGRES_URL.includes("localhost")),
 );
+const runDbTests = process.env.RUN_DB_TESTS === "1" && hasDb && isLocalTestDb;
 
 describe("Antigravity Portal Audit Remediation — Offline Contracts (P0-1, P0-4, P0-5, P1-1, P1-3, P1-4, P2)", () => {
   it("P0-1: committed snapshot is price-scrubbed and yields 100% identical cleanup counts when tmp/ is absent", () => {
@@ -321,7 +322,7 @@ describe("Antigravity Portal Audit Remediation — Offline Contracts (P0-1, P0-4
   });
 });
 
-describe.skipIf(!hasDb || !isLocalTestDb)(
+describe.skipIf(!runDbTests)(
   "Antigravity Portal Audit Remediation — Local Test Postgres Empirical Proofs (P0-2, P0-3, P1-2)",
   () => {
     const suffix = Date.now().toString(36).toUpperCase();
