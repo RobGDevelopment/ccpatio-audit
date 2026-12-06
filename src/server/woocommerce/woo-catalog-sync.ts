@@ -494,6 +494,29 @@ export type BuildSurgicalWooPayloadOptions = {
  * Build a surgical parent PUT body + variation batch payload.
  * Never includes protected meta or gallery images unless hero ownership is claimed.
  */
+/**
+ * Strip size/dimension tokens from variable parent titles (#4 clean family title).
+ * Variable parents must show only the clean family name (e.g. "Bravada Sofa",
+ * never "Bravada Sofa 72\" x 34\"" or "Bravada Sofa 72x34"); exact sizes live on
+ * child variations and the v1.7.3 dynamic selected-size subheader (#5).
+ */
+export function cleanVariableParentTitle(name: string): string {
+  const raw = String(name ?? "").trim();
+  if (!raw) return "";
+  const stripped = raw
+    // Strip WxDxH or WxD pairs (with or without inch marks / spaces)
+    .replace(/\b\d+(?:\.\d+)?\s*"?\s*[xX×]\s*\d+(?:\.\d+)?\s*"?(?:\s*[xX×]\s*\d+(?:\.\d+)?\s*"?)?/g, " ")
+    // Strip diameter callouts like `84" Diameter` or `Diameter 84"`
+    .replace(/\b(?:\d+(?:\.\d+)?\s*"\s*Diameter|Diameter\s*\d+(?:\.\d+)?\s*")/gi, " ")
+    // Strip trailing standalone furniture size like `72"` (preserve `6" Risers`, `SH`, `BH`, `AH`)
+    .replace(/\s+\b(?:1[4-9]|[2-9]\d|1\d{2}|2[0-4]\d)(?:\.\d+)?\s*"(?!\s*(?:Riser|Risers|SH|BH|AH|Seat|Back|Arm)\b)\s*$/i, "")
+    .replace(/\(\s*\)/g, " ")
+    .replace(/\s*[-–—|]+\s*$/g, "")
+    .replace(/\s{2,}/g, " ")
+    .trim();
+  return stripped || raw;
+}
+
 export function buildSurgicalWooPayload(
   parent: HubParentInput,
   units: WooStoreUnits,
@@ -791,7 +814,7 @@ export function buildSurgicalWooPayload(
   }
 
   const product: Record<string, unknown> = {
-    name: parent.name,
+    name: isSimple ? parent.name : cleanVariableParentTitle(parent.name),
     sku: parent.sku,
     status: effectiveStatus,
     type: isSimple ? "simple" : "variable",

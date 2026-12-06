@@ -8,6 +8,10 @@ import { and, eq, ne, sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { inngest } from "@/inngest/client";
 import { logPimAudit, resolvePimOperator } from "@/lib/pim-audit";
+import {
+  AdminPriceGuardError,
+  requireAdminPriceEditAccess,
+} from "@/server/ecommerce/admin-price-guard";
 import { coerceHubItemType } from "@/lib/raw-material-sku";
 import { parseFreeTextCutCards } from "@/lib/sketchup-cutlist/notes-codec";
 import { getDb } from "@/server/db/client";
@@ -117,6 +121,21 @@ export async function approveIntake(
       error: "MSRP is required when syncing to WooCommerce or Clover.",
       code: "validation",
     };
+  }
+
+  if (enriched.msrp.trim() || enriched.cost.trim()) {
+    try {
+      await requireAdminPriceEditAccess();
+    } catch (err) {
+      return {
+        ok: false,
+        error:
+          err instanceof AdminPriceGuardError
+            ? err.message
+            : "Forbidden: Only Hub Admin / SuperAdmin may set MSRP or cost during intake approval.",
+        code: "validation",
+      };
+    }
   }
 
   const operator = await resolvePimOperator();

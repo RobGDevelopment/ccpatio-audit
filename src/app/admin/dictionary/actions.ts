@@ -25,6 +25,11 @@ import {
 import { getDb } from "@/server/db/client";
 import { getSupabaseSecretKey, getSupabaseUrl, createSupabaseFetch } from "@/lib/supabase-env";
 import { getPimSession, logPimAudit, resolvePimOperator } from "@/lib/pim-audit";
+import {
+  AdminPriceGuardError,
+  hasPriceValueChanged,
+  requireAdminPriceEditAccess,
+} from "@/server/ecommerce/admin-price-guard";
 import { PathAFenceError } from "@/server/path-a/katana-fence";
 import {
   finished_goods_catalog,
@@ -792,6 +797,33 @@ export async function saveCatalogDraft(
 
     const db = getDb();
 
+    const [preExistingCatalog] = await db
+      .select({
+        msrp: finished_goods_catalog.msrp,
+        cost: finished_goods_catalog.cost,
+      })
+      .from(finished_goods_catalog)
+      .where(eq(finished_goods_catalog.global_sku, globalSku))
+      .limit(1);
+    const nextMsrp = msrp ?? preExistingCatalog?.msrp ?? null;
+    const nextCost = cost ?? preExistingCatalog?.cost ?? null;
+    if (
+      hasPriceValueChanged(preExistingCatalog?.msrp ?? null, nextMsrp) ||
+      hasPriceValueChanged(preExistingCatalog?.cost ?? null, nextCost)
+    ) {
+      try {
+        await requireAdminPriceEditAccess();
+      } catch (err) {
+        return {
+          ok: false,
+          error:
+            err instanceof AdminPriceGuardError
+              ? err.message
+              : "Forbidden: Only Hub Admin / SuperAdmin may edit MSRP or cost.",
+        };
+      }
+    }
+
     await db.transaction(async (tx) => {
       if (newSku !== globalSku) {
         const [existingMapping] = await tx
@@ -1248,6 +1280,20 @@ export async function patchCatalogField(input: {
     if (!CATALOG_PATCH_FIELDS.has(field)) {
       return { ok: false, success: false, error: `Field ${field} is not inline-editable` };
     }
+    if (field === "msrp" || field === "cost") {
+      try {
+        await requireAdminPriceEditAccess();
+      } catch (err) {
+        return {
+          ok: false,
+          success: false,
+          error:
+            err instanceof AdminPriceGuardError
+              ? err.message
+              : "Forbidden: Only Hub Admin / SuperAdmin may edit MSRP or cost.",
+        };
+      }
+    }
 
     const raw = input.value.trim();
     const catalogValidation = validateCatalogFieldPatch(
@@ -1473,6 +1519,18 @@ export async function patchMappingField(input: {
         patch.katana_material_id = null;
       }
     } else if (field === "base_cost") {
+      try {
+        await requireAdminPriceEditAccess();
+      } catch (err) {
+        return {
+          ok: false,
+          success: false,
+          error:
+            err instanceof AdminPriceGuardError
+              ? err.message
+              : "Forbidden: Only Hub Admin / SuperAdmin may edit base_cost.",
+        };
+      }
       const raw = String(input.value).trim().replace(/[$,\s]/g, "");
       patch.base_cost = raw.length > 0 ? raw : null;
     } else {
@@ -1820,6 +1878,19 @@ export async function createSkuMapping(
     const category = data.category.trim();
     const uom = (data.unitOfMeasure?.trim() || "ea").toLowerCase();
     const cost = parseOptionalCost(data.baseCost);
+    if (cost !== null) {
+      try {
+        await requireAdminPriceEditAccess();
+      } catch (err) {
+        return {
+          ok: false,
+          error:
+            err instanceof AdminPriceGuardError
+              ? err.message
+              : "Forbidden: Only Hub Admin / SuperAdmin may set base_cost.",
+        };
+      }
+    }
     const syncToWoo = data.syncToWoo ?? false;
     const now = new Date();
     const operator = await resolvePimOperator();

@@ -32,6 +32,11 @@ import {
   type StorefrontAddonView,
 } from "@/server/ecommerce/storefront-addons";
 import { getPimSession, isEmbedPrincipal } from "@/lib/pim-audit";
+import {
+  AdminPriceGuardError,
+  hasPriceValueChanged,
+  requireAdminPriceEditAccess,
+} from "@/server/ecommerce/admin-price-guard";
 import { canEditCatalogMerchandising } from "@/server/ecommerce/ecommerce-32-finish-roster";
 import { isPartnerSession } from "@/server/ecommerce/partner-portal-access";
 import { sanitizePortalActionError } from "@/server/ecommerce/portal-action-errors";
@@ -2282,7 +2287,21 @@ export async function saveSectionalBundleAction(input: {
       updated_at: new Date(),
     };
     if (normalized && priceCalc.effectiveMsrp != null && priceCalc.effectiveMsrp > 0) {
-      targetUpdate.aluminum_msrp = priceCalc.effectiveMsrp.toFixed(2);
+      const nextAlu = priceCalc.effectiveMsrp.toFixed(2);
+      if (hasPriceValueChanged(target.aluminumMsrp, nextAlu)) {
+        try {
+          await requireAdminPriceEditAccess(input.embedToken);
+        } catch (err) {
+          return {
+            ok: false,
+            error:
+              err instanceof AdminPriceGuardError
+                ? err.message
+                : "Forbidden: Only Hub Admin / SuperAdmin may edit set pricing.",
+          };
+        }
+      }
+      targetUpdate.aluminum_msrp = nextAlu;
     }
 
     await db

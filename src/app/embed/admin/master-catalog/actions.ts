@@ -60,6 +60,11 @@ import { z } from "zod";
 import { buildCompletenessSnapshot, scoreProduct, batchCompletenessSnapshots } from "@/server/pim/completeness";
 import { getPimSession, logPimAudit, isEmbedPrincipal, type PimSession } from "@/lib/pim-audit";
 import {
+  AdminPriceGuardError,
+  hasPriceValueChanged,
+  requireAdminPriceEditAccess,
+} from "@/server/ecommerce/admin-price-guard";
+import {
   planAssetUpload,
   confirmAssetCore,
   listVaultAssets,
@@ -465,13 +470,13 @@ export async function getQuarantineQueue(
   }));
 }
 
-// 3. Update MSRP Inline
+// 3. Update MSRP Inline (Admin / SuperAdmin only)
 export async function updateProductMSRP(
   id: string,
   newPriceRaw: string,
   embedToken?: string | null,
 ) {
-  await requireInternalCatalogOperator(embedToken);
+  await requireAdminPriceEditAccess(embedToken);
   const db = getDb();
   const sanitized = parsePrice(newPriceRaw);
   if (Number.isNaN(sanitized)) throw new Error("Invalid numeric price");
@@ -512,6 +517,9 @@ export async function mintProductFromQuarantine(data: {
   embedToken?: string | null;
 }) {
   await requireInternalCatalogOperator(data.embedToken);
+  if (data.msrp.trim()) {
+    await requireAdminPriceEditAccess(data.embedToken);
+  }
   const db = getDb();
   const price = parsePrice(data.msrp);
   const sanitizedPrice = Number.isNaN(price) ? 0 : price;
@@ -1199,8 +1207,8 @@ export async function updateListingMsrp(
   newPriceRaw: string,
   embedToken?: string | null,
 ) {
-  await requireInternalCatalogOperator(embedToken);
-  const result = await updateListingAluminumMsrp(id, newPriceRaw);
+  await requireAdminPriceEditAccess(embedToken);
+  const result = await updateListingAluminumMsrp(id, newPriceRaw, embedToken);
   if (!result.ok) throw new Error(result.error);
   const db = getDb();
   const [row] = await db
@@ -1428,10 +1436,26 @@ export async function updateListingInDrawer(
     "@/server/ecommerce/hub-connection-test-order-check"
   );
   const [floorGuardListing] = await db
-    .select({ sku: ecommerce_listings.global_sku })
+    .select({
+      sku: ecommerce_listings.global_sku,
+      steelMsrp: ecommerce_listings.steel_msrp,
+      aluminumMsrp: ecommerce_listings.aluminum_msrp,
+      salePrice: ecommerce_listings.sale_price,
+    })
     .from(ecommerce_listings)
     .where(eq(ecommerce_listings.id, id))
     .limit(1);
+  const priceChanged =
+    floorGuardListing &&
+    (hasPriceValueChanged(floorGuardListing.steelMsrp, fixedPrice) ||
+      hasPriceValueChanged(
+        floorGuardListing.aluminumMsrp,
+        payload.aluminumMsrp ? parsePrice(payload.aluminumMsrp).toFixed(2) : null,
+      ) ||
+      hasPriceValueChanged(floorGuardListing.salePrice, fixedSalePrice));
+  if (priceChanged) {
+    await requireAdminPriceEditAccess(embedToken);
+  }
   if (floorGuardListing?.sku?.toUpperCase() === HUB_SSOT_CANARY_SKU) {
     if (parsedPrice !== null && !Number.isNaN(parsedPrice) && parsedPrice < HUB_SSOT_STEEL_FLOOR) {
       throw new Error(
@@ -1547,6 +1571,9 @@ export async function updateHubInDrawer(
   const session = await getPimSession();
   if (!session || isEmbedPrincipal(session) || !session.email?.endsWith("@ccpatio.com")) {
     throw new Error("Unauthorized");
+  }
+  if ("baseCost" in payload || "cost" in payload || "wholesaleCost" in payload) {
+    await requireAdminPriceEditAccess();
   }
 
   const db = getDb();
@@ -3756,8 +3783,15 @@ export async function recalculateAluminumUpcharge(upchargePct = DEFAULT_ALU_UPCH
   | { ok: true; updated: number; skippedLocked: number; pct: number }
   | { ok: false; error: string }
 > {
-  const session = await getPimSession();
-  if (!session) return { ok: false, error: "Unauthorized embed session." };
+  let session: PimSession;
+  try {
+    session = await requireAdminPriceEditAccess();
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof AdminPriceGuardError ? err.message : "Unauthorized: Admin access required.",
+    };
+  }
   const pct = Number.isFinite(upchargePct) && upchargePct >= 0 ? upchargePct : DEFAULT_ALU_UPCHARGE_PCT;
   const db = getDb();
   const rows = await db
@@ -3837,8 +3871,15 @@ export async function roundHalfCentAluminumPrices(): Promise<
   | { ok: true; rounded: Array<{ sku: string; from: number; to: number }> }
   | { ok: false; error: string }
 > {
-  const session = await getPimSession();
-  if (!session) return { ok: false, error: "Unauthorized embed session." };
+  let session: PimSession;
+  try {
+    session = await requireAdminPriceEditAccess();
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof AdminPriceGuardError ? err.message : "Unauthorized: Admin access required.",
+    };
+  }
   const db = getDb();
   const rows = await db
     .select({
@@ -3884,8 +3925,15 @@ export async function roundListingAluminumNearest5(
   | { ok: true; from: number; to: number }
   | { ok: false; error: string }
 > {
-  const session = await getPimSession();
-  if (!session) return { ok: false, error: "Unauthorized embed session." };
+  let session: PimSession;
+  try {
+    session = await requireAdminPriceEditAccess();
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof AdminPriceGuardError ? err.message : "Unauthorized: Admin access required.",
+    };
+  }
   const db = getDb();
   const [listing] = await db
     .select({
@@ -3946,9 +3994,17 @@ export async function roundListingAluminumNearest5(
 export async function updateListingAluminumMsrp(
   listingId: string,
   aluminumMsrp: string,
+  embedToken?: string | null,
 ): Promise<{ ok: true } | { ok: false; error: string }> {
-  const session = await getPimSession();
-  if (!session) return { ok: false, error: "Unauthorized embed session." };
+  let session: PimSession;
+  try {
+    session = await requireAdminPriceEditAccess(embedToken);
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof AdminPriceGuardError ? err.message : "Unauthorized: Admin access required.",
+    };
+  }
   const parsed = parsePrice(aluminumMsrp);
   if (!Number.isFinite(parsed) || parsed < 0) {
     return { ok: false, error: "Invalid aluminum price." };
@@ -6282,6 +6338,20 @@ export async function savePortalProductDetail(input: {
       const alu = safeInput.aluminumMsrp
         ? Number(String(safeInput.aluminumMsrp).replace(/[^0-9.-]+/g, ""))
         : null;
+      const nextAluStr = alu != null && Number.isFinite(alu) ? alu.toFixed(2) : null;
+      if (hasPriceValueChanged(row.aluminumMsrp, nextAluStr)) {
+        try {
+          await requireAdminPriceEditAccess(safeInput.embedToken);
+        } catch (err) {
+          return {
+            ok: false,
+            error:
+              err instanceof AdminPriceGuardError
+                ? err.message
+                : "Forbidden: Only Hub Admin / SuperAdmin may edit product pricing.",
+          };
+        }
+      }
 
       const freightDimsProvided = Boolean(
         safeInput.freight.lengthIn ||
@@ -9016,6 +9086,17 @@ export async function resolveMiaConflict(input: {
         new Set([winnerSku, loserSku].filter((s): s is string => Boolean(s && s.trim()))),
       );
       if (Number.isFinite(chosenPrice) && chosenPrice > 0 && affectedSkus.length > 0) {
+        try {
+          await requireAdminPriceEditAccess(input.embedToken);
+        } catch (err) {
+          return {
+            ok: false,
+            error:
+              err instanceof AdminPriceGuardError
+                ? err.message
+                : "Forbidden: Only Hub Admin / SuperAdmin may overwrite listing prices.",
+          };
+        }
         const matchingListings = await db
           .select({
             id: ecommerce_listings.id,

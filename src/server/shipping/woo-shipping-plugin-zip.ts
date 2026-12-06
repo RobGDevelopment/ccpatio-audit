@@ -9,7 +9,7 @@ const PHP_PATH = `${PLUGIN_SLUG}/${PLUGIN_SLUG}.php`;
 const README_PATH = `${PLUGIN_SLUG}/README.txt`;
 
 /** Identifiable storefront plugin version — bump whenever checkout rate policy or Track A storefront contracts change. */
-export const HUB_SHIPPING_PLUGIN_VERSION = "1.7.2";
+export const HUB_SHIPPING_PLUGIN_VERSION = "1.7.3";
 /** Build stamp baked into PHP header so staging can prove the new ZIP is installed. */
 export const HUB_SHIPPING_PLUGIN_BUILD = "buyer-options-ssot";
 
@@ -142,7 +142,7 @@ export const CCPATIO_HUB_SHIPPING_PHP = `<?php
 /**
  * Plugin Name: CC Patio Hub Shipping
  * Description: Hub freight quotes (POST /api/shipping/quote) + WooCommerce → CC Patio Hub Sync (1-Click Pull) + local 1-Click Auto-Configure Store + APF canonical SKU guard + native Storefront Add-Ons cart pricing.
- * Version: 1.7.2
+ * Version: 1.7.3
  * Author: CC Patio
  * Requires at least: 5.8
  * Requires PHP: 7.4
@@ -156,7 +156,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 define( 'CCPATIO_HUB_SHIPPING_FILE', __FILE__ );
-define( 'CCPATIO_HUB_SHIPPING_VERSION', '1.7.2' );
+define( 'CCPATIO_HUB_SHIPPING_VERSION', '1.7.3' );
 define( 'CCPATIO_HUB_SHIPPING_BUILD', 'buyer-options-ssot' );
 define( 'CCPATIO_HUB_BAKED_HUB_URL', '${BAKE_HUB_URL}' );
 define( 'CCPATIO_HUB_BAKED_SHARED_SECRET', '${BAKE_SHARED_SECRET}' );
@@ -627,12 +627,14 @@ function ccpatio_hub_sync_defaults() {
                 $webhook_secret = CCPATIO_HUB_BAKED_WEBHOOK_SECRET;
         }
         return array(
-                'hub_url'                   => $hub,
-                'shared_secret'             => $secret,
-                'pull_token'                => $token,
-                'webhook_secret'            => $webhook_secret,
+                'hub_url'                       => $hub,
+                'shared_secret'                 => $secret,
+                'pull_token'                    => $token,
+                'webhook_secret'                => $webhook_secret,
                 // Lock #3 (v1.7.2): default OFF so PrimeView template checkbox is not duplicated.
                 'enable_custom_order_terms' => '0',
+                // v1.7.3 (#5): Dynamic selected-size & dimensions subheader directly beneath product H1 (default ON).
+                'enable_dynamic_size_subheader' => '1',
         );
 }
 
@@ -642,11 +644,12 @@ function ccpatio_hub_sync_render_page() {
         }
         $opts = wp_parse_args( get_option( 'ccpatio_hub_sync_settings', array() ), ccpatio_hub_sync_defaults() );
         if ( isset( $_POST['ccpatio_hub_sync_save'] ) && check_admin_referer( 'ccpatio_hub_sync_save' ) ) {
-                $opts['hub_url']                   = isset( $_POST['hub_url'] ) ? esc_url_raw( wp_unslash( $_POST['hub_url'] ) ) : $opts['hub_url'];
-                $opts['shared_secret']             = isset( $_POST['shared_secret'] ) ? sanitize_text_field( wp_unslash( $_POST['shared_secret'] ) ) : '';
-                $opts['pull_token']                = isset( $_POST['pull_token'] ) ? sanitize_text_field( wp_unslash( $_POST['pull_token'] ) ) : ( isset( $opts['pull_token'] ) ? $opts['pull_token'] : '' );
-                $opts['webhook_secret']            = isset( $_POST['webhook_secret'] ) ? sanitize_text_field( wp_unslash( $_POST['webhook_secret'] ) ) : ( isset( $opts['webhook_secret'] ) ? $opts['webhook_secret'] : '' );
-                $opts['enable_custom_order_terms'] = ! empty( $_POST['enable_custom_order_terms'] ) ? '1' : '0';
+                $opts['hub_url']                       = isset( $_POST['hub_url'] ) ? esc_url_raw( wp_unslash( $_POST['hub_url'] ) ) : $opts['hub_url'];
+                $opts['shared_secret']                 = isset( $_POST['shared_secret'] ) ? sanitize_text_field( wp_unslash( $_POST['shared_secret'] ) ) : '';
+                $opts['pull_token']                    = isset( $_POST['pull_token'] ) ? sanitize_text_field( wp_unslash( $_POST['pull_token'] ) ) : ( isset( $opts['pull_token'] ) ? $opts['pull_token'] : '' );
+                $opts['webhook_secret']                = isset( $_POST['webhook_secret'] ) ? sanitize_text_field( wp_unslash( $_POST['webhook_secret'] ) ) : ( isset( $opts['webhook_secret'] ) ? $opts['webhook_secret'] : '' );
+                $opts['enable_custom_order_terms']     = ! empty( $_POST['enable_custom_order_terms'] ) ? '1' : '0';
+                $opts['enable_dynamic_size_subheader'] = ! empty( $_POST['enable_dynamic_size_subheader'] ) ? '1' : '0';
                 update_option( 'ccpatio_hub_sync_settings', $opts );
                 echo '<div class="notice notice-success"><p>' . esc_html__( 'Settings saved.', 'ccpatio-hub-shipping' ) . '</p></div>';
         }
@@ -679,6 +682,15 @@ function ccpatio_hub_sync_render_page() {
                                                 <label>
                                                         <input name="enable_custom_order_terms" id="enable_custom_order_terms" type="checkbox" value="1" <?php checked( '1', isset( $opts['enable_custom_order_terms'] ) ? (string) $opts['enable_custom_order_terms'] : '0' ); ?> />
                                                         <?php echo esc_html__( 'Require non-refundable / 6–8 week custom-order acknowledgment at checkout (default OFF — leave OFF if theme checkout template already renders it).', 'ccpatio-hub-shipping' ); ?>
+                                                </label>
+                                        </td>
+                                </tr>
+                                <tr>
+                                        <th><label for="enable_dynamic_size_subheader"><?php echo esc_html__( 'Dynamic Selected-Size Subheader (Under Product Title)', 'ccpatio-hub-shipping' ); ?></label></th>
+                                        <td>
+                                                <label>
+                                                        <input name="enable_dynamic_size_subheader" id="enable_dynamic_size_subheader" type="checkbox" value="1" <?php checked( '1', isset( $opts['enable_dynamic_size_subheader'] ) ? (string) $opts['enable_dynamic_size_subheader'] : '1' ); ?> />
+                                                        <?php echo esc_html__( 'Display selected variation size & dimensions (or default _ccpatio_subheader_text) directly beneath the product H1 and above price (default ON).', 'ccpatio-hub-shipping' ); ?>
                                                 </label>
                                         </td>
                                 </tr>
@@ -2466,10 +2478,21 @@ add_filter( 'woocommerce_add_to_cart_validation', 'ccpatio_hub_validate_conditio
 add_filter( 'woocommerce_add_to_cart_validation', 'ccpatio_hub_validate_interactive_fabric', 26, 3 );
 
 /**
- * Render optional Mia product subtitle / size line directly beneath the product
- * title (woocommerce_single_product_summary title is priority 5).
- * Elementor product templates often hide this hook — see
- * ccpatio_hub_subheader_price_line_script for the under-title price line.
+ * v1.7.3 (#5): Check whether the Dynamic Selected-Size Subheader is enabled
+ * in CC Patio Hub Sync settings (default ON: '1').
+ */
+function ccpatio_hub_dynamic_size_subheader_enabled() {
+        $opts = wp_parse_args( get_option( 'ccpatio_hub_sync_settings', array() ), ccpatio_hub_sync_defaults() );
+        $raw  = isset( $opts['enable_dynamic_size_subheader'] ) ? (string) $opts['enable_dynamic_size_subheader'] : '1';
+        $on   = ( '1' === $raw || 'yes' === $raw || 'true' === $raw );
+        return (bool) apply_filters( 'ccpatio_enable_dynamic_size_subheader', $on );
+}
+
+/**
+ * v1.7.3 (#5): Render a single idempotent subheader container directly beneath the
+ * product title (woocommerce_single_product_summary priority 6, right after title at 5
+ * and above price at 10). Shows _ccpatio_subheader_text by default or collapses cleanly
+ * when blank, and updates live when the shopper picks a Select Size variation.
  */
 add_action( 'woocommerce_single_product_summary', 'ccpatio_hub_render_subheader_text', 6 );
 function ccpatio_hub_render_subheader_text() {
@@ -2480,15 +2503,140 @@ function ccpatio_hub_render_subheader_text() {
         if ( ! $product_id ) {
                 return;
         }
-        $text = get_post_meta( (int) $product_id, '_ccpatio_subheader_text', true );
-        if ( ! is_string( $text ) ) {
+        $raw  = get_post_meta( (int) $product_id, '_ccpatio_subheader_text', true );
+        $text = is_string( $raw ) ? trim( $raw ) : '';
+        if ( ! ccpatio_hub_dynamic_size_subheader_enabled() ) {
+                if ( '' === $text ) {
+                        return;
+                }
+                echo '<p class="ccpatio-product-subheader" style="margin:0.25rem 0 0.75rem;font-size:0.95em;opacity:0.85;">' . esc_html( $text ) . '</p>';
                 return;
         }
-        $text = trim( $text );
-        if ( '' === $text ) {
+        $style = '' === $text
+                ? 'display:none;margin:0.25rem 0 0.75rem;font-size:0.95em;opacity:0.85;'
+                : 'margin:0.25rem 0 0.75rem;font-size:0.95em;opacity:0.85;';
+        echo '<div class="ccpatio-selected-size-subheader" data-ccpatio-subheader-host="1" data-default-subheader="' . esc_attr( $text ) . '" aria-live="polite" style="' . esc_attr( $style ) . '">' . esc_html( $text ) . '</div>';
+}
+
+/**
+ * v1.7.3 (#5): Dynamic Selected-Size & Dimensions Subheader script.
+ * Works on BOTH standard WooCommerce templates (reuses the priority-6 node) AND
+ * Elementor Single Product templates (.elementor-widget-woocommerce-product-title h1 /
+ * h1.product_title) with an idempotency guard so zero duplicate nodes ever render.
+ * Listens to Woo found_variation, reset_data, AND <select name^="attribute_"> change.
+ */
+add_action( 'wp_footer', 'ccpatio_hub_dynamic_size_subheader_script', 31 );
+function ccpatio_hub_dynamic_size_subheader_script() {
+        if ( ! function_exists( 'is_product' ) || ! is_product() ) {
                 return;
         }
-        echo '<p class="ccpatio-product-subheader" style="margin:0.25rem 0 0.75rem;font-size:0.95em;opacity:0.85;">' . esc_html( $text ) . '</p>';
+        if ( ! ccpatio_hub_dynamic_size_subheader_enabled() ) {
+                return;
+        }
+        $product_id = get_the_ID();
+        if ( ! $product_id ) {
+                return;
+        }
+        $raw          = get_post_meta( (int) $product_id, '_ccpatio_subheader_text', true );
+        $default_text = is_string( $raw ) ? trim( $raw ) : '';
+        $default_json = wp_json_encode( $default_text );
+        if ( ! is_string( $default_json ) ) {
+                $default_json = '""';
+        }
+        echo "<script id=\\"ccpatio-hub-dynamic-size-subheader\\">\n";
+        echo "(function () {\n";
+        echo "  var defaultSubheader = " . $default_json . ";\n";
+        echo "  function ensureSubheaderHost() {\n";
+        echo "    var existing = document.querySelector('.ccpatio-selected-size-subheader[data-ccpatio-subheader-host=\\"1\\"]');\n";
+        echo "    if (existing) { return existing; }\n";
+        echo "    var titleEl = document.querySelector('.elementor-widget-woocommerce-product-title h1, h1.product_title');\n";
+        echo "    if (!titleEl || !titleEl.parentNode) { return null; }\n";
+        echo "    var el = document.createElement('div');\n";
+        echo "    el.className = 'ccpatio-selected-size-subheader';\n";
+        echo "    el.setAttribute('data-ccpatio-subheader-host', '1');\n";
+        echo "    el.setAttribute('data-default-subheader', defaultSubheader);\n";
+        echo "    el.setAttribute('aria-live', 'polite');\n";
+        echo "    el.style.margin = '0.25rem 0 0.75rem';\n";
+        echo "    el.style.fontSize = '0.95em';\n";
+        echo "    el.style.opacity = '0.85';\n";
+        echo "    if (titleEl.nextSibling) {\n";
+        echo "      titleEl.parentNode.insertBefore(el, titleEl.nextSibling);\n";
+        echo "    } else {\n";
+        echo "      titleEl.parentNode.appendChild(el);\n";
+        echo "    }\n";
+        echo "    return el;\n";
+        echo "  }\n";
+        echo "  function renderSubheader(text) {\n";
+        echo "    var host = ensureSubheaderHost();\n";
+        echo "    if (!host) { return; }\n";
+        echo "    var clean = String(text || '').trim();\n";
+        echo "    if (!clean) {\n";
+        echo "      host.textContent = '';\n";
+        echo "      host.style.display = 'none';\n";
+        echo "    } else {\n";
+        echo "      host.textContent = clean;\n";
+        echo "      host.style.display = '';\n";
+        echo "    }\n";
+        echo "  }\n";
+        echo "  function parsePosNum(v) {\n";
+        echo "    var n = parseFloat(String(v == null ? '' : v).replace(/[^0-9.]/g, ''));\n";
+        echo "    return (isFinite(n) && n > 0) ? n : null;\n";
+        echo "  }\n";
+        echo "  function fmtDim(n) {\n";
+        echo "    return (Math.round(n * 100) % 100 === 0) ? String(Math.round(n)) : String(Number(n.toFixed(1)));\n";
+        echo "  }\n";
+        echo "  function formatVariationDims(variation) {\n";
+        echo "    if (!variation || !variation.dimensions) { return ''; }\n";
+        echo "    var l = parsePosNum(variation.dimensions.length);\n";
+        echo "    var w = parsePosNum(variation.dimensions.width);\n";
+        echo "    var h = parsePosNum(variation.dimensions.height);\n";
+        echo "    if (l && w && h) { return fmtDim(l) + '\\" W \\u00D7 ' + fmtDim(w) + '\\" D \\u00D7 ' + fmtDim(h) + '\\" H'; }\n";
+        echo "    if (l && w) { return fmtDim(l) + '\\" W \\u00D7 ' + fmtDim(w) + '\\" D'; }\n";
+        echo "    return '';\n";
+        echo "  }\n";
+        echo "  function readSelectedSizeLabel() {\n";
+        echo "    var selects = document.querySelectorAll('form.variations_form select[name^=\\"attribute_\\"]');\n";
+        echo "    var chosen = '';\n";
+        echo "    for (var i = 0; i < selects.length; i++) {\n";
+        echo "      var s = selects[i];\n";
+        echo "      if (!s || !s.value) { continue; }\n";
+        echo "      var opt = s.options && s.selectedIndex >= 0 ? s.options[s.selectedIndex] : null;\n";
+        echo "      var label = (opt && opt.textContent ? opt.textContent : s.value).trim();\n";
+        echo "      if (/size|dim/i.test(s.name || '')) { return label; }\n";
+        echo "      if (!chosen) { chosen = label; }\n";
+        echo "    }\n";
+        echo "    return chosen;\n";
+        echo "  }\n";
+        echo "  function applyDefault() {\n";
+        echo "    renderSubheader(defaultSubheader);\n";
+        echo "  }\n";
+        echo "  function init() {\n";
+        echo "    applyDefault();\n";
+        echo "    var selects = document.querySelectorAll('form.variations_form select[name^=\\"attribute_\\"]');\n";
+        echo "    for (var i = 0; i < selects.length; i++) {\n";
+        echo "      selects[i].addEventListener('change', function () {\n";
+        echo "        var label = readSelectedSizeLabel();\n";
+        echo "        if (label) { renderSubheader(label); } else { applyDefault(); }\n";
+        echo "      });\n";
+        echo "    }\n";
+        echo "    if (window.jQuery) {\n";
+        echo "      jQuery(document.body).on('found_variation', 'form.variations_form', function (_ev, variation) {\n";
+        echo "        var dimText = formatVariationDims(variation);\n";
+        echo "        var fallbackLabel = readSelectedSizeLabel();\n";
+        echo "        renderSubheader(dimText || fallbackLabel || defaultSubheader);\n";
+        echo "      });\n";
+        echo "      jQuery(document.body).on('reset_data', 'form.variations_form', function () {\n";
+        echo "        applyDefault();\n";
+        echo "      });\n";
+        echo "    }\n";
+        echo "  }\n";
+        echo "  if (document.readyState === 'loading') {\n";
+        echo "    document.addEventListener('DOMContentLoaded', init);\n";
+        echo "  } else {\n";
+        echo "    init();\n";
+        echo "  }\n";
+        echo "})();\n";
+        echo "</script>\n";
 }
 
 /**
@@ -3912,7 +4060,7 @@ Contributors: ccpatio
 Requires at least: 5.8
 Tested up to: 6.7
 Requires PHP: 7.4
-Stable tag: 1.7.2
+Stable tag: 1.7.3
 License: Proprietary
 
 Bridges WooCommerce checkout shipping to Hub Middleware (https://hub.ccpatio.com/api/shipping/quote),
@@ -3921,11 +4069,11 @@ native Optional Add-Ons dynamic cart pricing, Track A buyer-option contracts (si
 exclusive upfront add-ons, conditional Dekton, interactive fabric color), and APF → canonical Katana
 SKU order-meta guard (_ccpatio_cushion_sku / _ccpatio_frame_sku / _ccpatio_tabletop_sku / _ccpatio_addons_selected_json).
 
-Build: buyer-options-ssot (v1.7.2) — FedEx LTL (50-state TaxJar governed) + Will Call Factory Phoenix $0 (85043 origin tax + street address); WAPF fabric auto-yield; toggleable custom-order terms (OFF by default); swatch cover CSS.
+Build: buyer-options-ssot (v1.7.3) — FedEx LTL (50-state TaxJar governed) + Will Call Factory Phoenix $0 (85043 origin tax + street address); WAPF fabric auto-yield; toggleable custom-order terms (OFF by default); swatch cover CSS; dynamic selected-size & dimensions subheader under product H1 (ON by default).
 
 == Setup ==
-1. Upload and activate this plugin (v1.7.2 / build buyer-options-ssot) on your WooCommerce store.
-2. Confirm Plugins list shows Version 1.7.2 (and CC Patio Build: buyer-options-ssot in the plugin header).
+1. Upload and activate this plugin (v1.7.3 / build buyer-options-ssot) on your WooCommerce store.
+2. Confirm Plugins list shows Version 1.7.3 (and CC Patio Build: buyer-options-ssot in the plugin header).
 3. Activation auto-sets lbs/in/calc_taxes and attaches CC Patio Hub Freight to the US zone when possible.
 4. Authenticated Hub downloads pre-bake Hub URL + shared secret (still editable under WP Admin → WooCommerce → CC Patio Hub Sync AND the shipping method instance settings).
 5. Click "1-Click Auto-Configure Store Settings, Webhooks, Shipping Zone & TaxJar Flags".
@@ -4202,7 +4350,7 @@ export function hubShippingPhpHasV172CheckoutAndUxSafeguards(
   php = CCPATIO_HUB_SHIPPING_PHP,
 ): boolean {
   return (
-    php.includes("Version: 1.7.2") &&
+    php.includes(`Version: ${HUB_SHIPPING_PLUGIN_VERSION}`) &&
     php.includes("woocommerce_customer_taxable_address") &&
     php.includes("ccpatio_hub_willcall_origin_taxable_address") &&
     php.includes("array( 'US', 'AZ', '85043', 'Phoenix' )") &&
@@ -4214,5 +4362,30 @@ export function hubShippingPhpHasV172CheckoutAndUxSafeguards(
     php.includes("woocommerce_review_order_before_submit") &&
     php.includes("woocommerce_checkout_process") &&
     php.includes(".wapf-swatch img { object-fit: cover; width: 100%; height: 100%; }")
+  );
+}
+
+/**
+ * v1.7.3 (#5) Dynamic Selected-Size Subheader contract:
+ *  - Admin setting `enable_dynamic_size_subheader` defaulted ON ('1')
+ *  - Idempotent `.ccpatio-selected-size-subheader` host with `aria-live="polite"`
+ *  - Standard Woo `woocommerce_single_product_summary` priority 6 + Elementor H1 fallback
+ *  - `found_variation` + `reset_data` + `select[name^="attribute_"]` change handler
+ */
+export function hubShippingPhpHasV173DynamicSizeSubheader(
+  php = CCPATIO_HUB_SHIPPING_PHP,
+): boolean {
+  return (
+    php.includes("Version: 1.7.3") &&
+    php.includes("'enable_dynamic_size_subheader' => '1'") &&
+    php.includes("ccpatio-selected-size-subheader") &&
+    php.includes("aria-live") &&
+    php.includes("data-ccpatio-subheader-host") &&
+    php.includes(".elementor-widget-woocommerce-product-title h1") &&
+    php.includes("ccpatio_hub_dynamic_size_subheader_script") &&
+    php.includes("found_variation") &&
+    php.includes("reset_data") &&
+    php.includes('select[name^=\\"attribute_\\"]') &&
+    hubShippingPhpHasV172CheckoutAndUxSafeguards(php)
   );
 }
