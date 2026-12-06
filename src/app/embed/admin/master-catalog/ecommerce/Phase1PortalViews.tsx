@@ -108,11 +108,13 @@ function DiffImageSide({
   value,
   globalSku,
   field,
+  onZoom,
 }: {
-  side: "hub" | "woo";
+  side: "hub" | "woo" | "live";
   value: string | number | null;
   globalSku: string;
   field: string;
+  onZoom?: (url: string, label: string) => void;
 }) {
   const urls =
     field === "gallery_images"
@@ -136,25 +138,64 @@ function DiffImageSide({
       data-testid={`hub-woo-${side}-thumbs-${globalSku}-${field}`}
     >
       {urls.map((url, idx) => (
-        <a
+        <button
           key={`${side}-${idx}-${url}`}
-          href={url}
-          target="_blank"
-          rel="noreferrer"
-          className="block h-20 w-20 overflow-hidden rounded-lg border border-slate-200 bg-slate-50"
-          title={url}
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            if (onZoom) {
+              onZoom(url, `${side === "hub" ? "Hub" : side === "live" ? "Live Website" : "Website"} photo ${idx + 1}`);
+            } else if (typeof window !== "undefined") {
+              window.open(url, "_blank", "noopener,noreferrer");
+            }
+          }}
+          className="group relative block h-20 w-20 overflow-hidden rounded-lg border border-slate-200 bg-slate-50 transition hover:border-emerald-400"
+          title="Click to zoom photo"
         >
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img
             src={url}
             alt={`${side} ${field} ${idx + 1}`}
-            className="h-full w-full object-cover"
+            className="h-full w-full object-cover transition group-hover:scale-105"
             data-testid={`hub-woo-${side}-img-${globalSku}-${field}-${idx}`}
           />
-        </a>
+        </button>
       ))}
     </div>
   );
+}
+
+function formatHubPriceCalm(v: string | number | null | undefined): string {
+  if (v == null || v === "") return "Not set";
+  const n = Number(v);
+  if (!Number.isFinite(n)) return String(v);
+  return `$${n.toLocaleString("en-US", {
+    minimumFractionDigits: n % 1 === 0 ? 0 : 2,
+    maximumFractionDigits: 2,
+  })}`;
+}
+
+function resolveOptionDraftValue(
+  f: WooHubRowDiscrepancy["fields"][number],
+  choice: WooFieldChoice,
+): string {
+  if (choice === "accept_live") {
+    return String(f.recommendedValue ?? f.liveValue ?? f.wooValue ?? "").trim();
+  }
+  if (choice === "accept_woo") {
+    return String(
+      (f.shouldGlowRecommend && f.recommendedChoice === "accept_woo"
+        ? f.recommendedValue
+        : null) ??
+        f.wooValue ??
+        f.recommendedValue ??
+        "",
+    ).trim();
+  }
+  if (choice === "custom") {
+    return String(f.recommendedValue ?? f.hubValue ?? "").trim();
+  }
+  return String(f.hubValue ?? "").trim();
 }
 
 /**
@@ -197,6 +238,17 @@ export function HubWooRowSyncControls({
   const [choices, setChoices] = useState<
     Partial<Record<WooHubDiffField, WooFieldChoice>>
   >({});
+  const [draftValues, setDraftValues] = useState<
+    Partial<Record<WooHubDiffField, string>>
+  >({});
+  const [dirtyInlineFields, setDirtyInlineFields] = useState<
+    Partial<Record<WooHubDiffField, boolean>>
+  >({});
+  const [newGalleryUrlByField, setNewGalleryUrlByField] = useState<string>("");
+  const [zoomPhoto, setZoomPhoto] = useState<{ url: string; label: string } | null>(
+    null,
+  );
+  const [savingHubOnly, setSavingHubOnly] = useState(false);
 
   const loadPreview = useCallback(async () => {
     setLoading(true);
@@ -214,17 +266,68 @@ export function HubWooRowSyncControls({
     }
     setDiscrepancy(res.discrepancy);
     setFilterMode(res.discrepancy.diffCount > 0 ? "differences" : "all");
-    const next: Partial<Record<WooHubDiffField, WooFieldChoice>> = {};
+    const nextChoices: Partial<Record<WooHubDiffField, WooFieldChoice>> = {};
+    const nextDrafts: Partial<Record<WooHubDiffField, string>> = {};
     for (const f of res.discrepancy.fields) {
-      next[f.field] = f.defaultChoice;
+      let initialChoice: WooFieldChoice = f.defaultChoice;
+      if (f.shouldGlowRecommend && !f.adminPriceOnly && !f.operatorLocked) {
+        if (f.recommendedChoice === "accept_live") {
+          initialChoice = f.liveDiffersFromWoo ? "accept_live" : "accept_woo";
+        } else if (f.recommendedChoice === "accept_woo" && f.acceptAllowed) {
+          initialChoice = "accept_woo";
+        } else if (f.recommendedChoice === "brand_default") {
+          initialChoice = "custom";
+        }
+      }
+      nextChoices[f.field] = initialChoice;
+      if (f.inlineEditable) {
+        nextDrafts[f.field] =
+          f.shouldGlowRecommend && f.recommendedValue != null
+            ? f.recommendedValue
+            : resolveOptionDraftValue(f, initialChoice);
+      }
     }
-    setChoices(next);
+    setChoices(nextChoices);
+    setDraftValues(nextDrafts);
+    setDirtyInlineFields({});
     setOpen(true);
   }, [embedToken, globalSku, onToast]);
+
+  const handleSelectFieldChoice = useCallback(
+    (f: WooHubRowDiscrepancy["fields"][number], nextChoice: WooFieldChoice) => {
+      setChoices((prev) => ({ ...prev, [f.field]: nextChoice }));
+      if (!f.inlineEditable) return;
+      // Protect user-typed inline edits: don't silently overwrite dirty drafts on radio click.
+      setDirtyInlineFields((dirtyPrev) => {
+        if (dirtyPrev[f.field]) {
+          return dirtyPrev;
+        }
+        setDraftValues((draftPrev) => ({
+          ...draftPrev,
+          [f.field]: resolveOptionDraftValue(f, nextChoice),
+        }));
+        return dirtyPrev;
+      });
+    },
+    [],
+  );
+
+  const handleResetInlineField = useCallback(
+    (f: WooHubRowDiscrepancy["fields"][number]) => {
+      const activeChoice = choices[f.field] ?? f.defaultChoice;
+      setDirtyInlineFields((prev) => ({ ...prev, [f.field]: false }));
+      setDraftValues((prev) => ({
+        ...prev,
+        [f.field]: resolveOptionDraftValue(f, activeChoice),
+      }));
+    },
+    [choices],
+  );
 
   const closeModal = useCallback(() => {
     setOpen(false);
     setInlineAddonsOpen(false);
+    setZoomPhoto(null);
   }, []);
 
   const handleOpenProductDrawer = useCallback(() => {
@@ -268,73 +371,129 @@ export function HubWooRowSyncControls({
     onToast?.(banner);
   }, [discrepancy?.woo, embedToken, globalSku, onToast]);
 
-  const runSync = useCallback(async () => {
-    const categoryProtection = resolveCategorySyncProtection(
-      choices.category_attributes,
-    );
-    const confirmMsg =
-      hubWooLiveSyncConfirmMessage({
+  const runSync = useCallback(
+    async (options?: { saveHubOnly?: boolean }) => {
+      const saveHubOnly = Boolean(options?.saveHubOnly);
+      const categoryProtection = resolveCategorySyncProtection(
+        choices.category_attributes === "keep_hub" ? "keep_hub" : "accept_woo",
+      );
+      if (!saveHubOnly) {
+        const confirmMsg =
+          hubWooLiveSyncConfirmMessage({
+            globalSku,
+            isChildVariation: discrepancy?.isChildVariation ?? false,
+            parentAnchorSku: discrepancy?.parentAnchorSku ?? null,
+            liveWrite: discrepancy?.liveWriteActive ?? false,
+            overrideWebsiteCategories: categoryProtection.overrideCategories,
+          }) ??
+          (discrepancy?.slugOwnedByParent
+            ? `This is a child size / orientation row. The shared website address name stays with ${discrepancy.parentAnchorSku ?? "the parent product"} and will not be overwritten. Continue syncing ${globalSku}?`
+            : null);
+        if (confirmMsg && typeof window !== "undefined") {
+          const ok = window.confirm(confirmMsg);
+          if (!ok) return;
+        }
+      }
+      // Child rows: force Website Address Name to stay with the parent (never push override).
+      // Website Categories & Options: default to Use Website ("accept_woo") unless explicitly changed.
+      // Prices are Admin-only in Hub — always keep_hub here.
+      const safeChoices: Partial<Record<WooHubDiffField, WooFieldChoice>> = {
+        ...choices,
+        aluminum_msrp: "keep_hub",
+        sale_price: "keep_hub",
+        category_attributes: categoryProtection.effectiveChoice,
+      };
+      if (discrepancy?.slugOwnedByParent) {
+        safeChoices.slug = "keep_hub";
+      }
+
+      // Collect non-price inline-edited or pre-filled working draft values
+      const customValues: Partial<Record<WooHubDiffField, string>> = {};
+      for (const f of discrepancy?.fields ?? []) {
+        if (!f.inlineEditable || f.adminPriceOnly) continue;
+        const draft = draftValues[f.field];
+        if (draft == null) continue;
+        const trimmed = draft.trim();
+        const isDirty = Boolean(dirtyInlineFields[f.field]);
+        const chosen = safeChoices[f.field] ?? f.defaultChoice;
+        if (
+          isDirty ||
+          chosen === "custom" ||
+          chosen === "accept_live" ||
+          (chosen === "accept_woo" && trimmed !== String(f.hubValue ?? "").trim())
+        ) {
+          if (trimmed) {
+            customValues[f.field] = trimmed;
+            if (isDirty) {
+              safeChoices[f.field] = "custom";
+            }
+          }
+        }
+      }
+
+      if (saveHubOnly) {
+        setSavingHubOnly(true);
+      } else {
+        setSyncing(true);
+      }
+      setSyncFeedback(null);
+      const res = await resolveAndSyncHubWooRowAction({
         globalSku,
-        isChildVariation: discrepancy?.isChildVariation ?? false,
-        parentAnchorSku: discrepancy?.parentAnchorSku ?? null,
-        liveWrite: discrepancy?.liveWriteActive ?? false,
-        overrideWebsiteCategories: categoryProtection.overrideCategories,
-      }) ??
-      (discrepancy?.slugOwnedByParent
-        ? `This is a child size / orientation row. The shared website address name stays with ${discrepancy.parentAnchorSku ?? "the parent product"} and will not be overwritten. Continue syncing ${globalSku}?`
-        : null);
-    if (confirmMsg && typeof window !== "undefined") {
-      const ok = window.confirm(confirmMsg);
-      if (!ok) return;
-    }
-    // Child rows: force Website Address Name to stay with the parent (never push override).
-    // Website Categories & Options: default to Use Website ("accept_woo") unless explicitly changed.
-    const safeChoices: Partial<Record<WooHubDiffField, WooFieldChoice>> = {
-      ...choices,
-      category_attributes: categoryProtection.effectiveChoice,
-    };
-    if (discrepancy?.slugOwnedByParent) {
-      safeChoices.slug = "keep_hub";
-    }
-    setSyncing(true);
-    setSyncFeedback(null);
-    const res = await resolveAndSyncHubWooRowAction({
-      globalSku,
-      fieldChoices: safeChoices,
-      embedToken,
-    }).catch((err: unknown) => ({
-      ok: false as const,
-      error:
-        err instanceof Error && err.message
-          ? err.message
-          : "Network error while syncing this item.",
-    }));
-    setSyncing(false);
-    if (!res?.ok) {
+        fieldChoices: safeChoices,
+        customValues,
+        saveHubOnly,
+        embedToken,
+      }).catch((err: unknown) => ({
+        ok: false as const,
+        error:
+          err instanceof Error && err.message
+            ? err.message
+            : "Network error while saving this item.",
+      }));
+      setSyncing(false);
+      setSavingHubOnly(false);
+      if (!res?.ok) {
+        const feedback = buildHubWooSyncFeedback({
+          globalSku,
+          ok: false,
+          error: res && "error" in res ? res.error : "Sync failed",
+        });
+        setSyncFeedback(feedback);
+        onToast?.(feedback.toastText);
+        return;
+      }
+      if (saveHubOnly) {
+        const count = res.appliedFields.length;
+        const msg =
+          count > 0
+            ? `Saved ${count} field${count === 1 ? "" : "s"} to Hub (1-click Undo available in Activity Log).`
+            : "Hub is already up to date with your selected choices.";
+        setSyncFeedback({
+          tone: "success",
+          title: "Saved to Hub",
+          detail: msg,
+          toastText: msg,
+        });
+        onToast?.(msg);
+        return;
+      }
       const feedback = buildHubWooSyncFeedback({
         globalSku,
-        ok: false,
-        error: res && "error" in res ? res.error : "Sync failed",
+        ok: true,
+        appliedFields: res.appliedFields,
+        pushed: res.pushed,
+        dryRun: res.dryRun,
+        liveWriteActive: res.liveWriteActive ?? discrepancy?.liveWriteActive,
+        preservedWebsiteCategories:
+          res.preservedWebsiteCategories ??
+          categoryProtection.preserveWebsiteCategories,
+        pushError: res.pushError ?? null,
       });
       setSyncFeedback(feedback);
       onToast?.(feedback.toastText);
-      return;
-    }
-    const feedback = buildHubWooSyncFeedback({
-      globalSku,
-      ok: true,
-      appliedFields: res.appliedFields,
-      pushed: res.pushed,
-      dryRun: res.dryRun,
-      liveWriteActive: res.liveWriteActive ?? discrepancy?.liveWriteActive,
-      preservedWebsiteCategories:
-        res.preservedWebsiteCategories ??
-        categoryProtection.preserveWebsiteCategories,
-      pushError: res.pushError ?? null,
-    });
-    setSyncFeedback(feedback);
-    onToast?.(feedback.toastText);
-  }, [choices, discrepancy, embedToken, globalSku, onToast]);
+    },
+    [choices, dirtyInlineFields, discrepancy, draftValues, embedToken, globalSku, onToast],
+  );
 
   const diffCount = discrepancy?.diffCount ?? 0;
   const rowSync = discrepancy
@@ -350,12 +509,16 @@ export function HubWooRowSyncControls({
     discrepancy?.fields.filter(
       (f) =>
         f.differs ||
+        f.shouldGlowRecommend ||
         f.field === "aluminum_msrp" ||
         f.field === "sale_price" ||
+        f.field === "construction_details" ||
+        f.field === "warranty_summary" ||
+        f.field === "seo_title" ||
         // Always surface copy/text when either side has content so empty Hub +
         // filled Woo (Use Woo backfill) is never hidden from the modal.
         (WOO_HUB_TEXT_BACKFILL_FIELDS.has(f.field) &&
-          (f.hubValue != null || f.wooValue != null)) ||
+          (f.hubValue != null || f.wooValue != null || f.liveValue != null || f.recommendedValue != null)) ||
         (f.field === "dimensions_summary" &&
           (f.hubValue != null || f.wooValue != null)) ||
         (f.field === "category_attributes" &&
@@ -364,10 +527,10 @@ export function HubWooRowSyncControls({
         ((f.field === "model_3d_glb_url" || f.field === "model_3d_usdz_url") &&
           (f.hubValue != null || f.wooValue != null)) ||
         (isImageDiffField(f.field) &&
-          (f.hubValue != null || f.wooValue != null)),
+          (f.hubValue != null || f.wooValue != null || f.liveValue != null)),
     ) ?? [];
-  const differingFields = visibleFields.filter((f) => f.differs);
-  const matchingFields = visibleFields.filter((f) => !f.differs);
+  const differingFields = visibleFields.filter((f) => f.differs || f.shouldGlowRecommend);
+  const matchingFields = visibleFields.filter((f) => !f.differs && !f.shouldGlowRecommend);
   const showingDiffsOnly =
     filterMode === "differences" && differingFields.length > 0;
   const displayedFields = showingDiffsOnly ? differingFields : visibleFields;
@@ -602,11 +765,11 @@ export function HubWooRowSyncControls({
                 </div>
               ) : null}
               {!discrepancy.woo ? (
-                <p className="text-sm text-slate-600">
-                  No matching website product found for this item yet.
-                </p>
-              ) : (
-                <>
+                <div className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-[12px] text-slate-600">
+                  Not connected to a Staging Website listing yet — you can still review pre-filled recommendations, edit inline, and click <strong>Save to Hub Only</strong>.
+                </div>
+              ) : null}
+              <>
                   <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200/80 bg-white px-3 py-2">
                     <div
                       className="inline-flex items-center rounded-lg border border-slate-200 bg-slate-50 p-0.5"
@@ -756,10 +919,12 @@ export function HubWooRowSyncControls({
                         "woo",
                       );
 
-                      if (!f.differs) {
-                        const previewText = imageField
-                          ? "Photos match"
-                          : hubDisplay.replace(/\s+/g, " ");
+                      if (!f.differs && !f.shouldGlowRecommend) {
+                        const previewText = f.adminPriceOnly
+                          ? `Hub Price: ${formatHubPriceCalm(f.hubValue)} (Admin Only)`
+                          : imageField
+                            ? "Photos match"
+                            : hubDisplay.replace(/\s+/g, " ");
                         return (
                           <li
                             key={f.field}
@@ -979,12 +1144,103 @@ export function HubWooRowSyncControls({
                         );
                       }
 
+                      const liveDisplay =
+                        f.liveValue != null
+                          ? formatDiffValueFull(f.liveValue, f.field, "woo")
+                          : "—";
+                      const showThirdLiveColumn = Boolean(f.liveDiffersFromWoo && f.liveValue != null);
+                      const isRecommendedSelected =
+                        Boolean(f.shouldGlowRecommend) &&
+                        ((f.recommendedChoice === "accept_live" &&
+                          (choice === "accept_live" || (!showThirdLiveColumn && choice === "accept_woo"))) ||
+                          (f.recommendedChoice === "accept_woo" && choice === "accept_woo") ||
+                          (f.recommendedChoice === "brand_default" && choice === "custom"));
+                      const hubCardGlow =
+                        Boolean(f.shouldGlowRecommend) &&
+                        f.recommendedChoice === "keep_hub" &&
+                        choice === "keep_hub";
+                      const wooCardGlow =
+                        isRecommendedSelected &&
+                        (f.recommendedChoice === "accept_woo" ||
+                          (f.recommendedChoice === "accept_live" && !showThirdLiveColumn));
+                      const liveCardGlow =
+                        isRecommendedSelected &&
+                        f.recommendedChoice === "accept_live" &&
+                        showThirdLiveColumn;
+                      const draftBoxGlow =
+                        isRecommendedSelected && f.recommendedChoice === "brand_default";
+                      const isDirty = Boolean(dirtyInlineFields[f.field]);
+                      const draftVal = draftValues[f.field] ?? resolveOptionDraftValue(f, choice);
+                      const isMultilineField =
+                        f.field === "marketing_description" ||
+                        f.field === "construction_details" ||
+                        f.field === "warranty_summary" ||
+                        f.field === "seo_description";
+
+                      // Calm Read-Only Admin-Locked Price row
+                      if (f.adminPriceOnly) {
+                        const websitePriceText =
+                          f.wooValue != null ? formatHubPriceCalm(f.wooValue) : null;
+                        const livePriceText =
+                          f.liveValue != null ? formatHubPriceCalm(f.liveValue) : null;
+                        return (
+                          <li
+                            key={f.field}
+                            data-testid={`hub-woo-field-${globalSku}-${f.field}`}
+                            data-sync-state={fieldSync.state}
+                            className="rounded-lg border border-slate-200 bg-white p-3 shadow-2xs"
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="text-[13px] font-semibold text-slate-900">
+                                  {guidance.plainLabel}
+                                </span>
+                                <span
+                                  data-testid={`hub-woo-field-sync-${globalSku}-${f.field}`}
+                                  data-sync-state={fieldSync.state}
+                                  className="inline-flex items-center rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10px] font-semibold text-slate-700"
+                                >
+                                  Admin Only
+                                </span>
+                                <span
+                                  data-testid={`hub-woo-recommend-${globalSku}-${f.field}`}
+                                  data-recommended="hub"
+                                  className="rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-900"
+                                >
+                                  Hub Price Kept
+                                </span>
+                              </div>
+                              <span
+                                data-testid={`hub-woo-hub-value-${globalSku}-${f.field}`}
+                                className="text-[13px] font-semibold text-slate-900"
+                              >
+                                Hub Price: {formatHubPriceCalm(f.hubValue)} (Admin Only)
+                              </span>
+                            </div>
+                            <p
+                              data-testid={`hub-woo-woo-value-${globalSku}-${f.field}`}
+                              className="mt-1.5 text-[12px] text-slate-600"
+                            >
+                              {websitePriceText && f.differs
+                                ? `Website currently shows ${websitePriceText} — syncing updates Website to match Hub.`
+                                : livePriceText && livePriceText !== formatHubPriceCalm(f.hubValue)
+                                  ? `Live website currently shows ${livePriceText} — syncing updates Website to match Hub.`
+                                  : "Website matches the approved Hub price."}
+                            </p>
+                          </li>
+                        );
+                      }
+
                       return (
                         <li
                           key={f.field}
                           data-testid={`hub-woo-field-${globalSku}-${f.field}`}
                           data-sync-state={fieldSync.state}
-                          className="rounded-lg border border-rose-200/90 border-l-4 border-l-rose-400 bg-white p-3 shadow-2xs"
+                          className={`rounded-xl border bg-white p-3.5 shadow-2xs ${
+                            f.shouldGlowRecommend && isRecommendedSelected
+                              ? "border-emerald-200/80"
+                              : "border-rose-200/90 border-l-4 border-l-rose-400"
+                          }`}
                         >
                           <div className="mb-2 flex flex-wrap items-center gap-2">
                             <span className="text-[13px] font-semibold text-slate-900">
@@ -998,26 +1254,71 @@ export function HubWooRowSyncControls({
                               <span
                                 className={`inline-block h-1.5 w-1.5 rounded-full ${fieldSync.dotClass}`}
                               />
-                              Out of Sync
+                              {f.shouldGlowRecommend ? "Pre-Filled Recommendation" : "Out of Sync"}
                             </span>
                             <span
                               data-testid={`hub-woo-recommend-${globalSku}-${f.field}`}
                               data-recommended={guidance.recommended}
                               className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${recommendBadgeClass}`}
                             >
-                              {guidance.recommendedBadge}
+                              {f.shouldGlowRecommend && f.recommendedChoice !== "keep_hub"
+                                ? f.recommendedChoice === "accept_live"
+                                  ? "Recommended: Live Website"
+                                  : f.recommendedChoice === "brand_default"
+                                    ? "Recommended: Smart Pre-Fill"
+                                    : "Recommended: Website"
+                                : guidance.recommendedBadge}
                             </span>
+                            {f.cleanedNotice ? (
+                              <span
+                                data-testid={`hub-woo-cleaned-${globalSku}-${f.field}`}
+                                className="rounded-full border border-emerald-200 bg-emerald-50/80 px-2 py-0.5 text-[10px] font-medium text-emerald-800"
+                              >
+                                {f.cleanedNotice}
+                              </span>
+                            ) : null}
+                            {f.operatorLocked ? (
+                              <span className="rounded-full border border-slate-300 bg-slate-100 px-2 py-0.5 text-[10px] font-medium text-slate-700">
+                                Locked in Hub
+                              </span>
+                            ) : null}
+                            {f.needsFriendlyName ? (
+                              <span className="rounded-full border border-amber-300 bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-900">
+                                Needs Friendly Name
+                              </span>
+                            ) : null}
                             {f.ssotProtected ? (
                               <span className="rounded bg-amber-50 px-1.5 py-0.5 text-[10px] font-medium text-amber-900">
-                                Hub-owned price / code
+                                Hub-owned code
                               </span>
                             ) : null}
                           </div>
 
-                          <div className="grid gap-2.5 md:grid-cols-2">
-                            <div className="rounded-md border border-slate-200/80 bg-slate-50/50 px-2.5 py-2">
+                          {f.recommendedReason ? (
+                            <p
+                              data-testid={`hub-woo-micro-reason-${globalSku}-${f.field}`}
+                              className="mb-2 text-[11.5px] font-medium text-emerald-900/90"
+                            >
+                              {f.recommendedReason}
+                            </p>
+                          ) : null}
+
+                          <div
+                            className={`grid gap-2.5 ${
+                              showThirdLiveColumn ? "md:grid-cols-3" : "md:grid-cols-2"
+                            }`}
+                          >
+                            <div
+                              data-testid={`hub-woo-card-hub-${globalSku}-${f.field}`}
+                              data-glow={hubCardGlow ? "true" : "false"}
+                              className={`rounded-lg px-2.5 py-2 ${
+                                hubCardGlow
+                                  ? "cc-recommend-beam"
+                                  : "border border-slate-200/80 bg-slate-50/50"
+                              }`}
+                            >
                               <p className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-slate-500">
-                                Hub (main product record)
+                                Hub
                               </p>
                               {imageField ? (
                                 <DiffImageSide
@@ -1025,6 +1326,7 @@ export function HubWooRowSyncControls({
                                   value={f.hubValue}
                                   globalSku={globalSku}
                                   field={f.field}
+                                  onZoom={(url, label) => setZoomPhoto({ url, label })}
                                 />
                               ) : (
                                 <div
@@ -1037,16 +1339,26 @@ export function HubWooRowSyncControls({
                                 </div>
                               )}
                             </div>
-                            <div className="rounded-md border border-slate-200/80 bg-slate-50/50 px-2.5 py-2">
+
+                            <div
+                              data-testid={`hub-woo-card-woo-${globalSku}-${f.field}`}
+                              data-glow={wooCardGlow ? "true" : "false"}
+                              className={`rounded-lg px-2.5 py-2 ${
+                                wooCardGlow
+                                  ? "cc-recommend-beam"
+                                  : "border border-slate-200/80 bg-slate-50/50"
+                              }`}
+                            >
                               <p className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-slate-500">
-                                Website listing
+                                {showThirdLiveColumn ? "Staging Website" : "Website"}
                               </p>
                               {imageField ? (
                                 <DiffImageSide
                                   side="woo"
-                                  value={f.wooValue}
+                                  value={f.wooValue ?? (!showThirdLiveColumn ? f.liveValue ?? null : null)}
                                   globalSku={globalSku}
                                   field={f.field}
+                                  onZoom={(url, label) => setZoomPhoto({ url, label })}
                                 />
                               ) : (
                                 <div
@@ -1055,11 +1367,251 @@ export function HubWooRowSyncControls({
                                   }`}
                                   data-testid={`hub-woo-woo-value-${globalSku}-${f.field}`}
                                 >
-                                  {wooDisplay}
+                                  {wooDisplay !== "—"
+                                    ? wooDisplay
+                                    : !showThirdLiveColumn && liveDisplay !== "—"
+                                      ? liveDisplay
+                                      : "—"}
                                 </div>
                               )}
                             </div>
+
+                            {showThirdLiveColumn ? (
+                              <div
+                                data-testid={`hub-woo-card-live-${globalSku}-${f.field}`}
+                                data-glow={liveCardGlow ? "true" : "false"}
+                                className={`rounded-lg px-2.5 py-2 ${
+                                  liveCardGlow
+                                    ? "cc-recommend-beam"
+                                    : "border border-slate-200/80 bg-slate-50/50"
+                                }`}
+                              >
+                                <p className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-emerald-800">
+                                  Live Website (ccpatio.com)
+                                </p>
+                                {imageField ? (
+                                  <DiffImageSide
+                                    side="live"
+                                    value={f.liveValue ?? null}
+                                    globalSku={globalSku}
+                                    field={f.field}
+                                    onZoom={(url, label) => setZoomPhoto({ url, label })}
+                                  />
+                                ) : (
+                                  <div
+                                    className={`whitespace-pre-wrap break-words text-[12px] leading-relaxed text-slate-800 ${
+                                      codeField ? "font-mono" : ""
+                                    }`}
+                                    data-testid={`hub-woo-live-value-${globalSku}-${f.field}`}
+                                  >
+                                    {liveDisplay}
+                                  </div>
+                                )}
+                              </div>
+                            ) : null}
                           </div>
+
+                          {/* Inline editor before approving & syncing */}
+                          {f.inlineEditable ? (
+                            <div
+                              data-testid={`hub-woo-inline-wrap-${globalSku}-${f.field}`}
+                              data-glow={draftBoxGlow ? "true" : "false"}
+                              className={`mt-2.5 rounded-lg p-2.5 ${
+                                draftBoxGlow
+                                  ? "cc-recommend-beam"
+                                  : "border border-slate-200/80 bg-slate-50/40"
+                              }`}
+                            >
+                              <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
+                                <span className="text-[11px] font-semibold text-slate-700">
+                                  Working Draft (edit inline before saving or syncing)
+                                  {f.field === "seo_title" ? (
+                                    <span className="ml-2 font-normal text-slate-500">
+                                      ({draftVal.length}/60 characters)
+                                    </span>
+                                  ) : null}
+                                </span>
+                                <div className="flex items-center gap-2">
+                                  {isDirty ? (
+                                    <>
+                                      <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-900">
+                                        Edited inline
+                                      </span>
+                                      <button
+                                        type="button"
+                                        data-testid={`hub-woo-reset-inline-${globalSku}-${f.field}`}
+                                        onClick={() => handleResetInlineField(f)}
+                                        className="rounded-md border border-slate-300 bg-white px-2 py-0.5 text-[10.5px] font-semibold text-slate-700 hover:bg-slate-50"
+                                      >
+                                        Reset to Selected
+                                      </button>
+                                    </>
+                                  ) : null}
+                                </div>
+                              </div>
+
+                              {f.field === "gallery_images" ? (
+                                <div className="space-y-2">
+                                  <div className="flex flex-wrap gap-2">
+                                    {splitGallerySummary(draftVal).map((url, idx, arr) => (
+                                      <div
+                                        key={`draft-gal-${idx}-${url}`}
+                                        className="flex flex-col items-center gap-1 rounded-lg border border-slate-200 bg-white p-1"
+                                      >
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            setZoomPhoto({
+                                              url,
+                                              label: `Gallery photo ${idx + 1}`,
+                                            })
+                                          }
+                                          className="h-16 w-16 overflow-hidden rounded-md bg-slate-50"
+                                        >
+                                          {/* eslint-disable-next-line @next/next/no-img-element */}
+                                          <img
+                                            src={url}
+                                            alt={`Gallery ${idx + 1}`}
+                                            className="h-full w-full object-cover"
+                                          />
+                                        </button>
+                                        <div className="flex items-center gap-1">
+                                          <button
+                                            type="button"
+                                            disabled={idx === 0}
+                                            title="Move left"
+                                            onClick={() => {
+                                              const next = [...arr];
+                                              [next[idx - 1], next[idx]] = [
+                                                next[idx],
+                                                next[idx - 1],
+                                              ];
+                                              setDirtyInlineFields((p) => ({
+                                                ...p,
+                                                gallery_images: true,
+                                              }));
+                                              setDraftValues((p) => ({
+                                                ...p,
+                                                gallery_images: next.join("\n"),
+                                              }));
+                                            }}
+                                            className="rounded border border-slate-200 px-1 text-[10px] text-slate-600 disabled:opacity-30"
+                                          >
+                                            ←
+                                          </button>
+                                          <button
+                                            type="button"
+                                            disabled={idx === arr.length - 1}
+                                            title="Move right"
+                                            onClick={() => {
+                                              const next = [...arr];
+                                              [next[idx + 1], next[idx]] = [
+                                                next[idx],
+                                                next[idx + 1],
+                                              ];
+                                              setDirtyInlineFields((p) => ({
+                                                ...p,
+                                                gallery_images: true,
+                                              }));
+                                              setDraftValues((p) => ({
+                                                ...p,
+                                                gallery_images: next.join("\n"),
+                                              }));
+                                            }}
+                                            className="rounded border border-slate-200 px-1 text-[10px] text-slate-600 disabled:opacity-30"
+                                          >
+                                            →
+                                          </button>
+                                          <button
+                                            type="button"
+                                            title="Remove photo"
+                                            onClick={() => {
+                                              const next = arr.filter((_, i) => i !== idx);
+                                              setDirtyInlineFields((p) => ({
+                                                ...p,
+                                                gallery_images: true,
+                                              }));
+                                              setDraftValues((p) => ({
+                                                ...p,
+                                                gallery_images: next.join("\n"),
+                                              }));
+                                            }}
+                                            className="rounded border border-rose-200 bg-rose-50 px-1 text-[10px] font-semibold text-rose-700"
+                                          >
+                                            ×
+                                          </button>
+                                        </div>
+                                      </div>
+                                    ))}
+                                  </div>
+                                  <div className="flex gap-1.5">
+                                    <input
+                                      type="url"
+                                      value={newGalleryUrlByField}
+                                      onChange={(e) => setNewGalleryUrlByField(e.target.value)}
+                                      placeholder="Paste extra photo link (https://...)"
+                                      className="h-8 flex-1 rounded-md border border-slate-300 bg-white px-2.5 text-[12px] text-slate-900"
+                                    />
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        const u = newGalleryUrlByField.trim();
+                                        if (!u) return;
+                                        const next = [...splitGallerySummary(draftVal), u];
+                                        setDirtyInlineFields((p) => ({
+                                          ...p,
+                                          gallery_images: true,
+                                        }));
+                                        setDraftValues((p) => ({
+                                          ...p,
+                                          gallery_images: next.join("\n"),
+                                        }));
+                                        setNewGalleryUrlByField("");
+                                      }}
+                                      className="rounded-md border border-slate-300 bg-white px-2.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
+                                    >
+                                      + Add Photo
+                                    </button>
+                                  </div>
+                                </div>
+                              ) : isMultilineField ? (
+                                <textarea
+                                  rows={f.field === "marketing_description" ? 4 : 2}
+                                  data-testid={`hub-woo-inline-edit-${globalSku}-${f.field}`}
+                                  value={draftVal}
+                                  onChange={(e) => {
+                                    setDirtyInlineFields((p) => ({ ...p, [f.field]: true }));
+                                    setDraftValues((p) => ({
+                                      ...p,
+                                      [f.field]: e.target.value,
+                                    }));
+                                  }}
+                                  placeholder={`Enter ${guidance.plainLabel.toLowerCase()}…`}
+                                  className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-[12px] leading-relaxed text-slate-900 focus:border-emerald-500 focus:outline-none"
+                                />
+                              ) : (
+                                <input
+                                  type="text"
+                                  data-testid={`hub-woo-inline-edit-${globalSku}-${f.field}`}
+                                  value={draftVal}
+                                  maxLength={f.field === "seo_title" ? 60 : undefined}
+                                  onChange={(e) => {
+                                    setDirtyInlineFields((p) => ({ ...p, [f.field]: true }));
+                                    setDraftValues((p) => ({
+                                      ...p,
+                                      [f.field]: e.target.value,
+                                    }));
+                                  }}
+                                  placeholder={
+                                    f.needsFriendlyName
+                                      ? "Enter a friendly customer-facing product name…"
+                                      : `Enter ${guidance.plainLabel.toLowerCase()}…`
+                                  }
+                                  className="h-8 w-full rounded-md border border-slate-300 bg-white px-2.5 text-[12px] text-slate-900 focus:border-emerald-500 focus:outline-none"
+                                />
+                              )}
+                            </div>
+                          ) : null}
 
                           <details
                             data-testid={`hub-woo-guidance-${globalSku}-${f.field}`}
@@ -1131,7 +1683,7 @@ export function HubWooRowSyncControls({
                             </div>
                           ) : null}
 
-                          {showChoices ? (
+                          {showChoices || f.shouldGlowRecommend ? (
                             <div className="mt-2.5 flex flex-col gap-1.5">
                               <div className="flex flex-wrap gap-4">
                                 <label className="flex items-center gap-1.5 text-[12px] font-medium text-slate-800">
@@ -1140,12 +1692,7 @@ export function HubWooRowSyncControls({
                                     name={`choice-${globalSku}-${f.field}`}
                                     data-testid={`keep-hub-${globalSku}-${f.field}`}
                                     checked={choice === "keep_hub"}
-                                    onChange={() =>
-                                      setChoices((prev) => ({
-                                        ...prev,
-                                        [f.field]: "keep_hub",
-                                      }))
-                                    }
+                                    onChange={() => handleSelectFieldChoice(f, "keep_hub")}
                                   />
                                   Use Hub
                                 </label>
@@ -1162,16 +1709,40 @@ export function HubWooRowSyncControls({
                                     data-testid={`accept-woo-${globalSku}-${f.field}`}
                                     disabled={!f.acceptAllowed}
                                     checked={choice === "accept_woo"}
-                                    onChange={() =>
-                                      setChoices((prev) => ({
-                                        ...prev,
-                                        [f.field]: "accept_woo",
-                                      }))
-                                    }
+                                    onChange={() => handleSelectFieldChoice(f, "accept_woo")}
                                   />
-                                  Use Website
+                                  {showThirdLiveColumn ? "Use Staging" : "Use Website"}
                                 </label>
+                                {showThirdLiveColumn ? (
+                                  <label className="flex items-center gap-1.5 text-[12px] font-medium text-emerald-900">
+                                    <input
+                                      type="radio"
+                                      name={`choice-${globalSku}-${f.field}`}
+                                      data-testid={`accept-live-${globalSku}-${f.field}`}
+                                      checked={choice === "accept_live"}
+                                      onChange={() => handleSelectFieldChoice(f, "accept_live")}
+                                    />
+                                    Use Live Website (ccpatio.com)
+                                  </label>
+                                ) : null}
+                                {f.recommendedChoice === "brand_default" ? (
+                                  <label className="flex items-center gap-1.5 text-[12px] font-medium text-emerald-900">
+                                    <input
+                                      type="radio"
+                                      name={`choice-${globalSku}-${f.field}`}
+                                      data-testid={`accept-default-${globalSku}-${f.field}`}
+                                      checked={choice === "custom"}
+                                      onChange={() => handleSelectFieldChoice(f, "custom")}
+                                    />
+                                    Use Smart Pre-Fill
+                                  </label>
+                                ) : null}
                               </div>
+                              {isDirty ? (
+                                <p className="text-[11px] text-amber-800">
+                                  Keeping your typed text — click <strong>Reset to Selected</strong> above if you want to discard manual edits.
+                                </p>
+                              ) : null}
                               {!f.acceptAllowed &&
                               guidance.useWooDisabledReason ? (
                                 <p
@@ -1437,7 +2008,6 @@ export function HubWooRowSyncControls({
                     </details>
                   ) : null}
                 </>
-              )}
             </div>
 
             {syncFeedback ? (
@@ -1467,25 +2037,62 @@ export function HubWooRowSyncControls({
               >
                 {syncFeedback?.tone === "success" ? "Done" : "Cancel"}
               </button>
+              <button
+                type="button"
+                data-testid={`save-hub-only-${globalSku}`}
+                disabled={savingHubOnly || syncing}
+                onClick={() => void runSync({ saveHubOnly: true })}
+                className="rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-100 disabled:opacity-50"
+              >
+                {savingHubOnly ? "Saving to Hub…" : "Save to Hub Only"}
+              </button>
               {discrepancy.woo ? (
                 <button
                   type="button"
                   data-testid={`sync-this-item-apply-${globalSku}`}
-                  disabled={syncing}
-                  onClick={() => void runSync()}
+                  disabled={syncing || savingHubOnly}
+                  onClick={() => void runSync({ saveHubOnly: false })}
                   className="rounded-xl bg-emerald-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-50"
                 >
                   {syncing
                     ? "Applying & Syncing…"
                     : syncFeedback?.tone === "error" ||
                         syncFeedback?.tone === "warning"
-                      ? "Retry Sync This Item"
-                      : "Apply Choices & Sync This Item"}
+                      ? "Retry Sync to Website"
+                      : "Apply Choices & Sync to Website"}
                 </button>
               ) : null}
             </div>
           </div>
         </div>
+        {zoomPhoto ? (
+          <div
+            data-testid={`hub-woo-photo-lightbox-${globalSku}`}
+            className="fixed inset-0 z-[60] flex flex-col items-center justify-center gap-3 bg-slate-950/85 p-4"
+            role="dialog"
+            aria-modal="true"
+            aria-label={zoomPhoto.label}
+            onClick={() => setZoomPhoto(null)}
+          >
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src={zoomPhoto.url}
+              alt={zoomPhoto.label}
+              className="max-h-[82vh] max-w-[90vw] rounded-xl border border-white/20 bg-white object-contain shadow-2xl"
+              onClick={(e) => e.stopPropagation()}
+            />
+            <div className="flex items-center gap-3 text-xs text-white/90">
+              <span>{zoomPhoto.label}</span>
+              <button
+                type="button"
+                onClick={() => setZoomPhoto(null)}
+                className="rounded-lg border border-white/30 bg-white/10 px-3 py-1 font-semibold text-white hover:bg-white/20"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        ) : null}
         {inlineAddonsOpen ? (
           <HubWooInlineAddonsModalPanel
             globalSku={globalSku}

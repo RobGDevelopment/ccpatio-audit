@@ -1,0 +1,1101 @@
+/**
+ * Client-safe 3-Way Catalog Truth, Policy Scrubber, Intelligent Pre-Fill,
+ * and Plain-English Readiness Helpers.
+ *
+ * ZERO DB / fs / next/headers imports so both Server Actions and `"use client"`
+ * components inside `/embed/admin/master-catalog` can share the exact same rules.
+ */
+
+export const FORBIDDEN_PRICE_FIELD_NAMES = new Set<string>([
+  "msrp",
+  "cost",
+  "aluminum_msrp",
+  "steel_msrp",
+  "sale_price",
+  "base_cost",
+  "wholesale_cost",
+  "price",
+  "regular_price",
+  "price_delta",
+  "aluminumMsrp",
+  "steelMsrp",
+  "salePrice",
+  "baseCost",
+  "wholesaleCost",
+  "regularPrice",
+]);
+
+export class PriceMutationForbiddenError extends Error {
+  readonly forbiddenKeys: string[];
+
+  constructor(forbiddenKeys: string[]) {
+    super(
+      `Price changes are Admin-only in the Hub. Blocked field(s): ${forbiddenKeys.join(", ")}`,
+    );
+    this.name = "PriceMutationForbiddenError";
+    this.forbiddenKeys = forbiddenKeys;
+  }
+}
+
+export function findForbiddenPriceKeys(
+  value: unknown,
+  prefix = "",
+): string[] {
+  const hits: string[] = [];
+  if (!value || typeof value !== "object") return hits;
+  if (Array.isArray(value)) {
+    for (let i = 0; i < value.length; i += 1) {
+      hits.push(...findForbiddenPriceKeys(value[i], `${prefix}[${i}]`));
+    }
+    return hits;
+  }
+  for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+    const p = prefix ? `${prefix}.${k}` : k;
+    if (FORBIDDEN_PRICE_FIELD_NAMES.has(k)) {
+      hits.push(p);
+    }
+    if (v && typeof v === "object") {
+      hits.push(...findForbiddenPriceKeys(v, p));
+    }
+  }
+  return hits;
+}
+
+export function assertNoPriceFieldsInDecision(payload: unknown): void {
+  const hits = findForbiddenPriceKeys(payload);
+  if (hits.length > 0) {
+    throw new PriceMutationForbiddenError(hits);
+  }
+}
+
+// ── HTML Entity Decoding & Plain-Text Extraction ──────────────────────────────
+
+const NAMED_ENTITIES: Record<string, string> = {
+  "&amp;": "&",
+  "&lt;": "<",
+  "&gt;": ">",
+  "&quot;": '"',
+  "&apos;": "'",
+  "&nbsp;": " ",
+  "&rsquo;": "'",
+  "&lsquo;": "'",
+  "&rdquo;": '"',
+  "&ldquo;": '"',
+  "&ndash;": "–",
+  "&mdash;": "—",
+  "&times;": "×",
+  "&reg;": "®",
+  "&trade;": "™",
+  "&deg;": "°",
+  "&hellip;": "…",
+};
+
+export function decodeHtmlEntities(input: string | null | undefined): string {
+  if (!input) return "";
+  let out = String(input);
+  out = out.replace(/&#x([0-9a-fA-F]+);/g, (_m, hex) => {
+    const code = parseInt(hex, 16);
+    return Number.isFinite(code) ? String.fromCodePoint(code) : "";
+  });
+  out = out.replace(/&#(\d+);/g, (_m, dec) => {
+    const code = parseInt(dec, 10);
+    return Number.isFinite(code) ? String.fromCodePoint(code) : "";
+  });
+  for (let pass = 0; pass < 2; pass += 1) {
+    out = out.replace(
+      /&(?:amp|lt|gt|quot|apos|nbsp|rsquo|lsquo|rdquo|ldquo|ndash|mdash|times|reg|trade|deg|hellip);/gi,
+      (m) => NAMED_ENTITIES[m.toLowerCase()] ?? m,
+    );
+  }
+  return out;
+}
+
+export function stripHtmlToPlainText(html: string | null | undefined): string {
+  if (!html) return "";
+  const text = String(html)
+    .replace(/<script[\s\S]*?<\/script>/gi, " ")
+    .replace(/<style[\s\S]*?<\/style>/gi, " ")
+    .replace(/<br\s*\/?>/gi, "\n")
+    .replace(/<\/(?:p|div|li|h[1-6]|tr)>/gi, "\n")
+    .replace(/<[^>]+>/g, " ");
+  return decodeHtmlEntities(text)
+    .replace(/[ \t]+\n/g, "\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .replace(/[ \t]{2,}/g, " ")
+    .trim();
+}
+
+// ── Silent Background Policy Scrubber (Aluminum-Only, Zero Prices/Jargon) ─────
+
+export type ScrubDiff = {
+  rule:
+    | "aluminum_only"
+    | "strip_price"
+    | "strip_internal_jargon"
+    | "fix_typo"
+    | "decode_entities";
+  original: string;
+  replacement: string;
+};
+
+export type ScrubResult = {
+  original: string;
+  cleaned: string;
+  changed: boolean;
+  diffs: ScrubDiff[];
+  flags: string[];
+};
+
+const STEEL_FRAME_RULES: Array<{ re: RegExp; replacement: string; flag: string }> = [
+  {
+    re: /Aluminum\s+frame\s+recommended\s+for\s+humid\s+climates[^.!?\n]*[.!?]?/gi,
+    replacement:
+      "Handcrafted in Phoenix from marine-grade powder-coated aluminum engineered for all-weather coastal, desert, and humid climates.",
+    flag: "legacy_humid_climate_steel_holdover",
+  },
+  {
+    re: /\b(?:available\s+in\s+)?(?:powder[- ]coated\s+)?steel\s+(?:and|or|\/)\s+(?:powder[- ]coated\s+)?aluminum\b/gi,
+    replacement: "marine-grade powder-coated aluminum",
+    flag: "steel_and_aluminum_claim",
+  },
+  {
+    re: /\b(?:available\s+in\s+)?(?:powder[- ]coated\s+)?aluminum\s+(?:and|or|\/)\s+(?:powder[- ]coated\s+)?steel\b/gi,
+    replacement: "marine-grade powder-coated aluminum",
+    flag: "steel_and_aluminum_claim",
+  },
+  {
+    re: /\b(?:heavy[- ]gauge\s+|galvanized\s+|powder[- ]coated\s+|welded\s+|marine[- ]grade\s+)?steel\s+frames?\b/gi,
+    replacement: "marine-grade powder-coated aluminum frame",
+    flag: "steel_frame_claim",
+  },
+  {
+    re: /\bpowder[- ]coated\s+steel\b/gi,
+    replacement: "marine-grade powder-coated aluminum",
+    flag: "powder_coated_steel_claim",
+  },
+  {
+    re: /\bgalvanized\s+steel\b/gi,
+    replacement: "marine-grade powder-coated aluminum",
+    flag: "steel_claim",
+  },
+  {
+    re: /\bsteel\s+construction\b/gi,
+    replacement: "marine-grade powder-coated aluminum construction",
+    flag: "steel_claim",
+  },
+  {
+    re: /\b(?:hand[- ]welded|solid|tubular|cold[- ]rolled)\s+steel\b/gi,
+    replacement: "marine-grade powder-coated aluminum",
+    flag: "steel_claim",
+  },
+];
+
+const JARGON_PATTERNS: Array<{ re: RegExp; replacement: string; flag: string }> = [
+  { re: /\[(?:FIN|3P)-[A-Z0-9-]+\]/gi, replacement: "", flag: "internal_sku_jargon" },
+  { re: /\b(?:FIN|3P)-[A-Z0-9]+(?:-[A-Z0-9]+)+\b/gi, replacement: "", flag: "internal_sku_jargon" },
+  { re: /-PARENT(?:-\d+)?\b/gi, replacement: "", flag: "parent_suffix_jargon" },
+  { re: /\bphase[_\s]?1\b/gi, replacement: "", flag: "phase_1_jargon" },
+  { re: /\bWAPF\b/gi, replacement: "", flag: "wapf_jargon" },
+  { re: /\bKatana\b/gi, replacement: "", flag: "katana_jargon" },
+  { re: /\bSSOT\b/gi, replacement: "", flag: "ssot_jargon" },
+  { re: /SELECTED\s+VIA\s+THE\s+DROPDOWNS/gi, replacement: "", flag: "recording_note_jargon" },
+  { re: /slated\s+for\s+E-Commerce\s+now/gi, replacement: "", flag: "recording_note_jargon" },
+];
+
+const TYPO_PATTERNS: Array<{ re: RegExp; replacement: string; flag: string }> = [
+  { re: /\b([2468])'\s*Risers?\b/gi, replacement: '$1" Risers', flag: "riser_foot_inch_typo" },
+  { re: /\bBroklyn\b/g, replacement: "Brooklyn", flag: "broklyn_typo" },
+];
+
+export function scrubPolicyCopy(rawInput: string | null | undefined): ScrubResult {
+  const original = String(rawInput ?? "");
+  if (!original.trim()) {
+    return { original, cleaned: "", changed: false, diffs: [], flags: [] };
+  }
+
+  const diffs: ScrubDiff[] = [];
+  const flags = new Set<string>();
+  let work = original;
+
+  const decoded = decodeHtmlEntities(work);
+  if (decoded !== work) {
+    diffs.push({
+      rule: "decode_entities",
+      original: work.slice(0, 120),
+      replacement: decoded.slice(0, 120),
+    });
+    flags.add("html_entity_noise");
+    work = decoded;
+  }
+
+  for (const rule of TYPO_PATTERNS) {
+    work = work.replace(rule.re, (match) => {
+      const rep = match.replace(rule.re, rule.replacement);
+      if (rep !== match) {
+        diffs.push({ rule: "fix_typo", original: match, replacement: rep });
+        flags.add(rule.flag);
+      }
+      return rep;
+    });
+  }
+
+  for (const rule of STEEL_FRAME_RULES) {
+    work = work.replace(rule.re, (match) => {
+      diffs.push({
+        rule: "aluminum_only",
+        original: match,
+        replacement: rule.replacement,
+      });
+      flags.add(rule.flag);
+      return rule.replacement;
+    });
+  }
+
+  work = work.replace(
+    /\b(?<!stainless\s)steel\b(?!\s+(?:hardware|fasteners?|bolts?|screws?|burner|burners|pan|tray|mesh|cable))/gi,
+    (match) => {
+      diffs.push({
+        rule: "aluminum_only",
+        original: match,
+        replacement: "aluminum",
+      });
+      flags.add("standalone_steel_claim");
+      return "aluminum";
+    },
+  );
+
+  work = work.replace(
+    /(?:\b(?:starting\s+at|from|only|priced\s+at|msrp|list\s+price)\s*)?\(\s*\$\s*\d[\d,]*(?:\.\d{2})?\s*\)|\b(?:starting\s+at|from|priced\s+at|msrp)\s+\$\s*\d[\d,]*(?:\.\d{2})?|\$\s*\d[\d,]*(?:\.\d{2})?/gi,
+    (match) => {
+      diffs.push({
+        rule: "strip_price",
+        original: match,
+        replacement: "",
+      });
+      flags.add("hardcoded_price_in_copy");
+      return "";
+    },
+  );
+
+  for (const rule of JARGON_PATTERNS) {
+    work = work.replace(rule.re, (match) => {
+      diffs.push({
+        rule: "strip_internal_jargon",
+        original: match,
+        replacement: rule.replacement,
+      });
+      flags.add(rule.flag);
+      return rule.replacement;
+    });
+  }
+
+  const cleaned = work
+    .replace(/\(\s*\)/g, "")
+    .replace(/[ \t]{2,}/g, " ")
+    .replace(/\s+([,.;:!?])/g, "$1")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+
+  return {
+    original,
+    cleaned,
+    changed: cleaned !== original.trim(),
+    diffs,
+    flags: [...flags],
+  };
+}
+
+/** Calm, non-technical pill text summarizing any silent background policy cleanup. */
+export function calmScrubNotice(diffs: ScrubDiff[]): string | null {
+  if (!diffs || diffs.length === 0) return null;
+  const rules = new Set(diffs.map((d) => d.rule));
+  if (rules.has("aluminum_only")) {
+    return "Cleaned for Aluminum-Only";
+  }
+  if (rules.has("strip_price")) {
+    return "Removed embedded price from description";
+  }
+  if (rules.has("strip_internal_jargon")) {
+    return "Removed internal code from wording";
+  }
+  if (rules.has("fix_typo")) {
+    return "Fixed wording typo";
+  }
+  return null;
+}
+
+// ── SKU-as-Title Guard & Clean Product Name Generator ─────────────────────────
+
+/**
+ * Returns true if a string looks like a raw internal SKU/code
+ * (e.g. `3P-XHO-CHA-BLU-GRN`, `FIN-BRV-SOF-72X34`, `FIN-KIN-MIS`, `JOB-12345`).
+ */
+export function looksLikeRawSku(raw: string | null | undefined): boolean {
+  const s = String(raw ?? "").trim();
+  if (!s) return false;
+  if (/^(?:FIN|3P|FAB|PWD|DKT|JOB|QA-TEST|RAW)-[A-Z0-9-]+$/i.test(s)) {
+    return true;
+  }
+  // Hyphen-only code with >= 3 uppercase/digit segments and no spaces
+  if (!/\s/.test(s) && /^[A-Z0-9]{2,5}(?:-[A-Z0-9]{2,8}){2,}$/.test(s)) {
+    return true;
+  }
+  return false;
+}
+
+/** True if text looks like an uncurated ALL-CAPS internal factory/ERP memo. */
+export function isAllCapsInternalMemo(raw: string | null | undefined): boolean {
+  const s = String(raw ?? "").trim();
+  if (!s) return false;
+  if (looksLikeRawSku(s)) return true;
+  const letters = s.replace(/[^A-Za-z]/g, "");
+  if (letters.length < 8) return false;
+  const upper = letters.replace(/[^A-Z]/g, "").length;
+  const upperRatio = upper / letters.length;
+  if (upperRatio < 0.9) return false;
+  // Short brand/product titles like "BRAVADA SOFA" vs longer ERP memos with codes/dims/slashes
+  return (
+    /\b(?:FIN|3P)-|\d+\s*[xX×]\s*\d+|W\/|SH\b|BH\b|AH\b|LS\b|RS\b|\bCUSTOM\b|\bERP\b|\bSKU\b/.test(
+      s,
+    ) || s.length >= 24
+  );
+}
+
+const PRESERVED_UPPER_TOKENS = new Set([
+  "BBQ",
+  "LED",
+  "BTU",
+  "USB",
+  "SPF",
+  "UV",
+  "USA",
+  "II",
+  "III",
+  "LP",
+  "NG",
+  "OD",
+]);
+
+function smartTitleCaseTitle(raw: string): string {
+  const letters = raw.replace(/[^A-Za-z]/g, "");
+  const isAllCaps = letters.length >= 3 && letters === letters.toUpperCase();
+  if (!isAllCaps) return raw;
+  return raw
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((w) => {
+      const bare = w.replace(/[^A-Za-z0-9']/g, "");
+      if (PRESERVED_UPPER_TOKENS.has(bare.toUpperCase())) return w.toUpperCase();
+      if (/^\d/.test(w)) return w;
+      return w
+        .split("-")
+        .map((seg) =>
+          seg ? seg.charAt(0).toUpperCase() + seg.slice(1).toLowerCase() : seg,
+        )
+        .join("-");
+    })
+    .join(" ");
+}
+
+export type CleanTitleResult = {
+  cleanTitle: string;
+  hadDimensions: boolean;
+  strippedTokens: string[];
+  needsFriendlyName: boolean;
+};
+
+/**
+ * Produce a clean customer-facing product name with ZERO dimensions and NEVER a raw SKU.
+ */
+export function generateCleanFriendlyProductName(
+  rawTitle: string | null | undefined,
+  fallbacks: Array<string | null | undefined> = [],
+): CleanTitleResult {
+  const candidates = [rawTitle, ...fallbacks];
+  for (const candidate of candidates) {
+    const raw = String(candidate ?? "").trim();
+    if (!raw || looksLikeRawSku(raw)) continue;
+
+    const strippedTokens: string[] = [];
+    let work = decodeHtmlEntities(raw)
+      .replace(/\[(?:FIN|3P)-[^\]]*\]/gi, (m) => {
+        strippedTokens.push(m.trim());
+        return " ";
+      })
+      .replace(/\b(?:FIN|3P)-[A-Z0-9]+(?:-[A-Z0-9]+)+\b/gi, (m) => {
+        strippedTokens.push(m.trim());
+        return " ";
+      })
+      .replace(/-PARENT(?:-\d+)?\b/gi, (m) => {
+        strippedTokens.push(m.trim());
+        return " ";
+      })
+      .replace(/SELECTED\s+VIA\s+THE\s+DROPDOWNS|slated\s+for\s+E-Commerce\s+now/gi, " ")
+      .replace(/\b([2468])'\s*Risers?\b/gi, '$1" Risers')
+      .replace(/\bBroklyn\b/g, "Brooklyn")
+      .replace(/\bLAYLO\b|\bLaylo\b/g, "Lay'd")
+      .replace(/\bW\/NO\s+ARMS\b/gi, "Without Arms")
+      .replace(/\bW\/(\d+"\s*Risers?\b)/gi, "With $1")
+      .replace(/\bW\/ARMS\b/gi, "With Arms")
+      .replace(/\bW\/BASE\b/gi, "With Base")
+      .replace(/\bW\/([A-Za-z0-9])/gi, "With $1")
+      .trim();
+
+    const protectedRisers: string[] = [];
+    work = work.replace(/\b(\d+)\s*"\s*(Risers?)\b/gi, (_m, n, word) => {
+      const idx = protectedRisers.length;
+      protectedRisers.push(`${n}" ${word}`);
+      return `__RISER_TOK_${idx}__`;
+    });
+
+    work = work.replace(
+      /\b\d+(?:\.\d+)?\s*(?:"|''|in\.?)?\s*[xX×]\s*\d+(?:\.\d+)?\s*(?:"|''|in\.?)?(?:\s*[xX×]\s*\d+(?:\.\d+)?\s*(?:"|''|in\.?)?)?(?:\s*(?:SH|BH|AH|W|D|H))?(?=$|\s|[,.;:)\]-])/gi,
+      (m) => {
+        strippedTokens.push(m.trim());
+        return " ";
+      },
+    );
+
+    work = work.replace(
+      /(?:Ø\s*\d+(?:\.\d+)?\s*"?(?:\s*\(\d+cm\))?|\b\d+(?:\.\d+)?\s*(?:"|in\.?)?\s*(?:Diameter|Round\s+Dia\.?|Dia\.?)\b|\bDiameter\s*\d+(?:\.\d+)?\s*"?|\bd\d+(?:\.\d+)?cm\b)/gi,
+      (m) => {
+        strippedTokens.push(m.trim());
+        return " ";
+      },
+    );
+
+    work = work.replace(
+      /\b\d+(?:\.\d+)?\s*"(?:\s*(?:SH|BH|AH|W|D|H|Seat|Back|Arm))?(?=$|\s|[,.;:)\]-])/gi,
+      (m) => {
+        strippedTokens.push(m.trim());
+        return " ";
+      },
+    );
+
+    work = work.replace(/\b\d+(?:\.\d+)?\s*(?:in\.?|inches)\b/gi, (m) => {
+      strippedTokens.push(m.trim());
+      return " ";
+    });
+
+    work = work.replace(/\(\s*(?:right|left)[- ]?side(?:\s+facing)?\s*\)/gi, (m) => {
+      strippedTokens.push(m.trim());
+      return " ";
+    });
+    work = work.replace(/\s*-\s*(?:LS|RS)\s*$/i, (m) => {
+      strippedTokens.push(m.trim());
+      return "";
+    });
+
+    work = work.replace(
+      /__RISER_TOK_(\d+)__/g,
+      (_m, i) => protectedRisers[Number(i)] ?? "",
+    );
+
+    work = work
+      .replace(/\(\s*\)/g, " ")
+      .replace(/\s*[-–—|,:]+\s*$/g, "")
+      .replace(/^\s*[-–—|,:]+\s*/g, "")
+      .replace(/\s{2,}/g, " ")
+      .trim();
+
+    const cleanTitle = smartTitleCaseTitle(work);
+    if (cleanTitle && !looksLikeRawSku(cleanTitle)) {
+      return {
+        cleanTitle,
+        hadDimensions: strippedTokens.length > 0,
+        strippedTokens,
+        needsFriendlyName: false,
+      };
+    }
+  }
+
+  return {
+    cleanTitle: "",
+    hadDimensions: false,
+    strippedTokens: [],
+    needsFriendlyName: true,
+  };
+}
+
+// ── 3rd-Party Brand & Warranty Detection (NEVER assumes FIN-* = CC Patio) ─────
+
+const KNOWN_THIRD_PARTY_SKU_PREFIXES = [
+  "3P-",
+  "FIN-KIN-", // Kindle Living Heaters
+  "FIN-TJM-", // Tenjam (Freelo / Laylo / Lay'd)
+  "FIN-TUC-", // Tuuci
+  "FIN-SHM-", // Shademaker
+  "FIN-FRK-", // Frankford Umbrellas
+  "FIN-TRG-", // Treasure Garden
+  "FIN-INF-", // Infratech
+  "FIN-BRM-", // Bromic
+  "FIN-FMG-", // Fire Magic
+  "FIN-BLZ-", // Blaze
+];
+
+const KNOWN_THIRD_PARTY_BRAND_RE =
+  /\b(?:kindle|tenjam|freelo|laylo|lay'd|tuuci|shademaker|frankford|treasure\s+garden|fire\s+magic|blaze|breeo|american\s+fyre|ledge\s+lounger|sunstone|infratech|bromic|galtech|tropitone|gloster|barlow\s+tyrie)\b/i;
+
+export type WarrantyResolution = {
+  isThirdParty: boolean;
+  brandReason: string;
+  warrantyTermMonths: number;
+  warrantyLabel: string;
+  warrantyCovers: string;
+};
+
+export function isThirdPartyBrandProduct(input: {
+  globalSku?: string | null;
+  productOrigin?: string | null;
+  thirdPartyBrand?: string | null;
+  hasThirdPartySource?: boolean;
+  productName?: string | null;
+  collectionLabel?: string | null;
+}): { isThirdParty: boolean; reason: string } {
+  const sku = String(input.globalSku ?? "").trim().toUpperCase();
+  if (input.hasThirdPartySource || (input.thirdPartyBrand && input.thirdPartyBrand.trim())) {
+    return {
+      isThirdParty: true,
+      reason: `3rd-party brand (${input.thirdPartyBrand?.trim() || "partner supplier"})`,
+    };
+  }
+  const origin = String(input.productOrigin ?? "").trim().toLowerCase();
+  if (origin === "resale" || origin === "third_party" || origin === "3rd_party") {
+    return { isThirdParty: true, reason: "3rd-party resale catalog item" };
+  }
+  for (const prefix of KNOWN_THIRD_PARTY_SKU_PREFIXES) {
+    if (sku.startsWith(prefix)) {
+      return { isThirdParty: true, reason: `3rd-party brand line (${prefix.replace(/-$/, "")})` };
+    }
+  }
+  const combinedText = `${input.productName ?? ""} ${input.collectionLabel ?? ""}`;
+  const brandHit = combinedText.match(KNOWN_THIRD_PARTY_BRAND_RE);
+  if (brandHit) {
+    return { isThirdParty: true, reason: `3rd-party brand (${brandHit[0]})` };
+  }
+  return { isThirdParty: false, reason: "CC Patio Phoenix manufactured" };
+}
+
+export function resolveWarrantyDefaults(input: {
+  globalSku?: string | null;
+  productOrigin?: string | null;
+  thirdPartyBrand?: string | null;
+  hasThirdPartySource?: boolean;
+  productName?: string | null;
+  collectionLabel?: string | null;
+}): WarrantyResolution {
+  const check = isThirdPartyBrandProduct(input);
+  if (check.isThirdParty) {
+    return {
+      isThirdParty: true,
+      brandReason: check.reason,
+      warrantyTermMonths: 12,
+      warrantyLabel: "1-Year Manufacturer Warranty",
+      warrantyCovers:
+        "1-Year Manufacturer Warranty backed by the original brand; coverage details vary by manufacturer and component.",
+    };
+  }
+  return {
+    isThirdParty: false,
+    brandReason: check.reason,
+    warrantyTermMonths: 60,
+    warrantyLabel: "5-Year CC Patio Structural Warranty",
+    warrantyCovers:
+      "5-Year CC Patio Structural Warranty on marine-grade powder-coated aluminum frames against structural weld and manufacturing defects.",
+  };
+}
+
+export function formatWarrantySummary(
+  termMonths: number | null | undefined,
+  covers: string | null | undefined,
+): string | null {
+  const cleanCovers = covers ? scrubPolicyCopy(covers).cleaned : "";
+  if (termMonths != null && termMonths > 0) {
+    const years = termMonths % 12 === 0 ? `${termMonths / 12}-Year` : `${termMonths}-Month`;
+    if (cleanCovers) {
+      if (new RegExp(`\\b${years.replace("-", "[- ]")}\\b`, "i").test(cleanCovers)) {
+        return cleanCovers;
+      }
+      return `${years} Warranty — ${cleanCovers}`;
+    }
+    return termMonths >= 60
+      ? "5-Year CC Patio Structural Warranty"
+      : `${years} Manufacturer Warranty`;
+  }
+  return cleanCovers || null;
+}
+
+// ── Clean SEO Metadata Generator (Zero "Uncategorized" & Zero Duplicates) ─────
+
+const PLACEHOLDER_LABELS = new Set([
+  "uncategorized",
+  "general",
+  "misc",
+  "miscellaneous",
+  "n/a",
+  "na",
+  "none",
+  "other",
+  "default",
+  "unknown",
+]);
+
+function isPlaceholderLabel(val: string | null | undefined): boolean {
+  const s = String(val ?? "").trim().toLowerCase();
+  return !s || PLACEHOLDER_LABELS.has(s);
+}
+
+/** Deduplicate repeated consecutive words or 2-word phrases (e.g. "Outdoor Furniture Outdoor Furniture"). */
+export function deduplicateRepeatedPhrases(text: string): string {
+  return text
+    .replace(/\b(\w+\s+\w+)\s+\1\b/gi, "$1")
+    .replace(/\b(\w+)\s+\1\b/gi, "$1")
+    .replace(/\s{2,}/g, " ")
+    .trim();
+}
+
+export function slugifyClean(input: string): string {
+  return decodeHtmlEntities(input)
+    .toLowerCase()
+    .replace(/['’"]/g, "")
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/-+(?:sync|copy)(?:-\d+)?$/i, "")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 90);
+}
+
+export type GeneratedSeo = {
+  slug: string;
+  seoTitle: string;
+  seoDescription: string;
+};
+
+export function generateCleanSeoMetadata(input: {
+  cleanTitle: string;
+  collectionLabel?: string | null;
+  drawingSection?: string | null;
+  marketingDescription?: string | null;
+  isThirdParty?: boolean;
+  existingSlug?: string | null;
+}): GeneratedSeo {
+  const cleanedName = generateCleanFriendlyProductName(input.cleanTitle);
+  const title = cleanedName.cleanTitle || "Luxury Outdoor Piece";
+  const rawCollection = (input.collectionLabel ?? "").trim();
+  const collection = isPlaceholderLabel(rawCollection) ? "" : rawCollection;
+
+  let baseTitle =
+    collection && !title.toLowerCase().includes(collection.toLowerCase())
+      ? `${collection} ${title}`
+      : title;
+  baseTitle = deduplicateRepeatedPhrases(scrubPolicyCopy(baseTitle).cleaned);
+
+  const suffix = " | CC Patio";
+  const alreadyDescriptive =
+    /\b(?:outdoor|patio|furniture|heater|umbrella|fire|pillow|cover|cushion|table|sofa|chair|lounger|ottoman|daybed|sectional)\b/i.test(
+      baseTitle,
+    );
+  const categoryAddon = alreadyDescriptive ? "" : " Outdoor Furniture";
+
+  let seoTitle: string;
+  const candidateLong = deduplicateRepeatedPhrases(`${baseTitle}${categoryAddon}${suffix}`);
+  const candidateShort = deduplicateRepeatedPhrases(`${baseTitle}${suffix}`);
+  if (candidateLong.length <= 60) {
+    seoTitle = candidateLong;
+  } else if (candidateShort.length <= 60) {
+    seoTitle = candidateShort;
+  } else {
+    seoTitle = `${baseTitle.slice(0, Math.max(10, 60 - suffix.length)).trim()}${suffix}`;
+  }
+  seoTitle = deduplicateRepeatedPhrases(scrubPolicyCopy(seoTitle).cleaned)
+    .slice(0, 60)
+    .trim();
+
+  const scrubbedBody = deduplicateRepeatedPhrases(
+    scrubPolicyCopy(stripHtmlToPlainText(input.marketingDescription ?? "")).cleaned,
+  );
+  const fallbackDesc = input.isThirdParty
+    ? `Shop the ${baseTitle} curated by CC Patio. Commercial-grade outdoor design built for lasting patio comfort and style in Phoenix and nationwide.`
+    : `Shop the ${baseTitle} handcrafted in Phoenix by CC Patio. Marine-grade powder-coated aluminum frame with custom Sunbrella cushions built to last.`;
+
+  let seoDescription = scrubbedBody.length >= 115 ? scrubbedBody : fallbackDesc;
+  if (seoDescription.length > 155) {
+    const cut = seoDescription.slice(0, 152);
+    const lastSpace = cut.lastIndexOf(" ");
+    seoDescription = `${(lastSpace > 110 ? cut.slice(0, lastSpace) : cut).replace(/[,;:\s]+$/, "")}...`;
+  }
+  if (seoDescription.length < 120) {
+    const pad = " Custom finishes and nationwide delivery from Phoenix, AZ.";
+    seoDescription = `${seoDescription.replace(/\.$/, "")}.${pad}`.slice(0, 155).trim();
+  }
+
+  const slug =
+    input.existingSlug && !/-(?:sync|copy)(?:-\d+)?$/i.test(input.existingSlug)
+      ? input.existingSlug.trim().toLowerCase()
+      : slugifyClean(cleanedName.cleanTitle || title);
+
+  return { slug, seoTitle, seoDescription };
+}
+
+// ── Staging -> Live Media URL Upgrade ─────────────────────────────────────────
+
+export function isStagingMediaUrl(url: string | null | undefined): boolean {
+  if (!url) return false;
+  return /ccpatiodev2\.primeview\.com/i.test(url);
+}
+
+export function upgradeStagingMediaUrlToLive(
+  url: string | null | undefined,
+): string | null {
+  if (!url) return null;
+  const trimmed = url.trim();
+  if (!/ccpatiodev2\.primeview\.com\/wp-content\/uploads\//i.test(trimmed)) {
+    return null;
+  }
+  return trimmed.replace(
+    /^https?:\/\/ccpatiodev2\.primeview\.com/i,
+    "https://www.ccpatio.com",
+  );
+}
+
+// ── Intelligent Pre-Fill Recommendation Engine ────────────────────────────────
+
+export type IntelligentChoice =
+  | "keep_hub"
+  | "accept_woo"
+  | "accept_live"
+  | "brand_default";
+
+export type IntelligentPreFillResult = {
+  recommendedChoice: IntelligentChoice;
+  recommendedValue: string | null;
+  recommendedReason: string | null;
+  cleanedForAluminumOnly: boolean;
+  cleanedNotice: string | null;
+  shouldGlowRecommend: boolean;
+  needsFriendlyName: boolean;
+};
+
+export function evaluateIntelligentPreFill(input: {
+  field: string;
+  hubValue: string | number | null;
+  wooValue: string | number | null;
+  liveValue?: string | number | null;
+  brandDefaultValue?: string | null;
+  operatorLocked?: boolean;
+  verifiedLiveMediaUrls?: ReadonlySet<string>;
+}): IntelligentPreFillResult {
+  const { field, operatorLocked } = input;
+  const hubStr = input.hubValue == null ? "" : String(input.hubValue).trim();
+  const wooStr = input.wooValue == null ? "" : String(input.wooValue).trim();
+  const liveStr = input.liveValue == null ? "" : String(input.liveValue).trim();
+  const brandStr = input.brandDefaultValue == null ? "" : String(input.brandDefaultValue).trim();
+
+  // Admin-locked prices: never pre-fill or mutate from website
+  if (field === "aluminum_msrp" || field === "sale_price") {
+    return {
+      recommendedChoice: "keep_hub",
+      recommendedValue: hubStr || null,
+      recommendedReason: "Hub holds the approved showroom price (Admin Only).",
+      cleanedForAluminumOnly: false,
+      cleanedNotice: null,
+      shouldGlowRecommend: false,
+      needsFriendlyName: false,
+    };
+  }
+
+  // Operator-locked fields stay locked on Hub
+  if (operatorLocked && hubStr) {
+    return {
+      recommendedChoice: "keep_hub",
+      recommendedValue: hubStr,
+      recommendedReason: "Locked in Hub — keeping your curated entry.",
+      cleanedForAluminumOnly: false,
+      cleanedNotice: null,
+      shouldGlowRecommend: false,
+      needsFriendlyName: false,
+    };
+  }
+
+  // Website Categories & Options always protect Website assignments by default
+  if (field === "category_attributes") {
+    return {
+      recommendedChoice: "accept_woo",
+      recommendedValue: wooStr || hubStr || null,
+      recommendedReason:
+        "Recommended — Keeps this product on its existing Website categories and featured pages.",
+      cleanedForAluminumOnly: false,
+      cleanedNotice: null,
+      shouldGlowRecommend: false,
+      needsFriendlyName: false,
+    };
+  }
+
+  // Main / Gallery photos: upgrade staging URLs or fill empty Hub
+  if (field === "image_url" || field === "gallery_images") {
+    const hubHasStaging = isStagingMediaUrl(hubStr);
+    const hubEmpty = !hubStr || hubStr === "—";
+
+    const upgradeGalleryOrSingle = (raw: string): { value: string; upgraded: boolean } => {
+      const parts = raw
+        .split(/\n+|\s*\|\s*/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+      let upgraded = false;
+      const out = parts.map((u) => {
+        const cand = upgradeStagingMediaUrlToLive(u);
+        if (cand && (!input.verifiedLiveMediaUrls || input.verifiedLiveMediaUrls.has(cand))) {
+          upgraded = true;
+          return cand;
+        }
+        return u;
+      });
+      return { value: field === "gallery_images" ? out.join("\n") : (out[0] ?? ""), upgraded };
+    };
+
+    if (hubHasStaging) {
+      const upgraded = upgradeGalleryOrSingle(hubStr);
+      if (upgraded.upgraded) {
+        return {
+          recommendedChoice: "accept_live",
+          recommendedValue: upgraded.value,
+          recommendedReason: "Recommended — Upgraded to live ccpatio.com photo.",
+          cleanedForAluminumOnly: false,
+          cleanedNotice: null,
+          shouldGlowRecommend: true,
+          needsFriendlyName: false,
+        };
+      }
+    }
+
+    if (hubEmpty) {
+      if (liveStr) {
+        const cleaned = upgradeGalleryOrSingle(liveStr);
+        return {
+          recommendedChoice: "accept_live",
+          recommendedValue: cleaned.value,
+          recommendedReason: "Recommended — Hub is blank; pre-filled from Live Website.",
+          cleanedForAluminumOnly: false,
+          cleanedNotice: null,
+          shouldGlowRecommend: true,
+          needsFriendlyName: false,
+        };
+      }
+      if (wooStr) {
+        const cleaned = upgradeGalleryOrSingle(wooStr);
+        return {
+          recommendedChoice: cleaned.upgraded ? "accept_live" : "accept_woo",
+          recommendedValue: cleaned.value,
+          recommendedReason: cleaned.upgraded
+            ? "Recommended — Hub is blank; upgraded to live ccpatio.com photo."
+            : "Recommended — Hub is blank; pre-filled from Website.",
+          cleanedForAluminumOnly: false,
+          cleanedNotice: null,
+          shouldGlowRecommend: true,
+          needsFriendlyName: false,
+        };
+      }
+    }
+
+    return {
+      recommendedChoice: "keep_hub",
+      recommendedValue: hubStr || null,
+      recommendedReason: "Hub already has a curated photo.",
+      cleanedForAluminumOnly: false,
+      cleanedNotice: null,
+      shouldGlowRecommend: false,
+      needsFriendlyName: false,
+    };
+  }
+
+  // Product Name: never propose a raw SKU, strip dimensions cleanly
+  if (field === "storefront_display_title") {
+    const hubIsWeak = !hubStr || looksLikeRawSku(hubStr) || isAllCapsInternalMemo(hubStr);
+    const liveClean = liveStr ? generateCleanFriendlyProductName(liveStr) : null;
+    const wooClean = wooStr ? generateCleanFriendlyProductName(wooStr) : null;
+    const hubClean = hubStr ? generateCleanFriendlyProductName(hubStr) : null;
+
+    if (hubIsWeak) {
+      if (liveClean && !liveClean.needsFriendlyName) {
+        return {
+          recommendedChoice: "accept_live",
+          recommendedValue: liveClean.cleanTitle,
+          recommendedReason: looksLikeRawSku(hubStr)
+            ? "Recommended — Replaced internal code with clean Live Website name."
+            : "Recommended — Hub is blank; pre-filled from Live Website.",
+          cleanedForAluminumOnly: false,
+          cleanedNotice: null,
+          shouldGlowRecommend: true,
+          needsFriendlyName: false,
+        };
+      }
+      if (wooClean && !wooClean.needsFriendlyName) {
+        return {
+          recommendedChoice: "accept_woo",
+          recommendedValue: wooClean.cleanTitle,
+          recommendedReason: looksLikeRawSku(hubStr)
+            ? "Recommended — Replaced internal code with clean Website name."
+            : "Recommended — Hub is blank; pre-filled from Website.",
+          cleanedForAluminumOnly: false,
+          cleanedNotice: null,
+          shouldGlowRecommend: true,
+          needsFriendlyName: false,
+        };
+      }
+      if (hubClean && !hubClean.needsFriendlyName) {
+        return {
+          recommendedChoice: "brand_default",
+          recommendedValue: hubClean.cleanTitle,
+          recommendedReason: "Recommended — Cleaned size codes out of product name.",
+          cleanedForAluminumOnly: false,
+          cleanedNotice: null,
+          shouldGlowRecommend: true,
+          needsFriendlyName: false,
+        };
+      }
+      return {
+        recommendedChoice: "keep_hub",
+        recommendedValue: "",
+        recommendedReason: "Needs Friendly Name — enter a customer-facing name inline.",
+        cleanedForAluminumOnly: false,
+        cleanedNotice: null,
+        shouldGlowRecommend: false,
+        needsFriendlyName: true,
+      };
+    }
+
+    // Hub has a title, check if it still has dimensions in it
+    if (hubClean && hubClean.hadDimensions && !hubClean.needsFriendlyName) {
+      return {
+        recommendedChoice: "brand_default",
+        recommendedValue: hubClean.cleanTitle,
+        recommendedReason:
+          "Recommended — Removed size numbers from main title (selected size shows right underneath).",
+        cleanedForAluminumOnly: false,
+        cleanedNotice: null,
+        shouldGlowRecommend: true,
+        needsFriendlyName: false,
+      };
+    }
+
+    return {
+      recommendedChoice: "keep_hub",
+      recommendedValue: hubStr,
+      recommendedReason: "Hub already has a clean product name.",
+      cleanedForAluminumOnly: false,
+      cleanedNotice: null,
+      shouldGlowRecommend: false,
+      needsFriendlyName: false,
+    };
+  }
+
+  // Copy / Materials & Care / Warranty / SEO / Subtitle / Slug fields
+  const hubEmptyOrMemo = !hubStr || hubStr === "—" || isAllCapsInternalMemo(hubStr);
+
+  if (hubEmptyOrMemo) {
+    if (liveStr) {
+      const scrubbed = scrubPolicyCopy(liveStr);
+      const notice = calmScrubNotice(scrubbed.diffs);
+      const alu = scrubbed.diffs.some((d) => d.rule === "aluminum_only");
+      if (scrubbed.cleaned) {
+        return {
+          recommendedChoice: "accept_live",
+          recommendedValue: scrubbed.cleaned,
+          recommendedReason: !hubStr
+            ? "Recommended — Hub is blank; pre-filled from Live Website."
+            : "Recommended — Replaced internal memo with Live Website copy.",
+          cleanedForAluminumOnly: alu,
+          cleanedNotice: notice,
+          shouldGlowRecommend: true,
+          needsFriendlyName: false,
+        };
+      }
+    }
+    if (wooStr) {
+      const scrubbed = scrubPolicyCopy(wooStr);
+      const notice = calmScrubNotice(scrubbed.diffs);
+      const alu = scrubbed.diffs.some((d) => d.rule === "aluminum_only");
+      if (scrubbed.cleaned) {
+        return {
+          recommendedChoice: "accept_woo",
+          recommendedValue: scrubbed.cleaned,
+          recommendedReason: !hubStr
+            ? "Recommended — Hub is blank; pre-filled from Website."
+            : "Recommended — Replaced internal memo with Website copy.",
+          cleanedForAluminumOnly: alu,
+          cleanedNotice: notice,
+          shouldGlowRecommend: true,
+          needsFriendlyName: false,
+        };
+      }
+    }
+    if (brandStr) {
+      const scrubbed = scrubPolicyCopy(brandStr);
+      const notice = calmScrubNotice(scrubbed.diffs);
+      const alu = scrubbed.diffs.some((d) => d.rule === "aluminum_only");
+      if (scrubbed.cleaned) {
+        return {
+          recommendedChoice: "brand_default",
+          recommendedValue: scrubbed.cleaned,
+          recommendedReason: "Recommended — Hub is blank; pre-filled from CC Patio defaults.",
+          cleanedForAluminumOnly: alu,
+          cleanedNotice: notice,
+          shouldGlowRecommend: true,
+          needsFriendlyName: false,
+        };
+      }
+    }
+  }
+
+  // Hub has copy — check if Hub copy itself needs silent Aluminum-Only cleanup
+  if (hubStr) {
+    const hubScrub = scrubPolicyCopy(hubStr);
+    const alu = hubScrub.diffs.some((d) => d.rule === "aluminum_only");
+    if (alu && hubScrub.cleaned !== hubStr) {
+      return {
+        recommendedChoice: "brand_default",
+        recommendedValue: hubScrub.cleaned,
+        recommendedReason: "Recommended — Cleaned Hub wording for Aluminum-Only.",
+        cleanedForAluminumOnly: true,
+        cleanedNotice: "Cleaned for Aluminum-Only",
+        shouldGlowRecommend: true,
+        needsFriendlyName: false,
+      };
+    }
+  }
+
+  return {
+    recommendedChoice: "keep_hub",
+    recommendedValue: hubStr || null,
+    recommendedReason: "Hub already has curated content.",
+    cleanedForAluminumOnly: false,
+    cleanedNotice: null,
+    shouldGlowRecommend: false,
+    needsFriendlyName: false,
+  };
+}
+
+// ── Plain-English Readiness Pills (Zero Technical Lock Jargon) ────────────────
+
+export type PlainReadinessPill =
+  | "Ready for Website"
+  | "Needs Box Size"
+  | "Needs Katana Link"
+  | "Needs Admin Price";
+
+export function plainEnglishReadinessPills(input: {
+  hasKatanaLink: boolean;
+  hasBoxSize: boolean;
+  hasAdminPrice: boolean;
+  hasPositiveMargin?: boolean;
+}): { ready: boolean; pills: PlainReadinessPill[] } {
+  const pills: PlainReadinessPill[] = [];
+  if (!input.hasBoxSize) pills.push("Needs Box Size");
+  if (!input.hasKatanaLink) pills.push("Needs Katana Link");
+  if (!input.hasAdminPrice || input.hasPositiveMargin === false) {
+    pills.push("Needs Admin Price");
+  }
+  if (pills.length === 0) {
+    return { ready: true, pills: ["Ready for Website"] };
+  }
+  return { ready: false, pills };
+}

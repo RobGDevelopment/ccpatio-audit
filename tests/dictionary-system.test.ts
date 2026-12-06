@@ -1,5 +1,19 @@
 import { eq } from "drizzle-orm";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+
+vi.mock("@/server/ecommerce/admin-price-guard", async () => {
+  const actual = await vi.importActual<
+    typeof import("@/server/ecommerce/admin-price-guard")
+  >("@/server/ecommerce/admin-price-guard");
+  return {
+    ...actual,
+    requireAdminPriceEditAccess: async () => ({
+      email: "admin-test@ccpatio.com",
+      role: "SuperAdmin",
+    }),
+  };
+});
+
 import {
   fetchPimDeltas,
   patchAttributeField,

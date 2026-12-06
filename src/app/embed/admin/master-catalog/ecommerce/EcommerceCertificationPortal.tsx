@@ -177,6 +177,9 @@ import ExecutiveStackHealthStrip from "./ExecutiveStackHealthStrip";
 import ArchiveImpactModal, { type ArchiveImpactTarget } from "./ArchiveImpactModal";
 import PendingCommitBar, { type StagedPortalChange } from "./PendingCommitBar";
 import MiaResolutionCards from "./MiaResolutionCards";
+import NeedsReviewBackfillPanel from "./NeedsReviewBackfillPanel";
+import OffWebsiteFactoryCatalogPanel from "./OffWebsiteFactoryCatalogPanel";
+import WebsitePageCleanupPanel from "./WebsitePageCleanupPanel";
 import ActivityUndoDrawer from "./ActivityUndoDrawer";
 import WebsiteFamilyCards from "./WebsiteFamilyCards";
 import StorefrontLayoutPreview from "./StorefrontLayoutPreview";
@@ -868,6 +871,9 @@ export default function EcommerceCertificationPortal({
   const [launchPhaseScope, setLaunchPhaseScope] = useState<LaunchPhaseScope>(
     DEFAULT_LAUNCH_PHASE_SCOPE,
   );
+  const [showOffWebsiteCatalog, setShowOffWebsiteCatalog] = useState(false);
+  const [offWebsiteCount, setOffWebsiteCount] = useState<number | null>(null);
+  const [offWebsiteSearch, setOffWebsiteSearch] = useState("");
   const [mintOpen, setMintOpen] = useState(false);
   const [sectionalBuilderOpen, setSectionalBuilderOpen] = useState(false);
   const [sectionalBuilderTargetSku, setSectionalBuilderTargetSku] = useState<string | null>(null);
@@ -1994,6 +2000,10 @@ export default function EcommerceCertificationPortal({
 
         {workspace === "catalog" && tab === "needs_review" ? (
           <div className="mt-6 px-5 space-y-4" data-testid="portal-panel-needs-review">
+            <NeedsReviewBackfillPanel
+              onToast={onToast}
+              onCatalogChanged={() => onRetryListings?.()}
+            />
             <MiaResolutionCards
               initialOpenItems={miaItems}
               onToast={onToast}
@@ -2331,9 +2341,9 @@ export default function EcommerceCertificationPortal({
 
         {workspace === "catalog" && tab === "products" ? (
           <div className="mt-6 space-y-4 px-5" data-testid="portal-panel-products">
-            {/* Compact single-row toolbar */}
+            {/* Compact toolbar */}
             <div
-              className="flex h-11 items-center gap-2 rounded-xl border border-slate-200 bg-white px-3"
+              className="flex min-h-11 flex-wrap items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-1.5"
               data-testid="portal-products-toolbar"
             >
               <div className="relative w-64" data-testid="portal-product-search">
@@ -2418,9 +2428,12 @@ export default function EcommerceCertificationPortal({
                 <button
                   type="button"
                   data-testid="launch-phase-scope-phase1"
-                  onClick={() => setLaunchPhaseScope("phase1_only")}
+                  onClick={() => {
+                    setShowOffWebsiteCatalog(false);
+                    setLaunchPhaseScope("phase1_only");
+                  }}
                   className={`rounded-md px-3 py-1 text-[10px] font-semibold transition-colors ${
-                    launchPhaseScope === "phase1_only"
+                    !showOffWebsiteCatalog && launchPhaseScope === "phase1_only"
                       ? "bg-emerald-700 text-white"
                       : "text-emerald-900 hover:bg-emerald-100"
                   }`}
@@ -2430,14 +2443,30 @@ export default function EcommerceCertificationPortal({
                 <button
                   type="button"
                   data-testid="launch-phase-scope-all"
-                  onClick={() => setLaunchPhaseScope("all_phases")}
+                  onClick={() => {
+                    setShowOffWebsiteCatalog(false);
+                    setLaunchPhaseScope("all_phases");
+                  }}
                   className={`rounded-md px-3 py-1 text-[10px] font-semibold transition-colors ${
-                    launchPhaseScope === "all_phases"
+                    !showOffWebsiteCatalog && launchPhaseScope === "all_phases"
                       ? "bg-emerald-700 text-white"
                       : "text-emerald-900 hover:bg-emerald-100"
                   }`}
                 >
                   All Phases ({launchPhaseCounts.total})
+                </button>
+                <button
+                  type="button"
+                  data-testid="launch-phase-scope-off-website"
+                  onClick={() => setShowOffWebsiteCatalog(true)}
+                  className={`rounded-md px-3 py-1 text-[10px] font-semibold transition-colors ${
+                    showOffWebsiteCatalog
+                      ? "bg-slate-900 text-white"
+                      : "text-slate-700 hover:bg-emerald-100"
+                  }`}
+                >
+                  Off Website / Factory Catalog
+                  {offWebsiteCount != null ? ` (${offWebsiteCount})` : ""}
                 </button>
               </div>
               <div className="flex-1" />
@@ -2462,7 +2491,26 @@ export default function EcommerceCertificationPortal({
               </button>
             </div>
 
-            {listingsError ? (
+            {showOffWebsiteCatalog ? (
+              <OffWebsiteFactoryCatalogPanel
+                searchQuery={offWebsiteSearch}
+                onSearchQueryChange={setOffWebsiteSearch}
+                onToast={onToast}
+                onTotalCountChange={(count) => setOffWebsiteCount(count)}
+                onStagedAndOpenEdit={(sku) => {
+                  setShowOffWebsiteCatalog(false);
+                  setLaunchPhaseScope("all_phases");
+                  setSearch(sku);
+                  onRetryListings?.();
+                  const existing = listings.find(
+                    (l) => l.globalSku.toUpperCase() === sku.toUpperCase(),
+                  );
+                  if (existing) {
+                    onOpenProductEdit(existing, "general");
+                  }
+                }}
+              />
+            ) : listingsError ? (
               <div
                 data-testid="portal-listings-error"
                 className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-rose-300 bg-white px-4 py-3 text-sm text-slate-900 shadow-sm"
@@ -3284,6 +3332,7 @@ export default function EcommerceCertificationPortal({
                 &amp; Ledger Health.
               </p>
             </div>
+            <WebsitePageCleanupPanel />
             {/* ───── Partner Link & Certified Access Control (GHL Operators Only) ───── */}
             {!isPartnerLinkSession ? (
               <section

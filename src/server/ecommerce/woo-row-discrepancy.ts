@@ -10,7 +10,19 @@ import {
   ecommerce_listings,
   finished_goods_catalog,
   sku_mappings,
+  third_party_sources,
 } from "@/server/db/schema";
+import {
+  evaluateIntelligentPreFill,
+  formatWarrantySummary,
+  generateCleanFriendlyProductName,
+  generateCleanSeoMetadata,
+  looksLikeRawSku,
+  resolveWarrantyDefaults,
+  scrubPolicyCopy,
+  type IntelligentChoice,
+} from "@/server/ecommerce/three-way-catalog-truth";
+import type { LiveWebsiteProductSnapshot } from "@/server/ecommerce/three-way-harvest-store";
 import {
   readSectionalBundleFromListingMeta,
   summarizeSectionalDimensions,
@@ -88,7 +100,7 @@ import {
   hubWooStatusEquivalent,
 } from "@/lib/woo-hub-status-parity";
 
-export type WooFieldChoice = "keep_hub" | "accept_woo";
+export type WooFieldChoice = "keep_hub" | "accept_woo" | "accept_live" | "custom";
 
 import type { WooHubDiffField } from "@/server/ecommerce/woo-hub-comparison-fields-pure";
 export type { WooHubDiffField } from "@/server/ecommerce/woo-hub-comparison-fields-pure";
@@ -102,12 +114,27 @@ export type WooHubFieldDiff = {
   label: string;
   hubValue: string | number | null;
   wooValue: string | number | null;
+  /** Live www.ccpatio.com value when available from cached harvest / Store API. */
+  liveValue?: string | number | null;
+  /** True ONLY when Live www.ccpatio.com actually differs from connected Staging Woo. */
+  liveDiffersFromWoo?: boolean;
   differs: boolean;
   /** Default operator choice — price + SSOT denylist always keep_hub. */
   defaultChoice: WooFieldChoice;
   /** True when Accept Woo would overwrite Hub SSOT (requires explicit confirm). */
   ssotProtected: boolean;
   acceptAllowed: boolean;
+  /** Intelligent Pre-Fill metadata for the upgraded Hub vs Woo modal. */
+  recommendedChoice?: IntelligentChoice;
+  recommendedValue?: string | null;
+  recommendedReason?: string | null;
+  shouldGlowRecommend?: boolean;
+  cleanedForAluminumOnly?: boolean;
+  cleanedNotice?: string | null;
+  operatorLocked?: boolean;
+  needsFriendlyName?: boolean;
+  inlineEditable?: boolean;
+  adminPriceOnly?: boolean;
 };
 
 export type WooVariationSnapshot = {
@@ -155,7 +182,13 @@ export type HubRowSnapshot = {
   productName: string | null;
   storefrontDisplayTitle: string | null;
   marketingDescription: string | null;
+  constructionDetails?: string | null;
+  seoTitle?: string | null;
   seoDescription: string | null;
+  warrantyTermMonths?: number | null;
+  warrantyCovers?: string | null;
+  productOrigin?: string | null;
+  thirdPartyBrand?: string | null;
   subheaderText?: string | null;
   slug: string | null;
   aluminumMsrp: number | null;
@@ -221,6 +254,8 @@ export type WooHubRowDiscrepancy = {
   accordionSections: HubWooAccordionComparison;
   /** Parsed Hub vs Website upgrade comparison for Website Extra Fields & 1-click import. */
   extraFieldUpgradeSummary?: HubUpgradeExtraFieldsSummary;
+  /** Live www.ccpatio.com snapshot when available. */
+  liveWebsite?: LiveWebsiteProductSnapshot | null;
 };
 
 const FIELD_LABELS: Record<WooHubDiffField, string> = {
@@ -228,10 +263,13 @@ const FIELD_LABELS: Record<WooHubDiffField, string> = {
   sale_price: "Sale Price",
   storefront_display_title: "Product Title on Website",
   marketing_description: "Full Product Story",
-  seo_description: "Short Product Blurb",
+  construction_details: "Materials & Care",
+  warranty_summary: "Warranty",
+  seo_title: "Google Search Title",
+  seo_description: "Google Search Summary",
   subheader_text: "Product Subtitle / Size Line (Under Title on Website)",
   image_url: "Main Product Photo",
-  gallery_images: "Extra Product Photos",
+  gallery_images: "Extra Gallery Photos",
   sku: "Product Code",
   stock_status: "For Sale Status",
   category_attributes: "Website Categories & Options",
@@ -437,10 +475,11 @@ function sizeLabelFromHubDims(hub: {
   return null;
 }
 
-/** Pure: build field diffs + default Keep Hub on SSOT price. */
+/** Pure: build field diffs + default Keep Hub on SSOT price + 3-way Intelligent Pre-Fill. */
 export function computeWooHubRowDiffs(input: {
   hub: HubRowSnapshot;
   woo: WooProductSnapshot | null;
+  live?: LiveWebsiteProductSnapshot | null;
   portalEditedLocks?: Set<string> | null;
   hubVariations?: HubWooVariationSide[] | null;
   /** Optional live-write flag from the action layer (env read stays out of pure diffs). */
@@ -449,6 +488,7 @@ export function computeWooHubRowDiffs(input: {
   catalogAddons?: StorefrontAddonView[] | null;
 }): WooHubRowDiscrepancy {
   const { hub, woo } = input;
+  const live = input.live ?? null;
   const locks = input.portalEditedLocks ?? null;
   const operatorLocked = hub.operatorLockedFields ?? [];
   const membershipEarly = parseWooSizeFamilyMembership(hub.attributes);
@@ -598,15 +638,64 @@ export function computeWooHubRowDiffs(input: {
       : sectionalSummary.summaryText;
   })();
 
+  const friendlyNameResult = generateCleanFriendlyProductName(
+    hub.storefrontDisplayTitle,
+    [hub.productName, live?.title, woo?.name],
+  );
+  const warrantyDefaults = resolveWarrantyDefaults({
+    globalSku: hub.globalSku,
+    productOrigin: hub.productOrigin,
+    thirdPartyBrand: hub.thirdPartyBrand,
+    hasThirdPartySource: Boolean(hub.thirdPartyBrand),
+    productName: friendlyNameResult.cleanTitle || hub.productName,
+    collectionLabel: hub.collectionLabel,
+  });
+  const seoDefaults = !friendlyNameResult.needsFriendlyName
+    ? generateCleanSeoMetadata({
+        cleanTitle: friendlyNameResult.cleanTitle,
+        collectionLabel: hub.collectionLabel,
+        drawingSection: hub.drawingSection,
+        marketingDescription:
+          hubMarketingDisplay || live?.description || (woo?.description ? stripHtml(woo.description) : null),
+        isThirdParty: warrantyDefaults.isThirdParty,
+        existingSlug: hub.slug,
+      })
+    : null;
+  const defaultMaterialsCare = warrantyDefaults.isThirdParty
+    ? "Commercial-grade outdoor construction curated by CC Patio for year-round exterior durability. Clean periodically with mild soap and fresh water; avoid harsh or abrasive cleaners."
+    : "Handcrafted in Phoenix from marine-grade powder-coated aluminum engineered for year-round desert, coastal, and humid outdoor living. Rinse frames with mild soap and fresh water; clean Sunbrella cushions with warm water and gentle soap.";
+  const hubWarrantyDisplay = formatWarrantySummary(
+    hub.warrantyTermMonths,
+    hub.warrantyCovers,
+  );
+  const liveGallery = joinGallerySummary(live?.galleryImageUrls ?? null);
+
+  const INLINE_EDITABLE_FIELDS = new Set<WooHubDiffField>([
+    "storefront_display_title",
+    "subheader_text",
+    "marketing_description",
+    "construction_details",
+    "warranty_summary",
+    "seo_title",
+    "seo_description",
+    "image_url",
+    "gallery_images",
+    "slug",
+    "product_video_url",
+  ]);
+
   const candidates: Array<{
     field: WooHubDiffField;
     hubValue: string | number | null;
     wooValue: string | number | null;
+    liveValue?: string | number | null;
+    brandDefault?: string | null;
   }> = [
     {
       field: "aluminum_msrp",
       hubValue: hub.aluminumMsrp,
       wooValue: woo?.regularPrice ?? null,
+      liveValue: live?.livePrice ?? null,
     },
     {
       field: "sale_price",
@@ -617,11 +706,34 @@ export function computeWooHubRowDiffs(input: {
       field: "storefront_display_title",
       hubValue: normText(hub.storefrontDisplayTitle) ?? normText(hub.productName),
       wooValue: normText(woo?.name),
+      liveValue: normText(live?.title),
     },
     {
       field: "marketing_description",
       hubValue: hubMarketingDisplay,
       wooValue: woo?.description ? stripHtml(woo.description) || null : null,
+      liveValue: normText(live?.description),
+    },
+    {
+      field: "construction_details",
+      hubValue: normText(hub.constructionDetails),
+      wooValue: null,
+      liveValue: normText(live?.constructionDetails),
+      brandDefault: defaultMaterialsCare,
+    },
+    {
+      field: "warranty_summary",
+      hubValue: hubWarrantyDisplay,
+      wooValue: null,
+      liveValue: null,
+      brandDefault: warrantyDefaults.warrantyCovers,
+    },
+    {
+      field: "seo_title",
+      hubValue: normText(hub.seoTitle),
+      wooValue: null,
+      liveValue: null,
+      brandDefault: seoDefaults?.seoTitle ?? null,
     },
     {
       field: "seo_description",
@@ -629,6 +741,8 @@ export function computeWooHubRowDiffs(input: {
       wooValue: woo?.shortDescription
         ? stripHtml(woo.shortDescription) || null
         : null,
+      liveValue: normText(live?.shortDescription),
+      brandDefault: seoDefaults?.seoDescription ?? null,
     },
     {
       field: "subheader_text",
@@ -639,11 +753,13 @@ export function computeWooHubRowDiffs(input: {
       field: "image_url",
       hubValue: hubPrimaryImage,
       wooValue: normText(woo?.imageUrl),
+      liveValue: normText(live?.imageUrl),
     },
     {
       field: "gallery_images",
       hubValue: hubGallery,
       wooValue: wooGallery,
+      liveValue: liveGallery,
     },
     {
       field: "sku",
@@ -689,6 +805,7 @@ export function computeWooHubRowDiffs(input: {
       field: "slug",
       hubValue: normText(hub.slug),
       wooValue: normText(woo?.slug),
+      liveValue: normText(live?.slug),
     },
     {
       field: "variations",
@@ -707,12 +824,6 @@ export function computeWooHubRowDiffs(input: {
       isChildVariation: childCtx.isChildVariation,
       slugOwnedByParent: childCtx.slugOwnedByParent,
     });
-    // Diff when either side has a value and they disagree — includes Hub-only
-    // media (not yet live on Woo) so operators see red Out of Sync, not a false Match.
-    // stock_status: normalize Hub web_visible ↔ Woo instock so equivalent sellability
-    // is not a false Out-of-Sync.
-    // Child -LS/-RS / size rows: parent owns the shared website address name — never
-    // flag a variation-level Hub slug vs parent Woo slug as an Out of Sync conflict.
     const unequal = stockField
       ? !hubWooStatusEquivalent(
           c.hubValue == null ? null : String(c.hubValue),
@@ -723,14 +834,20 @@ export function computeWooHubRowDiffs(input: {
       c.field === "acf_meta_summary" &&
       (c.wooValue == null || extraFieldUpgradeSummary.allExtraFieldsMatchedInHub);
     const eitherPresent = c.hubValue != null || c.wooValue != null;
+    const isEnrichOnlyField =
+      c.field === "construction_details" ||
+      c.field === "warranty_summary" ||
+      c.field === "seo_title";
     const differs = variationField
       ? variationSummary.diffCount > 0
       : slugGuard.blocked || acfUpgradeSetMatched
         ? false
-        : Boolean(woo) && unequal && eitherPresent;
-    const priceField = c.field === "aluminum_msrp";
+        : isEnrichOnlyField
+          ? Boolean(isHubValueEmpty(c.hubValue) && (c.liveValue != null || c.brandDefault != null))
+          : Boolean(woo) && unequal && eitherPresent;
+    const priceField = c.field === "aluminum_msrp" || c.field === "sale_price";
     const ssotProtected =
-      SSOT_DENY.has(c.field) || priceField || skuField || slugGuard.blocked;
+      SSOT_DENY.has(c.field) || c.field === "aluminum_msrp" || skuField || slugGuard.blocked;
     const portalOwned = isWooInboundPortalOwnedField(c.field);
     const decision = decideWooInboundFieldUpdate({
       field: c.field,
@@ -743,23 +860,13 @@ export function computeWooHubRowDiffs(input: {
     });
     const skipReason =
       decision.action === "skip" ? decision.reason : null;
-    // Hub vs Woo is an explicit operator choice: allow Use Woo fill-empty backfill
-    // even for portal-owned copy fields when Hub is empty. Locked fields stay blocked.
     const fillEmptyBackfill =
-      isHubValueEmpty(c.hubValue) && c.wooValue != null;
+      isHubValueEmpty(c.hubValue) && (c.wooValue != null || c.liveValue != null || c.brandDefault != null);
     const lockedOrOwned =
       skipReason === "immutable_sku" ||
       skipReason === "locked" ||
       (skipReason === "portal_owned" && !fillEmptyBackfill) ||
       (portalOwned && !fillEmptyBackfill);
-    // Price: Accept Woo is offered but never the default (Hub SSOT).
-    // Website Categories & Options: defaults to Use Website ("accept_woo") so
-    // featured pages and main catalog pages stay intact unless explicitly changed.
-    // Variations: Accept Woo allowed when Woo has extras/changes (dims may remint later).
-    // SKU: never Accept Woo (immutable identity).
-    // Child slug: never Accept Woo / never push onto shared parent address.
-    // Other fields: Accept only when Woo has a differing value and field is not owned/locked.
-    // Dimensions: Use Woo only when Hub dims are empty (never clobber Hub build SSOT).
     const categoryField = c.field === "category_attributes";
     const informationalOnly =
       c.field === "stock_status" ||
@@ -771,14 +878,17 @@ export function computeWooHubRowDiffs(input: {
       ? true
       : skuField || informationalOnly || dimsFillEmptyOnly || slugGuard.blocked
         ? false
-        : priceField
+        : c.field === "aluminum_msrp"
           ? c.wooValue != null
           : variationField
             ? variationSummary.diffCount > 0 && Boolean(c.wooValue)
-            : Boolean(differs && c.wooValue != null && !ssotProtected && !lockedOrOwned);
+            : Boolean(
+                differs &&
+                  (c.wooValue != null || c.liveValue != null || c.brandDefault != null) &&
+                  !ssotProtected &&
+                  !lockedOrOwned,
+              );
 
-    // For parent-owned slug, surface the shared Woo parent address on both sides
-    // so operators see the locked parent URL — not a child-only Hub slug fight.
     const hubValue =
       slugField && slugGuard.blocked
         ? (normText(woo?.slug) ??
@@ -790,16 +900,49 @@ export function computeWooHubRowDiffs(input: {
       slugField && slugGuard.blocked
         ? (normText(woo?.slug) ?? c.wooValue)
         : c.wooValue;
+    const liveValue =
+      slugField && slugGuard.blocked ? null : (c.liveValue ?? null);
+    const liveDiffersFromWoo = Boolean(
+      liveValue != null &&
+        wooValue != null &&
+        !valuesEqual(liveValue, wooValue),
+    );
+    const isOperatorLocked =
+      operatorLocked.includes(c.field) ||
+      (c.field === "warranty_summary" &&
+        (operatorLocked.includes("warranty_covers") ||
+          operatorLocked.includes("warranty_term_months")));
+
+    const prefill = evaluateIntelligentPreFill({
+      field: c.field,
+      hubValue,
+      wooValue,
+      liveValue,
+      brandDefaultValue: c.brandDefault ?? null,
+      operatorLocked: isOperatorLocked,
+    });
 
     return {
       field: c.field,
       label: FIELD_LABELS[c.field],
       hubValue,
       wooValue,
+      liveValue,
+      liveDiffersFromWoo,
       differs,
       defaultChoice: (categoryField ? "accept_woo" : "keep_hub") as WooFieldChoice,
       ssotProtected: variationField || categoryField ? false : ssotProtected,
       acceptAllowed: canAccept,
+      recommendedChoice: prefill.recommendedChoice,
+      recommendedValue: prefill.recommendedValue,
+      recommendedReason: prefill.recommendedReason,
+      shouldGlowRecommend: prefill.shouldGlowRecommend,
+      cleanedForAluminumOnly: prefill.cleanedForAluminumOnly,
+      cleanedNotice: prefill.cleanedNotice,
+      operatorLocked: isOperatorLocked,
+      needsFriendlyName: prefill.needsFriendlyName,
+      inlineEditable: INLINE_EDITABLE_FIELDS.has(c.field) && !slugGuard.blocked,
+      adminPriceOnly: priceField,
     };
   });
 
@@ -883,6 +1026,7 @@ export function computeWooHubRowDiffs(input: {
     buyerOptions,
     accordionSections,
     extraFieldUpgradeSummary,
+    liveWebsite: live,
   };
 }
 
@@ -928,10 +1072,50 @@ const NON_WRITABLE_DIFF_FIELDS = new Set<WooHubDiffField>([
   "acf_meta_summary",
 ]);
 
+const PRICE_DIFF_FIELDS = new Set<WooHubDiffField>([
+  "aluminum_msrp",
+  "sale_price",
+]);
+
+const TEXT_SCRUB_FIELDS = new Set<WooHubDiffField>([
+  "storefront_display_title",
+  "marketing_description",
+  "construction_details",
+  "warranty_summary",
+  "seo_title",
+  "seo_description",
+  "subheader_text",
+]);
+
+function sanitizeOutboundFieldValue(
+  field: WooHubDiffField,
+  raw: string | number,
+): string | number | null {
+  if (typeof raw === "number") return raw;
+  const trimmed = String(raw).trim();
+  if (!trimmed) return null;
+  if (field === "storefront_display_title") {
+    if (looksLikeRawSku(trimmed)) return null;
+    const scrubbed = scrubPolicyCopy(trimmed).cleaned;
+    return scrubbed && !looksLikeRawSku(scrubbed) ? scrubbed : null;
+  }
+  if (field === "seo_title") {
+    return scrubPolicyCopy(trimmed).cleaned.slice(0, 60).trim() || null;
+  }
+  if (TEXT_SCRUB_FIELDS.has(field)) {
+    return scrubPolicyCopy(trimmed).cleaned || null;
+  }
+  return trimmed;
+}
+
 export function planWooHubFieldApplies(input: {
   fields: WooHubFieldDiff[];
   choices: Partial<Record<WooHubDiffField, WooFieldChoice>>;
+  customValues?: Partial<Record<WooHubDiffField, string>>;
+  /** Defaults to true for legacy direct callers; Hub vs Woo portal actions pass false (Admin-only prices). */
+  allowPriceMutation?: boolean;
 }): Array<{ field: WooHubDiffField; wooValue: string | number; hubBefore: string | number | null }> {
+  const allowPrice = input.allowPriceMutation !== false;
   const out: Array<{
     field: WooHubDiffField;
     wooValue: string | number;
@@ -939,17 +1123,56 @@ export function planWooHubFieldApplies(input: {
   }> = [];
   for (const row of input.fields) {
     if (NON_WRITABLE_DIFF_FIELDS.has(row.field)) continue;
+    const isPrice = PRICE_DIFF_FIELDS.has(row.field);
+    if (isPrice && !allowPrice) continue;
+
+    const customRaw = input.customValues?.[row.field];
+    const hasCustom =
+      !isPrice &&
+      typeof customRaw === "string" &&
+      customRaw.trim().length > 0;
     const choice = input.choices[row.field] ?? row.defaultChoice;
+
+    if (choice === "custom" || hasCustom) {
+      if (isPrice) continue;
+      const sanitized = sanitizeOutboundFieldValue(row.field, customRaw ?? "");
+      if (sanitized == null) continue;
+      if (valuesEqual(row.hubValue, sanitized)) continue;
+      out.push({
+        field: row.field,
+        wooValue: sanitized,
+        hubBefore: row.hubValue,
+      });
+      continue;
+    }
+
+    if (choice === "accept_live") {
+      const candidate = row.liveValue ?? row.recommendedValue ?? row.wooValue;
+      if (candidate == null) continue;
+      const sanitized = sanitizeOutboundFieldValue(row.field, candidate);
+      if (sanitized == null) continue;
+      out.push({
+        field: row.field,
+        wooValue: sanitized,
+        hubBefore: row.hubValue,
+      });
+      continue;
+    }
+
     if (choice !== "accept_woo") continue;
-    if (row.wooValue == null) continue;
+    const candidate = row.wooValue ?? row.recommendedValue;
+    if (candidate == null) continue;
     if (!row.acceptAllowed && row.field !== "aluminum_msrp") continue;
-    // Explicit Accept Woo on price is the only path past SSOT denylist.
     if (row.field === "aluminum_msrp" || row.ssotProtected) {
       if (choice !== "accept_woo") continue;
     }
+    const sanitized = isPrice
+      ? candidate
+      : sanitizeOutboundFieldValue(row.field, candidate);
+    if (sanitized == null) continue;
     out.push({
       field: row.field,
-      wooValue: row.wooValue,
+      wooValue: sanitized,
       hubBefore: row.hubValue,
     });
   }
@@ -1235,6 +1458,8 @@ export async function loadHubRowSnapshot(
       productName: ecommerce_listings.product_name,
       storefrontDisplayTitle: ecommerce_listings.storefront_display_title,
       marketingDescription: ecommerce_listings.marketing_description,
+      constructionDetails: ecommerce_listings.construction_details,
+      seoTitle: ecommerce_listings.seo_title,
       seoDescription: ecommerce_listings.seo_description,
       subheaderText: ecommerce_listings.subheader_text,
       slug: ecommerce_listings.slug,
@@ -1251,6 +1476,8 @@ export async function loadHubRowSnapshot(
       assignedAddons: ecommerce_listings.assigned_addons,
       model3dMaterialSlots: ecommerce_listings.model_3d_material_slots,
       imageUrl: finished_goods_catalog.image_url,
+      warrantyTermMonths: finished_goods_catalog.warranty_term_months,
+      warrantyCovers: finished_goods_catalog.warranty_covers,
       isWebVisible: finished_goods_catalog.is_web_visible,
       overallWidthIn: finished_goods_catalog.overall_width_in,
       overallDepthIn: finished_goods_catalog.overall_depth_in,
@@ -1258,6 +1485,7 @@ export async function loadHubRowSnapshot(
       netWeightLbs: finished_goods_catalog.net_weight_lbs,
       diameterIn: finished_goods_catalog.diameter_in,
       attributes: sku_mappings.attributes,
+      productOrigin: sku_mappings.product_origin,
       syncToWoo: sku_mappings.sync_to_woo,
     })
     .from(ecommerce_listings)
@@ -1274,6 +1502,11 @@ export async function loadHubRowSnapshot(
     )
     .limit(1);
   if (!row) return null;
+  const [tpRow] = await db
+    .select({ vendorName: third_party_sources.vendor_name })
+    .from(third_party_sources)
+    .where(eq(third_party_sources.global_sku, sku))
+    .limit(1);
   return {
     id: row.id,
     globalSku: row.globalSku,
@@ -1281,7 +1514,13 @@ export async function loadHubRowSnapshot(
     productName: row.productName,
     storefrontDisplayTitle: row.storefrontDisplayTitle,
     marketingDescription: row.marketingDescription,
+    constructionDetails: row.constructionDetails,
+    seoTitle: row.seoTitle,
     seoDescription: row.seoDescription,
+    warrantyTermMonths: row.warrantyTermMonths,
+    warrantyCovers: row.warrantyCovers,
+    productOrigin: row.productOrigin,
+    thirdPartyBrand: tpRow?.vendorName ?? null,
     subheaderText: row.subheaderText,
     slug: row.slug,
     aluminumMsrp: normPrice(row.aluminumMsrp),
@@ -1377,6 +1616,8 @@ export async function applyWooHubFieldChoices(input: {
   hub: HubRowSnapshot;
   fields: WooHubFieldDiff[];
   choices: Partial<Record<WooHubDiffField, WooFieldChoice>>;
+  customValues?: Partial<Record<WooHubDiffField, string>>;
+  allowPriceMutation?: boolean;
   actor: PortalAuditActor;
 }): Promise<{
   applied: Array<{ field: WooHubDiffField; before: unknown; after: unknown }>;
@@ -1385,6 +1626,8 @@ export async function applyWooHubFieldChoices(input: {
   const planned = planWooHubFieldApplies({
     fields: input.fields,
     choices: input.choices,
+    customValues: input.customValues,
+    allowPriceMutation: input.allowPriceMutation,
   });
   if (planned.length === 0) {
     return { applied: [], batchId: null };
@@ -1419,6 +1662,34 @@ export async function applyWooHubFieldChoices(input: {
         break;
       case "marketing_description":
         listingSet.marketing_description = String(item.wooValue);
+        break;
+      case "construction_details":
+        listingSet.construction_details = String(item.wooValue);
+        break;
+      case "warranty_summary": {
+        const text = String(item.wooValue).trim();
+        const yearMatch = text.match(/\b(\d+)\s*[- ]?year/i);
+        const monthMatch = text.match(/\b(\d+)\s*[- ]?month/i);
+        const termMonths = yearMatch
+          ? Number(yearMatch[1]) * 12
+          : monthMatch
+            ? Number(monthMatch[1])
+            : resolveWarrantyDefaults({
+                globalSku: input.hub.globalSku,
+                productOrigin: input.hub.productOrigin,
+                thirdPartyBrand: input.hub.thirdPartyBrand,
+                hasThirdPartySource: Boolean(input.hub.thirdPartyBrand),
+                productName: input.hub.productName,
+                collectionLabel: input.hub.collectionLabel,
+              }).warrantyTermMonths;
+        catalogSet.warranty_term_months = termMonths;
+        catalogSet.warranty_covers = text;
+        catalogSet.updated_at = new Date();
+        catalogSet.updated_by = input.actor.email;
+        break;
+      }
+      case "seo_title":
+        listingSet.seo_title = String(item.wooValue).slice(0, 60);
         break;
       case "seo_description":
         listingSet.seo_description = String(item.wooValue);

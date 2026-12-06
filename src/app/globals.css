@@ -307,3 +307,74 @@ body {
   display: none;
 }
 
+/* Quiet-luxury slow perimeter glow-beam for recommended Hub vs Woo / Needs Review choices */
+@property --cc-beam-angle {
+  syntax: "<angle>";
+  initial-value: 0deg;
+  inherits: false;
+}
+
+@keyframes cc-beam-orbit {
+  from {
+    --cc-beam-angle: 0deg;
+  }
+  to {
+    --cc-beam-angle: 360deg;
+  }
+}
+
+.cc-recommend-beam {
+  position: relative;
+  border-radius: 0.625rem;
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 1) 0%,
+    rgba(246, 253, 249, 0.85) 100%
+  );
+  box-shadow:
+    0 1px 10px rgba(16, 185, 129, 0.08),
+    0 0 0 1px rgba(16, 185, 129, 0.16);
+  transition:
+    box-shadow 260ms ease,
+    border-color 260ms ease,
+    background-color 260ms ease;
+}
+
+.cc-recommend-beam::before {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  padding: 1.5px;
+  background: conic-gradient(
+    from var(--cc-beam-angle),
+    transparent 0deg,
+    transparent 225deg,
+    rgba(212, 175, 95, 0.5) 265deg,
+    rgba(16, 185, 129, 0.72) 300deg,
+    rgba(212, 175, 95, 0.36) 330deg,
+    transparent 360deg
+  );
+  -webkit-mask:
+    linear-gradient(#fff 0 0) content-box,
+    linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask:
+    linear-gradient(#fff 0 0) content-box,
+    linear-gradient(#fff 0 0);
+  mask-composite: exclude;
+  pointer-events: none;
+  animation: cc-beam-orbit 7.5s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cc-recommend-beam::before {
+    animation: none;
+    background: linear-gradient(
+      135deg,
+      rgba(16, 185, 129, 0.45),
+      rgba(212, 175, 95, 0.45)
+    );
+  }
+}
+

@@ -581,8 +581,15 @@ export async function previewWooHubRowDiscrepancyAction(input: {
     const { loadMergedStorefrontAddonCatalog } = await import(
       "@/server/ecommerce/standard-catalog-upgrades"
     );
-    const [woo, hubVariations, catalogAddons] = await Promise.all([
+    const { lookupLiveWebsiteSnapshotForSku } = await import(
+      "@/server/ecommerce/three-way-harvest-store"
+    );
+    const [woo, live, hubVariations, catalogAddons] = await Promise.all([
       fetchWooSnapshotForHubSku(hub.wooSku || hub.globalSku),
+      lookupLiveWebsiteSnapshotForSku(hub.globalSku, {
+        slug: hub.slug,
+        allowNetworkFallback: true,
+      }).catch(() => null),
       loadHubFamilyVariationSides(hub.globalSku),
       loadMergedStorefrontAddonCatalog().catch(() => null),
     ]);
@@ -592,6 +599,7 @@ export async function previewWooHubRowDiscrepancyAction(input: {
     let discrepancy = computeWooHubRowDiffs({
       hub,
       woo,
+      live,
       hubVariations,
       liveWriteActive: stagingPushGuardrailMessage().liveWrite,
       catalogAddons,
@@ -626,6 +634,15 @@ export async function resolveAndSyncHubWooRowAction(input: {
       import("@/server/ecommerce/woo-row-discrepancy").WooFieldChoice
     >
   >;
+  /** Inline-edited values for non-price customer-facing fields. */
+  customValues?: Partial<
+    Record<
+      import("@/server/ecommerce/woo-row-discrepancy").WooHubDiffField,
+      string
+    >
+  >;
+  /** When true, saves approved/edited choices atomically to Hub Postgres without pushing to Woo. */
+  saveHubOnly?: boolean;
   embedToken?: string | null;
 }): Promise<
   | {
@@ -633,6 +650,8 @@ export async function resolveAndSyncHubWooRowAction(input: {
       globalSku: string;
       appliedFields: string[];
       pushed: boolean;
+      savedHubOnly?: boolean;
+      batchId?: string | null;
       dryRun?: boolean;
       liveWriteActive?: boolean;
       preservedWebsiteCategories?: boolean;
@@ -657,6 +676,13 @@ export async function resolveAndSyncHubWooRowAction(input: {
   if (!globalSku) return { ok: false, error: "Product SKU is required." };
 
   try {
+    const { assertNoPriceFieldsInDecision } = await import(
+      "@/server/ecommerce/three-way-catalog-truth"
+    );
+    if (input.customValues) {
+      assertNoPriceFieldsInDecision(input.customValues);
+    }
+
     const {
       loadHubRowSnapshot,
       fetchWooSnapshotForHubSku,
@@ -675,8 +701,15 @@ export async function resolveAndSyncHubWooRowAction(input: {
     const { loadMergedStorefrontAddonCatalog } = await import(
       "@/server/ecommerce/standard-catalog-upgrades"
     );
-    const [woo, hubVariations, catalogAddons] = await Promise.all([
+    const { lookupLiveWebsiteSnapshotForSku } = await import(
+      "@/server/ecommerce/three-way-harvest-store"
+    );
+    const [woo, live, hubVariations, catalogAddons] = await Promise.all([
       fetchWooSnapshotForHubSku(hub.wooSku || hub.globalSku),
+      lookupLiveWebsiteSnapshotForSku(hub.globalSku, {
+        slug: hub.slug,
+        allowNetworkFallback: true,
+      }).catch(() => null),
       loadHubFamilyVariationSides(hub.globalSku),
       loadMergedStorefrontAddonCatalog().catch(() => null),
     ]);
@@ -688,6 +721,7 @@ export async function resolveAndSyncHubWooRowAction(input: {
     const discrepancy = computeWooHubRowDiffs({
       hub,
       woo,
+      live,
       hubVariations,
       liveWriteActive: stagingPushGuardrailMessage().liveWrite,
       catalogAddons,
@@ -697,17 +731,16 @@ export async function resolveAndSyncHubWooRowAction(input: {
       label: resolvePortalActorLabel(session.email, session.name),
     };
 
-    // Hard guard: child -LS/-RS / size rows can never Accept Woo (or keep-hub push)
-    // a Website Address Name onto the shared parent product listing.
-    // Category protection: Website Categories & Options defaults to Use Website
-    // ("accept_woo") so existing featured/catalog page assignments are preserved
-    // unless the operator explicitly chooses Use Hub ("keep_hub").
     const safeChoices: Partial<
       Record<
         import("@/server/ecommerce/woo-row-discrepancy").WooHubDiffField,
         import("@/server/ecommerce/woo-row-discrepancy").WooFieldChoice
       >
     > = { ...(input.fieldChoices ?? {}) };
+    // Never mutate prices via Hub vs Woo modal (Admin-only in Hub).
+    safeChoices.aluminum_msrp = "keep_hub";
+    safeChoices.sale_price = "keep_hub";
+
     const slugBlock = blockChildSlugSyncChoice({
       field: "slug",
       isChildVariation: discrepancy.isChildVariation,
@@ -717,7 +750,7 @@ export async function resolveAndSyncHubWooRowAction(input: {
       safeChoices.slug = "keep_hub";
     }
     const categoryProtection = resolveCategorySyncProtection(
-      safeChoices.category_attributes,
+      safeChoices.category_attributes === "keep_hub" ? "keep_hub" : "accept_woo",
     );
     safeChoices.category_attributes = categoryProtection.effectiveChoice;
 
@@ -725,8 +758,24 @@ export async function resolveAndSyncHubWooRowAction(input: {
       hub,
       fields: discrepancy.fields,
       choices: safeChoices,
+      customValues: input.customValues,
+      allowPriceMutation: false,
       actor,
     });
+
+    if (input.saveHubOnly) {
+      revalidatePath("/embed/admin/master-catalog");
+      return {
+        ok: true,
+        globalSku,
+        appliedFields: applied.applied.map((a) => a.field),
+        pushed: false,
+        savedHubOnly: true,
+        batchId: applied.batchId,
+        liveWriteActive: discrepancy.liveWriteActive,
+        preservedWebsiteCategories: categoryProtection.preserveWebsiteCategories,
+      };
+    }
 
     const pushed = await pushSkuToWoo(globalSku, input.embedToken, {
       preserveWebsiteCategories: categoryProtection.preserveWebsiteCategories,
@@ -2344,6 +2393,660 @@ export async function saveSectionalBundleAction(input: {
       error: sanitizePortalActionError(
         error,
         "Could not save Multi-Piece Sectional configuration.",
+      ),
+    };
+  }
+}
+
+// ── Native 3-Way Needs Review Backfill, Off-Website Factory Catalog & Web Cleanup
+
+export async function loadNeedsReviewBackfillSummaryAction(
+  embedToken?: string | null,
+): Promise<
+  | {
+      ok: true;
+      summary: import("@/server/ecommerce/three-way-harvest-store").NeedsReviewBackfillSummary;
+    }
+  | { ok: false; error: string }
+> {
+  const session = await resolvePortalSession(embedToken);
+  if (!session) return { ok: false, error: "Unauthorized embed session." };
+  try {
+    const { buildNeedsReviewBackfillSummary } = await import(
+      "@/server/ecommerce/three-way-harvest-store"
+    );
+    const summary = await buildNeedsReviewBackfillSummary();
+    return { ok: true, summary };
+  } catch (error: unknown) {
+    return {
+      ok: false,
+      error: sanitizePortalActionError(
+        error,
+        "Could not load blank Hub fields summary.",
+      ),
+    };
+  }
+}
+
+/**
+ * 1-Click Fill Blank Hub Fields inside Needs Review.
+ * Fill-blank-only (zero overwrites of curated Hub fields), zero price changes,
+ * zero Inngest events, backed by a single portal_audit_log Undo batch.
+ */
+export async function applyBlankHubFieldsAction(input: {
+  embedToken?: string | null;
+  /** Optional inline edits keyed by `${globalSku}::${field}`. */
+  overrides?: Record<string, string>;
+  /** Optional subset of SKUs to apply (defaults to all ready items). */
+  onlySkus?: string[];
+}): Promise<
+  | {
+      ok: true;
+      updatedProducts: number;
+      updatedFields: number;
+      batchId: string | null;
+    }
+  | { ok: false; error: string }
+> {
+  const session = await resolvePortalSession(input.embedToken);
+  if (!session) return { ok: false, error: "Unauthorized embed session." };
+  if (
+    !canEditCatalogMerchandising({
+      email: session.email,
+      role: session.ghl_role,
+      embedSession: isEmbedPrincipal(session),
+      partnerSession: isPartnerSession(session),
+    })
+  ) {
+    return { ok: false, error: "Forbidden: catalog editing is not enabled for this account." };
+  }
+
+  try {
+    const { buildNeedsReviewBackfillSummary } = await import(
+      "@/server/ecommerce/three-way-harvest-store"
+    );
+    const {
+      assertNoPriceFieldsInDecision,
+      looksLikeRawSku,
+      scrubPolicyCopy,
+    } = await import("@/server/ecommerce/three-way-catalog-truth");
+    const {
+      createPortalAuditBatchId,
+      resolvePortalActorLabel,
+      writePortalAuditEntry,
+    } = await import("@/server/ecommerce/portal-audit-log");
+    const { getDb } = await import("@/server/db/client");
+    const { ecommerce_listings, finished_goods_catalog } = await import(
+      "@/server/db/schema"
+    );
+    const { eq } = await import("drizzle-orm");
+
+    if (input.overrides) {
+      assertNoPriceFieldsInDecision(input.overrides);
+    }
+
+    const summary = await buildNeedsReviewBackfillSummary();
+    const allowSet =
+      input.onlySkus && input.onlySkus.length > 0
+        ? new Set(input.onlySkus.map((s) => s.trim().toUpperCase()))
+        : null;
+    const targets = summary.items.filter(
+      (item) => !allowSet || allowSet.has(item.globalSku.toUpperCase()),
+    );
+    if (targets.length === 0) {
+      return { ok: true, updatedProducts: 0, updatedFields: 0, batchId: null };
+    }
+
+    const db = getDb();
+    const batchId = createPortalAuditBatchId();
+    const actor = {
+      email: session.email,
+      label: resolvePortalActorLabel(session.email, session.name),
+    };
+
+    let updatedProducts = 0;
+    let updatedFields = 0;
+
+    for (const item of targets) {
+      const listingSet: Record<string, unknown> = { updated_at: new Date() };
+      const catalogSet: Record<string, unknown> = {};
+      const beforeState: Record<string, unknown> = {};
+      const afterState: Record<string, unknown> = {};
+      let fieldCountForRow = 0;
+
+      for (const f of item.fields) {
+        const overrideKey = `${item.globalSku}::${f.field}`;
+        const rawVal =
+          typeof input.overrides?.[overrideKey] === "string"
+            ? input.overrides[overrideKey].trim()
+            : f.proposedValue.trim();
+        if (!rawVal) continue;
+
+        switch (f.field) {
+          case "image_url":
+            catalogSet.image_url = rawVal;
+            catalogSet.updated_at = new Date();
+            catalogSet.updated_by = actor.email;
+            listingSet.model_3d_poster_url = rawVal;
+            beforeState.image_url = null;
+            afterState.image_url = rawVal;
+            fieldCountForRow += 1;
+            break;
+          case "gallery_image_urls": {
+            const urls = rawVal
+              .split(/\n+|\s*\|\s*/)
+              .map((s) => s.trim())
+              .filter(Boolean);
+            if (urls.length === 0) break;
+            listingSet.gallery_image_urls = urls;
+            beforeState.gallery_image_urls = [];
+            afterState.gallery_image_urls = urls;
+            fieldCountForRow += 1;
+            break;
+          }
+          case "marketing_description": {
+            const cleaned = scrubPolicyCopy(rawVal).cleaned;
+            if (!cleaned) break;
+            listingSet.marketing_description = cleaned;
+            beforeState.marketing_description = null;
+            afterState.marketing_description = cleaned;
+            fieldCountForRow += 1;
+            break;
+          }
+          case "construction_details": {
+            const cleaned = scrubPolicyCopy(rawVal).cleaned;
+            if (!cleaned) break;
+            listingSet.construction_details = cleaned;
+            beforeState.construction_details = null;
+            afterState.construction_details = cleaned;
+            fieldCountForRow += 1;
+            break;
+          }
+          case "warranty_summary": {
+            const cleaned = scrubPolicyCopy(rawVal).cleaned;
+            if (!cleaned) break;
+            const term = f.warrantyTermMonths ?? (item.isThirdParty ? 12 : 60);
+            const covers = f.warrantyCovers || cleaned;
+            catalogSet.warranty_term_months = term;
+            catalogSet.warranty_covers = covers;
+            catalogSet.updated_at = new Date();
+            catalogSet.updated_by = actor.email;
+            beforeState.warranty_term_months = null;
+            beforeState.warranty_covers = null;
+            afterState.warranty_term_months = term;
+            afterState.warranty_covers = covers;
+            fieldCountForRow += 1;
+            break;
+          }
+          case "seo_title": {
+            const cleaned = scrubPolicyCopy(rawVal).cleaned.slice(0, 60).trim();
+            if (!cleaned) break;
+            listingSet.seo_title = cleaned;
+            beforeState.seo_title = null;
+            afterState.seo_title = cleaned;
+            fieldCountForRow += 1;
+            break;
+          }
+          case "seo_description": {
+            const cleaned = scrubPolicyCopy(rawVal).cleaned;
+            if (!cleaned) break;
+            listingSet.seo_description = cleaned;
+            beforeState.seo_description = null;
+            afterState.seo_description = cleaned;
+            fieldCountForRow += 1;
+            break;
+          }
+          case "storefront_display_title": {
+            const cleaned = scrubPolicyCopy(rawVal).cleaned;
+            if (!cleaned || looksLikeRawSku(cleaned)) break;
+            listingSet.storefront_display_title = cleaned;
+            beforeState.storefront_display_title = null;
+            afterState.storefront_display_title = cleaned;
+            fieldCountForRow += 1;
+            break;
+          }
+        }
+      }
+
+      if (fieldCountForRow === 0) continue;
+
+      if (Object.keys(listingSet).length > 1) {
+        await db
+          .update(ecommerce_listings)
+          .set(listingSet)
+          .where(eq(ecommerce_listings.id, item.listingId));
+      }
+      if (Object.keys(catalogSet).length > 0) {
+        await db
+          .update(finished_goods_catalog)
+          .set(catalogSet)
+          .where(eq(finished_goods_catalog.global_sku, item.globalSku));
+      }
+
+      await writePortalAuditEntry({
+        actor,
+        actionType: "woo_harvest_applied",
+        entityType: "product",
+        entityId: item.listingId,
+        entitySku: item.globalSku,
+        summary: `Filled ${fieldCountForRow} blank Hub field${fieldCountForRow === 1 ? "" : "s"} for ${item.friendlyName}`,
+        beforeState,
+        afterState,
+        undoable: true,
+        batchId,
+      });
+
+      updatedProducts += 1;
+      updatedFields += fieldCountForRow;
+    }
+
+    revalidatePath("/embed/admin/master-catalog");
+    return { ok: true, updatedProducts, updatedFields, batchId };
+  } catch (error: unknown) {
+    return {
+      ok: false,
+      error: sanitizePortalActionError(
+        error,
+        "Could not fill blank Hub fields right now.",
+      ),
+    };
+  }
+}
+
+export async function hideStandaloneFromWebsiteAction(input: {
+  globalSku: string;
+  embedToken?: string | null;
+}): Promise<{ ok: true; globalSku: string; batchId: string } | { ok: false; error: string }> {
+  const session = await resolvePortalSession(input.embedToken);
+  if (!session) return { ok: false, error: "Unauthorized embed session." };
+  if (
+    !canEditCatalogMerchandising({
+      email: session.email,
+      role: session.ghl_role,
+      embedSession: isEmbedPrincipal(session),
+      partnerSession: isPartnerSession(session),
+    })
+  ) {
+    return { ok: false, error: "Forbidden: catalog editing is not enabled for this account." };
+  }
+
+  const sku = input.globalSku.trim().toUpperCase();
+  if (!sku) return { ok: false, error: "Product code is required." };
+
+  try {
+    const { getDb } = await import("@/server/db/client");
+    const { finished_goods_catalog, sku_mappings } = await import(
+      "@/server/db/schema"
+    );
+    const { eq } = await import("drizzle-orm");
+    const {
+      createPortalAuditBatchId,
+      resolvePortalActorLabel,
+      writePortalAuditEntry,
+    } = await import("@/server/ecommerce/portal-audit-log");
+
+    const db = getDb();
+    const [existing] = await db
+      .select({
+        syncToWoo: sku_mappings.sync_to_woo,
+        isWebVisible: finished_goods_catalog.is_web_visible,
+      })
+      .from(sku_mappings)
+      .leftJoin(
+        finished_goods_catalog,
+        eq(finished_goods_catalog.global_sku, sku_mappings.global_sku),
+      )
+      .where(eq(sku_mappings.global_sku, sku))
+      .limit(1);
+
+    if (!existing) return { ok: false, error: `Item ${sku} not found.` };
+
+    await db
+      .update(sku_mappings)
+      .set({ sync_to_woo: false, updated_at: new Date(), updated_by: session.email })
+      .where(eq(sku_mappings.global_sku, sku));
+
+    await db
+      .update(finished_goods_catalog)
+      .set({ is_web_visible: false, updated_at: new Date(), updated_by: session.email })
+      .where(eq(finished_goods_catalog.global_sku, sku));
+
+    const batchId = createPortalAuditBatchId();
+    await writePortalAuditEntry({
+      actor: {
+        email: session.email,
+        label: resolvePortalActorLabel(session.email, session.name),
+      },
+      actionType: "listing_launch_phase_changed",
+      entityType: "product",
+      entityId: sku,
+      entitySku: sku,
+      summary: `Moved ${sku} to Drafts (hidden from website)`,
+      beforeState: {
+        sync_to_woo: existing.syncToWoo,
+        is_web_visible: existing.isWebVisible,
+      },
+      afterState: { sync_to_woo: false, is_web_visible: false },
+      undoable: true,
+      batchId,
+    });
+
+    revalidatePath("/embed/admin/master-catalog");
+    return { ok: true, globalSku: sku, batchId };
+  } catch (error: unknown) {
+    return {
+      ok: false,
+      error: sanitizePortalActionError(error, "Could not hide item from website."),
+    };
+  }
+}
+
+export async function listOffWebsiteFactoryCatalogAction(input: {
+  q?: string;
+  limit?: number;
+  offset?: number;
+  embedToken?: string | null;
+}): Promise<
+  | {
+      ok: true;
+      totalCount: number;
+      rows: import("@/server/ecommerce/three-way-harvest-store").OffWebsiteFactoryCatalogRow[];
+    }
+  | { ok: false; error: string }
+> {
+  const session = await resolvePortalSession(input.embedToken);
+  if (!session) return { ok: false, error: "Unauthorized embed session." };
+  try {
+    const { listOffWebsiteFactoryCatalog } = await import(
+      "@/server/ecommerce/three-way-harvest-store"
+    );
+    const out = await listOffWebsiteFactoryCatalog({
+      q: input.q,
+      limit: input.limit,
+      offset: input.offset,
+    });
+    return { ok: true, ...out };
+  } catch (error: unknown) {
+    return {
+      ok: false,
+      error: sanitizePortalActionError(
+        error,
+        "Could not load Off Website / Factory Catalog.",
+      ),
+    };
+  }
+}
+
+export async function stageFactoryItemToDraftAction(input: {
+  globalSku: string;
+  embedToken?: string | null;
+}): Promise<
+  | { ok: true; listingId: string; globalSku: string }
+  | { ok: false; error: string }
+> {
+  const session = await resolvePortalSession(input.embedToken);
+  if (!session) return { ok: false, error: "Unauthorized embed session." };
+  if (
+    !canEditCatalogMerchandising({
+      email: session.email,
+      role: session.ghl_role,
+      embedSession: isEmbedPrincipal(session),
+      partnerSession: isPartnerSession(session),
+    })
+  ) {
+    return { ok: false, error: "Forbidden: catalog editing is not enabled for this account." };
+  }
+
+  const sku = input.globalSku.trim().toUpperCase();
+  if (!sku) return { ok: false, error: "Product code is required." };
+
+  try {
+    const { getDb } = await import("@/server/db/client");
+    const {
+      ecommerce_listings,
+      finished_goods_catalog,
+      sku_mappings,
+    } = await import("@/server/db/schema");
+    const { and, eq, isNull } = await import("drizzle-orm");
+    const { generateCleanFriendlyProductName } = await import(
+      "@/server/ecommerce/three-way-catalog-truth"
+    );
+    const { resolvePortalActorLabel, writePortalAuditEntry } = await import(
+      "@/server/ecommerce/portal-audit-log"
+    );
+
+    const db = getDb();
+    const [existing] = await db
+      .select({ id: ecommerce_listings.id })
+      .from(ecommerce_listings)
+      .where(
+        and(
+          eq(ecommerce_listings.global_sku, sku),
+          isNull(ecommerce_listings.archived_at),
+        ),
+      )
+      .limit(1);
+    if (existing) {
+      return { ok: true, listingId: existing.id, globalSku: sku };
+    }
+
+    const [fg] = await db
+      .select({
+        originalName: sku_mappings.original_name,
+        category: sku_mappings.category,
+        imageUrl: finished_goods_catalog.image_url,
+      })
+      .from(finished_goods_catalog)
+      .leftJoin(
+        sku_mappings,
+        eq(sku_mappings.global_sku, finished_goods_catalog.global_sku),
+      )
+      .where(eq(finished_goods_catalog.global_sku, sku))
+      .limit(1);
+
+    const friendly = generateCleanFriendlyProductName(fg?.originalName);
+    const [inserted] = await db
+      .insert(ecommerce_listings)
+      .values({
+        global_sku: sku,
+        product_name: fg?.originalName || sku,
+        storefront_display_title: friendly.needsFriendlyName
+          ? null
+          : friendly.cleanTitle,
+        collection_label:
+          fg?.category && !/^finished good$/i.test(fg.category)
+            ? fg.category
+            : "CC Patio",
+        drawing_section: fg?.category || "Outdoor Furniture",
+        sheet_order: 9999,
+        launch_phase: "later",
+        model_3d_poster_url: fg?.imageUrl ?? null,
+        updated_at: new Date(),
+      })
+      .returning({ id: ecommerce_listings.id });
+
+    await writePortalAuditEntry({
+      actor: {
+        email: session.email,
+        label: resolvePortalActorLabel(session.email, session.name),
+      },
+      actionType: "product_minted",
+      entityType: "product",
+      entityId: inserted.id,
+      entitySku: sku,
+      summary: `Opened ${sku} as a website draft for photo & copy editing`,
+      beforeState: undefined,
+      afterState: { launch_phase: "later", sync_to_woo: false },
+      undoable: false,
+    });
+
+    revalidatePath("/embed/admin/master-catalog");
+    return { ok: true, listingId: inserted.id, globalSku: sku };
+  } catch (error: unknown) {
+    return {
+      ok: false,
+      error: sanitizePortalActionError(error, "Could not open draft for editing."),
+    };
+  }
+}
+
+export async function toggleFactoryItemOnWebsiteAction(input: {
+  globalSku: string;
+  showOnWebsite: boolean;
+  embedToken?: string | null;
+}): Promise<{ ok: true; globalSku: string; showOnWebsite: boolean } | { ok: false; error: string }> {
+  const session = await resolvePortalSession(input.embedToken);
+  if (!session) return { ok: false, error: "Unauthorized embed session." };
+  if (
+    !canEditCatalogMerchandising({
+      email: session.email,
+      role: session.ghl_role,
+      embedSession: isEmbedPrincipal(session),
+      partnerSession: isPartnerSession(session),
+    })
+  ) {
+    return { ok: false, error: "Forbidden: catalog editing is not enabled for this account." };
+  }
+
+  const sku = input.globalSku.trim().toUpperCase();
+  if (!sku) return { ok: false, error: "Product code is required." };
+
+  try {
+    const { getDb } = await import("@/server/db/client");
+    const {
+      catalog_ship_profiles,
+      finished_goods_catalog,
+      sku_mappings,
+    } = await import("@/server/db/schema");
+    const { eq } = await import("drizzle-orm");
+    const { plainEnglishReadinessPills } = await import(
+      "@/server/ecommerce/three-way-catalog-truth"
+    );
+    const { resolvePortalActorLabel, writePortalAuditEntry } = await import(
+      "@/server/ecommerce/portal-audit-log"
+    );
+
+    const db = getDb();
+    const [row] = await db
+      .select({
+        katanaVariantId: sku_mappings.katana_variant_id,
+        syncToWoo: sku_mappings.sync_to_woo,
+        baseCost: sku_mappings.base_cost,
+        fgMsrp: finished_goods_catalog.msrp,
+        fgCost: finished_goods_catalog.cost,
+        shipLength: catalog_ship_profiles.length_in,
+        shipWidth: catalog_ship_profiles.width_in,
+        shipHeight: catalog_ship_profiles.height_in,
+        shipWeight: catalog_ship_profiles.weight_lb,
+      })
+      .from(finished_goods_catalog)
+      .leftJoin(
+        sku_mappings,
+        eq(sku_mappings.global_sku, finished_goods_catalog.global_sku),
+      )
+      .leftJoin(
+        catalog_ship_profiles,
+        eq(catalog_ship_profiles.global_sku, finished_goods_catalog.global_sku),
+      )
+      .where(eq(finished_goods_catalog.global_sku, sku))
+      .limit(1);
+
+    if (!row) return { ok: false, error: `Product ${sku} not found.` };
+
+    if (input.showOnWebsite) {
+      const msrp = Number(row.fgMsrp ?? 0);
+      const cost = Number(row.fgCost ?? row.baseCost ?? 0);
+      const readiness = plainEnglishReadinessPills({
+        hasKatanaLink: Number(row.katanaVariantId ?? 0) > 0,
+        hasBoxSize:
+          Number(row.shipLength ?? 0) > 0 &&
+          Number(row.shipWidth ?? 0) > 0 &&
+          Number(row.shipHeight ?? 0) > 0 &&
+          Number(row.shipWeight ?? 0) > 0,
+        hasAdminPrice: msrp > 0,
+        hasPositiveMargin: msrp > 0 && cost > 0 && msrp > cost,
+      });
+      if (!readiness.ready) {
+        return {
+          ok: false,
+          error: `Not ready for Website yet: ${readiness.pills.join(", ")}.`,
+        };
+      }
+    }
+
+    await db
+      .update(sku_mappings)
+      .set({
+        sync_to_woo: input.showOnWebsite,
+        updated_at: new Date(),
+        updated_by: session.email,
+      })
+      .where(eq(sku_mappings.global_sku, sku));
+
+    await db
+      .update(finished_goods_catalog)
+      .set({
+        is_web_visible: input.showOnWebsite,
+        updated_at: new Date(),
+        updated_by: session.email,
+      })
+      .where(eq(finished_goods_catalog.global_sku, sku));
+
+    await writePortalAuditEntry({
+      actor: {
+        email: session.email,
+        label: resolvePortalActorLabel(session.email, session.name),
+      },
+      actionType: "listing_launch_phase_changed",
+      entityType: "product",
+      entityId: sku,
+      entitySku: sku,
+      summary: input.showOnWebsite
+        ? `Enabled Show on Website for ${sku}`
+        : `Hid ${sku} from Website`,
+      beforeState: { sync_to_woo: row.syncToWoo },
+      afterState: { sync_to_woo: input.showOnWebsite },
+      undoable: true,
+    });
+
+    revalidatePath("/embed/admin/master-catalog");
+    return { ok: true, globalSku: sku, showOnWebsite: input.showOnWebsite };
+  } catch (error: unknown) {
+    return {
+      ok: false,
+      error: sanitizePortalActionError(
+        error,
+        "Could not update website visibility.",
+      ),
+    };
+  }
+}
+
+export async function loadWebsitePageCleanupAction(
+  embedToken?: string | null,
+): Promise<
+  | {
+      ok: true;
+      generatedAt: string | null;
+      items: import("@/server/ecommerce/three-way-harvest-store").WebsitePageCleanupItem[];
+      countsByIssue: Array<{ issueType: string; count: number }>;
+    }
+  | { ok: false; error: string }
+> {
+  const session = await resolvePortalSession(embedToken);
+  if (!session) return { ok: false, error: "Unauthorized embed session." };
+  try {
+    const { loadWebsitePageCleanupList } = await import(
+      "@/server/ecommerce/three-way-harvest-store"
+    );
+    const data = loadWebsitePageCleanupList();
+    return { ok: true, ...data };
+  } catch (error: unknown) {
+    return {
+      ok: false,
+      error: sanitizePortalActionError(
+        error,
+        "Could not load Website Page Cleanup list.",
       ),
     };
   }

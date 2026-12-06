@@ -10,6 +10,9 @@ export type WooHubDiffField =
   | "sale_price"
   | "storefront_display_title"
   | "marketing_description"
+  | "construction_details"
+  | "warranty_summary"
+  | "seo_title"
   | "seo_description"
   | "subheader_text"
   | "image_url"
@@ -34,6 +37,9 @@ export const WOO_HUB_COMPARISON_FIELD_SPECS = [
   { field: "sale_price" as const, wooKey: "sale_price", hubTarget: "ecommerce_listings.sale_price", sync: "Bidirectional/Choice", ssot: false },
   { field: "storefront_display_title" as const, wooKey: "name", hubTarget: "ecommerce_listings.storefront_display_title", sync: "Bidirectional/Choice", ssot: false },
   { field: "marketing_description" as const, wooKey: "description", hubTarget: "ecommerce_listings.marketing_description", sync: "Bidirectional/Choice", ssot: false },
+  { field: "construction_details" as const, wooKey: "meta:_ccpatio_materials_care", hubTarget: "ecommerce_listings.construction_details", sync: "Bidirectional/Choice", ssot: false },
+  { field: "warranty_summary" as const, wooKey: "meta:_ccpatio_warranty", hubTarget: "ecommerce_listings.warranty_term_months / warranty_covers", sync: "Bidirectional/Choice", ssot: false },
+  { field: "seo_title" as const, wooKey: "meta:_yoast_wpseo_title", hubTarget: "ecommerce_listings.seo_title", sync: "Bidirectional/Choice", ssot: false },
   { field: "seo_description" as const, wooKey: "short_description", hubTarget: "ecommerce_listings.seo_description", sync: "Bidirectional/Choice", ssot: false },
   { field: "subheader_text" as const, wooKey: "meta:_ccpatio_subheader_text", hubTarget: "ecommerce_listings.subheader_text", sync: "Bidirectional/Choice", ssot: false },
   { field: "image_url" as const, wooKey: "images[0].src", hubTarget: "finished_goods_catalog.image_url", sync: "Bidirectional/Choice", ssot: false },
@@ -53,6 +59,9 @@ export const WOO_HUB_COMPARISON_FIELD_SPECS = [
 /** Copy / text fields that support Use Woo fill-empty backfill into Hub. */
 export const WOO_HUB_TEXT_BACKFILL_FIELDS: ReadonlySet<WooHubDiffField> = new Set([
   "marketing_description",
+  "construction_details",
+  "warranty_summary",
+  "seo_title",
   "seo_description",
   "subheader_text",
   "storefront_display_title",

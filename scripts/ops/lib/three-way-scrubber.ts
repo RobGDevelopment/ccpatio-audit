@@ -497,75 +497,14 @@ export type GeneratedSeo = {
   seoDescription: string;
 };
 
-export function generateSeoMetadata(input: {
-  cleanTitle: string;
-  collectionLabel?: string | null;
-  drawingSection?: string | null;
-  marketingDescription?: string | null;
-  isThirdParty?: boolean;
-  existingSlug?: string | null;
-}): GeneratedSeo {
-  const title = generateCleanFamilyTitle(input.cleanTitle).cleanTitle || "Outdoor Furniture";
-  const collection = (input.collectionLabel ?? "").trim();
-  const baseTitle =
-    collection && !title.toLowerCase().includes(collection.toLowerCase())
-      ? `${collection} ${title}`
-      : title;
-
-  // Build <= 60 char SEO title
-  const suffix = " | CC Patio";
-  let seoTitle: string;
-  if (`${baseTitle} Outdoor Furniture${suffix}`.length <= 60) {
-    seoTitle = `${baseTitle} Outdoor Furniture${suffix}`;
-  } else if (`${baseTitle}${suffix}`.length <= 60) {
-    seoTitle = `${baseTitle}${suffix}`;
-  } else {
-    seoTitle = `${baseTitle.slice(0, Math.max(10, 60 - suffix.length)).trim()}${suffix}`;
-  }
-  seoTitle = scrubPolicyCopy(seoTitle).cleaned.slice(0, 60).trim();
-
-  // Build 120–155 char SEO description
-  const scrubbedBody = scrubPolicyCopy(
-    stripHtmlToPlainText(input.marketingDescription ?? ""),
-  ).cleaned;
-
-  let desc: string;
-  if (scrubbedBody.length >= 120) {
-    desc = truncateAtWordBoundary(scrubbedBody, 155);
-    if (desc.length < 120) {
-      desc = padSeoDescription(desc, baseTitle, Boolean(input.isThirdParty));
-    }
-  } else {
-    const template = input.isThirdParty
-      ? `Shop the ${baseTitle} at CC Patio. Curated luxury outdoor living with weather-resistant performance, showroom support, and nationwide freight delivery.`
-      : `Shop the ${baseTitle} by CC Patio. Handcrafted in Phoenix from marine-grade powder-coated aluminum with custom Sunbrella fabrics and nationwide delivery.`;
-    desc = scrubbedBody
-      ? padSeoDescription(scrubbedBody, baseTitle, Boolean(input.isThirdParty))
-      : template;
-  }
-
-  desc = scrubPolicyCopy(desc).cleaned;
-  if (desc.length > 155) {
-    desc = truncateAtWordBoundary(desc, 155);
-  }
-  if (desc.length < 120) {
-    desc = padSeoDescription(desc, baseTitle, Boolean(input.isThirdParty));
-  }
-  if (desc.length > 155) {
-    desc = truncateAtWordBoundary(desc, 155);
-  }
-
-  const slug =
-    input.existingSlug && !/(?:-sync|-2)$/i.test(input.existingSlug.trim())
-      ? slugifyClean(input.existingSlug)
-      : slugifyClean(baseTitle);
-
-  return {
-    slug,
-    seoTitle,
-    seoDescription: desc,
-  };
-}
+export {
+  generateCleanSeoMetadata as generateSeoMetadata,
+  generateCleanFriendlyProductName,
+  isThirdPartyBrandProduct,
+  looksLikeRawSku,
+  resolveWarrantyDefaults,
+  deduplicateRepeatedPhrases,
+} from "../../../src/server/ecommerce/three-way-catalog-truth";
 
 function truncateAtWordBoundary(text: string, maxLen: number): string {
   const clean = text.replace(/\s+/g, " ").trim();
@@ -576,18 +515,215 @@ function truncateAtWordBoundary(text: string, maxLen: number): string {
   return `${cut.replace(/[,;:\s-]+$/, "")}.`;
 }
 
-function padSeoDescription(
-  seed: string,
-  baseTitle: string,
-  isThirdParty: boolean,
-): string {
-  const base = seed.replace(/\s+/g, " ").trim().replace(/[.!?]+$/, "");
-  const addon = isThirdParty
-    ? `Curated for luxury outdoor living by CC Patio with nationwide freight delivery and Phoenix showroom support.`
-    : `Handcrafted in Phoenix by CC Patio from marine-grade powder-coated aluminum with custom Sunbrella finishes.`;
-  const combined = base ? `${base}. ${addon}` : `Shop the ${baseTitle} by CC Patio. ${addon}`;
-  return combined.length <= 155 ? combined : truncateAtWordBoundary(combined, 155);
-}
+export type FieldProposal = {
+  field:
+    | "storefront_display_title"
+    | "subheader_text"
+    | "marketing_description"
+    | "construction_details"
+    | "image_url"
+    | "gallery_image_urls"
+    | "slug"
+    | "seo_title"
+    | "seo_description"
+    | "product_url"
+    | "warranty_term_months"
+    | "warranty_covers"
+    | "collection_label";
+  table: "ecommerce_listings" | "finished_goods_catalog";
+  currentHub: string | string[] | number | null;
+  proposedValue: string | string[] | number | null;
+  source: string;
+  safeFill: boolean;
+  operatorLocked: boolean;
+  scrubDiffs: ScrubDiff[];
+  note?: string;
+};
+
+export type ConflictItem = {
+  globalSku: string;
+  listingId: string | null;
+  familyKey: string;
+  familyTitle: string;
+  field:
+    | "storefront_display_title"
+    | "marketing_description"
+    | "image_url"
+    | "gallery_image_urls"
+    | "dimensions";
+  hubValue: string | string[] | null;
+  stagingValue: string | string[] | null;
+  liveValue: string | string[] | null;
+  defaultChoice: "hub" | "staging" | "live";
+  operatorLocked: boolean;
+  scrubDiffs: ScrubDiff[];
+  readOnlyPrices: {
+    hubAluminumMsrp: number | null;
+    hubFgMsrp: number | null;
+    hubCost: number | null;
+    stagingPrice: number | null;
+    livePrice: number | null;
+    staleStorefrontPrice: boolean;
+  };
+};
+
+export type UnlistedSyncedSkuAudit = {
+  globalSku: string;
+  originalName: string;
+  category: string;
+  classification: "active_child_variation" | "standalone_uncurated";
+  stagingParentId: number | null;
+  stagingParentName: string | null;
+  stagingParentSlug: string | null;
+  stagingVariationId: number | null;
+  stagingAttributes: string[];
+  recommendedAction: string;
+  readinessLocked: boolean;
+  failingGates: string[];
+  readOnlyMsrp: number | null;
+  readOnlyCost: number | null;
+};
+
+export type CatalogGateRow = {
+  globalSku: string;
+  listingId: string | null;
+  familyKey: string;
+  productName: string;
+  cleanTitle: string;
+  category: string;
+  productOrigin: string | null;
+  hasListing: boolean;
+  isUnlistedSynced12: boolean;
+  unlistedClassification: "active_child_variation" | "standalone_uncurated" | null;
+  unlistedParentNote: string | null;
+  syncToWoo: boolean;
+  launchPhase: string | null;
+  katanaVariantId: number | null;
+  shipProfileComplete: boolean;
+  readinessLocked: boolean;
+  failingGates: string[];
+  readOnlyAluminumMsrp: number | null;
+  readOnlyFgMsrp: number | null;
+  readOnlyCost: number | null;
+  readOnlyMarginUsd: number | null;
+  stagingPrice: number | null;
+  livePrice: number | null;
+  matchTier: string | null;
+  imageUrl: string | null;
+  suggestedStage: boolean;
+};
+
+export type OrphanRecord = {
+  source: "staging" | "live";
+  externalId: string | number;
+  sku: string | null;
+  slug: string | null;
+  name: string;
+  url: string | null;
+  imageUrl: string | null;
+  readOnlyPrice: number | null;
+  type: string;
+  reason: string;
+};
+
+export type ContradictionRecord = {
+  id: string;
+  severity: "critical" | "warning" | "info";
+  category:
+    | "stale_pu_price_popup"
+    | "legacy_steel_claim"
+    | "humid_climate_holdover"
+    | "stray_sitemap_url"
+    | "broken_image"
+    | "staging_media_non_200"
+    | "hub_copy_typo"
+    | "swatch_hover_gap"
+    | "stale_storefront_price";
+  url: string;
+  sku: string | null;
+  summary: string;
+  evidence: string;
+  recommendedFix: string;
+};
+
+export type FamilyBackfillGroup = {
+  familyKey: string;
+  cleanFamilyTitle: string;
+  collectionLabel: string;
+  skuCount: number;
+  globalSkus: string[];
+  listingIds: string[];
+  heroImageUrl: string | null;
+  readOnlyPriceRange: string;
+  sharedProposals: FieldProposal[];
+  perSkuProposals: Array<{
+    globalSku: string;
+    listingId: string | null;
+    productName: string;
+    proposals: FieldProposal[];
+  }>;
+};
+
+export type MatrixFieldCoverage = {
+  number: number;
+  label: string;
+  hubTarget: string;
+  populatedCount: number;
+  totalCount: number;
+  notes: string;
+};
+
+export type ThreeWayHarvestPayload = {
+  generatedAt: string;
+  mode: {
+    playwrightRan: boolean;
+    stagingConnected: boolean;
+    liveReachable: boolean;
+  };
+  baselineCounts: {
+    skuMappingsTotal: number;
+    skuMappingsFinishedGood: number;
+    skuMappingsActive: number;
+    skuMappingsSyncToWooTrue: number;
+    skuMappingsSyncToWooFalse: number;
+    finishedGoodsCatalogTotal: number;
+    ecommerceListingsLive: number;
+    ecommerceListingsPhase1: number;
+    ecommerceListingsLater: number;
+    catalogShipProfilesTotal: number;
+    thirdPartySourcesTotal: number;
+    productBomLines: number;
+    skuAliasesTotal: number;
+    productAssetsTotal: number;
+    finishAssetsTotal: number;
+    storefrontAddonsActive: number;
+    stagingParentsTotal: number;
+    stagingVariationsTotal: number;
+    stagingWapfCount: number;
+    liveSitemapProducts: number;
+    liveStoreApiProducts: number;
+    livePagesCount: number;
+    livePostsCount: number;
+    brandReservoirPassages: number;
+    unlistedSynced12Count: number;
+    katanaUnsyncedStagingCount: number;
+    mediaRewritesVerified200: number;
+    mediaRewritesFailed: number;
+  };
+  fieldMatrix22: MatrixFieldCoverage[];
+  extraHubColumnsDiscovered: Array<{
+    table: string;
+    column: string;
+    populated: number;
+    purpose: string;
+  }>;
+  tab1Families: FamilyBackfillGroup[];
+  tab2Conflicts: ConflictItem[];
+  tab3CatalogRows: CatalogGateRow[];
+  tab3UnlistedSynced12: UnlistedSyncedSkuAudit[];
+  tab3Orphans: OrphanRecord[];
+  tab4Contradictions: ContradictionRecord[];
+};
 
 // ── 6-Tier Deterministic Matcher ──────────────────────────────────────────────
 

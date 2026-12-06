@@ -20,7 +20,19 @@ import {
   assertSyncToWooAllowed,
   validateDecisionsArtifact,
 } from "../scripts/ops/apply-three-way-hub-backfill";
-import { renderThreeWayStudioHtml } from "../scripts/ops/lib/render-three-way-studio";
+import {
+  calmScrubNotice,
+  evaluateIntelligentPreFill,
+  generateCleanFriendlyProductName,
+  generateCleanSeoMetadata,
+  looksLikeRawSku,
+  plainEnglishReadinessPills,
+  resolveWarrantyDefaults,
+} from "@/server/ecommerce/three-way-catalog-truth";
+import {
+  computeWooHubRowDiffs,
+  planWooHubFieldApplies,
+} from "@/server/ecommerce/woo-row-discrepancy";
 import {
   canEditCatalogPrices,
   hasPriceValueChanged,
@@ -422,111 +434,212 @@ describe("Plugin v1.7.3 Dynamic Selected-Size Subheader (#5) + Clean #4 Variable
     );
   });
 
-  it("renders self-contained offline Visual Studio HTML with Read-Only pricing lock, safe JSON embedding, and zero JS SyntaxErrors", () => {
-    const adversarial =
-      "Bravada's 72\" Sofa </script><script>alert(1)</script> <!-- comment --> `backtick`\nline2\r\nline3\u2028\u2029";
-    const html = renderThreeWayStudioHtml({
-      generatedAt: "2026-12-06T00:00:00.000Z",
-      mode: { playwrightRan: false, stagingConnected: true, liveReachable: true },
-      baselineCounts: {
-        skuMappingsTotal: 4276,
-        skuMappingsFinishedGood: 1351,
-        skuMappingsActive: 453,
-        skuMappingsSyncToWooTrue: 111,
-        skuMappingsSyncToWooFalse: 1240,
-        finishedGoodsCatalogTotal: 1374,
-        ecommerceListingsLive: 186,
-        ecommerceListingsPhase1: 71,
-        ecommerceListingsLater: 115,
-        catalogShipProfilesTotal: 175,
-        thirdPartySourcesTotal: 26,
-        productBomLines: 3343,
-        skuAliasesTotal: 413,
-        productAssetsTotal: 0,
-        finishAssetsTotal: 231,
-        storefrontAddonsActive: 19,
-        stagingParentsTotal: 89,
-        stagingVariationsTotal: 166,
-        stagingWapfCount: 73,
-        liveSitemapProducts: 87,
-        liveStoreApiProducts: 82,
-        livePagesCount: 66,
-        livePostsCount: 34,
-        brandReservoirPassages: 50,
-        unlistedSynced12Count: 12,
-        katanaUnsyncedStagingCount: 1188,
-        mediaRewritesVerified200: 10,
-        mediaRewritesFailed: 0,
+  it("fixes raw SKU-as-title, 3rd-party FIN-KIN/FIN-TJM warranty, and Uncategorized SEO duplication", () => {
+    // 1. Raw SKU is NEVER proposed as a friendly product name
+    expect(looksLikeRawSku("3P-XHO-CHA-BLU-GRN")).toBe(true);
+    expect(looksLikeRawSku("3P-HIG-CHS-BLU-GRN")).toBe(true);
+    const rawOnly = generateCleanFriendlyProductName("3P-XHO-CHA-BLU-GRN");
+    expect(rawOnly.needsFriendlyName).toBe(true);
+    expect(rawOnly.cleanTitle).toBe("");
+
+    const withFallback = generateCleanFriendlyProductName("3P-XHO-CHA-BLU-GRN", [
+      "Hig Lounge Chair",
+    ]);
+    expect(withFallback.needsFriendlyName).toBe(false);
+    expect(withFallback.cleanTitle).toBe("Hig Lounge Chair");
+
+    // 2. 3rd-party warranty via FIN-KIN- / FIN-TJM- / thirdPartyBrand (NOT just sku.startsWith("FIN-"))
+    const kindle = resolveWarrantyDefaults({
+      globalSku: "FIN-KIN-MIS",
+      productName: "Kindle Living Heater",
+    });
+    expect(kindle.isThirdParty).toBe(true);
+    expect(kindle.warrantyTermMonths).toBe(12);
+    expect(kindle.warrantyLabel).toBe("1-Year Manufacturer Warranty");
+
+    const freelo = resolveWarrantyDefaults({
+      globalSku: "FIN-TJM-CHA",
+      productName: "Freelo Chair Splash",
+    });
+    expect(freelo.isThirdParty).toBe(true);
+    expect(freelo.warrantyTermMonths).toBe(12);
+
+    const bySourceTable = resolveWarrantyDefaults({
+      globalSku: "FIN-CUSTOM-99",
+      thirdPartyBrand: "Tuuci",
+      hasThirdPartySource: true,
+    });
+    expect(bySourceTable.isThirdParty).toBe(true);
+    expect(bySourceTable.warrantyTermMonths).toBe(12);
+
+    const ccPatio = resolveWarrantyDefaults({
+      globalSku: "FIN-BRV-SOF-72X34",
+      productName: "Bravada Sofa",
+      collectionLabel: "Bravada",
+    });
+    expect(ccPatio.isThirdParty).toBe(false);
+    expect(ccPatio.warrantyTermMonths).toBe(60);
+    expect(ccPatio.warrantyLabel).toBe("5-Year CC Patio Structural Warranty");
+
+    // 3. SEO NEVER emits "Uncategorized Outdoor Furniture Outdoor Furniture | CC Patio"
+    const seoUncat = generateCleanSeoMetadata({
+      cleanTitle: "3P-XHO-CHA-BLU-GRN",
+      collectionLabel: "Uncategorized",
+    });
+    expect(seoUncat.seoTitle).not.toMatch(/Uncategorized/i);
+    expect(seoUncat.seoTitle).not.toMatch(/Outdoor Furniture\s+Outdoor Furniture/i);
+    expect(seoUncat.seoTitle.length).toBeLessThanOrEqual(60);
+    expect(seoUncat.seoDescription.length).toBeGreaterThanOrEqual(120);
+    expect(seoUncat.seoDescription.length).toBeLessThanOrEqual(155);
+  });
+
+  it("evaluates 3-way Hub vs Staging vs Live intelligent pre-fill, glow-beam metadata, calm Aluminum-Only badge & inline edit safety", () => {
+    const diff = computeWooHubRowDiffs({
+      hub: {
+        id: "listing-brv",
+        globalSku: "FIN-BRV-SOF-72X34",
+        wooSku: "FIN-BRV-SOF-72X34",
+        productName: "Bravada Sofa 72x34",
+        storefrontDisplayTitle: "Bravada Sofa",
+        marketingDescription: null,
+        constructionDetails: null,
+        seoTitle: null,
+        seoDescription: null,
+        subheaderText: null,
+        slug: "bravada-sofa",
+        aluminumMsrp: 3400,
+        salePrice: null,
+        imageUrl: "https://ccpatiodev2.primeview.com/wp-content/uploads/2025/01/bravada.jpg",
+        galleryImageUrls: [],
+        model3dGlbUrl: null,
+        model3dUsdzUrl: null,
+        productVideoUrl: null,
+        collectionLabel: "Bravada",
+        drawingSection: "Sofas",
+        operatorLockedFields: [],
       },
-      fieldMatrix22: [
-        {
-          number: 4,
-          label: "Clean Family Title",
-          hubTarget: "ecommerce_listings.storefront_display_title",
-          populatedCount: 186,
-          totalCount: 186,
-          notes: adversarial,
-        },
-      ],
-      extraHubColumnsDiscovered: [],
-      tab1Families: [
-        {
-          familyKey: "bravada-sofa",
-          cleanFamilyTitle: adversarial,
-          collectionLabel: "Bravada",
-          skuCount: 1,
-          globalSkus: ["FIN-BRV-SOF-72X34"],
-          listingIds: ["listing-1"],
-          heroImageUrl: "https://www.ccpatio.com/wp-content/uploads/hero'test\".jpg",
-          readOnlyPriceRange: "$3,200.00",
-          sharedProposals: [
-            {
-              field: "marketing_description",
-              table: "ecommerce_listings",
-              currentHub: null,
-              proposedValue: adversarial,
-              source: "live_ccpatio",
-              safeFill: true,
-              operatorLocked: false,
-              scrubDiffs: [],
-            },
-          ],
-          perSkuProposals: [],
-        },
-      ],
-      tab2Conflicts: [],
-      tab3CatalogRows: [],
-      tab3UnlistedSynced12: [],
-      tab3Orphans: [],
-      tab4Contradictions: [],
+      woo: {
+        wooProductId: 101,
+        sku: "FIN-BRV-SOF-72X34",
+        name: "Bravada Sofa",
+        slug: "bravada-sofa",
+        regularPrice: 3100,
+        description: "Staging copy with powder-coated steel frame starting at $3,100.",
+        shortDescription: null,
+        imageUrl: "https://ccpatiodev2.primeview.com/wp-content/uploads/2025/01/bravada.jpg",
+        galleryImageUrls: ["https://www.ccpatio.com/wp-content/uploads/2025/01/g1.jpg"],
+        glbUrl: null,
+        usdzUrl: null,
+      },
+      live: {
+        title: "Bravada Sofa",
+        description: "Live ccpatio.com copy built with steel and aluminum frames.",
+        shortDescription: null,
+        constructionDetails: null,
+        imageUrl: "https://www.ccpatio.com/wp-content/uploads/2025/01/bravada.jpg",
+        galleryImageUrls: ["https://www.ccpatio.com/wp-content/uploads/2025/01/g1.jpg"],
+        slug: "bravada-sofa",
+        url: "https://www.ccpatio.com/product/bravada-sofa/",
+        livePrice: 3100,
+        source: "cached_harvest",
+      },
     });
 
-    expect(html).toContain("PRICING 100% READ-ONLY (ADMIN-ONLY IN HUB)");
-    expect(html).toContain("approved-hub-decisions.json");
-    expect(html).toContain("READ_ONLY_ZERO_PRICE_MUTATIONS");
-    expect(html).toContain("LOCKED FOR E-COM");
-    expect(html).toContain('id="bootErrorBanner"');
-    expect(html).not.toContain('onclick="openZoom(');
+    // Description differs between Staging and Live -> shows 3rd Live option, pre-fills scrubbed copy, glows!
+    const desc = diff.fields.find((f) => f.field === "marketing_description");
+    expect(desc?.liveDiffersFromWoo).toBe(true);
+    expect(desc?.shouldGlowRecommend).toBe(true);
+    expect(desc?.recommendedChoice).toBe("accept_live");
+    expect(desc?.recommendedValue).toContain("marine-grade powder-coated aluminum");
+    expect(desc?.recommendedValue).not.toMatch(/\bsteel\b/i);
+    expect(desc?.cleanedNotice).toBe("Cleaned for Aluminum-Only");
 
-    const scriptBlocks = [...html.matchAll(/<script([^>]*)>([\s\S]*?)<\/script>/gi)];
-    expect(scriptBlocks.length).toBe(3);
+    // Gallery matches between Staging and Live -> NO 3rd column clutter
+    const gal = diff.fields.find((f) => f.field === "gallery_images");
+    expect(gal?.liveDiffersFromWoo).toBe(false);
+    expect(gal?.shouldGlowRecommend).toBe(true);
 
-    let jsonBlockCount = 0;
-    let executableBlockCount = 0;
-    for (const [, attrs, body] of scriptBlocks) {
-      if (attrs.includes('type="application/json"')) {
-        jsonBlockCount += 1;
-        expect(body).not.toMatch(/<\/script/i);
-        expect(body).not.toContain("<!--");
-        const parsed = JSON.parse(body);
-        expect(parsed.tab1Families[0].cleanFamilyTitle).toBe(adversarial);
-        expect(parsed.fieldMatrix22[0].notes).toBe(adversarial);
-      } else {
-        executableBlockCount += 1;
-        expect(() => new Function(body)).not.toThrow();
-      }
+    // Main photo upgrades staging ccpatiodev2 URL -> live ccpatio.com
+    const img = diff.fields.find((f) => f.field === "image_url");
+    expect(img?.shouldGlowRecommend).toBe(true);
+    expect(img?.recommendedValue).toBe("https://www.ccpatio.com/wp-content/uploads/2025/01/bravada.jpg");
+
+    // Price is strictly Admin-only and never mutated when allowPriceMutation: false
+    const price = diff.fields.find((f) => f.field === "aluminum_msrp");
+    expect(price?.adminPriceOnly).toBe(true);
+    expect(price?.inlineEditable).toBe(false);
+    const planned = planWooHubFieldApplies({
+      fields: diff.fields,
+      choices: {
+        aluminum_msrp: "accept_woo",
+        marketing_description: "custom",
+        warranty_summary: "custom",
+      },
+      customValues: {
+        marketing_description: "Custom edited sofa copy with steel frames ($2,999).",
+        warranty_summary: "5-Year CC Patio Structural Warranty",
+      },
+      allowPriceMutation: false,
+    });
+    expect(planned.find((p) => p.field === "aluminum_msrp")).toBeUndefined();
+    const plannedDesc = planned.find((p) => p.field === "marketing_description");
+    expect(String(plannedDesc?.wooValue)).toContain("marine-grade powder-coated aluminum");
+    expect(String(plannedDesc?.wooValue)).not.toContain("$2,999");
+
+    // Operator lock honored by intelligent pre-fill
+    const lockedRes = evaluateIntelligentPreFill({
+      field: "marketing_description",
+      hubValue: "Curated Hub Copy",
+      wooValue: "Other Website Copy",
+      operatorLocked: true,
+    });
+    expect(lockedRes.recommendedChoice).toBe("keep_hub");
+    expect(lockedRes.shouldGlowRecommend).toBe(false);
+
+    // Calm scrub notice never leaks regex rules
+    expect(calmScrubNotice([{ rule: "aluminum_only", original: "steel", replacement: "aluminum" }])).toBe(
+      "Cleaned for Aluminum-Only",
+    );
+
+    // Plain-English readiness pills
+    expect(
+      plainEnglishReadinessPills({
+        hasKatanaLink: true,
+        hasBoxSize: true,
+        hasAdminPrice: true,
+        hasPositiveMargin: true,
+      }),
+    ).toEqual({ ready: true, pills: ["Ready for Website"] });
+    expect(
+      plainEnglishReadinessPills({
+        hasKatanaLink: false,
+        hasBoxSize: false,
+        hasAdminPrice: false,
+      }),
+    ).toEqual({
+      ready: false,
+      pills: ["Needs Box Size", "Needs Katana Link", "Needs Admin Price"],
+    });
+  });
+
+  it("confirms standalone dark-mode Studio is removed and native glow-beam CSS + plain-English portal panels exist", () => {
+    expect(fs.existsSync(path.join(process.cwd(), "scripts/ops/lib/render-three-way-studio.ts"))).toBe(false);
+    const css = fs.readFileSync(path.join(process.cwd(), "src/app/globals.css"), "utf8");
+    expect(css).toContain("@property --cc-beam-angle");
+    expect(css).toContain(".cc-recommend-beam");
+    expect(css).toContain("7.5s linear infinite");
+    expect(css).toContain("prefers-reduced-motion: reduce");
+
+    for (const rel of [
+      "src/app/embed/admin/master-catalog/ecommerce/NeedsReviewBackfillPanel.tsx",
+      "src/app/embed/admin/master-catalog/ecommerce/OffWebsiteFactoryCatalogPanel.tsx",
+      "src/app/embed/admin/master-catalog/ecommerce/WebsitePageCleanupPanel.tsx",
+    ]) {
+      const src = fs.readFileSync(path.join(process.cwd(), rel), "utf8");
+      expect(src).not.toContain("Hub Postgres (SSOT)");
+      expect(src).not.toContain("seo_generator_lte60");
+      expect(src).not.toContain("stale_pu_price_popup");
+      expect(src).not.toContain("[strip_internal_jargon]");
     }
-    expect(jsonBlockCount).toBe(1);
-    expect(executableBlockCount).toBe(2);
   });
 });

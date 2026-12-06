@@ -35,20 +35,17 @@ import {
   stripHtmlToPlainText,
   synthesizeBrandCopyFromReservoir,
   type BrandCopyPassage,
-  type HubMatchCandidate,
-} from "./lib/three-way-scrubber";
-import {
-  renderThreeWayStudioHtml,
   type CatalogGateRow,
   type ConflictItem,
   type ContradictionRecord,
   type FamilyBackfillGroup,
   type FieldProposal,
+  type HubMatchCandidate,
   type MatrixFieldCoverage,
   type OrphanRecord,
   type ThreeWayHarvestPayload,
   type UnlistedSyncedSkuAudit,
-} from "./lib/render-three-way-studio";
+} from "./lib/three-way-scrubber";
 
 const LIVE_BASE = "https://www.ccpatio.com";
 const OUT_DIR = path.resolve(process.cwd(), "tmp/three-way-harvest");
@@ -1629,13 +1626,11 @@ async function main() {
     tab4Contradictions: contradictions,
   };
 
-  // Write JSON, Studio HTML, and Markdown summary
+  // Write JSON and Markdown summary (native curation lives in /embed/admin/master-catalog)
   const truthPath = path.join(OUT_DIR, "harvest-truth.json");
-  const studioPath = path.join(OUT_DIR, "review-studio.html");
   const summaryPath = path.join(OUT_DIR, "summary.md");
 
   fs.writeFileSync(truthPath, JSON.stringify(payload, null, 2));
-  fs.writeFileSync(studioPath, renderThreeWayStudioHtml(payload));
 
   const catCounts = new Map<string, number>();
   for (const c of contradictions) {
@@ -1666,7 +1661,7 @@ async function main() {
     ...[...catCounts.entries()].map(([k, v]) => `- \`${k}\`: **${v}**`),
     ``,
     `## Artifacts`,
-    `- Visual Approval Studio: \`${studioPath}\``,
+    `- Native Portal Curation: \`/embed/admin/master-catalog\``,
     `- Harvest JSON: \`${truthPath}\``,
     `- Brand Reservoir JSON: \`${path.join(OUT_DIR, "brand-copy-reservoir.json")}\``,
   ];
@@ -1674,7 +1669,6 @@ async function main() {
   fs.writeFileSync(summaryPath, summaryLines.join("\n"));
 
   console.log(`[harvester] DONE!`);
-  console.log(`  - Studio HTML: ${studioPath}`);
   console.log(`  - Harvest JSON: ${truthPath}`);
   console.log(`  - Summary MD:  ${summaryPath}`);
   console.log(`  - Unlisted sync_to_woo=true audited: ${unlistedSynced12.length} (${unlistedSynced12.filter((x) => x.classification === "active_child_variation").length} child variations, ${unlistedSynced12.filter((x) => x.classification === "standalone_uncurated").length} standalone)`);

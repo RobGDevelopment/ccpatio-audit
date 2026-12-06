@@ -38,10 +38,13 @@ const PLAIN_LABELS: Record<WooHubDiffField, string> = {
   sale_price: "Sale Price",
   storefront_display_title: "Product Title on Website",
   marketing_description: "Full Product Story",
-  seo_description: "Short Product Blurb",
+  construction_details: "Materials & Care",
+  warranty_summary: "Warranty",
+  seo_title: "Google Search Title",
+  seo_description: "Google Search Summary",
   subheader_text: "Product Subtitle / Size Line (Under Title on Website)",
   image_url: "Main Product Photo",
-  gallery_images: "Extra Product Photos",
+  gallery_images: "Extra Gallery Photos",
   sku: "Product Code",
   stock_status: "For Sale Status",
   category_attributes: "Website Categories & Options",
@@ -174,12 +177,48 @@ export function buildHubWooSmartGuidance(
     case "subheader_text":
       return recommendHub(
         field,
-        "This is the size / subtitle line shown under the product title on the website. Edit it in the Hub so the website stays in sync.",
+        "This is the size / subtitle line shown under the product title on the website. The selected size displays here automatically on the website.",
         "Picking the website version can replace Mia’s under-title line with older website wording.",
         acceptAllowed
           ? null
           : !hubEmpty
             ? "Use Website is turned off because the Hub already has a subtitle. Clear or edit it in the Hub if you need a different line."
+            : "Use Website is turned off for this field right now.",
+      );
+
+    case "construction_details":
+      return recommendHub(
+        field,
+        "Materials & Care explains the marine-grade aluminum frame construction and cleaning steps for customers.",
+        "Picking website wording directly can bring back old steel-frame copy unless it is cleaned first.",
+        acceptAllowed
+          ? null
+          : !hubEmpty
+            ? "Use Website is turned off because the Hub already has Materials & Care details."
+            : "Use Website is turned off for this field right now.",
+      );
+
+    case "warranty_summary":
+      return recommendHub(
+        field,
+        "Warranty stays consistent in the Hub: 5-Year CC Patio Structural Warranty for Phoenix-built pieces and 1-Year Manufacturer Warranty for partner brands.",
+        "Picking unreviewed website warranty wording can show the wrong warranty length to buyers.",
+        acceptAllowed
+          ? null
+          : !hubEmpty
+            ? "Use Website is turned off because the Hub already has a warranty saved."
+            : "Use Website is turned off for this field right now.",
+      );
+
+    case "seo_title":
+      return recommendHub(
+        field,
+        "A clean Google Search Title under 60 characters helps shoppers find this exact product on Google.",
+        "Picking an older website title can bring back messy size numbers or repeated category words.",
+        acceptAllowed
+          ? null
+          : !hubEmpty
+            ? "Use Website is turned off because the Hub already has a Google Search Title."
             : "Use Website is turned off for this field right now.",
       );
 
