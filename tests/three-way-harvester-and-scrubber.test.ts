@@ -422,7 +422,9 @@ describe("Plugin v1.7.3 Dynamic Selected-Size Subheader (#5) + Clean #4 Variable
     );
   });
 
-  it("renders self-contained offline Visual Studio HTML with Read-Only pricing lock", () => {
+  it("renders self-contained offline Visual Studio HTML with Read-Only pricing lock, safe JSON embedding, and zero JS SyntaxErrors", () => {
+    const adversarial =
+      "Bravada's 72\" Sofa </script><script>alert(1)</script> <!-- comment --> `backtick`\nline2\r\nline3\u2028\u2029";
     const html = renderThreeWayStudioHtml({
       generatedAt: "2026-12-06T00:00:00.000Z",
       mode: { playwrightRan: false, stagingConnected: true, liveReachable: true },
@@ -456,9 +458,42 @@ describe("Plugin v1.7.3 Dynamic Selected-Size Subheader (#5) + Clean #4 Variable
         mediaRewritesVerified200: 10,
         mediaRewritesFailed: 0,
       },
-      fieldMatrix22: [],
+      fieldMatrix22: [
+        {
+          number: 4,
+          label: "Clean Family Title",
+          hubTarget: "ecommerce_listings.storefront_display_title",
+          populatedCount: 186,
+          totalCount: 186,
+          notes: adversarial,
+        },
+      ],
       extraHubColumnsDiscovered: [],
-      tab1Families: [],
+      tab1Families: [
+        {
+          familyKey: "bravada-sofa",
+          cleanFamilyTitle: adversarial,
+          collectionLabel: "Bravada",
+          skuCount: 1,
+          globalSkus: ["FIN-BRV-SOF-72X34"],
+          listingIds: ["listing-1"],
+          heroImageUrl: "https://www.ccpatio.com/wp-content/uploads/hero'test\".jpg",
+          readOnlyPriceRange: "$3,200.00",
+          sharedProposals: [
+            {
+              field: "marketing_description",
+              table: "ecommerce_listings",
+              currentHub: null,
+              proposedValue: adversarial,
+              source: "live_ccpatio",
+              safeFill: true,
+              operatorLocked: false,
+              scrubDiffs: [],
+            },
+          ],
+          perSkuProposals: [],
+        },
+      ],
       tab2Conflicts: [],
       tab3CatalogRows: [],
       tab3UnlistedSynced12: [],
@@ -470,5 +505,28 @@ describe("Plugin v1.7.3 Dynamic Selected-Size Subheader (#5) + Clean #4 Variable
     expect(html).toContain("approved-hub-decisions.json");
     expect(html).toContain("READ_ONLY_ZERO_PRICE_MUTATIONS");
     expect(html).toContain("LOCKED FOR E-COM");
+    expect(html).toContain('id="bootErrorBanner"');
+    expect(html).not.toContain('onclick="openZoom(');
+
+    const scriptBlocks = [...html.matchAll(/<script([^>]*)>([\s\S]*?)<\/script>/gi)];
+    expect(scriptBlocks.length).toBe(3);
+
+    let jsonBlockCount = 0;
+    let executableBlockCount = 0;
+    for (const [, attrs, body] of scriptBlocks) {
+      if (attrs.includes('type="application/json"')) {
+        jsonBlockCount += 1;
+        expect(body).not.toMatch(/<\/script/i);
+        expect(body).not.toContain("<!--");
+        const parsed = JSON.parse(body);
+        expect(parsed.tab1Families[0].cleanFamilyTitle).toBe(adversarial);
+        expect(parsed.fieldMatrix22[0].notes).toBe(adversarial);
+      } else {
+        executableBlockCount += 1;
+        expect(() => new Function(body)).not.toThrow();
+      }
+    }
+    expect(jsonBlockCount).toBe(1);
+    expect(executableBlockCount).toBe(2);
   });
 });
