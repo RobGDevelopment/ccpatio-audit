@@ -355,7 +355,9 @@ const PRESERVED_UPPER_TOKENS = new Set([
 function smartTitleCaseTitle(raw: string): string {
   const letters = raw.replace(/[^A-Za-z]/g, "");
   const isAllCaps = letters.length >= 3 && letters === letters.toUpperCase();
-  if (!isAllCaps) return raw;
+  if (!isAllCaps) {
+    return raw.replace(/\(([a-z])/g, (_m, ch: string) => `(${ch.toUpperCase()}`);
+  }
   return raw
     .split(/\s+/)
     .filter(Boolean)
@@ -365,9 +367,12 @@ function smartTitleCaseTitle(raw: string): string {
       if (/^\d/.test(w)) return w;
       return w
         .split("-")
-        .map((seg) =>
-          seg ? seg.charAt(0).toUpperCase() + seg.slice(1).toLowerCase() : seg,
-        )
+        .map((seg) => {
+          if (!seg) return seg;
+          const m = seg.match(/^([^A-Za-z]*)([A-Za-z])(.*)$/);
+          if (!m) return seg.toLowerCase();
+          return `${m[1]}${m[2].toUpperCase()}${m[3].toLowerCase()}`;
+        })
         .join("-");
     })
     .join(" ");
@@ -418,9 +423,15 @@ export function generateCleanFamilyTitle(
   });
 
   // 1. Strip WxDxH or WxD pairs (with or without quotes/spaces, e.g. 72" x 34", 72x34, 72" X 34" X 31")
+  // Preserve compact unitless ratios like `2×2` on umbrellas (`Marina 2×2 Umbrella No Base`)
   work = work.replace(
-    /\b\d+(?:\.\d+)?\s*(?:"|''|in\.?)?\s*[xX×]\s*\d+(?:\.\d+)?\s*(?:"|''|in\.?)?(?:\s*[xX×]\s*\d+(?:\.\d+)?\s*(?:"|''|in\.?)?)?(?:\s*(?:SH|BH|AH|W|D|H))?(?=$|\s|[,.;:)\]-])/gi,
-    (m) => {
+    /\b(\d+(?:\.\d+)?)\s*("|''|in\.?)?\s*[xX×]\s*(\d+(?:\.\d+)?)\s*("|''|in\.?)?(?:\s*[xX×]\s*(\d+(?:\.\d+)?)\s*("|''|in\.?)?)?(?:\s*(SH|BH|AH|W|D|H))?(?=$|\s|[,.;:)\]-])/gi,
+    (m, n1: string, u1: string | undefined, n2: string, u2: string | undefined, n3: string | undefined, u3: string | undefined, suffix: string | undefined) => {
+      const hasUnit = Boolean(u1 || u2 || u3 || suffix);
+      const maxNum = Math.max(Number(n1), Number(n2), n3 ? Number(n3) : 0);
+      if (!hasUnit && !n3 && maxNum < 10) {
+        return m;
+      }
       strippedTokens.push(m.trim());
       return " ";
     },
@@ -497,6 +508,14 @@ export type GeneratedSeo = {
   seoDescription: string;
 };
 
+import {
+  buildArchetypeSafeDescription,
+  buildArchetypeSafeMaterialsAndCare,
+  classifyProductMaterialArchetype,
+  fixOrientationCopyForSku,
+  sanitizeGeneratedCopyForArchetype,
+} from "../../../src/server/ecommerce/three-way-catalog-truth";
+
 export {
   generateCleanSeoMetadata as generateSeoMetadata,
   generateCleanFriendlyProductName,
@@ -504,7 +523,41 @@ export {
   looksLikeRawSku,
   resolveWarrantyDefaults,
   deduplicateRepeatedPhrases,
+  classifyProductMaterialArchetype,
+  buildArchetypeSafeMaterialsAndCare,
+  buildArchetypeSafeDescription,
+  sanitizeGeneratedCopyForArchetype,
+  fixOrientationCopyForSku,
 } from "../../../src/server/ecommerce/three-way-catalog-truth";
+
+export const COASTAL_ALUMINUM_PDP_REPLACEMENT =
+  "Online orders are crafted exclusively in rust-proof, marine-grade powder-coated aluminum for coastal marine-layer and all-climate warranty protection. Custom steel-frame builds are available through our showrooms.";
+
+export function isTrackingPixelUrl(url: string | null | undefined): boolean {
+  const raw = String(url ?? "").trim().toLowerCase();
+  if (!raw) return false;
+  return (
+    /bat\.bing\.com/i.test(raw) ||
+    /facebook\.com\/tr\b/i.test(raw) ||
+    /google-analytics\.com/i.test(raw) ||
+    /googletagmanager\.com/i.test(raw) ||
+    /doubleclick\.net/i.test(raw) ||
+    /analytics\.google\.com/i.test(raw) ||
+    /px\.ads\.linkedin\.com/i.test(raw) ||
+    /ct\.pinterest\.com/i.test(raw)
+  );
+}
+
+export function isEcommerceProductPageUrl(url: string | null | undefined): boolean {
+  const raw = String(url ?? "").trim();
+  if (!raw) return false;
+  try {
+    const u = new URL(raw);
+    return /^\/product\/[^/]+/i.test(u.pathname);
+  } catch {
+    return /\/product\/[^/]+/i.test(raw);
+  }
+}
 
 function truncateAtWordBoundary(text: string, maxLen: number): string {
   const clean = text.replace(/\s+/g, " ").trim();
@@ -1218,7 +1271,7 @@ export function parseWarrantyAndCarePage(
     manufactured: {
       warrantyTermMonths: finMonths,
       warrantyCovers:
-        `CC Patio Residential Structural Warranty (${Math.round(finMonths / 12)}-year marine-grade powder-coated aluminum frame weld & structural integrity; manufacturer warranty applies to Sunbrella fabrics and Dekton surfaces).`,
+        `CC Patio Residential Structural Warranty (${Math.round(finMonths / 12)}-year marine-grade powder-coated aluminum frame weld & structural integrity).`,
       careSummary: scrubPolicyCopy(careExcerpt).cleaned,
     },
     resale: {
@@ -1282,8 +1335,11 @@ export function buildBrandCopyPassage(input: {
 
 export function synthesizeBrandCopyFromReservoir(input: {
   cleanTitle: string;
+  globalSku?: string | null;
   collectionLabel?: string | null;
   drawingSection?: string | null;
+  surfaceProfile?: string | null;
+  productArchetype?: string | null;
   isThirdParty?: boolean;
   reservoir: BrandCopyPassage[];
 }): {
@@ -1291,6 +1347,14 @@ export function synthesizeBrandCopyFromReservoir(input: {
   constructionDetails: string;
   matchedSourceUrl: string | null;
 } {
+  const arch = classifyProductMaterialArchetype({
+    globalSku: input.globalSku,
+    productName: input.cleanTitle,
+    drawingSection: input.drawingSection,
+    surfaceProfile: input.surfaceProfile,
+    productArchetype: input.productArchetype,
+  });
+
   const titleTokens = `${input.collectionLabel ?? ""} ${input.cleanTitle} ${input.drawingSection ?? ""}`
     .toLowerCase()
     .replace(/[^a-z0-9\s]/g, " ")
@@ -1301,6 +1365,13 @@ export function synthesizeBrandCopyFromReservoir(input: {
   let bestScore = 0;
 
   for (const p of input.reservoir) {
+    // Never pull cushion/fabric passages onto tables, fire pits, heaters, or umbrellas
+    if (
+      arch.isNoCushionHardscape &&
+      /\b(?:sunbrella|ultraleather|cushions?|reticulated\s+foam)\b/i.test(p.excerpt)
+    ) {
+      continue;
+    }
     let score = 0;
     const kwSet = new Set(p.keywords);
     for (const tok of titleTokens) {
@@ -1317,18 +1388,43 @@ export function synthesizeBrandCopyFromReservoir(input: {
 
   const intro = input.isThirdParty
     ? `Curated by CC Patio, the ${title} brings refined outdoor performance and enduring style to residential patios and luxury hospitality spaces.`
-    : `Handcrafted in Phoenix, Arizona by CC Patio, the ${title}${coll && !title.toLowerCase().includes(coll.toLowerCase()) ? ` from the ${coll} Collection` : ""} is engineered with a marine-grade powder-coated aluminum frame built to thrive in desert sun and coastal air.`;
+    : arch.isNoCushionHardscape
+      ? buildArchetypeSafeDescription({
+          cleanTitle: title,
+          collectionLabel: coll,
+          isThirdParty: false,
+          globalSku: input.globalSku,
+          productName: title,
+          drawingSection: input.drawingSection,
+          surfaceProfile: input.surfaceProfile,
+          productArchetype: input.productArchetype,
+        })
+      : `Handcrafted in Phoenix, Arizona by CC Patio, the ${title}${coll && !title.toLowerCase().includes(coll.toLowerCase()) ? ` from the ${coll} Collection` : ""} is engineered with a marine-grade powder-coated aluminum frame built to thrive in desert sun and coastal air.`;
 
   const reservoirBit =
     bestPassage && bestScore >= 2
       ? ` ${truncateAtWordBoundary(bestPassage.excerpt, 240)}`
       : "";
 
-  const marketingDescription = scrubPolicyCopy(`${intro}${reservoirBit}`).cleaned;
+  const marketingDescription = sanitizeGeneratedCopyForArchetype(`${intro}${reservoirBit}`, {
+    field: "marketing_description",
+    cleanTitle: title,
+    isThirdParty: input.isThirdParty,
+    globalSku: input.globalSku,
+    productName: title,
+    drawingSection: input.drawingSection,
+    surfaceProfile: input.surfaceProfile,
+    productArchetype: input.productArchetype,
+  });
 
-  const constructionDetails = input.isThirdParty
-    ? "Commercial-grade outdoor construction curated by CC Patio for year-round exterior durability. Ships via scheduled LTL freight or Phoenix factory will-call."
-    : "Hand-welded marine-grade powder-coated aluminum frame with commercial-grade finish; customizable with 6 architectural powder-coat finishes, quick-dry outdoor cushions, and Sunbrella or Ultraleather upholstery.";
+  const constructionDetails = buildArchetypeSafeMaterialsAndCare({
+    isThirdParty: input.isThirdParty,
+    globalSku: input.globalSku,
+    productName: title,
+    drawingSection: input.drawingSection,
+    surfaceProfile: input.surfaceProfile,
+    productArchetype: input.productArchetype,
+  });
 
   return {
     marketingDescription,

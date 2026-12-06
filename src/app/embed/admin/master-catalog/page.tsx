@@ -102,6 +102,7 @@ export default async function MasterCatalogPage({
       <MasterCatalogClient
         initialCanAccess={auth.canAccess}
         initialCanFullCatalog={auth.canFullCatalog}
+        initialCanEditPrices={auth.canEditPrices}
         stagingGuardrail={stagingGuardrail}
         initialAssets={initialAssets}
         initialStackLayers={initialStackLayers}

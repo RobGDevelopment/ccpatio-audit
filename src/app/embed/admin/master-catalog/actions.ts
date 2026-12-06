@@ -1772,6 +1772,14 @@ export async function createNewProduct(payload: {
   }
 }) {
   await requireInternalCatalogOperator(payload.embedToken);
+  if (
+    payload.origin === "third_party" ||
+    (payload.thirdPartyFields?.wholesaleCost != null &&
+      String(payload.thirdPartyFields.wholesaleCost).trim() !== "")
+  ) {
+    // Setting wholesale_cost is strictly Admin/SuperAdmin-only (P0-3)
+    await requireAdminPriceEditAccess(payload.embedToken);
+  }
   const db = getDb();
   
   // 1. Validate SKU
@@ -1800,6 +1808,13 @@ export async function createNewProduct(payload: {
     if (isNaN(cost) || cost < 0) {
       throw new Error("Invalid wholesale cost");
     }
+    // Setting wholesale_cost is strictly Admin/SuperAdmin-only (P0-3)
+    await requireAdminPriceEditAccess(payload.embedToken);
+  } else if (
+    payload.thirdPartyFields?.wholesaleCost != null &&
+    String(payload.thirdPartyFields.wholesaleCost).trim() !== ""
+  ) {
+    await requireAdminPriceEditAccess(payload.embedToken);
   }
 
   const sku = preview.sku;
@@ -1842,6 +1857,26 @@ export async function mintStorefrontProductAction(input: {
 }) {
   const session = await resolvePortalSession(input.embedToken);
   if (!session) return { ok: false as const, error: "Unauthorized embed session." };
+  const hasPriceInput = (input.variations ?? []).some((v) => {
+    const raw = (v as { aluminumMsrp?: number | string | null; msrp?: number | string | null });
+    return (
+      (raw.aluminumMsrp != null && String(raw.aluminumMsrp).trim() !== "") ||
+      (raw.msrp != null && String(raw.msrp).trim() !== "")
+    );
+  });
+  if (hasPriceInput) {
+    try {
+      await requireAdminPriceEditAccess(input.embedToken);
+    } catch (err: unknown) {
+      return {
+        ok: false as const,
+        error:
+          err instanceof AdminPriceGuardError
+            ? err.message
+            : "Forbidden: Only Hub Admin / SuperAdmin may set product pricing.",
+      };
+    }
+  }
   const { mintStorefrontProduct } = await import(
     "@/server/ecommerce/storefront-product-mint"
   );
@@ -1863,6 +1898,23 @@ export async function addFamilyVariantSkusAction(
 ) {
   const session = await resolvePortalSession(input.embedToken);
   if (!session) return { ok: false as const, error: "Unauthorized embed session." };
+  const rawPrice = (input as { aluminumMsrp?: number | string | null; msrp?: number | string | null });
+  if (
+    (rawPrice.aluminumMsrp != null && String(rawPrice.aluminumMsrp).trim() !== "") ||
+    (rawPrice.msrp != null && String(rawPrice.msrp).trim() !== "")
+  ) {
+    try {
+      await requireAdminPriceEditAccess(input.embedToken);
+    } catch (err: unknown) {
+      return {
+        ok: false as const,
+        error:
+          err instanceof AdminPriceGuardError
+            ? err.message
+            : "Forbidden: Only Hub Admin / SuperAdmin may set variant pricing.",
+      };
+    }
+  }
   const { addFamilyVariantSkus } = await import("@/server/ecommerce/family-variant-builder");
   const { resolvePortalActorLabel } = await import("@/server/ecommerce/portal-audit-log");
   const result = await addFamilyVariantSkus(input, {
@@ -3012,33 +3064,75 @@ async function buildHubParentForFamilyPush(input: {
   const hasHighResMedia = variationRows.some(
     (l) => Boolean(l.imageUrl) || Boolean(l.model3dGlbUrl),
   );
-  // Product subtitle / size line — Hub → Woo `_ccpatio_subheader_text`.
+  // Product subtitle, SEO, construction & warranty metadata — Hub → Woo (P0-4).
   // Prefer seed listing; fall back to first non-empty family sibling.
   const { normalizeOptionalSubheaderText } = await import(
     "@/server/ecommerce/portal-merchandising"
   );
-  const familySkus = variationRows.map((r) => r.globalSku);
-  const subheaderRows = await db
-    .select({
-      globalSku: ecommerce_listings.global_sku,
-      subheaderText: ecommerce_listings.subheader_text,
-    })
-    .from(ecommerce_listings)
-    .where(
-      familySkus.length === 1
-        ? eq(ecommerce_listings.global_sku, familySkus[0]!)
-        : inArray(ecommerce_listings.global_sku, familySkus),
-    );
-  const seedSubheader = normalizeOptionalSubheaderText(
-    subheaderRows.find(
-      (r) => r.globalSku.toUpperCase() === seed.globalSku.toUpperCase(),
-    )?.subheaderText,
+  const { formatWarrantySummary } = await import(
+    "@/server/ecommerce/three-way-catalog-truth"
   );
+  const familySkus = variationRows.map((r) => r.globalSku);
+  const [metaRows, warrantyRows] = await Promise.all([
+    db
+      .select({
+        globalSku: ecommerce_listings.global_sku,
+        subheaderText: ecommerce_listings.subheader_text,
+        constructionDetails: ecommerce_listings.construction_details,
+        seoTitle: ecommerce_listings.seo_title,
+        seoDescription: ecommerce_listings.seo_description,
+      })
+      .from(ecommerce_listings)
+      .where(
+        familySkus.length === 1
+          ? eq(ecommerce_listings.global_sku, familySkus[0]!)
+          : inArray(ecommerce_listings.global_sku, familySkus),
+      ),
+    db
+      .select({
+        globalSku: finished_goods_catalog.global_sku,
+        warrantyTermMonths: finished_goods_catalog.warranty_term_months,
+        warrantyCovers: finished_goods_catalog.warranty_covers,
+      })
+      .from(finished_goods_catalog)
+      .where(
+        familySkus.length === 1
+          ? eq(finished_goods_catalog.global_sku, familySkus[0]!)
+          : inArray(finished_goods_catalog.global_sku, familySkus),
+      ),
+  ]);
+  const seedMeta = metaRows.find(
+    (r) => r.globalSku.toUpperCase() === seed.globalSku.toUpperCase(),
+  );
+  const seedSubheader = normalizeOptionalSubheaderText(seedMeta?.subheaderText);
   const familySubheader =
     seedSubheader ??
     normalizeOptionalSubheaderText(
-      subheaderRows.map((r) => r.subheaderText).find((t) => Boolean(t?.trim())),
+      metaRows.map((r) => r.subheaderText).find((t) => Boolean(t?.trim())),
     );
+  const resolvedConstructionDetails =
+    seed.constructionDetails?.trim() ||
+    seedMeta?.constructionDetails?.trim() ||
+    metaRows.map((r) => r.constructionDetails).find((t) => Boolean(t?.trim()))?.trim() ||
+    null;
+  const resolvedSeoTitle =
+    seedMeta?.seoTitle?.trim() ||
+    metaRows.map((r) => r.seoTitle).find((t) => Boolean(t?.trim()))?.trim() ||
+    null;
+  const resolvedSeoDescription =
+    seedMeta?.seoDescription?.trim() ||
+    metaRows.map((r) => r.seoDescription).find((t) => Boolean(t?.trim()))?.trim() ||
+    null;
+  // In Hub schema, `seo_description` backs the product card blurb / Woo short_description
+  const resolvedShortDescription = resolvedSeoDescription;
+  const seedWarranty =
+    warrantyRows.find(
+      (r) => r.globalSku.toUpperCase() === seed.globalSku.toUpperCase(),
+    ) ?? warrantyRows[0];
+  const resolvedWarrantySummary = formatWarrantySummary(
+    seedWarranty?.warrantyTermMonths ?? null,
+    seedWarranty?.warrantyCovers ?? null,
+  );
   const familyTitle =
     card?.familyTitle ||
     storefrontDisplayTitle(seed.productName) ||
@@ -3132,8 +3226,13 @@ async function buildHubParentForFamilyPush(input: {
     productType: isVariable ? "variable" : "simple",
     surfaceProfile,
     name: familyTitle,
-    shortDescription: seed.marketingDescription,
-    description: seed.constructionDetails,
+    // P0-4: Correct copy mapping — description = marketingDescription, shortDescription = shortDescription
+    description: seed.marketingDescription ?? null,
+    shortDescription: resolvedShortDescription,
+    constructionDetails: resolvedConstructionDetails,
+    warrantySummary: resolvedWarrantySummary,
+    seoTitle: resolvedSeoTitle,
+    seoDescription: resolvedSeoDescription,
     // Always pass string ("" clears) so surgical push emits `_ccpatio_subheader_text`.
     subheaderText: familySubheader ?? "",
     status: standaloneSuppression.suppressed
@@ -3273,9 +3372,12 @@ export async function dryRunWooPushForSku(
     dryRun: true,
   });
   if (!built.ok) return built;
+  const hasCuratedCopy = Boolean(
+    built.parent.description?.trim() || built.parent.shortDescription?.trim(),
+  );
   const result = await pushParentToWoo(built.parent, {
     dryRun: true,
-    includeCopy: false,
+    includeCopy: hasCuratedCopy,
     overrideCategories: false,
   });
   return {
@@ -3302,9 +3404,12 @@ export async function pushSkuToWoo(
   });
   if (!built.ok) return built;
   try {
+    const hasCuratedCopy = Boolean(
+      built.parent.description?.trim() || built.parent.shortDescription?.trim(),
+    );
     const result = await pushParentToWoo(built.parent, {
       dryRun: false,
-      includeCopy: false,
+      includeCopy: hasCuratedCopy,
       overrideCategories: options?.preserveWebsiteCategories === false,
     });
     const updated = await writebackWooProductIds({
@@ -9479,6 +9584,25 @@ export async function saveStorefrontAddonAction(input: {
       .from(ecommerce_storefront_addons)
       .where(eq(ecommerce_storefront_addons.addon_sku, addonSku))
       .limit(1);
+
+    // Guard #4 (P0-3): Setting or changing storefront add-on price_delta is strictly Admin/SuperAdmin-only
+    const isCreatingWithPrice = !existing;
+    const isChangingPrice =
+      Boolean(existing) &&
+      hasPriceValueChanged(existing.price_delta, priceNum.toFixed(2));
+    if (isCreatingWithPrice || isChangingPrice) {
+      try {
+        await requireAdminPriceEditAccess(input.embedToken);
+      } catch (err: unknown) {
+        return {
+          ok: false,
+          error:
+            err instanceof AdminPriceGuardError
+              ? err.message
+              : "Forbidden: Only Hub Admin / SuperAdmin may set or modify add-on pricing.",
+        };
+      }
+    }
 
     const archetypes = [...new Set(input.applicableArchetypes.map((s) => s.trim().toLowerCase()).filter(Boolean))];
     const sortOrder =

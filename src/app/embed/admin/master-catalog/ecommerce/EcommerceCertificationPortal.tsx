@@ -2497,7 +2497,7 @@ export default function EcommerceCertificationPortal({
                 onSearchQueryChange={setOffWebsiteSearch}
                 onToast={onToast}
                 onTotalCountChange={(count) => setOffWebsiteCount(count)}
-                onStagedAndOpenEdit={(sku) => {
+                onStagedAndOpenEdit={(sku, stagedListing) => {
                   setShowOffWebsiteCatalog(false);
                   setLaunchPhaseScope("all_phases");
                   setSearch(sku);
@@ -2507,6 +2507,27 @@ export default function EcommerceCertificationPortal({
                   );
                   if (existing) {
                     onOpenProductEdit(existing, "general");
+                  } else if (stagedListing) {
+                    onOpenProductEdit(
+                      {
+                        id: stagedListing.id,
+                        globalSku: stagedListing.globalSku,
+                        wooSku: stagedListing.wooSku,
+                        productName: stagedListing.productName,
+                        storefrontDisplayTitle: stagedListing.storefrontDisplayTitle,
+                        aluminumMsrp: stagedListing.aluminumMsrp,
+                        aluminumMsrpValue: stagedListing.aluminumMsrpValue,
+                        marketingDescription: stagedListing.marketingDescription,
+                        imageUrl: stagedListing.imageUrl,
+                        model3dPosterUrl: stagedListing.model3dPosterUrl,
+                        hubLength: stagedListing.hubLength,
+                        hubDepth: stagedListing.hubDepth,
+                        hubHeight: stagedListing.hubHeight,
+                        hubWeight: stagedListing.hubWeight,
+                        launchPhase: "later",
+                      } as unknown as Phase1Listing,
+                      "general",
+                    );
                   }
                 }}
               />

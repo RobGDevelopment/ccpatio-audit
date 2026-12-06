@@ -237,6 +237,14 @@ export type HubParentInput = {
   name: string;
   shortDescription?: string | null;
   description?: string | null;
+  /** Materials & Care (`ecommerce_listings.construction_details` -> `_ccpatio_materials_care`). */
+  constructionDetails?: string | null;
+  /** Formatted warranty summary (`finished_goods_catalog.warranty_*` -> `_ccpatio_warranty`). */
+  warrantySummary?: string | null;
+  /** Curated SEO title (`ecommerce_listings.seo_title` -> `_yoast_wpseo_title` + `rank_math_title` + `_ccpatio_seo_title`). */
+  seoTitle?: string | null;
+  /** Curated SEO meta description (`ecommerce_listings.seo_description` -> `_yoast_wpseo_metadesc` + `rank_math_description` + `_ccpatio_seo_description`). */
+  seoDescription?: string | null;
   /**
    * Optional under-title subtitle / size line on the website product page.
    * Synced to Woo meta `_ccpatio_subheader_text` (Hub → Woo).
@@ -649,6 +657,37 @@ export function buildSurgicalWooPayload(
       key: "_ccpatio_subheader_text",
       value: parent.subheaderText.trim(),
     });
+  }
+  // P0-4: Transmit Materials & Care, Warranty & SEO metadata whenever non-empty.
+  const materialsCare =
+    typeof parent.constructionDetails === "string"
+      ? parent.constructionDetails.trim()
+      : "";
+  if (materialsCare) {
+    meta_data.push({ key: "_ccpatio_materials_care", value: materialsCare });
+  }
+  const warrantySummary =
+    typeof parent.warrantySummary === "string"
+      ? parent.warrantySummary.trim()
+      : "";
+  if (warrantySummary) {
+    meta_data.push({ key: "_ccpatio_warranty", value: warrantySummary });
+  }
+  const seoTitle =
+    typeof parent.seoTitle === "string" ? parent.seoTitle.trim() : "";
+  if (seoTitle) {
+    meta_data.push({ key: "_yoast_wpseo_title", value: seoTitle });
+    meta_data.push({ key: "rank_math_title", value: seoTitle });
+    meta_data.push({ key: "_ccpatio_seo_title", value: seoTitle });
+  }
+  const seoDesc =
+    typeof parent.seoDescription === "string"
+      ? parent.seoDescription.trim()
+      : "";
+  if (seoDesc) {
+    meta_data.push({ key: "_yoast_wpseo_metadesc", value: seoDesc });
+    meta_data.push({ key: "rank_math_description", value: seoDesc });
+    meta_data.push({ key: "_ccpatio_seo_description", value: seoDesc });
   }
 
   for (const key of ACF_ADDON_PRICE_KEYS) {

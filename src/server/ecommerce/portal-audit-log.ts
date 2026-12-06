@@ -316,6 +316,10 @@ async function restoreListings(before: Record<string, unknown>): Promise<void> {
       "steel_msrp",
       "storefront_display_title",
       "marketing_description",
+      "construction_details",
+      "seo_title",
+      "seo_description",
+      "subheader_text",
       "model_3d_glb_url",
       "model_3d_usdz_url",
       "model_3d_poster_url",
@@ -396,6 +400,8 @@ async function restoreFinishedGoods(before: Record<string, unknown>): Promise<vo
       "net_weight_lbs",
       "image_url",
       "description",
+      "warranty_term_months",
+      "warranty_covers",
     ]) {
       if (key in row) patch[key] = row[key];
     }
@@ -671,12 +677,18 @@ export async function undoPortalAuditEntry(
     !Array.isArray(before.ecommerce_listings)
   ) {
     const listingKeys = [
+      "storefront_display_title",
       "marketing_description",
+      "construction_details",
+      "seo_title",
+      "seo_description",
+      "subheader_text",
       "gallery_image_urls",
       "slug",
       "product_url",
       "model_3d_glb_url",
       "model_3d_usdz_url",
+      "model_3d_poster_url",
       "aluminum_msrp",
       "assigned_addons",
       "launch_phase",
@@ -692,12 +704,19 @@ export async function undoPortalAuditEntry(
         },
       ];
     }
-    if ("image_url" in before || "description" in before) {
+    const fgKeys = [
+      "image_url",
+      "description",
+      "warranty_term_months",
+      "warranty_covers",
+    ] as const;
+    if (fgKeys.some((k) => k in before)) {
       normalized.finished_goods = [
         {
           global_sku: entry.entity_sku,
-          ...( "image_url" in before ? { image_url: before.image_url } : {}),
-          ...( "description" in before ? { description: before.description } : {}),
+          ...Object.fromEntries(
+            fgKeys.filter((k) => k in before).map((k) => [k, before[k]]),
+          ),
         },
       ];
     }

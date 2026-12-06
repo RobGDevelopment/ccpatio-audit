@@ -512,10 +512,13 @@ async function main() {
     const refreshed = await sql`
       SELECT
         el.global_sku, el.storefront_display_title, el.subheader_text,
-        el.marketing_description, el.seo_title, el.seo_description,
+        el.marketing_description, el.construction_details,
+        el.seo_title, el.seo_description,
+        fg.warranty_term_months, fg.warranty_covers,
         sm.woo_product_id
       FROM ecommerce_listings el
       INNER JOIN sku_mappings sm ON sm.global_sku = el.global_sku
+      LEFT JOIN finished_goods_catalog fg ON fg.global_sku = el.global_sku
       WHERE el.archived_at IS NULL
         AND el.global_sku = ANY(${updatedSkus})
         AND sm.woo_product_id IS NOT NULL
@@ -526,13 +529,53 @@ async function main() {
       const wooId = Number(row.woo_product_id);
       if (!Number.isFinite(wooId) || wooId <= 0) continue;
       // Surgical payload: omits categories & _wapf_fieldgroup so Website Categories and WAPF stay 100% protected!
+      const metaData: Array<{ key: string; value: string }> = [
+        {
+          key: "_ccpatio_subheader_text",
+          value: typeof row.subheader_text === "string" ? row.subheader_text.trim() : "",
+        },
+      ];
+      const materialsCare =
+        typeof row.construction_details === "string"
+          ? row.construction_details.trim()
+          : "";
+      if (materialsCare) {
+        metaData.push({ key: "_ccpatio_materials_care", value: materialsCare });
+      }
+      const warrantyMonths =
+        row.warranty_term_months != null ? Number(row.warranty_term_months) : null;
+      const warrantyCovers =
+        typeof row.warranty_covers === "string" ? row.warranty_covers.trim() : "";
+      if (warrantyCovers || (warrantyMonths != null && warrantyMonths > 0)) {
+        const years =
+          warrantyMonths && warrantyMonths % 12 === 0
+            ? `${warrantyMonths / 12}-Year`
+            : warrantyMonths
+              ? `${warrantyMonths}-Month`
+              : "";
+        const warrantyText =
+          warrantyCovers ||
+          (years ? `${years} Warranty` : "");
+        if (warrantyText) {
+          metaData.push({ key: "_ccpatio_warranty", value: warrantyText });
+        }
+      }
+      const seoTitle =
+        typeof row.seo_title === "string" ? row.seo_title.trim() : "";
+      if (seoTitle) {
+        metaData.push({ key: "_yoast_wpseo_title", value: seoTitle });
+        metaData.push({ key: "rank_math_title", value: seoTitle });
+        metaData.push({ key: "_ccpatio_seo_title", value: seoTitle });
+      }
+      const seoDesc =
+        typeof row.seo_description === "string" ? row.seo_description.trim() : "";
+      if (seoDesc) {
+        metaData.push({ key: "_yoast_wpseo_metadesc", value: seoDesc });
+        metaData.push({ key: "rank_math_description", value: seoDesc });
+        metaData.push({ key: "_ccpatio_seo_description", value: seoDesc });
+      }
       const body: Record<string, unknown> = {
-        meta_data: [
-          {
-            key: "_ccpatio_subheader_text",
-            value: typeof row.subheader_text === "string" ? row.subheader_text.trim() : "",
-          },
-        ],
+        meta_data: metaData,
       };
       if (row.storefront_display_title) {
         body.name = cleanVariableParentTitle(String(row.storefront_display_title));

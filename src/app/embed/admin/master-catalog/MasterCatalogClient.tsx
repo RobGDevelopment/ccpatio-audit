@@ -245,6 +245,7 @@ function StatusPill({
 export type MasterCatalogClientProps = {
   initialCanAccess?: boolean;
   initialCanFullCatalog?: boolean;
+  initialCanEditPrices?: boolean;
   initialPortalTab?:
     | "products"
     | "finishes"
@@ -284,6 +285,7 @@ export default function MasterCatalogClient(props: MasterCatalogClientProps) {
 function MasterCatalogAdminInner({
   initialCanAccess = true,
   initialCanFullCatalog = false,
+  initialCanEditPrices = false,
   initialPortalTab = "products",
   isPartnerLinkSession = false,
   partnerToken = null,
@@ -958,6 +960,7 @@ function MasterCatalogAdminInner({
           initialListing={portalEditListing}
           allListings={phase1Listings}
           focusSection={portalDrawerFocus}
+          canEditPrices={initialCanEditPrices}
           onClose={() => {
             setPortalEditListing(null);
             setPortalDrawerFocus(undefined);

@@ -379,7 +379,10 @@ const PRESERVED_UPPER_TOKENS = new Set([
 function smartTitleCaseTitle(raw: string): string {
   const letters = raw.replace(/[^A-Za-z]/g, "");
   const isAllCaps = letters.length >= 3 && letters === letters.toUpperCase();
-  if (!isAllCaps) return raw;
+  if (!isAllCaps) {
+    // Still fix lowercase words immediately after opening parentheses, e.g. "(bar Height)" -> "(Bar Height)"
+    return raw.replace(/\(([a-z])/g, (_m, ch: string) => `(${ch.toUpperCase()}`);
+  }
   return raw
     .split(/\s+/)
     .filter(Boolean)
@@ -389,9 +392,12 @@ function smartTitleCaseTitle(raw: string): string {
       if (/^\d/.test(w)) return w;
       return w
         .split("-")
-        .map((seg) =>
-          seg ? seg.charAt(0).toUpperCase() + seg.slice(1).toLowerCase() : seg,
-        )
+        .map((seg) => {
+          if (!seg) return seg;
+          const m = seg.match(/^([^A-Za-z]*)([A-Za-z])(.*)$/);
+          if (!m) return seg.toLowerCase();
+          return `${m[1]}${m[2].toUpperCase()}${m[3].toLowerCase()}`;
+        })
         .join("-");
     })
     .join(" ");
@@ -449,8 +455,14 @@ export function generateCleanFriendlyProductName(
     });
 
     work = work.replace(
-      /\b\d+(?:\.\d+)?\s*(?:"|''|in\.?)?\s*[xX×]\s*\d+(?:\.\d+)?\s*(?:"|''|in\.?)?(?:\s*[xX×]\s*\d+(?:\.\d+)?\s*(?:"|''|in\.?)?)?(?:\s*(?:SH|BH|AH|W|D|H))?(?=$|\s|[,.;:)\]-])/gi,
-      (m) => {
+      /\b(\d+(?:\.\d+)?)\s*("|''|in\.?)?\s*[xX×]\s*(\d+(?:\.\d+)?)\s*("|''|in\.?)?(?:\s*[xX×]\s*(\d+(?:\.\d+)?)\s*("|''|in\.?)?)?(?:\s*(SH|BH|AH|W|D|H))?(?=$|\s|[,.;:)\]-])/gi,
+      (m, n1: string, u1: string | undefined, n2: string, u2: string | undefined, n3: string | undefined, u3: string | undefined, suffix: string | undefined) => {
+        const hasUnit = Boolean(u1 || u2 || u3 || suffix);
+        const maxNum = Math.max(Number(n1), Number(n2), n3 ? Number(n3) : 0);
+        // Preserve compact model/canopy ratios like `2×2` or `3×3` on umbrellas (`Marina 2×2 Umbrella No Base`)
+        if (!hasUnit && !n3 && maxNum < 10) {
+          return m;
+        }
         strippedTokens.push(m.trim());
         return " ";
       },
@@ -576,6 +588,241 @@ export function isThirdPartyBrandProduct(input: {
   return { isThirdParty: false, reason: "CC Patio Phoenix manufactured" };
 }
 
+// ── Archetype Material, Warranty & Orientation Guards ────────────────────────
+
+export type ProductMaterialArchetype = {
+  isNoCushionHardscape: boolean;
+  isTableOrFireTable: boolean;
+  isUmbrella: boolean;
+  isFireOrHeater: boolean;
+  hasStoneOrDektonTop: boolean;
+  isUpholsteredSeating: boolean;
+};
+
+export function classifyProductMaterialArchetype(input: {
+  globalSku?: string | null;
+  productName?: string | null;
+  drawingSection?: string | null;
+  surfaceProfile?: string | null;
+  productArchetype?: string | null;
+}): ProductMaterialArchetype {
+  const sku = String(input.globalSku ?? "").trim().toUpperCase();
+  const name = String(input.productName ?? "").trim().toLowerCase();
+  const section = String(input.drawingSection ?? "").trim().toLowerCase();
+  const surface = String(input.surfaceProfile ?? "").trim().toLowerCase();
+  const arch = String(input.productArchetype ?? "").trim().toLowerCase();
+  const text = `${name} ${section} ${arch}`;
+
+  const isUmbrella =
+    /-UMB(?:-|$)/.test(sku) ||
+    arch === "umbrella" ||
+    /\b(?:umbrella|canopy)\b/i.test(text);
+
+  const isFireOrHeater =
+    /-(?:FIR|FTB|HTR|KIN)(?:-|$)/.test(sku) ||
+    arch === "fire_table" ||
+    arch === "heater_lamp" ||
+    /\b(?:fire\s*pit|fire\s*table|firepit|heater|kindle|infratech|bromic|lamp)\b/i.test(text);
+
+  const isTableOrFireTable =
+    /-(?:TAB|TBL|FTB)(?:-|$)/.test(sku) ||
+    arch === "table" ||
+    arch === "fire_table" ||
+    /\b(?:dining\s+table|bar\s+table|coffee\s+table|side\s+table|end\s+table|console\s+table|cocktail\s+table|bistro\s+table|counter\s+table|pub\s+table|fly\s+table|fire\s+table|table)\b/i.test(
+      `${name} ${arch}`,
+    );
+
+  const isAccessoryHardscape =
+    /-(?:PLN|COV)(?:-|$)/.test(sku) ||
+    /\b(?:planter|umbrella\s+base|base\s+only|riser\s+set|protective\s+cover)\b/i.test(name);
+
+  const isNoCushionHardscape =
+    isTableOrFireTable || isFireOrHeater || isUmbrella || isAccessoryHardscape;
+
+  const hasStoneOrDektonTop =
+    /dekton|stone|tabletop|table\s+top/i.test(surface) ||
+    /\b(?:dekton|porcelain\s+top|stone\s+top|tabletop)\b/i.test(name) ||
+    (isTableOrFireTable && !isUmbrella);
+
+  const isUpholsteredSeating = !isNoCushionHardscape;
+
+  return {
+    isNoCushionHardscape,
+    isTableOrFireTable,
+    isUmbrella,
+    isFireOrHeater,
+    hasStoneOrDektonTop,
+    isUpholsteredSeating,
+  };
+}
+
+export function buildArchetypeSafeMaterialsAndCare(input: {
+  isThirdParty?: boolean;
+  globalSku?: string | null;
+  productName?: string | null;
+  drawingSection?: string | null;
+  surfaceProfile?: string | null;
+  productArchetype?: string | null;
+}): string {
+  if (input.isThirdParty) {
+    return "Commercial-grade outdoor construction curated by CC Patio for year-round exterior durability. Clean periodically with mild soap and fresh water; avoid harsh or abrasive cleaners.";
+  }
+  const arch = classifyProductMaterialArchetype(input);
+  if (arch.isUmbrella) {
+    return "Marine-grade powder-coated aluminum pole and outdoor shade architecture engineered for desert, coastal, and humid climates. Rinse the frame with mild soap and fresh water and allow the shade top to dry completely before closing or storing.";
+  }
+  if (arch.isFireOrHeater) {
+    return "Handcrafted in Phoenix from marine-grade powder-coated aluminum engineered for year-round desert, coastal, and humid outdoor living. Wipe exterior powder-coated aluminum surfaces with mild soap and fresh water and inspect burner and hardware seasonally.";
+  }
+  if (arch.isTableOrFireTable) {
+    return "Handcrafted in Phoenix from marine-grade powder-coated aluminum engineered for year-round desert, coastal, and humid outdoor living, finished for lasting tabletop performance. Clean aluminum frames and tabletop surfaces with mild soap and fresh water; avoid harsh or abrasive cleaners.";
+  }
+  if (arch.isNoCushionHardscape) {
+    return "Handcrafted in Phoenix from marine-grade powder-coated aluminum engineered for year-round desert, coastal, and humid outdoor living. Rinse frames with mild soap and fresh water and dry with a soft cloth.";
+  }
+  return "Handcrafted in Phoenix from marine-grade powder-coated aluminum engineered for year-round desert, coastal, and humid outdoor living. Rinse frames with mild soap and fresh water; clean Sunbrella cushions with warm water and gentle soap.";
+}
+
+export function buildArchetypeSafeDescription(input: {
+  cleanTitle: string;
+  collectionLabel?: string | null;
+  isThirdParty?: boolean;
+  globalSku?: string | null;
+  productName?: string | null;
+  drawingSection?: string | null;
+  surfaceProfile?: string | null;
+  productArchetype?: string | null;
+}): string {
+  const title = input.cleanTitle || "CC Patio Piece";
+  if (input.isThirdParty) {
+    return `Curated by CC Patio, the ${title} brings dependable outdoor performance and refined style to residential patios and commercial hospitality spaces.`;
+  }
+  const arch = classifyProductMaterialArchetype(input);
+  if (arch.isTableOrFireTable) {
+    return `Handcrafted in Phoenix by CC Patio, the ${title} features a hand-welded marine-grade powder-coated aluminum frame engineered for outdoor dining, entertaining, and all-weather durability.`;
+  }
+  if (arch.isUmbrella || arch.isFireOrHeater || arch.isNoCushionHardscape) {
+    return `Engineered for refined outdoor living, the ${title} delivers architectural marine-grade powder-coated aluminum construction and dependable all-weather performance for residential patios and hospitality spaces.`;
+  }
+  return `Handcrafted in Phoenix by CC Patio, the ${title} features a marine-grade powder-coated aluminum frame paired with custom Sunbrella outdoor cushions designed for year-round comfort.`;
+}
+
+const NO_CUSHION_FORBIDDEN_RE =
+  /\b(?:sunbrella|ultraleather|cushions?|reticulated\s+foam)\b/i;
+
+export function sanitizeGeneratedCopyForArchetype(
+  text: string,
+  input: {
+    field: "marketing_description" | "construction_details" | "warranty_covers";
+    cleanTitle?: string;
+    isThirdParty?: boolean;
+    globalSku?: string | null;
+    productName?: string | null;
+    drawingSection?: string | null;
+    surfaceProfile?: string | null;
+    productArchetype?: string | null;
+  },
+): string {
+  const clean = scrubPolicyCopy(text).cleaned;
+  const arch = classifyProductMaterialArchetype(input);
+  if (arch.isNoCushionHardscape && NO_CUSHION_FORBIDDEN_RE.test(clean)) {
+    if (input.field === "construction_details") {
+      return buildArchetypeSafeMaterialsAndCare(input);
+    }
+    if (input.field === "marketing_description") {
+      return buildArchetypeSafeDescription({
+        ...input,
+        cleanTitle: input.cleanTitle || input.productName || "CC Patio Piece",
+      });
+    }
+    return clean
+      .replace(/,?\s*quick[- ]dry\s+outdoor\s+cushions?/gi, "")
+      .replace(/,?\s*(?:and\s+)?(?:Sunbrella|Ultraleather)(?:\s+or\s+(?:Sunbrella|Ultraleather))?(?:\s+(?:fabrics?|upholstery|cushions?))?/gi, "")
+      .replace(/,?\s*reticulated\s+foam/gi, "")
+      .replace(/\s{2,}/g, " ")
+      .replace(/\s+([,.;:!?])/g, "$1")
+      .trim();
+  }
+  if (!arch.hasStoneOrDektonTop && /\bdekton\b/i.test(clean)) {
+    if (input.field === "warranty_covers") {
+      return clean
+        .replace(/\s*(?:and|,)\s*Dekton\s+surfaces/gi, "")
+        .replace(/;\s*manufacturer\s+warranty\s+applies\s+to\s+Dekton[^.)]*/gi, "")
+        .replace(/\bDekton\s+surfaces\b/gi, "outdoor surfaces")
+        .replace(/\bDekton\b/gi, "outdoor")
+        .replace(/\s{2,}/g, " ")
+        .replace(/\s+([,.;:!?])/g, "$1")
+        .trim();
+    }
+    if (input.field === "construction_details") {
+      return clean
+        .replace(/\s*(?:and|,|with)\s*(?:premium\s+)?Dekton(?:\s+(?:stone|surfaces?|tabletops?))?/gi, "")
+        .replace(/\s{2,}/g, " ")
+        .replace(/\s+([,.;:!?])/g, "$1")
+        .trim();
+    }
+  }
+  return clean;
+}
+
+/** Detect embedded WxD size in a display title that contradicts the canonical SKU (e.g. `36" X 36"` on `...-42X42`). */
+export function detectSkuTitleSizeMismatch(
+  globalSku: string,
+  title: string | null | undefined,
+): { mismatched: boolean; skuSize: string | null; titleSize: string | null } {
+  const rawTitle = decodeHtmlEntities(title ?? "").trim();
+  if (!rawTitle) return { mismatched: false, skuSize: null, titleSize: null };
+  const skuMatch = globalSku.toUpperCase().match(/-(\d{2,3})X(\d{2,3})(?:-|$)/);
+  const titleMatch = rawTitle.match(/\b(\d{2,3})(?:\.\d+)?\s*(?:"|''|in\.?)?\s*[xX×]\s*(\d{2,3})(?:\.\d+)?\s*(?:"|''|in\.?)?/);
+  if (!titleMatch) return { mismatched: false, skuSize: skuMatch ? `${skuMatch[1]}x${skuMatch[2]}` : null, titleSize: null };
+  const titleSize = `${titleMatch[1]}x${titleMatch[2]}`;
+  if (!skuMatch) return { mismatched: false, skuSize: null, titleSize };
+  const skuSize = `${skuMatch[1]}x${skuMatch[2]}`;
+  const skuSwapped = `${skuMatch[2]}x${skuMatch[1]}`;
+  return {
+    mismatched: titleSize !== skuSize && titleSize !== skuSwapped,
+    skuSize,
+    titleSize,
+  };
+}
+
+/** Validate and repair `-LS` (Left-Side) vs `-RS` (Right-Side) orientation copy consistency. */
+export function fixOrientationCopyForSku(
+  globalSku: string,
+  text: string | null | undefined,
+): { changed: boolean; fixed: string; expectedFacing: "left" | "right" | null } {
+  const raw = String(text ?? "");
+  const sku = globalSku.trim().toUpperCase();
+  const isLs = /(?:^|-)LS(?:-|$)/.test(sku);
+  const isRs = /(?:^|-)RS(?:-|$)/.test(sku);
+  if ((!isLs && !isRs) || (isLs && isRs) || !raw.trim()) {
+    return { changed: false, fixed: raw, expectedFacing: null };
+  }
+  // Ignore copy explicitly describing BOTH orientations ("left or right-side facing")
+  if (/\bleft[- ]?(?:side\s+)?(?:or|and|\/)\s*right[- ]?(?:side|facing|hand)\b/i.test(raw)) {
+    return { changed: false, fixed: raw, expectedFacing: isLs ? "left" : "right" };
+  }
+  if (/\bright[- ]?(?:side\s+)?(?:or|and|\/)\s*left[- ]?(?:side|facing|hand)\b/i.test(raw)) {
+    return { changed: false, fixed: raw, expectedFacing: isLs ? "left" : "right" };
+  }
+
+  let fixed = raw;
+  if (isLs) {
+    fixed = fixed
+      .replace(/\bright[- ]side\s+facing\b/gi, (m) => (m[0] === "R" ? "Left-side facing" : "left-side facing"))
+      .replace(/\bright[- ]facing\b/gi, (m) => (m[0] === "R" ? "Left-facing" : "left-facing"))
+      .replace(/\bright[- ]hand\s+facing\b/gi, (m) => (m[0] === "R" ? "Left-hand facing" : "left-hand facing"))
+      .replace(/\(\s*right[- ]side\s*\)/gi, "(Left-Side)");
+    return { changed: fixed !== raw, fixed, expectedFacing: "left" };
+  }
+  fixed = fixed
+    .replace(/\bleft[- ]side\s+facing\b/gi, (m) => (m[0] === "L" ? "Right-side facing" : "right-side facing"))
+    .replace(/\bleft[- ]facing\b/gi, (m) => (m[0] === "L" ? "Right-facing" : "right-facing"))
+    .replace(/\bleft[- ]hand\s+facing\b/gi, (m) => (m[0] === "L" ? "Right-hand facing" : "right-hand facing"))
+    .replace(/\(\s*left[- ]side\s*\)/gi, "(Right-Side)");
+  return { changed: fixed !== raw, fixed, expectedFacing: "right" };
+}
+
 export function resolveWarrantyDefaults(input: {
   globalSku?: string | null;
   productOrigin?: string | null;
@@ -583,6 +830,9 @@ export function resolveWarrantyDefaults(input: {
   hasThirdPartySource?: boolean;
   productName?: string | null;
   collectionLabel?: string | null;
+  drawingSection?: string | null;
+  surfaceProfile?: string | null;
+  productArchetype?: string | null;
 }): WarrantyResolution {
   const check = isThirdPartyBrandProduct(input);
   if (check.isThirdParty) {
@@ -595,13 +845,16 @@ export function resolveWarrantyDefaults(input: {
         "1-Year Manufacturer Warranty backed by the original brand; coverage details vary by manufacturer and component.",
     };
   }
+  const arch = classifyProductMaterialArchetype(input);
+  const warrantyCovers = arch.hasStoneOrDektonTop
+    ? "5-Year CC Patio Structural Warranty on marine-grade powder-coated aluminum frames against structural weld and manufacturing defects; manufacturer warranty applies to Dekton tabletop surfaces."
+    : "5-Year CC Patio Structural Warranty on marine-grade powder-coated aluminum frames against structural weld and manufacturing defects.";
   return {
     isThirdParty: false,
     brandReason: check.reason,
     warrantyTermMonths: 60,
     warrantyLabel: "5-Year CC Patio Structural Warranty",
-    warrantyCovers:
-      "5-Year CC Patio Structural Warranty on marine-grade powder-coated aluminum frames against structural weld and manufacturing defects.",
+    warrantyCovers,
   };
 }
 
@@ -677,6 +930,9 @@ export function generateCleanSeoMetadata(input: {
   marketingDescription?: string | null;
   isThirdParty?: boolean;
   existingSlug?: string | null;
+  globalSku?: string | null;
+  surfaceProfile?: string | null;
+  productArchetype?: string | null;
 }): GeneratedSeo {
   const cleanedName = generateCleanFriendlyProductName(input.cleanTitle);
   const title = cleanedName.cleanTitle || "Luxury Outdoor Piece";
@@ -710,14 +966,27 @@ export function generateCleanSeoMetadata(input: {
     .slice(0, 60)
     .trim();
 
+  const arch = classifyProductMaterialArchetype({
+    globalSku: input.globalSku,
+    productName: title,
+    drawingSection: input.drawingSection,
+    surfaceProfile: input.surfaceProfile,
+    productArchetype: input.productArchetype,
+  });
   const scrubbedBody = deduplicateRepeatedPhrases(
     scrubPolicyCopy(stripHtmlToPlainText(input.marketingDescription ?? "")).cleaned,
   );
+  const bodySafe =
+    arch.isNoCushionHardscape && NO_CUSHION_FORBIDDEN_RE.test(scrubbedBody)
+      ? ""
+      : scrubbedBody;
   const fallbackDesc = input.isThirdParty
     ? `Shop the ${baseTitle} curated by CC Patio. Commercial-grade outdoor design built for lasting patio comfort and style in Phoenix and nationwide.`
-    : `Shop the ${baseTitle} handcrafted in Phoenix by CC Patio. Marine-grade powder-coated aluminum frame with custom Sunbrella cushions built to last.`;
+    : arch.isNoCushionHardscape
+      ? `Shop the ${baseTitle} handcrafted in Phoenix by CC Patio. Marine-grade powder-coated aluminum design engineered for lasting outdoor style and durability.`
+      : `Shop the ${baseTitle} handcrafted in Phoenix by CC Patio. Marine-grade powder-coated aluminum frame with custom Sunbrella cushions built to last.`;
 
-  let seoDescription = scrubbedBody.length >= 115 ? scrubbedBody : fallbackDesc;
+  let seoDescription = bodySafe.length >= 115 ? bodySafe : fallbackDesc;
   if (seoDescription.length > 155) {
     const cut = seoDescription.slice(0, 152);
     const lastSpace = cut.lastIndexOf(" ");
@@ -1080,19 +1349,26 @@ export type PlainReadinessPill =
   | "Ready for Website"
   | "Needs Box Size"
   | "Needs Katana Link"
-  | "Needs Admin Price";
+  | "Needs Admin Price"
+  | "Needs Factory Cost"
+  | "Needs Margin Review";
 
 export function plainEnglishReadinessPills(input: {
   hasKatanaLink: boolean;
   hasBoxSize: boolean;
   hasAdminPrice: boolean;
+  hasFactoryCost?: boolean;
   hasPositiveMargin?: boolean;
 }): { ready: boolean; pills: PlainReadinessPill[] } {
   const pills: PlainReadinessPill[] = [];
   if (!input.hasBoxSize) pills.push("Needs Box Size");
   if (!input.hasKatanaLink) pills.push("Needs Katana Link");
-  if (!input.hasAdminPrice || input.hasPositiveMargin === false) {
+  if (!input.hasAdminPrice) {
     pills.push("Needs Admin Price");
+  } else if (input.hasFactoryCost === false) {
+    pills.push("Needs Factory Cost");
+  } else if (input.hasPositiveMargin === false) {
+    pills.push("Needs Margin Review");
   }
   if (pills.length === 0) {
     return { ready: true, pills: ["Ready for Website"] };

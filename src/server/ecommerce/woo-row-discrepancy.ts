@@ -13,6 +13,7 @@ import {
   third_party_sources,
 } from "@/server/db/schema";
 import {
+  buildArchetypeSafeMaterialsAndCare,
   evaluateIntelligentPreFill,
   formatWarrantySummary,
   generateCleanFriendlyProductName,
@@ -649,21 +650,29 @@ export function computeWooHubRowDiffs(input: {
     hasThirdPartySource: Boolean(hub.thirdPartyBrand),
     productName: friendlyNameResult.cleanTitle || hub.productName,
     collectionLabel: hub.collectionLabel,
+    drawingSection: hub.drawingSection,
+    surfaceProfile: hubSurfaceProfile,
   });
   const seoDefaults = !friendlyNameResult.needsFriendlyName
     ? generateCleanSeoMetadata({
         cleanTitle: friendlyNameResult.cleanTitle,
+        globalSku: hub.globalSku,
         collectionLabel: hub.collectionLabel,
         drawingSection: hub.drawingSection,
+        surfaceProfile: hubSurfaceProfile,
         marketingDescription:
           hubMarketingDisplay || live?.description || (woo?.description ? stripHtml(woo.description) : null),
         isThirdParty: warrantyDefaults.isThirdParty,
         existingSlug: hub.slug,
       })
     : null;
-  const defaultMaterialsCare = warrantyDefaults.isThirdParty
-    ? "Commercial-grade outdoor construction curated by CC Patio for year-round exterior durability. Clean periodically with mild soap and fresh water; avoid harsh or abrasive cleaners."
-    : "Handcrafted in Phoenix from marine-grade powder-coated aluminum engineered for year-round desert, coastal, and humid outdoor living. Rinse frames with mild soap and fresh water; clean Sunbrella cushions with warm water and gentle soap.";
+  const defaultMaterialsCare = buildArchetypeSafeMaterialsAndCare({
+    isThirdParty: warrantyDefaults.isThirdParty,
+    globalSku: hub.globalSku,
+    productName: friendlyNameResult.cleanTitle || hub.productName,
+    drawingSection: hub.drawingSection,
+    surfaceProfile: hubSurfaceProfile,
+  });
   const hubWarrantyDisplay = formatWarrantySummary(
     hub.warrantyTermMonths,
     hub.warrantyCovers,

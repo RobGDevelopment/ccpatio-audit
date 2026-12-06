@@ -26,6 +26,11 @@ import {
   parseCategoryAttributes,
   setAttributePath,
 } from "@/server/pim/attributes";
+import {
+  AdminPriceGuardError,
+  hasPriceValueChanged,
+  requireAdminPriceEditAccess,
+} from "@/server/ecommerce/admin-price-guard";
 import { getDb } from "@/server/db/client";
 import {
   product_bom,
@@ -495,6 +500,7 @@ async function assertCanCreateRawMaterial(sku: string): Promise<string | null> {
 async function upsertMappingAndCatalog(
   input: RawMaterialInput,
   existingVersion?: number,
+  existingCostPerUnit?: string | null,
 ): Promise<RawMaterialRow> {
   const db = getDb();
   const sku = input.sku.trim().toUpperCase();
@@ -503,6 +509,15 @@ async function upsertMappingAndCatalog(
   const uom = input.unitOfMeasure.trim().toLowerCase();
   const cost = parseCost(input.costPerUnit);
   const now = new Date();
+
+  // Guard #7 (P0-3): Mutating sku_mappings.base_cost / raw_materials_catalog.cost_per_unit is Admin/SuperAdmin-only
+  const isCreatingWithCost = existingVersion === undefined && cost != null;
+  const isChangingCost =
+    existingVersion !== undefined &&
+    hasPriceValueChanged(existingCostPerUnit ?? null, cost);
+  if (isCreatingWithCost || isChangingCost) {
+    await requireAdminPriceEditAccess();
+  }
 
   let parsedAttributes: Record<string, unknown> = {};
   if (input.attributes) {
@@ -631,12 +646,20 @@ export async function updateRawMaterial(
 
   try {
     const existing = await fetchRawMaterialBySku(needle);
-    const material = await upsertMappingAndCatalog(input, existing?.version);
+    const material = await upsertMappingAndCatalog(
+      input,
+      existing?.version,
+      existing?.costPerUnit ?? null,
+    );
     revalidatePimPaths();
     return { ok: true, material };
   } catch (error: unknown) {
     const message =
-      error instanceof Error ? error.message : "Failed to update raw material";
+      error instanceof AdminPriceGuardError
+        ? error.message
+        : error instanceof Error
+          ? error.message
+          : "Failed to update raw material";
     return { ok: false, error: message };
   }
 }

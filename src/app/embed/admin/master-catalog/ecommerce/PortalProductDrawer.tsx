@@ -141,6 +141,8 @@ type Props = {
   /** Full catalog roster for picking included pieces in the Sectional Set Builder. */
   allListings?: SectionalBuilderListingOption[];
   storefrontAddons?: StorefrontAddonView[];
+  /** True only for authenticated Hub Admin / SuperAdmin (P2-1). */
+  canEditPrices?: boolean;
 };
 
 const PILL_READY =
@@ -316,6 +318,7 @@ export default function PortalProductDrawer({
   initialListing,
   allListings,
   storefrontAddons,
+  canEditPrices = false,
 }: Props) {
   const { embedFetch, embedToken } = useEmbedSession();
   const [sectionalBuilderOpen, setSectionalBuilderOpen] = useState(false);
@@ -1345,7 +1348,7 @@ export default function PortalProductDrawer({
                           return;
                         }
                         onToast(
-                          `SKU reminted ${res.fromSku} → ${res.toSku} (alias retained, sync_to_woo)`,
+                          `SKU reminted ${res.fromSku} → ${res.toSku} (alias retained, website sync enabled)`,
                         );
                         onSaved?.();
                         onClose();
@@ -1430,16 +1433,41 @@ export default function PortalProductDrawer({
 
             <section>
               <label className={LABEL_CLASS}>
-                Aluminum Storefront MSRP
+                <span className="flex items-center justify-between gap-2">
+                  <span>Aluminum Storefront MSRP</span>
+                  {!canEditPrices ? (
+                    <span
+                      data-testid="portal-drawer-alu-msrp-admin-badge"
+                      className="inline-flex items-center gap-1 rounded-full border border-slate-300 bg-slate-100 px-2 py-0.5 text-[10px] font-semibold normal-case tracking-normal text-slate-700"
+                    >
+                      <Lock className="h-2.5 w-2.5" />
+                      Admin Only
+                    </span>
+                  ) : null}
+                </span>
                 <input
                   value={aluminumMsrp}
-                  onChange={(e) => touch("msrp", setAluminumMsrp)(e.target.value)}
+                  onChange={(e) => {
+                    if (!canEditPrices) return;
+                    touch("msrp", setAluminumMsrp)(e.target.value);
+                  }}
+                  disabled={!canEditPrices}
+                  readOnly={!canEditPrices}
                   inputMode="decimal"
                   placeholder="0.00"
                   data-testid="portal-drawer-alu-msrp"
-                  className={inputClass}
+                  className={`${inputClass} ${
+                    !canEditPrices
+                      ? "cursor-not-allowed bg-slate-100 text-slate-600"
+                      : ""
+                  }`}
                 />
               </label>
+              {!canEditPrices ? (
+                <p className="mt-1 text-[10.5px] text-slate-500">
+                  Pricing is managed by Hub Admins. All other product details remain editable.
+                </p>
+              ) : null}
             </section>
 
             <CollapsibleDrawerSection

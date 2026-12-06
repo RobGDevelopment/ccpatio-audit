@@ -147,8 +147,9 @@ export default function NeedsReviewBackfillPanel({
               </span>
             </div>
             <p className="mt-1.5 text-xs leading-relaxed text-slate-600">
-              Only fills fields that are currently blank in the Hub — never overwrites
-              existing curated copy, never changes prices, and supports 1-click Undo.
+              Fills blank Hub fields and cleans legacy aluminum-only, staging-photo, or
+              size/orientation issues on online listings — never changes prices, never
+              touches factory MTO records, and supports 1-click Undo.
             </p>
             <div className="mt-3 flex flex-wrap gap-2 text-[11px]">
               <span className="rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 font-medium text-slate-700">
@@ -292,7 +293,10 @@ export default function NeedsReviewBackfillPanel({
                               </span>
                             </div>
 
-                            {f.field === "image_url" || f.field === "seo_title" ? (
+                            {f.field === "image_url" ||
+                            f.field === "seo_title" ||
+                            f.field === "slug" ||
+                            f.field === "storefront_display_title" ? (
                               <input
                                 type="text"
                                 value={currentVal}

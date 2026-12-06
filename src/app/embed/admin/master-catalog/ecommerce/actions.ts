@@ -307,6 +307,29 @@ export async function removeStorefrontAddonAction(input: {
   }
 }
 
+function hasAddonPriceOverrideMutation(
+  before: AssignedAddonEntry[],
+  after: AssignedAddonEntry[],
+): boolean {
+  const beforeMap = new Map<string, number | null>();
+  for (const e of before) {
+    beforeMap.set(e.addonSku.trim().toUpperCase(), e.priceOverride ?? null);
+  }
+  const afterMap = new Map<string, number | null>();
+  for (const e of after) {
+    afterMap.set(e.addonSku.trim().toUpperCase(), e.priceOverride ?? null);
+  }
+  const allSkus = new Set([...beforeMap.keys(), ...afterMap.keys()]);
+  for (const sku of allSkus) {
+    const prev = beforeMap.get(sku) ?? null;
+    const next = afterMap.get(sku) ?? null;
+    if (hasPriceValueChanged(prev, next)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /** Assign (enable) or unassign (remove) an add-on on a single Hub product. */
 export async function setProductAddonAssignmentAction(input: {
   listingId?: string | null;
@@ -383,6 +406,10 @@ export async function setProductAddonAssignmentAction(input: {
       });
     }
     after = normalizeAssignedAddonEntries(after);
+
+    if (hasAddonPriceOverrideMutation(before, after)) {
+      await requireAdminPriceEditAccess(input.embedToken);
+    }
 
     await db
       .update(ecommerce_listings)
@@ -588,6 +615,8 @@ export async function previewWooHubRowDiscrepancyAction(input: {
       fetchWooSnapshotForHubSku(hub.wooSku || hub.globalSku),
       lookupLiveWebsiteSnapshotForSku(hub.globalSku, {
         slug: hub.slug,
+        title: hub.storefrontDisplayTitle,
+        productName: hub.productName,
         allowNetworkFallback: true,
       }).catch(() => null),
       loadHubFamilyVariationSides(hub.globalSku),
@@ -708,6 +737,8 @@ export async function resolveAndSyncHubWooRowAction(input: {
       fetchWooSnapshotForHubSku(hub.wooSku || hub.globalSku),
       lookupLiveWebsiteSnapshotForSku(hub.globalSku, {
         slug: hub.slug,
+        title: hub.storefrontDisplayTitle,
+        productName: hub.productName,
         allowNetworkFallback: true,
       }).catch(() => null),
       loadHubFamilyVariationSides(hub.globalSku),
@@ -1727,6 +1758,10 @@ export async function saveProductHubAddonsFromModalAction(input: {
         : [],
     );
 
+    if (hasAddonPriceOverrideMutation(beforePrimary, normalized)) {
+      await requireAdminPriceEditAccess(input.embedToken);
+    }
+
     await db
       .update(ecommerce_listings)
       .set({ assigned_addons: normalized, updated_at: new Date() })
@@ -1882,6 +1917,8 @@ export async function createCatalogAddonFromModalAction(input: {
   }
 
   try {
+    // Setting price_delta on a new catalog add-on is strictly Admin/SuperAdmin-only (P0-3)
+    await requireAdminPriceEditAccess(input.embedToken);
     const {
       ensureStandardCatalogUpgradesSeeded,
       loadMergedStorefrontAddonCatalog,
@@ -2075,6 +2112,10 @@ export async function importWebsiteUpgradesToHubAction(input: {
       catalogAddons,
       parsedWebsiteExtraFields: input.websiteExtraFields,
     });
+
+    if (hasAddonPriceOverrideMutation(current, plan.nextAssignments)) {
+      await requireAdminPriceEditAccess(input.embedToken);
+    }
 
     const saved = await saveProductHubAddonsFromModalAction({
       sku: listing.globalSku,
@@ -2469,17 +2510,19 @@ export async function applyBlankHubFieldsAction(input: {
       assertNoPriceFieldsInDecision,
       looksLikeRawSku,
       scrubPolicyCopy,
+      slugifyClean,
     } = await import("@/server/ecommerce/three-way-catalog-truth");
     const {
       createPortalAuditBatchId,
       resolvePortalActorLabel,
-      writePortalAuditEntry,
     } = await import("@/server/ecommerce/portal-audit-log");
     const { getDb } = await import("@/server/db/client");
-    const { ecommerce_listings, finished_goods_catalog } = await import(
-      "@/server/db/schema"
-    );
-    const { eq } = await import("drizzle-orm");
+    const {
+      ecommerce_listings,
+      finished_goods_catalog,
+      portal_audit_log,
+    } = await import("@/server/db/schema");
+    const { eq, inArray } = await import("drizzle-orm");
 
     if (input.overrides) {
       assertNoPriceFieldsInDecision(input.overrides);
@@ -2504,144 +2547,211 @@ export async function applyBlankHubFieldsAction(input: {
       label: resolvePortalActorLabel(session.email, session.name),
     };
 
-    let updatedProducts = 0;
-    let updatedFields = 0;
+    const targetListingIds = [...new Set(targets.map((t) => t.listingId))];
+    const targetSkus = [...new Set(targets.map((t) => t.globalSku))];
 
-    for (const item of targets) {
-      const listingSet: Record<string, unknown> = { updated_at: new Date() };
-      const catalogSet: Record<string, unknown> = {};
-      const beforeState: Record<string, unknown> = {};
-      const afterState: Record<string, unknown> = {};
-      let fieldCountForRow = 0;
+    const { updatedProducts, updatedFields } = await db.transaction(async (tx) => {
+      // Batched reads inside the single atomic transaction so we capture EXACT prior DB values
+      const [existingListings, existingCatalogs] = await Promise.all([
+        tx
+          .select({
+            id: ecommerce_listings.id,
+            global_sku: ecommerce_listings.global_sku,
+            storefront_display_title: ecommerce_listings.storefront_display_title,
+            marketing_description: ecommerce_listings.marketing_description,
+            construction_details: ecommerce_listings.construction_details,
+            seo_title: ecommerce_listings.seo_title,
+            seo_description: ecommerce_listings.seo_description,
+            subheader_text: ecommerce_listings.subheader_text,
+            slug: ecommerce_listings.slug,
+            gallery_image_urls: ecommerce_listings.gallery_image_urls,
+            model_3d_poster_url: ecommerce_listings.model_3d_poster_url,
+          })
+          .from(ecommerce_listings)
+          .where(inArray(ecommerce_listings.id, targetListingIds)),
+        tx
+          .select({
+            global_sku: finished_goods_catalog.global_sku,
+            image_url: finished_goods_catalog.image_url,
+            warranty_term_months: finished_goods_catalog.warranty_term_months,
+            warranty_covers: finished_goods_catalog.warranty_covers,
+          })
+          .from(finished_goods_catalog)
+          .where(inArray(finished_goods_catalog.global_sku, targetSkus)),
+      ]);
 
-      for (const f of item.fields) {
-        const overrideKey = `${item.globalSku}::${f.field}`;
-        const rawVal =
-          typeof input.overrides?.[overrideKey] === "string"
-            ? input.overrides[overrideKey].trim()
+      const listingById = new Map(existingListings.map((r) => [r.id, r]));
+      const catalogBySku = new Map(
+        existingCatalogs.map((r) => [r.global_sku.toUpperCase(), r]),
+      );
+
+      let productsUpdated = 0;
+      let fieldsUpdated = 0;
+      const now = new Date();
+
+      for (const item of targets) {
+        const prevListing = listingById.get(item.listingId);
+        const prevCatalog = catalogBySku.get(item.globalSku.toUpperCase());
+
+        const listingSet: Record<string, unknown> = { updated_at: now };
+        const catalogSet: Record<string, unknown> = {};
+        const beforeState: Record<string, unknown> = {};
+        const afterState: Record<string, unknown> = {};
+        let fieldCountForRow = 0;
+
+        for (const f of item.fields) {
+          const overrideKey = `${item.globalSku}::${f.field}`;
+          const hasOverride =
+            typeof input.overrides?.[overrideKey] === "string" &&
+            input.overrides[overrideKey].trim().length > 0;
+          const rawVal = hasOverride
+            ? input.overrides![overrideKey].trim()
             : f.proposedValue.trim();
-        if (!rawVal) continue;
+          if (!rawVal) continue;
 
-        switch (f.field) {
-          case "image_url":
-            catalogSet.image_url = rawVal;
-            catalogSet.updated_at = new Date();
-            catalogSet.updated_by = actor.email;
-            listingSet.model_3d_poster_url = rawVal;
-            beforeState.image_url = null;
-            afterState.image_url = rawVal;
-            fieldCountForRow += 1;
-            break;
-          case "gallery_image_urls": {
-            const urls = rawVal
-              .split(/\n+|\s*\|\s*/)
-              .map((s) => s.trim())
-              .filter(Boolean);
-            if (urls.length === 0) break;
-            listingSet.gallery_image_urls = urls;
-            beforeState.gallery_image_urls = [];
-            afterState.gallery_image_urls = urls;
-            fieldCountForRow += 1;
-            break;
-          }
-          case "marketing_description": {
-            const cleaned = scrubPolicyCopy(rawVal).cleaned;
-            if (!cleaned) break;
-            listingSet.marketing_description = cleaned;
-            beforeState.marketing_description = null;
-            afterState.marketing_description = cleaned;
-            fieldCountForRow += 1;
-            break;
-          }
-          case "construction_details": {
-            const cleaned = scrubPolicyCopy(rawVal).cleaned;
-            if (!cleaned) break;
-            listingSet.construction_details = cleaned;
-            beforeState.construction_details = null;
-            afterState.construction_details = cleaned;
-            fieldCountForRow += 1;
-            break;
-          }
-          case "warranty_summary": {
-            const cleaned = scrubPolicyCopy(rawVal).cleaned;
-            if (!cleaned) break;
-            const term = f.warrantyTermMonths ?? (item.isThirdParty ? 12 : 60);
-            const covers = f.warrantyCovers || cleaned;
-            catalogSet.warranty_term_months = term;
-            catalogSet.warranty_covers = covers;
-            catalogSet.updated_at = new Date();
-            catalogSet.updated_by = actor.email;
-            beforeState.warranty_term_months = null;
-            beforeState.warranty_covers = null;
-            afterState.warranty_term_months = term;
-            afterState.warranty_covers = covers;
-            fieldCountForRow += 1;
-            break;
-          }
-          case "seo_title": {
-            const cleaned = scrubPolicyCopy(rawVal).cleaned.slice(0, 60).trim();
-            if (!cleaned) break;
-            listingSet.seo_title = cleaned;
-            beforeState.seo_title = null;
-            afterState.seo_title = cleaned;
-            fieldCountForRow += 1;
-            break;
-          }
-          case "seo_description": {
-            const cleaned = scrubPolicyCopy(rawVal).cleaned;
-            if (!cleaned) break;
-            listingSet.seo_description = cleaned;
-            beforeState.seo_description = null;
-            afterState.seo_description = cleaned;
-            fieldCountForRow += 1;
-            break;
-          }
-          case "storefront_display_title": {
-            const cleaned = scrubPolicyCopy(rawVal).cleaned;
-            if (!cleaned || looksLikeRawSku(cleaned)) break;
-            listingSet.storefront_display_title = cleaned;
-            beforeState.storefront_display_title = null;
-            afterState.storefront_display_title = cleaned;
-            fieldCountForRow += 1;
-            break;
+          switch (f.field) {
+            case "image_url":
+              catalogSet.image_url = rawVal;
+              catalogSet.updated_at = now;
+              catalogSet.updated_by = actor.email;
+              listingSet.model_3d_poster_url = rawVal;
+              beforeState.image_url = prevCatalog?.image_url ?? null;
+              beforeState.model_3d_poster_url = prevListing?.model_3d_poster_url ?? null;
+              afterState.image_url = rawVal;
+              afterState.model_3d_poster_url = rawVal;
+              fieldCountForRow += 1;
+              break;
+            case "gallery_image_urls": {
+              const urls = rawVal
+                .split(/\n+|\s*\|\s*/)
+                .map((s) => s.trim())
+                .filter(Boolean);
+              if (urls.length === 0) break;
+              listingSet.gallery_image_urls = urls;
+              beforeState.gallery_image_urls = Array.isArray(prevListing?.gallery_image_urls)
+                ? prevListing.gallery_image_urls
+                : [];
+              afterState.gallery_image_urls = urls;
+              fieldCountForRow += 1;
+              break;
+            }
+            case "marketing_description": {
+              const cleaned = scrubPolicyCopy(rawVal).cleaned;
+              if (!cleaned) break;
+              listingSet.marketing_description = cleaned;
+              beforeState.marketing_description = prevListing?.marketing_description ?? null;
+              afterState.marketing_description = cleaned;
+              fieldCountForRow += 1;
+              break;
+            }
+            case "construction_details": {
+              const cleaned = scrubPolicyCopy(rawVal).cleaned;
+              if (!cleaned) break;
+              listingSet.construction_details = cleaned;
+              beforeState.construction_details = prevListing?.construction_details ?? null;
+              afterState.construction_details = cleaned;
+              fieldCountForRow += 1;
+              break;
+            }
+            case "warranty_summary": {
+              const cleaned = scrubPolicyCopy(rawVal).cleaned;
+              if (!cleaned) break;
+              const term = f.warrantyTermMonths ?? (item.isThirdParty ? 12 : 60);
+              // Honor operator-edited inline warrantyCovers over auto-generated default text (P0-2)
+              const covers = hasOverride ? cleaned : (f.warrantyCovers || cleaned);
+              catalogSet.warranty_term_months = term;
+              catalogSet.warranty_covers = covers;
+              catalogSet.updated_at = now;
+              catalogSet.updated_by = actor.email;
+              beforeState.warranty_term_months = prevCatalog?.warranty_term_months ?? null;
+              beforeState.warranty_covers = prevCatalog?.warranty_covers ?? null;
+              afterState.warranty_term_months = term;
+              afterState.warranty_covers = covers;
+              fieldCountForRow += 1;
+              break;
+            }
+            case "seo_title": {
+              const cleaned = scrubPolicyCopy(rawVal).cleaned.slice(0, 60).trim();
+              if (!cleaned) break;
+              listingSet.seo_title = cleaned;
+              beforeState.seo_title = prevListing?.seo_title ?? null;
+              afterState.seo_title = cleaned;
+              fieldCountForRow += 1;
+              break;
+            }
+            case "seo_description": {
+              const cleaned = scrubPolicyCopy(rawVal).cleaned;
+              if (!cleaned) break;
+              listingSet.seo_description = cleaned;
+              beforeState.seo_description = prevListing?.seo_description ?? null;
+              afterState.seo_description = cleaned;
+              fieldCountForRow += 1;
+              break;
+            }
+            case "slug": {
+              const cleanSlug = slugifyClean(rawVal);
+              if (!cleanSlug) break;
+              listingSet.slug = cleanSlug;
+              beforeState.slug = prevListing?.slug ?? null;
+              afterState.slug = cleanSlug;
+              fieldCountForRow += 1;
+              break;
+            }
+            case "storefront_display_title": {
+              const cleaned = scrubPolicyCopy(rawVal).cleaned;
+              if (!cleaned || looksLikeRawSku(cleaned)) break;
+              listingSet.storefront_display_title = cleaned;
+              beforeState.storefront_display_title = prevListing?.storefront_display_title ?? null;
+              afterState.storefront_display_title = cleaned;
+              fieldCountForRow += 1;
+              break;
+            }
           }
         }
+
+        if (fieldCountForRow === 0) continue;
+
+        if (Object.keys(listingSet).length > 1) {
+          await tx
+            .update(ecommerce_listings)
+            .set(listingSet)
+            .where(eq(ecommerce_listings.id, item.listingId));
+        }
+        if (Object.keys(catalogSet).length > 0) {
+          await tx
+            .update(finished_goods_catalog)
+            .set(catalogSet)
+            .where(eq(finished_goods_catalog.global_sku, item.globalSku));
+        }
+
+        await tx.insert(portal_audit_log).values({
+          actor_email: actor.email,
+          actor_label: actor.label,
+          action_type: "woo_harvest_applied",
+          entity_type: "product",
+          entity_id: item.listingId,
+          entity_sku: item.globalSku,
+          summary: `Filled ${fieldCountForRow} Hub field${fieldCountForRow === 1 ? "" : "s"} for ${item.friendlyName}`,
+          before_state: beforeState,
+          after_state: afterState,
+          undoable: true,
+          batch_id: batchId,
+        });
+
+        productsUpdated += 1;
+        fieldsUpdated += fieldCountForRow;
       }
 
-      if (fieldCountForRow === 0) continue;
-
-      if (Object.keys(listingSet).length > 1) {
-        await db
-          .update(ecommerce_listings)
-          .set(listingSet)
-          .where(eq(ecommerce_listings.id, item.listingId));
-      }
-      if (Object.keys(catalogSet).length > 0) {
-        await db
-          .update(finished_goods_catalog)
-          .set(catalogSet)
-          .where(eq(finished_goods_catalog.global_sku, item.globalSku));
-      }
-
-      await writePortalAuditEntry({
-        actor,
-        actionType: "woo_harvest_applied",
-        entityType: "product",
-        entityId: item.listingId,
-        entitySku: item.globalSku,
-        summary: `Filled ${fieldCountForRow} blank Hub field${fieldCountForRow === 1 ? "" : "s"} for ${item.friendlyName}`,
-        beforeState,
-        afterState,
-        undoable: true,
-        batchId,
-      });
-
-      updatedProducts += 1;
-      updatedFields += fieldCountForRow;
-    }
+      return { updatedProducts: productsUpdated, updatedFields: fieldsUpdated };
+    });
 
     revalidatePath("/embed/admin/master-catalog");
-    return { ok: true, updatedProducts, updatedFields, batchId };
+    return {
+      ok: true,
+      updatedProducts,
+      updatedFields,
+      batchId: updatedFields > 0 ? batchId : null,
+    };
   } catch (error: unknown) {
     return {
       ok: false,
@@ -2777,11 +2887,33 @@ export async function listOffWebsiteFactoryCatalogAction(input: {
   }
 }
 
+export type StagedDraftListingPayload = {
+  id: string;
+  globalSku: string;
+  wooSku: string | null;
+  productName: string;
+  storefrontDisplayTitle: string | null;
+  aluminumMsrp: string | null;
+  aluminumMsrpValue: number | null;
+  marketingDescription: string | null;
+  imageUrl: string | null;
+  model3dPosterUrl: string | null;
+  hubLength: string | null;
+  hubDepth: string | null;
+  hubHeight: string | null;
+  hubWeight: string | null;
+};
+
 export async function stageFactoryItemToDraftAction(input: {
   globalSku: string;
   embedToken?: string | null;
 }): Promise<
-  | { ok: true; listingId: string; globalSku: string }
+  | {
+      ok: true;
+      listingId: string;
+      globalSku: string;
+      listing: StagedDraftListingPayload;
+    }
   | { ok: false; error: string }
 > {
   const session = await resolvePortalSession(input.embedToken);
@@ -2816,25 +2948,16 @@ export async function stageFactoryItemToDraftAction(input: {
     );
 
     const db = getDb();
-    const [existing] = await db
-      .select({ id: ecommerce_listings.id })
-      .from(ecommerce_listings)
-      .where(
-        and(
-          eq(ecommerce_listings.global_sku, sku),
-          isNull(ecommerce_listings.archived_at),
-        ),
-      )
-      .limit(1);
-    if (existing) {
-      return { ok: true, listingId: existing.id, globalSku: sku };
-    }
-
     const [fg] = await db
       .select({
         originalName: sku_mappings.original_name,
         category: sku_mappings.category,
         imageUrl: finished_goods_catalog.image_url,
+        fgMsrp: finished_goods_catalog.msrp,
+        length: finished_goods_catalog.length,
+        depth: finished_goods_catalog.depth,
+        height: finished_goods_catalog.height,
+        weight: finished_goods_catalog.weight,
       })
       .from(finished_goods_catalog)
       .leftJoin(
@@ -2844,26 +2967,130 @@ export async function stageFactoryItemToDraftAction(input: {
       .where(eq(finished_goods_catalog.global_sku, sku))
       .limit(1);
 
-    const friendly = generateCleanFriendlyProductName(fg?.originalName);
-    const [inserted] = await db
-      .insert(ecommerce_listings)
-      .values({
-        global_sku: sku,
-        product_name: fg?.originalName || sku,
-        storefront_display_title: friendly.needsFriendlyName
-          ? null
-          : friendly.cleanTitle,
-        collection_label:
-          fg?.category && !/^finished good$/i.test(fg.category)
-            ? fg.category
-            : "CC Patio",
-        drawing_section: fg?.category || "Outdoor Furniture",
-        sheet_order: 9999,
-        launch_phase: "later",
-        model_3d_poster_url: fg?.imageUrl ?? null,
-        updated_at: new Date(),
+    const [existing] = await db
+      .select({
+        id: ecommerce_listings.id,
+        globalSku: ecommerce_listings.global_sku,
+        wooSku: ecommerce_listings.woo_sku,
+        productName: ecommerce_listings.product_name,
+        storefrontDisplayTitle: ecommerce_listings.storefront_display_title,
+        aluminumMsrp: ecommerce_listings.aluminum_msrp,
+        marketingDescription: ecommerce_listings.marketing_description,
+        model3dPosterUrl: ecommerce_listings.model_3d_poster_url,
       })
-      .returning({ id: ecommerce_listings.id });
+      .from(ecommerce_listings)
+      .where(
+        and(
+          eq(ecommerce_listings.global_sku, sku),
+          isNull(ecommerce_listings.archived_at),
+        ),
+      )
+      .limit(1);
+
+    const toPayload = (row: {
+      id: string;
+      globalSku: string;
+      wooSku: string | null;
+      productName: string;
+      storefrontDisplayTitle: string | null;
+      aluminumMsrp: string | null;
+      marketingDescription: string | null;
+      model3dPosterUrl: string | null;
+    }): StagedDraftListingPayload => {
+      const msrpRaw = row.aluminumMsrp ?? fg?.fgMsrp ?? null;
+      const msrpNum = msrpRaw != null ? Number(String(msrpRaw).replace(/[^0-9.-]/g, "")) : NaN;
+      return {
+        id: row.id,
+        globalSku: row.globalSku,
+        wooSku: row.wooSku,
+        productName: row.productName,
+        storefrontDisplayTitle: row.storefrontDisplayTitle,
+        aluminumMsrp: msrpRaw ? String(msrpRaw) : null,
+        aluminumMsrpValue: Number.isFinite(msrpNum) && msrpNum > 0 ? msrpNum : null,
+        marketingDescription: row.marketingDescription,
+        imageUrl: fg?.imageUrl ?? row.model3dPosterUrl ?? null,
+        model3dPosterUrl: row.model3dPosterUrl ?? fg?.imageUrl ?? null,
+        hubLength: fg?.length ?? null,
+        hubDepth: fg?.depth ?? null,
+        hubHeight: fg?.height ?? null,
+        hubWeight: fg?.weight ?? null,
+      };
+    };
+
+    if (existing) {
+      return {
+        ok: true,
+        listingId: existing.id,
+        globalSku: sku,
+        listing: toPayload(existing),
+      };
+    }
+
+    const friendly = generateCleanFriendlyProductName(fg?.originalName);
+    const baseProductName = (fg?.originalName || sku).trim() || sku;
+    // Disambiguate cleanly against ecommerce_listings_product_name_uidx collisions (P1-2)
+    let resolvedProductName = baseProductName;
+    const [nameCollision] = await db
+      .select({ id: ecommerce_listings.id })
+      .from(ecommerce_listings)
+      .where(eq(ecommerce_listings.product_name, resolvedProductName))
+      .limit(1);
+    if (nameCollision) {
+      const dimTag =
+        fg?.length && fg?.depth ? `${fg.length}x${fg.depth}` : null;
+      const disambiguated =
+        dimTag && !resolvedProductName.toLowerCase().includes(dimTag.toLowerCase())
+          ? `${baseProductName} ${dimTag} (${sku})`
+          : `${baseProductName} (${sku})`;
+      const [secondCollision] = await db
+        .select({ id: ecommerce_listings.id })
+        .from(ecommerce_listings)
+        .where(eq(ecommerce_listings.product_name, disambiguated))
+        .limit(1);
+      resolvedProductName = secondCollision ? `${sku} — ${baseProductName}` : disambiguated;
+    }
+
+    const insertRow = async (productNameToUse: string) => {
+      const [row] = await db
+        .insert(ecommerce_listings)
+        .values({
+          global_sku: sku,
+          product_name: productNameToUse,
+          storefront_display_title: friendly.needsFriendlyName
+            ? null
+            : friendly.cleanTitle,
+          collection_label:
+            fg?.category && !/^finished good$/i.test(fg.category)
+              ? fg.category
+              : "CC Patio",
+          drawing_section: fg?.category || "Outdoor Furniture",
+          sheet_order: 9999,
+          launch_phase: "later",
+          model_3d_poster_url: fg?.imageUrl ?? null,
+          updated_at: new Date(),
+        })
+        .onConflictDoNothing({ target: ecommerce_listings.product_name })
+        .returning({
+          id: ecommerce_listings.id,
+          globalSku: ecommerce_listings.global_sku,
+          wooSku: ecommerce_listings.woo_sku,
+          productName: ecommerce_listings.product_name,
+          storefrontDisplayTitle: ecommerce_listings.storefront_display_title,
+          aluminumMsrp: ecommerce_listings.aluminum_msrp,
+          marketingDescription: ecommerce_listings.marketing_description,
+          model3dPosterUrl: ecommerce_listings.model_3d_poster_url,
+        });
+      return row ?? null;
+    };
+
+    let inserted = await insertRow(resolvedProductName);
+    if (!inserted) {
+      // Conflict fallback if concurrent request claimed resolvedProductName
+      inserted = await insertRow(`${baseProductName} (${sku} · ${Date.now().toString(36)})`);
+    }
+    if (!inserted) {
+      return { ok: false, error: "Could not stage draft listing right now." };
+    }
 
     await writePortalAuditEntry({
       actor: {
@@ -2881,7 +3108,12 @@ export async function stageFactoryItemToDraftAction(input: {
     });
 
     revalidatePath("/embed/admin/master-catalog");
-    return { ok: true, listingId: inserted.id, globalSku: sku };
+    return {
+      ok: true,
+      listingId: inserted.id,
+      globalSku: sku,
+      listing: toPayload(inserted),
+    };
   } catch (error: unknown) {
     return {
       ok: false,
@@ -2964,6 +3196,7 @@ export async function toggleFactoryItemOnWebsiteAction(input: {
           Number(row.shipHeight ?? 0) > 0 &&
           Number(row.shipWeight ?? 0) > 0,
         hasAdminPrice: msrp > 0,
+        hasFactoryCost: cost > 0,
         hasPositiveMargin: msrp > 0 && cost > 0 && msrp > cost,
       });
       if (!readiness.ready) {

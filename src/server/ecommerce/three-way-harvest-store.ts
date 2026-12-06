@@ -20,18 +20,25 @@ import {
   third_party_sources,
 } from "@/server/db/schema";
 import {
+  buildArchetypeSafeDescription,
+  buildArchetypeSafeMaterialsAndCare,
   calmScrubNotice,
+  detectSkuTitleSizeMismatch,
+  fixOrientationCopyForSku,
   formatWarrantySummary,
   generateCleanFriendlyProductName,
   generateCleanSeoMetadata,
   looksLikeRawSku,
   plainEnglishReadinessPills,
   resolveWarrantyDefaults,
+  sanitizeGeneratedCopyForArchetype,
   scrubPolicyCopy,
+  slugifyClean,
   stripHtmlToPlainText,
   upgradeStagingMediaUrlToLive,
   type PlainReadinessPill,
 } from "@/server/ecommerce/three-way-catalog-truth";
+import bundledHarvestSnapshot from "@/server/ecommerce/snapshots/three-way-harvest.snapshot.json";
 
 export type LiveWebsiteProductSnapshot = {
   title: string | null;
@@ -55,7 +62,8 @@ export type NeedsReviewBlankFieldItem = {
     | "gallery_image_urls"
     | "warranty_summary"
     | "seo_title"
-    | "seo_description";
+    | "seo_description"
+    | "slug";
   plainLabel: string;
   proposedValue: string;
   galleryUrls?: string[];
@@ -198,27 +206,74 @@ type RawHarvestJson = {
   }>;
 };
 
-let cachedTruth: { mtimeMs: number; data: RawHarvestJson } | null = null;
+let cachedTruth: { key: string; mtimeMs: number; data: RawHarvestJson } | null = null;
 
-function loadCachedHarvestTruth(): RawHarvestJson | null {
+/** Clear in-memory snapshot cache (used by tests verifying tmp/ absence fallback). */
+export function resetHarvestTruthCacheForTests(): void {
+  cachedTruth = null;
+}
+
+function readJsonWithMtime(filePath: string): { mtimeMs: number; data: RawHarvestJson } | null {
   try {
-    const filePath = path.join(
-      process.cwd(),
-      "tmp",
-      "three-way-harvest",
-      "harvest-truth.json",
-    );
     if (!fs.existsSync(filePath)) return null;
     const stat = fs.statSync(filePath);
-    if (cachedTruth && cachedTruth.mtimeMs === stat.mtimeMs) {
-      return cachedTruth.data;
+    if (cachedTruth && cachedTruth.key === filePath && cachedTruth.mtimeMs === stat.mtimeMs) {
+      return { mtimeMs: stat.mtimeMs, data: cachedTruth.data };
     }
     const parsed = JSON.parse(fs.readFileSync(filePath, "utf8")) as RawHarvestJson;
-    cachedTruth = { mtimeMs: stat.mtimeMs, data: parsed };
-    return parsed;
+    cachedTruth = { key: filePath, mtimeMs: stat.mtimeMs, data: parsed };
+    return { mtimeMs: stat.mtimeMs, data: parsed };
   } catch {
     return null;
   }
+}
+
+/**
+ * Load 3-way harvest truth snapshot:
+ *  1. In local dev, prefer `tmp/three-way-harvest/harvest-truth.json` when present
+ *     and at least as fresh as the committed snapshot.
+ *  2. On Vercel Serverless (where git-ignored `tmp/` is absent), seamlessly fall
+ *     back to the committed `src/server/ecommerce/snapshots/three-way-harvest.snapshot.json`
+ *     (via disk read or statically bundled import).
+ */
+export function loadCachedHarvestTruth(): RawHarvestJson | null {
+  const tmpPath = path.join(
+    process.cwd(),
+    "tmp",
+    "three-way-harvest",
+    "harvest-truth.json",
+  );
+  const committedPath = path.join(
+    process.cwd(),
+    "src",
+    "server",
+    "ecommerce",
+    "snapshots",
+    "three-way-harvest.snapshot.json",
+  );
+
+  try {
+    const tmpExists = fs.existsSync(tmpPath);
+    const committedExists = fs.existsSync(committedPath);
+
+    if (tmpExists && committedExists) {
+      const tmpStat = fs.statSync(tmpPath);
+      const committedStat = fs.statSync(committedPath);
+      const chosen = tmpStat.mtimeMs >= committedStat.mtimeMs ? tmpPath : committedPath;
+      const loaded = readJsonWithMtime(chosen);
+      if (loaded) return loaded.data;
+    } else if (tmpExists) {
+      const loaded = readJsonWithMtime(tmpPath);
+      if (loaded) return loaded.data;
+    } else if (committedExists) {
+      const loaded = readJsonWithMtime(committedPath);
+      if (loaded) return loaded.data;
+    }
+  } catch {
+    // Fall through to bundled snapshot below
+  }
+
+  return (bundledHarvestSnapshot as unknown as RawHarvestJson) ?? null;
 }
 
 function normMoney(v: unknown): number | null {
@@ -309,7 +364,12 @@ async function fetchLiveStoreApiBySlug(
  */
 export async function lookupLiveWebsiteSnapshotForSku(
   globalSku: string,
-  options?: { slug?: string | null; allowNetworkFallback?: boolean },
+  options?: {
+    slug?: string | null;
+    title?: string | null;
+    productName?: string | null;
+    allowNetworkFallback?: boolean;
+  },
 ): Promise<LiveWebsiteProductSnapshot | null> {
   const sku = globalSku.trim().toUpperCase();
   const truth = loadCachedHarvestTruth();
@@ -411,8 +471,19 @@ export async function lookupLiveWebsiteSnapshotForSku(
     };
   }
 
-  if (options?.allowNetworkFallback && options.slug) {
-    return fetchLiveStoreApiBySlug(options.slug);
+  if (options?.allowNetworkFallback) {
+    let candidateSlug = normText(options.slug);
+    if (!candidateSlug && (options.title || options.productName)) {
+      const cleaned = generateCleanFriendlyProductName(options.title, [
+        options.productName,
+      ]);
+      if (!cleaned.needsFriendlyName && cleaned.cleanTitle) {
+        candidateSlug = slugifyClean(cleaned.cleanTitle) || null;
+      }
+    }
+    if (candidateSlug) {
+      return fetchLiveStoreApiBySlug(candidateSlug);
+    }
   }
   return null;
 }
@@ -441,12 +512,6 @@ const STANDALONE_FRIENDLY_LABELS: Record<
   },
 };
 
-function defaultMaterialsAndCare(isThirdParty: boolean): string {
-  return isThirdParty
-    ? "Commercial-grade outdoor construction curated by CC Patio for year-round exterior durability. Clean periodically with mild soap and fresh water; avoid harsh or abrasive cleaners."
-    : "Handcrafted in Phoenix from marine-grade powder-coated aluminum engineered for year-round desert, coastal, and humid outdoor living. Rinse frames with mild soap and fresh water; clean Sunbrella cushions with warm water and gentle soap.";
-}
-
 export async function buildNeedsReviewBackfillSummary(): Promise<NeedsReviewBackfillSummary> {
   const db = getDb();
   const truth = loadCachedHarvestTruth();
@@ -460,6 +525,7 @@ export async function buildNeedsReviewBackfillSummary(): Promise<NeedsReviewBack
       liveImage?: string;
       liveGallery?: string[];
       liveConstruction?: string;
+      liveSlug?: string;
       sourceHint?: string;
     }
   >();
@@ -481,6 +547,20 @@ export async function buildNeedsReviewBackfillSummary(): Promise<NeedsReviewBack
         }
         if (p.field === "gallery_image_urls" && Array.isArray(p.proposedValue)) {
           entry.liveGallery = p.proposedValue.map(String).filter(Boolean);
+        }
+        if (p.field === "slug" && typeof p.proposedValue === "string") {
+          entry.liveSlug = p.proposedValue;
+        }
+      }
+      for (const sk of fam.perSkuProposals ?? []) {
+        if (sk.globalSku.toUpperCase() !== key) continue;
+        for (const p of sk.proposals ?? []) {
+          if (p.field === "slug" && typeof p.proposedValue === "string" && !entry.liveSlug) {
+            entry.liveSlug = p.proposedValue;
+          }
+          if (p.field === "image_url" && typeof p.proposedValue === "string" && !entry.liveImage) {
+            entry.liveImage = p.proposedValue;
+          }
         }
       }
       cachedBySku.set(key, entry);
@@ -517,8 +597,10 @@ export async function buildNeedsReviewBackfillSummary(): Promise<NeedsReviewBack
         galleryImageUrls: ecommerce_listings.gallery_image_urls,
         seoTitle: ecommerce_listings.seo_title,
         seoDescription: ecommerce_listings.seo_description,
+        slug: ecommerce_listings.slug,
         collectionLabel: ecommerce_listings.collection_label,
         drawingSection: ecommerce_listings.drawing_section,
+        productArchetype: ecommerce_listings.product_archetype,
         operatorLockedFields: ecommerce_listings.operator_locked_fields,
         imageUrl: finished_goods_catalog.image_url,
         warrantyTermMonths: finished_goods_catalog.warranty_term_months,
@@ -573,16 +655,59 @@ export async function buildNeedsReviewBackfillSummary(): Promise<NeedsReviewBack
       row.productName,
       cached?.liveTitle,
     ]);
-    const warranty = resolveWarrantyDefaults({
+    const archetypeCtx = {
       globalSku: sku,
+      productName: nameCheck.cleanTitle || row.productName,
+      drawingSection: row.drawingSection,
+      productArchetype: row.productArchetype,
+    };
+    const warranty = resolveWarrantyDefaults({
+      ...archetypeCtx,
       productOrigin: row.productOrigin,
       thirdPartyBrand: tpBrandBySku.get(sku) ?? null,
       hasThirdPartySource: tpBrandBySku.has(sku),
-      productName: nameCheck.cleanTitle || row.productName,
       collectionLabel: row.collectionLabel,
     });
 
     const fields: NeedsReviewBlankFieldItem[] = [];
+
+    // 0. Product Name cleanup (embedded size mismatch like 36"x36" on 42X42, or orientation mismatch)
+    const currentDisplayTitle = normText(row.storefrontDisplayTitle);
+    if (!locked.has("storefront_display_title") && !locked.has("title")) {
+      if (currentDisplayTitle) {
+        const sizeMismatch = detectSkuTitleSizeMismatch(sku, currentDisplayTitle);
+        const titleClean = generateCleanFriendlyProductName(currentDisplayTitle, [
+          row.productName,
+          cached?.liveTitle,
+        ]);
+        const orientTitle = fixOrientationCopyForSku(sku, currentDisplayTitle);
+        const targetTitle = orientTitle.changed
+          ? generateCleanFriendlyProductName(orientTitle.fixed).cleanTitle || orientTitle.fixed
+          : titleClean.cleanTitle;
+        if (
+          targetTitle &&
+          !looksLikeRawSku(targetTitle) &&
+          (sizeMismatch.mismatched ||
+            titleClean.hadDimensions ||
+            orientTitle.changed) &&
+          targetTitle !== currentDisplayTitle
+        ) {
+          fields.push({
+            field: "storefront_display_title",
+            plainLabel: "Product Name",
+            proposedValue: targetTitle,
+            sourceLabel: "CC Patio Naming Standard",
+            cleanedNotice: "Fixed Size/Orientation",
+            reason: sizeMismatch.mismatched
+              ? `Title size (${sizeMismatch.titleSize}) did not match SKU (${sizeMismatch.skuSize})`
+              : orientTitle.changed
+                ? "Aligned Left/Right orientation wording with SKU"
+                : "Removed embedded size from main title (shown dynamically under title)",
+          });
+          counts.descriptions += 1;
+        }
+      }
+    }
 
     // 1. Main Photo (blank or staging ccpatiodev2 URL)
     const currentImage = normText(row.imageUrl);
@@ -595,8 +720,8 @@ export async function buildNeedsReviewBackfillSummary(): Promise<NeedsReviewBack
             plainLabel: "Main Product Photo",
             proposedValue: upgraded,
             sourceLabel: "Live Website (ccpatio.com)",
-            cleanedNotice: null,
-            reason: "Upgraded to live ccpatio.com photo",
+            cleanedNotice: "Upgraded to Live Photo",
+            reason: "Upgraded staging media URL to live ccpatio.com photo",
           });
           counts.photos += 1;
         }
@@ -614,69 +739,159 @@ export async function buildNeedsReviewBackfillSummary(): Promise<NeedsReviewBack
       }
     }
 
-    // 2. Extra Gallery Photos (blank only)
+    // 2. Extra Gallery Photos (blank OR containing staging ccpatiodev2 URLs)
     const currentGallery = Array.isArray(row.galleryImageUrls)
       ? (row.galleryImageUrls as string[]).filter(Boolean)
       : [];
-    if (!locked.has("gallery_image_urls") && currentGallery.length === 0 && cached?.liveGallery?.length) {
-      const upgradedUrls = cached.liveGallery.map(
-        (u) => upgradeStagingMediaUrlToLive(u) ?? u,
-      );
-      fields.push({
-        field: "gallery_image_urls",
-        plainLabel: "Extra Gallery Photos",
-        proposedValue: upgradedUrls.join("\n"),
-        galleryUrls: upgradedUrls,
-        sourceLabel: "Live Website (ccpatio.com)",
-        cleanedNotice: null,
-        reason: `Hub gallery is blank; ${upgradedUrls.length} photo${upgradedUrls.length === 1 ? "" : "s"} ready from Live Website`,
-      });
-      counts.photos += 1;
+    if (!locked.has("gallery_image_urls")) {
+      if (currentGallery.length === 0 && cached?.liveGallery?.length) {
+        const upgradedUrls = cached.liveGallery.map(
+          (u) => upgradeStagingMediaUrlToLive(u) ?? u,
+        );
+        fields.push({
+          field: "gallery_image_urls",
+          plainLabel: "Extra Gallery Photos",
+          proposedValue: upgradedUrls.join("\n"),
+          galleryUrls: upgradedUrls,
+          sourceLabel: "Live Website (ccpatio.com)",
+          cleanedNotice: null,
+          reason: `Hub gallery is blank; ${upgradedUrls.length} photo${upgradedUrls.length === 1 ? "" : "s"} ready from Live Website`,
+        });
+        counts.photos += 1;
+      } else if (
+        currentGallery.some((u) => /ccpatiodev2\.primeview\.com/i.test(u))
+      ) {
+        const upgradedUrls = currentGallery.map(
+          (u) => upgradeStagingMediaUrlToLive(u) ?? u,
+        );
+        fields.push({
+          field: "gallery_image_urls",
+          plainLabel: "Extra Gallery Photos",
+          proposedValue: upgradedUrls.join("\n"),
+          galleryUrls: upgradedUrls,
+          sourceLabel: "Live Website (ccpatio.com)",
+          cleanedNotice: "Upgraded to Live Photo",
+          reason: "Upgraded staging gallery URLs to live ccpatio.com photos",
+        });
+        counts.photos += 1;
+      }
     }
 
-    // 3. Product Description (blank only)
+    // 3. Product Description (blank OR existing e-com copy with legacy steel / orientation mismatch)
     const currentDesc = normText(row.marketingDescription);
-    if (!locked.has("marketing_description") && !currentDesc && !nameCheck.needsFriendlyName) {
-      const rawCandidate =
-        cached?.liveDesc ||
-        (warranty.isThirdParty
-          ? `Curated by CC Patio, the ${nameCheck.cleanTitle} brings dependable outdoor performance and refined style to residential patios and commercial hospitality spaces.`
-          : `Handcrafted in Phoenix by CC Patio, the ${nameCheck.cleanTitle} features a marine-grade powder-coated aluminum frame paired with custom Sunbrella outdoor cushions designed for year-round comfort.`);
-      const scrubbed = scrubPolicyCopy(rawCandidate);
-      if (scrubbed.cleaned) {
-        fields.push({
+    if (!locked.has("marketing_description") && !nameCheck.needsFriendlyName) {
+      if (!currentDesc) {
+        const rawCandidate =
+          cached?.liveDesc ||
+          buildArchetypeSafeDescription({
+            ...archetypeCtx,
+            cleanTitle: nameCheck.cleanTitle,
+            collectionLabel: row.collectionLabel,
+            isThirdParty: warranty.isThirdParty,
+          });
+        const scrubbed = scrubPolicyCopy(rawCandidate);
+        const orientFixed = fixOrientationCopyForSku(sku, scrubbed.cleaned);
+        const safeDesc = sanitizeGeneratedCopyForArchetype(orientFixed.fixed, {
+          ...archetypeCtx,
           field: "marketing_description",
-          plainLabel: "Product Description",
-          proposedValue: scrubbed.cleaned,
-          sourceLabel: cached?.liveDesc ? "Live Website (ccpatio.com)" : "CC Patio Brand Copy",
-          cleanedNotice: calmScrubNotice(scrubbed.diffs),
-          reason: cached?.liveDesc
-            ? "Hub description is blank; pre-filled from Live Website"
-            : "Hub description is blank; pre-filled from CC Patio brand copy",
+          cleanTitle: nameCheck.cleanTitle,
+          isThirdParty: warranty.isThirdParty,
         });
-        counts.descriptions += 1;
+        if (safeDesc) {
+          fields.push({
+            field: "marketing_description",
+            plainLabel: "Product Description",
+            proposedValue: safeDesc,
+            sourceLabel: cached?.liveDesc ? "Live Website (ccpatio.com)" : "CC Patio Brand Copy",
+            cleanedNotice: orientFixed.changed
+              ? "Fixed Size/Orientation"
+              : calmScrubNotice(scrubbed.diffs),
+            reason: cached?.liveDesc
+              ? "Hub description is blank; pre-filled from Live Website"
+              : "Hub description is blank; pre-filled from CC Patio brand copy",
+          });
+          counts.descriptions += 1;
+        }
+      } else {
+        // Strictly E-Commerce layer (`ecommerce_listings.marketing_description`) — NEVER finished_goods_catalog.description (Rule #4)
+        const scrubbed = scrubPolicyCopy(currentDesc);
+        const orientFixed = fixOrientationCopyForSku(sku, scrubbed.cleaned);
+        const hasSteelFix = scrubbed.diffs.some((d) => d.rule === "aluminum_only");
+        if (
+          (hasSteelFix && orientFixed.fixed !== currentDesc) ||
+          orientFixed.changed
+        ) {
+          fields.push({
+            field: "marketing_description",
+            plainLabel: "Product Description",
+            proposedValue: orientFixed.fixed,
+            sourceLabel: "Aluminum-Only E-Com Cleanup",
+            cleanedNotice: hasSteelFix
+              ? "Cleaned for Aluminum-Only"
+              : "Fixed Size/Orientation",
+            reason: hasSteelFix
+              ? "Existing e-commerce description mentions steel framing"
+              : "Aligned Left/Right orientation copy with SKU",
+          });
+          counts.descriptions += 1;
+        }
       }
     }
 
-    // 4. Materials & Care (blank only)
+    // 4. Materials & Care (blank OR existing e-com copy with legacy steel / orientation mismatch)
     const currentConstruction = normText(row.constructionDetails);
-    if (!locked.has("construction_details") && !currentConstruction) {
-      const rawCandidate = cached?.liveConstruction || defaultMaterialsAndCare(warranty.isThirdParty);
-      const scrubbed = scrubPolicyCopy(rawCandidate);
-      if (scrubbed.cleaned) {
-        fields.push({
+    if (!locked.has("construction_details")) {
+      if (!currentConstruction) {
+        const rawCandidate =
+          cached?.liveConstruction ||
+          buildArchetypeSafeMaterialsAndCare({
+            ...archetypeCtx,
+            isThirdParty: warranty.isThirdParty,
+          });
+        const scrubbed = scrubPolicyCopy(rawCandidate);
+        const safeConstruction = sanitizeGeneratedCopyForArchetype(scrubbed.cleaned, {
+          ...archetypeCtx,
           field: "construction_details",
-          plainLabel: "Materials & Care",
-          proposedValue: scrubbed.cleaned,
-          sourceLabel: cached?.liveConstruction ? "Live Website (ccpatio.com)" : "CC Patio Care Defaults",
-          cleanedNotice: calmScrubNotice(scrubbed.diffs),
-          reason: "Hub Materials & Care is blank; pre-filled for Aluminum-Only care",
+          cleanTitle: nameCheck.cleanTitle,
+          isThirdParty: warranty.isThirdParty,
         });
-        counts.materialsAndCare += 1;
+        if (safeConstruction) {
+          fields.push({
+            field: "construction_details",
+            plainLabel: "Materials & Care",
+            proposedValue: safeConstruction,
+            sourceLabel: cached?.liveConstruction ? "Live Website (ccpatio.com)" : "CC Patio Care Defaults",
+            cleanedNotice: calmScrubNotice(scrubbed.diffs),
+            reason: "Hub Materials & Care is blank; pre-filled for Aluminum-Only care",
+          });
+          counts.materialsAndCare += 1;
+        }
+      } else {
+        const scrubbed = scrubPolicyCopy(currentConstruction);
+        const orientFixed = fixOrientationCopyForSku(sku, scrubbed.cleaned);
+        const hasSteelFix = scrubbed.diffs.some((d) => d.rule === "aluminum_only");
+        if (
+          (hasSteelFix && orientFixed.fixed !== currentConstruction) ||
+          orientFixed.changed
+        ) {
+          fields.push({
+            field: "construction_details",
+            plainLabel: "Materials & Care",
+            proposedValue: orientFixed.fixed,
+            sourceLabel: "Aluminum-Only E-Com Cleanup",
+            cleanedNotice: hasSteelFix
+              ? "Cleaned for Aluminum-Only"
+              : "Fixed Size/Orientation",
+            reason: hasSteelFix
+              ? "Existing e-commerce Materials & Care mentions steel framing"
+              : "Aligned Left/Right orientation wording with SKU",
+          });
+          counts.materialsAndCare += 1;
+        }
       }
     }
 
-    // 5. Warranty (blank only — using 3rd-party brand detection!)
+    // 5. Warranty (blank only — using 3rd-party & archetype stone/non-stone detection!)
     const currentWarranty = formatWarrantySummary(
       row.warrantyTermMonths,
       row.warrantyCovers,
@@ -695,17 +910,32 @@ export async function buildNeedsReviewBackfillSummary(): Promise<NeedsReviewBack
       counts.warranty += 1;
     }
 
-    // 6. Google Search Title & Summary (blank only — NEVER "Uncategorized Outdoor Furniture Outdoor Furniture"!)
+    // 6. Google Search Title, Summary & Deterministic URL Slug
     const currentSeoTitle = normText(row.seoTitle);
     const currentSeoDesc = normText(row.seoDescription);
-    if (!nameCheck.needsFriendlyName && (!currentSeoTitle || !currentSeoDesc)) {
+    const currentSlug = normText(row.slug);
+    if (!nameCheck.needsFriendlyName && (!currentSeoTitle || !currentSeoDesc || !currentSlug)) {
       const seo = generateCleanSeoMetadata({
         cleanTitle: nameCheck.cleanTitle,
+        globalSku: sku,
         collectionLabel: row.collectionLabel,
         drawingSection: row.drawingSection,
+        productArchetype: row.productArchetype,
         marketingDescription: currentDesc || cached?.liveDesc || null,
         isThirdParty: warranty.isThirdParty,
+        existingSlug: currentSlug || cached?.liveSlug || null,
       });
+      if (!locked.has("slug") && !currentSlug && seo.slug) {
+        fields.push({
+          field: "slug",
+          plainLabel: "Website Address Slug",
+          proposedValue: seo.slug,
+          sourceLabel: cached?.liveSlug ? "Live Website (ccpatio.com)" : "CC Patio Search Defaults",
+          cleanedNotice: null,
+          reason: "Hub website slug is blank; pre-filled cleanly for Store API & permalink sync",
+        });
+        counts.googleSearch += 1;
+      }
       if (!locked.has("seo_title") && !currentSeoTitle && seo.seoTitle) {
         fields.push({
           field: "seo_title",
@@ -801,7 +1031,7 @@ export async function buildNeedsReviewBackfillSummary(): Promise<NeedsReviewBack
     countsByCategory: counts,
     items,
     standaloneUncurated,
-    activeChildVariationsCount: activeChildVariations.length || 8,
+    activeChildVariationsCount: activeChildVariations.length,
     activeChildVariations,
   };
 }
@@ -901,13 +1131,15 @@ export async function listOffWebsiteFactoryCatalog(input: {
       Number(r.shipWeight ?? 0) > 0;
     const hasKatanaLink = r.katanaVariantId != null && Number(r.katanaVariantId) > 0;
     const hasAdminPrice = msrp != null && msrp > 0;
+    const hasFactoryCost = cost != null && cost > 0;
     const hasPositiveMargin =
-      hasAdminPrice && cost != null && cost > 0 ? msrp! > cost : false;
+      hasAdminPrice && hasFactoryCost ? msrp! > cost! : false;
 
     const readiness = plainEnglishReadinessPills({
       hasKatanaLink,
       hasBoxSize,
       hasAdminPrice,
+      hasFactoryCost,
       hasPositiveMargin,
     });
 
@@ -939,6 +1171,32 @@ export async function listOffWebsiteFactoryCatalog(input: {
 
 // ── Website Page Cleanup (For Web Team) — Plain English, Zero snake_case ─────
 
+const COASTAL_ALUMINUM_PDP_REPLACEMENT =
+  "Online orders are crafted exclusively in rust-proof, marine-grade powder-coated aluminum for coastal marine-layer and all-climate warranty protection. Custom steel-frame builds are available through our showrooms.";
+
+function isEcommerceProductUrl(url: string | null | undefined): boolean {
+  const raw = String(url ?? "").trim();
+  if (!raw) return false;
+  try {
+    return /^\/product\/[^/]+/i.test(new URL(raw).pathname);
+  } catch {
+    return /\/product\/[^/]+/i.test(raw);
+  }
+}
+
+function isTrackingPixelAsset(value: string | null | undefined): boolean {
+  const raw = String(value ?? "").trim().toLowerCase();
+  if (!raw) return false;
+  return (
+    /bat\.bing\.com/i.test(raw) ||
+    /facebook\.com\/tr\b/i.test(raw) ||
+    /google-analytics\.com/i.test(raw) ||
+    /googletagmanager\.com/i.test(raw) ||
+    /doubleclick\.net/i.test(raw) ||
+    /analytics\.google\.com/i.test(raw)
+  );
+}
+
 const CLEANUP_CATEGORY_MAP: Record<
   string,
   { issueType: string; priority: "High" | "Medium" | "Low"; defaultFix: string }
@@ -946,12 +1204,12 @@ const CLEANUP_CATEGORY_MAP: Record<
   legacy_steel_claim: {
     issueType: "Mentions Steel Frames",
     priority: "High",
-    defaultFix: "Replace steel wording with marine-grade powder-coated aluminum.",
+    defaultFix: "Replace steel wording with marine-grade powder-coated aluminum on this online product page.",
   },
   humid_climate_holdover: {
     issueType: "Coastal / Humid Climate Holdover Copy",
     priority: "Medium",
-    defaultFix: "Remove the old 'aluminum recommended for humid climates' line.",
+    defaultFix: COASTAL_ALUMINUM_PDP_REPLACEMENT,
   },
   stale_pu_price_popup: {
     issueType: "Outdated Gallery Popup Price",
@@ -971,7 +1229,12 @@ const CLEANUP_CATEGORY_MAP: Record<
   hub_copy_typo: {
     issueType: "Wording Typo",
     priority: "Low",
-    defaultFix: "Update the measurement or spelling typo on the page.",
+    defaultFix: "Approve scrubbed replacement in Needs Review.",
+  },
+  stale_storefront_price: {
+    issueType: "Website Price Differs from Hub",
+    priority: "Medium",
+    defaultFix: "Verify approved Hub price (Admin Only) and sync Hub to Website.",
   },
 };
 
@@ -985,31 +1248,85 @@ export function loadWebsitePageCleanupList(): {
 
   const items: WebsitePageCleanupItem[] = [];
   const counts = new Map<string, number>();
+  const seenKeys = new Set<string>();
+  let swatchGapCount = 0;
 
   for (const r of raw) {
+    if (r.category === "swatch_hover_gap") {
+      swatchGapCount += 1;
+      continue;
+    }
     const mapped = CLEANUP_CATEGORY_MAP[r.category];
-    if (!mapped) continue; // Keep Web Team list focused on actionable website page cleanup
+    if (!mapped) continue;
+
+    // Owner Rule #4: Restrict "Mentions Steel Frames" & PDP humid-climate alerts strictly to /product/* e-commerce pages
+    if (
+      (r.category === "legacy_steel_claim" || r.category === "humid_climate_holdover") &&
+      !isEcommerceProductUrl(r.url)
+    ) {
+      continue;
+    }
+
+    // Exclude analytics/ad tracking pixels from Broken Website Photo checks
+    if (
+      r.category === "broken_image" &&
+      (isTrackingPixelAsset(r.evidence) || isTrackingPixelAsset(r.url))
+    ) {
+      continue;
+    }
+
+    const normUrl = String(r.url ?? "")
+      .trim()
+      .toLowerCase()
+      .replace(/\/+$/, "");
+    const dedupKey = `${r.category}::${normUrl}::${(r.sku ?? "").toUpperCase()}::${
+      r.category === "stale_pu_price_popup" ? r.evidence.slice(0, 60) : ""
+    }`;
+    if (seenKeys.has(dedupKey)) continue;
+    seenKeys.add(dedupKey);
+
     const cleanSummary = r.summary
       .replace(/\.pu-price/gi, "gallery popup")
       .replace(/\bElementor\b/gi, "page builder")
       .replace(/\bSSOT\b/gi, "Hub")
       .replace(/\bsync_to_woo\b/gi, "website visibility");
-    const cleanFix = (r.recommendedFix || mapped.defaultFix)
+    const rawFix =
+      r.category === "humid_climate_holdover"
+        ? COASTAL_ALUMINUM_PDP_REPLACEMENT
+        : r.recommendedFix || mapped.defaultFix;
+    const cleanFix = rawFix
       .replace(/\.pu-price/gi, "gallery popup")
       .replace(/\bElementor\b/gi, "page builder")
-      .replace(/\bSSOT\b/gi, "Hub");
+      .replace(/\bSSOT\b/gi, "Hub")
+      .replace(/\bin Tab 1\b/gi, "in Needs Review")
+      .replace(/`4" Risers`/g, '4" Risers');
 
     items.push({
       id: r.id,
       priority: mapped.priority,
       issueType: mapped.issueType,
       pageUrl: r.url,
-      productCode: r.sku && !looksLikeRawSku(r.sku) ? r.sku : r.sku,
+      productCode: r.sku && !looksLikeRawSku(r.sku) ? r.sku : null,
       summary: cleanSummary,
       detail: r.evidence.slice(0, 220),
       suggestedFix: cleanFix,
     });
     counts.set(mapped.issueType, (counts.get(mapped.issueType) ?? 0) + 1);
+  }
+
+  if (swatchGapCount > 0) {
+    const issueType = "Finish Swatch Preview Gaps";
+    items.push({
+      id: "C-SWATCH-SUMMARY",
+      priority: "Low",
+      issueType,
+      pageUrl: "https://www.ccpatio.com/online-product/",
+      productCode: null,
+      summary: `${swatchGapCount} finish swatches are missing thumbnail or enlarged hover-zoom textures`,
+      detail: `${swatchGapCount} active finishes need thumbnail or 2K hover-zoom assets in Finishes Studio.`,
+      suggestedFix: "Upload high-resolution swatch thumbnails and 2K hover-zoom textures in Finishes.",
+    });
+    counts.set(issueType, 1);
   }
 
   return {

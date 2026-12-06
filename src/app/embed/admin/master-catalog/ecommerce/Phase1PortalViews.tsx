@@ -250,6 +250,31 @@ export function HubWooRowSyncControls({
   );
   const [savingHubOnly, setSavingHubOnly] = useState(false);
 
+  // Synchronous ref mirrors prevent stale closure submissions on rapid edits/syncs (P1-5)
+  const discrepancyRef = useRef<WooHubRowDiscrepancy | null>(null);
+  const choicesRef = useRef<Partial<Record<WooHubDiffField, WooFieldChoice>>>({});
+  const draftValuesRef = useRef<Partial<Record<WooHubDiffField, string>>>({});
+  const dirtyInlineFieldsRef = useRef<Partial<Record<WooHubDiffField, boolean>>>({});
+
+  discrepancyRef.current = discrepancy;
+  choicesRef.current = choices;
+  draftValuesRef.current = draftValues;
+  dirtyInlineFieldsRef.current = dirtyInlineFields;
+
+  // P2-2: Escape closes photo lightbox first (capture phase + stopPropagation) before parent modal
+  useEffect(() => {
+    if (!zoomPhoto) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        setZoomPhoto(null);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [zoomPhoto]);
+
   const loadPreview = useCallback(async () => {
     setLoading(true);
     setSyncFeedback(null);
@@ -264,6 +289,7 @@ export function HubWooRowSyncControls({
       );
       return;
     }
+    discrepancyRef.current = res.discrepancy;
     setDiscrepancy(res.discrepancy);
     setFilterMode(res.discrepancy.diffCount > 0 ? "differences" : "all");
     const nextChoices: Partial<Record<WooHubDiffField, WooFieldChoice>> = {};
@@ -287,6 +313,9 @@ export function HubWooRowSyncControls({
             : resolveOptionDraftValue(f, initialChoice);
       }
     }
+    choicesRef.current = nextChoices;
+    draftValuesRef.current = nextDrafts;
+    dirtyInlineFieldsRef.current = {};
     setChoices(nextChoices);
     setDraftValues(nextDrafts);
     setDirtyInlineFields({});
@@ -295,6 +324,7 @@ export function HubWooRowSyncControls({
 
   const handleSelectFieldChoice = useCallback(
     (f: WooHubRowDiscrepancy["fields"][number], nextChoice: WooFieldChoice) => {
+      choicesRef.current = { ...choicesRef.current, [f.field]: nextChoice };
       setChoices((prev) => ({ ...prev, [f.field]: nextChoice }));
       if (!f.inlineEditable) return;
       // Protect user-typed inline edits: don't silently overwrite dirty drafts on radio click.
@@ -302,9 +332,11 @@ export function HubWooRowSyncControls({
         if (dirtyPrev[f.field]) {
           return dirtyPrev;
         }
+        const nextVal = resolveOptionDraftValue(f, nextChoice);
+        draftValuesRef.current = { ...draftValuesRef.current, [f.field]: nextVal };
         setDraftValues((draftPrev) => ({
           ...draftPrev,
-          [f.field]: resolveOptionDraftValue(f, nextChoice),
+          [f.field]: nextVal,
         }));
         return dirtyPrev;
       });
@@ -314,14 +346,17 @@ export function HubWooRowSyncControls({
 
   const handleResetInlineField = useCallback(
     (f: WooHubRowDiscrepancy["fields"][number]) => {
-      const activeChoice = choices[f.field] ?? f.defaultChoice;
+      const activeChoice = choicesRef.current[f.field] ?? f.defaultChoice;
+      const nextVal = resolveOptionDraftValue(f, activeChoice);
+      dirtyInlineFieldsRef.current = { ...dirtyInlineFieldsRef.current, [f.field]: false };
+      draftValuesRef.current = { ...draftValuesRef.current, [f.field]: nextVal };
       setDirtyInlineFields((prev) => ({ ...prev, [f.field]: false }));
       setDraftValues((prev) => ({
         ...prev,
-        [f.field]: resolveOptionDraftValue(f, activeChoice),
+        [f.field]: nextVal,
       }));
     },
-    [choices],
+    [],
   );
 
   const closeModal = useCallback(() => {
@@ -374,20 +409,26 @@ export function HubWooRowSyncControls({
   const runSync = useCallback(
     async (options?: { saveHubOnly?: boolean }) => {
       const saveHubOnly = Boolean(options?.saveHubOnly);
+      // Read latest synchronous state from refs so rapid edits before clicking never submit stale closures (P1-5)
+      const latestDiscrepancy = discrepancyRef.current;
+      const latestChoices = choicesRef.current;
+      const latestDrafts = draftValuesRef.current;
+      const latestDirty = dirtyInlineFieldsRef.current;
+
       const categoryProtection = resolveCategorySyncProtection(
-        choices.category_attributes === "keep_hub" ? "keep_hub" : "accept_woo",
+        latestChoices.category_attributes === "keep_hub" ? "keep_hub" : "accept_woo",
       );
       if (!saveHubOnly) {
         const confirmMsg =
           hubWooLiveSyncConfirmMessage({
             globalSku,
-            isChildVariation: discrepancy?.isChildVariation ?? false,
-            parentAnchorSku: discrepancy?.parentAnchorSku ?? null,
-            liveWrite: discrepancy?.liveWriteActive ?? false,
+            isChildVariation: latestDiscrepancy?.isChildVariation ?? false,
+            parentAnchorSku: latestDiscrepancy?.parentAnchorSku ?? null,
+            liveWrite: latestDiscrepancy?.liveWriteActive ?? false,
             overrideWebsiteCategories: categoryProtection.overrideCategories,
           }) ??
-          (discrepancy?.slugOwnedByParent
-            ? `This is a child size / orientation row. The shared website address name stays with ${discrepancy.parentAnchorSku ?? "the parent product"} and will not be overwritten. Continue syncing ${globalSku}?`
+          (latestDiscrepancy?.slugOwnedByParent
+            ? `This is a child size / orientation row. The shared website address name stays with ${latestDiscrepancy.parentAnchorSku ?? "the parent product"} and will not be overwritten. Continue syncing ${globalSku}?`
             : null);
         if (confirmMsg && typeof window !== "undefined") {
           const ok = window.confirm(confirmMsg);
@@ -398,23 +439,23 @@ export function HubWooRowSyncControls({
       // Website Categories & Options: default to Use Website ("accept_woo") unless explicitly changed.
       // Prices are Admin-only in Hub — always keep_hub here.
       const safeChoices: Partial<Record<WooHubDiffField, WooFieldChoice>> = {
-        ...choices,
+        ...latestChoices,
         aluminum_msrp: "keep_hub",
         sale_price: "keep_hub",
         category_attributes: categoryProtection.effectiveChoice,
       };
-      if (discrepancy?.slugOwnedByParent) {
+      if (latestDiscrepancy?.slugOwnedByParent) {
         safeChoices.slug = "keep_hub";
       }
 
       // Collect non-price inline-edited or pre-filled working draft values
       const customValues: Partial<Record<WooHubDiffField, string>> = {};
-      for (const f of discrepancy?.fields ?? []) {
+      for (const f of latestDiscrepancy?.fields ?? []) {
         if (!f.inlineEditable || f.adminPriceOnly) continue;
-        const draft = draftValues[f.field];
+        const draft = latestDrafts[f.field];
         if (draft == null) continue;
         const trimmed = draft.trim();
-        const isDirty = Boolean(dirtyInlineFields[f.field]);
+        const isDirty = Boolean(latestDirty[f.field]);
         const chosen = safeChoices[f.field] ?? f.defaultChoice;
         if (
           isDirty ||
@@ -483,7 +524,7 @@ export function HubWooRowSyncControls({
         appliedFields: res.appliedFields,
         pushed: res.pushed,
         dryRun: res.dryRun,
-        liveWriteActive: res.liveWriteActive ?? discrepancy?.liveWriteActive,
+        liveWriteActive: res.liveWriteActive ?? latestDiscrepancy?.liveWriteActive,
         preservedWebsiteCategories:
           res.preservedWebsiteCategories ??
           categoryProtection.preserveWebsiteCategories,
@@ -492,7 +533,7 @@ export function HubWooRowSyncControls({
       setSyncFeedback(feedback);
       onToast?.(feedback.toastText);
     },
-    [choices, dirtyInlineFields, discrepancy, draftValues, embedToken, globalSku, onToast],
+    [embedToken, globalSku, onToast],
   );
 
   const diffCount = discrepancy?.diffCount ?? 0;
@@ -515,6 +556,7 @@ export function HubWooRowSyncControls({
         f.field === "construction_details" ||
         f.field === "warranty_summary" ||
         f.field === "seo_title" ||
+        f.field === "subheader_text" ||
         // Always surface copy/text when either side has content so empty Hub +
         // filled Woo (Use Woo backfill) is never hidden from the modal.
         (WOO_HUB_TEXT_BACKFILL_FIELDS.has(f.field) &&
@@ -577,6 +619,7 @@ export function HubWooRowSyncControls({
         }
         next[f.field] = choice;
       }
+      choicesRef.current = next;
       setChoices(next);
     },
     [choices, discrepancy],
@@ -620,7 +663,7 @@ export function HubWooRowSyncControls({
           onClick={(e) => {
             e.stopPropagation();
             void (async () => {
-              if (!discrepancy) {
+              if (!discrepancyRef.current) {
                 await loadPreview();
               }
               await runSync();
@@ -1094,12 +1137,16 @@ export function HubWooRowSyncControls({
                                           name={`choice-${globalSku}-${f.field}`}
                                           data-testid={`keep-hub-${globalSku}-${f.field}`}
                                           checked={choice === "keep_hub"}
-                                          onChange={() =>
+                                          onChange={() => {
+                                            choicesRef.current = {
+                                              ...choicesRef.current,
+                                              [f.field]: "keep_hub",
+                                            };
                                             setChoices((prev) => ({
                                               ...prev,
                                               [f.field]: "keep_hub",
-                                            }))
-                                          }
+                                            }));
+                                          }}
                                         />
                                         Use Hub
                                       </label>
@@ -1116,12 +1163,16 @@ export function HubWooRowSyncControls({
                                           data-testid={`accept-woo-${globalSku}-${f.field}`}
                                           disabled={!f.acceptAllowed}
                                           checked={choice === "accept_woo"}
-                                          onChange={() =>
+                                          onChange={() => {
+                                            choicesRef.current = {
+                                              ...choicesRef.current,
+                                              [f.field]: "accept_woo",
+                                            };
                                             setChoices((prev) => ({
                                               ...prev,
                                               [f.field]: "accept_woo",
-                                            }))
-                                          }
+                                            }));
+                                          }}
                                         />
                                         Use Website
                                       </label>
@@ -1486,13 +1537,22 @@ export function HubWooRowSyncControls({
                                                 next[idx],
                                                 next[idx - 1],
                                               ];
+                                              const joined = next.join("\n");
+                                              dirtyInlineFieldsRef.current = {
+                                                ...dirtyInlineFieldsRef.current,
+                                                gallery_images: true,
+                                              };
+                                              draftValuesRef.current = {
+                                                ...draftValuesRef.current,
+                                                gallery_images: joined,
+                                              };
                                               setDirtyInlineFields((p) => ({
                                                 ...p,
                                                 gallery_images: true,
                                               }));
                                               setDraftValues((p) => ({
                                                 ...p,
-                                                gallery_images: next.join("\n"),
+                                                gallery_images: joined,
                                               }));
                                             }}
                                             className="rounded border border-slate-200 px-1 text-[10px] text-slate-600 disabled:opacity-30"
@@ -1509,13 +1569,22 @@ export function HubWooRowSyncControls({
                                                 next[idx],
                                                 next[idx + 1],
                                               ];
+                                              const joined = next.join("\n");
+                                              dirtyInlineFieldsRef.current = {
+                                                ...dirtyInlineFieldsRef.current,
+                                                gallery_images: true,
+                                              };
+                                              draftValuesRef.current = {
+                                                ...draftValuesRef.current,
+                                                gallery_images: joined,
+                                              };
                                               setDirtyInlineFields((p) => ({
                                                 ...p,
                                                 gallery_images: true,
                                               }));
                                               setDraftValues((p) => ({
                                                 ...p,
-                                                gallery_images: next.join("\n"),
+                                                gallery_images: joined,
                                               }));
                                             }}
                                             className="rounded border border-slate-200 px-1 text-[10px] text-slate-600 disabled:opacity-30"
@@ -1527,13 +1596,22 @@ export function HubWooRowSyncControls({
                                             title="Remove photo"
                                             onClick={() => {
                                               const next = arr.filter((_, i) => i !== idx);
+                                              const joined = next.join("\n");
+                                              dirtyInlineFieldsRef.current = {
+                                                ...dirtyInlineFieldsRef.current,
+                                                gallery_images: true,
+                                              };
+                                              draftValuesRef.current = {
+                                                ...draftValuesRef.current,
+                                                gallery_images: joined,
+                                              };
                                               setDirtyInlineFields((p) => ({
                                                 ...p,
                                                 gallery_images: true,
                                               }));
                                               setDraftValues((p) => ({
                                                 ...p,
-                                                gallery_images: next.join("\n"),
+                                                gallery_images: joined,
                                               }));
                                             }}
                                             className="rounded border border-rose-200 bg-rose-50 px-1 text-[10px] font-semibold text-rose-700"
@@ -1558,13 +1636,22 @@ export function HubWooRowSyncControls({
                                         const u = newGalleryUrlByField.trim();
                                         if (!u) return;
                                         const next = [...splitGallerySummary(draftVal), u];
+                                        const joined = next.join("\n");
+                                        dirtyInlineFieldsRef.current = {
+                                          ...dirtyInlineFieldsRef.current,
+                                          gallery_images: true,
+                                        };
+                                        draftValuesRef.current = {
+                                          ...draftValuesRef.current,
+                                          gallery_images: joined,
+                                        };
                                         setDirtyInlineFields((p) => ({
                                           ...p,
                                           gallery_images: true,
                                         }));
                                         setDraftValues((p) => ({
                                           ...p,
-                                          gallery_images: next.join("\n"),
+                                          gallery_images: joined,
                                         }));
                                         setNewGalleryUrlByField("");
                                       }}
@@ -1580,10 +1667,13 @@ export function HubWooRowSyncControls({
                                   data-testid={`hub-woo-inline-edit-${globalSku}-${f.field}`}
                                   value={draftVal}
                                   onChange={(e) => {
+                                    const val = e.target.value;
+                                    dirtyInlineFieldsRef.current = { ...dirtyInlineFieldsRef.current, [f.field]: true };
+                                    draftValuesRef.current = { ...draftValuesRef.current, [f.field]: val };
                                     setDirtyInlineFields((p) => ({ ...p, [f.field]: true }));
                                     setDraftValues((p) => ({
                                       ...p,
-                                      [f.field]: e.target.value,
+                                      [f.field]: val,
                                     }));
                                   }}
                                   placeholder={`Enter ${guidance.plainLabel.toLowerCase()}…`}
@@ -1596,10 +1686,13 @@ export function HubWooRowSyncControls({
                                   value={draftVal}
                                   maxLength={f.field === "seo_title" ? 60 : undefined}
                                   onChange={(e) => {
+                                    const val = e.target.value;
+                                    dirtyInlineFieldsRef.current = { ...dirtyInlineFieldsRef.current, [f.field]: true };
+                                    draftValuesRef.current = { ...draftValuesRef.current, [f.field]: val };
                                     setDirtyInlineFields((p) => ({ ...p, [f.field]: true }));
                                     setDraftValues((p) => ({
                                       ...p,
-                                      [f.field]: e.target.value,
+                                      [f.field]: val,
                                     }));
                                   }}
                                   placeholder={

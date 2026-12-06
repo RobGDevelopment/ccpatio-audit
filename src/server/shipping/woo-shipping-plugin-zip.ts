@@ -2689,6 +2689,107 @@ function ccpatio_hub_subheader_price_line_script() {
 }
 
 /**
+ * v1.7.3 (P0-4): Fallback SEO <title> from Hub _ccpatio_seo_title / _yoast_wpseo_title
+ * when neither Yoast SEO nor RankMath has already overridden the document title.
+ */
+add_filter( 'pre_get_document_title', 'ccpatio_hub_fallback_seo_title', 20 );
+function ccpatio_hub_fallback_seo_title( $title ) {
+        if ( ! function_exists( 'is_product' ) || ! is_product() ) {
+                return $title;
+        }
+        if ( defined( 'WPSEO_VERSION' ) || defined( 'RANK_MATH_VERSION' ) ) {
+                return $title;
+        }
+        if ( is_string( $title ) && '' !== trim( $title ) ) {
+                return $title;
+        }
+        $product_id = get_the_ID();
+        if ( ! $product_id ) {
+                return $title;
+        }
+        $hub_title = get_post_meta( (int) $product_id, '_ccpatio_seo_title', true );
+        if ( ! is_string( $hub_title ) || '' === trim( $hub_title ) ) {
+                $hub_title = get_post_meta( (int) $product_id, '_yoast_wpseo_title', true );
+        }
+        $clean = is_string( $hub_title ) ? trim( wp_strip_all_tags( $hub_title ) ) : '';
+        return '' !== $clean ? $clean : $title;
+}
+
+/**
+ * v1.7.3 (P0-4): Fallback <meta name="description"> from Hub _ccpatio_seo_description /
+ * _yoast_wpseo_metadesc on single product pages when Yoast/RankMath is not active.
+ */
+add_action( 'wp_head', 'ccpatio_hub_fallback_seo_meta_description', 5 );
+function ccpatio_hub_fallback_seo_meta_description() {
+        if ( ! function_exists( 'is_product' ) || ! is_product() ) {
+                return;
+        }
+        if ( defined( 'WPSEO_VERSION' ) || defined( 'RANK_MATH_VERSION' ) ) {
+                return;
+        }
+        $product_id = get_the_ID();
+        if ( ! $product_id ) {
+                return;
+        }
+        $hub_desc = get_post_meta( (int) $product_id, '_ccpatio_seo_description', true );
+        if ( ! is_string( $hub_desc ) || '' === trim( $hub_desc ) ) {
+                $hub_desc = get_post_meta( (int) $product_id, '_yoast_wpseo_metadesc', true );
+        }
+        $clean = is_string( $hub_desc ) ? trim( wp_strip_all_tags( $hub_desc ) ) : '';
+        if ( '' === $clean ) {
+                return;
+        }
+        echo '<meta name="description" content="' . esc_attr( $clean ) . '" />' . "\n";
+}
+
+/**
+ * v1.7.3 (P0-4): Expose Hub Materials & Care (_ccpatio_materials_care) and
+ * Warranty (_ccpatio_warranty) cleanly inside WooCommerce product tabs when present.
+ */
+add_filter( 'woocommerce_product_tabs', 'ccpatio_hub_register_materials_warranty_tab', 25 );
+function ccpatio_hub_register_materials_warranty_tab( $tabs ) {
+        if ( ! function_exists( 'is_product' ) || ! is_product() ) {
+                return $tabs;
+        }
+        $product_id = get_the_ID();
+        if ( ! $product_id ) {
+                return $tabs;
+        }
+        $materials = trim( (string) get_post_meta( (int) $product_id, '_ccpatio_materials_care', true ) );
+        $warranty  = trim( (string) get_post_meta( (int) $product_id, '_ccpatio_warranty', true ) );
+        if ( '' === $materials && '' === $warranty ) {
+                return $tabs;
+        }
+        if ( ! isset( $tabs['ccpatio_materials_warranty'] ) ) {
+                $tabs['ccpatio_materials_warranty'] = array(
+                        'title'    => __( 'Materials, Care & Warranty', 'ccpatio-hub-shipping' ),
+                        'priority' => 25,
+                        'callback' => 'ccpatio_hub_render_materials_warranty_tab',
+                );
+        }
+        return $tabs;
+}
+
+function ccpatio_hub_render_materials_warranty_tab() {
+        $product_id = get_the_ID();
+        if ( ! $product_id ) {
+                return;
+        }
+        $materials = trim( (string) get_post_meta( (int) $product_id, '_ccpatio_materials_care', true ) );
+        $warranty  = trim( (string) get_post_meta( (int) $product_id, '_ccpatio_warranty', true ) );
+        echo '<div class="ccpatio-materials-warranty-details">';
+        if ( '' !== $materials ) {
+                echo '<h3>' . esc_html__( 'Materials & Care', 'ccpatio-hub-shipping' ) . '</h3>';
+                echo wpautop( esc_html( $materials ) );
+        }
+        if ( '' !== $warranty ) {
+                echo '<h3>' . esc_html__( 'Warranty', 'ccpatio-hub-shipping' ) . '</h3>';
+                echo wpautop( esc_html( $warranty ) );
+        }
+        echo '</div>';
+}
+
+/**
  * Arm count from Hub / factory SKU grammar (aligned with storefront-addons.ts):
  *   ARMLESS / NOARM / -ARM- / token A → 0
  *   LS / RS / LAF / RAF → 1

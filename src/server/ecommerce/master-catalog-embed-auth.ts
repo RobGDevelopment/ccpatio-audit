@@ -13,6 +13,7 @@ import {
   canAccessEcommercePortal,
   canAccessFullMasterCatalog,
 } from "@/server/ecommerce/ecommerce-32-finish-roster";
+import { canEditCatalogPrices } from "@/server/ecommerce/admin-price-guard";
 import { headers } from "next/headers";
 import {
   EMBED_TOKEN_HEADER,
@@ -40,6 +41,7 @@ export type MasterCatalogAuthOk = {
   email: string | null;
   canAccess: boolean;
   canFullCatalog: boolean;
+  canEditPrices: boolean;
   embedAuthCookie: string | null;
 };
 
@@ -189,6 +191,13 @@ export async function resolveMasterCatalogEmbedAuth(
 
   const embedAuthCookie = secret ? await embedAuthCookieValue(secret) : null;
 
+  const canEditPrices = canEditCatalogPrices({
+    email: hubSession ? sessionEmail : null,
+    role,
+    embedSession: !hubSession || keyOk,
+    partnerSession: storefrontPartner,
+  });
+
   return {
     ok: true,
     embedToken,
@@ -200,6 +209,7 @@ export async function resolveMasterCatalogEmbedAuth(
           email: effectiveEmail,
           role,
         }),
+    canEditPrices,
     embedAuthCookie,
   };
 }

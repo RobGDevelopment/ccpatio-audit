@@ -25,12 +25,18 @@ import {
   buildBrandCopyPassage,
   buildHubMatchIndex,
   candidateLiveMediaUrl,
+  COASTAL_ALUMINUM_PDP_REPLACEMENT,
   decodeHtmlEntities,
   evaluateEcomReadinessLock,
+  fixOrientationCopyForSku,
   generateCleanFamilyTitle,
   generateSeoMetadata,
+  isEcommerceProductPageUrl,
+  isTrackingPixelUrl,
   matchExternalProductToHub,
   parseWarrantyAndCarePage,
+  resolveWarrantyDefaults,
+  sanitizeGeneratedCopyForArchetype,
   scrubPolicyCopy,
   stripHtmlToPlainText,
   synthesizeBrandCopyFromReservoir,
@@ -49,6 +55,10 @@ import {
 
 const LIVE_BASE = "https://www.ccpatio.com";
 const OUT_DIR = path.resolve(process.cwd(), "tmp/three-way-harvest");
+const COMMITTED_SNAPSHOT_PATH = path.resolve(
+  process.cwd(),
+  "src/server/ecommerce/snapshots/three-way-harvest.snapshot.json",
+);
 const FETCH_UA =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36";
 
@@ -577,8 +587,16 @@ async function main() {
   // Build Policy-Scrubbed Brand Copy Reservoir (JSON/in-memory, zero DB tables)
   const reservoir: BrandCopyPassage[] = [];
   const contradictions: ContradictionRecord[] = [];
+  const seenContradictionKeys = new Set<string>();
   let contradictionSeq = 1;
   const pushContradiction = (c: Omit<ContradictionRecord, "id">) => {
+    const normUrl = String(c.url ?? "")
+      .trim()
+      .toLowerCase()
+      .replace(/\/+$/, "");
+    const dedupKey = `${c.category}::${normUrl}::${(c.sku ?? "").toUpperCase()}::${c.category === "stale_pu_price_popup" ? c.evidence.slice(0, 60) : ""}`;
+    if (seenContradictionKeys.has(dedupKey)) return;
+    seenContradictionKeys.add(dedupKey);
     contradictions.push({ id: `C-${String(contradictionSeq++).padStart(4, "0")}`, ...c });
   };
 
@@ -597,29 +615,33 @@ async function main() {
     });
     if (passage) reservoir.push(passage);
 
-    const plain = stripHtmlToPlainText(html);
-    if (/\b(?:powder[- ]coated\s+steel|steel\s+frame|steel\s+and\s+aluminum)\b/i.test(plain)) {
-      const m = plain.match(/[^.!?]{0,60}\b(?:powder[- ]coated\s+steel|steel\s+frame|steel\s+and\s+aluminum)\b[^.!?]{0,80}/i);
-      pushContradiction({
-        severity: "warning",
-        category: "legacy_steel_claim",
-        url: p.link,
-        sku: null,
-        summary: `Live page "${title}" mentions legacy steel frames`,
-        evidence: m?.[0]?.trim() || "Contains steel frame copy",
-        recommendedFix: "Replace with Aluminum-Only marine-grade powder-coated aluminum copy.",
-      });
-    }
-    if (/recommended\s+for\s+humid\s+climates/i.test(plain)) {
-      pushContradiction({
-        severity: "warning",
-        category: "humid_climate_holdover",
-        url: p.link,
-        sku: null,
-        summary: `Legacy "humid climates" frame guidance holdover on page "${title}"`,
-        evidence: 'Contains "Aluminum frame recommended for humid climates..." holdover',
-        recommendedFix: "Update to CC Patio Aluminum-Only frame standard across all climates.",
-      });
+    // Owner Business Rule #4: MTO Showroom/Commercial/Residential/Trade/Blog pages
+    // legitimately offer custom steel + aluminum. Only flag e-commerce /product/* pages!
+    if (isEcommerceProductPageUrl(p.link)) {
+      const plain = stripHtmlToPlainText(html);
+      if (/\b(?:powder[- ]coated\s+steel|steel\s+frame|steel\s+and\s+aluminum)\b/i.test(plain)) {
+        const m = plain.match(/[^.!?]{0,60}\b(?:powder[- ]coated\s+steel|steel\s+frame|steel\s+and\s+aluminum)\b[^.!?]{0,80}/i);
+        pushContradiction({
+          severity: "warning",
+          category: "legacy_steel_claim",
+          url: p.link,
+          sku: null,
+          summary: `Live product page "${title}" mentions legacy steel frames`,
+          evidence: m?.[0]?.trim() || "Contains steel frame copy",
+          recommendedFix: "Replace with Aluminum-Only marine-grade powder-coated aluminum copy.",
+        });
+      }
+      if (/recommended\s+for\s+humid\s+climates/i.test(plain)) {
+        pushContradiction({
+          severity: "warning",
+          category: "humid_climate_holdover",
+          url: p.link,
+          sku: null,
+          summary: `Legacy "humid climates" frame guidance holdover on product page "${title}"`,
+          evidence: 'Contains "Aluminum frame recommended for humid climates..." holdover',
+          recommendedFix: COASTAL_ALUMINUM_PDP_REPLACEMENT,
+        });
+      }
     }
   }
 
@@ -633,20 +655,7 @@ async function main() {
       rawHtml: html,
     });
     if (passage) reservoir.push(passage);
-
-    const plain = stripHtmlToPlainText(html);
-    if (/\bsteel\b/i.test(plain)) {
-      const m = plain.match(/[^.!?]{0,50}\bsteel\b[^.!?]{0,70}/i);
-      pushContradiction({
-        severity: "info",
-        category: "legacy_steel_claim",
-        url: post.link,
-        sku: null,
-        summary: `Blog post "${title}" mentions "steel"`,
-        evidence: m?.[0]?.trim() || "Contains steel mention",
-        recommendedFix: "Audit blog article and clarify CC Patio manufactures marine-grade aluminum frames.",
-      });
-    }
+    // Owner Business Rule #4: Do NOT flag /blog/* or editorial posts for steel mentions.
   }
 
   if (!warrantyHtml) {
@@ -703,6 +712,7 @@ async function main() {
     });
   }
   for (const b of pwResult.brokenImages) {
+    if (isTrackingPixelUrl(b.imgSrc)) continue;
     pushContradiction({
       severity: "critical",
       category: "broken_image",
@@ -714,6 +724,7 @@ async function main() {
     });
   }
   for (const h of pwResult.humidClimateHits) {
+    if (!isEcommerceProductPageUrl(h.url)) continue;
     pushContradiction({
       severity: "warning",
       category: "humid_climate_holdover",
@@ -721,16 +732,18 @@ async function main() {
       sku: null,
       summary: 'Live <main> contains legacy "humid climates" aluminum/steel holdover',
       evidence: h.snippet,
-      recommendedFix: "Replace with Aluminum-Only marine-grade powder-coated aluminum standard copy.",
+      recommendedFix: COASTAL_ALUMINUM_PDP_REPLACEMENT,
     });
   }
   for (const s of pwResult.steelMainHits) {
+    // Owner Business Rule #4: restrict steel-frame alerts strictly to /product/* e-commerce pages
+    if (!isEcommerceProductPageUrl(s.url)) continue;
     pushContradiction({
       severity: "warning",
       category: "legacy_steel_claim",
       url: s.url,
       sku: null,
-      summary: 'Live <main> contains legacy "steel" frame claim',
+      summary: 'Live product page contains legacy "steel" frame claim',
       evidence: s.snippet,
       recommendedFix: "Replace with marine-grade powder-coated aluminum framing copy.",
     });
@@ -1126,7 +1139,7 @@ async function main() {
         sku,
         summary: `Hub copy typo detected on ${sku} (feet mark ' instead of inches " on Risers)`,
         evidence: hubCheckText.match(/\b[2468]'\s*Risers?\b/i)?.[0] || "4' Risers",
-        recommendedFix: 'Approve scrubbed replacement (`4" Risers`) in Tab 1.',
+        recommendedFix: 'Approve scrubbed replacement (4" Risers) in Needs Review.',
       });
     }
 
@@ -1247,8 +1260,10 @@ async function main() {
     const stgDescRaw = stripHtmlToPlainText(stg?.parent.description || stg?.parent.short_description || "");
     const synth = synthesizeBrandCopyFromReservoir({
       cleanTitle: familyTitle,
+      globalSku: sku,
       collectionLabel: primaryListing.collection_label,
       drawingSection: primaryListing.drawing_section,
+      productArchetype: primaryListing.product_archetype,
       isThirdParty,
       reservoir,
     });
@@ -1261,11 +1276,23 @@ async function main() {
             ? stgDescRaw
             : synth.marketingDescription;
       const scrubbed = scrubPolicyCopy(candidateRaw);
+      const safeDesc = sanitizeGeneratedCopyForArchetype(
+        fixOrientationCopyForSku(sku, scrubbed.cleaned || synth.marketingDescription).fixed,
+        {
+          field: "marketing_description",
+          cleanTitle: familyTitle,
+          isThirdParty,
+          globalSku: sku,
+          productName: familyTitle,
+          drawingSection: primaryListing.drawing_section,
+          productArchetype: primaryListing.product_archetype,
+        },
+      );
       skuProposals.push({
         field: "marketing_description",
         table: "ecommerce_listings",
         currentHub: hubDesc || null,
-        proposedValue: scrubbed.cleaned || synth.marketingDescription,
+        proposedValue: safeDesc || synth.marketingDescription,
         source:
           liveDescRaw.length >= 60
             ? "live_ccpatio_scrubbed"
@@ -1277,14 +1304,15 @@ async function main() {
         scrubDiffs: scrubbed.diffs,
       });
     } else {
-      // Check if existing Hub description contains policy violations (steel / hardcoded $ / jargon / 4' Risers)
+      // Check if existing Hub description contains policy violations (steel / hardcoded $ / jargon / 4' Risers / orientation)
       const hubScrub = scrubPolicyCopy(hubDesc);
-      if (hubScrub.changed && hubScrub.diffs.length > 0) {
+      const orientFix = fixOrientationCopyForSku(sku, hubScrub.cleaned);
+      if ((hubScrub.changed && hubScrub.diffs.length > 0) || orientFix.changed) {
         skuProposals.push({
           field: "marketing_description",
           table: "ecommerce_listings",
           currentHub: hubDesc,
-          proposedValue: hubScrub.cleaned,
+          proposedValue: orientFix.fixed,
           source: "hub_policy_scrubber",
           safeFill: false,
           operatorLocked: lockedFields.has("marketing_description") || lockedFields.has("description"),
@@ -1307,13 +1335,22 @@ async function main() {
         scrubDiffs: [],
       });
     }
+    const archetypeWarranty = resolveWarrantyDefaults({
+      globalSku: sku,
+      productOrigin: m.product_origin ? String(m.product_origin) : null,
+      thirdPartyBrand: tp?.vendor_name ?? null,
+      hasThirdPartySource: Boolean(tp),
+      productName: familyTitle,
+      collectionLabel: primaryListing.collection_label,
+      drawingSection: primaryListing.drawing_section,
+      productArchetype: primaryListing.product_archetype,
+    });
     if (fg && !fg.warranty_term_months) {
-      const wp = isThirdParty ? warrantyPolicy.resale : warrantyPolicy.manufactured;
       skuProposals.push({
         field: "warranty_term_months",
         table: "finished_goods_catalog",
         currentHub: null,
-        proposedValue: wp.warrantyTermMonths,
+        proposedValue: archetypeWarranty.warrantyTermMonths,
         source: "ccpatio_warranty_page",
         safeFill: true,
         operatorLocked: lockedFields.has("warranty_term_months"),
@@ -1321,12 +1358,11 @@ async function main() {
       });
     }
     if (fg && !(fg.warranty_covers ?? "").trim()) {
-      const wp = isThirdParty ? warrantyPolicy.resale : warrantyPolicy.manufactured;
       skuProposals.push({
         field: "warranty_covers",
         table: "finished_goods_catalog",
         currentHub: null,
-        proposedValue: wp.warrantyCovers,
+        proposedValue: archetypeWarranty.warrantyCovers,
         source: "ccpatio_warranty_page",
         safeFill: true,
         operatorLocked: lockedFields.has("warranty_covers"),
@@ -1337,8 +1373,10 @@ async function main() {
     // #20 SEO & Permalink Metadata (`slug`, `seo_title` <= 60, `seo_description` 120–155, `product_url`)
     const seoGen = generateSeoMetadata({
       cleanTitle: familyTitle,
+      globalSku: sku,
       collectionLabel: primaryListing.collection_label,
       drawingSection: primaryListing.drawing_section,
+      productArchetype: primaryListing.product_archetype,
       marketingDescription: hubDesc || liveDescRaw || synth.marketingDescription,
       isThirdParty,
       existingSlug: primaryListing.slug || live?.product.slug || stg?.parent.slug || null,
@@ -1631,6 +1669,44 @@ async function main() {
   const summaryPath = path.join(OUT_DIR, "summary.md");
 
   fs.writeFileSync(truthPath, JSON.stringify(payload, null, 2));
+
+  // Write clean, price-scrubbed git-tracked snapshot for Vercel Serverless fallback (P0-1)
+  const serverlessSnapshot = {
+    generatedAt: payload.generatedAt,
+    tab1Families: payload.tab1Families.map((f) => ({
+      familyKey: f.familyKey,
+      cleanFamilyTitle: f.cleanFamilyTitle,
+      collectionLabel: f.collectionLabel,
+      globalSkus: f.globalSkus,
+      heroImageUrl: f.heroImageUrl,
+      sharedProposals: f.sharedProposals,
+      perSkuProposals: f.perSkuProposals.map((s) => ({
+        globalSku: s.globalSku,
+        proposals: s.proposals,
+      })),
+    })),
+    tab2Conflicts: payload.tab2Conflicts.map((c) => ({
+      globalSku: c.globalSku,
+      field: c.field,
+      hubValue: c.hubValue,
+      stagingValue: c.stagingValue,
+      liveValue: c.liveValue,
+    })),
+    tab3UnlistedSynced12: payload.tab3UnlistedSynced12.map((u) => ({
+      globalSku: u.globalSku,
+      originalName: u.originalName,
+      classification: u.classification,
+      stagingParentName: u.stagingParentName,
+      stagingAttributes: u.stagingAttributes,
+      recommendedAction: u.recommendedAction,
+    })),
+    tab4Contradictions: payload.tab4Contradictions,
+  };
+  fs.mkdirSync(path.dirname(COMMITTED_SNAPSHOT_PATH), { recursive: true });
+  fs.writeFileSync(
+    COMMITTED_SNAPSHOT_PATH,
+    JSON.stringify(serverlessSnapshot, null, 2),
+  );
 
   const catCounts = new Map<string, number>();
   for (const c of contradictions) {

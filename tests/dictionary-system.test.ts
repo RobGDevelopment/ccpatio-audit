@@ -108,6 +108,7 @@ describe.skipIf(!hasDb)("dictionary system integration", () => {
   let attrSku = "";
   let fgSnap: Snapshot | null = null;
   let attrSnap: Snapshot | null = null;
+  let seededTempFgSku: string | null = null;
 
   beforeAll(async () => {
     const db = getDb();
@@ -117,9 +118,39 @@ describe.skipIf(!hasDb)("dictionary system integration", () => {
       .where(eq(sku_mappings.category, "Finished Good"))
       .limit(1);
     if (!fg) {
-      throw new Error("No Finished Good SKU in database for integration test");
+      // Seed 1 temporary FG SKU when running against an empty local test DB (P2-4)
+      const tempSku = `FIN-QA-DICT-${Date.now().toString(36).toUpperCase()}`;
+      seededTempFgSku = tempSku;
+      await db.insert(sku_mappings).values({
+        global_sku: tempSku,
+        category: "Finished Good",
+        item_type: "finished_good",
+        original_name: "QA Dictionary Test Sofa",
+        source_file: "vitest-dictionary-seed",
+        is_active: true,
+        uom_purchase: "ea",
+        uom_consume: "ea",
+        attributes: {},
+        version: 1,
+        updated_by: "vitest-seed",
+        updated_at: new Date(),
+      });
+      await db.insert(finished_goods_catalog).values({
+        global_sku: tempSku,
+        msrp: "2500.00",
+        cost: "900.00",
+        length: "72",
+        depth: "34",
+        height: "31",
+        weight: "120",
+        description: "Temporary QA integration seed",
+        updated_by: "vitest-seed",
+        updated_at: new Date(),
+      });
+      fgSku = tempSku;
+    } else {
+      fgSku = fg.global_sku;
     }
-    fgSku = fg.global_sku;
     fgSnap = await loadSnapshot(fgSku);
     if (!fgSnap) {
       throw new Error(`Could not load snapshot for ${fgSku}`);
@@ -137,7 +168,17 @@ describe.skipIf(!hasDb)("dictionary system integration", () => {
   });
 
   afterAll(async () => {
-    if (fgSnap) await restoreSnapshot(fgSnap);
+    if (seededTempFgSku) {
+      const db = getDb();
+      await db
+        .delete(finished_goods_catalog)
+        .where(eq(finished_goods_catalog.global_sku, seededTempFgSku));
+      await db
+        .delete(sku_mappings)
+        .where(eq(sku_mappings.global_sku, seededTempFgSku));
+    } else if (fgSnap) {
+      await restoreSnapshot(fgSnap);
+    }
     if (attrSnap) await restoreSnapshot(attrSnap);
     await closeDb();
   });

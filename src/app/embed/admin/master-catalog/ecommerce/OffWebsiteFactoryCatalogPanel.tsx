@@ -1,12 +1,13 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Loader2, Pencil, Search } from "lucide-react";
 import { useEmbedSession } from "@/components/embed/EmbedSessionProvider";
 import {
   listOffWebsiteFactoryCatalogAction,
   stageFactoryItemToDraftAction,
   toggleFactoryItemOnWebsiteAction,
+  type StagedDraftListingPayload,
 } from "./actions";
 import type { OffWebsiteFactoryCatalogRow } from "@/server/ecommerce/three-way-harvest-store";
 
@@ -28,45 +29,59 @@ export default function OffWebsiteFactoryCatalogPanel({
   searchQuery: string;
   onSearchQueryChange: (next: string) => void;
   onToast: (msg: string) => void;
-  onStagedAndOpenEdit: (globalSku: string) => void;
+  onStagedAndOpenEdit: (globalSku: string, stagedListing?: StagedDraftListingPayload) => void;
   onTotalCountChange?: (count: number) => void;
 }) {
   const { embedToken } = useEmbedSession();
   const [loading, setLoading] = useState(true);
+  const [hasLoadedOnce, setHasLoadedOnce] = useState(false);
   const [rows, setRows] = useState<OffWebsiteFactoryCatalogRow[]>([]);
   const [totalCount, setTotalCount] = useState(0);
   const [offset, setOffset] = useState(0);
   const [busySku, setBusySku] = useState<string | null>(null);
+  const requestSeqRef = useRef(0);
+  const onToastRef = useRef(onToast);
+  const onTotalCountChangeRef = useRef(onTotalCountChange);
+  onToastRef.current = onToast;
+  onTotalCountChangeRef.current = onTotalCountChange;
   const limit = 50;
 
   const loadRows = useCallback(async () => {
+    const seq = ++requestSeqRef.current;
     setLoading(true);
-    const res = await listOffWebsiteFactoryCatalogAction({
-      q: searchQuery,
-      limit,
-      offset,
-      embedToken,
-    }).catch(() => null);
-    setLoading(false);
-    if (!res?.ok) {
-      onToast(
-        res && "error" in res
-          ? res.error
-          : "Could not load Off Website / Factory Catalog.",
-      );
-      return;
+    try {
+      const res = await listOffWebsiteFactoryCatalogAction({
+        q: searchQuery,
+        limit,
+        offset,
+        embedToken,
+      }).catch(() => null);
+      if (seq !== requestSeqRef.current) return;
+      if (!res?.ok) {
+        onToastRef.current(
+          res && "error" in res
+            ? res.error
+            : "Could not load Off Website / Factory Catalog.",
+        );
+        return;
+      }
+      setRows(res.rows);
+      setTotalCount(res.totalCount);
+      setHasLoadedOnce(true);
+      if (!searchQuery.trim()) {
+        onTotalCountChangeRef.current?.(res.totalCount);
+      }
+    } finally {
+      if (seq === requestSeqRef.current) {
+        setLoading(false);
+      }
     }
-    setRows(res.rows);
-    setTotalCount(res.totalCount);
-    if (!searchQuery.trim()) {
-      onTotalCountChange?.(res.totalCount);
-    }
-  }, [embedToken, offset, onToast, onTotalCountChange, searchQuery]);
+  }, [embedToken, offset, searchQuery]);
 
   useEffect(() => {
     const timer = setTimeout(() => {
       void loadRows();
-    }, 180);
+    }, 150);
     return () => clearTimeout(timer);
   }, [loadRows]);
 
@@ -84,7 +99,7 @@ export default function OffWebsiteFactoryCatalogPanel({
       return;
     }
     onToast(`Opened ${row.friendlyName} in Edit Details.`);
-    onStagedAndOpenEdit(row.globalSku);
+    onStagedAndOpenEdit(row.globalSku, res.listing);
   }
 
   async function handleToggleWebsite(
@@ -149,11 +164,14 @@ export default function OffWebsiteFactoryCatalogPanel({
         </div>
       </div>
 
-      {loading ? (
-        <div className="flex items-center gap-2 px-4 py-10 text-xs text-slate-600">
+      {loading && !hasLoadedOnce ? (
+        <div
+          data-testid="off-website-loading-banner"
+          className="flex items-center gap-2 px-4 py-10 text-xs text-slate-600"
+        >
           <Loader2 className="h-4 w-4 animate-spin" /> Loading Factory Catalog…
         </div>
-      ) : rows.length === 0 ? (
+      ) : rows.length === 0 && !loading ? (
         <div className="px-4 py-10 text-center text-xs text-slate-500">
           No matching factory products found.
         </div>
