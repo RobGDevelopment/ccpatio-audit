@@ -44,6 +44,7 @@ import {
 } from "@/server/ecommerce/ecommerce-32-finish-roster";
 import {
   copyConfigurationSubKeyFor,
+  detectSkuTitleArmMismatch,
   websiteFamilyKeyFor,
 } from "@/server/ecommerce/website-families";
 import { familyCollectionScopeKey } from "@/server/ecommerce/woo-row-discrepancy";
@@ -768,16 +769,25 @@ export async function buildNeedsReviewBackfillSummary(): Promise<NeedsReviewBack
               sku,
             ]);
         const orientTitle = fixOrientationCopyForSku(sku, currentDisplayTitle);
-        const targetTitle = orientTitle.changed
-          ? generateCleanFriendlyProductName(orientTitle.fixed).cleanTitle || orientTitle.fixed
-          : titleClean.cleanTitle;
+        const armMismatch = detectSkuTitleArmMismatch({
+          globalSku: sku,
+          productName: row.productName,
+          storefrontDisplayTitle: currentDisplayTitle,
+        });
+        const targetTitle = armMismatch.mismatched && armMismatch.cleanedTitle
+          ? generateCleanFriendlyProductName(armMismatch.cleanedTitle).cleanTitle ||
+            armMismatch.cleanedTitle
+          : orientTitle.changed
+            ? generateCleanFriendlyProductName(orientTitle.fixed).cleanTitle || orientTitle.fixed
+            : titleClean.cleanTitle;
         if (
           targetTitle &&
           !looksLikeRawSku(targetTitle) &&
           (sizeMismatch.mismatched ||
             titleClean.hadDimensions ||
             orientTitle.changed ||
-            hasLaydOrMissingRiser) &&
+            hasLaydOrMissingRiser ||
+            armMismatch.mismatched) &&
           targetTitle !== currentDisplayTitle
         ) {
           fields.push({
@@ -785,16 +795,20 @@ export async function buildNeedsReviewBackfillSummary(): Promise<NeedsReviewBack
             plainLabel: "Product Name",
             proposedValue: targetTitle,
             sourceLabel: "CC Patio Naming Standard",
-            cleanedNotice: hasLaydOrMissingRiser
-              ? "Fixed Name / Risers"
-              : "Fixed Size/Orientation",
-            reason: hasLaydOrMissingRiser
-              ? "Restored canonical Laylo name and riser specification"
-              : sizeMismatch.mismatched
-                ? `Title size (${sizeMismatch.titleSize}) did not match SKU (${sizeMismatch.skuSize})`
-                : orientTitle.changed
-                  ? "Aligned Left/Right orientation wording with SKU"
-                  : "Removed embedded size from main title (shown dynamically under title)",
+            cleanedNotice: armMismatch.mismatched
+              ? 'Removed Erroneous "With Arms"'
+              : hasLaydOrMissingRiser
+                ? "Fixed Name / Risers"
+                : "Fixed Size/Orientation",
+            reason: armMismatch.mismatched
+              ? 'SKU/ERP specs indicate an armless chair/stool, not "With Arms"'
+              : hasLaydOrMissingRiser
+                ? "Restored canonical Laylo name and riser specification"
+                : sizeMismatch.mismatched
+                  ? `Title size (${sizeMismatch.titleSize}) did not match SKU (${sizeMismatch.skuSize})`
+                  : orientTitle.changed
+                    ? "Aligned Left/Right orientation wording with SKU"
+                    : "Removed embedded size from main title (shown dynamically under title)",
           });
           counts.descriptions += 1;
         }

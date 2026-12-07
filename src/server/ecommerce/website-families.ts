@@ -265,12 +265,56 @@ function familyKeyFor(row: WebsiteFamilySourceRow): string {
     .trim();
 }
 
+const ARMLESS_CHAIR_OR_STOOL_SKU_RE = /(?:^|-)(?:DIN-CHA|BST)-(?:1[6-9]|20)X\d+(?:-|$)/i;
+const TITLE_WITH_ARMS_RE = /\b(?:w\/|with)\s*(?:[a-z]+\s+)*arms?\b/i;
+const TITLE_ARMLESS_RE = /\b(?:armless|(?:w\/no|w\/o|without|no)\s+arms?)\b/i;
+
 /**
- * R3 P1-1: Structural configuration discriminator for family copy alignment and
+ * R4 P2-2: Detect when a stale `storefront_display_title` claims `"With Arms"`
+ * while the canonical SKU width (`19X23` armless dining chair / barstool) and
+ * ERP `productName` indicate an armless variant (e.g. `FIN-OCN-DIN-CHA-19X23`).
+ */
+export function detectSkuTitleArmMismatch(input: {
+  globalSku: string;
+  productName?: string | null;
+  storefrontDisplayTitle?: string | null;
+}): { mismatched: boolean; cleanedTitle: string | null } {
+  const sku = (input.globalSku ?? "").trim().toUpperCase();
+  const erp = stripFinBrackets(input.productName);
+  const display = stripFinBrackets(input.storefrontDisplayTitle);
+  if (!display || !TITLE_WITH_ARMS_RE.test(display)) {
+    return { mismatched: false, cleanedTitle: null };
+  }
+  const erpHasArms = TITLE_WITH_ARMS_RE.test(erp) || /(?:^|-)WARMS?(?:-|$)/.test(sku);
+  if (erpHasArms) {
+    return { mismatched: false, cleanedTitle: null };
+  }
+  const erpExplicitArmless = TITLE_ARMLESS_RE.test(erp);
+  const skuNarrowArmless = ARMLESS_CHAIR_OR_STOOL_SKU_RE.test(sku);
+  if (!erpExplicitArmless && !skuNarrowArmless) {
+    return { mismatched: false, cleanedTitle: null };
+  }
+  const cleanedTitle = display
+    .replace(/,?\s*\b(?:w\/|with)\s*(?:[a-z]+\s+)*arms?\b/gi, " ")
+    .replace(/\s{2,}/g, " ")
+    .replace(/\s+([,)])/g, "$1")
+    .trim();
+  return {
+    mismatched: Boolean(cleanedTitle && cleanedTitle !== display),
+    cleanedTitle: cleanedTitle || null,
+  };
+}
+
+/**
+ * R3 P1-1 & R4 P2-2: Structural configuration discriminator for family copy alignment and
  * sibling copy propagation. Keeps Woo parent variation grouping intact where
  * appropriate, while preventing structural config variants (`4" Risers` vs
  * `No Risers`, `With Arms` vs armless, `Backless` vs `With Back`) from
  * cross-seeding or overwriting each other's copy.
+ *
+ * Derives structural modifiers primarily from `globalSku` + ERP `productName` so
+ * a stale `storefrontDisplayTitle` (e.g. `"With Arms"` on `FIN-OCN-DIN-CHA-19X23`)
+ * cannot misclassify an armless SKU into the `with-arms` copy group.
  */
 export function copyConfigurationSubKeyFor(input: {
   globalSku: string;
@@ -278,54 +322,76 @@ export function copyConfigurationSubKeyFor(input: {
   storefrontDisplayTitle?: string | null;
 }): string {
   const sku = (input.globalSku ?? "").trim().toUpperCase();
-  const text = [
-    stripFinBrackets(input.productName),
-    stripFinBrackets(input.storefrontDisplayTitle),
-  ]
-    .filter(Boolean)
-    .join(" ");
+  const erpText = stripFinBrackets(input.productName);
+  const displayText = stripFinBrackets(input.storefrontDisplayTitle);
+  const hasErpText = erpText.length > 0;
 
   const parts: string[] = [];
 
   // 1. Risers vs No Risers (e.g. FIN-TJM-MIS-LAYLO-4R vs FIN-TJM-MIS-LAYLO-NR)
+  // Derive primarily from globalSku + ERP productName; fall back to displayTitle only if ERP omits risers.
   const riserSkuMatch = sku.match(/(?:^|-)(\d+)R(?:-|$)/);
-  const riserTextNumMatch = text.match(
+  const riserErpNumMatch = erpText.match(
+    /\b(?:w\/|with)\s*(\d+(?:\.\d+)?)\s*(?:"|'|in\.?)?\s*risers?\b/i,
+  );
+  const riserDisplayNumMatch = displayText.match(
     /\b(?:w\/|with)\s*(\d+(?:\.\d+)?)\s*(?:"|'|in\.?)?\s*risers?\b/i,
   );
   if (
     /(?:^|-)NR(?:-|$)/.test(sku) ||
-    /\b(?:w\/no|w\/o|without|no)\s+risers?\b/i.test(text)
+    /\b(?:w\/no|w\/o|without|no)\s+risers?\b/i.test(erpText)
   ) {
     parts.push("no-risers");
-  } else if (riserSkuMatch || riserTextNumMatch) {
-    const height = riserSkuMatch?.[1] ?? riserTextNumMatch?.[1] ?? "";
+  } else if (riserSkuMatch || riserErpNumMatch) {
+    const height = riserSkuMatch?.[1] ?? riserErpNumMatch?.[1] ?? "";
     parts.push(height ? `risers-${height}` : "risers");
-  } else if (/\b(?:w\/|with)\s+risers?\b/i.test(text)) {
+  } else if (/\b(?:w\/|with)\s+risers?\b/i.test(erpText)) {
+    parts.push("risers");
+  } else if (/\b(?:w\/no|w\/o|without|no)\s+risers?\b/i.test(displayText)) {
+    parts.push("no-risers");
+  } else if (riserDisplayNumMatch) {
+    const height = riserDisplayNumMatch[1] ?? "";
+    parts.push(height ? `risers-${height}` : "risers");
+  } else if (/\b(?:w\/|with)\s+risers?\b/i.test(displayText)) {
     parts.push("risers");
   }
 
   // 2. With Arms vs Armless (e.g. Taylor Chair / Barstool 24X23 w/ARMS vs armless 19X23)
-  if (/\b(?:armless|(?:w\/no|w\/o|without|no)\s+arms?)\b/i.test(text)) {
+  // Derive primarily from globalSku + ERP productName; NEVER let a stale displayTitle `"With Arms"`
+  // override a non-arms ERP productName or narrow armless SKU (e.g. FIN-OCN-DIN-CHA-19X23).
+  if (TITLE_ARMLESS_RE.test(erpText)) {
+    parts.push("armless");
+  } else if (TITLE_WITH_ARMS_RE.test(erpText) || /(?:^|-)WARMS?(?:-|$)/.test(sku)) {
+    parts.push("with-arms");
+  } else if (TITLE_ARMLESS_RE.test(displayText)) {
     parts.push("armless");
   } else if (
-    /\b(?:w\/|with)\s*(?:[a-z]+\s+)*arms?\b/i.test(text) ||
-    /(?:^|-)WARMS?(?:-|$)/.test(sku)
+    TITLE_WITH_ARMS_RE.test(displayText) &&
+    !hasErpText &&
+    !ARMLESS_CHAIR_OR_STOOL_SKU_RE.test(sku)
   ) {
     parts.push("with-arms");
   }
 
   // 3. Backless / Half-Back vs With Back
+  const backSource = hasErpText ? `${erpText} ${displayText}`.trim() : displayText;
   if (
-    /\b(?:backless|(?:w\/no|w\/o|without|no)\s+back)\b/i.test(text) ||
+    /\b(?:backless|(?:w\/no|w\/o|without|no)\s+back)\b/i.test(erpText) ||
     /(?:^|-)(?:BACKLESS|BKL)(?:-|$)/.test(sku)
   ) {
     parts.push("backless");
   } else if (
-    /\bhalf[- ]?back\b/i.test(text) ||
+    /\bhalf[- ]?back\b/i.test(erpText) ||
     /(?:^|-)HALFBACK(?:-|$)/.test(sku)
   ) {
     parts.push("half-back");
-  } else if (/\b(?:w\/|with)\s*(?:full\s+)?back\b/i.test(text)) {
+  } else if (/\b(?:w\/|with)\s*(?:full\s+)?back\b/i.test(erpText)) {
+    parts.push("with-back");
+  } else if (/\b(?:backless|(?:w\/no|w\/o|without|no)\s+back)\b/i.test(backSource)) {
+    parts.push("backless");
+  } else if (/\bhalf[- ]?back\b/i.test(backSource)) {
+    parts.push("half-back");
+  } else if (/\b(?:w\/|with)\s*(?:full\s+)?back\b/i.test(backSource)) {
     parts.push("with-back");
   }
 

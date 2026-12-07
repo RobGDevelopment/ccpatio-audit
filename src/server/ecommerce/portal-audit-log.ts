@@ -699,7 +699,19 @@ export async function undoPortalAuditEntry(
       "launch_phase",
       "operator_locked_fields",
     ] as const;
-    if (listingKeys.some((k) => k in before)) {
+    const hasLegacyGalleryAlias =
+      !("gallery_image_urls" in before) && "gallery_images" in before;
+    if (listingKeys.some((k) => k in before) || hasLegacyGalleryAlias) {
+      const legacyGalleryUrls = hasLegacyGalleryAlias
+        ? Array.isArray(before.gallery_images)
+          ? before.gallery_images.map((u) => String(u).trim()).filter(Boolean)
+          : typeof before.gallery_images === "string"
+            ? before.gallery_images
+                .split(/\n+|\s*\|\s*/)
+                .map((s) => s.trim())
+                .filter(Boolean)
+            : []
+        : undefined;
       normalized.listings = [
         {
           id: entry.entity_id,
@@ -707,6 +719,9 @@ export async function undoPortalAuditEntry(
           ...Object.fromEntries(
             listingKeys.filter((k) => k in before).map((k) => [k, before[k]]),
           ),
+          ...(legacyGalleryUrls !== undefined
+            ? { gallery_image_urls: legacyGalleryUrls }
+            : {}),
         },
       ];
     }
@@ -715,6 +730,10 @@ export async function undoPortalAuditEntry(
       "description",
       "warranty_term_months",
       "warranty_covers",
+      "overall_width_in",
+      "overall_depth_in",
+      "overall_height_in",
+      "net_weight_lbs",
     ] as const;
     if (fgKeys.some((k) => k in before)) {
       normalized.finished_goods = [

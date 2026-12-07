@@ -1693,6 +1693,11 @@ export async function applyWooHubFieldChoices(input: {
                 productName: input.hub.productName,
                 collectionLabel: input.hub.collectionLabel,
               }).warrantyTermMonths;
+        // R4 P2-1: Record canonical finished_goods_catalog columns so Undo reverts primary identically.
+        beforeState.warranty_term_months = input.hub.warrantyTermMonths ?? null;
+        beforeState.warranty_covers = input.hub.warrantyCovers ?? null;
+        afterState.warranty_term_months = termMonths;
+        afterState.warranty_covers = text;
         catalogSet.warranty_term_months = termMonths;
         catalogSet.warranty_covers = text;
         catalogSet.updated_at = new Date();
@@ -1735,16 +1740,42 @@ export async function applyWooHubFieldChoices(input: {
           .split(/\n+|\s*\|\s*/)
           .map((s) => s.trim())
           .filter(Boolean);
+        // R4 P2-1: Record canonical `gallery_image_urls` array so Undo reverts primary identically to siblings.
+        beforeState.gallery_image_urls = Array.isArray(input.hub.galleryImageUrls)
+          ? [...input.hub.galleryImageUrls]
+          : [];
+        afterState.gallery_image_urls = urls;
         listingSet.gallery_image_urls = urls;
         break;
       }
       case "dimensions_summary": {
         // Fill-empty only (acceptAllowed gated): parse Woo L×W×H / weight into Hub build dims.
         const parsed = parseDimensionsSummaryForApply(String(item.wooValue));
-        if (parsed.lengthIn != null) catalogSet.overall_width_in = String(parsed.lengthIn);
-        if (parsed.widthIn != null) catalogSet.overall_depth_in = String(parsed.widthIn);
-        if (parsed.heightIn != null) catalogSet.overall_height_in = String(parsed.heightIn);
-        if (parsed.weightLb != null) catalogSet.net_weight_lbs = String(parsed.weightLb);
+        // R4 P2-1: Record canonical finished_goods_catalog dim columns so Undo reverts primary cleanly.
+        if (parsed.lengthIn != null) {
+          beforeState.overall_width_in =
+            input.hub.overallWidthIn != null ? String(input.hub.overallWidthIn) : null;
+          afterState.overall_width_in = String(parsed.lengthIn);
+          catalogSet.overall_width_in = String(parsed.lengthIn);
+        }
+        if (parsed.widthIn != null) {
+          beforeState.overall_depth_in =
+            input.hub.overallDepthIn != null ? String(input.hub.overallDepthIn) : null;
+          afterState.overall_depth_in = String(parsed.widthIn);
+          catalogSet.overall_depth_in = String(parsed.widthIn);
+        }
+        if (parsed.heightIn != null) {
+          beforeState.overall_height_in =
+            input.hub.overallHeightIn != null ? String(input.hub.overallHeightIn) : null;
+          afterState.overall_height_in = String(parsed.heightIn);
+          catalogSet.overall_height_in = String(parsed.heightIn);
+        }
+        if (parsed.weightLb != null) {
+          beforeState.net_weight_lbs =
+            input.hub.netWeightLbs != null ? String(input.hub.netWeightLbs) : null;
+          afterState.net_weight_lbs = String(parsed.weightLb);
+          catalogSet.net_weight_lbs = String(parsed.weightLb);
+        }
         catalogSet.updated_at = new Date();
         catalogSet.updated_by = "woo-row-discrepancy";
         break;

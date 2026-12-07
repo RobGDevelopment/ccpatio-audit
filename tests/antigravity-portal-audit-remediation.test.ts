@@ -66,6 +66,7 @@ import {
 } from "@/server/ecommerce/three-way-harvest-store";
 import {
   copyConfigurationSubKeyFor,
+  detectSkuTitleArmMismatch,
   websiteFamilyKeyFor,
 } from "@/server/ecommerce/website-families";
 import {
@@ -502,6 +503,38 @@ describe("Antigravity Portal Audit Remediation — Offline Contracts (P0-1, P0-4
       "utf8",
     );
     expect(discSrc).toContain("attributes: sku_mappings.attributes");
+
+    // R4 P2-2: copyConfigurationSubKeyFor ignores stale storefrontDisplayTitle "With Arms"
+    // when globalSku / ERP productName indicate armless 19X23 (FIN-OCN-DIN-CHA-19X23),
+    // and detectSkuTitleArmMismatch surfaces the title cleanup cleanly.
+    const sub19StaleTitle = copyConfigurationSubKeyFor({
+      globalSku: "FIN-OCN-DIN-CHA-19X23",
+      productName: 'TAYLOR CHAIR 19" x 23"',
+      storefrontDisplayTitle: "Taylor Chair With Arms (Dining Height)",
+    });
+    const sub24Arms = copyConfigurationSubKeyFor({
+      globalSku: "FIN-OCN-DIN-CHA-24X23",
+      productName: 'TAYLOR CHAIR w/ARMS 24" x 23"',
+      storefrontDisplayTitle: "Taylor Chair With Arms (Dining Height)",
+    });
+    expect(sub19StaleTitle).toBe("");
+    expect(sub24Arms).toBe("with-arms");
+    expect(sub19StaleTitle).not.toBe(sub24Arms);
+
+    const armMismatch19 = detectSkuTitleArmMismatch({
+      globalSku: "FIN-OCN-DIN-CHA-19X23",
+      productName: 'TAYLOR CHAIR 19" x 23"',
+      storefrontDisplayTitle: "Taylor Chair With Arms (Dining Height)",
+    });
+    expect(armMismatch19.mismatched).toBe(true);
+    expect(armMismatch19.cleanedTitle).toBe("Taylor Chair (Dining Height)");
+
+    const armOk24 = detectSkuTitleArmMismatch({
+      globalSku: "FIN-OCN-DIN-CHA-24X23",
+      productName: 'TAYLOR CHAIR w/ARMS 24" x 23"',
+      storefrontDisplayTitle: "Taylor Chair With Arms (Dining Height)",
+    });
+    expect(armOk24.mismatched).toBe(false);
   });
 
   it("Round 2 NEW P0-1, P1-2, P1-3, P1-5, P1-6, P2-2, P2-3, P2-4 offline contracts", () => {
@@ -1584,6 +1617,242 @@ describe.skipIf(!runDbTests)(
         expect(cur.assigned_addons).toEqual(orig.addons);
         expect(cur.operator_locked_fields).toEqual(orig.locked);
       }
+    });
+
+    it("R4 P2-1 & R4 P2-2 (Local PG): Hub vs Woo primary + sibling gallery/warranty/dims Undo restores 0 diffs & unlocked 19X23 With Arms mismatch surfaces cleanly", async () => {
+      const db = getDb();
+      const g72 = `FIN-BRV-SOF-R4${suffix}-72X34`;
+      const g84 = `FIN-BRV-SOF-R4${suffix}-84X34`;
+      const g96 = `FIN-BRV-SOF-R4${suffix}-96X34`;
+      const tay19 = `FIN-OCN-DIN-CHA-19X23-R4${suffix}`;
+      const tay24 = `FIN-OCN-DIN-CHA-24X23-R4${suffix}`;
+      createdSkus.push(g72, g84, g96, tay19, tay24);
+
+      const origGallery72 = ["https://www.ccpatio.com/orig-72-a.jpg"];
+      const origGallery84 = ["https://www.ccpatio.com/orig-84-a.jpg"];
+      const origGallery96 = ["https://www.ccpatio.com/orig-96-a.jpg"];
+      const galleryIds = new Map<string, string>();
+
+      for (const [sku, title, gallery] of [
+        [g72, `Bravada Sofa R4${suffix} 72" x 34"`, origGallery72],
+        [g84, `Bravada Sofa R4${suffix} 84" x 34"`, origGallery84],
+        [g96, `Bravada Sofa R4${suffix} 96" x 34"`, origGallery96],
+      ] as const) {
+        await db.insert(sku_mappings).values({
+          global_sku: sku,
+          category: "Bravada",
+          item_type: "finished_good",
+          original_name: title,
+          is_active: true,
+          sync_to_woo: true,
+        });
+        await db.insert(finished_goods_catalog).values({
+          global_sku: sku,
+          msrp: "3200.00",
+          cost: "1000.00",
+          description: title,
+          warranty_term_months: 60,
+          warranty_covers: "ORIG_5YR_WARRANTY",
+          overall_width_in: null,
+          overall_depth_in: null,
+          overall_height_in: null,
+          net_weight_lbs: null,
+          is_web_visible: true,
+        });
+        const [ins] = await db
+          .insert(ecommerce_listings)
+          .values({
+            global_sku: sku,
+            woo_sku: sku,
+            product_name: title,
+            storefront_display_title: title,
+            collection_label: "Bravada",
+            drawing_section: "Seating",
+            sheet_order: 999,
+            aluminum_msrp: "3200.00",
+            slug: sku.toLowerCase(),
+            gallery_image_urls: [...gallery],
+          })
+          .returning({ id: ecommerce_listings.id });
+        galleryIds.set(sku, ins!.id);
+      }
+
+      const hubSnapR4: HubRowSnapshot = {
+        id: galleryIds.get(g72)!,
+        globalSku: g72,
+        wooSku: g72,
+        productName: `Bravada Sofa R4${suffix} 72" x 34"`,
+        storefrontDisplayTitle: `Bravada Sofa R4${suffix} 72" x 34"`,
+        collectionLabel: "Bravada",
+        aluminumMsrp: 3200,
+        salePrice: null,
+        marketingDescription: null,
+        constructionDetails: null,
+        warrantyTermMonths: 60,
+        warrantyCovers: "ORIG_5YR_WARRANTY",
+        productOrigin: "manufactured",
+        thirdPartyBrand: null,
+        seoTitle: null,
+        seoDescription: null,
+        subheaderText: null,
+        slug: g72.toLowerCase(),
+        imageUrl: null,
+        galleryImageUrls: origGallery72,
+        model3dGlbUrl: null,
+        model3dUsdzUrl: null,
+        productVideoUrl: null,
+        overallWidthIn: null,
+        overallDepthIn: null,
+        overallHeightIn: null,
+        netWeightLbs: null,
+      };
+
+      const applyRes = await applyWooHubFieldChoices({
+        hub: hubSnapR4,
+        fields: [
+          {
+            field: "gallery_images",
+            label: "Gallery Photos",
+            hubValue: origGallery72.join("\n"),
+            wooValue: "https://www.ccpatio.com/new-1.jpg\nhttps://www.ccpatio.com/new-2.jpg",
+            differs: true,
+            defaultChoice: "keep_hub",
+            ssotProtected: false,
+            acceptAllowed: true,
+          },
+          {
+            field: "warranty_summary",
+            label: "Warranty",
+            hubValue: "ORIG_5YR_WARRANTY",
+            wooValue: "2-Year Test Warranty Override",
+            differs: true,
+            defaultChoice: "keep_hub",
+            ssotProtected: false,
+            acceptAllowed: true,
+          },
+          {
+            field: "dimensions_summary",
+            label: "Dimensions",
+            hubValue: null,
+            wooValue: "L72 × W34 × H31 in · 115 lb",
+            differs: true,
+            defaultChoice: "keep_hub",
+            ssotProtected: false,
+            acceptAllowed: true,
+          },
+        ],
+        choices: {
+          gallery_images: "accept_woo",
+          warranty_summary: "accept_woo",
+          dimensions_summary: "accept_woo",
+        },
+        actor: { email: "rob@ccpatio.com", label: "Rob" },
+      });
+      expect(applyRes.batchId).toBeTruthy();
+
+      // Confirm all 3 galleries + primary warranty/dims mutated
+      const mutatedListings = await db
+        .select()
+        .from(ecommerce_listings)
+        .where(inArray(ecommerce_listings.global_sku, [g72, g84, g96]));
+      for (const sku of [g72, g84, g96]) {
+        expect(mutatedListings.find((r) => r.global_sku === sku)?.gallery_image_urls).toEqual([
+          "https://www.ccpatio.com/new-1.jpg",
+          "https://www.ccpatio.com/new-2.jpg",
+        ]);
+      }
+
+      // Undo entire batch — primary AND both siblings must revert with 0 diffs!
+      const undoRes = await undoPortalAuditBatch(applyRes.batchId!, {
+        email: "rob@ccpatio.com",
+        label: "Rob",
+      });
+      expect(undoRes.ok).toBe(true);
+      if (undoRes.ok) expect(undoRes.undone).toBe(3);
+
+      const revertedListings = await db
+        .select()
+        .from(ecommerce_listings)
+        .where(inArray(ecommerce_listings.global_sku, [g72, g84, g96]));
+      expect(revertedListings.find((r) => r.global_sku === g72)?.gallery_image_urls).toEqual(
+        origGallery72,
+      );
+      expect(revertedListings.find((r) => r.global_sku === g84)?.gallery_image_urls).toEqual(
+        origGallery84,
+      );
+      expect(revertedListings.find((r) => r.global_sku === g96)?.gallery_image_urls).toEqual(
+        origGallery96,
+      );
+
+      const [revertedFg72] = await db
+        .select()
+        .from(finished_goods_catalog)
+        .where(eq(finished_goods_catalog.global_sku, g72))
+        .limit(1);
+      expect(revertedFg72?.warranty_term_months).toBe(60);
+      expect(revertedFg72?.warranty_covers).toBe("ORIG_5YR_WARRANTY");
+      expect(revertedFg72?.overall_width_in).toBeNull();
+      expect(revertedFg72?.overall_depth_in).toBeNull();
+      expect(revertedFg72?.overall_height_in).toBeNull();
+      expect(revertedFg72?.net_weight_lbs).toBeNull();
+
+      // R4 P2-2: Unlocked 19X23 dining chair with stale "With Arms" storefront_display_title
+      // surfaces title cleanup AND stays isolated from 24X23 With Arms copy alignment!
+      for (const [sku, erpName, displayTitle, desc] of [
+        [
+          tay19,
+          `TAYLOR CHAIR R4${suffix} 19" x 23"`,
+          `Taylor Chair R4${suffix} With Arms (Dining Height)`,
+          "The Taylor Dining Chair delivers an armless open silhouette with clean architectural aluminum framing designed for outdoor dining tables.",
+        ],
+        [
+          tay24,
+          `TAYLOR CHAIR R4${suffix} w/ARMS 24" x 23"`,
+          `Taylor Chair R4${suffix} With Arms (Dining Height)`,
+          "The Taylor Dining Chair With Arms delivers tailored outdoor comfort with sculpted aluminum armrests and architectural lines built for patios.",
+        ],
+      ] as const) {
+        await db.insert(sku_mappings).values({
+          global_sku: sku,
+          category: "Taylor",
+          item_type: "finished_good",
+          original_name: erpName,
+          is_active: true,
+          sync_to_woo: true,
+        });
+        await db.insert(finished_goods_catalog).values({
+          global_sku: sku,
+          msrp: "1450.00",
+          cost: "450.00",
+          description: erpName,
+          is_web_visible: true,
+        });
+        await db.insert(ecommerce_listings).values({
+          global_sku: sku,
+          woo_sku: sku,
+          product_name: erpName,
+          storefront_display_title: displayTitle,
+          collection_label: "Taylor",
+          drawing_section: "Dining",
+          sheet_order: 999,
+          aluminum_msrp: "1450.00",
+          slug: sku.toLowerCase(),
+          marketing_description: desc,
+          construction_details:
+            "Handcrafted in Phoenix from marine-grade powder-coated aluminum engineered for year-round outdoor living.",
+          seo_title: `Taylor Chair R4${suffix} | CC Patio`,
+          seo_description:
+            "Handcrafted outdoor dining chair built in Phoenix from marine-grade powder-coated aluminum.",
+          operator_locked_fields: [],
+        });
+      }
+
+      const nrSummary = await buildNeedsReviewBackfillSummary();
+      const item19 = nrSummary.items.find((i) => i.globalSku === tay19);
+      const titleFix19 = item19?.fields.find((f) => f.field === "storefront_display_title");
+      expect(titleFix19?.proposedValue).toBe(`Taylor Chair R4${suffix} (Dining Height)`);
+      // And 19X23 does NOT receive 24X23's "With Arms" marketing_description cross-seed!
+      expect(item19?.fields.find((f) => f.field === "marketing_description")).toBeUndefined();
     });
   },
 );
