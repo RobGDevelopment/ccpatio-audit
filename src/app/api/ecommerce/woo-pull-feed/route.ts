@@ -5,7 +5,7 @@
  *
  * Query:
  * - includeUncertified=true → include non-Mia products (default: Mia-approved only)
- * - offset / limit → paginate families[] (default limit omitted = all; WP v1.7.7 uses limit=12)
+ * - offset / limit → paginate families[] (default limit omitted = all; WP v1.7.8 uses limit=6)
  */
 import { NextResponse } from "next/server";
 import { loadPartnerPortalPolicy } from "@/server/ecommerce/partner-portal-access";
@@ -17,6 +17,7 @@ import {
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+/** Vercel Pro function limit — keep cold paginated batches well under this. */
 export const maxDuration = 60;
 
 function partnerTokenMatches(provided: string | null | undefined): boolean {
@@ -44,6 +45,7 @@ export async function GET(request: Request) {
   if (!(await authorizePull(request))) {
     return NextResponse.json({ ok: false, error: "unauthorized" }, { status: 401 });
   }
+  const startedAt = Date.now();
   try {
     const url = new URL(request.url);
     const includeUncertified =
@@ -59,12 +61,14 @@ export async function GET(request: Request) {
       offset: Number.isFinite(offset) ? offset : 0,
       limit: limit != null && Number.isFinite(limit) ? limit : null,
     });
+    const elapsedMs = Date.now() - startedAt;
     return NextResponse.json(
       { ok: true, ...bundle },
       {
         status: 200,
         headers: {
           "Cache-Control": "no-store",
+          "X-CCPatio-Pull-Feed-Ms": String(elapsedMs),
         },
       },
     );
@@ -74,7 +78,13 @@ export async function GET(request: Request) {
         ok: false,
         error: e instanceof Error ? e.message : "pull_feed_failed",
       },
-      { status: 500, headers: { "Cache-Control": "no-store" } },
+      {
+        status: 500,
+        headers: {
+          "Cache-Control": "no-store",
+          "X-CCPatio-Pull-Feed-Ms": String(Date.now() - startedAt),
+        },
+      },
     );
   }
 }

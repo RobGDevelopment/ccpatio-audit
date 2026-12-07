@@ -6,7 +6,7 @@
  * never re-TitleCased. Derived clean family titles are used only when no
  * operator title is locked.
  */
-import { eq, and, isNull, sql } from "drizzle-orm";
+import { eq, and, inArray, isNull, sql } from "drizzle-orm";
 import { getDb } from "@/server/db/client";
 import {
   catalog_ship_profiles,
@@ -506,6 +506,112 @@ export async function loadCatalogSsotBulkMaps(): Promise<{
     mappingAttrsBySku,
     openConflictsBySku,
   };
+}
+
+/**
+ * Cold-path index maps for paginated woo-pull-feed: finishes + Mia mapping attrs
+ * + open conflicts — no full-table FGC / ship / logistics scan.
+ */
+export async function loadCatalogSsotIndexMaps(): Promise<{
+  finishBySku: Map<string, FinishSSOT>;
+  mappingAttrsBySku: Map<string, Record<string, unknown>>;
+  openConflictsBySku: Map<string, number>;
+}> {
+  const db = getDb();
+  const [finishRows, mappingRows, openConflictRows] = await Promise.all([
+    db.select().from(ecommerce_finish_assets),
+    db
+      .select({
+        globalSku: sku_mappings.global_sku,
+        attributes: sku_mappings.attributes,
+      })
+      .from(sku_mappings),
+    Promise.resolve(
+      db
+        .select({
+          skuA: mia_resolution_items.sku_a,
+          skuB: mia_resolution_items.sku_b,
+        })
+        .from(mia_resolution_items)
+        .where(eq(mia_resolution_items.status, "open")),
+    ).catch(() => [] as Array<{ skuA: string | null; skuB: string | null }>),
+  ]);
+
+  const finishBySku = new Map<string, FinishSSOT>();
+  for (const row of finishRows) {
+    finishBySku.set(row.sku.trim().toUpperCase(), buildFinishSSOTFromRow(row));
+  }
+
+  const mappingAttrsBySku = new Map<string, Record<string, unknown>>();
+  for (const row of mappingRows) {
+    mappingAttrsBySku.set(
+      row.globalSku.trim().toUpperCase(),
+      (row.attributes as Record<string, unknown>) ?? {},
+    );
+  }
+
+  const openConflictsBySku = new Map<string, number>();
+  for (const row of openConflictRows) {
+    for (const raw of [row.skuA, row.skuB]) {
+      const sku = typeof raw === "string" ? raw.trim().toUpperCase() : "";
+      if (!sku) continue;
+      openConflictsBySku.set(sku, (openConflictsBySku.get(sku) ?? 0) + 1);
+    }
+  }
+
+  return { finishBySku, mappingAttrsBySku, openConflictsBySku };
+}
+
+/**
+ * Page-scoped FGC / ship / logistics rows for the current pull-feed family batch.
+ * Avoids full-table scans on cold paginated requests (limit=6/8/12).
+ */
+export async function loadCatalogSsotPageMaps(skus: string[]): Promise<{
+  fgcBySku: Map<string, FgcRow>;
+  shipBySku: Map<string, ShipRow>;
+  logisticsBySku: Map<string, LogisticsRow>;
+}> {
+  const unique = [
+    ...new Set(
+      skus
+        .map((s) => s.trim().toUpperCase())
+        .filter((s) => s.length > 0),
+    ),
+  ];
+  const fgcBySku = new Map<string, FgcRow>();
+  const shipBySku = new Map<string, ShipRow>();
+  const logisticsBySku = new Map<string, LogisticsRow>();
+  if (unique.length === 0) {
+    return { fgcBySku, shipBySku, logisticsBySku };
+  }
+
+  const db = getDb();
+  const [fgcRows, shipRows, logisticsRows] = await Promise.all([
+    db
+      .select()
+      .from(finished_goods_catalog)
+      .where(inArray(finished_goods_catalog.global_sku, unique)),
+    db
+      .select()
+      .from(catalog_ship_profiles)
+      .where(inArray(catalog_ship_profiles.global_sku, unique)),
+    db
+      .select()
+      .from(logistics_profiles)
+      .where(inArray(logistics_profiles.variant_sku, unique)),
+  ]);
+
+  for (const row of fgcRows) {
+    fgcBySku.set(row.global_sku.trim().toUpperCase(), row);
+  }
+  for (const row of shipRows) {
+    shipBySku.set(row.global_sku.trim().toUpperCase(), row);
+  }
+  for (const row of logisticsRows) {
+    logisticsBySku.set(row.variant_sku.trim().toUpperCase(), row);
+  }
+
+  return { fgcBySku, shipBySku, logisticsBySku };
 }
 
 export { mergeLocked };

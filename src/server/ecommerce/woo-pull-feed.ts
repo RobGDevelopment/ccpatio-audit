@@ -74,6 +74,8 @@ import {
 import {
   buildProductSSOTFromSources,
   loadCatalogSsotBulkMaps,
+  loadCatalogSsotIndexMaps,
+  loadCatalogSsotPageMaps,
   type FinishSSOT,
   type ProductSSOT,
 } from "@/server/ecommerce/catalog-ssot";
@@ -366,10 +368,76 @@ export type BuildWooPullFeedOptions = {
   limit?: number | null;
 };
 
+/** Process-local TTL for the paginated cold-path substrate (listings/index/addons). */
+const PULL_FEED_SUBSTRATE_TTL_MS = 45_000;
+
+type PullFeedSubstrate = {
+  listings: Array<typeof ecommerce_listings.$inferSelect>;
+  addonRows: Array<typeof ecommerce_storefront_addons.$inferSelect>;
+  documentRows: Array<typeof ecommerce_customer_documents.$inferSelect>;
+  documentLinks: Array<typeof ecommerce_customer_document_products.$inferSelect>;
+  indexMaps: Awaited<ReturnType<typeof loadCatalogSsotIndexMaps>>;
+  storefrontLayoutId: "stacked" | "guided" | "showroom";
+};
+
+let pullFeedSubstrateCache: {
+  expiresAt: number;
+  data: PullFeedSubstrate;
+} | null = null;
+
+/** Test/ops helper — drop in-memory pull-feed substrate cache. */
+export function clearWooPullFeedSubstrateCache(): void {
+  pullFeedSubstrateCache = null;
+}
+
+async function loadPullFeedSubstrate(): Promise<{
+  data: PullFeedSubstrate;
+  cacheHit: boolean;
+}> {
+  const now = Date.now();
+  if (pullFeedSubstrateCache && pullFeedSubstrateCache.expiresAt > now) {
+    return { data: pullFeedSubstrateCache.data, cacheHit: true };
+  }
+  const db = getDb();
+  const [listings, addonRows, documentRows, documentLinks, indexMaps, storefrontLayoutId] =
+    await Promise.all([
+      db
+        .select()
+        .from(ecommerce_listings)
+        .where(isNull(ecommerce_listings.archived_at)),
+      db
+        .select()
+        .from(ecommerce_storefront_addons)
+        .orderBy(asc(ecommerce_storefront_addons.sort_order)),
+      db
+        .select()
+        .from(ecommerce_customer_documents)
+        .where(eq(ecommerce_customer_documents.is_published, true))
+        .orderBy(asc(ecommerce_customer_documents.sort_order)),
+      db.select().from(ecommerce_customer_document_products),
+      loadCatalogSsotIndexMaps(),
+      loadStorefrontLayoutPolicy().then((p) => storefrontLayoutMetaValue(p)),
+    ]);
+  const data: PullFeedSubstrate = {
+    listings,
+    addonRows,
+    documentRows,
+    documentLinks,
+    indexMaps,
+    storefrontLayoutId,
+  };
+  pullFeedSubstrateCache = {
+    expiresAt: now + PULL_FEED_SUBSTRATE_TTL_MS,
+    data,
+  };
+  return { data, cacheHit: false };
+}
+
 /** Build the complete pull-feed SSOT bundle (DB-backed). */
 export async function buildWooPullFeedBundle(
   options: BuildWooPullFeedOptions = {},
 ): Promise<WooPullFeedBundle> {
+  const startedAt = Date.now();
   const includeUncertified = options.includeUncertified === true;
   const offset = Math.max(0, Math.floor(options.offset ?? 0));
   const limit =
@@ -377,41 +445,81 @@ export async function buildWooPullFeedBundle(
       ? null
       : Math.max(1, Math.min(200, Math.floor(options.limit)));
 
-  const db = getDb();
-  // 100% bulk parallel DB reads — zero per-SKU awaits, zero outbound HTTP.
-  const [
-    listings,
-    addonRows,
-    documentRows,
-    documentLinks,
-    fgWarrantyRows,
-    ssotMaps,
-    storefrontLayoutId,
-  ] = await Promise.all([
-    db
-      .select()
-      .from(ecommerce_listings)
-      .where(isNull(ecommerce_listings.archived_at)),
-    db
-      .select()
-      .from(ecommerce_storefront_addons)
-      .orderBy(asc(ecommerce_storefront_addons.sort_order)),
-    db
-      .select()
-      .from(ecommerce_customer_documents)
-      .where(eq(ecommerce_customer_documents.is_published, true))
-      .orderBy(asc(ecommerce_customer_documents.sort_order)),
-    db.select().from(ecommerce_customer_document_products),
-    db
-      .select({
-        globalSku: finished_goods_catalog.global_sku,
-        warrantyTermMonths: finished_goods_catalog.warranty_term_months,
-        warrantyCovers: finished_goods_catalog.warranty_covers,
-      })
-      .from(finished_goods_catalog),
-    loadCatalogSsotBulkMaps(),
-    loadStorefrontLayoutPolicy().then((p) => storefrontLayoutMetaValue(p)),
-  ]);
+  // Paginated path: substrate cache + page-scoped FGC/ship (cold <5s target).
+  // Unpaginated path: retain full bulk maps (partner/tools full dump).
+  const usePageScoped = limit != null;
+  let listings: Array<typeof ecommerce_listings.$inferSelect>;
+  let addonRows: Array<typeof ecommerce_storefront_addons.$inferSelect>;
+  let documentRows: Array<typeof ecommerce_customer_documents.$inferSelect>;
+  let documentLinks: Array<typeof ecommerce_customer_document_products.$inferSelect>;
+  let storefrontLayoutId: "stacked" | "guided" | "showroom";
+  let ssotMaps: Awaited<ReturnType<typeof loadCatalogSsotBulkMaps>>;
+  let substrateCacheHit = false;
+  let fgWarrantyRows: Array<{
+    globalSku: string;
+    warrantyTermMonths: number | null;
+    warrantyCovers: string | null;
+  }> = [];
+
+  if (usePageScoped) {
+    const substrate = await loadPullFeedSubstrate();
+    substrateCacheHit = substrate.cacheHit;
+    listings = substrate.data.listings;
+    addonRows = substrate.data.addonRows;
+    documentRows = substrate.data.documentRows;
+    documentLinks = substrate.data.documentLinks;
+    storefrontLayoutId = substrate.data.storefrontLayoutId;
+    ssotMaps = {
+      finishBySku: substrate.data.indexMaps.finishBySku,
+      mappingAttrsBySku: substrate.data.indexMaps.mappingAttrsBySku,
+      openConflictsBySku: substrate.data.indexMaps.openConflictsBySku,
+      fgcBySku: new Map(),
+      shipBySku: new Map(),
+      logisticsBySku: new Map(),
+    };
+  } else {
+    const db = getDb();
+    const [
+      allListings,
+      allAddons,
+      allDocs,
+      allDocLinks,
+      allWarrantyRows,
+      bulkMaps,
+      layoutId,
+    ] = await Promise.all([
+      db
+        .select()
+        .from(ecommerce_listings)
+        .where(isNull(ecommerce_listings.archived_at)),
+      db
+        .select()
+        .from(ecommerce_storefront_addons)
+        .orderBy(asc(ecommerce_storefront_addons.sort_order)),
+      db
+        .select()
+        .from(ecommerce_customer_documents)
+        .where(eq(ecommerce_customer_documents.is_published, true))
+        .orderBy(asc(ecommerce_customer_documents.sort_order)),
+      db.select().from(ecommerce_customer_document_products),
+      db
+        .select({
+          globalSku: finished_goods_catalog.global_sku,
+          warrantyTermMonths: finished_goods_catalog.warranty_term_months,
+          warrantyCovers: finished_goods_catalog.warranty_covers,
+        })
+        .from(finished_goods_catalog),
+      loadCatalogSsotBulkMaps(),
+      loadStorefrontLayoutPolicy().then((p) => storefrontLayoutMetaValue(p)),
+    ]);
+    listings = allListings;
+    addonRows = allAddons;
+    documentRows = allDocs;
+    documentLinks = allDocLinks;
+    storefrontLayoutId = layoutId;
+    ssotMaps = bulkMaps;
+    fgWarrantyRows = allWarrantyRows;
+  }
 
   const finishes32: WooPullFeedBundle["finishes32"] = [];
   for (const def of ECOMMERCE_32_FINISHES) {
@@ -595,6 +703,58 @@ export async function buildWooPullFeedBundle(
       : offset + limit < totalFamilies
         ? offset + limit
         : null;
+
+  // Paginated cold path: hydrate FGC/ship/logistics ONLY for this page's SKUs.
+  if (usePageScoped) {
+    const pageSkuList = [
+      ...new Set(
+        productFamilies.flatMap((f) =>
+          f.children.map((c) => c.globalSku.trim().toUpperCase()).filter(Boolean),
+        ),
+      ),
+    ];
+    const pageMaps = await loadCatalogSsotPageMaps(pageSkuList);
+    ssotMaps.fgcBySku = pageMaps.fgcBySku;
+    ssotMaps.shipBySku = pageMaps.shipBySku;
+    ssotMaps.logisticsBySku = pageMaps.logisticsBySku;
+
+    warrantyBySku.clear();
+    for (const [sku, fgc] of pageMaps.fgcBySku) {
+      const summary = formatWarrantySummary(
+        fgc.warranty_term_months ?? null,
+        fgc.warranty_covers ?? null,
+      );
+      if (summary) warrantyBySku.set(sku, summary);
+    }
+
+    // Rebuild ProductSSOT for page SKUs with real dims/freight/hero image rows.
+    const pageSkuSet = new Set(pageSkuList);
+    for (let i = 0; i < products.length; i += 1) {
+      const prev = products[i]!;
+      if (!pageSkuSet.has(prev.globalSku)) continue;
+      const listing = listingsByGlobalSku.get(prev.globalSku) ?? null;
+      products[i] = buildProductSSOTFromSources({
+        globalSku: prev.globalSku,
+        listing,
+        fgc: ssotMaps.fgcBySku.get(prev.globalSku) ?? null,
+        ship: ssotMaps.shipBySku.get(prev.globalSku) ?? null,
+        logistics: ssotMaps.logisticsBySku.get(prev.globalSku) ?? null,
+        mappingAttrs: ssotMaps.mappingAttrsBySku.get(prev.globalSku) ?? {},
+        openConflicts: ssotMaps.openConflictsBySku.get(prev.globalSku) ?? 0,
+      });
+    }
+  }
+
+  if (typeof console !== "undefined" && console.info) {
+    console.info("[woo-pull-feed]", {
+      offset,
+      limit,
+      totalFamilies,
+      pageFamilies: productFamilies.length,
+      substrateCacheHit,
+      elapsedMs: Date.now() - startedAt,
+    });
+  }
 
   const baseSwatchManifests = {
     fabricJson: enrichFabricSwatchesWithFamily(

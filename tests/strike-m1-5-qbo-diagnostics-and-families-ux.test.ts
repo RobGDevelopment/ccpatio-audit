@@ -377,7 +377,7 @@ describe("Website Families / WooCommerce Sync feedback surfaces", () => {
     expect(src).toContain("woo-audit-source-host");
     expect(src).toContain("woo-audit-key-status");
     expect(src).toContain("woo-audit-readiness-count");
-    expect(src).toContain("plugin v1.7.7");
+    expect(src).toContain("plugin v1.7.8");
     expect(src).toContain(
       "${assets.length}/${ECOMMERCE_32_FINISH_COUNT} finishes",
     );

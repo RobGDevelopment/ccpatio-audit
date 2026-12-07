@@ -1,5 +1,5 @@
 /**
- * Release v1.7.7: canonical heroImageUrl, deduped galleries, attachment reuse,
+ * Release v1.7.8: canonical heroImageUrl, deduped galleries, attachment reuse,
  * local/global attribute hygiene, and Hub gallery URL helpers.
  */
 import { readFileSync } from "node:fs";
@@ -21,11 +21,11 @@ import { mediaFilenameKey } from "@/server/woocommerce/woo-catalog-sync";
 const ROOT = process.cwd();
 const read = (rel: string) => readFileSync(join(ROOT, rel), "utf8");
 
-describe("v1.7.7 plugin metadata + image/gallery contracts", () => {
-  it("ships Version 1.7.7 and retains v1.7.6 escape/pagination guards", () => {
-    expect(HUB_SHIPPING_PLUGIN_VERSION).toBe("1.7.7");
-    expect(CCPATIO_HUB_SHIPPING_PHP).toContain("Version: 1.7.7");
-    expect(CCPATIO_HUB_SHIPPING_README).toContain("Stable tag: 1.7.7");
+describe("v1.7.8 plugin metadata + image/gallery contracts", () => {
+  it("ships Version 1.7.8 and retains v1.7.6 escape/pagination guards", () => {
+    expect(HUB_SHIPPING_PLUGIN_VERSION).toBe("1.7.8");
+    expect(CCPATIO_HUB_SHIPPING_PHP).toContain("Version: 1.7.8");
+    expect(CCPATIO_HUB_SHIPPING_README).toContain("Stable tag: 1.7.8");
     expect(hubShippingPhpHasV176EscapeAndPaginatedPull(CCPATIO_HUB_SHIPPING_PHP)).toBe(
       true,
     );
@@ -45,7 +45,7 @@ describe("v1.7.7 plugin metadata + image/gallery contracts", () => {
   });
 });
 
-describe("v1.7.7 gallery URL helpers", () => {
+describe("v1.7.8 gallery URL helpers", () => {
   it("normalizes staging hosts and path-dedupes excluding hero", () => {
     const hero =
       "https://www.ccpatio.com/wp-content/uploads/2026/05/bravada-chaise-hero.png";
@@ -78,7 +78,7 @@ describe("v1.7.7 gallery URL helpers", () => {
   });
 });
 
-describe("v1.7.7 source contracts", () => {
+describe("v1.7.8 source contracts", () => {
   it("feed emits family + flatSku heroImageUrl and deduped galleries", () => {
     const feed = read("src/server/ecommerce/woo-pull-feed.ts");
     expect(feed).toContain("heroImageUrl");

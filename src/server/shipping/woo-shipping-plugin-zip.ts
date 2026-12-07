@@ -9,7 +9,7 @@ const PHP_PATH = `${PLUGIN_SLUG}/${PLUGIN_SLUG}.php`;
 const README_PATH = `${PLUGIN_SLUG}/README.txt`;
 
 /** Identifiable storefront plugin version — bump whenever checkout rate policy or Track A storefront contracts change. */
-export const HUB_SHIPPING_PLUGIN_VERSION = "1.7.7";
+export const HUB_SHIPPING_PLUGIN_VERSION = "1.7.8";
 /** Build stamp baked into PHP header so staging can prove the new ZIP is installed. */
 export const HUB_SHIPPING_PLUGIN_BUILD = "buyer-options-ssot";
 
@@ -142,7 +142,7 @@ export const CCPATIO_HUB_SHIPPING_PHP = `<?php
 /**
  * Plugin Name: CC Patio Hub Shipping
  * Description: Hub freight quotes (POST /api/shipping/quote) + WooCommerce → CC Patio Hub Sync (1-Click Pull) + local 1-Click Auto-Configure Store + APF canonical SKU guard + native Storefront Add-Ons cart pricing.
- * Version: 1.7.7
+ * Version: 1.7.8
  * Author: CC Patio
  * Requires at least: 5.8
  * Requires PHP: 7.4
@@ -156,7 +156,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 define( 'CCPATIO_HUB_SHIPPING_FILE', __FILE__ );
-define( 'CCPATIO_HUB_SHIPPING_VERSION', '1.7.7' );
+define( 'CCPATIO_HUB_SHIPPING_VERSION', '1.7.8' );
 define( 'CCPATIO_HUB_SHIPPING_BUILD', 'buyer-options-ssot' );
 define( 'CCPATIO_HUB_BAKED_HUB_URL', '${BAKE_HUB_URL}' );
 define( 'CCPATIO_HUB_BAKED_SHARED_SECRET', '${BAKE_SHARED_SECRET}' );
@@ -740,12 +740,24 @@ function ccpatio_hub_sync_render_page() {
                 if (btn) {
                         btn.addEventListener('click', function () {
                                 btn.disabled = true;
-                                log.textContent = 'Pulling feed from Hub (paginated v1.7.7)…\\n';
+                                log.textContent = 'Pulling feed from Hub (paginated v1.7.8)…\\n';
                                 var phase = 'finishes';
                                 var offset = 0;
-                                var limit = 12;
+                                var limit = 6;
                                 var lastFields = null;
-                                function runChunk() {
+                                var RETRY_DELAYS_MS = [2000, 4000, 8000];
+                                function sleepMs(ms) {
+                                        return new Promise(function (resolve) { setTimeout(resolve, ms); });
+                                }
+                                function isRetryablePullFailure(msg, err) {
+                                        var text = String(msg || (err && err.message) || err || '');
+                                        if (/Hub pull failed HTTP (502|503|504)/i.test(text)) return true;
+                                        if (/HTTP (502|503|504)\\b/i.test(text)) return true;
+                                        if (/timeout|timed out|network|Failed to fetch|Load failed/i.test(text)) return true;
+                                        return false;
+                                }
+                                function runChunk(autoRetryAttempt) {
+                                        var attempt = typeof autoRetryAttempt === 'number' ? autoRetryAttempt : 0;
                                         var fields = {
                                                 action: 'ccpatio_hub_pull_sync',
                                                 nonce: btn.getAttribute('data-nonce'),
@@ -771,6 +783,11 @@ function ccpatio_hub_sync_render_page() {
                                                                 var msg = (json && json.data && json.data.message) ? json.data.message : JSON.stringify(json);
                                                                 if (json && json.data && json.data.file) {
                                                                         msg += ' (' + json.data.file + ':' + json.data.line + ')';
+                                                                }
+                                                                if (isRetryablePullFailure(msg) && attempt < RETRY_DELAYS_MS.length) {
+                                                                        var delay = RETRY_DELAYS_MS[attempt];
+                                                                        log.textContent += msg + ' — auto-retry ' + (attempt + 1) + '/' + RETRY_DELAYS_MS.length + ' in ' + (delay / 1000) + 's…\\n';
+                                                                        return sleepMs(delay).then(function () { return runChunk(attempt + 1); });
                                                                 }
                                                                 log.textContent += msg + '\\n';
                                                                 addRetry();
@@ -810,7 +827,13 @@ function ccpatio_hub_sync_render_page() {
                                                         btn.disabled = false;
                                                 })
                                                 .catch(function (err) {
-                                                        log.textContent += String(err && err.message ? err.message : err) + '\\n';
+                                                        var emsg = String(err && err.message ? err.message : err);
+                                                        if (isRetryablePullFailure(emsg, err) && attempt < RETRY_DELAYS_MS.length) {
+                                                                var delay = RETRY_DELAYS_MS[attempt];
+                                                                log.textContent += emsg + ' — auto-retry ' + (attempt + 1) + '/' + RETRY_DELAYS_MS.length + ' in ' + (delay / 1000) + 's…\\n';
+                                                                return sleepMs(delay).then(function () { return runChunk(attempt + 1); });
+                                                        }
+                                                        log.textContent += emsg + '\\n';
                                                         addRetry();
                                                         btn.disabled = false;
                                                 });
@@ -1560,7 +1583,7 @@ function ccpatio_hub_pull_sync_ajax() {
                 $phase = 'products';
         }
         $offset = isset( $_POST['offset'] ) ? max( 0, (int) $_POST['offset'] ) : 0;
-        $limit  = isset( $_POST['limit'] ) ? max( 1, min( 50, (int) $_POST['limit'] ) ) : 12;
+        $limit  = isset( $_POST['limit'] ) ? max( 1, min( 50, (int) $_POST['limit'] ) ) : 6;
         // Finishes phase: fetch first page only (roster is small) then hand off to products.
         if ( 'finishes' === $phase ) {
                 $offset = 0;
@@ -1577,26 +1600,54 @@ function ccpatio_hub_pull_sync_ajax() {
         if ( $token ) {
                 $url = add_query_arg( 'token', rawurlencode( $token ), $url );
         }
-        $response = wp_remote_get(
-                $url,
-                array(
-                        'timeout' => 90,
-                        'headers' => array(
-                                'Accept'                     => 'application/json',
-                                'X-CCPatio-Shipping-Secret'   => $secret,
-                                'X-CCPatio-Partner-Token'     => $token,
-                        ),
-                )
-        );
-        if ( is_wp_error( $response ) ) {
+        // v1.7.8: retry Hub 502/503/504 + transport timeouts with 2s/4s/8s backoff.
+        $hub_retry_delays = array( 2, 4, 8 );
+        $response         = null;
+        $code             = 0;
+        $json             = null;
+        $last_error       = '';
+        $max_hub_attempts = 1 + count( $hub_retry_delays );
+        for ( $hub_attempt = 0; $hub_attempt < $max_hub_attempts; $hub_attempt++ ) {
+                if ( $hub_attempt > 0 ) {
+                        $delay = $hub_retry_delays[ $hub_attempt - 1 ];
+                        sleep( $delay );
+                }
+                $response = wp_remote_get(
+                        $url,
+                        array(
+                                'timeout' => 90,
+                                'headers' => array(
+                                        'Accept'                     => 'application/json',
+                                        'X-CCPatio-Shipping-Secret'   => $secret,
+                                        'X-CCPatio-Partner-Token'     => $token,
+                                ),
+                        )
+                );
+                if ( is_wp_error( $response ) ) {
+                        $last_error = $response->get_error_message();
+                        $code       = 0;
+                        $json       = null;
+                        if ( $hub_attempt < $max_hub_attempts - 1 && preg_match( '/timeout|timed out|connect/i', $last_error ) ) {
+                                continue;
+                        }
+                        while ( ob_get_level() > 0 ) { ob_end_clean(); }
+                        wp_send_json_error( array( 'message' => $last_error ) );
+                }
+                $code = (int) wp_remote_retrieve_response_code( $response );
+                $json = json_decode( wp_remote_retrieve_body( $response ), true );
+                if ( $code >= 200 && $code < 300 && is_array( $json ) && ! empty( $json['ok'] ) ) {
+                        break;
+                }
+                $last_error = 'Hub pull failed HTTP ' . $code;
+                if ( $hub_attempt < $max_hub_attempts - 1 && in_array( $code, array( 502, 503, 504 ), true ) ) {
+                        continue;
+                }
                 while ( ob_get_level() > 0 ) { ob_end_clean(); }
-                wp_send_json_error( array( 'message' => $response->get_error_message() ) );
+                wp_send_json_error( array( 'message' => $last_error ) );
         }
-        $code = (int) wp_remote_retrieve_response_code( $response );
-        $json = json_decode( wp_remote_retrieve_body( $response ), true );
-        if ( $code < 200 || $code >= 300 || ! is_array( $json ) || empty( $json['ok'] ) ) {
+        if ( ! is_array( $json ) || empty( $json['ok'] ) ) {
                 while ( ob_get_level() > 0 ) { ob_end_clean(); }
-                wp_send_json_error( array( 'message' => 'Hub pull failed HTTP ' . $code ) );
+                wp_send_json_error( array( 'message' => $last_error ? $last_error : 'Hub pull failed HTTP ' . $code ) );
         }
         if ( 'finishes' === $phase ) {
                 if ( ! empty( $json['finishes32'] ) && is_array( $json['finishes32'] ) ) {
@@ -2048,7 +2099,7 @@ function ccpatio_hub_pull_sync_ajax() {
                         $product->update_meta_data( '_ccpatio_subheader_text', '' );
                 }
 
-                // v1.7.7 (R3 P2-1): Pull-Sync WAF fallback meta parity for Materials & Care, Warranty & SEO.
+                // v1.7.8 (R3 P2-1): Pull-Sync WAF fallback meta parity for Materials & Care, Warranty & SEO.
                 $materials_care   = ( isset( $family['materialsCare'] ) && is_string( $family['materialsCare'] ) ) ? trim( $family['materialsCare'] ) : '';
                 $warranty_summary = ( isset( $family['warrantySummary'] ) && is_string( $family['warrantySummary'] ) ) ? trim( $family['warrantySummary'] ) : '';
                 $seo_title        = ( isset( $family['seoTitle'] ) && is_string( $family['seoTitle'] ) ) ? trim( $family['seoTitle'] ) : '';
@@ -2292,7 +2343,7 @@ function ccpatio_hub_pull_sync_ajax() {
                 // Sideload hero + gallery; bind attachment IDs on the product.
                 // Blank-only gallery fill when overwrite is off and Elementor parent has no image yet.
                 $fill_blank_gallery = $overwrite || ( ! $product->get_image_id() && empty( $product->get_gallery_image_ids() ) );
-                // v1.7.7: canonical family heroImageUrl + deduped galleryUrls; reuse Media Library
+                // v1.7.8: canonical family heroImageUrl + deduped galleryUrls; reuse Media Library
                 // attachments by _ccpatio_source_url / guid / path-safe filename.
                 // Never wipe WP product categories or inject Elementor/layout CSS — meta-only layout.
                 if ( $fill_blank_gallery ) {
@@ -4659,7 +4710,7 @@ Contributors: ccpatio
 Requires at least: 5.8
 Tested up to: 6.7
 Requires PHP: 7.4
-Stable tag: 1.7.7
+Stable tag: 1.7.8
 License: Proprietary
 
 Bridges WooCommerce checkout shipping to Hub Middleware (https://hub.ccpatio.com/api/shipping/quote),
@@ -4668,11 +4719,11 @@ native Optional Add-Ons dynamic cart pricing, Track A buyer-option contracts (si
 exclusive upfront add-ons, conditional Dekton, interactive fabric color), and APF → canonical Katana
 SKU order-meta guard (_ccpatio_cushion_sku / _ccpatio_frame_sku / _ccpatio_tabletop_sku / _ccpatio_addons_selected_json).
 
-Build: buyer-options-ssot (v1.7.7) — FedEx LTL (50-state TaxJar governed) + Will Call Factory Phoenix $0 (85043 origin tax + street address); WAPF fabric auto-yield; toggleable custom-order terms (OFF by default); swatch cover CSS; dynamic selected-size & dimensions subheader under product H1 (ON by default); Elementor <details><summary> Materials/Warranty accordion bridge (clean legacy Care replacement + cloned Elementor +/- icon) + guaranteed Rank Math/Yoast SEO & Care/Warranty meta persistence across both REST v3 and Pull & Sync WAF fallback.
+Build: buyer-options-ssot (v1.7.8) — FedEx LTL (50-state TaxJar governed) + Will Call Factory Phoenix $0 (85043 origin tax + street address); WAPF fabric auto-yield; toggleable custom-order terms (OFF by default); swatch cover CSS; dynamic selected-size & dimensions subheader under product H1 (ON by default); Elementor <details><summary> Materials/Warranty accordion bridge (clean legacy Care replacement + cloned Elementor +/- icon) + guaranteed Rank Math/Yoast SEO & Care/Warranty meta persistence across both REST v3 and Pull & Sync WAF fallback.
 
 == Setup ==
-1. Upload and activate this plugin (v1.7.7 / build buyer-options-ssot) on your WooCommerce store.
-2. Confirm Plugins list shows Version 1.7.7 (and CC Patio Build: buyer-options-ssot in the plugin header).
+1. Upload and activate this plugin (v1.7.8 / build buyer-options-ssot) on your WooCommerce store.
+2. Confirm Plugins list shows Version 1.7.8 (and CC Patio Build: buyer-options-ssot in the plugin header).
 3. Activation auto-sets lbs/in/calc_taxes and attaches CC Patio Hub Freight to the US zone when possible.
 4. Authenticated Hub downloads pre-bake Hub URL + shared secret (still editable under WP Admin → WooCommerce → CC Patio Hub Sync AND the shipping method instance settings).
 5. Click "1-Click Auto-Configure Store Settings, Webhooks, Shipping Zone & TaxJar Flags".
@@ -5011,7 +5062,7 @@ export function hubShippingPhpHasV174ElementorAndRankMathBridge(
 }
 
 /**
- * v1.7.7 inherits v1.7.5 Pull-Sync WAF fallback meta parity (Care/Warranty/Rank Math/Yoast)
+ * v1.7.8 inherits v1.7.5 Pull-Sync WAF fallback meta parity (Care/Warranty/Rank Math/Yoast)
  * + Elementor <details> clean legacy Care replacement & cloned +/- title-icon summary.
  */
 export function hubShippingPhpHasV175PullSyncAndElementorPolish(
@@ -5036,8 +5087,9 @@ export function hubShippingPhpHasV175PullSyncAndElementorPolish(
 }
 
 /**
- * v1.7.7: PHP escape hardening, paginated Pull & Sync (limit=12, timeout=90),
- * Media Library reuse via _ccpatio_source_url, and zero control-byte emission.
+ * v1.7.8: PHP escape hardening, paginated Pull & Sync (limit=6, timeout=90),
+ * Hub 502/503/504 exponential retry, Media Library reuse via _ccpatio_source_url,
+ * and zero control-byte emission.
  */
 export function hubShippingPhpHasV176EscapeAndPaginatedPull(
   php = CCPATIO_HUB_SHIPPING_PHP,
@@ -5045,13 +5097,16 @@ export function hubShippingPhpHasV176EscapeAndPaginatedPull(
   const controlByteRe = /[\x00-\x08\x0B\x0C\x0E-\x1F]/;
   return (
     hubShippingPhpHasV175PullSyncAndElementorPolish(php) &&
-    php.includes("Version: 1.7.7") &&
-    php.includes("define( 'CCPATIO_HUB_SHIPPING_VERSION', '1.7.7' )") &&
+    php.includes("Version: 1.7.8") &&
+    php.includes("define( 'CCPATIO_HUB_SHIPPING_VERSION', '1.7.8' )") &&
     php.includes(`echo '<script id="ccpatio-hub-subheader-price-line">' . "\\n";`) &&
     php.includes(`preg_match( '/\\b\\s*at\\s*$/i', $text )`) &&
     php.includes("'timeout' => 90") &&
-    php.includes("var limit = 12;") &&
-    php.includes("paginated v1.7.7") &&
+    php.includes("var limit = 6;") &&
+    php.includes("paginated v1.7.8") &&
+    php.includes("RETRY_DELAYS_MS = [2000, 4000, 8000]") &&
+    php.includes("isRetryablePullFailure") &&
+    php.includes("$hub_retry_delays = array( 2, 4, 8 )") &&
     php.includes("ccpatio_hub_find_attachment_by_source_url") &&
     php.includes("ccpatio_hub_sideload_or_reuse_image") &&
     php.includes("_ccpatio_source_url") &&
