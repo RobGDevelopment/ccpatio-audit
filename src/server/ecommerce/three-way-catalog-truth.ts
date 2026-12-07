@@ -1146,6 +1146,53 @@ export function upgradeStagingMediaUrlToLive(
   );
 }
 
+/** Always rewrite staging media hosts to the live www.ccpatio.com canonical host. */
+export function normalizeLiveMediaHost(url: string | null | undefined): string | null {
+  if (!url) return null;
+  const trimmed = url.trim();
+  if (!trimmed) return null;
+  return trimmed.replace(
+    /^https?:\/\/ccpatiodev2\.primeview\.com/i,
+    "https://www.ccpatio.com",
+  );
+}
+
+/** Path-only key so www vs staging (or query bust) do not create false uniqueness. */
+export function mediaUrlPathKey(url: string | null | undefined): string | null {
+  const normalized = normalizeLiveMediaHost(url);
+  if (!normalized) return null;
+  try {
+    const parsed = new URL(normalized);
+    return decodeURIComponent(parsed.pathname).toLowerCase();
+  } catch {
+    return normalized.split("?")[0]?.toLowerCase() ?? null;
+  }
+}
+
+/**
+ * Normalize hosts, drop exact/path duplicates (first-seen wins), and optionally
+ * exclude the hero so it never repeats inside a gallery array.
+ */
+export function dedupeGalleryImageUrls(
+  urls: Array<string | null | undefined> | null | undefined,
+  opts?: { excludeHeroUrl?: string | null },
+): string[] {
+  const excludeKey = mediaUrlPathKey(opts?.excludeHeroUrl ?? null);
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of urls ?? []) {
+    const normalized = normalizeLiveMediaHost(raw);
+    if (!normalized) continue;
+    const key = mediaUrlPathKey(normalized);
+    if (!key) continue;
+    if (excludeKey && key === excludeKey) continue;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(normalized);
+  }
+  return out;
+}
+
 // ── Intelligent Pre-Fill Recommendation Engine ────────────────────────────────
 
 export type IntelligentChoice =

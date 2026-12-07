@@ -9,7 +9,7 @@ const PHP_PATH = `${PLUGIN_SLUG}/${PLUGIN_SLUG}.php`;
 const README_PATH = `${PLUGIN_SLUG}/README.txt`;
 
 /** Identifiable storefront plugin version — bump whenever checkout rate policy or Track A storefront contracts change. */
-export const HUB_SHIPPING_PLUGIN_VERSION = "1.7.6";
+export const HUB_SHIPPING_PLUGIN_VERSION = "1.7.7";
 /** Build stamp baked into PHP header so staging can prove the new ZIP is installed. */
 export const HUB_SHIPPING_PLUGIN_BUILD = "buyer-options-ssot";
 
@@ -142,7 +142,7 @@ export const CCPATIO_HUB_SHIPPING_PHP = `<?php
 /**
  * Plugin Name: CC Patio Hub Shipping
  * Description: Hub freight quotes (POST /api/shipping/quote) + WooCommerce → CC Patio Hub Sync (1-Click Pull) + local 1-Click Auto-Configure Store + APF canonical SKU guard + native Storefront Add-Ons cart pricing.
- * Version: 1.7.6
+ * Version: 1.7.7
  * Author: CC Patio
  * Requires at least: 5.8
  * Requires PHP: 7.4
@@ -156,7 +156,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 define( 'CCPATIO_HUB_SHIPPING_FILE', __FILE__ );
-define( 'CCPATIO_HUB_SHIPPING_VERSION', '1.7.6' );
+define( 'CCPATIO_HUB_SHIPPING_VERSION', '1.7.7' );
 define( 'CCPATIO_HUB_SHIPPING_BUILD', 'buyer-options-ssot' );
 define( 'CCPATIO_HUB_BAKED_HUB_URL', '${BAKE_HUB_URL}' );
 define( 'CCPATIO_HUB_BAKED_SHARED_SECRET', '${BAKE_SHARED_SECRET}' );
@@ -740,7 +740,7 @@ function ccpatio_hub_sync_render_page() {
                 if (btn) {
                         btn.addEventListener('click', function () {
                                 btn.disabled = true;
-                                log.textContent = 'Pulling feed from Hub (paginated v1.7.6)…\\n';
+                                log.textContent = 'Pulling feed from Hub (paginated v1.7.7)…\\n';
                                 var phase = 'finishes';
                                 var offset = 0;
                                 var limit = 12;
@@ -985,6 +985,59 @@ function ccpatio_hub_build_product_attribute( $name, $options, $variation ) {
         $attribute->set_visible( true );
         $attribute->set_variation( (bool) $variation );
         return $attribute;
+}
+
+/**
+ * Remove local (non-taxonomy) product attributes whose label duplicates an active
+ * global pa_* attribute (e.g. local "Select Facing" next to pa_select-facing).
+ *
+ * @param array $attrs keyed attribute map for WC_Product::set_attributes.
+ * @return array
+ */
+function ccpatio_hub_strip_local_attrs_duplicating_global( $attrs ) {
+        if ( ! is_array( $attrs ) || empty( $attrs ) ) {
+                return is_array( $attrs ) ? $attrs : array();
+        }
+        $global_labels = array();
+        foreach ( $attrs as $attr ) {
+                if ( ! is_object( $attr ) || ! method_exists( $attr, 'get_id' ) || ! method_exists( $attr, 'is_taxonomy' ) ) {
+                        continue;
+                }
+                if ( (int) $attr->get_id() > 0 || ( method_exists( $attr, 'is_taxonomy' ) && $attr->is_taxonomy() ) ) {
+                        $label = method_exists( $attr, 'get_name' ) ? (string) $attr->get_name() : '';
+                        // Taxonomy names are pa_*; resolve human label when possible.
+                        if ( 0 === strpos( $label, 'pa_' ) && function_exists( 'wc_attribute_label' ) ) {
+                                $label = (string) wc_attribute_label( $label );
+                        }
+                        if ( '' !== $label ) {
+                                $global_labels[ strtolower( $label ) ] = true;
+                                $global_labels[ strtolower( sanitize_title( $label ) ) ] = true;
+                        }
+                }
+        }
+        if ( empty( $global_labels ) ) {
+                return $attrs;
+        }
+        $out = array();
+        foreach ( $attrs as $key => $attr ) {
+                if ( ! is_object( $attr ) || ! method_exists( $attr, 'get_id' ) ) {
+                        $out[ $key ] = $attr;
+                        continue;
+                }
+                $is_global = ( (int) $attr->get_id() > 0 ) || ( method_exists( $attr, 'is_taxonomy' ) && $attr->is_taxonomy() );
+                if ( $is_global ) {
+                        $out[ $key ] = $attr;
+                        continue;
+                }
+                $local_name = method_exists( $attr, 'get_name' ) ? (string) $attr->get_name() : (string) $key;
+                $local_key = strtolower( $local_name );
+                $local_slug = strtolower( sanitize_title( $local_name ) );
+                if ( isset( $global_labels[ $local_key ] ) || isset( $global_labels[ $local_slug ] ) ) {
+                        continue;
+                }
+                $out[ $key ] = $attr;
+        }
+        return $out;
 }
 
 /**
@@ -1391,17 +1444,31 @@ function ccpatio_hub_find_attachment_by_source_url( $url ) {
                 if ( $by_guid > 0 ) {
                         return $by_guid;
                 }
-                $basename = wp_basename( parse_url( $url, PHP_URL_PATH ) );
+                $path = (string) parse_url( $url, PHP_URL_PATH );
+                $basename = wp_basename( $path );
                 if ( $basename ) {
+                        // Require a leading slash before the filename so image-2.jpg
+                        // never collides with xyz-image-2.jpg. Then compare pathnames
+                        // (ignoring host) so www vs staging twins reuse cleanly.
                         // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching
-                        $by_name = (int) $wpdb->get_var(
+                        $candidates = $wpdb->get_results(
                                 $wpdb->prepare(
-                                        "SELECT ID FROM {$wpdb->posts} WHERE post_type = 'attachment' AND post_status != 'trash' AND guid LIKE %s LIMIT 1",
-                                        '%' . $wpdb->esc_like( $basename )
+                                        "SELECT ID, guid FROM {$wpdb->posts} WHERE post_type = 'attachment' AND post_status != 'trash' AND guid LIKE %s LIMIT 20",
+                                        '%/' . $wpdb->esc_like( $basename )
                                 )
                         );
-                        if ( $by_name > 0 ) {
-                                return $by_name;
+                        if ( is_array( $candidates ) ) {
+                                $want_path = strtolower( rawurldecode( (string) $path ) );
+                                $want_slash_name = '/' . strtolower( $basename );
+                                foreach ( $candidates as $row ) {
+                                        $cand_path = strtolower( rawurldecode( (string) parse_url( (string) $row->guid, PHP_URL_PATH ) ) );
+                                        if ( $cand_path === $want_path ) {
+                                                return (int) $row->ID;
+                                        }
+                                        if ( substr( $cand_path, -strlen( $want_slash_name ) ) === $want_slash_name ) {
+                                                return (int) $row->ID;
+                                        }
+                                }
                         }
                 }
         }
@@ -1892,6 +1959,9 @@ function ccpatio_hub_pull_sync_ajax() {
                 }
                 // ALWAYS set_attributes (even empty) so leftover singleton Select Size /
                 // Facing / Configuration attributes are deleted rather than orphaned.
+                // Drop local (non-taxonomy) attributes that duplicate an active global pa_* label
+                // (e.g. local "Select Facing" alongside pa_select-facing).
+                $attrs = ccpatio_hub_strip_local_attrs_duplicating_global( $attrs );
                 $product->set_attributes( $attrs );
 
                 // Non-destructive 3D / video from first variation with URLs.
@@ -1978,7 +2048,7 @@ function ccpatio_hub_pull_sync_ajax() {
                         $product->update_meta_data( '_ccpatio_subheader_text', '' );
                 }
 
-                // v1.7.6 (R3 P2-1): Pull-Sync WAF fallback meta parity for Materials & Care, Warranty & SEO.
+                // v1.7.7 (R3 P2-1): Pull-Sync WAF fallback meta parity for Materials & Care, Warranty & SEO.
                 $materials_care   = ( isset( $family['materialsCare'] ) && is_string( $family['materialsCare'] ) ) ? trim( $family['materialsCare'] ) : '';
                 $warranty_summary = ( isset( $family['warrantySummary'] ) && is_string( $family['warrantySummary'] ) ) ? trim( $family['warrantySummary'] ) : '';
                 $seo_title        = ( isset( $family['seoTitle'] ) && is_string( $family['seoTitle'] ) ) ? trim( $family['seoTitle'] ) : '';
@@ -2222,53 +2292,102 @@ function ccpatio_hub_pull_sync_ajax() {
                 // Sideload hero + gallery; bind attachment IDs on the product.
                 // Blank-only gallery fill when overwrite is off and Elementor parent has no image yet.
                 $fill_blank_gallery = $overwrite || ( ! $product->get_image_id() && empty( $product->get_gallery_image_ids() ) );
-                // v1.7.6: reuse Media Library attachments by _ccpatio_source_url / guid / filename.
+                // v1.7.7: canonical family heroImageUrl + deduped galleryUrls; reuse Media Library
+                // attachments by _ccpatio_source_url / guid / path-safe filename.
                 // Never wipe WP product categories or inject Elementor/layout CSS — meta-only layout.
                 if ( $fill_blank_gallery ) {
                         $flat = isset( $json['flatSkus'] ) && is_array( $json['flatSkus'] ) ? $json['flatSkus'] : array();
                         $gallery_ids = array();
                         $hero_id = 0;
-                        foreach ( $flat as $row ) {
-                                if ( empty( $row['globalSku'] ) || empty( $row['highResImageUrls'] ) || ! is_array( $row['highResImageUrls'] ) ) {
-                                        continue;
-                                }
-                                $in_family = false;
+                        $hero_url = '';
+                        if ( ! empty( $family['heroImageUrl'] ) && is_string( $family['heroImageUrl'] ) ) {
+                                $hero_url = esc_url_raw( (string) $family['heroImageUrl'] );
+                        }
+                        if ( '' === $hero_url ) {
+                                // Fallback: anchor variation SKU's flatSku.heroImageUrl / image_url — never arbitrary first gallery.
+                                $anchor_sku = '';
                                 foreach ( $variations as $vrow ) {
-                                        if ( isset( $vrow['globalSku'] ) && (string) $vrow['globalSku'] === (string) $row['globalSku'] ) {
-                                                $in_family = true;
-                                                break;
+                                        if ( empty( $vrow['globalSku'] ) || preg_match( '/-PARENT$/i', (string) $vrow['globalSku'] ) ) {
+                                                continue;
                                         }
+                                        $anchor_sku = (string) $vrow['globalSku'];
+                                        break;
                                 }
-                                if ( ! $in_family ) {
+                                foreach ( $flat as $row ) {
+                                        if ( empty( $row['globalSku'] ) || (string) $row['globalSku'] !== $anchor_sku ) {
+                                                continue;
+                                        }
+                                        if ( ! empty( $row['heroImageUrl'] ) && is_string( $row['heroImageUrl'] ) ) {
+                                                $hero_url = esc_url_raw( (string) $row['heroImageUrl'] );
+                                        } elseif ( ! empty( $row['image_url'] ) && is_string( $row['image_url'] ) ) {
+                                                $hero_url = esc_url_raw( (string) $row['image_url'] );
+                                        }
+                                        break;
+                                }
+                        }
+                        if ( '' !== $hero_url ) {
+                                $hero_id = ccpatio_hub_sideload_or_reuse_image( $hero_url, $parent_id, $item_warnings );
+                                if ( $hero_id > 0 ) {
+                                        update_post_meta( $parent_id, '_ccpatio_last_image_url', $hero_url );
+                                }
+                        }
+                        $gallery_urls = array();
+                        if ( ! empty( $family['galleryUrls'] ) && is_array( $family['galleryUrls'] ) ) {
+                                $gallery_urls = $family['galleryUrls'];
+                        } else {
+                                foreach ( $flat as $row ) {
+                                        if ( empty( $row['globalSku'] ) || empty( $row['highResImageUrls'] ) || ! is_array( $row['highResImageUrls'] ) ) {
+                                                continue;
+                                        }
+                                        $in_family = false;
+                                        foreach ( $variations as $vrow ) {
+                                                if ( isset( $vrow['globalSku'] ) && (string) $vrow['globalSku'] === (string) $row['globalSku'] ) {
+                                                        $in_family = true;
+                                                        break;
+                                                }
+                                        }
+                                        if ( ! $in_family ) {
+                                                continue;
+                                        }
+                                        $gallery_urls = $row['highResImageUrls'];
+                                        break;
+                                }
+                        }
+                        $seen_ids = array();
+                        if ( $hero_id > 0 ) {
+                                $seen_ids[ $hero_id ] = true;
+                        }
+                        foreach ( $gallery_urls as $img_url ) {
+                                if ( ! is_string( $img_url ) || '' === $img_url ) {
                                         continue;
                                 }
-                                foreach ( $row['highResImageUrls'] as $img_idx => $img_url ) {
-                                        if ( ! is_string( $img_url ) || '' === $img_url ) {
-                                                continue;
-                                        }
-                                        $aid = ccpatio_hub_sideload_or_reuse_image( $img_url, $parent_id, $item_warnings );
-                                        if ( $aid <= 0 ) {
-                                                continue;
-                                        }
-                                        if ( 0 === $hero_id ) {
-                                                $hero_id = $aid;
-                                                update_post_meta( $parent_id, '_ccpatio_last_image_url', esc_url_raw( $img_url ) );
-                                        } else {
-                                                $gallery_ids[] = $aid;
-                                        }
-                                        if ( count( $gallery_ids ) >= 8 ) {
-                                                break;
-                                        }
+                                $aid = ccpatio_hub_sideload_or_reuse_image( $img_url, $parent_id, $item_warnings );
+                                if ( $aid <= 0 || isset( $seen_ids[ $aid ] ) ) {
+                                        continue;
                                 }
-                                break;
+                                // Explicitly strip _thumbnail_id / hero from gallery IDs.
+                                if ( $hero_id > 0 && (int) $aid === (int) $hero_id ) {
+                                        continue;
+                                }
+                                $seen_ids[ $aid ] = true;
+                                $gallery_ids[] = $aid;
+                        }
+                        // Cap AFTER dedupe so duplicates never consume the 8-slot budget.
+                        if ( count( $gallery_ids ) > 8 ) {
+                                $gallery_ids = array_slice( $gallery_ids, 0, 8 );
                         }
                         if ( $hero_id > 0 ) {
                                 $product->set_image_id( $hero_id );
                         }
-                        if ( ! empty( $gallery_ids ) ) {
-                                $product->set_gallery_image_ids( array_values( array_unique( $gallery_ids ) ) );
-                        }
-                        if ( $hero_id > 0 || ! empty( $gallery_ids ) ) {
+                        // When overwrite_legacy_media is on, ALWAYS overwrite gallery — even to "" —
+                        // so stale/duplicate staging gallery IDs are cleared rather than left intact.
+                        if ( $overwrite ) {
+                                $product->set_gallery_image_ids( array_values( $gallery_ids ) );
+                                $product->save();
+                        } elseif ( $hero_id > 0 || ! empty( $gallery_ids ) ) {
+                                if ( ! empty( $gallery_ids ) ) {
+                                        $product->set_gallery_image_ids( array_values( $gallery_ids ) );
+                                }
                                 $product->save();
                         }
                 }
@@ -3221,11 +3340,14 @@ function ccpatio_hub_suppress_legacy_addons_when_exclusive() {
         }
         // Best-effort removal of Woo Product Add-Ons / common APF display hooks so Hub checkboxes are SSOT.
         remove_all_actions( 'woocommerce_before_add_to_cart_button', 10 );
-        // Re-register Hub storefront add-ons after clearing priority-10 legacy addon UIs.
+        // Also clear priority-15 theme/APF add-on UIs without touching Hub (priority 25) or WAPF fabric pickers.
+        remove_all_actions( 'woocommerce_before_add_to_cart_button', 15 );
+        // Re-register Hub storefront add-ons after clearing legacy addon UIs.
         if ( ! has_action( 'woocommerce_before_add_to_cart_button', 'ccpatio_hub_render_storefront_addons' ) ) {
                 add_action( 'woocommerce_before_add_to_cart_button', 'ccpatio_hub_render_storefront_addons', 25 );
         }
-        // Hide legacy ACF/theme top-addon checkboxes that sit outside Woo Product Add-Ons.
+        // Hide legacy ACF/theme/WAPF *add-on* checkboxes that sit outside Woo Product Add-Ons
+        // (fabric/powder/dekton WAPF finish pickers remain visible).
         add_action( 'wp_head', 'ccpatio_hub_hide_legacy_top_addon_fields_css', 99 );
 }
 
@@ -3257,6 +3379,14 @@ function ccpatio_hub_hide_legacy_top_addon_fields_css() {
                 $selectors[] = '.acf-field[data-name="' . str_replace( '_', '-', $name ) . '"]';
                 $selectors[] = '[data-addon-key="' . $name . '"]';
         }
+        // Hide WAPF "Add-on" field groups that double-render alongside Hub Optional Add-Ons
+        // while leaving fabric/powder/dekton WAPF finish pickers intact.
+        $selectors[] = '.wapf-field-group[data-group-type="addon"]';
+        $selectors[] = '.wapf-field[data-field-type="addon"]';
+        $selectors[] = '.wapf-product-addon';
+        $selectors[] = '.wapf-field-container[data-label*="Add-on" i]';
+        $selectors[] = '.wapf-field-container[data-label*="Add on" i]';
+        $selectors[] = '.wapf-field-container[data-label*="Optional Add" i]';
         echo '<style id="ccpatio-hub-hide-legacy-top-addons">' . implode( ',', $selectors ) . '{display:none!important;}</style>';
 }
 
@@ -4529,7 +4659,7 @@ Contributors: ccpatio
 Requires at least: 5.8
 Tested up to: 6.7
 Requires PHP: 7.4
-Stable tag: 1.7.6
+Stable tag: 1.7.7
 License: Proprietary
 
 Bridges WooCommerce checkout shipping to Hub Middleware (https://hub.ccpatio.com/api/shipping/quote),
@@ -4538,11 +4668,11 @@ native Optional Add-Ons dynamic cart pricing, Track A buyer-option contracts (si
 exclusive upfront add-ons, conditional Dekton, interactive fabric color), and APF → canonical Katana
 SKU order-meta guard (_ccpatio_cushion_sku / _ccpatio_frame_sku / _ccpatio_tabletop_sku / _ccpatio_addons_selected_json).
 
-Build: buyer-options-ssot (v1.7.6) — FedEx LTL (50-state TaxJar governed) + Will Call Factory Phoenix $0 (85043 origin tax + street address); WAPF fabric auto-yield; toggleable custom-order terms (OFF by default); swatch cover CSS; dynamic selected-size & dimensions subheader under product H1 (ON by default); Elementor <details><summary> Materials/Warranty accordion bridge (clean legacy Care replacement + cloned Elementor +/- icon) + guaranteed Rank Math/Yoast SEO & Care/Warranty meta persistence across both REST v3 and Pull & Sync WAF fallback.
+Build: buyer-options-ssot (v1.7.7) — FedEx LTL (50-state TaxJar governed) + Will Call Factory Phoenix $0 (85043 origin tax + street address); WAPF fabric auto-yield; toggleable custom-order terms (OFF by default); swatch cover CSS; dynamic selected-size & dimensions subheader under product H1 (ON by default); Elementor <details><summary> Materials/Warranty accordion bridge (clean legacy Care replacement + cloned Elementor +/- icon) + guaranteed Rank Math/Yoast SEO & Care/Warranty meta persistence across both REST v3 and Pull & Sync WAF fallback.
 
 == Setup ==
-1. Upload and activate this plugin (v1.7.6 / build buyer-options-ssot) on your WooCommerce store.
-2. Confirm Plugins list shows Version 1.7.6 (and CC Patio Build: buyer-options-ssot in the plugin header).
+1. Upload and activate this plugin (v1.7.7 / build buyer-options-ssot) on your WooCommerce store.
+2. Confirm Plugins list shows Version 1.7.7 (and CC Patio Build: buyer-options-ssot in the plugin header).
 3. Activation auto-sets lbs/in/calc_taxes and attaches CC Patio Hub Freight to the US zone when possible.
 4. Authenticated Hub downloads pre-bake Hub URL + shared secret (still editable under WP Admin → WooCommerce → CC Patio Hub Sync AND the shipping method instance settings).
 5. Click "1-Click Auto-Configure Store Settings, Webhooks, Shipping Zone & TaxJar Flags".
@@ -4881,7 +5011,7 @@ export function hubShippingPhpHasV174ElementorAndRankMathBridge(
 }
 
 /**
- * v1.7.6 inherits v1.7.5 Pull-Sync WAF fallback meta parity (Care/Warranty/Rank Math/Yoast)
+ * v1.7.7 inherits v1.7.5 Pull-Sync WAF fallback meta parity (Care/Warranty/Rank Math/Yoast)
  * + Elementor <details> clean legacy Care replacement & cloned +/- title-icon summary.
  */
 export function hubShippingPhpHasV175PullSyncAndElementorPolish(
@@ -4906,7 +5036,7 @@ export function hubShippingPhpHasV175PullSyncAndElementorPolish(
 }
 
 /**
- * v1.7.6: PHP escape hardening, paginated Pull & Sync (limit=12, timeout=90),
+ * v1.7.7: PHP escape hardening, paginated Pull & Sync (limit=12, timeout=90),
  * Media Library reuse via _ccpatio_source_url, and zero control-byte emission.
  */
 export function hubShippingPhpHasV176EscapeAndPaginatedPull(
@@ -4915,13 +5045,13 @@ export function hubShippingPhpHasV176EscapeAndPaginatedPull(
   const controlByteRe = /[\x00-\x08\x0B\x0C\x0E-\x1F]/;
   return (
     hubShippingPhpHasV175PullSyncAndElementorPolish(php) &&
-    php.includes("Version: 1.7.6") &&
-    php.includes("define( 'CCPATIO_HUB_SHIPPING_VERSION', '1.7.6' )") &&
+    php.includes("Version: 1.7.7") &&
+    php.includes("define( 'CCPATIO_HUB_SHIPPING_VERSION', '1.7.7' )") &&
     php.includes(`echo '<script id="ccpatio-hub-subheader-price-line">' . "\\n";`) &&
     php.includes(`preg_match( '/\\b\\s*at\\s*$/i', $text )`) &&
     php.includes("'timeout' => 90") &&
     php.includes("var limit = 12;") &&
-    php.includes("paginated v1.7.6") &&
+    php.includes("paginated v1.7.7") &&
     php.includes("ccpatio_hub_find_attachment_by_source_url") &&
     php.includes("ccpatio_hub_sideload_or_reuse_image") &&
     php.includes("_ccpatio_source_url") &&

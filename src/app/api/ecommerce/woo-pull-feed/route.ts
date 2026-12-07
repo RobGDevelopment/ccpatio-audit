@@ -5,7 +5,7 @@
  *
  * Query:
  * - includeUncertified=true → include non-Mia products (default: Mia-approved only)
- * - offset / limit → paginate families[] (default limit omitted = all; WP v1.7.6 uses limit=12)
+ * - offset / limit → paginate families[] (default limit omitted = all; WP v1.7.7 uses limit=12)
  */
 import { NextResponse } from "next/server";
 import { loadPartnerPortalPolicy } from "@/server/ecommerce/partner-portal-access";

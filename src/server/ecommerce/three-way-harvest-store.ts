@@ -35,6 +35,7 @@ import {
   scrubPolicyCopy,
   slugifyClean,
   stripHtmlToPlainText,
+  dedupeGalleryImageUrls,
   upgradeStagingMediaUrlToLive,
   type PlainReadinessPill,
 } from "@/server/ecommerce/three-way-catalog-truth";
@@ -856,10 +857,13 @@ export async function buildNeedsReviewBackfillSummary(): Promise<NeedsReviewBack
     const currentGallery = Array.isArray(row.galleryImageUrls)
       ? (row.galleryImageUrls as string[]).filter(Boolean)
       : [];
+    const heroForGalleryExclude =
+      upgradeStagingMediaUrlToLive(currentImage) ?? currentImage ?? null;
     if (!locked.has("gallery_image_urls")) {
       if (currentGallery.length === 0 && cached?.liveGallery?.length) {
-        const upgradedUrls = cached.liveGallery.map(
-          (u) => upgradeStagingMediaUrlToLive(u) ?? u,
+        const upgradedUrls = dedupeGalleryImageUrls(
+          cached.liveGallery.map((u) => upgradeStagingMediaUrlToLive(u) ?? u),
+          { excludeHeroUrl: heroForGalleryExclude },
         );
         fields.push({
           field: "gallery_image_urls",
@@ -872,19 +876,28 @@ export async function buildNeedsReviewBackfillSummary(): Promise<NeedsReviewBack
         });
         counts.photos += 1;
       } else if (
-        currentGallery.some((u) => /ccpatiodev2\.primeview\.com/i.test(u))
+        currentGallery.some((u) => /ccpatiodev2\.primeview\.com/i.test(u)) ||
+        // Also propose when path-duplicates already exist after a prior staging rewrite.
+        dedupeGalleryImageUrls(currentGallery, {
+          excludeHeroUrl: heroForGalleryExclude,
+        }).length !== currentGallery.length
       ) {
-        const upgradedUrls = currentGallery.map(
-          (u) => upgradeStagingMediaUrlToLive(u) ?? u,
+        const hadStaging = currentGallery.some((u) =>
+          /ccpatiodev2\.primeview\.com/i.test(u),
         );
+        const upgradedUrls = dedupeGalleryImageUrls(currentGallery, {
+          excludeHeroUrl: heroForGalleryExclude,
+        });
         fields.push({
           field: "gallery_image_urls",
           plainLabel: "Extra Gallery Photos",
           proposedValue: upgradedUrls.join("\n"),
           galleryUrls: upgradedUrls,
           sourceLabel: "Live Website (ccpatio.com)",
-          cleanedNotice: "Upgraded to Live Photo",
-          reason: "Upgraded staging gallery URLs to live ccpatio.com photos",
+          cleanedNotice: hadStaging ? "Upgraded to Live Photo" : "Deduped Gallery Photos",
+          reason: hadStaging
+            ? "Upgraded staging gallery URLs to live ccpatio.com photos"
+            : "Removed duplicate gallery URLs (and hero repeats) after host normalize",
         });
         counts.photos += 1;
       }

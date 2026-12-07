@@ -323,6 +323,20 @@ export function nonEmptyUrl(value: string | null | undefined): string | null {
   return trimmed.length > 0 ? trimmed : null;
 }
 
+/** Lowercased basename used to match Hub media URLs to existing Woo attachments. */
+export function mediaFilenameKey(url: string | null | undefined): string | null {
+  const clean = nonEmptyUrl(url);
+  if (!clean) return null;
+  try {
+    const pathname = decodeURIComponent(new URL(clean).pathname);
+    const base = pathname.split("/").filter(Boolean).pop() ?? "";
+    return base ? base.toLowerCase() : null;
+  } catch {
+    const base = clean.split("?")[0]?.split("/").filter(Boolean).pop() ?? "";
+    return base ? base.toLowerCase() : null;
+  }
+}
+
 /**
  * Build Woo `dimensions` object for REST PUT.
  * Omits blank axes entirely — never send `""` which would wipe a valid Woo dim
@@ -923,7 +937,23 @@ export function buildSurgicalWooPayload(
     candidateImages.length > 0 &&
     !(wpHasMultiGallery && candidateImages.length <= 1);
   if (shouldWriteImages) {
-    product.images = candidateImages.map((src) => ({ src }));
+    // Reuse existing Media Library attachment IDs when the filename matches so
+    // REST pushes do not mint -1/-4/-5 duplicate attachments on every sync.
+    const existingByFilename = new Map<string, number>();
+    for (const img of parent.existingImages ?? []) {
+      const id = typeof img.id === "number" && img.id > 0 ? img.id : null;
+      const src = nonEmptyUrl(img.src);
+      if (!id || !src) continue;
+      const filename = mediaFilenameKey(src);
+      if (filename && !existingByFilename.has(filename)) {
+        existingByFilename.set(filename, id);
+      }
+    }
+    product.images = candidateImages.map((src) => {
+      const filename = mediaFilenameKey(src);
+      const existingId = filename ? existingByFilename.get(filename) : undefined;
+      return existingId ? { id: existingId } : { src };
+    });
   }
   // Otherwise omit `images` entirely so Woo keeps Brizy/PrimeView multi-image gallery.
 

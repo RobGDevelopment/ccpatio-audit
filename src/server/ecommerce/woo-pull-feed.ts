@@ -40,7 +40,11 @@ import {
   ecommerce_storefront_addons,
   finished_goods_catalog,
 } from "@/server/db/schema";
-import { formatWarrantySummary } from "@/server/ecommerce/three-way-catalog-truth";
+import {
+  dedupeGalleryImageUrls,
+  formatWarrantySummary,
+  normalizeLiveMediaHost,
+} from "@/server/ecommerce/three-way-catalog-truth";
 import {
   applyTopAddonMigrationAssignments,
   formatAddonPriceLabel,
@@ -138,6 +142,16 @@ export type WooPullFeedFamily = {
   familyTitle: string;
   /** Deterministic parent container SKU (`ANCHOR-PARENT` when variable). */
   parentSku: string;
+  /**
+   * Canonical featured image for the Variable/Simple parent — anchor SKU's
+   * finished_goods_catalog.image_url with host normalized to www.ccpatio.com.
+   */
+  heroImageUrl: string | null;
+  /**
+   * Family gallery excluding heroImageUrl; hosts normalized and path-deduped so
+   * staging/live twins never double-render in Woo.
+   */
+  galleryUrls: string[];
   /**
    * Family-level long description for PHP Variable importer
    * (`$family['description']` blank-only fill). Prefer listing marketing copy;
@@ -280,6 +294,9 @@ export type WooPullFeedBundle = {
     materialsCare?: string | null;
     warrantySummary?: string | null;
     additionalInformation: Record<string, string | number | null>;
+    /** Canonical featured image from catalog image_url (host-normalized). */
+    heroImageUrl: string | null;
+    /** Gallery URLs excluding hero; host-normalized + path-deduped. */
     highResImageUrls: string[];
     overwrite_legacy_media: boolean;
     _ccpatio_product_video_url: string | null;
@@ -812,11 +829,38 @@ export async function buildWooPullFeedBundle(
       warrantyBySku.get(anchorSku.toUpperCase()) ?? null,
       ...card.children.map((ch) => warrantyBySku.get(ch.globalSku.toUpperCase()) ?? null),
     ]);
+    const familyHeroImageUrl =
+      normalizeLiveMediaHost(
+        ssotMaps.fgcBySku.get(anchorSku.toUpperCase())?.image_url ??
+          ssotMaps.fgcBySku.get(
+            (card.children[0]?.globalSku ?? "").trim().toUpperCase(),
+          )?.image_url ??
+          null,
+      ) ?? null;
+    const anchorGallery = Array.isArray(
+      (findListing(anchorSku) ?? seedListing)?.gallery_image_urls,
+    )
+      ? ((findListing(anchorSku) ?? seedListing)!.gallery_image_urls as string[])
+      : [];
+    const familyGallerySource =
+      anchorGallery.length > 0
+        ? anchorGallery
+        : card.children.flatMap((ch) => {
+            const listing = findListing(ch.globalSku, ch.wooSku);
+            return Array.isArray(listing?.gallery_image_urls)
+              ? (listing!.gallery_image_urls as string[])
+              : [];
+          });
+    const familyGalleryUrls = dedupeGalleryImageUrls(familyGallerySource, {
+      excludeHeroUrl: familyHeroImageUrl,
+    });
     return {
       type: isVariable ? "variable" : "simple",
       familyKey: card.familyKey,
       familyTitle: card.familyTitle,
       parentSku: wooParentContainerSku(anchorSku, isVariable),
+      heroImageUrl: familyHeroImageUrl,
+      galleryUrls: familyGalleryUrls,
       description: familyDescription,
       surfaceProfile,
       selectSizeOptions: axes.selectSizeOptions,
@@ -872,9 +916,14 @@ export async function buildWooPullFeedBundle(
 
   const flatSkus: WooPullFeedBundle["flatSkus"] = pageProducts.map((p) => {
     const listing = findListing(p.globalSku, p.wooSku);
-    const gallery = Array.isArray(listing?.gallery_image_urls)
-      ? listing!.gallery_image_urls
-      : [];
+    const heroImageUrl =
+      normalizeLiveMediaHost(
+        ssotMaps.fgcBySku.get(p.globalSku.trim().toUpperCase())?.image_url ?? null,
+      ) ?? null;
+    const gallery = dedupeGalleryImageUrls(
+      Array.isArray(listing?.gallery_image_urls) ? listing!.gallery_image_urls : [],
+      { excludeHeroUrl: heroImageUrl },
+    );
     const price = canonicalPriceForProduct(p);
     // Assigned-only push: unassigned / removed Hub add-ons are omitted so Woo clears them.
     // Phase A2 migration matrix applies when the SKU's website family is an Online Product.
@@ -938,6 +987,7 @@ export async function buildWooPullFeedBundle(
       materialsCare: listing?.construction_details?.trim() || null,
       warrantySummary: warrantyBySku.get(p.globalSku.toUpperCase()) ?? null,
       additionalInformation: additionalInfo(p),
+      heroImageUrl,
       highResImageUrls: gallery,
       overwrite_legacy_media: overwrite || p.overwriteLegacyMedia,
       _ccpatio_product_video_url: listing?.product_video_url?.trim()

@@ -41,6 +41,7 @@ import {
 import { canEditCatalogMerchandising } from "@/server/ecommerce/ecommerce-32-finish-roster";
 import { isPartnerSession } from "@/server/ecommerce/partner-portal-access";
 import { sanitizePortalActionError } from "@/server/ecommerce/portal-action-errors";
+import { dedupeGalleryImageUrls } from "@/server/ecommerce/three-way-catalog-truth";
 
 type PortalSession = NonNullable<Awaited<ReturnType<typeof getPimSession>>> & {
   email: string;
@@ -2611,10 +2612,17 @@ export async function applyBlankHubFieldsAction(input: {
               fieldCountForRow += 1;
               break;
             case "gallery_image_urls": {
-              const urls = rawVal
-                .split(/\n+|\s*\|\s*/)
-                .map((s) => s.trim())
-                .filter(Boolean);
+              const urls = dedupeGalleryImageUrls(
+                rawVal.split(/\n+|\s*\|\s*/).map((s) => s.trim()).filter(Boolean),
+                {
+                  excludeHeroUrl:
+                    (typeof catalogSet.image_url === "string"
+                      ? catalogSet.image_url
+                      : null) ??
+                    prevCatalog?.image_url ??
+                    null,
+                },
+              );
               if (urls.length === 0) break;
               listingSet.gallery_image_urls = urls;
               beforeState.gallery_image_urls = Array.isArray(prevListing?.gallery_image_urls)

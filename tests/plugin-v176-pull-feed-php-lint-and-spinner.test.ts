@@ -1,5 +1,5 @@
 /**
- * Hotfix v1.7.6: PHP escape / php -l clean, paginated woo-pull-feed contracts,
+ * Hotfix v1.7.7: PHP escape / php -l clean, paginated woo-pull-feed contracts,
  * Media Library reuse, and portal-staging-push AbortController hung-spinner guard.
  */
 import { readFileSync, writeFileSync, mkdirSync, existsSync } from "node:fs";
@@ -18,13 +18,13 @@ import { parseWeightLb } from "@/server/ecommerce/build-dims";
 const ROOT = process.cwd();
 const read = (rel: string) => readFileSync(join(ROOT, rel), "utf8");
 
-describe("Plugin v1.7.6 PHP escape hardening + paginated Pull & Sync", () => {
-  it("ships Version 1.7.6 with zero control bytes and literal escape lines", () => {
-    expect(HUB_SHIPPING_PLUGIN_VERSION).toBe("1.7.6");
+describe("Plugin v1.7.7 PHP escape hardening + paginated Pull & Sync", () => {
+  it("ships Version 1.7.7 with zero control bytes and literal escape lines", () => {
+    expect(HUB_SHIPPING_PLUGIN_VERSION).toBe("1.7.7");
     const php = buildCcpatioHubShippingPhp();
-    expect(php).toContain("Version: 1.7.6");
-    expect(php).toContain("define( 'CCPATIO_HUB_SHIPPING_VERSION', '1.7.6' )");
-    expect(CCPATIO_HUB_SHIPPING_README).toContain("Stable tag: 1.7.6");
+    expect(php).toContain("Version: 1.7.7");
+    expect(php).toContain("define( 'CCPATIO_HUB_SHIPPING_VERSION', '1.7.7' )");
+    expect(CCPATIO_HUB_SHIPPING_README).toContain("Stable tag: 1.7.7");
     expect(hubShippingPhpHasV176EscapeAndPaginatedPull(php)).toBe(true);
 
     expect(php).toContain(`echo '<script id="ccpatio-hub-subheader-price-line">' . "\\n";`);
@@ -33,7 +33,7 @@ describe("Plugin v1.7.6 PHP escape hardening + paginated Pull & Sync", () => {
 
     expect(php).toContain("'timeout' => 90");
     expect(php).toContain("var limit = 12;");
-    expect(php).toContain("paginated v1.7.6");
+    expect(php).toContain("paginated v1.7.7");
     expect(php).toContain("ccpatio_hub_find_attachment_by_source_url");
     expect(php).toContain("_ccpatio_source_url");
     expect(php).not.toMatch(/wp_set_object_terms\s*\([^;]*product_cat/);
@@ -69,7 +69,7 @@ describe("Plugin v1.7.6 PHP escape hardening + paginated Pull & Sync", () => {
       if (host.error || host.status !== 0) {
         expect(/[\x00-\x08\x0B\x0C\x0E-\x1F]/.test(php)).toBe(false);
         expect(php.startsWith("<?php")).toBe(true);
-        expect(php).toContain("Version: 1.7.6");
+        expect(php).toContain("Version: 1.7.7");
         console.warn("php -l skipped (docker/php unavailable):", host.error || host.stderr);
         return;
       }
@@ -80,11 +80,11 @@ describe("Plugin v1.7.6 PHP escape hardening + paginated Pull & Sync", () => {
     expect(docker.stdout + docker.stderr).toMatch(/No syntax errors detected/i);
   });
 
-  it("zip buffer is a valid PKZIP with Version 1.7.6 PHP", () => {
+  it("zip buffer is a valid PKZIP with Version 1.7.7 PHP", () => {
     const zip = buildCcpatioHubShippingZip();
     expect(zip[0]).toBe(0x50);
     expect(zip[1]).toBe(0x4b);
-    expect(CCPATIO_HUB_SHIPPING_PHP).toContain("Version: 1.7.6");
+    expect(CCPATIO_HUB_SHIPPING_PHP).toContain("Version: 1.7.7");
   });
 });
 
@@ -124,8 +124,8 @@ describe("D1 weight parse alignment + hung spinner guard", () => {
     );
     expect(portal).toContain('fetch("/api/ecommerce/portal-staging-push"');
     expect(portal).toContain("AbortController");
-    expect(portal).toContain("Pull & Sync (v1.7.6)");
-    expect(portal).toContain("plugin v1.7.6");
+    expect(portal).toContain("Pull & Sync (v1.7.7)");
+    expect(portal).toContain("plugin v1.7.7");
     expect(portal).toContain("504");
   });
 });
