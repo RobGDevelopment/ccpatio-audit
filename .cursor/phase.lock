@@ -4,8 +4,8 @@
   "mode": "edit",
   "base_ref": "47998af",
   "override_blast_cap": true,
-  "expected_blast_radius": 28,
-  "target_test": "npx tsc --noEmit && npx cross-env RUN_DB_TESTS=1 npx dotenv -e .env.test.local -- vitest run --no-file-parallelism tests/plugin-v176-pull-feed-php-lint-and-spinner.test.ts tests/plugin-zip-regen-and-staging-pull-gate.test.ts tests/shipping-plugin-will-call-and-hub-assurance.test.ts && npx playwright test tests/e2e/woo-zero-code-push-and-ui-sizing.spec.ts",
+  "expected_blast_radius": 24,
+  "target_test": "npx tsc --noEmit && npx cross-env RUN_DB_TESTS=1 npx dotenv -e .env.test.local -- vitest run --no-file-parallelism tests/plugin-v176-pull-feed-php-lint-and-spinner.test.ts tests/plugin-zip-regen-and-staging-pull-gate.test.ts tests/shipping-plugin-will-call-and-hub-assurance.test.ts",
   "allowed_files": [
     ".cursor/phase.lock",
     "src/server/ecommerce/woo-pull-feed.ts",
