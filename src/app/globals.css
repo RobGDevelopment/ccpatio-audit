@@ -328,12 +328,12 @@ body {
   border-radius: 0.625rem;
   background: linear-gradient(
     180deg,
-    rgba(255, 255, 255, 1) 0%,
-    rgba(246, 253, 249, 0.85) 100%
+    rgba(236, 253, 245, 0.85),
+    rgba(240, 253, 244, 0.55)
   );
   box-shadow:
     0 1px 10px rgba(16, 185, 129, 0.08),
-    0 0 0 1px rgba(16, 185, 129, 0.16);
+    0 0 0 1px rgba(16, 185, 129, 0.22);
   transition:
     box-shadow 260ms ease,
     border-color 260ms ease,

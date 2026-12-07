@@ -1744,13 +1744,13 @@ export default function EcommerceCertificationPortal({
 
   return (
     <div
-      className="h-[100dvh] max-h-[100dvh] min-h-0 overflow-y-auto overscroll-contain bg-slate-100 pb-24 text-slate-900"
+      className="h-[100dvh] max-h-[100dvh] min-h-0 overflow-y-auto overscroll-contain bg-[#F3F2EE] pb-24 text-slate-900"
       data-testid="ecommerce-certification-portal"
     >
       <BuildVersionGuard />
       <div className="w-full max-w-none px-5 py-6 xl:px-8">
         {/* Row 1: Compact sticky header */}
-        <div className="sticky top-0 z-30 flex h-12 items-center justify-between gap-3 border-b border-slate-200 bg-white px-5">
+        <div className="sticky top-0 z-30 flex h-12 items-center justify-between gap-3 border-b border-[#CBD5E1] bg-white px-5">
           <div className="flex items-center gap-3 min-w-0">
             <h1 className="text-sm font-semibold text-slate-900 whitespace-nowrap">
               CC Patio · Storefront Catalog
@@ -2221,10 +2221,10 @@ export default function EcommerceCertificationPortal({
                 return (
                   <section
                     key={group.key}
-                    className="overflow-hidden rounded-2xl border border-slate-200 bg-white"
+                    className="overflow-hidden rounded-2xl border border-[#CBD5E1] bg-white shadow-xs"
                     data-testid={`finish-group-${group.key}`}
                   >
-                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-4 py-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#CBD5E1] bg-[#F1F5F9] px-4 py-3">
                       <div>
                         <h2 className="text-sm font-semibold text-slate-900">
                           {group.title}{" "}
@@ -2343,7 +2343,7 @@ export default function EcommerceCertificationPortal({
           <div className="mt-6 space-y-4 px-5" data-testid="portal-panel-products">
             {/* Compact toolbar */}
             <div
-              className="flex min-h-11 flex-wrap items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-1.5"
+              className="flex min-h-11 flex-wrap items-center gap-2 rounded-xl border border-[#CBD5E1] bg-white px-3 py-1.5 shadow-2xs"
               data-testid="portal-products-toolbar"
             >
               <div className="relative w-64" data-testid="portal-product-search">
@@ -2645,9 +2645,9 @@ export default function EcommerceCertificationPortal({
                 onOpenSync={() => goWorkspaceTab("sync", "sync")}
               />
             ) : (
-              <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white">
+              <div className="overflow-x-auto rounded-2xl border border-[#CBD5E1] bg-white shadow-xs">
                 <table className="min-w-full text-left text-sm" data-testid="portal-products-table">
-                  <thead className="bg-slate-50 text-[10px] uppercase tracking-wide text-slate-700">
+                  <thead className="border-b border-[#CBD5E1] bg-[#F1F5F9] text-[10px] uppercase tracking-wide text-slate-700">
                     <tr>
                       <th className="px-3 py-2.5">Product Name</th>
                       <th className="px-3 py-2.5">Canonical Hub SKU</th>
@@ -4186,7 +4186,7 @@ export default function EcommerceCertificationPortal({
 
             {/* ───── Encrypted In-Portal WooCommerce Store Connector ───── */}
             <section
-              className="rounded-2xl border border-slate-200 bg-white p-5"
+              className="rounded-2xl border border-[#CBD5E1] bg-white p-5 shadow-xs"
               data-testid="woo-connect-store-card"
             >
               <div className="flex flex-wrap items-start justify-between gap-3">
@@ -4249,9 +4249,13 @@ export default function EcommerceCertificationPortal({
                     type="url"
                     value={wooUrlInput}
                     onChange={(e) => setWooUrlInput(e.target.value)}
+                    disabled={isPartnerLinkSession}
+                    readOnly={isPartnerLinkSession}
                     placeholder="https://ccpatio.com"
                     data-testid="woo-connect-url"
-                    className={`mt-1 block w-full rounded-lg px-2.5 py-2 font-mono text-xs ${FINISH_INPUT}`}
+                    className={`mt-1 block w-full rounded-lg px-2.5 py-2 font-mono text-xs ${FINISH_INPUT} ${
+                      isPartnerLinkSession ? "cursor-not-allowed bg-slate-100 text-slate-600" : ""
+                    }`}
                   />
                 </label>
                 <label className="block text-[11px] font-semibold uppercase tracking-wide text-slate-700">
@@ -4260,6 +4264,8 @@ export default function EcommerceCertificationPortal({
                     type="text"
                     value={wooKeyInput}
                     onChange={(e) => setWooKeyInput(e.target.value)}
+                    disabled={isPartnerLinkSession}
+                    readOnly={isPartnerLinkSession}
                     placeholder={
                       wooConnConfig?.source !== "unconfigured" &&
                       wooConnConfig?.maskedConsumerKey
@@ -4268,7 +4274,9 @@ export default function EcommerceCertificationPortal({
                     }
                     data-testid="woo-connect-key"
                     autoComplete="off"
-                    className={`mt-1 block w-full rounded-lg px-2.5 py-2 font-mono text-xs ${FINISH_INPUT}`}
+                    className={`mt-1 block w-full rounded-lg px-2.5 py-2 font-mono text-xs ${FINISH_INPUT} ${
+                      isPartnerLinkSession ? "cursor-not-allowed bg-slate-100 text-slate-600" : ""
+                    }`}
                   />
                 </label>
                 <label className="block text-[11px] font-semibold uppercase tracking-wide text-slate-700">
@@ -4277,6 +4285,8 @@ export default function EcommerceCertificationPortal({
                     type="password"
                     value={wooSecretInput}
                     onChange={(e) => setWooSecretInput(e.target.value)}
+                    disabled={isPartnerLinkSession}
+                    readOnly={isPartnerLinkSession}
                     placeholder={
                       wooConnConfig?.source !== "unconfigured" &&
                       wooConnConfig?.hasSecret
@@ -4285,7 +4295,9 @@ export default function EcommerceCertificationPortal({
                     }
                     data-testid="woo-connect-secret"
                     autoComplete="new-password"
-                    className={`mt-1 block w-full rounded-lg px-2.5 py-2 font-mono text-xs ${FINISH_INPUT}`}
+                    className={`mt-1 block w-full rounded-lg px-2.5 py-2 font-mono text-xs ${FINISH_INPUT} ${
+                      isPartnerLinkSession ? "cursor-not-allowed bg-slate-100 text-slate-600" : ""
+                    }`}
                   />
                 </label>
               </div>
@@ -4298,8 +4310,9 @@ export default function EcommerceCertificationPortal({
                   <button
                     type="button"
                     data-testid="woo-connect-save-btn"
-                    disabled={wooConnectSaving}
+                    disabled={wooConnectSaving || isPartnerLinkSession}
                     onClick={async () => {
+                      if (isPartnerLinkSession) return;
                       setWooConnectSaving(true);
                       setWooConnectNotice(null);
                       const res = await saveWooConnectionConfigAction({
@@ -4341,6 +4354,11 @@ export default function EcommerceCertificationPortal({
                     Save &amp; Connect WooCommerce
                   </button>
                 </ActionGuideTooltip>
+                {isPartnerLinkSession ? (
+                  <span className="text-[12px] text-slate-500">
+                    Admin-only: Store connection &amp; Production switching are managed by CC Patio Admins.
+                  </span>
+                ) : null}
                 {wooConnectNotice ? (
                   <span
                     className="text-xs font-medium text-slate-700"
@@ -4461,7 +4479,7 @@ export default function EcommerceCertificationPortal({
               testIdPrefix="portal-shipping-taxjar"
               partnerToken={partnerToken}
               embedToken={embedToken}
-              allowHarvest3d
+              allowHarvest3d={!isPartnerLinkSession}
               pluginHref={
                 partnerToken
                   ? `/api/partner/primeview-handoff/shipping-plugin?token=${encodeURIComponent(partnerToken)}`
@@ -4472,7 +4490,7 @@ export default function EcommerceCertificationPortal({
               skus={quoteTesterSkus}
             />
 
-            <section className="rounded-2xl border border-slate-200 bg-white p-5">
+            <section className="rounded-2xl border border-[#CBD5E1] bg-white p-5 shadow-xs">
               <h2 className="text-sm font-semibold uppercase tracking-wide text-slate-700">
                 1-click artifacts
               </h2>
@@ -4550,7 +4568,7 @@ export default function EcommerceCertificationPortal({
               </div>
             </section>
 
-            <section className="rounded-2xl border border-slate-200 bg-white p-5">
+            <section className="rounded-2xl border border-[#CBD5E1] bg-white p-5 shadow-xs">
               <h2 className="text-sm font-semibold uppercase tracking-wide text-slate-700">
                 WooCommerce Store Sync
               </h2>
@@ -5184,6 +5202,7 @@ export default function EcommerceCertificationPortal({
         typedConfirmation={pushTypedConfirmation}
         onTypedConfirmationChange={setPushTypedConfirmation}
         requireTargetLock
+        partnerStagingOnly={isPartnerLinkSession}
         confirmLabel="Confirm Push"
         busy={stagingBusy !== null || syncingFamilyKey !== null}
         onCancel={() => {

@@ -960,7 +960,7 @@ function MasterCatalogAdminInner({
           initialListing={portalEditListing}
           allListings={phase1Listings}
           focusSection={portalDrawerFocus}
-          canEditPrices={initialCanEditPrices}
+          canEditPrices={isPartnerLinkSession ? false : initialCanEditPrices}
           onClose={() => {
             setPortalEditListing(null);
             setPortalDrawerFocus(undefined);

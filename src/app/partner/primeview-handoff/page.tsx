@@ -156,11 +156,16 @@ export default async function PrimeviewHandoffPartnerPage({
   }
 
   return (
-    <div data-testid="partner-handoff-portal" data-force-dynamic="true">
+    <div
+      className="min-h-screen bg-slate-100/80 text-slate-900"
+      data-testid="partner-handoff-portal"
+      data-force-dynamic="true"
+    >
       <EmbedSessionProvider embedToken={partnerEmbedToken}>
         <MasterCatalogClient
           initialCanAccess={true}
           initialCanFullCatalog={false}
+          initialCanEditPrices={false}
           initialPortalTab="sync"
           isPartnerLinkSession={true}
           stagingGuardrail={stagingGuardrail}

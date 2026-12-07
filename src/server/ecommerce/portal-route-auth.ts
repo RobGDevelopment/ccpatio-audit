@@ -42,7 +42,7 @@ function readCookie(request: Request, name: string): string | undefined {
 
 export async function authorizeEcommerceOperatorRequest(
   request: Request,
-): Promise<{ ok: true; email: string; name: string } | { ok: false }> {
+): Promise<{ ok: true; email: string; name: string; isPartner?: boolean } | { ok: false }> {
   let url: URL | null = null;
   try {
     url = new URL(request.url);
@@ -62,11 +62,12 @@ export async function authorizeEcommerceOperatorRequest(
     const claims = await verifyEmbedSessionToken(presentedEmbedToken, secret);
     if (claims) {
       const s = sessionFromEmbedClaims(claims);
-      if (isPartnerSession(s)) {
+      const partner = isPartnerSession(s);
+      if (partner) {
         const policy = await loadPartnerPortalPolicy();
         if (!policy.enabled) return { ok: false };
       }
-      return { ok: true, email: s.email, name: s.name };
+      return { ok: true, email: s.email, name: s.name, isPartner: partner };
     }
   }
 
@@ -76,6 +77,7 @@ export async function authorizeEcommerceOperatorRequest(
       ok: true,
       email: pimSession.email,
       name: pimSession.name || pimSession.email,
+      isPartner: isPartnerSession(pimSession),
     };
   }
 
@@ -95,12 +97,13 @@ export async function authorizeEcommerceOperatorRequest(
       if (!isEmailAllowedByPartnerPolicy(checkin.email, policy)) {
         return { ok: false };
       }
-      return { ok: true, email: checkin.email, name: checkin.name };
+      return { ok: true, email: checkin.email, name: checkin.name, isPartner: true };
     }
     return {
       ok: true,
       email: "partner@primeview.com",
       name: "PrimeView Partner",
+      isPartner: true,
     };
   }
 
@@ -110,7 +113,7 @@ export async function authorizeEcommerceOperatorRequest(
   if (checkin) {
     const policy = await loadPartnerPortalPolicy();
     if (policy.enabled && isEmailAllowedByPartnerPolicy(checkin.email, policy)) {
-      return { ok: true, email: checkin.email, name: checkin.name };
+      return { ok: true, email: checkin.email, name: checkin.name, isPartner: true };
     }
   }
 

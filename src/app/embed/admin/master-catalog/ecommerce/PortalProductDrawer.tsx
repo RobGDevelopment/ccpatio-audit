@@ -151,7 +151,11 @@ const PILL_AMBER =
   "rounded-full border border-amber-300 bg-amber-50 px-2 py-0.5 text-[10px] font-bold text-amber-950";
 const PILL_INFO =
   "rounded-full border border-slate-300 bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-800";
-const SECTION_CLASS = "rounded-xl border border-slate-200 bg-slate-50 p-4";
+const SECTION_CLASS = "rounded-xl border border-[#CBD5E1] bg-white p-4 shadow-xs";
+const SECTION_CARD_CLASS =
+  "overflow-hidden rounded-xl border border-[#CBD5E1] bg-white shadow-xs";
+const SECTION_HEADER_BAR =
+  "flex items-center justify-between gap-2 border-b border-[#CBD5E1] bg-[#F1F5F9] px-4 py-2.5";
 const LABEL_CLASS = "text-[11px] font-semibold uppercase tracking-wide text-slate-700";
 const SMALL_LABEL_CLASS = "text-[10px] font-semibold uppercase text-slate-700";
 
@@ -179,7 +183,7 @@ function CollapsibleDrawerSection({
   return (
     <section
       ref={sectionRef as React.RefObject<HTMLElement>}
-      className={SECTION_CLASS}
+      className={SECTION_CARD_CLASS}
       data-testid={testId}
       data-section-key={sectionKey}
       data-collapsed={open ? "false" : "true"}
@@ -189,7 +193,9 @@ function CollapsibleDrawerSection({
         data-testid={`${testId}-toggle`}
         aria-expanded={open}
         onClick={() => onToggle(sectionKey)}
-        className="flex w-full items-center justify-between gap-2 text-left"
+        className={`flex w-full items-center justify-between gap-2 bg-[#F1F5F9] px-4 py-2.5 text-left transition-colors hover:bg-slate-200/70 ${
+          open ? "border-b border-[#CBD5E1]" : ""
+        }`}
       >
         <span className="flex min-w-0 items-center gap-2">
           {open ? (
@@ -201,7 +207,7 @@ function CollapsibleDrawerSection({
         </span>
         {badge ? <span className="shrink-0">{badge}</span> : null}
       </button>
-      {open ? <div className="mt-3">{children}</div> : null}
+      {open ? <div className="p-4">{children}</div> : null}
     </section>
   );
 }
@@ -1024,8 +1030,8 @@ export default function PortalProductDrawer({
   return (
     <div className="fixed inset-0 z-50 flex justify-end" data-testid="portal-product-drawer">
       <div className="absolute inset-0 bg-slate-900/40" onClick={onClose} />
-      <div className="relative flex h-full w-full max-w-2xl flex-col border-l border-slate-200 bg-white text-slate-900 shadow-2xl">
-        <header className="flex items-start justify-between gap-3 border-b border-slate-200 bg-slate-50 px-5 py-4">
+      <div className="relative flex h-full w-full max-w-2xl flex-col border-l border-[#CBD5E1] bg-[#F3F2EE] text-slate-900 shadow-2xl">
+        <header className="flex items-start justify-between gap-3 border-b border-[#CBD5E1] bg-[#F1F5F9] px-5 py-4">
           <div className="min-w-0">
             <p className="text-[10px] font-semibold uppercase tracking-[0.18em] text-slate-700">
               Edit Details · 3D &amp; Gallery Studio
@@ -1075,7 +1081,7 @@ export default function PortalProductDrawer({
 
         <div
           data-testid="portal-drawer-summary-strip"
-          className="flex flex-wrap items-center gap-1.5 border-b border-slate-200 bg-white px-5 py-2"
+          className="flex flex-wrap items-center gap-1.5 border-b border-[#CBD5E1] bg-white px-5 py-2"
         >
           <span className={PILL_INFO} title="SKU">
             SKU {sku}
@@ -1119,10 +1125,12 @@ export default function PortalProductDrawer({
               {error}
             </p>
           ) : null}
-          <div className="space-y-5">
-            <section className={SECTION_CLASS}>
-              <h3 className={LABEL_CLASS}>Read-Only Locked SKUs</h3>
-              <div className="mt-2 space-y-1.5">
+          <div className="space-y-4">
+            <section className={SECTION_CARD_CLASS}>
+              <div className={SECTION_HEADER_BAR}>
+                <h3 className={LABEL_CLASS}>Read-Only Locked SKUs</h3>
+              </div>
+              <div className="space-y-1.5 p-4">
                 <p className="inline-flex items-center gap-1.5 whitespace-nowrap font-mono text-xs text-slate-900">
                   <Lock className="h-3 w-3" />
                   Parent: {view?.parentSku ?? sku}
@@ -1137,7 +1145,7 @@ export default function PortalProductDrawer({
                       </p>
                     ))
                   : (
-                    <p className="text-[11px] text-slate-700">
+                    <p className="text-[12px] text-slate-500">
                       {detail
                         ? "Simple item — no -LS / -RS variations"
                         : "Resolving variations…"}
@@ -1147,11 +1155,14 @@ export default function PortalProductDrawer({
             </section>
 
             <section
-              className={SECTION_CLASS}
+              className={SECTION_CARD_CLASS}
               data-testid="portal-drawer-size-family-section"
             >
-              <h3 className={LABEL_CLASS}>Woo Size Family</h3>
-              <label className="mt-2 flex items-start gap-2 text-xs text-slate-700">
+              <div className={SECTION_HEADER_BAR}>
+                <h3 className={LABEL_CLASS}>Woo Size Family</h3>
+              </div>
+              <div className="p-4">
+              <label className="flex items-start gap-2 text-xs text-slate-700">
                 <input
                   type="checkbox"
                   checked={wooSizeVariationOf}
@@ -1222,6 +1233,7 @@ export default function PortalProductDrawer({
                   </label>
                 </div>
               ) : null}
+              </div>
             </section>
 
             <div ref={katanaRef}>
@@ -1265,7 +1277,7 @@ export default function PortalProductDrawer({
               onToast={onToast}
             />
 
-            <section>
+            <section className={SECTION_CLASS}>
               <label className={LABEL_CLASS}>
                 Storefront Display Title
                 <input
@@ -1360,7 +1372,7 @@ export default function PortalProductDrawer({
                   </button>
                 </div>
               ) : null}
-              <p className="mt-1 text-[10px] text-slate-700">
+              <p className="mt-1 text-[12px] text-slate-500">
                 Factory name: {view?.factoryName ?? sku}
                 {" · "}Preserve acronyms BH / SH / OD / LED
               </p>
@@ -1389,7 +1401,7 @@ export default function PortalProductDrawer({
                   placeholder='e.g. 34" x 34" x 31" BH (Club Chair)'
                 />
               </label>
-              <p className="mt-1 text-[10px] text-slate-700">
+              <p className="mt-1 text-[12px] text-slate-500">
                 This is the line shoppers see under the product title and above the
                 price on the website (for example, a size callout). Leave blank to
                 keep the website&apos;s default &quot;Starting at&quot; text when
@@ -1431,7 +1443,7 @@ export default function PortalProductDrawer({
               </label>
             </CollapsibleDrawerSection>
 
-            <section>
+            <section className={SECTION_CLASS}>
               <label className={LABEL_CLASS}>
                 <span className="flex items-center justify-between gap-2">
                   <span>Aluminum Storefront MSRP</span>
@@ -1464,7 +1476,7 @@ export default function PortalProductDrawer({
                 />
               </label>
               {!canEditPrices ? (
-                <p className="mt-1 text-[10.5px] text-slate-500">
+                <p className="mt-1 text-[12px] text-slate-500">
                   Pricing is managed by Hub Admins. All other product details remain editable.
                 </p>
               ) : null}
@@ -1639,18 +1651,28 @@ export default function PortalProductDrawer({
                             </label>
                             <label
                               className="flex items-center gap-1 text-[10px] font-semibold text-slate-700"
-                              title="Leave blank to charge the default +$ price, or enter a custom +$ price for this product/family"
+                              title={
+                                canEditPrices
+                                  ? "Leave blank to charge the default +$ price, or enter a custom +$ price for this product/family"
+                                  : "Admin Only — add-on price overrides are locked"
+                              }
                             >
                               <span>Custom +$</span>
                               <input
                                 type="text"
                                 inputMode="decimal"
                                 placeholder={addon.priceDelta.toFixed(2)}
-                                title="Leave blank to charge the default +$ price, or enter a custom +$ price for this product/family"
+                                title={
+                                  canEditPrices
+                                    ? "Leave blank to charge the default +$ price, or enter a custom +$ price for this product/family"
+                                    : "Admin Only — add-on price overrides are locked"
+                                }
                                 value={overrideStr}
-                                disabled={!isOn}
+                                disabled={!isOn || !canEditPrices}
+                                readOnly={!canEditPrices}
                                 data-testid={`portal-drawer-addon-override-${addon.addonSku}`}
                                 onChange={(e) => {
+                                  if (!canEditPrices) return;
                                   touchedRef.current.add("assignedAddons");
                                   const raw = e.target.value.replace(/[^0-9.]/g, "");
                                   const parsed = raw === "" ? null : Number(raw);
@@ -1668,7 +1690,7 @@ export default function PortalProductDrawer({
                                     ),
                                   );
                                 }}
-                                className="w-20 rounded border border-slate-300 bg-white px-2 py-1 text-right font-mono text-xs text-slate-900 disabled:bg-slate-100 disabled:text-slate-400"
+                                className="w-20 rounded border border-slate-300 bg-white px-2 py-1 text-right font-mono text-xs text-slate-900 disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-400"
                               />
                             </label>
                           </div>
@@ -1768,16 +1790,17 @@ export default function PortalProductDrawer({
 
             <section
               ref={documentsRef}
-              className={SECTION_CLASS}
+              className={SECTION_CARD_CLASS}
               data-testid="portal-drawer-documents"
             >
-              <div>
+              <div className={SECTION_HEADER_BAR}>
                 <h3 className={LABEL_CLASS}>Customer Documents (PDF downloads)</h3>
-                <p className="mt-0.5 text-[11px] text-slate-600">
+              </div>
+              <div className="p-4">
+                <p className="text-[12px] text-slate-500">
                   Mounting specs, FAQs/installation sheets, and care guides shown on the
                   storefront for this product only.
                 </p>
-              </div>
 
               <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
                 <label className={SMALL_LABEL_CLASS}>
@@ -1885,9 +1908,10 @@ export default function PortalProductDrawer({
                   })}
                 </div>
               )}
+              </div>
             </section>
 
-            <section>
+            <section className={SECTION_CLASS}>
               <label className={LABEL_CLASS}>
                 Surface Profile
                 <select
@@ -1909,13 +1933,14 @@ export default function PortalProductDrawer({
             </section>
 
             {showBuildDims ? (
-              <section className={SECTION_CLASS} data-testid="portal-drawer-build-dims">
-                <div className="flex items-center justify-between gap-2">
+              <section className={SECTION_CARD_CLASS} data-testid="portal-drawer-build-dims">
+                <div className={SECTION_HEADER_BAR}>
                   <h3 className={LABEL_CLASS}>Build Dimensions</h3>
                   {detail?.freightAutoDerived ? (
                     <span className={PILL_READY}>Auto-derived from Build Dims</span>
                   ) : null}
                 </div>
+                <div className="p-4">
                 {remintSuggestion.changed ? (
                   <div
                     className="mt-3 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2.5"
@@ -2064,6 +2089,7 @@ export default function PortalProductDrawer({
                       </label>
                     );
                   })}
+                </div>
                 </div>
               </section>
             ) : null}
@@ -2500,7 +2526,7 @@ export default function PortalProductDrawer({
           </div>
         </div>
 
-        <footer className="sticky bottom-0 border-t border-slate-200 bg-white px-5 py-3">
+        <footer className="sticky bottom-0 border-t border-[#CBD5E1] bg-[#F1F5F9] px-5 py-3">
           <button
             type="button"
             disabled={!detail || saving}

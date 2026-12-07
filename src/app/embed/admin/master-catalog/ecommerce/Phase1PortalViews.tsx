@@ -719,10 +719,10 @@ export function HubWooRowSyncControls({
           }}
         >
           <div
-            className="flex max-h-[88vh] w-[95vw] max-w-6xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl"
+            className="flex max-h-[88vh] w-[95vw] max-w-6xl flex-col overflow-hidden rounded-2xl border border-[#CBD5E1] bg-white shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-start justify-between gap-3 border-b border-slate-100 px-5 py-3.5">
+            <div className="flex items-start justify-between gap-3 border-b border-[#CBD5E1] bg-[#F1F5F9] px-5 py-3.5">
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2">
                   <h2 className="text-[15px] font-semibold text-slate-900">
@@ -758,7 +758,7 @@ export function HubWooRowSyncControls({
                     </span>
                   ) : null}
                 </div>
-                <p className="mt-1 text-[12px] text-slate-600">
+                <p className="mt-1 text-[12px] text-slate-500">
                   {diffCount > 0
                     ? `${diffCount} item${diffCount === 1 ? "" : "s"} out of sync · ${matchingFields.length} matching. Price defaults to Use Hub. Website Categories & Options defaults to Use Website so featured and catalog pages stay intact.`
                     : `All ${visibleFields.length} items match between Hub and the website.`}
@@ -797,7 +797,7 @@ export function HubWooRowSyncControls({
               </div>
             </div>
 
-            <div className="min-h-0 flex-1 space-y-2.5 overflow-auto bg-slate-50/40 px-5 py-3.5">
+            <div className="min-h-0 flex-1 space-y-2.5 overflow-auto bg-[#F3F2EE] px-5 py-3.5">
               {inlineAddonsBanner && !inlineAddonsOpen ? (
                 <div
                   data-testid={`hub-woo-inline-addons-banner-${globalSku}`}
@@ -808,12 +808,12 @@ export function HubWooRowSyncControls({
                 </div>
               ) : null}
               {!discrepancy.woo ? (
-                <div className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-[12px] text-slate-600">
+                <div className="rounded-lg border border-[#CBD5E1] bg-white px-3 py-2 text-[12px] text-slate-500 shadow-2xs">
                   Not connected to a Staging Website listing yet — you can still review pre-filled recommendations, edit inline, and click <strong>Save to Hub Only</strong>.
                 </div>
               ) : null}
               <>
-                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200/80 bg-white px-3 py-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#CBD5E1] bg-white px-3 py-2 shadow-2xs">
                     <div
                       className="inline-flex items-center rounded-lg border border-slate-200 bg-slate-50 p-0.5"
                       role="group"
@@ -974,7 +974,7 @@ export function HubWooRowSyncControls({
                             data-testid={`hub-woo-field-${globalSku}-${f.field}`}
                             data-sync-state={fieldSync.state}
                             data-compact-match="true"
-                            className="rounded-lg border border-slate-200/80 bg-white/80"
+                            className="rounded-lg border border-[#CBD5E1] bg-white shadow-2xs"
                           >
                             <details className="group">
                               <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-3 py-2 hover:bg-slate-50/80">
@@ -1239,7 +1239,7 @@ export function HubWooRowSyncControls({
                             key={f.field}
                             data-testid={`hub-woo-field-${globalSku}-${f.field}`}
                             data-sync-state={fieldSync.state}
-                            className="rounded-lg border border-slate-200 bg-white p-3 shadow-2xs"
+                            className="rounded-lg border border-[#CBD5E1] bg-white p-3 shadow-xs"
                           >
                             <div className="flex flex-wrap items-center justify-between gap-2">
                               <div className="flex flex-wrap items-center gap-2">
@@ -1287,11 +1287,11 @@ export function HubWooRowSyncControls({
                           key={f.field}
                           data-testid={`hub-woo-field-${globalSku}-${f.field}`}
                           data-sync-state={fieldSync.state}
-                          className={`rounded-xl border bg-white p-3.5 shadow-2xs ${
+                          className={`rounded-xl border bg-white p-3.5 shadow-xs ${
                             !f.differs && !f.shouldGlowRecommend
-                              ? "border-slate-200/90"
+                              ? "border-[#CBD5E1]"
                               : f.shouldGlowRecommend && isRecommendedSelected
-                                ? "border-emerald-200/80"
+                                ? "border-emerald-300/80"
                                 : "border-rose-200/90 border-l-4 border-l-rose-400"
                           }`}
                         >
@@ -1371,7 +1371,7 @@ export function HubWooRowSyncControls({
                               className={`rounded-lg px-2.5 py-2 ${
                                 hubCardGlow
                                   ? "cc-recommend-beam"
-                                  : "border border-slate-200/80 bg-slate-50/50"
+                                  : "border border-[#CBD5E1] bg-[#F8FAFC]"
                               }`}
                             >
                               <p className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-slate-500">
@@ -1403,7 +1403,7 @@ export function HubWooRowSyncControls({
                               className={`rounded-lg px-2.5 py-2 ${
                                 wooCardGlow
                                   ? "cc-recommend-beam"
-                                  : "border border-slate-200/80 bg-slate-50/50"
+                                  : "border border-[#CBD5E1] bg-[#F8FAFC]"
                               }`}
                             >
                               <p className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-slate-500">
@@ -1440,7 +1440,7 @@ export function HubWooRowSyncControls({
                                 className={`rounded-lg px-2.5 py-2 ${
                                   liveCardGlow
                                     ? "cc-recommend-beam"
-                                    : "border border-slate-200/80 bg-slate-50/50"
+                                    : "border border-[#CBD5E1] bg-[#F8FAFC]"
                                 }`}
                               >
                                 <p className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-emerald-800">
@@ -1475,8 +1475,8 @@ export function HubWooRowSyncControls({
                               data-glow={draftBoxGlow ? "true" : "false"}
                               className={`mt-2.5 rounded-lg p-2.5 ${
                                 draftBoxGlow
-                                  ? "cc-recommend-beam"
-                                  : "border border-slate-200/80 bg-slate-50/40"
+                                  ? "cc-recommend-beam border-l-[3px] border-l-emerald-500"
+                                  : "border border-[#CBD5E1] border-l-[3px] border-l-slate-400 bg-[#F8FAFC] shadow-inner"
                               }`}
                             >
                               <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
@@ -1890,9 +1890,9 @@ export function HubWooRowSyncControls({
                     <details
                       open={(discrepancy.variationDiffCount ?? 0) > 0}
                       data-testid={`hub-woo-variations-${globalSku}`}
-                      className="rounded-lg border border-slate-200/80 bg-white px-3 py-2"
+                      className="overflow-hidden rounded-lg border border-[#CBD5E1] bg-white shadow-xs"
                     >
-                      <summary className="flex cursor-pointer list-none flex-wrap items-center justify-between gap-2">
+                      <summary className="flex cursor-pointer list-none flex-wrap items-center justify-between gap-2 border-b border-[#CBD5E1] bg-[#F1F5F9] px-3.5 py-2">
                         <div className="flex flex-wrap items-center gap-2">
                           <span className="text-[12.5px] font-semibold text-slate-900">
                             Size Variations
@@ -1907,37 +1907,39 @@ export function HubWooRowSyncControls({
                             </span>
                           )}
                         </div>
-                        <span className="text-[10.5px] font-medium text-slate-400">
+                        <span className="text-[12px] font-medium text-slate-500">
                           Toggle
                         </span>
                       </summary>
-                      <ul className="mt-2 space-y-1">
-                        {discrepancy.variations.map((v, idx) => (
-                          <li
-                            key={`${v.hubSku ?? "h"}-${v.wooSku ?? "w"}-${idx}`}
-                            data-testid={`hub-woo-variation-row-${globalSku}-${idx}`}
-                            data-status={v.status}
-                            className="grid gap-2 rounded-md border border-slate-100 bg-slate-50/70 px-2.5 py-1.5 text-[11px] md:grid-cols-3"
-                          >
-                            <span className="font-mono text-slate-800">
-                              Hub: {v.hubSku ?? "—"}
-                              {v.hubSizeLabel ? ` · ${v.hubSizeLabel}` : ""}
-                            </span>
-                            <span className="font-mono text-slate-800">
-                              Website: {v.wooSku ?? "—"}
-                              {v.wooSizeLabel ? ` · ${v.wooSizeLabel}` : ""}
-                            </span>
-                            <span className="font-semibold uppercase tracking-wide text-slate-600">
-                              {v.status.replace("_", " ")}
-                            </span>
-                          </li>
-                        ))}
-                      </ul>
-                      <p className="mt-1.5 text-[11px] text-slate-500">
-                        Use Hub + Sync pushes Hub sizes to the website. Use
-                        Website records the website size set for undo; update Hub
-                        sizes from Edit Details when needed.
-                      </p>
+                      <div className="px-3.5 py-2.5">
+                        <ul className="space-y-1">
+                          {discrepancy.variations.map((v, idx) => (
+                            <li
+                              key={`${v.hubSku ?? "h"}-${v.wooSku ?? "w"}-${idx}`}
+                              data-testid={`hub-woo-variation-row-${globalSku}-${idx}`}
+                              data-status={v.status}
+                              className="grid gap-2 rounded-md border border-[#CBD5E1] bg-[#F8FAFC] px-2.5 py-1.5 text-[11px] md:grid-cols-3"
+                            >
+                              <span className="font-mono text-slate-800">
+                                Hub: {v.hubSku ?? "—"}
+                                {v.hubSizeLabel ? ` · ${v.hubSizeLabel}` : ""}
+                              </span>
+                              <span className="font-mono text-slate-800">
+                                Website: {v.wooSku ?? "—"}
+                                {v.wooSizeLabel ? ` · ${v.wooSizeLabel}` : ""}
+                              </span>
+                              <span className="font-semibold uppercase tracking-wide text-slate-600">
+                                {v.status.replace("_", " ")}
+                              </span>
+                            </li>
+                          ))}
+                        </ul>
+                        <p className="mt-1.5 text-[12px] text-slate-500">
+                          Use Hub + Sync pushes Hub sizes to the website. Use
+                          Website records the website size set for undo; update Hub
+                          sizes from Edit Details when needed.
+                        </p>
+                      </div>
                     </details>
                   ) : null}
 
@@ -1947,9 +1949,9 @@ export function HubWooRowSyncControls({
                         buyerOptionDiffCount > 0 && filterMode === "all"
                       }
                       data-testid={`hub-woo-buyer-options-${globalSku}`}
-                      className="rounded-lg border border-slate-200/80 bg-white px-3 py-2"
+                      className="overflow-hidden rounded-lg border border-[#CBD5E1] bg-white shadow-xs"
                     >
-                      <summary className="flex cursor-pointer list-none flex-wrap items-center justify-between gap-2">
+                      <summary className="flex cursor-pointer list-none flex-wrap items-center justify-between gap-2 border-b border-[#CBD5E1] bg-[#F1F5F9] px-3.5 py-2">
                         <div className="flex flex-wrap items-center gap-2">
                           <span className="text-[12.5px] font-semibold text-slate-900">
                             Buyer selection options
@@ -1964,11 +1966,11 @@ export function HubWooRowSyncControls({
                             </span>
                           )}
                         </div>
-                        <span className="text-[10.5px] font-medium text-slate-400">
+                        <span className="text-[12px] font-medium text-slate-500">
                           Frame colors, fabrics &amp; add-ons
                         </span>
                       </summary>
-                      <ul className="mt-2 space-y-2">
+                      <ul className="space-y-2 px-3.5 py-2.5">
                         {displayedBuyerOptions.map((section) => (
                           <li
                             key={section.title}
@@ -2041,9 +2043,9 @@ export function HubWooRowSyncControls({
                   {accordionSections.length > 0 ? (
                     <details
                       data-testid={`hub-woo-accordions-${globalSku}`}
-                      className="rounded-lg border border-slate-200/80 bg-white px-3 py-2"
+                      className="overflow-hidden rounded-lg border border-[#CBD5E1] bg-white shadow-xs"
                     >
-                      <summary className="flex cursor-pointer list-none flex-wrap items-center justify-between gap-2">
+                      <summary className="flex cursor-pointer list-none flex-wrap items-center justify-between gap-2 border-b border-[#CBD5E1] bg-[#F1F5F9] px-3.5 py-2">
                         <div className="flex flex-wrap items-center gap-2">
                           <span className="text-[12.5px] font-semibold text-slate-900">
                             Bottom expandable sections
@@ -2058,11 +2060,11 @@ export function HubWooRowSyncControls({
                             </span>
                           )}
                         </div>
-                        <span className="text-[10.5px] font-medium text-slate-400">
+                        <span className="text-[12px] font-medium text-slate-500">
                           Product Details, Care, Frames, Fabrics &amp; Dekton
                         </span>
                       </summary>
-                      <ul className="mt-2 space-y-1.5">
+                      <ul className="space-y-1.5 px-3.5 py-2.5">
                         {displayedAccordions.map((section) => (
                           <details
                             key={section.title}
@@ -2127,7 +2129,7 @@ export function HubWooRowSyncControls({
               </div>
             ) : null}
 
-            <div className="flex flex-wrap items-center justify-end gap-2 border-t border-slate-100 bg-slate-50 px-5 py-3">
+            <div className="flex flex-wrap items-center justify-end gap-2 border-t border-[#CBD5E1] bg-[#F1F5F9] px-5 py-3">
               <button
                 type="button"
                 onClick={closeModal}
@@ -2167,7 +2169,7 @@ export function HubWooRowSyncControls({
         {zoomPhoto ? (
           <div
             data-testid={`hub-woo-photo-lightbox-${globalSku}`}
-            className="fixed inset-0 z-[60] flex flex-col items-center justify-center gap-3 bg-slate-950/85 p-4"
+            className="fixed inset-0 z-[60] flex flex-col items-center justify-center gap-3 bg-slate-900/80 p-4"
             role="dialog"
             aria-modal="true"
             aria-label={zoomPhoto.label}
@@ -2872,14 +2874,14 @@ export function Phase1AddonsManager({
   return (
     <section
       data-testid="phase1-addons-manager"
-      className="space-y-4 rounded-2xl border border-slate-200 bg-white p-4"
+      className="overflow-hidden rounded-2xl border border-[#CBD5E1] bg-white shadow-xs"
     >
-      <div className="flex flex-wrap items-center justify-between gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#CBD5E1] bg-[#F1F5F9] px-4 py-3">
         <div>
           <h3 className="text-sm font-semibold text-slate-900">
             Storefront Add-Ons — Create / Edit / Remove / Assign
           </h3>
-          <p className="mt-0.5 text-[11px] text-slate-600">
+          <p className="mt-0.5 text-[12px] text-slate-500">
             Separate from Finishes (FAB / PWD / DKT). Only Hub-assigned add-ons
             push to WooCommerce (`_ccpatio_addons_exclusive`). Edit image + 3D
             URLs here; every change is undoable in Activity Log.
@@ -2904,6 +2906,8 @@ export function Phase1AddonsManager({
           </button>
         </div>
       </div>
+
+      <div className="space-y-4 p-4">
 
       {newOpen ? (
         <div
@@ -3556,6 +3560,7 @@ export function Phase1AddonsManager({
             Unassign Selected
           </button>
         </div>
+      </div>
       </div>
     </section>
   );

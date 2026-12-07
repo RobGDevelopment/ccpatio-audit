@@ -12,13 +12,9 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
-async function authorize(request: Request): Promise<boolean> {
-  const actor = await authorizeEcommerceOperatorRequest(request);
-  return actor.ok;
-}
-
 export async function POST(request: Request) {
-  if (!(await authorize(request))) {
+  const actor = await authorizeEcommerceOperatorRequest(request);
+  if (!actor.ok) {
     return NextResponse.json({ error: "unauthorized" }, { status: 401 });
   }
   let body: {
@@ -64,6 +60,7 @@ export async function POST(request: Request) {
       overwrite_legacy_media: body.overwrite_legacy_media !== false,
       preserveWpImages: body.overwrite_legacy_media === false,
       authorizedByApiRoute: true,
+      partnerSession: actor.isPartner === true,
       cursor: typeof body.cursor === "number" ? body.cursor : 0,
       limit: typeof body.limit === "number" ? body.limit : 8,
     });

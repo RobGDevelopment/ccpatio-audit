@@ -3400,7 +3400,26 @@ export async function pushSkuToWoo(
 ) {
   const session = await resolvePortalSession(embedToken);
   if (!session) return { ok: false as const, error: "Unauthorized embed session." };
-  const roster = await getPhase1PortalRows("phase1_flat");
+  if (isPartnerSession(session)) {
+    try {
+      const { hydrateWooConnectionFromDb } = await import(
+        "@/server/woocommerce/woo-credentials-store"
+      );
+      await hydrateWooConnectionFromDb().catch(() => undefined);
+    } catch {
+      // soft — resolveWooConnection still reads env
+    }
+    const conn = resolveWooConnection();
+    const targetEnv = classifyWooTargetEnvironment(conn.configured ? conn.host : null);
+    if (targetEnv !== "Staging") {
+      return {
+        ok: false as const,
+        error:
+          "Partner sessions may only push approved catalog updates to Staging (ccpatiodev2). Production pushes are Admin-only.",
+      };
+    }
+  }
+  const roster = await getPhase1PortalRows("phase1_flat", embedToken);
   const built = await buildHubParentForFamilyPush({
     listings: roster.listings as PortalListingRow[],
     seedSku: globalSku,
@@ -7602,6 +7621,8 @@ export async function runPortalStagingPush(input: {
   overwrite_legacy_media?: boolean;
   /** Set only by authenticated API routes (partner token / embed) after auth. */
   authorizedByApiRoute?: boolean;
+  /** True when caller authenticated via partner token / partner_ecommerce role. */
+  partnerSession?: boolean;
   /** Parent-family resume cursor (0-based index into deduped family list). */
   cursor?: number;
   /** Max parent families per chunk (default 8). */
@@ -7630,11 +7651,44 @@ export async function runPortalStagingPush(input: {
   if (!session && !input.authorizedByApiRoute) {
     return { ok: false, error: "Unauthorized embed session." };
   }
+  const isPartnerCaller =
+    input.partnerSession === true || (session ? isPartnerSession(session) : false);
 
   const guard = stagingPushGuardrailMessage({
     confirmLiveCatalogPush: input.confirmLiveCatalogPush === true,
   });
   const mutationMode: "simulated" | "live" = guard.liveWrite ? "live" : "simulated";
+
+  // Partner sessions may only push approved catalog updates to Staging (ccpatiodev2).
+  // Production store pushes and Production connection switching stay Admin-only.
+  if (mutationMode === "live" && isPartnerCaller) {
+    try {
+      const { hydrateWooConnectionFromDb } = await import(
+        "@/server/woocommerce/woo-credentials-store"
+      );
+      await hydrateWooConnectionFromDb().catch(() => undefined);
+    } catch {
+      // soft — resolveWooConnection still reads env
+    }
+    const conn = resolveWooConnection();
+    const activeHost = conn.configured ? conn.host : null;
+    const activeEnv = classifyWooTargetEnvironment(activeHost);
+    const requestedEnv = input.selectedDestination
+      ? classifyWooTargetEnvironment(String(input.selectedDestination))
+      : activeEnv;
+    if (
+      activeEnv !== "Staging" ||
+      String(input.selectedDestination ?? "").trim() === "Production" ||
+      requestedEnv === "Production"
+    ) {
+      return {
+        ok: false,
+        error: sanitizeSyncPortalError(
+          "Partner sessions may only push approved catalog updates to Staging (ccpatiodev2). Production pushes are Admin-only.",
+        ),
+      };
+    }
+  }
 
   // Embed live catalog / staging pushes: pre-flight + host target lock (never flips env).
   if (mutationMode === "live" && !input.authorizedByApiRoute) {

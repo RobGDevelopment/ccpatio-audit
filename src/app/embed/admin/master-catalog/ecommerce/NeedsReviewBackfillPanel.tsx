@@ -134,7 +134,7 @@ export default function NeedsReviewBackfillPanel({
   return (
     <div className="space-y-4" data-testid="needs-review-backfill-panel">
       {/* 1-Click Fill Blank Hub Fields Card */}
-      <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs">
+      <section className="rounded-2xl border border-[#CBD5E1] bg-white p-5 shadow-xs">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2">
@@ -146,7 +146,7 @@ export default function NeedsReviewBackfillPanel({
                 {summary.productsWithBlankFields} products · {summary.totalBlankFieldsReady} blank fields ready
               </span>
             </div>
-            <p className="mt-1.5 text-xs leading-relaxed text-slate-600">
+            <p className="mt-1.5 text-[12px] leading-relaxed text-slate-500">
               Fills blank Hub fields and cleans legacy aluminum-only, staging-photo, or
               size/orientation issues on online listings — never changes prices, never
               touches factory MTO records, and supports 1-click Undo.
@@ -239,7 +239,7 @@ export default function NeedsReviewBackfillPanel({
                   <div
                     key={item.listingId}
                     data-testid={`needs-review-preview-card-${item.globalSku}`}
-                    className="rounded-xl border border-slate-200 bg-slate-50/40 p-3.5"
+                    className="rounded-xl border border-[#CBD5E1] bg-[#F8FAFC] p-3.5 shadow-2xs"
                   >
                     <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
                       <div className="flex items-center gap-2.5">
@@ -364,14 +364,14 @@ export default function NeedsReviewBackfillPanel({
       {summary.standaloneUncurated.length > 0 ? (
         <section
           data-testid="needs-review-standalone-card"
-          className="rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs"
+          className="rounded-2xl border border-[#CBD5E1] bg-white p-5 shadow-xs"
         >
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div>
               <h3 className="text-sm font-semibold text-slate-900">
                 Standalone Uncurated Items Marked Visible on Website
               </h3>
-              <p className="mt-1 text-xs text-slate-600">
+              <p className="mt-1 text-[12px] text-slate-500">
                 These standalone items do not have full curated website listings yet.
                 Hide them to move them safely into Drafts without deleting any factory records.
               </p>

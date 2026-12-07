@@ -92,6 +92,8 @@ export type PreflightModalProps = {
   onTypedConfirmationChange: (next: string) => void;
   /** Catalog push / staging sync enforce host match; order replay skips host lock. */
   requireTargetLock?: boolean;
+  /** Restrict destination to Staging only (partner_ecommerce sessions). */
+  partnerStagingOnly?: boolean;
   confirmLabel?: string;
   busy?: boolean;
   lockError?: string | null;
@@ -111,6 +113,7 @@ export function PreflightSummaryModal({
   typedConfirmation,
   onTypedConfirmationChange,
   requireTargetLock = true,
+  partnerStagingOnly = false,
   confirmLabel = "Confirm & Continue",
   busy = false,
   lockError = null,
@@ -121,15 +124,31 @@ export function PreflightSummaryModal({
 }: PreflightModalProps) {
   if (!open || !summary) return null;
 
+  const effectiveDestination: WooTargetEnvironment =
+    partnerStagingOnly && selectedDestination === "Production"
+      ? "Staging"
+      : selectedDestination;
   const productionNeedsType =
-    requireTargetLock && selectedDestination === "Production";
-  const lock = requireTargetLock
-    ? assertSyncTargetLock({
+    requireTargetLock && effectiveDestination === "Production";
+  const partnerBlockedOnProduction =
+    partnerStagingOnly &&
+    requireTargetLock &&
+    summary.activeEnvironment !== "Staging";
+  const lock = partnerBlockedOnProduction
+    ? ({
+        ok: false as const,
+        error:
+          "Partner sessions may only push approved catalog updates to Staging (ccpatiodev2). Production pushes are Admin-only.",
+        activeEnvironment: summary.activeEnvironment,
         activeHost: summary.activeHost,
-        selectedDestination,
-        typedEnvironmentConfirmation: typedConfirmation,
       })
-    : ({ ok: true as const, activeEnvironment: selectedDestination, activeHost: summary.activeHost });
+    : requireTargetLock
+      ? assertSyncTargetLock({
+          activeHost: summary.activeHost,
+          selectedDestination: effectiveDestination,
+          typedEnvironmentConfirmation: typedConfirmation,
+        })
+      : ({ ok: true as const, activeEnvironment: effectiveDestination, activeHost: summary.activeHost });
   const canConfirm = lock.ok && !busy;
 
   return (
@@ -140,11 +159,11 @@ export function PreflightSummaryModal({
       aria-modal="true"
       aria-label={summary.title}
     >
-      <div className="w-full max-w-lg rounded-2xl border border-slate-200 bg-white shadow-2xl">
-        <header className="flex items-start justify-between gap-3 border-b border-slate-200 px-4 py-3">
+      <div className="w-full max-w-lg overflow-hidden rounded-2xl border border-[#CBD5E1] bg-white shadow-2xl">
+        <header className="flex items-start justify-between gap-3 border-b border-[#CBD5E1] bg-[#F1F5F9] px-4 py-3">
           <div>
             <h2 className="text-sm font-semibold text-slate-900">{summary.title}</h2>
-            <p className="mt-0.5 text-[11px] text-slate-500">
+            <p className="mt-0.5 text-[12px] text-slate-500">
               Review the affected set before any Hub write or Inngest emit.
             </p>
           </div>
@@ -219,13 +238,15 @@ export function PreflightSummaryModal({
               <select
                 data-testid="preflight-destination-select"
                 className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs font-semibold text-slate-900"
-                value={selectedDestination}
+                value={effectiveDestination}
                 onChange={(e) =>
                   onDestinationChange(e.target.value as WooTargetEnvironment)
                 }
               >
                 <option value="Staging">Staging</option>
-                <option value="Production">Production</option>
+                {!partnerStagingOnly ? (
+                  <option value="Production">Production</option>
+                ) : null}
               </select>
             </label>
           ) : null}
