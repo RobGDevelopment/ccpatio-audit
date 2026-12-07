@@ -498,8 +498,12 @@ export async function lookupLiveWebsiteSnapshotForSku(
   return null;
 }
 
-// ── Needs Review 1-Click Blank Hub Fields & 4 Standalone Uncurated Items ──────
+// ── Needs Review 1-Click Blank Hub Fields & 3 Standalone Uncurated Items ──────
 
+/**
+ * Partner-facing hide candidates. `FIN-TST-*` (e.g. the $1.00 smoke-order
+ * `FIN-TST-CANARY-01` "Test Piece") must never be offered here.
+ */
 const STANDALONE_FRIENDLY_LABELS: Record<
   string,
   { friendlyName: string; reason: string }
@@ -516,11 +520,14 @@ const STANDALONE_FRIENDLY_LABELS: Record<
     friendlyName: "Laylo Lounger",
     reason: "Third-party pool lounger marked visible without a full website listing.",
   },
-  "FIN-TST-CANARY-01": {
-    friendlyName: "Test Piece",
-    reason: "Internal test item — should stay hidden in drafts.",
-  },
 };
+
+/** True only for the curated standalone hide candidates (never `FIN-TST-*`). */
+export function isStandaloneHideCandidateSku(sku: string | null | undefined): boolean {
+  const clean = (sku ?? "").trim().toUpperCase();
+  if (!clean || clean.startsWith("FIN-TST-")) return false;
+  return Object.prototype.hasOwnProperty.call(STANDALONE_FRIENDLY_LABELS, clean);
+}
 
 /**
  * R3 P1-1: Canonical narrative quality gate for family copy alignment.
@@ -1255,8 +1262,10 @@ export async function buildNeedsReviewBackfillSummary(): Promise<NeedsReviewBack
     }
   }
 
-  // Live DB check on the 4 standalone uncurated SKUs
-  const standaloneSkus = Object.keys(STANDALONE_FRIENDLY_LABELS);
+  // Live DB check on the standalone uncurated SKUs
+  const standaloneSkus = Object.keys(STANDALONE_FRIENDLY_LABELS).filter(
+    isStandaloneHideCandidateSku,
+  );
   const standaloneRows = await db
     .select({
       globalSku: sku_mappings.global_sku,

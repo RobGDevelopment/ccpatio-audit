@@ -405,6 +405,7 @@ async function restoreFinishedGoods(before: Record<string, unknown>): Promise<vo
       "description",
       "warranty_term_months",
       "warranty_covers",
+      "is_web_visible",
     ]) {
       if (key in row) patch[key] = row[key];
     }
@@ -655,9 +656,27 @@ async function restoreCadAssetLineage(before: Record<string, unknown>): Promise<
 /**
  * Atomically restore `before_state` for an audit entry and mark it reverted.
  */
+export type PortalUndoOwnership = {
+  /** When set (partner sessions), only entries written by this email may be undone. */
+  requireActorEmail?: string | null;
+};
+
+const UNDO_NOT_OWNER_ERROR =
+  "Forbidden: partners may only undo changes made from their own session.";
+
+function isUndoOwner(
+  entryActorEmail: string | null | undefined,
+  ownership: PortalUndoOwnership | undefined,
+): boolean {
+  if (ownership?.requireActorEmail == null) return true;
+  const required = ownership.requireActorEmail.trim().toLowerCase();
+  return Boolean(required) && (entryActorEmail ?? "").trim().toLowerCase() === required;
+}
+
 export async function undoPortalAuditEntry(
   auditId: string,
   actor: PortalAuditActor,
+  ownership?: PortalUndoOwnership,
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   const db = getDb();
   const [entry] = await db
@@ -666,6 +685,9 @@ export async function undoPortalAuditEntry(
     .where(eq(portal_audit_log.id, auditId))
     .limit(1);
   if (!entry) return { ok: false, error: "Audit entry not found." };
+  if (!isUndoOwner(entry.actor_email, ownership)) {
+    return { ok: false, error: UNDO_NOT_OWNER_ERROR };
+  }
   if (!entry.undoable) return { ok: false, error: "This entry is not undoable." };
   if (entry.reverted_at) return { ok: false, error: "Already undone." };
 
@@ -734,6 +756,7 @@ export async function undoPortalAuditEntry(
       "overall_depth_in",
       "overall_height_in",
       "net_weight_lbs",
+      "is_web_visible",
     ] as const;
     if (fgKeys.some((k) => k in before)) {
       normalized.finished_goods = [
@@ -750,11 +773,13 @@ export async function undoPortalAuditEntry(
         { sku: entry.entity_sku, vendor_sku: before.vendor_sku },
       ];
     }
-    if ("katana_variant_id" in before || "attributes" in before) {
+    const restoreSyncToWoo = typeof before.sync_to_woo === "boolean";
+    if ("katana_variant_id" in before || "attributes" in before || restoreSyncToWoo) {
       const db = getDb();
       const patch: Record<string, unknown> = { updated_at: new Date() };
       if ("katana_variant_id" in before) patch.katana_variant_id = before.katana_variant_id;
       if ("attributes" in before) patch.attributes = before.attributes;
+      if (restoreSyncToWoo) patch.sync_to_woo = before.sync_to_woo;
       await db
         .update(sku_mappings)
         .set(patch as never)
@@ -879,12 +904,13 @@ export async function undoPortalAuditEntry(
 export async function undoPortalAuditBatch(
   batchId: string,
   actor: PortalAuditActor,
+  ownership?: PortalUndoOwnership,
 ): Promise<{ ok: true; undone: number } | { ok: false; error: string; undone: number }> {
   const clean = (batchId ?? "").trim();
   if (!clean) return { ok: false, error: "batch_id is required.", undone: 0 };
   const db = getDb();
   const rows = await db
-    .select({ id: portal_audit_log.id })
+    .select({ id: portal_audit_log.id, actorEmail: portal_audit_log.actor_email })
     .from(portal_audit_log)
     .where(
       and(
@@ -895,9 +921,14 @@ export async function undoPortalAuditBatch(
     )
     .orderBy(desc(portal_audit_log.created_at));
 
+  // All-or-nothing: one foreign row rejects the whole batch before any restore runs.
+  if (rows.some((row) => !isUndoOwner(row.actorEmail, ownership))) {
+    return { ok: false, error: UNDO_NOT_OWNER_ERROR, undone: 0 };
+  }
+
   let undone = 0;
   for (const row of rows) {
-    const result = await undoPortalAuditEntry(row.id, actor);
+    const result = await undoPortalAuditEntry(row.id, actor, ownership);
     if (result.ok) undone += 1;
   }
 

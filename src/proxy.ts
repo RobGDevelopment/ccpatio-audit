@@ -431,7 +431,8 @@ export async function proxy(request: NextRequest) {
     return applyFramePolicy(response, pathname, request);
   }
 
-  if (partnerRestrictedPath && embedClaims) {
+  // Hub /admin/* keeps Supabase login + launchpad gating for non-partner embed tokens too.
+  if (partnerRestrictedPath && embedClaims && !isLaunchpadGatedPath(pathname)) {
     return applyFramePolicy(continueWithRequest(requestHeaders), pathname, request);
   }
 

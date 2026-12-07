@@ -425,7 +425,8 @@ export default function NeedsReviewBackfillPanel({
 
           {activeStandalones.length === 0 ? (
             <p className="mt-2.5 text-[11px] text-emerald-800">
-              All 4 standalone uncurated items are safely hidden in Drafts.
+              All {summary.standaloneUncurated.length} standalone uncurated items are safely
+              hidden in Drafts.
             </p>
           ) : null}
         </section>

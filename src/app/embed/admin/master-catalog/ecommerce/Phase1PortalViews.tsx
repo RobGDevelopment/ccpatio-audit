@@ -758,7 +758,7 @@ export function HubWooRowSyncControls({
                     </span>
                   ) : null}
                 </div>
-                <p className="mt-1 text-[12px] text-slate-500">
+                <p className="mt-1 text-[12px] text-slate-600">
                   {diffCount > 0
                     ? `${diffCount} item${diffCount === 1 ? "" : "s"} out of sync · ${matchingFields.length} matching. Price defaults to Use Hub. Website Categories & Options defaults to Use Website so featured and catalog pages stay intact.`
                     : `All ${visibleFields.length} items match between Hub and the website.`}
@@ -851,7 +851,7 @@ export function HubWooRowSyncControls({
                       className="flex flex-wrap items-center gap-1.5"
                       data-testid={`hub-woo-bulk-actions-${globalSku}`}
                     >
-                      <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+                      <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-600">
                         Fast select
                       </span>
                       <button
@@ -996,7 +996,7 @@ export function HubWooRowSyncControls({
                                     {previewText}
                                   </span>
                                 </div>
-                                <span className="shrink-0 text-[10.5px] font-medium text-slate-400 group-open:hidden">
+                                <span className="shrink-0 text-[10.5px] font-medium text-slate-600 group-open:hidden">
                                   Details
                                 </span>
                                 <span className="hidden shrink-0 text-[10.5px] font-medium text-slate-500 group-open:inline">
@@ -1154,7 +1154,7 @@ export function HubWooRowSyncControls({
                                         className={`flex items-center gap-1.5 text-[12px] font-medium ${
                                           f.acceptAllowed
                                             ? "text-slate-800"
-                                            : "text-slate-400"
+                                            : "text-slate-600"
                                         }`}
                                       >
                                         <input
@@ -1200,6 +1200,7 @@ export function HubWooRowSyncControls({
                           ? formatDiffValueFull(f.liveValue, f.field, "woo")
                           : "—";
                       const showThirdLiveColumn = Boolean(f.liveDiffersFromWoo && f.liveValue != null);
+                      const websiteChoiceLabel = showThirdLiveColumn ? "Use Staging" : "Use Website";
                       const isRecommendedSelected =
                         Boolean(f.shouldGlowRecommend) &&
                         ((f.recommendedChoice === "accept_live" &&
@@ -1721,7 +1722,7 @@ export function HubWooRowSyncControls({
                                 Why it&apos;s recommended:{" "}
                               </span>
                               {guidance.whyRecommended}{" "}
-                              <span className="ml-1 text-[10.5px] font-medium text-slate-400 underline">
+                              <span className="ml-1 text-[10.5px] font-medium text-slate-600 underline">
                                 What if I pick the other option?
                               </span>
                             </summary>
@@ -1799,7 +1800,7 @@ export function HubWooRowSyncControls({
                                   className={`flex items-center gap-1.5 text-[12px] font-medium ${
                                     f.acceptAllowed
                                       ? "text-slate-800"
-                                      : "text-slate-400"
+                                      : "text-slate-600"
                                   }`}
                                 >
                                   <input
@@ -1810,7 +1811,7 @@ export function HubWooRowSyncControls({
                                     checked={choice === "accept_woo"}
                                     onChange={() => handleSelectFieldChoice(f, "accept_woo")}
                                   />
-                                  {showThirdLiveColumn ? "Use Staging" : "Use Website"}
+                                  {websiteChoiceLabel}
                                 </label>
                                 {showThirdLiveColumn ? (
                                   <label className="flex items-center gap-1.5 text-[12px] font-medium text-emerald-900">
@@ -1848,7 +1849,7 @@ export function HubWooRowSyncControls({
                                   data-testid={`hub-woo-disabled-reason-${globalSku}-${f.field}`}
                                   className="text-[11px] font-medium text-amber-900"
                                 >
-                                  Why Use Website is turned off:{" "}
+                                  Why {websiteChoiceLabel} is turned off:{" "}
                                   {guidance.useWooDisabledReason}
                                 </p>
                               ) : null}
@@ -2022,13 +2023,13 @@ export function HubWooRowSyncControls({
                             </p>
                             <div className="grid gap-2 md:grid-cols-2">
                               <div className="whitespace-pre-wrap break-words rounded border border-slate-200/80 bg-white px-2.5 py-2 text-[11.5px] leading-relaxed text-slate-800">
-                                <span className="mb-0.5 block text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+                                <span className="mb-0.5 block text-[10px] font-semibold uppercase tracking-wide text-slate-600">
                                   Hub
                                 </span>
                                 {section.hubValue}
                               </div>
                               <div className="whitespace-pre-wrap break-words rounded border border-slate-200/80 bg-white px-2.5 py-2 text-[11.5px] leading-relaxed text-slate-800">
-                                <span className="mb-0.5 block text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+                                <span className="mb-0.5 block text-[10px] font-semibold uppercase tracking-wide text-slate-600">
                                   Website
                                 </span>
                                 {section.wooValue}
@@ -2091,13 +2092,13 @@ export function HubWooRowSyncControls({
                             </p>
                             <div className="mt-1.5 grid gap-2 md:grid-cols-2">
                               <div className="whitespace-pre-wrap break-words rounded border border-slate-200/80 bg-white px-2.5 py-2 text-[11.5px] leading-relaxed text-slate-800">
-                                <span className="mb-0.5 block text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+                                <span className="mb-0.5 block text-[10px] font-semibold uppercase tracking-wide text-slate-600">
                                   Hub
                                 </span>
                                 {section.hubValue}
                               </div>
                               <div className="whitespace-pre-wrap break-words rounded border border-slate-200/80 bg-white px-2.5 py-2 text-[11.5px] leading-relaxed text-slate-800">
-                                <span className="mb-0.5 block text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+                                <span className="mb-0.5 block text-[10px] font-semibold uppercase tracking-wide text-slate-600">
                                   Website
                                 </span>
                                 {section.wooValue}
@@ -2579,7 +2580,7 @@ export function Phase1FlatGrid({
                 data-price-review={flag ?? undefined}
                 data-has-qc-note={hasOpenQc ? "true" : undefined}
               >
-                <td className="px-2 py-2 tabular-nums text-slate-400">{idx + 1}</td>
+                <td className="px-2 py-2 tabular-nums text-slate-600">{idx + 1}</td>
                 <td className="px-2 py-2 text-slate-600">{row.collectionLabel}</td>
                 <td className="px-2 py-2 font-medium text-slate-800">
                   <button

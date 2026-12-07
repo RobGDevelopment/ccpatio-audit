@@ -23,6 +23,7 @@ import { closeDb, getDb } from "../../src/server/db/client";
 import {
   ecommerce_listings,
   finished_goods_catalog,
+  logistics_profiles,
   sku_aliases,
   sku_mappings,
   third_party_sources,
@@ -332,6 +333,29 @@ export function inToCm(inches: number): string {
 
 export function shippingClass(weightLb: number): string {
   return weightLb >= PARCEL_MAX_LB ? "freight-ltl" : "parcel";
+}
+
+/**
+ * Leading positive number from a Hub weight cell. `finished_goods_catalog.weight`
+ * is free text and Katana reconcile writes unit suffixes (`"73 lbs"`), so
+ * `Number()` alone yields NaN.
+ */
+export function parseWeightLb(value: unknown): number | null {
+  if (value == null) return null;
+  if (typeof value === "number") return Number.isFinite(value) && value > 0 ? value : null;
+  const match = String(value).replace(/,/g, "").match(/\d*\.?\d+/);
+  if (!match) return null;
+  const n = parseFloat(match[0]);
+  return Number.isFinite(n) && n > 0 ? n : null;
+}
+
+/** First candidate that parses to a positive weight (lb). */
+export function resolvePositiveWeightLb(...candidates: unknown[]): number | null {
+  for (const candidate of candidates) {
+    const n = parseWeightLb(candidate);
+    if (n != null) return n;
+  }
+  return null;
 }
 
 export function fabricSwatchPublicUrl(sku: string): string {
@@ -833,6 +857,7 @@ export async function buildPhase1ImportBundle(opts?: {
       sku: finished_goods_catalog.global_sku,
       msrp: finished_goods_catalog.msrp,
       weight: finished_goods_catalog.weight,
+      netWeightLbs: finished_goods_catalog.net_weight_lbs,
       length: finished_goods_catalog.length,
       depth: finished_goods_catalog.depth,
       height: finished_goods_catalog.height,
@@ -840,6 +865,26 @@ export async function buildPhase1ImportBundle(opts?: {
     .from(finished_goods_catalog)
     .where(inArray(finished_goods_catalog.global_sku, skus));
   const fgcBySku = new Map(fgc.map((r) => [r.sku, r]));
+
+  const shipProfiles = await db
+    .select({
+      sku: logistics_profiles.variant_sku,
+      weightLb: logistics_profiles.weight_lb,
+    })
+    .from(logistics_profiles)
+    .where(inArray(logistics_profiles.variant_sku, skus));
+  const shipWeightBySku = new Map(shipProfiles.map((r) => [r.sku, r.weightLb]));
+  const purchasableWeightLb = (
+    hub: (typeof fgc)[number] | undefined,
+    sow: SowRow,
+    ...skuKeys: string[]
+  ): number | null =>
+    resolvePositiveWeightLb(
+      hub?.weight,
+      hub?.netWeightLbs,
+      sow.baseWeight,
+      ...skuKeys.map((k) => shipWeightBySku.get(k)),
+    );
 
   const listings = await db
     .select({
@@ -902,7 +947,10 @@ export async function buildPhase1ImportBundle(opts?: {
   const usedSkus = new Set<string>();
   const parentIdsNeeded = new Set<string>();
   const variationRows: CsvRow[] = [];
-  const simpleParentOverrides = new Map<string, { sku: string; sow: SowRow }>();
+  const simpleParentOverrides = new Map<
+    string,
+    { sku: string; sow: SowRow; weightLb: number }
+  >();
 
   for (const row of sow) {
     const resolved = resolvePurchasableSku(row, aliasByCanonical);
@@ -944,8 +992,8 @@ export async function buildPhase1ImportBundle(opts?: {
     if (!price || Number(price) <= 0) {
       throw new Error(`Missing positive price for ${row.sku}`);
     }
-    const weightLb = Number(hub?.weight ?? row.baseWeight ?? "0");
-    if (!(weightLb > 0)) {
+    const weightLb = purchasableWeightLb(hub, row, row.sku, resolved.wooSku);
+    if (weightLb == null) {
       throw new Error(`Missing positive weight for ${row.sku}`);
     }
 
@@ -954,7 +1002,7 @@ export async function buildPhase1ImportBundle(opts?: {
         throw new Error(`Duplicate purchasable SKU ${resolved.wooSku}`);
       }
       usedSkus.add(resolved.wooSku);
-      simpleParentOverrides.set(resolved.parentId, { sku: resolved.wooSku, sow: row });
+      simpleParentOverrides.set(resolved.parentId, { sku: resolved.wooSku, sow: row, weightLb });
       handoff.push({
         sowRow: row.sowRow,
         sowName: row.name,
@@ -1168,7 +1216,9 @@ export async function buildPhase1ImportBundle(opts?: {
           listingAlu: Number.isFinite(listingAlu) ? listingAlu : null,
           fixture: miaFixture,
         });
-        const weightLb = Number(hub?.weight ?? override.sow.baseWeight ?? "0");
+        const weightLb =
+          purchasableWeightLb(hub, override.sow, override.sku, override.sow.sku) ??
+          override.weightLb;
         applyPurchasableMetrics(out, {
           sku: override.sku,
           price,

@@ -14,7 +14,9 @@ import {
   mintEmbedSessionToken,
   verifyEmbedSessionToken,
 } from "@/lib/embed-auth";
+import { isStorefrontPartnerEmail } from "@/lib/launchpad-rbac";
 import {
+  isEmailAllowedByPartnerPolicy,
   isPartnerSession,
   loadPartnerPortalPolicy,
 } from "@/server/ecommerce/partner-portal-access";
@@ -61,6 +63,15 @@ export async function POST(request: Request) {
     if (!policy.enabled) {
       return NextResponse.json(
         { error: "partner_portal_paused" },
+        { status: 403 },
+      );
+    }
+    if (
+      !isEmailAllowedByPartnerPolicy(claims.email, policy) &&
+      !isStorefrontPartnerEmail(claims.email)
+    ) {
+      return NextResponse.json(
+        { error: "partner_email_not_allowed" },
         { status: 403 },
       );
     }

@@ -20,7 +20,7 @@ const PARTNER_RESTRICTED_INTERNAL_PREFIXES = [
   "/backoffice",
   "/api/backoffice",
   "/mission-control",
-  "/admin/keys",
+  "/admin",
   "/api/auth/qbo",
 ] as const;
 

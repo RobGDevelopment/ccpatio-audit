@@ -144,4 +144,5 @@ jobs:
           tests/post-audit-hardening-v172.test.ts
           tests/three-way-harvester-and-scrubber.test.ts
           tests/antigravity-portal-audit-remediation.test.ts
+          tests/round5-partner-flea-remediation.test.ts
       - run: npm run db:check

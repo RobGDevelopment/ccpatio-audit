@@ -61,6 +61,7 @@ import { buildCompletenessSnapshot, scoreProduct, batchCompletenessSnapshots } f
 import { getPimSession, logPimAudit, isEmbedPrincipal, type PimSession } from "@/lib/pim-audit";
 import {
   AdminPriceGuardError,
+  aluminumMsrpSubmission,
   hasAddonPriceOverrideMutation,
   hasPriceValueChanged,
   requireAdminPriceEditAccess,
@@ -206,6 +207,7 @@ import {
   buildEnvGuardrailsBadgeSnapshot,
   buildMutationPreflightSummary,
   classifyWooTargetEnvironment,
+  partnerWooWriteBlockReason,
   type EnvGuardrailsBadgeSnapshot,
   type MutationPreflightKind,
   type MutationPreflightSummary,
@@ -308,6 +310,9 @@ async function resolvePortalSession(
 ): Promise<PimSession | null> {
   return getPimSession(embedToken);
 }
+
+const INTERNAL_OPERATOR_ONLY_ERROR =
+  "Forbidden: only CC Patio internal operators may perform this action.";
 
 async function requireInternalCatalogOperator(
   embedToken?: string | null,
@@ -5708,6 +5713,7 @@ export async function requestKatanaSelfHealAction(): Promise<
 > {
   const session = await getPimSession();
   if (!session) return { ok: false, error: "Unauthorized embed session." };
+  if (isPartnerSession(session)) return { ok: false, error: INTERNAL_OPERATOR_ONLY_ERROR };
   try {
     const { inngest } = await import("@/inngest/client");
     const { KATANA_RECONCILE_EVENT } = await import("@/server/katana/catalog-reconcile");
@@ -5746,6 +5752,7 @@ export async function replayHeldWooOrderAction(
 > {
   const session = await resolvePortalSession(opts?.embedToken);
   if (!session) return { ok: false, error: "Unauthorized embed session." };
+  if (isPartnerSession(session)) return { ok: false, error: INTERNAL_OPERATOR_ONLY_ERROR };
   if (opts?.confirmPreflight !== true) {
     return {
       ok: false,
@@ -5898,6 +5905,8 @@ export type PortalProductDetail = {
   description: string;
   aluminumMsrp: string | null;
   aluminumMsrpValue: number | null;
+  /** Raw `ecommerce_listings.aluminum_msrp` (no fixture / fallback). Price-locked saves echo this. */
+  storedAluminumMsrp: string | null;
   surfaceProfile: SurfaceProfile;
   preserveWpGallery: boolean;
   /** Woo short_description — maps to ecommerce_listings.seo_description. */
@@ -6104,6 +6113,7 @@ export async function getPortalProductDetail(
           subheaderText: "",
           aluminumMsrp: formatCanonicalStorefrontPrice(canonical.price),
           aluminumMsrpValue: canonical.price,
+          storedAluminumMsrp: null,
           surfaceProfile: surface,
           preserveWpGallery: true,
           freight: {
@@ -6305,6 +6315,7 @@ export async function getPortalProductDetail(
           ) ?? "",
         aluminumMsrp: formatCanonicalStorefrontPrice(canonical.price),
         aluminumMsrpValue: canonical.price,
+        storedAluminumMsrp: detailBase.aluminumMsrp ?? null,
         surfaceProfile: surface,
         preserveWpGallery:
           attrs?.preserve_wp_gallery === false ? false : true,
@@ -6430,6 +6441,7 @@ export async function savePortalProductDetail(input: {
         .select({
           id: ecommerce_listings.id,
           globalSku: ecommerce_listings.global_sku,
+          wooSku: ecommerce_listings.woo_sku,
           productName: ecommerce_listings.product_name,
           storefrontDisplayTitle: ecommerce_listings.storefront_display_title,
           collectionLabel: ecommerce_listings.collection_label,
@@ -6487,21 +6499,40 @@ export async function savePortalProductDetail(input: {
         ],
       ]);
 
-      const alu = safeInput.aluminumMsrp
-        ? Number(String(safeInput.aluminumMsrp).replace(/[^0-9.-]+/g, ""))
-        : null;
-      const nextAluStr = alu != null && Number.isFinite(alu) ? alu.toFixed(2) : null;
-      if (hasPriceValueChanged(row.aluminumMsrp, nextAluStr)) {
+      // aluminum_msrp is only written when the price actually changes, so copy-only
+      // saves never reformat a stored "4015" into "4015.00".
+      const { changed: aluminumMsrpChanged, next: nextAluStr } = aluminumMsrpSubmission(
+        row.aluminumMsrp,
+        safeInput.aluminumMsrp,
+      );
+      let writeAluminumMsrp = false;
+      if (aluminumMsrpChanged) {
         try {
           await requireAdminPriceEditAccess(safeInput.embedToken);
+          writeAluminumMsrp = true;
         } catch (err) {
-          return {
-            ok: false,
-            error:
-              err instanceof AdminPriceGuardError
-                ? err.message
-                : "Forbidden: Only Hub Admin / SuperAdmin may edit product pricing.",
-          };
+          // Older drawers seeded the disabled field with the canonical storefront
+          // price (Mia fixture / override) instead of the stored column. Echoing
+          // that displayed value back is not a price edit: skip the write.
+          const canonicalDisplayed = resolveCanonicalStorefrontPrice({
+            sku: row.globalSku,
+            wooSku: row.wooSku,
+            sowName: row.productName,
+            storefrontAluminumOverride: readStorefrontAluminumOverride(
+              (row.attributes as Record<string, unknown> | null) ?? null,
+            ),
+            aluminumMsrp: parseStorefrontMoney(row.aluminumMsrp),
+            fixture: loadMiaAluminumFixture(),
+          }).price;
+          if (hasPriceValueChanged(canonicalDisplayed, nextAluStr)) {
+            return {
+              ok: false,
+              error:
+                err instanceof AdminPriceGuardError
+                  ? err.message
+                  : "Forbidden: Only Hub Admin / SuperAdmin may edit product pricing.",
+            };
+          }
         }
       }
 
@@ -6616,8 +6647,7 @@ export async function savePortalProductDetail(input: {
         storefront_display_title: safeInput.storefrontTitle.trim() || null,
         operator_locked_fields: lockedAfterUnlock,
         marketing_description: safeInput.description,
-        aluminum_msrp:
-          alu != null && Number.isFinite(alu) ? alu.toFixed(2) : null,
+        ...(writeAluminumMsrp ? { aluminum_msrp: nextAluStr } : {}),
         updated_at: new Date(),
         version: row.version + 1,
       };
@@ -6687,8 +6717,9 @@ export async function savePortalProductDetail(input: {
         surface_profile: safeInput.surfaceProfile,
         preserve_wp_gallery: safeInput.preserveWpGallery,
       };
-      if (alu != null && Number.isFinite(alu) && alu > 0) {
-        nextAttrs.storefront_aluminum_override = alu;
+      const nextAluNum = nextAluStr != null ? Number(nextAluStr) : null;
+      if (writeAluminumMsrp && nextAluNum != null && nextAluNum > 0) {
+        nextAttrs.storefront_aluminum_override = nextAluNum;
       }
       // Never rewrite katana_variant_id / matched SKU from merchandising saves.
       await db
@@ -7098,7 +7129,7 @@ export async function savePortalProductDetail(input: {
               safeInput.subheaderText !== undefined
                 ? normalizeOptionalSubheaderText(safeInput.subheaderText)
                 : undefined,
-            aluminum_msrp: safeInput.aluminumMsrp,
+            aluminum_msrp: writeAluminumMsrp ? nextAluStr : row.aluminumMsrp ?? null,
             freight: safeInput.freight,
             stackable: safeInput.stackable ?? null,
             buildDims: safeInput.buildDims ?? null,
@@ -7660,8 +7691,9 @@ export async function runPortalStagingPush(input: {
   const mutationMode: "simulated" | "live" = guard.liveWrite ? "live" : "simulated";
 
   // Partner sessions may only push approved catalog updates to Staging (ccpatiodev2).
-  // Production store pushes and Production connection switching stay Admin-only.
-  if (mutationMode === "live" && isPartnerCaller) {
+  // Production is blocked in live AND simulated mode; live additionally requires a
+  // verified Staging host.
+  if (isPartnerCaller) {
     try {
       const { hydrateWooConnectionFromDb } = await import(
         "@/server/woocommerce/woo-credentials-store"
@@ -7671,22 +7703,13 @@ export async function runPortalStagingPush(input: {
       // soft — resolveWooConnection still reads env
     }
     const conn = resolveWooConnection();
-    const activeHost = conn.configured ? conn.host : null;
-    const activeEnv = classifyWooTargetEnvironment(activeHost);
-    const requestedEnv = input.selectedDestination
-      ? classifyWooTargetEnvironment(String(input.selectedDestination))
-      : activeEnv;
-    if (
-      activeEnv !== "Staging" ||
-      String(input.selectedDestination ?? "").trim() === "Production" ||
-      requestedEnv === "Production"
-    ) {
-      return {
-        ok: false,
-        error: sanitizeSyncPortalError(
-          "Partner sessions may only push approved catalog updates to Staging (ccpatiodev2). Production pushes are Admin-only.",
-        ),
-      };
+    const blockReason = partnerWooWriteBlockReason({
+      activeHost: conn.configured ? conn.host : null,
+      selectedDestination: input.selectedDestination,
+      requireVerifiedStaging: mutationMode === "live",
+    });
+    if (blockReason) {
+      return { ok: false, error: sanitizeSyncPortalError(blockReason) };
     }
   }
 
@@ -8744,6 +8767,7 @@ export async function resolveDlqEventAction(
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   const session = await getPimSession();
   if (!session) return { ok: false, error: "Unauthorized embed session." };
+  if (isPartnerSession(session)) return { ok: false, error: INTERNAL_OPERATOR_ONLY_ERROR };
   try {
     const { dlq_events } = await import("@/server/db/schema");
     const { eq } = await import("drizzle-orm");
@@ -8766,6 +8790,7 @@ export async function archiveOpenDlqEventsAction(): Promise<
 > {
   const session = await getPimSession();
   if (!session) return { ok: false, error: "Unauthorized embed session." };
+  if (isPartnerSession(session)) return { ok: false, error: INTERNAL_OPERATOR_ONLY_ERROR };
   try {
     const { dlq_events } = await import("@/server/db/schema");
     const { openDlqStatusPredicate } = await import("@/server/sre/dlq-open");
@@ -8799,6 +8824,7 @@ export async function retryDlqEventAction(
 > {
   const session = await getPimSession();
   if (!session) return { ok: false, error: "Unauthorized embed session." };
+  if (isPartnerSession(session)) return { ok: false, error: INTERNAL_OPERATOR_ONLY_ERROR };
   // Phase E System Health drawer always passes confirmPreflight:true. Legacy Sync-tab
   // callers may omit it; still run the idempotent Inngest re-queue (no admin redrive route).
   try {
@@ -11020,10 +11046,14 @@ export async function undoPortalHarvestBatchAction(
   const { undoPortalAuditBatch, resolvePortalActorLabel } = await import(
     "@/server/ecommerce/portal-audit-log"
   );
-  return undoPortalAuditBatch(batchId, {
-    email: session.email,
-    label: resolvePortalActorLabel(session.email, session.name),
-  });
+  return undoPortalAuditBatch(
+    batchId,
+    {
+      email: session.email,
+      label: resolvePortalActorLabel(session.email, session.name),
+    },
+    isPartnerSession(session) ? { requireActorEmail: session.email } : undefined,
+  );
 }
 
 /**

@@ -334,7 +334,7 @@ describe("Strike H — WS1 Security: Public Route Lockdowns vs WordPress Server-
     expect(isAuthorizedPortalOperatorSession(null)).toBe(false);
     expect(
       isAuthorizedPortalOperatorSession({ email: "yardi@primeview.com", name: "Yardi", ghl_role: "partner_ecommerce" }),
-    ).toBe(true);
+    ).toBe(false);
 
     const prevQa = process.env.ALLOW_LOCAL_QA_TEST;
     const prevNodeEnv = process.env.NODE_ENV;

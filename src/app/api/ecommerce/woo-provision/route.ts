@@ -3,6 +3,7 @@
  * Store readiness audit (read-only) or 1-click auto-provision (apply).
  * Auth: GHL Admin / PIM session / embed token OR PrimeView Partner Token.
  * Live Woo writes require { mode: "apply", confirmLiveStoreProvision: true }.
+ * Partner sessions may only apply against a verified Staging host.
  * Never flips DOWNSTREAM_MUTATIONS or *_LEDGER_MODE.
  */
 import { NextResponse } from "next/server";
@@ -11,6 +12,9 @@ import {
   runWooStoreProvision,
   type WooProvisionMode,
 } from "@/server/ecommerce/woo-store-provisioner";
+import { partnerWooWriteBlockReason } from "@/server/pipeline/ledger-mode";
+import { resolveWooConnection } from "@/server/woocommerce/woo-catalog-sync";
+import { hydrateWooConnectionFromDb } from "@/server/woocommerce/woo-credentials-store";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -45,6 +49,21 @@ export async function POST(request: Request) {
       },
       { status: 400 },
     );
+  }
+
+  if (mode === "apply" && actor.isPartner) {
+    await hydrateWooConnectionFromDb().catch(() => undefined);
+    const conn = resolveWooConnection();
+    const blockReason = partnerWooWriteBlockReason({
+      activeHost: conn.configured ? conn.host : null,
+      requireVerifiedStaging: true,
+    });
+    if (blockReason) {
+      return NextResponse.json(
+        { ok: false, error: "partner_staging_only", message: blockReason },
+        { status: 403, headers: { "Cache-Control": "no-store" } },
+      );
+    }
   }
 
   const result = await runWooStoreProvision({

@@ -3710,7 +3710,7 @@ export default function EcommerceCertificationPortal({
                     </p>
                     <dl className="mt-2 grid gap-2 sm:grid-cols-2">
                       <div>
-                        <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+                        <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-600">
                           Store URL
                         </dt>
                         <dd
@@ -3721,7 +3721,7 @@ export default function EcommerceCertificationPortal({
                         </dd>
                       </div>
                       <div>
-                        <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+                        <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-600">
                           Webhook config
                         </dt>
                         <dd
@@ -3738,7 +3738,7 @@ export default function EcommerceCertificationPortal({
                         </dd>
                       </div>
                       <div>
-                        <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+                        <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-600">
                           QBO sync
                         </dt>
                         <dd
@@ -3752,7 +3752,7 @@ export default function EcommerceCertificationPortal({
                         </dd>
                       </div>
                       <div>
-                        <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+                        <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-600">
                           Katana sync
                         </dt>
                         <dd

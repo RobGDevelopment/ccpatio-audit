@@ -3,6 +3,7 @@
  * Pull Copy + Photos/Galleries + 3D + Slugs from WooCommerce into Hub SSOT
  * (empty unlocked fields only). Auth: GHL Admin / PIM / embed / PrimeView Partner.
  * Body: { mode: "dry_run" | "apply", fieldGroups?: string[], catalog?: boolean }
+ * `apply` is internal-only; partner sessions may dry-run.
  */
 import { NextResponse } from "next/server";
 import { authorizeEcommerceOperatorRequest } from "@/server/ecommerce/portal-route-auth";
@@ -46,6 +47,16 @@ export async function POST(request: Request) {
   }
 
   const mode: Harvest3dMode = body.mode === "apply" ? "apply" : "dry_run";
+  if (mode === "apply" && actor.isPartner) {
+    return NextResponse.json(
+      {
+        ok: false,
+        error: "internal_only",
+        message: "Only CC Patio internal operators may apply a WooCommerce harvest.",
+      },
+      { status: 403, headers: { "Cache-Control": "no-store" } },
+    );
+  }
   const useCatalog =
     body.catalog === true ||
     (Array.isArray(body.fieldGroups) && body.fieldGroups.length > 0);

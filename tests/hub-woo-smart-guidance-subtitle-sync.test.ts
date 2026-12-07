@@ -110,7 +110,10 @@ describe("hub-woo-smart-guidance-subtitle-sync", () => {
       expect(views).toContain("hub-woo-disabled-reason-");
       expect(views).toContain("Why it&apos;s recommended:");
       expect(views).toContain("If you pick the other option:");
-      expect(views).toContain("Why Use Website is turned off:");
+      expect(views).toContain("Why {websiteChoiceLabel} is turned off:");
+      expect(views).toContain(
+        'const websiteChoiceLabel = showThirdLiveColumn ? "Use Staging" : "Use Website";',
+      );
       expect(views).not.toMatch(/Hub SSOT/);
       // Disabled reasons must not be title/hover-only.
       expect(views).not.toMatch(

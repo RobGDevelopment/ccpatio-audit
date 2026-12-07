@@ -2778,6 +2778,17 @@ export async function hideStandaloneFromWebsiteAction(input: {
   if (!sku) return { ok: false, error: "Product code is required." };
 
   try {
+    if (isPartnerSession(session)) {
+      const { isStandaloneHideCandidateSku } = await import(
+        "@/server/ecommerce/three-way-harvest-store"
+      );
+      if (!isStandaloneHideCandidateSku(sku)) {
+        return {
+          ok: false,
+          error: `Forbidden: ${sku} is not one of the standalone uncurated items partners may hide.`,
+        };
+      }
+    }
     const { getDb } = await import("@/server/db/client");
     const { finished_goods_catalog, sku_mappings } = await import(
       "@/server/db/schema"

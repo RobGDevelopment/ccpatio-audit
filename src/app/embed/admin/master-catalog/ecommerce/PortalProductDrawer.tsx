@@ -275,6 +275,7 @@ function buildSeedDetail(
     subheaderText: "",
     aluminumMsrp: l.aluminumMsrp ?? null,
     aluminumMsrpValue: l.aluminumMsrpValue ?? null,
+    storedAluminumMsrp: null,
     surfaceProfile: "Cushion + Frame",
     preserveWpGallery: true,
     freight: seedFreightFromListing(l),
@@ -348,7 +349,10 @@ export default function PortalProductDrawer({
   );
   const [shortDescription, setShortDescription] = useState("");
   const [subheaderText, setSubheaderText] = useState("");
-  const [aluminumMsrp, setAluminumMsrp] = useState(() => msrpFromListing(initialListing));
+  // Price-locked sessions submit the stored column verbatim, never the canonical fallback.
+  const [aluminumMsrp, setAluminumMsrp] = useState(() =>
+    canEditPrices ? msrpFromListing(initialListing) : "",
+  );
   const [surfaceProfile, setSurfaceProfile] = useState<SurfaceProfile>("Cushion + Frame");
   const [preserveWp, setPreserveWp] = useState(true);
   const [applyFamilyTitle, setApplyFamilyTitle] = useState(true);
@@ -459,7 +463,7 @@ export default function PortalProductDrawer({
       setShortDescription("");
       setStackable(true);
       setAddonDrafts({});
-      setAluminumMsrp(msrpFromListing(l));
+      setAluminumMsrp(canEditPrices ? msrpFromListing(l) : "");
       setSurfaceProfile("Cushion + Frame");
       setBdWidth(numericText(l?.hubLength));
       setBdDepth(numericText(l?.hubDepth));
@@ -548,9 +552,11 @@ export default function PortalProductDrawer({
         merge(
           "msrp",
           setAluminumMsrp,
-          d.aluminumMsrpValue != null
-            ? String(d.aluminumMsrpValue)
-            : d.aluminumMsrp?.replace(/[^0-9.]/g, "") ?? "",
+          !canEditPrices
+            ? d.storedAluminumMsrp ?? ""
+            : d.aluminumMsrpValue != null
+              ? String(d.aluminumMsrpValue)
+              : d.aluminumMsrp?.replace(/[^0-9.]/g, "") ?? "",
         );
         merge("surface", setSurfaceProfile, d.surfaceProfile);
         merge("preserveWp", setPreserveWp, d.preserveWpGallery);
@@ -613,7 +619,7 @@ export default function PortalProductDrawer({
     return () => {
       cancelled = true;
     };
-  }, [open, sku, listingId, embedFetch, embedToken, storefrontAddons]);
+  }, [open, sku, listingId, embedFetch, embedToken, storefrontAddons, canEditPrices]);
 
   useEffect(() => {
     if (!open) {
@@ -820,7 +826,8 @@ export default function PortalProductDrawer({
       weightOperatorLocked: weightManuallyLocked,
       stackable,
       applyFamilyTitle,
-      assignedAddons,
+      assignedAddons:
+        canEditPrices || touchedRef.current.has("assignedAddons") ? assignedAddons : undefined,
       applyFamilyAddons,
       wooSizeVariationOf,
       wooSizeParentKey: wooSizeVariationOf ? wooSizeParentKey.trim() || null : null,
@@ -1466,7 +1473,9 @@ export default function PortalProductDrawer({
                   disabled={!canEditPrices}
                   readOnly={!canEditPrices}
                   inputMode="decimal"
-                  placeholder="0.00"
+                  placeholder={
+                    !canEditPrices && detail?.aluminumMsrp ? detail.aluminumMsrp : "0.00"
+                  }
                   data-testid="portal-drawer-alu-msrp"
                   className={`${inputClass} ${
                     !canEditPrices

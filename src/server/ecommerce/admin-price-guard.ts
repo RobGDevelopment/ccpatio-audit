@@ -93,6 +93,24 @@ export function hasPriceValueChanged(
 }
 
 /**
+ * Decide whether a submitted `aluminumMsrp` is a real price change against the
+ * stored `ecommerce_listings.aluminum_msrp`. A verbatim echo of the stored
+ * string, or a value equal after money normalisation (`"4015"` vs `"4015.00"`),
+ * is unchanged and must not be written.
+ */
+export function aluminumMsrpSubmission(
+  stored: string | null | undefined,
+  submitted: string | null | undefined,
+): { changed: boolean; next: string | null } {
+  const parsed = submitted ? Number(String(submitted).replace(/[^0-9.-]+/g, "")) : null;
+  const next = parsed != null && Number.isFinite(parsed) ? parsed.toFixed(2) : null;
+  const changed =
+    hasPriceValueChanged(stored, next) &&
+    String(submitted ?? "").trim() !== String(stored ?? "").trim();
+  return { changed, next };
+}
+
+/**
  * R3 P1-3 / NEW P1-6: Returns true if any add-on `priceOverride` is added,
  * removed, or modified between `before` and `after` assignment lists.
  */

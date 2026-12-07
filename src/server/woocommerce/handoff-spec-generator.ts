@@ -28,6 +28,7 @@ import {
   csvEscape,
   fabricSwatchPublicUrl,
   lbToKg,
+  resolvePositiveWeightLb,
   rowsToCsvText,
   type CsvRow,
   type HandoffLine,
@@ -460,6 +461,7 @@ async function loadLivePortalOverlay(): Promise<{
       .select({
         sku: finished_goods_catalog.global_sku,
         weight: finished_goods_catalog.weight,
+        netWeightLbs: finished_goods_catalog.net_weight_lbs,
         isWebVisible: finished_goods_catalog.is_web_visible,
       })
       .from(finished_goods_catalog),
@@ -488,6 +490,7 @@ async function loadLivePortalOverlay(): Promise<{
   const attrsBySku = new Map(attrs.map((a) => [a.sku, a.attributes] as const));
   for (const row of listings) {
     const hub = fgcBySku.get(row.sku);
+    const hubWeightLb = resolvePositiveWeightLb(hub?.weight, hub?.netWeightLbs);
     const override = readStorefrontAluminumOverride(
       (attrsBySku.get(row.sku) as Record<string, unknown> | null | undefined) ?? null,
     );
@@ -504,7 +507,7 @@ async function loadLivePortalOverlay(): Promise<{
       regularPrice:
         canonical.price != null ? canonicalPriceToWooString(canonical.price) : null,
       salePrice: row.sale != null ? String(row.sale) : null,
-      weightLb: hub?.weight != null ? String(hub.weight) : null,
+      weightLb: hubWeightLb != null ? String(hubWeightLb) : null,
       // Default visible for Phase 1 unless FGC explicitly toggled off.
       isWebVisible: hub?.isWebVisible !== false,
       collection: row.collection || "",

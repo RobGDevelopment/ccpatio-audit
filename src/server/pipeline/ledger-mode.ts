@@ -139,42 +139,70 @@ export const PREFLIGHT_IDEMPOTENCY_NOTE =
 export const PREFLIGHT_ROLLBACK_NOTE =
   "Ledger failures retry; paid orders are never deleted.";
 
+function isHostOrSubdomainOf(hostname: string, domain: string): boolean {
+  return hostname === domain || hostname.endsWith(`.${domain}`);
+}
+
 /**
- * Classify a Woo store host as Staging vs Production.
- * - `*.primeview.com`, `*staging*`, `ccpatiodev*`, localhost → Staging
- * - `ccpatio.com` store hosts (not hub.ccpatio.com) → Production
+ * Classify a Woo store host as Staging vs Production from the parsed
+ * `URL.hostname` (exact or subdomain match only — never substring).
+ * - `primeview.com` / `*.primeview.com`, `localhost`, `127.x.x.x`, `::1` → Staging
+ * - `ccpatio.com` / `*.ccpatio.com` store hosts (not hub.ccpatio.com) → Production
+ * - anything else (including unparseable input) → Unknown
  */
 export function classifyWooTargetEnvironment(
   hostOrUrl: string | null | undefined,
 ): WooTargetEnvironment {
   const raw = (hostOrUrl ?? "").trim().toLowerCase();
   if (!raw) return "Unknown";
-  let host = raw;
+  let hostname: string;
   try {
-    const withProto = /^https?:\/\//i.test(raw) ? raw : `https://${raw}`;
-    host = new URL(withProto).host.toLowerCase().replace(/^www\./, "");
+    const withProto = /^[a-z][a-z0-9+.-]*:\/\//i.test(raw) ? raw : `https://${raw}`;
+    hostname = new URL(withProto).hostname.toLowerCase().replace(/\.$/, "");
   } catch {
-    host = raw
-      .replace(/^https?:\/\//i, "")
-      .split("/")[0]
-      ?.replace(/^www\./, "") ?? raw;
+    return "Unknown";
   }
-  if (!host) return "Unknown";
-  if (host === "hub.ccpatio.com") return "Unknown";
+  hostname = hostname.replace(/^\[|\]$/g, "");
+  if (!hostname) return "Unknown";
+  if (hostname === "hub.ccpatio.com") return "Unknown";
   if (
-    host === "localhost" ||
-    host.startsWith("127.") ||
-    host.includes("staging") ||
-    host.includes("ccpatiodev") ||
-    host.endsWith(".primeview.com") ||
-    host.endsWith(".vercel.app")
+    hostname === "localhost" ||
+    hostname === "::1" ||
+    /^127(\.\d{1,3}){3}$/.test(hostname) ||
+    isHostOrSubdomainOf(hostname, "primeview.com")
   ) {
     return "Staging";
   }
-  if (host === "ccpatio.com" || host.endsWith(".ccpatio.com")) {
+  if (isHostOrSubdomainOf(hostname, "ccpatio.com")) {
     return "Production";
   }
   return "Unknown";
+}
+
+/**
+ * Partner sessions may only write to a verified Staging store. Returns the
+ * block reason, or null when the partner write may proceed. Production is
+ * always blocked; `requireVerifiedStaging` also blocks Unknown hosts.
+ */
+export function partnerWooWriteBlockReason(input: {
+  activeHost: string | null | undefined;
+  selectedDestination?: WooTargetEnvironment | string | null;
+  requireVerifiedStaging: boolean;
+}): string | null {
+  const activeEnv = classifyWooTargetEnvironment(input.activeHost);
+  const selectedRaw = String(input.selectedDestination ?? "").trim();
+  const selectedEnv =
+    selectedRaw === "Staging" || selectedRaw === "Production" || selectedRaw === "Unknown"
+      ? selectedRaw
+      : selectedRaw
+        ? classifyWooTargetEnvironment(selectedRaw)
+        : null;
+  const blocked =
+    activeEnv === "Production" ||
+    selectedEnv === "Production" ||
+    (input.requireVerifiedStaging && activeEnv !== "Staging");
+  if (!blocked) return null;
+  return "Partner sessions may only push approved catalog updates to Staging (ccpatiodev2). Production pushes are Admin-only.";
 }
 
 export type SyncTargetLockInput = {
