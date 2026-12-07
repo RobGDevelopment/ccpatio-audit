@@ -68,8 +68,8 @@ import {
   type ResolvedCustomerDocument,
 } from "@/server/ecommerce/customer-documents";
 import {
-  resolveFinishSSOT,
-  resolveProductSSOT,
+  buildProductSSOTFromSources,
+  loadCatalogSsotBulkMaps,
   type FinishSSOT,
   type ProductSSOT,
 } from "@/server/ecommerce/catalog-ssot";
@@ -226,6 +226,7 @@ export type WooPullFeedBundle = {
   includeUncertified: boolean;
   totalFamilies: number;
   nextOffset: number | null;
+  hasMore: boolean;
   offset: number;
   limit: number | null;
   finishes32: Array<
@@ -359,9 +360,45 @@ export async function buildWooPullFeedBundle(
       ? null
       : Math.max(1, Math.min(200, Math.floor(options.limit)));
 
+  const db = getDb();
+  // 100% bulk parallel DB reads — zero per-SKU awaits, zero outbound HTTP.
+  const [
+    listings,
+    addonRows,
+    documentRows,
+    documentLinks,
+    fgWarrantyRows,
+    ssotMaps,
+    storefrontLayoutId,
+  ] = await Promise.all([
+    db
+      .select()
+      .from(ecommerce_listings)
+      .where(isNull(ecommerce_listings.archived_at)),
+    db
+      .select()
+      .from(ecommerce_storefront_addons)
+      .orderBy(asc(ecommerce_storefront_addons.sort_order)),
+    db
+      .select()
+      .from(ecommerce_customer_documents)
+      .where(eq(ecommerce_customer_documents.is_published, true))
+      .orderBy(asc(ecommerce_customer_documents.sort_order)),
+    db.select().from(ecommerce_customer_document_products),
+    db
+      .select({
+        globalSku: finished_goods_catalog.global_sku,
+        warrantyTermMonths: finished_goods_catalog.warranty_term_months,
+        warrantyCovers: finished_goods_catalog.warranty_covers,
+      })
+      .from(finished_goods_catalog),
+    loadCatalogSsotBulkMaps(),
+    loadStorefrontLayoutPolicy().then((p) => storefrontLayoutMetaValue(p)),
+  ]);
+
   const finishes32: WooPullFeedBundle["finishes32"] = [];
   for (const def of ECOMMERCE_32_FINISHES) {
-    const ssot = await resolveFinishSSOT(def.sku);
+    const ssot = ssotMaps.finishBySku.get(def.sku.trim().toUpperCase()) ?? null;
     const sha = ssot?.textureSha256 ?? null;
     finishes32.push({
       sku: def.sku,
@@ -390,52 +427,6 @@ export async function buildWooPullFeedBundle(
       vendor_sku: ssot?.vendorSku ?? null,
     });
   }
-
-  const db = getDb();
-  const [listings, addonRows, documentRows, documentLinks, fgWarrantyRows] = await Promise.all([
-    db
-      .select({
-        id: ecommerce_listings.id,
-        globalSku: ecommerce_listings.global_sku,
-        wooSku: ecommerce_listings.woo_sku,
-        productName: ecommerce_listings.product_name,
-        storefrontDisplayTitle: ecommerce_listings.storefront_display_title,
-        aluminumMsrp: ecommerce_listings.aluminum_msrp,
-        collectionLabel: ecommerce_listings.collection_label,
-        drawingSection: ecommerce_listings.drawing_section,
-        productArchetype: ecommerce_listings.product_archetype,
-        tags: ecommerce_listings.tags,
-        model3dGlbUrl: ecommerce_listings.model_3d_glb_url,
-        model3dUsdzUrl: ecommerce_listings.model_3d_usdz_url,
-        productVideoUrl: ecommerce_listings.product_video_url,
-        galleryImageUrls: ecommerce_listings.gallery_image_urls,
-        assignedAddons: ecommerce_listings.assigned_addons,
-        marketingDescription: ecommerce_listings.marketing_description,
-        constructionDetails: ecommerce_listings.construction_details,
-        seoTitle: ecommerce_listings.seo_title,
-        seoDescription: ecommerce_listings.seo_description,
-        subheaderText: ecommerce_listings.subheader_text,
-      })
-      .from(ecommerce_listings)
-      .where(isNull(ecommerce_listings.archived_at)),
-    db
-      .select()
-      .from(ecommerce_storefront_addons)
-      .orderBy(asc(ecommerce_storefront_addons.sort_order)),
-    db
-      .select()
-      .from(ecommerce_customer_documents)
-      .where(eq(ecommerce_customer_documents.is_published, true))
-      .orderBy(asc(ecommerce_customer_documents.sort_order)),
-    db.select().from(ecommerce_customer_document_products),
-    db
-      .select({
-        globalSku: finished_goods_catalog.global_sku,
-        warrantyTermMonths: finished_goods_catalog.warranty_term_months,
-        warrantyCovers: finished_goods_catalog.warranty_covers,
-      })
-      .from(finished_goods_catalog),
-  ]);
 
   const warrantyBySku = new Map<string, string | null>();
   for (const fg of fgWarrantyRows) {
@@ -469,14 +460,39 @@ export async function buildWooPullFeedBundle(
   }));
   const hubOrigin = resolveHubPublicOrigin();
 
+  const listingsByGlobalSku = new Map(
+    listings.map((l) => [l.global_sku.trim().toUpperCase(), l] as const),
+  );
+  const listingsByWooSku = new Map(
+    listings
+      .filter((l) => Boolean(l.woo_sku?.trim()))
+      .map((l) => [l.woo_sku!.trim().toUpperCase(), l] as const),
+  );
+  function findListing(
+    globalSku: string,
+    wooSku?: string | null,
+  ): (typeof listings)[number] | undefined {
+    const g = globalSku.trim().toUpperCase();
+    const w = wooSku?.trim().toUpperCase();
+    return (
+      listingsByGlobalSku.get(g) ??
+      (w ? listingsByWooSku.get(w) : undefined) ??
+      listings.find(
+        (l) =>
+          l.global_sku.trim().toUpperCase() === g ||
+          (w != null && l.woo_sku?.trim().toUpperCase() === w),
+      )
+    );
+  }
+
   function documentsForSku(globalSku: string): ResolvedCustomerDocument[] {
-    const listing = listings.find((l) => l.globalSku === globalSku);
+    const listing = findListing(globalSku);
     const applicable = filterDocumentsForProduct(customerDocLibrary, {
       globalSku,
       tags: listing?.tags ?? [],
-      collectionLabel: listing?.collectionLabel ?? null,
-      drawingSection: listing?.drawingSection ?? null,
-      productArchetype: listing?.productArchetype ?? null,
+      collectionLabel: listing?.collection_label ?? null,
+      drawingSection: listing?.drawing_section ?? null,
+      productArchetype: listing?.product_archetype ?? null,
     });
     return serializeDocumentsForWooFeed(applicable, hubOrigin);
   }
@@ -512,8 +528,17 @@ export async function buildWooPullFeedBundle(
 
   const products: ProductSSOT[] = [];
   for (const row of listings) {
-    const ssot = await resolveProductSSOT(row.wooSku || row.globalSku);
-    if (!ssot) continue;
+    const globalSku = row.global_sku.trim().toUpperCase();
+    if (!globalSku) continue;
+    const ssot = buildProductSSOTFromSources({
+      globalSku,
+      listing: row,
+      fgc: ssotMaps.fgcBySku.get(globalSku) ?? null,
+      ship: ssotMaps.shipBySku.get(globalSku) ?? null,
+      logistics: ssotMaps.logisticsBySku.get(globalSku) ?? null,
+      mappingAttrs: ssotMaps.mappingAttrsBySku.get(globalSku) ?? {},
+      openConflicts: ssotMaps.openConflictsBySku.get(globalSku) ?? 0,
+    });
     if (!includeUncertified && !ssot.miaApproved) continue;
     products.push(ssot);
   }
@@ -602,9 +627,6 @@ export async function buildWooPullFeedBundle(
   };
 
   const bySku = new Map(products.map((p) => [p.globalSku, p]));
-  const storefrontLayoutId = storefrontLayoutMetaValue(
-    await loadStorefrontLayoutPolicy(),
-  );
 
   const families: WooPullFeedFamily[] = productFamilies.map((card) => {
     // Exclude -PARENT / synthetic grouping shells from variations[] — parentSku stays on family.
@@ -615,9 +637,7 @@ export async function buildWooPullFeedBundle(
     const allowedSizeRoster = card.sizeOptions;
     const rawVariations: WooPullFeedFamilyVariation[] = purchasableChildren.map((ch) => {
       const p = bySku.get(ch.globalSku);
-      const listing = listings.find(
-        (l) => l.globalSku === ch.globalSku || l.wooSku === ch.wooSku,
-      );
+      const listing = findListing(ch.globalSku, ch.wooSku);
       const facing =
         wooFacingOptionFromSku(ch.globalSku, ch.facingLabel) ??
         wooFacingOptionFromSku(ch.wooSku ?? "", ch.facingLabel);
@@ -653,9 +673,9 @@ export async function buildWooPullFeedBundle(
           tableHeightIn: null,
           heightTier: null,
         },
-        glbUrl: listing?.model3dGlbUrl?.trim() || null,
-        usdzUrl: listing?.model3dUsdzUrl?.trim() || null,
-        productVideoUrl: listing?.productVideoUrl?.trim() || null,
+        glbUrl: listing?.model_3d_glb_url?.trim() || null,
+        usdzUrl: listing?.model_3d_usdz_url?.trim() || null,
+        productVideoUrl: listing?.product_video_url?.trim() || null,
       };
     });
     const prunedVariations = pruneVariationsToAllowedSizes(rawVariations, allowedSizeRoster);
@@ -713,14 +733,13 @@ export async function buildWooPullFeedBundle(
       stripParentShellSuffix(card.familyKey) ||
       card.familyKey.trim().toUpperCase();
     const seed = bySku.get(card.children[0]?.globalSku ?? "");
-    const seedListing = listings.find(
-      (l) =>
-        l.globalSku === card.children[0]?.globalSku ||
-        l.wooSku === card.children[0]?.wooSku,
+    const seedListing = findListing(
+      card.children[0]?.globalSku ?? "",
+      card.children[0]?.wooSku,
     );
     const surfaceProfile = inferSurfaceProfile({
-      productName: seed?.productNameRaw ?? seedListing?.productName ?? card.familyTitle,
-      collectionLabel: seedListing?.collectionLabel ?? null,
+      productName: seed?.productNameRaw ?? seedListing?.product_name ?? card.familyTitle,
+      collectionLabel: seedListing?.collection_label ?? null,
     });
     const filteredSwatches = filterSwatchesBySurfaceProfile(surfaceProfile, baseSwatchManifests);
     // Phase A3: Hub 32-only Dekton palette; full roster for tabletop profiles.
@@ -738,10 +757,10 @@ export async function buildWooPullFeedBundle(
     const dektonRequired = dektonRequiredMetaValue(surfaceProfile);
     const finishLabelMeta = buildFinishLabelSectionMeta(card.familyKey);
     const familyAssignedRaw =
-      (seedListing?.assignedAddons && seedListing.assignedAddons.length > 0
-        ? seedListing.assignedAddons
+      (seedListing?.assigned_addons && seedListing.assigned_addons.length > 0
+        ? seedListing.assigned_addons
         : card.children
-            .map((ch) => listings.find((l) => l.globalSku === ch.globalSku)?.assignedAddons)
+            .map((ch) => findListing(ch.globalSku)?.assigned_addons)
             .find((a) => a && a.length > 0)) ?? [];
     // Defense: never emit retired ADD-QDR-COR / legacy pillow SKUs even if stale JSON remains.
     // Phase A2: Online Product families get canonical top+optional Hub assignments.
@@ -756,17 +775,17 @@ export async function buildWooPullFeedBundle(
     const familyAddons = serializeAddonsForWooFeed(familyAddonsResolved);
     const familyDocs = documentsForSku(anchorSku);
     const familySubheader = normalizeOptionalSubheaderText(
-      seedListing?.subheaderText ??
+      seedListing?.subheader_text ??
         card.children
-          .map((ch) => listings.find((l) => l.globalSku === ch.globalSku)?.subheaderText)
+          .map((ch) => findListing(ch.globalSku)?.subheader_text)
           .find((t) => normalizeOptionalSubheaderText(t) != null) ??
         null,
     );
     const childMarketingDescriptions = card.children.map(
-      (ch) => listings.find((l) => l.globalSku === ch.globalSku)?.marketingDescription,
+      (ch) => findListing(ch.globalSku)?.marketing_description,
     );
     const familyDescription = resolveFamilyDescription({
-      seedMarketingDescription: seedListing?.marketingDescription,
+      seedMarketingDescription: seedListing?.marketing_description,
       childMarketingDescriptions,
       seedProductDescription: seed?.description ?? null,
     });
@@ -778,18 +797,16 @@ export async function buildWooPullFeedBundle(
       return null;
     };
     const familySeoTitle = firstNonEmpty([
-      seedListing?.seoTitle,
-      ...card.children.map((ch) => listings.find((l) => l.globalSku === ch.globalSku)?.seoTitle),
+      seedListing?.seo_title,
+      ...card.children.map((ch) => findListing(ch.globalSku)?.seo_title),
     ]);
     const familySeoDescription = firstNonEmpty([
-      seedListing?.seoDescription,
-      ...card.children.map((ch) => listings.find((l) => l.globalSku === ch.globalSku)?.seoDescription),
+      seedListing?.seo_description,
+      ...card.children.map((ch) => findListing(ch.globalSku)?.seo_description),
     ]);
     const familyMaterialsCare = firstNonEmpty([
-      seedListing?.constructionDetails,
-      ...card.children.map(
-        (ch) => listings.find((l) => l.globalSku === ch.globalSku)?.constructionDetails,
-      ),
+      seedListing?.construction_details,
+      ...card.children.map((ch) => findListing(ch.globalSku)?.construction_details),
     ]);
     const familyWarrantySummary = firstNonEmpty([
       warrantyBySku.get(anchorSku.toUpperCase()) ?? null,
@@ -854,22 +871,20 @@ export async function buildWooPullFeedBundle(
   const overwrite = anyHighResFinish || anyHighResProduct;
 
   const flatSkus: WooPullFeedBundle["flatSkus"] = pageProducts.map((p) => {
-    const listing = listings.find(
-      (l) => l.globalSku === p.globalSku || l.wooSku === p.wooSku,
-    );
-    const gallery = Array.isArray(listing?.galleryImageUrls)
-      ? listing!.galleryImageUrls
+    const listing = findListing(p.globalSku, p.wooSku);
+    const gallery = Array.isArray(listing?.gallery_image_urls)
+      ? listing!.gallery_image_urls
       : [];
     const price = canonicalPriceForProduct(p);
     // Assigned-only push: unassigned / removed Hub add-ons are omitted so Woo clears them.
     // Phase A2 migration matrix applies when the SKU's website family is an Online Product.
     const skuFamilyKey =
       productFamilies.find((f) => f.children.some((c) => c.globalSku === p.globalSku))
-        ?.familyKey ?? listing?.storefrontDisplayTitle ?? p.storefrontDisplayTitle ?? null;
+        ?.familyKey ?? listing?.storefront_display_title ?? p.storefrontDisplayTitle ?? null;
     const skuAddons = serializeAddonsForWooFeed(
       resolveListingStorefrontAddons(
         applyTopAddonMigrationAssignments(
-          sanitizeInboundAssignedAddons(listing?.assignedAddons),
+          sanitizeInboundAssignedAddons(listing?.assigned_addons),
           skuFamilyKey,
         ),
         activeAddons,
@@ -877,7 +892,7 @@ export async function buildWooPullFeedBundle(
       ),
     );
     const skuDocs = documentsForSku(p.globalSku);
-    const skuSubheader = normalizeOptionalSubheaderText(listing?.subheaderText);
+    const skuSubheader = normalizeOptionalSubheaderText(listing?.subheader_text);
     return {
       globalSku: p.globalSku,
       wooSku: p.wooSku,
@@ -914,25 +929,25 @@ export async function buildWooPullFeedBundle(
             legacyFgcWeightLb: p.build.netWeightLbs,
           }),
       },
-      shortDescription: listing?.seoDescription?.trim() || null,
-      description: listing?.marketingDescription?.trim() || p.description || null,
+      shortDescription: listing?.seo_description?.trim() || null,
+      description: listing?.marketing_description?.trim() || p.description || null,
       subheaderText: skuSubheader,
       _ccpatio_subheader_text: skuSubheader ?? "",
-      seoTitle: listing?.seoTitle?.trim() || null,
-      seoDescription: listing?.seoDescription?.trim() || null,
-      materialsCare: listing?.constructionDetails?.trim() || null,
+      seoTitle: listing?.seo_title?.trim() || null,
+      seoDescription: listing?.seo_description?.trim() || null,
+      materialsCare: listing?.construction_details?.trim() || null,
       warrantySummary: warrantyBySku.get(p.globalSku.toUpperCase()) ?? null,
       additionalInformation: additionalInfo(p),
       highResImageUrls: gallery,
       overwrite_legacy_media: overwrite || p.overwriteLegacyMedia,
-      _ccpatio_product_video_url: listing?.productVideoUrl?.trim()
-        ? listing.productVideoUrl.trim()
+      _ccpatio_product_video_url: listing?.product_video_url?.trim()
+        ? listing.product_video_url.trim()
         : null,
-      _ccpatio_glb_url: listing?.model3dGlbUrl?.trim()
-        ? listing.model3dGlbUrl.trim()
+      _ccpatio_glb_url: listing?.model_3d_glb_url?.trim()
+        ? listing.model_3d_glb_url.trim()
         : null,
-      _ccpatio_usdz_url: listing?.model3dUsdzUrl?.trim()
-        ? listing.model3dUsdzUrl.trim()
+      _ccpatio_usdz_url: listing?.model_3d_usdz_url?.trim()
+        ? listing.model_3d_usdz_url.trim()
         : null,
       _ccpatio_katana_variant_id: null,
       storefrontAddons: skuAddons,
@@ -949,6 +964,7 @@ export async function buildWooPullFeedBundle(
     includeUncertified,
     totalFamilies,
     nextOffset,
+    hasMore: nextOffset != null,
     offset,
     limit,
     finishes32,

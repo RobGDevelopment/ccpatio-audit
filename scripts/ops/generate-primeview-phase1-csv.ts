@@ -30,6 +30,7 @@ import {
 } from "../../src/server/db/schema";
 import { getSupabaseAdmin, PRODUCT_IMAGES_BUCKET } from "../../src/lib/supabase-storage";
 import { getSupabaseUrl } from "../../src/lib/supabase-env";
+import { parseWeightLb as parseWeightLbFromBuildDims } from "@/server/ecommerce/build-dims";
 import {
   PHASE1_DIM_OVERRIDES_IN,
   PHASE1_FABRICS,
@@ -335,19 +336,8 @@ export function shippingClass(weightLb: number): string {
   return weightLb >= PARCEL_MAX_LB ? "freight-ltl" : "parcel";
 }
 
-/**
- * Leading positive number from a Hub weight cell. `finished_goods_catalog.weight`
- * is free text and Katana reconcile writes unit suffixes (`"73 lbs"`), so
- * `Number()` alone yields NaN.
- */
-export function parseWeightLb(value: unknown): number | null {
-  if (value == null) return null;
-  if (typeof value === "number") return Number.isFinite(value) && value > 0 ? value : null;
-  const match = String(value).replace(/,/g, "").match(/\d*\.?\d+/);
-  if (!match) return null;
-  const n = parseFloat(match[0]);
-  return Number.isFinite(n) && n > 0 ? n : null;
-}
+/** Re-export D1 weight parser (canonical home: build-dims). */
+export const parseWeightLb = parseWeightLbFromBuildDims;
 
 /** First candidate that parses to a positive weight (lb). */
 export function resolvePositiveWeightLb(...candidates: unknown[]): number | null {

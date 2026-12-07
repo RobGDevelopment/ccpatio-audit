@@ -176,6 +176,20 @@ export function parseFgcTextDim(text: string | null | undefined): number | null 
   return Number.isFinite(n) && n > 0 ? n : null;
 }
 
+/**
+ * Leading positive number from a Hub weight cell. `finished_goods_catalog.weight`
+ * is free text and Katana reconcile writes unit suffixes (`"73 lbs"`), so
+ * `Number()` alone yields NaN. Same contract as D1 `parseWeightLb`.
+ */
+export function parseWeightLb(value: unknown): number | null {
+  if (value == null) return null;
+  if (typeof value === "number") return Number.isFinite(value) && value > 0 ? value : null;
+  const match = String(value).replace(/,/g, "").match(/\d*\.?\d+/);
+  if (!match) return null;
+  const n = parseFloat(match[0]);
+  return Number.isFinite(n) && n > 0 ? n : null;
+}
+
 /** cm → inches (1 in = 2.54 cm). */
 export function cmToInches(cm: number): number {
   return Math.round((cm / 2.54) * 100) / 100;

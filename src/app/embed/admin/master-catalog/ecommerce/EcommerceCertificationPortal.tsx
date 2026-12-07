@@ -3597,7 +3597,7 @@ export default function EcommerceCertificationPortal({
                       : ""}
                     {" · "}
                     {purchasableSkuCount ?? listings.length} purchasable SKUs ·{" "}
-                    plugin v1.7.5
+                    plugin v1.7.6
                   </dd>
                 </div>
               </dl>
@@ -4588,7 +4588,7 @@ export default function EcommerceCertificationPortal({
                 Certified-only gate: only Certified finishes and Mia-approved products are pushed to
                 WooCommerce. Items still in Intake never sync. If the store blocks inbound Hub calls, run{" "}
                 <span className="underline">WP Admin → WooCommerce → CC Patio Hub Sync → Pull &amp; Sync</span>{" "}
-                (ccpatio-hub-shipping.zip v1.7.5).
+                (ccpatio-hub-shipping.zip v1.7.6).
               </p>
               <div className="relative mt-3 max-w-md">
                 <label className="text-[10px] font-semibold uppercase tracking-wide text-slate-700">
@@ -5308,60 +5308,123 @@ export default function EcommerceCertificationPortal({
             }
 
             setStagingBusy("certified_catalog");
+            const PULL_SYNC_HINT =
+              "Full-catalog syncs: WP Admin → WooCommerce → CC Patio Hub Sync → Pull & Sync (v1.7.6).";
+            const CHUNK_TIMEOUT_MS = 90_000;
+            type StagingPushJson = {
+              ok?: boolean;
+              error?: string;
+              simulated?: boolean;
+              guardrail?: string;
+              summary?: {
+                nextCursor?: number | null;
+                totalFamilies?: number;
+                completedFamilies?: number;
+                mutationMode?: string;
+                updatedWooProductIds?: number;
+              };
+              preview?: unknown;
+            };
             let cursor: number | null = 0;
-            let lastOk: Awaited<ReturnType<typeof runPortalStagingPush>> | null =
-              null;
+            let lastOk: StagingPushJson | null = null;
             let totalFamilies = 0;
             let wrote = 0;
-            while (cursor != null) {
-              const res = await runPortalStagingPush({
-                kind: "certified_catalog",
-                mode: "catalog",
-                phaseScope: launchPhaseScope,
-                confirmLiveCatalogPush: true,
-                confirmPreflight: true,
-                selectedDestination: destination,
-                typedEnvironmentConfirmation: typed,
-                overwrite_legacy_media: true,
-                preserveWpImages: false,
-                embedToken,
-                cursor,
-                limit: 8,
-              });
-              lastOk = res;
-              if (!res.ok) {
-                setStagingBusy(null);
-                onToast(sanitizeSyncPortalError(res.error));
-                return;
+            try {
+              while (cursor != null) {
+                const ac = new AbortController();
+                const timer = setTimeout(() => ac.abort(), CHUNK_TIMEOUT_MS);
+                let res: Response;
+                let json: StagingPushJson;
+                try {
+                  res = await fetch("/api/ecommerce/portal-staging-push", {
+                    method: "POST",
+                    headers: {
+                      "Content-Type": "application/json",
+                      ...(embedToken
+                        ? { "X-CCPatio-Embed-Token": embedToken }
+                        : {}),
+                    },
+                    signal: ac.signal,
+                    body: JSON.stringify({
+                      kind: "certified_catalog",
+                      mode: "catalog",
+                      phaseScope: launchPhaseScope,
+                      confirmLiveCatalogPush: true,
+                      confirmPreflight: true,
+                      selectedDestination: destination,
+                      typedEnvironmentConfirmation: typed,
+                      overwrite_legacy_media: true,
+                      preserveWpImages: false,
+                      cursor,
+                      limit: 8,
+                    }),
+                  });
+                  const raw = await res.text();
+                  try {
+                    json = JSON.parse(raw) as StagingPushJson;
+                  } catch {
+                    const hint =
+                      res.status === 504
+                        ? `Gateway timeout (504). ${PULL_SYNC_HINT}`
+                        : `Non-JSON response (HTTP ${res.status}). ${PULL_SYNC_HINT}`;
+                    setStagingBusy(null);
+                    setStagingNote(hint);
+                    onToast(hint);
+                    return;
+                  }
+                } catch (err) {
+                  const aborted =
+                    (err instanceof DOMException && err.name === "AbortError") ||
+                    (err instanceof Error && err.name === "AbortError");
+                  const hint = aborted
+                    ? `Push timed out after ${CHUNK_TIMEOUT_MS / 1000}s. ${PULL_SYNC_HINT}`
+                    : sanitizeSyncPortalError(err);
+                  setStagingBusy(null);
+                  setStagingNote(hint);
+                  onToast(hint);
+                  return;
+                } finally {
+                  clearTimeout(timer);
+                }
+                lastOk = json;
+                if (!json.ok || res.status === 504) {
+                  setStagingBusy(null);
+                  const hint =
+                    res.status === 504
+                      ? `Gateway timeout (504). ${PULL_SYNC_HINT}`
+                      : sanitizeSyncPortalError(json.error || `HTTP ${res.status}`);
+                  setStagingNote(hint);
+                  onToast(hint);
+                  return;
+                }
+                totalFamilies = json.summary?.totalFamilies ?? totalFamilies;
+                wrote += json.summary?.updatedWooProductIds ?? 0;
+                cursor =
+                  typeof json.summary?.nextCursor === "number"
+                    ? json.summary.nextCursor
+                    : null;
+                setStagingNote(
+                  `Pushing certified families ${json.summary?.completedFamilies ?? 0} / ${json.summary?.totalFamilies ?? totalFamilies}...`,
+                );
               }
-              totalFamilies = res.summary.totalFamilies ?? totalFamilies;
-              wrote += res.summary.updatedWooProductIds ?? 0;
-              cursor =
-                typeof res.summary.nextCursor === "number"
-                  ? res.summary.nextCursor
-                  : null;
-              setStagingNote(
-                `Pushing certified families ${res.summary.completedFamilies ?? 0} / ${res.summary.totalFamilies ?? totalFamilies}...`,
-              );
+              setStagingBusy(null);
+              const summary = lastOk?.ok
+                ? ` · ${lastOk.summary?.totalFamilies ?? totalFamilies} families · ${lastOk.summary?.mutationMode ?? ""} · wrote ${wrote} woo ids`
+                : "";
+              const msg = lastOk?.ok
+                ? lastOk.simulated
+                  ? `Simulation OK · ${lastOk.guardrail ?? ""}${summary}`
+                  : `Live certified catalog push complete${summary}`
+                : "Catalog push failed";
+              setStagingNote(msg);
+              setDryRunJson(JSON.stringify(lastOk?.preview ?? lastOk, null, 2));
+              onToast(msg);
+            } catch (err) {
+              setStagingBusy(null);
+              const hint = `${sanitizeSyncPortalError(err)} ${PULL_SYNC_HINT}`;
+              setStagingNote(hint);
+              onToast(hint);
             }
-            setStagingBusy(null);
-            const summary = lastOk?.ok
-              ? ` · ${lastOk.summary.totalFamilies ?? totalFamilies} families · ${lastOk.summary.mutationMode} · wrote ${wrote} woo ids`
-              : "";
-            const msg = lastOk?.ok
-              ? lastOk.simulated
-                ? `Simulation OK · ${lastOk.guardrail}${summary}`
-                : `Live certified catalog push complete${summary}`
-              : "Catalog push failed";
-            setStagingNote(msg);
-            setDryRunJson(
-              JSON.stringify(
-                lastOk?.ok ? lastOk.preview ?? lastOk : lastOk,
-                null,
-                2,
-              ),
-            );
-            onToast(msg);
           })();
         }}
       />

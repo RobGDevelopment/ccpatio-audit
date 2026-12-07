@@ -35,6 +35,12 @@ import {
 } from "@/server/ecommerce/build-dims";
 import { miaApprovedState } from "@/server/ecommerce/mia-resolution";
 
+type ListingRow = typeof ecommerce_listings.$inferSelect;
+type FgcRow = typeof finished_goods_catalog.$inferSelect;
+type ShipRow = typeof catalog_ship_profiles.$inferSelect;
+type LogisticsRow = typeof logistics_profiles.$inferSelect;
+type FinishRow = typeof ecommerce_finish_assets.$inferSelect;
+
 function num(v: unknown): number | null {
   if (v == null || v === "") return null;
   const n = typeof v === "number" ? v : Number(v);
@@ -112,80 +118,50 @@ export type FinishSSOT = {
   isPhotoshootOverwrite: boolean;
 };
 
-/** Resolve one product SKU to the unified storefront SSOT. */
-export async function resolveProductSSOT(
-  sku: string,
-): Promise<ProductSSOT | null> {
-  const db = getDb();
-  const key = sku.trim().toUpperCase();
-  if (!key) return null;
+/** Pure finish SSOT mapper (no I/O) — used by single + bulk pull-feed paths. */
+export function buildFinishSSOTFromRow(row: FinishRow): FinishSSOT {
+  const locked = (row.operator_locked_fields as string[] | null) ?? [];
+  const sha = row.texture_sha256?.slice(0, 8) ?? "";
+  const isPhotoshoot =
+    row.quality_status === "photoshoot_verified" &&
+    row.source_type === "studio_photo" &&
+    !!row.texture_2k_url;
 
-  const [listing] = await db
-    .select()
-    .from(ecommerce_listings)
-    .where(
-      and(
-        eq(ecommerce_listings.global_sku, key),
-        isNull(ecommerce_listings.archived_at),
-      ),
-    )
-    .limit(1);
+  return {
+    sku: row.sku,
+    displayName: row.display_name,
+    displayNameIsOperatorLocked: locked.includes("display_name"),
+    finishCategory: row.finish_category,
+    texture2kUrl: row.texture_2k_url,
+    swatchThumbUrl: row.swatch_thumb_url,
+    textureSha256: row.texture_sha256,
+    cacheBustQuery: sha ? `?v=${sha}` : "",
+    sourceType: row.source_type ?? null,
+    qualityStatus: row.quality_status,
+    vendorSku: row.vendor_sku ?? null,
+    operatorLockedFields: locked,
+    isPhotoshootOverwrite: isPhotoshoot,
+  };
+}
 
-  const wooMatch =
-    listing ??
-    (
-      await db
-        .select()
-        .from(ecommerce_listings)
-        .where(
-          and(
-            eq(ecommerce_listings.woo_sku, key),
-            isNull(ecommerce_listings.archived_at),
-          ),
-        )
-        .limit(1)
-    )[0];
-
-  const globalSku = (wooMatch?.global_sku ?? key).toUpperCase();
-
-  const [fgc] = await db
-    .select()
-    .from(finished_goods_catalog)
-    .where(eq(finished_goods_catalog.global_sku, globalSku))
-    .limit(1);
-
-  const [ship] = await db
-    .select()
-    .from(catalog_ship_profiles)
-    .where(eq(catalog_ship_profiles.global_sku, globalSku))
-    .limit(1);
-
-  const [logistics] = await db
-    .select()
-    .from(logistics_profiles)
-    .where(eq(logistics_profiles.variant_sku, globalSku))
-    .limit(1);
-
-  const [mapping] = await db
-    .select({ attributes: sku_mappings.attributes })
-    .from(sku_mappings)
-    .where(eq(sku_mappings.global_sku, globalSku))
-    .limit(1);
-
-  const attrs = (mapping?.attributes as Record<string, unknown>) ?? {};
+/** Pure product SSOT mapper (no I/O) — used by single + bulk pull-feed paths. */
+export function buildProductSSOTFromSources(input: {
+  globalSku: string;
+  listing: ListingRow | null | undefined;
+  fgc: FgcRow | null | undefined;
+  ship: ShipRow | null | undefined;
+  logistics: LogisticsRow | null | undefined;
+  mappingAttrs?: Record<string, unknown> | null;
+  openConflicts?: number;
+}): ProductSSOT {
+  const wooMatch = input.listing ?? null;
+  const fgc = input.fgc ?? null;
+  const ship = input.ship ?? null;
+  const logistics = input.logistics ?? null;
+  const globalSku = input.globalSku.trim().toUpperCase();
+  const attrs = input.mappingAttrs ?? {};
   const miaApproved = attrs.mia_phase1_approved === true;
-
-  const openConflicts = await db
-    .select({ n: sql<number>`count(*)::int` })
-    .from(mia_resolution_items)
-    .where(
-      and(
-        eq(mia_resolution_items.status, "open"),
-        sql`(${mia_resolution_items.sku_a} = ${globalSku} OR ${mia_resolution_items.sku_b} = ${globalSku})`,
-      ),
-    )
-    .then((r) => Number(r[0]?.n ?? 0))
-    .catch(() => 0);
+  const openConflicts = Number(input.openConflicts ?? 0) || 0;
 
   const rawName = scrubRecordingNotes(
     wooMatch?.product_name ?? fgc?.seo_title ?? globalSku,
@@ -349,6 +325,87 @@ export async function resolveProductSSOT(
   };
 }
 
+/** Resolve one product SKU to the unified storefront SSOT. */
+export async function resolveProductSSOT(
+  sku: string,
+): Promise<ProductSSOT | null> {
+  const db = getDb();
+  const key = sku.trim().toUpperCase();
+  if (!key) return null;
+
+  const [listing] = await db
+    .select()
+    .from(ecommerce_listings)
+    .where(
+      and(
+        eq(ecommerce_listings.global_sku, key),
+        isNull(ecommerce_listings.archived_at),
+      ),
+    )
+    .limit(1);
+
+  const wooMatch =
+    listing ??
+    (
+      await db
+        .select()
+        .from(ecommerce_listings)
+        .where(
+          and(
+            eq(ecommerce_listings.woo_sku, key),
+            isNull(ecommerce_listings.archived_at),
+          ),
+        )
+        .limit(1)
+    )[0];
+
+  const globalSku = (wooMatch?.global_sku ?? key).toUpperCase();
+
+  const [[fgc], [ship], [logistics], [mapping], openConflicts] = await Promise.all([
+    db
+      .select()
+      .from(finished_goods_catalog)
+      .where(eq(finished_goods_catalog.global_sku, globalSku))
+      .limit(1),
+    db
+      .select()
+      .from(catalog_ship_profiles)
+      .where(eq(catalog_ship_profiles.global_sku, globalSku))
+      .limit(1),
+    db
+      .select()
+      .from(logistics_profiles)
+      .where(eq(logistics_profiles.variant_sku, globalSku))
+      .limit(1),
+    db
+      .select({ attributes: sku_mappings.attributes })
+      .from(sku_mappings)
+      .where(eq(sku_mappings.global_sku, globalSku))
+      .limit(1),
+    db
+      .select({ n: sql<number>`count(*)::int` })
+      .from(mia_resolution_items)
+      .where(
+        and(
+          eq(mia_resolution_items.status, "open"),
+          sql`(${mia_resolution_items.sku_a} = ${globalSku} OR ${mia_resolution_items.sku_b} = ${globalSku})`,
+        ),
+      )
+      .then((r) => Number(r[0]?.n ?? 0))
+      .catch(() => 0),
+  ]);
+
+  return buildProductSSOTFromSources({
+    globalSku,
+    listing: wooMatch ?? null,
+    fgc: fgc ?? null,
+    ship: ship ?? null,
+    logistics: logistics ?? null,
+    mappingAttrs: (mapping?.attributes as Record<string, unknown>) ?? {},
+    openConflicts,
+  });
+}
+
 /** Resolve one finish SKU to unified finish SSOT (verbatim display_name when locked). */
 export async function resolveFinishSSOT(
   finishSku: string,
@@ -363,28 +420,91 @@ export async function resolveFinishSSOT(
     .where(eq(ecommerce_finish_assets.sku, key))
     .limit(1);
   if (!row) return null;
+  return buildFinishSSOTFromRow(row);
+}
 
-  const locked = (row.operator_locked_fields as string[] | null) ?? [];
-  const sha = row.texture_sha256?.slice(0, 8) ?? "";
-  const isPhotoshoot =
-    row.quality_status === "photoshoot_verified" &&
-    row.source_type === "studio_photo" &&
-    !!row.texture_2k_url;
+/**
+ * Bulk-load every table needed to materialize ProductSSOT / FinishSSOT for the
+ * pull-feed. All DB reads run in one Promise.all; callers index via Maps.
+ */
+export async function loadCatalogSsotBulkMaps(): Promise<{
+  finishBySku: Map<string, FinishSSOT>;
+  fgcBySku: Map<string, FgcRow>;
+  shipBySku: Map<string, ShipRow>;
+  logisticsBySku: Map<string, LogisticsRow>;
+  mappingAttrsBySku: Map<string, Record<string, unknown>>;
+  openConflictsBySku: Map<string, number>;
+}> {
+  const db = getDb();
+  const [finishRows, fgcRows, shipRows, logisticsRows, mappingRows, openConflictRows] =
+    await Promise.all([
+      db.select().from(ecommerce_finish_assets),
+      db.select().from(finished_goods_catalog),
+      db.select().from(catalog_ship_profiles),
+      db.select().from(logistics_profiles),
+      db
+        .select({
+          globalSku: sku_mappings.global_sku,
+          attributes: sku_mappings.attributes,
+        })
+        .from(sku_mappings),
+      Promise.resolve(
+        db
+          .select({
+            skuA: mia_resolution_items.sku_a,
+            skuB: mia_resolution_items.sku_b,
+          })
+          .from(mia_resolution_items)
+          .where(eq(mia_resolution_items.status, "open")),
+      ).catch(
+        () => [] as Array<{ skuA: string | null; skuB: string | null }>,
+      ),
+    ]);
+
+  const finishBySku = new Map<string, FinishSSOT>();
+  for (const row of finishRows) {
+    finishBySku.set(row.sku.trim().toUpperCase(), buildFinishSSOTFromRow(row));
+  }
+
+  const fgcBySku = new Map<string, FgcRow>();
+  for (const row of fgcRows) {
+    fgcBySku.set(row.global_sku.trim().toUpperCase(), row);
+  }
+
+  const shipBySku = new Map<string, ShipRow>();
+  for (const row of shipRows) {
+    shipBySku.set(row.global_sku.trim().toUpperCase(), row);
+  }
+
+  const logisticsBySku = new Map<string, LogisticsRow>();
+  for (const row of logisticsRows) {
+    logisticsBySku.set(row.variant_sku.trim().toUpperCase(), row);
+  }
+
+  const mappingAttrsBySku = new Map<string, Record<string, unknown>>();
+  for (const row of mappingRows) {
+    mappingAttrsBySku.set(
+      row.globalSku.trim().toUpperCase(),
+      (row.attributes as Record<string, unknown>) ?? {},
+    );
+  }
+
+  const openConflictsBySku = new Map<string, number>();
+  for (const row of openConflictRows) {
+    for (const raw of [row.skuA, row.skuB]) {
+      const sku = typeof raw === "string" ? raw.trim().toUpperCase() : "";
+      if (!sku) continue;
+      openConflictsBySku.set(sku, (openConflictsBySku.get(sku) ?? 0) + 1);
+    }
+  }
 
   return {
-    sku: row.sku,
-    displayName: row.display_name,
-    displayNameIsOperatorLocked: locked.includes("display_name"),
-    finishCategory: row.finish_category,
-    texture2kUrl: row.texture_2k_url,
-    swatchThumbUrl: row.swatch_thumb_url,
-    textureSha256: row.texture_sha256,
-    cacheBustQuery: sha ? `?v=${sha}` : "",
-    sourceType: row.source_type ?? null,
-    qualityStatus: row.quality_status,
-    vendorSku: row.vendor_sku ?? null,
-    operatorLockedFields: locked,
-    isPhotoshootOverwrite: isPhotoshoot,
+    finishBySku,
+    fgcBySku,
+    shipBySku,
+    logisticsBySku,
+    mappingAttrsBySku,
+    openConflictsBySku,
   };
 }
 

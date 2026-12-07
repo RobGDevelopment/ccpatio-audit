@@ -25,6 +25,10 @@ export async function POST(request: Request) {
     overwrite_legacy_media?: boolean;
     cursor?: number;
     limit?: number;
+    phaseScope?: "phase1_only" | "all_phases" | null;
+    selectedDestination?: string | null;
+    typedEnvironmentConfirmation?: string | null;
+    confirmPreflight?: boolean;
   } = {};
   try {
     body = (await request.json()) as typeof body;
@@ -47,12 +51,19 @@ export async function POST(request: Request) {
     preserveWpImages: body.preserveWpImages !== false && body.overwrite_legacy_media !== true,
     mode,
     sku: typeof body.sku === "string" ? body.sku : null,
+    phaseScope:
+      body.phaseScope === "phase1_only" || body.phaseScope === "all_phases"
+        ? body.phaseScope
+        : null,
     confirmLiveCatalogPush: body.confirmLiveCatalogPush === true,
     overwrite_legacy_media: body.overwrite_legacy_media === true,
     authorizedByApiRoute: true,
     partnerSession: actor.isPartner === true,
     cursor: typeof body.cursor === "number" ? body.cursor : 0,
     limit: typeof body.limit === "number" ? body.limit : 8,
+    selectedDestination: body.selectedDestination ?? null,
+    typedEnvironmentConfirmation: body.typedEnvironmentConfirmation ?? null,
+    confirmPreflight: body.confirmPreflight === true,
   });
   return NextResponse.json(result, { status: result.ok ? 200 : 400 });
 }

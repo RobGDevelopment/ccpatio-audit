@@ -45,6 +45,7 @@ import {
 } from "@/server/woocommerce/woo-catalog-sync";
 import { filterExistingFacingChildren } from "@/server/ecommerce/grouped-sku-resolve";
 import { PRODUCTION_WOO_WEBHOOK_URL } from "@/lib/primeview-handoff-auth";
+import { parseWeightLb } from "@/server/ecommerce/build-dims";
 
 export type PartnerFinishView = {
   sku: string;
@@ -767,7 +768,7 @@ export async function buildPartnerDryRunPreview(globalSku: string): Promise<
           (s.aluminumMsrp != null ? Number(s.aluminumMsrp) : null) ??
           null,
         salePrice: s.salePrice,
-        weightLb: s.hubWeight ? Number(s.hubWeight) : null,
+        weightLb: parseWeightLb(s.hubWeight),
         lengthIn: s.hubLength ? Number(s.hubLength) : null,
         widthIn: s.hubDepth ? Number(s.hubDepth) : null,
         heightIn: s.hubHeight ? Number(s.hubHeight) : null,
