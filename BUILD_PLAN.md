@@ -2,18 +2,27 @@
 
 | Field | Value |
 | --- | --- |
-| Phase ID | `storefront-qa-corrective-wave1` |
-| Status | **PASS_LOCAL** (Wave 1 QA corrective · tsc + vitest + qa:lifecycle exit 0 · Mia/B1 HOLD until deploy + live browser re-pass + staging ZIP install) |
+| Phase ID | `hub-explicit-hero-slot-and-brv-fix` |
+| Status | **PASS_LOCAL** (Bravada DOU/SGL hero swap + Hub Primary Hero / Set as Hero · tsc + targeted vitest + qa:lifecycle exit 0 · 0 Phase 2 WIP touches) |
 | Program | `hub-woo-buyer-options-ssot` (Track A: Hub + Shipping Plugin · Track B: PrimeView Theme/Elementor) |
 | Binding truth | `FINAL_INTEGRATION_ROADMAP.md` (supreme) + `docs/WebsiteAudit/cc_patio_e_commerce_site_buyer_options_report.md` |
 | Stack ground truth | Next.js 16.3.2 · App Router · React 19.2.8 · Drizzle 0.45.2 · Supabase SSR · Inngest · Tailwind 4 (`PROJECT_STATE.md`) |
-| Prior certified (do not reopen) | `storefront-experience-layout-selector` (Phase A6) · `plugin-zip-regen-and-staging-pull-gate` (Phase A5) · `finish-label-ssot-and-interactive-fabric-swatches` (Phase A4) · `conditional-dekton-and-surface-profile-enforcement` (Phase A3) · `top-addon-migration-to-hub-json` (Phase A2) · `singleton-axis-prune-and-repull` (Phase A1) · `buyer-options-parity-matrix` (Phase A0) · `mto-cutover-ringfence-and-clover-audit` (MTO Phase 0) · `hub-woo-smart-guidance-subtitle-sync` · `catalog-first-paint-skeleton` · `sync-health-woo-finish-activity-ux` · `addon-exclusive-fee-lines-penny-ops` · `backoffice-yoy-proforma-hud` · `order-desk-price-floor-and-katana-3gate` · `woo-size-variation-grouping-and-parent-sync` (Phase O) · `shipping-plugin-will-call-and-hub-assurance` (Phase Q) · `hub-simulated-woo-order-proof-harness` (Phase P) |
-| Current phase.lock | `storefront-qa-corrective-wave1` — **ACTIVE** · Waves 2/3 + PrimeView B1 blocked until Wave 1 exit |
-| Target test | `npx tsc --noEmit` · `npx vitest run tests/storefront-experience-layout-selector.test.ts tests/mia-addons-woo-waf-and-db-stability.test.ts tests/storefront-qa-corrective-wave1.test.ts` · `npm run qa:lifecycle` |
-| Expected blast radius | 28 |
+| Prior certified (do not reopen) | `storefront-experience-layout-selector` (Phase A6) · `plugin-zip-regen-and-staging-pull-gate` (Phase A5) · `finish-label-ssot-and-interactive-fabric-swatches` (Phase A4) · `conditional-dekton-and-surface-profile-enforcement` (Phase A3) · `top-addon-migration-to-hub-json` (Phase A2) · `singleton-axis-prune-and-repull` (Phase A1) · `buyer-options-parity-matrix` (Phase A0) · `mto-cutover-ringfence-and-clover-audit` (MTO Phase 0) · `hub-woo-smart-guidance-subtitle-sync` · `catalog-first-paint-skeleton` · `sync-health-woo-finish-activity-ux` · `addon-exclusive-fee-lines-penny-ops` · `backoffice-yoy-proforma-hud` · `order-desk-price-floor-and-katana-3gate` · `woo-size-variation-grouping-and-parent-sync` (Phase O) · `shipping-plugin-will-call-and-hub-assurance` (Phase Q) · `hub-simulated-woo-order-proof-harness` (Phase P) · `v1.7.7-hero-and-gallery-dedupe` · `v1.7.8-pull-feed-504-resilience` |
+| Current phase.lock | `hub-explicit-hero-slot-and-brv-fix` — **ACTIVE** · do not touch Phase 2 Clover/QBO WIP |
+| Target test | `npx tsc --noEmit` · `npx cross-env RUN_DB_TESTS=1 npx dotenv -e .env.test.local -- vitest run --no-file-parallelism tests/hub-explicit-hero-slot-and-brv-fix.test.ts tests/plugin-v177-hero-gallery-dedupe.test.ts` · `npm run qa:lifecycle` |
+| Expected blast radius | 14 |
 | Standalone A6 plan | `docs/plans/PHASE_A6_STOREFRONT_LAYOUT_SELECTOR.md` (CERTIFIED · do not reopen except as dependency) |
 | QA corrective plan | `docs/plans/STOREFRONT_QA_CORRECTIVE_BUILD.md` (Wave 0 complete · Wave 1 active) |
-| Canonical staging Woo | `https://ccpatiodev2.primeview.com` only · plugin package `ccpatio-hub-shipping` **v1.7.0** |
+| Canonical staging Woo | `https://ccpatiodev2.primeview.com` only · plugin package `ccpatio-hub-shipping` **v1.7.8** |
+
+---
+
+## Active — `hub-explicit-hero-slot-and-brv-fix`
+
+1. Swap `FIN-BRV-DOU-CHS-58X79` / `FIN-BRV-SGL-CHS-30X79` heroes to canonical double lifestyle vs single studio assets (gallery hero-exclusion).
+2. Hub drawer: explicit **Primary Hero Image (WooCommerce Featured Photo)** slot + **Set as Hero** enforcing `applyHeroAndGalleryInvariant`.
+
+Ops: `npx dotenv -e .env.local -- tsx scripts/ops/fix-brv-dou-chaise-hero-and-siblings.ts [--apply]`
 
 ---
 

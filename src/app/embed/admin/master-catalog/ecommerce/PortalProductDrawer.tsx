@@ -22,6 +22,7 @@ import {
   type PortalProductDetail,
   type Product3dSlots,
 } from "../actions";
+import { setProductPrimaryImageAction } from "./actions";
 import { proposeFinSkuFromBuildDims } from "@/server/ecommerce/fin-sku-dim-remint-pure";
 import { proposeFinSkuFromProductName } from "@/server/ecommerce/fin-sku-name-remint-pure";
 import { normalizeSizeChildDisplayTitle } from "@/server/ecommerce/title-clean";
@@ -402,6 +403,16 @@ export default function PortalProductDrawer({
   }>({ open: false });
   const [materialTags, setMaterialTags] = useState<Set<SlotKey>>(new Set());
   const [productLightboxUrl, setProductLightboxUrl] = useState<string | null>(null);
+  const [heroUrlLocal, setHeroUrlLocal] = useState<string | null>(
+    () => initialListing?.imageUrl ?? initialListing?.model3dPosterUrl ?? null,
+  );
+  const [galleryUrlsLocal, setGalleryUrlsLocal] = useState<string[]>(
+    () => initialListing?.galleryImageUrls ?? [],
+  );
+  const [heroUrlDraft, setHeroUrlDraft] = useState(
+    () => initialListing?.imageUrl ?? initialListing?.model3dPosterUrl ?? "",
+  );
+  const [heroBusy, setHeroBusy] = useState(false);
   const [customerDocs, setCustomerDocs] = useState<CustomerDocumentRecord[]>([]);
   const [docUploadBusy, setDocUploadBusy] = useState(false);
   const [docTitle, setDocTitle] = useState("");
@@ -484,6 +495,10 @@ export default function PortalProductDrawer({
       setDocType("mounting_specs");
       setDetail(null);
       setSlots(null);
+      const seedHero = l?.imageUrl ?? l?.model3dPosterUrl ?? null;
+      setHeroUrlLocal(seedHero);
+      setHeroUrlDraft(seedHero ?? "");
+      setGalleryUrlsLocal(l?.galleryImageUrls ?? []);
     }
 
     if (storefrontAddons && storefrontAddons.length > 0) {
@@ -606,6 +621,17 @@ export default function PortalProductDrawer({
             }
           }
           merge("materialTags", setMaterialTags, mapped);
+        }
+        const hydratedHero =
+          slotsRes.ok
+            ? slotsRes.slots.posterUrl ?? d.media.imageUrl ?? d.media.model3dPosterUrl ?? null
+            : d.media.imageUrl ?? d.media.model3dPosterUrl ?? null;
+        if (!touchedRef.current.has("heroImage")) {
+          setHeroUrlLocal(hydratedHero);
+          setHeroUrlDraft(hydratedHero ?? "");
+          setGalleryUrlsLocal(
+            Array.isArray(d.media.galleryImageUrls) ? d.media.galleryImageUrls : [],
+          );
         }
         setLoading(false);
       } catch (err) {
@@ -2425,47 +2451,167 @@ export default function PortalProductDrawer({
                 </div>
               </div>
 
-              {/* Primary & Gallery image thumbnails with Lightbox inspection */}
+              {/* Explicit Hero (Woo Featured) vs secondary Gallery */}
               {(() => {
                 const primaryImg =
+                  heroUrlLocal ??
                   slots?.posterUrl ??
                   view?.media.imageUrl ??
                   initialListing?.imageUrl ??
                   initialListing?.model3dPosterUrl ??
                   null;
-                const gallery = [
-                  ...(view?.media.galleryImageUrls ?? initialListing?.galleryImageUrls ?? []),
-                ].filter((u) => Boolean(u) && u !== primaryImg);
-                const allThumbs = [
-                  ...(primaryImg ? [{ label: "Primary Image", url: primaryImg }] : []),
-                  ...gallery.map((url, idx) => ({ label: `Gallery ${idx + 1}`, url })),
-                ];
-                if (allThumbs.length === 0) return null;
+                const gallery = galleryUrlsLocal
+                  .filter((u) => Boolean(u) && u !== primaryImg);
+                const targetSku = (detail?.parentSku ?? view?.parentSku ?? sku)
+                  .trim()
+                  .toUpperCase();
+
+                async function promoteHero(nextUrl: string) {
+                  if (!targetSku || !nextUrl.trim()) return;
+                  setHeroBusy(true);
+                  touchedRef.current.add("heroImage");
+                  const res = await setProductPrimaryImageAction({
+                    globalSku: targetSku,
+                    imageUrl: nextUrl.trim(),
+                    embedToken,
+                  }).catch(() => null);
+                  setHeroBusy(false);
+                  if (!res?.ok) {
+                    onToast(
+                      res && "error" in res
+                        ? res.error
+                        : "Failed to set Woo Featured hero image",
+                    );
+                    return;
+                  }
+                  setHeroUrlLocal(res.imageUrl);
+                  setHeroUrlDraft(res.imageUrl);
+                  setGalleryUrlsLocal(res.galleryUrls);
+                  if (targetSku) {
+                    const refreshed = await getProduct3dSlots(targetSku, embedToken);
+                    if (refreshed.ok) setSlots(refreshed.slots);
+                  }
+                  onToast(`Hero set for ${targetSku} (excluded from secondary gallery)`);
+                  onSaved?.();
+                }
+
                 return (
-                  <div className="mt-3" data-testid="portal-drawer-gallery-thumbs">
-                    <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-700">
-                      Product Photos (click to inspect resolution)
-                    </p>
-                    <div className="mt-1.5 flex flex-wrap gap-2">
-                      {allThumbs.map((img) => (
-                        <button
-                          key={`${img.label}:${img.url}`}
-                          type="button"
-                          onClick={() => setProductLightboxUrl(img.url)}
-                          className="group relative flex flex-col items-center overflow-hidden rounded-lg border border-slate-300 bg-white p-1 hover:border-slate-500"
-                          title={`Inspect ${img.label}`}
-                        >
-                          {/* eslint-disable-next-line @next/next/no-img-element */}
-                          <img
-                            src={img.url}
-                            alt={`${title || sku} — ${img.label}`}
-                            className="h-14 w-14 rounded object-cover"
-                          />
-                          <span className="mt-0.5 text-[9px] font-semibold text-slate-700">
-                            {img.label}
-                          </span>
-                        </button>
-                      ))}
+                  <div className="mt-3 space-y-3" data-testid="portal-drawer-hero-gallery">
+                    <div
+                      className="rounded-xl border border-emerald-300 bg-emerald-50/60 p-3"
+                      data-testid="portal-drawer-hero-slot"
+                    >
+                      <div className="flex flex-wrap items-start justify-between gap-2">
+                        <div>
+                          <p className="text-[11px] font-semibold uppercase tracking-wide text-emerald-950">
+                            Primary Hero Image (WooCommerce Featured Photo)
+                          </p>
+                          <p className="mt-1 text-[10px] leading-snug text-emerald-900/80">
+                            Synced as WooCommerce Featured Image on Pull &amp; Sync;
+                            automatically excluded from secondary gallery.
+                          </p>
+                        </div>
+                        <span className="rounded-full border border-emerald-500 bg-emerald-100 px-2 py-0.5 text-[9px] font-bold tracking-wide text-emerald-950">
+                          HERO · WOO FEATURED
+                        </span>
+                      </div>
+                      <div className="mt-2 flex flex-wrap items-start gap-3">
+                        {primaryImg ? (
+                          <button
+                            type="button"
+                            onClick={() => setProductLightboxUrl(primaryImg)}
+                            className="relative overflow-hidden rounded-lg border border-emerald-400 bg-white p-1"
+                            title="Inspect hero image"
+                            data-testid="portal-drawer-hero-thumb"
+                          >
+                            {/* eslint-disable-next-line @next/next/no-img-element */}
+                            <img
+                              src={primaryImg}
+                              alt={`${title || sku} — Primary Hero`}
+                              className="h-20 w-20 rounded object-cover"
+                            />
+                            <span className="absolute left-1 top-1 rounded bg-emerald-700/90 px-1 py-0.5 text-[8px] font-bold text-white">
+                              HERO · WOO FEATURED
+                            </span>
+                          </button>
+                        ) : (
+                          <div className="flex h-20 w-20 items-center justify-center rounded-lg border border-dashed border-emerald-300 bg-white text-[10px] text-emerald-800">
+                            No hero
+                          </div>
+                        )}
+                        <div className="min-w-[16rem] flex-1 space-y-1.5">
+                          <label className="block text-[10px] font-semibold uppercase tracking-wide text-emerald-950">
+                            Hero Image URL
+                            <input
+                              type="url"
+                              value={heroUrlDraft}
+                              disabled={heroBusy}
+                              data-testid="portal-drawer-hero-url-input"
+                              onChange={(e) => {
+                                touchedRef.current.add("heroImage");
+                                setHeroUrlDraft(e.target.value);
+                              }}
+                              placeholder="https://www.ccpatio.com/wp-content/uploads/..."
+                              className="mt-1 w-full rounded-lg border border-emerald-300 bg-white px-2 py-1.5 text-[11px] text-slate-900"
+                            />
+                          </label>
+                          <button
+                            type="button"
+                            disabled={heroBusy || !heroUrlDraft.trim()}
+                            data-testid="portal-drawer-hero-url-save"
+                            onClick={() => void promoteHero(heroUrlDraft)}
+                            className="rounded-lg bg-emerald-800 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-emerald-900 disabled:opacity-50"
+                          >
+                            {heroBusy ? "Saving…" : "Save Hero URL"}
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div data-testid="portal-drawer-gallery-thumbs">
+                      <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-700">
+                        Gallery Images (Secondary Photos Only)
+                      </p>
+                      {gallery.length === 0 ? (
+                        <p className="mt-1 text-[10px] text-slate-500">
+                          No secondary gallery images (hero is excluded automatically).
+                        </p>
+                      ) : (
+                        <div className="mt-1.5 flex flex-wrap gap-2">
+                          {gallery.map((url, idx) => (
+                            <div
+                              key={`gallery:${idx}:${url}`}
+                              className="flex flex-col items-center gap-1 rounded-lg border border-slate-300 bg-white p-1"
+                            >
+                              <button
+                                type="button"
+                                onClick={() => setProductLightboxUrl(url)}
+                                className="overflow-hidden rounded hover:opacity-90"
+                                title={`Inspect Gallery ${idx + 1}`}
+                              >
+                                {/* eslint-disable-next-line @next/next/no-img-element */}
+                                <img
+                                  src={url}
+                                  alt={`${title || sku} — Gallery ${idx + 1}`}
+                                  className="h-14 w-14 rounded object-cover"
+                                />
+                              </button>
+                              <span className="text-[9px] font-semibold text-slate-700">
+                                Gallery {idx + 1}
+                              </span>
+                              <button
+                                type="button"
+                                disabled={heroBusy}
+                                data-testid={`portal-drawer-set-as-hero-${idx}`}
+                                onClick={() => void promoteHero(url)}
+                                className="rounded border border-emerald-400 bg-emerald-50 px-1.5 py-0.5 text-[9px] font-bold text-emerald-950 hover:bg-emerald-100 disabled:opacity-50"
+                              >
+                                Set as Hero
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      )}
                     </div>
                   </div>
                 );
@@ -2593,7 +2739,11 @@ export default function PortalProductDrawer({
             // Staged panel preferLoadExisting uses currentUrl; source is already current.
             void sourceUrl;
           }}
-          onPrimaryChanged={async () => {
+          onPrimaryChanged={async (nextUrl, galleryUrls) => {
+            touchedRef.current.add("heroImage");
+            setHeroUrlLocal(nextUrl);
+            setHeroUrlDraft(nextUrl ?? "");
+            if (Array.isArray(galleryUrls)) setGalleryUrlsLocal(galleryUrls);
             const targetSku = detail?.parentSku ?? view?.parentSku ?? sku;
             if (targetSku) {
               const refreshed = await getProduct3dSlots(targetSku, embedToken);
@@ -2610,6 +2760,7 @@ export default function PortalProductDrawer({
           slot="poster"
           kind="product_3d"
           currentUrl={
+            heroUrlLocal ??
             slots?.posterUrl ??
             view?.media.imageUrl ??
             initialListing?.imageUrl ??
@@ -2617,6 +2768,7 @@ export default function PortalProductDrawer({
             null
           }
           currentThumbUrl={
+            heroUrlLocal ??
             slots?.posterUrl ??
             view?.media.imageUrl ??
             initialListing?.imageUrl ??

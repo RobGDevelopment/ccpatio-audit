@@ -1193,6 +1193,35 @@ export function dedupeGalleryImageUrls(
   return out;
 }
 
+/**
+ * Canonical Hub media invariant for Woo Featured + secondary gallery:
+ * 1) host-normalize hero (ccpatiodev2.primeview.com → www.ccpatio.com)
+ * 2) demote previous hero into gallery when distinct
+ * 3) path-dedupe gallery and strictly exclude the active hero
+ */
+export function applyHeroAndGalleryInvariant(input: {
+  nextHeroUrl: string | null | undefined;
+  previousHeroUrl?: string | null | undefined;
+  galleryUrls?: Array<string | null | undefined> | null;
+}): { heroImageUrl: string | null; galleryUrls: string[] } {
+  const heroImageUrl = normalizeLiveMediaHost(input.nextHeroUrl);
+  const previousHero = normalizeLiveMediaHost(input.previousHeroUrl);
+  const merged: Array<string | null | undefined> = [
+    ...(input.galleryUrls ?? []),
+  ];
+  if (previousHero) {
+    const prevKey = mediaUrlPathKey(previousHero);
+    const nextKey = mediaUrlPathKey(heroImageUrl);
+    if (prevKey && prevKey !== nextKey) merged.unshift(previousHero);
+  }
+  return {
+    heroImageUrl,
+    galleryUrls: dedupeGalleryImageUrls(merged, {
+      excludeHeroUrl: heroImageUrl,
+    }),
+  };
+}
+
 // ── Intelligent Pre-Fill Recommendation Engine ────────────────────────────────
 
 export type IntelligentChoice =

@@ -32,8 +32,8 @@ export type LineItemPhotoPickerProps = {
   /** Open staged replace panel for upload / tune. */
   onUploadNew: (file?: File | null) => void;
   onTuneCrop: (sourceUrl?: string | null) => void;
-  /** After Set Main / Clear — parent patches listing row. */
-  onPrimaryChanged: (nextUrl: string | null) => void;
+  /** After Set as Hero / Clear — parent patches listing row (+ gallery when returned). */
+  onPrimaryChanged: (nextUrl: string | null, galleryUrls?: string[]) => void;
 };
 
 /**
@@ -108,8 +108,8 @@ export default function LineItemPhotoPicker({
       setError(res && "error" in res ? res.error : "Failed to set main image");
       return;
     }
-    onPrimaryChanged(url);
-    onToast?.(`Main image set for ${globalSku}`);
+    onPrimaryChanged(url, res.galleryUrls);
+    onToast?.(`Hero image set for ${globalSku} (excluded from secondary gallery)`);
     onClose();
   }
 

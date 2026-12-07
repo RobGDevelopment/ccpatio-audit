@@ -41,7 +41,11 @@ import {
 import { canEditCatalogMerchandising } from "@/server/ecommerce/ecommerce-32-finish-roster";
 import { isPartnerSession } from "@/server/ecommerce/partner-portal-access";
 import { sanitizePortalActionError } from "@/server/ecommerce/portal-action-errors";
-import { dedupeGalleryImageUrls } from "@/server/ecommerce/three-way-catalog-truth";
+import {
+  applyHeroAndGalleryInvariant,
+  dedupeGalleryImageUrls,
+  normalizeLiveMediaHost,
+} from "@/server/ecommerce/three-way-catalog-truth";
 
 type PortalSession = NonNullable<Awaited<ReturnType<typeof getPimSession>>> & {
   email: string;
@@ -968,12 +972,19 @@ export async function discoverProductPhotoCandidatesAction(input: {
   }
 }
 
-/** Set Hub primary image (+ listing poster) from an existing URL ? undoable. */
+/**
+ * Set Hub primary hero image (Woo Featured) + listing poster from an existing URL.
+ * Atomically demotes the previous hero into gallery_image_urls, host-normalizes,
+ * path-dedupes, and excludes the active hero from the secondary gallery.
+ */
 export async function setProductPrimaryImageAction(input: {
   globalSku: string;
   imageUrl: string;
   embedToken?: string | null;
-}): Promise<{ ok: true; imageUrl: string } | { ok: false; error: string }> {
+}): Promise<
+  | { ok: true; imageUrl: string; galleryUrls: string[] }
+  | { ok: false; error: string }
+> {
   const session = await resolvePortalSession(input.embedToken);
   if (!session) return { ok: false, error: "Unauthorized embed session." };
   if (
@@ -988,12 +999,12 @@ export async function setProductPrimaryImageAction(input: {
   }
 
   const globalSku = input.globalSku.trim().toUpperCase();
-  const imageUrl = input.imageUrl.trim();
+  const rawImageUrl = input.imageUrl.trim();
   if (!globalSku) return { ok: false, error: "Product SKU is required." };
-  if (!imageUrl || !/^https?:\/\//i.test(imageUrl)) {
+  if (!rawImageUrl || !/^https?:\/\//i.test(rawImageUrl)) {
     return { ok: false, error: "A valid http(s) image URL is required." };
   }
-  if (/\.(glb|gltf|usdz)(\?|$)/i.test(imageUrl)) {
+  if (/\.(glb|gltf|usdz)(\?|$)/i.test(rawImageUrl)) {
     return { ok: false, error: "Mesh URLs cannot be set as the primary photo." };
   }
 
@@ -1005,6 +1016,7 @@ export async function setProductPrimaryImageAction(input: {
         globalSku: ecommerce_listings.global_sku,
         wooSku: ecommerce_listings.woo_sku,
         posterUrl: ecommerce_listings.model_3d_poster_url,
+        galleryImageUrls: ecommerce_listings.gallery_image_urls,
       })
       .from(ecommerce_listings)
       .where(
@@ -1022,13 +1034,29 @@ export async function setProductPrimaryImageAction(input: {
       .where(eq(finished_goods_catalog.global_sku, globalSku))
       .limit(1);
 
+    const previousGallery = Array.isArray(listing.galleryImageUrls)
+      ? (listing.galleryImageUrls as string[])
+      : [];
+    const applied = applyHeroAndGalleryInvariant({
+      nextHeroUrl: rawImageUrl,
+      previousHeroUrl: catalog?.imageUrl ?? null,
+      galleryUrls: previousGallery,
+    });
+    const imageUrl = applied.heroImageUrl;
+    if (!imageUrl) {
+      return { ok: false, error: "A valid http(s) image URL is required." };
+    }
+    const galleryUrls = applied.galleryUrls;
+
     const before = {
       image_url: catalog?.imageUrl ?? null,
       model_3d_poster_url: listing.posterUrl ?? null,
+      gallery_image_urls: previousGallery,
     };
     const after = {
       image_url: imageUrl,
       model_3d_poster_url: imageUrl,
+      gallery_image_urls: galleryUrls,
     };
 
     await db
@@ -1053,6 +1081,7 @@ export async function setProductPrimaryImageAction(input: {
       .set({
         model_3d_poster_url: imageUrl,
         model_3d_updated_at: new Date(),
+        gallery_image_urls: galleryUrls,
         updated_at: new Date(),
       })
       .where(eq(ecommerce_listings.id, listing.id));
@@ -1070,7 +1099,7 @@ export async function setProductPrimaryImageAction(input: {
         entityType: "product",
         entityId: listing.id,
         entitySku: globalSku,
-        summary: `Set primary product photo for ${globalSku} from existing source`,
+        summary: `Set Woo Featured hero photo for ${globalSku} (gallery hero-excluded)`,
         beforeState: {
           listings: [
             {
@@ -1078,6 +1107,7 @@ export async function setProductPrimaryImageAction(input: {
               global_sku: listing.globalSku,
               woo_sku: listing.wooSku,
               model_3d_poster_url: before.model_3d_poster_url,
+              gallery_image_urls: before.gallery_image_urls,
             },
           ],
           catalog: [{ global_sku: globalSku, image_url: before.image_url }],
@@ -1089,6 +1119,7 @@ export async function setProductPrimaryImageAction(input: {
               global_sku: listing.globalSku,
               woo_sku: listing.wooSku,
               model_3d_poster_url: after.model_3d_poster_url,
+              gallery_image_urls: after.gallery_image_urls,
             },
           ],
           catalog: [{ global_sku: globalSku, image_url: after.image_url }],
@@ -1100,7 +1131,7 @@ export async function setProductPrimaryImageAction(input: {
     }
 
     revalidatePath("/embed/admin/master-catalog");
-    return { ok: true, imageUrl };
+    return { ok: true, imageUrl, galleryUrls };
   } catch (error: unknown) {
     return {
       ok: false,
@@ -2600,17 +2631,34 @@ export async function applyBlankHubFieldsAction(input: {
           if (!rawVal) continue;
 
           switch (f.field) {
-            case "image_url":
-              catalogSet.image_url = rawVal;
+            case "image_url": {
+              const prevGallery = Array.isArray(prevListing?.gallery_image_urls)
+                ? (prevListing.gallery_image_urls as string[])
+                : [];
+              const applied = applyHeroAndGalleryInvariant({
+                nextHeroUrl: rawVal,
+                previousHeroUrl: prevCatalog?.image_url ?? null,
+                galleryUrls:
+                  typeof listingSet.gallery_image_urls !== "undefined"
+                    ? (listingSet.gallery_image_urls as string[])
+                    : prevGallery,
+              });
+              const nextHero =
+                applied.heroImageUrl ?? normalizeLiveMediaHost(rawVal) ?? rawVal;
+              catalogSet.image_url = nextHero;
               catalogSet.updated_at = now;
               catalogSet.updated_by = actor.email;
-              listingSet.model_3d_poster_url = rawVal;
+              listingSet.model_3d_poster_url = nextHero;
+              listingSet.gallery_image_urls = applied.galleryUrls;
               beforeState.image_url = prevCatalog?.image_url ?? null;
               beforeState.model_3d_poster_url = prevListing?.model_3d_poster_url ?? null;
-              afterState.image_url = rawVal;
-              afterState.model_3d_poster_url = rawVal;
+              beforeState.gallery_image_urls = prevGallery;
+              afterState.image_url = nextHero;
+              afterState.model_3d_poster_url = nextHero;
+              afterState.gallery_image_urls = applied.galleryUrls;
               fieldCountForRow += 1;
               break;
+            }
             case "gallery_image_urls": {
               const urls = dedupeGalleryImageUrls(
                 rawVal.split(/\n+|\s*\|\s*/).map((s) => s.trim()).filter(Boolean),

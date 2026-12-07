@@ -166,6 +166,6 @@ export const LINE_ITEM_PHOTO_ACTIONS: ReadonlyArray<{
   { id: "select_existing", label: "Select Existing" },
   { id: "upload_new", label: "Upload New File" },
   { id: "tune_crop", label: "Tune / Crop / Re-Crop" },
-  { id: "set_main", label: "Set as Main Image" },
+  { id: "set_main", label: "Set as Hero" },
   { id: "remove_clear", label: "Remove / Clear Image" },
 ];
