@@ -50,7 +50,10 @@ export const ECOMMERCE_PORTAL_OPERATOR_EMAILS = [
 ] as const;
 
 /** Emails that unlock full Master Catalog / Mission Control (email-only SuperAdmin). */
-export const ECOMMERCE_PORTAL_SUPERADMIN_EMAILS = ["rjg.cal@gmail.com"] as const;
+export const ECOMMERCE_PORTAL_SUPERADMIN_EMAILS = [
+  "rjg.cal@gmail.com",
+  "yardi@primeview.com",
+] as const;
 
 /**
  * Exact 32 e-commerce finishes.

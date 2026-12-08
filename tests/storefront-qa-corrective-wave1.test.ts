@@ -49,6 +49,12 @@ describe("Wave 1 storefront QA corrective", () => {
         email: "yardi@primeview.com",
         ghl_role: "partner_ecommerce",
       }),
+    ).toBe(false);
+    expect(
+      isPartnerSession({
+        email: "johns@primeview.com",
+        ghl_role: "partner_ecommerce",
+      }),
     ).toBe(true);
   });
 
