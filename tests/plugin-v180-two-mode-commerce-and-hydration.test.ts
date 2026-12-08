@@ -1,5 +1,5 @@
 /**
- * Plugin v1.8.0: two-mode storefront (ecommerce vs showroom_inquiry), in-place
+ * Plugin v1.8.1: two-mode storefront (ecommerce vs showroom_inquiry), in-place
  * empty-SKU binding, surgical draft pass, F04 quote resilience, F10 WAPF totals,
  * F08/F09 accordion sanitizer, F16 Dekton script parse fix, F32 terms ON,
  * F34 required swatch validation.
@@ -46,18 +46,18 @@ function extractPureScripts(source: string): Array<{ offset: number; body: strin
   return out;
 }
 
-describe("v1.8.0 metadata", () => {
-  it("ships Version 1.8.0 across TS constant, PHP header, define, pull log and README", () => {
-    expect(HUB_SHIPPING_PLUGIN_VERSION).toBe("1.8.0");
-    expect(php).toContain("Version: 1.8.0");
-    expect(php).toContain("define( 'CCPATIO_HUB_SHIPPING_VERSION', '1.8.0' )");
-    expect(php).toContain("paginated v1.8.0");
+describe("v1.8.1 metadata", () => {
+  it("ships Version 1.8.1 across TS constant, PHP header, define, pull log and README", () => {
+    expect(HUB_SHIPPING_PLUGIN_VERSION).toBe("1.8.1");
+    expect(php).toContain("Version: 1.8.1");
+    expect(php).toContain("define( 'CCPATIO_HUB_SHIPPING_VERSION', '1.8.1' )");
+    expect(php).toContain("paginated v1.8.1");
     expect(php).not.toContain("1.7.8' )");
-    expect(CCPATIO_HUB_SHIPPING_README).toContain("Stable tag: 1.8.0");
-    expect(CCPATIO_HUB_SHIPPING_README).toContain("Version 1.8.0");
+    expect(CCPATIO_HUB_SHIPPING_README).toContain("Stable tag: 1.8.1");
+    expect(CCPATIO_HUB_SHIPPING_README).toContain("Version 1.8.1");
   });
 
-  it("v1.7.6 escape/pagination + v1.7.2 safeguards + v1.8.0 predicates all hold", () => {
+  it("v1.7.6 escape/pagination + v1.7.2 safeguards + v1.8.1 predicates all hold", () => {
     expect(hubShippingPhpHasV176EscapeAndPaginatedPull(php)).toBe(true);
     expect(hubShippingPhpHasV172CheckoutAndUxSafeguards(php)).toBe(true);
     expect(hubShippingPhpHasV180TwoModeCommerce(php)).toBe(true);

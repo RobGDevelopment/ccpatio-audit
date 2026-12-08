@@ -370,11 +370,11 @@ describe("Admin-Only Price Edit RBAC Audit & Guard", () => {
   });
 });
 
-describe("Plugin v1.8.0 Dynamic Selected-Size Subheader (#5) + Clean #4 Variable Title + v1.7.2 Lock Regression", () => {
-  it("ships v1.8.0 with dynamic size subheader (ON by default), all v1.7.2 locks intact, and balanced PHP braces", () => {
-    expect(HUB_SHIPPING_PLUGIN_VERSION).toBe("1.8.0");
-    expect(CCPATIO_HUB_SHIPPING_PHP).toContain("Version: 1.8.0");
-    expect(CCPATIO_HUB_SHIPPING_README).toContain("Stable tag: 1.8.0");
+describe("Plugin v1.8.1 Dynamic Selected-Size Subheader (#5) + Clean #4 Variable Title + v1.7.2 Lock Regression", () => {
+  it("ships v1.8.1 with dynamic size subheader (ON by default), all v1.7.2 locks intact, and balanced PHP braces", () => {
+    expect(HUB_SHIPPING_PLUGIN_VERSION).toBe("1.8.1");
+    expect(CCPATIO_HUB_SHIPPING_PHP).toContain("Version: 1.8.1");
+    expect(CCPATIO_HUB_SHIPPING_README).toContain("Stable tag: 1.8.1");
 
     // v1.7.3 #5 Dynamic Selected-Size Subheader contract
     expect(hubShippingPhpHasV173DynamicSizeSubheader(CCPATIO_HUB_SHIPPING_PHP)).toBe(true);

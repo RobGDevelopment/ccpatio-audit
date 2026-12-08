@@ -3653,7 +3653,7 @@ export async function getInitialEcommerceBundleAction(
   const attrsBySku = new Map(attrRows.map((r) => [r.sku, r]));
   const syncBySku = new Map(syncRows.map((r) => [r.sku, r]));
   const miaFixture = loadMiaAluminumFixture();
-  const { isLiveEcommerceRow, matchesPhase2SubFilter } = twoTabMod;
+  const { isStorefrontEditorRow, matchesPhase2SubFilter } = twoTabMod;
 
   const enriched = roster.listings.map((listing) => {
     const attr = attrsBySku.get(listing.globalSku);
@@ -3686,15 +3686,15 @@ export async function getInitialEcommerceBundleAction(
     };
   });
 
-  const liveListings = enriched.filter(
-    (l) =>
-      isPhase1StorefrontRow({ globalSku: l.globalSku, msrpValue: l.msrpValue }) &&
-      isLiveEcommerceRow({
-        globalSku: l.globalSku,
-        syncToWoo: Boolean(l.syncToWoo),
-        productName: l.productName,
-        msrpValue: l.msrpValue,
-      }),
+  // Phase 1 + Phase 2 storefront rows regardless of sync_to_woo; the portal's
+  // launch-phase scope splits them for Mia.
+  const liveListings = enriched.filter((l) =>
+    isStorefrontEditorRow({
+      globalSku: l.globalSku,
+      productName: l.productName,
+      msrpValue: l.msrpValue,
+      archivedAt: l.archivedAt,
+    }),
   );
 
   const phase2Listings = enriched.filter((row) =>
@@ -6417,6 +6417,9 @@ export async function savePortalProductDetail(input: {
   wooSizeVariationOf?: boolean;
   wooSizeParentKey?: string | null;
   wooSizeAnchorSku?: string | null;
+  /** Pasted http(s) model URLs; undefined = untouched, blank/null clears. */
+  model3dGlbUrl?: string | null;
+  model3dUsdzUrl?: string | null;
   embedToken?: string | null;
 }): Promise<{ ok: true } | { ok: false; error: string }> {
   // parentSku / listingId are routing keys only — never written onto sku_mappings /
@@ -6662,6 +6665,26 @@ export async function savePortalProductDetail(input: {
       }
       if (safeInput.assignedAddons !== undefined) {
         listingSet.assigned_addons = normalizeAssignedAddonEntries(safeInput.assignedAddons);
+      }
+      if (safeInput.model3dGlbUrl !== undefined || safeInput.model3dUsdzUrl !== undefined) {
+        const { normalizeModel3dUrl } = await import("@/server/ecommerce/two-tab-portal");
+        const modelUrlFields = [
+          ["model_3d_glb_url", safeInput.model3dGlbUrl, "glb", row.model3dGlbUrl],
+          ["model_3d_usdz_url", safeInput.model3dUsdzUrl, "usdz", row.model3dUsdzUrl],
+        ] as const;
+        let modelUrlChanged = false;
+        for (const [column, raw, kind, current] of modelUrlFields) {
+          if (raw === undefined) continue;
+          const normalized = normalizeModel3dUrl(raw, kind);
+          if (!normalized.ok) return { ok: false, error: normalized.error };
+          if (normalized.value === (current ?? null)) continue;
+          listingSet[column] = normalized.value;
+          modelUrlChanged = true;
+        }
+        if (modelUrlChanged) {
+          listingSet.model_3d_updated_at = new Date();
+          listingSet.model_3d_uploaded_by = session.email;
+        }
       }
 
       // Infer archetype for table_top slot filtering on material slots.
@@ -7134,6 +7157,8 @@ export async function savePortalProductDetail(input: {
             stackable: safeInput.stackable ?? null,
             buildDims: safeInput.buildDims ?? null,
             assigned_addons: safeInput.assignedAddons ?? null,
+            model_3d_glb_url: listingSet.model_3d_glb_url,
+            model_3d_usdz_url: listingSet.model_3d_usdz_url,
           },
           undoable: true,
         });

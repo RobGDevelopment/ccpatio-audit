@@ -151,6 +151,11 @@ export type WooPullFeedFamily = {
   /** Optional binding hints so plugin stamps FIN-* onto existing empty-SKU Woo posts in-place. */
   legacySlugMatch?: string | null;
   targetWooPostId?: number | null;
+  /**
+   * v1.8.1: when true, plugin must NOT adopt an existing Variable parent via child SKU
+   * (Daisy oval vs round #27959). Creates/keeps a dedicated parent instead.
+   */
+  forceDedicatedParent?: boolean;
   /** Deterministic parent container SKU (`ANCHOR-PARENT` when variable). */
   parentSku: string;
   /**
@@ -250,15 +255,19 @@ export type CommerceMode = "ecommerce" | "showroom_inquiry";
 /**
  * Two-mode storefront gate. Only a `phase_1` listing with a Hub hero photo is
  * purchasable; `later` listings (and `phase_1` without a hero) render as
- * showroom inquiry until the photo lands.
+ * showroom inquiry until the photo lands. Forced showroom SKUs always stay
+ * inquiry regardless of phase/hero (Kindle/Woosah third-party showroom).
  */
 export function resolveCommerceMode(input: {
   launchPhase: string | null | undefined;
   heroImageUrl: string | null | undefined;
+  globalSku?: string | null | undefined;
 }): CommerceMode {
+  const sku = String(input.globalSku ?? "").trim().toUpperCase();
+  if (sku && WOO_PULL_FEED_FORCE_SHOWROOM_SKUS.has(sku)) return "showroom_inquiry";
   const phase = String(input.launchPhase ?? "later").trim();
   const hero = String(input.heroImageUrl ?? "").trim();
-  if (phase === "phase_1" && hero) return "ecommerce";
+  if (phase === "phase_1" && hero && isVerifiedCcpatioHeroUrl(hero)) return "ecommerce";
   return "showroom_inquiry";
 }
 
@@ -272,12 +281,188 @@ export const WOO_PULL_FEED_PHOTO_GATED_DRAFT_SKUS = [
 ] as const;
 
 /**
- * Duplicate empty-SKU Woo twins (Kindle, Woosah, pillow, dining-bench-w-no-arms)
- * plus the canary product post. Unique showroom products never belong here.
+ * Duplicate Woo twins to draft BEFORE bind (v1.8.1):
+ * - #31098 Woosah `-2` (keep clean slug #28334)
+ * - #28315 Kindle lamp twin (keep heater #28311; both named Heater on Woo)
+ * - pillow / dining-bench-w-no-arms / canary
+ * Never draft the bind winners (#28334, #28311).
  */
 export const WOO_PULL_FEED_DRAFT_POST_IDS: readonly number[] = [
-  28311, 28334, 28296, 28136, 30724,
+  31098, 28315, 28296, 28136, 30724,
 ];
+
+/** Third-party / showroom SKUs that must never become ecommerce buyables. */
+export const WOO_PULL_FEED_FORCE_SHOWROOM_SKUS: ReadonlySet<string> = new Set([
+  "FIN-TJM-MIS-WOOSAH",
+  "FIN-KIN-MIS-HEATER",
+  "FIN-KIN-MIS-KINDLELIVING",
+]);
+
+/**
+ * Explicit Hub→Woo post binds (prevents orphan creates + twin collisions).
+ * Keys are uppercase global SKUs (anchor or child).
+ */
+export const WOO_PULL_FEED_BIND_OVERRIDES: Readonly<Record<string, number>> = {
+  "FIN-TJM-MIS-WOOSAH": 28334,
+  "FIN-KIN-MIS-HEATER": 28311,
+  "FIN-TJM-UMB": 28337,
+  "FIN-BRV-BCH-96X34": 28202,
+  "FIN-BRV-BCH-96X34-ROUNDEDBACKED": 28202,
+  "FIN-BRK-COR-SOF-72X34-LS": 27767,
+  "FIN-BRK-COR-SOF-72X34-RS": 27767,
+  "FIN-BRK-COR-SOF-84X34-LS": 27767,
+  "FIN-BRK-COR-SOF-84X34-RS": 27767,
+  "FIN-BRK-COR-SOF-96X34-LS": 27767,
+  "FIN-BRK-COR-SOF-96X34-RS": 27767,
+  "FIN-DAI-DIN-TAB-42X30": 27959,
+  "FIN-DAI-DIN-TAB-56X30": 27959,
+};
+
+/** Oval Daisy must never adopt round parent #27959 — force a dedicated parent. */
+export const WOO_PULL_FEED_FORCE_DEDICATED_PARENT_SKUS: ReadonlySet<string> = new Set([
+  "FIN-DAI-TAB-108X56",
+]);
+
+/** Correct www.ccpatio.com heroes when Hub FGC still has a cross-wired twin photo. */
+export const WOO_PULL_FEED_HERO_OVERRIDES: Readonly<Record<string, string>> = {
+  "FIN-KIN-MIS-HEATER":
+    "https://www.ccpatio.com/wp-content/uploads/2026/05/kindle-living-heater-image-2.jpg",
+  "FIN-BRV-BCH-96X34":
+    "https://www.ccpatio.com/wp-content/uploads/2026/05/bravada-rounded-bench-image-1.jpg",
+  "FIN-BRV-BCH-96X34-ROUNDEDBACKED":
+    "https://www.ccpatio.com/wp-content/uploads/2026/05/bravada-rounded-bench-image-1.jpg",
+};
+
+/** Brooklyn Corner Sofa size/facing children share one variable family. */
+export const WOO_PULL_FEED_BROOKLYN_CORNER_SOFA_PARENT_KEY = "brooklyn-corner-sofa";
+
+/** Verified www.ccpatio.com hero — required for every emitted feed family (v1.8.1). */
+export function isVerifiedCcpatioHeroUrl(url: string | null | undefined): boolean {
+  const raw = String(url ?? "").trim();
+  if (!raw) return false;
+  try {
+    const u = new URL(raw);
+    if (u.protocol !== "https:") return false;
+    const host = u.hostname.toLowerCase();
+    if (host !== "www.ccpatio.com" && host !== "ccpatio.com") return false;
+    return u.pathname.length > 1;
+  } catch {
+    return false;
+  }
+}
+
+export function isInternalJobSku(sku: string | null | undefined): boolean {
+  return /^FIN-JOB-/i.test(String(sku ?? "").trim());
+}
+
+/** Keep photographed TJM chairs; withhold other hero-less 3P-* vendor rows. */
+export function isKeepStorefrontThirdPartySku(sku: string | null | undefined): boolean {
+  const s = String(sku ?? "").trim().toUpperCase();
+  return s === "3P-TJM-CHA-MOON" || s === "3P-TJM-CHA-MIBSTER";
+}
+
+/**
+ * TitleCase SKU-as-title shells (e.g. Fin-Brk-Ott-56X34 / FIN-DAI-COF-TAB-56X42)
+ * that lack a verified hero — withhold from the pull feed.
+ */
+export function isUncuratedSkuShellTitle(
+  productName: string | null | undefined,
+  globalSku: string | null | undefined,
+): boolean {
+  const sku = String(globalSku ?? "").trim();
+  const name = String(productName ?? "").trim();
+  if (!sku || !name) return true;
+  if (name.toUpperCase() === sku.toUpperCase()) return true;
+  // Title-cased hyphenated SKU with no human words (Fin-Job-Com, Fin-Brk-Ott-56X34).
+  const titleCaseSku = sku
+    .split("-")
+    .map((p) => (p ? p.charAt(0).toUpperCase() + p.slice(1).toLowerCase() : p))
+    .join("-");
+  if (name === titleCaseSku) return true;
+  return false;
+}
+
+/** v1.8.1 SYNC-FLOOD gate — decide whether a listing may enter the pull feed. */
+export function shouldIncludeInWooPullFeed(input: {
+  globalSku: string;
+  productName?: string | null;
+  heroImageUrl?: string | null;
+}): boolean {
+  const sku = String(input.globalSku ?? "").trim().toUpperCase();
+  if (!sku) return false;
+  if (isInternalJobSku(sku)) return false;
+  const hero = normalizeLiveMediaHost(input.heroImageUrl) ?? input.heroImageUrl ?? null;
+  const hasHero = isVerifiedCcpatioHeroUrl(hero);
+  if (/^3P-/i.test(sku)) {
+    if (isKeepStorefrontThirdPartySku(sku) && hasHero) return true;
+    return hasHero; // photographed 3P only; hero-less vendor rows stay out
+  }
+  if (!hasHero && isUncuratedSkuShellTitle(input.productName, sku)) return false;
+  // Explicit photo holdouts (coffee table shell, etc.)
+  if (sku === "FIN-DAI-COF-TAB-56X42" && !hasHero) return false;
+  return true;
+}
+
+export function resolveWooPullFeedBindTarget(input: {
+  anchorSku: string;
+  childSkus?: readonly string[];
+  mappedWooProductId?: number | null;
+}): number | null {
+  const candidates = [
+    input.anchorSku,
+    ...(input.childSkus ?? []),
+  ].map((s) => String(s ?? "").trim().toUpperCase()).filter(Boolean);
+  for (const sku of candidates) {
+    const override = WOO_PULL_FEED_BIND_OVERRIDES[sku];
+    if (override && override > 0) return override;
+  }
+  const mapped = input.mappedWooProductId;
+  return mapped && mapped > 0 ? mapped : null;
+}
+
+export function familyRequiresDedicatedParent(childSkus: readonly string[]): boolean {
+  return childSkus.some((s) =>
+    WOO_PULL_FEED_FORCE_DEDICATED_PARENT_SKUS.has(String(s ?? "").trim().toUpperCase()),
+  );
+}
+
+/**
+ * Enforce 1 family : 1 Woo post. First claimant wins; later families drop the
+ * colliding target (become net-new / dedicated) rather than thrashing the post.
+ */
+export function dedupeFamilyBindTargets<T extends {
+  targetWooPostId?: number | null;
+  forceDedicatedParent?: boolean;
+  familyKey?: string;
+}>(families: T[]): T[] {
+  const claimed = new Set<number>();
+  return families.map((f) => {
+    if (f.forceDedicatedParent) {
+      return { ...f, targetWooPostId: null };
+    }
+    const id = f.targetWooPostId;
+    if (id == null || id <= 0) return f;
+    if (claimed.has(id)) {
+      return { ...f, targetWooPostId: null, forceDedicatedParent: true };
+    }
+    claimed.add(id);
+    return f;
+  });
+}
+
+/** Prove bind targets never overlap draftPostIds. */
+export function assertBindTargetsDisjointFromDrafts(input: {
+  families: ReadonlyArray<{ targetWooPostId?: number | null }>;
+  draftPostIds: readonly number[];
+}): { ok: boolean; overlap: number[] } {
+  const drafts = new Set(input.draftPostIds.map((n) => Number(n)).filter((n) => n > 0));
+  const overlap: number[] = [];
+  for (const f of input.families) {
+    const id = Number(f.targetWooPostId ?? 0);
+    if (id > 0 && drafts.has(id) && !overlap.includes(id)) overlap.push(id);
+  }
+  return { ok: overlap.length === 0, overlap };
+}
 
 /**
  * SKUs the plugin must draft in Woo. These are also excluded from
@@ -821,18 +1006,30 @@ export async function buildWooPullFeedBundle(
       })),
   );
 
-  // Every non-archived listing (phase_1 and later) is emitted; commerceMode gates
-  // purchasability, not inclusion. Draft SKUs stay out even with includeUncertified.
+  // Every non-archived listing (phase_1 and later) is a candidate; v1.8.1 SYNC-FLOOD
+  // ringfence drops FIN-JOB-*, hero-less vendor 3P-*, and uncurated SKU shells.
+  // commerceMode still gates purchasability. Draft SKUs stay out even with includeUncertified.
   const products: ProductSSOT[] = [];
   for (const row of listings) {
     const globalSku = row.global_sku.trim().toUpperCase();
     if (!globalSku) continue;
     const wooSkuUpper = row.woo_sku?.trim().toUpperCase() ?? "";
     if (draftSkuSet.has(globalSku) || (wooSkuUpper && draftSkuSet.has(wooSkuUpper))) continue;
+    const fgc = ssotMaps.fgcBySku.get(globalSku) ?? null;
+    const earlyHero = normalizeLiveMediaHost(fgc?.image_url ?? null);
+    if (
+      !shouldIncludeInWooPullFeed({
+        globalSku,
+        productName: row.product_name ?? fgc?.seo_title ?? globalSku,
+        heroImageUrl: earlyHero,
+      })
+    ) {
+      continue;
+    }
     const ssot = buildProductSSOTFromSources({
       globalSku,
       listing: row,
-      fgc: ssotMaps.fgcBySku.get(globalSku) ?? null,
+      fgc,
       ship: ssotMaps.shipBySku.get(globalSku) ?? null,
       logistics: ssotMaps.logisticsBySku.get(globalSku) ?? null,
       mappingAttrs: ssotMaps.mappingAttrsBySku.get(globalSku) ?? {},
@@ -841,28 +1038,35 @@ export async function buildWooPullFeedBundle(
     products.push(ssot);
   }
 
-  const familySource = products.map((p) => ({
-    id: p.listingId,
-    globalSku: p.globalSku,
-    wooSku: p.wooSku,
-    productName: p.productNameRaw,
-    storefrontDisplayTitle: p.storefrontDisplayTitle,
-    aluminumMsrpValue: canonicalPriceForProduct(p),
-    overallWidthIn: p.build.overallWidthIn,
-    overallDepthIn: p.build.overallDepthIn,
-    overallHeightIn: p.build.overallHeightIn,
-    hubWeight: p.freight.weightLb,
-    hubLength: p.freight.lengthIn,
-    hubDepth: p.freight.widthIn,
-    hubHeight: p.freight.heightIn,
-    imageUrl: null as string | null,
-    model3dGlbUrl: null as string | null,
-    miaApproved: p.miaApproved,
-    attributes: {
-      config_pill: p.configPill,
-      size_label: p.sizeLabel,
-    },
-  }));
+  const familySource = products.map((p) => {
+    const sku = p.globalSku.trim().toUpperCase();
+    const isBrooklynCornerSofa = /^FIN-BRK-COR-SOF-/i.test(sku);
+    return {
+      id: p.listingId,
+      globalSku: p.globalSku,
+      wooSku: p.wooSku,
+      productName: p.productNameRaw,
+      storefrontDisplayTitle: p.storefrontDisplayTitle,
+      aluminumMsrpValue: canonicalPriceForProduct(p),
+      overallWidthIn: p.build.overallWidthIn,
+      overallDepthIn: p.build.overallDepthIn,
+      overallHeightIn: p.build.overallHeightIn,
+      hubWeight: p.freight.weightLb,
+      hubLength: p.freight.lengthIn,
+      hubDepth: p.freight.widthIn,
+      hubHeight: p.freight.heightIn,
+      imageUrl: null as string | null,
+      model3dGlbUrl: null as string | null,
+      miaApproved: p.miaApproved,
+      attributes: {
+        config_pill: p.configPill,
+        size_label: p.sizeLabel,
+        ...(isBrooklynCornerSofa
+          ? { woo_size_parent_key: WOO_PULL_FEED_BROOKLYN_CORNER_SOFA_PARENT_KEY }
+          : {}),
+      },
+    };
+  });
 
   const productFamiliesAll = buildWebsiteFamilyCards(familySource);
   const totalFamilies = productFamiliesAll.length;
@@ -980,7 +1184,7 @@ export async function buildWooPullFeedBundle(
   const bySku = new Map(products.map((p) => [p.globalSku, p]));
   const commerceModeBySku = new Map<string, CommerceMode>();
 
-  const families: WooPullFeedFamily[] = productFamilies.map((card) => {
+  const familiesMapped = productFamilies.map((card): WooPullFeedFamily | null => {
     // Exclude -PARENT / synthetic grouping shells from variations[] — parentSku stays on family.
     const purchasableChildren = card.children.filter(
       (ch) => !isParentShellSku(ch.globalSku) && !isParentShellSku(ch.wooSku),
@@ -1164,14 +1368,39 @@ export async function buildWooPullFeedBundle(
       warrantyBySku.get(anchorSku.toUpperCase()) ?? null,
       ...card.children.map((ch) => warrantyBySku.get(ch.globalSku.toUpperCase()) ?? null),
     ]);
-    const familyHeroImageUrl =
-      normalizeLiveMediaHost(
-        ssotMaps.fgcBySku.get(anchorSku.toUpperCase())?.image_url ??
-          ssotMaps.fgcBySku.get(
-            (card.children[0]?.globalSku ?? "").trim().toUpperCase(),
-          )?.image_url ??
-          null,
-      ) ?? null;
+    // Prefer any verified www.ccpatio.com hero among children (not only alphabetical anchor).
+    let familyHeroImageUrl: string | null = null;
+    const heroCandidates = [
+      anchorSku,
+      ...card.children.map((c) => c.globalSku),
+    ];
+    for (const skuCand of heroCandidates) {
+      const key = String(skuCand ?? "").trim().toUpperCase();
+      if (!key) continue;
+      const override = WOO_PULL_FEED_HERO_OVERRIDES[key];
+      if (override && isVerifiedCcpatioHeroUrl(override)) {
+        familyHeroImageUrl = override;
+        break;
+      }
+      const normalized =
+        normalizeLiveMediaHost(ssotMaps.fgcBySku.get(key)?.image_url ?? null) ?? null;
+      // Skip known cross-wired lamp photo on the Kindle heater SKU.
+      if (
+        key === "FIN-KIN-MIS-HEATER" &&
+        normalized &&
+        /floor_lamp|ribbed_floor_lamp/i.test(normalized)
+      ) {
+        continue;
+      }
+      if (isVerifiedCcpatioHeroUrl(normalized)) {
+        familyHeroImageUrl = normalized;
+        break;
+      }
+    }
+    // v1.8.1 hard gate: every emitted family (ecommerce OR showroom) needs a verified hero.
+    if (!isVerifiedCcpatioHeroUrl(familyHeroImageUrl)) {
+      return null;
+    }
     const anchorGallery = Array.isArray(
       (findListing(anchorSku) ?? seedListing)?.gallery_image_urls,
     )
@@ -1190,23 +1419,47 @@ export async function buildWooPullFeedBundle(
       excludeHeroUrl: familyHeroImageUrl,
     });
     const anchorListing = findListing(anchorSku) ?? seedListing;
+    const childSkuList = card.children.map((c) => c.globalSku);
+    const forceDedicated = familyRequiresDedicatedParent(childSkuList);
     const familyCommerceMode = resolveCommerceMode({
       launchPhase: anchorListing?.launch_phase,
       heroImageUrl: familyHeroImageUrl,
+      globalSku: anchorSku,
     });
     for (const ch of card.children) {
-      commerceModeBySku.set(ch.globalSku.trim().toUpperCase(), familyCommerceMode);
+      commerceModeBySku.set(
+        ch.globalSku.trim().toUpperCase(),
+        resolveCommerceMode({
+          launchPhase: findListing(ch.globalSku)?.launch_phase ?? anchorListing?.launch_phase,
+          heroImageUrl: familyHeroImageUrl,
+          globalSku: ch.globalSku,
+        }),
+      );
     }
-    return {
-      type: isVariable ? "variable" : "simple",
+    const mappedId = wooProductIdBySku.get(anchorSku.toUpperCase()) ?? null;
+    const bindTarget = forceDedicated
+      ? null
+      : resolveWooPullFeedBindTarget({
+          anchorSku,
+          childSkus: childSkuList,
+          mappedWooProductId: mappedId,
+        });
+    // Brooklyn Corner Sofa family title normalize when grouped via parent key.
+    const familyTitle =
+      card.familyKey === WOO_PULL_FEED_BROOKLYN_CORNER_SOFA_PARENT_KEY
+        ? "Brooklyn Corner Sofa"
+        : card.familyTitle;
+    const family: WooPullFeedFamily = {
+      type: isVariable ? ("variable" as const) : ("simple" as const),
       familyKey: card.familyKey,
-      familyTitle: card.familyTitle,
+      familyTitle,
       commerceMode: familyCommerceMode,
       legacySlugMatch: resolveLegacySlugMatch({
         slug: anchorListing?.slug,
         productUrl: anchorListing?.product_url,
       }),
-      targetWooPostId: wooProductIdBySku.get(anchorSku.toUpperCase()) ?? null,
+      targetWooPostId: bindTarget,
+      ...(forceDedicated ? { forceDedicatedParent: true as const } : {}),
       parentSku: wooParentContainerSku(anchorSku, isVariable),
       heroImageUrl: familyHeroImageUrl,
       galleryUrls: familyGalleryUrls,
@@ -1241,10 +1494,28 @@ export async function buildWooPullFeedBundle(
       _ccpatio_documents_json: JSON.stringify(familyDocs),
       variations: axisScopedVariations,
     };
+    return family;
   });
 
+  const families = dedupeFamilyBindTargets(
+    familiesMapped.filter((f): f is WooPullFeedFamily => f != null),
+  );
+  const bindDraftCheck = assertBindTargetsDisjointFromDrafts({
+    families,
+    draftPostIds,
+  });
+  if (!bindDraftCheck.ok) {
+    // Drop colliding bind targets rather than ship an inverted twin draft.
+    for (const f of families) {
+      const id = Number(f.targetWooPostId ?? 0);
+      if (id > 0 && bindDraftCheck.overlap.includes(id)) {
+        f.targetWooPostId = null;
+      }
+    }
+  }
+
   const pageSkus = new Set(
-    productFamilies.flatMap((f) => f.children.map((c) => c.globalSku)),
+    families.flatMap((f) => f.variations.map((v) => v.globalSku)),
   );
   const pageProducts = products.filter((p) => pageSkus.has(p.globalSku));
 
@@ -1298,12 +1569,19 @@ export async function buildWooPullFeedBundle(
       storefrontDisplayTitle: p.storefrontDisplayTitle,
       commerceMode:
         commerceModeBySku.get(skuKey) ??
-        resolveCommerceMode({ launchPhase: listing?.launch_phase, heroImageUrl }),
+        resolveCommerceMode({
+          launchPhase: listing?.launch_phase,
+          heroImageUrl,
+          globalSku: p.globalSku,
+        }),
       legacySlugMatch: resolveLegacySlugMatch({
         slug: listing?.slug,
         productUrl: listing?.product_url,
       }),
-      targetWooPostId: wooProductIdBySku.get(skuKey) ?? null,
+      targetWooPostId: resolveWooPullFeedBindTarget({
+        anchorSku: p.globalSku,
+        mappedWooProductId: wooProductIdBySku.get(skuKey) ?? null,
+      }),
       configPill: p.configPill,
       sizeLabel: p.sizeLabel,
       facingLabel: p.facingLabel,

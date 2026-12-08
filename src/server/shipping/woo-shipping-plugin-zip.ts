@@ -9,7 +9,7 @@ const PHP_PATH = `${PLUGIN_SLUG}/${PLUGIN_SLUG}.php`;
 const README_PATH = `${PLUGIN_SLUG}/README.txt`;
 
 /** Identifiable storefront plugin version — bump whenever checkout rate policy or Track A storefront contracts change. */
-export const HUB_SHIPPING_PLUGIN_VERSION = "1.8.0";
+export const HUB_SHIPPING_PLUGIN_VERSION = "1.8.1";
 /** Build stamp baked into PHP header so staging can prove the new ZIP is installed. */
 export const HUB_SHIPPING_PLUGIN_BUILD = "buyer-options-ssot";
 
@@ -142,7 +142,7 @@ export const CCPATIO_HUB_SHIPPING_PHP = `<?php
 /**
  * Plugin Name: CC Patio Hub Shipping
  * Description: Hub freight quotes (POST /api/shipping/quote) + WooCommerce → CC Patio Hub Sync (1-Click Pull) + local 1-Click Auto-Configure Store + APF canonical SKU guard + native Storefront Add-Ons cart pricing.
- * Version: 1.8.0
+ * Version: 1.8.1
  * Author: CC Patio
  * Requires at least: 5.8
  * Requires PHP: 7.4
@@ -156,7 +156,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 define( 'CCPATIO_HUB_SHIPPING_FILE', __FILE__ );
-define( 'CCPATIO_HUB_SHIPPING_VERSION', '1.8.0' );
+define( 'CCPATIO_HUB_SHIPPING_VERSION', '1.8.1' );
 define( 'CCPATIO_HUB_SHIPPING_BUILD', 'buyer-options-ssot' );
 define( 'CCPATIO_HUB_BAKED_HUB_URL', '${BAKE_HUB_URL}' );
 define( 'CCPATIO_HUB_BAKED_SHARED_SECRET', '${BAKE_SHARED_SECRET}' );
@@ -781,7 +781,7 @@ function ccpatio_hub_sync_render_page() {
                 if (btn) {
                         btn.addEventListener('click', function () {
                                 btn.disabled = true;
-                                log.textContent = 'Pulling feed from Hub (paginated v1.8.0)…\\n';
+                                log.textContent = 'Pulling feed from Hub (paginated v1.8.1)…\\n';
                                 var phase = 'finishes';
                                 var offset = 0;
                                 var limit = 6;
@@ -1444,6 +1444,210 @@ function ccpatio_hub_resolve_in_place_bind_target( $family, $parent_sku, $child_
 }
 
 /**
+ * v1.8.1 (WOOSAH-TWIN): IDs whose SKU was claimed (or that were synced) during this request.
+ * ccpatio_hub_release_sku_for_claim never drafts a post in this registry.
+ */
+function ccpatio_hub_sku_claimed_ids( $add_id = 0 ) {
+        static $claimed = array();
+        if ( (int) $add_id > 0 ) {
+                $claimed[ (int) $add_id ] = true;
+        }
+        return $claimed;
+}
+
+/**
+ * v1.8.1 (WOOSAH-TWIN): move a duplicate twin out of the way — draft (private for a variation) and
+ * prefix its _sku DRAFT-DUP-<postId>-<oldSku> through the product object so wc_product_meta_lookup
+ * stays in sync. A Variable twin also releases every child variation SKU. Idempotent.
+ */
+function ccpatio_hub_draft_and_prefix_twin( $prod, &$warnings ) {
+        if ( ! $prod ) {
+                return false;
+        }
+        $pid           = (int) $prod->get_id();
+        $target_status = $prod->is_type( 'variation' ) ? 'private' : 'draft';
+        $changed       = false;
+        if ( $target_status !== $prod->get_status() ) {
+                $prod->set_status( $target_status );
+                $changed = true;
+        }
+        $old_sku = (string) $prod->get_sku( 'edit' );
+        if ( '' !== $old_sku && 0 !== strpos( $old_sku, 'DRAFT-DUP-' ) ) {
+                $prod->set_sku( 'DRAFT-DUP-' . $pid . '-' . $old_sku );
+                $changed = true;
+        }
+        if ( $changed ) {
+                $prod->save();
+        }
+        if ( $prod->is_type( 'variable' ) ) {
+                foreach ( (array) $prod->get_children() as $child_id ) {
+                        $child = wc_get_product( (int) $child_id );
+                        if ( ! $child ) {
+                                continue;
+                        }
+                        $child_sku = (string) $child->get_sku( 'edit' );
+                        if ( '' === $child_sku || 0 === strpos( $child_sku, 'DRAFT-DUP-' ) ) {
+                                continue;
+                        }
+                        try {
+                                $child->set_sku( 'DRAFT-DUP-' . (int) $child_id . '-' . $child_sku );
+                                $child->save();
+                        } catch ( \\Throwable $ce ) {
+                                $warnings[] = 'DRAFT-DUP child #' . (int) $child_id . ': ' . $ce->getMessage();
+                        }
+                }
+        }
+        return $changed;
+}
+
+/**
+ * v1.8.1 (WOOSAH-TWIN): release $sku from every other holder so $keep_id can claim it.
+ * Trashed holders get __trashed_<id>; live holders (publish/draft/pending/private) are drafted and
+ * prefixed DRAFT-DUP-<id>-. Never touches $keep_id, its parent, its children or sibling variations,
+ * or any post claimed earlier in this request. $keep_id <= 0 releases trashed holders only.
+ */
+function ccpatio_hub_release_sku_for_claim( $sku, $keep_id, &$warnings ) {
+        $sku     = (string) $sku;
+        $keep_id = (int) $keep_id;
+        $released = 0;
+        global $wpdb;
+        if ( '' === $sku || ! $wpdb ) {
+                return 0;
+        }
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching
+        $holders = $wpdb->get_col(
+                $wpdb->prepare(
+                        "SELECT p.ID FROM {$wpdb->postmeta} pm
+                        INNER JOIN {$wpdb->posts} p ON p.ID = pm.post_id
+                        WHERE pm.meta_key = '_sku' AND pm.meta_value = %s
+                        AND p.post_type IN ('product','product_variation')
+                        AND p.post_status IN ('publish','draft','pending','private','trash')",
+                        $sku
+                )
+        );
+        $keep        = $keep_id > 0 ? wc_get_product( $keep_id ) : null;
+        $keep_parent = ( $keep && $keep->is_type( 'variation' ) ) ? (int) $keep->get_parent_id() : 0;
+        $claimed     = ccpatio_hub_sku_claimed_ids();
+        foreach ( (array) $holders as $hid ) {
+                $hid = (int) $hid;
+                if ( $hid <= 0 || $hid === $keep_id ) {
+                        continue;
+                }
+                $other = wc_get_product( $hid );
+                if ( ! $other ) {
+                        continue;
+                }
+                if ( 'trash' === get_post_status( $hid ) ) {
+                        $other->set_sku( $sku . '__trashed_' . $hid );
+                        $other->save();
+                        $released++;
+                        continue;
+                }
+                if ( $keep_id <= 0 ) {
+                        continue;
+                }
+                $other_parent = $other->is_type( 'variation' ) ? (int) $other->get_parent_id() : 0;
+                if ( $hid === $keep_parent || $other_parent === $keep_id || ( $other_parent > 0 && $other_parent === $keep_parent ) ) {
+                        continue;
+                }
+                if ( isset( $claimed[ $hid ] ) || ( $other_parent > 0 && isset( $claimed[ $other_parent ] ) ) ) {
+                        $warnings[] = 'SKU ' . $sku . ' held by #' . $hid . ' (synced in this batch) — not released for #' . $keep_id;
+                        continue;
+                }
+                try {
+                        ccpatio_hub_draft_and_prefix_twin( $other, $warnings );
+                        $released++;
+                        $warnings[] = 'DRAFT-DUP released SKU ' . $sku . ' from #' . $hid . ' for #' . $keep_id;
+                } catch ( \\Throwable $re ) {
+                        $warnings[] = 'release SKU ' . $sku . ' from #' . $hid . ': ' . $re->getMessage();
+                }
+        }
+        return $released;
+}
+
+/**
+ * v1.8.1 (WOOSAH-TWIN): draft-before-bind. Runs BEFORE any family upsert / set_sku so every Hub
+ * draftPostIds twin is drafted and its _sku prefixed DRAFT-DUP-<id>- — the canonical winner then
+ * claims the SKU cleanly. Posts this batch binds (targetWooPostId / legacySlugMatch) are never drafted;
+ * the FIN-TST-CANARY-01 / #30724 canary is left to the surgical pass (status only, SKU kept).
+ */
+function ccpatio_hub_draft_release_twins_before_bind( $json, $families, &$warnings ) {
+        $released = 0;
+        if ( ! is_array( $json ) || empty( $json['draftPostIds'] ) || ! is_array( $json['draftPostIds'] ) ) {
+                return 0;
+        }
+        $canary_skus = array( 'FIN-TST-CANARY-01', 'FIN-TST-CANARY-01-PARENT' );
+        $canary_ids  = array( 30724 );
+        $keep        = array();
+        foreach ( (array) $families as $family ) {
+                if ( ! is_array( $family ) ) {
+                        continue;
+                }
+                if ( isset( $family['targetWooPostId'] ) && is_numeric( $family['targetWooPostId'] ) && (int) $family['targetWooPostId'] > 0 ) {
+                        $keep[ (int) $family['targetWooPostId'] ] = true;
+                }
+                if ( ! empty( $family['legacySlugMatch'] ) && is_string( $family['legacySlugMatch'] ) ) {
+                        $legacy_post = get_page_by_path( sanitize_title( $family['legacySlugMatch'] ), OBJECT, 'product' );
+                        if ( $legacy_post && ! empty( $legacy_post->ID ) ) {
+                                $keep[ (int) $legacy_post->ID ] = true;
+                        }
+                }
+        }
+        foreach ( $json['draftPostIds'] as $draft_id ) {
+                if ( ! is_numeric( $draft_id ) || (int) $draft_id <= 0 ) {
+                        continue;
+                }
+                $pid  = (int) $draft_id;
+                $prod = wc_get_product( $pid );
+                if ( $prod && $prod->is_type( 'variation' ) ) {
+                        $pid  = (int) $prod->get_parent_id();
+                        $prod = $pid > 0 ? wc_get_product( $pid ) : null;
+                }
+                if ( ! $prod || 'trash' === $prod->get_status() ) {
+                        continue;
+                }
+                if ( isset( $keep[ $pid ] ) ) {
+                        $warnings[] = 'draft_before_bind skipped #' . $pid . ': bind target in this batch';
+                        continue;
+                }
+                if ( in_array( $pid, $canary_ids, true ) || in_array( strtoupper( (string) $prod->get_sku( 'edit' ) ), $canary_skus, true ) ) {
+                        continue;
+                }
+                try {
+                        if ( ccpatio_hub_draft_and_prefix_twin( $prod, $warnings ) ) {
+                                $released++;
+                        }
+                } catch ( \\Throwable $te ) {
+                        $warnings[] = 'draft_before_bind #' . $pid . ': ' . $te->getMessage();
+                }
+        }
+        return $released;
+}
+
+/**
+ * v1.8.1: every published product / variation holding $sku (photo-gated draftSkus such as
+ * FIN-BRV-SWG-72X12 / #30308 may have a draft twin that wc_get_product_id_by_sku returns first).
+ */
+function ccpatio_hub_publish_ids_for_sku( $sku ) {
+        global $wpdb;
+        if ( '' === (string) $sku || ! $wpdb ) {
+                return array();
+        }
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching
+        $ids = $wpdb->get_col(
+                $wpdb->prepare(
+                        "SELECT p.ID FROM {$wpdb->postmeta} pm
+                        INNER JOIN {$wpdb->posts} p ON p.ID = pm.post_id
+                        WHERE pm.meta_key = '_sku' AND UPPER(pm.meta_value) = %s
+                        AND p.post_type IN ('product','product_variation')
+                        AND p.post_status = 'publish'",
+                        strtoupper( (string) $sku )
+                )
+        );
+        return array_map( 'intval', (array) $ids );
+}
+
+/**
  * v1.8.0: surgical draft pass — Hub draftPostIds / draftSkus move duplicates from publish → draft.
  * Never trashes. Never drafts a post that the current feed families sync (ecommerce or showroom_inquiry).
  * The FIN-TST-CANARY-01 / #30724 canary is skipped when ccpatio_allow_canary_publish = '1'.
@@ -1473,9 +1677,12 @@ function ccpatio_hub_surgical_draft_pass( $json, $protected_ids, &$warnings ) {
                         if ( $allow_canary && in_array( $draft_sku, $canary_skus, true ) ) {
                                 continue;
                         }
-                        $sku_pid = ccpatio_hub_resolve_product_id_by_sku( $draft_sku );
-                        if ( $sku_pid > 0 && ! isset( $targets[ $sku_pid ] ) ) {
-                                $targets[ $sku_pid ] = 'sku:' . $draft_sku;
+                        $sku_pids = ccpatio_hub_publish_ids_for_sku( $draft_sku );
+                        $sku_pids[] = ccpatio_hub_resolve_product_id_by_sku( $draft_sku );
+                        foreach ( $sku_pids as $sku_pid ) {
+                                if ( $sku_pid > 0 && ! isset( $targets[ $sku_pid ] ) ) {
+                                        $targets[ $sku_pid ] = 'sku:' . $draft_sku;
+                                }
                         }
                 }
         }
@@ -1504,6 +1711,10 @@ function ccpatio_hub_surgical_draft_pass( $json, $protected_ids, &$warnings ) {
                         $prod->set_status( 'draft' );
                         $prod->save();
                         $drafted++;
+                        // v1.8.1: duplicate twins (draftPostIds) also release their SKU; photo-gated draftSkus keep theirs.
+                        if ( 'post_id' === $via && ! in_array( (int) $pid, $canary_ids, true ) ) {
+                                ccpatio_hub_draft_and_prefix_twin( $prod, $warnings );
+                        }
                 } catch ( \\Throwable $de ) {
                         $warnings[] = 'draft #' . $pid . ' (' . $via . '): ' . $de->getMessage();
                 }
@@ -1649,15 +1860,16 @@ function ccpatio_hub_safe_set_sku( $product, $sku, &$warnings ) {
                 return;
         }
         try {
-                $existing_id = ccpatio_hub_resolve_product_id_by_sku( $sku );
-                if ( $existing_id && (int) $product->get_id() !== (int) $existing_id ) {
-                        $other = wc_get_product( $existing_id );
-                        if ( $other && 'trash' === get_post_status( $existing_id ) ) {
-                                $other->set_sku( $sku . '__trashed_' . $existing_id );
-                                $other->save();
-                        }
+                // v1.8.1 (WOOSAH-TWIN): a new variation (no ID yet) claims on behalf of its parent.
+                $self_id = (int) $product->get_id();
+                $keep_id = $self_id > 0 ? $self_id : ( $product->is_type( 'variation' ) ? (int) $product->get_parent_id() : 0 );
+                if ( (string) $product->get_sku( 'edit' ) !== (string) $sku ) {
+                        ccpatio_hub_release_sku_for_claim( (string) $sku, $keep_id, $warnings );
                 }
                 $product->set_sku( (string) $sku );
+                if ( $self_id > 0 ) {
+                        ccpatio_hub_sku_claimed_ids( $self_id );
+                }
         } catch ( \\Throwable $e ) {
                 $warnings[] = 'SKU ' . $sku . ': ' . $e->getMessage();
         } catch ( \\Exception $e ) {
@@ -1940,6 +2152,8 @@ function ccpatio_hub_pull_sync_ajax() {
         $all_child_skus = array();
         // v1.8.0: post IDs synced by this batch (ecommerce + showroom_inquiry) — never drafted by the surgical pass.
         $feed_protected_ids = array();
+        // v1.8.1 (WOOSAH-TWIN): draft + DRAFT-DUP- release every Hub draftPostIds twin BEFORE any bind / set_sku.
+        $twins_released = ccpatio_hub_draft_release_twins_before_bind( $json, $families, $item_warnings );
         // Auto-clean any existing orphan product_variation whose _sku ends with -PARENT.
         $orphan_parent_variations_cleaned += ccpatio_hub_cleanup_orphan_parent_variations();
 
@@ -2005,12 +2219,15 @@ function ccpatio_hub_pull_sync_ajax() {
                         $adopted_id = 0;
                 }
 
+                // v1.8.1 (DAI-COLLIDE): forceDedicatedParent skips child-SKU adopt so oval Daisy
+                // never claims round parent #27959; safe_set_sku later releases the stray variation SKU.
+                $force_dedicated = ! empty( $family['forceDedicatedParent'] );
                 // Variation-first: adopt Variable parent by child FIN-* SKU OR normalized title/slug
                 // BEFORE any Simple product instantiation — even for single-variant Hub families.
-                if ( ! $adopted_id && ! $bound_simple_id ) {
+                if ( ! $force_dedicated && ! $adopted_id && ! $bound_simple_id ) {
                         $adopted_id = ccpatio_hub_adopt_variable_parent_for_children( $child_skus );
                 }
-                if ( ! $adopted_id && ! $bound_simple_id ) {
+                if ( ! $force_dedicated && ! $adopted_id && ! $bound_simple_id ) {
                         foreach ( $child_skus as $csku ) {
                                 list( $vid_probe, $pid_probe ) = ccpatio_hub_find_variation_owned_by_variable( $csku );
                                 if ( $vid_probe && $pid_probe ) {
@@ -2019,7 +2236,7 @@ function ccpatio_hub_pull_sync_ajax() {
                                 }
                         }
                 }
-                if ( ! $adopted_id && ! $bound_simple_id ) {
+                if ( ! $force_dedicated && ! $adopted_id && ! $bound_simple_id ) {
                         $adopted_id = ccpatio_hub_find_variable_parent_by_title( (string) $family['familyTitle'] );
                 }
                 $is_variable = ( isset( $family['type'] ) && 'variable' === $family['type'] )
@@ -2421,6 +2638,7 @@ function ccpatio_hub_pull_sync_ajax() {
                 $parent_id = $product->get_id();
                 if ( $parent_id > 0 ) {
                         $feed_protected_ids[ (int) $parent_id ] = true;
+                        ccpatio_hub_sku_claimed_ids( (int) $parent_id );
                         update_post_meta( $parent_id, '_ccpatio_commerce_mode', $mode );
                         if ( $bound_id && (int) $bound_id === (int) $parent_id ) {
                                 update_post_meta( $parent_id, '_ccpatio_in_place_bound_sku', (string) $product->get_sku() );
@@ -2556,6 +2774,7 @@ function ccpatio_hub_pull_sync_ajax() {
                                 $variation->save();
                                 if ( $variation->get_id() ) {
                                         $feed_protected_ids[ (int) $variation->get_id() ] = true;
+                                        ccpatio_hub_sku_claimed_ids( (int) $variation->get_id() );
                                 }
                                 } catch ( \\Throwable $ve ) {
                                         $item_warnings[] = $vsku . ': ' . $ve->getMessage();
@@ -2686,10 +2905,22 @@ function ccpatio_hub_pull_sync_ajax() {
                         if ( $hero_id > 0 ) {
                                 $product->set_image_id( $hero_id );
                         }
-                        // When overwrite_legacy_media is on, ALWAYS overwrite gallery — even to "" —
-                        // so stale/duplicate staging gallery IDs are cleared rather than left intact.
+                        // When overwrite_legacy_media is on, ALWAYS overwrite gallery with the Hub gallery —
+                        // but only when it is non-empty (v1.8.1 OVERWRITE-GALLERY): an empty Hub gallery keeps the
+                        // existing Woo gallery, minus the hero (hero-in-gallery dedupe).
                         if ( $overwrite ) {
-                                $product->set_gallery_image_ids( array_values( $gallery_ids ) );
+                                $strip_hero_id = $hero_id > 0 ? (int) $hero_id : (int) $product->get_image_id( 'edit' );
+                                if ( ! empty( $gallery_ids ) ) {
+                                        $product->set_gallery_image_ids( array_values( $gallery_ids ) );
+                                } elseif ( $strip_hero_id > 0 ) {
+                                        $kept_gallery = array();
+                                        foreach ( (array) $product->get_gallery_image_ids( 'edit' ) as $existing_gid ) {
+                                                if ( (int) $existing_gid > 0 && (int) $existing_gid !== $strip_hero_id ) {
+                                                        $kept_gallery[] = (int) $existing_gid;
+                                                }
+                                        }
+                                        $product->set_gallery_image_ids( $kept_gallery );
+                                }
                                 $product->save();
                         } elseif ( $hero_id > 0 || ! empty( $gallery_ids ) ) {
                                 if ( ! empty( $gallery_ids ) ) {
@@ -2738,6 +2969,7 @@ function ccpatio_hub_pull_sync_ajax() {
                                 $overwrite ? 'true' : 'false'
                         ),
                         'surgical_drafted'  => $surgical_drafted,
+                        'twins_released'    => $twins_released,
                         'nextOffset'        => $next_offset,
                         'totalFamilies'     => $total_families,
                         'completedFamilies' => $completed,
@@ -3842,6 +4074,7 @@ function ccpatio_hub_render_storefront_addons() {
         echo '</div>';
         // Keep JS braces inside one single-quoted PHP string (brace-balance test strips quotes).
         // v1.8.0 (F10): also syncs WAPF Options total / Grand total = variation/base + WAPF options + Hub add-ons.
+        // v1.8.1 (F10-RACE): a MutationObserver on .wapf-product-totals reapplies the Hub delta after WAPF re-renders.
         echo '<script>(function(){var wrap=document.currentScript&&document.currentScript.previousElementSibling;if(!wrap)return;var form=(wrap.closest&&wrap.closest("form"))||document;'
                 . 'function num(t){var n=parseFloat(String(t||"").replace(/,/g,"").replace(/[^0-9.]/g,""));return isNaN(n)?0:n;}'
                 . 'function money(n){return "$"+(Math.round(n*100)/100).toFixed(2);}'
@@ -3853,7 +4086,10 @@ function ccpatio_hub_render_storefront_addons() {
                 . 'function hubAdd(){var add=0;wrap.querySelectorAll(".ccpatio-addon-cb").forEach(function(cb){var sku=cb.getAttribute("data-sku");var needs=cb.getAttribute("data-requires-dekton")==="1";if(needs){var sel=wrap.querySelector(".ccpatio-addon-dekton-sel[data-sku=\\""+sku+"\\"]");if(sel){sel.disabled=!cb.checked;sel.required=!!cb.checked;if(!cb.checked)sel.value="";}}if(!cb.checked)return;var mode=cb.getAttribute("data-pricing-mode")||"flat";var qEl=wrap.querySelector(".ccpatio-addon-qty[data-sku=\\""+sku+"\\"]");var q=mode==="per_arm"?1:Math.max(1,Math.min(6,parseInt(qEl&&qEl.value||"1",10)||1));add+=(parseFloat(cb.getAttribute("data-price")||"0")||0)*q;});return add;}'
                 . 'function upd(){var sub=wrap.querySelector(".ccpatio-addons-subtotal");var base=sub?(parseFloat(sub.getAttribute("data-base")||"0")||0):0;var add=hubAdd();if(sub){sub.textContent=add>0?("Selected Add-Ons: +$"+add.toFixed(2)+(base>0?(" · Est. Subtotal: $"+(base+add).toFixed(2)):"")):"";}'
                 . 'var optEl=valueEl(".wapf-options-total",/^options total/i);var grandEl=valueEl(".wapf-grand-total",/^grand total/i);if(!optEl&&!grandEl)return;var prodEl=valueEl(".wapf-product-total",/^product total/i);var vb=variationBase();var b=prodEl?num(prodEl.textContent):(vb>0?vb:base);var wopt=readRaw(optEl);if(optEl)writeVal(optEl,wopt+add);if(grandEl)writeVal(grandEl,b+wopt+add);}'
-                . 'function later(){setTimeout(upd,120);setTimeout(upd,400);}wrap.addEventListener("change",upd);if(form!==wrap){form.addEventListener("change",later);form.addEventListener("input",later);}if(window.jQuery){window.jQuery(document.body).on("found_variation reset_data","form.variations_form",later);}upd();later();})();</script>';
+                . 'function later(){setTimeout(upd,120);setTimeout(upd,400);}wrap.addEventListener("change",upd);if(form!==wrap){form.addEventListener("change",later);form.addEventListener("input",later);}if(window.jQuery){window.jQuery(document.body).on("found_variation reset_data","form.variations_form",later);}upd();later();'
+                . 'var mo=null,busy=false,queued=false;function observe(){if(!mo)return;document.querySelectorAll(".wapf-product-totals").forEach(function(t){mo.observe(t,{childList:true,subtree:true,characterData:true});});}'
+                . 'function reapply(){queued=false;if(busy)return;busy=true;if(mo)mo.disconnect();try{upd();}finally{busy=false;observe();}}'
+                . 'if(window.MutationObserver){mo=new MutationObserver(function(){if(busy||queued)return;queued=true;setTimeout(reapply,0);});observe();setTimeout(function(){if(!busy){mo.disconnect();observe();}},800);}})();</script>';
 }
 
 /**
@@ -3864,6 +4100,11 @@ add_filter( 'woocommerce_is_purchasable', 'ccpatio_hub_showroom_is_purchasable',
 add_filter( 'woocommerce_variation_is_purchasable', 'ccpatio_hub_showroom_is_purchasable', 100, 2 );
 add_filter( 'woocommerce_get_price_html', 'ccpatio_hub_showroom_price_html', 100, 2 );
 add_filter( 'woocommerce_add_to_cart_validation', 'ccpatio_hub_showroom_block_add_to_cart', 5, 2 );
+// v1.8.1 (SHOW-OOS): showroom_inquiry PDPs never render "out of stock" — they are custom built to order.
+add_filter( 'woocommerce_product_is_in_stock', 'ccpatio_hub_showroom_force_in_stock', 100, 2 );
+add_filter( 'woocommerce_get_availability', 'ccpatio_hub_showroom_availability', 100, 2 );
+add_filter( 'woocommerce_product_get_stock_status', 'ccpatio_hub_showroom_stock_status', 100, 2 );
+add_filter( 'woocommerce_product_variation_get_stock_status', 'ccpatio_hub_showroom_stock_status', 100, 2 );
 add_action( 'woocommerce_single_product_summary', 'ccpatio_hub_render_showroom_cta', 31 );
 add_action( 'wp_head', 'ccpatio_hub_showroom_hide_atc_css', 97 );
 add_action( 'wp_footer', 'ccpatio_hub_showroom_footer_script', 36 );
@@ -3918,6 +4159,31 @@ function ccpatio_hub_showroom_block_add_to_cart( $passed, $product_id ) {
         return $passed;
 }
 
+function ccpatio_hub_showroom_stock_filters_apply( $product ) {
+        if ( is_admin() && ! wp_doing_ajax() ) {
+                return false;
+        }
+        return 'showroom_inquiry' === ccpatio_hub_product_commerce_mode( $product );
+}
+
+function ccpatio_hub_showroom_force_in_stock( $in_stock, $product ) {
+        return ccpatio_hub_showroom_stock_filters_apply( $product ) ? true : $in_stock;
+}
+
+function ccpatio_hub_showroom_availability( $availability, $product ) {
+        if ( ccpatio_hub_showroom_stock_filters_apply( $product ) ) {
+                return array(
+                        'availability' => '',
+                        'class'        => 'in-stock',
+                );
+        }
+        return $availability;
+}
+
+function ccpatio_hub_showroom_stock_status( $status, $product ) {
+        return ccpatio_hub_showroom_stock_filters_apply( $product ) ? 'instock' : $status;
+}
+
 function ccpatio_hub_showroom_cta_url( $product ) {
         $title = method_exists( $product, 'get_name' ) ? (string) $product->get_name() : '';
         $sku   = method_exists( $product, 'get_sku' ) ? (string) $product->get_sku() : '';
@@ -3950,7 +4216,7 @@ function ccpatio_hub_showroom_hide_atc_css() {
         if ( ! $product || 'showroom_inquiry' !== ccpatio_hub_product_commerce_mode( $product ) ) {
                 return;
         }
-        echo '<style id="ccpatio-hub-showroom-hide-atc">.single-product form.cart .single_add_to_cart_button,.single-product form.cart .quantity,.single-product .woocommerce-variation-add-to-cart,.single-product .elementor-add-to-cart .single_add_to_cart_button{display:none!important;}</style>';
+        echo '<style id="ccpatio-hub-showroom-hide-atc">.single-product form.cart .single_add_to_cart_button,.single-product form.cart .quantity,.single-product .woocommerce-variation-add-to-cart,.single-product .elementor-add-to-cart .single_add_to_cart_button,.single-product .stock.out-of-stock,.single-product p.out-of-stock,.single-product .woocommerce-variation-availability .out-of-stock{display:none!important;}</style>';
 }
 
 /**
@@ -3964,15 +4230,17 @@ function ccpatio_hub_showroom_footer_script() {
         }
         echo '<div class="ccpatio-showroom-footer-cta" hidden data-custom-label="' . esc_attr__( 'Custom Built to Order', 'ccpatio-hub-shipping' ) . '">' . ccpatio_hub_showroom_cta_html( $product ) . '</div>'; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped
         echo '<script>(function(){var holder=document.currentScript&&document.currentScript.previousElementSibling;if(!holder)return;var label=holder.getAttribute("data-custom-label")||"Custom Built to Order";'
-                . 'function swapPrices(){document.querySelectorAll(".product-item__price,.summary .price,.elementor-widget-woocommerce-product-price .price").forEach(function(el){if(el.closest(".ccpatio-showroom-cta"))return;if(el.textContent.trim()!==label)el.textContent=label;});var walker=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT,null);var hits=[];while(walker.nextNode()){if(/starting at\\s*n\\/a/i.test(walker.currentNode.nodeValue||""))hits.push(walker.currentNode);}hits.forEach(function(n){n.nodeValue=label;});}'
+                . 'var OOS_RE=/currently out of stock and unavailable/i;function scrubOos(){document.querySelectorAll(".stock.out-of-stock,p.out-of-stock,.woocommerce-variation-availability .out-of-stock,p.stock").forEach(function(el){if(OOS_RE.test(el.textContent||"")||el.classList.contains("out-of-stock"))el.remove();});var w=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT,null);var oos=[];while(w.nextNode()){if(OOS_RE.test(w.currentNode.nodeValue||""))oos.push(w.currentNode);}oos.forEach(function(n){n.nodeValue="";});}'
+                . 'function swapPrices(){scrubOos();document.querySelectorAll(".product-item__price,.summary .price,.elementor-widget-woocommerce-product-price .price").forEach(function(el){if(el.closest(".ccpatio-showroom-cta"))return;if(el.textContent.trim()!==label)el.textContent=label;});var walker=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT,null);var hits=[];while(walker.nextNode()){if(/starting at\\s*n\\/a/i.test(walker.currentNode.nodeValue||""))hits.push(walker.currentNode);}hits.forEach(function(n){n.nodeValue=label;});}'
                 . 'function mount(){swapPrices();document.querySelectorAll("form.cart .single_add_to_cart_button").forEach(function(b){b.disabled=true;b.setAttribute("aria-disabled","true");});var cta=holder.querySelector(".ccpatio-showroom-cta");if(!cta)return;if(document.querySelectorAll(".ccpatio-showroom-cta").length>1){holder.remove();return;}var anchor=document.querySelector("form.cart")||document.querySelector(".elementor-add-to-cart")||document.querySelector(".product-item__price")||document.querySelector(".product_title");if(anchor&&anchor.parentNode){anchor.parentNode.insertBefore(cta,anchor.nextSibling);holder.remove();}else{holder.hidden=false;}}'
-                . 'if(document.readyState==="loading"){document.addEventListener("DOMContentLoaded",mount);}else{mount();}setTimeout(swapPrices,600);})();</script>';
+                . 'if(document.readyState==="loading"){document.addEventListener("DOMContentLoaded",mount);}else{mount();}setTimeout(swapPrices,600);if(window.jQuery){window.jQuery(document.body).on("found_variation show_variation reset_data","form.variations_form",function(){setTimeout(scrubOos,30);});}})();</script>';
 }
 
 /**
  * v1.8.0 (F34): block Add to Cart on ecommerce PDPs while required WAPF Frame / Fabric / Pillow
  * groups are empty, with a human message naming the missing groups (never an empty alert()).
  * Skipped entirely for showroom_inquiry products.
+ * v1.8.1 (F34-HIDDEN): WAPF hidden inputs / hidden fields never count as a selection.
  */
 function ccpatio_hub_required_swatch_validator_script() {
         $product = ccpatio_hub_current_pdp_product();
@@ -3982,11 +4250,12 @@ function ccpatio_hub_required_swatch_validator_script() {
         echo '<script>(function(){var GROUP_RE=/frame|fabric|pillow|cushion/i;'
                 . 'function labelOf(c){var l=c.querySelector(".wapf-field-label,label,legend");var t=((l&&l.textContent)||c.getAttribute("data-label")||"").replace(/\\*/g,"").replace(/\\s+/g," ").trim();return t;}'
                 . 'function isRequired(c){if(c.querySelector("abbr.required,.wapf-required,[required],[aria-required=\\"true\\"],[data-is-required=\\"1\\"]"))return true;if(c.classList.contains("wapf-required")||c.getAttribute("data-is-required")==="1")return true;var l=c.querySelector(".wapf-field-label");return !!(l&&/\\*\\s*$/.test(l.textContent||""));}'
-                . 'function isFilled(c){if(c.querySelector("input[type=radio]:checked,input[type=checkbox]:checked"))return true;var ok=false;c.querySelectorAll("select,textarea,input[type=text],input[type=number],input[type=hidden]").forEach(function(el){if(String(el.value||"").trim()!=="")ok=true;});return ok;}'
+                . 'function shown(el){return !!(el.offsetWidth||el.offsetHeight||el.getClientRects().length);}'
+                . 'function isFilled(c){if(c.querySelector("input[type=radio]:checked,input[type=checkbox]:checked,input:checked,.wapf-checked"))return true;var ok=false;c.querySelectorAll("select,input").forEach(function(el){if(ok)return;var tag=el.tagName.toLowerCase();var t=String(el.getAttribute("type")||"text").toLowerCase();if(t==="hidden")return;if(String(el.value||"").trim()==="")return;if(tag==="select"){if(shown(el)||el.classList.contains("select2-hidden-accessible"))ok=true;return;}if((t==="text"||t==="number")&&shown(el))ok=true;});return ok;}'
                 . 'function missingGroups(form){var out=[];form.querySelectorAll(".wapf-field-container").forEach(function(c){if(c.offsetParent===null)return;var name=labelOf(c);if(!GROUP_RE.test(name))return;if(!isRequired(c)||isFilled(c))return;if(out.indexOf(name)<0)out.push(name||"Required option");});return out;}'
                 . 'function showMsg(form,missing){var box=form.querySelector(".ccpatio-required-swatch-msg");if(!box){box=document.createElement("div");box.className="ccpatio-required-swatch-msg woocommerce-error";box.setAttribute("role","alert");box.style.margin="10px 0";var btn=form.querySelector(".single_add_to_cart_button");if(btn&&btn.parentNode){btn.parentNode.insertBefore(box,btn);}else{form.appendChild(box);}}box.textContent="Please choose your "+missing.join(", ")+" before adding to cart.";box.scrollIntoView({behavior:"smooth",block:"center"});}'
                 . 'function guard(e,form){if(!form)return;var missing=missingGroups(form);if(!missing.length){var old=form.querySelector(".ccpatio-required-swatch-msg");if(old)old.remove();return;}e.preventDefault();e.stopImmediatePropagation();showMsg(form,missing);}'
-                . 'document.addEventListener("click",function(e){var btn=e.target&&e.target.closest&&e.target.closest(".single_add_to_cart_button");if(!btn)return;guard(e,btn.closest("form.cart"));},true);'
+                . 'document.addEventListener("click",function(e){var btn=e.target&&e.target.closest&&e.target.closest(".single_add_to_cart_button");if(!btn)return;guard(e,btn.form||btn.closest("form")||document.querySelector("form.cart"));},true);'
                 . 'document.addEventListener("submit",function(e){var f=e.target;if(f&&f.matches&&f.matches("form.cart"))guard(e,f);},true);})();</script>';
 }
 
@@ -5144,7 +5413,7 @@ Contributors: ccpatio
 Requires at least: 5.8
 Tested up to: 6.7
 Requires PHP: 7.4
-Stable tag: 1.8.0
+Stable tag: 1.8.1
 License: Proprietary
 
 Bridges WooCommerce checkout shipping to Hub Middleware (https://hub.ccpatio.com/api/shipping/quote),
@@ -5153,11 +5422,13 @@ native Optional Add-Ons dynamic cart pricing, Track A buyer-option contracts (si
 exclusive upfront add-ons, conditional Dekton, interactive fabric color), and APF → canonical Katana
 SKU order-meta guard (_ccpatio_cushion_sku / _ccpatio_frame_sku / _ccpatio_tabletop_sku / _ccpatio_addons_selected_json).
 
-Build: buyer-options-ssot (v1.8.0) — two-mode storefront (ecommerce vs showroom_inquiry "Request a Quote / Design Consultation"); in-place empty-SKU binding + surgical duplicate draft pass; FedEx LTL (50-state TaxJar governed, 25s quote timeout + one retry, "Standard LTL Freight (Estimated)" fallback) + Will Call Factory Phoenix $0 (85043 origin tax + street address); WAPF fabric auto-yield + required swatch validation + Grand total sync; toggleable custom-order terms (ON by default); swatch cover CSS; dynamic selected-size & dimensions subheader under product H1 (ON by default); Elementor <details><summary> Materials/Warranty accordion bridge (clean legacy Care replacement + cloned Elementor +/- icon) + guaranteed Rank Math/Yoast SEO & Care/Warranty meta persistence across both REST v3 and Pull & Sync WAF fallback.
+v1.8.1 (flea fly-through remediation): Hub draftPostIds twins are drafted and their SKUs released as DRAFT-DUP-<id>-<sku> BEFORE bind so the canonical post claims its SKU (WOOSAH-TWIN); overwrite_legacy_media only replaces the gallery with a non-empty Hub gallery and otherwise keeps the existing gallery minus the hero; required swatch validation ignores hidden inputs; showroom_inquiry PDPs never show "out of stock"; WAPF Options / Grand total re-sync after WAPF re-renders.
+
+Build: buyer-options-ssot (v1.8.1) — two-mode storefront (ecommerce vs showroom_inquiry "Request a Quote / Design Consultation"); in-place empty-SKU binding + surgical duplicate draft pass; FedEx LTL (50-state TaxJar governed, 25s quote timeout + one retry, "Standard LTL Freight (Estimated)" fallback) + Will Call Factory Phoenix $0 (85043 origin tax + street address); WAPF fabric auto-yield + required swatch validation + Grand total sync; toggleable custom-order terms (ON by default); swatch cover CSS; dynamic selected-size & dimensions subheader under product H1 (ON by default); Elementor <details><summary> Materials/Warranty accordion bridge (clean legacy Care replacement + cloned Elementor +/- icon) + guaranteed Rank Math/Yoast SEO & Care/Warranty meta persistence across both REST v3 and Pull & Sync WAF fallback.
 
 == Setup ==
-1. Upload and activate this plugin (v1.8.0 / build buyer-options-ssot) on your WooCommerce store.
-2. Confirm Plugins list shows Version 1.8.0 (and CC Patio Build: buyer-options-ssot in the plugin header).
+1. Upload and activate this plugin (v1.8.1 / build buyer-options-ssot) on your WooCommerce store.
+2. Confirm Plugins list shows Version 1.8.1 (and CC Patio Build: buyer-options-ssot in the plugin header).
 3. Activation auto-sets lbs/in/calc_taxes and attaches CC Patio Hub Freight to the US zone when possible.
 4. Authenticated Hub downloads pre-bake Hub URL + shared secret (still editable under WP Admin → WooCommerce → CC Patio Hub Sync AND the shipping method instance settings).
 5. Click "1-Click Auto-Configure Store Settings, Webhooks, Shipping Zone & TaxJar Flags".
@@ -5521,7 +5792,7 @@ export function hubShippingPhpHasV175PullSyncAndElementorPolish(
 }
 
 /**
- * v1.7.6+ (current v1.8.0): PHP escape hardening, paginated Pull & Sync (limit=6, timeout=90),
+ * v1.7.6+ (current v1.8.1): PHP escape hardening, paginated Pull & Sync (limit=6, timeout=90),
  * Hub 502/503/504 exponential retry, Media Library reuse via _ccpatio_source_url,
  * and zero control-byte emission.
  */
@@ -5531,13 +5802,13 @@ export function hubShippingPhpHasV176EscapeAndPaginatedPull(
   const controlByteRe = /[\x00-\x08\x0B\x0C\x0E-\x1F]/;
   return (
     hubShippingPhpHasV175PullSyncAndElementorPolish(php) &&
-    php.includes("Version: 1.8.0") &&
-    php.includes("define( 'CCPATIO_HUB_SHIPPING_VERSION', '1.8.0' )") &&
+    php.includes(`Version: ${HUB_SHIPPING_PLUGIN_VERSION}`) &&
+    php.includes(`define( 'CCPATIO_HUB_SHIPPING_VERSION', '${HUB_SHIPPING_PLUGIN_VERSION}' )`) &&
     php.includes(`echo '<script id="ccpatio-hub-subheader-price-line">' . "\\n";`) &&
     php.includes(`preg_match( '/\\b\\s*at\\s*$/i', $text )`) &&
     php.includes("'timeout' => 90") &&
     php.includes("var limit = 6;") &&
-    php.includes("paginated v1.8.0") &&
+    php.includes(`paginated v${HUB_SHIPPING_PLUGIN_VERSION}`) &&
     php.includes("RETRY_DELAYS_MS = [2000, 4000, 8000]") &&
     php.includes("isRetryablePullFailure") &&
     php.includes("$hub_retry_delays = array( 2, 4, 8 )") &&
@@ -5586,5 +5857,76 @@ export function hubShippingPhpHasV180TwoModeCommerce(php = CCPATIO_HUB_SHIPPING_
     php.includes("ccpatio-required-swatch-msg") &&
     php.includes(".wapf-grand-total") &&
     !php.includes("});}}function sync")
+  );
+}
+
+/** Slice a top-level PHP function from its declaration through its column-0 closing brace. */
+function phpTopLevelFunction(php: string, name: string): string {
+  const start = php.indexOf(`\nfunction ${name}(`);
+  if (start < 0) return "";
+  const end = php.indexOf("\n}", start + 1);
+  return php.slice(start, end > start ? end + 2 : undefined);
+}
+
+/**
+ * v1.8.1 flea fly-through remediation: DRAFT-DUP- SKU release before bind (WOOSAH-TWIN),
+ * non-empty gallery guard on overwrite (OVERWRITE-GALLERY), F34 ignores hidden inputs (F34-HIDDEN),
+ * showroom_inquiry never renders out-of-stock (SHOW-OOS), WAPF totals MutationObserver (F10-RACE).
+ */
+export function hubShippingPhpHasV181FleaRemediation(php = CCPATIO_HUB_SHIPPING_PHP): boolean {
+  const safeSetSku = phpTopLevelFunction(php, "ccpatio_hub_safe_set_sku");
+  const twin = phpTopLevelFunction(php, "ccpatio_hub_draft_and_prefix_twin");
+  const pull = phpTopLevelFunction(php, "ccpatio_hub_pull_sync_ajax");
+  const validator = phpTopLevelFunction(php, "ccpatio_hub_required_swatch_validator_script");
+  const isFilledStart = validator.indexOf("function isFilled(");
+  const isFilled =
+    isFilledStart >= 0 ? validator.slice(isFilledStart, validator.indexOf("function missingGroups(", isFilledStart)) : "";
+  const hideCss = phpTopLevelFunction(php, "ccpatio_hub_showroom_hide_atc_css");
+  const footer = phpTopLevelFunction(php, "ccpatio_hub_showroom_footer_script");
+  const flags = phpTopLevelFunction(php, "ccpatio_hub_apply_commerce_mode_flags");
+  const addons = phpTopLevelFunction(php, "ccpatio_hub_render_storefront_addons");
+  const preBindIdx = pull.indexOf("ccpatio_hub_draft_release_twins_before_bind( $json, $families, $item_warnings )");
+  const familyLoopIdx = pull.indexOf("foreach ( $families as $family )");
+  return (
+    hubShippingPhpHasV180TwoModeCommerce(php) &&
+    // WOOSAH-TWIN
+    safeSetSku.includes("ccpatio_hub_release_sku_for_claim(") &&
+    php.includes("function ccpatio_hub_release_sku_for_claim( $sku, $keep_id, &$warnings )") &&
+    twin.includes("'DRAFT-DUP-' . $pid . '-' . $old_sku") &&
+    twin.includes("get_children()") &&
+    !twin.includes("update_post_meta(") &&
+    preBindIdx > 0 &&
+    preBindIdx < familyLoopIdx &&
+    // OVERWRITE-GALLERY
+    php.includes("ALWAYS overwrite gallery") &&
+    /if \( \$overwrite \) \{[\s\S]{0,200}?if \( ! empty\( \$gallery_ids \) \) \{/.test(pull) &&
+    pull.includes("(int) $existing_gid !== $strip_hero_id") &&
+    // F34-HIDDEN
+    isFilled.length > 0 &&
+    !isFilled.includes("input[type=hidden]") &&
+    isFilled.includes('t==="hidden"') &&
+    isFilled.includes(".wapf-checked") &&
+    validator.includes('btn.form||btn.closest("form")||document.querySelector("form.cart")') &&
+    validator.includes("GROUP_RE=/frame|fabric|pillow|cushion/i") &&
+    validator.includes("e.preventDefault()") &&
+    !validator.includes("alert(") &&
+    // SHOW-OOS
+    php.includes("add_filter( 'woocommerce_product_is_in_stock', 'ccpatio_hub_showroom_force_in_stock'") &&
+    php.includes("add_filter( 'woocommerce_get_availability', 'ccpatio_hub_showroom_availability'") &&
+    hideCss.includes(".single_add_to_cart_button") &&
+    hideCss.includes(".stock.out-of-stock") &&
+    hideCss.includes("p.out-of-stock") &&
+    hideCss.includes(".woocommerce-variation-availability .out-of-stock") &&
+    footer.includes("/currently out of stock and unavailable/i") &&
+    !flags.includes("outofstock") &&
+    !flags.includes("set_status(") &&
+    // F10-RACE
+    addons.includes("new MutationObserver(") &&
+    addons.includes(".wapf-product-totals") &&
+    addons.includes("mo.disconnect()") &&
+    addons.includes("setTimeout(upd,120);setTimeout(upd,400);") &&
+    // DAI-COLLIDE dedicated parent
+    pull.includes("$force_dedicated = ! empty( $family['forceDedicatedParent'] )") &&
+    pull.includes("! $force_dedicated && ! $adopted_id")
   );
 }

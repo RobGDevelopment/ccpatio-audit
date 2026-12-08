@@ -132,7 +132,12 @@ import {
   filterByLaunchPhaseScope,
   isPhase1Launch,
   launchPhaseLabel,
+  pushPhaseScopeFor,
+  storefrontCommerceBadge,
+  LAUNCH_PHASE_SCOPE_LABELS,
+  STOREFRONT_COMMERCE_BADGE_LABELS,
   type LaunchPhaseScope,
+  type StorefrontCommerceBadge,
   DEFAULT_LAUNCH_PHASE_SCOPE,
 } from "@/server/ecommerce/launch-phase";
 import ActionGuideTooltip from "@/components/ui/ActionGuideTooltip";
@@ -334,6 +339,12 @@ function chip(active: boolean) {
       : "border-slate-300 bg-white text-slate-700 hover:border-slate-400"
   }`;
 }
+
+const COMMERCE_BADGE_CLASS: Record<StorefrontCommerceBadge, string> = {
+  buy_online: "border-emerald-500 bg-emerald-100 text-emerald-950",
+  showroom_quote: "border-indigo-400 bg-indigo-50 text-indigo-950",
+  hold_needs_photo: "border-amber-400 bg-amber-50 text-amber-950",
+};
 
 function DarkFinishRow({
   asset,
@@ -1578,6 +1589,18 @@ export default function EcommerceCertificationPortal({
     [listings],
   );
 
+  const commerceBadgeCounts = useMemo(() => {
+    const counts: Record<StorefrontCommerceBadge, number> = {
+      buy_online: 0,
+      showroom_quote: 0,
+      hold_needs_photo: 0,
+    };
+    for (const l of listings) {
+      counts[storefrontCommerceBadge({ launchPhase: l.launchPhase, heroImageUrl: l.imageUrl })] += 1;
+    }
+    return counts;
+  }, [listings]);
+
   const hasActiveProductFilters =
     productTypeFilter !== "all" ||
     readinessFilter !== "none" ||
@@ -2438,7 +2461,22 @@ export default function EcommerceCertificationPortal({
                       : "text-emerald-900 hover:bg-emerald-100"
                   }`}
                 >
-                  Phase 1 Only ({launchPhaseCounts.phase1})
+                  {LAUNCH_PHASE_SCOPE_LABELS.phase1_only} ({launchPhaseCounts.phase1})
+                </button>
+                <button
+                  type="button"
+                  data-testid="launch-phase-scope-phase2"
+                  onClick={() => {
+                    setShowOffWebsiteCatalog(false);
+                    setLaunchPhaseScope("phase2_only");
+                  }}
+                  className={`rounded-md px-3 py-1 text-[10px] font-semibold transition-colors ${
+                    !showOffWebsiteCatalog && launchPhaseScope === "phase2_only"
+                      ? "bg-emerald-700 text-white"
+                      : "text-emerald-900 hover:bg-emerald-100"
+                  }`}
+                >
+                  {LAUNCH_PHASE_SCOPE_LABELS.phase2_only} ({launchPhaseCounts.later})
                 </button>
                 <button
                   type="button"
@@ -2453,7 +2491,7 @@ export default function EcommerceCertificationPortal({
                       : "text-emerald-900 hover:bg-emerald-100"
                   }`}
                 >
-                  All Phases ({launchPhaseCounts.total})
+                  {LAUNCH_PHASE_SCOPE_LABELS.all_phases} ({launchPhaseCounts.total})
                 </button>
                 <button
                   type="button"
@@ -2469,6 +2507,24 @@ export default function EcommerceCertificationPortal({
                   {offWebsiteCount != null ? ` (${offWebsiteCount})` : ""}
                 </button>
               </div>
+              {!showOffWebsiteCatalog ? (
+                <div
+                  className="inline-flex flex-wrap items-center gap-1"
+                  data-testid="storefront-commerce-badge-legend"
+                >
+                  {(Object.keys(STOREFRONT_COMMERCE_BADGE_LABELS) as StorefrontCommerceBadge[]).map(
+                    (key) => (
+                      <span
+                        key={key}
+                        data-testid={`storefront-commerce-badge-count-${key}`}
+                        className={`rounded-full border px-2 py-0.5 text-[9px] font-bold tracking-wide ${COMMERCE_BADGE_CLASS[key]}`}
+                      >
+                        {STOREFRONT_COMMERCE_BADGE_LABELS[key]} · {commerceBadgeCounts[key]}
+                      </span>
+                    ),
+                  )}
+                </div>
+              ) : null}
               <div className="flex-1" />
               <button
                 type="button"
@@ -3114,6 +3170,21 @@ export default function EcommerceCertificationPortal({
                           </td>
                           <td className="px-3 py-2.5">
                             <div className="flex flex-col items-start gap-1.5">
+                              {(() => {
+                                const commerceBadge = storefrontCommerceBadge({
+                                  launchPhase: row.launchPhase,
+                                  heroImageUrl: row.imageUrl,
+                                });
+                                return (
+                                  <span
+                                    data-testid={`storefront-commerce-badge-${row.globalSku}`}
+                                    data-badge={commerceBadge}
+                                    className={`rounded-full border px-2 py-0.5 text-[9px] font-bold tracking-wide ${COMMERCE_BADGE_CLASS[commerceBadge]}`}
+                                  >
+                                    {STOREFRONT_COMMERCE_BADGE_LABELS[commerceBadge]}
+                                  </span>
+                                );
+                              })()}
                               <div className="flex flex-wrap gap-1.5">
                                 <button
                                   type="button"
@@ -3597,7 +3668,7 @@ export default function EcommerceCertificationPortal({
                       : ""}
                     {" · "}
                     {purchasableSkuCount ?? listings.length} purchasable SKUs ·{" "}
-                    plugin v1.8.0
+                    plugin v1.8.1
                   </dd>
                 </div>
               </dl>
@@ -4588,7 +4659,7 @@ export default function EcommerceCertificationPortal({
                 Certified-only gate: only Certified finishes and Mia-approved products are pushed to
                 WooCommerce. Items still in Intake never sync. If the store blocks inbound Hub calls, run{" "}
                 <span className="underline">WP Admin → WooCommerce → CC Patio Hub Sync → Pull &amp; Sync</span>{" "}
-                (ccpatio-hub-shipping.zip v1.8.0).
+                (ccpatio-hub-shipping.zip v1.8.1).
               </p>
               <div className="relative mt-3 max-w-md">
                 <label className="text-[10px] font-semibold uppercase tracking-wide text-slate-700">
@@ -4742,6 +4813,7 @@ export default function EcommerceCertificationPortal({
                         wooConnConfig?.host ||
                         (wooProbe.state === "ok" ? wooProbe.host : null);
                       const env = classifyWooTargetEnvironment(activeHost);
+                      const pushScope = pushPhaseScopeFor(launchPhaseScope);
                       const certified = filterByLaunchPhaseScope(
                         listings
                           .filter((l) => l.miaApproved)
@@ -4749,7 +4821,7 @@ export default function EcommerceCertificationPortal({
                             ...l,
                             launchPhase: l.launchPhase ?? "later",
                           })),
-                        launchPhaseScope,
+                        pushScope,
                       );
                       setPushDestination(env === "Unknown" ? "Staging" : env);
                       setPushTypedConfirmation("");
@@ -4764,7 +4836,7 @@ export default function EcommerceCertificationPortal({
                             .slice(0, 8),
                           activeHost,
                           destinations: [
-                            launchPhaseScope === "phase1_only"
+                            pushScope === "phase1_only"
                               ? "WooCommerce · Mia-approved Phase 1 Launch"
                               : "WooCommerce · Mia-approved certified catalog",
                           ],
@@ -5309,7 +5381,7 @@ export default function EcommerceCertificationPortal({
 
             setStagingBusy("certified_catalog");
             const PULL_SYNC_HINT =
-              "Full-catalog syncs: WP Admin → WooCommerce → CC Patio Hub Sync → Pull & Sync (v1.8.0).";
+              "Full-catalog syncs: WP Admin → WooCommerce → CC Patio Hub Sync → Pull & Sync (v1.8.1).";
             const CHUNK_TIMEOUT_MS = 90_000;
             type StagingPushJson = {
               ok?: boolean;

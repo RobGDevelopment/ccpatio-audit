@@ -91,6 +91,33 @@ export function isLiveEcommerceRow(input: {
   }) || input.globalSku.startsWith("FIN-") || input.globalSku.startsWith("3P-");
 }
 
+/** FIN-JOB-* are internal service / labor codes, never storefront products. */
+export function isInternalServiceSku(globalSku: string): boolean {
+  return globalSku.trim().toUpperCase().startsWith("FIN-JOB-");
+}
+
+/**
+ * Mia's catalog editor: every active storefront listing across Phase 1 and
+ * Phase 2 (showroom / later / sync_to_woo=false). Archived rows never reach here
+ * (roster query filters archived_at); QBO noise, finishes/add-ons, and FIN-JOB-*
+ * stay hidden.
+ */
+export function isStorefrontEditorRow(input: {
+  globalSku: string;
+  productName?: string | null;
+  msrpValue?: number | null;
+  archivedAt?: string | Date | null;
+}): boolean {
+  if (input.archivedAt) return false;
+  if (isInternalServiceSku(input.globalSku)) return false;
+  if (isQboNoiseSku(input)) return false;
+  if (isFinishOrAddonSku(input.globalSku)) return false;
+  return isPhase1StorefrontRow({
+    globalSku: input.globalSku,
+    msrpValue: input.msrpValue ?? null,
+  });
+}
+
 export function readSowPhase(
   attributes: Record<string, unknown> | null | undefined,
 ): number | null {
@@ -405,6 +432,43 @@ export function portalTabBelongsToWorkspace(
 export function viewer3dHref(sku: string): string {
   const clean = sku.trim().toUpperCase();
   return `/viewer/3d/${encodeURIComponent(clean)}`;
+}
+
+export type Model3dUrlKind = "glb" | "usdz";
+
+/**
+ * Pasted 3D / AR model URL. Blank clears (null). Requires http(s); rejects the
+ * swapped extension (.usdz in the GLB field and vice versa). Extensionless CDN
+ * URLs are accepted with a warning.
+ */
+export function normalizeModel3dUrl(
+  raw: string | null | undefined,
+  kind: Model3dUrlKind,
+): { ok: true; value: string | null; warning?: string } | { ok: false; error: string } {
+  const trimmed = String(raw ?? "").trim();
+  if (!trimmed) return { ok: true, value: null };
+  const label = kind === "glb" ? "3D Model (.GLB) URL" : "AR Model (.USDZ) URL";
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return { ok: false, error: `${label} must be a full http(s) URL.` };
+  }
+  if ((parsed.protocol !== "http:" && parsed.protocol !== "https:") || !parsed.hostname) {
+    return { ok: false, error: `${label} must start with http:// or https://.` };
+  }
+  const path = parsed.pathname.toLowerCase();
+  const other: Model3dUrlKind = kind === "glb" ? "usdz" : "glb";
+  if (path.endsWith(`.${other}`)) {
+    return {
+      ok: false,
+      error: `${label} points to a .${other} file — paste it in the ${other === "glb" ? "3D Model (.GLB)" : "AR Model (.USDZ)"} field.`,
+    };
+  }
+  if (!path.endsWith(`.${kind}`)) {
+    return { ok: true, value: trimmed, warning: `${label} has no .${kind} suffix — saved as-is.` };
+  }
+  return { ok: true, value: trimmed };
 }
 
 export type PortalEmptyCta = "clear_filters" | "open_sync";

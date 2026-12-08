@@ -896,9 +896,15 @@ function MasterCatalogAdminInner({
         : phase1Listings,
     [isPartnerLinkSession, phase1Listings],
   );
+  // N / 102 SOW pill stays scoped to Woo-linked rows; Phase 2 showroom rows are editable but not counted.
   const miaCounts = useMemo(
-    () => reconcileMiaApprovedCounts(portalPhase1Listings),
-    [portalPhase1Listings],
+    () =>
+      reconcileMiaApprovedCounts(
+        isPartnerLinkSession
+          ? portalPhase1Listings
+          : portalPhase1Listings.filter((l) => l.syncToWoo),
+      ),
+    [isPartnerLinkSession, portalPhase1Listings],
   );
 
   if (loading) {

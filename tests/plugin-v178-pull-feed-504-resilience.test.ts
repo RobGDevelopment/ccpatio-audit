@@ -1,5 +1,5 @@
 /**
- * Hotfix v1.8.0: woo-pull-feed cold-start 504 resilience + plugin batch=6
+ * Hotfix v1.8.1: woo-pull-feed cold-start 504 resilience + plugin batch=6
  * with automatic 502/503/504/timeout exponential retry.
  */
 import { readFileSync } from "node:fs";
@@ -15,16 +15,16 @@ import {
 const ROOT = process.cwd();
 const read = (rel: string) => readFileSync(join(ROOT, rel), "utf8");
 
-describe("Plugin v1.8.0 metadata + 504 resilience contracts", () => {
-  it("ships Version 1.8.0 with limit=6 and exponential Hub retry", () => {
-    expect(HUB_SHIPPING_PLUGIN_VERSION).toBe("1.8.0");
+describe("Plugin v1.8.1 metadata + 504 resilience contracts", () => {
+  it("ships Version 1.8.1 with limit=6 and exponential Hub retry", () => {
+    expect(HUB_SHIPPING_PLUGIN_VERSION).toBe("1.8.1");
     const php = CCPATIO_HUB_SHIPPING_PHP;
-    expect(php).toContain("Version: 1.8.0");
-    expect(php).toContain("define( 'CCPATIO_HUB_SHIPPING_VERSION', '1.8.0' )");
-    expect(CCPATIO_HUB_SHIPPING_README).toContain("Stable tag: 1.8.0");
+    expect(php).toContain("Version: 1.8.1");
+    expect(php).toContain("define( 'CCPATIO_HUB_SHIPPING_VERSION', '1.8.1' )");
+    expect(CCPATIO_HUB_SHIPPING_README).toContain("Stable tag: 1.8.1");
     expect(php).toContain("var limit = 6;");
     expect(php).not.toContain("var limit = 12;");
-    expect(php).toContain("paginated v1.8.0");
+    expect(php).toContain("paginated v1.8.1");
     expect(php).toContain("RETRY_DELAYS_MS = [2000, 4000, 8000]");
     expect(php).toContain("isRetryablePullFailure");
     expect(php).toContain("Hub pull failed HTTP (502|503|504)");
@@ -33,16 +33,16 @@ describe("Plugin v1.8.0 metadata + 504 resilience contracts", () => {
     expect(hubShippingPhpHasV176EscapeAndPaginatedPull(php)).toBe(true);
   });
 
-  it("console + portal stamp v1.8.0 download CTAs", () => {
+  it("console + portal stamp v1.8.1 download CTAs", () => {
     const consoleUi = read("src/components/shipping/ShippingTaxjarConsole.tsx");
     const portal = read(
       "src/app/embed/admin/master-catalog/ecommerce/EcommerceCertificationPortal.tsx",
     );
     const partner = read("src/app/partner/primeview-handoff/PartnerHandoffClient.tsx");
-    expect(consoleUi).toContain("Download ccpatio-hub-shipping.zip (v1.8.0)");
-    expect(portal).toContain("plugin v1.8.0");
-    expect(portal).toContain("Pull & Sync (v1.8.0)");
-    expect(partner).toContain("ccpatio-hub-shipping.zip (v1.8.0)");
+    expect(consoleUi).toContain("Download ccpatio-hub-shipping.zip (v1.8.1)");
+    expect(portal).toContain("plugin v1.8.1");
+    expect(portal).toContain("Pull & Sync (v1.8.1)");
+    expect(partner).toContain("ccpatio-hub-shipping.zip (v1.8.1)");
   });
 });
 

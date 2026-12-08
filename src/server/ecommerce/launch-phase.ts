@@ -9,10 +9,44 @@
 import { websiteFamilyKeyFor } from "@/server/ecommerce/website-families";
 
 export type LaunchPhase = "phase_1" | "later";
-export type LaunchPhaseScope = "phase1_only" | "all_phases";
+export type LaunchPhaseScope = "phase1_only" | "phase2_only" | "all_phases";
 
 export const DEFAULT_LAUNCH_PHASE: LaunchPhase = "later";
 export const DEFAULT_LAUNCH_PHASE_SCOPE: LaunchPhaseScope = "phase1_only";
+
+export const LAUNCH_PHASE_SCOPE_LABELS: Record<LaunchPhaseScope, string> = {
+  phase1_only: "Phase 1 (E-Commerce Buyable)",
+  phase2_only: "Phase 2 (Showroom / Awaiting 3D)",
+  all_phases: "All Storefront",
+};
+
+/**
+ * Certified Woo push only understands Phase 1 vs all. A Phase 2 view never widens
+ * the push — it falls back to the Phase 1 launch cohort.
+ */
+export function pushPhaseScopeFor(scope: LaunchPhaseScope): "phase1_only" | "all_phases" {
+  return scope === "all_phases" ? "all_phases" : "phase1_only";
+}
+
+export type StorefrontCommerceBadge = "buy_online" | "showroom_quote" | "hold_needs_photo";
+
+export const STOREFRONT_COMMERCE_BADGE_LABELS: Record<StorefrontCommerceBadge, string> = {
+  buy_online: "BUY ONLINE • PHASE 1",
+  showroom_quote: "SHOWROOM QUOTE • AWAITING 3D",
+  hold_needs_photo: "HOLD • NEEDS PHOTO",
+};
+
+/**
+ * Same two-mode rule as the Woo pull feed: Phase 1 + Hub hero photo is buyable;
+ * Phase 1 without a hero is held; every Later listing is a showroom quote.
+ */
+export function storefrontCommerceBadge(input: {
+  launchPhase: unknown;
+  heroImageUrl: string | null | undefined;
+}): StorefrontCommerceBadge {
+  if (!isPhase1Launch(input.launchPhase)) return "showroom_quote";
+  return String(input.heroImageUrl ?? "").trim() ? "buy_online" : "hold_needs_photo";
+}
 
 /** Mia's 23 Initial Launch families (human labels). */
 export const MIA_PHASE1_LAUNCH_FAMILY_LABELS = [
@@ -220,6 +254,7 @@ export function filterByLaunchPhaseScope<
   T extends { launchPhase?: string | null },
 >(rows: T[], scope: LaunchPhaseScope = DEFAULT_LAUNCH_PHASE_SCOPE): T[] {
   if (scope === "all_phases") return rows;
+  if (scope === "phase2_only") return rows.filter((r) => !isPhase1Launch(r.launchPhase));
   return rows.filter((r) => isPhase1Launch(r.launchPhase));
 }
 

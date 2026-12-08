@@ -26,6 +26,11 @@ import { setProductPrimaryImageAction } from "./actions";
 import { proposeFinSkuFromBuildDims } from "@/server/ecommerce/fin-sku-dim-remint-pure";
 import { proposeFinSkuFromProductName } from "@/server/ecommerce/fin-sku-name-remint-pure";
 import { normalizeSizeChildDisplayTitle } from "@/server/ecommerce/title-clean";
+import { normalizeModel3dUrl } from "@/server/ecommerce/two-tab-portal";
+import {
+  STOREFRONT_COMMERCE_BADGE_LABELS,
+  storefrontCommerceBadge,
+} from "@/server/ecommerce/launch-phase";
 import {
   formatSectionalSetBadge,
   type SectionalBundleConfig,
@@ -118,6 +123,7 @@ export type PortalDrawerInitialListing = {
   miaApproved?: boolean;
   assignedAddons?: AssignedAddonEntry[];
   sectionalBundle?: SectionalBundleConfig | null;
+  launchPhase?: string | null;
 };
 
 const MATERIAL_SLOTS = [
@@ -392,6 +398,9 @@ export default function PortalProductDrawer({
   );
   const [naFields, setNaFields] = useState<string[]>(() => initialListing?.hubNaFields ?? []);
   const [uploadBusy, setUploadBusy] = useState<"glb" | "usdz" | null>(null);
+  /** Pasted model URLs; null = untouched (input shows the stored URL, save leaves it alone). */
+  const [glbUrlDraft, setGlbUrlDraft] = useState<string | null>(null);
+  const [usdzUrlDraft, setUsdzUrlDraft] = useState<string | null>(null);
   const uploadAbortRef = useRef<AbortController | null>(null);
   const [stagedPhotoReplace, setStagedPhotoReplace] = useState<{
     initialFile: File | null;
@@ -495,6 +504,8 @@ export default function PortalProductDrawer({
       setDocType("mounting_specs");
       setDetail(null);
       setSlots(null);
+      setGlbUrlDraft(null);
+      setUsdzUrlDraft(null);
       const seedHero = l?.imageUrl ?? l?.model3dPosterUrl ?? null;
       setHeroUrlLocal(seedHero);
       setHeroUrlDraft(seedHero ?? "");
@@ -835,6 +846,14 @@ export default function PortalProductDrawer({
 
   async function handleSave() {
     if (!detail) return;
+    const glbCheck = glbUrlDraft !== null ? normalizeModel3dUrl(glbUrlDraft, "glb") : null;
+    const usdzCheck = usdzUrlDraft !== null ? normalizeModel3dUrl(usdzUrlDraft, "usdz") : null;
+    for (const check of [glbCheck, usdzCheck]) {
+      if (check && !check.ok) {
+        onToast(check.error);
+        return;
+      }
+    }
     setSaving(true);
     const parseBd = (v: string) => { const n = Number(v); return v && Number.isFinite(n) && n > 0 ? n : null; };
     const res = await savePortalProductDetail({
@@ -870,8 +889,16 @@ export default function PortalProductDrawer({
         armHeightIn: fieldIsNa(naFields, "arm_height") ? null : parseBd(bdArmHeight),
         tableHeightIn: fieldIsNa(naFields, "table_height") ? null : parseBd(bdTableHeight),
       },
+      ...(glbCheck?.ok ? { model3dGlbUrl: glbCheck.value } : {}),
+      ...(usdzCheck?.ok ? { model3dUsdzUrl: usdzCheck.value } : {}),
       embedToken,
     });
+    if (res.ok && (glbCheck || usdzCheck)) {
+      setGlbUrlDraft(null);
+      setUsdzUrlDraft(null);
+      const refreshed = await getProduct3dSlots(sku, embedToken);
+      if (refreshed.ok) setSlots(refreshed.slots);
+    }
     if (res.ok) {
       const slotAlias: Record<SlotKey, string> = {
         frame_finish: "frame_finish",
@@ -897,7 +924,14 @@ export default function PortalProductDrawer({
       onToast(res.error);
       return;
     }
-    onToast("Product details saved");
+    const urlWarnings = [glbCheck, usdzCheck]
+      .map((c) => (c?.ok ? c.warning : undefined))
+      .filter(Boolean);
+    onToast(
+      urlWarnings.length > 0
+        ? `Product details saved · ${urlWarnings.join(" ")}`
+        : "Product details saved",
+    );
     onSaved?.();
   }
 
@@ -1118,6 +1152,16 @@ export default function PortalProductDrawer({
         >
           <span className={PILL_INFO} title="SKU">
             SKU {sku}
+          </span>
+          <span className={PILL_INFO} data-testid="portal-drawer-summary-commerce">
+            {
+              STOREFRONT_COMMERCE_BADGE_LABELS[
+                storefrontCommerceBadge({
+                  launchPhase: initialListing?.launchPhase,
+                  heroImageUrl: view?.media.imageUrl ?? initialListing?.imageUrl ?? null,
+                })
+              ]
+            }
           </span>
           <span
             className={dimsBadge === "Ready" ? PILL_READY : PILL_AMBER}
@@ -2449,6 +2493,39 @@ export default function PortalProductDrawer({
                     </button>
                   ) : null}
                 </div>
+              </div>
+
+              <div
+                className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-2"
+                data-testid="portal-drawer-model-url-fields"
+              >
+                <label className="block text-[10px] font-semibold uppercase tracking-wide text-slate-700">
+                  3D Model (.GLB URL)
+                  <input
+                    type="url"
+                    value={glbUrlDraft ?? glbUrl ?? ""}
+                    disabled={uploadBusy !== null}
+                    data-testid="portal-drawer-glb-url-input"
+                    onChange={(e) => setGlbUrlDraft(e.target.value)}
+                    placeholder="https://….glb"
+                    className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5 font-mono text-[11px] text-slate-900"
+                  />
+                </label>
+                <label className="block text-[10px] font-semibold uppercase tracking-wide text-slate-700">
+                  AR Model (.USDZ URL)
+                  <input
+                    type="url"
+                    value={usdzUrlDraft ?? usdzUrl ?? ""}
+                    disabled={uploadBusy !== null}
+                    data-testid="portal-drawer-usdz-url-input"
+                    onChange={(e) => setUsdzUrlDraft(e.target.value)}
+                    placeholder="https://….usdz"
+                    className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5 font-mono text-[11px] text-slate-900"
+                  />
+                </label>
+                <p className="text-[10px] text-slate-600 sm:col-span-2">
+                  Paste a hosted http(s) URL and click Save. Clear the field to remove the model.
+                </p>
               </div>
 
               {/* Explicit Hero (Woo Featured) vs secondary Gallery */}
