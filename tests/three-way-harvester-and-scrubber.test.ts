@@ -370,11 +370,11 @@ describe("Admin-Only Price Edit RBAC Audit & Guard", () => {
   });
 });
 
-describe("Plugin v1.7.8 Dynamic Selected-Size Subheader (#5) + Clean #4 Variable Title + v1.7.2 Lock Regression", () => {
-  it("ships v1.7.8 with dynamic size subheader (ON by default), all v1.7.2 locks intact, and balanced PHP braces", () => {
-    expect(HUB_SHIPPING_PLUGIN_VERSION).toBe("1.7.8");
-    expect(CCPATIO_HUB_SHIPPING_PHP).toContain("Version: 1.7.8");
-    expect(CCPATIO_HUB_SHIPPING_README).toContain("Stable tag: 1.7.8");
+describe("Plugin v1.8.0 Dynamic Selected-Size Subheader (#5) + Clean #4 Variable Title + v1.7.2 Lock Regression", () => {
+  it("ships v1.8.0 with dynamic size subheader (ON by default), all v1.7.2 locks intact, and balanced PHP braces", () => {
+    expect(HUB_SHIPPING_PLUGIN_VERSION).toBe("1.8.0");
+    expect(CCPATIO_HUB_SHIPPING_PHP).toContain("Version: 1.8.0");
+    expect(CCPATIO_HUB_SHIPPING_README).toContain("Stable tag: 1.8.0");
 
     // v1.7.3 #5 Dynamic Selected-Size Subheader contract
     expect(hubShippingPhpHasV173DynamicSizeSubheader(CCPATIO_HUB_SHIPPING_PHP)).toBe(true);
@@ -388,7 +388,7 @@ describe("Plugin v1.7.8 Dynamic Selected-Size Subheader (#5) + Clean #4 Variable
     // All v1.7.2 locks & Track A contracts preserved intact
     expect(hubShippingPhpHasV172CheckoutAndUxSafeguards(CCPATIO_HUB_SHIPPING_PHP)).toBe(true);
     expect(hubShippingPhpHasTrackABuyerOptionsContracts(CCPATIO_HUB_SHIPPING_PHP)).toBe(true);
-    expect(CCPATIO_HUB_SHIPPING_PHP).toContain("'enable_custom_order_terms' => '0'");
+    expect(CCPATIO_HUB_SHIPPING_PHP).toContain("'enable_custom_order_terms' => '1'");
 
     // Valid ZIP artifact
     const zip = buildCcpatioHubShippingZip();

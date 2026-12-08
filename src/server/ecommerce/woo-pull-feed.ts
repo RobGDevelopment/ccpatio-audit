@@ -31,7 +31,7 @@ export const WOO_PULL_FEED_HUB_SSOT_KEYS = [
  */
 export const WOO_ADDONS_EXCLUSIVE_META = true as const;
 
-import { asc, eq, isNull } from "drizzle-orm";
+import { asc, eq, inArray, isNull } from "drizzle-orm";
 import { getDb } from "@/server/db/client";
 import {
   ecommerce_customer_document_products,
@@ -39,6 +39,7 @@ import {
   ecommerce_listings,
   ecommerce_storefront_addons,
   finished_goods_catalog,
+  sku_mappings,
 } from "@/server/db/schema";
 import {
   dedupeGalleryImageUrls,
@@ -142,6 +143,14 @@ export type WooPullFeedFamily = {
   type: "variable" | "simple";
   familyKey: string;
   familyTitle: string;
+  /**
+   * `ecommerce` = phase_1 listing with a Hub hero photo (purchasable).
+   * `showroom_inquiry` = everything else; full SSOT still emitted, plugin gates cart.
+   */
+  commerceMode: CommerceMode;
+  /** Optional binding hints so plugin stamps FIN-* onto existing empty-SKU Woo posts in-place. */
+  legacySlugMatch?: string | null;
+  targetWooPostId?: number | null;
   /** Deterministic parent container SKU (`ANCHOR-PARENT` when variable). */
   parentSku: string;
   /**
@@ -236,6 +245,87 @@ export function resolveFamilyDescription(input: {
   return null;
 }
 
+export type CommerceMode = "ecommerce" | "showroom_inquiry";
+
+/**
+ * Two-mode storefront gate. Only a `phase_1` listing with a Hub hero photo is
+ * purchasable; `later` listings (and `phase_1` without a hero) render as
+ * showroom inquiry until the photo lands.
+ */
+export function resolveCommerceMode(input: {
+  launchPhase: string | null | undefined;
+  heroImageUrl: string | null | undefined;
+}): CommerceMode {
+  const phase = String(input.launchPhase ?? "later").trim();
+  const hero = String(input.heroImageUrl ?? "").trim();
+  if (phase === "phase_1" && hero) return "ecommerce";
+  return "showroom_inquiry";
+}
+
+/** Test/canary SKU — never purchasable unless CCPATIO_ALLOW_CANARY_PUBLISH=1. */
+export const WOO_PULL_FEED_CANARY_SKU = "FIN-TST-CANARY-01" as const;
+
+/** Unlaunched SKUs drafted in Woo only while their Hub hero photo is missing. */
+export const WOO_PULL_FEED_PHOTO_GATED_DRAFT_SKUS = [
+  "FIN-BRV-SWG-72X12",
+  "FIN-WFT-DIN-CHA-18X18",
+] as const;
+
+/**
+ * Duplicate empty-SKU Woo twins (Kindle, Woosah, pillow, dining-bench-w-no-arms)
+ * plus the canary product post. Unique showroom products never belong here.
+ */
+export const WOO_PULL_FEED_DRAFT_POST_IDS: readonly number[] = [
+  28311, 28334, 28296, 28136, 30724,
+];
+
+/**
+ * SKUs the plugin must draft in Woo. These are also excluded from
+ * families / flatSkus so they never become purchasable via the feed.
+ */
+export function resolveWooPullFeedDraftSkus(input: {
+  heroImageUrlBySku: ReadonlyMap<string, string | null>;
+  allowCanaryPublish?: boolean;
+}): string[] {
+  const out: string[] = [];
+  if (!input.allowCanaryPublish) out.push(WOO_PULL_FEED_CANARY_SKU);
+  for (const sku of WOO_PULL_FEED_PHOTO_GATED_DRAFT_SKUS) {
+    const hero = String(input.heroImageUrlBySku.get(sku) ?? "").trim();
+    if (!hero) out.push(sku);
+  }
+  return out;
+}
+
+/** Woo product slug from listing.slug, else the last path segment of product_url. */
+export function resolveLegacySlugMatch(input: {
+  slug: string | null | undefined;
+  productUrl: string | null | undefined;
+}): string | null {
+  const slug = String(input.slug ?? "").trim();
+  if (slug) return slug;
+  const rawUrl = String(input.productUrl ?? "").trim();
+  if (!rawUrl) return null;
+  let path = rawUrl;
+  try {
+    path = new URL(rawUrl, "https://www.ccpatio.com").pathname;
+  } catch {
+    path = rawUrl.split(/[?#]/)[0] ?? "";
+  }
+  const segments = path.split("/").filter(Boolean);
+  const last = segments[segments.length - 1]?.trim();
+  if (!last) return null;
+  try {
+    return decodeURIComponent(last);
+  } catch {
+    return last;
+  }
+}
+
+function parseWooPostId(raw: string | null | undefined): number | null {
+  const n = Number(String(raw ?? "").trim());
+  return Number.isInteger(n) && n > 0 ? n : null;
+}
+
 export type WooPullFeedBundle = {
   generatedAt: string;
   overwrite_legacy_media: boolean;
@@ -273,10 +363,18 @@ export type WooPullFeedBundle = {
   /** Structured Variable/Simple families for PHP Variable importer (P1-3). */
   families: WooPullFeedFamily[];
   standaloneSimpleProducts: ProductSSOT[];
+  /** Woo post IDs the plugin must move to draft (duplicate empty-SKU twins + canary). */
+  draftPostIds: number[];
+  /** SKUs the plugin must draft; never emitted in families / flatSkus. */
+  draftSkus: string[];
   flatSkus: Array<{
     globalSku: string;
     wooSku: string | null;
     storefrontDisplayTitle: string;
+    /** Inherits the owning family's mode so variations never diverge from the parent. */
+    commerceMode: CommerceMode;
+    legacySlugMatch?: string | null;
+    targetWooPostId?: number | null;
     configPill: string | null;
     sizeLabel: string | null;
     facingLabel: string | null;
@@ -378,7 +476,45 @@ type PullFeedSubstrate = {
   documentLinks: Array<typeof ecommerce_customer_document_products.$inferSelect>;
   indexMaps: Awaited<ReturnType<typeof loadCatalogSsotIndexMaps>>;
   storefrontLayoutId: "stacked" | "guided" | "showroom";
+  wooProductIdBySku: Map<string, number>;
+  photoGatedHeroBySku: Map<string, string | null>;
 };
+
+function selectWooProductIdRows() {
+  return getDb()
+    .select({
+      globalSku: sku_mappings.global_sku,
+      wooProductId: sku_mappings.woo_product_id,
+    })
+    .from(sku_mappings);
+}
+
+function indexWooProductIds(
+  rows: Array<{ globalSku: string; wooProductId: string | null }>,
+): Map<string, number> {
+  const out = new Map<string, number>();
+  for (const row of rows) {
+    const id = parseWooPostId(row.wooProductId);
+    if (id != null) out.set(row.globalSku.trim().toUpperCase(), id);
+  }
+  return out;
+}
+
+/** Paginated path decides family membership before page FGC rows load, so fetch these heroes up front. */
+async function loadPhotoGatedHeroBySku(): Promise<Map<string, string | null>> {
+  const rows = await getDb()
+    .select({
+      globalSku: finished_goods_catalog.global_sku,
+      imageUrl: finished_goods_catalog.image_url,
+    })
+    .from(finished_goods_catalog)
+    .where(inArray(finished_goods_catalog.global_sku, [...WOO_PULL_FEED_PHOTO_GATED_DRAFT_SKUS]));
+  const out = new Map<string, string | null>();
+  for (const row of rows) {
+    out.set(row.globalSku.trim().toUpperCase(), normalizeLiveMediaHost(row.imageUrl));
+  }
+  return out;
+}
 
 let pullFeedSubstrateCache: {
   expiresAt: number;
@@ -399,25 +535,35 @@ async function loadPullFeedSubstrate(): Promise<{
     return { data: pullFeedSubstrateCache.data, cacheHit: true };
   }
   const db = getDb();
-  const [listings, addonRows, documentRows, documentLinks, indexMaps, storefrontLayoutId] =
-    await Promise.all([
-      db
-        .select()
-        .from(ecommerce_listings)
-        .where(isNull(ecommerce_listings.archived_at)),
-      db
-        .select()
-        .from(ecommerce_storefront_addons)
-        .orderBy(asc(ecommerce_storefront_addons.sort_order)),
-      db
-        .select()
-        .from(ecommerce_customer_documents)
-        .where(eq(ecommerce_customer_documents.is_published, true))
-        .orderBy(asc(ecommerce_customer_documents.sort_order)),
-      db.select().from(ecommerce_customer_document_products),
-      loadCatalogSsotIndexMaps(),
-      loadStorefrontLayoutPolicy().then((p) => storefrontLayoutMetaValue(p)),
-    ]);
+  const [
+    listings,
+    addonRows,
+    documentRows,
+    documentLinks,
+    indexMaps,
+    storefrontLayoutId,
+    wooProductIdRows,
+    photoGatedHeroBySku,
+  ] = await Promise.all([
+    db
+      .select()
+      .from(ecommerce_listings)
+      .where(isNull(ecommerce_listings.archived_at)),
+    db
+      .select()
+      .from(ecommerce_storefront_addons)
+      .orderBy(asc(ecommerce_storefront_addons.sort_order)),
+    db
+      .select()
+      .from(ecommerce_customer_documents)
+      .where(eq(ecommerce_customer_documents.is_published, true))
+      .orderBy(asc(ecommerce_customer_documents.sort_order)),
+    db.select().from(ecommerce_customer_document_products),
+    loadCatalogSsotIndexMaps(),
+    loadStorefrontLayoutPolicy().then((p) => storefrontLayoutMetaValue(p)),
+    selectWooProductIdRows(),
+    loadPhotoGatedHeroBySku(),
+  ]);
   const data: PullFeedSubstrate = {
     listings,
     addonRows,
@@ -425,6 +571,8 @@ async function loadPullFeedSubstrate(): Promise<{
     documentLinks,
     indexMaps,
     storefrontLayoutId,
+    wooProductIdBySku: indexWooProductIds(wooProductIdRows),
+    photoGatedHeroBySku,
   };
   pullFeedSubstrateCache = {
     expiresAt: now + PULL_FEED_SUBSTRATE_TTL_MS,
@@ -460,6 +608,8 @@ export async function buildWooPullFeedBundle(
     warrantyTermMonths: number | null;
     warrantyCovers: string | null;
   }> = [];
+  let wooProductIdBySku: Map<string, number>;
+  const photoGatedHeroBySku = new Map<string, string | null>();
 
   if (usePageScoped) {
     const substrate = await loadPullFeedSubstrate();
@@ -469,6 +619,10 @@ export async function buildWooPullFeedBundle(
     documentRows = substrate.data.documentRows;
     documentLinks = substrate.data.documentLinks;
     storefrontLayoutId = substrate.data.storefrontLayoutId;
+    wooProductIdBySku = substrate.data.wooProductIdBySku;
+    for (const [sku, hero] of substrate.data.photoGatedHeroBySku) {
+      photoGatedHeroBySku.set(sku, hero);
+    }
     ssotMaps = {
       finishBySku: substrate.data.indexMaps.finishBySku,
       mappingAttrsBySku: substrate.data.indexMaps.mappingAttrsBySku,
@@ -487,6 +641,7 @@ export async function buildWooPullFeedBundle(
       allWarrantyRows,
       bulkMaps,
       layoutId,
+      allWooProductIdRows,
     ] = await Promise.all([
       db
         .select()
@@ -511,6 +666,7 @@ export async function buildWooPullFeedBundle(
         .from(finished_goods_catalog),
       loadCatalogSsotBulkMaps(),
       loadStorefrontLayoutPolicy().then((p) => storefrontLayoutMetaValue(p)),
+      selectWooProductIdRows(),
     ]);
     listings = allListings;
     addonRows = allAddons;
@@ -519,7 +675,21 @@ export async function buildWooPullFeedBundle(
     storefrontLayoutId = layoutId;
     ssotMaps = bulkMaps;
     fgWarrantyRows = allWarrantyRows;
+    wooProductIdBySku = indexWooProductIds(allWooProductIdRows);
+    for (const sku of WOO_PULL_FEED_PHOTO_GATED_DRAFT_SKUS) {
+      photoGatedHeroBySku.set(
+        sku,
+        normalizeLiveMediaHost(bulkMaps.fgcBySku.get(sku)?.image_url ?? null),
+      );
+    }
   }
+
+  const draftSkus = resolveWooPullFeedDraftSkus({
+    heroImageUrlBySku: photoGatedHeroBySku,
+    allowCanaryPublish: process.env.CCPATIO_ALLOW_CANARY_PUBLISH === "1",
+  });
+  const draftSkuSet = new Set(draftSkus);
+  const draftPostIds = [...WOO_PULL_FEED_DRAFT_POST_IDS];
 
   const finishes32: WooPullFeedBundle["finishes32"] = [];
   for (const def of ECOMMERCE_32_FINISHES) {
@@ -651,10 +821,14 @@ export async function buildWooPullFeedBundle(
       })),
   );
 
+  // Every non-archived listing (phase_1 and later) is emitted; commerceMode gates
+  // purchasability, not inclusion. Draft SKUs stay out even with includeUncertified.
   const products: ProductSSOT[] = [];
   for (const row of listings) {
     const globalSku = row.global_sku.trim().toUpperCase();
     if (!globalSku) continue;
+    const wooSkuUpper = row.woo_sku?.trim().toUpperCase() ?? "";
+    if (draftSkuSet.has(globalSku) || (wooSkuUpper && draftSkuSet.has(wooSkuUpper))) continue;
     const ssot = buildProductSSOTFromSources({
       globalSku,
       listing: row,
@@ -664,7 +838,6 @@ export async function buildWooPullFeedBundle(
       mappingAttrs: ssotMaps.mappingAttrsBySku.get(globalSku) ?? {},
       openConflicts: ssotMaps.openConflictsBySku.get(globalSku) ?? 0,
     });
-    if (!includeUncertified && !ssot.miaApproved) continue;
     products.push(ssot);
   }
 
@@ -751,6 +924,7 @@ export async function buildWooPullFeedBundle(
       limit,
       totalFamilies,
       pageFamilies: productFamilies.length,
+      draftSkus: draftSkus.length,
       substrateCacheHit,
       elapsedMs: Date.now() - startedAt,
     });
@@ -804,6 +978,7 @@ export async function buildWooPullFeedBundle(
   };
 
   const bySku = new Map(products.map((p) => [p.globalSku, p]));
+  const commerceModeBySku = new Map<string, CommerceMode>();
 
   const families: WooPullFeedFamily[] = productFamilies.map((card) => {
     // Exclude -PARENT / synthetic grouping shells from variations[] — parentSku stays on family.
@@ -1014,10 +1189,24 @@ export async function buildWooPullFeedBundle(
     const familyGalleryUrls = dedupeGalleryImageUrls(familyGallerySource, {
       excludeHeroUrl: familyHeroImageUrl,
     });
+    const anchorListing = findListing(anchorSku) ?? seedListing;
+    const familyCommerceMode = resolveCommerceMode({
+      launchPhase: anchorListing?.launch_phase,
+      heroImageUrl: familyHeroImageUrl,
+    });
+    for (const ch of card.children) {
+      commerceModeBySku.set(ch.globalSku.trim().toUpperCase(), familyCommerceMode);
+    }
     return {
       type: isVariable ? "variable" : "simple",
       familyKey: card.familyKey,
       familyTitle: card.familyTitle,
+      commerceMode: familyCommerceMode,
+      legacySlugMatch: resolveLegacySlugMatch({
+        slug: anchorListing?.slug,
+        productUrl: anchorListing?.product_url,
+      }),
+      targetWooPostId: wooProductIdBySku.get(anchorSku.toUpperCase()) ?? null,
       parentSku: wooParentContainerSku(anchorSku, isVariable),
       heroImageUrl: familyHeroImageUrl,
       galleryUrls: familyGalleryUrls,
@@ -1102,10 +1291,19 @@ export async function buildWooPullFeedBundle(
     );
     const skuDocs = documentsForSku(p.globalSku);
     const skuSubheader = normalizeOptionalSubheaderText(listing?.subheader_text);
+    const skuKey = p.globalSku.trim().toUpperCase();
     return {
       globalSku: p.globalSku,
       wooSku: p.wooSku,
       storefrontDisplayTitle: p.storefrontDisplayTitle,
+      commerceMode:
+        commerceModeBySku.get(skuKey) ??
+        resolveCommerceMode({ launchPhase: listing?.launch_phase, heroImageUrl }),
+      legacySlugMatch: resolveLegacySlugMatch({
+        slug: listing?.slug,
+        productUrl: listing?.product_url,
+      }),
+      targetWooPostId: wooProductIdBySku.get(skuKey) ?? null,
       configPill: p.configPill,
       sizeLabel: p.sizeLabel,
       facingLabel: p.facingLabel,
@@ -1206,6 +1404,8 @@ export async function buildWooPullFeedBundle(
     productFamilies,
     families,
     standaloneSimpleProducts,
+    draftPostIds,
+    draftSkus,
     flatSkus,
   };
 }

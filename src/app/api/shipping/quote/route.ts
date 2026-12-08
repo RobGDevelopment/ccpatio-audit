@@ -74,6 +74,7 @@ export async function POST(request: Request) {
   const nocache =
     isNoCacheFlag(url.searchParams.get("nocache")) || isNoCacheFlag(bodyNoCache);
 
+  const startedAt = Date.now();
   try {
     const quote = await buildWooCheckoutQuote(parsed.data, {
       resolveAliases: defaultResolveAliases,
@@ -86,6 +87,7 @@ export async function POST(request: Request) {
       headers: {
         "Cache-Control": "no-store",
         "X-CCPatio-Quote-Cache": cacheStatus,
+        "X-CCPatio-Quote-Ms": String(Date.now() - startedAt),
       },
     });
   } catch (error) {
@@ -111,6 +113,7 @@ export async function POST(request: Request) {
       headers: {
         "Cache-Control": "no-store",
         "X-CCPatio-Quote-Cache": "BYPASS",
+        "X-CCPatio-Quote-Ms": String(Date.now() - startedAt),
       },
     });
   }

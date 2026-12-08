@@ -9,7 +9,7 @@ const PHP_PATH = `${PLUGIN_SLUG}/${PLUGIN_SLUG}.php`;
 const README_PATH = `${PLUGIN_SLUG}/README.txt`;
 
 /** Identifiable storefront plugin version — bump whenever checkout rate policy or Track A storefront contracts change. */
-export const HUB_SHIPPING_PLUGIN_VERSION = "1.7.8";
+export const HUB_SHIPPING_PLUGIN_VERSION = "1.8.0";
 /** Build stamp baked into PHP header so staging can prove the new ZIP is installed. */
 export const HUB_SHIPPING_PLUGIN_BUILD = "buyer-options-ssot";
 
@@ -142,7 +142,7 @@ export const CCPATIO_HUB_SHIPPING_PHP = `<?php
 /**
  * Plugin Name: CC Patio Hub Shipping
  * Description: Hub freight quotes (POST /api/shipping/quote) + WooCommerce → CC Patio Hub Sync (1-Click Pull) + local 1-Click Auto-Configure Store + APF canonical SKU guard + native Storefront Add-Ons cart pricing.
- * Version: 1.7.8
+ * Version: 1.8.0
  * Author: CC Patio
  * Requires at least: 5.8
  * Requires PHP: 7.4
@@ -156,7 +156,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 define( 'CCPATIO_HUB_SHIPPING_FILE', __FILE__ );
-define( 'CCPATIO_HUB_SHIPPING_VERSION', '1.7.8' );
+define( 'CCPATIO_HUB_SHIPPING_VERSION', '1.8.0' );
 define( 'CCPATIO_HUB_SHIPPING_BUILD', 'buyer-options-ssot' );
 define( 'CCPATIO_HUB_BAKED_HUB_URL', '${BAKE_HUB_URL}' );
 define( 'CCPATIO_HUB_BAKED_SHARED_SECRET', '${BAKE_SHARED_SECRET}' );
@@ -243,6 +243,11 @@ function ccpatio_hub_ensure_us_shipping_method() {
                 $m->update_option( 'hub_url', isset( $opts['hub_url'] ) ? $opts['hub_url'] : 'https://hub.ccpatio.com' );
                 $m->update_option( 'shared_secret', isset( $opts['shared_secret'] ) ? $opts['shared_secret'] : '' );
                 $m->update_option( 'enabled', 'yes' );
+                // v1.8.0 (F04): upgrade the legacy 12s (or empty) quote timeout to 25s.
+                $cur_timeout = trim( (string) $m->get_option( 'timeout_sec', '' ) );
+                if ( '' === $cur_timeout || '12' === $cur_timeout ) {
+                        $m->update_option( 'timeout_sec', '25' );
+                }
         }
 }
 
@@ -341,7 +346,7 @@ function ccpatio_hub_shipping_init() {
                                 'timeout_sec'             => array(
                                         'title'   => __( 'Timeout (seconds)', 'ccpatio-hub-shipping' ),
                                         'type'    => 'number',
-                                        'default' => '12',
+                                        'default' => '25',
                                 ),
                                 'emergency_fallback_cost' => array(
                                         'title'   => __( 'Emergency fallback cost', 'ccpatio-hub-shipping' ),
@@ -355,13 +360,19 @@ function ccpatio_hub_shipping_init() {
                  * Never leave checkout with zero rates (P0-10).
                  * Estimated LTL Freight $395 + $0 Phoenix Factory Will Call only (v1.7.2 / buyer-options-ssot).
                  * Scottsdale / Solana Beach showroom pickups are intentionally omitted.
+                 * v1.8.0 (F04): when a 5-digit ZIP is known the label reads "Standard LTL Freight (Estimated)"
+                 * and _ccpatio_fallback_reason records why (timeout/http/empty/auth/transport/no_zip/no_items).
                  */
-                private function add_emergency_checkout_rates() {
+                private function add_emergency_checkout_rates( $zip_known = false, $reason = '' ) {
                         $fallback = (float) $this->get_option( 'emergency_fallback_cost', '395.00' );
+                        $label    = $zip_known
+                                ? __( 'Standard LTL Freight (Estimated)', 'ccpatio-hub-shipping' )
+                                : __( 'Estimated LTL Freight — Enter ZIP for Live Rate', 'ccpatio-hub-shipping' );
+                        $reason   = '' !== (string) $reason ? (string) $reason : ( $zip_known ? 'empty' : 'no_zip' );
                         $this->add_rate(
                                 array(
                                         'id'        => $this->get_rate_id( 'emergency_fallback' ),
-                                        'label'     => __( 'Estimated LTL Freight — Enter ZIP for Live Rate', 'ccpatio-hub-shipping' ),
+                                        'label'     => $label,
                                         'cost'      => $fallback,
                                         'taxes'     => '',
                                         'calc_tax'  => 'per_order',
@@ -370,6 +381,7 @@ function ccpatio_hub_shipping_init() {
                                                 '_ccpatio_pallet_count'     => 1,
                                                 '_ccpatio_total_weight_lbs' => 0,
                                                 '_ccpatio_rate_source'      => 'emergency_fallback',
+                                                '_ccpatio_fallback_reason'  => $reason,
                                                 '_ccpatio_plugin_version'   => CCPATIO_HUB_SHIPPING_VERSION,
                                                 '_ccpatio_plugin_build'     => CCPATIO_HUB_SHIPPING_BUILD,
                                         ),
@@ -494,32 +506,51 @@ function ccpatio_hub_shipping_init() {
                         } else {
                                 $hub_url = $this->resolve_hub_url();
                                 $secret  = $this->resolve_shared_secret();
-                                $timeout = max( 2, (int) $this->get_option( 'timeout_sec', 12 ) );
+                                $timeout = max( 2, (int) $this->get_option( 'timeout_sec', 25 ) );
                                 $url     = $hub_url . '/api/shipping/quote';
-
-                                $response = wp_remote_post(
-                                        $url,
-                                        array(
-                                                'timeout' => $timeout,
-                                                'headers' => array(
-                                                        'Content-Type'              => 'application/json',
-                                                        'Accept'                    => 'application/json',
-                                                        'X-CCPatio-Shipping-Secret'  => $secret,
-                                                ),
-                                                'body'    => wp_json_encode( $req ),
-                                        )
+                                $args    = array(
+                                        'timeout' => $timeout,
+                                        'headers' => array(
+                                                'Content-Type'              => 'application/json',
+                                                'Accept'                    => 'application/json',
+                                                'X-CCPatio-Shipping-Secret'  => $secret,
+                                        ),
+                                        'body'    => wp_json_encode( $req ),
                                 );
 
+                                // v1.8.0 (F04): one retry after 1.5s on transport error / timeout / Hub 502-503-504.
+                                $response = null;
+                                $code     = 0;
+                                for ( $attempt = 0; $attempt < 2; $attempt++ ) {
+                                        if ( $attempt > 0 ) {
+                                                usleep( (int) ( 1.5 * 1000000 ) ); // sleep(1.5)
+                                        }
+                                        $response = wp_remote_post( $url, $args );
+                                        if ( is_wp_error( $response ) ) {
+                                                continue;
+                                        }
+                                        $code = (int) wp_remote_retrieve_response_code( $response );
+                                        if ( in_array( $code, array( 502, 503, 504 ), true ) ) {
+                                                continue;
+                                        }
+                                        break;
+                                }
+
                                 if ( is_wp_error( $response ) ) {
-                                        $this->add_emergency_checkout_rates();
+                                        $err_msg = strtolower( (string) $response->get_error_message() );
+                                        $reason  = ( false !== strpos( $err_msg, 'timed out' ) || false !== strpos( $err_msg, 'timeout' ) ) ? 'timeout' : 'transport';
+                                        $this->add_emergency_checkout_rates( true, $reason );
                                         return;
                                 }
 
-                                $code = (int) wp_remote_retrieve_response_code( $response );
                                 $raw  = wp_remote_retrieve_body( $response );
                                 $json = json_decode( $raw, true );
-                                if ( $code < 200 || $code >= 300 || ! is_array( $json ) || ( empty( $json['rates'] ) && empty( $json['ltlBlockedReason'] ) ) ) {
-                                        $this->add_emergency_checkout_rates();
+                                if ( $code < 200 || $code >= 300 ) {
+                                        $this->add_emergency_checkout_rates( true, ( 401 === $code || 403 === $code ) ? 'auth' : ( 504 === $code ? 'timeout' : 'http' ) );
+                                        return;
+                                }
+                                if ( ! is_array( $json ) || ( empty( $json['rates'] ) && empty( $json['ltlBlockedReason'] ) ) ) {
+                                        $this->add_emergency_checkout_rates( true, 'empty' );
                                         return;
                                 }
 
@@ -573,7 +604,7 @@ function ccpatio_hub_shipping_init() {
                                 $added++;
                         }
                         if ( $added < 1 ) {
-                                $this->add_emergency_checkout_rates();
+                                $this->add_emergency_checkout_rates( true, 'empty' );
                         }
                 }
         }
@@ -631,8 +662,8 @@ function ccpatio_hub_sync_defaults() {
                 'shared_secret'                 => $secret,
                 'pull_token'                    => $token,
                 'webhook_secret'                => $webhook_secret,
-                // Lock #3 (v1.7.2): default OFF so PrimeView template checkbox is not duplicated.
-                'enable_custom_order_terms' => '0',
+                // v1.8.0 (F32): default ON — every FIN-* order is custom built-to-order and must acknowledge terms.
+                'enable_custom_order_terms' => '1',
                 // v1.7.3 (#5): Dynamic selected-size & dimensions subheader directly beneath product H1 (default ON).
                 'enable_dynamic_size_subheader' => '1',
         );
@@ -651,6 +682,7 @@ function ccpatio_hub_sync_render_page() {
                 $opts['enable_custom_order_terms']     = ! empty( $_POST['enable_custom_order_terms'] ) ? '1' : '0';
                 $opts['enable_dynamic_size_subheader'] = ! empty( $_POST['enable_dynamic_size_subheader'] ) ? '1' : '0';
                 update_option( 'ccpatio_hub_sync_settings', $opts );
+                update_option( 'ccpatio_allow_canary_publish', ! empty( $_POST['ccpatio_allow_canary_publish'] ) ? '1' : '0' );
                 echo '<div class="notice notice-success"><p>' . esc_html__( 'Settings saved.', 'ccpatio-hub-shipping' ) . '</p></div>';
         }
         ?>
@@ -680,8 +712,17 @@ function ccpatio_hub_sync_render_page() {
                                         <th><label for="enable_custom_order_terms"><?php echo esc_html__( 'Custom-Order Terms Checkout Checkbox', 'ccpatio-hub-shipping' ); ?></label></th>
                                         <td>
                                                 <label>
-                                                        <input name="enable_custom_order_terms" id="enable_custom_order_terms" type="checkbox" value="1" <?php checked( '1', isset( $opts['enable_custom_order_terms'] ) ? (string) $opts['enable_custom_order_terms'] : '0' ); ?> />
-                                                        <?php echo esc_html__( 'Require non-refundable / 6–8 week custom-order acknowledgment at checkout (default OFF — leave OFF if theme checkout template already renders it).', 'ccpatio-hub-shipping' ); ?>
+                                                        <input name="enable_custom_order_terms" id="enable_custom_order_terms" type="checkbox" value="1" <?php checked( '1', isset( $opts['enable_custom_order_terms'] ) ? (string) $opts['enable_custom_order_terms'] : '1' ); ?> />
+                                                        <?php echo esc_html__( 'Require non-refundable / 6–8 week custom-order acknowledgment at checkout (default ON since v1.8.0 — Auto-Configure forces it ON).', 'ccpatio-hub-shipping' ); ?>
+                                                </label>
+                                        </td>
+                                </tr>
+                                <tr>
+                                        <th><label for="ccpatio_allow_canary_publish"><?php echo esc_html__( 'Allow Canary Publish (FIN-TST-CANARY-01)', 'ccpatio-hub-shipping' ); ?></label></th>
+                                        <td>
+                                                <label>
+                                                        <input name="ccpatio_allow_canary_publish" id="ccpatio_allow_canary_publish" type="checkbox" value="1" <?php checked( '1', (string) get_option( 'ccpatio_allow_canary_publish', '0' ) ); ?> />
+                                                        <?php echo esc_html__( 'Keep the FIN-TST-CANARY-01 / #30724 canary published during the Pull & Sync surgical draft pass (default OFF — canary is drafted).', 'ccpatio-hub-shipping' ); ?>
                                                 </label>
                                         </td>
                                 </tr>
@@ -740,7 +781,7 @@ function ccpatio_hub_sync_render_page() {
                 if (btn) {
                         btn.addEventListener('click', function () {
                                 btn.disabled = true;
-                                log.textContent = 'Pulling feed from Hub (paginated v1.7.8)…\\n';
+                                log.textContent = 'Pulling feed from Hub (paginated v1.8.0)…\\n';
                                 var phase = 'finishes';
                                 var offset = 0;
                                 var limit = 6;
@@ -1282,6 +1323,195 @@ function ccpatio_hub_find_variable_parent_by_title( $title ) {
 }
 
 /**
+ * v1.8.0: two-mode storefront — Hub family commerceMode → 'ecommerce' | 'showroom_inquiry'.
+ */
+function ccpatio_hub_resolve_commerce_mode( $family ) {
+        $mode = ( is_array( $family ) && isset( $family['commerceMode'] ) ) ? (string) $family['commerceMode'] : 'ecommerce';
+        $mode = strtolower( trim( $mode ) );
+        return 'showroom_inquiry' === $mode ? 'showroom_inquiry' : 'ecommerce';
+}
+
+/**
+ * v1.8.0: Hub SSOT overwrite — regular_price (ecommerce only) + weight/L/W/H from feed freight/build.
+ * L×W×H = BUILD specs; weight prefers freight so the shipping class stays LTL.
+ */
+function ccpatio_hub_apply_ssot_price_and_dims( $wc_product, $vrow, $write_price ) {
+        if ( ! $wc_product || ! is_array( $vrow ) ) {
+                return;
+        }
+        if ( $write_price && isset( $vrow['regularPrice'] ) && is_numeric( $vrow['regularPrice'] ) ) {
+                $wc_product->set_regular_price( (string) $vrow['regularPrice'] );
+        }
+        $build_dims   = ( ! empty( $vrow['build'] ) && is_array( $vrow['build'] ) ) ? $vrow['build'] : null;
+        $freight_dims = ( ! empty( $vrow['freight'] ) && is_array( $vrow['freight'] ) ) ? $vrow['freight'] : null;
+        if ( $freight_dims && isset( $freight_dims['weightLb'] ) && is_numeric( $freight_dims['weightLb'] ) ) {
+                $wc_product->set_weight( (string) $freight_dims['weightLb'] );
+        } elseif ( $build_dims && isset( $build_dims['netWeightLbs'] ) && is_numeric( $build_dims['netWeightLbs'] ) ) {
+                $wc_product->set_weight( (string) $build_dims['netWeightLbs'] );
+        }
+        if ( $build_dims && isset( $build_dims['overallWidthIn'] ) && is_numeric( $build_dims['overallWidthIn'] ) ) {
+                $wc_product->set_length( (string) $build_dims['overallWidthIn'] );
+        } elseif ( $freight_dims && isset( $freight_dims['lengthIn'] ) && is_numeric( $freight_dims['lengthIn'] ) ) {
+                $wc_product->set_length( (string) $freight_dims['lengthIn'] );
+        }
+        if ( $build_dims && isset( $build_dims['overallDepthIn'] ) && is_numeric( $build_dims['overallDepthIn'] ) ) {
+                $wc_product->set_width( (string) $build_dims['overallDepthIn'] );
+        } elseif ( $freight_dims && isset( $freight_dims['widthIn'] ) && is_numeric( $freight_dims['widthIn'] ) ) {
+                $wc_product->set_width( (string) $freight_dims['widthIn'] );
+        }
+        if ( $build_dims && isset( $build_dims['overallHeightIn'] ) && is_numeric( $build_dims['overallHeightIn'] ) ) {
+                $wc_product->set_height( (string) $build_dims['overallHeightIn'] );
+        } elseif ( $freight_dims && isset( $freight_dims['heightIn'] ) && is_numeric( $freight_dims['heightIn'] ) ) {
+                $wc_product->set_height( (string) $freight_dims['heightIn'] );
+        }
+}
+
+/**
+ * v1.8.0: stock/tax/meta flags per commerce mode. Both modes stay instock (never outofstock);
+ * showroom_inquiry is made non-purchasable by the woocommerce_is_purchasable filter, not by stock.
+ */
+function ccpatio_hub_apply_commerce_mode_flags( $wc_product, $mode ) {
+        if ( ! $wc_product ) {
+                return;
+        }
+        $wc_product->set_manage_stock( false );
+        $wc_product->set_stock_status( 'instock' );
+        if ( 'ecommerce' === $mode ) {
+                $wc_product->set_tax_status( 'taxable' );
+        }
+        $wc_product->update_meta_data( '_ccpatio_commerce_mode', $mode );
+}
+
+/**
+ * v1.8.0: in-place empty-SKU binding. Resolves family targetWooPostId / legacySlugMatch (then an
+ * empty-SKU post with the same title/slug) so the Hub parentSku is stamped onto the existing post
+ * instead of creating a "-2" clone. A post whose SKU belongs to a different family is never bound.
+ */
+function ccpatio_hub_resolve_in_place_bind_target( $family, $parent_sku, $child_skus, &$warnings ) {
+        $cands = array();
+        if ( isset( $family['targetWooPostId'] ) && is_numeric( $family['targetWooPostId'] ) && (int) $family['targetWooPostId'] > 0 ) {
+                $cands[] = (int) $family['targetWooPostId'];
+        }
+        if ( ! empty( $family['legacySlugMatch'] ) && is_string( $family['legacySlugMatch'] ) ) {
+                $legacy_post = get_page_by_path( sanitize_title( $family['legacySlugMatch'] ), OBJECT, 'product' );
+                if ( $legacy_post && ! empty( $legacy_post->ID ) ) {
+                        $cands[] = (int) $legacy_post->ID;
+                }
+        }
+        $title = isset( $family['familyTitle'] ) ? trim( (string) $family['familyTitle'] ) : '';
+        global $wpdb;
+        if ( '' !== $title && $wpdb ) {
+                // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching
+                $empty_ids = $wpdb->get_col(
+                        $wpdb->prepare(
+                                "SELECT p.ID FROM {$wpdb->posts} p
+                                LEFT JOIN {$wpdb->postmeta} pm ON pm.post_id = p.ID AND pm.meta_key = '_sku'
+                                WHERE p.post_type = 'product'
+                                AND p.post_status IN ('publish','draft','private','pending')
+                                AND ( p.post_title = %s OR p.post_name = %s )
+                                AND ( pm.meta_value IS NULL OR pm.meta_value = '' )
+                                ORDER BY FIELD(p.post_status,'publish','private','pending','draft'), p.ID ASC
+                                LIMIT 5",
+                                $title,
+                                sanitize_title( $title )
+                        )
+                );
+                foreach ( (array) $empty_ids as $eid ) {
+                        $cands[] = (int) $eid;
+                }
+        }
+        $allowed = array();
+        foreach ( array_merge( ccpatio_hub_catalog_sku_lookup_candidates( $parent_sku, true ), (array) $child_skus ) as $ok_sku ) {
+                $allowed[ strtoupper( trim( (string) $ok_sku ) ) ] = true;
+        }
+        foreach ( array_unique( $cands ) as $pid ) {
+                $post = get_post( $pid );
+                if ( ! $post || 'product' !== $post->post_type || 'trash' === $post->post_status ) {
+                        continue;
+                }
+                $prod = wc_get_product( $pid );
+                if ( ! $prod ) {
+                        continue;
+                }
+                $cur = strtoupper( trim( (string) $prod->get_sku() ) );
+                if ( '' !== $cur && ! isset( $allowed[ $cur ] ) ) {
+                        $warnings[] = 'in_place_bind skipped #' . $pid . ': SKU ' . $cur . ' belongs to another family';
+                        continue;
+                }
+                return (int) $pid;
+        }
+        return 0;
+}
+
+/**
+ * v1.8.0: surgical draft pass — Hub draftPostIds / draftSkus move duplicates from publish → draft.
+ * Never trashes. Never drafts a post that the current feed families sync (ecommerce or showroom_inquiry).
+ * The FIN-TST-CANARY-01 / #30724 canary is skipped when ccpatio_allow_canary_publish = '1'.
+ */
+function ccpatio_hub_surgical_draft_pass( $json, $protected_ids, &$warnings ) {
+        $drafted = 0;
+        if ( ! is_array( $json ) ) {
+                return 0;
+        }
+        $allow_canary = '1' === (string) get_option( 'ccpatio_allow_canary_publish', '0' );
+        $canary_skus  = array( 'FIN-TST-CANARY-01', 'FIN-TST-CANARY-01-PARENT' );
+        $canary_ids   = array( 30724 );
+        $targets      = array();
+        if ( ! empty( $json['draftPostIds'] ) && is_array( $json['draftPostIds'] ) ) {
+                foreach ( $json['draftPostIds'] as $draft_id ) {
+                        if ( is_numeric( $draft_id ) && (int) $draft_id > 0 ) {
+                                $targets[ (int) $draft_id ] = 'post_id';
+                        }
+                }
+        }
+        if ( ! empty( $json['draftSkus'] ) && is_array( $json['draftSkus'] ) ) {
+                foreach ( $json['draftSkus'] as $draft_sku ) {
+                        $draft_sku = strtoupper( trim( (string) $draft_sku ) );
+                        if ( '' === $draft_sku ) {
+                                continue;
+                        }
+                        if ( $allow_canary && in_array( $draft_sku, $canary_skus, true ) ) {
+                                continue;
+                        }
+                        $sku_pid = ccpatio_hub_resolve_product_id_by_sku( $draft_sku );
+                        if ( $sku_pid > 0 && ! isset( $targets[ $sku_pid ] ) ) {
+                                $targets[ $sku_pid ] = 'sku:' . $draft_sku;
+                        }
+                }
+        }
+        foreach ( $targets as $pid => $via ) {
+                if ( isset( $protected_ids[ $pid ] ) ) {
+                        continue;
+                }
+                $prod = wc_get_product( $pid );
+                if ( ! $prod ) {
+                        continue;
+                }
+                if ( $prod->is_type( 'variation' ) ) {
+                        $pid  = (int) $prod->get_parent_id();
+                        $prod = $pid > 0 ? wc_get_product( $pid ) : null;
+                        if ( ! $prod || isset( $protected_ids[ $pid ] ) ) {
+                                continue;
+                        }
+                }
+                if ( $allow_canary && ( in_array( (int) $pid, $canary_ids, true ) || in_array( strtoupper( (string) $prod->get_sku() ), $canary_skus, true ) ) ) {
+                        continue;
+                }
+                if ( 'publish' !== $prod->get_status() ) {
+                        continue;
+                }
+                try {
+                        $prod->set_status( 'draft' );
+                        $prod->save();
+                        $drafted++;
+                } catch ( \\Throwable $de ) {
+                        $warnings[] = 'draft #' . $pid . ' (' . $via . '): ' . $de->getMessage();
+                }
+        }
+        return $drafted;
+}
+
+/**
  * Trash duplicate Simple products whose _sku matches an active product_variation under a Variable parent.
  * Renames _sku to $sku . '__dup_simple_' . $id first so future set_sku never collides.
  */
@@ -1708,6 +1938,8 @@ function ccpatio_hub_pull_sync_ajax() {
         $next_offset = array_key_exists( 'nextOffset', $json ) ? $json['nextOffset'] : null;
         add_filter( 'big_image_size_threshold', '__return_false', 100 );
         $all_child_skus = array();
+        // v1.8.0: post IDs synced by this batch (ecommerce + showroom_inquiry) — never drafted by the surgical pass.
+        $feed_protected_ids = array();
         // Auto-clean any existing orphan product_variation whose _sku ends with -PARENT.
         $orphan_parent_variations_cleaned += ccpatio_hub_cleanup_orphan_parent_variations();
 
@@ -1740,10 +1972,45 @@ function ccpatio_hub_pull_sync_ajax() {
                         $anchor = sanitize_title( (string) $family['familyTitle'] );
                 }
 
+                $mode = isset( $family['commerceMode'] ) ? (string) $family['commerceMode'] : 'ecommerce';
+                $mode = ccpatio_hub_resolve_commerce_mode( array( 'commerceMode' => $mode ) );
+
+                // v1.8.0: in-place empty-SKU binding (targetWooPostId / legacySlugMatch / empty-SKU title match)
+                // BEFORE any product instantiation so an existing storefront post is never cloned to "-2".
+                $wants_variable = ( isset( $family['type'] ) && 'variable' === $family['type'] ) || count( $child_skus ) > 1;
+                $bind_parent_hint = ! empty( $family['parentSku'] ) ? (string) $family['parentSku'] : $anchor;
+                $bound_id = ccpatio_hub_resolve_in_place_bind_target( $family, $bind_parent_hint, $child_skus, $item_warnings );
+                $bound_simple_id = 0;
+                if ( $bound_id ) {
+                        $bound_prod = wc_get_product( $bound_id );
+                        if ( $bound_prod && $bound_prod->is_type( 'simple' ) && $wants_variable ) {
+                                // Convert the bound post in place (same ID / slug / Elementor data) — never trash + recreate.
+                                wp_set_object_terms( $bound_id, 'variable', 'product_type' );
+                                clean_post_cache( $bound_id );
+                                if ( function_exists( 'wc_delete_product_transients' ) ) {
+                                        wc_delete_product_transients( $bound_id );
+                                }
+                                $bound_prod = wc_get_product( $bound_id );
+                        }
+                        if ( $bound_prod && $bound_prod->is_type( 'variable' ) ) {
+                                $adopted_id = $bound_id;
+                        } elseif ( $bound_prod && $bound_prod->is_type( 'simple' ) ) {
+                                $adopted_id = 0;
+                                $bound_simple_id = $bound_id;
+                        } else {
+                                $adopted_id = 0;
+                                $bound_id = 0;
+                        }
+                } else {
+                        $adopted_id = 0;
+                }
+
                 // Variation-first: adopt Variable parent by child FIN-* SKU OR normalized title/slug
                 // BEFORE any Simple product instantiation — even for single-variant Hub families.
-                $adopted_id = ccpatio_hub_adopt_variable_parent_for_children( $child_skus );
-                if ( ! $adopted_id ) {
+                if ( ! $adopted_id && ! $bound_simple_id ) {
+                        $adopted_id = ccpatio_hub_adopt_variable_parent_for_children( $child_skus );
+                }
+                if ( ! $adopted_id && ! $bound_simple_id ) {
                         foreach ( $child_skus as $csku ) {
                                 list( $vid_probe, $pid_probe ) = ccpatio_hub_find_variation_owned_by_variable( $csku );
                                 if ( $vid_probe && $pid_probe ) {
@@ -1752,7 +2019,7 @@ function ccpatio_hub_pull_sync_ajax() {
                                 }
                         }
                 }
-                if ( ! $adopted_id ) {
+                if ( ! $adopted_id && ! $bound_simple_id ) {
                         $adopted_id = ccpatio_hub_find_variable_parent_by_title( (string) $family['familyTitle'] );
                 }
                 $is_variable = ( isset( $family['type'] ) && 'variable' === $family['type'] )
@@ -1813,7 +2080,10 @@ function ccpatio_hub_pull_sync_ajax() {
                 $matched_via = '';
                 if ( $adopted_id ) {
                         $parent_id = $adopted_id;
-                        $matched_via = 'adopted_variable_children';
+                        $matched_via = ( $bound_id && $bound_id === $adopted_id ) ? 'in_place_bind' : 'adopted_variable_children';
+                } elseif ( $bound_simple_id ) {
+                        $parent_id = $bound_simple_id;
+                        $matched_via = 'in_place_bind';
                 } else {
                         list( $parent_id, $matched_via_sku ) = ccpatio_hub_resolve_product_id_by_sku_candidates( $parent_sku, $is_variable );
                         $matched_via = $matched_via_sku ? ( 'sku:' . $matched_via_sku ) : '';
@@ -1947,10 +2217,12 @@ function ccpatio_hub_pull_sync_ajax() {
                         if ( ! $price_row && ! empty( $variations[0] ) ) {
                                 $price_row = $variations[0];
                         }
-                        if ( $price_row && isset( $price_row['regularPrice'] ) && is_numeric( $price_row['regularPrice'] ) ) {
-                                $product->set_regular_price( (string) $price_row['regularPrice'] );
+                        // v1.8.0: Hub SSOT regular_price (ecommerce) + freight weight / build L×W×H on Simple.
+                        if ( $price_row ) {
+                                ccpatio_hub_apply_ssot_price_and_dims( $product, $price_row, 'ecommerce' === $mode );
                         }
                 }
+                ccpatio_hub_apply_commerce_mode_flags( $product, $mode );
 
                 $attrs = array();
                 $term_attach = array(); // tax_name => term_slugs[]
@@ -2148,6 +2420,11 @@ function ccpatio_hub_pull_sync_ajax() {
                 $product->save();
                 $parent_id = $product->get_id();
                 if ( $parent_id > 0 ) {
+                        $feed_protected_ids[ (int) $parent_id ] = true;
+                        update_post_meta( $parent_id, '_ccpatio_commerce_mode', $mode );
+                        if ( $bound_id && (int) $bound_id === (int) $parent_id ) {
+                                update_post_meta( $parent_id, '_ccpatio_in_place_bound_sku', (string) $product->get_sku() );
+                        }
                         if ( '' !== $clean_materials_care ) {
                                 update_post_meta( $parent_id, '_ccpatio_materials_care', $clean_materials_care );
                         }
@@ -2233,37 +2510,13 @@ function ccpatio_hub_pull_sync_ajax() {
                                 }
                                 $variation->set_parent_id( $parent_id );
                                 ccpatio_hub_safe_set_sku( $variation, $vsku, $item_warnings );
-                                if ( isset( $vrow['regularPrice'] ) && is_numeric( $vrow['regularPrice'] ) ) {
-                                        $variation->set_regular_price( (string) $vrow['regularPrice'] );
-                                }
-                                $variation->set_manage_stock( false );
-                                $variation->set_stock_status( 'instock' );
                                 $variation->set_backorders( 'no' );
                                 // Woo storefront L×W×H = product BUILD specs (e.g. FIN-TAY-BST-19X23-BAR → 19×23×30).
                                 // Weight prefers freight so shipping class stays LTL; Hub /api/shipping/quote still
                                 // rates from catalog_ship_profiles crates — never from these Woo product dims.
-                                $build_dims = ( ! empty( $vrow['build'] ) && is_array( $vrow['build'] ) ) ? $vrow['build'] : null;
-                                $freight_dims = ( ! empty( $vrow['freight'] ) && is_array( $vrow['freight'] ) ) ? $vrow['freight'] : null;
-                                if ( $freight_dims && isset( $freight_dims['weightLb'] ) && is_numeric( $freight_dims['weightLb'] ) ) {
-                                        $variation->set_weight( (string) $freight_dims['weightLb'] );
-                                } elseif ( $build_dims && isset( $build_dims['netWeightLbs'] ) && is_numeric( $build_dims['netWeightLbs'] ) ) {
-                                        $variation->set_weight( (string) $build_dims['netWeightLbs'] );
-                                }
-                                if ( $build_dims && isset( $build_dims['overallWidthIn'] ) && is_numeric( $build_dims['overallWidthIn'] ) ) {
-                                        $variation->set_length( (string) $build_dims['overallWidthIn'] );
-                                } elseif ( $freight_dims && isset( $freight_dims['lengthIn'] ) && is_numeric( $freight_dims['lengthIn'] ) ) {
-                                        $variation->set_length( (string) $freight_dims['lengthIn'] );
-                                }
-                                if ( $build_dims && isset( $build_dims['overallDepthIn'] ) && is_numeric( $build_dims['overallDepthIn'] ) ) {
-                                        $variation->set_width( (string) $build_dims['overallDepthIn'] );
-                                } elseif ( $freight_dims && isset( $freight_dims['widthIn'] ) && is_numeric( $freight_dims['widthIn'] ) ) {
-                                        $variation->set_width( (string) $freight_dims['widthIn'] );
-                                }
-                                if ( $build_dims && isset( $build_dims['overallHeightIn'] ) && is_numeric( $build_dims['overallHeightIn'] ) ) {
-                                        $variation->set_height( (string) $build_dims['overallHeightIn'] );
-                                } elseif ( $freight_dims && isset( $freight_dims['heightIn'] ) && is_numeric( $freight_dims['heightIn'] ) ) {
-                                        $variation->set_height( (string) $freight_dims['heightIn'] );
-                                }
+                                // v1.8.0: ecommerce always overwrites Hub SSOT regular_price on every variation.
+                                ccpatio_hub_apply_ssot_price_and_dims( $variation, $vrow, 'ecommerce' === $mode );
+                                ccpatio_hub_apply_commerce_mode_flags( $variation, $mode );
                                 // Single taxonomy key → term slug only — NEVER dual Select Size + pa_select-size.
                                 // Skip axes that were suppressed (size-only / singleton dropdowns).
                                 $vattrs = array();
@@ -2301,6 +2554,9 @@ function ccpatio_hub_pull_sync_ajax() {
                                         $variation->update_meta_data( '_ccpatio_usdz_url', esc_url_raw( (string) $vrow['usdzUrl'] ) );
                                 }
                                 $variation->save();
+                                if ( $variation->get_id() ) {
+                                        $feed_protected_ids[ (int) $variation->get_id() ] = true;
+                                }
                                 } catch ( \\Throwable $ve ) {
                                         $item_warnings[] = $vsku . ': ' . $ve->getMessage();
                                 }
@@ -2458,6 +2714,8 @@ function ccpatio_hub_pull_sync_ajax() {
         $dup_simple_cleaned += ccpatio_hub_cleanup_duplicate_simple_products( $all_child_skus );
         // Final pass: remove any -PARENT variations that may have been created historically.
         $orphan_parent_variations_cleaned += ccpatio_hub_cleanup_orphan_parent_variations();
+        // v1.8.0: surgical draft pass for Hub-flagged duplicates (draftPostIds / draftSkus) — draft, never trash.
+        $surgical_drafted = ccpatio_hub_surgical_draft_pass( $json, $feed_protected_ids, $item_warnings );
         $finishes = isset( $json['finishes32'] ) && is_array( $json['finishes32'] ) ? count( $json['finishes32'] ) : 0;
         $completed = $offset + count( $families );
         $from = $offset + 1;
@@ -2467,7 +2725,7 @@ function ccpatio_hub_pull_sync_ajax() {
         wp_send_json_success(
                 array(
                         'message'           => sprintf(
-                                'Synced families %d–%d of %d (created %d / updated %d; finishes roster %d; dup_simple_cleaned %d; orphan_parent_variations_cleaned %d; overwrite_legacy_media=%s).',
+                                'Synced families %d–%d of %d (created %d / updated %d; finishes roster %d; dup_simple_cleaned %d; orphan_parent_variations_cleaned %d; surgical_drafted %d; overwrite_legacy_media=%s).',
                                 $from > $to ? $to : $from,
                                 $to,
                                 $total_families,
@@ -2476,8 +2734,10 @@ function ccpatio_hub_pull_sync_ajax() {
                                 $finishes,
                                 $dup_simple_cleaned,
                                 $orphan_parent_variations_cleaned,
+                                $surgical_drafted,
                                 $overwrite ? 'true' : 'false'
                         ),
+                        'surgical_drafted'  => $surgical_drafted,
                         'nextOffset'        => $next_offset,
                         'totalFamilies'     => $total_families,
                         'completedFamilies' => $completed,
@@ -2614,7 +2874,13 @@ function ccpatio_hub_auto_configure_ajax() {
         }
 
         ccpatio_hub_ensure_us_shipping_method();
-        $log[] = 'US zone ccpatio_hub_shipping attached + settings synced.';
+        $log[] = 'US zone ccpatio_hub_shipping attached + settings synced (quote timeout_sec 12/empty → 25).';
+
+        // v1.8.0 (F32): custom-order terms checkbox is forced ON by Auto-Configure.
+        $terms_opts = wp_parse_args( get_option( 'ccpatio_hub_sync_settings', array() ), ccpatio_hub_sync_defaults() );
+        $terms_opts['enable_custom_order_terms'] = '1';
+        update_option( 'ccpatio_hub_sync_settings', $terms_opts );
+        $log[] = 'Custom-order terms checkout checkbox forced ON (enable_custom_order_terms=1).';
 
         // Clear trashed FIN-* SKU collisions (standalone Simple→Variation clearance runs in Pull & Sync / Hub provisioner with SSOT child SKUs).
         $cleared = 0;
@@ -3575,7 +3841,175 @@ function ccpatio_hub_render_storefront_addons() {
         echo '<p class="ccpatio-addons-subtotal" data-base="' . esc_attr( (string) $base_price ) . '" style="margin:8px 0 0;font-size:12px;font-weight:600;"></p>';
         echo '</div>';
         // Keep JS braces inside one single-quoted PHP string (brace-balance test strips quotes).
-        echo '<script>(function(){var wrap=document.currentScript&&document.currentScript.previousElementSibling;if(!wrap)return;function upd(){var sub=wrap.querySelector(".ccpatio-addons-subtotal");if(!sub)return;var base=parseFloat(sub.getAttribute("data-base")||"0")||0;var add=0;wrap.querySelectorAll(".ccpatio-addon-cb").forEach(function(cb){var sku=cb.getAttribute("data-sku");var needs=cb.getAttribute("data-requires-dekton")==="1";if(needs){var sel=wrap.querySelector(".ccpatio-addon-dekton-sel[data-sku=\\""+sku+"\\"]");if(sel){sel.disabled=!cb.checked;sel.required=!!cb.checked;if(!cb.checked)sel.value="";}}if(!cb.checked)return;var mode=cb.getAttribute("data-pricing-mode")||"flat";var qEl=wrap.querySelector(".ccpatio-addon-qty[data-sku=\\""+sku+"\\"]");var q=mode==="per_arm"?1:Math.max(1,Math.min(6,parseInt(qEl&&qEl.value||"1",10)||1));add+=(parseFloat(cb.getAttribute("data-price")||"0")||0)*q;});sub.textContent=add>0?("Selected Add-Ons: +$"+add.toFixed(2)+(base>0?(" · Est. Subtotal: $"+(base+add).toFixed(2)):"")):"";}wrap.addEventListener("change",upd);upd();})();</script>';
+        // v1.8.0 (F10): also syncs WAPF Options total / Grand total = variation/base + WAPF options + Hub add-ons.
+        echo '<script>(function(){var wrap=document.currentScript&&document.currentScript.previousElementSibling;if(!wrap)return;var form=(wrap.closest&&wrap.closest("form"))||document;'
+                . 'function num(t){var n=parseFloat(String(t||"").replace(/,/g,"").replace(/[^0-9.]/g,""));return isNaN(n)?0:n;}'
+                . 'function money(n){return "$"+(Math.round(n*100)/100).toFixed(2);}'
+                . 'function labelEl(re){var hit=null;document.querySelectorAll(".wapf-product-totals *,.wapf-totals *,form.cart *").forEach(function(el){if(hit||el.children.length)return;if(re.test((el.textContent||"").trim()))hit=el;});return hit;}'
+                . 'function valueEl(sel,re){var el=document.querySelector(sel);if(el)return el;var lab=labelEl(re);var row=lab&&lab.parentElement;if(!row)return null;var c=row.querySelectorAll(".amount,.price,bdi,strong,span");for(var i=c.length-1;i>=0;i--){if(c[i]!==lab&&!c[i].contains(lab)&&/[0-9]/.test(c[i].textContent||""))return c[i];}return null;}'
+                . 'function readRaw(el){if(!el)return 0;var t=(el.textContent||"").trim();if(el.getAttribute("data-ccpatio-written")===t)return parseFloat(el.getAttribute("data-ccpatio-raw")||"0")||0;var v=num(t);el.setAttribute("data-ccpatio-raw",String(v));return v;}'
+                . 'function writeVal(el,v){if(!el)return;var t=money(v);el.textContent=t;el.setAttribute("data-ccpatio-written",t);}'
+                . 'function variationBase(){var vp=form.querySelector(".woocommerce-variation-price ins .amount")||form.querySelector(".woocommerce-variation-price .amount");return vp?num(vp.textContent):0;}'
+                . 'function hubAdd(){var add=0;wrap.querySelectorAll(".ccpatio-addon-cb").forEach(function(cb){var sku=cb.getAttribute("data-sku");var needs=cb.getAttribute("data-requires-dekton")==="1";if(needs){var sel=wrap.querySelector(".ccpatio-addon-dekton-sel[data-sku=\\""+sku+"\\"]");if(sel){sel.disabled=!cb.checked;sel.required=!!cb.checked;if(!cb.checked)sel.value="";}}if(!cb.checked)return;var mode=cb.getAttribute("data-pricing-mode")||"flat";var qEl=wrap.querySelector(".ccpatio-addon-qty[data-sku=\\""+sku+"\\"]");var q=mode==="per_arm"?1:Math.max(1,Math.min(6,parseInt(qEl&&qEl.value||"1",10)||1));add+=(parseFloat(cb.getAttribute("data-price")||"0")||0)*q;});return add;}'
+                . 'function upd(){var sub=wrap.querySelector(".ccpatio-addons-subtotal");var base=sub?(parseFloat(sub.getAttribute("data-base")||"0")||0):0;var add=hubAdd();if(sub){sub.textContent=add>0?("Selected Add-Ons: +$"+add.toFixed(2)+(base>0?(" · Est. Subtotal: $"+(base+add).toFixed(2)):"")):"";}'
+                . 'var optEl=valueEl(".wapf-options-total",/^options total/i);var grandEl=valueEl(".wapf-grand-total",/^grand total/i);if(!optEl&&!grandEl)return;var prodEl=valueEl(".wapf-product-total",/^product total/i);var vb=variationBase();var b=prodEl?num(prodEl.textContent):(vb>0?vb:base);var wopt=readRaw(optEl);if(optEl)writeVal(optEl,wopt+add);if(grandEl)writeVal(grandEl,b+wopt+add);}'
+                . 'function later(){setTimeout(upd,120);setTimeout(upd,400);}wrap.addEventListener("change",upd);if(form!==wrap){form.addEventListener("change",later);form.addEventListener("input",later);}if(window.jQuery){window.jQuery(document.body).on("found_variation reset_data","form.variations_form",later);}upd();later();})();</script>';
+}
+
+/**
+ * v1.8.0: two-mode storefront. _ccpatio_commerce_mode = 'showroom_inquiry' keeps the PDP published
+ * and in stock but non-purchasable: "Custom Built to Order" price HTML + Request a Quote CTA.
+ */
+add_filter( 'woocommerce_is_purchasable', 'ccpatio_hub_showroom_is_purchasable', 100, 2 );
+add_filter( 'woocommerce_variation_is_purchasable', 'ccpatio_hub_showroom_is_purchasable', 100, 2 );
+add_filter( 'woocommerce_get_price_html', 'ccpatio_hub_showroom_price_html', 100, 2 );
+add_filter( 'woocommerce_add_to_cart_validation', 'ccpatio_hub_showroom_block_add_to_cart', 5, 2 );
+add_action( 'woocommerce_single_product_summary', 'ccpatio_hub_render_showroom_cta', 31 );
+add_action( 'wp_head', 'ccpatio_hub_showroom_hide_atc_css', 97 );
+add_action( 'wp_footer', 'ccpatio_hub_showroom_footer_script', 36 );
+add_action( 'wp_footer', 'ccpatio_hub_required_swatch_validator_script', 37 );
+add_action( 'wp_footer', 'ccpatio_hub_fin_accordion_sanitizer_script', 38 );
+
+function ccpatio_hub_product_commerce_mode( $product ) {
+        if ( is_numeric( $product ) ) {
+                $product = wc_get_product( (int) $product );
+        }
+        if ( ! is_object( $product ) || ! method_exists( $product, 'get_id' ) ) {
+                return 'ecommerce';
+        }
+        $pid = (int) $product->get_id();
+        if ( method_exists( $product, 'is_type' ) && $product->is_type( 'variation' ) ) {
+                $pid = (int) $product->get_parent_id();
+        }
+        $raw = $pid > 0 ? (string) get_post_meta( $pid, '_ccpatio_commerce_mode', true ) : '';
+        return 'showroom_inquiry' === $raw ? 'showroom_inquiry' : 'ecommerce';
+}
+
+function ccpatio_hub_current_pdp_product() {
+        if ( ! function_exists( 'is_product' ) || ! is_product() ) {
+                return null;
+        }
+        $pid = (int) get_the_ID();
+        $product = $pid ? wc_get_product( $pid ) : null;
+        return $product ? $product : null;
+}
+
+function ccpatio_hub_showroom_is_purchasable( $purchasable, $product ) {
+        if ( 'showroom_inquiry' === ccpatio_hub_product_commerce_mode( $product ) ) {
+                return false;
+        }
+        return $purchasable;
+}
+
+function ccpatio_hub_showroom_price_html( $price_html, $product ) {
+        if ( 'showroom_inquiry' === ccpatio_hub_product_commerce_mode( $product ) ) {
+                return '<span class="ccpatio-showroom-price">' . esc_html__( 'Custom Built to Order', 'ccpatio-hub-shipping' ) . '</span>';
+        }
+        return $price_html;
+}
+
+function ccpatio_hub_showroom_block_add_to_cart( $passed, $product_id ) {
+        if ( $passed && 'showroom_inquiry' === ccpatio_hub_product_commerce_mode( (int) $product_id ) ) {
+                if ( function_exists( 'wc_add_notice' ) ) {
+                        wc_add_notice( __( 'This piece is custom built to order — please Request a Quote / Design Consultation.', 'ccpatio-hub-shipping' ), 'error' );
+                }
+                return false;
+        }
+        return $passed;
+}
+
+function ccpatio_hub_showroom_cta_url( $product ) {
+        $title = method_exists( $product, 'get_name' ) ? (string) $product->get_name() : '';
+        $sku   = method_exists( $product, 'get_sku' ) ? (string) $product->get_sku() : '';
+        return add_query_arg(
+                array(
+                        'product' => rawurlencode( $title ),
+                        'sku'     => rawurlencode( $sku ),
+                ),
+                home_url( '/contact-us/' )
+        );
+}
+
+function ccpatio_hub_showroom_cta_html( $product ) {
+        return '<div class="ccpatio-showroom-cta" style="margin:16px 0;">'
+                . '<a class="button alt ccpatio-showroom-cta-btn" href="' . esc_url( ccpatio_hub_showroom_cta_url( $product ) ) . '">'
+                . esc_html__( 'Request a Quote / Design Consultation', 'ccpatio-hub-shipping' )
+                . '</a></div>';
+}
+
+function ccpatio_hub_render_showroom_cta() {
+        $product = ccpatio_hub_current_pdp_product();
+        if ( ! $product || 'showroom_inquiry' !== ccpatio_hub_product_commerce_mode( $product ) ) {
+                return;
+        }
+        echo ccpatio_hub_showroom_cta_html( $product ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped
+}
+
+function ccpatio_hub_showroom_hide_atc_css() {
+        $product = ccpatio_hub_current_pdp_product();
+        if ( ! $product || 'showroom_inquiry' !== ccpatio_hub_product_commerce_mode( $product ) ) {
+                return;
+        }
+        echo '<style id="ccpatio-hub-showroom-hide-atc">.single-product form.cart .single_add_to_cart_button,.single-product form.cart .quantity,.single-product .woocommerce-variation-add-to-cart,.single-product .elementor-add-to-cart .single_add_to_cart_button{display:none!important;}</style>';
+}
+
+/**
+ * Elementor PDPs may skip woocommerce_single_product_summary — mount the CTA near the ATC area
+ * and swap PrimeView "Starting at N/A" price lines for "Custom Built to Order".
+ */
+function ccpatio_hub_showroom_footer_script() {
+        $product = ccpatio_hub_current_pdp_product();
+        if ( ! $product || 'showroom_inquiry' !== ccpatio_hub_product_commerce_mode( $product ) ) {
+                return;
+        }
+        echo '<div class="ccpatio-showroom-footer-cta" hidden data-custom-label="' . esc_attr__( 'Custom Built to Order', 'ccpatio-hub-shipping' ) . '">' . ccpatio_hub_showroom_cta_html( $product ) . '</div>'; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped
+        echo '<script>(function(){var holder=document.currentScript&&document.currentScript.previousElementSibling;if(!holder)return;var label=holder.getAttribute("data-custom-label")||"Custom Built to Order";'
+                . 'function swapPrices(){document.querySelectorAll(".product-item__price,.summary .price,.elementor-widget-woocommerce-product-price .price").forEach(function(el){if(el.closest(".ccpatio-showroom-cta"))return;if(el.textContent.trim()!==label)el.textContent=label;});var walker=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT,null);var hits=[];while(walker.nextNode()){if(/starting at\\s*n\\/a/i.test(walker.currentNode.nodeValue||""))hits.push(walker.currentNode);}hits.forEach(function(n){n.nodeValue=label;});}'
+                . 'function mount(){swapPrices();document.querySelectorAll("form.cart .single_add_to_cart_button").forEach(function(b){b.disabled=true;b.setAttribute("aria-disabled","true");});var cta=holder.querySelector(".ccpatio-showroom-cta");if(!cta)return;if(document.querySelectorAll(".ccpatio-showroom-cta").length>1){holder.remove();return;}var anchor=document.querySelector("form.cart")||document.querySelector(".elementor-add-to-cart")||document.querySelector(".product-item__price")||document.querySelector(".product_title");if(anchor&&anchor.parentNode){anchor.parentNode.insertBefore(cta,anchor.nextSibling);holder.remove();}else{holder.hidden=false;}}'
+                . 'if(document.readyState==="loading"){document.addEventListener("DOMContentLoaded",mount);}else{mount();}setTimeout(swapPrices,600);})();</script>';
+}
+
+/**
+ * v1.8.0 (F34): block Add to Cart on ecommerce PDPs while required WAPF Frame / Fabric / Pillow
+ * groups are empty, with a human message naming the missing groups (never an empty alert()).
+ * Skipped entirely for showroom_inquiry products.
+ */
+function ccpatio_hub_required_swatch_validator_script() {
+        $product = ccpatio_hub_current_pdp_product();
+        if ( ! $product || 'showroom_inquiry' === ccpatio_hub_product_commerce_mode( $product ) ) {
+                return;
+        }
+        echo '<script>(function(){var GROUP_RE=/frame|fabric|pillow|cushion/i;'
+                . 'function labelOf(c){var l=c.querySelector(".wapf-field-label,label,legend");var t=((l&&l.textContent)||c.getAttribute("data-label")||"").replace(/\\*/g,"").replace(/\\s+/g," ").trim();return t;}'
+                . 'function isRequired(c){if(c.querySelector("abbr.required,.wapf-required,[required],[aria-required=\\"true\\"],[data-is-required=\\"1\\"]"))return true;if(c.classList.contains("wapf-required")||c.getAttribute("data-is-required")==="1")return true;var l=c.querySelector(".wapf-field-label");return !!(l&&/\\*\\s*$/.test(l.textContent||""));}'
+                . 'function isFilled(c){if(c.querySelector("input[type=radio]:checked,input[type=checkbox]:checked"))return true;var ok=false;c.querySelectorAll("select,textarea,input[type=text],input[type=number],input[type=hidden]").forEach(function(el){if(String(el.value||"").trim()!=="")ok=true;});return ok;}'
+                . 'function missingGroups(form){var out=[];form.querySelectorAll(".wapf-field-container").forEach(function(c){if(c.offsetParent===null)return;var name=labelOf(c);if(!GROUP_RE.test(name))return;if(!isRequired(c)||isFilled(c))return;if(out.indexOf(name)<0)out.push(name||"Required option");});return out;}'
+                . 'function showMsg(form,missing){var box=form.querySelector(".ccpatio-required-swatch-msg");if(!box){box=document.createElement("div");box.className="ccpatio-required-swatch-msg woocommerce-error";box.setAttribute("role","alert");box.style.margin="10px 0";var btn=form.querySelector(".single_add_to_cart_button");if(btn&&btn.parentNode){btn.parentNode.insertBefore(box,btn);}else{form.appendChild(box);}}box.textContent="Please choose your "+missing.join(", ")+" before adding to cart.";box.scrollIntoView({behavior:"smooth",block:"center"});}'
+                . 'function guard(e,form){if(!form)return;var missing=missingGroups(form);if(!missing.length){var old=form.querySelector(".ccpatio-required-swatch-msg");if(old)old.remove();return;}e.preventDefault();e.stopImmediatePropagation();showMsg(form,missing);}'
+                . 'document.addEventListener("click",function(e){var btn=e.target&&e.target.closest&&e.target.closest(".single_add_to_cart_button");if(!btn)return;guard(e,btn.closest("form.cart"));},true);'
+                . 'document.addEventListener("submit",function(e){var f=e.target;if(f&&f.matches&&f.matches("form.cart"))guard(e,f);},true);})();</script>';
+}
+
+/**
+ * v1.8.0 (F08/F09): FIN-* PDP accordion sanitizer — Product Details / Powder-Coated Frames bodies say
+ * marine-grade powder-coated aluminum (never "steel or aluminum") and a 5-Year frame warranty
+ * (never 10-year). Dekton / tabletop surface warranty text (e.g. 25-year) is preserved.
+ */
+function ccpatio_hub_fin_accordion_sanitizer_script() {
+        $product = ccpatio_hub_current_pdp_product();
+        if ( ! $product ) {
+                return;
+        }
+        $sku = strtoupper( (string) $product->get_sku() );
+        if ( 0 !== strpos( $sku, 'FIN-' ) ) {
+                return;
+        }
+        echo '<script>(function(){var ALU="marine-grade powder-coated aluminum";var SECTION_RE=/product details|powder[- ]?coated frames?|frame/i;var DEKTON_RE=/dekton|tabletop|table top|countertop|surface/i;'
+                . 'var STEEL_RE=/\\bsteel\\s*(?:or|\\/|\\||&|and)\\s*aluminum\\b/gi;var ALU_STEEL_RE=/\\baluminum\\s*(?:or|\\/|\\||&|and)\\s*steel\\b/gi;var TEN_RE=/\\b(?:10|ten)[- ]?year\\b/gi;'
+                . 'function bodies(){var out=[];document.querySelectorAll("details").forEach(function(d){var s=d.querySelector("summary");if(s&&SECTION_RE.test(s.textContent||""))out.push(d);});document.querySelectorAll(".e-n-accordion-item,.elementor-accordion-item,.elementor-toggle-item,.woocommerce-Tabs-panel--description").forEach(function(it){var h=it.querySelector(".e-n-accordion-item-title,.elementor-tab-title,summary,h2,h3,h4");if(it.classList.contains("woocommerce-Tabs-panel--description")||(h&&SECTION_RE.test(h.textContent||"")))out.push(it);});return out;}'
+                . 'function block(n){var el=n.parentNode;while(el&&el.nodeType===1&&!/^(P|LI|TD|DIV|DD|SPAN)$/.test(el.tagName))el=el.parentNode;return el||n.parentNode;}'
+                . 'function scrub(root){var w=document.createTreeWalker(root,NodeFilter.SHOW_TEXT,null);var nodes=[];while(w.nextNode())nodes.push(w.currentNode);nodes.forEach(function(n){var v=n.nodeValue||"";var nv=v.replace(STEEL_RE,ALU).replace(ALU_STEEL_RE,ALU);if(TEN_RE.test(nv)){TEN_RE.lastIndex=0;var ctx=(block(n)&&block(n).textContent)||nv;if(!DEKTON_RE.test(ctx))nv=nv.replace(TEN_RE,"5-Year");}TEN_RE.lastIndex=0;if(nv!==v)n.nodeValue=nv;});}'
+                . 'function run(){bodies().forEach(scrub);}if(document.readyState==="loading"){document.addEventListener("DOMContentLoaded",run);}else{run();}setTimeout(run,800);})();</script>';
 }
 
 function ccpatio_hub_add_cart_item_addons( $cart_item_data, $product_id, $variation_id ) {
@@ -3918,7 +4352,7 @@ function ccpatio_hub_conditional_dekton_storefront_ui() {
         $base_required = ccpatio_hub_product_dekton_required( $product_id ) ? '1' : '0';
         echo '<div class="ccpatio-conditional-dekton" data-base-required="' . esc_attr( $base_required ) . '" style="display:none;" aria-hidden="true"></div>';
         // Hide theme/ACF Dekton accordion when base not required (Daybed). Addon Dekton selects stay in Hub add-ons UI.
-        echo '<script>(function(){var marker=document.currentScript&&document.currentScript.previousElementSibling;if(!marker)return;var base=marker.getAttribute("data-base-required")==="1";function isHubAddonUi(el){return !!(el&&el.closest&&(el.closest(".ccpatio-storefront-addons")||el.closest(".ccpatio-addon-dekton")||el.closest(".ccpatio-conditional-dekton")));}function dektonRoots(){var roots=[];document.querySelectorAll("label,legend,h2,h3,h4,p,span,strong,div").forEach(function(el){if(isHubAddonUi(el))return;var t=(el.childNodes&&el.childNodes.length===1?(el.textContent||""):(el.childNodes[0]&&el.childNodes[0].textContent)||(el.textContent||"")).trim();if(!/^dekton\\b/i.test(t)&&!/\\bdekton\\s*\\*/i.test(t))return;var root=el.closest(".elementor-widget,.elementor-element,.acf-field,.form-row,fieldset,li,.swatch-wrapper,.variable-items-wrapper,.jet-woo,.woodmart-scroll")||el.parentElement||el;if(root&&!isHubAddonUi(root)&&roots.indexOf(root)<0)roots.push(root);});return roots;}function setThemeDektonRequired(on){document.querySelectorAll("input,select,textarea").forEach(function(el){if(isHubAddonUi(el))return;var n=((el.getAttribute("name")||"")+" "+(el.getAttribute("id")||"")+" "+(el.getAttribute("aria-label")||"")).toLowerCase();var near=(el.closest("label,fieldset,div,li")&&(el.closest("label,fieldset,div,li").textContent||"")||"").toLowerCase();if(n.indexOf("dekton")<0&&near.indexOf("dekton")<0)return;if(on){el.setAttribute("required","required");el.setAttribute("aria-required","true");}else{el.removeAttribute("required");el.removeAttribute("aria-required");el.required=false;}});}}function sync(){dektonRoots().forEach(function(el){el.style.display=base?"":"none";});setThemeDektonRequired(base);}sync();})();</script>';
+        echo '<script>(function(){var marker=document.currentScript&&document.currentScript.previousElementSibling;if(!marker)return;var base=marker.getAttribute("data-base-required")==="1";function isHubAddonUi(el){return !!(el&&el.closest&&(el.closest(".ccpatio-storefront-addons")||el.closest(".ccpatio-addon-dekton")||el.closest(".ccpatio-conditional-dekton")));}function dektonRoots(){var roots=[];document.querySelectorAll("label,legend,h2,h3,h4,p,span,strong,div").forEach(function(el){if(isHubAddonUi(el))return;var t=(el.childNodes&&el.childNodes.length===1?(el.textContent||""):(el.childNodes[0]&&el.childNodes[0].textContent)||(el.textContent||"")).trim();if(!/^dekton\\b/i.test(t)&&!/\\bdekton\\s*\\*/i.test(t))return;var root=el.closest(".elementor-widget,.elementor-element,.acf-field,.form-row,fieldset,li,.swatch-wrapper,.variable-items-wrapper,.jet-woo,.woodmart-scroll")||el.parentElement||el;if(root&&!isHubAddonUi(root)&&roots.indexOf(root)<0)roots.push(root);});return roots;}function setThemeDektonRequired(on){document.querySelectorAll("input,select,textarea").forEach(function(el){if(isHubAddonUi(el))return;var n=((el.getAttribute("name")||"")+" "+(el.getAttribute("id")||"")+" "+(el.getAttribute("aria-label")||"")).toLowerCase();var near=(el.closest("label,fieldset,div,li")&&(el.closest("label,fieldset,div,li").textContent||"")||"").toLowerCase();if(n.indexOf("dekton")<0&&near.indexOf("dekton")<0)return;if(on){el.setAttribute("required","required");el.setAttribute("aria-required","true");}else{el.removeAttribute("required");el.removeAttribute("aria-required");el.required=false;}});}function sync(){dektonRoots().forEach(function(el){el.style.display=base?"":"none";});setThemeDektonRequired(base);}sync();})();</script>';
 }
 
 /**
@@ -4656,7 +5090,7 @@ function ccpatio_hub_willcall_shipping_method_full_label( $label, $method ) {
  */
 function ccpatio_hub_custom_order_terms_enabled() {
         $opts    = wp_parse_args( get_option( 'ccpatio_hub_sync_settings', array() ), ccpatio_hub_sync_defaults() );
-        $raw     = isset( $opts['enable_custom_order_terms'] ) ? $opts['enable_custom_order_terms'] : '0';
+        $raw     = isset( $opts['enable_custom_order_terms'] ) ? $opts['enable_custom_order_terms'] : '1';
         $enabled = ( '1' === (string) $raw || true === $raw || 1 === $raw );
         if ( function_exists( 'apply_filters' ) ) {
                 $enabled = (bool) apply_filters( 'ccpatio_enable_custom_order_terms', $enabled );
@@ -4710,7 +5144,7 @@ Contributors: ccpatio
 Requires at least: 5.8
 Tested up to: 6.7
 Requires PHP: 7.4
-Stable tag: 1.7.8
+Stable tag: 1.8.0
 License: Proprietary
 
 Bridges WooCommerce checkout shipping to Hub Middleware (https://hub.ccpatio.com/api/shipping/quote),
@@ -4719,11 +5153,11 @@ native Optional Add-Ons dynamic cart pricing, Track A buyer-option contracts (si
 exclusive upfront add-ons, conditional Dekton, interactive fabric color), and APF → canonical Katana
 SKU order-meta guard (_ccpatio_cushion_sku / _ccpatio_frame_sku / _ccpatio_tabletop_sku / _ccpatio_addons_selected_json).
 
-Build: buyer-options-ssot (v1.7.8) — FedEx LTL (50-state TaxJar governed) + Will Call Factory Phoenix $0 (85043 origin tax + street address); WAPF fabric auto-yield; toggleable custom-order terms (OFF by default); swatch cover CSS; dynamic selected-size & dimensions subheader under product H1 (ON by default); Elementor <details><summary> Materials/Warranty accordion bridge (clean legacy Care replacement + cloned Elementor +/- icon) + guaranteed Rank Math/Yoast SEO & Care/Warranty meta persistence across both REST v3 and Pull & Sync WAF fallback.
+Build: buyer-options-ssot (v1.8.0) — two-mode storefront (ecommerce vs showroom_inquiry "Request a Quote / Design Consultation"); in-place empty-SKU binding + surgical duplicate draft pass; FedEx LTL (50-state TaxJar governed, 25s quote timeout + one retry, "Standard LTL Freight (Estimated)" fallback) + Will Call Factory Phoenix $0 (85043 origin tax + street address); WAPF fabric auto-yield + required swatch validation + Grand total sync; toggleable custom-order terms (ON by default); swatch cover CSS; dynamic selected-size & dimensions subheader under product H1 (ON by default); Elementor <details><summary> Materials/Warranty accordion bridge (clean legacy Care replacement + cloned Elementor +/- icon) + guaranteed Rank Math/Yoast SEO & Care/Warranty meta persistence across both REST v3 and Pull & Sync WAF fallback.
 
 == Setup ==
-1. Upload and activate this plugin (v1.7.8 / build buyer-options-ssot) on your WooCommerce store.
-2. Confirm Plugins list shows Version 1.7.8 (and CC Patio Build: buyer-options-ssot in the plugin header).
+1. Upload and activate this plugin (v1.8.0 / build buyer-options-ssot) on your WooCommerce store.
+2. Confirm Plugins list shows Version 1.8.0 (and CC Patio Build: buyer-options-ssot in the plugin header).
 3. Activation auto-sets lbs/in/calc_taxes and attaches CC Patio Hub Freight to the US zone when possible.
 4. Authenticated Hub downloads pre-bake Hub URL + shared secret (still editable under WP Admin → WooCommerce → CC Patio Hub Sync AND the shipping method instance settings).
 5. Click "1-Click Auto-Configure Store Settings, Webhooks, Shipping Zone & TaxJar Flags".
@@ -4993,7 +5427,7 @@ export function hubShippingPhpHasTrackABuyerOptionsContracts(
  *  - Phoenix Will Call (85043) origin-tax override
  *  - Duplicate Hub Fabric * auto-yield when `_wapf_fieldgroup` already has fabric fields
  *  - Will Call $0.00 + 2628 E Adams St, Phoenix, AZ 85043 checkout label
- *  - Toggleable custom-order terms checkbox defaulted OFF ('0')
+ *  - Toggleable custom-order terms checkbox (default ON '1' since v1.8.0 / F32)
  *  - Scoped `.wapf-swatch img { object-fit: cover; width: 100%; height: 100%; }` CSS fallback
  */
 export function hubShippingPhpHasV172CheckoutAndUxSafeguards(
@@ -5008,7 +5442,7 @@ export function hubShippingPhpHasV172CheckoutAndUxSafeguards(
     php.includes("ccpatio_force_hub_fabric_ui") &&
     php.includes("woocommerce_cart_shipping_method_full_label") &&
     php.includes("2628 E Adams St, Phoenix, AZ 85043") &&
-    php.includes("'enable_custom_order_terms' => '0'") &&
+    php.includes("'enable_custom_order_terms' => '1'") &&
     php.includes("woocommerce_review_order_before_submit") &&
     php.includes("woocommerce_checkout_process") &&
     php.includes(".wapf-swatch img { object-fit: cover; width: 100%; height: 100%; }")
@@ -5087,7 +5521,7 @@ export function hubShippingPhpHasV175PullSyncAndElementorPolish(
 }
 
 /**
- * v1.7.8: PHP escape hardening, paginated Pull & Sync (limit=6, timeout=90),
+ * v1.7.6+ (current v1.8.0): PHP escape hardening, paginated Pull & Sync (limit=6, timeout=90),
  * Hub 502/503/504 exponential retry, Media Library reuse via _ccpatio_source_url,
  * and zero control-byte emission.
  */
@@ -5097,13 +5531,13 @@ export function hubShippingPhpHasV176EscapeAndPaginatedPull(
   const controlByteRe = /[\x00-\x08\x0B\x0C\x0E-\x1F]/;
   return (
     hubShippingPhpHasV175PullSyncAndElementorPolish(php) &&
-    php.includes("Version: 1.7.8") &&
-    php.includes("define( 'CCPATIO_HUB_SHIPPING_VERSION', '1.7.8' )") &&
+    php.includes("Version: 1.8.0") &&
+    php.includes("define( 'CCPATIO_HUB_SHIPPING_VERSION', '1.8.0' )") &&
     php.includes(`echo '<script id="ccpatio-hub-subheader-price-line">' . "\\n";`) &&
     php.includes(`preg_match( '/\\b\\s*at\\s*$/i', $text )`) &&
     php.includes("'timeout' => 90") &&
     php.includes("var limit = 6;") &&
-    php.includes("paginated v1.7.8") &&
+    php.includes("paginated v1.8.0") &&
     php.includes("RETRY_DELAYS_MS = [2000, 4000, 8000]") &&
     php.includes("isRetryablePullFailure") &&
     php.includes("$hub_retry_delays = array( 2, 4, 8 )") &&
@@ -5115,5 +5549,42 @@ export function hubShippingPhpHasV176EscapeAndPaginatedPull(
     php.includes(" families...") &&
     !/wp_set_object_terms\s*\([^;]*product_cat/.test(php) &&
     !controlByteRe.test(php)
+  );
+}
+
+/**
+ * v1.8.0: two-mode commerce (ecommerce vs showroom_inquiry), in-place empty-SKU bind,
+ * surgical draft pass, F04 quote resilience, F10 WAPF totals, F08/F09 accordion sanitizer,
+ * F16 Dekton script parse fix, F32 custom-order terms ON, F34 required swatch validation.
+ */
+export function hubShippingPhpHasV180TwoModeCommerce(php = CCPATIO_HUB_SHIPPING_PHP): boolean {
+  return (
+    hubShippingPhpHasV176EscapeAndPaginatedPull(php) &&
+    php.includes("_ccpatio_commerce_mode") &&
+    php.includes("showroom_inquiry") &&
+    php.includes("add_filter( 'woocommerce_is_purchasable', 'ccpatio_hub_showroom_is_purchasable'") &&
+    php.includes("add_filter( 'woocommerce_variation_is_purchasable', 'ccpatio_hub_showroom_is_purchasable'") &&
+    php.includes("add_filter( 'woocommerce_get_price_html', 'ccpatio_hub_showroom_price_html'") &&
+    php.includes("Custom Built to Order") &&
+    php.includes("Request a Quote / Design Consultation") &&
+    php.includes("home_url( '/contact-us/' )") &&
+    php.includes("ccpatio_hub_resolve_in_place_bind_target") &&
+    php.includes("$family['targetWooPostId']") &&
+    php.includes("$family['legacySlugMatch']") &&
+    php.includes("ccpatio_hub_surgical_draft_pass") &&
+    php.includes("$json['draftPostIds']") &&
+    php.includes("$json['draftSkus']") &&
+    php.includes("ccpatio_allow_canary_publish") &&
+    php.includes("FIN-TST-CANARY-01") &&
+    php.includes("'default' => '25'") &&
+    php.includes("get_option( 'timeout_sec', 25 )") &&
+    php.includes("usleep( (int) ( 1.5 * 1000000 ) )") &&
+    php.includes("Standard LTL Freight (Estimated)") &&
+    php.includes("_ccpatio_fallback_reason") &&
+    php.includes("'enable_custom_order_terms' => '1'") &&
+    php.includes("marine-grade powder-coated aluminum") &&
+    php.includes("ccpatio-required-swatch-msg") &&
+    php.includes(".wapf-grand-total") &&
+    !php.includes("});}}function sync")
   );
 }

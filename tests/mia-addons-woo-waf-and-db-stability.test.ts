@@ -313,9 +313,9 @@ describe("Strike E WS3 — Outbound _ccpatio_addons_json, WAF 403 retry & v1.4.0
     }
   });
 
-  it("ccpatio-hub-shipping.zip v1.7.8 has balanced PHP braces, idempotent cart pricing, and UI labels", () => {
-    expect(CCPATIO_HUB_SHIPPING_PHP).toContain("Version: 1.7.8");
-    expect(CCPATIO_HUB_SHIPPING_README).toContain("Stable tag: 1.7.8");
+  it("ccpatio-hub-shipping.zip v1.8.0 has balanced PHP braces, idempotent cart pricing, and UI labels", () => {
+    expect(CCPATIO_HUB_SHIPPING_PHP).toContain("Version: 1.8.0");
+    expect(CCPATIO_HUB_SHIPPING_README).toContain("Stable tag: 1.8.0");
 
     const zip = buildCcpatioHubShippingZip({
       hubUrl: "https://hub.ccpatio.com",
@@ -415,7 +415,7 @@ describe("Strike E WS3 — Outbound _ccpatio_addons_json, WAF 403 retry & v1.4.0
       path.resolve(process.cwd(), "src/components/shipping/ShippingTaxjarConsole.tsx"),
       "utf8",
     );
-    expect(consoleSrc).toContain("Download ccpatio-hub-shipping.zip (v1.7.8)");
+    expect(consoleSrc).toContain("Download ccpatio-hub-shipping.zip (v1.8.0)");
     expect(consoleSrc).toContain("WP Admin → WooCommerce → CC Patio Hub Sync → Pull &amp; Sync");
 
     const pullFeedSrc = fs.readFileSync(
