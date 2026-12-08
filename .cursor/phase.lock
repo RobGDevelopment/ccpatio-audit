@@ -1,13 +1,14 @@
 {
-  "phase_id": "fix-ghl-embed-showroom-holds",
-  "intent": "Forward embedToken through resolveHoldActor / place / release / extend showroom holds so GHL iframe Inventory Hold works when third-party cookies are blocked. Zero Clover/QBO/schema/plugin WIP overlap.",
+  "phase_id": "hub-ghl-embed-and-5-woo-stragglers",
+  "intent": "Fix GHL iframe embedToken drops (holds + DLQ drawer), heal 5 Woo catalog stragglers + per-row Sync PUT, browser AZ 85016 tax probe. Zero Clover/QBO/schema/package.json WIP overlap.",
   "mode": "edit",
-  "base_ref": "812684f762fb61f9625ab79568fefd34e93b8200",
+  "base_ref": "461774c",
   "override_blast_cap": false,
-  "expected_blast_radius": 10,
-  "target_test": "npx tsc --noEmit && npx vitest run tests/showroom-hold-embed-token.test.ts",
+  "expected_blast_radius": 25,
+  "target_test": "npx tsc --noEmit && npx vitest run tests/showroom-hold-embed-token.test.ts && npm run qa:lifecycle",
   "allowed_files": [
     ".cursor/phase.lock",
+    ".cursor/wip-ringfence-baseline.txt",
     "PROJECT_STATE.md",
     "BUILD_PLAN.md",
     "src/server/ghl/hold-actor.ts",
@@ -17,9 +18,17 @@
     "src/app/showroom/stock/HoldLifecycleControls.tsx",
     "src/app/showroom/stock/LiveStockView.tsx",
     "src/app/embed/showroom/page.tsx",
-    "tests/showroom-hold-embed-token.test.ts"
+    "src/server/ecommerce/woo-pull-feed.ts",
+    "src/server/woocommerce/woo-catalog-sync.ts",
+    "src/app/embed/admin/master-catalog/actions.ts",
+    "src/app/embed/admin/master-catalog/ecommerce/EcommerceCertificationPortal.tsx",
+    "src/app/embed/admin/master-catalog/ecommerce/SystemHealthDrawer.tsx",
+    "scripts/ops/hydrate-5-woo-stragglers-heroes.ts",
+    "tests/showroom-hold-embed-token.test.ts",
+    "tests/plugin-v181-flea-flythrough-remediation.test.ts",
+    "tests/single-sku-parent-dedupe-v155.test.ts"
   ],
   "status": "complete",
   "certification": "PASS_LOCAL",
-  "notes": "qa:lifecycle exit 0 with Clover/QBO WIP stashed; tsc + showroom-hold-embed-token 4/4; 0 ringfenced WIP files staged."
+  "notes": "qa:lifecycle exit 0 with Clover/QBO WIP stashed; AZ 85016 Shipping $285.00 Tax $258.90 chaise-only; Hub hydrate applied for 5 stragglers; 0 ringfenced WIP files staged."
 }

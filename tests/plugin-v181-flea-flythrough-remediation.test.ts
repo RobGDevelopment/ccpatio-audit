@@ -149,9 +149,21 @@ describe("DAI-COLLIDE / BRK-MULTI / bind invariants", () => {
 
 describe("WOOSAH-TWIN / KINDLE-CROSS", () => {
   it("drafts -2 / lamp twin and keeps clean winners out of draftPostIds", () => {
-    expect(WOO_PULL_FEED_DRAFT_POST_IDS).toEqual([31098, 28315, 28296, 28136, 30724]);
+    expect(WOO_PULL_FEED_DRAFT_POST_IDS).toEqual([
+      31098, 28315, 28296, 28136, 30724, 31351,
+    ]);
     expect(WOO_PULL_FEED_DRAFT_POST_IDS).not.toContain(28334);
     expect(WOO_PULL_FEED_DRAFT_POST_IDS).not.toContain(28311);
+    expect(WOO_PULL_FEED_DRAFT_POST_IDS).not.toContain(30439);
+    expect(resolveWooPullFeedBindTarget({ anchorSku: "FIN-BRK-SGL-CHS-38X79" })).toBe(
+      30439,
+    );
+    expect(resolveWooPullFeedBindTarget({ anchorSku: "FIN-WFT-FIR-TAB-56X36" })).toBe(
+      28127,
+    );
+    expect(resolveWooPullFeedBindTarget({ anchorSku: "3P-TJM-CHA-MIBSTER" })).toBe(28333);
+    expect(resolveWooPullFeedBindTarget({ anchorSku: "FIN-ESY-MIS" })).toBe(28302);
+    expect(resolveWooPullFeedBindTarget({ anchorSku: "FIN-FLE-ZEN-NO-BAS" })).toBe(28305);
     expect(WOO_PULL_FEED_FORCE_SHOWROOM_SKUS.has("FIN-TJM-MIS-WOOSAH")).toBe(true);
     expect(WOO_PULL_FEED_FORCE_SHOWROOM_SKUS.has("FIN-KIN-MIS-HEATER")).toBe(true);
     expect(

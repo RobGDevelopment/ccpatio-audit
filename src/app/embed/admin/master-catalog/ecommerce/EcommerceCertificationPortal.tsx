@@ -1295,22 +1295,22 @@ export default function EcommerceCertificationPortal({
         onToast("Held orders are managed in WooCommerce admin → Orders → On Hold.");
         setGuidance("View held orders in WooCommerce admin → Orders → On Hold.");
       } else if (actionId === "dlq_archive_stale") {
-        const res = await archiveOpenDlqEventsAction();
+        const res = await archiveOpenDlqEventsAction(embedToken);
         onToast(res.ok ? `Archived ${res.resolved} stale DLQ events` : res.error);
         if (res.ok) {
-          const refresh = await listOpenDlqEventsAction();
+          const refresh = await listOpenDlqEventsAction(embedToken);
           if (refresh.ok) setDlqRows(refresh.rows);
         }
       } else if (actionId.startsWith("dlq_retry:")) {
         const id = actionId.replace("dlq_retry:", "");
-        const res = await retryDlqEventAction(id);
+        const res = await retryDlqEventAction(id, { embedToken });
         onToast(res.ok ? res.message : res.error);
       } else if (actionId.startsWith("dlq_resolve:")) {
         const id = actionId.replace("dlq_resolve:", "");
-        const res = await resolveDlqEventAction(id);
+        const res = await resolveDlqEventAction(id, embedToken);
         onToast(res.ok ? "DLQ event resolved" : res.error);
         if (res.ok) {
-          const refresh = await listOpenDlqEventsAction();
+          const refresh = await listOpenDlqEventsAction(embedToken);
           if (refresh.ok) setDlqRows(refresh.rows);
           else setDlqRows((prev) => prev.filter((r) => r.id !== id));
         }
@@ -1322,9 +1322,9 @@ export default function EcommerceCertificationPortal({
   );
 
   const loadDlqRows = useCallback(async () => {
-    const res = await listOpenDlqEventsAction();
+    const res = await listOpenDlqEventsAction(embedToken);
     if (res.ok) setDlqRows(res.rows);
-  }, []);
+  }, [embedToken]);
 
   useEffect(() => {
     if (tab !== "sync" && dlqRows.length === 0) return;

@@ -303,9 +303,12 @@ export function PreflightSummaryModal({
 export default function SystemHealthDrawer({
   open,
   onClose,
+  embedToken = null,
 }: {
   open: boolean;
   onClose: () => void;
+  /** GHL iframe cookie-less auth — forward into DLQ list/resolve/retry. */
+  embedToken?: string | null;
 }) {
   const [pending, startTransition] = useTransition();
   const [snapshot, setSnapshot] = useState<SystemHealthSnapshot | null>(null);
@@ -333,8 +336,8 @@ export default function SystemHealthDrawer({
   function reload() {
     startTransition(async () => {
       const [result, dlq] = await Promise.all([
-        getSystemHealthAction(),
-        listOpenDlqEventsAction(),
+        getSystemHealthAction(embedToken),
+        listOpenDlqEventsAction(embedToken),
       ]);
       if (!result.ok) {
         setError(result.error);
@@ -607,7 +610,10 @@ export default function SystemHealthDrawer({
                             disabled={pending}
                             onClick={() => {
                               startTransition(async () => {
-                                const result = await resolveDlqEventAction(row.id);
+                                const result = await resolveDlqEventAction(
+                                  row.id,
+                                  embedToken,
+                                );
                                 setToast(
                                   result.ok
                                     ? "DLQ event acknowledged / resolved."
@@ -671,6 +677,7 @@ export default function SystemHealthDrawer({
             startTransition(async () => {
               const result = await retryDlqEventAction(dlqRetryTarget.id, {
                 confirmPreflight: true,
+                embedToken,
               });
               setToast(result.ok ? result.message : result.error);
               setDlqRetryTarget(null);

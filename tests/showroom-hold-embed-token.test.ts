@@ -250,3 +250,47 @@ describe("showroom hold embedToken forwarding (no cookies)", () => {
     expect(extendActiveHoldMock).not.toHaveBeenCalled();
   });
 });
+
+describe("DLQ drawer embedToken forwarding (source contract)", () => {
+  it("list/resolve/archive/retry DLQ actions accept embedToken via resolvePortalSession", async () => {
+    const { readFileSync } = await import("node:fs");
+    const { join } = await import("node:path");
+    const root = process.cwd();
+    const actions = readFileSync(
+      join(root, "src/app/embed/admin/master-catalog/actions.ts"),
+      "utf8",
+    );
+    const portal = readFileSync(
+      join(
+        root,
+        "src/app/embed/admin/master-catalog/ecommerce/EcommerceCertificationPortal.tsx",
+      ),
+      "utf8",
+    );
+    const drawer = readFileSync(
+      join(
+        root,
+        "src/app/embed/admin/master-catalog/ecommerce/SystemHealthDrawer.tsx",
+      ),
+      "utf8",
+    );
+
+    expect(actions).toMatch(
+      /export async function listOpenDlqEventsAction\(\s*embedToken\?: string \| null/,
+    );
+    expect(actions).toMatch(
+      /export async function resolveDlqEventAction\(\s*id: string,\s*embedToken\?: string \| null/,
+    );
+    expect(actions).toMatch(
+      /export async function archiveOpenDlqEventsAction\(\s*embedToken\?: string \| null/,
+    );
+    expect(actions).toMatch(/retryDlqEventAction\([\s\S]*embedToken\?: string \| null/);
+    expect(portal).toContain("listOpenDlqEventsAction(embedToken)");
+    expect(portal).toContain("archiveOpenDlqEventsAction(embedToken)");
+    expect(portal).toContain("resolveDlqEventAction(id, embedToken)");
+    expect(portal).toContain("retryDlqEventAction(id, { embedToken })");
+    expect(drawer).toContain("listOpenDlqEventsAction(embedToken)");
+    expect(drawer).toContain("resolveDlqEventAction(");
+    expect(drawer).toContain("embedToken");
+  });
+});

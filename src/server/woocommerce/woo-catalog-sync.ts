@@ -1639,23 +1639,87 @@ export async function pushParentToWoo(
     }
   }
 
-  let productId = parent.wooProductId ? Number(parent.wooProductId) : NaN;
+  // Prefer explicit pull-feed bind (targetWooPostId) over a stale Hub woo_product_id
+  // (e.g. trashed twin #31351 while live SKU lives on #30439), then SKU status=any.
+  // Dynamic import avoids a static cycle with woo-pull-feed → woo-catalog-sync.
+  const { resolveWooPullFeedBindTarget } = await import(
+    "@/server/ecommerce/woo-pull-feed"
+  );
+  const bindTarget = resolveWooPullFeedBindTarget({
+    anchorSku: parent.sku,
+    childSkus: childSkus,
+    mappedWooProductId: null,
+  });
+  let productId = bindTarget && bindTarget > 0 ? bindTarget : NaN;
+  if (!Number.isFinite(productId) || productId <= 0) {
+    productId = parent.wooProductId ? Number(parent.wooProductId) : NaN;
+  }
   if (!Number.isFinite(productId) || productId <= 0) {
     if (!options?.dryRun && resolveWooConnection().configured) {
       const isVariable = parent.productType !== "simple";
       const candidates = catalogSkuLookupCandidates(parent.sku, { isVariable });
       for (const candidate of candidates) {
-        const list = await wooV3Fetch<Array<{ id?: number; sku?: string }>>(
+        const list = await wooV3Fetch<
+          Array<{ id?: number; sku?: string; status?: string }>
+        >(
           `/products?sku=${encodeURIComponent(candidate)}&status=any&per_page=5`,
         );
         const rows = Array.isArray(list.data) ? list.data : [];
+        // Prefer non-trash when SKU collides across twins.
         const existing =
-          rows.find((r) => typeof r?.id === "number" && r.id > 0) ?? null;
+          rows.find(
+            (r) =>
+              typeof r?.id === "number" &&
+              r.id > 0 &&
+              String(r.status ?? "").toLowerCase() !== "trash",
+          ) ??
+          rows.find((r) => typeof r?.id === "number" && r.id > 0) ??
+          null;
         if (existing && typeof existing.id === "number") {
           productId = existing.id;
           break;
         }
       }
+    }
+  } else if (
+    !options?.dryRun &&
+    resolveWooConnection().configured &&
+    !bindTarget
+  ) {
+    // Stale Hub mapping to trash/missing → fall through to status=any SKU lookup.
+    try {
+      const probe = await wooV3Fetch<{ id?: number; status?: string }>(
+        `/products/${productId}?_fields=id,status`,
+      );
+      const status = String(probe.data?.status ?? "").toLowerCase();
+      if (probe.status === 404 || status === "trash") {
+        productId = NaN;
+        const isVariable = parent.productType !== "simple";
+        const candidates = catalogSkuLookupCandidates(parent.sku, { isVariable });
+        for (const candidate of candidates) {
+          const list = await wooV3Fetch<
+            Array<{ id?: number; sku?: string; status?: string }>
+          >(
+            `/products?sku=${encodeURIComponent(candidate)}&status=any&per_page=5`,
+          );
+          const rows = Array.isArray(list.data) ? list.data : [];
+          const existing =
+            rows.find(
+              (r) =>
+                typeof r?.id === "number" &&
+                r.id > 0 &&
+                String(r.status ?? "").toLowerCase() !== "trash",
+            ) ??
+            rows.find((r) => typeof r?.id === "number" && r.id > 0) ??
+            null;
+          if (existing && typeof existing.id === "number") {
+            productId = existing.id;
+            break;
+          }
+        }
+      }
+    } catch {
+      // soft — keep original productId; Woo PUT will surface hard errors
     }
   }
 

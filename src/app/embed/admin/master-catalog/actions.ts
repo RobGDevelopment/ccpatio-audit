@@ -8721,11 +8721,13 @@ export type DlqOpenRow = {
   liveOrdersHref: string | null;
 };
 
-export async function listOpenDlqEventsAction(): Promise<
+export async function listOpenDlqEventsAction(
+  embedToken?: string | null,
+): Promise<
   { ok: true; rows: DlqOpenRow[]; canPostToQbo: boolean; retryModeLabel: string }
   | { ok: false; error: string }
 > {
-  const session = await getPimSession();
+  const session = await resolvePortalSession(embedToken);
   if (!session) return { ok: false, error: "Unauthorized embed session." };
   try {
     const { dlq_events } = await import("@/server/db/schema");
@@ -8789,8 +8791,9 @@ export async function listOpenDlqEventsAction(): Promise<
 /** Mark a single open DLQ row resolved (operator archive / clear stale test failure). */
 export async function resolveDlqEventAction(
   id: string,
+  embedToken?: string | null,
 ): Promise<{ ok: true } | { ok: false; error: string }> {
-  const session = await getPimSession();
+  const session = await resolvePortalSession(embedToken);
   if (!session) return { ok: false, error: "Unauthorized embed session." };
   if (isPartnerSession(session)) return { ok: false, error: INTERNAL_OPERATOR_ONLY_ERROR };
   try {
@@ -8810,10 +8813,12 @@ export async function resolveDlqEventAction(
 }
 
 /** Resolve all currently open DLQ rows (stale test failures). */
-export async function archiveOpenDlqEventsAction(): Promise<
+export async function archiveOpenDlqEventsAction(
+  embedToken?: string | null,
+): Promise<
   { ok: true; resolved: number } | { ok: false; error: string }
 > {
-  const session = await getPimSession();
+  const session = await resolvePortalSession(embedToken);
   if (!session) return { ok: false, error: "Unauthorized embed session." };
   if (isPartnerSession(session)) return { ok: false, error: INTERNAL_OPERATOR_ONLY_ERROR };
   try {
@@ -8836,7 +8841,7 @@ export async function archiveOpenDlqEventsAction(): Promise<
 /** Best-effort re-send of the original Inngest event for an open DLQ row. */
 export async function retryDlqEventAction(
   id: string,
-  opts?: { confirmPreflight?: boolean },
+  opts?: { confirmPreflight?: boolean; embedToken?: string | null },
 ): Promise<
   | {
       ok: true;
@@ -8847,7 +8852,7 @@ export async function retryDlqEventAction(
     }
   | { ok: false; error: string }
 > {
-  const session = await getPimSession();
+  const session = await resolvePortalSession(opts?.embedToken);
   if (!session) return { ok: false, error: "Unauthorized embed session." };
   if (isPartnerSession(session)) return { ok: false, error: INTERNAL_OPERATOR_ONLY_ERROR };
   // Phase E System Health drawer always passes confirmPreflight:true. Legacy Sync-tab

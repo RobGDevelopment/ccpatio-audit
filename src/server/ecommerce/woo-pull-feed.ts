@@ -289,6 +289,8 @@ export const WOO_PULL_FEED_PHOTO_GATED_DRAFT_SKUS = [
  */
 export const WOO_PULL_FEED_DRAFT_POST_IDS: readonly number[] = [
   31098, 28315, 28296, 28136, 30724,
+  // Brooklyn Single Chaise trashed twin (keep published #30439 with SKU).
+  31351,
 ];
 
 /** Third-party / showroom SKUs that must never become ecommerce buyables. */
@@ -296,6 +298,11 @@ export const WOO_PULL_FEED_FORCE_SHOWROOM_SKUS: ReadonlySet<string> = new Set([
   "FIN-TJM-MIS-WOOSAH",
   "FIN-KIN-MIS-HEATER",
   "FIN-KIN-MIS-KINDLELIVING",
+  // Launch-day empty-SKU shells → showroom inquiry (never cartable OOS).
+  "FIN-WFT-FIR-TAB-56X36",
+  "3P-TJM-CHA-MIBSTER",
+  "FIN-ESY-MIS",
+  "FIN-FLE-ZEN-NO-BAS",
 ]);
 
 /**
@@ -316,6 +323,12 @@ export const WOO_PULL_FEED_BIND_OVERRIDES: Readonly<Record<string, number>> = {
   "FIN-BRK-COR-SOF-96X34-RS": 27767,
   "FIN-DAI-DIN-TAB-42X30": 27959,
   "FIN-DAI-DIN-TAB-56X30": 27959,
+  // Launch-day 5 stragglers — empty-SKU / twin remediation.
+  "FIN-WFT-FIR-TAB-56X36": 28127,
+  "3P-TJM-CHA-MIBSTER": 28333,
+  "FIN-ESY-MIS": 28302,
+  "FIN-FLE-ZEN-NO-BAS": 28305,
+  "FIN-BRK-SGL-CHS-38X79": 30439,
 };
 
 /** Oval Daisy must never adopt round parent #27959 — force a dedicated parent. */
@@ -331,6 +344,14 @@ export const WOO_PULL_FEED_HERO_OVERRIDES: Readonly<Record<string, string>> = {
     "https://www.ccpatio.com/wp-content/uploads/2026/05/bravada-rounded-bench-image-1.jpg",
   "FIN-BRV-BCH-96X34-ROUNDEDBACKED":
     "https://www.ccpatio.com/wp-content/uploads/2026/05/bravada-rounded-bench-image-1.jpg",
+  "FIN-WFT-FIR-TAB-56X36":
+    "https://www.ccpatio.com/wp-content/uploads/2026/05/waterfall-fire-pit-table-image-1.jpg",
+  "3P-TJM-CHA-MIBSTER":
+    "https://www.ccpatio.com/wp-content/uploads/2026/05/mibster-chair-with-cup-holders-image-2.jpg",
+  "FIN-ESY-MIS":
+    "https://www.ccpatio.com/wp-content/uploads/2026/05/flexy-twin-no-base-img-1-e1780693112141.jpg",
+  "FIN-FLE-ZEN-NO-BAS":
+    "https://www.ccpatio.com/wp-content/uploads/2026/05/flexy-zen-shade-system-image-2.jpg",
 };
 
 /** Brooklyn Corner Sofa size/facing children share one variable family. */

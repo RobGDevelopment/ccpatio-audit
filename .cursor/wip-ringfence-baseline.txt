@@ -1,0 +1,23 @@
+# Hub launch-day closeout WIP ringfence baseline
+# Captured: 2026-03-08 — do NOT touch/stage/revert these paths
+# Count: 19 porcelain entries (user referred to as ~21 Clover/QBO Phase 2 WIP)
+
+M .cursor/session-stamp.json
+M .gitignore
+M package.json
+M src/app/api/webhooks/clover/route.ts
+M src/inngest/clover-sync.ts
+M src/server/db/schema.ts
+M src/server/integrations/qbo/client.ts
+M src/server/ledger/customer-deposit.ts
+M src/server/webhooks/incoming-log.ts
+M src/server/woocommerce/ledger-leg.ts
+M tests/clover-mto-phase1-phase2.test.ts
+M tests/phase14-customer-deposit.test.ts
+?? .cursor/rules/aar-detail.mdc
+?? docs/CustomerExperienceFactoryOrders/
+?? scripts/ops/storefront-concurrency-benchmark.ts
+?? src/server/db/migrations/0081_ledger_triage_pre_cutover.sql
+?? src/server/integrations/clover/merchant-allowlist.ts
+?? src/server/ledger/qbo-ledger-cutover.ts
+?? tests/mto-cutover-ringfence-and-clover-audit.test.ts

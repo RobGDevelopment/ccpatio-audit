@@ -188,16 +188,20 @@ describe("single-sku-parent-dedupe-v155", () => {
       );
     });
 
-    it("pushParentToWoo source tries catalogSkuLookupCandidates before create", () => {
+    it("pushParentToWoo source tries bind target + catalogSkuLookupCandidates before create", () => {
       const src = readFileSync(
         join(ROOT, "src/server/woocommerce/woo-catalog-sync.ts"),
         "utf8",
       );
+      expect(src).toContain('@/server/ecommerce/woo-pull-feed');
+      expect(src).toContain("resolveWooPullFeedBindTarget");
       expect(src).toContain("catalogSkuLookupCandidates(parent.sku");
       expect(src).toContain("status=any&per_page=5");
+      const bindIdx = src.indexOf("resolveWooPullFeedBindTarget");
       const candIdx = src.indexOf("catalogSkuLookupCandidates(parent.sku");
       const postIdx = src.indexOf('wooV3Fetch<{ id?: number }>("/products"');
-      expect(candIdx).toBeGreaterThan(0);
+      expect(bindIdx).toBeGreaterThan(0);
+      expect(candIdx).toBeGreaterThan(bindIdx);
       expect(postIdx).toBeGreaterThan(candIdx);
     });
 
