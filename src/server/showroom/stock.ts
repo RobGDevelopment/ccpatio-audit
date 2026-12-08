@@ -42,7 +42,9 @@ import {
 } from "@/server/showroom/sales-projection";
 
 export async function resolveStockSession(embedToken?: string | null): Promise<PimSession | null> {
-  const session = await getPimSession();
+  // Prefer the explicit iframe token before cookie/header fallbacks — GHL
+  // third-party iframes often strip cookies entirely.
+  const session = await getPimSession(embedToken);
   if (session) return session;
   if (await verifyEmbedSessionToken(embedToken, getGhlEmbedSecret())) {
     return { email: GHL_EMBED_PRINCIPAL_EMAIL, name: "GHL Embed" };

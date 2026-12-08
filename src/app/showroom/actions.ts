@@ -14,7 +14,8 @@ import { getDb } from "@/server/db/client";
 import { inventory_holds, sku_mappings } from "@/server/db/schema";
 import { resolveHoldActor } from "@/server/ghl/hold-actor";
 import { searchHoldTargets, type HoldSearchHit } from "@/server/ghl/search-hold-targets";
-import { createHold, releaseHold } from "@/server/actions/inventory";
+import { SHOWROOM_HOLD_TTL_DAYS } from "@/lib/inventory-holds";
+import { createHold, extendHold, releaseHold } from "@/server/actions/inventory";
 import {
   listShowroomCategoryItems as loadShowroomCategoryItems,
   listShowroomCollections as loadShowroomCollections,
@@ -67,7 +68,8 @@ export async function loadShowroomSalesInventoryAction(input?: {
 export type { HoldSearchHit };
 
 async function resolveShowroomSession(embedToken?: string | null) {
-  const session = await getPimSession();
+  // Explicit embedToken first — cookies are unreliable inside GHL iframes.
+  const session = await getPimSession(embedToken);
   if (session) return session;
   const { resolveStockSession } = await import("@/server/showroom/stock");
   return resolveStockSession(embedToken);
@@ -89,7 +91,11 @@ export async function resolveShowroomHoldActor(input: {
 }): Promise<{ ok: true; name: string } | { ok: false; error: string }> {
   const session = await resolveShowroomSession(input.embedToken);
   if (!session) return { ok: false, error: "Sign in to place holds." };
-  const actor = await resolveHoldActor(input);
+  const actor = await resolveHoldActor({
+    ghlUserId: input.ghlUserId,
+    ghlUserEmail: input.ghlUserEmail,
+    embedToken: input.embedToken,
+  });
   if (!actor.ok) return actor;
   return { ok: true, name: actor.ghlUserName };
 }
@@ -162,6 +168,7 @@ export async function releaseShowroomHold(input: {
   return releaseHold(input.holdId, {
     ghlUserId: input.ghlUserId,
     ghlUserEmail: input.ghlUserEmail,
+    embedToken: input.embedToken,
   });
 }
 
@@ -174,10 +181,28 @@ export async function placeShowroomHold(input: {
   ghlUserId?: string;
   ghlUserEmail?: string;
   embedToken?: string | null;
+  continueAsShowroomOperator?: boolean;
 }) {
   const session = await resolveShowroomSession(input.embedToken);
   if (!session) return { ok: false as const, error: "Sign in to place holds." };
   return createHold(input);
+}
+
+/** Extend an active hold; always re-validates the iframe embedToken. */
+export async function extendShowroomHold(input: {
+  holdId: string;
+  ghlUserId?: string;
+  ghlUserEmail?: string;
+  embedToken?: string | null;
+  days?: number;
+}): Promise<{ ok: true; expiresAt: string } | { ok: false; error: string }> {
+  const session = await resolveShowroomSession(input.embedToken);
+  if (!session) return { ok: false, error: "Sign in to extend holds." };
+  return extendHold(input.holdId, input.days ?? SHOWROOM_HOLD_TTL_DAYS, {
+    ghlUserId: input.ghlUserId,
+    ghlUserEmail: input.ghlUserEmail,
+    embedToken: input.embedToken,
+  });
 }
 
 const SHOWROOM_IMAGE_MAX_BYTES = 8 * 1024 * 1024;

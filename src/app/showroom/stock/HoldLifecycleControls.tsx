@@ -6,8 +6,11 @@ import { useToast } from "@/app/admin/shared/ToastProvider";
 import { useEmbedSession } from "@/components/embed/EmbedSessionProvider";
 import { formatHoldExpiry, SHOWROOM_HOLD_TTL_DAYS } from "@/lib/inventory-holds";
 import { formatQty } from "@/lib/stock-display";
-import { releaseShowroomHold, type ActiveShowroomHold } from "../actions";
-import { extendHold } from "@/server/actions/inventory";
+import {
+  extendShowroomHold,
+  releaseShowroomHold,
+  type ActiveShowroomHold,
+} from "../actions";
 
 const releaseButton =
   "inline-flex items-center gap-2 rounded-xl border border-zinc-300 bg-white px-3 py-1.5 text-xs font-medium text-rose-700 transition-colors hover:bg-rose-50 disabled:cursor-not-allowed disabled:opacity-40";
@@ -49,7 +52,6 @@ export function HoldLifecycleControls({
   const now = useMinuteNow();
   const inflight = useRef(false);
   const [pending, setPending] = useState<"extend" | null>(null);
-  const actor = { ghlUserId, ghlUserEmail };
   const locked = disabled || pending !== null;
 
   async function release() {
@@ -75,7 +77,13 @@ export function HoldLifecycleControls({
     if (inflight.current || disabled) return;
     inflight.current = true;
     setPending("extend");
-    const result = await extendHold(hold.id, SHOWROOM_HOLD_TTL_DAYS, actor);
+    const result = await extendShowroomHold({
+      holdId: hold.id,
+      days: SHOWROOM_HOLD_TTL_DAYS,
+      ghlUserId,
+      ghlUserEmail,
+      embedToken,
+    });
     inflight.current = false;
     setPending(null);
     if (!result.ok) {

@@ -19,6 +19,8 @@ export type HoldActorHint = {
   ghlUserEmail?: string;
   /** Explicit Continue as Showroom Operator opt-in (never silent ghost). */
   continueAsShowroomOperator?: boolean;
+  /** GHL iframe HMAC token when third-party cookies are stripped. */
+  embedToken?: string | null;
 };
 
 export type CreateInventoryHoldInput = {
@@ -30,6 +32,7 @@ export type CreateInventoryHoldInput = {
   ghlUserId?: string;
   ghlUserEmail?: string;
   continueAsShowroomOperator?: boolean;
+  embedToken?: string | null;
 };
 
 function resolveActorFromHint(hint?: HoldActorHint) {
@@ -42,6 +45,7 @@ function resolveActorFromHint(hint?: HoldActorHint) {
     ghlUserEmail: hint?.ghlUserEmail,
     continueAsShowroomOperator:
       hint?.continueAsShowroomOperator === true || isShowroomOperator,
+    embedToken: hint?.embedToken,
   });
 }
 
@@ -78,6 +82,7 @@ export async function createHold(input: CreateInventoryHoldInput): Promise<Creat
     ghlUserId: input.ghlUserId,
     ghlUserEmail: input.ghlUserEmail,
     continueAsShowroomOperator: input.continueAsShowroomOperator,
+    embedToken: input.embedToken,
   });
   if (!actor.ok) return actor;
 

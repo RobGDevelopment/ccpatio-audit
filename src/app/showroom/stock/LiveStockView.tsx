@@ -351,7 +351,43 @@ export function LiveStockView({
     setActorUserEmail(email);
     setSalesperson(null);
     setHoldActorError(null);
-    void resolveShowroomHoldActor({ ghlUserId: userId, ghlUserEmail: email }).then((result) => {
+
+    const hrefHasKey = (() => {
+      try {
+        const url = new URL(window.location.href);
+        return Boolean(
+          url.searchParams.get("key")?.trim() ||
+            url.searchParams.get("access_key")?.trim() ||
+            url.searchParams.get("embedKey")?.trim() ||
+            url.searchParams.get("embedToken")?.trim(),
+        );
+      } catch {
+        return false;
+      }
+    })();
+
+    if (!embedToken && !hrefHasKey) {
+      setHoldActorError(
+        "This embed link is missing a valid access key (?key=). Re-open Inventory from the GoHighLevel menu link.",
+      );
+      return () => {
+        active = false;
+      };
+    }
+    if (!userId) {
+      setHoldActorError(
+        "This embed link has no GoHighLevel user id. Add &ghlUserId={{user.id}}&ghlUserEmail={{user.email}} to the GHL menu URL.",
+      );
+      return () => {
+        active = false;
+      };
+    }
+
+    void resolveShowroomHoldActor({
+      ghlUserId: userId,
+      ghlUserEmail: email,
+      embedToken,
+    }).then((result) => {
       if (!active) return;
       if (result.ok) setSalesperson(result.name);
       else setHoldActorError(result.error);
@@ -359,7 +395,7 @@ export function LiveStockView({
     return () => {
       active = false;
     };
-  }, [ghlUserId, ghlUserEmail]);
+  }, [ghlUserId, ghlUserEmail, embedToken]);
 
   const reloadRows = useCallback(async () => {
     if (isOps) {

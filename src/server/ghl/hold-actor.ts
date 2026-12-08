@@ -101,8 +101,10 @@ export async function resolveHoldActor(input: {
   ghlUserEmail?: string | null;
   continueAsShowroomOperator?: boolean | null;
   capabilitiesPolicy?: OperatorCapabilitiesPolicy | null;
+  /** Explicit iframe HMAC token — required when third-party cookies are blocked. */
+  embedToken?: string | null;
 }): Promise<{ ok: true } & HoldActor | { ok: false; error: string; cta?: string }> {
-  const session = await getPimSession();
+  const session = await getPimSession(input.embedToken);
   if (!session) return { ok: false, error: "Sign in to place a hold." };
 
   const userId = input.ghlUserId?.trim() ?? "";
