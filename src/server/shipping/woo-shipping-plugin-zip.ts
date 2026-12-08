@@ -9,9 +9,9 @@ const PHP_PATH = `${PLUGIN_SLUG}/${PLUGIN_SLUG}.php`;
 const README_PATH = `${PLUGIN_SLUG}/README.txt`;
 
 /** Identifiable storefront plugin version — bump whenever checkout rate policy or Track A storefront contracts change. */
-export const HUB_SHIPPING_PLUGIN_VERSION = "1.8.1";
+export const HUB_SHIPPING_PLUGIN_VERSION = "1.8.2";
 /** Build stamp baked into PHP header so staging can prove the new ZIP is installed. */
-export const HUB_SHIPPING_PLUGIN_BUILD = "buyer-options-ssot";
+export const HUB_SHIPPING_PLUGIN_BUILD = "tjm-fabric-guard-ecommerce-lock";
 
 /** CRC-32 (ISO 3309 / PNG / ZIP). */
 export function crc32(buf: Buffer): number {
@@ -142,7 +142,7 @@ export const CCPATIO_HUB_SHIPPING_PHP = `<?php
 /**
  * Plugin Name: CC Patio Hub Shipping
  * Description: Hub freight quotes (POST /api/shipping/quote) + WooCommerce → CC Patio Hub Sync (1-Click Pull) + local 1-Click Auto-Configure Store + APF canonical SKU guard + native Storefront Add-Ons cart pricing.
- * Version: 1.8.1
+ * Version: 1.8.2
  * Author: CC Patio
  * Requires at least: 5.8
  * Requires PHP: 7.4
@@ -156,7 +156,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 define( 'CCPATIO_HUB_SHIPPING_FILE', __FILE__ );
-define( 'CCPATIO_HUB_SHIPPING_VERSION', '1.8.1' );
+define( 'CCPATIO_HUB_SHIPPING_VERSION', '1.8.2' );
 define( 'CCPATIO_HUB_SHIPPING_BUILD', 'buyer-options-ssot' );
 define( 'CCPATIO_HUB_BAKED_HUB_URL', '${BAKE_HUB_URL}' );
 define( 'CCPATIO_HUB_BAKED_SHARED_SECRET', '${BAKE_SHARED_SECRET}' );
@@ -781,7 +781,7 @@ function ccpatio_hub_sync_render_page() {
                 if (btn) {
                         btn.addEventListener('click', function () {
                                 btn.disabled = true;
-                                log.textContent = 'Pulling feed from Hub (paginated v1.8.1)…\\n';
+                                log.textContent = 'Pulling feed from Hub (paginated v1.8.2)…\\n';
                                 var phase = 'finishes';
                                 var offset = 0;
                                 var limit = 6;
@@ -2540,6 +2540,8 @@ function ccpatio_hub_pull_sync_ajax() {
                 $product->update_meta_data( 'acf_fabric_swatches_json', $filtered_swatches['fabric'] );
                 $product->update_meta_data( 'acf_powder_swatches_json', ccpatio_hub_sanitize_powder_swatches_json( $filtered_swatches['powder'] ) );
                 $product->update_meta_data( 'acf_dekton_swatches_json', $sanitized_dkt );
+                // v1.8.2: lock per-product WAPF Sunbrella/Ultraleather swatches to Hub curated 16+4.
+                ccpatio_hub_prune_wapf_fabrics_to_hub_roster( (int) $product->get_id() );
                 // Phase A4: unified section labels + coastal aluminum note.
                 $product->update_meta_data( '_ccpatio_upholstery_label', isset( $family['_ccpatio_upholstery_label'] ) ? (string) $family['_ccpatio_upholstery_label'] : '' );
                 $product->update_meta_data( '_ccpatio_pillow_label', isset( $family['_ccpatio_pillow_label'] ) ? (string) $family['_ccpatio_pillow_label'] : '' );
@@ -4821,6 +4823,149 @@ function ccpatio_hub_fabric_options_for_product( $product_id ) {
 }
 
 /**
+ * v1.8.2: Hub curated E-Commerce fabric labels (16 Sunbrella + 4 Ultraleather).
+ * Used to prune unpruned WAPF image-swatch extras such as "Shelter White".
+ */
+function ccpatio_hub_ecommerce_fabric_allowlist() {
+        return array(
+                'sunbrella'    => array(
+                        'canvas white',
+                        'canvas black',
+                        'canvas henna',
+                        'canvas navy',
+                        'ritsy nectar',
+                        'ritsy rosemary',
+                        'metamorphic cloud',
+                        'heritage papyrus',
+                        'cabana classic',
+                        'shelter linen',
+                        'posh sapphire',
+                        'crush ash',
+                        'dumont stucco',
+                        'rue coastal',
+                        'precise fawn',
+                        'kindle silk',
+                ),
+                'ultraleather' => array(
+                        'beacon',
+                        'snowcap',
+                        'black moor',
+                        'savanna',
+                ),
+        );
+}
+
+function ccpatio_hub_normalize_fabric_choice_label( $label ) {
+        $s = strtolower( trim( wp_strip_all_tags( html_entity_decode( (string) $label, ENT_QUOTES, 'UTF-8' ) ) ) );
+        $s = preg_replace( '/\\s*\\([cp]\\)\\s*$/i', '', $s );
+        $s = str_replace( array( '®', '  ' ), array( '', ' ' ), $s );
+        $s = preg_replace( '/\\s+/', ' ', $s );
+        $s = preg_replace( '/\\britzy\\b/', 'ritsy', $s );
+        $s = preg_replace( '/\\bsnow\\s*cap\\b/', 'snowcap', $s );
+        return trim( (string) $s );
+}
+
+/**
+ * v1.8.2: FIN-TJM-* / 3P-* molded / third-party SKUs never render Hub Fabric *.
+ */
+function ccpatio_hub_is_molded_third_party_sku( $sku ) {
+        $s = strtoupper( trim( (string) $sku ) );
+        if ( '' === $s ) {
+                return false;
+        }
+        return ( 0 === strpos( $s, 'FIN-TJM-' ) || 0 === strpos( $s, '3P-' ) );
+}
+
+/**
+ * v1.8.2: surface profiles that must never show Hub Sunbrella/Ultraleather Fabric *.
+ */
+function ccpatio_hub_surface_profile_blocks_fabric_ui( $surface_profile ) {
+        $profile = trim( (string) $surface_profile );
+        return in_array(
+                $profile,
+                array(
+                        'Finish / Hardware Only [Heaters, Lamps, Pool]',
+                        'Frame Only',
+                        'Dekton Tabletop + Frame',
+                ),
+                true
+        );
+}
+
+/**
+ * v1.8.2: prune per-product _wapf_fieldgroup Sunbrella/Ultraleather image-swatch
+ * choices down to the Hub curated roster. Leaves Tenjam resin / Frame fields alone.
+ */
+function ccpatio_hub_prune_wapf_fabrics_to_hub_roster( $product_id ) {
+        $pid = (int) $product_id;
+        if ( $pid <= 0 ) {
+                return false;
+        }
+        $group = get_post_meta( $pid, '_wapf_fieldgroup', true );
+        if ( is_string( $group ) && '' !== trim( $group ) ) {
+                $maybe = function_exists( 'maybe_unserialize' ) ? maybe_unserialize( $group ) : @unserialize( $group );
+                if ( is_array( $maybe ) ) {
+                        $group = $maybe;
+                } else {
+                        $decoded = json_decode( $group, true );
+                        if ( is_array( $decoded ) ) {
+                                $group = $decoded;
+                        }
+                }
+        }
+        if ( ! is_array( $group ) || empty( $group['fields'] ) || ! is_array( $group['fields'] ) ) {
+                return false;
+        }
+        $allow = ccpatio_hub_ecommerce_fabric_allowlist();
+        $changed = false;
+        foreach ( $group['fields'] as $fi => $field ) {
+                if ( ! is_array( $field ) ) {
+                        continue;
+                }
+                $label = isset( $field['label'] ) ? strtolower( html_entity_decode( (string) $field['label'], ENT_QUOTES, 'UTF-8' ) ) : '';
+                $type  = isset( $field['type'] ) ? (string) $field['type'] : '';
+                if ( 'radio' === $type ) {
+                        continue;
+                }
+                $family = null;
+                if ( false !== strpos( $label, 'sunbrella' ) && false === strpos( $label, 'ultraleather' ) ) {
+                        $family = 'sunbrella';
+                } elseif ( false !== strpos( $label, 'ultraleather' ) ) {
+                        $family = 'ultraleather';
+                }
+                if ( null === $family ) {
+                        continue;
+                }
+                if ( empty( $field['options']['choices'] ) || ! is_array( $field['options']['choices'] ) ) {
+                        continue;
+                }
+                $allowed = isset( $allow[ $family ] ) ? $allow[ $family ] : array();
+                $kept    = array();
+                foreach ( $field['options']['choices'] as $choice ) {
+                        if ( ! is_array( $choice ) ) {
+                                continue;
+                        }
+                        $clabel = isset( $choice['label'] ) ? (string) $choice['label'] : '';
+                        $norm   = ccpatio_hub_normalize_fabric_choice_label( $clabel );
+                        if ( in_array( $norm, $allowed, true ) ) {
+                                $kept[] = $choice;
+                        } else {
+                                $changed = true;
+                        }
+                }
+                if ( count( $kept ) !== count( $field['options']['choices'] ) ) {
+                        $group['fields'][ $fi ]['options']['choices'] = array_values( $kept );
+                        $changed = true;
+                }
+        }
+        if ( ! $changed ) {
+                return false;
+        }
+        update_post_meta( $pid, '_wapf_fieldgroup', $group );
+        return true;
+}
+
+/**
  * v1.7.2: Detect whether the product already defines WAPF fabric/upholstery fields
  * in _wapf_fieldgroup so the Hub interactive fabric picker and ATC validator
  * auto-yield instead of rendering a duplicate 3rd required "Fabric *" field.
@@ -4870,11 +5015,42 @@ function ccpatio_hub_should_yield_hub_fabric_ui( $product_id ) {
 }
 
 /**
+ * v1.8.2: true when Hub Fabric * must stay hidden (molded TJM/3P, non-upholstered profile).
+ */
+function ccpatio_hub_should_suppress_hub_fabric_ui( $product_id ) {
+        $pid = (int) $product_id;
+        $sku = '';
+        if ( function_exists( 'wc_get_product' ) ) {
+                $p = wc_get_product( $pid );
+                if ( $p && method_exists( $p, 'get_sku' ) ) {
+                        $sku = (string) $p->get_sku();
+                }
+        }
+        if ( '' === $sku ) {
+                $sku = (string) get_post_meta( $pid, '_sku', true );
+        }
+        if ( ccpatio_hub_is_molded_third_party_sku( $sku ) ) {
+                return true;
+        }
+        // Parent shells may use -PARENT SKU; also check Hub katana meta.
+        $katana = (string) get_post_meta( $pid, '_ccpatio_katana_sku', true );
+        if ( ccpatio_hub_is_molded_third_party_sku( $katana ) ) {
+                return true;
+        }
+        $profile = get_post_meta( $pid, '_ccpatio_surface_profile', true );
+        if ( ccpatio_hub_surface_profile_blocks_fabric_ui( is_string( $profile ) ? $profile : '' ) ) {
+                return true;
+        }
+        return false;
+}
+
+/**
  * Phase A4 storefront: interactive Sunbrella / Ultraleather color swatches.
  * Tier radios (Premium Sunbrella® / Ultraleather®) filter the visible family;
  * buyers must pick a color SKU (posted as ccpatio_fabric_sku).
  * v1.7.2: Auto-yields whenever _wapf_fieldgroup already carries fabric fields
  * (filterable via ccpatio_force_hub_fabric_ui).
+ * v1.8.2: Never renders on FIN-TJM-* / 3P-* or non-upholstered surface profiles.
  */
 function ccpatio_hub_interactive_fabric_storefront_ui() {
         global $product;
@@ -4882,6 +5058,9 @@ function ccpatio_hub_interactive_fabric_storefront_ui() {
                 return;
         }
         $product_id = (int) $product->get_id();
+        if ( ccpatio_hub_should_suppress_hub_fabric_ui( $product_id ) ) {
+                return;
+        }
         if ( ccpatio_hub_should_yield_hub_fabric_ui( $product_id ) ) {
                 return;
         }
@@ -4944,6 +5123,9 @@ function ccpatio_hub_coastal_frame_note_ui() {
 function ccpatio_hub_validate_interactive_fabric( $passed, $product_id, $quantity ) {
         unset( $quantity );
         if ( ! $passed ) {
+                return $passed;
+        }
+        if ( ccpatio_hub_should_suppress_hub_fabric_ui( (int) $product_id ) ) {
                 return $passed;
         }
         if ( ccpatio_hub_should_yield_hub_fabric_ui( (int) $product_id ) ) {
@@ -5413,7 +5595,7 @@ Contributors: ccpatio
 Requires at least: 5.8
 Tested up to: 6.7
 Requires PHP: 7.4
-Stable tag: 1.8.1
+Stable tag: 1.8.2
 License: Proprietary
 
 Bridges WooCommerce checkout shipping to Hub Middleware (https://hub.ccpatio.com/api/shipping/quote),
@@ -5422,13 +5604,15 @@ native Optional Add-Ons dynamic cart pricing, Track A buyer-option contracts (si
 exclusive upfront add-ons, conditional Dekton, interactive fabric color), and APF → canonical Katana
 SKU order-meta guard (_ccpatio_cushion_sku / _ccpatio_frame_sku / _ccpatio_tabletop_sku / _ccpatio_addons_selected_json).
 
+v1.8.2 (TJM fabric guard + E-Commerce fabric lock): FIN-TJM-*/3P-* never render Hub Fabric *; Pull & Sync prunes WAPF Sunbrella/Ultraleather swatches to Hub curated 16+4 (drops Shelter White); molded surface profiles suppress Fabric * ATC validation.
+
 v1.8.1 (flea fly-through remediation): Hub draftPostIds twins are drafted and their SKUs released as DRAFT-DUP-<id>-<sku> BEFORE bind so the canonical post claims its SKU (WOOSAH-TWIN); overwrite_legacy_media only replaces the gallery with a non-empty Hub gallery and otherwise keeps the existing gallery minus the hero; required swatch validation ignores hidden inputs; showroom_inquiry PDPs never show "out of stock"; WAPF Options / Grand total re-sync after WAPF re-renders.
 
-Build: buyer-options-ssot (v1.8.1) — two-mode storefront (ecommerce vs showroom_inquiry "Request a Quote / Design Consultation"); in-place empty-SKU binding + surgical duplicate draft pass; FedEx LTL (50-state TaxJar governed, 25s quote timeout + one retry, "Standard LTL Freight (Estimated)" fallback) + Will Call Factory Phoenix $0 (85043 origin tax + street address); WAPF fabric auto-yield + required swatch validation + Grand total sync; toggleable custom-order terms (ON by default); swatch cover CSS; dynamic selected-size & dimensions subheader under product H1 (ON by default); Elementor <details><summary> Materials/Warranty accordion bridge (clean legacy Care replacement + cloned Elementor +/- icon) + guaranteed Rank Math/Yoast SEO & Care/Warranty meta persistence across both REST v3 and Pull & Sync WAF fallback.
+Build: tjm-fabric-guard-ecommerce-lock (v1.8.2) — inherits buyer-options-ssot two-mode storefront + WAPF auto-yield; adds molded Tenjam/3P Hub Fabric * suppress and Hub-roster WAPF fabric prune on Pull & Sync.
 
 == Setup ==
-1. Upload and activate this plugin (v1.8.1 / build buyer-options-ssot) on your WooCommerce store.
-2. Confirm Plugins list shows Version 1.8.1 (and CC Patio Build: buyer-options-ssot in the plugin header).
+1. Upload and activate this plugin (v1.8.2 / build tjm-fabric-guard-ecommerce-lock) on your WooCommerce store.
+2. Confirm Plugins list shows Version 1.8.2 (and CC Patio Build: tjm-fabric-guard-ecommerce-lock in the plugin header).
 3. Activation auto-sets lbs/in/calc_taxes and attaches CC Patio Hub Freight to the US zone when possible.
 4. Authenticated Hub downloads pre-bake Hub URL + shared secret (still editable under WP Admin → WooCommerce → CC Patio Hub Sync AND the shipping method instance settings).
 5. Click "1-Click Auto-Configure Store Settings, Webhooks, Shipping Zone & TaxJar Flags".
@@ -5648,6 +5832,23 @@ export function hubShippingPhpHasInteractiveFabricGuard(
   );
 }
 
+/** v1.8.2: suppress Hub Fabric * on FIN-TJM- / 3P- SKUs + prune WAPF to Hub curated 16+4. */
+export function hubShippingPhpHasTjmFabricAndEcommerceLockGuard(
+  php = CCPATIO_HUB_SHIPPING_PHP,
+): boolean {
+  return (
+    php.includes("function ccpatio_hub_is_molded_third_party_sku") &&
+    php.includes("function ccpatio_hub_should_suppress_hub_fabric_ui") &&
+    php.includes("function ccpatio_hub_prune_wapf_fabrics_to_hub_roster") &&
+    php.includes("function ccpatio_hub_ecommerce_fabric_allowlist") &&
+    php.includes("FIN-TJM-") &&
+    php.includes("'shelter linen'") &&
+    php.includes("'kindle silk'") &&
+    !php.includes("'shelter white'") &&
+    php.includes(`Version: ${HUB_SHIPPING_PLUGIN_VERSION}`)
+  );
+}
+
 /** True when zip PHP includes Auto-Configure + APF guard + 2048px sideload protection. */
 export function hubShippingPhpHasAutoProvisionAndApfGuard(
   php = applyBakePlaceholders(CCPATIO_HUB_SHIPPING_PHP),
@@ -5688,6 +5889,8 @@ export function hubShippingPhpHasTrackABuyerOptionsContracts(
     hubShippingPhpHasConditionalDektonGuard(php) &&
     // A4 — interactive fabric color + Bone/Bronze powder + coastal note
     hubShippingPhpHasInteractiveFabricGuard(php) &&
+    // v1.8.2 — molded TJM/3P Fabric * suppress + WAPF Hub fabric lock
+    hubShippingPhpHasTjmFabricAndEcommerceLockGuard(php) &&
     // Shipping policy retained
     hubShippingPhpHasWillCallPhoenixOnlyEmergency(php)
   );

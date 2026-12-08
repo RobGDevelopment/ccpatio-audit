@@ -142,6 +142,8 @@ export function inferSurfaceProfile(input: {
   productName?: string | null;
   collectionLabel?: string | null;
   attributes?: Record<string, unknown> | null;
+  /** Catalog SKU — FIN-TJM-* / 3P-* molded rows never inherit Cushion + Frame. */
+  globalSku?: string | null;
 }): SurfaceProfile {
   const attr = input.attributes ?? {};
   const stored = attr.surface_profile ?? attr.addon_profile ?? attr.customizable_surface;
@@ -157,6 +159,18 @@ export function inferSurfaceProfile(input: {
     return stored;
   }
   const hay = `${input.productName ?? ""} ${input.collectionLabel ?? ""}`.toUpperCase();
+  const sku = String(input.globalSku ?? "")
+    .trim()
+    .toUpperCase();
+  // Tenjam / third-party molded (Laylo, Shayz, Woosah, Mibster, …): vendor resin
+  // colors only — never Hub Sunbrella/Ultraleather Fabric *.
+  if (
+    (sku.startsWith("FIN-TJM-") || sku.startsWith("3P-") || /\bTENJAM\b/.test(hay)) &&
+    !/\bUMBRELLA\b|\bCANOPY\b/.test(hay) &&
+    !/-UMB(?:-|$)/.test(sku)
+  ) {
+    return "Finish / Hardware Only [Heaters, Lamps, Pool]";
+  }
   // Standalone throw pillows use Cushion Fabric Only (never frame_finish or table_top).
   if (/\b(?:SQUARE|LUMBAR|THROW)\s+PILLOW\b/.test(hay) && !/\bSOFA\b|\bCHAIR\b|\bLOUNGER\b|\bDAYBED\b/.test(hay)) {
     return "Cushion Fabric Only";

@@ -149,11 +149,11 @@ describe("Workstream 1 + Lock #1 — Catalog Variation, WAPF & Canary Remediatio
   });
 });
 
-describe("Workstream 2 + Lock #3 + Lock #5 — Plugin v1.8.1 (retaining all v1.7.2/v1.7.3 locks) & 50-State Freight Taxability", () => {
-  it("ships plugin v1.8.1 with all v1.7.2 safeguards, custom-order terms defaulted ON (v1.8.1 F32), and balanced PHP braces", () => {
-    expect(HUB_SHIPPING_PLUGIN_VERSION).toBe("1.8.1");
-    expect(CCPATIO_HUB_SHIPPING_PHP).toContain("Version: 1.8.1");
-    expect(CCPATIO_HUB_SHIPPING_README).toContain("Stable tag: 1.8.1");
+describe("Workstream 2 + Lock #3 + Lock #5 — plugin v1.8.2 (retaining all v1.7.2/v1.7.3 locks) & 50-State Freight Taxability", () => {
+  it("ships plugin v1.8.2 with all v1.7.2 safeguards, custom-order terms defaulted ON (v1.8.1 F32), and balanced PHP braces", () => {
+    expect(HUB_SHIPPING_PLUGIN_VERSION).toBe("1.8.2");
+    expect(CCPATIO_HUB_SHIPPING_PHP).toContain("Version: 1.8.2");
+    expect(CCPATIO_HUB_SHIPPING_README).toContain("Stable tag: 1.8.2");
     expect(hubShippingPhpHasV172CheckoutAndUxSafeguards(CCPATIO_HUB_SHIPPING_PHP)).toBe(true);
 
     // Lock #3: default OFF ('0') so PrimeView's Item 4B checkbox is never duplicated

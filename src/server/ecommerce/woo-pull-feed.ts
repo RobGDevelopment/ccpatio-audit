@@ -124,6 +124,10 @@ import {
   buildActivePowderSwatchesJson,
   filterSwatchesBySurfaceProfile,
 } from "@/server/ecommerce/storefront-swatches";
+import {
+  isMoldedOrThirdPartyNonUpholsteredSku,
+  stripUpholsteryAddonsForMoldedThirdParty,
+} from "@/server/ecommerce/non-upholstered-third-party";
 
 export type WooPullFeedFamilyVariation = {
   globalSku: string;
@@ -1317,6 +1321,7 @@ export async function buildWooPullFeedBundle(
     const surfaceProfile = inferSurfaceProfile({
       productName: seed?.productNameRaw ?? seedListing?.product_name ?? card.familyTitle,
       collectionLabel: seedListing?.collection_label ?? null,
+      globalSku: anchorSku,
     });
     const filteredSwatches = filterSwatchesBySurfaceProfile(surfaceProfile, baseSwatchManifests);
     // Phase A3: Hub 32-only Dekton palette; full roster for tabletop profiles.
@@ -1325,14 +1330,23 @@ export async function buildWooPullFeedBundle(
       { forceFullRoster: surfaceProfileRequiresDekton(surfaceProfile) },
     );
     // Phase A4: family-tagged fabric + canonical powder labels + section/coastal meta.
-    const fabricSwatchesJson = enrichFabricSwatchesWithFamily(
-      filteredSwatches.fabricSwatchesJson,
-    );
+    // Molded Tenjam / 3P-* never emit Hub Fabric * manifests (vendor resin WAPF stays).
+    const fabricSwatchesJson = isMoldedOrThirdPartyNonUpholsteredSku(anchorSku)
+      ? "[]"
+      : enrichFabricSwatchesWithFamily(filteredSwatches.fabricSwatchesJson);
     const powderSwatchesJson = sanitizePowderSwatchesJsonToHubCanonical(
       filteredSwatches.powderSwatchesJson,
     );
     const dektonRequired = dektonRequiredMetaValue(surfaceProfile);
-    const finishLabelMeta = buildFinishLabelSectionMeta(card.familyKey);
+    const finishLabelMeta = isMoldedOrThirdPartyNonUpholsteredSku(anchorSku)
+      ? {
+          _ccpatio_upholstery_label: "",
+          _ccpatio_pillow_label: "",
+          _ccpatio_frame_section_label: "",
+          _ccpatio_coastal_frame_note: "0" as const,
+          _ccpatio_coastal_frame_note_text: "",
+        }
+      : buildFinishLabelSectionMeta(card.familyKey);
     const familyAssignedRaw =
       (seedListing?.assigned_addons && seedListing.assigned_addons.length > 0
         ? seedListing.assigned_addons
@@ -1341,9 +1355,13 @@ export async function buildWooPullFeedBundle(
             .find((a) => a && a.length > 0)) ?? [];
     // Defense: never emit retired ADD-QDR-COR / legacy pillow SKUs even if stale JSON remains.
     // Phase A2: Online Product families get canonical top+optional Hub assignments.
-    const familyAssigned = applyTopAddonMigrationAssignments(
-      sanitizeInboundAssignedAddons(familyAssignedRaw),
-      card.familyKey,
+    // Molded FIN-TJM-* / 3P-*: strip throw pillows + weather covers.
+    const familyAssigned = stripUpholsteryAddonsForMoldedThirdParty(
+      anchorSku,
+      applyTopAddonMigrationAssignments(
+        sanitizeInboundAssignedAddons(familyAssignedRaw),
+        card.familyKey,
+      ),
     );
     const familyAddonsResolved = resolveListingStorefrontAddons(familyAssigned, activeAddons, {
       globalSku: anchorSku,
@@ -1573,9 +1591,12 @@ export async function buildWooPullFeedBundle(
         ?.familyKey ?? listing?.storefront_display_title ?? p.storefrontDisplayTitle ?? null;
     const skuAddons = serializeAddonsForWooFeed(
       resolveListingStorefrontAddons(
-        applyTopAddonMigrationAssignments(
-          sanitizeInboundAssignedAddons(listing?.assigned_addons),
-          skuFamilyKey,
+        stripUpholsteryAddonsForMoldedThirdParty(
+          p.globalSku,
+          applyTopAddonMigrationAssignments(
+            sanitizeInboundAssignedAddons(listing?.assigned_addons),
+            skuFamilyKey,
+          ),
         ),
         activeAddons,
         { globalSku: p.globalSku },

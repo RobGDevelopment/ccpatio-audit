@@ -12,10 +12,10 @@ test.describe("shipping-plugin-will-call-and-hub-assurance", () => {
       join(process.cwd(), "src/server/shipping/woo-shipping-plugin-zip.ts"),
       "utf8",
     );
-    expect(src).toContain('HUB_SHIPPING_PLUGIN_VERSION = "1.8.1"');
-    expect(src).toContain('HUB_SHIPPING_PLUGIN_BUILD = "buyer-options-ssot"');
-    expect(src).toContain("Version: 1.8.1");
-    expect(src).toContain("buyer-options-ssot");
+    expect(src).toContain('HUB_SHIPPING_PLUGIN_VERSION = "1.8.2"');
+    expect(src).toContain('HUB_SHIPPING_PLUGIN_BUILD = "tjm-fabric-guard-ecommerce-lock"');
+    expect(src).toContain("Version: 1.8.2");
+    expect(src).toContain("tjm-fabric-guard-ecommerce-lock");
     expect(src).toContain("resolve_hub_url");
     expect(src).toContain("resolve_shared_secret");
 
@@ -34,7 +34,7 @@ test.describe("shipping-plugin-will-call-and-hub-assurance", () => {
       join(process.cwd(), "src/components/shipping/ShippingTaxjarConsole.tsx"),
       "utf8",
     );
-    expect(ui).toContain("Download ccpatio-hub-shipping.zip (v1.8.1)");
+    expect(ui).toContain("Download ccpatio-hub-shipping.zip (v1.8.2)");
     expect(ui).toContain("ccpatio_willcall_factory_phoenix");
     expect(ui).toContain("method-showroom-pickups-retired");
     expect(ui).not.toContain('id: "ccpatio_pickup_scottsdale"');
