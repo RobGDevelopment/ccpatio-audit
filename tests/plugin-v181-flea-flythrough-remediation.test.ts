@@ -18,6 +18,7 @@ import {
   isUncuratedSkuShellTitle,
   isVerifiedCcpatioHeroUrl,
   resolveCommerceMode,
+  resolveFamilyCommerceMode,
   resolveWooPullFeedBindTarget,
   shouldIncludeInWooPullFeed,
   WOO_PULL_FEED_BIND_OVERRIDES,
@@ -106,18 +107,52 @@ describe("SYNC-FLOOD feed ringfence", () => {
     ).toBe(false);
   });
 
-  it("requires verified www.ccpatio.com heroes", () => {
+  it("requires verified www.ccpatio.com or Supabase public-storage heroes", () => {
     expect(isVerifiedCcpatioHeroUrl("https://www.ccpatio.com/wp-content/uploads/x.jpg")).toBe(
       true,
     );
     expect(
       isVerifiedCcpatioHeroUrl(
-        "https://nnvxmrwazvxuojgvzxrz.supabase.co/storage/v1/object/public/x.jpg",
+        "https://nnvxmrwazvxuojgvzxrz.supabase.co/storage/v1/object/public/product-images/x.jpg",
+      ),
+    ).toBe(true);
+    expect(
+      isVerifiedCcpatioHeroUrl(
+        "https://nnvxmrwazvxuojgvzxrz.supabase.co/storage/v1/object/private/x.jpg",
       ),
     ).toBe(false);
+    expect(isVerifiedCcpatioHeroUrl("https://evil.example/x.jpg")).toBe(false);
     expect(isVerifiedCcpatioHeroUrl("")).toBe(false);
   });
+
+  it("family commerceMode stays ecommerce when any phase_1 child is purchasable", () => {
+    const hero = "https://www.ccpatio.com/wp-content/uploads/bravada.jpg";
+    expect(
+      resolveFamilyCommerceMode({
+        familyHeroImageUrl: hero,
+        anchorSku: "FIN-BRV-ARM-SOF-34X34",
+        anchorLaunchPhase: "later",
+        children: [
+          { globalSku: "FIN-BRV-ARM-SOF-34X34", launchPhase: "later" },
+          { globalSku: "FIN-BRV-ARM-SOF-72X34", launchPhase: "phase_1" },
+          { globalSku: "FIN-BRV-ARM-SOF-96X34", launchPhase: "phase_1" },
+        ],
+      }),
+    ).toBe("ecommerce");
+    expect(
+      resolveFamilyCommerceMode({
+        familyHeroImageUrl: hero,
+        anchorSku: "FIN-BRV-ARM-SOF-34X34",
+        anchorLaunchPhase: "later",
+        children: [
+          { globalSku: "FIN-BRV-ARM-SOF-34X34", launchPhase: "later" },
+          { globalSku: "FIN-KIN-MIS-HEATER", launchPhase: "phase_1" },
+        ],
+      }),
+    ).toBe("showroom_inquiry");
+  });
 });
+
 
 describe("DAI-COLLIDE / BRK-MULTI / bind invariants", () => {
   it("forces dedicated parent for Daisy oval and binds round/brooklyn/lido/woosah/kindle", () => {

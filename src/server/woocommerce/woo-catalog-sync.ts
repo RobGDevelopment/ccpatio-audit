@@ -995,13 +995,21 @@ export function buildSurgicalWooPayload(
       });
       // Gate variation attrs by the same count>=2 axis emit flags so singleton
       // Select Size is cleared on children, not just omitted from the parent.
+      // Always emit a non-empty Size option when the size axis is active so Woo
+      // never materializes orphan attributes:[] variations under a Size parent.
       const attrs: Array<Record<string, unknown>> = [];
-      if (axes.emitSizeAttribute && variation.sizeLabel) {
-        attrs.push({
-          ...bindGlobal("Select Size"),
-          name: "Select Size",
-          option: variation.sizeLabel,
-        });
+      if (axes.emitSizeAttribute) {
+        const sizeOption =
+          variation.sizeLabel?.trim() ||
+          axes.selectSizeOptions.find((o) => o.trim().length > 0) ||
+          variation.sku;
+        if (sizeOption) {
+          attrs.push({
+            ...bindGlobal("Select Size"),
+            name: "Select Size",
+            option: sizeOption,
+          });
+        }
       }
       if (axes.emitFacingAttribute && variation.facing) {
         attrs.push({
@@ -1660,7 +1668,7 @@ export async function pushParentToWoo(
       const candidates = catalogSkuLookupCandidates(parent.sku, { isVariable });
       for (const candidate of candidates) {
         const list = await wooV3Fetch<
-          Array<{ id?: number; sku?: string; status?: string }>
+          Array<{ id?: number; sku?: string; status?: string; type?: string; parent_id?: number }>
         >(
           `/products?sku=${encodeURIComponent(candidate)}&status=any&per_page=5`,
         );
@@ -1671,13 +1679,65 @@ export async function pushParentToWoo(
             (r) =>
               typeof r?.id === "number" &&
               r.id > 0 &&
-              String(r.status ?? "").toLowerCase() !== "trash",
+              String(r.status ?? "").toLowerCase() !== "trash" &&
+              String(r.type ?? "").toLowerCase() !== "variation",
           ) ??
-          rows.find((r) => typeof r?.id === "number" && r.id > 0) ??
+          rows.find(
+            (r) =>
+              typeof r?.id === "number" &&
+              r.id > 0 &&
+              String(r.type ?? "").toLowerCase() !== "variation",
+          ) ??
           null;
         if (existing && typeof existing.id === "number") {
           productId = existing.id;
           break;
+        }
+        // Variation hit → adopt its parent so we PUT instead of POSTing a SKU
+        // already present in Woo's lookup table.
+        const variationHit =
+          rows.find(
+            (r) =>
+              typeof r?.id === "number" &&
+              r.id > 0 &&
+              String(r.type ?? "").toLowerCase() === "variation" &&
+              Number(r.parent_id) > 0,
+          ) ?? null;
+        if (variationHit && Number(variationHit.parent_id) > 0) {
+          productId = Number(variationHit.parent_id);
+          break;
+        }
+      }
+      // Final collision guard: resolve via child variation SKUs → parent_id.
+      if (!(Number.isFinite(productId) && productId > 0)) {
+        for (const childSku of childSkus) {
+          try {
+            const byChild = await wooV3Fetch<
+              Array<{ id?: number; sku?: string; type?: string; parent_id?: number; status?: string }>
+            >(
+              `/products?sku=${encodeURIComponent(childSku)}&status=any&per_page=5`,
+            );
+            const childRows = Array.isArray(byChild.data) ? byChild.data : [];
+            const parentFromChild =
+              childRows.find(
+                (r) =>
+                  String(r.type ?? "").toLowerCase() === "variation" &&
+                  Number(r.parent_id) > 0 &&
+                  String(r.status ?? "").toLowerCase() !== "trash",
+              ) ??
+              childRows.find(
+                (r) =>
+                  String(r.type ?? "").toLowerCase() === "variation" &&
+                  Number(r.parent_id) > 0,
+              ) ??
+              null;
+            if (parentFromChild && Number(parentFromChild.parent_id) > 0) {
+              productId = Number(parentFromChild.parent_id);
+              break;
+            }
+          } catch {
+            // soft — continue candidates
+          }
         }
       }
     }

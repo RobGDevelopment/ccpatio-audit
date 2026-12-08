@@ -13,7 +13,11 @@ import {
   hubShippingPhpHasV176EscapeAndPaginatedPull,
   hubShippingPhpHasV180TwoModeCommerce,
 } from "@/server/shipping/woo-shipping-plugin-zip";
-import { resolveCommerceMode } from "@/server/ecommerce/woo-pull-feed";
+import {
+  isVerifiedCcpatioHeroUrl,
+  resolveCommerceMode,
+  resolveFamilyCommerceMode,
+} from "@/server/ecommerce/woo-pull-feed";
 
 const php = buildCcpatioHubShippingPhp({
   hubUrl: "https://hub.ccpatio.com",
@@ -46,15 +50,15 @@ function extractPureScripts(source: string): Array<{ offset: number; body: strin
   return out;
 }
 
-describe("v1.8.1 metadata", () => {
-  it("ships Version 1.8.1 across TS constant, PHP header, define, pull log and README", () => {
+describe("v1.8.2 metadata (plugin frozen)", () => {
+  it("ships Version 1.8.2 across TS constant, PHP header, define, pull log and README", () => {
     expect(HUB_SHIPPING_PLUGIN_VERSION).toBe("1.8.2");
     expect(php).toContain("Version: 1.8.2");
     expect(php).toContain("define( 'CCPATIO_HUB_SHIPPING_VERSION', '1.8.2' )");
     expect(php).toContain("paginated v1.8.2");
     expect(php).not.toContain("1.7.8' )");
     expect(CCPATIO_HUB_SHIPPING_README).toContain("Stable tag: 1.8.2");
-    expect(CCPATIO_HUB_SHIPPING_README).toContain("Version 1.8.1");
+    expect(CCPATIO_HUB_SHIPPING_README).toContain("Version 1.8.2");
   });
 
   it("v1.7.6 escape/pagination + v1.7.2 safeguards + v1.8.1 predicates all hold", () => {
@@ -266,7 +270,33 @@ describe("woo-pull-feed resolveCommerceMode", () => {
     [{ launchPhase: "later", heroImageUrl: "https://www.ccpatio.com/a.jpg" }, "showroom_inquiry"],
     [{ launchPhase: null, heroImageUrl: "https://www.ccpatio.com/a.jpg" }, "showroom_inquiry"],
     [{ launchPhase: undefined, heroImageUrl: undefined }, "showroom_inquiry"],
+    [
+      {
+        launchPhase: "phase_1",
+        heroImageUrl:
+          "https://nnvxmrwazvxuojgvzxrz.supabase.co/storage/v1/object/public/product-images/taylor.jpg",
+        globalSku: "FIN-TAY-DIN-CHA-24X23",
+      },
+      "ecommerce",
+    ],
   ])("%o → %s", (input, expected) => {
     expect(resolveCommerceMode(input)).toBe(expected);
+  });
+
+  it("accepts Supabase public heroes for Taylor Chair With Arms", () => {
+    expect(
+      isVerifiedCcpatioHeroUrl(
+        "https://nnvxmrwazvxuojgvzxrz.supabase.co/storage/v1/object/public/product-images/taylor-chair.jpg",
+      ),
+    ).toBe(true);
+    expect(
+      resolveFamilyCommerceMode({
+        familyHeroImageUrl:
+          "https://nnvxmrwazvxuojgvzxrz.supabase.co/storage/v1/object/public/product-images/taylor-chair.jpg",
+        children: [{ globalSku: "FIN-TAY-DIN-CHA-24X23", launchPhase: "phase_1" }],
+        anchorSku: "FIN-TAY-DIN-CHA-24X23",
+        anchorLaunchPhase: "phase_1",
+      }),
+    ).toBe("ecommerce");
   });
 });

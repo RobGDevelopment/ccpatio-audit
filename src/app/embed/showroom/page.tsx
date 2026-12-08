@@ -1,5 +1,11 @@
 import { getPimSession } from "@/lib/pim-audit";
 import { readActorFromSearchRecord } from "@/lib/embed-actor-params";
+import {
+  embedKeyFromSearchRecord,
+  embedKeyIsValid,
+  getGhlEmbedSecret,
+  mintEmbedSessionToken,
+} from "@/lib/embed-auth";
 import { getShowroomFeatureFlags } from "@/lib/showroom-feature-flags";
 import { SalesStockView } from "@/app/showroom/stock/SalesStockView";
 import { loadShowroomSalesInventory } from "@/server/showroom/stock";
@@ -12,12 +18,29 @@ import {
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
+function firstSearchParam(
+  value: string | string[] | undefined,
+): string | null {
+  const raw = (Array.isArray(value) ? value[0] : value)?.trim() ?? "";
+  return raw.length > 0 ? raw : null;
+}
+
 export default async function EmbedShowroomPage({
   searchParams,
 }: {
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
-  const session = await getPimSession();
+  // Prefer explicit iframe token / key from the URL — third-party cookies are unreliable in GHL.
+  const params = await searchParams;
+  const secret = getGhlEmbedSecret();
+  let embedToken = firstSearchParam(params.embedToken);
+  if (!embedToken) {
+    const key = embedKeyFromSearchRecord(params);
+    if (key && embedKeyIsValid(key, secret)) {
+      embedToken = await mintEmbedSessionToken(secret);
+    }
+  }
+  const session = await getPimSession(embedToken);
   if (!session) {
     return (
       <main className="flex h-full min-h-0 flex-1 items-center justify-center bg-[#FAFAFA] px-6 text-sm text-slate-700">
@@ -26,7 +49,7 @@ export default async function EmbedShowroomPage({
     );
   }
 
-  const actor = readActorFromSearchRecord(await searchParams);
+  const actor = readActorFromSearchRecord(params);
   const featureFlags = getShowroomFeatureFlags();
 
   let initialCards: SalesStockCard[] = [];

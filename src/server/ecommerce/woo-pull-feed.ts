@@ -361,7 +361,13 @@ export const WOO_PULL_FEED_HERO_OVERRIDES: Readonly<Record<string, string>> = {
 /** Brooklyn Corner Sofa size/facing children share one variable family. */
 export const WOO_PULL_FEED_BROOKLYN_CORNER_SOFA_PARENT_KEY = "brooklyn-corner-sofa";
 
-/** Verified www.ccpatio.com hero — required for every emitted feed family (v1.8.1). */
+/**
+ * Verified hero hosts for feed emission:
+ * - www.ccpatio.com / ccpatio.com WP media
+ * - Hub Supabase public storage (`*.supabase.co/storage/v1/object/public/...`)
+ *   so photographed phase_1 SKUs (e.g. Taylor Chair With Arms) are not dropped
+ *   when Hub FGC still points at the Supabase public object URL.
+ */
 export function isVerifiedCcpatioHeroUrl(url: string | null | undefined): boolean {
   const raw = String(url ?? "").trim();
   if (!raw) return false;
@@ -369,11 +375,49 @@ export function isVerifiedCcpatioHeroUrl(url: string | null | undefined): boolea
     const u = new URL(raw);
     if (u.protocol !== "https:") return false;
     const host = u.hostname.toLowerCase();
-    if (host !== "www.ccpatio.com" && host !== "ccpatio.com") return false;
-    return u.pathname.length > 1;
+    if (host === "www.ccpatio.com" || host === "ccpatio.com") {
+      return u.pathname.length > 1;
+    }
+    if (
+      host.endsWith(".supabase.co") &&
+      u.pathname.includes("/storage/v1/object/public/")
+    ) {
+      return u.pathname.length > "/storage/v1/object/public/".length;
+    }
+    return false;
   } catch {
     return false;
   }
+}
+
+/**
+ * Family-level commerce mode: if ANY purchasable child resolves to ecommerce
+ * (phase_1 + verified hero + not force-showroom), the family is ecommerce.
+ * Prevents a later sibling anchor (e.g. FIN-BRV-ARM-SOF-34X34) from dragging
+ * phase_1 siblings into showroom_inquiry.
+ */
+export function resolveFamilyCommerceMode(input: {
+  familyHeroImageUrl: string | null | undefined;
+  children: ReadonlyArray<{
+    globalSku: string;
+    launchPhase?: string | null | undefined;
+  }>;
+  anchorSku?: string | null | undefined;
+  anchorLaunchPhase?: string | null | undefined;
+}): CommerceMode {
+  for (const child of input.children) {
+    const mode = resolveCommerceMode({
+      launchPhase: child.launchPhase,
+      heroImageUrl: input.familyHeroImageUrl,
+      globalSku: child.globalSku,
+    });
+    if (mode === "ecommerce") return "ecommerce";
+  }
+  return resolveCommerceMode({
+    launchPhase: input.anchorLaunchPhase,
+    heroImageUrl: input.familyHeroImageUrl,
+    globalSku: input.anchorSku,
+  });
 }
 
 export function isInternalJobSku(sku: string | null | undefined): boolean {
@@ -1460,16 +1504,22 @@ export async function buildWooPullFeedBundle(
     const anchorListing = findListing(anchorSku) ?? seedListing;
     const childSkuList = card.children.map((c) => c.globalSku);
     const forceDedicated = familyRequiresDedicatedParent(childSkuList);
-    const familyCommerceMode = resolveCommerceMode({
-      launchPhase: anchorListing?.launch_phase,
-      heroImageUrl: familyHeroImageUrl,
-      globalSku: anchorSku,
+    const childLaunchPhases = card.children.map((ch) => ({
+      globalSku: ch.globalSku,
+      launchPhase:
+        findListing(ch.globalSku)?.launch_phase ?? anchorListing?.launch_phase,
+    }));
+    const familyCommerceMode = resolveFamilyCommerceMode({
+      familyHeroImageUrl,
+      children: childLaunchPhases,
+      anchorSku,
+      anchorLaunchPhase: anchorListing?.launch_phase,
     });
-    for (const ch of card.children) {
+    for (const ch of childLaunchPhases) {
       commerceModeBySku.set(
         ch.globalSku.trim().toUpperCase(),
         resolveCommerceMode({
-          launchPhase: findListing(ch.globalSku)?.launch_phase ?? anchorListing?.launch_phase,
+          launchPhase: ch.launchPhase,
           heroImageUrl: familyHeroImageUrl,
           globalSku: ch.globalSku,
         }),
