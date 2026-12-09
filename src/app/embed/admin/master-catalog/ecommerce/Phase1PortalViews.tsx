@@ -2268,13 +2268,20 @@ export function Model3dCell({
       onToast?.("Upload a binary .glb (not .gltf).");
       return;
     }
+    // Surgical: wrap human-readable .glb names onto the row SKU without a dead-end reject.
+    const uploadFile =
+      /^FIN-/i.test(file.name) || file.name.toUpperCase().startsWith(`${sku.toUpperCase()}.`)
+        ? file
+        : new File([file], `${sku}.glb`, {
+            type: file.type || "model/gltf-binary",
+          });
     setUploading(true);
     const res = await uploadEmbedAsset({
       embedToken,
       kind: "product_3d",
       slot: "glb",
       sku,
-      file,
+      file: uploadFile,
     });
     if (res.ok && sourceFiles?.length) {
       for (const srcFile of sourceFiles) {

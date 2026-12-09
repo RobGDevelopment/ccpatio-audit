@@ -38,7 +38,13 @@ export function inferProductArchetype(input: {
   if (/\bDAYBED\b/.test(hay)) return "daybed";
   if (/\bLOUNGER\b|\bLAY['']?D\b|\bFREELO\b|\bSHAYZ\b|\bWOOSAH\b|\bMOON\b/.test(hay)) return "lounger";
   if (/\bSECTION(?:AL)?\b|\bARMLESS\b|\bCORNER\s+(?:SOFA|CHAIR|PIECE)\b/.test(hay)) return "sectional";
-  if (/\bSOFA\b|\bLOVESEAT\b|\bCLUB\b|\bCHAIR\b|\bSWIVEL\b|\bOTTOMAN\b|\bBENCH\b|\bBARSTOOL\b|\bSWING\b|\bCHAISE\b/.test(hay)) return "seating";
+  if (
+    /\bSOFA\b|\bLOVESEAT\b|\bCLUB\b|\bCHAIR\b|\bSWIVEL\b|\bOTTOMAN\b|\bBENCH\b|\bBARSTOOL\b|\bSWING\b|\bCHAISE\b|\bBOOTH\b|\bDIN-BTH\b|\bDINING\s+BOOTH\b/.test(
+      hay,
+    )
+  ) {
+    return "seating";
+  }
   return "seating";
 }
 

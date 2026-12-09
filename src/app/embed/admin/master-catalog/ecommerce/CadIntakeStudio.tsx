@@ -18,6 +18,7 @@ import {
   type CadRevisionView,
 } from "./cad-intake-actions";
 import {
+  CUSTOM_PIECE_CODE_OPTION,
   FILENAME_HELPER_ADDON_CATS,
   FILENAME_HELPER_BACK_HEIGHTS,
   FILENAME_HELPER_COLLECTIONS,
@@ -26,8 +27,11 @@ import {
   FILENAME_HELPER_SPECS,
   VALID_FILENAME_EXAMPLES,
   buildHelperFilename,
+  defaultSurfaceForPiece,
   helperBuildSpecsSummary,
   parseSketchUpFilename,
+  resolvePieceArchetype,
+  validateCustomPieceCode,
   type SketchUpAssetKind,
   type SketchUpCadExtension,
 } from "@/server/ecommerce/sketchup-filename-minter";
@@ -36,6 +40,10 @@ import {
   PILLOW_OPTIONS,
   PRODUCT_WORKFLOW_LABEL,
 } from "@/server/ecommerce/portal-build-specs";
+import SmartCadRenamePanel, {
+  type SmartCadRenameResult,
+} from "@/components/cad/SmartCadRenamePanel";
+import { mintStorefrontProductAction } from "../actions";
 
 type Props = {
   onToast?: (msg: string, tone?: "ok" | "err") => void;
@@ -73,10 +81,32 @@ export default function CadIntakeStudio({
   const [error, setError] = useState<string | null>(null);
   const [examples, setExamples] = useState<string[] | null>(null);
   const [revisions, setRevisions] = useState<CadRevisionView[]>([]);
-  const [loadingQueue, setLoadingQueue] = useState(true);
+  const [initialLoading, setInitialLoading] = useState(true);
+  const [isRefreshing, setIsRefreshing] = useState(false);
   const [optionalSpecsOpen, setOptionalSpecsOpen] = useState(false);
   const [uploadStatus, setUploadStatus] = useState<string | null>(null);
+  const [pendingSmartFile, setPendingSmartFile] = useState<File | null>(null);
+  const [customTypeCode, setCustomTypeCode] = useState("");
+  const [typeSelect, setTypeSelect] = useState("");
   const uploadAbortRef = useRef<AbortController | null>(null);
+  const queueHydratedRef = useRef(false);
+
+  const resolvedTypeCode = useMemo(() => {
+    if (typeSelect === CUSTOM_PIECE_CODE_OPTION) {
+      const v = validateCustomPieceCode(customTypeCode);
+      return v.ok ? v.code : "";
+    }
+    return typeSelect || typeCode;
+  }, [typeSelect, customTypeCode, typeCode]);
+
+  useEffect(() => {
+    setTypeCode(resolvedTypeCode);
+  }, [resolvedTypeCode]);
+
+  const dimsMissingHighlight =
+    Boolean(collection) &&
+    Boolean(resolvedTypeCode) &&
+    (widthIn === "" || depthIn === "");
 
   const helperComplete = useMemo(() => {
     const dimsOk =
@@ -86,9 +116,17 @@ export default function CadIntakeStudio({
       depthIn > 0;
     if (!dimsOk || !collection) return false;
     return assetKind === "product"
-      ? Boolean(typeCode)
+      ? Boolean(resolvedTypeCode)
       : Boolean(addonCat) && Boolean(addonName.trim());
-  }, [assetKind, collection, typeCode, addonCat, addonName, widthIn, depthIn]);
+  }, [
+    assetKind,
+    collection,
+    resolvedTypeCode,
+    addonCat,
+    addonName,
+    widthIn,
+    depthIn,
+  ]);
 
   const suggestedFilename = useMemo(() => {
     if (!helperComplete || widthIn === "" || depthIn === "") {
@@ -99,7 +137,7 @@ export default function CadIntakeStudio({
     return buildHelperFilename({
       assetKind,
       collectionCode: collection,
-      typeOrCatCode: assetKind === "product" ? typeCode : addonCat,
+      typeOrCatCode: assetKind === "product" ? resolvedTypeCode : addonCat,
       nameToken: addonName,
       widthIn,
       depthIn,
@@ -110,7 +148,7 @@ export default function CadIntakeStudio({
     helperComplete,
     assetKind,
     collection,
-    typeCode,
+    resolvedTypeCode,
     addonCat,
     addonName,
     widthIn,
@@ -125,13 +163,17 @@ export default function CadIntakeStudio({
   );
 
   const refreshQueue = useCallback(async () => {
-    setLoadingQueue(true);
+    const first = !queueHydratedRef.current;
+    if (first) setInitialLoading(true);
+    else setIsRefreshing(true);
     const res = await listCadAssetRevisionsAction({ embedToken });
     if (res.ok) {
       // Action returns all kinds — keep product vs add-on panels separate.
       setRevisions(res.revisions.filter((r) => r.assetKind === assetKind));
     } else setError(res.error);
-    setLoadingQueue(false);
+    queueHydratedRef.current = true;
+    setInitialLoading(false);
+    setIsRefreshing(false);
   }, [embedToken, assetKind]);
 
   useEffect(() => {
@@ -164,9 +206,7 @@ export default function CadIntakeStudio({
     }
   }
 
-  async function handleFiles(fileList: FileList | null) {
-    if (!fileList?.length) return;
-    const file = fileList[0]!;
+  async function uploadCanonicalCadFile(file: File) {
     uploadAbortRef.current?.abort();
     const controller = new AbortController();
     uploadAbortRef.current = controller;
@@ -180,12 +220,27 @@ export default function CadIntakeStudio({
     try {
       const parsed = parseSketchUpFilename(file.name);
       if (!parsed.ok) {
+        const lower = file.name.toLowerCase();
+        if (/\.(glb|skp)$/.test(lower)) {
+          setPendingSmartFile(file);
+          setUploadStatus(
+            `Held ${file.name} — map & auto-rename instead of discarding`,
+          );
+          setError(null);
+          setExamples(null);
+          onToast?.(
+            "Human-readable filename detected — use Map & Auto-Rename below.",
+            "ok",
+          );
+          return;
+        }
         setError(parsed.error);
         setExamples(parsed.examples);
         setUploadStatus(`Filename rejected for ${file.name}`);
         onToast?.(parsed.error, "err");
         return;
       }
+      setPendingSmartFile(null);
 
       setUploadStatus(`Hashing ${parsed.canonicalSku} (${parsed.extension})…`);
       const sha = await sha256Hex(file);
@@ -320,6 +375,64 @@ export default function CadIntakeStudio({
     }
   }
 
+  async function handleFiles(fileList: FileList | null) {
+    if (!fileList?.length) return;
+    await uploadCanonicalCadFile(fileList[0]!);
+  }
+
+  async function onSmartRenameConfirm(result: SmartCadRenameResult) {
+    setBusy(true);
+    try {
+      if (result.mode === "mint_new") {
+        const mint = await mintStorefrontProductAction({
+          collectionCode: result.collectionCode,
+          collectionLabel:
+            FILENAME_HELPER_COLLECTIONS.find(
+              (c) => c.code === result.collectionCode,
+            )?.label?.split(" / ")[0] ?? result.collectionCode,
+          archetype: resolvePieceArchetype(result.pieceTypeCode),
+          familyTitle: result.cleanStorefrontTitle,
+          surfaceProfile: defaultSurfaceForPiece(result.pieceTypeCode),
+          variations: [
+            {
+              kind: "single",
+              lengthIn: result.widthIn,
+              depthIn: result.depthIn,
+              heightIn: result.heightIn,
+              furnitureTypeCode: result.pieceTypeCode,
+              furnitureTypeLabel: result.pieceTypeLabel,
+            },
+          ],
+          embedToken,
+        });
+        if (!mint.ok) {
+          onToast?.(mint.error, "err");
+          setError(mint.error);
+          return;
+        }
+        onToast?.(
+          `Minted ${result.cleanStorefrontTitle} — staging renamed 3D…`,
+          "ok",
+        );
+      } else if (result.targetSku) {
+        // Mode A: wrap bytes as target SKU filename for existing product attach.
+        const ext = result.renamedFile.name.split(".").pop() || "glb";
+        const attached = new File(
+          [result.renamedFile],
+          `${result.targetSku}.${ext}`,
+          { type: result.renamedFile.type },
+        );
+        setPendingSmartFile(null);
+        await uploadCanonicalCadFile(attached);
+        return;
+      }
+      setPendingSmartFile(null);
+      await uploadCanonicalCadFile(result.renamedFile);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function onApproveVisuals(id: string) {
     setBusy(true);
     const res = await approveCadVisualsAction({ revisionId: id, embedToken });
@@ -420,22 +533,48 @@ export default function CadIntakeStudio({
           </label>
 
           {assetKind === "product" ? (
-            <label className="text-[11px] font-medium text-slate-700">
-              Piece Type
-              <select
-                data-testid="cad-helper-type"
-                className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2 py-2 text-xs"
-                value={typeCode}
-                onChange={(e) => setTypeCode(e.target.value)}
-              >
-                <option value="">Select piece type…</option>
-                {FILENAME_HELPER_PRODUCT_TYPES.map((t) => (
-                  <option key={t.code} value={t.code}>
-                    {t.code} — {t.label}
+            <>
+              <label className="text-[11px] font-medium text-slate-700">
+                Piece Type
+                <select
+                  data-testid="cad-helper-type"
+                  className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2 py-2 text-xs"
+                  value={typeSelect}
+                  onChange={(e) => {
+                    setTypeSelect(e.target.value);
+                    if (e.target.value !== CUSTOM_PIECE_CODE_OPTION) {
+                      setCustomTypeCode("");
+                    }
+                  }}
+                >
+                  <option value="">Select piece type…</option>
+                  {FILENAME_HELPER_PRODUCT_TYPES.map((t) => (
+                    <option key={t.code} value={t.code}>
+                      {t.code} — {t.label}
+                    </option>
+                  ))}
+                  <option value={CUSTOM_PIECE_CODE_OPTION}>
+                    + Custom Piece Code…
                   </option>
-                ))}
-              </select>
-            </label>
+                </select>
+              </label>
+              {typeSelect === CUSTOM_PIECE_CODE_OPTION ? (
+                <label className="text-[11px] font-medium text-slate-700">
+                  Custom code (AAA or AAA-BBB)
+                  <input
+                    data-testid="cad-helper-custom-type"
+                    className="mt-1 w-full rounded-lg border border-slate-300 px-2 py-2 font-mono text-xs uppercase"
+                    value={customTypeCode}
+                    placeholder="DIN-BTH"
+                    onChange={(e) =>
+                      setCustomTypeCode(
+                        e.target.value.toUpperCase().replace(/[^A-Z-]/g, ""),
+                      )
+                    }
+                  />
+                </label>
+              ) : null}
+            </>
           ) : (
             <>
               <label className="text-[11px] font-medium text-slate-700">
@@ -469,13 +608,26 @@ export default function CadIntakeStudio({
             </>
           )}
 
-          <label className="text-[11px] font-medium text-slate-700">
+          <label
+            className={`text-[11px] font-medium ${
+              dimsMissingHighlight ? "text-amber-900" : "text-slate-700"
+            }`}
+          >
             Width (in)
+            {dimsMissingHighlight ? (
+              <span className="ml-1 font-semibold text-amber-700">
+                required for Copy
+              </span>
+            ) : null}
             <input
               data-testid="cad-helper-width"
               type="number"
               min={1}
-              className="mt-1 w-full rounded-lg border border-slate-300 px-2 py-2 text-xs"
+              className={`mt-1 w-full rounded-lg border px-2 py-2 text-xs ${
+                dimsMissingHighlight && widthIn === ""
+                  ? "border-amber-500 bg-amber-50 ring-2 ring-amber-300"
+                  : "border-slate-300"
+              }`}
               value={widthIn}
               onChange={(e) => {
                 const n = Number(e.target.value);
@@ -483,13 +635,26 @@ export default function CadIntakeStudio({
               }}
             />
           </label>
-          <label className="text-[11px] font-medium text-slate-700">
+          <label
+            className={`text-[11px] font-medium ${
+              dimsMissingHighlight ? "text-amber-900" : "text-slate-700"
+            }`}
+          >
             Depth (in)
+            {dimsMissingHighlight ? (
+              <span className="ml-1 font-semibold text-amber-700">
+                required for Copy
+              </span>
+            ) : null}
             <input
               data-testid="cad-helper-depth"
               type="number"
               min={1}
-              className="mt-1 w-full rounded-lg border border-slate-300 px-2 py-2 text-xs"
+              className={`mt-1 w-full rounded-lg border px-2 py-2 text-xs ${
+                dimsMissingHighlight && depthIn === ""
+                  ? "border-amber-500 bg-amber-50 ring-2 ring-amber-300"
+                  : "border-slate-300"
+              }`}
               value={depthIn}
               onChange={(e) => {
                 const n = Number(e.target.value);
@@ -671,20 +836,22 @@ export default function CadIntakeStudio({
       >
         <UploadCloud className="mx-auto h-8 w-8 text-slate-500" />
         <p className="mt-2 text-sm font-semibold text-slate-900">
-          Drop SketchUp <code>.dae</code> or <code>.glb</code> here
+          Drop SketchUp <code>.dae</code>, <code>.glb</code>, or <code>.skp</code>{" "}
+          here
         </p>
         <p className="mt-1 text-[11px] text-slate-600">
-          Filename must already match FIN-… or ADDON-… (use the helper
-          {layout === "dropzone_first" ? " below" : " above"}).
-          Identical byte re-uploads are blocked; a changed model becomes the next
-          revision (v2, v3…).
+          Prefer FIN-… / ADDON-… names (helper
+          {layout === "dropzone_first" ? " below" : " above"}). Human-readable
+          names (e.g. &quot;Bravada Dining Booth.glb&quot;) open Map &amp;
+          Auto-Rename — the file is never discarded. Identical byte re-uploads
+          are blocked; a changed model becomes the next revision (v2, v3…).
         </p>
         <label className="mt-4 inline-flex cursor-pointer items-center gap-2 rounded-lg border border-slate-300 bg-slate-50 px-4 py-2 text-[11px] font-semibold text-slate-800 hover:bg-slate-100">
           {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
           Choose file
           <input
             type="file"
-            accept=".dae,.glb,model/gltf-binary,model/vnd.collada+xml"
+            accept=".dae,.glb,.skp,model/gltf-binary,model/vnd.collada+xml"
             className="hidden"
             data-testid="cad-file-input"
             disabled={busy}
@@ -721,7 +888,7 @@ export default function CadIntakeStudio({
             No file selected yet — drop or choose a .dae / .glb to see parsing &amp; staging status here.
           </p>
         )}
-        {error ? (
+        {error && !pendingSmartFile ? (
           <div
             className="mx-auto mt-3 max-w-xl rounded-lg border border-rose-200 bg-rose-50 p-3 text-left text-[11px] text-rose-900"
             data-testid="cad-upload-error"
@@ -746,6 +913,17 @@ export default function CadIntakeStudio({
             )}
           </div>
         ) : null}
+        {pendingSmartFile ? (
+          <SmartCadRenamePanel
+            file={pendingSmartFile}
+            busy={busy}
+            onCancel={() => {
+              setPendingSmartFile(null);
+              setUploadStatus("Smart rename cancelled — file released");
+            }}
+            onConfirm={onSmartRenameConfirm}
+          />
+        ) : null}
       </section>
   );
 
@@ -767,15 +945,18 @@ export default function CadIntakeStudio({
           </div>
           <button
             type="button"
-            className="rounded-lg border border-slate-300 px-3 py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-3 py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
             onClick={() => void refreshQueue()}
             data-testid="cad-queue-refresh"
           >
+            {isRefreshing ? (
+              <Loader2 className="h-3 w-3 animate-spin" aria-hidden />
+            ) : null}
             Refresh
           </button>
         </div>
 
-        {loadingQueue ? (
+        {initialLoading ? (
           <p className="mt-4 flex items-center gap-2 text-xs text-slate-600">
             <Loader2 className="h-3.5 w-3.5 animate-spin" /> Loading staged revisions…
           </p>
