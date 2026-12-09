@@ -856,6 +856,109 @@ export async function resolveAndSyncHubWooRowAction(input: {
   }
 }
 
+/**
+ * Atomic Hub↔Woo family sync: always resolve to the parent/anchor SKU, apply
+ * shared field choices there, then push parent PUT + variations/batch via
+ * `pushSkuToWoo` (family-aware). Child rows never push independently.
+ */
+export async function resolveAndSyncHubWooFamilyAction(input: {
+  globalSku: string;
+  /** Optional child SKU focus — sync still runs on the parent/anchor. */
+  focusVariationSku?: string | null;
+  fieldChoices?: Partial<
+    Record<
+      import("@/server/ecommerce/woo-row-discrepancy").WooHubDiffField,
+      import("@/server/ecommerce/woo-row-discrepancy").WooFieldChoice
+    >
+  >;
+  customValues?: Partial<
+    Record<
+      import("@/server/ecommerce/woo-row-discrepancy").WooHubDiffField,
+      string
+    >
+  >;
+  saveHubOnly?: boolean;
+  embedToken?: string | null;
+}): Promise<
+  | {
+      ok: true;
+      globalSku: string;
+      familyAnchorSku: string;
+      focusVariationSku: string | null;
+      appliedFields: string[];
+      pushed: boolean;
+      savedHubOnly?: boolean;
+      batchId?: string | null;
+      dryRun?: boolean;
+      liveWriteActive?: boolean;
+      preservedWebsiteCategories?: boolean;
+      pushError?: string;
+    }
+  | { ok: false; error: string }
+> {
+  const session = await resolvePortalSession(input.embedToken);
+  if (!session) return { ok: false, error: "Unauthorized embed session." };
+  if (
+    !canEditCatalogMerchandising({
+      email: session.email,
+      role: session.ghl_role,
+      embedSession: isEmbedPrincipal(session),
+      partnerSession: isPartnerSession(session),
+    })
+  ) {
+    return { ok: false, error: "Forbidden: catalog merchandising edit denied." };
+  }
+
+  const requestedSku = input.globalSku.trim().toUpperCase();
+  if (!requestedSku) return { ok: false, error: "Product SKU is required." };
+
+  try {
+    const { loadHubRowSnapshot } = await import(
+      "@/server/ecommerce/woo-row-discrepancy"
+    );
+    const { resolveFamilySyncAnchorSku } = await import(
+      "@/server/ecommerce/hub-woo-child-variation-pure"
+    );
+
+    const seedHub = await loadHubRowSnapshot(requestedSku);
+    if (!seedHub) {
+      return { ok: false, error: `Listing ${requestedSku} not found.` };
+    }
+    const familyAnchorSku = resolveFamilySyncAnchorSku({
+      globalSku: seedHub.globalSku,
+      attributes: seedHub.attributes ?? null,
+    });
+    const focusVariationSku = (input.focusVariationSku ?? requestedSku)
+      .trim()
+      .toUpperCase();
+
+    const rowResult = await resolveAndSyncHubWooRowAction({
+      globalSku: familyAnchorSku,
+      fieldChoices: input.fieldChoices,
+      customValues: input.customValues,
+      saveHubOnly: input.saveHubOnly,
+      embedToken: input.embedToken,
+    });
+    if (!rowResult.ok) return rowResult;
+    return {
+      ...rowResult,
+      familyAnchorSku,
+      focusVariationSku:
+        focusVariationSku && focusVariationSku !== familyAnchorSku
+          ? focusVariationSku
+          : null,
+    };
+  } catch (error: unknown) {
+    return {
+      ok: false,
+      error: sanitizePortalActionError(
+        error,
+        "Failed to resolve/sync Hub vs Woo family",
+      ),
+    };
+  }
+}
+
 /** Discover multi-source photo candidates for the +Photo line-item picker. */
 export async function discoverProductPhotoCandidatesAction(input: {
   globalSku: string;

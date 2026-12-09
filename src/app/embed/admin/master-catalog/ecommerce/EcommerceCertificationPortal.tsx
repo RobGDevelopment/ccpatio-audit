@@ -3236,6 +3236,7 @@ export default function EcommerceCertificationPortal({
                                   onToast={onToast}
                                   compact
                                   wooSyncStatus={row.wooSyncStatus}
+                                  attributes={row.attributes ?? null}
                                   onOpenProductEdit={() => onOpenProductEdit(row)}
                                 />
                                 <button

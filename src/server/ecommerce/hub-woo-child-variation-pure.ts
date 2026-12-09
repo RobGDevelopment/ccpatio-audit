@@ -23,6 +23,107 @@ export type HubWooChildVariationContext = {
   slugOwnedByParent: boolean;
 };
 
+/** Catalog child rows sync from the parent Hub vs Woo modal — never independently. */
+export function shouldManageChildSyncOnParent(
+  ctx: Pick<HubWooChildVariationContext, "isChildVariation">,
+): boolean {
+  return Boolean(ctx.isChildVariation);
+}
+
+/** Operator-facing badge when Sync / Hub vs Woo is suppressed on a child row. */
+export function managedOnParentBadgeLabel(parentAnchorSku: string | null): string {
+  const anchor = parentAnchorSku?.trim();
+  return anchor ? `Managed on Parent · ${anchor}` : "Managed on Parent";
+}
+
+/**
+ * Resolve the SKU that owns Hub↔Woo family sync (parent/anchor for children,
+ * otherwise the row itself).
+ */
+export function resolveFamilySyncAnchorSku(input: {
+  globalSku: string;
+  attributes?: Record<string, unknown> | null;
+  membership?: WooSizeFamilyMembership | null;
+  explicitAnchorSku?: string | null;
+}): string {
+  const sku = (input.globalSku ?? "").trim().toUpperCase();
+  const ctx = resolveHubWooChildVariationContext(input);
+  if (ctx.isChildVariation && ctx.parentAnchorSku) {
+    return ctx.parentAnchorSku;
+  }
+  return sku;
+}
+
+/** Dropdown sentinel for the parent Hub vs Woo size/variation selector. */
+export const HUB_WOO_ALL_VARIATIONS_SUMMARY = "__all_variations_summary__";
+
+export type HubWooVariationDropdownOption = {
+  value: string;
+  label: string;
+  sku: string | null;
+  sizeLabel: string | null;
+  wooVariationId: number | null;
+  status: "match" | "changed" | "hub_only" | "woo_only" | "summary";
+};
+
+/**
+ * Build Size / Variation dropdown options for multi-size parent modals.
+ * Always leads with "All Variations Summary".
+ */
+export function buildParentVariationDropdownOptions(
+  rows: ReadonlyArray<{
+    hubSku?: string | null;
+    wooSku?: string | null;
+    hubSizeLabel?: string | null;
+    wooSizeLabel?: string | null;
+    status?: "match" | "changed" | "hub_only" | "woo_only";
+    wooVariationId?: number | null;
+  }>,
+): HubWooVariationDropdownOption[] {
+  const options: HubWooVariationDropdownOption[] = [
+    {
+      value: HUB_WOO_ALL_VARIATIONS_SUMMARY,
+      label: "All Variations Summary",
+      sku: null,
+      sizeLabel: null,
+      wooVariationId: null,
+      status: "summary",
+    },
+  ];
+  const seen = new Set<string>();
+  for (const row of rows) {
+    const sku = (row.hubSku || row.wooSku || "").trim().toUpperCase();
+    if (!sku || seen.has(sku)) continue;
+    seen.add(sku);
+    const size = (row.hubSizeLabel || row.wooSizeLabel || "").trim();
+    options.push({
+      value: sku,
+      label: size ? `${sku} · ${size}` : sku,
+      sku,
+      sizeLabel: size || null,
+      wooVariationId: row.wooVariationId ?? null,
+      status: row.status ?? "match",
+    });
+  }
+  return options;
+}
+
+/**
+ * Parent catalog row is In Sync only when shared parent fields AND every
+ * active child variation row match (rolled-up family dirty status).
+ */
+export function rollupFamilySyncIsClean(input: {
+  parentActionableDiffCount: number;
+  variationDiffCount: number;
+  isChildVariation?: boolean;
+}): boolean {
+  if (input.isChildVariation) return true;
+  return (
+    (input.parentActionableDiffCount ?? 0) <= 0 &&
+    (input.variationDiffCount ?? 0) <= 0
+  );
+}
+
 /**
  * Resolve whether a Hub vs Woo row is a child variation whose parent owns the
  * shared website address name.
