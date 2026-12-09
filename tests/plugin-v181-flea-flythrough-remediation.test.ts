@@ -47,12 +47,12 @@ function extractPureScripts(source: string): Array<{ offset: number; body: strin
 
 describe("v1.8.1 metadata", () => {
   it("ships Version 1.8.1 across TS constant, PHP header, define, pull log and README", () => {
-    expect(HUB_SHIPPING_PLUGIN_VERSION).toBe("1.8.2");
-    expect(php).toContain("Version: 1.8.2");
-    expect(php).toContain("define( 'CCPATIO_HUB_SHIPPING_VERSION', '1.8.2' )");
-    expect(php).toContain("paginated v1.8.2");
-    expect(CCPATIO_HUB_SHIPPING_README).toContain("Stable tag: 1.8.2");
-    expect(CCPATIO_HUB_SHIPPING_README).toContain("Version 1.8.2");
+    expect(HUB_SHIPPING_PLUGIN_VERSION).toBe("1.8.3");
+    expect(php).toContain("Version: 1.8.3");
+    expect(php).toContain("define( 'CCPATIO_HUB_SHIPPING_VERSION', '1.8.3' )");
+    expect(php).toContain("paginated v1.8.3");
+    expect(CCPATIO_HUB_SHIPPING_README).toContain("Stable tag: 1.8.3");
+    expect(CCPATIO_HUB_SHIPPING_README).toContain("Version 1.8.3");
   });
 
   it("v1.8.0 + v1.8.1 predicates hold", () => {
