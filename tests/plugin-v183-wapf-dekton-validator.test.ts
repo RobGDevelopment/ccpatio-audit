@@ -278,20 +278,20 @@ const PRODUCT_28110_WAPF: WapfGroup = {
   ],
 };
 
-describe("plugin v1.8.3 — APF $_POST['wapf'] Dekton validator & choice-label resolver", () => {
-  it("bumps version to 1.8.3 across TS constant, PHP header/define, pull log, README, and valid PKZIP", () => {
-    expect(HUB_SHIPPING_PLUGIN_VERSION).toBe("1.8.3");
-    expect(HUB_SHIPPING_PLUGIN_BUILD).toBe("tjm-fabric-guard-ecommerce-lock");
-    expect(CCPATIO_HUB_SHIPPING_PHP).toContain("Version: 1.8.3");
-    expect(CCPATIO_HUB_SHIPPING_PHP).toContain("define( 'CCPATIO_HUB_SHIPPING_VERSION', '1.8.3' );");
+describe("plugin v1.8.4 — APF $_POST['wapf'] Dekton validator & choice-label resolver", () => {
+  it("bumps version to 1.8.4 across TS constant, PHP header/define, pull log, README, and valid PKZIP", () => {
+    expect(HUB_SHIPPING_PLUGIN_VERSION).toBe("1.8.4");
+    expect(HUB_SHIPPING_PLUGIN_BUILD).toBe("simple-swatches-apf-yield");
+    expect(CCPATIO_HUB_SHIPPING_PHP).toContain("Version: 1.8.4");
+    expect(CCPATIO_HUB_SHIPPING_PHP).toContain("define( 'CCPATIO_HUB_SHIPPING_VERSION', '1.8.4' );");
     expect(CCPATIO_HUB_SHIPPING_PHP).toContain(
       `CC Patio Build: ${HUB_SHIPPING_PLUGIN_BUILD}`,
     );
     expect(CCPATIO_HUB_SHIPPING_PHP).toContain(
       `define( 'CCPATIO_HUB_SHIPPING_BUILD', '${HUB_SHIPPING_PLUGIN_BUILD}' );`,
     );
-    expect(CCPATIO_HUB_SHIPPING_PHP).toContain("paginated v1.8.3");
-    expect(CCPATIO_HUB_SHIPPING_README).toContain("Stable tag: 1.8.3");
+    expect(CCPATIO_HUB_SHIPPING_PHP).toContain("paginated v1.8.4");
+    expect(CCPATIO_HUB_SHIPPING_README).toContain("Stable tag: 1.8.4");
     expect(CCPATIO_HUB_SHIPPING_README).toContain("v1.8.3 (WAPF Dekton validator");
 
     expect(hubShippingPhpHasConditionalDektonGuard()).toBe(true);
@@ -323,7 +323,7 @@ describe("plugin v1.8.3 — APF $_POST['wapf'] Dekton validator & choice-label r
     );
     expect(inflated.length).toBe(uncompSize);
     expect(crc32(inflated)).toBe(storedCrc);
-    expect(inflated.toString("utf8")).toContain("Version: 1.8.3");
+    expect(inflated.toString("utf8")).toContain("Version: 1.8.4");
     expect(inflated.toString("utf8")).toContain("ccpatio_hub_resolve_posted_wapf_dekton_choice");
   });
 

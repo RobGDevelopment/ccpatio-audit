@@ -1,6 +1,6 @@
 /**
  * Strike: shipping-plugin-will-call-and-hub-assurance
- * Phoenix Factory Will Call only · plugin v1.8.3 / tjm-fabric-guard-ecommerce-lock · emergency_fallback without showrooms.
+ * Phoenix Factory Will Call only · plugin v1.8.4 / simple-swatches-apf-yield · emergency_fallback without showrooms.
  */
 import { inflateRawSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
@@ -69,9 +69,9 @@ function extractPhpFromZip(zip: Buffer): string {
 }
 
 describe("shipping-plugin-will-call-and-hub-assurance", () => {
-  it("ships identifiable plugin v1.8.3 / tjm-fabric-guard-ecommerce-lock metadata", () => {
-    expect(HUB_SHIPPING_PLUGIN_VERSION).toBe("1.8.3");
-    expect(HUB_SHIPPING_PLUGIN_BUILD).toBe("tjm-fabric-guard-ecommerce-lock");
+  it("ships identifiable plugin v1.8.4 / simple-swatches-apf-yield metadata", () => {
+    expect(HUB_SHIPPING_PLUGIN_VERSION).toBe("1.8.4");
+    expect(HUB_SHIPPING_PLUGIN_BUILD).toBe("simple-swatches-apf-yield");
     expect(CCPATIO_HUB_SHIPPING_PHP).toContain(`Version: ${HUB_SHIPPING_PLUGIN_VERSION}`);
     expect(CCPATIO_HUB_SHIPPING_PHP).toContain(
       `define( 'CCPATIO_HUB_SHIPPING_VERSION', '${HUB_SHIPPING_PLUGIN_VERSION}' )`,
@@ -183,14 +183,14 @@ describe("shipping-plugin-will-call-and-hub-assurance", () => {
     expect(zip.required).toBe(false);
   });
 
-  it("console + portal label plugin v1.8.3 and Will Call-only copy", () => {
+  it("console + portal label plugin v1.8.4 and Will Call-only copy", () => {
     const consoleUi = readFileSync(
       join(process.cwd(), "src/components/shipping/ShippingTaxjarConsole.tsx"),
       "utf8",
     );
-    expect(consoleUi).toContain("Download ccpatio-hub-shipping.zip (v1.8.3)");
-    expect(consoleUi).toContain("tjm-fabric-guard-ecommerce-lock");
-    expect(consoleUi).toContain("Phoenix Factory Will Call only (v1.8.3)");
+    expect(consoleUi).toContain("Download ccpatio-hub-shipping.zip (v1.8.4)");
+    expect(consoleUi).toContain("simple-swatches-apf-yield");
+    expect(consoleUi).toContain("Phoenix Factory Will Call only (v1.8.4)");
     expect(consoleUi).toContain("method-showroom-pickups-retired");
     expect(consoleUi).not.toContain("Download ccpatio-hub-shipping.zip (v1.6.0)");
 
@@ -201,8 +201,8 @@ describe("shipping-plugin-will-call-and-hub-assurance", () => {
       ),
       "utf8",
     );
-    expect(portal).toContain("plugin v1.8.3");
-    expect(portal).toContain("ccpatio-hub-shipping.zip v1.8.3");
+    expect(portal).toContain("plugin v1.8.4");
+    expect(portal).toContain("ccpatio-hub-shipping.zip v1.8.4");
   });
 
   it("ccpatio-hub-shipping.zip downloads with explicit or derived secret; quote API matches baked header", async () => {

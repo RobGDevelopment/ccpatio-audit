@@ -9,9 +9,9 @@ const PHP_PATH = `${PLUGIN_SLUG}/${PLUGIN_SLUG}.php`;
 const README_PATH = `${PLUGIN_SLUG}/README.txt`;
 
 /** Identifiable storefront plugin version — bump whenever checkout rate policy or Track A storefront contracts change. */
-export const HUB_SHIPPING_PLUGIN_VERSION = "1.8.3";
+export const HUB_SHIPPING_PLUGIN_VERSION = "1.8.4";
 /** Build stamp baked into PHP header so staging can prove the new ZIP is installed. */
-export const HUB_SHIPPING_PLUGIN_BUILD = "tjm-fabric-guard-ecommerce-lock";
+export const HUB_SHIPPING_PLUGIN_BUILD = "simple-swatches-apf-yield";
 
 /** CRC-32 (ISO 3309 / PNG / ZIP). */
 export function crc32(buf: Buffer): number {
@@ -142,13 +142,13 @@ export const CCPATIO_HUB_SHIPPING_PHP = `<?php
 /**
  * Plugin Name: CC Patio Hub Shipping
  * Description: Hub freight quotes (POST /api/shipping/quote) + WooCommerce → CC Patio Hub Sync (1-Click Pull) + local 1-Click Auto-Configure Store + APF canonical SKU guard + native Storefront Add-Ons cart pricing.
- * Version: 1.8.3
+ * Version: 1.8.4
  * Author: CC Patio
  * Requires at least: 5.8
  * Requires PHP: 7.4
  * WC requires at least: 6.0
  * Text Domain: ccpatio-hub-shipping
- * CC Patio Build: tjm-fabric-guard-ecommerce-lock
+ * CC Patio Build: simple-swatches-apf-yield
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -156,8 +156,8 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 define( 'CCPATIO_HUB_SHIPPING_FILE', __FILE__ );
-define( 'CCPATIO_HUB_SHIPPING_VERSION', '1.8.3' );
-define( 'CCPATIO_HUB_SHIPPING_BUILD', 'tjm-fabric-guard-ecommerce-lock' );
+define( 'CCPATIO_HUB_SHIPPING_VERSION', '1.8.4' );
+define( 'CCPATIO_HUB_SHIPPING_BUILD', 'simple-swatches-apf-yield' );
 define( 'CCPATIO_HUB_BAKED_HUB_URL', '${BAKE_HUB_URL}' );
 define( 'CCPATIO_HUB_BAKED_SHARED_SECRET', '${BAKE_SHARED_SECRET}' );
 define( 'CCPATIO_HUB_BAKED_PULL_TOKEN', '${BAKE_PULL_TOKEN}' );
@@ -781,7 +781,7 @@ function ccpatio_hub_sync_render_page() {
                 if (btn) {
                         btn.addEventListener('click', function () {
                                 btn.disabled = true;
-                                log.textContent = 'Pulling feed from Hub (paginated v1.8.3)…\\n';
+                                log.textContent = 'Pulling feed from Hub (paginated v1.8.4)…\\n';
                                 var phase = 'finishes';
                                 var offset = 0;
                                 var limit = 6;
@@ -3899,16 +3899,22 @@ function ccpatio_hub_suppress_legacy_addons_when_exclusive() {
         if ( empty( ccpatio_hub_read_product_addons( $pid ) ) ) {
                 return;
         }
-        // Best-effort removal of Woo Product Add-Ons / common APF display hooks so Hub checkboxes are SSOT.
-        remove_all_actions( 'woocommerce_before_add_to_cart_button', 10 );
-        // Also clear priority-15 theme/APF add-on UIs without touching Hub (priority 25) or WAPF fabric pickers.
-        remove_all_actions( 'woocommerce_before_add_to_cart_button', 15 );
-        // Re-register Hub storefront add-ons after clearing legacy addon UIs.
+        // v1.8.4: never strip Woo ATC hooks when APF/WAPF finish UI is present (simple or variable).
+        // remove_all_actions() at priorities 10/15 would unhook WAPF and blank .wapf-wrapper finish swatches.
+        $has_wapf_finishes = ccpatio_hub_product_has_wapf_fabric_fields( $pid )
+                || ccpatio_hub_product_has_wapf_dekton_fields( $pid )
+                || ccpatio_hub_product_has_any_wapf_fieldgroup( $pid );
+        if ( ! $has_wapf_finishes ) {
+                // Best-effort removal of Woo Product Add-Ons / legacy add-on UIs so Hub checkboxes are SSOT.
+                remove_all_actions( 'woocommerce_before_add_to_cart_button', 10 );
+                remove_all_actions( 'woocommerce_before_add_to_cart_button', 15 );
+        }
+        // Re-register Hub storefront add-ons (priority 25) without disturbing WAPF finish pickers.
         if ( ! has_action( 'woocommerce_before_add_to_cart_button', 'ccpatio_hub_render_storefront_addons' ) ) {
                 add_action( 'woocommerce_before_add_to_cart_button', 'ccpatio_hub_render_storefront_addons', 25 );
         }
         // Hide legacy ACF/theme/WAPF *add-on* checkboxes that sit outside Woo Product Add-Ons
-        // (fabric/powder/dekton WAPF finish pickers remain visible).
+        // (fabric/powder/dekton WAPF finish pickers remain visible — never hide .wapf-wrapper).
         add_action( 'wp_head', 'ccpatio_hub_hide_legacy_top_addon_fields_css', 99 );
 }
 
@@ -3940,14 +3946,15 @@ function ccpatio_hub_hide_legacy_top_addon_fields_css() {
                 $selectors[] = '.acf-field[data-name="' . str_replace( '_', '-', $name ) . '"]';
                 $selectors[] = '[data-addon-key="' . $name . '"]';
         }
-        // Hide WAPF "Add-on" field groups that double-render alongside Hub Optional Add-Ons
-        // while leaving fabric/powder/dekton WAPF finish pickers intact.
+        // Hide WAPF "Add-on" checkbox field groups that double-render alongside Hub Optional Add-Ons
+        // while leaving fabric/powder/dekton WAPF finish pickers and the full .wapf-wrapper intact.
+        // v1.8.4: never target .wapf-wrapper, image-swatch finish fields, or the Elementor ATC shell.
         $selectors[] = '.wapf-field-group[data-group-type="addon"]';
         $selectors[] = '.wapf-field[data-field-type="addon"]';
         $selectors[] = '.wapf-product-addon';
-        $selectors[] = '.wapf-field-container[data-label*="Add-on" i]';
-        $selectors[] = '.wapf-field-container[data-label*="Add on" i]';
-        $selectors[] = '.wapf-field-container[data-label*="Optional Add" i]';
+        $selectors[] = '.wapf-field-container.wapf-field-checkboxes[data-label*="Add-on" i]';
+        $selectors[] = '.wapf-field-container.wapf-field-checkboxes[data-label*="Add on" i]';
+        $selectors[] = '.wapf-field-container.wapf-field-checkboxes[data-label*="Optional Add" i]';
         echo '<style id="ccpatio-hub-hide-legacy-top-addons">' . implode( ',', $selectors ) . '{display:none!important;}</style>';
 }
 
@@ -4628,6 +4635,12 @@ function ccpatio_hub_dekton_options_for_product( $product_id ) {
 /**
  * Phase A3 storefront: when base Dekton is not required, strip required attrs from
  * theme/ACF Dekton fields and hide until a requiresDektonFinish add-on is checked.
+ *
+ * v1.8.4: NEVER climb to / hide .wapf-wrapper, form.cart, or the Elementor
+ * woocommerce-product-add-to-cart widget. Live simple products such as
+ * bravada-swivel-chair embed "Dekton Sidearm" inside WAPF; the v1.8.3 root walker
+ * matched that label, selected the entire ATC Elementor widget, and set
+ * style.display=none — collapsing Powder/Fabric/Pillow finish swatches to 0×0.
  */
 function ccpatio_hub_conditional_dekton_storefront_ui() {
         global $product;
@@ -4637,8 +4650,8 @@ function ccpatio_hub_conditional_dekton_storefront_ui() {
         $product_id = (int) $product->get_id();
         $base_required = ccpatio_hub_product_dekton_required( $product_id ) ? '1' : '0';
         echo '<div class="ccpatio-conditional-dekton" data-base-required="' . esc_attr( $base_required ) . '" style="display:none;" aria-hidden="true"></div>';
-        // Hide theme/ACF Dekton accordion when base not required (Daybed). Addon Dekton selects stay in Hub add-ons UI.
-        echo '<script>(function(){var marker=document.currentScript&&document.currentScript.previousElementSibling;if(!marker)return;var base=marker.getAttribute("data-base-required")==="1";function isHubAddonUi(el){return !!(el&&el.closest&&(el.closest(".ccpatio-storefront-addons")||el.closest(".ccpatio-addon-dekton")||el.closest(".ccpatio-conditional-dekton")));}function dektonRoots(){var roots=[];document.querySelectorAll("label,legend,h2,h3,h4,p,span,strong,div").forEach(function(el){if(isHubAddonUi(el))return;var t=(el.childNodes&&el.childNodes.length===1?(el.textContent||""):(el.childNodes[0]&&el.childNodes[0].textContent)||(el.textContent||"")).trim();if(!/^dekton\\b/i.test(t)&&!/\\bdekton\\s*\\*/i.test(t))return;var root=el.closest(".elementor-widget,.elementor-element,.acf-field,.form-row,fieldset,li,.swatch-wrapper,.variable-items-wrapper,.jet-woo,.woodmart-scroll")||el.parentElement||el;if(root&&!isHubAddonUi(root)&&roots.indexOf(root)<0)roots.push(root);});return roots;}function setThemeDektonRequired(on){document.querySelectorAll("input,select,textarea").forEach(function(el){if(isHubAddonUi(el))return;var n=((el.getAttribute("name")||"")+" "+(el.getAttribute("id")||"")+" "+(el.getAttribute("aria-label")||"")).toLowerCase();var near=(el.closest("label,fieldset,div,li")&&(el.closest("label,fieldset,div,li").textContent||"")||"").toLowerCase();if(n.indexOf("dekton")<0&&near.indexOf("dekton")<0)return;if(on){el.setAttribute("required","required");el.setAttribute("aria-required","true");}else{el.removeAttribute("required");el.removeAttribute("aria-required");el.required=false;}});}function sync(){dektonRoots().forEach(function(el){el.style.display=base?"":"none";});setThemeDektonRequired(base);}sync();})();</script>';
+        // Hide theme/ACF Dekton accordion when base not required. Never touch APF/WAPF finish UI.
+        echo '<script>(function(){var marker=document.currentScript&&document.currentScript.previousElementSibling;if(!marker)return;var base=marker.getAttribute("data-base-required")==="1";function isHubAddonUi(el){return !!(el&&el.closest&&(el.closest(".ccpatio-storefront-addons")||el.closest(".ccpatio-addon-dekton")||el.closest(".ccpatio-conditional-dekton")));}function isProtectedApf(el){return !!(el&&el.closest&&(el.closest(".wapf")||el.closest(".wapf-wrapper")||el.closest(".wapf-field-container")||el.closest("form.cart")||el.closest(".elementor-add-to-cart")||el.closest(".elementor-widget-woocommerce-product-add-to-cart")||/product__item-add-to-cart/.test((el.className||"").toString())));}function isAtcShell(el){if(!el||!el.classList)return false;if(el.classList.contains("elementor-widget-woocommerce-product-add-to-cart"))return true;return /product__item-add-to-cart/.test((el.className||"").toString());}function dektonRoots(){var roots=[];document.querySelectorAll("label,legend,h2,h3,h4,p,span,strong,div").forEach(function(el){if(isHubAddonUi(el)||isProtectedApf(el))return;var t=(el.childNodes&&el.childNodes.length===1?(el.textContent||""):(el.childNodes[0]&&el.childNodes[0].textContent)||(el.textContent||"")).trim();if(!/^dekton\\b/i.test(t)&&!/\\bdekton\\s*\\*/i.test(t))return;var root=el.closest(".acf-field,.product-item__accordion details,.product-item__accordion,.e-n-accordion-item,.swatch-wrapper,.variable-items-wrapper,.jet-woo,.woodmart-scroll,.form-row,fieldset");if(!root){var cand=el.closest(".elementor-widget-heading,.elementor-widget-n-accordion,.elementor-widget");if(cand&&!isProtectedApf(cand)&&!isAtcShell(cand))root=cand;}if(!root){root=el.parentElement||el;}if(root&&!isHubAddonUi(root)&&!isProtectedApf(root)&&!isAtcShell(root)&&roots.indexOf(root)<0)roots.push(root);});return roots;}function setThemeDektonRequired(on){document.querySelectorAll("input,select,textarea").forEach(function(el){if(isHubAddonUi(el)||isProtectedApf(el))return;var n=((el.getAttribute("name")||"")+" "+(el.getAttribute("id")||"")+" "+(el.getAttribute("aria-label")||"")).toLowerCase();var near=(el.closest("label,fieldset,div,li")&&(el.closest("label,fieldset,div,li").textContent||"")||"").toLowerCase();if(n.indexOf("dekton")<0&&near.indexOf("dekton")<0)return;if(on){el.setAttribute("required","required");el.setAttribute("aria-required","true");}else{el.removeAttribute("required");el.removeAttribute("aria-required");el.required=false;}});}function sync(){dektonRoots().forEach(function(el){if(isProtectedApf(el)||isAtcShell(el))return;el.style.display=base?"":"none";});setThemeDektonRequired(base);}sync();})();</script>';
 }
 
 /**
@@ -4990,12 +5003,9 @@ function ccpatio_hub_prune_wapf_fabrics_to_hub_roster( $product_id ) {
 }
 
 /**
- * v1.7.2: Detect whether the product already defines WAPF fabric/upholstery fields
- * in _wapf_fieldgroup so the Hub interactive fabric picker and ATC validator
- * auto-yield instead of rendering a duplicate 3rd required "Fabric *" field.
+ * v1.8.4: Normalize a raw WAPF fieldgroup payload (serialized, JSON, or array).
  */
-function ccpatio_hub_product_has_wapf_fabric_fields( $product_id ) {
-        $group = get_post_meta( (int) $product_id, '_wapf_fieldgroup', true );
+function ccpatio_hub_normalize_wapf_group_payload( $group ) {
         if ( is_string( $group ) && '' !== trim( $group ) ) {
                 $maybe = function_exists( 'maybe_unserialize' ) ? maybe_unserialize( $group ) : @unserialize( $group );
                 if ( is_array( $maybe ) ) {
@@ -5007,6 +5017,13 @@ function ccpatio_hub_product_has_wapf_fabric_fields( $product_id ) {
                         }
                 }
         }
+        return is_array( $group ) ? $group : null;
+}
+
+/**
+ * v1.8.4: True when fields[] contains a fabric / Sunbrella / Ultraleather / cushion label.
+ */
+function ccpatio_hub_wapf_group_has_fabric_fields( $group ) {
         if ( ! is_array( $group ) || empty( $group['fields'] ) || ! is_array( $group['fields'] ) ) {
                 return false;
         }
@@ -5024,6 +5041,83 @@ function ccpatio_hub_product_has_wapf_fabric_fields( $product_id ) {
                                 if ( preg_match( '/\\b(sunbrella|ultraleather|fabric)\\b/i', $clabel ) ) {
                                         return true;
                                 }
+                        }
+                }
+        }
+        return false;
+}
+
+/**
+ * v1.8.4: True when the product (or its parent) carries any local _wapf_fieldgroup payload.
+ */
+function ccpatio_hub_product_has_any_wapf_fieldgroup( $product_id ) {
+        $group = ccpatio_hub_get_wapf_fieldgroup( $product_id );
+        return is_array( $group ) && ! empty( $group['fields'] ) && is_array( $group['fields'] );
+}
+
+/**
+ * v1.8.4: True when a published global APF field group (wapf_product CPT) carries fabric
+ * labels AND appears to apply to $product_id (rule payload mentions the id, or type=all).
+ * Global rule-assigned groups do not live in product _wapf_fieldgroup postmeta.
+ */
+function ccpatio_hub_product_matches_global_wapf_fabric_group( $product_id ) {
+        $pid = (int) $product_id;
+        if ( $pid <= 0 || ! function_exists( 'get_posts' ) ) {
+                return false;
+        }
+        $ids = get_posts(
+                array(
+                        'post_type'      => 'wapf_product',
+                        'post_status'    => 'publish',
+                        'posts_per_page' => 40,
+                        'fields'         => 'ids',
+                        'no_found_rows'  => true,
+                )
+        );
+        if ( empty( $ids ) || ! is_array( $ids ) ) {
+                return false;
+        }
+        foreach ( $ids as $gid ) {
+                foreach ( array( '_wapf_fieldgroup', 'wapf_fieldgroup', 'fieldgroup' ) as $key ) {
+                        $raw   = get_post_meta( (int) $gid, $key, true );
+                        $group = ccpatio_hub_normalize_wapf_group_payload( $raw );
+                        if ( ! ccpatio_hub_wapf_group_has_fabric_fields( $group ) ) {
+                                continue;
+                        }
+                        $blob = is_string( $raw ) ? $raw : ( function_exists( 'wp_json_encode' ) ? wp_json_encode( $group ) : '' );
+                        if ( ! is_string( $blob ) || '' === $blob ) {
+                                continue;
+                        }
+                        // Best-effort rule match: explicit product id, or an "all products" style rule.
+                        if ( false !== strpos( $blob, '"' . $pid . '"' ) || false !== strpos( $blob, ':' . $pid . ',' ) || false !== strpos( $blob, ':' . $pid . '}' ) ) {
+                                return true;
+                        }
+                        if ( preg_match( '/"type"\\s*:\\s*"all"/i', $blob ) || preg_match( '/s:3:"all"/', $blob ) ) {
+                                return true;
+                        }
+                }
+        }
+        return false;
+}
+
+/**
+ * v1.7.2: Detect whether the product already defines WAPF fabric/upholstery fields
+ * in _wapf_fieldgroup so the Hub interactive fabric picker and ATC validator
+ * auto-yield instead of rendering a duplicate 3rd required "Fabric *" field.
+ * v1.8.4: parent fallback for variations; global wapf_product groups handled in should_yield.
+ */
+function ccpatio_hub_product_has_wapf_fabric_fields( $product_id ) {
+        $group = ccpatio_hub_normalize_wapf_group_payload( get_post_meta( (int) $product_id, '_wapf_fieldgroup', true ) );
+        if ( ccpatio_hub_wapf_group_has_fabric_fields( $group ) ) {
+                return true;
+        }
+        // Parent fallback for variations.
+        if ( function_exists( 'wp_get_post_parent_id' ) ) {
+                $parent_id = (int) wp_get_post_parent_id( (int) $product_id );
+                if ( $parent_id > 0 ) {
+                        $parent_group = ccpatio_hub_normalize_wapf_group_payload( get_post_meta( $parent_id, '_wapf_fieldgroup', true ) );
+                        if ( ccpatio_hub_wapf_group_has_fabric_fields( $parent_group ) ) {
+                                return true;
                         }
                 }
         }
@@ -5267,7 +5361,19 @@ function ccpatio_hub_should_yield_hub_fabric_ui( $product_id ) {
         if ( function_exists( 'apply_filters' ) && apply_filters( 'ccpatio_force_hub_fabric_ui', false, $pid ) ) {
                 return false;
         }
-        return ccpatio_hub_product_has_wapf_fabric_fields( $pid );
+        // Local _wapf_fieldgroup fabric labels (simple or variable).
+        if ( ccpatio_hub_product_has_wapf_fabric_fields( $pid ) ) {
+                return true;
+        }
+        // v1.8.4: any local APF fieldgroup means finishes live in .wapf-wrapper — yield Hub Fabric *.
+        if ( ccpatio_hub_product_has_any_wapf_fieldgroup( $pid ) ) {
+                return true;
+        }
+        // v1.8.4: global rule-assigned wapf_product fabric groups (no local postmeta).
+        if ( ccpatio_hub_product_matches_global_wapf_fabric_group( $pid ) ) {
+                return true;
+        }
+        return false;
 }
 
 /**
@@ -5865,7 +5971,7 @@ Contributors: ccpatio
 Requires at least: 5.8
 Tested up to: 6.7
 Requires PHP: 7.4
-Stable tag: 1.8.3
+Stable tag: 1.8.4
 License: Proprietary
 
 Bridges WooCommerce checkout shipping to Hub Middleware (https://hub.ccpatio.com/api/shipping/quote),
@@ -5874,17 +5980,19 @@ native Optional Add-Ons dynamic cart pricing, Track A buyer-option contracts (si
 exclusive upfront add-ons, conditional Dekton, interactive fabric color), and APF → canonical Katana
 SKU order-meta guard (_ccpatio_cushion_sku / _ccpatio_frame_sku / _ccpatio_tabletop_sku / _ccpatio_addons_selected_json).
 
+v1.8.4 (simple + variable APF swatch unhide): conditional Dekton storefront JS never hides .wapf-wrapper / form.cart / Elementor ATC widgets when WAPF labels contain "Dekton Sidearm"; exclusive-addons path skips remove_all_actions when APF finishes are present; Hub Fabric * yields for local _wapf_fieldgroup and global wapf_product field groups on both simple and variable products.
+
 v1.8.3 (WAPF Dekton validator & choice-label resolver): resolves $_POST['wapf'] Dekton selections via _wapf_fieldgroup choice label first (handles drifted APF slugs such as edora -> Aldem and niliu -> Edora), ignores empty/0 placeholders, passes product_id into ccpatio_hub_posted_base_dekton_sku, and never blocks Add to Cart when a product with WAPF Dekton fields posts a valid non-empty stone choice.
 
 v1.8.2 (TJM fabric guard + E-Commerce fabric lock): FIN-TJM-*/3P-* never render Hub Fabric *; Pull & Sync prunes WAPF Sunbrella/Ultraleather swatches to Hub curated 16+4 (drops Shelter White); molded surface profiles suppress Fabric * ATC validation.
 
 v1.8.1 (flea fly-through remediation): Hub draftPostIds twins are drafted and their SKUs released as DRAFT-DUP-<id>-<sku> BEFORE bind so the canonical post claims its SKU (WOOSAH-TWIN); overwrite_legacy_media only replaces the gallery with a non-empty Hub gallery and otherwise keeps the existing gallery minus the hero; required swatch validation ignores hidden inputs; showroom_inquiry PDPs never show "out of stock"; WAPF Options / Grand total re-sync after WAPF re-renders.
 
-Build: tjm-fabric-guard-ecommerce-lock (v1.8.3) — inherits buyer-options-ssot two-mode storefront + WAPF auto-yield + molded Tenjam/3P Hub Fabric * suppress; adds APF $_POST['wapf'] Dekton choice-label resolution and ATC resilience.
+Build: simple-swatches-apf-yield (v1.8.4) — inherits v1.8.3 Dekton resolver + buyer-options-ssot; unblocks PrimeView APF finish swatches on simple products (bravada-swivel-chair et al.).
 
 == Setup ==
-1. Upload and activate this plugin (v1.8.3 / build tjm-fabric-guard-ecommerce-lock) on your WooCommerce store.
-2. Confirm Plugins list shows Version 1.8.3 (and CC Patio Build: tjm-fabric-guard-ecommerce-lock in the plugin header).
+1. Upload and activate this plugin (v1.8.4 / build simple-swatches-apf-yield) on your WooCommerce store.
+2. Confirm Plugins list shows Version 1.8.4 (and CC Patio Build: simple-swatches-apf-yield in the plugin header).
 3. Activation auto-sets lbs/in/calc_taxes and attaches CC Patio Hub Freight to the US zone when possible.
 4. Authenticated Hub downloads pre-bake Hub URL + shared secret (still editable under WP Admin → WooCommerce → CC Patio Hub Sync AND the shipping method instance settings).
 5. Click "1-Click Auto-Configure Store Settings, Webhooks, Shipping Zone & TaxJar Flags".
@@ -6435,5 +6543,37 @@ export function hubShippingPhpHasV183WapfDektonResolver(
     resolveChoice.includes("$_POST['product_id']") &&
     resolveChoice.includes("$_POST['add-to-cart']") &&
     resolveChoice.includes("'field_' . $fid")
+  );
+}
+
+/**
+ * v1.8.4: never hide .wapf-wrapper / Elementor ATC when conditional Dekton runs;
+ * exclusive path skips remove_all_actions when APF finishes exist; Hub Fabric yields
+ * for local + global APF on simple and variable products.
+ */
+export function hubShippingPhpHasV184SimpleSwatchApfYield(
+  php = CCPATIO_HUB_SHIPPING_PHP,
+): boolean {
+  const dektonUi = phpTopLevelFunction(php, "ccpatio_hub_conditional_dekton_storefront_ui");
+  const exclusive = phpTopLevelFunction(php, "ccpatio_hub_suppress_legacy_addons_when_exclusive");
+  const yieldFn = phpTopLevelFunction(php, "ccpatio_hub_should_yield_hub_fabric_ui");
+  const hideCss = phpTopLevelFunction(php, "ccpatio_hub_hide_legacy_top_addon_fields_css");
+  return (
+    hubShippingPhpHasV183WapfDektonResolver(php) &&
+    php.includes(`Version: ${HUB_SHIPPING_PLUGIN_VERSION}`) &&
+    php.includes("define( 'CCPATIO_HUB_SHIPPING_VERSION', '1.8.4' )") &&
+    php.includes("simple-swatches-apf-yield") &&
+    php.includes("function ccpatio_hub_product_has_any_wapf_fieldgroup") &&
+    php.includes("function ccpatio_hub_product_matches_global_wapf_fabric_group") &&
+    dektonUi.includes("isProtectedApf") &&
+    dektonUi.includes("elementor-widget-woocommerce-product-add-to-cart") &&
+    dektonUi.includes(".wapf-wrapper") &&
+    dektonUi.includes("isAtcShell") &&
+    exclusive.includes("ccpatio_hub_product_has_any_wapf_fieldgroup") &&
+    exclusive.includes("remove_all_actions") &&
+    yieldFn.includes("ccpatio_hub_product_has_any_wapf_fieldgroup") &&
+    yieldFn.includes("ccpatio_hub_product_matches_global_wapf_fabric_group") &&
+    hideCss.includes(".wapf-field-container.wapf-field-checkboxes") &&
+    !hideCss.includes('.wapf-field-container[data-label*="Add-on" i]')
   );
 }

@@ -18,13 +18,13 @@ import { parseWeightLb } from "@/server/ecommerce/build-dims";
 const ROOT = process.cwd();
 const read = (rel: string) => readFileSync(join(ROOT, rel), "utf8");
 
-describe("plugin v1.8.3 PHP escape hardening + paginated Pull & Sync", () => {
+describe("plugin v1.8.4 PHP escape hardening + paginated Pull & Sync", () => {
   it("ships Version 1.8.1 with zero control bytes and literal escape lines", () => {
-    expect(HUB_SHIPPING_PLUGIN_VERSION).toBe("1.8.3");
+    expect(HUB_SHIPPING_PLUGIN_VERSION).toBe("1.8.4");
     const php = buildCcpatioHubShippingPhp();
-    expect(php).toContain("Version: 1.8.3");
-    expect(php).toContain("define( 'CCPATIO_HUB_SHIPPING_VERSION', '1.8.3' )");
-    expect(CCPATIO_HUB_SHIPPING_README).toContain("Stable tag: 1.8.3");
+    expect(php).toContain("Version: 1.8.4");
+    expect(php).toContain("define( 'CCPATIO_HUB_SHIPPING_VERSION', '1.8.4' )");
+    expect(CCPATIO_HUB_SHIPPING_README).toContain("Stable tag: 1.8.4");
     expect(hubShippingPhpHasV176EscapeAndPaginatedPull(php)).toBe(true);
 
     expect(php).toContain(`echo '<script id="ccpatio-hub-subheader-price-line">' . "\\n";`);
@@ -33,7 +33,7 @@ describe("plugin v1.8.3 PHP escape hardening + paginated Pull & Sync", () => {
 
     expect(php).toContain("'timeout' => 90");
     expect(php).toContain("var limit = 6;");
-    expect(php).toContain("paginated v1.8.3");
+    expect(php).toContain("paginated v1.8.4");
     expect(php).toContain("RETRY_DELAYS_MS = [2000, 4000, 8000]");
     expect(php).toContain("isRetryablePullFailure");
     expect(php).toContain("$hub_retry_delays = array( 2, 4, 8 )");
@@ -72,7 +72,7 @@ describe("plugin v1.8.3 PHP escape hardening + paginated Pull & Sync", () => {
       if (host.error || host.status !== 0) {
         expect(/[\x00-\x08\x0B\x0C\x0E-\x1F]/.test(php)).toBe(false);
         expect(php.startsWith("<?php")).toBe(true);
-        expect(php).toContain("Version: 1.8.3");
+        expect(php).toContain("Version: 1.8.4");
         console.warn("php -l skipped (docker/php unavailable):", host.error || host.stderr);
         return;
       }
@@ -87,7 +87,7 @@ describe("plugin v1.8.3 PHP escape hardening + paginated Pull & Sync", () => {
     const zip = buildCcpatioHubShippingZip();
     expect(zip[0]).toBe(0x50);
     expect(zip[1]).toBe(0x4b);
-    expect(CCPATIO_HUB_SHIPPING_PHP).toContain("Version: 1.8.3");
+    expect(CCPATIO_HUB_SHIPPING_PHP).toContain("Version: 1.8.4");
   });
 });
 
@@ -131,8 +131,8 @@ describe("D1 weight parse alignment + hung spinner guard", () => {
     );
     expect(portal).toContain('fetch("/api/ecommerce/portal-staging-push"');
     expect(portal).toContain("AbortController");
-    expect(portal).toContain("Pull & Sync (v1.8.3)");
-    expect(portal).toContain("plugin v1.8.3");
+    expect(portal).toContain("Pull & Sync (v1.8.4)");
+    expect(portal).toContain("plugin v1.8.4");
     expect(portal).toContain("504");
   });
 });
