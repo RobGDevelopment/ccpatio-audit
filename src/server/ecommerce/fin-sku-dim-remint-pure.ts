@@ -175,9 +175,10 @@ export function normalizeVariationSizeLabel(
   const trimmed = String(label).trim();
   if (!trimmed) return null;
   return trimmed
+    .replace(/[\u201C\u201D\u2033\u02DD]/g, '"')
+    .replace(/[\u2018\u2019\u2032]/g, "'")
     .replace(/[×xX]/g, "×")
     .replace(/\s+/g, " ")
-    .replace(/"/g, '"')
     .trim();
 }
 

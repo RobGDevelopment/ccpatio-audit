@@ -42,8 +42,13 @@ import {
   buildHubWooSyncFeedback,
   formatHubWooExtraFieldsDisplay,
   formatHubWooMediaFileDisplay,
+  HUB_WOO_ALL_VARIATIONS_SUMMARY,
   hubWooLiveSyncConfirmMessage,
+  managedOnParentBadgeLabel,
   resolveCategorySyncProtection,
+  resolveFamilySyncAnchorSku,
+  resolveHubWooChildVariationContext,
+  shouldManageChildSyncOnParent,
   type HubWooSyncFeedback,
 } from "@/server/ecommerce/hub-woo-child-variation-pure";
 import { uploadEmbedAsset } from "./SwatchesFinishesDrawer";
@@ -53,6 +58,7 @@ import {
   importWebsiteUpgradesToHubAction,
   previewWooHubRowDiscrepancyAction,
   removeStorefrontAddonAction,
+  resolveAndSyncHubWooFamilyAction,
   resolveAndSyncHubWooRowAction,
   setProductAddonAssignmentAction,
   setStorefrontAddonActiveAction,
@@ -209,6 +215,8 @@ export function HubWooRowSyncControls({
   wooSyncStatus,
   onOpenProductEdit,
   onListRefresh,
+  attributes = null,
+  initialFocusVariationSku = null,
 }: {
   globalSku: string;
   onToast?: (msg: string) => void;
@@ -219,8 +227,29 @@ export function HubWooRowSyncControls({
   onOpenProductEdit?: () => void;
   /** Optional parent roster refresh after a successful Hub↔Woo sync. */
   onListRefresh?: () => void | Promise<void>;
+  /** sku_mappings.attributes — used to detect child size/orientation rows. */
+  attributes?: Record<string, unknown> | null;
+  /** When opening parent modal from a child row, pre-select that variation. */
+  initialFocusVariationSku?: string | null;
 }) {
   const { embedToken } = useEmbedSession();
+  const childCtx = useMemo(
+    () =>
+      resolveHubWooChildVariationContext({
+        globalSku,
+        attributes,
+      }),
+    [attributes, globalSku],
+  );
+  const manageOnParent = shouldManageChildSyncOnParent(childCtx);
+  const familyAnchorSku = useMemo(
+    () =>
+      resolveFamilySyncAnchorSku({
+        globalSku,
+        attributes,
+      }),
+    [attributes, globalSku],
+  );
   const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState(false);
   const [syncing, setSyncing] = useState(false);
@@ -234,6 +263,11 @@ export function HubWooRowSyncControls({
   );
   const [syncFeedback, setSyncFeedback] = useState<HubWooSyncFeedback | null>(
     null,
+  );
+  const [modalSku, setModalSku] = useState(globalSku);
+  const [selectedVariationSku, setSelectedVariationSku] = useState<string>(
+    initialFocusVariationSku?.trim().toUpperCase() ||
+      HUB_WOO_ALL_VARIATIONS_SUMMARY,
   );
   const [discrepancy, setDiscrepancy] = useState<WooHubRowDiscrepancy | null>(
     null,
@@ -278,13 +312,20 @@ export function HubWooRowSyncControls({
     return () => window.removeEventListener("keydown", onKeyDown, true);
   }, [zoomPhoto]);
 
-  const loadPreview = useCallback(async (opts?: { preserveFeedback?: boolean }) => {
+  const loadPreview = useCallback(async (opts?: {
+    preserveFeedback?: boolean;
+    sku?: string;
+    focusVariationSku?: string | null;
+  }) => {
+    const previewSku = (opts?.sku ?? familyAnchorSku ?? globalSku)
+      .trim()
+      .toUpperCase();
     setLoading(true);
     if (!opts?.preserveFeedback) {
       setSyncFeedback(null);
     }
     const res = await previewWooHubRowDiscrepancyAction({
-      globalSku,
+      globalSku: previewSku,
       embedToken,
     }).catch(() => null);
     setLoading(false);
@@ -295,7 +336,23 @@ export function HubWooRowSyncControls({
       return;
     }
     discrepancyRef.current = res.discrepancy;
+    setModalSku(previewSku);
     setDiscrepancy(res.discrepancy);
+    const focus =
+      (opts?.focusVariationSku ?? initialFocusVariationSku ?? "")
+        .trim()
+        .toUpperCase() || null;
+    if (
+      focus &&
+      res.discrepancy.showVariationDropdown &&
+      res.discrepancy.variationDropdownOptions.some((o) => o.value === focus)
+    ) {
+      setSelectedVariationSku(focus);
+    } else if (res.discrepancy.showVariationDropdown) {
+      setSelectedVariationSku(HUB_WOO_ALL_VARIATIONS_SUMMARY);
+    } else {
+      setSelectedVariationSku(HUB_WOO_ALL_VARIATIONS_SUMMARY);
+    }
     setFilterMode(res.discrepancy.diffCount > 0 ? "differences" : "all");
     const nextChoices: Partial<Record<WooHubDiffField, WooFieldChoice>> = {};
     const nextDrafts: Partial<Record<WooHubDiffField, string>> = {};
@@ -325,7 +382,13 @@ export function HubWooRowSyncControls({
     setDraftValues(nextDrafts);
     setDirtyInlineFields({});
     setOpen(true);
-  }, [embedToken, globalSku, onToast]);
+  }, [
+    embedToken,
+    familyAnchorSku,
+    globalSku,
+    initialFocusVariationSku,
+    onToast,
+  ]);
 
   const handleSelectFieldChoice = useCallback(
     (f: WooHubRowDiscrepancy["fields"][number], nextChoice: WooFieldChoice) => {
@@ -483,13 +546,37 @@ export function HubWooRowSyncControls({
         setSyncing(true);
       }
       setSyncFeedback(null);
-      const res = await resolveAndSyncHubWooRowAction({
-        globalSku,
-        fieldChoices: safeChoices,
-        customValues,
-        saveHubOnly,
-        embedToken,
-      }).catch((err: unknown) => ({
+      const syncTargetSku = (modalSku || familyAnchorSku || globalSku)
+        .trim()
+        .toUpperCase();
+      const focusSku =
+        selectedVariationSku !== HUB_WOO_ALL_VARIATIONS_SUMMARY
+          ? selectedVariationSku
+          : globalSku !== syncTargetSku
+            ? globalSku
+            : null;
+      const useFamilySync =
+        Boolean(latestDiscrepancy?.showVariationDropdown) ||
+        Boolean(latestDiscrepancy?.isChildVariation) ||
+        manageOnParent ||
+        syncTargetSku !== globalSku;
+      const res = await (useFamilySync
+        ? resolveAndSyncHubWooFamilyAction({
+            globalSku: syncTargetSku,
+            focusVariationSku: focusSku,
+            fieldChoices: safeChoices,
+            customValues,
+            saveHubOnly,
+            embedToken,
+          })
+        : resolveAndSyncHubWooRowAction({
+            globalSku: syncTargetSku,
+            fieldChoices: safeChoices,
+            customValues,
+            saveHubOnly,
+            embedToken,
+          })
+      ).catch((err: unknown) => ({
         ok: false as const,
         error:
           err instanceof Error && err.message
@@ -500,7 +587,7 @@ export function HubWooRowSyncControls({
       setSavingHubOnly(false);
       if (!res?.ok) {
         const feedback = buildHubWooSyncFeedback({
-          globalSku,
+          globalSku: syncTargetSku,
           ok: false,
           error: res && "error" in res ? res.error : "Sync failed",
         });
@@ -522,14 +609,18 @@ export function HubWooRowSyncControls({
         });
         onToast?.(msg);
         // Refresh field pills immediately so Hub-only saves flip green without reopening.
-        await loadPreview({ preserveFeedback: true });
+        await loadPreview({
+          preserveFeedback: true,
+          sku: syncTargetSku,
+          focusVariationSku: focusSku,
+        });
         if (onListRefresh) {
           await onListRefresh();
         }
         return;
       }
       const feedback = buildHubWooSyncFeedback({
-        globalSku,
+        globalSku: syncTargetSku,
         ok: true,
         appliedFields: res.appliedFields,
         pushed: res.pushed,
@@ -543,27 +634,97 @@ export function HubWooRowSyncControls({
       setSyncFeedback(feedback);
       onToast?.(feedback.toastText);
       // Re-diff immediately after sync so green/red field pills match live state.
-      await loadPreview({ preserveFeedback: true });
+      await loadPreview({
+        preserveFeedback: true,
+        sku: syncTargetSku,
+        focusVariationSku: focusSku,
+      });
       if (onListRefresh) {
         await onListRefresh();
       }
     },
-    [embedToken, globalSku, loadPreview, onListRefresh, onToast],
+    [
+      embedToken,
+      familyAnchorSku,
+      globalSku,
+      loadPreview,
+      manageOnParent,
+      modalSku,
+      onListRefresh,
+      onToast,
+      selectedVariationSku,
+    ],
   );
 
   const diffCount = discrepancy?.diffCount ?? 0;
-  const rowSync = discrepancy
-    ? liveEcommerceSyncPresentation(
-        discrepancy.woo ? (diffCount > 0 ? "dirty" : "synced") : "never",
-        {
-          fieldDiffers: diffCount > 0,
-          wooMissing: !discrepancy.woo,
-        },
-      )
-    : liveEcommerceSyncPresentation(wooSyncStatus);
+  const selectedVariation =
+    discrepancy?.showVariationDropdown &&
+    selectedVariationSku !== HUB_WOO_ALL_VARIATIONS_SUMMARY
+      ? discrepancy.variationDropdownOptions.find(
+          (o) => o.value === selectedVariationSku,
+        ) ?? null
+      : null;
+  const selectedVariationRow =
+    selectedVariation?.sku && discrepancy?.variations
+      ? discrepancy.variations.find(
+          (v) =>
+            (v.hubSku ?? "").toUpperCase() === selectedVariation.sku ||
+            (v.wooSku ?? "").toUpperCase() === selectedVariation.sku,
+        ) ?? null
+      : null;
+  const selectedWooVariation =
+    selectedVariation?.sku && discrepancy?.woo?.variations
+      ? discrepancy.woo.variations.find(
+          (v) => (v.sku || "").toUpperCase() === selectedVariation.sku,
+        ) ?? null
+      : null;
+  const rowSync = manageOnParent
+    ? {
+        tone: "neutral" as const,
+        label: "Managed on Parent",
+        title: managedOnParentBadgeLabel(childCtx.parentAnchorSku),
+        state: "live_synced" as const,
+        pillClass: "border-indigo-300 bg-indigo-50 text-indigo-900",
+        dotClass: "bg-indigo-500",
+      }
+    : discrepancy
+      ? liveEcommerceSyncPresentation(
+          discrepancy.woo ? (diffCount > 0 ? "dirty" : "synced") : "never",
+          {
+            fieldDiffers: diffCount > 0,
+            wooMissing: !discrepancy.woo,
+          },
+        )
+      : liveEcommerceSyncPresentation(wooSyncStatus);
+  const SHARED_PARENT_FIELDS = new Set<WooHubDiffField>([
+    "storefront_display_title",
+    "slug",
+    "marketing_description",
+    "seo_description",
+    "image_url",
+    "gallery_images",
+    "stock_status",
+    "category_attributes",
+  ]);
+  const VARIATION_OWNED_FIELDS = new Set<WooHubDiffField>([
+    "aluminum_msrp",
+    "sale_price",
+    "sku",
+    "dimensions_summary",
+    "variations",
+  ]);
   const visibleFields =
-    discrepancy?.fields.filter(
-      (f) =>
+    discrepancy?.fields.filter((f) => {
+      if (
+        discrepancy.showVariationDropdown &&
+        selectedVariation &&
+        VARIATION_OWNED_FIELDS.has(f.field) &&
+        !SHARED_PARENT_FIELDS.has(f.field)
+      ) {
+        // Variation-owned fields are rendered in the dropdown detail panel.
+        return false;
+      }
+      return (
         f.differs ||
         f.shouldGlowRecommend ||
         f.field === "aluminum_msrp" ||
@@ -575,7 +736,10 @@ export function HubWooRowSyncControls({
         // Always surface copy/text when either side has content so empty Hub +
         // filled Woo (Use Woo backfill) is never hidden from the modal.
         (WOO_HUB_TEXT_BACKFILL_FIELDS.has(f.field) &&
-          (f.hubValue != null || f.wooValue != null || f.liveValue != null || f.recommendedValue != null)) ||
+          (f.hubValue != null ||
+            f.wooValue != null ||
+            f.liveValue != null ||
+            f.recommendedValue != null)) ||
         (f.field === "dimensions_summary" &&
           (f.hubValue != null || f.wooValue != null)) ||
         (f.field === "category_attributes" &&
@@ -584,8 +748,9 @@ export function HubWooRowSyncControls({
         ((f.field === "model_3d_glb_url" || f.field === "model_3d_usdz_url") &&
           (f.hubValue != null || f.wooValue != null)) ||
         (isImageDiffField(f.field) &&
-          (f.hubValue != null || f.wooValue != null || f.liveValue != null)),
-    ) ?? [];
+          (f.hubValue != null || f.wooValue != null || f.liveValue != null))
+      );
+    }) ?? [];
   const differingFields = visibleFields.filter((f) => f.differs || f.shouldGlowRecommend);
   const matchingFields = visibleFields.filter((f) => !f.differs && !f.shouldGlowRecommend);
   const showingDiffsOnly =
@@ -646,49 +811,76 @@ export function HubWooRowSyncControls({
         <span
           data-testid={`ecom-sync-status-${globalSku}`}
           data-sync-state={rowSync.state}
+          data-managed-on-parent={manageOnParent ? "true" : "false"}
           title={rowSync.title}
           className={`inline-flex items-center gap-1 rounded-full border px-1.5 py-0.5 text-[9px] font-semibold ${rowSync.pillClass}`}
         >
           <span className={`inline-block h-1.5 w-1.5 rounded-full ${rowSync.dotClass}`} />
           {rowSync.label}
         </span>
-        <button
-          type="button"
-          data-testid={`hub-woo-diff-toggle-${globalSku}`}
-          onClick={(e) => {
-            e.stopPropagation();
-            if (open) {
-              closeModal();
-              return;
-            }
-            void loadPreview();
-          }}
-          disabled={loading}
-          className={`rounded-lg border px-2 py-1 text-[10px] font-semibold ${
-            diffCount > 0 && open
-              ? "border-rose-400 bg-rose-50 text-rose-950"
-              : "border-slate-300 bg-white text-slate-800 hover:bg-slate-50"
-          } disabled:opacity-50`}
-        >
-          {loading ? "Loading…" : open ? "Hide Diff" : "Hub vs Woo"}
-        </button>
-        <button
-          type="button"
-          data-testid={`sync-this-item-${globalSku}`}
-          onClick={(e) => {
-            e.stopPropagation();
-            void (async () => {
-              if (!discrepancyRef.current) {
-                await loadPreview();
+        {manageOnParent ? (
+          <button
+            type="button"
+            data-testid={`managed-on-parent-${globalSku}`}
+            data-parent-anchor={childCtx.parentAnchorSku ?? familyAnchorSku}
+            onClick={(e) => {
+              e.stopPropagation();
+              if (open) {
+                closeModal();
+                return;
               }
-              await runSync();
-            })();
-          }}
-          disabled={syncing}
-          className="rounded-lg bg-slate-900 px-2 py-1 text-[10px] font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
-        >
-          {syncing ? "Syncing…" : compact ? "Sync" : "Sync This Item"}
-        </button>
+              void loadPreview({
+                sku: familyAnchorSku,
+                focusVariationSku: globalSku,
+              });
+            }}
+            disabled={loading}
+            className="rounded-lg border border-indigo-300 bg-indigo-50 px-2 py-1 text-[10px] font-semibold text-indigo-950 hover:bg-indigo-100 disabled:opacity-50"
+            title={managedOnParentBadgeLabel(childCtx.parentAnchorSku)}
+          >
+            {loading ? "Loading…" : open ? "Hide Parent" : "Managed on Parent"}
+          </button>
+        ) : (
+          <>
+            <button
+              type="button"
+              data-testid={`hub-woo-diff-toggle-${globalSku}`}
+              onClick={(e) => {
+                e.stopPropagation();
+                if (open) {
+                  closeModal();
+                  return;
+                }
+                void loadPreview({ sku: familyAnchorSku });
+              }}
+              disabled={loading}
+              className={`rounded-lg border px-2 py-1 text-[10px] font-semibold ${
+                diffCount > 0 && open
+                  ? "border-rose-400 bg-rose-50 text-rose-950"
+                  : "border-slate-300 bg-white text-slate-800 hover:bg-slate-50"
+              } disabled:opacity-50`}
+            >
+              {loading ? "Loading…" : open ? "Hide Diff" : "Hub vs Woo"}
+            </button>
+            <button
+              type="button"
+              data-testid={`sync-this-item-${globalSku}`}
+              onClick={(e) => {
+                e.stopPropagation();
+                void (async () => {
+                  if (!discrepancyRef.current) {
+                    await loadPreview({ sku: familyAnchorSku });
+                  }
+                  await runSync();
+                })();
+              }}
+              disabled={syncing}
+              className="rounded-lg bg-slate-900 px-2 py-1 text-[10px] font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
+            >
+              {syncing ? "Syncing…" : compact ? "Sync" : "Sync This Item"}
+            </button>
+          </>
+        )}
       </div>
       {!open && syncFeedback ? (
         <div
@@ -723,11 +915,11 @@ export function HubWooRowSyncControls({
       {open && discrepancy ? (
         <>
         <div
-          data-testid={`hub-woo-diff-panel-${globalSku}`}
+          data-testid={`hub-woo-diff-panel-${modalSku || globalSku}`}
           className="fixed inset-0 z-[45] flex items-center justify-center bg-slate-900/45 p-3 sm:p-4"
           role="dialog"
           aria-modal="true"
-          aria-label={`Hub vs Woo discrepancy for ${globalSku}`}
+          aria-label={`Hub vs Woo discrepancy for ${modalSku || globalSku}`}
           onClick={(e) => {
             e.stopPropagation();
             if (e.target === e.currentTarget) closeModal();
@@ -741,43 +933,85 @@ export function HubWooRowSyncControls({
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2">
                   <h2 className="text-[15px] font-semibold text-slate-900">
-                    Hub vs Woo — {globalSku}
+                    Hub vs Woo — {modalSku || globalSku}
                   </h2>
                   <span
-                    data-testid={`hub-woo-modal-sync-${globalSku}`}
-                    data-sync-state={rowSync.state}
-                    className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-semibold ${rowSync.pillClass}`}
+                    data-testid={`hub-woo-modal-sync-${modalSku || globalSku}`}
+                    data-sync-state={
+                      diffCount > 0 ? "out_of_sync" : "live_synced"
+                    }
+                    className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-semibold ${
+                      diffCount > 0
+                        ? "border-rose-400 bg-rose-50 text-rose-900"
+                        : "border-emerald-400 bg-emerald-50 text-emerald-900"
+                    }`}
                   >
-                    <span className={`inline-block h-1.5 w-1.5 rounded-full ${rowSync.dotClass}`} />
-                    {rowSync.label}
+                    <span
+                      className={`inline-block h-1.5 w-1.5 rounded-full ${
+                        diffCount > 0 ? "bg-rose-500" : "bg-emerald-500"
+                      }`}
+                    />
+                    {diffCount > 0 ? "Out of Sync" : "Live / Synced"}
                   </span>
                   {discrepancy.productShapeLabel ? (
                     <span
-                      data-testid={`hub-woo-product-shape-${globalSku}`}
+                      data-testid={`hub-woo-product-shape-${modalSku || globalSku}`}
                       data-shape={discrepancy.productShape}
                       className="inline-flex items-center rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10px] font-medium text-slate-700"
                     >
                       {discrepancy.productShapeLabel}
                     </span>
                   ) : null}
-                  {discrepancy.isChildVariation ? (
+                  {manageOnParent || discrepancy.isChildVariation ? (
                     <span
                       data-testid={`hub-woo-child-variation-${globalSku}`}
-                      data-parent-anchor={discrepancy.parentAnchorSku ?? ""}
+                      data-parent-anchor={
+                        discrepancy.parentAnchorSku ?? familyAnchorSku ?? ""
+                      }
                       className="inline-flex items-center rounded-full border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-[10px] font-semibold text-indigo-900"
                     >
-                      Child variation
-                      {discrepancy.parentAnchorSku
-                        ? ` · parent ${discrepancy.parentAnchorSku}`
+                      Managed on Parent
+                      {discrepancy.parentAnchorSku || familyAnchorSku
+                        ? ` · ${discrepancy.parentAnchorSku ?? familyAnchorSku}`
                         : ""}
                     </span>
                   ) : null}
                 </div>
                 <p className="mt-1 text-[12px] text-slate-600">
                   {diffCount > 0
-                    ? `${diffCount} item${diffCount === 1 ? "" : "s"} out of sync · ${matchingFields.length} matching. Price defaults to Use Hub. Website Categories & Options defaults to Use Website so featured and catalog pages stay intact.`
-                    : `All ${visibleFields.length} items match between Hub and the website.`}
+                    ? `${diffCount} item${diffCount === 1 ? "" : "s"} out of sync · ${matchingFields.length} matching. Shared website fields sync on the parent; size variations use the selector below. Price defaults to Use Hub. Website Categories & Options defaults to Use Website so featured and catalog pages stay intact.`
+                    : `All actionable items match between Hub and the website${
+                        discrepancy.showVariationDropdown
+                          ? " across this size family"
+                          : ""
+                      }.`}
                 </p>
+                {discrepancy.showVariationDropdown ? (
+                  <div className="mt-2 flex flex-wrap items-center gap-2">
+                    <label
+                      htmlFor={`hub-woo-variation-select-${modalSku || globalSku}`}
+                      className="text-[11px] font-semibold uppercase tracking-wide text-slate-600"
+                    >
+                      Size / Variation
+                    </label>
+                    <select
+                      id={`hub-woo-variation-select-${modalSku || globalSku}`}
+                      data-testid={`hub-woo-variation-select-${modalSku || globalSku}`}
+                      value={selectedVariationSku}
+                      onChange={(e) => setSelectedVariationSku(e.target.value)}
+                      className="max-w-full rounded-lg border border-slate-300 bg-white px-2 py-1 text-[12px] font-medium text-slate-900"
+                    >
+                      {discrepancy.variationDropdownOptions.map((opt) => (
+                        <option key={opt.value} value={opt.value}>
+                          {opt.label}
+                          {opt.status !== "summary" && opt.status !== "match"
+                            ? ` (${opt.status.replace("_", " ")})`
+                            : ""}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                ) : null}
               </div>
               <div className="flex shrink-0 flex-wrap items-center gap-1.5">
                 <button
@@ -1902,10 +2136,73 @@ export function HubWooRowSyncControls({
                     </div>
                   ) : null}
 
-                  {(discrepancy.variations?.length ?? 0) > 0 ? (
+                  {selectedVariation && selectedVariationRow ? (
+                    <div
+                      data-testid={`hub-woo-variation-detail-${modalSku || globalSku}`}
+                      className="overflow-hidden rounded-lg border border-indigo-200 bg-indigo-50/40 shadow-xs"
+                    >
+                      <div className="border-b border-indigo-200 bg-indigo-50 px-3.5 py-2">
+                        <p className="text-[12.5px] font-semibold text-indigo-950">
+                          Variation fields · {selectedVariation.label}
+                        </p>
+                        <p className="text-[11px] text-indigo-900/80">
+                          Shared parent fields above stay the same for every size.
+                          Sync pushes the parent listing plus all dirty variations together.
+                        </p>
+                      </div>
+                      <dl className="grid gap-2 px-3.5 py-2.5 text-[11.5px] md:grid-cols-2">
+                        <div className="rounded-md border border-slate-200 bg-white px-2.5 py-2">
+                          <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+                            Variation Price
+                          </dt>
+                          <dd className="mt-0.5 font-mono text-slate-900">
+                            {selectedWooVariation?.regularPrice != null
+                              ? `$${selectedWooVariation.regularPrice.toFixed(2)}`
+                              : "—"}
+                          </dd>
+                        </div>
+                        <div className="rounded-md border border-slate-200 bg-white px-2.5 py-2">
+                          <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+                            SKU mapping (woo_variation_id)
+                          </dt>
+                          <dd className="mt-0.5 font-mono text-slate-900">
+                            {selectedVariation.sku ?? "—"}
+                            {selectedVariation.wooVariationId != null
+                              ? ` · #${selectedVariation.wooVariationId}`
+                              : ""}
+                          </dd>
+                        </div>
+                        <div className="rounded-md border border-slate-200 bg-white px-2.5 py-2">
+                          <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+                            Dimensions / Size
+                          </dt>
+                          <dd className="mt-0.5 text-slate-900">
+                            Hub: {selectedVariationRow.hubSizeLabel ?? "—"}
+                            <br />
+                            Website: {selectedVariationRow.wooSizeLabel ?? "—"}
+                          </dd>
+                        </div>
+                        <div className="rounded-md border border-slate-200 bg-white px-2.5 py-2">
+                          <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+                            Variation match status
+                          </dt>
+                          <dd className="mt-0.5 font-semibold uppercase tracking-wide text-slate-700">
+                            {selectedVariationRow.status.replace("_", " ")}
+                          </dd>
+                        </div>
+                      </dl>
+                    </div>
+                  ) : null}
+
+                  {(discrepancy.variations?.length ?? 0) > 0 &&
+                  (discrepancy.showVariationDropdown ||
+                    (discrepancy.variationDiffCount ?? 0) > 0) ? (
                     <details
-                      open={(discrepancy.variationDiffCount ?? 0) > 0}
-                      data-testid={`hub-woo-variations-${globalSku}`}
+                      open={
+                        (discrepancy.variationDiffCount ?? 0) > 0 ||
+                        selectedVariationSku === HUB_WOO_ALL_VARIATIONS_SUMMARY
+                      }
+                      data-testid={`hub-woo-variations-${modalSku || globalSku}`}
                       className="overflow-hidden rounded-lg border border-[#CBD5E1] bg-white shadow-xs"
                     >
                       <summary className="flex cursor-pointer list-none flex-wrap items-center justify-between gap-2 border-b border-[#CBD5E1] bg-[#F1F5F9] px-3.5 py-2">
@@ -1932,7 +2229,7 @@ export function HubWooRowSyncControls({
                           {discrepancy.variations.map((v, idx) => (
                             <li
                               key={`${v.hubSku ?? "h"}-${v.wooSku ?? "w"}-${idx}`}
-                              data-testid={`hub-woo-variation-row-${globalSku}-${idx}`}
+                              data-testid={`hub-woo-variation-row-${modalSku || globalSku}-${idx}`}
                               data-status={v.status}
                               className="grid gap-2 rounded-md border border-[#CBD5E1] bg-[#F8FAFC] px-2.5 py-1.5 text-[11px] md:grid-cols-3"
                             >
@@ -1951,9 +2248,10 @@ export function HubWooRowSyncControls({
                           ))}
                         </ul>
                         <p className="mt-1.5 text-[12px] text-slate-500">
-                          Use Hub + Sync pushes Hub sizes to the website. Use
-                          Website records the website size set for undo; update Hub
-                          sizes from Edit Details when needed.
+                          Use Hub + Sync pushes Hub sizes to the website as one
+                          parent update plus a variations batch. Use Website
+                          records the website size set for undo; update Hub sizes
+                          from Edit Details when needed.
                         </p>
                       </div>
                     </details>
@@ -2795,6 +3093,7 @@ export function Phase1FlatGrid({
                           onToast={onToast}
                           compact
                           wooSyncStatus={row.wooSyncStatus}
+                          attributes={row.attributes ?? null}
                         />
                       </div>
                     </details>

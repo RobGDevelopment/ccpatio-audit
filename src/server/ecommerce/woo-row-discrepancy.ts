@@ -68,9 +68,11 @@ import {
 } from "@/server/ecommerce/woo-size-family-membership-pure";
 import {
   blockChildSlugSyncChoice,
+  buildParentVariationDropdownOptions,
   hubWooLiveSyncConfirmMessage,
   parentOwnedSlugNotice,
   resolveHubWooChildVariationContext,
+  type HubWooVariationDropdownOption,
 } from "@/server/ecommerce/hub-woo-child-variation-pure";
 import {
   buildHubWooAccordionComparison,
@@ -228,6 +230,10 @@ export type WooHubRowDiscrepancy = {
   globalSku: string;
   woo: WooProductSnapshot | null;
   fields: WooHubFieldDiff[];
+  /**
+   * Actionable Out of Sync numerator — excludes read-only / informational rows
+   * (e.g. Website Extra Fields) and simple-product Size Menu noise.
+   */
   diffCount: number;
   priceConflict: boolean;
   priceConflictReason: string | null;
@@ -235,6 +241,10 @@ export type WooHubRowDiscrepancy = {
   variations: HubWooVariationDiffRow[];
   variationDiffCount: number;
   variationChoiceDefault: WooFieldChoice;
+  /** True when parent modal should render the Size / Variation dropdown. */
+  showVariationDropdown: boolean;
+  /** Size / Variation selector options (All Summary + each variation). */
+  variationDropdownOptions: HubWooVariationDropdownOption[];
   /** Hub/Woo product shape for operator clarity. */
   productShape: WooProductShapeKind;
   productShapeLabel: string;
@@ -260,6 +270,62 @@ export type WooHubRowDiscrepancy = {
   /** Live www.ccpatio.com snapshot when available. */
   liveWebsite?: LiveWebsiteProductSnapshot | null;
 };
+
+/**
+ * Fields that stay visible in Hub vs Woo for context but never trap a row in
+ * red Out of Sync via `diffCount`.
+ */
+export const HUB_WOO_DIFF_COUNT_EXCLUDED_FIELDS = new Set<WooHubDiffField>([
+  "acf_meta_summary",
+]);
+
+/** Normalize curly quotes / HTML entities / whitespace for Hub↔Woo equality. */
+export function normalizeHubWooCompareText(
+  input: string | null | undefined,
+): string | null {
+  if (input == null) return null;
+  const s = String(input)
+    .replace(/[\u201C\u201D\u2033\u02DD]/g, '"')
+    .replace(/[\u2018\u2019\u2032]/g, "'")
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;|&apos;/gi, "'")
+    .replace(/&nbsp;/gi, " ")
+    .replace(/\u00A0/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  return s.length ? s : null;
+}
+
+/** True when a field may contribute to Out of Sync `diffCount`. */
+export function isActionableHubWooDiffField(
+  field: WooHubDiffField,
+  opts?: {
+    defaultChoice?: WooFieldChoice | null;
+    wooValue?: string | number | null;
+    hubValue?: string | number | null;
+  },
+): boolean {
+  if (HUB_WOO_DIFF_COUNT_EXCLUDED_FIELDS.has(field)) return false;
+  // Website Categories default to Use Website — intentional preserve must not
+  // keep the catalog row red after the operator accepts website categories.
+  if (
+    field === "category_attributes" &&
+    (opts?.defaultChoice == null || opts.defaultChoice === "accept_woo")
+  ) {
+    return false;
+  }
+  // Materials / Warranty / Google Title enrich recommendations (empty Hub, no
+  // Woo value) are guidance — not Hub↔Woo conflicts that should trap red status.
+  if (
+    (field === "construction_details" ||
+      field === "warranty_summary" ||
+      field === "seo_title") &&
+    opts?.wooValue == null
+  ) {
+    return false;
+  }
+  return true;
+}
 
 const FIELD_LABELS: Record<WooHubDiffField, string> = {
   aluminum_msrp: "Website Price",
@@ -449,7 +515,11 @@ function valuesEqual(
   if (typeof a === "number" || typeof b === "number") {
     return normPrice(a) === normPrice(b);
   }
-  return String(a).trim() === String(b).trim();
+  const na = normalizeHubWooCompareText(a);
+  const nb = normalizeHubWooCompareText(b);
+  if (na == null && nb == null) return true;
+  if (na == null || nb == null) return false;
+  return na === nb;
 }
 
 function stripHtml(raw: string): string {
@@ -517,15 +587,35 @@ export function computeWooHubRowDiffs(input: {
   const wooVariations: HubWooVariationSide[] = (woo?.variations ?? [])
     .filter((v) => v.sku || v.sizeLabel)
     .map((v) => ({ sku: v.sku || `woo-${v.id ?? "x"}`, sizeLabel: v.sizeLabel }));
-  // Simple products: treat the parent itself as the lone Woo variation when none listed.
+  const wooIsSimple =
+    String(woo?.productType ?? "")
+      .trim()
+      .toLowerCase() === "simple";
+  // Simple singleton: treat the parent itself as the lone Woo variation when none listed.
+  // Mirror Hub size label when present so Product Sizes does not false-positive as Hub size vs "—".
   if (woo && wooVariations.length === 0 && (woo.sku || woo.name)) {
+    const hubSize = sizeLabelFromHubDims(hub);
     wooVariations.push({
       sku: woo.sku || hub.globalSku,
-      sizeLabel: sizeLabelFromHubDims(hub) ? null : normText(woo.name),
+      sizeLabel: wooIsSimple
+        ? hubSize || normText(woo.name)
+        : hubSize
+          ? null
+          : normText(woo.name),
     });
   }
   const variationRows = diffHubWooVariations(hubVariations, wooVariations);
-  const variationSummary = formatVariationDiffSummary(variationRows);
+  const variationSummaryRaw = formatVariationDiffSummary(variationRows);
+  // Simple singletons (no child variations in the family) never dirty Product Sizes (Size Menu).
+  const isSimpleSingletonFamily =
+    wooIsSimple && hubVariations.length <= 1 && !childCtx.isChildVariation;
+  const variationSummary = isSimpleSingletonFamily
+    ? {
+        hubText: variationSummaryRaw.hubText,
+        wooText: variationSummaryRaw.wooText,
+        diffCount: 0,
+      }
+    : variationSummaryRaw;
 
   const hubPrimaryImage =
     normText(hub.imageUrl) || normText(hub.model3dPosterUrl);
@@ -1007,16 +1097,54 @@ export function computeWooHubRowDiffs(input: {
   const buyerOptions = buildHubWooBuyerOptionsComparison(buyerOptionsInput);
   const accordionSections = buildHubWooAccordionComparison(buyerOptionsInput);
 
+  const wooIdBySku = new Map<string, number | null>();
+  for (const v of woo?.variations ?? []) {
+    const sku = (v.sku || "").trim().toUpperCase();
+    if (sku) wooIdBySku.set(sku, v.id ?? null);
+  }
+  const showVariationDropdown =
+    !childCtx.isChildVariation &&
+    !isSimpleSingletonFamily &&
+    hubVariations.length > 1;
+  const variationDropdownOptions = showVariationDropdown
+    ? buildParentVariationDropdownOptions(
+        variationRows.map((row) => ({
+          ...row,
+          wooVariationId: row.wooSku
+            ? (wooIdBySku.get(row.wooSku.trim().toUpperCase()) ?? null)
+            : null,
+        })),
+      )
+    : [];
+
+  const actionableDiffCount = fields.filter(
+    (f) =>
+      f.differs &&
+      isActionableHubWooDiffField(f.field, {
+        defaultChoice: f.defaultChoice,
+        wooValue: f.wooValue,
+        hubValue: f.hubValue,
+      }),
+  ).length;
+
   return {
     globalSku: hub.globalSku,
     woo,
     fields,
-    diffCount: fields.filter((f) => f.differs).length,
+    diffCount: actionableDiffCount,
     priceConflict: false,
     priceConflictReason: null,
-    variations: variationRows,
+    variations: isSimpleSingletonFamily
+      ? variationRows.map((row) =>
+          row.status === "changed" && row.hubSku && row.wooSku
+            ? { ...row, status: "match" as const }
+            : row,
+        )
+      : variationRows,
     variationDiffCount: variationSummary.diffCount,
     variationChoiceDefault: "keep_hub",
+    showVariationDropdown,
+    variationDropdownOptions,
     productShape,
     productShapeLabel: wooProductShapeLabel(productShape),
     duplicateStandaloneWooPages,
