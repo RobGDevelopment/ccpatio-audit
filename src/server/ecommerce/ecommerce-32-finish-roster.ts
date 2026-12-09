@@ -49,11 +49,38 @@ export const ECOMMERCE_PORTAL_OPERATOR_EMAILS = [
   "rjg.cal@gmail.com",
 ] as const;
 
-/** Emails that unlock full Master Catalog / Mission Control (email-only SuperAdmin). */
+/**
+ * Emails that unlock full Master Catalog / Mission Control and are never treated
+ * as Partner sessions. Yardi aliases included; John's storefront-partner emails
+ * stay off this list so partner route ringfences remain intact.
+ */
 export const ECOMMERCE_PORTAL_SUPERADMIN_EMAILS = [
   "rjg.cal@gmail.com",
   "yardi@primeview.com",
+  "yardifox@gmail.com",
 ] as const;
+
+/**
+ * Trusted operators allowed to push approved catalog updates to live www
+ * even when their session is still classified as a Partner for route guards
+ * (John's PrimeView aliases). SuperAdmin emails are included for completeness.
+ */
+export const ECOMMERCE_TRUSTED_LIVE_PUSH_EMAILS = [
+  ...ECOMMERCE_PORTAL_SUPERADMIN_EMAILS,
+  "john@ccpatio.com",
+  "johns@primeview.com",
+  "johnsamuel@primeview.com",
+] as const;
+
+export function isTrustedLivePushOperatorEmail(
+  email?: string | null,
+): boolean {
+  const clean = (email ?? "").trim().toLowerCase();
+  if (!clean) return false;
+  return ECOMMERCE_TRUSTED_LIVE_PUSH_EMAILS.includes(
+    clean as (typeof ECOMMERCE_TRUSTED_LIVE_PUSH_EMAILS)[number],
+  );
+}
 
 /**
  * Exact 32 e-commerce finishes.
@@ -440,7 +467,10 @@ export function canEditCatalogMerchandising(
   input: EcommercePortalAccessInput & { partnerSession?: boolean },
 ): boolean {
   if (input.partnerSession) return true;
-  return canAccessEcommercePortal(input);
+  // SuperAdmin / trusted live operators (Yardi, John aliases) may edit even when
+  // they are not on the executive e-com operator roster.
+  if (isTrustedLivePushOperatorEmail(input.email)) return true;
+  return canAccessEcommercePortal(input) || canAccessFullMasterCatalog(input);
 }
 
 /**

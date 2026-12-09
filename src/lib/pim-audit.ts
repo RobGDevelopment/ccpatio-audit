@@ -1,7 +1,7 @@
 import { desc, eq } from "drizzle-orm";
 import { cookies, headers } from "next/headers";
 import { getDb } from "@/server/db/client";
-import { pim_audit_log, pim_operators } from "@/server/db/schema";
+import { pim_audit_log, pim_operators, user_roles } from "@/server/db/schema";
 import { createClient } from "@/utils/supabase/server";
 import {
   E2E_GODMODE_COOKIE,
@@ -101,7 +101,25 @@ export async function getPimSession(
     const supabase = await createClient();
     const { data: { user } } = await supabase.auth.getUser();
     if (user && user.email) {
-      return { email: user.email, name: user.email };
+      // Native Hub sessions must carry DB role (SuperAdmin/IT_Admin/…) so
+      // merchandising + live-push gates see the same authority as GHL embeds.
+      let role: string | null = null;
+      try {
+        const db = getDb();
+        const [row] = await db
+          .select({ role: user_roles.role })
+          .from(user_roles)
+          .where(eq(user_roles.id, user.id))
+          .limit(1);
+        role = row?.role ?? null;
+      } catch {
+        // Soft-fail: role lookup must never block an otherwise valid auth session.
+      }
+      if (!role) {
+        const metaRole = (user.app_metadata as { role?: unknown } | undefined)?.role;
+        role = typeof metaRole === "string" && metaRole.trim() ? metaRole.trim() : null;
+      }
+      return { email: user.email, name: user.email, ghl_role: role };
     }
   } catch {
     // no/invalid Supabase session: the embed principal may still apply

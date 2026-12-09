@@ -152,6 +152,7 @@ import {
   ECOMMERCE_FINISH_DISABLED_SENTINEL,
   isEcommerce32FinishSku,
   isFinishSkuLocked,
+  isTrustedLivePushOperatorEmail,
   storefrontFinishDisplayName,
 } from "@/server/ecommerce/ecommerce-32-finish-roster";
 import {
@@ -3405,7 +3406,9 @@ export async function pushSkuToWoo(
 ) {
   const session = await resolvePortalSession(embedToken);
   if (!session) return { ok: false as const, error: "Unauthorized embed session." };
-  if (isPartnerSession(session)) {
+  // Partners are staging-only unless on the trusted live-push allowlist
+  // (Yardi SuperAdmin emails + John's aliases via isTrustedLivePushOperatorEmail).
+  if (isPartnerSession(session) && !isTrustedLivePushOperatorEmail(session.email)) {
     try {
       const { hydrateWooConnectionFromDb } = await import(
         "@/server/woocommerce/woo-credentials-store"
@@ -7708,7 +7711,8 @@ export async function runPortalStagingPush(input: {
     return { ok: false, error: "Unauthorized embed session." };
   }
   const isPartnerCaller =
-    input.partnerSession === true || (session ? isPartnerSession(session) : false);
+    (input.partnerSession === true || (session ? isPartnerSession(session) : false)) &&
+    !isTrustedLivePushOperatorEmail(session?.email ?? null);
 
   const guard = stagingPushGuardrailMessage({
     confirmLiveCatalogPush: input.confirmLiveCatalogPush === true,
@@ -7716,6 +7720,7 @@ export async function runPortalStagingPush(input: {
   const mutationMode: "simulated" | "live" = guard.liveWrite ? "live" : "simulated";
 
   // Partner sessions may only push approved catalog updates to Staging (ccpatiodev2).
+  // Trusted live-push operators (Yardi / John aliases) are exempt.
   // Production is blocked in live AND simulated mode; live additionally requires a
   // verified Staging host.
   if (isPartnerCaller) {

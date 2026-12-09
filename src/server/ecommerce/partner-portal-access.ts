@@ -37,6 +37,13 @@ export function setPartnerPortalPolicyOverrideForTest(
   policyOverrideForTest = policy ? { ...policy } : null;
 }
 
+/**
+ * Partner sessions are staging-only for live Woo pushes by default.
+ * SuperAdmin role OR ECOMMERCE_PORTAL_SUPERADMIN_EMAILS (Yardi included) are
+ * never partners. John's storefront-partner aliases remain partners for route
+ * ringfences, but pushSkuToWoo grants them live www via
+ * isTrustedLivePushOperatorEmail.
+ */
 export function isPartnerSession(
   session: { email?: string | null; ghl_role?: string | null } | null | undefined,
 ): boolean {

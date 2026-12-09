@@ -208,6 +208,7 @@ export function HubWooRowSyncControls({
   compact = false,
   wooSyncStatus,
   onOpenProductEdit,
+  onListRefresh,
 }: {
   globalSku: string;
   onToast?: (msg: string) => void;
@@ -216,6 +217,8 @@ export function HubWooRowSyncControls({
   wooSyncStatus?: WooSyncStatus;
   /** Opens the existing product Edit Details drawer for this SKU. */
   onOpenProductEdit?: () => void;
+  /** Optional parent roster refresh after a successful Hub↔Woo sync. */
+  onListRefresh?: () => void | Promise<void>;
 }) {
   const { embedToken } = useEmbedSession();
   const [open, setOpen] = useState(false);
@@ -275,9 +278,11 @@ export function HubWooRowSyncControls({
     return () => window.removeEventListener("keydown", onKeyDown, true);
   }, [zoomPhoto]);
 
-  const loadPreview = useCallback(async () => {
+  const loadPreview = useCallback(async (opts?: { preserveFeedback?: boolean }) => {
     setLoading(true);
-    setSyncFeedback(null);
+    if (!opts?.preserveFeedback) {
+      setSyncFeedback(null);
+    }
     const res = await previewWooHubRowDiscrepancyAction({
       globalSku,
       embedToken,
@@ -516,6 +521,11 @@ export function HubWooRowSyncControls({
           toastText: msg,
         });
         onToast?.(msg);
+        // Refresh field pills immediately so Hub-only saves flip green without reopening.
+        await loadPreview({ preserveFeedback: true });
+        if (onListRefresh) {
+          await onListRefresh();
+        }
         return;
       }
       const feedback = buildHubWooSyncFeedback({
@@ -532,8 +542,13 @@ export function HubWooRowSyncControls({
       });
       setSyncFeedback(feedback);
       onToast?.(feedback.toastText);
+      // Re-diff immediately after sync so green/red field pills match live state.
+      await loadPreview({ preserveFeedback: true });
+      if (onListRefresh) {
+        await onListRefresh();
+      }
     },
-    [embedToken, globalSku, onToast],
+    [embedToken, globalSku, loadPreview, onListRefresh, onToast],
   );
 
   const diffCount = discrepancy?.diffCount ?? 0;
