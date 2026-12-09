@@ -9,7 +9,7 @@ const PHP_PATH = `${PLUGIN_SLUG}/${PLUGIN_SLUG}.php`;
 const README_PATH = `${PLUGIN_SLUG}/README.txt`;
 
 /** Identifiable storefront plugin version — bump whenever checkout rate policy or Track A storefront contracts change. */
-export const HUB_SHIPPING_PLUGIN_VERSION = "1.8.2";
+export const HUB_SHIPPING_PLUGIN_VERSION = "1.8.3";
 /** Build stamp baked into PHP header so staging can prove the new ZIP is installed. */
 export const HUB_SHIPPING_PLUGIN_BUILD = "tjm-fabric-guard-ecommerce-lock";
 
@@ -142,13 +142,13 @@ export const CCPATIO_HUB_SHIPPING_PHP = `<?php
 /**
  * Plugin Name: CC Patio Hub Shipping
  * Description: Hub freight quotes (POST /api/shipping/quote) + WooCommerce → CC Patio Hub Sync (1-Click Pull) + local 1-Click Auto-Configure Store + APF canonical SKU guard + native Storefront Add-Ons cart pricing.
- * Version: 1.8.2
+ * Version: 1.8.3
  * Author: CC Patio
  * Requires at least: 5.8
  * Requires PHP: 7.4
  * WC requires at least: 6.0
  * Text Domain: ccpatio-hub-shipping
- * CC Patio Build: buyer-options-ssot
+ * CC Patio Build: tjm-fabric-guard-ecommerce-lock
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -156,8 +156,8 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 define( 'CCPATIO_HUB_SHIPPING_FILE', __FILE__ );
-define( 'CCPATIO_HUB_SHIPPING_VERSION', '1.8.2' );
-define( 'CCPATIO_HUB_SHIPPING_BUILD', 'buyer-options-ssot' );
+define( 'CCPATIO_HUB_SHIPPING_VERSION', '1.8.3' );
+define( 'CCPATIO_HUB_SHIPPING_BUILD', 'tjm-fabric-guard-ecommerce-lock' );
 define( 'CCPATIO_HUB_BAKED_HUB_URL', '${BAKE_HUB_URL}' );
 define( 'CCPATIO_HUB_BAKED_SHARED_SECRET', '${BAKE_SHARED_SECRET}' );
 define( 'CCPATIO_HUB_BAKED_PULL_TOKEN', '${BAKE_PULL_TOKEN}' );
@@ -781,7 +781,7 @@ function ccpatio_hub_sync_render_page() {
                 if (btn) {
                         btn.addEventListener('click', function () {
                                 btn.disabled = true;
-                                log.textContent = 'Pulling feed from Hub (paginated v1.8.2)…\\n';
+                                log.textContent = 'Pulling feed from Hub (paginated v1.8.3)…\\n';
                                 var phase = 'finishes';
                                 var offset = 0;
                                 var limit = 6;
@@ -3176,11 +3176,21 @@ function ccpatio_hub_stamp_finish_skus( $item, $cart_item_key, $values, $order )
         }
         if ( isset( $values['wapf'] ) && is_array( $values['wapf'] ) ) {
                 foreach ( $values['wapf'] as $w ) {
-                        if ( is_array( $w ) && isset( $w['value'] ) ) {
+                        if ( is_array( $w ) && isset( $w['value'] ) && is_scalar( $w['value'] ) && '' !== trim( (string) $w['value'] ) ) {
                                 $candidates[] = array(
                                         'label' => isset( $w['label'] ) ? (string) $w['label'] : ( isset( $w['name'] ) ? (string) $w['name'] : '' ),
                                         'value' => (string) $w['value'],
                                 );
+                        } elseif ( is_array( $w ) && ! empty( $w['values'] ) && is_array( $w['values'] ) ) {
+                                $w_label = isset( $w['label'] ) ? (string) $w['label'] : ( isset( $w['name'] ) ? (string) $w['name'] : '' );
+                                foreach ( $w['values'] as $wv ) {
+                                        if ( is_array( $wv ) && ! empty( $wv['label'] ) && is_scalar( $wv['label'] ) ) {
+                                                $candidates[] = array(
+                                                        'label' => $w_label,
+                                                        'value' => (string) $wv['label'],
+                                                );
+                                        }
+                                }
                         } elseif ( is_string( $w ) ) {
                                 $candidates[] = array( 'label' => '', 'value' => $w );
                         }
@@ -4518,7 +4528,7 @@ function ccpatio_hub_hub32_dekton_json() {
         return wp_json_encode( $rows );
 }
 
-function ccpatio_hub_resolve_hub32_dekton_sku( $raw_sku, $raw_name ) {
+function ccpatio_hub_resolve_hub32_dekton_sku( $raw_sku, $raw_name = '' ) {
         $sku = strtoupper( trim( (string) $raw_sku ) );
         $aliases = array(
                 'DKT-ALDEM' => 'DKT-ALDEM', 'DKT-EDORA' => 'DKT-EDORA', 'DKT-ENTZO' => 'DKT-EDORA',
@@ -4539,6 +4549,11 @@ function ccpatio_hub_resolve_hub32_dekton_sku( $raw_sku, $raw_name ) {
                 if ( 0 === strpos( $token, 'STR' ) ) { return 'DKT-STRATO'; }
         }
         $name = strtolower( trim( (string) $raw_name ) );
+        if ( '' === $name ) {
+                $name = strtolower( trim( (string) $raw_sku ) );
+        }
+        $name = trim( (string) preg_replace( '/\\s*\\([+-]?\\$[0-9,.]+\\)\\s*$/', '', $name ) );
+        $name = trim( (string) preg_replace( '/^dekton\\s+/i', '', $name ) );
         $by_name = array(
                 'aldem' => 'DKT-ALDEM', 'entzo' => 'DKT-EDORA', 'edora' => 'DKT-EDORA',
                 'aura' => 'DKT-AURA', 'lumina' => 'DKT-LUMINA', 'nilium' => 'DKT-NILIUM', 'strato' => 'DKT-STRATO',
@@ -4638,7 +4653,16 @@ function ccpatio_hub_validate_conditional_dekton( $passed, $product_id, $quantit
         }
         $product_id = (int) $product_id;
         if ( ccpatio_hub_product_dekton_required( $product_id ) ) {
-                $found = ccpatio_hub_posted_base_dekton_sku();
+                $found = ccpatio_hub_posted_base_dekton_sku( $product_id );
+                // v1.8.3 resilience: when product has WAPF Dekton fields and the shopper picked a
+                // non-empty, non-"0" choice, never block ATC even if a newly added APF stone label
+                // is not yet in the static Hub32 list.
+                if ( '' === $found && ccpatio_hub_product_has_wapf_dekton_fields( $product_id ) ) {
+                        $wapf_choice = ccpatio_hub_resolve_posted_wapf_dekton_choice( $product_id );
+                        if ( '' !== $wapf_choice ) {
+                                $found = $wapf_choice;
+                        }
+                }
                 if ( '' === $found ) {
                         if ( function_exists( 'wc_add_notice' ) ) {
                                 wc_add_notice(
@@ -5006,6 +5030,238 @@ function ccpatio_hub_product_has_wapf_fabric_fields( $product_id ) {
         return false;
 }
 
+/**
+ * v1.8.3: Load and normalize a product's _wapf_fieldgroup meta array (unserialize or JSON).
+ * Falls back to parent product when given a variation ID.
+ */
+function ccpatio_hub_get_wapf_fieldgroup( $product_id ) {
+        $pid = (int) $product_id;
+        if ( $pid <= 0 ) {
+                return null;
+        }
+        $group = get_post_meta( $pid, '_wapf_fieldgroup', true );
+        if ( empty( $group ) && function_exists( 'wp_get_post_parent_id' ) ) {
+                $parent_id = (int) wp_get_post_parent_id( $pid );
+                if ( $parent_id > 0 ) {
+                        $group = get_post_meta( $parent_id, '_wapf_fieldgroup', true );
+                }
+        }
+        if ( is_string( $group ) && '' !== trim( $group ) ) {
+                $maybe = function_exists( 'maybe_unserialize' ) ? maybe_unserialize( $group ) : @unserialize( $group );
+                if ( is_array( $maybe ) ) {
+                        $group = $maybe;
+                } else {
+                        $decoded = json_decode( $group, true );
+                        if ( is_array( $decoded ) ) {
+                                $group = $decoded;
+                        }
+                }
+        }
+        if ( ! is_array( $group ) ) {
+                return null;
+        }
+        if ( ! empty( $group['fields'] ) && is_array( $group['fields'] ) ) {
+                return $group;
+        }
+        $merged_fields = array();
+        foreach ( $group as $entry ) {
+                if ( is_array( $entry ) && ! empty( $entry['fields'] ) && is_array( $entry['fields'] ) ) {
+                        foreach ( $entry['fields'] as $f ) {
+                                $merged_fields[] = $f;
+                        }
+                }
+        }
+        if ( ! empty( $merged_fields ) ) {
+                return array( 'fields' => $merged_fields );
+        }
+        return null;
+}
+
+/**
+ * v1.8.3: True when a WAPF field label represents a Dekton / stone / tabletop selector.
+ */
+function ccpatio_hub_is_wapf_dekton_field_label( $label ) {
+        $clean = html_entity_decode( (string) $label, ENT_QUOTES, 'UTF-8' );
+        return (bool) preg_match( '/\\b(dekton|stone\\s*top|table\\s*top|tabletop|ceramic\\s*top)\\b/i', $clean );
+}
+
+/**
+ * v1.8.3: Detect whether the product defines WAPF Dekton / stone / tabletop fields
+ * in _wapf_fieldgroup (mirrors ccpatio_hub_product_has_wapf_fabric_fields).
+ */
+function ccpatio_hub_product_has_wapf_dekton_fields( $product_id ) {
+        $group = ccpatio_hub_get_wapf_fieldgroup( $product_id );
+        if ( ! is_array( $group ) || empty( $group['fields'] ) || ! is_array( $group['fields'] ) ) {
+                return false;
+        }
+        foreach ( $group['fields'] as $field ) {
+                if ( ! is_array( $field ) ) {
+                        continue;
+                }
+                $label = isset( $field['label'] ) ? (string) $field['label'] : '';
+                if ( ccpatio_hub_is_wapf_dekton_field_label( $label ) ) {
+                        return true;
+                }
+        }
+        return false;
+}
+
+/**
+ * v1.8.3: Extract non-empty, non-"0" scalar values from a $_POST['wapf'] entry.
+ */
+function ccpatio_hub_extract_wapf_posted_values( $raw ) {
+        $out   = array();
+        $items = is_array( $raw ) ? $raw : array( $raw );
+        foreach ( $items as $item ) {
+                if ( is_array( $item ) ) {
+                        foreach ( ccpatio_hub_extract_wapf_posted_values( $item ) as $nested ) {
+                                $out[] = $nested;
+                        }
+                        continue;
+                }
+                if ( ! is_scalar( $item ) ) {
+                        continue;
+                }
+                $val = trim( sanitize_text_field( wp_unslash( (string) $item ) ) );
+                if ( '' === $val || '0' === $val ) {
+                        continue;
+                }
+                $out[] = $val;
+        }
+        return $out;
+}
+
+/**
+ * v1.8.3: Resolve a posted $_POST['wapf'] Dekton selection to its human choice label.
+ * Looks up field_<id> or <id> in _wapf_fieldgroup on $product_id, finds the selected
+ * choice by slug/id, and returns its human label first (critical when APF slugs drift
+ * from display labels, e.g. slug "edora" -> label "Aldem", slug "niliu" -> label "Edora").
+ */
+function ccpatio_hub_resolve_posted_wapf_dekton_choice( $product_id = 0 ) {
+        $pid = (int) $product_id;
+        if ( $pid <= 0 ) {
+                $raw_pid = 0;
+                if ( isset( $_POST['product_id'] ) && is_scalar( $_POST['product_id'] ) && '' !== (string) $_POST['product_id'] ) {
+                        $raw_pid = wp_unslash( $_POST['product_id'] );
+                } elseif ( isset( $_POST['add-to-cart'] ) && is_scalar( $_POST['add-to-cart'] ) && '' !== (string) $_POST['add-to-cart'] ) {
+                        $raw_pid = wp_unslash( $_POST['add-to-cart'] );
+                }
+                $pid = absint( $raw_pid );
+        }
+        if ( empty( $_POST['wapf'] ) || ! is_array( $_POST['wapf'] ) ) {
+                return '';
+        }
+        $posted_wapf      = $_POST['wapf'];
+        $group            = $pid > 0 ? ccpatio_hub_get_wapf_fieldgroup( $pid ) : null;
+        $has_dekton_field = false;
+
+        if ( is_array( $group ) && ! empty( $group['fields'] ) && is_array( $group['fields'] ) ) {
+                foreach ( $group['fields'] as $field ) {
+                        if ( ! is_array( $field ) ) {
+                                continue;
+                        }
+                        $label = isset( $field['label'] ) ? (string) $field['label'] : '';
+                        if ( ! ccpatio_hub_is_wapf_dekton_field_label( $label ) ) {
+                                continue;
+                        }
+                        $has_dekton_field = true;
+                        $fid = isset( $field['id'] ) ? trim( (string) $field['id'] ) : '';
+                        if ( '' === $fid ) {
+                                continue;
+                        }
+                        $bare_id     = ( 0 === strpos( $fid, 'field_' ) ) ? substr( $fid, 6 ) : $fid;
+                        $prefixed_id = ( 0 === strpos( $fid, 'field_' ) ) ? $fid : 'field_' . $fid;
+
+                        $raw_posted = null;
+                        if ( array_key_exists( $prefixed_id, $posted_wapf ) ) {
+                                $raw_posted = $posted_wapf[ $prefixed_id ];
+                        } elseif ( array_key_exists( $bare_id, $posted_wapf ) ) {
+                                $raw_posted = $posted_wapf[ $bare_id ];
+                        } else {
+                                $pref_lower = strtolower( $prefixed_id );
+                                $bare_lower = strtolower( $bare_id );
+                                foreach ( $posted_wapf as $pk => $pv ) {
+                                        $pk_lower = strtolower( (string) $pk );
+                                        if ( $pk_lower === $pref_lower || $pk_lower === $bare_lower ) {
+                                                $raw_posted = $pv;
+                                                break;
+                                        }
+                                }
+                        }
+                        if ( null === $raw_posted ) {
+                                continue;
+                        }
+                        $values = ccpatio_hub_extract_wapf_posted_values( $raw_posted );
+                        if ( empty( $values ) ) {
+                                continue;
+                        }
+                        $selected_val = $values[0];
+                        $choices = ( ! empty( $field['options'] ) && is_array( $field['options'] ) && ! empty( $field['options']['choices'] ) && is_array( $field['options']['choices'] ) )
+                                ? $field['options']['choices']
+                                : array();
+
+                        // Pass 1: exact slug/id match -> human label (prevents slug/label drift bugs).
+                        foreach ( $choices as $choice ) {
+                                if ( ! is_array( $choice ) ) {
+                                        continue;
+                                }
+                                $c_slug  = isset( $choice['slug'] ) ? trim( (string) $choice['slug'] ) : '';
+                                $c_id    = isset( $choice['id'] ) ? trim( (string) $choice['id'] ) : '';
+                                $c_label = isset( $choice['label'] ) ? trim( html_entity_decode( (string) $choice['label'], ENT_QUOTES, 'UTF-8' ) ) : '';
+                                if ( ( '' !== $c_slug && $c_slug === $selected_val ) || ( '' !== $c_id && $c_id === $selected_val ) ) {
+                                        if ( '' !== $c_label ) {
+                                                return $c_label;
+                                        }
+                                }
+                        }
+                        // Pass 2: case-insensitive slug/id match -> human label.
+                        $sel_lower = strtolower( $selected_val );
+                        foreach ( $choices as $choice ) {
+                                if ( ! is_array( $choice ) ) {
+                                        continue;
+                                }
+                                $c_slug  = isset( $choice['slug'] ) ? trim( (string) $choice['slug'] ) : '';
+                                $c_id    = isset( $choice['id'] ) ? trim( (string) $choice['id'] ) : '';
+                                $c_label = isset( $choice['label'] ) ? trim( html_entity_decode( (string) $choice['label'], ENT_QUOTES, 'UTF-8' ) ) : '';
+                                if ( ( '' !== $c_slug && strtolower( $c_slug ) === $sel_lower ) || ( '' !== $c_id && strtolower( $c_id ) === $sel_lower ) ) {
+                                        if ( '' !== $c_label ) {
+                                                return $c_label;
+                                        }
+                                }
+                        }
+                        // Pass 3: direct label match if raw posted value already holds the label.
+                        foreach ( $choices as $choice ) {
+                                if ( ! is_array( $choice ) ) {
+                                        continue;
+                                }
+                                $c_label = isset( $choice['label'] ) ? trim( html_entity_decode( (string) $choice['label'], ENT_QUOTES, 'UTF-8' ) ) : '';
+                                if ( '' !== $c_label && strtolower( $c_label ) === $sel_lower ) {
+                                        return $c_label;
+                                }
+                        }
+                        // Fallback: choice lookup missed — return raw non-empty value.
+                        return $selected_val;
+                }
+        }
+
+        // If _wapf_fieldgroup on this product defines Dekton field(s) and none had a
+        // non-empty posted selection, return '' so missing Dekton still blocks ATC.
+        if ( $has_dekton_field ) {
+                return '';
+        }
+
+        // Fallback when product uses a global WAPF field group (no local _wapf_fieldgroup Dekton field):
+        // only accept a posted WAPF value that resolves to a known Hub32 Dekton SKU.
+        foreach ( $posted_wapf as $raw_val ) {
+                foreach ( ccpatio_hub_extract_wapf_posted_values( $raw_val ) as $val ) {
+                        if ( '' !== ccpatio_hub_resolve_hub32_dekton_sku( $val ) ) {
+                                return $val;
+                        }
+                }
+        }
+        return '';
+}
+
 function ccpatio_hub_should_yield_hub_fabric_ui( $product_id ) {
         $pid = (int) $product_id;
         if ( function_exists( 'apply_filters' ) && apply_filters( 'ccpatio_force_hub_fabric_ui', false, $pid ) ) {
@@ -5219,7 +5475,7 @@ function ccpatio_hub_display_cart_item_fabric( $item_data, $cart_item ) {
         return $item_data;
 }
 
-function ccpatio_hub_posted_base_dekton_sku() {
+function ccpatio_hub_posted_base_dekton_sku( $product_id = 0 ) {
         $candidates = array(
                 'ccpatio_dekton', 'dekton', 'attribute_dekton', 'attribute_pa_dekton',
                 'acf_dekton', 'tabletop', 'attribute_tabletop',
@@ -5253,6 +5509,14 @@ function ccpatio_hub_posted_base_dekton_sku() {
                         $val = reset( $val );
                 }
                 $sku = ccpatio_hub_resolve_hub32_dekton_sku( wp_unslash( (string) $val ), wp_unslash( (string) $val ) );
+                if ( '' !== $sku ) {
+                        return $sku;
+                }
+        }
+        // v1.8.3: APF / WAPF $_POST['wapf'] Dekton choice-label resolution.
+        $choice_label = ccpatio_hub_resolve_posted_wapf_dekton_choice( $product_id );
+        if ( '' !== $choice_label ) {
+                $sku = ccpatio_hub_resolve_hub32_dekton_sku( $choice_label );
                 if ( '' !== $sku ) {
                         return $sku;
                 }
@@ -5391,6 +5655,12 @@ function ccpatio_hub_resolve_finish_sku( $raw, $map, $slot_hint = '' ) {
                         if ( '' !== $dn && strlen( $dn ) >= 4 && ( false !== strpos( $dn, $lower ) || false !== strpos( $lower, $dn ) ) ) {
                                 return $sku;
                         }
+                }
+        }
+        if ( '' === $slot_hint || 'tabletop' === $slot_hint ) {
+                $dekton_sku = ccpatio_hub_resolve_hub32_dekton_sku( $clean );
+                if ( '' !== $dekton_sku ) {
+                        return $dekton_sku;
                 }
         }
         return '';
@@ -5595,7 +5865,7 @@ Contributors: ccpatio
 Requires at least: 5.8
 Tested up to: 6.7
 Requires PHP: 7.4
-Stable tag: 1.8.2
+Stable tag: 1.8.3
 License: Proprietary
 
 Bridges WooCommerce checkout shipping to Hub Middleware (https://hub.ccpatio.com/api/shipping/quote),
@@ -5604,15 +5874,17 @@ native Optional Add-Ons dynamic cart pricing, Track A buyer-option contracts (si
 exclusive upfront add-ons, conditional Dekton, interactive fabric color), and APF → canonical Katana
 SKU order-meta guard (_ccpatio_cushion_sku / _ccpatio_frame_sku / _ccpatio_tabletop_sku / _ccpatio_addons_selected_json).
 
+v1.8.3 (WAPF Dekton validator & choice-label resolver): resolves $_POST['wapf'] Dekton selections via _wapf_fieldgroup choice label first (handles drifted APF slugs such as edora -> Aldem and niliu -> Edora), ignores empty/0 placeholders, passes product_id into ccpatio_hub_posted_base_dekton_sku, and never blocks Add to Cart when a product with WAPF Dekton fields posts a valid non-empty stone choice.
+
 v1.8.2 (TJM fabric guard + E-Commerce fabric lock): FIN-TJM-*/3P-* never render Hub Fabric *; Pull & Sync prunes WAPF Sunbrella/Ultraleather swatches to Hub curated 16+4 (drops Shelter White); molded surface profiles suppress Fabric * ATC validation.
 
 v1.8.1 (flea fly-through remediation): Hub draftPostIds twins are drafted and their SKUs released as DRAFT-DUP-<id>-<sku> BEFORE bind so the canonical post claims its SKU (WOOSAH-TWIN); overwrite_legacy_media only replaces the gallery with a non-empty Hub gallery and otherwise keeps the existing gallery minus the hero; required swatch validation ignores hidden inputs; showroom_inquiry PDPs never show "out of stock"; WAPF Options / Grand total re-sync after WAPF re-renders.
 
-Build: tjm-fabric-guard-ecommerce-lock (v1.8.2) — inherits buyer-options-ssot two-mode storefront + WAPF auto-yield; adds molded Tenjam/3P Hub Fabric * suppress and Hub-roster WAPF fabric prune on Pull & Sync.
+Build: tjm-fabric-guard-ecommerce-lock (v1.8.3) — inherits buyer-options-ssot two-mode storefront + WAPF auto-yield + molded Tenjam/3P Hub Fabric * suppress; adds APF $_POST['wapf'] Dekton choice-label resolution and ATC resilience.
 
 == Setup ==
-1. Upload and activate this plugin (v1.8.2 / build tjm-fabric-guard-ecommerce-lock) on your WooCommerce store.
-2. Confirm Plugins list shows Version 1.8.2 (and CC Patio Build: tjm-fabric-guard-ecommerce-lock in the plugin header).
+1. Upload and activate this plugin (v1.8.3 / build tjm-fabric-guard-ecommerce-lock) on your WooCommerce store.
+2. Confirm Plugins list shows Version 1.8.3 (and CC Patio Build: tjm-fabric-guard-ecommerce-lock in the plugin header).
 3. Activation auto-sets lbs/in/calc_taxes and attaches CC Patio Hub Freight to the US zone when possible.
 4. Authenticated Hub downloads pre-bake Hub URL + shared secret (still editable under WP Admin → WooCommerce → CC Patio Hub Sync AND the shipping method instance settings).
 5. Click "1-Click Auto-Configure Store Settings, Webhooks, Shipping Zone & TaxJar Flags".
@@ -6131,5 +6403,37 @@ export function hubShippingPhpHasV181FleaRemediation(php = CCPATIO_HUB_SHIPPING_
     // DAI-COLLIDE dedicated parent
     pull.includes("$force_dedicated = ! empty( $family['forceDedicatedParent'] )") &&
     pull.includes("! $force_dedicated && ! $adopted_id")
+  );
+}
+
+/**
+ * v1.8.3: APF $_POST['wapf'] Dekton field detection, _wapf_fieldgroup choice-label resolver
+ * (slug -> human label before Hub32 SKU lookup), and non-blocking resilience for newly added APF stones.
+ */
+export function hubShippingPhpHasV183WapfDektonResolver(
+  php = CCPATIO_HUB_SHIPPING_PHP,
+): boolean {
+  const validate = phpTopLevelFunction(php, "ccpatio_hub_validate_conditional_dekton");
+  const posted = phpTopLevelFunction(php, "ccpatio_hub_posted_base_dekton_sku");
+  const resolveChoice = phpTopLevelFunction(
+    php,
+    "ccpatio_hub_resolve_posted_wapf_dekton_choice",
+  );
+  return (
+    hubShippingPhpHasV181FleaRemediation(php) &&
+    php.includes(`Version: ${HUB_SHIPPING_PLUGIN_VERSION}`) &&
+    php.includes("function ccpatio_hub_product_has_wapf_dekton_fields( $product_id )") &&
+    php.includes("function ccpatio_hub_resolve_posted_wapf_dekton_choice( $product_id = 0 )") &&
+    php.includes("function ccpatio_hub_posted_base_dekton_sku( $product_id = 0 )") &&
+    php.includes("function ccpatio_hub_resolve_hub32_dekton_sku( $raw_sku, $raw_name = '' )") &&
+    validate.includes("ccpatio_hub_posted_base_dekton_sku( $product_id )") &&
+    validate.includes("ccpatio_hub_product_has_wapf_dekton_fields( $product_id )") &&
+    validate.includes("ccpatio_hub_resolve_posted_wapf_dekton_choice( $product_id )") &&
+    posted.includes("ccpatio_hub_resolve_posted_wapf_dekton_choice( $product_id )") &&
+    posted.includes("ccpatio_hub_resolve_hub32_dekton_sku( $choice_label )") &&
+    resolveChoice.includes("$_POST['wapf']") &&
+    resolveChoice.includes("$_POST['product_id']") &&
+    resolveChoice.includes("$_POST['add-to-cart']") &&
+    resolveChoice.includes("'field_' . $fid")
   );
 }

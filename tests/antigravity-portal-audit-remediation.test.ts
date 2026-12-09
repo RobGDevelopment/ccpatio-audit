@@ -291,7 +291,7 @@ describe("Antigravity Portal Audit Remediation — Offline Contracts (P0-1, P0-4
     expect(pills.pills).toContain("Needs Factory Cost");
   });
 
-  it("P0-4 & NEW P1-1 & R3 P2-1/P2-2: buildSurgicalWooPayload transmits Materials & Care, Warranty & SEO meta AND plugin v1.8.2 renders Elementor <details> + persists Rank Math/Pull-Sync meta", () => {
+  it("P0-4 & NEW P1-1 & R3 P2-1/P2-2: buildSurgicalWooPayload transmits Materials & Care, Warranty & SEO meta AND plugin v1.8.3 renders Elementor <details> + persists Rank Math/Pull-Sync meta", () => {
     const built = buildSurgicalWooPayload(
       {
         sku: "FIN-BRV-ARM-SOF-72X34",
@@ -333,8 +333,8 @@ describe("Antigravity Portal Audit Remediation — Offline Contracts (P0-1, P0-4
     expect(byKey.get("rank_math_description")).toContain("Bravada Armless Sofa");
     expect(byKey.get("_ccpatio_seo_description")).toContain("Bravada Armless Sofa");
 
-    // plugin v1.8.2 retains all v1.7.2..v1.7.4 locks AND adds Pull-Sync meta parity + Elementor Care replacement & cloned +/- icon
-    expect(HUB_SHIPPING_PLUGIN_VERSION).toBe("1.8.2");
+    // plugin v1.8.3 retains all v1.7.2..v1.7.4 locks AND adds Pull-Sync meta parity + Elementor Care replacement & cloned +/- icon
+    expect(HUB_SHIPPING_PLUGIN_VERSION).toBe("1.8.3");
     expect(hubShippingPhpHasV172CheckoutAndUxSafeguards(CCPATIO_HUB_SHIPPING_PHP)).toBe(true);
     expect(hubShippingPhpHasV173DynamicSizeSubheader(CCPATIO_HUB_SHIPPING_PHP)).toBe(true);
     expect(hubShippingPhpHasV174ElementorAndRankMathBridge(CCPATIO_HUB_SHIPPING_PHP)).toBe(true);
