@@ -146,9 +146,9 @@ describe("lock Woo WAPF fabric choices to Hub curated E-Commerce set", () => {
   });
 });
 
-describe("plugin v1.8.3 TJM fabric guard", () => {
-  it("ships v1.8.3 with molded SKU suppress + WAPF prune helpers", () => {
-    expect(HUB_SHIPPING_PLUGIN_VERSION).toBe("1.8.3");
+describe("plugin v1.8.4 TJM fabric guard", () => {
+  it("ships v1.8.4 with molded SKU suppress + WAPF prune helpers", () => {
+    expect(HUB_SHIPPING_PLUGIN_VERSION).toBe("1.8.4");
     const php = buildCcpatioHubShippingPhp();
     expect(hubShippingPhpHasTjmFabricAndEcommerceLockGuard(php)).toBe(true);
     expect(php).toContain("ccpatio_hub_should_suppress_hub_fabric_ui");
