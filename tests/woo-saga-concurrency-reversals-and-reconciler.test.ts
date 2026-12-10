@@ -1389,13 +1389,17 @@ const CUTOVER = "2026-12-10T20:00:00Z";
 const gmt = (ms: number) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, "");
 
 describe("Look-Ahead 3.2 Triple-Lock watermark (pure)", () => {
-  it("min order id floors at 30885 (env can raise, never lower); denylist = hardcoded + env", () => {
+  it("min order id honors explicit WOO_LIVE_MIN_ORDER_ID (default 30665; no 30885 clamp); denylist = hardcoded + env", () => {
     expect(readCutoverWatermark({}).minOrderId).toBe(
       WOO_LIVE_MIN_ORDER_ID_DEFAULT,
     );
+    expect(WOO_LIVE_MIN_ORDER_ID_DEFAULT).toBe(30665);
+    expect(
+      readCutoverWatermark({ WOO_LIVE_MIN_ORDER_ID: "30665" }).minOrderId,
+    ).toBe(30665);
     expect(
       readCutoverWatermark({ WOO_LIVE_MIN_ORDER_ID: "30000" }).minOrderId,
-    ).toBe(30885);
+    ).toBe(30000);
     expect(
       readCutoverWatermark({ WOO_LIVE_MIN_ORDER_ID: "31000" }).minOrderId,
     ).toBe(31000);
@@ -1447,7 +1451,8 @@ describe("Look-Ahead 3.2 Triple-Lock watermark (pure)", () => {
       ],
       [
         {
-          id: 30885,
+          // Below default floor 30665 and not on the hard denylist.
+          id: 30600,
           date_created_gmt: gmt(created + 1),
           date_modified_gmt: gmt(NOW - 600_000),
         },
@@ -1612,7 +1617,8 @@ describe("woo-pull-reconciler", () => {
           date_modified_gmt: modified,
         },
         {
-          id: 30800,
+          // Below default floor 30665 → skipped as at_or_below_min_order_id.
+          id: 30600,
           status: "processing",
           date_created_gmt: created,
           date_modified_gmt: modified,
