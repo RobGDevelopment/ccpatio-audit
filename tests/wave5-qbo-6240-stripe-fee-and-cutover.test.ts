@@ -71,7 +71,11 @@ function harness(opts: {
     deps: {
       async query(soql) {
         queries.push(soql);
-        const result = soql.includes("PrimaryEmailAddr") ? opts.byEmail : opts.byName;
+        // Email lookup filters on PrimaryEmailAddr; DisplayName lookup must not be
+        // confused with SELECT lists that also project PrimaryEmailAddr.
+        const result = /PrimaryEmailAddr\s*=/.test(soql)
+          ? opts.byEmail
+          : opts.byName;
         if (result instanceof Error) throw result;
         return result ?? [];
       },
@@ -118,7 +122,10 @@ describe("Look-Ahead 4.1: QBO DisplayName sanitize + SOQL escaping", () => {
     expect(out).toMatchObject({ id: "700", displayName: "Sean O'Connor", matchedBy: "created", disambiguated: false });
     expect(h.queries).toHaveLength(2);
     for (const q of h.queries) {
-      expect(q).toContain("SELECT Id, Active, DisplayName, PrimaryPhone, BillAddr FROM Customer");
+      expect(q).toContain(
+        "SELECT Id, Active, DisplayName, PrimaryPhone, PrimaryEmailAddr FROM Customer",
+      );
+      expect(q).not.toContain("BillAddr");
       expect(q).toContain("Active IN (true, false)");
     }
     expect(h.queries[0]).toContain("PrimaryEmailAddr = 'sean.oconnor@example.com'");
