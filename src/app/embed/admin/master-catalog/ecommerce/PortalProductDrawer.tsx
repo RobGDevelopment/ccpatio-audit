@@ -42,6 +42,7 @@ const SectionalBundleBuilderModal = dynamic(
   { ssr: false },
 );
 import {
+  WEATHER_PROOF_COVER_ADDON_SKU,
   computeDefaultAssignedAddons,
   formatAddonPriceLabel,
   isRemovedStorefrontAddon,
@@ -1613,6 +1614,7 @@ export default function PortalProductDrawer({
                         catalogAddons
                           .filter((a) => a.isActive)
                           .map((a) => ({
+                            ...bySku.get(a.addonSku.toUpperCase()),
                             addonSku: a.addonSku,
                             enabled: true,
                             priceOverride: bySku.get(a.addonSku.toUpperCase())?.priceOverride ?? null,
@@ -1654,6 +1656,23 @@ export default function PortalProductDrawer({
                       const isOn = Boolean(entry?.enabled);
                       const overrideStr =
                         entry?.priceOverride != null ? String(entry.priceOverride) : "";
+                      const hasStagedChoice = Boolean(
+                        entry?.options?.length || entry?.requiredChoiceLabel || entry?.qboItemSku,
+                      );
+                      const showChoiceEditor =
+                        hasStagedChoice ||
+                        (isOn &&
+                          addon.addonSku.toUpperCase() === WEATHER_PROOF_COVER_ADDON_SKU);
+                      const patchEntry = (patch: Partial<AssignedAddonEntry>) => {
+                        touchedRef.current.add("assignedAddons");
+                        setAssignedAddons((prev) =>
+                          prev.map((x) =>
+                            x.addonSku.toUpperCase() === addon.addonSku.toUpperCase()
+                              ? { ...x, ...patch }
+                              : x,
+                          ),
+                        );
+                      };
                       const draft = addonDrafts[addon.addonSku] ?? {
                         displayName: addon.displayName,
                         description: addon.description,
@@ -1684,10 +1703,16 @@ export default function PortalProductDrawer({
                                         x.addonSku.toUpperCase() !==
                                         addon.addonSku.toUpperCase(),
                                     );
-                                    if (!checked) return filtered;
+                                    // Staged cover price / Gray-Tan choices persist while off.
+                                    if (!checked) {
+                                      return hasStagedChoice && entry
+                                        ? [...filtered, { ...entry, enabled: false }]
+                                        : filtered;
+                                    }
                                     return [
                                       ...filtered,
                                       {
+                                        ...entry,
                                         addonSku: addon.addonSku,
                                         enabled: true,
                                         priceOverride: entry?.priceOverride ?? null,
@@ -1747,32 +1772,89 @@ export default function PortalProductDrawer({
                                     : "Admin Only — add-on price overrides are locked"
                                 }
                                 value={overrideStr}
-                                disabled={!isOn || !canEditPrices}
+                                disabled={(!isOn && !hasStagedChoice) || !canEditPrices}
                                 readOnly={!canEditPrices}
                                 data-testid={`portal-drawer-addon-override-${addon.addonSku}`}
                                 onChange={(e) => {
                                   if (!canEditPrices) return;
-                                  touchedRef.current.add("assignedAddons");
                                   const raw = e.target.value.replace(/[^0-9.]/g, "");
                                   const parsed = raw === "" ? null : Number(raw);
-                                  setAssignedAddons((prev) =>
-                                    prev.map((x) =>
-                                      x.addonSku.toUpperCase() === addon.addonSku.toUpperCase()
-                                        ? {
-                                            ...x,
-                                            priceOverride:
-                                              parsed != null && Number.isFinite(parsed)
-                                                ? parsed
-                                                : null,
-                                          }
-                                        : x,
-                                    ),
-                                  );
+                                  patchEntry({
+                                    priceOverride:
+                                      parsed != null && Number.isFinite(parsed) ? parsed : null,
+                                  });
                                 }}
                                 className="w-20 rounded border border-slate-300 bg-white px-2 py-1 text-right font-mono text-xs text-slate-900 disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-400"
                               />
                             </label>
                           </div>
+                          {showChoiceEditor && entry ? (
+                            <div
+                              data-testid={`portal-drawer-addon-choice-${addon.addonSku}`}
+                              className="grid gap-2 rounded border border-amber-200 bg-amber-50/50 px-2 py-1.5 sm:grid-cols-3"
+                            >
+                              <label className="text-[10px] font-semibold uppercase text-slate-700">
+                                Required choice label
+                                <input
+                                  value={entry.requiredChoiceLabel ?? ""}
+                                  placeholder="Cover Color"
+                                  data-testid={`portal-drawer-addon-choice-label-${addon.addonSku}`}
+                                  onChange={(e) =>
+                                    patchEntry({ requiredChoiceLabel: e.target.value || null })
+                                  }
+                                  className="mt-0.5 w-full rounded border border-slate-300 bg-white px-2 py-1 text-xs text-slate-900"
+                                />
+                              </label>
+                              <div className="text-[10px] font-semibold uppercase text-slate-700">
+                                Shopper options
+                                <div className="mt-1 flex flex-wrap gap-1">
+                                  {[...new Set(["Gray", "Tan", ...(entry.options ?? [])])].map(
+                                    (opt) => {
+                                      const selected = (entry.options ?? []).includes(opt);
+                                      return (
+                                        <button
+                                          key={opt}
+                                          type="button"
+                                          data-testid={`portal-drawer-addon-option-${addon.addonSku}-${opt}`}
+                                          aria-pressed={selected}
+                                          onClick={() =>
+                                            patchEntry({
+                                              options: selected
+                                                ? (entry.options ?? []).filter((o) => o !== opt)
+                                                : [...(entry.options ?? []), opt],
+                                            })
+                                          }
+                                          className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold normal-case ${
+                                            selected
+                                              ? "border-amber-600 bg-amber-600 text-white"
+                                              : "border-slate-300 bg-white text-slate-700"
+                                          }`}
+                                        >
+                                          {opt}
+                                        </button>
+                                      );
+                                    },
+                                  )}
+                                </div>
+                              </div>
+                              <div className="text-[10px] text-slate-600">
+                                <span className="font-semibold uppercase text-slate-700">
+                                  QBO item
+                                </span>
+                                <span
+                                  className="mt-1 block font-mono"
+                                  data-testid={`portal-drawer-addon-qbo-${addon.addonSku}`}
+                                >
+                                  {entry.qboItemSku ?? "—"}
+                                </span>
+                                <span className="mt-1 block">
+                                  {isOn
+                                    ? "On — publishes with the next Woo sync"
+                                    : "Staged · off (not on WooCommerce)"}
+                                </span>
+                              </div>
+                            </div>
+                          ) : null}
                           <div className="grid gap-2 sm:grid-cols-2">
                             <label className="text-[10px] font-semibold uppercase text-slate-700">
                               Display name

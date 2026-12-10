@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   authorizeShippingQuoteRequest,
   buildWooCheckoutQuote,
-  computeFallbackLtlRate,
+  computeZone3FallbackLtlRate,
   consolidatePallets,
   LTL_PALLET_MAX_HEIGHT_IN,
   LTL_PALLET_MAX_LENGTH_IN,
@@ -241,10 +241,10 @@ describe("woo-shipping-bridge-and-taxjar · pallet math + quote", () => {
     expect(willCall.taxable).toBe(false);
     expect(willCall.rateSource).toBe("factory_will_call");
 
-    const expected = computeFallbackLtlRate({
+    const expected = computeZone3FallbackLtlRate({
       state: "NY",
-      palletCount: quote.palletSummary.palletCount,
-      totalWeightLbs: quote.palletSummary.totalWeightLbs,
+      pallets: quote.palletSummary.pallets,
+      residential: true,
     });
     expect(ltl.cost).toBe(expected.cost);
   });

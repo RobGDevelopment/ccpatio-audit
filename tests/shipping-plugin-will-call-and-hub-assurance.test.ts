@@ -11,6 +11,7 @@ import {
   RATE_ID_FEDEX_LTL,
   RATE_ID_PICKUP_SCOTTSDALE,
   RATE_ID_PICKUP_SOLANA,
+  RATE_ID_WHITE_GLOVE_PHX_METRO,
   RATE_ID_WILLCALL_FACTORY_PHOENIX,
   RATE_LABEL_WILLCALL_FACTORY_PHOENIX,
   authorizeShippingQuoteRequest,
@@ -136,7 +137,7 @@ describe("shipping-plugin-will-call-and-hub-assurance", () => {
     expect(on.find((r) => r.id === RATE_ID_PICKUP_SOLANA)).toBeUndefined();
   });
 
-  it("buildWooCheckoutQuote returns LTL + Will Call only (even if Solana toggle true)", async () => {
+  it("buildWooCheckoutQuote returns Zone 1 White Glove + Will Call only (even if Solana toggle true)", async () => {
     const dimMap = new Map<string, CatalogDimRow>([
       ["FIN-SOFA-84", dim("FIN-SOFA-84", 84, 36, 32, 140)],
     ]);
@@ -158,7 +159,7 @@ describe("shipping-plugin-will-call-and-hub-assurance", () => {
       },
     );
     expect(quote.rates.map((r) => r.id)).toEqual([
-      RATE_ID_FEDEX_LTL,
+      RATE_ID_WHITE_GLOVE_PHX_METRO,
       RATE_ID_WILLCALL_FACTORY_PHOENIX,
     ]);
     expect(quote.rates.find((r) => r.id === RATE_ID_WILLCALL_FACTORY_PHOENIX)!.cost).toBe(0);

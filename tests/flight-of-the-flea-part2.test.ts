@@ -183,7 +183,8 @@ describe("Flight of the Flea Part 2 — Shipping quote cache, HTML entity polish
       fedexEnvironment: "production",
     });
     expect(keyRes).not.toBe(keyCom);
-    expect(buildPalletSignature(first.palletSummary.pallets)).toContain("34x34x31:90:175");
+    // Packet 1.1: 34×34×31 club unit → 48×48×38 skid (+50 lb tare), density-classed.
+    expect(buildPalletSignature(first.palletSummary.pallets)).toContain("48x48x38:95:250");
   });
 });
 

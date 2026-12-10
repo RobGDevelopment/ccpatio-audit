@@ -26,6 +26,7 @@ import {
   isRemovedStorefrontAddon,
   STOREFRONT_ADDON_ARCHETYPES,
   STOREFRONT_ADDON_PRICING_MODES,
+  WEATHER_PROOF_COVER_ADDON_SKU,
   type StorefrontAddonView,
 } from "@/server/ecommerce/storefront-addons";
 import { useEmbedSession } from "@/components/embed/EmbedSessionProvider";
@@ -3762,6 +3763,30 @@ export function Phase1AddonsManager({
             ))}
           </datalist>
         </label>
+        {(() => {
+          const target = listings.find(
+            (l) => l.globalSku.toUpperCase() === assignSku.trim().toUpperCase(),
+          );
+          const cover = target?.assignedAddons?.find(
+            (e) => e.addonSku.toUpperCase() === WEATHER_PROOF_COVER_ADDON_SKU,
+          );
+          if (!cover || (cover.priceOverride == null && !cover.options?.length)) return null;
+          return (
+            <p
+              data-testid="phase1-addons-staged-cover"
+              className="rounded border border-amber-200 bg-amber-50/60 px-2 py-1 text-[11px] text-slate-700"
+            >
+              <span className="font-mono">{WEATHER_PROOF_COVER_ADDON_SKU}</span>{" "}
+              {cover.enabled ? "on" : "staged · off"}
+              {cover.priceOverride != null ? ` · +$${cover.priceOverride.toFixed(2)}` : ""}
+              {cover.options?.length
+                ? ` · ${cover.requiredChoiceLabel ?? "Choice"}: ${cover.options.join(" / ")}`
+                : ""}
+              {cover.qboItemSku ? ` · ${cover.qboItemSku}` : ""} — Assign / Unassign keeps
+              this staged price and color choices.
+            </p>
+          );
+        })()}
         <div
           data-testid="phase1-addons-assign-multiselect"
           className="grid max-h-48 gap-1 overflow-auto rounded-lg border border-slate-200 bg-white p-2 sm:grid-cols-2"

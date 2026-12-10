@@ -375,9 +375,17 @@ export async function setProductAddonAssignmentAction(input: {
     const before = normalizeAssignedAddonEntries(
       Array.isArray(listing.assignedAddons) ? listing.assignedAddons : [],
     );
+    const prior = before.find((e) => e.addonSku.trim().toUpperCase() === addonSku);
     let after = before.filter(
       (e) => e.addonSku.trim().toUpperCase() !== addonSku,
     );
+    // Staged choice data (e.g. QBO cover price + Gray/Tan) survives assign / unassign.
+    const stagedChoice = {
+      ...(prior?.options?.length ? { options: prior.options } : {}),
+      ...(prior?.requiredChoiceLabel ? { requiredChoiceLabel: prior.requiredChoiceLabel } : {}),
+      ...(prior?.qboItemSku ? { qboItemSku: prior.qboItemSku } : {}),
+    };
+    const hasStagedChoice = Object.keys(stagedChoice).length > 0;
     if (input.enabled) {
       after.push({
         addonSku,
@@ -385,7 +393,17 @@ export async function setProductAddonAssignmentAction(input: {
         priceOverride:
           input.priceOverride != null && Number.isFinite(Number(input.priceOverride))
             ? Number(input.priceOverride)
-            : null,
+            : input.priceOverride === undefined
+              ? (prior?.priceOverride ?? null)
+              : null,
+        ...stagedChoice,
+      });
+    } else if (hasStagedChoice) {
+      after.push({
+        addonSku,
+        enabled: false,
+        priceOverride: prior?.priceOverride ?? null,
+        ...stagedChoice,
       });
     }
     after = normalizeAssignedAddonEntries(after);

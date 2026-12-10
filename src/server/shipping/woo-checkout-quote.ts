@@ -6,7 +6,7 @@
  * zone/pallet fallback so checkout is never blocked.
  */
 import { createHash, createHmac, randomUUID, timingSafeEqual } from "node:crypto";
-import { and, eq, gt, inArray, or } from "drizzle-orm";
+import { and, eq, gt, inArray, isNull, or } from "drizzle-orm";
 import {
   FedExFreightError,
   describeFedExFreightFailure,
@@ -33,6 +33,18 @@ import {
   readSectionalBundleFromListingMeta,
   type SectionalBundleConfig,
 } from "@/server/ecommerce/sectional-bundle-pure";
+import {
+  carrierUnserviceableHold,
+  routeFreightZone,
+  type ShippingHoldCode,
+  type ZoneDecision,
+  type ZoneHoldDecision,
+} from "@/server/shipping/zone-router";
+import {
+  normalizeParentShellSku,
+  packHandlingUnits,
+  type PackagingWarning,
+} from "@/server/shipping/packaging-solver";
 
 /** Phoenix factory ship-from (TaxJar + FedEx LTL origin). Override via env. */
 export const CCPATIO_FREIGHT_ORIGIN_ZIP = "85043";
@@ -65,6 +77,34 @@ export const RATE_ID_PICKUP_SOLANA = "ccpatio_pickup_solana";
 
 export const RATE_LABEL_FEDEX_LTL =
   "FedEx LTL Curbside Freight (Residential and Liftgate Included)";
+/**
+ * Zone 3 deterministic fallback (FedEx 5xx / 429 / timeout / unconfigured):
+ * distinct customer-facing label so an estimate is never presented as a live
+ * carrier rate (Look-Ahead 1.3 / CA Reg 1628 markup exposure).
+ */
+export const RATE_LABEL_LTL_ESTIMATED =
+  "FedEx LTL Curbside Freight, Residential and Liftgate Included (Estimated Rate, Subject to Carrier Verification)";
+/** Zone 1 Metro Phoenix White Glove (pre-coupon subtotal tiers). */
+export const RATE_ID_WHITE_GLOVE_PHX_METRO = "ccpatio_white_glove_phx_metro";
+/** Zone 2 / Zone 2-AZ regional White Glove ($3.00 per one-way mile from 85040). */
+export const RATE_ID_WHITE_GLOVE_REGIONAL = "ccpatio_white_glove_regional";
+export const RATE_LABEL_WHITE_GLOVE_PHX_METRO =
+  "CC Patio White Glove Delivery and Placement (Phoenix Metro)";
+export const RATE_LABEL_WHITE_GLOVE_REGIONAL = "CC Patio White Glove Delivery and Placement";
+/** Zone 3 FedEx LTL shipment-level accessorials (Packet 1.3). */
+export const FEDEX_LTL_SPECIAL_SERVICES = [
+  "RESIDENTIAL_DELIVERY",
+  "LIFTGATE_DELIVERY",
+  "CALL_BEFORE_DELIVERY",
+] as const;
+/** Packet 1.3 deterministic fallback surcharges (Zone 3 only). */
+export const FALLBACK_RESIDENTIAL_DELIVERY_USD = 165;
+export const FALLBACK_LIFTGATE_DELIVERY_USD = 135;
+export const FALLBACK_EXTREME_LENGTH_96_USD = 260;
+export const FALLBACK_EXTREME_LENGTH_120_USD = 495;
+export const FALLBACK_CUBIC_CAPACITY_FLOOR_USD = 1950;
+export const FALLBACK_CUBIC_CAPACITY_MIN_CUFT = 750;
+export const FALLBACK_CUBIC_CAPACITY_MAX_PCF = 6;
 export const RATE_LABEL_NOT_SHIPPED_INCLUDED =
   "Included with Custom Furniture Order (No Additional Freight)";
 /**
@@ -405,13 +445,18 @@ export function classifyStandardLtlEligibility(
 export type QuoteCartItem = {
   sku: string;
   quantity: number;
+  /** Post-coupon line total (Woo `line_items[].total`). Never a tier basis. */
   line_total?: number;
+  /** Pre-coupon line subtotal (Woo `line_items[].subtotal`) — Zone 1 tier basis. */
+  line_subtotal?: number;
 };
 
 export type QuoteRequestBody = {
   currency?: string;
   destination: QuoteDestination;
   items: QuoteCartItem[];
+  /** Optional pre-coupon merchandise subtotal (cart `subtotal` before coupons). */
+  preCouponSubtotal?: number;
 };
 
 export type ResolvedShipItem = {
@@ -441,6 +486,10 @@ export type BuiltPallet = {
   freightClass: string;
   skus: string[];
   oversized?: boolean;
+  /** Packet 1.1 packaging archetype (crate / chair stack / skid / boxed). */
+  archetype?: string;
+  pcf?: number;
+  cubicFeet?: number;
 };
 
 export type ShippingRateOption = {
@@ -451,6 +500,7 @@ export type ShippingRateOption = {
   rateSource:
     | "fedex_ltl_live"
     | "fallback_zone_matrix"
+    | "white_glove_zone_matrix"
     | "showroom_pickup"
     | "factory_will_call"
     | "not_shipped_included";
@@ -494,10 +544,29 @@ export type ShippingQuoteResult = {
   rates: ShippingRateOption[];
   /** Non-secret FedEx blocker when LTL used zone-matrix fallback. */
   fallbackReason?: string | null;
-  /** Set when standard mainland LTL is intentionally omitted (HI/AK, PO Box, non-US). */
-  ltlBlockedReason?: "non_us_destination" | "po_box_not_supported" | "non_contiguous_us" | null;
+  /** Set when standard mainland LTL is intentionally omitted (Zone 4 hard-hold reasons). */
+  ltlBlockedReason?:
+    | "non_us_destination"
+    | "po_box_not_supported"
+    | "non_contiguous_us"
+    | "military_apo_fpo_dpo"
+    | "island_ferry_zip"
+    | "oversized_120"
+    | "carrier_unserviceable"
+    | null;
   /** Plain-English concierge callout shown on checkout when standard LTL is omitted. */
   freightConciergeNotice?: string | null;
+  /**
+   * Zone 4 hard-hold (Look-Ahead 1.4): always paired with `rates: []` so the
+   * plugin renders the Concierge CTA instead of inventing a $0 rate.
+   */
+  holdCode?: ShippingHoldCode;
+  /** Customer-facing hold copy rendered by the plugin's no-shipping filter. */
+  customerMessage?: string;
+  /** Mia-locked freight zone the destination resolved to (Step 0 → 5). */
+  freightZone?: ZoneDecision["zone"];
+  /** Structured packaging notes (e.g. `-PARENT` shell stripped, ≤ 5 lb sanitized). */
+  packagingWarnings?: PackagingWarning[];
   /** Explicit verified/unverified classification for fallback / missing dims. */
   integrity: FreightQuoteIntegrity;
   /** True when the live FedEx LTL rate was served from the short-TTL quote cache. */
@@ -564,6 +633,11 @@ export type QuoteCatalogDeps = {
   loadSectionalBundles?: (
     canonicalSkus: string[],
   ) => Promise<Map<string, SectionalBundleConfig>>;
+  /**
+   * Pre-coupon unit prices (regular or active sale) when the request omits
+   * `line_subtotal` — Zone 1 tier basis. Defaults to Hub listings in production.
+   */
+  loadUnitPrices?: (canonicalSkus: string[]) => Promise<Map<string, number>>;
   fedex?: FedExDeps;
   now?: () => number;
   originZip?: string;
@@ -1025,15 +1099,21 @@ export function parseQuoteRequest(body: unknown):
     if (!Number.isFinite(quantity) || quantity <= 0) {
       return { ok: false, error: `invalid quantity for ${sku}` };
     }
+    const lineSubtotal = r.line_subtotal != null ? Number(r.line_subtotal) : NaN;
     items.push({
       sku,
       quantity,
       line_total: r.line_total != null ? Number(r.line_total) : undefined,
+      ...(Number.isFinite(lineSubtotal) && lineSubtotal >= 0 ? { line_subtotal: lineSubtotal } : {}),
     });
   }
+  const preCouponRaw = rec.preCouponSubtotal != null ? Number(rec.preCouponSubtotal) : NaN;
   return {
     ok: true,
     data: {
+      ...(Number.isFinite(preCouponRaw) && preCouponRaw >= 0
+        ? { preCouponSubtotal: preCouponRaw }
+        : {}),
       currency: typeof rec.currency === "string" ? rec.currency : "USD",
       destination: {
         country: typeof d.country === "string" ? d.country : "US",
@@ -1431,6 +1511,62 @@ export function computeFallbackLtlRate(input: {
   return { cost, estimatedTransitDays, band };
 }
 
+/**
+ * Packet 1.3 Zone 3 deterministic fallback (FedEx 429 / 5xx / timeout only):
+ * zone-matrix base + residential + liftgate + crated extreme-length surcharge,
+ * floored at the FXF 100 Item 578 cubic-capacity minimum.
+ */
+export function computeZone3FallbackLtlRate(input: {
+  state?: string;
+  pallets: readonly Pick<BuiltPallet, "lengthIn" | "widthIn" | "heightIn" | "totalWeightLb">[];
+  residential: boolean;
+}): {
+  cost: number;
+  estimatedTransitDays: number;
+  band: 1 | 2 | 3 | 4 | 5;
+  accessorialsUsd: number;
+  extremeLengthUsd: number;
+  cubicCapacityFloorApplied: boolean;
+} {
+  const totalWeightLbs = input.pallets.reduce((s, p) => s + p.totalWeightLb, 0);
+  const base = computeFallbackLtlRate({
+    state: input.state,
+    palletCount: input.pallets.length,
+    totalWeightLbs,
+  });
+  const accessorialsUsd =
+    (input.residential ? FALLBACK_RESIDENTIAL_DELIVERY_USD : 0) + FALLBACK_LIFTGATE_DELIVERY_USD;
+  const maxCratedDimIn = input.pallets.reduce(
+    (m, p) => Math.max(m, p.lengthIn, p.widthIn),
+    0,
+  );
+  const extremeLengthUsd =
+    maxCratedDimIn >= 120
+      ? FALLBACK_EXTREME_LENGTH_120_USD
+      : maxCratedDimIn >= 96
+        ? FALLBACK_EXTREME_LENGTH_96_USD
+        : 0;
+  const totalCuFt = input.pallets.reduce(
+    (s, p) => s + (p.lengthIn * p.widthIn * p.heightIn) / 1728,
+    0,
+  );
+  const avgPcf = totalCuFt > 0 ? totalWeightLbs / totalCuFt : Number.POSITIVE_INFINITY;
+  let cost = round2(base.cost + accessorialsUsd + extremeLengthUsd);
+  const cubicCapacityFloorApplied =
+    totalCuFt >= FALLBACK_CUBIC_CAPACITY_MIN_CUFT &&
+    avgPcf < FALLBACK_CUBIC_CAPACITY_MAX_PCF &&
+    cost < FALLBACK_CUBIC_CAPACITY_FLOOR_USD;
+  if (cubicCapacityFloorApplied) cost = FALLBACK_CUBIC_CAPACITY_FLOOR_USD;
+  return {
+    cost,
+    estimatedTransitDays: base.estimatedTransitDays,
+    band: base.band,
+    accessorialsUsd,
+    extremeLengthUsd,
+    cubicCapacityFloorApplied,
+  };
+}
+
 async function rateFedExOrFallback(input: {
   originZip: string;
   destZip: string;
@@ -1445,17 +1581,18 @@ async function rateFedExOrFallback(input: {
   rateSource: "fedex_ltl_live" | "fallback_zone_matrix";
   /** Non-secret blocker when live rating failed / was skipped. */
   fallbackReason: string | null;
+  /** FedEx answered HTTP 200 with a carrier ERROR / unserviceable body → Zone 4. */
+  carrierRefused?: boolean;
 }> {
-  const totalWeightLbs = input.pallets.reduce((s, p) => s + p.totalWeightLb, 0);
   // Plugin ZIP-authoritative path omits city/state; resolve for zone-matrix banding
   // when live FedEx fails so NY/CA carts are not stuck on the default band-4 rate.
   let zoneState = input.state;
 
   const fallback = (fallbackReason: string | null) => {
-    const f = computeFallbackLtlRate({
+    const f = computeZone3FallbackLtlRate({
       state: zoneState,
-      palletCount: input.pallets.length,
-      totalWeightLbs,
+      pallets: input.pallets,
+      residential: input.residential,
     });
     return {
       cost: f.cost,
@@ -1530,6 +1667,9 @@ async function rateFedExOrFallback(input: {
         destCity: input.city,
         destState: input.state,
         destResidential: input.residential,
+        specialServices: input.residential
+          ? [...FEDEX_LTL_SPECIAL_SERVICES]
+          : FEDEX_LTL_SPECIAL_SERVICES.filter((s) => s !== "RESIDENTIAL_DELIVERY"),
         items: input.pallets.map((p) => ({
           weightLb: p.totalWeightLb,
           lengthIn: p.lengthIn,
@@ -1551,17 +1691,24 @@ async function rateFedExOrFallback(input: {
       }),
     ]);
 
-    // Residential + Liftgate accessorials are included in the customer-facing label;
-    // when FedEx sandbox omits them, apply a modest accessorial uplift so TaxJar sees
-    // a realistic taxable shipping total (deterministic, documented).
-    const accessorialUplift = input.residential !== false ? 95 : 45;
+    // Residential / liftgate / call-before are requested as shipment special services,
+    // so the live total is the carrier's own pass-through price (CA Reg 1628).
     return {
-      cost: round2(timed.rate + accessorialUplift),
+      cost: round2(timed.rate),
       estimatedTransitDays: timed.days,
       rateSource: "fedex_ltl_live",
       fallbackReason: null,
     };
   } catch (error: unknown) {
+    if (error instanceof FedExFreightError && error.code === "CARRIER_REFUSED") {
+      return {
+        cost: 0,
+        estimatedTransitDays: null,
+        rateSource: "fallback_zone_matrix",
+        fallbackReason: describeFedExFreightFailure(error).summary,
+        carrierRefused: true,
+      };
+    }
     await enrichZoneStateFromZip();
     return fallback(describeFedExFreightFailure(error).summary);
   }
@@ -1660,7 +1807,15 @@ export async function buildWooCheckoutQuote(
     process.env.CCPATIO_FREIGHT_ORIGIN_ZIP?.trim() ||
     CCPATIO_FREIGHT_ORIGIN_ZIP;
 
-  const initialSkus = request.items.map((i) => normalizeSku(i.sku));
+  const packagingWarnings: PackagingWarning[] = [];
+  const requestItems = request.items.map((item) => {
+    const normalized = normalizeParentShellSku(item.sku);
+    if (!normalized.warning) return item;
+    packagingWarnings.push(normalized.warning);
+    return { ...item, sku: normalized.sku };
+  });
+
+  const initialSkus = requestItems.map((i) => normalizeSku(i.sku));
   const initialAliasMap = await deps.resolveAliases(initialSkus);
   const initialCanonicals = [
     ...new Set(
@@ -1679,12 +1834,12 @@ export async function buildWooCheckoutQuote(
     ? await bundleLoader(initialCanonicals)
     : new Map<string, SectionalBundleConfig>();
 
-  let effectiveItems = request.items;
+  let effectiveItems: QuoteCartItem[] = requestItems;
   let aliasMap = initialAliasMap;
   let canonicals = initialCanonicals;
 
   if (bundleMap.size > 0) {
-    const canonicalizedItems = request.items.map((item) => ({
+    const canonicalizedItems = requestItems.map((item) => ({
       sku: normalizeSku(initialAliasMap.get(normalizeSku(item.sku)) ?? item.sku),
       quantity: item.quantity,
     }));
@@ -1785,102 +1940,136 @@ export async function buildWooCheckoutQuote(
     };
   }
 
-  const { pallets, parcelItemCount, usedFallbackDims } = consolidatePallets(resolved);
+  // Packet 1.1 packaging: crates / chair stacks / skids / co-loaded accessories.
+  const packed = packHandlingUnits(resolved);
+  packagingWarnings.push(...packed.warnings);
+  const pallets: BuiltPallet[] = packed.handlingUnits;
+  const { parcelItemCount, usedFallbackDims } = packed;
   const totalWeightLbs = round1(pallets.reduce((s, p) => s + p.totalWeightLb, 0));
+  const palletSummary: ShippingQuoteResult["palletSummary"] = {
+    palletCount: pallets.length,
+    totalWeightLbs,
+    pallets,
+    usedFallbackDims,
+    parcelItemCount,
+  };
+  const destinationOut: ShippingQuoteResult["destination"] = {
+    country: (request.destination.country || "US").toUpperCase(),
+    state: (destState || "").toUpperCase(),
+    postcode: destZip,
+    city: destCity || "",
+    residential,
+  };
+  const warningsOut = packagingWarnings.length > 0 ? { packagingWarnings } : {};
 
-  // Guard non-US destinations, PO Boxes, and Hawaii / Alaska so CC Patio never
-  // sells $625 mainland LTL ocean freight or dispatches freight trucks to PO Boxes.
-  const ltlEligibility = classifyStandardLtlEligibility(request.destination);
-  if (!ltlEligibility.eligible) {
-    const expiresAt = new Date(nowMs + QUOTE_TTL_MS).toISOString();
-    return {
-      ok: true,
-      quoteId,
-      expiresAt,
-      originZip,
-      fedexEnvironment: fedexEnv,
-      destination: {
-        country: (request.destination.country || "US").toUpperCase(),
-        state: (destState || "").toUpperCase(),
-        postcode: destZip,
-        city: destCity || "",
-        residential,
-      },
-      palletSummary: {
-        palletCount: pallets.length,
-        totalWeightLbs,
-        pallets,
-        usedFallbackDims,
-        parcelItemCount,
-      },
-      rates: ltlEligibility.allowPhoenixWillCall ? [...buildPickupRates()] : [],
-      ltlBlockedReason: ltlEligibility.reason,
-      freightConciergeNotice: ltlEligibility.freightConciergeNotice,
-      integrity: {
-        dimsVerified: !usedFallbackDims,
-        ltlRateVerified: false,
-        quoteVerified: false,
-        reasons: [ltlEligibility.reason],
-      },
-      cacheHit: false,
-    };
-  }
+  // Strict Step 0 → 5 zone precedence on NET catalog dims + PRE-coupon subtotal.
+  const maxNetDimIn = resolved.reduce(
+    (m, item) =>
+      item.shipMode === "not_shipped"
+        ? m
+        : Math.max(m, item.lengthIn, item.widthIn, item.heightIn),
+    0,
+  );
+  const subtotal = await resolvePreCouponSubtotal(request, requestItems, initialAliasMap, deps);
+  const zone = routeFreightZone({
+    destination: request.destination,
+    maxNetDimIn,
+    preCouponSubtotalUsd: subtotal.usd,
+  });
+  const ratingState = zone.state ?? destState;
 
-  const cachingEnabled =
-    deps.nocache !== true &&
-    deps.forceFallback !== true &&
-    isCompleteUsZip5(destZip) &&
-    (deps.useCache === true || deps.cache !== undefined || deps.fedex === undefined);
-  const cache = deps.cache ?? defaultShippingQuoteCache;
-  const cacheKey = cachingEnabled
-    ? buildShippingQuoteCacheKey({
-        originZip,
-        destZip,
-        residential,
-        pallets,
-        fedexEnvironment: fedexEnv,
-      })
-    : null;
+  // Zone 4 hard-hold: `rates: []` + holdCode — never a $0 rate, never Will Call.
+  const holdResult = (
+    hold: ZoneHoldDecision,
+    fallbackReason: string | null = null,
+  ): ShippingQuoteResult => ({
+    ok: true,
+    quoteId,
+    expiresAt: new Date(nowMs + QUOTE_TTL_MS).toISOString(),
+    originZip,
+    fedexEnvironment: fedexEnv,
+    destination: destinationOut,
+    palletSummary,
+    rates: [],
+    holdCode: hold.holdCode,
+    customerMessage: hold.customerMessage,
+    freightZone: hold.zone,
+    ltlBlockedReason: hold.holdReason,
+    freightConciergeNotice: hold.customerMessage,
+    integrity: {
+      dimsVerified: !usedFallbackDims,
+      ltlRateVerified: false,
+      quoteVerified: false,
+      reasons: [hold.holdReason],
+    },
+    cacheHit: false,
+    ...(fallbackReason ? { fallbackReason } : {}),
+    ...warningsOut,
+  });
+  if (zone.zone === "ZONE_4_HOLD") return holdResult(zone);
 
-  let cacheHit = false;
-  let fedex: Awaited<ReturnType<typeof rateFedExOrFallback>>;
-  let expiresAtMs = nowMs + QUOTE_TTL_MS;
+  const rateLtl = async (): Promise<{
+    fedex: Awaited<ReturnType<typeof rateFedExOrFallback>>;
+    cacheHit: boolean;
+    expiresAtMs: number;
+  }> => {
+    const cachingEnabled =
+      deps.nocache !== true &&
+      deps.forceFallback !== true &&
+      isCompleteUsZip5(destZip) &&
+      (deps.useCache === true || deps.cache !== undefined || deps.fedex === undefined);
+    const cache = deps.cache ?? defaultShippingQuoteCache;
+    const cacheKey = cachingEnabled
+      ? buildShippingQuoteCacheKey({
+          originZip,
+          destZip,
+          residential,
+          pallets,
+          fedexEnvironment: fedexEnv,
+        })
+      : null;
 
-  const l2Cache: ShippingQuoteL2Cache | null =
-    deps.l2Cache !== undefined
-      ? deps.l2Cache
-      : shouldUseDefaultPostgresQuoteCache(deps)
-        ? defaultPostgresQuoteL2Cache
-        : null;
+    let expiresAtMs = nowMs + QUOTE_TTL_MS;
 
-  let cachedRate = cacheKey ? cache.get(cacheKey, nowMs) : null;
-  if (!cachedRate && cacheKey && l2Cache) {
-    try {
-      const l2Hit = await l2Cache.get(cacheKey, nowMs);
-      if (l2Hit && nowMs < l2Hit.expiresAtMs) {
-        cachedRate = l2Hit;
-        cache.set(cacheKey, l2Hit);
+    const l2Cache: ShippingQuoteL2Cache | null =
+      deps.l2Cache !== undefined
+        ? deps.l2Cache
+        : shouldUseDefaultPostgresQuoteCache(deps)
+          ? defaultPostgresQuoteL2Cache
+          : null;
+
+    let cachedRate = cacheKey ? cache.get(cacheKey, nowMs) : null;
+    if (!cachedRate && cacheKey && l2Cache) {
+      try {
+        const l2Hit = await l2Cache.get(cacheKey, nowMs);
+        if (l2Hit && nowMs < l2Hit.expiresAtMs) {
+          cachedRate = l2Hit;
+          cache.set(cacheKey, l2Hit);
+        }
+      } catch {
+        // Fail-open on L2 read error.
       }
-    } catch {
-      // Fail-open on L2 read error.
     }
-  }
 
-  if (cachedRate) {
-    cacheHit = true;
-    expiresAtMs = cachedRate.expiresAtMs;
-    fedex = {
-      cost: cachedRate.cost,
-      estimatedTransitDays: cachedRate.estimatedTransitDays,
-      rateSource: cachedRate.rateSource,
-      fallbackReason: null,
-    };
-  } else {
-    fedex = await rateFedExOrFallback({
+    if (cachedRate) {
+      expiresAtMs = cachedRate.expiresAtMs;
+      return {
+        fedex: {
+          cost: cachedRate.cost,
+          estimatedTransitDays: cachedRate.estimatedTransitDays,
+          rateSource: cachedRate.rateSource,
+          fallbackReason: null,
+        },
+        cacheHit: true,
+        expiresAtMs,
+      };
+    }
+
+    const fedex = await rateFedExOrFallback({
       originZip,
       destZip,
       city: destCity,
-      state: destState,
+      state: ratingState,
       residential,
       pallets,
       deps,
@@ -1902,75 +2091,326 @@ export async function buildWooCheckoutQuote(
         }
       }
     }
-  }
+    return { fedex, cacheHit: false, expiresAtMs };
+  };
 
-  const expiresAt = new Date(expiresAtMs).toISOString();
-
-  const integrity = classifyFreightQuoteIntegrity({
-    usedFallbackDims,
+  const ltlRateOption = (
+    fedex: Awaited<ReturnType<typeof rateFedExOrFallback>>,
+    integrity: FreightQuoteIntegrity,
+    cacheHit: boolean,
+  ): ShippingRateOption => ({
+    id: RATE_ID_FEDEX_LTL,
+    // Live carrier rates and deterministic estimates never share a customer-facing
+    // title; diagnostics stay in meta & integrity (never "fallback / dims" jargon).
+    label: fedex.rateSource === "fedex_ltl_live" ? RATE_LABEL_FEDEX_LTL : RATE_LABEL_LTL_ESTIMATED,
+    cost: fedex.cost,
+    // 50-state freight taxability governed by TaxJar (PHP emits `'taxes' => ''`).
+    // Will Call ($0) and `not_shipped_included` ($0) remain `taxable: false`.
+    taxable: true,
     rateSource: fedex.rateSource,
-    forceFallback: deps.forceFallback === true,
-    fallbackReason: fedex.fallbackReason,
+    estimatedTransitDays: fedex.estimatedTransitDays,
+    meta: {
+      freightZone: "ZONE_3_LTL",
+      residential,
+      liftgate: true,
+      palletCount: pallets.length,
+      totalWeightLbs,
+      quoteVerified: integrity.quoteVerified,
+      dimsVerified: integrity.dimsVerified,
+      ltlRateVerified: integrity.ltlRateVerified,
+      unverified: !integrity.quoteVerified,
+      usedFallbackDims,
+      cacheHit,
+      ...(fedex.rateSource === "fallback_zone_matrix" ? { fallbackRateUsed: true } : {}),
+      ...(fedex.fallbackReason ? { fallbackReason: fedex.fallbackReason } : {}),
+    },
   });
 
-  // Never expose internal diagnostic suffixes ("unverified dims / fallback") in
-  // customer-facing rate titles; verification flags live strictly in meta & integrity.
-  const ltlLabel = RATE_LABEL_FEDEX_LTL;
+  if (zone.zone === "ZONE_3_LTL") {
+    const ltl = await rateLtl();
+    if (ltl.fedex.carrierRefused) {
+      return holdResult(carrierUnserviceableHold(zone.state), ltl.fedex.fallbackReason);
+    }
+    const integrity = classifyFreightQuoteIntegrity({
+      usedFallbackDims,
+      rateSource: ltl.fedex.rateSource,
+      forceFallback: deps.forceFallback === true,
+      fallbackReason: ltl.fedex.fallbackReason,
+    });
+    return {
+      ok: true,
+      quoteId,
+      expiresAt: new Date(ltl.expiresAtMs).toISOString(),
+      originZip,
+      fedexEnvironment: fedexEnv,
+      destination: destinationOut,
+      palletSummary,
+      rates: [ltlRateOption(ltl.fedex, integrity, ltl.cacheHit), ...buildPickupRates()],
+      integrity,
+      cacheHit: ltl.cacheHit,
+      freightZone: zone.zone,
+      ...(ltl.fedex.fallbackReason ? { fallbackReason: ltl.fedex.fallbackReason } : {}),
+      ...warningsOut,
+    };
+  }
 
-  const rates: ShippingRateOption[] = [
-    {
-      id: RATE_ID_FEDEX_LTL,
-      label: ltlLabel,
-      cost: fedex.cost,
-      // 50-state freight taxability governed by TaxJar (PHP emits `'taxes' => ''`).
-      // Will Call ($0) and `not_shipped_included` ($0) remain `taxable: false`.
-      taxable: true,
-      rateSource: fedex.rateSource,
-      estimatedTransitDays: fedex.estimatedTransitDays,
-      meta: {
-        residential,
-        liftgate: true,
-        palletCount: pallets.length,
-        totalWeightLbs,
-        quoteVerified: integrity.quoteVerified,
-        dimsVerified: integrity.dimsVerified,
-        ltlRateVerified: integrity.ltlRateVerified,
-        unverified: !integrity.quoteVerified,
+  // Zones 1 / 2-AZ / 2 SoCal: CC Patio factory truck + 2-person crew (120" allowed).
+  //
+  // Look-Ahead 1.3 sales-tax note (TaxJar governs via `taxable: true`; no extra Woo
+  // tax fields are emitted): White Glove is delivery by the retailer's own vehicle →
+  // TaxJar code FR010000 (taxable in CA under Reg 1628 incl. placement; AZ separately
+  // stated freight exempt under A.R.S. § 42-5061). Zone 3 FedEx LTL is common-carrier
+  // pass-through → FR020100.
+  const whiteGloveRate: ShippingRateOption =
+    zone.zone === "ZONE_1_PHX"
+      ? {
+          id: RATE_ID_WHITE_GLOVE_PHX_METRO,
+          label: RATE_LABEL_WHITE_GLOVE_PHX_METRO,
+          cost: zone.whiteGloveUsd,
+          taxable: true,
+          rateSource: "white_glove_zone_matrix",
+          estimatedTransitDays: null,
+          meta: {
+            freightZone: zone.zone,
+            zoneStep: zone.step,
+            preCouponSubtotalUsd: subtotal.usd,
+            subtotalSource: subtotal.source,
+            tierMaxSubtotalUsd: Number.isFinite(zone.tierMaxSubtotalUsd)
+              ? zone.tierMaxSubtotalUsd
+              : null,
+            palletCount: pallets.length,
+            totalWeightLbs,
+            quoteVerified: subtotal.verified,
+            unverified: !subtotal.verified,
+          },
+        }
+      : {
+          id: RATE_ID_WHITE_GLOVE_REGIONAL,
+          label: RATE_LABEL_WHITE_GLOVE_REGIONAL,
+          cost: zone.whiteGloveUsd,
+          taxable: true,
+          rateSource: "white_glove_zone_matrix",
+          estimatedTransitDays: null,
+          meta: {
+            freightZone: zone.zone,
+            zoneStep: zone.step,
+            oneWayMiles: zone.oneWayMiles,
+            usdPerMile: 3,
+            mileageOriginZip: "85040",
+            palletCount: pallets.length,
+            totalWeightLbs,
+            quoteVerified: true,
+            unverified: false,
+          },
+        };
+
+  if (zone.zone === "ZONE_2_SOCAL" && zone.offerCurbsideLtl) {
+    const ltl = await rateLtl();
+    if (!ltl.fedex.carrierRefused) {
+      const integrity = classifyFreightQuoteIntegrity({
         usedFallbackDims,
-        cacheHit,
-        ...(fedex.fallbackReason
-          ? { fallbackReason: fedex.fallbackReason }
-          : {}),
-      },
-    },
-    ...buildPickupRates(),
-  ];
+        rateSource: ltl.fedex.rateSource,
+        forceFallback: deps.forceFallback === true,
+        fallbackReason: ltl.fedex.fallbackReason,
+      });
+      return {
+        ok: true,
+        quoteId,
+        expiresAt: new Date(ltl.expiresAtMs).toISOString(),
+        originZip,
+        fedexEnvironment: fedexEnv,
+        destination: destinationOut,
+        palletSummary,
+        rates: [
+          whiteGloveRate,
+          ltlRateOption(ltl.fedex, integrity, ltl.cacheHit),
+          ...buildPickupRates(),
+        ],
+        integrity,
+        cacheHit: ltl.cacheHit,
+        freightZone: zone.zone,
+        ...(ltl.fedex.fallbackReason ? { fallbackReason: ltl.fedex.fallbackReason } : {}),
+        ...warningsOut,
+      };
+    }
+  }
 
+  const whiteGloveVerified = zone.zone !== "ZONE_1_PHX" || subtotal.verified;
   return {
     ok: true,
     quoteId,
-    expiresAt,
+    expiresAt: new Date(nowMs + QUOTE_TTL_MS).toISOString(),
     originZip,
     fedexEnvironment: fedexEnv,
-    destination: {
-      country: (request.destination.country || "US").toUpperCase(),
-      state: (destState || "").toUpperCase(),
-      postcode: destZip,
-      city: destCity || "",
-      residential,
+    destination: destinationOut,
+    palletSummary,
+    rates: [whiteGloveRate, ...buildPickupRates()],
+    integrity: {
+      dimsVerified: !usedFallbackDims,
+      ltlRateVerified: false,
+      quoteVerified: whiteGloveVerified,
+      reasons: whiteGloveVerified
+        ? ["white_glove_zone_matrix"]
+        : ["white_glove_zone_matrix", "pre_coupon_subtotal_unverified"],
     },
-    palletSummary: {
-      palletCount: pallets.length,
-      totalWeightLbs,
-      pallets,
-      usedFallbackDims,
-      parcelItemCount,
-    },
-    rates,
-    integrity,
-    cacheHit,
-    ...(fedex.fallbackReason ? { fallbackReason: fedex.fallbackReason } : {}),
+    cacheHit: false,
+    freightZone: zone.zone,
+    ...warningsOut,
   };
+}
+
+export type PreCouponSubtotal = {
+  usd: number;
+  source: "request" | "line_subtotal" | "catalog_price" | "mixed" | "line_total" | "unknown";
+  /** False when any priced unit fell back to a post-coupon total or had no price. */
+  verified: boolean;
+};
+
+/** Add-on / accessory lines: price is baked into the parent Woo line, never its own tier basis. */
+const ADDON_PRICE_EXEMPT_RE = /^(?:ADD-|ADDON-|FIN-ESY-MIS-|FIN-SQB-MIS-|FIN-LMB-MIS-|FIN-ESY-CHS)/i;
+
+/**
+ * Zone 1 tier basis = `sum(unitRegularOrSalePriceWithAddons × qty)` BEFORE coupons.
+ * Order: request `preCouponSubtotal` → per-line `line_subtotal` → Hub catalog unit
+ * price × qty → post-coupon `line_total` (unverified) → unknown (unverified).
+ */
+export async function resolvePreCouponSubtotal(
+  request: Pick<QuoteRequestBody, "preCouponSubtotal">,
+  items: readonly QuoteCartItem[],
+  aliasMap: Map<string, string>,
+  deps: Pick<QuoteCatalogDeps, "loadUnitPrices" | "loadDims">,
+): Promise<PreCouponSubtotal> {
+  if (
+    request.preCouponSubtotal != null &&
+    Number.isFinite(request.preCouponSubtotal) &&
+    request.preCouponSubtotal >= 0
+  ) {
+    return { usd: round2(request.preCouponSubtotal), source: "request", verified: true };
+  }
+
+  const needsCatalog = items.some(
+    (i) => !(i.line_subtotal != null && Number.isFinite(i.line_subtotal)),
+  );
+  const loader =
+    deps.loadUnitPrices ?? (deps.loadDims === defaultLoadDims ? defaultLoadUnitPrices : null);
+  let prices = new Map<string, number>();
+  if (needsCatalog && loader) {
+    const keys = [
+      ...new Set(
+        items.flatMap((i) => {
+          const raw = normalizeSku(i.sku);
+          const canonical = normalizeSku(aliasMap.get(raw) ?? raw);
+          return [raw, canonical, baseSkuWithoutFacing(canonical)];
+        }),
+      ),
+    ];
+    try {
+      prices = await loader(keys);
+    } catch {
+      prices = new Map();
+    }
+  }
+
+  const used = new Set<PreCouponSubtotal["source"]>();
+  let verified = true;
+  let sum = 0;
+  for (const item of items) {
+    const qty = Math.max(1, Math.floor(item.quantity));
+    if (item.line_subtotal != null && Number.isFinite(item.line_subtotal)) {
+      sum += item.line_subtotal;
+      used.add("line_subtotal");
+      continue;
+    }
+    const raw = normalizeSku(item.sku);
+    const canonical = normalizeSku(aliasMap.get(raw) ?? raw);
+    const unit =
+      prices.get(raw) ?? prices.get(canonical) ?? prices.get(baseSkuWithoutFacing(canonical));
+    if (unit != null && Number.isFinite(unit)) {
+      sum += unit * qty;
+      used.add("catalog_price");
+      continue;
+    }
+    if (ADDON_PRICE_EXEMPT_RE.test(canonical)) continue;
+    verified = false;
+    if (item.line_total != null && Number.isFinite(item.line_total)) {
+      sum += item.line_total;
+      used.add("line_total");
+    } else {
+      used.add("unknown");
+    }
+  }
+
+  const source: PreCouponSubtotal["source"] = used.has("unknown")
+    ? "unknown"
+    : used.has("line_total")
+      ? "line_total"
+      : used.size > 1
+        ? "mixed"
+        : (used.values().next().value ?? "unknown");
+  return { usd: round2(sum), source, verified: verified && used.size > 0 };
+}
+
+/** Hub listing regular price (`aluminum_msrp`) or active lower sale price, by global/woo SKU. */
+export async function defaultLoadUnitPrices(
+  skus: string[],
+): Promise<Map<string, number>> {
+  const out = new Map<string, number>();
+  const unique = [...new Set(skus.map(normalizeSku).filter(Boolean))];
+  if (unique.length === 0) return out;
+  if (
+    !process.env.POSTGRES_URL?.trim() ||
+    (process.env.VITEST === "true" && process.env.RUN_DB_TESTS !== "1")
+  ) {
+    return out;
+  }
+  try {
+    const db = getDb();
+    const rows = await db
+      .select({
+        globalSku: ecommerce_listings.global_sku,
+        wooSku: ecommerce_listings.woo_sku,
+        regular: ecommerce_listings.aluminum_msrp,
+        sale: ecommerce_listings.sale_price,
+        saleEndsAt: ecommerce_listings.sale_ends_at,
+      })
+      .from(ecommerce_listings)
+      .where(
+        and(
+          isNull(ecommerce_listings.archived_at),
+          or(
+            inArray(ecommerce_listings.global_sku, unique),
+            inArray(ecommerce_listings.woo_sku, unique),
+          ),
+        ),
+      );
+    const nowMs = Date.now();
+    for (const row of rows) {
+      const regular = parseNum(row.regular);
+      const sale = parseNum(row.sale);
+      const saleActive =
+        sale != null &&
+        (row.saleEndsAt == null || new Date(row.saleEndsAt).getTime() > nowMs) &&
+        (regular == null || sale < regular);
+      const price = saleActive ? sale : regular;
+      if (price == null) continue;
+      out.set(normalizeSku(row.globalSku), price);
+      if (row.wooSku) out.set(normalizeSku(row.wooSku), price);
+    }
+    const missing = unique.filter((s) => !out.has(s));
+    if (missing.length > 0) {
+      const hubRows = await db
+        .select({ globalSku: finished_goods_catalog.global_sku, msrp: finished_goods_catalog.msrp })
+        .from(finished_goods_catalog)
+        .where(inArray(finished_goods_catalog.global_sku, missing));
+      for (const row of hubRows) {
+        const msrp = parseNum(row.msrp);
+        if (msrp != null) out.set(normalizeSku(row.globalSku), msrp);
+      }
+    }
+  } catch {
+    // Unknown prices → Zone 1 tier flagged unverified (never blocks checkout).
+  }
+  return out;
 }
 
 /** Stable cache key helper (also used by WP plugin docs / tests). */

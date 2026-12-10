@@ -193,7 +193,8 @@ describe("Freight quote integrity · missing / fallback dims", () => {
   it("buildWooCheckoutQuote labels LTL as ESTIMATE when fallback dims / forceFallback", async () => {
     const quote = await buildWooCheckoutQuote(
       {
-        destination: { country: "US", state: "AZ", postcode: "85043", city: "Phoenix" },
+        // Zone 3 destination (85043 is Zone 1 White Glove, which has no LTL rate).
+        destination: { country: "US", state: "TX", postcode: "78701", city: "Austin" },
         items: [{ sku: "FIN-MISSING-DIMS-SOFA", quantity: 1 }],
       },
       {
