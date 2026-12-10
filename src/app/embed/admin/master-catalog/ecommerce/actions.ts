@@ -26,6 +26,7 @@ import {
 import { normalizeSizeChildDisplayTitle } from "@/server/ecommerce/title-clean";
 import {
   isRemovedStorefrontAddon,
+  mergeIncomingAddonsPreservingDisabledHubOnly,
   normalizeAssignedAddonEntries,
   normalizePricingMode,
   type AssignedAddonEntry,
@@ -796,6 +797,36 @@ export async function resolveAndSyncHubWooRowAction(input: {
     });
 
     if (input.saveHubOnly) {
+      // Horizon 1.2: restore any disabled Hub-staged add-ons (ADD-PRO-COV) wiped
+      // by a Woo-shaped assigned_addons write during this saveHubOnly pass.
+      try {
+        const db = getDb();
+        const [current] = await db
+          .select({
+            id: ecommerce_listings.id,
+            assignedAddons: ecommerce_listings.assigned_addons,
+          })
+          .from(ecommerce_listings)
+          .where(eq(ecommerce_listings.id, hub.id))
+          .limit(1);
+        if (current) {
+          const pre = normalizeAssignedAddonEntries(
+            Array.isArray(hub.assignedAddons) ? hub.assignedAddons : [],
+          );
+          const now = normalizeAssignedAddonEntries(
+            Array.isArray(current.assignedAddons) ? current.assignedAddons : [],
+          );
+          const restored = mergeIncomingAddonsPreservingDisabledHubOnly(pre, now);
+          if (JSON.stringify(restored) !== JSON.stringify(now)) {
+            await db
+              .update(ecommerce_listings)
+              .set({ assigned_addons: restored, updated_at: new Date() })
+              .where(eq(ecommerce_listings.id, current.id));
+          }
+        }
+      } catch {
+        // Never block Hub-only save on the cover-preservation safety net.
+      }
       revalidatePath("/embed/admin/master-catalog");
       return {
         ok: true,

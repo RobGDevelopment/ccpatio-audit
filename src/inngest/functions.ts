@@ -20,7 +20,7 @@ import {
 } from "@/lib/katana";
 import { sendOhCrapAlert } from "@/server/alerts/oh-crap";
 import { GHL_OPPORTUNITY_WON_EVENT, ghlOpportunityIdempotencyKey } from "@/server/ghl/ingress";
-import { syncCloverPayment } from "./clover-sync";
+import { syncCloverPayment, syncCloverPaymentVoid, syncCloverRefund } from "./clover-sync";
 import { globalDlqHandler } from "./dlq";
 import {
   refreshKatanaPoBillVendor,
@@ -40,6 +40,7 @@ import { pushGhlFactoryStage } from "./ghl-factory-stage-push";
 import { pushGhlEcomStage } from "./ghl-ecom-stage-push";
 import { healKatanaVariantSkuFn } from "./katana-variant-heal";
 import { processWooCommerceOrder, processWooOrderReversal } from "./woo-order";
+import { settleWooStripeFee } from "./woo-stripe-fee";
 import { wooGhlEcomUpsert } from "./woo-ghl-ecom-upsert";
 import { wooPullReconciler } from "./woo-pull-reconciler";
 import { storefrontDriftCanary } from "./storefront-drift-canary";
@@ -130,7 +131,10 @@ export {
   redriveKatanaPoBill,
   refreshKatanaPoBillVendor,
   resolveKatanaPoBill,
+  settleWooStripeFee,
   storefrontDriftCanary,
+  syncCloverPaymentVoid,
+  syncCloverRefund,
   syncKatanaOrderStatus,
   syncKatanaPoReceived,
   wooGhlEcomUpsert,
@@ -732,8 +736,8 @@ export async function runQboTokenKeepalive(options?: {
 export const qboTokenKeepalive = inngest.createFunction(
   {
     id: "qbo-token-keepalive",
-    name: "QBO Token 6-Hour Keep-Alive",
-    triggers: [{ cron: "0 */6 * * *" }],
+    name: "QBO Token 45-Minute Heartbeat",
+    triggers: [{ cron: "*/45 * * * *" }],
     priority: { run: "-50" },
     singleton: { mode: "skip" },
     concurrency: { limit: 1 },
@@ -827,6 +831,8 @@ export const inngestFunctions = [
   sendHoldExpirationWarnings,
   autoReleaseExpiredHolds,
   syncCloverPayment,
+  syncCloverRefund,
+  syncCloverPaymentVoid,
   syncKatanaPoReceived,
   refreshKatanaPoBillVendor,
   postKatanaPoBill,
@@ -840,6 +846,7 @@ export const inngestFunctions = [
   healKatanaVariantSkuFn,
   processWooCommerceOrder,
   processWooOrderReversal,
+  settleWooStripeFee,
   wooGhlEcomUpsert,
   wooPullReconciler,
   storefrontDriftCanary,

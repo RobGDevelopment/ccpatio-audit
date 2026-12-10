@@ -2,7 +2,8 @@
  * Ledger pipeline mutation gates (§I.3).
  *
  * log  — fetch/translate/format run, but NOTHING is posted to QBO (dry run)
- * live — QBO POST is allowed when both master (`QBO_LEDGER_MODE`) and lane allow it
+ * live — QBO POST is allowed only when the order master `ORDER_PIPELINE_MODE=live` and
+ *        `QBO_LEDGER_KILL_SWITCH` is not `true` (PR #13.1 single master)
  *
  * Fail closed: unset, empty, or unrecognized values resolve to "log".
  * Read straight from `process.env` (or an injected env map for tests) — do NOT import
@@ -26,15 +27,31 @@ export function getLedgerPipelineMode(
   return parseLiveOrLog(env.LEDGER_PIPELINE_MODE);
 }
 
-/**
- * Lane-specific ledger mode (§I.3):
- * - `woo`: reads `WOO_LEDGER_MODE` only (no fallback to `LEDGER_PIPELINE_MODE`).
- * - `qbo`: reads `QBO_LEDGER_MODE`; if unset/empty, falls back to `LEDGER_PIPELINE_MODE`; else `log`.
- * - `clover`: reads `CLOVER_LEDGER_MODE`; if unset/empty, falls back to `LEDGER_PIPELINE_MODE`; else `log`.
- */
-export function getLedgerMode(
-  lane: LedgerLane,
+/** PR #13.1 single master: `ORDER_PIPELINE_MODE` is exactly `live` (case/space-insensitive). */
+export function isOrderPipelineLive(
   env: Record<string, string | undefined> = process.env,
+): boolean {
+  return env.ORDER_PIPELINE_MODE?.trim().toLowerCase() === "live";
+}
+
+/** Raw `ORDER_PIPELINE_MODE` for badges (`live` | `approve` | `log`, fail-closed to `log`). */
+export function readOrderPipelineMode(
+  env: Record<string, string | undefined> = process.env,
+): "live" | "approve" | "log" {
+  const raw = env.ORDER_PIPELINE_MODE?.trim().toLowerCase();
+  return raw === "live" || raw === "approve" ? raw : "log";
+}
+
+/** `QBO_LEDGER_KILL_SWITCH=true` stops every QBO POST even while the order master is live. */
+export function isQboLedgerKillSwitch(
+  env: Record<string, string | undefined> = process.env,
+): boolean {
+  return env.QBO_LEDGER_KILL_SWITCH?.trim().toLowerCase() === "true";
+}
+
+function legacyLaneMode(
+  lane: LedgerLane,
+  env: Record<string, string | undefined>,
 ): LedgerPipelineMode {
   if (lane === "woo") {
     return parseLiveOrLog(env.WOO_LEDGER_MODE);
@@ -48,13 +65,37 @@ export function getLedgerMode(
 }
 
 /**
- * Master AND lane gate: true only when `QBO_LEDGER_MODE` (or fallback) is `live`
- * AND the requested lane is `live`.
+ * Lane ledger mode.
+ *
+ * `ORDER_PIPELINE_MODE=live` is the single master: every lane reads `live`, except the `qbo`
+ * lane reads `log` while `QBO_LEDGER_KILL_SWITCH=true`.
+ *
+ * Otherwise the legacy per-lane flags are reported (§I.3) — but they can no longer open a
+ * QBO POST on their own; `canPostToQbo` also requires the order master.
+ * - `woo`: reads `WOO_LEDGER_MODE` only (no fallback to `LEDGER_PIPELINE_MODE`).
+ * - `qbo`: reads `QBO_LEDGER_MODE`; if unset/empty, falls back to `LEDGER_PIPELINE_MODE`; else `log`.
+ * - `clover`: reads `CLOVER_LEDGER_MODE`; if unset/empty, falls back to `LEDGER_PIPELINE_MODE`; else `log`.
+ */
+export function getLedgerMode(
+  lane: LedgerLane,
+  env: Record<string, string | undefined> = process.env,
+): LedgerPipelineMode {
+  if (isOrderPipelineLive(env)) {
+    return lane === "qbo" && isQboLedgerKillSwitch(env) ? "log" : "live";
+  }
+  return legacyLaneMode(lane, env);
+}
+
+/**
+ * QBO POST gate: `ORDER_PIPELINE_MODE=live` AND NOT `QBO_LEDGER_KILL_SWITCH` AND the qbo +
+ * requested lanes are live (which, under the live master, they follow).
+ * When the order master is not live every lane fails closed for posting.
  */
 export function canPostToQbo(
   lane: LedgerLane,
   env: Record<string, string | undefined> = process.env,
 ): boolean {
+  if (!isOrderPipelineLive(env) || isQboLedgerKillSwitch(env)) return false;
   return getLedgerMode("qbo", env) === "live" && getLedgerMode(lane, env) === "live";
 }
 
@@ -98,6 +139,9 @@ export type EnvGuardrailsBadgeSnapshot = {
   wooLedgerMode: LedgerPipelineMode;
   qboLedgerMode: LedgerPipelineMode;
   cloverLedgerMode: LedgerPipelineMode;
+  /** `ORDER_PIPELINE_MODE` — the single ledger master since PR #13.1. */
+  orderPipelineMode: "live" | "approve" | "log";
+  qboLedgerKillSwitch: boolean;
   /** Host from WOOCOMMERCE_URL only (portal-saved override may differ). */
   wooEnvHost: string | null;
 };
@@ -126,6 +170,8 @@ export function buildEnvGuardrailsBadgeSnapshot(
     wooLedgerMode: getLedgerMode("woo", env),
     qboLedgerMode: getLedgerMode("qbo", env),
     cloverLedgerMode: getLedgerMode("clover", env),
+    orderPipelineMode: readOrderPipelineMode(env),
+    qboLedgerKillSwitch: isQboLedgerKillSwitch(env),
     wooEnvHost,
   };
 }

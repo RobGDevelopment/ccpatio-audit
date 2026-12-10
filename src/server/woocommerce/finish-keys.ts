@@ -339,6 +339,24 @@ const FABRIC_NAME_INDEX: ReadonlyMap<string, string> = (() => {
   m.set("snowcap ultraleather", "FAB-SNO-CAP");
   m.set("black moor ultraleather", "FAB-BLA-MOO");
   m.set("savanna ultraleather", "FAB-SAV-ULT");
+  // WAPF grade-marked + spelling variants (live canary P1s on www.ccpatio.com).
+  m.set("crush ash (c)", "FAB-CRU-ASH");
+  m.set("dumont stucco (p)", "FAB-DUM-STU");
+  m.set("posh sapphire (p)", "FAB-POS-SAP");
+  m.set("snow cap", "FAB-SNO-CAP");
+  m.set("snow cap ultraleather", "FAB-SNO-CAP");
+  // Precise Fawn grade / collection labels (Mia 2026-12-10 swatch + WAPF).
+  m.set("precise fawn", "FAB-PRE-FAW");
+  m.set("precise fawn (a)", "FAB-PRE-FAW");
+  m.set("precise fawn (b)", "FAB-PRE-FAW");
+  m.set("precise fawn (c)", "FAB-PRE-FAW");
+  m.set("precise fawn (d)", "FAB-PRE-FAW");
+  m.set("precise fawn (e)", "FAB-PRE-FAW");
+  m.set("precise fawn (f)", "FAB-PRE-FAW");
+  m.set("precise fawn (p)", "FAB-PRE-FAW");
+  m.set("sunbrella precise fawn", "FAB-PRE-FAW");
+  m.set("sunbrella precise fawn (c)", "FAB-PRE-FAW");
+  m.set("sunbrella precise fawn (p)", "FAB-PRE-FAW");
   // Explicit short nicknames used in legacy APF tests. Bare "canvas" is NOT mapped: it names a
   // Sunbrella family (White / Black / Henna / Navy), never one colour (see isBareCanvasFabricValue).
   m.set("ash", "FAB-ACT-ASH");
@@ -397,6 +415,17 @@ export function stripApfPriceSuffix(raw: string): string {
 }
 
 /**
+ * Strip WAPF grade / collection markers that are NOT price deltas:
+ * `"Crush Ash (C)"` → `"Crush Ash"`, `"Dumont Stucco (P)"` → `"Dumont Stucco"`,
+ * `"Snow Cap"` spelling variants stay intact (handled by FABRIC_NAME_INDEX aliases).
+ * Only strips a single trailing parenthetical of 1–3 letters (C/P/G/…) so price
+ * suffixes continue to go through `stripApfPriceSuffix` first.
+ */
+export function stripWapfGradeMarker(raw: string): string {
+  return raw.replace(/\s*\(\s*[A-Za-z]{1,3}\s*\)\s*$/g, "").trim();
+}
+
+/**
  * Resolve a finish meta value to a Hub SKU:
  * 1. bare Hub SKU (`FAB-ACT-ASH`)
  * 2. embedded parenthetical/hyphenated (`Canvas (FAB-ACT-ASH)`, `Matte Black - PWD-BLACK`)
@@ -406,7 +435,7 @@ export function resolveFinishValueToSku(
   raw: string,
   slotHint?: FinishSlot,
 ): string {
-  const trimmed = stripApfPriceSuffix(raw.trim());
+  const trimmed = stripWapfGradeMarker(stripApfPriceSuffix(raw.trim()));
   if (!trimmed) return "";
   const upper = normalizeSku(trimmed);
   if (CANONICAL_FINISH_ALIASES[upper]) {
@@ -429,6 +458,8 @@ export function resolveFinishValueToSku(
   }
 
   const lower = trimmed.toLowerCase().replace(/\s+/g, " ").trim();
+  // Also try the pre-strip raw lower (keeps explicit "(C)" / "(P)" index hits).
+  const rawLower = stripApfPriceSuffix(raw.trim()).toLowerCase().replace(/\s+/g, " ").trim();
   if (slotHint === "powder_coat") {
     const pwd = POWDER_NAME_INDEX.get(lower);
     if (pwd) return pwd;
@@ -438,7 +469,7 @@ export function resolveFinishValueToSku(
     if (dkt) return dkt;
   }
   if (slotHint === "fabric") {
-    const fab = FABRIC_NAME_INDEX.get(lower);
+    const fab = FABRIC_NAME_INDEX.get(rawLower) ?? FABRIC_NAME_INDEX.get(lower);
     if (fab) return fab;
   }
   if (!slotHint) {
@@ -446,7 +477,7 @@ export function resolveFinishValueToSku(
     if (pwd) return pwd;
     const dkt = DEKTON_NAME_INDEX.get(lower);
     if (dkt) return dkt;
-    const fab = FABRIC_NAME_INDEX.get(lower);
+    const fab = FABRIC_NAME_INDEX.get(rawLower) ?? FABRIC_NAME_INDEX.get(lower);
     if (fab) return fab;
   }
   return upper;

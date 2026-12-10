@@ -419,7 +419,9 @@ export function extractWooLineSpecs(order: WooOrderWebhook): ExtractedLineSpecs 
       // genuine retired material values (e.g. `pillow: "FAB-CAN-WHI"`) stay blocked.
       if (
         rawEarly &&
-        (normalizedMetaKey === "pillow" || normalizedMetaKey === "fabric") &&
+        (normalizedMetaKey === "pillow" ||
+          normalizedMetaKey === "fabric" ||
+          normalizedMetaKey === "cushion") &&
         isWapfFinishTierLabel(rawEarly)
       ) {
         return;

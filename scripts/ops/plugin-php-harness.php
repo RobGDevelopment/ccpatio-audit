@@ -1,6 +1,6 @@
 <?php
 /**
- * CC Patio Hub Shipping plugin — static / stub-runtime harness (v1.8.6 zero-trust).
+ * CC Patio Hub Shipping plugin — static / stub-runtime harness (v1.8.7 zero-trust + $25 price floor).
  *
  * The baked plugin PHP (from buildCcpatioHubShippingPhp()) is NEVER included or executed
  * as a whole: it registers WooCommerce hooks at load time. Instead:
@@ -227,8 +227,10 @@ if ( $do_lint ) {
 /* ------------------------------------------------------------------ */
 
 $static_strings = array(
-	'version header 1.8.6'                      => 'Version: 1.8.6',
-	'build stamp zero-trust-sync-cart'          => 'zero-trust-sync-cart',
+	'version header 1.8.7'                      => 'Version: 1.8.7',
+	'build stamp zero-trust-sync-cart-pf25'     => 'zero-trust-sync-cart-pf25',
+	'price_floor_edit_guard defined'            => 'function ccpatio_hub_is_below_price_floor',
+	'price floor reads edit-context price'      => "get_price( 'edit' )",
 	'try_filter_commerce_guard defined'         => 'function ccpatio_hub_try_filter_commerce_guard',
 	'commerce_guard wraps purchasable gate'     => "ccpatio_hub_try_filter_commerce_guard( 'ccpatio_hub_showroom_is_purchasable'",
 	'commerce_guard wraps add-to-cart gate'     => "ccpatio_hub_try_filter_commerce_guard( 'ccpatio_hub_showroom_block_add_to_cart'",
@@ -244,7 +246,7 @@ $static_strings = array(
 	'write_commerce_mode_meta defined'          => 'function ccpatio_hub_write_commerce_mode_meta',
 	'allow_commerce_downgrade'                  => 'allow_commerce_downgrade',
 	'data-arm-count attribute'                  => 'data-arm-count',
-	'build meta tag 1.8.6-zero-trust'           => 'x-ccpatio-hub-build',
+	'build meta tag 1.8.7-zero-trust'           => 'content="1.8.7-zero-trust"',
 );
 foreach ( $static_strings as $label => $needle ) {
 	$report->check( 'static: ' . $label, harness_has( $source, $needle ), $needle );

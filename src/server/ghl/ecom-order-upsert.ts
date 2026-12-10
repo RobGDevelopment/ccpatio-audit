@@ -33,6 +33,14 @@ import {
 } from "@/server/shipping/woo-checkout-quote";
 import { extractWooLineSpecs } from "@/server/woocommerce/line-specs";
 import type { WooOrderWebhook } from "@/server/woocommerce/ingress.schema";
+import {
+  buildEcomAttributionNote,
+  extractWooOrderAttribution,
+  planOmnichannelShowroomAssist,
+  wooOrderAtMs,
+  type OmnichannelShowroomAssist,
+  type WooOrderAttribution,
+} from "@/server/woocommerce/omnichannel-attribution";
 import { text, records, personName } from "./parse";
 import {
   asGhlRecord,
@@ -619,6 +627,9 @@ export type GhlOpportunityRecord = {
   pipelineStageId: string | null;
   contactId: string | null;
   assignedTo: string | null;
+  /** Read-only inputs to the 90-day omnichannel showroom-assist tagger. */
+  createdAt?: string | null;
+  updatedAt?: string | null;
 };
 
 function parseOpportunity(row: Record<string, unknown>): GhlOpportunityRecord | null {
@@ -632,6 +643,9 @@ function parseOpportunity(row: Record<string, unknown>): GhlOpportunityRecord | 
     pipelineStageId: text(row.pipelineStageId) || text(row.pipeline_stage_id) || null,
     contactId: text(row.contactId) || text(row.contact_id) || null,
     assignedTo: text(row.assignedTo) || text(row.assigned_to) || null,
+    createdAt: text(row.createdAt) || text(row.dateAdded) || text(row.date_added) || null,
+    updatedAt:
+      text(row.updatedAt) || text(row.dateUpdated) || text(row.lastStageChangeAt) || text(row.lastStatusChangeAt) || null,
   };
 }
 
@@ -684,6 +698,9 @@ function readEcomPipelineEnv(env: Record<string, string | undefined> = process.e
   fieldBuildStage: string;
   fieldShipWindow: string;
   fieldDeepLink: string;
+  fieldAttribution: string;
+  fieldCouponCodes: string;
+  fieldAssistedByRep: string;
 } {
   return {
     pipelineId: env.GHL_ECOM_PIPELINE_ID?.trim() ?? "",
@@ -692,15 +709,26 @@ function readEcomPipelineEnv(env: Record<string, string | undefined> = process.e
     fieldBuildStage: env.GHL_ECOM_CF_BUILD_STAGE?.trim() ?? "",
     fieldShipWindow: env.GHL_ECOM_CF_SHIP_WINDOW?.trim() ?? "",
     fieldDeepLink: env.GHL_ECOM_CF_HUB_DEEP_LINK?.trim() ?? "",
+    fieldAttribution: env.GHL_ECOM_CF_ATTRIBUTION?.trim() ?? "",
+    fieldCouponCodes: env.GHL_ECOM_CF_COUPON_CODES?.trim() ?? "",
+    fieldAssistedByRep: env.GHL_ECOM_CF_ASSISTED_BY_REP?.trim() ?? "",
   };
 }
 
-function buildCustomFields(input: {
+/** PR #13.1 Day-1 stamps written onto the E-Commerce Opportunity (never a showroom one). */
+export type EcomOpportunityAttribution = {
+  summary: string | null;
+  coupons: readonly string[];
+  assistedByRepId: string | null;
+};
+
+export function buildCustomFields(input: {
   env: ReturnType<typeof readEcomPipelineEnv>;
   wooOrderId: string;
   buildStage: string | null;
   shipWindow: string | null;
   deepLink: string;
+  attribution?: EcomOpportunityAttribution | null;
 }): Array<{ id: string; field_value: string }> {
   const fields: Array<{ id: string; field_value: string }> = [];
   if (input.env.fieldLastOrder) {
@@ -715,8 +743,20 @@ function buildCustomFields(input: {
   if (input.env.fieldDeepLink) {
     fields.push({ id: input.env.fieldDeepLink, field_value: input.deepLink });
   }
+  const attribution = input.attribution;
+  if (input.env.fieldAttribution && attribution?.summary) {
+    fields.push({ id: input.env.fieldAttribution, field_value: attribution.summary });
+  }
+  if (input.env.fieldCouponCodes && attribution && attribution.coupons.length > 0) {
+    fields.push({ id: input.env.fieldCouponCodes, field_value: attribution.coupons.join(", ") });
+  }
+  if (input.env.fieldAssistedByRep && attribution?.assistedByRepId) {
+    fields.push({ id: input.env.fieldAssistedByRep, field_value: attribution.assistedByRepId });
+  }
   return fields;
 }
+
+export { readEcomPipelineEnv };
 
 export async function upsertGhlEcommerceOpportunity(input: {
   existingOpportunityId?: string | null;
@@ -728,6 +768,7 @@ export async function upsertGhlEcommerceOpportunity(input: {
   assignedTo?: string | null;
   promisedByIso?: string | null;
   wooOrderId: string;
+  attribution?: EcomOpportunityAttribution | null;
   http?: GhlHttp;
   env?: Record<string, string | undefined>;
 }): Promise<{ opportunityId: string; created: boolean }> {
@@ -751,6 +792,7 @@ export async function upsertGhlEcommerceOpportunity(input: {
     buildStage: alreadyProgressed ? null : "order_paid",
     shipWindow: input.promisedByIso ?? null,
     deepLink: buildEcomHubDeepLink(input.contactId),
+    attribution: input.attribution ?? null,
   });
 
   const basePayload: Record<string, unknown> = {
@@ -813,10 +855,19 @@ export type EcomUpsertResult = {
   payload: {
     opportunityTitle: string;
     tagsToAppend: string[];
-    crmContext: EcomCrmContext;
+    crmContext: EcomCrmContextWithAttribution;
     lineSnapshot: EcomLineSnapshot;
     deepLink: string | null;
+    attribution: WooOrderAttribution;
+    omnichannelAssist: OmnichannelShowroomAssist;
+    attributionNote: string | null;
   };
+};
+
+/** `crm_context` JSONB (zero-DDL) plus the PR #13.1 Day-1 attribution stamps. */
+export type EcomCrmContextWithAttribution = EcomCrmContext & {
+  attribution?: WooOrderAttribution;
+  omnichannelAssist?: Extract<OmnichannelShowroomAssist, { assisted: true }> | null;
 };
 
 async function defaultPriorOrderCount(
@@ -970,6 +1021,9 @@ export async function upsertWooPaidOrderToGhl(
     total: totalRaw,
   });
   const noteBody = buildConvertedCheckoutNote({ wooOrderId, total: totalRaw });
+  const attribution = extractWooOrderAttribution(order);
+  let omnichannelAssist: OmnichannelShowroomAssist = { assisted: false, reason: "no_showroom_opportunity", tags: [] };
+  let attributionNote: string | null = null;
   const envCfg = readEcomPipelineEnv(env);
   const promisedBy = computeDefaultPromisedBy(order, env, now);
   const promisedByIso = promisedBy.toISOString();
@@ -1045,6 +1099,7 @@ export async function upsertWooPaidOrderToGhl(
       ? await deps.countPriorOrdersForContact(contact.id)
       : await defaultPriorOrderCount(db, contact.id);
     const openOpps = await listOpenOpportunitiesForContact(contact.id, http);
+    let allOpps: GhlOpportunityRecord[] = [];
     existingEcomOpp = findExistingEcomOpportunity(openOpps, envCfg.pipelineId, wooOrderId);
     // Also search won/all for ecom opp idempotency when not in open list.
     if (!existingEcomOpp) {
@@ -1055,7 +1110,7 @@ export async function upsertWooPaidOrderToGhl(
       )}&contact_id=${encodeURIComponent(contact.id)}&limit=50`;
       const allRes = await http.get(allPath);
       if (!allRes.ok) throw new Error(allRes.error);
-      const allOpps = records(allRes.body, "opportunities")
+      allOpps = records(allRes.body, "opportunities")
         .map(parseOpportunity)
         .filter((o): o is GhlOpportunityRecord => o !== null);
       existingEcomOpp = findExistingEcomOpportunity(allOpps, envCfg.pipelineId, wooOrderId);
@@ -1073,15 +1128,32 @@ export async function upsertWooPaidOrderToGhl(
 
     openShowroom = findOpenShowroomOpportunity(openOpps, envCfg.pipelineId);
 
-    tagsToAppend = planContactTagsToAppend({
-      existingTags: contact.tags,
-      fulfillmentMode,
-      isRepeatBuyer,
+    // PR #13.1 90-day omnichannel tagger: showroom Opportunities are READ here, never written.
+    const seenOpps = new Map<string, GhlOpportunityRecord>();
+    for (const o of [...openOpps, ...allOpps]) seenOpps.set(o.id, o);
+    omnichannelAssist = planOmnichannelShowroomAssist({
+      opportunities: [...seenOpps.values()].map((o) => ({
+        id: o.id,
+        pipelineId: o.pipelineId,
+        assignedTo: o.assignedTo,
+        createdAt: o.createdAt ?? null,
+        updatedAt: o.updatedAt ?? null,
+      })),
+      ecomPipelineId: envCfg.pipelineId,
+      orderAtMs: wooOrderAtMs(order as Record<string, unknown>),
     });
+
+    const existingLower = contact.tags.map((x) => x.toLowerCase());
+    tagsToAppend = [
+      ...planContactTagsToAppend({
+        existingTags: contact.tags,
+        fulfillmentMode,
+        isRepeatBuyer,
+      }),
+      ...omnichannelAssist.tags.filter((t) => !existingLower.includes(t.toLowerCase())),
+    ];
     const nurtureTags = openShowroom
-      ? [ONLINE_CHECKOUT_TAG].filter(
-          (t) => !contact!.tags.map((x) => x.toLowerCase()).includes(t.toLowerCase()),
-        )
+      ? [ONLINE_CHECKOUT_TAG].filter((t) => !existingLower.includes(t.toLowerCase()))
       : [];
     const allTags = [...new Set([...tagsToAppend, ...nurtureTags])];
     if (allTags.length > 0) {
@@ -1091,6 +1163,12 @@ export async function upsertWooPaidOrderToGhl(
 
     if (openShowroom) {
       await createGhlContactNote(contact.id, noteBody, http);
+    }
+
+    attributionNote = buildEcomAttributionNote({ wooOrderId, attribution, assist: omnichannelAssist });
+    // Once per E-Commerce Opportunity: a replay that finds the existing opp adds no duplicate note.
+    if (attributionNote && !existingEcomOpp) {
+      await createGhlContactNote(contact.id, attributionNote, http);
     }
 
     if (checkoutPhoneDiffersFromCrm && phoneE164 && existingCrmPhone) {
@@ -1128,6 +1206,11 @@ export async function upsertWooPaidOrderToGhl(
       assignedTo,
       promisedByIso,
       wooOrderId,
+      attribution: {
+        summary: attribution.summary,
+        coupons: attribution.coupons,
+        assistedByRepId: omnichannelAssist.assisted ? omnichannelAssist.repId : null,
+      },
       http,
       env,
     });
@@ -1150,7 +1233,7 @@ export async function upsertWooPaidOrderToGhl(
     });
   }
 
-  const crmContext = buildCrmContextFromContact({
+  const baseCrmContext = buildCrmContextFromContact({
     assignedTo: contact?.assignedTo ?? null,
     assignedToName: contact?.assignedToName ?? null,
     source: contact?.source ?? null,
@@ -1171,6 +1254,11 @@ export async function upsertWooPaidOrderToGhl(
     crmEmail: existingCrmEmail,
     checkoutEmailDiffersFromCrm,
   });
+  const crmContext: EcomCrmContextWithAttribution = {
+    ...baseCrmContext,
+    attribution,
+    omnichannelAssist: omnichannelAssist.assisted ? omnichannelAssist : null,
+  };
 
   const deepLink = contact ? buildEcomHubDeepLink(contact.id) : null;
   const mirror = await upsertEcommerceOrderMirrorRow(db, {
@@ -1207,6 +1295,9 @@ export async function upsertWooPaidOrderToGhl(
       crmContext,
       lineSnapshot,
       deepLink,
+      attribution,
+      omnichannelAssist,
+      attributionNote,
     },
   };
 }

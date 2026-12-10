@@ -8,7 +8,8 @@
  *   node scripts/verify/hub-zero-trust.mjs --only=php,canary
  *
  * Sections (exit 1 if any FAILs; SKIP never fails except where noted):
- *   php      Baked ccpatio-hub-shipping v1.8.6 harness on Docker php:8.2-cli + php:8.3-cli (lint, include,
+ *   php      Baked ccpatio-hub-shipping (v1.8.6 zero-trust contract, v1.8.7 + $25 price floor) harness on
+ *            Docker php:8.2-cli + php:8.3-cli (lint, include,
  *            extract, regression mutant must FAIL, shipped ZIP when present). No Docker: FAIL on
  *            GitHub Actions, SKIP elsewhere.
  *   freight  4-zone White-Glove / NMFC packaging / destination quote suites.
@@ -98,7 +99,11 @@ function hermeticEnv() {
   const env = { ...process.env };
   for (const file of [".env.test.local", ".env.local"]) {
     for (const key of Object.keys(parseEnvFile(join(ROOT, file)))) {
-      if (process.env[key] === undefined) env[key] = "";
+      // Always blank dotenv-file keys so a developer shell that already exported
+      // .env.local (or Windows User env) cannot shadow hermetic vitest stubs —
+      // e.g. PIM_SESSION_SECRET / PRIMEVIEW_HANDOFF_TOKEN would beat GHL_EMBED_SECRET
+      // in resolveExpectedPrimeviewHandoffToken and fail the partner RBAC suite.
+      env[key] = "";
     }
   }
   for (const key of ["POSTGRES_URL", "DATABASE_URL"]) {
@@ -111,7 +116,11 @@ function hermeticEnv() {
     NEXT_PUBLIC_SUPABASE_URL: env.NEXT_PUBLIC_SUPABASE_URL || "https://example.supabase.co",
     NEXT_PUBLIC_SUPABASE_ANON_KEY: env.NEXT_PUBLIC_SUPABASE_ANON_KEY || "ci-anon-key",
     SUPABASE_SERVICE_ROLE_KEY: env.SUPABASE_SERVICE_ROLE_KEY || "ci-service-role",
-    GHL_EMBED_SECRET: env.GHL_EMBED_SECRET || "ci-ghl-embed-secret",
+    // Force the legacy fallback secret the partner handoff unit test stubs against.
+    GHL_EMBED_SECRET: "ci-ghl-embed-secret",
+    PRIMEVIEW_HANDOFF_TOKEN: "",
+    PRIMEVIEW_HANDOFF_SIGNING_SECRET: "",
+    PIM_SESSION_SECRET: "",
   });
   return env;
 }
@@ -251,8 +260,10 @@ async function phpSection() {
     }
   })();
   if (bake.status !== 0 || !baked) return { status: "FAIL", detail: "bake failed", lines: tail(bake.out).split("\n") };
-  lines.push(`baked ${baked.version} build=${baked.build} bytes=${baked.bytes} v186=${baked.v186}`);
-  if (baked.version !== "1.8.6" || baked.v186 !== true) return { status: "FAIL", detail: "baked plugin is not v1.8.6 zero-trust", lines };
+  lines.push(`baked ${baked.version} build=${baked.build} bytes=${baked.bytes} v186=${baked.v186} v187=${baked.v187}`);
+  // v1.8.7 (PR #13.1) = the v1.8.6 zero-trust contract + the $25 price_floor_edit_guard.
+  if (!/^1\.8\.[6-9]$/.test(baked.version) || baked.v186 !== true) return { status: "FAIL", detail: "baked plugin does not carry the v1.8.6 zero-trust contract", lines };
+  if (baked.version !== "1.8.6" && baked.v187 !== true) return { status: "FAIL", detail: `baked plugin v${baked.version} is missing the v1.8.7 price_floor_edit_guard`, lines };
   writeFileSync(join(dir, HARNESS), readFileSync(join(ROOT, "scripts", "ops", HARNESS)));
   const bakedSrc = readFileSync(join(dir, "ccpatio-hub-shipping.php"), "utf8");
 
@@ -268,7 +279,7 @@ async function phpSection() {
       check(`${image} php -l ${f}`, r.status === 0 && /No syntax errors detected/i.test(r.out), r.status === 0 ? "" : tail(r.out, 3));
     }
     const h = harnessVerdict(dockerPhp(image, dir, [`/work/${HARNESS}`]));
-    check(`${image} harness (include/auto) on baked v1.8.6`, h.ok && /harness_load_mode=(include|extract)/.test(h.summary), `${h.summary}${h.fails.length ? ` | ${h.fails.slice(0, 3).join(" | ")}` : ""}`);
+    check(`${image} harness (include/auto) on baked v${baked.version}`, h.ok && /harness_load_mode=(include|extract)/.test(h.summary), `${h.summary}${h.fails.length ? ` | ${h.fails.slice(0, 3).join(" | ")}` : ""}`);
   }
   const ex = harnessVerdict(dockerPhp("php:8.3-cli", dir, [`/work/${HARNESS}`], { CCPATIO_HARNESS_MODE: "extract" }));
   check("php:8.3-cli harness extract mode", ex.ok && ex.summary.includes("harness_load_mode=extract"), ex.summary);
@@ -392,7 +403,7 @@ function liveSection() {
 
 console.log(`verify:hub-zero-trust  root=${ROOT}  mode=${LIVE ? `live-readonly (woo-source=${WOO_SOURCE})` : "hermetic"}  gha=${IN_GHA}  node=${process.version}`);
 
-await section("php", "Baked v1.8.6 PHP harness (Docker PHP 8.2 + 8.3)", phpSection);
+await section("php", "Baked plugin PHP harness, v1.8.6+ zero-trust contract (Docker PHP 8.2 + 8.3)", phpSection);
 await section(
   "freight",
   "4-zone White-Glove freight / NMFC packaging quotes",

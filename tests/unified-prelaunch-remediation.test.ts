@@ -501,7 +501,8 @@ describe("Phase 2.5 & 2.6 — DLQ Alert Honesty, GHL Replay Stage Guard, Email M
   it("Inngest crons use dialed-back schedules with negative priority and singleton skip to protect December quota", () => {
     const fns = readSrc("src/inngest/functions.ts");
     expect(fns).toContain('cron: "0 */3 * * *"');
-    expect(fns).toContain('cron: "0 */6 * * *"');
+    // Look-Ahead 4.2 / packet 3.1: the QBO token heartbeat is every 45 minutes.
+    expect(fns).toContain('cron: "*/45 * * * *"');
     expect(fns).toContain('singleton: { mode: "skip" }');
     expect(fns).toContain('priority: { run: "-50" }');
 

@@ -601,6 +601,23 @@ export function mergeAssignedAddonsForBulkApply(
   return list;
 }
 
+/**
+ * Horizon 1.2 — non-destructive Woo → Hub assigned_addons merge.
+ * Preserve any existing Hub add-on with `enabled === false` whose SKU is absent from
+ * the incoming Woo `_ccpatio_addons_json` (protects staged ADD-PRO-COV Gray|Tan covers).
+ */
+export function mergeIncomingAddonsPreservingDisabledHubOnly(
+  existingHub: readonly AssignedAddonEntry[] | null | undefined,
+  incomingWoo: readonly AssignedAddonEntry[] | null | undefined,
+): AssignedAddonEntry[] {
+  const incoming = normalizeAssignedAddonEntries(incomingWoo);
+  const incomingSkus = new Set(incoming.map((a) => a.addonSku.trim().toUpperCase()));
+  const preservedStaged = normalizeAssignedAddonEntries(existingHub).filter(
+    (a) => a.enabled === false && !incomingSkus.has(a.addonSku.trim().toUpperCase()),
+  );
+  return [...incoming, ...preservedStaged];
+}
+
 // ─── Phase A2: top-addon migration → Hub `_ccpatio_addons_json` ─────────────
 
 function addonView(input: {

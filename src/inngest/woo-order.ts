@@ -11,9 +11,10 @@
  *   - ORDER_PIPELINE_MODE: only `live` may touch Katana. `log`/`approve` = dry run, zero
  *     Katana calls, saga left PENDING/`dry_run_logged` so the order is still processable after
  *     the live flip (replay tooling is roadmap step 9, out of scope).
- *   - WOO_LEDGER_MODE: see ledger-leg.ts (marker only; no QBO in this phase). Fail-closed to log.
+ *   - Ledger: see ledger-leg.ts (follows the ORDER_PIPELINE_MODE master since PR #13.1).
  *
- * This module (and everything it imports from src/server/woocommerce) must not import QBO.
+ * The Stripe fee (Entry 2) fans out via `step.sendEvent("fanout-stripe-fee")` to
+ * `woo-stripe-fee.ts`; this saga never sleeps waiting for Stripe's balance transaction.
  */
 import { createHash } from "node:crypto";
 import { NonRetriableError } from "inngest";
@@ -93,7 +94,13 @@ import {
   type KatanaSoRow,
   type WooKatanaDeps,
 } from "@/server/woocommerce/katana-deps";
-import { runWooOrderLedgerLeg } from "@/server/woocommerce/ledger-leg";
+import { runWooOrderLedgerLeg, WOO_STRIPE_FEE_SETTLE_EVENT } from "@/server/woocommerce/ledger-leg";
+import {
+  evaluatePriceFloor,
+  loadPriceFloorReferences,
+  PRICE_FLOOR_ANOMALY_HOLD,
+  type PriceFloorReference,
+} from "@/server/woocommerce/price-floor-hold";
 import {
   hubResolveDeps,
   resolveWooOrder,
@@ -107,6 +114,19 @@ import {
 
 export type WooSagaStep = {
   run: <T>(id: string, fn: () => Promise<T>) => Promise<T>;
+  /** Inngest `step.sendEvent`. Absent in legacy unit fakes (fan-out is then logged only). */
+  sendEvent?: (
+    id: string,
+    payload: { id?: string; name: string; data: Record<string, unknown>; meta?: { sessions?: Record<string, string> } },
+  ) => Promise<unknown>;
+};
+
+/** `woo/order.settle-stripe-fee` payload (Entry 2 runs in `woo-stripe-fee.ts`, never inline). */
+export type WooStripeFeeFanout = {
+  wooOrderId: string;
+  docNumber: string;
+  paymentId: string;
+  txnDate: string;
 };
 
 /** Step-1 authoritative read outcome (step output must be plain JSON). */
@@ -224,6 +244,10 @@ export type WooSagaDeps = {
   }) => Promise<void>;
   /** Wave 3B claim / authoritative-GET / DLQ seams. Absent in unit fakes = legacy behaviour. */
   claims?: WooSagaClaimDeps;
+  /** PR #13.1 Step-1 price floor. Absent in unit fakes = no hold. */
+  priceFloor?: {
+    loadReferences(skus: string[]): Promise<Map<string, PriceFloorReference>>;
+  };
   now: () => Date;
 };
 
@@ -249,6 +273,7 @@ export function defaultWooSagaDeps(): WooSagaDeps {
       });
     },
     claims: defaultWooSagaClaimDeps,
+    priceFloor: { loadReferences: (skus) => loadPriceFloorReferences(skus) },
     now: () => new Date(),
   };
 }
@@ -601,6 +626,32 @@ export async function runWooOrderSaga({
     }
   }
 
+  // 2d. PR #13.1 Step-1 price floor: an anomalous pre-coupon unit price is held BEFORE any
+  //     Katana or QBO write (DLQ PRICE_FLOOR_ANOMALY_HOLD + manual intervention).
+  if (deps.priceFloor) {
+    const priceFloor = deps.priceFloor;
+    const floor = await step.run("price-floor-check", async () => {
+      const references = await priceFloor.loadReferences(order.line_items.map((li) => li.sku));
+      return evaluatePriceFloor({ lines: order.line_items, references });
+    });
+    if (floor.hold) {
+      await step.run("price-floor-anomaly-hold", async () => {
+        await deps.claims?.recordLegDlq({
+          wooOrderId: orderKey,
+          code: PRICE_FLOOR_ANOMALY_HOLD,
+          message: `Woo order ${orderKey} held before Katana: ${floor.message}`.slice(0, 1000),
+          detail: { violations: floor.violations },
+        });
+        await deps.store.setStatus(WOO_SAGA_TYPE, orderKey, "SAGA_FAILED_REQUIRES_MANUAL_INTERVENTION", {
+          currentStep: "price_floor_anomaly_hold",
+          lastError: floor.message.slice(0, 500),
+        });
+        await markAudit("failed", floor.message.slice(0, 500));
+      });
+      throw new NonRetriableError(`Woo order ${orderKey}: ${floor.message}`);
+    }
+  }
+
   // 3a. Leg A (Look-Ahead 3.3): GAAP Customer Deposit FIRST and independent of Katana. TaxJar
   //     penny invariant is verified before the untouched ledger-leg export runs. ledger-leg writes
   //     its markers to `woo_order_deposit`; the path_b_woo marker is replayed after Katana so the
@@ -632,8 +683,14 @@ export async function runWooOrderSaga({
         orderNo,
         mode: modes.ledgerMode,
         store: depositStore,
+        sagaClaim: { sagaType: WOO_ORDER_DEPOSIT_SAGA, correlationKey: depositKey },
       });
-      return { ok: true as const, marker: result.marker as string, replay: captured.replay };
+      const fee = result.stripeFee;
+      const stripeFeeFanout: WooStripeFeeFanout | null =
+        fee?.status === "fanout_required"
+          ? { wooOrderId: orderKey, docNumber: fee.docNumber, paymentId: fee.paymentId, txnDate: fee.txnDate }
+          : null;
+      return { ok: true as const, marker: result.marker as string, replay: captured.replay, stripeFeeFanout };
     })
     .catch(async (ledgerErr: unknown) => {
       const error = ledgerErr instanceof Error ? ledgerErr.message : String(ledgerErr);
@@ -650,6 +707,21 @@ export async function runWooOrderSaga({
       });
       return { ok: false as const, marker: "ledger_deposit_dlq", error };
     });
+
+  // 3b. Entry 2 (Stripe fee) fans out to `woo-stripe-fee`: never a 5-minute inline sleep here.
+  if (ledgerOutcome.ok && ledgerOutcome.stripeFeeFanout) {
+    const fanout = ledgerOutcome.stripeFeeFanout;
+    if (step.sendEvent) {
+      await step.sendEvent("fanout-stripe-fee", {
+        id: `woo-stripe-fee:${fanout.wooOrderId}:${fanout.paymentId}`,
+        name: WOO_STRIPE_FEE_SETTLE_EVENT,
+        data: { ...fanout },
+        meta: { sessions: { order_id: fanout.wooOrderId } },
+      });
+    } else {
+      console.warn(JSON.stringify({ tag: "woo-stripe-fee-fanout-unsent", reason: "no_send_event", ...fanout }));
+    }
+  }
 
   // 3-4. LIVE: Katana SO then one MTO step per row. Errors here are terminal-failure handling.
   let salesOrder: SalesOrderResult | undefined;

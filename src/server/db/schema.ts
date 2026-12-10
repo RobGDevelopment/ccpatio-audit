@@ -1215,7 +1215,9 @@ export const channel_sync = pgTable(
  */
 export const incoming_webhooks = pgTable("incoming_webhooks", {
   id: uuid("id").defaultRandom().primaryKey(),
-  source: text("source", { enum: ["woocommerce", "ghl", "cad_convert", "katana"] }).notNull(),
+  source: text("source", {
+    enum: ["woocommerce", "ghl", "cad_convert", "katana", "clover"],
+  }).notNull(),
   event_name: text("event_name").notNull(),
   idempotency_key: text("idempotency_key").notNull().unique(),
   payload: jsonb("payload").notNull(),
@@ -2516,7 +2518,7 @@ export const ledger_triage = pgTable(
     index("ledger_triage_receipt_idx").on(table.pos_receipt_id),
     check(
       "ledger_triage_reason_check",
-      sql`${table.reason} in ('quote_ref_invalid', 'quote_not_approved', 'invalid_amount', 'unsupported_currency', 'customer_email_missing', 'customer_unresolved', 'accounts_unconfigured', 'qbo_rejected')`,
+      sql`${table.reason} in ('quote_ref_invalid', 'quote_not_approved', 'invalid_amount', 'unsupported_currency', 'customer_email_missing', 'customer_unresolved', 'accounts_unconfigured', 'qbo_rejected', 'pre_cutover')`,
     ),
     check(
       "ledger_triage_status_check",

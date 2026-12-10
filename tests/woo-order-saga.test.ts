@@ -8,6 +8,7 @@ import {
   type WooSagaStep,
 } from "@/inngest/woo-order";
 import { KatanaApiError, katanaRateLimitStore, readRowAttribute, WOO_LINE_KEY_ATTRIBUTE } from "@/lib/katana";
+import { canPostToQbo } from "@/server/pipeline/ledger-mode";
 import { katanaOrderNo } from "@/server/sre/idempotency";
 import {
   assertNeverDeletePaid,
@@ -308,13 +309,17 @@ describe("Woo saga: mode gate (ORDER_PIPELINE_MODE)", () => {
       delete process.env.LEDGER_PIPELINE_MODE;
       delete process.env.WOO_LEDGER_MODE;
       expect(deps.getModes()).toEqual({ orderMode: "log", ledgerMode: "log" });
-      process.env.ORDER_PIPELINE_MODE = " LIVE ";
-      process.env.LEDGER_PIPELINE_MODE = "Live";
       // Woo lane never falls back to LEDGER_PIPELINE_MODE.
-      expect(deps.getModes()).toEqual({ orderMode: "live", ledgerMode: "log" });
-      process.env.WOO_LEDGER_MODE = "  LIVE  ";
+      process.env.LEDGER_PIPELINE_MODE = "Live";
+      expect(deps.getModes()).toEqual({ orderMode: "log", ledgerMode: "log" });
+      // PR #13.1: ORDER_PIPELINE_MODE=live is the single master — the Woo lane follows it.
+      process.env.ORDER_PIPELINE_MODE = " LIVE ";
       expect(deps.getModes()).toEqual({ orderMode: "live", ledgerMode: "live" });
+      // Master not live: WOO_LEDGER_MODE is still reported, but canPostToQbo stays closed.
       process.env.ORDER_PIPELINE_MODE = "garbage";
+      process.env.WOO_LEDGER_MODE = "  LIVE  ";
+      expect(deps.getModes()).toEqual({ orderMode: "log", ledgerMode: "live" });
+      expect(canPostToQbo("woo")).toBe(false);
       process.env.WOO_LEDGER_MODE = "";
       expect(deps.getModes()).toEqual({ orderMode: "log", ledgerMode: "log" });
     } finally {

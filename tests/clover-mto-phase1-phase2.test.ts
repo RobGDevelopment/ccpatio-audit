@@ -20,7 +20,10 @@ import {
   extractCloverCustomerEmail,
   extractCloverQuoteRef,
 } from "@/server/ledger/clover-mto";
-import { LEDGER_DOC_TYPE, buildCustomerDepositEntry } from "@/server/ledger/customer-deposit";
+import {
+  LEDGER_DOC_TYPE,
+  buildCustomerDepositEntry,
+} from "@/server/ledger/customer-deposit";
 
 // ---------------------------------------------------------------------------
 // Hoisted mocks for runCloverPaymentSync unlinked → ledger_triage coverage
@@ -71,7 +74,9 @@ const syncH = vi.hoisted(() => {
             // parkTriage / recordIgnoredReceipt lookup by merchant+payment —
             // return matching receipt ids (empty until insert).
             const rows = state.receipts.map((r) => ({ id: r.id }));
-            const thenable = Promise.resolve(rows) as Promise<Array<{ id: string }>> & {
+            const thenable = Promise.resolve(rows) as Promise<
+              Array<{ id: string }>
+            > & {
               limit: (n: number) => Promise<Array<{ id: string }>>;
             };
             thenable.limit = async (n: number) => rows.slice(0, n);
@@ -111,7 +116,9 @@ const syncH = vi.hoisted(() => {
             const merchantId = String(vals.merchant_id);
             const paymentId = String(vals.clover_payment_id);
             const existing = state.receipts.find(
-              (r) => r.merchant_id === merchantId && r.clover_payment_id === paymentId,
+              (r) =>
+                r.merchant_id === merchantId &&
+                r.clover_payment_id === paymentId,
             );
             if (existing) {
               return [] as Array<{ id: string }>;
@@ -161,7 +168,10 @@ vi.mock("@/server/db/client", () => ({
   getDb: () => syncH.getDb(),
 }));
 vi.mock("@/server/integrations/clover/client", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@/server/integrations/clover/client")>();
+  const actual =
+    await importOriginal<
+      typeof import("@/server/integrations/clover/client")
+    >();
   return {
     ...actual,
     fetchCloverPaymentHydration: (...args: unknown[]) => {
@@ -177,8 +187,10 @@ vi.mock("@/server/integrations/qbo/client", () => ({
   pushToQBO: (...args: unknown[]) => syncH.pushToQBO(...args),
   postQboCustomerDepositJournalEntry: (...args: unknown[]) =>
     syncH.postQboCustomerDepositJournalEntry(...args),
-  findOrCreateQboCustomer: (...args: unknown[]) => syncH.findOrCreateQboCustomer(...args),
-  resolveQboDepositAccounts: (...args: unknown[]) => syncH.resolveQboDepositAccounts(...args),
+  findOrCreateQboCustomer: (...args: unknown[]) =>
+    syncH.findOrCreateQboCustomer(...args),
+  resolveQboDepositAccounts: (...args: unknown[]) =>
+    syncH.resolveQboDepositAccounts(...args),
 }));
 
 // ---------------------------------------------------------------------------
@@ -187,11 +199,15 @@ vi.mock("@/server/integrations/qbo/client", () => ({
 
 describe("extractCloverQuoteRef / customer email", () => {
   it("extracts GHL quote from note, title, or externalReferenceId", () => {
-    expect(extractCloverQuoteRef({ note: "Pay deposit GHL-opp_8f3kQ2 today" })).toBe(
-      "GHL-opp_8f3kQ2",
+    expect(
+      extractCloverQuoteRef({ note: "Pay deposit GHL-opp_8f3kQ2 today" }),
+    ).toBe("GHL-opp_8f3kQ2");
+    expect(extractCloverQuoteRef({ title: "GHL-abc_1", note: "x" })).toBe(
+      "GHL-abc_1",
     );
-    expect(extractCloverQuoteRef({ title: "GHL-abc_1", note: "x" })).toBe("GHL-abc_1");
-    expect(extractCloverQuoteRef({ externalReferenceId: "GHL-xyz99" })).toBe("GHL-xyz99");
+    expect(extractCloverQuoteRef({ externalReferenceId: "GHL-xyz99" })).toBe(
+      "GHL-xyz99",
+    );
     expect(extractCloverQuoteRef({ note: "no hub link" })).toBeNull();
     expect(extractCloverQuoteRef(null)).toBeNull();
   });
@@ -202,13 +218,17 @@ describe("extractCloverQuoteRef / customer email", () => {
         customers: {
           elements: [
             {
-              emailAddresses: { elements: [{ emailAddress: "  Buyer@Example.COM " }] },
+              emailAddresses: {
+                elements: [{ emailAddress: "  Buyer@Example.COM " }],
+              },
             },
           ],
         },
       }),
     ).toBe("buyer@example.com");
-    expect(extractCloverCustomerEmail({ customers: { elements: [] } })).toBeNull();
+    expect(
+      extractCloverCustomerEmail({ customers: { elements: [] } }),
+    ).toBeNull();
   });
 });
 
@@ -298,8 +318,12 @@ describe("ASC 606 deposit JE is JournalEntry (B5 alignment)", () => {
     expect(decision.docType).toBe(LEDGER_DOC_TYPE);
     expect(decision.docType).toBe("JournalEntry");
     expect(decision.body.Line).toHaveLength(2);
-    expect(decision.body.Line[0].JournalEntryLineDetail.PostingType).toBe("Debit");
-    expect(decision.body.Line[1].JournalEntryLineDetail.PostingType).toBe("Credit");
+    expect(decision.body.Line[0].JournalEntryLineDetail.PostingType).toBe(
+      "Debit",
+    );
+    expect(decision.body.Line[1].JournalEntryLineDetail.PostingType).toBe(
+      "Credit",
+    );
   });
 
   it("unlinked quote ignores with no_quote_attached (QBO untouched)", () => {
@@ -317,7 +341,10 @@ describe("ASC 606 deposit JE is JournalEntry (B5 alignment)", () => {
       customer: { email: "a@b.com", qboCustomerId: "1" },
       accounts: { clearingAccountId: "41", customerDepositsAccountId: "77" },
     });
-    expect(decision).toEqual({ outcome: "ignore", reason: "no_quote_attached" });
+    expect(decision).toEqual({
+      outcome: "ignore",
+      reason: "no_quote_attached",
+    });
   });
 });
 
@@ -346,15 +373,21 @@ describe("fetchCloverPaymentHydration User-Agent + errors", () => {
       vi.fn(async (url: string | URL, init?: RequestInit) => {
         calls.push({ url: String(url), headers: init?.headers });
         if (String(url).includes("/payments/")) {
-          return new Response(JSON.stringify({ id: "PAY1", amount: 1000, order: { id: "ORD1" } }), {
-            status: 200,
-          });
+          return new Response(
+            JSON.stringify({ id: "PAY1", amount: 1000, order: { id: "ORD1" } }),
+            {
+              status: 200,
+            },
+          );
         }
-        return new Response(JSON.stringify({ id: "ORD1", note: "GHL-opp1" }), { status: 200 });
+        return new Response(JSON.stringify({ id: "ORD1", note: "GHL-opp1" }), {
+          status: 200,
+        });
       }),
     );
 
-    const { fetchCloverPaymentHydration } = await import("@/server/integrations/clover/client");
+    const { fetchCloverPaymentHydration } =
+      await import("@/server/integrations/clover/client");
     const hydrated = await fetchCloverPaymentHydration("MERCH1", "P:PAY1");
     expect(hydrated.paymentId).toBe("PAY1");
     expect(hydrated.order.id).toBe("ORD1");
@@ -373,12 +406,11 @@ describe("fetchCloverPaymentHydration User-Agent + errors", () => {
       "fetch",
       vi.fn(async () => new Response("nope", { status: 401 })),
     );
-    const { fetchCloverPaymentHydration, CloverClientError } = await import(
-      "@/server/integrations/clover/client"
-    );
-    await expect(fetchCloverPaymentHydration("MERCH1", "PAY1")).rejects.toBeInstanceOf(
-      CloverClientError,
-    );
+    const { fetchCloverPaymentHydration, CloverClientError } =
+      await import("@/server/integrations/clover/client");
+    await expect(
+      fetchCloverPaymentHydration("MERCH1", "PAY1"),
+    ).rejects.toBeInstanceOf(CloverClientError);
   });
 });
 
@@ -387,33 +419,55 @@ describe("fetchCloverPaymentHydration User-Agent + errors", () => {
 // ---------------------------------------------------------------------------
 
 const h = vi.hoisted(() => ({
-  send: vi.fn(),
+  send: vi.fn(async (_events: unknown) => ({ ids: ["1"] })),
+  insertOnce: vi.fn(async (_input: unknown) => "inserted" as const),
+  updateStatus: vi.fn(
+    async (_key: string, _status: string, _errorMessage?: string) => undefined,
+  ),
 }));
 
 vi.mock("@/inngest/client", () => ({
   inngest: {
-    send: (...args: unknown[]) => h.send(...args),
+    send: (events: unknown) => h.send(events),
     createFunction: (_opts: unknown, handler: unknown) => ({ handler }),
   },
+}));
+
+vi.mock("@/server/webhooks/incoming-log", () => ({
+  insertIncomingWebhookOnce: (input: unknown) => h.insertOnce(input),
+  updateIncomingWebhookStatus: (
+    key: string,
+    status: string,
+    errorMessage?: string,
+  ) => h.updateStatus(key, status, errorMessage),
 }));
 
 describe("POST /api/webhooks/clover", () => {
   const SECRET = "clover-test-secret";
   const ORIGINAL_SECRET = process.env.CLOVER_WEBHOOK_SECRET;
+  const ORIGINAL_MERCHANT = process.env.CLOVER_MERCHANT_ID;
 
   beforeEach(() => {
     h.send.mockReset();
+    h.insertOnce.mockReset();
+    h.updateStatus.mockReset();
+    h.insertOnce.mockResolvedValue("inserted");
     process.env.CLOVER_WEBHOOK_SECRET = SECRET;
+    process.env.CLOVER_MERCHANT_ID = "MERCH1";
   });
 
   afterEach(() => {
     if (ORIGINAL_SECRET === undefined) delete process.env.CLOVER_WEBHOOK_SECRET;
     else process.env.CLOVER_WEBHOOK_SECRET = ORIGINAL_SECRET;
+    if (ORIGINAL_MERCHANT === undefined) delete process.env.CLOVER_MERCHANT_ID;
+    else process.env.CLOVER_MERCHANT_ID = ORIGINAL_MERCHANT;
   });
 
   async function post(body: unknown, auth: string | null = SECRET) {
     const { POST } = await import("@/app/api/webhooks/clover/route");
-    const headers: Record<string, string> = { "content-type": "application/json" };
+    const headers: Record<string, string> = {
+      "content-type": "application/json",
+    };
     if (auth !== null) headers["x-clover-auth"] = auth;
     return POST(
       new Request("http://localhost/api/webhooks/clover", {
@@ -440,7 +494,7 @@ describe("POST /api/webhooks/clover", () => {
     expect(a).toHaveLength(b.length);
   });
 
-  it("dispatches idempotent clover/payment.created for P: CREATE events", async () => {
+  it("dispatches idempotent clover/payment.created for P: CREATE and a void check for P: UPDATE", async () => {
     const res = await post({
       merchants: {
         MERCH1: [
@@ -457,12 +511,23 @@ describe("POST /api/webhooks/clover", () => {
       name: string;
       data: { merchantId: string; paymentId: string };
     }>;
-    expect(events).toHaveLength(1);
+    expect(events).toHaveLength(2);
     expect(events[0]).toMatchObject({
       id: "clover:MERCH1:P:PAYAAA",
       name: "clover/payment.created",
       data: { merchantId: "MERCH1", paymentId: "P:PAYAAA" },
     });
+    // PR #13.1: the worker re-reads the payment and reverses only when result === "VOIDED".
+    // Without Clover `ts`, the UPDATE id ends with a stable body-hash so tip vs VOIDED
+    // deliveries never collapse onto one Inngest id.
+    expect(events[1]).toMatchObject({
+      name: "clover/payment.updated",
+      data: { merchantId: "MERCH1", paymentId: "P:PAYBBB" },
+    });
+    expect(events[1]!.id).toMatch(
+      /^clover:MERCH1:P:PAYBBB:UPDATE:[0-9a-f]{12}$/,
+    );
+    expect(events.some((e) => e.id.includes("O:ORDER1"))).toBe(false);
   });
 
   it("acknowledges authenticated non-merchant bodies without dispatch", async () => {
@@ -484,7 +549,7 @@ describe("runCloverPaymentSync unlinked no_quote_attached → ledger_triage", ()
   const ORIGINAL_LEDGER = process.env.LEDGER_PIPELINE_MODE;
 
   function fakeStep() {
-    return { run: async <T,>(_id: string, fn: () => Promise<T>) => fn() };
+    return { run: async <T>(_id: string, fn: () => Promise<T>) => fn() };
   }
 
   beforeEach(() => {
@@ -529,7 +594,9 @@ describe("runCloverPaymentSync unlinked no_quote_attached → ledger_triage", ()
     const { runCloverPaymentSync } = await import("@/inngest/clover-sync");
     vi.spyOn(console, "log").mockImplementation(() => {});
 
-    const event = { data: { merchantId: "MERCH_SC", paymentId: "P:PAYUNLINK1" } };
+    const event = {
+      data: { merchantId: "MERCH_SC", paymentId: "P:PAYUNLINK1" },
+    };
     const first = await runCloverPaymentSync({ event, step: fakeStep() });
     expect(first).toMatchObject({
       skipped: true,

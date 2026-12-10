@@ -87,3 +87,8 @@ scripts/ghl-sid-audit/
 .cursor/mcp.json
 run-ghl-full-audit.ps1
 ccpatio-ghl-audit/
+
+# Local canary & benchmark runtime manifests (never commit)
+.tmp-canary-manifest.json
+.tmp-*.json
+.tmp-*.env

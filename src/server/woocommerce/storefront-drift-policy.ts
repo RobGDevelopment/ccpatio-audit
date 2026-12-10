@@ -5,7 +5,8 @@
  *   1. Hub order webhooks: every accepted topic has an ACTIVE Woo webhook delivering to
  *      `/api/webhooks/woocommerce` (the pull reconciler covers gaps, but a dead webhook is P0).
  *   2. Category #626 (`/online-product/`) commerce readiness: published products never drop below
- *      the baseline, every product is `ecommerce` mode with a non-zero price, and
+ *      the baseline, every product is `ecommerce` mode, every purchasable product / variation is
+ *      priced at or above the $25 floor (blank or < $25 is P0, PR #13.1), and
  *      no Weather-Proof Cover (ADD-PRO-COV) renders on a PDP unless explicitly allowlisted (Mia
  *      policy: covers stay disabled until she approves Gray/Tan + QBO prices).
  *   3. WAPF choice alias coverage: every WAPF choice is fed through the SAME `extractWooLineSpecs`
@@ -22,6 +23,7 @@ import {
 import { WOO_ACCEPTED_TOPICS } from "./ingress";
 import type { WooOrderWebhook } from "./ingress.schema";
 import { extractWooLineSpecs } from "./line-specs";
+import { isPriceFloorExemptSku, moneyToCents, PRICE_FLOOR_ABSOLUTE_MIN_CENTS } from "./price-floor-hold";
 import { isHubOrderWebhook } from "./pull-reconciler-policy";
 
 export const STOREFRONT_ONLINE_CATEGORY_ID = 626;
@@ -42,7 +44,7 @@ export type DriftCode =
   | "cover_on_pdp"
   | "listing_count_drop"
   | "not_ecommerce_mode"
-  | "zero_price"
+  | "below_price_floor"
   | "wapf_choice_unresolved"
   | "wapf_field_unmapped";
 
@@ -51,9 +53,10 @@ export const DRIFT_SEVERITY: Readonly<Record<DriftCode, DriftSeverity>> = {
   webhook_topic_missing: "P0",
   webhook_inactive: "P0",
   cover_on_pdp: "P0",
+  // A purchasable < $25 / blank price lets a customer pay for a mis-keyed listing (PR #13.1).
+  below_price_floor: "P0",
   listing_count_drop: "P1",
   not_ecommerce_mode: "P1",
-  zero_price: "P1",
   wapf_choice_unresolved: "P1",
   wapf_field_unmapped: "P1",
 };
@@ -156,10 +159,16 @@ function productSubject(record: WooRecord): string {
   return `#${String(record.id)} ${sku}`;
 }
 
-function hasPositivePrice(record: WooRecord): boolean {
-  const n = Number(record.price);
-  return Number.isFinite(n) && n > 0;
+/** Blank, unparseable or < $25 (same floor + ADD-* / canary exemptions as the saga's price-floor hold). */
+function isBelowPriceFloor(record: WooRecord, parentSku = ""): boolean {
+  const sku = typeof record.sku === "string" ? record.sku : "";
+  if (isPriceFloorExemptSku(sku) || isPriceFloorExemptSku(parentSku)) return false;
+  const raw = typeof record.price === "string" || typeof record.price === "number" ? record.price : null;
+  const cents = moneyToCents(raw);
+  return cents === null || cents < PRICE_FLOOR_ABSOLUTE_MIN_CENTS;
 }
+
+const PRICE_FLOOR_LABEL = `$${(PRICE_FLOOR_ABSOLUTE_MIN_CENTS / 100).toFixed(2)}`;
 
 export type CommerceReadiness = { rows: number; products: number; variations: number; findings: DriftFinding[] };
 
@@ -180,16 +189,25 @@ export function evaluateCommerceReadiness(input: {
     const mode = String(wooMetaValue(product, "_ccpatio_commerce_mode") ?? "").trim();
     if (mode !== "ecommerce") {
       findings.push(driftFinding("not_ecommerce_mode", subject, `_ccpatio_commerce_mode=${mode || "(unset)"} in #626.`));
-    } else if (!isVariable && !hasPositivePrice(product)) {
-      findings.push(driftFinding("zero_price", subject, `Purchasable product price=${JSON.stringify(product.price ?? null)}.`));
+    } else if (!isVariable && isBelowPriceFloor(product)) {
+      findings.push(
+        driftFinding(
+          "below_price_floor",
+          subject,
+          `Purchasable product price=${JSON.stringify(product.price ?? null)} is blank or below the ${PRICE_FLOOR_LABEL} floor.`,
+        ),
+      );
     } else if (isVariable) {
-      const zero = children.filter((v) => v.status !== "private" && !hasPositivePrice(v));
-      if (zero.length > 0) {
+      const parentSku = typeof product.sku === "string" ? product.sku : "";
+      const low = children.filter((v) => v.status !== "private" && isBelowPriceFloor(v, parentSku));
+      if (low.length > 0) {
         findings.push(
           driftFinding(
-            "zero_price",
+            "below_price_floor",
             subject,
-            `${zero.length} purchasable variation(s) priced $0/blank: ${zero.map((v) => `#${String(v.id)}`).join(", ")}.`,
+            `${low.length} purchasable variation(s) blank or below the ${PRICE_FLOOR_LABEL} floor: ${low
+              .map((v) => `#${String(v.id)}=${JSON.stringify(v.price ?? null)}`)
+              .join(", ")}.`,
           ),
         );
       }

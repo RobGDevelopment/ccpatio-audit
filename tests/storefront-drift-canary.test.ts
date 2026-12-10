@@ -165,7 +165,7 @@ describe("2. #626 commerce readiness", () => {
     expect(allowed.findings).toEqual([]);
   });
 
-  it("P1 not_ecommerce_mode / zero_price / listing_count_drop", () => {
+  it("P1 not_ecommerce_mode / listing_count_drop; P0 below_price_floor for blank, $0 and < $25 (PR #13.1)", () => {
     const r = evaluateCommerceReadiness({
       products: [
         product({ id: 28311, sku: "FIN-KIN-MIS-HEATER", mode: "showroom_inquiry" }),
@@ -177,13 +177,30 @@ describe("2. #626 commerce readiness", () => {
     });
     expect(r.findings.map((f) => [f.code, f.severity])).toEqual([
       ["not_ecommerce_mode", "P1"],
-      ["zero_price", "P1"],
-      ["zero_price", "P1"],
+      ["below_price_floor", "P0"],
+      ["below_price_floor", "P0"],
       ["listing_count_drop", "P1"],
     ]);
+    expect(r.findings[1]!.detail).toContain("$25.00 floor");
     expect(r.findings[2]!.detail).toContain("#61");
+    expect(r.findings[2]!.detail).toContain('#62="10"');
     expect(r.findings[2]!.detail).not.toContain("#63");
     expect(r.findings[3]!.detail).toBe("3 published products < expected 54 (6 rows incl. 3 variations).");
+  });
+
+  it("$24.99 is P0, $25.00 is clean; ADD-* and the canary SKUs are exempt (saga floor parity)", () => {
+    const r = evaluateCommerceReadiness({
+      products: [
+        product({ id: 1, sku: "FIN-LOW", price: "24.99" }),
+        product({ id: 2, sku: "FIN-EDGE", price: "25.00" }),
+        product({ id: 3, sku: "ADD-PRO-PIL", price: "12.00" }),
+        product({ id: 4, sku: "CANARY-TEST-DO-NOT-BUILD", price: "1.00" }),
+        product({ id: 5, sku: "ADD-SWATCH-KIT", type: "variable", price: "" }),
+      ],
+      variationsByParent: { "5": [{ id: 51, price: "0" }] },
+      config: { ...CONFIG, expectedListings: 5 },
+    });
+    expect(r.findings.map((f) => [f.code, f.severity, f.subject])).toEqual([["below_price_floor", "P0", "#1 FIN-LOW"]]);
   });
 
   it("invalid addons JSON renders no add-ons (plugin parity), so it is not a cover finding", () => {
@@ -228,7 +245,8 @@ describe("3. WAPF choice alias coverage (through the saga's extractWooLineSpecs)
     expect(bySku).toEqual({
       "Premium Sunbrella® Fabrics=Canvas White (+$0.00)": ["fabric", "FAB-CAN-WHI"],
       "Premium Sunbrella® Fabrics=Ritzy Nectar": ["fabric", "RITZY NECTAR"],
-      "Premium Sunbrella® Fabrics=Crush Ash (C)": ["fabric", "CRUSH ASH (C)"],
+      // Wave 5: WAPF grade marker "(C)" resolves to canonical FAB-CRU-ASH
+      "Premium Sunbrella® Fabrics=Crush Ash (C)": ["fabric", "FAB-CRU-ASH"],
       "Powder-Coated Frames=Black": ["powder_coat", "PWD-BLACK"],
       "Powder-Coated Frames=Bronze": ["powder_coat", "PWD-OIL-RUB-BRONZE"],
     });
@@ -258,28 +276,29 @@ describe("3. WAPF choice alias coverage (through the saga's extractWooLineSpecs)
     const findings = evaluateWapfCoverage(candidates, {
       "FAB-CAN-WHI": { canonical: "FAB-CAN-WHI", active: true },
       "RITZY NECTAR": { canonical: "FAB-RIT-NEC", active: true },
-      "CRUSH ASH (C)": null,
+      // Crush Ash (C) now resolves to FAB-CRU-ASH before hub lookup
+      "FAB-CRU-ASH": null,
       "PWD-BLACK": { canonical: "PWD-BLACK", active: true },
       "PWD-OIL-RUB-BRONZE": { canonical: "PWD-OIL-RUB-BRONZE", active: false },
     });
     expect(findings.map((f) => [f.subject, f.detail.split(".")[0]])).toEqual([
-      ['WAPF "Premium Sunbrella® Fabrics" = "Crush Ash (C)"', "fabric CRUSH ASH (C) is not in the hub (sku_mappings / sku_aliases)"],
+      ['WAPF "Premium Sunbrella® Fabrics" = "Crush Ash (C)"', "fabric FAB-CRU-ASH is not in the hub (sku_mappings / sku_aliases)"],
       ['WAPF "Powder-Coated Frames" = "Bronze"', "powder_coat PWD-OIL-RUB-BRONZE -> PWD-OIL-RUB-BRONZE is inactive in the hub"],
     ]);
   });
 
   it("without a hub, coverage falls back to the finish-slot SKU prefix", () => {
     const { candidates } = planWapfChoiceChecks([LIVE_SHAPE]);
+    // Crush Ash (C) → FAB-CRU-ASH passes the prefix fallback; Ritzy Nectar still does not.
     expect(evaluateWapfCoverage(candidates, null).map((f) => f.subject)).toEqual([
       'WAPF "Premium Sunbrella® Fabrics" = "Ritzy Nectar"',
-      'WAPF "Premium Sunbrella® Fabrics" = "Crush Ash (C)"',
     ]);
   });
 });
 
 describe("alert policy", () => {
   const p0 = [driftFinding("webhook_inactive", "order.updated", "x")];
-  const p1 = [driftFinding("zero_price", "#1", "x")];
+  const p1 = [driftFinding("not_ecommerce_mode", "#1", "x")];
   const at = (hour: number) => Date.UTC(2026, 11, 10, hour, 17);
 
   it("log mode never alerts; live alerts P0 every hour and P1-only once a day", () => {
@@ -291,7 +310,7 @@ describe("alert policy", () => {
   });
 
   it("formats P0 first and caps the body", () => {
-    const many = Array.from({ length: 30 }, (_, i) => driftFinding("zero_price", `#${i}`, "x"));
+    const many = Array.from({ length: 30 }, (_, i) => driftFinding("not_ecommerce_mode", `#${i}`, "x"));
     const body = formatStorefrontDriftAlert({ host: "www.ccpatio.com", findings: [...many, ...p0] });
     const lines = body.split("\n");
     expect(lines[0]).toBe("Storefront drift canary (www.ccpatio.com): 1 P0 / 30 P1.");

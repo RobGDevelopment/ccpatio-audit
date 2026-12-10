@@ -434,7 +434,16 @@ describe("static guards", () => {
     expect(code).not.toMatch(/Math\.random|randomUUID/);
     expect(code).not.toMatch(/\bconsole\./);
     const imports = [...code.matchAll(/from\s+"([^"]+)"/g)].map((match) => match[1]);
-    expect(imports).toEqual(["@/server/sre/idempotency"]);
+    expect(imports).toEqual(["@/server/sre/idempotency", "@/server/ledger/ledger-doc-numbers"]);
+  });
+
+  it("the DocNumber scheme it imports is pure too: no I/O, no env, no clock, no imports", () => {
+    const docSource = read("src/server/ledger/ledger-doc-numbers.ts");
+    const code = docSource.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
+    expect(code).not.toMatch(/process\.env/);
+    expect(code).not.toMatch(/Date\.now\(|new Date\(\)/);
+    expect(code).not.toMatch(/\bfetch\(|node:fs|node:net|node:http|\bconsole\./);
+    expect([...code.matchAll(/from\s+"([^"]+)"/g)]).toEqual([]);
   });
 
   it("never divides cents by 100 to build an amount", () => {
@@ -463,6 +472,7 @@ describe("static guards", () => {
 describe("migrations, schema.ts and the module agree", () => {
   const posSql = read("src/server/db/migrations/0056_pos_receipts.sql");
   const triageSql = read("src/server/db/migrations/0056_ledger_triage.sql");
+  const triageCutoverSql = read("src/server/db/migrations/0081_ledger_triage_pre_cutover.sql");
   const schema = read("src/server/db/schema.ts");
   const journal = JSON.parse(read("src/server/db/migrations/meta/_journal.json")) as {
     entries: Array<{ idx: number; tag: string }>;
@@ -480,6 +490,11 @@ describe("migrations, schema.ts and the module agree", () => {
       const alters = [...code.matchAll(/ALTER TABLE\s+"(\w+)"/gi)].map((match) => match[1]);
       for (const table of alters) expect(["pos_receipts", "ledger_triage"]).toContain(table);
     }
+    // 0081 may DROP/re-ADD the reason CHECK only (additive expand of allowed values).
+    expect(codeOf(triageCutoverSql)).toMatch(/ledger_triage_reason_check/);
+    expect(codeOf(triageCutoverSql)).toContain("'pre_cutover'");
+    expect(codeOf(triageCutoverSql)).not.toMatch(/\bTRUNCATE\b/i);
+    expect(codeOf(triageCutoverSql)).not.toMatch(/\bDELETE\s+FROM\b/i);
   });
 
   it("enable RLS with no policy and no FORCE, and REVOKE from the Supabase roles behind a guard", () => {
@@ -518,7 +533,12 @@ describe("migrations, schema.ts and the module agree", () => {
 
   it("list exactly the module's triage reasons in SQL and in schema.ts", () => {
     const list = LEDGER_TRIAGE_REASONS.map((reason) => `'${reason}'`).join(", ");
-    expect(triageSql).toContain(`in (${list})`);
+    const baseline = LEDGER_TRIAGE_REASONS.filter((r) => r !== "pre_cutover")
+      .map((reason) => `'${reason}'`)
+      .join(", ");
+    // 0056 creates the original CHECK; 0081 expands it with pre_cutover (hand-applied).
+    expect(triageSql).toContain(`in (${baseline})`);
+    expect(triageCutoverSql).toContain(`in (${list})`);
     expect(schema).toContain(`in (${list})`);
   });
 
