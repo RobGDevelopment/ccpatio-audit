@@ -106,6 +106,18 @@ function readOrderId(parsedJson: unknown): string | null {
   return null;
 }
 
+/**
+ * Woo occasionally delivers a WP REST error JSON body (e.g. `woocommerce_rest_cannot_view`)
+ * instead of the order resource — often when HPOS/REST payload generation lacks read caps.
+ * That is NOT a valid order: answering 202 quarantines forever and Woo stops retrying.
+ * Return 500 so delivery retries after the store-side credential/capability fix.
+ */
+export function isWooRestErrorEnvelope(payload: unknown): boolean {
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) return false;
+  const code = (payload as { code?: unknown }).code;
+  return typeof code === "string" && /^woocommerce_rest_/i.test(code.trim());
+}
+
 function paidAtOrNull(raw: unknown): Date | null {
   if (typeof raw !== "string" || !raw.trim()) return null;
   const parsed = new Date(raw);
@@ -368,6 +380,24 @@ export async function POST(req: Request) {
     return NextResponse.json(
       { errors: [{ path: "(root)", message: "Body must be valid JSON" }] },
       { status: 400 },
+    );
+  }
+
+  // Store-side REST failure posed as a webhook body (HMAC may still verify). Never 202/
+  // quarantine these — Woo must retry after credentials/caps are fixed.
+  if (isWooRestErrorEnvelope(parsedJson)) {
+    const code =
+      typeof (parsedJson as { code?: unknown }).code === "string"
+        ? (parsedJson as { code: string }).code.trim()
+        : null;
+    logRoute("error", "woo-webhook-rest-error-envelope", {
+      code,
+      deliveryId: req.headers.get("x-wc-webhook-delivery-id") ?? null,
+      topic: req.headers.get("x-wc-webhook-topic") ?? null,
+    });
+    return NextResponse.json(
+      { error: "woo_rest_error_envelope", code },
+      { status: 500 },
     );
   }
 
