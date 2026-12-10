@@ -428,8 +428,14 @@ export type QboCustomerDeps = {
   ) => Promise<{ Id?: string; DisplayName?: string } | null | undefined>;
 };
 
+/**
+ * QBO query language rejects nested address objects in SELECT (QueryValidationError:
+ * "Property BillAddr not found for Entity"). Identity matching still works from
+ * Id / DisplayName / PrimaryPhone / PrimaryEmailAddr; ZIP+street disambiguation
+ * degrades closed when BillAddr is absent on the query row.
+ */
 const QBO_CUSTOMER_SELECT =
-  "SELECT Id, Active, DisplayName, PrimaryPhone, BillAddr FROM Customer";
+  "SELECT Id, Active, DisplayName, PrimaryPhone, PrimaryEmailAddr FROM Customer";
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
