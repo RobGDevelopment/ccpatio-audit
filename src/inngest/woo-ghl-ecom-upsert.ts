@@ -5,12 +5,18 @@
  * and never rolls back the paid Woo Katana/QBO legs.
  *
  * Gate: GHL_ECOM_SYNC_MODE=log|live (fail-closed to log).
+ *
+ * Wave 3B (Packet 2.3): pipeline isolation is a HARD assert, not a soft `wrong_pipeline` no-op.
+ * In live mode the run aborts (NonRetriableError -> global DLQ) when GHL_ECOM_PIPELINE_ID is
+ * unset, equals the factory pipeline, or the upserted opportunity is not in the ecom pipeline,
+ * so a web order can never overwrite a Path A showroom opportunity.
  */
 
 import { NonRetriableError } from "inngest";
 import { inngest } from "@/inngest/client";
 import { upsertWooPaidOrderToGhl } from "@/server/ghl/ecom-order-upsert";
-import { getGhlEcomSyncMode } from "@/server/pipeline/ghl-ecom-sync-mode";
+import { asGhlRecord, ghlGet, type GhlResult } from "@/server/ghl/private-api";
+import { getGhlEcomSyncMode, type GhlEcomSyncMode } from "@/server/pipeline/ghl-ecom-sync-mode";
 import { IDEMPOTENCY_BY_EVENT_ID } from "@/server/sre/idempotency";
 import { WOO_ORDER_EVENT } from "@/server/woocommerce/ingress";
 import {
@@ -24,9 +30,46 @@ export type WooGhlEcomUpsertStep = {
   run: <T>(id: string, fn: () => Promise<T>) => Promise<T>;
 };
 
+/**
+ * Hard pipeline-isolation invariant. Log mode makes no GHL writes and is never blocked.
+ * `opportunityPipelineId` is checked only when supplied (post-upsert verification).
+ */
+export function assertGhlEcomPipelineIsolation(input: {
+  mode: GhlEcomSyncMode;
+  env?: Record<string, string | undefined>;
+  opportunityId?: string | null;
+  opportunityPipelineId?: string | null;
+}): void {
+  if (input.mode !== "live") return;
+  const env = input.env ?? process.env;
+  const ecom = env.GHL_ECOM_PIPELINE_ID?.trim() ?? "";
+  const factory = env.GHL_FACTORY_PIPELINE_ID?.trim() ?? "";
+  if (!ecom) {
+    throw new NonRetriableError("wrong_pipeline: GHL_ECOM_PIPELINE_ID is not configured; refusing GHL ecom writes.");
+  }
+  if (factory && factory === ecom) {
+    throw new NonRetriableError(
+      "wrong_pipeline: GHL_ECOM_PIPELINE_ID equals GHL_FACTORY_PIPELINE_ID; a web order could clobber a showroom opportunity.",
+    );
+  }
+  if (input.opportunityPipelineId !== undefined) {
+    const actual = input.opportunityPipelineId?.trim() ?? "";
+    if (actual !== ecom) {
+      throw new NonRetriableError(
+        `wrong_pipeline: GHL opportunity ${input.opportunityId ?? "?"} is in pipeline "${actual || "unknown"}", not GHL_ECOM_PIPELINE_ID.`,
+      );
+    }
+  }
+}
+
 export async function runWooGhlEcomUpsert(input: {
   event: { data: unknown };
   step: WooGhlEcomUpsertStep;
+  deps?: {
+    getGhl?: (path: string) => Promise<GhlResult>;
+    upsert?: typeof upsertWooPaidOrderToGhl;
+    env?: Record<string, string | undefined>;
+  };
 }): Promise<Record<string, unknown>> {
   const parsed = parseWooOrderWebhook(input.event.data);
   if (!parsed.ok) {
@@ -38,16 +81,38 @@ export async function runWooGhlEcomUpsert(input: {
     );
   }
   const order: WooOrderWebhook = parsed.data;
+  const env = input.deps?.env ?? process.env;
+  const getGhl = input.deps?.getGhl ?? ghlGet;
+  const upsert = input.deps?.upsert ?? upsertWooPaidOrderToGhl;
 
   const mode = await input.step.run("read-ghl-ecom-sync-mode", () =>
     Promise.resolve(getGhlEcomSyncMode()),
   );
 
+  await input.step.run("assert-ghl-ecom-pipeline-isolation", async () => {
+    assertGhlEcomPipelineIsolation({ mode, env });
+    return { ok: true };
+  });
+
   const result = await input.step.run("upsert-ghl-ecom", () =>
-    upsertWooPaidOrderToGhl(order, {
+    upsert(order, {
       getMode: () => mode,
+      env,
     }),
   );
+
+  if (mode === "live" && result.ghlOpportunityId) {
+    const opportunityId = result.ghlOpportunityId;
+    await input.step.run("verify-ghl-ecom-pipeline", async () => {
+      const loaded = await getGhl(`/opportunities/${encodeURIComponent(opportunityId)}`);
+      if (!loaded.ok) throw new Error(loaded.error);
+      const root = asGhlRecord(loaded.body);
+      const opp = asGhlRecord(root?.opportunity) ?? root;
+      const pipelineId = typeof opp?.pipelineId === "string" ? opp.pipelineId : null;
+      assertGhlEcomPipelineIsolation({ mode, env, opportunityId, opportunityPipelineId: pipelineId });
+      return { pipelineId };
+    });
+  }
 
   return {
     functionId: WOO_GHL_ECOM_UPSERT_FN_ID,

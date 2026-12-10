@@ -39,8 +39,9 @@ import {
 import { pushGhlFactoryStage } from "./ghl-factory-stage-push";
 import { pushGhlEcomStage } from "./ghl-ecom-stage-push";
 import { healKatanaVariantSkuFn } from "./katana-variant-heal";
-import { processWooCommerceOrder } from "./woo-order";
+import { processWooCommerceOrder, processWooOrderReversal } from "./woo-order";
 import { wooGhlEcomUpsert } from "./woo-ghl-ecom-upsert";
+import { wooPullReconciler } from "./woo-pull-reconciler";
 import { pathAReleaseToProduction } from "./path-a-release";
 import { pathAGhlSync } from "./path-a-ghl-sync";
 import {
@@ -122,6 +123,7 @@ export {
   katanaOrderStatusReconcile,
   postKatanaPoBill,
   processWooCommerceOrder,
+  processWooOrderReversal,
   pushGhlEcomStage,
   pushGhlFactoryStage,
   redriveKatanaPoBill,
@@ -130,6 +132,7 @@ export {
   syncKatanaOrderStatus,
   syncKatanaPoReceived,
   wooGhlEcomUpsert,
+  wooPullReconciler,
 };
 
 export const syncGhlOpportunity = inngest.createFunction(
@@ -834,7 +837,9 @@ export const inngestFunctions = [
   pushGhlEcomStage,
   healKatanaVariantSkuFn,
   processWooCommerceOrder,
+  processWooOrderReversal,
   wooGhlEcomUpsert,
+  wooPullReconciler,
   pathAReleaseToProduction,
   pathAGhlSync,
   factoryAirlockRelease,

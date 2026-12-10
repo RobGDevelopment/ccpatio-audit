@@ -145,4 +145,8 @@ jobs:
           tests/three-way-harvester-and-scrubber.test.ts
           tests/antigravity-portal-audit-remediation.test.ts
           tests/round5-partner-flea-remediation.test.ts
+          tests/woo-saga-concurrency-reversals-and-reconciler.test.ts
+          tests/woo-webhook-route.test.ts
+          tests/woo-post-payment-edit.test.ts
+          tests/woo-order-saga.test.ts
       - run: npm run db:check

@@ -4,7 +4,80 @@
  */
 import type { IncomingWebhookRow, WebhookLogInput } from "@/server/webhooks/incoming-log";
 import type { WooOrderWebhook } from "@/server/woocommerce/ingress.schema";
+import {
+  CLAIM_STEP_CLAIMED,
+  CLAIM_STEP_ENQUEUED,
+  decideWooOrderClaim,
+  PRELAUNCH_TOMBSTONE_NOOP,
+  wooFpCorrelationKey,
+  type FulfillClaimRow,
+  type WooClaimDecision,
+  type WooOrderClaimInput,
+  type WooReversalClaim,
+} from "@/server/woocommerce/order-saga-claim";
 import type { SkuRecord, WooResolveDeps } from "@/server/woocommerce/sku-resolver";
+
+/**
+ * In-memory stand-in for the xact-locked `saga_runs` claim (order-saga-claim.ts). Uses the real
+ * pure `decideWooOrderClaim`, so the route sees production decisions without a database.
+ */
+export function makeClaimFake() {
+  const fulfill = new Map<string, FulfillClaimRow>();
+  const fps = new Map<string, Set<string>>();
+  const reversals = new Map<string, string>();
+  return {
+    fulfill,
+    fps,
+    reversals,
+    tombstone(wooOrderId: string | number) {
+      fulfill.set(String(wooOrderId), {
+        status: "COMPLETED",
+        current_step: "prelaunch_tombstone",
+        last_error: PRELAUNCH_TOMBSTONE_NOOP,
+      });
+    },
+    async claim(input: WooOrderClaimInput): Promise<WooClaimDecision> {
+      const id = String(input.wooOrderId);
+      const known = fps.get(id) ?? new Set<string>();
+      const fpKey = wooFpCorrelationKey(id, input.fp16);
+      const decision = decideWooOrderClaim({
+        fulfill: fulfill.get(id) ?? null,
+        knownFpKeys: [...known],
+        fpKey,
+        isExplicitReplay: input.isExplicitReplay,
+      });
+      if (decision.kind === "DISPATCH_PAID_ORDER") {
+        fulfill.set(id, {
+          status: input.live ? "IN_PROGRESS" : "PENDING",
+          current_step: CLAIM_STEP_CLAIMED,
+          last_error: null,
+        });
+        known.add(fpKey);
+        fps.set(id, known);
+      }
+      return decision;
+    },
+    async claimReversal(input: { wooOrderId: string | number; reversalKey: string }): Promise<WooReversalClaim> {
+      const row = fulfill.get(String(input.wooOrderId)) ?? null;
+      if (row?.last_error === PRELAUNCH_TOMBSTONE_NOOP) {
+        return { dispatch: false, fulfillClaimed: false, tombstoned: true };
+      }
+      const existing = reversals.get(input.reversalKey);
+      if (existing !== undefined) {
+        return { dispatch: existing === CLAIM_STEP_CLAIMED, fulfillClaimed: row !== null };
+      }
+      reversals.set(input.reversalKey, CLAIM_STEP_CLAIMED);
+      return { dispatch: true, fulfillClaimed: row !== null };
+    },
+    async markEnqueued(wooOrderId: string | number) {
+      const row = fulfill.get(String(wooOrderId));
+      if (row?.current_step === CLAIM_STEP_CLAIMED) row.current_step = CLAIM_STEP_ENQUEUED;
+    },
+    async markReversalEnqueued(reversalKey: string) {
+      if (reversals.get(reversalKey) === CLAIM_STEP_CLAIMED) reversals.set(reversalKey, CLAIM_STEP_ENQUEUED);
+    },
+  };
+}
 
 export const BASE_SKU = "FIN-TST-CHA-001";
 export const FAB_SKU = "FAB-SUN-123";

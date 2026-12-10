@@ -209,6 +209,107 @@ export function assertPennyExactOrderBalance(t: TaxJarOrderTelemetry): {
   return { ok: Math.abs(delta) < 0.015, expectedTotal, actualTotal, delta };
 }
 
+/** Max |delta| (integer cents) absorbed as Woo per-line rounding before the deposit is blocked. */
+export const TAX_PASSTHROUGH_TOLERANCE_CENTS = 2;
+
+export class TaxPassthroughInvariantError extends Error {
+  readonly deltaCents: number;
+  readonly taxSubDeltaCents: number;
+  constructor(message: string, deltaCents: number, taxSubDeltaCents: number) {
+    super(message);
+    this.name = "TaxPassthroughInvariantError";
+    this.deltaCents = deltaCents;
+    this.taxSubDeltaCents = taxSubDeltaCents;
+  }
+}
+
+/** Integer cents of a Woo money field ("12.34", 12.34, "", null → 0). */
+export function toCents(raw: unknown): number {
+  return Math.round(moneyToNumber(raw) * 100);
+}
+
+export type WooTaxCentsInput = {
+  id?: unknown;
+  total?: unknown;
+  total_tax?: unknown;
+  cart_tax?: unknown;
+  shipping_total?: unknown;
+  shipping_tax?: unknown;
+  line_items?: ReadonlyArray<{ total?: unknown }>;
+  fee_lines?: ReadonlyArray<unknown> | null;
+};
+
+export type WooTaxCentsBalance = {
+  ok: boolean;
+  lineNetCents: number;
+  feeNetCents: number;
+  shippingNetCents: number;
+  totalTaxCents: number;
+  grossTotalCents: number;
+  reconstructedCents: number;
+  /** gross - reconstructed; absorbed into Customer Deposits when |delta| <= 2. */
+  deltaCents: number;
+  /** total_tax - (cart_tax + shipping_tax + fee taxes). */
+  taxSubDeltaCents: number;
+  roundingAdjustmentCents: number;
+};
+
+function feeField(row: unknown, key: "total" | "total_tax"): unknown {
+  return row && typeof row === "object" ? (row as Record<string, unknown>)[key] : undefined;
+}
+
+/**
+ * Look-Ahead 3.4: post-coupon integer-cent balance. `line_items[].total` already nets
+ * coupons and baked WAPF / add-on upcharges, so `subtotal - discount_total` (which drifts
+ * 1-5¢ on multi-line rounding and omits fees) is never used here.
+ */
+export function computeWooTaxCentsBalance(order: WooTaxCentsInput): WooTaxCentsBalance {
+  const lines = Array.isArray(order.line_items) ? order.line_items : [];
+  const fees = Array.isArray(order.fee_lines) ? order.fee_lines : [];
+  const lineNetCents = lines.reduce((acc, li) => acc + toCents(li?.total), 0);
+  const feeNetCents = fees.reduce<number>((acc, fl) => acc + toCents(feeField(fl, "total")), 0);
+  const feeTaxCents = fees.reduce<number>((acc, fl) => acc + toCents(feeField(fl, "total_tax")), 0);
+  const shippingNetCents = toCents(order.shipping_total);
+  const totalTaxCents = toCents(order.total_tax);
+  const grossTotalCents = toCents(order.total);
+  const reconstructedCents = lineNetCents + feeNetCents + shippingNetCents + totalTaxCents;
+  const deltaCents = grossTotalCents - reconstructedCents;
+  const hasTaxBreakdown =
+    (order.cart_tax != null && String(order.cart_tax).trim() !== "") ||
+    (order.shipping_tax != null && String(order.shipping_tax).trim() !== "");
+  const taxSubDeltaCents = hasTaxBreakdown
+    ? totalTaxCents - (toCents(order.cart_tax) + toCents(order.shipping_tax) + feeTaxCents)
+    : 0;
+  const ok =
+    Math.abs(deltaCents) <= TAX_PASSTHROUGH_TOLERANCE_CENTS &&
+    Math.abs(taxSubDeltaCents) <= TAX_PASSTHROUGH_TOLERANCE_CENTS;
+  return {
+    ok,
+    lineNetCents,
+    feeNetCents,
+    shippingNetCents,
+    totalTaxCents,
+    grossTotalCents,
+    reconstructedCents,
+    deltaCents,
+    taxSubDeltaCents,
+    roundingAdjustmentCents: ok ? deltaCents : 0,
+  };
+}
+
+/** Hard block before any QBO deposit POST: throws on a > 2¢ imbalance. */
+export function verifyWooTaxPassthrough(order: WooTaxCentsInput): WooTaxCentsBalance {
+  const balance = computeWooTaxCentsBalance(order);
+  if (!balance.ok) {
+    throw new TaxPassthroughInvariantError(
+      `Woo Order #${String(order.id ?? "?")} failed penny balance: gross=${balance.grossTotalCents}c reconstructed=${balance.reconstructedCents}c (delta=${balance.deltaCents}c, taxSubDelta=${balance.taxSubDeltaCents}c)`,
+      balance.deltaCents,
+      balance.taxSubDeltaCents,
+    );
+  }
+  return balance;
+}
+
 /**
  * Operator-facing message when penny balance fails — never silent.
  * Ingress still enqueues (fail-open for manufacturing), but ops visibility

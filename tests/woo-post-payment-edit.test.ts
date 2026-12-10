@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   BASE_SKU,
   FAB_SKU,
+  makeClaimFake,
   makeHub,
   makeIncomingLogFake,
   wooLine,
@@ -23,8 +24,16 @@ const h = vi.hoisted(() => ({
   resolvePending: vi.fn(),
   log: null as unknown as ReturnType<typeof import("./helpers/woo-fakes").makeIncomingLogFake>,
   hub: null as unknown as ReturnType<typeof import("./helpers/woo-fakes").makeHub>,
+  claims: null as unknown as ReturnType<typeof import("./helpers/woo-fakes").makeClaimFake>,
 }));
 
+vi.mock("@/server/woocommerce/order-saga-claim", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/server/woocommerce/order-saga-claim")>()),
+  claimWooOrderSaga: (input: Parameters<typeof h.claims.claim>[0]) => h.claims.claim(input),
+  claimWooReversal: (input: Parameters<typeof h.claims.claimReversal>[0]) => h.claims.claimReversal(input),
+  markWooClaimEnqueued: (id: string) => h.claims.markEnqueued(id),
+  markWooReversalEnqueued: (key: string) => h.claims.markReversalEnqueued(key),
+}));
 vi.mock("@/inngest/client", () => ({ inngest: { send: h.send } }));
 vi.mock("@/server/alerts/oh-crap", () => ({ sendOhCrapAlert: h.alert }));
 vi.mock("@/server/sre/saga-store", () => ({ sagaStore: { get: h.sagaGet } }));
@@ -69,6 +78,7 @@ function req(order: unknown, delivery: string): Request {
 const post = (order: unknown, delivery: string) => POST(req(order, delivery));
 
 beforeEach(() => {
+  h.claims = makeClaimFake();
   h.log = makeIncomingLogFake();
   h.hub = makeHub();
   h.send.mockReset().mockResolvedValue({ ids: ["x"] });
