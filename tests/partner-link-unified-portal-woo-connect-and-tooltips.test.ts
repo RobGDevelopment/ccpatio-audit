@@ -91,13 +91,21 @@ describe("Strike H — WS1: Unified 5-Tab Partner Portal, Check-In Gate & Kill-S
     ]);
     expect(normalizeEmailList("John@Example.com; bad")).toEqual(["john@example.com"]);
 
+    // yardi@ is reserved (SuperAdmin) and must never mint via partner check-in (PR #13).
+    expect(() =>
+      signPartnerCheckInCookie(
+        { email: "yardi@primeview.com", name: "Yardi" },
+        "test-secret-xyz",
+        1_700_000_000,
+      ),
+    ).toThrow(/reserved|superadmin/i);
     const cookie = signPartnerCheckInCookie(
-      { email: "yardi@primeview.com", name: "Yardi" },
+      { email: "agency@primeview.com", name: "Agency Partner" },
       "test-secret-xyz",
       1_700_000_000,
     );
     const verified = verifyPartnerCheckInCookie(cookie, "test-secret-xyz", 1_700_000_100);
-    expect(verified).toMatchObject({ email: "yardi@primeview.com", name: "Yardi" });
+    expect(verified).toMatchObject({ email: "agency@primeview.com", name: "Agency Partner" });
     expect(verifyPartnerCheckInCookie(`${cookie}x`, "test-secret-xyz", 1_700_000_100)).toBeNull();
     expect(
       verifyPartnerCheckInCookie(cookie, "test-secret-xyz", 1_700_000_000 + 60 * 60 * 24 * 15),
@@ -229,7 +237,14 @@ describe("Strike H — WS3: Fix woo-provision 403, woo-harvest-3d silent 401, & 
     process.env.GHL_EMBED_SECRET = "ghl-embed-test-secret-strike-h";
     try {
       const ghlToken = await mintEmbedSessionToken("ghl-embed-test-secret-strike-h");
+      // Non-reserved partner email — yardi@ is SuperAdmin-reserved and must not
+      // authorize via self-asserted partner_ecommerce tokens (PR #13).
       const partnerToken = await signEmbedSessionToken(
+        "ghl-embed-test-secret-strike-h",
+        undefined,
+        { email: "agency@primeview.com", name: "Agency Partner", role: "partner_ecommerce" },
+      );
+      const forgedYardi = await signEmbedSessionToken(
         "ghl-embed-test-secret-strike-h",
         undefined,
         { email: "yardi@primeview.com", name: "Yardi", role: "partner_ecommerce" },
@@ -262,6 +277,18 @@ describe("Strike H — WS3: Fix woo-provision 403, woo-harvest-3d silent 401, & 
         );
         expect(harvRes.status).toBe(400); // passed auth gate (never 401/403)
       }
+
+      const forgedProv = await wooProvisionPost(
+        new Request("https://hub.ccpatio.com/api/ecommerce/woo-provision", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "x-ccpatio-embed-token": forgedYardi,
+          },
+          body: JSON.stringify({ mode: "apply" }),
+        }),
+      );
+      expect(forgedProv.status).toBe(401);
     } finally {
       if (prevSecret === undefined) delete process.env.GHL_EMBED_SECRET;
       else process.env.GHL_EMBED_SECRET = prevSecret;

@@ -450,7 +450,10 @@ export function canAccessFullMasterCatalog(input: {
   email?: string | null;
   role?: string | null;
 }): boolean {
-  if ((input.role ?? "").trim() === "SuperAdmin") return true;
+  const role = (input.role ?? "").trim();
+  // Explicit partner token/role claims never elevate via the SuperAdmin email list.
+  if (role === "partner_ecommerce") return false;
+  if (role === "SuperAdmin") return true;
   const email = (input.email ?? "").trim().toLowerCase();
   return ECOMMERCE_PORTAL_SUPERADMIN_EMAILS.includes(
     email as (typeof ECOMMERCE_PORTAL_SUPERADMIN_EMAILS)[number],

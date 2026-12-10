@@ -1,9 +1,13 @@
 /**
  * Live Orders fulfillment mutations (Mark Picked Up / carrier flip / ship recognition).
- * Auth: embed cookie / session — same pattern as GET /api/embed/orders.
+ * Auth: internal staff/admin embed session only — Partners are hard-denied.
+ * Actor identity is bound from the verified session (never from body ghlUserEmail alone).
  */
 import { NextResponse } from "next/server";
-import { authorizeEmbedRequest } from "@/server/showroom/embed-route-auth";
+import {
+  authorizeEmbedRequest,
+  authorizeInternalEmbedOperatorRequest,
+} from "@/server/showroom/embed-route-auth";
 import {
   flipEcommerceCarrierMode,
   markEcommerceOrderPickedUp,
@@ -48,6 +52,13 @@ export async function POST(request: Request) {
       { status: 401 },
     );
   }
+  const auth = await authorizeInternalEmbedOperatorRequest(request);
+  if (!auth.ok) {
+    return NextResponse.json(
+      { ok: false, error: "Forbidden: internal staff only." },
+      { status: 403 },
+    );
+  }
 
   let body: FulfillmentBody;
   try {
@@ -64,10 +75,11 @@ export async function POST(request: Request) {
     );
   }
 
+  // Bind actor from verified session — body ghlUserEmail is never trusted as actor.
   const actor = {
     confirmed: body.confirmed === true,
     ghlUserId: body.ghlUserId ?? null,
-    ghlUserEmail: body.ghlUserEmail ?? null,
+    ghlUserEmail: auth.session.email,
   };
   const amounts = parseAmounts(body.amounts);
   const action = String(body.action ?? "").trim();

@@ -37,25 +37,33 @@ afterEach(() => {
 });
 
 describe("Wave 1 storefront QA corrective", () => {
-  it("keeps allowlisted SuperAdmins out of partner classification", () => {
+  it("partner role claim wins; SuperAdmin emails without partner role stay non-partner", () => {
+    // Explicit partner_ecommerce tokens stay partner-scoped (PR #13 hard lock).
     expect(
       isPartnerSession({
         email: "rjg.cal@gmail.com",
         ghl_role: "partner_ecommerce",
       }),
-    ).toBe(false);
+    ).toBe(true);
     expect(
       isPartnerSession({
         email: "yardi@primeview.com",
         ghl_role: "partner_ecommerce",
       }),
-    ).toBe(false);
+    ).toBe(true);
     expect(
       isPartnerSession({
         email: "johns@primeview.com",
         ghl_role: "partner_ecommerce",
       }),
     ).toBe(true);
+    // Legitimate SuperAdmin email elevation still works without a partner role claim.
+    expect(
+      isPartnerSession({
+        email: "yardi@primeview.com",
+        ghl_role: null,
+      }),
+    ).toBe(false);
   });
 
   it("marks partner-restricted internal paths without overmatching catalog routes", () => {

@@ -1,3 +1,9 @@
+import {
+  deriveDomainSeparatedHex,
+  firstNonEmpty,
+  SECRET_DOMAIN_EMBED_SESSION,
+} from "@/lib/secret-domains";
+
 export const EMBED_AUTH_COOKIE = "ccpatio-embed-auth";
 export const EMBED_AUTH_HEADER = "x-ccpatio-embed-auth";
 export const EMBED_KEY_HEADER = "x-ccpatio-embed-key";
@@ -11,8 +17,42 @@ const EMBED_COOKIE_MAX_AGE = 60 * 60 * 24 * 7;
 const EMBED_TOKEN_TTL_SEC = 60 * 60 * 2;
 const EMBED_TOKEN_PREFIX = "ccpatio-embed-sess";
 
+/** Raw GHL iframe URL key (`?key=`). Never use this alone to mint cookies/tokens. */
 export function getGhlEmbedSecret(): string {
   return process.env.GHL_EMBED_SECRET?.trim() ?? "";
+}
+
+/**
+ * HMAC material for embed session tokens + auth cookies.
+ * Prefers PIM_SESSION_SECRET; falls back to an HKDF subkey of the URL key during
+ * rotation so a leaked `?key=` cannot forge cookies once PIM_SESSION_SECRET is set.
+ */
+export function getEmbedSessionSigningSecret(
+  env: NodeJS.Dict<string> = process.env,
+): string {
+  const dedicated = firstNonEmpty(env.PIM_SESSION_SECRET);
+  if (dedicated) return dedicated;
+  const embed = firstNonEmpty(env.GHL_EMBED_SECRET);
+  if (embed) return deriveDomainSeparatedHex(embed, SECRET_DOMAIN_EMBED_SESSION);
+  return "";
+}
+
+/** Secrets accepted while verifying tokens during key rotation. */
+export function getEmbedSessionVerifySecrets(
+  env: NodeJS.Dict<string> = process.env,
+): string[] {
+  const secrets: string[] = [];
+  const push = (value: string) => {
+    if (value && !secrets.includes(value)) secrets.push(value);
+  };
+  push(firstNonEmpty(env.PIM_SESSION_SECRET));
+  const embed = firstNonEmpty(env.GHL_EMBED_SECRET);
+  if (embed) {
+    push(deriveDomainSeparatedHex(embed, SECRET_DOMAIN_EMBED_SESSION));
+    // Legacy tokens signed with the raw URL key before domain separation.
+    push(embed);
+  }
+  return secrets;
 }
 
 export function timingSafeEqualString(left: string, right: string): boolean {
@@ -132,13 +172,17 @@ export async function embedAuthCookieValue(secret: string): Promise<string> {
 
 export async function embedCookieIsValid(
   token: string | undefined,
-  secret: string,
+  secret: string | string[] = getEmbedSessionVerifySecrets(),
 ): Promise<boolean> {
-  if (!token || !secret) return false;
-  // Accept either the raw embed secret (legacy cookie) or the HMAC cookie value.
-  if (embedKeyIsValid(token, secret)) return true;
-  const expected = await embedAuthCookieValue(secret);
-  return timingSafeEqualString(expected, token);
+  if (!token) return false;
+  const secrets = Array.isArray(secret) ? secret : [secret];
+  for (const candidate of secrets) {
+    if (!candidate) continue;
+    // Do NOT accept the raw URL embed key as a cookie — only HMAC cookie values.
+    const expected = await embedAuthCookieValue(candidate);
+    if (timingSafeEqualString(expected, token)) return true;
+  }
+  return false;
 }
 
 /**
@@ -207,11 +251,15 @@ function decodePart(value: string): string {
  * Format: `<prefix>.<base64url(json claims)>.<hmac-hex>`
  */
 export async function mintEmbedSessionToken(
-  secret: string,
+  secret: string = getEmbedSessionSigningSecret(),
   nowSec = Math.floor(Date.now() / 1000),
   identity?: EmbedSessionIdentity,
 ): Promise<string> {
-  if (!secret) throw new Error("GHL_EMBED_SECRET is required to mint an embed session token.");
+  if (!secret) {
+    throw new Error(
+      "PIM_SESSION_SECRET (or domain-separated fallback) is required to mint an embed session token.",
+    );
+  }
   const claims: EmbedSessionClaims = {
     iat: nowSec,
     exp: nowSec + EMBED_TOKEN_TTL_SEC,
@@ -234,16 +282,25 @@ export const signEmbedSessionToken = mintEmbedSessionToken;
 
 export async function verifyEmbedSessionToken(
   token: string | null | undefined,
-  secret: string,
+  secret: string | string[] = getEmbedSessionVerifySecrets(),
   nowSec = Math.floor(Date.now() / 1000),
 ): Promise<EmbedSessionClaims | null> {
-  if (!token || !secret) return null;
+  if (!token) return null;
+  const secrets = Array.isArray(secret) ? secret : [secret];
   const parts = token.split(".");
   if (parts.length !== 3) return null;
   const [prefix, body, sig] = parts;
   if (prefix !== EMBED_TOKEN_PREFIX || !body || !sig) return null;
-  const expected = await hmacSha256Hex(secret, `${EMBED_TOKEN_PREFIX}.${body}`);
-  if (!timingSafeEqualString(expected, sig)) return null;
+  let matched = false;
+  for (const candidate of secrets) {
+    if (!candidate) continue;
+    const expected = await hmacSha256Hex(candidate, `${EMBED_TOKEN_PREFIX}.${body}`);
+    if (timingSafeEqualString(expected, sig)) {
+      matched = true;
+      break;
+    }
+  }
+  if (!matched) return null;
   try {
     const raw = JSON.parse(decodePart(body)) as EmbedSessionClaims;
     if (
@@ -290,10 +347,10 @@ export function extractEmbedTokenFromHeaders(
   return match?.[1]?.trim() || null;
 }
 
-/** Verify a presented embed token against GHL_EMBED_SECRET. */
+/** Verify a presented embed token against the session signing secrets. */
 export async function authorizePresentedEmbedToken(
   token: string | null | undefined,
-  secret = getGhlEmbedSecret(),
+  secret: string | string[] = getEmbedSessionVerifySecrets(),
 ): Promise<boolean> {
   return Boolean(await verifyEmbedSessionToken(token, secret));
 }

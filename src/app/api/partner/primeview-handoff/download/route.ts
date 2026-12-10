@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import {
   EMBED_TOKEN_HEADER,
   extractEmbedTokenFromHeaders,
-  getGhlEmbedSecret,
+  getEmbedSessionVerifySecrets,
   verifyEmbedSessionToken,
 } from "@/lib/embed-auth";
 import { isStorefrontPartnerEmail } from "@/lib/launchpad-rbac";
@@ -60,13 +60,13 @@ function parseArtifact(raw: string | null): Artifact | null {
 async function hasAuthenticatedStorefrontPartnerSession(
   request: Request,
 ): Promise<boolean> {
-  const secret = getGhlEmbedSecret();
-  if (secret) {
+  const secrets = getEmbedSessionVerifySecrets();
+  if (secrets.length > 0) {
     const headerToken =
       extractEmbedTokenFromHeaders((n) => request.headers.get(n)) ??
       request.headers.get(EMBED_TOKEN_HEADER);
     if (headerToken) {
-      const claims = await verifyEmbedSessionToken(headerToken, secret);
+      const claims = await verifyEmbedSessionToken(headerToken, secrets);
       if (
         claims?.email &&
         (isStorefrontPartnerEmail(claims.email) ||

@@ -25,6 +25,8 @@ import {
   embedCookieIsValid,
   embedKeyFromSearchRecord,
   embedKeyIsValid,
+  getEmbedSessionSigningSecret,
+  getEmbedSessionVerifySecrets,
   getGhlEmbedSecret,
   mintEmbedSessionToken,
   verifyEmbedSessionToken,
@@ -395,15 +397,17 @@ export async function proxy(request: NextRequest) {
       : null;
   const existingToken = embedTokenFromRequest(request);
   const secret = getGhlEmbedSecret();
+  const sessionSecret = getEmbedSessionSigningSecret();
+  const sessionVerifySecrets = getEmbedSessionVerifySecrets();
   const keyOk = embedKeyIsValid(embedKey, secret);
   let mintedToken: string | null = null;
-  if (isEmbedPath(pathname) && keyOk) {
-    mintedToken = await mintEmbedSessionToken(secret);
+  if (isEmbedPath(pathname) && keyOk && sessionSecret) {
+    mintedToken = await mintEmbedSessionToken(sessionSecret);
   }
   const embedToken = mintedToken ?? existingToken;
   const requestHeaders = requestHeadersFor(request, pathname, embedKey, embedToken);
   const embedClaims = embedToken
-    ? await verifyEmbedSessionToken(embedToken, secret)
+    ? await verifyEmbedSessionToken(embedToken, sessionVerifySecrets)
     : null;
   if (
     partnerRestrictedPath &&
@@ -417,9 +421,9 @@ export async function proxy(request: NextRequest) {
   }
   if (isEmbedPath(pathname)) {
     const response = continueWithRequest(requestHeaders);
-    if (embedKey && keyOk) {
+    if (embedKey && keyOk && sessionSecret) {
       // Store HMAC cookie value (not the raw secret) with CHIPS attributes.
-      const cookieValue = await embedAuthCookieValue(secret);
+      const cookieValue = await embedAuthCookieValue(sessionSecret);
       response.cookies.set(EMBED_AUTH_COOKIE, cookieValue, embedAuthCookieOptions());
       if (mintedToken) {
         response.cookies.set(EMBED_TOKEN_HEADER, mintedToken, {
@@ -463,11 +467,15 @@ export async function proxy(request: NextRequest) {
   }
 
   // Allow authenticated GHL Embed / Partner sessions onto /showroom without Supabase login.
-  if ((pathname === "/showroom" || pathname.startsWith("/showroom/")) && secret) {
+  if (
+    (pathname === "/showroom" || pathname.startsWith("/showroom/")) &&
+    sessionVerifySecrets.length > 0
+  ) {
     const authCookie = request.cookies.get(EMBED_AUTH_COOKIE)?.value;
     if (
-      (existingToken && (await verifyEmbedSessionToken(existingToken, secret))) ||
-      (authCookie && (await embedCookieIsValid(authCookie, secret)))
+      (existingToken &&
+        (await verifyEmbedSessionToken(existingToken, sessionVerifySecrets))) ||
+      (authCookie && (await embedCookieIsValid(authCookie, sessionVerifySecrets)))
     ) {
       return applyFramePolicy(continueWithRequest(requestHeaders), pathname, request);
     }

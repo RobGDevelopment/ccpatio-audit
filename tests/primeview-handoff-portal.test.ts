@@ -156,6 +156,28 @@ describe("Download route token + live artifact contract", () => {
   it("GET download serves live spec/csv reflecting Hub fields + webhook when token valid", async () => {
     vi.stubEnv("PRIMEVIEW_HANDOFF_TOKEN", "route-token-abc");
 
+    vi.doMock("@/server/ecommerce/primeview-handoff-ssot", async () => {
+      const actual = await vi.importActual<
+        typeof import("@/server/ecommerce/primeview-handoff-ssot")
+      >("@/server/ecommerce/primeview-handoff-ssot");
+      const finishes = Array.from({ length: 32 }, (_, i) => ({
+        sku: i < 20 ? `FAB-TEST-${i}` : i < 28 ? `PWD-TEST-${i}` : `DKT-TEST-${i}`,
+        label: `Finish ${i}`,
+      }));
+      return {
+        ...actual,
+        buildCertifiedFinishesManifestForDownload: vi.fn(async () => ({
+          generatedAtUtc: "2026-11-19T18:00:00.000Z",
+          count: 32,
+          finishes,
+          counts: { fabrics: 20, powders: 8, dektons: 4, total: 32 },
+          fabrics: finishes.slice(0, 20),
+          powders: finishes.slice(20, 28),
+          dektons: finishes.slice(28),
+        })),
+      };
+    });
+
     vi.doMock("@/server/woocommerce/handoff-spec-generator", async () => {
       const actual = await vi.importActual<
         typeof import("@/server/woocommerce/handoff-spec-generator")

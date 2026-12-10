@@ -1,8 +1,12 @@
 /**
  * Live Orders — Send Status SMS/Email via GHL (Conversations or note+CF fallback).
+ * Auth: internal staff/admin only. Actor email is bound from verified session.
  */
 import { NextResponse } from "next/server";
-import { authorizeEmbedRequest } from "@/server/showroom/embed-route-auth";
+import {
+  authorizeEmbedRequest,
+  authorizeInternalEmbedOperatorRequest,
+} from "@/server/showroom/embed-route-auth";
 import { sendEcomStatusMessage } from "@/server/ghl/ecom-status-message";
 import { loadEcommerceMirrorByWooOrderId } from "@/server/ecommerce/ecom-stage-sync";
 import { getDb } from "@/server/db/client";
@@ -26,6 +30,13 @@ export async function POST(request: Request) {
     return NextResponse.json(
       { ok: false, error: "Unauthorized embed session." },
       { status: 401 },
+    );
+  }
+  const auth = await authorizeInternalEmbedOperatorRequest(request);
+  if (!auth.ok) {
+    return NextResponse.json(
+      { ok: false, error: "Forbidden: internal staff only." },
+      { status: 403 },
     );
   }
 
@@ -76,7 +87,7 @@ export async function POST(request: Request) {
       customerName: crm?.customerName ?? null,
       promisedByIso: mirror.promised_by?.toISOString() ?? null,
       ghlUserId: body.ghlUserId,
-      ghlUserEmail: body.ghlUserEmail,
+      ghlUserEmail: auth.session.email,
       confirmed: body.confirmed === true,
     });
 

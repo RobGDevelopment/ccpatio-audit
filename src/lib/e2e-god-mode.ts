@@ -3,16 +3,29 @@ export const E2E_GODMODE_LOCAL_SECRET = "local-e2e-godmode-secret";
 
 /**
  * HMAC secret for the E2E god-mode cookie/header.
- * Next's proxy isolate drops most non-NEXT_PUBLIC_ env vars, so local
- * `next start` cannot be trusted to see E2E_GODMODE_SECRET. Use the
- * built-in local secret off Vercel. On Vercel this returns empty unless
- * the env var is explicitly configured (do not do that in production).
+ *
+ * Fail-closed rules (P1-19):
+ * - On Vercel (`VERCEL=1`): never honor the hardcoded local default. Return ""
+ *   unless an explicit non-default `E2E_GODMODE_SECRET` is configured.
+ * - When `NODE_ENV=production`: never fall back to the hardcoded default —
+ *   require an explicit env var (Playwright sets one for local `next start`).
+ * - Local/dev only may use the built-in default when env is unset.
  */
-export function getE2eGodModeSecret(): string {
-  if (process.env.VERCEL) {
-    return process.env.E2E_GODMODE_SECRET?.trim() ?? "";
+export function getE2eGodModeSecret(
+  env: NodeJS.Dict<string> = process.env,
+): string {
+  const explicit = (env.E2E_GODMODE_SECRET ?? "").trim();
+  const onVercel = env.VERCEL === "1" || env.VERCEL === "true";
+  const isProd = env.NODE_ENV === "production";
+
+  if (onVercel) {
+    if (!explicit || explicit === E2E_GODMODE_LOCAL_SECRET) return "";
+    return explicit;
   }
-  return E2E_GODMODE_LOCAL_SECRET;
+  if (isProd) {
+    return explicit;
+  }
+  return explicit || E2E_GODMODE_LOCAL_SECRET;
 }
 
 function timingSafeEqualHex(left: string, right: string): boolean {
