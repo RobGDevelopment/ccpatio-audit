@@ -13,8 +13,35 @@ import {
 import { SHOWROOM_HOLD_TTL_DAYS } from "@/lib/inventory-holds";
 import { formatQty, type StockRow } from "@/lib/stock-display";
 import { useEmbedSession } from "@/components/embed/EmbedSessionProvider";
-import { placeShowroomHold, searchGhlHoldTargets, type HoldSearchHit } from "../actions";
+import { isDektonSlabSku } from "@/lib/dekton-sku";
+import {
+  placeShowroomHold,
+  searchGhlHoldTargets,
+  type HoldSearchHit,
+} from "../actions";
 import { softField } from "../showroom-ui";
+
+export type DektonHoldMutationResult = {
+  availableCount?: number;
+  holds?: Array<{
+    id: string;
+    variantId: number;
+    sku: string;
+    qty: number;
+    salesperson: string | null;
+    opportunityName: string | null;
+    note: string | null;
+    expiresAt: string;
+    orderNo: string;
+  }>;
+  hold?: {
+    id: string;
+    qty: number;
+    sku: string;
+    variantId: number;
+    expiresAt: string;
+  };
+};
 
 type PlaceHoldModalProps = {
   isOpen: boolean;
@@ -23,7 +50,7 @@ type PlaceHoldModalProps = {
   salesperson: string;
   ghlUserId?: string;
   ghlUserEmail?: string;
-  onPlaced: () => void;
+  onPlaced: (result?: DektonHoldMutationResult) => void;
 };
 
 type HoldStep = "edit" | "confirm";
@@ -37,7 +64,7 @@ export function PlaceHoldModal({
   ghlUserEmail,
   onPlaced,
 }: PlaceHoldModalProps) {
-  const { embedToken } = useEmbedSession();
+  const { embedToken, embedFetch } = useEmbedSession();
   const toast = useToast();
   const titleId = useId();
   const onCloseRef = useRef(onClose);
@@ -111,7 +138,11 @@ export function PlaceHoldModal({
           if (requestId !== searchRequest.current) return;
           setSearching(false);
           setResults([]);
-          setMessage(error instanceof Error ? error.message : "Opportunity search failed.");
+          setMessage(
+            error instanceof Error
+              ? error.message
+              : "Opportunity search failed.",
+          );
         });
     }, 300);
     return () => window.clearTimeout(timer);
@@ -137,6 +168,62 @@ export function PlaceHoldModal({
     setPending(true);
     setMessage(null);
     try {
+      // GHL iframe: cookie-free REST mutation (no Server Action Origin / revalidatePath blink).
+      if (embedToken && isDektonSlabSku(row.sku)) {
+        const res = await embedFetch("/api/embed/showroom/dekton-hold", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            action: "place",
+            variantId: row.variantId,
+            sku: row.sku,
+            qty: math.quantity,
+            ghlOpportunityId: opportunity.id,
+            note: note.trim(),
+            ghlUserId,
+            ghlUserEmail,
+          }),
+        });
+        const data = (await res.json()) as {
+          ok?: boolean;
+          error?: string;
+          hold?: {
+            orderNo?: string;
+            expiresAt?: string;
+            id?: string;
+            qty?: number;
+            sku?: string;
+            variantId?: number;
+          };
+          availableCount?: number;
+          holds?: DektonHoldMutationResult["holds"];
+        };
+        if (!res.ok || !data.ok) {
+          const err = data.error ?? "Could not place the hold.";
+          setMessage(err);
+          toast.error(err);
+          return;
+        }
+        toast.success(
+          `${data.hold?.orderNo ?? "Hold"} is held until ${new Date(data.hold?.expiresAt ?? Date.now()).toLocaleString()}.`,
+        );
+        onPlaced({
+          availableCount: data.availableCount,
+          holds: data.holds,
+          hold: data.hold
+            ? {
+                id: String(data.hold.id ?? ""),
+                qty: Number(data.hold.qty ?? math.quantity),
+                sku: String(data.hold.sku ?? row.sku),
+                variantId: Number(data.hold.variantId ?? row.variantId),
+                expiresAt: String(data.hold.expiresAt ?? ""),
+              }
+            : undefined,
+        });
+        onClose();
+        return;
+      }
+
       const result = await placeShowroomHold({
         variantId: row.variantId,
         sku: row.sku,
@@ -152,11 +239,14 @@ export function PlaceHoldModal({
         toast.error(result.error);
         return;
       }
-      toast.success(`${result.orderNo} is held until ${new Date(result.expiresAt).toLocaleString()}.`);
+      toast.success(
+        `${result.orderNo} is held until ${new Date(result.expiresAt).toLocaleString()}.`,
+      );
       onPlaced();
       onClose();
     } catch (error: unknown) {
-      const text = error instanceof Error ? error.message : "Could not place the hold.";
+      const text =
+        error instanceof Error ? error.message : "Could not place the hold.";
       setMessage(text);
       toast.error(text);
     } finally {
@@ -181,7 +271,10 @@ export function PlaceHoldModal({
         if (event.target === event.currentTarget && !pending) onClose();
       }}
     >
-      <div className="absolute inset-0 bg-slate-950/40 backdrop-blur-md" aria-hidden="true" />
+      <div
+        className="absolute inset-0 bg-slate-950/40 backdrop-blur-md"
+        aria-hidden="true"
+      />
       <div
         role="dialog"
         aria-modal="true"
@@ -192,12 +285,17 @@ export function PlaceHoldModal({
       >
         <div className="flex items-start justify-between gap-4">
           <div>
-            <h2 id={titleId} className="text-lg font-semibold tracking-tight text-slate-900">
+            <h2
+              id={titleId}
+              className="text-lg font-semibold tracking-tight text-slate-900"
+            >
               {showingConfirm ? "Confirm hold" : "Place hold"}
             </h2>
             <p className="mt-1 text-sm text-slate-600">{row.name}</p>
             {row.variantLabel ? (
-              <p className="break-words line-clamp-3 text-xs text-slate-600">{row.variantLabel}</p>
+              <p className="break-words line-clamp-3 text-xs text-slate-600">
+                {row.variantLabel}
+              </p>
             ) : null}
             <p className="mt-0.5 font-mono text-xs text-slate-500">{row.sku}</p>
           </div>
@@ -217,34 +315,49 @@ export function PlaceHoldModal({
             {opportunity ? (
               <p className="mt-4 text-sm text-slate-600">
                 {opportunity.name}
-                <span className="text-slate-500"> · {opportunity.contactName}</span>
+                <span className="text-slate-500">
+                  {" "}
+                  · {opportunity.contactName}
+                </span>
               </p>
             ) : null}
             <dl className="mt-4 space-y-2 rounded-xl border border-slate-200 bg-slate-50 p-4 text-sm">
               <div className="flex items-baseline justify-between gap-4">
                 <dt className="text-slate-600">Current Available</dt>
-                <dd className="font-medium tabular-nums text-slate-900" data-testid="hold-current-available">
+                <dd
+                  className="font-medium tabular-nums text-slate-900"
+                  data-testid="hold-current-available"
+                >
                   {formatQty(math.available)} {uom}
                 </dd>
               </div>
               <div className="flex items-baseline justify-between gap-4">
                 <dt className="text-slate-600">Hold Quantity</dt>
-                <dd className="font-medium tabular-nums text-rose-700" data-testid="hold-quantity-delta">
+                <dd
+                  className="font-medium tabular-nums text-rose-700"
+                  data-testid="hold-quantity-delta"
+                >
                   -{formatQty(math.quantity)} {uom}
                 </dd>
               </div>
               <div className="flex items-baseline justify-between gap-4 border-t border-slate-200 pt-2">
                 <dt className="font-medium text-slate-900">Ending Available</dt>
-                <dd className="font-semibold tabular-nums text-slate-900" data-testid="hold-ending-available">
+                <dd
+                  className="font-semibold tabular-nums text-slate-900"
+                  data-testid="hold-ending-available"
+                >
                   {formatQty(math.ending)} {uom}
                 </dd>
               </div>
             </dl>
             <p className="mt-4 rounded-xl border border-amber-200 bg-amber-50 px-3 py-3 text-sm text-amber-950">
-              You are about to lock this inventory for {SHOWROOM_HOLD_TTL_DAYS} days. This will
-              immediately remove it from the showroom floor&apos;s available stock.
+              You are about to lock this inventory for {SHOWROOM_HOLD_TTL_DAYS}{" "}
+              days. This will immediately remove it from the showroom
+              floor&apos;s available stock.
             </p>
-            {message ? <p className="mt-3 text-sm text-rose-700">{message}</p> : null}
+            {message ? (
+              <p className="mt-3 text-sm text-rose-700">{message}</p>
+            ) : null}
             <div className="mt-5 flex flex-col gap-2 sm:flex-row">
               <button
                 type="button"
@@ -267,7 +380,12 @@ export function PlaceHoldModal({
                 }}
                 className="inline-flex flex-1 items-center justify-center gap-2 rounded-xl bg-slate-900 px-3 py-2 text-sm font-bold text-white disabled:cursor-not-allowed disabled:opacity-60"
               >
-                {pending ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : null}
+                {pending ? (
+                  <Loader2
+                    className="h-4 w-4 animate-spin"
+                    aria-hidden="true"
+                  />
+                ) : null}
                 {pending ? "Locking inventory…" : "Confirm & Lock Inventory"}
               </button>
             </div>
@@ -279,8 +397,9 @@ export function PlaceHoldModal({
             }}
           >
             <p className="mt-4 text-sm text-slate-600">
-              This hold ends in {SHOWROOM_HOLD_TTL_DAYS} days. It also ends if the opportunity is
-              marked Lost or Abandoned. You can extend it by 14 days before it expires.
+              This hold ends in {SHOWROOM_HOLD_TTL_DAYS} days. It also ends if
+              the opportunity is marked Lost or Abandoned. You can extend it by
+              14 days before it expires.
             </p>
 
             <label className="mt-4 block text-xs uppercase tracking-widest text-slate-500">
@@ -293,7 +412,10 @@ export function PlaceHoldModal({
             </label>
 
             <div className="relative mt-3">
-              <label className="block text-xs uppercase tracking-widest text-slate-500" htmlFor={`${titleId}-opportunity`}>
+              <label
+                className="block text-xs uppercase tracking-widest text-slate-500"
+                htmlFor={`${titleId}-opportunity`}
+              >
                 Opportunity
               </label>
               <input
@@ -318,15 +440,24 @@ export function PlaceHoldModal({
                   {opportunity.contactName} · {opportunity.status}
                 </p>
               ) : null}
-              {!opportunity && (searching || results.length > 0 || opportunityQuery.trim().length >= 2) ? (
+              {!opportunity &&
+              (searching ||
+                results.length > 0 ||
+                opportunityQuery.trim().length >= 2) ? (
                 <ul
                   id={`${titleId}-opportunities`}
                   role="listbox"
                   className="absolute z-10 mt-1 max-h-52 w-full overflow-auto rounded-xl border border-slate-200 bg-white py-1 shadow-[0_8px_30px_rgb(0,0,0,0.08)]"
                 >
-                  {searching ? <li className="px-3 py-2 text-sm text-slate-500">Searching…</li> : null}
+                  {searching ? (
+                    <li className="px-3 py-2 text-sm text-slate-500">
+                      Searching…
+                    </li>
+                  ) : null}
                   {!searching && results.length === 0 ? (
-                    <li className="px-3 py-2 text-sm text-slate-500">No open or won opportunity matches.</li>
+                    <li className="px-3 py-2 text-sm text-slate-500">
+                      No open or won opportunity matches.
+                    </li>
                   ) : null}
                   {results.map((hit) => (
                     <li key={hit.id} role="presentation">
@@ -342,7 +473,9 @@ export function PlaceHoldModal({
                           setMessage(null);
                         }}
                       >
-                        <span className="text-sm text-slate-900">{hit.name}</span>
+                        <span className="text-sm text-slate-900">
+                          {hit.name}
+                        </span>
                         <span className="text-xs text-slate-500">
                           {hit.contactName} · {hit.status}
                         </span>
@@ -354,10 +487,17 @@ export function PlaceHoldModal({
             </div>
 
             <div className="mt-3">
-              <label className="block text-xs uppercase tracking-widest text-slate-500" htmlFor={`${titleId}-qty`}>
+              <label
+                className="block text-xs uppercase tracking-widest text-slate-500"
+                htmlFor={`${titleId}-qty`}
+              >
                 Quantity
               </label>
-              <p id={`${titleId}-available`} data-testid="hold-available" className="mt-1 text-sm text-slate-700">
+              <p
+                id={`${titleId}-available`}
+                data-testid="hold-available"
+                className="mt-1 text-sm text-slate-700"
+              >
                 Available to Hold: {availableLabel}
               </p>
               <input
@@ -377,7 +517,12 @@ export function PlaceHoldModal({
                 className={`${softField} mt-1`}
               />
               {quantityWarning ? (
-                <p id={`${titleId}-qty-warning`} data-testid="hold-qty-warning" role="alert" className="mt-1 text-sm text-rose-700">
+                <p
+                  id={`${titleId}-qty-warning`}
+                  data-testid="hold-qty-warning"
+                  role="alert"
+                  className="mt-1 text-sm text-rose-700"
+                >
                   {quantityWarning}
                 </p>
               ) : null}
@@ -397,7 +542,9 @@ export function PlaceHoldModal({
               />
             </label>
 
-            {message ? <p className="mt-3 text-sm text-rose-700">{message}</p> : null}
+            {message ? (
+              <p className="mt-3 text-sm text-rose-700">{message}</p>
+            ) : null}
 
             <button
               type="submit"

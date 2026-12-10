@@ -3,8 +3,11 @@ import { readActorFromSearchRecord } from "@/lib/embed-actor-params";
 import {
   embedKeyFromSearchRecord,
   embedKeyIsValid,
+  getEmbedSessionSigningSecret,
+  getEmbedSessionVerifySecrets,
   getGhlEmbedSecret,
   mintEmbedSessionToken,
+  verifyEmbedSessionToken,
 } from "@/lib/embed-auth";
 import { getShowroomFeatureFlags } from "@/lib/showroom-feature-flags";
 import { SalesStockView } from "@/app/showroom/stock/SalesStockView";
@@ -18,9 +21,7 @@ import {
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
-function firstSearchParam(
-  value: string | string[] | undefined,
-): string | null {
+function firstSearchParam(value: string | string[] | undefined): string | null {
   const raw = (Array.isArray(value) ? value[0] : value)?.trim() ?? "";
   return raw.length > 0 ? raw : null;
 }
@@ -32,19 +33,27 @@ export default async function EmbedShowroomPage({
 }) {
   // Prefer explicit iframe token / key from the URL — third-party cookies are unreliable in GHL.
   const params = await searchParams;
-  const secret = getGhlEmbedSecret();
+  const urlKey = getGhlEmbedSecret();
+  const signingSecret = getEmbedSessionSigningSecret();
+  const verifySecrets = getEmbedSessionVerifySecrets();
   let embedToken = firstSearchParam(params.embedToken);
+  if (embedToken) {
+    const verified = await verifyEmbedSessionToken(embedToken, verifySecrets);
+    if (!verified) embedToken = null;
+  }
+  // Reuse a valid signed token; mint ONLY with the proxy-aligned signing secret.
   if (!embedToken) {
     const key = embedKeyFromSearchRecord(params);
-    if (key && embedKeyIsValid(key, secret)) {
-      embedToken = await mintEmbedSessionToken(secret);
+    if (key && embedKeyIsValid(key, urlKey) && signingSecret) {
+      embedToken = await mintEmbedSessionToken(signingSecret);
     }
   }
   const session = await getPimSession(embedToken);
   if (!session) {
     return (
       <main className="flex h-full min-h-0 flex-1 items-center justify-center bg-[#FAFAFA] px-6 text-sm text-slate-700">
-        This embed link is missing a valid access key (?key= / ?access_key= / ?embedKey=).
+        This embed link is missing a valid access key (?key= / ?access_key= /
+        ?embedKey=).
       </main>
     );
   }

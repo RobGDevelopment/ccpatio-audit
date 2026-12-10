@@ -13,13 +13,19 @@ import type {
   KatanaPoBillResolutionKind,
   KatanaPoBillStatus,
 } from "@/server/db/schema";
-import { QBO_REQUEST_ID_MAX_LENGTH, qboRequestId } from "@/server/sre/idempotency";
+import {
+  QBO_REQUEST_ID_MAX_LENGTH,
+  qboRequestId,
+} from "@/server/sre/idempotency";
 
-export const KATANA_PO_BILL_POST_EVENT = "katana/po_bill.post_requested" as const;
-export const KATANA_PO_BILL_REDRIVE_EVENT = "katana/po_bill.redrive_requested" as const;
+export const KATANA_PO_BILL_POST_EVENT =
+  "katana/po_bill.post_requested" as const;
+export const KATANA_PO_BILL_REDRIVE_EVENT =
+  "katana/po_bill.redrive_requested" as const;
 export const KATANA_PO_BILL_VENDOR_REFRESH_EVENT =
   "katana/po_bill.vendor_refresh_requested" as const;
-export const KATANA_PO_BILL_RESOLVE_EVENT = "katana/po_bill.resolve_requested" as const;
+export const KATANA_PO_BILL_RESOLVE_EVENT =
+  "katana/po_bill.resolve_requested" as const;
 
 export const KATANA_PO_BILL_SAGA_TYPE = "katana_po_bill" as const;
 export const QBO_DOC_NUMBER_MAX_LENGTH = 21;
@@ -30,13 +36,14 @@ const QTY_HALF_BIG = BigInt(5_000);
 const ZERO_BIG = BigInt(0);
 
 /** Accounted statuses (§VII S-6.5): all except `no_delta`. */
-export const ACCOUNTED_PO_BILL_STATUSES: ReadonlySet<KatanaPoBillStatus> = new Set([
-  "pending",
-  "posted",
-  "dry_run",
-  "requires_manual_intervention",
-  "resolved_manually",
-]);
+export const ACCOUNTED_PO_BILL_STATUSES: ReadonlySet<KatanaPoBillStatus> =
+  new Set([
+    "pending",
+    "posted",
+    "dry_run",
+    "requires_manual_intervention",
+    "resolved_manually",
+  ]);
 
 export type VendorRefError =
   | "vendor_qbo_id_missing"
@@ -45,16 +52,18 @@ export type VendorRefError =
   | "supplier_missing"
   | "supplier_not_found";
 
-export const VENDOR_PARK_REASONS: ReadonlySet<KatanaPoBillParkReason> = new Set([
-  "vendor_qbo_id_missing",
-  "vendor_qbo_id_invalid",
-  "vendor_qbo_id_ambiguous",
-  "supplier_missing",
-  "supplier_not_found",
-  "vendor_qbo_id_not_found",
-  "vendor_inactive",
-  "vendor_currency_mismatch",
-]);
+export const VENDOR_PARK_REASONS: ReadonlySet<KatanaPoBillParkReason> = new Set(
+  [
+    "vendor_qbo_id_missing",
+    "vendor_qbo_id_invalid",
+    "vendor_qbo_id_ambiguous",
+    "supplier_missing",
+    "supplier_not_found",
+    "vendor_qbo_id_not_found",
+    "vendor_inactive",
+    "vendor_currency_mismatch",
+  ],
+);
 
 export type PoReceiptRow = {
   rowId: number;
@@ -152,7 +161,9 @@ export function readPoReceiptRows(po: Record<string, unknown>): PoReceiptRow[] {
     }
     const idNum = typeof row.id === "number" ? row.id : Number(row.id);
     if (!Number.isInteger(idNum) || idNum <= 0) {
-      throw new Error(`PO ${orderNo} row at index ${idx} is missing a positive integer id`);
+      throw new Error(
+        `PO ${orderNo} row at index ${idx} is missing a positive integer id`,
+      );
     }
 
     const receivedDateIso =
@@ -168,7 +179,9 @@ export function readPoReceiptRows(po: Record<string, unknown>): PoReceiptRow[] {
     if (row.received_quantity !== undefined && row.received_quantity !== null) {
       const rq = Number(row.received_quantity);
       if (!Number.isFinite(rq) || rq < 0) {
-        throw new Error(`PO ${orderNo} row ${idNum} has invalid received_quantity`);
+        throw new Error(
+          `PO ${orderNo} row ${idNum} has invalid received_quantity`,
+        );
       }
       cumulative = rq;
     } else if (receivedDateIso !== null) {
@@ -218,9 +231,14 @@ export function readPoReceiptRows(po: Record<string, unknown>): PoReceiptRow[] {
 /**
  * Deterministic sha256 hex of `${poId}|` + rows sorted by `rowId` (`${rowId}:${qtyE4}`).
  */
-export function receiptFingerprint(poId: number, rows: readonly PoReceiptRow[]): string {
+export function receiptFingerprint(
+  poId: number,
+  rows: readonly PoReceiptRow[],
+): string {
   const sorted = [...rows].sort((a, b) => a.rowId - b.rowId);
-  const body = sorted.map((r) => `${r.rowId}:${toQtyE4(r.receivedQtyCumulative)}`).join(",");
+  const body = sorted
+    .map((r) => `${r.rowId}:${toQtyE4(r.receivedQtyCumulative)}`)
+    .join(",");
   return createHash("sha256").update(`${poId}|${body}`).digest("hex");
 }
 
@@ -329,12 +347,14 @@ export function computeReceiptDelta(
 
     if (currentCumE4 < billedBeforeE4) {
       const decreaseQtyE4 = billedBeforeE4 - currentCumE4;
-      const lastPrice = state?.lastPriceCents ?? current?.pricePerUnitCents ?? 0;
+      const lastPrice =
+        state?.lastPriceCents ?? current?.pricePerUnitCents ?? 0;
       negativeRowIds.push(rowId);
       negativeLines.push({
         rowId,
         sku: current?.sku ?? state?.sku ?? `ROW-${rowId}`,
-        description: current?.description ?? state?.description ?? `Row ${rowId}`,
+        description:
+          current?.description ?? state?.description ?? `Row ${rowId}`,
         receivedQtyCumulative: fromQtyE4(currentCumE4),
         billedQtyBefore: fromQtyE4(billedBeforeE4),
         billedQtyDelta: 0,
@@ -360,7 +380,8 @@ export function computeReceiptDelta(
   const driftedRowIds = new Set<number>();
   for (const row of rows) {
     const state = accounted.get(row.rowId);
-    if (!state || state.billedQtyE4 <= 0 || state.lastPriceCents === null) continue;
+    if (!state || state.billedQtyE4 <= 0 || state.lastPriceCents === null)
+      continue;
     if (row.pricePerUnitCents !== state.lastPriceCents) {
       driftedRowIds.add(row.rowId);
       const trueUpCents =
@@ -486,7 +507,9 @@ export function derivePoBillRequestId(
       : `katana:po:${poId}:${fingerprint}:r${redriveCount}`;
   const reqId = qboRequestId(sagaKey, "ap-bill");
   if (reqId.length > QBO_REQUEST_ID_MAX_LENGTH) {
-    throw new Error(`Derived requestId exceeds ${QBO_REQUEST_ID_MAX_LENGTH} characters`);
+    throw new Error(
+      `Derived requestId exceeds ${QBO_REQUEST_ID_MAX_LENGTH} characters`,
+    );
   }
   return reqId;
 }
@@ -494,7 +517,10 @@ export function derivePoBillRequestId(
 /**
  * Formats QBO `DocNumber` (`<= 21` chars) while preserving `-R{seq}` for `seq >= 2` (§15.2a).
  */
-export function formatPoBillDocNumber(orderNo: string, receiptSeq: number): string {
+export function formatPoBillDocNumber(
+  orderNo: string,
+  receiptSeq: number,
+): string {
   const base = orderNo.trim() || "PO";
   if (receiptSeq <= 1) {
     return base.slice(0, QBO_DOC_NUMBER_MAX_LENGTH);
@@ -547,7 +573,9 @@ export function deriveReceiptDateInZone(
   const targetRows =
     deltaRowIds.size > 0 ? rows.filter((r) => deltaRowIds.has(r.rowId)) : rows;
 
-  const parseCandidates = (candidates: Array<string | null | undefined>): number | null => {
+  const parseCandidates = (
+    candidates: Array<string | null | undefined>,
+  ): number | null => {
     let latest: number | null = null;
     for (const raw of candidates) {
       if (!raw) continue;
@@ -570,18 +598,87 @@ export function deriveReceiptDateInZone(
   return formatEpochMsInZone(epochMs, timeZone.trim());
 }
 
+/** Concern 2 — FY2026 vendor COGS parity vs perpetual raw-materials asset (319). */
+export type KatanaPoBillAccountingMode =
+  "fy2026_vendor_cogs" | "perpetual_raw_materials_319";
+
+export const FY2026_VENDOR_COGS_ACCOUNT_MAP: Readonly<Record<string, string>> =
+  {
+    "200": "222", // Just Foam Inc. → COGS - Foam
+    "1192": "214", // Industrial Metal Supply Co → COGS - Metal
+    "2645": "216", // TRIVANTAGE LLC → COGS - Fabric
+    "2323": "216", // Ultrafabrics Inc → COGS - Fabric
+    "949": "218", // HPC Fire Inspired → COGS - Misc
+  };
+
+export function resolveKatanaPoBillAccountingMode(
+  env: Record<string, string | undefined> = process.env,
+): KatanaPoBillAccountingMode {
+  const raw = env.KATANA_PO_BILL_ACCOUNTING_MODE?.trim().toLowerCase() ?? "";
+  if (raw === "perpetual_raw_materials_319")
+    return "perpetual_raw_materials_319";
+  return "fy2026_vendor_cogs";
+}
+
+/**
+ * Resolve the QBO expense/asset AccountRef for a Katana PO bill line.
+ * Default through FY2026-12-31: vendor COGS map; Jan 1 2027+: flip env to perpetual 319.
+ */
+export function resolveKatanaPoBillExpenseAccountId(
+  qboVendorId: string,
+  env: Record<string, string | undefined> = process.env,
+): string {
+  const mode = resolveKatanaPoBillAccountingMode(env);
+  if (mode === "perpetual_raw_materials_319") {
+    const asset = env.QBO_RAW_MATERIALS_ASSET_ACCOUNT_ID?.trim() ?? "";
+    if (!/^\d+$/.test(asset)) {
+      throw new Error(
+        "QBO_RAW_MATERIALS_ASSET_ACCOUNT_ID must be configured to a numeric QuickBooks Account Id.",
+      );
+    }
+    return asset;
+  }
+  const vendor = String(qboVendorId ?? "").trim();
+  const mapped = FY2026_VENDOR_COGS_ACCOUNT_MAP[vendor];
+  if (mapped) return mapped;
+  const fallback = env.QBO_DEFAULT_MATERIALS_COGS_ACCOUNT_ID?.trim() || "218";
+  if (!/^\d+$/.test(fallback)) {
+    throw new Error(
+      "QBO_DEFAULT_MATERIALS_COGS_ACCOUNT_ID must be a numeric QuickBooks Account Id.",
+    );
+  }
+  return fallback;
+}
+
 export function checkLedgerPostConfig(
   env: Record<string, string | undefined> = process.env,
 ):
   | { ok: true; assetAccountId: string; timeZone: string }
   | { ok: false; message: string } {
-  const assetAccountId = env.QBO_RAW_MATERIALS_ASSET_ACCOUNT_ID?.trim() ?? "";
-  if (!/^\d+$/.test(assetAccountId)) {
-    return {
-      ok: false,
-      message:
-        "QBO_RAW_MATERIALS_ASSET_ACCOUNT_ID must be configured to a numeric QuickBooks Account Id.",
-    };
+  const mode = resolveKatanaPoBillAccountingMode(env);
+  let assetAccountId = "";
+  if (mode === "perpetual_raw_materials_319") {
+    assetAccountId = env.QBO_RAW_MATERIALS_ASSET_ACCOUNT_ID?.trim() ?? "";
+    if (!/^\d+$/.test(assetAccountId)) {
+      return {
+        ok: false,
+        message:
+          "QBO_RAW_MATERIALS_ASSET_ACCOUNT_ID must be configured to a numeric QuickBooks Account Id.",
+      };
+    }
+  } else {
+    // fy2026_vendor_cogs: map resolves per-vendor; keep a placeholder for callers.
+    assetAccountId =
+      env.QBO_DEFAULT_MATERIALS_COGS_ACCOUNT_ID?.trim() ||
+      env.QBO_RAW_MATERIALS_ASSET_ACCOUNT_ID?.trim() ||
+      "218";
+    if (!/^\d+$/.test(assetAccountId)) {
+      return {
+        ok: false,
+        message:
+          "QBO_DEFAULT_MATERIALS_COGS_ACCOUNT_ID (or QBO_RAW_MATERIALS_ASSET_ACCOUNT_ID) must be a numeric QuickBooks Account Id.",
+      };
+    }
   }
   const timeZone = env.LEDGER_COMPANY_TIMEZONE?.trim() ?? "";
   if (!isValidIanaTimeZone(timeZone)) {
@@ -640,14 +737,23 @@ export function evaluateResolveEligibility(input: {
       input.resolutionKind !== "vendor_credit_issued" &&
       input.resolutionKind !== "katana_correction"
     ) {
-      return { ok: false, reason: "negative_receipt_requires_credit_or_katana_correction" };
+      return {
+        ok: false,
+        reason: "negative_receipt_requires_credit_or_katana_correction",
+      };
     }
     if (input.resolutionKind === "vendor_credit_issued") {
       if (!input.qboRef?.trim()) {
-        return { ok: false, reason: "qbo_ref_required_for_vendor_credit_issued" };
+        return {
+          ok: false,
+          reason: "qbo_ref_required_for_vendor_credit_issued",
+        };
       }
       if (input.hasPoFrozenRowsOnPo) {
-        return { ok: false, reason: "resolve_po_frozen_rows_before_vendor_credit" };
+        return {
+          ok: false,
+          reason: "resolve_po_frozen_rows_before_vendor_credit",
+        };
       }
     }
     return { ok: true };

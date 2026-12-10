@@ -5,7 +5,10 @@ import { ImagePlus } from "lucide-react";
 import { displayStockUom } from "@/lib/hold-quantity";
 import { formatQty, type StockRow } from "@/lib/stock-display";
 import { variantImagePublicUrl } from "@/lib/product-image-url";
-import type { SalesHoldBadge, WarehouseQty } from "@/server/showroom/sales-projection";
+import type {
+  SalesHoldBadge,
+  WarehouseQty,
+} from "@/server/showroom/sales-projection";
 import { ImageUploadModal } from "./ImageUploadModal";
 import type { ActiveShowroomHold } from "../actions";
 import { HoldLifecycleControls } from "./HoldLifecycleControls";
@@ -18,7 +21,8 @@ const floatCard =
   "group relative overflow-hidden rounded-2xl border border-slate-100 bg-white shadow-[0_8px_30px_rgb(0,0,0,0.04)]";
 
 function availableBadgeClass(available: number): string {
-  if (available > 10) return "bg-emerald-50 text-emerald-700 border-emerald-200";
+  if (available > 10)
+    return "bg-emerald-50 text-emerald-700 border-emerald-200";
   if (available > 0) return "bg-amber-50 text-amber-700 border-amber-200";
   return "bg-red-50 text-red-700 border-red-200";
 }
@@ -26,10 +30,27 @@ function availableBadgeClass(available: number): string {
 function Swatch({ name }: { name: string }) {
   return (
     <div className="flex items-center justify-center text-slate-300">
-      <svg viewBox="0 0 48 48" className="h-10 w-10" fill="none" aria-hidden="true">
-        <rect x="8" y="10" width="32" height="24" rx="3" stroke="currentColor" strokeWidth="1.5" />
+      <svg
+        viewBox="0 0 48 48"
+        className="h-10 w-10"
+        fill="none"
+        aria-hidden="true"
+      >
+        <rect
+          x="8"
+          y="10"
+          width="32"
+          height="24"
+          rx="3"
+          stroke="currentColor"
+          strokeWidth="1.5"
+        />
         <circle cx="18" cy="20" r="2.5" fill="currentColor" />
-        <path d="M8 30l8-6 6 4 6-8 12 10" stroke="currentColor" strokeWidth="1.5" />
+        <path
+          d="M8 30l8-6 6 4 6-8 12 10"
+          stroke="currentColor"
+          strokeWidth="1.5"
+        />
       </svg>
       <span className="sr-only">{name}</span>
     </div>
@@ -69,11 +90,19 @@ export function InventoryCard({
   heldQty?: number;
   showMtoQuote?: boolean;
   mtoHref?: string;
-  onHoldPlaced: () => void;
+  onHoldPlaced: (
+    result?: import("./PlaceHoldModal").DektonHoldMutationResult,
+  ) => void;
   onOptimisticRelease: (holdId: string) => void;
   onReleaseFailed: () => void;
-  onHoldReleased: () => void;
-  onHoldExtended: (holdId: string, expiresAt: string) => void;
+  onHoldReleased: (
+    result?: import("./PlaceHoldModal").DektonHoldMutationResult,
+  ) => void;
+  onHoldExtended: (
+    holdId: string,
+    expiresAt: string,
+    result?: import("./PlaceHoldModal").DektonHoldMutationResult,
+  ) => void;
 }) {
   const [imageExists, setImageExists] = useState(true);
   const [version, setVersion] = useState(0);
@@ -102,7 +131,10 @@ export function InventoryCard({
 
   return (
     <article className={floatCard}>
-      <span className="pointer-events-none absolute inset-x-0 top-0 z-10 h-[2px] overflow-hidden" aria-hidden="true">
+      <span
+        className="pointer-events-none absolute inset-x-0 top-0 z-10 h-[2px] overflow-hidden"
+        aria-hidden="true"
+      >
         <span className="animate-beam-glide-lux absolute inset-y-0 left-0 w-1/3 bg-gradient-to-r from-transparent via-[#C5A059] to-transparent opacity-80 group-hover:opacity-100" />
       </span>
       <div className="relative h-32 overflow-hidden bg-slate-100">
@@ -141,7 +173,9 @@ export function InventoryCard({
       <div className="space-y-2 p-3">
         <div>
           <div className="flex flex-wrap items-center gap-1.5">
-            <h3 className="text-sm font-semibold tracking-tight text-slate-900">{row.name}</h3>
+            <h3 className="text-sm font-semibold tracking-tight text-slate-900">
+              {row.name}
+            </h3>
             {row.ecommerceCertified ? (
               <span
                 data-testid="ecommerce-certified-badge"
@@ -152,16 +186,24 @@ export function InventoryCard({
             ) : null}
           </div>
           {row.vendorMillCode ? (
-            <p className="mt-0.5 text-[11px] text-slate-500" data-testid="vendor-mill-subtitle">
+            <p
+              className="mt-0.5 text-[11px] text-slate-500"
+              data-testid="vendor-mill-subtitle"
+            >
               {row.vendorMillCode}
             </p>
           ) : null}
           {row.variantLabel ? (
-            <p className="break-words line-clamp-3 text-xs text-slate-600">{row.variantLabel}</p>
+            <p className="break-words line-clamp-3 text-xs text-slate-600">
+              {row.variantLabel}
+            </p>
           ) : null}
           <p className="mt-0.5 font-mono text-xs text-slate-500">{row.sku}</p>
           {warehouses && warehouses.length > 0 ? (
-            <div className="mt-1.5 flex flex-wrap gap-1.5" data-testid="warehouse-badges">
+            <div
+              className="mt-1.5 flex flex-wrap gap-1.5"
+              data-testid="warehouse-badges"
+            >
               {warehouses.map((w) => (
                 <span
                   key={w.key}
@@ -189,8 +231,8 @@ export function InventoryCard({
                     className="rounded-lg border border-amber-200 bg-amber-50 px-2 py-1 text-[11px] font-medium text-amber-900"
                     data-testid="hold-badge-uom"
                   >
-                    Held: {formatQty(badge.qty)} {uom} ({badge.opportunityName || "Customer"} · Expires{" "}
-                    {expires})
+                    Held: {formatQty(badge.qty)} {uom} (
+                    {badge.opportunityName || "Customer"} · Expires {expires})
                   </p>
                 );
               })}
@@ -205,7 +247,9 @@ export function InventoryCard({
             </div>
           ) : null}
         </div>
-        <dl className={`grid gap-4 text-center ${opsMode ? "grid-cols-4" : "grid-cols-3"}`}>
+        <dl
+          className={`grid gap-4 text-center ${opsMode ? "grid-cols-4" : "grid-cols-3"}`}
+        >
           <div className="min-w-0">
             <dt className="whitespace-nowrap text-xs font-medium uppercase leading-none tracking-normal text-slate-500">
               In stock
@@ -254,30 +298,35 @@ export function InventoryCard({
           </a>
         ) : null}
         {!opsMode ? (
-        <button
-          type="button"
-          data-testid="place-hold-button"
-          disabled={holdDisabled}
-          title={
-            outOfStock
-              ? holdButtonLabel
-              : holdDisabledReason ??
-                (!salesperson ? "Confirming salesperson…" : undefined)
-          }
-          onClick={() => {
-            if (outOfStock) return;
-            setHoldOpen(true);
-          }}
-          className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 shadow-[0_8px_30px_rgb(0,0,0,0.04)] transition-colors hover:border-slate-300 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40"
-        >
-          {holdButtonLabel}
-        </button>
+          <button
+            type="button"
+            data-testid="place-hold-button"
+            disabled={holdDisabled}
+            title={
+              outOfStock
+                ? holdButtonLabel
+                : (holdDisabledReason ??
+                  (!salesperson ? "Confirming salesperson…" : undefined))
+            }
+            onClick={() => {
+              if (outOfStock) return;
+              setHoldOpen(true);
+            }}
+            className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 shadow-[0_8px_30px_rgb(0,0,0,0.04)] transition-colors hover:border-slate-300 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            {holdButtonLabel}
+          </button>
         ) : null}
         {!opsMode && holds.length > 0 ? (
           <ul className="space-y-2">
             {holds.map((hold) => (
-              <li key={hold.id} className="rounded-xl border border-slate-200 p-2">
-                <p className="text-xs font-medium text-slate-900">{hold.opportunityName}</p>
+              <li
+                key={hold.id}
+                className="rounded-xl border border-slate-200 p-2"
+              >
+                <p className="text-xs font-medium text-slate-900">
+                  {hold.opportunityName}
+                </p>
                 <p className="mt-0.5 text-[11px] text-slate-500">
                   {hold.salesperson} · {formatQty(Number(hold.qty))} {uom}
                 </p>
@@ -352,7 +401,8 @@ export function InventoryCard({
           apfGroup="Current Inventory"
           sourceProvenance={
             row.ecommerceCertified
-              ? row.vendorMillCode && !/\bunknown\b|studio_photo/i.test(row.vendorMillCode)
+              ? row.vendorMillCode &&
+                !/\bunknown\b|studio_photo/i.test(row.vendorMillCode)
                 ? `Studio Photo · ${row.vendorMillCode}`
                 : "Studio Photo · Certified 2048px"
               : "Showroom Inventory Photo"

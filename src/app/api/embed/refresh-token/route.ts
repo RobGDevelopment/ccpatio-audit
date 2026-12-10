@@ -10,7 +10,8 @@ import {
   EMBED_TOKEN_HEADER,
   embedCookieIsValid,
   embedTokenTtlSeconds,
-  getGhlEmbedSecret,
+  getEmbedSessionSigningSecret,
+  getEmbedSessionVerifySecrets,
   mintEmbedSessionToken,
   verifyEmbedSessionToken,
 } from "@/lib/embed-auth";
@@ -26,9 +27,13 @@ export const dynamic = "force-dynamic";
 export const maxDuration = 30;
 
 export async function POST(request: Request) {
-  const secret = getGhlEmbedSecret();
-  if (!secret) {
-    return NextResponse.json({ error: "embed_secret_missing" }, { status: 503 });
+  const signingSecret = getEmbedSessionSigningSecret();
+  const verifySecrets = getEmbedSessionVerifySecrets();
+  if (!signingSecret || verifySecrets.length === 0) {
+    return NextResponse.json(
+      { error: "embed_secret_missing" },
+      { status: 503 },
+    );
   }
 
   const headerToken = request.headers.get(EMBED_TOKEN_HEADER);
@@ -45,12 +50,17 @@ export async function POST(request: Request) {
   const authCookie = readCookie(EMBED_AUTH_COOKIE);
   const mirroredSessionCookie = readCookie(EMBED_TOKEN_HEADER);
 
-  const headerClaims = await verifyEmbedSessionToken(headerToken, secret);
+  const headerClaims = await verifyEmbedSessionToken(
+    headerToken,
+    verifySecrets,
+  );
   const mirroredClaims = headerClaims
     ? null
-    : await verifyEmbedSessionToken(mirroredSessionCookie, secret);
+    : await verifyEmbedSessionToken(mirroredSessionCookie, verifySecrets);
   const claims = headerClaims ?? mirroredClaims;
-  const cookieOk = claims ? false : Boolean(await embedCookieIsValid(authCookie, secret));
+  const cookieOk = claims
+    ? false
+    : Boolean(await embedCookieIsValid(authCookie, verifySecrets));
   if (!claims && !cookieOk) {
     return NextResponse.json({ error: "unauthorized" }, { status: 401 });
   }
@@ -78,7 +88,7 @@ export async function POST(request: Request) {
   }
 
   const token = await mintEmbedSessionToken(
-    secret,
+    signingSecret,
     undefined,
     claims
       ? {

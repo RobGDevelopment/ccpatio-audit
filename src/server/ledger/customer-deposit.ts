@@ -65,7 +65,10 @@ export const LEDGER_TRIAGE_REASONS = [
 export type LedgerTriageReason = (typeof LEDGER_TRIAGE_REASONS)[number];
 
 /** Recorded on pos_receipts.last_error with status `ignored`. Never reaches QBO. */
-export const LEDGER_IGNORE_REASONS = ["not_a_sale", "no_quote_attached"] as const;
+export const LEDGER_IGNORE_REASONS = [
+  "not_a_sale",
+  "no_quote_attached",
+] as const;
 export type LedgerIgnoreReason = (typeof LEDGER_IGNORE_REASONS)[number];
 
 // ---------------------------------------------------------------------------
@@ -74,7 +77,9 @@ export type LedgerIgnoreReason = (typeof LEDGER_IGNORE_REASONS)[number];
 
 function assertCents(cents: number, label: string): void {
   if (typeof cents !== "number" || !Number.isSafeInteger(cents) || cents < 0) {
-    throw new RangeError(`${label} must be a non-negative safe integer number of cents.`);
+    throw new RangeError(
+      `${label} must be a non-negative safe integer number of cents.`,
+    );
   }
 }
 
@@ -96,7 +101,9 @@ export function toQboAmount(cents: number): number {
   // A JSON number holds two decimals exactly only below roughly 3.5e13 dollars. Beyond that
   // the nearest double is a DIFFERENT cent value. Refuse rather than silently book the wrong cent.
   if (amount.toFixed(2) !== text) {
-    throw new RangeError("cents is too large to represent exactly as a QBO amount.");
+    throw new RangeError(
+      "cents is too large to represent exactly as a QBO amount.",
+    );
   }
   return amount;
 }
@@ -120,7 +127,9 @@ export function qboAmountToCents(amount: number): number {
 // ---------------------------------------------------------------------------
 
 /** Lower-cased, trimmed email or null. The find-or-create key for the QBO customer. */
-export function normalizeCustomerEmail(raw: string | null | undefined): string | null {
+export function normalizeCustomerEmail(
+  raw: string | null | undefined,
+): string | null {
   if (typeof raw !== "string") return null;
   const email = raw.trim().toLowerCase();
   if (email.length === 0 || email.length > 254) return null;
@@ -134,19 +143,23 @@ export function stripCloverPaymentPrefix(raw: string): string {
 
 /** `YYYY-MM-DD` of an instant on the Phoenix calendar. */
 export function accountingDate(epochMs: number): string {
-  if (!Number.isFinite(epochMs)) throw new RangeError("createdAtMs must be a finite epoch time.");
+  if (!Number.isFinite(epochMs))
+    throw new RangeError("createdAtMs must be a finite epoch time.");
   const parts = new Intl.DateTimeFormat("en-CA", {
     timeZone: LEDGER_ACCOUNTING_TIME_ZONE,
     year: "numeric",
     month: "2-digit",
     day: "2-digit",
   }).formatToParts(new Date(epochMs));
-  const pick = (type: string): string => parts.find((part) => part.type === type)?.value ?? "";
+  const pick = (type: string): string =>
+    parts.find((part) => part.type === type)?.value ?? "";
   return `${pick("year")}-${pick("month")}-${pick("day")}`;
 }
 
 /** Reads the two account ids from an env-like record the CALLER passes. This module never reads process.env. */
-export function ledgerAccountsFromEnv(env: Record<string, string | undefined>): {
+export function ledgerAccountsFromEnv(
+  env: Record<string, string | undefined>,
+): {
   clearingAccountId: string | null;
   customerDepositsAccountId: string | null;
 } {
@@ -183,7 +196,9 @@ export type CustomerDepositJournalEntry = {
  * Re-derives the cents from the payload's own two-decimal amounts and proves debits equal
  * credits. Throws on any imbalance, so an unbalanced entry can never be returned or posted.
  */
-export function assertJournalEntryBalanced(entry: { Line: readonly JournalEntryLine[] }): {
+export function assertJournalEntryBalanced(entry: {
+  Line: readonly JournalEntryLine[];
+}): {
   debitCents: number;
   creditCents: number;
 } {
@@ -191,11 +206,14 @@ export function assertJournalEntryBalanced(entry: { Line: readonly JournalEntryL
   let creditCents = 0;
   for (const line of entry.Line) {
     const cents = qboAmountToCents(line.Amount);
-    if (line.JournalEntryLineDetail.PostingType === "Debit") debitCents += cents;
+    if (line.JournalEntryLineDetail.PostingType === "Debit")
+      debitCents += cents;
     else creditCents += cents;
   }
   if (debitCents <= 0 || debitCents !== creditCents) {
-    throw new Error(`JournalEntry is not balanced (debit ${debitCents} cents, credit ${creditCents} cents).`);
+    throw new Error(
+      `JournalEntry is not balanced (debit ${debitCents} cents, credit ${creditCents} cents).`,
+    );
   }
   return { debitCents, creditCents };
 }
@@ -250,7 +268,10 @@ export type CapitalEventDecision =
   | { outcome: "ignore"; reason: LedgerIgnoreReason }
   | { outcome: "triage"; reason: LedgerTriageReason; detail: string | null };
 
-function triage(reason: LedgerTriageReason, detail: string | null = null): CapitalEventDecision {
+function triage(
+  reason: LedgerTriageReason,
+  detail: string | null = null,
+): CapitalEventDecision {
   return { outcome: "triage", reason, detail };
 }
 
@@ -271,7 +292,9 @@ function triage(reason: LedgerTriageReason, detail: string | null = null): Capit
  * Malformed Clover ids or a non-finite timestamp THROW: they are upstream bugs, and inventing
  * a key would collapse distinct payments onto one idempotency key.
  */
-export function buildCustomerDepositEntry(input: CapitalEventInput): CapitalEventDecision {
+export function buildCustomerDepositEntry(
+  input: CapitalEventInput,
+): CapitalEventDecision {
   const { payment, quote, customer, accounts } = input;
 
   // Identity first: a malformed id is a bug, not a business outcome.
@@ -283,7 +306,8 @@ export function buildCustomerDepositEntry(input: CapitalEventInput): CapitalEven
   if (!CLOVER_ID_PATTERN.test(merchantId)) {
     throw new TypeError("Clover merchant id is missing or malformed.");
   }
-  const cloverOrderId = input.cloverOrderId === null ? null : String(input.cloverOrderId).trim();
+  const cloverOrderId =
+    input.cloverOrderId === null ? null : String(input.cloverOrderId).trim();
   if (cloverOrderId !== null && !CLOVER_ID_PATTERN.test(cloverOrderId)) {
     throw new TypeError("Clover order id is malformed.");
   }
@@ -305,10 +329,18 @@ export function buildCustomerDepositEntry(input: CapitalEventInput): CapitalEven
 
   // 5-6. Cash received: a positive integer number of USD cents.
   const amountCents = payment.amountCents;
-  if (typeof amountCents !== "number" || !Number.isSafeInteger(amountCents) || amountCents <= 0) {
+  if (
+    typeof amountCents !== "number" ||
+    !Number.isSafeInteger(amountCents) ||
+    amountCents <= 0
+  ) {
     return triage("invalid_amount");
   }
-  if (String(payment.currency ?? "").trim().toUpperCase() !== "USD") {
+  if (
+    String(payment.currency ?? "")
+      .trim()
+      .toUpperCase() !== "USD"
+  ) {
     return triage("unsupported_currency");
   }
 
@@ -323,8 +355,13 @@ export function buildCustomerDepositEntry(input: CapitalEventInput): CapitalEven
   const deposits = accounts.customerDepositsAccountId?.trim() ?? "";
   const unset: string[] = [];
   if (!QBO_ID_PATTERN.test(clearing)) unset.push(LEDGER_ACCOUNT_ENV.clearing);
-  if (!QBO_ID_PATTERN.test(deposits)) unset.push(LEDGER_ACCOUNT_ENV.customerDeposits);
-  if (unset.length > 0) return triage("accounts_unconfigured", `unset or invalid: ${unset.join(", ")}`);
+  if (!QBO_ID_PATTERN.test(deposits))
+    unset.push(LEDGER_ACCOUNT_ENV.customerDeposits);
+  if (unset.length > 0)
+    return triage(
+      "accounts_unconfigured",
+      `unset or invalid: ${unset.join(", ")}`,
+    );
   if (clearing === deposits) {
     return triage(
       "accounts_unconfigured",
@@ -346,7 +383,10 @@ export function buildCustomerDepositEntry(input: CapitalEventInput): CapitalEven
         Description: description,
         Amount: amount,
         DetailType: "JournalEntryLineDetail",
-        JournalEntryLineDetail: { PostingType: "Debit", AccountRef: { value: clearing } },
+        JournalEntryLineDetail: {
+          PostingType: "Debit",
+          AccountRef: { value: clearing },
+        },
       },
       {
         Description: description,
@@ -364,7 +404,9 @@ export function buildCustomerDepositEntry(input: CapitalEventInput): CapitalEven
   // Independent proof from the payload itself: debits == credits == the Clover cents.
   const { debitCents, creditCents } = assertJournalEntryBalanced(body);
   if (debitCents !== amountCents) {
-    throw new Error("JournalEntry total does not equal the Clover payment amount.");
+    throw new Error(
+      "JournalEntry total does not equal the Clover payment amount.",
+    );
   }
 
   return {
@@ -423,7 +465,9 @@ export function escapeQboSqlLiteral(raw: string): string {
 }
 
 /** 10-digit US phone (a leading country `1` is dropped) or null. */
-export function normalizeUsPhone10(raw: string | null | undefined): string | null {
+export function normalizeUsPhone10(
+  raw: string | null | undefined,
+): string | null {
   if (typeof raw !== "string") return null;
   let digits = raw.replace(/\D/g, "");
   if (digits.length === 11 && digits.startsWith("1")) digits = digits.slice(1);
@@ -438,7 +482,9 @@ export function normalizeZip5(raw: string | null | undefined): string | null {
 }
 
 /** Leading house number of an address line (`"1234 E Camelback Rd"` -> `"1234"`), or null. */
-export function extractStreetNumber(line1: string | null | undefined): string | null {
+export function extractStreetNumber(
+  line1: string | null | undefined,
+): string | null {
   if (typeof line1 !== "string") return null;
   const match = /^\s*(\d{1,8})(?:[A-Za-z]\b|\b)/.exec(line1);
   return match ? match[1] : null;
@@ -473,7 +519,9 @@ export function buildQboCustomerIdentityHints(input: {
   };
 }
 
-function hasQboId(row: QboCustomerRow | null | undefined): row is QboCustomerRow & { Id: string } {
+function hasQboId(
+  row: QboCustomerRow | null | undefined,
+): row is QboCustomerRow & { Id: string } {
   return typeof row?.Id === "string" && QBO_ID_PATTERN.test(row.Id.trim());
 }
 
@@ -492,14 +540,20 @@ export function pickActiveQboEmailMatch(
  * the 5-digit ZIP + street number agree (links a Path A showroom client using a spouse's
  * email on Path B web). A bare name collision is a different person.
  */
-export function isSameQboCustomer(row: QboCustomerRow, hints: QboCustomerIdentityHints): boolean {
+export function isSameQboCustomer(
+  row: QboCustomerRow,
+  hints: QboCustomerIdentityHints,
+): boolean {
   if (!hasQboId(row) || row.Active !== true) return false;
   const rowPhone = normalizeUsPhone10(row.PrimaryPhone?.FreeFormNumber ?? null);
   if (hints.phone10 && rowPhone && rowPhone === hints.phone10) return true;
   const rowZip = normalizeZip5(row.BillAddr?.PostalCode ?? null);
   const rowStreet = extractStreetNumber(row.BillAddr?.Line1 ?? null);
   return Boolean(
-    hints.zip5 && hints.streetNumber && rowZip === hints.zip5 && rowStreet === hints.streetNumber,
+    hints.zip5 &&
+    hints.streetNumber &&
+    rowZip === hints.zip5 &&
+    rowStreet === hints.streetNumber,
   );
 }
 
@@ -517,11 +571,17 @@ export function decideQboDisplayNameMatch(
   if (usable.length === 0) return { action: "create", reason: "no_rows" };
   const same = usable.find((row) => isSameQboCustomer(row, hints));
   if (same) {
-    return { action: "reuse", id: same.Id.trim(), displayName: same.DisplayName?.trim() || cleanName };
+    return {
+      action: "reuse",
+      id: same.Id.trim(),
+      displayName: same.DisplayName?.trim() || cleanName,
+    };
   }
   return {
     action: "create",
-    reason: usable.every((row) => row.Active !== true) ? "inactive" : "distinct_person",
+    reason: usable.every((row) => row.Active !== true)
+      ? "inactive"
+      : "distinct_person",
   };
 }
 
@@ -535,7 +595,9 @@ export function qboStableShortKey(seed: string): string {
   return hash.toString(36).toUpperCase().padStart(6, "0").slice(-6);
 }
 
-function sanitizeSourceId(raw: string | number | null | undefined): string | null {
+function sanitizeSourceId(
+  raw: string | number | null | undefined,
+): string | null {
   if (raw === null || raw === undefined) return null;
   const clean = String(raw).replace(/[^A-Za-z0-9_-]/g, "");
   return clean.length > 0 ? clean.slice(-16) : null;
@@ -570,14 +632,19 @@ export function qboDisambiguatedDisplayNames(input: {
   return [...new Set(names)];
 }
 
-export type QboCustomerFaultKind = "duplicate_name" | "inactive_reference" | "query_parse";
+export type QboCustomerFaultKind =
+  "duplicate_name" | "inactive_reference" | "query_parse";
 
 /** Classifies a QBO Fault message (6240 / 610 / 4000). Anything else is not ours to absorb. */
-export function classifyQboCustomerFault(message: string | null | undefined): QboCustomerFaultKind | null {
+export function classifyQboCustomerFault(
+  message: string | null | undefined,
+): QboCustomerFaultKind | null {
   const text = typeof message === "string" ? message : "";
   if (/\b6240\b|Duplicate Name Exists/i.test(text)) return "duplicate_name";
-  if (/\b610\b|Object Not Found|made inactive/i.test(text)) return "inactive_reference";
-  if (/\b4000\b|QueryParserError|Error parsing query/i.test(text)) return "query_parse";
+  if (/\b610\b|Object Not Found|made inactive/i.test(text))
+    return "inactive_reference";
+  if (/\b4000\b|QueryParserError|Error parsing query/i.test(text))
+    return "query_parse";
   return null;
 }
 
@@ -587,9 +654,13 @@ export type QboDocNumberFaultKind = "duplicate_doc_number";
  * QBO Error 6140 "Duplicate Document Number": a JournalEntry with this DocNumber already
  * exists (an earlier POST landed but its response was lost). Layer 3 re-queries and adopts it.
  */
-export function classifyQboDocNumberFault(message: string | null | undefined): QboDocNumberFaultKind | null {
+export function classifyQboDocNumberFault(
+  message: string | null | undefined,
+): QboDocNumberFaultKind | null {
   const text = typeof message === "string" ? message : "";
-  return /\b6140\b|Duplicate Document Number/i.test(text) ? "duplicate_doc_number" : null;
+  return /\b6140\b|Duplicate Document Number/i.test(text)
+    ? "duplicate_doc_number"
+    : null;
 }
 
 // ---------------------------------------------------------------------------
@@ -613,7 +684,8 @@ export const STRIPE_CLEARING_FALLBACK_ENV = LEDGER_ACCOUNT_ENV.clearing;
 
 export const STRIPE_FEE_LEG = "stripe_fee_je" as const;
 export const STRIPE_REFUND_LEG = "stripe_refund_je" as const;
-export const STRIPE_REFUND_FEE_DELTA_LEG = "stripe_refund_fee_delta_je" as const;
+export const STRIPE_REFUND_FEE_DELTA_LEG =
+  "stripe_refund_fee_delta_je" as const;
 
 export type StripeLedgerAccounts = {
   stripeClearingAccountId: string;
@@ -630,7 +702,9 @@ export class LedgerInvariantError extends Error {
 }
 
 /** Reads the Stripe ledger account ids from an env-like record the CALLER passes. */
-export function stripeLedgerAccountsFromEnv(env: Record<string, string | undefined>): {
+export function stripeLedgerAccountsFromEnv(
+  env: Record<string, string | undefined>,
+): {
   accounts: Partial<StripeLedgerAccounts>;
   missing: string[];
 } {
@@ -640,12 +714,17 @@ export function stripeLedgerAccountsFromEnv(env: Record<string, string | undefin
   };
   const accounts: Partial<StripeLedgerAccounts> = {
     stripeClearingAccountId:
-      pick(STRIPE_LEDGER_ACCOUNT_ENV.stripeClearing) ?? pick(STRIPE_CLEARING_FALLBACK_ENV),
+      pick(STRIPE_LEDGER_ACCOUNT_ENV.stripeClearing) ??
+      pick(STRIPE_CLEARING_FALLBACK_ENV),
     customerDepositsAccountId: pick(STRIPE_LEDGER_ACCOUNT_ENV.customerDeposits),
     salesTaxPayableAccountId: pick(STRIPE_LEDGER_ACCOUNT_ENV.salesTaxPayable),
     merchantFeesAccountId: pick(STRIPE_LEDGER_ACCOUNT_ENV.merchantFees),
   };
-  const missing = (Object.keys(STRIPE_LEDGER_ACCOUNT_ENV) as Array<keyof typeof STRIPE_LEDGER_ACCOUNT_ENV>)
+  const missing = (
+    Object.keys(STRIPE_LEDGER_ACCOUNT_ENV) as Array<
+      keyof typeof STRIPE_LEDGER_ACCOUNT_ENV
+    >
+  )
     .filter((key) => {
       const field = `${key}AccountId` as keyof StripeLedgerAccounts;
       return accounts[field] === undefined;
@@ -660,7 +739,11 @@ export function stripeLedgerAccountsFromEnv(env: Record<string, string | undefin
  * per-refund entries use `wooRefundDocNumber(refundId)`). A non-Woo base keeps the legacy
  * suffix form, kept within QBO's 21-char DocNumber.
  */
-export function stripeLedgerDocNumbers(baseDocNumber: string): { sale: string; fee: string; refund: string } {
+export function stripeLedgerDocNumbers(baseDocNumber: string): {
+  sale: string;
+  fee: string;
+  refund: string;
+} {
   const base = baseDocNumber.trim();
   if (!base) throw new LedgerInvariantError("DocNumber base is required.");
   const wooOrderId = parseWooOrderIdFromDocNumber(base);
@@ -671,7 +754,8 @@ export function stripeLedgerDocNumbers(baseDocNumber: string): { sale: string; f
       refund: wooRefundDocNumber(wooOrderId),
     };
   }
-  const fit = (suffix: string) => `${base.slice(0, 21 - suffix.length)}${suffix}`;
+  const fit = (suffix: string) =>
+    `${base.slice(0, 21 - suffix.length)}${suffix}`;
   return { sale: base.slice(0, 21), fee: fit("-FEE"), refund: fit("-RF") };
 }
 
@@ -684,20 +768,27 @@ export type LedgerJournalEntry = {
 
 function assertPositiveCents(cents: number, label: string): void {
   if (typeof cents !== "number" || !Number.isSafeInteger(cents) || cents <= 0) {
-    throw new LedgerInvariantError(`${label} must be a positive safe integer number of cents.`);
+    throw new LedgerInvariantError(
+      `${label} must be a positive safe integer number of cents.`,
+    );
   }
 }
 
 function assertAccountId(value: string, label: string): string {
   const id = String(value ?? "").trim();
-  if (!QBO_ID_PATTERN.test(id)) throw new LedgerInvariantError(`${label} must be a numeric QBO Account Id.`);
+  if (!QBO_ID_PATTERN.test(id))
+    throw new LedgerInvariantError(
+      `${label} must be a numeric QBO Account Id.`,
+    );
   return id;
 }
 
 function assertEntryHeader(txnDate: string, docNumber: string): void {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(txnDate)) throw new LedgerInvariantError("txnDate must be YYYY-MM-DD.");
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(txnDate))
+    throw new LedgerInvariantError("txnDate must be YYYY-MM-DD.");
   const doc = docNumber.trim();
-  if (doc.length < 1 || doc.length > 21) throw new LedgerInvariantError("DocNumber must be 1..21 chars.");
+  if (doc.length < 1 || doc.length > 21)
+    throw new LedgerInvariantError("DocNumber must be 1..21 chars.");
 }
 
 /**
@@ -713,7 +804,11 @@ export function shouldAttachCustomerEntityOnJeLine(
 ): boolean {
   const account = String(accountId ?? "").trim();
   const deposits = String(customerDepositsAccountId ?? "").trim();
-  return QBO_ID_PATTERN.test(account) && QBO_ID_PATTERN.test(deposits) && account === deposits;
+  return (
+    QBO_ID_PATTERN.test(account) &&
+    QBO_ID_PATTERN.test(deposits) &&
+    account === deposits
+  );
 }
 
 function jeLine(
@@ -726,7 +821,10 @@ function jeLine(
 ): JournalEntryLine {
   const attachEntity =
     Boolean(customerId) &&
-    shouldAttachCustomerEntityOnJeLine(accountId, customerDepositsAccountId ?? accountId);
+    shouldAttachCustomerEntityOnJeLine(
+      accountId,
+      customerDepositsAccountId ?? accountId,
+    );
   return {
     Description: description,
     Amount: toQboAmount(cents),
@@ -735,16 +833,26 @@ function jeLine(
       PostingType: postingType,
       AccountRef: { value: accountId },
       ...(attachEntity
-        ? { Entity: { Type: "Customer" as const, EntityRef: { value: customerId! } } }
+        ? {
+            Entity: {
+              Type: "Customer" as const,
+              EntityRef: { value: customerId! },
+            },
+          }
         : {}),
     },
   };
 }
 
-function finalizeEntry(entry: LedgerJournalEntry, expectedCents: number): LedgerJournalEntry {
+function finalizeEntry(
+  entry: LedgerJournalEntry,
+  expectedCents: number,
+): LedgerJournalEntry {
   const { debitCents } = assertJournalEntryBalanced(entry);
   if (debitCents !== expectedCents) {
-    throw new LedgerInvariantError(`JournalEntry total ${debitCents}c does not equal ${expectedCents}c.`);
+    throw new LedgerInvariantError(
+      `JournalEntry total ${debitCents}c does not equal ${expectedCents}c.`,
+    );
   }
   return entry;
 }
@@ -766,12 +874,16 @@ export type StripeSaleEntryInput = {
   taxBalanceOk: boolean;
   accounts: Pick<
     StripeLedgerAccounts,
-    "stripeClearingAccountId" | "customerDepositsAccountId" | "salesTaxPayableAccountId"
+    | "stripeClearingAccountId"
+    | "customerDepositsAccountId"
+    | "salesTaxPayableAccountId"
   >;
 };
 
 /** Entry 1: DR Stripe Clearing gross | CR Customer Deposits | CR Sales Tax Payable. */
-export function buildStripeSaleEntry(input: StripeSaleEntryInput): LedgerJournalEntry {
+export function buildStripeSaleEntry(
+  input: StripeSaleEntryInput,
+): LedgerJournalEntry {
   if (input.taxBalanceOk !== true) {
     throw new LedgerInvariantError(
       `Order ${input.orderRef} failed the TaxJar penny balance; the Stripe sale entry is blocked.`,
@@ -782,7 +894,9 @@ export function buildStripeSaleEntry(input: StripeSaleEntryInput): LedgerJournal
   assertCents(input.totalTaxCents, "totalTaxCents");
   const rounding = input.roundingAdjustmentCents ?? 0;
   if (!Number.isSafeInteger(rounding) || Math.abs(rounding) > 2) {
-    throw new LedgerInvariantError("roundingAdjustmentCents must be an integer within -2..+2.");
+    throw new LedgerInvariantError(
+      "roundingAdjustmentCents must be an integer within -2..+2.",
+    );
   }
   if (!Number.isSafeInteger(input.netExTaxCents)) {
     throw new LedgerInvariantError("netExTaxCents must be a safe integer.");
@@ -795,12 +909,24 @@ export function buildStripeSaleEntry(input: StripeSaleEntryInput): LedgerJournal
     );
   }
   const customerId = String(input.qboCustomerId ?? "").trim();
-  if (!QBO_ID_PATTERN.test(customerId)) throw new LedgerInvariantError("qboCustomerId must be numeric.");
-  const clearing = assertAccountId(input.accounts.stripeClearingAccountId, "Stripe Clearing");
-  const deposits = assertAccountId(input.accounts.customerDepositsAccountId, "Customer Deposits");
-  const tax = assertAccountId(input.accounts.salesTaxPayableAccountId, "Sales Tax Payable");
+  if (!QBO_ID_PATTERN.test(customerId))
+    throw new LedgerInvariantError("qboCustomerId must be numeric.");
+  const clearing = assertAccountId(
+    input.accounts.stripeClearingAccountId,
+    "Stripe Clearing",
+  );
+  const deposits = assertAccountId(
+    input.accounts.customerDepositsAccountId,
+    "Customer Deposits",
+  );
+  const tax = assertAccountId(
+    input.accounts.salesTaxPayableAccountId,
+    "Sales Tax Payable",
+  );
   if (new Set([clearing, deposits, tax]).size !== 3) {
-    throw new LedgerInvariantError("Stripe Clearing, Customer Deposits and Sales Tax Payable must differ.");
+    throw new LedgerInvariantError(
+      "Stripe Clearing, Customer Deposits and Sales Tax Payable must differ.",
+    );
   }
 
   const description = `Stripe sale ${input.orderRef}`;
@@ -819,7 +945,14 @@ export function buildStripeSaleEntry(input: StripeSaleEntryInput): LedgerJournal
   ];
   if (input.totalTaxCents > 0) {
     // Sales Taxes Payable: Entity OMITTED — prevents QBO AST Error 6000.
-    lines.push(jeLine(`Sales tax (TaxJar) ${input.orderRef}`, input.totalTaxCents, "Credit", tax));
+    lines.push(
+      jeLine(
+        `Sales tax (TaxJar) ${input.orderRef}`,
+        input.totalTaxCents,
+        "Credit",
+        tax,
+      ),
+    );
   }
   return finalizeEntry(
     {
@@ -849,17 +982,36 @@ export function buildStripeFeeEntry(input: {
   docNumber: string;
   orderRef: string;
   fee: StripeBalanceTransactionFee;
-  accounts: Pick<StripeLedgerAccounts, "stripeClearingAccountId" | "merchantFeesAccountId">;
+  accounts: Pick<
+    StripeLedgerAccounts,
+    "stripeClearingAccountId" | "merchantFeesAccountId"
+  >;
 }): LedgerJournalEntry | null {
-  if (!/^txn_[A-Za-z0-9]+$/.test(String(input.fee?.balanceTransactionId ?? ""))) {
-    throw new LedgerInvariantError("Stripe fee must come from a balance_transaction (txn_...).");
+  const btId = String(input.fee?.balanceTransactionId ?? "");
+  // Tier 1: Stripe balance_transaction (txn_...). Tier 2 (PR #14): verified Woo meta.
+  if (
+    !/^txn_[A-Za-z0-9]+$/.test(btId) &&
+    !/^woo_meta:[A-Za-z0-9_:-]+$/.test(btId)
+  ) {
+    throw new LedgerInvariantError(
+      "Stripe fee must come from a balance_transaction (txn_...) or verified Woo meta (woo_meta:...).",
+    );
   }
   assertCents(input.fee.feeCents, "feeCents");
   if (input.fee.feeCents === 0) return null;
   assertEntryHeader(input.txnDate, input.docNumber);
-  const clearing = assertAccountId(input.accounts.stripeClearingAccountId, "Stripe Clearing");
-  const fees = assertAccountId(input.accounts.merchantFeesAccountId, "Merchant Processing Fees");
-  if (clearing === fees) throw new LedgerInvariantError("Stripe Clearing and Merchant Fees must differ.");
+  const clearing = assertAccountId(
+    input.accounts.stripeClearingAccountId,
+    "Stripe Clearing",
+  );
+  const fees = assertAccountId(
+    input.accounts.merchantFeesAccountId,
+    "Merchant Processing Fees",
+  );
+  if (clearing === fees)
+    throw new LedgerInvariantError(
+      "Stripe Clearing and Merchant Fees must differ.",
+    );
   const description = `Stripe processing fee ${input.orderRef}`;
   return finalizeEntry(
     {
@@ -886,7 +1038,9 @@ export function buildStripeFullRefundEntry(input: {
   taxRefundCents: number;
   accounts: Pick<
     StripeLedgerAccounts,
-    "stripeClearingAccountId" | "customerDepositsAccountId" | "salesTaxPayableAccountId"
+    | "stripeClearingAccountId"
+    | "customerDepositsAccountId"
+    | "salesTaxPayableAccountId"
   >;
 }): LedgerJournalEntry {
   assertEntryHeader(input.txnDate, input.docNumber);
@@ -895,12 +1049,24 @@ export function buildStripeFullRefundEntry(input: {
   const depositsCents = input.grossRefundCents - input.taxRefundCents;
   assertPositiveCents(depositsCents, "Customer Deposits debit");
   const customerId = String(input.qboCustomerId ?? "").trim();
-  if (!QBO_ID_PATTERN.test(customerId)) throw new LedgerInvariantError("qboCustomerId must be numeric.");
-  const clearing = assertAccountId(input.accounts.stripeClearingAccountId, "Stripe Clearing");
-  const deposits = assertAccountId(input.accounts.customerDepositsAccountId, "Customer Deposits");
-  const tax = assertAccountId(input.accounts.salesTaxPayableAccountId, "Sales Tax Payable");
+  if (!QBO_ID_PATTERN.test(customerId))
+    throw new LedgerInvariantError("qboCustomerId must be numeric.");
+  const clearing = assertAccountId(
+    input.accounts.stripeClearingAccountId,
+    "Stripe Clearing",
+  );
+  const deposits = assertAccountId(
+    input.accounts.customerDepositsAccountId,
+    "Customer Deposits",
+  );
+  const tax = assertAccountId(
+    input.accounts.salesTaxPayableAccountId,
+    "Sales Tax Payable",
+  );
   if (new Set([clearing, deposits, tax]).size !== 3) {
-    throw new LedgerInvariantError("Stripe Clearing, Customer Deposits and Sales Tax Payable must differ.");
+    throw new LedgerInvariantError(
+      "Stripe Clearing, Customer Deposits and Sales Tax Payable must differ.",
+    );
   }
   const lines: JournalEntryLine[] = [
     jeLine(
@@ -914,9 +1080,23 @@ export function buildStripeFullRefundEntry(input: {
   ];
   if (input.taxRefundCents > 0) {
     // Sales Taxes Payable: Entity OMITTED — prevents QBO AST Error 6000.
-    lines.push(jeLine(`Refund sales tax ${input.orderRef}`, input.taxRefundCents, "Debit", tax));
+    lines.push(
+      jeLine(
+        `Refund sales tax ${input.orderRef}`,
+        input.taxRefundCents,
+        "Debit",
+        tax,
+      ),
+    );
   }
-  lines.push(jeLine(`Stripe refund ${input.orderRef}`, input.grossRefundCents, "Credit", clearing));
+  lines.push(
+    jeLine(
+      `Stripe refund ${input.orderRef}`,
+      input.grossRefundCents,
+      "Credit",
+      clearing,
+    ),
+  );
   return finalizeEntry(
     {
       TxnDate: input.txnDate,
@@ -940,22 +1120,39 @@ export function buildStripeRefundFeeDeltaEntry(input: {
   docNumber: string;
   orderRef: string;
   refundBalanceTransactionFeeCents: number;
-  accounts: Pick<StripeLedgerAccounts, "stripeClearingAccountId" | "merchantFeesAccountId">;
+  accounts: Pick<
+    StripeLedgerAccounts,
+    "stripeClearingAccountId" | "merchantFeesAccountId"
+  >;
 }): LedgerJournalEntry | null {
   const fee = input.refundBalanceTransactionFeeCents;
   if (typeof fee !== "number" || !Number.isSafeInteger(fee)) {
-    throw new LedgerInvariantError("refundBalanceTransactionFeeCents must be a safe integer.");
+    throw new LedgerInvariantError(
+      "refundBalanceTransactionFeeCents must be a safe integer.",
+    );
   }
   if (fee === 0) return null;
   assertEntryHeader(input.txnDate, input.docNumber);
-  const clearing = assertAccountId(input.accounts.stripeClearingAccountId, "Stripe Clearing");
-  const fees = assertAccountId(input.accounts.merchantFeesAccountId, "Merchant Processing Fees");
+  const clearing = assertAccountId(
+    input.accounts.stripeClearingAccountId,
+    "Stripe Clearing",
+  );
+  const fees = assertAccountId(
+    input.accounts.merchantFeesAccountId,
+    "Merchant Processing Fees",
+  );
   const magnitude = Math.abs(fee);
   const description = `Stripe refund fee delta ${input.orderRef}`;
   const lines =
     fee < 0
-      ? [jeLine(description, magnitude, "Debit", clearing), jeLine(description, magnitude, "Credit", fees)]
-      : [jeLine(description, magnitude, "Debit", fees), jeLine(description, magnitude, "Credit", clearing)];
+      ? [
+          jeLine(description, magnitude, "Debit", clearing),
+          jeLine(description, magnitude, "Credit", fees),
+        ]
+      : [
+          jeLine(description, magnitude, "Debit", fees),
+          jeLine(description, magnitude, "Credit", clearing),
+        ];
   return finalizeEntry(
     {
       TxnDate: input.txnDate,
@@ -969,7 +1166,9 @@ export function buildStripeRefundFeeDeltaEntry(input: {
 
 /** Signed (debit - credit) cents on one account across entries. `null` entries are skipped. */
 export function netAccountCents(
-  entries: ReadonlyArray<{ Line: readonly JournalEntryLine[] } | null | undefined>,
+  entries: ReadonlyArray<
+    { Line: readonly JournalEntryLine[] } | null | undefined
+  >,
   accountId: string,
 ): number {
   let net = 0;
@@ -978,7 +1177,8 @@ export function netAccountCents(
     for (const line of entry.Line) {
       if (line.JournalEntryLineDetail.AccountRef.value !== accountId) continue;
       const cents = qboAmountToCents(line.Amount);
-      net += line.JournalEntryLineDetail.PostingType === "Debit" ? cents : -cents;
+      net +=
+        line.JournalEntryLineDetail.PostingType === "Debit" ? cents : -cents;
     }
   }
   return net;

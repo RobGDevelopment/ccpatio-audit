@@ -20,7 +20,10 @@ type EmbedSessionContextValue = {
   getEmbedHeaders: () => HeadersInit;
   /** Attach the HMAC embed token header for cookie-independent auth. */
   withEmbedAuth: (init?: RequestInit) => RequestInit;
-  embedFetch: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
+  embedFetch: (
+    input: RequestInfo | URL,
+    init?: RequestInit,
+  ) => Promise<Response>;
 };
 
 const EmbedSessionContext = createContext<EmbedSessionContextValue>({
@@ -48,6 +51,10 @@ export function EmbedSessionProvider({
   const tokenRef = useRef<string | null>(initialToken);
 
   useEffect(() => {
+    // Avoid churn loops: keep the in-memory token when SSR remounts with the same string,
+    // and never clear a live token just because a transient SSR pass sent null.
+    if (!initialToken) return;
+    if (initialToken === tokenRef.current) return;
     tokenRef.current = initialToken;
     setEmbedToken(initialToken);
   }, [initialToken]);
@@ -113,7 +120,8 @@ export function EmbedSessionProvider({
   }, []);
 
   const embedFetch = useCallback(
-    (input: RequestInfo | URL, init?: RequestInit) => fetch(input, withEmbedAuth(init)),
+    (input: RequestInfo | URL, init?: RequestInit) =>
+      fetch(input, withEmbedAuth(init)),
     [withEmbedAuth],
   );
 
@@ -123,7 +131,9 @@ export function EmbedSessionProvider({
   );
 
   return (
-    <EmbedSessionContext.Provider value={value}>{children}</EmbedSessionContext.Provider>
+    <EmbedSessionContext.Provider value={value}>
+      {children}
+    </EmbedSessionContext.Provider>
   );
 }
 

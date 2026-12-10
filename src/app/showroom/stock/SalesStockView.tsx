@@ -2,7 +2,14 @@
 
 import { AnimatePresence, LayoutGroup, motion } from "framer-motion";
 import { Search } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState, useTransition } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useTransition,
+} from "react";
 import { readActorFromHref } from "@/lib/embed-actor-params";
 import {
   getShowroomFeatureFlags,
@@ -47,7 +54,10 @@ const BADGE_TONE_CLASS: Record<HubSyncBadgeTone, string> = {
 
 function GoldBeam() {
   return (
-    <span className="pointer-events-none absolute inset-x-0 top-0 h-[2px] overflow-hidden" aria-hidden="true">
+    <span
+      className="pointer-events-none absolute inset-x-0 top-0 h-[2px] overflow-hidden"
+      aria-hidden="true"
+    >
       <span className="animate-beam-glide-lux absolute inset-y-0 left-0 w-1/2 bg-gradient-to-r from-transparent via-[#C5A059] to-transparent" />
     </span>
   );
@@ -92,16 +102,20 @@ export function SalesStockView({
   const [inStockOnly, setInStockOnly] = useState(true);
   const [ecommerceWebsiteOnly, setEcommerceWebsiteOnly] = useState(false);
   const [cards, setCards] = useState<SalesStockCard[]>(initialCards ?? []);
-  const [tabCounts, setTabCounts] = useState<Partial<Record<ShowroomSalesTab, number>>>(
-    initialTabCounts ?? {},
-  );
+  const [tabCounts, setTabCounts] = useState<
+    Partial<Record<ShowroomSalesTab, number>>
+  >(initialTabCounts ?? {});
   const [certifiedCount, setCertifiedCount] = useState<number | null>(
     initialCertifiedCount ?? null,
   );
   const [message, setMessage] = useState<string | null>(null);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
-  const [syncedAt, setSyncedAt] = useState<string | null>(initialSyncedAt ?? null);
-  const [badge, setBadge] = useState<HubSyncBadge>(() => resolveHubSyncBadge(initialSyncedAt ?? null));
+  const [syncedAt, setSyncedAt] = useState<string | null>(
+    initialSyncedAt ?? null,
+  );
+  const [badge, setBadge] = useState<HubSyncBadge>(() =>
+    resolveHubSyncBadge(initialSyncedAt ?? null),
+  );
   const [refreshing, setRefreshing] = useState(false);
   const [backgroundSyncing, setBackgroundSyncing] = useState(false);
   const [viewMode, setViewMode] = useState<ViewMode>("grid");
@@ -150,7 +164,9 @@ export function SalesStockView({
           embedToken,
           tab: cur.tab,
           inStockOnly:
-            cur.tab === "mto_catalog" || cur.tab === "active_holds" ? false : cur.inStockOnly,
+            cur.tab === "mto_catalog" || cur.tab === "active_holds"
+              ? false
+              : cur.inStockOnly,
           ecommerceWebsiteOnly: cur.ecommerceWebsiteOnly,
           query: cur.query,
         })
@@ -158,7 +174,9 @@ export function SalesStockView({
             if (!res.ok) return;
             const nextBadge = res.badge ?? resolveHubSyncBadge(res.syncedAt);
             const advanced = Boolean(
-              res.syncedAt && baselineSyncedAt && res.syncedAt !== baselineSyncedAt,
+              res.syncedAt &&
+              baselineSyncedAt &&
+              res.syncedAt !== baselineSyncedAt,
             );
             if (advanced || nextBadge.tone === "green") {
               setCards(res.cards);
@@ -203,7 +221,10 @@ export function SalesStockView({
         const result = await loadShowroomSalesInventoryAction({
           embedToken,
           tab: nextTab,
-          inStockOnly: nextTab === "mto_catalog" || nextTab === "active_holds" ? false : nextInStock,
+          inStockOnly:
+            nextTab === "mto_catalog" || nextTab === "active_holds"
+              ? false
+              : nextInStock,
           ecommerceWebsiteOnly: nextWebsiteOnly,
           query: nextQuery,
         });
@@ -243,7 +264,10 @@ export function SalesStockView({
         setErrorBanner(null);
       } catch (error: unknown) {
         if (id !== request.current) return;
-        const raw = error instanceof Error ? error.message : "Could not load sales inventory.";
+        const raw =
+          error instanceof Error
+            ? error.message
+            : "Could not load sales inventory.";
         const safeErr = sanitizeShowroomSyncWarning(raw);
         if (safeErr) {
           setErrorBanner(safeErr);
@@ -253,7 +277,14 @@ export function SalesStockView({
         }
       }
     },
-    [embedToken, tab, inStockOnly, ecommerceWebsiteOnly, query, startBackgroundPolling],
+    [
+      embedToken,
+      tab,
+      inStockOnly,
+      ecommerceWebsiteOnly,
+      query,
+      startBackgroundPolling,
+    ],
   );
 
   const ecommerceWebsiteCount = useMemo(
@@ -312,7 +343,9 @@ export function SalesStockView({
         inStockOnly: false,
       });
       if (result.ok) {
-        setActiveHoldCount(result.cards.reduce((sum, c) => sum + (c.heldQty > 0 ? 1 : 0), 0));
+        setActiveHoldCount(
+          result.cards.reduce((sum, c) => sum + (c.heldQty > 0 ? 1 : 0), 0),
+        );
       }
     } catch {
       // Badge is informational; keep last known count.
@@ -347,7 +380,12 @@ export function SalesStockView({
   }, [refreshActiveHoldCount]);
 
   useEffect(() => {
-    if (!hydrated.current && initialCards && initialCards.length > 0 && tab === initialTab) {
+    if (
+      !hydrated.current &&
+      initialCards &&
+      initialCards.length > 0 &&
+      tab === initialTab
+    ) {
       hydrated.current = true;
       return;
     }
@@ -370,7 +408,9 @@ export function SalesStockView({
   }, [query]);
 
   useEffect(() => {
-    const ids = [...new Set(cards.map((c) => c.variantId))].filter((id) => id > 0);
+    const ids = [...new Set(cards.map((c) => c.variantId))].filter(
+      (id) => id > 0,
+    );
     if (ids.length === 0) {
       setHolds([]);
       return;
@@ -386,7 +426,10 @@ export function SalesStockView({
   }, [cards, embedToken]);
 
   const visible = useMemo(
-    () => (ecommerceWebsiteOnly ? cards.filter((c) => c.ecommerceCertified === true) : cards),
+    () =>
+      ecommerceWebsiteOnly
+        ? cards.filter((c) => c.ecommerceCertified === true)
+        : cards,
     [cards, ecommerceWebsiteOnly],
   );
 
@@ -417,7 +460,11 @@ export function SalesStockView({
   }
 
   return (
-    <section className="rounded-3xl bg-[#F8F9FA]" data-inventory-mode="sales" data-testid="sales-stock-view">
+    <section
+      className="rounded-3xl bg-[#F8F9FA]"
+      data-inventory-mode="sales"
+      data-testid="sales-stock-view"
+    >
       <div className="sticky top-0 z-30 space-y-4 border-b border-slate-100 bg-[#F8F9FA]/90 px-6 py-4 backdrop-blur-md sm:px-8">
         <div className="space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -433,7 +480,9 @@ export function SalesStockView({
                   : badge.statusLabel}
               </span>
               {badge.tone !== "green" && syncedAt ? (
-                <span className="text-[10px] text-slate-500">{formatSyncedAt(syncedAt)}</span>
+                <span className="text-[10px] text-slate-500">
+                  {formatSyncedAt(syncedAt)}
+                </span>
               ) : null}
               {badge.showRefreshButton ? (
                 <button
@@ -451,11 +500,16 @@ export function SalesStockView({
                   data-testid="katana-background-sync-pill"
                   className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white px-3 py-1 text-[11px] font-medium text-slate-600"
                 >
-                  <span className="h-2 w-2 animate-pulse rounded-full bg-amber-400" aria-hidden="true" />
+                  <span
+                    className="h-2 w-2 animate-pulse rounded-full bg-amber-400"
+                    aria-hidden="true"
+                  />
                   Syncing live Katana stock in background…
                 </span>
               ) : null}
-              {pending && !backgroundSyncing && !(badge.tone === "green" && !badge.shouldQueueBackgroundSync) ? (
+              {pending &&
+              !backgroundSyncing &&
+              !(badge.tone === "green" && !badge.shouldQueueBackgroundSync) ? (
                 <span className="text-[11px] text-slate-500">Updating…</span>
               ) : null}
             </div>
@@ -519,7 +573,11 @@ export function SalesStockView({
             </button>
             <ViewModeToggle viewMode={viewMode} onChange={setViewMode} />
           </div>
-          <div className="flex flex-wrap gap-2" role="tablist" aria-label="Sales category">
+          <div
+            className="flex flex-wrap gap-2"
+            role="tablist"
+            aria-label="Sales category"
+          >
             {visibleTabs.map((key) => {
               const selected = tab === key;
               return (
@@ -551,7 +609,10 @@ export function SalesStockView({
           ) : null}
         </div>
         {errorBanner ? (
-          <p role="alert" className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+          <p
+            role="alert"
+            className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900"
+          >
             {errorBanner}
           </p>
         ) : null}
@@ -599,7 +660,9 @@ export function SalesStockView({
                 }
               >
                 {visible.map((card) => {
-                  const rowHolds = holds.filter((h) => h.variantId === card.variantId);
+                  const rowHolds = holds.filter(
+                    (h) => h.variantId === card.variantId,
+                  );
                   return (
                     <InventoryCard
                       key={card.variantId}
@@ -617,7 +680,10 @@ export function SalesStockView({
                       mtoHref={
                         showOrderDeskCta
                           ? orderDeskMtoHref({
-                              href: typeof window !== "undefined" ? window.location.href : undefined,
+                              href:
+                                typeof window !== "undefined"
+                                  ? window.location.href
+                                  : undefined,
                               embedToken,
                               ghlUserId: actorUserId,
                               ghlUserEmail: actorUserEmail,
@@ -625,30 +691,139 @@ export function SalesStockView({
                             })
                           : undefined
                       }
-                      onHoldPlaced={() => {
+                      onHoldPlaced={(result) => {
+                        if (result?.holds) {
+                          setHolds((current) => {
+                            const others = current.filter(
+                              (h) => h.variantId !== card.variantId,
+                            );
+                            return [
+                              ...others,
+                              ...result.holds!.map((h) => ({
+                                id: h.id,
+                                variantId: h.variantId,
+                                sku: h.sku,
+                                qty: String(h.qty),
+                                salesperson: h.salesperson ?? "",
+                                opportunityName: h.opportunityName ?? "",
+                                note: h.note ?? "",
+                                expiresAt: h.expiresAt,
+                                orderNo: h.orderNo,
+                              })),
+                            ];
+                          });
+                          if (typeof result.availableCount === "number") {
+                            setCards((current) =>
+                              current.map((c) =>
+                                c.variantId === card.variantId
+                                  ? {
+                                      ...c,
+                                      available: result.availableCount!,
+                                      heldQty: (result.holds ?? []).reduce(
+                                        (sum, h) => sum + Number(h.qty),
+                                        0,
+                                      ),
+                                    }
+                                  : c,
+                              ),
+                            );
+                          }
+                          void refreshActiveHoldCount();
+                          return;
+                        }
                         startTransition(() => {
                           void reload();
                           void refreshActiveHoldCount();
                         });
                       }}
                       onOptimisticRelease={(holdId) => {
-                        setHolds((current) => current.filter((h) => h.id !== holdId));
+                        setHolds((current) =>
+                          current.filter((h) => h.id !== holdId),
+                        );
                       }}
                       onReleaseFailed={() => {
                         startTransition(() => {
                           void reload();
                         });
                       }}
-                      onHoldReleased={() => {
+                      onHoldReleased={(result) => {
+                        if (
+                          result?.holds ||
+                          typeof result?.availableCount === "number"
+                        ) {
+                          if (result.holds) {
+                            setHolds((current) => {
+                              const others = current.filter(
+                                (h) => h.variantId !== card.variantId,
+                              );
+                              return [
+                                ...others,
+                                ...result.holds!.map((h) => ({
+                                  id: h.id,
+                                  variantId: h.variantId,
+                                  sku: h.sku,
+                                  qty: String(h.qty),
+                                  salesperson: h.salesperson ?? "",
+                                  opportunityName: h.opportunityName ?? "",
+                                  note: h.note ?? "",
+                                  expiresAt: h.expiresAt,
+                                  orderNo: h.orderNo,
+                                })),
+                              ];
+                            });
+                          }
+                          if (typeof result.availableCount === "number") {
+                            setCards((current) =>
+                              current.map((c) =>
+                                c.variantId === card.variantId
+                                  ? {
+                                      ...c,
+                                      available: result.availableCount!,
+                                      heldQty: (result.holds ?? []).reduce(
+                                        (sum, h) => sum + Number(h.qty),
+                                        0,
+                                      ),
+                                    }
+                                  : c,
+                              ),
+                            );
+                          }
+                          void refreshActiveHoldCount();
+                          return;
+                        }
                         startTransition(() => {
                           void reload();
                           void refreshActiveHoldCount();
                         });
                       }}
-                      onHoldExtended={(holdId, expiresAt) => {
-                        setHolds((current) =>
-                          current.map((h) => (h.id === holdId ? { ...h, expiresAt } : h)),
-                        );
+                      onHoldExtended={(holdId, expiresAt, result) => {
+                        if (result?.holds) {
+                          setHolds((current) => {
+                            const others = current.filter(
+                              (h) => h.variantId !== card.variantId,
+                            );
+                            return [
+                              ...others,
+                              ...result.holds!.map((h) => ({
+                                id: h.id,
+                                variantId: h.variantId,
+                                sku: h.sku,
+                                qty: String(h.qty),
+                                salesperson: h.salesperson ?? "",
+                                opportunityName: h.opportunityName ?? "",
+                                note: h.note ?? "",
+                                expiresAt: h.expiresAt,
+                                orderNo: h.orderNo,
+                              })),
+                            ];
+                          });
+                        } else {
+                          setHolds((current) =>
+                            current.map((h) =>
+                              h.id === holdId ? { ...h, expiresAt } : h,
+                            ),
+                          );
+                        }
                       }}
                     />
                   );

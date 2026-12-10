@@ -102,13 +102,19 @@ import {
   receiptFingerprint,
 } from "@/server/katana/po-receipt-ledger";
 import { loadKatanaVariantSku } from "@/server/katana/variant-webhook";
-import { PATH_A_GHL_SYNC_REQUESTED_EVENT, PATH_A_SAGA_TYPE } from "@/server/path-a/events";
+import {
+  PATH_A_GHL_SYNC_REQUESTED_EVENT,
+  PATH_A_SAGA_TYPE,
+} from "@/server/path-a/events";
 import {
   canPushGhlFactoryStage,
   getKatanaReverseSyncMode,
 } from "@/server/pipeline/katana-reverse-mode";
 import { KATANA_TENANT_CONCURRENCY } from "@/server/sre/katana-throttle";
-import { runPoBillsCli, type OutboundPoBillDomainEvent } from "../scripts/ops/redrive-parked-po-bills";
+import {
+  runPoBillsCli,
+  type OutboundPoBillDomainEvent,
+} from "../scripts/ops/redrive-parked-po-bills";
 
 const activeTestDbRef = vi.hoisted(() => ({
   current: null as MiddlewareDb | null,
@@ -138,14 +144,19 @@ function stripComments(source: string): string {
 function importSpecifiers(source: string): string[] {
   const code = stripComments(source);
   const specs: string[] = [];
-  const re = /(?:\bfrom\s*|\bimport\s*\(\s*|\brequire\s*\(\s*|^\s*import\s+)["']([^"']+)["']/gm;
+  const re =
+    /(?:\bfrom\s*|\bimport\s*\(\s*|\brequire\s*\(\s*|^\s*import\s+)["']([^"']+)["']/gm;
   for (let m = re.exec(code); m; m = re.exec(code)) {
     specs.push(m[1]!);
   }
   return specs;
 }
 
-function walkFiles(dir: string, exts = /\.(ts|tsx)$/, out: string[] = []): string[] {
+function walkFiles(
+  dir: string,
+  exts = /\.(ts|tsx)$/,
+  out: string[] = [],
+): string[] {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     const full = path.join(dir, entry.name);
     if (entry.isDirectory()) walkFiles(full, exts, out);
@@ -155,7 +166,10 @@ function walkFiles(dir: string, exts = /\.(ts|tsx)$/, out: string[] = []): strin
 }
 
 function optsOf(fn: unknown): Record<string, unknown> {
-  return ((fn as { opts?: Record<string, unknown> }).opts ?? {}) as Record<string, unknown>;
+  return ((fn as { opts?: Record<string, unknown> }).opts ?? {}) as Record<
+    string,
+    unknown
+  >;
 }
 
 function concurrencyEntries(fn: unknown): Array<Record<string, unknown>> {
@@ -283,7 +297,9 @@ async function createPhase15ResilienceDb(): Promise<{
 }> {
   const pg = new PGlite();
   await pg.exec(BASE_PGLITE_DDL);
-  const migrationSql = read("src/server/db/migrations/0057_katana_reverse_flow.sql");
+  const migrationSql = read(
+    "src/server/db/migrations/0057_katana_reverse_flow.sql",
+  );
   const statements = migrationSql
     .split("--> statement-breakpoint")
     .map((s) => s.trim())
@@ -373,7 +389,9 @@ function makeHydratedPoFromFixtures(overrides?: {
   rawSupplier?: Record<string, unknown> | null;
   supplierId?: number | null;
 }): HydratedKatanaPo {
-  const rawPo = overrides?.rawPo ?? (structuredClone(poPartialFixture) as Record<string, unknown>);
+  const rawPo =
+    overrides?.rawPo ??
+    (structuredClone(poPartialFixture) as Record<string, unknown>);
   const rawSupplier =
     overrides?.rawSupplier !== undefined
       ? overrides.rawSupplier
@@ -381,7 +399,9 @@ function makeHydratedPoFromFixtures(overrides?: {
   const rows = readPoReceiptRows(rawPo);
   const fingerprint = receiptFingerprint(Number(rawPo.id), rows);
   const supplierId =
-    overrides?.supplierId !== undefined ? overrides.supplierId : Number(rawPo.supplier_id ?? 4021901);
+    overrides?.supplierId !== undefined
+      ? overrides.supplierId
+      : Number(rawPo.supplier_id ?? 4021901);
 
   if (supplierId === null) {
     return {
@@ -420,7 +440,8 @@ function makeHydratedPoFromFixtures(overrides?: {
     currency: String(rawPo.currency ?? "USD").toUpperCase(),
     poCreatedAtIso: String(rawPo.created_at ?? "2026-04-10T16:00:00.000Z"),
     supplierId,
-    supplierName: typeof rawSupplier.name === "string" ? rawSupplier.name : null,
+    supplierName:
+      typeof rawSupplier.name === "string" ? rawSupplier.name : null,
     qboVendorId: parsedVendor.ok ? parsedVendor.qboVendorId : null,
     vendorRefError: parsedVendor.ok ? null : parsedVendor.reason,
     rows,
@@ -476,7 +497,10 @@ function makeHappyQboDeps(overrides: Partial<QboPostDeps> = {}): QboPostDeps {
       billId: "qbo_bill_9001",
       vendorId: input.qboVendorId,
       totalDollars: (
-        input.lines.reduce((s: number, l: { amountCents: number }) => s + l.amountCents, 0) / 100
+        input.lines.reduce(
+          (s: number, l: { amountCents: number }) => s + l.amountCents,
+          0,
+        ) / 100
       ).toFixed(2),
     })),
     fetchBillById: vi.fn(async (id: string) => ({
@@ -516,7 +540,9 @@ describe("Section I & static architecture guards (QA-I-01/06/08, QA-15.4-08/09, 
       path.join(ROOT, ".env.example"),
     ];
 
-    const hits = files.filter((f) => deprecatedPattern.test(readFileSync(f, "utf8")));
+    const hits = files.filter((f) =>
+      deprecatedPattern.test(readFileSync(f, "utf8")),
+    );
     expect(hits.map((f) => path.relative(ROOT, f))).toEqual([]);
   });
 
@@ -526,14 +552,22 @@ describe("Section I & static architecture guards (QA-I-01/06/08, QA-15.4-08/09, 
       "src/server/pipeline/katana-reverse-mode.ts",
     ]) {
       const code = stripComments(read(rel));
-      expect(code, rel).not.toMatch(/^(?:export\s+)?(?:const|let|var)\s+\w+[^\n]*process\.env/m);
+      expect(code, rel).not.toMatch(
+        /^(?:export\s+)?(?:const|let|var)\s+\w+[^\n]*process\.env/m,
+      );
     }
 
     expect(getKatanaReverseSyncMode({})).toBe("log");
-    expect(getKatanaReverseSyncMode({ KATANA_REVERSE_SYNC_MODE: "LIVE" })).toBe("live");
-    expect(getKatanaReverseSyncMode({ KATANA_REVERSE_SYNC_MODE: "unexpected" })).toBe("log");
+    expect(getKatanaReverseSyncMode({ KATANA_REVERSE_SYNC_MODE: "LIVE" })).toBe(
+      "live",
+    );
+    expect(
+      getKatanaReverseSyncMode({ KATANA_REVERSE_SYNC_MODE: "unexpected" }),
+    ).toBe("log");
     expect(canPushGhlFactoryStage({})).toBe(false);
-    expect(canPushGhlFactoryStage({ KATANA_REVERSE_SYNC_MODE: "live" })).toBe(true);
+    expect(canPushGhlFactoryStage({ KATANA_REVERSE_SYNC_MODE: "live" })).toBe(
+      true,
+    );
   });
 
   it("QA-I-08: assertStageConfigDisjoint rejects overlap with GHL_FACTORY_STAGE_IDS, GHL_WON_STAGE_IDS, and duplicate GHL_STAGE_ID_* values", () => {
@@ -562,11 +596,15 @@ describe("Section I & static architecture guards (QA-I-01/06/08, QA-15.4-08/09, 
   });
 
   it("QA-15.4-08 & QA-R11-07: opportunity-stage.ts has zero Katana imports and zero .includes(; katana-order-status.ts has zero fetchKatana; Phase 15 files never mutate Katana except archiveKatanaVariant", () => {
-    const oppStageSrc = stripComments(read("src/server/ghl/opportunity-stage.ts"));
+    const oppStageSrc = stripComments(
+      read("src/server/ghl/opportunity-stage.ts"),
+    );
     expect(oppStageSrc).not.toContain("@/lib/katana");
     expect(oppStageSrc).not.toContain(".includes(");
 
-    const orderStatusInngestSrc = stripComments(read("src/inngest/katana-order-status.ts"));
+    const orderStatusInngestSrc = stripComments(
+      read("src/inngest/katana-order-status.ts"),
+    );
     expect(orderStatusInngestSrc).not.toContain("fetchKatana(");
 
     const phase15NonArchiveFiles = [
@@ -586,11 +624,15 @@ describe("Section I & static architecture guards (QA-I-01/06/08, QA-15.4-08/09, 
     ];
     for (const rel of phase15NonArchiveFiles) {
       const code = stripComments(read(rel));
-      expect(code, rel).not.toMatch(/katanaFetch[\s\S]{0,120}method\s*:\s*["'](?:POST|PUT|PATCH|DELETE)["']/);
+      expect(code, rel).not.toMatch(
+        /katanaFetch[\s\S]{0,120}method\s*:\s*["'](?:POST|PUT|PATCH|DELETE)["']/,
+      );
     }
 
     const fnCode = stripComments(read("src/inngest/functions.ts"));
-    expect(fnCode).toContain('katanaFetch<unknown>(`/variants/${variantId}`, { method: "DELETE" })');
+    expect(fnCode).toContain(
+      'katanaFetch<unknown>(`/variants/${variantId}`, { method: "DELETE" })',
+    );
   });
 
   it("QA-15.4-09 & QA-R1-01..03: Katana-slot isolation, QBO/GHL isolation, concurrency/throttle/onFailure invariants, and unique registered IDs", () => {
@@ -610,7 +652,10 @@ describe("Section I & static architecture guards (QA-I-01/06/08, QA-15.4-08/09, 
       const specs = importSpecifiers(read(rel));
       for (const spec of specs) {
         for (const forbidden of forbiddenDownstreamSpecs) {
-          expect(spec.startsWith(forbidden), `${rel} must not import ${spec}`).toBe(false);
+          expect(
+            spec.startsWith(forbidden),
+            `${rel} must not import ${spec}`,
+          ).toBe(false);
         }
       }
     }
@@ -652,7 +697,9 @@ describe("Section I & static architecture guards (QA-I-01/06/08, QA-15.4-08/09, 
       resolveKatanaPoBill,
       pushGhlFactoryStage,
     ]) {
-      expect(concurrencyEntries(fn)).not.toContainEqual(KATANA_TENANT_CONCURRENCY);
+      expect(concurrencyEntries(fn)).not.toContainEqual(
+        KATANA_TENANT_CONCURRENCY,
+      );
     }
 
     for (const fn of [
@@ -721,9 +768,9 @@ describe("Section I & static architecture guards (QA-I-01/06/08, QA-15.4-08/09, 
       await expect(fetchKatanaSalesOrderSnapshot(91804422)).rejects.toThrow(
         /must run inside runKatanaStep/,
       );
-      await expect(listKatanaMoSnapshotsForSalesOrder(91804422)).rejects.toThrow(
-        /must run inside runKatanaStep/,
-      );
+      await expect(
+        listKatanaMoSnapshotsForSalesOrder(91804422),
+      ).rejects.toThrow(/must run inside runKatanaStep/);
       await expect(fetchKatanaPoWithSupplier(55109204)).rejects.toThrow(
         /must run inside runKatanaStep/,
       );
@@ -744,14 +791,22 @@ describe("Section I & static architecture guards (QA-I-01/06/08, QA-15.4-08/09, 
     ]) {
       for (const file of walkFiles(dir)) {
         const code = stripComments(readFileSync(file, "utf8"));
-        expect(code, path.relative(ROOT, file)).not.toContain("is_linked_to_sales_order");
-        expect(code, path.relative(ROOT, file)).not.toContain("listManufacturingOrdersForSalesOrder");
+        expect(code, path.relative(ROOT, file)).not.toContain(
+          "is_linked_to_sales_order",
+        );
+        expect(code, path.relative(ROOT, file)).not.toContain(
+          "listManufacturingOrdersForSalesOrder",
+        );
       }
     }
   });
 
   it("QA-R13-01 & QA-S8-01: all 10 Phase 15 function IDs resolve via resolveDlqContext to existing app routes", () => {
-    const cases: Array<{ id: string; data: Record<string, unknown>; expectedRouteDir: string }> = [
+    const cases: Array<{
+      id: string;
+      data: Record<string, unknown>;
+      expectedRouteDir: string;
+    }> = [
       {
         id: "sync-katana-po-received",
         data: { purchaseOrderId: 55109204, orderNo: "PO-2026-0418" },
@@ -810,7 +865,10 @@ describe("Section I & static architecture guards (QA-I-01/06/08, QA-15.4-08/09, 
         expect(ctx.resolutionPath, fnId).toBeDefined();
         expect(ctx.source, fnId).toBeDefined();
         const dirFull = path.join(ROOT, item.expectedRouteDir);
-        expect(existsSync(dirFull) && statSync(dirFull).isDirectory(), item.expectedRouteDir).toBe(true);
+        expect(
+          existsSync(dirFull) && statSync(dirFull).isDirectory(),
+          item.expectedRouteDir,
+        ).toBe(true);
       }
     }
   });
@@ -827,7 +885,9 @@ describe("Section I & static architecture guards (QA-I-01/06/08, QA-15.4-08/09, 
     expect(cliCode).not.toContain(".insert(");
     expect(cliCode).not.toContain(".update(");
     expect(cliCode).not.toContain(".delete(");
-    expect(cliCode).not.toMatch(/\b(?:INSERT\s+INTO|UPDATE\s+\w+\s+SET|DELETE\s+FROM)\b/i);
+    expect(cliCode).not.toMatch(
+      /\b(?:INSERT\s+INTO|UPDATE\s+\w+\s+SET|DELETE\s+FROM)\b/i,
+    );
 
     for (const file of walkFiles(path.join(ROOT, "src"))) {
       const normalized = file.replace(/\\/g, "/");
@@ -958,7 +1018,11 @@ describe("Katana order-status & GHL stage push resilience (QA-15.4-02..07, QA-R2
     let remoteStageId = "stg_in_prod";
     const getGhl = vi.fn(async (p: string): Promise<GhlResult> => {
       if (p.startsWith("/opportunities/pipelines")) {
-        return { ok: true, body: VALID_PIPELINES_PAYLOAD, locationId: "loc_ccpatio_1" };
+        return {
+          ok: true,
+          body: VALID_PIPELINES_PAYLOAD,
+          locationId: "loc_ccpatio_1",
+        };
       }
       return {
         ok: true,
@@ -974,17 +1038,23 @@ describe("Katana order-status & GHL stage push resilience (QA-15.4-02..07, QA-R2
         },
       };
     });
-    const putGhl = vi.fn(async (_p: string, body: unknown): Promise<GhlResult> => {
-      remoteStageId = (body as { pipelineStageId: string }).pipelineStageId;
-      return { ok: true, body: { ok: true }, locationId: "loc_ccpatio_1" };
-    });
+    const putGhl = vi.fn(
+      async (_p: string, body: unknown): Promise<GhlResult> => {
+        remoteStageId = (body as { pipelineStageId: string }).pipelineStageId;
+        return { ok: true, body: { ok: true }, locationId: "loc_ccpatio_1" };
+      },
+    );
 
     const firstStep = makePushGhlStep();
     const res1 = await runPushGhlFactoryStage(
       { event: { data: { opportunityId: oppId } }, step: firstStep.step },
       { getDb: () => db, ghl: { getGhl, putGhl }, env: VALID_GHL_ENV },
     );
-    expect(res1).toMatchObject({ ok: true, moved: true, stage: "build_complete" });
+    expect(res1).toMatchObject({
+      ok: true,
+      moved: true,
+      stage: "build_complete",
+    });
     expect(putGhl).toHaveBeenCalledTimes(1);
     expect(putGhl.mock.calls[0]?.[1]).toEqual({
       pipelineId: "pipe_factory_1",
@@ -1002,11 +1072,17 @@ describe("Katana order-status & GHL stage push resilience (QA-15.4-02..07, QA-R2
       { event: { data: { opportunityId: oppId } }, step: secondStep.step },
       { getDb: () => db, ghl: { getGhl, putGhl }, env: VALID_GHL_ENV },
     );
-    expect(res2).toEqual({ ok: true, skipped: "already_pushed", stage: "build_complete" });
+    expect(res2).toEqual({
+      ok: true,
+      skipped: "already_pushed",
+      stage: "build_complete",
+    });
     expect(putGhl).not.toHaveBeenCalled();
 
     // Direct moveOpportunityStage matrix: already_at_or_past, foreign_stage, lost, wrong_location.
-    const makeStaticDeps = (oppOverrides: Record<string, unknown>): MoveOpportunityStageDeps => ({
+    const makeStaticDeps = (
+      oppOverrides: Record<string, unknown>,
+    ): MoveOpportunityStageDeps => ({
       getGhl: vi.fn(async (): Promise<GhlResult> => ({
         ok: true,
         locationId: "loc_ccpatio_1",
@@ -1021,40 +1097,70 @@ describe("Katana order-status & GHL stage push resilience (QA-15.4-02..07, QA-R2
           },
         },
       })),
-      putGhl: vi.fn(async (): Promise<GhlResult> => ({ ok: true, body: {}, locationId: "loc_ccpatio_1" })),
+      putGhl: vi.fn(async (): Promise<GhlResult> => ({
+        ok: true,
+        body: {},
+        locationId: "loc_ccpatio_1",
+      })),
     });
 
-    const atDeliveredDeps = makeStaticDeps({ pipelineStageId: "stg_delivered" });
+    const atDeliveredDeps = makeStaticDeps({
+      pipelineStageId: "stg_delivered",
+    });
     expect(
       await moveOpportunityStage(
-        { opportunityId: "opp_matrix", targetStage: "build_complete", env: VALID_GHL_ENV },
+        {
+          opportunityId: "opp_matrix",
+          targetStage: "build_complete",
+          env: VALID_GHL_ENV,
+        },
         atDeliveredDeps,
       ),
     ).toEqual({ moved: false, reason: "already_at_or_past" });
     expect(atDeliveredDeps.putGhl).not.toHaveBeenCalled();
 
-    const foreignStageDeps = makeStaticDeps({ pipelineStageId: "stg_sales_discovery_99" });
+    const foreignStageDeps = makeStaticDeps({
+      pipelineStageId: "stg_sales_discovery_99",
+    });
     expect(
       await moveOpportunityStage(
-        { opportunityId: "opp_matrix", targetStage: "in_production", env: VALID_GHL_ENV },
+        {
+          opportunityId: "opp_matrix",
+          targetStage: "in_production",
+          env: VALID_GHL_ENV,
+        },
         foreignStageDeps,
       ),
     ).toEqual({ moved: false, reason: "foreign_stage" });
     expect(foreignStageDeps.putGhl).not.toHaveBeenCalled();
 
-    const lostDeps = makeStaticDeps({ status: "lost", pipelineStageId: "stg_in_prod" });
+    const lostDeps = makeStaticDeps({
+      status: "lost",
+      pipelineStageId: "stg_in_prod",
+    });
     expect(
       await moveOpportunityStage(
-        { opportunityId: "opp_matrix", targetStage: "build_complete", env: VALID_GHL_ENV },
+        {
+          opportunityId: "opp_matrix",
+          targetStage: "build_complete",
+          env: VALID_GHL_ENV,
+        },
         lostDeps,
       ),
     ).toEqual({ moved: false, reason: "foreign_status" });
     expect(lostDeps.putGhl).not.toHaveBeenCalled();
 
-    const wrongLocDeps = makeStaticDeps({ locationId: "loc_other_tenant", pipelineStageId: "stg_in_prod" });
+    const wrongLocDeps = makeStaticDeps({
+      locationId: "loc_other_tenant",
+      pipelineStageId: "stg_in_prod",
+    });
     expect(
       await moveOpportunityStage(
-        { opportunityId: "opp_matrix", targetStage: "build_complete", env: VALID_GHL_ENV },
+        {
+          opportunityId: "opp_matrix",
+          targetStage: "build_complete",
+          env: VALID_GHL_ENV,
+        },
         wrongLocDeps,
       ),
     ).toEqual({ moved: false, reason: "wrong_location" });
@@ -1071,7 +1177,10 @@ describe("Katana order-status & GHL stage push resilience (QA-15.4-02..07, QA-R2
 
     await expect(
       runPushGhlFactoryStage(
-        { event: { data: { opportunityId: oppErr } }, step: makePushGhlStep().step },
+        {
+          event: { data: { opportunityId: oppErr } },
+          step: makePushGhlStep().step,
+        },
         {
           getDb: () => db,
           env: VALID_GHL_ENV,
@@ -1088,14 +1197,21 @@ describe("Katana order-status & GHL stage push resilience (QA-15.4-02..07, QA-R2
 
     await expect(
       runPushGhlFactoryStage(
-        { event: { data: { opportunityId: oppErr } }, step: makePushGhlStep().step },
+        {
+          event: { data: { opportunityId: oppErr } },
+          step: makePushGhlStep().step,
+        },
         {
           getDb: () => db,
           env: VALID_GHL_ENV,
           ghl: {
             getGhl: async (p) =>
               p.startsWith("/opportunities/pipelines")
-                ? { ok: true, body: VALID_PIPELINES_PAYLOAD, locationId: "loc_ccpatio_1" }
+                ? {
+                    ok: true,
+                    body: VALID_PIPELINES_PAYLOAD,
+                    locationId: "loc_ccpatio_1",
+                  }
                 : {
                     ok: true,
                     locationId: "loc_ccpatio_1",
@@ -1120,14 +1236,21 @@ describe("Katana order-status & GHL stage push resilience (QA-15.4-02..07, QA-R2
 
     await expect(
       runPushGhlFactoryStage(
-        { event: { data: { opportunityId: oppErr } }, step: makePushGhlStep().step },
+        {
+          event: { data: { opportunityId: oppErr } },
+          step: makePushGhlStep().step,
+        },
         {
           getDb: () => db,
           env: VALID_GHL_ENV,
           ghl: {
             getGhl: async (p) =>
               p.startsWith("/opportunities/pipelines")
-                ? { ok: true, body: VALID_PIPELINES_PAYLOAD, locationId: "loc_ccpatio_1" }
+                ? {
+                    ok: true,
+                    body: VALID_PIPELINES_PAYLOAD,
+                    locationId: "loc_ccpatio_1",
+                  }
                 : {
                     ok: true,
                     locationId: "loc_ccpatio_1",
@@ -1161,11 +1284,16 @@ describe("Katana order-status & GHL stage push resilience (QA-15.4-02..07, QA-R2
       "GHL-",
     ];
 
-    expect(parseOrderNoLane("WOO-10455")).toEqual({ lane: "woo", externalId: "10455" });
+    expect(parseOrderNoLane("WOO-10455")).toEqual({
+      lane: "woo",
+      externalId: "10455",
+    });
     expect(laneForOrderNo("WOO-9")).toBe("woo");
     expect(laneForOrderNo("WOO-")).toBe("unknown");
     for (const candidate of orderNos) {
-      expect(["ghl_factory", "path_a"]).not.toContain(laneForOrderNo(candidate));
+      expect(["ghl_factory", "path_a"]).not.toContain(
+        laneForOrderNo(candidate),
+      );
     }
     expect(opportunityIdFromOrderNo("HOLD-123")).toBeNull();
     expect(opportunityIdFromOrderNo("MIG-HOLD-FABRIC-20260811")).toBeNull();
@@ -1218,11 +1346,17 @@ describe("Katana order-status & GHL stage push resilience (QA-15.4-02..07, QA-R2
           status: "NOT_SHIPPED",
           productionStatus: "IN_PROGRESS",
         }),
-        listMosForSalesOrder: async () => [{ id: 501, salesOrderId: 333, status: "DONE" }],
+        listMosForSalesOrder: async () => [
+          { id: 501, salesOrderId: 333, status: "DONE" },
+        ],
         nowIso: () => "2026-04-12T16:10:00.000Z",
       },
     );
-    expect(okRes).toMatchObject({ ok: true, stage: "build_complete", opportunityId: "opp1" });
+    expect(okRes).toMatchObject({
+      ok: true,
+      stage: "build_complete",
+      opportunityId: "opp1",
+    });
 
     // Conflicting katana_sales_order_id = 111 vs incoming SO 222 -> NonRetriableError, zero writes/sends.
     await db.insert(order_intake).values({
@@ -1271,7 +1405,10 @@ describe("Katana order-status & GHL stage push resilience (QA-15.4-02..07, QA-R2
 
     // 1. NULL -> in_production at T2.
     await runSyncKatanaOrderStatus(
-      { event: { data: { salesOrderId: 7001 } }, step: makeOrderStatusStep().step },
+      {
+        event: { data: { salesOrderId: 7001 } },
+        step: makeOrderStatusStep().step,
+      },
       {
         getDb: () => db,
         fetchSalesOrder: async () => ({
@@ -1280,14 +1417,19 @@ describe("Katana order-status & GHL stage push resilience (QA-15.4-02..07, QA-R2
           status: "NOT_SHIPPED",
           productionStatus: "IN_PROGRESS",
         }),
-        listMosForSalesOrder: async () => [{ id: 801, salesOrderId: 7001, status: "IN_PROGRESS" }],
+        listMosForSalesOrder: async () => [
+          { id: 801, salesOrderId: 7001, status: "IN_PROGRESS" },
+        ],
         nowIso: () => "2026-04-12T12:00:00.000Z",
       },
     );
 
     // 2. Stale observedAt (T1 < T2) updates 0 rows -> stale_snapshot.
     const staleRes = await runSyncKatanaOrderStatus(
-      { event: { data: { salesOrderId: 7001 } }, step: makeOrderStatusStep().step },
+      {
+        event: { data: { salesOrderId: 7001 } },
+        step: makeOrderStatusStep().step,
+      },
       {
         getDb: () => db,
         fetchSalesOrder: async () => ({
@@ -1296,7 +1438,9 @@ describe("Katana order-status & GHL stage push resilience (QA-15.4-02..07, QA-R2
           status: "DELIVERED",
           productionStatus: "DONE",
         }),
-        listMosForSalesOrder: async () => [{ id: 801, salesOrderId: 7001, status: "DONE" }],
+        listMosForSalesOrder: async () => [
+          { id: 801, salesOrderId: 7001, status: "DONE" },
+        ],
         nowIso: () => "2026-04-12T11:59:00.000Z",
       },
     );
@@ -1304,7 +1448,10 @@ describe("Katana order-status & GHL stage push resilience (QA-15.4-02..07, QA-R2
 
     // 3. Advance to build_complete (T3), then test derived NULL (T4) keeps build_complete via COALESCE.
     await runSyncKatanaOrderStatus(
-      { event: { data: { salesOrderId: 7001 } }, step: makeOrderStatusStep().step },
+      {
+        event: { data: { salesOrderId: 7001 } },
+        step: makeOrderStatusStep().step,
+      },
       {
         getDb: () => db,
         fetchSalesOrder: async () => ({
@@ -1313,7 +1460,9 @@ describe("Katana order-status & GHL stage push resilience (QA-15.4-02..07, QA-R2
           status: "NOT_SHIPPED",
           productionStatus: "IN_PROGRESS",
         }),
-        listMosForSalesOrder: async () => [{ id: 801, salesOrderId: 7001, status: "DONE" }],
+        listMosForSalesOrder: async () => [
+          { id: 801, salesOrderId: 7001, status: "DONE" },
+        ],
         nowIso: () => "2026-04-12T12:05:00.000Z",
       },
     );
@@ -1324,7 +1473,10 @@ describe("Katana order-status & GHL stage push resilience (QA-15.4-02..07, QA-R2
     });
 
     await runSyncKatanaOrderStatus(
-      { event: { data: { salesOrderId: 7001 } }, step: makeOrderStatusStep().step },
+      {
+        event: { data: { salesOrderId: 7001 } },
+        step: makeOrderStatusStep().step,
+      },
       {
         getDb: () => db,
         fetchSalesOrder: async () => ({
@@ -1333,7 +1485,9 @@ describe("Katana order-status & GHL stage push resilience (QA-15.4-02..07, QA-R2
           status: "NOT_SHIPPED",
           productionStatus: "NOT_STARTED",
         }),
-        listMosForSalesOrder: async () => [{ id: 801, salesOrderId: 7001, status: "NOT_STARTED" }],
+        listMosForSalesOrder: async () => [
+          { id: 801, salesOrderId: 7001, status: "NOT_STARTED" },
+        ],
         nowIso: () => "2026-04-12T12:06:00.000Z",
       },
     );
@@ -1343,11 +1497,16 @@ describe("Katana order-status & GHL stage push resilience (QA-15.4-02..07, QA-R2
       .from(order_intake)
       .where(eq(order_intake.ghl_opportunity_id, oppId));
     expect(afterNullDerived?.factory_stage).toBe("build_complete");
-    expect(warnLogs.some((l) => l.includes("katana-status-regression"))).toBe(true);
+    expect(warnLogs.some((l) => l.includes("katana-status-regression"))).toBe(
+      true,
+    );
 
     // 4. Advance to delivered (T5), then newer in_production (T6) keeps delivered and logs regression.
     await runSyncKatanaOrderStatus(
-      { event: { data: { salesOrderId: 7001 } }, step: makeOrderStatusStep().step },
+      {
+        event: { data: { salesOrderId: 7001 } },
+        step: makeOrderStatusStep().step,
+      },
       {
         getDb: () => db,
         fetchSalesOrder: async () => ({
@@ -1356,14 +1515,19 @@ describe("Katana order-status & GHL stage push resilience (QA-15.4-02..07, QA-R2
           status: "DELIVERED",
           productionStatus: "DONE",
         }),
-        listMosForSalesOrder: async () => [{ id: 801, salesOrderId: 7001, status: "DONE" }],
+        listMosForSalesOrder: async () => [
+          { id: 801, salesOrderId: 7001, status: "DONE" },
+        ],
         nowIso: () => "2026-04-12T12:10:00.000Z",
       },
     );
     warnLogs.length = 0;
 
     await runSyncKatanaOrderStatus(
-      { event: { data: { salesOrderId: 7001 } }, step: makeOrderStatusStep().step },
+      {
+        event: { data: { salesOrderId: 7001 } },
+        step: makeOrderStatusStep().step,
+      },
       {
         getDb: () => db,
         fetchSalesOrder: async () => ({
@@ -1372,7 +1536,9 @@ describe("Katana order-status & GHL stage push resilience (QA-15.4-02..07, QA-R2
           status: "NOT_SHIPPED",
           productionStatus: "IN_PROGRESS",
         }),
-        listMosForSalesOrder: async () => [{ id: 801, salesOrderId: 7001, status: "IN_PROGRESS" }],
+        listMosForSalesOrder: async () => [
+          { id: 801, salesOrderId: 7001, status: "IN_PROGRESS" },
+        ],
         nowIso: () => "2026-04-12T12:11:00.000Z",
       },
     );
@@ -1381,7 +1547,9 @@ describe("Katana order-status & GHL stage push resilience (QA-15.4-02..07, QA-R2
       .from(order_intake)
       .where(eq(order_intake.ghl_opportunity_id, oppId));
     expect(afterDelivered?.factory_stage).toBe("delivered");
-    expect(warnLogs.some((l) => l.includes("katana-status-regression"))).toBe(true);
+    expect(warnLogs.some((l) => l.includes("katana-status-regression"))).toBe(
+      true,
+    );
 
     // 5. MO-first sequence (QA-S1-01): manufacturing_order.done followed by sales_order.updated
     // with all expected MOs DONE yields build_complete, 0 regression logs, and push_requested.
@@ -1413,7 +1581,9 @@ describe("Katana order-status & GHL stage push resilience (QA-15.4-02..07, QA-R2
           status: "NOT_SHIPPED",
           productionStatus: "IN_PROGRESS",
         }),
-        listMosForSalesOrder: async () => [{ id: 901, salesOrderId: 7002, status: "DONE" }],
+        listMosForSalesOrder: async () => [
+          { id: 901, salesOrderId: 7002, status: "DONE" },
+        ],
         nowIso: () => "2026-04-12T13:00:00.000Z",
       },
     );
@@ -1434,14 +1604,18 @@ describe("Katana order-status & GHL stage push resilience (QA-15.4-02..07, QA-R2
           status: "NOT_SHIPPED",
           productionStatus: "DONE",
         }),
-        listMosForSalesOrder: async () => [{ id: 901, salesOrderId: 7002, status: "DONE" }],
+        listMosForSalesOrder: async () => [
+          { id: 901, salesOrderId: 7002, status: "DONE" },
+        ],
         nowIso: () => "2026-04-12T13:00:05.000Z",
       },
     );
 
     expect(syncStepA.sentEvents).toHaveLength(1);
     expect(syncStepB.sentEvents).toHaveLength(0);
-    expect(warnLogs.some((l) => l.includes("katana-status-regression"))).toBe(false);
+    expect(warnLogs.some((l) => l.includes("katana-status-regression"))).toBe(
+      false,
+    );
   });
 
   it("QA-R9-04 & QA-S1-04: runKatanaMoDone makes zero fetch calls across hit, sleep-and-recheck hit, and sleep-and-miss", async () => {
@@ -1493,20 +1667,30 @@ describe("Katana order-status & GHL stage push resilience (QA-15.4-02..07, QA-R2
         .where(eq(order_intake.id, pendingIntake!.id));
     });
     const waitHitRes = await runKatanaMoDone(
-      { event: { data: { manufacturingOrderId: 4402 } }, step: waitHitStep.step },
+      {
+        event: { data: { manufacturingOrderId: 4402 } },
+        step: waitHitStep.step,
+      },
       { getDb: () => db },
     );
-    expect(waitHitStep.sleeps).toEqual([{ id: "await-hub-persist", duration: "2m" }]);
+    expect(waitHitStep.sleeps).toEqual([
+      { id: "await-hub-persist", duration: "2m" },
+    ]);
     expect(waitHitRes).toEqual({ ok: true, salesOrderId: 95002 });
     expect(waitHitStep.sentEvents).toHaveLength(1);
 
     // Case 3: Unknown MO -> sleeps once and returns mo_not_in_hub with zero sends.
     const missStep = makeMoDoneStep();
     const missRes = await runKatanaMoDone(
-      { event: { data: { manufacturingOrderId: 999999 } }, step: missStep.step },
+      {
+        event: { data: { manufacturingOrderId: 999999 } },
+        step: missStep.step,
+      },
       { getDb: () => db },
     );
-    expect(missStep.sleeps).toEqual([{ id: "await-hub-persist", duration: "2m" }]);
+    expect(missStep.sleeps).toEqual([
+      { id: "await-hub-persist", duration: "2m" },
+    ]);
     expect(missRes).toEqual({ ok: true, skipped: "mo_not_in_hub" });
     expect(missStep.sentEvents).toHaveLength(0);
 
@@ -1544,7 +1728,11 @@ describe("Katana order-status & GHL stage push resilience (QA-15.4-02..07, QA-R2
     }));
     const getGhl = vi.fn(async (p: string): Promise<GhlResult> =>
       p.startsWith("/opportunities/pipelines")
-        ? { ok: true, body: VALID_PIPELINES_PAYLOAD, locationId: "loc_ccpatio_1" }
+        ? {
+            ok: true,
+            body: VALID_PIPELINES_PAYLOAD,
+            locationId: "loc_ccpatio_1",
+          }
         : {
             ok: true,
             locationId: "loc_ccpatio_1",
@@ -1562,10 +1750,17 @@ describe("Katana order-status & GHL stage push resilience (QA-15.4-02..07, QA-R2
 
     // 1. Live Path A row with NULL factory_stage blocks GHL push (awaiting_all_lanes).
     const blockedRes = await runPushGhlFactoryStage(
-      { event: { data: { opportunityId: oppId } }, step: makePushGhlStep().step },
+      {
+        event: { data: { opportunityId: oppId } },
+        step: makePushGhlStep().step,
+      },
       { getDb: () => db, ghl: { getGhl, putGhl }, env: VALID_GHL_ENV },
     );
-    expect(blockedRes).toEqual({ ok: true, skipped: "awaiting_all_lanes", stage: null });
+    expect(blockedRes).toEqual({
+      ok: true,
+      skipped: "awaiting_all_lanes",
+      stage: null,
+    });
     expect(putGhl).not.toHaveBeenCalled();
 
     // 2. Path A advances to in_production -> min(delivered, in_production) pushes in_production + emits PATH_A_GHL_SYNC_REQUESTED_EVENT.
@@ -1579,14 +1774,20 @@ describe("Katana order-status & GHL stage push resilience (QA-15.4-02..07, QA-R2
       { event: { data: { opportunityId: oppId } }, step: minPushStep.step },
       { getDb: () => db, ghl: { getGhl, putGhl }, env: VALID_GHL_ENV },
     );
-    expect(minRes).toMatchObject({ ok: true, moved: true, stage: "in_production" });
+    expect(minRes).toMatchObject({
+      ok: true,
+      moved: true,
+      stage: "in_production",
+    });
     expect(putGhl).toHaveBeenLastCalledWith(`/opportunities/${oppId}`, {
       pipelineId: "pipe_factory_1",
       pipelineStageId: "stg_in_prod",
     });
-    expect(minPushStep.sentEvents.some((e) => e.name === PATH_A_GHL_SYNC_REQUESTED_EVENT)).toBe(
-      true,
-    );
+    expect(
+      minPushStep.sentEvents.some(
+        (e) => e.name === PATH_A_GHL_SYNC_REQUESTED_EVENT,
+      ),
+    ).toBe(true);
 
     // 3. Path A saga becomes COMPENSATED -> excluded from live lanes -> pushes delivered!
     await db
@@ -1599,10 +1800,17 @@ describe("Katana order-status & GHL stage push resilience (QA-15.4-02..07, QA-R2
       .where(eq(saga_runs.correlation_key, oppId));
 
     const compRes = await runPushGhlFactoryStage(
-      { event: { data: { opportunityId: oppId } }, step: makePushGhlStep().step },
+      {
+        event: { data: { opportunityId: oppId } },
+        step: makePushGhlStep().step,
+      },
       { getDb: () => db, ghl: { getGhl, putGhl }, env: VALID_GHL_ENV },
     );
-    expect(compRes).toMatchObject({ ok: true, moved: true, stage: "delivered" });
+    expect(compRes).toMatchObject({
+      ok: true,
+      moved: true,
+      stage: "delivered",
+    });
     expect(putGhl).toHaveBeenLastCalledWith(`/opportunities/${oppId}`, {
       pipelineId: "pipe_factory_1",
       pipelineStageId: "stg_delivered",
@@ -1663,7 +1871,10 @@ describe("Katana order-status & GHL stage push resilience (QA-15.4-02..07, QA-R2
     const putNever = vi.fn();
     await expect(
       runPushGhlFactoryStage(
-        { event: { data: { opportunityId: oppBadCfg } }, step: makePushGhlStep().step },
+        {
+          event: { data: { opportunityId: oppBadCfg } },
+          step: makePushGhlStep().step,
+        },
         {
           getDb: () => db,
           env: VALID_GHL_ENV,
@@ -1688,7 +1899,11 @@ describe("Katana order-status & GHL stage push resilience (QA-15.4-02..07, QA-R2
 
     let getCount = 0;
     const raceResult = await moveOpportunityStage(
-      { opportunityId: "opp_race_1", targetStage: "build_complete", env: VALID_GHL_ENV },
+      {
+        opportunityId: "opp_race_1",
+        targetStage: "build_complete",
+        env: VALID_GHL_ENV,
+      },
       {
         getGhl: async () => {
           getCount += 1;
@@ -1701,12 +1916,17 @@ describe("Katana order-status & GHL stage push resilience (QA-15.4-02..07, QA-R2
                 locationId: "loc_ccpatio_1",
                 status: getCount === 1 ? "open" : "lost",
                 pipelineId: "pipe_factory_1",
-                pipelineStageId: getCount === 1 ? "stg_in_prod" : "stg_human_override",
+                pipelineStageId:
+                  getCount === 1 ? "stg_in_prod" : "stg_human_override",
               },
             },
           };
         },
-        putGhl: async () => ({ ok: true, body: {}, locationId: "loc_ccpatio_1" }),
+        putGhl: async () => ({
+          ok: true,
+          body: {},
+          locationId: "loc_ccpatio_1",
+        }),
       },
     );
 
@@ -1716,7 +1936,9 @@ describe("Katana order-status & GHL stage push resilience (QA-15.4-02..07, QA-R2
       targetStageId: "stg_build_done",
       raceDetected: true,
     });
-    expect(warnLogs.some((l) => l.includes("ghl-stage-race-detected"))).toBe(true);
+    expect(warnLogs.some((l) => l.includes("ghl-stage-race-detected"))).toBe(
+      true,
+    );
   });
 
   it("QA-R9-03 & QA-R12-01..02: deriveFactoryStage enforces expectedMoIds superset, ignores foreign sales_order_id MOs, and blocks empty expectedMoIds when SO is IN_PROGRESS", () => {
@@ -1759,7 +1981,11 @@ describe("Katana order-status & GHL stage push resilience (QA-15.4-02..07, QA-R2
       { id: 19839999, salesOrderId: 99999999, status: "NOT_STARTED" },
     ];
     expect(
-      deriveFactoryStage(fixtureSo, fixtureMosWithForeign, [19833041, 19833042]),
+      deriveFactoryStage(
+        fixtureSo,
+        fixtureMosWithForeign,
+        [19833041, 19833042],
+      ),
     ).toBe("build_complete");
     // And raw moListFixture (where 19833042 is IN_PROGRESS) stays in_production:
     expect(
@@ -1774,10 +2000,13 @@ describe("Katana order-status & GHL stage push resilience (QA-15.4-02..07, QA-R2
   it("QA-R10-02..04: 50 concurrent signed Katana webhooks succeed with p95 < 1000ms and 50 audit rows; 5x SO replay is idempotent; reconcile cron caps at 25 with deterministic hourly IDs and 0 fetches", async () => {
     const secret = "phase15_storm_secret";
     process.env.KATANA_WEBHOOK_SECRET = secret;
-    const sendSpy = vi.spyOn(inngest, "send").mockResolvedValue({ ids: ["evt_storm"] });
+    const sendSpy = vi
+      .spyOn(inngest, "send")
+      .mockResolvedValue({ ids: ["evt_storm"] });
     const fetchSpy = vi.spyOn(globalThis, "fetch");
 
-    const { POST: postKatanaWebhook } = await import("@/app/api/webhooks/katana/route");
+    const { POST: postKatanaWebhook } =
+      await import("@/app/api/webhooks/katana/route");
 
     const latenciesMs: number[] = [];
     const responses = await Promise.all(
@@ -1786,7 +2015,9 @@ describe("Katana order-status & GHL stage push resilience (QA-15.4-02..07, QA-R2
           action: "sales_order.updated",
           object: { id: 91804400 + idx },
         });
-        const sig = createHmac("sha256", secret).update(raw, "utf8").digest("hex");
+        const sig = createHmac("sha256", secret)
+          .update(raw, "utf8")
+          .digest("hex");
         const t0 = performance.now();
         const res = await postKatanaWebhook(
           new Request("http://localhost/api/webhooks/katana", {
@@ -1822,13 +2053,19 @@ describe("Katana order-status & GHL stage push resilience (QA-15.4-02..07, QA-R2
     });
 
     let remoteStage = "stg_produce_factory_1";
-    const putReplay = vi.fn(async (_p: string, b: unknown): Promise<GhlResult> => {
-      remoteStage = (b as { pipelineStageId: string }).pipelineStageId;
-      return { ok: true, body: {}, locationId: "loc_ccpatio_1" };
-    });
+    const putReplay = vi.fn(
+      async (_p: string, b: unknown): Promise<GhlResult> => {
+        remoteStage = (b as { pipelineStageId: string }).pipelineStageId;
+        return { ok: true, body: {}, locationId: "loc_ccpatio_1" };
+      },
+    );
     const getReplay = vi.fn(async (p: string): Promise<GhlResult> =>
       p.startsWith("/opportunities/pipelines")
-        ? { ok: true, body: VALID_PIPELINES_PAYLOAD, locationId: "loc_ccpatio_1" }
+        ? {
+            ok: true,
+            body: VALID_PIPELINES_PAYLOAD,
+            locationId: "loc_ccpatio_1",
+          }
         : {
             ok: true,
             locationId: "loc_ccpatio_1",
@@ -1856,14 +2093,23 @@ describe("Katana order-status & GHL stage push resilience (QA-15.4-02..07, QA-R2
             status: "NOT_SHIPPED",
             productionStatus: "IN_PROGRESS",
           }),
-          listMosForSalesOrder: async () => [{ id: 601, salesOrderId: 99001, status: "DONE" }],
+          listMosForSalesOrder: async () => [
+            { id: 601, salesOrderId: 99001, status: "DONE" },
+          ],
           nowIso: () => `2026-04-12T18:00:0${i}.000Z`,
         },
       );
       if (s.sentEvents.length > 0) {
         await runPushGhlFactoryStage(
-          { event: { data: { opportunityId: oppReplay } }, step: makePushGhlStep().step },
-          { getDb: () => db, ghl: { getGhl: getReplay, putGhl: putReplay }, env: VALID_GHL_ENV },
+          {
+            event: { data: { opportunityId: oppReplay } },
+            step: makePushGhlStep().step,
+          },
+          {
+            getDb: () => db,
+            ghl: { getGhl: getReplay, putGhl: putReplay },
+            env: VALID_GHL_ENV,
+          },
         );
       }
     }
@@ -1881,7 +2127,9 @@ describe("Katana order-status & GHL stage push resilience (QA-15.4-02..07, QA-R2
     }
 
     const fixedNow = new Date("2026-04-12T20:15:00.000Z");
-    const reconcileBatches: Array<Array<{ id: string; name: string; data: Record<string, unknown> }>> = [];
+    const reconcileBatches: Array<
+      Array<{ id: string; name: string; data: Record<string, unknown> }>
+    > = [];
     const recStep: ReconcileStepLike = {
       run: async (_id, fn) => fn(),
       sendEvent: async (_id, payload) => {
@@ -1929,9 +2177,12 @@ describe("Katana order-status & GHL stage push resilience (QA-15.4-02..07, QA-R2
       },
     };
     const raw = JSON.stringify(payload);
-    const sig = createHmac("sha256", ghlSecret).update(raw, "utf8").digest("hex");
+    const sig = createHmac("sha256", ghlSecret)
+      .update(raw, "utf8")
+      .digest("hex");
 
-    const { POST: postGhlWebhook } = await import("@/app/api/webhooks/ghl/route");
+    const { POST: postGhlWebhook } =
+      await import("@/app/api/webhooks/ghl/route");
     const res = await postGhlWebhook(
       new Request("http://localhost/api/webhooks/ghl", {
         method: "POST",
@@ -1977,26 +2228,38 @@ describe("Parked PO bill redrive, vendor refresh, manual resolution & CLI (QA-S4
     const recStep = makePoStep();
     const rec = await runSyncKatanaPoReceived(
       {
-        event: { data: { purchaseOrderId: po.katanaPoId, action: "purchase_order.partially_received" } },
+        event: {
+          data: {
+            purchaseOrderId: po.katanaPoId,
+            action: "purchase_order.partially_received",
+          },
+        },
         step: recStep.step,
       },
       { getDb: () => db, fetchPo: async () => po, env: VALID_QBO_ENV },
     );
     const billRowId = (rec as { billRowId: string }).billRowId;
 
-    // Park on config_missing in postKatanaPoBill.
+    // Park on config_missing in postKatanaPoBill (perpetual 319 requires QBO_RAW_MATERIALS_ASSET_ACCOUNT_ID).
     const parkRunId = "run_park_cfg_1";
+    const missingAssetEnv = {
+      QBO_LEDGER_MODE: "live",
+      LEDGER_COMPANY_TIMEZONE: "America/Phoenix",
+      KATANA_PO_BILL_ACCOUNTING_MODE: "perpetual_raw_materials_319",
+    };
     await expect(
       runPostKatanaPoBill(
         {
-          event: { data: { billRowId, katanaPoId: po.katanaPoId, redriveSeq: 0 } },
+          event: {
+            data: { billRowId, katanaPoId: po.katanaPoId, redriveSeq: 0 },
+          },
           step: makePoStep().step,
           runId: parkRunId,
         },
         {
           getDb: () => db,
           qbo: makeHappyQboDeps(),
-          env: { QBO_LEDGER_MODE: "live", LEDGER_COMPANY_TIMEZONE: "America/Phoenix" },
+          env: missingAssetEnv,
         },
       ),
     ).rejects.toBeInstanceOf(NonRetriableError);
@@ -2045,21 +2308,27 @@ describe("Parked PO bill redrive, vendor refresh, manual resolution & CLI (QA-S4
       },
       { getDb: () => db },
     );
-    expect(redriveWhilePending).toMatchObject({ ok: true, outcome: "skipped", reason: "not_parked" });
+    expect(redriveWhilePending).toMatchObject({
+      ok: true,
+      outcome: "skipped",
+      reason: "not_parked",
+    });
     expect(redriveStepWhilePending.sentEvents).toHaveLength(0);
 
     // Park again at r1 (still missing config) to verify stale_redrive when expectedRedriveCount = 0, then redrive r1 -> r2!
     await expect(
       runPostKatanaPoBill(
         {
-          event: { data: { billRowId, katanaPoId: po.katanaPoId, redriveSeq: 1 } },
+          event: {
+            data: { billRowId, katanaPoId: po.katanaPoId, redriveSeq: 1 },
+          },
           step: makePoStep().step,
           runId: "run_park_cfg_r1",
         },
         {
           getDb: () => db,
           qbo: makeHappyQboDeps(),
-          env: { QBO_LEDGER_MODE: "live", LEDGER_COMPANY_TIMEZONE: "America/Phoenix" },
+          env: missingAssetEnv,
         },
       ),
     ).rejects.toBeInstanceOf(NonRetriableError);
@@ -2079,7 +2348,11 @@ describe("Parked PO bill redrive, vendor refresh, manual resolution & CLI (QA-S4
       },
       { getDb: () => db },
     );
-    expect(redriveDup).toMatchObject({ ok: true, outcome: "skipped", reason: "stale_redrive" });
+    expect(redriveDup).toMatchObject({
+      ok: true,
+      outcome: "skipped",
+      reason: "stale_redrive",
+    });
     expect(redriveStepDup.sentEvents).toHaveLength(0);
 
     const redriveStep2 = makePoStep();
@@ -2102,13 +2375,19 @@ describe("Parked PO bill redrive, vendor refresh, manual resolution & CLI (QA-S4
     // Execute reopened postKatanaPoBill with fixed config -> posted!
     const postRes = await runPostKatanaPoBill(
       {
-        event: { data: { billRowId, katanaPoId: po.katanaPoId, redriveSeq: 2 } },
+        event: {
+          data: { billRowId, katanaPoId: po.katanaPoId, redriveSeq: 2 },
+        },
         step: makePoStep().step,
         runId: "run_post_r2",
       },
       { getDb: () => db, qbo: makeHappyQboDeps(), env: VALID_QBO_ENV },
     );
-    expect(postRes).toMatchObject({ ok: true, posted: true, qboBillId: "qbo_bill_9001" });
+    expect(postRes).toMatchObject({
+      ok: true,
+      posted: true,
+      qboBillId: "qbo_bill_9001",
+    });
 
     const [billAfter] = await db
       .select()
@@ -2136,24 +2415,42 @@ describe("Parked PO bill redrive, vendor refresh, manual resolution & CLI (QA-S4
   });
 
   it("QA-S4-03 & QA-S4-04: vendor park redrive stays parked when QBO_ID is still missing, then preserves frozen lines/fingerprint/delta byte-identically when supplier QBO_ID is fixed", async () => {
-    const supplierNoQbo = { ...structuredClone(supplierFixture), comment: "Preferred trade vendor" };
-    const poMissingVendor = makeHydratedPoFromFixtures({ rawSupplier: supplierNoQbo });
+    const supplierNoQbo = {
+      ...structuredClone(supplierFixture),
+      comment: "Preferred trade vendor",
+    };
+    const poMissingVendor = makeHydratedPoFromFixtures({
+      rawSupplier: supplierNoQbo,
+    });
 
     const rec = await runSyncKatanaPoReceived(
       {
         event: {
-          data: { purchaseOrderId: poMissingVendor.katanaPoId, action: "purchase_order.partially_received" },
+          data: {
+            purchaseOrderId: poMissingVendor.katanaPoId,
+            action: "purchase_order.partially_received",
+          },
         },
         step: makePoStep().step,
       },
-      { getDb: () => db, fetchPo: async () => poMissingVendor, env: VALID_QBO_ENV },
+      {
+        getDb: () => db,
+        fetchPo: async () => poMissingVendor,
+        env: VALID_QBO_ENV,
+      },
     );
     const billRowId = (rec as { billRowId: string }).billRowId;
 
     await expect(
       runPostKatanaPoBill(
         {
-          event: { data: { billRowId, katanaPoId: poMissingVendor.katanaPoId, redriveSeq: 0 } },
+          event: {
+            data: {
+              billRowId,
+              katanaPoId: poMissingVendor.katanaPoId,
+              redriveSeq: 0,
+            },
+          },
           step: makePoStep().step,
           runId: "run_park_vendor_1",
         },
@@ -2245,7 +2542,13 @@ describe("Parked PO bill redrive, vendor refresh, manual resolution & CLI (QA-S4
     const qboDeps = makeHappyQboDeps();
     await runPostKatanaPoBill(
       {
-        event: { data: { billRowId, katanaPoId: poMissingVendor.katanaPoId, redriveSeq: 1 } },
+        event: {
+          data: {
+            billRowId,
+            katanaPoId: poMissingVendor.katanaPoId,
+            redriveSeq: 1,
+          },
+        },
         step: makePoStep().step,
         runId: "run_post_after_vendor_refresh",
       },
@@ -2258,8 +2561,12 @@ describe("Parked PO bill redrive, vendor refresh, manual resolution & CLI (QA-S4
       .where(eq(katana_po_bills.id, billRowId));
     expect(afterPost?.status).toBe("posted");
     expect(afterPost?.qbo_vendor_id).toBe("145");
-    expect(JSON.stringify(afterPost?.lines)).toBe(JSON.stringify(frozenBefore?.lines));
-    expect(afterPost?.receipt_fingerprint).toBe(frozenBefore?.receipt_fingerprint);
+    expect(JSON.stringify(afterPost?.lines)).toBe(
+      JSON.stringify(frozenBefore?.lines),
+    );
+    expect(afterPost?.receipt_fingerprint).toBe(
+      frozenBefore?.receipt_fingerprint,
+    );
     expect(afterPost?.delta_total_cents).toBe(frozenBefore?.delta_total_cents);
   });
 
@@ -2270,7 +2577,12 @@ describe("Parked PO bill redrive, vendor refresh, manual resolution & CLI (QA-S4
     await expect(
       runSyncKatanaPoReceived(
         {
-          event: { data: { purchaseOrderId: eurPo.katanaPoId, action: "purchase_order.received" } },
+          event: {
+            data: {
+              purchaseOrderId: eurPo.katanaPoId,
+              action: "purchase_order.received",
+            },
+          },
           step: makePoStep().step,
           runId: "run_eur_park",
         },
@@ -2399,17 +2711,26 @@ describe("Parked PO bill redrive, vendor refresh, manual resolution & CLI (QA-S4
       .returning();
 
     // 1. list & list --vendor-gaps & status --id
-    const listRes = await runPoBillsCli(["list", "--json"], { getDb: () => db });
+    const listRes = await runPoBillsCli(["list", "--json"], {
+      getDb: () => db,
+    });
     expect(listRes.exitCode).toBe(0);
     expect(JSON.parse(listRes.output[0]!).parked).toHaveLength(3);
 
-    const gapsRes = await runPoBillsCli(["list", "--vendor-gaps", "--json"], { getDb: () => db });
-    expect(gapsRes.exitCode).toBe(0);
-    expect(JSON.parse(gapsRes.output[0]!).vendorGaps.length).toBeGreaterThanOrEqual(1);
-
-    const statusRes = await runPoBillsCli(["status", "--id", cfgRow!.id, "--json"], {
+    const gapsRes = await runPoBillsCli(["list", "--vendor-gaps", "--json"], {
       getDb: () => db,
     });
+    expect(gapsRes.exitCode).toBe(0);
+    expect(
+      JSON.parse(gapsRes.output[0]!).vendorGaps.length,
+    ).toBeGreaterThanOrEqual(1);
+
+    const statusRes = await runPoBillsCli(
+      ["status", "--id", cfgRow!.id, "--json"],
+      {
+        getDb: () => db,
+      },
+    );
     expect(statusRes.exitCode).toBe(0);
 
     // 2. Dry-run (without --execute): sends 0 events, exits 0.
@@ -2424,18 +2745,28 @@ describe("Parked PO bill redrive, vendor refresh, manual resolution & CLI (QA-S4
     expect(dryRunEvents).toHaveLength(0);
 
     // 3. --execute without --operator: exits 1, sends 0 events.
-    const noOpRes = await runPoBillsCli(["retry", "--id", cfgRow!.id, "--execute"], {
-      getDb: () => db,
-      sendEvent: async (evt) => {
-        dryRunEvents.push(evt);
+    const noOpRes = await runPoBillsCli(
+      ["retry", "--id", cfgRow!.id, "--execute"],
+      {
+        getDb: () => db,
+        sendEvent: async (evt) => {
+          dryRunEvents.push(evt);
+        },
       },
-    });
+    );
     expect(noOpRes.exitCode).toBe(1);
     expect(dryRunEvents).toHaveLength(0);
 
     // 4. Ineligible row (negative_receipt on retry, or price_drift without --approve-price-drift): exits 2, sends 0 events.
     const negRetryRes = await runPoBillsCli(
-      ["retry", "--id", negRow!.id, "--operator", "ops@ccpatio.com", "--execute"],
+      [
+        "retry",
+        "--id",
+        negRow!.id,
+        "--operator",
+        "ops@ccpatio.com",
+        "--execute",
+      ],
       {
         getDb: () => db,
         sendEvent: async (evt) => {
@@ -2447,7 +2778,14 @@ describe("Parked PO bill redrive, vendor refresh, manual resolution & CLI (QA-S4
     expect(dryRunEvents).toHaveLength(0);
 
     const driftNoFlagRes = await runPoBillsCli(
-      ["retry", "--id", driftRow!.id, "--operator", "ops@ccpatio.com", "--execute"],
+      [
+        "retry",
+        "--id",
+        driftRow!.id,
+        "--operator",
+        "ops@ccpatio.com",
+        "--execute",
+      ],
       {
         getDb: () => db,
         sendEvent: async (evt) => {
@@ -2461,7 +2799,14 @@ describe("Parked PO bill redrive, vendor refresh, manual resolution & CLI (QA-S4
     // 5. Valid --execute emits KATANA_PO_BILL_REDRIVE_EVENT and KATANA_PO_BILL_RESOLVE_EVENT.
     const liveEvents: OutboundPoBillDomainEvent[] = [];
     const execRetry = await runPoBillsCli(
-      ["retry", "--id", cfgRow!.id, "--operator", "ops@ccpatio.com", "--execute"],
+      [
+        "retry",
+        "--id",
+        cfgRow!.id,
+        "--operator",
+        "ops@ccpatio.com",
+        "--execute",
+      ],
       {
         getDb: () => db,
         sendEvent: async (evt) => {
