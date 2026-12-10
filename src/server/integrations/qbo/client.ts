@@ -3,7 +3,10 @@ import { getDb } from "@/server/db/client";
 import { qbo_auth_tokens } from "@/server/db/schema";
 import { canPostToQbo } from "@/server/pipeline/ledger-mode";
 import { QBO_REQUEST_ID_MAX_LENGTH } from "@/server/sre/idempotency";
-import { getSanitizedQboConfig, stripEnvQuotes } from "@/server/integrations/qbo/oauth";
+import {
+  getSanitizedQboConfig,
+  stripEnvQuotes,
+} from "@/server/integrations/qbo/oauth";
 import {
   buildQboCustomerIdentityHints,
   classifyQboCustomerFault,
@@ -59,7 +62,9 @@ export function getQboBaseUrl(): string {
  * production -> true
  * sandbox -> false
  */
-export function getQboTokenId(env: QboEnvironment = getQboEnvironment()): boolean {
+export function getQboTokenId(
+  env: QboEnvironment = getQboEnvironment(),
+): boolean {
   return env === "production";
 }
 
@@ -101,7 +106,9 @@ async function getActiveRealmId(): Promise<string> {
 
   const cleanRealm = stripEnvQuotes(tokenRow?.realm_id ?? undefined);
   if (!cleanRealm) {
-    throw new Error(`Missing QBO Realm ID for environment "${qboEnv}" in database`);
+    throw new Error(
+      `Missing QBO Realm ID for environment "${qboEnv}" in database`,
+    );
   }
 
   return cleanRealm;
@@ -118,7 +125,9 @@ export async function pushToQBO(
     );
   }
 
-  const clearingAccountId = stripEnvQuotes(process.env.QBO_GATEWAY_CLEARING_ACCOUNT_ID);
+  const clearingAccountId = stripEnvQuotes(
+    process.env.QBO_GATEWAY_CLEARING_ACCOUNT_ID,
+  );
   if (!/^\d+$/.test(clearingAccountId)) {
     throw new QboConfigError(
       "QBO_GATEWAY_CLEARING_ACCOUNT_ID must be configured to a numeric QuickBooks Account Id.",
@@ -205,8 +214,11 @@ export async function fetchQboChartOfAccounts(): Promise<QboAccountSummary[]> {
       id: a.Id!.trim(),
       name: typeof a.Name === "string" ? a.Name.trim() : "",
       fullyQualifiedName:
-        typeof a.FullyQualifiedName === "string" ? a.FullyQualifiedName.trim() : null,
-      accountType: typeof a.AccountType === "string" ? a.AccountType.trim() : null,
+        typeof a.FullyQualifiedName === "string"
+          ? a.FullyQualifiedName.trim()
+          : null,
+      accountType:
+        typeof a.AccountType === "string" ? a.AccountType.trim() : null,
       accountSubType:
         typeof a.AccountSubType === "string" ? a.AccountSubType.trim() : null,
       active: a.Active !== false,
@@ -238,14 +250,18 @@ export async function fetchQboClasses(): Promise<QboClassSummary[]> {
       }>;
     };
   };
-  const rows = Array.isArray(res?.QueryResponse?.Class) ? res.QueryResponse.Class : [];
+  const rows = Array.isArray(res?.QueryResponse?.Class)
+    ? res.QueryResponse.Class
+    : [];
   return rows
     .filter((c) => typeof c?.Id === "string" && /^\d+$/.test(c.Id.trim()))
     .map((c) => ({
       id: c.Id!.trim(),
       name: typeof c.Name === "string" ? c.Name.trim() : "",
       fullyQualifiedName:
-        typeof c.FullyQualifiedName === "string" ? c.FullyQualifiedName.trim() : null,
+        typeof c.FullyQualifiedName === "string"
+          ? c.FullyQualifiedName.trim()
+          : null,
       active: c.Active !== false,
     }));
 }
@@ -347,7 +363,9 @@ export function pickDepositAccountsFromChart(
   const envDeposits = stripEnvQuotes(env.QBO_CUSTOMER_DEPOSIT_ACCOUNT_ID);
 
   const clearingAccountId = /^\d+$/.test(envClearing) ? envClearing : null;
-  const customerDepositsAccountId = /^\d+$/.test(envDeposits) ? envDeposits : null;
+  const customerDepositsAccountId = /^\d+$/.test(envDeposits)
+    ? envDeposits
+    : null;
 
   return {
     clearingAccountId,
@@ -405,10 +423,13 @@ export type QboCustomerResolution = {
 
 export type QboCustomerDeps = {
   query: (soql: string) => Promise<QboCustomerRow[]>;
-  create: (body: Record<string, unknown>) => Promise<{ Id?: string; DisplayName?: string } | null | undefined>;
+  create: (
+    body: Record<string, unknown>,
+  ) => Promise<{ Id?: string; DisplayName?: string } | null | undefined>;
 };
 
-const QBO_CUSTOMER_SELECT = "SELECT Id, Active, DisplayName, PrimaryPhone, BillAddr FROM Customer";
+const QBO_CUSTOMER_SELECT =
+  "SELECT Id, Active, DisplayName, PrimaryPhone, BillAddr FROM Customer";
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -435,8 +456,12 @@ function buildQboCustomerCreateBody(
     : {};
   return {
     DisplayName: displayName,
-    ...(input.givenName?.trim() ? { GivenName: input.givenName.trim().slice(0, 100) } : {}),
-    ...(input.familyName?.trim() ? { FamilyName: input.familyName.trim().slice(0, 100) } : {}),
+    ...(input.givenName?.trim()
+      ? { GivenName: input.givenName.trim().slice(0, 100) }
+      : {}),
+    ...(input.familyName?.trim()
+      ? { FamilyName: input.familyName.trim().slice(0, 100) }
+      : {}),
     PrimaryEmailAddr: { Address: email },
     ...(phone10 ? { PrimaryPhone: { FreeFormNumber: phone10 } } : {}),
     ...(Object.keys(billAddr).length > 0 ? { BillAddr: billAddr } : {}),
@@ -457,7 +482,9 @@ export async function resolveQboCustomer(
 ): Promise<QboCustomerResolution> {
   const cleanEmail = input.email.trim().toLowerCase();
   if (!cleanEmail) {
-    throw new QboConfigError("Customer email is required for QBO customer resolution.");
+    throw new QboConfigError(
+      "Customer email is required for QBO customer resolution.",
+    );
   }
   const hints = buildQboCustomerIdentityHints(input);
 
@@ -466,7 +493,8 @@ export async function resolveQboCustomer(
     try {
       return await deps.query(soql);
     } catch (error) {
-      if (classifyQboCustomerFault(errorMessage(error)) === "query_parse") return null;
+      if (classifyQboCustomerFault(errorMessage(error)) === "query_parse")
+        return null;
       throw error;
     }
   };
@@ -486,7 +514,9 @@ export async function resolveQboCustomer(
 
   const cleanName =
     sanitizeQboDisplayName(input.displayName) ||
-    sanitizeQboDisplayName([input.givenName, input.familyName].filter(Boolean).join(" ")) ||
+    sanitizeQboDisplayName(
+      [input.givenName, input.familyName].filter(Boolean).join(" "),
+    ) ||
     sanitizeQboDisplayName(cleanEmail);
   const byName = await lookup(
     `${QBO_CUSTOMER_SELECT} WHERE Active IN (true, false) AND DisplayName = '${escapeQboSqlLiteral(cleanName)}' MAXRESULTS 10`,
@@ -511,13 +541,16 @@ export async function resolveQboCustomer(
   });
   // Zero Customer rows can still collide with a Vendor/Employee: try the clean name first and
   // let a 6240 move on. An inactive or distinct namesake goes straight to a disambiguator.
-  const candidates = decision.reason === "no_rows" ? [cleanName, ...fallbacks] : fallbacks;
+  const candidates =
+    decision.reason === "no_rows" ? [cleanName, ...fallbacks] : fallbacks;
 
   let lastFault: unknown = null;
   for (const name of candidates) {
     let created: { Id?: string; DisplayName?: string } | null | undefined;
     try {
-      created = await deps.create(buildQboCustomerCreateBody(name, cleanEmail, input, hints.phone10));
+      created = await deps.create(
+        buildQboCustomerCreateBody(name, cleanEmail, input, hints.phone10),
+      );
     } catch (error) {
       if (classifyQboCustomerFault(errorMessage(error)) === null) throw error;
       lastFault = error;
@@ -543,7 +576,9 @@ export async function findOrCreateQboCustomer(
   input: FindOrCreateQboCustomerInput,
 ): Promise<QboCustomerResolution> {
   if (!input.email.trim()) {
-    throw new QboConfigError("Customer email is required for QBO customer resolution.");
+    throw new QboConfigError(
+      "Customer email is required for QBO customer resolution.",
+    );
   }
   const realmId = await getActiveRealmId();
   const base = `/v3/company/${encodeURIComponent(realmId)}`;
@@ -553,7 +588,9 @@ export async function findOrCreateQboCustomer(
         `${base}/query?query=${encodeURIComponent(soql)}&minorversion=75`,
         { method: "GET" },
       )) as { QueryResponse?: { Customer?: QboCustomerRow[] } };
-      return Array.isArray(res?.QueryResponse?.Customer) ? res.QueryResponse.Customer : [];
+      return Array.isArray(res?.QueryResponse?.Customer)
+        ? res.QueryResponse.Customer
+        : [];
     },
     async create(body) {
       const res = (await qboFetch(`${base}/customer?minorversion=75`, {
@@ -594,8 +631,12 @@ export async function findQboJournalEntryByDocNumber(
 export type QboJournalEntryMatch = { id: string; docNumber: string | null };
 
 /** `SELECT ... WHERE DocNumber IN (...)` over every candidate; earlier candidates win. */
-export function buildQboJournalEntryDocNumbersQuery(docNumbers: readonly string[]): string | null {
-  const clean = [...new Set(docNumbers.map((d) => String(d ?? "").trim()).filter(Boolean))];
+export function buildQboJournalEntryDocNumbersQuery(
+  docNumbers: readonly string[],
+): string | null {
+  const clean = [
+    ...new Set(docNumbers.map((d) => String(d ?? "").trim()).filter(Boolean)),
+  ];
   if (clean.length === 0) return null;
   const list = clean.map((d) => `'${escapeQboSqlLiteral(d)}'`).join(", ");
   return `SELECT Id, DocNumber FROM JournalEntry WHERE DocNumber IN (${list}) MAXRESULTS ${Math.min(50, clean.length * 5)}`;
@@ -606,13 +647,20 @@ export function pickQboJournalEntryByCandidates(
   rows: ReadonlyArray<{ Id?: string; DocNumber?: string }> | null | undefined,
   docNumbers: readonly string[],
 ): QboJournalEntryMatch | null {
-  const usable = (rows ?? []).filter((j) => typeof j?.Id === "string" && /^\d+$/.test(j.Id.trim()));
+  const usable = (rows ?? []).filter(
+    (j) => typeof j?.Id === "string" && /^\d+$/.test(j.Id.trim()),
+  );
   for (const doc of docNumbers) {
     const hit = usable.find((j) => j.DocNumber === doc.trim());
     if (hit?.Id) return { id: hit.Id.trim(), docNumber: hit.DocNumber ?? null };
   }
   const first = usable[0];
-  return first?.Id ? { id: first.Id.trim(), docNumber: typeof first.DocNumber === "string" ? first.DocNumber : null } : null;
+  return first?.Id
+    ? {
+        id: first.Id.trim(),
+        docNumber: typeof first.DocNumber === "string" ? first.DocNumber : null,
+      }
+    : null;
 }
 
 /** Layer 2 idempotency: one SOQL across the new + legacy DocNumbers. */
@@ -625,8 +673,15 @@ export async function findQboJournalEntryByDocNumbers(
   const res = (await qboFetch(
     `/v3/company/${encodeURIComponent(realmId)}/query?query=${encodeURIComponent(query)}&minorversion=75`,
     { method: "GET" },
-  )) as { QueryResponse?: { JournalEntry?: Array<{ Id?: string; DocNumber?: string }> } };
-  return pickQboJournalEntryByCandidates(res?.QueryResponse?.JournalEntry, docNumbers);
+  )) as {
+    QueryResponse?: {
+      JournalEntry?: Array<{ Id?: string; DocNumber?: string }>;
+    };
+  };
+  return pickQboJournalEntryByCandidates(
+    res?.QueryResponse?.JournalEntry,
+    docNumbers,
+  );
 }
 
 /**
@@ -636,9 +691,12 @@ export async function findQboJournalEntryByDocNumbers(
 export async function recoverQboDuplicateDocNumber(
   error: unknown,
   docNumbers: readonly string[],
-  find: (docNumbers: readonly string[]) => Promise<QboJournalEntryMatch | null> = findQboJournalEntryByDocNumbers,
+  find: (
+    docNumbers: readonly string[],
+  ) => Promise<QboJournalEntryMatch | null> = findQboJournalEntryByDocNumbers,
 ): Promise<QboJournalEntryMatch | null> {
-  if (classifyQboDocNumberFault(errorMessage(error)) !== "duplicate_doc_number") return null;
+  if (classifyQboDocNumberFault(errorMessage(error)) !== "duplicate_doc_number")
+    return null;
   return find(docNumbers);
 }
 
@@ -668,7 +726,10 @@ export async function postQboCustomerDepositJournalEntry(
   }
   return {
     journalEntryId: id,
-    docNumber: typeof res?.JournalEntry?.DocNumber === "string" ? res.JournalEntry.DocNumber : null,
+    docNumber:
+      typeof res?.JournalEntry?.DocNumber === "string"
+        ? res.JournalEntry.DocNumber
+        : null,
   };
 }
 
@@ -738,16 +799,20 @@ export async function fetchQboVendorById(
     if (!vendor?.Id) return null;
     return {
       id: String(vendor.Id),
-      displayName: typeof vendor.DisplayName === "string" ? vendor.DisplayName : null,
+      displayName:
+        typeof vendor.DisplayName === "string" ? vendor.DisplayName : null,
       active: vendor.Active !== false,
       currency:
-        typeof vendor.CurrencyRef?.value === "string" ? vendor.CurrencyRef.value : null,
+        typeof vendor.CurrencyRef?.value === "string"
+          ? vendor.CurrencyRef.value
+          : null,
     };
   } catch (error) {
     if (
       error instanceof QboApiError &&
       (error.status === 404 ||
-        (error.status === 400 && /(?:\b610\b|Object Not Found)/i.test(error.message)))
+        (error.status === 400 &&
+          /(?:\b610\b|Object Not Found)/i.test(error.message)))
     ) {
       return null;
     }
@@ -758,7 +823,9 @@ export async function fetchQboVendorById(
 /**
  * Queries QBO for an existing Bill matching `DocNumber` before POSTing (§VI R-7.2).
  */
-export async function findQboBillsByDocNumber(docNumber: string): Promise<QboBillSummary[]> {
+export async function findQboBillsByDocNumber(
+  docNumber: string,
+): Promise<QboBillSummary[]> {
   const clean = docNumber.trim();
   if (!clean) return [];
   const realmId = await getActiveRealmId();
@@ -778,18 +845,23 @@ export async function findQboBillsByDocNumber(docNumber: string): Promise<QboBil
     };
   };
 
-  const rows = Array.isArray(res?.QueryResponse?.Bill) ? res.QueryResponse.Bill : [];
+  const rows = Array.isArray(res?.QueryResponse?.Bill)
+    ? res.QueryResponse.Bill
+    : [];
   return rows
     .filter((b) => typeof b.Id === "string" && b.Id.trim().length > 0)
     .map((b) => ({
       id: String(b.Id),
       docNumber: typeof b.DocNumber === "string" ? b.DocNumber : null,
-      vendorId: typeof b.VendorRef?.value === "string" ? b.VendorRef.value : null,
+      vendorId:
+        typeof b.VendorRef?.value === "string" ? b.VendorRef.value : null,
       totalCents: Math.round(Number(b.TotalAmt ?? 0) * 100),
     }));
 }
 
-export async function fetchQboBillById(billId: string): Promise<QboBillSummary | null> {
+export async function fetchQboBillById(
+  billId: string,
+): Promise<QboBillSummary | null> {
   const id = billId.trim();
   if (!id) return null;
   const realmId = await getActiveRealmId();
@@ -810,14 +882,16 @@ export async function fetchQboBillById(billId: string): Promise<QboBillSummary |
     return {
       id: String(bill.Id),
       docNumber: typeof bill.DocNumber === "string" ? bill.DocNumber : null,
-      vendorId: typeof bill.VendorRef?.value === "string" ? bill.VendorRef.value : null,
+      vendorId:
+        typeof bill.VendorRef?.value === "string" ? bill.VendorRef.value : null,
       totalCents: Math.round(Number(bill.TotalAmt ?? 0) * 100),
     };
   } catch (error) {
     if (
       error instanceof QboApiError &&
       (error.status === 404 ||
-        (error.status === 400 && /(?:\b610\b|Object Not Found)/i.test(error.message)))
+        (error.status === 400 &&
+          /(?:\b610\b|Object Not Found)/i.test(error.message)))
     ) {
       return null;
     }
@@ -846,14 +920,18 @@ export async function fetchQboVendorCreditById(
     if (!credit?.Id) return null;
     return {
       id: String(credit.Id),
-      vendorId: typeof credit.VendorRef?.value === "string" ? credit.VendorRef.value : null,
+      vendorId:
+        typeof credit.VendorRef?.value === "string"
+          ? credit.VendorRef.value
+          : null,
       totalCents: Math.round(Number(credit.TotalAmt ?? 0) * 100),
     };
   } catch (error) {
     if (
       error instanceof QboApiError &&
       (error.status === 404 ||
-        (error.status === 400 && /(?:\b610\b|Object Not Found)/i.test(error.message)))
+        (error.status === 400 &&
+          /(?:\b610\b|Object Not Found)/i.test(error.message)))
     ) {
       return null;
     }
@@ -873,16 +951,29 @@ export async function createQboVendorBillFromKatanaPo(
     );
   }
 
-  const accountId = process.env.QBO_RAW_MATERIALS_ASSET_ACCOUNT_ID?.trim() ?? "";
-  if (!/^\d+$/.test(accountId)) {
+  const vendorId = input.qboVendorId.trim();
+  if (!/^[1-9]\d{0,11}$/.test(vendorId)) {
     throw new QboConfigError(
-      "QBO_RAW_MATERIALS_ASSET_ACCOUNT_ID must be configured to a numeric QuickBooks Account Id.",
+      "qboVendorId must be a positive numeric QuickBooks Vendor Id.",
     );
   }
 
-  const vendorId = input.qboVendorId.trim();
-  if (!/^[1-9]\d{0,11}$/.test(vendorId)) {
-    throw new QboConfigError("qboVendorId must be a positive numeric QuickBooks Vendor Id.");
+  let accountId: string;
+  try {
+    const { resolveKatanaPoBillExpenseAccountId } =
+      await import("@/server/katana/po-receipt-ledger");
+    accountId = resolveKatanaPoBillExpenseAccountId(vendorId, process.env);
+  } catch (error) {
+    throw new QboConfigError(
+      error instanceof Error
+        ? error.message
+        : "Katana PO bill expense account could not be resolved.",
+    );
+  }
+  if (!/^\d+$/.test(accountId)) {
+    throw new QboConfigError(
+      "Resolved Katana PO bill AccountRef must be a numeric QuickBooks Account Id.",
+    );
   }
 
   const requestId = input.requestId.trim();

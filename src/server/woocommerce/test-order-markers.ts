@@ -34,12 +34,13 @@ export const TEST_ORDER_MARKER_PATTERNS: ReadonlyArray<{
   {
     id: "test_order_do_not_build",
     label: "TEST ORDER - DO NOT BUILD",
-    pattern: /\bTEST\s+ORDER\s*[-–—:]?\s*DO\s+NOT\s+BUILD\b/i,
+    pattern: /\bTEST\s+ORDER\s*[-–—:]?\s*DO[\s_-]+NOT[\s_-]+BUILD\b/i,
   },
   {
     id: "do_not_build",
     label: "DO NOT BUILD",
-    pattern: /\bDO\s+NOT\s+BUILD\b/i,
+    // Hyphen / underscore / space: matches CANARY-TEST-DO-NOT-BUILD SKU cleanly.
+    pattern: /\bDO[\s_-]+NOT[\s_-]+BUILD\b/i,
   },
 ];
 
@@ -72,7 +73,12 @@ export function isControlledCanaryFullWriteThrough(
     const key = typeof m.key === "string" ? m.key.trim() : "";
     if (key !== CANARY_FULL_WRITE_THROUGH_META_KEY) return false;
     const val = m.value;
-    return val === "1" || val === 1 || val === true || String(val ?? "").trim() === "1";
+    return (
+      val === "1" ||
+      val === 1 ||
+      val === true ||
+      String(val ?? "").trim() === "1"
+    );
   });
   if (!hasFlag) return false;
 
@@ -203,7 +209,8 @@ export function detectTestOrderMarkers(
   }
 
   const isTestOrder = hits.length > 0;
-  const fullWriteThrough = isTestOrder && isControlledCanaryFullWriteThrough(order);
+  const fullWriteThrough =
+    isTestOrder && isControlledCanaryFullWriteThrough(order);
   const labels = [...new Set(hits.map((h) => h.label))];
   const summary = isTestOrder
     ? fullWriteThrough
@@ -315,7 +322,9 @@ export async function loadTestOrderFlagsByWooIds(
   wooOrderIds: readonly string[],
 ): Promise<Map<string, { isTestOrder: true; badgeLabel: string }>> {
   const ids = [
-    ...new Set(wooOrderIds.map((id) => String(id ?? "").trim()).filter(Boolean)),
+    ...new Set(
+      wooOrderIds.map((id) => String(id ?? "").trim()).filter(Boolean),
+    ),
   ].slice(0, 100);
   const out = new Map<string, { isTestOrder: true; badgeLabel: string }>();
   if (ids.length === 0) return out;

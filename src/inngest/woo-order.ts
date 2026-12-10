@@ -31,7 +31,10 @@ import {
 import { sendOhCrapAlert } from "@/server/alerts/oh-crap";
 import { WEB_ALUMINUM_ONLY_STAMP } from "@/server/ecommerce/alu10-pricing";
 import { MET_ALUM_SKU } from "@/server/woocommerce/finish-keys";
-import { extractSelectedAddonChoices, wooLineKey } from "@/server/woocommerce/line-specs";
+import {
+  extractSelectedAddonChoices,
+  wooLineKey,
+} from "@/server/woocommerce/line-specs";
 import {
   readWooFulfillClaim,
   setWooFulfillClaimStatus,
@@ -55,8 +58,14 @@ import {
   TaxPassthroughInvariantError,
   verifyWooTaxPassthrough,
 } from "@/server/woocommerce/taxjar-passthrough";
-import { fetchWooOrder, fetchWooOrderRefunds } from "@/server/woocommerce/woo-rest-client";
-import { getLedgerMode, type LedgerPipelineMode } from "@/server/pipeline/ledger-mode";
+import {
+  fetchWooOrder,
+  fetchWooOrderRefunds,
+} from "@/server/woocommerce/woo-rest-client";
+import {
+  getLedgerMode,
+  type LedgerPipelineMode,
+} from "@/server/pipeline/ledger-mode";
 import {
   canMutateKatanaOrders,
   getOrderPipelineMode,
@@ -66,6 +75,7 @@ import {
 import {
   IDEMPOTENCY_BY_EVENT_ID,
   katanaOrderNo,
+  qboRequestId,
 } from "@/server/sre/idempotency";
 import { KATANA_TENANT_CONCURRENCY } from "@/server/sre/katana-throttle";
 import {
@@ -94,7 +104,31 @@ import {
   type KatanaSoRow,
   type WooKatanaDeps,
 } from "@/server/woocommerce/katana-deps";
-import { runWooOrderLedgerLeg, WOO_STRIPE_FEE_SETTLE_EVENT } from "@/server/woocommerce/ledger-leg";
+import {
+  defaultWooLedgerQboDeps,
+  runWooOrderLedgerLeg,
+  WOO_STRIPE_FEE_SETTLE_EVENT,
+  type WooLedgerQboDeps,
+} from "@/server/woocommerce/ledger-leg";
+import {
+  buildWooRefundReversalEntry,
+  extractWooRefundAmounts,
+} from "@/server/woocommerce/woo-refund-ledger";
+import { canPostToQbo } from "@/server/pipeline/ledger-mode";
+import { evaluateWooOrderQboLedgerAdmission } from "@/server/ledger/qbo-ledger-cutover";
+import {
+  appendCcLineagePrivateNote,
+  wooAttributionFromMeta,
+} from "@/server/ledger/cc-lineage";
+import {
+  accountingDate,
+  normalizeCustomerEmail,
+} from "@/server/ledger/customer-deposit";
+import {
+  noQboPostLock,
+  postIdempotentQboJournalOrDeposit,
+} from "@/server/ledger/post-idempotent-qbo";
+import { findOrCreateQboCustomer } from "@/server/integrations/qbo/client";
 import {
   evaluatePriceFloor,
   loadPriceFloorReferences,
@@ -117,7 +151,12 @@ export type WooSagaStep = {
   /** Inngest `step.sendEvent`. Absent in legacy unit fakes (fan-out is then logged only). */
   sendEvent?: (
     id: string,
-    payload: { id?: string; name: string; data: Record<string, unknown>; meta?: { sessions?: Record<string, string> } },
+    payload: {
+      id?: string;
+      name: string;
+      data: Record<string, unknown>;
+      meta?: { sessions?: Record<string, string> };
+    },
   ) => Promise<unknown>;
 };
 
@@ -145,7 +184,12 @@ export type WooSagaClaimDeps = {
     status: SagaStatusValue,
     extra?: { currentStep?: string; lastError?: string | null },
   ): Promise<void>;
-  recordLegDlq(input: { wooOrderId: string; code: string; message: string; detail?: Record<string, unknown> }): Promise<void>;
+  recordLegDlq(input: {
+    wooOrderId: string;
+    code: string;
+    message: string;
+    detail?: Record<string, unknown>;
+  }): Promise<void>;
 };
 
 function shortHash(text: string): string {
@@ -164,7 +208,11 @@ export async function recordWooLegDlq(input: {
     eventName: WOO_ORDER_EVENT,
     errorName: input.code,
     errorMessage: input.message,
-    originalEvent: { wooOrderId: input.wooOrderId, code: input.code, ...(input.detail ?? {}) },
+    originalEvent: {
+      wooOrderId: input.wooOrderId,
+      code: input.code,
+      ...(input.detail ?? {}),
+    },
   });
 }
 
@@ -180,11 +228,18 @@ export const defaultWooSagaClaimDeps: WooSagaClaimDeps = {
     } catch (error) {
       // Live: throw so Inngest retries the step (never build from a stale webhook body).
       if (live) throw error;
-      return { kind: "unavailable", reason: error instanceof Error ? error.message.slice(0, 200) : "woo_get_failed" };
+      return {
+        kind: "unavailable",
+        reason:
+          error instanceof Error
+            ? error.message.slice(0, 200)
+            : "woo_get_failed",
+      };
     }
   },
   readFulfillClaim: (wooOrderId) => readWooFulfillClaim(wooOrderId),
-  setFulfillClaim: (wooOrderId, status, extra) => setWooFulfillClaimStatus(wooOrderId, status, extra),
+  setFulfillClaim: (wooOrderId, status, extra) =>
+    setWooFulfillClaimStatus(wooOrderId, status, extra),
   recordLegDlq: recordWooLegDlq,
 };
 
@@ -192,22 +247,31 @@ export const defaultWooSagaClaimDeps: WooSagaClaimDeps = {
  * Look-Ahead 2: forward `_ccpatio_selected_addons_v2` choices (`ADD-PRO-COV` Gray | Tan) to the
  * Katana SO so cut/sew knows the cover pattern AND fabric colour. Pure.
  */
-export function applySelectedAddonChoicesToSalesOrder<T extends Pick<KatanaSalesOrderPayload, "salesOrderRows" | "additionalInfo">>(
-  payload: T,
-  order: WooOrderWebhook,
-): T {
+export function applySelectedAddonChoicesToSalesOrder<
+  T extends Pick<KatanaSalesOrderPayload, "salesOrderRows" | "additionalInfo">,
+>(payload: T, order: WooOrderWebhook): T {
   const { choices } = extractSelectedAddonChoices(order);
   if (choices.length === 0) return payload;
   const notes: string[] = [];
   const rows = payload.salesOrderRows.map((row) => {
     const rowKey = readRowAttribute(row, WOO_LINE_KEY_ATTRIBUTE);
     const extra = choices
-      .filter((c) => rowKey === wooLineKey({ index: c.lineIndex, wooLineItemId: c.wooLineItemId, addonKey: null }))
+      .filter(
+        (c) =>
+          rowKey ===
+          wooLineKey({
+            index: c.lineIndex,
+            wooLineItemId: c.wooLineItemId,
+            addonKey: null,
+          }),
+      )
       .map((c) => ({
         key: `addon_choice_${c.sku}`,
         value: `${c.choice}${c.qboSku ? ` (${c.qboSku})` : ""} x${c.quantity}`,
       }));
-    return extra.length > 0 ? { ...row, attributes: [...(row.attributes ?? []), ...extra] } : row;
+    return extra.length > 0
+      ? { ...row, attributes: [...(row.attributes ?? []), ...extra] }
+      : row;
   });
   for (const c of choices) {
     const label = c.sku === "ADD-PRO-COV" ? "Cover Color" : `${c.sku} choice`;
@@ -218,7 +282,9 @@ export function applySelectedAddonChoicesToSalesOrder<T extends Pick<KatanaSales
   return {
     ...payload,
     salesOrderRows: rows,
-    additionalInfo: [payload.additionalInfo, ...notes].filter(Boolean).join(" | "),
+    additionalInfo: [payload.additionalInfo, ...notes]
+      .filter(Boolean)
+      .join(" | "),
   };
 }
 
@@ -234,7 +300,10 @@ export type WooSagaDeps = {
     message?: string,
   ) => Promise<void>;
   /** Both gates, read once per run and memoized in a step. */
-  getModes: () => { orderMode: OrderPipelineMode; ledgerMode: LedgerPipelineMode };
+  getModes: () => {
+    orderMode: OrderPipelineMode;
+    ledgerMode: LedgerPipelineMode;
+  };
   /** Persists katana_so_id & katana_mo_ids onto ecommerce_order_mirrors for Hop 8 reverse sync. */
   syncMirrorKatanaLinks?: (input: {
     wooOrderId: string;
@@ -261,10 +330,14 @@ export function defaultWooSagaDeps(): WooSagaDeps {
       orderMode: getOrderPipelineMode(),
       ledgerMode: getLedgerMode("woo"),
     }),
-    syncMirrorKatanaLinks: async ({ wooOrderId, katanaSoId, katanaMoIds, order }) => {
-      const { detectFulfillmentModeFromWoo, linkKatanaIdsToEcommerceMirror } = await import(
-        "@/server/ghl/ecom-order-upsert"
-      );
+    syncMirrorKatanaLinks: async ({
+      wooOrderId,
+      katanaSoId,
+      katanaMoIds,
+      order,
+    }) => {
+      const { detectFulfillmentModeFromWoo, linkKatanaIdsToEcommerceMirror } =
+        await import("@/server/ghl/ecom-order-upsert");
       await linkKatanaIdsToEcommerceMirror({
         wooOrderId,
         katanaSoId,
@@ -366,7 +439,10 @@ async function ensureSalesOrder(
     }
     const salesOrderId = Number(existing.id);
     if (!Number.isFinite(salesOrderId) || salesOrderId <= 0) {
-      throw new KatanaApiError(`Katana sales order ${orderNo} has no usable id.`, { status: 422 });
+      throw new KatanaApiError(
+        `Katana sales order ${orderNo} has no usable id.`,
+        { status: 422 },
+      );
     }
     const rows = await katana.getSalesOrderRows(existing);
     return { salesOrderId, rowLines: pair(rows), created: false };
@@ -384,10 +460,15 @@ async function ensureSalesOrder(
   }));
   // The POST response may omit rows or row attributes: re-read the order in that case.
   const rows =
-    returned.length === lines.length && returned.every((r) => r.lineKey !== null)
+    returned.length === lines.length &&
+    returned.every((r) => r.lineKey !== null)
       ? returned
       : await katana.getSalesOrderRows({ id: created.salesOrderId });
-  return { salesOrderId: created.salesOrderId, rowLines: pair(rows), created: true };
+  return {
+    salesOrderId: created.salesOrderId,
+    rowLines: pair(rows),
+    created: true,
+  };
 }
 
 type MoRowResult = { rowId: number; moId: number; reused: boolean };
@@ -403,7 +484,9 @@ export async function runWooOrderSaga({
 }) {
   const parsed = parseWooOrderWebhook(event.data);
   if (!parsed.ok) {
-    const detail = parsed.issues.map((i) => `${i.path}: ${i.message}`).join("; ");
+    const detail = parsed.issues
+      .map((i) => `${i.path}: ${i.message}`)
+      .join("; ");
     // The route already quarantines invalid orders; reaching here is a producer bug.
     throw new NonRetriableError(`Invalid WooCommerce order payload: ${detail}`);
   }
@@ -424,8 +507,12 @@ export async function runWooOrderSaga({
     if (authoritative.kind === "fresh") {
       const fresh = parseWooOrderWebhook(authoritative.order);
       if (!fresh.ok) {
-        const detail = fresh.issues.map((i) => `${i.path}: ${i.message}`).join("; ");
-        throw new NonRetriableError(`Authoritative WooCommerce order ${webhookOrderId} is invalid: ${detail}`);
+        const detail = fresh.issues
+          .map((i) => `${i.path}: ${i.message}`)
+          .join("; ");
+        throw new NonRetriableError(
+          `Authoritative WooCommerce order ${webhookOrderId} is invalid: ${detail}`,
+        );
       }
       const freshStatus = String(fresh.data.status).trim().toLowerCase();
       if (freshStatus !== "processing" && freshStatus !== "completed") {
@@ -448,15 +535,24 @@ export async function runWooOrderSaga({
   const testOrderGate = readWooTestOrderGate(event.data);
   const lineCount = order.line_items.length;
 
-  const markAudit = async (status: "processed" | "failed", message?: string) => {
+  const markAudit = async (
+    status: "processed" | "failed",
+    message?: string,
+  ) => {
     if (deliveryKey) await deps.updateAudit(deliveryKey, status, message);
   };
 
   /** Hub DB authority. A rejection here is a data problem a retry cannot fix. */
-  const resolveLines = async (requireKatanaIds: boolean): Promise<ResolvedWooLine[]> => {
-    const resolution = await resolveWooOrder(order, deps.resolve, { requireKatanaIds });
+  const resolveLines = async (
+    requireKatanaIds: boolean,
+  ): Promise<ResolvedWooLine[]> => {
+    const resolution = await resolveWooOrder(order, deps.resolve, {
+      requireKatanaIds,
+    });
     if (!resolution.ok) {
-      const detail = resolution.issues.map((i) => `${i.path}: ${i.message}`).join("; ");
+      const detail = resolution.issues
+        .map((i) => `${i.path}: ${i.message}`)
+        .join("; ");
       throw new NonRetriableError(
         `WooCommerce order ${order.id} failed SKU/finish validation against the hub: ${detail}`,
       );
@@ -476,7 +572,12 @@ export async function runWooOrderSaga({
   });
 
   if (start.status === "COMPLETED") {
-    return { ok: true as const, duplicate: true as const, orderId: order.id, orderNo };
+    return {
+      ok: true as const,
+      duplicate: true as const,
+      orderId: order.id,
+      orderNo,
+    };
   }
   if (
     start.status === "SAGA_FAILED_REQUIRES_MANUAL_INTERVENTION" ||
@@ -506,14 +607,21 @@ export async function runWooOrderSaga({
     testOrderGate.fullWriteThrough &&
     isControlledCanaryFullWriteThrough(order);
 
-  if (testOrderGate.isTestOrder && !allowControlledCanaryWriteThrough) {
-    const gatedLines = await step.run("resolve-specs-test-order-gate", async () => {
+  // PR #14 canary: DO-NOT-BUILD / CANARY-TEST-DO-NOT-BUILD still runs Entry 1 + fee fanout
+  // (+ sibling GHL upsert). Only Katana fabrication is gated (unless controlled write-through).
+  const skipKatanaFabrication =
+    testOrderGate.isTestOrder && !allowControlledCanaryWriteThrough;
+
+  if (skipKatanaFabrication) {
+    await step.run("resolve-specs-test-order-gate", async () => {
       try {
         return await resolveLines(false);
       } catch (error) {
         await markAudit(
           "failed",
-          error instanceof Error ? error.message.slice(0, 500) : "spec validation failed",
+          error instanceof Error
+            ? error.message.slice(0, 500)
+            : "spec validation failed",
         );
         throw error;
       }
@@ -528,33 +636,16 @@ export async function runWooOrderSaga({
           mode,
           ledgerMode: modes.ledgerMode,
           badgeLabel: testOrderGate.badgeLabel,
-          lines: gatedLines.map((l) => ({
-            sku: l.spec.sku,
-            quantity: l.spec.quantity,
-          })),
+          ledgerContinues: true,
+          katanaFabrication: "skipped",
         }),
       );
       if (start.inserted || start.status === "PENDING") {
         await deps.store.setStatus(WOO_SAGA_TYPE, orderKey, "PENDING", {
-          currentStep: "test_order_path_b_gated",
+          currentStep: "test_order_katana_fabrication_gated",
         });
       }
-      await markAudit(
-        "processed",
-        `TEST ORDER marker: Path B Katana SO/MO manufacturing gated (ORDER_PIPELINE_MODE=${mode}, WOO_LEDGER_MODE=${modes.ledgerMode}). HMAC/SKU/floors validated (${gatedLines.length} lines); no Katana/QBO manufacturing.`,
-      );
     });
-    return {
-      ok: true as const,
-      orderId: order.id,
-      orderNo,
-      pipelineMode: mode,
-      ledgerMode: modes.ledgerMode,
-      dryRun: true as const,
-      testOrderGated: true as const,
-      pathBManufacturing: "gated" as const,
-      badgeLabel: testOrderGate.badgeLabel,
-    };
   }
 
   if (!canMutateKatanaOrders(mode)) {
@@ -566,7 +657,9 @@ export async function runWooOrderSaga({
       } catch (error) {
         await markAudit(
           "failed",
-          error instanceof Error ? error.message.slice(0, 500) : "spec validation failed",
+          error instanceof Error
+            ? error.message.slice(0, 500)
+            : "spec validation failed",
         );
         throw error;
       }
@@ -611,10 +704,18 @@ export async function runWooOrderSaga({
   // 2c. A reversal (cancel / full refund) that landed before Katana closes the claim: stop here.
   if (deps.claims) {
     const claims = deps.claims;
-    const claim = await step.run("check-fulfill-claim", () => claims.readFulfillClaim(orderKey));
-    if (claim && (claim.status === "COMPENSATED" || claim.status === "COMPENSATING")) {
+    const claim = await step.run("check-fulfill-claim", () =>
+      claims.readFulfillClaim(orderKey),
+    );
+    if (
+      claim &&
+      (claim.status === "COMPENSATED" || claim.status === "COMPENSATING")
+    ) {
       await step.run("skip-reversed-before-katana", () =>
-        markAudit("processed", `Order ${orderKey} was reversed before Katana; no SO/MO created.`),
+        markAudit(
+          "processed",
+          `Order ${orderKey} was reversed before Katana; no SO/MO created.`,
+        ),
       );
       return {
         ok: true as const,
@@ -631,7 +732,9 @@ export async function runWooOrderSaga({
   if (deps.priceFloor) {
     const priceFloor = deps.priceFloor;
     const floor = await step.run("price-floor-check", async () => {
-      const references = await priceFloor.loadReferences(order.line_items.map((li) => li.sku));
+      const references = await priceFloor.loadReferences(
+        order.line_items.map((li) => li.sku),
+      );
       return evaluatePriceFloor({ lines: order.line_items, references });
     });
     if (floor.hold) {
@@ -639,13 +742,22 @@ export async function runWooOrderSaga({
         await deps.claims?.recordLegDlq({
           wooOrderId: orderKey,
           code: PRICE_FLOOR_ANOMALY_HOLD,
-          message: `Woo order ${orderKey} held before Katana: ${floor.message}`.slice(0, 1000),
+          message:
+            `Woo order ${orderKey} held before Katana: ${floor.message}`.slice(
+              0,
+              1000,
+            ),
           detail: { violations: floor.violations },
         });
-        await deps.store.setStatus(WOO_SAGA_TYPE, orderKey, "SAGA_FAILED_REQUIRES_MANUAL_INTERVENTION", {
-          currentStep: "price_floor_anomaly_hold",
-          lastError: floor.message.slice(0, 500),
-        });
+        await deps.store.setStatus(
+          WOO_SAGA_TYPE,
+          orderKey,
+          "SAGA_FAILED_REQUIRES_MANUAL_INTERVENTION",
+          {
+            currentStep: "price_floor_anomaly_hold",
+            lastError: floor.message.slice(0, 500),
+          },
+        );
         await markAudit("failed", floor.message.slice(0, 500));
       });
       throw new NonRetriableError(`Woo order ${orderKey}: ${floor.message}`);
@@ -669,13 +781,30 @@ export async function runWooOrderSaga({
         throw taxError;
       }
       const captured: {
-        replay: { status: SagaStatusValue; currentStep: string | null; lastError: string | null } | null;
+        replay: {
+          status: SagaStatusValue;
+          currentStep: string | null;
+          lastError: string | null;
+        } | null;
       } = { replay: null };
       const depositStore: Pick<SagaStore, "setStatus"> = {
         async setStatus(_sagaType, _correlationKey, status, extra = {}) {
-          await deps.store.insertOnce({ sagaType: WOO_ORDER_DEPOSIT_SAGA, correlationKey: depositKey, status });
-          await deps.store.setStatus(WOO_ORDER_DEPOSIT_SAGA, depositKey, status, extra);
-          captured.replay = { status, currentStep: extra.currentStep ?? null, lastError: extra.lastError ?? null };
+          await deps.store.insertOnce({
+            sagaType: WOO_ORDER_DEPOSIT_SAGA,
+            correlationKey: depositKey,
+            status,
+          });
+          await deps.store.setStatus(
+            WOO_ORDER_DEPOSIT_SAGA,
+            depositKey,
+            status,
+            extra,
+          );
+          captured.replay = {
+            status,
+            currentStep: extra.currentStep ?? null,
+            lastError: extra.lastError ?? null,
+          };
         },
       };
       const result = await runWooOrderLedgerLeg({
@@ -683,25 +812,46 @@ export async function runWooOrderSaga({
         orderNo,
         mode: modes.ledgerMode,
         store: depositStore,
-        sagaClaim: { sagaType: WOO_ORDER_DEPOSIT_SAGA, correlationKey: depositKey },
+        sagaClaim: {
+          sagaType: WOO_ORDER_DEPOSIT_SAGA,
+          correlationKey: depositKey,
+        },
       });
       const fee = result.stripeFee;
       const stripeFeeFanout: WooStripeFeeFanout | null =
         fee?.status === "fanout_required"
-          ? { wooOrderId: orderKey, docNumber: fee.docNumber, paymentId: fee.paymentId, txnDate: fee.txnDate }
+          ? {
+              wooOrderId: orderKey,
+              docNumber: fee.docNumber,
+              paymentId: fee.paymentId,
+              txnDate: fee.txnDate,
+            }
           : null;
-      return { ok: true as const, marker: result.marker as string, replay: captured.replay, stripeFeeFanout };
+      return {
+        ok: true as const,
+        marker: result.marker as string,
+        replay: captured.replay,
+        stripeFeeFanout,
+      };
     })
     .catch(async (ledgerErr: unknown) => {
-      const error = ledgerErr instanceof Error ? ledgerErr.message : String(ledgerErr);
+      const error =
+        ledgerErr instanceof Error ? ledgerErr.message : String(ledgerErr);
       await step.run("record-ledger-leg-dlq", async () => {
-        await deps.store.insertOnce({ sagaType: WOO_ORDER_DEPOSIT_SAGA, correlationKey: depositKey });
+        await deps.store.insertOnce({
+          sagaType: WOO_ORDER_DEPOSIT_SAGA,
+          correlationKey: depositKey,
+        });
         await deps.store.fail(WOO_ORDER_DEPOSIT_SAGA, depositKey, ledgerErr);
         if (deps.claims) {
           await deps.claims.recordLegDlq({
             wooOrderId: orderKey,
             code: "QBO_DEPOSIT_LEG_FAILED",
-            message: `Woo order ${orderKey} QBO deposit leg failed (Katana continues): ${error}`.slice(0, 1000),
+            message:
+              `Woo order ${orderKey} QBO deposit leg failed (Katana continues): ${error}`.slice(
+                0,
+                1000,
+              ),
           });
         }
       });
@@ -719,8 +869,59 @@ export async function runWooOrderSaga({
         meta: { sessions: { order_id: fanout.wooOrderId } },
       });
     } else {
-      console.warn(JSON.stringify({ tag: "woo-stripe-fee-fanout-unsent", reason: "no_send_event", ...fanout }));
+      console.warn(
+        JSON.stringify({
+          tag: "woo-stripe-fee-fanout-unsent",
+          reason: "no_send_event",
+          ...fanout,
+        }),
+      );
     }
+  }
+
+  if (skipKatanaFabrication) {
+    await step.run("finalize-test-order-ledger-only", async () => {
+      if (ledgerOutcome.ok && ledgerOutcome.replay) {
+        const { status, currentStep, lastError } = ledgerOutcome.replay;
+        await deps.store.setStatus(WOO_SAGA_TYPE, orderKey, status, {
+          ...(currentStep !== null ? { currentStep } : {}),
+          ...(lastError !== null ? { lastError } : {}),
+        });
+      } else if (!ledgerOutcome.ok) {
+        await deps.store.setStatus(WOO_SAGA_TYPE, orderKey, "IN_PROGRESS", {
+          currentStep: "ledger_deposit_dlq",
+          lastError: ledgerOutcome.error.slice(0, 500),
+        });
+      } else {
+        await deps.store.setStatus(WOO_SAGA_TYPE, orderKey, "COMPLETED", {
+          currentStep: "test_order_katana_fabrication_gated",
+        });
+      }
+      await deps.claims?.setFulfillClaim(orderKey, "COMPLETED", {
+        currentStep: "test_order_katana_fabrication_gated",
+      });
+      await markAudit(
+        "processed",
+        `TEST ORDER / DO-NOT-BUILD: Katana fabrication gated; ledger ${ledgerOutcome.ok ? ledgerOutcome.marker : "dlq"} (ORDER_PIPELINE_MODE=${mode}).`,
+      );
+    });
+    if (!ledgerOutcome.ok) {
+      throw new NonRetriableError(
+        `Test-order ledger deposit queued in DLQ for Woo #${orderKey}: ${ledgerOutcome.error}`,
+      );
+    }
+    return {
+      ok: true as const,
+      orderId: order.id,
+      orderNo,
+      pipelineMode: mode,
+      ledgerMode: modes.ledgerMode,
+      dryRun: false as const,
+      testOrderGated: true as const,
+      pathBManufacturing: "gated" as const,
+      badgeLabel: testOrderGate.badgeLabel,
+      ledgerMarker: ledgerOutcome.marker,
+    };
   }
 
   // 3-4. LIVE: Katana SO then one MTO step per row. Errors here are terminal-failure handling.
@@ -752,8 +953,13 @@ export async function runWooOrderSaga({
       );
     }
 
-    salesOrder = await runKatanaStep<SalesOrderResult>(step, "ensure-katana-sales-order", () =>
-      wooKatanaCall(() => ensureSalesOrder(order, orderNo, lines, deps.katana)),
+    salesOrder = await runKatanaStep<SalesOrderResult>(
+      step,
+      "ensure-katana-sales-order",
+      () =>
+        wooKatanaCall(() =>
+          ensureSalesOrder(order, orderNo, lines, deps.katana),
+        ),
     );
     const soResult = salesOrder;
     await step.run("saga-so-created", () =>
@@ -767,13 +973,24 @@ export async function runWooOrderSaga({
       if (line.skipMo) {
         continue;
       }
-      const row = await runKatanaStep<MoRowResult>(step, `mto-row-${rowId}`, () =>
-        wooKatanaCall(async () => {
-          // NOT idempotent at Katana: check for an existing MO on this row BEFORE creating.
-          const existingMoId = await deps.katana.findMoIdForRow(soResult.salesOrderId, rowId);
-          if (existingMoId) return { rowId, moId: existingMoId, reused: true };
-          return { rowId, moId: await deps.katana.createMoForRow(rowId), reused: false };
-        }),
+      const row = await runKatanaStep<MoRowResult>(
+        step,
+        `mto-row-${rowId}`,
+        () =>
+          wooKatanaCall(async () => {
+            // NOT idempotent at Katana: check for an existing MO on this row BEFORE creating.
+            const existingMoId = await deps.katana.findMoIdForRow(
+              soResult.salesOrderId,
+              rowId,
+            );
+            if (existingMoId)
+              return { rowId, moId: existingMoId, reused: true };
+            return {
+              rowId,
+              moId: await deps.katana.createMoForRow(rowId),
+              reused: false,
+            };
+          }),
       );
       moIds.push(row.moId);
 
@@ -783,9 +1000,17 @@ export async function runWooOrderSaga({
       if (swaps.length > 0) {
         await runKatanaStep(step, `bind-finishes-${rowId}`, () =>
           wooKatanaCall(async () => {
-            const bound: Array<{ slot: string; sku: string; patchedCount: number; alreadyBound: boolean }> = [];
+            const bound: Array<{
+              slot: string;
+              sku: string;
+              patchedCount: number;
+              alreadyBound: boolean;
+            }> = [];
             for (const finish of swaps) {
-              if (finish.variantId === null || finish.genericVariantId === null) {
+              if (
+                finish.variantId === null ||
+                finish.genericVariantId === null
+              ) {
                 throw new NonRetriableError(
                   `Finish ${finish.slot}=${finish.sku} on row ${rowId} is missing a Katana variant id.`,
                 );
@@ -822,7 +1047,10 @@ export async function runWooOrderSaga({
               tag: "woo-order-mirror-katana-link-failed",
               orderId: order.id,
               salesOrderId: soResult.salesOrderId,
-              error: mirrorErr instanceof Error ? mirrorErr.message : String(mirrorErr),
+              error:
+                mirrorErr instanceof Error
+                  ? mirrorErr.message
+                  : String(mirrorErr),
             }),
           );
         }
@@ -842,9 +1070,13 @@ export async function runWooOrderSaga({
         await deps.store.fail(WOO_SAGA_TYPE, orderKey, error, plan.status);
         await deps.claims?.setFulfillClaim(orderKey, plan.status, {
           currentStep: `failed_${failedLeg}`,
-          lastError: error instanceof Error ? error.message.slice(0, 500) : "failed",
+          lastError:
+            error instanceof Error ? error.message.slice(0, 500) : "failed",
         });
-        await markAudit("failed", error instanceof Error ? error.message.slice(0, 500) : "failed");
+        await markAudit(
+          "failed",
+          error instanceof Error ? error.message.slice(0, 500) : "failed",
+        );
       } catch (markError) {
         // The original error is rethrown below; losing the marker must not be silent.
         console.error(
@@ -852,7 +1084,10 @@ export async function runWooOrderSaga({
             tag: "woo-saga-mark-failed-failed",
             orderId: order.id,
             failedLeg,
-            error: markError instanceof Error ? markError.message : String(markError),
+            error:
+              markError instanceof Error
+                ? markError.message
+                : String(markError),
           }),
         );
       }
@@ -875,7 +1110,9 @@ export async function runWooOrderSaga({
         lastError: ledgerOutcome.error.slice(0, 500),
       });
     }
-    await deps.claims?.setFulfillClaim(orderKey, "COMPLETED", { currentStep: "katana_ready" });
+    await deps.claims?.setFulfillClaim(orderKey, "COMPLETED", {
+      currentStep: "katana_ready",
+    });
   });
 
   await step.run("mark-audit-processed", () =>
@@ -915,7 +1152,10 @@ export const processWooCommerceOrder = inngest.createFunction(
     idempotency: IDEMPOTENCY_BY_EVENT_ID,
     priority: { run: "100" },
     // Per-order serialization AND the single-tenant Katana limit (Inngest allows 2 entries).
-    concurrency: [{ limit: 1, key: "event.data.id" }, KATANA_TENANT_CONCURRENCY],
+    concurrency: [
+      { limit: 1, key: "event.data.id" },
+      KATANA_TENANT_CONCURRENCY,
+    ],
     retries: 3,
     // No onFailure alert: the global DLQ is the single alert authority (dlq-context.ts carries
     // the Woo-specific resolution link).
@@ -940,9 +1180,18 @@ export type WooReversalDeps = {
   katana: WooReversalKatanaDeps;
   getOrderMode: () => OrderPipelineMode;
   fetchRefunds: (wooOrderId: string) => Promise<unknown[]>;
+  fetchOrder: (wooOrderId: string) => Promise<Record<string, unknown> | null>;
+  canPostQbo: () => boolean;
   closeFulfillClaim: (wooOrderId: string, reason: string) => Promise<void>;
   recordDlq: WooSagaClaimDeps["recordLegDlq"];
   alert: (input: { wooOrderId: string; message: string }) => Promise<void>;
+  postRefundJournal?: (input: {
+    body: Record<string, unknown>;
+    docNumber: string;
+    requestId: string;
+  }) => Promise<{ journalEntryId: string; docNumber: string | null }>;
+  findRefundByDocNumber?: WooLedgerQboDeps["findExistingByDocNumbers"];
+  resolveCustomer?: (order: Record<string, unknown>) => Promise<string>;
 };
 
 export function defaultWooReversalDeps(): WooReversalDeps {
@@ -951,8 +1200,13 @@ export function defaultWooReversalDeps(): WooReversalDeps {
     katana: defaultWooReversalKatanaDeps,
     getOrderMode: () => getOrderPipelineMode(),
     fetchRefunds: (wooOrderId) => fetchWooOrderRefunds(wooOrderId),
+    fetchOrder: (wooOrderId) => fetchWooOrder(wooOrderId),
+    canPostQbo: () => canPostToQbo("woo"),
     closeFulfillClaim: (wooOrderId, reason) =>
-      setWooFulfillClaimStatus(wooOrderId, "COMPENSATED", { currentStep: "reversed", lastError: reason }),
+      setWooFulfillClaimStatus(wooOrderId, "COMPENSATED", {
+        currentStep: "reversed",
+        lastError: reason,
+      }),
     recordDlq: recordWooLegDlq,
     alert: async ({ wooOrderId, message }) => {
       const result = await sendOhCrapAlert({
@@ -963,21 +1217,57 @@ export function defaultWooReversalDeps(): WooReversalDeps {
         resolutionPath: `/admin/quarantine?source=woocommerce&externalId=${encodeURIComponent(wooOrderId)}`,
       });
       if (!result.ok) {
-        console.error(JSON.stringify({ tag: "woo-reversal-alert-undelivered", wooOrderId, error: result.error }));
+        console.error(
+          JSON.stringify({
+            tag: "woo-reversal-alert-undelivered",
+            wooOrderId,
+            error: result.error,
+          }),
+        );
       }
+    },
+    postRefundJournal: async ({ body, requestId }) =>
+      defaultWooLedgerQboDeps.postJournalEntry(body, { requestId }),
+    findRefundByDocNumber: (docs) =>
+      defaultWooLedgerQboDeps.findExistingByDocNumbers!(docs),
+    resolveCustomer: async (order) => {
+      const billing = (order.billing ?? {}) as Record<string, unknown>;
+      const email = normalizeCustomerEmail(String(billing.email ?? ""));
+      if (!email) return "";
+      const customer = await findOrCreateQboCustomer({
+        displayName:
+          `${String(billing.first_name ?? "").trim()} ${String(billing.last_name ?? "").trim()}`.trim() ||
+          `Woo #${order.id}`,
+        email,
+        givenName: String(billing.first_name ?? "").trim() || undefined,
+        familyName: String(billing.last_name ?? "").trim() || undefined,
+      });
+      return customer.id;
     },
   };
 }
 
 function parseReversalEvent(data: unknown): WooReversalEventData {
-  const rec = (data && typeof data === "object" ? data : {}) as Record<string, unknown>;
+  const rec = (data && typeof data === "object" ? data : {}) as Record<
+    string,
+    unknown
+  >;
   const id = String(rec.id ?? "").trim();
   const kind = rec.kind;
-  const reversalKey = typeof rec.reversalKey === "string" ? rec.reversalKey.trim() : "";
-  if (!/^\d+$/.test(id) || !reversalKey || (kind !== "cancel" && kind !== "full_refund" && kind !== "partial_refund")) {
-    throw new NonRetriableError(`${WOO_ORDER_REVERSAL_EVENT} requires numeric id, kind and reversalKey.`);
+  const reversalKey =
+    typeof rec.reversalKey === "string" ? rec.reversalKey.trim() : "";
+  if (
+    !/^\d+$/.test(id) ||
+    !reversalKey ||
+    (kind !== "cancel" && kind !== "full_refund" && kind !== "partial_refund")
+  ) {
+    throw new NonRetriableError(
+      `${WOO_ORDER_REVERSAL_EVENT} requires numeric id, kind and reversalKey.`,
+    );
   }
-  const refundIds = Array.isArray(rec.refundIds) ? rec.refundIds.map(Number).filter(Number.isInteger) : [];
+  const refundIds = Array.isArray(rec.refundIds)
+    ? rec.refundIds.map(Number).filter(Number.isInteger)
+    : [];
   return { id, kind, reversalKey, refundIds };
 }
 
@@ -999,17 +1289,128 @@ export async function runWooOrderReversal({
     status: SagaStatusValue,
     extra: { currentStep?: string; lastError?: string | null },
   ) => {
-    await deps.store.insertOnce({ sagaType: WOO_ORDER_REVERSAL_SAGA, correlationKey: key, status });
+    await deps.store.insertOnce({
+      sagaType: WOO_ORDER_REVERSAL_SAGA,
+      correlationKey: key,
+      status,
+    });
     await deps.store.setStatus(WOO_ORDER_REVERSAL_SAGA, key, status, extra);
   };
 
   const mode = await step.run("resolve-mode", async () => deps.getOrderMode());
   if (!canMutateKatanaOrders(mode)) {
     await step.run("reversal-dry-run", async () => {
-      console.log(JSON.stringify({ tag: "woo-reversal-dry-run", wooOrderId, kind: data.kind, mode, reversalKey: key }));
+      console.log(
+        JSON.stringify({
+          tag: "woo-reversal-dry-run",
+          wooOrderId,
+          kind: data.kind,
+          mode,
+          reversalKey: key,
+        }),
+      );
       await setReversal("PENDING", { currentStep: "dry_run_logged" });
     });
-    return { ok: true as const, dryRun: true as const, wooOrderId, kind: data.kind, pipelineMode: mode };
+    return {
+      ok: true as const,
+      dryRun: true as const,
+      wooOrderId,
+      kind: data.kind,
+      pipelineMode: mode,
+    };
+  }
+
+  // PR #14 — post WOO-RFD-<refundId> when live + post-cutover (never Account 118).
+  if (
+    (data.kind === "full_refund" || data.kind === "partial_refund") &&
+    (await step.run("resolve-qbo-refund-gate", async () => deps.canPostQbo()))
+  ) {
+    const order = await step.run("fetch-woo-order-for-refund", () =>
+      deps.fetchOrder(wooOrderId),
+    );
+    if (order) {
+      const admission = evaluateWooOrderQboLedgerAdmission(order as never);
+      if (admission.admitted) {
+        const refunds = await step.run("fetch-woo-refunds-for-qbo", () =>
+          deps.fetchRefunds(wooOrderId),
+        );
+        const wanted = new Set(
+          (data.refundIds ?? []).map(String).filter((id) => /^\d+$/.test(id)),
+        );
+        const targets = (refunds as Array<Record<string, unknown>>).filter(
+          (r) => {
+            const id = String(r.id ?? "");
+            return wanted.size === 0 || wanted.has(id);
+          },
+        );
+        const customerId = await step.run(
+          "resolve-qbo-customer-for-refund",
+          async () => {
+            if (deps.resolveCustomer) return deps.resolveCustomer(order);
+            return "";
+          },
+        );
+        for (const refund of targets) {
+          const amounts = extractWooRefundAmounts(refund);
+          if (!/^\d+$/.test(amounts.refundId) || !customerId) continue;
+          await step.run(`post-woo-rfd-${amounts.refundId}`, async () => {
+            const refundCreatedMs = (() => {
+              const gmt =
+                typeof refund.date_created_gmt === "string"
+                  ? Date.parse(`${refund.date_created_gmt}Z`)
+                  : NaN;
+              if (Number.isFinite(gmt)) return gmt;
+              const local =
+                typeof refund.date_created === "string"
+                  ? Date.parse(refund.date_created)
+                  : NaN;
+              return Number.isFinite(local) ? local : Date.now();
+            })();
+            const entry = buildWooRefundReversalEntry({
+              wooOrderId,
+              refundId: amounts.refundId,
+              txnDate: accountingDate(refundCreatedMs),
+              qboCustomerId: customerId,
+              grossRefundRaw: amounts.grossRefundRaw,
+              taxRefundRaw: amounts.taxRefundRaw,
+            });
+            const body: Record<string, unknown> = {
+              ...entry,
+              PrivateNote: appendCcLineagePrivateNote(entry.PrivateNote, {
+                wooOrderId,
+                paymentId: String(order.transaction_id ?? wooOrderId),
+                source: "woocommerce",
+                attr: wooAttributionFromMeta(
+                  (order.meta_data as ReadonlyArray<{
+                    key?: string;
+                    value?: unknown;
+                  }>) ?? null,
+                ),
+              }),
+            };
+            await postIdempotentQboJournalOrDeposit({
+              docNumbers: [entry.DocNumber],
+              requestId: qboRequestId(
+                `woocommerce:rfd:${amounts.refundId}`,
+                "woo_refund_je",
+              ),
+              body,
+              lane: "woo",
+              findByDocNumber: deps.findRefundByDocNumber,
+              postJournal: deps.postRefundJournal
+                ? async (payload, options) =>
+                    deps.postRefundJournal!({
+                      body: payload,
+                      docNumber: entry.DocNumber,
+                      requestId: options.requestId,
+                    })
+                : undefined,
+              claimLock: noQboPostLock,
+            });
+          });
+        }
+      }
+    }
   }
 
   const refundedLineItemIds =
@@ -1019,10 +1420,16 @@ export async function runWooOrderReversal({
         )
       : null;
 
-  const snapshot = await runKatanaStep<KatanaProductionSnapshot>(step, "inspect-katana-production", () =>
-    wooKatanaCall(() => deps.katana.snapshot(orderNo, wooOrderId)),
+  const snapshot = await runKatanaStep<KatanaProductionSnapshot>(
+    step,
+    "inspect-katana-production",
+    () => wooKatanaCall(() => deps.katana.snapshot(orderNo, wooOrderId)),
   );
-  const plan = planWooReversal({ kind: data.kind, snapshot, refundedLineItemIds });
+  const plan = planWooReversal({
+    kind: data.kind,
+    snapshot,
+    refundedLineItemIds,
+  });
 
   if (plan.action === "CONCESSION_ONLY") {
     await step.run("record-partial-concession", async () => {
@@ -1032,12 +1439,20 @@ export async function runWooOrderReversal({
         message: `Woo order ${wooOrderId}: partial refund (concession only); Katana untouched. QBO deposit adjustment pending.`,
         detail: { reversalKey: key, refundIds: data.refundIds ?? [] },
       });
-      await setReversal("COMPLETED", { currentStep: "partial_refund_concession" });
+      await setReversal("COMPLETED", {
+        currentStep: "partial_refund_concession",
+      });
     });
-    return { ok: true as const, wooOrderId, kind: data.kind, action: plan.action };
+    return {
+      ok: true as const,
+      wooOrderId,
+      kind: data.kind,
+      action: plan.action,
+    };
   }
 
-  const prefix = plan.action === "SAFE_CANCEL" ? SAFE_CANCEL_PREFIX : STOP_WORK_PREFIX;
+  const prefix =
+    plan.action === "SAFE_CANCEL" ? SAFE_CANCEL_PREFIX : STOP_WORK_PREFIX;
   await runKatanaStep(step, `stamp-${plan.action.toLowerCase()}`, () =>
     wooKatanaCall(async () => {
       const stamped: number[] = [];
@@ -1060,16 +1475,32 @@ export async function runWooOrderReversal({
 
   if (plan.action === "SAFE_CANCEL") {
     await step.run("finalize-safe-cancel", async () => {
-      if (plan.closeFulfillClaim) await deps.closeFulfillClaim(wooOrderId, "AUTO_CANCELLED_PRE_PRODUCTION");
+      if (plan.closeFulfillClaim)
+        await deps.closeFulfillClaim(
+          wooOrderId,
+          "AUTO_CANCELLED_PRE_PRODUCTION",
+        );
       await deps.recordDlq({
         wooOrderId,
         code: plan.dlqCode,
         message: `Woo order ${wooOrderId} ${data.kind}: production NOT_STARTED, auto-cancelled pre-production (SO/MOs stamped DO NOT START; remove in Katana by hand). QBO deposit reversal pending.`,
-        detail: { reversalKey: key, salesOrderId: snapshot.salesOrderId, moIds: plan.moIds },
+        detail: {
+          reversalKey: key,
+          salesOrderId: snapshot.salesOrderId,
+          moIds: plan.moIds,
+        },
       });
-      await setReversal("COMPLETED", { currentStep: "auto_cancelled_pre_production" });
+      await setReversal("COMPLETED", {
+        currentStep: "auto_cancelled_pre_production",
+      });
     });
-    return { ok: true as const, wooOrderId, kind: data.kind, action: plan.action, moIds: plan.moIds };
+    return {
+      ok: true as const,
+      wooOrderId,
+      kind: data.kind,
+      action: plan.action,
+      moIds: plan.moIds,
+    };
   }
 
   await step.run("finalize-stop-work-hold", async () => {
@@ -1078,7 +1509,12 @@ export async function runWooOrderReversal({
       wooOrderId,
       code: plan.dlqCode,
       message,
-      detail: { reversalKey: key, salesOrderId: snapshot.salesOrderId, moIds: plan.moIds, production: plan.production },
+      detail: {
+        reversalKey: key,
+        salesOrderId: snapshot.salesOrderId,
+        moIds: plan.moIds,
+        production: plan.production,
+      },
     });
     await setReversal("SAGA_FAILED_REQUIRES_MANUAL_INTERVENTION", {
       currentStep: "shop_floor_wip_hold",
@@ -1086,7 +1522,13 @@ export async function runWooOrderReversal({
     });
     await deps.alert({ wooOrderId, message });
   });
-  return { ok: true as const, wooOrderId, kind: data.kind, action: plan.action, moIds: plan.moIds };
+  return {
+    ok: true as const,
+    wooOrderId,
+    kind: data.kind,
+    action: plan.action,
+    moIds: plan.moIds,
+  };
 }
 
 export const processWooOrderReversal = inngest.createFunction(
@@ -1096,7 +1538,10 @@ export const processWooOrderReversal = inngest.createFunction(
     triggers: [{ event: WOO_ORDER_REVERSAL_EVENT }],
     idempotency: IDEMPOTENCY_BY_EVENT_ID,
     priority: { run: "100" },
-    concurrency: [{ limit: 1, key: "event.data.id" }, KATANA_TENANT_CONCURRENCY],
+    concurrency: [
+      { limit: 1, key: "event.data.id" },
+      KATANA_TENANT_CONCURRENCY,
+    ],
     retries: 3,
   },
   async ({ event, step }) =>

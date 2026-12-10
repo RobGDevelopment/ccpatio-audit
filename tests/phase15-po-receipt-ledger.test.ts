@@ -753,6 +753,8 @@ describe("Katana PO receipt ledger + QBO bill posting on real PGlite (QA-15.2, Q
             env: {
               QBO_LEDGER_MODE: "live",
               LEDGER_COMPANY_TIMEZONE: "America/Phoenix",
+              // PR #14: perpetual mode still fail-closes without a numeric 319 AccountRef.
+              KATANA_PO_BILL_ACCOUNTING_MODE: "perpetual_raw_materials_319",
               ...(badAccount !== undefined
                 ? { QBO_RAW_MATERIALS_ASSET_ACCOUNT_ID: badAccount }
                 : {}),

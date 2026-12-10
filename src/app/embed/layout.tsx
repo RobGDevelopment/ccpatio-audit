@@ -4,6 +4,8 @@ import {
   EMBED_TOKEN_HEADER,
   type EmbedSessionClaims,
   embedKeyIsValid,
+  getEmbedSessionSigningSecret,
+  getEmbedSessionVerifySecrets,
   getGhlEmbedSecret,
   mintEmbedSessionToken,
   verifyEmbedSessionToken,
@@ -162,21 +164,28 @@ export default async function EmbedLayout({
   children: React.ReactNode;
 }>) {
   const hdrs = await headers();
-  const secret = getGhlEmbedSecret();
+  const urlKey = getGhlEmbedSecret();
+  const signingSecret = getEmbedSessionSigningSecret();
+  const verifySecrets = getEmbedSessionVerifySecrets();
   const existing = hdrs.get(EMBED_TOKEN_HEADER);
   let embedToken: string | null = null;
   let embedClaims: EmbedSessionClaims | null = null;
+  // Reuse a still-valid signed token (proxy + client) — never remint on every SSR.
   if (existing) {
-    const verified = await verifyEmbedSessionToken(existing, secret);
+    const verified = await verifyEmbedSessionToken(existing, verifySecrets);
     if (verified) {
       embedToken = existing;
       embedClaims = verified;
     }
   }
-  if (!embedToken && embedKeyIsValid(hdrs.get(EMBED_KEY_HEADER), secret)) {
-    embedToken = await mintEmbedSessionToken(secret);
+  if (
+    !embedToken &&
+    embedKeyIsValid(hdrs.get(EMBED_KEY_HEADER), urlKey) &&
+    signingSecret
+  ) {
+    embedToken = await mintEmbedSessionToken(signingSecret);
     if (embedToken) {
-      embedClaims = await verifyEmbedSessionToken(embedToken, secret);
+      embedClaims = await verifyEmbedSessionToken(embedToken, verifySecrets);
     }
   }
 
