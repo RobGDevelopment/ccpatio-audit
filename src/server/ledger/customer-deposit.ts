@@ -700,13 +700,33 @@ function assertEntryHeader(txnDate: string, docNumber: string): void {
   if (doc.length < 1 || doc.length > 21) throw new LedgerInvariantError("DocNumber must be 1..21 chars.");
 }
 
+/**
+ * Horizon 2.2 / QBO AST Error 6000 guard:
+ * Attach `Entity: Customer` ONLY on JournalEntry lines targeting Customer Deposits
+ * (`QBO_CUSTOMER_DEPOSIT_ACCOUNT_ID` / Account 27). Never attach Entity on Sales Taxes
+ * Payable (`1150040003`), Merchant Fees, or Clearing — AST rejects Customer EntityRef
+ * on tax-agency liability lines with Error 6000.
+ */
+export function shouldAttachCustomerEntityOnJeLine(
+  accountId: string,
+  customerDepositsAccountId: string | null | undefined,
+): boolean {
+  const account = String(accountId ?? "").trim();
+  const deposits = String(customerDepositsAccountId ?? "").trim();
+  return QBO_ID_PATTERN.test(account) && QBO_ID_PATTERN.test(deposits) && account === deposits;
+}
+
 function jeLine(
   description: string,
   cents: number,
   postingType: "Debit" | "Credit",
   accountId: string,
   customerId?: string,
+  customerDepositsAccountId?: string,
 ): JournalEntryLine {
+  const attachEntity =
+    Boolean(customerId) &&
+    shouldAttachCustomerEntityOnJeLine(accountId, customerDepositsAccountId ?? accountId);
   return {
     Description: description,
     Amount: toQboAmount(cents),
@@ -714,7 +734,9 @@ function jeLine(
     JournalEntryLineDetail: {
       PostingType: postingType,
       AccountRef: { value: accountId },
-      ...(customerId ? { Entity: { Type: "Customer" as const, EntityRef: { value: customerId } } } : {}),
+      ...(attachEntity
+        ? { Entity: { Type: "Customer" as const, EntityRef: { value: customerId! } } }
+        : {}),
     },
   };
 }
@@ -783,10 +805,20 @@ export function buildStripeSaleEntry(input: StripeSaleEntryInput): LedgerJournal
 
   const description = `Stripe sale ${input.orderRef}`;
   const lines: JournalEntryLine[] = [
+    // Clearing: Entity omitted (Horizon 2.2).
     jeLine(description, input.grossCents, "Debit", clearing),
-    jeLine(`Customer deposit ${input.orderRef}`, depositsCents, "Credit", deposits, customerId),
+    // Account 27 Customer Deposits: Entity REQUIRED.
+    jeLine(
+      `Customer deposit ${input.orderRef}`,
+      depositsCents,
+      "Credit",
+      deposits,
+      customerId,
+      deposits,
+    ),
   ];
   if (input.totalTaxCents > 0) {
+    // Sales Taxes Payable: Entity OMITTED — prevents QBO AST Error 6000.
     lines.push(jeLine(`Sales tax (TaxJar) ${input.orderRef}`, input.totalTaxCents, "Credit", tax));
   }
   return finalizeEntry(
@@ -871,9 +903,17 @@ export function buildStripeFullRefundEntry(input: {
     throw new LedgerInvariantError("Stripe Clearing, Customer Deposits and Sales Tax Payable must differ.");
   }
   const lines: JournalEntryLine[] = [
-    jeLine(`Refund customer deposit ${input.orderRef}`, depositsCents, "Debit", deposits, customerId),
+    jeLine(
+      `Refund customer deposit ${input.orderRef}`,
+      depositsCents,
+      "Debit",
+      deposits,
+      customerId,
+      deposits,
+    ),
   ];
   if (input.taxRefundCents > 0) {
+    // Sales Taxes Payable: Entity OMITTED — prevents QBO AST Error 6000.
     lines.push(jeLine(`Refund sales tax ${input.orderRef}`, input.taxRefundCents, "Debit", tax));
   }
   lines.push(jeLine(`Stripe refund ${input.orderRef}`, input.grossRefundCents, "Credit", clearing));

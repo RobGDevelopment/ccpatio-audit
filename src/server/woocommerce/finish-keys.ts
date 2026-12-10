@@ -345,6 +345,18 @@ const FABRIC_NAME_INDEX: ReadonlyMap<string, string> = (() => {
   m.set("posh sapphire (p)", "FAB-POS-SAP");
   m.set("snow cap", "FAB-SNO-CAP");
   m.set("snow cap ultraleather", "FAB-SNO-CAP");
+  // Precise Fawn grade / collection labels (Mia 2026-12-10 swatch + WAPF).
+  m.set("precise fawn", "FAB-PRE-FAW");
+  m.set("precise fawn (a)", "FAB-PRE-FAW");
+  m.set("precise fawn (b)", "FAB-PRE-FAW");
+  m.set("precise fawn (c)", "FAB-PRE-FAW");
+  m.set("precise fawn (d)", "FAB-PRE-FAW");
+  m.set("precise fawn (e)", "FAB-PRE-FAW");
+  m.set("precise fawn (f)", "FAB-PRE-FAW");
+  m.set("precise fawn (p)", "FAB-PRE-FAW");
+  m.set("sunbrella precise fawn", "FAB-PRE-FAW");
+  m.set("sunbrella precise fawn (c)", "FAB-PRE-FAW");
+  m.set("sunbrella precise fawn (p)", "FAB-PRE-FAW");
   // Explicit short nicknames used in legacy APF tests. Bare "canvas" is NOT mapped: it names a
   // Sunbrella family (White / Black / Henna / Navy), never one colour (see isBareCanvasFabricValue).
   m.set("ash", "FAB-ACT-ASH");

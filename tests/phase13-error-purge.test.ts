@@ -199,8 +199,9 @@ describe("POST /api/webhooks/clover", () => {
         data: { merchantId: "M1", paymentId: "P:ABC" },
       },
       // PR #13.1: the worker re-reads the payment and reverses only when result === "VOIDED".
+      // Absent Clover `ts` → sha256(event).slice(0,12) so tip vs VOIDED UPDATEs never collapse.
       {
-        id: "clover:M1:P:ZZZ:UPDATE:",
+        id: "clover:M1:P:ZZZ:UPDATE:29ef853916a1",
         name: "clover/payment.updated",
         data: { merchantId: "M1", paymentId: "P:ZZZ" },
       },
