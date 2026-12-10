@@ -93,6 +93,19 @@ describe("plugin v1.8.6 — zero-trust sync + cart", () => {
     expect(baked).toContain('data-single-qty="');
     // Timeout / transport failures must never produce a $0 rate.
     expect(baked).toMatch(/add_emergency_checkout_rates\(\s*true,\s*\$reason,\s*false\s*\)/);
+    // Look-Ahead 1.4 Concierge hold CTA (verified Scottsdale DID, never markdown 480-630-3629).
+    expect(baked).toContain("ccpatio_last_ship_hold_code");
+    expect(baked).toContain("woocommerce_no_shipping_available_html");
+    expect(baked).toContain("woocommerce_cart_no_shipping_available_html");
+    expect(baked).toContain("QUOTE_TRANSIENT_ERROR");
+    expect(baked).toContain("CONCIERGE_");
+    expect(baked).toContain("480-949-4500");
+    expect(baked).not.toContain("480-630-3629");
+    // Look-Ahead 2 optional options[] / Gray|Tan choice (inert while enabled:false).
+    expect(baked).toContain("ccpatio_addon_choice");
+    expect(baked).toContain("ccpatio_hub_validate_addon_choice");
+    expect(baked).toContain("_ccpatio_selected_addons_v2");
+    expect(baked).toContain("ccpatio-addon-choice-sel");
   });
 
   it.skipIf(!HAS_LOCAL_PHP)("baked PHP passes local `php -l`", () => {

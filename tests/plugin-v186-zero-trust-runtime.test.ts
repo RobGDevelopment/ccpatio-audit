@@ -211,6 +211,13 @@ describe("plugin v1.8.6 — contract assertions on baked PHP", () => {
       "WC_Product_Simple",
       "WC_Product_Variable",
       "WC_Product_Variation",
+      "Look-Ahead 1.4",
+      "Look-Ahead 2",
+      "ccpatio_hub_set_ship_hold",
+      "ccpatio_addon_choice",
+      "480-949-4500",
+      "CONCIERGE_OVERSIZED_120",
+      "QUOTE_TRANSIENT_ERROR",
     ]) {
       expect(harness, needle).toContain(needle);
     }

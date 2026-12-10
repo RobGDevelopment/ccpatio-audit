@@ -664,7 +664,8 @@ function ccpatio_hub_shipping_init() {
                                 if ( is_wp_error( $response ) ) {
                                         $err_msg = strtolower( (string) $response->get_error_message() );
                                         $reason  = ( false !== strpos( $err_msg, 'timed out' ) || false !== strpos( $err_msg, 'timeout' ) ) ? 'timeout' : 'transport';
-                                        // Never poison session/transient with a failed quote.
+                                        // Look-Ahead 1.4: never cache/register a $0 rate on hold/error — surface transient notice instead.
+                                        ccpatio_hub_set_ship_hold( 'QUOTE_TRANSIENT_ERROR', '' );
                                         $this->add_emergency_checkout_rates( true, $reason, false );
                                         return;
                                 }
@@ -672,10 +673,19 @@ function ccpatio_hub_shipping_init() {
                                 $raw  = wp_remote_retrieve_body( $response );
                                 $json = json_decode( $raw, true );
                                 if ( $code < 200 || $code >= 300 ) {
+                                        ccpatio_hub_set_ship_hold( 'QUOTE_TRANSIENT_ERROR', '' );
                                         $this->add_emergency_checkout_rates( true, ( 401 === $code || 403 === $code ) ? 'auth' : ( 504 === $code ? 'timeout' : 'http' ), false );
                                         return;
                                 }
+                                // Look-Ahead 1.4: Hub Zone 4 hard-hold (rates:[] + holdCode) — never invent $0 rates.
+                                if ( is_array( $json ) && empty( $json['rates'] ) && ! empty( $json['holdCode'] ) ) {
+                                        $hold_code = sanitize_text_field( (string) $json['holdCode'] );
+                                        $hold_msg  = ! empty( $json['customerMessage'] ) ? sanitize_text_field( (string) $json['customerMessage'] ) : '';
+                                        ccpatio_hub_set_ship_hold( $hold_code, $hold_msg );
+                                        return;
+                                }
                                 if ( ! is_array( $json ) || ( empty( $json['rates'] ) && empty( $json['ltlBlockedReason'] ) ) ) {
+                                        ccpatio_hub_set_ship_hold( 'QUOTE_TRANSIENT_ERROR', '' );
                                         $this->add_emergency_checkout_rates( true, 'empty', ! empty( $json['allowZeroRate'] ) );
                                         return;
                                 }
@@ -703,7 +713,7 @@ function ccpatio_hub_shipping_init() {
                         $total_lbs    = isset( $body['palletSummary']['totalWeightLbs'] ) ? (float) $body['palletSummary']['totalWeightLbs'] : 0;
 
                         $added = 0;
-                        foreach ( $body['rates'] as $rate ) {
+                        foreach ( ( isset( $body['rates'] ) && is_array( $body['rates'] ) ? $body['rates'] : array() ) as $rate ) {
                                 if ( ! is_array( $rate ) || empty( $rate['id'] ) ) {
                                         continue;
                                 }
@@ -730,7 +740,15 @@ function ccpatio_hub_shipping_init() {
                                 );
                                 $added++;
                         }
-                        if ( $added < 1 ) {
+                        if ( $added > 0 ) {
+                                // Valid rates returned — clear any prior Zone 4 / transient hold.
+                                ccpatio_hub_set_ship_hold( '', '' );
+                        } elseif ( ! empty( $body['holdCode'] ) ) {
+                                $hold_code = sanitize_text_field( (string) $body['holdCode'] );
+                                $hold_msg  = ! empty( $body['customerMessage'] ) ? sanitize_text_field( (string) $body['customerMessage'] ) : '';
+                                ccpatio_hub_set_ship_hold( $hold_code, $hold_msg );
+                        } else {
+                                ccpatio_hub_set_ship_hold( 'QUOTE_TRANSIENT_ERROR', '' );
                                 $this->add_emergency_checkout_rates( true, 'empty' );
                         }
                 }
@@ -738,12 +756,81 @@ function ccpatio_hub_shipping_init() {
 }
 
 add_filter( 'woocommerce_shipping_methods', 'ccpatio_hub_shipping_add_method' );
+add_filter( 'woocommerce_no_shipping_available_html', 'ccpatio_hub_no_shipping_available_html', 20 );
+add_filter( 'woocommerce_cart_no_shipping_available_html', 'ccpatio_hub_no_shipping_available_html', 20 );
 
 function ccpatio_hub_shipping_add_method( $methods ) {
         if ( class_exists( 'WC_CCPatio_Hub_Shipping_Method' ) ) {
                 $methods['ccpatio_hub_shipping'] = 'WC_CCPatio_Hub_Shipping_Method';
         }
         return $methods;
+}
+
+/**
+ * Verified Scottsdale showroom phone (GHL/Twilio DID +14809494500).
+ * WP setting showroom_phone may override; never invent an unverified number.
+ */
+function ccpatio_hub_showroom_phone() {
+        $defaults = function_exists( 'ccpatio_hub_sync_defaults' )
+                ? ccpatio_hub_sync_defaults()
+                : array( 'showroom_phone' => '480-949-4500' );
+        $opts  = wp_parse_args( get_option( 'ccpatio_hub_sync_settings', array() ), $defaults );
+        $phone = isset( $opts['showroom_phone'] ) ? trim( (string) $opts['showroom_phone'] ) : '';
+        if ( '' === $phone ) {
+                $phone = '480-949-4500';
+        }
+        return $phone;
+}
+
+/** Persist / clear Zone 4 Concierge or transient hold metadata in WC session. */
+function ccpatio_hub_set_ship_hold( $hold_code, $hold_msg = '' ) {
+        if ( ! function_exists( 'WC' ) || ! WC() || ! WC()->session ) {
+                return;
+        }
+        $code = is_string( $hold_code ) ? trim( $hold_code ) : '';
+        $msg  = is_string( $hold_msg ) ? trim( $hold_msg ) : '';
+        if ( '' === $code ) {
+                WC()->session->set( 'ccpatio_last_ship_hold_code', null );
+                WC()->session->set( 'ccpatio_last_ship_hold_msg', null );
+                return;
+        }
+        WC()->session->set( 'ccpatio_last_ship_hold_code', $code );
+        WC()->session->set( 'ccpatio_last_ship_hold_msg', $msg );
+}
+
+/**
+ * Look-Ahead 1.4: replace Woo's generic "No shipping options were found" with a
+ * Concierge CTA (CONCIERGE_*) or a transient retry notice (QUOTE_TRANSIENT_ERROR).
+ */
+function ccpatio_hub_no_shipping_available_html( $html ) {
+        $hold_code = '';
+        $hold_msg  = '';
+        if ( function_exists( 'WC' ) && WC() && WC()->session ) {
+                $hold_code = (string) WC()->session->get( 'ccpatio_last_ship_hold_code' );
+                $hold_msg  = (string) WC()->session->get( 'ccpatio_last_ship_hold_msg' );
+        }
+        $phone = ccpatio_hub_showroom_phone();
+        $tel   = preg_replace( '/\\D+/', '', $phone );
+        if ( '' !== $hold_code && 0 === strpos( $hold_code, 'CONCIERGE_' ) ) {
+                $detail = '' !== $hold_msg
+                        ? $hold_msg
+                        : __( 'Your selection includes an oversized 120" piece or specialty delivery destination requiring custom crated White-Glove routing.', 'ccpatio-hub-shipping' );
+                return '<div class="ccpatio-concierge-hold" style="border:1px solid #c4a574;background:#faf7f2;padding:16px 18px;border-radius:8px;line-height:1.45;">'
+                        . '<strong style="display:block;margin-bottom:6px;">' . esc_html__( 'Custom White-Glove Freight Quote Required', 'ccpatio-hub-shipping' ) . '</strong>'
+                        . '<p style="margin:0 0 8px;">' . esc_html( $detail ) . '</p>'
+                        . '<p style="margin:0;">' . esc_html__( 'Please call our Scottsdale Showroom', 'ccpatio-hub-shipping' )
+                        . ' <a href="tel:+1' . esc_attr( $tel ) . '" style="font-weight:700;color:#1c1917;">' . esc_html( $phone ) . '</a>'
+                        . ' ' . esc_html__( 'or Solana Beach Showroom to finalize your custom freight quote and lock your production slot.', 'ccpatio-hub-shipping' )
+                        . '</p></div>';
+        }
+        if ( 'QUOTE_TRANSIENT_ERROR' === $hold_code || '' === $hold_code ) {
+                return '<div class="ccpatio-ship-transient" style="border:1px solid #a1a1aa;background:#fafafa;padding:16px 18px;border-radius:8px;line-height:1.45;">'
+                        . '<strong style="display:block;margin-bottom:6px;">' . esc_html__( 'Live Freight Rating Temporarily Unavailable', 'ccpatio-hub-shipping' ) . '</strong>'
+                        . '<p style="margin:0 0 8px;">' . esc_html__( 'Carrier servers took too long to respond. Please click Update Totals / re-enter your ZIP code in a moment, or contact our showroom to complete your order.', 'ccpatio-hub-shipping' ) . '</p>'
+                        . '<p style="margin:0;">' . esc_html__( 'Showroom:', 'ccpatio-hub-shipping' )
+                        . ' <a href="tel:+1' . esc_attr( $tel ) . '" style="font-weight:700;color:#1c1917;">' . esc_html( $phone ) . '</a></p></div>';
+        }
+        return $html;
 }
 
 /**
@@ -789,6 +876,8 @@ function ccpatio_hub_sync_defaults() {
                 'shared_secret'                 => $secret,
                 'pull_token'                    => $token,
                 'webhook_secret'                => $webhook_secret,
+                // Verified Scottsdale showroom main DID (GHL/Twilio +14809494500). Override in WP settings if needed.
+                'showroom_phone'                => '480-949-4500',
                 // v1.8.0 (F32): default ON — every FIN-* order is custom built-to-order and must acknowledge terms.
                 'enable_custom_order_terms' => '1',
                 // v1.7.3 (#5): Dynamic selected-size & dimensions subheader directly beneath product H1 (default ON).
@@ -808,6 +897,13 @@ function ccpatio_hub_sync_render_page() {
                 $opts['webhook_secret']                = isset( $_POST['webhook_secret'] ) ? sanitize_text_field( wp_unslash( $_POST['webhook_secret'] ) ) : ( isset( $opts['webhook_secret'] ) ? $opts['webhook_secret'] : '' );
                 $opts['enable_custom_order_terms']     = ! empty( $_POST['enable_custom_order_terms'] ) ? '1' : '0';
                 $opts['enable_dynamic_size_subheader'] = ! empty( $_POST['enable_dynamic_size_subheader'] ) ? '1' : '0';
+                if ( isset( $_POST['showroom_phone'] ) ) {
+                        $phone_raw = sanitize_text_field( wp_unslash( $_POST['showroom_phone'] ) );
+                        $digits    = preg_replace( '/\\D+/', '', $phone_raw );
+                        $opts['showroom_phone'] = ( 10 === strlen( (string) $digits ) )
+                                ? ( substr( $digits, 0, 3 ) . '-' . substr( $digits, 3, 3 ) . '-' . substr( $digits, 6, 4 ) )
+                                : ( '' !== $phone_raw ? $phone_raw : '480-949-4500' );
+                }
                 update_option( 'ccpatio_hub_sync_settings', $opts );
                 update_option( 'ccpatio_allow_canary_publish', ! empty( $_POST['ccpatio_allow_canary_publish'] ) ? '1' : '0' );
                 echo '<div class="notice notice-success"><p>' . esc_html__( 'Settings saved.', 'ccpatio-hub-shipping' ) . '</p></div>';
@@ -834,6 +930,13 @@ function ccpatio_hub_sync_render_page() {
                                 <tr>
                                         <th><label for="webhook_secret"><?php echo esc_html__( 'Order webhook secret (optional — preserves existing if blank)', 'ccpatio-hub-shipping' ); ?></label></th>
                                         <td><input name="webhook_secret" id="webhook_secret" type="password" class="regular-text" value="<?php echo esc_attr( isset( $opts['webhook_secret'] ) ? $opts['webhook_secret'] : '' ); ?>" /></td>
+                                </tr>
+                                <tr>
+                                        <th><label for="showroom_phone"><?php echo esc_html__( 'Showroom phone (Concierge hold CTA)', 'ccpatio-hub-shipping' ); ?></label></th>
+                                        <td>
+                                                <input name="showroom_phone" id="showroom_phone" type="text" class="regular-text" value="<?php echo esc_attr( isset( $opts['showroom_phone'] ) ? (string) $opts['showroom_phone'] : '480-949-4500' ); ?>" />
+                                                <p class="description"><?php echo esc_html__( 'Verified Scottsdale showroom default is 480-949-4500. Displayed on Zone 4 Concierge / transient freight notices.', 'ccpatio-hub-shipping' ); ?></p>
+                                        </td>
                                 </tr>
                                 <tr>
                                         <th><label for="enable_custom_order_terms"><?php echo esc_html__( 'Custom-Order Terms Checkout Checkbox', 'ccpatio-hub-shipping' ); ?></label></th>
@@ -3458,16 +3561,33 @@ function ccpatio_hub_stamp_finish_skus( $item, $cart_item_key, $values, $order )
         if ( ! empty( $values['_ccpatio_addons_selected'] ) && is_array( $values['_ccpatio_addons_selected'] ) ) {
                 $item->add_meta_data( '_ccpatio_addons_selected_json', wp_json_encode( array_values( $values['_ccpatio_addons_selected'] ) ), true );
                 $human = array();
+                $canonical_v2 = array();
                 foreach ( $values['_ccpatio_addons_selected'] as $a ) {
                         if ( ! is_array( $a ) || empty( $a['label'] ) ) {
                                 continue;
                         }
                         $aq = isset( $a['qty'] ) ? max( 1, (int) $a['qty'] ) : 1;
                         $up = isset( $a['unitPriceDelta'] ) ? (float) $a['unitPriceDelta'] : 0;
-                        $human[] = sprintf( '%s x %d (+$%0.2f)', (string) $a['label'], $aq, $up * $aq );
+                        $choice = isset( $a['choice'] ) ? trim( (string) $a['choice'] ) : '';
+                        if ( '' !== $choice ) {
+                                $human[] = sprintf( '%s — %s (+$%0.2f)', (string) $a['label'], $choice, $up * $aq );
+                        } else {
+                                $human[] = sprintf( '%s x %d (+$%0.2f)', (string) $a['label'], $aq, $up * $aq );
+                        }
+                        $canonical_v2[] = array(
+                                'sku'     => isset( $a['addonSku'] ) ? (string) $a['addonSku'] : '',
+                                'qbo_sku' => isset( $a['qboItemSku'] ) ? (string) $a['qboItemSku'] : '',
+                                'price'   => $up,
+                                'qty'     => $aq,
+                                'choice'  => $choice,
+                        );
                 }
                 if ( ! empty( $human ) ) {
                         $item->add_meta_data( 'Selected Add-Ons', implode( '; ', $human ), true );
+                }
+                // Look-Ahead 2: HPOS-safe canonical JSON for Hub/Katana (Gray vs Tan distinct).
+                if ( ! empty( $canonical_v2 ) ) {
+                        $item->add_meta_data( '_ccpatio_selected_addons_v2', wp_json_encode( $canonical_v2 ), true );
                 }
         }
         unset( $cart_item_key, $order );
@@ -3500,6 +3620,7 @@ add_filter( 'woocommerce_get_item_data', function( $a=null, $b=null ){ return cc
 add_filter( 'woocommerce_get_item_data', function( $a=null, $b=null ){ return ccpatio_hub_try_filter( 'ccpatio_hub_display_cart_item_fabric', $a, $b ); }, 21, 2 );
 add_filter( 'woocommerce_add_to_cart_validation', function( $a=null, $b=null, $c=null ){ return ccpatio_hub_try_filter( 'ccpatio_hub_validate_conditional_dekton', $a, $b, $c ); }, 25, 3 );
 add_filter( 'woocommerce_add_to_cart_validation', function( $a=null, $b=null, $c=null ){ return ccpatio_hub_try_filter( 'ccpatio_hub_validate_interactive_fabric', $a, $b, $c ); }, 26, 3 );
+add_filter( 'woocommerce_add_to_cart_validation', function( $a=null, $b=null, $c=null ){ return ccpatio_hub_try_filter( 'ccpatio_hub_validate_addon_choice', $a, $b, $c ); }, 27, 3 );
 
 /**
  * v1.7.3 (#5): Check whether the Dynamic Selected-Size Subheader is enabled
@@ -4271,6 +4392,26 @@ function ccpatio_hub_read_product_addons( $product_id ) {
                 if ( 'FIN-ESY-MIS-ARMS' === $sku && ( '' === $label || 'Arms' === $label ) ) {
                         $label = 'Arms (2-Arm Set)';
                 }
+                // Look-Ahead 2: optional required choice list (e.g. Cover Color Gray|Tan). Empty/absent = checkbox-only (fc259f7 parity).
+                $options = array();
+                if ( ! empty( $row['options'] ) && is_array( $row['options'] ) ) {
+                        foreach ( $row['options'] as $opt ) {
+                                $opt_s = sanitize_text_field( (string) $opt );
+                                if ( '' !== $opt_s ) {
+                                        $options[] = $opt_s;
+                                }
+                        }
+                }
+                $choice_label = isset( $row['requiredChoiceLabel'] ) ? sanitize_text_field( (string) $row['requiredChoiceLabel'] ) : '';
+                if ( '' === $choice_label && isset( $row['required_choice_label'] ) ) {
+                        $choice_label = sanitize_text_field( (string) $row['required_choice_label'] );
+                }
+                $qbo_sku = '';
+                if ( ! empty( $row['qboItemSku'] ) ) {
+                        $qbo_sku = strtoupper( sanitize_text_field( (string) $row['qboItemSku'] ) );
+                } elseif ( ! empty( $row['qbo_item_sku'] ) ) {
+                        $qbo_sku = strtoupper( sanitize_text_field( (string) $row['qbo_item_sku'] ) );
+                }
                 $out[ $sku ] = array(
                         'addonSku'             => $sku,
                         'label'                => $label,
@@ -4283,6 +4424,9 @@ function ccpatio_hub_read_product_addons( $product_id ) {
                         'weightLb'             => isset( $row['weightLb'] ) ? max( 0, (float) $row['weightLb'] ) : 0,
                         'katanaVariantId'      => isset( $row['katanaVariantId'] ) && is_numeric( $row['katanaVariantId'] ) ? (int) $row['katanaVariantId'] : null,
                         'requiresDektonFinish' => $requires_dekton,
+                        'options'              => $options,
+                        'requiredChoiceLabel'  => $choice_label,
+                        'qboItemSku'           => $qbo_sku,
                 );
         }
         return $out;
@@ -4343,6 +4487,18 @@ function ccpatio_hub_render_storefront_addons() {
                         }
                         echo '</select></label></div>';
                 }
+                // Look-Ahead 2: required [Gray|Tan] (or other) choice when options[] present — inert while add-on unchecked / enabled:false upstream.
+                if ( ! empty( $a['options'] ) && is_array( $a['options'] ) ) {
+                        $choice_lbl = ! empty( $a['requiredChoiceLabel'] ) ? (string) $a['requiredChoiceLabel'] : __( 'Select option', 'ccpatio-hub-shipping' );
+                        echo '<div class="ccpatio-addon-choice" data-addon-sku="' . esc_attr( $sku ) . '" style="margin:0 0 10px 24px;font-size:12px;display:none;">';
+                        echo '<label>' . esc_html( $choice_lbl ) . ' ';
+                        echo '<select class="ccpatio-addon-choice-sel" name="ccpatio_addon_choice[' . esc_attr( $sku ) . ']" data-sku="' . esc_attr( $sku ) . '" disabled>';
+                        echo '<option value="">' . esc_html__( 'Select Color...', 'ccpatio-hub-shipping' ) . '</option>';
+                        foreach ( $a['options'] as $opt ) {
+                                echo '<option value="' . esc_attr( (string) $opt ) . '">' . esc_html( (string) $opt ) . '</option>';
+                        }
+                        echo '</select></label></div>';
+                }
         }
         echo '<p class="ccpatio-addons-subtotal" data-base="' . esc_attr( (string) $base_price ) . '" style="margin:8px 0 0;font-size:12px;font-weight:600;"></p>';
         echo '</div>';
@@ -4357,7 +4513,7 @@ function ccpatio_hub_render_storefront_addons() {
                 . 'function readRaw(el){if(!el)return 0;var t=(el.textContent||"").trim();if(el.getAttribute("data-ccpatio-written")===t)return parseFloat(el.getAttribute("data-ccpatio-raw")||"0")||0;var v=num(t);el.setAttribute("data-ccpatio-raw",String(v));return v;}'
                 . 'function writeVal(el,v){if(!el)return;var t=money(v);el.textContent=t;el.setAttribute("data-ccpatio-written",t);}'
                 . 'function variationBase(){var vp=form.querySelector(".woocommerce-variation-price ins .amount")||form.querySelector(".woocommerce-variation-price .amount");return vp?num(vp.textContent):0;}'
-                . 'function hubAdd(){var add=0;var arms=Math.max(0,parseInt(wrap.getAttribute("data-arm-count")||"0",10)||0);wrap.querySelectorAll(".ccpatio-addon-cb").forEach(function(cb){var sku=cb.getAttribute("data-sku");var needs=cb.getAttribute("data-requires-dekton")==="1";if(needs){var sel=wrap.querySelector(".ccpatio-addon-dekton-sel[data-sku=\\""+sku+"\\"]");if(sel){sel.disabled=!cb.checked;sel.required=!!cb.checked;if(!cb.checked)sel.value="";}}if(!cb.checked)return;var mode=cb.getAttribute("data-pricing-mode")||"flat";var single=cb.getAttribute("data-single-qty")==="1"||sku==="FIN-ESY-MIS-ARMS"||sku==="FIN-ESY-CHS"||sku==="ADDON-IRONWOOD-UPGRADE";var qEl=wrap.querySelector(".ccpatio-addon-qty[data-sku=\\""+sku+"\\"]");var q=mode==="per_arm"?arms:(single?1:Math.max(1,Math.min(6,parseInt(qEl&&qEl.value||"1",10)||1)));add+=(parseFloat(cb.getAttribute("data-price")||"0")||0)*q;});return add;}'
+                . 'function hubAdd(){var add=0;var arms=Math.max(0,parseInt(wrap.getAttribute("data-arm-count")||"0",10)||0);wrap.querySelectorAll(".ccpatio-addon-cb").forEach(function(cb){var sku=cb.getAttribute("data-sku");var needs=cb.getAttribute("data-requires-dekton")==="1";if(needs){var sel=wrap.querySelector(".ccpatio-addon-dekton-sel[data-sku=\\""+sku+"\\"]");if(sel){sel.disabled=!cb.checked;sel.required=!!cb.checked;if(!cb.checked)sel.value="";}}var chWrap=wrap.querySelector(".ccpatio-addon-choice[data-addon-sku=\\""+sku+"\\"]");var chSel=wrap.querySelector(".ccpatio-addon-choice-sel[data-sku=\\""+sku+"\\"]");if(chWrap&&chSel){chWrap.style.display=cb.checked?"block":"none";chSel.disabled=!cb.checked;chSel.required=!!cb.checked;if(!cb.checked)chSel.value="";}if(!cb.checked)return;var mode=cb.getAttribute("data-pricing-mode")||"flat";var single=cb.getAttribute("data-single-qty")==="1"||sku==="FIN-ESY-MIS-ARMS"||sku==="FIN-ESY-CHS"||sku==="ADDON-IRONWOOD-UPGRADE";var qEl=wrap.querySelector(".ccpatio-addon-qty[data-sku=\\""+sku+"\\"]");var q=mode==="per_arm"?arms:(single?1:Math.max(1,Math.min(6,parseInt(qEl&&qEl.value||"1",10)||1)));add+=(parseFloat(cb.getAttribute("data-price")||"0")||0)*q;});return add;}'
                 . 'function upd(){var sub=wrap.querySelector(".ccpatio-addons-subtotal");var base=sub?(parseFloat(sub.getAttribute("data-base")||"0")||0):0;var add=hubAdd();if(sub){sub.textContent=add>0?("Selected Add-Ons: +$"+add.toFixed(2)+(base>0?(" · Est. Subtotal: $"+(base+add).toFixed(2)):"")):"";}'
                 . 'var optEl=valueEl(".wapf-options-total",/^options total/i);var grandEl=valueEl(".wapf-grand-total",/^grand total/i);if(!optEl&&!grandEl)return;var prodEl=valueEl(".wapf-product-total",/^product total/i);var vb=variationBase();var b=prodEl?num(prodEl.textContent):(vb>0?vb:base);var wopt=readRaw(optEl);if(optEl)writeVal(optEl,wopt+add);if(grandEl)writeVal(grandEl,b+wopt+add);}'
                 . 'function later(){setTimeout(upd,120);setTimeout(upd,400);}wrap.addEventListener("change",upd);if(form!==wrap){form.addEventListener("change",later);form.addEventListener("input",later);}if(window.jQuery){window.jQuery(document.body).on("found_variation reset_data","form.variations_form",later);}upd();later();'
@@ -4558,6 +4714,50 @@ function ccpatio_hub_fin_accordion_sanitizer_script() {
                 . 'function run(){bodies().forEach(scrub);}if(document.readyState==="loading"){document.addEventListener("DOMContentLoaded",run);}else{run();}setTimeout(run,800);})();</script>';
 }
 
+function ccpatio_hub_validate_addon_choice( $passed, $product_id, $quantity = 1 ) {
+        unset( $quantity );
+        if ( ! $passed ) {
+                return $passed;
+        }
+        if ( empty( $_POST['ccpatio_addons'] ) || ! is_array( $_POST['ccpatio_addons'] ) ) {
+                return $passed;
+        }
+        $catalog = ccpatio_hub_read_product_addons( (int) $product_id );
+        if ( empty( $catalog ) ) {
+                return $passed;
+        }
+        $posted_choice = isset( $_POST['ccpatio_addon_choice'] ) && is_array( $_POST['ccpatio_addon_choice'] )
+                ? $_POST['ccpatio_addon_choice']
+                : array();
+        foreach ( $_POST['ccpatio_addons'] as $raw_sku => $checked ) {
+                if ( empty( $checked ) ) {
+                        continue;
+                }
+                $sku = strtoupper( sanitize_text_field( wp_unslash( (string) $raw_sku ) ) );
+                if ( ! isset( $catalog[ $sku ] ) || empty( $catalog[ $sku ]['options'] ) || ! is_array( $catalog[ $sku ]['options'] ) ) {
+                        continue;
+                }
+                $raw_choice = isset( $posted_choice[ $raw_sku ] ) ? $posted_choice[ $raw_sku ] : ( isset( $posted_choice[ $sku ] ) ? $posted_choice[ $sku ] : '' );
+                $choice = sanitize_text_field( wp_unslash( (string) $raw_choice ) );
+                if ( ! in_array( $choice, $catalog[ $sku ]['options'], true ) ) {
+                        if ( function_exists( 'wc_add_notice' ) ) {
+                                $opts_list = implode( ' or ', $catalog[ $sku ]['options'] );
+                                wc_add_notice(
+                                        sprintf(
+                                                /* translators: 1: add-on label 2: allowed options */
+                                                __( 'Please select a color (%2$s) for your %1$s.', 'ccpatio-hub-shipping' ),
+                                                $catalog[ $sku ]['label'],
+                                                $opts_list
+                                        ),
+                                        'error'
+                                );
+                        }
+                        return false;
+                }
+        }
+        return $passed;
+}
+
 function ccpatio_hub_add_cart_item_addons( $cart_item_data, $product_id, $variation_id ) {
         if ( empty( $_POST['ccpatio_addons'] ) || ! is_array( $_POST['ccpatio_addons'] ) ) {
                 return $cart_item_data;
@@ -4571,6 +4771,9 @@ function ccpatio_hub_add_cart_item_addons( $cart_item_data, $product_id, $variat
                 : array();
         $posted_dekton = isset( $_POST['ccpatio_addons_dekton'] ) && is_array( $_POST['ccpatio_addons_dekton'] )
                 ? $_POST['ccpatio_addons_dekton']
+                : array();
+        $posted_choice = isset( $_POST['ccpatio_addon_choice'] ) && is_array( $_POST['ccpatio_addon_choice'] )
+                ? $_POST['ccpatio_addon_choice']
                 : array();
         // Resolve variation SKU for per_arm (variable products).
         $arm_sku = '';
@@ -4631,7 +4834,15 @@ function ccpatio_hub_add_cart_item_addons( $cart_item_data, $product_id, $variat
                                 continue;
                         }
                 }
-                $selected[] = array(
+                $choice = '';
+                if ( ! empty( $row['options'] ) && is_array( $row['options'] ) ) {
+                        $raw_ch = isset( $posted_choice[ $raw_sku ] ) ? $posted_choice[ $raw_sku ] : ( isset( $posted_choice[ $sku ] ) ? $posted_choice[ $sku ] : '' );
+                        $choice = sanitize_text_field( wp_unslash( (string) $raw_ch ) );
+                        if ( ! in_array( $choice, $row['options'], true ) ) {
+                                continue;
+                        }
+                }
+                $entry = array(
                         'addonSku'        => $row['addonSku'],
                         'label'           => $row['label'],
                         'qty'             => $qty,
@@ -4641,9 +4852,17 @@ function ccpatio_hub_add_cart_item_addons( $cart_item_data, $product_id, $variat
                         'katanaVariantId' => $row['katanaVariantId'],
                         'dektonSku'       => $dekton_sku ? $dekton_sku : null,
                 );
+                if ( '' !== $choice ) {
+                        $entry['choice'] = $choice;
+                }
+                if ( ! empty( $row['qboItemSku'] ) ) {
+                        $entry['qboItemSku'] = (string) $row['qboItemSku'];
+                }
+                $selected[] = $entry;
         }
         if ( ! empty( $selected ) ) {
                 $cart_item_data['_ccpatio_addons_selected'] = $selected;
+                // Include choice in hash so Gray vs Tan stay separate cart lines.
                 $cart_item_data['_ccpatio_addons_key']      = md5( wp_json_encode( $selected ) );
         }
         return $cart_item_data;
@@ -4755,10 +4974,12 @@ function ccpatio_hub_display_cart_item_addons( $item_data, $cart_item ) {
                 }
                 $up  = isset( $a['unitPriceDelta'] ) ? (float) $a['unitPriceDelta'] : 0;
                 $tot = number_format( $up * $aq, 2 );
+                $choice = isset( $a['choice'] ) ? trim( (string) $a['choice'] ) : '';
+                $name = '' !== $choice ? ( (string) $a['label'] . ' — ' . $choice ) : (string) $a['label'];
                 $suffix = 'per_arm' === $mode ? sprintf( ' × %d arm(s) (+$%s)', $aq, $tot ) : sprintf( ' × %d (+$%s)', $aq, $tot );
                 $item_data[] = array(
                         'key'     => (string) $a['label'],
-                        'display' => (string) $a['label'] . $suffix,
+                        'display' => $name . $suffix,
                 );
         }
         return $item_data;
@@ -6983,7 +7204,19 @@ export function hubShippingPhpHasV186ZeroTrust(
     php.includes("function ccpatio_hub_addon_is_single_qty") &&
     php.includes("FIN-ESY-MIS-ARMS") &&
     php.includes('data-single-qty="') &&
-    php.includes("ccpatio_hub_addon_is_single_qty( $sku, $row )")
+    php.includes("ccpatio_hub_addon_is_single_qty( $sku, $row )") &&
+    // Look-Ahead 1.4 + 2 (pre-upload intercept): Concierge hold CTA + optional options[] choice.
+    php.includes("function ccpatio_hub_set_ship_hold") &&
+    php.includes("function ccpatio_hub_no_shipping_available_html") &&
+    php.includes("ccpatio_last_ship_hold_code") &&
+    php.includes("woocommerce_no_shipping_available_html") &&
+    php.includes("CONCIERGE_") &&
+    php.includes("QUOTE_TRANSIENT_ERROR") &&
+    php.includes("480-949-4500") &&
+    php.includes("function ccpatio_hub_validate_addon_choice") &&
+    php.includes("ccpatio_addon_choice") &&
+    php.includes("_ccpatio_selected_addons_v2") &&
+    php.includes("ccpatio-addon-choice-sel")
   );
 }
 

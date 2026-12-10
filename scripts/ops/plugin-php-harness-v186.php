@@ -106,6 +106,28 @@ __h_stub( 'wp_remote_retrieve_body', '() { return ""; }' );
 __h_stub( 'wp_remote_retrieve_response_code', '() { return 200; }' );
 __h_stub( 'get_bloginfo', '() { return ""; }' );
 
+// Minimal WC()->session stub for Look-Ahead 1.4 hold helpers.
+if ( ! class_exists( 'CCPatio_H_Session' ) ) {
+	class CCPatio_H_Session {
+		private $data = array();
+		public function get( $k, $d = null ) { return array_key_exists( $k, $this->data ) ? $this->data[ $k ] : $d; }
+		public function set( $k, $v ) { if ( null === $v ) { unset( $this->data[ $k ] ); } else { $this->data[ $k ] = $v; } }
+	}
+}
+if ( ! class_exists( 'CCPatio_H_WC' ) ) {
+	class CCPatio_H_WC {
+		public $session;
+		public function __construct() { $this->session = new CCPatio_H_Session(); }
+	}
+}
+if ( ! function_exists( 'WC' ) ) {
+	function WC() {
+		if ( empty( $GLOBALS['__h_wc'] ) ) { $GLOBALS['__h_wc'] = new CCPatio_H_WC(); }
+		return $GLOBALS['__h_wc'];
+	}
+}
+
+
 // In-memory post meta (shared by get_post_meta / update_post_meta).
 __h_stub(
 	'get_post_meta',
@@ -297,6 +319,10 @@ const H_CRITICAL_FUNCTIONS = array(
 	'ccpatio_hub_read_product_addons',
 	'ccpatio_hub_render_storefront_addons',
 	'ccpatio_hub_add_cart_item_addons',
+	'ccpatio_hub_set_ship_hold',
+	'ccpatio_hub_showroom_phone',
+	'ccpatio_hub_no_shipping_available_html',
+	'ccpatio_hub_validate_addon_choice',
 );
 // Functions that must exist after loading for the run to be meaningful.
 const H_REQUIRED_FUNCTIONS = array(
@@ -671,6 +697,63 @@ if ( function_exists( 'ccpatio_hub_render_storefront_addons' ) && function_exist
 	h_assert( 'armless #30885 suppresses per_arm Ironwood on PDP', false === strpos( $html_a, 'FIN-ESY-MIS-ADDIRONWOOD' ), substr( $html_a, 0, 300 ) );
 }
 
+// Look-Ahead 1.4 hold CTA + Look-Ahead 2 options[] choice (inert until enabled covers).
+if ( function_exists( 'ccpatio_hub_set_ship_hold' ) && function_exists( 'ccpatio_hub_no_shipping_available_html' ) ) {
+	ccpatio_hub_set_ship_hold( 'CONCIERGE_OVERSIZED_120', 'Oversized 120-inch table requires White-Glove concierge routing.' );
+	$html_hold = ccpatio_hub_no_shipping_available_html( 'No shipping options were found.' );
+	h_assert( 'Look-Ahead 1.4 CONCIERGE hold renders luxury CTA', false !== strpos( $html_hold, 'Custom White-Glove Freight Quote Required' ) && false !== strpos( $html_hold, '480-949-4500' ), substr( (string) $html_hold, 0, 280 ) );
+	h_assert( 'Look-Ahead 1.4 session stores hold code', 'CONCIERGE_OVERSIZED_120' === (string) WC()->session->get( 'ccpatio_last_ship_hold_code' ) );
+	ccpatio_hub_set_ship_hold( 'QUOTE_TRANSIENT_ERROR', '' );
+	$html_tmp = ccpatio_hub_no_shipping_available_html( 'No shipping options were found.' );
+	h_assert( 'Look-Ahead 1.4 transient error renders retry notice', false !== strpos( $html_tmp, 'Live Freight Rating Temporarily Unavailable' ), substr( (string) $html_tmp, 0, 280 ) );
+	ccpatio_hub_set_ship_hold( '', '' );
+	h_assert( 'Look-Ahead 1.4 clear hold empties session', null === WC()->session->get( 'ccpatio_last_ship_hold_code' ) || '' === (string) WC()->session->get( 'ccpatio_last_ship_hold_code' ) );
+}
+
+if ( function_exists( 'ccpatio_hub_read_product_addons' ) && function_exists( 'ccpatio_hub_validate_addon_choice' ) && function_exists( 'ccpatio_hub_render_storefront_addons' ) ) {
+	$cover_json = wp_json_encode(
+		array(
+			array(
+				'addonSku'            => 'ADD-PRO-COV',
+				'label'               => 'Protective Cover',
+				'pricingMode'         => 'flat',
+				'unitPrice'           => 334.8,
+				'priceDelta'          => 334.8,
+				'options'             => array( 'Gray', 'Tan' ),
+				'requiredChoiceLabel' => 'Cover Color',
+				'qboItemSku'          => 'COV-DAI-DIN-98',
+			),
+			array(
+				'addonSku'    => 'FIN-ESY-MIS-ARMS',
+				'label'       => 'Arms',
+				'pricingMode' => 'flat',
+				'unitPrice'   => 200,
+				'priceDelta'  => 200,
+			),
+		)
+	);
+	update_post_meta( 90901, '_ccpatio_addons_json', $cover_json );
+	$parsed = ccpatio_hub_read_product_addons( 90901 );
+	h_assert( 'Look-Ahead 2 reads options[] for ADD-PRO-COV', isset( $parsed['ADD-PRO-COV']['options'] ) && in_array( 'Gray', $parsed['ADD-PRO-COV']['options'], true ) && in_array( 'Tan', $parsed['ADD-PRO-COV']['options'], true ) );
+	h_assert( 'Look-Ahead 2 Arms still has empty options (fc259f7 parity)', empty( $parsed['FIN-ESY-MIS-ARMS']['options'] ) );
+	$cover_prod = new WC_Product_Simple( 90901, array( 'sku' => 'FIN-DAI-DIN-98', 'price' => '8500' ) );
+	$GLOBALS['product'] = $cover_prod;
+	ob_start();
+	ccpatio_hub_render_storefront_addons();
+	$html_cov = (string) ob_get_clean();
+	h_assert( 'Look-Ahead 2 PDP renders ccpatio_addon_choice select', false !== strpos( $html_cov, 'name="ccpatio_addon_choice[ADD-PRO-COV]"' ) && false !== strpos( $html_cov, 'Gray' ) && false !== strpos( $html_cov, 'Tan' ), substr( $html_cov, 0, 400 ) );
+	h_assert( 'Look-Ahead 2 Arms still checkbox-only (no choice select)', false === strpos( $html_cov, 'ccpatio_addon_choice[FIN-ESY-MIS-ARMS]' ) );
+	$_POST['ccpatio_addons'] = array( 'ADD-PRO-COV' => '1' );
+	$_POST['ccpatio_addon_choice'] = array( 'ADD-PRO-COV' => '' );
+	$ok = ccpatio_hub_validate_addon_choice( true, 90901, 1 );
+	h_assert( 'Look-Ahead 2 ATC blocks missing Gray/Tan choice', false === $ok );
+	$_POST['ccpatio_addon_choice'] = array( 'ADD-PRO-COV' => 'Gray' );
+	$ok2 = ccpatio_hub_validate_addon_choice( true, 90901, 1 );
+	h_assert( 'Look-Ahead 2 ATC accepts Gray choice', true === $ok2 );
+	unset( $_POST['ccpatio_addons'], $_POST['ccpatio_addon_choice'] );
+}
+
+
 // 7. Source-text contracts (only when a baked plugin file is available).
 if ( null !== $source ) {
 	h_assert( 'baked: Version 1.8.6 header', false !== strpos( $source, 'Version: 1.8.6' ) );
@@ -684,6 +767,9 @@ if ( null !== $source ) {
 	h_assert( 'baked: cart_checkout_blocks FeaturesUtil', false !== strpos( $source, 'cart_checkout_blocks' ) );
 	h_assert( 'baked: <=16s quote timeout markers', false !== strpos( $source, "get_option( 'timeout_sec', 10 )" ) && false !== strpos( $source, "'timeout' => 5" ) );
 	h_assert( 'baked: zero $0 error-rate guard', false !== strpos( $source, 'allowZeroRate' ) );
+	h_assert( 'baked: Look-Ahead 1.4 hold helpers', false !== strpos( $source, 'function ccpatio_hub_set_ship_hold' ) && false !== strpos( $source, 'ccpatio_last_ship_hold_code' ) && false !== strpos( $source, 'woocommerce_no_shipping_available_html' ) );
+	h_assert( 'baked: Look-Ahead 1.4 verified showroom phone', false !== strpos( $source, '480-949-4500' ) );
+	h_assert( 'baked: Look-Ahead 2 addon choice contract', false !== strpos( $source, 'ccpatio_addon_choice' ) && false !== strpos( $source, '_ccpatio_selected_addons_v2' ) && false !== strpos( $source, 'function ccpatio_hub_validate_addon_choice' ) );
 	h_assert( 'baked: priority 1 unwind + 9999 apply', false !== strpos( $source, 'ccpatio_hub_unwind_hub_addon_delta' ) && false !== strpos( $source, ', 9999, 1 )' ) );
 	$named = h_extract_functions( $source, array( 'ccpatio_hub_resolve_finish_sku', 'ccpatio_hub_find_variable_parent_by_title' ) );
 	h_assert( 'baked: ccpatio_hub_resolve_finish_sku present', isset( $named['ccpatio_hub_resolve_finish_sku'] ) );

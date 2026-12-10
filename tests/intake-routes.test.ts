@@ -3,7 +3,12 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const req = vi.hoisted(() => ({
   headers: new Map<string, string>(),
   cookies: new Map<string, string>(),
-  user: null as { id: string; email: string | null } | null,
+  user: null as {
+    id: string;
+    email: string | null;
+    email_confirmed_at?: string | null;
+    app_metadata?: { role?: string };
+  } | null,
 }));
 
 vi.mock("next/headers", () => ({
@@ -25,6 +30,7 @@ vi.mock("@/lib/embed-auth", () => ({
   EMBED_CONTEXT_HEADER: "x-ccpatio-embed",
   EMBED_TOKEN_HEADER: "x-ccpatio-embed-token",
   getGhlEmbedSecret: () => "secret",
+  getEmbedSessionVerifySecrets: () => ["secret"],
   embedKeyIsValid: (key: string | null) => key === "good-key",
   embedCookieIsValid: async (token: string | undefined) => token === "good-key",
   verifyEmbedSessionToken: async () => null,
