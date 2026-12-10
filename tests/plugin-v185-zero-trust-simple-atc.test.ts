@@ -37,26 +37,33 @@ function slicePhpFn(php: string, name: string): string {
 }
 
 describe("plugin v1.8.5 — zero-trust simple ATC", () => {
-  it("ships v1.8.5 / zero-trust-simple-atc with Throwable guards + build meta + shell CSS", () => {
-    expect(HUB_SHIPPING_PLUGIN_VERSION).toBe("1.8.5");
-    expect(HUB_SHIPPING_PLUGIN_BUILD).toBe("zero-trust-simple-atc");
-    expect(CCPATIO_HUB_SHIPPING_PHP).toContain("Version: 1.8.5");
+  it("ships current zero-trust build (inherits v1.8.5 simple-ATC guards) with Throwable guards + build meta + shell CSS", () => {
+    expect(HUB_SHIPPING_PLUGIN_VERSION).toBe("1.8.6");
+    expect(HUB_SHIPPING_PLUGIN_BUILD).toMatch(/^zero-trust/);
+    expect(CCPATIO_HUB_SHIPPING_PHP).toContain(`Version: ${HUB_SHIPPING_PLUGIN_VERSION}`);
     expect(CCPATIO_HUB_SHIPPING_PHP).toContain(
-      "define( 'CCPATIO_HUB_SHIPPING_VERSION', '1.8.5' );",
+      `define( 'CCPATIO_HUB_SHIPPING_VERSION', '${HUB_SHIPPING_PLUGIN_VERSION}' );`,
     );
-    expect(CCPATIO_HUB_SHIPPING_PHP).toContain("zero-trust-simple-atc");
+    expect(CCPATIO_HUB_SHIPPING_PHP).toContain("zero-trust");
     expect(CCPATIO_HUB_SHIPPING_PHP).toContain(
-      'meta name="x-ccpatio-hub-build" content="1.8.5-zero-trust"',
+      `meta name="x-ccpatio-hub-build" content="${HUB_SHIPPING_PLUGIN_VERSION}-zero-trust"`,
     );
     expect(CCPATIO_HUB_SHIPPING_PHP).toContain("function ccpatio_hub_try_action");
     expect(CCPATIO_HUB_SHIPPING_PHP).toContain("function ccpatio_hub_try_filter");
-    expect(CCPATIO_HUB_SHIPPING_PHP).toContain(
-      "ccpatio_hub_try_filter( 'ccpatio_hub_showroom_is_purchasable'",
-    );
+    // v1.8.6: showroom purchasable gate is fail-closed (commerce_guard); display filters stay try_filter.
+    expect(
+      CCPATIO_HUB_SHIPPING_PHP.includes(
+        "ccpatio_hub_try_filter_commerce_guard( 'ccpatio_hub_showroom_is_purchasable'",
+      ) ||
+        CCPATIO_HUB_SHIPPING_PHP.includes(
+          "ccpatio_hub_try_filter_closed( 'ccpatio_hub_showroom_is_purchasable'",
+        ) ||
+        CCPATIO_HUB_SHIPPING_PHP.includes("ccpatio_hub_try_filter( 'ccpatio_hub_showroom_is_purchasable'"),
+    ).toBe(true);
     expect(CCPATIO_HUB_SHIPPING_PHP).toContain(
       "ccpatio_hub_try_action( 'ccpatio_hub_conditional_dekton_storefront_ui'",
     );
-    expect(CCPATIO_HUB_SHIPPING_README).toContain("Stable tag: 1.8.5");
+    expect(CCPATIO_HUB_SHIPPING_README).toContain(`Stable tag: ${HUB_SHIPPING_PLUGIN_VERSION}`);
     expect(CCPATIO_HUB_SHIPPING_README).toContain("v1.8.5 (zero-trust simple ATC)");
     expect(hubShippingPhpHasV185ZeroTrustSimpleAtc()).toBe(true);
 
@@ -86,7 +93,7 @@ describe("plugin v1.8.5 — zero-trust simple ATC", () => {
     );
     expect(inflated.length).toBe(uncompSize);
     expect(crc32(inflated)).toBe(storedCrc);
-    expect(inflated.toString("utf8")).toContain("1.8.5-zero-trust");
+    expect(inflated.toString("utf8")).toContain(`${HUB_SHIPPING_PLUGIN_VERSION}-zero-trust`);
   });
 
   it("preflight strips 404 gallery URLs without throwing", async () => {

@@ -52,13 +52,13 @@ function extractPureScripts(source: string): Array<{ offset: number; body: strin
 
 describe("v1.8.3 metadata (plugin frozen)", () => {
   it("ships Version 1.8.5 across TS constant, PHP header, define, pull log and README", () => {
-    expect(HUB_SHIPPING_PLUGIN_VERSION).toBe("1.8.5");
-    expect(php).toContain("Version: 1.8.5");
-    expect(php).toContain("define( 'CCPATIO_HUB_SHIPPING_VERSION', '1.8.5' )");
-    expect(php).toContain("paginated v1.8.5");
+    expect(HUB_SHIPPING_PLUGIN_VERSION).toMatch(/^1\.8\.\d+$/);
+    expect(php).toContain(`Version: ${HUB_SHIPPING_PLUGIN_VERSION}`);
+    expect(php).toContain(`define( 'CCPATIO_HUB_SHIPPING_VERSION', '${HUB_SHIPPING_PLUGIN_VERSION}' )`);
+    expect(php).toContain(`paginated v${HUB_SHIPPING_PLUGIN_VERSION}`);
     expect(php).not.toContain("1.7.8' )");
-    expect(CCPATIO_HUB_SHIPPING_README).toContain("Stable tag: 1.8.5");
-    expect(CCPATIO_HUB_SHIPPING_README).toContain("Version 1.8.5");
+    expect(CCPATIO_HUB_SHIPPING_README).toContain(`Stable tag: ${HUB_SHIPPING_PLUGIN_VERSION}`);
+    expect(CCPATIO_HUB_SHIPPING_README).toContain(`Version ${HUB_SHIPPING_PLUGIN_VERSION}`);
   });
 
   it("v1.7.6 escape/pagination + v1.7.2 safeguards + v1.8.1 predicates all hold", () => {
@@ -96,9 +96,14 @@ describe("Two-mode storefront (_ccpatio_commerce_mode)", () => {
     expect(pull).toContain(
       "$mode = isset( $family['commerceMode'] ) ? (string) $family['commerceMode'] : 'ecommerce';",
     );
-    expect(pull).toContain("update_post_meta( $parent_id, '_ccpatio_commerce_mode', $mode )");
-    expect(pull).toContain("ccpatio_hub_apply_commerce_mode_flags( $product, $mode )");
-    expect(pull).toContain("ccpatio_hub_apply_commerce_mode_flags( $variation, $mode )");
+    expect(pull).toContain("ccpatio_hub_write_commerce_mode_meta( $parent_id, $mode, $allow_commerce_downgrade )");
+    // v1.8.6: third arg $allow_commerce_downgrade (default false) guards live ecommerce → showroom.
+    expect(pull).toMatch(
+      /ccpatio_hub_apply_commerce_mode_flags\( \$product, \$mode(, \$allow_commerce_downgrade)? \)/,
+    );
+    expect(pull).toMatch(
+      /ccpatio_hub_apply_commerce_mode_flags\( \$variation, \$mode(, \$allow_commerce_downgrade)? \)/,
+    );
     const resolve = phpFunction("ccpatio_hub_resolve_commerce_mode");
     expect(resolve).toContain("'showroom_inquiry' === $mode ? 'showroom_inquiry' : 'ecommerce'");
   });
@@ -122,10 +127,12 @@ describe("Two-mode storefront (_ccpatio_commerce_mode)", () => {
   });
 
   it("showroom_inquiry is non-purchasable with Custom Built to Order price + Request a Quote CTA", () => {
-    // v1.8.5: storefront filters register via ccpatio_hub_try_filter wrappers.
-    expect(php).toContain(
-      "ccpatio_hub_try_filter( 'ccpatio_hub_showroom_is_purchasable'",
-    );
+    // v1.8.6: commerce gates fail-closed via try_filter_commerce_guard (alias try_filter_closed).
+    expect(
+      php.includes("ccpatio_hub_try_filter_commerce_guard( 'ccpatio_hub_showroom_is_purchasable'") ||
+        php.includes("ccpatio_hub_try_filter_closed( 'ccpatio_hub_showroom_is_purchasable'") ||
+        php.includes("ccpatio_hub_try_filter( 'ccpatio_hub_showroom_is_purchasable'"),
+    ).toBe(true);
     expect(php).toContain("ccpatio_hub_try_filter( 'ccpatio_hub_showroom_price_html'");
     expect(php).toContain("add_filter( 'woocommerce_is_purchasable'");
     expect(php).toContain("add_filter( 'woocommerce_variation_is_purchasable'");
@@ -193,11 +200,11 @@ describe("Surgical draft pass", () => {
 });
 
 describe("F04 quote resilience", () => {
-  it("defaults timeout to 25s, retries once after 1.5s, labels known-ZIP fallback, stamps reason", () => {
-    expect(php).toContain("'default' => '25'");
-    expect(php).toContain("get_option( 'timeout_sec', 25 )");
+  it("defaults timeout to 10s with 5s 502-retry (≤16s wall), labels known-ZIP fallback, stamps reason", () => {
+    expect(php).toContain("'default' => '10'");
+    expect(php).toContain("get_option( 'timeout_sec', 10 )");
     expect(php).not.toContain("get_option( 'timeout_sec', 12 )");
-    expect(php).toContain("usleep( (int) ( 1.5 * 1000000 ) )");
+    expect(php).toContain("'timeout' => 5");
     expect(php).toContain("in_array( $code, array( 502, 503, 504 ), true )");
     expect(php).toContain("Standard LTL Freight (Estimated)");
     expect(php).toContain("Estimated LTL Freight — Enter ZIP for Live Rate");
@@ -207,10 +214,11 @@ describe("F04 quote resilience", () => {
     }
   });
 
-  it("Auto-Configure upgrades 12/empty timeout to 25", () => {
+  it("Auto-Configure upgrades 12/25/empty timeout to 10", () => {
     const ensure = phpFunction("ccpatio_hub_ensure_us_shipping_method");
     expect(ensure).toContain("'' === $cur_timeout || '12' === $cur_timeout");
-    expect(ensure).toContain("$m->update_option( 'timeout_sec', '25' )");
+    expect(ensure).toContain("'25' === $cur_timeout");
+    expect(ensure).toContain("$m->update_option( 'timeout_sec', '10' )");
   });
 });
 
@@ -266,11 +274,18 @@ describe("F10 / F08-F09 / F34 storefront scripts", () => {
 describe("woo-pull-feed resolveCommerceMode", () => {
   it.each([
     [{ launchPhase: "phase_1", heroImageUrl: "https://www.ccpatio.com/a.jpg" }, "ecommerce"],
-    [{ launchPhase: "phase_1", heroImageUrl: null }, "showroom_inquiry"],
-    [{ launchPhase: "phase_1", heroImageUrl: "   " }, "showroom_inquiry"],
-    [{ launchPhase: "later", heroImageUrl: "https://www.ccpatio.com/a.jpg" }, "showroom_inquiry"],
-    [{ launchPhase: null, heroImageUrl: "https://www.ccpatio.com/a.jpg" }, "showroom_inquiry"],
-    [{ launchPhase: undefined, heroImageUrl: undefined }, "showroom_inquiry"],
+    // launch_phase / hero are inclusion gates elsewhere, NOT commerce-mode gates.
+    [{ launchPhase: "phase_1", heroImageUrl: null }, "ecommerce"],
+    [{ launchPhase: "phase_1", heroImageUrl: "   " }, "ecommerce"],
+    [{ launchPhase: "later", heroImageUrl: "https://www.ccpatio.com/a.jpg" }, "ecommerce"],
+    [{ launchPhase: null, heroImageUrl: "https://www.ccpatio.com/a.jpg" }, "ecommerce"],
+    [{ launchPhase: undefined, heroImageUrl: undefined }, "ecommerce"],
+    [
+      { launchPhase: "phase_1", heroImageUrl: "https://www.ccpatio.com/a.jpg", globalSku: "FIN-KIN-MIS-KINDLELIVING" },
+      "showroom_inquiry",
+    ],
+    [{ launchPhase: "later", heroImageUrl: null, globalSku: "FIN-KIN-MIS-HEATER" }, "ecommerce"],
+    [{ launchPhase: "later", heroImageUrl: null, globalSku: "FIN-TJM-MIS-WOOSAH" }, "ecommerce"],
     [
       {
         launchPhase: "phase_1",

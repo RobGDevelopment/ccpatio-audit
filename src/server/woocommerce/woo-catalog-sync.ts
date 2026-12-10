@@ -257,6 +257,11 @@ export type HubParentInput = {
    * (typically `${ANCHOR}-PARENT`) plus child FIN-* variations.
    */
   productType?: "variable" | "simple";
+  /**
+   * Storefront commerce mode (`_ccpatio_commerce_mode`). Always written on push;
+   * defaults to `"ecommerce"` (purchasable/online) when omitted.
+   */
+  commerceMode?: "ecommerce" | "showroom_inquiry" | null;
   surfaceProfile?: string | null;
   /**
    * Phase A4: website family key for section-label / coastal note meta
@@ -657,8 +662,20 @@ export function buildSurgicalWooPayload(
       value: labelMeta._ccpatio_coastal_frame_note_text,
     });
   }
-  if (parent.storefrontAddonsJson) {
-    meta_data.push({ key: "_ccpatio_addons_json", value: parent.storefrontAddonsJson });
+  // Always stamp the commerce mode so a stale/missing Woo value can never flip a
+  // live purchasable product to showroom. Honor an explicit Hub mode when present.
+  meta_data.push({
+    key: "_ccpatio_commerce_mode",
+    value: parent.commerceMode === "showroom_inquiry" ? "showroom_inquiry" : "ecommerce",
+  });
+  // A string (including "" / "[]") is Hub-owned: empty assigned_addons stamps a
+  // CLEAR ("[]") and never re-injects the canonical ADD-PRO-COV matrix. Only
+  // null/undefined (Hub has no opinion) omits the key.
+  if (typeof parent.storefrontAddonsJson === "string") {
+    meta_data.push({
+      key: "_ccpatio_addons_json",
+      value: parent.storefrontAddonsJson.trim() || "[]",
+    });
     // Phase A2: Hub JSON is exclusive SSOT — stamp so WP suppresses legacy ACF/APF checkboxes.
     meta_data.push({ key: "_ccpatio_addons_exclusive", value: "1" });
   }
@@ -964,14 +981,15 @@ export function buildSurgicalWooPayload(
     // True Simple product owns the anchor SKU — fold first variation onto parent.
     const seed = parent.variations[0];
     if (seed) {
-      product.regular_price = moneyString(
-        sectionalEffectivePrice ?? seed.regularPrice,
-      );
+      // Non-destructive: omit blank regular_price so "" never wipes the Woo price.
+      const simpleRegular = moneyString(sectionalEffectivePrice ?? seed.regularPrice);
+      if (simpleRegular) product.regular_price = simpleRegular;
       // Non-destructive: omit sale_price when Hub has none so Woo sales survive.
       const simpleSale = buildNonDestructiveSalePrice(seed.salePrice);
       if (simpleSale != null) product.sale_price = simpleSale;
       if (seed.weightLb != null) {
-        product.weight = convertWeightForStore(seed.weightLb, units);
+        const simpleWeight = convertWeightForStore(seed.weightLb, units);
+        if (simpleWeight) product.weight = simpleWeight;
       }
       // Non-destructive: omit blank axes so empty Hub dims never wipe Woo dims.
       const simpleDims = buildNonDestructiveWooDimensions({
@@ -1047,12 +1065,14 @@ export function buildSurgicalWooPayload(
 
       const body: Record<string, unknown> = {
         sku: variation.sku,
-        regular_price: moneyString(variation.regularPrice),
-        weight,
         shipping_class: shippingClassFromWeightLb(variation.weightLb),
         attributes: attrs,
         meta_data: varMeta,
       };
+      // Non-destructive: omit blank regular_price / weight so "" never wipes Woo values.
+      const varRegular = moneyString(variation.regularPrice);
+      if (varRegular) body.regular_price = varRegular;
+      if (weight) body.weight = weight;
       const varSale = buildNonDestructiveSalePrice(variation.salePrice);
       if (varSale != null) body.sale_price = varSale;
       // Omit dimensions entirely when Hub has no dims — blank "" axes wipe Woo.
@@ -1689,6 +1709,22 @@ export async function clearConflictingSimpleFinSku(
 }
 
 /**
+ * Variable→Simple demotion guard: true when the push targets a Simple product but
+ * the existing Woo post is Variable with child variations (would orphan them).
+ */
+export function shouldBlockVariableToSimpleDemotion(input: {
+  targetType: "variable" | "simple" | null | undefined;
+  existingType: string | null | undefined;
+  existingVariationCount: number;
+}): boolean {
+  return (
+    input.targetType === "simple" &&
+    String(input.existingType ?? "").toLowerCase() === "variable" &&
+    input.existingVariationCount > 0
+  );
+}
+
+/**
  * Upsert a variable product surgically. Matches by woo_product_id, else SKU.
  * Existing products: omit description/short_description unless includeCopy=true.
  * New products (POST): always include copy so Brizy has a starting point.
@@ -1708,6 +1744,8 @@ export async function pushParentToWoo(
   preview: Record<string, unknown>;
   clearedCollisions?: ClearedSkuCollision[];
   imageWarnings?: string[];
+  /** True when a Variable→Simple demotion was skipped because Woo has child variations. */
+  demotionBlocked?: boolean;
 }> {
   // Hard circuit breaker: Make furniture below $250 (or <= $0) never reaches Woo.
   assertMakeFurniturePriceFloor({
@@ -1991,6 +2029,48 @@ export async function pushParentToWoo(
   }
 
   if (!isCreate) {
+    // P1-21: never demote a live Variable parent to Simple while Woo still has child
+    // variations — the type flip orphans them and the anchor SKU collides with the
+    // child variation SKU. Skip the push entirely and keep the Variable product.
+    if (parent.productType === "simple") {
+      let existingType = "";
+      let existingVariationCount = 0;
+      try {
+        const probe = await wooV3Fetch<{ id?: number; type?: string }>(
+          `/products/${productId}?_fields=id,type`,
+        );
+        existingType = String(probe.data?.type ?? "").toLowerCase();
+        if (existingType === "variable") {
+          const vars = await wooV3Fetch<Array<{ id?: number }>>(
+            `/products/${productId}/variations?per_page=1&_fields=id`,
+          );
+          existingVariationCount = Array.isArray(vars.data) ? vars.data.length : 0;
+        }
+      } catch {
+        // soft — probe failure keeps legacy behavior (Woo surfaces hard errors on PUT)
+      }
+      if (
+        shouldBlockVariableToSimpleDemotion({
+          targetType: parent.productType,
+          existingType,
+          existingVariationCount,
+        })
+      ) {
+        if (typeof console !== "undefined" && typeof console.warn === "function") {
+          console.warn(
+            `[woo-catalog-sync] Skipped Variable→Simple demotion for ${parent.sku} (#${productId}): Woo still has child variations.`,
+          );
+        }
+        return {
+          dryRun: false,
+          productId: String(productId),
+          preview: { ...built.dryRunPreview, demotionBlocked: true },
+          clearedCollisions,
+          imageWarnings: imageWarnings.length ? imageWarnings : undefined,
+          demotionBlocked: true,
+        };
+      }
+    }
     // Single PUT parent + single variations/batch per parent (no 3N serial timeout).
     await wooV3Fetch(`/products/${productId}`, { method: "PUT", body: built.product });
     if (

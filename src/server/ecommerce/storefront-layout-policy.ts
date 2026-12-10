@@ -544,7 +544,7 @@ function hubOptionBlocks(input: {
 > {
   const finishMeta = buildFinishLabelSectionMeta(input.familyKey);
   const assigned = applyTopAddonMigrationAssignments(
-    Array.isArray(input.assignedAddons) ? input.assignedAddons : [],
+    Array.isArray(input.assignedAddons) ? input.assignedAddons : null,
     input.familyKey,
   );
   const catalog = topAddonMigrationCatalogViews();

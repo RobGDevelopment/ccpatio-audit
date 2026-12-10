@@ -257,10 +257,16 @@ export function resolveFamilyDescription(input: {
 export type CommerceMode = "ecommerce" | "showroom_inquiry";
 
 /**
- * Two-mode storefront gate. Only a `phase_1` listing with a Hub hero photo is
- * purchasable; `later` listings (and `phase_1` without a hero) render as
- * showroom inquiry until the photo lands. Forced showroom SKUs always stay
- * inquiry regardless of phase/hero (Kindle/Woosah third-party showroom).
+ * Commerce-mode SSOT (two modes). Only SKUs in
+ * `WOO_PULL_FEED_FORCE_SHOWROOM_SKUS` (Kindle + launch-day empty-SKU shells)
+ * resolve to `showroom_inquiry`; every other SKU is `ecommerce`.
+ *
+ * `launchPhase` / `heroImageUrl` are intentionally NOT commerce-mode gates:
+ * launch phase and hero host remain inclusion/draft gates elsewhere
+ * (`shouldInclude`, photo-gated drafts). Live /online-product/ and
+ * sync_to_woo listings must never flip to showroom just because
+ * `launch_phase !== "phase_1"` or the hero host is unverified.
+ * Inputs are retained for call-site/signature compatibility.
  */
 export function resolveCommerceMode(input: {
   launchPhase: string | null | undefined;
@@ -269,10 +275,7 @@ export function resolveCommerceMode(input: {
 }): CommerceMode {
   const sku = String(input.globalSku ?? "").trim().toUpperCase();
   if (sku && WOO_PULL_FEED_FORCE_SHOWROOM_SKUS.has(sku)) return "showroom_inquiry";
-  const phase = String(input.launchPhase ?? "later").trim();
-  const hero = String(input.heroImageUrl ?? "").trim();
-  if (phase === "phase_1" && hero && isVerifiedCcpatioHeroUrl(hero)) return "ecommerce";
-  return "showroom_inquiry";
+  return "ecommerce";
 }
 
 /** Test/canary SKU — never purchasable unless CCPATIO_ALLOW_CANARY_PUBLISH=1. */
@@ -297,10 +300,12 @@ export const WOO_PULL_FEED_DRAFT_POST_IDS: readonly number[] = [
   31351,
 ];
 
-/** Third-party / showroom SKUs that must never become ecommerce buyables. */
+/**
+ * Third-party / showroom SKUs that must never become ecommerce buyables.
+ * Heater (`FIN-KIN-MIS-HEATER`, live #28311) and Woosah (`FIN-TJM-MIS-WOOSAH`,
+ * live #28334) are intentionally NOT listed — they resolve as ecommerce.
+ */
 export const WOO_PULL_FEED_FORCE_SHOWROOM_SKUS: ReadonlySet<string> = new Set([
-  "FIN-TJM-MIS-WOOSAH",
-  "FIN-KIN-MIS-HEATER",
   "FIN-KIN-MIS-KINDLELIVING",
   // Launch-day empty-SKU shells → showroom inquiry (never cartable OOS).
   "FIN-WFT-FIR-TAB-56X36",
@@ -391,10 +396,9 @@ export function isVerifiedCcpatioHeroUrl(url: string | null | undefined): boolea
 }
 
 /**
- * Family-level commerce mode: if ANY purchasable child resolves to ecommerce
- * (phase_1 + verified hero + not force-showroom), the family is ecommerce.
- * Prevents a later sibling anchor (e.g. FIN-BRV-ARM-SOF-34X34) from dragging
- * phase_1 siblings into showroom_inquiry.
+ * Family-level commerce mode: if ANY child resolves to ecommerce (i.e. is not
+ * force-showroom), the family is ecommerce. Prevents a force-showroom sibling
+ * anchor from dragging purchasable siblings into showroom_inquiry.
  */
 export function resolveFamilyCommerceMode(input: {
   familyHeroImageUrl: string | null | undefined;
@@ -1079,6 +1083,19 @@ export async function buildWooPullFeedBundle(
   // ringfence drops FIN-JOB-*, hero-less vendor 3P-*, and uncurated SKU shells.
   // commerceMode still gates purchasability. Draft SKUs stay out even with includeUncertified.
   const products: ProductSSOT[] = [];
+
+  // Paged path: `ssotMaps.fgcBySku` starts empty, but `shouldIncludeInWooPullFeed`
+  // below keys off the FGC hero. Hydrate FGC for every candidate SKU BEFORE the
+  // include gate so paged and unpaged agree and kept 3P-* / hero SKUs are never
+  // dropped by an empty Map. Ship/logistics stay page-scoped (hydrated later).
+  if (usePageScoped) {
+    const candidateSkus = listings
+      .map((l) => l.global_sku.trim().toUpperCase())
+      .filter((sku) => sku.length > 0 && !draftSkuSet.has(sku));
+    const candidateMaps = await loadCatalogSsotPageMaps(candidateSkus);
+    ssotMaps.fgcBySku = candidateMaps.fgcBySku;
+  }
+
   for (const row of listings) {
     const globalSku = row.global_sku.trim().toUpperCase();
     if (!globalSku) continue;
@@ -1160,7 +1177,8 @@ export async function buildWooPullFeedBundle(
       ),
     ];
     const pageMaps = await loadCatalogSsotPageMaps(pageSkuList);
-    ssotMaps.fgcBySku = pageMaps.fgcBySku;
+    // Merge (do not replace) so early-hydrated candidate FGC rows survive.
+    for (const [sku, fgc] of pageMaps.fgcBySku) ssotMaps.fgcBySku.set(sku, fgc);
     ssotMaps.shipBySku = pageMaps.shipBySku;
     ssotMaps.logisticsBySku = pageMaps.logisticsBySku;
 
@@ -1365,6 +1383,11 @@ export async function buildWooPullFeedBundle(
     const surfaceProfile = inferSurfaceProfile({
       productName: seed?.productNameRaw ?? seedListing?.product_name ?? card.familyTitle,
       collectionLabel: seedListing?.collection_label ?? null,
+      // P1-26: stored surface/material attrs outrank TABLE/DEKTON name regexes.
+      attributes:
+        ssotMaps.mappingAttrsBySku.get(seed?.globalSku ?? card.children[0]?.globalSku ?? "") ??
+        ssotMaps.mappingAttrsBySku.get(anchorSku) ??
+        null,
       globalSku: anchorSku,
     });
     const filteredSwatches = filterSwatchesBySurfaceProfile(surfaceProfile, baseSwatchManifests);
@@ -1391,19 +1414,22 @@ export async function buildWooPullFeedBundle(
           _ccpatio_coastal_frame_note_text: "",
         }
       : buildFinishLabelSectionMeta(card.familyKey);
-    const familyAssignedRaw =
-      (seedListing?.assigned_addons && seedListing.assigned_addons.length > 0
-        ? seedListing.assigned_addons
-        : card.children
-            .map((ch) => findListing(ch.globalSku)?.assigned_addons)
-            .find((a) => a && a.length > 0)) ?? [];
+    // Empty `[]` is operator-owned (sticky): only null/undefined (never saved) may
+    // fall back to the canonical matrix in applyTopAddonMigrationAssignments.
+    const familyAssignedCandidates = [
+      seedListing?.assigned_addons,
+      ...card.children.map((ch) => findListing(ch.globalSku)?.assigned_addons),
+    ];
+    const familyAssignedRaw: unknown[] | null =
+      familyAssignedCandidates.find((a) => Array.isArray(a) && a.length > 0) ??
+      (familyAssignedCandidates.some((a) => Array.isArray(a)) ? [] : null);
     // Defense: never emit retired ADD-QDR-COR / legacy pillow SKUs even if stale JSON remains.
     // Phase A2: Online Product families get canonical top+optional Hub assignments.
     // Molded FIN-TJM-* / 3P-*: strip throw pillows + weather covers.
     const familyAssigned = stripUpholsteryAddonsForMoldedThirdParty(
       anchorSku,
       applyTopAddonMigrationAssignments(
-        sanitizeInboundAssignedAddons(familyAssignedRaw),
+        familyAssignedRaw == null ? null : sanitizeInboundAssignedAddons(familyAssignedRaw),
         card.familyKey,
       ),
     );
@@ -1644,7 +1670,9 @@ export async function buildWooPullFeedBundle(
         stripUpholsteryAddonsForMoldedThirdParty(
           p.globalSku,
           applyTopAddonMigrationAssignments(
-            sanitizeInboundAssignedAddons(listing?.assigned_addons),
+            Array.isArray(listing?.assigned_addons)
+              ? sanitizeInboundAssignedAddons(listing?.assigned_addons)
+              : null,
             skuFamilyKey,
           ),
         ),

@@ -23,9 +23,9 @@ const read = (rel: string) => readFileSync(join(ROOT, rel), "utf8");
 
 describe("v1.8.1 plugin metadata + image/gallery contracts", () => {
   it("ships Version 1.8.1 and retains v1.7.6 escape/pagination guards", () => {
-    expect(HUB_SHIPPING_PLUGIN_VERSION).toBe("1.8.5");
-    expect(CCPATIO_HUB_SHIPPING_PHP).toContain("Version: 1.8.5");
-    expect(CCPATIO_HUB_SHIPPING_README).toContain("Stable tag: 1.8.5");
+    expect(HUB_SHIPPING_PLUGIN_VERSION).toMatch(/^1\.8\.\d+$/);
+    expect(CCPATIO_HUB_SHIPPING_PHP).toContain(`Version: ${HUB_SHIPPING_PLUGIN_VERSION}`);
+    expect(CCPATIO_HUB_SHIPPING_README).toContain(`Stable tag: ${HUB_SHIPPING_PLUGIN_VERSION}`);
     expect(hubShippingPhpHasV176EscapeAndPaginatedPull(CCPATIO_HUB_SHIPPING_PHP)).toBe(
       true,
     );

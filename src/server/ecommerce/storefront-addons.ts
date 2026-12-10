@@ -875,15 +875,17 @@ export function canonicalTopAddonAssignmentsForFamily(
 }
 
 /**
- * Keep normalized Hub listing assignments when present. The Online Product
- * migration matrix is only a fallback for families with no saved assignments.
+ * Keep normalized Hub listing assignments when present. Any stored Array
+ * (including an empty `[]`) is operator-owned and sticky — an explicit empty
+ * assignment is never re-seeded from the matrix. The Online Product migration
+ * matrix is only a fallback when `existing` is null/undefined (never saved).
  */
 export function applyTopAddonMigrationAssignments(
   existing: readonly AssignedAddonEntry[] | null | undefined,
   familyKey: string | null | undefined,
 ): AssignedAddonEntry[] {
   const normalizedExisting = normalizeAssignedAddonEntries(existing);
-  if (normalizedExisting.length > 0) {
+  if (Array.isArray(existing)) {
     return normalizedExisting;
   }
   const canonical = canonicalTopAddonAssignmentsForFamily(familyKey);

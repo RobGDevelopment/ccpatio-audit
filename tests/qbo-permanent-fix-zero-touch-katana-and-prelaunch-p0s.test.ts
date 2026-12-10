@@ -657,7 +657,7 @@ describe("Strike L — WS3: Catalog, BOM, Swatches, Variation Batch Safety, Plug
       pullToken: "tok",
     });
     expect(php).toContain("'default' => '12'");
-    expect(php).toContain("get_option( 'timeout_sec', 25 )");
+    expect(php).toContain("get_option( 'timeout_sec', 10 )");
     expect(php).toContain("ccpatio_hub_filter_swatches_by_profile");
     expect(php).toContain("ccpatio_hub_row_matches_slot");
     expect(php).toContain("'white'         => 'PWD-WHITE'");
