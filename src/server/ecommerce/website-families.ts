@@ -680,9 +680,23 @@ function variationSummary(
       return { kind: "simple", summary: "Simple Product" };
     }
   }
-  const hasFacing = children.some(
-    (c) => facingSuffix(c.globalSku) != null || Boolean(c.facingLabel),
+  // A Variable parent needs >= 2 distinct options on at least one axis (size,
+  // configuration, or facing). Zero-axis families stay Simple so we never emit a
+  // `variable` product with no variation attributes.
+  const facings = new Set(
+    children
+      .map((c) => {
+        const suffix = facingSuffix(c.globalSku);
+        if (suffix) return suffix;
+        const label = c.facingLabel?.trim();
+        if (!label) return null;
+        if (/^left/i.test(label)) return "LS";
+        if (/^right/i.test(label)) return "RS";
+        return label;
+      })
+      .filter((f): f is string => Boolean(f)),
   );
+  const hasFacing = facings.size >= 2;
   if (hasFacing && sizes.length > 0) {
     return { kind: "variable_parent", summary: "Variable Parent · Size × Left/Right Orientation" };
   }
@@ -697,9 +711,6 @@ function variationSummary(
   }
   if (configs.length > 1) {
     return { kind: "variable_parent", summary: `Variable Parent · ${configs.length} Configurations` };
-  }
-  if (children.length > 1) {
-    return { kind: "variable_parent", summary: `Variable Parent · ${children.length} Variations` };
   }
   return { kind: "simple", summary: "Simple Product" };
 }

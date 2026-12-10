@@ -92,7 +92,7 @@ describe("top-addon-migration · catalog + QDR strip", () => {
     );
   });
 
-  it("reactivates soft-deactivated cover rows via migration catalog merge", () => {
+  it("keeps soft-deactivated cover rows inactive (operator-owned; no silent ADD-PRO-COV re-inject)", () => {
     const merged = mergeAddonCatalogWithTopMigration([
       {
         addonSku: WEATHER_PROOF_COVER_ADDON_SKU,
@@ -111,7 +111,8 @@ describe("top-addon-migration · catalog + QDR strip", () => {
       },
     ]);
     const cover = merged.find((a) => a.addonSku === WEATHER_PROOF_COVER_ADDON_SKU);
-    expect(cover?.isActive).toBe(true);
+    // Existing DB row wins over synthetic migration catalog — soft-deactivate sticks.
+    expect(cover?.isActive).toBe(false);
   });
 });
 
@@ -157,8 +158,18 @@ describe("top-addon-migration · Online Product assignment matrix", () => {
   });
 
   it("emits upfront-priced Hub JSON for chaise top add-ons (Arms/Casters/Fly)", () => {
+    // Any stored Array (even one that normalizes to empty after the QDR strip) is
+    // operator-owned and sticky — the canonical matrix never re-seeds over it.
+    expect(
+      applyTopAddonMigrationAssignments(
+        [{ addonSku: "ADD-QDR-COR", enabled: true }],
+        "bravada double chaise lounge",
+      ),
+    ).toEqual([]);
+    expect(applyTopAddonMigrationAssignments([], "bravada double chaise lounge")).toEqual([]);
+    // Only null/undefined (never saved) falls back to the canonical matrix.
     const assigned = applyTopAddonMigrationAssignments(
-      [{ addonSku: "ADD-QDR-COR", enabled: true }],
+      null,
       "bravada double chaise lounge",
     );
     expect(assigned.map((a) => a.addonSku)).toEqual([

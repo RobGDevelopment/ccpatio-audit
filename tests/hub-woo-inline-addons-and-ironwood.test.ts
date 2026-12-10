@@ -345,7 +345,7 @@ describe("hub-woo-inline-addons-and-ironwood", () => {
       expect(bySku.get(ARMS_ADDON_SKU)).toEqual({
         addonSku: ARMS_ADDON_SKU,
         enabled: true,
-        priceOverride: 200, // overrides $180 catalog default to match website $200
+        priceOverride: 200, // catalog ARMS_PRICE_USD is $200 (Mia 2-arm set)
       });
       expect(bySku.get(CASTERS_ADDON_SKU)).toEqual({
         addonSku: CASTERS_ADDON_SKU,

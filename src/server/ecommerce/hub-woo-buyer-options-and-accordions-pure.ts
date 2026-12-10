@@ -241,7 +241,7 @@ export function buildHubWooBuyerOptionsComparison(
   const productNeedsDekton = surfaceProfileRequiresDekton(surfaceProfile);
 
   const assigned = applyTopAddonMigrationAssignments(
-    Array.isArray(input.assignedAddons) ? input.assignedAddons : [],
+    Array.isArray(input.assignedAddons) ? input.assignedAddons : null,
     familyKey,
   );
   const catalog =

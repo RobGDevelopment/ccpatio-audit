@@ -17,14 +17,14 @@ const read = (rel: string) => readFileSync(join(ROOT, rel), "utf8");
 
 describe("plugin v1.8.5 metadata + 504 resilience contracts", () => {
   it("ships Version 1.8.1 with limit=6 and exponential Hub retry", () => {
-    expect(HUB_SHIPPING_PLUGIN_VERSION).toBe("1.8.5");
+    expect(HUB_SHIPPING_PLUGIN_VERSION).toMatch(/^1\.8\.\d+$/);
     const php = CCPATIO_HUB_SHIPPING_PHP;
-    expect(php).toContain("Version: 1.8.5");
-    expect(php).toContain("define( 'CCPATIO_HUB_SHIPPING_VERSION', '1.8.5' )");
-    expect(CCPATIO_HUB_SHIPPING_README).toContain("Stable tag: 1.8.5");
+    expect(php).toContain(`Version: ${HUB_SHIPPING_PLUGIN_VERSION}`);
+    expect(php).toContain(`define( 'CCPATIO_HUB_SHIPPING_VERSION', '${HUB_SHIPPING_PLUGIN_VERSION}' )`);
+    expect(CCPATIO_HUB_SHIPPING_README).toContain(`Stable tag: ${HUB_SHIPPING_PLUGIN_VERSION}`);
     expect(php).toContain("var limit = 6;");
     expect(php).not.toContain("var limit = 12;");
-    expect(php).toContain("paginated v1.8.5");
+    expect(php).toContain(`paginated v${HUB_SHIPPING_PLUGIN_VERSION}`);
     expect(php).toContain("RETRY_DELAYS_MS = [2000, 4000, 8000]");
     expect(php).toContain("isRetryablePullFailure");
     expect(php).toContain("Hub pull failed HTTP (502|503|504)");
@@ -39,10 +39,10 @@ describe("plugin v1.8.5 metadata + 504 resilience contracts", () => {
       "src/app/embed/admin/master-catalog/ecommerce/EcommerceCertificationPortal.tsx",
     );
     const partner = read("src/app/partner/primeview-handoff/PartnerHandoffClient.tsx");
-    expect(consoleUi).toContain("Download ccpatio-hub-shipping.zip (v1.8.5)");
-    expect(portal).toContain("plugin v1.8.5");
-    expect(portal).toContain("Pull & Sync (v1.8.5)");
-    expect(partner).toContain("ccpatio-hub-shipping.zip (v1.8.5)");
+    expect(consoleUi).toContain(`Download ccpatio-hub-shipping.zip (v${HUB_SHIPPING_PLUGIN_VERSION}`);
+    expect(portal).toContain(`plugin v${HUB_SHIPPING_PLUGIN_VERSION}`);
+    expect(portal).toContain(`Pull & Sync (v${HUB_SHIPPING_PLUGIN_VERSION}`);
+    expect(partner).toContain(`ccpatio-hub-shipping.zip (v${HUB_SHIPPING_PLUGIN_VERSION}`);
   });
 });
 

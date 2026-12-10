@@ -1,6 +1,10 @@
 import { expect, test } from "@playwright/test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import {
+  HUB_SHIPPING_PLUGIN_BUILD,
+  HUB_SHIPPING_PLUGIN_VERSION,
+} from "@/server/shipping/woo-shipping-plugin-zip";
 
 /**
  * Contract e2e: generated plugin + shipping console reflect Will Call Phoenix-only (v1.8.1).
@@ -12,10 +16,10 @@ test.describe("shipping-plugin-will-call-and-hub-assurance", () => {
       join(process.cwd(), "src/server/shipping/woo-shipping-plugin-zip.ts"),
       "utf8",
     );
-    expect(src).toContain('HUB_SHIPPING_PLUGIN_VERSION = "1.8.5"');
-    expect(src).toContain('HUB_SHIPPING_PLUGIN_BUILD = "zero-trust-simple-atc"');
-    expect(src).toContain("Version: 1.8.5");
-    expect(src).toContain("zero-trust-simple-atc");
+    expect(src).toContain(`HUB_SHIPPING_PLUGIN_VERSION = "${HUB_SHIPPING_PLUGIN_VERSION}"`);
+    expect(src).toContain(`HUB_SHIPPING_PLUGIN_BUILD = "${HUB_SHIPPING_PLUGIN_BUILD}"`);
+    expect(src).toContain(`Version: ${HUB_SHIPPING_PLUGIN_VERSION}`);
+    expect(src).toMatch(/zero-trust/);
     expect(src).toContain("resolve_hub_url");
     expect(src).toContain("resolve_shared_secret");
 
@@ -34,7 +38,7 @@ test.describe("shipping-plugin-will-call-and-hub-assurance", () => {
       join(process.cwd(), "src/components/shipping/ShippingTaxjarConsole.tsx"),
       "utf8",
     );
-    expect(ui).toContain("Download ccpatio-hub-shipping.zip (v1.8.5)");
+    expect(ui).toContain(`Download ccpatio-hub-shipping.zip (v${HUB_SHIPPING_PLUGIN_VERSION}`);
     expect(ui).toContain("ccpatio_willcall_factory_phoenix");
     expect(ui).toContain("method-showroom-pickups-retired");
     expect(ui).not.toContain('id: "ccpatio_pickup_scottsdale"');

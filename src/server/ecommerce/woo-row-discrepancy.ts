@@ -653,7 +653,7 @@ export function computeWooHubRowDiffs(input: {
       ? mergeAddonCatalogWithTopMigration(input.catalogAddons)
       : topAddonMigrationCatalogViews();
   const effectiveAssignedAddons = applyTopAddonMigrationAssignments(
-    Array.isArray(hub.assignedAddons) ? hub.assignedAddons : [],
+    Array.isArray(hub.assignedAddons) ? hub.assignedAddons : null,
     familyKeyForAddons,
   );
   const resolvedHubAddons = resolveListingStorefrontAddons(

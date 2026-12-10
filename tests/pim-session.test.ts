@@ -5,7 +5,12 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const req = vi.hoisted(() => ({
   headers: new Map<string, string>(),
   cookies: new Map<string, string>(),
-  user: null as { id: string; email: string | null } | null,
+  user: null as {
+    id: string;
+    email: string | null;
+    email_confirmed_at?: string | null;
+    app_metadata?: { role?: string };
+  } | null,
   getUserThrows: false,
 }));
 
@@ -31,6 +36,7 @@ vi.mock("@/lib/embed-auth", () => ({
   EMBED_CONTEXT_HEADER: "x-ccpatio-embed",
   EMBED_TOKEN_HEADER: "x-ccpatio-embed-token",
   getGhlEmbedSecret: () => "secret",
+  getEmbedSessionVerifySecrets: () => ["secret"],
   embedKeyIsValid: (key: string | null) => key === "good-key",
   embedCookieIsValid: async (token: string | undefined) => token === "good-key",
   verifyEmbedSessionToken: async (token: string | null | undefined) =>
@@ -57,7 +63,12 @@ describe("getPimSession: a human Supabase session outranks the GHL embed princip
   });
 
   it("returns the human operator inside the embed iframe when a Supabase user exists", async () => {
-    req.user = { id: "u1", email: "ops@ccpatio.com" };
+    req.user = {
+      id: "u1",
+      email: "ops@ccpatio.com",
+      email_confirmed_at: "2026-01-01T00:00:00Z",
+      app_metadata: { role: "SuperAdmin" },
+    };
     const s = await getPimSession();
     expect(s?.email).toBe("ops@ccpatio.com");
     expect(isEmbedPrincipal(s)).toBe(false);
@@ -82,7 +93,12 @@ describe("getPimSession: a human Supabase session outranks the GHL embed princip
 
   it("returns a human session outside the embed context unchanged", async () => {
     req.headers = new Map();
-    req.user = { id: "u3", email: "sales@ccpatio.com" };
+    req.user = {
+      id: "u3",
+      email: "sales@ccpatio.com",
+      email_confirmed_at: "2026-01-01T00:00:00Z",
+      app_metadata: { role: "Sales" },
+    };
     expect((await getPimSession())?.email).toBe("sales@ccpatio.com");
   });
 

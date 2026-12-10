@@ -3036,6 +3036,9 @@ async function buildHubParentForFamilyPush(input: {
   const { loadStorefrontLayoutPolicy } = await import(
     "@/server/ecommerce/storefront-layout-policy"
   );
+  // Push always stamps `_ccpatio_commerce_mode`; resolve it so force-showroom SKUs
+  // (Kindle + launch shells) are never flipped to ecommerce by a Hub sync.
+  const { resolveCommerceMode } = await import("@/server/ecommerce/woo-pull-feed");
   const db = getDb();
   const [
     fabricSwatchesJson,
@@ -3234,6 +3237,11 @@ async function buildHubParentForFamilyPush(input: {
     wooProductId: anchor.wooProductId,
     sku: parentSku,
     productType: isVariable ? "variable" : "simple",
+    commerceMode: resolveCommerceMode({
+      launchPhase: seed.launchPhase,
+      heroImageUrl: seed.imageUrl,
+      globalSku: seed.globalSku,
+    }),
     surfaceProfile,
     name: familyTitle,
     // P0-4: Correct copy mapping — description = marketingDescription, shortDescription = shortDescription

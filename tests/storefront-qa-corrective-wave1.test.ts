@@ -232,8 +232,12 @@ describe("Wave 1 storefront QA corrective", () => {
       { addonSku: "FIN-ESY-CHS", enabled: false, priceOverride: null },
     ]);
     expect(
-      applyTopAddonMigrationAssignments([], "bravada double chaise lounge").length,
+      applyTopAddonMigrationAssignments(null, "bravada double chaise lounge").length,
     ).toBeGreaterThan(1);
+    // Empty stored Array is operator-owned: never re-seeded from the matrix.
+    expect(
+      applyTopAddonMigrationAssignments([], "bravada double chaise lounge"),
+    ).toEqual([]);
   });
 
   it("provides idempotent seed definitions and an operator-gated insert action", () => {

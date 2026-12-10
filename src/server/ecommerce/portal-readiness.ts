@@ -146,7 +146,10 @@ export function inferSurfaceProfile(input: {
   globalSku?: string | null;
 }): SurfaceProfile {
   const attr = input.attributes ?? {};
-  const stored = attr.surface_profile ?? attr.addon_profile ?? attr.customizable_surface;
+  // Stored surface/material attributes always win over name/collection regexes
+  // (P1-26): never let a naive TABLE/DEKTON product-name match override them.
+  const rawStored = attr.surface_profile ?? attr.addon_profile ?? attr.customizable_surface;
+  const stored = typeof rawStored === "string" ? rawStored.trim() : rawStored;
   if (
     stored === "Cushion + Frame" ||
     stored === "Cushion + Pillow + Frame" ||
@@ -158,6 +161,9 @@ export function inferSurfaceProfile(input: {
   ) {
     return stored;
   }
+  const rawMaterial =
+    attr.surface_material ?? attr.tabletop_material ?? attr.table_top_material ?? attr.top_material;
+  const storedMaterial = typeof rawMaterial === "string" ? rawMaterial.trim().toUpperCase() : "";
   const hay = `${input.productName ?? ""} ${input.collectionLabel ?? ""}`.toUpperCase();
   const sku = String(input.globalSku ?? "")
     .trim()
@@ -189,9 +195,25 @@ export function inferSurfaceProfile(input: {
   }
   // Daybeds are Cushion + Frame even when "DEKTON" appears in their name.
   if (/\bDAYBED\b/.test(hay)) return "Cushion + Frame";
-  // Dining / Coffee / Side / Chat / Bar Tables → Dekton Tabletop + Frame (never Cushion)
+  // Seating with "Dekton Sidearm" is NOT a Dekton tabletop product.
+  const hasDektonSidearm = /\bDEKTON\s+SIDE\s*ARM\b|\bSIDEARM\b/.test(hay);
+  const seatingHay =
+    /\bSOFA\b|\bCHAIR\b|\bLOVESEAT\b|\bSECTIONAL\b|\bLOUNGER\b|\bOTTOMAN\b|\bBENCH\b/.test(
+      hay,
+    );
+  // Stored tabletop material (Dekton/porcelain/ceramic) outranks the name regexes below,
+  // but never when the piece is seating with a Dekton Sidearm mention.
   if (
-    /\bTABLE\b|\bTABLETOP\b|\bDEKTON\b/.test(hay) ||
+    /\bDEKTON\b|\bPORCELAIN\b|\bCERAMIC\b/.test(storedMaterial) &&
+    !(hasDektonSidearm && seatingHay)
+  ) {
+    return "Dekton Tabletop + Frame";
+  }
+  // Dining / Coffee / Side / Chat / Bar Tables → Dekton Tabletop + Frame (never Cushion).
+  // Bare "DEKTON" in a seating/sidearm name must not classify as tabletop.
+  if (
+    /\bTABLE\b|\bTABLETOP\b/.test(hay) ||
+    (/\bDEKTON\b/.test(hay) && !hasDektonSidearm) ||
     /\b(DINING|COFFEE|SIDE|CHAT|BAR)\b.*\bTAB/.test(hay) ||
     /\b(DIN|COF|SID|CHA|BAR)[- ].*TAB\b/.test(hay)
   ) {

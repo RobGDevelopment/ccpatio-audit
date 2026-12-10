@@ -65,8 +65,25 @@ export const CASTERS_PRICE_USD = 200;
 export const CASTERS_DISPLAY_NAME = "Casters (Wheels)";
 
 export const ARMS_ADDON_SKU = "FIN-ESY-MIS-ARMS";
-export const ARMS_PRICE_USD = 180;
-export const ARMS_DISPLAY_NAME = "Arms";
+export const ARMS_PRICE_USD = 200;
+export const ARMS_DISPLAY_NAME = "Arms (2-Arm Set)";
+
+/**
+ * Structural single-set frame add-ons: checkbox only on the PDP (never a QTY
+ * stepper). Pillows / covers keep 1–6 qty. Hard-coded SKUs also protect legacy
+ * `_ccpatio_addons_json` rows that predate `allowQuantity` / `maxQty`.
+ */
+export const SINGLE_QTY_STRUCTURAL_ADDON_SKUS = new Set<string>([
+  ARMS_ADDON_SKU,
+  CASTERS_ADDON_SKU,
+  IRONWOOD_FRAME_UPGRADE_ADDON_SKU,
+]);
+
+export function isSingleQtyStructuralAddon(addonSku: string): boolean {
+  return SINGLE_QTY_STRUCTURAL_ADDON_SKUS.has(
+    canonicalizeStorefrontAddonSku(addonSku),
+  );
+}
 
 export const FLY_TABLE_ADDON_SKU = "FIN-OCN-TAB-34X12";
 export const FLY_TABLE_PRICE_USD = 500;
@@ -186,6 +203,15 @@ export type AssignedAddonEntry = {
   addonSku: string;
   enabled: boolean;
   priceOverride?: number | null;
+  /**
+   * Optional required choice list (e.g. Cover Color `["Gray","Tan"]`).
+   * Inert while `enabled: false`; Wave 3A protective covers use this.
+   */
+  options?: string[] | null;
+  /** Label for the required choice control (e.g. "Cover Color"). */
+  requiredChoiceLabel?: string | null;
+  /** Optional QBO Item SKU for the specific cover template / color SKU. */
+  qboItemSku?: string | null;
 };
 
 export type ResolvedStorefrontAddon = {
@@ -199,6 +225,13 @@ export type ResolvedStorefrontAddon = {
   /** 1 for flat; arm count for per_arm. */
   qty: number;
   pricingMode: StorefrontAddonPricingMode;
+  /**
+   * When false, PDP renders checkbox only (no number qty). Defaults true for
+   * pillows/covers; false for Arms / Casters / Frame Upgrades.
+   */
+  allowQuantity?: boolean;
+  /** Max selectable qty when allowQuantity is true (pillows 1–6). */
+  maxQty?: number;
   weightLb: number;
   katanaVariantId: number | null;
   katanaSku: string | null;
@@ -207,6 +240,10 @@ export type ResolvedStorefrontAddon = {
   imageUrl?: string | null;
   model3dGlbUrl?: string | null;
   model3dUsdzUrl?: string | null;
+  /** Optional required choice list passed through `_ccpatio_addons_json`. */
+  options?: string[];
+  requiredChoiceLabel?: string;
+  qboItemSku?: string;
 };
 
 export type ResolveAddonContext = {
@@ -371,6 +408,24 @@ export function computeDefaultAssignedAddons(
     .map((a) => ({ addonSku: a.addonSku, enabled: true, priceOverride: null }));
 }
 
+/** Normalize optional cover/choice fields from assigned_addons JSON (zero-DDL). */
+export function normalizeAddonChoiceFields(
+  entry: Pick<AssignedAddonEntry, "options" | "requiredChoiceLabel" | "qboItemSku"> | null | undefined,
+): Pick<ResolvedStorefrontAddon, "options" | "requiredChoiceLabel" | "qboItemSku"> {
+  const options = Array.isArray(entry?.options)
+    ? entry!.options
+        .map((o) => String(o ?? "").trim())
+        .filter((o) => o.length > 0)
+    : [];
+  const requiredChoiceLabel = String(entry?.requiredChoiceLabel ?? "").trim();
+  const qboItemSku = String(entry?.qboItemSku ?? "").trim().toUpperCase();
+  const out: Pick<ResolvedStorefrontAddon, "options" | "requiredChoiceLabel" | "qboItemSku"> = {};
+  if (options.length > 0) out.options = options;
+  if (requiredChoiceLabel) out.requiredChoiceLabel = requiredChoiceLabel;
+  if (qboItemSku) out.qboItemSku = qboItemSku;
+  return out;
+}
+
 /** Merge catalog add-ons + per-listing assigned_addons (respecting custom price overrides). */
 export function resolveListingStorefrontAddons(
   assignedAddons: readonly AssignedAddonEntry[] | null | undefined,
@@ -401,6 +456,11 @@ export function resolveListingStorefrontAddons(
       entry.priceOverride != null && entry.priceOverride !== undefined
         ? Number(entry.priceOverride)
         : NaN;
+    const singleQty = isSingleQtyStructuralAddon(addon.addonSku);
+    const qtyFlags = singleQty
+      ? { allowQuantity: false as const, maxQty: 1 as const }
+      : { allowQuantity: true as const, maxQty: 6 as const };
+    const choiceFields = normalizeAddonChoiceFields(entry);
     // Override is always a line total (operator-entered), never re-multiplied by arms.
     if (Number.isFinite(overrideNum) && overrideNum >= 0) {
       const line = Math.round(overrideNum * 100) / 100;
@@ -412,6 +472,7 @@ export function resolveListingStorefrontAddons(
         unitPrice: line,
         qty: 1,
         pricingMode,
+        ...qtyFlags,
         weightLb: estimateAddonWeightLb(addon.addonSku),
         katanaVariantId: addon.katanaVariantId ?? null,
         katanaSku: addon.katanaMatchedSku ?? addon.addonSku,
@@ -419,6 +480,7 @@ export function resolveListingStorefrontAddons(
         imageUrl: addon.imageUrl ?? null,
         model3dGlbUrl: addon.model3dGlbUrl ?? null,
         model3dUsdzUrl: addon.model3dUsdzUrl ?? null,
+        ...choiceFields,
         sortOrder: addon.sortOrder,
       });
       continue;
@@ -436,10 +498,12 @@ export function resolveListingStorefrontAddons(
       unitPrice: priced.unitPrice,
       qty: priced.qty,
       pricingMode,
+      ...qtyFlags,
       weightLb: estimateAddonWeightLb(addon.addonSku),
       katanaVariantId: addon.katanaVariantId ?? null,
       katanaSku: addon.katanaMatchedSku ?? addon.addonSku,
       requiresDektonFinish,
+      ...choiceFields,
       imageUrl: addon.imageUrl ?? null,
       model3dGlbUrl: addon.model3dGlbUrl ?? null,
       model3dUsdzUrl: addon.model3dUsdzUrl ?? null,
@@ -461,6 +525,13 @@ export function serializeAddonsForWooFeed(
   return addons.map((a) => {
     const requiresDektonFinish =
       a.requiresDektonFinish ?? addonRequiresDektonFinish(a.addonSku);
+    const singleQty = isSingleQtyStructuralAddon(a.addonSku);
+    const qtyFlags = singleQty
+      ? { allowQuantity: false as const, maxQty: 1 as const }
+      : {
+          allowQuantity: a.allowQuantity !== false,
+          maxQty: Math.max(1, Math.min(6, Number(a.maxQty) || 6)),
+        };
     if (a.pricingMode === "per_arm") {
       const unit = Math.round(Math.max(0, Number(a.unitPrice) || 0) * 100) / 100;
       return {
@@ -470,12 +541,14 @@ export function serializeAddonsForWooFeed(
         qty: 1,
         pricingMode: "per_arm" as const,
         requiresDektonFinish,
+        ...qtyFlags,
       };
     }
     return {
       ...a,
       pricingMode: a.pricingMode ?? "flat",
       requiresDektonFinish,
+      ...qtyFlags,
     };
   });
 }
@@ -494,6 +567,7 @@ export function normalizeAssignedAddonEntries(
     const sku = canonicalizeStorefrontAddonSku(entry.addonSku);
     if (!sku || isRemovedStorefrontAddon(sku) || seen.has(sku)) continue;
     seen.add(sku);
+    const choice = normalizeAddonChoiceFields(entry);
     out.push({
       addonSku: sku,
       enabled: entry.enabled === true,
@@ -501,6 +575,11 @@ export function normalizeAssignedAddonEntries(
         entry.priceOverride != null && Number.isFinite(Number(entry.priceOverride))
           ? Number(entry.priceOverride)
           : null,
+      ...(choice.options ? { options: choice.options } : {}),
+      ...(choice.requiredChoiceLabel
+        ? { requiredChoiceLabel: choice.requiredChoiceLabel }
+        : {}),
+      ...(choice.qboItemSku ? { qboItemSku: choice.qboItemSku } : {}),
     });
   }
   return out;
@@ -875,15 +954,17 @@ export function canonicalTopAddonAssignmentsForFamily(
 }
 
 /**
- * Keep normalized Hub listing assignments when present. The Online Product
- * migration matrix is only a fallback for families with no saved assignments.
+ * Keep normalized Hub listing assignments when present. Any stored Array
+ * (including an empty `[]`) is operator-owned and sticky — an explicit empty
+ * assignment is never re-seeded from the matrix. The Online Product migration
+ * matrix is only a fallback when `existing` is null/undefined (never saved).
  */
 export function applyTopAddonMigrationAssignments(
   existing: readonly AssignedAddonEntry[] | null | undefined,
   familyKey: string | null | undefined,
 ): AssignedAddonEntry[] {
   const normalizedExisting = normalizeAssignedAddonEntries(existing);
-  if (normalizedExisting.length > 0) {
+  if (Array.isArray(existing)) {
     return normalizedExisting;
   }
   const canonical = canonicalTopAddonAssignmentsForFamily(familyKey);

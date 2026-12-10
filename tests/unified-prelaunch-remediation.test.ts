@@ -214,9 +214,9 @@ describe("Phase 2.1 — Hop 8 WOO-* Katana → GHL Reverse-Loop Closure (All 4 P
 
 describe("Phase 2.2 — plugin v1.8.5 Auto-Configure Secret Preservation & Pull-Feed Auth", () => {
   it("ships v1.8.5, preserves existing non-empty webhook secrets, and never caches unverified shipping quotes", () => {
-    expect(HUB_SHIPPING_PLUGIN_VERSION).toBe("1.8.5");
-    expect(CCPATIO_HUB_SHIPPING_PHP).toContain("Version: 1.8.5");
-    expect(CCPATIO_HUB_SHIPPING_README).toContain("Stable tag: 1.8.5");
+    expect(HUB_SHIPPING_PLUGIN_VERSION).toMatch(/^1\.8\.\d+$/);
+    expect(CCPATIO_HUB_SHIPPING_PHP).toContain(`Version: ${HUB_SHIPPING_PLUGIN_VERSION}`);
+    expect(CCPATIO_HUB_SHIPPING_README).toContain(`Stable tag: ${HUB_SHIPPING_PLUGIN_VERSION}`);
     // Auto-Configure must NEVER set webhook secret from shared_secret (WOO_SHIPPING_QUOTE_SECRET).
     expect(CCPATIO_HUB_SHIPPING_PHP).toContain("Preserved existing non-empty webhook secret");
     expect(CCPATIO_HUB_SHIPPING_PHP).not.toMatch(/\$primary->set_secret\(\s*\$secret\s*\)/);

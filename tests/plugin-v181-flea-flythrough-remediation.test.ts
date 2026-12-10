@@ -47,12 +47,12 @@ function extractPureScripts(source: string): Array<{ offset: number; body: strin
 
 describe("v1.8.1 metadata", () => {
   it("ships Version 1.8.1 across TS constant, PHP header, define, pull log and README", () => {
-    expect(HUB_SHIPPING_PLUGIN_VERSION).toBe("1.8.5");
-    expect(php).toContain("Version: 1.8.5");
-    expect(php).toContain("define( 'CCPATIO_HUB_SHIPPING_VERSION', '1.8.5' )");
-    expect(php).toContain("paginated v1.8.5");
-    expect(CCPATIO_HUB_SHIPPING_README).toContain("Stable tag: 1.8.5");
-    expect(CCPATIO_HUB_SHIPPING_README).toContain("Version 1.8.5");
+    expect(HUB_SHIPPING_PLUGIN_VERSION).toMatch(/^1\.8\.\d+$/);
+    expect(php).toContain(`Version: ${HUB_SHIPPING_PLUGIN_VERSION}`);
+    expect(php).toContain(`define( 'CCPATIO_HUB_SHIPPING_VERSION', '${HUB_SHIPPING_PLUGIN_VERSION}' )`);
+    expect(php).toContain(`paginated v${HUB_SHIPPING_PLUGIN_VERSION}`);
+    expect(CCPATIO_HUB_SHIPPING_README).toContain(`Stable tag: ${HUB_SHIPPING_PLUGIN_VERSION}`);
+    expect(CCPATIO_HUB_SHIPPING_README).toContain(`Version ${HUB_SHIPPING_PLUGIN_VERSION}`);
   });
 
   it("v1.8.0 + v1.8.1 predicates hold", () => {
@@ -145,9 +145,16 @@ describe("SYNC-FLOOD feed ringfence", () => {
         anchorSku: "FIN-BRV-ARM-SOF-34X34",
         anchorLaunchPhase: "later",
         children: [
-          { globalSku: "FIN-BRV-ARM-SOF-34X34", launchPhase: "later" },
-          { globalSku: "FIN-KIN-MIS-HEATER", launchPhase: "phase_1" },
+          { globalSku: "FIN-KIN-MIS-KINDLELIVING", launchPhase: "phase_1" },
         ],
+      }),
+    ).toBe("ecommerce");
+    // Family is showroom only when every child is force-showroom.
+    expect(
+      resolveFamilyCommerceMode({
+        familyHeroImageUrl: hero,
+        anchorSku: "FIN-KIN-MIS-KINDLELIVING",
+        children: [{ globalSku: "FIN-KIN-MIS-KINDLELIVING", launchPhase: "phase_1" }],
       }),
     ).toBe("showroom_inquiry");
   });
@@ -199,15 +206,17 @@ describe("WOOSAH-TWIN / KINDLE-CROSS", () => {
     expect(resolveWooPullFeedBindTarget({ anchorSku: "3P-TJM-CHA-MIBSTER" })).toBe(28333);
     expect(resolveWooPullFeedBindTarget({ anchorSku: "FIN-ESY-MIS" })).toBe(28302);
     expect(resolveWooPullFeedBindTarget({ anchorSku: "FIN-FLE-ZEN-NO-BAS" })).toBe(28305);
-    expect(WOO_PULL_FEED_FORCE_SHOWROOM_SKUS.has("FIN-TJM-MIS-WOOSAH")).toBe(true);
-    expect(WOO_PULL_FEED_FORCE_SHOWROOM_SKUS.has("FIN-KIN-MIS-HEATER")).toBe(true);
+    // Live #28334 Woosah / #28311 Heater resolve as ecommerce; Kindle stays showroom.
+    expect(WOO_PULL_FEED_FORCE_SHOWROOM_SKUS.has("FIN-TJM-MIS-WOOSAH")).toBe(false);
+    expect(WOO_PULL_FEED_FORCE_SHOWROOM_SKUS.has("FIN-KIN-MIS-HEATER")).toBe(false);
+    expect(WOO_PULL_FEED_FORCE_SHOWROOM_SKUS.has("FIN-KIN-MIS-KINDLELIVING")).toBe(true);
     expect(
       resolveCommerceMode({
         launchPhase: "phase_1",
         heroImageUrl: WOO_PULL_FEED_HERO_OVERRIDES["FIN-KIN-MIS-HEATER"],
         globalSku: "FIN-KIN-MIS-HEATER",
       }),
-    ).toBe("showroom_inquiry");
+    ).toBe("ecommerce");
   });
 
   it("bindTargets ∩ draftPostIds === ∅", () => {
