@@ -88,6 +88,9 @@ describe("plugin v1.8.6 — zero-trust sync + cart", () => {
     expect(baked).toContain("1 === count( $matches )");
     expect(baked).toContain("write_commerce_mode_meta");
     expect(baked).toContain("allowZeroRate");
+    expect(baked).toContain("ccpatio_hub_addon_is_single_qty");
+    expect(baked).toContain("FIN-ESY-MIS-ARMS");
+    expect(baked).toContain('data-single-qty="');
     // Timeout / transport failures must never produce a $0 rate.
     expect(baked).toMatch(/add_emergency_checkout_rates\(\s*true,\s*\$reason,\s*false\s*\)/);
   });

@@ -119,6 +119,25 @@ describe("plugin v1.8.6 — contract assertions on baked PHP", () => {
     expect(pricing).toContain("_ccpatio_base_price");
   });
 
+  it("Chaise Arms / Casters / Frame Upgrade are single-qty checkbox-only (no .ccpatio-addon-qty number)", () => {
+    expect(baked).toContain("function ccpatio_hub_addon_is_single_qty");
+    expect(baked).toContain("FIN-ESY-MIS-ARMS");
+    expect(baked).toContain('data-single-qty="');
+    expect(baked).toContain("NEVER emit type=number .ccpatio-addon-qty");
+    const render = slicePhpFn(baked, "ccpatio_hub_render_storefront_addons");
+    expect(render).toContain("ccpatio_hub_addon_is_single_qty");
+    expect(render).toContain('$single_qty');
+    expect(render).toMatch(/\$is_per_arm && \$arm_count <= 0/);
+    const add = slicePhpFn(baked, "ccpatio_hub_add_cart_item_addons");
+    expect(add).toContain("ccpatio_hub_addon_is_single_qty");
+    expect(add).toMatch(/\$qty\s*=\s*1/);
+    const pricing = slicePhpFn(baked, "ccpatio_hub_apply_addons_cart_pricing");
+    expect(pricing).toContain("ccpatio_hub_addon_is_single_qty");
+    expect(baked).toContain("FeaturesUtil::declare_compatibility");
+    expect(baked).toContain("custom_order_tables");
+    expect(baked).toContain("cart_checkout_blocks");
+  });
+
   it("armless 19X23 / ottoman / pillow parity in arm count", () => {
     const arm = slicePhpFn(baked, "ccpatio_hub_arm_count_for_addon");
     expect(arm).toContain("FIN-TAY-DIN-CHA-19X23");
@@ -182,6 +201,10 @@ describe("plugin v1.8.6 — contract assertions on baked PHP", () => {
       "ccpatio_hub_normalize_fabric_choice_label",
       "ccpatio_hub_apply_commerce_mode_flags",
       "ccpatio_hub_apply_addons_cart_pricing",
+      "ccpatio_hub_addon_is_single_qty",
+      "FIN-ESY-MIS-ARMS",
+      "#30390",
+      "#30885",
       "_ccpatio_addons_priced",
       "V186_HARNESS_OK",
       "SUITE_C_PHP_OK",

@@ -293,6 +293,10 @@ const H_CRITICAL_FUNCTIONS = array(
 	'ccpatio_hub_apply_commerce_mode_flags',
 	'ccpatio_hub_apply_addons_cart_pricing',
 	'ccpatio_hub_unwind_hub_addon_delta', // optional: v1.8.6 priority-1 unwind (absent in older builds)
+	'ccpatio_hub_addon_is_single_qty',
+	'ccpatio_hub_read_product_addons',
+	'ccpatio_hub_render_storefront_addons',
+	'ccpatio_hub_add_cart_item_addons',
 );
 // Functions that must exist after loading for the run to be meaningful.
 const H_REQUIRED_FUNCTIONS = array(
@@ -535,6 +539,138 @@ h_recalc_cart( $cart2 );
 h_recalc_cart( $cart2 );
 h_assert( 'armless per_arm add-on prices at $0 delta (idempotent)', 500.0 === (float) $armless->get_price(), (string) $armless->get_price() );
 
+// 6b. Chaise Arms single-qty clamp: POSTed qty=4 still bills 1 × $200.
+h_assert(
+	'single_qty helper recognizes FIN-ESY-MIS-ARMS',
+	function_exists( 'ccpatio_hub_addon_is_single_qty' ) && ccpatio_hub_addon_is_single_qty( 'FIN-ESY-MIS-ARMS' )
+);
+$arms_prod = new WC_Product_Simple( 30390, array( 'sku' => 'FIN-BRV-DOU-CHS-58X79', 'price' => '2400' ) );
+$arms_cart = new WC_Cart();
+$arms_cart->cart_contents['arms'] = array(
+	'data'                     => $arms_prod,
+	'_ccpatio_addons_selected' => array(
+		array(
+			'addonSku'       => 'FIN-ESY-MIS-ARMS',
+			'label'          => 'Arms (2-Arm Set)',
+			'pricingMode'    => 'flat',
+			'qty'            => 4, // hostile POST
+			'unitPriceDelta' => 200,
+		),
+		array(
+			'addonSku'       => 'FIN-SQB-MIS-17X17',
+			'label'          => 'Pillow 17x17',
+			'pricingMode'    => 'flat',
+			'qty'            => 3,
+			'unitPriceDelta' => 85,
+		),
+	),
+);
+h_recalc_cart( $arms_cart );
+h_recalc_cart( $arms_cart );
+h_recalc_cart( $arms_cart );
+// 2400 + (1×200 Arms clamp) + (3×85 pillows) = 2400 + 200 + 255 = 2855
+h_assert(
+	'#30390 Arms qty=4 clamps to 1×$200; pillows keep multi-qty (3-pass idempotent)',
+	2855.0 === (float) $arms_prod->get_price(),
+	(string) $arms_prod->get_price()
+);
+
+// Armless #30885 / Taylor 19X23 per_arm → $0.
+$armless_mini = new WC_Product_Simple( 30885, array( 'sku' => 'FIN-BRV-MIN-LOV-48X34-ARMLESS', 'price' => '1800' ) );
+$cart_mini = new WC_Cart();
+$cart_mini->cart_contents['mini'] = array(
+	'data'                     => $armless_mini,
+	'_ccpatio_addons_selected' => array(
+		array(
+			'addonSku'       => 'FIN-ESY-MIS-ADDIRONWOOD',
+			'label'          => 'Ironwood Accents',
+			'pricingMode'    => 'per_arm',
+			'qty'            => ccpatio_hub_arm_count_for_addon( 'FIN-BRV-MIN-LOV-48X34-ARMLESS' ),
+			'unitPriceDelta' => 100,
+		),
+	),
+);
+h_recalc_cart( $cart_mini );
+h_recalc_cart( $cart_mini );
+h_recalc_cart( $cart_mini );
+h_assert(
+	'#30885 armless per_arm Ironwood charges $0 (3-pass)',
+	1800.0 === (float) $armless_mini->get_price(),
+	(string) $armless_mini->get_price()
+);
+h_assert( 'arm_count #30885 === 0', 0 === ccpatio_hub_arm_count_for_addon( 'FIN-BRV-MIN-LOV-48X34-ARMLESS' ) );
+
+// Simulated WAPF mid-pass: bump product price between unwind/apply; Hub delta must stay stable.
+$wapf = new WC_Product_Simple( 777, array( 'price' => '1000' ) );
+$cart_w = new WC_Cart();
+$cart_w->cart_contents['w'] = array(
+	'data'                     => $wapf,
+	'_ccpatio_addons_selected' => array(
+		array( 'addonSku' => 'FIN-ESY-MIS-ARMS', 'label' => 'Arms', 'pricingMode' => 'flat', 'qty' => 4, 'unitPriceDelta' => 200 ),
+	),
+);
+h_recalc_cart( $cart_w );
+$after1 = (float) $wapf->get_price();
+// Simulate WAPF adjusting the shared product price upward mid-cycle.
+$wapf->set_price( $after1 + 50 );
+h_recalc_cart( $cart_w );
+h_recalc_cart( $cart_w );
+h_assert(
+	'3-pass calculate_totals with simulated WAPF keeps Arms clamp ($200) without compounding',
+	abs( ( (float) $wapf->get_price() ) - ( $after1 + 50 ) ) < 0.01,
+	'after1=' . $after1 . ' now=' . (string) $wapf->get_price()
+);
+
+// PDP render: #30390 Arms → zero .ccpatio-addon-qty; pillows retain number input.
+if ( function_exists( 'ccpatio_hub_render_storefront_addons' ) && function_exists( 'ccpatio_hub_read_product_addons' ) ) {
+	$addons_json = wp_json_encode(
+		array(
+			array(
+				'addonSku'    => 'FIN-ESY-MIS-ARMS',
+				'label'       => 'Arms',
+				'pricingMode' => 'flat',
+				'unitPrice'   => 200,
+				'priceDelta'  => 200,
+			),
+			array(
+				'addonSku'    => 'FIN-SQB-MIS-17X17',
+				'label'       => 'Pillow 17x17',
+				'pricingMode' => 'flat',
+				'unitPrice'   => 85,
+				'priceDelta'  => 85,
+			),
+			array(
+				'addonSku'    => 'FIN-ESY-MIS-ADDIRONWOOD',
+				'label'       => 'Ironwood Accents',
+				'pricingMode' => 'per_arm',
+				'unitPrice'   => 100,
+				'priceDelta'  => 100,
+			),
+		)
+	);
+	update_post_meta( 30390, '_ccpatio_addons_json', $addons_json );
+	$GLOBALS['product'] = $arms_prod;
+	ob_start();
+	ccpatio_hub_render_storefront_addons();
+	$html = (string) ob_get_clean();
+	$arms_block_has_qty = 1 === preg_match(
+		'/data-sku="FIN-ESY-MIS-ARMS"[\s\S]{0,400}class="ccpatio-addon-qty"|class="ccpatio-addon-qty"[\s\S]{0,200}data-sku="FIN-ESY-MIS-ARMS"/',
+		$html
+	);
+	h_assert( '#30390 Arms renders zero .ccpatio-addon-qty', ! $arms_block_has_qty && false === strpos( $html, 'type="number" class="ccpatio-addon-qty" name="ccpatio_addons_qty[FIN-ESY-MIS-ARMS]"' ), substr( $html, 0, 400 ) );
+	h_assert( '#30390 pillow still has qty number input', false !== strpos( $html, 'class="ccpatio-addon-qty" name="ccpatio_addons_qty[FIN-SQB-MIS-17X17]"' ), substr( $html, 0, 400 ) );
+	h_assert( '#30390 Arms checkbox present', false !== strpos( $html, 'data-sku="FIN-ESY-MIS-ARMS"' ) && false !== strpos( $html, 'data-single-qty="1"' ) );
+
+	// Armless product: per_arm Ironwood suppressed on PDP.
+	$armless_p = new WC_Product_Simple( 30885, array( 'sku' => 'FIN-BRV-MIN-LOV-48X34-ARMLESS', 'price' => '1800' ) );
+	update_post_meta( 30885, '_ccpatio_addons_json', $addons_json );
+	$GLOBALS['product'] = $armless_p;
+	ob_start();
+	ccpatio_hub_render_storefront_addons();
+	$html_a = (string) ob_get_clean();
+	h_assert( 'armless #30885 suppresses per_arm Ironwood on PDP', false === strpos( $html_a, 'FIN-ESY-MIS-ADDIRONWOOD' ), substr( $html_a, 0, 300 ) );
+}
+
 // 7. Source-text contracts (only when a baked plugin file is available).
 if ( null !== $source ) {
 	h_assert( 'baked: Version 1.8.6 header', false !== strpos( $source, 'Version: 1.8.6' ) );
@@ -543,6 +679,12 @@ if ( null !== $source ) {
 	h_assert( 'baked: store_api_compat marker', false !== strpos( $source, 'store_api_compat' ) );
 	h_assert( 'baked: allow_commerce_downgrade marker', false !== strpos( $source, 'allow_commerce_downgrade' ) );
 	h_assert( 'baked: _ccpatio_addons_priced marker', false !== strpos( $source, '_ccpatio_addons_priced' ) );
+	h_assert( 'baked: single-qty Arms helper', false !== strpos( $source, 'function ccpatio_hub_addon_is_single_qty' ) );
+	h_assert( 'baked: HPOS FeaturesUtil', false !== strpos( $source, 'FeaturesUtil::declare_compatibility' ) && false !== strpos( $source, 'custom_order_tables' ) );
+	h_assert( 'baked: cart_checkout_blocks FeaturesUtil', false !== strpos( $source, 'cart_checkout_blocks' ) );
+	h_assert( 'baked: <=16s quote timeout markers', false !== strpos( $source, "get_option( 'timeout_sec', 10 )" ) && false !== strpos( $source, "'timeout' => 5" ) );
+	h_assert( 'baked: zero $0 error-rate guard', false !== strpos( $source, 'allowZeroRate' ) );
+	h_assert( 'baked: priority 1 unwind + 9999 apply', false !== strpos( $source, 'ccpatio_hub_unwind_hub_addon_delta' ) && false !== strpos( $source, ', 9999, 1 )' ) );
 	$named = h_extract_functions( $source, array( 'ccpatio_hub_resolve_finish_sku', 'ccpatio_hub_find_variable_parent_by_title' ) );
 	h_assert( 'baked: ccpatio_hub_resolve_finish_sku present', isset( $named['ccpatio_hub_resolve_finish_sku'] ) );
 	if ( isset( $named['ccpatio_hub_resolve_finish_sku'] ) ) {

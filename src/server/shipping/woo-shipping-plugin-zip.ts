@@ -4215,6 +4215,25 @@ function ccpatio_hub_strip_legacy_cart_addons_when_exclusive( $cart_item_data, $
         return $cart_item_data;
 }
 
+/**
+ * Structural single-set add-ons (Arms / Casters / Frame Upgrade): checkbox only,
+ * qty hard-clamped to 1 — even when legacy _ccpatio_addons_json omits flags.
+ */
+function ccpatio_hub_addon_is_single_qty( $sku, $row = array() ) {
+        $sku = strtoupper( sanitize_text_field( (string) $sku ) );
+        if ( isset( $row['allowQuantity'] ) && ( false === $row['allowQuantity'] || 'false' === $row['allowQuantity'] || 0 === (int) $row['allowQuantity'] ) ) {
+                return true;
+        }
+        if ( isset( $row['maxQty'] ) && 1 === (int) $row['maxQty'] ) {
+                return true;
+        }
+        return in_array(
+                $sku,
+                array( 'FIN-ESY-MIS-ARMS', 'FIN-ESY-CHS', 'ADDON-IRONWOOD-UPGRADE' ),
+                true
+        );
+}
+
 function ccpatio_hub_read_product_addons( $product_id ) {
         $raw = get_post_meta( (int) $product_id, '_ccpatio_addons_json', true );
         if ( ! is_string( $raw ) || '' === trim( $raw ) ) {
@@ -4246,13 +4265,21 @@ function ccpatio_hub_read_product_addons( $product_id ) {
                 if ( 'ADD-SLD-TBL' === $sku || 'FIN-ESY-MIS-DKT-SIDEARM' === $sku || 'FIN-ESY-MIS-FLYTBL-15X30' === $sku ) {
                         $requires_dekton = true;
                 }
+                $single_qty = ccpatio_hub_addon_is_single_qty( $sku, $row );
+                // Prefer clean Arms label on legacy meta that still says just "Arms".
+                $label = isset( $row['label'] ) ? sanitize_text_field( (string) $row['label'] ) : $sku;
+                if ( 'FIN-ESY-MIS-ARMS' === $sku && ( '' === $label || 'Arms' === $label ) ) {
+                        $label = 'Arms (2-Arm Set)';
+                }
                 $out[ $sku ] = array(
                         'addonSku'             => $sku,
-                        'label'                => isset( $row['label'] ) ? sanitize_text_field( (string) $row['label'] ) : $sku,
+                        'label'                => $label,
                         'description'          => isset( $row['description'] ) ? sanitize_text_field( (string) $row['description'] ) : '',
                         'priceDelta'           => isset( $row['priceDelta'] ) ? max( 0, (float) $row['priceDelta'] ) : $unit,
                         'unitPrice'            => $unit,
                         'pricingMode'          => $pricing_mode,
+                        'allowQuantity'        => ! $single_qty,
+                        'maxQty'               => $single_qty ? 1 : 6,
                         'weightLb'             => isset( $row['weightLb'] ) ? max( 0, (float) $row['weightLb'] ) : 0,
                         'katanaVariantId'      => isset( $row['katanaVariantId'] ) && is_numeric( $row['katanaVariantId'] ) ? (int) $row['katanaVariantId'] : null,
                         'requiresDektonFinish' => $requires_dekton,
@@ -4280,18 +4307,26 @@ function ccpatio_hub_render_storefront_addons() {
         echo '<p style="margin:0 0 8px;font-weight:700;font-size:13px;">' . esc_html__( 'Optional Add-Ons', 'ccpatio-hub-shipping' ) . '</p>';
         foreach ( $addons as $sku => $a ) {
                 $is_per_arm = isset( $a['pricingMode'] ) && 'per_arm' === $a['pricingMode'];
+                // Armless / ottoman / pillow: suppress per_arm rows (arm_count=0 → $0 anyway).
+                if ( $is_per_arm && $arm_count <= 0 ) {
+                        continue;
+                }
+                $single_qty = ccpatio_hub_addon_is_single_qty( $sku, $a );
                 $display_unit = $is_per_arm ? (float) $a['unitPrice'] : (float) $a['priceDelta'];
                 $price_fmt = number_format( $display_unit, 2 );
                 $suffix = $is_per_arm ? ' / arm' : '';
                 echo '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px;font-size:12px;">';
                 $needs_dekton = ! empty( $a['requiresDektonFinish'] );
                 echo '<label style="display:flex;align-items:center;gap:6px;cursor:pointer;flex:1;">';
-                echo '<input type="checkbox" class="ccpatio-addon-cb" name="ccpatio_addons[' . esc_attr( $sku ) . ']" value="1" data-price="' . esc_attr( (string) $display_unit ) . '" data-sku="' . esc_attr( $sku ) . '" data-pricing-mode="' . esc_attr( $is_per_arm ? 'per_arm' : 'flat' ) . '" data-requires-dekton="' . ( $needs_dekton ? '1' : '0' ) . '" />';
+                echo '<input type="checkbox" class="ccpatio-addon-cb" name="ccpatio_addons[' . esc_attr( $sku ) . ']" value="1" data-price="' . esc_attr( (string) $display_unit ) . '" data-sku="' . esc_attr( $sku ) . '" data-pricing-mode="' . esc_attr( $is_per_arm ? 'per_arm' : 'flat' ) . '" data-single-qty="' . ( $single_qty ? '1' : '0' ) . '" data-requires-dekton="' . ( $needs_dekton ? '1' : '0' ) . '" />';
                 echo '<span><strong>' . esc_html( $a['label'] ) . '</strong> (+$' . esc_html( $price_fmt ) . esc_html( $suffix ) . ')' . ( $needs_dekton ? ' <em style="color:#a16207;">' . esc_html__( 'Dekton finish required', 'ccpatio-hub-shipping' ) . '</em>' : '' ) . '</span>';
                 echo '</label>';
                 if ( $is_per_arm ) {
                         echo '<input type="hidden" class="ccpatio-addon-qty" name="ccpatio_addons_qty[' . esc_attr( $sku ) . ']" value="' . esc_attr( (string) max( 0, $arm_count ) ) . '" data-sku="' . esc_attr( $sku ) . '" />';
                         echo '<span style="color:#71717a;font-size:11px;">' . esc_html__( 'auto × arms', 'ccpatio-hub-shipping' ) . '</span>';
+                } elseif ( $single_qty ) {
+                        // Checkbox only — NEVER emit type=number .ccpatio-addon-qty (Arms/Casters/Frame).
+                        echo '<input type="hidden" name="ccpatio_addons_qty[' . esc_attr( $sku ) . ']" value="1" data-sku="' . esc_attr( $sku ) . '" />';
                 } else {
                         echo '<input type="number" class="ccpatio-addon-qty" name="ccpatio_addons_qty[' . esc_attr( $sku ) . ']" value="1" min="1" max="6" data-sku="' . esc_attr( $sku ) . '" style="width:54px;padding:2px 6px;" aria-label="Qty" />';
                 }
@@ -4322,7 +4357,7 @@ function ccpatio_hub_render_storefront_addons() {
                 . 'function readRaw(el){if(!el)return 0;var t=(el.textContent||"").trim();if(el.getAttribute("data-ccpatio-written")===t)return parseFloat(el.getAttribute("data-ccpatio-raw")||"0")||0;var v=num(t);el.setAttribute("data-ccpatio-raw",String(v));return v;}'
                 . 'function writeVal(el,v){if(!el)return;var t=money(v);el.textContent=t;el.setAttribute("data-ccpatio-written",t);}'
                 . 'function variationBase(){var vp=form.querySelector(".woocommerce-variation-price ins .amount")||form.querySelector(".woocommerce-variation-price .amount");return vp?num(vp.textContent):0;}'
-                . 'function hubAdd(){var add=0;var arms=Math.max(0,parseInt(wrap.getAttribute("data-arm-count")||"0",10)||0);wrap.querySelectorAll(".ccpatio-addon-cb").forEach(function(cb){var sku=cb.getAttribute("data-sku");var needs=cb.getAttribute("data-requires-dekton")==="1";if(needs){var sel=wrap.querySelector(".ccpatio-addon-dekton-sel[data-sku=\\""+sku+"\\"]");if(sel){sel.disabled=!cb.checked;sel.required=!!cb.checked;if(!cb.checked)sel.value="";}}if(!cb.checked)return;var mode=cb.getAttribute("data-pricing-mode")||"flat";var qEl=wrap.querySelector(".ccpatio-addon-qty[data-sku=\\""+sku+"\\"]");var q=mode==="per_arm"?arms:Math.max(1,Math.min(6,parseInt(qEl&&qEl.value||"1",10)||1));add+=(parseFloat(cb.getAttribute("data-price")||"0")||0)*q;});return add;}'
+                . 'function hubAdd(){var add=0;var arms=Math.max(0,parseInt(wrap.getAttribute("data-arm-count")||"0",10)||0);wrap.querySelectorAll(".ccpatio-addon-cb").forEach(function(cb){var sku=cb.getAttribute("data-sku");var needs=cb.getAttribute("data-requires-dekton")==="1";if(needs){var sel=wrap.querySelector(".ccpatio-addon-dekton-sel[data-sku=\\""+sku+"\\"]");if(sel){sel.disabled=!cb.checked;sel.required=!!cb.checked;if(!cb.checked)sel.value="";}}if(!cb.checked)return;var mode=cb.getAttribute("data-pricing-mode")||"flat";var single=cb.getAttribute("data-single-qty")==="1"||sku==="FIN-ESY-MIS-ARMS"||sku==="FIN-ESY-CHS"||sku==="ADDON-IRONWOOD-UPGRADE";var qEl=wrap.querySelector(".ccpatio-addon-qty[data-sku=\\""+sku+"\\"]");var q=mode==="per_arm"?arms:(single?1:Math.max(1,Math.min(6,parseInt(qEl&&qEl.value||"1",10)||1)));add+=(parseFloat(cb.getAttribute("data-price")||"0")||0)*q;});return add;}'
                 . 'function upd(){var sub=wrap.querySelector(".ccpatio-addons-subtotal");var base=sub?(parseFloat(sub.getAttribute("data-base")||"0")||0):0;var add=hubAdd();if(sub){sub.textContent=add>0?("Selected Add-Ons: +$"+add.toFixed(2)+(base>0?(" · Est. Subtotal: $"+(base+add).toFixed(2)):"")):"";}'
                 . 'var optEl=valueEl(".wapf-options-total",/^options total/i);var grandEl=valueEl(".wapf-grand-total",/^grand total/i);if(!optEl&&!grandEl)return;var prodEl=valueEl(".wapf-product-total",/^product total/i);var vb=variationBase();var b=prodEl?num(prodEl.textContent):(vb>0?vb:base);var wopt=readRaw(optEl);if(optEl)writeVal(optEl,wopt+add);if(grandEl)writeVal(grandEl,b+wopt+add);}'
                 . 'function later(){setTimeout(upd,120);setTimeout(upd,400);}wrap.addEventListener("change",upd);if(form!==wrap){form.addEventListener("change",later);form.addEventListener("input",later);}if(window.jQuery){window.jQuery(document.body).on("found_variation reset_data","form.variations_form",later);}upd();later();'
@@ -4570,6 +4605,9 @@ function ccpatio_hub_add_cart_item_addons( $cart_item_data, $product_id, $variat
                         if ( $qty <= 0 ) {
                                 $qty = 0;
                         }
+                } elseif ( ccpatio_hub_addon_is_single_qty( $sku, $row ) ) {
+                        // Arms / Casters / Frame Upgrade: hard-clamp to 1 even if POSTed qty=4.
+                        $qty = 1;
                 } else {
                         $qty = isset( $posted_qty[ $raw_sku ] ) ? (int) $posted_qty[ $raw_sku ] : 1;
                         $qty = max( 1, min( 6, $qty ) );
@@ -4671,13 +4709,16 @@ function ccpatio_hub_apply_addons_cart_pricing( $cart ) {
                         if ( ! is_array( $a ) ) {
                                 continue;
                         }
-                        // per_arm may be 0 arms (armless) → $0; flat still min 1.
+                        // per_arm may be 0 arms (armless) → $0; single-qty structural → 1; flat pillows 1–6.
                         $mode = isset( $a['pricingMode'] ) ? (string) $a['pricingMode'] : 'flat';
                         $aq = isset( $a['qty'] ) ? (int) $a['qty'] : 1;
+                        $addon_sku = isset( $a['addonSku'] ) ? (string) $a['addonSku'] : '';
                         if ( 'per_arm' === $mode ) {
                                 $aq = max( 0, $aq );
+                        } elseif ( ccpatio_hub_addon_is_single_qty( $addon_sku, $a ) ) {
+                                $aq = 1;
                         } else {
-                                $aq = max( 1, $aq );
+                                $aq = max( 1, min( 6, $aq ) );
                         }
                         $up = isset( $a['unitPriceDelta'] ) ? max( 0, (float) $a['unitPriceDelta'] ) : 0;
                         $addons_delta += $up * $aq;
@@ -4704,10 +4745,13 @@ function ccpatio_hub_display_cart_item_addons( $item_data, $cart_item ) {
                 }
                 $mode = isset( $a['pricingMode'] ) ? (string) $a['pricingMode'] : 'flat';
                 $aq  = isset( $a['qty'] ) ? (int) $a['qty'] : 1;
+                $addon_sku = isset( $a['addonSku'] ) ? (string) $a['addonSku'] : '';
                 if ( 'per_arm' === $mode ) {
                         $aq = max( 0, $aq );
+                } elseif ( ccpatio_hub_addon_is_single_qty( $addon_sku, $a ) ) {
+                        $aq = 1;
                 } else {
-                        $aq = max( 1, $aq );
+                        $aq = max( 1, min( 6, $aq ) );
                 }
                 $up  = isset( $a['unitPriceDelta'] ) ? (float) $a['unitPriceDelta'] : 0;
                 $tot = number_format( $up * $aq, 2 );
@@ -6270,7 +6314,7 @@ native Optional Add-Ons dynamic cart pricing, Track A buyer-option contracts (si
 exclusive upfront add-ons, conditional Dekton, interactive fabric color), and APF → canonical Katana
 SKU order-meta guard (_ccpatio_cushion_sku / _ccpatio_frame_sku / _ccpatio_tabletop_sku / _ccpatio_addons_selected_json).
 
-v1.8.6 (zero-trust-sync-cart): fail-closed commerce_guard on Throwable; multi-pass calculate_totals (prio 1 unwind + 9999 apply with _ccpatio_hub_pre_price/_ccpatio_hub_addon_delta); HPOS+Blocks FeaturesUtil; ≤16s quote timeout (10s+5s) with zero-$0 error-rate guard; never silent-downgrade live ecommerce→showroom without allow_commerce_downgrade; WAPF (+$…) prune retention; unique word-boundary finish Pass-2; armless/ottoman/pillow per-arm PDP/Cart parity.
+v1.8.6 (zero-trust-sync-cart): fail-closed commerce_guard on Throwable; multi-pass calculate_totals (prio 1 unwind + 9999 apply with _ccpatio_hub_pre_price/_ccpatio_hub_addon_delta); HPOS+Blocks FeaturesUtil; ≤16s quote timeout (10s+5s) with zero-$0 error-rate guard; never silent-downgrade live ecommerce→showroom without allow_commerce_downgrade; WAPF (+$…) prune retention; unique word-boundary finish Pass-2; armless/ottoman/pillow per-arm PDP/Cart parity; Chaise Arms/Casters/Frame Upgrade checkbox-only single-qty clamp ($200 max for FIN-ESY-MIS-ARMS).
 
 v1.8.5 (zero-trust simple ATC): Throwable-guard every storefront action/filter; stamp meta x-ccpatio-hub-build=1.8.5-zero-trust; never hide ecommerce ATC/WAPF shells; harden WC_Product_Simple storefront paths so Elementor never surfaces Unknown error.
 
@@ -6935,7 +6979,11 @@ export function hubShippingPhpHasV186ZeroTrust(
     pricing.includes("_ccpatio_hub_pre_price") &&
     php.includes('meta name="x-ccpatio-hub-build" content="1.8.6-zero-trust"') &&
     php.includes("data-arm-count") &&
-    php.includes('mode==="per_arm"?arms:')
+    php.includes('mode==="per_arm"?arms:') &&
+    php.includes("function ccpatio_hub_addon_is_single_qty") &&
+    php.includes("FIN-ESY-MIS-ARMS") &&
+    php.includes('data-single-qty="') &&
+    php.includes("ccpatio_hub_addon_is_single_qty( $sku, $row )")
   );
 }
 

@@ -65,8 +65,25 @@ export const CASTERS_PRICE_USD = 200;
 export const CASTERS_DISPLAY_NAME = "Casters (Wheels)";
 
 export const ARMS_ADDON_SKU = "FIN-ESY-MIS-ARMS";
-export const ARMS_PRICE_USD = 180;
-export const ARMS_DISPLAY_NAME = "Arms";
+export const ARMS_PRICE_USD = 200;
+export const ARMS_DISPLAY_NAME = "Arms (2-Arm Set)";
+
+/**
+ * Structural single-set frame add-ons: checkbox only on the PDP (never a QTY
+ * stepper). Pillows / covers keep 1–6 qty. Hard-coded SKUs also protect legacy
+ * `_ccpatio_addons_json` rows that predate `allowQuantity` / `maxQty`.
+ */
+export const SINGLE_QTY_STRUCTURAL_ADDON_SKUS = new Set<string>([
+  ARMS_ADDON_SKU,
+  CASTERS_ADDON_SKU,
+  IRONWOOD_FRAME_UPGRADE_ADDON_SKU,
+]);
+
+export function isSingleQtyStructuralAddon(addonSku: string): boolean {
+  return SINGLE_QTY_STRUCTURAL_ADDON_SKUS.has(
+    canonicalizeStorefrontAddonSku(addonSku),
+  );
+}
 
 export const FLY_TABLE_ADDON_SKU = "FIN-OCN-TAB-34X12";
 export const FLY_TABLE_PRICE_USD = 500;
@@ -199,6 +216,13 @@ export type ResolvedStorefrontAddon = {
   /** 1 for flat; arm count for per_arm. */
   qty: number;
   pricingMode: StorefrontAddonPricingMode;
+  /**
+   * When false, PDP renders checkbox only (no number qty). Defaults true for
+   * pillows/covers; false for Arms / Casters / Frame Upgrades.
+   */
+  allowQuantity?: boolean;
+  /** Max selectable qty when allowQuantity is true (pillows 1–6). */
+  maxQty?: number;
   weightLb: number;
   katanaVariantId: number | null;
   katanaSku: string | null;
@@ -401,6 +425,10 @@ export function resolveListingStorefrontAddons(
       entry.priceOverride != null && entry.priceOverride !== undefined
         ? Number(entry.priceOverride)
         : NaN;
+    const singleQty = isSingleQtyStructuralAddon(addon.addonSku);
+    const qtyFlags = singleQty
+      ? { allowQuantity: false as const, maxQty: 1 as const }
+      : { allowQuantity: true as const, maxQty: 6 as const };
     // Override is always a line total (operator-entered), never re-multiplied by arms.
     if (Number.isFinite(overrideNum) && overrideNum >= 0) {
       const line = Math.round(overrideNum * 100) / 100;
@@ -412,6 +440,7 @@ export function resolveListingStorefrontAddons(
         unitPrice: line,
         qty: 1,
         pricingMode,
+        ...qtyFlags,
         weightLb: estimateAddonWeightLb(addon.addonSku),
         katanaVariantId: addon.katanaVariantId ?? null,
         katanaSku: addon.katanaMatchedSku ?? addon.addonSku,
@@ -436,6 +465,7 @@ export function resolveListingStorefrontAddons(
       unitPrice: priced.unitPrice,
       qty: priced.qty,
       pricingMode,
+      ...qtyFlags,
       weightLb: estimateAddonWeightLb(addon.addonSku),
       katanaVariantId: addon.katanaVariantId ?? null,
       katanaSku: addon.katanaMatchedSku ?? addon.addonSku,
@@ -461,6 +491,13 @@ export function serializeAddonsForWooFeed(
   return addons.map((a) => {
     const requiresDektonFinish =
       a.requiresDektonFinish ?? addonRequiresDektonFinish(a.addonSku);
+    const singleQty = isSingleQtyStructuralAddon(a.addonSku);
+    const qtyFlags = singleQty
+      ? { allowQuantity: false as const, maxQty: 1 as const }
+      : {
+          allowQuantity: a.allowQuantity !== false,
+          maxQty: Math.max(1, Math.min(6, Number(a.maxQty) || 6)),
+        };
     if (a.pricingMode === "per_arm") {
       const unit = Math.round(Math.max(0, Number(a.unitPrice) || 0) * 100) / 100;
       return {
@@ -470,12 +507,14 @@ export function serializeAddonsForWooFeed(
         qty: 1,
         pricingMode: "per_arm" as const,
         requiresDektonFinish,
+        ...qtyFlags,
       };
     }
     return {
       ...a,
       pricingMode: a.pricingMode ?? "flat",
       requiresDektonFinish,
+      ...qtyFlags,
     };
   });
 }
