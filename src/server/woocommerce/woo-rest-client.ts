@@ -102,6 +102,36 @@ export async function listWooOrdersModifiedAfter(
   );
 }
 
+function asRecords(body: unknown): Array<Record<string, unknown>> {
+  return (Array.isArray(body) ? body : []).filter(
+    (o): o is Record<string, unknown> => o !== null && typeof o === "object",
+  );
+}
+
+/** Published products in one storefront category (`GET /products?category=<id>`). */
+export async function listWooProductsInCategory(
+  input: { categoryId: number; page: number; perPage?: number },
+  deps?: WooRestDeps,
+): Promise<Array<Record<string, unknown>>> {
+  const q = new URLSearchParams({
+    category: String(input.categoryId),
+    status: "publish",
+    per_page: String(input.perPage ?? 100),
+    page: String(input.page),
+  });
+  return asRecords(await wooRequest<unknown[]>(`/products?${q.toString()}`, {}, deps));
+}
+
+export async function listWooProductVariations(
+  input: { productId: number; page: number; perPage?: number },
+  deps?: WooRestDeps,
+): Promise<Array<Record<string, unknown>>> {
+  const q = new URLSearchParams({ per_page: String(input.perPage ?? 100), page: String(input.page) });
+  return asRecords(
+    await wooRequest<unknown[]>(`/products/${encodeURIComponent(String(input.productId))}/variations?${q.toString()}`, {}, deps),
+  );
+}
+
 export type WooWebhookRecord = { id: number; name: string; status: string; topic: string; delivery_url: string };
 
 export async function listWooWebhooks(deps?: WooRestDeps): Promise<WooWebhookRecord[]> {
