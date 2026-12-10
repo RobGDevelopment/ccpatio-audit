@@ -434,7 +434,16 @@ describe("static guards", () => {
     expect(code).not.toMatch(/Math\.random|randomUUID/);
     expect(code).not.toMatch(/\bconsole\./);
     const imports = [...code.matchAll(/from\s+"([^"]+)"/g)].map((match) => match[1]);
-    expect(imports).toEqual(["@/server/sre/idempotency"]);
+    expect(imports).toEqual(["@/server/sre/idempotency", "@/server/ledger/ledger-doc-numbers"]);
+  });
+
+  it("the DocNumber scheme it imports is pure too: no I/O, no env, no clock, no imports", () => {
+    const docSource = read("src/server/ledger/ledger-doc-numbers.ts");
+    const code = docSource.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
+    expect(code).not.toMatch(/process\.env/);
+    expect(code).not.toMatch(/Date\.now\(|new Date\(\)/);
+    expect(code).not.toMatch(/\bfetch\(|node:fs|node:net|node:http|\bconsole\./);
+    expect([...code.matchAll(/from\s+"([^"]+)"/g)]).toEqual([]);
   });
 
   it("never divides cents by 100 to build an amount", () => {

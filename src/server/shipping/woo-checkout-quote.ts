@@ -18,6 +18,7 @@ import {
   type FedExDeps,
 } from "@/lib/freight/fedex-freight";
 import { timingSafeEqualString } from "@/lib/embed-auth";
+import { logError } from "@/lib/log/structured";
 import { authenticatePrimeviewHandoffToken } from "@/lib/primeview-handoff-auth";
 import { authorizeEmbedRequest } from "@/server/showroom/embed-route-auth";
 import { getDb } from "@/server/db/client";
@@ -36,6 +37,7 @@ import {
 import {
   carrierUnserviceableHold,
   routeFreightZone,
+  withCcQuoteReference,
   type ShippingHoldCode,
   type ZoneDecision,
   type ZoneHoldDecision,
@@ -563,6 +565,8 @@ export type ShippingQuoteResult = {
   holdCode?: ShippingHoldCode;
   /** Customer-facing hold copy rendered by the plugin's no-shipping filter. */
   customerMessage?: string;
+  /** PR #13.1 concierge reference (`#CC-xxxx`) stamped into the Zone-4 hold copy + portal_audit_log. */
+  ccReference?: string;
   /** Mia-locked freight zone the destination resolved to (Step 0 → 5). */
   freightZone?: ZoneDecision["zone"];
   /** Structured packaging notes (e.g. `-PARENT` shell stripped, ≤ 5 lb sanitized). */
@@ -657,7 +661,47 @@ export type QuoteCatalogDeps = {
   cache?: ShippingQuoteCache;
   /** Optional L2 shared Postgres quote cache adapter (defaults to `freight_rate_cache`, fail-open). */
   l2Cache?: ShippingQuoteL2Cache | null;
+  /**
+   * Records each Zone-4 `#CC-xxxx` concierge hold. Defaults to `portal_audit_log` in production;
+   * `null` disables it. A write failure is logged and never turns a hold into a rate.
+   */
+  recordConciergeHold?: ((entry: ConciergeHoldAuditEntry) => Promise<void>) | null;
 };
+
+export type ConciergeHoldAuditEntry = {
+  ccReference: string;
+  quoteId: string;
+  holdCode: ZoneHoldDecision["holdCode"];
+  holdReason: ZoneHoldDecision["holdReason"];
+  step: ZoneHoldDecision["step"];
+  destination: { country: string; state: string; postcode: string };
+  preCouponSubtotalUsd: number | null;
+  items: Array<{ sku: string; quantity: number }>;
+  fallbackReason: string | null;
+};
+
+export const CONCIERGE_HOLD_AUDIT_ACTION = "shipping_concierge_hold_quoted" as const;
+
+/** `portal_audit_log` row for a `#CC-xxxx` hold (System actor, not undoable, no customer PII). */
+export async function writeConciergeHoldAuditEntry(entry: ConciergeHoldAuditEntry): Promise<void> {
+  const { writePortalAuditEntry } = await import("@/server/ecommerce/portal-audit-log");
+  await writePortalAuditEntry({
+    actor: { email: null, label: "System" },
+    actionType: CONCIERGE_HOLD_AUDIT_ACTION,
+    entityType: "shipping_quote",
+    entityId: entry.quoteId,
+    summary: `Concierge hold ${entry.ccReference} (${entry.holdReason}) for ${entry.destination.country} ${entry.destination.postcode || "?"}`,
+    afterState: { ...entry },
+    undoable: false,
+  });
+}
+
+function shouldUseDefaultConciergeHoldAudit(deps: QuoteCatalogDeps): boolean {
+  if (deps.recordConciergeHold !== undefined) return false;
+  if (!process.env.POSTGRES_URL?.trim()) return false;
+  if (process.env.VITEST === "true" && process.env.RUN_DB_TESTS !== "1") return false;
+  return true;
+}
 
 export type ShippingQuoteL2Cache = {
   get: (cacheKey: string, nowMs: number) => Promise<CachedFedExRate | null>;
@@ -1979,33 +2023,63 @@ export async function buildWooCheckoutQuote(
   const ratingState = zone.state ?? destState;
 
   // Zone 4 hard-hold: `rates: []` + holdCode — never a $0 rate, never Will Call.
-  const holdResult = (
-    hold: ZoneHoldDecision,
+  // PR #13.1: the copy carries a `#CC-xxxx` reference that is also written to portal_audit_log.
+  const recordConciergeHold = shouldUseDefaultConciergeHoldAudit(deps)
+    ? writeConciergeHoldAuditEntry
+    : (deps.recordConciergeHold ?? null);
+  const holdResult = async (
+    rawHold: ZoneHoldDecision,
     fallbackReason: string | null = null,
-  ): ShippingQuoteResult => ({
-    ok: true,
-    quoteId,
-    expiresAt: new Date(nowMs + QUOTE_TTL_MS).toISOString(),
-    originZip,
-    fedexEnvironment: fedexEnv,
-    destination: destinationOut,
-    palletSummary,
-    rates: [],
-    holdCode: hold.holdCode,
-    customerMessage: hold.customerMessage,
-    freightZone: hold.zone,
-    ltlBlockedReason: hold.holdReason,
-    freightConciergeNotice: hold.customerMessage,
-    integrity: {
-      dimsVerified: !usedFallbackDims,
-      ltlRateVerified: false,
-      quoteVerified: false,
-      reasons: [hold.holdReason],
-    },
-    cacheHit: false,
-    ...(fallbackReason ? { fallbackReason } : {}),
-    ...warningsOut,
-  });
+  ): Promise<ShippingQuoteResult> => {
+    const hold = withCcQuoteReference(rawHold, quoteId);
+    if (recordConciergeHold) {
+      try {
+        await recordConciergeHold({
+          ccReference: hold.ccReference,
+          quoteId,
+          holdCode: hold.holdCode,
+          holdReason: hold.holdReason,
+          step: hold.step,
+          destination: {
+            country: destinationOut.country,
+            state: destinationOut.state,
+            postcode: destinationOut.postcode,
+          },
+          preCouponSubtotalUsd: Number.isFinite(subtotal.usd) ? subtotal.usd : null,
+          items: requestItems.map((item) => ({ sku: item.sku, quantity: item.quantity })),
+          fallbackReason,
+        });
+      } catch (error) {
+        // A failed audit write must not turn a concierge hold into a priced rate.
+        logError("shipping-concierge-hold-audit-failed", error, { quoteId, ccReference: hold.ccReference });
+      }
+    }
+    return {
+      ok: true,
+      quoteId,
+      expiresAt: new Date(nowMs + QUOTE_TTL_MS).toISOString(),
+      originZip,
+      fedexEnvironment: fedexEnv,
+      destination: destinationOut,
+      palletSummary,
+      rates: [],
+      holdCode: hold.holdCode,
+      customerMessage: hold.customerMessage,
+      ccReference: hold.ccReference,
+      freightZone: hold.zone,
+      ltlBlockedReason: hold.holdReason,
+      freightConciergeNotice: hold.customerMessage,
+      integrity: {
+        dimsVerified: !usedFallbackDims,
+        ltlRateVerified: false,
+        quoteVerified: false,
+        reasons: [hold.holdReason],
+      },
+      cacheHit: false,
+      ...(fallbackReason ? { fallbackReason } : {}),
+      ...warningsOut,
+    };
+  };
   if (zone.zone === "ZONE_4_HOLD") return holdResult(zone);
 
   const rateLtl = async (): Promise<{

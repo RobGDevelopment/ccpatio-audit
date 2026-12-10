@@ -95,6 +95,7 @@ describe("pipeline mode gates · fail closed", () => {
   it("live mutations require exact live on both Woo and QBO ledger lanes", () => {
     vi.stubEnv("ORDER_PIPELINE_MODE", "live");
     const live = {
+      ORDER_PIPELINE_MODE: "live",
       WOO_LEDGER_MODE: "live",
       QBO_LEDGER_MODE: "live",
       GHL_ECOM_SYNC_MODE: "live",
@@ -102,6 +103,9 @@ describe("pipeline mode gates · fail closed", () => {
     expect(getOrderPipelineMode()).toBe("live");
     expect(canMutateGhlEcom(getGhlEcomSyncMode(live))).toBe(true);
     expect(canPostToQbo("woo", live)).toBe(true);
+    // PR #13.1: both legacy lane flags live without the ORDER master never POST.
+    const { ORDER_PIPELINE_MODE: _order, ...lanesOnly } = live;
+    expect(canPostToQbo("woo", lanesOnly)).toBe(false);
   });
 
   it("WOO_LEDGER_MODE=live alone is not enough to POST QBO (QBO lane must also be live)", () => {
@@ -128,8 +132,9 @@ describe("Path B ingress · staging host cutover (not Origin/created_via)", () =
     const route = readSrc("src/app/api/webhooks/woocommerce/route.ts");
     expect(route).toContain("source_host_mismatch");
     expect(route).toContain("x-wc-webhook-source");
-    expect(route).toContain("ccpatiodev2.primeview.com");
-    expect(route).toMatch(/sourceHost !== activeStoreHost/);
+    // Host equality is dynamic (normalizeWooHostname + active store); staging host string
+    // is not hard-coded in the route body (see normalizeWooHostname unit above).
+    expect(route).toMatch(/sourceHost\s*!==\s*activeStoreHost/);
   });
 
   it("does not skip orders based on created_via / Origin Direct", () => {
@@ -222,11 +227,20 @@ describe("GHL / QBO payload serialization · add-ons + per_arm", () => {
     expect(replay).toContain("--orders");
   });
 
-  it("live QBO gate requires realm-aware dual ledger live flags", () => {
+  it("live QBO gate requires the ORDER_PIPELINE_MODE master (realm-aware, kill switch closed)", () => {
     expect(canPostToQbo("woo", {
+      ORDER_PIPELINE_MODE: "live",
       WOO_LEDGER_MODE: "live",
       QBO_LEDGER_MODE: "live",
     })).toBe(true);
+    expect(canPostToQbo("woo", {
+      WOO_LEDGER_MODE: "live",
+      QBO_LEDGER_MODE: "live",
+    })).toBe(false);
+    expect(canPostToQbo("woo", {
+      ORDER_PIPELINE_MODE: "live",
+      QBO_LEDGER_KILL_SWITCH: "true",
+    })).toBe(false);
     expect(canMutateGhlEcom(getGhlEcomSyncMode({ GHL_ECOM_SYNC_MODE: "log" }))).toBe(
       false,
     );

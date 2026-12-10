@@ -12,6 +12,9 @@ vi.mock("@/server/integrations/qbo/client", () => ({
     postQboCustomerDepositJournalEntry(...args),
   findOrCreateQboCustomer: (...args: unknown[]) => findOrCreateQboCustomer(...args),
   resolveQboDepositAccounts: (...args: unknown[]) => resolveQboDepositAccounts(...args),
+  // PR #13.1 three-layer poster: Layer 2 finds no prior DocNumber, Layer 3 has no 6140 to adopt.
+  findQboJournalEntryByDocNumbers: async () => null,
+  recoverQboDuplicateDocNumber: async () => null,
 }));
 vi.mock("@/server/integrations/clover/client", () => ({
   fetchCloverPaymentHydration: (...args: unknown[]) => fetchCloverPaymentHydration(...args),
@@ -48,6 +51,9 @@ vi.mock("@/server/db/client", () => ({
         return chain;
       },
     }),
+    // Layer 1 advisory lock: `pg_advisory_xact_lock` runs on a transaction.
+    transaction: async <T,>(fn: (tx: { execute: () => Promise<void> }) => Promise<T>) =>
+      fn({ execute: async () => undefined }),
   }),
 }));
 vi.mock("@/inngest/client", () => ({
@@ -207,18 +213,27 @@ describe("env schema", () => {
 describe("clover-sync containment (ASC 606 JournalEntry — no SalesReceipt)", () => {
   const ORIGINAL_QBO = process.env.QBO_LEDGER_MODE;
   const ORIGINAL_CLOVER = process.env.CLOVER_LEDGER_MODE;
+  const ORIGINAL_ORDER = process.env.ORDER_PIPELINE_MODE;
+  const ORIGINAL_KILL = process.env.QBO_LEDGER_KILL_SWITCH;
 
   function isolateLegacyLedgerEnv() {
-    // Lane flags from .env.local must not shadow LEDGER_PIPELINE_MODE in these cases.
+    // Lane flags / the order master from .env.local must not shadow these cases.
     delete process.env.QBO_LEDGER_MODE;
     delete process.env.CLOVER_LEDGER_MODE;
+    delete process.env.ORDER_PIPELINE_MODE;
+    delete process.env.QBO_LEDGER_KILL_SWITCH;
   }
 
   afterEach(() => {
-    if (ORIGINAL_QBO === undefined) delete process.env.QBO_LEDGER_MODE;
-    else process.env.QBO_LEDGER_MODE = ORIGINAL_QBO;
-    if (ORIGINAL_CLOVER === undefined) delete process.env.CLOVER_LEDGER_MODE;
-    else process.env.CLOVER_LEDGER_MODE = ORIGINAL_CLOVER;
+    for (const [name, value] of [
+      ["QBO_LEDGER_MODE", ORIGINAL_QBO],
+      ["CLOVER_LEDGER_MODE", ORIGINAL_CLOVER],
+      ["ORDER_PIPELINE_MODE", ORIGINAL_ORDER],
+      ["QBO_LEDGER_KILL_SWITCH", ORIGINAL_KILL],
+    ] as const) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
   });
 
   it("log mode (unset) never posts QBO and returns a JournalEntry dry-run", async () => {
@@ -260,11 +275,23 @@ describe("clover-sync containment (ASC 606 JournalEntry — no SalesReceipt)", (
     },
   );
 
+  it("legacy LEDGER_PIPELINE_MODE=live alone never posts: ORDER_PIPELINE_MODE is the master (PR #13.1)", async () => {
+    isolateLegacyLedgerEnv();
+    process.env.LEDGER_PIPELINE_MODE = "live";
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    const result = await runCloverPaymentSync({ event, step: fakeStep() });
+    expect(postQboCustomerDepositJournalEntry).toHaveBeenCalledTimes(0);
+    expect(result).toMatchObject({ dryRun: true, docType: "JournalEntry" });
+  });
+
   it.each(["live", " LIVE ", "Live"])(
-    "mode %j posts Customer Deposit JournalEntry exactly once (never SalesReceipt)",
+    "ORDER_PIPELINE_MODE %j posts Customer Deposit JournalEntry exactly once (never SalesReceipt)",
     async (raw) => {
       isolateLegacyLedgerEnv();
+      process.env.ORDER_PIPELINE_MODE = raw;
       process.env.LEDGER_PIPELINE_MODE = raw;
+      // Live Clover posts need their own clearing, distinct from the Stripe/gateway one (41).
+      vi.stubEnv("QBO_CLOVER_CLEARING_ACCOUNT_ID", "44");
       const result = await runCloverPaymentSync({ event, step: fakeStep() });
       expect(pushToQBO).toHaveBeenCalledTimes(0);
       expect(postQboCustomerDepositJournalEntry).toHaveBeenCalledTimes(1);
@@ -336,10 +363,14 @@ describe("pushToQBO defense in depth", () => {
     const prevClearing = process.env.QBO_GATEWAY_CLEARING_ACCOUNT_ID;
     const prevQbo = process.env.QBO_LEDGER_MODE;
     const prevClover = process.env.CLOVER_LEDGER_MODE;
+    const prevOrder = process.env.ORDER_PIPELINE_MODE;
+    const prevKill = process.env.QBO_LEDGER_KILL_SWITCH;
     try {
       vi.doUnmock("@/server/integrations/qbo/client");
       vi.resetModules();
       const fetchSpy = vi.spyOn(globalThis, "fetch");
+      process.env.ORDER_PIPELINE_MODE = "live";
+      delete process.env.QBO_LEDGER_KILL_SWITCH;
       process.env.QBO_LEDGER_MODE = "live";
       process.env.CLOVER_LEDGER_MODE = "live";
       delete process.env.QBO_GATEWAY_CLEARING_ACCOUNT_ID;
@@ -357,6 +388,10 @@ describe("pushToQBO defense in depth", () => {
       else process.env.QBO_LEDGER_MODE = prevQbo;
       if (prevClover === undefined) delete process.env.CLOVER_LEDGER_MODE;
       else process.env.CLOVER_LEDGER_MODE = prevClover;
+      if (prevOrder === undefined) delete process.env.ORDER_PIPELINE_MODE;
+      else process.env.ORDER_PIPELINE_MODE = prevOrder;
+      if (prevKill === undefined) delete process.env.QBO_LEDGER_KILL_SWITCH;
+      else process.env.QBO_LEDGER_KILL_SWITCH = prevKill;
     }
   });
 });
@@ -384,30 +419,20 @@ describe("per-lane ledger modes (QA-I-03)", () => {
     expect(getLedgerMode("clover", { LEDGER_PIPELINE_MODE: "live" })).toBe("live");
   });
 
-  it("QBO_LEDGER_MODE acts as the master kill-switch over CLOVER_LEDGER_MODE", () => {
+  it("ORDER_PIPELINE_MODE is the single POST master; QBO_LEDGER_KILL_SWITCH is the kill switch (PR #13.1)", () => {
+    // Lane flags alone (the pre-#13.1 dual gate) never open a QBO POST.
+    expect(canPostToQbo("clover", { CLOVER_LEDGER_MODE: "live", QBO_LEDGER_MODE: "live" })).toBe(false);
+    expect(canPostToQbo("qbo", { QBO_LEDGER_MODE: "live" })).toBe(false);
     expect(
-      canPostToQbo("clover", {
-        CLOVER_LEDGER_MODE: "live",
-        QBO_LEDGER_MODE: "log",
-      }),
+      canPostToQbo("clover", { ORDER_PIPELINE_MODE: "approve", CLOVER_LEDGER_MODE: "live", QBO_LEDGER_MODE: "live" }),
     ).toBe(false);
-    expect(
-      canPostToQbo("clover", {
-        CLOVER_LEDGER_MODE: "live",
-        QBO_LEDGER_MODE: "live",
-      }),
-    ).toBe(true);
-    expect(
-      canPostToQbo("qbo", {
-        QBO_LEDGER_MODE: "live",
-      }),
-    ).toBe(true);
-    expect(
-      canPostToQbo("qbo", {
-        QBO_LEDGER_MODE: "log",
-        LEDGER_PIPELINE_MODE: "live",
-      }),
-    ).toBe(false);
+    // The live master opens every lane; legacy lane flags are irrelevant.
+    expect(canPostToQbo("clover", { ORDER_PIPELINE_MODE: "live", CLOVER_LEDGER_MODE: "log", QBO_LEDGER_MODE: "log" })).toBe(true);
+    expect(canPostToQbo("qbo", { ORDER_PIPELINE_MODE: "live" })).toBe(true);
+    // The kill switch closes every lane even under the live master.
+    for (const lane of ["qbo", "clover", "woo"] as const) {
+      expect(canPostToQbo(lane, { ORDER_PIPELINE_MODE: "live", QBO_LEDGER_KILL_SWITCH: "true" })).toBe(false);
+    }
   });
 
   it.each(["garbage", "1", "true", "approve", "liv", "live!"])(

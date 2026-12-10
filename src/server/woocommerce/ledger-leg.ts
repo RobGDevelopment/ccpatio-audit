@@ -1,23 +1,30 @@
 /**
  * Step 8 — WooCommerce -> QuickBooks Online Customer Deposit Ledger Leg.
  *
- * Modes (`WOO_LEDGER_MODE` + master `QBO_LEDGER_MODE`, fail-closed to `log`):
- *  - `WOO_LEDGER_MODE !== "live"`: structured `ledger-containment` dry run (`ledger_dry_run`).
- *  - `WOO_LEDGER_MODE === "live"` and `QBO_LEDGER_MODE !== "live"`: stages tax/line telemetry
- *    and marks the saga `COMPLETED` at `ledger_staged_for_qbo` (unless `WOO_QBO_INVOICE_STEP8_ENABLED=true`
- *    without live QBO, which parks at `awaiting_ledger_step_8`).
- *  - `WOO_LEDGER_MODE === "live"` and `QBO_LEDGER_MODE === "live"`:
- *      1. Resolves Clearing + Unearned Customer Deposits from env only
- *         (`QBO_GATEWAY_CLEARING_ACCOUNT_ID` / `QBO_CUSTOMER_DEPOSIT_ACCOUNT_ID`) — fail closed,
- *         no Chart of Accounts name discovery.
- *      2. Finds or creates the QBO Customer by normalized billing email.
- *      3. Posts an idempotent Customer Deposit JournalEntry keyed by `DocNumber = WOO-<order.id>`
- *         and records the capital event in `pos_receipts`.
- *      4. Defense-in-depth: any QBO accounting/auth/config error queues cleanly into `ledger_triage`
- *         and NEVER fails or rolls back the Katana SO/MO saga.
- *      5. Phase 0: payments before `QBO_LEDGER_CUTOVER_AT` park as `pre_cutover` and never POST.
- *      6. Stripe orders: after the deposit, books Entry 2 (processing fee) from the authoritative
- *         `balance_transaction.fee` when `QBO_MERCHANT_FEES_ACCOUNT_ID` is set (`runWooStripeFeeLeg`).
+ * Modes (PR #13.1: `ORDER_PIPELINE_MODE` is the single master, fail-closed to `log`; the legacy
+ * `WOO_LEDGER_MODE` / `QBO_LEDGER_MODE` lane flags are only reported while the master is not live
+ * and can never open a QBO POST on their own):
+ *  - Woo lane not `live`: structured `ledger-containment` dry run (`ledger_dry_run`).
+ *  - Woo lane `live` but `canPostToQbo("woo")` false (order master not live): stages tax/line
+ *    telemetry and marks the saga `COMPLETED` at `ledger_staged_for_qbo` (unless
+ *    `WOO_QBO_INVOICE_STEP8_ENABLED=true`, which parks at `awaiting_ledger_step_8`).
+ *  - `QBO_LEDGER_KILL_SWITCH=true` while the order master is live: parks the deposit in
+ *    `dlq_events` (`QBO_LEDGER_KILL_SWITCH_PARKED`) and leaves the saga IN_PROGRESS — never a
+ *    silent success.
+ *  - Live:
+ *      1. Path B admission: denylist + `WOO_LIVE_MIN_ORDER_ID` + `WOO_LIVE_CUTOVER_AT_ISO`
+ *         (`QBO_LEDGER_CUTOVER_AT` alone never admits a Woo order; it is an extra block).
+ *      2. $0 100%-coupon orders complete as `NOOP_ZERO_DOLLAR_PROMO` without a JournalEntry.
+ *      3. Clearing: Stripe -> `QBO_STRIPE_CLEARING_ACCOUNT_ID` (fallback
+ *         `QBO_GATEWAY_CLEARING_ACCOUNT_ID`); bacs / cheque / cod ->
+ *         `QBO_UNDEPOSITED_FUNDS_ACCOUNT_ID` (no Stripe fee). Customer Deposits from env only.
+ *      4. Finds or creates the QBO Customer by normalized billing email.
+ *      5. Posts Entry 1 via `postIdempotentQboJournalOrDeposit` under `WOO-DEP-<id>` (adopts the
+ *         legacy `WOO-<id>`), stamps CC-LINEAGE, and records the capital event in `pos_receipts`.
+ *      6. Stripe orders return `stripeFee.status = "fanout_required"`; woo-order.ts sends
+ *         `woo/order.settle-stripe-fee` and `woo-stripe-fee.ts` books Entry 2 asynchronously.
+ *      7. Defense-in-depth: any QBO accounting/auth/config error queues cleanly into
+ *         `ledger_triage` and NEVER fails or rolls back the Katana SO/MO saga.
  */
 import { and, eq } from "drizzle-orm";
 import { getDb } from "@/server/db/client";
@@ -25,8 +32,10 @@ import { ledger_triage, pos_receipts } from "@/server/db/schema";
 import {
   findOrCreateQboCustomer,
   findQboJournalEntryByDocNumber,
+  findQboJournalEntryByDocNumbers,
   postQboCustomerDepositJournalEntry,
   resolveQboDepositAccounts,
+  type QboJournalEntryMatch,
 } from "@/server/integrations/qbo/client";
 import {
   STRIPE_FEE_LEG,
@@ -39,17 +48,43 @@ import {
   qboAmountToCents,
   stripCloverPaymentPrefix,
   stripeLedgerAccountsFromEnv,
-  stripeLedgerDocNumbers,
   type LedgerTriageReason,
 } from "@/server/ledger/customer-deposit";
 import {
+  wooDepositDocNumberCandidates,
+  wooFeeDocNumberCandidates,
+} from "@/server/ledger/ledger-doc-numbers";
+import {
+  noQboPostLock,
+  postIdempotentQboJournalOrDeposit,
+  withQboDocNumberAdvisoryLock,
+  type QboPostClaimLock,
+} from "@/server/ledger/post-idempotent-qbo";
+import {
+  appendCcLineagePrivateNote,
+  wooAttributionFromMeta,
+  wooCouponCodes,
+} from "@/server/ledger/cc-lineage";
+import {
   STRIPE_FEE_PENDING_RETRY_DELAY,
+  StripeFeeLookupError,
   isWooStripeOrder,
-  resolveWooStripePaymentIntentId,
+  isWooWireLikePaymentMethod,
+  resolveStripeFeeLookupFromOrder,
   retrieveStripeFeeCents,
+  retrieveStripeFeeForLookup,
   type StripeFeeLookup,
+  type StripeFeeLookupErrorCode,
+  type StripeFeeLookupRef,
 } from "@/server/woocommerce/stripe-fee";
-import { canPostToQbo, getLedgerMode, type LedgerPipelineMode } from "@/server/pipeline/ledger-mode";
+import { moneyToCents } from "@/server/woocommerce/price-floor-hold";
+import {
+  canPostToQbo,
+  getLedgerMode,
+  isOrderPipelineLive,
+  isQboLedgerKillSwitch,
+  type LedgerPipelineMode,
+} from "@/server/pipeline/ledger-mode";
 import { qboRequestId } from "@/server/sre/idempotency";
 import { sagaStore, type SagaStore } from "@/server/sre/saga-store";
 import { WOO_SAGA_TYPE } from "@/server/woocommerce/ingress";
@@ -64,6 +99,7 @@ import {
 } from "@/server/ledger/solana-beach-exclusion";
 import {
   PRE_CUTOVER_TRIAGE_REASON,
+  evaluateWooOrderQboLedgerAdmission,
   isPreCutoverPayment,
   parseQboLedgerCutoverAt,
   preCutoverTriageDetail,
@@ -71,7 +107,7 @@ import {
 
 export const WOO_LEDGER_DRY_RUN_STEP = "ledger_dry_run";
 export const WOO_LEDGER_AWAITING_STEP = "awaiting_ledger_step_8";
-/** Terminal step when WOO_LEDGER_MODE=live while master QBO_LEDGER_MODE=log. */
+/** Terminal step when the Woo lane is live while QBO posting is closed (order master not live). */
 export const WOO_LEDGER_STAGED_STEP = "ledger_staged_for_qbo";
 /** Terminal step when Step 8 posted (or idempotently matched) the QBO deposit. */
 export const WOO_LEDGER_POSTED_STEP = "ledger_posted_to_qbo";
@@ -79,6 +115,14 @@ export const WOO_LEDGER_POSTED_STEP = "ledger_posted_to_qbo";
 export const WOO_LEDGER_TRIAGED_STEP = "ledger_triaged_for_qbo";
 /** Terminal step when Solana Beach is hard-excluded from Arizona QBO (separate books). */
 export const WOO_LEDGER_SOLANA_SKIPPED_STEP = "ledger_skipped_solana_beach";
+/** Non-terminal step: `QBO_LEDGER_KILL_SWITCH=true` parked the deposit in `dlq_events`. */
+export const WOO_LEDGER_KILL_SWITCH_PARKED_STEP = "ledger_parked_qbo_kill_switch";
+/** Terminal step: authorized $0 100%-coupon order, nothing to book. */
+export const WOO_LEDGER_NOOP_ZERO_DOLLAR_PROMO_STEP = "ledger_noop_zero_dollar_promo";
+export const NOOP_ZERO_DOLLAR_PROMO = "NOOP_ZERO_DOLLAR_PROMO" as const;
+export const QBO_LEDGER_KILL_SWITCH_PARKED = "QBO_LEDGER_KILL_SWITCH_PARKED" as const;
+export const WOO_STRIPE_FEE_SETTLE_EVENT = "woo/order.settle-stripe-fee" as const;
+export const WOO_UNDEPOSITED_FUNDS_ACCOUNT_ENV = "QBO_UNDEPOSITED_FUNDS_ACCOUNT_ID" as const;
 export const WOO_POS_MERCHANT_ID = "woocommerce";
 
 export type WooLedgerOrderInput = {
@@ -86,8 +130,11 @@ export type WooLedgerOrderInput = {
   currency?: string | null;
   total?: string | number | null;
   date_paid?: string | null;
+  date_created_gmt?: string | null;
   transaction_id?: string | null;
   payment_method?: string | null;
+  meta_data?: ReadonlyArray<{ key?: string; value?: unknown }> | null;
+  coupon_lines?: ReadonlyArray<unknown> | null;
   billing?: {
     first_name?: string | null;
     last_name?: string | null;
@@ -125,7 +172,11 @@ export type WooLedgerQboDeps = {
   resolveAccounts: typeof resolveQboDepositAccounts;
   findOrCreateCustomer: typeof findOrCreateQboCustomer;
   findExistingByDocNumber: typeof findQboJournalEntryByDocNumber;
+  /** Layer 2 SOQL over every candidate in one query; falls back to `findExistingByDocNumber`. */
+  findExistingByDocNumbers?: (docNumbers: readonly string[]) => Promise<QboJournalEntryMatch | null>;
   postJournalEntry: typeof postQboCustomerDepositJournalEntry;
+  /** Layer 1 advisory lock; absent = no lock (unit fakes). */
+  claimLock?: QboPostClaimLock;
   recordPostedReceipt: (input: {
     paymentId: string;
     orderNo: string;
@@ -152,36 +203,49 @@ export type WooLedgerQboDeps = {
     detail: string | null;
     snapshot: Record<string, unknown>;
   }) => Promise<void>;
-  /** `balance_transaction.fee` lookup. Absent = the fee leg reports `lookup_unavailable`. */
+  /** `QBO_LEDGER_KILL_SWITCH` parking into `dlq_events`. Absent = default `recordDlqEvent`. */
+  parkKillSwitch?: (input: { wooOrderId: string; docNumber: string; amountCents: number | null }) => Promise<void>;
+  /** PaymentIntent fee lookup. */
   retrieveStripeFee?: (paymentIntentId: string) => Promise<StripeFeeLookup>;
+  /** Polymorphic (pi_ / ch_ / py_) fee lookup; preferred over `retrieveStripeFee` when present. */
+  retrieveStripeFeeForLookup?: (ref: StripeFeeLookupRef) => Promise<StripeFeeLookup>;
 };
 
 export type WooStripeFeeOutcome =
   | { status: "not_stripe" }
   | { status: "lookup_unavailable" }
   | {
+      status: "fanout_required";
+      event: typeof WOO_STRIPE_FEE_SETTLE_EVENT;
+      paymentIntentId: string | null;
+      lookup: StripeFeeLookupRef;
+      docNumber: string;
+      paymentId: string;
+      txnDate: string;
+    }
+  | {
       status: "pending";
-      paymentIntentId: string;
+      paymentIntentId: string | null;
       reason: string;
       retryAfter: typeof STRIPE_FEE_PENDING_RETRY_DELAY;
     }
   | {
       status: "accounts_unconfigured";
-      paymentIntentId: string;
+      paymentIntentId: string | null;
       balanceTransactionId: string;
       feeCents: number;
       missing: string[];
     }
-  | { status: "zero_fee"; paymentIntentId: string; balanceTransactionId: string }
+  | { status: "zero_fee"; paymentIntentId: string | null; balanceTransactionId: string }
   | {
       status: "posted";
-      paymentIntentId: string;
+      paymentIntentId: string | null;
       balanceTransactionId: string;
       feeCents: number;
       docNumber: string;
       journalEntryId: string;
     }
-  | { status: "error"; paymentIntentId: string | null; detail: string };
+  | { status: "error"; paymentIntentId: string | null; detail: string; code?: StripeFeeLookupErrorCode };
 
 export type WooLedgerLegResult = {
   mode: LedgerPipelineMode;
@@ -193,14 +257,22 @@ export type WooLedgerLegResult = {
     | typeof WOO_LEDGER_STAGED_STEP
     | typeof WOO_LEDGER_POSTED_STEP
     | typeof WOO_LEDGER_TRIAGED_STEP
-    | typeof WOO_LEDGER_SOLANA_SKIPPED_STEP;
+    | typeof WOO_LEDGER_SOLANA_SKIPPED_STEP
+    | typeof WOO_LEDGER_KILL_SWITCH_PARKED_STEP
+    | typeof WOO_LEDGER_NOOP_ZERO_DOLLAR_PROMO_STEP;
   qboJournalEntryId?: string | null;
+  /** Entry 1 DocNumber actually matched/posted (new `WOO-DEP-` or adopted legacy `WOO-`). */
+  qboDocNumber?: string | null;
   triageReason?: LedgerTriageReason | null;
+  /** Woo Path B admission reason when the order was blocked from QBO. */
+  admissionReason?: string | null;
   /** Staged QBO tax pass-through (proves TaxJar totals; never recalculated). */
   qboTaxPassthrough?: ReturnType<typeof buildQboTaxPassthroughPayload>;
   /** Present when Arizona QBO posting was cleanly bypassed for Solana Beach. */
   skipped?: "solana_beach_separate_books";
-  /** Entry 2 (Stripe processing fee) outcome after a live deposit post. */
+  noop?: typeof NOOP_ZERO_DOLLAR_PROMO;
+  parked?: typeof QBO_LEDGER_KILL_SWITCH_PARKED;
+  /** Entry 2 (Stripe processing fee): `fanout_required` on the default path. */
   stripeFee?: WooStripeFeeOutcome;
 };
 
@@ -233,12 +305,49 @@ function resolvePaidEpochMs(datePaid: string | null | undefined): number {
   return Date.now();
 }
 
-const defaultWooLedgerQboDeps: WooLedgerQboDeps = {
+function pickAccountId(env: Record<string, string | undefined>, name: string): string | null {
+  const value = env[name]?.trim().replace(/^["']|["']$/g, "");
+  return value && /^\d{1,20}$/.test(value) ? value : null;
+}
+
+function errorDetail(error: unknown): string {
+  return error instanceof Error ? error.message.slice(0, 240) : String(error).slice(0, 240);
+}
+
+/** Layer 2 lookup from the deps: one IN query when available, else each candidate in order. */
+function docNumberFinder(
+  deps: Pick<WooLedgerQboDeps, "findExistingByDocNumber" | "findExistingByDocNumbers">,
+): (docNumbers: readonly string[]) => Promise<QboJournalEntryMatch | null> {
+  if (deps.findExistingByDocNumbers) return deps.findExistingByDocNumbers;
+  return async (docNumbers) => {
+    for (const doc of docNumbers) {
+      const hit = await deps.findExistingByDocNumber(doc);
+      if (hit?.id) return hit;
+    }
+    return null;
+  };
+}
+
+export const defaultWooLedgerQboDeps: WooLedgerQboDeps = {
   resolveAccounts: () => resolveQboDepositAccounts(process.env),
   findOrCreateCustomer: findOrCreateQboCustomer,
   findExistingByDocNumber: findQboJournalEntryByDocNumber,
+  findExistingByDocNumbers: findQboJournalEntryByDocNumbers,
   postJournalEntry: postQboCustomerDepositJournalEntry,
+  claimLock: withQboDocNumberAdvisoryLock,
   retrieveStripeFee: (paymentIntentId) => retrieveStripeFeeCents(paymentIntentId),
+  retrieveStripeFeeForLookup: (ref) => retrieveStripeFeeForLookup(ref),
+  async parkKillSwitch(input) {
+    const { recordDlqEvent } = await import("@/inngest/dlq");
+    await recordDlqEvent({
+      runId: `qbo-kill-switch:woo:${input.wooOrderId}`,
+      functionId: "process-woocommerce-order",
+      eventName: "woo.order.ledger-deposit",
+      errorName: QBO_LEDGER_KILL_SWITCH_PARKED,
+      errorMessage: `QBO_LEDGER_KILL_SWITCH=true: Woo order ${input.wooOrderId} deposit ${input.docNumber} parked (not posted). Replay after the switch is cleared.`,
+      originalEvent: { wooOrderId: input.wooOrderId, docNumber: input.docNumber, amountCents: input.amountCents },
+    });
+  },
   async recordPostedReceipt(input) {
     const db = getDb();
     const now = new Date();
@@ -350,29 +459,44 @@ const defaultWooLedgerQboDeps: WooLedgerQboDeps = {
 /**
  * Entry 2 of the Stripe two-step clearing: DR Merchant Processing Fees | CR Stripe Clearing,
  * using ONLY `balance_transaction.fee` (never `_stripe_fee` meta, never a rate formula).
- * Runs after the deposit is booked and never fails it: every outcome is returned and logged.
- *
- * TODO(wave5-orchestrator): woo-order.ts discards `stripeFee`. When it is `pending`, add
- * `step.sleep("await-stripe-balance-transaction", STRIPE_FEE_PENDING_RETRY_DELAY)` followed by
- * `step.run("post-stripe-fee-entry", () => runWooStripeFeeLeg(...))` after the deposit step.
+ * Polymorphic: the order may reference a `pi_` PaymentIntent or a `ch_` / `py_` Charge.
+ * Posted idempotently under `WOO-FEE-<id>` (adopting the legacy `WOO-<id>-FEE`). Called by the
+ * async `woo-stripe-fee` function; never fails the deposit: every outcome is returned.
  */
 export async function runWooStripeFeeLeg(input: {
   order: WooLedgerOrderInput;
+  /** Entry 1 DocNumber (memo reference only; the fee DocNumber derives from `order.id`). */
   docNumber: string;
   paymentId: string;
   txnDate: string;
-  qboDeps: Pick<WooLedgerQboDeps, "findExistingByDocNumber" | "postJournalEntry" | "retrieveStripeFee">;
+  qboDeps: Pick<
+    WooLedgerQboDeps,
+    | "findExistingByDocNumber"
+    | "findExistingByDocNumbers"
+    | "postJournalEntry"
+    | "retrieveStripeFee"
+    | "retrieveStripeFeeForLookup"
+    | "claimLock"
+  >;
   env?: Record<string, string | undefined>;
 }): Promise<WooStripeFeeOutcome> {
   if (!isWooStripeOrder(input.order)) return { status: "not_stripe" };
-  const paymentIntentId = resolveWooStripePaymentIntentId(input.order);
-  if (!paymentIntentId) {
-    return { status: "error", paymentIntentId: null, detail: "Stripe order has no pi_ PaymentIntent id." };
+  const lookupRef = resolveStripeFeeLookupFromOrder(input.order);
+  if (!lookupRef) {
+    return { status: "error", paymentIntentId: null, detail: "Stripe order has no pi_ / ch_ / py_ id." };
   }
-  if (!input.qboDeps.retrieveStripeFee) return { status: "lookup_unavailable" };
+  const refPaymentIntentId = lookupRef.kind === "payment_intent" ? lookupRef.id : null;
+  const retrieve =
+    input.qboDeps.retrieveStripeFeeForLookup ??
+    (lookupRef.kind === "payment_intent" && input.qboDeps.retrieveStripeFee
+      ? ((ref: StripeFeeLookupRef) => input.qboDeps.retrieveStripeFee!(ref.id))
+      : null);
+  if (!retrieve) return { status: "lookup_unavailable" };
 
+  let paymentIntentId: string | null = refPaymentIntentId;
   try {
-    const lookup = await input.qboDeps.retrieveStripeFee(paymentIntentId);
+    const lookup = await retrieve(lookupRef);
+    paymentIntentId = lookup.paymentIntentId ?? refPaymentIntentId;
     if (lookup.pending) {
       return {
         status: "pending",
@@ -395,10 +519,10 @@ export async function runWooStripeFeeLeg(input: {
         missing: missingForFee,
       };
     }
-    const feeDocNumber = stripeLedgerDocNumbers(input.docNumber).fee;
+    const feeDocNumbers = wooFeeDocNumberCandidates(String(input.order.id));
     const entry = buildStripeFeeEntry({
       txnDate: input.txnDate,
-      docNumber: feeDocNumber,
+      docNumber: feeDocNumbers[0],
       orderRef: input.docNumber,
       fee: { balanceTransactionId: lookup.balanceTransactionId, feeCents: lookup.feeCents },
       accounts: {
@@ -409,27 +533,40 @@ export async function runWooStripeFeeLeg(input: {
     if (!entry) {
       return { status: "zero_fee", paymentIntentId, balanceTransactionId: lookup.balanceTransactionId };
     }
-    const existing = await input.qboDeps.findExistingByDocNumber(feeDocNumber);
-    const journalEntryId = existing?.id
-      ? existing.id
-      : (
-          await input.qboDeps.postJournalEntry(entry as unknown as Record<string, unknown>, {
-            requestId: qboRequestId(`${WOO_POS_MERCHANT_ID}:${input.paymentId}`, STRIPE_FEE_LEG),
-          })
-        ).journalEntryId;
+    const feeBody: Record<string, unknown> = {
+      ...entry,
+      PrivateNote: appendCcLineagePrivateNote(entry.PrivateNote, {
+        wooOrderId: input.order.id,
+        paymentId: input.paymentId,
+        source: "woocommerce",
+        coupons: wooCouponCodes(input.order.coupon_lines),
+        attr: wooAttributionFromMeta(input.order.meta_data),
+      }),
+    };
+    const posted = await postIdempotentQboJournalOrDeposit({
+      docNumbers: feeDocNumbers,
+      requestId: qboRequestId(`${WOO_POS_MERCHANT_ID}:${input.paymentId}`, STRIPE_FEE_LEG),
+      body: feeBody,
+      lane: "woo",
+      findByDocNumber: docNumberFinder(input.qboDeps),
+      postJournal: input.qboDeps.postJournalEntry,
+      claimLock: input.qboDeps.claimLock ?? noQboPostLock,
+      env: input.env,
+    });
     return {
       status: "posted",
       paymentIntentId,
       balanceTransactionId: lookup.balanceTransactionId,
       feeCents: lookup.feeCents,
-      docNumber: feeDocNumber,
-      journalEntryId,
+      docNumber: posted.docNumber ?? feeDocNumbers[0],
+      journalEntryId: posted.journalEntryId,
     };
   } catch (error) {
     return {
       status: "error",
       paymentIntentId,
-      detail: error instanceof Error ? error.message.slice(0, 240) : String(error).slice(0, 240),
+      detail: errorDetail(error),
+      ...(error instanceof StripeFeeLookupError ? { code: error.code } : {}),
     };
   }
 }
@@ -438,17 +575,23 @@ export async function runWooLedgerLeg(input: {
   order: WooLedgerOrderInput;
   orderNo: string;
   mode?: LedgerPipelineMode;
+  /** Test seam: `live` forces the QBO gate open (still subject to the kill switch). */
   qboMode?: LedgerPipelineMode;
   store?: Pick<SagaStore, "setStatus">;
   taxjarTelemetry?: TaxJarOrderTelemetry;
   qboDeps?: WooLedgerQboDeps;
+  env?: Record<string, string | undefined>;
+  /** Optional `saga_runs` claim for the Layer 1 short-circuit (woo-order passes the deposit saga). */
+  sagaClaim?: { sagaType: string; correlationKey: string };
+  /** Synchronous Entry 2 (scripts / tests). The saga default fans out instead. */
+  inlineStripeFee?: boolean;
 }): Promise<WooLedgerLegResult> {
-  // Woo lane reads WOO_LEDGER_MODE only (fail-closed to log; no LEDGER_PIPELINE_MODE fallback).
-  const mode = input.mode ?? getLedgerMode("woo");
-  const qboMode = input.qboMode ?? getLedgerMode("qbo");
+  const env = input.env ?? process.env;
+  // Woo lane follows the ORDER_PIPELINE_MODE master (legacy WOO_LEDGER_MODE when not live).
+  const mode = input.mode ?? getLedgerMode("woo", env);
   const store = input.store ?? sagaStore;
   const orderId = String(input.order.id);
-  const docNumber = (input.orderNo.trim() || `WOO-${orderId}`).slice(0, 21);
+  const orderNo = (input.orderNo.trim() || `WOO-${orderId}`).slice(0, 21);
 
   const telemetry =
     input.taxjarTelemetry ?? extractTaxJarTelemetry(input.order);
@@ -523,45 +666,25 @@ export async function runWooLedgerLeg(input: {
     return { mode, dryRun: true, marker: WOO_LEDGER_DRY_RUN_STEP, qboTaxPassthrough };
   }
 
-  // Master QBO gate not live yet: stage telemetry cleanly (unless explicit legacy park flag is set).
-  const liveQboAllowed =
-    qboMode === "live" && (input.qboMode === "live" || canPostToQbo("woo"));
-  if (!liveQboAllowed) {
-    if (process.env.WOO_QBO_INVOICE_STEP8_ENABLED === "true") {
-      await store.setStatus(WOO_SAGA_TYPE, orderId, "IN_PROGRESS", {
-        currentStep: WOO_LEDGER_AWAITING_STEP,
-      });
-      return { mode, dryRun: false, marker: WOO_LEDGER_AWAITING_STEP };
-    }
-
-    console.warn(
-      JSON.stringify({
-        tag: "ledger-staged",
-        fn: "woo-order-saga",
-        mode,
-        qboMode,
-        orderId,
-        orderNo: input.orderNo,
-        taxjar: {
-          cart_tax: telemetry.cart_tax,
-          shipping_tax: telemetry.shipping_tax,
-          total_tax: telemetry.total_tax,
-          shipping_total: telemetry.shipping_total,
-          balanceOk: qboTaxPassthrough.CcPatioTaxTelemetry.balance.ok,
-        },
-        qboGlobalTaxCalculation: qboTaxPassthrough.GlobalTaxCalculation,
-        qboTotalTax: qboTaxPassthrough.TxnTaxDetail.TotalTax,
-        message:
-          "WOO_LEDGER_MODE=live while QBO_LEDGER_MODE=log; saga completed at ledger_staged_for_qbo.",
-      }),
+  // Authorized $0 order paid entirely by coupon: no money moved, nothing to book.
+  const couponCodes = wooCouponCodes(input.order.coupon_lines);
+  const rawTotalCents = moneyToCents(input.order.total ?? null);
+  if (rawTotalCents !== null && rawTotalCents <= 0 && couponCodes.length > 0) {
+    console.log(
+      JSON.stringify({ tag: "ledger-noop-zero-dollar-promo", fn: "woo-order-saga", orderId, orderNo, coupons: couponCodes }),
     );
     await store.setStatus(WOO_SAGA_TYPE, orderId, "COMPLETED", {
-      currentStep: WOO_LEDGER_STAGED_STEP,
+      currentStep: WOO_LEDGER_NOOP_ZERO_DOLLAR_PROMO_STEP,
     });
-    return { mode, dryRun: false, marker: WOO_LEDGER_STAGED_STEP, qboTaxPassthrough };
+    return {
+      mode,
+      dryRun: false,
+      marker: WOO_LEDGER_NOOP_ZERO_DOLLAR_PROMO_STEP,
+      noop: NOOP_ZERO_DOLLAR_PROMO,
+      qboTaxPassthrough,
+    };
   }
 
-  // ---- LIVE STEP 8: WOO_LEDGER_MODE=live AND QBO_LEDGER_MODE=live -------------------------
   const qboDeps = input.qboDeps ?? defaultWooLedgerQboDeps;
   const paymentId = sanitizeWooPaymentId(input.order.transaction_id, orderId);
   const quoteRef = `GHL-WOO-${orderId.replace(/[^A-Za-z0-9_-]/g, "_").slice(0, 50)}`;
@@ -574,12 +697,14 @@ export async function runWooLedgerLeg(input: {
     parseOrderAmountCents(input.order.total) ??
     parseOrderAmountCents(telemetry.order_total);
   const currency = (input.order.currency ?? "USD").trim().toUpperCase() || "USD";
+  const wireLike = isWooWireLikePaymentMethod(input.order.payment_method);
 
   const triageSnapshot: Record<string, unknown> = {
     source: "woocommerce",
     orderId,
-    orderNo: docNumber,
+    orderNo,
     paymentId,
+    paymentMethod: input.order.payment_method ?? null,
     amountCents,
     currency,
     shippingTotal: telemetry.shipping_total,
@@ -591,11 +716,12 @@ export async function runWooLedgerLeg(input: {
     reason: LedgerTriageReason,
     detail: string | null,
     qboCustomerId: string | null = null,
+    extra: Partial<WooLedgerLegResult> = {},
   ): Promise<WooLedgerLegResult> => {
     try {
       await qboDeps.recordTriageReceipt({
         paymentId,
-        orderNo: docNumber,
+        orderNo,
         quoteRef,
         customerEmail: normalizedEmail,
         qboCustomerId,
@@ -612,7 +738,7 @@ export async function runWooLedgerLeg(input: {
         JSON.stringify({
           tag: "woo-ledger-triage-persist-failed",
           orderId,
-          orderNo: docNumber,
+          orderNo,
           reason,
           error: persistErr instanceof Error ? persistErr.message : String(persistErr),
         }),
@@ -627,22 +753,97 @@ export async function runWooLedgerLeg(input: {
       marker: WOO_LEDGER_TRIAGED_STEP,
       triageReason: reason,
       qboTaxPassthrough,
+      ...extra,
     };
   };
 
+  // Would this run post? (order master live, or the explicit test seam.)
+  const wouldPost = input.qboMode === "live" || (input.qboMode === undefined && isOrderPipelineLive(env));
+  if (wouldPost) {
+    // Path B admission BEFORE QBO_LEDGER_CUTOVER_AT: dual watermarks + denylist.
+    const admission = evaluateWooOrderQboLedgerAdmission(input.order, env);
+    if (!admission.admitted) {
+      console.warn(
+        JSON.stringify({ tag: "ledger-woo-not-admitted", fn: "woo-order-saga", orderId, reason: admission.reason }),
+      );
+      return await parkInTriage(PRE_CUTOVER_TRIAGE_REASON, `${admission.reason}: ${admission.detail}`, null, {
+        admissionReason: admission.reason,
+      });
+    }
+
+    if (isQboLedgerKillSwitch(env)) {
+      const depositDoc = wooDepositDocNumberCandidates(orderId)[0];
+      const park = qboDeps.parkKillSwitch ?? defaultWooLedgerQboDeps.parkKillSwitch!;
+      await park({ wooOrderId: orderId, docNumber: depositDoc, amountCents });
+      console.warn(
+        JSON.stringify({ tag: "ledger-qbo-kill-switch-parked", fn: "woo-order-saga", orderId, docNumber: depositDoc }),
+      );
+      await store.setStatus(WOO_SAGA_TYPE, orderId, "IN_PROGRESS", {
+        currentStep: WOO_LEDGER_KILL_SWITCH_PARKED_STEP,
+        lastError: QBO_LEDGER_KILL_SWITCH_PARKED,
+      });
+      return {
+        mode,
+        dryRun: false,
+        marker: WOO_LEDGER_KILL_SWITCH_PARKED_STEP,
+        parked: QBO_LEDGER_KILL_SWITCH_PARKED,
+        qboTaxPassthrough,
+      };
+    }
+  }
+
+  // QBO posting closed (order master not live): stage telemetry cleanly.
+  const liveQboAllowed =
+    input.qboMode === "live" ||
+    (input.qboMode === undefined && (input.env ? canPostToQbo("woo", input.env) : canPostToQbo("woo")));
+  if (!liveQboAllowed) {
+    if (process.env.WOO_QBO_INVOICE_STEP8_ENABLED === "true") {
+      await store.setStatus(WOO_SAGA_TYPE, orderId, "IN_PROGRESS", {
+        currentStep: WOO_LEDGER_AWAITING_STEP,
+      });
+      return { mode, dryRun: false, marker: WOO_LEDGER_AWAITING_STEP };
+    }
+
+    console.warn(
+      JSON.stringify({
+        tag: "ledger-staged",
+        fn: "woo-order-saga",
+        mode,
+        orderId,
+        orderNo: input.orderNo,
+        taxjar: {
+          cart_tax: telemetry.cart_tax,
+          shipping_tax: telemetry.shipping_tax,
+          total_tax: telemetry.total_tax,
+          shipping_total: telemetry.shipping_total,
+          balanceOk: qboTaxPassthrough.CcPatioTaxTelemetry.balance.ok,
+        },
+        qboGlobalTaxCalculation: qboTaxPassthrough.GlobalTaxCalculation,
+        qboTotalTax: qboTaxPassthrough.TxnTaxDetail.TotalTax,
+        message:
+          "Woo ledger lane live while QBO posting is closed (ORDER_PIPELINE_MODE not live); saga completed at ledger_staged_for_qbo.",
+      }),
+    );
+    await store.setStatus(WOO_SAGA_TYPE, orderId, "COMPLETED", {
+      currentStep: WOO_LEDGER_STAGED_STEP,
+    });
+    return { mode, dryRun: false, marker: WOO_LEDGER_STAGED_STEP, qboTaxPassthrough };
+  }
+
+  // ---- LIVE STEP 8 -----------------------------------------------------------------------
   try {
     if (currency !== "USD") {
       return await parkInTriage("unsupported_currency", `currency=${currency}`);
     }
     if (amountCents === null || amountCents <= 0) {
-      return await parkInTriage("invalid_amount", "Order total must be positive cents.");
+      return await parkInTriage("invalid_amount", "Order total must be positive cents (no coupon_lines for a $0 promo).");
     }
     if (!normalizedEmail) {
       return await parkInTriage("customer_email_missing", "Billing email missing on Woo order.");
     }
 
-    const cutoverAt = parseQboLedgerCutoverAt(process.env);
-    if (cutoverAt && isPreCutoverPayment(createdAtMs, process.env)) {
+    const cutoverAt = parseQboLedgerCutoverAt(env);
+    if (cutoverAt && isPreCutoverPayment(createdAtMs, env)) {
       return await parkInTriage(
         PRE_CUTOVER_TRIAGE_REASON,
         preCutoverTriageDetail({
@@ -652,11 +853,20 @@ export async function runWooLedgerLeg(input: {
       );
     }
 
-    const accounts = await qboDeps.resolveAccounts(process.env);
+    const accounts = await qboDeps.resolveAccounts(env);
+    const clearingAccountId = wireLike
+      ? pickAccountId(env, WOO_UNDEPOSITED_FUNDS_ACCOUNT_ENV)
+      : (pickAccountId(env, STRIPE_LEDGER_ACCOUNT_ENV.stripeClearing) ?? accounts.clearingAccountId);
+    if (wireLike && !clearingAccountId) {
+      return await parkInTriage(
+        "accounts_unconfigured",
+        `${WOO_UNDEPOSITED_FUNDS_ACCOUNT_ENV} is required for payment_method=${input.order.payment_method}.`,
+      );
+    }
     if (
-      !accounts.clearingAccountId ||
+      !clearingAccountId ||
       !accounts.customerDepositsAccountId ||
-      accounts.clearingAccountId === accounts.customerDepositsAccountId
+      clearingAccountId === accounts.customerDepositsAccountId
     ) {
       return await parkInTriage(
         "accounts_unconfigured",
@@ -710,11 +920,11 @@ export async function runWooLedgerLeg(input: {
         refunded: false,
         createdAtMs,
       },
-      cloverOrderId: docNumber,
+      cloverOrderId: orderNo,
       quote: { ref: quoteRef, approved: true },
       customer: { email: normalizedEmail, qboCustomerId: customerId },
       accounts: {
-        clearingAccountId: accounts.clearingAccountId,
+        clearingAccountId,
         customerDepositsAccountId: accounts.customerDepositsAccountId,
       },
     });
@@ -726,41 +936,51 @@ export async function runWooLedgerLeg(input: {
       return await parkInTriage("invalid_amount", decision.reason, customerId);
     }
 
-    // Idempotency Layer 1: check QBO by DocNumber = WOO-<order.id> before POSTing.
-    const existingJe = await qboDeps.findExistingByDocNumber(docNumber);
-    let journalEntryId: string;
-    if (existingJe?.id) {
-      journalEntryId = existingJe.id;
-    } else {
-      const lineSummary = Array.isArray(input.order.line_items)
-        ? input.order.line_items
-            .slice(0, 6)
-            .map((li) => `${li.sku ?? "SKU"} x${li.quantity ?? 1}`)
-            .join(", ")
-        : "";
-      const journalPayload: Record<string, unknown> = {
-        ...decision.body,
-        DocNumber: docNumber,
-        PrivateNote: [
-          `WooCommerce Order ${docNumber}`,
-          `Tx ${paymentId}`,
-          `Shipping $${telemetry.shipping_total.toFixed(2)}`,
-          `TaxJar Tax $${telemetry.total_tax.toFixed(2)}`,
-          lineSummary ? `Items: ${lineSummary}` : null,
-        ]
-          .filter(Boolean)
-          .join(" | ")
-          .slice(0, 3900),
-      };
-      const posted = await qboDeps.postJournalEntry(journalPayload, {
-        requestId: decision.requestId,
-      });
-      journalEntryId = posted.journalEntryId;
-    }
+    const depositDocNumbers = wooDepositDocNumberCandidates(orderId);
+    const lineSummary = Array.isArray(input.order.line_items)
+      ? input.order.line_items
+          .slice(0, 6)
+          .map((li) => `${li.sku ?? "SKU"} x${li.quantity ?? 1}`)
+          .join(", ")
+      : "";
+    const baseNote = [
+      `WooCommerce Order ${orderNo}`,
+      `Tx ${paymentId}`,
+      wireLike ? `Paid via ${input.order.payment_method} (Undeposited Funds)` : null,
+      `Shipping $${telemetry.shipping_total.toFixed(2)}`,
+      `TaxJar Tax $${telemetry.total_tax.toFixed(2)}`,
+      lineSummary ? `Items: ${lineSummary}` : null,
+    ]
+      .filter(Boolean)
+      .join(" | ");
+    const journalPayload: Record<string, unknown> = {
+      ...decision.body,
+      DocNumber: depositDocNumbers[0],
+      PrivateNote: appendCcLineagePrivateNote(baseNote, {
+        wooOrderId: orderId,
+        paymentId,
+        source: "woocommerce",
+        coupons: couponCodes,
+        attr: wooAttributionFromMeta(input.order.meta_data),
+      }),
+    };
+    const posted = await postIdempotentQboJournalOrDeposit({
+      docNumbers: depositDocNumbers,
+      requestId: decision.requestId,
+      body: journalPayload,
+      lane: "woo",
+      sagaType: input.sagaClaim?.sagaType,
+      correlationKey: input.sagaClaim?.correlationKey,
+      findByDocNumber: docNumberFinder(qboDeps),
+      postJournal: qboDeps.postJournalEntry,
+      claimLock: qboDeps.claimLock ?? noQboPostLock,
+      env,
+    });
+    const journalEntryId = posted.journalEntryId;
 
     await qboDeps.recordPostedReceipt({
       paymentId: decision.paymentId,
-      orderNo: docNumber,
+      orderNo,
       quoteRef: decision.quoteRef,
       customerEmail: decision.customerEmail,
       qboCustomerId: customerId,
@@ -771,16 +991,37 @@ export async function runWooLedgerLeg(input: {
       journalEntryId,
     });
 
-    const stripeFee = await runWooStripeFeeLeg({
-      order: input.order,
-      docNumber,
-      paymentId,
-      txnDate: decision.txnDate,
-      qboDeps,
-    });
+    let stripeFee: WooStripeFeeOutcome;
+    if (wireLike || !isWooStripeOrder(input.order)) {
+      stripeFee = { status: "not_stripe" };
+    } else if (input.inlineStripeFee) {
+      stripeFee = await runWooStripeFeeLeg({
+        order: input.order,
+        docNumber: depositDocNumbers[0],
+        paymentId,
+        txnDate: decision.txnDate,
+        qboDeps,
+        env,
+      });
+    } else {
+      const lookup = resolveStripeFeeLookupFromOrder(input.order);
+      stripeFee = lookup
+        ? {
+            status: "fanout_required",
+            event: WOO_STRIPE_FEE_SETTLE_EVENT,
+            paymentIntentId: lookup.kind === "payment_intent" ? lookup.id : null,
+            lookup,
+            docNumber: depositDocNumbers[0],
+            paymentId,
+            txnDate: decision.txnDate,
+          }
+        : { status: "error", paymentIntentId: null, detail: "Stripe order has no pi_ / ch_ / py_ id." };
+    }
     if (stripeFee.status !== "not_stripe") {
-      const log = stripeFee.status === "posted" || stripeFee.status === "zero_fee" ? console.log : console.warn;
-      log(JSON.stringify({ tag: "ledger-stripe-fee", fn: "woo-order-saga", orderId, orderNo: docNumber, ...stripeFee }));
+      const ok = stripeFee.status === "posted" || stripeFee.status === "zero_fee" || stripeFee.status === "fanout_required";
+      (ok ? console.log : console.warn)(
+        JSON.stringify({ tag: "ledger-stripe-fee", fn: "woo-order-saga", orderId, orderNo, ...stripeFee }),
+      );
     }
 
     await store.setStatus(WOO_SAGA_TYPE, orderId, "COMPLETED", {
@@ -791,13 +1032,13 @@ export async function runWooLedgerLeg(input: {
       dryRun: false,
       marker: WOO_LEDGER_POSTED_STEP,
       qboJournalEntryId: journalEntryId,
+      qboDocNumber: posted.docNumber ?? depositDocNumbers[0],
       qboTaxPassthrough,
       stripeFee,
     };
   } catch (error) {
     // Defense-in-depth: NEVER fail or roll back the Katana SO/MO saga when QBO errors!
-    const detail = error instanceof Error ? error.message.slice(0, 240) : "QBO ledger error";
-    return await parkInTriage("qbo_rejected", detail);
+    return await parkInTriage("qbo_rejected", errorDetail(error));
   }
 }
 

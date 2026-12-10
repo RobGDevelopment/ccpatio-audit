@@ -187,7 +187,7 @@ describe("POST /api/webhooks/clover", () => {
     expect(sendMock).not.toHaveBeenCalled();
   });
 
-  it("200 and dispatches one idempotent event per CREATE payment", async () => {
+  it("200 and dispatches one idempotent event per CREATE payment (+ a void check per P: UPDATE)", async () => {
     sendMock.mockResolvedValue({ ids: ["1"] });
     const res = await post(payment, { "x-clover-auth": "clover-secret" });
     expect(res.status).toBe(200);
@@ -197,6 +197,12 @@ describe("POST /api/webhooks/clover", () => {
         id: "clover:M1:P:ABC",
         name: "clover/payment.created",
         data: { merchantId: "M1", paymentId: "P:ABC" },
+      },
+      // PR #13.1: the worker re-reads the payment and reverses only when result === "VOIDED".
+      {
+        id: "clover:M1:P:ZZZ:UPDATE:",
+        name: "clover/payment.updated",
+        data: { merchantId: "M1", paymentId: "P:ZZZ" },
       },
     ]);
   });

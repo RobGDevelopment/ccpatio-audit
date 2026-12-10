@@ -20,6 +20,12 @@
  * QBO customer id is an input. That lookup is I/O and lives in the worker, not here.
  */
 import { qboRequestId } from "@/server/sre/idempotency";
+import {
+  parseWooOrderIdFromDocNumber,
+  wooDepositDocNumber,
+  wooFeeDocNumber,
+  wooRefundDocNumber,
+} from "@/server/ledger/ledger-doc-numbers";
 
 export const LEDGER_DOC_TYPE = "JournalEntry" as const;
 /** QBO Accounting API entity path segment for a JournalEntry. */
@@ -575,6 +581,17 @@ export function classifyQboCustomerFault(message: string | null | undefined): Qb
   return null;
 }
 
+export type QboDocNumberFaultKind = "duplicate_doc_number";
+
+/**
+ * QBO Error 6140 "Duplicate Document Number": a JournalEntry with this DocNumber already
+ * exists (an earlier POST landed but its response was lost). Layer 3 re-queries and adopts it.
+ */
+export function classifyQboDocNumberFault(message: string | null | undefined): QboDocNumberFaultKind | null {
+  const text = typeof message === "string" ? message : "";
+  return /\b6140\b|Duplicate Document Number/i.test(text) ? "duplicate_doc_number" : null;
+}
+
 // ---------------------------------------------------------------------------
 // Look-Ahead 4.2: Stripe two-step clearing + 24-hour sunk-fee refund
 //
@@ -586,11 +603,13 @@ export function classifyQboCustomerFault(message: string | null | undefined): Qb
 // ---------------------------------------------------------------------------
 
 export const STRIPE_LEDGER_ACCOUNT_ENV = {
-  stripeClearing: LEDGER_ACCOUNT_ENV.clearing,
+  stripeClearing: "QBO_STRIPE_CLEARING_ACCOUNT_ID",
   customerDeposits: LEDGER_ACCOUNT_ENV.customerDeposits,
   salesTaxPayable: "QBO_SALES_TAX_PAYABLE_ACCOUNT_ID",
   merchantFees: "QBO_MERCHANT_FEES_ACCOUNT_ID",
 } as const;
+/** Pre-#13.1 shared clearing account, read only when `QBO_STRIPE_CLEARING_ACCOUNT_ID` is unset. */
+export const STRIPE_CLEARING_FALLBACK_ENV = LEDGER_ACCOUNT_ENV.clearing;
 
 export const STRIPE_FEE_LEG = "stripe_fee_je" as const;
 export const STRIPE_REFUND_LEG = "stripe_refund_je" as const;
@@ -620,7 +639,8 @@ export function stripeLedgerAccountsFromEnv(env: Record<string, string | undefin
     return value && QBO_ID_PATTERN.test(value) ? value : undefined;
   };
   const accounts: Partial<StripeLedgerAccounts> = {
-    stripeClearingAccountId: pick(STRIPE_LEDGER_ACCOUNT_ENV.stripeClearing),
+    stripeClearingAccountId:
+      pick(STRIPE_LEDGER_ACCOUNT_ENV.stripeClearing) ?? pick(STRIPE_CLEARING_FALLBACK_ENV),
     customerDepositsAccountId: pick(STRIPE_LEDGER_ACCOUNT_ENV.customerDeposits),
     salesTaxPayableAccountId: pick(STRIPE_LEDGER_ACCOUNT_ENV.salesTaxPayable),
     merchantFeesAccountId: pick(STRIPE_LEDGER_ACCOUNT_ENV.merchantFees),
@@ -634,10 +654,23 @@ export function stripeLedgerAccountsFromEnv(env: Record<string, string | undefin
   return { accounts, missing };
 }
 
-/** `WOO-30925` -> `WOO-30925-FEE` / `WOO-30925-RF`, kept within QBO's 21-char DocNumber. */
+/**
+ * Thin wrapper over the PR #13.1 scheme: `WOO-30925` (or `WOO-DEP-30925`) ->
+ * `WOO-DEP-30925` / `WOO-FEE-30925` / `WOO-RFD-30925` (full-order refund keyed by the order id;
+ * per-refund entries use `wooRefundDocNumber(refundId)`). A non-Woo base keeps the legacy
+ * suffix form, kept within QBO's 21-char DocNumber.
+ */
 export function stripeLedgerDocNumbers(baseDocNumber: string): { sale: string; fee: string; refund: string } {
   const base = baseDocNumber.trim();
   if (!base) throw new LedgerInvariantError("DocNumber base is required.");
+  const wooOrderId = parseWooOrderIdFromDocNumber(base);
+  if (wooOrderId) {
+    return {
+      sale: wooDepositDocNumber(wooOrderId),
+      fee: wooFeeDocNumber(wooOrderId),
+      refund: wooRefundDocNumber(wooOrderId),
+    };
+  }
   const fit = (suffix: string) => `${base.slice(0, 21 - suffix.length)}${suffix}`;
   return { sale: base.slice(0, 21), fee: fit("-FEE"), refund: fit("-RF") };
 }

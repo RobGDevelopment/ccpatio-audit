@@ -7,6 +7,7 @@ import { getSanitizedQboConfig, stripEnvQuotes } from "@/server/integrations/qbo
 import {
   buildQboCustomerIdentityHints,
   classifyQboCustomerFault,
+  classifyQboDocNumberFault,
   decideQboDisplayNameMatch,
   escapeQboSqlLiteral,
   pickActiveQboEmailMatch,
@@ -588,6 +589,57 @@ export async function findQboJournalEntryByDocNumber(
     id: first.Id.trim(),
     docNumber: typeof first.DocNumber === "string" ? first.DocNumber : null,
   };
+}
+
+export type QboJournalEntryMatch = { id: string; docNumber: string | null };
+
+/** `SELECT ... WHERE DocNumber IN (...)` over every candidate; earlier candidates win. */
+export function buildQboJournalEntryDocNumbersQuery(docNumbers: readonly string[]): string | null {
+  const clean = [...new Set(docNumbers.map((d) => String(d ?? "").trim()).filter(Boolean))];
+  if (clean.length === 0) return null;
+  const list = clean.map((d) => `'${escapeQboSqlLiteral(d)}'`).join(", ");
+  return `SELECT Id, DocNumber FROM JournalEntry WHERE DocNumber IN (${list}) MAXRESULTS ${Math.min(50, clean.length * 5)}`;
+}
+
+/** Picks the match for the earliest candidate (new scheme before legacy). */
+export function pickQboJournalEntryByCandidates(
+  rows: ReadonlyArray<{ Id?: string; DocNumber?: string }> | null | undefined,
+  docNumbers: readonly string[],
+): QboJournalEntryMatch | null {
+  const usable = (rows ?? []).filter((j) => typeof j?.Id === "string" && /^\d+$/.test(j.Id.trim()));
+  for (const doc of docNumbers) {
+    const hit = usable.find((j) => j.DocNumber === doc.trim());
+    if (hit?.Id) return { id: hit.Id.trim(), docNumber: hit.DocNumber ?? null };
+  }
+  const first = usable[0];
+  return first?.Id ? { id: first.Id.trim(), docNumber: typeof first.DocNumber === "string" ? first.DocNumber : null } : null;
+}
+
+/** Layer 2 idempotency: one SOQL across the new + legacy DocNumbers. */
+export async function findQboJournalEntryByDocNumbers(
+  docNumbers: readonly string[],
+): Promise<QboJournalEntryMatch | null> {
+  const query = buildQboJournalEntryDocNumbersQuery(docNumbers);
+  if (!query) return null;
+  const realmId = await getActiveRealmId();
+  const res = (await qboFetch(
+    `/v3/company/${encodeURIComponent(realmId)}/query?query=${encodeURIComponent(query)}&minorversion=75`,
+    { method: "GET" },
+  )) as { QueryResponse?: { JournalEntry?: Array<{ Id?: string; DocNumber?: string }> } };
+  return pickQboJournalEntryByCandidates(res?.QueryResponse?.JournalEntry, docNumbers);
+}
+
+/**
+ * Layer 3: on QBO Error 6140 (Duplicate Document Number) re-query and adopt the existing Id.
+ * Returns null for any other error (the caller rethrows) or when the re-query finds nothing.
+ */
+export async function recoverQboDuplicateDocNumber(
+  error: unknown,
+  docNumbers: readonly string[],
+  find: (docNumbers: readonly string[]) => Promise<QboJournalEntryMatch | null> = findQboJournalEntryByDocNumbers,
+): Promise<QboJournalEntryMatch | null> {
+  if (classifyQboDocNumberFault(errorMessage(error)) !== "duplicate_doc_number") return null;
+  return find(docNumbers);
 }
 
 export async function postQboCustomerDepositJournalEntry(

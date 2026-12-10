@@ -114,9 +114,16 @@ export async function runWooGhlEcomUpsert(input: {
     });
   }
 
+  // PR #13.1 Day-1 stamps surfaced on the run (the mirror + E-Commerce opp already carry them).
+  const attribution = result.payload?.attribution;
+  const assist = result.payload?.omnichannelAssist;
   return {
     functionId: WOO_GHL_ECOM_UPSERT_FN_ID,
     ...result,
+    attributionSummary: attribution?.summary ?? null,
+    couponCodes: attribution?.coupons ?? [],
+    omnichannelShowroomAssisted: assist?.assisted === true,
+    assistedByRepId: assist?.assisted ? assist.repId : null,
   };
 }
 

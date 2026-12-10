@@ -1,24 +1,27 @@
 /**
- * Clover merchant allowlist (Phase 0 ringfence).
+ * Clover merchant allowlist (Phase 0 ringfence, PR #13.1).
  *
- * `CLOVER_MERCHANT_ID` may be a single id or a comma/semicolon/whitespace-separated list.
- * Fail-closed: when the allowlist is empty/unset, no merchant is accepted for dispatch.
+ * `CLOVER_ALLOWED_MERCHANT_IDS` and/or `CLOVER_MERCHANT_ID` — each may be a single id or a
+ * comma/semicolon/whitespace-separated list; the allowlist is their union.
+ * Fail-closed: when both are empty/unset, no merchant is accepted for dispatch.
  */
+
+export const CLOVER_MERCHANT_ALLOWLIST_ENV = ["CLOVER_ALLOWED_MERCHANT_IDS", "CLOVER_MERCHANT_ID"] as const;
 
 export function cloverMerchantAllowlistFromEnv(
   env: Record<string, string | undefined> = process.env,
 ): Set<string> {
-  const raw = env.CLOVER_MERCHANT_ID?.trim() ?? "";
-  if (!raw) return new Set();
-  return new Set(
-    raw
-      .split(/[,;\s]+/)
-      .map((s) => s.trim())
-      .filter(Boolean),
-  );
+  const ids = new Set<string>();
+  for (const name of CLOVER_MERCHANT_ALLOWLIST_ENV) {
+    for (const id of (env[name] ?? "").split(/[,;\s]+/)) {
+      const clean = id.trim();
+      if (clean) ids.add(clean);
+    }
+  }
+  return ids;
 }
 
-/** True only when merchantId is explicitly listed in CLOVER_MERCHANT_ID. */
+/** True only when merchantId is explicitly listed in CLOVER_ALLOWED_MERCHANT_IDS / CLOVER_MERCHANT_ID. */
 export function isCloverMerchantAllowed(
   merchantId: string,
   env: Record<string, string | undefined> = process.env,

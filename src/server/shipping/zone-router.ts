@@ -267,6 +267,28 @@ function holdDecision(
   };
 }
 
+/**
+ * PR #13.1 Day-1 attribution: short concierge reference derived from the quote id
+ * (`ccp-ship-<uuid>` → `#CC-` + last 4 hex of the uuid, upper-cased). The customer reads it to
+ * the concierge; the full quote id is kept in `portal_audit_log` to disambiguate collisions.
+ */
+export function ccQuoteReference(quoteId: string): string {
+  const hex = String(quoteId ?? "")
+    .replace(/^ccp-ship-/i, "")
+    .replace(/[^0-9a-f]/gi, "");
+  return `#CC-${(hex.slice(-4) || "0000").toUpperCase().padStart(4, "0")}`;
+}
+
+/** Zone-4 hold carrying the `#CC-xxxx` reference in its customer-facing copy (idempotent). */
+export function withCcQuoteReference(
+  hold: ZoneHoldDecision,
+  quoteId: string,
+): ZoneHoldDecision & { ccReference: string } {
+  const ccReference = ccQuoteReference(quoteId);
+  const base = hold.customerMessage.replace(/\s*Reference #CC-[0-9A-F]{4}\.?$/, "");
+  return { ...hold, ccReference, customerMessage: `${base} Reference ${ccReference}.` };
+}
+
 /** Carrier HTTP-200 refusal (FedEx alert / unserviceable body) → Zone 4. */
 export function carrierUnserviceableHold(state: string | null): ZoneHoldDecision {
   return holdDecision(0, "carrier_unserviceable", state);

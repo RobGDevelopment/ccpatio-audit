@@ -184,6 +184,11 @@ describe("Strike L — WS1: Permanent QBO Auth, Keep-Alive, Woo Deposit Ledger &
 
     vi.stubEnv("WOO_LEDGER_MODE", "live");
     vi.stubEnv("QBO_LEDGER_MODE", "live");
+    // PR #13.1: lane flags alone never POST; ORDER_PIPELINE_MODE=live is the single master.
+    vi.stubEnv("ORDER_PIPELINE_MODE", "log");
+    expect(canPostToQbo("woo")).toBe(false);
+    vi.stubEnv("ORDER_PIPELINE_MODE", "live");
+    vi.stubEnv("QBO_LEDGER_KILL_SWITCH", "");
     expect(canPostToQbo("woo")).toBe(true);
 
     const parked: unknown[] = [];
@@ -210,9 +215,11 @@ describe("Strike L — WS1: Permanent QBO Auth, Keep-Alive, Woo Deposit Ledger &
       line_items: [{ id: 1, name: "Chair", quantity: 1, sku: "FIN-TEST", total: "1200.00" }],
     };
 
-    // Happy path: idempotent DocNumber = WOO-7711
-    const okRes = await runWooLedgerLeg({
-      order: sampleOrder,
+    // PR #13.1 Path B dual watermark: #7711 (<= WOO_LIVE_MIN_ORDER_ID floor 30885) never POSTs.
+    vi.stubEnv("WOO_LIVE_CUTOVER_AT_ISO", "2026-11-01T00:00:00.000Z");
+    const legacyPosts: unknown[] = [];
+    const belowFloor = await runWooLedgerLeg({
+      order: { ...sampleOrder, date_created_gmt: "2026-11-29T11:59:00" },
       orderNo: "WOO-7711",
       mode: "live",
       qboMode: "live",
@@ -227,8 +234,38 @@ describe("Strike L — WS1: Permanent QBO Auth, Keep-Alive, Woo Deposit Ledger &
         findOrCreateCustomer: async () => ({ id: "501", displayName: "Jane Patio" }),
         findExistingByDocNumber: async () => null,
         postJournalEntry: async (payload) => {
-          expect(payload.DocNumber).toBe("WOO-7711");
-          return { journalEntryId: "je-9001", docNumber: "WOO-7711" };
+          legacyPosts.push(payload);
+          return { journalEntryId: "never", docNumber: null };
+        },
+        recordPostedReceipt: async () => undefined,
+        recordTriageReceipt: async () => undefined,
+      },
+    });
+    expect(belowFloor).toMatchObject({
+      marker: WOO_LEDGER_TRIAGED_STEP,
+      admissionReason: "woo_order_id_at_or_below_WOO_LIVE_MIN_ORDER_ID",
+    });
+    expect(legacyPosts).toHaveLength(0);
+
+    // Happy path: an admitted post-cutover order, idempotent DocNumber = WOO-DEP-31711
+    const okRes = await runWooLedgerLeg({
+      order: { ...sampleOrder, id: 31711, date_created_gmt: "2026-11-29T11:59:00" },
+      orderNo: "WOO-31711",
+      mode: "live",
+      qboMode: "live",
+      store: mockStore as never,
+      qboDeps: {
+        resolveAccounts: async () => ({
+          clearingAccountId: "41",
+          clearingAccountName: "Payments to Deposit",
+          customerDepositsAccountId: "88",
+          customerDepositsAccountName: "Customer Deposits",
+        }),
+        findOrCreateCustomer: async () => ({ id: "501", displayName: "Jane Patio" }),
+        findExistingByDocNumber: async () => null,
+        postJournalEntry: async (payload) => {
+          expect(payload.DocNumber).toBe("WOO-DEP-31711");
+          return { journalEntryId: "je-9001", docNumber: "WOO-DEP-31711" };
         },
         recordPostedReceipt: async (rec) => {
           postedReceipts.push(rec);

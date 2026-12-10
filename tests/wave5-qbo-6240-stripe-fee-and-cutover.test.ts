@@ -390,7 +390,13 @@ describe("Look-Ahead 4.2: Entry 1 + Entry 2 Stripe fee clearing", () => {
       fee: { balanceTransactionId: "txn_3QxYz", feeCents: 43_530 },
       accounts: ACCOUNTS,
     });
-    expect(entry2?.DocNumber).toBe("WOO-31000-FEE");
+    expect(entry2?.DocNumber).toBe("WOO-FEE-31000");
+    expect(stripeLedgerDocNumbers("WOO-31000")).toEqual({
+      sale: "WOO-DEP-31000",
+      fee: "WOO-FEE-31000",
+      refund: "WOO-RFD-31000",
+    });
+    expect(stripeLedgerDocNumbers("WOO-DEP-31000")).toEqual(stripeLedgerDocNumbers("WOO-31000"));
     expect(entry2?.Line.map((l) => [l.JournalEntryLineDetail.PostingType, l.JournalEntryLineDetail.AccountRef.value, l.Amount])).toEqual([
       ["Debit", "605", 435.3],
       ["Credit", "41", 435.3],
@@ -462,6 +468,7 @@ describe("Look-Ahead 4.2: ledger-leg wiring", () => {
     total_tax: "1100.00",
     currency: "USD",
     date_paid: "2026-12-10T17:00:00Z",
+    date_created_gmt: "2026-12-10T16:59:00",
     payment_method: "stripe",
     transaction_id: "ch_3QxYz",
     meta_data: [
@@ -491,8 +498,9 @@ describe("Look-Ahead 4.2: ledger-leg wiring", () => {
     expect(resolveWooStripePaymentIntentId(stripeOrder)).toBe("pi_3QxYz");
   });
 
-  it("posts Entry 2 idempotently under DocNumber WOO-31000-FEE from balance_transaction.fee", async () => {
+  it("posts Entry 2 idempotently under DocNumber WOO-FEE-31000 (adopting legacy WOO-31000-FEE) from balance_transaction.fee", async () => {
     const posted: Array<Record<string, unknown>> = [];
+    const lookedUp: string[] = [];
     const out = await runWooStripeFeeLeg({
       order: stripeOrder,
       docNumber: "WOO-31000",
@@ -501,16 +509,23 @@ describe("Look-Ahead 4.2: ledger-leg wiring", () => {
       env,
       qboDeps: {
         retrieveStripeFee: async (id) => extractStripeFeeFromPaymentIntent(piWithFee(43_530), id),
-        findExistingByDocNumber: async () => null,
+        findExistingByDocNumber: async (doc) => {
+          lookedUp.push(doc);
+          return null;
+        },
         postJournalEntry: async (payload) => {
           posted.push(payload);
           return { journalEntryId: "je-fee-1", docNumber: String(payload.DocNumber) };
         },
       },
     });
-    expect(out).toMatchObject({ status: "posted", feeCents: 43_530, docNumber: "WOO-31000-FEE", journalEntryId: "je-fee-1" });
+    expect(out).toMatchObject({ status: "posted", feeCents: 43_530, docNumber: "WOO-FEE-31000", journalEntryId: "je-fee-1" });
     expect(posted).toHaveLength(1);
+    expect(posted[0]!.DocNumber).toBe("WOO-FEE-31000");
+    // Layer 2 preflight checks the new DocNumber first, then the pre-#13.1 one.
+    expect(lookedUp).toEqual(["WOO-FEE-31000", "WOO-31000-FEE"]);
 
+    // Replay against a QBO that only has the LEGACY fee entry: adopt it, never re-post.
     const replay = await runWooStripeFeeLeg({
       order: stripeOrder,
       docNumber: "WOO-31000",
@@ -519,16 +534,17 @@ describe("Look-Ahead 4.2: ledger-leg wiring", () => {
       env,
       qboDeps: {
         retrieveStripeFee: async (id) => extractStripeFeeFromPaymentIntent(piWithFee(43_530), id),
-        findExistingByDocNumber: async () => ({ id: "je-fee-1", docNumber: "WOO-31000-FEE" }),
+        findExistingByDocNumber: async (doc) =>
+          doc === "WOO-31000-FEE" ? { id: "je-fee-1", docNumber: "WOO-31000-FEE" } : null,
         postJournalEntry: async () => {
           throw new Error("must not re-post");
         },
       },
     });
-    expect(replay).toMatchObject({ status: "posted", journalEntryId: "je-fee-1" });
+    expect(replay).toMatchObject({ status: "posted", journalEntryId: "je-fee-1", docNumber: "WOO-31000-FEE" });
   });
 
-  it("returns pending with a 5-minute retry hook and fails closed without the fee account", async () => {
+  it("returns pending with a 2-minute retry hook and fails closed without the fee account", async () => {
     const base = {
       order: stripeOrder,
       docNumber: "WOO-31000",
@@ -551,7 +567,7 @@ describe("Look-Ahead 4.2: ledger-leg wiring", () => {
             extractStripeFeeFromPaymentIntent({ latest_charge: { balance_transaction: null } }, id),
         },
       }),
-    ).resolves.toMatchObject({ status: "pending", retryAfter: "5m" });
+    ).resolves.toMatchObject({ status: "pending", retryAfter: "2m" });
 
     await expect(
       runWooStripeFeeLeg({
@@ -565,35 +581,77 @@ describe("Look-Ahead 4.2: ledger-leg wiring", () => {
     ).resolves.toMatchObject({ status: "accounts_unconfigured", missing: ["QBO_MERCHANT_FEES_ACCOUNT_ID"] });
   });
 
+  const admittedEnv = {
+    ...env,
+    WOO_LIVE_MIN_ORDER_ID: "30885",
+    WOO_LIVE_CUTOVER_AT_ISO: "2026-12-10T00:00:00.000Z",
+  };
+  const legDeps = (
+    findOrCreateCustomer: WooLedgerQboDeps["findOrCreateCustomer"],
+    posted: Array<Record<string, unknown>> = [],
+  ): WooLedgerQboDeps => ({
+    resolveAccounts: async () => ({
+      clearingAccountId: "41",
+      clearingAccountName: "env",
+      customerDepositsAccountId: "88",
+      customerDepositsAccountName: "env",
+    }),
+    findOrCreateCustomer,
+    findExistingByDocNumber: async () => null,
+    postJournalEntry: async (payload) => {
+      posted.push(payload);
+      return { journalEntryId: "je-1", docNumber: String(payload.DocNumber) };
+    },
+    recordPostedReceipt: async () => undefined,
+    recordTriageReceipt: async () => undefined,
+    retrieveStripeFee: async (id) =>
+      extractStripeFeeFromPaymentIntent({ latest_charge: { balance_transaction: null } }, id),
+  });
+
   it("runWooLedgerLeg passes phone / billing address / ZIP / Woo order id to customer resolution", async () => {
     const findOrCreateCustomer = vi.fn<WooLedgerQboDeps["findOrCreateCustomer"]>(async () => ({
       id: "321",
       displayName: "Maria Gonzalez",
     }));
+    const posted: Array<Record<string, unknown>> = [];
     const result = await runWooLedgerLeg({
       order: stripeOrder,
       orderNo: "WOO-31000",
       mode: "live",
       qboMode: "live",
+      env: admittedEnv,
       store: { setStatus: async () => undefined },
-      qboDeps: {
-        resolveAccounts: async () => ({
-          clearingAccountId: "41",
-          clearingAccountName: "env",
-          customerDepositsAccountId: "88",
-          customerDepositsAccountName: "env",
-        }),
-        findOrCreateCustomer,
-        findExistingByDocNumber: async () => null,
-        postJournalEntry: async () => ({ journalEntryId: "je-1", docNumber: "WOO-31000" }),
-        recordPostedReceipt: async () => undefined,
-        recordTriageReceipt: async () => undefined,
-        retrieveStripeFee: async (id) =>
-          extractStripeFeeFromPaymentIntent({ latest_charge: { balance_transaction: null } }, id),
-      },
+      qboDeps: legDeps(findOrCreateCustomer, posted),
     });
     expect(result.marker).toBe(WOO_LEDGER_POSTED_STEP);
-    expect(result.stripeFee).toMatchObject({ status: "pending", paymentIntentId: "pi_3QxYz" });
+    expect(result.qboDocNumber).toBe("WOO-DEP-31000");
+    expect(posted).toHaveLength(1);
+    expect(posted[0]!.DocNumber).toBe("WOO-DEP-31000");
+    expect(String(posted[0]!.PrivateNote)).toContain(
+      "[CC-LINEAGE|wooOrderId=31000|paymentId=ch_3QxYz|source=woocommerce|coupons=|attr=]",
+    );
+    // Default saga path never awaits Stripe: Entry 2 fans out to woo/order.settle-stripe-fee.
+    expect(result.stripeFee).toMatchObject({
+      status: "fanout_required",
+      event: "woo/order.settle-stripe-fee",
+      paymentIntentId: "pi_3QxYz",
+      lookup: { kind: "payment_intent", id: "pi_3QxYz", source: "_stripe_intent_id" },
+      docNumber: "WOO-DEP-31000",
+      paymentId: "ch_3QxYz",
+      txnDate: "2026-12-10",
+    });
+
+    const inline = await runWooLedgerLeg({
+      order: stripeOrder,
+      orderNo: "WOO-31000",
+      mode: "live",
+      qboMode: "live",
+      env: admittedEnv,
+      inlineStripeFee: true,
+      store: { setStatus: async () => undefined },
+      qboDeps: legDeps(findOrCreateCustomer),
+    });
+    expect(inline.stripeFee).toMatchObject({ status: "pending", paymentIntentId: "pi_3QxYz", retryAfter: "2m" });
     expect(findOrCreateCustomer).toHaveBeenCalledWith(
       expect.objectContaining({
         email: "carlos.gonzalez@example.com",

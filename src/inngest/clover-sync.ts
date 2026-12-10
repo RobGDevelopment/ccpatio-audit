@@ -1,20 +1,35 @@
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { inngest } from "@/inngest/client";
-import { fetchCloverPaymentHydration } from "@/server/integrations/clover/client";
 import {
-  findOrCreateQboCustomer,
-  postQboCustomerDepositJournalEntry,
-  resolveQboDepositAccounts,
-} from "@/server/integrations/qbo/client";
+  CloverClientError,
+  fetchCloverPaymentHydration,
+  type CloverPaymentHydration,
+} from "@/server/integrations/clover/client";
+import {
+  cloverApiHeaders,
+  resolveCloverApiBase,
+  resolveCloverBearerToken,
+} from "@/server/integrations/clover/credentials";
+import { findOrCreateQboCustomer } from "@/server/integrations/qbo/client";
 import { getDb } from "@/server/db/client";
 import { ledger_triage, pos_receipts } from "@/server/db/schema";
 import { canPostToQbo } from "@/server/pipeline/ledger-mode";
 import {
+  accountingDate,
   buildCustomerDepositEntry,
-  ledgerAccountsFromEnv,
   stripCloverPaymentPrefix,
   type LedgerTriageReason,
 } from "@/server/ledger/customer-deposit";
+import {
+  buildCloverDepositJournalEntry,
+  buildCloverReversalJournalEntry,
+  resolveCloverLedgerAccounts,
+  splitCloverAmounts,
+} from "@/server/ledger/clover-clearing";
+import { cloverPaymentDocNumber, cloverRefundDocNumber } from "@/server/ledger/ledger-doc-numbers";
+import { postIdempotentQboJournalOrDeposit } from "@/server/ledger/post-idempotent-qbo";
+import { appendCcLineagePrivateNote } from "@/server/ledger/cc-lineage";
+import { qboRequestId } from "@/server/sre/idempotency";
 import {
   CLOVER_MTO_UNLINKED_QUARANTINE,
   classifyCloverPaymentLeg,
@@ -425,17 +440,10 @@ export async function runCloverPaymentSync({
   });
   const requestId = cloverMtoRequestId(merchantId, barePaymentId, paymentLeg);
 
-  const accountsFromEnv = ledgerAccountsFromEnv(process.env);
-  let clearingAccountId = accountsFromEnv.clearingAccountId;
-  let customerDepositsAccountId = accountsFromEnv.customerDepositsAccountId;
-
-  if (!clearingAccountId || !customerDepositsAccountId) {
-    const resolved = await step.run("resolve-qbo-deposit-accounts", async () => {
-      return await resolveQboDepositAccounts(process.env);
-    });
-    clearingAccountId = resolved.clearingAccountId;
-    customerDepositsAccountId = resolved.customerDepositsAccountId;
-  }
+  // PR #13.1: Clover has its own clearing account (never the Stripe one) on a live write.
+  const cloverAccounts = resolveCloverLedgerAccounts(process.env, { live: allowed });
+  const clearingAccountId = cloverAccounts.ok ? cloverAccounts.accounts.clearingAccountId : null;
+  const customerDepositsAccountId = cloverAccounts.ok ? cloverAccounts.accounts.customerDepositsAccountId : null;
 
   let qboCustomerId: string | null = null;
   if (customerEmail) {
@@ -503,6 +511,9 @@ export async function runCloverPaymentSync({
   }
 
   if (decision.outcome === "triage") {
+    if (decision.reason === "accounts_unconfigured" && !cloverAccounts.ok) {
+      decision.detail = cloverAccounts.detail;
+    }
     await step.run("record-pos-receipt-triaged", async () => {
       await recordPendingOrTriagedReceipt({
         merchantId,
@@ -543,18 +554,86 @@ export async function runCloverPaymentSync({
     };
   }
 
-  // outcome === "post" — rewrite requestId for deposit vs balance leg clarity.
-  const journalBody = {
-    ...decision.body,
-    PrivateNote: `${decision.body.PrivateNote} | Leg ${paymentLeg}`,
-  };
+  // outcome === "post": tip / tax split onto the Clover clearing (accounts resolved above).
+  if (!cloverAccounts.ok) {
+    throw new Error(`Clover ledger accounts unresolved after a post decision: ${cloverAccounts.detail}`);
+  }
+  const split = splitCloverAmounts({
+    amountCents: decision.amountCents,
+    tipCents: hydrated.payment.tipAmount ?? 0,
+    taxCents: hydrated.payment.taxAmount ?? 0,
+    taxMode: cloverAccounts.taxMode,
+    accounts: cloverAccounts.accounts,
+  });
+  if (!split.ok) {
+    await step.run("record-pos-receipt-triaged-split", async () => {
+      await recordPendingOrTriagedReceipt({
+        merchantId,
+        barePaymentId,
+        cloverOrderId,
+        quoteRef,
+        customerEmail,
+        qboCustomerId,
+        amountCents: paymentAmount,
+        txnDate: null,
+        qboRequestId: requestId,
+        status: "triaged",
+        lastError: split.reason,
+      });
+      await parkTriage({
+        merchantId,
+        barePaymentId,
+        cloverOrderId,
+        quoteRef,
+        reason: split.reason,
+        detail: split.detail,
+        snapshot: {
+          paymentLeg,
+          amountCents: paymentAmount,
+          tipCents: hydrated.payment.tipAmount ?? null,
+          taxCents: hydrated.payment.taxAmount ?? null,
+        },
+      });
+    });
+    return {
+      success: true as const,
+      dryRun: true as const,
+      mode,
+      skipped: true as const,
+      reason: split.reason,
+      triage: true as const,
+      paymentLeg,
+      docType: "JournalEntry" as const,
+    };
+  }
+
+  const docNumber = cloverPaymentDocNumber(barePaymentId);
+  const journalBody = buildCloverDepositJournalEntry({
+    txnDate: decision.txnDate,
+    docNumber,
+    privateNote: appendCcLineagePrivateNote(`${decision.body.PrivateNote} | Leg ${paymentLeg}`, {
+      paymentId: barePaymentId,
+      source: "clover",
+      attr: `quote:${decision.quoteRef}`,
+    }),
+    description: `Customer deposit ${decision.quoteRef}`,
+    qboCustomerId: decisionCustomerId,
+    split,
+    taxMode: cloverAccounts.taxMode,
+    accounts: cloverAccounts.accounts,
+  });
   const qboPayload = {
     docType: "JournalEntry" as const,
     paymentLeg,
     requestId,
+    docNumber,
     endpoint: decision.endpoint,
     body: journalBody,
     amountCents: decision.amountCents,
+    tipCents: split.tipCents,
+    taxCents: split.taxCents,
+    clearingCents: split.clearingCents,
+    taxMode: cloverAccounts.taxMode,
     quoteRef: decision.quoteRef,
   };
 
@@ -599,8 +678,11 @@ export async function runCloverPaymentSync({
   }
 
   const posted = await step.run("push-customer-deposit-je", async () => {
-    return await postQboCustomerDepositJournalEntry(journalBody as Record<string, unknown>, {
+    return await postIdempotentQboJournalOrDeposit({
+      docNumbers: [docNumber],
       requestId,
+      body: journalBody as unknown as Record<string, unknown>,
+      lane: "clover",
     });
   });
 
@@ -664,4 +746,315 @@ export const syncCloverPayment = inngest.createFunction(
     triggers: [{ event: "clover/payment.created" }],
   },
   async ({ event, step }) => runCloverPaymentSync({ event, step: step as never }),
+);
+
+// ---------------------------------------------------------------------------
+// PR #13.1 refunds (`R:` CREATE / UPDATE) and voids (`P:` UPDATE with result VOIDED)
+// ---------------------------------------------------------------------------
+
+export type CloverRefundRecord = {
+  id: string;
+  amount: number;
+  taxAmount?: number;
+  tipAmount?: number;
+  createdTime?: number;
+  payment?: { id?: string };
+};
+
+export type CloverReversalDeps = {
+  fetchRefund: (merchantId: string, refundId: string) => Promise<CloverRefundRecord>;
+  fetchPayment: (merchantId: string, paymentId: string) => Promise<CloverPaymentHydration>;
+};
+
+async function fetchCloverRefund(merchantId: string, refundId: string): Promise<CloverRefundRecord> {
+  const token = resolveCloverBearerToken();
+  if (!token) throw new CloverClientError("Missing CLOVER_MERCHANT_TOKEN / CLOVER_API_TOKEN", 0);
+  const res = await fetch(
+    `${resolveCloverApiBase()}/v3/merchants/${encodeURIComponent(merchantId)}/refunds/${encodeURIComponent(refundId)}?expand=payment`,
+    { headers: cloverApiHeaders(token) },
+  );
+  if (!res.ok) {
+    const snippet = (await res.text().catch(() => "")).trim().slice(0, 400) || null;
+    throw new CloverClientError(
+      `Clover Refund Fetch failed: HTTP ${res.status}${snippet ? ` — ${snippet}` : ""}`,
+      res.status,
+      snippet,
+    );
+  }
+  return (await res.json()) as CloverRefundRecord;
+}
+
+export const defaultCloverReversalDeps: CloverReversalDeps = {
+  fetchRefund: fetchCloverRefund,
+  fetchPayment: fetchCloverPaymentHydration,
+};
+
+type OriginalReceipt = {
+  status: string;
+  quote_ref: string | null;
+  qbo_customer_id: string | null;
+  clover_order_id: string | null;
+  customer_email: string | null;
+};
+
+async function readOriginalReceipt(merchantId: string, barePaymentId: string): Promise<OriginalReceipt | null> {
+  const [row] = await getDb()
+    .select({
+      status: pos_receipts.status,
+      quote_ref: pos_receipts.quote_ref,
+      qbo_customer_id: pos_receipts.qbo_customer_id,
+      clover_order_id: pos_receipts.clover_order_id,
+      customer_email: pos_receipts.customer_email,
+    })
+    .from(pos_receipts)
+    .where(and(eq(pos_receipts.merchant_id, merchantId), eq(pos_receipts.clover_payment_id, barePaymentId)))
+    .limit(1);
+  return row ?? null;
+}
+
+/**
+ * Reverses a posted Clover capital event: DR Customer Deposits (+ Sales Tax / Tips Payable)
+ * | CR Clover Clearing, under `CLV-RFD-<refundOrVoidId>`. Persists the reversal as its own
+ * `pos_receipts` row (`RFD_<id>` / `VOID_<paymentId>`), no DDL.
+ *  - original never posted (ignored / triaged / log mode): nothing to reverse -> ignored.
+ *  - original missing or still pending: THROW so Inngest retries (ledger failures retry).
+ */
+async function reverseCloverCapitalEvent(input: {
+  kind: "refund" | "void";
+  merchantId: string;
+  originalPaymentId: string;
+  /** Clover refund id (refund) or the payment id (void). */
+  sourceId: string;
+  amountCents: number;
+  tipCents: number;
+  taxCents: number;
+  createdAtMs: number;
+  step: { run: <T>(id: string, fn: () => Promise<T>) => Promise<T> };
+}) {
+  const { kind, merchantId, originalPaymentId, step } = input;
+  const allowed = canPostToQbo("clover");
+  const mode = allowed ? ("live" as const) : ("log" as const);
+  const reversalKey = `${kind === "refund" ? "RFD" : "VOID"}_${input.sourceId}`;
+  const requestId = qboRequestId(`${merchantId}:${reversalKey}`, "clover_reversal_je");
+  const docNumber = cloverRefundDocNumber(input.sourceId);
+
+  if (isSolanaBeachExcluded({ cloverMerchantId: merchantId })) {
+    return { success: true as const, dryRun: !allowed, mode, kind, skipped: true as const, reason: solanaBeachSkipped().reason };
+  }
+
+  const original = await step.run(`read-original-receipt-${kind}`, () => readOriginalReceipt(merchantId, originalPaymentId));
+  if (!original || original.status === "pending") {
+    throw new Error(
+      `Clover ${kind} ${input.sourceId}: original payment ${originalPaymentId} is ${original ? "still pending" : "not recorded yet"}; retrying before reversing.`,
+    );
+  }
+  if (original.status !== "posted" || !original.quote_ref || !original.qbo_customer_id) {
+    await step.run(`record-${kind}-not-posted`, () =>
+      recordIgnoredReceipt({
+        merchantId,
+        barePaymentId: reversalKey,
+        cloverOrderId: original.clover_order_id,
+        quoteRef: original.quote_ref,
+        customerEmail: original.customer_email,
+        amountCents: input.amountCents,
+        qboRequestId: requestId,
+        reason: `original_${original.status}`,
+      }),
+    );
+    return { success: true as const, dryRun: true as const, mode, kind, skipped: true as const, reason: `original_${original.status}` };
+  }
+
+  const accounts = resolveCloverLedgerAccounts(process.env, { live: allowed });
+  const split = accounts.ok
+    ? splitCloverAmounts({
+        amountCents: input.amountCents,
+        tipCents: input.tipCents,
+        taxCents: input.taxCents,
+        taxMode: accounts.taxMode,
+        accounts: accounts.accounts,
+      })
+    : ({ ok: false, reason: "accounts_unconfigured", detail: accounts.detail } as const);
+  if (!accounts.ok || !split.ok) {
+    const reason = split.ok ? "accounts_unconfigured" : split.reason;
+    const detail = split.ok ? (accounts.ok ? null : accounts.detail) : split.detail;
+    await step.run(`record-${kind}-triaged`, async () => {
+      await recordPendingOrTriagedReceipt({
+        merchantId,
+        barePaymentId: reversalKey,
+        cloverOrderId: original.clover_order_id,
+        quoteRef: original.quote_ref,
+        customerEmail: original.customer_email,
+        qboCustomerId: original.qbo_customer_id,
+        amountCents: input.amountCents,
+        txnDate: null,
+        qboRequestId: requestId,
+        status: "triaged",
+        lastError: reason,
+      });
+      await parkTriage({
+        merchantId,
+        barePaymentId: reversalKey,
+        cloverOrderId: original.clover_order_id,
+        quoteRef: original.quote_ref,
+        reason,
+        detail,
+        snapshot: { kind, originalPaymentId, amountCents: input.amountCents, tipCents: input.tipCents, taxCents: input.taxCents },
+      });
+    });
+    return { success: true as const, dryRun: true as const, mode, kind, skipped: true as const, triage: true as const, reason };
+  }
+
+  const txnDate = accountingDate(input.createdAtMs);
+  const body = buildCloverReversalJournalEntry({
+    txnDate,
+    docNumber,
+    privateNote: appendCcLineagePrivateNote(
+      `Clover ${kind} | Quote ${original.quote_ref} | Clover payment ${originalPaymentId} | ${kind === "refund" ? `Refund ${input.sourceId}` : "Voided"} | Merchant ${merchantId}`,
+      { paymentId: originalPaymentId, source: `clover_${kind}`, attr: `quote:${original.quote_ref}` },
+    ),
+    description: `Reverse customer deposit ${original.quote_ref}`,
+    qboCustomerId: original.qbo_customer_id,
+    split,
+    taxMode: accounts.taxMode,
+    accounts: accounts.accounts,
+  });
+  const qboPayload = { docType: "JournalEntry" as const, kind, requestId, docNumber, body, clearingCents: split.clearingCents };
+
+  if (!allowed) {
+    console.log(
+      JSON.stringify({ tag: "ledger-containment", fn: `clover-${kind}-sync`, mode, dryRun: true, docNumber, originalPaymentId }),
+    );
+    return { success: true as const, dryRun: true as const, mode, kind, qboPayload };
+  }
+
+  const posted = await step.run(`push-clover-${kind}-je`, () =>
+    postIdempotentQboJournalOrDeposit({
+      docNumbers: [docNumber],
+      requestId,
+      body: body as unknown as Record<string, unknown>,
+      lane: "clover",
+    }),
+  );
+
+  await step.run(`record-${kind}-posted`, async () => {
+    const now = new Date();
+    await getDb()
+      .insert(pos_receipts)
+      .values({
+        merchant_id: merchantId,
+        clover_payment_id: reversalKey,
+        clover_order_id: original.clover_order_id,
+        quote_ref: original.quote_ref,
+        customer_email: original.customer_email,
+        qbo_customer_id: original.qbo_customer_id,
+        status: "posted",
+        amount_cents: split.clearingCents,
+        currency: "USD",
+        paid_at: new Date(input.createdAtMs),
+        txn_date: txnDate,
+        qbo_doc_type: "JournalEntry",
+        qbo_request_id: requestId,
+        qbo_journal_entry_id: posted.journalEntryId,
+        posted_at: now,
+        last_error: null,
+        updated_at: now,
+      })
+      .onConflictDoUpdate({
+        target: [pos_receipts.merchant_id, pos_receipts.clover_payment_id],
+        set: { status: "posted", qbo_journal_entry_id: posted.journalEntryId, posted_at: now, last_error: null, updated_at: now },
+      });
+  });
+
+  return { success: true as const, dryRun: false as const, mode, kind, qboResult: posted, qboPayload };
+}
+
+function cloverEpochMs(raw: number | undefined): number {
+  if (typeof raw === "number" && Number.isFinite(raw) && raw > 0) {
+    return raw < 1_000_000_000_000 ? raw * 1000 : raw;
+  }
+  return Date.now();
+}
+
+function intOrZero(raw: unknown): number {
+  return typeof raw === "number" && Number.isSafeInteger(raw) && raw > 0 ? raw : 0;
+}
+
+/** `clover/refund.created`: reverse the refunded amount (+ tip / tax) under CLV-RFD-<refundId>. */
+export async function runCloverRefundSync({
+  event,
+  step,
+  deps = defaultCloverReversalDeps,
+}: {
+  event: { data: unknown };
+  step: { run: <T>(id: string, fn: () => Promise<T>) => Promise<T> };
+  deps?: CloverReversalDeps;
+}) {
+  const { merchantId, refundId } = event.data as { merchantId: string; refundId: string };
+  const bareRefundId = String(refundId ?? "").replace(/^R:/, "").trim();
+  const refund = await step.run("fetch-clover-refund", () => deps.fetchRefund(merchantId, bareRefundId));
+  const originalPaymentId = stripCloverPaymentPrefix(String(refund.payment?.id ?? "").trim());
+  if (!originalPaymentId) {
+    throw new CloverClientError(`Clover refund ${bareRefundId} has no linked payment`, 404);
+  }
+  return reverseCloverCapitalEvent({
+    kind: "refund",
+    merchantId,
+    originalPaymentId,
+    sourceId: bareRefundId,
+    amountCents: intOrZero(refund.amount),
+    tipCents: intOrZero(refund.tipAmount),
+    taxCents: intOrZero(refund.taxAmount),
+    createdAtMs: cloverEpochMs(refund.createdTime),
+    step,
+  });
+}
+
+/** `clover/payment.updated`: only a `VOIDED` payment is reversed (CLV-RFD-<paymentId>). */
+export async function runCloverPaymentVoidSync({
+  event,
+  step,
+  deps = defaultCloverReversalDeps,
+}: {
+  event: { data: unknown };
+  step: { run: <T>(id: string, fn: () => Promise<T>) => Promise<T> };
+  deps?: CloverReversalDeps;
+}) {
+  const { merchantId, paymentId } = event.data as { merchantId: string; paymentId: string };
+  const barePaymentId = stripCloverPaymentPrefix(String(paymentId ?? "").trim());
+  const hydrated = await step.run("fetch-clover-payment-for-void", () => deps.fetchPayment(merchantId, barePaymentId));
+  if (String(hydrated.payment.result ?? "").toUpperCase() !== "VOIDED") {
+    return { success: true as const, skipped: true as const, reason: "not_voided" as const, kind: "void" as const };
+  }
+  return reverseCloverCapitalEvent({
+    kind: "void",
+    merchantId,
+    originalPaymentId: barePaymentId,
+    sourceId: barePaymentId,
+    amountCents: intOrZero(hydrated.payment.amount),
+    tipCents: intOrZero(hydrated.payment.tipAmount),
+    taxCents: intOrZero(hydrated.payment.taxAmount),
+    createdAtMs: Date.now(),
+    step,
+  });
+}
+
+export const syncCloverRefund = inngest.createFunction(
+  {
+    id: "clover-refund-sync",
+    idempotency: "event.data.refundId",
+    triggers: [{ event: "clover/refund.created" }],
+    concurrency: [{ limit: 1, key: "event.data.merchantId" }],
+    retries: 5,
+  },
+  async ({ event, step }) => runCloverRefundSync({ event, step: step as never }),
+);
+
+export const syncCloverPaymentVoid = inngest.createFunction(
+  {
+    id: "clover-payment-void-sync",
+    triggers: [{ event: "clover/payment.updated" }],
+    concurrency: [{ limit: 1, key: "event.data.merchantId" }],
+    retries: 5,
+  },
+  async ({ event, step }) => runCloverPaymentVoidSync({ event, step: step as never }),
 );
