@@ -1095,6 +1095,112 @@ export const WOO_WAF_USER_AGENT =
 export const WOO_WAF_403_GUIDANCE =
   "PrimeView WAF blocked inbound Vercel IP (HTTP 403) — whitelist Hub or run WP Admin → WooCommerce → CC Patio Hub Sync → Pull & Sync (outbound from WordPress bypasses inbound WAF)";
 
+/** Default per-URL timeout for gallery/featured image reachability probes. */
+export const WOO_IMAGE_PREFLIGHT_TIMEOUT_MS = 3000;
+
+export type WooImagePreflightResult = {
+  okUrls: string[];
+  warnings: string[];
+  strippedUrls: string[];
+};
+
+/**
+ * HEAD (with Range GET fallback) probe for a remote image URL.
+ * Returns true when the URL looks reachable (2xx/3xx). 4xx → unreachable.
+ * Network/timeouts are treated as soft-pass so transient CDN blips never wipe a gallery.
+ */
+export async function probeRemoteImageUrl(
+  url: string,
+  options?: { timeoutMs?: number; fetchImpl?: typeof fetch },
+): Promise<{ ok: boolean; status: number | null; via: "head" | "get" | "error"; detail?: string }> {
+  const timeoutMs = options?.timeoutMs ?? WOO_IMAGE_PREFLIGHT_TIMEOUT_MS;
+  const fetchImpl = options?.fetchImpl ?? fetch;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const headRes = await fetchImpl(url, {
+      method: "HEAD",
+      redirect: "follow",
+      signal: controller.signal,
+      headers: { "User-Agent": WOO_WAF_USER_AGENT },
+    });
+    if (headRes.status >= 200 && headRes.status < 400) {
+      return { ok: true, status: headRes.status, via: "head" };
+    }
+    // Some CDNs reject HEAD — fall through to Range GET.
+    if (headRes.status === 405 || headRes.status === 501 || headRes.status === 403) {
+      // continue to GET below
+    } else if (headRes.status >= 400 && headRes.status < 500) {
+      return { ok: false, status: headRes.status, via: "head", detail: `HEAD ${headRes.status}` };
+    } else if (headRes.status >= 500) {
+      // Soft-pass server errors — do not strip on 5xx alone.
+      return { ok: true, status: headRes.status, via: "head", detail: `soft-pass HEAD ${headRes.status}` };
+    }
+  } catch (err) {
+    // Fall through to GET on HEAD abort/network failure.
+    void err;
+  } finally {
+    clearTimeout(timer);
+  }
+
+  const controller2 = new AbortController();
+  const timer2 = setTimeout(() => controller2.abort(), timeoutMs);
+  try {
+    const getRes = await fetchImpl(url, {
+      method: "GET",
+      redirect: "follow",
+      signal: controller2.signal,
+      headers: {
+        "User-Agent": WOO_WAF_USER_AGENT,
+        Range: "bytes=0-0",
+      },
+    });
+    if (getRes.status >= 200 && getRes.status < 400) {
+      return { ok: true, status: getRes.status, via: "get" };
+    }
+    if (getRes.status >= 400 && getRes.status < 500) {
+      return { ok: false, status: getRes.status, via: "get", detail: `GET ${getRes.status}` };
+    }
+    return { ok: true, status: getRes.status, via: "get", detail: `soft-pass GET ${getRes.status}` };
+  } catch (err) {
+    const detail = err instanceof Error ? err.message : String(err);
+    // Soft-pass timeouts/network so a flaky CDN never blanks a gallery mid-sync.
+    return { ok: true, status: null, via: "error", detail: `soft-pass ${detail}` };
+  } finally {
+    clearTimeout(timer2);
+  }
+}
+
+/**
+ * Strip dead (4xx) gallery/featured image URLs before Woo REST PUT/POST.
+ * Non-fatal: unreachable URLs become warnings; sync continues with remaining images.
+ */
+export async function preflightWooImageUrls(
+  urls: Array<string | null | undefined>,
+  options?: { timeoutMs?: number; fetchImpl?: typeof fetch },
+): Promise<WooImagePreflightResult> {
+  const okUrls: string[] = [];
+  const warnings: string[] = [];
+  const strippedUrls: string[] = [];
+  const seen = new Set<string>();
+  for (const raw of urls) {
+    const clean = nonEmptyUrl(raw);
+    if (!clean || seen.has(clean)) continue;
+    seen.add(clean);
+    if (/\.(glb|gltf|usdz)(\?|$)/i.test(clean)) continue;
+    const probe = await probeRemoteImageUrl(clean, options);
+    if (probe.ok) {
+      okUrls.push(clean);
+    } else {
+      strippedUrls.push(clean);
+      warnings.push(
+        `Skipped unreachable gallery image (${probe.detail ?? `HTTP ${probe.status}`}): ${clean}`,
+      );
+    }
+  }
+  return { okUrls, warnings, strippedUrls };
+}
+
 export function redactWooSecrets(
   text: string,
   consumerKey?: string,
@@ -1601,6 +1707,7 @@ export async function pushParentToWoo(
   productId: string | null;
   preview: Record<string, unknown>;
   clearedCollisions?: ClearedSkuCollision[];
+  imageWarnings?: string[];
 }> {
   // Hard circuit breaker: Make furniture below $250 (or <= $0) never reaches Woo.
   assertMakeFurniturePriceFloor({
@@ -1842,10 +1949,36 @@ export async function pushParentToWoo(
       parent.existingVariationIdsBySku = varMap;
     }
   }
+  // v1.8.5: pre-flight gallery/featured URLs so a single 404 cannot abort the whole product sync.
+  const imageWarnings: string[] = [];
+  if (!options?.dryRun && resolveWooConnection().configured) {
+    const candidate = [parent.heroImageUrl, ...(parent.galleryImageUrls ?? [])];
+    const hasRemoteSrc = candidate.some((u) => Boolean(nonEmptyUrl(u)));
+    if (hasRemoteSrc) {
+      const preflight = await preflightWooImageUrls(candidate);
+      imageWarnings.push(...preflight.warnings);
+      if (preflight.strippedUrls.length > 0) {
+        const okSet = new Set(preflight.okUrls);
+        const hero = nonEmptyUrl(parent.heroImageUrl);
+        parent.heroImageUrl = hero && okSet.has(hero) ? hero : (preflight.okUrls[0] ?? null);
+        parent.galleryImageUrls = (parent.galleryImageUrls ?? []).filter((u) => {
+          const clean = nonEmptyUrl(u);
+          return Boolean(clean && okSet.has(clean));
+        });
+        if (typeof console !== "undefined" && typeof console.warn === "function") {
+          for (const w of preflight.warnings) console.warn(`[woo-catalog-sync] ${w}`);
+        }
+      }
+    }
+  }
+
   const built = buildSurgicalWooPayload(parent, units, {
     includeCopy,
     overrideCategories: options?.overrideCategories === true,
   });
+  if (imageWarnings.length > 0) {
+    (built.dryRunPreview as Record<string, unknown>).imageWarnings = imageWarnings;
+  }
 
   if (options?.dryRun || !resolveWooConnection().configured) {
     return {
@@ -1853,6 +1986,7 @@ export async function pushParentToWoo(
       productId: parent.wooProductId ?? null,
       preview: built.dryRunPreview,
       clearedCollisions,
+      imageWarnings: imageWarnings.length ? imageWarnings : undefined,
     };
   }
 
@@ -1874,6 +2008,7 @@ export async function pushParentToWoo(
       productId: String(productId),
       preview: built.dryRunPreview,
       clearedCollisions,
+      imageWarnings: imageWarnings.length ? imageWarnings : undefined,
     };
   }
 
@@ -1898,6 +2033,7 @@ export async function pushParentToWoo(
     productId: String(id),
     preview: built.dryRunPreview,
     clearedCollisions,
+    imageWarnings: imageWarnings.length ? imageWarnings : undefined,
   };
 }
 

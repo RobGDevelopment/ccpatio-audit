@@ -1,5 +1,5 @@
 /**
- * plugin v1.8.4: two-mode storefront (ecommerce vs showroom_inquiry), in-place
+ * plugin v1.8.5: two-mode storefront (ecommerce vs showroom_inquiry), in-place
  * empty-SKU binding, surgical draft pass, F04 quote resilience, F10 WAPF totals,
  * F08/F09 accordion sanitizer, F16 Dekton script parse fix, F32 terms ON,
  * F34 required swatch validation.
@@ -51,14 +51,14 @@ function extractPureScripts(source: string): Array<{ offset: number; body: strin
 }
 
 describe("v1.8.3 metadata (plugin frozen)", () => {
-  it("ships Version 1.8.4 across TS constant, PHP header, define, pull log and README", () => {
-    expect(HUB_SHIPPING_PLUGIN_VERSION).toBe("1.8.4");
-    expect(php).toContain("Version: 1.8.4");
-    expect(php).toContain("define( 'CCPATIO_HUB_SHIPPING_VERSION', '1.8.4' )");
-    expect(php).toContain("paginated v1.8.4");
+  it("ships Version 1.8.5 across TS constant, PHP header, define, pull log and README", () => {
+    expect(HUB_SHIPPING_PLUGIN_VERSION).toBe("1.8.5");
+    expect(php).toContain("Version: 1.8.5");
+    expect(php).toContain("define( 'CCPATIO_HUB_SHIPPING_VERSION', '1.8.5' )");
+    expect(php).toContain("paginated v1.8.5");
     expect(php).not.toContain("1.7.8' )");
-    expect(CCPATIO_HUB_SHIPPING_README).toContain("Stable tag: 1.8.4");
-    expect(CCPATIO_HUB_SHIPPING_README).toContain("Version 1.8.4");
+    expect(CCPATIO_HUB_SHIPPING_README).toContain("Stable tag: 1.8.5");
+    expect(CCPATIO_HUB_SHIPPING_README).toContain("Version 1.8.5");
   });
 
   it("v1.7.6 escape/pagination + v1.7.2 safeguards + v1.8.1 predicates all hold", () => {
@@ -122,13 +122,14 @@ describe("Two-mode storefront (_ccpatio_commerce_mode)", () => {
   });
 
   it("showroom_inquiry is non-purchasable with Custom Built to Order price + Request a Quote CTA", () => {
+    // v1.8.5: storefront filters register via ccpatio_hub_try_filter wrappers.
     expect(php).toContain(
-      "add_filter( 'woocommerce_is_purchasable', 'ccpatio_hub_showroom_is_purchasable', 100, 2 )",
+      "ccpatio_hub_try_filter( 'ccpatio_hub_showroom_is_purchasable'",
     );
-    expect(php).toContain(
-      "add_filter( 'woocommerce_variation_is_purchasable', 'ccpatio_hub_showroom_is_purchasable', 100, 2 )",
-    );
-    expect(php).toContain("add_filter( 'woocommerce_get_price_html', 'ccpatio_hub_showroom_price_html', 100, 2 )");
+    expect(php).toContain("ccpatio_hub_try_filter( 'ccpatio_hub_showroom_price_html'");
+    expect(php).toContain("add_filter( 'woocommerce_is_purchasable'");
+    expect(php).toContain("add_filter( 'woocommerce_variation_is_purchasable'");
+    expect(php).toContain("add_filter( 'woocommerce_get_price_html'");
     expect(phpFunction("ccpatio_hub_showroom_price_html")).toContain("Custom Built to Order");
     expect(phpFunction("ccpatio_hub_product_commerce_mode")).toContain("get_parent_id()");
     const url = phpFunction("ccpatio_hub_showroom_cta_url");

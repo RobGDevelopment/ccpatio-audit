@@ -45,21 +45,21 @@ function extractPhpFromZip(zip: Buffer): string {
 }
 
 describe("Phase A5 — plugin-zip-regen-and-staging-pull-gate", () => {
-  it("bumps identifiable plugin metadata to v1.8.1 / simple-swatches-apf-yield", () => {
-    expect(HUB_SHIPPING_PLUGIN_VERSION).toBe("1.8.4");
-    expect(HUB_SHIPPING_PLUGIN_BUILD).toBe("simple-swatches-apf-yield");
-    expect(CCPATIO_HUB_SHIPPING_PHP).toContain("Version: 1.8.4");
+  it("bumps identifiable plugin metadata to v1.8.5 / zero-trust-simple-atc", () => {
+    expect(HUB_SHIPPING_PLUGIN_VERSION).toBe("1.8.5");
+    expect(HUB_SHIPPING_PLUGIN_BUILD).toBe("zero-trust-simple-atc");
+    expect(CCPATIO_HUB_SHIPPING_PHP).toContain("Version: 1.8.5");
     expect(CCPATIO_HUB_SHIPPING_PHP).toContain(
-      "CC Patio Build: simple-swatches-apf-yield",
+      "CC Patio Build: zero-trust-simple-atc",
     );
     expect(CCPATIO_HUB_SHIPPING_PHP).toContain(
-      "define( 'CCPATIO_HUB_SHIPPING_VERSION', '1.8.4' )",
+      "define( 'CCPATIO_HUB_SHIPPING_VERSION', '1.8.5' )",
     );
     expect(CCPATIO_HUB_SHIPPING_PHP).toContain(
-      "define( 'CCPATIO_HUB_SHIPPING_BUILD', 'simple-swatches-apf-yield' )",
+      "define( 'CCPATIO_HUB_SHIPPING_BUILD', 'zero-trust-simple-atc' )",
     );
-    expect(CCPATIO_HUB_SHIPPING_README).toContain("Stable tag: 1.8.4");
-    expect(CCPATIO_HUB_SHIPPING_README).toContain("simple-swatches-apf-yield");
+    expect(CCPATIO_HUB_SHIPPING_README).toContain("Stable tag: 1.8.5");
+    expect(CCPATIO_HUB_SHIPPING_README).toContain("zero-trust-simple-atc");
     expect(CCPATIO_HUB_SHIPPING_README).toContain(
       "ccpatiodev2.primeview.com",
     );
@@ -75,8 +75,8 @@ describe("Phase A5 — plugin-zip-regen-and-staging-pull-gate", () => {
     expect(hubShippingZipContainsPhp(zip)).toBe(true);
 
     const php = extractPhpFromZip(zip);
-    expect(php).toContain("Version: 1.8.4");
-    expect(php).toContain("simple-swatches-apf-yield");
+    expect(php).toContain("Version: 1.8.5");
+    expect(php).toContain("zero-trust-simple-atc");
     expect(php).toContain("https://hub.ccpatio.com");
     expect(php).toContain("staging-secret");
     expect(hubShippingPhpHasTrackABuyerOptionsContracts(php)).toBe(true);
