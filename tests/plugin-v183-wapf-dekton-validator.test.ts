@@ -50,7 +50,11 @@ function parsePhpAssocMap(phpBlock: string, varName: string): Record<string, str
 /** Extract the PHP regex pattern from ccpatio_hub_is_wapf_dekton_field_label. */
 function extractDektonLabelRegex(php: string): RegExp {
   const fn = slicePhpFn(php, "ccpatio_hub_is_wapf_dekton_field_label");
-  const m = fn.match(/preg_match\(\s*'\/(.+?)\/([a-z]*)'/);
+  // v1.8.5: function has an early sidearm preg_match — take the final stone/tabletop matcher.
+  const matches = [...fn.matchAll(/preg_match\(\s*'\/(.+?)\/([a-z]*)'/g)];
+  const m =
+    matches.find((x) => /stone|tabletop|ceramic/i.test(x[1] ?? "")) ??
+    matches[matches.length - 1];
   if (!m) throw new Error("Dekton label regex not found in PHP");
   return new RegExp(m[1]!, m[2]!);
 }
@@ -278,20 +282,20 @@ const PRODUCT_28110_WAPF: WapfGroup = {
   ],
 };
 
-describe("plugin v1.8.4 — APF $_POST['wapf'] Dekton validator & choice-label resolver", () => {
-  it("bumps version to 1.8.4 across TS constant, PHP header/define, pull log, README, and valid PKZIP", () => {
-    expect(HUB_SHIPPING_PLUGIN_VERSION).toBe("1.8.4");
-    expect(HUB_SHIPPING_PLUGIN_BUILD).toBe("simple-swatches-apf-yield");
-    expect(CCPATIO_HUB_SHIPPING_PHP).toContain("Version: 1.8.4");
-    expect(CCPATIO_HUB_SHIPPING_PHP).toContain("define( 'CCPATIO_HUB_SHIPPING_VERSION', '1.8.4' );");
+describe("plugin v1.8.5 — APF $_POST['wapf'] Dekton validator & choice-label resolver", () => {
+  it("bumps version to 1.8.5 across TS constant, PHP header/define, pull log, README, and valid PKZIP", () => {
+    expect(HUB_SHIPPING_PLUGIN_VERSION).toBe("1.8.5");
+    expect(HUB_SHIPPING_PLUGIN_BUILD).toBe("zero-trust-simple-atc");
+    expect(CCPATIO_HUB_SHIPPING_PHP).toContain("Version: 1.8.5");
+    expect(CCPATIO_HUB_SHIPPING_PHP).toContain("define( 'CCPATIO_HUB_SHIPPING_VERSION', '1.8.5' );");
     expect(CCPATIO_HUB_SHIPPING_PHP).toContain(
       `CC Patio Build: ${HUB_SHIPPING_PLUGIN_BUILD}`,
     );
     expect(CCPATIO_HUB_SHIPPING_PHP).toContain(
       `define( 'CCPATIO_HUB_SHIPPING_BUILD', '${HUB_SHIPPING_PLUGIN_BUILD}' );`,
     );
-    expect(CCPATIO_HUB_SHIPPING_PHP).toContain("paginated v1.8.4");
-    expect(CCPATIO_HUB_SHIPPING_README).toContain("Stable tag: 1.8.4");
+    expect(CCPATIO_HUB_SHIPPING_PHP).toContain("paginated v1.8.5");
+    expect(CCPATIO_HUB_SHIPPING_README).toContain("Stable tag: 1.8.5");
     expect(CCPATIO_HUB_SHIPPING_README).toContain("v1.8.3 (WAPF Dekton validator");
 
     expect(hubShippingPhpHasConditionalDektonGuard()).toBe(true);
@@ -323,7 +327,7 @@ describe("plugin v1.8.4 — APF $_POST['wapf'] Dekton validator & choice-label r
     );
     expect(inflated.length).toBe(uncompSize);
     expect(crc32(inflated)).toBe(storedCrc);
-    expect(inflated.toString("utf8")).toContain("Version: 1.8.4");
+    expect(inflated.toString("utf8")).toContain("Version: 1.8.5");
     expect(inflated.toString("utf8")).toContain("ccpatio_hub_resolve_posted_wapf_dekton_choice");
   });
 

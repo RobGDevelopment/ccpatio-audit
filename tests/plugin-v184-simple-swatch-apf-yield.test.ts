@@ -41,18 +41,18 @@ function slicePhpFn(php: string, name: string): string {
   return php.slice(start);
 }
 
-describe("plugin v1.8.4 — simple + variable APF swatch unhide / yield", () => {
-  it("bumps version to 1.8.4 across TS constant, PHP header/define, pull log, README, and valid PKZIP", () => {
-    expect(HUB_SHIPPING_PLUGIN_VERSION).toBe("1.8.4");
-    expect(HUB_SHIPPING_PLUGIN_BUILD).toBe("simple-swatches-apf-yield");
-    expect(CCPATIO_HUB_SHIPPING_PHP).toContain("Version: 1.8.4");
+describe("plugin v1.8.5 — simple + variable APF swatch unhide / yield", () => {
+  it("bumps version to 1.8.5 across TS constant, PHP header/define, pull log, README, and valid PKZIP", () => {
+    expect(HUB_SHIPPING_PLUGIN_VERSION).toBe("1.8.5");
+    expect(HUB_SHIPPING_PLUGIN_BUILD).toBe("zero-trust-simple-atc");
+    expect(CCPATIO_HUB_SHIPPING_PHP).toContain("Version: 1.8.5");
     expect(CCPATIO_HUB_SHIPPING_PHP).toContain(
-      "define( 'CCPATIO_HUB_SHIPPING_VERSION', '1.8.4' );",
+      "define( 'CCPATIO_HUB_SHIPPING_VERSION', '1.8.5' );",
     );
-    expect(CCPATIO_HUB_SHIPPING_PHP).toContain("simple-swatches-apf-yield");
-    expect(CCPATIO_HUB_SHIPPING_PHP).toContain("paginated v1.8.4");
-    expect(CCPATIO_HUB_SHIPPING_README).toContain("Stable tag: 1.8.4");
-    expect(CCPATIO_HUB_SHIPPING_README).toContain("v1.8.4 (simple + variable APF swatch unhide)");
+    expect(CCPATIO_HUB_SHIPPING_PHP).toContain("zero-trust-simple-atc");
+    expect(CCPATIO_HUB_SHIPPING_PHP).toContain("paginated v1.8.5");
+    expect(CCPATIO_HUB_SHIPPING_README).toContain("Stable tag: 1.8.5");
+    expect(CCPATIO_HUB_SHIPPING_README).toContain("v1.8.5 (zero-trust simple ATC)");
 
     const zip = buildCcpatioHubShippingZip({
       hubUrl: "https://hub.ccpatio.com",
@@ -74,7 +74,7 @@ describe("plugin v1.8.4 — simple + variable APF swatch unhide / yield", () => 
     );
     expect(inflated.length).toBe(uncompSize);
     expect(crc32(inflated)).toBe(storedCrc);
-    expect(inflated.toString("utf8")).toContain("Version: 1.8.4");
+    expect(inflated.toString("utf8")).toContain("Version: 1.8.5");
     expect(inflated.toString("utf8")).toContain("isProtectedApf");
     expect(hubShippingPhpHasV184SimpleSwatchApfYield()).toBe(true);
     expect(hubShippingPhpHasV183WapfDektonResolver()).toBe(true);
@@ -107,7 +107,9 @@ describe("plugin v1.8.4 — simple + variable APF swatch unhide / yield", () => 
     const removeIdx = fn.indexOf("remove_all_actions( 'woocommerce_before_add_to_cart_button', 10 )");
     expect(guardIdx).toBeGreaterThan(0);
     expect(removeIdx).toBeGreaterThan(guardIdx);
-    expect(fn).toMatch(/if\s*\(\s*!\s*\$has_wapf_finishes\s*\)[\s\S]*remove_all_actions/);
+    expect(fn).toMatch(
+      /if\s*\(\s*!\s*\$is_simple\s*&&\s*!\s*\$has_wapf_finishes\s*\)[\s\S]*remove_all_actions/,
+    );
   });
 
   it("Hub Fabric yield covers local _wapf_fieldgroup, any local fieldgroup, and global wapf_product rules", () => {
