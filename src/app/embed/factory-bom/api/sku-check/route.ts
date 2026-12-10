@@ -4,6 +4,7 @@ export const runtime = "nodejs";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { eq, like } from "drizzle-orm";
+import { isAuthorizedPortalOperatorSession } from "@/lib/internal-route-guard";
 import { getPimSession } from "@/lib/pim-audit";
 import { getDb } from "@/server/db/client";
 import { sku_mappings } from "@/server/db/schema";
@@ -40,6 +41,12 @@ export async function GET(request: Request) {
     return NextResponse.json(
       { ok: false, code: "NOT_SIGNED_IN" },
       { status: 401, headers: { "Cache-Control": "no-store" } }
+    );
+  }
+  if (!isAuthorizedPortalOperatorSession(session)) {
+    return NextResponse.json(
+      { ok: false, code: "FORBIDDEN_PARTNER" },
+      { status: 403, headers: { "Cache-Control": "no-store" } }
     );
   }
 

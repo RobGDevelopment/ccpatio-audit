@@ -1,6 +1,9 @@
 import { cookies, headers } from "next/headers";
 import { EmbedSessionProvider } from "@/components/embed/EmbedSessionProvider";
-import { getGhlEmbedSecret, signEmbedSessionToken } from "@/lib/embed-auth";
+import {
+  getEmbedSessionSigningSecret,
+  signEmbedSessionToken,
+} from "@/lib/embed-auth";
 import { isLocalhostHost } from "@/lib/internal-route-guard";
 import { getPimSession } from "@/lib/pim-audit";
 import { authenticatePrimeviewHandoffToken } from "@/lib/primeview-handoff-auth";
@@ -10,6 +13,7 @@ import {
 } from "@/server/ecommerce/executive-stack-health";
 import {
   isEmailAllowedByPartnerPolicy,
+  isReservedInternalEmailForPartnerHandoff,
   loadPartnerPortalPolicy,
   PARTNER_CHECKIN_COOKIE,
   verifyPartnerCheckInCookie,
@@ -78,9 +82,17 @@ export default async function PrimeviewHandoffPartnerPage({
   const existingSession = await getPimSession();
 
   let verifiedIdentity: { email: string; name: string } | null = null;
-  if (checkinCookie && isEmailAllowedByPartnerPolicy(checkinCookie.email, policy)) {
+  if (
+    checkinCookie &&
+    isEmailAllowedByPartnerPolicy(checkinCookie.email, policy) &&
+    !isReservedInternalEmailForPartnerHandoff(checkinCookie.email)
+  ) {
     verifiedIdentity = { email: checkinCookie.email, name: checkinCookie.name };
-  } else if (existingSession?.email) {
+  } else if (
+    existingSession?.email &&
+    isEmailAllowedByPartnerPolicy(existingSession.email, policy) &&
+    !isReservedInternalEmailForPartnerHandoff(existingSession.email)
+  ) {
     verifiedIdentity = {
       email: existingSession.email,
       name: existingSession.name || existingSession.email,
@@ -89,10 +101,10 @@ export default async function PrimeviewHandoffPartnerPage({
     const forceCheckin =
       (Array.isArray(params.checkin) ? params.checkin[0] : params.checkin) === "1";
     const reqHost = hdrs.get("x-forwarded-host") ?? hdrs.get("host");
+    // Only the explicit Playwright flag — never trust x-forwarded-host alone on Vercel.
     const isTestOrLocal =
       process.env.PLAYWRIGHT_TEST === "1" ||
-      process.env.NODE_ENV === "test" ||
-      isLocalhostHost(reqHost);
+      (process.env.NODE_ENV === "test" && isLocalhostHost(reqHost));
     if (!forceCheckin && isTestOrLocal) {
       verifiedIdentity = {
         email: "playwright@primeview.com",
@@ -110,7 +122,19 @@ export default async function PrimeviewHandoffPartnerPage({
     );
   }
 
-  const secret = getGhlEmbedSecret();
+  if (isReservedInternalEmailForPartnerHandoff(verifiedIdentity.email)) {
+    return (
+      <ExecutiveAuthGate
+        tone="light"
+        badge="CC Patio × PrimeView"
+        title="403 Forbidden"
+        message="Internal / SuperAdmin emails cannot be minted as partner handoff sessions. Use your authenticated Hub login on approved catalog routes."
+        setupUrl="/partner/primeview-handoff"
+      />
+    );
+  }
+
+  const secret = getEmbedSessionSigningSecret();
   const partnerEmbedToken = secret
     ? await signEmbedSessionToken(secret, undefined, {
         email: verifiedIdentity.email,

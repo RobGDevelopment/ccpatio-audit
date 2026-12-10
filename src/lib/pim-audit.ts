@@ -16,6 +16,7 @@ import {
   type EmbedSessionClaims,
   embedCookieIsValid,
   embedKeyIsValid,
+  getEmbedSessionVerifySecrets,
   getGhlEmbedSecret,
   verifyEmbedSessionToken,
 } from "@/lib/embed-auth";
@@ -97,34 +98,6 @@ export async function getPimSession(
     // outside a request scope: fall through to Supabase Auth
   }
 
-  try {
-    const supabase = await createClient();
-    const { data: { user } } = await supabase.auth.getUser();
-    if (user && user.email) {
-      // Native Hub sessions must carry DB role (SuperAdmin/IT_Admin/…) so
-      // merchandising + live-push gates see the same authority as GHL embeds.
-      let role: string | null = null;
-      try {
-        const db = getDb();
-        const [row] = await db
-          .select({ role: user_roles.role })
-          .from(user_roles)
-          .where(eq(user_roles.id, user.id))
-          .limit(1);
-        role = row?.role ?? null;
-      } catch {
-        // Soft-fail: role lookup must never block an otherwise valid auth session.
-      }
-      if (!role) {
-        const metaRole = (user.app_metadata as { role?: unknown } | undefined)?.role;
-        role = typeof metaRole === "string" && metaRole.trim() ? metaRole.trim() : null;
-      }
-      return { email: user.email, name: user.email, ghl_role: role };
-    }
-  } catch {
-    // no/invalid Supabase session: the embed principal may still apply
-  }
-
   const gatePartner = async (s: PimSession): Promise<PimSession | null> => {
     if (!isPartnerSession(s)) return s;
     const policy = await loadPartnerPortalPolicy();
@@ -132,11 +105,53 @@ export async function getPimSession(
   };
 
   try {
-    const secret = getGhlEmbedSecret();
+    const supabase = await createClient();
+    const { data: { user } } = await supabase.auth.getUser();
+    if (user && user.email) {
+      // Require confirmed email on Supabase user sessions (P1-16).
+      if (!user.email_confirmed_at) {
+        // Unconfirmed accounts never elevate — fall through to embed paths.
+      } else {
+        // Native Hub sessions must carry DB role (SuperAdmin/IT_Admin/…) so
+        // merchandising + live-push gates see the same authority as GHL embeds.
+        let role: string | null = null;
+        try {
+          const db = getDb();
+          const [row] = await db
+            .select({ role: user_roles.role })
+            .from(user_roles)
+            .where(eq(user_roles.id, user.id))
+            .limit(1);
+          role = row?.role ?? null;
+        } catch {
+          // Soft-fail: role lookup must never block an otherwise valid auth session.
+        }
+        if (!role) {
+          const metaRole = (user.app_metadata as { role?: unknown } | undefined)?.role;
+          role = typeof metaRole === "string" && metaRole.trim() ? metaRole.trim() : null;
+        }
+        // Partner Link Access kill-switch applies to Supabase Partner sessions too.
+        return await gatePartner({
+          email: user.email,
+          name: user.email,
+          ghl_role: role,
+        });
+      }
+    }
+  } catch {
+    // no/invalid Supabase session: the embed principal may still apply
+  }
+
+  try {
+    const urlKey = getGhlEmbedSecret();
+    const sessionSecrets = getEmbedSessionVerifySecrets();
 
     // Explicit embed token passed by the Server Action caller (from client context).
     if (explicitEmbedToken) {
-      const explicitClaims = await verifyEmbedSessionToken(explicitEmbedToken, secret);
+      const explicitClaims = await verifyEmbedSessionToken(
+        explicitEmbedToken,
+        sessionSecrets,
+      );
       if (explicitClaims) {
         return await gatePartner(sessionFromEmbedClaims(explicitClaims));
       }
@@ -148,7 +163,7 @@ export async function getPimSession(
       embedTokenFromRequestHeaders((n) => hdrs?.get(n) ?? null) ??
       jar?.get(EMBED_TOKEN_HEADER)?.value ??
       null;
-    const headerClaims = await verifyEmbedSessionToken(embedToken, secret);
+    const headerClaims = await verifyEmbedSessionToken(embedToken, sessionSecrets);
     if (headerClaims) {
       return await gatePartner(sessionFromEmbedClaims(headerClaims));
     }
@@ -157,8 +172,8 @@ export async function getPimSession(
       const presented =
         hdrs.get(EMBED_KEY_HEADER) ?? jar.get(EMBED_AUTH_COOKIE)?.value ?? null;
       if (
-        embedKeyIsValid(presented, secret) ||
-        (await embedCookieIsValid(presented ?? undefined, secret))
+        embedKeyIsValid(presented, urlKey) ||
+        (await embedCookieIsValid(presented ?? undefined, sessionSecrets))
       ) {
         return { email: GHL_EMBED_PRINCIPAL_EMAIL, name: "GHL Embed" };
       }
@@ -171,13 +186,16 @@ export async function getPimSession(
         const refUrl = new URL(referer);
         const refEmbedToken = refUrl.searchParams.get("embedToken");
         if (refEmbedToken) {
-          const refClaims = await verifyEmbedSessionToken(refEmbedToken, secret);
+          const refClaims = await verifyEmbedSessionToken(
+            refEmbedToken,
+            sessionSecrets,
+          );
           if (refClaims) {
             return await gatePartner(sessionFromEmbedClaims(refClaims));
           }
         }
         const refKey = refUrl.searchParams.get("key");
-        if (refKey && embedKeyIsValid(refKey, secret)) {
+        if (refKey && embedKeyIsValid(refKey, urlKey)) {
           return { email: GHL_EMBED_PRINCIPAL_EMAIL, name: "GHL Embed" };
         }
       } catch {

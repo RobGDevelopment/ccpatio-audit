@@ -47,10 +47,12 @@ export function isPartnerPrincipalForInternalRoutes(
 ): boolean {
   if (!session?.email) return false;
   const email = session.email.trim().toLowerCase();
+  // Partner role claim ALWAYS wins — forged yardi@/johns@ handoff tokens stay
+  // partner-scoped on fulfillment / Factory BOM / admin routes.
+  if (session.ghl_role === "partner_ecommerce") return true;
   if (canAccessFullMasterCatalog({ email, role: session.ghl_role ?? null })) {
     return false;
   }
-  if (session.ghl_role === "partner_ecommerce") return true;
   if (isStorefrontPartnerEmail(email)) return true;
   return email !== "ghl-embed@ccpatio.com" && !email.endsWith("@ccpatio.com");
 }
@@ -87,6 +89,8 @@ export function isAuthorizedPortalOperatorSession(
 ): boolean {
   if (!session?.email) return false;
   const email = session.email.trim().toLowerCase();
+  // Deny partners before any SuperAdmin email short-circuit.
+  if (isPartnerPrincipalForInternalRoutes(session)) return false;
   if (
     canAccessFullMasterCatalog({
       email,
@@ -95,7 +99,6 @@ export function isAuthorizedPortalOperatorSession(
   ) {
     return true;
   }
-  if (isPartnerPrincipalForInternalRoutes(session)) return false;
   if (email === "ghl-embed@ccpatio.com") return true;
   if (email.endsWith("@ccpatio.com")) return true;
   return canAccessEcommercePortal({

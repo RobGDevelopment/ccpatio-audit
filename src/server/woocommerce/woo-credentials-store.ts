@@ -6,6 +6,11 @@
  */
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
 import { eq, isNotNull } from "drizzle-orm";
+import {
+  deriveDomainSeparatedHex,
+  firstNonEmpty,
+  SECRET_DOMAIN_VENDOR_CREDS,
+} from "@/lib/secret-domains";
 import { getDb } from "@/server/db/client";
 import { channel_sync, sku_mappings, vendor_credentials } from "@/server/db/schema";
 
@@ -101,20 +106,44 @@ export function maskWooConsumerKey(key: string | null | undefined): string | nul
   return `${prefix}••••${tail}`;
 }
 
+/**
+ * Prefer VENDOR_CREDENTIALS_KEY for new envelopes. Never prefer the raw GHL
+ * URL embed key — use an HKDF subkey / ENCRYPTION_KEY as rotation fallback.
+ */
 export function resolveWooEncryptionPassphrase(
   env: NodeJS.Dict<string> = process.env,
 ): string {
-  const pass =
-    (env.VENDOR_CREDENTIALS_KEY || "").trim() ||
-    (env.ENCRYPTION_KEY || "").trim() ||
-    (env.GHL_EMBED_SECRET || "").trim() ||
-    (env.SUPABASE_SERVICE_ROLE_KEY || "").trim();
-  if (!pass) {
-    throw new Error(
-      "Missing encryption key (VENDOR_CREDENTIALS_KEY / ENCRYPTION_KEY / GHL_EMBED_SECRET / SUPABASE_SERVICE_ROLE_KEY).",
-    );
+  const dedicated = firstNonEmpty(env.VENDOR_CREDENTIALS_KEY, env.ENCRYPTION_KEY);
+  if (dedicated) return dedicated;
+  const embed = firstNonEmpty(env.GHL_EMBED_SECRET);
+  if (embed) {
+    return deriveDomainSeparatedHex(embed, SECRET_DOMAIN_VENDOR_CREDS);
   }
-  return pass;
+  const service = firstNonEmpty(env.SUPABASE_SERVICE_ROLE_KEY);
+  if (service) return service;
+  throw new Error(
+    "Missing encryption key (VENDOR_CREDENTIALS_KEY / ENCRYPTION_KEY required; GHL_EMBED_SECRET HKDF fallback only).",
+  );
+}
+
+/** Passphrases tried on decrypt during key rotation (dedicated → HKDF → legacy raw). */
+export function resolveWooDecryptPassphrases(
+  env: NodeJS.Dict<string> = process.env,
+): string[] {
+  const secrets: string[] = [];
+  const push = (value: string) => {
+    if (value && !secrets.includes(value)) secrets.push(value);
+  };
+  push(firstNonEmpty(env.VENDOR_CREDENTIALS_KEY));
+  push(firstNonEmpty(env.ENCRYPTION_KEY));
+  const embed = firstNonEmpty(env.GHL_EMBED_SECRET);
+  if (embed) {
+    push(deriveDomainSeparatedHex(embed, SECRET_DOMAIN_VENDOR_CREDS));
+    // Legacy envelopes encrypted with the raw embed secret before domain separation.
+    push(embed);
+  }
+  push(firstNonEmpty(env.SUPABASE_SERVICE_ROLE_KEY));
+  return secrets;
 }
 
 function deriveAes256Key(passphrase: string): Buffer {
@@ -140,9 +169,9 @@ export function encryptWooCredentials(
   return `${CIPHER_PREFIX}:${iv.toString("base64")}:${tag.toString("base64")}:${ciphertext.toString("base64")}`;
 }
 
-export function decryptWooCredentials(
+function decryptWooCredentialsWithPassphrase(
   envelope: string,
-  passphrase: string = resolveWooEncryptionPassphrase(),
+  passphrase: string,
 ): WooStoredCredentials | null {
   const parts = (envelope ?? "").trim().split(":");
   if (parts.length !== 5) return null;
@@ -172,6 +201,23 @@ export function decryptWooCredentials(
   } catch {
     return null;
   }
+}
+
+export function decryptWooCredentials(
+  envelope: string,
+  passphrase?: string | string[],
+): WooStoredCredentials | null {
+  const secrets = Array.isArray(passphrase)
+    ? passphrase
+    : passphrase
+      ? [passphrase]
+      : resolveWooDecryptPassphrases();
+  for (const candidate of secrets) {
+    if (!candidate) continue;
+    const decoded = decryptWooCredentialsWithPassphrase(envelope, candidate);
+    if (decoded) return decoded;
+  }
+  return null;
 }
 
 export async function loadWooCredentialsFromDbDirect(): Promise<WooStoredCredentials | null> {

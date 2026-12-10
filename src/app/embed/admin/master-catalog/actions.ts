@@ -10946,6 +10946,16 @@ export async function verifyPartnerIdentityCheckInAction(input: {
       error: `Email "${email}" is not on the certified partner allowlist. Contact CC Patio to add your email.`,
     };
   }
+  const { isReservedInternalEmailForPartnerHandoff } = await import(
+    "@/server/ecommerce/partner-portal-access"
+  );
+  if (isReservedInternalEmailForPartnerHandoff(email)) {
+    return {
+      ok: false,
+      error:
+        "Internal / SuperAdmin emails cannot be used for partner check-in. Sign in with your Hub account instead.",
+    };
+  }
   const signed = signPartnerCheckInCookie({ email, name });
   try {
     const { cookies } = await import("next/headers");

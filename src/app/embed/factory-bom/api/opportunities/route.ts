@@ -3,6 +3,7 @@ export const runtime = "nodejs";
 
 import { NextResponse } from "next/server";
 import { z } from "zod";
+import { isAuthorizedPortalOperatorSession } from "@/lib/internal-route-guard";
 import { getPimSession } from "@/lib/pim-audit";
 import { searchOpportunities } from "@/server/ghl/search-opportunities";
 import { toIntakeFailure } from "@/server/factory-bom/intake/errors";
@@ -17,6 +18,12 @@ export async function GET(request: Request) {
     return NextResponse.json(
       { ok: false, code: "NOT_SIGNED_IN" },
       { status: 401, headers: { "Cache-Control": "no-store" } }
+    );
+  }
+  if (!isAuthorizedPortalOperatorSession(session)) {
+    return NextResponse.json(
+      { ok: false, code: "FORBIDDEN_PARTNER" },
+      { status: 403, headers: { "Cache-Control": "no-store" } }
     );
   }
 

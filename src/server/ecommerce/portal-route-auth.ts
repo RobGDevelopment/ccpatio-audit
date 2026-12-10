@@ -10,14 +10,15 @@
 import {
   EMBED_TOKEN_HEADER,
   extractEmbedTokenFromHeaders,
-  getGhlEmbedSecret,
+  getEmbedSessionVerifySecrets,
   verifyEmbedSessionToken,
 } from "@/lib/embed-auth";
-import { GHL_EMBED_PRINCIPAL_EMAIL, getPimSession, sessionFromEmbedClaims } from "@/lib/pim-audit";
+import { getPimSession, sessionFromEmbedClaims } from "@/lib/pim-audit";
 import { authenticatePrimeviewHandoffToken } from "@/lib/primeview-handoff-auth";
 import {
   isEmailAllowedByPartnerPolicy,
   isPartnerSession,
+  isReservedInternalEmailForPartnerHandoff,
   loadPartnerPortalPolicy,
   PARTNER_CHECKIN_COOKIE,
   verifyPartnerCheckInCookie,
@@ -40,6 +41,24 @@ function readCookie(request: Request, name: string): string | undefined {
   return undefined;
 }
 
+async function authorizePartnerIdentity(input: {
+  email: string;
+  name: string;
+}): Promise<{ ok: true; email: string; name: string; isPartner: true } | { ok: false }> {
+  if (isReservedInternalEmailForPartnerHandoff(input.email)) {
+    return { ok: false };
+  }
+  const policy = await loadPartnerPortalPolicy();
+  if (!policy.enabled) return { ok: false };
+  if (!isEmailAllowedByPartnerPolicy(input.email, policy)) return { ok: false };
+  return {
+    ok: true,
+    email: input.email,
+    name: input.name,
+    isPartner: true,
+  };
+}
+
 export async function authorizeEcommerceOperatorRequest(
   request: Request,
 ): Promise<{ ok: true; email: string; name: string; isPartner?: boolean } | { ok: false }> {
@@ -57,27 +76,35 @@ export async function authorizeEcommerceOperatorRequest(
     null;
   const presentedEmbedToken = headerEmbedToken ?? queryEmbedToken;
 
-  const secret = getGhlEmbedSecret();
-  if (presentedEmbedToken && secret) {
-    const claims = await verifyEmbedSessionToken(presentedEmbedToken, secret);
+  const sessionSecrets = getEmbedSessionVerifySecrets();
+  if (presentedEmbedToken && sessionSecrets.length > 0) {
+    const claims = await verifyEmbedSessionToken(presentedEmbedToken, sessionSecrets);
     if (claims) {
       const s = sessionFromEmbedClaims(claims);
       const partner = isPartnerSession(s);
       if (partner) {
-        const policy = await loadPartnerPortalPolicy();
-        if (!policy.enabled) return { ok: false };
+        return authorizePartnerIdentity({ email: s.email, name: s.name });
       }
-      return { ok: true, email: s.email, name: s.name, isPartner: partner };
+      return { ok: true, email: s.email, name: s.name, isPartner: false };
     }
   }
 
   const pimSession = await getPimSession(queryEmbedToken);
   if (pimSession?.email) {
+    const partner = isPartnerSession(pimSession);
+    if (partner) {
+      // Kill-switch + allowlist already applied inside getPimSession for partners,
+      // but re-assert so route auth never elevates a reserved email.
+      return authorizePartnerIdentity({
+        email: pimSession.email,
+        name: pimSession.name || pimSession.email,
+      });
+    }
     return {
       ok: true,
       email: pimSession.email,
       name: pimSession.name || pimSession.email,
-      isPartner: isPartnerSession(pimSession),
+      isPartner: false,
     };
   }
 
@@ -93,30 +120,19 @@ export async function authorizeEcommerceOperatorRequest(
     const checkin = verifyPartnerCheckInCookie(
       readCookie(request, PARTNER_CHECKIN_COOKIE),
     );
-    if (checkin) {
-      if (!isEmailAllowedByPartnerPolicy(checkin.email, policy)) {
-        return { ok: false };
-      }
-      return { ok: true, email: checkin.email, name: checkin.name, isPartner: true };
+    if (!checkin) {
+      // Handoff bearer alone is not an identity — require verified check-in.
+      return { ok: false };
     }
-    return {
-      ok: true,
-      email: "partner@primeview.com",
-      name: "PrimeView Partner",
-      isPartner: true,
-    };
+    return authorizePartnerIdentity({ email: checkin.email, name: checkin.name });
   }
 
   const checkin = verifyPartnerCheckInCookie(
     readCookie(request, PARTNER_CHECKIN_COOKIE),
   );
   if (checkin) {
-    const policy = await loadPartnerPortalPolicy();
-    if (policy.enabled && isEmailAllowedByPartnerPolicy(checkin.email, policy)) {
-      return { ok: true, email: checkin.email, name: checkin.name, isPartner: true };
-    }
+    return authorizePartnerIdentity({ email: checkin.email, name: checkin.name });
   }
 
-  void GHL_EMBED_PRINCIPAL_EMAIL;
   return { ok: false };
 }

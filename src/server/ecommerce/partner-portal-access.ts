@@ -5,9 +5,18 @@
  */
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { eq } from "drizzle-orm";
+import {
+  deriveDomainSeparatedHex,
+  firstNonEmpty,
+  SECRET_DOMAIN_PARTNER_CHECKIN,
+} from "@/lib/secret-domains";
 import { getDb } from "@/server/db/client";
 import { vendor_credentials } from "@/server/db/schema";
-import { ECOMMERCE_PORTAL_SUPERADMIN_EMAILS } from "@/server/ecommerce/ecommerce-32-finish-roster";
+import {
+  ECOMMERCE_PORTAL_OPERATOR_EMAILS,
+  ECOMMERCE_PORTAL_SUPERADMIN_EMAILS,
+} from "@/server/ecommerce/ecommerce-32-finish-roster";
+import { isStorefrontPartnerEmail } from "@/lib/launchpad-rbac";
 
 export const PARTNER_POLICY_SERVICE_NAME = "partner_portal_policy";
 export const PARTNER_CHECKIN_COOKIE = "ccpatio-partner-checkin";
@@ -39,29 +48,62 @@ export function setPartnerPortalPolicyOverrideForTest(
 
 /**
  * Partner sessions are staging-only for live Woo pushes by default.
- * SuperAdmin role OR ECOMMERCE_PORTAL_SUPERADMIN_EMAILS (Yardi included) are
- * never partners. John's storefront-partner aliases remain partners for route
- * ringfences, but pushSkuToWoo grants them live www via
- * isTrustedLivePushOperatorEmail.
+ *
+ * Explicit `partner_ecommerce` role/token claims ALWAYS win — a forged handoff
+ * claiming yardi@/johns@ must stay partner-scoped and must never short-circuit
+ * to SuperAdmin via the email allowlist. Legitimate Supabase SuperAdmin /
+ * trusted-operator sessions (no partner role claim) still elevate via email.
  */
 export function isPartnerSession(
   session: { email?: string | null; ghl_role?: string | null } | null | undefined,
 ): boolean {
   if (!session?.email) return false;
   const email = session.email.trim().toLowerCase();
+  // Partner role claim always wins (P0-9 hard lock).
+  if (session.ghl_role === "partner_ecommerce") return true;
+  if (session.ghl_role === "SuperAdmin") return false;
   if (
-    session.ghl_role === "SuperAdmin" ||
     ECOMMERCE_PORTAL_SUPERADMIN_EMAILS.includes(
       email as (typeof ECOMMERCE_PORTAL_SUPERADMIN_EMAILS)[number],
     )
   ) {
     return false;
   }
-  if (session.ghl_role === "partner_ecommerce") return true;
+  if (isStorefrontPartnerEmail(email)) return true;
   if (email === "ghl-embed@ccpatio.com" || email.endsWith("@ccpatio.com")) {
     return false;
   }
   return true;
+}
+
+/**
+ * Self-asserted handoff check-in must never mint tokens for internal staff /
+ * SuperAdmin / @ccpatio.com principals. Treat check-in email as an audit label
+ * scoped strictly to the partner role.
+ */
+export function isReservedInternalEmailForPartnerHandoff(
+  email: string | null | undefined,
+): boolean {
+  const clean = (email ?? "").trim().toLowerCase();
+  if (!clean || !clean.includes("@")) return true;
+  if (
+    ECOMMERCE_PORTAL_SUPERADMIN_EMAILS.includes(
+      clean as (typeof ECOMMERCE_PORTAL_SUPERADMIN_EMAILS)[number],
+    )
+  ) {
+    return true;
+  }
+  if (
+    ECOMMERCE_PORTAL_OPERATOR_EMAILS.includes(
+      clean as (typeof ECOMMERCE_PORTAL_OPERATOR_EMAILS)[number],
+    )
+  ) {
+    return true;
+  }
+  if (clean === "ghl-embed@ccpatio.com" || clean.endsWith("@ccpatio.com")) {
+    return true;
+  }
+  return false;
 }
 
 export function redactListingForPartner<
@@ -212,16 +254,48 @@ export async function savePartnerPortalPolicy(input: {
   return { before, after };
 }
 
+/**
+ * Prefer PARTNER_CHECKIN_SECRET / PIM_SESSION_SECRET. Never reuse the raw
+ * GHL URL embed key — derive a domain-separated subkey only as rotation fallback.
+ */
 export function resolvePartnerCheckInSecret(
   env: NodeJS.Dict<string> = process.env,
 ): string {
-  return (
-    (env.PARTNER_CHECKIN_SECRET || "").trim() ||
-    (env.GHL_EMBED_SECRET || "").trim() ||
-    (env.PRIMEVIEW_HANDOFF_TOKEN || "").trim() ||
-    (env.SUPABASE_SERVICE_ROLE_KEY || "").trim() ||
-    ""
+  const dedicated = firstNonEmpty(
+    env.PARTNER_CHECKIN_SECRET,
+    env.PIM_SESSION_SECRET,
   );
+  if (dedicated) return dedicated;
+  const pimMaster = firstNonEmpty(env.PIM_SESSION_SECRET);
+  if (pimMaster) {
+    return deriveDomainSeparatedHex(pimMaster, SECRET_DOMAIN_PARTNER_CHECKIN);
+  }
+  // Rotation read-fallback: HKDF from embed secret (never the raw key itself).
+  const embed = firstNonEmpty(env.GHL_EMBED_SECRET);
+  if (embed) {
+    return deriveDomainSeparatedHex(embed, SECRET_DOMAIN_PARTNER_CHECKIN);
+  }
+  return "";
+}
+
+/** Secrets accepted while verifying check-in cookies during key rotation. */
+export function resolvePartnerCheckInVerifySecrets(
+  env: NodeJS.Dict<string> = process.env,
+): string[] {
+  const secrets: string[] = [];
+  const push = (value: string) => {
+    if (value && !secrets.includes(value)) secrets.push(value);
+  };
+  push(firstNonEmpty(env.PARTNER_CHECKIN_SECRET));
+  push(firstNonEmpty(env.PIM_SESSION_SECRET));
+  const embed = firstNonEmpty(env.GHL_EMBED_SECRET);
+  if (embed) {
+    push(deriveDomainSeparatedHex(embed, SECRET_DOMAIN_PARTNER_CHECKIN));
+    // Legacy pre-domain-separation cookies signed with the raw embed secret.
+    push(embed);
+  }
+  push(firstNonEmpty(env.PRIMEVIEW_HANDOFF_TOKEN));
+  return secrets;
 }
 
 export type PartnerCheckInClaims = {
@@ -248,8 +322,14 @@ export function signPartnerCheckInCookie(
   if (!secret) {
     throw new Error("Partner check-in signing secret is not configured.");
   }
+  const email = identity.email.trim().toLowerCase();
+  if (isReservedInternalEmailForPartnerHandoff(email)) {
+    throw new Error(
+      "Reserved internal / SuperAdmin emails cannot be minted via partner check-in.",
+    );
+  }
   const claims: PartnerCheckInClaims = {
-    email: identity.email.trim().toLowerCase(),
+    email,
     name: identity.name.trim(),
     iat: nowSec,
     exp: nowSec + PARTNER_CHECKIN_TTL_SEC,
@@ -261,16 +341,25 @@ export function signPartnerCheckInCookie(
 
 export function verifyPartnerCheckInCookie(
   raw: string | null | undefined,
-  secret: string = resolvePartnerCheckInSecret(),
+  secret: string | string[] = resolvePartnerCheckInVerifySecrets(),
   nowSec: number = Math.floor(Date.now() / 1000),
 ): PartnerCheckInClaims | null {
-  if (!raw || !secret) return null;
+  if (!raw) return null;
+  const secrets = Array.isArray(secret) ? secret : [secret];
   const parts = raw.trim().split(".");
   if (parts.length !== 3) return null;
   const [ver, body, sig] = parts;
   if (ver !== "v1" || !body || !sig) return null;
-  const expected = signHmacHex(secret, `v1.${body}`);
-  if (!safeEqualHex(expected, sig)) return null;
+  let matched = false;
+  for (const candidate of secrets) {
+    if (!candidate) continue;
+    const expected = signHmacHex(candidate, `v1.${body}`);
+    if (safeEqualHex(expected, sig)) {
+      matched = true;
+      break;
+    }
+  }
+  if (!matched) return null;
   try {
     const parsed = JSON.parse(
       Buffer.from(body, "base64url").toString("utf8"),
@@ -287,8 +376,11 @@ export function verifyPartnerCheckInCookie(
     ) {
       return null;
     }
+    const email = parsed.email.trim().toLowerCase();
+    // Refuse reserved internal principals even if a legacy cookie still verifies.
+    if (isReservedInternalEmailForPartnerHandoff(email)) return null;
     return {
-      email: parsed.email.trim().toLowerCase(),
+      email,
       name: parsed.name.trim(),
       iat: parsed.iat,
       exp: parsed.exp,

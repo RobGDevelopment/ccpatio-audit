@@ -850,7 +850,8 @@ describe("Strike L — WS4: Cutover Safety (ccpatiodev -> ccpatio.com) & Auth / 
 
   it("redacts cost/vendor fields for partners, gates Training Hub + Catalog actions, and enforces fail-closed partner_portal_policy.enabled across API & refresh-token routes", async () => {
     expect(isPartnerSession({ email: "johns@primeview.com", ghl_role: "partner_ecommerce" })).toBe(true);
-    expect(isPartnerSession({ email: "yardi@primeview.com", ghl_role: "partner_ecommerce" })).toBe(false);
+    // Partner role claim always wins (PR #13) — forged yardi@ handoff stays partner-scoped.
+    expect(isPartnerSession({ email: "yardi@primeview.com", ghl_role: "partner_ecommerce" })).toBe(true);
     expect(isPartnerSession({ email: "mia@ccpatio.com", ghl_role: null })).toBe(false);
     expect(isPartnerSession({ email: "ghl-embed@ccpatio.com", ghl_role: "ghl_embed" })).toBe(false);
 
