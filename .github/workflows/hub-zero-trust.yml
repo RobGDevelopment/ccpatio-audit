@@ -1,0 +1,37 @@
+name: hub-zero-trust
+
+# Wave 4 gate: `node scripts/verify/hub-zero-trust.mjs` (no package.json script on purpose).
+# Docker PHP 8.2 + 8.3 harness is mandatory here; the verifier FAILs if Docker is missing on GHA.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      CI: "true"
+      RUN_DB_TESTS: "0"
+      POSTGRES_URL: postgresql://postgres:postgres@127.0.0.1:5432/ccpatio
+      NEXT_PUBLIC_SUPABASE_URL: https://example.supabase.co
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: ci-anon-key
+      SUPABASE_SERVICE_ROLE_KEY: ci-service-role
+      GHL_EMBED_SECRET: ci-ghl-embed-secret
+      HUB_ZERO_TRUST_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: npm ci --no-audit --no-fund
+      - name: Pull PHP harness images
+        run: |
+          docker pull -q php:8.2-cli
+          docker pull -q php:8.3-cli
+      - name: verify:hub-zero-trust
+        run: node scripts/verify/hub-zero-trust.mjs

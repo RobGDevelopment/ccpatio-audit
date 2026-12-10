@@ -42,6 +42,7 @@ import { healKatanaVariantSkuFn } from "./katana-variant-heal";
 import { processWooCommerceOrder, processWooOrderReversal } from "./woo-order";
 import { wooGhlEcomUpsert } from "./woo-ghl-ecom-upsert";
 import { wooPullReconciler } from "./woo-pull-reconciler";
+import { storefrontDriftCanary } from "./storefront-drift-canary";
 import { pathAReleaseToProduction } from "./path-a-release";
 import { pathAGhlSync } from "./path-a-ghl-sync";
 import {
@@ -129,6 +130,7 @@ export {
   redriveKatanaPoBill,
   refreshKatanaPoBillVendor,
   resolveKatanaPoBill,
+  storefrontDriftCanary,
   syncKatanaOrderStatus,
   syncKatanaPoReceived,
   wooGhlEcomUpsert,
@@ -840,6 +842,7 @@ export const inngestFunctions = [
   processWooOrderReversal,
   wooGhlEcomUpsert,
   wooPullReconciler,
+  storefrontDriftCanary,
   pathAReleaseToProduction,
   pathAGhlSync,
   factoryAirlockRelease,
