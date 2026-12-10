@@ -594,9 +594,28 @@ export async function findOrCreateQboCustomer(
         `${base}/query?query=${encodeURIComponent(soql)}&minorversion=75`,
         { method: "GET" },
       )) as { QueryResponse?: { Customer?: QboCustomerRow[] } };
-      return Array.isArray(res?.QueryResponse?.Customer)
+      const rows = Array.isArray(res?.QueryResponse?.Customer)
         ? res.QueryResponse.Customer
         : [];
+      // Query language cannot SELECT nested BillAddr; hydrate via GET for ZIP/street match.
+      const hydrated: QboCustomerRow[] = [];
+      for (const row of rows) {
+        const id = typeof row?.Id === "string" ? row.Id.trim() : "";
+        if (!/^\d+$/.test(id)) {
+          hydrated.push(row);
+          continue;
+        }
+        try {
+          const full = (await qboFetch(
+            `${base}/customer/${encodeURIComponent(id)}?minorversion=75`,
+            { method: "GET" },
+          )) as { Customer?: QboCustomerRow };
+          hydrated.push(full.Customer ? { ...row, ...full.Customer } : row);
+        } catch {
+          hydrated.push(row);
+        }
+      }
+      return hydrated;
     },
     async create(body) {
       const res = (await qboFetch(`${base}/customer?minorversion=75`, {

@@ -71,7 +71,11 @@ function harness(opts: {
     deps: {
       async query(soql) {
         queries.push(soql);
-        const result = soql.includes("PrimaryEmailAddr") ? opts.byEmail : opts.byName;
+        // Email lookup filters on PrimaryEmailAddr; DisplayName lookup must not be
+        // confused with SELECT lists that also project PrimaryEmailAddr.
+        const result = /PrimaryEmailAddr\s*=/.test(soql)
+          ? opts.byEmail
+          : opts.byName;
         if (result instanceof Error) throw result;
         return result ?? [];
       },
