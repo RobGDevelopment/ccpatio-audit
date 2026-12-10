@@ -192,6 +192,23 @@ describe("POST /api/webhooks/woocommerce", () => {
     });
   });
 
+  it("500 for signed Woo REST error envelopes (never 202-quarantine cannot_view)", async () => {
+    const body = JSON.stringify({
+      code: "woocommerce_rest_cannot_view",
+      message: "Sorry, you cannot view this resource.",
+      data: { status: 401 },
+    });
+    const res = await POST(request(body, { topic: "order.updated", delivery: "rest-err-1" }));
+    expect(res.status).toBe(500);
+    expect(await res.json()).toEqual({
+      error: "woo_rest_error_envelope",
+      code: "woocommerce_rest_cannot_view",
+    });
+    expect(h.quarantineOnce).not.toHaveBeenCalled();
+    expect(h.send).not.toHaveBeenCalled();
+    expect(h.log.rows.size).toBe(0);
+  });
+
   it("200 ignored for topics other than order.created / order.updated", async () => {
     for (const topic of ["order.deleted", "product.updated", null]) {
       const res = await post(wooOrder(), { topic });
