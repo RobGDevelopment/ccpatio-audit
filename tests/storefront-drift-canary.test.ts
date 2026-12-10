@@ -228,7 +228,8 @@ describe("3. WAPF choice alias coverage (through the saga's extractWooLineSpecs)
     expect(bySku).toEqual({
       "Premium Sunbrella® Fabrics=Canvas White (+$0.00)": ["fabric", "FAB-CAN-WHI"],
       "Premium Sunbrella® Fabrics=Ritzy Nectar": ["fabric", "RITZY NECTAR"],
-      "Premium Sunbrella® Fabrics=Crush Ash (C)": ["fabric", "CRUSH ASH (C)"],
+      // Wave 5: WAPF grade marker "(C)" resolves to canonical FAB-CRU-ASH
+      "Premium Sunbrella® Fabrics=Crush Ash (C)": ["fabric", "FAB-CRU-ASH"],
       "Powder-Coated Frames=Black": ["powder_coat", "PWD-BLACK"],
       "Powder-Coated Frames=Bronze": ["powder_coat", "PWD-OIL-RUB-BRONZE"],
     });
@@ -258,21 +259,22 @@ describe("3. WAPF choice alias coverage (through the saga's extractWooLineSpecs)
     const findings = evaluateWapfCoverage(candidates, {
       "FAB-CAN-WHI": { canonical: "FAB-CAN-WHI", active: true },
       "RITZY NECTAR": { canonical: "FAB-RIT-NEC", active: true },
-      "CRUSH ASH (C)": null,
+      // Crush Ash (C) now resolves to FAB-CRU-ASH before hub lookup
+      "FAB-CRU-ASH": null,
       "PWD-BLACK": { canonical: "PWD-BLACK", active: true },
       "PWD-OIL-RUB-BRONZE": { canonical: "PWD-OIL-RUB-BRONZE", active: false },
     });
     expect(findings.map((f) => [f.subject, f.detail.split(".")[0]])).toEqual([
-      ['WAPF "Premium Sunbrella® Fabrics" = "Crush Ash (C)"', "fabric CRUSH ASH (C) is not in the hub (sku_mappings / sku_aliases)"],
+      ['WAPF "Premium Sunbrella® Fabrics" = "Crush Ash (C)"', "fabric FAB-CRU-ASH is not in the hub (sku_mappings / sku_aliases)"],
       ['WAPF "Powder-Coated Frames" = "Bronze"', "powder_coat PWD-OIL-RUB-BRONZE -> PWD-OIL-RUB-BRONZE is inactive in the hub"],
     ]);
   });
 
   it("without a hub, coverage falls back to the finish-slot SKU prefix", () => {
     const { candidates } = planWapfChoiceChecks([LIVE_SHAPE]);
+    // Crush Ash (C) → FAB-CRU-ASH passes the prefix fallback; Ritzy Nectar still does not.
     expect(evaluateWapfCoverage(candidates, null).map((f) => f.subject)).toEqual([
       'WAPF "Premium Sunbrella® Fabrics" = "Ritzy Nectar"',
-      'WAPF "Premium Sunbrella® Fabrics" = "Crush Ash (C)"',
     ]);
   });
 });

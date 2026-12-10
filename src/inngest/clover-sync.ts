@@ -32,6 +32,12 @@ import {
   isSolanaBeachExcluded,
   solanaBeachSkipped,
 } from "@/server/ledger/solana-beach-exclusion";
+import {
+  PRE_CUTOVER_TRIAGE_REASON,
+  isPreCutoverPayment,
+  parseQboLedgerCutoverAt,
+  preCutoverTriageDetail,
+} from "@/server/ledger/qbo-ledger-cutover";
 
 const WOO_GATEWAY_ORDER_RE =
   /\bwoo(?:commerce)?[-\s#:]*\d+|\bccpatio\.com\b|\bccpatiodev\d*\.primeview\.com\b/i;
@@ -300,6 +306,57 @@ export async function runCloverPaymentSync({
     };
   }
 
+  // Phase 0 ringfence: historical payments before QBO_LEDGER_CUTOVER_AT never POST.
+  const paymentAtMs = paymentCreatedAtMs(hydrated.payment);
+  const cutoverAt = parseQboLedgerCutoverAt(process.env);
+  if (cutoverAt && isPreCutoverPayment(paymentAtMs, process.env)) {
+    const requestId = cloverMtoRequestId(merchantId, barePaymentId, "deposit");
+    const quoteRefEarly = extractCloverQuoteRef(order);
+    const customerEmailEarly = extractCloverCustomerEmail(order);
+    const detail = preCutoverTriageDetail({
+      paymentEpochMs: paymentAtMs,
+      cutoverIso: cutoverAt.toISOString(),
+    });
+    await step.run("record-pos-receipt-pre-cutover", async () => {
+      await recordPendingOrTriagedReceipt({
+        merchantId,
+        barePaymentId,
+        cloverOrderId,
+        quoteRef: quoteRefEarly,
+        customerEmail: customerEmailEarly,
+        qboCustomerId: null,
+        amountCents: paymentAmount,
+        txnDate: null,
+        qboRequestId: requestId,
+        status: "triaged",
+        lastError: PRE_CUTOVER_TRIAGE_REASON,
+      });
+      await parkTriage({
+        merchantId,
+        barePaymentId,
+        cloverOrderId,
+        quoteRef: quoteRefEarly,
+        reason: PRE_CUTOVER_TRIAGE_REASON,
+        detail,
+        snapshot: {
+          paymentAtMs,
+          cutoverAt: cutoverAt.toISOString(),
+          amountCents: paymentAmount,
+        },
+      });
+    });
+    return {
+      success: true as const,
+      dryRun: true as const,
+      mode,
+      skipped: true as const,
+      reason: PRE_CUTOVER_TRIAGE_REASON,
+      triage: true as const,
+      triageReason: PRE_CUTOVER_TRIAGE_REASON,
+      docType: "JournalEntry" as const,
+    };
+  }
+
   const quoteRef = extractCloverQuoteRef(order);
   const customerEmail = extractCloverCustomerEmail(order);
 
@@ -390,6 +447,7 @@ export async function runCloverPaymentSync({
       const cust = await findOrCreateQboCustomer({
         email: customerEmail,
         displayName: customerEmail,
+        sourceId: cloverOrderId ?? barePaymentId,
       });
       return cust.id;
     });

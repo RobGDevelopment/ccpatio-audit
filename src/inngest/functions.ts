@@ -732,8 +732,8 @@ export async function runQboTokenKeepalive(options?: {
 export const qboTokenKeepalive = inngest.createFunction(
   {
     id: "qbo-token-keepalive",
-    name: "QBO Token 6-Hour Keep-Alive",
-    triggers: [{ cron: "0 */6 * * *" }],
+    name: "QBO Token 45-Minute Heartbeat",
+    triggers: [{ cron: "*/45 * * * *" }],
     priority: { run: "-50" },
     singleton: { mode: "skip" },
     concurrency: { limit: 1 },

@@ -2,6 +2,11 @@ import { createHash, timingSafeEqual } from "node:crypto";
 import { NextResponse } from "next/server";
 import { inngest } from "@/inngest/client";
 import { logError, logStructured } from "@/lib/log/structured";
+import { isCloverMerchantAllowed } from "@/server/integrations/clover/merchant-allowlist";
+import {
+  insertIncomingWebhookOnce,
+  updateIncomingWebhookStatus,
+} from "@/server/webhooks/incoming-log";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -21,6 +26,13 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
+function deliveryAuditKey(rawBody: string, authHeader: string | null): string {
+  return createHash("sha256")
+    .update(`clover|${authHeader ?? ""}|${rawBody}`)
+    .digest("hex")
+    .slice(0, 48);
+}
+
 /**
  * POST /api/webhooks/clover
  *
@@ -28,6 +40,10 @@ function isRecord(value: unknown): value is Record<string, unknown> {
  * 401 missing or wrong X-Clover-Auth.
  * 500 server fault (secret not configured, Inngest down, anything unexpected). Clover
  *     retries a 5xx, and the event id below makes that retry idempotent.
+ *
+ * Phase 0 ringfence: authenticated deliveries are persisted to `incoming_webhooks`
+ * (source `clover`). Payment CREATE events dispatch only for merchants on the
+ * `CLOVER_MERCHANT_ID` allowlist (fail-closed when unset).
  */
 async function handle(req: Request): Promise<Response> {
   const rawBody = await req.text();
@@ -57,51 +73,97 @@ async function handle(req: Request): Promise<Response> {
     logStructured("error", "clover-webhook-secret-missing", { status: 500 });
     return NextResponse.json({ error: "Webhook not configured" }, { status: 500 });
   }
-  if (!secretsMatch(req.headers.get("x-clover-auth"), secret)) {
+  const authHeader = req.headers.get("x-clover-auth");
+  if (!secretsMatch(authHeader, secret)) {
     logStructured("warn", "clover-webhook-unauthorized", { status: 401 });
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  const merchants = body.merchants;
-  if (!isRecord(merchants)) {
-    // Authenticated but not a payment notification: acknowledge and ignore.
-    return NextResponse.json({ success: true, ignored: true }, { status: 200 });
+  const auditKey = deliveryAuditKey(rawBody, authHeader);
+  const auditOutcome = await insertIncomingWebhookOnce({
+    source: "clover",
+    eventName: "clover.webhook",
+    idempotencyKey: auditKey,
+    payload: body,
+    status: "received",
+  });
+  if (auditOutcome === "duplicate") {
+    logStructured("info", "clover-webhook-duplicate", { auditKey });
+    return NextResponse.json({ success: true, duplicate: true }, { status: 200 });
   }
 
-  const eventsToDispatch: Array<{
-    id: string;
-    name: "clover/payment.created";
-    data: { merchantId: string; paymentId: string };
-  }> = [];
+  try {
+    const merchants = body.merchants;
+    if (!isRecord(merchants)) {
+      // Authenticated but not a payment notification: acknowledge and ignore.
+      await updateIncomingWebhookStatus(auditKey, "processed");
+      return NextResponse.json({ success: true, ignored: true }, { status: 200 });
+    }
 
-  for (const [merchantId, events] of Object.entries(merchants)) {
-    if (!Array.isArray(events)) continue;
-    for (const raw of events as CloverEvent[]) {
-      if (!isRecord(raw)) {
-        logStructured("warn", "clover-webhook-skipped-event", { reason: "not_object" });
+    const eventsToDispatch: Array<{
+      id: string;
+      name: "clover/payment.created";
+      data: { merchantId: string; paymentId: string };
+    }> = [];
+    let rejectedMerchants = 0;
+
+    for (const [merchantId, events] of Object.entries(merchants)) {
+      if (!Array.isArray(events)) continue;
+      if (!isCloverMerchantAllowed(merchantId)) {
+        rejectedMerchants += 1;
+        logStructured("warn", "clover-webhook-merchant-rejected", {
+          merchantId,
+          reason: "not_on_allowlist",
+        });
         continue;
       }
-      if (
-        raw.type === "CREATE" &&
-        typeof raw.objectId === "string" &&
-        raw.objectId.startsWith("P:")
-      ) {
-        eventsToDispatch.push({
-          // Inngest dedupes on id, so a Clover retry after a 5xx cannot double-post.
-          id: `clover:${merchantId}:${raw.objectId}`,
-          name: "clover/payment.created",
-          data: { merchantId, paymentId: raw.objectId },
-        });
+      for (const raw of events as CloverEvent[]) {
+        if (!isRecord(raw)) {
+          logStructured("warn", "clover-webhook-skipped-event", { reason: "not_object" });
+          continue;
+        }
+        if (
+          raw.type === "CREATE" &&
+          typeof raw.objectId === "string" &&
+          raw.objectId.startsWith("P:")
+        ) {
+          eventsToDispatch.push({
+            // Inngest dedupes on id, so a Clover retry after a 5xx cannot double-post.
+            id: `clover:${merchantId}:${raw.objectId}`,
+            name: "clover/payment.created",
+            data: { merchantId, paymentId: raw.objectId },
+          });
+        }
       }
     }
-  }
 
-  if (eventsToDispatch.length > 0) {
-    await inngest.send(eventsToDispatch);
-    logStructured("info", "clover-webhook-dispatched", { count: eventsToDispatch.length });
-  }
+    if (eventsToDispatch.length > 0) {
+      await inngest.send(eventsToDispatch);
+      logStructured("info", "clover-webhook-dispatched", {
+        count: eventsToDispatch.length,
+        rejectedMerchants,
+      });
+    } else if (rejectedMerchants > 0) {
+      logStructured("info", "clover-webhook-allowlist-blocked", { rejectedMerchants });
+    }
 
-  return NextResponse.json({ success: true }, { status: 200 });
+    await updateIncomingWebhookStatus(auditKey, "processed");
+    return NextResponse.json(
+      {
+        success: true,
+        dispatched: eventsToDispatch.length,
+        rejectedMerchants,
+      },
+      { status: 200 },
+    );
+  } catch (error) {
+    await updateIncomingWebhookStatus(
+      auditKey,
+      "failed",
+      error instanceof Error ? error.name : "clover_webhook_failed",
+    );
+    throw error;
+  }
 }
 
 export async function POST(req: Request) {

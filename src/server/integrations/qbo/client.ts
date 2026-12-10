@@ -5,6 +5,17 @@ import { canPostToQbo } from "@/server/pipeline/ledger-mode";
 import { QBO_REQUEST_ID_MAX_LENGTH } from "@/server/sre/idempotency";
 import { getSanitizedQboConfig, stripEnvQuotes } from "@/server/integrations/qbo/oauth";
 import {
+  buildQboCustomerIdentityHints,
+  classifyQboCustomerFault,
+  decideQboDisplayNameMatch,
+  escapeQboSqlLiteral,
+  pickActiveQboEmailMatch,
+  qboDisambiguatedDisplayNames,
+  qboStableShortKey,
+  sanitizeQboDisplayName,
+  type QboCustomerRow,
+} from "@/server/ledger/customer-deposit";
+import {
   QboApiError,
   createDefaultQboFetchDeps,
   qboFetchWithRefresh,
@@ -138,18 +149,9 @@ export type QboAccountSummary = {
   active: boolean;
 };
 
-let cachedDepositAccounts: {
-  at: number;
-  clearingAccountId: string | null;
-  customerDepositsAccountId: string | null;
-  clearingAccountName: string | null;
-  customerDepositsAccountName: string | null;
-} | null = null;
-
-const ACCOUNT_CACHE_TTL_MS = 10 * 60 * 1000;
-
+/** No-op retained for call-site compatibility after Phase 0 env-only deposit resolution. */
 export function clearQboAccountCache(): void {
-  cachedDepositAccounts = null;
+  // Deposit accounts are no longer cached from Chart of Accounts discovery.
 }
 
 export async function fetchQboCompanyInfo(): Promise<{
@@ -324,6 +326,12 @@ export async function createQboClass(name: string): Promise<QboClassSummary> {
   };
 }
 
+/**
+ * Phase 0 ringfence: deposit/clearing accounts are env-only and fail closed.
+ * Chart-of-accounts name matching (Undeposited Funds / Customer Deposits) is
+ * intentionally removed so ledger workers cannot invent GL accounts.
+ * `accounts` is retained for call-site compatibility and ignored.
+ */
 export function pickDepositAccountsFromChart(
   accounts: readonly QboAccountSummary[],
   env: Record<string, string | undefined> = process.env,
@@ -333,69 +341,29 @@ export function pickDepositAccountsFromChart(
   customerDepositsAccountId: string | null;
   customerDepositsAccountName: string | null;
 } {
+  void accounts;
   const envClearing = stripEnvQuotes(env.QBO_GATEWAY_CLEARING_ACCOUNT_ID);
   const envDeposits = stripEnvQuotes(env.QBO_CUSTOMER_DEPOSIT_ACCOUNT_ID);
 
-  let clearingAccountId: string | null = /^\d+$/.test(envClearing) ? envClearing : null;
-  let clearingAccountName: string | null = clearingAccountId ? "env:QBO_GATEWAY_CLEARING_ACCOUNT_ID" : null;
-
-  if (!clearingAccountId) {
-    const undeposited =
-      accounts.find(
-        (a) =>
-          (a.accountSubType ?? "").toLowerCase() === "undepositedfunds" ||
-          /^(undeposited funds|payments to deposit)$/i.test(a.name),
-      ) ??
-      accounts.find((a) =>
-        /\b(undeposited|payments to deposit|gateway clearing|merchant clearing|stripe clearing|clover clearing)\b/i.test(
-          `${a.name} ${a.fullyQualifiedName ?? ""}`,
-        ),
-      );
-    if (undeposited) {
-      clearingAccountId = undeposited.id;
-      clearingAccountName = undeposited.name;
-    }
-  }
-
-  let customerDepositsAccountId: string | null = /^\d+$/.test(envDeposits)
-    ? envDeposits
-    : null;
-  let customerDepositsAccountName: string | null = customerDepositsAccountId
-    ? "env:QBO_CUSTOMER_DEPOSIT_ACCOUNT_ID"
-    : null;
-
-  if (!customerDepositsAccountId) {
-    const liabilityCandidates = accounts.filter((a) =>
-      /liability/i.test(a.accountType ?? ""),
-    );
-    const depositAcc =
-      liabilityCandidates.find((a) =>
-        /\b(customer deposits?|unearned revenue|deferred revenue|customer prepayments?|retainers?)\b/i.test(
-          `${a.name} ${a.fullyQualifiedName ?? ""}`,
-        ),
-      ) ??
-      accounts.find((a) =>
-        /\b(customer deposits?|unearned revenue|deferred revenue)\b/i.test(
-          `${a.name} ${a.fullyQualifiedName ?? ""}`,
-        ),
-      ) ??
-      liabilityCandidates.find((a) =>
-        /othercurrentliabilities|trustaccounts/i.test(a.accountSubType ?? ""),
-      );
-    if (depositAcc && depositAcc.id !== clearingAccountId) {
-      customerDepositsAccountId = depositAcc.id;
-      customerDepositsAccountName = depositAcc.name;
-    }
-  }
+  const clearingAccountId = /^\d+$/.test(envClearing) ? envClearing : null;
+  const customerDepositsAccountId = /^\d+$/.test(envDeposits) ? envDeposits : null;
 
   return {
     clearingAccountId,
-    clearingAccountName,
+    clearingAccountName: clearingAccountId
+      ? "env:QBO_GATEWAY_CLEARING_ACCOUNT_ID"
+      : null,
     customerDepositsAccountId,
-    customerDepositsAccountName,
+    customerDepositsAccountName: customerDepositsAccountId
+      ? "env:QBO_CUSTOMER_DEPOSIT_ACCOUNT_ID"
+      : null,
   };
 }
 
+/**
+ * Resolves clearing + Customer Deposits account ids from env only (fail closed).
+ * Never auto-discovers Undeposited Funds (or any other account) by name from QBO.
+ */
 export async function resolveQboDepositAccounts(
   env: Record<string, string | undefined> = process.env,
 ): Promise<{
@@ -404,105 +372,196 @@ export async function resolveQboDepositAccounts(
   customerDepositsAccountId: string | null;
   customerDepositsAccountName: string | null;
 }> {
-  const envClearing = stripEnvQuotes(env.QBO_GATEWAY_CLEARING_ACCOUNT_ID);
-  const envDeposits = stripEnvQuotes(env.QBO_CUSTOMER_DEPOSIT_ACCOUNT_ID);
-  if (/^\d+$/.test(envClearing) && /^\d+$/.test(envDeposits) && envClearing !== envDeposits) {
-    return {
-      clearingAccountId: envClearing,
-      clearingAccountName: "env:QBO_GATEWAY_CLEARING_ACCOUNT_ID",
-      customerDepositsAccountId: envDeposits,
-      customerDepositsAccountName: "env:QBO_CUSTOMER_DEPOSIT_ACCOUNT_ID",
-    };
-  }
-
-  const now = Date.now();
-  if (
-    cachedDepositAccounts &&
-    now - cachedDepositAccounts.at < ACCOUNT_CACHE_TTL_MS &&
-    !env.QBO_GATEWAY_CLEARING_ACCOUNT_ID &&
-    !env.QBO_CUSTOMER_DEPOSIT_ACCOUNT_ID
-  ) {
-    return cachedDepositAccounts;
-  }
-
-  const chart = await fetchQboChartOfAccounts();
-  const picked = pickDepositAccountsFromChart(chart, env);
-  cachedDepositAccounts = {
-    at: now,
-    ...picked,
-  };
-  return picked;
+  return pickDepositAccountsFromChart([], env);
 }
 
-export async function findOrCreateQboCustomer(input: {
+export type FindOrCreateQboCustomerInput = {
   email: string;
   displayName?: string | null;
   givenName?: string | null;
   familyName?: string | null;
-}): Promise<{ id: string; displayName: string }> {
+  phone?: string | null;
+  billingAddress?: {
+    line1?: string | null;
+    line2?: string | null;
+    city?: string | null;
+    state?: string | null;
+    postalCode?: string | null;
+    country?: string | null;
+  } | null;
+  zip5?: string | null;
+  streetNumber?: string | null;
+  /** Woo order id or Clover id; feeds the Error 6240 disambiguator. */
+  sourceId?: string | number | null;
+};
+
+export type QboCustomerResolution = {
+  id: string;
+  displayName: string;
+  matchedBy?: "email" | "display_name" | "created";
+  disambiguated?: boolean;
+};
+
+export type QboCustomerDeps = {
+  query: (soql: string) => Promise<QboCustomerRow[]>;
+  create: (body: Record<string, unknown>) => Promise<{ Id?: string; DisplayName?: string } | null | undefined>;
+};
+
+const QBO_CUSTOMER_SELECT = "SELECT Id, Active, DisplayName, PrimaryPhone, BillAddr FROM Customer";
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function buildQboCustomerCreateBody(
+  displayName: string,
+  email: string,
+  input: FindOrCreateQboCustomerInput,
+  phone10: string | null,
+): Record<string, unknown> {
+  const addr = input.billingAddress;
+  const billAddr = addr
+    ? Object.fromEntries(
+        Object.entries({
+          Line1: addr.line1?.trim(),
+          Line2: addr.line2?.trim(),
+          City: addr.city?.trim(),
+          CountrySubDivisionCode: addr.state?.trim(),
+          PostalCode: addr.postalCode?.trim(),
+          Country: addr.country?.trim(),
+        }).filter(([, value]) => Boolean(value)),
+      )
+    : {};
+  return {
+    DisplayName: displayName,
+    ...(input.givenName?.trim() ? { GivenName: input.givenName.trim().slice(0, 100) } : {}),
+    ...(input.familyName?.trim() ? { FamilyName: input.familyName.trim().slice(0, 100) } : {}),
+    PrimaryEmailAddr: { Address: email },
+    ...(phone10 ? { PrimaryPhone: { FreeFormNumber: phone10 } } : {}),
+    ...(Object.keys(billAddr).length > 0 ? { BillAddr: billAddr } : {}),
+  };
+}
+
+/**
+ * Look-Ahead 4.1 resolution order (QBO I/O injected):
+ *  1. ACTIVE customer by email (never an inactive one: Error 610).
+ *  2. `Active IN (true, false)` DisplayName match, reused only when active AND phone or
+ *     ZIP + street number agree.
+ *  3. Create. A 6240 / 610 / 4000 fault moves to the next disambiguated DisplayName, so a
+ *     name collision (inactive customer, Vendor, Employee, namesake) never halts the deposit.
+ */
+export async function resolveQboCustomer(
+  input: FindOrCreateQboCustomerInput,
+  deps: QboCustomerDeps,
+): Promise<QboCustomerResolution> {
   const cleanEmail = input.email.trim().toLowerCase();
   if (!cleanEmail) {
     throw new QboConfigError("Customer email is required for QBO customer resolution.");
   }
+  const hints = buildQboCustomerIdentityHints(input);
+
+  // A 4000 parse fault on a lookup is inconclusive, not fatal: the POST arbitrates.
+  const lookup = async (soql: string): Promise<QboCustomerRow[] | null> => {
+    try {
+      return await deps.query(soql);
+    } catch (error) {
+      if (classifyQboCustomerFault(errorMessage(error)) === "query_parse") return null;
+      throw error;
+    }
+  };
+
+  const byEmail = await lookup(
+    `${QBO_CUSTOMER_SELECT} WHERE Active IN (true, false) AND PrimaryEmailAddr = '${escapeQboSqlLiteral(cleanEmail)}' MAXRESULTS 10`,
+  );
+  const emailHit = pickActiveQboEmailMatch(byEmail);
+  if (emailHit) {
+    return {
+      id: emailHit.Id.trim(),
+      displayName: emailHit.DisplayName?.trim() || cleanEmail,
+      matchedBy: "email",
+      disambiguated: false,
+    };
+  }
+
+  const cleanName =
+    sanitizeQboDisplayName(input.displayName) ||
+    sanitizeQboDisplayName([input.givenName, input.familyName].filter(Boolean).join(" ")) ||
+    sanitizeQboDisplayName(cleanEmail);
+  const byName = await lookup(
+    `${QBO_CUSTOMER_SELECT} WHERE Active IN (true, false) AND DisplayName = '${escapeQboSqlLiteral(cleanName)}' MAXRESULTS 10`,
+  );
+  const decision = byName
+    ? decideQboDisplayNameMatch(byName, hints, cleanName)
+    : ({ action: "create", reason: "no_rows" } as const);
+  if (decision.action === "reuse") {
+    return {
+      id: decision.id,
+      displayName: decision.displayName,
+      matchedBy: "display_name",
+      disambiguated: false,
+    };
+  }
+
+  const fallbacks = qboDisambiguatedDisplayNames({
+    cleanName,
+    zip5: hints.zip5,
+    sourceId: input.sourceId,
+    fallbackKey: qboStableShortKey(cleanEmail),
+  });
+  // Zero Customer rows can still collide with a Vendor/Employee: try the clean name first and
+  // let a 6240 move on. An inactive or distinct namesake goes straight to a disambiguator.
+  const candidates = decision.reason === "no_rows" ? [cleanName, ...fallbacks] : fallbacks;
+
+  let lastFault: unknown = null;
+  for (const name of candidates) {
+    let created: { Id?: string; DisplayName?: string } | null | undefined;
+    try {
+      created = await deps.create(buildQboCustomerCreateBody(name, cleanEmail, input, hints.phone10));
+    } catch (error) {
+      if (classifyQboCustomerFault(errorMessage(error)) === null) throw error;
+      lastFault = error;
+      continue;
+    }
+    const createdId = created?.Id?.trim() ?? "";
+    if (!/^\d+$/.test(createdId)) {
+      throw new Error("QBO Customer create returned no numeric Id.");
+    }
+    return {
+      id: createdId,
+      displayName: created?.DisplayName?.trim() || name,
+      matchedBy: "created",
+      disambiguated: name !== cleanName,
+    };
+  }
+  throw new Error(
+    `QBO Customer create collided on every disambiguated DisplayName for "${cleanName}": ${errorMessage(lastFault).slice(0, 200)}`,
+  );
+}
+
+export async function findOrCreateQboCustomer(
+  input: FindOrCreateQboCustomerInput,
+): Promise<QboCustomerResolution> {
+  if (!input.email.trim()) {
+    throw new QboConfigError("Customer email is required for QBO customer resolution.");
+  }
   const realmId = await getActiveRealmId();
-  const escapedEmail = cleanEmail.replace(/\\/g, "\\\\").replace(/'/g, "\\'");
-  const byEmailQuery = `SELECT Id, DisplayName, PrimaryEmailAddr FROM Customer WHERE PrimaryEmailAddr = '${escapedEmail}' MAXRESULTS 5`;
-  const byEmailRes = (await qboFetch(
-    `/v3/company/${encodeURIComponent(realmId)}/query?query=${encodeURIComponent(byEmailQuery)}&minorversion=75`,
-    { method: "GET" },
-  )) as {
-    QueryResponse?: { Customer?: Array<{ Id?: string; DisplayName?: string }> };
-  };
-  const existingEmail = byEmailRes?.QueryResponse?.Customer?.[0];
-  if (existingEmail?.Id && /^\d+$/.test(existingEmail.Id.trim())) {
-    return {
-      id: existingEmail.Id.trim(),
-      displayName: existingEmail.DisplayName?.trim() || cleanEmail,
-    };
-  }
-
-  const baseDisplay =
-    (input.displayName ?? "").trim() ||
-    [input.givenName, input.familyName].filter(Boolean).join(" ").trim() ||
-    cleanEmail;
-  const safeDisplay = baseDisplay.replace(/[:\r\n\t]+/g, " ").trim().slice(0, 95) || cleanEmail;
-  const escapedDisplay = safeDisplay.replace(/\\/g, "\\\\").replace(/'/g, "\\'");
-  const byNameQuery = `SELECT Id, DisplayName FROM Customer WHERE DisplayName = '${escapedDisplay}' MAXRESULTS 5`;
-  const byNameRes = (await qboFetch(
-    `/v3/company/${encodeURIComponent(realmId)}/query?query=${encodeURIComponent(byNameQuery)}&minorversion=75`,
-    { method: "GET" },
-  )) as {
-    QueryResponse?: { Customer?: Array<{ Id?: string; DisplayName?: string }> };
-  };
-  const existingByName = byNameRes?.QueryResponse?.Customer?.[0];
-  if (existingByName?.Id && /^\d+$/.test(existingByName.Id.trim())) {
-    return {
-      id: existingByName.Id.trim(),
-      displayName: existingByName.DisplayName?.trim() || safeDisplay,
-    };
-  }
-
-  const created = (await qboFetch(
-    `/v3/company/${encodeURIComponent(realmId)}/customer?minorversion=75`,
-    {
-      method: "POST",
-      body: JSON.stringify({
-        DisplayName: safeDisplay,
-        ...(input.givenName?.trim() ? { GivenName: input.givenName.trim().slice(0, 100) } : {}),
-        ...(input.familyName?.trim() ? { FamilyName: input.familyName.trim().slice(0, 100) } : {}),
-        PrimaryEmailAddr: { Address: cleanEmail },
-      }),
+  const base = `/v3/company/${encodeURIComponent(realmId)}`;
+  return resolveQboCustomer(input, {
+    async query(soql) {
+      const res = (await qboFetch(
+        `${base}/query?query=${encodeURIComponent(soql)}&minorversion=75`,
+        { method: "GET" },
+      )) as { QueryResponse?: { Customer?: QboCustomerRow[] } };
+      return Array.isArray(res?.QueryResponse?.Customer) ? res.QueryResponse.Customer : [];
     },
-  )) as { Customer?: { Id?: string; DisplayName?: string } };
-
-  const createdId = created?.Customer?.Id?.trim() ?? "";
-  if (!/^\d+$/.test(createdId)) {
-    throw new Error("QBO Customer create returned no numeric Id.");
-  }
-  return {
-    id: createdId,
-    displayName: created?.Customer?.DisplayName?.trim() || safeDisplay,
-  };
+    async create(body) {
+      const res = (await qboFetch(`${base}/customer?minorversion=75`, {
+        method: "POST",
+        body: JSON.stringify(body),
+      })) as { Customer?: { Id?: string; DisplayName?: string } };
+      return res?.Customer ?? null;
+    },
+  });
 }
 
 export async function findQboJournalEntryByDocNumber(

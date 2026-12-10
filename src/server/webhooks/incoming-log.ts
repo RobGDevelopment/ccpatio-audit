@@ -2,8 +2,15 @@ import { eq } from "drizzle-orm";
 import { getDb } from "@/server/db/client";
 import { incoming_webhooks } from "@/server/db/schema";
 
+export type IncomingWebhookSource =
+  | "woocommerce"
+  | "ghl"
+  | "cad_convert"
+  | "katana"
+  | "clover";
+
 export type WebhookLogInput = {
-  source: "woocommerce" | "ghl" | "cad_convert" | "katana";
+  source: IncomingWebhookSource;
   eventName: string;
   idempotencyKey: string;
   payload: unknown;
