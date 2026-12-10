@@ -113,11 +113,27 @@ function cleanCode(code: string): string {
   return code.trim().toUpperCase().replace(/[^A-Z0-9]/g, "");
 }
 
+/**
+ * Preserve hyphenated piece types (DIN-BTH, ARM-SOF) for FIN-* stems.
+ * Falls back to alphanumeric-only for legacy single tokens.
+ */
+export function cleanFurnitureTypeCode(code: string): string {
+  const t = code
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9-]/g, "")
+    .replace(/-+/g, "-")
+    .replace(/^-|-$/g, "");
+  if (/^[A-Z0-9]+(?:-[A-Z0-9]+)*$/.test(t) && t.length >= 2) return t;
+  return cleanCode(code);
+}
+
 export function buildAutoSku(input: AutoSkuInput): AutoSkuResult {
   const col = cleanCode(input.collectionCode);
-  const typ = cleanCode(input.furnitureTypeCode);
+  const typ = cleanFurnitureTypeCode(input.furnitureTypeCode);
   if (!col || !typ) throw new Error("Collection and furniture type codes are required.");
-  if (RESERVED.has(col) || RESERVED.has(typ)) {
+  const typSegments = typ.split("-");
+  if (RESERVED.has(col) || typSegments.some((s) => RESERVED.has(s)) || RESERVED.has(typ)) {
     throw new Error(`Reserved code cannot be used in SKU (${col}/${typ}).`);
   }
 
@@ -189,7 +205,7 @@ export async function generateCollisionCheckedSku(
   for (let attempt = 2; attempt <= maxAttempts; attempt++) {
     const alt = buildAutoSku({
       ...input,
-      furnitureTypeCode: `${cleanCode(input.furnitureTypeCode)}${attempt}`,
+      furnitureTypeCode: `${cleanFurnitureTypeCode(input.furnitureTypeCode)}${attempt}`,
     });
     // Prefer numeric size disambiguation when dims exist.
     const withTag =

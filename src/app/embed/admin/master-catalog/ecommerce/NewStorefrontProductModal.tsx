@@ -24,6 +24,13 @@ import {
   SURFACE_PROFILE_OPTIONS,
   type SurfaceProfile,
 } from "@/server/ecommerce/portal-readiness";
+import {
+  CUSTOM_PIECE_CODE_OPTION,
+  FILENAME_HELPER_PRODUCT_TYPES,
+  defaultSurfaceForPiece,
+  resolvePieceArchetype,
+  validateCustomPieceCode,
+} from "@/server/ecommerce/sketchup-filename-minter";
 import { mintStorefrontProductAction } from "../actions";
 
 type Props = {
@@ -45,6 +52,8 @@ export default function NewStorefrontProductModal({
   const [collectionCode, setCollectionCode] = useState("BRV");
   const [customCollection, setCustomCollection] = useState("");
   const [archetype, setArchetype] = useState<ProductArchetype>("seating");
+  const [pieceSelect, setPieceSelect] = useState("OTT");
+  const [customPieceCode, setCustomPieceCode] = useState("");
   const [familyTitle, setFamilyTitle] = useState("");
   const [surfaceProfile, setSurfaceProfile] =
     useState<SurfaceProfile>("Cushion + Frame");
@@ -62,6 +71,30 @@ export default function NewStorefrontProductModal({
   ]);
   const [busy, start] = useTransition();
 
+  const resolvedPieceCode =
+    pieceSelect === CUSTOM_PIECE_CODE_OPTION
+      ? validateCustomPieceCode(customPieceCode).ok
+        ? customPieceCode.trim().toUpperCase()
+        : ""
+      : pieceSelect;
+
+  const resolvedPieceLabel =
+    FILENAME_HELPER_PRODUCT_TYPES.find((t) => t.code === resolvedPieceCode)
+      ?.label ?? (resolvedPieceCode || "Custom");
+
+  function applyPieceType(code: string, label: string) {
+    const arch = resolvePieceArchetype(code);
+    setArchetype(arch);
+    setSurfaceProfile(defaultSurfaceForPiece(code));
+    setVariations((prev) =>
+      prev.map((v, i) =>
+        i === 0
+          ? { ...v, furnitureTypeCode: code, furnitureTypeLabel: label }
+          : v,
+      ),
+    );
+  }
+
   const collectionLabel =
     STOREFRONT_COLLECTIONS.find((c) => c.code === collectionCode)?.label ||
     customCollection ||
@@ -71,15 +104,29 @@ export default function NewStorefrontProductModal({
     return variations.map((v) =>
       previewMintSkuPure({
         collectionCode: collectionCode === "CUS" ? customCollection || "CUS" : collectionCode,
-        furnitureTypeCode: v.furnitureTypeCode || ARCHETYPE_TYPE_CODES[archetype].code,
+        furnitureTypeCode:
+          v.furnitureTypeCode ||
+          resolvedPieceCode ||
+          ARCHETYPE_TYPE_CODES[archetype].code,
         lengthIn: v.lengthIn,
         depthIn: v.depthIn,
         facing: v.facing,
         collectionLabel,
-        furnitureTypeLabel: v.furnitureTypeLabel || ARCHETYPE_TYPE_CODES[archetype].label,
+        furnitureTypeLabel:
+          v.furnitureTypeLabel ||
+          resolvedPieceLabel ||
+          ARCHETYPE_TYPE_CODES[archetype].label,
       }),
     );
-  }, [variations, collectionCode, customCollection, archetype, collectionLabel]);
+  }, [
+    variations,
+    collectionCode,
+    customCollection,
+    archetype,
+    collectionLabel,
+    resolvedPieceCode,
+    resolvedPieceLabel,
+  ]);
 
   if (!open) return null;
 
@@ -204,6 +251,51 @@ export default function NewStorefrontProductModal({
                   data-testid="mint-custom-collection"
                   value={customCollection}
                   onChange={(e) => setCustomCollection(e.target.value.toUpperCase())}
+                  className="mt-0.5 h-9 w-full rounded border border-slate-300 bg-white px-2 font-mono text-xs text-slate-900"
+                />
+              </label>
+            ) : null}
+            <label className="text-[10px] font-semibold uppercase tracking-wide text-slate-700">
+              Piece Type
+              <select
+                data-testid="mint-piece-type"
+                value={pieceSelect}
+                onChange={(e) => {
+                  const v = e.target.value;
+                  setPieceSelect(v);
+                  if (v === CUSTOM_PIECE_CODE_OPTION) return;
+                  const label =
+                    FILENAME_HELPER_PRODUCT_TYPES.find((t) => t.code === v)
+                      ?.label ?? v;
+                  applyPieceType(v, label);
+                }}
+                className="mt-0.5 h-9 w-full rounded border border-slate-300 bg-white px-2 text-xs text-slate-900"
+              >
+                {FILENAME_HELPER_PRODUCT_TYPES.map((t) => (
+                  <option key={t.code} value={t.code}>
+                    {t.code} — {t.label}
+                  </option>
+                ))}
+                <option value={CUSTOM_PIECE_CODE_OPTION}>
+                  + Custom Piece Code…
+                </option>
+              </select>
+            </label>
+            {pieceSelect === CUSTOM_PIECE_CODE_OPTION ? (
+              <label className="text-[10px] font-semibold uppercase tracking-wide text-slate-700">
+                Custom piece code (AAA or AAA-BBB)
+                <input
+                  data-testid="mint-custom-piece-code"
+                  value={customPieceCode}
+                  onChange={(e) => {
+                    const raw = e.target.value
+                      .toUpperCase()
+                      .replace(/[^A-Z-]/g, "");
+                    setCustomPieceCode(raw);
+                    const v = validateCustomPieceCode(raw);
+                    if (v.ok) applyPieceType(v.code, v.code);
+                  }}
+                  placeholder="DIN-BTH"
                   className="mt-0.5 h-9 w-full rounded border border-slate-300 bg-white px-2 font-mono text-xs text-slate-900"
                 />
               </label>

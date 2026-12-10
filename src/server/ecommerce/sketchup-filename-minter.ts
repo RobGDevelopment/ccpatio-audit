@@ -113,10 +113,21 @@ export const VALID_FILENAME_EXAMPLES = [
   "FIN-BRV-ARM-SOF-72X34.dae",
   "FIN-OCN-TAB-30X12-BAR.glb",
   "FIN-WFT-DIN-TAB-72X28.dae",
+  "FIN-BRV-DIN-BTH-72X28.glb",
   "ADDON-BRV-PIL-SQB-17X17.glb",
   "ADDON-ALL-COV-PRO-72X34.dae",
   "ADDON-ESY-ACC-IRONWOOD-12X12.glb",
 ] as const;
+
+export {
+  CUSTOM_PIECE_CODE_OPTION,
+  CUSTOM_PIECE_CODE_RE,
+  PIECE_TYPE_CATALOG,
+  defaultSurfaceForPiece,
+  resolvePieceArchetype,
+  validateCustomPieceCode,
+} from "@/server/ecommerce/piece-type-registry";
+export { FILENAME_HELPER_PRODUCT_TYPES } from "@/server/ecommerce/piece-type-registry";
 
 const EXT_RE = /\.(dae|glb)$/i;
 const DIM_TOKEN_RE = /^(\d+(?:\.\d+)?)(?:X(\d+(?:\.\d+)?))?$/i;
@@ -603,22 +614,6 @@ export const FILENAME_HELPER_COLLECTIONS = [
   { code: "TJM", label: "Tenjam" },
   { code: "FLY", label: "Fly" },
   { code: "ALL", label: "All collections (add-ons)" },
-] as const;
-
-export const FILENAME_HELPER_PRODUCT_TYPES = [
-  { code: "ARM-SOF", label: "Armless Sofa" },
-  { code: "LOV-SOF", label: "Loveseat" },
-  { code: "COR-SOF", label: "Corner Sofa" },
-  { code: "TAB", label: "Table" },
-  { code: "DIN-TAB", label: "Dining Table" },
-  { code: "COF-TAB", label: "Coffee Table" },
-  { code: "SID-TAB", label: "Side Table" },
-  { code: "CHA", label: "Chair" },
-  { code: "DIN-CHA", label: "Dining Chair" },
-  { code: "OTT", label: "Ottoman" },
-  { code: "CHS", label: "Chaise" },
-  { code: "SWG", label: "Swing" },
-  { code: "BST", label: "Barstool" },
 ] as const;
 
 export const FILENAME_HELPER_ADDON_CATS = [
