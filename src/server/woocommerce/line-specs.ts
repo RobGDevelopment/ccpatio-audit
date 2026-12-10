@@ -9,6 +9,8 @@ import {
   canonicalizeFinishSkuForDedupe,
   classifyFinishKey,
   FINISH_SLOTS,
+  isBareCanvasFabricValue,
+  isUnmappedWapfMaterialKey,
   isWapfFinishTierLabel,
   metaKeyFromEntry,
   metaValueFromEntry,
@@ -196,6 +198,103 @@ export function dedupeLineAddonsPreferringStorefront(
   return out;
 }
 
+/** Hub plugin v1.8.6 machine-canonical add-on meta (Look-Ahead 2). */
+export const SELECTED_ADDONS_V2_META_KEY = "_ccpatio_selected_addons_v2";
+export const PROTECTIVE_COVER_ADDON_SKU = "ADD-PRO-COV";
+export const PROTECTIVE_COVER_CHOICES = ["Gray", "Tan"] as const;
+export type ProtectiveCoverChoice = (typeof PROTECTIVE_COVER_CHOICES)[number];
+
+export type SelectedAddonChoice = {
+  lineIndex: number;
+  wooLineItemId: number | null;
+  sku: string;
+  qboSku: string | null;
+  choice: string;
+  quantity: number;
+};
+
+function normalizeCoverChoice(raw: string): ProtectiveCoverChoice | null {
+  const v = raw.trim().toLowerCase();
+  if (v === "gray" || v === "grey") return "Gray";
+  if (v === "tan") return "Tan";
+  return null;
+}
+
+function parseSelectedAddonsV2(value: unknown): unknown[] | null {
+  let parsed: unknown = value;
+  if (typeof parsed === "string") {
+    if (!parsed.trim()) return [];
+    try {
+      parsed = JSON.parse(parsed) as unknown;
+    } catch {
+      return null;
+    }
+  }
+  return Array.isArray(parsed) ? parsed : null;
+}
+
+/**
+ * Look-Ahead 2: `[Gray | Tan]` (and any other `choice`) selections from
+ * `_ccpatio_selected_addons_v2`, per Woo line. Invalid cover colours are issues (quarantine).
+ */
+export function extractSelectedAddonChoices(order: WooOrderWebhook): {
+  choices: SelectedAddonChoice[];
+  issues: SkuIngressIssue[];
+} {
+  const choices: SelectedAddonChoice[] = [];
+  const issues: SkuIngressIssue[] = [];
+  order.line_items.forEach((item, index) => {
+    item.meta_data.forEach((entry, metaIndex) => {
+      if (String(entry.key ?? "").trim() !== SELECTED_ADDONS_V2_META_KEY) return;
+      const path = `line_items.${index}.meta_data.${metaIndex}.value`;
+      const list = parseSelectedAddonsV2(entry.value);
+      if (list === null) {
+        issues.push({ path, message: `${SELECTED_ADDONS_V2_META_KEY} is not a JSON array.` });
+        return;
+      }
+      for (const raw of list) {
+        if (!raw || typeof raw !== "object") continue;
+        const rec = raw as Record<string, unknown>;
+        const sku = typeof rec.sku === "string" ? normalizeSku(rec.sku) : "";
+        const rawChoice = typeof rec.choice === "string" ? rec.choice.trim() : "";
+        if (!sku || !rawChoice) continue;
+        let choice = rawChoice;
+        if (sku === PROTECTIVE_COVER_ADDON_SKU) {
+          const cover = normalizeCoverChoice(rawChoice);
+          if (!cover) {
+            issues.push({
+              path,
+              message: `${PROTECTIVE_COVER_ADDON_SKU} cover colour "${rawChoice}" is not one of ${PROTECTIVE_COVER_CHOICES.join(" | ")}.`,
+            });
+            continue;
+          }
+          choice = cover;
+        }
+        choices.push({
+          lineIndex: index,
+          wooLineItemId: typeof item.id === "number" ? item.id : null,
+          sku,
+          qboSku: typeof rec.qbo_sku === "string" && rec.qbo_sku.trim() ? rec.qbo_sku.trim().toUpperCase() : null,
+          choice,
+          quantity: Math.max(1, Math.floor(Number(rec.qty ?? 1) || 1)),
+        });
+      }
+    });
+  });
+  return { choices, issues };
+}
+
+const DEFERRED_SLOT_WORDS: ReadonlyArray<[RegExp, FinishSlot]> = [
+  [/powder/, "powder_coat"],
+  [/dekton|tabletop/, "dekton"],
+  [/fabric|cushion|upholster|sunbrella|ultraleather/, "fabric"],
+];
+
+function slotForUnmappedKey(normalizedKey: string): FinishSlot {
+  for (const [re, slot] of DEFERRED_SLOT_WORDS) if (re.test(normalizedKey)) return slot;
+  return "fabric";
+}
+
 export function extractWooLineSpecs(order: WooOrderWebhook): ExtractedLineSpecs {
   const issues: SkuIngressIssue[] = [];
   const specs: WooLineSpec[] = [];
@@ -215,6 +314,8 @@ export function extractWooLineSpecs(order: WooOrderWebhook): ExtractedLineSpecs 
     const finishes: Partial<Record<FinishSlot, string>> = {};
     const addons: WooLineAddon[] = [];
     let storefrontJsonPresent = false;
+    /** Resolved only if no accepted key fills the slot (canonical `_ccpatio_*_sku` wins). */
+    const deferred: Array<{ slot: FinishSlot; issue: SkuIngressIssue }> = [];
 
     item.meta_data.forEach((entry, metaIndex) => {
       const keyPath = `line_items.${index}.meta_data.${metaIndex}`;
@@ -341,7 +442,23 @@ export function extractWooLineSpecs(order: WooOrderWebhook): ExtractedLineSpecs 
         }
       }
 
-      if (keyClass.kind === "ignored") return;
+      if (keyClass.kind === "ignored") {
+        if (
+          rawEarly &&
+          !isFalsyAddonFlag(rawEarly) &&
+          !isWapfFinishTierLabel(rawEarly) &&
+          isUnmappedWapfMaterialKey(resolvedKey)
+        ) {
+          deferred.push({
+            slot: slotForUnmappedKey(normalizedMetaKey),
+            issue: {
+              path: `${keyPath}.key`,
+              message: `Unmapped required WAPF field "${resolvedKey}" = "${rawEarly}" selects a material the hub cannot map. Quarantined for review (never silently dropped).`,
+            },
+          });
+        }
+        return;
+      }
 
       if (keyClass.kind === "rejected") {
         issues.push({
@@ -356,6 +473,17 @@ export function extractWooLineSpecs(order: WooOrderWebhook): ExtractedLineSpecs 
         issues.push({
           path: `${keyPath}.value`,
           message: `Finish "${keyClass.slot}" is empty. A finish value must be a hub SKU.`,
+        });
+        return;
+      }
+
+      if (keyClass.slot === "fabric" && isBareCanvasFabricValue(raw)) {
+        deferred.push({
+          slot: "fabric",
+          issue: {
+            path: `${keyPath}.value`,
+            message: `Fabric "${raw}" is ambiguous (bare "canvas" names the whole Canvas family). Quarantined; a specific colour SKU is required.`,
+          },
         });
         return;
       }
@@ -395,6 +523,10 @@ export function extractWooLineSpecs(order: WooOrderWebhook): ExtractedLineSpecs 
       finishes[keyClass.slot] = sku;
     });
 
+    for (const { slot, issue } of deferred) {
+      if (finishes[slot] === undefined) issues.push(issue);
+    }
+
     specs.push({
       index,
       wooLineItemId: typeof item.id === "number" ? item.id : null,
@@ -405,5 +537,6 @@ export function extractWooLineSpecs(order: WooOrderWebhook): ExtractedLineSpecs 
     });
   });
 
+  issues.push(...extractSelectedAddonChoices(order).issues);
   return { specs, issues };
 }

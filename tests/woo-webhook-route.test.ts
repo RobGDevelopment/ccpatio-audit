@@ -4,6 +4,7 @@ import {
   BASE_SKU,
   FAB_SKU,
   defaultRecords,
+  makeClaimFake,
   makeHub,
   makeIncomingLogFake,
   skuRecord,
@@ -29,8 +30,16 @@ const h = vi.hoisted(() => ({
   log: null as unknown as ReturnType<typeof import("./helpers/woo-fakes").makeIncomingLogFake>,
   hub: null as unknown as ReturnType<typeof import("./helpers/woo-fakes").makeHub>,
   testOrderAuditIds: new Map<string, string>(),
+  claims: null as unknown as ReturnType<typeof import("./helpers/woo-fakes").makeClaimFake>,
 }));
 
+vi.mock("@/server/woocommerce/order-saga-claim", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/server/woocommerce/order-saga-claim")>()),
+  claimWooOrderSaga: (input: Parameters<typeof h.claims.claim>[0]) => h.claims.claim(input),
+  claimWooReversal: (input: Parameters<typeof h.claims.claimReversal>[0]) => h.claims.claimReversal(input),
+  markWooClaimEnqueued: (id: string) => h.claims.markEnqueued(id),
+  markWooReversalEnqueued: (key: string) => h.claims.markReversalEnqueued(key),
+}));
 vi.mock("@/inngest/client", () => ({ inngest: { send: h.send } }));
 vi.mock("@/server/alerts/oh-crap", () => ({ sendOhCrapAlert: h.alert }));
 vi.mock("@/server/sre/saga-store", () => ({ sagaStore: { get: h.sagaGet } }));
@@ -88,6 +97,7 @@ const post = (order: unknown, opts: Parameters<typeof request>[1] = {}) =>
   POST(request(JSON.stringify(order), opts));
 
 beforeEach(() => {
+  h.claims = makeClaimFake();
   h.calls.length = 0;
   h.log = makeIncomingLogFake();
   h.hub = makeHub();
@@ -392,16 +402,28 @@ describe("POST /api/webhooks/woocommerce", () => {
     expect(h.send).not.toHaveBeenCalled();
   });
 
-  it("unpaid (pending / on-hold): 200 awaiting_payment and NO inngest.send", async () => {
-    for (const status of ["pending", "on-hold", "checkout-draft"]) {
-      const res = await post(wooOrder({ status, date_paid: null }));
+  it("unpaid: pending -> 200 ignored_pending, on-hold -> 200 held, checkout-draft -> awaiting_payment; NO inngest.send", async () => {
+    const expected: Record<string, unknown> = {
+      pending: { accepted: true, ignored: true, reason: "ignored_pending" },
+      "on-hold": { accepted: true, held: true, reason: "on_hold_unsettled" },
+      "checkout-draft": { accepted: true, awaiting_payment: true },
+    };
+    for (const status of Object.keys(expected)) {
+      const res = await post(wooOrder({ status, date_paid: null }), { delivery: `d-${status}` });
       expect(res.status).toBe(200);
-      expect(await res.json()).toEqual({
-        accepted: true,
-        awaiting_payment: true,
-      });
+      expect(await res.json()).toEqual(expected[status]);
     }
     expect(h.send).not.toHaveBeenCalled();
+    expect(h.claims.fulfill.size).toBe(0);
+  });
+
+  it("pending / on-hold WITH date_paid (async ACH, abandoned 3DS) never dispatch", async () => {
+    for (const status of ["pending", "on-hold"]) {
+      const res = await post(wooOrder({ status }), { delivery: `d-paid-${status}` });
+      expect(res.status).toBe(200);
+    }
+    expect(h.send).not.toHaveBeenCalled();
+    expect(h.claims.fulfill.size).toBe(0);
   });
 
   it("an unpaid order with a bad finish is quarantined early (visible before the customer pays)", async () => {
@@ -523,12 +545,22 @@ describe("POST /api/webhooks/woocommerce", () => {
     expect(h.send).not.toHaveBeenCalled();
   });
 
-  it("paid order later cancelled/refunded: alert, 200, NO send, never a delete", async () => {
+  it("paid order later cancelled/refunded: alert, 200, reversal leg dispatched (never woo.order.validated, never a delete)", async () => {
     for (const status of ["cancelled", "refunded"]) {
       h.alert.mockClear();
+      h.send.mockClear();
       const res = await post(wooOrder({ status }), { delivery: `d-${status}` });
       expect(res.status).toBe(200);
-      expect(h.send).not.toHaveBeenCalled();
+      expect(await res.json()).toMatchObject({
+        accepted: true,
+        needsHuman: true,
+        reversal: status === "cancelled" ? "cancel" : "full_refund",
+        reversalDispatched: true,
+      });
+      expect(h.send).toHaveBeenCalledTimes(1);
+      const sent = h.send.mock.calls[0]![0] as { id: string; name: string; data: Record<string, unknown> };
+      expect(sent.name).toBe("woo.order.reversal");
+      expect(sent.id).toMatch(/^woo:reversal:woo:1042:rev:[0-9a-f]{12}$/);
       expect(h.alert).toHaveBeenCalledTimes(1);
       const alert = h.alert.mock.calls[0]![0] as { source: string; message: string };
       expect(alert.source).toBe("woocommerce");
@@ -542,7 +574,7 @@ describe("POST /api/webhooks/woocommerce", () => {
     const res = await post(wooOrder({ status: "cancelled", date_paid: null }));
     expect(res.status).toBe(200);
     expect(h.alert).toHaveBeenCalledTimes(1);
-    expect(h.send).not.toHaveBeenCalled();
+    expect(h.send.mock.calls.map((c) => (c[0] as { name: string }).name)).toEqual(["woo.order.reversal"]);
   });
 
   it("a redelivered post-paid cancel does not alert twice (audit row already exists)", async () => {

@@ -339,9 +339,9 @@ const FABRIC_NAME_INDEX: ReadonlyMap<string, string> = (() => {
   m.set("snowcap ultraleather", "FAB-SNO-CAP");
   m.set("black moor ultraleather", "FAB-BLA-MOO");
   m.set("savanna ultraleather", "FAB-SAV-ULT");
-  // Explicit short nicknames used in legacy APF tests
+  // Explicit short nicknames used in legacy APF tests. Bare "canvas" is NOT mapped: it names a
+  // Sunbrella family (White / Black / Henna / Navy), never one colour (see isBareCanvasFabricValue).
   m.set("ash", "FAB-ACT-ASH");
-  m.set("canvas", "FAB-ACT-ASH");
   return m;
 })();
 
@@ -482,6 +482,34 @@ export function isWapfFinishTierLabel(raw: string): boolean {
     .replace(/\s+/g, " ")
     .trim();
   return /^(?:premium\s+)?(?:sunbrella|ultraleather)(?:\s+fabrics?)?$/i.test(cleaned);
+}
+
+/**
+ * Wave 3B guard: a fabric value of just "Canvas" (or "Sunbrella Canvas") names the whole
+ * Canvas family and cannot pick one colour. It must quarantine, never default to a SKU.
+ */
+export function isBareCanvasFabricValue(raw: string): boolean {
+  const cleaned = stripApfPriceSuffix(raw.trim())
+    .replace(/[®™]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  return /^(?:sunbrella\s+)?canvas(?:\s+fabrics?)?$/i.test(cleaned);
+}
+
+/**
+ * Material-selecting words in a customer-visible WAPF / APF field label. A label carrying one
+ * that is not an accepted finish slot would otherwise be silently dropped (wrong build).
+ */
+const WAPF_MATERIAL_LABEL_RE =
+  /(?:^|_)(?:fabrics?|cushions?|upholstery|powder|powdercoat|dekton|tabletop|sunbrella|ultraleather)(?:_|$)/;
+
+/** Unmapped required WAPF material selector (quarantine), given an `ignored` key class. */
+export function isUnmappedWapfMaterialKey(rawKey: string): boolean {
+  if (rawKey.trim().startsWith("_")) return false;
+  const key = normalizeFinishKey(rawKey);
+  if (!key || FACING_META_KEYS.has(key)) return false;
+  if (/(?:_json|_ids?|_url|_image|_price|_hash)$/.test(key)) return false;
+  return WAPF_MATERIAL_LABEL_RE.test(key);
 }
 
 /**

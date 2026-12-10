@@ -11,6 +11,14 @@ import { inngestEventId } from "@/server/sre/idempotency";
 /** Event the registered `processWooCommerceOrder` function listens on. */
 export const WOO_ORDER_EVENT = "woo.order.validated";
 
+/** Wave 3B Packet 2.2: cancel / full refund / partial refund of an order already in the pipeline. */
+export const WOO_ORDER_REVERSAL_EVENT = "woo.order.reversal";
+
+/** Deterministic Inngest event id per reversal claim key. */
+export function wooReversalEventId(reversalKey: string): string {
+  return `woo:reversal:${reversalKey}`;
+}
+
 /** `saga_runs.saga_type` for the Woo paid-order saga. */
 export const WOO_SAGA_TYPE = "path_b_woo";
 

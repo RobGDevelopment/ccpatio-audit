@@ -5,6 +5,7 @@ import {
   BASE_SKU,
   FAB_SKU,
   PWD_SKU,
+  makeClaimFake,
   makeHub,
   makeIncomingLogFake,
   wooLine,
@@ -36,8 +37,16 @@ const h = vi.hoisted(() => ({
   resolvePending: vi.fn(),
   log: null as unknown as ReturnType<typeof import("./helpers/woo-fakes").makeIncomingLogFake>,
   hub: null as unknown as ReturnType<typeof import("./helpers/woo-fakes").makeHub>,
+  claims: null as unknown as ReturnType<typeof import("./helpers/woo-fakes").makeClaimFake>,
 }));
 
+vi.mock("@/server/woocommerce/order-saga-claim", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/server/woocommerce/order-saga-claim")>()),
+  claimWooOrderSaga: (input: Parameters<typeof h.claims.claim>[0]) => h.claims.claim(input),
+  claimWooReversal: (input: Parameters<typeof h.claims.claimReversal>[0]) => h.claims.claimReversal(input),
+  markWooClaimEnqueued: (id: string) => h.claims.markEnqueued(id),
+  markWooReversalEnqueued: (key: string) => h.claims.markReversalEnqueued(key),
+}));
 vi.mock("@/inngest/client", () => ({ inngest: { send: h.send } }));
 vi.mock("@/server/alerts/oh-crap", () => ({ sendOhCrapAlert: h.alert }));
 vi.mock("@/server/sre/saga-store", () => ({ sagaStore: { get: h.sagaGet } }));
@@ -93,6 +102,7 @@ const contractMeta = () => [
 ];
 
 beforeEach(() => {
+  h.claims = makeClaimFake();
   h.log = makeIncomingLogFake();
   h.hub = makeHub({ recipes: new Map([[BASE_SKU, CONTRACT_RECIPE]]) });
   h.send.mockReset().mockResolvedValue({ ids: ["evt"] });

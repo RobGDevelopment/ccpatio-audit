@@ -36,10 +36,22 @@ import {
   WOO_ACCEPTED_TOPICS,
   WOO_DELIVERY_KEY_FIELD,
   WOO_ORDER_EVENT,
+  WOO_ORDER_REVERSAL_EVENT,
   WOO_SAGA_TYPE,
   wooDeliveryKey,
   wooEventId,
+  wooReversalEventId,
 } from "@/server/woocommerce/ingress";
+import {
+  claimWooOrderSaga,
+  claimWooReversal,
+  classifyWooReversal,
+  fp16Of,
+  markWooClaimEnqueued,
+  markWooReversalEnqueued,
+  type WooReversalClassification,
+} from "@/server/woocommerce/order-saga-claim";
+import { readCutoverWatermark } from "@/server/woocommerce/pull-reconciler-policy";
 import {
   formatQuarantineAlert,
   parseWooOrderWebhook,
@@ -92,6 +104,12 @@ function readOrderId(parsedJson: unknown): string | null {
   if (typeof id === "number" && Number.isFinite(id)) return String(id);
   if (typeof id === "string" && id.trim()) return id.trim();
   return null;
+}
+
+function paidAtOrNull(raw: unknown): Date | null {
+  if (typeof raw !== "string" || !raw.trim()) return null;
+  const parsed = new Date(raw);
+  return Number.isNaN(parsed.getTime()) ? null : parsed;
 }
 
 function resolutionPathFor(externalId: string): string {
@@ -210,6 +228,87 @@ async function quarantineInvalid(input: {
   return NextResponse.json({ accepted: true, quarantined: true }, { status: 202 });
 }
 
+/**
+ * Packet 2.2: claim the reversal under the order's xact lock and hand it to
+ * `process-woocommerce-order-reversal`. Throws on persistence / enqueue failure (caller 500s so
+ * Woo redelivers; the claim stays `claimed` and is re-sent).
+ */
+async function dispatchReversal(input: {
+  orderId: string;
+  orderIdRaw: number | string;
+  reversal: WooReversalClassification;
+}): Promise<{ dispatched: boolean; fulfillClaimed: boolean; tombstoned: boolean }> {
+  const claim = await claimWooReversal({ wooOrderId: input.orderId, reversalKey: input.reversal.reversalKey });
+  if (claim.dispatch) {
+    await inngest.send({
+      id: wooReversalEventId(input.reversal.reversalKey),
+      name: WOO_ORDER_REVERSAL_EVENT,
+      data: {
+        id: input.orderIdRaw,
+        kind: input.reversal.kind,
+        reversalKey: input.reversal.reversalKey,
+        refundIds: input.reversal.refundIds,
+      },
+    });
+    try {
+      await markWooReversalEnqueued(input.reversal.reversalKey);
+    } catch (error) {
+      logRoute("error", "woo-reversal-enqueue-mark-failed", { orderId: input.orderId, error: errorText(error) });
+    }
+  }
+  return { dispatched: claim.dispatch, fulfillClaimed: claim.fulfillClaimed, tombstoned: claim.tombstoned === true };
+}
+
+/** A paid order whose manufacturing lines changed after the first paid run: quarantine, never rebuild. */
+async function quarantinePostPaymentEdit(input: {
+  order: unknown;
+  orderId: string;
+  deliveryKey: string;
+  fingerprint: string;
+  extra: Record<string, unknown>;
+}): Promise<NextResponse> {
+  const { orderId, deliveryKey } = input;
+  const issues: SkuIngressIssue[] = [
+    {
+      path: "(order)",
+      message:
+        "Order changed after payment (line items, finishes, shipping address, or customer). The paid order is already in the pipeline and is NOT reprocessed. Review by hand.",
+    },
+    { path: "(fingerprint)", message: input.fingerprint },
+  ];
+  let result: Awaited<ReturnType<typeof quarantineOnce>>;
+  try {
+    result = await quarantineOnce({
+      externalId: orderId,
+      rawPayload: input.order,
+      issues,
+      status: "post_payment_edit",
+    });
+  } catch (error) {
+    logRoute("error", "woo-quarantine-persist-failed", { orderId, error: errorText(error) });
+    return NextResponse.json({ error: "persistence_failed" }, { status: 500 });
+  }
+  if (result !== "unchanged") {
+    await alertBestEffort({
+      reason: "unknown",
+      source: "woocommerce",
+      externalId: orderId,
+      message: `WooCommerce order ${orderId} was edited AFTER payment. Katana was NOT updated and the order was NOT reprocessed. Compare the edit against the Katana sales order by hand.`,
+      resolutionPath: resolutionPathFor(orderId),
+    });
+  }
+  await markAudit(deliveryKey, orderId, "processed", `Order ${orderId}: post-payment edit quarantined.`);
+  return NextResponse.json(
+    {
+      accepted: true,
+      quarantined: true,
+      reason: "post_payment_edit",
+      ...input.extra,
+    },
+    { status: 202 },
+  );
+}
+
 export async function POST(req: Request) {
   const rawBody = await req.text();
 
@@ -317,6 +416,12 @@ export async function POST(req: Request) {
   const orderClass = classifyWooOrder(order);
   // Marker detection never skips HMAC (already verified) or SKU/floor resolution below.
   const testOrder = detectTestOrderMarkers(order);
+  const rawStatus = typeof order.status === "string" ? order.status.trim().toLowerCase() : "";
+  // `pending` (abandoned Klarna / 3DS) and `on-hold` (unsettled ACH / BACS / cheque) never
+  // dispatch, even when Woo stamped `date_paid`: Katana waits for `processing`.
+  const unsettled = rawStatus === "pending" || rawStatus === "on-hold";
+  const reversal = classifyWooReversal(order);
+  const prelaunchDenylisted = readCutoverWatermark().denylist.has(Number(orderId));
 
   // A cancelled/refunded/failed order whose saga already exists was paid at some point, even if
   // the payload no longer says so. That is a human case, never an automatic Katana delete.
@@ -330,7 +435,7 @@ export async function POST(req: Request) {
     }
   }
 
-  const isPaid = orderClass === "paid";
+  const isPaid = orderClass === "paid" && !unsettled;
   let audit: "inserted" | "duplicate";
   try {
     audit = await insertIncomingWebhookOnce({
@@ -342,8 +447,8 @@ export async function POST(req: Request) {
       errorMessage: isPaid
         ? undefined
         : terminalAfterPaid
-          ? `Order ${orderId} is ${String(order.status)} after payment; Katana NOT touched, human review.`
-          : `Order ${orderId} is ${orderClass} (${String(order.status)}); no Katana work.`,
+          ? `Order ${orderId} is ${String(order.status)} after payment; reversal matrix + human review.`
+          : `Order ${orderId} is ${unsettled ? "unsettled" : orderClass} (${String(order.status)}); no Katana work.`,
     });
   } catch (error) {
     logRoute("error", "woo-audit-persist-failed", { orderId, error: errorText(error) });
@@ -359,12 +464,23 @@ export async function POST(req: Request) {
   });
 
   if (terminalAfterPaid) {
+    // Packet 2.2: NOT_STARTED -> safe cancel; IN_PROGRESS / DONE -> STOP WORK hold + dlq_events.
+    // The reversal leg decides from LIVE Katana state; this route never touches Katana.
+    let reversalOutcome: Awaited<ReturnType<typeof dispatchReversal>> | null = null;
+    if (reversal && !prelaunchDenylisted) {
+      try {
+        reversalOutcome = await dispatchReversal({ orderId, orderIdRaw: order.id, reversal });
+      } catch (error) {
+        logRoute("error", "woo-reversal-dispatch-failed", { orderId, error: errorText(error) });
+        return NextResponse.json({ error: "persistence_failed" }, { status: 500 });
+      }
+    }
     if (audit === "inserted") {
       await alertBestEffort({
         reason: "unknown",
         source: "woocommerce",
         externalId: orderId,
-        message: `WooCommerce order ${orderId}: paid order changed to ${String(order.status)}, manual review. Katana order NOT touched.`,
+        message: `WooCommerce order ${orderId}: paid order changed to ${String(order.status)}, manual review. Katana order NOT touched by this webhook (never deleted); reversal leg ${reversalOutcome?.dispatched ? "dispatched" : "not dispatched"}.`,
         resolutionPath: resolutionPathFor(orderId),
       });
     }
@@ -372,6 +488,7 @@ export async function POST(req: Request) {
       {
         accepted: true,
         needsHuman: true,
+        ...(reversal ? { reversal: reversal.kind, reversalDispatched: reversalOutcome?.dispatched === true } : {}),
         ...testOrderResponseFields(testOrder, testOrderNote),
       },
       { status: 200 },
@@ -390,7 +507,7 @@ export async function POST(req: Request) {
     );
   }
 
-  if (orderClass === "awaiting_payment") {
+  if (orderClass === "awaiting_payment" || unsettled) {
     // Validate early so a bad SKU or finish is visible before the customer pays. A valid order
     // resolves this quarantine row when the paid delivery arrives.
     let early: Awaited<ReturnType<typeof resolveWooOrder>>;
@@ -403,6 +520,28 @@ export async function POST(req: Request) {
     if (!early.ok) {
       return quarantineInvalid({ externalId: orderId, rawPayload: order, issues: early.issues });
     }
+    if (rawStatus === "pending") {
+      return NextResponse.json(
+        {
+          accepted: true,
+          ignored: true,
+          reason: "ignored_pending",
+          ...testOrderResponseFields(testOrder, testOrderNote),
+        },
+        { status: 200 },
+      );
+    }
+    if (rawStatus === "on-hold") {
+      return NextResponse.json(
+        {
+          accepted: true,
+          held: true,
+          reason: "on_hold_unsettled",
+          ...testOrderResponseFields(testOrder, testOrderNote),
+        },
+        { status: 200 },
+      );
+    }
     return NextResponse.json(
       {
         accepted: true,
@@ -414,6 +553,44 @@ export async function POST(req: Request) {
   }
 
   // ---- Paid ------------------------------------------------------------------------------
+  // Look-Ahead 3.2 lock 1: historical pre-launch orders never enter the live pipeline.
+  if (prelaunchDenylisted) {
+    await markAudit(deliveryKey, orderId, "processed", `Order ${orderId}: pre-launch denylist tombstone; no pipeline work.`);
+    return NextResponse.json(
+      {
+        accepted: true,
+        ignored: true,
+        reason: "prelaunch_tombstone",
+        ...testOrderResponseFields(testOrder, testOrderNote),
+      },
+      { status: 200 },
+    );
+  }
+
+  // Packet 2.2 partial `shop_order_refund` on a processing order: hand to the reversal leg. An
+  // order already in the pipeline stops here; one that never dispatched continues below.
+  if (reversal?.kind === "partial_refund") {
+    let outcome: Awaited<ReturnType<typeof dispatchReversal>>;
+    try {
+      outcome = await dispatchReversal({ orderId, orderIdRaw: order.id, reversal });
+    } catch (error) {
+      logRoute("error", "woo-reversal-dispatch-failed", { orderId, error: errorText(error) });
+      return NextResponse.json({ error: "persistence_failed" }, { status: 500 });
+    }
+    if (outcome.fulfillClaimed || outcome.tombstoned) {
+      await markAudit(deliveryKey, orderId, "processed", `Order ${orderId}: partial refund routed to the reversal leg.`);
+      return NextResponse.json(
+        {
+          accepted: true,
+          reversal: "partial_refund",
+          reversalDispatched: outcome.dispatched,
+          ...testOrderResponseFields(testOrder, testOrderNote),
+        },
+        { status: 200 },
+      );
+    }
+  }
+
   const fingerprint = fingerprintWooOrder(order);
   let decision: Awaited<ReturnType<typeof decidePaidDelivery>>;
   try {
@@ -447,45 +624,13 @@ export async function POST(req: Request) {
   }
 
   if (decision.kind === "edited") {
-    const issues: SkuIngressIssue[] = [
-      {
-        path: "(order)",
-        message:
-          "Order changed after payment (line items, finishes, shipping address, or customer). The paid order is already in the pipeline and is NOT reprocessed. Review by hand.",
-      },
-      { path: "(fingerprint)", message: fingerprint },
-    ];
-    let result: Awaited<ReturnType<typeof quarantineOnce>>;
-    try {
-      result = await quarantineOnce({
-        externalId: orderId,
-        rawPayload: order,
-        issues,
-        status: "post_payment_edit",
-      });
-    } catch (error) {
-      logRoute("error", "woo-quarantine-persist-failed", { orderId, error: errorText(error) });
-      return NextResponse.json({ error: "persistence_failed" }, { status: 500 });
-    }
-    if (result !== "unchanged") {
-      await alertBestEffort({
-        reason: "unknown",
-        source: "woocommerce",
-        externalId: orderId,
-        message: `WooCommerce order ${orderId} was edited AFTER payment. Katana was NOT updated and the order was NOT reprocessed. Compare the edit against the Katana sales order by hand.`,
-        resolutionPath: resolutionPathFor(orderId),
-      });
-    }
-    await markAudit(deliveryKey, orderId, "processed", `Order ${orderId}: post-payment edit quarantined.`);
-    return NextResponse.json(
-      {
-        accepted: true,
-        quarantined: true,
-        reason: "post_payment_edit",
-        ...testOrderResponseFields(testOrder, testOrderNote),
-      },
-      { status: 202 },
-    );
+    return quarantinePostPaymentEdit({
+      order,
+      orderId,
+      deliveryKey,
+      fingerprint,
+      extra: testOrderResponseFields(testOrder, testOrderNote),
+    });
   }
 
   // first | redelivery: validate against the live hub database before enqueueing.
@@ -523,6 +668,43 @@ export async function POST(req: Request) {
     rateSource: taxjarTelemetry.shipping_lines[0]?.rate_source ?? null,
   });
 
+  // Look-Ahead 3.1: zero-DDL atomic claim + paid line fingerprint under
+  // pg_advisory_xact_lock(77410, id). Non-live claims stay PENDING (replayable after the flip).
+  let claim: Awaited<ReturnType<typeof claimWooOrderSaga>>;
+  try {
+    claim = await claimWooOrderSaga({
+      wooOrderId: orderId,
+      fp16: fp16Of(order),
+      live: getOrderPipelineMode() === "live",
+      paidAt: paidAtOrNull(order.date_paid),
+    });
+  } catch (error) {
+    logRoute("error", "woo-claim-failed", { orderId, error: errorText(error) });
+    return NextResponse.json({ error: "persistence_failed" }, { status: 500 });
+  }
+  if (claim.kind === "POST_PAYMENT_MUTATION_HOLD") {
+    return quarantinePostPaymentEdit({
+      order,
+      orderId,
+      deliveryKey,
+      fingerprint: `${fingerprint} (paid line fp ${fp16Of(order)} vs ${claim.knownFpKeys.join(",")})`,
+      extra: testOrderResponseFields(testOrder, testOrderNote),
+    });
+  }
+  if (claim.kind === "TOMBSTONED_NOOP" || claim.kind === "DEDUPLICATED_NOOP") {
+    const reason = claim.kind === "TOMBSTONED_NOOP" ? "prelaunch_tombstone" : claim.reason;
+    await markAudit(deliveryKey, orderId, "processed", `Order ${orderId}: claim ${reason}; not re-dispatched.`);
+    return NextResponse.json(
+      {
+        accepted: true,
+        deduplicated: true,
+        reason,
+        ...testOrderResponseFields(testOrder, testOrderNote),
+      },
+      { status: 200 },
+    );
+  }
+
   // ALWAYS send, even when the audit row was a duplicate: Inngest dedupes by event id, so a
   // re-send is free, whereas short-circuiting would lose the order whenever the first delivery
   // inserted the row and `inngest.send` then failed.
@@ -556,6 +738,13 @@ export async function POST(req: Request) {
     logRoute("error", "woo-enqueue-failed", { orderId, error: message });
     await markAudit(deliveryKey, orderId, "failed", message);
     return NextResponse.json({ error: "enqueue_failed" }, { status: 500 });
+  }
+
+  try {
+    await markWooClaimEnqueued(orderId);
+  } catch (error) {
+    // The claim stays `claimed`: the next redelivery re-sends (Inngest dedupes the event id).
+    logRoute("error", "woo-claim-enqueue-mark-failed", { orderId, error: errorText(error) });
   }
 
   try {

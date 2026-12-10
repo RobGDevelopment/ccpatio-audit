@@ -77,7 +77,9 @@ export async function withAdvisoryLocks<T>(
     throw new Error("POSTGRES_URL is not set");
   }
 
-  const sql = postgres(url, { max: 1 });
+  // `prepare: false`: a transaction-pooler URL (6543) rejects named prepared statements (42P05).
+  // Woo order claims never use this session lock; they take `pg_advisory_xact_lock` on getMutexDb().
+  const sql = postgres(url, { max: 1, prepare: false });
   const held = new Set<number>();
   try {
     await lockAll(sql, ids, held);
