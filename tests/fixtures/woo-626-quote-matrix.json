@@ -1,0 +1,1237 @@
+{
+ "source": "ccpatiodev2 Woo category 626 (status=publish) x Hub catalog_ship_profiles",
+ "generatedAt": "2026-12-10T16:09:05.011Z",
+ "rows": [
+  {
+   "wooId": 30491,
+   "parentId": null,
+   "type": "simple",
+   "sku": "FIN-BRV-MIN-LOV-48X34",
+   "price": 2915,
+   "profile": {
+    "globalSku": "FIN-BRV-MIN-LOV-48X34",
+    "lengthIn": 48,
+    "widthIn": 34,
+    "heightIn": 31,
+    "weightLb": 84.82,
+    "shipMode": null,
+    "ltlClass": "250",
+    "stackable": false
+   }
+  },
+  {
+   "wooId": 30467,
+   "parentId": null,
+   "type": "simple",
+   "sku": "FIN-MLN-SOF-62X42",
+   "price": 6270,
+   "profile": {
+    "globalSku": "FIN-MLN-SOF-62X42",
+    "lengthIn": 62,
+    "widthIn": 42,
+    "heightIn": 22,
+    "weightLb": 102.45,
+    "shipMode": null,
+    "ltlClass": "250",
+    "stackable": false
+   }
+  },
+  {
+   "wooId": 30453,
+   "parentId": null,
+   "type": "simple",
+   "sku": "FIN-OCN-SGL-CHS-36X79",
+   "price": 2945,
+   "profile": {
+    "globalSku": "FIN-OCN-SGL-CHS-36X79",
+    "lengthIn": 36,
+    "widthIn": 79,
+    "heightIn": 14,
+    "weightLb": 108.06,
+    "shipMode": null,
+    "ltlClass": "175",
+    "stackable": false
+   }
+  },
+  {
+   "wooId": 30439,
+   "parentId": null,
+   "type": "simple",
+   "sku": "FIN-BRK-SGL-CHS-38X79",
+   "price": 3395,
+   "profile": {
+    "globalSku": "FIN-BRK-SGL-CHS-38X79",
+    "lengthIn": 38,
+    "widthIn": 79,
+    "heightIn": 11,
+    "weightLb": 109.61,
+    "shipMode": null,
+    "ltlClass": "175",
+    "stackable": false
+   }
+  },
+  {
+   "wooId": 30438,
+   "parentId": null,
+   "type": "simple",
+   "sku": "FIN-BRK-TRA-SGL-CHS-36X72",
+   "price": 4290,
+   "profile": {
+    "globalSku": "FIN-BRK-TRA-SGL-CHS-36X72",
+    "lengthIn": 36,
+    "widthIn": 72,
+    "heightIn": 30,
+    "weightLb": 103.57,
+    "shipMode": null,
+    "ltlClass": "250",
+    "stackable": false
+   }
+  },
+  {
+   "wooId": 30401,
+   "parentId": null,
+   "type": "variable",
+   "sku": "FIN-OCN-MIN-LOV-48X38-PARENT",
+   "price": 2921,
+   "profile": {
+    "globalSku": "FIN-OCN-MIN-LOV-48X38",
+    "lengthIn": 52,
+    "widthIn": 42,
+    "heightIn": 37,
+    "weightLb": 100,
+    "shipMode": null,
+    "ltlClass": "250",
+    "stackable": false
+   }
+  },
+  {
+   "wooId": 31448,
+   "parentId": 30401,
+   "type": "variation",
+   "sku": "FIN-OCN-MIN-LOV-60X48",
+   "price": 2921,
+   "profile": {
+    "globalSku": "FIN-OCN-MIN-LOV-60X48",
+    "lengthIn": 60,
+    "widthIn": 48,
+    "heightIn": 33,
+    "weightLb": 109.31,
+    "shipMode": null,
+    "ltlClass": "250",
+    "stackable": false
+   }
+  },
+  {
+   "wooId": 31447,
+   "parentId": 30401,
+   "type": "variation",
+   "sku": "FIN-OCN-MIN-LOV-48X38",
+   "price": 2930,
+   "profile": {
+    "globalSku": "FIN-OCN-MIN-LOV-48X38",
+    "lengthIn": 52,
+    "widthIn": 42,
+    "heightIn": 37,
+    "weightLb": 100,
+    "shipMode": null,
+    "ltlClass": "250",
+    "stackable": false
+   }
+  },
+  {
+   "wooId": 30390,
+   "parentId": null,
+   "type": "simple",
+   "sku": "FIN-BRV-DOU-CHS-58X79",
+   "price": 4290,
+   "profile": {
+    "globalSku": "FIN-BRV-DOU-CHS-58X79",
+    "lengthIn": 58,
+    "widthIn": 79,
+    "heightIn": 14,
+    "weightLb": 139.09,
+    "shipMode": null,
+    "ltlClass": "250",
+    "stackable": false
+   }
+  },
+  {
+   "wooId": 27862,
+   "parentId": null,
+   "type": "variable",
+   "sku": "FIN-OCN-SID-TAB-36X17-PARENT",
+   "price": 1323,
+   "profile": {
+    "globalSku": "FIN-OCN-SID-TAB-36X17",
+    "lengthIn": 40,
+    "widthIn": 21,
+    "heightIn": 20,
+    "weightLb": 168,
+    "shipMode": null,
+    "ltlClass": "92.5",
+    "stackable": false
+   }
+  },
+  {
+   "wooId": 31229,
+   "parentId": 27862,
+   "type": "variation",
+   "sku": "FIN-OCN-SID-TAB-36X36",
+   "price": 1323,
+   "profile": {
+    "globalSku": "FIN-OCN-SID-TAB-36X36",
+    "lengthIn": 36,
+    "widthIn": 36,
+    "heightIn": 16,
+    "weightLb": 149.64,
+    "shipMode": null,
+    "ltlClass": "125",
+    "stackable": false
+   }
+  },
+  {
+   "wooId": 30470,
+   "parentId": 27862,
+   "type": "variation",
+   "sku": "FIN-OCN-SID-TAB-36X17",
+   "price": 1485,
+   "profile": {
+    "globalSku": "FIN-OCN-SID-TAB-36X17",
+    "lengthIn": 40,
+    "widthIn": 21,
+    "heightIn": 20,
+    "weightLb": 168,
+    "shipMode": null,
+    "ltlClass": "92.5",
+    "stackable": false
+   }
+  },
+  {
+   "wooId": 27849,
+   "parentId": null,
+   "type": "simple",
+   "sku": "FIN-MLN-SOF-60X62",
+   "price": 5960,
+   "profile": {
+    "globalSku": "FIN-MLN-SOF-60X62",
+    "lengthIn": 60,
+    "widthIn": 62,
+    "heightIn": 16,
+    "weightLb": 122.7,
+    "shipMode": null,
+    "ltlClass": "250",
+    "stackable": false
+   }
+  },
+  {
+   "wooId": 27836,
+   "parentId": null,
+   "type": "variable",
+   "sku": "FIN-MLN-SOF-72X36-PARENT",
+   "price": 4435,
+   "profile": {
+    "globalSku": "FIN-MLN-SOF-72X36",
+    "lengthIn": 72,
+    "widthIn": 36,
+    "heightIn": 16,
+    "weightLb": 105.34,
+    "shipMode": null,
+    "ltlClass": "250",
+    "stackable": false
+   }
+  },
+  {
+   "wooId": 30466,
+   "parentId": 27836,
+   "type": "variation",
+   "sku": "FIN-MLN-SOF-96X36",
+   "price": 5545,
+   "profile": {
+    "globalSku": "FIN-MLN-SOF-96X36",
+    "lengthIn": 96,
+    "widthIn": 36,
+    "heightIn": 16,
+    "weightLb": 125.31,
+    "shipMode": "ltl",
+    "ltlClass": "250",
+    "stackable": false
+   }
+  },
+  {
+   "wooId": 30465,
+   "parentId": 27836,
+   "type": "variation",
+   "sku": "FIN-MLN-SOF-84X36",
+   "price": 4840,
+   "profile": {
+    "globalSku": "FIN-MLN-SOF-84X36",
+    "lengthIn": 84,
+    "widthIn": 36,
+    "heightIn": 16,
+    "weightLb": 116.18,
+    "shipMode": null,
+    "ltlClass": "250",
+    "stackable": false
+   }
+  },
+  {
+   "wooId": 30464,
+   "parentId": 27836,
+   "type": "variation",
+   "sku": "FIN-MLN-SOF-72X36",
+   "price": 4435,
+   "profile": {
+    "globalSku": "FIN-MLN-SOF-72X36",
+    "lengthIn": 72,
+    "widthIn": 36,
+    "heightIn": 16,
+    "weightLb": 105.34,
+    "shipMode": null,
+    "ltlClass": "250",
+    "stackable": false
+   }
+  },
+  {
+   "wooId": 27830,
+   "parentId": null,
+   "type": "variable",
+   "sku": "FIN-MLN-OTT-PARENT",
+   "price": 1410,
+   "profile": null
+  },
+  {
+   "wooId": 31213,
+   "parentId": 27830,
+   "type": "variation",
+   "sku": "FIN-MLN-OTT-34X72",
+   "price": null,
+   "profile": {
+    "globalSku": "FIN-MLN-OTT-34X72",
+    "lengthIn": 76,
+    "widthIn": 38,
+    "heightIn": 20,
+    "weightLb": 113,
+    "shipMode": "ltl",
+    "ltlClass": "250",
+    "stackable": false
+   }
+  },
+  {
+   "wooId": 31212,
+   "parentId": 27830,
+   "type": "variation",
+   "sku": "FIN-MLN-OTT-34X42",
+   "price": 1540,
+   "profile": {
+    "globalSku": "FIN-MLN-OTT-34X42",
+    "lengthIn": 46,
+    "widthIn": 38,
+    "heightIn": 20,
+    "weightLb": 87,
+    "shipMode": "ltl",
+    "ltlClass": "175",
+    "stackable": false
+   }
+  },
+  {
+   "wooId": 31211,
+   "parentId": 27830,
+   "type": "variation",
+   "sku": "FIN-MLN-OTT-34X34",
+   "price": null,
+   "profile": {
+    "globalSku": "FIN-MLN-OTT-34X34",
+    "lengthIn": 38,
+    "widthIn": 38,
+    "heightIn": 20,
+    "weightLb": 81,
+    "shipMode": "ltl",
+    "ltlClass": "250",
+    "stackable": false
+   }
+  },
+  {
+   "wooId": 30462,
+   "parentId": 27830,
+   "type": "variation",
+   "sku": "FIN-MLN-OTT-56X42",
+   "price": 2245,
+   "profile": {
+    "globalSku": "FIN-MLN-OTT-56X42",
+    "lengthIn": 56,
+    "widthIn": 42,
+    "heightIn": 16,
+    "weightLb": 98.62,
+    "shipMode": null,
+    "ltlClass": "175",
+    "stackable": false
+   }
+  },
+  {
+   "wooId": 30460,
+   "parentId": 27830,
+   "type": "variation",
+   "sku": "FIN-MLN-OTT-34X60",
+   "price": 2035,
+   "profile": {
+    "globalSku": "FIN-MLN-OTT-34X60",
+    "lengthIn": 34,
+    "widthIn": 60,
+    "heightIn": 16,
+    "weightLb": 91.92,
+    "shipMode": null,
+    "ltlClass": "175",
+    "stackable": false
+   }
+  },
+  {
+   "wooId": 30457,
+   "parentId": 27830,
+   "type": "variation",
+   "sku": "FIN-MLN-OTT-22X72",
+   "price": 1650,
+   "profile": {
+    "globalSku": "FIN-MLN-OTT-22X72",
+    "lengthIn": 22,
+    "widthIn": 72,
+    "heightIn": 16,
+    "weightLb": 91.15,
+    "shipMode": null,
+    "ltlClass": "250",
+    "stackable": false
+   }
+  },
+  {
+   "wooId": 30456,
+   "parentId": 27830,
+   "type": "variation",
+   "sku": "FIN-MLN-OTT-22X60",
+   "price": 1410,
+   "profile": {
+    "globalSku": "FIN-MLN-OTT-22X60",
+    "lengthIn": 22,
+    "widthIn": 60,
+    "heightIn": 16,
+    "weightLb": 82.79,
+    "shipMode": null,
+    "ltlClass": "175",
+    "stackable": false
+   }
+  },
+  {
+   "wooId": 27824,
+   "parentId": null,
+   "type": "simple",
+   "sku": "FIN-MLN-CLB-CHA-32X36",
+   "price": 2775,
+   "profile": {
+    "globalSku": "FIN-MLN-CLB-CHA-32X36",
+    "lengthIn": 32,
+    "widthIn": 36,
+    "heightIn": 16,
+    "weightLb": 72.22,
+    "shipMode": null,
+    "ltlClass": "250",
+    "stackable": false
+   }
+  },
+  {
+   "wooId": 27816,
+   "parentId": null,
+   "type": "simple",
+   "sku": "FIN-OCN-DOU-CHS-58X79",
+   "price": 4455,
+   "profile": {
+    "globalSku": "FIN-OCN-DOU-CHS-58X79",
+    "lengthIn": 58,
+    "widthIn": 79,
+    "heightIn": 14,
+    "weightLb": 139.09,
+    "shipMode": null,
+    "ltlClass": "250",
+    "stackable": false
+   }
+  },
+  {
+   "wooId": 27813,
+   "parentId": null,
+   "type": "simple",
+   "sku": "FIN-OCN-LOV-SOF-60X38",
+   "price": 3625,
+   "profile": {
+    "globalSku": "FIN-OCN-LOV-SOF-60X38",
+    "lengthIn": 60,
+    "widthIn": 38,
+    "heightIn": 33,
+    "weightLb": 98.53,
+    "shipMode": null,
+    "ltlClass": "250",
+    "stackable": false
+   }
+  },
+  {
+   "wooId": 27796,
+   "parentId": null,
+   "type": "variable",
+   "sku": "FIN-OCN-SOF-72X38-PARENT",
+   "price": 4160,
+   "profile": {
+    "globalSku": "FIN-OCN-SOF-72X38",
+    "lengthIn": 72,
+    "widthIn": 38,
+    "heightIn": 33,
+    "weightLb": 109.78,
+    "shipMode": null,
+    "ltlClass": "250",
+    "stackable": false
+   }
+  },
+  {
+   "wooId": 30364,
+   "parentId": 27796,
+   "type": "variation",
+   "sku": "FIN-OCN-SOF-96X38",
+   "price": 5130,
+   "profile": {
+    "globalSku": "FIN-OCN-SOF-96X38",
+    "lengthIn": 96,
+    "widthIn": 38,
+    "heightIn": 33,
+    "weightLb": 131.03,
+    "shipMode": "ltl",
+    "ltlClass": "250",
+    "stackable": false
+   }
+  },
+  {
+   "wooId": 30363,
+   "parentId": 27796,
+   "type": "variation",
+   "sku": "FIN-OCN-SOF-84X38",
+   "price": 4565,
+   "profile": {
+    "globalSku": "FIN-OCN-SOF-84X38",
+    "lengthIn": 84,
+    "widthIn": 38,
+    "heightIn": 33,
+    "weightLb": 121.31,
+    "shipMode": null,
+    "ltlClass": "250",
+    "stackable": false
+   }
+  },
+  {
+   "wooId": 30362,
+   "parentId": 27796,
+   "type": "variation",
+   "sku": "FIN-OCN-SOF-72X38",
+   "price": 4160,
+   "profile": {
+    "globalSku": "FIN-OCN-SOF-72X38",
+    "lengthIn": 72,
+    "widthIn": 38,
+    "heightIn": 33,
+    "weightLb": 109.78,
+    "shipMode": null,
+    "ltlClass": "250",
+    "stackable": false
+   }
+  },
+  {
+   "wooId": 27787,
+   "parentId": null,
+   "type": "simple",
+   "sku": "FIN-OCN-CLB-CHA-34X38",
+   "price": 2640,
+   "profile": {
+    "globalSku": "FIN-OCN-CLB-CHA-34X38",
+    "lengthIn": 34,
+    "widthIn": 38,
+    "heightIn": 33,
+    "weightLb": 75.95,
+    "shipMode": null,
+    "ltlClass": "250",
+    "stackable": false
+   }
+  },
+  {
+   "wooId": 27780,
+   "parentId": null,
+   "type": "variable",
+   "sku": "FIN-BRK-COR-CHS-84X42-PARENT",
+   "price": 5135,
+   "profile": {
+    "globalSku": "FIN-BRK-COR-CHS-84X42",
+    "lengthIn": 88,
+    "widthIn": 46,
+    "heightIn": 34,
+    "weightLb": 141,
+    "shipMode": "ltl",
+    "ltlClass": "250",
+    "stackable": false
+   }
+  },
+  {
+   "wooId": 31184,
+   "parentId": 27780,
+   "type": "variation",
+   "sku": "FIN-BRK-COR-CHS-84X42",
+   "price": 5135,
+   "profile": {
+    "globalSku": "FIN-BRK-COR-CHS-84X42",
+    "lengthIn": 88,
+    "widthIn": 46,
+    "heightIn": 34,
+    "weightLb": 141,
+    "shipMode": "ltl",
+    "ltlClass": "250",
+    "stackable": false
+   }
+  },
+  {
+   "wooId": 27767,
+   "parentId": null,
+   "type": "variable",
+   "sku": "FIN-BRK-COR-SOF",
+   "price": 4278,
+   "profile": null
+  },
+  {
+   "wooId": 30449,
+   "parentId": 27767,
+   "type": "variation",
+   "sku": "FIN-BRK-COR-SOF-96X34-RS",
+   "price": 5382,
+   "profile": {
+    "globalSku": "FIN-BRK-COR-SOF-96X34-RS",
+    "lengthIn": 100,
+    "widthIn": 38,
+    "heightIn": 34,
+    "weightLb": 168,
+    "shipMode": "ltl",
+    "ltlClass": "250",
+    "stackable": false
+   }
+  },
+  {
+   "wooId": 30448,
+   "parentId": 27767,
+   "type": "variation",
+   "sku": "FIN-BRK-COR-SOF-96X34-LS",
+   "price": 5382,
+   "profile": {
+    "globalSku": "FIN-BRK-COR-SOF-96X34-LS",
+    "lengthIn": 100,
+    "widthIn": 38,
+    "heightIn": 34,
+    "weightLb": 168,
+    "shipMode": "ltl",
+    "ltlClass": "250",
+    "stackable": false
+   }
+  },
+  {
+   "wooId": 30447,
+   "parentId": 27767,
+   "type": "variation",
+   "sku": "FIN-BRK-COR-SOF-84X34-RS",
+   "price": 4830,
+   "profile": {
+    "globalSku": "FIN-BRK-COR-SOF-84X34-RS",
+    "lengthIn": 88,
+    "widthIn": 38,
+    "heightIn": 34,
+    "weightLb": 168,
+    "shipMode": "ltl",
+    "ltlClass": "250",
+    "stackable": false
+   }
+  },
+  {
+   "wooId": 30446,
+   "parentId": 27767,
+   "type": "variation",
+   "sku": "FIN-BRK-COR-SOF-84X34-LS",
+   "price": 4830,
+   "profile": {
+    "globalSku": "FIN-BRK-COR-SOF-84X34-LS",
+    "lengthIn": 88,
+    "widthIn": 38,
+    "heightIn": 34,
+    "weightLb": 168,
+    "shipMode": "ltl",
+    "ltlClass": "250",
+    "stackable": false
+   }
+  },
+  {
+   "wooId": 30445,
+   "parentId": 27767,
+   "type": "variation",
+   "sku": "FIN-BRK-COR-SOF-72X34-RS",
+   "price": 4278,
+   "profile": {
+    "globalSku": "FIN-BRK-COR-SOF-72X34-RS",
+    "lengthIn": 76,
+    "widthIn": 38,
+    "heightIn": 34,
+    "weightLb": 168,
+    "shipMode": "ltl",
+    "ltlClass": "250",
+    "stackable": false
+   }
+  },
+  {
+   "wooId": 30444,
+   "parentId": 27767,
+   "type": "variation",
+   "sku": "FIN-BRK-COR-SOF-72X34-LS",
+   "price": 4278,
+   "profile": {
+    "globalSku": "FIN-BRK-COR-SOF-72X34-LS",
+    "lengthIn": 76,
+    "widthIn": 38,
+    "heightIn": 34,
+    "weightLb": 168,
+    "shipMode": "ltl",
+    "ltlClass": "250",
+    "stackable": false
+   }
+  },
+  {
+   "wooId": 27754,
+   "parentId": null,
+   "type": "variable",
+   "sku": "FIN-BRK-SOF",
+   "price": 3864,
+   "profile": null
+  },
+  {
+   "wooId": 30443,
+   "parentId": 27754,
+   "type": "variation",
+   "sku": "FIN-BRK-SOF-96X34",
+   "price": 5520,
+   "profile": {
+    "globalSku": "FIN-BRK-SOF-96X34",
+    "lengthIn": 100,
+    "widthIn": 38,
+    "heightIn": 34,
+    "weightLb": 140,
+    "shipMode": "ltl",
+    "ltlClass": "250",
+    "stackable": false
+   }
+  },
+  {
+   "wooId": 30441,
+   "parentId": 27754,
+   "type": "variation",
+   "sku": "FIN-BRK-SOF-72X34",
+   "price": 4416,
+   "profile": {
+    "globalSku": "FIN-BRK-SOF-72X34",
+    "lengthIn": 76,
+    "widthIn": 38,
+    "heightIn": 34,
+    "weightLb": 118,
+    "shipMode": "ltl",
+    "ltlClass": "250",
+    "stackable": false
+   }
+  },
+  {
+   "wooId": 30440,
+   "parentId": 27754,
+   "type": "variation",
+   "sku": "FIN-BRK-SOF-60X34",
+   "price": 3864,
+   "profile": {
+    "globalSku": "FIN-BRK-SOF-60X34",
+    "lengthIn": 64,
+    "widthIn": 38,
+    "heightIn": 34,
+    "weightLb": 105,
+    "shipMode": "ltl",
+    "ltlClass": "250",
+    "stackable": false
+   }
+  },
+  {
+   "wooId": 27748,
+   "parentId": null,
+   "type": "simple",
+   "sku": "FIN-BRK-TRA-DOU-CHS-48X72",
+   "price": 4715,
+   "profile": {
+    "globalSku": "FIN-BRK-TRA-DOU-CHS-48X72",
+    "lengthIn": 48,
+    "widthIn": 72,
+    "heightIn": 30,
+    "weightLb": 121.03,
+    "shipMode": null,
+    "ltlClass": "250",
+    "stackable": false
+   }
+  },
+  {
+   "wooId": 27719,
+   "parentId": null,
+   "type": "variable",
+   "sku": "FIN-BRV-DYB-72X72-PARENT",
+   "price": 7452,
+   "profile": {
+    "globalSku": "FIN-BRV-DYB-72X72",
+    "lengthIn": 76,
+    "widthIn": 76,
+    "heightIn": 31,
+    "weightLb": 168,
+    "shipMode": null,
+    "ltlClass": "250",
+    "stackable": false
+   }
+  },
+  {
+   "wooId": 31170,
+   "parentId": 27719,
+   "type": "variation",
+   "sku": "FIN-BRV-DYB-84X78",
+   "price": 8142,
+   "profile": {
+    "globalSku": "FIN-BRV-DYB-84X78",
+    "lengthIn": 84,
+    "widthIn": 78,
+    "heightIn": 27,
+    "weightLb": 175.55,
+    "shipMode": "ltl",
+    "ltlClass": "250",
+    "stackable": false
+   }
+  },
+  {
+   "wooId": 31169,
+   "parentId": 27719,
+   "type": "variation",
+   "sku": "FIN-BRV-DYB-78X78",
+   "price": 7728,
+   "profile": {
+    "globalSku": "FIN-BRV-DYB-78X78",
+    "lengthIn": 78,
+    "widthIn": 78,
+    "heightIn": 27,
+    "weightLb": 166.33,
+    "shipMode": "ltl",
+    "ltlClass": "250",
+    "stackable": false
+   }
+  },
+  {
+   "wooId": 31168,
+   "parentId": 27719,
+   "type": "variation",
+   "sku": "FIN-BRV-DYB-78X72",
+   "price": 7452,
+   "profile": {
+    "globalSku": "FIN-BRV-DYB-78X72",
+    "lengthIn": 78,
+    "widthIn": 72,
+    "heightIn": 27,
+    "weightLb": 158.59,
+    "shipMode": "ltl",
+    "ltlClass": "250",
+    "stackable": false
+   }
+  },
+  {
+   "wooId": 30786,
+   "parentId": 27719,
+   "type": "variation",
+   "sku": "FIN-BRV-DYB-84X72",
+   "price": 7755,
+   "profile": {
+    "globalSku": "FIN-BRV-DYB-84X72",
+    "lengthIn": 88,
+    "widthIn": 76,
+    "heightIn": 31,
+    "weightLb": 187,
+    "shipMode": null,
+    "ltlClass": "250",
+    "stackable": false
+   }
+  },
+  {
+   "wooId": 30784,
+   "parentId": 27719,
+   "type": "variation",
+   "sku": "FIN-BRV-DYB-72X72",
+   "price": 7480,
+   "profile": {
+    "globalSku": "FIN-BRV-DYB-72X72",
+    "lengthIn": 76,
+    "widthIn": 76,
+    "heightIn": 31,
+    "weightLb": 168,
+    "shipMode": null,
+    "ltlClass": "250",
+    "stackable": false
+   }
+  },
+  {
+   "wooId": 27703,
+   "parentId": null,
+   "type": "simple",
+   "sku": "FIN-BRV-SGL-CHS-30X79",
+   "price": 2845,
+   "profile": {
+    "globalSku": "FIN-BRV-SGL-CHS-30X79",
+    "lengthIn": 30,
+    "widthIn": 79,
+    "heightIn": 14,
+    "weightLb": 102.86,
+    "shipMode": null,
+    "ltlClass": "250",
+    "stackable": false
+   }
+  },
+  {
+   "wooId": 27687,
+   "parentId": null,
+   "type": "variable",
+   "sku": "FIN-BRV-COR-CHS-72X34-LS-PARENT",
+   "price": 4160,
+   "profile": {
+    "globalSku": "FIN-BRV-COR-CHS-72X34-LS",
+    "lengthIn": 72,
+    "widthIn": 34,
+    "heightIn": 31,
+    "weightLb": 104.73,
+    "shipMode": null,
+    "ltlClass": "250",
+    "stackable": false
+   }
+  },
+  {
+   "wooId": 30298,
+   "parentId": 27687,
+   "type": "variation",
+   "sku": "FIN-BRV-COR-CHS-84X34-RS",
+   "price": 4390,
+   "profile": {
+    "globalSku": "FIN-BRV-COR-CHS-84X34-RS",
+    "lengthIn": 84,
+    "widthIn": 34,
+    "heightIn": 31,
+    "weightLb": 115.52,
+    "shipMode": null,
+    "ltlClass": "250",
+    "stackable": false
+   }
+  },
+  {
+   "wooId": 30297,
+   "parentId": 27687,
+   "type": "variation",
+   "sku": "FIN-BRV-COR-CHS-84X34-LS",
+   "price": 4390,
+   "profile": {
+    "globalSku": "FIN-BRV-COR-CHS-84X34-LS",
+    "lengthIn": 84,
+    "widthIn": 34,
+    "heightIn": 31,
+    "weightLb": 115.52,
+    "shipMode": null,
+    "ltlClass": "250",
+    "stackable": false
+   }
+  },
+  {
+   "wooId": 30296,
+   "parentId": 27687,
+   "type": "variation",
+   "sku": "FIN-BRV-COR-CHS-72X34-RS",
+   "price": 4160,
+   "profile": {
+    "globalSku": "FIN-BRV-COR-CHS-72X34-RS",
+    "lengthIn": 72,
+    "widthIn": 34,
+    "heightIn": 31,
+    "weightLb": 104.73,
+    "shipMode": null,
+    "ltlClass": "250",
+    "stackable": false
+   }
+  },
+  {
+   "wooId": 30295,
+   "parentId": 27687,
+   "type": "variation",
+   "sku": "FIN-BRV-COR-CHS-72X34-LS",
+   "price": 4160,
+   "profile": {
+    "globalSku": "FIN-BRV-COR-CHS-72X34-LS",
+    "lengthIn": 72,
+    "widthIn": 34,
+    "heightIn": 31,
+    "weightLb": 104.73,
+    "shipMode": null,
+    "ltlClass": "250",
+    "stackable": false
+   }
+  },
+  {
+   "wooId": 27674,
+   "parentId": null,
+   "type": "variable",
+   "sku": "FIN-BRV-COR-SOF-72X34-PARENT",
+   "price": 4345,
+   "profile": {
+    "globalSku": "FIN-BRV-COR-SOF-72X34",
+    "lengthIn": 72,
+    "widthIn": 34,
+    "heightIn": 31,
+    "weightLb": 104.73,
+    "shipMode": null,
+    "ltlClass": "250",
+    "stackable": false
+   }
+  },
+  {
+   "wooId": 30722,
+   "parentId": 27674,
+   "type": "variation",
+   "sku": "FIN-BRV-COR-SOF-96X34-RS",
+   "price": 4895,
+   "profile": {
+    "globalSku": "FIN-BRV-COR-SOF-96X34-RS",
+    "lengthIn": 96,
+    "widthIn": 34,
+    "heightIn": 31,
+    "weightLb": 124.71,
+    "shipMode": "ltl",
+    "ltlClass": "250",
+    "stackable": false
+   }
+  },
+  {
+   "wooId": 30720,
+   "parentId": 27674,
+   "type": "variation",
+   "sku": "FIN-BRV-COR-SOF-96X34-LS",
+   "price": 4895,
+   "profile": {
+    "globalSku": "FIN-BRV-COR-SOF-96X34-LS",
+    "lengthIn": 96,
+    "widthIn": 34,
+    "heightIn": 31,
+    "weightLb": 124.71,
+    "shipMode": "ltl",
+    "ltlClass": "250",
+    "stackable": false
+   }
+  },
+  {
+   "wooId": 30719,
+   "parentId": 27674,
+   "type": "variation",
+   "sku": "FIN-BRV-COR-SOF-84X34-RS",
+   "price": 4675,
+   "profile": {
+    "globalSku": "FIN-BRV-COR-SOF-84X34-RS",
+    "lengthIn": 84,
+    "widthIn": 34,
+    "heightIn": 31,
+    "weightLb": 115.52,
+    "shipMode": null,
+    "ltlClass": "250",
+    "stackable": false
+   }
+  },
+  {
+   "wooId": 30718,
+   "parentId": 27674,
+   "type": "variation",
+   "sku": "FIN-BRV-COR-SOF-84X34-LS",
+   "price": 4675,
+   "profile": {
+    "globalSku": "FIN-BRV-COR-SOF-84X34-LS",
+    "lengthIn": 84,
+    "widthIn": 34,
+    "heightIn": 31,
+    "weightLb": 115.52,
+    "shipMode": null,
+    "ltlClass": "250",
+    "stackable": false
+   }
+  },
+  {
+   "wooId": 30717,
+   "parentId": 27674,
+   "type": "variation",
+   "sku": "FIN-BRV-COR-SOF-72X34-RS",
+   "price": 4345,
+   "profile": {
+    "globalSku": "FIN-BRV-COR-SOF-72X34-RS",
+    "lengthIn": 72,
+    "widthIn": 34,
+    "heightIn": 31,
+    "weightLb": 104.73,
+    "shipMode": null,
+    "ltlClass": "250",
+    "stackable": false
+   }
+  },
+  {
+   "wooId": 30421,
+   "parentId": 27674,
+   "type": "variation",
+   "sku": "FIN-BRV-COR-SOF-72X34-LS",
+   "price": 4345,
+   "profile": {
+    "globalSku": "FIN-BRV-COR-SOF-72X34-LS",
+    "lengthIn": 72,
+    "widthIn": 34,
+    "heightIn": 31,
+    "weightLb": 104.73,
+    "shipMode": null,
+    "ltlClass": "250",
+    "stackable": false
+   }
+  },
+  {
+   "wooId": 27650,
+   "parentId": null,
+   "type": "variable",
+   "sku": "FIN-BRV-SOF-72X34-PARENT",
+   "price": 4015,
+   "profile": {
+    "globalSku": "FIN-BRV-SOF-72X34",
+    "lengthIn": 72,
+    "widthIn": 34,
+    "heightIn": 31,
+    "weightLb": 104.73,
+    "shipMode": null,
+    "ltlClass": "250",
+    "stackable": false
+   }
+  },
+  {
+   "wooId": 30312,
+   "parentId": 27650,
+   "type": "variation",
+   "sku": "FIN-BRV-SOF-96X34",
+   "price": 4715,
+   "profile": {
+    "globalSku": "FIN-BRV-SOF-96X34",
+    "lengthIn": 96,
+    "widthIn": 34,
+    "heightIn": 31,
+    "weightLb": 124.71,
+    "shipMode": "ltl",
+    "ltlClass": "250",
+    "stackable": false
+   }
+  },
+  {
+   "wooId": 30311,
+   "parentId": 27650,
+   "type": "variation",
+   "sku": "FIN-BRV-SOF-84X34",
+   "price": 4435,
+   "profile": {
+    "globalSku": "FIN-BRV-SOF-84X34",
+    "lengthIn": 84,
+    "widthIn": 34,
+    "heightIn": 31,
+    "weightLb": 115.52,
+    "shipMode": null,
+    "ltlClass": "250",
+    "stackable": false
+   }
+  },
+  {
+   "wooId": 30310,
+   "parentId": 27650,
+   "type": "variation",
+   "sku": "FIN-BRV-SOF-72X34",
+   "price": 4015,
+   "profile": {
+    "globalSku": "FIN-BRV-SOF-72X34",
+    "lengthIn": 72,
+    "widthIn": 34,
+    "heightIn": 31,
+    "weightLb": 104.73,
+    "shipMode": null,
+    "ltlClass": "250",
+    "stackable": false
+   }
+  },
+  {
+   "wooId": 27630,
+   "parentId": null,
+   "type": "simple",
+   "sku": "FIN-BRV-SWV-CHA-34X34",
+   "price": 2970,
+   "profile": {
+    "globalSku": "FIN-BRV-SWV-CHA-34X34",
+    "lengthIn": 34,
+    "widthIn": 34,
+    "heightIn": 31,
+    "weightLb": 72.77,
+    "shipMode": null,
+    "ltlClass": "250",
+    "stackable": false
+   }
+  },
+  {
+   "wooId": 9455,
+   "parentId": null,
+   "type": "simple",
+   "sku": "FIN-BRV-LOV-SOF-60X34",
+   "price": 3175,
+   "profile": {
+    "globalSku": "FIN-BRV-LOV-SOF-60X34",
+    "lengthIn": 60,
+    "widthIn": 34,
+    "heightIn": 31,
+    "weightLb": 94.02,
+    "shipMode": null,
+    "ltlClass": "250",
+    "stackable": false
+   }
+  },
+  {
+   "wooId": 9449,
+   "parentId": null,
+   "type": "simple",
+   "sku": "FIN-BRV-CLB-CHA-34X34",
+   "price": 2530,
+   "profile": {
+    "globalSku": "FIN-BRV-CLB-CHA-34X34",
+    "lengthIn": 34,
+    "widthIn": 34,
+    "heightIn": 31,
+    "weightLb": 72.77,
+    "shipMode": null,
+    "ltlClass": "250",
+    "stackable": false
+   }
+  },
+  {
+   "wooId": 8598,
+   "parentId": null,
+   "type": "simple",
+   "sku": "FIN-BRK-DOU-CHS-58X79",
+   "price": 4840,
+   "profile": {
+    "globalSku": "FIN-BRK-DOU-CHS-58X79",
+    "lengthIn": 58,
+    "widthIn": 79,
+    "heightIn": 11,
+    "weightLb": 138.8,
+    "shipMode": null,
+    "ltlClass": "250",
+    "stackable": false
+   }
+  }
+ ]
+}

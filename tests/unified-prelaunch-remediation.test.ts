@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import {
+  buildPickupRates,
   buildWooCheckoutQuote,
   classifyStandardLtlEligibility,
   parseQuoteRequest,
@@ -9,6 +10,7 @@ import {
   RATE_ID_NOT_SHIPPED_INCLUDED,
   RATE_ID_WILLCALL_FACTORY_PHOENIX,
   RATE_LABEL_FEDEX_LTL,
+  RATE_LABEL_LTL_ESTIMATED,
 } from "@/server/shipping/woo-checkout-quote";
 import {
   CCPATIO_HUB_SHIPPING_PHP,
@@ -283,7 +285,7 @@ describe("Phase 2.3 — /api/shipping/quote Guardrails (HI/AK, PO Boxes, Non-US,
     });
   });
 
-  it("buildWooCheckoutQuote omits standard LTL for HI/AK/PO Box/non-US and includes concierge phone + Phoenix Will Call address", async () => {
+  it("buildWooCheckoutQuote hard-holds HI/AK/PO Box/non-US (Zone 4: rates [] + holdCode, concierge phone, no $0 rate)", async () => {
     const deps = {
       resolveAliases: async (skus: string[]) => new Map(skus.map((s) => [s, s])),
       loadDims: async () =>
@@ -313,8 +315,10 @@ describe("Phase 2.3 — /api/shipping/quote Guardrails (HI/AK, PO Boxes, Non-US,
     );
     expect(hiQuote.ltlBlockedReason).toBe("non_contiguous_us");
     expect(hiQuote.freightConciergeNotice).toContain("(480) 949-4500");
-    expect(hiQuote.rates.some((r) => r.id === RATE_ID_FEDEX_LTL)).toBe(false);
-    const willCall = hiQuote.rates.find((r) => r.id === RATE_ID_WILLCALL_FACTORY_PHOENIX);
+    expect(hiQuote.holdCode).toBe("CONCIERGE_UNSERVICEABLE_ZIP");
+    expect(hiQuote.rates).toHaveLength(0);
+    // Phoenix Will Call address still published on every non-held quote.
+    const willCall = buildPickupRates().find((r) => r.id === RATE_ID_WILLCALL_FACTORY_PHOENIX);
     expect(willCall?.cost).toBe(0);
     expect(willCall?.meta.address).toContain("2628 E Adams St, Phoenix, AZ 85043");
 
@@ -374,7 +378,9 @@ describe("Phase 2.3 — /api/shipping/quote Guardrails (HI/AK, PO Boxes, Non-US,
       },
     );
     const ltl = fallbackQuote.rates.find((r) => r.id === RATE_ID_FEDEX_LTL)!;
-    expect(ltl.label).toBe(RATE_LABEL_FEDEX_LTL);
+    // Estimates carry a distinct customer-facing label from live FedEx rates.
+    expect(ltl.label).toBe(RATE_LABEL_LTL_ESTIMATED);
+    expect(ltl.label).not.toBe(RATE_LABEL_FEDEX_LTL);
     expect(ltl.label).not.toMatch(/unverified|fallback|dims/i);
     expect(ltl.meta.quoteVerified).toBe(false);
 

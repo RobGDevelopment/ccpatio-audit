@@ -81,6 +81,8 @@ export type FedExFreightErrorCode =
   | "AUTH_FAILED"
   | "RATE_FAILED"
   | "BAD_RESPONSE"
+  /** HTTP 200 carrying a carrier ERROR alert / unserviceable body (no usable price). */
+  | "CARRIER_REFUSED"
   | "TIMEOUT";
 
 /** `code` is a stable token (the logger records it); `message` is always static text. */
@@ -584,6 +586,11 @@ export type FedExRateInput = {
   destState?: string;
   /** Destination residential flag (checkout default: true). */
   destResidential?: boolean;
+  /**
+   * Shipment-level accessorials (e.g. RESIDENTIAL_DELIVERY, LIFTGATE_DELIVERY,
+   * CALL_BEFORE_DELIVERY). Omitted from the payload when empty.
+   */
+  specialServices?: string[];
   /** One handling unit (the collapsed skid) per entry. */
   items: Array<{
     weightLb: number;
@@ -760,6 +767,13 @@ export function buildFedExRateRequest(
       totalWeight: { value: totalWeight, units: "LB" },
       shipper: { address: shipperAddress },
       recipient: { address: addressPayload(recipient) },
+      ...(input.specialServices && input.specialServices.length > 0
+        ? {
+            freightShipmentSpecialServices: {
+              specialServiceTypes: [...new Set(input.specialServices)],
+            },
+          }
+        : {}),
       shippingChargesPayment: {
         paymentType: "SENDER",
         payor: {
@@ -881,11 +895,50 @@ function currencyOk(detail: Record<string, unknown>): boolean {
   return currency === undefined || currency === null || String(currency).toUpperCase() === "USD";
 }
 
+const CARRIER_REFUSAL_CODE = /UNSERVICEABLE|POSTALCODE|POSTAL\.CODE|EMBARGO|DIMENSIONS?\.EXCEEDED|NOT\.SERVICEABLE|SERVICE\.NOT/i;
+
+/**
+ * Carrier refusal tokens on an HTTP 200 body: `output.alerts[]` with
+ * `alertType: "ERROR"`, top-level `errors[]`, or unserviceable alert codes.
+ * Returns [] when the body carries no refusal signal.
+ */
+export function fedexCarrierRefusalCodes(body: unknown): string[] {
+  if (!isRecord(body)) return [];
+  const output = isRecord(body.output) ? body.output : null;
+  const codes: string[] = [];
+  let refused = false;
+  const alerts = output && Array.isArray(output.alerts) ? output.alerts : [];
+  for (const alert of alerts) {
+    if (!isRecord(alert)) continue;
+    const code = typeof alert.code === "string" ? alert.code : "";
+    const isError = String(alert.alertType ?? "").toUpperCase() === "ERROR";
+    if (isError || CARRIER_REFUSAL_CODE.test(code)) {
+      refused = true;
+      if (code && PROVIDER_CODE.test(code) && codes.length < 5) codes.push(code);
+    }
+  }
+  const errors = Array.isArray(body.errors) ? body.errors : [];
+  for (const entry of errors) {
+    refused = true;
+    const code = isRecord(entry) ? entry.code : null;
+    if (typeof code === "string" && PROVIDER_CODE.test(code) && codes.length < 5) codes.push(code);
+  }
+  if (refused && codes.length === 0) codes.push("ERROR");
+  return refused ? codes : [];
+}
+
 /** Returns every readable price, cheapest first. Throws BAD_RESPONSE when there is none. */
 export function parseFedExRateResponse(body: unknown, status = 200): FedExFreightRate[] {
   const output = isRecord(body) && isRecord(body.output) ? body.output : null;
   const replies = output && Array.isArray(output.rateReplyDetails) ? output.rateReplyDetails : null;
   if (!replies) {
+    const refusal = fedexCarrierRefusalCodes(body);
+    if (refusal.length > 0) {
+      throw new FedExFreightError("CARRIER_REFUSED", "FedEx Freight refused the shipment.", {
+        status,
+        providerCodes: refusal,
+      });
+    }
     throw new FedExFreightError("BAD_RESPONSE", "FedEx Freight returned no rate details.", {
       status,
     });
@@ -913,6 +966,13 @@ export function parseFedExRateResponse(body: unknown, status = 200): FedExFreigh
   }
 
   if (rates.length === 0) {
+    const refusal = fedexCarrierRefusalCodes(body);
+    if (refusal.length > 0) {
+      throw new FedExFreightError("CARRIER_REFUSED", "FedEx Freight refused the shipment.", {
+        status,
+        providerCodes: refusal,
+      });
+    }
     throw new FedExFreightError("BAD_RESPONSE", "FedEx Freight returned no usable price.", {
       status,
     });
@@ -1000,6 +1060,15 @@ export function describeFedExFreightFailure(error: unknown): {
         providerCodes: codes,
         httpStatus: error.status,
         summary: "Timeout · FedEx Freight did not answer in time",
+      };
+    }
+    if (error.code === "CARRIER_REFUSED") {
+      return {
+        stage: "rate",
+        code: error.code,
+        providerCodes: codes,
+        httpStatus: error.status,
+        summary: `Carrier refused · ${joined ?? "ERROR"}`,
       };
     }
     if (error.code === "BAD_RESPONSE") {

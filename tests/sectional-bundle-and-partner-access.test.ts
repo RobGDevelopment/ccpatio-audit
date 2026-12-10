@@ -437,9 +437,9 @@ describe("3. Multi-Piece 3-Piece Bravada Sectional (Pricing, LTL Quote, Manufact
     );
 
     expect(quote.ok).toBe(true);
-    // 3 non-stackable pieces → 3 crates/pallets, total content weight 115 + 68 + 102 = 285 lb + 3 * 45 lb tare = 420 lb.
+    // 3 sectional frame pieces → 3 dedicated Packet 1.1 skids, content 115 + 68 + 102 = 285 lb + 3 × 55 lb skid tare = 450 lb.
     expect(quote.palletSummary.palletCount).toBe(3);
-    expect(quote.palletSummary.totalWeightLbs).toBe(420);
+    expect(quote.palletSummary.totalWeightLbs).toBe(450);
     expect(quote.palletSummary.usedFallbackDims).toBe(false);
   });
 

@@ -14,9 +14,10 @@ import {
 import {
   RATE_ID_FEDEX_LTL,
   RATE_ID_PICKUP_SCOTTSDALE,
+  RATE_ID_WHITE_GLOVE_PHX_METRO,
   RATE_ID_WILLCALL_FACTORY_PHOENIX,
   buildWooCheckoutQuote,
-  computeFallbackLtlRate,
+  computeZone3FallbackLtlRate,
   isCompleteUsZip5,
   normalizeDestinationZip,
   parseQuoteRequest,
@@ -142,7 +143,7 @@ describe("buildWooCheckoutQuote · rates across destination ZIPs", () => {
     ["FIN-OTT-32", dim("FIN-OTT-32", 32, 32, 18, 40)],
   ]);
 
-  it("returns LTL + Factory Will Call only for default AZ ZIP (showrooms retired)", async () => {
+  it("returns Zone 1 White Glove + Factory Will Call only for Scottsdale ZIP (showrooms retired)", async () => {
     const quote = await buildWooCheckoutQuote(
       {
         destination: { postcode: "85254", state: "AZ", city: "Scottsdale", residential: true },
@@ -153,10 +154,10 @@ describe("buildWooCheckoutQuote · rates across destination ZIPs", () => {
     expect(quote.ok).toBe(true);
     expect(quote.destination.postcode).toBe("85254");
     expect(quote.rates.map((r) => r.id)).toEqual([
-      RATE_ID_FEDEX_LTL,
+      RATE_ID_WHITE_GLOVE_PHX_METRO,
       RATE_ID_WILLCALL_FACTORY_PHOENIX,
     ]);
-    expect(quote.rates.find((r) => r.id === RATE_ID_FEDEX_LTL)!.cost).toBeGreaterThan(0);
+    expect(quote.rates.find((r) => r.id === RATE_ID_WHITE_GLOVE_PHX_METRO)!.cost).toBeGreaterThan(0);
   });
 
   it("returns rates for a new non-default ZIP with no city/state (custom ZIP path)", async () => {
@@ -242,10 +243,10 @@ describe("buildWooCheckoutQuote · rates across destination ZIPs", () => {
     expect(quote.palletSummary.parcelItemCount).toBe(2);
     const ltl = quote.rates.find((r) => r.id === RATE_ID_FEDEX_LTL)!;
     expect(ltl.cost).toBeGreaterThan(0);
-    const expected = computeFallbackLtlRate({
-      state: undefined,
-      palletCount: quote.palletSummary.palletCount,
-      totalWeightLbs: quote.palletSummary.totalWeightLbs,
+    const expected = computeZone3FallbackLtlRate({
+      state: "IL",
+      pallets: quote.palletSummary.pallets,
+      residential: true,
     });
     expect(ltl.cost).toBe(expected.cost);
   });
@@ -268,10 +269,10 @@ describe("buildWooCheckoutQuote · rates across destination ZIPs", () => {
     expect(doFetch).not.toHaveBeenCalled();
     const ltl = quote.rates.find((r) => r.id === RATE_ID_FEDEX_LTL)!;
     expect(ltl.rateSource).toBe("fallback_zone_matrix");
-    const expected = computeFallbackLtlRate({
+    const expected = computeZone3FallbackLtlRate({
       state: "TX",
-      palletCount: quote.palletSummary.palletCount,
-      totalWeightLbs: quote.palletSummary.totalWeightLbs,
+      pallets: quote.palletSummary.pallets,
+      residential: true,
     });
     expect(ltl.cost).toBe(expected.cost);
   });
