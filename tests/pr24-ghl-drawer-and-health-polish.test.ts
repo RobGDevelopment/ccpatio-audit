@@ -181,13 +181,15 @@ describe("PR #24 health classification", () => {
 });
 
 describe("PR #24 interactive 3D in drawer preview", () => {
-  it("CustomerStorefrontPreview mounts model viewer toggle/modal when glb present", () => {
+  it("CustomerStorefrontPreview mounts Preview 3D modal (no broken inline View 3D toggle)", () => {
     const src = read(
       "src/app/embed/admin/master-catalog/ecommerce/CustomerStorefrontPreview.tsx",
     );
     expect(src).toContain("storefront-preview-model-viewer");
-    expect(src).toContain("storefront-preview-3d-toggle");
     expect(src).toContain("storefront-preview-3d-modal");
+    expect(src).toContain("Preview 3D");
+    // PR #26: removed broken inline View 3D toggle (grey box / dead cube).
+    expect(src).not.toContain("storefront-preview-3d-toggle");
     expect(src).not.toContain("3D Viewer · .glb linked");
   });
 });

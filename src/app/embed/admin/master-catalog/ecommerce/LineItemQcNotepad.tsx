@@ -55,19 +55,30 @@ export default function LineItemQcNotepad({
     if (!sku) return;
     setLoading(true);
     setError(null);
-    const res = await listLineItemQcNotesAction({
-      globalSku: sku,
-      includeResolved: true,
-      embedToken,
-    });
-    setLoading(false);
-    if (!res.ok) {
-      setError(res.error);
-      return;
+    try {
+      const res = await listLineItemQcNotesAction({
+        globalSku: sku,
+        includeResolved: true,
+        embedToken,
+      });
+      if (!res.ok) {
+        setError(res.error);
+        setNotes([]);
+        setOpenCount(0);
+        onOpenCountChange?.(0);
+        return;
+      }
+      setNotes(res.notes);
+      setOpenCount(res.openCount);
+      onOpenCountChange?.(res.openCount);
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : "Failed to load notes");
+      setNotes([]);
+      setOpenCount(0);
+      onOpenCountChange?.(0);
+    } finally {
+      setLoading(false);
     }
-    setNotes(res.notes);
-    setOpenCount(res.openCount);
-    onOpenCountChange?.(res.openCount);
   }, [sku, embedToken, onOpenCountChange]);
 
   useEffect(() => {

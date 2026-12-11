@@ -2031,6 +2031,18 @@ export async function pushParentToWoo(
         strippedLaterSkus: [],
       };
 
+  // PR #26: permanently block auto-publish for launch_phase=later / 0 phase_1 rows.
+  // Never trust stale mia_phase1_approved or isWebVisible alone.
+  const { resolveParentOutboundWooStatus } = await import(
+    "@/server/ecommerce/demo-glb-purge-pure"
+  );
+  parent.status = resolveParentOutboundWooStatus({
+    requestedStatus: parent.status,
+    canPublish: publishGate.canPublish,
+    phase1RowCount: publishGate.phase1Rows.length,
+    suppressStandalone: parent.suppressStandaloneBecauseSetOnly === true,
+  });
+
   if (!publishGate.canPublish && !options?.dryRun) {
     throw new WooParentPublishGateError(publishGate);
   }

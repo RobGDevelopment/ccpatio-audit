@@ -147,6 +147,21 @@ export function findDuplicateVariationLabels(
 }
 
 /**
+ * True when every non-archived family row is Phase-2 Hold (`later`) — never
+ * auto-promote these parents to Woo `publish`, even if stale
+ * `mia_phase1_approved` remains on `sku_mappings.attributes`.
+ */
+export function isLaterOnlyFamily(
+  familyRows: readonly PublishGateListingRow[],
+): boolean {
+  const active = familyRows.filter(
+    (r) => r.archivedAt == null || String(r.archivedAt).trim() === "",
+  );
+  if (active.length === 0) return true;
+  return active.every((r) => !isActivePhase1Listing(r));
+}
+
+/**
  * Evaluate the non-bypassable parent Woo publish gate.
  * Dry-run callers still receive structured `blockReasons` without writing.
  */
@@ -166,10 +181,14 @@ export function evaluateParentWooPublishGate(
   const blockReasons: string[] = [];
   const checklist: PublishGateChecklistItem[] = [];
 
-  // Rule 1 — Phase 1 only
+  // Rule 1 — Phase 1 only (PR #26: later-only families hard-block publish)
   const phase1Ok = phase1Rows.length > 0;
   if (!phase1Ok) {
-    blockReasons.push("Blocked: Not in Phase 1");
+    blockReasons.push(
+      isLaterOnlyFamily(familyRows)
+        ? "Blocked: launch_phase=later (Phase 2 Hold) — never auto-publish"
+        : "Blocked: Not in Phase 1",
+    );
   }
   checklist.push({
     id: "phase_1",

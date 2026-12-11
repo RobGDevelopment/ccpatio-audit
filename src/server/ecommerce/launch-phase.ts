@@ -7,6 +7,7 @@
  */
 
 import { websiteFamilyKeyFor } from "@/server/ecommerce/website-families";
+import { isExcludedFromMiaStorefrontTabs } from "@/server/ecommerce/storefront-tab-filter";
 
 export type LaunchPhase = "phase_1" | "later";
 export type LaunchPhaseScope = "phase1_only" | "phase2_only" | "all_phases";
@@ -16,7 +17,7 @@ export const DEFAULT_LAUNCH_PHASE_SCOPE: LaunchPhaseScope = "phase1_only";
 
 export const LAUNCH_PHASE_SCOPE_LABELS: Record<LaunchPhaseScope, string> = {
   phase1_only: "Phase 1 (E-Commerce Buyable)",
-  phase2_only: "Phase 2 (Showroom / Awaiting 3D)",
+  phase2_only: "Phase 2 (Showroom / Holding)",
   all_phases: "All Storefront",
 };
 
@@ -251,11 +252,18 @@ export function launchPhaseLabel(phase: unknown): string {
 }
 
 export function filterByLaunchPhaseScope<
-  T extends { launchPhase?: string | null },
+  T extends { launchPhase?: string | null; globalSku?: string | null },
 >(rows: T[], scope: LaunchPhaseScope = DEFAULT_LAUNCH_PHASE_SCOPE): T[] {
-  if (scope === "all_phases") return rows;
-  if (scope === "phase2_only") return rows.filter((r) => !isPhase1Launch(r.launchPhase));
-  return rows.filter((r) => isPhase1Launch(r.launchPhase));
+  // PR #26: never surface 3P-* / canary / factory sub-parts on Mia storefront tabs.
+  const eligible = rows.filter((r) => {
+    const sku =
+      typeof r.globalSku === "string" ? r.globalSku : null;
+    return !isExcludedFromMiaStorefrontTabs(sku);
+  });
+  if (scope === "all_phases") return eligible;
+  if (scope === "phase2_only")
+    return eligible.filter((r) => !isPhase1Launch(r.launchPhase));
+  return eligible.filter((r) => isPhase1Launch(r.launchPhase));
 }
 
 export function countLaunchPhases(

@@ -23,7 +23,13 @@ import CustomerStorefrontPreview, {
   type StorefrontPreviewAddon,
   type StorefrontPreviewSwatch,
 } from "./CustomerStorefrontPreview";
-import { shapeLiveWooProductHydrate } from "@/server/ecommerce/drawer-live-woo-hydrate-pure";
+import {
+  LIVE_WOO_HYDRATE_TIMEOUT_MS,
+  LIVE_WOO_NOT_MAPPED,
+  LIVE_WOO_UNAVAILABLE,
+  shapeLiveWooProductHydrate,
+  withLiveWooHydrateTimeout,
+} from "@/server/ecommerce/drawer-live-woo-hydrate-pure";
 
 export type ComparisonVariantRow = {
   globalSku: string;
@@ -33,6 +39,8 @@ export type ComparisonVariantRow = {
   netDimsLabel?: string | null;
   /** Selected-row MSRP for Customer Storefront Preview (never parent fallback). */
   retailPrice?: string | null;
+  /** Selected-row .glb — never claim Interactive 3D ready from a sibling. */
+  model3dGlbUrl?: string | null;
 };
 
 export type ComparisonSideValues = {
@@ -161,25 +169,72 @@ export default function ComparisonApprovalPanel({
       return;
     }
     setLiveWoo(shapeLiveWooProductHydrate(null, { loading: true }));
-    void getLiveWooProductForDrawerAction({
-      wooProductId,
-      globalSku: parentSku,
-      embedToken,
-    }).then((res) => {
-      if (cancelled) return;
-      if (!res.ok) {
-        setLiveWoo(shapeLiveWooProductHydrate(null));
-        return;
+    void (async () => {
+      try {
+        const raced = await withLiveWooHydrateTimeout(
+          getLiveWooProductForDrawerAction({
+            wooProductId,
+            globalSku: parentSku,
+            embedToken,
+          }),
+          LIVE_WOO_HYDRATE_TIMEOUT_MS,
+        );
+        if (cancelled) return;
+        if (raced && typeof raced === "object" && "timedOut" in raced) {
+          setLiveWoo(
+            shapeLiveWooProductHydrate({
+              name: LIVE_WOO_UNAVAILABLE,
+              regular_price: null,
+              status: LIVE_WOO_UNAVAILABLE,
+              variationCount: 0,
+            }),
+          );
+          return;
+        }
+        const res = raced as Awaited<
+          ReturnType<typeof getLiveWooProductForDrawerAction>
+        >;
+        if (!res.ok) {
+          setLiveWoo(
+            shapeLiveWooProductHydrate({
+              name: LIVE_WOO_UNAVAILABLE,
+              regular_price: null,
+              status: LIVE_WOO_UNAVAILABLE,
+              variationCount: 0,
+            }),
+          );
+          return;
+        }
+        setLiveWoo(
+          shapeLiveWooProductHydrate({
+            name: res.name ?? LIVE_WOO_NOT_MAPPED,
+            regular_price: res.regularPrice,
+            status: res.status ?? LIVE_WOO_UNAVAILABLE,
+            variationCount: res.variationCount,
+          }),
+        );
+      } finally {
+        if (!cancelled) {
+          setLiveWoo((prev) =>
+            prev.loading
+              ? {
+                  ...prev,
+                  loading: false,
+                  name: prev.name === "Loading…" ? LIVE_WOO_UNAVAILABLE : prev.name,
+                  regularPrice:
+                    prev.regularPrice === "Loading…"
+                      ? LIVE_WOO_NOT_MAPPED
+                      : prev.regularPrice,
+                  status:
+                    prev.status === "Loading…"
+                      ? LIVE_WOO_UNAVAILABLE
+                      : prev.status,
+                }
+              : prev,
+          );
+        }
       }
-      setLiveWoo(
-        shapeLiveWooProductHydrate({
-          name: res.name,
-          regular_price: res.regularPrice,
-          status: res.status,
-          variationCount: res.variationCount,
-        }),
-      );
-    });
+    })();
     return () => {
       cancelled = true;
     };
