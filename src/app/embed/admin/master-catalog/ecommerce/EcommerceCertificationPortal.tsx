@@ -924,6 +924,8 @@ export default function EcommerceCertificationPortal({
     addonsJson: string;
   } | null>(null);
   const [wooConnConfig, setWooConnConfig] = useState<MaskedWooConnectionStatus | null>(null);
+  const [wooConnLoading, setWooConnLoading] = useState(false);
+  const [wooConnAuthError, setWooConnAuthError] = useState<string | null>(null);
   const [wooUrlInput, setWooUrlInput] = useState("");
   const [wooKeyInput, setWooKeyInput] = useState("");
   const [wooSecretInput, setWooSecretInput] = useState("");
@@ -1080,16 +1082,33 @@ export default function EcommerceCertificationPortal({
 
   useEffect(() => {
     if (tab !== "sync") return;
-    // Once green (or already probing) never re-flip to "Checking Woo…" on unrelated re-renders /
-    // tab revisits; only the explicit Test Woo Connection / Save & Connect buttons re-probe.
-    if (wooProbeStateRef.current !== "ok" && !wooProbeInFlightRef.current) {
-      void runWooProbe();
-    }
+    setWooConnLoading(true);
+    setWooConnAuthError(null);
     void getWooConnectionConfigAction(embedToken).then((res) => {
-      if (!res.ok) return;
+      setWooConnLoading(false);
+      if (!res.ok) {
+        setWooConnAuthError(res.error);
+        onToast?.(res.error);
+        return;
+      }
       setWooConnConfig(res.config);
       if (res.config.baseUrl) {
         setWooUrlInput((prev) => (!prev ? res.config.baseUrl : prev));
+      }
+      // Prefer bundled GET probe so badges flip to Connected without a null-config flash.
+      if (res.probe?.ok) {
+        setWooProbe({
+          state: "ok",
+          host: res.probe.host,
+        });
+      } else if (res.probe && res.probe.ok === false) {
+        setWooProbe({
+          state: "failed",
+          reason: res.probe.reason || "Woo probe failed",
+          httpStatus: res.probe.httpStatus,
+        });
+      } else if (wooProbeStateRef.current !== "ok" && !wooProbeInFlightRef.current) {
+        void runWooProbe();
       }
     });
     if (!isPartnerLinkSession) {
@@ -1105,7 +1124,7 @@ export default function EcommerceCertificationPortal({
         setShippingPickupPolicy(res.policy);
       });
     }
-  }, [tab, runWooProbe, embedToken, isPartnerLinkSession]);
+  }, [tab, runWooProbe, embedToken, isPartnerLinkSession, onToast]);
 
   /** Live partner path: load saved storefront layout + PrimeView build directives. */
   useEffect(() => {
@@ -3601,11 +3620,17 @@ export default function EcommerceCertificationPortal({
                     className="mt-1 text-xs font-medium text-slate-900"
                     data-testid="woo-audit-source-host"
                   >
-                    {wooConnConfig?.source === "portal_saved"
-                      ? "Portal Saved"
-                      : wooConnConfig?.source === "env_default"
-                        ? "Env Default"
-                        : "Not Connected"}
+                    {wooConnLoading
+                      ? "Checking…"
+                      : wooConnAuthError
+                        ? "Auth error"
+                        : wooConnConfig?.source === "portal_saved"
+                          ? "Portal Saved"
+                          : wooConnConfig?.source === "env_default"
+                            ? "Env Default"
+                            : wooProbe.state === "ok"
+                              ? "Connected"
+                              : "Not Connected"}
                     {" · "}
                     {wooProbe.state === "ok"
                       ? wooProbe.host
@@ -4279,18 +4304,29 @@ export default function EcommerceCertificationPortal({
                   <span
                     data-testid="woo-connect-source-badge"
                     className={`rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${
-                      wooConnConfig?.source === "portal_saved"
-                        ? "border-emerald-300 bg-emerald-50 text-emerald-900"
-                        : wooConnConfig?.source === "env_default"
-                          ? "border-sky-300 bg-sky-50 text-sky-900"
-                          : "border-amber-300 bg-amber-50 text-amber-950"
+                      wooConnLoading
+                        ? "border-slate-300 bg-slate-50 text-slate-700"
+                        : wooConnConfig?.source === "portal_saved" ||
+                            (wooConnConfig?.source === "env_default" && wooProbe.state === "ok")
+                          ? "border-emerald-300 bg-emerald-50 text-emerald-900"
+                          : wooConnConfig?.source === "env_default"
+                            ? "border-sky-300 bg-sky-50 text-sky-900"
+                            : wooConnAuthError
+                              ? "border-rose-300 bg-rose-50 text-rose-900"
+                              : "border-amber-300 bg-amber-50 text-amber-950"
                     }`}
                   >
-                    {wooConnConfig?.source === "portal_saved"
-                      ? `Portal Saved · ${wooConnConfig.maskedConsumerKey ?? "ck_••••"}`
-                      : wooConnConfig?.source === "env_default"
-                        ? `Env Default · ${wooConnConfig.maskedConsumerKey ?? "ck_••••"}`
-                        : "Not Connected Yet"}
+                    {wooConnLoading
+                      ? "Checking…"
+                      : wooConnAuthError
+                        ? wooConnAuthError
+                        : wooConnConfig?.source === "portal_saved"
+                          ? `Portal Saved · ${wooConnConfig.maskedConsumerKey ?? "ck_••••"}`
+                          : wooConnConfig?.source === "env_default"
+                            ? `Env Default · ${wooConnConfig.maskedConsumerKey ?? "ck_••••"}`
+                            : wooProbe.state === "ok"
+                              ? "Connected"
+                              : "Not Connected Yet"}
                   </span>
                   <span
                     data-testid="woo-live-badge"

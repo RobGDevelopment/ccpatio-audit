@@ -215,6 +215,76 @@ export function addonRequiresDektonFinish(addonSku: string): boolean {
   return DEKTON_FINISH_REQUIRED_ADDON_SKUS.has(canonicalizeStorefrontAddonSku(addonSku));
 }
 
+const DEKTON_SIDEARM_SORT_SKUS = new Set<string>([
+  DEKTON_SIDEARM_UPGRADE_ADDON_SKU,
+  DEKTON_SIDE_ARM_ADDON_SKU,
+  SLIDE_TABLE_UPGRADE_ADDON_SKU,
+]);
+
+const FLY_TABLE_SORT_SKUS = new Set<string>([
+  FLY_TABLE_ADDON_SKU,
+  FLY_TABLE_13X30_ADDON_SKU,
+  FLY_TABLE_12X36_ADDON_SKU,
+  FLY_TABLE_12X48_ADDON_SKU,
+  FLY_TABLE_15X30_ADDON_SKU,
+]);
+
+const PILLOW_SOFT_SORT_SKUS = new Set<string>([
+  SQUARE_PILLOW_17_ADDON_SKU,
+  SQUARE_PILLOW_23_ADDON_SKU,
+  SMALL_LUMBAR_ADDON_SKU,
+  LARGE_LUMBAR_ADDON_SKU,
+  WEATHER_PROOF_COVER_ADDON_SKU,
+]);
+
+/**
+ * Deterministic storefront add-on rank:
+ * Arms → Ironwood → Casters → Dekton Sidearm → Fly Table → other structural → pillows/soft.
+ * Lower rank sorts first. Tie-break by SKU / size / price at call sites.
+ */
+export function storefrontAddonSortRank(sku: string): number {
+  const key = canonicalizeStorefrontAddonSku(sku);
+  if (key === ARMS_ADDON_SKU) return 10;
+  if (
+    key === IRONWOOD_FRAME_UPGRADE_ADDON_SKU ||
+    key === IRONWOOD_ACCENTS_ADDON_SKU
+  ) {
+    return key === IRONWOOD_FRAME_UPGRADE_ADDON_SKU ? 20 : 21;
+  }
+  if (key === CASTERS_ADDON_SKU) return 30;
+  if (DEKTON_SIDEARM_SORT_SKUS.has(key)) return 40;
+  if (FLY_TABLE_SORT_SKUS.has(key)) return 50;
+  if (PILLOW_SOFT_SORT_SKUS.has(key) || /PILLOW|LUMBAR|SQB|LMB|COV/i.test(key)) {
+    return 70;
+  }
+  return 60;
+}
+
+function pillowSoftTieBreak(sku: string): number {
+  const key = canonicalizeStorefrontAddonSku(sku);
+  // Size preference: larger square first is historical; lumbar after squares; cover last.
+  if (key === SQUARE_PILLOW_23_ADDON_SKU) return 1;
+  if (key === SQUARE_PILLOW_17_ADDON_SKU) return 2;
+  if (key === SMALL_LUMBAR_ADDON_SKU) return 3;
+  if (key === LARGE_LUMBAR_ADDON_SKU) return 4;
+  if (key === WEATHER_PROOF_COVER_ADDON_SKU) return 9;
+  return 5;
+}
+
+export function compareStorefrontAddonSkus(aSku: string, bSku: string): number {
+  const ra = storefrontAddonSortRank(aSku);
+  const rb = storefrontAddonSortRank(bSku);
+  if (ra !== rb) return ra - rb;
+  if (ra >= 70) {
+    const ta = pillowSoftTieBreak(aSku);
+    const tb = pillowSoftTieBreak(bSku);
+    if (ta !== tb) return ta - tb;
+  }
+  return canonicalizeStorefrontAddonSku(aSku).localeCompare(
+    canonicalizeStorefrontAddonSku(bSku),
+  );
+}
+
 export type StorefrontAddonView = {
   addonSku: string;
   displayName: string;
@@ -568,7 +638,12 @@ export function resolveListingStorefrontAddons(
       sortOrder: addon.sortOrder,
     });
   }
-  out.sort((a, b) => a.sortOrder - b.sortOrder || a.addonSku.localeCompare(b.addonSku));
+  out.sort(
+    (a, b) =>
+      compareStorefrontAddonSkus(a.addonSku, b.addonSku) ||
+      a.sortOrder - b.sortOrder ||
+      a.addonSku.localeCompare(b.addonSku),
+  );
   return out.map(({ sortOrder: _sortOrder, ...rest }) => rest);
 }
 
@@ -581,10 +656,12 @@ export function serializeAddonsForWooFeed(
   addons: readonly ResolvedStorefrontAddon[],
 ): Array<ResolvedStorefrontAddon & { pricingMode: StorefrontAddonPricingMode }> {
   // Headrest Fabric renders as WAPF image swatches (not a bottom checkbox).
-  const filtered = addons.filter(
-    (a) =>
-      canonicalizeStorefrontAddonSku(a.addonSku) !== HEADREST_FABRIC_ADDON_SKU,
-  );
+  const filtered = [...addons]
+    .filter(
+      (a) =>
+        canonicalizeStorefrontAddonSku(a.addonSku) !== HEADREST_FABRIC_ADDON_SKU,
+    )
+    .sort((a, b) => compareStorefrontAddonSkus(a.addonSku, b.addonSku));
   return filtered.map((a) => {
     const requiresDektonFinish =
       a.requiresDektonFinish ?? addonRequiresDektonFinish(a.addonSku);
@@ -717,21 +794,10 @@ function addonView(input: {
 export function topAddonMigrationCatalogViews(): StorefrontAddonView[] {
   return [
     addonView({
-      addonSku: DEKTON_SIDE_ARM_ADDON_SKU,
-      displayName: DEKTON_SIDE_ARM_DISPLAY_NAME,
-      description: "Welded Dekton side arm priced per side.",
-      priceDelta: DEKTON_SIDE_ARM_UNIT_PRICE_USD,
-      pricingMode: "per_arm",
-      archetypes: ["seating", "lounger", "dining"],
-      sortOrder: 5,
-    }),
-    addonView({
-      addonSku: IRONWOOD_ACCENTS_ADDON_SKU,
-      displayName: "Ironwood Accents",
-      description: "Ironwood arm accents priced per arm.",
-      priceDelta: IRONWOOD_ACCENTS_UNIT_PRICE_USD,
-      pricingMode: "per_arm",
-      archetypes: ["seating", "lounger", "dining"],
+      addonSku: ARMS_ADDON_SKU,
+      displayName: ARMS_DISPLAY_NAME,
+      description: ARMS_VERBATIM_DESCRIPTION,
+      priceDelta: ARMS_PRICE_USD,
       sortOrder: 10,
     }),
     addonView({
@@ -741,7 +807,23 @@ export function topAddonMigrationCatalogViews(): StorefrontAddonView[] {
       priceDelta: IRONWOOD_ARMS_ACCENTS_PRICE_USD,
       pricingMode: "flat",
       archetypes: ["seating", "lounger", "dining", "table"],
-      sortOrder: 12,
+      sortOrder: 20,
+    }),
+    addonView({
+      addonSku: IRONWOOD_ACCENTS_ADDON_SKU,
+      displayName: "Ironwood Accents",
+      description: "Ironwood arm accents priced per arm.",
+      priceDelta: IRONWOOD_ACCENTS_UNIT_PRICE_USD,
+      pricingMode: "per_arm",
+      archetypes: ["seating", "lounger", "dining"],
+      sortOrder: 21,
+    }),
+    addonView({
+      addonSku: CASTERS_ADDON_SKU,
+      displayName: CASTERS_DISPLAY_NAME,
+      description: CASTERS_VERBATIM_DESCRIPTION,
+      priceDelta: CASTERS_PRICE_USD,
+      sortOrder: 30,
     }),
     addonView({
       addonSku: DEKTON_SIDEARM_UPGRADE_ADDON_SKU,
@@ -750,21 +832,58 @@ export function topAddonMigrationCatalogViews(): StorefrontAddonView[] {
       priceDelta: DEKTON_SIDEARM_UPGRADE_PRICE_USD,
       pricingMode: "flat",
       archetypes: ["seating", "lounger", "dining"],
-      sortOrder: 13,
+      sortOrder: 40,
     }),
     addonView({
-      addonSku: ARMS_ADDON_SKU,
-      displayName: ARMS_DISPLAY_NAME,
-      description: ARMS_VERBATIM_DESCRIPTION,
-      priceDelta: ARMS_PRICE_USD,
-      sortOrder: 15,
+      addonSku: DEKTON_SIDE_ARM_ADDON_SKU,
+      displayName: DEKTON_SIDE_ARM_DISPLAY_NAME,
+      description: "Welded Dekton side arm priced per side.",
+      priceDelta: DEKTON_SIDE_ARM_UNIT_PRICE_USD,
+      pricingMode: "per_arm",
+      archetypes: ["seating", "lounger", "dining"],
+      sortOrder: 41,
     }),
     addonView({
-      addonSku: CASTERS_ADDON_SKU,
-      displayName: CASTERS_DISPLAY_NAME,
-      description: CASTERS_VERBATIM_DESCRIPTION,
-      priceDelta: CASTERS_PRICE_USD,
-      sortOrder: 20,
+      addonSku: FLY_TABLE_ADDON_SKU,
+      displayName: FLY_TABLE_DISPLAY_NAME,
+      description: FLY_TABLE_VERBATIM_DESCRIPTION,
+      priceDelta: FLY_TABLE_PRICE_USD,
+      sortOrder: 50,
+    }),
+    addonView({
+      addonSku: FLY_TABLE_13X30_ADDON_SKU,
+      displayName: FLY_TABLE_13X30_DISPLAY_NAME,
+      description: 'Fly table 13" × 30".',
+      priceDelta: FLY_TABLE_13X30_PRICE_USD,
+      sortOrder: 51,
+    }),
+    addonView({
+      addonSku: FLY_TABLE_12X36_ADDON_SKU,
+      displayName: FLY_TABLE_12X36_DISPLAY_NAME,
+      description: 'Fly table 12" × 36" welded on back.',
+      priceDelta: FLY_TABLE_12X36_PRICE_USD,
+      sortOrder: 52,
+    }),
+    addonView({
+      addonSku: FLY_TABLE_12X48_ADDON_SKU,
+      displayName: FLY_TABLE_12X48_DISPLAY_NAME,
+      description: 'Fly table 12" × 48" welded on back.',
+      priceDelta: FLY_TABLE_12X48_PRICE_USD,
+      sortOrder: 53,
+    }),
+    addonView({
+      addonSku: FLY_TABLE_15X30_ADDON_SKU,
+      displayName: FLY_TABLE_15X30_DISPLAY_NAME,
+      description: 'Daybed fly table 15" × 30" (Dekton finish required).',
+      priceDelta: FLY_TABLE_15X30_PRICE_USD,
+      sortOrder: 54,
+    }),
+    addonView({
+      addonSku: UMBRELLA_HOLDER_ADDON_SKU,
+      displayName: UMBRELLA_HOLDER_DISPLAY_NAME,
+      description: "Umbrella holder for daybeds.",
+      priceDelta: UMBRELLA_HOLDER_PRICE_USD,
+      sortOrder: 60,
     }),
     addonView({
       addonSku: HEADREST_FABRIC_ADDON_SKU,
@@ -773,7 +892,7 @@ export function topAddonMigrationCatalogViews(): StorefrontAddonView[] {
       priceDelta: 0,
       pricingMode: "flat",
       archetypes: ["lounger"],
-      sortOrder: 21,
+      sortOrder: 61,
     }),
     addonView({
       addonSku: FUEL_TYPE_ADDON_SKU,
@@ -782,49 +901,7 @@ export function topAddonMigrationCatalogViews(): StorefrontAddonView[] {
       priceDelta: 0,
       pricingMode: "flat",
       archetypes: ["table"],
-      sortOrder: 22,
-    }),
-    addonView({
-      addonSku: FLY_TABLE_ADDON_SKU,
-      displayName: FLY_TABLE_DISPLAY_NAME,
-      description: FLY_TABLE_VERBATIM_DESCRIPTION,
-      priceDelta: FLY_TABLE_PRICE_USD,
-      sortOrder: 25,
-    }),
-    addonView({
-      addonSku: FLY_TABLE_13X30_ADDON_SKU,
-      displayName: FLY_TABLE_13X30_DISPLAY_NAME,
-      description: 'Fly table 13" × 30".',
-      priceDelta: FLY_TABLE_13X30_PRICE_USD,
-      sortOrder: 26,
-    }),
-    addonView({
-      addonSku: FLY_TABLE_12X36_ADDON_SKU,
-      displayName: FLY_TABLE_12X36_DISPLAY_NAME,
-      description: 'Fly table 12" × 36" welded on back.',
-      priceDelta: FLY_TABLE_12X36_PRICE_USD,
-      sortOrder: 27,
-    }),
-    addonView({
-      addonSku: FLY_TABLE_12X48_ADDON_SKU,
-      displayName: FLY_TABLE_12X48_DISPLAY_NAME,
-      description: 'Fly table 12" × 48" welded on back.',
-      priceDelta: FLY_TABLE_12X48_PRICE_USD,
-      sortOrder: 28,
-    }),
-    addonView({
-      addonSku: FLY_TABLE_15X30_ADDON_SKU,
-      displayName: FLY_TABLE_15X30_DISPLAY_NAME,
-      description: 'Daybed fly table 15" × 30" (Dekton finish required).',
-      priceDelta: FLY_TABLE_15X30_PRICE_USD,
-      sortOrder: 29,
-    }),
-    addonView({
-      addonSku: UMBRELLA_HOLDER_ADDON_SKU,
-      displayName: UMBRELLA_HOLDER_DISPLAY_NAME,
-      description: "Umbrella holder for daybeds.",
-      priceDelta: UMBRELLA_HOLDER_PRICE_USD,
-      sortOrder: 30,
+      sortOrder: 62,
     }),
     addonView({
       addonSku: SQUARE_PILLOW_23_ADDON_SKU,
@@ -832,7 +909,7 @@ export function topAddonMigrationCatalogViews(): StorefrontAddonView[] {
       description: "Large square throw pillow.",
       priceDelta: SQUARE_PILLOW_23_PRICE_USD,
       archetypes: ["seating", "lounger"],
-      sortOrder: 40,
+      sortOrder: 70,
     }),
     addonView({
       addonSku: SQUARE_PILLOW_17_ADDON_SKU,
@@ -840,7 +917,7 @@ export function topAddonMigrationCatalogViews(): StorefrontAddonView[] {
       description: "Medium square throw pillow.",
       priceDelta: SQUARE_PILLOW_17_PRICE_USD,
       archetypes: ["seating", "lounger"],
-      sortOrder: 41,
+      sortOrder: 71,
     }),
     addonView({
       addonSku: SMALL_LUMBAR_ADDON_SKU,
@@ -848,7 +925,7 @@ export function topAddonMigrationCatalogViews(): StorefrontAddonView[] {
       description: "Small lumbar throw pillow.",
       priceDelta: SMALL_LUMBAR_PRICE_USD,
       archetypes: ["seating", "lounger", "dining"],
-      sortOrder: 42,
+      sortOrder: 72,
     }),
     addonView({
       addonSku: LARGE_LUMBAR_ADDON_SKU,
@@ -857,14 +934,14 @@ export function topAddonMigrationCatalogViews(): StorefrontAddonView[] {
       priceDelta: LARGE_LUMBAR_ADDON_PRICE_USD,
       archetypes: ["seating", "lounger", "dining"],
       katanaMatchedSku: "FIN-CAB-MIS-12X24",
-      sortOrder: 43,
+      sortOrder: 73,
     }),
     addonView({
       addonSku: WEATHER_PROOF_COVER_ADDON_SKU,
       displayName: WEATHER_PROOF_COVER_DISPLAY_NAME,
       description: "Breathable all-weather protective furniture cover.",
       priceDelta: WEATHER_PROOF_COVER_PRICE_USD,
-      sortOrder: 50,
+      sortOrder: 79,
     }),
   ];
 }
@@ -887,7 +964,10 @@ export function mergeAddonCatalogWithTopMigration(
     }
   }
   return [...bySku.values()].sort(
-    (a, b) => a.sortOrder - b.sortOrder || a.addonSku.localeCompare(b.addonSku),
+    (a, b) =>
+      compareStorefrontAddonSkus(a.addonSku, b.addonSku) ||
+      a.sortOrder - b.sortOrder ||
+      a.addonSku.localeCompare(b.addonSku),
   );
 }
 

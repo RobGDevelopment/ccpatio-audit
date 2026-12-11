@@ -11,8 +11,10 @@ import { ecommerceFinishesByCategory } from "@/server/ecommerce/ecommerce-32-fin
 import {
   addonRequiresDektonFinish,
   applyTopAddonMigrationAssignments,
+  canonicalizeStorefrontAddonSku,
   FLY_TABLE_15X30_ADDON_SKU,
   formatAddonPriceLabel,
+  HEADREST_FABRIC_ADDON_SKU,
   normalizePricingMode,
   resolveListingStorefrontAddons,
   topAddonMigrationCatalogViews,
@@ -30,6 +32,10 @@ import {
   surfaceProfileRequiresDekton,
   websiteFamilyKeyFor,
 } from "@/server/ecommerce/website-families";
+import {
+  disambiguateSiblingVariationLabels,
+  formatNetLwhLabel,
+} from "@/server/ecommerce/woo-variation-label-pure";
 import { storyHtmlToPlainText } from "@/server/pim/html-sanitize";
 
 export const STOREFRONT_LAYOUT_POLICY_SERVICE_NAME = "storefront_layout_policy";
@@ -255,6 +261,20 @@ export type LayoutPreviewPickerOption = {
   featuredId: LayoutPreviewProductId | null;
 };
 
+export type LayoutPreviewVariationOption = {
+  sku: string;
+  label: string;
+  lwhLabel: string | null;
+  msrp: number;
+  listingId: string | null;
+  model3dGlbUrl: string | null;
+};
+
+export type LayoutPreviewFaq = {
+  question: string;
+  answer: string;
+};
+
 export type LayoutPreviewProductDescriptor = {
   /** Featured id (`club_chair` / `daybed`) or the product SKU for any other catalog item. */
   id: string;
@@ -279,9 +299,15 @@ export type LayoutPreviewProductDescriptor = {
   sunbrella: LayoutPreviewSwatch[];
   ultraleather: LayoutPreviewSwatch[];
   dekton: LayoutPreviewSwatch[];
+  /** Chaise Headrest Fabric — 16 Sunbrella + 4 Ultraleather at $0 / 0% (not a checkbox). */
+  headrestSwatches: {
+    sunbrella: LayoutPreviewSwatch[];
+    ultraleather: LayoutPreviewSwatch[];
+  } | null;
   addons: Array<{
     addonSku: string;
     label: string;
+    description: string;
     priceDelta: number;
     priceLabel: string;
     requiresDektonFinish: boolean;
@@ -289,6 +315,11 @@ export type LayoutPreviewProductDescriptor = {
   detailsCare: string[];
   /** True when product profile itself always requires Dekton. */
   productRequiresDekton: boolean;
+  model3dGlbUrl: string | null;
+  variations: LayoutPreviewVariationOption[];
+  disclaimerHtml: string | null;
+  installPdfUrl: string | null;
+  faqs: LayoutPreviewFaq[];
 };
 
 export function isStorefrontLayoutId(value: unknown): value is StorefrontLayoutId {
@@ -525,9 +556,15 @@ function resolveGalleryUrls(
   return out;
 }
 
+function isChaiseFamily(familyKey: string, sku: string, productName?: string | null): boolean {
+  const blob = `${familyKey} ${sku} ${productName ?? ""}`.toLowerCase();
+  return /\bchaise\b|\blounger\b|chs-|chaises?/.test(blob);
+}
+
 function hubOptionBlocks(input: {
   familyKey: string;
   sku: string;
+  productName?: string | null;
   assignedAddons?: AssignedAddonEntry[] | null;
 }): Pick<
   LayoutPreviewProductDescriptor,
@@ -539,6 +576,7 @@ function hubOptionBlocks(input: {
   | "sunbrella"
   | "ultraleather"
   | "dekton"
+  | "headrestSwatches"
   | "addons"
   | "detailsCare"
 > {
@@ -555,23 +593,41 @@ function hubOptionBlocks(input: {
   );
   const frames = ecommerceFinishesByCategory("powder").map(toPreviewSwatch);
   const fabrics = ecommerceFinishesByCategory("fabric");
+  const sunbrella = fabrics.filter((f) => f.family === "sunbrella").map(toPreviewSwatch);
+  const ultraleather = fabrics
+    .filter((f) => f.family === "ultraleather")
+    .map(toPreviewSwatch);
+  const hasHeadrestAssignment = assigned.some(
+    (a) =>
+      canonicalizeStorefrontAddonSku(a.addonSku) === HEADREST_FABRIC_ADDON_SKU &&
+      a.enabled !== false,
+  );
+  const showHeadrest =
+    hasHeadrestAssignment ||
+    isChaiseFamily(input.familyKey, input.sku, input.productName);
+  const checkboxAddons = resolved.filter(
+    (a) => canonicalizeStorefrontAddonSku(a.addonSku) !== HEADREST_FABRIC_ADDON_SKU,
+  );
   return {
     frameSectionLabel: FRAME_SECTION_LABEL,
     upholsteryLabel: finishMeta._ccpatio_upholstery_label || "Fabric",
     pillowLabel: finishMeta._ccpatio_pillow_label || "Pillow",
-    coastalFrameNote:
-      finishMeta._ccpatio_coastal_frame_note === "1"
-        ? finishMeta._ccpatio_coastal_frame_note_text
-        : null,
+    // PR #23: zero coastal copy in Layout Preview buy-box.
+    coastalFrameNote: null,
     frames,
-    sunbrella: fabrics.filter((f) => f.family === "sunbrella").map(toPreviewSwatch),
-    ultraleather: fabrics
-      .filter((f) => f.family === "ultraleather")
-      .map(toPreviewSwatch),
+    sunbrella,
+    ultraleather,
     dekton: ecommerceFinishesByCategory("dekton").map(toPreviewSwatch),
-    addons: resolved.map((a) => ({
+    headrestSwatches: showHeadrest
+      ? {
+          sunbrella,
+          ultraleather,
+        }
+      : null,
+    addons: checkboxAddons.map((a) => ({
       addonSku: a.addonSku,
       label: a.label,
+      description: a.description ?? "",
       priceDelta: a.priceDelta,
       priceLabel: formatAddonPriceLabel(
         a.unitPrice,
@@ -599,7 +655,11 @@ export function buildLayoutPreviewProductDescriptor(
   productId: LayoutPreviewProductId,
 ): LayoutPreviewProductDescriptor {
   const product = LAYOUT_PREVIEW_PRODUCTS.find((p) => p.id === productId)!;
-  const options = hubOptionBlocks({ familyKey: product.familyKey, sku: product.sku });
+  const options = hubOptionBlocks({
+    familyKey: product.familyKey,
+    sku: product.sku,
+    productName: product.title,
+  });
   const surfaceProfile = inferSurfaceProfile({
     productName: product.title,
     attributes: null,
@@ -628,7 +688,33 @@ export function buildLayoutPreviewProductDescriptor(
     activeNotes: [],
     ...options,
     productRequiresDekton: surfaceProfileRequiresDekton(surfaceProfile),
+    model3dGlbUrl: null,
+    variations: [
+      {
+        sku: product.sku,
+        label: product.title,
+        lwhLabel: null,
+        msrp: product.basePriceUsd,
+        listingId: null,
+        model3dGlbUrl: null,
+      },
+    ],
+    disclaimerHtml: null,
+    installPdfUrl: null,
+    faqs: [],
   };
+}
+
+function parseFaqsJson(raw: unknown): LayoutPreviewFaq[] {
+  if (!Array.isArray(raw)) return [];
+  const out: LayoutPreviewFaq[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object") continue;
+    const q = String((item as { question?: unknown }).question ?? "").trim();
+    const a = String((item as { answer?: unknown }).answer ?? "").trim();
+    if (q && a) out.push({ question: q, answer: a });
+  }
+  return out;
 }
 
 /** Build a full preview descriptor from a Master Catalog / listing row. */
@@ -655,6 +741,11 @@ export function buildLayoutPreviewDescriptorFromCatalogRow(row: {
   diameterIn?: string | number | null;
   variationNote?: string | null;
   activeNotes?: string[] | null;
+  model3dGlbUrl?: string | null;
+  disclaimerHtml?: string | null;
+  installPdfUrl?: string | null;
+  faqsJson?: unknown;
+  variations?: LayoutPreviewVariationOption[] | null;
 }): LayoutPreviewProductDescriptor {
   const sku = row.sku.trim().toUpperCase();
   const featuredId = featuredIdForSku(sku);
@@ -695,6 +786,7 @@ export function buildLayoutPreviewDescriptorFromCatalogRow(row: {
   const options = hubOptionBlocks({
     familyKey,
     sku,
+    productName: row.productName ?? title,
     assignedAddons: row.assignedAddons,
   });
   const activeNotes = (row.activeNotes ?? [])
@@ -702,6 +794,27 @@ export function buildLayoutPreviewDescriptorFromCatalogRow(row: {
     .filter(Boolean);
   const subheader = row.subheaderText?.trim() || null;
   if (subheader) activeNotes.unshift(subheader);
+
+  const model3dGlbUrl = row.model3dGlbUrl?.trim() || null;
+  const lwhLabel = formatNetLwhLabel({
+    lengthIn: row.overallWidthIn,
+    widthIn: row.overallDepthIn,
+    depthIn: row.overallDepthIn,
+    heightIn: row.overallHeightIn,
+  });
+  const variations =
+    row.variations && row.variations.length > 0
+      ? row.variations
+      : [
+          {
+            sku,
+            label: lwhLabel ? `${title} · ${lwhLabel}` : title,
+            lwhLabel,
+            msrp: basePriceUsd,
+            listingId: row.listingId?.trim() || null,
+            model3dGlbUrl,
+          },
+        ];
 
   return {
     id: featuredId ?? sku,
@@ -732,6 +845,11 @@ export function buildLayoutPreviewDescriptorFromCatalogRow(row: {
     activeNotes,
     ...options,
     productRequiresDekton: surfaceProfileRequiresDekton(surfaceProfile),
+    model3dGlbUrl,
+    variations,
+    disclaimerHtml: row.disclaimerHtml?.trim() || null,
+    installPdfUrl: row.installPdfUrl?.trim() || null,
+    faqs: parseFaqsJson(row.faqsJson),
   };
 }
 
@@ -861,6 +979,10 @@ export async function loadLayoutPreviewProductDescriptor(
       aluminumMsrp: ecommerce_listings.aluminum_msrp,
       assignedAddons: ecommerce_listings.assigned_addons,
       galleryImageUrls: ecommerce_listings.gallery_image_urls,
+      model3dGlbUrl: ecommerce_listings.model_3d_glb_url,
+      disclaimerHtml: ecommerce_listings.storefront_disclaimer_html,
+      installPdfUrl: ecommerce_listings.storefront_install_pdf_url,
+      faqsJson: ecommerce_listings.storefront_faqs_json,
       imageUrl: finished_goods_catalog.image_url,
       overallWidthIn: finished_goods_catalog.overall_width_in,
       overallDepthIn: finished_goods_catalog.overall_depth_in,
@@ -897,9 +1019,95 @@ export async function loadLayoutPreviewProductDescriptor(
       ? Number(String(msrpRaw).replace(/[^0-9.-]+/g, ""))
       : null;
 
+  const primarySku = (row.sku || row.wooSku || sku).trim().toUpperCase();
+  const familyKey = websiteFamilyKeyFor({
+    globalSku: primarySku,
+    productName: row.productName,
+    storefrontDisplayTitle: row.storefrontDisplayTitle,
+    attributes:
+      row.attributes && typeof row.attributes === "object"
+        ? (row.attributes as Record<string, unknown>)
+        : null,
+  });
+
+  // Load family siblings for size/configuration select (active + held).
+  const siblingRows = await db
+    .select({
+      listingId: ecommerce_listings.id,
+      sku: ecommerce_listings.global_sku,
+      productName: ecommerce_listings.product_name,
+      storefrontDisplayTitle: ecommerce_listings.storefront_display_title,
+      aluminumMsrp: ecommerce_listings.aluminum_msrp,
+      model3dGlbUrl: ecommerce_listings.model_3d_glb_url,
+      attributes: sku_mappings.attributes,
+      overallWidthIn: finished_goods_catalog.overall_width_in,
+      overallDepthIn: finished_goods_catalog.overall_depth_in,
+      overallHeightIn: finished_goods_catalog.overall_height_in,
+    })
+    .from(ecommerce_listings)
+    .leftJoin(
+      finished_goods_catalog,
+      eq(finished_goods_catalog.global_sku, ecommerce_listings.global_sku),
+    )
+    .leftJoin(sku_mappings, eq(sku_mappings.global_sku, ecommerce_listings.global_sku))
+    .limit(200);
+
+  const familySiblings = siblingRows.filter((s) => {
+    const sibSku = (s.sku || "").trim().toUpperCase();
+    if (!sibSku) return false;
+    const key = websiteFamilyKeyFor({
+      globalSku: sibSku,
+      productName: s.productName,
+      storefrontDisplayTitle: s.storefrontDisplayTitle,
+      attributes:
+        s.attributes && typeof s.attributes === "object"
+          ? (s.attributes as Record<string, unknown>)
+          : null,
+    });
+    return key === familyKey;
+  });
+
+  const labelInputs = familySiblings.map((s) => ({
+    globalSku: (s.sku || "").trim().toUpperCase(),
+    lengthIn: s.overallWidthIn,
+    widthIn: s.overallDepthIn,
+    depthIn: s.overallDepthIn,
+    heightIn: s.overallHeightIn,
+    productName: s.productName,
+  }));
+  const labels = disambiguateSiblingVariationLabels(labelInputs);
+
+  const variations: LayoutPreviewVariationOption[] = familySiblings
+    .map((s) => {
+      const sibSku = (s.sku || "").trim().toUpperCase();
+      const rawMsrp = s.aluminumMsrp;
+      const sibMsrp =
+        rawMsrp != null && String(rawMsrp).trim() !== ""
+          ? Number(String(rawMsrp).replace(/[^0-9.-]+/g, ""))
+          : NaN;
+      const lwh = formatNetLwhLabel({
+        lengthIn: s.overallWidthIn,
+        widthIn: s.overallDepthIn,
+        depthIn: s.overallDepthIn,
+        heightIn: s.overallHeightIn,
+      });
+      const label = labels.get(sibSku) || lwh || sibSku;
+      return {
+        sku: sibSku,
+        label: Number.isFinite(sibMsrp)
+          ? `${label} · $${Math.round(sibMsrp).toLocaleString("en-US")}`
+          : label,
+        lwhLabel: lwh,
+        msrp: Number.isFinite(sibMsrp) ? sibMsrp : 0,
+        listingId: s.listingId,
+        model3dGlbUrl: s.model3dGlbUrl?.trim() || null,
+      };
+    })
+    .sort((a, b) => a.label.localeCompare(b.label));
+
   return buildLayoutPreviewDescriptorFromCatalogRow({
     listingId: row.listingId,
-    sku: (row.sku || row.wooSku || sku).trim().toUpperCase(),
+    sku: primarySku,
     productName: row.productName,
     storefrontDisplayTitle: row.storefrontDisplayTitle,
     collectionLabel: row.collectionLabel,
@@ -923,6 +1131,27 @@ export async function loadLayoutPreviewProductDescriptor(
     armHeightIn: row.armHeightIn,
     tableHeightIn: row.tableHeightIn,
     diameterIn: row.diameterIn,
+    model3dGlbUrl: row.model3dGlbUrl,
+    disclaimerHtml: row.disclaimerHtml,
+    installPdfUrl: row.installPdfUrl,
+    faqsJson: row.faqsJson,
+    variations:
+      variations.length > 0
+        ? variations
+        : [
+            {
+              sku: primarySku,
+              label: primarySku,
+              lwhLabel: formatNetLwhLabel({
+                widthIn: row.overallWidthIn,
+                depthIn: row.overallDepthIn,
+                heightIn: row.overallHeightIn,
+              }),
+              msrp: Number.isFinite(msrp) ? (msrp as number) : 0,
+              listingId: row.listingId,
+              model3dGlbUrl: row.model3dGlbUrl?.trim() || null,
+            },
+          ],
   });
 }
 
