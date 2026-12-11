@@ -11,6 +11,11 @@ import type {
   StorefrontLayoutPolicy,
 } from "@/server/ecommerce/storefront-layout-policy";
 import {
+  ARMS_ADDON_SKU,
+  IRONWOOD_REQUIRES_ARMS_ADDON_SKUS,
+  canonicalizeStorefrontAddonSku,
+} from "@/server/ecommerce/storefront-addons";
+import {
   getStorefrontLayoutPreviewBundleAction,
   getStorefrontLayoutPreviewProductAction,
   setStorefrontLayoutPolicyAction,
@@ -50,8 +55,21 @@ type SelectionState = {
   fabricSku: string;
   pillowSku: string | null;
   dektonSku: string | null;
+  headrestFamily: FabricFamily;
+  headrestSku: string | null;
   selectedAddonSkus: string[];
+  view3d: boolean;
 };
+
+function withIronwoodArmsLock(selectedAddonSkus: readonly string[]): string[] {
+  const armsOn = selectedAddonSkus.some(
+    (s) => canonicalizeStorefrontAddonSku(s) === ARMS_ADDON_SKU,
+  );
+  if (armsOn) return [...selectedAddonSkus];
+  return selectedAddonSkus.filter(
+    (s) => !IRONWOOD_REQUIRES_ARMS_ADDON_SKUS.has(canonicalizeStorefrontAddonSku(s)),
+  );
+}
 
 function money(n: number): string {
   return `$${n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -84,7 +102,10 @@ function defaultSelection(product: LayoutPreviewProductDescriptor): SelectionSta
     fabricSku: product.sunbrella[0]?.sku ?? product.ultraleather[0]?.sku ?? "",
     pillowSku: null,
     dektonSku: null,
+    headrestFamily: "sunbrella",
+    headrestSku: product.headrestSwatches?.sunbrella[0]?.sku ?? null,
     selectedAddonSkus: [],
+    view3d: false,
   };
 }
 
@@ -167,11 +188,15 @@ function ProductVisuals(props: {
   product: LayoutPreviewProductDescriptor;
   activeImageUrl: string | null;
   onSelectImage: (url: string) => void;
+  view3d: boolean;
+  onToggle3d: (next: boolean) => void;
   compact?: boolean;
 }) {
   const { product, activeImageUrl, onSelectImage } = props;
   const gallery = product.galleryImageUrls;
   const hasHero = Boolean(activeImageUrl);
+  const glbUrl = product.model3dGlbUrl?.trim() || null;
+  const show3d = Boolean(glbUrl) && props.view3d;
 
   return (
     <div className="space-y-3" data-testid="layout-preview-product-visuals">
@@ -181,7 +206,14 @@ function ProductVisuals(props: {
         }`}
         data-testid="layout-preview-hero"
       >
-        {hasHero ? (
+        {show3d && glbUrl ? (
+          <iframe
+            title={`${product.title} 3D`}
+            src={`https://modelviewer.dev/examples/loading/index.html#src=${encodeURIComponent(glbUrl)}`}
+            className="h-full w-full border-0"
+            data-testid="layout-preview-model-viewer"
+          />
+        ) : hasHero ? (
           // eslint-disable-next-line @next/next/no-img-element
           <img
             src={activeImageUrl!}
@@ -199,6 +231,24 @@ function ProductVisuals(props: {
         )}
       </div>
 
+      <div className="flex flex-wrap items-center gap-2">
+        {glbUrl ? (
+          <button
+            type="button"
+            data-testid="layout-preview-view-3d-toggle"
+            aria-pressed={props.view3d}
+            onClick={() => props.onToggle3d(!props.view3d)}
+            className={`rounded-full border px-3 py-1 text-xs font-semibold ${
+              props.view3d
+                ? "border-sky-600 bg-sky-50 text-sky-900"
+                : "border-slate-300 bg-white text-slate-800"
+            }`}
+          >
+            {props.view3d ? "View Photos" : "View 3D"}
+          </button>
+        ) : null}
+      </div>
+
       {gallery.length > 1 ? (
         <div
           className="flex gap-2 overflow-x-auto pb-1"
@@ -206,7 +256,7 @@ function ProductVisuals(props: {
           role="list"
         >
           {gallery.map((url, idx) => {
-            const selected = url === activeImageUrl;
+            const selected = url === activeImageUrl && !props.view3d;
             return (
               <button
                 key={`${url}-${idx}`}
@@ -214,7 +264,10 @@ function ProductVisuals(props: {
                 role="listitem"
                 data-testid={`layout-preview-gallery-thumb-${idx}`}
                 aria-pressed={selected}
-                onClick={() => onSelectImage(url)}
+                onClick={() => {
+                  props.onToggle3d(false);
+                  onSelectImage(url);
+                }}
                 className={`h-14 w-14 shrink-0 overflow-hidden rounded-lg border ${
                   selected ? "border-slate-900 ring-2 ring-slate-900/20" : "border-slate-300"
                 }`}
@@ -422,6 +475,66 @@ function OptionBlocks(props: {
         </section>
       ) : null}
 
+      {showFabric && product.headrestSwatches ? (
+        <section data-testid="layout-preview-headrest-fabric">
+          <h4 className="text-sm font-semibold text-slate-900">Headrest Fabric</h4>
+          <p className="mt-1 text-[11px] text-slate-600">
+            $0 · 0% surcharge — choose Sunbrella® or Ultraleather® for the chaise headrest cushion.
+          </p>
+          <div className="mt-2 flex gap-2">
+            <button
+              type="button"
+              className={`rounded-full border px-3 py-1 text-xs font-semibold ${
+                selection.headrestFamily === "sunbrella"
+                  ? "border-slate-900 bg-slate-900 text-white"
+                  : "border-slate-300 bg-white text-slate-800"
+              }`}
+              onClick={() =>
+                setSelection({
+                  ...selection,
+                  headrestFamily: "sunbrella",
+                  headrestSku: product.headrestSwatches?.sunbrella[0]?.sku ?? null,
+                })
+              }
+            >
+              Sunbrella® ({product.headrestSwatches.sunbrella.length})
+            </button>
+            <button
+              type="button"
+              className={`rounded-full border px-3 py-1 text-xs font-semibold ${
+                selection.headrestFamily === "ultraleather"
+                  ? "border-slate-900 bg-slate-900 text-white"
+                  : "border-slate-300 bg-white text-slate-800"
+              }`}
+              onClick={() =>
+                setSelection({
+                  ...selection,
+                  headrestFamily: "ultraleather",
+                  headrestSku: product.headrestSwatches?.ultraleather[0]?.sku ?? null,
+                })
+              }
+            >
+              Ultraleather® ({product.headrestSwatches.ultraleather.length})
+            </button>
+          </div>
+          <div className="mt-2 flex flex-wrap gap-2">
+            {(selection.headrestFamily === "sunbrella"
+              ? product.headrestSwatches.sunbrella
+              : product.headrestSwatches.ultraleather
+            ).map((f) => (
+              <SwatchButton
+                key={`hr-${f.sku}`}
+                label={f.displayName}
+                hex={f.hex}
+                selected={selection.headrestSku === f.sku}
+                testId={`layout-preview-headrest-${f.sku}`}
+                onClick={() => setSelection({ ...selection, headrestSku: f.sku })}
+              />
+            ))}
+          </div>
+        </section>
+      ) : null}
+
       {showDektonBlock ? (
         <section data-testid="layout-preview-dekton">
           <h4 className="text-sm font-semibold text-slate-900">Dekton Surface</h4>
@@ -450,18 +563,30 @@ function OptionBlocks(props: {
             <ul className="mt-2 space-y-2">
               {product.addons.map((addon) => {
                 const checked = selection.selectedAddonSkus.includes(addon.addonSku);
+                const skuKey = canonicalizeStorefrontAddonSku(addon.addonSku);
+                const ironwoodLocked =
+                  IRONWOOD_REQUIRES_ARMS_ADDON_SKUS.has(skuKey) &&
+                  !selection.selectedAddonSkus.some(
+                    (s) => canonicalizeStorefrontAddonSku(s) === ARMS_ADDON_SKU,
+                  );
                 return (
                   <li key={addon.addonSku}>
-                    <label className="flex cursor-pointer items-start gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs text-slate-800">
+                    <label
+                      className={`flex cursor-pointer items-start gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs text-slate-800 ${
+                        ironwoodLocked ? "opacity-60" : ""
+                      }`}
+                    >
                       <input
                         type="checkbox"
                         className="mt-0.5"
                         checked={checked}
+                        disabled={ironwoodLocked && !checked}
                         data-testid={`layout-preview-addon-${addon.addonSku}`}
                         onChange={() => {
-                          const next = checked
+                          let next = checked
                             ? selection.selectedAddonSkus.filter((s) => s !== addon.addonSku)
                             : [...selection.selectedAddonSkus, addon.addonSku];
+                          next = withIronwoodArmsLock(next);
                           setSelection({
                             ...selection,
                             selectedAddonSkus: next,
@@ -474,6 +599,16 @@ function OptionBlocks(props: {
                       <span className="flex-1">
                         <span className="font-semibold">{addon.label}</span>{" "}
                         <span className="text-emerald-800">{addon.priceLabel}</span>
+                        {addon.description ? (
+                          <span className="mt-0.5 block text-[10px] text-slate-600">
+                            {addon.description}
+                          </span>
+                        ) : null}
+                        {ironwoodLocked ? (
+                          <span className="mt-0.5 block text-[10px] text-amber-800">
+                            Requires Arms to be selected.
+                          </span>
+                        ) : null}
                         {addon.requiresDektonFinish ? (
                           <span className="mt-0.5 block text-[10px] text-slate-600">
                             Checking this turns Dekton on for this product.
@@ -532,6 +667,62 @@ function PriceCartBar(props: {
   );
 }
 
+function BuyBoxExtras(props: {
+  product: LayoutPreviewProductDescriptor;
+  onQuickEdit?: () => void;
+}) {
+  const { product } = props;
+  return (
+    <div className="space-y-3 border-t border-slate-200 pt-3" data-testid="layout-preview-buybox-extras">
+      {product.disclaimerHtml ? (
+        <div data-testid="layout-preview-disclaimer">
+          <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-600">
+            Storefront Disclaimer
+          </p>
+          <div
+            className="mt-1 text-xs text-slate-700"
+            dangerouslySetInnerHTML={{ __html: product.disclaimerHtml }}
+          />
+        </div>
+      ) : null}
+      {product.installPdfUrl ? (
+        <a
+          href={product.installPdfUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="inline-flex text-xs font-semibold text-sky-800 underline"
+          data-testid="layout-preview-install-pdf"
+        >
+          Installation PDF
+        </a>
+      ) : null}
+      {product.faqs.length > 0 ? (
+        <div data-testid="layout-preview-faqs">
+          <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-600">FAQs</p>
+          <ul className="mt-1 space-y-2">
+            {product.faqs.map((faq) => (
+              <li key={faq.question} className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-2">
+                <p className="text-xs font-semibold text-slate-900">{faq.question}</p>
+                <p className="mt-0.5 text-[11px] text-slate-700">{faq.answer}</p>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+      {props.onQuickEdit ? (
+        <button
+          type="button"
+          onClick={props.onQuickEdit}
+          className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800"
+          data-testid="layout-preview-buybox-quick-edit"
+        >
+          Quick Edit Details
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
 function PreviewShell(props: {
   layoutId: StorefrontLayoutId;
   viewport: PreviewViewport;
@@ -542,6 +733,8 @@ function PreviewShell(props: {
   showDekton: boolean;
   activeImageUrl: string | null;
   onSelectImage: (url: string) => void;
+  onVariationChange?: (sku: string) => void;
+  onQuickEdit?: () => void;
 }) {
   const [guidedStep, setGuidedStep] = useState(1);
   const [showroomPanel, setShowroomPanel] = useState<ShowroomPanel>("finishes");
@@ -550,7 +743,7 @@ function PreviewShell(props: {
   const shellChrome = `mx-auto w-full ${frame} overflow-hidden rounded-2xl border border-slate-300 bg-white p-4 shadow-sm`;
 
   const titleBlock = (
-    <div>
+    <div className="space-y-2">
       <h3
         className={`${isMobile ? "text-lg" : "text-xl"} font-semibold text-slate-900`}
         data-testid="layout-preview-product-title"
@@ -558,6 +751,23 @@ function PreviewShell(props: {
         {props.product.title}
       </h3>
       <p className="text-sm text-slate-600">Base {money(props.product.basePriceUsd)}</p>
+      {props.product.variations.length > 1 ? (
+        <label className="block text-[11px] font-semibold uppercase tracking-wide text-slate-600">
+          Size / Configuration
+          <select
+            className="mt-1 block w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs font-medium normal-case text-slate-900"
+            data-testid="layout-preview-variation-select"
+            value={props.product.sku}
+            onChange={(e) => props.onVariationChange?.(e.target.value)}
+          >
+            {props.product.variations.map((v) => (
+              <option key={v.sku} value={v.sku}>
+                {v.label}
+              </option>
+            ))}
+          </select>
+        </label>
+      ) : null}
     </div>
   );
 
@@ -567,6 +777,10 @@ function PreviewShell(props: {
         product={props.product}
         activeImageUrl={props.activeImageUrl}
         onSelectImage={props.onSelectImage}
+        view3d={props.selection.view3d}
+        onToggle3d={(next) =>
+          props.setSelection({ ...props.selection, view3d: next })
+        }
         compact={isMobile}
       />
       <ProductStoryAndSpecs product={props.product} compact={isMobile} />
@@ -662,6 +876,7 @@ function PreviewShell(props: {
           </aside>
         </div>
         <DetailsCare items={props.product.detailsCare} />
+        <BuyBoxExtras product={props.product} onQuickEdit={props.onQuickEdit} />
       </div>
     );
   }
@@ -681,6 +896,10 @@ function PreviewShell(props: {
               product={props.product}
               activeImageUrl={props.activeImageUrl}
               onSelectImage={props.onSelectImage}
+              view3d={props.selection.view3d}
+              onToggle3d={(next) =>
+                props.setSelection({ ...props.selection, view3d: next })
+              }
               compact
             />
             <ProductStoryAndSpecs product={props.product} compact />
@@ -690,6 +909,7 @@ function PreviewShell(props: {
               compact
             />
             <DetailsCare items={props.product.detailsCare} />
+            <BuyBoxExtras product={props.product} onQuickEdit={props.onQuickEdit} />
           </aside>
           <div className="min-w-0">
             <div className="mb-3 flex flex-wrap gap-2">
@@ -761,6 +981,7 @@ function PreviewShell(props: {
         runningTotal={props.runningTotal}
       />
       <DetailsCare items={props.product.detailsCare} />
+      <BuyBoxExtras product={props.product} onQuickEdit={props.onQuickEdit} />
     </div>
   );
 }
@@ -1287,6 +1508,10 @@ export default function StorefrontLayoutPreview({
           showDekton={showDekton}
           activeImageUrl={activeImageUrl}
           onSelectImage={setActiveImageUrl}
+          onVariationChange={(sku) => {
+            void loadProductBySku(sku);
+          }}
+          onQuickEdit={openQuickEdit}
         />
       </div>
 

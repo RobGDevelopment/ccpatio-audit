@@ -11110,6 +11110,7 @@ export async function getWooConnectionConfigAction(
   | {
       ok: true;
       config: import("@/server/woocommerce/woo-credentials-store").MaskedWooConnectionStatus;
+      probe: Awaited<ReturnType<typeof testWooConnection>>;
     }
   | { ok: false; error: string }
 > {
@@ -11119,7 +11120,10 @@ export async function getWooConnectionConfigAction(
     "@/server/woocommerce/woo-credentials-store"
   );
   const config = await getMaskedWooConnectionStatus();
-  return { ok: true, config };
+  // GET-only fast probe — no credential writes. Bundled so Sync & Health never
+  // shows "Not Connected" from a null config race while probe is still pending.
+  const probe = await testWooConnection({ fast: true });
+  return { ok: true, config, probe };
 }
 
 export async function saveWooConnectionConfigAction(input: {

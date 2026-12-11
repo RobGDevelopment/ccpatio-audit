@@ -763,10 +763,17 @@ export function buildWebsiteFamilyCards(
       new Set(children.map((c) => c.configurationLabel).filter((s): s is string => Boolean(s))),
     ).sort();
 
-    const titleSource = sorted[0]!;
+    // Prefer storefront_display_title (clean Woo/Hub title) over raw factory product_name.
+    const titleSource =
+      sorted.find((r) => stripFinBrackets(r.storefrontDisplayTitle)) ?? sorted[0]!;
+    const storefrontTitle = stripFinBrackets(titleSource.storefrontDisplayTitle);
     const familyTitle =
+      (storefrontTitle
+        ? deriveCleanFamilyTitle(
+            extractConfigurationFromTitle(storefrontTitle).cleaned,
+          ) || storefrontTitle
+        : null) ||
       deriveCleanFamilyTitle(extractConfigurationFromTitle(cleanSource(titleSource)).cleaned) ||
-      stripFinBrackets(titleSource.storefrontDisplayTitle) ||
       stripFinBrackets(titleSource.productName);
     const { kind, summary } = variationSummary(children, sizes, configs);
     const certifiedCount = children.filter((c) => c.miaApproved).length;

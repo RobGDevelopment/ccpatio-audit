@@ -1,24 +1,27 @@
 {
-  "phase_id": "pr22-unify-wapf-sanitizer-all-push-paths",
-  "intent": "PR #22 HUB-ONLY: Unify live _wapf_fieldgroup fetch+sanitize+meta.id overwrite across pushParentToWoo/pushSkuToWoo; Hub DB verbatim add-on copy; re-verify canaries #9455/#27703. KEEP WP plugin v1.8.10. STRICT Woo write cap: only those 2 canaries after merge.",
+  "phase_id": "pr23-ghl-portal-polish",
+  "intent": "PR #23 HUB-ONLY (0 Woo writes): sibling GLB backfill for GHL 3D pills, clean Hub titles from Woo GET, Arms→Ironwood→Casters addon sort, full buy-box Layout Preview (16+4 headrest), Sync & Health Connected fix. KEEP WP plugin v1.8.10.",
   "mode": "edit",
-  "base_ref": "4bd9455",
+  "base_ref": "715803c",
   "override_blast_cap": true,
-  "expected_blast_radius": 12,
-  "target_test": "npx tsc --noEmit && npx vitest run tests/pr22-wapf-sanitizer-all-push-paths.test.ts tests/pr21-wapf-object-headrest-and-ironwood-html.test.ts tests/pr20-mia-visual-hub-and-single-addon-ssot.test.ts && npm run build",
+  "expected_blast_radius": 18,
+  "target_test": "npx vitest run tests/pr23-addon-sort-and-3d-siblings.test.ts tests/pr22-wapf-sanitizer-all-push-paths.test.ts tests/pr21-wapf-object-headrest-and-ironwood-html.test.ts && npx tsc --noEmit && npm run build",
   "allowed_files": [
     ".cursor/phase.lock",
-    "src/server/woocommerce/woo-catalog-sync.ts",
-    "src/server/ecommerce/wapf-fieldgroup-sanitize-pure.ts",
+    "src/server/ecommerce/glb-sibling-propagate-pure.ts",
     "src/server/ecommerce/storefront-addons.ts",
+    "src/server/ecommerce/storefront-layout-policy.ts",
+    "src/server/ecommerce/website-families.ts",
     "src/app/embed/admin/master-catalog/actions.ts",
-    "tests/pr22-wapf-sanitizer-all-push-paths.test.ts",
-    "tests/pr21-wapf-object-headrest-and-ironwood-html.test.ts",
-    "tests/fixtures/wapf-9455.json",
-    "tests/fixtures/wapf-27703.json",
-    "scripts/ops/pr22-hub-addon-verbatim-ssot.mjs"
+    "src/app/embed/admin/master-catalog/ecommerce/StorefrontLayoutPreview.tsx",
+    "src/app/embed/admin/master-catalog/ecommerce/EcommerceCertificationPortal.tsx",
+    "src/app/embed/admin/master-catalog/ecommerce/Phase1PortalViews.tsx",
+    "scripts/ops/pr23-backfill-3d-siblings.mjs",
+    "scripts/ops/pr23-clean-hub-titles-from-woo.mjs",
+    "scripts/ops/reverse-harvest-w3d-wp-only.ts",
+    "tests/pr23-addon-sort-and-3d-siblings.test.ts"
   ],
   "status": "in_progress",
   "certification": null,
-  "notes": "Do NOT bump woo-shipping-plugin-zip.ts — v1.8.10 stays frozen/live. After merge: push ONLY #9455 and #27703."
+  "notes": "Do NOT bump woo-shipping-plugin-zip.ts — v1.8.10 stays frozen. ZERO POST/PUT/DELETE to www.ccpatio.com. HEAD for GLB verify + GET for Woo parent titles only."
 }
