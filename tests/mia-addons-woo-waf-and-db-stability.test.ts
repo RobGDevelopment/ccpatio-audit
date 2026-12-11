@@ -416,7 +416,11 @@ describe("Strike E WS3 — Outbound _ccpatio_addons_json, WAF 403 retry & v1.4.0
       path.resolve(process.cwd(), "src/components/shipping/ShippingTaxjarConsole.tsx"),
       "utf8",
     );
-    expect(consoleSrc).toContain(`Download ccpatio-hub-shipping.zip (v${HUB_SHIPPING_PLUGIN_VERSION}`);
+    expect(consoleSrc).toContain("HUB_SHIPPING_PLUGIN_VERSION");
+    expect(consoleSrc).toContain(
+      "`Download ccpatio-hub-shipping.zip (v${HUB_SHIPPING_PLUGIN_VERSION})`",
+    );
+    expect(consoleSrc).toContain("hub-shipping-plugin-version");
     expect(consoleSrc).toContain("WP Admin → WooCommerce → CC Patio Hub Sync → Pull &amp; Sync");
 
     const pullFeedSrc = fs.readFileSync(
