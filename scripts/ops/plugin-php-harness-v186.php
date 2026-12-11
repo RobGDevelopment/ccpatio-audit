@@ -565,7 +565,7 @@ h_recalc_cart( $cart2 );
 h_recalc_cart( $cart2 );
 h_assert( 'armless per_arm add-on prices at $0 delta (idempotent)', 500.0 === (float) $armless->get_price(), (string) $armless->get_price() );
 
-// 6b. Chaise Arms single-qty clamp: POSTed qty=4 still bills 1 Ã— $200.
+// 6b. Chaise Arms single-qty clamp: POSTed qty=4 still bills 1 × $200.
 h_assert(
 	'single_qty helper recognizes FIN-ESY-MIS-ARMS',
 	function_exists( 'ccpatio_hub_addon_is_single_qty' ) && ccpatio_hub_addon_is_single_qty( 'FIN-ESY-MIS-ARMS' )
@@ -594,14 +594,14 @@ $arms_cart->cart_contents['arms'] = array(
 h_recalc_cart( $arms_cart );
 h_recalc_cart( $arms_cart );
 h_recalc_cart( $arms_cart );
-// 2400 + (1Ã—200 Arms clamp) + (3Ã—85 pillows) = 2400 + 200 + 255 = 2855
+// 2400 + (1×200 Arms clamp) + (3×85 pillows) = 2400 + 200 + 255 = 2855
 h_assert(
-	'#30390 Arms qty=4 clamps to 1Ã—$200; pillows keep multi-qty (3-pass idempotent)',
+	'#30390 Arms qty=4 clamps to 1×$200; pillows keep multi-qty (3-pass idempotent)',
 	2855.0 === (float) $arms_prod->get_price(),
 	(string) $arms_prod->get_price()
 );
 
-// Armless #30885 / Taylor 19X23 per_arm â†’ $0.
+// Armless #30885 / Taylor 19X23 per_arm ? $0.
 $armless_mini = new WC_Product_Simple( 30885, array( 'sku' => 'FIN-BRV-MIN-LOV-48X34-ARMLESS', 'price' => '1800' ) );
 $cart_mini = new WC_Cart();
 $cart_mini->cart_contents['mini'] = array(
@@ -647,7 +647,7 @@ h_assert(
 	'after1=' . $after1 . ' now=' . (string) $wapf->get_price()
 );
 
-// PDP render: #30390 Arms â†’ zero .ccpatio-addon-qty; pillows retain number input.
+// PDP render: #30390 Arms ? zero .ccpatio-addon-qty; pillows retain number input.
 if ( function_exists( 'ccpatio_hub_render_storefront_addons' ) && function_exists( 'ccpatio_hub_read_product_addons' ) ) {
 	$addons_json = wp_json_encode(
 		array(
@@ -758,8 +758,8 @@ if ( function_exists( 'ccpatio_hub_read_product_addons' ) && function_exists( 'c
 // 7. Source-text contracts (only when a baked plugin file is available).
 if ( null !== $source ) {
 	// v1.8.6 zero-trust contract or later (v1.8.7 adds the $25 price_floor_edit_guard).
-	h_assert( 'baked: Version >= 1.8.6 header', 1 === preg_match( '/Version: (?:1\.8\.[6-9]|1\.0\.3)\b/', $source ) );
-	h_assert( 'baked: build meta >= 1.8.6-zero-trust', 1 === preg_match( '/content="(?:1\.8\.[6-9]|1\.0\.3)-zero-trust"/', $source ) );
+	h_assert( 'baked: Version >= 1.8.6 header', 1 === preg_match( '/Version: 1\.8\.[6-9]\b/', $source ) );
+	h_assert( 'baked: build meta >= 1.8.6-zero-trust', 1 === preg_match( '/content="1\.8\.[6-9]-zero-trust"/', $source ) );
 	h_assert( 'baked: fail-closed commerce gate defined', 1 === preg_match( '/function\s+ccpatio_hub_try_filter_(?:closed|commerce_guard)\s*\(/', $source ) );
 	h_assert( 'baked: store_api_compat marker', false !== strpos( $source, 'store_api_compat' ) );
 	h_assert( 'baked: allow_commerce_downgrade marker', false !== strpos( $source, 'allow_commerce_downgrade' ) );
