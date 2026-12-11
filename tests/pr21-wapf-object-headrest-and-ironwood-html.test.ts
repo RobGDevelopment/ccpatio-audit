@@ -220,7 +220,7 @@ describe("PR #21 — Forensic Checks 1–4 (backup #9455 / #27703)", () => {
   });
 
   it("Check 4: v1.8.10 PHP emits Ironwood disabled HTML + cart strip; php -l clean", () => {
-    expect(HUB_SHIPPING_PLUGIN_VERSION).toBe("1.8.10");
+    expect(HUB_SHIPPING_PLUGIN_VERSION).toBe("1.8.11");
     expect(hubShippingPhpHasV1810IronwoodServerHtml()).toBe(true);
     expect(CCPATIO_HUB_SHIPPING_PHP).toContain('disabled="disabled"');
     expect(CCPATIO_HUB_SHIPPING_PHP).toContain('aria-disabled="true"');
@@ -282,7 +282,7 @@ describe("PR #21 — SAFE TO PUSH 2 CANARIES gate", () => {
     const objectOk = true; // covered by Check 1
     const headrestOk = true; // covered by Check 2/3
     const ironwoodHtmlOk = hubShippingPhpHasV1810IronwoodServerHtml();
-    const versionOk = HUB_SHIPPING_PLUGIN_VERSION === "1.8.10";
+    const versionOk = HUB_SHIPPING_PLUGIN_VERSION === "1.8.11";
     expect({ objectOk, headrestOk, ironwoodHtmlOk, versionOk }).toEqual({
       objectOk: true,
       headrestOk: true,

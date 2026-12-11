@@ -1,6 +1,6 @@
 /**
  * Client-safe mirror of `HUB_SHIPPING_PLUGIN_VERSION` from woo-shipping-plugin-zip.ts.
  * Do NOT import the zip generator into client components (it pulls node:zlib).
- * Vitest asserts this stays equal to the zip module export (PHP payload frozen at 1.8.10).
+ * Vitest asserts this stays equal to the zip module export (PHP payload at 1.8.11).
  */
-export const HUB_SHIPPING_PLUGIN_VERSION = "1.8.10";
+export const HUB_SHIPPING_PLUGIN_VERSION = "1.8.11";

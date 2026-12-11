@@ -60,7 +60,11 @@ import {
   type AssignedAddonEntry,
   type StorefrontAddonView,
 } from "@/server/ecommerce/storefront-addons";
-import { HUB_MANAGED_BADGE } from "@/server/ecommerce/drawer-live-woo-hydrate-pure";
+import {
+  HUB_MANAGED_BADGE,
+  HUB_MANAGED_PILLOW_FABRIC_BADGE,
+} from "@/server/ecommerce/drawer-live-woo-hydrate-pure";
+import { isThrowPillowAddonSku } from "@/server/ecommerce/pillow-fabric-config-pure";
 import {
   CUSTOMER_DOCUMENT_TYPE_LABELS,
   CUSTOMER_DOCUMENT_TYPES,
@@ -1753,6 +1757,17 @@ export default function PortalProductDrawer({
                   Finish FAB/PWD/DKT swatches. Manage catalog rows under Finishes →
                   Storefront Add-Ons or edit prices here.
                 </p>
+                {(assignedAddons ?? []).some(
+                  (a) => a.enabled && isThrowPillowAddonSku(a.addonSku),
+                ) ? (
+                  <span
+                    data-testid="portal-drawer-pillow-fabric-hub-managed"
+                    className="rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-800"
+                    title={HUB_MANAGED_PILLOW_FABRIC_BADGE}
+                  >
+                    {HUB_MANAGED_PILLOW_FABRIC_BADGE}
+                  </span>
+                ) : null}
                 <div className="flex flex-wrap gap-1">
                   <button
                     type="button"

@@ -3151,9 +3151,22 @@ async function buildHubParentForFamilyPush(input: {
   });
   // PR #22: serializeAddonsForWooFeed strips ADDON-HEADREST-FABRIC (WAPF-only)
   // and stamps allowQuantity/maxQty for structural flat checkboxes.
-  const storefrontAddonsJson = JSON.stringify(
-    serializeAddonsForWooFeed(resolvedAddons),
-  );
+  // PR #30: embed pillow_fabric_config sentinel when throw pillows are assigned.
+  const {
+    addonsJsonHasThrowPillow,
+    buildPillowFabricConfigFromFinishAssets,
+    embedPillowFabricConfigInAddonsJson,
+  } = await import("@/server/ecommerce/pillow-fabric-config-pure");
+  const serializedAddons = serializeAddonsForWooFeed(resolvedAddons);
+  let storefrontAddonsJson = JSON.stringify(serializedAddons);
+  if (addonsJsonHasThrowPillow(serializedAddons)) {
+    const fabricAssets = await listFinishAssets({ category: "fabric" });
+    const pillowCfg = buildPillowFabricConfigFromFinishAssets(fabricAssets);
+    storefrontAddonsJson = embedPillowFabricConfigInAddonsJson(
+      storefrontAddonsJson,
+      pillowCfg,
+    );
+  }
 
   const hasHighResMedia = variationRows.some(
     (l) => Boolean(l.imageUrl) || Boolean(l.model3dGlbUrl),

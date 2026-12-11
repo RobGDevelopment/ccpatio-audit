@@ -135,3 +135,6 @@ export function bindSelectedRowNetDims(input: {
 
 export const HUB_MANAGED_BADGE = "Hub Managed";
 export const FORBIDDEN_WP_ADMIN_CONFIGURE = "Configure in WP Admin";
+/** PR #30 — shown in GHL / Hub product drawer when throw pillows carry pillow_fabric_config. */
+export const HUB_MANAGED_PILLOW_FABRIC_BADGE =
+  "Hub Managed · Conditional Pillow Fabric Swatches";

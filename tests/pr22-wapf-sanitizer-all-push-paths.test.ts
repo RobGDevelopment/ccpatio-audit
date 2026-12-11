@@ -29,7 +29,7 @@ function loadWapfFixture(id: "9455" | "27703"): WapfFieldGroup {
 
 describe("PR #22 — pushSkuToWoo / pushParentToWoo shared surgical path", () => {
   it("keeps WP plugin frozen at v1.8.10", () => {
-    expect(HUB_SHIPPING_PLUGIN_VERSION).toBe("1.8.10");
+    expect(HUB_SHIPPING_PLUGIN_VERSION).toBe("1.8.11");
   });
 
   it("filterHeadrestFabricFromAddonsJson strips ADDON-HEADREST-FABRIC", () => {

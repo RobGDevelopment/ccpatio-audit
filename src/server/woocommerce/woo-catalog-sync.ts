@@ -380,6 +380,13 @@ export function filterHeadrestFabricFromAddonsJson(raw: string): string {
     if (!Array.isArray(parsed)) return trimmed;
     const filtered = parsed.filter((row) => {
       if (!row || typeof row !== "object") return true;
+      // PR #30: preserve pillow_fabric_config sentinel rows (no addonSku).
+      if (
+        "pillow_fabric_config" in (row as Record<string, unknown>) &&
+        !(row as { addonSku?: unknown }).addonSku
+      ) {
+        return true;
+      }
       const sku = String(
         (row as { addonSku?: unknown; sku?: unknown }).addonSku ??
           (row as { sku?: unknown }).sku ??

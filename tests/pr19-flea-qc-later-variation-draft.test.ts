@@ -67,10 +67,10 @@ describe("PR #19 — draft pre-existing later Woo variations (mixed-family leak)
 });
 
 describe("PR #19 — monotonic plugin v1.8.10 + Fly Table $500", () => {
-  it("ships monotonic 1.8.10 (not 1.0.3) and restores strict v1.8.x bake contracts", () => {
-    expect(HUB_SHIPPING_PLUGIN_VERSION).toBe("1.8.10");
+  it("ships monotonic 1.8.11 (not 1.0.3) and restores strict v1.8.x bake contracts", () => {
+    expect(HUB_SHIPPING_PLUGIN_VERSION).toBe("1.8.11");
     expect(HUB_SHIPPING_PLUGIN_VERSION).toMatch(/^1\.8\.\d+$/);
-    expect(CCPATIO_HUB_SHIPPING_PHP).toContain(" * Version: 1.8.10\n");
+    expect(CCPATIO_HUB_SHIPPING_PHP).toContain(" * Version: 1.8.11\n");
     expect(CCPATIO_HUB_SHIPPING_PHP).not.toContain("Version: 1.0.3");
     expect(hubShippingPhpHasV185ZeroTrustSimpleAtc()).toBe(true);
     expect(hubShippingPhpHasV186ZeroTrust()).toBe(true);
