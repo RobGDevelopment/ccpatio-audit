@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState, useTransition } from "react";
 import { Box, Download, Loader2, Package, ShieldCheck, Truck } from "lucide-react";
 import ActionGuideTooltip from "@/components/ui/ActionGuideTooltip";
 import { getShippingConsoleStatusAction } from "@/app/embed/admin/master-catalog/actions";
+import { HUB_SHIPPING_PLUGIN_VERSION } from "@/server/shipping/hub-shipping-plugin-version";
 
 export type ShippingSimulatorSku = {
   sku: string;
@@ -371,7 +372,7 @@ export default function ShippingTaxjarConsole({
         </div>
         <ActionGuideTooltip
           stepBadge="Step 1"
-          what="Downloads the pre-configured CC Patio WordPress plugin (.zip v1.8.10 / zero-trust-sync-cart-pf25) with your Hub URL and shipping secret baked in."
+          what={`Downloads the pre-configured CC Patio WordPress plugin (.zip v${HUB_SHIPPING_PLUGIN_VERSION} / zero-trust-sync-cart-pf25) with your Hub URL and shipping secret baked in.`}
           when="Before your first sync, or whenever CC Patio releases a new plugin version."
           expected="Your browser downloads ccpatio-hub-shipping.zip ready to upload in WP Admin → Plugins → Add New."
         >
@@ -381,7 +382,7 @@ export default function ShippingTaxjarConsole({
             className="inline-flex items-center justify-center gap-2 rounded-lg bg-slate-900 px-4 py-2.5 text-sm font-semibold text-white hover:bg-slate-800"
           >
             <Download className="h-4 w-4" />
-            Download ccpatio-hub-shipping.zip (v1.8.10)
+            {`Download ccpatio-hub-shipping.zip (v${HUB_SHIPPING_PLUGIN_VERSION})`}
           </a>
         </ActionGuideTooltip>
       </div>
@@ -391,8 +392,8 @@ export default function ShippingTaxjarConsole({
         data-testid={`${testIdPrefix}-setup-steps`}
       >
         <li>
-          Upload &amp; activate <code className="text-slate-900">ccpatio-hub-shipping.zip (v1.8.10 / zero-trust-sync-cart-pf25)</code> on WooCommerce;
-          confirm Plugins shows Version <code className="text-slate-900">1.8.10</code>; then run{" "}
+          Upload &amp; activate <code className="text-slate-900">{`ccpatio-hub-shipping.zip (v${HUB_SHIPPING_PLUGIN_VERSION} / zero-trust-sync-cart-pf25)`}</code> on WooCommerce;
+          confirm Plugins shows Version <code className="text-slate-900">{HUB_SHIPPING_PLUGIN_VERSION}</code>; then run{" "}
           <strong className="font-semibold text-slate-900">WP Admin → WooCommerce → CC Patio Hub Sync → Pull &amp; Sync</strong>{" "}
           (also attaches <code className="text-slate-900">CC Patio Hub Freight</code>, Add-Ons cart pricing, and 32 finishes).
         </li>
@@ -445,7 +446,7 @@ export default function ShippingTaxjarConsole({
           </span>
           <span className="rounded border border-slate-300 bg-white px-2 py-0.5 text-slate-800">
             Pickup:{" "}
-            <strong className="text-slate-900">Phoenix Factory Will Call only (v1.8.10)</strong>
+            <strong className="text-slate-900">{`Phoenix Factory Will Call only (v${HUB_SHIPPING_PLUGIN_VERSION})`}</strong>
           </span>
         </div>
         <ul className="mt-3 space-y-1.5" data-testid={`${testIdPrefix}-method-list`}>

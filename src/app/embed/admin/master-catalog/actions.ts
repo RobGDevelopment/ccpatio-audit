@@ -8341,12 +8341,18 @@ export async function getExecutiveStackHealthAction(
     const ghl = await pingGhl();
 
     const db = getDb();
-    await db.select({ n: count() }).from(user_roles).limit(1);
+    let dbOk = true;
+    try {
+      await db.select({ n: count() }).from(user_roles).limit(1);
+    } catch {
+      dbOk = false;
+    }
 
-    const storageReady = Boolean(
+    const storageEnvReady = Boolean(
       process.env.NEXT_PUBLIC_SUPABASE_URL?.trim() &&
         (process.env.SUPABASE_SERVICE_ROLE_KEY?.trim() ||
-          process.env.SUPABASE_ANON_KEY?.trim()),
+          process.env.SUPABASE_ANON_KEY?.trim() ||
+          process.env.SUPABASE_SECRET_KEY?.trim()),
     );
     let finishAssetReady = 0;
     try {
@@ -8359,13 +8365,55 @@ export async function getExecutiveStackHealthAction(
     } catch {
       finishAssetReady = 0;
     }
+
+    const {
+      classifySupabaseStackLamp,
+      applyKatanaSafetyLockLamp,
+      HUB_ACTIVE_STORAGE_BUCKETS,
+    } = await import("@/server/ecommerce/executive-stack-health");
+    const bucketResults: Array<{
+      id: string;
+      ok: boolean;
+      httpStatus?: number | null;
+    }> = [];
+    if (storageEnvReady) {
+      try {
+        const { getSupabaseAdmin } = await import("@/lib/supabase-storage");
+        const supabase = getSupabaseAdmin();
+        for (const bucketId of HUB_ACTIVE_STORAGE_BUCKETS) {
+          try {
+            const { error } = await supabase.storage.from(bucketId).list("", {
+              limit: 1,
+            });
+            bucketResults.push({
+              id: bucketId,
+              ok: !error,
+              httpStatus: error ? 500 : 200,
+            });
+          } catch {
+            bucketResults.push({ id: bucketId, ok: false, httpStatus: 0 });
+          }
+        }
+      } catch {
+        for (const bucketId of HUB_ACTIVE_STORAGE_BUCKETS) {
+          bucketResults.push({ id: bucketId, ok: false, httpStatus: 0 });
+        }
+      }
+    } else {
+      for (const bucketId of HUB_ACTIVE_STORAGE_BUCKETS) {
+        bucketResults.push({ id: bucketId, ok: false, httpStatus: null });
+      }
+    }
+    const supabaseProbe = classifySupabaseStackLamp({
+      dbOk: dbOk && storageEnvReady,
+      bucketResults,
+      finishAssetReady,
+    });
     const supabaseLayer: StackLayerPill = {
       id: "supabase",
       label: "Supabase",
-      status: storageReady ? "Healthy" : "Degraded",
-      detail: storageReady
-        ? `PostgreSQL reachable · ${finishAssetReady}/32 Storage assets`
-        : "Storage env incomplete",
+      status: supabaseProbe.status,
+      detail: supabaseProbe.detail,
       actions: [{ id: "layer_reprobe", label: "Re-Probe" }],
     };
 
@@ -8399,11 +8447,13 @@ export async function getExecutiveStackHealthAction(
     } catch {
       bucketHealth = { tokensAvailable: 0, cooldownMs: 0, throttled: true };
     }
-    const katanaLamp = deriveKatanaStackLamp({
+    const katanaLampRaw = deriveKatanaStackLamp({
       lastSyncedAt,
       throttled: bucketHealth.throttled,
       staleThresholdMs: HUB_SYNC_STALE_MS,
     });
+    const downstreamMutationsEnabled =
+      process.env.DOWNSTREAM_MUTATIONS === "true";
     const { computeKatanaAlignmentSummary } = await import(
       "@/server/ecommerce/katana-ssot-bridge"
     );
@@ -8435,21 +8485,27 @@ export async function getExecutiveStackHealthAction(
     });
     const alignment = computeKatanaAlignmentSummary(
       alignmentPairs,
-      process.env.DOWNSTREAM_MUTATIONS === "true",
+      downstreamMutationsEnabled,
     );
+    const katanaDetailBase = [
+      badge.statusLabel,
+      lastSyncedAt ? `lastSyncedAt=${lastSyncedAt}` : "lastSyncedAt=never",
+      `tokens=${bucketHealth.tokensAvailable.toFixed(2)}`,
+      bucketHealth.throttled ? `cooldownMs=${bucketHealth.cooldownMs}` : null,
+      alignment.label,
+    ]
+      .filter(Boolean)
+      .join(" · ");
+    const katanaLocked = applyKatanaSafetyLockLamp({
+      lamp: katanaLampRaw,
+      downstreamMutationsEnabled,
+      detail: katanaDetailBase,
+    });
     const katanaLayer: StackLayerPill = {
       id: "katana",
       label: "Katana MRP",
-      status: katanaLamp,
-      detail: [
-        badge.statusLabel,
-        lastSyncedAt ? `lastSyncedAt=${lastSyncedAt}` : "lastSyncedAt=never",
-        `tokens=${bucketHealth.tokensAvailable.toFixed(2)}`,
-        bucketHealth.throttled ? `cooldownMs=${bucketHealth.cooldownMs}` : null,
-        alignment.label,
-      ]
-        .filter(Boolean)
-        .join(" · "),
+      status: katanaLocked.status,
+      detail: katanaLocked.detail,
       actions: [
         { id: "katana_sync_now", label: "Run Katana Sync Now" },
         { id: "katana_reset_bucket_sync", label: "Reset Bucket & Sync Katana Now" },
@@ -8657,6 +8713,36 @@ export async function getExecutiveStackHealthAction(
         : dlq.unalerted > 0 || dlq.open >= 10
           ? "Action Required"
           : "Degraded";
+    let staleTest = 0;
+    try {
+      const { dlq_events } = await import("@/server/db/schema");
+      const { openDlqStatusPredicate } = await import("@/server/sre/dlq-open");
+      const { countStaleTestDlqFailures } = await import(
+        "@/server/ecommerce/dlq-stale-test-pure"
+      );
+      const openRows = await db
+        .select({
+          functionId: dlq_events.function_id,
+          eventName: dlq_events.event_name,
+          errorMessage: dlq_events.error_message,
+        })
+        .from(dlq_events)
+        .where(openDlqStatusPredicate())
+        .limit(200);
+      staleTest = countStaleTestDlqFailures(
+        openRows.map((r) => ({
+          functionId: r.functionId,
+          eventName: r.eventName,
+          errorMessage: r.errorMessage,
+        })),
+      );
+    } catch {
+      staleTest = 0;
+    }
+    const { resolveStaleTestArchiveAction } = await import(
+      "@/server/ecommerce/dlq-stale-test-pure"
+    );
+    const staleArchiveAction = resolveStaleTestArchiveAction(staleTest);
     const inngestLayer: StackLayerPill = {
       id: "inngest_dlq",
       label: "Inngest",
@@ -8664,11 +8750,15 @@ export async function getExecutiveStackHealthAction(
       detail:
         dlq.open === 0
           ? "Healthy · 0 open DLQ"
-          : `${dlq.open} open DLQ failure(s)${dlq.unalerted ? ` · ${dlq.unalerted} unalerted` : ""}`,
+          : `${dlq.open} open DLQ failure(s)${dlq.unalerted ? ` · ${dlq.unalerted} unalerted` : ""} · staleTest=${staleTest}`,
       actions:
         dlq.open > 0
           ? [
-              { id: "dlq_archive_stale", label: "Resolve / Archive Stale Test Failures" },
+              {
+                id: staleArchiveAction.id,
+                label: staleArchiveAction.label,
+                disabled: staleArchiveAction.disabled,
+              },
             ]
           : undefined,
     };
@@ -8932,7 +9022,7 @@ export async function resolveDlqEventAction(
   }
 }
 
-/** Resolve all currently open DLQ rows (stale test failures). */
+/** Resolve open DLQ rows that classify as stale test failures (never accounting holds). */
 export async function archiveOpenDlqEventsAction(
   embedToken?: string | null,
 ): Promise<
@@ -8944,16 +9034,163 @@ export async function archiveOpenDlqEventsAction(
   try {
     const { dlq_events } = await import("@/server/db/schema");
     const { openDlqStatusPredicate } = await import("@/server/sre/dlq-open");
+    const { isStaleTestDlqFailure } = await import(
+      "@/server/ecommerce/dlq-stale-test-pure"
+    );
+    const { inArray } = await import("drizzle-orm");
+    const openRows = await getDb()
+      .select({
+        id: dlq_events.id,
+        functionId: dlq_events.function_id,
+        eventName: dlq_events.event_name,
+        errorMessage: dlq_events.error_message,
+      })
+      .from(dlq_events)
+      .where(openDlqStatusPredicate());
+    const staleIds = openRows
+      .filter((r) =>
+        isStaleTestDlqFailure({
+          functionId: r.functionId,
+          eventName: r.eventName,
+          errorMessage: r.errorMessage,
+        }),
+      )
+      .map((r) => r.id);
+    if (staleIds.length === 0) {
+      return { ok: true, resolved: 0 };
+    }
     const updated = await getDb()
       .update(dlq_events)
       .set({ status: "resolved", updated_at: new Date() })
-      .where(openDlqStatusPredicate())
+      .where(inArray(dlq_events.id, staleIds))
       .returning({ id: dlq_events.id });
     return { ok: true, resolved: updated.length };
   } catch (error: unknown) {
     return {
       ok: false,
       error: error instanceof Error ? error.message : "Could not archive DLQ events",
+    };
+  }
+}
+
+/**
+ * PR #24 — Authenticated GET-only LIVE WOO VALUE hydration for the Edit drawer.
+ * Never POST/PUT/DELETE against Woo.
+ */
+export async function getLiveWooProductForDrawerAction(input: {
+  wooProductId?: number | string | null;
+  globalSku?: string | null;
+  embedToken?: string | null;
+}): Promise<
+  | {
+      ok: true;
+      name: string | null;
+      regularPrice: string | null;
+      status: string | null;
+      variationCount: number;
+    }
+  | { ok: false; error: string }
+> {
+  const session = await resolvePortalSession(input.embedToken);
+  if (!session) return { ok: false, error: "Unauthorized embed session." };
+  try {
+    const { shapeLiveWooProductHydrate } = await import(
+      "@/server/ecommerce/drawer-live-woo-hydrate-pure"
+    );
+    const { wooV3Fetch } = await import("@/server/woocommerce/woo-catalog-sync");
+    const productIdRaw = input.wooProductId;
+    const productId =
+      productIdRaw != null && String(productIdRaw).trim()
+        ? Number(productIdRaw)
+        : NaN;
+
+    let raw: Record<string, unknown> | null = null;
+    if (Number.isFinite(productId) && productId > 0) {
+      const res = await wooV3Fetch<Record<string, unknown>>(
+        `/products/${productId}?_fields=id,name,regular_price,status,type,variations`,
+      );
+      if (res.data && typeof res.data === "object") {
+        raw = res.data as Record<string, unknown>;
+      }
+    } else if (input.globalSku?.trim()) {
+      const { fetchWooSnapshotForHubSku } = await import(
+        "@/server/ecommerce/woo-row-discrepancy"
+      );
+      const snap = await fetchWooSnapshotForHubSku(input.globalSku.trim());
+      if (snap?.wooProductId) {
+        const res = await wooV3Fetch<Record<string, unknown>>(
+          `/products/${snap.wooProductId}?_fields=id,name,regular_price,status,type,variations`,
+        );
+        if (res.data && typeof res.data === "object") {
+          raw = res.data as Record<string, unknown>;
+        }
+      } else if (snap) {
+        const shaped = shapeLiveWooProductHydrate({
+          name: snap.name,
+          regular_price: snap.regularPrice,
+          status: null,
+          variationCount: snap.variations?.length ?? 0,
+        });
+        return {
+          ok: true,
+          name: shaped.name,
+          regularPrice: shaped.regularPrice,
+          status: shaped.status,
+          variationCount: shaped.variationCount,
+        };
+      }
+    }
+
+    if (!raw) {
+      return {
+        ok: true,
+        name: null,
+        regularPrice: null,
+        status: null,
+        variationCount: 0,
+      };
+    }
+
+    const resolvedProductId =
+      Number.isFinite(productId) && productId > 0
+        ? productId
+        : Number(raw.id);
+    let variationCount = Array.isArray(raw.variations) ? raw.variations.length : 0;
+    if (
+      variationCount === 0 &&
+      String(raw.type ?? "") === "variable" &&
+      Number.isFinite(resolvedProductId) &&
+      resolvedProductId > 0
+    ) {
+      const vars = await wooV3Fetch<unknown[]>(
+        `/products/${resolvedProductId}/variations?per_page=100&_fields=id`,
+      );
+      variationCount = Array.isArray(vars.data) ? vars.data.length : 0;
+    }
+
+    const shaped = shapeLiveWooProductHydrate({
+      name: typeof raw.name === "string" ? raw.name : null,
+      regular_price:
+        typeof raw.regular_price === "string" || typeof raw.regular_price === "number"
+          ? raw.regular_price
+          : null,
+      status: typeof raw.status === "string" ? raw.status : null,
+      variationCount,
+    });
+    return {
+      ok: true,
+      name: shaped.name,
+      regularPrice: shaped.regularPrice,
+      status: shaped.status,
+      variationCount: shaped.variationCount,
+    };
+  } catch (error: unknown) {
+    return {
+      ok: false,
+      error:
+        error instanceof Error
+          ? error.message
+          : "Live Woo GET hydrate failed",
     };
   }
 }

@@ -28,6 +28,7 @@ import {
   ECOMMERCE_32_FINISH_COUNT,
   ECOMMERCE_32_FINISHES,
 } from "@/server/ecommerce/ecommerce-32-finish-roster";
+import { HUB_SHIPPING_PLUGIN_VERSION } from "@/server/shipping/hub-shipping-plugin-version";
 import {
   PHASE1_PARENT_COUNT,
   PHASE1_PURCHASABLE_SKU_COUNT,
@@ -1033,7 +1034,7 @@ function LegacyPartnerHandoffClient(props: Props) {
                 <strong className="font-semibold text-slate-900">
                   WP Admin → WooCommerce → CC Patio Hub Sync → Pull &amp; Sync
                 </strong>{" "}
-                from <code className="text-slate-900">ccpatio-hub-shipping.zip (v1.8.10)</code>.
+                from <code className="text-slate-900">{`ccpatio-hub-shipping.zip (v${HUB_SHIPPING_PLUGIN_VERSION})`}</code>.
               </p>
               <div className="mt-3 flex flex-wrap gap-2">
                 <button

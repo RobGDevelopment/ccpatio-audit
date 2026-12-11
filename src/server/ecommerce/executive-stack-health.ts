@@ -14,6 +14,13 @@ export type StackLayerId =
   | "fedex"
   | "inngest_dlq";
 
+export type StackLayerAction = {
+  id: string;
+  label: string;
+  /** When true, CTA is inert (e.g. staleTest === 0 over accounting holds). */
+  disabled?: boolean;
+};
+
 export type StackLayerPill = {
   id: StackLayerId;
   label: string;
@@ -22,8 +29,103 @@ export type StackLayerPill = {
   /** Optional stripped diagnostic (e.g. WP critical error snippet). */
   errorSnippet?: string | null;
   /** Operator CTA labels rendered inline on the pill strip. */
-  actions?: Array<{ id: string; label: string }>;
+  actions?: StackLayerAction[];
 };
+
+/** Active Hub storage buckets probed for Supabase stack health (not legacy names). */
+export const HUB_ACTIVE_STORAGE_BUCKETS = [
+  "cad-models",
+  "product-images",
+] as const;
+
+export type SupabaseStorageProbeResult = {
+  ok: boolean;
+  status: StackLampStatus;
+  detail: string;
+  bucketsOk: string[];
+  bucketsFailed: string[];
+};
+
+/**
+ * Classify Supabase layer after DB reachability + live storage bucket probe.
+ * Healthy when DB is up and `cad-models` (+ active media) respond OK.
+ */
+export function classifySupabaseStackLamp(input: {
+  dbOk: boolean;
+  bucketResults: Array<{ id: string; ok: boolean; httpStatus?: number | null }>;
+  finishAssetReady?: number;
+}): SupabaseStorageProbeResult {
+  const bucketsOk = input.bucketResults.filter((b) => b.ok).map((b) => b.id);
+  const bucketsFailed = input.bucketResults
+    .filter((b) => !b.ok)
+    .map((b) => b.id);
+  const cadOk = bucketsOk.includes("cad-models");
+  const finishNote =
+    input.finishAssetReady != null
+      ? ` · ${input.finishAssetReady}/32 Storage assets`
+      : "";
+  if (!input.dbOk) {
+    return {
+      ok: false,
+      status: "Action Required",
+      detail: `PostgreSQL unreachable${finishNote}`,
+      bucketsOk,
+      bucketsFailed,
+    };
+  }
+  if (cadOk && bucketsFailed.length === 0) {
+    return {
+      ok: true,
+      status: "Healthy",
+      detail: `PostgreSQL reachable · buckets ${bucketsOk.join("+")} OK${finishNote}`,
+      bucketsOk,
+      bucketsFailed,
+    };
+  }
+  if (cadOk) {
+    return {
+      ok: true,
+      status: "Degraded",
+      detail: `PostgreSQL + cad-models OK · failed=${bucketsFailed.join(",") || "none"}${finishNote}`,
+      bucketsOk,
+      bucketsFailed,
+    };
+  }
+  return {
+    ok: false,
+    status: "Action Required",
+    detail: `Storage probe failed · missing cad-models${
+      bucketsFailed.length ? ` (${bucketsFailed.join(",")})` : ""
+    }${finishNote}`,
+    bucketsOk,
+    bucketsFailed,
+  };
+}
+
+/**
+ * When outbound Katana mutations are intentionally locked (`DOWNSTREAM_MUTATIONS≠true`),
+ * never paint red Action Required for the safety lock itself — amber Read-Only instead.
+ */
+export function applyKatanaSafetyLockLamp(input: {
+  lamp: StackLampStatus;
+  downstreamMutationsEnabled: boolean;
+  detail: string;
+}): { status: StackLampStatus; detail: string } {
+  if (input.downstreamMutationsEnabled) {
+    return { status: input.lamp, detail: input.detail };
+  }
+  const lockLabel = "Read-Only (Safety Locked)";
+  if (input.lamp === "Action Required") {
+    return {
+      status: "Degraded",
+      detail: `${lockLabel} · ${input.detail}`,
+    };
+  }
+  return {
+    status: input.lamp === "Healthy" ? "Degraded" : input.lamp,
+    detail: `${lockLabel} · ${input.detail}`,
+  };
+}
 
 export type ExecutiveStackHealth = {
   checkedAt: string;
@@ -140,7 +242,12 @@ export function probeFailedStackLayers(
       ];
     } else if (id === "inngest_dlq") {
       base.actions = [
-        { id: "dlq_archive_stale", label: "Resolve / Archive Stale Test Failures" },
+        {
+          id: "dlq_archive_stale",
+          label:
+            "0 stale test failures — active DLQ holds require accounting review",
+          disabled: true,
+        },
       ];
     } else if (id === "supabase" || id === "ghl") {
       base.actions = [{ id: "layer_reprobe", label: "Re-Probe" }];
