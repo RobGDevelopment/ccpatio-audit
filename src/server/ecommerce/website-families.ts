@@ -1098,8 +1098,8 @@ export const FRAME_SECTION_LABEL = "Powder-Coated Frames";
  * Plain-English coastal aluminum note (audit exact wording).
  * Emitted only when `_ccpatio_coastal_frame_note` is `"1"`.
  */
-export const COASTAL_ALUMINUM_FRAME_NOTE =
-  "Aluminum frame recommended for humid climates, or properties situated within 15 miles of the Coast.";
+/** PR #18 / plugin v1.0.3 — coastal aluminum sub-note permanently removed. */
+export const COASTAL_ALUMINUM_FRAME_NOTE = "";
 
 export type UpholsterySectionLabel = "Fabric" | "Cushion" | "none";
 
@@ -1200,15 +1200,18 @@ export function pillowSectionLabelMeta(familyKey: string | null | undefined): st
   return PILLOW_SELECTOR_FAMILY_KEYS.has(key) ? "Pillow" : "";
 }
 
-/** Woo meta `_ccpatio_coastal_frame_note` ("1" | "0"). */
-export function coastalFrameNoteMetaValue(familyKey: string | null | undefined): "0" | "1" {
-  const key = normalizeFamilyKey(familyKey);
-  return COASTAL_FRAME_NOTE_FAMILY_KEYS.has(key) ? "1" : "0";
+/** Woo meta `_ccpatio_coastal_frame_note` ("1" | "0"). Always off after PR #18. */
+export function coastalFrameNoteMetaValue(
+  _familyKey?: string | null,
+): "0" | "1" {
+  return "0";
 }
 
-/** Woo meta `_ccpatio_coastal_frame_note_text` — copy when note is on, else "". */
-export function coastalFrameNoteTextMeta(familyKey: string | null | undefined): string {
-  return coastalFrameNoteMetaValue(familyKey) === "1" ? COASTAL_ALUMINUM_FRAME_NOTE : "";
+/** Woo meta `_ccpatio_coastal_frame_note_text` — always empty after PR #18. */
+export function coastalFrameNoteTextMeta(
+  _familyKey?: string | null,
+): string {
+  return "";
 }
 
 function resolveHubPowderSku(rawSku: string, rawName: string): string | null {

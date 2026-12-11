@@ -17,7 +17,9 @@ import {
   FLY_TABLE_13X30_ADDON_SKU,
   FLY_TABLE_15X30_ADDON_SKU,
   FLY_TABLE_ADDON_SKU,
+  HEADREST_FABRIC_ADDON_SKU,
   IRONWOOD_ACCENTS_ADDON_SKU,
+  IRONWOOD_FRAME_UPGRADE_ADDON_SKU,
   ONLINE_PRODUCT_TOP_ADDON_ASSIGNMENTS,
   SMALL_LUMBAR_ADDON_SKU,
   SMALL_LUMBAR_PRICE_USD,
@@ -175,6 +177,8 @@ describe("top-addon-migration · Online Product assignment matrix", () => {
     expect(assigned.map((a) => a.addonSku)).toEqual([
       ARMS_ADDON_SKU,
       CASTERS_ADDON_SKU,
+      IRONWOOD_FRAME_UPGRADE_ADDON_SKU,
+      HEADREST_FABRIC_ADDON_SKU,
       FLY_TABLE_ADDON_SKU,
     ]);
     const catalog = mergeAddonCatalogWithTopMigration([]);

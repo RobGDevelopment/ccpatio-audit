@@ -3023,10 +3023,68 @@ async function buildHubParentForFamilyPush(input: {
         .filter((l): l is PortalListingRow => Boolean(l))
     : [seed];
 
+  const allFamilyRows =
+    familyChildren.length > 0 ? familyChildren : [seed];
+
+  // PR #18: never push `later` child variations — only active phase_1 rows.
+  const { formatConsumerVariationLabel } = await import(
+    "@/server/ecommerce/woo-variation-label-pure"
+  );
+  const {
+    evaluateParentWooPublishGate,
+    normalizeMiaApprovalStatus,
+  } = await import("@/server/ecommerce/woo-parent-publish-gate-pure");
+
+  const toGateRow = (l: PortalListingRow) => {
+    const attrs = (l.attributes ?? {}) as Record<string, unknown>;
+    const miaAttr =
+      attrs.mia_phase1_approved === true ||
+      attrs.mia_phase1_approved === "true";
+    const listingMia = (l as { miaApprovalStatus?: string | null })
+      .miaApprovalStatus;
+    const variationLabel = formatConsumerVariationLabel({
+      globalSku: l.globalSku,
+      orientationMode: (l as { orientationMode?: string | null }).orientationMode,
+      lengthIn: l.hubLength ?? l.overallWidthIn,
+      widthIn: l.hubDepth ?? l.overallDepthIn,
+      depthIn: l.hubDepth ?? l.overallDepthIn,
+      heightIn: l.hubHeight ?? l.overallHeightIn,
+      productName: l.productName,
+    });
+    return {
+      globalSku: l.globalSku,
+      archivedAt: l.archivedAt,
+      launchPhase: l.launchPhase ?? "later",
+      miaApprovalStatus: normalizeMiaApprovalStatus(
+        listingMia,
+        Boolean(l.miaApproved) || miaAttr,
+      ),
+      miaPhase1ApprovedAttr: Boolean(l.miaApproved) || miaAttr,
+      netLengthIn: l.hubLength ? Number(l.hubLength) : l.overallWidthIn ? Number(l.overallWidthIn) : null,
+      netWidthIn: l.hubDepth ? Number(l.hubDepth) : l.overallDepthIn ? Number(l.overallDepthIn) : null,
+      netDepthIn: l.hubDepth ? Number(l.hubDepth) : l.overallDepthIn ? Number(l.overallDepthIn) : null,
+      netHeightIn: l.hubHeight ? Number(l.hubHeight) : l.overallHeightIn ? Number(l.overallHeightIn) : null,
+      retailPrice:
+        l.aluminumMsrpValue != null
+          ? Number(l.aluminumMsrpValue)
+          : l.aluminumMsrp
+            ? Number(l.aluminumMsrp)
+            : null,
+      heroImageUrl: l.imageUrl,
+      variationLabel,
+    };
+  };
+
+  const publishGateRows = allFamilyRows.map(toGateRow);
+  const publishGate = evaluateParentWooPublishGate(publishGateRows);
   const variationRows =
-    familyChildren.length > 0
-      ? familyChildren
-      : [seed];
+    publishGate.phase1Rows.length > 0
+      ? allFamilyRows.filter((l) =>
+          publishGate.phase1Rows.some(
+            (g) => g.globalSku.toUpperCase() === l.globalSku.toUpperCase(),
+          ),
+        )
+      : allFamilyRows;
 
   const {
     buildFabricSwatchesManifestJson,
@@ -3170,7 +3228,14 @@ async function buildHubParentForFamilyPush(input: {
   const lrFacing = variationRows.some((l) =>
     Boolean(wooFacingOptionFromSku(l.wooSku || l.globalSku)),
   );
-  const isVariable = variationRows.length > 1 || lrFacing;
+  // Single active phase_1 SKU → simple product (no Select Configuration dropdown).
+  const { resolvePhase1CommerceShape } = await import(
+    "@/server/ecommerce/woo-variation-label-pure"
+  );
+  const commerceShape = resolvePhase1CommerceShape(variationRows.length);
+  const isVariable =
+    commerceShape.productType === "variable" &&
+    (variationRows.length > 1 || lrFacing);
   const parentSku = wooParentContainerSku(anchor.globalSku, isVariable);
   const surfaceProfile = inferSurfaceProfile({
     productName: seed.productName,
@@ -3277,22 +3342,27 @@ async function buildHubParentForFamilyPush(input: {
     model3dUsdzUrl: seed.model3dUsdzUrl ?? null,
     optionBadges: { lrFacing },
     additionalInformation: listingBuildAdditionalInformation(seed),
+    publishGateRows,
     variations: isVariable
       ? variationRows.map((s) => {
-          const { sizeLabel, facing } = variationSizeAndFacing(s);
-          const cardChild = card?.children.find(
-            (ch) =>
-              ch.globalSku.toUpperCase() === s.globalSku.toUpperCase() ||
-              (ch.wooSku ?? "").toUpperCase() === (s.wooSku || s.globalSku).toUpperCase(),
-          );
-          const configLabel =
-            !facing && cardChild?.configurationLabel?.trim()
-              ? cardChild.configurationLabel.trim()
-              : !facing &&
-                  cardChild?.configPill &&
-                  cardChild.configPill !== sizeLabel
-                ? cardChild.configPill
-                : null;
+          const { facing } = variationSizeAndFacing(s);
+          const netLabel =
+            formatConsumerVariationLabel({
+              globalSku: s.globalSku,
+              orientationMode: (s as { orientationMode?: string | null })
+                .orientationMode,
+              lengthIn: s.hubLength ?? s.overallWidthIn,
+              widthIn: s.hubDepth ?? s.overallDepthIn,
+              depthIn: s.hubDepth ?? s.overallDepthIn,
+              heightIn: s.hubHeight ?? s.overallHeightIn,
+              facing,
+              productName: s.productName,
+            }) ?? variationSizeAndFacing(s).sizeLabel;
+          // Multi-variation phase_1: emit Select Configuration only (prune pa_size).
+          const sizeLabel = commerceShape.pruneSelectSize ? null : netLabel;
+          const configLabel = commerceShape.emitSelectConfiguration
+            ? netLabel
+            : null;
           return {
             sku: s.wooSku || s.globalSku,
             regularPrice: wooRegularFromListing(s, s.attributes),
@@ -3319,7 +3389,15 @@ async function buildHubParentForFamilyPush(input: {
             lengthIn: anchor.hubLength ? Number(anchor.hubLength) : null,
             widthIn: anchor.hubDepth ? Number(anchor.hubDepth) : null,
             heightIn: anchor.hubHeight ? Number(anchor.hubHeight) : null,
-            sizeLabel: variationSizeAndFacing(anchor).sizeLabel,
+            sizeLabel:
+              formatConsumerVariationLabel({
+                globalSku: anchor.globalSku,
+                lengthIn: anchor.hubLength ?? anchor.overallWidthIn,
+                widthIn: anchor.hubDepth ?? anchor.overallDepthIn,
+                depthIn: anchor.hubDepth ?? anchor.overallDepthIn,
+                heightIn: anchor.hubHeight ?? anchor.overallHeightIn,
+                productName: anchor.productName,
+              }) ?? variationSizeAndFacing(anchor).sizeLabel,
             facing: null,
             katanaSku: anchor.globalSku,
             makeOrResale: anchor.thirdParty ? "Resale" : "Make",
@@ -3401,6 +3479,9 @@ export async function dryRunWooPushForSku(
   return {
     ok: true as const,
     ...result,
+    canPublish: result.canPublish ?? false,
+    blockReasons: result.blockReasons ?? [],
+    fieldDiffs: result.preview ?? null,
     overwriteLegacyMedia: built.hasHighResMedia,
     familyTitle: built.familyTitle,
     childSkus: built.childSkus,

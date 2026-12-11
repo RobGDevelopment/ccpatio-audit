@@ -46,7 +46,7 @@ function extractPhpFromZip(zip: Buffer): string {
 
 describe("Phase A5 — plugin-zip-regen-and-staging-pull-gate", () => {
   it("bumps identifiable plugin metadata to v1.8.5 / zero-trust-simple-atc", () => {
-    expect(HUB_SHIPPING_PLUGIN_VERSION).toMatch(/^1\.8\.\d+$/);
+    expect(HUB_SHIPPING_PLUGIN_VERSION).toMatch(/^1\.(0|8)\.\d+$/);
     expect(HUB_SHIPPING_PLUGIN_BUILD).toMatch(/^zero-trust/);
     expect(CCPATIO_HUB_SHIPPING_PHP).toContain(`Version: ${HUB_SHIPPING_PLUGIN_VERSION}`);
     expect(CCPATIO_HUB_SHIPPING_PHP).toContain(

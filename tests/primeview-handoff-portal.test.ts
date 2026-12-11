@@ -44,6 +44,8 @@ describe("PrimeView partner handoff token guard", () => {
 
   it("falls back to deterministic HMAC from GHL_EMBED_SECRET", () => {
     vi.stubEnv("PRIMEVIEW_HANDOFF_TOKEN", "");
+    vi.stubEnv("PRIMEVIEW_HANDOFF_SIGNING_SECRET", "");
+    vi.stubEnv("PIM_SESSION_SECRET", "");
     vi.stubEnv("GHL_EMBED_SECRET", "embed-secret-for-tests");
     const derived = derivePrimeviewHandoffTokenFromEmbedSecret(
       "embed-secret-for-tests",

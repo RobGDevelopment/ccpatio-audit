@@ -22,7 +22,12 @@ import {
   type PortalProductDetail,
   type Product3dSlots,
 } from "../actions";
-import { setProductPrimaryImageAction } from "./actions";
+import {
+  removeProductGalleryImageAction,
+  setProductPrimaryImageAction,
+} from "./actions";
+import ComparisonApprovalPanel from "./ComparisonApprovalPanel";
+import { formatConsumerVariationLabel } from "@/server/ecommerce/woo-variation-label-pure";
 import { proposeFinSkuFromBuildDims } from "@/server/ecommerce/fin-sku-dim-remint-pure";
 import { proposeFinSkuFromProductName } from "@/server/ecommerce/fin-sku-name-remint-pure";
 import { normalizeSizeChildDisplayTitle } from "@/server/ecommerce/title-clean";
@@ -1204,6 +1209,71 @@ export default function PortalProductDrawer({
             </p>
           ) : null}
           <div className="space-y-4">
+            <ComparisonApprovalPanel
+              parentSku={sku}
+              childSkus={view?.childSkus ?? []}
+              variants={(view?.childSkus ?? [sku]).map((childSku) => {
+                const label =
+                  formatConsumerVariationLabel({
+                    globalSku: childSku,
+                    productName: title || initialListing?.productName || childSku,
+                    lengthIn: initialListing?.hubLength,
+                    widthIn: initialListing?.hubDepth,
+                    depthIn: initialListing?.hubDepth,
+                    heightIn: initialListing?.hubHeight,
+                  }) ?? childSku;
+                return {
+                  globalSku: childSku,
+                  label,
+                  launchPhase:
+                    (initialListing?.launchPhase as string | undefined) ??
+                    "later",
+                };
+              })}
+              hub={{
+                title: title || initialListing?.productName || sku,
+                retailPrice: initialListing?.aluminumMsrp
+                  ? `$${Number(initialListing.aluminumMsrp).toFixed(2)}`
+                  : null,
+                netDims:
+                  formatConsumerVariationLabel({
+                    globalSku: sku,
+                    lengthIn: initialListing?.hubLength,
+                    widthIn: initialListing?.hubDepth,
+                    depthIn: initialListing?.hubDepth,
+                    heightIn: initialListing?.hubHeight,
+                  }) ?? null,
+                variations: hasVariations
+                  ? `${view?.childSkus.length ?? 0} variations`
+                  : "Simple",
+                finishProfile: surfaceProfile,
+                addons:
+                  (initialListing?.assignedAddons ?? [])
+                    .filter((a) => a.enabled !== false)
+                    .map((a) => a.addonSku)
+                    .join(", ") || null,
+                heroUrl:
+                  heroUrlLocal ??
+                  view?.media.imageUrl ??
+                  initialListing?.imageUrl ??
+                  null,
+                galleryUrls: galleryUrlsLocal,
+                glbLinked: Boolean(glbUrl),
+              }}
+              woo={null}
+              miaNotes={null}
+              miaStatus={
+                (detail?.miaApproved ?? initialListing?.miaApproved)
+                  ? "approved"
+                  : "pending"
+              }
+              miaReviewedBy={null}
+              miaReviewedAt={null}
+              embedToken={embedToken}
+              onToast={(msg, ok) => {
+                setError(ok === false ? msg : null);
+              }}
+            />
             <section className={SECTION_CARD_CLASS}>
               <div className={SECTION_HEADER_BAR}>
                 <h3 className={LABEL_CLASS}>Read-Only Locked SKUs</h3>
@@ -2767,11 +2837,76 @@ export default function PortalProductDrawer({
                               >
                                 Set as Hero
                               </button>
+                              <button
+                                type="button"
+                                disabled={heroBusy}
+                                data-testid={`portal-drawer-delete-gallery-${idx}`}
+                                onClick={() => {
+                                  void (async () => {
+                                    setHeroBusy(true);
+                                    try {
+                                      const res = await removeProductGalleryImageAction({
+                                        globalSku: targetSku,
+                                        imageUrl: url,
+                                        isHero: false,
+                                        embedToken,
+                                      });
+                                      if (!res.ok) {
+                                        onToast(res.error);
+                                        return;
+                                      }
+                                      setGalleryUrlsLocal(res.galleryUrls);
+                                      setHeroUrlLocal(res.imageUrl);
+                                      setHeroUrlDraft(res.imageUrl ?? "");
+                                      onSaved?.();
+                                    } finally {
+                                      setHeroBusy(false);
+                                    }
+                                  })();
+                                }}
+                                className="rounded border border-rose-300 bg-rose-50 px-1.5 py-0.5 text-[9px] font-bold text-rose-900 hover:bg-rose-100 disabled:opacity-50"
+                                title="Delete gallery image"
+                              >
+                                🗑️ Delete
+                              </button>
                             </div>
                           ))}
                         </div>
                       )}
                     </div>
+                    {primaryImg ? (
+                      <button
+                        type="button"
+                        disabled={heroBusy}
+                        data-testid="portal-drawer-delete-hero"
+                        onClick={() => {
+                          void (async () => {
+                            setHeroBusy(true);
+                            try {
+                              const res = await removeProductGalleryImageAction({
+                                globalSku: targetSku,
+                                imageUrl: primaryImg,
+                                isHero: true,
+                                embedToken,
+                              });
+                              if (!res.ok) {
+                                onToast(res.error);
+                                return;
+                              }
+                              setGalleryUrlsLocal(res.galleryUrls);
+                              setHeroUrlLocal(res.imageUrl);
+                              setHeroUrlDraft(res.imageUrl ?? "");
+                              onSaved?.();
+                            } finally {
+                              setHeroBusy(false);
+                            }
+                          })();
+                        }}
+                        className="mt-2 rounded border border-rose-300 bg-rose-50 px-2 py-1 text-[10px] font-bold text-rose-900 hover:bg-rose-100 disabled:opacity-50"
+                      >
+                        🗑️ Delete Hero
+                      </button>
+                    ) : null}
                   </div>
                 );
               })()}

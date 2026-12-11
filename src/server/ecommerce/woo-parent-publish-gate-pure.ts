@@ -1,0 +1,308 @@
+/**
+ * Fail-closed Woo publish gate for Phase-1 + Mia approval + consumer preflight.
+ * Pure helpers — no DB / network I/O. Enforced inside `pushParentToWoo` and
+ * surfaced by dry-run preview (`canPublish` / `blockReasons`).
+ */
+
+export const MIA_APPROVAL_STATUSES = [
+  "pending",
+  "approved",
+  "needs_changes",
+] as const;
+
+export type MiaApprovalStatus = (typeof MIA_APPROVAL_STATUSES)[number];
+
+/** Raw CAD / SketchUp placeholder hero filenames must never go live. */
+export const CAD_PLACEHOLDER_HERO_RE = /\/FIN-[A-Z0-9-]+\.(png|jpg|webp)(?:\?|#|$)/i;
+
+export type PublishGateListingRow = {
+  globalSku: string;
+  archivedAt?: Date | string | null;
+  launchPhase?: string | null;
+  miaApprovalStatus?: string | null;
+  /** Fallback when `mia_approval_status` column not yet hydrated. */
+  miaPhase1ApprovedAttr?: boolean | null;
+  netLengthIn?: number | null;
+  netWidthIn?: number | null;
+  netDepthIn?: number | null;
+  netHeightIn?: number | null;
+  retailPrice?: number | null;
+  heroImageUrl?: string | null;
+  /** Pre-computed consumer-facing variation / config label for dupe checks. */
+  variationLabel?: string | null;
+};
+
+export type PublishGateChecklistItem = {
+  id:
+    | "phase_1"
+    | "mia_approved"
+    | "net_dimensions"
+    | "retail_price"
+    | "clean_hero"
+    | "unique_labels";
+  label: string;
+  ok: boolean;
+  detail: string;
+};
+
+export type ParentWooPublishGateResult = {
+  canPublish: boolean;
+  blockReasons: string[];
+  checklist: PublishGateChecklistItem[];
+  /** Active phase_1 rows that may be pushed (later children stripped). */
+  phase1Rows: PublishGateListingRow[];
+  /** Later / non-phase_1 siblings that must never be pushed as Woo variations. */
+  strippedLaterSkus: string[];
+};
+
+export function normalizeMiaApprovalStatus(
+  raw: string | null | undefined,
+  attrApproved?: boolean | null,
+): MiaApprovalStatus {
+  const s = String(raw ?? "")
+    .trim()
+    .toLowerCase();
+  if (s === "approved" || s === "needs_changes" || s === "pending") {
+    return s;
+  }
+  if (attrApproved === true) return "approved";
+  return "pending";
+}
+
+export function isActivePhase1Listing(
+  row: Pick<PublishGateListingRow, "archivedAt" | "launchPhase">,
+): boolean {
+  if (row.archivedAt != null && String(row.archivedAt).trim() !== "") {
+    return false;
+  }
+  return String(row.launchPhase ?? "").trim().toLowerCase() === "phase_1";
+}
+
+export function isCadPlaceholderHeroUrl(url: string | null | undefined): boolean {
+  const u = String(url ?? "").trim();
+  if (!u) return false;
+  return CAD_PLACEHOLDER_HERO_RE.test(u);
+}
+
+export function isCleanConsumerHeroUrl(url: string | null | undefined): boolean {
+  const u = String(url ?? "").trim();
+  if (!u) return false;
+  if (!/^https?:\/\//i.test(u)) return false;
+  if (isCadPlaceholderHeroUrl(u)) return false;
+  return true;
+}
+
+export function hasCompleteNetDimensions(row: PublishGateListingRow): boolean {
+  const length = Number(row.netLengthIn ?? row.netWidthIn);
+  const depth = Number(row.netDepthIn ?? row.netWidthIn);
+  const height = Number(row.netHeightIn);
+  // Prefer explicit L/W/D/H: length/width > 0, depth > 0, height > 0.
+  const L = Number(row.netLengthIn);
+  const W = Number(row.netWidthIn);
+  const D = Number(row.netDepthIn);
+  const H = Number(row.netHeightIn);
+  const lengthOk =
+    (Number.isFinite(L) && L > 0) || (Number.isFinite(W) && W > 0);
+  const widthOk = Number.isFinite(W) && W > 0;
+  const depthOk =
+    (Number.isFinite(D) && D > 0) ||
+    (Number.isFinite(W) && W > 0 && Number.isFinite(L) && L > 0);
+  const heightOk = Number.isFinite(H) && H > 0;
+  // Accept either (L×W×H) or (L×D×H) Hub layouts: require two footprint dims + height.
+  const footprintOk =
+    (lengthOk && depthOk) ||
+    (lengthOk && widthOk) ||
+    (Number.isFinite(length) &&
+      length > 0 &&
+      Number.isFinite(depth) &&
+      depth > 0);
+  return footprintOk && heightOk;
+}
+
+export function hasValidRetailPrice(row: PublishGateListingRow): boolean {
+  const n = Number(row.retailPrice);
+  return Number.isFinite(n) && n > 25;
+}
+
+export function findDuplicateVariationLabels(
+  rows: readonly PublishGateListingRow[],
+): string[] {
+  const counts = new Map<string, number>();
+  for (const row of rows) {
+    const label = String(row.variationLabel ?? "")
+      .trim()
+      .toLowerCase();
+    if (!label) continue;
+    counts.set(label, (counts.get(label) ?? 0) + 1);
+  }
+  return [...counts.entries()]
+    .filter(([, n]) => n > 1)
+    .map(([label]) => label);
+}
+
+/**
+ * Evaluate the non-bypassable parent Woo publish gate.
+ * Dry-run callers still receive structured `blockReasons` without writing.
+ */
+export function evaluateParentWooPublishGate(
+  familyRows: readonly PublishGateListingRow[],
+): ParentWooPublishGateResult {
+  const active = familyRows.filter(
+    (r) => r.archivedAt == null || String(r.archivedAt).trim() === "",
+  );
+  const phase1Rows = active.filter(isActivePhase1Listing);
+  const strippedLaterSkus = active
+    .filter((r) => !isActivePhase1Listing(r))
+    .map((r) => r.globalSku);
+
+  const blockReasons: string[] = [];
+  const checklist: PublishGateChecklistItem[] = [];
+
+  // Rule 1 — Phase 1 only
+  const phase1Ok = phase1Rows.length > 0;
+  if (!phase1Ok) {
+    blockReasons.push("Blocked: Not in Phase 1");
+  }
+  checklist.push({
+    id: "phase_1",
+    label: "Phase 1 active variations",
+    ok: phase1Ok,
+    detail: phase1Ok
+      ? `${phase1Rows.length} active phase_1 row(s); ${strippedLaterSkus.length} later held`
+      : "No active phase_1 rows under this parent",
+  });
+
+  // Rule 2 — Mia approved on every active phase_1 row
+  let miaOk = phase1Ok;
+  let miaDetail = "No phase_1 rows to approve";
+  if (phase1Ok) {
+    const statuses = phase1Rows.map((r) =>
+      normalizeMiaApprovalStatus(r.miaApprovalStatus, r.miaPhase1ApprovedAttr),
+    );
+    const bad = statuses.find((s) => s !== "approved");
+    miaOk = !bad;
+    if (bad) {
+      blockReasons.push(
+        `Blocked: Requires Mia Approval — current status: ${bad}`,
+      );
+      miaDetail = `At least one phase_1 row is ${bad}`;
+    } else {
+      miaDetail = "All active phase_1 rows are Mia-approved";
+    }
+  }
+  checklist.push({
+    id: "mia_approved",
+    label: "Mia approved",
+    ok: miaOk,
+    detail: miaDetail,
+  });
+
+  // Rule 3a — net dimensions
+  const dimFails = phase1Rows.filter((r) => !hasCompleteNetDimensions(r));
+  const dimsOk = phase1Ok && dimFails.length === 0;
+  if (phase1Ok && !dimsOk) {
+    blockReasons.push(
+      `Blocked: Incomplete net dimensions on ${dimFails.map((r) => r.globalSku).join(", ")}`,
+    );
+  }
+  checklist.push({
+    id: "net_dimensions",
+    label: "Complete net L × W/D × H",
+    ok: dimsOk,
+    detail: dimsOk
+      ? "All phase_1 rows have net dimensions > 0"
+      : dimFails.map((r) => r.globalSku).join(", ") || "Missing phase_1 rows",
+  });
+
+  // Rule 3b — retail price > 25
+  const priceFails = phase1Rows.filter((r) => !hasValidRetailPrice(r));
+  const priceOk = phase1Ok && priceFails.length === 0;
+  if (phase1Ok && !priceOk) {
+    blockReasons.push(
+      `Blocked: Retail price must be > $25 on ${priceFails.map((r) => r.globalSku).join(", ")}`,
+    );
+  }
+  checklist.push({
+    id: "retail_price",
+    label: "Retail price > $25",
+    ok: priceOk,
+    detail: priceOk
+      ? "All phase_1 retail prices valid"
+      : priceFails.map((r) => r.globalSku).join(", ") || "Missing phase_1 rows",
+  });
+
+  // Rule 3c — clean hero
+  const heroFails = phase1Rows.filter(
+    (r) => !isCleanConsumerHeroUrl(r.heroImageUrl),
+  );
+  const heroOk = phase1Ok && heroFails.length === 0;
+  if (phase1Ok && !heroOk) {
+    const cadHit = heroFails.find((r) => isCadPlaceholderHeroUrl(r.heroImageUrl));
+    blockReasons.push(
+      cadHit
+        ? `Blocked: Hero image is a raw CAD placeholder (FIN-*.png/jpg/webp) on ${cadHit.globalSku}`
+        : `Blocked: Missing or invalid Hero image on ${heroFails.map((r) => r.globalSku).join(", ")}`,
+    );
+  }
+  checklist.push({
+    id: "clean_hero",
+    label: "Clean lifestyle Hero (no FIN-*.png CAD)",
+    ok: heroOk,
+    detail: heroOk
+      ? "Hero URLs are clean lifestyle images"
+      : heroFails.map((r) => r.globalSku).join(", ") || "Missing phase_1 rows",
+  });
+
+  // Rule 3d — unique variation labels among phase_1 siblings
+  const dupes = findDuplicateVariationLabels(phase1Rows);
+  const labelsOk = phase1Ok && dupes.length === 0;
+  if (phase1Ok && !labelsOk) {
+    blockReasons.push(
+      `Blocked: Duplicate variation dropdown labels among phase_1 siblings: ${dupes.join(", ")}`,
+    );
+  }
+  checklist.push({
+    id: "unique_labels",
+    label: "Unique configuration labels",
+    ok: labelsOk,
+    detail: labelsOk
+      ? "No duplicate phase_1 variation labels"
+      : `Duplicates: ${dupes.join(", ")}`,
+  });
+
+  return {
+    canPublish: blockReasons.length === 0,
+    blockReasons,
+    checklist,
+    phase1Rows,
+    strippedLaterSkus,
+  };
+}
+
+/**
+ * Strip raw CAD placeholder URLs from outbound Woo gallery arrays.
+ * Never returns an empty array when the caller should preserve live Woo gallery —
+ * return `null` to signal "do not wipe".
+ */
+export function sanitizeOutboundWooGalleryUrls(
+  urls: readonly string[] | null | undefined,
+): string[] | null {
+  if (!Array.isArray(urls)) return null;
+  const cleaned = urls
+    .map((u) => String(u ?? "").trim())
+    .filter((u) => u && !isCadPlaceholderHeroUrl(u));
+  if (cleaned.length === 0) return null;
+  return cleaned;
+}
+
+export class WooParentPublishGateError extends Error {
+  readonly blockReasons: string[];
+  readonly checklist: PublishGateChecklistItem[];
+
+  constructor(result: ParentWooPublishGateResult) {
+    super(result.blockReasons.join(" | ") || "Blocked: Woo publish gate");
+    this.name = "WooParentPublishGateError";
+    this.blockReasons = result.blockReasons;
+    this.checklist = result.checklist;
+  }
+}

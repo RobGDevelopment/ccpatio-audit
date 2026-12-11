@@ -551,8 +551,57 @@
     {
       "idx": 78,
       "version": "7",
+      "when": 1796526000000,
+      "tag": "0076_storefront_addon_3d_urls",
+      "breakpoints": true
+    },
+    {
+      "idx": 79,
+      "version": "7",
       "when": 1796569200000,
       "tag": "0077_ecommerce_listing_launch_phase",
+      "breakpoints": true
+    },
+    {
+      "idx": 80,
+      "version": "7",
+      "when": 1796655600000,
+      "tag": "0078_cad_asset_lineage_staging",
+      "breakpoints": true
+    },
+    {
+      "idx": 81,
+      "version": "7",
+      "when": 1796742000000,
+      "tag": "0079_portal_build_specs_na",
+      "breakpoints": true
+    },
+    {
+      "idx": 82,
+      "version": "7",
+      "when": 1796828400000,
+      "tag": "0080_cad_three_hash_lineage_and_bom_lines",
+      "breakpoints": true
+    },
+    {
+      "idx": 83,
+      "version": "7",
+      "when": 1796914800000,
+      "tag": "0081_ledger_triage_pre_cutover",
+      "breakpoints": true
+    },
+    {
+      "idx": 84,
+      "version": "7",
+      "when": 1797001200000,
+      "tag": "0082_full_rls_lockdown_and_quarantine_dedupe",
+      "breakpoints": true
+    },
+    {
+      "idx": 85,
+      "version": "7",
+      "when": 1797087600000,
+      "tag": "0083_ecommerce_listings_mia_review",
       "breakpoints": true
     }
   ]

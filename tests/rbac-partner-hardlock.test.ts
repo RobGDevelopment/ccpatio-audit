@@ -37,7 +37,7 @@ afterEach(() => {
 });
 
 describe("PR #13 partner identity hard lock (P0-9)", () => {
-  it("allowlisted SuperAdmin / Trusted Live Push emails elevate even with partner_ecommerce GHL role (PR #17A)", () => {
+  it("allowlisted SuperAdmin emails elevate; John's Trusted Live Push stays partner-scoped (PR #18)", () => {
     expect(
       isPartnerSession({
         email: "yardi@primeview.com",
@@ -46,22 +46,30 @@ describe("PR #13 partner identity hard lock (P0-9)", () => {
     ).toBe(false);
     expect(
       isPartnerSession({
-        email: "yardi@optimizex.com",
+        email: "mia@ccpatio.com",
         ghl_role: "partner_ecommerce",
       }),
     ).toBe(false);
+    // John keeps partner route ringfences; live www is gated via Trusted Live Push.
     expect(
       isPartnerSession({
         email: "johns@primeview.com",
         ghl_role: "partner_ecommerce",
       }),
-    ).toBe(false);
+    ).toBe(true);
+    // Unused @optimizex.com aliases are no longer elevated (PR #18 cleanup).
+    expect(
+      isPartnerSession({
+        email: "yardi@optimizex.com",
+        ghl_role: "partner_ecommerce",
+      }),
+    ).toBe(true);
     expect(
       isPartnerSession({
         email: "john@optimizex.com",
         ghl_role: "partner_ecommerce",
       }),
-    ).toBe(false);
+    ).toBe(true);
     // Unknown emails with an explicit partner role claim stay partner-scoped.
     expect(
       isPartnerSession({

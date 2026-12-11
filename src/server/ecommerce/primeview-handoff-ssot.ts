@@ -747,6 +747,32 @@ export async function buildPartnerDryRunPreview(globalSku: string): Promise<
         buildDektonSwatchesManifestJson(),
       ]);
 
+    const { formatConsumerVariationLabel } = await import(
+      "@/server/ecommerce/woo-variation-label-pure"
+    );
+    const publishGateRows = variationRows.map((s) => ({
+      globalSku: s.globalSku,
+      archivedAt: s.archivedAt,
+      launchPhase: s.launchPhase ?? "later",
+      miaApprovalStatus: s.miaApproved ? "approved" : "pending",
+      miaPhase1ApprovedAttr: Boolean(s.miaApproved),
+      netLengthIn: s.hubLength ? Number(s.hubLength) : null,
+      netWidthIn: s.hubDepth ? Number(s.hubDepth) : null,
+      netDepthIn: s.hubDepth ? Number(s.hubDepth) : null,
+      netHeightIn: s.hubHeight ? Number(s.hubHeight) : null,
+      retailPrice:
+        s.aluminumMsrpValue ??
+        (s.aluminumMsrp != null ? Number(s.aluminumMsrp) : null),
+      heroImageUrl: s.imageUrl,
+      variationLabel: formatConsumerVariationLabel({
+        globalSku: s.globalSku,
+        lengthIn: s.hubLength,
+        widthIn: s.hubDepth,
+        heightIn: s.hubHeight,
+        productName: s.productName,
+      }),
+    }));
+
     const parent: HubParentInput = {
       wooProductId: listing.wooProductId,
       sku: listing.globalSku,
@@ -761,6 +787,7 @@ export async function buildPartnerDryRunPreview(globalSku: string): Promise<
       dektonSwatchesJson,
       model3dGlbUrl: listing.model3dGlbUrl ?? null,
       model3dUsdzUrl: listing.model3dUsdzUrl ?? null,
+      publishGateRows,
       variations: variationRows.map((s) => ({
         sku: s.wooSku || s.globalSku,
         regularPrice:

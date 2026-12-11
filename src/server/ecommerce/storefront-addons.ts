@@ -62,11 +62,44 @@ export const LARGE_LUMBAR_ADDON_PRICE_USD = 90;
 /** Phase A2 — legacy top checkboxes migrated into Hub `_ccpatio_addons_json`. */
 export const CASTERS_ADDON_SKU = "FIN-ESY-CHS";
 export const CASTERS_PRICE_USD = 200;
-export const CASTERS_DISPLAY_NAME = "Casters (Wheels)";
+export const CASTERS_DISPLAY_NAME = "Casters";
+export const CASTERS_VERBATIM_DESCRIPTION =
+  "Add wheels to the back of the frame";
 
 export const ARMS_ADDON_SKU = "FIN-ESY-MIS-ARMS";
 export const ARMS_PRICE_USD = 200;
-export const ARMS_DISPLAY_NAME = "Arms (2-Arm Set)";
+export const ARMS_DISPLAY_NAME = "Arms";
+export const ARMS_VERBATIM_DESCRIPTION = "Add metal arms";
+
+/** Flat $200 Ironwood accents on chaise metal arms — contingent on Arms checked. */
+export const IRONWOOD_ARMS_ACCENTS_ADDON_SKU = IRONWOOD_FRAME_UPGRADE_ADDON_SKU;
+export const IRONWOOD_ARMS_ACCENTS_PRICE_USD = 200;
+export const IRONWOOD_ARMS_ACCENTS_DISPLAY_NAME = "Ironwood";
+export const IRONWOOD_ARMS_ACCENTS_VERBATIM_DESCRIPTION =
+  "Add ironwood accents to the metal arms (must be oiled 1-2 times per year for longevity)";
+
+/** Headrest fabric swatch selector for Single & Double Chaise Lounges. */
+export const HEADREST_FABRIC_ADDON_SKU = "ADDON-HEADREST-FABRIC";
+export const HEADREST_FABRIC_DISPLAY_NAME = "Headrest Fabric";
+export const HEADREST_FABRIC_VERBATIM_DESCRIPTION =
+  "Choose a fabric for the chaise headrest cushion";
+
+/** Phase-2-ready fuel selector for Fire Pit / Fire Pit Dining Table families. */
+export const FUEL_TYPE_ADDON_SKU = "ADDON-FUEL-TYPE";
+export const FUEL_TYPE_DISPLAY_NAME = "Fuel Type";
+export const FUEL_TYPE_OPTIONS = ["Propane", "Natural Gas"] as const;
+
+export const FLY_TABLE_VERBATIM_DESCRIPTION =
+  "Add a removable side table with metal hooks and custom Dekton surface";
+
+export const DEKTON_SIDEARM_VERBATIM_DESCRIPTION =
+  "Convert one of your metal arms to a custom side table with Dekton insert";
+
+/** SKUs that require Arms to be checked before Ironwood can stay selected. */
+export const IRONWOOD_REQUIRES_ARMS_ADDON_SKUS = new Set<string>([
+  IRONWOOD_FRAME_UPGRADE_ADDON_SKU,
+  IRONWOOD_ACCENTS_ADDON_SKU,
+]);
 
 /**
  * Structural single-set frame add-ons: checkbox only on the PDP (never a QTY
@@ -77,6 +110,8 @@ export const SINGLE_QTY_STRUCTURAL_ADDON_SKUS = new Set<string>([
   ARMS_ADDON_SKU,
   CASTERS_ADDON_SKU,
   IRONWOOD_FRAME_UPGRADE_ADDON_SKU,
+  HEADREST_FABRIC_ADDON_SKU,
+  FUEL_TYPE_ADDON_SKU,
 ]);
 
 export function isSingleQtyStructuralAddon(addonSku: string): boolean {
@@ -86,6 +121,7 @@ export function isSingleQtyStructuralAddon(addonSku: string): boolean {
 }
 
 export const FLY_TABLE_ADDON_SKU = "FIN-OCN-TAB-34X12";
+/** Verbatim Mia 12/10 price — never $480. */
 export const FLY_TABLE_PRICE_USD = 500;
 export const FLY_TABLE_DISPLAY_NAME = "Fly Table";
 
@@ -213,6 +249,28 @@ export type AssignedAddonEntry = {
   /** Optional QBO Item SKU for the specific cover template / color SKU. */
   qboItemSku?: string | null;
 };
+
+/**
+ * Enforce Ironwood ↔ Arms contingency for chaise flat checkboxes.
+ * When Arms is unchecked, Ironwood auto-unchecks.
+ */
+export function enforceIronwoodRequiresArms(
+  assigned: readonly AssignedAddonEntry[],
+): AssignedAddonEntry[] {
+  const armsOn = assigned.some(
+    (a) =>
+      canonicalizeStorefrontAddonSku(a.addonSku) === ARMS_ADDON_SKU &&
+      a.enabled !== false,
+  );
+  return assigned.map((a) => {
+    const sku = canonicalizeStorefrontAddonSku(a.addonSku);
+    if (!IRONWOOD_REQUIRES_ARMS_ADDON_SKUS.has(sku)) return { ...a };
+    if (!armsOn && a.enabled !== false) {
+      return { ...a, enabled: false };
+    }
+    return { ...a };
+  });
+}
 
 export type ResolvedStorefrontAddon = {
   addonSku: string;
@@ -673,9 +731,9 @@ export function topAddonMigrationCatalogViews(): StorefrontAddonView[] {
     }),
     addonView({
       addonSku: IRONWOOD_FRAME_UPGRADE_ADDON_SKU,
-      displayName: IRONWOOD_FRAME_UPGRADE_DISPLAY_NAME,
-      description: "Ironwood frame upgrade option.",
-      priceDelta: IRONWOOD_FRAME_UPGRADE_PRICE_USD,
+      displayName: IRONWOOD_ARMS_ACCENTS_DISPLAY_NAME,
+      description: IRONWOOD_ARMS_ACCENTS_VERBATIM_DESCRIPTION,
+      priceDelta: IRONWOOD_ARMS_ACCENTS_PRICE_USD,
       pricingMode: "flat",
       archetypes: ["seating", "lounger", "dining", "table"],
       sortOrder: 12,
@@ -683,7 +741,7 @@ export function topAddonMigrationCatalogViews(): StorefrontAddonView[] {
     addonView({
       addonSku: DEKTON_SIDEARM_UPGRADE_ADDON_SKU,
       displayName: DEKTON_SIDEARM_UPGRADE_DISPLAY_NAME,
-      description: "Dekton sidearm upgrade option (stone finish required).",
+      description: DEKTON_SIDEARM_VERBATIM_DESCRIPTION,
       priceDelta: DEKTON_SIDEARM_UPGRADE_PRICE_USD,
       pricingMode: "flat",
       archetypes: ["seating", "lounger", "dining"],
@@ -692,21 +750,39 @@ export function topAddonMigrationCatalogViews(): StorefrontAddonView[] {
     addonView({
       addonSku: ARMS_ADDON_SKU,
       displayName: ARMS_DISPLAY_NAME,
-      description: "Optional arms upgrade for chaise lounges.",
+      description: ARMS_VERBATIM_DESCRIPTION,
       priceDelta: ARMS_PRICE_USD,
       sortOrder: 15,
     }),
     addonView({
       addonSku: CASTERS_ADDON_SKU,
       displayName: CASTERS_DISPLAY_NAME,
-      description: "Caster wheels for chaise mobility.",
+      description: CASTERS_VERBATIM_DESCRIPTION,
       priceDelta: CASTERS_PRICE_USD,
       sortOrder: 20,
     }),
     addonView({
+      addonSku: HEADREST_FABRIC_ADDON_SKU,
+      displayName: HEADREST_FABRIC_DISPLAY_NAME,
+      description: HEADREST_FABRIC_VERBATIM_DESCRIPTION,
+      priceDelta: 0,
+      pricingMode: "flat",
+      archetypes: ["lounger"],
+      sortOrder: 21,
+    }),
+    addonView({
+      addonSku: FUEL_TYPE_ADDON_SKU,
+      displayName: FUEL_TYPE_DISPLAY_NAME,
+      description: "Select Propane or Natural Gas for fire features.",
+      priceDelta: 0,
+      pricingMode: "flat",
+      archetypes: ["table"],
+      sortOrder: 22,
+    }),
+    addonView({
       addonSku: FLY_TABLE_ADDON_SKU,
       displayName: FLY_TABLE_DISPLAY_NAME,
-      description: "Optional fly table add-on.",
+      description: FLY_TABLE_VERBATIM_DESCRIPTION,
       priceDelta: FLY_TABLE_PRICE_USD,
       sortOrder: 25,
     }),
@@ -855,20 +931,37 @@ export const ONLINE_PRODUCT_TOP_ADDON_ASSIGNMENTS: Readonly<
   ],
   "bravada loveseat": [
     entry(IRONWOOD_ACCENTS_ADDON_SKU),
+    entry(FLY_TABLE_ADDON_SKU, FLY_TABLE_PRICE_USD),
     ...standardPillowsAndCover(COVER_PRICE_OVERRIDE_USD.standard),
   ],
   "bravada mini loveseat": [
     entry(IRONWOOD_ACCENTS_ADDON_SKU),
     ...standardPillowsAndCover(COVER_PRICE_OVERRIDE_USD.standard),
   ],
+  "bravada sofa": [
+    entry(FLY_TABLE_ADDON_SKU, FLY_TABLE_PRICE_USD),
+    ...standardPillowsAndCover(COVER_PRICE_OVERRIDE_USD.standard),
+  ],
+  "bravada armless sofa": [
+    entry(FLY_TABLE_ADDON_SKU, FLY_TABLE_PRICE_USD),
+    ...standardPillowsAndCover(COVER_PRICE_OVERRIDE_USD.standard),
+  ],
+  "bravada corner sofa": [
+    entry(FLY_TABLE_ADDON_SKU, FLY_TABLE_PRICE_USD),
+    ...standardPillowsAndCover(COVER_PRICE_OVERRIDE_USD.standard),
+  ],
   "bravada double chaise lounge": [
     entry(ARMS_ADDON_SKU, ARMS_PRICE_USD),
     entry(CASTERS_ADDON_SKU, CASTERS_PRICE_USD),
+    entry(IRONWOOD_FRAME_UPGRADE_ADDON_SKU, IRONWOOD_ARMS_ACCENTS_PRICE_USD),
+    entry(HEADREST_FABRIC_ADDON_SKU, 0),
     entry(FLY_TABLE_ADDON_SKU, FLY_TABLE_PRICE_USD),
   ],
   "bravada single chaise lounge": [
     entry(ARMS_ADDON_SKU, ARMS_PRICE_USD),
     entry(CASTERS_ADDON_SKU, CASTERS_PRICE_USD),
+    entry(IRONWOOD_FRAME_UPGRADE_ADDON_SKU, IRONWOOD_ARMS_ACCENTS_PRICE_USD),
+    entry(HEADREST_FABRIC_ADDON_SKU, 0),
     entry(FLY_TABLE_ADDON_SKU, FLY_TABLE_PRICE_USD),
   ],
   "bravada round daybed": [],
@@ -885,19 +978,33 @@ export const ONLINE_PRODUCT_TOP_ADDON_ASSIGNMENTS: Readonly<
     ...standardPillowsAndCover(COVER_PRICE_OVERRIDE_USD.standard),
   ],
   "brooklyn double chaise lounge": [
+    entry(ARMS_ADDON_SKU, ARMS_PRICE_USD),
     entry(CASTERS_ADDON_SKU, CASTERS_PRICE_USD),
+    entry(IRONWOOD_FRAME_UPGRADE_ADDON_SKU, IRONWOOD_ARMS_ACCENTS_PRICE_USD),
+    entry(HEADREST_FABRIC_ADDON_SKU, 0),
     entry(FLY_TABLE_ADDON_SKU, FLY_TABLE_PRICE_USD),
   ],
   "brooklyn single chaise lounge": [
+    entry(ARMS_ADDON_SKU, ARMS_PRICE_USD),
     entry(CASTERS_ADDON_SKU, CASTERS_PRICE_USD),
+    entry(IRONWOOD_FRAME_UPGRADE_ADDON_SKU, IRONWOOD_ARMS_ACCENTS_PRICE_USD),
+    entry(HEADREST_FABRIC_ADDON_SKU, 0),
     entry(FLY_TABLE_ADDON_SKU, FLY_TABLE_PRICE_USD),
   ],
   "brooklyn transitional double chaise": [
+    entry(ARMS_ADDON_SKU, ARMS_PRICE_USD),
+    entry(CASTERS_ADDON_SKU, CASTERS_PRICE_USD),
+    entry(IRONWOOD_FRAME_UPGRADE_ADDON_SKU, IRONWOOD_ARMS_ACCENTS_PRICE_USD),
+    entry(HEADREST_FABRIC_ADDON_SKU, 0),
     entry(FLY_TABLE_13X30_ADDON_SKU, FLY_TABLE_13X30_PRICE_USD),
     entry(FLY_TABLE_12X36_ADDON_SKU, FLY_TABLE_12X36_PRICE_USD),
     entry(FLY_TABLE_12X48_ADDON_SKU, FLY_TABLE_12X48_PRICE_USD),
   ],
   "brooklyn transitional single chaise": [
+    entry(ARMS_ADDON_SKU, ARMS_PRICE_USD),
+    entry(CASTERS_ADDON_SKU, CASTERS_PRICE_USD),
+    entry(IRONWOOD_FRAME_UPGRADE_ADDON_SKU, IRONWOOD_ARMS_ACCENTS_PRICE_USD),
+    entry(HEADREST_FABRIC_ADDON_SKU, 0),
     entry(FLY_TABLE_13X30_ADDON_SKU, FLY_TABLE_13X30_PRICE_USD),
     entry(FLY_TABLE_12X36_ADDON_SKU, FLY_TABLE_12X36_PRICE_USD),
     entry(FLY_TABLE_12X48_ADDON_SKU, FLY_TABLE_12X48_PRICE_USD),
@@ -926,13 +1033,22 @@ export const ONLINE_PRODUCT_TOP_ADDON_ASSIGNMENTS: Readonly<
   "ocean double chaise lounge": [
     entry(ARMS_ADDON_SKU, ARMS_PRICE_USD),
     entry(CASTERS_ADDON_SKU, CASTERS_PRICE_USD),
-    entry(IRONWOOD_ACCENTS_ADDON_SKU),
+    entry(IRONWOOD_FRAME_UPGRADE_ADDON_SKU, IRONWOOD_ARMS_ACCENTS_PRICE_USD),
+    entry(HEADREST_FABRIC_ADDON_SKU, 0),
+    entry(FLY_TABLE_ADDON_SKU, FLY_TABLE_PRICE_USD),
   ],
   "ocean single chaise lounge": [
     entry(ARMS_ADDON_SKU, ARMS_PRICE_USD),
     entry(CASTERS_ADDON_SKU, CASTERS_PRICE_USD),
+    entry(IRONWOOD_FRAME_UPGRADE_ADDON_SKU, IRONWOOD_ARMS_ACCENTS_PRICE_USD),
+    entry(HEADREST_FABRIC_ADDON_SKU, 0),
     entry(FLY_TABLE_ADDON_SKU, FLY_TABLE_PRICE_USD),
   ],
+  "propane fire pit table": [entry(FUEL_TYPE_ADDON_SKU, 0)],
+  "daisy base fire pit dining table": [entry(FUEL_TYPE_ADDON_SKU, 0)],
+  "waterfall fire pit table": [entry(FUEL_TYPE_ADDON_SKU, 0)],
+  "fire pit table": [entry(FUEL_TYPE_ADDON_SKU, 0)],
+  "fire pit dining table": [entry(FUEL_TYPE_ADDON_SKU, 0)],
   "ocean coffee table": coverOnly(COVER_PRICE_OVERRIDE_USD.standard),
   "ocean ottoman": [
     ...standardPillowsAndCover(COVER_PRICE_OVERRIDE_USD.standard),

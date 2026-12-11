@@ -13,33 +13,26 @@ const ACCOUNTS = {
   merchantFeesAccountId: "118",
 };
 
-describe("PR #17A — Optimizex RBAC unlock", () => {
-  it("canEditCatalogMerchandising grants yardi@optimizex.com with partner_ecommerce GHL role", () => {
-    expect(isTrustedLivePushOperatorEmail("yardi@optimizex.com")).toBe(true);
+describe("PR #17A — Optimizex RBAC unlock (superseded by PR #18 — @optimizex.com removed)", () => {
+  it("keeps PrimeView Yardi / John elevation; unused @optimizex.com aliases are out", () => {
+    expect(isTrustedLivePushOperatorEmail("yardi@primeview.com")).toBe(true);
+    expect(isTrustedLivePushOperatorEmail("johns@primeview.com")).toBe(true);
+    expect(isTrustedLivePushOperatorEmail("yardi@optimizex.com")).toBe(false);
+    expect(isTrustedLivePushOperatorEmail("john@optimizex.com")).toBe(false);
     expect(
       isPartnerSession({
-        email: "yardi@optimizex.com",
+        email: "yardi@primeview.com",
         ghl_role: "partner_ecommerce",
       }),
     ).toBe(false);
     expect(
       canEditCatalogMerchandising({
-        email: "yardi@optimizex.com",
+        email: "yardi@primeview.com",
         role: "partner_ecommerce",
         partnerSession: isPartnerSession({
-          email: "yardi@optimizex.com",
+          email: "yardi@primeview.com",
           ghl_role: "partner_ecommerce",
         }),
-      }),
-    ).toBe(true);
-  });
-
-  it("adds john@optimizex.com to Trusted Live Push", () => {
-    expect(isTrustedLivePushOperatorEmail("john@optimizex.com")).toBe(true);
-    expect(
-      canEditCatalogMerchandising({
-        email: "john@optimizex.com",
-        role: "partner_ecommerce",
       }),
     ).toBe(true);
   });
