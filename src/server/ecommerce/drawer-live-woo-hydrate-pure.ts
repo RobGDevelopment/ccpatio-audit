@@ -1,5 +1,5 @@
 /**
- * PR #24 — Pure shaping for GET-only LIVE WOO VALUE hydration in the Edit drawer.
+ * PR #24 / PR #26 — Pure shaping for GET-only LIVE WOO VALUE hydration in the Edit drawer.
  */
 
 export type LiveWooProductHydrateInput = {
@@ -18,6 +18,47 @@ export type LiveWooProductHydrateView = {
   variationCount: number;
   loading: boolean;
 };
+
+export const LIVE_WOO_NOT_MAPPED = "Not mapped";
+export const LIVE_WOO_UNAVAILABLE = "Unavailable";
+/** Client-side ceiling so LIVE WOO VALUE never sticks on Loading… forever. */
+export const LIVE_WOO_HYDRATE_TIMEOUT_MS = 8_000;
+
+/**
+ * Prefer ecommerce_listings.woo_product_id; fall back to sku_mappings when the
+ * selected variation row has a null listing-side mapping.
+ */
+export function resolveDrawerWooProductId(input: {
+  listingWooProductId?: number | string | null;
+  skuMappingWooProductId?: number | string | null;
+}): number | null {
+  for (const raw of [input.listingWooProductId, input.skuMappingWooProductId]) {
+    if (raw == null || String(raw).trim() === "" || String(raw).trim() === "0") {
+      continue;
+    }
+    const n = Number(raw);
+    if (Number.isFinite(n) && n > 0) return Math.floor(n);
+  }
+  return null;
+}
+
+export function withLiveWooHydrateTimeout<T>(
+  promise: Promise<T>,
+  ms: number = LIVE_WOO_HYDRATE_TIMEOUT_MS,
+): Promise<T | { timedOut: true }> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => resolve({ timedOut: true }), ms);
+    promise
+      .then((value) => {
+        clearTimeout(timer);
+        resolve(value);
+      })
+      .catch(() => {
+        clearTimeout(timer);
+        resolve({ timedOut: true });
+      });
+  });
+}
 
 export function formatLiveWooPrice(
   raw: string | number | null | undefined,
@@ -51,9 +92,9 @@ export function shapeLiveWooProductHydrate(
   }
   if (!input) {
     return {
-      name: null,
-      regularPrice: null,
-      status: null,
+      name: LIVE_WOO_NOT_MAPPED,
+      regularPrice: LIVE_WOO_NOT_MAPPED,
+      status: LIVE_WOO_UNAVAILABLE,
       variationCount: 0,
       loading: false,
     };

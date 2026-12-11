@@ -148,6 +148,7 @@ import type { ShippingPickupPolicy } from "@/server/ecommerce/shipping-pickup-po
 import {
   type StorefrontAddonView,
 } from "@/server/ecommerce/storefront-addons";
+import { isExcludedFromMiaStorefrontTabs } from "@/server/ecommerce/storefront-tab-filter";
 import type { FinishIntakeView } from "@/server/ecommerce/finish-intake";
 import {
   deriveStorefrontDisplayTitle,
@@ -1461,6 +1462,8 @@ export default function EcommerceCertificationPortal({
     };
     let filtered = listings
       .filter((l) => {
+        // PR #26: hide canaries / 3P-* fabrics / factory sub-parts from storefront tabs.
+        if (isExcludedFromMiaStorefrontTabs(l.globalSku)) return false;
         if (collection && l.collectionLabel !== collection) return false;
         if (!typeMatch(l.productName)) return false;
         if (statusFilter === "approved" && !l.miaApproved) return false;

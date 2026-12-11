@@ -197,8 +197,19 @@ export const REMOVED_STOREFRONT_ADDON_SKUS = new Set<string>([
 ]);
 
 /** Rewrite retired addon SKUs found in assigned_addons JSON → canonical replacements. */
+/**
+ * Legacy / family-prefixed pillow SKUs collapse onto Mia's canonical add-on SKUs
+ * so a product never renders two identical "17\" × 17\" Square Throw Pillow" boxes.
+ */
 export const STOREFRONT_ADDON_SKU_ALIASES: Readonly<Record<string, string>> = {
   [LEGACY_SQUARE_PILLOW_21_ADDON_SKU]: SQUARE_PILLOW_17_ADDON_SKU,
+  "FIN-BRV-MIS-17": SQUARE_PILLOW_17_ADDON_SKU,
+  "FIN-CAB-MIS-17X17": SQUARE_PILLOW_17_ADDON_SKU,
+  "FIN-BRV-MIS-23": SQUARE_PILLOW_23_ADDON_SKU,
+  "FIN-CAB-MIS-23X23": SQUARE_PILLOW_23_ADDON_SKU,
+  "FIN-BRV-MIS-12X24": SMALL_LUMBAR_ADDON_SKU,
+  "FIN-CAB-MIS-12X24": SMALL_LUMBAR_ADDON_SKU,
+  "FIN-BRV-MIS-12X22": SMALL_LUMBAR_ADDON_SKU,
 };
 
 export function isRemovedStorefrontAddon(addonSku: string): boolean {
@@ -554,6 +565,35 @@ export function normalizeAddonChoiceFields(
   return out;
 }
 
+/**
+ * Normalize pillow / lumbar labels so legacy + canonical SKUs collide on one slot.
+ * e.g. both FIN-SQB-MIS-17X17 and FIN-BRV-MIS-17 → `square_throw_17`.
+ */
+export function pillowAddonDedupeSlot(
+  addonSku: string,
+  displayName?: string | null,
+): string | null {
+  const key = canonicalizeStorefrontAddonSku(addonSku);
+  if (key === SQUARE_PILLOW_17_ADDON_SKU) return "square_throw_17";
+  if (key === SQUARE_PILLOW_23_ADDON_SKU) return "square_throw_23";
+  if (key === SMALL_LUMBAR_ADDON_SKU) return "lumbar_small";
+  if (key === LARGE_LUMBAR_ADDON_SKU) return "lumbar_large";
+  const label = String(displayName ?? "")
+    .trim()
+    .toLowerCase()
+    .replace(/[×x]/g, "x")
+    .replace(/\s+/g, " ");
+  if (/17\s*"?\s*x\s*17/.test(label) && /square|throw\s*pillow/.test(label)) {
+    return "square_throw_17";
+  }
+  if (/23\s*"?\s*x\s*23/.test(label) && /square|throw\s*pillow/.test(label)) {
+    return "square_throw_23";
+  }
+  if (/12\s*"?\s*x\s*22/.test(label) && /lumbar/.test(label)) return "lumbar_small";
+  if (/12\s*"?\s*x\s*24/.test(label) && /lumbar/.test(label)) return "lumbar_large";
+  return null;
+}
+
 /** Merge catalog add-ons + per-listing assigned_addons (respecting custom price overrides). */
 export function resolveListingStorefrontAddons(
   assignedAddons: readonly AssignedAddonEntry[] | null | undefined,
@@ -565,19 +605,28 @@ export function resolveListingStorefrontAddons(
       .filter((a) => a.isActive && !isRemovedStorefrontAddon(a.addonSku))
       .map((a) => [a.addonSku.trim().toUpperCase(), a] as const),
   );
+  // Also index aliases so FIN-BRV-MIS-17 resolves to canonical catalog row.
+  for (const [alias, canonical] of Object.entries(STOREFRONT_ADDON_SKU_ALIASES)) {
+    const row = catalogBySku.get(canonical);
+    if (row && !catalogBySku.has(alias)) catalogBySku.set(alias, row);
+  }
   const armCount =
     context?.armCount != null && Number.isFinite(Number(context.armCount))
       ? Math.max(0, Math.floor(Number(context.armCount)))
       : armCountForAddonPricing(context?.globalSku);
   const out: Array<ResolvedStorefrontAddon & { sortOrder: number }> = [];
   const seen = new Set<string>();
+  const seenPillowSlots = new Set<string>();
   for (const entry of assignedAddons ?? []) {
     if (!entry || entry.enabled !== true) continue;
     const key = canonicalizeStorefrontAddonSku(String(entry.addonSku ?? ""));
     if (!key || seen.has(key) || isRemovedStorefrontAddon(key)) continue;
     const addon = catalogBySku.get(key);
     if (!addon) continue;
+    const slot = pillowAddonDedupeSlot(key, addon.displayName);
+    if (slot && seenPillowSlots.has(slot)) continue;
     seen.add(key);
+    if (slot) seenPillowSlots.add(slot);
     const pricingMode = normalizePricingMode(addon.pricingMode, addon.addonSku);
     const requiresDektonFinish = addonRequiresDektonFinish(addon.addonSku);
     const overrideNum =
@@ -656,12 +705,25 @@ export function serializeAddonsForWooFeed(
   addons: readonly ResolvedStorefrontAddon[],
 ): Array<ResolvedStorefrontAddon & { pricingMode: StorefrontAddonPricingMode }> {
   // Headrest Fabric renders as WAPF image swatches (not a bottom checkbox).
+  // PR #26: also collapse duplicate pillow slots (canonical SKU wins).
+  const pillowSeen = new Set<string>();
   const filtered = [...addons]
     .filter(
       (a) =>
         canonicalizeStorefrontAddonSku(a.addonSku) !== HEADREST_FABRIC_ADDON_SKU,
     )
-    .sort((a, b) => compareStorefrontAddonSkus(a.addonSku, b.addonSku));
+    .sort((a, b) => compareStorefrontAddonSkus(a.addonSku, b.addonSku))
+    .filter((a) => {
+      const slot = pillowAddonDedupeSlot(a.addonSku, a.label);
+      if (!slot) return true;
+      if (pillowSeen.has(slot)) return false;
+      pillowSeen.add(slot);
+      return true;
+    })
+    .map((a) => {
+      const canonical = canonicalizeStorefrontAddonSku(a.addonSku);
+      return canonical === a.addonSku ? a : { ...a, addonSku: canonical };
+    });
   return filtered.map((a) => {
     const requiresDektonFinish =
       a.requiresDektonFinish ?? addonRequiresDektonFinish(a.addonSku);

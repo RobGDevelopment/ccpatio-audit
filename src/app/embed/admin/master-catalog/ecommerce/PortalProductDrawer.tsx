@@ -1253,7 +1253,12 @@ export default function PortalProductDrawer({
                 });
                 const labels = disambiguateSiblingVariationLabels(inputs);
                 return childSkus.map((childSku, idx) => {
-                  const row = bySku.get(childSku.toUpperCase());
+                  const row = bySku.get(childSku.toUpperCase()) as
+                    | (SectionalBuilderListingOption & {
+                        launchPhase?: string | null;
+                        model3dGlbUrl?: string | null;
+                      })
+                    | undefined;
                   const isSelf = childSku.toUpperCase() === sku.toUpperCase();
                   const msrpNum = isSelf
                     ? aluminumMsrp
@@ -1272,9 +1277,18 @@ export default function PortalProductDrawer({
                     globalSku: childSku,
                     label: labels.get(childSku) ?? childSku,
                     launchPhase:
-                      (initialListing?.launchPhase as string | undefined) ??
+                      row?.launchPhase ??
+                      (isSelf
+                        ? (initialListing?.launchPhase as string | undefined)
+                        : undefined) ??
                       "later",
                     retailPrice,
+                    model3dGlbUrl:
+                      (isSelf
+                        ? initialListing?.model3dGlbUrl
+                        : row?.model3dGlbUrl) ??
+                      row?.model3dGlbUrl ??
+                      null,
                     netDimsLabel:
                       formatConsumerVariationLabel({
                         globalSku: childSku,

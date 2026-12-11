@@ -5,13 +5,16 @@
  * Selected-row MSRP + net dims; interactive GLB; Hub Managed add-on badges.
  */
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { ComparisonVariantRow } from "./ComparisonApprovalPanel";
 import {
   bindSelectedRowNetDims,
   bindSelectedRowRetailPrice,
   HUB_MANAGED_BADGE,
 } from "@/server/ecommerce/drawer-live-woo-hydrate-pure";
+
+const MODEL_VIEWER_SRC =
+  "https://unpkg.com/@google/model-viewer/dist/model-viewer.min.js";
 
 export type StorefrontPreviewAddon = {
   addonSku: string;
@@ -93,9 +96,25 @@ export default function CustomerStorefrontPreview({
     parentNetDims: netDimsLabel,
   });
 
-  const [view3d, setView3d] = useState(false);
   const [modal3d, setModal3d] = useState(false);
-  const trimmedGlb = glbUrl?.trim() || null;
+  // PR #26: only the selected SKU row's own .glb — never a sibling/parent fallback claim.
+  // Fall back to explicit prop only when the selected row carries the same URL.
+  // PR #26: selected SKU row's own .glb only (never sibling/parent claim).
+  const trimmedGlb = selected?.model3dGlbUrl?.trim() || null;
+  void glbUrl; // retained for API compat; readiness is row-scoped above.
+
+  useEffect(() => {
+    if (!modal3d || typeof document === "undefined") return;
+    if (customElements.get("model-viewer")) return;
+    const existing = document.querySelector(
+      `script[src="${MODEL_VIEWER_SRC}"]`,
+    );
+    if (existing) return;
+    const script = document.createElement("script");
+    script.type = "module";
+    script.src = MODEL_VIEWER_SRC;
+    document.head.appendChild(script);
+  }, [modal3d]);
 
   const swatchGroups = useMemo(() => {
     const map = new Map<string, StorefrontPreviewSwatch[]>();
@@ -125,14 +144,7 @@ export default function CustomerStorefrontPreview({
         {/* Visual Media Column */}
         <div className="space-y-3" data-testid="storefront-preview-media">
           <div className="relative overflow-hidden rounded-lg border border-slate-200 bg-white">
-            {trimmedGlb && view3d ? (
-              <iframe
-                title={`${title} 3D`}
-                src={`https://modelviewer.dev/examples/loading/index.html#src=${encodeURIComponent(trimmedGlb)}`}
-                className="aspect-[4/3] w-full border-0"
-                data-testid="storefront-preview-model-viewer"
-              />
-            ) : heroUrl ? (
+            {heroUrl ? (
               // eslint-disable-next-line @next/next/no-img-element
               <img
                 src={heroUrl}
@@ -192,24 +204,11 @@ export default function CustomerStorefrontPreview({
                 </span>
                 <button
                   type="button"
-                  data-testid="storefront-preview-3d-toggle"
-                  aria-pressed={view3d}
-                  onClick={() => setView3d((v) => !v)}
-                  className={`rounded-full border px-2.5 py-0.5 text-[10px] font-semibold ${
-                    view3d
-                      ? "border-sky-600 bg-sky-50 text-sky-900"
-                      : "border-slate-300 bg-white text-slate-800"
-                  }`}
-                >
-                  {view3d ? "View Photos" : "View 3D"}
-                </button>
-                <button
-                  type="button"
                   data-testid="storefront-preview-3d-modal"
                   onClick={() => setModal3d(true)}
                   className="rounded-full border border-emerald-400 bg-emerald-50 px-2.5 py-0.5 text-[10px] font-semibold text-emerald-900"
                 >
-                  Open 3D Preview
+                  Preview 3D
                 </button>
               </>
             ) : (
@@ -462,11 +461,19 @@ export default function CustomerStorefrontPreview({
                 Close
               </button>
             </div>
-            <iframe
-              title={`${title} 3D modal`}
-              src={`https://modelviewer.dev/examples/loading/index.html#src=${encodeURIComponent(trimmedGlb)}`}
-              className="h-[70vh] w-full border-0"
-            />
+            {/* Native model-viewer — never the plugin demo / examples Astronaut page. */}
+            <div className="h-[70vh] w-full bg-slate-50">
+              {/* @ts-expect-error model-viewer web component */}
+              <model-viewer
+                src={trimmedGlb}
+                alt={`${title} 3D`}
+                camera-controls
+                touch-action="pan-y"
+                shadow-intensity="1"
+                style={{ width: "100%", height: "100%" }}
+                data-testid="storefront-preview-model-viewer"
+              />
+            </div>
           </div>
         </div>
       ) : null}

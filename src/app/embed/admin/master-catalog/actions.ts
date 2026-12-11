@@ -3344,9 +3344,13 @@ async function buildHubParentForFamilyPush(input: {
     seoDescription: resolvedSeoDescription,
     // Always pass string ("" clears) so surgical push emits `_ccpatio_subheader_text`.
     subheaderText: familySubheader ?? "",
+    // PR #26: never send publish when gate has 0 phase_1 / later-only family,
+    // even if finished_goods_catalog.is_web_visible or stale mia_phase1_approved.
     status: standaloneSuppression.suppressed
       ? "draft"
-      : seed.isWebVisible
+      : publishGate.canPublish &&
+          publishGate.phase1Rows.length > 0 &&
+          seed.isWebVisible
         ? "publish"
         : "draft",
     suppressStandaloneBecauseSetOnly: standaloneSuppression.suppressed,
@@ -9080,6 +9084,8 @@ export async function archiveOpenDlqEventsAction(
 export async function getLiveWooProductForDrawerAction(input: {
   wooProductId?: number | string | null;
   globalSku?: string | null;
+  /** Optional sku_mappings.woo_product_id when listing-side id is null on variation rows. */
+  skuMappingWooProductId?: number | string | null;
   embedToken?: string | null;
 }): Promise<
   | {
@@ -9094,96 +9100,137 @@ export async function getLiveWooProductForDrawerAction(input: {
   const session = await resolvePortalSession(input.embedToken);
   if (!session) return { ok: false, error: "Unauthorized embed session." };
   try {
-    const { shapeLiveWooProductHydrate } = await import(
-      "@/server/ecommerce/drawer-live-woo-hydrate-pure"
-    );
+    const {
+      shapeLiveWooProductHydrate,
+      resolveDrawerWooProductId,
+      LIVE_WOO_HYDRATE_TIMEOUT_MS,
+      withLiveWooHydrateTimeout,
+    } = await import("@/server/ecommerce/drawer-live-woo-hydrate-pure");
     const { wooV3Fetch } = await import("@/server/woocommerce/woo-catalog-sync");
-    const productIdRaw = input.wooProductId;
-    const productId =
-      productIdRaw != null && String(productIdRaw).trim()
-        ? Number(productIdRaw)
-        : NaN;
 
-    let raw: Record<string, unknown> | null = null;
-    if (Number.isFinite(productId) && productId > 0) {
-      const res = await wooV3Fetch<Record<string, unknown>>(
-        `/products/${productId}?_fields=id,name,regular_price,status,type,variations`,
-      );
-      if (res.data && typeof res.data === "object") {
-        raw = res.data as Record<string, unknown>;
+    const work = async () => {
+      let productId = resolveDrawerWooProductId({
+        listingWooProductId: input.wooProductId,
+        skuMappingWooProductId: input.skuMappingWooProductId,
+      });
+
+      // Variation rows often have null listing woo id — resolve via sku_mappings.
+      if (
+        (productId == null || productId <= 0) &&
+        input.globalSku?.trim()
+      ) {
+        const db = getDb();
+        const mapRows = await db
+          .select({ wooProductId: sku_mappings.woo_product_id })
+          .from(sku_mappings)
+          .where(eq(sku_mappings.global_sku, input.globalSku.trim().toUpperCase()))
+          .limit(1);
+        productId = resolveDrawerWooProductId({
+          listingWooProductId: null,
+          skuMappingWooProductId: mapRows[0]?.wooProductId ?? null,
+        });
       }
-    } else if (input.globalSku?.trim()) {
-      const { fetchWooSnapshotForHubSku } = await import(
-        "@/server/ecommerce/woo-row-discrepancy"
-      );
-      const snap = await fetchWooSnapshotForHubSku(input.globalSku.trim());
-      if (snap?.wooProductId) {
+
+      let raw: Record<string, unknown> | null = null;
+      if (productId != null && productId > 0) {
         const res = await wooV3Fetch<Record<string, unknown>>(
-          `/products/${snap.wooProductId}?_fields=id,name,regular_price,status,type,variations`,
+          `/products/${productId}?_fields=id,name,regular_price,status,type,variations`,
         );
         if (res.data && typeof res.data === "object") {
           raw = res.data as Record<string, unknown>;
         }
-      } else if (snap) {
-        const shaped = shapeLiveWooProductHydrate({
-          name: snap.name,
-          regular_price: snap.regularPrice,
-          status: null,
-          variationCount: snap.variations?.length ?? 0,
-        });
+      } else if (input.globalSku?.trim()) {
+        const { fetchWooSnapshotForHubSku } = await import(
+          "@/server/ecommerce/woo-row-discrepancy"
+        );
+        const snap = await fetchWooSnapshotForHubSku(input.globalSku.trim());
+        if (snap?.wooProductId) {
+          const res = await wooV3Fetch<Record<string, unknown>>(
+            `/products/${snap.wooProductId}?_fields=id,name,regular_price,status,type,variations`,
+          );
+          if (res.data && typeof res.data === "object") {
+            raw = res.data as Record<string, unknown>;
+          }
+        } else if (snap) {
+          const shaped = shapeLiveWooProductHydrate({
+            name: snap.name,
+            regular_price: snap.regularPrice,
+            status: null,
+            variationCount: snap.variations?.length ?? 0,
+          });
+          return {
+            ok: true as const,
+            name: shaped.name,
+            regularPrice: shaped.regularPrice,
+            status: shaped.status,
+            variationCount: shaped.variationCount,
+          };
+        }
+      }
+
+      if (!raw) {
+        const shaped = shapeLiveWooProductHydrate(null);
         return {
-          ok: true,
+          ok: true as const,
           name: shaped.name,
           regularPrice: shaped.regularPrice,
           status: shaped.status,
           variationCount: shaped.variationCount,
         };
       }
-    }
 
-    if (!raw) {
+      const resolvedProductId =
+        productId != null && productId > 0 ? productId : Number(raw.id);
+      let variationCount = Array.isArray(raw.variations)
+        ? raw.variations.length
+        : 0;
+      if (
+        variationCount === 0 &&
+        String(raw.type ?? "") === "variable" &&
+        Number.isFinite(resolvedProductId) &&
+        resolvedProductId > 0
+      ) {
+        const vars = await wooV3Fetch<unknown[]>(
+          `/products/${resolvedProductId}/variations?per_page=100&_fields=id`,
+        );
+        variationCount = Array.isArray(vars.data) ? vars.data.length : 0;
+      }
+
+      const shaped = shapeLiveWooProductHydrate({
+        name: typeof raw.name === "string" ? raw.name : null,
+        regular_price:
+          typeof raw.regular_price === "string" ||
+          typeof raw.regular_price === "number"
+            ? raw.regular_price
+            : null,
+        status: typeof raw.status === "string" ? raw.status : null,
+        variationCount,
+      });
       return {
-        ok: true,
-        name: null,
-        regularPrice: null,
-        status: null,
-        variationCount: 0,
+        ok: true as const,
+        name: shaped.name,
+        regularPrice: shaped.regularPrice,
+        status: shaped.status,
+        variationCount: shaped.variationCount,
       };
-    }
-
-    const resolvedProductId =
-      Number.isFinite(productId) && productId > 0
-        ? productId
-        : Number(raw.id);
-    let variationCount = Array.isArray(raw.variations) ? raw.variations.length : 0;
-    if (
-      variationCount === 0 &&
-      String(raw.type ?? "") === "variable" &&
-      Number.isFinite(resolvedProductId) &&
-      resolvedProductId > 0
-    ) {
-      const vars = await wooV3Fetch<unknown[]>(
-        `/products/${resolvedProductId}/variations?per_page=100&_fields=id`,
-      );
-      variationCount = Array.isArray(vars.data) ? vars.data.length : 0;
-    }
-
-    const shaped = shapeLiveWooProductHydrate({
-      name: typeof raw.name === "string" ? raw.name : null,
-      regular_price:
-        typeof raw.regular_price === "string" || typeof raw.regular_price === "number"
-          ? raw.regular_price
-          : null,
-      status: typeof raw.status === "string" ? raw.status : null,
-      variationCount,
-    });
-    return {
-      ok: true,
-      name: shaped.name,
-      regularPrice: shaped.regularPrice,
-      status: shaped.status,
-      variationCount: shaped.variationCount,
     };
+
+    const raced = await withLiveWooHydrateTimeout(
+      work(),
+      LIVE_WOO_HYDRATE_TIMEOUT_MS,
+    );
+    if (raced && typeof raced === "object" && "timedOut" in raced) {
+      return { ok: false, error: "Live Woo GET timed out (8s)" };
+    }
+    return raced as
+      | {
+          ok: true;
+          name: string | null;
+          regularPrice: string | null;
+          status: string | null;
+          variationCount: number;
+        }
+      | { ok: false; error: string };
   } catch (error: unknown) {
     return {
       ok: false,
