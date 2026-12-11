@@ -1181,7 +1181,10 @@ describe("K. P0 < $25 drift + plugin v1.8.9 price_floor_edit_guard", () => {
     expect(CCPATIO_HUB_SHIPPING_PHP).toContain('content="1.8.9-zero-trust"');
     expect(CCPATIO_HUB_SHIPPING_PHP).not.toContain('content="1.8.6-zero-trust"');
     expect(CCPATIO_HUB_SHIPPING_README).toContain("Stable tag: 1.8.9");
-    expect(CCPATIO_HUB_SHIPPING_README).toContain("v1.8.9 (zero-trust-sync-cart-pf25)");
+    expect(CCPATIO_HUB_SHIPPING_README).toContain(
+      "v1.8.9 (mia-visual-hub-single-addon-ssot)",
+    );
+    expect(CCPATIO_HUB_SHIPPING_README).toContain("v1.8.8 (zero-trust-sync-cart-pf25)");
     expect(CCPATIO_HUB_SHIPPING_README).toContain('content="1.8.9-zero-trust"');
     for (const ui of [
       "src/components/shipping/ShippingTaxjarConsole.tsx",
