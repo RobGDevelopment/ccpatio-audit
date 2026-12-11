@@ -3669,7 +3669,7 @@ export default function EcommerceCertificationPortal({
                       : ""}
                     {" · "}
                     {purchasableSkuCount ?? listings.length} purchasable SKUs ·{" "}
-                    plugin v1.8.9
+                    plugin v1.8.10
                   </dd>
                 </div>
               </dl>
@@ -4660,7 +4660,7 @@ export default function EcommerceCertificationPortal({
                 Certified-only gate: only Certified finishes and Mia-approved products are pushed to
                 WooCommerce. Items still in Intake never sync. If the store blocks inbound Hub calls, run{" "}
                 <span className="underline">WP Admin → WooCommerce → CC Patio Hub Sync → Pull &amp; Sync</span>{" "}
-                (ccpatio-hub-shipping.zip v1.8.9).
+                (ccpatio-hub-shipping.zip v1.8.10).
               </p>
               <div className="relative mt-3 max-w-md">
                 <label className="text-[10px] font-semibold uppercase tracking-wide text-slate-700">
@@ -5382,7 +5382,7 @@ export default function EcommerceCertificationPortal({
 
             setStagingBusy("certified_catalog");
             const PULL_SYNC_HINT =
-              "Full-catalog syncs: WP Admin → WooCommerce → CC Patio Hub Sync → Pull & Sync (v1.8.9).";
+              "Full-catalog syncs: WP Admin → WooCommerce → CC Patio Hub Sync → Pull & Sync (v1.8.10).";
             const CHUNK_TIMEOUT_MS = 90_000;
             type StagingPushJson = {
               ok?: boolean;

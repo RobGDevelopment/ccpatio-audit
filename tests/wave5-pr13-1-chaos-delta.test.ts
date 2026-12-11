@@ -1149,10 +1149,10 @@ describe("J. Woo attribution + 90-day omnichannel showroom-assist tagger (read-o
 });
 
 // ---------------------------------------------------------------------------
-// K. P0 < $25 storefront drift + plugin v1.8.9 'edit' price-floor guard
+// K. P0 < $25 storefront drift + plugin v1.8.10 'edit' price-floor guard
 // ---------------------------------------------------------------------------
 
-describe("K. P0 < $25 drift + plugin v1.8.9 price_floor_edit_guard", () => {
+describe("K. P0 < $25 drift + plugin v1.8.10 price_floor_edit_guard", () => {
   it("purchasable < $25 / blank #626 rows are P0 below_price_floor (zero_price P1 is retired)", () => {
     expect(DRIFT_SEVERITY.below_price_floor).toBe("P0");
     expect(Object.keys(DRIFT_SEVERITY)).not.toContain("zero_price");
@@ -1171,21 +1171,21 @@ describe("K. P0 < $25 drift + plugin v1.8.9 price_floor_edit_guard", () => {
     ]);
   });
 
-  it("ships v1.8.9 / zero-trust-sync-cart-pf25 at every hard-coded version site", () => {
-    expect(HUB_SHIPPING_PLUGIN_VERSION).toBe("1.8.9");
+  it("ships v1.8.10 / zero-trust-sync-cart-pf25 at every hard-coded version site", () => {
+    expect(HUB_SHIPPING_PLUGIN_VERSION).toBe("1.8.10");
     expect(HUB_SHIPPING_PLUGIN_BUILD).toBe("zero-trust-sync-cart-pf25");
-    expect(CCPATIO_HUB_SHIPPING_PHP).toContain(" * Version: 1.8.9\n");
+    expect(CCPATIO_HUB_SHIPPING_PHP).toContain(" * Version: 1.8.10\n");
     expect(CCPATIO_HUB_SHIPPING_PHP).toContain(" * CC Patio Build: zero-trust-sync-cart-pf25\n");
-    expect(CCPATIO_HUB_SHIPPING_PHP).toContain("define( 'CCPATIO_HUB_SHIPPING_VERSION', '1.8.9' );");
+    expect(CCPATIO_HUB_SHIPPING_PHP).toContain("define( 'CCPATIO_HUB_SHIPPING_VERSION', '1.8.10' );");
     expect(CCPATIO_HUB_SHIPPING_PHP).toContain("define( 'CCPATIO_HUB_SHIPPING_BUILD', 'zero-trust-sync-cart-pf25' );");
-    expect(CCPATIO_HUB_SHIPPING_PHP).toContain('content="1.8.9-zero-trust"');
+    expect(CCPATIO_HUB_SHIPPING_PHP).toContain('content="1.8.10-zero-trust"');
     expect(CCPATIO_HUB_SHIPPING_PHP).not.toContain('content="1.8.6-zero-trust"');
-    expect(CCPATIO_HUB_SHIPPING_README).toContain("Stable tag: 1.8.9");
+    expect(CCPATIO_HUB_SHIPPING_README).toContain("Stable tag: 1.8.10");
     expect(CCPATIO_HUB_SHIPPING_README).toContain(
       "v1.8.9 (mia-visual-hub-single-addon-ssot)",
     );
     expect(CCPATIO_HUB_SHIPPING_README).toContain("v1.8.8 (zero-trust-sync-cart-pf25)");
-    expect(CCPATIO_HUB_SHIPPING_README).toContain('content="1.8.9-zero-trust"');
+    expect(CCPATIO_HUB_SHIPPING_README).toContain('content="1.8.10-zero-trust"');
     for (const ui of [
       "src/components/shipping/ShippingTaxjarConsole.tsx",
       "src/app/embed/admin/master-catalog/ecommerce/EcommerceCertificationPortal.tsx",

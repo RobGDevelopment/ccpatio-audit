@@ -92,7 +92,11 @@ function cloneDeep<T>(v: T): T {
   return JSON.parse(JSON.stringify(v)) as T;
 }
 
-function findPillowTemplateFields(fields: WapfField[]): {
+function findRadioSwatchTriple(
+  fields: WapfField[],
+  radioLabelRe: RegExp,
+  preferredClassRe?: RegExp,
+): {
   radio: WapfField | null;
   sun: WapfField | null;
   ultra: WapfField | null;
@@ -102,9 +106,9 @@ function findPillowTemplateFields(fields: WapfField[]): {
   let ultra: WapfField | null = null;
   for (const f of fields) {
     const label = String(f.label ?? "").trim();
-    if (/^pillow$/i.test(label) && f.type === "radio") {
+    if (radioLabelRe.test(label) && f.type === "radio") {
       radio = f;
-      continue;
+      break;
     }
   }
   if (!radio) return { radio: null, sun: null, ultra: null };
@@ -112,23 +116,82 @@ function findPillowTemplateFields(fields: WapfField[]): {
   for (const f of fields) {
     const label = String(f.label ?? "");
     const cond = JSON.stringify(f.conditionals ?? []);
+    const cls = String(f.class ?? "");
+    const boundToRadio =
+      (radioId.length > 0 && cond.includes(radioId)) ||
+      (preferredClassRe ? preferredClassRe.test(cls) : false) ||
+      /w3d-target-(pillows?|cushion|fabric)/i.test(cls);
     if (
       /Premium\s+Sunbrella/i.test(label) &&
       f.type === "image-swatch" &&
-      (cond.includes(radioId) || /w3d-target-pillows/i.test(String(f.class ?? "")))
+      boundToRadio
     ) {
-      // Prefer the pillow-conditioned swatch over cushion Fabric swatches.
-      if (!sun || cond.includes(radioId)) sun = f;
+      if (!sun || (radioId && cond.includes(radioId))) sun = f;
     }
     if (
       /Premium\s+Ultraleather/i.test(label) &&
       f.type === "image-swatch" &&
-      (cond.includes(radioId) || /w3d-target-pillows/i.test(String(f.class ?? "")))
+      boundToRadio
     ) {
-      if (!ultra || cond.includes(radioId)) ultra = f;
+      if (!ultra || (radioId && cond.includes(radioId))) ultra = f;
     }
   }
   return { radio, sun, ultra };
+}
+
+/**
+ * Prefer Pillow's 3-field radio+swatch pattern; fall back to Cushion / Fabric
+ * (e.g. #27703 Single Chaise has Cushion only — no Pillow group).
+ */
+function findHeadrestTemplateFields(fields: WapfField[]): {
+  radio: WapfField | null;
+  sun: WapfField | null;
+  ultra: WapfField | null;
+} {
+  const pillow = findRadioSwatchTriple(fields, /^pillow$/i, /w3d-target-pillows/i);
+  if (pillow.radio && pillow.sun && pillow.ultra) return pillow;
+  const cushion = findRadioSwatchTriple(
+    fields,
+    /^cushion$/i,
+    /w3d-target-cushion/i,
+  );
+  if (cushion.radio && cushion.sun && cushion.ultra) return cushion;
+  return findRadioSwatchTriple(fields, /^fabric$/i, /w3d-target-(cushion|fabric)/i);
+}
+
+/** CRITICAL: never copy Cushion Ultraleather +3% surcharge onto Headrest Fabric. */
+function zeroHeadrestPricing(field: WapfField): void {
+  field.pricing = {
+    ...(typeof field.pricing === "object" && field.pricing ? field.pricing : {}),
+    enabled: false,
+    amount: 0,
+  };
+  const choices = field.options?.choices;
+  if (!Array.isArray(choices)) return;
+  field.options = {
+    ...(field.options ?? {}),
+    choices: choices.map((c) => ({
+      ...c,
+      pricing_type: "none",
+      pricing_amount: 0,
+      disabled: false,
+    })),
+  };
+}
+
+function remapSwatchChoiceSlugs(
+  choices: WapfChoice[] | undefined,
+  prefix: string,
+): WapfChoice[] {
+  return (choices ?? []).map((c, i) => {
+    const base = String(c.slug ?? i).replace(/[^a-z0-9]/gi, "").slice(0, 8) || String(i);
+    return {
+      ...c,
+      slug: `${prefix}_${base}`,
+      pricing_type: "none",
+      pricing_amount: 0,
+    };
+  });
 }
 
 function hasHeadrestFabricFields(fields: WapfField[]): boolean {
@@ -136,14 +199,15 @@ function hasHeadrestFabricFields(fields: WapfField[]): boolean {
 }
 
 /**
- * Clone Pillow's 3-field radio+swatch pattern into Headrest Fabric.
- * Idempotent: updates existing Headrest Fabric fields instead of duplicating.
+ * Clone Pillow (fallback: Cushion / Fabric) 3-field radio+swatch pattern into
+ * Headrest Fabric. Idempotent: updates existing Headrest Fabric fields in place.
+ * Pricing is always zeroed so Cushion Ultraleather +3% never lands on Headrest.
  */
 export function injectHeadrestFabricSwatches(
   group: WapfFieldGroup,
 ): { group: WapfFieldGroup; injected: boolean; updated: boolean } {
   const fields = Array.isArray(group.fields) ? [...group.fields] : [];
-  const template = findPillowTemplateFields(fields);
+  const template = findHeadrestTemplateFields(fields);
   if (!template.radio || !template.sun || !template.ultra) {
     return { group, injected: false, updated: false };
   }
@@ -163,15 +227,24 @@ export function injectHeadrestFabricSwatches(
       } else if (i === 1) {
         next.slug = HEADREST_ULTRA_SLUG;
         next.label = "Premium Ultraleather®";
+      } else {
+        next.slug = `hrf_choice_${i}_${String(c.slug ?? i).slice(0, 6)}`;
       }
+      next.pricing_type = "none";
+      next.pricing_amount = 0;
       return next;
     });
     radio.options = { ...(radio.options ?? {}), choices };
+    zeroHeadrestPricing(radio);
 
     const sun = cloneDeep(template.sun!);
     sun.id = HEADREST_SUN_ID;
     sun.label = "Premium Sunbrella® Fabrics";
     sun.class = "w3d-target-pillows";
+    sun.options = {
+      ...(sun.options ?? {}),
+      choices: remapSwatchChoiceSlugs(sun.options?.choices, "hrf_s"),
+    };
     sun.conditionals = [
       {
         rules: [
@@ -184,11 +257,16 @@ export function injectHeadrestFabricSwatches(
         ],
       },
     ];
+    zeroHeadrestPricing(sun);
 
     const ultra = cloneDeep(template.ultra!);
     ultra.id = HEADREST_ULTRA_ID;
     ultra.label = "Premium Ultraleather® Fabrics";
     ultra.class = "w3d-target-pillows";
+    ultra.options = {
+      ...(ultra.options ?? {}),
+      choices: remapSwatchChoiceSlugs(ultra.options?.choices, "hrf_u"),
+    };
     ultra.conditionals = [
       {
         rules: [
@@ -201,6 +279,7 @@ export function injectHeadrestFabricSwatches(
         ],
       },
     ];
+    zeroHeadrestPricing(ultra);
 
     return [radio, sun, ultra];
   };

@@ -657,7 +657,9 @@ export function buildSurgicalWooPayload(
   });
 
   const includeCopy = options.includeCopy === true;
-  const meta_data: Array<{ key: string; value: string }> = [];
+  // `_wapf_fieldgroup` must be a plain object (not JSON.stringify) so Woo REST
+  // stores a native PHP associative array — matching live WAPF runtime schema.
+  const meta_data: Array<{ key: string; value: unknown }> = [];
   // Never blank-wipe Yardi `_w3d_enabled` — omit when Hub has no deliberate value
   // and Woo has none; re-emit existing Woo value when Hub omits.
   const w3dEnabled = resolveW3dEnabledMetaValue({
@@ -782,8 +784,9 @@ export function buildSurgicalWooPayload(
     meta_data.push({ key: "_ccpatio_faqs_json", value: faqsJson });
   }
 
-  // PR #20: surgically sanitize existing `_wapf_fieldgroup` (keep finish swatches,
+  // PR #20/#21: surgically sanitize existing `_wapf_fieldgroup` (keep finish swatches,
   // strip coastal copy, prune duplicate WAPF add-ons, inject Headrest Fabric).
+  // PR #21: pass plain JS object — never JSON.stringify — so Woo stores PHP array.
   const existingWapf = (parent.existingMeta ?? []).find(
     (m) => m.key === "_wapf_fieldgroup",
   );
@@ -803,9 +806,19 @@ export function buildSurgicalWooPayload(
         injectHeadrestFabric: injectHeadrest,
       });
       if (sanitized.changed || hubManagesAddons) {
+        const wapfValue = sanitized.group;
+        if (
+          typeof wapfValue !== "object" ||
+          wapfValue === null ||
+          Array.isArray(wapfValue)
+        ) {
+          throw new Error(
+            "_wapf_fieldgroup outbound meta value must be a plain object",
+          );
+        }
         meta_data.push({
           key: "_wapf_fieldgroup",
-          value: JSON.stringify(sanitized.group),
+          value: wapfValue,
         });
       }
     }

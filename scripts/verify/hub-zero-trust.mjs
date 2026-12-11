@@ -263,7 +263,7 @@ async function phpSection() {
   lines.push(`baked ${baked.version} build=${baked.build} bytes=${baked.bytes} v186=${baked.v186} v187=${baked.v187}`);
   // v1.8.7 (PR #13.1) = the v1.8.6 zero-trust contract + the $25 price_floor_edit_guard.
   // PR #19 restores strict monotonic v1.8.x (rejects the non-monotonic 1.0.3 exception from PR #18).
-  const versionCarriesZeroTrust = /^1\.8\.[6-9]$/.test(baked.version);
+  const versionCarriesZeroTrust = /^1\.8\.(?:[6-9]|1[0-9]+)$/.test(baked.version);
   if (!versionCarriesZeroTrust || baked.v186 !== true) return { status: "FAIL", detail: "baked plugin does not carry the v1.8.6 zero-trust contract", lines };
   if (baked.version !== "1.8.6" && baked.v187 !== true) return { status: "FAIL", detail: `baked plugin v${baked.version} is missing the v1.8.7 price_floor_edit_guard`, lines };
   writeFileSync(join(dir, HARNESS), readFileSync(join(ROOT, "scripts", "ops", HARNESS)));
