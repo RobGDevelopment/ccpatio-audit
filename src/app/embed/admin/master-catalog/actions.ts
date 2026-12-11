@@ -238,6 +238,7 @@ import {
   normalizeAssignedAddonEntries,
   normalizePricingMode,
   resolveListingStorefrontAddons,
+  serializeAddonsForWooFeed,
   topAddonMigrationSeedRows,
   type AssignedAddonEntry,
   type StorefrontAddonView,
@@ -3148,7 +3149,11 @@ async function buildHubParentForFamilyPush(input: {
   const resolvedAddons = resolveListingStorefrontAddons(seedAssigned, addonViews, {
     globalSku: seed.globalSku,
   });
-  const storefrontAddonsJson = JSON.stringify(resolvedAddons);
+  // PR #22: serializeAddonsForWooFeed strips ADDON-HEADREST-FABRIC (WAPF-only)
+  // and stamps allowQuantity/maxQty for structural flat checkboxes.
+  const storefrontAddonsJson = JSON.stringify(
+    serializeAddonsForWooFeed(resolvedAddons),
+  );
 
   const hasHighResMedia = variationRows.some(
     (l) => Boolean(l.imageUrl) || Boolean(l.model3dGlbUrl),
