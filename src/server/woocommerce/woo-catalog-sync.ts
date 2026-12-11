@@ -347,8 +347,12 @@ export type HubParentInput = {
   globalAttributeIds?: Record<string, number>;
   /** Existing Woo variation IDs keyed by SKU (upper-case or raw) to split update vs create. */
   existingVariationIdsBySku?: Record<string, number>;
-  /** Meta keys already on the Woo product that we must never overwrite. */
-  existingMeta?: Array<{ key: string; value: unknown }>;
+  /**
+   * Meta already on the Woo product. Include `id` for in-place PUT overwrite of
+   * owned keys such as `_wapf_fieldgroup` (PR #22). Protected keys are omitted
+   * from the outbound payload.
+   */
+  existingMeta?: Array<{ id?: number; key: string; value: unknown }>;
   existingImages?: Array<{ id?: number; src?: string }>;
   /**
    * Optional explicit WooCommerce category assignments.
@@ -357,6 +361,33 @@ export type HubParentInput = {
    */
   categories?: Array<{ id?: number; name?: string }> | null;
 };
+
+/**
+ * PR #22 — strip ADDON-HEADREST-FABRIC from outbound `_ccpatio_addons_json`.
+ * Headrest Fabric must render as WAPF image swatches only (never a bottom checkbox).
+ */
+export function filterHeadrestFabricFromAddonsJson(raw: string): string {
+  const trimmed = typeof raw === "string" ? raw.trim() : "";
+  if (!trimmed || trimmed === "[]") return trimmed || "[]";
+  try {
+    const parsed = JSON.parse(trimmed) as unknown;
+    if (!Array.isArray(parsed)) return trimmed;
+    const filtered = parsed.filter((row) => {
+      if (!row || typeof row !== "object") return true;
+      const sku = String(
+        (row as { addonSku?: unknown; sku?: unknown }).addonSku ??
+          (row as { sku?: unknown }).sku ??
+          "",
+      )
+        .trim()
+        .toUpperCase();
+      return sku !== "ADDON-HEADREST-FABRIC";
+    });
+    return JSON.stringify(filtered);
+  } catch {
+    return trimmed;
+  }
+}
 
 /** Non-empty string only — empty/null must be omitted so PUT never wipes staged WP 3D URLs. */
 export function nonEmptyUrl(value: string | null | undefined): string | null {
@@ -747,10 +778,14 @@ export function buildSurgicalWooPayload(
   // A string (including "" / "[]") is Hub-owned: empty assigned_addons stamps a
   // CLEAR ("[]") and never re-injects the canonical ADD-PRO-COV matrix. Only
   // null/undefined (Hub has no opinion) omits the key.
+  // PR #22: always strip ADDON-HEADREST-FABRIC — it renders as WAPF swatches, never a bottom checkbox.
   if (typeof parent.storefrontAddonsJson === "string") {
+    const addonsJsonOutbound = filterHeadrestFabricFromAddonsJson(
+      parent.storefrontAddonsJson.trim() || "[]",
+    );
     meta_data.push({
       key: "_ccpatio_addons_json",
-      value: parent.storefrontAddonsJson.trim() || "[]",
+      value: addonsJsonOutbound,
     });
     // Phase A2: Hub JSON is exclusive SSOT — stamp so WP suppresses legacy ACF/APF checkboxes.
     meta_data.push({ key: "_ccpatio_addons_exclusive", value: "1" });
@@ -784,9 +819,10 @@ export function buildSurgicalWooPayload(
     meta_data.push({ key: "_ccpatio_faqs_json", value: faqsJson });
   }
 
-  // PR #20/#21: surgically sanitize existing `_wapf_fieldgroup` (keep finish swatches,
+  // PR #20/#21/#22: surgically sanitize existing `_wapf_fieldgroup` (keep finish swatches,
   // strip coastal copy, prune duplicate WAPF add-ons, inject Headrest Fabric).
   // PR #21: pass plain JS object — never JSON.stringify — so Woo stores PHP array.
+  // PR #22: include existing meta_data.id so wc/v3 overwrites in place (not append).
   const existingWapf = (parent.existingMeta ?? []).find(
     (m) => m.key === "_wapf_fieldgroup",
   );
@@ -816,7 +852,14 @@ export function buildSurgicalWooPayload(
             "_wapf_fieldgroup outbound meta value must be a plain object",
           );
         }
+        const existingMetaId =
+          typeof existingWapf.id === "number" &&
+          Number.isFinite(existingWapf.id) &&
+          existingWapf.id > 0
+            ? existingWapf.id
+            : null;
         meta_data.push({
+          ...(existingMetaId != null ? { id: existingMetaId } : {}),
           key: "_wapf_fieldgroup",
           value: wapfValue,
         });
@@ -1580,6 +1623,73 @@ export function assertNoWooVariationBatchErrors(batchData: unknown): void {
   }
 }
 
+/**
+ * PR #22 — after PUT, confirm `_wapf_fieldgroup` persisted the sanitized object
+ * (pruned legacy addon checkboxes + optional Headrest Fabric fields).
+ */
+export function assertWapfFieldgroupPutPersisted(input: {
+  productId: number;
+  outboundMeta: Array<{ id?: number; key?: string; value?: unknown }>;
+  responseMeta?: Array<{ id?: number; key?: string; value?: unknown }> | null;
+}): void {
+  const outbound = input.outboundMeta.find((m) => m.key === "_wapf_fieldgroup");
+  if (!outbound) return;
+  const outboundGroup = normalizeWapfGroupPayload(outbound.value);
+  if (!outboundGroup) {
+    throw new WooCommerceApiError(
+      `Woo #${input.productId}: outbound _wapf_fieldgroup was not a valid fieldgroup object`,
+      500,
+    );
+  }
+  const responseEntry = (input.responseMeta ?? []).find(
+    (m) => m.key === "_wapf_fieldgroup",
+  );
+  if (!responseEntry) {
+    throw new WooCommerceApiError(
+      `Woo #${input.productId}: PUT response missing _wapf_fieldgroup after sanitize`,
+      500,
+    );
+  }
+  const responseGroup = normalizeWapfGroupPayload(responseEntry.value);
+  if (!responseGroup) {
+    throw new WooCommerceApiError(
+      `Woo #${input.productId}: PUT response _wapf_fieldgroup did not parse as object`,
+      500,
+    );
+  }
+  const outFields = outboundGroup.fields ?? [];
+  const resFields = responseGroup.fields ?? [];
+  const outIds = new Set(
+    outFields.map((f) => String(f.id ?? "")).filter(Boolean),
+  );
+  const resIds = new Set(
+    resFields.map((f) => String(f.id ?? "")).filter(Boolean),
+  );
+  for (const id of outIds) {
+    if (!resIds.has(id)) {
+      throw new WooCommerceApiError(
+        `Woo #${input.productId}: PUT response _wapf_fieldgroup missing sanitized field id ${id}`,
+        500,
+      );
+    }
+  }
+  // Legacy duplicate addon checkboxes must stay pruned on the response.
+  const legacyLabels = resFields.filter((f) => {
+    const label = String(f.label ?? "").trim();
+    return /^(add-?ons?|fly\s+table(\s+quantity)?|ironwood(\s+quantity)?|arms(\s+quantity)?|casters(\s+quantity)?|dekton\s+sidearm(\s+quantity)?)$/i.test(
+      label,
+    );
+  });
+  if (legacyLabels.length > 0) {
+    throw new WooCommerceApiError(
+      `Woo #${input.productId}: PUT response still has legacy WAPF addon fields: ${legacyLabels
+        .map((f) => f.label)
+        .join(", ")}`,
+      500,
+    );
+  }
+}
+
 /** Per-invocation memo so bulk sync never re-fetches /settings/products N times. */
 let storeUnitsMemo: Promise<WooStoreUnits> | null = null;
 
@@ -2112,18 +2222,31 @@ export async function pushParentToWoo(
     parent.globalAttributeIds = await fetchWooGlobalAttributeIds();
   }
   if (!isCreate && !options?.dryRun && resolveWooConnection().configured) {
-    if (!parent.existingImages) {
-      try {
-        const existingProd = await wooV3Fetch<{
-          id?: number;
-          images?: Array<{ id?: number; src?: string }>;
-        }>(`/products/${productId}?_fields=id,images`);
-        if (Array.isArray(existingProd.data?.images)) {
-          parent.existingImages = existingProd.data.images;
-        }
-      } catch {
-        // soft
+    // PR #22: ALWAYS fetch live meta_data (with ids) so `_wapf_fieldgroup` sanitizer
+    // runs on every pushParentToWoo / pushSkuToWoo path against the live Woo object.
+    try {
+      const existingProd = await wooV3Fetch<{
+        id?: number;
+        images?: Array<{ id?: number; src?: string }>;
+        meta_data?: Array<{ id?: number; key?: string; value?: unknown }>;
+      }>(`/products/${productId}?_fields=id,images,meta_data`);
+      if (!parent.existingImages && Array.isArray(existingProd.data?.images)) {
+        parent.existingImages = existingProd.data.images;
       }
+      if (Array.isArray(existingProd.data?.meta_data)) {
+        parent.existingMeta = existingProd.data.meta_data
+          .filter(
+            (m): m is { id?: number; key: string; value: unknown } =>
+              typeof m?.key === "string" && m.key.length > 0,
+          )
+          .map((m) => ({
+            ...(typeof m.id === "number" ? { id: m.id } : {}),
+            key: m.key,
+            value: m.value,
+          }));
+      }
+    } catch {
+      // soft — images/meta hydrate failure; WAPF sanitize skipped if meta absent
     }
     if (parent.productType !== "simple" && !parent.existingVariationIdsBySku) {
       const varMap: Record<string, number> = {};
@@ -2282,7 +2405,19 @@ export async function pushParentToWoo(
       }
     }
     // Single PUT parent + single variations/batch per parent (no 3N serial timeout).
-    await wooV3Fetch(`/products/${productId}`, { method: "PUT", body: built.product });
+    const putRes = await wooV3Fetch<{
+      id?: number;
+      meta_data?: Array<{ id?: number; key?: string; value?: unknown }>;
+    }>(`/products/${productId}`, { method: "PUT", body: built.product });
+    assertWapfFieldgroupPutPersisted({
+      productId,
+      outboundMeta: (built.product.meta_data ?? []) as Array<{
+        id?: number;
+        key?: string;
+        value?: unknown;
+      }>,
+      responseMeta: putRes.data?.meta_data,
+    });
     if (
       built.variationBatch.create.length > 0 ||
       built.variationBatch.update.length > 0
