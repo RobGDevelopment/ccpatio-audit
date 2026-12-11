@@ -12,8 +12,14 @@ import {
   saveMiaParentReviewAction,
   setMiaParentApprovalAction,
   setVariantLaunchPhaseAction,
+  saveStorefrontCopyFieldsAction,
+  toggleParentAssignedAddonAction,
 } from "@/app/embed/admin/master-catalog/ecommerce/actions";
 import { dryRunWooPushForSku } from "@/app/embed/admin/master-catalog/actions";
+import CustomerStorefrontPreview, {
+  type StorefrontPreviewAddon,
+  type StorefrontPreviewSwatch,
+} from "./CustomerStorefrontPreview";
 
 export type ComparisonVariantRow = {
   globalSku: string;
@@ -51,6 +57,13 @@ type Props = {
   /** When true, show Sync Approved CTA that calls parent-provided sync handler. */
   onSyncApproved?: () => Promise<void> | void;
   syncBusy?: boolean;
+  /** PR #20 visual buy-box preview inputs. */
+  previewAddons?: StorefrontPreviewAddon[];
+  previewSwatches?: StorefrontPreviewSwatch[];
+  glbUrl?: string | null;
+  disclaimerHtml?: string | null;
+  installPdfUrl?: string | null;
+  faqs?: Array<{ question: string; answer: string }> | null;
 };
 
 function Pill({ ok, label }: { ok: boolean; label: string }) {
@@ -105,12 +118,26 @@ export default function ComparisonApprovalPanel({
   onChanged,
   onSyncApproved,
   syncBusy,
+  previewAddons,
+  previewSwatches,
+  glbUrl,
+  disclaimerHtml,
+  installPdfUrl,
+  faqs,
 }: Props) {
   const [notes, setNotes] = useState(miaNotes ?? "");
   const [status, setStatus] = useState(miaStatus ?? "pending");
   const [busy, setBusy] = useState(false);
   const [gate, setGate] = useState<ParentWooPublishGateResult | null>(null);
   const [previewBusy, setPreviewBusy] = useState(false);
+  const [localAddons, setLocalAddons] = useState<StorefrontPreviewAddon[]>(
+    () => previewAddons ?? [],
+  );
+  const [disclaimer, setDisclaimer] = useState(disclaimerHtml ?? "");
+  const [pdfUrl, setPdfUrl] = useState(installPdfUrl ?? "");
+  const [faqText, setFaqText] = useState(() =>
+    JSON.stringify(faqs ?? [], null, 2),
+  );
 
   const glbBadge = hub.glbLinked
     ? "3D GLB Linked"
@@ -233,6 +260,117 @@ export default function ComparisonApprovalPanel({
       </div>
 
       <div className="space-y-4 p-4">
+        <CustomerStorefrontPreview
+          title={hub.title || parentSku}
+          retailPrice={hub.retailPrice}
+          netDimsLabel={hub.netDims}
+          heroUrl={hub.heroUrl}
+          galleryUrls={hub.galleryUrls}
+          glbUrl={glbUrl}
+          variants={variants}
+          swatches={previewSwatches ?? []}
+          addons={localAddons}
+          disclaimerHtml={disclaimer || null}
+          installPdfUrl={pdfUrl || null}
+          faqs={faqs ?? []}
+          onToggleVariantPhase={(row, next) => void toggleVariant(row, next)}
+          onToggleAddon={(sku, enabled) => {
+            setLocalAddons((prev) =>
+              prev.map((a) =>
+                a.addonSku === sku ? { ...a, enabled } : a,
+              ),
+            );
+            void toggleParentAssignedAddonAction({
+              parentSku,
+              childSkus,
+              addonSku: sku,
+              enabled,
+              embedToken,
+            }).then((res) => {
+              if (!res.ok) onToast?.(res.error, false);
+              else {
+                onToast?.(
+                  enabled ? `${sku} enabled` : `${sku} disabled`,
+                  true,
+                );
+                onChanged?.();
+              }
+            });
+          }}
+        />
+
+        <div
+          data-testid="hub-storefront-copy-controls"
+          className="space-y-2 rounded-lg border border-slate-200 bg-slate-50 p-3"
+        >
+          <div className="text-[11px] font-bold uppercase tracking-wide text-slate-700">
+            Zero-WP Storefront Copy Controls
+          </div>
+          <p className="text-[10px] text-slate-500">
+            Leave blank to preserve live Woo content (anti-bulldozer). Populate
+            to push Hub SSOT on next approved sync.
+          </p>
+          <label className="block text-[11px] font-semibold text-slate-700">
+            Product Disclaimer Banner
+            <textarea
+              data-testid="hub-disclaimer-html"
+              value={disclaimer}
+              onChange={(e) => setDisclaimer(e.target.value)}
+              rows={2}
+              className="mt-1 w-full rounded border border-slate-300 px-2 py-1 text-[12px]"
+              placeholder="e.g. Bravada Swing contractor anchor disclaimer…"
+            />
+          </label>
+          <label className="block text-[11px] font-semibold text-slate-700">
+            Installation / Spec PDF URL
+            <input
+              data-testid="hub-install-pdf-url"
+              value={pdfUrl}
+              onChange={(e) => setPdfUrl(e.target.value)}
+              className="mt-1 w-full rounded border border-slate-300 px-2 py-1 text-[12px]"
+              placeholder="https://…/install-spec.pdf"
+            />
+          </label>
+          <label className="block text-[11px] font-semibold text-slate-700">
+            Product FAQs JSON
+            <textarea
+              data-testid="hub-faqs-json"
+              value={faqText}
+              onChange={(e) => setFaqText(e.target.value)}
+              rows={3}
+              className="mt-1 w-full rounded border border-slate-300 px-2 py-1 font-mono text-[11px]"
+              placeholder='[{"question":"…","answer":"…"}]'
+            />
+          </label>
+          <button
+            type="button"
+            disabled={busy}
+            data-testid="hub-save-storefront-copy"
+            onClick={() => {
+              setBusy(true);
+              void saveStorefrontCopyFieldsAction({
+                parentSku,
+                childSkus,
+                disclaimerHtml: disclaimer,
+                installPdfUrl: pdfUrl,
+                faqsJson: faqText,
+                embedToken,
+              })
+                .then((res) => {
+                  if (!res.ok) onToast?.(res.error, false);
+                  else {
+                    onToast?.("Storefront copy saved (Hub SSOT)", true);
+                    onChanged?.();
+                  }
+                })
+                .finally(() => setBusy(false));
+            }}
+            className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-900 hover:bg-slate-50 disabled:opacity-50"
+          >
+            Save Hub Copy Fields
+          </button>
+        </div>
+
         <div>
           <div className="mb-1 grid grid-cols-3 gap-2 text-[10px] font-bold uppercase tracking-wide text-slate-500">
             <span>Field</span>

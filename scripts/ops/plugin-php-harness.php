@@ -227,7 +227,7 @@ if ( $do_lint ) {
 /* ------------------------------------------------------------------ */
 
 $static_strings = array(
-	'version header 1.8.8'                      => 'Version: 1.8.8',
+	'version header 1.8.9'                      => 'Version: 1.8.9',
 	'build stamp zero-trust-sync-cart-pf25'     => 'zero-trust-sync-cart-pf25',
 	'price_floor_edit_guard defined'            => 'function ccpatio_hub_is_below_price_floor',
 	'price floor reads edit-context price'      => "get_price( 'edit' )",
@@ -246,7 +246,7 @@ $static_strings = array(
 	'write_commerce_mode_meta defined'          => 'function ccpatio_hub_write_commerce_mode_meta',
 	'allow_commerce_downgrade'                  => 'allow_commerce_downgrade',
 	'data-arm-count attribute'                  => 'data-arm-count',
-	'build meta tag 1.8.8-zero-trust'           => 'content="1.8.8-zero-trust"',
+	'build meta tag 1.8.9-zero-trust'           => 'content="1.8.9-zero-trust"',
 );
 foreach ( $static_strings as $label => $needle ) {
 	$report->check( 'static: ' . $label, harness_has( $source, $needle ), $needle );

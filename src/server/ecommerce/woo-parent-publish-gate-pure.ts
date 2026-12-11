@@ -19,6 +19,11 @@ export type PublishGateListingRow = {
   globalSku: string;
   archivedAt?: Date | string | null;
   launchPhase?: string | null;
+  /**
+   * Soft-inactive twin (e.g. #30749 FIN-BRV-DYB-84X84-RND). When explicitly
+   * false, excluded from active phase_1 publishing and drafted on Woo.
+   */
+  isActive?: boolean | null;
   miaApprovalStatus?: string | null;
   /** Fallback when `mia_approval_status` column not yet hydrated. */
   miaPhase1ApprovedAttr?: boolean | null;
@@ -70,11 +75,12 @@ export function normalizeMiaApprovalStatus(
 }
 
 export function isActivePhase1Listing(
-  row: Pick<PublishGateListingRow, "archivedAt" | "launchPhase">,
+  row: Pick<PublishGateListingRow, "archivedAt" | "launchPhase" | "isActive">,
 ): boolean {
   if (row.archivedAt != null && String(row.archivedAt).trim() !== "") {
     return false;
   }
+  if (row.isActive === false) return false;
   return String(row.launchPhase ?? "").trim().toLowerCase() === "phase_1";
 }
 
@@ -151,9 +157,11 @@ export function evaluateParentWooPublishGate(
     (r) => r.archivedAt == null || String(r.archivedAt).trim() === "",
   );
   const phase1Rows = active.filter(isActivePhase1Listing);
+  // Later + explicitly inactive twins must be drafted on Woo when present.
   const strippedLaterSkus = active
-    .filter((r) => !isActivePhase1Listing(r))
-    .map((r) => r.globalSku);
+    .filter((r) => !isActivePhase1Listing(r) || r.isActive === false)
+    .map((r) => r.globalSku)
+    .filter((sku, i, arr) => arr.indexOf(sku) === i);
 
   const blockReasons: string[] = [];
   const checklist: PublishGateChecklistItem[] = [];

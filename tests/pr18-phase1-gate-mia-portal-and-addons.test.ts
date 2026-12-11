@@ -280,10 +280,10 @@ describe("PR #18 — add-on copy, Fly Table $500, chaise Ironwood contingency", 
   });
 });
 
-describe("PR #18 — coastal strip + plugin v1.8.8 + cantilever umbrella", () => {
-  it("removes coastal aluminum copy and ships plugin 1.8.8", () => {
-    expect(HUB_SHIPPING_PLUGIN_VERSION).toBe("1.8.8");
-    expect(HUB_SHIPPING_PLUGIN_PACKAGE_LABEL).toBe("1.8.8");
+describe("PR #18 — coastal strip + plugin v1.8.9 + cantilever umbrella", () => {
+  it("removes coastal aluminum copy and ships plugin 1.8.9", () => {
+    expect(HUB_SHIPPING_PLUGIN_VERSION).toBe("1.8.9");
+    expect(HUB_SHIPPING_PLUGIN_PACKAGE_LABEL).toBe("1.8.9");
     expect(COASTAL_ALUMINUM_FRAME_NOTE).toBe("");
     expect(coastalFrameNoteMetaValue("bravada sofa")).toBe("0");
     expect(coastalFrameNoteTextMeta("bravada sofa")).toBe("");
