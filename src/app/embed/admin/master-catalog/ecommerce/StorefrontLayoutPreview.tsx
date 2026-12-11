@@ -209,9 +209,11 @@ function ProductVisuals(props: {
         {show3d && glbUrl ? (
           <iframe
             title={`${product.title} 3D`}
-            src={`https://modelviewer.dev/examples/loading/index.html#src=${encodeURIComponent(glbUrl)}`}
+            src={`/viewer/3d/${encodeURIComponent(product.sku)}?embed=1`}
             className="h-full w-full border-0"
             data-testid="layout-preview-model-viewer"
+            data-model3d-glb-url={glbUrl}
+            data-viewer-sku={product.sku}
           />
         ) : hasHero ? (
           // eslint-disable-next-line @next/next/no-img-element
