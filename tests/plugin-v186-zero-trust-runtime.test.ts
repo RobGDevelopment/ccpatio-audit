@@ -83,6 +83,7 @@ describe("plugin v1.8.6 — metadata + helper", () => {
     expect(baked).toContain(`CC Patio Build: ${HUB_SHIPPING_PLUGIN_BUILD}`);
     expect(baked).toContain('meta name="x-ccpatio-hub-build" content="1.8.9-zero-trust"');
     expect(CCPATIO_HUB_SHIPPING_README).toContain("Stable tag: 1.8.9");
+    expect(CCPATIO_HUB_SHIPPING_README).toMatch(/v1\.8\.9 \(mia-visual-hub-single-addon-ssot\)/);
     expect(CCPATIO_HUB_SHIPPING_README).toMatch(/v1\.8\.8 \(zero-trust/);
     expect(CCPATIO_HUB_SHIPPING_README).toMatch(/v1\.8\.6 \(zero-trust/);
   });
