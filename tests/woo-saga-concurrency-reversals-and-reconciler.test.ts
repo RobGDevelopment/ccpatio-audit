@@ -1222,10 +1222,18 @@ describe("Look-Ahead 3.3: QBO deposit leg decoupled BEFORE Katana", () => {
   });
 
   it("Step-1 authoritative GET: a now-cancelled order is skipped with ZERO Katana calls; 404 is non-retriable", async () => {
+    // Unpaid cancel (no capture proof) must still skip. Paid refund/cancel races
+    // are covered by the PR #17A fast-refund test below.
     const cancelled = sagaDeps({
       authoritative: {
         kind: "fresh",
-        order: { ...wooOrder(), status: "cancelled" },
+        order: {
+          ...wooOrder(),
+          status: "cancelled",
+          transaction_id: "",
+          date_paid: null,
+          date_paid_gmt: null,
+        },
       },
     });
     expect(
