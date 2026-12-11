@@ -9,13 +9,13 @@ const PHP_PATH = `${PLUGIN_SLUG}/${PLUGIN_SLUG}.php`;
 const README_PATH = `${PLUGIN_SLUG}/README.txt`;
 
 /** Identifiable storefront plugin version — bump whenever checkout rate policy or Track A storefront contracts change. */
-/** WordPress plugin Version header — PR #21 bumps monotonic v1.8.10 (server-HTML Ironwood disabled + cart strip; WAPF object PUT + Headrest Cushion fallback). */
-export const HUB_SHIPPING_PLUGIN_VERSION = "1.8.10";
-/** PR #21 PREV 1.8.9 → NEXT 1.8.10 */
+/** WordPress plugin Version header — PR #30 bumps monotonic v1.8.11 (conditional Throw Pillow fabric picker). */
+export const HUB_SHIPPING_PLUGIN_VERSION = "1.8.11";
+/** PR #30 PREV 1.8.10 → NEXT 1.8.11 */
 /** Alias kept for operator notes / Downloads zip labeling. */
 export const HUB_SHIPPING_PLUGIN_PACKAGE_LABEL = HUB_SHIPPING_PLUGIN_VERSION;
 /** Build stamp baked into PHP header so staging can prove the new ZIP is installed. */
-export const HUB_SHIPPING_PLUGIN_BUILD = "zero-trust-sync-cart-pf25";
+export const HUB_SHIPPING_PLUGIN_BUILD = "zero-trust-sync-cart-pillow-pr30";
 
 /** CRC-32 (ISO 3309 / PNG / ZIP). */
 export function crc32(buf: Buffer): number {
@@ -146,13 +146,13 @@ export const CCPATIO_HUB_SHIPPING_PHP = `<?php
 /**
  * Plugin Name: CC Patio Hub Shipping
  * Description: Hub freight quotes (POST /api/shipping/quote) + WooCommerce → CC Patio Hub Sync (1-Click Pull) + local 1-Click Auto-Configure Store + APF canonical SKU guard + native Storefront Add-Ons cart pricing.
- * Version: 1.8.10
+ * Version: 1.8.11
  * Author: CC Patio
  * Requires at least: 5.8
  * Requires PHP: 7.4
  * WC requires at least: 6.0
  * Text Domain: ccpatio-hub-shipping
- * CC Patio Build: zero-trust-sync-cart-pf25
+ * CC Patio Build: zero-trust-sync-cart-pillow-pr30
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -160,8 +160,8 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 define( 'CCPATIO_HUB_SHIPPING_FILE', __FILE__ );
-define( 'CCPATIO_HUB_SHIPPING_VERSION', '1.8.10' );
-define( 'CCPATIO_HUB_SHIPPING_BUILD', 'zero-trust-sync-cart-pf25' );
+define( 'CCPATIO_HUB_SHIPPING_VERSION', '1.8.11' );
+define( 'CCPATIO_HUB_SHIPPING_BUILD', 'zero-trust-sync-cart-pillow-pr30' );
 
 /**
  * v1.8.6 (P0-4): declare WooCommerce HPOS + Cart/Checkout Blocks compatibility.
@@ -255,7 +255,7 @@ function ccpatio_hub_try_filter_closed( $fn ) {
 
 function ccpatio_hub_zero_trust_build_meta() {
         try {
-                echo '<meta name="x-ccpatio-hub-build" content="1.8.10-zero-trust" />' . "\n";
+                echo '<meta name="x-ccpatio-hub-build" content="1.8.11-zero-trust" />' . "\n";
                 if ( ! function_exists( 'is_product' ) || ! is_product() ) {
                         return;
                 }
@@ -1015,7 +1015,7 @@ function ccpatio_hub_sync_render_page() {
                 if (btn) {
                         btn.addEventListener('click', function () {
                                 btn.disabled = true;
-                                log.textContent = 'Pulling feed from Hub (paginated v1.8.10)…\\n';
+                                log.textContent = 'Pulling feed from Hub (paginated v1.8.11)…\\n';
                                 var phase = 'finishes';
                                 var offset = 0;
                                 var limit = 6;
@@ -3604,6 +3604,12 @@ function ccpatio_hub_stamp_finish_skus( $item, $cart_item_key, $values, $order )
                         $item->add_meta_data( '_ccpatio_selected_addons_v2', wp_json_encode( $canonical_v2 ), true );
                 }
         }
+        if ( ! empty( $values['_ccpatio_pillow_fabric_label'] ) ) {
+                $item->add_meta_data( 'Throw Pillow Fabric', (string) $values['_ccpatio_pillow_fabric_label'], true );
+                $item->add_meta_data( '_ccpatio_pillow_fabric_mode', (string) ( isset( $values['_ccpatio_pillow_fabric_mode'] ) ? $values['_ccpatio_pillow_fabric_mode'] : '' ), true );
+                $item->add_meta_data( '_ccpatio_pillow_fabric_sku', (string) ( isset( $values['_ccpatio_pillow_fabric_sku'] ) ? $values['_ccpatio_pillow_fabric_sku'] : '' ), true );
+                $item->add_meta_data( '_ccpatio_pillow_fabric_label', (string) $values['_ccpatio_pillow_fabric_label'], true );
+        }
         unset( $cart_item_key, $order );
 }
 
@@ -3635,6 +3641,7 @@ add_filter( 'woocommerce_get_item_data', function( $a=null, $b=null ){ return cc
 add_filter( 'woocommerce_add_to_cart_validation', function( $a=null, $b=null, $c=null ){ return ccpatio_hub_try_filter( 'ccpatio_hub_validate_conditional_dekton', $a, $b, $c ); }, 25, 3 );
 add_filter( 'woocommerce_add_to_cart_validation', function( $a=null, $b=null, $c=null ){ return ccpatio_hub_try_filter( 'ccpatio_hub_validate_interactive_fabric', $a, $b, $c ); }, 26, 3 );
 add_filter( 'woocommerce_add_to_cart_validation', function( $a=null, $b=null, $c=null ){ return ccpatio_hub_try_filter( 'ccpatio_hub_validate_addon_choice', $a, $b, $c ); }, 27, 3 );
+add_filter( 'woocommerce_add_to_cart_validation', function( $a=null, $b=null, $c=null ){ return ccpatio_hub_try_filter( 'ccpatio_hub_validate_pillow_fabric', $a, $b, $c ); }, 28, 3 );
 
 /**
  * v1.7.3 (#5): Check whether the Dynamic Selected-Size Subheader is enabled
@@ -4369,6 +4376,73 @@ function ccpatio_hub_addon_is_single_qty( $sku, $row = array() ) {
         );
 }
 
+/**
+ * PR #30: Throw Pillow fabric config lives as a sentinel row inside _ccpatio_addons_json
+ * (no addonSku) so v1.8.10 skips it. v1.8.11 reads it for the conditional fabric card.
+ */
+function ccpatio_hub_is_throw_pillow_addon_sku( $sku ) {
+        $sku = strtoupper( sanitize_text_field( (string) $sku ) );
+        if ( '' === $sku ) {
+                return false;
+        }
+        if ( in_array( $sku, array( 'FIN-SQB-MIS-17X17', 'FIN-SQB-MIS-23X23', 'FIN-LMB-MIS-12X22', 'FIN-LMB-MIS-12X24', 'FIN-CAB-MIS-17X17', 'FIN-CAB-MIS-12X22', 'FIN-CAB-MIS-12X24', 'FIN-BOL-MIS' ), true ) ) {
+                return true;
+        }
+        return (bool) preg_match( '/^FIN-(SQB|LMB|CAB|BOL)-/i', $sku );
+}
+
+function ccpatio_hub_read_pillow_fabric_config( $product_id ) {
+        $raw = get_post_meta( (int) $product_id, '_ccpatio_addons_json', true );
+        if ( ! is_string( $raw ) || '' === trim( $raw ) ) {
+                return null;
+        }
+        $decoded = json_decode( $raw, true );
+        if ( ! is_array( $decoded ) ) {
+                return null;
+        }
+        foreach ( $decoded as $row ) {
+                if ( ! is_array( $row ) || empty( $row['pillow_fabric_config'] ) || ! is_array( $row['pillow_fabric_config'] ) ) {
+                        continue;
+                }
+                $cfg = $row['pillow_fabric_config'];
+                $fabrics = array();
+                if ( ! empty( $cfg['fabrics'] ) && is_array( $cfg['fabrics'] ) ) {
+                        foreach ( $cfg['fabrics'] as $f ) {
+                                if ( ! is_array( $f ) ) {
+                                        continue;
+                                }
+                                $fsku = strtoupper( sanitize_text_field( (string) ( isset( $f['sku'] ) ? $f['sku'] : '' ) ) );
+                                $label = sanitize_text_field( (string) ( isset( $f['label'] ) ? $f['label'] : '' ) );
+                                $tier = sanitize_text_field( (string) ( isset( $f['tier'] ) ? $f['tier'] : 'Sunbrella' ) );
+                                $url = esc_url_raw( (string) ( isset( $f['swatch_url'] ) ? $f['swatch_url'] : '' ) );
+                                if ( '' === $fsku || '' === $label || '' === $url ) {
+                                        continue;
+                                }
+                                if ( 'Ultraleather' !== $tier ) {
+                                        $tier = 'Sunbrella';
+                                }
+                                $fabrics[] = array(
+                                        'sku'        => $fsku,
+                                        'label'      => $label,
+                                        'tier'       => $tier,
+                                        'swatch_url' => $url,
+                                );
+                        }
+                }
+                if ( empty( $fabrics ) ) {
+                        return null;
+                }
+                return array(
+                        'version'            => isset( $cfg['version'] ) ? (int) $cfg['version'] : 1,
+                        'enabled'            => true,
+                        'fabrics'            => $fabrics,
+                        'sunbrella_count'    => count( array_filter( $fabrics, function( $x ) { return 'Sunbrella' === $x['tier']; } ) ),
+                        'ultraleather_count' => count( array_filter( $fabrics, function( $x ) { return 'Ultraleather' === $x['tier']; } ) ),
+                );
+        }
+        return null;
+}
+
 function ccpatio_hub_read_product_addons( $product_id ) {
         $raw = get_post_meta( (int) $product_id, '_ccpatio_addons_json', true );
         if ( ! is_string( $raw ) || '' === trim( $raw ) ) {
@@ -4458,6 +4532,14 @@ function ccpatio_hub_render_storefront_addons() {
         if ( empty( $addons ) ) {
                 return;
         }
+        $pillow_fabric_cfg = ccpatio_hub_read_pillow_fabric_config( $product->get_id() );
+        $has_throw_pillow_addon = false;
+        foreach ( $addons as $sku => $_a ) {
+                if ( ccpatio_hub_is_throw_pillow_addon_sku( $sku ) ) {
+                        $has_throw_pillow_addon = true;
+                        break;
+                }
+        }
         $base_price = method_exists( $product, 'get_price' ) ? (float) $product->get_price() : 0;
         $product_sku = method_exists( $product, 'get_sku' ) ? (string) $product->get_sku() : '';
         $arm_count = (int) ccpatio_hub_arm_count_for_addon( $product_sku );
@@ -4483,7 +4565,9 @@ function ccpatio_hub_render_storefront_addons() {
                 $iron_hint_display = $is_ironwood ? 'inline' : 'none';
                 echo '<div class="ccpatio-addon-row' . ( $is_ironwood ? ' ccpatio-addon-ironwood-row' : '' ) . '" style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px;font-size:12px;' . $iron_row_style . '">';
                 echo '<label style="display:flex;align-items:center;gap:6px;cursor:pointer;flex:1;" class="ccpatio-addon-label' . ( $is_ironwood ? ' ccpatio-addon-ironwood' : '' ) . '">';
-                echo '<input type="checkbox" class="ccpatio-addon-cb" name="ccpatio_addons[' . esc_attr( $sku ) . ']" value="1" data-price="' . esc_attr( (string) $display_unit ) . '" data-sku="' . esc_attr( $sku ) . '" data-pricing-mode="' . esc_attr( $is_per_arm ? 'per_arm' : 'flat' ) . '" data-single-qty="' . ( $single_qty ? '1' : '0' ) . '" data-requires-dekton="' . ( $needs_dekton ? '1' : '0' ) . '"' . $iron_depends . $iron_disabled_attr . ' />';
+                $is_throw_pillow = ccpatio_hub_is_throw_pillow_addon_sku( $sku );
+                $throw_attr = $is_throw_pillow ? ' data-throw-pillow="1"' : '';
+                echo '<input type="checkbox" class="ccpatio-addon-cb" name="ccpatio_addons[' . esc_attr( $sku ) . ']" value="1" data-price="' . esc_attr( (string) $display_unit ) . '" data-sku="' . esc_attr( $sku ) . '" data-pricing-mode="' . esc_attr( $is_per_arm ? 'per_arm' : 'flat' ) . '" data-single-qty="' . ( $single_qty ? '1' : '0' ) . '" data-requires-dekton="' . ( $needs_dekton ? '1' : '0' ) . '"' . $throw_attr . $iron_depends . $iron_disabled_attr . ' />';
                 echo '<span><strong>' . esc_html( $a['label'] ) . '</strong> (+$' . esc_html( $price_fmt ) . esc_html( $suffix ) . ')' . ( $needs_dekton ? ' <em style="color:#a16207;">' . esc_html__( 'Dekton finish required', 'ccpatio-hub-shipping' ) . '</em>' : '' ) . ( $is_ironwood ? ' <em class="ccpatio-ironwood-hint" style="color:#71717a;display:' . $iron_hint_display . ';">' . esc_html__( 'Select Arms above to add Ironwood accents', 'ccpatio-hub-shipping' ) . '</em>' : '' ) . '</span>';
                 echo '</label>';
                 if ( $is_per_arm ) {
@@ -4526,11 +4610,52 @@ function ccpatio_hub_render_storefront_addons() {
                         echo '</select></label></div>';
                 }
         }
+        // PR #30: conditional Throw Pillow Fabric card (hidden until any throw pillow is checked).
+        if ( $has_throw_pillow_addon && is_array( $pillow_fabric_cfg ) && ! empty( $pillow_fabric_cfg['fabrics'] ) ) {
+                $sun = array_values( array_filter( $pillow_fabric_cfg['fabrics'], function( $f ) { return 'Sunbrella' === $f['tier']; } ) );
+                $ult = array_values( array_filter( $pillow_fabric_cfg['fabrics'], function( $f ) { return 'Ultraleather' === $f['tier']; } ) );
+                echo '<div class="ccpatio-pillow-fabric" id="ccpatio-pillow-fabric" hidden style="margin:12px 0 4px;padding:14px;border:1px solid #e4e4e7;border-radius:10px;background:#fff;max-height:0;opacity:0;overflow:hidden;transition:max-height .28s ease,opacity .22s ease,margin .22s ease,padding .22s ease;">';
+                echo '<p style="margin:0 0 10px;font-weight:700;font-size:13px;letter-spacing:.01em;">' . esc_html__( 'Throw Pillow Fabric', 'ccpatio-hub-shipping' ) . '</p>';
+                echo '<div class="ccpatio-pillow-fabric-modes" role="group" aria-label="' . esc_attr__( 'Throw Pillow Fabric mode', 'ccpatio-hub-shipping' ) . '" style="display:flex;flex-wrap:wrap;gap:8px;margin:0 0 12px;">';
+                echo '<button type="button" class="ccpatio-pillow-mode-btn is-active" data-mode="match" style="min-height:44px;padding:8px 14px;border-radius:999px;border:1px solid #18181b;background:#18181b;color:#fff;font-size:12px;font-weight:600;cursor:pointer;">' . esc_html__( 'Match Cushion Fabric (Included)', 'ccpatio-hub-shipping' ) . '</button>';
+                echo '<button type="button" class="ccpatio-pillow-mode-btn" data-mode="accent" style="min-height:44px;padding:8px 14px;border-radius:999px;border:1px solid #d4d4d8;background:#fafafa;color:#18181b;font-size:12px;font-weight:600;cursor:pointer;">' . esc_html__( 'Choose Accent Fabric', 'ccpatio-hub-shipping' ) . '</button>';
+                echo '</div>';
+                echo '<input type="hidden" name="ccpatio_pillow_fabric_mode" class="ccpatio-pillow-fabric-mode" value="match" />';
+                echo '<input type="hidden" name="ccpatio_pillow_fabric_sku" class="ccpatio-pillow-fabric-sku" value="" />';
+                echo '<input type="hidden" name="ccpatio_pillow_fabric_label" class="ccpatio-pillow-fabric-label" value="" />';
+                echo '<input type="hidden" name="ccpatio_pillow_fabric_tier" class="ccpatio-pillow-fabric-tier" value="" />';
+                echo '<p class="ccpatio-pillow-fabric-selected" style="margin:0 0 10px;font-size:12px;color:#3f3f46;">' . esc_html__( 'Selected: Match Cushion Fabric (Included)', 'ccpatio-hub-shipping' ) . '</p>';
+                echo '<div class="ccpatio-pillow-fabric-grids" hidden>';
+                if ( ! empty( $sun ) ) {
+                        echo '<p style="margin:0 0 8px;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;color:#71717a;">' . esc_html( sprintf( __( 'Premium Sunbrella (%d)', 'ccpatio-hub-shipping' ), count( $sun ) ) ) . '</p>';
+                        echo '<div class="ccpatio-pillow-swatch-grid" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(52px,1fr));gap:8px;margin:0 0 14px;">';
+                        foreach ( $sun as $f ) {
+                                echo '<button type="button" class="ccpatio-pillow-swatch" data-sku="' . esc_attr( $f['sku'] ) . '" data-label="' . esc_attr( $f['label'] ) . '" data-tier="Sunbrella" aria-label="' . esc_attr( $f['label'] ) . '" title="' . esc_attr( $f['label'] ) . '" style="min-width:44px;min-height:44px;padding:0;border:2px solid transparent;border-radius:8px;overflow:hidden;cursor:pointer;background:#f4f4f5;">';
+                                echo '<img src="' . esc_url( $f['swatch_url'] ) . '" alt="' . esc_attr( $f['label'] ) . '" width="52" height="52" loading="lazy" decoding="async" style="display:block;width:100%;height:52px;object-fit:cover;" />';
+                                echo '</button>';
+                        }
+                        echo '</div>';
+                }
+                if ( ! empty( $ult ) ) {
+                        echo '<p style="margin:0 0 8px;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;color:#71717a;">' . esc_html( sprintf( __( 'Premium Ultraleather (%d)', 'ccpatio-hub-shipping' ), count( $ult ) ) ) . '</p>';
+                        echo '<div class="ccpatio-pillow-swatch-grid" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(52px,1fr));gap:8px;margin:0;">';
+                        foreach ( $ult as $f ) {
+                                echo '<button type="button" class="ccpatio-pillow-swatch" data-sku="' . esc_attr( $f['sku'] ) . '" data-label="' . esc_attr( $f['label'] ) . '" data-tier="Ultraleather" aria-label="' . esc_attr( $f['label'] ) . '" title="' . esc_attr( $f['label'] ) . '" style="min-width:44px;min-height:44px;padding:0;border:2px solid transparent;border-radius:8px;overflow:hidden;cursor:pointer;background:#f4f4f5;">';
+                                echo '<img src="' . esc_url( $f['swatch_url'] ) . '" alt="' . esc_attr( $f['label'] ) . '" width="52" height="52" loading="lazy" decoding="async" style="display:block;width:100%;height:52px;object-fit:cover;" />';
+                                echo '</button>';
+                        }
+                        echo '</div>';
+                }
+                echo '</div>';
+                echo '<p class="ccpatio-pillow-fabric-error" hidden style="margin:8px 0 0;font-size:12px;color:#b91c1c;"></p>';
+                echo '</div>';
+        }
         echo '<p class="ccpatio-addons-subtotal" data-base="' . esc_attr( (string) $base_price ) . '" style="margin:8px 0 0;font-size:12px;font-weight:600;"></p>';
         echo '</div>';
         // Keep JS braces inside one single-quoted PHP string (brace-balance test strips quotes).
         // v1.8.0 (F10): also syncs WAPF Options total / Grand total = variation/base + WAPF options + Hub add-ons.
         // v1.8.1 (F10-RACE): a MutationObserver on .wapf-product-totals reapplies the Hub delta after WAPF re-renders.
+        // v1.8.11 (PR #30): Throw Pillow fabric drawer expand/collapse + accent swatch → 3D pillows dispatch.
         echo '<script>(function(){var wrap=document.currentScript&&document.currentScript.previousElementSibling;if(!wrap)return;var form=(wrap.closest&&wrap.closest("form"))||document;'
                 . 'function num(t){var n=parseFloat(String(t||"").replace(/,/g,"").replace(/[^0-9.]/g,""));return isNaN(n)?0:n;}'
                 . 'function money(n){return "$"+(Math.round(n*100)/100).toFixed(2);}'
@@ -4539,10 +4664,15 @@ function ccpatio_hub_render_storefront_addons() {
                 . 'function readRaw(el){if(!el)return 0;var t=(el.textContent||"").trim();if(el.getAttribute("data-ccpatio-written")===t)return parseFloat(el.getAttribute("data-ccpatio-raw")||"0")||0;var v=num(t);el.setAttribute("data-ccpatio-raw",String(v));return v;}'
                 . 'function writeVal(el,v){if(!el)return;var t=money(v);el.textContent=t;el.setAttribute("data-ccpatio-written",t);}'
                 . 'function variationBase(){var vp=form.querySelector(".woocommerce-variation-price ins .amount")||form.querySelector(".woocommerce-variation-price .amount");return vp?num(vp.textContent):0;}'
-                . 'function syncIronwoodRequiresArms(){var armsCb=wrap.querySelector(".ccpatio-addon-cb[data-sku=\\"FIN-ESY-MIS-ARMS\\"]");var ironSkus=["ADDON-IRONWOOD-UPGRADE","FIN-ESY-MIS-ADDIRONWOOD"];ironSkus.forEach(function(sku){var cb=wrap.querySelector(".ccpatio-addon-cb[data-sku=\\""+sku+"\\"]");if(!cb)return;var row=cb.closest(".ccpatio-addon-ironwood-row")||cb.closest(".ccpatio-addon-ironwood")||cb.parentElement;var hint=(row&&row.querySelector?row.querySelector(".ccpatio-ironwood-hint"):null)||(cb.parentElement&&cb.parentElement.querySelector?cb.parentElement.querySelector(".ccpatio-ironwood-hint"):null);if(armsCb&&!armsCb.checked){cb.checked=false;cb.disabled=true;cb.setAttribute("aria-disabled","true");if(row){row.style.opacity="0.45";}if(hint){hint.style.display="inline";}}else{cb.disabled=false;cb.removeAttribute("aria-disabled");if(row){row.style.opacity="1";}if(hint){hint.style.display="none";}}});}function hubAdd(){syncIronwoodRequiresArms();var add=0;var arms=Math.max(0,parseInt(wrap.getAttribute("data-arm-count")||"0",10)||0);wrap.querySelectorAll(".ccpatio-addon-cb").forEach(function(cb){var sku=cb.getAttribute("data-sku");var needs=cb.getAttribute("data-requires-dekton")==="1";if(needs){var sel=wrap.querySelector(".ccpatio-addon-dekton-sel[data-sku=\\""+sku+"\\"]");if(sel){sel.disabled=!cb.checked;sel.required=!!cb.checked;if(!cb.checked)sel.value="";}}var chWrap=wrap.querySelector(".ccpatio-addon-choice[data-addon-sku=\\""+sku+"\\"]");var chSel=wrap.querySelector(".ccpatio-addon-choice-sel[data-sku=\\""+sku+"\\"]");if(chWrap&&chSel){chWrap.style.display=cb.checked?"block":"none";chSel.disabled=!cb.checked;chSel.required=!!cb.checked;if(!cb.checked)chSel.value="";}if(!cb.checked)return;var mode=cb.getAttribute("data-pricing-mode")||"flat";var single=cb.getAttribute("data-single-qty")==="1"||sku==="FIN-ESY-MIS-ARMS"||sku==="FIN-ESY-CHS"||sku==="ADDON-IRONWOOD-UPGRADE";var qEl=wrap.querySelector(".ccpatio-addon-qty[data-sku=\\""+sku+"\\"]");var q=mode==="per_arm"?arms:(single?1:Math.max(1,Math.min(6,parseInt(qEl&&qEl.value||"1",10)||1)));add+=(parseFloat(cb.getAttribute("data-price")||"0")||0)*q;});return add;}'
+                . 'function syncIronwoodRequiresArms(){var armsCb=wrap.querySelector(".ccpatio-addon-cb[data-sku=\\"FIN-ESY-MIS-ARMS\\"]");var ironSkus=["ADDON-IRONWOOD-UPGRADE","FIN-ESY-MIS-ADDIRONWOOD"];ironSkus.forEach(function(sku){var cb=wrap.querySelector(".ccpatio-addon-cb[data-sku=\\""+sku+"\\"]");if(!cb)return;var row=cb.closest(".ccpatio-addon-ironwood-row")||cb.closest(".ccpatio-addon-ironwood")||cb.parentElement;var hint=(row&&row.querySelector?row.querySelector(".ccpatio-ironwood-hint"):null)||(cb.parentElement&&cb.parentElement.querySelector?cb.parentElement.querySelector(".ccpatio-ironwood-hint"):null);if(armsCb&&!armsCb.checked){cb.checked=false;cb.disabled=true;cb.setAttribute("aria-disabled","true");if(row){row.style.opacity="0.45";}if(hint){hint.style.display="inline";}}else{cb.disabled=false;cb.removeAttribute("aria-disabled");if(row){row.style.opacity="1";}if(hint){hint.style.display="none";}}});}'
+                . 'function pillowAnyChecked(){var n=0;wrap.querySelectorAll(".ccpatio-addon-cb[data-throw-pillow=\\"1\\"]").forEach(function(cb){if(cb.checked)n++;});return n>0;}'
+                . 'function dispatchPillow3d(payload){try{var detail=payload||{};document.dispatchEvent(new CustomEvent("ccpatio:pillow-fabric",{detail:detail}));if(window.jQuery){window.jQuery(document.body).trigger("ccpatio_pillow_fabric",detail);}var target=document.querySelector("[data-w3d-target=\\"pillows\\"],.w3d-target-pillows,canvas");if(target&&detail&&detail.swatchUrl){target.dispatchEvent(new CustomEvent("w3d-material-update",{bubbles:true,detail:{target:"pillows",url:detail.swatchUrl,sku:detail.sku||"",label:detail.label||"",mode:detail.mode||"match"}}));}}catch(e){}}'
+                . 'function syncPillowFabric(){var card=wrap.querySelector(".ccpatio-pillow-fabric");if(!card)return;var open=pillowAnyChecked();var modeInp=wrap.querySelector(".ccpatio-pillow-fabric-mode");var skuInp=wrap.querySelector(".ccpatio-pillow-fabric-sku");var labInp=wrap.querySelector(".ccpatio-pillow-fabric-label");var tierInp=wrap.querySelector(".ccpatio-pillow-fabric-tier");var grids=wrap.querySelector(".ccpatio-pillow-fabric-grids");var selLbl=wrap.querySelector(".ccpatio-pillow-fabric-selected");var err=wrap.querySelector(".ccpatio-pillow-fabric-error");if(!open){card.hidden=true;card.style.maxHeight="0";card.style.opacity="0";card.style.margin="0";card.style.padding="0 14px";if(modeInp)modeInp.value="match";if(skuInp)skuInp.value="";if(labInp)labInp.value="";if(tierInp)tierInp.value="";if(err){err.hidden=true;err.textContent="";}wrap.querySelectorAll(".ccpatio-pillow-swatch").forEach(function(b){b.style.borderColor="transparent";});dispatchPillow3d({mode:"match",cleared:true});return;}card.hidden=false;card.style.margin="12px 0 4px";card.style.padding="14px";card.style.maxHeight="1200px";card.style.opacity="1";var mode=(modeInp&&modeInp.value)||"match";if(grids)grids.hidden=mode!=="accent";wrap.querySelectorAll(".ccpatio-pillow-mode-btn").forEach(function(btn){var on=btn.getAttribute("data-mode")===mode;btn.classList.toggle("is-active",on);btn.style.background=on?"#18181b":"#fafafa";btn.style.color=on?"#fff":"#18181b";btn.style.borderColor=on?"#18181b":"#d4d4d8";});if(mode==="match"){if(skuInp)skuInp.value="";if(labInp)labInp.value="";if(tierInp)tierInp.value="";if(selLbl)selLbl.textContent="Selected: Match Cushion Fabric (Included)";if(err){err.hidden=true;err.textContent="";}wrap.querySelectorAll(".ccpatio-pillow-swatch").forEach(function(b){b.style.borderColor="transparent";});dispatchPillow3d({mode:"match"}); } else { var sku=skuInp&&skuInp.value; var lab=labInp&&labInp.value; var tier=tierInp&&tierInp.value; if(selLbl){selLbl.textContent=sku?("Selected: "+(tier||"")+" — "+(lab||sku)):("Selected: Choose an accent fabric");} if(!sku&&err){err.hidden=false;err.textContent="Please select a throw pillow fabric.";} else if(err){err.hidden=true;err.textContent="";} var active=wrap.querySelector(".ccpatio-pillow-swatch[data-sku=\\""+(sku||"")+"\\"]"); wrap.querySelectorAll(".ccpatio-pillow-swatch").forEach(function(b){b.style.borderColor=(active&&b===active)?"#18181b":"transparent";}); if(active){dispatchPillow3d({mode:"accent",sku:sku,label:lab,tier:tier,swatchUrl:(active.querySelector("img")||{}).src||""});} } }'
+                . 'function hubAdd(){syncIronwoodRequiresArms();syncPillowFabric();var add=0;var arms=Math.max(0,parseInt(wrap.getAttribute("data-arm-count")||"0",10)||0);wrap.querySelectorAll(".ccpatio-addon-cb").forEach(function(cb){var sku=cb.getAttribute("data-sku");var needs=cb.getAttribute("data-requires-dekton")==="1";if(needs){var sel=wrap.querySelector(".ccpatio-addon-dekton-sel[data-sku=\\""+sku+"\\"]");if(sel){sel.disabled=!cb.checked;sel.required=!!cb.checked;if(!cb.checked)sel.value="";}}var chWrap=wrap.querySelector(".ccpatio-addon-choice[data-addon-sku=\\""+sku+"\\"]");var chSel=wrap.querySelector(".ccpatio-addon-choice-sel[data-sku=\\""+sku+"\\"]");if(chWrap&&chSel){chWrap.style.display=cb.checked?"block":"none";chSel.disabled=!cb.checked;chSel.required=!!cb.checked;if(!cb.checked)chSel.value="";}if(!cb.checked)return;var mode=cb.getAttribute("data-pricing-mode")||"flat";var single=cb.getAttribute("data-single-qty")==="1"||sku==="FIN-ESY-MIS-ARMS"||sku==="FIN-ESY-CHS"||sku==="ADDON-IRONWOOD-UPGRADE";var qEl=wrap.querySelector(".ccpatio-addon-qty[data-sku=\\""+sku+"\\"]");var q=mode==="per_arm"?arms:(single?1:Math.max(1,Math.min(6,parseInt(qEl&&qEl.value||"1",10)||1)));add+=(parseFloat(cb.getAttribute("data-price")||"0")||0)*q;});return add;}'
                 . 'function upd(){var sub=wrap.querySelector(".ccpatio-addons-subtotal");var base=sub?(parseFloat(sub.getAttribute("data-base")||"0")||0):0;var add=hubAdd();if(sub){sub.textContent=add>0?("Selected Add-Ons: +$"+add.toFixed(2)+(base>0?(" · Est. Subtotal: $"+(base+add).toFixed(2)):"")):"";}'
                 . 'var optEl=valueEl(".wapf-options-total",/^options total/i);var grandEl=valueEl(".wapf-grand-total",/^grand total/i);if(!optEl&&!grandEl)return;var prodEl=valueEl(".wapf-product-total",/^product total/i);var vb=variationBase();var b=prodEl?num(prodEl.textContent):(vb>0?vb:base);var wopt=readRaw(optEl);if(optEl)writeVal(optEl,wopt+add);if(grandEl)writeVal(grandEl,b+wopt+add);}'
-                . 'function later(){setTimeout(upd,120);setTimeout(upd,400);}wrap.addEventListener("change",upd);if(form!==wrap){form.addEventListener("change",later);form.addEventListener("input",later);}if(window.jQuery){window.jQuery(document.body).on("found_variation reset_data","form.variations_form",later);}upd();later();'
+                . 'function later(){setTimeout(upd,120);setTimeout(upd,400);}wrap.addEventListener("change",upd);wrap.addEventListener("click",function(ev){var t=ev.target;if(!t)return;var modeBtn=t.closest&&t.closest(".ccpatio-pillow-mode-btn");if(modeBtn){ev.preventDefault();var modeInp=wrap.querySelector(".ccpatio-pillow-fabric-mode");if(modeInp)modeInp.value=modeBtn.getAttribute("data-mode")||"match";upd();return;}var sw=t.closest&&t.closest(".ccpatio-pillow-swatch");if(sw){ev.preventDefault();var modeInp2=wrap.querySelector(".ccpatio-pillow-fabric-mode");var skuInp=wrap.querySelector(".ccpatio-pillow-fabric-sku");var labInp=wrap.querySelector(".ccpatio-pillow-fabric-label");var tierInp=wrap.querySelector(".ccpatio-pillow-fabric-tier");if(modeInp2)modeInp2.value="accent";if(skuInp)skuInp.value=sw.getAttribute("data-sku")||"";if(labInp)labInp.value=sw.getAttribute("data-label")||"";if(tierInp)tierInp.value=sw.getAttribute("data-tier")||"";upd();}});'
+                . 'if(form!==wrap){form.addEventListener("change",later);form.addEventListener("input",later);form.addEventListener("submit",function(ev){var card=wrap.querySelector(".ccpatio-pillow-fabric");if(!card||card.hidden)return;if(!pillowAnyChecked())return;var modeInp=wrap.querySelector(".ccpatio-pillow-fabric-mode");var skuInp=wrap.querySelector(".ccpatio-pillow-fabric-sku");var mode=(modeInp&&modeInp.value)||"match";if(mode==="accent"&&!(skuInp&&skuInp.value)){ev.preventDefault();var err=wrap.querySelector(".ccpatio-pillow-fabric-error");if(err){err.hidden=false;err.textContent="Please select a throw pillow fabric.";}card.scrollIntoView({behavior:"smooth",block:"center"});}});}if(window.jQuery){window.jQuery(document.body).on("found_variation reset_data","form.variations_form",later);}upd();later();'
                 . 'var mo=null,busy=false,queued=false;function observe(){if(!mo)return;document.querySelectorAll(".wapf-product-totals").forEach(function(t){mo.observe(t,{childList:true,subtree:true,characterData:true});});}'
                 . 'function reapply(){queued=false;if(busy)return;busy=true;if(mo)mo.disconnect();try{upd();}finally{busy=false;observe();}}'
                 . 'if(window.MutationObserver){mo=new MutationObserver(function(){if(busy||queued)return;queued=true;setTimeout(reapply,0);});observe();setTimeout(function(){if(!busy){mo.disconnect();observe();}},800);}})();</script>';
@@ -4922,6 +5052,141 @@ function ccpatio_hub_validate_addon_choice( $passed, $product_id, $quantity = 1 
         return $passed;
 }
 
+/**
+ * PR #30: when any Throw Pillow checkbox is checked and mode=accent, require pillow_fabric_sku.
+ */
+function ccpatio_hub_validate_pillow_fabric( $passed, $product_id, $quantity = 1 ) {
+        unset( $quantity );
+        if ( ! $passed ) {
+                return $passed;
+        }
+        if ( empty( $_POST['ccpatio_addons'] ) || ! is_array( $_POST['ccpatio_addons'] ) ) {
+                return $passed;
+        }
+        $cfg = ccpatio_hub_read_pillow_fabric_config( (int) $product_id );
+        if ( ! is_array( $cfg ) || empty( $cfg['fabrics'] ) ) {
+                return $passed;
+        }
+        $any_pillow = false;
+        foreach ( $_POST['ccpatio_addons'] as $raw_sku => $checked ) {
+                if ( empty( $checked ) ) {
+                        continue;
+                }
+                $sku = strtoupper( sanitize_text_field( wp_unslash( (string) $raw_sku ) ) );
+                if ( ccpatio_hub_is_throw_pillow_addon_sku( $sku ) ) {
+                        $any_pillow = true;
+                        break;
+                }
+        }
+        if ( ! $any_pillow ) {
+                return $passed;
+        }
+        $mode = isset( $_POST['ccpatio_pillow_fabric_mode'] )
+                ? sanitize_text_field( wp_unslash( (string) $_POST['ccpatio_pillow_fabric_mode'] ) )
+                : 'match';
+        if ( 'accent' !== $mode ) {
+                return $passed;
+        }
+        $sku = isset( $_POST['ccpatio_pillow_fabric_sku'] )
+                ? strtoupper( sanitize_text_field( wp_unslash( (string) $_POST['ccpatio_pillow_fabric_sku'] ) ) )
+                : '';
+        $allowed = array();
+        foreach ( $cfg['fabrics'] as $f ) {
+                if ( ! empty( $f['sku'] ) ) {
+                        $allowed[ $f['sku'] ] = true;
+                }
+        }
+        if ( '' === $sku || empty( $allowed[ $sku ] ) ) {
+                if ( function_exists( 'wc_add_notice' ) ) {
+                        wc_add_notice( __( 'Please select a throw pillow fabric.', 'ccpatio-hub-shipping' ), 'error' );
+                }
+                return false;
+        }
+        return $passed;
+}
+
+function ccpatio_hub_resolve_posted_pillow_fabric( $product_id ) {
+        $cfg = ccpatio_hub_read_pillow_fabric_config( (int) $product_id );
+        if ( ! is_array( $cfg ) || empty( $cfg['fabrics'] ) ) {
+                return null;
+        }
+        if ( empty( $_POST['ccpatio_addons'] ) || ! is_array( $_POST['ccpatio_addons'] ) ) {
+                return null;
+        }
+        $any_pillow = false;
+        foreach ( $_POST['ccpatio_addons'] as $raw_sku => $checked ) {
+                if ( empty( $checked ) ) {
+                        continue;
+                }
+                if ( ccpatio_hub_is_throw_pillow_addon_sku( sanitize_text_field( wp_unslash( (string) $raw_sku ) ) ) ) {
+                        $any_pillow = true;
+                        break;
+                }
+        }
+        if ( ! $any_pillow ) {
+                return null;
+        }
+        $mode = isset( $_POST['ccpatio_pillow_fabric_mode'] )
+                ? sanitize_text_field( wp_unslash( (string) $_POST['ccpatio_pillow_fabric_mode'] ) )
+                : 'match';
+        if ( 'accent' !== $mode ) {
+                $mode = 'match';
+        }
+        $cushion = '';
+        foreach ( array( 'ccpatio_cushion_fabric_label', 'wapf_cushion_label', 'ccpatio_fabric_label' ) as $k ) {
+                if ( ! empty( $_POST[ $k ] ) ) {
+                        $cushion = sanitize_text_field( wp_unslash( (string) $_POST[ $k ] ) );
+                        if ( '' !== $cushion ) {
+                                break;
+                        }
+                }
+        }
+        // Best-effort: first checked WAPF fabric-looking field label from POST.
+        if ( '' === $cushion && ! empty( $_POST['wapf'] ) && is_array( $_POST['wapf'] ) ) {
+                foreach ( $_POST['wapf'] as $val ) {
+                        $s = sanitize_text_field( wp_unslash( is_array( $val ) ? (string) reset( $val ) : (string) $val ) );
+                        if ( '' !== $s && ! preg_match( '/^(black|bone|gray|grey|beige|bronze|white)$/i', $s ) ) {
+                                $cushion = $s;
+                                break;
+                        }
+                }
+        }
+        if ( 'match' === $mode ) {
+                $label = '' !== $cushion
+                        ? sprintf( 'Match Cushion Fabric (%s)', $cushion )
+                        : 'Match Cushion Fabric';
+                return array(
+                        'mode'  => 'match',
+                        'sku'   => '',
+                        'label' => $label,
+                        'tier'  => '',
+                );
+        }
+        $sku = isset( $_POST['ccpatio_pillow_fabric_sku'] )
+                ? strtoupper( sanitize_text_field( wp_unslash( (string) $_POST['ccpatio_pillow_fabric_sku'] ) ) )
+                : '';
+        $label = isset( $_POST['ccpatio_pillow_fabric_label'] )
+                ? sanitize_text_field( wp_unslash( (string) $_POST['ccpatio_pillow_fabric_label'] ) )
+                : '';
+        $tier = isset( $_POST['ccpatio_pillow_fabric_tier'] )
+                ? sanitize_text_field( wp_unslash( (string) $_POST['ccpatio_pillow_fabric_tier'] ) )
+                : '';
+        foreach ( $cfg['fabrics'] as $f ) {
+                if ( isset( $f['sku'] ) && $f['sku'] === $sku ) {
+                        $label = $f['label'];
+                        $tier = $f['tier'];
+                        break;
+                }
+        }
+        $display = ( '' !== $tier && '' !== $label ) ? ( $tier . ' — ' . $label ) : $label;
+        return array(
+                'mode'  => 'accent',
+                'sku'   => $sku,
+                'label' => $display,
+                'tier'  => $tier,
+        );
+}
+
 function ccpatio_hub_add_cart_item_addons( $cart_item_data, $product_id, $variation_id ) {
         if ( empty( $_POST['ccpatio_addons'] ) || ! is_array( $_POST['ccpatio_addons'] ) ) {
                 return $cart_item_data;
@@ -5029,6 +5294,13 @@ function ccpatio_hub_add_cart_item_addons( $cart_item_data, $product_id, $variat
                 // Include choice in hash so Gray vs Tan stay separate cart lines.
                 $cart_item_data['_ccpatio_addons_key']      = md5( wp_json_encode( $selected ) );
         }
+        $pillow = ccpatio_hub_resolve_posted_pillow_fabric( (int) $product_id );
+        if ( is_array( $pillow ) ) {
+                $cart_item_data['_ccpatio_pillow_fabric_mode']  = $pillow['mode'];
+                $cart_item_data['_ccpatio_pillow_fabric_sku']   = $pillow['sku'];
+                $cart_item_data['_ccpatio_pillow_fabric_label'] = $pillow['label'];
+                $cart_item_data['_ccpatio_pillow_fabric_key']   = md5( wp_json_encode( $pillow ) );
+        }
         return $cart_item_data;
 }
 
@@ -5119,31 +5391,36 @@ function ccpatio_hub_apply_addons_cart_pricing( $cart ) {
 }
 
 function ccpatio_hub_display_cart_item_addons( $item_data, $cart_item ) {
-        if ( empty( $cart_item['_ccpatio_addons_selected'] ) || ! is_array( $cart_item['_ccpatio_addons_selected'] ) ) {
-                return $item_data;
+        if ( ! empty( $cart_item['_ccpatio_addons_selected'] ) && is_array( $cart_item['_ccpatio_addons_selected'] ) ) {
+                foreach ( $cart_item['_ccpatio_addons_selected'] as $a ) {
+                        if ( ! is_array( $a ) || empty( $a['label'] ) ) {
+                                continue;
+                        }
+                        $mode = isset( $a['pricingMode'] ) ? (string) $a['pricingMode'] : 'flat';
+                        $aq  = isset( $a['qty'] ) ? (int) $a['qty'] : 1;
+                        $addon_sku = isset( $a['addonSku'] ) ? (string) $a['addonSku'] : '';
+                        if ( 'per_arm' === $mode ) {
+                                $aq = max( 0, $aq );
+                        } elseif ( ccpatio_hub_addon_is_single_qty( $addon_sku, $a ) ) {
+                                $aq = 1;
+                        } else {
+                                $aq = max( 1, min( 6, $aq ) );
+                        }
+                        $up  = isset( $a['unitPriceDelta'] ) ? (float) $a['unitPriceDelta'] : 0;
+                        $tot = number_format( $up * $aq, 2 );
+                        $choice = isset( $a['choice'] ) ? trim( (string) $a['choice'] ) : '';
+                        $name = '' !== $choice ? ( (string) $a['label'] . ' — ' . $choice ) : (string) $a['label'];
+                        $suffix = 'per_arm' === $mode ? sprintf( ' × %d arm(s) (+$%s)', $aq, $tot ) : sprintf( ' × %d (+$%s)', $aq, $tot );
+                        $item_data[] = array(
+                                'key'     => (string) $a['label'],
+                                'display' => $name . $suffix,
+                        );
+                }
         }
-        foreach ( $cart_item['_ccpatio_addons_selected'] as $a ) {
-                if ( ! is_array( $a ) || empty( $a['label'] ) ) {
-                        continue;
-                }
-                $mode = isset( $a['pricingMode'] ) ? (string) $a['pricingMode'] : 'flat';
-                $aq  = isset( $a['qty'] ) ? (int) $a['qty'] : 1;
-                $addon_sku = isset( $a['addonSku'] ) ? (string) $a['addonSku'] : '';
-                if ( 'per_arm' === $mode ) {
-                        $aq = max( 0, $aq );
-                } elseif ( ccpatio_hub_addon_is_single_qty( $addon_sku, $a ) ) {
-                        $aq = 1;
-                } else {
-                        $aq = max( 1, min( 6, $aq ) );
-                }
-                $up  = isset( $a['unitPriceDelta'] ) ? (float) $a['unitPriceDelta'] : 0;
-                $tot = number_format( $up * $aq, 2 );
-                $choice = isset( $a['choice'] ) ? trim( (string) $a['choice'] ) : '';
-                $name = '' !== $choice ? ( (string) $a['label'] . ' — ' . $choice ) : (string) $a['label'];
-                $suffix = 'per_arm' === $mode ? sprintf( ' × %d arm(s) (+$%s)', $aq, $tot ) : sprintf( ' × %d (+$%s)', $aq, $tot );
+        if ( ! empty( $cart_item['_ccpatio_pillow_fabric_label'] ) ) {
                 $item_data[] = array(
-                        'key'     => (string) $a['label'],
-                        'display' => $name . $suffix,
+                        'key'     => __( 'Throw Pillow Fabric', 'ccpatio-hub-shipping' ),
+                        'display' => (string) $cart_item['_ccpatio_pillow_fabric_label'],
                 );
         }
         return $item_data;
@@ -6748,7 +7025,7 @@ Contributors: ccpatio
 Requires at least: 5.8
 Tested up to: 6.7
 Requires PHP: 7.4
-Stable tag: 1.8.10
+Stable tag: 1.8.11
 License: Proprietary
 
 Bridges WooCommerce checkout shipping to Hub Middleware (https://hub.ccpatio.com/api/shipping/quote),
@@ -6756,6 +7033,8 @@ provides WooCommerce → CC Patio Hub Sync (1-Click Pull & Sync), local 1-Click 
 native Optional Add-Ons dynamic cart pricing, Track A buyer-option contracts (singleton axis prune,
 exclusive upfront add-ons, conditional Dekton, interactive fabric color), and APF → canonical Katana
 SKU order-meta guard (_ccpatio_cushion_sku / _ccpatio_frame_sku / _ccpatio_tabletop_sku / _ccpatio_addons_selected_json).
+
+v1.8.11 (zero-trust-sync-cart-pillow-pr30): Hub-managed conditional Throw Pillow Fabric card (Match Cushion / Accent swatch grids from pillow_fabric_config sentinel in _ccpatio_addons_json); cart/checkout/order meta + ATC validation; backward-compatible with v1.8.10 when enriched JSON is pushed before the ZIP upload.
 
 v1.8.10 (ironwood-server-html-disabled): initial server-HTML disabled="disabled" + aria-disabled on Ironwood when Arms unchecked; woocommerce_add_cart_item_data strips ADDON-IRONWOOD-UPGRADE without FIN-ESY-MIS-ARMS; pairs with Hub WAPF object PUT + Headrest Fabric Cushion fallback (zero +3% surcharge).
 
@@ -6775,11 +7054,11 @@ v1.8.2 (TJM fabric guard + E-Commerce fabric lock): FIN-TJM-*/3P-* never render 
 
 v1.8.1 (flea fly-through remediation): Hub draftPostIds twins are drafted and their SKUs released as DRAFT-DUP-<id>-<sku> BEFORE bind so the canonical post claims its SKU (WOOSAH-TWIN); overwrite_legacy_media only replaces the gallery with a non-empty Hub gallery and otherwise keeps the existing gallery minus the hero; required swatch validation ignores hidden inputs; showroom_inquiry PDPs never show "out of stock"; WAPF Options / Grand total re-sync after WAPF re-renders.
 
-Build: zero-trust-sync-cart-pf25 (v1.8.10) — $25 'edit'-context purchasable floor + fail-closed commerce guard + multi-pass cart pricing + HPOS/Blocks FeaturesUtil + ≤16s quote timeout + Pull commerce-mode ringfence.
+Build: zero-trust-sync-cart-pillow-pr30 (v1.8.11) — conditional Throw Pillow fabric picker + $25 'edit'-context purchasable floor + fail-closed commerce guard + multi-pass cart pricing + HPOS/Blocks FeaturesUtil + ≤16s quote timeout + Pull commerce-mode ringfence.
 
 == Setup ==
-1. Upload and activate this plugin (v1.8.10 / build zero-trust-sync-cart-pf25) on your WooCommerce store.
-2. Confirm Plugins list shows Version 1.8.10 (and CC Patio Build: zero-trust-sync-cart-pf25 in the plugin header). Confirm view-source meta name="x-ccpatio-hub-build" content="1.8.10-zero-trust".
+1. Upload and activate this plugin (v1.8.11 / build zero-trust-sync-cart-pillow-pr30) on your WooCommerce store.
+2. Confirm Plugins list shows Version 1.8.11 (and CC Patio Build: zero-trust-sync-cart-pillow-pr30 in the plugin header). Confirm view-source meta name="x-ccpatio-hub-build" content="1.8.11-zero-trust".
 3. Activation auto-sets lbs/in/calc_taxes and attaches CC Patio Hub Freight to the US zone when possible.
 4. Authenticated Hub downloads pre-bake Hub URL + shared secret (still editable under WP Admin → WooCommerce → CC Patio Hub Sync AND the shipping method instance settings).
 5. Click "1-Click Auto-Configure Store Settings, Webhooks, Shipping Zone & TaxJar Flags".
@@ -7463,10 +7742,11 @@ export function hubShippingPhpHasV187PriceFloorEditGuard(
     php.includes(
       `define( 'CCPATIO_HUB_SHIPPING_VERSION', '${HUB_SHIPPING_PLUGIN_VERSION}' )`,
     ) &&
-    php.includes("CC Patio Build: zero-trust-sync-cart-pf25") &&
+    php.includes(`CC Patio Build: ${HUB_SHIPPING_PLUGIN_BUILD}`) &&
     php.includes(
       `meta name="x-ccpatio-hub-build" content="${HUB_SHIPPING_PLUGIN_VERSION}-zero-trust"`,
     ) &&
+
     php.includes("price_floor_edit_guard") &&
     gate.includes("ccpatio_hub_is_below_price_floor( $product )") &&
     floor.includes("get_price( 'edit' )") &&
@@ -7494,9 +7774,10 @@ export function hubShippingPhpHasV189SingleAddonSsot(
   const copy = phpTopLevelFunction(php, "ccpatio_hub_render_storefront_copy_blocks");
   return (
     hubShippingPhpHasV187PriceFloorEditGuard(php) &&
-    HUB_SHIPPING_PLUGIN_VERSION === "1.8.10" &&
+    HUB_SHIPPING_PLUGIN_VERSION === "1.8.11" &&
     php.includes(`Version: ${HUB_SHIPPING_PLUGIN_VERSION}`) &&
     php.includes("ccpatio-addon-description") &&
+
     addons.includes("esc_html( $addon_desc )") &&
     addons.includes("Select Arms above to add Ironwood accents") &&
     addons.includes('data-depends-on="FIN-ESY-MIS-ARMS"') &&
@@ -7521,7 +7802,7 @@ export function hubShippingPhpHasV1810IronwoodServerHtml(
   );
   return (
     hubShippingPhpHasV189SingleAddonSsot(php) &&
-    HUB_SHIPPING_PLUGIN_VERSION === "1.8.10" &&
+    HUB_SHIPPING_PLUGIN_VERSION === "1.8.11" &&
     addons.includes('disabled="disabled"') &&
     addons.includes('aria-disabled="true"') &&
     addons.includes("removeAttribute(\"aria-disabled\")") &&

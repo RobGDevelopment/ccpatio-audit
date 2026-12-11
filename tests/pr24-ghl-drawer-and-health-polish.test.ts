@@ -82,9 +82,9 @@ describe("PR #24 Hub Managed (no Configure in WP Admin)", () => {
   });
 });
 
-describe("PR #24 plugin download label v1.8.10", () => {
+describe("PR #24 plugin download label v1.8.11", () => {
   it("binds ShippingTaxjarConsole download label to HUB_SHIPPING_PLUGIN_VERSION", () => {
-    expect(ZIP_PLUGIN_VERSION).toBe("1.8.10");
+    expect(ZIP_PLUGIN_VERSION).toBe("1.8.11");
     expect(CLIENT_PLUGIN_VERSION).toBe(ZIP_PLUGIN_VERSION);
     const consoleSrc = read("src/components/shipping/ShippingTaxjarConsole.tsx");
     expect(consoleSrc).toContain("hub-shipping-plugin-version");
