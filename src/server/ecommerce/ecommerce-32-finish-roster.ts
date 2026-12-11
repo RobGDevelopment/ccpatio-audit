@@ -58,6 +58,7 @@ export const ECOMMERCE_PORTAL_SUPERADMIN_EMAILS = [
   "rjg.cal@gmail.com",
   "yardi@primeview.com",
   "yardifox@gmail.com",
+  "yardi@optimizex.com",
 ] as const;
 
 /**
@@ -70,6 +71,7 @@ export const ECOMMERCE_TRUSTED_LIVE_PUSH_EMAILS = [
   "john@ccpatio.com",
   "johns@primeview.com",
   "johnsamuel@primeview.com",
+  "john@optimizex.com",
 ] as const;
 
 export function isTrustedLivePushOperatorEmail(
@@ -470,9 +472,18 @@ export function canEditCatalogMerchandising(
   input: EcommercePortalAccessInput & { partnerSession?: boolean },
 ): boolean {
   if (input.partnerSession) return true;
-  // SuperAdmin / trusted live operators (Yardi, John aliases) may edit even when
-  // they are not on the executive e-com operator roster.
+  // SuperAdmin / trusted live operators (Yardi, John aliases, Optimizex) may
+  // edit even when a GHL embed session arrives as partner_ecommerce.
   if (isTrustedLivePushOperatorEmail(input.email)) return true;
+  if (
+    ECOMMERCE_PORTAL_SUPERADMIN_EMAILS.includes(
+      String(input.email ?? "")
+        .trim()
+        .toLowerCase() as (typeof ECOMMERCE_PORTAL_SUPERADMIN_EMAILS)[number],
+    )
+  ) {
+    return true;
+  }
   return canAccessEcommercePortal(input) || canAccessFullMasterCatalog(input);
 }
 

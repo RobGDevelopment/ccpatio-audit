@@ -94,6 +94,7 @@ export const wooOrderWebhookSchema = z.looseObject({
   date_created: z.string().optional(),
   date_modified: z.string().optional(),
   date_paid: z.string().nullable().optional(),
+  date_paid_gmt: z.string().nullable().optional(),
   discount_total: moneyString.optional(),
   shipping_total: moneyString.optional(),
   /** TaxJar / Woo cart (line-item) tax — distinct from shipping_tax. */

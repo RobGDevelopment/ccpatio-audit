@@ -1222,10 +1222,18 @@ describe("Look-Ahead 3.3: QBO deposit leg decoupled BEFORE Katana", () => {
   });
 
   it("Step-1 authoritative GET: a now-cancelled order is skipped with ZERO Katana calls; 404 is non-retriable", async () => {
+    // Unpaid cancel (no capture proof) must still skip. Paid refund/cancel races
+    // are covered by the PR #17A fast-refund test below.
     const cancelled = sagaDeps({
       authoritative: {
         kind: "fresh",
-        order: { ...wooOrder(), status: "cancelled" },
+        order: {
+          ...wooOrder(),
+          status: "cancelled",
+          transaction_id: "",
+          date_paid: null,
+          date_paid_gmt: null,
+        },
       },
     });
     expect(
@@ -1248,6 +1256,54 @@ describe("Look-Ahead 3.3: QBO deposit leg decoupled BEFORE Katana", () => {
         deps: missing.deps,
       }),
     ).rejects.toBeInstanceOf(NonRetriableError);
+  });
+
+  it("PR #17A fast-refund: refunded+capture-proof does NOT skip; unpaid cancelled still skips", async () => {
+    const refundedPaid = sagaDeps({
+      authoritative: {
+        kind: "fresh",
+        order: {
+          ...wooOrder(),
+          status: "refunded",
+          transaction_id: "ch_fast_refund_proof",
+          date_paid: "2026-12-10T18:00:00",
+        },
+      },
+    });
+    const refundedResult = await runWooOrderSaga({
+      event: { data: wooOrder() },
+      step: memoStep(),
+      deps: refundedPaid.deps,
+    });
+    expect(refundedResult).not.toMatchObject({
+      skipped: true,
+      reason: "authoritative_status_refunded",
+    });
+    expect(refundedPaid.katana.state.calls).toBeGreaterThan(0);
+
+    const cancelledUnpaid = sagaDeps({
+      authoritative: {
+        kind: "fresh",
+        order: {
+          ...wooOrder(),
+          status: "cancelled",
+          transaction_id: "",
+          date_paid: null,
+          date_paid_gmt: null,
+        },
+      },
+    });
+    expect(
+      await runWooOrderSaga({
+        event: { data: wooOrder() },
+        step: memoStep(),
+        deps: cancelledUnpaid.deps,
+      }),
+    ).toMatchObject({
+      skipped: true,
+      reason: "authoritative_status_cancelled",
+    });
+    expect(cancelledUnpaid.katana.state.calls).toBe(0);
   });
 
   it("the authoritative body (not the webhook body) is what Katana receives", async () => {

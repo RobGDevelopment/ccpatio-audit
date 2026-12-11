@@ -43,6 +43,7 @@ import {
   accountingDate,
   buildCustomerDepositEntry,
   buildStripeFeeEntry,
+  buildStripeSaleEntry,
   normalizeCustomerEmail,
   normalizeZip5,
   qboAmountToCents,
@@ -90,6 +91,7 @@ import { sagaStore, type SagaStore } from "@/server/sre/saga-store";
 import { WOO_SAGA_TYPE } from "@/server/woocommerce/ingress";
 import {
   buildQboTaxPassthroughPayload,
+  computeWooTaxCentsBalance,
   extractTaxJarTelemetry,
   type TaxJarOrderTelemetry,
 } from "@/server/woocommerce/taxjar-passthrough";
@@ -937,6 +939,61 @@ export async function runWooLedgerLeg(input: {
     }
 
     const depositDocNumbers = wooDepositDocNumberCandidates(orderId);
+    const taxBalance = computeWooTaxCentsBalance({
+      total: input.order.total,
+      total_tax: input.order.total_tax,
+      shipping_total: input.order.shipping_total,
+      cart_tax: input.order.cart_tax,
+      shipping_tax: input.order.shipping_tax,
+      line_items: input.order.line_items,
+      fee_lines: input.order.fee_lines,
+    });
+    const salesTaxPayableAccountId = pickAccountId(
+      env,
+      STRIPE_LEDGER_ACCOUNT_ENV.salesTaxPayable,
+    );
+    // PR #17A: when total_tax > 0, WOO-DEP must split CR Customer Deposits (net)
+    // + CR Sales Tax Payable 1150040003 (tax, no EntityRef). Zero-tax keeps the
+    // legacy 2-line DR clearing / CR deposits body from buildCustomerDepositEntry.
+    let depositBody: Record<string, unknown> = decision.body as Record<string, unknown>;
+    if (taxBalance.totalTaxCents > 0) {
+      if (!salesTaxPayableAccountId) {
+        return await parkInTriage(
+          "accounts_unconfigured",
+          `${STRIPE_LEDGER_ACCOUNT_ENV.salesTaxPayable} is required when order.total_tax > 0.`,
+          customerId,
+        );
+      }
+      if (!taxBalance.ok) {
+        return await parkInTriage(
+          "invalid_amount",
+          `TaxJar penny balance failed (delta=${taxBalance.deltaCents}c taxSubDelta=${taxBalance.taxSubDeltaCents}c).`,
+          customerId,
+        );
+      }
+      const netExTaxCents =
+        taxBalance.lineNetCents +
+        taxBalance.feeNetCents +
+        taxBalance.shippingNetCents;
+      const saleEntry = buildStripeSaleEntry({
+        txnDate: decision.txnDate,
+        docNumber: depositDocNumbers[0],
+        orderRef: orderNo,
+        qboCustomerId: customerId,
+        grossCents: taxBalance.grossTotalCents,
+        netExTaxCents,
+        totalTaxCents: taxBalance.totalTaxCents,
+        roundingAdjustmentCents: taxBalance.roundingAdjustmentCents,
+        taxBalanceOk: true,
+        accounts: {
+          stripeClearingAccountId: clearingAccountId,
+          customerDepositsAccountId: accounts.customerDepositsAccountId,
+          salesTaxPayableAccountId,
+        },
+      });
+      depositBody = saleEntry as unknown as Record<string, unknown>;
+    }
+
     const lineSummary = Array.isArray(input.order.line_items)
       ? input.order.line_items
           .slice(0, 6)
@@ -954,7 +1011,7 @@ export async function runWooLedgerLeg(input: {
       .filter(Boolean)
       .join(" | ");
     const journalPayload: Record<string, unknown> = {
-      ...decision.body,
+      ...depositBody,
       DocNumber: depositDocNumbers[0],
       PrivateNote: appendCcLineagePrivateNote(baseNote, {
         wooOrderId: orderId,

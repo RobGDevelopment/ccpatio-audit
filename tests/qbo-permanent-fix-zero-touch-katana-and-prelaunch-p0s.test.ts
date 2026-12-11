@@ -886,9 +886,10 @@ describe("Strike L — WS4: Cutover Safety (ccpatiodev -> ccpatio.com) & Auth / 
   });
 
   it("redacts cost/vendor fields for partners, gates Training Hub + Catalog actions, and enforces fail-closed partner_portal_policy.enabled across API & refresh-token routes", async () => {
-    expect(isPartnerSession({ email: "johns@primeview.com", ghl_role: "partner_ecommerce" })).toBe(true);
-    // Partner role claim always wins (PR #13) — forged yardi@ handoff stays partner-scoped.
-    expect(isPartnerSession({ email: "yardi@primeview.com", ghl_role: "partner_ecommerce" })).toBe(true);
+    // PR #17A: allowlisted Trusted Live Push / SuperAdmin emails elevate even with partner_ecommerce.
+    expect(isPartnerSession({ email: "johns@primeview.com", ghl_role: "partner_ecommerce" })).toBe(false);
+    expect(isPartnerSession({ email: "yardi@primeview.com", ghl_role: "partner_ecommerce" })).toBe(false);
+    expect(isPartnerSession({ email: "vendor@example.com", ghl_role: "partner_ecommerce" })).toBe(true);
     expect(isPartnerSession({ email: "mia@ccpatio.com", ghl_role: null })).toBe(false);
     expect(isPartnerSession({ email: "ghl-embed@ccpatio.com", ghl_role: "ghl_embed" })).toBe(false);
 
@@ -927,9 +928,11 @@ describe("Strike L — WS4: Cutover Safety (ccpatiodev -> ccpatio.com) & Auth / 
       enabled: false,
     });
 
+    // Use a non-allowlisted partner email so the kill-switch still applies
+    // (Trusted Live Push / SuperAdmin emails elevate under PR #17A).
     const partnerJwt = await signEmbedSessionToken("strike-l-embed-secret", undefined, {
-      email: "johns@primeview.com",
-      name: "Johns",
+      email: "agency@primeview.com",
+      name: "Agency",
       role: "partner_ecommerce",
     });
     const internalJwt = await mintEmbedSessionToken("strike-l-embed-secret");

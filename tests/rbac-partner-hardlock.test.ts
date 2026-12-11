@@ -37,22 +37,35 @@ afterEach(() => {
 });
 
 describe("PR #13 partner identity hard lock (P0-9)", () => {
-  it("partner_ecommerce role ALWAYS wins over SuperAdmin email allowlist", () => {
+  it("allowlisted SuperAdmin / Trusted Live Push emails elevate even with partner_ecommerce GHL role (PR #17A)", () => {
     expect(
       isPartnerSession({
         email: "yardi@primeview.com",
         ghl_role: "partner_ecommerce",
       }),
-    ).toBe(true);
+    ).toBe(false);
+    expect(
+      isPartnerSession({
+        email: "yardi@optimizex.com",
+        ghl_role: "partner_ecommerce",
+      }),
+    ).toBe(false);
     expect(
       isPartnerSession({
         email: "johns@primeview.com",
         ghl_role: "partner_ecommerce",
       }),
-    ).toBe(true);
+    ).toBe(false);
     expect(
-      isPartnerPrincipalForInternalRoutes({
-        email: "yardi@primeview.com",
+      isPartnerSession({
+        email: "john@optimizex.com",
+        ghl_role: "partner_ecommerce",
+      }),
+    ).toBe(false);
+    // Unknown emails with an explicit partner role claim stay partner-scoped.
+    expect(
+      isPartnerSession({
+        email: "contractor@example.com",
         ghl_role: "partner_ecommerce",
       }),
     ).toBe(true);
@@ -60,13 +73,6 @@ describe("PR #13 partner identity hard lock (P0-9)", () => {
       canAccessFullMasterCatalog({
         email: "yardi@primeview.com",
         role: "partner_ecommerce",
-      }),
-    ).toBe(false);
-    expect(
-      isAuthorizedPortalOperatorSession({
-        email: "yardi@primeview.com",
-        name: "Yardi",
-        ghl_role: "partner_ecommerce",
       }),
     ).toBe(false);
   });
@@ -126,9 +132,17 @@ describe("PR #13 partner identity hard lock (P0-9)", () => {
     ]) {
       expect(isPartnerRestrictedInternalPath(pathname), pathname).toBe(true);
     }
+    // Internal fulfillment/Factory BOM routes keep the partner_ecommerce hard lock
+    // (forged handoff tokens stay partner-scoped there even for allowlisted emails).
     expect(
       isPartnerPrincipalForInternalRoutes({
         email: "yardi@primeview.com",
+        ghl_role: "partner_ecommerce",
+      }),
+    ).toBe(true);
+    expect(
+      isPartnerPrincipalForInternalRoutes({
+        email: "contractor@example.com",
         ghl_role: "partner_ecommerce",
       }),
     ).toBe(true);
