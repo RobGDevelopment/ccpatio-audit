@@ -27,7 +27,10 @@ import {
   setProductPrimaryImageAction,
 } from "./actions";
 import ComparisonApprovalPanel from "./ComparisonApprovalPanel";
-import { formatConsumerVariationLabel } from "@/server/ecommerce/woo-variation-label-pure";
+import {
+  disambiguateSiblingVariationLabels,
+  formatConsumerVariationLabel,
+} from "@/server/ecommerce/woo-variation-label-pure";
 import { proposeFinSkuFromBuildDims } from "@/server/ecommerce/fin-sku-dim-remint-pure";
 import { proposeFinSkuFromProductName } from "@/server/ecommerce/fin-sku-name-remint-pure";
 import { normalizeSizeChildDisplayTitle } from "@/server/ecommerce/title-clean";
@@ -48,6 +51,8 @@ const SectionalBundleBuilderModal = dynamic(
 );
 import {
   WEATHER_PROOF_COVER_ADDON_SKU,
+  HEADREST_FABRIC_ADDON_SKU,
+  IRONWOOD_REQUIRES_ARMS_ADDON_SKUS,
   computeDefaultAssignedAddons,
   formatAddonPriceLabel,
   isRemovedStorefrontAddon,
@@ -1212,24 +1217,26 @@ export default function PortalProductDrawer({
             <ComparisonApprovalPanel
               parentSku={sku}
               childSkus={view?.childSkus ?? []}
-              variants={(view?.childSkus ?? [sku]).map((childSku) => {
-                const label =
-                  formatConsumerVariationLabel({
-                    globalSku: childSku,
-                    productName: title || initialListing?.productName || childSku,
-                    lengthIn: initialListing?.hubLength,
-                    widthIn: initialListing?.hubDepth,
-                    depthIn: initialListing?.hubDepth,
-                    heightIn: initialListing?.hubHeight,
-                  }) ?? childSku;
-                return {
+              variants={(() => {
+                const childSkus = view?.childSkus ?? [sku];
+                const inputs = childSkus.map((childSku) => ({
                   globalSku: childSku,
-                  label,
+                  productName:
+                    title || initialListing?.productName || childSku,
+                  lengthIn: initialListing?.hubLength,
+                  widthIn: initialListing?.hubDepth,
+                  depthIn: initialListing?.hubDepth,
+                  heightIn: initialListing?.hubHeight,
+                }));
+                const labels = disambiguateSiblingVariationLabels(inputs);
+                return childSkus.map((childSku) => ({
+                  globalSku: childSku,
+                  label: labels.get(childSku) ?? childSku,
                   launchPhase:
                     (initialListing?.launchPhase as string | undefined) ??
                     "later",
-                };
-              })}
+                }));
+              })()}
               hub={{
                 title: title || initialListing?.productName || sku,
                 retailPrice: initialListing?.aluminumMsrp
@@ -1270,6 +1277,23 @@ export default function PortalProductDrawer({
               miaReviewedBy={null}
               miaReviewedAt={null}
               embedToken={embedToken}
+              glbUrl={glbUrl}
+              previewSwatches={[]}
+              previewAddons={(initialListing?.assignedAddons ?? []).map(
+                (a) => {
+                  const skuUpper = String(a.addonSku ?? "").toUpperCase();
+                  return {
+                    addonSku: skuUpper,
+                    label: skuUpper,
+                    description: null,
+                    priceDelta: a.priceOverride ?? null,
+                    pricingMode: "flat",
+                    enabled: a.enabled !== false,
+                    dependsOnArms: IRONWOOD_REQUIRES_ARMS_ADDON_SKUS.has(skuUpper),
+                    isHeadrestFabric: skuUpper === HEADREST_FABRIC_ADDON_SKU,
+                  };
+                },
+              )}
               onToast={(msg, ok) => {
                 setError(ok === false ? msg : null);
               }}

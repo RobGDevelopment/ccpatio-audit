@@ -3027,13 +3027,26 @@ async function buildHubParentForFamilyPush(input: {
     familyChildren.length > 0 ? familyChildren : [seed];
 
   // PR #18: never push `later` child variations — only active phase_1 rows.
-  const { formatConsumerVariationLabel } = await import(
-    "@/server/ecommerce/woo-variation-label-pure"
-  );
+  const {
+    formatConsumerVariationLabel,
+    disambiguateSiblingVariationLabels,
+  } = await import("@/server/ecommerce/woo-variation-label-pure");
   const {
     evaluateParentWooPublishGate,
     normalizeMiaApprovalStatus,
   } = await import("@/server/ecommerce/woo-parent-publish-gate-pure");
+
+  const siblingLabelInputs = allFamilyRows.map((l) => ({
+    globalSku: l.globalSku,
+    orientationMode: (l as { orientationMode?: string | null }).orientationMode,
+    lengthIn: l.hubLength ?? l.overallWidthIn,
+    widthIn: l.hubDepth ?? l.overallDepthIn,
+    depthIn: l.hubDepth ?? l.overallDepthIn,
+    heightIn: l.hubHeight ?? l.overallHeightIn,
+    productName: l.productName,
+  }));
+  const disambiguatedLabels =
+    disambiguateSiblingVariationLabels(siblingLabelInputs);
 
   const toGateRow = (l: PortalListingRow) => {
     const attrs = (l.attributes ?? {}) as Record<string, unknown>;
@@ -3042,19 +3055,27 @@ async function buildHubParentForFamilyPush(input: {
       attrs.mia_phase1_approved === "true";
     const listingMia = (l as { miaApprovalStatus?: string | null })
       .miaApprovalStatus;
-    const variationLabel = formatConsumerVariationLabel({
-      globalSku: l.globalSku,
-      orientationMode: (l as { orientationMode?: string | null }).orientationMode,
-      lengthIn: l.hubLength ?? l.overallWidthIn,
-      widthIn: l.hubDepth ?? l.overallDepthIn,
-      depthIn: l.hubDepth ?? l.overallDepthIn,
-      heightIn: l.hubHeight ?? l.overallHeightIn,
-      productName: l.productName,
-    });
+    const variationLabel =
+      disambiguatedLabels.get(l.globalSku) ??
+      formatConsumerVariationLabel({
+        globalSku: l.globalSku,
+        orientationMode: (l as { orientationMode?: string | null })
+          .orientationMode,
+        lengthIn: l.hubLength ?? l.overallWidthIn,
+        widthIn: l.hubDepth ?? l.overallDepthIn,
+        depthIn: l.hubDepth ?? l.overallDepthIn,
+        heightIn: l.hubHeight ?? l.overallHeightIn,
+        productName: l.productName,
+      });
+    const isActive =
+      (l as { isActive?: boolean | null }).isActive !== false &&
+      attrs.is_active !== false &&
+      attrs.is_active !== "false";
     return {
       globalSku: l.globalSku,
       archivedAt: l.archivedAt,
       launchPhase: l.launchPhase ?? "later",
+      isActive,
       miaApprovalStatus: normalizeMiaApprovalStatus(
         listingMia,
         Boolean(l.miaApproved) || miaAttr,

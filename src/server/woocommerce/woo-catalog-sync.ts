@@ -44,6 +44,11 @@ import {
   type ParentWooPublishGateResult,
   type PublishGateListingRow,
 } from "@/server/ecommerce/woo-parent-publish-gate-pure";
+import {
+  isChaiseFamilyForHeadrest,
+  normalizeWapfGroupPayload,
+  sanitizeWapfFieldGroup,
+} from "@/server/ecommerce/wapf-fieldgroup-sanitize-pure";
 
 export { MakeFurniturePriceFloorError, assertMakeFurniturePriceFloor };
 export {
@@ -51,6 +56,12 @@ export {
   WooParentPublishGateError,
   type ParentWooPublishGateResult,
 };
+export {
+  sanitizeWapfFieldGroup,
+  injectHeadrestFabricSwatches,
+  stripCoastalFromWapfDescription,
+  isLegacyDuplicateAddonWapfField,
+} from "@/server/ecommerce/wapf-fieldgroup-sanitize-pure";
 
 /** Map LS/RS SKU suffix or parsed facing pill → Woo "Select Facing" option. */
 export function wooFacingOptionFromSku(
@@ -295,6 +306,14 @@ export type HubParentInput = {
   dektonSwatchesJson?: string | null;
   /** Optional Storefront Add-Ons JSON (`_ccpatio_addons_json`). */
   storefrontAddonsJson?: string | null;
+  /**
+   * PR #20 anti-bulldozer Hub overrides. Blank/null → omit (preserve live Woo).
+   * Populated → write `_ccpatio_disclaimer_html` / `_ccpatio_install_pdf_url` /
+   * `_ccpatio_faqs_json` (+ description when includeCopy).
+   */
+  storefrontDisclaimerHtml?: string | null;
+  storefrontInstallPdfUrl?: string | null;
+  storefrontFaqsJson?: string | null;
   /** Optional Multi-Piece Sectional / Set configuration. */
   sectionalBundle?: SectionalBundleConfig | null;
   /** Component catalog metadata used for itemized pieces breakdown & summed set pricing. */
@@ -733,6 +752,63 @@ export function buildSurgicalWooPayload(
     });
     // Phase A2: Hub JSON is exclusive SSOT — stamp so WP suppresses legacy ACF/APF checkboxes.
     meta_data.push({ key: "_ccpatio_addons_exclusive", value: "1" });
+  }
+  // PR #20 zero-WP copy controls — only write when Hub override is non-blank.
+  const disclaimerHtml =
+    typeof parent.storefrontDisclaimerHtml === "string"
+      ? parent.storefrontDisclaimerHtml.trim()
+      : "";
+  if (disclaimerHtml) {
+    meta_data.push({
+      key: "_ccpatio_disclaimer_html",
+      value: disclaimerHtml,
+    });
+  }
+  const installPdf =
+    typeof parent.storefrontInstallPdfUrl === "string"
+      ? parent.storefrontInstallPdfUrl.trim()
+      : "";
+  if (installPdf) {
+    meta_data.push({
+      key: "_ccpatio_install_pdf_url",
+      value: installPdf,
+    });
+  }
+  const faqsJson =
+    typeof parent.storefrontFaqsJson === "string"
+      ? parent.storefrontFaqsJson.trim()
+      : "";
+  if (faqsJson && faqsJson !== "[]") {
+    meta_data.push({ key: "_ccpatio_faqs_json", value: faqsJson });
+  }
+
+  // PR #20: surgically sanitize existing `_wapf_fieldgroup` (keep finish swatches,
+  // strip coastal copy, prune duplicate WAPF add-ons, inject Headrest Fabric).
+  const existingWapf = (parent.existingMeta ?? []).find(
+    (m) => m.key === "_wapf_fieldgroup",
+  );
+  if (existingWapf) {
+    const normalized = normalizeWapfGroupPayload(existingWapf.value);
+    if (normalized) {
+      const hubManagesAddons = typeof parent.storefrontAddonsJson === "string";
+      const injectHeadrest =
+        isChaiseFamilyForHeadrest({
+          globalSku: parent.sku,
+          productName: parent.name,
+        }) ||
+        (hubManagesAddons &&
+          /HEADREST|ADDON-HEADREST/i.test(parent.storefrontAddonsJson ?? ""));
+      const sanitized = sanitizeWapfFieldGroup(normalized, {
+        hubManagesAddonsJson: hubManagesAddons,
+        injectHeadrestFabric: injectHeadrest,
+      });
+      if (sanitized.changed || hubManagesAddons) {
+        meta_data.push({
+          key: "_wapf_fieldgroup",
+          value: JSON.stringify(sanitized.group),
+        });
+      }
+    }
   }
   if (
     parent.storefrontLayout === "stacked" ||

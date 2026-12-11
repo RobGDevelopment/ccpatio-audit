@@ -1627,6 +1627,23 @@ export const ecommerce_listings = pgTable(
     /** Timestamp of last Mia review status / notes save. */
     mia_reviewed_at: timestamp("mia_reviewed_at", { withTimezone: true }),
     /**
+     * Soft-inactive twin flag (PR #20 / migration 0084). When false, excluded
+     * from phase_1 publish and drafted on Woo (e.g. FIN-BRV-DYB-84X84-RND).
+     */
+    is_active: boolean("is_active").notNull().default(true),
+    /**
+     * Optional Hub-managed storefront disclaimer HTML (anti-bulldozer: blank
+     * preserves live Woo `_ccpatio_disclaimer_html`).
+     */
+    storefront_disclaimer_html: text("storefront_disclaimer_html"),
+    /** Optional installation / spec PDF URL (Supabase or external). */
+    storefront_install_pdf_url: text("storefront_install_pdf_url"),
+    /** Optional product FAQs `[{ question, answer }]`. */
+    storefront_faqs_json: jsonb("storefront_faqs_json")
+      .$type<Array<{ question: string; answer: string }>>()
+      .notNull()
+      .default(sql`'[]'::jsonb`),
+    /**
      * Staged CAD lineage pointer (additive 0078). Paper trail from SketchUp
      * upload → visual/BOM approval → storefront / Katana fulfillment.
      */

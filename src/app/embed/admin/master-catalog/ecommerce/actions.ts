@@ -3686,6 +3686,160 @@ export async function setMiaParentApprovalAction(input: {
   }
 }
 
+/** PR #20: Hub-managed disclaimer / install PDF / FAQs (anti-bulldozer blanks). */
+export async function saveStorefrontCopyFieldsAction(input: {
+  parentSku: string;
+  childSkus?: string[];
+  disclaimerHtml?: string | null;
+  installPdfUrl?: string | null;
+  faqsJson?: string | null;
+  embedToken?: string | null;
+}): Promise<{ ok: true } | { ok: false; error: string }> {
+  const session = await resolvePortalSession(input.embedToken);
+  if (!session) return { ok: false, error: "Unauthorized embed session." };
+  if (
+    !canEditCatalogMerchandising({
+      email: session.email,
+      role: session.ghl_role,
+      embedSession: isEmbedPrincipal(session),
+      partnerSession: isPartnerSession(session),
+    })
+  ) {
+    return { ok: false, error: "Forbidden: catalog merchandising edit denied." };
+  }
+
+  const parentSku = input.parentSku.trim().toUpperCase();
+  const skus = [
+    ...new Set(
+      [parentSku, ...(input.childSkus ?? []).map((s) => s.trim().toUpperCase())].filter(
+        Boolean,
+      ),
+    ),
+  ];
+  if (!parentSku) return { ok: false, error: "Parent SKU is required." };
+
+  let faqs: Array<{ question: string; answer: string }> = [];
+  const rawFaqs = String(input.faqsJson ?? "").trim();
+  if (rawFaqs) {
+    try {
+      const parsed = JSON.parse(rawFaqs) as unknown;
+      if (!Array.isArray(parsed)) {
+        return { ok: false, error: "FAQs must be a JSON array." };
+      }
+      faqs = parsed.map((row) => ({
+        question: String((row as { question?: unknown })?.question ?? "").trim(),
+        answer: String((row as { answer?: unknown })?.answer ?? "").trim(),
+      }));
+    } catch {
+      return { ok: false, error: "FAQs JSON is invalid." };
+    }
+  }
+
+  try {
+    const db = getDb();
+    await db
+      .update(ecommerce_listings)
+      .set({
+        storefront_disclaimer_html:
+          String(input.disclaimerHtml ?? "").trim() || null,
+        storefront_install_pdf_url:
+          String(input.installPdfUrl ?? "").trim() || null,
+        storefront_faqs_json: faqs,
+        updated_at: new Date(),
+      })
+      .where(
+        and(
+          isNull(ecommerce_listings.archived_at),
+          inArray(ecommerce_listings.global_sku, skus),
+        ),
+      );
+    revalidatePath("/embed/admin/master-catalog");
+    return { ok: true };
+  } catch (error: unknown) {
+    return {
+      ok: false,
+      error: sanitizePortalActionError(error, "Failed to save storefront copy"),
+    };
+  }
+}
+
+/** PR #20: toggle an assigned add-on on/off for a parent family from Hub preview. */
+export async function toggleParentAssignedAddonAction(input: {
+  parentSku: string;
+  childSkus?: string[];
+  addonSku: string;
+  enabled: boolean;
+  embedToken?: string | null;
+}): Promise<{ ok: true } | { ok: false; error: string }> {
+  const session = await resolvePortalSession(input.embedToken);
+  if (!session) return { ok: false, error: "Unauthorized embed session." };
+  if (
+    !canEditCatalogMerchandising({
+      email: session.email,
+      role: session.ghl_role,
+      embedSession: isEmbedPrincipal(session),
+      partnerSession: isPartnerSession(session),
+    })
+  ) {
+    return { ok: false, error: "Forbidden: catalog merchandising edit denied." };
+  }
+
+  const addonSku = String(input.addonSku ?? "").trim().toUpperCase();
+  if (!addonSku) return { ok: false, error: "addonSku is required." };
+
+  const parentSku = input.parentSku.trim().toUpperCase();
+  const skus = [
+    ...new Set(
+      [parentSku, ...(input.childSkus ?? []).map((s) => s.trim().toUpperCase())].filter(
+        Boolean,
+      ),
+    ),
+  ];
+
+  try {
+    const db = getDb();
+    const rows = await db
+      .select({
+        id: ecommerce_listings.id,
+        assigned: ecommerce_listings.assigned_addons,
+      })
+      .from(ecommerce_listings)
+      .where(
+        and(
+          isNull(ecommerce_listings.archived_at),
+          inArray(ecommerce_listings.global_sku, skus),
+        ),
+      );
+
+    for (const row of rows) {
+      const list = Array.isArray(row.assigned) ? [...row.assigned] : [];
+      const idx = list.findIndex(
+        (a) =>
+          String((a as { addonSku?: string }).addonSku ?? "")
+            .trim()
+            .toUpperCase() === addonSku,
+      );
+      if (idx >= 0) {
+        list[idx] = { ...list[idx], addonSku, enabled: input.enabled };
+      } else if (input.enabled) {
+        list.push({ addonSku, enabled: true });
+      }
+      await db
+        .update(ecommerce_listings)
+        .set({ assigned_addons: list, updated_at: new Date() })
+        .where(eq(ecommerce_listings.id, row.id));
+    }
+
+    revalidatePath("/embed/admin/master-catalog");
+    return { ok: true };
+  } catch (error: unknown) {
+    return {
+      ok: false,
+      error: sanitizePortalActionError(error, "Failed to toggle add-on"),
+    };
+  }
+}
+
 /**
  * Delete one gallery/hero image URL. Gallery delete removes that URL;
  * hero delete promotes the first remaining clean lifestyle gallery URL

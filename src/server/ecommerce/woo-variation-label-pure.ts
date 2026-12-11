@@ -18,6 +18,8 @@ export type VariationLabelInput = VariationLabelDims & {
   facing?: "Left-Side Facing" | "Right-Side Facing" | string | null;
   heightTier?: "Counter" | "Bar" | "Dining" | string | null;
   productName?: string | null;
+  /** Optional explicit option discriminator (e.g. "With 4\" Risers"). */
+  optionLabel?: string | null;
 };
 
 function num(v: number | string | null | undefined): number | null {
@@ -85,14 +87,55 @@ export function resolveStoolHeightPrefix(
 }
 
 /**
+ * Distinguishing option prefix for identical-dim siblings
+ * (e.g. Laylo Lounger With 4" Risers vs No Risers).
+ */
+export function resolveConfigOptionPrefix(
+  input: VariationLabelInput,
+): string | null {
+  const explicit = String(input.optionLabel ?? "").trim();
+  if (explicit) return explicit;
+
+  const sku = String(input.globalSku ?? "").toUpperCase();
+  const name = String(input.productName ?? "");
+
+  // Risers / No Risers (Laylo Lounger #28316)
+  const riserSku = sku.match(/(?:^|-)(\d+)R(?:-|$)/);
+  if (/(?:^|-)NR(?:-|$)/.test(sku) || /\b(?:w\/no|w\/o|without|no)\s+risers?\b/i.test(name)) {
+    return "No Risers";
+  }
+  if (riserSku) {
+    return `With ${riserSku[1]}" Risers`;
+  }
+  const riserName = name.match(
+    /\b(?:w\/|with)\s*(\d+(?:\.\d+)?)\s*(?:"|'|in\.?)?\s*risers?\b/i,
+  );
+  if (riserName) {
+    return `With ${riserName[1]}" Risers`;
+  }
+  if (/\b(?:w\/|with)\s+risers?\b/i.test(name)) return 'With Risers';
+
+  // Round daybed / shape discriminators
+  if (/(?:^|-)RND(?:-|$)/.test(sku) || /\bround\b/i.test(name)) {
+    return "Round";
+  }
+
+  return null;
+}
+
+/**
  * Human-readable config label for Mia's parent panel + Woo Select Configuration.
  * Examples:
  * - `Counter Height — 18" × 18" × 24"`
  * - `Left-Side Facing — 84" × 34" × 31"`
  * - `34" × 38" × 33"` (single-SKU simple)
+ *
+ * Always builds from this child SKU's own numeric FGC L × W × H — never from a
+ * shared parent title. For identical-dim sibling collisions, call
+ * `disambiguateSiblingVariationLabels` (prepends With 4" Risers / No Risers).
  */
 export function formatConsumerVariationLabel(
-  input: VariationLabelInput,
+  input: VariationLabelInput & { preferOptionPrefix?: boolean },
 ): string | null {
   const dims = formatNetLwhLabel(input);
   if (!dims) return null;
@@ -100,7 +143,77 @@ export function formatConsumerVariationLabel(
   if (facing) return `${facing} — ${dims}`;
   const stool = resolveStoolHeightPrefix(input);
   if (stool) return `${stool} — ${dims}`;
+  const option = resolveConfigOptionPrefix(input);
+  // Always surface riser / structural option prefixes (Laylo #28316) so labels
+  // stay unique even when sibling rows arrive in separate family buckets.
+  if (
+    option &&
+    (input.preferOptionPrefix ||
+      /riser/i.test(option) ||
+      /^round$/i.test(option))
+  ) {
+    return `${option} — ${dims}`;
+  }
   return dims;
+}
+
+export type SiblingLabelRow = VariationLabelInput & {
+  globalSku: string;
+};
+
+/**
+ * When two+ active siblings share identical bare L×W×H labels, prepend each
+ * row's distinguishing option label so the Select Configuration dropdown never
+ * collides (Laylo #28316, identical-dim chaise configs, etc.).
+ */
+export function disambiguateSiblingVariationLabels(
+  rows: readonly SiblingLabelRow[],
+): Map<string, string> {
+  const out = new Map<string, string>();
+  const labeled = rows.map((row) => {
+    const dimsOnly = formatNetLwhLabel(row);
+    const full = formatConsumerVariationLabel({
+      ...row,
+      preferOptionPrefix: true,
+    });
+    return {
+      sku: row.globalSku,
+      dimsOnly: dimsOnly ?? "",
+      full: full ?? dimsOnly ?? row.globalSku,
+      option: resolveConfigOptionPrefix(row),
+      facing: resolveFacingPrefix(row),
+      stool: resolveStoolHeightPrefix(row),
+    };
+  });
+
+  const dimCounts = new Map<string, number>();
+  for (const row of labeled) {
+    if (!row.dimsOnly) continue;
+    // Bare L×W×H collision key (ignore already-prefixed facing/stool/option).
+    const key =
+      !row.facing && !row.stool ? row.dimsOnly.toLowerCase() : `__unique__${row.sku}`;
+    dimCounts.set(key, (dimCounts.get(key) ?? 0) + 1);
+  }
+
+  for (const row of labeled) {
+    const collideKey =
+      !row.facing && !row.stool ? row.dimsOnly.toLowerCase() : `__unique__${row.sku}`;
+    const needsOption =
+      Boolean(row.dimsOnly) &&
+      (dimCounts.get(collideKey) ?? 0) > 1 &&
+      !row.facing &&
+      !row.stool;
+    if (row.option && (needsOption || /riser/i.test(row.option))) {
+      out.set(row.sku, `${row.option} — ${row.dimsOnly}`);
+    } else if (needsOption && !row.option) {
+      // Fall back to SKU tail so gate unique-label rule never false-passes.
+      const tail = row.sku.split("-").slice(-2).join("-");
+      out.set(row.sku, `${tail} — ${row.dimsOnly}`);
+    } else {
+      out.set(row.sku, row.full);
+    }
+  }
+  return out;
 }
 
 /**

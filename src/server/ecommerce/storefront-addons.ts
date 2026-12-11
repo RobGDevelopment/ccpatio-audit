@@ -580,7 +580,12 @@ export function resolveListingStorefrontAddons(
 export function serializeAddonsForWooFeed(
   addons: readonly ResolvedStorefrontAddon[],
 ): Array<ResolvedStorefrontAddon & { pricingMode: StorefrontAddonPricingMode }> {
-  return addons.map((a) => {
+  // Headrest Fabric renders as WAPF image swatches (not a bottom checkbox).
+  const filtered = addons.filter(
+    (a) =>
+      canonicalizeStorefrontAddonSku(a.addonSku) !== HEADREST_FABRIC_ADDON_SKU,
+  );
+  return filtered.map((a) => {
     const requiresDektonFinish =
       a.requiresDektonFinish ?? addonRequiresDektonFinish(a.addonSku);
     const singleQty = isSingleQtyStructuralAddon(a.addonSku);
