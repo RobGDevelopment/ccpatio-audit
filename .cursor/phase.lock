@@ -22,7 +22,13 @@
     "tests/plugin-v185-zero-trust-simple-atc.test.ts",
     "tests/wave5-pr13-1-chaos-delta.test.ts",
     "scripts/ops/plugin-php-harness.php",
-    "scripts/ops/plugin-php-harness-v186.php"
+    "scripts/ops/plugin-php-harness-v186.php",
+    "scripts/verify/hub-zero-trust.mjs",
+    "src/components/shipping/ShippingTaxjarConsole.tsx",
+    "src/app/partner/primeview-handoff/PartnerHandoffClient.tsx",
+    "src/app/embed/admin/master-catalog/ecommerce/EcommerceCertificationPortal.tsx",
+    "tests/mia-addons-woo-waf-and-db-stability.test.ts",
+    "tests/shipping-plugin-will-call-and-hub-assurance.test.ts"
   ],
   "status": "in_progress",
   "certification": null,
