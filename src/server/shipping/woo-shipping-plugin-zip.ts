@@ -9,8 +9,8 @@ const PHP_PATH = `${PLUGIN_SLUG}/${PLUGIN_SLUG}.php`;
 const README_PATH = `${PLUGIN_SLUG}/README.txt`;
 
 /** Identifiable storefront plugin version — bump whenever checkout rate policy or Track A storefront contracts change. */
-/** WordPress plugin Version header — PR #18 bumps to 1.0.3 (coastal strip + Ironwood gate). */
-export const HUB_SHIPPING_PLUGIN_VERSION = "1.0.3";
+/** WordPress plugin Version header — PR #19 restores monotonic v1.8.8 (was non-monotonic 1.0.3 in PR #18). */
+export const HUB_SHIPPING_PLUGIN_VERSION = "1.8.8";
 /** Alias kept for operator notes / Downloads zip labeling. */
 export const HUB_SHIPPING_PLUGIN_PACKAGE_LABEL = HUB_SHIPPING_PLUGIN_VERSION;
 /** Build stamp baked into PHP header so staging can prove the new ZIP is installed. */
@@ -145,7 +145,7 @@ export const CCPATIO_HUB_SHIPPING_PHP = `<?php
 /**
  * Plugin Name: CC Patio Hub Shipping
  * Description: Hub freight quotes (POST /api/shipping/quote) + WooCommerce → CC Patio Hub Sync (1-Click Pull) + local 1-Click Auto-Configure Store + APF canonical SKU guard + native Storefront Add-Ons cart pricing.
- * Version: 1.0.3
+ * Version: 1.8.8
  * Author: CC Patio
  * Requires at least: 5.8
  * Requires PHP: 7.4
@@ -159,7 +159,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 define( 'CCPATIO_HUB_SHIPPING_FILE', __FILE__ );
-define( 'CCPATIO_HUB_SHIPPING_VERSION', '1.0.3' );
+define( 'CCPATIO_HUB_SHIPPING_VERSION', '1.8.8' );
 define( 'CCPATIO_HUB_SHIPPING_BUILD', 'zero-trust-sync-cart-pf25' );
 
 /**
@@ -254,7 +254,7 @@ function ccpatio_hub_try_filter_closed( $fn ) {
 
 function ccpatio_hub_zero_trust_build_meta() {
         try {
-                echo '<meta name="x-ccpatio-hub-build" content="1.0.3-zero-trust" />' . "\n";
+                echo '<meta name="x-ccpatio-hub-build" content="1.8.8-zero-trust" />' . "\n";
                 if ( ! function_exists( 'is_product' ) || ! is_product() ) {
                         return;
                 }
@@ -1014,7 +1014,7 @@ function ccpatio_hub_sync_render_page() {
                 if (btn) {
                         btn.addEventListener('click', function () {
                                 btn.disabled = true;
-                                log.textContent = 'Pulling feed from Hub (paginated v1.0.3)…\\n';
+                                log.textContent = 'Pulling feed from Hub (paginated v1.8.8)…\\n';
                                 var phase = 'finishes';
                                 var offset = 0;
                                 var limit = 6;
@@ -2854,7 +2854,7 @@ function ccpatio_hub_pull_sync_ajax() {
                         ? ( ( true === $family['_ccpatio_coastal_frame_note'] || 1 === $family['_ccpatio_coastal_frame_note'] || '1' === (string) $family['_ccpatio_coastal_frame_note'] ) ? '1' : '0' )
                         : '0';
                 $product->update_meta_data( '_ccpatio_coastal_frame_note', $coastal_note );
-                // v1.0.3 / PR #18: strip coastal aluminum sub-note under Powder-Coated Frames.
+                // v1.8.8 / PR #18: strip coastal aluminum sub-note under Powder-Coated Frames.
                 $coastal_text = '';
                 $product->update_meta_data( '_ccpatio_coastal_frame_note_text', $coastal_text );
                 $product->update_meta_data( '_ccpatio_coastal_frame_note', '0' );
@@ -6082,7 +6082,7 @@ function ccpatio_hub_interactive_fabric_storefront_ui() {
  * Phase A4: echo coastal aluminum note when Hub stamped the flag.
  */
 function ccpatio_hub_coastal_frame_note_ui() {
-        // v1.0.3 / PR #18: coastal aluminum copy removed — render nothing under Powder-Coated Frames.
+        // v1.8.8 / PR #18: coastal aluminum copy removed — render nothing under Powder-Coated Frames.
         return;
 }
 
@@ -6589,7 +6589,7 @@ Contributors: ccpatio
 Requires at least: 5.8
 Tested up to: 6.7
 Requires PHP: 7.4
-Stable tag: 1.0.3
+Stable tag: 1.8.8
 License: Proprietary
 
 Bridges WooCommerce checkout shipping to Hub Middleware (https://hub.ccpatio.com/api/shipping/quote),
@@ -6598,7 +6598,7 @@ native Optional Add-Ons dynamic cart pricing, Track A buyer-option contracts (si
 exclusive upfront add-ons, conditional Dekton, interactive fabric color), and APF → canonical Katana
 SKU order-meta guard (_ccpatio_cushion_sku / _ccpatio_frame_sku / _ccpatio_tabletop_sku / _ccpatio_addons_selected_json).
 
-v1.0.3 (zero-trust-sync-cart-pf25): price_floor_edit_guard — woocommerce_is_purchasable / woocommerce_variation_is_purchasable hard-block any simple product or variation whose 'edit'-context (stored, pre-filter) price is blank or under $25, inside the fail-closed commerce_guard. ADD-* accessories and the canary SKUs (CANARY-TEST-DO-NOT-BUILD, FIN-TST-CANARY-01) are exempt; variable/grouped parents are gated per variation. Mirrors the Hub PRICE_FLOOR_ANOMALY_HOLD.
+v1.8.8 (zero-trust-sync-cart-pf25): price_floor_edit_guard — woocommerce_is_purchasable / woocommerce_variation_is_purchasable hard-block any simple product or variation whose 'edit'-context (stored, pre-filter) price is blank or under $25, inside the fail-closed commerce_guard. ADD-* accessories and the canary SKUs (CANARY-TEST-DO-NOT-BUILD, FIN-TST-CANARY-01) are exempt; variable/grouped parents are gated per variation. Mirrors the Hub PRICE_FLOOR_ANOMALY_HOLD.
 
 v1.8.6 (zero-trust-sync-cart): fail-closed commerce_guard on Throwable; multi-pass calculate_totals (prio 1 unwind + 9999 apply with _ccpatio_hub_pre_price/_ccpatio_hub_addon_delta); HPOS+Blocks FeaturesUtil; ≤16s quote timeout (10s+5s) with zero-$0 error-rate guard; never silent-downgrade live ecommerce→showroom without allow_commerce_downgrade; WAPF (+$…) prune retention; unique word-boundary finish Pass-2; armless/ottoman/pillow per-arm PDP/Cart parity; Chaise Arms/Casters/Frame Upgrade checkbox-only single-qty clamp ($200 max for FIN-ESY-MIS-ARMS).
 
@@ -6612,11 +6612,11 @@ v1.8.2 (TJM fabric guard + E-Commerce fabric lock): FIN-TJM-*/3P-* never render 
 
 v1.8.1 (flea fly-through remediation): Hub draftPostIds twins are drafted and their SKUs released as DRAFT-DUP-<id>-<sku> BEFORE bind so the canonical post claims its SKU (WOOSAH-TWIN); overwrite_legacy_media only replaces the gallery with a non-empty Hub gallery and otherwise keeps the existing gallery minus the hero; required swatch validation ignores hidden inputs; showroom_inquiry PDPs never show "out of stock"; WAPF Options / Grand total re-sync after WAPF re-renders.
 
-Build: zero-trust-sync-cart-pf25 (v1.0.3) — $25 'edit'-context purchasable floor + fail-closed commerce guard + multi-pass cart pricing + HPOS/Blocks FeaturesUtil + ≤16s quote timeout + Pull commerce-mode ringfence.
+Build: zero-trust-sync-cart-pf25 (v1.8.8) — $25 'edit'-context purchasable floor + fail-closed commerce guard + multi-pass cart pricing + HPOS/Blocks FeaturesUtil + ≤16s quote timeout + Pull commerce-mode ringfence.
 
 == Setup ==
-1. Upload and activate this plugin (v1.0.3 / build zero-trust-sync-cart-pf25) on your WooCommerce store.
-2. Confirm Plugins list shows Version 1.0.3 (and CC Patio Build: zero-trust-sync-cart-pf25 in the plugin header). Confirm view-source meta name="x-ccpatio-hub-build" content="1.0.3-zero-trust".
+1. Upload and activate this plugin (v1.8.8 / build zero-trust-sync-cart-pf25) on your WooCommerce store.
+2. Confirm Plugins list shows Version 1.8.8 (and CC Patio Build: zero-trust-sync-cart-pf25 in the plugin header). Confirm view-source meta name="x-ccpatio-hub-build" content="1.8.8-zero-trust".
 3. Activation auto-sets lbs/in/calc_taxes and attaches CC Patio Hub Freight to the US zone when possible.
 4. Authenticated Hub downloads pre-bake Hub URL + shared secret (still editable under WP Admin → WooCommerce → CC Patio Hub Sync AND the shipping method instance settings).
 5. Click "1-Click Auto-Configure Store Settings, Webhooks, Shipping Zone & TaxJar Flags".
@@ -7204,8 +7204,7 @@ export function hubShippingPhpHasV185ZeroTrustSimpleAtc(
     (php.includes("zero-trust-simple-atc") || php.includes("zero-trust")) &&
     php.includes("function ccpatio_hub_try_action") &&
     php.includes("function ccpatio_hub_try_filter") &&
-    (/meta name="x-ccpatio-hub-build" content="1\.8\.[5-9]-zero-trust"/.test(php) ||
-      /meta name="x-ccpatio-hub-build" content="1\.0\.3-zero-trust"/.test(php)) &&
+    /meta name="x-ccpatio-hub-build" content="1\.8\.[5-9]-zero-trust"/.test(php) &&
     php.includes("ccpatio-hub-zero-trust-atc") &&
     php.includes("elementor-widget-woocommerce-product-add-to-cart") &&
     php.includes("wp-block-woocommerce-add-to-cart-form") &&
@@ -7237,7 +7236,7 @@ export function hubShippingPhpHasV186ZeroTrust(
   const unwind = phpTopLevelFunction(php, "ccpatio_hub_unwind_hub_addon_delta");
   return (
     hubShippingPhpHasV185ZeroTrustSimpleAtc(php) &&
-    (/Version: 1\.8\.[6-9]\b/.test(php) || /Version: 1\.0\.3\b/.test(php)) &&
+    /Version: 1\.8\.[6-9]\b/.test(php) &&
     php.includes("zero-trust-sync-cart") &&
     php.includes("function ccpatio_hub_try_filter_commerce_guard") &&
     php.includes("ccpatio_hub_try_filter_commerce_guard( 'ccpatio_hub_showroom_is_purchasable'") &&
@@ -7263,8 +7262,7 @@ export function hubShippingPhpHasV186ZeroTrust(
     (finish.includes("1 === count( $matches )") || php.includes("1 === count( $matches )")) &&
     unwind.includes("_ccpatio_hub_addon_delta") &&
     pricing.includes("_ccpatio_hub_pre_price") &&
-    (/meta name="x-ccpatio-hub-build" content="1\.8\.[6-9]-zero-trust"/.test(php) ||
-      /meta name="x-ccpatio-hub-build" content="1\.0\.3-zero-trust"/.test(php)) &&
+    /meta name="x-ccpatio-hub-build" content="1\.8\.[6-9]-zero-trust"/.test(php) &&
     php.includes("data-arm-count") &&
     php.includes('mode==="per_arm"?arms:') &&
     php.includes("function ccpatio_hub_addon_is_single_qty") &&

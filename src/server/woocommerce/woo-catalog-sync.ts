@@ -536,6 +536,43 @@ export type BuildSurgicalWooPayloadOptions = {
 };
 
 /**
+ * PR #19 / Gate 4: draft pre-existing Woo variations that are NOT in the
+ * phase_1 keep set (launch_phase=later orphans, e.g. #30852 42X72 / 56X72).
+ * Omitting them from create/update is not enough — they stay purchasable.
+ */
+export function collectLaterVariationDraftUpdates(input: {
+  keepSkus: string[];
+  existingVariationIdsBySku?: Record<string, number> | null;
+  strippedLaterSkus?: string[] | null;
+}): Array<{ id: number; status: "draft"; sku?: string }> {
+  const keep = new Set(
+    (input.keepSkus ?? [])
+      .map((s) => String(s ?? "").trim().toUpperCase())
+      .filter(Boolean),
+  );
+  const stripped = new Set(
+    (input.strippedLaterSkus ?? [])
+      .map((s) => String(s ?? "").trim().toUpperCase())
+      .filter(Boolean),
+  );
+  const out: Array<{ id: number; status: "draft"; sku?: string }> = [];
+  const seen = new Set<number>();
+  for (const [sku, id] of Object.entries(input.existingVariationIdsBySku ?? {})) {
+    if (typeof id !== "number" || !Number.isFinite(id) || id <= 0) continue;
+    if (seen.has(id)) continue;
+    const upper = String(sku ?? "").trim().toUpperCase();
+    if (!upper) continue;
+    if (keep.has(upper)) continue;
+    // Draft any orphan not in the push keep-set. Prefer strippedLater when known.
+    if (stripped.size === 0 || stripped.has(upper) || !keep.has(upper)) {
+      seen.add(id);
+      out.push({ id, status: "draft", sku: upper });
+    }
+  }
+  return out;
+}
+
+/**
  * Build a surgical parent PUT body + variation batch payload.
  * Never includes protected meta or gallery images unless hero ownership is claimed.
  */
@@ -1755,8 +1792,6 @@ export async function pushParentToWoo(
     includeCopy?: boolean;
     overrideCategories?: boolean;
     units?: WooStoreUnits;
-    /** Skip gate only for internal recovery tooling — never for portal/API entrypoints. */
-    bypassPublishGate?: boolean;
   },
 ): Promise<{
   dryRun: boolean;
@@ -1769,6 +1804,7 @@ export async function pushParentToWoo(
   canPublish?: boolean;
   blockReasons?: string[];
   publishGate?: ParentWooPublishGateResult;
+  draftedLaterVariationIds?: number[];
 }> {
   // Anti-bulldozer: strip CAD placeholder URLs; never wipe live Woo with [].
   const sanitizedGallery = sanitizeOutboundWooGalleryUrls(parent.galleryImageUrls);
@@ -1785,26 +1821,16 @@ export async function pushParentToWoo(
 
   // Fail-closed: every portal/API push must supply publishGateRows. Missing rows
   // hard-block live writes; dry-run still returns structured blockReasons.
-  const publishGate: ParentWooPublishGateResult =
-    options?.bypassPublishGate === true
-      ? {
-          canPublish: true,
-          blockReasons: [],
-          checklist: [],
-          phase1Rows: [],
-          strippedLaterSkus: [],
-        }
-      : Array.isArray(parent.publishGateRows)
-        ? evaluateParentWooPublishGate(parent.publishGateRows)
-        : {
-            canPublish: false,
-            blockReasons: [
-              "Blocked: Missing publish gate rows (fail-closed)",
-            ],
-            checklist: [],
-            phase1Rows: [],
-            strippedLaterSkus: [],
-          };
+  // PR #19: removed bypassPublishGate — no caller may skip the Phase-1 + Mia gate.
+  const publishGate: ParentWooPublishGateResult = Array.isArray(parent.publishGateRows)
+    ? evaluateParentWooPublishGate(parent.publishGateRows)
+    : {
+        canPublish: false,
+        blockReasons: ["Blocked: Missing publish gate rows (fail-closed)"],
+        checklist: [],
+        phase1Rows: [],
+        strippedLaterSkus: [],
+      };
 
   if (!publishGate.canPublish && !options?.dryRun) {
     throw new WooParentPublishGateError(publishGate);
@@ -2077,14 +2103,36 @@ export async function pushParentToWoo(
     includeCopy,
     overrideCategories: options?.overrideCategories === true,
   });
+  // PR #19: draft pre-existing later/orphan variations already sitting on the Woo parent
+  // (e.g. #30852 FIN-BRV-COF-TAB-42X72 / 56X72) — omit-from-payload alone leaves them live.
+  const laterDrafts = collectLaterVariationDraftUpdates({
+    keepSkus: parent.variations.map((v) => v.sku),
+    existingVariationIdsBySku: parent.existingVariationIdsBySku,
+    strippedLaterSkus: publishGate.strippedLaterSkus,
+  });
+  if (laterDrafts.length > 0) {
+    const existingUpdateIds = new Set(
+      built.variationBatch.update
+        .map((u) => (typeof u.id === "number" ? u.id : null))
+        .filter((id): id is number => id != null),
+    );
+    for (const draft of laterDrafts) {
+      if (existingUpdateIds.has(draft.id)) continue;
+      built.variationBatch.update.push({ id: draft.id, status: "draft" });
+    }
+    (built.dryRunPreview as Record<string, unknown>).draftedLaterVariations =
+      laterDrafts;
+  }
   if (imageWarnings.length > 0) {
     (built.dryRunPreview as Record<string, unknown>).imageWarnings = imageWarnings;
   }
 
+  const draftedLaterVariationIds = laterDrafts.map((d) => d.id);
   const gateFields = {
     canPublish: publishGate.canPublish,
     blockReasons: publishGate.blockReasons,
     publishGate,
+    draftedLaterVariationIds,
   };
 
   if (options?.dryRun || !resolveWooConnection().configured) {

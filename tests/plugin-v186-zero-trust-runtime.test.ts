@@ -76,14 +76,14 @@ function dockerPhp(image: string, args: string[], env: Record<string, string> = 
 
 describe("plugin v1.8.6 — metadata + helper", () => {
   it("ships 1.8.7 (v1.8.6 zero-trust contract + $25 floor) with 1.8.7-zero-trust meta stamp", () => {
-    expect(HUB_SHIPPING_PLUGIN_VERSION).toBe("1.0.3");
+    expect(HUB_SHIPPING_PLUGIN_VERSION).toBe("1.8.8");
     expect(HUB_SHIPPING_PLUGIN_BUILD).toMatch(/^zero-trust/);
-    expect(baked).toContain("Version: 1.0.3");
-    expect(baked).toContain("define( 'CCPATIO_HUB_SHIPPING_VERSION', '1.0.3' );");
+    expect(baked).toContain("Version: 1.8.8");
+    expect(baked).toContain("define( 'CCPATIO_HUB_SHIPPING_VERSION', '1.8.8' );");
     expect(baked).toContain(`CC Patio Build: ${HUB_SHIPPING_PLUGIN_BUILD}`);
-    expect(baked).toContain('meta name="x-ccpatio-hub-build" content="1.0.3-zero-trust"');
-    expect(CCPATIO_HUB_SHIPPING_README).toContain("Stable tag: 1.0.3");
-    expect(CCPATIO_HUB_SHIPPING_README).toMatch(/v1\.0\.3 \(zero-trust/);
+    expect(baked).toContain('meta name="x-ccpatio-hub-build" content="1.8.8-zero-trust"');
+    expect(CCPATIO_HUB_SHIPPING_README).toContain("Stable tag: 1.8.8");
+    expect(CCPATIO_HUB_SHIPPING_README).toMatch(/v1\.8\.8 \(zero-trust/);
     expect(CCPATIO_HUB_SHIPPING_README).toMatch(/v1\.8\.6 \(zero-trust/);
   });
 

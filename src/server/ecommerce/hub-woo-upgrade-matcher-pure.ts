@@ -88,7 +88,7 @@ export const LEGACY_WEBSITE_UPGRADE_SPECS: readonly LegacyWebsiteUpgradeSpec[] =
       FLY_TABLE_12X48_ADDON_SKU,
       FLY_TABLE_15X30_ADDON_SKU,
     ],
-    defaultPriceUsd: 480,
+    defaultPriceUsd: 500,
   },
   {
     key: "umbrella_holder",
@@ -207,7 +207,7 @@ function parsePriceFromText(raw: string): number | null {
 
 /**
  * Parse legacy website upgrade price lines from either raw metadata summary
- * (`ironwood_price=200; arms_price=200; casters_price=200; fly_tables_price=480`)
+ * (`ironwood_price=200; arms_price=200; casters_price=200; fly_tables_price=500`)
  * or plain-English formatted lines (`Ironwood upgrade price on website: $200.00`
  * or `Ironwood ($200)`).
  */
