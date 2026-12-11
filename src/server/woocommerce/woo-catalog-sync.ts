@@ -511,9 +511,14 @@ export function resolveW3dEnabledMetaValue(input: {
   return existing ? normalize(existing.value) : null;
 }
 
+/** Live Supabase public cad-models prefix (Hub-hosted finished .obj for W3D viewer). */
+export const W3D_SUPABASE_CAD_MODELS_PUBLIC_PREFIX =
+  "https://nnvxmrwazvxuojgvzxrz.supabase.co/storage/v1/object/public/cad-models/";
+
 /**
  * Normalize `_w3d_model_url` for live surgical meta.
  * - Rewrites `ccpatio.com` / `ccpatiodev2.primeview.com` → `www.ccpatio.com`
+ * - Allowlists Hub-hosted Supabase `cad-models` public `.obj` URLs (PR #29)
  * - Never emits staging hosts when target is live www
  * - Null/empty → null (omit; never blank-wipe an existing Yardi .obj)
  */
@@ -539,6 +544,18 @@ export function resolveW3dModelUrlMetaValue(input: {
         u.protocol = "https:";
         u.hostname = "www.ccpatio.com";
         return u.toString();
+      }
+      // PR #29: preserve Hub-finished .obj on public Supabase cad-models (CORS-enabled).
+      if (host === "nnvxmrwazvxuojgvzxrz.supabase.co") {
+        const path = u.pathname || "";
+        if (
+          path.startsWith("/storage/v1/object/public/cad-models/") &&
+          path.toLowerCase().endsWith(".obj")
+        ) {
+          u.protocol = "https:";
+          return u.toString();
+        }
+        return null;
       }
       // Refuse to push any remaining staging host as-is.
       if (/primeview\.com$/i.test(host)) return null;

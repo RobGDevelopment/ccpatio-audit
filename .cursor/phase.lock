@@ -1,18 +1,20 @@
 {
-  "phase_id": "pr28-w3d-preserve-yes-and-origin",
-  "intent": "PR #28: pushParentToWoo never coerces _w3d_enabled yes→1; normalizes _w3d_model_url to same-origin https://www.ccpatio.com. KEEP WP plugin v1.8.10 frozen. Live Buy Now restore via temp ops scripts (meta_data ONLY).",
+  "phase_id": "pr29-hub-3d-finisher",
+  "intent": "PR #29: In-house Hub Blender 3D finisher + activate last 3 Phase-1 3D models (#30852, #30777, #28335 → 41/41) + Hub phase_1 badge alignment 43→41. KEEP WP plugin v1.8.10 frozen. Woo creds from vendor_credentials only (www.ccpatio.com). Strict _w3d* meta_data-only writes on the 3 targets.",
   "mode": "edit",
-  "base_ref": "5bdf1752479749a9b828814ab419057778fc2f3d",
+  "base_ref": "9029a815a8cb723e77ae4d48ed2755542f731b3e",
   "override_blast_cap": true,
-  "expected_blast_radius": 4,
-  "target_test": "npx vitest run tests/pr28-w3d-preserve-yes-and-origin.test.ts tests/woo-hub-mapping-sync-pricing-hardening.test.ts && npx tsc --noEmit && npm run build",
+  "expected_blast_radius": 6,
+  "target_test": "npx vitest run tests/pr29-hub-3d-finisher.test.ts tests/pr28-w3d-preserve-yes-and-origin.test.ts && npx tsc --noEmit && npm run build",
   "allowed_files": [
     ".cursor/phase.lock",
+    "scripts/cad/hub-3d-finisher.py",
+    "src/server/cad/hub3dFinisher.ts",
     "src/server/woocommerce/woo-catalog-sync.ts",
-    "tests/pr28-w3d-preserve-yes-and-origin.test.ts",
-    "tests/woo-hub-mapping-sync-pricing-hardening.test.ts"
+    "tests/pr29-hub-3d-finisher.test.ts",
+    "tests/pr28-w3d-preserve-yes-and-origin.test.ts"
   ],
   "status": "in_progress",
   "certification": null,
-  "notes": "Plugin frozen at v1.8.10. Live Woo PUT meta_data-only for Buy Now restore uses Hub Postgres vendor_credentials (www.ccpatio.com only). Temp scripts in %TEMP%\\ccpatio-w3d-restore."
+  "notes": "Plugin frozen at v1.8.10. Live Woo PUT meta_data-only for 3 products via Hub Postgres vendor_credentials. Ripple+Side+Table.zip is Collada XML (<?xml) not PK zip."
 }
