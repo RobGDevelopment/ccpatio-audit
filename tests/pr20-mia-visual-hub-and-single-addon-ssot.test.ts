@@ -204,9 +204,9 @@ describe("PR #20 — WAPF sanitizer (preserve 3D finishes, strip coastal, prune 
   });
 });
 
-describe("PR #20 — plugin v1.8.9 storefront contracts", () => {
-  it("ships monotonic 1.8.9 with verbatim descriptions, Ironwood contingency, coastal suppress, FAQ", () => {
-    expect(HUB_SHIPPING_PLUGIN_VERSION).toBe("1.8.9");
+describe("PR #20 — plugin v1.8.10 storefront contracts", () => {
+  it("ships monotonic 1.8.10 with verbatim descriptions, Ironwood contingency, coastal suppress, FAQ", () => {
+    expect(HUB_SHIPPING_PLUGIN_VERSION).toBe("1.8.10");
     expect(hubShippingPhpHasV189SingleAddonSsot()).toBe(true);
     expect(CCPATIO_HUB_SHIPPING_PHP).toContain("ccpatio-addon-description");
     expect(CCPATIO_HUB_SHIPPING_PHP).toContain(

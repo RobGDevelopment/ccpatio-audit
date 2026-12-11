@@ -9,9 +9,9 @@ const PHP_PATH = `${PLUGIN_SLUG}/${PLUGIN_SLUG}.php`;
 const README_PATH = `${PLUGIN_SLUG}/README.txt`;
 
 /** Identifiable storefront plugin version — bump whenever checkout rate policy or Track A storefront contracts change. */
-/** WordPress plugin Version header — PR #20 bumps monotonic v1.8.9 (verbatim add-on descriptions, Ironwood-on-Arms, coastal Elementor suppression, disclaimer/PDF/FAQ). */
-export const HUB_SHIPPING_PLUGIN_VERSION = "1.8.9";
-/** PR #20 PREV 1.8.8 → NEXT 1.8.9 */
+/** WordPress plugin Version header — PR #21 bumps monotonic v1.8.10 (server-HTML Ironwood disabled + cart strip; WAPF object PUT + Headrest Cushion fallback). */
+export const HUB_SHIPPING_PLUGIN_VERSION = "1.8.10";
+/** PR #21 PREV 1.8.9 → NEXT 1.8.10 */
 /** Alias kept for operator notes / Downloads zip labeling. */
 export const HUB_SHIPPING_PLUGIN_PACKAGE_LABEL = HUB_SHIPPING_PLUGIN_VERSION;
 /** Build stamp baked into PHP header so staging can prove the new ZIP is installed. */
@@ -146,7 +146,7 @@ export const CCPATIO_HUB_SHIPPING_PHP = `<?php
 /**
  * Plugin Name: CC Patio Hub Shipping
  * Description: Hub freight quotes (POST /api/shipping/quote) + WooCommerce → CC Patio Hub Sync (1-Click Pull) + local 1-Click Auto-Configure Store + APF canonical SKU guard + native Storefront Add-Ons cart pricing.
- * Version: 1.8.9
+ * Version: 1.8.10
  * Author: CC Patio
  * Requires at least: 5.8
  * Requires PHP: 7.4
@@ -160,7 +160,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 define( 'CCPATIO_HUB_SHIPPING_FILE', __FILE__ );
-define( 'CCPATIO_HUB_SHIPPING_VERSION', '1.8.9' );
+define( 'CCPATIO_HUB_SHIPPING_VERSION', '1.8.10' );
 define( 'CCPATIO_HUB_SHIPPING_BUILD', 'zero-trust-sync-cart-pf25' );
 
 /**
@@ -255,7 +255,7 @@ function ccpatio_hub_try_filter_closed( $fn ) {
 
 function ccpatio_hub_zero_trust_build_meta() {
         try {
-                echo '<meta name="x-ccpatio-hub-build" content="1.8.9-zero-trust" />' . "\n";
+                echo '<meta name="x-ccpatio-hub-build" content="1.8.10-zero-trust" />' . "\n";
                 if ( ! function_exists( 'is_product' ) || ! is_product() ) {
                         return;
                 }
@@ -1015,7 +1015,7 @@ function ccpatio_hub_sync_render_page() {
                 if (btn) {
                         btn.addEventListener('click', function () {
                                 btn.disabled = true;
-                                log.textContent = 'Pulling feed from Hub (paginated v1.8.9)…\\n';
+                                log.textContent = 'Pulling feed from Hub (paginated v1.8.10)…\\n';
                                 var phase = 'finishes';
                                 var offset = 0;
                                 var limit = 6;
@@ -4473,13 +4473,18 @@ function ccpatio_hub_render_storefront_addons() {
                 $display_unit = $is_per_arm ? (float) $a['unitPrice'] : (float) $a['priceDelta'];
                 $price_fmt = number_format( $display_unit, 2 );
                 $suffix = $is_per_arm ? ' / arm' : '';
-                echo '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px;font-size:12px;">';
                 $needs_dekton = ! empty( $a['requiresDektonFinish'] );
                 $is_ironwood = in_array( strtoupper( $sku ), array( 'ADDON-IRONWOOD-UPGRADE', 'FIN-ESY-MIS-ADDIRONWOOD' ), true );
                 $iron_depends = $is_ironwood ? ' data-depends-on="FIN-ESY-MIS-ARMS"' : '';
+                // v1.8.10: Arms never pre-checked in server HTML → Ironwood starts disabled so
+                // NitroPack delayed JS cannot check Ironwood before Arms.
+                $iron_disabled_attr = $is_ironwood ? ' disabled="disabled" aria-disabled="true"' : '';
+                $iron_row_style = $is_ironwood ? 'opacity:0.45;' : '';
+                $iron_hint_display = $is_ironwood ? 'inline' : 'none';
+                echo '<div class="ccpatio-addon-row' . ( $is_ironwood ? ' ccpatio-addon-ironwood-row' : '' ) . '" style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px;font-size:12px;' . $iron_row_style . '">';
                 echo '<label style="display:flex;align-items:center;gap:6px;cursor:pointer;flex:1;" class="ccpatio-addon-label' . ( $is_ironwood ? ' ccpatio-addon-ironwood' : '' ) . '">';
-                echo '<input type="checkbox" class="ccpatio-addon-cb" name="ccpatio_addons[' . esc_attr( $sku ) . ']" value="1" data-price="' . esc_attr( (string) $display_unit ) . '" data-sku="' . esc_attr( $sku ) . '" data-pricing-mode="' . esc_attr( $is_per_arm ? 'per_arm' : 'flat' ) . '" data-single-qty="' . ( $single_qty ? '1' : '0' ) . '" data-requires-dekton="' . ( $needs_dekton ? '1' : '0' ) . '"' . $iron_depends . ' />';
-                echo '<span><strong>' . esc_html( $a['label'] ) . '</strong> (+$' . esc_html( $price_fmt ) . esc_html( $suffix ) . ')' . ( $needs_dekton ? ' <em style="color:#a16207;">' . esc_html__( 'Dekton finish required', 'ccpatio-hub-shipping' ) . '</em>' : '' ) . ( $is_ironwood ? ' <em class="ccpatio-ironwood-hint" style="color:#71717a;display:none;">' . esc_html__( 'Select Arms above to add Ironwood accents', 'ccpatio-hub-shipping' ) . '</em>' : '' ) . '</span>';
+                echo '<input type="checkbox" class="ccpatio-addon-cb" name="ccpatio_addons[' . esc_attr( $sku ) . ']" value="1" data-price="' . esc_attr( (string) $display_unit ) . '" data-sku="' . esc_attr( $sku ) . '" data-pricing-mode="' . esc_attr( $is_per_arm ? 'per_arm' : 'flat' ) . '" data-single-qty="' . ( $single_qty ? '1' : '0' ) . '" data-requires-dekton="' . ( $needs_dekton ? '1' : '0' ) . '"' . $iron_depends . $iron_disabled_attr . ' />';
+                echo '<span><strong>' . esc_html( $a['label'] ) . '</strong> (+$' . esc_html( $price_fmt ) . esc_html( $suffix ) . ')' . ( $needs_dekton ? ' <em style="color:#a16207;">' . esc_html__( 'Dekton finish required', 'ccpatio-hub-shipping' ) . '</em>' : '' ) . ( $is_ironwood ? ' <em class="ccpatio-ironwood-hint" style="color:#71717a;display:' . $iron_hint_display . ';">' . esc_html__( 'Select Arms above to add Ironwood accents', 'ccpatio-hub-shipping' ) . '</em>' : '' ) . '</span>';
                 echo '</label>';
                 if ( $is_per_arm ) {
                         echo '<input type="hidden" class="ccpatio-addon-qty" name="ccpatio_addons_qty[' . esc_attr( $sku ) . ']" value="' . esc_attr( (string) max( 0, $arm_count ) ) . '" data-sku="' . esc_attr( $sku ) . '" />';
@@ -4534,7 +4539,7 @@ function ccpatio_hub_render_storefront_addons() {
                 . 'function readRaw(el){if(!el)return 0;var t=(el.textContent||"").trim();if(el.getAttribute("data-ccpatio-written")===t)return parseFloat(el.getAttribute("data-ccpatio-raw")||"0")||0;var v=num(t);el.setAttribute("data-ccpatio-raw",String(v));return v;}'
                 . 'function writeVal(el,v){if(!el)return;var t=money(v);el.textContent=t;el.setAttribute("data-ccpatio-written",t);}'
                 . 'function variationBase(){var vp=form.querySelector(".woocommerce-variation-price ins .amount")||form.querySelector(".woocommerce-variation-price .amount");return vp?num(vp.textContent):0;}'
-                . 'function syncIronwoodRequiresArms(){var armsCb=wrap.querySelector(".ccpatio-addon-cb[data-sku=\\"FIN-ESY-MIS-ARMS\\"]");var ironSkus=["ADDON-IRONWOOD-UPGRADE","FIN-ESY-MIS-ADDIRONWOOD"];ironSkus.forEach(function(sku){var cb=wrap.querySelector(".ccpatio-addon-cb[data-sku=\\""+sku+"\\"]");if(!cb)return;var row=cb.closest(".ccpatio-addon-ironwood")||cb.parentElement;var hint=row&&row.querySelector?row.querySelector(".ccpatio-ironwood-hint"):null;if(armsCb&&!armsCb.checked){cb.checked=false;cb.disabled=true;if(row){row.style.opacity="0.45";}if(hint){hint.style.display="inline";}}else{cb.disabled=false;if(row){row.style.opacity="1";}if(hint){hint.style.display="none";}}});}function hubAdd(){syncIronwoodRequiresArms();var add=0;var arms=Math.max(0,parseInt(wrap.getAttribute("data-arm-count")||"0",10)||0);wrap.querySelectorAll(".ccpatio-addon-cb").forEach(function(cb){var sku=cb.getAttribute("data-sku");var needs=cb.getAttribute("data-requires-dekton")==="1";if(needs){var sel=wrap.querySelector(".ccpatio-addon-dekton-sel[data-sku=\\""+sku+"\\"]");if(sel){sel.disabled=!cb.checked;sel.required=!!cb.checked;if(!cb.checked)sel.value="";}}var chWrap=wrap.querySelector(".ccpatio-addon-choice[data-addon-sku=\\""+sku+"\\"]");var chSel=wrap.querySelector(".ccpatio-addon-choice-sel[data-sku=\\""+sku+"\\"]");if(chWrap&&chSel){chWrap.style.display=cb.checked?"block":"none";chSel.disabled=!cb.checked;chSel.required=!!cb.checked;if(!cb.checked)chSel.value="";}if(!cb.checked)return;var mode=cb.getAttribute("data-pricing-mode")||"flat";var single=cb.getAttribute("data-single-qty")==="1"||sku==="FIN-ESY-MIS-ARMS"||sku==="FIN-ESY-CHS"||sku==="ADDON-IRONWOOD-UPGRADE";var qEl=wrap.querySelector(".ccpatio-addon-qty[data-sku=\\""+sku+"\\"]");var q=mode==="per_arm"?arms:(single?1:Math.max(1,Math.min(6,parseInt(qEl&&qEl.value||"1",10)||1)));add+=(parseFloat(cb.getAttribute("data-price")||"0")||0)*q;});return add;}'
+                . 'function syncIronwoodRequiresArms(){var armsCb=wrap.querySelector(".ccpatio-addon-cb[data-sku=\\"FIN-ESY-MIS-ARMS\\"]");var ironSkus=["ADDON-IRONWOOD-UPGRADE","FIN-ESY-MIS-ADDIRONWOOD"];ironSkus.forEach(function(sku){var cb=wrap.querySelector(".ccpatio-addon-cb[data-sku=\\""+sku+"\\"]");if(!cb)return;var row=cb.closest(".ccpatio-addon-ironwood-row")||cb.closest(".ccpatio-addon-ironwood")||cb.parentElement;var hint=(row&&row.querySelector?row.querySelector(".ccpatio-ironwood-hint"):null)||(cb.parentElement&&cb.parentElement.querySelector?cb.parentElement.querySelector(".ccpatio-ironwood-hint"):null);if(armsCb&&!armsCb.checked){cb.checked=false;cb.disabled=true;cb.setAttribute("aria-disabled","true");if(row){row.style.opacity="0.45";}if(hint){hint.style.display="inline";}}else{cb.disabled=false;cb.removeAttribute("aria-disabled");if(row){row.style.opacity="1";}if(hint){hint.style.display="none";}}});}function hubAdd(){syncIronwoodRequiresArms();var add=0;var arms=Math.max(0,parseInt(wrap.getAttribute("data-arm-count")||"0",10)||0);wrap.querySelectorAll(".ccpatio-addon-cb").forEach(function(cb){var sku=cb.getAttribute("data-sku");var needs=cb.getAttribute("data-requires-dekton")==="1";if(needs){var sel=wrap.querySelector(".ccpatio-addon-dekton-sel[data-sku=\\""+sku+"\\"]");if(sel){sel.disabled=!cb.checked;sel.required=!!cb.checked;if(!cb.checked)sel.value="";}}var chWrap=wrap.querySelector(".ccpatio-addon-choice[data-addon-sku=\\""+sku+"\\"]");var chSel=wrap.querySelector(".ccpatio-addon-choice-sel[data-sku=\\""+sku+"\\"]");if(chWrap&&chSel){chWrap.style.display=cb.checked?"block":"none";chSel.disabled=!cb.checked;chSel.required=!!cb.checked;if(!cb.checked)chSel.value="";}if(!cb.checked)return;var mode=cb.getAttribute("data-pricing-mode")||"flat";var single=cb.getAttribute("data-single-qty")==="1"||sku==="FIN-ESY-MIS-ARMS"||sku==="FIN-ESY-CHS"||sku==="ADDON-IRONWOOD-UPGRADE";var qEl=wrap.querySelector(".ccpatio-addon-qty[data-sku=\\""+sku+"\\"]");var q=mode==="per_arm"?arms:(single?1:Math.max(1,Math.min(6,parseInt(qEl&&qEl.value||"1",10)||1)));add+=(parseFloat(cb.getAttribute("data-price")||"0")||0)*q;});return add;}'
                 . 'function upd(){var sub=wrap.querySelector(".ccpatio-addons-subtotal");var base=sub?(parseFloat(sub.getAttribute("data-base")||"0")||0):0;var add=hubAdd();if(sub){sub.textContent=add>0?("Selected Add-Ons: +$"+add.toFixed(2)+(base>0?(" · Est. Subtotal: $"+(base+add).toFixed(2)):"")):"";}'
                 . 'var optEl=valueEl(".wapf-options-total",/^options total/i);var grandEl=valueEl(".wapf-grand-total",/^grand total/i);if(!optEl&&!grandEl)return;var prodEl=valueEl(".wapf-product-total",/^product total/i);var vb=variationBase();var b=prodEl?num(prodEl.textContent):(vb>0?vb:base);var wopt=readRaw(optEl);if(optEl)writeVal(optEl,wopt+add);if(grandEl)writeVal(grandEl,b+wopt+add);}'
                 . 'function later(){setTimeout(upd,120);setTimeout(upd,400);}wrap.addEventListener("change",upd);if(form!==wrap){form.addEventListener("change",later);form.addEventListener("input",later);}if(window.jQuery){window.jQuery(document.body).on("found_variation reset_data","form.variations_form",later);}upd();later();'
@@ -4813,6 +4818,65 @@ function ccpatio_hub_validate_ironwood_requires_arms( $passed, $product_id, $qua
         return $passed;
 }
 add_filter( 'woocommerce_add_to_cart_validation', 'ccpatio_hub_validate_ironwood_requires_arms', 12, 3 );
+
+/**
+ * v1.8.10 defense-in-depth: strip Ironwood from submitted ccpatio_addons / cart item
+ * data when FIN-ESY-MIS-ARMS is absent (pairs with server-HTML disabled + validation).
+ */
+function ccpatio_hub_strip_ironwood_without_arms_cart_data( $cart_item_data, $product_id = 0, $variation_id = 0 ) {
+        unset( $product_id, $variation_id );
+        if ( ! is_array( $cart_item_data ) ) {
+                $cart_item_data = array();
+        }
+        $iron_skus = array( 'ADDON-IRONWOOD-UPGRADE', 'FIN-ESY-MIS-ADDIRONWOOD' );
+        if ( ! empty( $_POST['ccpatio_addons'] ) && is_array( $_POST['ccpatio_addons'] ) ) {
+                $posted = array();
+                foreach ( $_POST['ccpatio_addons'] as $raw_sku => $checked ) {
+                        if ( empty( $checked ) ) {
+                                continue;
+                        }
+                        $posted[ strtoupper( sanitize_text_field( wp_unslash( (string) $raw_sku ) ) ) ] = (string) $raw_sku;
+                }
+                $arms_on = isset( $posted['FIN-ESY-MIS-ARMS'] );
+                if ( ! $arms_on ) {
+                        foreach ( $iron_skus as $iron_sku ) {
+                                if ( isset( $posted[ $iron_sku ] ) ) {
+                                        unset( $_POST['ccpatio_addons'][ $posted[ $iron_sku ] ] );
+                                }
+                        }
+                }
+        }
+        if ( ! empty( $cart_item_data['_ccpatio_addons_selected'] ) && is_array( $cart_item_data['_ccpatio_addons_selected'] ) ) {
+                $has_arms = false;
+                foreach ( $cart_item_data['_ccpatio_addons_selected'] as $a ) {
+                        if ( ! is_array( $a ) ) {
+                                continue;
+                        }
+                        $sku = strtoupper( (string) ( isset( $a['sku'] ) ? $a['sku'] : ( isset( $a['addonSku'] ) ? $a['addonSku'] : '' ) ) );
+                        if ( 'FIN-ESY-MIS-ARMS' === $sku ) {
+                                $has_arms = true;
+                                break;
+                        }
+                }
+                if ( ! $has_arms ) {
+                        $kept = array();
+                        foreach ( $cart_item_data['_ccpatio_addons_selected'] as $a ) {
+                                if ( ! is_array( $a ) ) {
+                                        continue;
+                                }
+                                $sku = strtoupper( (string) ( isset( $a['sku'] ) ? $a['sku'] : ( isset( $a['addonSku'] ) ? $a['addonSku'] : '' ) ) );
+                                if ( in_array( $sku, $iron_skus, true ) ) {
+                                        continue;
+                                }
+                                $kept[] = $a;
+                        }
+                        $cart_item_data['_ccpatio_addons_selected'] = $kept;
+                }
+        }
+        return $cart_item_data;
+}
+add_filter( 'woocommerce_add_cart_item_data', 'ccpatio_hub_strip_ironwood_without_arms_cart_data', 15, 3 );
+add_filter( 'woocommerce_add_cart_item_data', 'ccpatio_hub_strip_ironwood_without_arms_cart_data', 25, 3 );
 
 function ccpatio_hub_validate_addon_choice( $passed, $product_id, $quantity = 1 ) {
         unset( $quantity );
@@ -6684,7 +6748,7 @@ Contributors: ccpatio
 Requires at least: 5.8
 Tested up to: 6.7
 Requires PHP: 7.4
-Stable tag: 1.8.9
+Stable tag: 1.8.10
 License: Proprietary
 
 Bridges WooCommerce checkout shipping to Hub Middleware (https://hub.ccpatio.com/api/shipping/quote),
@@ -6692,6 +6756,8 @@ provides WooCommerce → CC Patio Hub Sync (1-Click Pull & Sync), local 1-Click 
 native Optional Add-Ons dynamic cart pricing, Track A buyer-option contracts (singleton axis prune,
 exclusive upfront add-ons, conditional Dekton, interactive fabric color), and APF → canonical Katana
 SKU order-meta guard (_ccpatio_cushion_sku / _ccpatio_frame_sku / _ccpatio_tabletop_sku / _ccpatio_addons_selected_json).
+
+v1.8.10 (ironwood-server-html-disabled): initial server-HTML disabled="disabled" + aria-disabled on Ironwood when Arms unchecked; woocommerce_add_cart_item_data strips ADDON-IRONWOOD-UPGRADE without FIN-ESY-MIS-ARMS; pairs with Hub WAPF object PUT + Headrest Fabric Cushion fallback (zero +3% surcharge).
 
 v1.8.9 (mia-visual-hub-single-addon-ssot): verbatim Hub add-on .description under checkbox labels; Ironwood-on-Arms contingency (disable/dim + Select Arms hint + PHP cart guard); sitewide Elementor .elementor-element-31e9e4aa + WAPF coastal description suppression when coastal note disabled; Hub disclaimer/PDF/FAQ Product Details rendering; single-owner WAPF add-on prune + Headrest Fabric swatch inject on chaises.
 
@@ -6709,11 +6775,11 @@ v1.8.2 (TJM fabric guard + E-Commerce fabric lock): FIN-TJM-*/3P-* never render 
 
 v1.8.1 (flea fly-through remediation): Hub draftPostIds twins are drafted and their SKUs released as DRAFT-DUP-<id>-<sku> BEFORE bind so the canonical post claims its SKU (WOOSAH-TWIN); overwrite_legacy_media only replaces the gallery with a non-empty Hub gallery and otherwise keeps the existing gallery minus the hero; required swatch validation ignores hidden inputs; showroom_inquiry PDPs never show "out of stock"; WAPF Options / Grand total re-sync after WAPF re-renders.
 
-Build: zero-trust-sync-cart-pf25 (v1.8.9) — $25 'edit'-context purchasable floor + fail-closed commerce guard + multi-pass cart pricing + HPOS/Blocks FeaturesUtil + ≤16s quote timeout + Pull commerce-mode ringfence.
+Build: zero-trust-sync-cart-pf25 (v1.8.10) — $25 'edit'-context purchasable floor + fail-closed commerce guard + multi-pass cart pricing + HPOS/Blocks FeaturesUtil + ≤16s quote timeout + Pull commerce-mode ringfence.
 
 == Setup ==
-1. Upload and activate this plugin (v1.8.9 / build zero-trust-sync-cart-pf25) on your WooCommerce store.
-2. Confirm Plugins list shows Version 1.8.9 (and CC Patio Build: zero-trust-sync-cart-pf25 in the plugin header). Confirm view-source meta name="x-ccpatio-hub-build" content="1.8.9-zero-trust".
+1. Upload and activate this plugin (v1.8.10 / build zero-trust-sync-cart-pf25) on your WooCommerce store.
+2. Confirm Plugins list shows Version 1.8.10 (and CC Patio Build: zero-trust-sync-cart-pf25 in the plugin header). Confirm view-source meta name="x-ccpatio-hub-build" content="1.8.10-zero-trust".
 3. Activation auto-sets lbs/in/calc_taxes and attaches CC Patio Hub Freight to the US zone when possible.
 4. Authenticated Hub downloads pre-bake Hub URL + shared secret (still editable under WP Admin → WooCommerce → CC Patio Hub Sync AND the shipping method instance settings).
 5. Click "1-Click Auto-Configure Store Settings, Webhooks, Shipping Zone & TaxJar Flags".
@@ -7301,7 +7367,7 @@ export function hubShippingPhpHasV185ZeroTrustSimpleAtc(
     (php.includes("zero-trust-simple-atc") || php.includes("zero-trust")) &&
     php.includes("function ccpatio_hub_try_action") &&
     php.includes("function ccpatio_hub_try_filter") &&
-    /meta name="x-ccpatio-hub-build" content="1\.8\.[5-9]-zero-trust"/.test(php) &&
+    /meta name="x-ccpatio-hub-build" content="1\.8\.(?:[5-9]|1[0-9])-zero-trust"/.test(php) &&
     php.includes("ccpatio-hub-zero-trust-atc") &&
     php.includes("elementor-widget-woocommerce-product-add-to-cart") &&
     php.includes("wp-block-woocommerce-add-to-cart-form") &&
@@ -7333,7 +7399,7 @@ export function hubShippingPhpHasV186ZeroTrust(
   const unwind = phpTopLevelFunction(php, "ccpatio_hub_unwind_hub_addon_delta");
   return (
     hubShippingPhpHasV185ZeroTrustSimpleAtc(php) &&
-    /Version: 1\.8\.[6-9]\b/.test(php) &&
+    /Version: 1\.8\.(?:[6-9]|1[0-9])\b/.test(php) &&
     php.includes("zero-trust-sync-cart") &&
     php.includes("function ccpatio_hub_try_filter_commerce_guard") &&
     php.includes("ccpatio_hub_try_filter_commerce_guard( 'ccpatio_hub_showroom_is_purchasable'") &&
@@ -7359,7 +7425,7 @@ export function hubShippingPhpHasV186ZeroTrust(
     (finish.includes("1 === count( $matches )") || php.includes("1 === count( $matches )")) &&
     unwind.includes("_ccpatio_hub_addon_delta") &&
     pricing.includes("_ccpatio_hub_pre_price") &&
-    /meta name="x-ccpatio-hub-build" content="1\.8\.[6-9]-zero-trust"/.test(php) &&
+    /meta name="x-ccpatio-hub-build" content="1\.8\.(?:[6-9]|1[0-9])-zero-trust"/.test(php) &&
     php.includes("data-arm-count") &&
     php.includes('mode==="per_arm"?arms:') &&
     php.includes("function ccpatio_hub_addon_is_single_qty") &&
@@ -7413,6 +7479,7 @@ export function hubShippingPhpHasV187PriceFloorEditGuard(
 }
 
 /**
+ * v1.8.10 (PR #21): extends v1.8.9 with server-HTML Ironwood disabled + cart strip.
  * v1.8.9 (PR #20): verbatim add-on descriptions, Ironwood-on-Arms contingency UX,
  * Elementor coastal suppression, Hub disclaimer/PDF/FAQ rendering.
  */
@@ -7427,7 +7494,7 @@ export function hubShippingPhpHasV189SingleAddonSsot(
   const copy = phpTopLevelFunction(php, "ccpatio_hub_render_storefront_copy_blocks");
   return (
     hubShippingPhpHasV187PriceFloorEditGuard(php) &&
-    HUB_SHIPPING_PLUGIN_VERSION === "1.8.9" &&
+    HUB_SHIPPING_PLUGIN_VERSION === "1.8.10" &&
     php.includes(`Version: ${HUB_SHIPPING_PLUGIN_VERSION}`) &&
     php.includes("ccpatio-addon-description") &&
     addons.includes("esc_html( $addon_desc )") &&
@@ -7440,6 +7507,30 @@ export function hubShippingPhpHasV189SingleAddonSsot(
     copy.includes("_ccpatio_install_pdf_url") &&
     copy.includes("_ccpatio_faqs_json") &&
     php.includes("ccpatio_hub_validate_ironwood_requires_arms")
+  );
+}
+
+/** v1.8.10: server-HTML Ironwood disabled + cart-data strip without Arms. */
+export function hubShippingPhpHasV1810IronwoodServerHtml(
+  php = CCPATIO_HUB_SHIPPING_PHP,
+): boolean {
+  const addons = phpTopLevelFunction(php, "ccpatio_hub_render_storefront_addons");
+  const strip = phpTopLevelFunction(
+    php,
+    "ccpatio_hub_strip_ironwood_without_arms_cart_data",
+  );
+  return (
+    hubShippingPhpHasV189SingleAddonSsot(php) &&
+    HUB_SHIPPING_PLUGIN_VERSION === "1.8.10" &&
+    addons.includes('disabled="disabled"') &&
+    addons.includes('aria-disabled="true"') &&
+    addons.includes("removeAttribute(\"aria-disabled\")") &&
+    php.includes("ccpatio_hub_strip_ironwood_without_arms_cart_data") &&
+    strip.includes("ADDON-IRONWOOD-UPGRADE") &&
+    strip.includes("FIN-ESY-MIS-ARMS") &&
+    php.includes(
+      "add_filter( 'woocommerce_add_cart_item_data', 'ccpatio_hub_strip_ironwood_without_arms_cart_data', 15, 3 )",
+    )
   );
 }
 
