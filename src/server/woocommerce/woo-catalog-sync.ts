@@ -328,8 +328,14 @@ export type HubParentInput = {
   /**
    * Optional Hub override for Yardi `_w3d_enabled`. When null/omitted, surgical
    * push preserves existing Woo meta (never sends blank `""`).
+   * Truthy values serialize as `"yes"` (plugin contract) — never `"1"`.
    */
   w3dEnabled?: string | boolean | number | null;
+  /**
+   * Optional Hub override for Yardi `_w3d_model_url`. When null/omitted, surgical
+   * push re-emits existing Woo meta with live same-origin host normalization.
+   */
+  w3dModelUrl?: string | null;
   addonPrices?: Partial<Record<AcfAddonPriceKey, string | number | null>>;
   optionBadges?: {
     fabrics24?: boolean;
@@ -466,10 +472,13 @@ export function buildNonDestructiveSalePrice(
 }
 
 /**
- * Normalize `_w3d_enabled` for surgical meta.
- * - Explicit Hub/boolean/string truthy → "1" / "0"
+ * Normalize `_w3d_enabled` for surgical meta (Yardi / pv-wc-3d-variation-viewer).
+ * - Explicit Hub/boolean/string truthy → `"yes"` / `"no"` (NEVER `"1"` / `"0"`)
  * - Null/empty/omitted → null (omit key; never send "" which wipes Yardi flag)
  * - When Hub omits, optionally preserve a prior Woo meta value by re-emitting it
+ *
+ * PR #28: plugin frontend treats enabled as `"yes"`; coercing to `"1"` silently
+ * disables the viewer on live www.ccpatio.com Buy Now pages.
  */
 export function resolveW3dEnabledMetaValue(input: {
   hubValue?: string | boolean | number | null;
@@ -477,16 +486,16 @@ export function resolveW3dEnabledMetaValue(input: {
 }): string | null {
   const normalize = (raw: unknown): string | null => {
     if (raw == null || raw === "") return null;
-    if (typeof raw === "boolean") return raw ? "1" : "0";
+    if (typeof raw === "boolean") return raw ? "yes" : "no";
     if (typeof raw === "number") {
       if (!Number.isFinite(raw)) return null;
-      return raw === 0 ? "0" : "1";
+      return raw === 0 ? "no" : "yes";
     }
     if (typeof raw === "string") {
       const t = raw.trim().toLowerCase();
       if (!t) return null;
-      if (t === "0" || t === "false" || t === "no" || t === "off") return "0";
-      if (t === "1" || t === "true" || t === "yes" || t === "on") return "1";
+      if (t === "0" || t === "false" || t === "no" || t === "off") return "no";
+      if (t === "1" || t === "true" || t === "yes" || t === "on") return "yes";
       // Preserve unknown non-empty plugin tokens as-is (non-destructive).
       return raw.trim();
     }
@@ -498,6 +507,52 @@ export function resolveW3dEnabledMetaValue(input: {
 
   const existing = (input.existingMeta ?? []).find(
     (m) => typeof m.key === "string" && m.key === "_w3d_enabled",
+  );
+  return existing ? normalize(existing.value) : null;
+}
+
+/**
+ * Normalize `_w3d_model_url` for live surgical meta.
+ * - Rewrites `ccpatio.com` / `ccpatiodev2.primeview.com` → `www.ccpatio.com`
+ * - Never emits staging hosts when target is live www
+ * - Null/empty → null (omit; never blank-wipe an existing Yardi .obj)
+ */
+export function resolveW3dModelUrlMetaValue(input: {
+  hubValue?: string | null;
+  existingMeta?: Array<{ key: string; value: unknown }>;
+  /** When true (default), force same-origin https://www.ccpatio.com for ccpatio hosts. */
+  normalizeToWww?: boolean;
+}): string | null {
+  const normalize = (raw: unknown): string | null => {
+    if (raw == null) return null;
+    const trimmed = String(raw).trim();
+    if (!trimmed) return null;
+    if (input.normalizeToWww === false) return trimmed;
+    try {
+      const u = new URL(trimmed);
+      const host = u.hostname.toLowerCase();
+      if (
+        host === "ccpatio.com" ||
+        host === "www.ccpatio.com" ||
+        host === "ccpatiodev2.primeview.com"
+      ) {
+        u.protocol = "https:";
+        u.hostname = "www.ccpatio.com";
+        return u.toString();
+      }
+      // Refuse to push any remaining staging host as-is.
+      if (/primeview\.com$/i.test(host)) return null;
+      return trimmed;
+    } catch {
+      return trimmed;
+    }
+  };
+
+  const fromHub = normalize(input.hubValue);
+  if (fromHub != null) return fromHub;
+
+  const existing = (input.existingMeta ?? []).find(
+    (m) => typeof m.key === "string" && m.key === "_w3d_model_url",
   );
   return existing ? normalize(existing.value) : null;
 }
@@ -691,14 +746,22 @@ export function buildSurgicalWooPayload(
   // `_wapf_fieldgroup` must be a plain object (not JSON.stringify) so Woo REST
   // stores a native PHP associative array — matching live WAPF runtime schema.
   const meta_data: Array<{ key: string; value: unknown }> = [];
-  // Never blank-wipe Yardi `_w3d_enabled` — omit when Hub has no deliberate value
-  // and Woo has none; re-emit existing Woo value when Hub omits.
+  // Never blank-wipe Yardi `_w3d_enabled` / `_w3d_model_url` — omit when Hub has
+  // no deliberate value and Woo has none; re-emit existing Woo value when Hub
+  // omits. PR #28: truthy enabled → "yes" (never "1"); model URL → www.ccpatio.com.
   const w3dEnabled = resolveW3dEnabledMetaValue({
     hubValue: parent.w3dEnabled,
     existingMeta: parent.existingMeta,
   });
   if (w3dEnabled != null) {
     meta_data.push({ key: "_w3d_enabled", value: w3dEnabled });
+  }
+  const w3dModelUrl = resolveW3dModelUrlMetaValue({
+    hubValue: parent.w3dModelUrl,
+    existingMeta: parent.existingMeta,
+  });
+  if (w3dModelUrl != null) {
+    meta_data.push({ key: "_w3d_model_url", value: w3dModelUrl });
   }
   if (parent.surfaceProfile) {
     const filteredSwatches = filterSwatchesBySurfaceProfile(parent.surfaceProfile, {

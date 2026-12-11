@@ -193,17 +193,18 @@ describe("Non-destructive _w3d_enabled & sale_price", () => {
     expect(buildNonDestructiveSalePrice(0)).toBe("0.00");
   });
 
-  it("resolveW3dEnabledMetaValue normalizes booleans and preserves existing Woo", () => {
-    expect(resolveW3dEnabledMetaValue({ hubValue: true })).toBe("1");
-    expect(resolveW3dEnabledMetaValue({ hubValue: false })).toBe("0");
-    expect(resolveW3dEnabledMetaValue({ hubValue: "yes" })).toBe("1");
+  it("resolveW3dEnabledMetaValue normalizes booleans and preserves existing Woo as yes/no", () => {
+    expect(resolveW3dEnabledMetaValue({ hubValue: true })).toBe("yes");
+    expect(resolveW3dEnabledMetaValue({ hubValue: false })).toBe("no");
+    expect(resolveW3dEnabledMetaValue({ hubValue: "yes" })).toBe("yes");
+    expect(resolveW3dEnabledMetaValue({ hubValue: "1" })).toBe("yes");
     expect(resolveW3dEnabledMetaValue({ hubValue: "" })).toBeNull();
     expect(
       resolveW3dEnabledMetaValue({
         hubValue: null,
         existingMeta: [{ key: "_w3d_enabled", value: "1" }],
       }),
-    ).toBe("1");
+    ).toBe("yes");
     expect(
       resolveW3dEnabledMetaValue({
         hubValue: undefined,
@@ -256,7 +257,7 @@ describe("Non-destructive _w3d_enabled & sale_price", () => {
     );
     expect(withSale.product.sale_price).toBe("3900.00");
     const meta2 = withSale.product.meta_data as Array<{ key: string; value: string }>;
-    expect(meta2.find((m) => m.key === "_w3d_enabled")?.value).toBe("1");
+    expect(meta2.find((m) => m.key === "_w3d_enabled")?.value).toBe("yes");
   });
 
   it("preserves existing Woo _w3d_enabled when Hub omits; variable sale_price omitted when blank", () => {
@@ -283,7 +284,7 @@ describe("Non-destructive _w3d_enabled & sale_price", () => {
       units,
     );
     const meta = built.product.meta_data as Array<{ key: string; value: string }>;
-    expect(meta.find((m) => m.key === "_w3d_enabled")?.value).toBe("1");
+    expect(meta.find((m) => m.key === "_w3d_enabled")?.value).toBe("yes");
     expect(built.variationBatch.create[0]).not.toHaveProperty("sale_price");
   });
 });

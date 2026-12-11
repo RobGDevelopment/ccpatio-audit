@@ -1,17 +1,18 @@
 {
-  "phase_id": "pr27-layout-preview-3d-viewer-fix",
-  "intent": "PR #27 HUB-ONLY (0 Woo writes): Replace modelviewer.dev shish-kebab iframe in StorefrontLayoutPreview View 3D with Hub /viewer/3d/{sku} (selected variation GLB). KEEP WP plugin v1.8.10 frozen.",
+  "phase_id": "pr28-w3d-preserve-yes-and-origin",
+  "intent": "PR #28: pushParentToWoo never coerces _w3d_enabled yes→1; normalizes _w3d_model_url to same-origin https://www.ccpatio.com. KEEP WP plugin v1.8.10 frozen. Live Buy Now restore via temp ops scripts (meta_data ONLY).",
   "mode": "edit",
-  "base_ref": "6465a11440bcf19602882aff329d600a6c45df25",
+  "base_ref": "5bdf1752479749a9b828814ab419057778fc2f3d",
   "override_blast_cap": true,
   "expected_blast_radius": 4,
-  "target_test": "npx vitest run tests/pr27-layout-preview-3d-viewer-fix.test.ts && npx tsc --noEmit && npm run build",
+  "target_test": "npx vitest run tests/pr28-w3d-preserve-yes-and-origin.test.ts tests/woo-hub-mapping-sync-pricing-hardening.test.ts && npx tsc --noEmit && npm run build",
   "allowed_files": [
     ".cursor/phase.lock",
-    "src/app/embed/admin/master-catalog/ecommerce/StorefrontLayoutPreview.tsx",
-    "tests/pr27-layout-preview-3d-viewer-fix.test.ts"
+    "src/server/woocommerce/woo-catalog-sync.ts",
+    "tests/pr28-w3d-preserve-yes-and-origin.test.ts",
+    "tests/woo-hub-mapping-sync-pricing-hardening.test.ts"
   ],
   "status": "in_progress",
   "certification": null,
-  "notes": "ZERO POST/PUT/DELETE to www.ccpatio.com. GET-only for live Woo 3D diagnostic. Do NOT modify woo-shipping-plugin-zip.ts. Plugin frozen at v1.8.10."
+  "notes": "Plugin frozen at v1.8.10. Live Woo PUT meta_data-only for Buy Now restore uses Hub Postgres vendor_credentials (www.ccpatio.com only). Temp scripts in %TEMP%\\ccpatio-w3d-restore."
 }
