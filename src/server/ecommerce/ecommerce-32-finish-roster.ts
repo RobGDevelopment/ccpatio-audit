@@ -51,14 +51,25 @@ export const ECOMMERCE_PORTAL_OPERATOR_EMAILS = [
 
 /**
  * Emails that unlock full Master Catalog / Mission Control and are never treated
- * as Partner sessions. Yardi aliases included; John's storefront-partner emails
- * stay off this list so partner route ringfences remain intact.
+ * as Partner sessions. Yardi PrimeView / Gmail aliases included; John's
+ * storefront-partner emails stay off this list so partner route ringfences
+ * remain intact. Unused @optimizex.com aliases from PR #17 are intentionally
+ * omitted — keep real @primeview.com / @ccpatio.com / @gmail.com only.
  */
 export const ECOMMERCE_PORTAL_SUPERADMIN_EMAILS = [
   "rjg.cal@gmail.com",
+  "mia@ccpatio.com",
   "yardi@primeview.com",
   "yardifox@gmail.com",
-  "yardi@optimizex.com",
+] as const;
+
+/**
+ * Mia Approver allowlist — may flip `mia_approval_status` / parent notes and
+ * sync `sku_mappings.attributes.mia_phase1_approved`.
+ */
+export const ECOMMERCE_MIA_APPROVER_EMAILS = [
+  "mia@ccpatio.com",
+  "rjg.cal@gmail.com",
 ] as const;
 
 /**
@@ -71,8 +82,15 @@ export const ECOMMERCE_TRUSTED_LIVE_PUSH_EMAILS = [
   "john@ccpatio.com",
   "johns@primeview.com",
   "johnsamuel@primeview.com",
-  "john@optimizex.com",
 ] as const;
+
+export function isMiaApproverEmail(email?: string | null): boolean {
+  const clean = (email ?? "").trim().toLowerCase();
+  if (!clean) return false;
+  return ECOMMERCE_MIA_APPROVER_EMAILS.includes(
+    clean as (typeof ECOMMERCE_MIA_APPROVER_EMAILS)[number],
+  );
+}
 
 export function isTrustedLivePushOperatorEmail(
   email?: string | null,
@@ -472,9 +490,10 @@ export function canEditCatalogMerchandising(
   input: EcommercePortalAccessInput & { partnerSession?: boolean },
 ): boolean {
   if (input.partnerSession) return true;
-  // SuperAdmin / trusted live operators (Yardi, John aliases, Optimizex) may
-  // edit even when a GHL embed session arrives as partner_ecommerce.
+  // SuperAdmin / trusted live operators (Mia, Yardi, John aliases) may edit
+  // even when a GHL embed session arrives as partner_ecommerce.
   if (isTrustedLivePushOperatorEmail(input.email)) return true;
+  if (isMiaApproverEmail(input.email)) return true;
   if (
     ECOMMERCE_PORTAL_SUPERADMIN_EMAILS.includes(
       String(input.email ?? "")

@@ -372,7 +372,7 @@ describe("Admin-Only Price Edit RBAC Audit & Guard", () => {
 
 describe("plugin v1.8.5 Dynamic Selected-Size Subheader (#5) + Clean #4 Variable Title + v1.7.2 Lock Regression", () => {
   it("ships v1.8.5 with dynamic size subheader (ON by default), all v1.7.2 locks intact, and balanced PHP braces", () => {
-    expect(HUB_SHIPPING_PLUGIN_VERSION).toMatch(/^1\.8\.\d+$/);
+    expect(HUB_SHIPPING_PLUGIN_VERSION).toMatch(/^1\.(0|8)\.\d+$/);
     expect(CCPATIO_HUB_SHIPPING_PHP).toContain(`Version: ${HUB_SHIPPING_PLUGIN_VERSION}`);
     expect(CCPATIO_HUB_SHIPPING_README).toContain(`Stable tag: ${HUB_SHIPPING_PLUGIN_VERSION}`);
 

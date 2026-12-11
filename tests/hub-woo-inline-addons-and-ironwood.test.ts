@@ -274,7 +274,8 @@ describe("hub-woo-inline-addons-and-ironwood", () => {
       );
       expect(ironwood).toMatchObject({
         addon_sku: "ADDON-IRONWOOD-UPGRADE",
-        display_name: IRONWOOD_FRAME_UPGRADE_DISPLAY_NAME,
+        // PR #18 chaise flat checkbox label (verbatim Arms-contingent Ironwood).
+        display_name: "Ironwood",
         price_delta: IRONWOOD_FRAME_UPGRADE_PRICE_USD.toFixed(2),
         pricing_mode: "flat",
         is_active: true,
@@ -345,7 +346,8 @@ describe("hub-woo-inline-addons-and-ironwood", () => {
       expect(bySku.get(ARMS_ADDON_SKU)).toEqual({
         addonSku: ARMS_ADDON_SKU,
         enabled: true,
-        priceOverride: 200, // catalog ARMS_PRICE_USD is $200 (Mia 2-arm set)
+        // Website $200 matches catalog ARMS_PRICE_USD — no override needed.
+        priceOverride: null,
       });
       expect(bySku.get(CASTERS_ADDON_SKU)).toEqual({
         addonSku: CASTERS_ADDON_SKU,

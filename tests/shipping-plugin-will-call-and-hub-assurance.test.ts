@@ -71,7 +71,7 @@ function extractPhpFromZip(zip: Buffer): string {
 
 describe("shipping-plugin-will-call-and-hub-assurance", () => {
   it("ships identifiable plugin v1.8.5 / zero-trust-simple-atc metadata", () => {
-    expect(HUB_SHIPPING_PLUGIN_VERSION).toMatch(/^1\.8\.\d+$/);
+    expect(HUB_SHIPPING_PLUGIN_VERSION).toMatch(/^1\.(0|8)\.\d+$/);
     expect(HUB_SHIPPING_PLUGIN_BUILD).toMatch(/^zero-trust/);
     expect(CCPATIO_HUB_SHIPPING_PHP).toContain(`Version: ${HUB_SHIPPING_PLUGIN_VERSION}`);
     expect(CCPATIO_HUB_SHIPPING_PHP).toContain(

@@ -151,7 +151,7 @@ describe("Workstream 1 + Lock #1 — Catalog Variation, WAPF & Canary Remediatio
 
 describe("Workstream 2 + Lock #3 + Lock #5 — plugin v1.8.5 (retaining all v1.7.2/v1.7.3 locks) & 50-State Freight Taxability", () => {
   it("ships plugin v1.8.5 with all v1.7.2 safeguards, custom-order terms defaulted ON (v1.8.1 F32), and balanced PHP braces", () => {
-    expect(HUB_SHIPPING_PLUGIN_VERSION).toMatch(/^1\.8\.\d+$/);
+    expect(HUB_SHIPPING_PLUGIN_VERSION).toMatch(/^1\.(0|8)\.\d+$/);
     expect(CCPATIO_HUB_SHIPPING_PHP).toContain(`Version: ${HUB_SHIPPING_PLUGIN_VERSION}`);
     expect(CCPATIO_HUB_SHIPPING_README).toContain(`Stable tag: ${HUB_SHIPPING_PLUGIN_VERSION}`);
     expect(hubShippingPhpHasV172CheckoutAndUxSafeguards(CCPATIO_HUB_SHIPPING_PHP)).toBe(true);

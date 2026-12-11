@@ -1033,7 +1033,7 @@ function LegacyPartnerHandoffClient(props: Props) {
                 <strong className="font-semibold text-slate-900">
                   WP Admin → WooCommerce → CC Patio Hub Sync → Pull &amp; Sync
                 </strong>{" "}
-                from <code className="text-slate-900">ccpatio-hub-shipping.zip (v1.8.7)</code>.
+                from <code className="text-slate-900">ccpatio-hub-shipping.zip (v1.0.3)</code>.
               </p>
               <div className="mt-3 flex flex-wrap gap-2">
                 <button

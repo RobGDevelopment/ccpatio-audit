@@ -3497,3 +3497,318 @@ export async function loadWebsitePageCleanupAction(
     };
   }
 }
+
+/** Alias for Mia's parent-page Phase 1 / Phase 2 variant toggles. */
+export async function setVariantLaunchPhaseAction(input: {
+  globalSku: string;
+  listingId?: string | null;
+  launchPhase: "phase_1" | "later";
+  embedToken?: string | null;
+}): Promise<
+  | { ok: true; globalSku: string; launchPhase: "phase_1" | "later" }
+  | { ok: false; error: string }
+> {
+  return toggleListingLaunchPhaseAction({
+    globalSku: input.globalSku,
+    listingId: input.listingId,
+    launchPhase: input.launchPhase,
+    embedToken: input.embedToken,
+  });
+}
+
+/**
+ * Save parent Mia notes (`mia_notes`) across active family listings.
+ * Also stamps mia_reviewed_by / mia_reviewed_at.
+ */
+export async function saveMiaParentReviewAction(input: {
+  parentSku: string;
+  childSkus?: string[];
+  notes: string;
+  embedToken?: string | null;
+}): Promise<
+  | {
+      ok: true;
+      reviewedBy: string;
+      reviewedAt: string;
+      updatedSkus: string[];
+    }
+  | { ok: false; error: string }
+> {
+  const session = await resolvePortalSession(input.embedToken);
+  if (!session) return { ok: false, error: "Unauthorized embed session." };
+  if (
+    !canEditCatalogMerchandising({
+      email: session.email,
+      role: session.ghl_role,
+      embedSession: isEmbedPrincipal(session),
+      partnerSession: isPartnerSession(session),
+    })
+  ) {
+    return { ok: false, error: "Forbidden: catalog merchandising edit denied." };
+  }
+
+  const parentSku = input.parentSku.trim().toUpperCase();
+  const skus = [
+    ...new Set(
+      [parentSku, ...(input.childSkus ?? []).map((s) => s.trim().toUpperCase())].filter(
+        Boolean,
+      ),
+    ),
+  ];
+  if (skus.length === 0) return { ok: false, error: "Parent SKU is required." };
+
+  try {
+    const db = getDb();
+    const now = new Date();
+    const notes = String(input.notes ?? "");
+    await db
+      .update(ecommerce_listings)
+      .set({
+        mia_notes: notes,
+        mia_reviewed_by: session.email,
+        mia_reviewed_at: now,
+        updated_at: now,
+      })
+      .where(
+        and(
+          isNull(ecommerce_listings.archived_at),
+          inArray(ecommerce_listings.global_sku, skus),
+        ),
+      );
+    revalidatePath("/embed/admin/master-catalog");
+    return {
+      ok: true,
+      reviewedBy: session.email,
+      reviewedAt: now.toISOString(),
+      updatedSkus: skus,
+    };
+  } catch (error: unknown) {
+    return {
+      ok: false,
+      error: sanitizePortalActionError(error, "Failed to save Mia notes"),
+    };
+  }
+}
+
+/**
+ * Set Mia approval status across a parent's active listings and keep
+ * `sku_mappings.attributes.mia_phase1_approved` in sync for the Products Grid.
+ */
+export async function setMiaParentApprovalAction(input: {
+  parentSku: string;
+  childSkus?: string[];
+  status: "pending" | "approved" | "needs_changes";
+  embedToken?: string | null;
+}): Promise<
+  | { ok: true; status: "pending" | "approved" | "needs_changes"; updatedSkus: string[] }
+  | { ok: false; error: string }
+> {
+  const session = await resolvePortalSession(input.embedToken);
+  if (!session) return { ok: false, error: "Unauthorized embed session." };
+  if (
+    !canEditCatalogMerchandising({
+      email: session.email,
+      role: session.ghl_role,
+      embedSession: isEmbedPrincipal(session),
+      partnerSession: isPartnerSession(session),
+    })
+  ) {
+    return { ok: false, error: "Forbidden: catalog merchandising edit denied." };
+  }
+
+  const status = input.status;
+  if (status !== "pending" && status !== "approved" && status !== "needs_changes") {
+    return { ok: false, error: "Invalid Mia approval status." };
+  }
+
+  const parentSku = input.parentSku.trim().toUpperCase();
+  const skus = [
+    ...new Set(
+      [parentSku, ...(input.childSkus ?? []).map((s) => s.trim().toUpperCase())].filter(
+        Boolean,
+      ),
+    ),
+  ];
+  if (skus.length === 0) return { ok: false, error: "Parent SKU is required." };
+
+  try {
+    const { writeMiaApproval } = await import("@/server/ecommerce/phase1-portal");
+    const { sku_mappings } = await import("@/server/db/schema");
+    const db = getDb();
+    const now = new Date();
+    const approved = status === "approved";
+
+    await db
+      .update(ecommerce_listings)
+      .set({
+        mia_approval_status: status,
+        mia_reviewed_by: session.email,
+        mia_reviewed_at: now,
+        updated_at: now,
+      })
+      .where(
+        and(
+          isNull(ecommerce_listings.archived_at),
+          inArray(ecommerce_listings.global_sku, skus),
+        ),
+      );
+
+    for (const sku of skus) {
+      const [row] = await db
+        .select({
+          attributes: sku_mappings.attributes,
+          version: sku_mappings.version,
+        })
+        .from(sku_mappings)
+        .where(eq(sku_mappings.global_sku, sku))
+        .limit(1);
+      if (!row) continue;
+      const prevAttrs = (row.attributes as Record<string, unknown>) ?? {};
+      const next = writeMiaApproval(prevAttrs, approved);
+      await db
+        .update(sku_mappings)
+        .set({
+          attributes: next,
+          updated_at: now,
+          updated_by: session.email,
+          version: row.version + 1,
+        })
+        .where(eq(sku_mappings.global_sku, sku));
+    }
+
+    revalidatePath("/embed/admin/master-catalog");
+    return { ok: true, status, updatedSkus: skus };
+  } catch (error: unknown) {
+    return {
+      ok: false,
+      error: sanitizePortalActionError(error, "Failed to update Mia approval"),
+    };
+  }
+}
+
+/**
+ * Delete one gallery/hero image URL. Gallery delete removes that URL;
+ * hero delete promotes the first remaining clean lifestyle gallery URL
+ * (or clears hero → blocks Go-Live Preflight until a clean Hero is chosen).
+ */
+export async function removeProductGalleryImageAction(input: {
+  globalSku: string;
+  imageUrl: string;
+  /** When true, treat the URL as the current hero (finished_goods_catalog.image_url). */
+  isHero?: boolean;
+  embedToken?: string | null;
+}): Promise<
+  | { ok: true; imageUrl: string | null; galleryUrls: string[] }
+  | { ok: false; error: string }
+> {
+  const session = await resolvePortalSession(input.embedToken);
+  if (!session) return { ok: false, error: "Unauthorized embed session." };
+  if (
+    !canEditCatalogMerchandising({
+      email: session.email,
+      role: session.ghl_role,
+      embedSession: isEmbedPrincipal(session),
+      partnerSession: isPartnerSession(session),
+    })
+  ) {
+    return { ok: false, error: "Forbidden: catalog merchandising edit denied." };
+  }
+
+  const globalSku = input.globalSku.trim().toUpperCase();
+  const targetUrl = input.imageUrl.trim();
+  if (!globalSku || !targetUrl) {
+    return { ok: false, error: "SKU and image URL are required." };
+  }
+
+  try {
+    const { isCadPlaceholderHeroUrl, isCleanConsumerHeroUrl } = await import(
+      "@/server/ecommerce/woo-parent-publish-gate-pure"
+    );
+    const db = getDb();
+    const [listing] = await db
+      .select({
+        id: ecommerce_listings.id,
+        galleryImageUrls: ecommerce_listings.gallery_image_urls,
+        posterUrl: ecommerce_listings.model_3d_poster_url,
+      })
+      .from(ecommerce_listings)
+      .where(
+        and(
+          isNull(ecommerce_listings.archived_at),
+          eq(ecommerce_listings.global_sku, globalSku),
+        ),
+      )
+      .limit(1);
+    if (!listing) return { ok: false, error: `Listing ${globalSku} not found.` };
+
+    const [catalog] = await db
+      .select({ imageUrl: finished_goods_catalog.image_url })
+      .from(finished_goods_catalog)
+      .where(eq(finished_goods_catalog.global_sku, globalSku))
+      .limit(1);
+
+    const prevGallery = Array.isArray(listing.galleryImageUrls)
+      ? (listing.galleryImageUrls as string[])
+      : [];
+    const prevHero = catalog?.imageUrl ?? listing.posterUrl ?? null;
+    const removingHero =
+      input.isHero === true ||
+      (prevHero != null &&
+        prevHero.trim().toLowerCase() === targetUrl.toLowerCase());
+
+    let nextGallery = prevGallery.filter(
+      (u) => String(u).trim().toLowerCase() !== targetUrl.toLowerCase(),
+    );
+    let nextHero: string | null = prevHero;
+
+    if (removingHero) {
+      nextGallery = nextGallery.filter(
+        (u) => String(u).trim().toLowerCase() !== String(prevHero ?? "").toLowerCase(),
+      );
+      const promoted =
+        nextGallery.find((u) => isCleanConsumerHeroUrl(u) && !isCadPlaceholderHeroUrl(u)) ??
+        null;
+      nextHero = promoted;
+      if (promoted) {
+        nextGallery = nextGallery.filter(
+          (u) => String(u).trim().toLowerCase() !== promoted.toLowerCase(),
+        );
+      }
+    }
+
+    await db
+      .update(ecommerce_listings)
+      .set({
+        gallery_image_urls: nextGallery,
+        model_3d_poster_url: nextHero,
+        model_3d_updated_at: new Date(),
+        updated_at: new Date(),
+      })
+      .where(eq(ecommerce_listings.id, listing.id));
+
+    await db
+      .insert(finished_goods_catalog)
+      .values({
+        global_sku: globalSku,
+        image_url: nextHero,
+        updated_at: new Date(),
+        updated_by: session.email,
+      })
+      .onConflictDoUpdate({
+        target: finished_goods_catalog.global_sku,
+        set: {
+          image_url: nextHero,
+          updated_at: new Date(),
+          updated_by: session.email,
+        },
+      });
+
+    revalidatePath("/embed/admin/master-catalog");
+    return { ok: true, imageUrl: nextHero, galleryUrls: nextGallery };
+  } catch (error: unknown) {
+    return {
+      ok: false,
+      error: sanitizePortalActionError(error, "Failed to delete product image"),
+    };
+  }
+}

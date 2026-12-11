@@ -38,7 +38,7 @@ function slicePhpFn(php: string, name: string): string {
 
 describe("plugin v1.8.5 — zero-trust simple ATC", () => {
   it("ships current zero-trust build (inherits v1.8.5 simple-ATC guards) with Throwable guards + build meta + shell CSS", () => {
-    expect(HUB_SHIPPING_PLUGIN_VERSION).toBe("1.8.7");
+    expect(HUB_SHIPPING_PLUGIN_VERSION).toBe("1.0.3");
     expect(HUB_SHIPPING_PLUGIN_BUILD).toMatch(/^zero-trust/);
     expect(CCPATIO_HUB_SHIPPING_PHP).toContain(`Version: ${HUB_SHIPPING_PLUGIN_VERSION}`);
     expect(CCPATIO_HUB_SHIPPING_PHP).toContain(

@@ -334,7 +334,7 @@ describe("Antigravity Portal Audit Remediation — Offline Contracts (P0-1, P0-4
     expect(byKey.get("_ccpatio_seo_description")).toContain("Bravada Armless Sofa");
 
     // plugin v1.8.5 retains all v1.7.2..v1.7.4 locks AND adds Pull-Sync meta parity + Elementor Care replacement & cloned +/- icon
-    expect(HUB_SHIPPING_PLUGIN_VERSION).toMatch(/^1\.8\.\d+$/);
+    expect(HUB_SHIPPING_PLUGIN_VERSION).toMatch(/^1\.(0|8)\.\d+$/);
     expect(hubShippingPhpHasV172CheckoutAndUxSafeguards(CCPATIO_HUB_SHIPPING_PHP)).toBe(true);
     expect(hubShippingPhpHasV173DynamicSizeSubheader(CCPATIO_HUB_SHIPPING_PHP)).toBe(true);
     expect(hubShippingPhpHasV174ElementorAndRankMathBridge(CCPATIO_HUB_SHIPPING_PHP)).toBe(true);

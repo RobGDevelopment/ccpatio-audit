@@ -262,7 +262,10 @@ async function phpSection() {
   if (bake.status !== 0 || !baked) return { status: "FAIL", detail: "bake failed", lines: tail(bake.out).split("\n") };
   lines.push(`baked ${baked.version} build=${baked.build} bytes=${baked.bytes} v186=${baked.v186} v187=${baked.v187}`);
   // v1.8.7 (PR #13.1) = the v1.8.6 zero-trust contract + the $25 price_floor_edit_guard.
-  if (!/^1\.8\.[6-9]$/.test(baked.version) || baked.v186 !== true) return { status: "FAIL", detail: "baked plugin does not carry the v1.8.6 zero-trust contract", lines };
+  // PR #18 ships the same contracts under marketing version 1.0.3 (Mia/plugin package label).
+  const versionCarriesZeroTrust =
+    /^1\.8\.[6-9]$/.test(baked.version) || /^1\.0\.[3-9]$/.test(baked.version);
+  if (!versionCarriesZeroTrust || baked.v186 !== true) return { status: "FAIL", detail: "baked plugin does not carry the v1.8.6 zero-trust contract", lines };
   if (baked.version !== "1.8.6" && baked.v187 !== true) return { status: "FAIL", detail: `baked plugin v${baked.version} is missing the v1.8.7 price_floor_edit_guard`, lines };
   writeFileSync(join(dir, HARNESS), readFileSync(join(ROOT, "scripts", "ops", HARNESS)));
   const bakedSrc = readFileSync(join(dir, "ccpatio-hub-shipping.php"), "utf8");

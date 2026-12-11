@@ -144,10 +144,8 @@ describe("finish-label-ssot · powder Bone/Bronze canonicalization", () => {
 });
 
 describe("finish-label-ssot · section labels + coastal note", () => {
-  it("pins coastal note to the six audited families with exact audit copy", () => {
-    expect(COASTAL_ALUMINUM_FRAME_NOTE).toBe(
-      "Aluminum frame recommended for humid climates, or properties situated within 15 miles of the Coast.",
-    );
+  it("pins coastal note off after PR #18 (copy permanently removed)", () => {
+    expect(COASTAL_ALUMINUM_FRAME_NOTE).toBe("");
     expect(FRAME_SECTION_LABEL).toBe("Powder-Coated Frames");
     const coastalOn = [
       "bravada club chair",
@@ -158,8 +156,8 @@ describe("finish-label-ssot · section labels + coastal note", () => {
       "cube ottoman",
     ];
     for (const key of coastalOn) {
-      expect(coastalFrameNoteMetaValue(key)).toBe("1");
-      expect(coastalFrameNoteTextMeta(key)).toBe(COASTAL_ALUMINUM_FRAME_NOTE);
+      expect(coastalFrameNoteMetaValue(key)).toBe("0");
+      expect(coastalFrameNoteTextMeta(key)).toBe("");
     }
     expect(coastalFrameNoteMetaValue("bravada mini loveseat")).toBe("0");
     expect(coastalFrameNoteTextMeta("ocean club chair")).toBe("");
@@ -178,8 +176,8 @@ describe("finish-label-ssot · section labels + coastal note", () => {
     expect(meta._ccpatio_upholstery_label).toBe("Fabric");
     expect(meta._ccpatio_pillow_label).toBe("Pillow");
     expect(meta._ccpatio_frame_section_label).toBe(FRAME_SECTION_LABEL);
-    expect(meta._ccpatio_coastal_frame_note).toBe("1");
-    expect(meta._ccpatio_coastal_frame_note_text).toBe(COASTAL_ALUMINUM_FRAME_NOTE);
+    expect(meta._ccpatio_coastal_frame_note).toBe("0");
+    expect(meta._ccpatio_coastal_frame_note_text).toBe("");
   });
 
   it("surgical sync stamps fabric family, powder Bone/Bronze, and section/coastal meta", () => {
@@ -229,22 +227,20 @@ describe("finish-label-ssot · section labels + coastal note", () => {
     expect(meta.get("_ccpatio_upholstery_label")).toBe("Fabric");
     expect(meta.get("_ccpatio_pillow_label")).toBe("Pillow");
     expect(meta.get("_ccpatio_frame_section_label")).toBe("Powder-Coated Frames");
-    expect(meta.get("_ccpatio_coastal_frame_note")).toBe("1");
-    expect(meta.get("_ccpatio_coastal_frame_note_text")).toBe(
-      COASTAL_ALUMINUM_FRAME_NOTE,
-    );
+    expect(meta.get("_ccpatio_coastal_frame_note")).toBe("0");
+    expect(meta.get("_ccpatio_coastal_frame_note_text")).toBe("");
   });
 });
 
 describe("finish-label-ssot · plugin interactive fabric + ingress", () => {
-  it("plugin PHP includes interactive fabric UI, powder sanitize, coastal echo, Bone/Bronze resolve", () => {
+  it("plugin PHP includes interactive fabric UI, powder sanitize, Bone/Bronze resolve (coastal stripped)", () => {
     expect(hubShippingPhpHasInteractiveFabricGuard(CCPATIO_HUB_SHIPPING_PHP)).toBe(
       true,
     );
     expect(CCPATIO_HUB_SHIPPING_PHP).toContain("ccpatio_hub_interactive_fabric_storefront_ui");
     expect(CCPATIO_HUB_SHIPPING_PHP).toContain("_ccpatio_cushion_sku");
     expect(CCPATIO_HUB_SHIPPING_PHP).toContain("_ccpatio_fabric_sku");
-    expect(CCPATIO_HUB_SHIPPING_PHP).toContain(
+    expect(CCPATIO_HUB_SHIPPING_PHP).not.toContain(
       "Aluminum frame recommended for humid climates, or properties situated within 15 miles of the Coast.",
     );
   });

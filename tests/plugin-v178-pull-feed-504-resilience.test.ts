@@ -17,7 +17,7 @@ const read = (rel: string) => readFileSync(join(ROOT, rel), "utf8");
 
 describe("plugin v1.8.5 metadata + 504 resilience contracts", () => {
   it("ships Version 1.8.1 with limit=6 and exponential Hub retry", () => {
-    expect(HUB_SHIPPING_PLUGIN_VERSION).toMatch(/^1\.8\.\d+$/);
+    expect(HUB_SHIPPING_PLUGIN_VERSION).toMatch(/^1\.(0|8)\.\d+$/);
     const php = CCPATIO_HUB_SHIPPING_PHP;
     expect(php).toContain(`Version: ${HUB_SHIPPING_PLUGIN_VERSION}`);
     expect(php).toContain(`define( 'CCPATIO_HUB_SHIPPING_VERSION', '${HUB_SHIPPING_PLUGIN_VERSION}' )`);

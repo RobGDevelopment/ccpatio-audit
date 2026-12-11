@@ -37,8 +37,20 @@ import {
   hydrateWooConnectionFromDb,
   normalizeWooBaseUrl,
 } from "@/server/woocommerce/woo-credentials-store";
+import {
+  evaluateParentWooPublishGate,
+  sanitizeOutboundWooGalleryUrls,
+  WooParentPublishGateError,
+  type ParentWooPublishGateResult,
+  type PublishGateListingRow,
+} from "@/server/ecommerce/woo-parent-publish-gate-pure";
 
 export { MakeFurniturePriceFloorError, assertMakeFurniturePriceFloor };
+export {
+  evaluateParentWooPublishGate,
+  WooParentPublishGateError,
+  type ParentWooPublishGateResult,
+};
 
 /** Map LS/RS SKU suffix or parsed facing pill → Woo "Select Facing" option. */
 export function wooFacingOptionFromSku(
@@ -272,6 +284,12 @@ export type HubParentInput = {
   galleryImageUrls?: string[] | null;
   /** Existing Woo gallery — preserved unless heroImageUrl is set and ownership claimed. */
   preserveExistingImages?: boolean;
+  /**
+   * Family listing snapshot for the fail-closed Phase-1 + Mia publish gate.
+   * When provided, `pushParentToWoo` evaluates `evaluateParentWooPublishGate`
+   * (dry-run returns blockReasons; live throws WooParentPublishGateError).
+   */
+  publishGateRows?: PublishGateListingRow[] | null;
   fabricSwatchesJson?: string | null;
   powderSwatchesJson?: string | null;
   dektonSwatchesJson?: string | null;
@@ -1737,6 +1755,8 @@ export async function pushParentToWoo(
     includeCopy?: boolean;
     overrideCategories?: boolean;
     units?: WooStoreUnits;
+    /** Skip gate only for internal recovery tooling — never for portal/API entrypoints. */
+    bypassPublishGate?: boolean;
   },
 ): Promise<{
   dryRun: boolean;
@@ -1746,7 +1766,50 @@ export async function pushParentToWoo(
   imageWarnings?: string[];
   /** True when a Variable→Simple demotion was skipped because Woo has child variations. */
   demotionBlocked?: boolean;
+  canPublish?: boolean;
+  blockReasons?: string[];
+  publishGate?: ParentWooPublishGateResult;
 }> {
+  // Anti-bulldozer: strip CAD placeholder URLs; never wipe live Woo with [].
+  const sanitizedGallery = sanitizeOutboundWooGalleryUrls(parent.galleryImageUrls);
+  if (sanitizedGallery === null) {
+    parent.galleryImageUrls = null;
+    parent.preserveExistingImages = true;
+  } else {
+    parent.galleryImageUrls = sanitizedGallery;
+  }
+  if (parent.heroImageUrl && /\/FIN-[A-Z0-9-]+\.(png|jpg|webp)/i.test(parent.heroImageUrl)) {
+    // CAD placeholder hero must not be pushed; gate will also block live publish.
+    parent.heroImageUrl = null;
+  }
+
+  // Fail-closed: every portal/API push must supply publishGateRows. Missing rows
+  // hard-block live writes; dry-run still returns structured blockReasons.
+  const publishGate: ParentWooPublishGateResult =
+    options?.bypassPublishGate === true
+      ? {
+          canPublish: true,
+          blockReasons: [],
+          checklist: [],
+          phase1Rows: [],
+          strippedLaterSkus: [],
+        }
+      : Array.isArray(parent.publishGateRows)
+        ? evaluateParentWooPublishGate(parent.publishGateRows)
+        : {
+            canPublish: false,
+            blockReasons: [
+              "Blocked: Missing publish gate rows (fail-closed)",
+            ],
+            checklist: [],
+            phase1Rows: [],
+            strippedLaterSkus: [],
+          };
+
+  if (!publishGate.canPublish && !options?.dryRun) {
+    throw new WooParentPublishGateError(publishGate);
+  }
+
   // Hard circuit breaker: Make furniture below $250 (or <= $0) never reaches Woo.
   assertMakeFurniturePriceFloor({
     parentSku: parent.sku,
@@ -2018,13 +2081,23 @@ export async function pushParentToWoo(
     (built.dryRunPreview as Record<string, unknown>).imageWarnings = imageWarnings;
   }
 
+  const gateFields = {
+    canPublish: publishGate.canPublish,
+    blockReasons: publishGate.blockReasons,
+    publishGate,
+  };
+
   if (options?.dryRun || !resolveWooConnection().configured) {
     return {
       dryRun: true,
       productId: parent.wooProductId ?? null,
-      preview: built.dryRunPreview,
+      preview: {
+        ...built.dryRunPreview,
+        ...gateFields,
+      },
       clearedCollisions,
       imageWarnings: imageWarnings.length ? imageWarnings : undefined,
+      ...gateFields,
     };
   }
 
@@ -2086,9 +2159,10 @@ export async function pushParentToWoo(
     return {
       dryRun: false,
       productId: String(productId),
-      preview: built.dryRunPreview,
+      preview: { ...built.dryRunPreview, ...gateFields },
       clearedCollisions,
       imageWarnings: imageWarnings.length ? imageWarnings : undefined,
+      ...gateFields,
     };
   }
 
@@ -2111,9 +2185,10 @@ export async function pushParentToWoo(
   return {
     dryRun: false,
     productId: String(id),
-    preview: built.dryRunPreview,
+    preview: { ...built.dryRunPreview, ...gateFields },
     clearedCollisions,
     imageWarnings: imageWarnings.length ? imageWarnings : undefined,
+    ...gateFields,
   };
 }
 

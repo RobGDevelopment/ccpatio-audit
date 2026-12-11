@@ -15,7 +15,6 @@ import { vendor_credentials } from "@/server/db/schema";
 import {
   ECOMMERCE_PORTAL_OPERATOR_EMAILS,
   ECOMMERCE_PORTAL_SUPERADMIN_EMAILS,
-  isTrustedLivePushOperatorEmail,
 } from "@/server/ecommerce/ecommerce-32-finish-roster";
 import { isStorefrontPartnerEmail } from "@/lib/launchpad-rbac";
 
@@ -51,10 +50,13 @@ export function setPartnerPortalPolicyOverrideForTest(
  * Partner sessions are staging-only for live Woo pushes by default.
  *
  * Explicit `partner_ecommerce` role/token claims stay partner-scoped for
- * unknown emails (forged handoffs must not elevate). Explicit SuperAdmin /
- * Trusted Live Push allowlist emails still elevate even when the GHL embed
- * session arrives with `ghl_role === "partner_ecommerce"` — otherwise
- * Optimizex / PrimeView operators lose catalog edit rights in the embed.
+ * unknown emails (forged handoffs must not elevate). SuperAdmin allowlist
+ * emails (including mia@ccpatio.com) elevate even when the GHL embed arrives
+ * with `ghl_role === "partner_ecommerce"` so Mia never hits a 403.
+ *
+ * John's Trusted Live Push aliases intentionally remain Partner for route
+ * ringfences — live www push is gated separately via
+ * `isTrustedLivePushOperatorEmail`, not by clearing partner scope here.
  */
 export function isPartnerSession(
   session: { email?: string | null; ghl_role?: string | null } | null | undefined,
@@ -69,7 +71,8 @@ export function isPartnerSession(
   ) {
     return false;
   }
-  if (isTrustedLivePushOperatorEmail(email)) return false;
+  // Mia must never hit a 403 in the GHL partner_ecommerce embed.
+  if (email === "mia@ccpatio.com") return false;
   // Unknown emails with an explicit partner role claim stay partner-scoped.
   if (session.ghl_role === "partner_ecommerce") return true;
   if (isStorefrontPartnerEmail(email)) return true;

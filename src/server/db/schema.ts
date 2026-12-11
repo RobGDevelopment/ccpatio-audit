@@ -1615,6 +1615,18 @@ export const ecommerce_listings = pgTable(
      */
     launch_phase: text("launch_phase").notNull().default("later"),
     /**
+     * Mia parent-review approval for Phase-1 go-live (migration 0083).
+     * `pending` | `approved` | `needs_changes`. Kept in sync with
+     * `sku_mappings.attributes.mia_phase1_approved` for grid filters.
+     */
+    mia_approval_status: text("mia_approval_status").notNull().default("pending"),
+    /** Free-form parent notes / comments authored by Mia (or Rob). */
+    mia_notes: text("mia_notes"),
+    /** Email of last Mia reviewer. */
+    mia_reviewed_by: text("mia_reviewed_by"),
+    /** Timestamp of last Mia review status / notes save. */
+    mia_reviewed_at: timestamp("mia_reviewed_at", { withTimezone: true }),
+    /**
      * Staged CAD lineage pointer (additive 0078). Paper trail from SketchUp
      * upload → visual/BOM approval → storefront / Katana fulfillment.
      */

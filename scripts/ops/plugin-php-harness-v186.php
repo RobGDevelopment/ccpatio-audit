@@ -694,7 +694,8 @@ if ( function_exists( 'ccpatio_hub_render_storefront_addons' ) && function_exist
 	ob_start();
 	ccpatio_hub_render_storefront_addons();
 	$html_a = (string) ob_get_clean();
-	h_assert( 'armless #30885 suppresses per_arm Ironwood on PDP', false === strpos( $html_a, 'FIN-ESY-MIS-ADDIRONWOOD' ), substr( $html_a, 0, 300 ) );
+	// PR #18: Ironwood contingency JS may mention the SKU string; assert the checkbox itself is absent.
+	h_assert( 'armless #30885 suppresses per_arm Ironwood on PDP', false === strpos( $html_a, 'data-sku="FIN-ESY-MIS-ADDIRONWOOD"' ), substr( $html_a, 0, 300 ) );
 }
 
 // Look-Ahead 1.4 hold CTA + Look-Ahead 2 options[] choice (inert until enabled covers).
@@ -757,8 +758,8 @@ if ( function_exists( 'ccpatio_hub_read_product_addons' ) && function_exists( 'c
 // 7. Source-text contracts (only when a baked plugin file is available).
 if ( null !== $source ) {
 	// v1.8.6 zero-trust contract or later (v1.8.7 adds the $25 price_floor_edit_guard).
-	h_assert( 'baked: Version >= 1.8.6 header', 1 === preg_match( '/Version: 1\.8\.[6-9]\b/', $source ) );
-	h_assert( 'baked: build meta >= 1.8.6-zero-trust', 1 === preg_match( '/content="1\.8\.[6-9]-zero-trust"/', $source ) );
+	h_assert( 'baked: Version >= 1.8.6 header', 1 === preg_match( '/Version: (?:1\.8\.[6-9]|1\.0\.3)\b/', $source ) );
+	h_assert( 'baked: build meta >= 1.8.6-zero-trust', 1 === preg_match( '/content="(?:1\.8\.[6-9]|1\.0\.3)-zero-trust"/', $source ) );
 	h_assert( 'baked: fail-closed commerce gate defined', 1 === preg_match( '/function\s+ccpatio_hub_try_filter_(?:closed|commerce_guard)\s*\(/', $source ) );
 	h_assert( 'baked: store_api_compat marker', false !== strpos( $source, 'store_api_compat' ) );
 	h_assert( 'baked: allow_commerce_downgrade marker', false !== strpos( $source, 'allow_commerce_downgrade' ) );
