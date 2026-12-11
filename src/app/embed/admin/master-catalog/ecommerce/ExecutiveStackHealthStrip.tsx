@@ -433,6 +433,7 @@ export default function ExecutiveStackHealthStrip({
             <div className="mt-3 flex flex-wrap gap-1.5">
               {selectedLayer.actions.map((a, idx) => {
                 const isBusy = busy === `${selectedLayer.id}-${a.id}`;
+                const isDisabled = Boolean(a.disabled) || isBusy;
                 const label = isBusy
                   ? syncingLabel(a.id, a.label, busyLabel)
                   : a.label;
@@ -441,14 +442,19 @@ export default function ExecutiveStackHealthStrip({
                     key={a.id}
                     type="button"
                     data-testid={`stack-action-${selectedLayer.id}-${a.id}`}
-                    disabled={isBusy}
+                    data-disabled={a.disabled ? "true" : "false"}
+                    disabled={isDisabled}
                     title={a.label}
                     aria-label={a.label}
-                    onClick={() => void runAction(selectedLayer.id, a.id)}
+                    aria-disabled={isDisabled}
+                    onClick={() => {
+                      if (a.disabled) return;
+                      void runAction(selectedLayer.id, a.id);
+                    }}
                     className={
                       idx === 0
-                        ? "inline-flex min-w-[4.5rem] items-center justify-center gap-1.5 rounded-md bg-slate-900 px-2.5 py-1 text-[10px] font-semibold normal-case tracking-normal text-white transition hover:bg-slate-800 disabled:opacity-50"
-                        : "inline-flex min-w-[4.5rem] items-center justify-center gap-1.5 rounded-md border border-slate-300 bg-white px-2.5 py-1 text-[10px] font-semibold normal-case tracking-normal text-slate-800 transition hover:bg-slate-50 disabled:opacity-50"
+                        ? "inline-flex min-w-[4.5rem] items-center justify-center gap-1.5 rounded-md bg-slate-900 px-2.5 py-1 text-[10px] font-semibold normal-case tracking-normal text-white transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50"
+                        : "inline-flex min-w-[4.5rem] items-center justify-center gap-1.5 rounded-md border border-slate-300 bg-white px-2.5 py-1 text-[10px] font-semibold normal-case tracking-normal text-slate-800 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
                     }
                   >
                     {isBusy ? (

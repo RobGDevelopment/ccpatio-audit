@@ -6,7 +6,7 @@
  * Go-Live Preflight checklist, and Phase 1 / Phase 2 variant toggles.
  */
 
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import type { ParentWooPublishGateResult } from "@/server/ecommerce/woo-parent-publish-gate-pure";
 import {
   saveMiaParentReviewAction,
@@ -15,11 +15,15 @@ import {
   saveStorefrontCopyFieldsAction,
   toggleParentAssignedAddonAction,
 } from "@/app/embed/admin/master-catalog/ecommerce/actions";
-import { dryRunWooPushForSku } from "@/app/embed/admin/master-catalog/actions";
+import {
+  dryRunWooPushForSku,
+  getLiveWooProductForDrawerAction,
+} from "@/app/embed/admin/master-catalog/actions";
 import CustomerStorefrontPreview, {
   type StorefrontPreviewAddon,
   type StorefrontPreviewSwatch,
 } from "./CustomerStorefrontPreview";
+import { shapeLiveWooProductHydrate } from "@/server/ecommerce/drawer-live-woo-hydrate-pure";
 
 export type ComparisonVariantRow = {
   globalSku: string;
@@ -27,6 +31,8 @@ export type ComparisonVariantRow = {
   label: string;
   launchPhase: "phase_1" | "later" | string;
   netDimsLabel?: string | null;
+  /** Selected-row MSRP for Customer Storefront Preview (never parent fallback). */
+  retailPrice?: string | null;
 };
 
 export type ComparisonSideValues = {
@@ -64,6 +70,8 @@ type Props = {
   disclaimerHtml?: string | null;
   installPdfUrl?: string | null;
   faqs?: Array<{ question: string; answer: string }> | null;
+  /** Mapped Woo product id — triggers GET-only LIVE WOO VALUE hydrate. */
+  wooProductId?: number | string | null;
 };
 
 function Pill({ ok, label }: { ok: boolean; label: string }) {
@@ -124,6 +132,7 @@ export default function ComparisonApprovalPanel({
   disclaimerHtml,
   installPdfUrl,
   faqs,
+  wooProductId,
 }: Props) {
   const [notes, setNotes] = useState(miaNotes ?? "");
   const [status, setStatus] = useState(miaStatus ?? "pending");
@@ -138,6 +147,43 @@ export default function ComparisonApprovalPanel({
   const [faqText, setFaqText] = useState(() =>
     JSON.stringify(faqs ?? [], null, 2),
   );
+  const [liveWoo, setLiveWoo] = useState(() =>
+    shapeLiveWooProductHydrate(null, {
+      loading: Boolean(wooProductId) || Boolean(parentSku),
+    }),
+  );
+
+  useEffect(() => {
+    let cancelled = false;
+    const shouldHydrate = Boolean(wooProductId) || Boolean(parentSku);
+    if (!shouldHydrate) {
+      setLiveWoo(shapeLiveWooProductHydrate(null));
+      return;
+    }
+    setLiveWoo(shapeLiveWooProductHydrate(null, { loading: true }));
+    void getLiveWooProductForDrawerAction({
+      wooProductId,
+      globalSku: parentSku,
+      embedToken,
+    }).then((res) => {
+      if (cancelled) return;
+      if (!res.ok) {
+        setLiveWoo(shapeLiveWooProductHydrate(null));
+        return;
+      }
+      setLiveWoo(
+        shapeLiveWooProductHydrate({
+          name: res.name,
+          regular_price: res.regularPrice,
+          status: res.status,
+          variationCount: res.variationCount,
+        }),
+      );
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [wooProductId, parentSku, embedToken]);
 
   const glbBadge = hub.glbLinked
     ? "3D GLB Linked"
@@ -377,11 +423,19 @@ export default function ComparisonApprovalPanel({
             <span>Hub Value</span>
             <span>Live Woo Value</span>
           </div>
-          <SideCell label="Title" hubValue={hub.title} wooValue={woo?.title ?? null} />
+          <SideCell
+            label="Title"
+            hubValue={hub.title}
+            wooValue={liveWoo.loading ? "Loading…" : liveWoo.name ?? woo?.title ?? null}
+          />
           <SideCell
             label="Retail Price"
             hubValue={hub.retailPrice}
-            wooValue={woo?.retailPrice ?? null}
+            wooValue={
+              liveWoo.loading
+                ? "Loading…"
+                : liveWoo.regularPrice ?? woo?.retailPrice ?? null
+            }
           />
           <SideCell
             label={'Net W" × D" × H"'}
@@ -391,7 +445,20 @@ export default function ComparisonApprovalPanel({
           <SideCell
             label="Active Variations"
             hubValue={hub.variations}
-            wooValue={woo?.variations ?? null}
+            wooValue={
+              liveWoo.loading
+                ? "Loading…"
+                : liveWoo.variationCount > 0
+                  ? `${liveWoo.variationCount} variations`
+                  : woo?.variations ?? null
+            }
+          />
+          <SideCell
+            label="Woo Status"
+            hubValue={null}
+            wooValue={
+              liveWoo.loading ? "Loading…" : liveWoo.status ?? null
+            }
           />
           <SideCell
             label="Finish Profile"

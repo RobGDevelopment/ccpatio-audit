@@ -53,12 +53,14 @@ import {
   WEATHER_PROOF_COVER_ADDON_SKU,
   HEADREST_FABRIC_ADDON_SKU,
   IRONWOOD_REQUIRES_ARMS_ADDON_SKUS,
+  compareStorefrontAddonSkus,
   computeDefaultAssignedAddons,
   formatAddonPriceLabel,
   isRemovedStorefrontAddon,
   type AssignedAddonEntry,
   type StorefrontAddonView,
 } from "@/server/ecommerce/storefront-addons";
+import { HUB_MANAGED_BADGE } from "@/server/ecommerce/drawer-live-woo-hydrate-pure";
 import {
   CUSTOMER_DOCUMENT_TYPE_LABELS,
   CUSTOMER_DOCUMENT_TYPES,
@@ -1219,29 +1221,82 @@ export default function PortalProductDrawer({
               childSkus={view?.childSkus ?? []}
               variants={(() => {
                 const childSkus = view?.childSkus ?? [sku];
-                const inputs = childSkus.map((childSku) => ({
-                  globalSku: childSku,
-                  productName:
-                    title || initialListing?.productName || childSku,
-                  lengthIn: initialListing?.hubLength,
-                  widthIn: initialListing?.hubDepth,
-                  depthIn: initialListing?.hubDepth,
-                  heightIn: initialListing?.hubHeight,
-                }));
+                const bySku = new Map(
+                  (allListings ?? []).map((l) => [
+                    l.globalSku.toUpperCase(),
+                    l,
+                  ] as const),
+                );
+                const inputs = childSkus.map((childSku) => {
+                  const row = bySku.get(childSku.toUpperCase());
+                  const isSelf = childSku.toUpperCase() === sku.toUpperCase();
+                  return {
+                    globalSku: childSku,
+                    productName:
+                      row?.productName ||
+                      title ||
+                      initialListing?.productName ||
+                      childSku,
+                    lengthIn: isSelf
+                      ? initialListing?.hubLength ?? row?.hubLength
+                      : row?.hubLength ?? row?.overallWidthIn,
+                    widthIn: isSelf
+                      ? initialListing?.hubDepth ?? row?.hubDepth
+                      : row?.hubDepth ?? row?.overallDepthIn,
+                    depthIn: isSelf
+                      ? initialListing?.hubDepth ?? row?.hubDepth
+                      : row?.hubDepth ?? row?.overallDepthIn,
+                    heightIn: isSelf
+                      ? initialListing?.hubHeight ?? row?.hubHeight
+                      : row?.hubHeight ?? row?.overallHeightIn,
+                  };
+                });
                 const labels = disambiguateSiblingVariationLabels(inputs);
-                return childSkus.map((childSku) => ({
-                  globalSku: childSku,
-                  label: labels.get(childSku) ?? childSku,
-                  launchPhase:
-                    (initialListing?.launchPhase as string | undefined) ??
-                    "later",
-                }));
+                return childSkus.map((childSku, idx) => {
+                  const row = bySku.get(childSku.toUpperCase());
+                  const isSelf = childSku.toUpperCase() === sku.toUpperCase();
+                  const msrpNum = isSelf
+                    ? aluminumMsrp
+                      ? Number(aluminumMsrp)
+                      : initialListing?.aluminumMsrpValue ??
+                        (initialListing?.aluminumMsrp
+                          ? Number(initialListing.aluminumMsrp)
+                          : null)
+                    : row?.aluminumMsrpValue ?? null;
+                  const retailPrice =
+                    msrpNum != null && Number.isFinite(msrpNum)
+                      ? `$${msrpNum.toFixed(2)}`
+                      : null;
+                  const input = inputs[idx]!;
+                  return {
+                    globalSku: childSku,
+                    label: labels.get(childSku) ?? childSku,
+                    launchPhase:
+                      (initialListing?.launchPhase as string | undefined) ??
+                      "later",
+                    retailPrice,
+                    netDimsLabel:
+                      formatConsumerVariationLabel({
+                        globalSku: childSku,
+                        lengthIn: input.lengthIn,
+                        widthIn: input.widthIn,
+                        depthIn: input.depthIn,
+                        heightIn: input.heightIn,
+                      }) ?? null,
+                  };
+                });
               })()}
               hub={{
                 title: title || initialListing?.productName || sku,
-                retailPrice: initialListing?.aluminumMsrp
-                  ? `$${Number(initialListing.aluminumMsrp).toFixed(2)}`
-                  : null,
+                retailPrice: (() => {
+                  const n = aluminumMsrp
+                    ? Number(aluminumMsrp)
+                    : initialListing?.aluminumMsrpValue ??
+                      (initialListing?.aluminumMsrp
+                        ? Number(initialListing.aluminumMsrp)
+                        : NaN);
+                  return Number.isFinite(n) ? `$${n.toFixed(2)}` : null;
+                })(),
                 netDims:
                   formatConsumerVariationLabel({
                     globalSku: sku,
@@ -1279,21 +1334,30 @@ export default function PortalProductDrawer({
               embedToken={embedToken}
               glbUrl={glbUrl}
               previewSwatches={[]}
-              previewAddons={(initialListing?.assignedAddons ?? []).map(
-                (a) => {
+              previewAddons={[...(initialListing?.assignedAddons ?? [])]
+                .slice()
+                .sort((a, b) =>
+                  compareStorefrontAddonSkus(a.addonSku, b.addonSku),
+                )
+                .map((a) => {
                   const skuUpper = String(a.addonSku ?? "").toUpperCase();
+                  const catalog = catalogAddons.find(
+                    (c) => c.addonSku.toUpperCase() === skuUpper,
+                  );
                   return {
                     addonSku: skuUpper,
-                    label: skuUpper,
-                    description: null,
-                    priceDelta: a.priceOverride ?? null,
-                    pricingMode: "flat",
+                    label: catalog?.displayName ?? skuUpper,
+                    description: catalog?.description ?? null,
+                    priceDelta:
+                      a.priceOverride ?? catalog?.priceDelta ?? null,
+                    pricingMode: catalog?.pricingMode ?? "flat",
                     enabled: a.enabled !== false,
-                    dependsOnArms: IRONWOOD_REQUIRES_ARMS_ADDON_SKUS.has(skuUpper),
+                    dependsOnArms:
+                      IRONWOOD_REQUIRES_ARMS_ADDON_SKUS.has(skuUpper),
                     isHeadrestFabric: skuUpper === HEADREST_FABRIC_ADDON_SKU,
+                    hubManaged: true,
                   };
-                },
-              )}
+                })}
               onToast={(msg, ok) => {
                 setError(ok === false ? msg : null);
               }}
@@ -1743,6 +1807,10 @@ export default function PortalProductDrawer({
                 <div className="mt-3 space-y-2">
                   {catalogAddons
                     .filter((a) => a.isActive && !isRemovedStorefrontAddon(a.addonSku))
+                    .slice()
+                    .sort((a, b) =>
+                      compareStorefrontAddonSkus(a.addonSku, b.addonSku),
+                    )
                     .map((addon) => {
                       const entry = assignedAddons.find(
                         (e) => e.addonSku.toUpperCase() === addon.addonSku.toUpperCase(),
@@ -1825,6 +1893,12 @@ export default function PortalProductDrawer({
                                       addon.priceDelta,
                                       addon.pricingMode ?? "flat",
                                     )}
+                                  </span>
+                                  <span
+                                    data-testid={`portal-drawer-addon-hub-managed-${addon.addonSku}`}
+                                    className="rounded-full border border-emerald-300 bg-emerald-50 px-1.5 py-0.5 text-[9px] font-semibold text-emerald-900"
+                                  >
+                                    {HUB_MANAGED_BADGE}
                                   </span>
                                   <span
                                     title={

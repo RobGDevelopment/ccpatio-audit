@@ -1,12 +1,17 @@
 "use client";
 
 /**
- * PR #20 — Full visual Customer Buy-Box & Page Preview for Mia inside the
- * Parent Comparison & Approval drawer. Zero WordPress required.
+ * PR #20 / PR #24 — Full visual Customer Buy-Box & Page Preview for Mia.
+ * Selected-row MSRP + net dims; interactive GLB; Hub Managed add-on badges.
  */
 
 import { useMemo, useState } from "react";
 import type { ComparisonVariantRow } from "./ComparisonApprovalPanel";
+import {
+  bindSelectedRowNetDims,
+  bindSelectedRowRetailPrice,
+  HUB_MANAGED_BADGE,
+} from "@/server/ecommerce/drawer-live-woo-hydrate-pure";
 
 export type StorefrontPreviewAddon = {
   addonSku: string;
@@ -17,6 +22,7 @@ export type StorefrontPreviewAddon = {
   enabled?: boolean;
   dependsOnArms?: boolean;
   isHeadrestFabric?: boolean;
+  hubManaged?: boolean;
 };
 
 export type StorefrontPreviewSwatch = {
@@ -78,6 +84,19 @@ export default function CustomerStorefrontPreview({
   const selected =
     variants.find((v) => v.globalSku === selectedSku) ?? phase1[0] ?? null;
 
+  const displayRetail = bindSelectedRowRetailPrice({
+    selectedRetailPrice: selected?.retailPrice ?? null,
+    parentRetailPrice: retailPrice,
+  });
+  const displayDims = bindSelectedRowNetDims({
+    selectedNetDims: selected?.netDimsLabel ?? null,
+    parentNetDims: netDimsLabel,
+  });
+
+  const [view3d, setView3d] = useState(false);
+  const [modal3d, setModal3d] = useState(false);
+  const trimmedGlb = glbUrl?.trim() || null;
+
   const swatchGroups = useMemo(() => {
     const map = new Map<string, StorefrontPreviewSwatch[]>();
     for (const s of swatches) {
@@ -98,7 +117,7 @@ export default function CustomerStorefrontPreview({
           Customer Storefront Preview
         </h3>
         <p className="text-[11px] text-slate-600">
-          Exact buy-box view · zero WordPress required
+          Exact buy-box view · selected-row MSRP &amp; dims · zero WordPress required
         </p>
       </div>
 
@@ -106,7 +125,14 @@ export default function CustomerStorefrontPreview({
         {/* Visual Media Column */}
         <div className="space-y-3" data-testid="storefront-preview-media">
           <div className="relative overflow-hidden rounded-lg border border-slate-200 bg-white">
-            {heroUrl ? (
+            {trimmedGlb && view3d ? (
+              <iframe
+                title={`${title} 3D`}
+                src={`https://modelviewer.dev/examples/loading/index.html#src=${encodeURIComponent(trimmedGlb)}`}
+                className="aspect-[4/3] w-full border-0"
+                data-testid="storefront-preview-model-viewer"
+              />
+            ) : heroUrl ? (
               // eslint-disable-next-line @next/next/no-img-element
               <img
                 src={heroUrl}
@@ -157,12 +183,35 @@ export default function CustomerStorefrontPreview({
           </div>
           <div
             data-testid="storefront-preview-3d"
-            className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-[11px]"
+            className="flex flex-wrap items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-[11px]"
           >
-            {glbUrl ? (
-              <span className="font-semibold text-emerald-800">
-                3D Viewer · .glb linked
-              </span>
+            {trimmedGlb ? (
+              <>
+                <span className="font-semibold text-emerald-800">
+                  Interactive 3D · .glb ready
+                </span>
+                <button
+                  type="button"
+                  data-testid="storefront-preview-3d-toggle"
+                  aria-pressed={view3d}
+                  onClick={() => setView3d((v) => !v)}
+                  className={`rounded-full border px-2.5 py-0.5 text-[10px] font-semibold ${
+                    view3d
+                      ? "border-sky-600 bg-sky-50 text-sky-900"
+                      : "border-slate-300 bg-white text-slate-800"
+                  }`}
+                >
+                  {view3d ? "View Photos" : "View 3D"}
+                </button>
+                <button
+                  type="button"
+                  data-testid="storefront-preview-3d-modal"
+                  onClick={() => setModal3d(true)}
+                  className="rounded-full border border-emerald-400 bg-emerald-50 px-2.5 py-0.5 text-[10px] font-semibold text-emerald-900"
+                >
+                  Open 3D Preview
+                </button>
+              </>
             ) : (
               <span className="rounded bg-amber-100 px-2 py-0.5 font-semibold text-amber-900">
                 No 3D GLB Linked
@@ -178,12 +227,19 @@ export default function CustomerStorefrontPreview({
               {title}
             </h4>
             <div className="mt-1 flex flex-wrap items-baseline gap-2">
-              <span className="text-[16px] font-bold text-slate-900">
-                {retailPrice || "—"}
+              <span
+                className="text-[16px] font-bold text-slate-900"
+                data-testid="storefront-preview-msrp"
+                data-selected-sku={selected?.globalSku ?? ""}
+              >
+                {displayRetail || "—"}
               </span>
-              {netDimsLabel ? (
-                <span className="rounded bg-slate-200 px-2 py-0.5 text-[11px] font-medium text-slate-800">
-                  {netDimsLabel}
+              {displayDims ? (
+                <span
+                  className="rounded bg-slate-200 px-2 py-0.5 text-[11px] font-medium text-slate-800"
+                  data-testid="storefront-preview-net-dims"
+                >
+                  {displayDims}
                 </span>
               ) : null}
             </div>
@@ -317,6 +373,12 @@ export default function CustomerStorefrontPreview({
                     <span className="ml-1 rounded bg-slate-100 px-1 text-[9px] uppercase text-slate-600">
                       {a.pricingMode === "per_arm" ? "Qty" : "Flat"}
                     </span>
+                    <span
+                      data-testid={`storefront-addon-hub-managed-${a.addonSku}`}
+                      className="ml-1 rounded border border-emerald-300 bg-emerald-50 px-1 text-[9px] font-semibold text-emerald-900"
+                    >
+                      {HUB_MANAGED_BADGE}
+                    </span>
                     {a.dependsOnArms ? (
                       <span className="ml-1 rounded bg-amber-100 px-1 text-[9px] text-amber-900">
                         Contingent on Arms
@@ -374,6 +436,40 @@ export default function CustomerStorefrontPreview({
           )}
         </div>
       </div>
+
+      {modal3d && trimmedGlb ? (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+          data-testid="storefront-preview-3d-modal-root"
+          role="dialog"
+          aria-modal="true"
+          onClick={() => setModal3d(false)}
+        >
+          <div
+            className="w-full max-w-3xl overflow-hidden rounded-xl border border-slate-300 bg-white shadow-xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-slate-200 px-4 py-2">
+              <h4 className="text-sm font-semibold text-slate-900">
+                3D Preview · {title}
+              </h4>
+              <button
+                type="button"
+                data-testid="storefront-preview-3d-modal-close"
+                onClick={() => setModal3d(false)}
+                className="rounded px-2 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+              >
+                Close
+              </button>
+            </div>
+            <iframe
+              title={`${title} 3D modal`}
+              src={`https://modelviewer.dev/examples/loading/index.html#src=${encodeURIComponent(trimmedGlb)}`}
+              className="h-[70vh] w-full border-0"
+            />
+          </div>
+        </div>
+      ) : null}
     </section>
   );
 }
