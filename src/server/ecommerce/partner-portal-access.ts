@@ -15,6 +15,7 @@ import { vendor_credentials } from "@/server/db/schema";
 import {
   ECOMMERCE_PORTAL_OPERATOR_EMAILS,
   ECOMMERCE_PORTAL_SUPERADMIN_EMAILS,
+  isTrustedLivePushOperatorEmail,
 } from "@/server/ecommerce/ecommerce-32-finish-roster";
 import { isStorefrontPartnerEmail } from "@/lib/launchpad-rbac";
 
@@ -49,18 +50,17 @@ export function setPartnerPortalPolicyOverrideForTest(
 /**
  * Partner sessions are staging-only for live Woo pushes by default.
  *
- * Explicit `partner_ecommerce` role/token claims ALWAYS win — a forged handoff
- * claiming yardi@/johns@ must stay partner-scoped and must never short-circuit
- * to SuperAdmin via the email allowlist. Legitimate Supabase SuperAdmin /
- * trusted-operator sessions (no partner role claim) still elevate via email.
+ * Explicit `partner_ecommerce` role/token claims stay partner-scoped for
+ * unknown emails (forged handoffs must not elevate). Explicit SuperAdmin /
+ * Trusted Live Push allowlist emails still elevate even when the GHL embed
+ * session arrives with `ghl_role === "partner_ecommerce"` — otherwise
+ * Optimizex / PrimeView operators lose catalog edit rights in the embed.
  */
 export function isPartnerSession(
   session: { email?: string | null; ghl_role?: string | null } | null | undefined,
 ): boolean {
   if (!session?.email) return false;
   const email = session.email.trim().toLowerCase();
-  // Partner role claim always wins (P0-9 hard lock).
-  if (session.ghl_role === "partner_ecommerce") return true;
   if (session.ghl_role === "SuperAdmin") return false;
   if (
     ECOMMERCE_PORTAL_SUPERADMIN_EMAILS.includes(
@@ -69,6 +69,9 @@ export function isPartnerSession(
   ) {
     return false;
   }
+  if (isTrustedLivePushOperatorEmail(email)) return false;
+  // Unknown emails with an explicit partner role claim stay partner-scoped.
+  if (session.ghl_role === "partner_ecommerce") return true;
   if (isStorefrontPartnerEmail(email)) return true;
   if (email === "ghl-embed@ccpatio.com" || email.endsWith("@ccpatio.com")) {
     return false;

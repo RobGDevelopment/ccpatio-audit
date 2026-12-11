@@ -516,13 +516,25 @@ export async function runWooOrderSaga({
       }
       const freshStatus = String(fresh.data.status).trim().toLowerCase();
       if (freshStatus !== "processing" && freshStatus !== "completed") {
-        return {
-          ok: true as const,
-          skipped: true as const,
-          reason: `authoritative_status_${freshStatus || "unknown"}`,
-          orderId: fresh.data.id,
-          orderNo: katanaOrderNo("woo", fresh.data.id),
-        };
+        // Fast-refund / cancel-after-capture race: if Woo already flipped to
+        // refunded|cancelled but the order still shows capture proof, continue
+        // so WOO-DEP-* / WOO-FEE-* can post (DocNumber idempotency prevents dupes).
+        const captureProof =
+          String(fresh.data.transaction_id ?? "").trim() !== "" ||
+          String(fresh.data.date_paid ?? "").trim() !== "" ||
+          String(fresh.data.date_paid_gmt ?? "").trim() !== "";
+        const refundOrCancelAfterPay =
+          (freshStatus === "refunded" || freshStatus === "cancelled") &&
+          captureProof;
+        if (!refundOrCancelAfterPay) {
+          return {
+            ok: true as const,
+            skipped: true as const,
+            reason: `authoritative_status_${freshStatus || "unknown"}`,
+            orderId: fresh.data.id,
+            orderNo: katanaOrderNo("woo", fresh.data.id),
+          };
+        }
       }
       order = fresh.data;
     }
