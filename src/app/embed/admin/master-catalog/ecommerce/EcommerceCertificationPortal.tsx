@@ -2224,6 +2224,7 @@ export default function EcommerceCertificationPortal({
                   return;
                 }
                 if (surface === "swatches") {
+                  // Ghost WAPF Pillow* groups → Finishes & Add-Ons / family editor
                   goWorkspaceTab("catalog", "finishes");
                   return;
                 }
@@ -2232,10 +2233,15 @@ export default function EcommerceCertificationPortal({
                   ? listings.find((l) => l.globalSku === sku || l.wooSku === sku)
                   : null;
                 if (hit) {
+                  // aluminum_msrp_parity → Aluminum MSRP variation pricing editor
                   onOpenProductEdit(
                     hit,
                     surface === "pricing" ? "general" : "media",
                   );
+                } else if (surface === "pricing" && sku) {
+                  // Variation SKU may not be the family stem — still open products
+                  goWorkspaceTab("catalog", "products");
+                  onToast(`Open Aluminum MSRP editor for ${sku}`);
                 } else {
                   goWorkspaceTab("catalog", "products");
                 }

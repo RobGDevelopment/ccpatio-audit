@@ -10,6 +10,7 @@ export const SENTINEL_CHECK_CODES = [
   "shared_secondary_collection_photo",
   "studio_or_cad_backdrop_suspect",
   "stand_in_3d_geometry",
+  "duplicate_wapf_pillow_group",
   "w3d_and_swatch_health",
   "archive_grid_health",
 ] as const;
@@ -27,6 +28,7 @@ export const SENTINEL_HARD_BLOCK_CHECK_CODES: ReadonlySet<SentinelCheckCode> = n
   "variation_purchasability",
   "aluminum_msrp_parity",
   "stand_in_3d_geometry",
+  "duplicate_wapf_pillow_group",
 ]);
 
 export const SENTINEL_INBOX_FILTERS = [
@@ -60,7 +62,13 @@ export const SENTINEL_INBOX_FILTERS = [
       "w3d_and_swatch_health",
       "intra_product_duplicate_photo",
       "archive_grid_health",
+      "duplicate_wapf_pillow_group",
     ] as SentinelCheckCode[],
+  },
+  {
+    id: "wapf",
+    label: "Ghost WAPF Pillows",
+    codes: ["duplicate_wapf_pillow_group"] as SentinelCheckCode[],
   },
   { id: "notes", label: "Team Notes", codes: null },
 ] as const;

@@ -3580,6 +3580,26 @@ export async function pushSkuToWoo(
       productId: result.productId,
       ok: true,
     });
+    // PR #43: schedule Sentinel Tier-1 family scan 15s after successful Sync Family.
+    if (result.productId) {
+      try {
+        const { inngest } = await import("@/inngest/client");
+        const { SENTINEL_FAMILY_SCAN_EVENT } = await import(
+          "@/inngest/sentinel-scan"
+        );
+        await inngest.send({
+          name: SENTINEL_FAMILY_SCAN_EVENT,
+          data: {
+            wooProductId: result.productId,
+            familySku: globalSku,
+            familyTitle: built.familyTitle ?? null,
+            trigger: "post_sync",
+          },
+        });
+      } catch {
+        // Soft — sync succeeded; Sentinel automation must not fail the push.
+      }
+    }
     return {
       ok: true as const,
       ...result,

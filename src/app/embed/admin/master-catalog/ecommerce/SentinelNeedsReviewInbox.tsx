@@ -52,7 +52,9 @@ export default function SentinelNeedsReviewInbox({
         (byCode.aluminum_msrp_parity ?? 0) +
         (byCode.w3d_and_swatch_health ?? 0) +
         (byCode.intra_product_duplicate_photo ?? 0) +
-        (byCode.archive_grid_health ?? 0),
+        (byCode.archive_grid_health ?? 0) +
+        (byCode.duplicate_wapf_pillow_group ?? 0),
+      wapf: byCode.duplicate_wapf_pillow_group ?? 0,
       notes: comments.length,
       byCode,
     };
@@ -73,6 +75,7 @@ export default function SentinelNeedsReviewInbox({
     if (id === "standin") return counts.standin;
     if (id === "studio") return counts.studio;
     if (id === "pricing") return counts.pricing;
+    if (id === "wapf") return counts.wapf;
     if (id === "notes") return counts.notes;
     return 0;
   };

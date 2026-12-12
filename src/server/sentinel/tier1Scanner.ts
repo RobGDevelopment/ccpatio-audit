@@ -5,7 +5,6 @@
 
 import { createHash } from "node:crypto";
 import { and, eq, inArray, isNull, sql } from "drizzle-orm";
-import * as cheerio from "cheerio";
 import { getDb } from "@/server/db/client";
 import {
   ecommerce_listings,
@@ -14,13 +13,16 @@ import {
   sku_mappings,
 } from "@/server/db/schema";
 import type { SentinelCheckCode } from "@/server/sentinel/checkCodes";
+import { probeArchiveGrid } from "@/server/sentinel/archiveGrid";
 import {
   computeDhash64,
   isNearDuplicateDhash,
   isStudioBackdropSuspect,
   sha256Hex,
 } from "@/server/sentinel/dhash";
+import { msrpFixRoute } from "@/server/sentinel/msrpDiagnostic";
 import {
+  classifySharedModelOwnership,
   formatStandInDeltaDetail,
   STAND_IN_3D_ENTRIES,
   STAND_IN_WOO_PRODUCT_IDS,
@@ -31,6 +33,7 @@ import {
   listActiveSuppressions,
   suppressionKey,
 } from "@/server/sentinel/suppressions";
+import { detectDuplicateWapfPillowGroup } from "@/server/sentinel/wapfPillow";
 import {
   loadSentinelWooCredentialsFromHub,
   sentinelPublicGetHtml,
@@ -55,6 +58,7 @@ export type Tier1ScanSummary = {
   openAfterSuppressions: number;
   byCheckCode: Record<string, number>;
   standInCount: number;
+  ghostWapfPillowCount: number;
   heroCollisions: number;
   secondaryShares: number;
   studioSuspects: number;
@@ -212,47 +216,41 @@ function basenameOfUrl(src: string | undefined): string {
 }
 
 async function checkArchiveGrid(): Promise<SentinelIssueDraft | null> {
-  const issues: string[] = [];
-  let found = 0;
-  let page = 1;
-  for (; page <= 6; page += 1) {
-    const path =
-      page === 1 ? "/online-products/" : `/online-products/page/${page}/`;
-    const { status, html } = await sentinelPublicGetHtml(path);
-    if (status === 404) {
-      issues.push(`404 on ${path}`);
-      break;
-    }
-    if (status >= 400) {
-      issues.push(`HTTP ${status} on ${path}`);
-      break;
-    }
-    const $ = cheerio.load(html);
-    const links = $("a[href*='/product/']")
-      .toArray()
-      .map((el) => $(el).attr("href") || "");
-    const unique = new Set(
-      links
-        .map((h) => h.replace(/\/$/, "").split("/").pop() || "")
-        .filter(Boolean),
-    );
-    found += unique.size;
-    // Stop when page has no product cards
-    if (unique.size === 0) break;
-  }
-  // Prefer total from first page if we over-count; clamp expectation to 41.
-  const ok = found >= 41 && issues.length === 0;
-  if (ok) return null;
+  const result = await probeArchiveGrid({
+    getHtml: (path) => sentinelPublicGetHtml(path),
+  });
+  if (result.ok) return null;
   return {
     wooProductId: null,
     familySku: null,
     checkCode: "archive_grid_health",
     severity: "warn",
-    title: `Archive grid health · found ${found}/41`,
-    detail: { found, expected: 41, issues },
-    artifactFingerprint: fingerprint(["archive", found, issues.join(",")]),
+    title: `Archive grid health · found ${result.found}/${result.expected}`,
+    detail: {
+      found: result.found,
+      expected: result.expected,
+      pagesFetched: result.pagesFetched,
+      totalPagesHint: result.totalPagesHint,
+      issues: result.issues,
+    },
+    artifactFingerprint: fingerprint([
+      "archive",
+      result.found,
+      result.issues.join(","),
+    ]),
     fixRoute: { surface: "archive", path: "/online-products/" },
   };
+}
+
+/** Parse L×W from SKU tokens like `60X48` or Hub title fallback. */
+function parseCatalogDimsFromSku(sku: string | null | undefined): {
+  l: number | null;
+  w: number | null;
+} {
+  if (!sku) return { l: null, w: null };
+  const m = sku.toUpperCase().match(/(\d{2,3})\s*[X×]\s*(\d{2,3})/);
+  if (!m) return { l: null, w: null };
+  return { l: Number(m[1]), w: Number(m[2]) };
 }
 
 export async function runTier1Scan(input: {
@@ -372,13 +370,20 @@ export async function runTier1Scan(input: {
           if (v.sku && hubMsrp.has(v.sku)) {
             const hub = hubMsrp.get(v.sku);
             if (hub != null && price != null && Math.abs(hub - price) > 0.01) {
+              const deltaUsd = Math.round((hub - price) * 100) / 100;
               drafts.push({
                 wooProductId: product.id,
                 familySku: v.sku,
                 checkCode: "aluminum_msrp_parity",
                 severity: "block",
-                title: `MSRP mismatch ${v.sku}`,
-                detail: { hub, woo: price, variationId: v.id },
+                title: `MSRP mismatch ${v.sku} · Hub $${hub.toFixed(2)} vs Woo $${price.toFixed(2)} (Δ ${deltaUsd >= 0 ? "+" : ""}$${deltaUsd.toFixed(2)})`,
+                detail: {
+                  hub,
+                  woo: price,
+                  deltaUsd,
+                  variationId: v.id,
+                  sku: v.sku,
+                },
                 artifactFingerprint: fingerprint([
                   product.id,
                   "aluminum_msrp_parity",
@@ -386,7 +391,7 @@ export async function runTier1Scan(input: {
                   hub,
                   price,
                 ]),
-                fixRoute: { surface: "pricing", sku: v.sku },
+                fixRoute: msrpFixRoute(v.sku, v.id, product.id),
               });
             }
           }
@@ -552,7 +557,7 @@ export async function runTier1Scan(input: {
         }
       }
 
-      // Stand-in 3D
+      // Stand-in 3D (exact 7 roster — Accept-locked)
       const standIn = standInByWooId(product.id);
       if (standIn || STAND_IN_WOO_PRODUCT_IDS.has(product.id)) {
         const entry = standIn ?? STAND_IN_3D_ENTRIES.find((e) => e.wooProductId === product.id)!;
@@ -577,6 +582,37 @@ export async function runTier1Scan(input: {
             entry.deltaLIn,
           ]),
           fixRoute: { surface: "studio3d", wooProductId: product.id },
+        });
+      }
+
+      // Ghost WAPF Pillow* group vs Hub Throw Pillow add-ons
+      const addonsJson = metaValue(product, "_ccpatio_addons_json");
+      const wapfGroup =
+        metaValue(product, "_wapf_fieldgroup") ??
+        metaValue(product, "wapf_fieldgroup") ??
+        metaValue(product, "_wapf_fieldgroups");
+      const wapfHit = detectDuplicateWapfPillowGroup({
+        addonsJson,
+        wapfFieldgroup: wapfGroup,
+      });
+      if (wapfHit.hit) {
+        drafts.push({
+          wooProductId: product.id,
+          familySku,
+          checkCode: "duplicate_wapf_pillow_group",
+          severity: "block",
+          title: `Ghost WAPF Pillow* group · ${product.name ?? familySku ?? product.id}`,
+          detail: { reason: wapfHit.reason },
+          artifactFingerprint: fingerprint([
+            product.id,
+            "duplicate_wapf_pillow_group",
+            "pillow",
+          ]),
+          fixRoute: {
+            surface: "swatches",
+            wooProductId: product.id,
+            action: "remove_legacy_wapf_pillow_group",
+          },
         });
       }
 
@@ -698,21 +734,51 @@ export async function runTier1Scan(input: {
       }
     }
 
-    // Shared model URL across distinct products (extra stand-in signal)
+    // Shared model URL — owner vs borrower precision (PR #43: 13 → 7)
+    // Legitimate 1:1 mesh owners whose catalog dims match within ±1.5 in PASS;
+    // only mismatched borrowers / cross-collection meshes stay flagged.
+    const productById = new Map(products.map((p) => [p.id, p]));
     for (const [url, ids] of modelUrlOwners) {
       const unique = [...new Set(ids)];
       if (unique.length < 2) continue;
-      for (const id of unique) {
-        if (STAND_IN_WOO_PRODUCT_IDS.has(id)) continue; // already flagged
-        drafts.push({
+      const peers = unique.map((id) => {
+        const p = productById.get(id);
+        const sku = p?.sku || hubWoo.get(id) || null;
+        const dims = parseCatalogDimsFromSku(sku);
+        return {
           wooProductId: id,
-          familySku: hubWoo.get(id) ?? null,
+          familySku: sku,
+          familyTitle: p?.name ?? sku ?? String(id),
+          catalogLIn: dims.l,
+          catalogWIn: dims.w,
+          catalogHIn: null as number | null,
+        };
+      });
+      const verdicts = classifySharedModelOwnership({ modelUrl: url, peers });
+      for (const verdict of verdicts) {
+        if (verdict.role === "owner_pass") continue;
+        if (STAND_IN_WOO_PRODUCT_IDS.has(verdict.wooProductId)) continue; // roster already flagged
+        const peer = peers.find((p) => p.wooProductId === verdict.wooProductId);
+        drafts.push({
+          wooProductId: verdict.wooProductId,
+          familySku: peer?.familySku ?? hubWoo.get(verdict.wooProductId) ?? null,
           checkCode: "stand_in_3d_geometry",
           severity: "block",
-          title: `Shared _w3d_model_url across ${unique.length} products`,
-          detail: { modelUrl: url, peers: unique.filter((x) => x !== id) },
-          artifactFingerprint: fingerprint([id, "shared_w3d", url]),
-          fixRoute: { surface: "studio3d", wooProductId: id },
+          title: `Stand-In 3D mesh · ${peer?.familyTitle ?? verdict.wooProductId}`,
+          detail: {
+            modelUrl: url,
+            role: verdict.role,
+            reason: verdict.reason,
+            deltaLIn: verdict.deltaLIn,
+            peers: unique.filter((x) => x !== verdict.wooProductId),
+          },
+          artifactFingerprint: fingerprint([
+            verdict.wooProductId,
+            "shared_w3d_borrower",
+            url,
+            verdict.role,
+          ]),
+          fixRoute: { surface: "studio3d", wooProductId: verdict.wooProductId },
         });
       }
     }
@@ -778,6 +844,7 @@ export async function runTier1Scan(input: {
       openAfterSuppressions: openIssues.length,
       byCheckCode,
       standInCount: byCheckCode.stand_in_3d_geometry ?? 0,
+      ghostWapfPillowCount: byCheckCode.duplicate_wapf_pillow_group ?? 0,
       heroCollisions: byCheckCode.shared_hero_photo ?? 0,
       secondaryShares: byCheckCode.shared_secondary_collection_photo ?? 0,
       studioSuspects: byCheckCode.studio_or_cad_backdrop_suspect ?? 0,
