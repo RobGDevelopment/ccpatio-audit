@@ -239,6 +239,29 @@ export class CCPatioViewer {
     };
   }
 
+  /** Average linear RGB for a slot's MeshPhysicalMaterials (Gate B cavity isolation). */
+  getSlotAlbedoLinear(slot: SlotName): { r: number; g: number; b: number; count: number } | null {
+    if (!this.root) return null;
+    let r = 0;
+    let g = 0;
+    let b = 0;
+    let count = 0;
+    this.root.traverse((o) => {
+      if (!(o instanceof THREE.Mesh)) return;
+      const mats = Array.isArray(o.material) ? o.material : [o.material];
+      for (const m of mats) {
+        if (!(m instanceof THREE.MeshPhysicalMaterial)) continue;
+        if (m.name !== slot && !m.name?.includes(slot)) continue;
+        r += m.color.r;
+        g += m.color.g;
+        b += m.color.b;
+        count += 1;
+      }
+    });
+    if (!count) return null;
+    return { r: r / count, g: g / count, b: b / count, count };
+  }
+
   dispose(): void {
     this.disposed = true;
     window.removeEventListener("resize", this.onResize);

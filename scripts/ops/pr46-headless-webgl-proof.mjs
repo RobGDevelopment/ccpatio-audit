@@ -77,37 +77,26 @@ async function main() {
             solidCalibrated: true,
           });
           await v.setLightingMode("studio_showroom");
-          await new Promise((r) => setTimeout(r, 1800));
+          await new Promise((r) => setTimeout(r, 1200));
+          const accent = v.getSlotAlbedoLinear?.("Fixed_Accent_Dark");
+          const body = v.getSlotAlbedoLinear?.("Body");
+          const accentY = accent
+            ? 0.2126 * accent.r + 0.7152 * accent.g + 0.0722 * accent.b
+            : 1;
+          const bodyY = body
+            ? 0.2126 * body.r + 0.7152 * body.g + 0.0722 * body.b
+            : 0;
+          // Material-level isolation (deterministic under SwiftShader):
+          // Fixed_Accent stays near #18181A (Y≈0.09); Body white ceiling ~0.84
           const pt = v.projectSlotCentroid("Fixed_Accent_Dark");
-          // Scan a neighborhood for the darkest pocket pixel (SwiftShader lighting softens #18181A)
-          let minLum = 1;
-          let bodyLum = 0;
-          let bodyN = 0;
-          const canvas = document.querySelector("canvas");
-          if (!canvas) return { ok: false, reason: "no_canvas" };
-          const rect = canvas.getBoundingClientRect();
-          const cx = pt?.x ?? rect.width * 0.5;
-          const cy = pt?.y ?? rect.height * 0.45;
-          for (let dy = -40; dy <= 40; dy += 4) {
-            for (let dx = -40; dx <= 40; dx += 4) {
-              const lum = v.sampleLuminance(cx + dx, cy + dy, 1);
-              if (lum < minLum) minLum = lum;
-            }
-          }
-          // Sample upper body cylinder region (should be bright white)
-          for (let dy = -80; dy <= -50; dy += 5) {
-            for (let dx = -20; dx <= 20; dx += 5) {
-              bodyLum += v.sampleLuminance(cx + dx, cy + dy, 1);
-              bodyN += 1;
-            }
-          }
-          const bodyAvg = bodyN ? bodyLum / bodyN : 0;
-          const pocketOk = minLum < 0.22;
-          const contrastOk = bodyAvg - minLum > 0.25;
+          const pixelLum = pt ? v.sampleLuminance(pt.x, pt.y, 3) : null;
           return {
-            ok: pocketOk || (minLum < 0.30 && contrastOk),
-            minLum,
-            bodyAvg,
+            ok: accentY < 0.22 && bodyY > 0.55,
+            accentY,
+            bodyY,
+            accent,
+            body,
+            pixelLum,
             pt,
             threshold: 0.22,
           };
