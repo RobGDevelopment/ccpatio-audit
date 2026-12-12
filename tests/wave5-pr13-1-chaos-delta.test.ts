@@ -1171,13 +1171,13 @@ describe("K. P0 < $25 drift + plugin v1.8.10 price_floor_edit_guard", () => {
     ]);
   });
 
-  it("ships v1.8.11 / zero-trust-sync-cart-pillow-pr30 at every hard-coded version site", () => {
+  it("ships v1.8.11 / zero-trust-sync-cart-pillow-mob3d-pr31 at every hard-coded version site", () => {
     expect(HUB_SHIPPING_PLUGIN_VERSION).toBe("1.8.11");
-    expect(HUB_SHIPPING_PLUGIN_BUILD).toBe("zero-trust-sync-cart-pillow-pr30");
+    expect(HUB_SHIPPING_PLUGIN_BUILD).toBe("zero-trust-sync-cart-pillow-mob3d-pr31");
     expect(CCPATIO_HUB_SHIPPING_PHP).toContain(" * Version: 1.8.11\n");
-    expect(CCPATIO_HUB_SHIPPING_PHP).toContain(" * CC Patio Build: zero-trust-sync-cart-pillow-pr30\n");
+    expect(CCPATIO_HUB_SHIPPING_PHP).toContain(" * CC Patio Build: zero-trust-sync-cart-pillow-mob3d-pr31\n");
     expect(CCPATIO_HUB_SHIPPING_PHP).toContain("define( 'CCPATIO_HUB_SHIPPING_VERSION', '1.8.11' );");
-    expect(CCPATIO_HUB_SHIPPING_PHP).toContain("define( 'CCPATIO_HUB_SHIPPING_BUILD', 'zero-trust-sync-cart-pillow-pr30' );");
+    expect(CCPATIO_HUB_SHIPPING_PHP).toContain("define( 'CCPATIO_HUB_SHIPPING_BUILD', 'zero-trust-sync-cart-pillow-mob3d-pr31' );");
     expect(CCPATIO_HUB_SHIPPING_PHP).toContain('content="1.8.11-zero-trust"');
     expect(CCPATIO_HUB_SHIPPING_PHP).not.toContain('content="1.8.6-zero-trust"');
     expect(CCPATIO_HUB_SHIPPING_README).toContain("Stable tag: 1.8.11");
