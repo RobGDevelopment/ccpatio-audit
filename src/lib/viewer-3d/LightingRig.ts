@@ -2,8 +2,8 @@ import * as THREE from "three";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import type { LightingMode } from "./types";
 
-const DEFAULT_STUDIO_HDR =
-  "https://nnvxmrwazvxuojgvzxrz.supabase.co/storage/v1/object/public/cad-models/hdri/studio_showroom.hdr";
+/** Served from Hub `public/3d/hdri/` (PR #44). Avoid Supabase path 400 MIME gaps. */
+const DEFAULT_STUDIO_HDR = "/3d/hdri/studio_showroom.hdr";
 
 export class LightingRig {
   readonly hemi: THREE.HemisphereLight;
