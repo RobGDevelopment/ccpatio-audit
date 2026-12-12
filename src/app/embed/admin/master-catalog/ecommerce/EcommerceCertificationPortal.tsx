@@ -189,6 +189,7 @@ import OffWebsiteFactoryCatalogPanel from "./OffWebsiteFactoryCatalogPanel";
 import WebsitePageCleanupPanel from "./WebsitePageCleanupPanel";
 import ActivityUndoDrawer from "./ActivityUndoDrawer";
 import WebsiteFamilyCards from "./WebsiteFamilyCards";
+import StaffIdentityPill from "./StaffIdentityPill";
 import StorefrontLayoutPreview from "./StorefrontLayoutPreview";
 import {
   CatalogFamilyCardsSkeleton,
@@ -773,6 +774,24 @@ export default function EcommerceCertificationPortal({
   onRetryListings,
 }: Props) {
   const { embedToken } = useEmbedSession();
+  const [staffEmbedKey, setStaffEmbedKey] = useState<string | null>(null);
+  const [staffPrefillEmail, setStaffPrefillEmail] = useState<string | null>(null);
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    setStaffEmbedKey(
+      params.get("key") ||
+        params.get("access_key") ||
+        params.get("embedKey") ||
+        null,
+    );
+    setStaffPrefillEmail(
+      params.get("email") ||
+        params.get("ghlUserEmail") ||
+        partnerIdentity?.email ||
+        null,
+    );
+  }, [partnerIdentity?.email]);
   const [tab, setTab] = useState<PortalTab>(initialTab);
   const [workspace, setWorkspace] = useState<OpsWorkspaceView>(() =>
     workspaceViewFromPortalTab(initialTab),
@@ -1816,6 +1835,13 @@ export default function EcommerceCertificationPortal({
             </span>
           </div>
           <div className="flex items-center gap-2">
+            {!isPartnerLinkSession ? (
+              <StaffIdentityPill
+                embedKey={staffEmbedKey}
+                prefillEmail={staffPrefillEmail}
+                onToast={onToast}
+              />
+            ) : null}
             {/* Stack Health popover */}
             <details className="relative">
               <summary className="cursor-pointer list-none rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-50">
