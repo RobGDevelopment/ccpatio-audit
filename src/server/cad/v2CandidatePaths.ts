@@ -19,7 +19,14 @@ export const LIVE_CAD_WRITE_DENY_PREFIXES = [
   "raw/",
 ] as const;
 
-export type V2CandidateArtifactKind = "glb" | "ao_ktx2" | "poster_webp" | "qa_json" | "gate_a";
+export type V2CandidateArtifactKind =
+  | "glb"
+  | "ao_ktx2"
+  | "poster_webp"
+  | "contact2x2_webp"
+  | "qa_json"
+  | "gate_a"
+  | "gate_b";
 
 export function assertV2CandidateStoragePath(objectPath: string): string {
   const normalized = objectPath.replace(/^\/+/, "").replace(/\\/g, "/");
@@ -59,9 +66,13 @@ export function buildV2CandidateObjectPath(
         ? `${safeSku}.ao.${safeSha}.ktx2`
         : kind === "poster_webp"
           ? `${safeSku}.poster.${safeSha}.webp`
-          : kind === "gate_a"
-            ? `${safeSku}.gate-a.${safeSha}.json`
-            : `${safeSku}.qa.${safeSha}.json`;
+          : kind === "contact2x2_webp"
+            ? `${safeSku}.contact2x2.${safeSha}.webp`
+            : kind === "gate_a"
+              ? `${safeSku}.gate-a.${safeSha}.json`
+              : kind === "gate_b"
+                ? `${safeSku}.gate-b.${safeSha}.json`
+                : `${safeSku}.qa.${safeSha}.json`;
   return assertV2CandidateStoragePath(
     `${V2_CANDIDATES_PREFIX}${safeSku}/${file}`,
   );
@@ -99,7 +110,7 @@ export function rankCadSourceCandidates(
 }
 
 export const FINISHER_V21_CONTRACT = {
-  version: "2.1",
+  version: "2.1.1",
   samples: 32,
   tileSize: 1024,
   bevelMmRigid: 2,
@@ -123,6 +134,14 @@ export const FINISHER_V21_CONTRACT = {
   toktxArgs: ["--t2", "--uastc", "2", "--zcmp", "18"] as const,
   fixedAccentDarkHex: "#18181A",
   fixedAccentDarkRoughness: 0.58,
+  poster: {
+    clipStart: 0.5,
+    clipEnd: 2500.0,
+    fovDeg: 35,
+    azimuthDeg: 38,
+    elevationDeg: 23,
+    distanceFactor: 1.45,
+  },
   gateA: {
     dimToleranceIn: 1.5,
     floorMinYIn: [-0.15, 0.15] as const,
@@ -130,6 +149,21 @@ export const FINISHER_V21_CONTRACT = {
     fluteDotMax: 0.85,
     smoothDihedralDeg: 12,
     smoothDotMin: 0.98,
+    /** PR #47 fail-closed: Fixed_Accent_Dark must never exceed 12% mesh area. */
+    fixedAccentDarkAreaMaxPct: 12.0,
+    /** True grab-handle pocket hard ceiling used by Finisher classifier. */
+    fixedAccentDarkAreaHardMaxPct: 10.0,
+    heroPosterMinBytes: 15_000,
+  },
+  cavityIsolation: {
+    /** ≥ 95° ⇒ repeating flute / waist band (stay Body). */
+    maxAzimuthalSpanDeg: 95,
+    minElevationFrac: 0.3,
+    maxElevationFrac: 0.98,
+    undersideNyMax: -0.55,
+    baseYFracMax: 0.15,
+    minClusterAreaPct: 0.25,
+    maxClusterAreaPct: 7.0,
   },
   sharpEdgeDeg: {
     Frame: 32,

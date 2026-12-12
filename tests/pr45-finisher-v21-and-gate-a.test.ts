@@ -72,7 +72,7 @@ describe("PR #45 — v2 candidate path hygiene (zero live overwrites)", () => {
 
 describe("PR #45 — Finisher v2.1 contract constants", () => {
   it("locks OptiX/OIDN bake + gltfpack -vt 16 + cushion micro-tailoring numbers", () => {
-    expect(HUB3D_V21_QA_CONTRACT.version).toBe("2.1");
+    expect(HUB3D_V21_QA_CONTRACT.version).toMatch(/^2\.1/);
     expect(HUB3D_V21_QA_CONTRACT.samples).toBe(32);
     expect(HUB3D_V21_QA_CONTRACT.tileSize).toBe(1024);
     expect(HUB3D_V21_QA_CONTRACT.cushionCrownIn).toBe(0.28);

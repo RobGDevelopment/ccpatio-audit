@@ -1671,6 +1671,24 @@ export const ecommerce_listings = pgTable(
       .$type<Record<string, unknown>>()
       .notNull()
       .default(sql`'{}'::jsonb`),
+    /**
+     * PR #47 — Includes Standard Pillows (Needs Confirmation).
+     * Hub-side only until PR #48; 0 automatic Woo writes.
+     */
+    includes_standard_pillows: boolean("includes_standard_pillows")
+      .notNull()
+      .default(false),
+    standard_pillows_count: integer("standard_pillows_count"),
+    standard_pillows_confirmation_status: text(
+      "standard_pillows_confirmation_status",
+    )
+      .notNull()
+      .default("needs_confirmation"),
+    standard_pillows_confirmed_by: text("standard_pillows_confirmed_by"),
+    standard_pillows_confirmed_at: timestamp("standard_pillows_confirmed_at", {
+      withTimezone: true,
+    }),
+    v2_candidate_contact2x2_webp_url: text("v2_candidate_contact2x2_webp_url"),
   },
   (table) => [
     index("ecommerce_listings_global_sku_idx").on(table.global_sku),

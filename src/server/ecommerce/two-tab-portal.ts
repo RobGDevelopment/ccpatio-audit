@@ -352,6 +352,7 @@ export type PortalTab =
   | "layout_preview"
   | "intake"
   | "swatches_media"
+  | "approval_studio"
   | "sync"
   | "stack_health";
 
@@ -390,6 +391,11 @@ export function portalSubTabsForWorkspace(
       ];
     case "studio3d":
       return [
+        {
+          id: "approval_studio",
+          label: "Approval Studio",
+          testId: "portal-tab-approval-studio",
+        },
         {
           id: "intake",
           label: "Upload Studio",
@@ -521,7 +527,9 @@ export const CATALOG_FINISH_NAV_LABEL = "Finishes";
 export const CATALOG_ADDON_NAV_LABEL = "Storefront Add-Ons";
 
 export function workspaceViewFromPortalTab(tab: PortalTab): OpsWorkspaceView {
-  if (tab === "intake" || tab === "swatches_media") return "studio3d";
+  if (tab === "intake" || tab === "swatches_media" || tab === "approval_studio") {
+    return "studio3d";
+  }
   if (tab === "sync" || tab === "stack_health") return "sync";
   return "catalog";
 }
@@ -529,7 +537,7 @@ export function workspaceViewFromPortalTab(tab: PortalTab): OpsWorkspaceView {
 export function defaultPortalTabForWorkspace(view: OpsWorkspaceView): PortalTab {
   switch (view) {
     case "studio3d":
-      return "intake";
+      return "approval_studio";
     case "sync":
       return "sync";
     case "orders":

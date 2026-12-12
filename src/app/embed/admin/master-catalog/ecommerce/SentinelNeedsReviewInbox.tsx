@@ -85,7 +85,7 @@ export default function SentinelNeedsReviewInbox({
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="text-sm font-semibold text-slate-900">
-            Needs Review · Storefront Sentinel
+            Needs Review · Liz
           </h2>
           <p className="text-[11px] text-slate-600">
             Mia&apos;s inbox-zero punch list for the 41 live Buy Now families.
@@ -105,7 +105,7 @@ export default function SentinelNeedsReviewInbox({
             {scanning || busy ? (
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
             ) : null}
-            ↻ Scan All 41 Live Products
+            ↻ Have Liz Scan All 41
           </button>
           <button
             type="button"

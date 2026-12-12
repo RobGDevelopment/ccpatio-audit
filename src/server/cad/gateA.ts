@@ -32,10 +32,18 @@ export type GateADihedralReport = {
   smoothWallPass?: boolean | null;
 };
 
+export type GateAHeroPosterReport = {
+  bytes?: number | null;
+  path?: string | null;
+  /** True when luminance variance is near-zero (blank/clipped). */
+  uniformLuminance?: boolean | null;
+};
+
 export type GateAInput = GateADims & {
   uv?: GateAUvReport;
   materials?: GateAMaterialReport;
   dihedral?: GateADihedralReport;
+  heroPoster?: GateAHeroPosterReport;
   sku?: string;
   sourceLabel?: string;
 };
@@ -98,6 +106,31 @@ export function evaluateGateA(input: GateAInput): GateAReport {
       !names.has("Fixed_Accent_Dark")
     ) {
       errors.push("missing_usemtl:Fixed_Accent_Dark");
+    }
+    const areaPct = input.materials.fixedAccentDarkAreaPct;
+    const maxPct =
+      FINISHER_V21_CONTRACT.gateA.fixedAccentDarkAreaMaxPct ?? 12.0;
+    if (typeof areaPct === "number" && areaPct > maxPct) {
+      errors.push(
+        `fixed_accent_dark_area: ${areaPct.toFixed(2)}% > ${maxPct}% (flute over-classification)`,
+      );
+    }
+  }
+
+  if (input.heroPoster) {
+    checks.heroPoster = input.heroPoster;
+    const minBytes =
+      FINISHER_V21_CONTRACT.gateA.heroPosterMinBytes ?? 15_000;
+    if (
+      typeof input.heroPoster.bytes === "number" &&
+      input.heroPoster.bytes < minBytes
+    ) {
+      errors.push(
+        `hero_poster_too_small: ${input.heroPoster.bytes} B < ${minBytes} B`,
+      );
+    }
+    if (input.heroPoster.uniformLuminance === true) {
+      errors.push("hero_poster_uniform: blank / flat clip");
     }
   }
 

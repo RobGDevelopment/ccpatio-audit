@@ -194,6 +194,8 @@ import ActivityUndoDrawer from "./ActivityUndoDrawer";
 import WebsiteFamilyCards from "./WebsiteFamilyCards";
 import StaffIdentityPill from "./StaffIdentityPill";
 import SentinelNeedsReviewInbox from "./SentinelNeedsReviewInbox";
+import ApprovalStudio from "./ApprovalStudio";
+import type { ApprovalCandidateView } from "@/server/cad/approvalStudio";
 import type {
   FamilyCommentView,
   SentinelIssueView,
@@ -788,6 +790,9 @@ export default function EcommerceCertificationPortal({
   const [sentinelComments, setSentinelComments] = useState<FamilyCommentView[]>([]);
   const [sentinelScanning, setSentinelScanning] = useState(false);
   const [sentinelLastScannedAt, setSentinelLastScannedAt] = useState<string | null>(null);
+  const [approvalStudioCandidates, setApprovalStudioCandidates] = useState<
+    ApprovalCandidateView[]
+  >([]);
   useEffect(() => {
     if (typeof window === "undefined") return;
     const params = new URLSearchParams(window.location.search);
@@ -828,9 +833,31 @@ export default function EcommerceCertificationPortal({
     }
   }, [staffEmbedKey]);
 
+  const refreshApprovalStudio = useCallback(async () => {
+    try {
+      const res = await fetch("/api/studio/approval/queue", {
+        credentials: "include",
+        headers: staffEmbedKey
+          ? { "x-ccpatio-embed-key": staffEmbedKey }
+          : undefined,
+        cache: "no-store",
+      });
+      const data = (await res.json()) as {
+        ok?: boolean;
+        candidates?: ApprovalCandidateView[];
+      };
+      if (res.ok && data.candidates) {
+        setApprovalStudioCandidates(data.candidates);
+      }
+    } catch {
+      /* soft — empty queue until canaries compile */
+    }
+  }, [staffEmbedKey]);
+
   useEffect(() => {
     void refreshSentinelInbox();
-  }, [refreshSentinelInbox]);
+    void refreshApprovalStudio();
+  }, [refreshSentinelInbox, refreshApprovalStudio]);
 
   const [tab, setTab] = useState<PortalTab>(initialTab);
   const [workspace, setWorkspace] = useState<OpsWorkspaceView>(() =>
@@ -2035,6 +2062,53 @@ export default function EcommerceCertificationPortal({
           <OrdersFulfillmentWorkspace />
         ) : null}
 
+        {workspace === "studio3d" && tab === "approval_studio" ? (
+          <ApprovalStudio
+            candidates={approvalStudioCandidates}
+            gateCReady={false}
+            gateCBadge="Gate C Vision: Ready once Gemini API Key is added"
+            onToast={onToast}
+            onCompile={async (sku) => {
+              onToast(`Compile queued for ${sku} (local/worker) · 0 Woo writes`);
+            }}
+            onApprove={async (sku) => {
+              const res = await fetch("/api/studio/approval/stage", {
+                method: "POST",
+                credentials: "include",
+                headers: {
+                  "Content-Type": "application/json",
+                  ...(staffEmbedKey
+                    ? { "x-ccpatio-embed-key": staffEmbedKey }
+                    : {}),
+                },
+                body: JSON.stringify({ sku, action: "approve_staged" }),
+              });
+              const data = (await res.json()) as { ok?: boolean; error?: string };
+              if (!res.ok || !data.ok) {
+                throw new Error(data.error || "Stage approve failed");
+              }
+            }}
+            onFlag={async (sku, note) => {
+              await fetch("/api/studio/approval/stage", {
+                method: "POST",
+                credentials: "include",
+                headers: {
+                  "Content-Type": "application/json",
+                  ...(staffEmbedKey
+                    ? { "x-ccpatio-embed-key": staffEmbedKey }
+                    : {}),
+                },
+                body: JSON.stringify({ sku, action: "flag_cad_fix", note }),
+              });
+            }}
+            onRunGateC={async (sku) => {
+              onToast(
+                `Liz Vision Check deferred for ${sku} — add LIZ_GOOGLE_API_KEY to enable Gate C`,
+              );
+            }}
+          />
+        ) : null}
+
         {workspace === "studio3d" && (tab === "intake" || tab === "swatches_media") ? (
           <>
             {intakeError ? (
@@ -2143,12 +2217,12 @@ export default function EcommerceCertificationPortal({
                     summary?: { openAfterSuppressions?: number };
                   };
                   if (!res.ok || !data.ok) {
-                    onToast(data.error || "Sentinel scan failed");
+                    onToast(data.error || "Liz scan failed");
                     return;
                   }
                   setSentinelLastScannedAt(new Date().toISOString());
                   onToast(
-                    `Sentinel scan complete · ${data.summary?.openAfterSuppressions ?? 0} open issues · 0 Woo writes`,
+                    `Liz scan complete · ${data.summary?.openAfterSuppressions ?? 0} open issues · 0 Woo writes`,
                   );
                   await refreshSentinelInbox();
                 } finally {

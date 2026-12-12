@@ -26,6 +26,9 @@ FLUTE_DIHEDRAL_DEG = 38.0
 FLUTE_DOT_MAX = 0.85
 SMOOTH_DIHEDRAL_DEG = 12.0
 SMOOTH_DOT_MIN = 0.98
+# PR #47 — fail-closed Fixed_Accent_Dark over-paint + blank hero poster
+FIXED_ACCENT_AREA_MAX_PCT = 12.0
+HERO_POSTER_MIN_BYTES = 15_000
 
 
 def _parse_args(argv: Sequence[str]) -> argparse.Namespace:
@@ -38,6 +41,8 @@ def _parse_args(argv: Sequence[str]) -> argparse.Namespace:
     p.add_argument("--target-inches", required=True, help="L,W,H inches")
     p.add_argument("--sku", default="")
     p.add_argument("--require-fixed-accent", action="store_true")
+    p.add_argument("--fixed-accent-area-pct", type=float, default=-1.0)
+    p.add_argument("--hero-poster", default="", help="Path to hero_poster.webp")
     p.add_argument("--out-json", default="")
     p.add_argument("--source-label", default="")
     return p.parse_args(argv)
@@ -161,7 +166,56 @@ def _mesh_stats(gltf: dict, bin_chunk: bytes) -> dict:
     }
 
 
-def evaluate(stats: dict, target: Tuple[float, float, float], require_fixed: bool) -> dict:
+def _assert_hero_poster(path: str) -> List[str]:
+    errors: List[str] = []
+    if not path:
+        return errors
+    if not os.path.exists(path):
+        errors.append(f"hero_poster_missing: {path}")
+        return errors
+    size = os.path.getsize(path)
+    if size < HERO_POSTER_MIN_BYTES:
+        errors.append(
+            f"hero_poster_too_small: {size} B < {HERO_POSTER_MIN_BYTES} B "
+            "(likely blank / clip_end clipped render)"
+        )
+        return errors
+    # Non-uniform foreground pixel variance (decode WebP via stdlib if possible)
+    try:
+        # Prefer Pillow when available; otherwise accept size-only gate.
+        from PIL import Image  # type: ignore
+        import statistics
+
+        im = Image.open(path).convert("RGB")
+        # Sample a grid for variance without loading huge arrays into RAM twice
+        w, h = im.size
+        samples: List[float] = []
+        step = max(1, min(w, h) // 64)
+        for y in range(0, h, step):
+            for x in range(0, w, step):
+                r, g, b = im.getpixel((x, y))
+                samples.append(0.2126 * r + 0.7152 * g + 0.0722 * b)
+        if len(samples) >= 16:
+            var = statistics.pvariance(samples)
+            if var < 8.0:
+                errors.append(
+                    f"hero_poster_uniform: luminance_variance={var:.3f} < 8 "
+                    "(blank / flat clip)"
+                )
+    except ImportError:
+        pass
+    except Exception as e:  # noqa: BLE001
+        errors.append(f"hero_poster_decode_error: {type(e).__name__}: {e}")
+    return errors
+
+
+def evaluate(
+    stats: dict,
+    target: Tuple[float, float, float],
+    require_fixed: bool,
+    fixed_accent_area_pct: float = -1.0,
+    hero_poster_path: str = "",
+) -> dict:
     errors: List[str] = []
     measured = stats["measured_lwh"]
     for label, got, want in zip(("L", "W", "H"), measured, target):
@@ -179,6 +233,12 @@ def evaluate(stats: dict, target: Tuple[float, float, float], require_fixed: boo
     names = set(stats.get("materials") or [])
     if require_fixed and "Fixed_Accent_Dark" not in names:
         errors.append("missing_usemtl:Fixed_Accent_Dark")
+    if fixed_accent_area_pct >= 0.0 and fixed_accent_area_pct > FIXED_ACCENT_AREA_MAX_PCT:
+        errors.append(
+            f"fixed_accent_dark_area: {fixed_accent_area_pct:.2f}% > "
+            f"{FIXED_ACCENT_AREA_MAX_PCT}% (flute over-classification)"
+        )
+    errors.extend(_assert_hero_poster(hero_poster_path))
     return {
         "ok": len(errors) == 0,
         "errors": errors,
@@ -190,8 +250,12 @@ def evaluate(stats: dict, target: Tuple[float, float, float], require_fixed: boo
             "has_texcoord_1": stats["has_texcoord_1"],
             "materials": stats.get("materials") or [],
             "dim_tolerance_in": DIM_TOL_IN,
+            "fixed_accent_area_pct": fixed_accent_area_pct,
+            "fixed_accent_area_max_pct": FIXED_ACCENT_AREA_MAX_PCT,
+            "hero_poster_min_bytes": HERO_POSTER_MIN_BYTES,
+            "hero_poster": hero_poster_path or None,
         },
-        "contractVersion": "2.1",
+        "contractVersion": "2.1.1",
     }
 
 
@@ -204,7 +268,13 @@ def main() -> None:
     try:
         gltf, bin_chunk = _read_glb_json_bin(os.path.abspath(args.glb))
         stats = _mesh_stats(gltf, bin_chunk)
-        report = evaluate(stats, target, args.require_fixed_accent)  # type: ignore[arg-type]
+        report = evaluate(
+            stats,
+            target,  # type: ignore[arg-type]
+            args.require_fixed_accent,
+            fixed_accent_area_pct=args.fixed_accent_area_pct,
+            hero_poster_path=args.hero_poster,
+        )
         report["sku"] = args.sku
         report["sourceLabel"] = args.source_label
         report["glb"] = args.glb
