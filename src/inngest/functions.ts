@@ -52,6 +52,10 @@ import {
 } from "./factory-airlock";
 import { katanaCatalogReconcile } from "./katana-catalog-reconcile";
 import { opsKeepaliveMonitor } from "./ops-keepalive-monitor";
+import {
+  sentinelDailyPhase1Sweep,
+  sentinelPostSyncFamilyScan,
+} from "./sentinel-scan";
 import { KATANA_TENANT_CONCURRENCY } from "@/server/sre/katana-throttle";
 import {
   ghlOpportunitySyncSchema,
@@ -859,6 +863,8 @@ export const inngestFunctions = [
   qboTokenKeepalive,
   katanaAutonomousHeartbeat,
   globalDlqHandler,
+  sentinelPostSyncFamilyScan,
+  sentinelDailyPhase1Sweep,
 ];
 
 export { katanaCatalogReconcile, opsKeepaliveMonitor };
