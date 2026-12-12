@@ -11,6 +11,10 @@ import {
 } from "@/server/ecommerce/website-families";
 import { miaApprovedReadinessFlags } from "@/server/ecommerce/mia-resolution";
 import { CatalogFamilyCardsSkeleton } from "../CatalogFirstPaintSkeleton";
+import SentinelCenterCard, {
+  type FamilyCommentView,
+  type SentinelIssueView,
+} from "./SentinelCenterCard";
 
 type Props = {
   rows: WebsiteFamilySourceRow[];
@@ -29,6 +33,20 @@ type Props = {
   /** Expand every card on first paint (tests / print views). */
   defaultOpen?: boolean;
   testIdPrefix?: string;
+  /** PR #42 Sentinel center-card inputs */
+  sentinelIssues?: SentinelIssueView[];
+  sentinelComments?: FamilyCommentView[];
+  sentinelLastScannedAt?: string | null;
+  resolveWooProductId?: (family: WebsiteFamilyCard) => number | null;
+  onSentinelScanFamily?: (wooProductId: number) => Promise<void>;
+  onSentinelAccept?: (issue: SentinelIssueView) => Promise<void>;
+  onSentinelFix?: (issue: SentinelIssueView) => void;
+  onSentinelAddNote?: (input: {
+    wooProductId: number | null;
+    familySku: string | null;
+    body: string;
+  }) => Promise<void>;
+  onSentinelResolveNote?: (commentId: string) => Promise<void>;
 };
 
 const SELECT_CLASS =
@@ -58,6 +76,15 @@ export default function WebsiteFamilyCards({
   actionBanner = null,
   defaultOpen = false,
   testIdPrefix = "website-family",
+  sentinelIssues = [],
+  sentinelComments = [],
+  sentinelLastScannedAt = null,
+  resolveWooProductId,
+  onSentinelScanFamily,
+  onSentinelAccept,
+  onSentinelFix,
+  onSentinelAddNote,
+  onSentinelResolveNote,
 }: Props) {
   const cards = useMemo(() => buildWebsiteFamilyCards(rows), [rows]);
   const [openKeys, setOpenKeys] = useState<Record<string, boolean>>({});
@@ -207,6 +234,21 @@ export default function WebsiteFamilyCards({
                   ) : null}
                 </div>
               </div>
+              <SentinelCenterCard
+                familyKey={card.familyKey}
+                familyTitle={card.familyTitle}
+                childSkus={card.children.map((c) => c.globalSku)}
+                wooProductId={resolveWooProductId?.(card) ?? null}
+                childCount={card.childCount}
+                issues={sentinelIssues}
+                comments={sentinelComments}
+                lastScannedAt={sentinelLastScannedAt}
+                onScan={onSentinelScanFamily}
+                onAccept={onSentinelAccept}
+                onFix={onSentinelFix}
+                onAddNote={onSentinelAddNote}
+                onResolveNote={onSentinelResolveNote}
+              />
               <div className="flex flex-wrap items-center gap-2">
                 {onAddVariant ? (
                   <button

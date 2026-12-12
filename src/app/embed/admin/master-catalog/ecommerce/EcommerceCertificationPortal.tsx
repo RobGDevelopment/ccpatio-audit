@@ -137,6 +137,9 @@ import {
   storefrontCommerceBadge,
   LAUNCH_PHASE_SCOPE_LABELS,
   STOREFRONT_COMMERCE_BADGE_LABELS,
+  PHASE1_FAMILY_COUNT,
+  PHASE1_SKU_COUNT,
+  phase1ScopePillLabel,
   type LaunchPhaseScope,
   type StorefrontCommerceBadge,
   DEFAULT_LAUNCH_PHASE_SCOPE,
@@ -190,6 +193,11 @@ import WebsitePageCleanupPanel from "./WebsitePageCleanupPanel";
 import ActivityUndoDrawer from "./ActivityUndoDrawer";
 import WebsiteFamilyCards from "./WebsiteFamilyCards";
 import StaffIdentityPill from "./StaffIdentityPill";
+import SentinelNeedsReviewInbox from "./SentinelNeedsReviewInbox";
+import type {
+  FamilyCommentView,
+  SentinelIssueView,
+} from "./SentinelCenterCard";
 import StorefrontLayoutPreview from "./StorefrontLayoutPreview";
 import {
   CatalogFamilyCardsSkeleton,
@@ -776,6 +784,10 @@ export default function EcommerceCertificationPortal({
   const { embedToken } = useEmbedSession();
   const [staffEmbedKey, setStaffEmbedKey] = useState<string | null>(null);
   const [staffPrefillEmail, setStaffPrefillEmail] = useState<string | null>(null);
+  const [sentinelIssues, setSentinelIssues] = useState<SentinelIssueView[]>([]);
+  const [sentinelComments, setSentinelComments] = useState<FamilyCommentView[]>([]);
+  const [sentinelScanning, setSentinelScanning] = useState(false);
+  const [sentinelLastScannedAt, setSentinelLastScannedAt] = useState<string | null>(null);
   useEffect(() => {
     if (typeof window === "undefined") return;
     const params = new URLSearchParams(window.location.search);
@@ -792,6 +804,34 @@ export default function EcommerceCertificationPortal({
         null,
     );
   }, [partnerIdentity?.email]);
+
+  const refreshSentinelInbox = useCallback(async () => {
+    try {
+      const res = await fetch("/api/sentinel/issues", {
+        credentials: "include",
+        headers: staffEmbedKey
+          ? { "x-ccpatio-embed-key": staffEmbedKey }
+          : undefined,
+        cache: "no-store",
+      });
+      const data = (await res.json()) as {
+        ok?: boolean;
+        issues?: SentinelIssueView[];
+        comments?: FamilyCommentView[];
+      };
+      if (data.ok) {
+        setSentinelIssues(data.issues ?? []);
+        setSentinelComments(data.comments ?? []);
+      }
+    } catch {
+      /* soft */
+    }
+  }, [staffEmbedKey]);
+
+  useEffect(() => {
+    void refreshSentinelInbox();
+  }, [refreshSentinelInbox]);
+
   const [tab, setTab] = useState<PortalTab>(initialTab);
   const [workspace, setWorkspace] = useState<OpsWorkspaceView>(() =>
     workspaceViewFromPortalTab(initialTab),
@@ -1971,9 +2011,12 @@ export default function EcommerceCertificationPortal({
                   {sub.id === "needs_review" ? (
                     <span className="inline-flex items-center gap-1.5">
                       Needs Review
-                      {miaResolutionCount > 0 ? (
+                      {miaResolutionCount + sentinelIssues.length + sentinelComments.length >
+                      0 ? (
                         <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full border border-amber-300 bg-amber-50 px-1.5 text-[10px] font-medium text-amber-950">
-                          {miaResolutionCount}
+                          {miaResolutionCount +
+                            sentinelIssues.length +
+                            sentinelComments.length}
                         </span>
                       ) : null}
                     </span>
@@ -2071,16 +2114,167 @@ export default function EcommerceCertificationPortal({
         ) : null}
 
         {workspace === "catalog" && tab === "needs_review" ? (
-          <div className="mt-6 px-5 space-y-4" data-testid="portal-panel-needs-review">
-            <NeedsReviewBackfillPanel
-              onToast={onToast}
-              onCatalogChanged={() => onRetryListings?.()}
+          <div className="mt-6 space-y-4" data-testid="portal-panel-needs-review">
+            <SentinelNeedsReviewInbox
+              issues={sentinelIssues}
+              comments={sentinelComments}
+              scanning={sentinelScanning}
+              onScanAll={async () => {
+                setSentinelScanning(true);
+                try {
+                  const res = await fetch("/api/sentinel/scan", {
+                    method: "POST",
+                    credentials: "include",
+                    headers: {
+                      "Content-Type": "application/json",
+                      ...(staffEmbedKey
+                        ? { "x-ccpatio-embed-key": staffEmbedKey }
+                        : {}),
+                    },
+                    body: JSON.stringify({
+                      scope: "all",
+                      key: staffEmbedKey,
+                      downloadImages: true,
+                    }),
+                  });
+                  const data = (await res.json()) as {
+                    ok?: boolean;
+                    error?: string;
+                    summary?: { openAfterSuppressions?: number };
+                  };
+                  if (!res.ok || !data.ok) {
+                    onToast(data.error || "Sentinel scan failed");
+                    return;
+                  }
+                  setSentinelLastScannedAt(new Date().toISOString());
+                  onToast(
+                    `Sentinel scan complete · ${data.summary?.openAfterSuppressions ?? 0} open issues · 0 Woo writes`,
+                  );
+                  await refreshSentinelInbox();
+                } finally {
+                  setSentinelScanning(false);
+                }
+              }}
+              onBatchAcceptSecondary={async () => {
+                const items = sentinelIssues
+                  .filter((i) => i.check_code === "shared_secondary_collection_photo")
+                  .map((i) => ({
+                    wooProductId: i.woo_product_id!,
+                    artifactFingerprint: i.artifact_fingerprint,
+                    familySku: i.family_sku,
+                  }))
+                  .filter((i) => Number.isFinite(i.wooProductId));
+                const res = await fetch("/api/sentinel/accept", {
+                  method: "POST",
+                  credentials: "include",
+                  headers: {
+                    "Content-Type": "application/json",
+                    ...(staffEmbedKey
+                      ? { "x-ccpatio-embed-key": staffEmbedKey }
+                      : {}),
+                  },
+                  body: JSON.stringify({
+                    mode: "batch_secondary",
+                    items,
+                    key: staffEmbedKey,
+                  }),
+                });
+                const data = (await res.json()) as {
+                  ok?: boolean;
+                  accepted?: number;
+                  error?: string;
+                };
+                if (!res.ok || !data.ok) {
+                  onToast(data.error || "Batch accept failed — sign in via Staff Identity");
+                  return;
+                }
+                onToast(`Batch accepted ${data.accepted ?? 0} secondary collection shots`);
+                await refreshSentinelInbox();
+              }}
+              onAccept={async (issue) => {
+                const res = await fetch("/api/sentinel/accept", {
+                  method: "POST",
+                  credentials: "include",
+                  headers: {
+                    "Content-Type": "application/json",
+                    ...(staffEmbedKey
+                      ? { "x-ccpatio-embed-key": staffEmbedKey }
+                      : {}),
+                  },
+                  body: JSON.stringify({
+                    wooProductId: issue.woo_product_id,
+                    checkCode: issue.check_code,
+                    artifactFingerprint: issue.artifact_fingerprint,
+                    familySku: issue.family_sku,
+                    key: staffEmbedKey,
+                  }),
+                });
+                const data = (await res.json()) as { ok?: boolean; error?: string };
+                if (!res.ok || !data.ok) {
+                  onToast(data.error || "Accept failed — sign in via Staff Identity");
+                  return;
+                }
+                onToast("Accepted · logged to Activity Log");
+                await refreshSentinelInbox();
+              }}
+              onFix={(issue) => {
+                const surface = String(issue.fix_route_json?.surface ?? "");
+                if (surface === "studio3d") {
+                  goWorkspaceTab("studio3d", "intake");
+                  return;
+                }
+                if (surface === "swatches") {
+                  goWorkspaceTab("catalog", "finishes");
+                  return;
+                }
+                const sku = issue.family_sku;
+                const hit = sku
+                  ? listings.find((l) => l.globalSku === sku || l.wooSku === sku)
+                  : null;
+                if (hit) {
+                  onOpenProductEdit(
+                    hit,
+                    surface === "pricing" ? "general" : "media",
+                  );
+                } else {
+                  goWorkspaceTab("catalog", "products");
+                }
+              }}
+              onResolveNote={async (commentId) => {
+                const res = await fetch("/api/sentinel/comments", {
+                  method: "POST",
+                  credentials: "include",
+                  headers: {
+                    "Content-Type": "application/json",
+                    ...(staffEmbedKey
+                      ? { "x-ccpatio-embed-key": staffEmbedKey }
+                      : {}),
+                  },
+                  body: JSON.stringify({
+                    action: "resolve",
+                    commentId,
+                    key: staffEmbedKey,
+                  }),
+                });
+                const data = (await res.json()) as { ok?: boolean; error?: string };
+                if (!res.ok || !data.ok) {
+                  onToast(data.error || "Resolve failed");
+                  return;
+                }
+                await refreshSentinelInbox();
+              }}
             />
-            <MiaResolutionCards
-              initialOpenItems={miaItems}
-              onToast={onToast}
-              onResolved={() => void loadMiaResolutionCount()}
-            />
+            <div className="px-5 space-y-4">
+              <NeedsReviewBackfillPanel
+                onToast={onToast}
+                onCatalogChanged={() => onRetryListings?.()}
+              />
+              <MiaResolutionCards
+                initialOpenItems={miaItems}
+                onToast={onToast}
+                onResolved={() => void loadMiaResolutionCount()}
+              />
+            </div>
           </div>
         ) : null}
 
@@ -2510,7 +2704,7 @@ export default function EcommerceCertificationPortal({
                       : "text-emerald-900 hover:bg-emerald-100"
                   }`}
                 >
-                  {LAUNCH_PHASE_SCOPE_LABELS.phase1_only} ({launchPhaseCounts.phase1})
+                  {phase1ScopePillLabel(launchPhaseCounts.phase1 || PHASE1_SKU_COUNT)}
                 </button>
                 <button
                   type="button"
@@ -2697,6 +2891,130 @@ export default function EcommerceCertificationPortal({
                   miaApproved: row.miaApproved,
                   collectionLabel: row.collectionLabel,
                 }))}
+                sentinelIssues={sentinelIssues}
+                sentinelComments={sentinelComments}
+                sentinelLastScannedAt={sentinelLastScannedAt}
+                resolveWooProductId={(family) => {
+                  for (const child of family.children) {
+                    const hit = listings.find(
+                      (l) =>
+                        l.globalSku === child.globalSku ||
+                        l.wooSku === child.globalSku,
+                    ) as { wooProductId?: string | number | null } | undefined;
+                    const raw = hit?.wooProductId;
+                    const n = raw == null ? NaN : Number(raw);
+                    if (Number.isFinite(n)) return n;
+                  }
+                  return null;
+                }}
+                onSentinelScanFamily={async (wooProductId) => {
+                  setSentinelScanning(true);
+                  try {
+                    const res = await fetch("/api/sentinel/scan", {
+                      method: "POST",
+                      credentials: "include",
+                      headers: {
+                        "Content-Type": "application/json",
+                        ...(staffEmbedKey
+                          ? { "x-ccpatio-embed-key": staffEmbedKey }
+                          : {}),
+                      },
+                      body: JSON.stringify({
+                        scope: "family",
+                        wooProductId,
+                        key: staffEmbedKey,
+                      }),
+                    });
+                    const data = (await res.json()) as {
+                      ok?: boolean;
+                      error?: string;
+                    };
+                    if (!res.ok || !data.ok) {
+                      onToast(data.error || "Family scan failed");
+                      return;
+                    }
+                    setSentinelLastScannedAt(new Date().toISOString());
+                    await refreshSentinelInbox();
+                    onToast(`Family #${wooProductId} scanned · 0 Woo writes`);
+                  } finally {
+                    setSentinelScanning(false);
+                  }
+                }}
+                onSentinelAccept={async (issue) => {
+                  const res = await fetch("/api/sentinel/accept", {
+                    method: "POST",
+                    credentials: "include",
+                    headers: {
+                      "Content-Type": "application/json",
+                      ...(staffEmbedKey
+                        ? { "x-ccpatio-embed-key": staffEmbedKey }
+                        : {}),
+                    },
+                    body: JSON.stringify({
+                      wooProductId: issue.woo_product_id,
+                      checkCode: issue.check_code,
+                      artifactFingerprint: issue.artifact_fingerprint,
+                      familySku: issue.family_sku,
+                      key: staffEmbedKey,
+                    }),
+                  });
+                  const data = (await res.json()) as { ok?: boolean; error?: string };
+                  if (!res.ok || !data.ok) {
+                    onToast(data.error || "Accept requires Staff Identity");
+                    return;
+                  }
+                  await refreshSentinelInbox();
+                }}
+                onSentinelFix={(issue) => {
+                  const surface = String(issue.fix_route_json?.surface ?? "");
+                  if (surface === "studio3d") {
+                    goWorkspaceTab("studio3d", "intake");
+                    return;
+                  }
+                  const sku = issue.family_sku;
+                  const hit = sku
+                    ? listings.find((l) => l.globalSku === sku || l.wooSku === sku)
+                    : null;
+                  if (hit) onOpenProductEdit(hit, surface === "pricing" ? "general" : "media");
+                }}
+                onSentinelAddNote={async (input) => {
+                  const res = await fetch("/api/sentinel/comments", {
+                    method: "POST",
+                    credentials: "include",
+                    headers: {
+                      "Content-Type": "application/json",
+                      ...(staffEmbedKey
+                        ? { "x-ccpatio-embed-key": staffEmbedKey }
+                        : {}),
+                    },
+                    body: JSON.stringify({ ...input, key: staffEmbedKey }),
+                  });
+                  const data = (await res.json()) as { ok?: boolean; error?: string };
+                  if (!res.ok || !data.ok) {
+                    onToast(data.error || "Note requires Staff Identity");
+                    return;
+                  }
+                  await refreshSentinelInbox();
+                }}
+                onSentinelResolveNote={async (commentId) => {
+                  const res = await fetch("/api/sentinel/comments", {
+                    method: "POST",
+                    credentials: "include",
+                    headers: {
+                      "Content-Type": "application/json",
+                      ...(staffEmbedKey
+                        ? { "x-ccpatio-embed-key": staffEmbedKey }
+                        : {}),
+                    },
+                    body: JSON.stringify({
+                      action: "resolve",
+                      commentId,
+                      key: staffEmbedKey,
+                    }),
+                  });
+                  await refreshSentinelInbox();
+                  void res;
+                }}
                 syncingFamilyKey={syncingFamilyKey}
                 addingVariantFamilyKey={addVariantFamily?.familyKey ?? null}
                 actionBanner={familyActionBanner}

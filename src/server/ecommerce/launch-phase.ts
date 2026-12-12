@@ -16,10 +16,25 @@ export const DEFAULT_LAUNCH_PHASE: LaunchPhase = "later";
 export const DEFAULT_LAUNCH_PHASE_SCOPE: LaunchPhaseScope = "phase1_only";
 
 export const LAUNCH_PHASE_SCOPE_LABELS: Record<LaunchPhaseScope, string> = {
-  phase1_only: "Phase 1 (E-Commerce Buyable)",
+  phase1_only: "Phase 1",
   phase2_only: "Phase 2 (Showroom / Holding)",
   all_phases: "All Storefront",
 };
+
+/** PR #42 — Phase-1 pill shows families + SKUs (not raw child-row count alone). */
+export const PHASE1_FAMILY_COUNT = 41;
+export const PHASE1_SKU_COUNT = 112;
+
+export function phase1ScopePillLabel(skuCount = PHASE1_SKU_COUNT): string {
+  return `Phase 1 · ${PHASE1_FAMILY_COUNT} Families · ${skuCount} SKUs`;
+}
+
+export function buyOnlineLegendLabel(
+  familyCount = PHASE1_FAMILY_COUNT,
+  skuCount = PHASE1_SKU_COUNT,
+): string {
+  return `BUY ONLINE · ${familyCount} FAMILIES · ${skuCount} SKUs`;
+}
 
 /**
  * Certified Woo push only understands Phase 1 vs all. A Phase 2 view never widens
@@ -32,7 +47,7 @@ export function pushPhaseScopeFor(scope: LaunchPhaseScope): "phase1_only" | "all
 export type StorefrontCommerceBadge = "buy_online" | "showroom_quote" | "hold_needs_photo";
 
 export const STOREFRONT_COMMERCE_BADGE_LABELS: Record<StorefrontCommerceBadge, string> = {
-  buy_online: "BUY ONLINE • PHASE 1",
+  buy_online: "BUY ONLINE · 41 FAMILIES · 112 SKUs",
   showroom_quote: "SHOWROOM QUOTE • AWAITING 3D",
   hold_needs_photo: "HOLD • NEEDS PHOTO",
 };
