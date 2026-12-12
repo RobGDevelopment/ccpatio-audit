@@ -19,7 +19,9 @@
       }
     ],
     "paths": {
-      "@/*": ["./src/*"]
+      "@/*": ["./src/*"],
+      "@ccpatio/viewer-3d": ["./src/lib/viewer-3d/index.ts"],
+      "@ccpatio/viewer-3d/*": ["./src/lib/viewer-3d/*"]
     }
   },
   "include": [

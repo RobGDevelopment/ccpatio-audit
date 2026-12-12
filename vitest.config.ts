@@ -49,6 +49,7 @@ export default defineConfig({
   resolve: {
     alias: {
       "@": path.resolve(__dirname, "src"),
+      "@ccpatio/viewer-3d": path.resolve(__dirname, "src/lib/viewer-3d/index.ts"),
     },
   },
 });
