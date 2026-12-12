@@ -30,6 +30,7 @@ describe("PR #31 mobile 3D gallery bridge", () => {
     expect(CCPATIO_HUB_SHIPPING_PHP).toContain("max-width:991px");
     expect(CCPATIO_HUB_SHIPPING_PHP).toContain("hub_glb_v2");
     expect(CCPATIO_HUB_SHIPPING_PHP).toContain("w3d-gallery-thumb");
+    expect(CCPATIO_HUB_SHIPPING_PHP).toContain("pickVisibleGallery");
     expect(CCPATIO_HUB_SHIPPING_PHP).toContain('dispatchEvent(new Event("resize"))');
     expect(CCPATIO_HUB_SHIPPING_PHP).toContain("z-index:30");
     expect(CCPATIO_HUB_SHIPPING_PHP).toContain("min-height:40px");
