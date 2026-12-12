@@ -15,7 +15,9 @@ import {
   loadOperatorCapabilities,
 } from "@/server/ecommerce/operator-capabilities";
 import PhotorealisticProductViewerLazy from "@/components/viewer/PhotorealisticProductViewerLazy";
+import CCPatioViewerHostLazy from "@/components/viewer/CCPatioViewerHostLazy";
 import type { ViewerSwatchSelection } from "@/components/viewer/PhotorealisticProductViewer";
+import type { SlotFinish, SlotName } from "@ccpatio/viewer-3d";
 
 export const dynamicParams = true;
 export const revalidate = 60;
@@ -28,6 +30,19 @@ type PageProps = {
 function pickSwatch(sp: Record<string, string | string[] | undefined>, key: string) {
   const v = sp[key];
   return typeof v === "string" && v.trim() ? v.trim() : null;
+}
+
+function wantsV2Candidate(
+  sp: Record<string, string | string[] | undefined>,
+): boolean {
+  const version = pickSwatch(sp, "version");
+  const candidate = pickSwatch(sp, "candidate");
+  return (
+    version === "v2_candidate" ||
+    version === "v2" ||
+    candidate === "1" ||
+    candidate === "true"
+  );
 }
 
 function toSlotMaps(pbr: ViewerFinishPbrMaps) {
@@ -90,6 +105,7 @@ export default async function Product3dViewerPage({ params, searchParams }: Page
   }
 
   const embed = pickSwatch(sp, "embed") === "1";
+  const useCandidate = wantsV2Candidate(sp);
 
   const db = getDb();
   const [row] = await db
@@ -100,6 +116,11 @@ export default async function Product3dViewerPage({ params, searchParams }: Page
       usdzUrl: ecommerce_listings.model_3d_usdz_url,
       posterUrl: ecommerce_listings.model_3d_poster_url,
       materialSlots: ecommerce_listings.model_3d_material_slots,
+      v2Glb: ecommerce_listings.v2_candidate_glb_url,
+      v2Ao: ecommerce_listings.v2_candidate_ao_ktx2_url,
+      v2Poster: ecommerce_listings.v2_candidate_poster_webp_url,
+      v2Status: ecommerce_listings.v2_candidate_status,
+      viewerEngine: ecommerce_listings.viewer_3d_engine,
     })
     .from(ecommerce_listings)
     .where(
@@ -113,11 +134,19 @@ export default async function Product3dViewerPage({ params, searchParams }: Page
     )
     .limit(1);
 
-  if (!row?.glbUrl) {
+  const candidateReady =
+    useCandidate &&
+    !!row?.v2Glb &&
+    (row.v2Status === "candidate_ready" || row.v2Status === "approved");
+
+  if (!candidateReady && !row?.glbUrl) {
     return <EmptyGlbState sku={sku} embed={embed} />;
   }
+  if (useCandidate && !candidateReady) {
+    return <EmptyGlbState sku={`${sku} (v2 candidate)`} embed={embed} />;
+  }
 
-  const rawSlots = Array.isArray(row.materialSlots) ? row.materialSlots : [];
+  const rawSlots = Array.isArray(row?.materialSlots) ? row!.materialSlots : [];
   const materialSlots = HUB_MATERIAL_SLOT_DEFS.map((def) => {
     const hit = rawSlots.find((s) => {
       if (!s || typeof s !== "object") return false;
@@ -131,7 +160,6 @@ export default async function Product3dViewerPage({ params, searchParams }: Page
     };
   });
 
-  // Query params accept finish SKUs (preferred) or hex/CSS colors.
   const frameRaw = pickSwatch(sp, "frame") ?? pickSwatch(sp, "powder");
   const fabricRaw = pickSwatch(sp, "fabric") ?? pickSwatch(sp, "cushion");
   const dektonRaw = pickSwatch(sp, "dekton") ?? pickSwatch(sp, "stone");
@@ -162,6 +190,25 @@ export default async function Product3dViewerPage({ params, searchParams }: Page
     ? canActivate("3d_viewer_studio_controls", caps).ok
     : false;
 
+  const initialFinishes: Partial<Record<SlotName, SlotFinish>> = {
+    Frame: {
+      sku: framePbr.sku ?? undefined,
+      hex: framePbr.hex,
+      mapUrl: framePbr.texture_2k_url,
+      solidCalibrated: !framePbr.texture_2k_url,
+    },
+    Cushion: {
+      sku: fabricPbr.sku ?? undefined,
+      hex: fabricPbr.hex,
+      mapUrl: fabricPbr.texture_2k_url,
+    },
+    Top: {
+      sku: dektonPbr.sku ?? undefined,
+      hex: dektonPbr.hex,
+      mapUrl: dektonPbr.texture_2k_url,
+    },
+  };
+
   return (
     <main
       className={
@@ -169,18 +216,20 @@ export default async function Product3dViewerPage({ params, searchParams }: Page
           ? "min-h-screen w-full bg-transparent"
           : "mx-auto flex min-h-screen max-w-5xl flex-col gap-4 bg-stone-50 px-4 py-6"
       }
+      data-viewer-engine={candidateReady ? "hub_glb_v2_candidate" : "legacy"}
     >
       {!embed ? (
         <header className="space-y-1">
           <p className="text-xs font-semibold uppercase tracking-wide text-stone-500">
-            CC Patio · Photorealistic 360°
+            CC Patio · {candidateReady ? "PBR v2.1 Candidate" : "Photorealistic 360°"}
           </p>
           <h1 className="text-2xl font-semibold tracking-tight text-stone-900">
-            {row.wooSku?.trim() || row.globalSku}
+            {row?.wooSku?.trim() || row?.globalSku}
           </h1>
           <p className="text-sm text-stone-600">
-            Studio HDRI · ACESFilmicToneMapping · ground contact shadows · PBR slots (Frame Powder
-            Coat, Cushion Fabric, Tabletop Stone, Accent / Welt) · AR Quick Look / Scene Viewer
+            {candidateReady
+              ? "NeutralToneMapping · UV1 RGB AO · Studio/Patio lighting · Idle TAA · @ccpatio/viewer-3d"
+              : "Studio HDRI · legacy viewer · ground contact shadows · PBR slots"}
           </p>
           <ul className="flex flex-wrap gap-1.5 pt-1 text-[10px] text-stone-500">
             {materialSlots.map((s) => (
@@ -204,15 +253,24 @@ export default async function Product3dViewerPage({ params, searchParams }: Page
             : "h-[70vh] overflow-hidden rounded-2xl border border-stone-200 shadow-sm"
         }
       >
-        <PhotorealisticProductViewerLazy
-          glbUrl={row.glbUrl}
-          usdzUrl={row.usdzUrl}
-          posterUrl={row.posterUrl}
-          materialSlots={materialSlots}
-          swatches={swatches}
-          autoRotate={!embed}
-          studioControlsEnabled={studioControlsEnabled}
-        />
+        {candidateReady ? (
+          <CCPatioViewerHostLazy
+            glbUrl={row!.v2Glb!}
+            aoMapUrl={row!.v2Ao}
+            posterUrl={row!.v2Poster ?? row!.posterUrl}
+            initialFinishes={initialFinishes}
+          />
+        ) : (
+          <PhotorealisticProductViewerLazy
+            glbUrl={row!.glbUrl!}
+            usdzUrl={row!.usdzUrl}
+            posterUrl={row!.posterUrl}
+            materialSlots={materialSlots}
+            swatches={swatches}
+            autoRotate={!embed}
+            studioControlsEnabled={studioControlsEnabled}
+          />
+        )}
       </div>
     </main>
   );
