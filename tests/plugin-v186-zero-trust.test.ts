@@ -66,9 +66,9 @@ describe("plugin v1.8.6 — zero-trust sync + cart", () => {
     if (workDir) rmSync(workDir, { recursive: true, force: true });
   });
 
-  it("ships v1.8.11 / zero-trust-sync-cart-pillow-pr30 (v1.8.6 contract + $25 floor) and passes hubShippingPhpHasV186ZeroTrust", () => {
+  it("ships v1.8.11 / zero-trust-sync-cart-pillow-mob3d-pr31 (v1.8.6 contract + $25 floor) and passes hubShippingPhpHasV186ZeroTrust", () => {
     expect(HUB_SHIPPING_PLUGIN_VERSION).toBe("1.8.11");
-    expect(HUB_SHIPPING_PLUGIN_BUILD).toBe("zero-trust-sync-cart-pillow-pr30");
+    expect(HUB_SHIPPING_PLUGIN_BUILD).toBe("zero-trust-sync-cart-pillow-mob3d-pr31");
     expect(hubShippingPhpHasV186ZeroTrust()).toBe(true);
     expect(hubShippingPhpHasV186ZeroTrust(baked)).toBe(true);
     expect(CCPATIO_HUB_SHIPPING_PHP).toContain(`Version: ${HUB_SHIPPING_PLUGIN_VERSION}`);

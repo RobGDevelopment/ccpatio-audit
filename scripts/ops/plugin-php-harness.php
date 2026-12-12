@@ -228,7 +228,7 @@ if ( $do_lint ) {
 
 $static_strings = array(
 	'version header 1.8.11'                     => 'Version: 1.8.11',
-	'build stamp zero-trust-sync-cart-pillow-pr30'     => 'zero-trust-sync-cart-pillow-pr30',
+	'build stamp zero-trust-sync-cart-pillow-mob3d-pr31' => 'zero-trust-sync-cart-pillow-mob3d-pr31',
 	'price_floor_edit_guard defined'            => 'function ccpatio_hub_is_below_price_floor',
 	'price floor reads edit-context price'      => "get_price( 'edit' )",
 	'try_filter_commerce_guard defined'         => 'function ccpatio_hub_try_filter_commerce_guard',

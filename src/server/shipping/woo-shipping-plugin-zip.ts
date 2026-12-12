@@ -9,13 +9,13 @@ const PHP_PATH = `${PLUGIN_SLUG}/${PLUGIN_SLUG}.php`;
 const README_PATH = `${PLUGIN_SLUG}/README.txt`;
 
 /** Identifiable storefront plugin version — bump whenever checkout rate policy or Track A storefront contracts change. */
-/** WordPress plugin Version header — PR #30 bumps monotonic v1.8.11 (conditional Throw Pillow fabric picker). */
+/** WordPress plugin Version header — stay on v1.8.11 (PR #30 pillow + PR #31 mobile 3D bridge; ZIP not yet uploaded). */
 export const HUB_SHIPPING_PLUGIN_VERSION = "1.8.11";
-/** PR #30 PREV 1.8.10 → NEXT 1.8.11 */
+/** PR #30/#31 share Version 1.8.11 — build stamp distinguishes the mobile 3D bridge payload. */
 /** Alias kept for operator notes / Downloads zip labeling. */
 export const HUB_SHIPPING_PLUGIN_PACKAGE_LABEL = HUB_SHIPPING_PLUGIN_VERSION;
 /** Build stamp baked into PHP header so staging can prove the new ZIP is installed. */
-export const HUB_SHIPPING_PLUGIN_BUILD = "zero-trust-sync-cart-pillow-pr30";
+export const HUB_SHIPPING_PLUGIN_BUILD = "zero-trust-sync-cart-pillow-mob3d-pr31";
 
 /** CRC-32 (ISO 3309 / PNG / ZIP). */
 export function crc32(buf: Buffer): number {
@@ -152,7 +152,7 @@ export const CCPATIO_HUB_SHIPPING_PHP = `<?php
  * Requires PHP: 7.4
  * WC requires at least: 6.0
  * Text Domain: ccpatio-hub-shipping
- * CC Patio Build: zero-trust-sync-cart-pillow-pr30
+ * CC Patio Build: zero-trust-sync-cart-pillow-mob3d-pr31
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -161,7 +161,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 define( 'CCPATIO_HUB_SHIPPING_FILE', __FILE__ );
 define( 'CCPATIO_HUB_SHIPPING_VERSION', '1.8.11' );
-define( 'CCPATIO_HUB_SHIPPING_BUILD', 'zero-trust-sync-cart-pillow-pr30' );
+define( 'CCPATIO_HUB_SHIPPING_BUILD', 'zero-trust-sync-cart-pillow-mob3d-pr31' );
 
 /**
  * v1.8.6 (P0-4): declare WooCommerce HPOS + Cart/Checkout Blocks compatibility.
@@ -4666,10 +4666,12 @@ function ccpatio_hub_render_storefront_addons() {
                 . 'function variationBase(){var vp=form.querySelector(".woocommerce-variation-price ins .amount")||form.querySelector(".woocommerce-variation-price .amount");return vp?num(vp.textContent):0;}'
                 . 'function syncIronwoodRequiresArms(){var armsCb=wrap.querySelector(".ccpatio-addon-cb[data-sku=\\"FIN-ESY-MIS-ARMS\\"]");var ironSkus=["ADDON-IRONWOOD-UPGRADE","FIN-ESY-MIS-ADDIRONWOOD"];ironSkus.forEach(function(sku){var cb=wrap.querySelector(".ccpatio-addon-cb[data-sku=\\""+sku+"\\"]");if(!cb)return;var row=cb.closest(".ccpatio-addon-ironwood-row")||cb.closest(".ccpatio-addon-ironwood")||cb.parentElement;var hint=(row&&row.querySelector?row.querySelector(".ccpatio-ironwood-hint"):null)||(cb.parentElement&&cb.parentElement.querySelector?cb.parentElement.querySelector(".ccpatio-ironwood-hint"):null);if(armsCb&&!armsCb.checked){cb.checked=false;cb.disabled=true;cb.setAttribute("aria-disabled","true");if(row){row.style.opacity="0.45";}if(hint){hint.style.display="inline";}}else{cb.disabled=false;cb.removeAttribute("aria-disabled");if(row){row.style.opacity="1";}if(hint){hint.style.display="none";}}});}'
                 . 'function pillowAnyChecked(){var n=0;wrap.querySelectorAll(".ccpatio-addon-cb[data-throw-pillow=\\"1\\"]").forEach(function(cb){if(cb.checked)n++;});return n>0;}'
-                . 'function dispatchPillow3d(payload){try{var detail=payload||{};document.dispatchEvent(new CustomEvent("ccpatio:pillow-fabric",{detail:detail}));if(window.jQuery){window.jQuery(document.body).trigger("ccpatio_pillow_fabric",detail);}var target=document.querySelector("[data-w3d-target=\\"pillows\\"],.w3d-target-pillows,canvas");if(target&&detail&&detail.swatchUrl){target.dispatchEvent(new CustomEvent("w3d-material-update",{bubbles:true,detail:{target:"pillows",url:detail.swatchUrl,sku:detail.sku||"",label:detail.label||"",mode:detail.mode||"match"}}));}}catch(e){}}'
+                . 'function emitAddonChange(detail){try{document.dispatchEvent(new CustomEvent("ccpatio:addon-change",{detail:detail||{}}));}catch(e){}}'
+                . 'function dispatchPillow3d(payload){try{var detail=payload||{};document.dispatchEvent(new CustomEvent("ccpatio:pillow-fabric",{detail:detail}));emitAddonChange({source:"pillow-fabric",pillow:detail});if(window.jQuery){window.jQuery(document.body).trigger("ccpatio_pillow_fabric",detail);}var target=document.querySelector("[data-w3d-target=\\"pillows\\"],.w3d-target-pillows,canvas");if(target&&detail&&detail.swatchUrl){target.dispatchEvent(new CustomEvent("w3d-material-update",{bubbles:true,detail:{target:"pillows",url:detail.swatchUrl,sku:detail.sku||"",label:detail.label||"",mode:detail.mode||"match"}}));}}catch(e){}}'
                 . 'function syncPillowFabric(){var card=wrap.querySelector(".ccpatio-pillow-fabric");if(!card)return;var open=pillowAnyChecked();var modeInp=wrap.querySelector(".ccpatio-pillow-fabric-mode");var skuInp=wrap.querySelector(".ccpatio-pillow-fabric-sku");var labInp=wrap.querySelector(".ccpatio-pillow-fabric-label");var tierInp=wrap.querySelector(".ccpatio-pillow-fabric-tier");var grids=wrap.querySelector(".ccpatio-pillow-fabric-grids");var selLbl=wrap.querySelector(".ccpatio-pillow-fabric-selected");var err=wrap.querySelector(".ccpatio-pillow-fabric-error");if(!open){card.hidden=true;card.style.maxHeight="0";card.style.opacity="0";card.style.margin="0";card.style.padding="0 14px";if(modeInp)modeInp.value="match";if(skuInp)skuInp.value="";if(labInp)labInp.value="";if(tierInp)tierInp.value="";if(err){err.hidden=true;err.textContent="";}wrap.querySelectorAll(".ccpatio-pillow-swatch").forEach(function(b){b.style.borderColor="transparent";});dispatchPillow3d({mode:"match",cleared:true});return;}card.hidden=false;card.style.margin="12px 0 4px";card.style.padding="14px";card.style.maxHeight="1200px";card.style.opacity="1";var mode=(modeInp&&modeInp.value)||"match";if(grids)grids.hidden=mode!=="accent";wrap.querySelectorAll(".ccpatio-pillow-mode-btn").forEach(function(btn){var on=btn.getAttribute("data-mode")===mode;btn.classList.toggle("is-active",on);btn.style.background=on?"#18181b":"#fafafa";btn.style.color=on?"#fff":"#18181b";btn.style.borderColor=on?"#18181b":"#d4d4d8";});if(mode==="match"){if(skuInp)skuInp.value="";if(labInp)labInp.value="";if(tierInp)tierInp.value="";if(selLbl)selLbl.textContent="Selected: Match Cushion Fabric (Included)";if(err){err.hidden=true;err.textContent="";}wrap.querySelectorAll(".ccpatio-pillow-swatch").forEach(function(b){b.style.borderColor="transparent";});dispatchPillow3d({mode:"match"}); } else { var sku=skuInp&&skuInp.value; var lab=labInp&&labInp.value; var tier=tierInp&&tierInp.value; if(selLbl){selLbl.textContent=sku?("Selected: "+(tier||"")+" — "+(lab||sku)):("Selected: Choose an accent fabric");} if(!sku&&err){err.hidden=false;err.textContent="Please select a throw pillow fabric.";} else if(err){err.hidden=true;err.textContent="";} var active=wrap.querySelector(".ccpatio-pillow-swatch[data-sku=\\""+(sku||"")+"\\"]"); wrap.querySelectorAll(".ccpatio-pillow-swatch").forEach(function(b){b.style.borderColor=(active&&b===active)?"#18181b":"transparent";}); if(active){dispatchPillow3d({mode:"accent",sku:sku,label:lab,tier:tier,swatchUrl:(active.querySelector("img")||{}).src||""});} } }'
                 . 'function hubAdd(){syncIronwoodRequiresArms();syncPillowFabric();var add=0;var arms=Math.max(0,parseInt(wrap.getAttribute("data-arm-count")||"0",10)||0);wrap.querySelectorAll(".ccpatio-addon-cb").forEach(function(cb){var sku=cb.getAttribute("data-sku");var needs=cb.getAttribute("data-requires-dekton")==="1";if(needs){var sel=wrap.querySelector(".ccpatio-addon-dekton-sel[data-sku=\\""+sku+"\\"]");if(sel){sel.disabled=!cb.checked;sel.required=!!cb.checked;if(!cb.checked)sel.value="";}}var chWrap=wrap.querySelector(".ccpatio-addon-choice[data-addon-sku=\\""+sku+"\\"]");var chSel=wrap.querySelector(".ccpatio-addon-choice-sel[data-sku=\\""+sku+"\\"]");if(chWrap&&chSel){chWrap.style.display=cb.checked?"block":"none";chSel.disabled=!cb.checked;chSel.required=!!cb.checked;if(!cb.checked)chSel.value="";}if(!cb.checked)return;var mode=cb.getAttribute("data-pricing-mode")||"flat";var single=cb.getAttribute("data-single-qty")==="1"||sku==="FIN-ESY-MIS-ARMS"||sku==="FIN-ESY-CHS"||sku==="ADDON-IRONWOOD-UPGRADE";var qEl=wrap.querySelector(".ccpatio-addon-qty[data-sku=\\""+sku+"\\"]");var q=mode==="per_arm"?arms:(single?1:Math.max(1,Math.min(6,parseInt(qEl&&qEl.value||"1",10)||1)));add+=(parseFloat(cb.getAttribute("data-price")||"0")||0)*q;});return add;}'
                 . 'function upd(){var sub=wrap.querySelector(".ccpatio-addons-subtotal");var base=sub?(parseFloat(sub.getAttribute("data-base")||"0")||0):0;var add=hubAdd();if(sub){sub.textContent=add>0?("Selected Add-Ons: +$"+add.toFixed(2)+(base>0?(" · Est. Subtotal: $"+(base+add).toFixed(2)):"")):"";}'
+                . 'var selected=[];wrap.querySelectorAll(".ccpatio-addon-cb").forEach(function(cb){if(cb.checked)selected.push({sku:cb.getAttribute("data-sku")||"",throwPillow:cb.getAttribute("data-throw-pillow")==="1"});});emitAddonChange({source:"addons",selected:selected,subtotal:add});'
                 . 'var optEl=valueEl(".wapf-options-total",/^options total/i);var grandEl=valueEl(".wapf-grand-total",/^grand total/i);if(!optEl&&!grandEl)return;var prodEl=valueEl(".wapf-product-total",/^product total/i);var vb=variationBase();var b=prodEl?num(prodEl.textContent):(vb>0?vb:base);var wopt=readRaw(optEl);if(optEl)writeVal(optEl,wopt+add);if(grandEl)writeVal(grandEl,b+wopt+add);}'
                 . 'function later(){setTimeout(upd,120);setTimeout(upd,400);}wrap.addEventListener("change",upd);wrap.addEventListener("click",function(ev){var t=ev.target;if(!t)return;var modeBtn=t.closest&&t.closest(".ccpatio-pillow-mode-btn");if(modeBtn){ev.preventDefault();var modeInp=wrap.querySelector(".ccpatio-pillow-fabric-mode");if(modeInp)modeInp.value=modeBtn.getAttribute("data-mode")||"match";upd();return;}var sw=t.closest&&t.closest(".ccpatio-pillow-swatch");if(sw){ev.preventDefault();var modeInp2=wrap.querySelector(".ccpatio-pillow-fabric-mode");var skuInp=wrap.querySelector(".ccpatio-pillow-fabric-sku");var labInp=wrap.querySelector(".ccpatio-pillow-fabric-label");var tierInp=wrap.querySelector(".ccpatio-pillow-fabric-tier");if(modeInp2)modeInp2.value="accent";if(skuInp)skuInp.value=sw.getAttribute("data-sku")||"";if(labInp)labInp.value=sw.getAttribute("data-label")||"";if(tierInp)tierInp.value=sw.getAttribute("data-tier")||"";upd();}});'
                 . 'if(form!==wrap){form.addEventListener("change",later);form.addEventListener("input",later);form.addEventListener("submit",function(ev){var card=wrap.querySelector(".ccpatio-pillow-fabric");if(!card||card.hidden)return;if(!pillowAnyChecked())return;var modeInp=wrap.querySelector(".ccpatio-pillow-fabric-mode");var skuInp=wrap.querySelector(".ccpatio-pillow-fabric-sku");var mode=(modeInp&&modeInp.value)||"match";if(mode==="accent"&&!(skuInp&&skuInp.value)){ev.preventDefault();var err=wrap.querySelector(".ccpatio-pillow-fabric-error");if(err){err.hidden=false;err.textContent="Please select a throw pillow fabric.";}card.scrollIntoView({behavior:"smooth",block:"center"});}});}if(window.jQuery){window.jQuery(document.body).on("found_variation reset_data","form.variations_form",later);}upd();later();'
@@ -4697,6 +4699,79 @@ add_action( 'wp_head', function(){ ccpatio_hub_try_action( 'ccpatio_hub_showroom
 add_action( 'wp_footer', function(){ ccpatio_hub_try_action( 'ccpatio_hub_showroom_footer_script' ); }, 36 );
 add_action( 'wp_footer', function(){ ccpatio_hub_try_action( 'ccpatio_hub_required_swatch_validator_script' ); }, 37 );
 add_action( 'wp_footer', function(){ ccpatio_hub_try_action( 'ccpatio_hub_fin_accordion_sanitizer_script' ); }, 38 );
+// PR #31: mobile 3D gallery activator when PrimeView .w3d-gallery-thumb is 0×0 on ≤991px.
+add_action( 'wp_footer', function(){ ccpatio_hub_try_action( 'ccpatio_hub_mobile_3d_gallery_bridge' ); }, 39 );
+
+/**
+ * PR #31 (v1.8.11 build mob3d-pr31): floating View in 3D / Back to Photos pill on mobile PDPs.
+ * Activates only when .w3d-gallery-thumb (or a .w3d-* stage) is present but the thumb is width 0 /
+ * parent-hidden. Disabled when future _ccpatio_3d_engine === hub_glb_v2 takes over.
+ */
+function ccpatio_hub_mobile_3d_gallery_bridge() {
+        if ( ! function_exists( 'is_product' ) || ! is_product() ) {
+                return;
+        }
+        $product = function_exists( 'ccpatio_hub_current_pdp_product' ) ? ccpatio_hub_current_pdp_product() : null;
+        if ( ! $product || ! method_exists( $product, 'get_id' ) ) {
+                return;
+        }
+        $pid = (int) $product->get_id();
+        $engine = $pid > 0 ? (string) get_post_meta( $pid, '_ccpatio_3d_engine', true ) : '';
+        if ( 'hub_glb_v2' === $engine ) {
+                return;
+        }
+        $w3d = $pid > 0 ? (string) get_post_meta( $pid, '_w3d_enabled', true ) : '';
+        if ( 'yes' !== strtolower( $w3d ) && '1' !== $w3d ) {
+                // Still emit bridge if PrimeView markup is present (meta may lag); JS gate handles absence.
+        }
+        echo '<style id="ccpatio-mobile-3d-bridge-css">'
+                . '@media (max-width:991px){'
+                . '.woocommerce-product-gallery{position:relative;}'
+                . '.ccpatio-mobile-3d-toggle{position:absolute;top:12px;right:12px;z-index:30;display:inline-flex;align-items:center;gap:8px;min-height:40px;padding:8px 14px;border:0;border-radius:999px;background:rgba(24,24,27,.92);color:#fff;font:600 13px/1.2 system-ui,-apple-system,Segoe UI,sans-serif;letter-spacing:.01em;box-shadow:0 8px 24px rgba(0,0,0,.28);cursor:pointer;-webkit-tap-highlight-color:transparent;}'
+                . '.ccpatio-mobile-3d-toggle[hidden]{display:none!important;}'
+                . '.ccpatio-mobile-3d-toggle svg{width:16px;height:16px;flex:0 0 auto;}'
+                . '.woocommerce-product-gallery.w3d-viewer-active .flex-viewport{touch-action:none;}'
+                . '.woocommerce-product-gallery.w3d-viewer-active .w3d-gallery-viewer-layer,'
+                . '.woocommerce-product-gallery.w3d-viewer-active [data-w3d-gallery-viewer-layer]{display:block!important;visibility:visible!important;opacity:1!important;}'
+                . '.woocommerce-product-gallery.w3d-viewer-active .w3d-viewer-container,'
+                . '.woocommerce-product-gallery.w3d-viewer-active #w3d-canvas,'
+                . '.woocommerce-product-gallery.w3d-viewer-active canvas{min-width:320px;min-height:280px;width:100%!important;height:100%!important;}'
+                . '}'
+                . '@media (min-width:992px){.ccpatio-mobile-3d-toggle{display:none!important;}}'
+                . '</style>' . "\n";
+        echo '<script id="ccpatio-mobile-3d-bridge-js">(function(){'
+                . 'if(window.matchMedia&&!window.matchMedia("(max-width:991px)").matches)return;'
+                . 'var engineMeta=document.querySelector("meta[name=\\"x-ccpatio-3d-engine\\"]");'
+                . 'if((document.body&&document.body.getAttribute("data-ccpatio-3d-engine")==="hub_glb_v2")||(engineMeta&&engineMeta.getAttribute("content")==="hub_glb_v2"))return;'
+                . 'function ready(fn){if(document.readyState!=="loading")fn();else document.addEventListener("DOMContentLoaded",fn);}'
+                . 'ready(function(){'
+                . 'var gallery=document.querySelector(".woocommerce-product-gallery");'
+                . 'if(!gallery)return;'
+                . 'var thumb=gallery.querySelector(".w3d-gallery-thumb");'
+                . 'var stage=gallery.querySelector(".w3d-gallery-viewer-layer,[data-w3d-gallery-viewer-layer],.w3d-viewer-container,.w3d-viewer--product-gallery");'
+                . 'if(!thumb&&!stage)return;'
+                . 'function rectZero(el){if(!el)return true;var r=el.getBoundingClientRect();return !(r.width>0&&r.height>0);}'
+                . 'function parentHidden(el){var p=el;while(p&&p!==document.body){var cs=window.getComputedStyle(p);if(cs.display==="none"||cs.visibility==="hidden"||parseFloat(cs.opacity||"1")===0)return true;p=p.parentElement;}return false;}'
+                . 'var needBridge=!!thumb&&(rectZero(thumb)||parentHidden(thumb));'
+                . 'if(!needBridge&&stage){needBridge=true;}'
+                . 'if(!needBridge)return;'
+                . 'if(gallery.querySelector(".ccpatio-mobile-3d-toggle"))return;'
+                . 'var btn=document.createElement("button");'
+                . 'btn.type="button";btn.className="ccpatio-mobile-3d-toggle";btn.setAttribute("aria-pressed","false");'
+                . 'var cube=\\'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9L12 3z"/><path d="M12 12l8-4.5M12 12v9M12 12L4 7.5"/></svg>\\';'
+                . 'var photo=\\'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="8.5" cy="10" r="1.5"/><path d="M21 16l-5.5-5.5L7 19"/></svg>\\';'
+                . 'function setLabel(on){btn.setAttribute("aria-pressed",on?"true":"false");btn.innerHTML=(on?photo:cube)+\\'<span>\\'+(on?"Back to Photos":"View in 3D")+\\'</span>\\';}'
+                . 'setLabel(false);gallery.appendChild(btn);'
+                . 'var active=false;'
+                . 'function revealLayer(){var layer=gallery.querySelector(".w3d-gallery-viewer-layer,[data-w3d-gallery-viewer-layer]");if(layer){layer.hidden=false;layer.style.display="block";layer.style.visibility="visible";layer.style.opacity="1";}var wrap=gallery.querySelector(".w3d-viewer-container,.w3d-viewer--product-gallery");if(wrap){wrap.style.display="block";wrap.style.visibility="visible";}}'
+                . 'function fireResize(){try{window.dispatchEvent(new Event("resize"));}catch(e){}setTimeout(function(){try{window.dispatchEvent(new Event("resize"));}catch(e2){}},120);}'
+                . 'function activate(){active=true;gallery.classList.add("w3d-viewer-active");revealLayer();var t=gallery.querySelector(".w3d-gallery-thumb");var clickTarget=(t&&(t.querySelector("button,.w3d-gallery-thumb__button")||t));if(clickTarget){try{clickTarget.dispatchEvent(new MouseEvent("click",{bubbles:true,cancelable:true,view:window}));}catch(e){try{clickTarget.click();}catch(e2){}}}fireResize();setLabel(true);try{gallery.scrollIntoView({behavior:"smooth",block:"nearest"});}catch(e3){}}'
+                . 'function deactivate(){active=false;gallery.classList.remove("w3d-viewer-active");var photoThumb=gallery.querySelector(".flex-control-thumbs li:not(.w3d-gallery-thumb)");if(photoThumb){var img=photoThumb.querySelector("img")||photoThumb;try{img.dispatchEvent(new MouseEvent("click",{bubbles:true,cancelable:true,view:window}));}catch(e){try{img.click();}catch(e2){}}}setLabel(false);}'
+                . 'btn.addEventListener("click",function(ev){ev.preventDefault();ev.stopPropagation();if(active)deactivate();else activate();});'
+                . 'gallery.addEventListener("click",function(ev){var t=ev.target;if(!(t instanceof Element))return;if(t.closest(".ccpatio-mobile-3d-toggle"))return;if(t.closest(".flex-control-thumbs li:not(.w3d-gallery-thumb)")){if(active){active=false;gallery.classList.remove("w3d-viewer-active");setLabel(false);}}},true);'
+                . '});'
+                . '})();</script>' . "\n";
+}
 
 function ccpatio_hub_product_commerce_mode( $product ) {
         if ( is_numeric( $product ) ) {
@@ -7034,7 +7109,7 @@ native Optional Add-Ons dynamic cart pricing, Track A buyer-option contracts (si
 exclusive upfront add-ons, conditional Dekton, interactive fabric color), and APF → canonical Katana
 SKU order-meta guard (_ccpatio_cushion_sku / _ccpatio_frame_sku / _ccpatio_tabletop_sku / _ccpatio_addons_selected_json).
 
-v1.8.11 (zero-trust-sync-cart-pillow-pr30): Hub-managed conditional Throw Pillow Fabric card (Match Cushion / Accent swatch grids from pillow_fabric_config sentinel in _ccpatio_addons_json); cart/checkout/order meta + ATC validation; backward-compatible with v1.8.10 when enriched JSON is pushed before the ZIP upload.
+v1.8.11 (zero-trust-sync-cart-pillow-mob3d-pr31): Hub-managed conditional Throw Pillow Fabric card (Match Cushion / Accent swatch grids from pillow_fabric_config sentinel in _ccpatio_addons_json); cart/checkout/order meta + ATC validation; PR #31 mobile View in 3D / Back to Photos gallery bridge (≤991px when .w3d-gallery-thumb is 0×0) + unified ccpatio:addon-change events; backward-compatible with v1.8.10 when enriched JSON is pushed before the ZIP upload.
 
 v1.8.10 (ironwood-server-html-disabled): initial server-HTML disabled="disabled" + aria-disabled on Ironwood when Arms unchecked; woocommerce_add_cart_item_data strips ADDON-IRONWOOD-UPGRADE without FIN-ESY-MIS-ARMS; pairs with Hub WAPF object PUT + Headrest Fabric Cushion fallback (zero +3% surcharge).
 
@@ -7054,11 +7129,11 @@ v1.8.2 (TJM fabric guard + E-Commerce fabric lock): FIN-TJM-*/3P-* never render 
 
 v1.8.1 (flea fly-through remediation): Hub draftPostIds twins are drafted and their SKUs released as DRAFT-DUP-<id>-<sku> BEFORE bind so the canonical post claims its SKU (WOOSAH-TWIN); overwrite_legacy_media only replaces the gallery with a non-empty Hub gallery and otherwise keeps the existing gallery minus the hero; required swatch validation ignores hidden inputs; showroom_inquiry PDPs never show "out of stock"; WAPF Options / Grand total re-sync after WAPF re-renders.
 
-Build: zero-trust-sync-cart-pillow-pr30 (v1.8.11) — conditional Throw Pillow fabric picker + $25 'edit'-context purchasable floor + fail-closed commerce guard + multi-pass cart pricing + HPOS/Blocks FeaturesUtil + ≤16s quote timeout + Pull commerce-mode ringfence.
+Build: zero-trust-sync-cart-pillow-mob3d-pr31 (v1.8.11) — conditional Throw Pillow fabric picker + mobile 3D gallery toggle bridge + $25 'edit'-context purchasable floor + fail-closed commerce guard + multi-pass cart pricing + HPOS/Blocks FeaturesUtil + ≤16s quote timeout + Pull commerce-mode ringfence.
 
 == Setup ==
-1. Upload and activate this plugin (v1.8.11 / build zero-trust-sync-cart-pillow-pr30) on your WooCommerce store.
-2. Confirm Plugins list shows Version 1.8.11 (and CC Patio Build: zero-trust-sync-cart-pillow-pr30 in the plugin header). Confirm view-source meta name="x-ccpatio-hub-build" content="1.8.11-zero-trust".
+1. Upload and activate this plugin (v1.8.11 / build zero-trust-sync-cart-pillow-mob3d-pr31) on your WooCommerce store.
+2. Confirm Plugins list shows Version 1.8.11 (and CC Patio Build: zero-trust-sync-cart-pillow-mob3d-pr31 in the plugin header). Confirm view-source meta name="x-ccpatio-hub-build" content="1.8.11-zero-trust".
 3. Activation auto-sets lbs/in/calc_taxes and attaches CC Patio Hub Freight to the US zone when possible.
 4. Authenticated Hub downloads pre-bake Hub URL + shared secret (still editable under WP Admin → WooCommerce → CC Patio Hub Sync AND the shipping method instance settings).
 5. Click "1-Click Auto-Configure Store Settings, Webhooks, Shipping Zone & TaxJar Flags".

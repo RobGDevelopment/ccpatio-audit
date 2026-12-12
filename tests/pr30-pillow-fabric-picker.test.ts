@@ -154,7 +154,7 @@ describe("PR #30 plugin v1.8.11 contracts", () => {
   it("ships monotonic 1.8.11 with pillow fabric PHP + POSIX zip paths", () => {
     expect(HUB_SHIPPING_PLUGIN_VERSION).toBe("1.8.11");
     expect(CLIENT_PLUGIN_VERSION).toBe(HUB_SHIPPING_PLUGIN_VERSION);
-    expect(HUB_SHIPPING_PLUGIN_BUILD).toBe("zero-trust-sync-cart-pillow-pr30");
+    expect(HUB_SHIPPING_PLUGIN_BUILD).toBe("zero-trust-sync-cart-pillow-mob3d-pr31");
     expect(CCPATIO_HUB_SHIPPING_PHP).toContain("Version: 1.8.11");
     expect(CCPATIO_HUB_SHIPPING_PHP).toContain(
       "define( 'CCPATIO_HUB_SHIPPING_VERSION', '1.8.11' )",
