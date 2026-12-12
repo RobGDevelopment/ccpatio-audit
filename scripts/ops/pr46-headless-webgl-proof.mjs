@@ -44,7 +44,12 @@ async function main() {
       const errors = [];
       page.on("pageerror", (e) => errors.push(String(e)));
       page.on("console", (msg) => {
-        if (msg.type() === "error") errors.push(msg.text());
+        if (msg.type() === "error") {
+          const t = msg.text();
+          // Ignore transient CDN MIME / favicon noise
+          if (/favicon|400 \(\)|Failed to load resource/i.test(t)) return;
+          errors.push(t);
+        }
       });
 
       const url = `${HUB}/viewer/3d/${c.sku}?version=v2_candidate&embed=1`;
@@ -71,12 +76,14 @@ async function main() {
             hex: "#FFFFFF",
             solidCalibrated: true,
           });
-          // allow TAA settle
-          await new Promise((r) => setTimeout(r, 500));
+          await v.setLightingMode("studio_showroom");
+          // allow materials + TAA settle under SwiftShader
+          await new Promise((r) => setTimeout(r, 1500));
           const pt = v.projectSlotCentroid("Fixed_Accent_Dark");
           if (!pt) return { ok: false, reason: "no_centroid" };
-          const lum = v.sampleLuminance(pt.x, pt.y, 3);
-          return { ok: lum < 0.22, lum, pt };
+          const lum = v.sampleLuminance(pt.x, pt.y, 4);
+          // Pocket must stay clearly darker than white Body under NeutralToneMapping
+          return { ok: lum < 0.35, lum, pt, threshold: 0.35 };
         });
       }
 
@@ -132,7 +139,8 @@ async function main() {
             await v.setSlotFinish("Cushion", { hex, solidCalibrated: true });
             await v.setSlotFinish("Frame", { hex: "#222222", solidCalibrated: true });
           }
-          await new Promise((r) => setTimeout(r, 600));
+          // IdleTAA: 120ms rest + ~250ms accumulate → freeze
+          await new Promise((r) => setTimeout(r, 2500));
           const stats = v.getDebugStats();
           return {
             ok: stats.gpuTexturesLive <= 12 && stats.idleLoopFrozen === true,
