@@ -178,6 +178,7 @@
     "finishes:pull-approved": "npx dotenv -e .env.local -e .env.test.local -- tsx scripts/ops/pull-approved-finishes.ts"
   },
   "dependencies": {
+    "@ai-sdk/google": "^4.0.139",
     "@dnd-kit/core": "^6.3.1",
     "@dnd-kit/sortable": "^10.0.0",
     "@dnd-kit/utilities": "^3.2.2",
@@ -191,6 +192,7 @@
     "@types/three": "^0.186.0",
     "@woocommerce/woocommerce-rest-api": "^1.0.2",
     "@xyflow/react": "^12.11.3",
+    "ai": "^7.1.5",
     "axios": "^1.19.0",
     "cheerio": "^1.2.0",
     "clsx": "^2.1.1",

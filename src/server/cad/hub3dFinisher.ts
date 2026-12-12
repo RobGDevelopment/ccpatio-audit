@@ -224,7 +224,10 @@ export function assertQaContract(qa: Hub3dFinisherQa): void {
     throw new Error(`Hub3D QA up-axis mismatch: ${qa.stage4?.final_up}`);
   }
   const minY = qa.stage4?.bbox_min?.[1];
-  const v21 = String((qa as { finisher_version?: string }).finisher_version || "") === "2.1";
+  const finisherVer = String(
+    (qa as { finisher_version?: string }).finisher_version || "",
+  );
+  const v21 = finisherVer === "2.1" || finisherVer.startsWith("2.1.");
   const floorEps = v21
     ? HUB3D_V21_QA_CONTRACT.floorOriginEpsilonIn
     : HUB3D_QA_CONTRACT.floorOriginEpsilonIn;
@@ -794,6 +797,8 @@ export async function runGateACli(opts: {
   targetInches: [number, number, number];
   sku: string;
   requireFixedAccent?: boolean;
+  fixedAccentAreaPct?: number;
+  heroPosterPath?: string;
   outJson?: string;
   repoRoot?: string;
   blenderPath?: string | null;
@@ -828,6 +833,12 @@ export async function runGateACli(opts: {
       outJson,
     ];
     if (opts.requireFixedAccent) args.push("--require-fixed-accent");
+    if (typeof opts.fixedAccentAreaPct === "number") {
+      args.push("--fixed-accent-area-pct", String(opts.fixedAccentAreaPct));
+    }
+    if (opts.heroPosterPath) {
+      args.push("--hero-poster", opts.heroPosterPath);
+    }
     const r = await runCmd(inv.cmd, args, { shell: inv.shell ?? false }).catch(
       (e) => {
         lastErr = String(e);

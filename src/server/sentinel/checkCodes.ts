@@ -10,7 +10,9 @@ export const SENTINEL_CHECK_CODES = [
   "shared_secondary_collection_photo",
   "studio_or_cad_backdrop_suspect",
   "stand_in_3d_geometry",
-  "duplicate_wapf_pillow_group",
+  "duplicate_wapf_pillow_group", // retired as hard error (PR #47) — kept for fingerprint BC
+  "standard_pillows_needs_confirmation",
+  "standard_pillow_missing_color_swatches",
   "w3d_and_swatch_health",
   "archive_grid_health",
 ] as const;
@@ -28,7 +30,7 @@ export const SENTINEL_HARD_BLOCK_CHECK_CODES: ReadonlySet<SentinelCheckCode> = n
   "variation_purchasability",
   "aluminum_msrp_parity",
   "stand_in_3d_geometry",
-  "duplicate_wapf_pillow_group",
+  // PR #47: duplicate_wapf_pillow_group retired — use calm confirmation instead
 ]);
 
 export const SENTINEL_INBOX_FILTERS = [
@@ -62,13 +64,16 @@ export const SENTINEL_INBOX_FILTERS = [
       "w3d_and_swatch_health",
       "intra_product_duplicate_photo",
       "archive_grid_health",
-      "duplicate_wapf_pillow_group",
+      "standard_pillow_missing_color_swatches",
     ] as SentinelCheckCode[],
   },
   {
     id: "wapf",
-    label: "Ghost WAPF Pillows",
-    codes: ["duplicate_wapf_pillow_group"] as SentinelCheckCode[],
+    label: "Standard Pillows Confirm",
+    codes: [
+      "standard_pillows_needs_confirmation",
+      "standard_pillow_missing_color_swatches",
+    ] as SentinelCheckCode[],
   },
   { id: "notes", label: "Team Notes", codes: null },
 ] as const;

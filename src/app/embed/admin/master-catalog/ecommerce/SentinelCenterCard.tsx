@@ -41,6 +41,12 @@ type Props = {
   onFix?: (issue: SentinelIssueView) => void;
   onAddNote?: (input: { wooProductId: number | null; familySku: string | null; body: string }) => Promise<void>;
   onResolveNote?: (commentId: string) => Promise<void>;
+  /** PR #47 — Hub-only standard pillows confirmation (0 Woo writes). */
+  onConfirmStandardPillows?: (input: {
+    issue: SentinelIssueView;
+    includes: boolean;
+    count?: number | null;
+  }) => Promise<void>;
   lastScannedAt?: string | null;
 };
 
@@ -68,11 +74,13 @@ export default function SentinelCenterCard({
   onFix,
   onAddNote,
   onResolveNote,
+  onConfirmStandardPillows,
   lastScannedAt,
 }: Props) {
   const [busy, setBusy] = useState(false);
   const [noteOpen, setNoteOpen] = useState(false);
   const [noteBody, setNoteBody] = useState("");
+  const [pillowCount, setPillowCount] = useState<string>("2");
 
   const familyIssues = useMemo(() => {
     const skuSet = new Set(childSkus.map((s) => s.toUpperCase()));
@@ -116,7 +124,7 @@ export default function SentinelCenterCard({
             className="inline-flex items-center rounded-full border border-emerald-300 bg-emerald-50 px-2.5 py-1 text-[10px] font-semibold text-emerald-950"
             data-testid="sentinel-verified-badge"
           >
-            ✓ Verified Live · {childCount}/{childCount} Buyable · {uniquePhotosGuess} Unique
+            ✓ Verified by Liz · {childCount}/{childCount} Buyable · {uniquePhotosGuess} Unique
             Photos · 3D &amp; Swatches OK · {relativeTime(lastScannedAt)}
           </span>
           <button
@@ -125,7 +133,7 @@ export default function SentinelCenterCard({
             onClick={() => void handleScan()}
             className="rounded border border-slate-300 bg-white px-2 py-0.5 text-[10px] font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-50"
           >
-            {busy ? <Loader2 className="inline h-3 w-3 animate-spin" /> : "↻ Scan"}
+            {busy ? <Loader2 className="inline h-3 w-3 animate-spin" /> : "↻ Have Liz Re-Check"}
           </button>
           <button
             type="button"
@@ -156,7 +164,52 @@ export default function SentinelCenterCard({
                   />
                   <span className="min-w-0 flex-1 font-medium">{issue.title}</span>
                   <span className="inline-flex flex-wrap gap-1">
-                    {acceptOk ? (
+                    {issue.check_code === "standard_pillows_needs_confirmation" ? (
+                      <>
+                        <input
+                          type="number"
+                          min={0}
+                          max={8}
+                          value={pillowCount}
+                          onChange={(e) => setPillowCount(e.target.value)}
+                          className="w-10 rounded border border-slate-300 px-1 text-[10px]"
+                          aria-label="Standard pillows count"
+                          data-testid="standard-pillows-count"
+                        />
+                        <button
+                          type="button"
+                          disabled={busy}
+                          data-testid="confirm-standard-pillows-yes"
+                          onClick={() => {
+                            setBusy(true);
+                            void onConfirmStandardPillows?.({
+                              issue,
+                              includes: true,
+                              count: Number(pillowCount) || null,
+                            }).finally(() => setBusy(false));
+                          }}
+                          className="rounded border border-emerald-300 bg-emerald-50 px-1.5 py-0.5 font-semibold text-emerald-950"
+                        >
+                          ✓ Confirm Yes (Keep)
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          data-testid="confirm-standard-pillows-no"
+                          onClick={() => {
+                            setBusy(true);
+                            void onConfirmStandardPillows?.({
+                              issue,
+                              includes: false,
+                              count: null,
+                            }).finally(() => setBusy(false));
+                          }}
+                          className="rounded border border-amber-300 bg-amber-50 px-1.5 py-0.5 font-semibold text-amber-950"
+                        >
+                          Switch Setting to No
+                        </button>
+                      </>
+                    ) : acceptOk ? (
                       <button
                         type="button"
                         disabled={busy}
@@ -214,7 +267,7 @@ export default function SentinelCenterCard({
               onClick={() => void handleScan()}
               className="rounded border border-slate-300 bg-white px-2 py-0.5 text-[10px] font-semibold text-slate-800"
             >
-              {busy ? "Scanning…" : "↻ Scan"}
+              {busy ? "Liz scanning…" : "↻ Have Liz Re-Check"}
             </button>
             <button
               type="button"

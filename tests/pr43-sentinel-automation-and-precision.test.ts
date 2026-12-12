@@ -248,11 +248,13 @@ describe("PR #43 — archive-grid false-positive fix", () => {
 
 describe("PR #43 — duplicate_wapf_pillow_group", () => {
   it("detects Hub throw pillows + legacy WAPF Pillow* group", () => {
+    // PR #47: check code retained for fingerprint BC, but retired as hard block
+    // in favor of standard_pillows_needs_confirmation.
     expect(SENTINEL_CHECK_CODES).toContain("duplicate_wapf_pillow_group");
     expect(SENTINEL_HARD_BLOCK_CHECK_CODES.has("duplicate_wapf_pillow_group")).toBe(
-      true,
+      false,
     );
-    expect(canAcceptCheckCode("duplicate_wapf_pillow_group")).toBe(false);
+    expect(canAcceptCheckCode("duplicate_wapf_pillow_group")).toBe(true);
     expect(SENTINEL_INBOX_FILTERS.some((f) => f.id === "wapf")).toBe(true);
 
     const addons = [
@@ -315,7 +317,8 @@ describe("PR #43 — Inngest automation wiring", () => {
 
     const scanner = read("src/server/sentinel/tier1Scanner.ts");
     expect(scanner).toContain("classifySharedModelOwnership");
-    expect(scanner).toContain("detectDuplicateWapfPillowGroup");
+    // PR #47: scanner emits standard_pillows_* instead of duplicate_wapf hard block
+    expect(scanner).toContain("detectStandardPillowsIssues");
     expect(scanner).toContain("probeArchiveGrid");
     expect(scanner).toContain("msrpFixRoute");
   });

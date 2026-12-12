@@ -33,7 +33,10 @@ import {
   listActiveSuppressions,
   suppressionKey,
 } from "@/server/sentinel/suppressions";
-import { detectDuplicateWapfPillowGroup } from "@/server/sentinel/wapfPillow";
+import {
+  backfillIncludesStandardPillows,
+  detectStandardPillowsIssues,
+} from "@/server/sentinel/standardPillows";
 import {
   loadSentinelWooCredentialsFromHub,
   sentinelPublicGetHtml,
@@ -585,33 +588,34 @@ export async function runTier1Scan(input: {
         });
       }
 
-      // Ghost WAPF Pillow* group vs Hub Throw Pillow add-ons
-      const addonsJson = metaValue(product, "_ccpatio_addons_json");
+      // PR #47 — Standard Pillows confirmation (calm, 0 Woo writes).
+      // Retires duplicate_wapf_pillow_group as a hard block.
       const wapfGroup =
         metaValue(product, "_wapf_fieldgroup") ??
         metaValue(product, "wapf_fieldgroup") ??
         metaValue(product, "_wapf_fieldgroups");
-      const wapfHit = detectDuplicateWapfPillowGroup({
-        addonsJson,
+      const includesStd = backfillIncludesStandardPillows(wapfGroup);
+      for (const pillowIssue of detectStandardPillowsIssues({
+        includesStandardPillows: includesStd,
+        confirmationStatus: "needs_confirmation",
         wapfFieldgroup: wapfGroup,
-      });
-      if (wapfHit.hit) {
+      })) {
         drafts.push({
           wooProductId: product.id,
           familySku,
-          checkCode: "duplicate_wapf_pillow_group",
-          severity: "block",
-          title: `Ghost WAPF Pillow* group · ${product.name ?? familySku ?? product.id}`,
-          detail: { reason: wapfHit.reason },
+          checkCode: pillowIssue.checkCode,
+          severity: pillowIssue.severity,
+          title: `${pillowIssue.title} · ${product.name ?? familySku ?? product.id}`,
+          detail: pillowIssue.detail,
           artifactFingerprint: fingerprint([
             product.id,
-            "duplicate_wapf_pillow_group",
-            "pillow",
+            pillowIssue.checkCode,
+            "standard_pillows",
           ]),
           fixRoute: {
             surface: "swatches",
             wooProductId: product.id,
-            action: "remove_legacy_wapf_pillow_group",
+            action: "confirm_standard_pillows",
           },
         });
       }

@@ -105,14 +105,83 @@ export function detectDuplicateWapfPillowGroup(input: {
   addonsJson: unknown;
   wapfFieldgroup: unknown;
 }): { hit: boolean; reason: string } {
+  // PR #47: retired as a hard error — prefer standard_pillows_needs_confirmation.
+  // Kept for backward-compatible fingerprint reads only (never emit as open block).
   const hubPillows = hasHubThrowPillowAddons(input.addonsJson);
   const legacy = hasLegacyWapfPillowGroup(input.wapfFieldgroup);
   if (hubPillows && legacy) {
     return {
       hit: true,
       reason:
-        'Hub Throw Pillow add-ons present in _ccpatio_addons_json AND legacy WAPF "Pillow*" field group still attached — buyers are forced to answer a disconnected Pillow radio even with zero throw pillows.',
+        'Hub Additional Throw Pillow add-ons present in _ccpatio_addons_json AND legacy WAPF "Pillow*" field group still attached — confirm Includes Standard Pillows (0 Woo writes).',
     };
   }
   return { hit: false, reason: "" };
+}
+
+export type WapfPillowFieldMeta = {
+  hit: boolean;
+  optionCount: number;
+  colorSwatchSquareCount: number;
+  optionLabels: string[];
+};
+
+/**
+ * PR #47 — Inspect live WAPF Pillow* options for missing color swatch squares.
+ * Text-only radios (Sunbrella vs Ultraleather) → colorSwatchSquareCount = 0.
+ */
+export function collectWapfPillowFieldMeta(
+  wapfFieldgroup: unknown,
+): WapfPillowFieldMeta {
+  const nodes = collectWapfNodes(wapfFieldgroup);
+  let pillowNode: WapfNode | null = null;
+  for (const node of nodes) {
+    const label = labelOf(node);
+    if (!label) continue;
+    if (
+      (/^pillows?\b/i.test(label) && !/fabric/i.test(label) && !/throw/i.test(label)) ||
+      /^pillows?\s*\*/i.test(label)
+    ) {
+      pillowNode = node;
+      break;
+    }
+  }
+  if (!pillowNode) {
+    return { hit: false, optionCount: 0, colorSwatchSquareCount: 0, optionLabels: [] };
+  }
+
+  const optionsRaw =
+    pillowNode.options ??
+    pillowNode.choices ??
+    pillowNode.values ??
+    pillowNode.choices_list ??
+    [];
+  const options = Array.isArray(optionsRaw) ? optionsRaw : [];
+  const optionLabels: string[] = [];
+  let colorSwatchSquareCount = 0;
+  for (const opt of options) {
+    if (!opt || typeof opt !== "object") continue;
+    const o = opt as Record<string, unknown>;
+    const lab = String(o.label ?? o.name ?? o.title ?? o.value ?? "").trim();
+    if (lab) optionLabels.push(lab);
+    const swatch =
+      o.swatch ??
+      o.image ??
+      o.color_image ??
+      o.colorImage ??
+      o.swatch_image ??
+      o.swatchImage ??
+      o.pricing_swatch ??
+      null;
+    const hex = o.color ?? o.hex ?? o.colour ?? null;
+    if (swatch || (typeof hex === "string" && /^#?[0-9a-f]{3,8}$/i.test(hex))) {
+      colorSwatchSquareCount += 1;
+    }
+  }
+  return {
+    hit: true,
+    optionCount: options.length,
+    colorSwatchSquareCount,
+    optionLabels,
+  };
 }

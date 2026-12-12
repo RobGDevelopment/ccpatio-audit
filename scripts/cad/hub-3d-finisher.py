@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Hub 3D Finisher v2.1 (PR #45) — Blender 5.1 bpy background script.
+Hub 3D Finisher v2.1.1 (PR #47) — Blender 5.1 bpy background script.
 
 Outputs ONLY candidate artifacts (caller uploads to cad-models/v2-candidates/).
 Never writes live finished/ paths.
@@ -8,11 +8,12 @@ Never writes live finished/ paths.
 Pipeline:
   1) Import + strip cameras/lights/grounds
   2) 3-tier material classifier (Fixed_Accent_Dark cavity isolation)
+     + azimuthal grab-handle pocket guard (never paints 360° flutes)
   3) SketchUp pathology cleanup + sharp_edge marking + selective bevel + WN
   4) Cushion crown loft + welt (before UV0)
   5) Optional Addon_Pillows_* generation for seating SKUs
   6) Canonical OBB UV0 (1 UV = 1 in) + UV1 smart pack
-  7) Scale/floor + 3-pass RGB AO bake (OptiX/OIDN) + hero poster
+  7) Scale/floor + 3-pass RGB AO bake (OptiX/OIDN) + hero poster (clip_end=2500)
   8) Export raw GLB (TS orchestrator runs gltfpack -vt 16 + toktx)
 """
 from __future__ import annotations
@@ -238,39 +239,276 @@ def _radial_concavity_ratio(obj: bpy.types.Object, mat_index: int) -> float:
     return r_mat / r_hull
 
 
+def _world_bounds_y(obj: bpy.types.Object) -> Tuple[float, float]:
+    mesh = obj.data
+    mw = obj.matrix_world
+    ys = [(mw @ v.co).y for v in mesh.vertices]
+    if not ys:
+        return 0.0, 1.0
+    return min(ys), max(ys)
+
+
+def _face_adjacency(mesh: bpy.types.Mesh) -> Dict[int, List[int]]:
+    """Build face-adjacency via shared edges (connected components)."""
+    edge_faces: Dict[Tuple[int, int], List[int]] = {}
+    for poly in mesh.polygons:
+        verts = list(poly.vertices)
+        n = len(verts)
+        for i in range(n):
+            a, b = verts[i], verts[(i + 1) % n]
+            key = (a, b) if a < b else (b, a)
+            edge_faces.setdefault(key, []).append(poly.index)
+    adj: Dict[int, List[int]] = {p.index: [] for p in mesh.polygons}
+    for faces in edge_faces.values():
+        if len(faces) < 2:
+            continue
+        for i, fa in enumerate(faces):
+            for fb in faces[i + 1 :]:
+                adj[fa].append(fb)
+                adj[fb].append(fa)
+    return adj
+
+
+def _connected_components(face_ids: List[int], adj: Dict[int, List[int]]) -> List[List[int]]:
+    wanted = set(face_ids)
+    seen: set[int] = set()
+    comps: List[List[int]] = []
+    for start in face_ids:
+        if start in seen:
+            continue
+        stack = [start]
+        comp: List[int] = []
+        seen.add(start)
+        while stack:
+            cur = stack.pop()
+            comp.append(cur)
+            for nb in adj.get(cur, []):
+                if nb in wanted and nb not in seen:
+                    seen.add(nb)
+                    stack.append(nb)
+        comps.append(comp)
+    return comps
+
+
+def _azimuthal_span_deg(
+    centers_xz: List[Tuple[float, float]], cx: float, cz: float
+) -> float:
+    """
+    Angular span Δθ of points around vertical axis through (cx, cz).
+    Returns degrees in [0, 360]. Empty → 0.
+    """
+    if not centers_xz:
+        return 0.0
+    angles = sorted(
+        math.degrees(math.atan2(z - cz, x - cx)) % 360.0 for x, z in centers_xz
+    )
+    if len(angles) == 1:
+        return 0.0
+    # Largest gap → complementary span of the cluster
+    max_gap = 0.0
+    for i in range(len(angles) - 1):
+        max_gap = max(max_gap, angles[i + 1] - angles[i])
+    max_gap = max(max_gap, (angles[0] + 360.0) - angles[-1])
+    span = 360.0 - max_gap
+    return max(0.0, min(360.0, span))
+
+
 def _detect_recessed_cavity_faces(obj: bpy.types.Object, body_index: int) -> List[int]:
     """
-    Geometric recessed-cavity detector for single-slot Body inputs (#28335).
-    Marks faces with r/R_hull < 0.86 and deep normal enclosure (Blender Z-up).
+    Geometric recessed grab-handle pocket detector (Finisher v2.1.1 / PR #47).
+
+    NEVER paints 360° decorative base flutes or hollow underside cavities:
+      - Exclude downward-facing underside/base faces (n_y < -0.55 or y < 0.15 H)
+      - Group concave candidates into connected components
+      - Keep only azimuthally localized pockets:
+          Δθ < 95°, 0.30H ≤ y_centroid ≤ 0.98H, deep enclosure,
+          0.25% ≤ f_cluster ≤ 7.0%, total Fixed_Accent_Dark ≤ 10.0%
     """
     mesh = obj.data
     mw = obj.matrix_world
-    all_xy = []
-    for v in mesh.vertices:
-        co = mw @ v.co
-        all_xy.append((co.x, co.y))
-    if not all_xy:
+    # World-space axis: after floor stage meshes are Y-up; during classify they
+    # may still be Z-up. Prefer the taller vertical axis from OBB.
+    all_co = [mw @ v.co for v in mesh.vertices]
+    if not all_co:
         return []
-    cx = sum(p[0] for p in all_xy) / len(all_xy)
-    cy = sum(p[1] for p in all_xy) / len(all_xy)
-    r_hull = max(math.hypot(p[0] - cx, p[1] - cy) for p in all_xy) or 1.0
-    cavity = []
+    xs = [c.x for c in all_co]
+    ys = [c.y for c in all_co]
+    zs = [c.z for c in all_co]
+    size_x = max(xs) - min(xs)
+    size_y = max(ys) - min(ys)
+    size_z = max(zs) - min(zs)
+    # Prefer floor-grounded glTF Y-up (minY≈0). Only treat Z as vertical for
+    # raw SketchUp/Collada when Y is clearly not the up axis.
+    y_min, z_min = min(ys), min(zs)
+    if abs(y_min) <= 0.5 and size_y >= 1.0:
+        y_up = True
+    elif abs(z_min) <= 0.5 and size_z > size_y:
+        y_up = False
+    else:
+        y_up = size_y >= size_z
+    if y_up:
+        vert_vals = ys
+        horiz_a = xs
+        horiz_b = zs
+        def _vert(c: Vector) -> float:
+            return c.y
+        def _ha(c: Vector) -> float:
+            return c.x
+        def _hb(c: Vector) -> float:
+            return c.z
+        def _n_down(n: Vector) -> float:
+            return n.y
+    else:
+        vert_vals = zs
+        horiz_a = xs
+        horiz_b = ys
+        def _vert(c: Vector) -> float:
+            return c.z
+        def _ha(c: Vector) -> float:
+            return c.x
+        def _hb(c: Vector) -> float:
+            return c.y
+        def _n_down(n: Vector) -> float:
+            return n.z
+
+    v_min, v_max = min(vert_vals), max(vert_vals)
+    H = max(v_max - v_min, 1e-6)
+    cx = sum(horiz_a) / len(horiz_a)
+    cz = sum(horiz_b) / len(horiz_b)
+    r_hull = max(math.hypot(a - cx, b - cz) for a, b in zip(horiz_a, horiz_b)) or 1.0
+
+    total_area = sum(max(p.area, 0.0) for p in mesh.polygons) or 1.0
+    candidates: List[int] = []
     for poly in mesh.polygons:
         if body_index >= 0 and poly.material_index != body_index:
             continue
         center = mw @ poly.center
-        r = math.hypot(center.x - cx, center.y - cy)
-        if r / r_hull >= 0.86:
-            continue
+        y_rel = (_vert(center) - v_min) / H
         n = (mw.to_3x3() @ poly.normal).normalized()
-        radial = Vector((center.x - cx, center.y - cy, 0.0))
+        # Exclude underside / base flutes
+        if _n_down(n) < -0.55 or y_rel < 0.15:
+            continue
+        r = math.hypot(_ha(center) - cx, _hb(center) - cz)
+        if r / r_hull >= 0.90:
+            continue
+        radial = Vector((_ha(center) - cx, 0.0, _hb(center) - cz)) if y_up else Vector(
+            (_ha(center) - cx, _hb(center) - cz, 0.0)
+        )
         if radial.length < 1e-6:
-            cavity.append(poly.index)
+            candidates.append(poly.index)
             continue
         radial.normalize()
-        if n.dot(radial) < -0.15:
-            cavity.append(poly.index)
-    return cavity
+        # Inward-facing (toward axis) = recessed pocket wall
+        n_h = Vector((_ha(n), 0.0, _hb(n))) if y_up else Vector((_ha(n), _hb(n), 0.0))
+        if n_h.length < 1e-6:
+            continue
+        n_h.normalize()
+        # radial points outward from axis; inward face has n · radial < 0
+        out_dir = Vector((_ha(center) - cx, 0.0, _hb(center) - cz)) if y_up else Vector(
+            (_ha(center) - cx, _hb(center) - cz, 0.0)
+        )
+        out_dir.normalize()
+        if n_h.dot(out_dir) < -0.15:
+            candidates.append(poly.index)
+
+    if not candidates:
+        return []
+
+    adj = _face_adjacency(mesh)
+    comps = _connected_components(candidates, adj)
+    accepted: List[int] = []
+    accepted_area = 0.0
+    MAX_TOTAL_PCT = 10.0
+
+    def _try_accept(face_ids: List[int], label: str) -> bool:
+        nonlocal accepted_area
+        if not face_ids:
+            return False
+        centers = []
+        area = 0.0
+        y_sum = 0.0
+        for fi in face_ids:
+            poly = mesh.polygons[fi]
+            c = mw @ poly.center
+            centers.append((_ha(c), _hb(c)))
+            area += max(poly.area, 0.0)
+            y_sum += _vert(c)
+        f_cluster = 100.0 * area / total_area
+        y_cent = (y_sum / len(face_ids) - v_min) / H
+        d_theta = _azimuthal_span_deg(centers, cx, cz)
+        del label  # kept for call-site clarity
+        if f_cluster < 0.25 or f_cluster > 7.0:
+            return False
+        if y_cent < 0.30 or y_cent > 0.98:
+            return False
+        if d_theta >= 95.0:
+            return False
+        if accepted_area + area > (MAX_TOTAL_PCT / 100.0) * total_area:
+            return False
+        accepted.extend(face_ids)
+        accepted_area += area
+        return True
+
+    # Pass 1 — accept already-localized connected components
+    leftover: List[int] = []
+    for comp in comps:
+        centers = [
+            (_ha(mw @ mesh.polygons[fi].center), _hb(mw @ mesh.polygons[fi].center))
+            for fi in comp
+        ]
+        d_theta = _azimuthal_span_deg(centers, cx, cz)
+        if d_theta < 95.0:
+            _try_accept(comp, "local")
+        else:
+            leftover.extend(comp)
+
+    # Pass 2 — angular NMS on leftover welded rings (Ripple rim class).
+    # Rank by radial depth, grow ≤40° clusters, suppress ±55° around seeds.
+    if leftover and accepted_area / total_area * 100.0 < MAX_TOTAL_PCT:
+        scored: List[Tuple[float, float, int, float]] = []
+        for fi in leftover:
+            poly = mesh.polygons[fi]
+            c = mw @ poly.center
+            ha, hb = _ha(c), _hb(c)
+            r = math.hypot(ha - cx, hb - cz)
+            depth = 1.0 - min(1.0, r / r_hull)
+            ang = math.degrees(math.atan2(hb - cz, ha - cx)) % 360.0
+            scored.append((depth, ang, fi, max(poly.area, 0.0)))
+        scored.sort(reverse=True)  # deepest first
+        suppressed: List[float] = []
+
+        def _suppressed(ang: float) -> bool:
+            for s in suppressed:
+                d = abs(ang - s) % 360.0
+                d = min(d, 360.0 - d)
+                if d < 55.0:
+                    return True
+            return False
+
+        for depth, seed_ang, seed_fi, _seed_area in scored:
+            if depth < 0.08:
+                break
+            if _suppressed(seed_ang):
+                continue
+            # Grow faces within ±20° of seed (40° span)
+            cluster = [
+                fi
+                for _d, ang, fi, _a in scored
+                if min(abs(ang - seed_ang) % 360.0, 360.0 - (abs(ang - seed_ang) % 360.0))
+                <= 20.0
+            ]
+            if _try_accept(cluster, f"nms@{seed_ang:.0f}"):
+                suppressed.append(seed_ang)
+            if accepted_area / total_area * 100.0 >= MAX_TOTAL_PCT:
+                break
+            if len(suppressed) >= 4:
+                break
+
+    print(
+        f"CAVITY_RESULT faces={len(accepted)} pct={100.0*accepted_area/total_area:.2f}",
+        flush=True,
+    )
+    return accepted
 
 
 def _classify_materials(
@@ -456,6 +694,45 @@ def _classify_materials(
                     "tier": "cavity_detector",
                     "faces": len(cavity_faces),
                 }
+            )
+
+    # PR #47 fail-closed: never allow Fixed_Accent_Dark > 10% of mesh
+    # (360° flute false-positives). Roll back cavity paint if over.
+    if fixed_pct > 10.0:
+        body_slot = next(
+            (i for i, m in enumerate(mesh.materials) if m and m.name == "Body"),
+            -1,
+        )
+        fixed_slot = next(
+            (i for i, m in enumerate(mesh.materials) if m and m.name == FIXED_ACCENT),
+            -1,
+        )
+        if body_slot >= 0 and fixed_slot >= 0:
+            for poly in mesh.polygons:
+                if poly.material_index == fixed_slot:
+                    poly.material_index = body_slot
+            # Re-apply only azimuthally valid pocket faces
+            cavity_faces = _detect_recessed_cavity_faces(obj, body_slot)
+            for fi in cavity_faces:
+                mesh.polygons[fi].material_index = fixed_slot
+            fixed_area = sum(
+                mesh.polygons[fi].area
+                for fi in range(len(mesh.polygons))
+                if mesh.polygons[fi].material_index == fixed_slot
+            )
+            fixed_pct = 100.0 * fixed_area / total if total else 0.0
+            renames.append(
+                {
+                    "from": FIXED_ACCENT,
+                    "to": "Body",
+                    "tier": "flute_guard_rollback",
+                    "fixed_accent_area_pct": fixed_pct,
+                }
+            )
+        if fixed_pct > 10.0:
+            raise UnclassifiedMaterialSlotError(
+                f"Fixed_Accent_Dark over-classification: {fixed_pct:.2f}% > 10.0% "
+                "(likely 360° flute / underside false-positive)"
             )
 
     return {
@@ -1107,6 +1384,11 @@ def _bake_rgb_ao(obj: bpy.types.Object, out_dir: str, sku: str, res: int) -> dic
 
 
 def _render_poster(obj: bpy.types.Object, out_dir: str, sku: str, res: str) -> dict:
+    """
+    PR #47: CC Patio meshes are physical inches (28–100+). Default Blender
+    camera clip_end=100 clips the entire piece when framing from 110–180 units.
+    Force clip_end=2500 and frame by bounding-sphere + 35° FOV.
+    """
     gpu = _configure_cycles_gpu()
     try:
         w_s, h_s = res.lower().split("x")
@@ -1121,27 +1403,180 @@ def _render_poster(obj: bpy.types.Object, out_dir: str, sku: str, res: str) -> d
         scene.render.image_settings.quality = 82
     except Exception:
         pass
-    # Camera
-    bpy.ops.object.camera_add(location=(60, 40, 70))
+
+    # Ensure primary slots are visible with default catalog colors
+    PRIMARY = {"Frame", "Cushion", "Top", "Body", "Ironwood", FIXED_ACCENT}
+    DEFAULT_COLORS = {
+        "Frame": (0.12, 0.12, 0.12, 1.0),
+        "Body": (0.75, 0.78, 0.80, 1.0),
+        "Cushion": (0.55, 0.52, 0.48, 1.0),
+        "Top": (0.85, 0.84, 0.82, 1.0),
+        "Ironwood": (0.35, 0.22, 0.12, 1.0),
+        FIXED_ACCENT: (0x18 / 255.0, 0x18 / 255.0, 0x1A / 255.0, 1.0),
+    }
+    obj.hide_render = False
+    for m in obj.data.materials or []:
+        if not m:
+            continue
+        if m.name in PRIMARY or m.name.split(".")[0] in PRIMARY:
+            m.use_nodes = True
+            bsdf = next((n for n in m.node_tree.nodes if n.type == "BSDF_PRINCIPLED"), None)
+            if bsdf and m.name in DEFAULT_COLORS:
+                # Only apply if still near-white / unset
+                cur = bsdf.inputs["Base Color"].default_value
+                if cur[0] > 0.95 and cur[1] > 0.95 and cur[2] > 0.95:
+                    bsdf.inputs["Base Color"].default_value = DEFAULT_COLORS[m.name]
+
+    # World-space OBB centroid + bounding sphere
+    mw = obj.matrix_world
+    corners = [mw @ Vector(corner) for corner in obj.bound_box]
+    cx = sum(c.x for c in corners) / 8.0
+    cy = sum(c.y for c in corners) / 8.0
+    cz = sum(c.z for c in corners) / 8.0
+    centroid = Vector((cx, cy, cz))
+    radius = max((c - centroid).length for c in corners) or 10.0
+
+    fov_deg = 35.0
+    fov = math.radians(fov_deg)
+    distance = 1.45 * radius / max(math.sin(fov / 2.0), 1e-6)
+    azimuth = math.radians(38.0)
+    elevation = math.radians(23.0)
+    cam_loc = Vector(
+        (
+            centroid.x + distance * math.cos(elevation) * math.sin(azimuth),
+            centroid.y + distance * math.sin(elevation),
+            centroid.z + distance * math.cos(elevation) * math.cos(azimuth),
+        )
+    )
+
+    # Ensure object visible for render
+    obj.hide_set(False)
+    obj.hide_render = False
+    obj.hide_viewport = False
+    bpy.ops.object.select_all(action="DESELECT")
+    obj.select_set(True)
+    bpy.context.view_layer.objects.active = obj
+
+    bpy.ops.object.camera_add(location=cam_loc)
     cam = bpy.context.active_object
     cam.name = "HubPosterCam"
+    cam.data.clip_start = 0.5
+    cam.data.clip_end = 2500.0
+    cam.data.lens_unit = "FOV"
+    try:
+        cam.data.angle = fov
+    except Exception:
+        cam.data.lens = 35.0
+    # Aim at centroid (Track-To is more reliable than manual quat)
+    direction = centroid - cam_loc
+    if direction.length > 1e-6:
+        cam.rotation_euler = direction.to_track_quat("-Z", "Y").to_euler()
+    track = cam.constraints.new(type="TRACK_TO")
+    track.target = obj
+    track.track_axis = "TRACK_NEGATIVE_Z"
+    track.up_axis = "UP_Y"
     scene.camera = cam
-    # Point at origin
-    cam.rotation_euler = (math.radians(65), 0.0, math.radians(35))
-    # Light
-    bpy.ops.object.light_add(type="AREA", location=(40, 80, 40))
+
+    # World + lights (blank posters were often unlit / white-on-white)
+    world = bpy.data.worlds.new("HubPosterWorld")
+    scene.world = world
+    world.use_nodes = True
+    bg = world.node_tree.nodes.get("Background")
+    if bg:
+        bg.inputs[0].default_value = (0.82, 0.84, 0.86, 1.0)
+        bg.inputs[1].default_value = 1.0
+
+    bpy.ops.object.light_add(
+        type="AREA",
+        location=(
+            centroid.x + distance * 0.55,
+            centroid.y + distance * 0.95,
+            centroid.z + distance * 0.35,
+        ),
+    )
     light = bpy.context.active_object
-    light.data.energy = 800
+    light.data.energy = max(1200.0, radius * 80.0)
+    try:
+        light.data.size = max(30.0, radius * 1.2)
+    except Exception:
+        pass
+    bpy.ops.object.light_add(
+        type="AREA",
+        location=(
+            centroid.x - distance * 0.4,
+            centroid.y + distance * 0.5,
+            centroid.z - distance * 0.2,
+        ),
+    )
+    fill = bpy.context.active_object
+    fill.data.energy = max(400.0, radius * 25.0)
+
+    # Prefer PNG then convert mindset — WebP blank risk on some Blender builds
+    path_png = os.path.join(out_dir, f"{sku}.poster.png")
     path = os.path.join(out_dir, f"{sku}.poster.webp")
-    scene.render.filepath = path
+    hero_path = os.path.join(out_dir, "hero_poster.webp")
+    scene.render.filepath = path_png
+    scene.render.image_settings.file_format = "PNG"
+    scene.cycles.samples = max(int(getattr(scene.cycles, "samples", 32) or 32), 64)
+    try:
+        scene.render.film_transparent = False
+    except Exception:
+        pass
+
+    print(
+        f"POSTER_CAM loc={tuple(cam_loc)} centroid={tuple(centroid)} "
+        f"r={radius:.2f} dist={distance:.2f} clip_end={cam.data.clip_end}",
+        flush=True,
+    )
     try:
         bpy.ops.render.render(write_still=True)
-        ok = os.path.exists(path)
+        # Re-save as WebP when possible
+        if os.path.exists(path_png):
+            try:
+                img = bpy.data.images.load(path_png)
+                img.filepath_raw = path
+                img.file_format = "WEBP"
+                img.save()
+            except Exception:
+                # Fallback: copy PNG bytes as poster artifact
+                import shutil
+
+                shutil.copy2(path_png, path)
+        ok = os.path.exists(path) and os.path.getsize(path) >= 15000
+        if not ok and os.path.exists(path_png) and os.path.getsize(path_png) >= 15000:
+            import shutil
+
+            shutil.copy2(path_png, path)
+            ok = True
+        if ok:
+            try:
+                import shutil
+
+                shutil.copy2(path, hero_path)
+            except Exception:
+                pass
+        elif os.path.exists(path):
+            print(
+                "POSTER_WARN tiny_or_blank",
+                os.path.getsize(path),
+                file=sys.stderr,
+            )
+            ok = False
     except Exception as e:  # noqa: BLE001
         print("POSTER_WARN", e, file=sys.stderr)
         ok = False
         path = ""
-    return {"ok": ok, "poster": path if ok else None, "gpu": gpu, "res": [w, h]}
+    return {
+        "ok": ok,
+        "poster": path if ok else None,
+        "hero_poster": hero_path if ok and os.path.exists(hero_path) else None,
+        "bytes": os.path.getsize(path) if path and os.path.exists(path) else 0,
+        "clip_end": 2500.0,
+        "fov_deg": fov_deg,
+        "distance": distance,
+        "gpu": gpu,
+        "res": [w, h],
+    }
 
 
 def _export_glb(obj: bpy.types.Object, out_dir: str, sku: str) -> dict:
@@ -1264,7 +1699,7 @@ def main() -> None:
         errors = _qa_check(s4, target, expected, s_uv)  # type: ignore[arg-type]
         payload = {
             "ok": len(errors) == 0,
-            "finisher_version": "2.1",
+            "finisher_version": "2.1.1",
             "sku": args.sku,
             "input": args.input,
             "stripped_objects": stripped,

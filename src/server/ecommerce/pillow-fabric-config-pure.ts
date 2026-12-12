@@ -52,8 +52,12 @@ export type PillowFabricConfigSentinel = {
   pillow_fabric_config: PillowFabricConfig;
 };
 
+/** PR #47 — clearer label for future Hub→Woo syncs (PR #48 v1.8.12 picks up). */
+export const ADDITIONAL_THROW_PILLOWS_LABEL = "Additional Throw Pillows";
+export const ADDITIONAL_PILLOW_FABRIC_LABEL = "Additional Pillow Fabric";
+
 export const HUB_MANAGED_PILLOW_FABRIC_STATUS =
-  "Hub Managed · Conditional Pillow Fabric Swatches";
+  "Hub Managed · Conditional Additional Pillow Fabric Swatches";
 
 const ROSTER_FABRIC_SKUS = new Set(
   ecommerceFinishesByCategory("fabric").map((f) => f.sku),
