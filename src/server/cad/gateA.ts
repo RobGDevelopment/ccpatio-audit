@@ -21,6 +21,11 @@ export type GateAMaterialReport = {
   names: string[];
   fixedAccentDarkAreaPct?: number | null;
   requireFixedAccentDark?: boolean;
+  /**
+   * Live swatch / WAPF configurable slots that MUST exist on the compiled GLB.
+   * Gate A fails closed if any are missing (e.g. Frame+Cushion seating).
+   */
+  requiredSlots?: string[] | null;
 };
 
 export type GateADihedralReport = {
@@ -107,6 +112,15 @@ export function evaluateGateA(input: GateAInput): GateAReport {
     ) {
       errors.push("missing_usemtl:Fixed_Accent_Dark");
     }
+    const required = (input.materials.requiredSlots ?? []).filter(Boolean);
+    checks.requiredSlots = required;
+    for (const slot of required) {
+      if (!names.has(slot)) {
+        errors.push(
+          `missing_required_slot:${slot} have=${[...names].sort().join(",")} (live swatch target coverage fail-closed)`,
+        );
+      }
+    }
     const areaPct = input.materials.fixedAccentDarkAreaPct;
     const maxPct =
       FINISHER_V21_CONTRACT.gateA.fixedAccentDarkAreaMaxPct ?? 12.0;
@@ -121,12 +135,23 @@ export function evaluateGateA(input: GateAInput): GateAReport {
     checks.heroPoster = input.heroPoster;
     const minBytes =
       FINISHER_V21_CONTRACT.gateA.heroPosterMinBytes ?? 15_000;
+    const maxBytes =
+      FINISHER_V21_CONTRACT.gateA.heroPosterMaxBytes ?? 120_000;
     if (
       typeof input.heroPoster.bytes === "number" &&
       input.heroPoster.bytes < minBytes
     ) {
       errors.push(
         `hero_poster_too_small: ${input.heroPoster.bytes} B < ${minBytes} B`,
+      );
+    }
+    if (
+      typeof input.heroPoster.bytes === "number" &&
+      input.heroPoster.bytes > maxBytes
+    ) {
+      errors.push(
+        `hero_poster_too_large: ${input.heroPoster.bytes} B > ${maxBytes} B ` +
+          "(lossy WebP quality=80 required; lossless/RGBA bombs fail Gate A)",
       );
     }
     if (input.heroPoster.uniformLuminance === true) {

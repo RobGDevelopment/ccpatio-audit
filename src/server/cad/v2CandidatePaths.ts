@@ -153,7 +153,12 @@ export const FINISHER_V21_CONTRACT = {
     fixedAccentDarkAreaMaxPct: 12.0,
     /** True grab-handle pocket hard ceiling used by Finisher classifier. */
     fixedAccentDarkAreaHardMaxPct: 10.0,
+    /** PR #48 — two-sided poster gate: blank clip (<15 KB) AND mobile LCP bomb (>120 KB). */
     heroPosterMinBytes: 15_000,
+    heroPosterMaxBytes: 120_000,
+    /** Lossy WebP encode target (quality 80 → typically 35–95 KB). */
+    heroPosterWebpQuality: 80,
+    heroPosterMaxEdge: 1600,
   },
   cavityIsolation: {
     /** ≥ 95° ⇒ repeating flute / waist band (stay Body). */

@@ -17,6 +17,7 @@ import {
   readFile,
   readdir,
   rm,
+  stat,
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -36,6 +37,92 @@ export const SUPABASE_CAD_MODELS_PUBLIC_PREFIX =
   "https://nnvxmrwazvxuojgvzxrz.supabase.co/storage/v1/object/public/cad-models/";
 
 export const WWW_CCPATIO_ORIGIN = "https://www.ccpatio.com";
+
+/**
+ * PR #48 — re-encode hero posters through lossy WebP (q=80) so Gate A
+ * `15_000 <= bytes <= 120_000` never sees a 1.8 MB lossless bomb.
+ * Safe to call on already-lossy posters (idempotent size shrink).
+ */
+export async function encodeLossyHeroPosterWebp(
+  inputPath: string,
+  outputPath: string = inputPath,
+): Promise<{ bytes: number; path: string; quality: number }> {
+  const quality: number =
+    FINISHER_V21_CONTRACT.gateA.heroPosterWebpQuality ?? 80;
+  const maxEdge: number = FINISHER_V21_CONTRACT.gateA.heroPosterMaxEdge ?? 1600;
+  const maxBytes: number =
+    FINISHER_V21_CONTRACT.gateA.heroPosterMaxBytes ?? 120_000;
+  const minBytes: number =
+    FINISHER_V21_CONTRACT.gateA.heroPosterMinBytes ?? 15_000;
+
+  const sharpMod = await import("sharp");
+  const sharp = sharpMod.default;
+  const meta = await sharp(inputPath).metadata();
+  const srcBytes = (await stat(inputPath)).size;
+
+  async function encodeAt(
+    edge: number,
+    q: number,
+    nearLossless = false,
+  ): Promise<Buffer> {
+    return sharp(inputPath)
+      .rotate()
+      .resize({
+        width: edge,
+        height: edge,
+        fit: "inside",
+        withoutEnlargement: true,
+      })
+      .webp({
+        quality: q,
+        effort: 6,
+        nearLossless,
+        smartSubsample: true,
+      })
+      .toBuffer();
+  }
+
+  let q: number = quality;
+  let edge: number = maxEdge;
+  let buf = await encodeAt(edge, q);
+
+  // Over mobile LCP cap → shrink edge + quality.
+  if (buf.length > maxBytes) {
+    edge = 1200;
+    q = Math.max(60, q - 12);
+    buf = await encodeAt(edge, q);
+  }
+  if (buf.length > maxBytes) {
+    edge = 1200;
+    q = Math.max(55, q - 10);
+    buf = await encodeAt(edge, q);
+  }
+
+  // Under blank-clip floor → raise quality (simple resin tables compress hard at q80).
+  // Target band is still lossy WebP inside [15 KB, 120 KB] — never ship PNG-as-webp bombs.
+  if (buf.length < minBytes) {
+    q = 90;
+    edge = maxEdge;
+    buf = await encodeAt(edge, q);
+  }
+  if (buf.length < minBytes) {
+    q = 95;
+    buf = await encodeAt(edge, q);
+  }
+  if (buf.length < minBytes) {
+    q = 95;
+    buf = await encodeAt(edge, q, true);
+  }
+
+  await writeFile(outputPath, buf);
+  if (buf.length < minBytes || buf.length > maxBytes) {
+    throw new Error(
+      `lossy_hero_poster_size_gate: ${buf.length} B not in [${minBytes}, ${maxBytes}] ` +
+        `(q=${q} edge=${edge} src=${srcBytes}B ${meta.width ?? "?"}x${meta.height ?? "?"})`,
+    );
+  }
+  return { bytes: buf.length, path: outputPath, quality: q };
+}
 
 export type Hub3dShadingMode = "rigid" | "smooth";
 
@@ -71,6 +158,13 @@ export type Hub3dFinisherInput = {
   archetype?: string;
   enablePillows?: boolean;
   requireFixedAccentDark?: boolean;
+  /**
+   * Gate A required configurable slots (e.g. Frame+Cushion from live WAPF /
+   * Tier-1 skuSlotOverrides.json). Fail-closed when compiled GLB omits any.
+   */
+  requiredSlots?: string[];
+  /** Optional path to skuSlotOverrides.json (defaults to repo src/lib/3d/). */
+  skuSlotOverridesPath?: string;
   bakeAo?: boolean;
   bakePoster?: boolean;
   /** Skip gltfpack/toktx (unit tests). */
@@ -500,12 +594,23 @@ export async function runHub3dFinisher(
     const qaPath = join(outDir, `${input.sku}.qa.json`);
     const materialsArg = buildCanonicalMaterialsArg(input.materialMap);
     const mergeAllTo = (input.mergeAllTo || "").trim();
+    const requiredSlots = (input.requiredSlots ?? []).filter(Boolean);
+    // Expected usemtl = required configurable swatch slots only.
+    // Do NOT require every binding destination (e.g. incidental Pillows on a
+    // chair mesh) — that falsely fails Gate A when enablePillows is false.
     const expected =
       mergeAllTo ||
       [
-        ...Object.keys(input.materialMap),
-        ...(input.requireFixedAccentDark ? ["Fixed_Accent_Dark"] : []),
+        ...new Set([
+          ...(requiredSlots.length
+            ? requiredSlots
+            : Object.keys(input.materialMap)),
+          ...(input.requireFixedAccentDark ? ["Fixed_Accent_Dark"] : []),
+        ]),
       ].join(",");
+    const overridesPath =
+      input.skuSlotOverridesPath ??
+      join(repoRoot, "src", "lib", "3d", "skuSlotOverrides.json");
     const args = [
       "--background",
       "--python",
@@ -535,7 +640,12 @@ export async function runHub3dFinisher(
       qaPath,
       "--finisher-version",
       v21 ? "2.1" : "1.0",
+      "--sku-slot-overrides",
+      overridesPath,
     ];
+    if (requiredSlots.length) {
+      args.push("--required-slots", requiredSlots.join(","));
+    }
     if (mergeAllTo) {
       args.push("--merge-all-to", mergeAllTo);
     }
@@ -617,6 +727,30 @@ export async function runHub3dFinisher(
     if (!(await pathExists(aoPngPath))) aoPngPath = null;
     let posterPath: string | null = join(outDir, `${input.sku}.poster.webp`);
     if (!(await pathExists(posterPath))) posterPath = null;
+    const posterPngPath = join(outDir, `${input.sku}.poster.png`);
+    const heroPosterPath = join(outDir, "hero_poster.webp");
+    let posterBytes = 0;
+
+    // PR #48 — always re-encode through sharp lossy WebP before Gate A / upload.
+    // Blender's built-in WEBP is often missing/lossless; prefer sharp from PNG.
+    if (!posterPath && (await pathExists(posterPngPath))) {
+      posterPath = join(outDir, `${input.sku}.poster.webp`);
+      const encoded = await encodeLossyHeroPosterWebp(posterPngPath, posterPath);
+      posterBytes = encoded.bytes;
+      await copyFile(posterPath, heroPosterPath);
+    } else if (posterPath) {
+      const encoded = await encodeLossyHeroPosterWebp(posterPath, posterPath);
+      posterBytes = encoded.bytes;
+      await copyFile(posterPath, heroPosterPath);
+    } else if (await pathExists(heroPosterPath)) {
+      const encoded = await encodeLossyHeroPosterWebp(
+        heroPosterPath,
+        heroPosterPath,
+      );
+      posterBytes = encoded.bytes;
+      posterPath = join(outDir, `${input.sku}.poster.webp`);
+      await copyFile(heroPosterPath, posterPath);
+    }
 
     let sha8 = "";
     let aoKtx2Path: string | null = null;
@@ -642,6 +776,10 @@ export async function runHub3dFinisher(
       packedGlb = glbPath;
     }
 
+    if (!posterBytes && posterPath && (await pathExists(posterPath))) {
+      posterBytes = (await stat(posterPath)).size;
+    }
+
     const minY = qa.stage4?.bbox_min?.[1] ?? 0;
     const usemtl = qa.stage4?.usemtl ?? Object.keys(input.materialMap);
     const gateA = evaluateGateA({
@@ -656,6 +794,7 @@ export async function runHub3dFinisher(
       materials: {
         names: usemtl,
         requireFixedAccentDark: Boolean(input.requireFixedAccentDark),
+        requiredSlots: requiredSlots.length ? requiredSlots : undefined,
         fixedAccentDarkAreaPct:
           typeof (qa as { stage_classify?: { fixed_accent_area_pct?: number } })
             .stage_classify?.fixed_accent_area_pct === "number"
@@ -663,6 +802,10 @@ export async function runHub3dFinisher(
                 .stage_classify!.fixed_accent_area_pct!
             : null,
       },
+      heroPoster:
+        posterBytes > 0
+          ? { bytes: posterBytes, uniformLuminance: false }
+          : undefined,
     });
 
     return {

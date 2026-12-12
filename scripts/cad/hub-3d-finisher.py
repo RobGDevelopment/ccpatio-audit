@@ -93,6 +93,16 @@ def _parse_args(argv: Sequence[str]) -> argparse.Namespace:
     p.add_argument("--poster-res", default="1600x1200")
     p.add_argument("--require-fixed-accent", action="store_true")
     p.add_argument("--finisher-version", default="2.1")
+    p.add_argument(
+        "--sku-slot-overrides",
+        default="",
+        help="Path to src/lib/3d/skuSlotOverrides.json (Tier-1 Material_XX bindings)",
+    )
+    p.add_argument(
+        "--required-slots",
+        default="",
+        help="Comma-separated Gate A required configurable slots (Frame,Cushion,...)",
+    )
     return p.parse_args(argv)
 
 
@@ -193,6 +203,141 @@ def _parse_material_map(raw: str) -> Dict[str, str]:
         canonical, source = canonical.strip(), source.strip()
         if canonical and source:
             out[source] = canonical
+    return out
+
+
+# Object/node name → canonical slot (highest-authority hierarchy signal).
+# Applied BEFORE join so per-piece Material_XX never falls into Tier-2
+# Fixed_Accent_Dark just because each Frame_* fragment is <15% area.
+_NODE_SLOT_RULES: List[Tuple[re.Pattern[str], str]] = [
+    (re.compile(r"pillow", re.I), "Pillows"),
+    (re.compile(r"cushion|sunbrella|fabric", re.I), "Cushion"),
+    (re.compile(r"(^|_| )top(_|$| )|dekton|marble|stone|carrera|porcelain", re.I), "Top"),
+    (re.compile(r"ironwood", re.I), "Ironwood"),
+    (re.compile(r"(^|_)arms?(_|$)", re.I), "Arms"),
+    (re.compile(r"body|resin|tenjam|roto", re.I), "Body"),
+    (
+        re.compile(
+            r"frame|metal|alum|powder|leg|base|rail|clip|tube|slat|color_m",
+            re.I,
+        ),
+        "Frame",
+    ),
+]
+
+
+def _canonical_from_object_name(name: str) -> Optional[str]:
+    raw = name or ""
+    if HARDWARE_RE.search(raw) and not re.search(r"frame|cushion|top|body", raw, re.I):
+        return FIXED_ACCENT
+    for pat, slot in _NODE_SLOT_RULES:
+        if pat.search(raw):
+            return slot
+    return None
+
+
+def _promote_materials_from_object_names() -> List[dict]:
+    """Tier-1 hierarchy: rename each mesh material from its object/node name."""
+    renames: List[dict] = []
+    already = {
+        "Frame",
+        "Cushion",
+        "Top",
+        "Pillows",
+        "Body",
+        "Ironwood",
+        "Arms",
+        FIXED_ACCENT,
+    }
+    for obj in _mesh_objects():
+        slot = _canonical_from_object_name(obj.name or "")
+        if not slot:
+            continue
+        mesh = obj.data
+        if not mesh or not getattr(mesh, "materials", None):
+            # Ensure at least one material slot exists so join preserves the name
+            mat = _ensure_material(slot)
+            mesh.materials.append(mat)
+            renames.append(
+                {
+                    "from": "(none)",
+                    "to": slot,
+                    "object": obj.name,
+                    "tier": "node_name",
+                }
+            )
+            continue
+        for i, mat in enumerate(list(mesh.materials)):
+            src_name = mat.name if mat else "(none)"
+            base = src_name.split(".")[0] if mat else ""
+            if base in already:
+                continue
+            new_mat = _ensure_material(slot)
+            try:
+                if mat and mat.use_nodes and new_mat.use_nodes:
+                    src_bsdf = next(
+                        (n for n in mat.node_tree.nodes if n.type == "BSDF_PRINCIPLED"),
+                        None,
+                    )
+                    dst_bsdf = next(
+                        (n for n in new_mat.node_tree.nodes if n.type == "BSDF_PRINCIPLED"),
+                        None,
+                    )
+                    if src_bsdf and dst_bsdf:
+                        dst_bsdf.inputs["Base Color"].default_value = src_bsdf.inputs[
+                            "Base Color"
+                        ].default_value
+            except Exception:
+                pass
+            mesh.materials[i] = new_mat
+            renames.append(
+                {
+                    "from": src_name,
+                    "to": slot,
+                    "object": obj.name,
+                    "tier": "node_name",
+                }
+            )
+    print(f"NODE_NAME_PROMOTE count={len(renames)}", flush=True)
+    return renames
+
+
+def _default_sku_slot_overrides_path() -> str:
+    # scripts/cad/hub-3d-finisher.py → repoRoot/src/lib/3d/skuSlotOverrides.json
+    here = os.path.abspath(os.path.dirname(__file__))
+    return os.path.abspath(
+        os.path.join(here, "..", "..", "src", "lib", "3d", "skuSlotOverrides.json")
+    )
+
+
+def _load_sku_slot_override_bindings(sku: str, path: str) -> Dict[str, str]:
+    """Tier-1 committed Material_XX → canonical map for this SKU."""
+    overrides_path = path or _default_sku_slot_overrides_path()
+    if not overrides_path or not os.path.exists(overrides_path):
+        return {}
+    try:
+        with open(overrides_path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+    except Exception as e:  # noqa: BLE001
+        print(f"SKU_SLOT_OVERRIDES_WARN load_failed: {e}", flush=True)
+        return {}
+    skus = data.get("skus") if isinstance(data, dict) else None
+    if not isinstance(skus, dict):
+        return {}
+    entry = skus.get(sku) or skus.get(sku.upper()) or skus.get(sku.lower())
+    if not isinstance(entry, dict):
+        return {}
+    bindings = entry.get("bindings") or {}
+    out: Dict[str, str] = {}
+    if isinstance(bindings, dict):
+        for src, canonical in bindings.items():
+            if isinstance(src, str) and isinstance(canonical, str) and src and canonical:
+                out[src] = canonical
+                out[src.split(".")[0]] = canonical
+    print(
+        f"SKU_SLOT_OVERRIDES sku={sku} bindings={len(out)} path={overrides_path}",
+        flush=True,
+    )
     return out
 
 
@@ -696,25 +841,33 @@ def _classify_materials(
                 }
             )
 
-    # PR #47 fail-closed: never allow Fixed_Accent_Dark > 10% of mesh
-    # (360° flute false-positives). Roll back cavity paint if over.
-    if fixed_pct > 10.0:
+    # PR #47/#48 fail-closed: never allow Fixed_Accent_Dark > Gate A max (12%).
+    # Roll back cavity / Tier-2 over-paint to Body (resin) or Frame (seating).
+    FIXED_ACCENT_HARD_MAX_PCT = 12.0
+    if fixed_pct > FIXED_ACCENT_HARD_MAX_PCT:
         body_slot = next(
             (i for i, m in enumerate(mesh.materials) if m and m.name == "Body"),
+            -1,
+        )
+        frame_slot = next(
+            (i for i, m in enumerate(mesh.materials) if m and m.name == "Frame"),
             -1,
         )
         fixed_slot = next(
             (i for i, m in enumerate(mesh.materials) if m and m.name == FIXED_ACCENT),
             -1,
         )
-        if body_slot >= 0 and fixed_slot >= 0:
+        rollback_to = body_slot if body_slot >= 0 else frame_slot
+        rollback_name = "Body" if body_slot >= 0 else "Frame"
+        if rollback_to >= 0 and fixed_slot >= 0:
             for poly in mesh.polygons:
                 if poly.material_index == fixed_slot:
-                    poly.material_index = body_slot
-            # Re-apply only azimuthally valid pocket faces
-            cavity_faces = _detect_recessed_cavity_faces(obj, body_slot)
-            for fi in cavity_faces:
-                mesh.polygons[fi].material_index = fixed_slot
+                    poly.material_index = rollback_to
+            # Re-apply only azimuthally valid pocket faces on resin Body
+            if body_slot >= 0:
+                cavity_faces = _detect_recessed_cavity_faces(obj, body_slot)
+                for fi in cavity_faces:
+                    mesh.polygons[fi].material_index = fixed_slot
             fixed_area = sum(
                 mesh.polygons[fi].area
                 for fi in range(len(mesh.polygons))
@@ -724,14 +877,15 @@ def _classify_materials(
             renames.append(
                 {
                     "from": FIXED_ACCENT,
-                    "to": "Body",
+                    "to": rollback_name,
                     "tier": "flute_guard_rollback",
                     "fixed_accent_area_pct": fixed_pct,
                 }
             )
-        if fixed_pct > 10.0:
+        if fixed_pct > FIXED_ACCENT_HARD_MAX_PCT:
             raise UnclassifiedMaterialSlotError(
-                f"Fixed_Accent_Dark over-classification: {fixed_pct:.2f}% > 10.0% "
+                f"Fixed_Accent_Dark over-classification: {fixed_pct:.2f}% > "
+                f"{FIXED_ACCENT_HARD_MAX_PCT}% "
                 "(likely 360° flute / underside false-positive)"
             )
 
@@ -1511,7 +1665,8 @@ def _render_poster(obj: bpy.types.Object, out_dir: str, sku: str, res: str) -> d
     fill = bpy.context.active_object
     fill.data.energy = max(400.0, radius * 25.0)
 
-    # Prefer PNG then convert mindset — WebP blank risk on some Blender builds
+    # Prefer PNG then lossy WebP (PR #48) — Blender WEBP defaults are often lossless
+    # and balloon to 1.7–1.9 MB; Gate A enforces 15 KB ≤ bytes ≤ 120 KB.
     path_png = os.path.join(out_dir, f"{sku}.poster.png")
     path = os.path.join(out_dir, f"{sku}.poster.webp")
     hero_path = os.path.join(out_dir, "hero_poster.webp")
@@ -1528,26 +1683,64 @@ def _render_poster(obj: bpy.types.Object, out_dir: str, sku: str, res: str) -> d
         f"r={radius:.2f} dist={distance:.2f} clip_end={cam.data.clip_end}",
         flush=True,
     )
+
+    def _lossy_webp_from_png(src_png: str, dest_webp: str) -> int:
+        """Encode lossy WebP q=80 at ≤1600 edge. Returns byte size or 0."""
+        try:
+            from PIL import Image  # type: ignore
+
+            im = Image.open(src_png).convert("RGB")
+            max_edge = 1600
+            w0, h0 = im.size
+            if max(w0, h0) > max_edge:
+                scale = max_edge / float(max(w0, h0))
+                im = im.resize(
+                    (max(1, int(w0 * scale)), max(1, int(h0 * scale))),
+                    Image.Resampling.LANCZOS,
+                )
+            # Prefer 1200×900 when source is 4:3-ish and larger; else keep aspect.
+            if im.size[0] >= 1200 and abs((im.size[0] / float(im.size[1])) - (4 / 3)) < 0.08:
+                im = im.resize((1200, 900), Image.Resampling.LANCZOS)
+            im.save(dest_webp, "WEBP", quality=80, method=6)
+            return os.path.getsize(dest_webp) if os.path.exists(dest_webp) else 0
+        except Exception as enc_err:  # noqa: BLE001
+            print("POSTER_WEBP_ENCODE_WARN", enc_err, file=sys.stderr)
+            # Blender fallback: WEBP with quality when available
+            try:
+                img = bpy.data.images.load(src_png)
+                img.filepath_raw = dest_webp
+                img.file_format = "WEBP"
+                try:
+                    scene.render.image_settings.file_format = "WEBP"
+                    scene.render.image_settings.quality = 80
+                except Exception:
+                    pass
+                img.save()
+                return os.path.getsize(dest_webp) if os.path.exists(dest_webp) else 0
+            except Exception as bpy_err:  # noqa: BLE001
+                print("POSTER_WEBP_BLENDER_WARN", bpy_err, file=sys.stderr)
+                return 0
+
     try:
         bpy.ops.render.render(write_still=True)
-        # Re-save as WebP when possible
-        if os.path.exists(path_png):
-            try:
-                img = bpy.data.images.load(path_png)
-                img.filepath_raw = path
-                img.file_format = "WEBP"
-                img.save()
-            except Exception:
-                # Fallback: copy PNG bytes as poster artifact
-                import shutil
+        ok = False
+        poster_bytes = 0
+        if os.path.exists(path_png) and os.path.getsize(path_png) >= 15000:
+            poster_bytes = _lossy_webp_from_png(path_png, path)
+            ok = poster_bytes >= 15000 and poster_bytes <= 120000
+            if not ok and poster_bytes > 120000:
+                # Retry at 1200×900 / slightly lower quality if still over cap
+                try:
+                    from PIL import Image  # type: ignore
 
-                shutil.copy2(path_png, path)
-        ok = os.path.exists(path) and os.path.getsize(path) >= 15000
-        if not ok and os.path.exists(path_png) and os.path.getsize(path_png) >= 15000:
-            import shutil
-
-            shutil.copy2(path_png, path)
-            ok = True
+                    im = Image.open(path_png).convert("RGB").resize(
+                        (1200, 900), Image.Resampling.LANCZOS
+                    )
+                    im.save(path, "WEBP", quality=72, method=6)
+                    poster_bytes = os.path.getsize(path)
+                    ok = 15000 <= poster_bytes <= 120000
+                except Exception as retry_err:  # noqa: BLE001
+                    print("POSTER_WEBP_RETRY_WARN", retry_err, file=sys.stderr)
         if ok:
             try:
                 import shutil
@@ -1555,12 +1748,19 @@ def _render_poster(obj: bpy.types.Object, out_dir: str, sku: str, res: str) -> d
                 shutil.copy2(path, hero_path)
             except Exception:
                 pass
+            print(
+                f"POSTER_OK bytes={poster_bytes} lossy_webp_q80 path={path}",
+                flush=True,
+            )
         elif os.path.exists(path):
             print(
-                "POSTER_WARN tiny_or_blank",
+                "POSTER_WARN size_gate_fail",
                 os.path.getsize(path),
                 file=sys.stderr,
             )
+            ok = False
+        else:
+            print("POSTER_WARN missing_webp", file=sys.stderr)
             ok = False
     except Exception as e:  # noqa: BLE001
         print("POSTER_WARN", e, file=sys.stderr)
@@ -1576,6 +1776,8 @@ def _render_poster(obj: bpy.types.Object, out_dir: str, sku: str, res: str) -> d
         "distance": distance,
         "gpu": gpu,
         "res": [w, h],
+        "webp_quality": 80,
+        "encode": "lossy_webp_q80",
     }
 
 
@@ -1634,7 +1836,18 @@ def main() -> None:
         if len(target) != 3:
             _fail("target-inches must be L,W,H", qa_path)
         material_map = _parse_material_map(args.canonical_materials)
+        # Tier-1 committed SKU Slot Manifest (Material_XX → canonical)
+        tier1 = _load_sku_slot_override_bindings(
+            args.sku, getattr(args, "sku_slot_overrides", "") or ""
+        )
+        for src, canonical in tier1.items():
+            material_map.setdefault(src, canonical)
         merge_all_to = (args.merge_all_to or "").strip()
+        required_slots = [
+            x.strip()
+            for x in (getattr(args, "required_slots", "") or "").split(",")
+            if x.strip()
+        ]
         expected = [
             x.strip()
             for x in (
@@ -1643,12 +1856,18 @@ def main() -> None:
             ).split(",")
             if x.strip()
         ]
+        for slot in required_slots:
+            if slot and slot not in expected:
+                expected.append(slot)
         if args.require_fixed_accent and FIXED_ACCENT not in expected:
             expected.append(FIXED_ACCENT)
 
         _reset_scene()
         _import_model(os.path.abspath(args.input))
         stripped = _strip_non_mesh()
+        # Tier-1 hierarchy: promote Frame_*/Cushion_*/Top_* object names → materials
+        # BEFORE join so per-piece <15% Frame fragments never become Fixed_Accent_Dark.
+        node_promotes = _promote_materials_from_object_names()
         obj = _join_meshes()
         if obj is None:
             _fail("no_mesh_after_import", qa_path)
@@ -1662,6 +1881,9 @@ def main() -> None:
             )
         except UnclassifiedMaterialSlotError as e:
             _fail(str(e), qa_path)
+        s_class = dict(s_class or {})
+        s_class["node_name_promotes"] = node_promotes
+        s_class["tier1_binding_count"] = len(tier1)
 
         s_sharp = _mark_sharp_edges(obj)
         s_bevel = _selective_bevel_and_wn(

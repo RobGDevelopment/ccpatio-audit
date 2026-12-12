@@ -109,6 +109,7 @@ describe("PR #47 — azimuthal handle-pocket vs 360° flute isolation", () => {
     expect(FINISHER_V21_CONTRACT.poster.clipEnd).toBe(2500);
     expect(FINISHER_V21_CONTRACT.gateA.fixedAccentDarkAreaMaxPct).toBe(12);
     expect(FINISHER_V21_CONTRACT.gateA.heroPosterMinBytes).toBe(15_000);
+    expect(FINISHER_V21_CONTRACT.gateA.heroPosterMaxBytes).toBe(120_000);
     expect(FINISHER_V21_CONTRACT.cavityIsolation.maxAzimuthalSpanDeg).toBe(95);
   });
 });
