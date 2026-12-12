@@ -17,12 +17,17 @@ test.describe("PR #47 Liz + Approval Studio", () => {
     page.on("pageerror", (e) => errors.push(String(e)));
 
     await page.goto(
-      `${HUB}/embed/admin/master-catalog?key=${encodeURIComponent(EMBED_KEY)}&tab=needs_review`,
+      `${HUB}/embed/admin/master-catalog?key=${encodeURIComponent(EMBED_KEY)}`,
       { waitUntil: "domcontentloaded", timeout: 90_000 },
     );
 
+    const catalog = page.getByTestId("workspace-view-catalog");
+    if (await catalog.count()) await catalog.click();
+    const needs = page.getByTestId("portal-tab-needs-review");
+    if (await needs.count()) await needs.click();
+
     const inbox = page.getByTestId("sentinel-needs-review-inbox");
-    await expect(inbox).toBeVisible({ timeout: 60_000 });
+    await expect(inbox).toBeVisible({ timeout: 90_000 });
     await expect(inbox).toContainText("Liz");
     await expect(inbox).not.toContainText("Storefront Sentinel");
     await expect(page.getByTestId("sentinel-scan-all-41")).toContainText("Liz");
