@@ -3,19 +3,30 @@
  * Pure Node zlib + CRC32 PKZIP — no external archive packages.
  */
 import { deflateRawSync } from "node:zlib";
+import { readFileSync, existsSync } from "node:fs";
+import { join } from "node:path";
 
 const PLUGIN_SLUG = "ccpatio-hub-shipping";
 const PHP_PATH = `${PLUGIN_SLUG}/${PLUGIN_SLUG}.php`;
 const README_PATH = `${PLUGIN_SLUG}/README.txt`;
+const VIEWER_JS_PATH = `${PLUGIN_SLUG}/assets/js/ccpatio-viewer-3d.v1.8.12.js`;
+const BRIDGE_JS_PATH = `${PLUGIN_SLUG}/assets/js/ccpatio-3d-bridge.v1.8.12.js`;
 
 /** Identifiable storefront plugin version — bump whenever checkout rate policy or Track A storefront contracts change. */
-/** WordPress plugin Version header — stay on v1.8.11 (PR #30 pillow + PR #31 mobile 3D bridge; ZIP not yet uploaded). */
-export const HUB_SHIPPING_PLUGIN_VERSION = "1.8.11";
-/** PR #30/#31 share Version 1.8.11 — build stamp distinguishes the mobile 3D bridge payload. */
+/** WordPress plugin Version header — v1.8.12 owned 3D v2 bridge + pillow stage UX (PR #48). */
+export const HUB_SHIPPING_PLUGIN_VERSION = "1.8.12";
 /** Alias kept for operator notes / Downloads zip labeling. */
 export const HUB_SHIPPING_PLUGIN_PACKAGE_LABEL = HUB_SHIPPING_PLUGIN_VERSION;
 /** Build stamp baked into PHP header so staging can prove the new ZIP is installed. */
-export const HUB_SHIPPING_PLUGIN_BUILD = "zero-trust-sync-cart-pillow-mob3d-pr31";
+export const HUB_SHIPPING_PLUGIN_BUILD = "pbr3d-zero-trust";
+
+function loadShippingAsset(fileName: string): Buffer {
+  const abs = join(process.cwd(), "src", "server", "shipping", "assets", fileName);
+  if (!existsSync(abs)) {
+    throw new Error(`Missing shipping asset: ${abs} — run scripts/cad/bundle-viewer-3d-wp.mjs`);
+  }
+  return readFileSync(abs);
+}
 
 /** CRC-32 (ISO 3309 / PNG / ZIP). */
 export function crc32(buf: Buffer): number {
@@ -146,13 +157,13 @@ export const CCPATIO_HUB_SHIPPING_PHP = `<?php
 /**
  * Plugin Name: CC Patio Hub Shipping
  * Description: Hub freight quotes (POST /api/shipping/quote) + WooCommerce → CC Patio Hub Sync (1-Click Pull) + local 1-Click Auto-Configure Store + APF canonical SKU guard + native Storefront Add-Ons cart pricing.
- * Version: 1.8.11
+ * Version: 1.8.12
  * Author: CC Patio
  * Requires at least: 5.8
  * Requires PHP: 7.4
  * WC requires at least: 6.0
  * Text Domain: ccpatio-hub-shipping
- * CC Patio Build: zero-trust-sync-cart-pillow-mob3d-pr31
+ * CC Patio Build: pbr3d-zero-trust
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -160,8 +171,8 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 define( 'CCPATIO_HUB_SHIPPING_FILE', __FILE__ );
-define( 'CCPATIO_HUB_SHIPPING_VERSION', '1.8.11' );
-define( 'CCPATIO_HUB_SHIPPING_BUILD', 'zero-trust-sync-cart-pillow-mob3d-pr31' );
+define( 'CCPATIO_HUB_SHIPPING_VERSION', '1.8.12' );
+define( 'CCPATIO_HUB_SHIPPING_BUILD', 'pbr3d-zero-trust' );
 
 /**
  * v1.8.6 (P0-4): declare WooCommerce HPOS + Cart/Checkout Blocks compatibility.
@@ -255,7 +266,10 @@ function ccpatio_hub_try_filter_closed( $fn ) {
 
 function ccpatio_hub_zero_trust_build_meta() {
         try {
-                echo '<meta name="x-ccpatio-hub-build" content="1.8.11-zero-trust" />' . "\n";
+                echo '<meta name="x-ccpatio-hub-build" content="1.8.12-pbr3d-zero-trust" />' . "\n";
+                if ( function_exists( 'is_product' ) && is_product() && function_exists( 'ccpatio_hub_3d_engine_meta_tags' ) ) {
+                        ccpatio_hub_3d_engine_meta_tags();
+                }
                 if ( ! function_exists( 'is_product' ) || ! is_product() ) {
                         return;
                 }
@@ -1015,7 +1029,7 @@ function ccpatio_hub_sync_render_page() {
                 if (btn) {
                         btn.addEventListener('click', function () {
                                 btn.disabled = true;
-                                log.textContent = 'Pulling feed from Hub (paginated v1.8.11)…\\n';
+                                log.textContent = 'Pulling feed from Hub (paginated v1.8.12)…\\n';
                                 var phase = 'finishes';
                                 var offset = 0;
                                 var limit = 6;
@@ -4545,6 +4559,7 @@ function ccpatio_hub_render_storefront_addons() {
         $arm_count = (int) ccpatio_hub_arm_count_for_addon( $product_sku );
         echo '<div class="ccpatio-storefront-addons" data-arm-count="' . esc_attr( (string) $arm_count ) . '" style="margin:14px 0;padding:12px;border:1px solid #d4d4d8;border-radius:8px;background:#fafafa;">';
         echo '<p style="margin:0 0 8px;font-weight:700;font-size:13px;">' . esc_html__( 'Optional Add-Ons', 'ccpatio-hub-shipping' ) . '</p>';
+        echo '<p style="margin:0 0 10px;font-size:11px;color:#71717a;line-height:1.35;">' . esc_html__( 'Additional Throw Pillows — optional extra accent pillows beyond any standard pillows included above', 'ccpatio-hub-shipping' ) . '</p>';
         foreach ( $addons as $sku => $a ) {
                 $is_per_arm = isset( $a['pricingMode'] ) && 'per_arm' === $a['pricingMode'];
                 // Armless / ottoman / pillow: suppress per_arm rows (arm_count=0 → $0 anyway).
@@ -4615,8 +4630,14 @@ function ccpatio_hub_render_storefront_addons() {
                 $sun = array_values( array_filter( $pillow_fabric_cfg['fabrics'], function( $f ) { return 'Sunbrella' === $f['tier']; } ) );
                 $ult = array_values( array_filter( $pillow_fabric_cfg['fabrics'], function( $f ) { return 'Ultraleather' === $f['tier']; } ) );
                 echo '<div class="ccpatio-pillow-fabric" id="ccpatio-pillow-fabric" hidden style="margin:12px 0 4px;padding:14px;border:1px solid #e4e4e7;border-radius:10px;background:#fff;max-height:0;opacity:0;overflow:hidden;transition:max-height .28s ease,opacity .22s ease,margin .22s ease,padding .22s ease;">';
-                echo '<p style="margin:0 0 10px;font-weight:700;font-size:13px;letter-spacing:.01em;">' . esc_html__( 'Throw Pillow Fabric', 'ccpatio-hub-shipping' ) . '</p>';
-                echo '<div class="ccpatio-pillow-fabric-modes" role="group" aria-label="' . esc_attr__( 'Throw Pillow Fabric mode', 'ccpatio-hub-shipping' ) . '" style="display:flex;flex-wrap:wrap;gap:8px;margin:0 0 12px;">';
+                echo '<p style="margin:0 0 4px;font-weight:700;font-size:13px;letter-spacing:.01em;">' . esc_html__( 'Additional Pillow Fabric', 'ccpatio-hub-shipping' ) . '</p>';
+                echo '<p style="margin:0 0 10px;font-size:11px;color:#71717a;line-height:1.35;">' . esc_html__( 'Optional extra accent pillows beyond any standard pillows included above', 'ccpatio-hub-shipping' ) . '</p>';
+                echo '<div class="ccpatio-pillow-fabric-preview" style="display:flex;align-items:center;gap:12px;margin:0 0 12px;">';
+                echo '<div class="ccpatio-pillow-fabric-preview-card" style="width:72px;height:72px;border-radius:10px;border:1px solid #e4e4e7;background:#f4f4f5 center/cover no-repeat;box-shadow:inset 0 0 0 1px rgba(0,0,0,.04);" title="' . esc_attr__( 'Selected fabric weave', 'ccpatio-hub-shipping' ) . '"></div>';
+                echo '<div class="ccpatio-pillow-fabric-preview-loupe" aria-hidden="true" style="display:none;position:fixed;z-index:9999;width:160px;height:160px;border-radius:12px;border:2px solid #fff;box-shadow:0 12px 32px rgba(0,0,0,.28);background:#f4f4f5 center/cover no-repeat;pointer-events:none;"></div>';
+                echo '<p class="ccpatio-pillow-fabric-selected" style="margin:0;font-size:12px;color:#3f3f46;">' . esc_html__( 'Selected: Match Cushion Fabric (Included)', 'ccpatio-hub-shipping' ) . '</p>';
+                echo '</div>';
+                echo '<div class="ccpatio-pillow-fabric-modes" role="group" aria-label="' . esc_attr__( 'Additional Pillow Fabric mode', 'ccpatio-hub-shipping' ) . '" style="display:flex;flex-wrap:wrap;gap:8px;margin:0 0 12px;">';
                 echo '<button type="button" class="ccpatio-pillow-mode-btn is-active" data-mode="match" style="min-height:44px;padding:8px 14px;border-radius:999px;border:1px solid #18181b;background:#18181b;color:#fff;font-size:12px;font-weight:600;cursor:pointer;">' . esc_html__( 'Match Cushion Fabric (Included)', 'ccpatio-hub-shipping' ) . '</button>';
                 echo '<button type="button" class="ccpatio-pillow-mode-btn" data-mode="accent" style="min-height:44px;padding:8px 14px;border-radius:999px;border:1px solid #d4d4d8;background:#fafafa;color:#18181b;font-size:12px;font-weight:600;cursor:pointer;">' . esc_html__( 'Choose Accent Fabric', 'ccpatio-hub-shipping' ) . '</button>';
                 echo '</div>';
@@ -4624,13 +4645,12 @@ function ccpatio_hub_render_storefront_addons() {
                 echo '<input type="hidden" name="ccpatio_pillow_fabric_sku" class="ccpatio-pillow-fabric-sku" value="" />';
                 echo '<input type="hidden" name="ccpatio_pillow_fabric_label" class="ccpatio-pillow-fabric-label" value="" />';
                 echo '<input type="hidden" name="ccpatio_pillow_fabric_tier" class="ccpatio-pillow-fabric-tier" value="" />';
-                echo '<p class="ccpatio-pillow-fabric-selected" style="margin:0 0 10px;font-size:12px;color:#3f3f46;">' . esc_html__( 'Selected: Match Cushion Fabric (Included)', 'ccpatio-hub-shipping' ) . '</p>';
                 echo '<div class="ccpatio-pillow-fabric-grids" hidden>';
                 if ( ! empty( $sun ) ) {
                         echo '<p style="margin:0 0 8px;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;color:#71717a;">' . esc_html( sprintf( __( 'Premium Sunbrella (%d)', 'ccpatio-hub-shipping' ), count( $sun ) ) ) . '</p>';
                         echo '<div class="ccpatio-pillow-swatch-grid" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(52px,1fr));gap:8px;margin:0 0 14px;">';
                         foreach ( $sun as $f ) {
-                                echo '<button type="button" class="ccpatio-pillow-swatch" data-sku="' . esc_attr( $f['sku'] ) . '" data-label="' . esc_attr( $f['label'] ) . '" data-tier="Sunbrella" aria-label="' . esc_attr( $f['label'] ) . '" title="' . esc_attr( $f['label'] ) . '" style="min-width:44px;min-height:44px;padding:0;border:2px solid transparent;border-radius:8px;overflow:hidden;cursor:pointer;background:#f4f4f5;">';
+                                echo '<button type="button" class="ccpatio-pillow-swatch" data-sku="' . esc_attr( $f['sku'] ) . '" data-label="' . esc_attr( $f['label'] ) . '" data-tier="Sunbrella" data-swatch-url="' . esc_attr( $f['swatch_url'] ) . '" aria-label="' . esc_attr( $f['label'] ) . '" title="' . esc_attr( $f['label'] ) . '" style="min-width:44px;min-height:44px;padding:0;border:2px solid transparent;border-radius:8px;overflow:hidden;cursor:pointer;background:#f4f4f5;">';
                                 echo '<img src="' . esc_url( $f['swatch_url'] ) . '" alt="' . esc_attr( $f['label'] ) . '" width="52" height="52" loading="lazy" decoding="async" style="display:block;width:100%;height:52px;object-fit:cover;" />';
                                 echo '</button>';
                         }
@@ -4640,7 +4660,7 @@ function ccpatio_hub_render_storefront_addons() {
                         echo '<p style="margin:0 0 8px;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;color:#71717a;">' . esc_html( sprintf( __( 'Premium Ultraleather (%d)', 'ccpatio-hub-shipping' ), count( $ult ) ) ) . '</p>';
                         echo '<div class="ccpatio-pillow-swatch-grid" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(52px,1fr));gap:8px;margin:0;">';
                         foreach ( $ult as $f ) {
-                                echo '<button type="button" class="ccpatio-pillow-swatch" data-sku="' . esc_attr( $f['sku'] ) . '" data-label="' . esc_attr( $f['label'] ) . '" data-tier="Ultraleather" aria-label="' . esc_attr( $f['label'] ) . '" title="' . esc_attr( $f['label'] ) . '" style="min-width:44px;min-height:44px;padding:0;border:2px solid transparent;border-radius:8px;overflow:hidden;cursor:pointer;background:#f4f4f5;">';
+                                echo '<button type="button" class="ccpatio-pillow-swatch" data-sku="' . esc_attr( $f['sku'] ) . '" data-label="' . esc_attr( $f['label'] ) . '" data-tier="Ultraleather" data-swatch-url="' . esc_attr( $f['swatch_url'] ) . '" aria-label="' . esc_attr( $f['label'] ) . '" title="' . esc_attr( $f['label'] ) . '" style="min-width:44px;min-height:44px;padding:0;border:2px solid transparent;border-radius:8px;overflow:hidden;cursor:pointer;background:#f4f4f5;">';
                                 echo '<img src="' . esc_url( $f['swatch_url'] ) . '" alt="' . esc_attr( $f['label'] ) . '" width="52" height="52" loading="lazy" decoding="async" style="display:block;width:100%;height:52px;object-fit:cover;" />';
                                 echo '</button>';
                         }
@@ -4678,6 +4698,8 @@ function ccpatio_hub_render_storefront_addons() {
                 . 'var mo=null,busy=false,queued=false;function observe(){if(!mo)return;document.querySelectorAll(".wapf-product-totals").forEach(function(t){mo.observe(t,{childList:true,subtree:true,characterData:true});});}'
                 . 'function reapply(){queued=false;if(busy)return;busy=true;if(mo)mo.disconnect();try{upd();}finally{busy=false;observe();}}'
                 . 'if(window.MutationObserver){mo=new MutationObserver(function(){if(busy||queued)return;queued=true;setTimeout(reapply,0);});observe();setTimeout(function(){if(!busy){mo.disconnect();observe();}},800);}})();</script>';
+        // PR #48: 72×72 selected-fabric weave preview + desktop hover loupe (Additional Pillow Fabric tray).
+        echo '<script id="ccpatio-pillow-fabric-preview-js">(function(){var wrap=document.getElementById("ccpatio-pillow-fabric");if(!wrap)return;var card=wrap.querySelector(".ccpatio-pillow-fabric-preview-card");var loupe=wrap.querySelector(".ccpatio-pillow-fabric-preview-loupe");function setPreview(url){if(!card)return;card.style.backgroundImage=url?("url(\\""+url+"\\")"):"";if(loupe)loupe.style.backgroundImage=card.style.backgroundImage;}document.addEventListener("ccpatio:pillow-fabric",function(ev){var d=ev&&ev.detail||{};setPreview(d.swatchUrl||"");});wrap.addEventListener("mouseover",function(ev){var sw=ev.target&&ev.target.closest&&ev.target.closest(".ccpatio-pillow-swatch");if(!sw||!loupe)return;var url=sw.getAttribute("data-swatch-url")||((sw.querySelector("img")||{}).src||"");if(!url)return;loupe.style.backgroundImage="url(\\""+url+"\\")";loupe.style.display="block";});wrap.addEventListener("mousemove",function(ev){if(!loupe||loupe.style.display==="none")return;loupe.style.left=(ev.clientX+18)+"px";loupe.style.top=(ev.clientY-80)+"px";});wrap.addEventListener("mouseleave",function(){if(loupe)loupe.style.display="none";});})();</script>';
 }
 
 /**
@@ -7098,6 +7120,163 @@ function ccpatio_hub_wapf_swatch_cover_css() {
         }
         echo '<style id="ccpatio-hub-wapf-swatch-cover">.wapf-swatch img { object-fit: cover; width: 100%; height: 100%; }</style>';
 }
+
+/**
+ * PR #48 / v1.8.12 — fail-closed 3D engine routing + owned viewer bridge.
+ * Default: legacy .obj (PrimeView) unless _ccpatio_3d_engine=hub_glb_v2 OR ?cc3d_preview=v2.
+ * ?cc3d_preview=legacy forces legacy even on promoted SKUs.
+ */
+function ccpatio_hub_3d_preview_query() {
+        $raw = isset( $_GET['cc3d_preview'] ) ? strtolower( trim( (string) $_GET['cc3d_preview'] ) ) : '';
+        if ( 'v2' === $raw || 'legacy' === $raw ) {
+                return $raw;
+        }
+        return '';
+}
+
+function ccpatio_hub_3d_engine_for_product( $product_id ) {
+        $product_id = (int) $product_id;
+        if ( $product_id <= 0 ) {
+                return 'legacy_obj';
+        }
+        $preview = ccpatio_hub_3d_preview_query();
+        if ( 'legacy' === $preview ) {
+                return 'legacy_obj';
+        }
+        $engine = (string) get_post_meta( $product_id, '_ccpatio_3d_engine', true );
+        if ( 'hub_glb_v2' === $engine || 'v2' === $preview ) {
+                return 'hub_glb_v2';
+        }
+        return 'legacy_obj';
+}
+
+function ccpatio_hub_3d_should_boot_v2( $product_id = 0 ) {
+        if ( $product_id <= 0 && function_exists( 'get_the_ID' ) ) {
+                $product_id = (int) get_the_ID();
+        }
+        return 'hub_glb_v2' === ccpatio_hub_3d_engine_for_product( $product_id );
+}
+
+/**
+ * Disarm pv-wc-3d-variation-viewer at runtime WITHOUT deleting _w3d_model_url.
+ */
+function ccpatio_hub_filter_w3d_enabled_meta( $value, $object_id, $meta_key, $single ) {
+        if ( '_w3d_enabled' !== $meta_key ) {
+                return $value;
+        }
+        if ( ! ccpatio_hub_3d_should_boot_v2( (int) $object_id ) ) {
+                return $value;
+        }
+        return $single ? 'no' : array( 'no' );
+}
+add_filter( 'get_post_metadata', 'ccpatio_hub_filter_w3d_enabled_meta', 5, 4 );
+
+function ccpatio_hub_3d_engine_meta_tags() {
+        $pid = function_exists( 'get_the_ID' ) ? (int) get_the_ID() : 0;
+        $engine = ccpatio_hub_3d_engine_for_product( $pid );
+        echo '<meta name="x-ccpatio-3d-engine" content="' . esc_attr( $engine ) . '" />' . "\\n";
+        if ( function_exists( 'is_product' ) && is_product() ) {
+                echo '<meta name="x-ccpatio-hub-build" content="1.8.12-pbr3d-zero-trust" />' . "\\n";
+        }
+}
+
+function ccpatio_hub_3d_plugin_asset_url( $rel ) {
+        $rel = ltrim( (string) $rel, '/' );
+        if ( defined( 'CCPATIO_HUB_SHIPPING_FILE' ) ) {
+                return plugins_url( $rel, CCPATIO_HUB_SHIPPING_FILE );
+        }
+        return '';
+}
+
+function ccpatio_hub_enqueue_owned_3d_bridge() {
+        if ( ! function_exists( 'is_product' ) || ! is_product() ) {
+                return;
+        }
+        $pid = (int) get_the_ID();
+        if ( ! ccpatio_hub_3d_should_boot_v2( $pid ) ) {
+                return;
+        }
+        $bridge = ccpatio_hub_3d_plugin_asset_url( 'assets/js/ccpatio-3d-bridge.v1.8.12.js' );
+        $viewer = ccpatio_hub_3d_plugin_asset_url( 'assets/js/ccpatio-viewer-3d.v1.8.12.js' );
+        if ( '' === $bridge || '' === $viewer ) {
+                return;
+        }
+        wp_enqueue_script(
+                'ccpatio-3d-bridge',
+                $bridge,
+                array(),
+                CCPATIO_HUB_SHIPPING_VERSION,
+                true
+        );
+        // Absolute WASM / KTX2 decoder URLs (Nitro-safe; never relative Blob workers).
+        $hub = function_exists( 'ccpatio_hub_3d_viewer_hub_base' ) ? ccpatio_hub_3d_viewer_hub_base() : 'https://hub.ccpatio.com';
+        $manifest_json = get_post_meta( $pid, '_ccpatio_3d_candidate_manifest_json', true );
+        if ( ! is_string( $manifest_json ) || '' === trim( $manifest_json ) ) {
+                $manifest_json = get_post_meta( $pid, '_ccpatio_3d_manifest_json', true );
+        }
+        $poster = get_post_meta( $pid, '_ccpatio_3d_hero_poster_url', true );
+        if ( ! is_string( $poster ) || '' === trim( $poster ) ) {
+                $poster = get_post_meta( $pid, '_ccpatio_poster_url', true );
+        }
+        $glb = get_post_meta( $pid, '_ccpatio_glb_url', true );
+        $usdz = get_post_meta( $pid, '_ccpatio_usdz_url', true );
+        $cfg = array(
+                'engine'          => 'hub_glb_v2',
+                'productId'       => $pid,
+                'posterUrl'       => is_string( $poster ) ? $poster : '',
+                'glbUrl'          => is_string( $glb ) ? $glb : '',
+                'usdzUrl'         => is_string( $usdz ) ? $usdz : '',
+                'viewerModuleUrl' => $viewer,
+                'studioHdrUrl'    => untrailingslashit( $hub ) . '/studio/hdri/studio_showroom.hdr',
+                'decoderWasmUrl'  => untrailingslashit( $hub ) . '/viewer-3d/basis/basis_transcoder.wasm',
+                'meshoptWasmUrl'  => untrailingslashit( $hub ) . '/viewer-3d/meshopt/meshopt_decoder.wasm',
+                'manifestJson'    => is_string( $manifest_json ) ? $manifest_json : '',
+                'publicManifest'  => untrailingslashit( $hub ) . '/api/public/3d-manifest/' . $pid,
+                'productName'     => get_the_title( $pid ),
+        );
+        wp_add_inline_script(
+                'ccpatio-3d-bridge',
+                'window.__CCPATIO_3D_CFG=' . wp_json_encode( $cfg ) . ';'
+                . 'document.addEventListener("DOMContentLoaded",function(){try{if(window.CCPatioHub3dBridge){window.CCPatioHub3dBridge.mount(window.__CCPATIO_3D_CFG||{});}}catch(e){console.warn(e);}});',
+                'after'
+        );
+}
+add_action( 'wp_enqueue_scripts', 'ccpatio_hub_enqueue_owned_3d_bridge', 40 );
+
+/**
+ * Stamp nitro-exclude on enqueued 3D scripts + trigger Nitro permalink purge when Hub flips engine meta.
+ */
+function ccpatio_hub_3d_script_loader_tag( $tag, $handle, $src ) {
+        if ( 'ccpatio-3d-bridge' !== $handle && 'ccpatio-viewer-3d' !== $handle ) {
+                return $tag;
+        }
+        if ( false === strpos( $tag, 'data-nitro-exclude' ) ) {
+                $tag = str_replace( '<script ', '<script data-nitro-exclude="true" class="nitro-exclude" ', $tag );
+        }
+        return $tag;
+}
+add_filter( 'script_loader_tag', 'ccpatio_hub_3d_script_loader_tag', 10, 3 );
+
+function ccpatio_hub_purge_nitro_on_3d_engine_meta( $meta_id, $object_id, $meta_key, $_meta_value ) {
+        if ( '_ccpatio_3d_engine' !== $meta_key && '_ccpatio_3d_candidate_manifest_json' !== $meta_key && '_ccpatio_3d_manifest_json' !== $meta_key ) {
+                return;
+        }
+        $url = get_permalink( (int) $object_id );
+        if ( ! $url ) {
+                return;
+        }
+        if ( function_exists( 'nitropack_sdk_purge' ) ) {
+                try {
+                        nitropack_sdk_purge( null, null, null, null, array( $url ) );
+                } catch ( \\Throwable $e ) {
+                        if ( function_exists( 'error_log' ) ) {
+                                error_log( '[ccpatio-hub-shipping] nitro purge ' . $e->getMessage() );
+                        }
+                }
+        }
+}
+add_action( 'updated_post_meta', 'ccpatio_hub_purge_nitro_on_3d_engine_meta', 20, 4 );
+add_action( 'added_post_meta', 'ccpatio_hub_purge_nitro_on_3d_engine_meta', 20, 4 );
 `;
 
 
@@ -7106,7 +7285,7 @@ Contributors: ccpatio
 Requires at least: 5.8
 Tested up to: 6.7
 Requires PHP: 7.4
-Stable tag: 1.8.11
+Stable tag: 1.8.12
 License: Proprietary
 
 Bridges WooCommerce checkout shipping to Hub Middleware (https://hub.ccpatio.com/api/shipping/quote),
@@ -7114,6 +7293,8 @@ provides WooCommerce → CC Patio Hub Sync (1-Click Pull & Sync), local 1-Click 
 native Optional Add-Ons dynamic cart pricing, Track A buyer-option contracts (singleton axis prune,
 exclusive upfront add-ons, conditional Dekton, interactive fabric color), and APF → canonical Katana
 SKU order-meta guard (_ccpatio_cushion_sku / _ccpatio_frame_sku / _ccpatio_tabletop_sku / _ccpatio_addons_selected_json).
+
+v1.8.12 (pbr3d-zero-trust): Owned @ccpatio/viewer-3d WordPress ES bundle + zero-CLS #ccpatio-3d-stage (ResizeObserver active gallery mount, hero_poster.webp T=0, Studio|Patio Sun + AR); fail-closed per-SKU engine routing (_ccpatio_3d_engine=hub_glb_v2 + ?cc3d_preview=v2|legacy) without deleting _w3d_model_url; Additional Throw Pillows / Additional Pillow Fabric tray with 72×72 weave preview + left-stage Added Pillows badge; Nitro exclude + absolute WASM URLs. Default pages remain legacy .obj until promoted.
 
 v1.8.11 (zero-trust-sync-cart-pillow-mob3d-pr31): Hub-managed conditional Throw Pillow Fabric card (Match Cushion / Accent swatch grids from pillow_fabric_config sentinel in _ccpatio_addons_json); cart/checkout/order meta + ATC validation; PR #31 mobile View in 3D / Back to Photos gallery bridge (≤991px when .w3d-gallery-thumb is 0×0) + unified ccpatio:addon-change events; backward-compatible with v1.8.10 when enriched JSON is pushed before the ZIP upload.
 
@@ -7135,11 +7316,11 @@ v1.8.2 (TJM fabric guard + E-Commerce fabric lock): FIN-TJM-*/3P-* never render 
 
 v1.8.1 (flea fly-through remediation): Hub draftPostIds twins are drafted and their SKUs released as DRAFT-DUP-<id>-<sku> BEFORE bind so the canonical post claims its SKU (WOOSAH-TWIN); overwrite_legacy_media only replaces the gallery with a non-empty Hub gallery and otherwise keeps the existing gallery minus the hero; required swatch validation ignores hidden inputs; showroom_inquiry PDPs never show "out of stock"; WAPF Options / Grand total re-sync after WAPF re-renders.
 
-Build: zero-trust-sync-cart-pillow-mob3d-pr31 (v1.8.11) — conditional Throw Pillow fabric picker + mobile 3D gallery toggle bridge + $25 'edit'-context purchasable floor + fail-closed commerce guard + multi-pass cart pricing + HPOS/Blocks FeaturesUtil + ≤16s quote timeout + Pull commerce-mode ringfence.
+Build: pbr3d-zero-trust (v1.8.12) — owned PBR 3D bridge + Additional Pillow stage UX + legacy .obj default + $25 'edit'-context purchasable floor + fail-closed commerce guard + multi-pass cart pricing + HPOS/Blocks FeaturesUtil + ≤16s quote timeout + Pull commerce-mode ringfence.
 
 == Setup ==
-1. Upload and activate this plugin (v1.8.11 / build zero-trust-sync-cart-pillow-mob3d-pr31) on your WooCommerce store.
-2. Confirm Plugins list shows Version 1.8.11 (and CC Patio Build: zero-trust-sync-cart-pillow-mob3d-pr31 in the plugin header). Confirm view-source meta name="x-ccpatio-hub-build" content="1.8.11-zero-trust".
+1. Upload and activate this plugin (v1.8.12 / build pbr3d-zero-trust) on your WooCommerce store.
+2. Confirm Plugins list shows Version 1.8.12 (and CC Patio Build: pbr3d-zero-trust in the plugin header). Confirm view-source meta name="x-ccpatio-hub-build" content="1.8.12-pbr3d-zero-trust".
 3. Activation auto-sets lbs/in/calc_taxes and attaches CC Patio Hub Freight to the US zone when possible.
 4. Authenticated Hub downloads pre-bake Hub URL + shared secret (still editable under WP Admin → WooCommerce → CC Patio Hub Sync AND the shipping method instance settings).
 5. Click "1-Click Auto-Configure Store Settings, Webhooks, Shipping Zone & TaxJar Flags".
@@ -7189,9 +7370,13 @@ export function buildCcpatioHubShippingPhp(bake?: HubShippingZipBakeOptions): st
 export function buildCcpatioHubShippingZip(bake?: HubShippingZipBakeOptions): Buffer {
   const php = Buffer.from(buildCcpatioHubShippingPhp(bake), "utf8");
   const readme = Buffer.from(CCPATIO_HUB_SHIPPING_README, "utf8");
+  const viewerJs = loadShippingAsset("ccpatio-viewer-3d.v1.8.12.js");
+  const bridgeJs = loadShippingAsset("ccpatio-3d-bridge.v1.8.12.js");
   return buildLocalAndCentral([
     { name: PHP_PATH, data: php },
     { name: README_PATH, data: readme },
+    { name: VIEWER_JS_PATH, data: viewerJs },
+    { name: BRIDGE_JS_PATH, data: bridgeJs },
   ]);
 }
 
@@ -7727,7 +7912,7 @@ export function hubShippingPhpHasV185ZeroTrustSimpleAtc(
     (php.includes("zero-trust-simple-atc") || php.includes("zero-trust")) &&
     php.includes("function ccpatio_hub_try_action") &&
     php.includes("function ccpatio_hub_try_filter") &&
-    /meta name="x-ccpatio-hub-build" content="1\.8\.(?:[5-9]|1[0-9])-zero-trust"/.test(php) &&
+    /meta name="x-ccpatio-hub-build" content="1\.8\.(?:[5-9]|1[0-9])(?:-pbr3d)?-zero-trust"/.test(php) &&
     php.includes("ccpatio-hub-zero-trust-atc") &&
     php.includes("elementor-widget-woocommerce-product-add-to-cart") &&
     php.includes("wp-block-woocommerce-add-to-cart-form") &&
@@ -7760,7 +7945,7 @@ export function hubShippingPhpHasV186ZeroTrust(
   return (
     hubShippingPhpHasV185ZeroTrustSimpleAtc(php) &&
     /Version: 1\.8\.(?:[6-9]|1[0-9])\b/.test(php) &&
-    php.includes("zero-trust-sync-cart") &&
+    (php.includes("zero-trust-sync-cart") || php.includes("pbr3d-zero-trust")) &&
     php.includes("function ccpatio_hub_try_filter_commerce_guard") &&
     php.includes("ccpatio_hub_try_filter_commerce_guard( 'ccpatio_hub_showroom_is_purchasable'") &&
     php.includes("ccpatio_hub_try_filter_commerce_guard( 'ccpatio_hub_showroom_block_add_to_cart'") &&
@@ -7785,7 +7970,7 @@ export function hubShippingPhpHasV186ZeroTrust(
     (finish.includes("1 === count( $matches )") || php.includes("1 === count( $matches )")) &&
     unwind.includes("_ccpatio_hub_addon_delta") &&
     pricing.includes("_ccpatio_hub_pre_price") &&
-    /meta name="x-ccpatio-hub-build" content="1\.8\.(?:[6-9]|1[0-9])-zero-trust"/.test(php) &&
+    /meta name="x-ccpatio-hub-build" content="1\.8\.(?:[6-9]|1[0-9])(?:-pbr3d)?-zero-trust"/.test(php) &&
     php.includes("data-arm-count") &&
     php.includes('mode==="per_arm"?arms:') &&
     php.includes("function ccpatio_hub_addon_is_single_qty") &&
@@ -7824,10 +8009,12 @@ export function hubShippingPhpHasV187PriceFloorEditGuard(
       `define( 'CCPATIO_HUB_SHIPPING_VERSION', '${HUB_SHIPPING_PLUGIN_VERSION}' )`,
     ) &&
     php.includes(`CC Patio Build: ${HUB_SHIPPING_PLUGIN_BUILD}`) &&
-    php.includes(
+    (php.includes(
       `meta name="x-ccpatio-hub-build" content="${HUB_SHIPPING_PLUGIN_VERSION}-zero-trust"`,
-    ) &&
-
+    ) ||
+      php.includes(
+        `meta name="x-ccpatio-hub-build" content="${HUB_SHIPPING_PLUGIN_VERSION}-pbr3d-zero-trust"`,
+      )) &&
     php.includes("price_floor_edit_guard") &&
     gate.includes("ccpatio_hub_is_below_price_floor( $product )") &&
     floor.includes("get_price( 'edit' )") &&
@@ -7855,7 +8042,7 @@ export function hubShippingPhpHasV189SingleAddonSsot(
   const copy = phpTopLevelFunction(php, "ccpatio_hub_render_storefront_copy_blocks");
   return (
     hubShippingPhpHasV187PriceFloorEditGuard(php) &&
-    HUB_SHIPPING_PLUGIN_VERSION === "1.8.11" &&
+    HUB_SHIPPING_PLUGIN_VERSION === "1.8.12" &&
     php.includes(`Version: ${HUB_SHIPPING_PLUGIN_VERSION}`) &&
     php.includes("ccpatio-addon-description") &&
 
@@ -7883,7 +8070,7 @@ export function hubShippingPhpHasV1810IronwoodServerHtml(
   );
   return (
     hubShippingPhpHasV189SingleAddonSsot(php) &&
-    HUB_SHIPPING_PLUGIN_VERSION === "1.8.11" &&
+    HUB_SHIPPING_PLUGIN_VERSION === "1.8.12" &&
     addons.includes('disabled="disabled"') &&
     addons.includes('aria-disabled="true"') &&
     addons.includes("removeAttribute(\"aria-disabled\")") &&
