@@ -26,6 +26,7 @@
     "src/server/shipping/assets/ccpatio-viewer-3d.v1.8.12.js",
     "src/server/shipping/wp-viewer-bridge.js",
     "src/app/api/public/3d-manifest/[wooProductId]/route.ts",
+    "src/app/api/studio/approval/queue/route.ts",
     "tests/pr48-lossy-poster-and-hub-shipping-v1812.test.ts",
     "tests/pr48-slot-manifest-and-batch34.test.ts",
     "tests/pr47-approval-studio-and-liz-pillows.test.ts",
