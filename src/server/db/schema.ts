@@ -20,6 +20,7 @@ import {
   pgTable,
   primaryKey,
   serial,
+  smallint,
   text,
   timestamp,
   uniqueIndex,
@@ -2816,3 +2817,195 @@ export const ecommerce_order_mirrors = pgTable(
 
 export type EcommerceOrderMirrorRow = typeof ecommerce_order_mirrors.$inferSelect;
 export type EcommerceOrderMirrorInsert = typeof ecommerce_order_mirrors.$inferInsert;
+
+/* ---------------------------------------------------------------------------
+ * PR #41 — Hub staff OTP roster + Storefront Sentinel + Liz audit (0086).
+ * Additive only. RLS deny-all; app connects as owner via POSTGRES_URL.
+ * ------------------------------------------------------------------------- */
+
+export type HubStaffRole = "exec_admin" | "cad_studio" | "showroom_cs";
+export type HubStaffOtpChannel = "Email" | "SMS" | "AdminPasskey";
+export type SentinelScanStatus = "running" | "ok" | "failed";
+export type SentinelIssueSeverity = "info" | "warn" | "block";
+export type SentinelIssueStatus = "open" | "accepted" | "resolved" | "suppressed";
+
+export const hub_staff_members = pgTable(
+  "hub_staff_members",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    email: text("email").notNull(),
+    display_name: text("display_name").notNull(),
+    phone: text("phone"),
+    ghl_user_id: text("ghl_user_id"),
+    role: text("role").$type<HubStaffRole>().notNull().default("showroom_cs"),
+    is_active: boolean("is_active").notNull().default(true),
+    created_at: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updated_at: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    uniqueIndex("hub_staff_members_email_uidx").on(sql`lower(${table.email})`),
+    index("hub_staff_members_ghl_user_id_idx")
+      .on(table.ghl_user_id)
+      .where(sql`${table.ghl_user_id} is not null`),
+    index("hub_staff_members_active_role_idx").on(table.is_active, table.role),
+  ],
+).enableRLS();
+
+export type HubStaffMemberRow = typeof hub_staff_members.$inferSelect;
+export type HubStaffMemberInsert = typeof hub_staff_members.$inferInsert;
+
+export const hub_staff_otp_challenges = pgTable(
+  "hub_staff_otp_challenges",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    staff_id: uuid("staff_id")
+      .notNull()
+      .references(() => hub_staff_members.id, { onDelete: "cascade" }),
+    code_sha256: text("code_sha256").notNull(),
+    channel: text("channel").$type<HubStaffOtpChannel>().notNull(),
+    expires_at: timestamp("expires_at", { withTimezone: true }).notNull(),
+    attempts: integer("attempts").notNull().default(0),
+    consumed_at: timestamp("consumed_at", { withTimezone: true }),
+    created_at: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    index("hub_staff_otp_challenges_staff_id_idx").on(table.staff_id, table.created_at),
+    index("hub_staff_otp_challenges_open_idx")
+      .on(table.staff_id, table.expires_at)
+      .where(sql`${table.consumed_at} is null`),
+  ],
+).enableRLS();
+
+export type HubStaffOtpChallengeRow = typeof hub_staff_otp_challenges.$inferSelect;
+
+export const sentinel_scan_runs = pgTable(
+  "sentinel_scan_runs",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    scope: jsonb("scope")
+      .$type<Record<string, unknown>>()
+      .notNull()
+      .default(sql`'{}'::jsonb`),
+    tier: smallint("tier").notNull().default(1),
+    triggered_by: text("triggered_by"),
+    started_at: timestamp("started_at", { withTimezone: true }).defaultNow().notNull(),
+    completed_at: timestamp("completed_at", { withTimezone: true }),
+    summary_json: jsonb("summary_json")
+      .$type<Record<string, unknown>>()
+      .notNull()
+      .default(sql`'{}'::jsonb`),
+    status: text("status").$type<SentinelScanStatus>().notNull().default("running"),
+  },
+  (table) => [index("sentinel_scan_runs_started_at_idx").on(table.started_at)],
+).enableRLS();
+
+export type SentinelScanRunRow = typeof sentinel_scan_runs.$inferSelect;
+
+export const sentinel_issues = pgTable(
+  "sentinel_issues",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    woo_product_id: integer("woo_product_id"),
+    family_sku: text("family_sku"),
+    check_code: text("check_code").notNull(),
+    severity: text("severity").$type<SentinelIssueSeverity>().notNull().default("warn"),
+    title: text("title").notNull(),
+    detail: jsonb("detail")
+      .$type<Record<string, unknown>>()
+      .notNull()
+      .default(sql`'{}'::jsonb`),
+    artifact_fingerprint: text("artifact_fingerprint").notNull(),
+    fix_route_json: jsonb("fix_route_json").$type<Record<string, unknown> | null>(),
+    detected_in_run_id: uuid("detected_in_run_id").references(() => sentinel_scan_runs.id, {
+      onDelete: "set null",
+    }),
+    status: text("status").$type<SentinelIssueStatus>().notNull().default("open"),
+    created_at: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updated_at: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    index("sentinel_issues_open_idx")
+      .on(table.status, table.check_code)
+      .where(sql`${table.status} = 'open'`),
+    index("sentinel_issues_woo_product_id_idx").on(table.woo_product_id),
+    index("sentinel_issues_family_sku_idx").on(table.family_sku),
+    index("sentinel_issues_run_id_idx").on(table.detected_in_run_id),
+    index("sentinel_issues_fingerprint_idx").on(
+      table.woo_product_id,
+      table.check_code,
+      table.artifact_fingerprint,
+    ),
+  ],
+).enableRLS();
+
+export type SentinelIssueRow = typeof sentinel_issues.$inferSelect;
+
+export const sentinel_suppressions = pgTable(
+  "sentinel_suppressions",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    woo_product_id: integer("woo_product_id").notNull(),
+    check_code: text("check_code").notNull(),
+    artifact_fingerprint: text("artifact_fingerprint").notNull(),
+    reason: text("reason"),
+    accepted_by_email: text("accepted_by_email").notNull(),
+    created_at: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    revoked_at: timestamp("revoked_at", { withTimezone: true }),
+    activity_log_id: uuid("activity_log_id"),
+  },
+  (table) => [
+    uniqueIndex("sentinel_suppressions_active_uidx")
+      .on(table.woo_product_id, table.check_code, table.artifact_fingerprint)
+      .where(sql`${table.revoked_at} is null`),
+    index("sentinel_suppressions_accepted_by_idx").on(table.accepted_by_email),
+  ],
+).enableRLS();
+
+export type SentinelSuppressionRow = typeof sentinel_suppressions.$inferSelect;
+
+export const family_comments = pgTable(
+  "family_comments",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    woo_product_id: integer("woo_product_id"),
+    family_sku: text("family_sku"),
+    author_name: text("author_name").notNull(),
+    author_email: text("author_email").notNull(),
+    body: text("body").notNull(),
+    resolved_at: timestamp("resolved_at", { withTimezone: true }),
+    resolved_by: text("resolved_by"),
+    created_at: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    index("family_comments_open_idx")
+      .on(table.woo_product_id, table.created_at)
+      .where(sql`${table.resolved_at} is null`),
+    index("family_comments_family_sku_idx").on(table.family_sku),
+  ],
+).enableRLS();
+
+export type FamilyCommentRow = typeof family_comments.$inferSelect;
+
+export const liz_audit_events = pgTable(
+  "liz_audit_events",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    actor_email: text("actor_email").notNull(),
+    actor_label: text("actor_label").notNull(),
+    staff_role: text("staff_role").notNull(),
+    tool_name: text("tool_name").notNull(),
+    args_digest: text("args_digest").notNull(),
+    confirmation_token: text("confirmation_token"),
+    result_status: text("result_status").notNull(),
+    token_in: integer("token_in"),
+    token_out: integer("token_out"),
+    cost_usd: numeric("cost_usd", { precision: 10, scale: 6 }),
+    created_at: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    index("liz_audit_events_created_at_idx").on(table.created_at),
+    index("liz_audit_events_actor_email_idx").on(table.actor_email),
+  ],
+).enableRLS();
+
+export type LizAuditEventRow = typeof liz_audit_events.$inferSelect;
