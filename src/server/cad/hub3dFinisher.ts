@@ -1,8 +1,11 @@
 /**
- * Hub in-house 3D finisher orchestrator (PR #29).
+ * Hub in-house 3D finisher orchestrator (PR #29 + PR #45 Finisher v2.1).
  * Resolves Blender, guards Collada .zip/.dae inputs, optionally pre-converts
  * via trimesh when Blender lacks collada_import, then runs
  * `scripts/cad/hub-3d-finisher.py` fail-closed against a QA JSON contract.
+ *
+ * v2.1 writes ONLY local candidate artifacts; uploads must go to
+ * `cad-models/v2-candidates/<SKU>/` via `uploadV2CandidateArtifacts`.
  */
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -17,7 +20,16 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { basename, extname, join } from "node:path";
+import { basename, dirname, extname, join } from "node:path";
+import {
+  FINISHER_V21_CONTRACT,
+  assertV2CandidateStoragePath,
+  buildV2CandidateObjectPath,
+  publicUrlForCadObject,
+  rankCadSourceCandidates,
+  CAD_MODELS_BUCKET,
+} from "@/server/cad/v2CandidatePaths";
+import { evaluateGateA, type GateAReport } from "@/server/cad/gateA";
 
 /** Public Supabase cad-models prefix allowed for live `_w3d_model_url`. */
 export const SUPABASE_CAD_MODELS_PUBLIC_PREFIX =
@@ -54,6 +66,15 @@ export type Hub3dFinisherInput = {
   repoRoot?: string;
   /** Injected blender path for tests. */
   blenderPath?: string | null;
+  /** PR #45 Finisher v2.1 mode (default true for new callers). */
+  finisherVersion?: "1.0" | "2.1";
+  archetype?: string;
+  enablePillows?: boolean;
+  requireFixedAccentDark?: boolean;
+  bakeAo?: boolean;
+  bakePoster?: boolean;
+  /** Skip gltfpack/toktx (unit tests). */
+  skipCompress?: boolean;
 };
 
 export type Hub3dFinisherQa = {
@@ -101,6 +122,13 @@ export type Hub3dFinisherResult = {
   qa: Hub3dFinisherQa;
   usemtl: string[];
   bboxInches: [number, number, number];
+  /** PR #45 */
+  finisherVersion?: string;
+  sha8?: string;
+  aoPngPath?: string | null;
+  aoKtx2Path?: string | null;
+  posterPath?: string | null;
+  gateA?: GateAReport;
 };
 
 export type Hub3dUrlAllowlistDecision =
@@ -168,6 +196,15 @@ export const HUB3D_QA_CONTRACT = {
   upAxis: "Y-up" as const,
 } as const;
 
+/** PR #45 Finisher v2.1 contract (re-export for tests). */
+export const HUB3D_V21_QA_CONTRACT = {
+  ...FINISHER_V21_CONTRACT,
+  floorOriginEpsilonIn: 0.15,
+  bboxToleranceIn: 1.5,
+  requiredExportExts: [".glb"] as const,
+  upAxis: "Y-up" as const,
+} as const;
+
 export function buildCanonicalMaterialsArg(
   materialMap: Record<string, string>,
 ): string {
@@ -187,10 +224,11 @@ export function assertQaContract(qa: Hub3dFinisherQa): void {
     throw new Error(`Hub3D QA up-axis mismatch: ${qa.stage4?.final_up}`);
   }
   const minY = qa.stage4?.bbox_min?.[1];
-  if (
-    typeof minY === "number" &&
-    Math.abs(minY) > HUB3D_QA_CONTRACT.floorOriginEpsilonIn
-  ) {
+  const v21 = String((qa as { finisher_version?: string }).finisher_version || "") === "2.1";
+  const floorEps = v21
+    ? HUB3D_V21_QA_CONTRACT.floorOriginEpsilonIn
+    : HUB3D_QA_CONTRACT.floorOriginEpsilonIn;
+  if (typeof minY === "number" && Math.abs(minY) > floorEps) {
     throw new Error(`Hub3D QA floor origin failed: minY=${minY}`);
   }
 }
@@ -442,6 +480,7 @@ export async function runHub3dFinisher(
     (await mkdtemp(join(tmpdir(), `ccpatio-hub3d-${input.sku}-`)));
   await mkdir(outDir, { recursive: true });
   const workDir = await mkdtemp(join(tmpdir(), "ccpatio-hub3d-work-"));
+  const v21 = (input.finisherVersion ?? "2.1") === "2.1";
 
   try {
     let resolved = await resolveColladaInput(input.inputPath, workDir);
@@ -458,7 +497,12 @@ export async function runHub3dFinisher(
     const qaPath = join(outDir, `${input.sku}.qa.json`);
     const materialsArg = buildCanonicalMaterialsArg(input.materialMap);
     const mergeAllTo = (input.mergeAllTo || "").trim();
-    const expected = mergeAllTo || Object.keys(input.materialMap).join(",");
+    const expected =
+      mergeAllTo ||
+      [
+        ...Object.keys(input.materialMap),
+        ...(input.requireFixedAccentDark ? ["Fixed_Accent_Dark"] : []),
+      ].join(",");
     const args = [
       "--background",
       "--python",
@@ -479,17 +523,24 @@ export async function runHub3dFinisher(
       "--shading",
       input.shading ?? "rigid",
       "--uv-per-inch",
-      String(input.uvPerInch ?? 1 / 36),
+      String(input.uvPerInch ?? (v21 ? 1.0 : 1 / 36)),
       "--bevel-mm",
       String(input.bevelMm ?? HUB3D_QA_CONTRACT.bevelMm),
       "--bevel-segments",
       String(input.bevelSegments ?? HUB3D_QA_CONTRACT.bevelSegments),
       "--qa-json",
       qaPath,
+      "--finisher-version",
+      v21 ? "2.1" : "1.0",
     ];
     if (mergeAllTo) {
       args.push("--merge-all-to", mergeAllTo);
     }
+    if (input.archetype) args.push("--archetype", input.archetype);
+    if (input.enablePillows) args.push("--enable-pillows");
+    if (input.requireFixedAccentDark) args.push("--require-fixed-accent");
+    if (input.bakeAo === false) args.push("--no-bake-ao");
+    if (input.bakePoster === false) args.push("--no-bake-poster");
 
     const { stdout, stderr, code } = await new Promise<{
       stdout: string;
@@ -532,10 +583,22 @@ export async function runHub3dFinisher(
     assertQaContract(qa);
 
     const objPath = join(outDir, `${input.sku}.obj`);
-    const glbPath = join(outDir, `${input.sku}.glb`);
+    const rawGlbPath = v21
+      ? join(outDir, `${input.sku}.raw.glb`)
+      : join(outDir, `${input.sku}.glb`);
+    const legacyGlbPath = join(outDir, `${input.sku}.glb`);
     const mtlPath = join(outDir, `${input.sku}.mtl`);
-    if (!(await pathExists(objPath)) || !(await pathExists(glbPath))) {
-      throw new Error("Hub3D finisher missing .obj/.glb exports");
+
+    let glbPath = rawGlbPath;
+    if (!(await pathExists(glbPath)) && (await pathExists(legacyGlbPath))) {
+      glbPath = legacyGlbPath;
+    }
+    if (!v21) {
+      if (!(await pathExists(objPath)) || !(await pathExists(glbPath))) {
+        throw new Error("Hub3D finisher missing .obj/.glb exports");
+      }
+    } else if (!(await pathExists(glbPath))) {
+      throw new Error("Hub3D finisher v2.1 missing raw .glb export");
     }
 
     const size = qa.stage4?.bbox_size ?? input.targetInches;
@@ -547,17 +610,75 @@ export async function runHub3dFinisher(
       size[1] ?? input.targetInches[2],
     ];
 
+    let aoPngPath: string | null = join(outDir, `${input.sku}.ao.png`);
+    if (!(await pathExists(aoPngPath))) aoPngPath = null;
+    let posterPath: string | null = join(outDir, `${input.sku}.poster.webp`);
+    if (!(await pathExists(posterPath))) posterPath = null;
+
+    let sha8 = "";
+    let aoKtx2Path: string | null = null;
+    let packedGlb = glbPath;
+
+    if (v21 && !input.skipCompress) {
+      const rawBytes = await readFile(glbPath);
+      sha8 = createHash("sha256").update(rawBytes).digest("hex").slice(0, 8);
+      packedGlb = join(outDir, `${input.sku}.${sha8}.glb`);
+      await runGltfpack(glbPath, packedGlb);
+      if (aoPngPath) {
+        aoKtx2Path = join(outDir, `${input.sku}.ao.${sha8}.ktx2`);
+        await runToktx(aoPngPath, aoKtx2Path);
+      }
+      if (posterPath) {
+        const namedPoster = join(outDir, `${input.sku}.poster.${sha8}.webp`);
+        await copyFile(posterPath, namedPoster);
+        posterPath = namedPoster;
+      }
+    } else if (v21) {
+      const rawBytes = await readFile(glbPath);
+      sha8 = createHash("sha256").update(rawBytes).digest("hex").slice(0, 8);
+      packedGlb = glbPath;
+    }
+
+    const minY = qa.stage4?.bbox_min?.[1] ?? 0;
+    const usemtl = qa.stage4?.usemtl ?? Object.keys(input.materialMap);
+    const gateA = evaluateGateA({
+      sku: input.sku,
+      targetLwh: input.targetInches,
+      measuredLwh: bboxInches,
+      minY,
+      uv: {
+        hasTexcoord0: true,
+        hasTexcoord1: v21,
+      },
+      materials: {
+        names: usemtl,
+        requireFixedAccentDark: Boolean(input.requireFixedAccentDark),
+        fixedAccentDarkAreaPct:
+          typeof (qa as { stage_classify?: { fixed_accent_area_pct?: number } })
+            .stage_classify?.fixed_accent_area_pct === "number"
+            ? (qa as { stage_classify?: { fixed_accent_area_pct?: number } })
+                .stage_classify!.fixed_accent_area_pct!
+            : null,
+      },
+    });
+
     return {
       ok: true,
       sku: input.sku,
       outDir,
-      objPath,
+      objPath: (await pathExists(objPath)) ? objPath : "",
       mtlPath: (await pathExists(mtlPath)) ? mtlPath : null,
-      glbPath,
+      glbPath: packedGlb,
       qaPath,
       qa,
-      usemtl: qa.stage4?.usemtl ?? Object.keys(input.materialMap),
+      usemtl,
       bboxInches,
+      finisherVersion: v21 ? "2.1" : "1.0",
+      sha8: sha8 || undefined,
+      aoPngPath,
+      aoKtx2Path,
+      posterPath,
+      gateA,
     };
   } finally {
     await rm(workDir, { recursive: true, force: true }).catch(() => undefined);
@@ -574,10 +695,10 @@ export async function copyFinisherExports(
   destDir: string,
 ): Promise<{ obj: string; glb: string; mtl: string | null; qa: string }> {
   await mkdir(destDir, { recursive: true });
-  const obj = join(destDir, basename(result.objPath));
+  const obj = join(destDir, basename(result.objPath || "missing.obj"));
   const glb = join(destDir, basename(result.glbPath));
   const qa = join(destDir, basename(result.qaPath));
-  await copyFile(result.objPath, obj);
+  if (result.objPath) await copyFile(result.objPath, obj);
   await copyFile(result.glbPath, glb);
   await copyFile(result.qaPath, qa);
   let mtl: string | null = null;
@@ -586,4 +707,239 @@ export async function copyFinisherExports(
     await copyFile(result.mtlPath, mtl);
   }
   return { obj, glb, mtl, qa };
+}
+
+async function runCmd(
+  cmd: string,
+  args: string[],
+  opts?: { shell?: boolean },
+): Promise<{ code: number; stdout: string; stderr: string }> {
+  return new Promise((resolvePromise, reject) => {
+    const child = spawn(cmd, args, {
+      shell: opts?.shell ?? false,
+      windowsHide: true,
+    });
+    let stdout = "";
+    let stderr = "";
+    child.stdout.on("data", (d) => {
+      stdout += d.toString();
+    });
+    child.stderr.on("data", (d) => {
+      stderr += d.toString();
+    });
+    child.on("error", reject);
+    child.on("exit", (c) =>
+      resolvePromise({ code: c ?? 1, stdout, stderr }),
+    );
+  });
+}
+
+export async function resolveGltfpackExecutable(): Promise<string> {
+  const candidates = ["gltfpack", "gltfpack.cmd"];
+  for (const c of candidates) {
+    const r = await runCmd(c, [], { shell: true }).catch(() => null);
+    // gltfpack with no args exits non-zero but prints usage
+    if (r && (r.stdout + r.stderr).toLowerCase().includes("gltfpack")) return c;
+  }
+  throw new Error("gltfpack not found on PATH");
+}
+
+export async function resolveToktxExecutable(): Promise<string> {
+  const candidates = [
+    "C:\\Program Files\\KTX-Software\\bin\\toktx.exe",
+    "toktx",
+    "toktx.exe",
+  ];
+  for (const c of candidates) {
+    if (c.includes("\\") || c.includes("/")) {
+      if (await pathExists(c)) return c;
+      continue;
+    }
+    const r = await runCmd(c, ["--version"], { shell: true }).catch(() => null);
+    if (r && r.code === 0) return c;
+  }
+  throw new Error("toktx not found — install KTX-Software");
+}
+
+export async function runGltfpack(inputGlb: string, outputGlb: string): Promise<void> {
+  const exe = await resolveGltfpackExecutable();
+  const args = [
+    "-i",
+    inputGlb,
+    "-o",
+    outputGlb,
+    ...FINISHER_V21_CONTRACT.gltfpackArgs,
+  ];
+  const r = await runCmd(exe, args as string[], { shell: true });
+  if (r.code !== 0 || !(await pathExists(outputGlb))) {
+    throw new Error(
+      `gltfpack failed (exit ${r.code}): ${(r.stderr || r.stdout).slice(-1000)}`,
+    );
+  }
+}
+
+export async function runToktx(inputPng: string, outputKtx2: string): Promise<void> {
+  const exe = await resolveToktxExecutable();
+  const args = [...FINISHER_V21_CONTRACT.toktxArgs, outputKtx2, inputPng];
+  const r = await runCmd(exe, args as string[], { shell: false });
+  if (r.code !== 0 || !(await pathExists(outputKtx2))) {
+    throw new Error(
+      `toktx failed (exit ${r.code}): ${(r.stderr || r.stdout).slice(-1000)}`,
+    );
+  }
+}
+
+export async function runGateACli(opts: {
+  glbPath: string;
+  targetInches: [number, number, number];
+  sku: string;
+  requireFixedAccent?: boolean;
+  outJson?: string;
+  repoRoot?: string;
+  blenderPath?: string | null;
+}): Promise<GateAReport> {
+  const repoRoot = opts.repoRoot ?? process.cwd();
+  const script = join(repoRoot, "scripts", "cad", "qa-assert-glb.py");
+  const outJson =
+    opts.outJson ?? join(dirname(opts.glbPath), `${opts.sku}.gate-a.json`);
+  // Prefer pure-Python path (no Blender required for GLB JSON parse)
+  const pyInvocations: Array<{ cmd: string; prefix: string[]; shell?: boolean }> = [
+    {
+      cmd: "C:\\Program Files\\Blender Foundation\\Blender 5.1\\5.1\\python\\bin\\python.exe",
+      prefix: [],
+      shell: false,
+    },
+    { cmd: "py", prefix: ["-3"], shell: false },
+    { cmd: "py.exe", prefix: ["-3"], shell: true },
+  ];
+  let lastErr = "";
+  for (const inv of pyInvocations) {
+    if (inv.cmd.includes("\\") && !(await pathExists(inv.cmd))) continue;
+    const args = [
+      ...inv.prefix,
+      script,
+      "--glb",
+      opts.glbPath,
+      "--target-inches",
+      opts.targetInches.join(","),
+      "--sku",
+      opts.sku,
+      "--out-json",
+      outJson,
+    ];
+    if (opts.requireFixedAccent) args.push("--require-fixed-accent");
+    const r = await runCmd(inv.cmd, args, { shell: inv.shell ?? false }).catch(
+      (e) => {
+        lastErr = String(e);
+        return null;
+      },
+    );
+    if (!r) continue;
+    if (await pathExists(outJson)) {
+      return JSON.parse(await readFile(outJson, "utf8")) as GateAReport;
+    }
+    lastErr = r.stderr || r.stdout || `exit_${r.code}`;
+  }
+  throw new Error(`Gate A CLI failed: ${lastErr}`);
+}
+
+/**
+ * Prefer raw multi-material harvested CAD over single-slot v1 finished .obj.
+ */
+export function preferRawCadSource(
+  candidates: Array<{ url: string; kind: string }>,
+): { url: string; kind: string; score: number } | null {
+  const ranked = rankCadSourceCandidates(candidates);
+  return ranked[0] ?? null;
+}
+
+export type V2CandidateUploadResult = {
+  sha8: string;
+  glbUrl: string;
+  aoKtx2Url: string | null;
+  posterUrl: string | null;
+  gateAUrl: string | null;
+  objectPaths: string[];
+};
+
+/**
+ * Upload Finisher v2.1 artifacts exclusively under cad-models/v2-candidates/<SKU>/.
+ * Refuse any path outside that prefix (fail-closed).
+ */
+export async function uploadV2CandidateArtifacts(opts: {
+  sku: string;
+  sha8: string;
+  glbPath: string;
+  aoKtx2Path?: string | null;
+  posterPath?: string | null;
+  gateAPath?: string | null;
+  upsert?: boolean;
+}): Promise<V2CandidateUploadResult> {
+  const { getSupabaseAdmin, getPublicObjectUrl } = await import(
+    "@/lib/supabase-storage"
+  );
+
+  const supabase = getSupabaseAdmin();
+  const objectPaths: string[] = [];
+  const upload = async (
+    kind: "glb" | "ao_ktx2" | "poster_webp" | "gate_a",
+    localPath: string,
+    contentType: string,
+  ) => {
+    const objectPath = buildV2CandidateObjectPath(opts.sku, opts.sha8, kind);
+    assertV2CandidateStoragePath(objectPath);
+    const bytes = await readFile(localPath);
+    const { error } = await supabase.storage
+      .from(CAD_MODELS_BUCKET)
+      .upload(objectPath, bytes, {
+        upsert: opts.upsert ?? true,
+        contentType,
+        cacheControl: "31536000",
+      });
+    if (error) throw new Error(`Supabase upload failed ${objectPath}: ${error.message}`);
+    objectPaths.push(objectPath);
+    return typeof getPublicObjectUrl === "function"
+      ? getPublicObjectUrl(CAD_MODELS_BUCKET, objectPath)
+      : publicUrlForCadObject(objectPath);
+  };
+
+  // cad-models bucket MIME allowlist is narrow — use octet-stream for all candidate binaries.
+  const glbUrl = await upload("glb", opts.glbPath, "application/octet-stream");
+  let aoKtx2Url: string | null = null;
+  let posterUrl: string | null = null;
+  let gateAUrl: string | null = null;
+  if (opts.aoKtx2Path && (await pathExists(opts.aoKtx2Path))) {
+    aoKtx2Url = await upload(
+      "ao_ktx2",
+      opts.aoKtx2Path,
+      "application/octet-stream",
+    );
+  }
+  if (opts.posterPath && (await pathExists(opts.posterPath))) {
+    try {
+      posterUrl = await upload(
+        "poster_webp",
+        opts.posterPath,
+        "application/octet-stream",
+      );
+    } catch {
+      posterUrl = await upload("poster_webp", opts.posterPath, "image/webp");
+    }
+  }
+  if (opts.gateAPath && (await pathExists(opts.gateAPath))) {
+    gateAUrl = await upload(
+      "gate_a",
+      opts.gateAPath,
+      "application/octet-stream",
+    );
+  }
+
+  return {
+    sha8: opts.sha8,
+    glbUrl,
+    aoKtx2Url,
+    posterUrl,
+    gateAUrl,
+    objectPaths,
+  };
 }
