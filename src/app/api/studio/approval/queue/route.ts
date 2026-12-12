@@ -10,9 +10,48 @@ import {
   buildCc3dPreviewUrl,
   type ApprovalCandidateView,
 } from "@/server/cad/approvalStudio";
+import { STAND_IN_3D_ENTRIES } from "@/server/sentinel/standIns";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 30;
+
+/** Always surface the 7 Phase-1 Stand-In blocked families in Approval Studio. */
+function standInQueueSeeds(): ApprovalCandidateView[] {
+  return STAND_IN_3D_ENTRIES.map((e) => {
+    const catalogLwh: [number, number, number] = [
+      Math.max(e.catalogLxWxHIn.l, e.catalogLxWxHIn.w),
+      Math.min(e.catalogLxWxHIn.l, e.catalogLxWxHIn.w),
+      e.catalogLxWxHIn.h ?? 14,
+    ];
+    const measuredLwh: [number, number, number] = [
+      Math.max(e.meshIntentLxWxHIn.l, e.meshIntentLxWxHIn.w),
+      Math.min(e.meshIntentLxWxHIn.l, e.meshIntentLxWxHIn.w),
+      e.meshIntentLxWxHIn.h ?? catalogLwh[2],
+    ];
+    return {
+      sku: e.familySku,
+      wooProductId: e.wooProductId,
+      familyName: e.familyTitle,
+      status: "stand_in_blocked",
+      isStandIn: true,
+      catalogLwh,
+      measuredLwh,
+      deltaIn: [
+        measuredLwh[0] - catalogLwh[0],
+        measuredLwh[1] - catalogLwh[1],
+        measuredLwh[2] - catalogLwh[2],
+      ],
+      gateAOk: false,
+      gateBOk: null,
+      gateCStatus: "block",
+      beforeObjUrl: null,
+      afterGlbUrl: null,
+      posterUrl: null,
+      contactSheetUrl: null,
+      previewQrUrl: `https://www.ccpatio.com/?p=${e.wooProductId}`,
+    };
+  });
+}
 
 const CANARY_SEEDS: ApprovalCandidateView[] = [
   {
@@ -105,6 +144,7 @@ export async function GET() {
 
     const bySku = new Map<string, ApprovalCandidateView>();
     for (const seed of CANARY_SEEDS) bySku.set(seed.sku, { ...seed });
+    for (const seed of standInQueueSeeds()) bySku.set(seed.sku, { ...seed });
 
     for (const r of rows) {
       if (!r.sku) continue;
@@ -112,6 +152,8 @@ export async function GET() {
       const gateA = (r.gateA ?? {}) as Record<string, unknown>;
       const gateB = (r.gateB ?? {}) as { ok?: boolean };
       const prior = bySku.get(sku);
+      // Never overwrite Stand-In seeds with a harvested sibling row.
+      if (prior?.isStandIn) continue;
       const productUrl =
         r.productUrl || prior?.previewQrUrl?.split("?")[0] || `https://www.ccpatio.com/`;
       bySku.set(sku, {
