@@ -1649,6 +1649,28 @@ export const ecommerce_listings = pgTable(
      * upload → visual/BOM approval → storefront / Katana fulfillment.
      */
     cad_asset_lineage_id: uuid("cad_asset_lineage_id"),
+    /**
+     * PR #45 — isolated Finisher v2.1 candidate governance.
+     * Live storefront stays on `legacy_obj` until Approval Studio promotes.
+     */
+    viewer_3d_engine: text("viewer_3d_engine").notNull().default("legacy_obj"),
+    v2_candidate_glb_url: text("v2_candidate_glb_url"),
+    v2_candidate_ao_ktx2_url: text("v2_candidate_ao_ktx2_url"),
+    v2_candidate_poster_webp_url: text("v2_candidate_poster_webp_url"),
+    v2_candidate_sha8: text("v2_candidate_sha8"),
+    v2_candidate_status: text("v2_candidate_status").notNull().default("none"),
+    v2_gate_a_report_json: jsonb("v2_gate_a_report_json")
+      .$type<Record<string, unknown>>()
+      .notNull()
+      .default(sql`'{}'::jsonb`),
+    v2_gate_b_report_json: jsonb("v2_gate_b_report_json")
+      .$type<Record<string, unknown>>()
+      .notNull()
+      .default(sql`'{}'::jsonb`),
+    v2_gate_c_report_json: jsonb("v2_gate_c_report_json")
+      .$type<Record<string, unknown>>()
+      .notNull()
+      .default(sql`'{}'::jsonb`),
   },
   (table) => [
     index("ecommerce_listings_global_sku_idx").on(table.global_sku),

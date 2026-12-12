@@ -1,0 +1,9 @@
+{
+  "sku": "FIN-BRV-DOU-CHS-58X79",
+  "sourceLabel": "stand_in_bravada_double_chaise",
+  "targetLwh": [79, 58, 14],
+  "measuredLwh": [107, 58, 14],
+  "minY": 0.0,
+  "deltaL_in": 28,
+  "note": "Known Stand-In pathology: ~+28 in on long axis vs catalog. Gate A must FAIL CLOSED."
+}
