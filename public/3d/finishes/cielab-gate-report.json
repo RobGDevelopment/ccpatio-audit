@@ -1,0 +1,1100 @@
+[
+  {
+    "sku": "FAB-CAN-WHI",
+    "materialFamily": "sunbrella_cloth",
+    "substrateId": "sub_sunbrella_boucle",
+    "renderMode": "textured_ktx2",
+    "targetSlots": [
+      "Cushion",
+      "Pillows"
+    ],
+    "repeatInchesX": 1,
+    "repeatInchesY": 1,
+    "cielab": {
+      "deltaL95": 3.885725187478749,
+      "deltaC95": 4,
+      "banAlbedoBump": false
+    },
+    "whiteCeiling": {
+      "ceiling": 0.84,
+      "wasClamped": true,
+      "maxLinearBefore": 0.9130986517934192,
+      "maxLinearAfter": 0.84
+    }
+  },
+  {
+    "sku": "FAB-CAN-BLA",
+    "materialFamily": "sunbrella_cloth",
+    "substrateId": "sub_sunbrella_boucle",
+    "renderMode": "textured_ktx2",
+    "targetSlots": [
+      "Cushion",
+      "Pillows"
+    ],
+    "repeatInchesX": 1,
+    "repeatInchesY": 1,
+    "cielab": {
+      "deltaL95": 4.89670176970373,
+      "deltaC95": 0,
+      "banAlbedoBump": false
+    },
+    "whiteCeiling": {
+      "ceiling": 0.84,
+      "wasClamped": false,
+      "maxLinearBefore": 0.010329823029626936,
+      "maxLinearAfter": 0.010329823029626936
+    }
+  },
+  {
+    "sku": "FAB-CAN-HEN",
+    "materialFamily": "sunbrella_cloth",
+    "substrateId": "sub_sunbrella_boucle",
+    "renderMode": "textured_ktx2",
+    "targetSlots": [
+      "Cushion",
+      "Pillows"
+    ],
+    "repeatInchesX": 1,
+    "repeatInchesY": 1,
+    "cielab": {
+      "deltaL95": 4.020777149794792,
+      "deltaC95": 4,
+      "banAlbedoBump": false
+    },
+    "whiteCeiling": {
+      "ceiling": 0.84,
+      "wasClamped": false,
+      "maxLinearBefore": 0.2581828529215958,
+      "maxLinearAfter": 0.2581828529215958
+    }
+  },
+  {
+    "sku": "FAB-CAN-NAV",
+    "materialFamily": "sunbrella_cloth",
+    "substrateId": "sub_sunbrella_boucle",
+    "renderMode": "textured_ktx2",
+    "targetSlots": [
+      "Cushion",
+      "Pillows"
+    ],
+    "repeatInchesX": 1,
+    "repeatInchesY": 1,
+    "cielab": {
+      "deltaL95": 4.7616647266087035,
+      "deltaC95": 4,
+      "banAlbedoBump": false
+    },
+    "whiteCeiling": {
+      "ceiling": 0.84,
+      "wasClamped": false,
+      "maxLinearBefore": 0.06847816984440017,
+      "maxLinearAfter": 0.06847816984440017
+    }
+  },
+  {
+    "sku": "FAB-RIT-NEC",
+    "materialFamily": "sunbrella_cloth",
+    "substrateId": "sub_sunbrella_jacquard",
+    "renderMode": "textured_ktx2",
+    "targetSlots": [
+      "Cushion",
+      "Pillows"
+    ],
+    "repeatInchesX": 27,
+    "repeatInchesY": 25.25,
+    "cielab": {
+      "deltaL95": 18,
+      "deltaC95": 8,
+      "banAlbedoBump": true
+    },
+    "whiteCeiling": {
+      "ceiling": 0.84,
+      "wasClamped": false,
+      "maxLinearBefore": 0.6583748172794485,
+      "maxLinearAfter": 0.6583748172794485
+    }
+  },
+  {
+    "sku": "FAB-RIT-ROS",
+    "materialFamily": "sunbrella_cloth",
+    "substrateId": "sub_sunbrella_jacquard",
+    "renderMode": "textured_ktx2",
+    "targetSlots": [
+      "Cushion",
+      "Pillows"
+    ],
+    "repeatInchesX": 27,
+    "repeatInchesY": 25.25,
+    "cielab": {
+      "deltaL95": 18,
+      "deltaC95": 8,
+      "banAlbedoBump": true
+    },
+    "whiteCeiling": {
+      "ceiling": 0.84,
+      "wasClamped": false,
+      "maxLinearBefore": 0.21223075741405523,
+      "maxLinearAfter": 0.21223075741405523
+    }
+  },
+  {
+    "sku": "FAB-MET-CLO",
+    "materialFamily": "sunbrella_cloth",
+    "substrateId": "sub_sunbrella_boucle",
+    "renderMode": "textured_ktx2",
+    "targetSlots": [
+      "Cushion",
+      "Pillows"
+    ],
+    "repeatInchesX": 1,
+    "repeatInchesY": 1,
+    "cielab": {
+      "deltaL95": 0.5390055826667761,
+      "deltaC95": 4,
+      "banAlbedoBump": false
+    },
+    "whiteCeiling": {
+      "ceiling": 0.84,
+      "wasClamped": false,
+      "maxLinearBefore": 0.5775804404296506,
+      "maxLinearAfter": 0.5775804404296506
+    }
+  },
+  {
+    "sku": "FAB-HER-PAP",
+    "materialFamily": "sunbrella_cloth",
+    "substrateId": "sub_sunbrella_boucle",
+    "renderMode": "textured_ktx2",
+    "targetSlots": [
+      "Cushion",
+      "Pillows"
+    ],
+    "repeatInchesX": 1,
+    "repeatInchesY": 1,
+    "cielab": {
+      "deltaL95": 2.410128821337608,
+      "deltaC95": 4,
+      "banAlbedoBump": false
+    },
+    "whiteCeiling": {
+      "ceiling": 0.84,
+      "wasClamped": false,
+      "maxLinearBefore": 0.8069522576692516,
+      "maxLinearAfter": 0.8069522576692516
+    }
+  },
+  {
+    "sku": "FAB-CAB-CLA",
+    "materialFamily": "sunbrella_cloth",
+    "substrateId": "sub_sunbrella_jacquard",
+    "renderMode": "textured_ktx2",
+    "targetSlots": [
+      "Cushion",
+      "Pillows"
+    ],
+    "repeatInchesX": 7,
+    "repeatInchesY": 7,
+    "cielab": {
+      "deltaL95": 18,
+      "deltaC95": 8,
+      "banAlbedoBump": true
+    },
+    "whiteCeiling": {
+      "ceiling": 0.84,
+      "wasClamped": true,
+      "maxLinearBefore": 0.846873231509858,
+      "maxLinearAfter": 0.84
+    }
+  },
+  {
+    "sku": "FAB-SHE-LIN",
+    "materialFamily": "sunbrella_cloth",
+    "substrateId": "sub_sunbrella_boucle",
+    "renderMode": "textured_ktx2",
+    "targetSlots": [
+      "Cushion",
+      "Pillows"
+    ],
+    "repeatInchesX": 1,
+    "repeatInchesY": 1,
+    "cielab": {
+      "deltaL95": 1.3669235244140099,
+      "deltaC95": 4,
+      "banAlbedoBump": false
+    },
+    "whiteCeiling": {
+      "ceiling": 0.84,
+      "wasClamped": false,
+      "maxLinearBefore": 0.6938717612919899,
+      "maxLinearAfter": 0.6938717612919899
+    }
+  },
+  {
+    "sku": "FAB-POS-SAP",
+    "materialFamily": "sunbrella_cloth",
+    "substrateId": "sub_sunbrella_boucle",
+    "renderMode": "textured_ktx2",
+    "targetSlots": [
+      "Cushion",
+      "Pillows"
+    ],
+    "repeatInchesX": 1,
+    "repeatInchesY": 1,
+    "cielab": {
+      "deltaL95": 4.337231462489401,
+      "deltaC95": 4,
+      "banAlbedoBump": false
+    },
+    "whiteCeiling": {
+      "ceiling": 0.84,
+      "wasClamped": false,
+      "maxLinearBefore": 0.1559264637078274,
+      "maxLinearAfter": 0.1559264637078274
+    }
+  },
+  {
+    "sku": "FAB-CRU-ASH",
+    "materialFamily": "sunbrella_cloth",
+    "substrateId": "sub_sunbrella_boucle",
+    "renderMode": "textured_ktx2",
+    "targetSlots": [
+      "Cushion",
+      "Pillows"
+    ],
+    "repeatInchesX": 1,
+    "repeatInchesY": 1,
+    "cielab": {
+      "deltaL95": 1.3501414263128786,
+      "deltaC95": 4,
+      "banAlbedoBump": false
+    },
+    "whiteCeiling": {
+      "ceiling": 0.84,
+      "wasClamped": false,
+      "maxLinearBefore": 0.39157247774972326,
+      "maxLinearAfter": 0.39157247774972326
+    }
+  },
+  {
+    "sku": "FAB-DUM-STU",
+    "materialFamily": "sunbrella_cloth",
+    "substrateId": "sub_sunbrella_boucle",
+    "renderMode": "textured_ktx2",
+    "targetSlots": [
+      "Cushion",
+      "Pillows"
+    ],
+    "repeatInchesX": 1,
+    "repeatInchesY": 1,
+    "cielab": {
+      "deltaL95": 0.0739160601691724,
+      "deltaC95": 4,
+      "banAlbedoBump": false
+    },
+    "whiteCeiling": {
+      "ceiling": 0.84,
+      "wasClamped": false,
+      "maxLinearBefore": 0.5520114015120001,
+      "maxLinearAfter": 0.5520114015120001
+    }
+  },
+  {
+    "sku": "FAB-RUE-COS",
+    "materialFamily": "sunbrella_cloth",
+    "substrateId": "sub_sunbrella_boucle",
+    "renderMode": "textured_ktx2",
+    "targetSlots": [
+      "Cushion",
+      "Pillows"
+    ],
+    "repeatInchesX": 1,
+    "repeatInchesY": 1,
+    "cielab": {
+      "deltaL95": 1.992406931970086,
+      "deltaC95": 4,
+      "banAlbedoBump": false
+    },
+    "whiteCeiling": {
+      "ceiling": 0.84,
+      "wasClamped": false,
+      "maxLinearBefore": 0.39157247774972326,
+      "maxLinearAfter": 0.39157247774972326
+    }
+  },
+  {
+    "sku": "FAB-PRE-FAW",
+    "materialFamily": "sunbrella_cloth",
+    "substrateId": "sub_sunbrella_jacquard",
+    "renderMode": "textured_ktx2",
+    "targetSlots": [
+      "Cushion",
+      "Pillows"
+    ],
+    "repeatInchesX": 8,
+    "repeatInchesY": 8,
+    "cielab": {
+      "deltaL95": 18,
+      "deltaC95": 8,
+      "banAlbedoBump": true
+    },
+    "whiteCeiling": {
+      "ceiling": 0.84,
+      "wasClamped": false,
+      "maxLinearBefore": 0.5840784178911641,
+      "maxLinearAfter": 0.5840784178911641
+    }
+  },
+  {
+    "sku": "FAB-KIN-SIL",
+    "materialFamily": "sunbrella_cloth",
+    "substrateId": "sub_sunbrella_jacquard",
+    "renderMode": "textured_ktx2",
+    "targetSlots": [
+      "Cushion",
+      "Pillows"
+    ],
+    "repeatInchesX": 8,
+    "repeatInchesY": 8,
+    "cielab": {
+      "deltaL95": 18,
+      "deltaC95": 8,
+      "banAlbedoBump": true
+    },
+    "whiteCeiling": {
+      "ceiling": 0.84,
+      "wasClamped": false,
+      "maxLinearBefore": 0.7605245046752924,
+      "maxLinearAfter": 0.7605245046752924
+    }
+  },
+  {
+    "sku": "FAB-BEA-ULT",
+    "materialFamily": "ultraleather",
+    "substrateId": "sub_ultraleather_pebble",
+    "renderMode": "textured_ktx2",
+    "targetSlots": [
+      "Cushion",
+      "Pillows"
+    ],
+    "repeatInchesX": 0.6,
+    "repeatInchesY": 0.6,
+    "cielab": {
+      "deltaL95": 2.7809917125767205,
+      "deltaC95": 4,
+      "banAlbedoBump": false
+    },
+    "whiteCeiling": {
+      "ceiling": 0.84,
+      "wasClamped": false,
+      "maxLinearBefore": 0.8069522576692516,
+      "maxLinearAfter": 0.8069522576692516
+    }
+  },
+  {
+    "sku": "FAB-SNO-CAP",
+    "materialFamily": "ultraleather",
+    "substrateId": "sub_ultraleather_pebble",
+    "renderMode": "textured_ktx2",
+    "targetSlots": [
+      "Cushion",
+      "Pillows"
+    ],
+    "repeatInchesX": 0.6,
+    "repeatInchesY": 0.6,
+    "cielab": {
+      "deltaL95": 4.137024302594217,
+      "deltaC95": 4,
+      "banAlbedoBump": false
+    },
+    "whiteCeiling": {
+      "ceiling": 0.84,
+      "wasClamped": true,
+      "maxLinearBefore": 0.9301108583754237,
+      "maxLinearAfter": 0.84
+    }
+  },
+  {
+    "sku": "FAB-BLA-MOO",
+    "materialFamily": "ultraleather",
+    "substrateId": "sub_ultraleather_pebble",
+    "renderMode": "textured_ktx2",
+    "targetSlots": [
+      "Cushion",
+      "Pillows"
+    ],
+    "repeatInchesX": 0.6,
+    "repeatInchesY": 0.6,
+    "cielab": {
+      "deltaL95": 4.883877548202561,
+      "deltaC95": 0,
+      "banAlbedoBump": false
+    },
+    "whiteCeiling": {
+      "ceiling": 0.84,
+      "wasClamped": false,
+      "maxLinearBefore": 0.011612245179743885,
+      "maxLinearAfter": 0.011612245179743885
+    }
+  },
+  {
+    "sku": "FAB-SAV-ULT",
+    "materialFamily": "ultraleather",
+    "substrateId": "sub_ultraleather_pebble",
+    "renderMode": "textured_ktx2",
+    "targetSlots": [
+      "Cushion",
+      "Pillows"
+    ],
+    "repeatInchesX": 0.6,
+    "repeatInchesY": 0.6,
+    "cielab": {
+      "deltaL95": 0.8647268143367315,
+      "deltaC95": 4,
+      "banAlbedoBump": false
+    },
+    "whiteCeiling": {
+      "ceiling": 0.84,
+      "wasClamped": false,
+      "maxLinearBefore": 0.5520114015120001,
+      "maxLinearAfter": 0.5520114015120001
+    }
+  },
+  {
+    "sku": "DKT-ALDEM",
+    "materialFamily": "dekton_stone",
+    "substrateId": "sub_dekton_honed",
+    "renderMode": "textured_ktx2",
+    "targetSlots": [
+      "Top"
+    ],
+    "repeatInchesX": 4,
+    "repeatInchesY": 4,
+    "cielab": {
+      "deltaL95": 2.5893688065126947,
+      "deltaC95": 4,
+      "banAlbedoBump": false
+    },
+    "whiteCeiling": {
+      "ceiling": 0.84,
+      "wasClamped": false,
+      "maxLinearBefore": 0.26225065752969623,
+      "maxLinearAfter": 0.26225065752969623
+    }
+  },
+  {
+    "sku": "DKT-EDORA",
+    "materialFamily": "dekton_stone",
+    "substrateId": "sub_dekton_honed",
+    "renderMode": "textured_ktx2",
+    "targetSlots": [
+      "Top"
+    ],
+    "repeatInchesX": 4,
+    "repeatInchesY": 4,
+    "cielab": {
+      "deltaL95": 3.963610212197329,
+      "deltaC95": 1.3515558809539938,
+      "banAlbedoBump": false
+    },
+    "whiteCeiling": {
+      "ceiling": 0.84,
+      "wasClamped": false,
+      "maxLinearBefore": 0.1119324278369056,
+      "maxLinearAfter": 0.1119324278369056
+    }
+  },
+  {
+    "sku": "DKT-AURA",
+    "materialFamily": "dekton_stone",
+    "substrateId": "sub_dekton_honed",
+    "renderMode": "textured_ktx2",
+    "targetSlots": [
+      "Top"
+    ],
+    "repeatInchesX": 4,
+    "repeatInchesY": 4,
+    "cielab": {
+      "deltaL95": 1.901358782127448,
+      "deltaC95": 3.761119409410088,
+      "banAlbedoBump": false
+    },
+    "whiteCeiling": {
+      "ceiling": 0.84,
+      "wasClamped": false,
+      "maxLinearBefore": 0.32314320911295075,
+      "maxLinearAfter": 0.32314320911295075
+    }
+  },
+  {
+    "sku": "DKT-LUMINA",
+    "materialFamily": "dekton_stone",
+    "substrateId": "sub_dekton_honed",
+    "renderMode": "textured_ktx2",
+    "targetSlots": [
+      "Top"
+    ],
+    "repeatInchesX": 4,
+    "repeatInchesY": 4,
+    "cielab": {
+      "deltaL95": 0.43399832400608795,
+      "deltaC95": 4,
+      "banAlbedoBump": false
+    },
+    "whiteCeiling": {
+      "ceiling": 0.84,
+      "wasClamped": false,
+      "maxLinearBefore": 0.4793201831008268,
+      "maxLinearAfter": 0.4793201831008268
+    }
+  },
+  {
+    "sku": "DKT-NILIUM",
+    "materialFamily": "dekton_stone",
+    "substrateId": "sub_dekton_honed",
+    "renderMode": "textured_ktx2",
+    "targetSlots": [
+      "Top"
+    ],
+    "repeatInchesX": 4,
+    "repeatInchesY": 4,
+    "cielab": {
+      "deltaL95": 4.2627203451210995,
+      "deltaC95": 1.1881974101217645,
+      "banAlbedoBump": false
+    },
+    "whiteCeiling": {
+      "ceiling": 0.84,
+      "wasClamped": false,
+      "maxLinearBefore": 0.08437621154414882,
+      "maxLinearAfter": 0.08437621154414882
+    }
+  },
+  {
+    "sku": "DKT-STRATO",
+    "materialFamily": "dekton_stone",
+    "substrateId": "sub_dekton_honed",
+    "renderMode": "textured_ktx2",
+    "targetSlots": [
+      "Top"
+    ],
+    "repeatInchesX": 4,
+    "repeatInchesY": 4,
+    "cielab": {
+      "deltaL95": 2.97651332109538,
+      "deltaC95": 0.9248348166503408,
+      "banAlbedoBump": false
+    },
+    "whiteCeiling": {
+      "ceiling": 0.84,
+      "wasClamped": false,
+      "maxLinearBefore": 0.20507873639031693,
+      "maxLinearAfter": 0.20507873639031693
+    }
+  },
+  {
+    "sku": "PWD-BLACK",
+    "materialFamily": "powdercoat_matte",
+    "substrateId": "sub_powdercoat_matte",
+    "renderMode": "solid_calibrated",
+    "targetSlots": [
+      "Frame"
+    ],
+    "repeatInchesX": 0.4,
+    "repeatInchesY": 0.4,
+    "cielab": {
+      "deltaL95": 4.89670176970373,
+      "deltaC95": 0,
+      "banAlbedoBump": false
+    },
+    "whiteCeiling": {
+      "ceiling": 0.84,
+      "wasClamped": false,
+      "maxLinearBefore": 0.010329823029626936,
+      "maxLinearAfter": 0.010329823029626936
+    }
+  },
+  {
+    "sku": "PWD-WHITE",
+    "materialFamily": "powdercoat_matte",
+    "substrateId": "sub_powdercoat_matte",
+    "renderMode": "solid_calibrated",
+    "targetSlots": [
+      "Frame"
+    ],
+    "repeatInchesX": 0.4,
+    "repeatInchesY": 0.4,
+    "cielab": {
+      "deltaL95": 3.8084203539714725,
+      "deltaC95": 4,
+      "banAlbedoBump": false
+    },
+    "whiteCeiling": {
+      "ceiling": 0.84,
+      "wasClamped": true,
+      "maxLinearBefore": 0.9046611743911496,
+      "maxLinearAfter": 0.84
+    }
+  },
+  {
+    "sku": "PWD-OIL-RUB-BRONZE",
+    "materialFamily": "powdercoat_metallic",
+    "substrateId": "sub_powdercoat_metallic",
+    "renderMode": "solid_calibrated",
+    "targetSlots": [
+      "Frame"
+    ],
+    "repeatInchesX": 0.5,
+    "repeatInchesY": 0.5,
+    "cielab": {
+      "deltaL95": 4.689067950737154,
+      "deltaC95": 1.6842499212604765,
+      "banAlbedoBump": false
+    },
+    "whiteCeiling": {
+      "ceiling": 0.84,
+      "wasClamped": false,
+      "maxLinearBefore": 0.043735029256973465,
+      "maxLinearAfter": 0.043735029256973465
+    }
+  },
+  {
+    "sku": "PWD-LITE-BEIGE",
+    "materialFamily": "powdercoat_matte",
+    "substrateId": "sub_powdercoat_matte",
+    "renderMode": "solid_calibrated",
+    "targetSlots": [
+      "Frame"
+    ],
+    "repeatInchesX": 0.4,
+    "repeatInchesY": 0.4,
+    "cielab": {
+      "deltaL95": 0.29939130334934894,
+      "deltaC95": 4,
+      "banAlbedoBump": false
+    },
+    "whiteCeiling": {
+      "ceiling": 0.84,
+      "wasClamped": false,
+      "maxLinearBefore": 0.6104955708078648,
+      "maxLinearAfter": 0.6104955708078648
+    }
+  },
+  {
+    "sku": "PWD-BONE",
+    "materialFamily": "powdercoat_matte",
+    "substrateId": "sub_powdercoat_matte",
+    "renderMode": "solid_calibrated",
+    "targetSlots": [
+      "Frame"
+    ],
+    "repeatInchesX": 0.4,
+    "repeatInchesY": 0.4,
+    "cielab": {
+      "deltaL95": 2.0690746878702426,
+      "deltaC95": 4,
+      "banAlbedoBump": false
+    },
+    "whiteCeiling": {
+      "ceiling": 0.84,
+      "wasClamped": false,
+      "maxLinearBefore": 0.768151147247507,
+      "maxLinearAfter": 0.768151147247507
+    }
+  },
+  {
+    "sku": "PWD-FANUC-GRAY",
+    "materialFamily": "powdercoat_matte",
+    "substrateId": "sub_powdercoat_matte",
+    "renderMode": "solid_calibrated",
+    "targetSlots": [
+      "Frame"
+    ],
+    "repeatInchesX": 0.4,
+    "repeatInchesY": 0.4,
+    "cielab": {
+      "deltaL95": 2.8924464422250526,
+      "deltaC95": 1.5568110882283996,
+      "banAlbedoBump": false
+    },
+    "whiteCeiling": {
+      "ceiling": 0.84,
+      "wasClamped": false,
+      "maxLinearBefore": 0.2232279573168085,
+      "maxLinearAfter": 0.2232279573168085
+    }
+  },
+  {
+    "sku": "TJM-ANTHR",
+    "materialFamily": "tenjam_rotomold_pe",
+    "substrateId": "sub_rotomold_pe",
+    "renderMode": "solid_calibrated",
+    "targetSlots": [
+      "Body"
+    ],
+    "repeatInchesX": 0.5,
+    "repeatInchesY": 0.5,
+    "cielab": {
+      "deltaL95": 4.312479263991022,
+      "deltaC95": 0.3541027709371157,
+      "banAlbedoBump": false
+    },
+    "whiteCeiling": {
+      "ceiling": 0.84,
+      "wasClamped": false,
+      "maxLinearBefore": 0.07227185068231748,
+      "maxLinearAfter": 0.07227185068231748
+    }
+  },
+  {
+    "sku": "TJM-DKBLU",
+    "materialFamily": "tenjam_rotomold_pe",
+    "substrateId": "sub_rotomold_pe",
+    "renderMode": "solid_calibrated",
+    "targetSlots": [
+      "Body"
+    ],
+    "repeatInchesX": 0.5,
+    "repeatInchesY": 0.5,
+    "cielab": {
+      "deltaL95": 4.587164524577434,
+      "deltaC95": 4,
+      "banAlbedoBump": false
+    },
+    "whiteCeiling": {
+      "ceiling": 0.84,
+      "wasClamped": false,
+      "maxLinearBefore": 0.11443537382697373,
+      "maxLinearAfter": 0.11443537382697373
+    }
+  },
+  {
+    "sku": "TJM-DSSND",
+    "materialFamily": "tenjam_rotomold_pe",
+    "substrateId": "sub_rotomold_pe",
+    "renderMode": "speckled_pe_ktx2",
+    "targetSlots": [
+      "Body"
+    ],
+    "repeatInchesX": 4,
+    "repeatInchesY": 4,
+    "cielab": {
+      "deltaL95": 0.32886272561968355,
+      "deltaC95": 4,
+      "banAlbedoBump": false
+    },
+    "whiteCeiling": {
+      "ceiling": 0.84,
+      "wasClamped": false,
+      "maxLinearBefore": 0.5520114015120001,
+      "maxLinearAfter": 0.5520114015120001
+    }
+  },
+  {
+    "sku": "TJM-GRYGR",
+    "materialFamily": "tenjam_rotomold_pe",
+    "substrateId": "sub_rotomold_pe",
+    "renderMode": "speckled_pe_ktx2",
+    "targetSlots": [
+      "Body"
+    ],
+    "repeatInchesX": 4,
+    "repeatInchesY": 4,
+    "cielab": {
+      "deltaL95": 2.4584790566917327,
+      "deltaC95": 0,
+      "banAlbedoBump": false
+    },
+    "whiteCeiling": {
+      "ceiling": 0.84,
+      "wasClamped": false,
+      "maxLinearBefore": 0.25415209433082675,
+      "maxLinearAfter": 0.25415209433082675
+    }
+  },
+  {
+    "sku": "TJM-LTBLU",
+    "materialFamily": "tenjam_rotomold_pe",
+    "substrateId": "sub_rotomold_pe",
+    "renderMode": "solid_calibrated",
+    "targetSlots": [
+      "Body"
+    ],
+    "repeatInchesX": 0.5,
+    "repeatInchesY": 0.5,
+    "cielab": {
+      "deltaL95": 1.3934566984531538,
+      "deltaC95": 4,
+      "banAlbedoBump": false
+    },
+    "whiteCeiling": {
+      "ceiling": 0.84,
+      "wasClamped": false,
+      "maxLinearBefore": 0.5840784178911641,
+      "maxLinearAfter": 0.5840784178911641
+    }
+  },
+  {
+    "sku": "TJM-LIMEG",
+    "materialFamily": "tenjam_rotomold_pe",
+    "substrateId": "sub_rotomold_pe",
+    "renderMode": "solid_calibrated",
+    "targetSlots": [
+      "Body"
+    ],
+    "repeatInchesX": 0.5,
+    "repeatInchesY": 0.5,
+    "cielab": {
+      "deltaL95": 0.059253171081173894,
+      "deltaC95": 4,
+      "banAlbedoBump": false
+    },
+    "whiteCeiling": {
+      "ceiling": 0.84,
+      "wasClamped": false,
+      "maxLinearBefore": 0.5840784178911641,
+      "maxLinearAfter": 0.5840784178911641
+    }
+  },
+  {
+    "sku": "TJM-MDBLU",
+    "materialFamily": "tenjam_rotomold_pe",
+    "substrateId": "sub_rotomold_pe",
+    "renderMode": "solid_calibrated",
+    "targetSlots": [
+      "Body"
+    ],
+    "repeatInchesX": 0.5,
+    "repeatInchesY": 0.5,
+    "cielab": {
+      "deltaL95": 3.5201720065618587,
+      "deltaC95": 4,
+      "banAlbedoBump": false
+    },
+    "whiteCeiling": {
+      "ceiling": 0.84,
+      "wasClamped": false,
+      "maxLinearBefore": 0.3762621229909065,
+      "maxLinearAfter": 0.3762621229909065
+    }
+  },
+  {
+    "sku": "TJM-MDGRY",
+    "materialFamily": "tenjam_rotomold_pe",
+    "substrateId": "sub_rotomold_pe",
+    "renderMode": "solid_calibrated",
+    "targetSlots": [
+      "Body"
+    ],
+    "repeatInchesX": 0.5,
+    "repeatInchesY": 0.5,
+    "cielab": {
+      "deltaL95": 2.8924464422250526,
+      "deltaC95": 1.5568110882283996,
+      "banAlbedoBump": false
+    },
+    "whiteCeiling": {
+      "ceiling": 0.84,
+      "wasClamped": false,
+      "maxLinearBefore": 0.2232279573168085,
+      "maxLinearAfter": 0.2232279573168085
+    }
+  },
+  {
+    "sku": "TJM-ORANG",
+    "materialFamily": "tenjam_rotomold_pe",
+    "substrateId": "sub_rotomold_pe",
+    "renderMode": "solid_calibrated",
+    "targetSlots": [
+      "Body"
+    ],
+    "repeatInchesX": 0.5,
+    "repeatInchesY": 0.5,
+    "cielab": {
+      "deltaL95": 1.9060681717712658,
+      "deltaC95": 4,
+      "banAlbedoBump": false
+    },
+    "whiteCeiling": {
+      "ceiling": 0.84,
+      "wasClamped": false,
+      "maxLinearBefore": 0.7912979403326302,
+      "maxLinearAfter": 0.7912979403326302
+    }
+  },
+  {
+    "sku": "TJM-RED01",
+    "materialFamily": "tenjam_rotomold_pe",
+    "substrateId": "sub_rotomold_pe",
+    "renderMode": "solid_calibrated",
+    "targetSlots": [
+      "Body"
+    ],
+    "repeatInchesX": 0.5,
+    "repeatInchesY": 0.5,
+    "cielab": {
+      "deltaL95": 3.5692859438438074,
+      "deltaC95": 4,
+      "banAlbedoBump": false
+    },
+    "whiteCeiling": {
+      "ceiling": 0.84,
+      "wasClamped": false,
+      "maxLinearBefore": 0.5271151257058131,
+      "maxLinearAfter": 0.5271151257058131
+    }
+  },
+  {
+    "sku": "TJM-RIVER",
+    "materialFamily": "tenjam_rotomold_pe",
+    "substrateId": "sub_rotomold_pe",
+    "renderMode": "speckled_pe_ktx2",
+    "targetSlots": [
+      "Body"
+    ],
+    "repeatInchesX": 4,
+    "repeatInchesY": 4,
+    "cielab": {
+      "deltaL95": 1.974163345027793,
+      "deltaC95": 4,
+      "banAlbedoBump": false
+    },
+    "whiteCeiling": {
+      "ceiling": 0.84,
+      "wasClamped": false,
+      "maxLinearBefore": 0.32314320911295075,
+      "maxLinearAfter": 0.32314320911295075
+    }
+  },
+  {
+    "sku": "TJM-SURF1",
+    "materialFamily": "tenjam_rotomold_pe",
+    "substrateId": "sub_rotomold_pe",
+    "renderMode": "solid_calibrated",
+    "targetSlots": [
+      "Body"
+    ],
+    "repeatInchesX": 0.5,
+    "repeatInchesY": 0.5,
+    "cielab": {
+      "deltaL95": 1.8019828506456355,
+      "deltaC95": 4,
+      "banAlbedoBump": false
+    },
+    "whiteCeiling": {
+      "ceiling": 0.84,
+      "wasClamped": false,
+      "maxLinearBefore": 0.5711248294648731,
+      "maxLinearAfter": 0.5711248294648731
+    }
+  },
+  {
+    "sku": "TJM-VIOLE",
+    "materialFamily": "tenjam_rotomold_pe",
+    "substrateId": "sub_rotomold_pe",
+    "renderMode": "solid_calibrated",
+    "targetSlots": [
+      "Body"
+    ],
+    "repeatInchesX": 0.5,
+    "repeatInchesY": 0.5,
+    "cielab": {
+      "deltaL95": 3.9372223583666277,
+      "deltaC95": 4,
+      "banAlbedoBump": false
+    },
+    "whiteCeiling": {
+      "ceiling": 0.84,
+      "wasClamped": false,
+      "maxLinearBefore": 0.32314320911295075,
+      "maxLinearAfter": 0.32314320911295075
+    }
+  },
+  {
+    "sku": "TJM-WGRAN",
+    "materialFamily": "tenjam_rotomold_pe",
+    "substrateId": "sub_rotomold_pe",
+    "renderMode": "speckled_pe_ktx2",
+    "targetSlots": [
+      "Body"
+    ],
+    "repeatInchesX": 4,
+    "repeatInchesY": 4,
+    "cielab": {
+      "deltaL95": 2.9185676495761284,
+      "deltaC95": 4,
+      "banAlbedoBump": false
+    },
+    "whiteCeiling": {
+      "ceiling": 0.84,
+      "wasClamped": false,
+      "maxLinearBefore": 0.8069522576692516,
+      "maxLinearAfter": 0.8069522576692516
+    }
+  },
+  {
+    "sku": "TJM-WHITE",
+    "materialFamily": "tenjam_rotomold_pe",
+    "substrateId": "sub_rotomold_pe",
+    "renderMode": "solid_calibrated",
+    "targetSlots": [
+      "Body"
+    ],
+    "repeatInchesX": 0.5,
+    "repeatInchesY": 0.5,
+    "cielab": {
+      "deltaL95": 3.956627580202199,
+      "deltaC95": 3.3733512752869657,
+      "banAlbedoBump": false
+    },
+    "whiteCeiling": {
+      "ceiling": 0.84,
+      "wasClamped": true,
+      "maxLinearBefore": 0.9046611743911496,
+      "maxLinearAfter": 0.84
+    }
+  },
+  {
+    "sku": "TJM-YELLO",
+    "materialFamily": "tenjam_rotomold_pe",
+    "substrateId": "sub_rotomold_pe",
+    "renderMode": "solid_calibrated",
+    "targetSlots": [
+      "Body"
+    ],
+    "repeatInchesX": 0.5,
+    "repeatInchesY": 0.5,
+    "cielab": {
+      "deltaL95": 0.8958770483853473,
+      "deltaC95": 4,
+      "banAlbedoBump": false
+    },
+    "whiteCeiling": {
+      "ceiling": 0.84,
+      "wasClamped": false,
+      "maxLinearBefore": 0.8069522576692516,
+      "maxLinearAfter": 0.8069522576692516
+    }
+  },
+  {
+    "sku": "ACC-IRONWOOD-NAT",
+    "materialFamily": "ironwood_hardwood",
+    "substrateId": "sub_ironwood_grain",
+    "renderMode": "textured_ktx2",
+    "targetSlots": [
+      "Ironwood"
+    ],
+    "repeatInchesX": 24,
+    "repeatInchesY": 6,
+    "cielab": {
+      "deltaL95": 4.381888075312867,
+      "deltaC95": 4,
+      "banAlbedoBump": false
+    },
+    "whiteCeiling": {
+      "ceiling": 0.84,
+      "wasClamped": false,
+      "maxLinearBefore": 0.10702310297826761,
+      "maxLinearAfter": 0.10702310297826761
+    }
+  }
+]

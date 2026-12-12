@@ -245,7 +245,7 @@ export async function remintFinishSkuFromDisplayName(input: {
   currentSku: string;
   displayName: string;
   suggestedSku?: string | null;
-  category?: "fabric" | "powder" | "dekton" | null;
+  category?: "fabric" | "powder" | "dekton" | "tenjam" | "ironwood" | "accent" | null;
   actor: PortalAuditActor;
 }): Promise<RemintNameSkuResult> {
   const fromSku = input.currentSku.trim().toUpperCase();

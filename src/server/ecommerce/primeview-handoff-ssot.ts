@@ -49,7 +49,7 @@ import { parseWeightLb } from "@/server/ecommerce/build-dims";
 
 export type PartnerFinishView = {
   sku: string;
-  finishCategory: "fabric" | "powder" | "dekton";
+  finishCategory: "fabric" | "powder" | "dekton" | "tenjam" | "ironwood" | "accent";
   family: EcommerceFinishFamily;
   displayName: string;
   hexCode: string | null;

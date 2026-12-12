@@ -14,7 +14,13 @@ export type EcommerceFinishFamily =
   | "dekton"
   | "powder";
 
-export type EcommerceFinishCategory = "fabric" | "powder" | "dekton";
+export type EcommerceFinishCategory =
+  | "fabric"
+  | "powder"
+  | "dekton"
+  | "tenjam"
+  | "ironwood"
+  | "accent";
 
 export type EcommerceFinishDefinition = {
   sku: string;

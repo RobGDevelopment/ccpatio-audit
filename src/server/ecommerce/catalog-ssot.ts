@@ -106,7 +106,7 @@ export type FinishSSOT = {
   sku: string;
   displayName: string;
   displayNameIsOperatorLocked: boolean;
-  finishCategory: "fabric" | "powder" | "dekton";
+  finishCategory: "fabric" | "powder" | "dekton" | "tenjam" | "ironwood" | "accent";
   texture2kUrl: string | null;
   swatchThumbUrl: string | null;
   textureSha256: string | null;
