@@ -278,6 +278,9 @@ const TAB_LABEL: Record<TabKey, string> = {
   fabric: "Fabrics",
   powder: "Powder Coats",
   dekton: "Dekton Stone",
+  tenjam: "Tenjam Splash",
+  ironwood: "Ironwood",
+  accent: "Accents",
   addons: "Add-Ons",
 };
 
@@ -664,7 +667,14 @@ export default function SwatchesFinishesDrawer({
   }, [tab]);
 
   const counts = useMemo(() => {
-    const c: Record<FinishAssetCategory, number> = { fabric: 0, powder: 0, dekton: 0 };
+    const c: Record<FinishAssetCategory, number> = {
+      fabric: 0,
+      powder: 0,
+      dekton: 0,
+      tenjam: 0,
+      ironwood: 0,
+      accent: 0,
+    };
     for (const a of assets) c[a.finishCategory] += 1;
     return c;
   }, [assets]);

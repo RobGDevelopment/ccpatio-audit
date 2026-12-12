@@ -1685,7 +1685,7 @@ export const ecommerce_finish_assets = pgTable(
   {
     sku: text("sku").primaryKey(),
     finish_category: text("finish_category")
-      .$type<"fabric" | "powder" | "dekton">()
+      .$type<"fabric" | "powder" | "dekton" | "tenjam" | "ironwood" | "accent">()
       .notNull(),
     display_name: text("display_name").notNull(),
     hex_code: text("hex_code"),
@@ -1716,16 +1716,58 @@ export const ecommerce_finish_assets = pgTable(
       .$type<string[]>()
       .notNull()
       .default(sql`'[]'::jsonb`),
+    /** PR #44 PBR registry — material class for MeshPhysicalMaterial presets. */
+    material_family: text("material_family")
+      .$type<
+        | "sunbrella_cloth"
+        | "ultraleather"
+        | "powdercoat_matte"
+        | "powdercoat_metallic"
+        | "dekton_stone"
+        | "tenjam_rotomold_pe"
+        | "ironwood_hardwood"
+      >()
+      .notNull()
+      .default("sunbrella_cloth"),
+    substrate_id: text("substrate_id").notNull().default("sub_sunbrella_boucle"),
+    target_slots: text("target_slots")
+      .array()
+      .notNull()
+      .default(sql`ARRAY['Cushion']::text[]`),
+    render_mode: text("render_mode")
+      .$type<"textured_ktx2" | "solid_calibrated" | "speckled_pe_ktx2">()
+      .notNull()
+      .default("textured_ktx2"),
+    base_color_srgb_hex: text("base_color_srgb_hex"),
+    repeat_inches_x: numeric("repeat_inches_x", { precision: 6, scale: 2 })
+      .notNull()
+      .default("8.00"),
+    repeat_inches_y: numeric("repeat_inches_y", { precision: 6, scale: 2 })
+      .notNull()
+      .default("8.00"),
+    ktx2_1024_url: text("ktx2_1024_url"),
+    ktx2_2048_url: text("ktx2_2048_url"),
+    ar_fallback_1024_jpg_url: text("ar_fallback_1024_jpg_url"),
+    cielab_delta_l95: numeric("cielab_delta_l95", { precision: 5, scale: 2 }),
+    cielab_delta_c95: numeric("cielab_delta_c95", { precision: 5, scale: 2 }),
     updated_at: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
   },
   (table) => [
     check(
       "ecommerce_finish_assets_finish_category_check",
-      sql`${table.finish_category} IN ('fabric','powder','dekton')`,
+      sql`${table.finish_category} IN ('fabric','powder','dekton','tenjam','ironwood','accent')`,
     ),
     check(
       "ecommerce_finish_assets_quality_status_check",
       sql`${table.quality_status} IN ('placeholder_lowres','photoshoot_verified')`,
+    ),
+    check(
+      "ecommerce_finish_assets_material_family_check",
+      sql`${table.material_family} IN ('sunbrella_cloth','ultraleather','powdercoat_matte','powdercoat_metallic','dekton_stone','tenjam_rotomold_pe','ironwood_hardwood')`,
+    ),
+    check(
+      "ecommerce_finish_assets_render_mode_check",
+      sql`${table.render_mode} IN ('textured_ktx2','solid_calibrated','speckled_pe_ktx2')`,
     ),
   ],
 );

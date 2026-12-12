@@ -1,0 +1,25 @@
+{
+  "finishCount": 49,
+  "substrates": 8,
+  "albedoLinearWhiteCeiling": 0.84,
+  "uploaded": {
+    "sub_dekton_honed_n.ktx2": "https://nnvxmrwazvxuojgvzxrz.supabase.co/storage/v1/object/public/cad-models/pbr-substrates/f02b3cb0d876c3df-sub_dekton_honed_n.ktx2",
+    "sub_dekton_honed_r.ktx2": "https://nnvxmrwazvxuojgvzxrz.supabase.co/storage/v1/object/public/cad-models/pbr-substrates/8936bcefecaf7119-sub_dekton_honed_r.ktx2",
+    "sub_ironwood_grain_n.ktx2": "https://nnvxmrwazvxuojgvzxrz.supabase.co/storage/v1/object/public/cad-models/pbr-substrates/4ab580ad73c741ba-sub_ironwood_grain_n.ktx2",
+    "sub_ironwood_grain_r.ktx2": "https://nnvxmrwazvxuojgvzxrz.supabase.co/storage/v1/object/public/cad-models/pbr-substrates/771d96f64bbdd1d3-sub_ironwood_grain_r.ktx2",
+    "sub_powdercoat_matte_n.ktx2": "https://nnvxmrwazvxuojgvzxrz.supabase.co/storage/v1/object/public/cad-models/pbr-substrates/4b5f7086c78f9693-sub_powdercoat_matte_n.ktx2",
+    "sub_powdercoat_matte_r.ktx2": "https://nnvxmrwazvxuojgvzxrz.supabase.co/storage/v1/object/public/cad-models/pbr-substrates/65be60d6806a13a5-sub_powdercoat_matte_r.ktx2",
+    "sub_powdercoat_metallic_n.ktx2": "https://nnvxmrwazvxuojgvzxrz.supabase.co/storage/v1/object/public/cad-models/pbr-substrates/579b96f11f36614a-sub_powdercoat_metallic_n.ktx2",
+    "sub_powdercoat_metallic_r.ktx2": "https://nnvxmrwazvxuojgvzxrz.supabase.co/storage/v1/object/public/cad-models/pbr-substrates/da75b7c9fb4a9c15-sub_powdercoat_metallic_r.ktx2",
+    "sub_rotomold_pe_n.ktx2": "https://nnvxmrwazvxuojgvzxrz.supabase.co/storage/v1/object/public/cad-models/pbr-substrates/364b7dbd809db040-sub_rotomold_pe_n.ktx2",
+    "sub_rotomold_pe_r.ktx2": "https://nnvxmrwazvxuojgvzxrz.supabase.co/storage/v1/object/public/cad-models/pbr-substrates/299d89faf2d35a7f-sub_rotomold_pe_r.ktx2",
+    "sub_sunbrella_boucle_n.ktx2": "https://nnvxmrwazvxuojgvzxrz.supabase.co/storage/v1/object/public/cad-models/pbr-substrates/0723a5998607cddf-sub_sunbrella_boucle_n.ktx2",
+    "sub_sunbrella_boucle_r.ktx2": "https://nnvxmrwazvxuojgvzxrz.supabase.co/storage/v1/object/public/cad-models/pbr-substrates/02f5f41b0bf3e495-sub_sunbrella_boucle_r.ktx2",
+    "sub_sunbrella_jacquard_n.ktx2": "https://nnvxmrwazvxuojgvzxrz.supabase.co/storage/v1/object/public/cad-models/pbr-substrates/a30742e00c0e447a-sub_sunbrella_jacquard_n.ktx2",
+    "sub_sunbrella_jacquard_r.ktx2": "https://nnvxmrwazvxuojgvzxrz.supabase.co/storage/v1/object/public/cad-models/pbr-substrates/d48bd99d1c465994-sub_sunbrella_jacquard_r.ktx2",
+    "sub_ultraleather_pebble_n.ktx2": "https://nnvxmrwazvxuojgvzxrz.supabase.co/storage/v1/object/public/cad-models/pbr-substrates/b78eb4905dc7ca66-sub_ultraleather_pebble_n.ktx2",
+    "sub_ultraleather_pebble_r.ktx2": "https://nnvxmrwazvxuojgvzxrz.supabase.co/storage/v1/object/public/cad-models/pbr-substrates/5b4c903b6edaf05a-sub_ultraleather_pebble_r.ktx2",
+    "studio_showroom.hdr": "https://nnvxmrwazvxuojgvzxrz.supabase.co/storage/v1/object/public/cad-models/pbr-hdri/8bae7d11c468b6dc-studio_showroom.hdr"
+  },
+  "wooWrites": 0
+}

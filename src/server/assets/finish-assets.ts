@@ -29,7 +29,13 @@ import {
 
 export { PHASE1_DEKTONS };
 
-export type FinishCategory = "fabric" | "powder" | "dekton";
+export type FinishCategory =
+  | "fabric"
+  | "powder"
+  | "dekton"
+  | "tenjam"
+  | "ironwood"
+  | "accent";
 export type FinishQualityStatus = "placeholder_lowres" | "photoshoot_verified";
 export type FinishSourceType = "studio_photo" | "synthetic_fallback";
 
@@ -277,7 +283,14 @@ export async function seedEcommerceFinishAssets(): Promise<SeedFinishAssetsResul
   // Explicit restore path if Cabana was soft-disabled outside seed conflict.
   await enableEcommerceFinishAsset("FAB-CAB-CLA").catch(() => null);
 
-  const byCategory: Record<FinishCategory, number> = { fabric: 0, powder: 0, dekton: 0 };
+  const byCategory: Record<FinishCategory, number> = {
+    fabric: 0,
+    powder: 0,
+    dekton: 0,
+    tenjam: 0,
+    ironwood: 0,
+    accent: 0,
+  };
   for (const r of rows) byCategory[r.finish_category] += 1;
   const inserted = rows.filter((r) => !known.has(r.sku)).length;
   return {

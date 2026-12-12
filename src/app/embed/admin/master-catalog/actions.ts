@@ -4378,7 +4378,13 @@ export async function exportMiaAluminumPriceListCsv(): Promise<
 
 /* ───────────── Swatches, Finishes & 3D media (phase 3d-glb-and-hires-swatch-studio) ───────────── */
 
-export type FinishAssetCategory = "fabric" | "powder" | "dekton";
+export type FinishAssetCategory =
+  | "fabric"
+  | "powder"
+  | "dekton"
+  | "tenjam"
+  | "ironwood"
+  | "accent";
 
 /** Serializable finish registry row for the GHL drawer (numerics are plain numbers). */
 export interface FinishAssetView {
@@ -7471,7 +7477,7 @@ export async function remintFinishSkuFromDisplayNameAction(input: {
   currentSku: string;
   displayName: string;
   suggestedSku?: string | null;
-  category?: "fabric" | "powder" | "dekton" | null;
+  category?: FinishAssetCategory | null;
   embedToken?: string | null;
 }): Promise<
   | { ok: true; fromSku: string; toSku: string }
