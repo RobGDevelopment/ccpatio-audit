@@ -7,12 +7,16 @@ import { FINISHER_V21_CONTRACT } from "@/server/cad/v2CandidatePaths";
 import {
   CCPATIO_HUB_SHIPPING_PHP,
   CCPATIO_HUB_SHIPPING_README,
+  HUB_SHIPPING_ASSET_VER,
   HUB_SHIPPING_PLUGIN_BUILD,
   HUB_SHIPPING_PLUGIN_VERSION,
   buildCcpatioHubShippingZip,
   hubShippingPhpHasV186ZeroTrust,
 } from "@/server/shipping/woo-shipping-plugin-zip";
-import { HUB_SHIPPING_PLUGIN_VERSION as CLIENT_PLUGIN_VERSION } from "@/server/shipping/hub-shipping-plugin-version";
+import {
+  HUB_SHIPPING_ASSET_VER as CLIENT_ASSET_VER,
+  HUB_SHIPPING_PLUGIN_VERSION as CLIENT_PLUGIN_VERSION,
+} from "@/server/shipping/hub-shipping-plugin-version";
 import { readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 
@@ -165,6 +169,13 @@ describe("PR #48 — ccpatio-hub-shipping v1.8.12 storefront bridge", () => {
     // Nitro may fire footer scripts after DOMContentLoaded — readyState-safe boot.
     expect(CCPATIO_HUB_SHIPPING_PHP).toContain('document.readyState==="loading"');
     expect(CCPATIO_HUB_SHIPPING_PHP).toContain("setTimeout(boot,1200)");
+    // Cache-bust stamp after PR #54 merge so CDN/Nitro never serve pre-fix JS.
+    expect(HUB_SHIPPING_ASSET_VER).toBe("1.8.12-fe85cb9");
+    expect(CLIENT_ASSET_VER).toBe("1.8.12-fe85cb9");
+    expect(CCPATIO_HUB_SHIPPING_PHP).toContain(
+      "define( 'CCPATIO_HUB_SHIPPING_ASSET_VER', '1.8.12-fe85cb9' )",
+    );
+    expect(CCPATIO_HUB_SHIPPING_PHP).toContain("add_query_arg( 'ver', $asset_ver");
   });
 
   it("bridge hydrates glb/poster/ao from Hub public manifest (zero Woo writes)", () => {

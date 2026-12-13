@@ -4,3 +4,5 @@
  * Vitest asserts this stays equal to the zip module export (PHP payload at 1.8.12).
  */
 export const HUB_SHIPPING_PLUGIN_VERSION = "1.8.12";
+/** Mirror of `HUB_SHIPPING_ASSET_VER` — enqueue/query cache-buster only. */
+export const HUB_SHIPPING_ASSET_VER = "1.8.12-fe85cb9";
