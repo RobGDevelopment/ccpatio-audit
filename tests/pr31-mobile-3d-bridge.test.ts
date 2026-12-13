@@ -12,14 +12,14 @@ import {
 import { HUB_SHIPPING_PLUGIN_VERSION as CLIENT_PLUGIN_VERSION } from "@/server/shipping/hub-shipping-plugin-version";
 
 describe("PR #31 mobile 3D gallery bridge", () => {
-  it("keeps Version 1.8.12 and stamps mob3d-pr31 build", () => {
-    expect(HUB_SHIPPING_PLUGIN_VERSION).toBe("1.8.12");
-    expect(CLIENT_PLUGIN_VERSION).toBe("1.8.12");
-    expect(HUB_SHIPPING_PLUGIN_BUILD).toBe("pbr3d-zero-trust");
+  it("keeps Version 1.8.13 and stamps mob3d-pr31 build", () => {
+    expect(HUB_SHIPPING_PLUGIN_VERSION).toBe("1.8.13");
+    expect(CLIENT_PLUGIN_VERSION).toBe("1.8.13");
+    expect(HUB_SHIPPING_PLUGIN_BUILD).toBe("airgap-a2-legacy-w3d");
     expect(CCPATIO_HUB_SHIPPING_PHP).toContain(
-      "define( 'CCPATIO_HUB_SHIPPING_BUILD', 'pbr3d-zero-trust' )",
+      "define( 'CCPATIO_HUB_SHIPPING_BUILD', 'airgap-a2-legacy-w3d' )",
     );
-    expect(CCPATIO_HUB_SHIPPING_README).toContain("pbr3d-zero-trust");
+    expect(CCPATIO_HUB_SHIPPING_README).toContain("airgap-a2-legacy-w3d");
   });
 
   it("ships mobile View in 3D / Back to Photos bridge gated for ≤991px", () => {

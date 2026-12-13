@@ -21,6 +21,8 @@
     "qa:phase0-hygiene-live": "npx cross-env RUN_DB_TESTS=1 npx dotenv -e .env.test.local -e .env.local -- vitest run tests/phase13-hygiene-patch-live.test.ts",
     "qa:phase14-ledger-live": "npx cross-env RUN_DB_TESTS=1 npx dotenv -e .env.test.local -e .env.local -- vitest run tests/phase14-customer-deposit.test.ts tests/arizona-gaap-asc606-solana-pickup.test.ts",
     "qa:lifecycle": "npm run qa:phase1-build && npm run qa:schema-drift && npm run qa:phase2-db && npm run qa:phase0-unit && npm run qa:phase0-hygiene-live && npm run qa:phase14-ledger-live && npm run qa:phase4-webhooks && npm run qa:phase3-e2e",
+    "verify:live-v1813": "npx dotenv -e .env.local -- npx tsx scripts/audit/phaseD-live-pixel-proof.ts --post-upload",
+    "verify:live-v1813:preupload": "npx dotenv -e .env.local -- npx tsx scripts/audit/phaseD-live-pixel-proof.ts",
     "qa:ghost-customer": "npx dotenv -e .env.local -- tsx scripts/qa/ghost-customer-e2e.ts",
     "dev:pim": "next dev -p 3000",
     "dev:sandbox": "npm run dev --prefix 3d-sandbox",

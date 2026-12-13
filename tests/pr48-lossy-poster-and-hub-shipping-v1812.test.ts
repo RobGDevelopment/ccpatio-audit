@@ -67,21 +67,21 @@ describe("PR #48 — Gate A two-sided hero poster byte gate", () => {
 });
 
 describe("PR #48 — ccpatio-hub-shipping v1.8.12 storefront bridge", () => {
-  it("ships Version 1.8.12 / pbr3d-zero-trust build stamp", () => {
-    expect(HUB_SHIPPING_PLUGIN_VERSION).toBe("1.8.12");
-    expect(CLIENT_PLUGIN_VERSION).toBe("1.8.12");
-    expect(HUB_SHIPPING_PLUGIN_BUILD).toBe("pbr3d-zero-trust");
-    expect(CCPATIO_HUB_SHIPPING_PHP).toContain("Version: 1.8.12");
+  it("ships Version 1.8.13 / airgap-a2-legacy-w3d build stamp", () => {
+    expect(HUB_SHIPPING_PLUGIN_VERSION).toBe("1.8.13");
+    expect(CLIENT_PLUGIN_VERSION).toBe("1.8.13");
+    expect(HUB_SHIPPING_PLUGIN_BUILD).toBe("airgap-a2-legacy-w3d");
+    expect(CCPATIO_HUB_SHIPPING_PHP).toContain("Version: 1.8.13");
     expect(CCPATIO_HUB_SHIPPING_PHP).toContain(
-      "define( 'CCPATIO_HUB_SHIPPING_VERSION', '1.8.12' )",
+      "define( 'CCPATIO_HUB_SHIPPING_VERSION', '1.8.13' )",
     );
     expect(CCPATIO_HUB_SHIPPING_PHP).toContain(
-      "define( 'CCPATIO_HUB_SHIPPING_BUILD', 'pbr3d-zero-trust' )",
+      "define( 'CCPATIO_HUB_SHIPPING_BUILD', 'airgap-a2-legacy-w3d' )",
     );
     expect(CCPATIO_HUB_SHIPPING_PHP).toContain(
-      'content="1.8.12-pbr3d-zero-trust"',
+      'content="1.8.13-airgap-a2-legacy-w3d"',
     );
-    expect(CCPATIO_HUB_SHIPPING_README).toContain("Stable tag: 1.8.12");
+    expect(CCPATIO_HUB_SHIPPING_README).toContain("Stable tag: 1.8.13");
   });
 
   it("keeps hub-zero-trust commerce_guard contracts green", () => {
@@ -170,10 +170,10 @@ describe("PR #48 — ccpatio-hub-shipping v1.8.12 storefront bridge", () => {
     expect(CCPATIO_HUB_SHIPPING_PHP).toContain('document.readyState==="loading"');
     expect(CCPATIO_HUB_SHIPPING_PHP).toContain("setTimeout(boot,1200)");
     // Cache-bust stamp after PR #54 merge so CDN/Nitro never serve pre-fix JS.
-    expect(HUB_SHIPPING_ASSET_VER).toBe("1.8.12-fe85cb9");
-    expect(CLIENT_ASSET_VER).toBe("1.8.12-fe85cb9");
+    expect(HUB_SHIPPING_ASSET_VER).toBe("1.8.13-11db730");
+    expect(CLIENT_ASSET_VER).toBe("1.8.13-11db730");
     expect(CCPATIO_HUB_SHIPPING_PHP).toContain(
-      "define( 'CCPATIO_HUB_SHIPPING_ASSET_VER', '1.8.12-fe85cb9' )",
+      "define( 'CCPATIO_HUB_SHIPPING_ASSET_VER', '1.8.13-11db730' )",
     );
     expect(CCPATIO_HUB_SHIPPING_PHP).toContain("add_query_arg( 'ver', $asset_ver");
   });

@@ -66,9 +66,9 @@ describe("plugin v1.8.6 — zero-trust sync + cart", () => {
     if (workDir) rmSync(workDir, { recursive: true, force: true });
   });
 
-  it("ships v1.8.12 / pbr3d-zero-trust (v1.8.6 contract + $25 floor) and passes hubShippingPhpHasV186ZeroTrust", () => {
-    expect(HUB_SHIPPING_PLUGIN_VERSION).toBe("1.8.12");
-    expect(HUB_SHIPPING_PLUGIN_BUILD).toBe("pbr3d-zero-trust");
+  it("ships v1.8.13 / airgap-a2-legacy-w3d (v1.8.6 contract + $25 floor) and passes hubShippingPhpHasV186ZeroTrust", () => {
+    expect(HUB_SHIPPING_PLUGIN_VERSION).toBe("1.8.13");
+    expect(HUB_SHIPPING_PLUGIN_BUILD).toBe("airgap-a2-legacy-w3d");
     expect(hubShippingPhpHasV186ZeroTrust()).toBe(true);
     expect(hubShippingPhpHasV186ZeroTrust(baked)).toBe(true);
     expect(CCPATIO_HUB_SHIPPING_PHP).toContain(`Version: ${HUB_SHIPPING_PLUGIN_VERSION}`);

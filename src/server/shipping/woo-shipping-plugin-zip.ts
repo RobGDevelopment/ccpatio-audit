@@ -15,14 +15,14 @@ const BASIS_JS_PATH = `${PLUGIN_SLUG}/assets/basis/basis_transcoder.js`;
 const BASIS_WASM_PATH = `${PLUGIN_SLUG}/assets/basis/basis_transcoder.wasm`;
 
 /** Identifiable storefront plugin version — bump whenever checkout rate policy or Track A storefront contracts change. */
-/** WordPress plugin Version header — v1.8.12 owned 3D v2 bridge + pillow stage UX (PR #48). */
-export const HUB_SHIPPING_PLUGIN_VERSION = "1.8.12";
+/** WordPress plugin Version header — v1.8.13 hard v2 air-gap + Option A2 + Legacy-W3D Swatch Guard. */
+export const HUB_SHIPPING_PLUGIN_VERSION = "1.8.13";
 /** Alias kept for operator notes / Downloads zip labeling. */
 export const HUB_SHIPPING_PLUGIN_PACKAGE_LABEL = HUB_SHIPPING_PLUGIN_VERSION;
 /** Build stamp baked into PHP header so staging can prove the new ZIP is installed. */
-export const HUB_SHIPPING_PLUGIN_BUILD = "pbr3d-zero-trust";
+export const HUB_SHIPPING_PLUGIN_BUILD = "airgap-a2-legacy-w3d";
 /** Cache-bust stamp for enqueued JS/WASM URLs (WP Engine / CF / Nitro / Safari). */
-export const HUB_SHIPPING_ASSET_VER = "1.8.12-fe85cb9";
+export const HUB_SHIPPING_ASSET_VER = "1.8.13-11db730";
 
 function loadShippingAsset(fileName: string): Buffer {
   const abs = join(process.cwd(), "src", "server", "shipping", "assets", fileName);
@@ -161,13 +161,13 @@ export const CCPATIO_HUB_SHIPPING_PHP = `<?php
 /**
  * Plugin Name: CC Patio Hub Shipping
  * Description: Hub freight quotes (POST /api/shipping/quote) + WooCommerce → CC Patio Hub Sync (1-Click Pull) + local 1-Click Auto-Configure Store + APF canonical SKU guard + native Storefront Add-Ons cart pricing.
- * Version: 1.8.12
+ * Version: 1.8.13
  * Author: CC Patio
  * Requires at least: 5.8
  * Requires PHP: 7.4
  * WC requires at least: 6.0
  * Text Domain: ccpatio-hub-shipping
- * CC Patio Build: pbr3d-zero-trust
+ * CC Patio Build: airgap-a2-legacy-w3d
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -175,9 +175,13 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 define( 'CCPATIO_HUB_SHIPPING_FILE', __FILE__ );
-define( 'CCPATIO_HUB_SHIPPING_VERSION', '1.8.12' );
-define( 'CCPATIO_HUB_SHIPPING_ASSET_VER', '1.8.12-fe85cb9' );
-define( 'CCPATIO_HUB_SHIPPING_BUILD', 'pbr3d-zero-trust' );
+define( 'CCPATIO_HUB_SHIPPING_VERSION', '1.8.13' );
+define( 'CCPATIO_HUB_SHIPPING_ASSET_VER', '1.8.13-11db730' );
+define( 'CCPATIO_HUB_SHIPPING_BUILD', 'airgap-a2-legacy-w3d' );
+/** Hard air-gap: never boot Hub GLB v2 / enqueue viewer on www.ccpatio.com storefront. */
+define( 'CCPATIO_3D_V2_STOREFRONT_ENABLED', false );
+/** Option A2: hide Optional Add-Ons tray on storefront product pages. */
+define( 'CCPATIO_STOREFRONT_ADDONS_ENABLED', false );
 
 /**
  * v1.8.6 (P0-4): declare WooCommerce HPOS + Cart/Checkout Blocks compatibility.
@@ -271,7 +275,7 @@ function ccpatio_hub_try_filter_closed( $fn ) {
 
 function ccpatio_hub_zero_trust_build_meta() {
         try {
-                echo '<meta name="x-ccpatio-hub-build" content="1.8.12-pbr3d-zero-trust" />' . "\n";
+                echo '<meta name="x-ccpatio-hub-build" content="1.8.13-airgap-a2-legacy-w3d" />' . "\n";
                 if ( function_exists( 'is_product' ) && is_product() && function_exists( 'ccpatio_hub_3d_engine_meta_tags' ) ) {
                         ccpatio_hub_3d_engine_meta_tags();
                 }
@@ -1034,7 +1038,7 @@ function ccpatio_hub_sync_render_page() {
                 if (btn) {
                         btn.addEventListener('click', function () {
                                 btn.disabled = true;
-                                log.textContent = 'Pulling feed from Hub (paginated v1.8.12)…\\n';
+                                log.textContent = 'Pulling feed from Hub (paginated v1.8.13)…\\n';
                                 var phase = 'finishes';
                                 var offset = 0;
                                 var limit = 6;
@@ -4544,6 +4548,10 @@ function ccpatio_hub_render_storefront_addons() {
         if ( ! is_object( $product ) || ! method_exists( $product, 'get_id' ) ) {
                 return;
         }
+        // Option A2 (v1.8.13): hard-hide Optional Add-Ons on storefront PDPs.
+        if ( defined( 'CCPATIO_STOREFRONT_ADDONS_ENABLED' ) && ! CCPATIO_STOREFRONT_ADDONS_ENABLED ) {
+                return;
+        }
         if ( ! apply_filters( 'ccpatio_render_native_addons', true, $product ) ) {
                 return;
         }
@@ -4764,7 +4772,7 @@ function ccpatio_hub_mobile_3d_gallery_bridge() {
         echo '<script id="ccpatio-mobile-3d-bridge-js">(function(){'
                 . 'if(window.matchMedia&&!window.matchMedia("(max-width:991px)").matches)return;'
                 . 'function ready(fn){if(document.readyState!=="loading")fn();else document.addEventListener("DOMContentLoaded",fn);}'
-                . 'function isV2Engine(){try{var q=new URLSearchParams(location.search).get("cc3d_preview");if(q==="v2")return true;if(q==="legacy")return false;}catch(e){}var m=document.querySelector("meta[name=\\"x-ccpatio-3d-engine\\"]");if(m&&m.getAttribute("content")==="hub_glb_v2")return true;if(document.body&&document.body.getAttribute("data-ccpatio-3d-engine")==="hub_glb_v2")return true;if(document.getElementById("ccpatio-3d-stage"))return true;return false;}'
+                . 'function isV2Engine(){try{var q=new URLSearchParams(location.search).get("cc3d_preview");if(q==="legacy")return false;/*v1.8.13 air-gap: ignore v2*/}catch(e){}var m=document.querySelector("meta[name=\\"x-ccpatio-3d-engine\\"]");if(m&&m.getAttribute("content")==="hub_glb_v2")return true;if(document.body&&document.body.getAttribute("data-ccpatio-3d-engine")==="hub_glb_v2")return true;if(document.getElementById("ccpatio-3d-stage"))return true;return false;}'
                 . 'ready(function(){'
                 . 'function rectZero(el){if(!el)return true;var r=el.getBoundingClientRect();return !(r.width>0&&r.height>0);}'
                 . 'function parentHidden(el){var p=el;while(p&&p!==document.body){var cs=window.getComputedStyle(p);if(cs.display==="none"||cs.visibility==="hidden"||parseFloat(cs.opacity||"1")===0)return true;p=p.parentElement;}return false;}'
@@ -7129,16 +7137,21 @@ function ccpatio_hub_wapf_swatch_cover_css() {
 }
 
 /**
- * PR #48 / v1.8.12 — fail-closed 3D engine routing + owned viewer bridge.
- * Default: legacy .obj (PrimeView) unless _ccpatio_3d_engine=hub_glb_v2 OR ?cc3d_preview=v2.
- * ?cc3d_preview=legacy forces legacy even on promoted SKUs.
+ * PR #48 / v1.8.13 — fail-closed 3D engine routing + hard storefront air-gap.
+ * v1.8.13: CCPATIO_3D_V2_STOREFRONT_ENABLED=false → ignore ?cc3d_preview=v2 and never enqueue v2.
+ * Default: legacy .obj (PrimeView). Phase C may re-enable after Rob sign-off.
  */
 function ccpatio_hub_3d_preview_query() {
         $raw = isset( $_GET['cc3d_preview'] ) ? strtolower( trim( (string) $_GET['cc3d_preview'] ) ) : '';
-        if ( 'v2' === $raw || 'legacy' === $raw ) {
-                return $raw;
+        // v1.8.13 air-gap: ignore v2 query entirely on storefront.
+        if ( 'legacy' === $raw ) {
+                return 'legacy';
         }
         return '';
+}
+
+function ccpatio_hub_3d_v2_storefront_enabled() {
+        return defined( 'CCPATIO_3D_V2_STOREFRONT_ENABLED' ) && CCPATIO_3D_V2_STOREFRONT_ENABLED;
 }
 
 function ccpatio_hub_3d_engine_for_product( $product_id ) {
@@ -7146,18 +7159,24 @@ function ccpatio_hub_3d_engine_for_product( $product_id ) {
         if ( $product_id <= 0 ) {
                 return 'legacy_obj';
         }
+        if ( ! ccpatio_hub_3d_v2_storefront_enabled() ) {
+                return 'legacy_obj';
+        }
         $preview = ccpatio_hub_3d_preview_query();
         if ( 'legacy' === $preview ) {
                 return 'legacy_obj';
         }
         $engine = (string) get_post_meta( $product_id, '_ccpatio_3d_engine', true );
-        if ( 'hub_glb_v2' === $engine || 'v2' === $preview ) {
+        if ( 'hub_glb_v2' === $engine ) {
                 return 'hub_glb_v2';
         }
         return 'legacy_obj';
 }
 
 function ccpatio_hub_3d_should_boot_v2( $product_id = 0 ) {
+        if ( ! ccpatio_hub_3d_v2_storefront_enabled() ) {
+                return false;
+        }
         if ( $product_id <= 0 && function_exists( 'get_the_ID' ) ) {
                 $product_id = (int) get_the_ID();
         }
@@ -7183,7 +7202,7 @@ function ccpatio_hub_3d_engine_meta_tags() {
         $engine = ccpatio_hub_3d_engine_for_product( $pid );
         echo '<meta name="x-ccpatio-3d-engine" content="' . esc_attr( $engine ) . '" />' . "\\n";
         if ( function_exists( 'is_product' ) && is_product() ) {
-                echo '<meta name="x-ccpatio-hub-build" content="1.8.12-pbr3d-zero-trust" />' . "\\n";
+                echo '<meta name="x-ccpatio-hub-build" content="1.8.13-airgap-a2-legacy-w3d" />' . "\\n";
         }
 }
 
@@ -7203,7 +7222,11 @@ function ccpatio_hub_enqueue_owned_3d_bridge() {
         if ( ! ccpatio_hub_3d_should_boot_v2( $pid ) ) {
                 return;
         }
-        $asset_ver = defined( 'CCPATIO_HUB_SHIPPING_ASSET_VER' ) ? CCPATIO_HUB_SHIPPING_ASSET_VER : '1.8.12-fe85cb9';
+        // Hard air-gap double-check (should_boot_v2 already false when flag off).
+        if ( ! ccpatio_hub_3d_v2_storefront_enabled() ) {
+                return;
+        }
+        $asset_ver = defined( 'CCPATIO_HUB_SHIPPING_ASSET_VER' ) ? CCPATIO_HUB_SHIPPING_ASSET_VER : '1.8.13-11db730';
         $bridge = ccpatio_hub_3d_plugin_asset_url( 'assets/js/ccpatio-3d-bridge.v1.8.12.js' );
         $viewer = ccpatio_hub_3d_plugin_asset_url( 'assets/js/ccpatio-viewer-3d.v1.8.12.js' );
         if ( '' === $bridge || '' === $viewer ) {
@@ -7296,6 +7319,31 @@ function ccpatio_hub_purge_nitro_on_3d_engine_meta( $meta_id, $object_id, $meta_
 }
 add_action( 'updated_post_meta', 'ccpatio_hub_purge_nitro_on_3d_engine_meta', 20, 4 );
 add_action( 'added_post_meta', 'ccpatio_hub_purge_nitro_on_3d_engine_meta', 20, 4 );
+
+/**
+ * v1.8.13 Legacy-W3D Swatch Guard
+ * PrimeView injects poison data-w3d-hires (*_metallic_single_map.jpg / bronze_v2_seamless_2048.jpg)
+ * from its internal "3D Swatch Textures" option (not Woo REST meta). Strip those attrs so
+ * frontend.js falls back to data-zoom-url / img.src (PWD-*-512 + Tenjam WH-White). Also force
+ * material.color = #ffffff when applying light textures so Red→White / Cabana→Canvas White works.
+ */
+add_action( 'wp_footer', function(){ ccpatio_hub_try_action( 'ccpatio_hub_legacy_w3d_swatch_guard' ); }, 99 );
+function ccpatio_hub_legacy_w3d_swatch_guard() {
+        if ( ! function_exists( 'is_product' ) || ! is_product() ) {
+                return;
+        }
+        echo '<script id="ccpatio-legacy-w3d-swatch-guard">(function(){'
+                . 'var POISON=/(?:^|[\\\\/_-])(?:white|black|bone|lite_beige|beige)_metallic_single_map\\\\.jpg$|bronze_v2_seamless_2048\\\\.jpg$/i;'
+                . 'var LIGHT=/white|canvas\\\\s*white|dumont|bone|beige|gray|grey/i;'
+                . 'function scrub(root){try{(root||document).querySelectorAll("[data-w3d-hires]").forEach(function(el){var h=el.getAttribute("data-w3d-hires")||"";if(POISON.test(h)){el.removeAttribute("data-w3d-hires");el.setAttribute("data-ccpatio-hires-stripped","1");}});}catch(e){}}'
+                . 'function zoomOrImg(input){var sw=input&&input.closest?input.closest(".wapf-swatch"):null;if(!sw)return"";var z=(sw.getAttribute("data-zoom-url")||"").trim();if(z)return z;var img=sw.querySelector("img");return img?String(img.getAttribute("data-src")||img.currentSrc||img.src||"").trim():"";}'
+                . 'function targetOf(input){var el=input;while(el&&el!==document.body){if(el.classList){for(var i=0;i<el.classList.length;i++){var m=/^w3d-target-(cushion|frame|pillows|top)$/.exec(el.classList[i]);if(m)return m[1];}}el=el.parentElement;}return"";}'
+                . 'function forceApply(input){try{if(!window.W3DViewer||typeof window.W3DViewer.applySwatchTexture!=="function")return;var viewer=document.querySelector("[data-w3d-config]");if(!viewer)return;var url=zoomOrImg(input);if(!url)return;var t=targetOf(input)||"";window.W3DViewer.applySwatchTexture(viewer,url,t);}catch(e){}}'
+                . 'function onPick(ev){var input=ev.target;if(!(input instanceof HTMLInputElement))return;if(!input.matches(".wapf-swatch--image input[type=radio],.wapf-swatch--image input[type=checkbox]"))return;scrub(document);var label=(input.getAttribute("data-wapf-label")||input.value||"");if(LIGHT.test(label)||input.getAttribute("data-ccpatio-hires-stripped")==="1"){setTimeout(function(){forceApply(input);},40);setTimeout(function(){forceApply(input);},220);}}'
+                . 'scrub(document);document.addEventListener("change",onPick,true);document.addEventListener("click",onPick,true);'
+                . 'try{var mo=new MutationObserver(function(muts){for(var i=0;i<muts.length;i++){if(muts[i].addedNodes&&muts[i].addedNodes.length){scrub(document);break;}}});mo.observe(document.documentElement,{childList:true,subtree:true});}catch(e){}'
+                . '})();</script>' . "\\n";
+}
 `;
 
 
@@ -7304,7 +7352,7 @@ Contributors: ccpatio
 Requires at least: 5.8
 Tested up to: 6.7
 Requires PHP: 7.4
-Stable tag: 1.8.12
+Stable tag: 1.8.13
 License: Proprietary
 
 Bridges WooCommerce checkout shipping to Hub Middleware (https://hub.ccpatio.com/api/shipping/quote),
@@ -7312,6 +7360,8 @@ provides WooCommerce → CC Patio Hub Sync (1-Click Pull & Sync), local 1-Click 
 native Optional Add-Ons dynamic cart pricing, Track A buyer-option contracts (singleton axis prune,
 exclusive upfront add-ons, conditional Dekton, interactive fabric color), and APF → canonical Katana
 SKU order-meta guard (_ccpatio_cushion_sku / _ccpatio_frame_sku / _ccpatio_tabletop_sku / _ccpatio_addons_selected_json).
+
+v1.8.13 (airgap-a2-legacy-w3d): Hard storefront air-gap (CCPATIO_3D_V2_STOREFRONT_ENABLED=false) — ignore ?cc3d_preview=v2 and never enqueue ccpatio-viewer-3d / ccpatio-3d-bridge on www.ccpatio.com; Option A2 hides Optional Add-Ons tray; Legacy-W3D Swatch Guard strips poison metallic data-w3d-hires and re-applies light textures with neutral #ffffff multiply. Shipping quote + HPOS + canonical SKU guards unchanged. Phase C (Hub GLB v2) remains parked.
 
 v1.8.12 (pbr3d-zero-trust): Owned @ccpatio/viewer-3d WordPress ES bundle + zero-CLS #ccpatio-3d-stage (ResizeObserver active gallery mount, hero_poster.webp T=0, Studio|Patio Sun + AR); fail-closed per-SKU engine routing (_ccpatio_3d_engine=hub_glb_v2 + ?cc3d_preview=v2|legacy) without deleting _w3d_model_url; Additional Throw Pillows / Additional Pillow Fabric tray with 72×72 weave preview + left-stage Added Pillows badge; Nitro exclude + absolute WASM URLs. Default pages remain legacy .obj until promoted.
 
@@ -7335,11 +7385,11 @@ v1.8.2 (TJM fabric guard + E-Commerce fabric lock): FIN-TJM-*/3P-* never render 
 
 v1.8.1 (flea fly-through remediation): Hub draftPostIds twins are drafted and their SKUs released as DRAFT-DUP-<id>-<sku> BEFORE bind so the canonical post claims its SKU (WOOSAH-TWIN); overwrite_legacy_media only replaces the gallery with a non-empty Hub gallery and otherwise keeps the existing gallery minus the hero; required swatch validation ignores hidden inputs; showroom_inquiry PDPs never show "out of stock"; WAPF Options / Grand total re-sync after WAPF re-renders.
 
-Build: pbr3d-zero-trust (v1.8.12) — owned PBR 3D bridge + Additional Pillow stage UX + legacy .obj default + $25 'edit'-context purchasable floor + fail-closed commerce guard + multi-pass cart pricing + HPOS/Blocks FeaturesUtil + ≤16s quote timeout + Pull commerce-mode ringfence.
+Build: airgap-a2-legacy-w3d (v1.8.13) — hard v2 air-gap + Option A2 hide Optional Add-Ons + Legacy-W3D Swatch Guard + legacy .obj default + $25 'edit'-context purchasable floor + fail-closed commerce guard + multi-pass cart pricing + HPOS/Blocks FeaturesUtil + ≤16s quote timeout + Pull commerce-mode ringfence.
 
 == Setup ==
-1. Upload and activate this plugin (v1.8.12 / build pbr3d-zero-trust) on your WooCommerce store.
-2. Confirm Plugins list shows Version 1.8.12 (and CC Patio Build: pbr3d-zero-trust in the plugin header). Confirm view-source meta name="x-ccpatio-hub-build" content="1.8.12-pbr3d-zero-trust".
+1. Upload and activate this plugin (v1.8.13 / build airgap-a2-legacy-w3d) on your WooCommerce store.
+2. Confirm Plugins list shows Version 1.8.13 (and CC Patio Build: airgap-a2-legacy-w3d in the plugin header). Confirm view-source meta name="x-ccpatio-hub-build" content="1.8.13-airgap-a2-legacy-w3d".
 3. Activation auto-sets lbs/in/calc_taxes and attaches CC Patio Hub Freight to the US zone when possible.
 4. Authenticated Hub downloads pre-bake Hub URL + shared secret (still editable under WP Admin → WooCommerce → CC Patio Hub Sync AND the shipping method instance settings).
 5. Click "1-Click Auto-Configure Store Settings, Webhooks, Shipping Zone & TaxJar Flags".
@@ -7935,7 +7985,7 @@ export function hubShippingPhpHasV185ZeroTrustSimpleAtc(
     (php.includes("zero-trust-simple-atc") || php.includes("zero-trust")) &&
     php.includes("function ccpatio_hub_try_action") &&
     php.includes("function ccpatio_hub_try_filter") &&
-    /meta name="x-ccpatio-hub-build" content="1\.8\.(?:[5-9]|1[0-9])(?:-pbr3d)?-zero-trust"/.test(php) &&
+    /meta name="x-ccpatio-hub-build" content="1\.8\.(?:[5-9]|1[0-9])-(?:(?:pbr3d-)?zero-trust|airgap-a2-legacy-w3d)"/.test(php) &&
     php.includes("ccpatio-hub-zero-trust-atc") &&
     php.includes("elementor-widget-woocommerce-product-add-to-cart") &&
     php.includes("wp-block-woocommerce-add-to-cart-form") &&
@@ -7968,7 +8018,7 @@ export function hubShippingPhpHasV186ZeroTrust(
   return (
     hubShippingPhpHasV185ZeroTrustSimpleAtc(php) &&
     /Version: 1\.8\.(?:[6-9]|1[0-9])\b/.test(php) &&
-    (php.includes("zero-trust-sync-cart") || php.includes("pbr3d-zero-trust")) &&
+    (php.includes("zero-trust-sync-cart") || php.includes("pbr3d-zero-trust") || php.includes("airgap-a2-legacy-w3d")) &&
     php.includes("function ccpatio_hub_try_filter_commerce_guard") &&
     php.includes("ccpatio_hub_try_filter_commerce_guard( 'ccpatio_hub_showroom_is_purchasable'") &&
     php.includes("ccpatio_hub_try_filter_commerce_guard( 'ccpatio_hub_showroom_block_add_to_cart'") &&
@@ -7993,7 +8043,7 @@ export function hubShippingPhpHasV186ZeroTrust(
     (finish.includes("1 === count( $matches )") || php.includes("1 === count( $matches )")) &&
     unwind.includes("_ccpatio_hub_addon_delta") &&
     pricing.includes("_ccpatio_hub_pre_price") &&
-    /meta name="x-ccpatio-hub-build" content="1\.8\.(?:[6-9]|1[0-9])(?:-pbr3d)?-zero-trust"/.test(php) &&
+    /meta name="x-ccpatio-hub-build" content="1\.8\.(?:[6-9]|1[0-9])-(?:(?:pbr3d-)?zero-trust|airgap-a2-legacy-w3d)"/.test(php) &&
     php.includes("data-arm-count") &&
     php.includes('mode==="per_arm"?arms:') &&
     php.includes("function ccpatio_hub_addon_is_single_qty") &&
@@ -8036,7 +8086,7 @@ export function hubShippingPhpHasV187PriceFloorEditGuard(
       `meta name="x-ccpatio-hub-build" content="${HUB_SHIPPING_PLUGIN_VERSION}-zero-trust"`,
     ) ||
       php.includes(
-        `meta name="x-ccpatio-hub-build" content="${HUB_SHIPPING_PLUGIN_VERSION}-pbr3d-zero-trust"`,
+        `meta name="x-ccpatio-hub-build" content="${HUB_SHIPPING_PLUGIN_VERSION}-${HUB_SHIPPING_PLUGIN_BUILD}"`,
       )) &&
     php.includes("price_floor_edit_guard") &&
     gate.includes("ccpatio_hub_is_below_price_floor( $product )") &&
@@ -8065,7 +8115,7 @@ export function hubShippingPhpHasV189SingleAddonSsot(
   const copy = phpTopLevelFunction(php, "ccpatio_hub_render_storefront_copy_blocks");
   return (
     hubShippingPhpHasV187PriceFloorEditGuard(php) &&
-    HUB_SHIPPING_PLUGIN_VERSION === "1.8.12" &&
+    HUB_SHIPPING_PLUGIN_VERSION === "1.8.13" &&
     php.includes(`Version: ${HUB_SHIPPING_PLUGIN_VERSION}`) &&
     php.includes("ccpatio-addon-description") &&
 
@@ -8093,7 +8143,7 @@ export function hubShippingPhpHasV1810IronwoodServerHtml(
   );
   return (
     hubShippingPhpHasV189SingleAddonSsot(php) &&
-    HUB_SHIPPING_PLUGIN_VERSION === "1.8.12" &&
+    HUB_SHIPPING_PLUGIN_VERSION === "1.8.13" &&
     addons.includes('disabled="disabled"') &&
     addons.includes('aria-disabled="true"') &&
     addons.includes("removeAttribute(\"aria-disabled\")") &&

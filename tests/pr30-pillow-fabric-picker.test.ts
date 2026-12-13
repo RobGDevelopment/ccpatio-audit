@@ -152,12 +152,12 @@ describe("PR #30 pillow_fabric_config payload", () => {
 
 describe("PR #30 plugin v1.8.12 contracts", () => {
   it("ships monotonic 1.8.12 with pillow fabric PHP + POSIX zip paths", () => {
-    expect(HUB_SHIPPING_PLUGIN_VERSION).toBe("1.8.12");
+    expect(HUB_SHIPPING_PLUGIN_VERSION).toBe("1.8.13");
     expect(CLIENT_PLUGIN_VERSION).toBe(HUB_SHIPPING_PLUGIN_VERSION);
-    expect(HUB_SHIPPING_PLUGIN_BUILD).toBe("pbr3d-zero-trust");
-    expect(CCPATIO_HUB_SHIPPING_PHP).toContain("Version: 1.8.12");
+    expect(HUB_SHIPPING_PLUGIN_BUILD).toBe("airgap-a2-legacy-w3d");
+    expect(CCPATIO_HUB_SHIPPING_PHP).toContain("Version: 1.8.13");
     expect(CCPATIO_HUB_SHIPPING_PHP).toContain(
-      "define( 'CCPATIO_HUB_SHIPPING_VERSION', '1.8.12' )",
+      "define( 'CCPATIO_HUB_SHIPPING_VERSION', '1.8.13' )",
     );
     expect(CCPATIO_HUB_SHIPPING_PHP).toContain("ccpatio_hub_read_pillow_fabric_config");
     expect(CCPATIO_HUB_SHIPPING_PHP).toContain("ccpatio_hub_validate_pillow_fabric");
@@ -167,7 +167,7 @@ describe("PR #30 plugin v1.8.12 contracts", () => {
     expect(CCPATIO_HUB_SHIPPING_PHP).toContain("Choose Accent Fabric");
     expect(CCPATIO_HUB_SHIPPING_PHP).toContain("_ccpatio_pillow_fabric_mode");
     expect(CCPATIO_HUB_SHIPPING_PHP).toContain("data-throw-pillow");
-    expect(CCPATIO_HUB_SHIPPING_README).toContain("Stable tag: 1.8.12");
+    expect(CCPATIO_HUB_SHIPPING_README).toContain("Stable tag: 1.8.13");
     expect(hubShippingPhpHasV1810IronwoodServerHtml()).toBe(true);
 
     const zip = buildCcpatioHubShippingZip();
