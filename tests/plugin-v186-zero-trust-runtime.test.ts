@@ -77,7 +77,7 @@ function dockerPhp(image: string, args: string[], env: Record<string, string> = 
 describe("plugin v1.8.6 — metadata + helper", () => {
   it("ships 1.8.7 (v1.8.6 zero-trust contract + $25 floor) with 1.8.7-zero-trust meta stamp", () => {
     expect(HUB_SHIPPING_PLUGIN_VERSION).toBe("1.8.12");
-    expect(HUB_SHIPPING_PLUGIN_BUILD).toMatch(/^zero-trust/);
+    expect(HUB_SHIPPING_PLUGIN_BUILD).toBe("pbr3d-zero-trust");
     expect(baked).toContain("Version: 1.8.12");
     expect(baked).toContain("define( 'CCPATIO_HUB_SHIPPING_VERSION', '1.8.12' );");
     expect(baked).toContain(`CC Patio Build: ${HUB_SHIPPING_PLUGIN_BUILD}`);

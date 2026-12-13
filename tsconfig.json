@@ -35,6 +35,9 @@
     "node_modules",
     "_ARCHIVE_TO_REMOVE_",
     "3d-sandbox",
-    "tmp"
+    "tmp",
+    "scripts/ops/_tmp-*.ts",
+    "scripts/ops/_tmp-*.mjs",
+    "scripts/ops/_tmp-*.py"
   ]
 }

@@ -22,6 +22,22 @@ declare global {
   }
 }
 
+const UNPKG_BASIS_PATH =
+  "https://unpkg.com/three@0.186.1/examples/jsm/libs/basis/";
+
+function resolveBasisTranscoderPath(opts: CCPatioViewerOptions): string {
+  if (opts.decoderPath && opts.decoderPath.length > 0) {
+    return opts.decoderPath.endsWith("/")
+      ? opts.decoderPath
+      : `${opts.decoderPath}/`;
+  }
+  if (opts.decoderWasmUrl && opts.decoderWasmUrl.length > 0) {
+    const slash = opts.decoderWasmUrl.lastIndexOf("/");
+    if (slash >= 0) return opts.decoderWasmUrl.slice(0, slash + 1);
+  }
+  return UNPKG_BASIS_PATH;
+}
+
 export class CCPatioViewer {
   private readonly renderer: THREE.WebGLRenderer;
   private readonly scene = new THREE.Scene();
@@ -35,6 +51,8 @@ export class CCPatioViewer {
   private readonly container: HTMLElement;
   private readonly mobile: boolean;
   private disposed = false;
+  /** Settles when constructor boot() finishes (lighting + optional initial GLB/AO). */
+  readonly ready: Promise<void>;
 
   constructor(opts: CCPatioViewerOptions) {
     this.container = opts.container;
@@ -68,7 +86,10 @@ export class CCPatioViewer {
     this.scene.add(this.shadows.group);
 
     this.materials = new MaterialController(this.mobile);
-    this.materials.attachRenderer(this.renderer);
+    this.materials.attachRenderer(
+      this.renderer,
+      resolveBasisTranscoderPath(opts),
+    );
 
     this.taa = new IdleTAAController({
       camera: this.camera,
@@ -85,7 +106,9 @@ export class CCPatioViewer {
       window.__ccpatioViewer = this;
     }
 
-    void this.boot(opts);
+    this.ready = this.boot(opts).catch((err) => {
+      console.warn("[CCPatioViewer] boot failed", err);
+    });
   }
 
   private async boot(opts: CCPatioViewerOptions): Promise<void> {
@@ -93,12 +116,18 @@ export class CCPatioViewer {
     if (opts.initialLighting === "scottsdale_patio_sun") {
       await this.lighting.setMode("scottsdale_patio_sun");
     }
-    await this.loadGlb(opts.glbUrl);
+    // Bridge may construct without glbUrl then call public loadGlb — never load undefined.
+    if (opts.glbUrl && opts.glbUrl.length > 0) {
+      await this.loadGlb(opts.glbUrl);
+    }
     if (opts.aoMapUrl) await this.materials.setAoMap(opts.aoMapUrl);
     this.taa.start();
   }
 
-  private async loadGlb(url: string): Promise<void> {
+  async loadGlb(url: string): Promise<void> {
+    if (!url || typeof url !== "string") {
+      throw new Error("CCPatioViewer.loadGlb: url required");
+    }
     const loader = new GLTFLoader();
     loader.setMeshoptDecoder(MeshoptDecoder);
     const gltf = await loader.loadAsync(url);
@@ -142,8 +171,14 @@ export class CCPatioViewer {
     this.taa.invalidate();
   }
 
-  async setLightingMode(mode: LightingMode): Promise<void> {
-    await this.lighting.setMode(mode);
+  async setLightingMode(
+    mode: LightingMode | "studio" | "patio" | "patio_sun",
+  ): Promise<void> {
+    const normalized: LightingMode =
+      mode === "studio" || mode === "studio_showroom"
+        ? "studio_showroom"
+        : "scottsdale_patio_sun";
+    await this.lighting.setMode(normalized);
     this.taa.invalidate();
   }
 

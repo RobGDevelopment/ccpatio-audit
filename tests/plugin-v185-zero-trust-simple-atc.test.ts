@@ -39,14 +39,14 @@ function slicePhpFn(php: string, name: string): string {
 describe("plugin v1.8.5 — zero-trust simple ATC", () => {
   it("ships current zero-trust build (inherits v1.8.5 simple-ATC guards) with Throwable guards + build meta + shell CSS", () => {
     expect(HUB_SHIPPING_PLUGIN_VERSION).toBe("1.8.12");
-    expect(HUB_SHIPPING_PLUGIN_BUILD).toMatch(/^zero-trust/);
+    expect(HUB_SHIPPING_PLUGIN_BUILD).toBe("pbr3d-zero-trust");
     expect(CCPATIO_HUB_SHIPPING_PHP).toContain(`Version: ${HUB_SHIPPING_PLUGIN_VERSION}`);
     expect(CCPATIO_HUB_SHIPPING_PHP).toContain(
       `define( 'CCPATIO_HUB_SHIPPING_VERSION', '${HUB_SHIPPING_PLUGIN_VERSION}' );`,
     );
     expect(CCPATIO_HUB_SHIPPING_PHP).toContain("zero-trust");
     expect(CCPATIO_HUB_SHIPPING_PHP).toContain(
-      `meta name="x-ccpatio-hub-build" content="${HUB_SHIPPING_PLUGIN_VERSION}-zero-trust"`,
+      `meta name="x-ccpatio-hub-build" content="${HUB_SHIPPING_PLUGIN_VERSION}-${HUB_SHIPPING_PLUGIN_BUILD}"`,
     );
     expect(CCPATIO_HUB_SHIPPING_PHP).toContain("function ccpatio_hub_try_action");
     expect(CCPATIO_HUB_SHIPPING_PHP).toContain("function ccpatio_hub_try_filter");
@@ -93,7 +93,9 @@ describe("plugin v1.8.5 — zero-trust simple ATC", () => {
     );
     expect(inflated.length).toBe(uncompSize);
     expect(crc32(inflated)).toBe(storedCrc);
-    expect(inflated.toString("utf8")).toContain(`${HUB_SHIPPING_PLUGIN_VERSION}-zero-trust`);
+    expect(inflated.toString("utf8")).toContain(
+      `${HUB_SHIPPING_PLUGIN_VERSION}-${HUB_SHIPPING_PLUGIN_BUILD}`,
+    );
   });
 
   it("preflight strips 404 gallery URLs without throwing", async () => {
