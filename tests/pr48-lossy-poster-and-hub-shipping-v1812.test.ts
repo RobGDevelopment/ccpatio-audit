@@ -145,6 +145,50 @@ describe("PR #48 — ccpatio-hub-shipping v1.8.12 storefront bridge", () => {
     expect(names).toContain(
       "ccpatio-hub-shipping/assets/js/ccpatio-3d-bridge.v1.8.12.js",
     );
+    expect(names).toContain(
+      "ccpatio-hub-shipping/assets/basis/basis_transcoder.js",
+    );
+    expect(names).toContain(
+      "ccpatio-hub-shipping/assets/basis/basis_transcoder.wasm",
+    );
     expect(names.every((n) => n.includes("/") && !n.includes("\\"))).toBe(true);
+    expect(CCPATIO_HUB_SHIPPING_PHP).toContain(
+      "assets/basis/basis_transcoder.wasm",
+    );
+    expect(CCPATIO_HUB_SHIPPING_PHP).toContain("'decoderPath'");
+    expect(CCPATIO_HUB_SHIPPING_PHP).not.toContain(
+      "/viewer-3d/basis/basis_transcoder.wasm",
+    );
+    // Hub HDR lives under public/3d/hdri (never /studio/hdri).
+    expect(CCPATIO_HUB_SHIPPING_PHP).toContain("/3d/hdri/studio_showroom.hdr");
+    expect(CCPATIO_HUB_SHIPPING_PHP).not.toContain("/studio/hdri/studio_showroom.hdr");
+    // Nitro may fire footer scripts after DOMContentLoaded — readyState-safe boot.
+    expect(CCPATIO_HUB_SHIPPING_PHP).toContain('document.readyState==="loading"');
+    expect(CCPATIO_HUB_SHIPPING_PHP).toContain("setTimeout(boot,1200)");
+  });
+
+  it("bridge hydrates glb/poster/ao from Hub public manifest (zero Woo writes)", () => {
+    const bridge = readFileSync(
+      join(process.cwd(), "src/server/shipping/assets/ccpatio-3d-bridge.v1.8.12.js"),
+      "utf8",
+    );
+    expect(bridge).toContain("hydrateCfgFromHub");
+    expect(bridge).toContain("publicManifest");
+    expect(bridge).toContain("aoKtx2Url");
+    expect(bridge).toContain("scottsdale_patio_sun");
+    expect(bridge).toContain("studio_showroom");
+  });
+
+  it("mirrors basis transcoder under Hub public/viewer-3d/basis", () => {
+    const js = join(process.cwd(), "public/viewer-3d/basis/basis_transcoder.js");
+    const wasm = join(
+      process.cwd(),
+      "public/viewer-3d/basis/basis_transcoder.wasm",
+    );
+    expect(existsSync(js)).toBe(true);
+    expect(existsSync(wasm)).toBe(true);
+    expect(readFileSync(wasm).byteLength).toBeGreaterThan(100_000);
+    const magic = readFileSync(wasm).subarray(0, 4);
+    expect([...magic]).toEqual([0x00, 0x61, 0x73, 0x6d]);
   });
 });

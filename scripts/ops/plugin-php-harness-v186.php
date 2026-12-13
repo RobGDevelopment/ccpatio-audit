@@ -317,6 +317,8 @@ const H_CRITICAL_FUNCTIONS = array(
 	'ccpatio_hub_unwind_hub_addon_delta', // optional: v1.8.6 priority-1 unwind (absent in older builds)
 	'ccpatio_hub_addon_is_single_qty',
 	'ccpatio_hub_read_product_addons',
+	'ccpatio_hub_read_pillow_fabric_config',
+	'ccpatio_hub_is_throw_pillow_addon_sku',
 	'ccpatio_hub_render_storefront_addons',
 	'ccpatio_hub_add_cart_item_addons',
 	'ccpatio_hub_set_ship_hold',
@@ -759,7 +761,7 @@ if ( function_exists( 'ccpatio_hub_read_product_addons' ) && function_exists( 'c
 if ( null !== $source ) {
 	// v1.8.6 zero-trust contract or later (v1.8.7 adds the $25 price_floor_edit_guard).
 	h_assert( 'baked: Version >= 1.8.6 header', 1 === preg_match( '/Version: 1\.8\.(?:[6-9]|1[0-9])\b/', $source ) );
-	h_assert( 'baked: build meta >= 1.8.6-zero-trust', 1 === preg_match( '/content="1\.8\.(?:[6-9]|1[0-9])-zero-trust"/', $source ) );
+	h_assert( 'baked: build meta >= 1.8.6-zero-trust', 1 === preg_match( '/content="1\.8\.(?:[6-9]|1[0-9])(?:-pbr3d)?-zero-trust"/', $source ) );
 	h_assert( 'baked: fail-closed commerce gate defined', 1 === preg_match( '/function\s+ccpatio_hub_try_filter_(?:closed|commerce_guard)\s*\(/', $source ) );
 	h_assert( 'baked: store_api_compat marker', false !== strpos( $source, 'store_api_compat' ) );
 	h_assert( 'baked: allow_commerce_downgrade marker', false !== strpos( $source, 'allow_commerce_downgrade' ) );

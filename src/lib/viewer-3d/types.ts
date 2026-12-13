@@ -34,11 +34,17 @@ export type ViewerDebugStats = {
 
 export type CCPatioViewerOptions = {
   container: HTMLElement;
-  glbUrl: string;
+  /** Optional at construct time — bridge may call `loadGlb` after mount. */
+  glbUrl?: string;
   aoMapUrl?: string | null;
   posterUrl?: string | null;
   initialLighting?: LightingMode;
   studioHdrUrl?: string;
+  /** Directory URL ending in `/` for KTX2 basis_transcoder.{js,wasm}. */
+  decoderPath?: string;
+  /** Full URL to basis_transcoder.wasm (dirname used when decoderPath omitted). */
+  decoderWasmUrl?: string;
+  meshoptWasmUrl?: string;
   autoRotate?: boolean;
   /** Mobile: force 1024 albedo tier. */
   forceMobile?: boolean;

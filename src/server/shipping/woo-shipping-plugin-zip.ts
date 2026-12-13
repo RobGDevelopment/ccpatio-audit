@@ -11,6 +11,8 @@ const PHP_PATH = `${PLUGIN_SLUG}/${PLUGIN_SLUG}.php`;
 const README_PATH = `${PLUGIN_SLUG}/README.txt`;
 const VIEWER_JS_PATH = `${PLUGIN_SLUG}/assets/js/ccpatio-viewer-3d.v1.8.12.js`;
 const BRIDGE_JS_PATH = `${PLUGIN_SLUG}/assets/js/ccpatio-3d-bridge.v1.8.12.js`;
+const BASIS_JS_PATH = `${PLUGIN_SLUG}/assets/basis/basis_transcoder.js`;
+const BASIS_WASM_PATH = `${PLUGIN_SLUG}/assets/basis/basis_transcoder.wasm`;
 
 /** Identifiable storefront plugin version — bump whenever checkout rate policy or Track A storefront contracts change. */
 /** WordPress plugin Version header — v1.8.12 owned 3D v2 bridge + pillow stage UX (PR #48). */
@@ -7227,17 +7229,23 @@ function ccpatio_hub_enqueue_owned_3d_bridge() {
                 'glbUrl'          => is_string( $glb ) ? $glb : '',
                 'usdzUrl'         => is_string( $usdz ) ? $usdz : '',
                 'viewerModuleUrl' => $viewer,
-                'studioHdrUrl'    => untrailingslashit( $hub ) . '/studio/hdri/studio_showroom.hdr',
-                'decoderWasmUrl'  => untrailingslashit( $hub ) . '/viewer-3d/basis/basis_transcoder.wasm',
-                'meshoptWasmUrl'  => untrailingslashit( $hub ) . '/viewer-3d/meshopt/meshopt_decoder.wasm',
+                // Hub serves HDR from public/3d/hdri/ (NOT /studio/hdri/).
+                'studioHdrUrl'    => untrailingslashit( $hub ) . '/3d/hdri/studio_showroom.hdr',
+                // Same-origin plugin assets (preferred). Hub also mirrors /viewer-3d/basis/* for Hub pages.
+                'decoderPath'     => trailingslashit( ccpatio_hub_3d_plugin_asset_url( 'assets/basis' ) ),
+                'decoderWasmUrl'  => ccpatio_hub_3d_plugin_asset_url( 'assets/basis/basis_transcoder.wasm' ),
+                'meshoptWasmUrl'  => '',
                 'manifestJson'    => is_string( $manifest_json ) ? $manifest_json : '',
                 'publicManifest'  => untrailingslashit( $hub ) . '/api/public/3d-manifest/' . $pid,
                 'productName'     => get_the_title( $pid ),
         );
+        // Nitro/Cloudflare may evaluate footer scripts after DOMContentLoaded — readyState-safe boot.
         wp_add_inline_script(
                 'ccpatio-3d-bridge',
                 'window.__CCPATIO_3D_CFG=' . wp_json_encode( $cfg ) . ';'
-                . 'document.addEventListener("DOMContentLoaded",function(){try{if(window.CCPatioHub3dBridge){window.CCPatioHub3dBridge.mount(window.__CCPATIO_3D_CFG||{});}}catch(e){console.warn(e);}});',
+                . '(function(){function boot(){try{if(window.CCPatioHub3dBridge){window.CCPatioHub3dBridge.mount(window.__CCPATIO_3D_CFG||{});}}catch(e){console.warn(e);}}'
+                . 'if(document.readyState==="loading"){document.addEventListener("DOMContentLoaded",boot);}else{boot();}'
+                . 'setTimeout(boot,1200);})();',
                 'after'
         );
 }
@@ -7372,11 +7380,15 @@ export function buildCcpatioHubShippingZip(bake?: HubShippingZipBakeOptions): Bu
   const readme = Buffer.from(CCPATIO_HUB_SHIPPING_README, "utf8");
   const viewerJs = loadShippingAsset("ccpatio-viewer-3d.v1.8.12.js");
   const bridgeJs = loadShippingAsset("ccpatio-3d-bridge.v1.8.12.js");
+  const basisJs = loadShippingAsset("basis/basis_transcoder.js");
+  const basisWasm = loadShippingAsset("basis/basis_transcoder.wasm");
   return buildLocalAndCentral([
     { name: PHP_PATH, data: php },
     { name: README_PATH, data: readme },
     { name: VIEWER_JS_PATH, data: viewerJs },
     { name: BRIDGE_JS_PATH, data: bridgeJs },
+    { name: BASIS_JS_PATH, data: basisJs },
+    { name: BASIS_WASM_PATH, data: basisWasm },
   ]);
 }
 

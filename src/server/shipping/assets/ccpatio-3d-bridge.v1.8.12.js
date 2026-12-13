@@ -129,7 +129,9 @@
           b.style.background = on ? "rgba(24,24,27,.92)" : "rgba(24,24,27,.55)";
         });
         if (viewer && typeof viewer.setLightingMode === "function") {
-          viewer.setLightingMode(mode === "patio" ? "patio_sun" : "studio");
+          viewer.setLightingMode(
+            mode === "patio" ? "scottsdale_patio_sun" : "studio_showroom",
+          );
         }
         try {
           document.dispatchEvent(
@@ -205,6 +207,37 @@
     });
   }
 
+  /**
+   * Hub public 3D manifest is SSOT for v2 candidate glb/poster/ao.ktx2.
+   * Woo post meta may still hold harvested/legacy URLs — merge without Woo writes.
+   */
+  async function hydrateCfgFromHub(cfg) {
+    var out = Object.assign({}, cfg || {});
+    if (!out.publicManifest) return out;
+    try {
+      var res = await fetch(out.publicManifest, {
+        method: "GET",
+        credentials: "omit",
+        cache: "no-store",
+      });
+      if (!res.ok) return out;
+      var man = await res.json();
+      if (!man || man.ok !== true) return out;
+      if (man.glbUrl) out.glbUrl = man.glbUrl;
+      if (man.posterUrl) out.posterUrl = man.posterUrl;
+      if (man.aoKtx2Url) out.aoMapUrl = man.aoKtx2Url;
+      if (man.usdzUrl) out.usdzUrl = man.usdzUrl;
+      out._hubManifest = {
+        sku: man.sku || null,
+        sha8: man.sha8 || null,
+        candidateStatus: man.candidateStatus || null,
+      };
+    } catch (e) {
+      console.warn("[ccpatio-3d] hub manifest hydrate failed", e);
+    }
+    return out;
+  }
+
   async function bootViewer(stage, cfg) {
     var host = stage.querySelector(".ccpatio-3d-canvas-host");
     var poster = stage.querySelector(".ccpatio-3d-poster");
@@ -221,14 +254,19 @@
         typeof Viewer === "function"
           ? new Viewer({
               container: host,
+              glbUrl: cfg.glbUrl || undefined,
+              aoMapUrl: cfg.aoMapUrl || undefined,
               studioHdrUrl: cfg.studioHdrUrl,
+              decoderPath: cfg.decoderPath,
               decoderWasmUrl: cfg.decoderWasmUrl,
               meshoptWasmUrl: cfg.meshoptWasmUrl,
             })
           : Viewer;
-      if (typeof viewer.loadGlb === "function") {
+      if (viewer.ready && typeof viewer.ready.then === "function") {
+        await viewer.ready;
+      } else if (cfg.glbUrl && typeof viewer.loadGlb === "function") {
         await viewer.loadGlb(cfg.glbUrl);
-      } else if (typeof viewer.load === "function") {
+      } else if (cfg.glbUrl && typeof viewer.load === "function") {
         await viewer.load(cfg.glbUrl);
       }
       host.style.opacity = "1";
@@ -264,7 +302,15 @@
     }
 
     var stage = ensureStage(gallery, cfg);
-    var viewerPromise = bootViewer(stage, cfg);
+    var viewerPromise = hydrateCfgFromHub(cfg).then(function (hydrated) {
+      if (hydrated.posterUrl) {
+        var posterEl = stage.querySelector(".ccpatio-3d-poster");
+        if (posterEl && posterEl.getAttribute("src") !== hydrated.posterUrl) {
+          posterEl.src = hydrated.posterUrl;
+        }
+      }
+      return bootViewer(stage, hydrated);
+    });
 
     document.addEventListener("ccpatio:addon-change", function (ev) {
       updatePillowBadge(stage, (ev && ev.detail) || {});

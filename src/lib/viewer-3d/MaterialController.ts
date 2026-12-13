@@ -72,11 +72,20 @@ export class MaterialController {
     return this.cache;
   }
 
-  attachRenderer(renderer: THREE.WebGLRenderer): void {
+  attachRenderer(
+    renderer: THREE.WebGLRenderer,
+    transcoderPath?: string | null,
+  ): void {
     this.renderer = renderer;
-    this.ktx2 = new KTX2Loader()
-      .setTranscoderPath("https://unpkg.com/three@0.186.1/examples/jsm/libs/basis/")
-      .detectSupport(renderer);
+    const fallback =
+      "https://unpkg.com/three@0.186.1/examples/jsm/libs/basis/";
+    const path =
+      transcoderPath && transcoderPath.length > 0
+        ? transcoderPath.endsWith("/")
+          ? transcoderPath
+          : `${transcoderPath}/`
+        : fallback;
+    this.ktx2 = new KTX2Loader().setTranscoderPath(path).detectSupport(renderer);
   }
 
   bindRoot(root: THREE.Object3D): void {
