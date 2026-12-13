@@ -32,8 +32,14 @@ describe("PR #31 mobile 3D gallery bridge", () => {
     expect(CCPATIO_HUB_SHIPPING_PHP).toContain("w3d-gallery-thumb");
     expect(CCPATIO_HUB_SHIPPING_PHP).toContain("pickVisibleGallery");
     expect(CCPATIO_HUB_SHIPPING_PHP).toContain('dispatchEvent(new Event("resize"))');
-    expect(CCPATIO_HUB_SHIPPING_PHP).toContain("z-index:30");
     expect(CCPATIO_HUB_SHIPPING_PHP).toContain("min-height:40px");
+    // PR #54: v2/hub_glb_v2 keeps photo <-> 3D toggle (no early skip).
+    expect(CCPATIO_HUB_SHIPPING_PHP).toContain("isV2Engine");
+    expect(CCPATIO_HUB_SHIPPING_PHP).toContain("ccpatio-3d-stage-photos-mode");
+    expect(CCPATIO_HUB_SHIPPING_PHP).toContain("ccpatio-v2-3d-active");
+    expect(CCPATIO_HUB_SHIPPING_PHP).not.toContain(
+      "Disabled when future _ccpatio_3d_engine === hub_glb_v2 takes over",
+    );
   });
 
   it("emits unified ccpatio:addon-change from pillow/add-on UI", () => {

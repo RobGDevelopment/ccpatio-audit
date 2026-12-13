@@ -24,6 +24,7 @@
     "src/server/cad/skuSlotManifest.ts",
     "src/server/shipping/hub-shipping-plugin-version.ts",
     "src/server/shipping/woo-shipping-plugin-zip.ts",
+    "scripts/ops/_tmp-pr48-write-shipping-zip.ts",
     "src/server/shipping/assets/ccpatio-viewer-3d.v1.8.12.js",
     "src/server/shipping/assets/ccpatio-3d-bridge.v1.8.12.js",
     "src/server/shipping/assets/basis/basis_transcoder.js",

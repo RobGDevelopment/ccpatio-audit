@@ -21,6 +21,8 @@ export const HUB_SHIPPING_PLUGIN_VERSION = "1.8.12";
 export const HUB_SHIPPING_PLUGIN_PACKAGE_LABEL = HUB_SHIPPING_PLUGIN_VERSION;
 /** Build stamp baked into PHP header so staging can prove the new ZIP is installed. */
 export const HUB_SHIPPING_PLUGIN_BUILD = "pbr3d-zero-trust";
+/** Cache-bust stamp for enqueued JS/WASM URLs (WP Engine / CF / Nitro / Safari). */
+export const HUB_SHIPPING_ASSET_VER = "1.8.12-fe85cb9";
 
 function loadShippingAsset(fileName: string): Buffer {
   const abs = join(process.cwd(), "src", "server", "shipping", "assets", fileName);
@@ -174,6 +176,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 define( 'CCPATIO_HUB_SHIPPING_FILE', __FILE__ );
 define( 'CCPATIO_HUB_SHIPPING_VERSION', '1.8.12' );
+define( 'CCPATIO_HUB_SHIPPING_ASSET_VER', '1.8.12-fe85cb9' );
 define( 'CCPATIO_HUB_SHIPPING_BUILD', 'pbr3d-zero-trust' );
 
 /**
@@ -4727,9 +4730,9 @@ add_action( 'wp_footer', function(){ ccpatio_hub_try_action( 'ccpatio_hub_fin_ac
 add_action( 'wp_footer', function(){ ccpatio_hub_try_action( 'ccpatio_hub_mobile_3d_gallery_bridge' ); }, 39 );
 
 /**
- * PR #31 (v1.8.11 build mob3d-pr31): floating View in 3D / Back to Photos pill on mobile PDPs.
- * Activates only when .w3d-gallery-thumb (or a .w3d-* stage) is present but the thumb is width 0 /
- * parent-hidden. Disabled when future _ccpatio_3d_engine === hub_glb_v2 takes over.
+ * PR #31 + PR #54: floating View in 3D / Back to Photos pill on mobile PDPs (≤991px).
+ * Legacy: PrimeView .w3d-* when thumb is 0×0. v2/hub_glb_v2: toggles #ccpatio-3d-stage
+ * vs lifestyle FlexSlider photos without trapping vertical page scroll.
  */
 function ccpatio_hub_mobile_3d_gallery_bridge() {
         if ( ! function_exists( 'is_product' ) || ! is_product() ) {
@@ -4739,21 +4742,15 @@ function ccpatio_hub_mobile_3d_gallery_bridge() {
         if ( ! $product || ! method_exists( $product, 'get_id' ) ) {
                 return;
         }
-        $pid = (int) $product->get_id();
-        $engine = $pid > 0 ? (string) get_post_meta( $pid, '_ccpatio_3d_engine', true ) : '';
-        if ( 'hub_glb_v2' === $engine ) {
-                return;
-        }
-        $w3d = $pid > 0 ? (string) get_post_meta( $pid, '_w3d_enabled', true ) : '';
-        if ( 'yes' !== strtolower( $w3d ) && '1' !== $w3d ) {
-                // Still emit bridge if PrimeView markup is present (meta may lag); JS gate handles absence.
-        }
         echo '<style id="ccpatio-mobile-3d-bridge-css">'
                 . '@media (max-width:991px){'
                 . '.woocommerce-product-gallery{position:relative;}'
-                . '.ccpatio-mobile-3d-toggle{position:absolute;top:12px;right:12px;z-index:30;display:inline-flex;align-items:center;gap:8px;min-height:40px;padding:8px 14px;border:0;border-radius:999px;background:rgba(24,24,27,.92);color:#fff;font:600 13px/1.2 system-ui,-apple-system,Segoe UI,sans-serif;letter-spacing:.01em;box-shadow:0 8px 24px rgba(0,0,0,.28);cursor:pointer;-webkit-tap-highlight-color:transparent;}'
+                . '.ccpatio-mobile-3d-toggle{position:absolute;top:12px;right:12px;z-index:40;display:inline-flex;align-items:center;gap:8px;min-height:40px;padding:8px 14px;border:0;border-radius:999px;background:rgba(24,24,27,.92);color:#fff;font:600 13px/1.2 system-ui,-apple-system,Segoe UI,sans-serif;letter-spacing:.01em;box-shadow:0 8px 24px rgba(0,0,0,.28);cursor:pointer;-webkit-tap-highlight-color:transparent;}'
                 . '.ccpatio-mobile-3d-toggle[hidden]{display:none!important;}'
                 . '.ccpatio-mobile-3d-toggle svg{width:16px;height:16px;flex:0 0 auto;}'
+                . '#ccpatio-3d-stage.ccpatio-3d-stage-photos-mode{display:none!important;}'
+                . '#ccpatio-3d-stage .ccpatio-3d-canvas-host{touch-action:none;}'
+                . '.woocommerce-product-gallery.ccpatio-v2-3d-active{touch-action:auto;}'
                 . '.woocommerce-product-gallery.w3d-viewer-active .flex-viewport{touch-action:none;min-height:280px!important;height:auto!important;}'
                 . '.woocommerce-product-gallery.w3d-viewer-active .w3d-gallery-viewer-layer,'
                 . '.woocommerce-product-gallery.w3d-viewer-active [data-w3d-gallery-viewer-layer]{display:block!important;visibility:visible!important;opacity:1!important;min-width:320px!important;min-height:280px!important;}'
@@ -4766,28 +4763,34 @@ function ccpatio_hub_mobile_3d_gallery_bridge() {
                 . '</style>' . "\n";
         echo '<script id="ccpatio-mobile-3d-bridge-js">(function(){'
                 . 'if(window.matchMedia&&!window.matchMedia("(max-width:991px)").matches)return;'
-                . 'var engineMeta=document.querySelector("meta[name=\\"x-ccpatio-3d-engine\\"]");'
-                . 'if((document.body&&document.body.getAttribute("data-ccpatio-3d-engine")==="hub_glb_v2")||(engineMeta&&engineMeta.getAttribute("content")==="hub_glb_v2"))return;'
                 . 'function ready(fn){if(document.readyState!=="loading")fn();else document.addEventListener("DOMContentLoaded",fn);}'
+                . 'function isV2Engine(){try{var q=new URLSearchParams(location.search).get("cc3d_preview");if(q==="v2")return true;if(q==="legacy")return false;}catch(e){}var m=document.querySelector("meta[name=\\"x-ccpatio-3d-engine\\"]");if(m&&m.getAttribute("content")==="hub_glb_v2")return true;if(document.body&&document.body.getAttribute("data-ccpatio-3d-engine")==="hub_glb_v2")return true;if(document.getElementById("ccpatio-3d-stage"))return true;return false;}'
                 . 'ready(function(){'
                 . 'function rectZero(el){if(!el)return true;var r=el.getBoundingClientRect();return !(r.width>0&&r.height>0);}'
                 . 'function parentHidden(el){var p=el;while(p&&p!==document.body){var cs=window.getComputedStyle(p);if(cs.display==="none"||cs.visibility==="hidden"||parseFloat(cs.opacity||"1")===0)return true;p=p.parentElement;}return false;}'
                 . 'function pickVisibleGallery(){var list=document.querySelectorAll(".woocommerce-product-gallery");var best=null;for(var i=0;i<list.length;i++){var g=list[i];if(parentHidden(g)||rectZero(g))continue;if(g.querySelector(".ccpatio-mobile-3d-toggle"))return g;if(!best)best=g;}return best;}'
-                . 'var gallery=pickVisibleGallery();'
-                . 'if(!gallery)return;'
+                . 'function mountWhenReady(attempt){var gallery=pickVisibleGallery();if(!gallery){if((attempt||0)<40)return setTimeout(function(){mountWhenReady((attempt||0)+1);},250);return;}if(gallery.querySelector(".ccpatio-mobile-3d-toggle"))return;'
+                . 'var v2=isV2Engine();'
                 . 'var thumb=document.querySelector(".w3d-gallery-thumb");'
-                . 'var stage=document.querySelector(".w3d-gallery-viewer-layer,[data-w3d-gallery-viewer-layer],.w3d-viewer-container,.w3d-viewer--product-gallery");'
-                . 'if(!thumb&&!stage)return;'
-                . 'var needBridge=(!!thumb&&(rectZero(thumb)||parentHidden(thumb)))||!!stage;'
-                . 'if(!needBridge)return;'
-                . 'if(gallery.querySelector(".ccpatio-mobile-3d-toggle"))return;'
+                . 'var legacyStage=document.querySelector(".w3d-gallery-viewer-layer,[data-w3d-gallery-viewer-layer],.w3d-viewer-container,.w3d-viewer--product-gallery");'
+                . 'if(!v2){var needBridge=(!!thumb&&(rectZero(thumb)||parentHidden(thumb)))||!!legacyStage;if(!needBridge)return;}'
                 . 'var btn=document.createElement("button");'
-                . 'btn.type="button";btn.className="ccpatio-mobile-3d-toggle";btn.setAttribute("aria-pressed","false");'
+                . 'btn.type="button";btn.className="ccpatio-mobile-3d-toggle";btn.setAttribute("aria-pressed","false");btn.setAttribute("data-ccpatio-mode",v2?"v2":"legacy");'
                 . 'var cube=\\'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9L12 3z"/><path d="M12 12l8-4.5M12 12v9M12 12L4 7.5"/></svg>\\';'
                 . 'var photo=\\'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="8.5" cy="10" r="1.5"/><path d="M21 16l-5.5-5.5L7 19"/></svg>\\';'
                 . 'function setLabel(on){btn.setAttribute("aria-pressed",on?"true":"false");btn.innerHTML=(on?photo:cube)+\\'<span>\\'+(on?"Back to Photos":"View in 3D")+\\'</span>\\';}'
-                . 'setLabel(false);gallery.appendChild(btn);'
+                . 'gallery.appendChild(btn);'
                 . 'var active=false;'
+                . 'if(v2){'
+                . 'function v2Stage(){return document.getElementById("ccpatio-3d-stage");}'
+                . 'function showPhotos(){active=false;gallery.classList.remove("ccpatio-v2-3d-active");var st=v2Stage();if(st){st.classList.add("ccpatio-3d-stage-photos-mode");st.setAttribute("aria-hidden","true");}setLabel(false);}'
+                . 'function show3d(){active=true;gallery.classList.add("ccpatio-v2-3d-active");var st=v2Stage();if(st){st.classList.remove("ccpatio-3d-stage-photos-mode");st.removeAttribute("aria-hidden");try{window.dispatchEvent(new Event("resize"));}catch(e){}}setLabel(true);}'
+                . 'function ensureStageThen(fn){if(v2Stage()){fn();return;}var n=0;var t=setInterval(function(){n++;if(v2Stage()||n>48){clearInterval(t);fn();}},250);}'
+                . 'ensureStageThen(function(){show3d();});'
+                . 'btn.addEventListener("click",function(ev){ev.preventDefault();ev.stopPropagation();if(active)showPhotos();else show3d();});'
+                . 'gallery.addEventListener("click",function(ev){var t=ev.target;if(!(t instanceof Element))return;if(t.closest(".ccpatio-mobile-3d-toggle"))return;if(t.closest(".flex-control-thumbs li")){showPhotos();}},true);'
+                . 'return;}'
+                . 'setLabel(false);'
                 . 'function findLayer(){return document.querySelector(".w3d-gallery-viewer-layer,[data-w3d-gallery-viewer-layer]");}'
                 . 'function disarmHiddenGalleries(){document.querySelectorAll(".woocommerce-product-gallery").forEach(function(g){if(g===gallery)return;g.querySelectorAll(".flex-viewport").forEach(function(vp){vp.classList.add("ccpatio-flex-viewport-disarmed");vp.classList.remove("flex-viewport");});});}'
                 . 'function relocateLayer(){disarmHiddenGalleries();var layer=findLayer();var viewport=gallery.querySelector(".flex-viewport")||gallery;if(!layer||!viewport)return layer;if(layer.parentElement!==viewport){viewport.appendChild(layer);}return layer;}'
@@ -4799,6 +4802,8 @@ function ccpatio_hub_mobile_3d_gallery_bridge() {
                 . 'function deactivate(){active=false;if(sizeTimer){clearInterval(sizeTimer);sizeTimer=null;}gallery.classList.remove("w3d-viewer-active");var layer=findLayer();if(layer){layer.hidden=true;}var photoThumb=gallery.querySelector(".flex-control-thumbs li:not(.w3d-gallery-thumb)");if(photoThumb){var img=photoThumb.querySelector("img")||photoThumb;try{img.dispatchEvent(new MouseEvent("click",{bubbles:true,cancelable:true,view:window}));}catch(e){try{img.click();}catch(e2){}}}setLabel(false);}'
                 . 'btn.addEventListener("click",function(ev){ev.preventDefault();ev.stopPropagation();if(active)deactivate();else activate();});'
                 . 'gallery.addEventListener("click",function(ev){var t=ev.target;if(!(t instanceof Element))return;if(t.closest(".ccpatio-mobile-3d-toggle"))return;if(t.closest(".flex-control-thumbs li:not(.w3d-gallery-thumb)")){if(active){active=false;gallery.classList.remove("w3d-viewer-active");setLabel(false);}}},true);'
+                . '}'
+                . 'mountWhenReady(0);'
                 . '});'
                 . '})();</script>' . "\n";
 }
@@ -7198,16 +7203,21 @@ function ccpatio_hub_enqueue_owned_3d_bridge() {
         if ( ! ccpatio_hub_3d_should_boot_v2( $pid ) ) {
                 return;
         }
+        $asset_ver = defined( 'CCPATIO_HUB_SHIPPING_ASSET_VER' ) ? CCPATIO_HUB_SHIPPING_ASSET_VER : '1.8.12-fe85cb9';
         $bridge = ccpatio_hub_3d_plugin_asset_url( 'assets/js/ccpatio-3d-bridge.v1.8.12.js' );
         $viewer = ccpatio_hub_3d_plugin_asset_url( 'assets/js/ccpatio-viewer-3d.v1.8.12.js' );
         if ( '' === $bridge || '' === $viewer ) {
                 return;
         }
+        // Cache-bust enqueue + dynamic-import / WASM URLs (WP Engine, Cloudflare, Nitro, Safari).
+        $viewer_bust = add_query_arg( 'ver', $asset_ver, $viewer );
+        $decoder_dir = trailingslashit( ccpatio_hub_3d_plugin_asset_url( 'assets/basis' ) );
+        $decoder_wasm = add_query_arg( 'ver', $asset_ver, ccpatio_hub_3d_plugin_asset_url( 'assets/basis/basis_transcoder.wasm' ) );
         wp_enqueue_script(
                 'ccpatio-3d-bridge',
                 $bridge,
                 array(),
-                CCPATIO_HUB_SHIPPING_VERSION,
+                $asset_ver,
                 true
         );
         // Absolute WASM / KTX2 decoder URLs (Nitro-safe; never relative Blob workers).
@@ -7228,12 +7238,13 @@ function ccpatio_hub_enqueue_owned_3d_bridge() {
                 'posterUrl'       => is_string( $poster ) ? $poster : '',
                 'glbUrl'          => is_string( $glb ) ? $glb : '',
                 'usdzUrl'         => is_string( $usdz ) ? $usdz : '',
-                'viewerModuleUrl' => $viewer,
+                'viewerModuleUrl' => $viewer_bust,
                 // Hub serves HDR from public/3d/hdri/ (NOT /studio/hdri/).
                 'studioHdrUrl'    => untrailingslashit( $hub ) . '/3d/hdri/studio_showroom.hdr',
                 // Same-origin plugin assets (preferred). Hub also mirrors /viewer-3d/basis/* for Hub pages.
-                'decoderPath'     => trailingslashit( ccpatio_hub_3d_plugin_asset_url( 'assets/basis' ) ),
-                'decoderWasmUrl'  => ccpatio_hub_3d_plugin_asset_url( 'assets/basis/basis_transcoder.wasm' ),
+                'decoderPath'     => $decoder_dir,
+                'decoderWasmUrl'  => $decoder_wasm,
+                'assetVer'        => $asset_ver,
                 'meshoptWasmUrl'  => '',
                 'manifestJson'    => is_string( $manifest_json ) ? $manifest_json : '',
                 'publicManifest'  => untrailingslashit( $hub ) . '/api/public/3d-manifest/' . $pid,
