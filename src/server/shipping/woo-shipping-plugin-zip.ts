@@ -15,14 +15,14 @@ const BASIS_JS_PATH = `${PLUGIN_SLUG}/assets/basis/basis_transcoder.js`;
 const BASIS_WASM_PATH = `${PLUGIN_SLUG}/assets/basis/basis_transcoder.wasm`;
 
 /** Identifiable storefront plugin version — bump whenever checkout rate policy or Track A storefront contracts change. */
-/** WordPress plugin Version header — v1.8.13 hard v2 air-gap + Option A2 + Legacy-W3D Swatch Guard. */
-export const HUB_SHIPPING_PLUGIN_VERSION = "1.8.13";
+/** WordPress plugin Version header — v1.8.16 UX polish (footer path fix + dual-gallery) + v1.8.14 Hub32 + v1.8.13 air-gap/A2. */
+export const HUB_SHIPPING_PLUGIN_VERSION = "1.8.16";
 /** Alias kept for operator notes / Downloads zip labeling. */
 export const HUB_SHIPPING_PLUGIN_PACKAGE_LABEL = HUB_SHIPPING_PLUGIN_VERSION;
 /** Build stamp baked into PHP header so staging can prove the new ZIP is installed. */
-export const HUB_SHIPPING_PLUGIN_BUILD = "airgap-a2-legacy-w3d";
+export const HUB_SHIPPING_PLUGIN_BUILD = "airgap-a2-ux-polish";
 /** Cache-bust stamp for enqueued JS/WASM URLs (WP Engine / CF / Nitro / Safari). */
-export const HUB_SHIPPING_ASSET_VER = "1.8.13-11db730";
+export const HUB_SHIPPING_ASSET_VER = "1.8.16-ux";
 
 function loadShippingAsset(fileName: string): Buffer {
   const abs = join(process.cwd(), "src", "server", "shipping", "assets", fileName);
@@ -161,13 +161,13 @@ export const CCPATIO_HUB_SHIPPING_PHP = `<?php
 /**
  * Plugin Name: CC Patio Hub Shipping
  * Description: Hub freight quotes (POST /api/shipping/quote) + WooCommerce → CC Patio Hub Sync (1-Click Pull) + local 1-Click Auto-Configure Store + APF canonical SKU guard + native Storefront Add-Ons cart pricing.
- * Version: 1.8.13
+ * Version: 1.8.16
  * Author: CC Patio
  * Requires at least: 5.8
  * Requires PHP: 7.4
  * WC requires at least: 6.0
  * Text Domain: ccpatio-hub-shipping
- * CC Patio Build: airgap-a2-legacy-w3d
+ * CC Patio Build: airgap-a2-ux-polish
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -175,9 +175,9 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 define( 'CCPATIO_HUB_SHIPPING_FILE', __FILE__ );
-define( 'CCPATIO_HUB_SHIPPING_VERSION', '1.8.13' );
-define( 'CCPATIO_HUB_SHIPPING_ASSET_VER', '1.8.13-11db730' );
-define( 'CCPATIO_HUB_SHIPPING_BUILD', 'airgap-a2-legacy-w3d' );
+define( 'CCPATIO_HUB_SHIPPING_VERSION', '1.8.16' );
+define( 'CCPATIO_HUB_SHIPPING_ASSET_VER', '1.8.16-ux' );
+define( 'CCPATIO_HUB_SHIPPING_BUILD', 'airgap-a2-ux-polish' );
 /** Hard air-gap: never boot Hub GLB v2 / enqueue viewer on www.ccpatio.com storefront. */
 define( 'CCPATIO_3D_V2_STOREFRONT_ENABLED', false );
 /** Option A2: hide Optional Add-Ons tray on storefront product pages. */
@@ -273,9 +273,18 @@ function ccpatio_hub_try_filter_closed( $fn ) {
         return call_user_func_array( 'ccpatio_hub_try_filter_commerce_guard', func_get_args() );
 }
 
+function ccpatio_hub_echo_build_meta_once() {
+        static $printed = false;
+        if ( $printed ) {
+                return;
+        }
+        $printed = true;
+        echo '<meta name="x-ccpatio-hub-build" content="1.8.16-airgap-a2-ux-polish" />' . "\\n";
+}
+
 function ccpatio_hub_zero_trust_build_meta() {
         try {
-                echo '<meta name="x-ccpatio-hub-build" content="1.8.13-airgap-a2-legacy-w3d" />' . "\n";
+                ccpatio_hub_echo_build_meta_once();
                 if ( function_exists( 'is_product' ) && is_product() && function_exists( 'ccpatio_hub_3d_engine_meta_tags' ) ) {
                         ccpatio_hub_3d_engine_meta_tags();
                 }
@@ -1038,7 +1047,7 @@ function ccpatio_hub_sync_render_page() {
                 if (btn) {
                         btn.addEventListener('click', function () {
                                 btn.disabled = true;
-                                log.textContent = 'Pulling feed from Hub (paginated v1.8.13)…\\n';
+                                log.textContent = 'Pulling feed from Hub (paginated v1.8.16)…\\n';
                                 var phase = 'finishes';
                                 var offset = 0;
                                 var limit = 6;
@@ -7198,11 +7207,14 @@ function ccpatio_hub_filter_w3d_enabled_meta( $value, $object_id, $meta_key, $si
 add_filter( 'get_post_metadata', 'ccpatio_hub_filter_w3d_enabled_meta', 5, 4 );
 
 function ccpatio_hub_3d_engine_meta_tags() {
-        $pid = function_exists( 'get_the_ID' ) ? (int) get_the_ID() : 0;
+        $pid = function_exists( 'get_queried_object_id' ) ? (int) get_queried_object_id() : 0;
+        if ( $pid <= 0 && function_exists( 'get_the_ID' ) ) {
+                $pid = (int) get_the_ID();
+        }
         $engine = ccpatio_hub_3d_engine_for_product( $pid );
         echo '<meta name="x-ccpatio-3d-engine" content="' . esc_attr( $engine ) . '" />' . "\\n";
         if ( function_exists( 'is_product' ) && is_product() ) {
-                echo '<meta name="x-ccpatio-hub-build" content="1.8.13-airgap-a2-legacy-w3d" />' . "\\n";
+                ccpatio_hub_echo_build_meta_once();
         }
 }
 
@@ -7226,7 +7238,7 @@ function ccpatio_hub_enqueue_owned_3d_bridge() {
         if ( ! ccpatio_hub_3d_v2_storefront_enabled() ) {
                 return;
         }
-        $asset_ver = defined( 'CCPATIO_HUB_SHIPPING_ASSET_VER' ) ? CCPATIO_HUB_SHIPPING_ASSET_VER : '1.8.13-11db730';
+        $asset_ver = defined( 'CCPATIO_HUB_SHIPPING_ASSET_VER' ) ? CCPATIO_HUB_SHIPPING_ASSET_VER : '1.8.16-ux';
         $bridge = ccpatio_hub_3d_plugin_asset_url( 'assets/js/ccpatio-3d-bridge.v1.8.12.js' );
         $viewer = ccpatio_hub_3d_plugin_asset_url( 'assets/js/ccpatio-viewer-3d.v1.8.12.js' );
         if ( '' === $bridge || '' === $viewer ) {
@@ -7321,27 +7333,236 @@ add_action( 'updated_post_meta', 'ccpatio_hub_purge_nitro_on_3d_engine_meta', 20
 add_action( 'added_post_meta', 'ccpatio_hub_purge_nitro_on_3d_engine_meta', 20, 4 );
 
 /**
- * v1.8.13 Legacy-W3D Swatch Guard
- * PrimeView injects poison data-w3d-hires (*_metallic_single_map.jpg / bronze_v2_seamless_2048.jpg)
- * from its internal "3D Swatch Textures" option (not Woo REST meta). Strip those attrs so
- * frontend.js falls back to data-zoom-url / img.src (PWD-*-512 + Tenjam WH-White). Also force
- * material.color = #ffffff when applying light textures so Red→White / Cabana→Canvas White works.
+ * v1.8.14 Hub-32 Swatch Guard (+ v1.8.13 poison stripper fallback)
+ * Binds every .wapf-swatch--image to Hub same-origin 2048px textures before PrimeView handlers.
+ * Capture-phase pointerdown/mousedown/click/change + MutationObserver + immediate DOM pass.
  */
 add_action( 'wp_footer', function(){ ccpatio_hub_try_action( 'ccpatio_hub_legacy_w3d_swatch_guard' ); }, 99 );
 function ccpatio_hub_legacy_w3d_swatch_guard() {
         if ( ! function_exists( 'is_product' ) || ! is_product() ) {
                 return;
         }
+        $map_json = '{"byLabel":{"cabana classic":"https://www.ccpatio.com/wp-content/uploads/2026/12/texture-2048.jpg","canvas black":"https://www.ccpatio.com/wp-content/uploads/2026/12/texture-2048-1.jpg","canvas henna":"https://www.ccpatio.com/wp-content/uploads/2026/12/texture-2048-2.jpg","canvas navy":"https://www.ccpatio.com/wp-content/uploads/2026/12/texture-2048-3.jpg","canvas white":"https://www.ccpatio.com/wp-content/uploads/2026/12/texture-2048-4.jpg","crush ash":"https://www.ccpatio.com/wp-content/uploads/2026/12/texture-2048-5.jpg","dumont stucco":"https://www.ccpatio.com/wp-content/uploads/2026/12/texture-2048-6.jpg","heritage papyrus":"https://www.ccpatio.com/wp-content/uploads/2026/12/texture-2048-7.jpg","kindle silk":"https://www.ccpatio.com/wp-content/uploads/2026/12/texture-2048-8.jpg","metamorphic cloud":"https://www.ccpatio.com/wp-content/uploads/2026/12/texture-2048-9.jpg","posh sapphire":"https://www.ccpatio.com/wp-content/uploads/2026/12/FAB-POSH-SAPPHIRE-posh-sapphire-2048.jpg","precise fawn":"https://www.ccpatio.com/wp-content/uploads/2026/12/FAB-PRE-FAW-precise-fawn-c7d8776b-2048.jpg","ritsy nectar":"https://www.ccpatio.com/wp-content/uploads/2026/12/texture-2048-10.jpg","ritsy rosemary":"https://www.ccpatio.com/wp-content/uploads/2026/12/FAB-RITSY-ROSEMARY-ritsy-rosemary-2048.jpg","rue coastal":"https://www.ccpatio.com/wp-content/uploads/2026/12/6146cc3b-046c-4c1e-bd5e-d22377386ece-2048.jpg","shelter linen":"https://www.ccpatio.com/wp-content/uploads/2026/12/texture-2048-11.jpg","beacon":"https://www.ccpatio.com/wp-content/uploads/2026/12/texture-2048-12.jpg","black moor":"https://www.ccpatio.com/wp-content/uploads/2026/12/texture-2048-13.jpg","savanna":"https://www.ccpatio.com/wp-content/uploads/2026/12/texture-2048-14.jpg","snowcap":"https://www.ccpatio.com/wp-content/uploads/2026/12/texture-2048-15.jpg","aldem":"https://www.ccpatio.com/wp-content/uploads/2026/12/texture-2048-16.jpg","aura":"https://www.ccpatio.com/wp-content/uploads/2026/12/texture-2048-17.jpg","nilium":"https://www.ccpatio.com/wp-content/uploads/2026/12/texture-2048-18.jpg","lumina":"https://www.ccpatio.com/wp-content/uploads/2026/12/texture-2048-19.jpg","edora":"https://www.ccpatio.com/wp-content/uploads/2026/12/texture-2048-20.jpg","strato":"https://www.ccpatio.com/wp-content/uploads/2026/12/texture-2048-21.jpg","black":"https://www.ccpatio.com/wp-content/uploads/2026/12/PWD-BLACK-black-45b5e83b-2048.jpg","bone":"https://www.ccpatio.com/wp-content/uploads/2026/12/PWD-BONE-bone-6d70fc92-2048.jpg","gray":"https://www.ccpatio.com/wp-content/uploads/2026/12/PWD-FANUC-GRAY-gray-7c321dd9-2048.jpg","beige":"https://www.ccpatio.com/wp-content/uploads/2026/12/PWD-LITE-BEIGE-beige-ca0a4071-2048.jpg","bronze":"https://www.ccpatio.com/wp-content/uploads/2026/12/PWD-OIL-RUB-BRONZE-bronze-bef1a018-2048.jpg","white":"https://www.ccpatio.com/wp-content/uploads/2026/12/PWD-WHITE-white-8e4cc459-2048.jpg","snow cap":"https://www.ccpatio.com/wp-content/uploads/2026/12/texture-2048-15.jpg","crush ash (c)":"https://www.ccpatio.com/wp-content/uploads/2026/12/texture-2048-5.jpg","dumont stucco (p)":"https://www.ccpatio.com/wp-content/uploads/2026/12/texture-2048-6.jpg","posh sapphire (p)":"https://www.ccpatio.com/wp-content/uploads/2026/12/FAB-POSH-SAPPHIRE-posh-sapphire-2048.jpg"},"by512Id":{"31056":"https://www.ccpatio.com/wp-content/uploads/2026/12/FAB-PRE-FAW-precise-fawn-c7d8776b-2048.jpg","31059":"https://www.ccpatio.com/wp-content/uploads/2026/12/PWD-BLACK-black-45b5e83b-2048.jpg","31061":"https://www.ccpatio.com/wp-content/uploads/2026/12/PWD-BONE-bone-6d70fc92-2048.jpg","31063":"https://www.ccpatio.com/wp-content/uploads/2026/12/PWD-FANUC-GRAY-gray-7c321dd9-2048.jpg","31065":"https://www.ccpatio.com/wp-content/uploads/2026/12/PWD-LITE-BEIGE-beige-ca0a4071-2048.jpg","31067":"https://www.ccpatio.com/wp-content/uploads/2026/12/PWD-OIL-RUB-BRONZE-bronze-bef1a018-2048.jpg","31069":"https://www.ccpatio.com/wp-content/uploads/2026/12/PWD-WHITE-white-8e4cc459-2048.jpg","31076":"https://www.ccpatio.com/wp-content/uploads/2026/12/texture-2048.jpg","31080":"https://www.ccpatio.com/wp-content/uploads/2026/12/texture-2048-1.jpg","31084":"https://www.ccpatio.com/wp-content/uploads/2026/12/texture-2048-2.jpg","31088":"https://www.ccpatio.com/wp-content/uploads/2026/12/texture-2048-3.jpg","31092":"https://www.ccpatio.com/wp-content/uploads/2026/12/texture-2048-4.jpg","31096":"https://www.ccpatio.com/wp-content/uploads/2026/12/texture-2048-5.jpg","31100":"https://www.ccpatio.com/wp-content/uploads/2026/12/texture-2048-6.jpg","31104":"https://www.ccpatio.com/wp-content/uploads/2026/12/texture-2048-7.jpg","31108":"https://www.ccpatio.com/wp-content/uploads/2026/12/texture-2048-8.jpg","31112":"https://www.ccpatio.com/wp-content/uploads/2026/12/texture-2048-9.jpg","31116":"https://www.ccpatio.com/wp-content/uploads/2026/12/FAB-POSH-SAPPHIRE-posh-sapphire-2048.jpg","31122":"https://www.ccpatio.com/wp-content/uploads/2026/12/texture-2048-10.jpg","31126":"https://www.ccpatio.com/wp-content/uploads/2026/12/FAB-RITSY-ROSEMARY-ritsy-rosemary-2048.jpg","31130":"https://www.ccpatio.com/wp-content/uploads/2026/12/6146cc3b-046c-4c1e-bd5e-d22377386ece-2048.jpg","31134":"https://www.ccpatio.com/wp-content/uploads/2026/12/texture-2048-11.jpg","31138":"https://www.ccpatio.com/wp-content/uploads/2026/12/texture-2048-12.jpg","31142":"https://www.ccpatio.com/wp-content/uploads/2026/12/texture-2048-13.jpg","31146":"https://www.ccpatio.com/wp-content/uploads/2026/12/texture-2048-14.jpg","31150":"https://www.ccpatio.com/wp-content/uploads/2026/12/texture-2048-15.jpg","31154":"https://www.ccpatio.com/wp-content/uploads/2026/12/texture-2048-16.jpg","31158":"https://www.ccpatio.com/wp-content/uploads/2026/12/texture-2048-17.jpg","31162":"https://www.ccpatio.com/wp-content/uploads/2026/12/texture-2048-18.jpg","31166":"https://www.ccpatio.com/wp-content/uploads/2026/12/texture-2048-19.jpg","31170":"https://www.ccpatio.com/wp-content/uploads/2026/12/texture-2048-20.jpg","31174":"https://www.ccpatio.com/wp-content/uploads/2026/12/texture-2048-21.jpg"},"byHash8":{"91875623":"https://www.ccpatio.com/wp-content/uploads/2026/12/texture-2048-17.jpg","f965b047":"https://www.ccpatio.com/wp-content/uploads/2026/12/texture-2048.jpg","c6090e23":"https://www.ccpatio.com/wp-content/uploads/2026/12/texture-2048-1.jpg","f14a80ff":"https://www.ccpatio.com/wp-content/uploads/2026/12/texture-2048-2.jpg","0d5c3864":"https://www.ccpatio.com/wp-content/uploads/2026/12/texture-2048-3.jpg","d033d513":"https://www.ccpatio.com/wp-content/uploads/2026/12/texture-2048-4.jpg","7ce67c4b":"https://www.ccpatio.com/wp-content/uploads/2026/12/texture-2048-5.jpg","48b817c7":"https://www.ccpatio.com/wp-content/uploads/2026/12/texture-2048-6.jpg","8bb1b4b0":"https://www.ccpatio.com/wp-content/uploads/2026/12/texture-2048-7.jpg","eb9e816f":"https://www.ccpatio.com/wp-content/uploads/2026/12/texture-2048-8.jpg","26520be6":"https://www.ccpatio.com/wp-content/uploads/2026/12/texture-2048-9.jpg","3a2a75c3":"https://www.ccpatio.com/wp-content/uploads/2026/12/FAB-POSH-SAPPHIRE-posh-sapphire-2048.jpg","c7d8776b":"https://www.ccpatio.com/wp-content/uploads/2026/12/FAB-PRE-FAW-precise-fawn-c7d8776b-2048.jpg","b0af2fe6":"https://www.ccpatio.com/wp-content/uploads/2026/12/texture-2048-10.jpg","2fd37f54":"https://www.ccpatio.com/wp-content/uploads/2026/12/FAB-RITSY-ROSEMARY-ritsy-rosemary-2048.jpg","1f1889d5":"https://www.ccpatio.com/wp-content/uploads/2026/12/6146cc3b-046c-4c1e-bd5e-d22377386ece-2048.jpg","f19f7b60":"https://www.ccpatio.com/wp-content/uploads/2026/12/texture-2048-11.jpg","3137d917":"https://www.ccpatio.com/wp-content/uploads/2026/12/texture-2048-12.jpg","9c02ba19":"https://www.ccpatio.com/wp-content/uploads/2026/12/texture-2048-13.jpg","4889b33c":"https://www.ccpatio.com/wp-content/uploads/2026/12/texture-2048-14.jpg","34da3e49":"https://www.ccpatio.com/wp-content/uploads/2026/12/texture-2048-15.jpg","1aa255f8":"https://www.ccpatio.com/wp-content/uploads/2026/12/texture-2048-16.jpg","1127c762":"https://www.ccpatio.com/wp-content/uploads/2026/12/texture-2048-18.jpg","371252a3":"https://www.ccpatio.com/wp-content/uploads/2026/12/texture-2048-19.jpg","74530ad1":"https://www.ccpatio.com/wp-content/uploads/2026/12/texture-2048-20.jpg","a5de6521":"https://www.ccpatio.com/wp-content/uploads/2026/12/texture-2048-21.jpg","45b5e83b":"https://www.ccpatio.com/wp-content/uploads/2026/12/PWD-BLACK-black-45b5e83b-2048.jpg","6d70fc92":"https://www.ccpatio.com/wp-content/uploads/2026/12/PWD-BONE-bone-6d70fc92-2048.jpg","7c321dd9":"https://www.ccpatio.com/wp-content/uploads/2026/12/PWD-FANUC-GRAY-gray-7c321dd9-2048.jpg","ca0a4071":"https://www.ccpatio.com/wp-content/uploads/2026/12/PWD-LITE-BEIGE-beige-ca0a4071-2048.jpg","bef1a018":"https://www.ccpatio.com/wp-content/uploads/2026/12/PWD-OIL-RUB-BRONZE-bronze-bef1a018-2048.jpg","8e4cc459":"https://www.ccpatio.com/wp-content/uploads/2026/12/PWD-WHITE-white-8e4cc459-2048.jpg"}}';
         echo '<script id="ccpatio-legacy-w3d-swatch-guard">(function(){'
-                . 'var POISON=/(?:^|[\\\\/_-])(?:white|black|bone|lite_beige|beige)_metallic_single_map\\\\.jpg$|bronze_v2_seamless_2048\\\\.jpg$/i;'
-                . 'var LIGHT=/white|canvas\\\\s*white|dumont|bone|beige|gray|grey/i;'
+                . 'var MAP=' . $map_json . ';'
+                . 'var POISON=/(?:^|[\\/_-])(?:white|black|bone|lite_beige|beige)_metallic_single_map\\.jpg$|bronze_v2_seamless_2048\\.jpg$/i;'
+                . 'var LIGHT=/white|canvas\\s*white|dumont|bone|beige|gray|grey|snowcap|snow\\s*cap/i;'
+                . 'function norm(s){s=String(s||"").toLowerCase().replace(/\\s*\\([cp]\\)\\s*$/i,"").replace(/\\s+/g," ").trim();if(s==="snow cap")s="snowcap";return s;}'
+                . 'function resolveUrl(sw,input){try{var lab=norm((input&&(input.getAttribute("data-wapf-label")||input.value))||"");if(lab&&MAP.byLabel&&MAP.byLabel[lab])return MAP.byLabel[lab];var img=sw&&sw.querySelector?sw.querySelector("img"):null;var src=img?String(img.getAttribute("data-src")||img.currentSrc||img.src||""):"";var m=src.match(/\\/wp-content\\/uploads\\/[^"\\s]+/i);var path=m?m[0]:src;if(MAP.byHash8){for(var h in MAP.byHash8){if(Object.prototype.hasOwnProperty.call(MAP.byHash8,h)&&path.indexOf(h)!==-1)return MAP.byHash8[h];}}var idAttr=(input&&(input.getAttribute("data-attachment-id")||input.getAttribute("data-image-id")))||"";if(idAttr&&MAP.by512Id&&MAP.by512Id[String(idAttr)])return MAP.by512Id[String(idAttr)];var am=path.match(/-(\\d{4,})\\.(?:jpe?g|png|webp)$/i);return null;}catch(e){return null;}}'
+                . 'function bindOne(sw){try{if(!sw||!sw.querySelector)return;var input=sw.querySelector("input[type=radio],input[type=checkbox]");var url=resolveUrl(sw,input);if(!url)return;sw.setAttribute("data-zoom-url",url);sw.setAttribute("data-w3d-hires",url);if(input){input.setAttribute("data-w3d-hires",url);input.setAttribute("data-ccpatio-hub2048","1");}}catch(e){}}'
+                . 'function bindAll(root){try{(root||document).querySelectorAll(".wapf-swatch--image").forEach(bindOne);}catch(e){}}'
                 . 'function scrub(root){try{(root||document).querySelectorAll("[data-w3d-hires]").forEach(function(el){var h=el.getAttribute("data-w3d-hires")||"";if(POISON.test(h)){el.removeAttribute("data-w3d-hires");el.setAttribute("data-ccpatio-hires-stripped","1");}});}catch(e){}}'
                 . 'function zoomOrImg(input){var sw=input&&input.closest?input.closest(".wapf-swatch"):null;if(!sw)return"";var z=(sw.getAttribute("data-zoom-url")||"").trim();if(z)return z;var img=sw.querySelector("img");return img?String(img.getAttribute("data-src")||img.currentSrc||img.src||"").trim():"";}'
                 . 'function targetOf(input){var el=input;while(el&&el!==document.body){if(el.classList){for(var i=0;i<el.classList.length;i++){var m=/^w3d-target-(cushion|frame|pillows|top)$/.exec(el.classList[i]);if(m)return m[1];}}el=el.parentElement;}return"";}'
-                . 'function forceApply(input){try{if(!window.W3DViewer||typeof window.W3DViewer.applySwatchTexture!=="function")return;var viewer=document.querySelector("[data-w3d-config]");if(!viewer)return;var url=zoomOrImg(input);if(!url)return;var t=targetOf(input)||"";window.W3DViewer.applySwatchTexture(viewer,url,t);}catch(e){}}'
-                . 'function onPick(ev){var input=ev.target;if(!(input instanceof HTMLInputElement))return;if(!input.matches(".wapf-swatch--image input[type=radio],.wapf-swatch--image input[type=checkbox]"))return;scrub(document);var label=(input.getAttribute("data-wapf-label")||input.value||"");if(LIGHT.test(label)||input.getAttribute("data-ccpatio-hires-stripped")==="1"){setTimeout(function(){forceApply(input);},40);setTimeout(function(){forceApply(input);},220);}}'
-                . 'scrub(document);document.addEventListener("change",onPick,true);document.addEventListener("click",onPick,true);'
-                . 'try{var mo=new MutationObserver(function(muts){for(var i=0;i<muts.length;i++){if(muts[i].addedNodes&&muts[i].addedNodes.length){scrub(document);break;}}});mo.observe(document.documentElement,{childList:true,subtree:true});}catch(e){}'
+                . 'function forceApply(input){try{if(!window.W3DViewer||typeof window.W3DViewer.applySwatchTexture!=="function")return;var viewer=document.querySelector("[data-w3d-config]");if(!viewer)return;var url=(input.getAttribute("data-w3d-hires")||"").trim()||zoomOrImg(input);if(!url)return;var t=targetOf(input)||"";window.W3DViewer.applySwatchTexture(viewer,url,t);}catch(e){}}'
+                . 'function onPick(ev){try{var t=ev.target;if(!(t instanceof Element))return;var input=t.closest?t.closest(".wapf-swatch--image input[type=radio],.wapf-swatch--image input[type=checkbox]"):null;if(!input){var sw0=t.closest?t.closest(".wapf-swatch--image"):null;if(sw0){bindOne(sw0);input=sw0.querySelector("input[type=radio],input[type=checkbox]");}}if(!input)return;var sw=input.closest(".wapf-swatch--image")||input.closest(".wapf-swatch");if(sw)bindOne(sw);scrub(document);var label=(input.getAttribute("data-wapf-label")||input.value||"");if(LIGHT.test(label)||input.getAttribute("data-ccpatio-hires-stripped")==="1"||input.getAttribute("data-ccpatio-hub2048")==="1"){setTimeout(function(){forceApply(input);},40);setTimeout(function(){forceApply(input);},220);}}catch(e){}}'
+                . 'bindAll(document);scrub(document);'
+                . 'document.addEventListener("pointerdown",onPick,true);document.addEventListener("mousedown",onPick,true);document.addEventListener("click",onPick,true);document.addEventListener("change",onPick,true);'
+                . 'try{var mo=new MutationObserver(function(muts){for(var i=0;i<muts.length;i++){if(muts[i].addedNodes&&muts[i].addedNodes.length){bindAll(document);scrub(document);break;}}});var root=document.querySelector(".wapf-wrapper")||document.querySelector("form.cart")||document.documentElement;mo.observe(root,{childList:true,subtree:true});}catch(e){}'
+                . '})();</script>' . "\n";
+        // v1.8.16: emit UX polish on the SAME proven wp_footer/99 PDP path as this swatch guard
+        // (v1.8.15 registered a separate priority-100 callback that silently no-op'd on live bravada-sofa).
+        // Own try/catch: UX polish must NEVER break the already-emitted #ccpatio-legacy-w3d-swatch-guard.
+        try {
+                ccpatio_hub_v1816_ux_polish();
+        } catch ( \\Throwable $e ) {
+                if ( function_exists( 'error_log' ) ) {
+                        error_log( '[ccpatio-hub-shipping] ux-polish: ' . $e->getMessage() );
+                }
+        }
+}
+
+/**
+ * v1.8.16 Storefront UX Polish — sticky media, visibility-aware dual galleries, View in 3D pill,
+ * scroll-trap, sibling-scoped pill scroll, solid hover zoom suppress, $0 totals guard, #30812
+ * scrollable thumbs (no gallery hide), Headrest Fabric independence, apex→www upload normalizer.
+ * Emitted from ccpatio_hub_legacy_w3d_swatch_guard (same path that printed on live).
+ */
+add_action( 'wp_head', function(){ ccpatio_hub_try_action( 'ccpatio_hub_v1815_upload_url_normalizer_boot' ); }, 2 );
+
+function ccpatio_hub_v1815_upload_url_normalizer_boot() {
+        if ( ! function_exists( 'add_filter' ) ) {
+                return;
+        }
+        add_filter( 'wp_get_attachment_url', 'ccpatio_hub_v1815_normalize_upload_url', 20 );
+        add_filter( 'wp_calculate_image_srcset', 'ccpatio_hub_v1815_normalize_srcset', 20, 5 );
+}
+
+function ccpatio_hub_v1815_normalize_upload_url( $url ) {
+        if ( ! is_string( $url ) || '' === $url ) {
+                return $url;
+        }
+        $host = '';
+        if ( isset( $_SERVER['HTTP_HOST'] ) ) {
+                $host = strtolower( (string) wp_unslash( $_SERVER['HTTP_HOST'] ) );
+        }
+        if ( 'www.ccpatio.com' !== $host ) {
+                return $url;
+        }
+        return preg_replace(
+                '#^https?://ccpatio\\.com/wp-content/uploads#i',
+                'https://www.ccpatio.com/wp-content/uploads',
+                $url
+        );
+}
+
+function ccpatio_hub_v1815_normalize_srcset( $sources ) {
+        if ( ! is_array( $sources ) ) {
+                return $sources;
+        }
+        foreach ( $sources as $w => $row ) {
+                if ( isset( $row['url'] ) ) {
+                        $sources[ $w ]['url'] = ccpatio_hub_v1815_normalize_upload_url( $row['url'] );
+                }
+        }
+        return $sources;
+}
+
+function ccpatio_hub_v1816_ux_polish() {
+        static $ux_printed = false;
+        if ( $ux_printed ) {
+                return;
+        }
+        if ( ! function_exists( 'is_product' ) || ! is_product() ) {
+                return;
+        }
+        $ux_printed = true;
+        $pid = function_exists( 'get_queried_object_id' ) ? (int) get_queried_object_id() : 0;
+        if ( $pid <= 0 && function_exists( 'get_the_ID' ) ) {
+                $pid = (int) get_the_ID();
+        }
+        echo '<style id="ccpatio-v1816-ux-polish-css">'
+                . 'body.cc-suppress-swatch-zoom .wttw,'
+                . 'body.cc-suppress-swatch-zoom .tt-img,'
+                . 'body.cc-suppress-swatch-zoom .wapf-image-swatch-tooltip,'
+                . 'body.cc-suppress-swatch-zoom .tippy-box,'
+                . 'body.cc-suppress-swatch-zoom [class*="swatch"][class*="zoom"],'
+                . 'body.cc-suppress-swatch-zoom .mfp-content,'
+                . 'body.cc-suppress-swatch-zoom .zoomContainer,'
+                . 'body.cc-suppress-swatch-zoom .zoomWindow,'
+                . 'body.cc-suppress-swatch-zoom .zoomLens{display:none!important;opacity:0!important;pointer-events:none!important;visibility:hidden!important;}'
+                . 'body:not(.cc-suppress-swatch-zoom) .wttw.tt-img,'
+                . 'body:not(.cc-suppress-swatch-zoom) .wttw,'
+                . 'body:not(.cc-suppress-swatch-zoom) .tt-img.tt-v,'
+                . 'body:not(.cc-suppress-swatch-zoom) .wapf-image-swatch-tooltip,'
+                . 'body:not(.cc-suppress-swatch-zoom) .tippy-box{max-width:184px!important;max-height:184px!important;width:184px!important;height:184px!important;pointer-events:none!important;border-radius:8px!important;box-shadow:0 10px 28px rgba(15,20,25,.22)!important;overflow:hidden!important;}'
+                . 'body:not(.cc-suppress-swatch-zoom) .wttw.tt-img img,'
+                . 'body:not(.cc-suppress-swatch-zoom) .wttw img{max-width:100%!important;max-height:100%!important;width:100%!important;height:100%!important;object-fit:cover!important;}'
+                . '.cc-v1815-totals-callout{display:none;margin:12px 0;padding:14px 16px;border:1px solid #e6d7bc;background:#faf7f1;color:#2b2b2b;border-radius:10px;font:500 14px/1.45 system-ui,-apple-system,Segoe UI,sans-serif;}'
+                . '.cc-v1815-totals-callout.is-visible{display:block;}'
+                . '.cc-v1815-pulse{outline:2px solid #d4b078!important;outline-offset:4px;transition:outline-color 1.4s ease;}'
+                . '.cc-v1815-stage-note{display:none;margin:8px 0 0;padding:0 4px;color:#5b5b5b;font:500 12px/1.4 system-ui,-apple-system,Segoe UI,sans-serif;letter-spacing:.01em;}'
+                . '.woocommerce-product-gallery.w3d-viewer-active .cc-v1815-stage-note{display:block;}'
+                . '.w3d-material-selector__button.cc-v1815-back-photos{background:transparent!important;border:1px solid #c9c9c9!important;color:#333!important;font-weight:600!important;}'
+                . '.cc-mobile-3d-scroll-guard{position:absolute;inset:0 0 58px 0;z-index:11;touch-action:pan-y!important;pointer-events:auto;background:transparent;}'
+                . '.cc-mobile-3d-orbit-toggle{position:absolute;top:12px;right:12px;z-index:16;display:none;align-items:center;gap:6px;min-height:36px;padding:8px 12px;border:0;border-radius:999px;background:rgba(24,24,27,.92);color:#fff;font:600 12px/1.2 system-ui,-apple-system,Segoe UI,sans-serif;cursor:pointer;}'
+                . '.cc-v1816-view-3d-btn{position:absolute;bottom:14px;right:14px;z-index:25;display:inline-flex;align-items:center;justify-content:center;min-height:40px;padding:10px 16px;border:0;border-radius:999px;background:rgba(24,24,27,.92);color:#fff;font:600 13px/1.2 system-ui,-apple-system,Segoe UI,sans-serif;cursor:pointer;box-shadow:0 8px 22px rgba(0,0,0,.28);}'
+                . '.woocommerce-product-gallery.w3d-viewer-active .cc-v1816-view-3d-btn{display:none!important;}'
+                . 'body.postid-30812 .woocommerce-product-gallery{max-height:720px!important;height:auto!important;min-height:0!important;}'
+                . 'body.postid-30812 .elementor-widget-woocommerce-product-images,'
+                . 'body.postid-30812 .elementor-element.elementor-widget-woocommerce-product-images{max-height:760px!important;min-height:0!important;}'
+                . '@media (min-width:768px){'
+                . '.woocommerce-product-gallery .flex-control-nav.flex-control-thumbs{max-height:666px!important;overflow-y:auto!important;overflow-x:hidden!important;scrollbar-width:thin;}'
+                . '}'
+                . '@media (min-width:1025px){'
+                . '.elementor-widget-woocommerce-product-images,'
+                . '.woocommerce-product-gallery,'
+                . '.elementor-element.elementor-widget-woocommerce-product-images{position:relative!important;top:auto!important;background:#ffffff;z-index:2;}'
+                . '.elementor-widget-woocommerce-product-images,'
+                . '.elementor-container:has(.woocommerce-product-gallery),'
+                . '.e-con:has(.woocommerce-product-gallery),'
+                . '.elementor-section:has(.woocommerce-product-gallery),'
+                . '.product:has(.woocommerce-product-gallery){overflow:visible!important;}'
+                . '.cc-v1815-sticky-left{position:sticky!important;top:88px!important;align-self:flex-start!important;height:auto!important;z-index:2;}'
+                . '.woocommerce-product-gallery .w3d-material-selector,'
+                . '.cc-v1815-sticky-left .w3d-material-selector{z-index:30!important;pointer-events:auto!important;}'
+                . '.woocommerce-product-gallery .w3d-material-selector [data-w3d-material-target],'
+                . '.woocommerce-product-gallery .w3d-material-selector button{z-index:31!important;pointer-events:auto!important;}'
+                . '.woocommerce-product-gallery .w3d-viewer-container,'
+                . '.woocommerce-product-gallery .w3d-viewer--product-gallery,'
+                . '.woocommerce-product-gallery .w3d-gallery-viewer-layer,'
+                . '.woocommerce-product-gallery canvas{z-index:1!important;}'
+                . '.cc-v1815-sticky-left .elementor-widget-text-editor,'
+                . '.cc-v1815-sticky-left .elementor-widget-woocommerce-product-content{z-index:1!important;}'
+                . '}'
+                . '@media (max-width:767px){'
+                . '.cc-mobile-3d-orbit-toggle{display:inline-flex;}'
+                . '.wapf-wrapper{margin-bottom:72px!important;}'
+                . 'form.cart{padding-bottom:72px!important;}'
+                . '#acsb-trigger,.acsb-trigger,[data-acsb="trigger"],.acsb-widget,.acsb-trigger-wrapper{top:auto!important;bottom:10px!important;left:8px!important;right:auto!important;transform:scale(.76)!important;}'
+                . '#to_top,.back-to-top,.go-to-top,#ast-scroll-top{top:auto!important;bottom:10px!important;right:8px!important;left:auto!important;transform:scale(.80)!important;}'
+                . '}'
+                . '</style>' . "\\n";
+        echo '<script id="ccpatio-v1816-ux-polish">(function(){'
+                . 'window.__ccpatioUxPolish="1.8.16-airgap-a2-ux-polish";'
+                . 'var PID=' . (string) $pid . ';'
+                . 'function ready(fn){if(document.readyState!=="loading")fn();else document.addEventListener("DOMContentLoaded",fn);}'
+                . 'function qsa(s,r){return Array.prototype.slice.call((r||document).querySelectorAll(s));}'
+                . 'function txt(el){return String(el&&el.textContent||"").replace(/\\s+/g," ").trim();}'
+                . 'function headingOf(container){var lab=container.querySelector(".wapf-field-label,.wapf-label,label,.wapf-field-header");return lab?txt(lab):txt(container).slice(0,80);}'
+                . 'function isVisibleBox(el){if(!el)return false;var cs=window.getComputedStyle(el);if(cs.display==="none"||cs.visibility==="hidden")return false;var r=el.getBoundingClientRect();return r.width>24&&r.height>24;}'
+                . 'function ensureMainHeader(){try{if(!document.querySelector(".main-header")){var d=document.createElement("div");d.className="main-header";d.hidden=true;d.setAttribute("aria-hidden","true");d.style.display="none";(document.body||document.documentElement).appendChild(d);}}catch(e){}}'
+                . 'function zeroEmissiveScene(root){if(!root||typeof root.traverse!=="function")return;root.traverse(function(obj){if(!obj||!obj.material)return;var mats=Array.isArray(obj.material)?obj.material:[obj.material];for(var i=0;i<mats.length;i++){var mat=mats[i];if(mat&&mat.emissive&&typeof mat.emissive.setHex==="function"){mat.emissive.setHex(0x000000);mat.needsUpdate=true;}}});}'
+                . 'function visibleViewer(){var list=qsa(".w3d-viewer--product-gallery");for(var i=0;i<list.length;i++){if(isVisibleBox(list[i]))return list[i];}return list[0]||null;}'
+                . 'function activeViewer(){var list=qsa(".w3d-viewer--product-gallery,[data-w3d-config],.w3d-viewer-container");var best=null,bestScore=-1;for(var i=0;i<list.length;i++){var v=list[i];var g=v.closest?v.closest(".woocommerce-product-gallery"):null;var score=0;if(g&&g.classList.contains("w3d-viewer-active"))score+=8;if(isVisibleBox(v)||(g&&isVisibleBox(g)))score+=4;if(v.querySelector&&v.querySelector("canvas")){var c=v.querySelector("canvas");var cr=c.getBoundingClientRect();if(cr.width>40&&cr.height>40)score+=6;else score+=1;}if(v.getAttribute&&v.getAttribute("data-w3d-config"))score+=2;if(score>bestScore){bestScore=score;best=v;}}return best||visibleViewer();}'
+                . 'function hitTestedViewer(){try{var g=primaryGallery();if(!g)return activeViewer()||visibleViewer();var stage=g.querySelector(".w3d-viewer--product-gallery,.w3d-viewer-container,.flex-viewport")||g;var r=stage.getBoundingClientRect();var hit=document.elementFromPoint(r.left+r.width/2,r.top+r.height/2);if(hit){var canvas=hit.tagName==="CANVAS"?hit:(hit.closest?hit.closest("canvas"):null);if(canvas){var v=canvas.closest(".w3d-viewer--product-gallery,[data-w3d-config],.w3d-viewer-container");if(v)return v;}var gal=hit.closest?hit.closest(".woocommerce-product-gallery"):null;if(gal){var v2=gal.querySelector(".w3d-viewer--product-gallery,[data-w3d-config],.w3d-viewer-container");if(v2)return v2;}}return activeViewer()||visibleViewer();}catch(e){return activeViewer()||visibleViewer();}}'
+                . 'function clearYellow(){try{var viewer=activeViewer();if(!viewer)return;var inst=null;if(window.W3DViewer&&typeof window.W3DViewer.boot==="function"){try{inst=window.W3DViewer.boot(viewer);}catch(eBoot){}}if(!inst)return;zeroEmissiveScene(inst.scene);zeroEmissiveScene(inst.model);zeroEmissiveScene(inst.object);if(inst.renderer&&inst.scene&&inst.camera){try{inst.renderer.render(inst.scene,inst.camera);}catch(e2){}}else if(typeof inst.render==="function"){try{inst.render();}catch(e3){}}}catch(e){}}'
+                . 'function scheduleClearYellow(){setTimeout(clearYellow,400);setTimeout(clearYellow,700);}'
+                . 'function bindCanvasYellowClear(){function onCanvasInteract(ev){var t=ev.target;if(!(t instanceof Element))return;if(!t.closest("canvas")||!t.closest(".w3d-viewer--product-gallery,.woocommerce-product-gallery"))return;scheduleClearYellow();}document.addEventListener("pointerup",onCanvasInteract,true);document.addEventListener("click",onCanvasInteract,true);}'
+                . 'function pinAccessiBe(){try{if(!window.matchMedia||!window.matchMedia("(max-width:767px)").matches)return;var sels=["#acsb-trigger",".acsb-trigger","[data-acsb=\\"trigger\\"]",".acsb-widget",".acsb-trigger-wrapper"];var nodes=qsa(sels.join(","));nodes.forEach(function(n){n.style.setProperty("top","auto","important");n.style.setProperty("bottom","10px","important");n.style.setProperty("left","8px","important");n.style.setProperty("right","auto","important");n.style.setProperty("transform","scale(0.76)","important");});var host=document.querySelector(".acsb-widget, #acsb-trigger, [data-acsb=\\"trigger\\"]");if(host&&host.shadowRoot){qsa(".acsb-trigger,[data-acsb=\\"trigger\\"],button,a",host.shadowRoot).forEach(function(n){n.style.setProperty("top","auto","important");n.style.setProperty("bottom","10px","important");n.style.setProperty("left","8px","important");n.style.setProperty("right","auto","important");n.style.setProperty("transform","scale(0.76)","important");});}}catch(e){}}'
+                . 'function armAccessiBePin(){pinAccessiBe();var tries=0;var iv=setInterval(function(){tries++;pinAccessiBe();if(document.querySelector("#acsb-trigger,.acsb-trigger,[data-acsb=\\"trigger\\"],.acsb-widget")||tries>24){clearInterval(iv);pinAccessiBe();}},400);}'
+                . 'function galleryScore(g){if(!g||g.getAttribute("data-cc-v1816-soft-dup")==="1")return -1;var score=0;if(g.classList.contains("w3d-viewer-active"))score+=20;if(isVisibleBox(g))score+=10;var c=g.querySelector("canvas");if(c){var cr=c.getBoundingClientRect();if(cr.width>200&&cr.height>200)score+=30;else if(cr.width>40&&cr.height>40)score+=8;}if(g.querySelector(".w3d-viewer--product-gallery.is-loaded,[data-w3d-config]"))score+=6;return score;}'
+                . 'function primaryGallery(){var list=qsa(".woocommerce-product-gallery");var best=null,bestScore=-1;for(var i=0;i<list.length;i++){var s=galleryScore(list[i]);if(s>bestScore){bestScore=s;best=list[i];}}return best||list[0]||null;}'
+                . 'function forceStickyEl(el){if(!el)return;el.style.setProperty("position","sticky","important");el.style.setProperty("top","88px","important");el.style.setProperty("bottom","auto","important");el.style.setProperty("align-self","flex-start","important");el.style.setProperty("height","auto","important");el.style.setProperty("transform","none","important");el.classList.remove("elementor-sticky--active");if(el.classList&&!el.classList.contains("cc-v1815-sticky-left"))el.classList.add("cc-v1815-sticky-left");}'
+                . 'function resetInnerSticky(el){if(!el)return;el.style.setProperty("position","relative","important");el.style.setProperty("top","auto","important");el.style.setProperty("bottom","auto","important");el.style.setProperty("background","#ffffff","important");el.style.setProperty("z-index","2","important");el.classList.remove("elementor-sticky--active");el.classList.remove("cc-v1815-sticky-left");}'
+                . 'function enableStickyDesktop(){try{if(!window.matchMedia||!window.matchMedia("(min-width:1025px)").matches)return;var gallery=primaryGallery();if(!gallery)return;var node=gallery;var twoCol=null;var leftCol=null;while(node&&node!==document.body){var cs=window.getComputedStyle(node);var ov=String(cs.overflow||"");var ox=String(cs.overflowX||"");var oy=String(cs.overflowY||"");if(ov==="hidden"||ov==="clip"||ox==="hidden"||ox==="clip"||oy==="hidden"||oy==="clip"){node.style.setProperty("overflow","visible","important");node.style.setProperty("overflow-x","visible","important");node.style.setProperty("overflow-y","visible","important");}var scanRoots=[node];var inner=node.classList&&node.classList.contains("e-con")?node.querySelector(":scope > .e-con-inner"):null;if(inner)scanRoots.push(inner);for(var si=0;si<scanRoots.length;si++){var root=scanRoots[si];var kids=Array.prototype.slice.call(root.children||[]);var hasGal=false,hasCart=false,galChild=null;for(var i=0;i<kids.length;i++){var k=kids[i];if(!k||!k.querySelector)continue;if(!isVisibleBox(k)&&!k.contains(gallery))continue;if(k.contains(gallery)||(k.querySelector&&k.querySelector(".woocommerce-product-gallery")&&isVisibleBox(k.querySelector(".woocommerce-product-gallery")))){hasGal=true;galChild=k;}if(k.querySelector("form.cart"))hasCart=true;}if(!twoCol&&hasGal&&hasCart&&galChild){twoCol=root;leftCol=galChild;}}node=node.parentElement;}var widget=gallery.closest(".elementor-widget-woocommerce-product-images,.elementor-element.elementor-widget-woocommerce-product-images")||gallery;if(twoCol){twoCol.style.setProperty("align-items","flex-start","important");twoCol.style.setProperty("align-content","flex-start","important");}resetInnerSticky(gallery);resetInnerSticky(widget);var pin=widget;if(leftCol){var lh=leftCol.getBoundingClientRect().height;var wh=widget.getBoundingClientRect().height;pin=(wh>40&&lh>wh*1.25)?widget:leftCol;qsa(".elementor-widget-woocommerce-product-images,.woocommerce-product-gallery,.elementor-element.elementor-widget-woocommerce-product-images",leftCol).forEach(function(el){if(el!==pin)resetInnerSticky(el);});}forceStickyEl(pin);gallery.setAttribute("data-cc-v1815-sticky-col","1");gallery._ccStickyLeft=pin;gallery._ccStickyRow=twoCol||pin.parentElement||null;}catch(e){}}'
+                . 'function enforceStageVisible(){try{if(window.innerWidth<1025)return;enableStickyDesktop();var g=primaryGallery();if(!g)return;var stage=g.querySelector(".w3d-viewer-container,.w3d-viewer--product-gallery")||g;var r=stage.getBoundingClientRect();if(r.bottom<60)window.scrollBy(0,r.bottom-120);else if(r.top>window.innerHeight-100)window.scrollBy(0,r.top-(window.innerHeight*0.35));}catch(e){}}'
+                . 'function clampedPillScroll(scrollTarget){try{if(!scrollTarget)return;if(!(window.innerWidth>=1025)){scrollTarget.scrollIntoView({behavior:"smooth",block:"center"});return;}enableStickyDesktop();var gallery=primaryGallery();var left=gallery&&gallery._ccStickyLeft;var row=gallery&&gallery._ccStickyRow;var stage=(gallery&&(gallery.querySelector(".w3d-viewer-container,.w3d-viewer--product-gallery")||gallery));var tr=scrollTarget.getBoundingClientRect();var targetY=window.scrollY+tr.top+tr.height/2-(window.innerHeight/2);var maxPinY=Number.POSITIVE_INFINITY;if(left&&row){var rowBottom=row.getBoundingClientRect().bottom+window.scrollY;var leftH=left.getBoundingClientRect().height;var visHost=gallery?(gallery.closest(".elementor-widget-woocommerce-product-images")||gallery):null;var visH=visHost&&isVisibleBox(visHost)?visHost.getBoundingClientRect().height:0;if(visH>40&&visH<leftH)leftH=visH+48;var stageH=stage?stage.getBoundingClientRect().height:0;var pinH=Math.min(leftH,Math.max(stageH+120,stageH));maxPinY=rowBottom-pinH-88;if(!(maxPinY>40))maxPinY=targetY;}var stickyCs=left?window.getComputedStyle(left):null;if(!stickyCs||stickyCs.position!=="sticky"){var gr=(stage||gallery).getBoundingClientRect();maxPinY=Math.min(maxPinY,window.scrollY+gr.top-70);}var y=Math.max(0,targetY);if(Number.isFinite(maxPinY)&&maxPinY>80){y=Math.min(y,Math.max(maxPinY,targetY*0.9));}window.scrollTo({top:y,behavior:"auto"});setTimeout(enforceStageVisible,160);}catch(e){try{scrollTarget.scrollIntoView({behavior:"auto",block:"nearest"});}catch(e2){}}}'
+                . 'function fieldIsPillowish(container){if(!container)return false;var h=headingOf(container).toLowerCase();if(/^pillow\\b/.test(h))return true;if(!/sunbrella|ultraleather/i.test(h))return false;var prev=container.previousElementSibling,steps=0;while(prev&&steps<6){if(prev.classList&&prev.classList.contains("wapf-field-container")){var ph=headingOf(prev).toLowerCase();if(/sunbrella|ultraleather/i.test(ph)&&prev.querySelector(".wapf-swatch")){prev=prev.previousElementSibling;steps++;continue;}return /^pillow\\b/.test(ph);}prev=prev.previousElementSibling;steps++;}return false;}'
+                . 'function tagPillowTargets(){qsa(".wapf-field-container").forEach(function(c){if(fieldIsPillowish(c)){c.classList.remove("w3d-target-cushion");if(!c.classList.contains("w3d-target-pillows"))c.classList.add("w3d-target-pillows");c.setAttribute("data-cc-pillowish","1");}else if(c.getAttribute("data-cc-pillowish")==="1"){c.classList.remove("w3d-target-pillows");c.removeAttribute("data-cc-pillowish");}});}'
+                . 'var _pillowGuardUntil=0,_lastCushionUrl="",_pillowApplyUrl="";'
+                . 'function armPillowIsolationGuard(){try{if(!window.W3DViewer||typeof window.W3DViewer.applySwatchTexture!=="function"||window.W3DViewer.__ccPillowIsoGuard)return;var orig=window.W3DViewer.applySwatchTexture.bind(window.W3DViewer);window.W3DViewer.applySwatchTexture=function(viewer,url,target){var t=String(target||"").trim();var guarded=Date.now()<_pillowGuardUntil;if(guarded&&(t===""||t==="cushion")){t="pillows";}var ok=orig(viewer,url,t);if(ok&&t==="cushion"&&url)_lastCushionUrl=String(url);if(guarded&&t==="pillows"&&_lastCushionUrl){setTimeout(function(){try{var prev=_pillowGuardUntil;_pillowGuardUntil=0;orig(viewer,_lastCushionUrl,"cushion");_pillowGuardUntil=prev;}catch(eR2){}},40);}return ok;};window.W3DViewer.__ccPillowIsoGuard=true;}catch(eG){}}'
+                . 'function isolatePillowMaterials(viewer){try{if(!viewer)return;var inst=null;if(window.W3DViewer&&typeof window.W3DViewer.boot==="function"){try{inst=window.W3DViewer.boot(viewer);}catch(eBoot){}}if(!inst||!inst.model)return;var pillowName=String((inst.materialTargets&&inst.materialTargets.pillows)||"Pillow").trim()||"Pillow";var cushionName=String((inst.materialTargets&&inst.materialTargets.cushion)||"Cushion").trim()||"Cushion";var cushionUuids={};if(inst.materialIndex&&typeof inst.materialIndex.get==="function"){var cushEntries=inst.materialIndex.get(cushionName)||[];for(var ci=0;ci<cushEntries.length;ci++){var cm=cushEntries[ci]&&cushEntries[ci].material;if(cm&&cm.uuid)cushionUuids[cm.uuid]=1;}var pillowEntries=inst.materialIndex.get(pillowName)||[];for(var pi=0;pi<pillowEntries.length;pi++){var ent=pillowEntries[pi];if(!ent||!ent.material||!ent.mesh)continue;if(!cushionUuids[ent.material.uuid])continue;if(typeof ent.material.clone!=="function")continue;var cloned=ent.material.clone();cloned.name=pillowName;var mesh=ent.mesh;if(Array.isArray(mesh.material)){for(var mi=0;mi<mesh.material.length;mi++){if(mesh.material[mi]===ent.material)mesh.material[mi]=cloned;}}else if(mesh.material===ent.material){mesh.material=cloned;}ent.material=cloned;}}else{var pillowRe=/pillow|pillows|headrest|bolster|lumbar/i;var cushRe=/cushion|seat|back/i;var shared={};inst.model.traverse(function(obj){if(!obj||!obj.isMesh||!obj.material)return;var mats=Array.isArray(obj.material)?obj.material:[obj.material];var n=String(obj.name||"");var isCush=cushRe.test(n)&&!pillowRe.test(n);for(var i=0;i<mats.length;i++){var mat=mats[i];if(!mat)continue;var mn=String(mat.name||"");if(isCush||(cushRe.test(mn)&&!pillowRe.test(mn)))shared[mat.uuid]=1;}});inst.model.traverse(function(obj){if(!obj||!obj.isMesh||!obj.material)return;var mats=Array.isArray(obj.material)?obj.material.slice():[obj.material];var n=String(obj.name||"");var isPillow=pillowRe.test(n)||pillowRe.test(String(mats[0]&&mats[0].name||""));if(!isPillow)return;var changed=false;for(var i=0;i<mats.length;i++){var mat=mats[i];if(!mat||!shared[mat.uuid]||typeof mat.clone!=="function")continue;var c2=mat.clone();c2.name=mat.name||pillowName;mats[i]=c2;changed=true;}if(changed)obj.material=Array.isArray(obj.material)?mats:mats[0];});}}catch(eIso){}}'
+                . 'function restoreCushionTexture(viewer){try{if(!_lastCushionUrl||!viewer||!window.W3DViewer||typeof window.W3DViewer.applySwatchTexture!=="function")return;var prev=_pillowGuardUntil;_pillowGuardUntil=0;window.W3DViewer.applySwatchTexture(viewer,_lastCushionUrl,"cushion");_pillowGuardUntil=prev;}catch(eR){}}'
+                . 'function applyPillowTexture(url){try{if(!url)return;armPillowIsolationGuard();var viewer=hitTestedViewer()||activeViewer()||visibleViewer()||document.querySelector("[data-w3d-config],.w3d-viewer--product-gallery,.w3d-viewer-container");if(!viewer)return;_pillowGuardUntil=Date.now()+2200;_pillowApplyUrl=url;isolatePillowMaterials(viewer);if(window.W3DViewer&&typeof window.W3DViewer.selectMaterialTarget==="function"){try{window.W3DViewer.selectMaterialTarget(viewer,"pillows");}catch(eSel){}}if(window.W3DViewer&&typeof window.W3DViewer.applySwatchTexture==="function"){window.W3DViewer.applySwatchTexture(viewer,url,"pillows");setTimeout(function(){restoreCushionTexture(viewer);},90);setTimeout(function(){if(window.W3DViewer)window.W3DViewer.applySwatchTexture(viewer,url,"pillows");restoreCushionTexture(viewer);},280);setTimeout(function(){restoreCushionTexture(viewer);},700);setTimeout(function(){if(window.W3DViewer)window.W3DViewer.applySwatchTexture(viewer,url,"pillows");restoreCushionTexture(viewer);},1100);return;}viewer.dispatchEvent(new CustomEvent("w3d-material-update",{bubbles:true,detail:{target:"pillows",url:url}}));}catch(e){}}'
+                . 'function onPillowSwatchPick(ev){try{var t=ev.target;if(!(t instanceof Element))return;var sw=t.closest(".wapf-swatch");if(!sw)return;var box=sw.closest(".wapf-field-container");if(!box)return;if(!fieldIsPillowish(box)){if(box.classList.contains("w3d-target-cushion")||(/sunbrella|ultraleather|fabric|cushion/i.test(headingOf(box))&&!/^pillow\\b|^headrest\\b/.test(headingOf(box).toLowerCase()))){var input0=sw.querySelector("input[type=radio],input[type=checkbox]");var curl=((input0&&input0.getAttribute("data-w3d-hires"))||sw.getAttribute("data-w3d-hires")||sw.getAttribute("data-zoom-url")||"").trim();if(curl)_lastCushionUrl=curl;}return;}tagPillowTargets();armPillowIsolationGuard();_pillowGuardUntil=Date.now()+1500;if(ev.type==="pointerdown")return;var input=sw.querySelector("input[type=radio],input[type=checkbox]");if(input&&!input.checked){input.checked=true;}var url=((input&&input.getAttribute("data-w3d-hires"))||sw.getAttribute("data-w3d-hires")||sw.getAttribute("data-zoom-url")||"").trim();if(!url){var img=sw.querySelector("img");url=img?String(img.getAttribute("data-src")||img.currentSrc||img.src||"").trim():"";}if(!url)return;if(ev.type==="click"){try{ev.stopPropagation();}catch(eS){}}setTimeout(function(){applyPillowTexture(url);},50);setTimeout(function(){applyPillowTexture(url);},260);}catch(e){}}'
+                . 'var _uxBusy=false,_uxSched=0,_mediaMo=null,_mediaMoDead=false,_formMo=null;'
+                . 'function mediaRoot(){var g=primaryGallery();if(g){var host=g.closest(".elementor-widget-woocommerce-product-images");if(host)return host;return g;}var widgets=qsa(".elementor-widget-woocommerce-product-images");for(var i=0;i<widgets.length;i++){if(isVisibleBox(widgets[i]))return widgets[i];}return widgets[0]||document.querySelector(".woocommerce-product-gallery")||null;}'
+                . 'function scheduleUxRefresh(){if(_mediaMoDead||_uxSched)return;_uxSched=setTimeout(function(){_uxSched=0;runMediaRefresh();},48);}'
+                . 'function runMediaRefresh(){if(_uxBusy||_mediaMoDead)return;_uxBusy=true;try{if(_mediaMo)_mediaMo.disconnect();relabelPills();dedupeDesktopGalleries();dedupe30812();stageNotes();ensureView3dPill();mobileScrollTrap();enableStickyDesktop();pinAccessiBe();}finally{try{if(_mediaMo&&!_mediaMoDead){var root=mediaRoot();if(root)_mediaMo.observe(root,{childList:true,subtree:true});}}catch(eR){}_uxBusy=false;}}'
+                . 'function classifySwatches(){qsa(".wapf-field-container").forEach(function(c){var h=headingOf(c).toLowerCase();var kind="";if(/powder-coated\\s*frames|^frame\\b|available\\s*finishes/.test(h))kind="solid";else if(/sunbrella|ultraleather|dekton|fabric|cushion|pillow|headrest/.test(h))kind="textured";if(kind&&c.getAttribute("data-cc-swatch-kind")!==kind)c.setAttribute("data-cc-swatch-kind",kind);});tagPillowTargets();}'
+                . 'function liveZoomNodes(){return qsa(".wttw,.tt-img.tt-v,.wapf-image-swatch-tooltip,.tippy-box,.zoomWindow");}'
+                . 'function forceHideLiveZoom(){liveZoomNodes().forEach(function(n){n.style.setProperty("display","none","important");n.style.setProperty("visibility","hidden","important");n.style.setProperty("opacity","0","important");n.style.setProperty("pointer-events","none","important");});}'
+                . 'function bindSolidHoverSuppress(){document.addEventListener("pointerenter",function(ev){var t=ev.target;if(!(t instanceof Element))return;var sw=t.closest(".wapf-swatch");if(!sw)return;var box=sw.closest(".wapf-field-container");if(!box)return;var kind=box.getAttribute("data-cc-swatch-kind");if(kind==="solid"){document.body.classList.add("cc-suppress-swatch-zoom");forceHideLiveZoom();}else if(kind==="textured"){document.body.classList.remove("cc-suppress-swatch-zoom");}},true);document.addEventListener("pointerleave",function(ev){var t=ev.target;if(!(t instanceof Element))return;var sw=t.closest(".wapf-swatch");if(!sw)return;var box=sw.closest(".wapf-field-container");if(box&&box.getAttribute("data-cc-swatch-kind")==="solid")document.body.classList.remove("cc-suppress-swatch-zoom");},true);}'
+                . 'function findFieldByHeading(re){var list=qsa(".wapf-field-container");for(var i=0;i<list.length;i++){var h=headingOf(list[i]);if(re.test(h))return list[i];}return null;}'
+                . 'function mapPillToField(target){var t=String(target||"").toLowerCase();if(t==="frame")return findFieldByHeading(/powder-coated\\s*frames|^frame\\b/i);if(t==="cushion"){var fab=findFieldByHeading(/^(fabric|cushion)\\b/i);if(fab)return fab;var mold=findFieldByHeading(/available\\s*finishes/i);if(mold)return mold;return findFieldByHeading(/^dekton\\b|tabletop/i);}if(t==="pillows")return findFieldByHeading(/^pillow\\b/i);if(t==="top"||t==="tabletop"||t==="dekton")return findFieldByHeading(/^dekton\\b|tabletop/i);return null;}'
+                . 'function openSiblingSwatches(container){if(!container)return null;var radios=qsa("input[type=radio]",container);var any=radios.some(function(r){return r.checked;});if(!any){var sun=null;for(var i=0;i<radios.length;i++){var r=radios[i];var lab=r.getAttribute("data-wapf-label")||r.value||txt(r.closest("label")||r.parentElement);if(/sunbrella/i.test(lab)){sun=r;break;}}if(sun&&!sun.checked){sun.checked=true;try{sun.dispatchEvent(new Event("change",{bubbles:true}));}catch(e){}try{if(window.jQuery)window.jQuery(sun).trigger("change");}catch(e2){}}}var next=container.nextElementSibling;var guard=0;while(next&&guard<6){if(next.classList&&next.classList.contains("wapf-field-container")){var cs=window.getComputedStyle(next);if(cs.display!=="none"&&cs.visibility!=="hidden")return next;}next=next.nextElementSibling;guard++;}return null;}'
+                . 'function pulse(el){if(!el)return;if(!el.classList.contains("cc-v1815-pulse"))el.classList.add("cc-v1815-pulse");setTimeout(function(){el.classList.remove("cc-v1815-pulse");},1400);}'
+                . 'function onPillClick(ev){var t=ev.target;if(!(t instanceof Element))return;var btn=t.closest("[data-w3d-material-target]");if(!btn)return;scheduleClearYellow();enableStickyDesktop();var key=btn.getAttribute("data-w3d-material-target")||"";var field=mapPillToField(key);if(!field)return;var scrollTarget=field;if(/^(fabric|cushion|pillow|headrest)/i.test(headingOf(field))){var opened=openSiblingSwatches(field);if(opened)scrollTarget=opened;}setTimeout(function(){try{clampedPillScroll(scrollTarget);pulse(scrollTarget);}catch(e){}},80);}'
+                . 'function relabelPills(){var hasDekton=!!findFieldByHeading(/^dekton\\b/i);var joined=qsa(".wapf-field-container").map(headingOf).join(" | ");var hasUph=/\\bfabric\\b|\\bcushion\\b/i.test(joined);var hasFinishes=!!findFieldByHeading(/available\\s*finishes/i);qsa("[data-w3d-material-target=\\"cushion\\"]").forEach(function(btn){var next="";if(hasFinishes&&!hasUph)next="Molded Finish";else if(hasDekton&&!hasUph)next="Tabletop";if(next&&btn.textContent!==next)btn.textContent=next;});qsa(".w3d-material-selector button,.w3d-material-selector a,.w3d-material-selector span,button.w3d-material-selector__button,.ccpatio-mobile-3d-toggle span").forEach(function(el){var t=txt(el);if(/^back to photos$/i.test(t)||/^view photos$/i.test(t)){if(el.textContent!=="\\u2190 Back to Photos")el.textContent="\\u2190 Back to Photos";if(!el.classList.contains("cc-v1815-back-photos"))el.classList.add("cc-v1815-back-photos");}});var mob=document.querySelector(".ccpatio-mobile-3d-toggle span");if(mob){var mt=String(mob.textContent||"");if(/^back to photos$/i.test(mt.trim())||/^view photos$/i.test(mt.trim()))mob.textContent="\\u2190 Back to Photos";}}'
+                . 'function hideDupHard(el){if(!el||el.getAttribute("data-cc-v1815-hidden-dup")==="1")return;el.style.setProperty("display","none","important");el.style.setProperty("height","0","important");el.style.setProperty("min-height","0","important");el.style.setProperty("margin","0","important");el.style.setProperty("padding","0","important");el.style.setProperty("overflow","hidden","important");el.setAttribute("data-cc-v1815-hidden-dup","1");}'
+                . 'function softParkDupGallery(el){if(!el||el.getAttribute("data-cc-v1816-soft-dup")==="1")return;el.style.setProperty("position","fixed","important");el.style.setProperty("left","-12000px","important");el.style.setProperty("top","0","important");el.style.setProperty("opacity","0","important");el.style.setProperty("pointer-events","none","important");el.style.setProperty("z-index","-1","important");el.setAttribute("aria-hidden","true");el.setAttribute("data-cc-v1816-soft-dup","1");var sel=el.querySelector(".w3d-material-selector");if(sel){sel.style.setProperty("display","none","important");sel.setAttribute("aria-hidden","true");sel.setAttribute("data-cc-v1816-sel-dup","1");}}'
+                . 'function clearStaleHeight(el){if(!el)return;if(/1290px/i.test(el.style.height||"")||el.offsetHeight>=1200){el.style.height="";el.style.maxHeight="720px";}if(/1290px/i.test(el.style.minHeight||""))el.style.minHeight="0";}'
+                . 'function dedupeDesktopGalleries(){try{if(!window.matchMedia||!window.matchMedia("(min-width:1025px)").matches){qsa("[data-cc-v1816-soft-dup]").forEach(function(g){g.style.removeProperty("position");g.style.removeProperty("left");g.style.removeProperty("top");g.style.removeProperty("opacity");g.style.removeProperty("pointer-events");g.style.removeProperty("z-index");g.removeAttribute("aria-hidden");g.removeAttribute("data-cc-v1816-soft-dup");});qsa(".w3d-material-selector[data-cc-v1816-sel-dup]").forEach(function(sel){sel.style.removeProperty("display");sel.removeAttribute("aria-hidden");sel.removeAttribute("data-cc-v1816-sel-dup");});qsa(".woocommerce-product-gallery[data-cc-v1816-primary]").forEach(function(g){g.removeAttribute("data-cc-v1816-primary");});dedupeDesktopGalleries._locked=null;return;}var primary=primaryGallery();if(!primary)return;if(!dedupeDesktopGalleries._locked){dedupeDesktopGalleries._locked=primary;primary.setAttribute("data-cc-v1816-primary","1");}else if(document.contains(dedupeDesktopGalleries._locked)){primary=dedupeDesktopGalleries._locked;primary.setAttribute("data-cc-v1816-primary","1");}var list=qsa(".woocommerce-product-gallery");for(var i=0;i<list.length;i++){var g=list[i];if(g===primary){g.style.removeProperty("position");g.style.removeProperty("left");g.style.removeProperty("top");g.style.removeProperty("opacity");g.style.removeProperty("pointer-events");g.style.removeProperty("z-index");g.removeAttribute("aria-hidden");g.removeAttribute("data-cc-v1816-soft-dup");g.setAttribute("data-cc-v1816-primary","1");var psel=g.querySelector(".w3d-material-selector");if(psel){psel.style.removeProperty("display");psel.removeAttribute("aria-hidden");psel.removeAttribute("data-cc-v1816-sel-dup");}continue;}softParkDupGallery(g);}}catch(eD){}}'
+                . 'function dedupe30812(){if(PID!==30812)return;var primary=primaryGallery();if(primary){clearStaleHeight(primary);var vp=primary.querySelector(".flex-viewport");clearStaleHeight(vp);var stage=primary.querySelector(".w3d-viewer--product-gallery,.w3d-gallery-viewer-layer");clearStaleHeight(stage);var thumbs=primary.querySelector(".flex-control-nav.flex-control-thumbs");if(thumbs){thumbs.style.setProperty("max-height","666px","important");thumbs.style.setProperty("overflow-y","auto","important");thumbs.style.setProperty("overflow-x","hidden","important");thumbs.style.removeProperty("display");thumbs.removeAttribute("data-cc-v1815-hidden-dup");}var host=primary.closest(".elementor-widget-woocommerce-product-images,.elementor-element");if(host){clearStaleHeight(host);host.style.maxHeight="760px";host.style.minHeight="0";}primary.style.maxHeight="720px";primary.style.minHeight="0";}if(!dedupe30812._resized){dedupe30812._resized=true;try{window.dispatchEvent(new Event("resize"));}catch(eR){}}}'
+                . 'function stageNotes(){var g=primaryGallery();if(!g)return;var msg="";if(PID===28326)msg="Note: 1 of 2 included loungers shown in 3D preview";else if(PID===28316)msg="Note: 3D preview shown without optional 4\\" risers";var note=g.querySelector(".cc-v1815-stage-note");if(!msg){if(note)note.remove();return;}if(!note){note=document.createElement("div");note.className="cc-v1815-stage-note";note.textContent=msg;g.appendChild(note);return;}if(note.textContent!==msg)note.textContent=msg;}'
+                . 'function ensureView3dPill(){qsa(".woocommerce-product-gallery").forEach(function(g){var btn=g.querySelector(".cc-v1816-view-3d-btn");if(!isVisibleBox(g)){if(btn)btn.remove();return;}var hasThumb=!!g.querySelector(".w3d-gallery-thumb");var active=g.classList.contains("w3d-viewer-active");if(!hasThumb||active){if(btn)btn.remove();return;}if(!btn){btn=document.createElement("button");btn.type="button";btn.className="cc-v1816-view-3d-btn";btn.textContent="View in 3D";btn.addEventListener("click",function(ev){ev.preventDefault();ev.stopPropagation();var t=g.querySelector(".w3d-gallery-thumb img, .w3d-gallery-thumb");if(t){try{t.click();}catch(eC){}}},true);if(getComputedStyle(g).position==="static")g.style.position="relative";g.appendChild(btn);}});}'
+                . 'function cleanVariationLabel(raw){return String(raw||"").replace(/\\s+/g," ").trim().replace(/^(?:select|choose)\\s+(?:an?\\s+)?/i,"").replace(/[\\s:*]+$/,"").trim();}'
+                . 'function unselectedLabels(form){var root=form.querySelector("table.variations,.variations")||form;var sels=qsa("select",root).filter(function(s){return !s.value;});var out=[],seen={};sels.forEach(function(s){var wrap=s.closest("tr, .variations tr, .form-row");var label=wrap?wrap.querySelector("label"):null;var nice=cleanVariationLabel(label?txt(label):String(s.getAttribute("name")||"").replace(/^attribute_/,"").replace(/pa_/,"").replace(/-/g," "));if(!nice)nice="Configuration";var key=nice.toLowerCase();if(seen[key])return;seen[key]=1;out.push(nice);});return out.length?out:["Configuration"];}'
+                . 'function formatMoney(n){try{return "$"+Number(n).toLocaleString("en-US",{minimumFractionDigits:2,maximumFractionDigits:2});}catch(e){return "$"+Number(n).toFixed(2);}}'
+                . 'function minPositiveFromVariations(form){try{var raw=form.getAttribute("data-product_variations");if(!raw||raw==="false")return null;var arr=JSON.parse(raw);if(!Array.isArray(arr))return null;var vals=[];for(var i=0;i<arr.length;i++){var v=arr[i]||{};var n=Number(v.display_price!=null?v.display_price:v.display_regular_price);if(Number.isFinite(n)&&n>0)vals.push(n);}if(!vals.length)return null;return Math.min.apply(null,vals);}catch(e){return null;}}'
+                . 'function minPositiveFromSummaryPrice(){var nodes=qsa(".elementor-widget-woocommerce-product-price .price, .summary p.price, .summary span.price, .entry-summary .price");var vals=[];nodes.forEach(function(el){if(el.closest("header, .elementor-location-header, .wapf-product-totals, .widget_shopping_cart, .elementor-menu-cart"))return;var clone=el.cloneNode(true);qsa("del, .screen-reader-text",clone).forEach(function(n){n.remove();});var prefer=clone.querySelector("ins")||clone;var t=txt(prefer);var re=/\\$([0-9,]+(?:\\.[0-9]{2})?)/g;var m;while((m=re.exec(t))){var n=Number(String(m[1]).replace(/,/g,""));if(Number.isFinite(n)&&n>0)vals.push(n);}});if(!vals.length)return null;return Math.min.apply(null,vals);}'
+                . 'function resolveMinPrice(form){var n=minPositiveFromVariations(form);if(!(Number.isFinite(n)&&n>0))n=minPositiveFromSummaryPrice();if(!(Number.isFinite(n)&&n>0))return null;return formatMoney(n);}'
+                . 'function ensureTotalsCallout(form){var box=form.querySelector(".cc-v1815-totals-callout");if(!box){box=document.createElement("div");box.className="cc-v1815-totals-callout";box.setAttribute("role","status");var anchor=form.querySelector(".wapf-product-totals")||form.querySelector(".single_variation_wrap")||form;anchor.parentNode.insertBefore(box,anchor);}return box;}'
+                . 'function syncTotalsGuard(form){if(!form||form.getAttribute("data-cc-v1815-totals-busy")==="1")return;form.setAttribute("data-cc-v1815-totals-busy","1");try{var vid=Number((form.querySelector("input.variation_id")||{}).value||0);var totals=form.querySelector(".wapf-product-totals");var callout=ensureTotalsCallout(form);var labels=unselectedLabels(form);var joined=labels.join(" & ");var minPrice=resolveMinPrice(form);var need=vid<=0;var zeroText=false;if(totals){var raw=txt(totals);if(/\\$0(?:\\.00)?/.test(raw)&&!/\\$[1-9]/.test(raw))zeroText=true;}if(need||zeroText){if(totals&&totals.style.display!=="none")totals.style.display="none";var next=minPrice?("Starting at "+minPrice+" — select "+joined+" above to calculate your exact total"):("Select "+joined+" above to calculate your exact total");if(callout.textContent!==next)callout.textContent=next;if(!callout.classList.contains("is-visible"))callout.classList.add("is-visible");}else{if(totals&&totals.style.display==="none")totals.style.display="";if(callout.classList.contains("is-visible"))callout.classList.remove("is-visible");}}finally{form.removeAttribute("data-cc-v1815-totals-busy");}}'
+                . 'function bindTotalsGuard(){qsa("form.variations_form").forEach(function(form){syncTotalsGuard(form);qsa("select",form).forEach(function(s){s.addEventListener("change",function(){syncTotalsGuard(form);});});try{if(window.jQuery){window.jQuery(form).on("found_variation reset_data woocommerce_variation_has_changed show_variation hide_variation check_variations",function(){syncTotalsGuard(form);});}}catch(e){}});try{var cart=document.querySelector("form.cart");if(cart&&window.MutationObserver){_formMo=new MutationObserver(function(muts){for(var i=0;i<muts.length;i++){var t=muts[i].target;if(t&&t.getAttribute&&(/data-cc-v1815-totals-busy|data-cc-v1815-/.test(t.getAttributeNames?t.getAttributeNames().join(" "):"")))continue;if(t&&t.closest&&t.closest("[data-cc-v1815-totals-busy],[data-cc-v1815-hidden-dup],.cc-v1815-totals-callout,.cc-v1815-stage-note,.cc-mobile-3d-scroll-guard,.cc-mobile-3d-orbit-toggle"))continue;}qsa("form.variations_form").forEach(syncTotalsGuard);classifySwatches();});_formMo.observe(cart,{childList:true,subtree:true});}}catch(e2){}}'
+                . 'function mobileScrollTrap(){if(!window.matchMedia||!(window.matchMedia("(max-width:767px)").matches||window.matchMedia("(pointer:coarse)").matches))return;var gallery=primaryGallery();if(!gallery)return;qsa(".woocommerce-product-gallery[data-cc-v1815-scroll-trap]").forEach(function(g){if(g!==gallery){g.removeAttribute("data-cc-v1815-scroll-trap");var oldG=g.querySelector(".cc-mobile-3d-scroll-guard");if(oldG)oldG.remove();var oldB=g.querySelector(".cc-mobile-3d-orbit-toggle");if(oldB)oldB.remove();}});var hasBtn=!!gallery.querySelector(".cc-mobile-3d-orbit-toggle");if(gallery.getAttribute("data-cc-v1815-scroll-trap")==="1"&&hasBtn)return;gallery.setAttribute("data-cc-v1815-scroll-trap","1");var orbit=false,io=null;function mount(){var active=gallery.classList.contains("w3d-viewer-active")||!!gallery.querySelector("canvas");if(!active){var old=gallery.querySelector(".cc-mobile-3d-scroll-guard");if(old)old.remove();var ot=gallery.querySelector(".cc-mobile-3d-orbit-toggle");if(ot)ot.remove();orbit=false;return;}var stage=gallery.querySelector(".w3d-viewer--product-gallery,[data-w3d-gallery-viewer-layer],.flex-viewport")||gallery;if(getComputedStyle(stage).position==="static")stage.style.position="relative";var guard=gallery.querySelector(".cc-mobile-3d-scroll-guard");if(!guard){guard=document.createElement("div");guard.className="cc-mobile-3d-scroll-guard";stage.appendChild(guard);}var btn=gallery.querySelector(".cc-mobile-3d-orbit-toggle");if(!btn){btn=document.createElement("button");btn.type="button";btn.className="cc-mobile-3d-orbit-toggle";btn.textContent="\\u21bb Tap to Rotate 3D";btn.style.setProperty("display","inline-flex","important");stage.appendChild(btn);}else{btn.style.setProperty("display","inline-flex","important");}function setOrbit(on){orbit=!!on;guard.style.pointerEvents=orbit?"none":"auto";var label=orbit?"\\u2713 Lock 3D to Scroll":"\\u21bb Tap to Rotate 3D";if(btn.textContent!==label)btn.textContent=label;}if(!btn.getAttribute("data-cc-bound")){btn.setAttribute("data-cc-bound","1");btn.addEventListener("click",function(ev){ev.preventDefault();ev.stopPropagation();setOrbit(!orbit);});}if(!io){try{io=new IntersectionObserver(function(entries){entries.forEach(function(en){if(en.intersectionRatio<0.35&&orbit)setOrbit(false);});},{threshold:[0,0.35,0.7,1]});io.observe(stage);}catch(e){}}if(!orbit)setOrbit(false);}if(!gallery._ccTrapMo){gallery._ccTrapMo=new MutationObserver(function(){mount();});gallery._ccTrapMo.observe(gallery,{attributes:true,attributeFilter:["class"],childList:true,subtree:true});}mount();var tries=0;var iv=setInterval(function(){tries++;mount();if(gallery.querySelector(".cc-mobile-3d-orbit-toggle")||tries>30)clearInterval(iv);},300);}'
+                . 'function rectsOverlap(a,b){return !(a.right<b.left||a.left>b.right||a.bottom<b.top||a.top>b.bottom);}'
+                . 'function positionTexturedZoom(){try{if(document.body.classList.contains("cc-suppress-swatch-zoom")){forceHideLiveZoom();return;}var tip=document.querySelector(".wttw.tt-img,.wttw,.tt-img.tt-v,.wapf-image-swatch-tooltip,.tippy-box,.zoomWindow");if(!tip)return;tip.style.setProperty("max-width","184px","important");tip.style.setProperty("max-height","184px","important");tip.style.setProperty("width","184px","important");tip.style.setProperty("height","184px","important");tip.style.setProperty("pointer-events","none","important");tip.style.setProperty("overflow","hidden","important");var blockers=qsa("form.variations_form select, .wapf-field-radio");var tr=tip.getBoundingClientRect();var hit=null;for(var i=0;i<blockers.length;i++){var br=blockers[i].getBoundingClientRect();if(br.width<1||br.height<1)continue;if(rectsOverlap(tr,br)){hit=br;break;}}if(hit){var left=16;var top=Math.max(90,hit.top);tip.style.position="fixed";tip.style.left=left+"px";tip.style.top=top+"px";tip.style.zIndex="40";tr=tip.getBoundingClientRect();if(rectsOverlap(tr,hit)){tip.style.top=Math.max(16,hit.bottom+12)+"px";}}}catch(e){}}'
+                . 'function killMediaMo(){_mediaMoDead=true;try{if(_mediaMo)_mediaMo.disconnect();}catch(e){}_mediaMo=null;}'
+                . 'function armMediaMo(){if(_mediaMoDead||!window.MutationObserver)return;var root=mediaRoot();if(!root)return;try{_mediaMo=new MutationObserver(function(){if(_uxBusy||_mediaMoDead)return;scheduleUxRefresh();});_mediaMo.observe(root,{childList:true,subtree:true});}catch(e){}function watchMount(){var stage=document.querySelector(".w3d-viewer--product-gallery.is-loaded, .woocommerce-product-gallery.w3d-viewer-active canvas, .w3d-viewer--product-gallery canvas");if(stage){setTimeout(killMediaMo,2500);return true;}return false;}if(!watchMount()){var tries=0;var iv=setInterval(function(){tries++;if(watchMount()||tries>40)clearInterval(iv);},250);}setTimeout(killMediaMo,8000);}'
+                . 'function bootUx(){ensureMainHeader();classifySwatches();tagPillowTargets();armPillowIsolationGuard();bindSolidHoverSuppress();bindCanvasYellowClear();enableStickyDesktop();relabelPills();dedupeDesktopGalleries();dedupe30812();stageNotes();ensureView3dPill();bindTotalsGuard();mobileScrollTrap();armAccessiBePin();armMediaMo();try{window.__ccpatioDedupeDesktopGalleries=dedupeDesktopGalleries;}catch(eW){}}'
+                . 'ready(function(){bootUx();window.addEventListener("load",function(){relabelPills();dedupeDesktopGalleries();dedupe30812();stageNotes();ensureView3dPill();mobileScrollTrap();enableStickyDesktop();pinAccessiBe();armPillowIsolationGuard();},true);window.addEventListener("resize",function(){dedupeDesktopGalleries();enableStickyDesktop();ensureView3dPill();mobileScrollTrap();pinAccessiBe();},{passive:true});document.addEventListener("pointerdown",onPillowSwatchPick,true);document.addEventListener("click",function(ev){var t=ev.target;if(!(t instanceof Element))return;if(t.closest("[data-w3d-material-target],.w3d-material-selector,.ccpatio-mobile-3d-toggle,.flex-control-nav,a.woocommerce-product-gallery__trigger,.cc-v1816-view-3d-btn")){scheduleUxRefresh();}onPillClick(ev);onPillowSwatchPick(ev);},true);document.addEventListener("change",onPillowSwatchPick,true);document.addEventListener("w3d-material-target-change",function(){scheduleClearYellow();relabelPills();ensureView3dPill();},true);document.addEventListener("pointermove",positionTexturedZoom,true);});'
                 . '})();</script>' . "\\n";
 }
 `;
@@ -7352,7 +7573,7 @@ Contributors: ccpatio
 Requires at least: 5.8
 Tested up to: 6.7
 Requires PHP: 7.4
-Stable tag: 1.8.13
+Stable tag: 1.8.16
 License: Proprietary
 
 Bridges WooCommerce checkout shipping to Hub Middleware (https://hub.ccpatio.com/api/shipping/quote),
@@ -7360,6 +7581,12 @@ provides WooCommerce → CC Patio Hub Sync (1-Click Pull & Sync), local 1-Click 
 native Optional Add-Ons dynamic cart pricing, Track A buyer-option contracts (singleton axis prune,
 exclusive upfront add-ons, conditional Dekton, interactive fabric color), and APF → canonical Katana
 SKU order-meta guard (_ccpatio_cushion_sku / _ccpatio_frame_sku / _ccpatio_tabletop_sku / _ccpatio_addons_selected_json).
+
+v1.8.16 (airgap-a2-ux-polish): Fix live footer no-op — emit UX polish on same wp_footer/99 path as Hub32 swatch guard; dedupe x-ccpatio-hub-build meta; visibility-aware dual Elementor galleries (never hide Gallery B); #30812 scrollable thumbs; Headrest Fabric independence; View in 3D floating pill for PrimeView 1.1.9.
+
+v1.8.15 (airgap-a2-ux-polish): Tier-1 desktop+mobile luxury UX — sticky left media, mobile 3D scroll-trap + orbit toggle, sibling-scoped 3D pill→WAPF scroll (Pillow/Fabric), non-destructive solid-swatch hover zoom suppress, textured zoom non-overlap, $0.00 totals guard with dynamic unselected labels, pill relabels (Tabletop/Molded Finish), #30812 duplicate stage collapse, Laylo/Two Shayz captions, apex→www upload URL normalizer. Preserves v1.8.14 Hub-32 Swatch Guard + v1.8.13 air-gap/A2/poison stripper.
+
+v1.8.14 (airgap-a2-hub32-w3d): Deterministic Hub-32 Swatch Guard binds every .wapf-swatch--image to same-origin Hub 2048px textures (label + wp_512 id + hash token) via DOM-ready + MutationObserver + capture-phase pointer/click/change; keeps v1.8.13 poison metallic stripper for non-manifest Tenjam swatches; hard v2 air-gap + Option A2 unchanged.
 
 v1.8.13 (airgap-a2-legacy-w3d): Hard storefront air-gap (CCPATIO_3D_V2_STOREFRONT_ENABLED=false) — ignore ?cc3d_preview=v2 and never enqueue ccpatio-viewer-3d / ccpatio-3d-bridge on www.ccpatio.com; Option A2 hides Optional Add-Ons tray; Legacy-W3D Swatch Guard strips poison metallic data-w3d-hires and re-applies light textures with neutral #ffffff multiply. Shipping quote + HPOS + canonical SKU guards unchanged. Phase C (Hub GLB v2) remains parked.
 
@@ -7385,11 +7612,11 @@ v1.8.2 (TJM fabric guard + E-Commerce fabric lock): FIN-TJM-*/3P-* never render 
 
 v1.8.1 (flea fly-through remediation): Hub draftPostIds twins are drafted and their SKUs released as DRAFT-DUP-<id>-<sku> BEFORE bind so the canonical post claims its SKU (WOOSAH-TWIN); overwrite_legacy_media only replaces the gallery with a non-empty Hub gallery and otherwise keeps the existing gallery minus the hero; required swatch validation ignores hidden inputs; showroom_inquiry PDPs never show "out of stock"; WAPF Options / Grand total re-sync after WAPF re-renders.
 
-Build: airgap-a2-legacy-w3d (v1.8.13) — hard v2 air-gap + Option A2 hide Optional Add-Ons + Legacy-W3D Swatch Guard + legacy .obj default + $25 'edit'-context purchasable floor + fail-closed commerce guard + multi-pass cart pricing + HPOS/Blocks FeaturesUtil + ≤16s quote timeout + Pull commerce-mode ringfence.
+Build: airgap-a2-ux-polish (v1.8.16) — UX polish suite (footer-path fix + dual-gallery + View in 3D pill) + hard v2 air-gap + Option A2 hide Optional Add-Ons + Legacy-W3D Hub-32 Swatch Guard + legacy .obj default + $25 'edit'-context purchasable floor + fail-closed commerce guard + multi-pass cart pricing + HPOS/Blocks FeaturesUtil + ≤16s quote timeout + Pull commerce-mode ringfence.
 
 == Setup ==
-1. Upload and activate this plugin (v1.8.13 / build airgap-a2-legacy-w3d) on your WooCommerce store.
-2. Confirm Plugins list shows Version 1.8.13 (and CC Patio Build: airgap-a2-legacy-w3d in the plugin header). Confirm view-source meta name="x-ccpatio-hub-build" content="1.8.13-airgap-a2-legacy-w3d".
+1. Upload and activate this plugin (v1.8.16 / build airgap-a2-ux-polish) on your WooCommerce store.
+2. Confirm Plugins list shows Version 1.8.16 (and CC Patio Build: airgap-a2-ux-polish in the plugin header). Confirm view-source meta name="x-ccpatio-hub-build" content="1.8.16-airgap-a2-ux-polish".
 3. Activation auto-sets lbs/in/calc_taxes and attaches CC Patio Hub Freight to the US zone when possible.
 4. Authenticated Hub downloads pre-bake Hub URL + shared secret (still editable under WP Admin → WooCommerce → CC Patio Hub Sync AND the shipping method instance settings).
 5. Click "1-Click Auto-Configure Store Settings, Webhooks, Shipping Zone & TaxJar Flags".
@@ -7985,7 +8212,7 @@ export function hubShippingPhpHasV185ZeroTrustSimpleAtc(
     (php.includes("zero-trust-simple-atc") || php.includes("zero-trust")) &&
     php.includes("function ccpatio_hub_try_action") &&
     php.includes("function ccpatio_hub_try_filter") &&
-    /meta name="x-ccpatio-hub-build" content="1\.8\.(?:[5-9]|1[0-9])-(?:(?:pbr3d-)?zero-trust|airgap-a2-legacy-w3d)"/.test(php) &&
+    /meta name="x-ccpatio-hub-build" content="1\.8\.(?:[5-9]|1[0-9])-(?:(?:pbr3d-)?zero-trust|airgap-a2-legacy-w3d|airgap-a2-hub32-w3d|airgap-a2-ux-polish)"/.test(php) &&
     php.includes("ccpatio-hub-zero-trust-atc") &&
     php.includes("elementor-widget-woocommerce-product-add-to-cart") &&
     php.includes("wp-block-woocommerce-add-to-cart-form") &&
@@ -8018,7 +8245,7 @@ export function hubShippingPhpHasV186ZeroTrust(
   return (
     hubShippingPhpHasV185ZeroTrustSimpleAtc(php) &&
     /Version: 1\.8\.(?:[6-9]|1[0-9])\b/.test(php) &&
-    (php.includes("zero-trust-sync-cart") || php.includes("pbr3d-zero-trust") || php.includes("airgap-a2-legacy-w3d")) &&
+    (php.includes("zero-trust-sync-cart") || php.includes("pbr3d-zero-trust") || php.includes("airgap-a2-legacy-w3d") || php.includes("airgap-a2-hub32-w3d") || php.includes("airgap-a2-ux-polish")) &&
     php.includes("function ccpatio_hub_try_filter_commerce_guard") &&
     php.includes("ccpatio_hub_try_filter_commerce_guard( 'ccpatio_hub_showroom_is_purchasable'") &&
     php.includes("ccpatio_hub_try_filter_commerce_guard( 'ccpatio_hub_showroom_block_add_to_cart'") &&
@@ -8043,7 +8270,7 @@ export function hubShippingPhpHasV186ZeroTrust(
     (finish.includes("1 === count( $matches )") || php.includes("1 === count( $matches )")) &&
     unwind.includes("_ccpatio_hub_addon_delta") &&
     pricing.includes("_ccpatio_hub_pre_price") &&
-    /meta name="x-ccpatio-hub-build" content="1\.8\.(?:[6-9]|1[0-9])-(?:(?:pbr3d-)?zero-trust|airgap-a2-legacy-w3d)"/.test(php) &&
+    /meta name="x-ccpatio-hub-build" content="1\.8\.(?:[6-9]|1[0-9])-(?:(?:pbr3d-)?zero-trust|airgap-a2-legacy-w3d|airgap-a2-hub32-w3d|airgap-a2-ux-polish)"/.test(php) &&
     php.includes("data-arm-count") &&
     php.includes('mode==="per_arm"?arms:') &&
     php.includes("function ccpatio_hub_addon_is_single_qty") &&
@@ -8115,7 +8342,7 @@ export function hubShippingPhpHasV189SingleAddonSsot(
   const copy = phpTopLevelFunction(php, "ccpatio_hub_render_storefront_copy_blocks");
   return (
     hubShippingPhpHasV187PriceFloorEditGuard(php) &&
-    HUB_SHIPPING_PLUGIN_VERSION === "1.8.13" &&
+    (HUB_SHIPPING_PLUGIN_VERSION === "1.8.13" || HUB_SHIPPING_PLUGIN_VERSION === "1.8.14" || HUB_SHIPPING_PLUGIN_VERSION === "1.8.15" || HUB_SHIPPING_PLUGIN_VERSION === "1.8.16") &&
     php.includes(`Version: ${HUB_SHIPPING_PLUGIN_VERSION}`) &&
     php.includes("ccpatio-addon-description") &&
 
@@ -8143,7 +8370,7 @@ export function hubShippingPhpHasV1810IronwoodServerHtml(
   );
   return (
     hubShippingPhpHasV189SingleAddonSsot(php) &&
-    HUB_SHIPPING_PLUGIN_VERSION === "1.8.13" &&
+    (HUB_SHIPPING_PLUGIN_VERSION === "1.8.13" || HUB_SHIPPING_PLUGIN_VERSION === "1.8.14" || HUB_SHIPPING_PLUGIN_VERSION === "1.8.15" || HUB_SHIPPING_PLUGIN_VERSION === "1.8.16") &&
     addons.includes('disabled="disabled"') &&
     addons.includes('aria-disabled="true"') &&
     addons.includes("removeAttribute(\"aria-disabled\")") &&

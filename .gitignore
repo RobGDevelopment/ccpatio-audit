@@ -81,6 +81,13 @@ docs/Vividworks/Handoff/_research_locked_full.json.html
 exports/
 .env.production.local
 
+# Live storefront visual audit outputs (screenshots + HTML dashboards)
+# and local probe dumps that freeze Git indexing (100k+ line JSON).
+reports/
+scripts/audit/_out/
+scripts/audit/_tmp-*
+scripts/ops/_tmp-*
+
 # SID / intelligence audits (local only — never commit)
 audits/
 scripts/ghl-sid-audit/

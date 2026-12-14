@@ -681,13 +681,19 @@ if ( function_exists( 'ccpatio_hub_render_storefront_addons' ) && function_exist
 	ob_start();
 	ccpatio_hub_render_storefront_addons();
 	$html = (string) ob_get_clean();
-	$arms_block_has_qty = 1 === preg_match(
-		'/data-sku="FIN-ESY-MIS-ARMS"[\s\S]{0,400}class="ccpatio-addon-qty"|class="ccpatio-addon-qty"[\s\S]{0,200}data-sku="FIN-ESY-MIS-ARMS"/',
-		$html
-	);
-	h_assert( '#30390 Arms renders zero .ccpatio-addon-qty', ! $arms_block_has_qty && false === strpos( $html, 'type="number" class="ccpatio-addon-qty" name="ccpatio_addons_qty[FIN-ESY-MIS-ARMS]"' ), substr( $html, 0, 400 ) );
-	h_assert( '#30390 pillow still has qty number input', false !== strpos( $html, 'class="ccpatio-addon-qty" name="ccpatio_addons_qty[FIN-SQB-MIS-17X17]"' ), substr( $html, 0, 400 ) );
-	h_assert( '#30390 Arms checkbox present', false !== strpos( $html, 'data-sku="FIN-ESY-MIS-ARMS"' ) && false !== strpos( $html, 'data-single-qty="1"' ) );
+	// Option A2 (v1.8.13+): storefront add-ons tray is hard-hidden — skip PDP markup asserts.
+	$a2_hidden = defined( 'CCPATIO_STOREFRONT_ADDONS_ENABLED' ) && ! CCPATIO_STOREFRONT_ADDONS_ENABLED;
+	if ( $a2_hidden ) {
+		h_assert( 'A2 hide: #30390 storefront addons render empty', '' === trim( $html ) );
+	} else {
+		$arms_block_has_qty = 1 === preg_match(
+			'/data-sku="FIN-ESY-MIS-ARMS"[\s\S]{0,400}class="ccpatio-addon-qty"|class="ccpatio-addon-qty"[\s\S]{0,200}data-sku="FIN-ESY-MIS-ARMS"/',
+			$html
+		);
+		h_assert( '#30390 Arms renders zero .ccpatio-addon-qty', ! $arms_block_has_qty && false === strpos( $html, 'type="number" class="ccpatio-addon-qty" name="ccpatio_addons_qty[FIN-ESY-MIS-ARMS]"' ), substr( $html, 0, 400 ) );
+		h_assert( '#30390 pillow still has qty number input', false !== strpos( $html, 'class="ccpatio-addon-qty" name="ccpatio_addons_qty[FIN-SQB-MIS-17X17]"' ), substr( $html, 0, 400 ) );
+		h_assert( '#30390 Arms checkbox present', false !== strpos( $html, 'data-sku="FIN-ESY-MIS-ARMS"' ) && false !== strpos( $html, 'data-single-qty="1"' ) );
+	}
 
 	// Armless product: per_arm Ironwood suppressed on PDP.
 	$armless_p = new WC_Product_Simple( 30885, array( 'sku' => 'FIN-BRV-MIN-LOV-48X34-ARMLESS', 'price' => '1800' ) );
@@ -696,8 +702,12 @@ if ( function_exists( 'ccpatio_hub_render_storefront_addons' ) && function_exist
 	ob_start();
 	ccpatio_hub_render_storefront_addons();
 	$html_a = (string) ob_get_clean();
-	// PR #18: Ironwood contingency JS may mention the SKU string; assert the checkbox itself is absent.
-	h_assert( 'armless #30885 suppresses per_arm Ironwood on PDP', false === strpos( $html_a, 'data-sku="FIN-ESY-MIS-ADDIRONWOOD"' ), substr( $html_a, 0, 300 ) );
+	if ( $a2_hidden ) {
+		h_assert( 'A2 hide: armless #30885 storefront addons render empty', '' === trim( $html_a ) );
+	} else {
+		// PR #18: Ironwood contingency JS may mention the SKU string; assert the checkbox itself is absent.
+		h_assert( 'armless #30885 suppresses per_arm Ironwood on PDP', false === strpos( $html_a, 'data-sku="FIN-ESY-MIS-ADDIRONWOOD"' ), substr( $html_a, 0, 300 ) );
+	}
 }
 
 // Look-Ahead 1.4 hold CTA + Look-Ahead 2 options[] choice (inert until enabled covers).
@@ -744,8 +754,13 @@ if ( function_exists( 'ccpatio_hub_read_product_addons' ) && function_exists( 'c
 	ob_start();
 	ccpatio_hub_render_storefront_addons();
 	$html_cov = (string) ob_get_clean();
-	h_assert( 'Look-Ahead 2 PDP renders ccpatio_addon_choice select', false !== strpos( $html_cov, 'name="ccpatio_addon_choice[ADD-PRO-COV]"' ) && false !== strpos( $html_cov, 'Gray' ) && false !== strpos( $html_cov, 'Tan' ), substr( $html_cov, 0, 400 ) );
-	h_assert( 'Look-Ahead 2 Arms still checkbox-only (no choice select)', false === strpos( $html_cov, 'ccpatio_addon_choice[FIN-ESY-MIS-ARMS]' ) );
+	$a2_hidden_cov = defined( 'CCPATIO_STOREFRONT_ADDONS_ENABLED' ) && ! CCPATIO_STOREFRONT_ADDONS_ENABLED;
+	if ( $a2_hidden_cov ) {
+		h_assert( 'A2 hide: Look-Ahead 2 PDP addons render empty', '' === trim( $html_cov ) );
+	} else {
+		h_assert( 'Look-Ahead 2 PDP renders ccpatio_addon_choice select', false !== strpos( $html_cov, 'name="ccpatio_addon_choice[ADD-PRO-COV]"' ) && false !== strpos( $html_cov, 'Gray' ) && false !== strpos( $html_cov, 'Tan' ), substr( $html_cov, 0, 400 ) );
+		h_assert( 'Look-Ahead 2 Arms still checkbox-only (no choice select)', false === strpos( $html_cov, 'ccpatio_addon_choice[FIN-ESY-MIS-ARMS]' ) );
+	}
 	$_POST['ccpatio_addons'] = array( 'ADD-PRO-COV' => '1' );
 	$_POST['ccpatio_addon_choice'] = array( 'ADD-PRO-COV' => '' );
 	$ok = ccpatio_hub_validate_addon_choice( true, 90901, 1 );
@@ -761,7 +776,7 @@ if ( function_exists( 'ccpatio_hub_read_product_addons' ) && function_exists( 'c
 if ( null !== $source ) {
 	// v1.8.6 zero-trust contract or later (v1.8.7 adds the $25 price_floor_edit_guard).
 	h_assert( 'baked: Version >= 1.8.6 header', 1 === preg_match( '/Version: 1\.8\.(?:[6-9]|1[0-9])\b/', $source ) );
-	h_assert( 'baked: build meta >= 1.8.6-zero-trust', 1 === preg_match( '/content="1\.8\.(?:[6-9]|1[0-9])(?:-pbr3d)?-zero-trust"/', $source ) );
+	h_assert( 'baked: build meta >= 1.8.6-zero-trust', 1 === preg_match( '/content="1\.8\.(?:[6-9]|1[0-9])-(?:(?:pbr3d-)?zero-trust|airgap-a2-legacy-w3d|airgap-a2-hub32-w3d|airgap-a2-ux-polish)"/', $source ) );
 	h_assert( 'baked: fail-closed commerce gate defined', 1 === preg_match( '/function\s+ccpatio_hub_try_filter_(?:closed|commerce_guard)\s*\(/', $source ) );
 	h_assert( 'baked: store_api_compat marker', false !== strpos( $source, 'store_api_compat' ) );
 	h_assert( 'baked: allow_commerce_downgrade marker', false !== strpos( $source, 'allow_commerce_downgrade' ) );

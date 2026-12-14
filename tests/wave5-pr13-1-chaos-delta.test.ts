@@ -1171,21 +1171,21 @@ describe("K. P0 < $25 drift + plugin v1.8.10 price_floor_edit_guard", () => {
     ]);
   });
 
-  it("ships v1.8.13 / airgap-a2-legacy-w3d at every hard-coded version site", () => {
-    expect(HUB_SHIPPING_PLUGIN_VERSION).toBe("1.8.13");
-    expect(HUB_SHIPPING_PLUGIN_BUILD).toBe("airgap-a2-legacy-w3d");
-    expect(CCPATIO_HUB_SHIPPING_PHP).toContain(" * Version: 1.8.13\n");
-    expect(CCPATIO_HUB_SHIPPING_PHP).toContain(" * CC Patio Build: airgap-a2-legacy-w3d\n");
-    expect(CCPATIO_HUB_SHIPPING_PHP).toContain("define( 'CCPATIO_HUB_SHIPPING_VERSION', '1.8.13' );");
-    expect(CCPATIO_HUB_SHIPPING_PHP).toContain("define( 'CCPATIO_HUB_SHIPPING_BUILD', 'airgap-a2-legacy-w3d' );");
-    expect(CCPATIO_HUB_SHIPPING_PHP).toContain('content="1.8.13-airgap-a2-legacy-w3d"');
+  it("ships v1.8.13 / airgap-a2-ux-polish at every hard-coded version site", () => {
+    expect(HUB_SHIPPING_PLUGIN_VERSION).toBe("1.8.16");
+    expect(HUB_SHIPPING_PLUGIN_BUILD).toBe("airgap-a2-ux-polish");
+    expect(CCPATIO_HUB_SHIPPING_PHP).toContain(" * Version: 1.8.16\n");
+    expect(CCPATIO_HUB_SHIPPING_PHP).toContain(" * CC Patio Build: airgap-a2-ux-polish\n");
+    expect(CCPATIO_HUB_SHIPPING_PHP).toContain("define( 'CCPATIO_HUB_SHIPPING_VERSION', '1.8.16' );");
+    expect(CCPATIO_HUB_SHIPPING_PHP).toContain("define( 'CCPATIO_HUB_SHIPPING_BUILD', 'airgap-a2-ux-polish' );");
+    expect(CCPATIO_HUB_SHIPPING_PHP).toContain('content="1.8.16-airgap-a2-ux-polish"');
     expect(CCPATIO_HUB_SHIPPING_PHP).not.toContain('content="1.8.6-zero-trust"');
-    expect(CCPATIO_HUB_SHIPPING_README).toContain("Stable tag: 1.8.13");
+    expect(CCPATIO_HUB_SHIPPING_README).toContain("Stable tag: 1.8.16");
     expect(CCPATIO_HUB_SHIPPING_README).toContain(
       "v1.8.9 (mia-visual-hub-single-addon-ssot)",
     );
     expect(CCPATIO_HUB_SHIPPING_README).toContain("v1.8.8 (zero-trust-sync-cart-pf25)");
-    expect(CCPATIO_HUB_SHIPPING_README).toContain('content="1.8.13-airgap-a2-legacy-w3d"');
+    expect(CCPATIO_HUB_SHIPPING_README).toContain('content="1.8.16-airgap-a2-ux-polish"');
     for (const ui of [
       "src/components/shipping/ShippingTaxjarConsole.tsx",
       "src/app/embed/admin/master-catalog/ecommerce/EcommerceCertificationPortal.tsx",

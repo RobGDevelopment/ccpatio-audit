@@ -227,8 +227,8 @@ if ( $do_lint ) {
 /* ------------------------------------------------------------------ */
 
 $static_strings = array(
-	'version header 1.8.13'                     => 'Version: 1.8.13',
-	'build stamp airgap-a2-legacy-w3d' => 'airgap-a2-legacy-w3d',
+	'version header 1.8.14'                     => 'Version: 1.8.16',
+	'build stamp airgap-a2-ux-polish' => 'airgap-a2-ux-polish',
 	'price_floor_edit_guard defined'            => 'function ccpatio_hub_is_below_price_floor',
 	'price floor reads edit-context price'      => "get_price( 'edit' )",
 	'try_filter_commerce_guard defined'         => 'function ccpatio_hub_try_filter_commerce_guard',
@@ -246,7 +246,7 @@ $static_strings = array(
 	'write_commerce_mode_meta defined'          => 'function ccpatio_hub_write_commerce_mode_meta',
 	'allow_commerce_downgrade'                  => 'allow_commerce_downgrade',
 	'data-arm-count attribute'                  => 'data-arm-count',
-	'build meta tag 1.8.13-airgap-a2-legacy-w3d'          => 'content="1.8.13-airgap-a2-legacy-w3d"',
+	'build meta tag 1.8.16-airgap-a2-ux-polish'          => 'content="1.8.16-airgap-a2-ux-polish"',
 );
 foreach ( $static_strings as $label => $needle ) {
 	$report->check( 'static: ' . $label, harness_has( $source, $needle ), $needle );

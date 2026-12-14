@@ -22,16 +22,16 @@ describe("plugin v1.8.13 — air-gap + A2 + legacy W3D swatch guard", () => {
     sharedSecret: "verify-secret",
   });
 
-  it("ships Version 1.8.13 / airgap-a2-legacy-w3d", () => {
-    expect(HUB_SHIPPING_PLUGIN_VERSION).toBe("1.8.13");
-    expect(CLIENT_PLUGIN_VERSION).toBe("1.8.13");
-    expect(HUB_SHIPPING_PLUGIN_BUILD).toBe("airgap-a2-legacy-w3d");
-    expect(HUB_SHIPPING_ASSET_VER).toBe("1.8.13-11db730");
-    expect(CLIENT_ASSET_VER).toBe("1.8.13-11db730");
-    expect(CCPATIO_HUB_SHIPPING_PHP).toContain("Version: 1.8.13");
-    expect(php).toContain("define( 'CCPATIO_HUB_SHIPPING_VERSION', '1.8.13' );");
-    expect(php).toContain("define( 'CCPATIO_HUB_SHIPPING_BUILD', 'airgap-a2-legacy-w3d' );");
-    expect(CCPATIO_HUB_SHIPPING_README).toContain("Stable tag: 1.8.13");
+  it("ships Version 1.8.16 / airgap-a2-ux-polish (superset of v1.8.13 air-gap)", () => {
+    expect(HUB_SHIPPING_PLUGIN_VERSION).toBe("1.8.16");
+    expect(CLIENT_PLUGIN_VERSION).toBe("1.8.16");
+    expect(HUB_SHIPPING_PLUGIN_BUILD).toBe("airgap-a2-ux-polish");
+    expect(HUB_SHIPPING_ASSET_VER).toBe("1.8.16-ux");
+    expect(CLIENT_ASSET_VER).toBe("1.8.16-ux");
+    expect(CCPATIO_HUB_SHIPPING_PHP).toContain("Version: 1.8.16");
+    expect(php).toContain("define( 'CCPATIO_HUB_SHIPPING_VERSION', '1.8.16' );");
+    expect(php).toContain("define( 'CCPATIO_HUB_SHIPPING_BUILD', 'airgap-a2-ux-polish' );");
+    expect(CCPATIO_HUB_SHIPPING_README).toContain("Stable tag: 1.8.16");
   });
 
   it("hard-disables storefront v2 + Optional Add-Ons (A2)", () => {
