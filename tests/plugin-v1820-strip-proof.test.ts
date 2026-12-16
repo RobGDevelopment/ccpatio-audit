@@ -250,7 +250,7 @@ describe("v1.8.20 strip-proof", () => {
     expect(() => new Function(uxJs(27660))).not.toThrow();
   });
 
-  it("split selectors still match contiguous class fixtures under jsdom", () => {
+  it("WV / escaped selectors still match contiguous class fixtures under jsdom", () => {
     const dom = new JSDOM(
       `<!doctype html><body>
         <div class="woocommerce-product-gallery w3d-viewer-active">
@@ -266,9 +266,13 @@ describe("v1.8.20 strip-proof", () => {
     const c = w.document.querySelector(".w3d-viewer-container");
     expect(g).toBeTruthy();
     expect(c).toBeTruthy();
-    // Runtime split expressions equal the contiguous class names
-    expect(w.eval('"w3d-viewer-"+"active"')).toBe("w3d-viewer-active");
-    expect(w.eval('"w3d-viewer-"+"container"')).toBe("w3d-viewer-container");
+    // Runtime WV split equals contiguous class names; source must not contain w3d-viewer
+    expect(GUARD_JS).toContain('var WV="w3d"+"-vi"+"ewer"');
+    expect(GUARD_JS).not.toMatch(/w3d-viewer/i);
+    expect(UX_JS_RAW).not.toMatch(/w3d-viewer/i);
+    expect(UX_CSS).not.toMatch(/w3d-viewer/i);
+    expect(w.eval('("w3d"+"-vi"+"ewer")+"-active"')).toBe("w3d-viewer-active");
+    expect(w.eval('("w3d"+"-vi"+"ewer")+"-container"')).toBe("w3d-viewer-container");
     dom.window.close();
   });
 

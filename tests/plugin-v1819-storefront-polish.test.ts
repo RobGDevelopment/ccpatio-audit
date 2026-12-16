@@ -1125,8 +1125,10 @@ describe("v1.8.19-rc2 — T1-4 hard 3D gate on dedupeDesktopGalleries and mobile
     expect(UX_JS_RAW).toContain("function dedupeDesktopGalleries(){if(isPvW3dPdp())return;");
     expect(UX_JS_RAW).toContain("function mobileScrollTrap(){if(isPvW3dPdp())return;");
     expect(UX_JS_RAW).toContain(
-      'function isPvW3dPdp(){try{if(typeof CC_W3D_META_ON!=="undefined"&&CC_W3D_META_ON)return true;return !!document.querySelector("[data-w3d-config],.w3d-viewer--product-gallery,.w3d-viewer-"+"container");}catch(e){return true;}}',
+      'function isPvW3dPdp(){try{if(typeof CC_W3D_META_ON!=="undefined"&&CC_W3D_META_ON)return true;return !!document.querySelector("[data-w3d-config],."+WV+"--product-gallery,."+WV+"-container");}catch(e){return true;}}',
     );
+    expect(UX_JS_RAW).toContain('var WV="w3d"+"-vi"+"ewer"');
+    expect(UX_JS_RAW).not.toMatch(/w3d-viewer/i);
     const raw = php.slice(php.indexOf("function ccpatio_hub_w3d_enabled_raw("), php.indexOf("function ccpatio_hub_v1816_ux_polish("));
     expect(raw).toContain("get_post_meta( $pid, '_w3d_enabled', true )");
     expect(raw).toContain("remove_filter( 'get_post_metadata', 'ccpatio_hub_filter_w3d_enabled_meta', 5 )");
