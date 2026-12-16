@@ -1,13 +1,17 @@
 /**
- * V20-B / v1.8.20 sticky assigned_addons outlier planner + gated Hub repair.
+ * V20-B / V20-D / v1.8.20 sticky assigned_addons outlier planner + gated Hub repair.
  *
  * Default is dry-run (read-only). Writes require BOTH `--apply` (or `--restore`)
  * AND `ADDON_REPAIR_MODE=live`. Never writes Woo / WordPress.
  *
+ * `--apply` requires a scope filter: `--only-woo <csv>`, `--only-sku <csv>`,
+ * or explicit `--all-families`. Unfiltered `--apply` is refused by default.
+ *
  * Usage:
  *   npx dotenv -e .env.local -- tsx scripts/ops/repair-sticky-assigned-addons-v1820.ts
  *   npx dotenv -e .env.local -- tsx scripts/ops/repair-sticky-assigned-addons-v1820.ts --dry-run
- *   ADDON_REPAIR_MODE=live npx dotenv -e .env.local -- tsx scripts/ops/repair-sticky-assigned-addons-v1820.ts --apply
+ *   npx dotenv -e .env.local -- tsx scripts/ops/repair-sticky-assigned-addons-v1820.ts --dry-run --only-woo 27660
+ *   ADDON_REPAIR_MODE=live npx dotenv -e .env.local -- tsx scripts/ops/repair-sticky-assigned-addons-v1820.ts --apply --only-woo 27660
  *   npx dotenv -e .env.local -- tsx scripts/ops/repair-sticky-assigned-addons-v1820.ts --verify-woo
  *   ADDON_REPAIR_MODE=live npx dotenv -e .env.local -- tsx scripts/ops/repair-sticky-assigned-addons-v1820.ts --restore reports/addon-repair-v1820/<ts>-before.json
  */
@@ -50,10 +54,35 @@ function loadEnvLocal() {
 loadEnvLocal();
 
 const argv = process.argv.slice(2);
+
+function flagValue(name: string): string | undefined {
+  const idx = argv.indexOf(name);
+  if (idx < 0) return undefined;
+  const next = argv[idx + 1];
+  if (!next || next.startsWith("--")) return undefined;
+  return next;
+}
+
+function parseCsvSet(raw: string | undefined): Set<string> {
+  if (!raw) return new Set();
+  return new Set(
+    raw
+      .split(",")
+      .map((s) => s.trim())
+      .filter((s) => s.length > 0),
+  );
+}
+
 const APPLY = argv.includes("--apply");
 const VERIFY_WOO = argv.includes("--verify-woo");
+const ALL_FAMILIES = argv.includes("--all-families");
+const FORCE = argv.includes("--force");
 const RESTORE_IDX = argv.indexOf("--restore");
 const RESTORE_PATH = RESTORE_IDX >= 0 ? argv[RESTORE_IDX + 1] : undefined;
+const ONLY_WOO = parseCsvSet(flagValue("--only-woo"));
+const ONLY_SKU = new Set(
+  [...parseCsvSet(flagValue("--only-sku"))].map((s) => s.toUpperCase()),
+);
 const LIVE = String(process.env.ADDON_REPAIR_MODE ?? "").trim().toLowerCase() === "live";
 const OUT_DIR = resolve(process.cwd(), "reports/addon-repair-v1820");
 
@@ -74,6 +103,8 @@ type BeforeSnapshot = {
   listingId: string;
   globalSku: string;
   assigned_addons: unknown;
+  /** Post-apply value used for optimistic restore CAS (unless --force). */
+  assigned_addons_after?: unknown;
 };
 
 function requireLiveGate(flag: "--apply" | "--restore"): void {
@@ -83,6 +114,26 @@ function requireLiveGate(flag: "--apply" | "--restore"): void {
     );
     process.exit(2);
   }
+}
+
+function requireApplyScope(): void {
+  if (!APPLY) return;
+  if (ALL_FAMILIES || ONLY_WOO.size > 0 || ONLY_SKU.size > 0) return;
+  console.error(
+    "[addon-repair] --apply refused: pass --only-woo <csv>, --only-sku <csv>, or explicit --all-families.",
+  );
+  process.exit(2);
+}
+
+function rowMatchesFilters(row: PlanRow): boolean {
+  if (ONLY_WOO.size === 0 && ONLY_SKU.size === 0) return true;
+  const wooOk =
+    ONLY_WOO.size === 0 ||
+    (row.wooPostId != null && ONLY_WOO.has(String(row.wooPostId)));
+  const skuOk = ONLY_SKU.size === 0 || ONLY_SKU.has(row.globalSku.toUpperCase());
+  if (ONLY_WOO.size > 0 && ONLY_SKU.size > 0) return wooOk && skuOk;
+  if (ONLY_WOO.size > 0) return wooOk;
+  return skuOk;
 }
 
 function tsStamp(): string {
@@ -259,8 +310,28 @@ async function restoreBefore(path: string, sql: postgres.Sql): Promise<void> {
   const rows = Array.isArray(raw.rows) ? raw.rows : Array.isArray(raw) ? (raw as BeforeSnapshot[]) : [];
   let restored = 0;
   let skipped = 0;
+  let conflicts = 0;
   for (const row of rows) {
     if (!row?.listingId) {
+      skipped += 1;
+      continue;
+    }
+    if (FORCE) {
+      const result = await sql`
+        UPDATE ecommerce_listings
+        SET assigned_addons = ${sql.json(row.assigned_addons as never)},
+            updated_at = NOW()
+        WHERE id = ${row.listingId}
+        RETURNING id
+      `;
+      if (result.length > 0) restored += 1;
+      else skipped += 1;
+      continue;
+    }
+    if (row.assigned_addons_after === undefined) {
+      console.warn(
+        `[addon-repair] --restore CAS skipped ${row.listingId}: missing assigned_addons_after (pass --force to overwrite).`,
+      );
       skipped += 1;
       continue;
     }
@@ -269,12 +340,13 @@ async function restoreBefore(path: string, sql: postgres.Sql): Promise<void> {
       SET assigned_addons = ${sql.json(row.assigned_addons as never)},
           updated_at = NOW()
       WHERE id = ${row.listingId}
+        AND assigned_addons = ${sql.json(row.assigned_addons_after as never)}
       RETURNING id
     `;
     if (result.length > 0) restored += 1;
-    else skipped += 1;
+    else conflicts += 1;
   }
-  console.log(JSON.stringify({ mode: "restore", restored, skipped, path }));
+  console.log(JSON.stringify({ mode: "restore", restored, skipped, conflicts, force: FORCE, path }));
 }
 
 async function main(): Promise<void> {
@@ -296,7 +368,10 @@ async function main(): Promise<void> {
       return;
     }
 
-    if (APPLY) requireLiveGate("--apply");
+    if (APPLY) {
+      requireLiveGate("--apply");
+      requireApplyScope();
+    }
 
     const listings = (await sql`
       SELECT id, global_sku, product_name, storefront_display_title, assigned_addons
@@ -355,18 +430,21 @@ async function main(): Promise<void> {
       });
     }
 
+    const scopedRows = planRows.filter(rowMatchesFilters);
+
     mkdirSync(OUT_DIR, { recursive: true });
     const stamp = tsStamp();
     const planPath = resolve(OUT_DIR, `${stamp}-plan.json`);
     const beforePath = resolve(OUT_DIR, `${stamp}-before.json`);
 
-    const repairRows = planRows.filter((r) => r.status === "repair");
+    const repairRows = scopedRows.filter((r) => r.status === "repair");
     const beforeSnap: BeforeSnapshot[] = repairRows.map((r) => {
       const listing = listings.find((l) => l.id === r.listingId)!;
       return {
         listingId: r.listingId,
         globalSku: r.globalSku,
         assigned_addons: listing.assigned_addons,
+        assigned_addons_after: r.after ?? undefined,
       };
     });
 
@@ -376,16 +454,22 @@ async function main(): Promise<void> {
         {
           generatedAt: new Date().toISOString(),
           mode: APPLY ? "apply" : "dry-run",
+          filters: {
+            onlyWoo: [...ONLY_WOO],
+            onlySku: [...ONLY_SKU],
+            allFamilies: ALL_FAMILIES,
+          },
           scopeSkuCount: scopeSkus.size,
-          planned: planRows.length,
-          byStatus: planRows.reduce(
+          planned: scopedRows.length,
+          plannedUnfiltered: planRows.length,
+          byStatus: scopedRows.reduce(
             (acc, r) => {
               acc[r.status] = (acc[r.status] ?? 0) + 1;
               return acc;
             },
             {} as Record<string, number>,
           ),
-          rows: planRows,
+          rows: scopedRows,
         },
         null,
         2,
@@ -396,7 +480,7 @@ async function main(): Promise<void> {
       JSON.stringify({ generatedAt: new Date().toISOString(), rows: beforeSnap }, null, 2),
     );
 
-    printTable(planRows);
+    printTable(scopedRows);
 
     let applied = 0;
     let conflicts = 0;
@@ -420,10 +504,16 @@ async function main(): Promise<void> {
     console.log(
       JSON.stringify({
         mode: APPLY ? "apply" : "dry-run",
-        planned: planRows.length,
+        planned: scopedRows.length,
+        plannedUnfiltered: planRows.length,
         repair: repairRows.length,
         applied,
         conflicts,
+        filters: {
+          onlyWoo: [...ONLY_WOO],
+          onlySku: [...ONLY_SKU],
+          allFamilies: ALL_FAMILIES,
+        },
         planPath,
         beforePath,
         liveGate: LIVE,

@@ -44,7 +44,7 @@ function slicePhpFn(php: string, name: string): string {
 describe("plugin v1.8.5 — simple + variable APF swatch unhide / yield", () => {
   it("bumps version to 1.8.5 across TS constant, PHP header/define, pull log, README, and valid PKZIP", () => {
     expect(HUB_SHIPPING_PLUGIN_VERSION).toMatch(/^1\.(0|8)\.\d+$/);
-    expect(HUB_SHIPPING_PLUGIN_BUILD).toMatch(/^zero-trust/);
+    expect(HUB_SHIPPING_PLUGIN_BUILD).toMatch(/^(?:zero-trust|airgap-a2-)/);
     expect(CCPATIO_HUB_SHIPPING_PHP).toContain(`Version: ${HUB_SHIPPING_PLUGIN_VERSION}`);
     expect(CCPATIO_HUB_SHIPPING_PHP).toContain(
       `define( 'CCPATIO_HUB_SHIPPING_VERSION', '${HUB_SHIPPING_PLUGIN_VERSION}' );`,

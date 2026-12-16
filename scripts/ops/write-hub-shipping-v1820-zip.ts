@@ -1,5 +1,5 @@
 /**
- * Build candidate zip archive for ccpatio-hub-shipping v1.8.20-rc1 ONLY inside
+ * Build candidate zip archive for ccpatio-hub-shipping v1.8.20-rc2 ONLY inside
  * reports/hub-shipping-v1820/ (never touching Downloads or live WordPress).
  *
  * Asserts: 6 entries, LF-only PHP, 4 asset entries byte-identical to Downloads
@@ -22,8 +22,8 @@ import {
 } from "../../src/server/shipping/woo-shipping-plugin-zip";
 
 const OUT_DIR = path.resolve(process.cwd(), "reports/hub-shipping-v1820");
-const OUT_ZIP = path.join(OUT_DIR, "ccpatio-hub-shipping-v1.8.20-rc1.zip");
-const OUT_MANIFEST = path.join(OUT_DIR, "v1820-rc1-zip-manifest.json");
+const OUT_ZIP = path.join(OUT_DIR, "ccpatio-hub-shipping-v1.8.20-rc2.zip");
+const OUT_MANIFEST = path.join(OUT_DIR, "v1820-rc2-zip-manifest.json");
 const DOWNLOADS_DIR = path.join(homedir(), "Downloads");
 const DOWNLOADS_V1819 = path.join(DOWNLOADS_DIR, "ccpatio-hub-shipping-1.8.19.zip");
 /** Live/Downloads v1.8.19 (= rc2) sacred SHA-256 — never write to Downloads. */
@@ -138,21 +138,21 @@ function main() {
     throw new Error("ZIP PHP entry contains CR bytes");
   }
 
-  const assetMismatches: Array<{ name: string; rc1: string; v1819: string }> = [];
+  const assetMismatches: Array<{ name: string; rc2: string; v1819: string }> = [];
   for (const e of entries) {
     if (!ASSET_ENTRY_RE.test(e.name)) continue;
     const expected = v1819Assets.get(e.name);
     if (!expected) {
-      assetMismatches.push({ name: e.name, rc1: e.sha256, v1819: "(missing in v1.8.19)" });
+      assetMismatches.push({ name: e.name, rc2: e.sha256, v1819: "(missing in v1.8.19)" });
     } else if (expected !== e.sha256) {
-      assetMismatches.push({ name: e.name, rc1: e.sha256, v1819: expected });
+      assetMismatches.push({ name: e.name, rc2: e.sha256, v1819: expected });
     }
   }
   if (assetMismatches.length) {
     throw new Error(`Asset entries not byte-identical to v1.8.19: ${JSON.stringify(assetMismatches)}`);
   }
   if ([...v1819Assets.keys()].filter((n) => entries.some((e) => e.name === n)).length !== 4) {
-    throw new Error("rc1 ZIP is missing one or more of the 4 v1.8.19 asset entries");
+    throw new Error("rc2 ZIP is missing one or more of the 4 v1.8.19 asset entries");
   }
 
   mkdirSync(OUT_DIR, { recursive: true });
@@ -167,7 +167,7 @@ function main() {
   const zipSha = sha256(zip);
   const head = gitHead();
   const manifest = {
-    label: "v1.8.20-rc1",
+    label: "v1.8.20-rc2",
     version: HUB_SHIPPING_PLUGIN_VERSION,
     build: HUB_SHIPPING_PLUGIN_BUILD,
     assetVer: HUB_SHIPPING_ASSET_VER,
@@ -192,10 +192,10 @@ function main() {
     builtAt: new Date().toISOString(),
   };
   writeFileSync(OUT_MANIFEST, JSON.stringify(manifest, null, 2), "utf8");
-  console.log(`[v1.8.20-rc1] Built ${OUT_ZIP} (${zip.byteLength} B, sha256=${zipSha})`);
-  console.log(`[v1.8.20-rc1] sourcePhpSha256=${sourceSha} gitHead=${head}`);
+  console.log(`[v1.8.20-rc2] Built ${OUT_ZIP} (${zip.byteLength} B, sha256=${zipSha})`);
+  console.log(`[v1.8.20-rc2] sourcePhpSha256=${sourceSha} gitHead=${head}`);
   console.log(
-    `[v1.8.20-rc1] sacred intact: downloadsV1819=${manifest.sacred.downloadsV1819Intact}`,
+    `[v1.8.20-rc2] sacred intact: downloadsV1819=${manifest.sacred.downloadsV1819Intact}`,
   );
 }
 

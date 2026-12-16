@@ -8165,11 +8165,11 @@ v1.8.2 (TJM fabric guard + E-Commerce fabric lock): FIN-TJM-*/3P-* never render 
 
 v1.8.1 (flea fly-through remediation): Hub draftPostIds twins are drafted and their SKUs released as DRAFT-DUP-<id>-<sku> BEFORE bind so the canonical post claims its SKU (WOOSAH-TWIN); overwrite_legacy_media only replaces the gallery with a non-empty Hub gallery and otherwise keeps the existing gallery minus the hero; required swatch validation ignores hidden inputs; showroom_inquiry PDPs never show "out of stock"; WAPF Options / Grand total re-sync after WAPF re-renders.
 
-Build: airgap-a2-ux-polish (v1.8.19) — storefront rescue (Elementor-safe accordions + stale-copy filter + Hub Optional Add-Ons live + accent pillow 3D + camera clamp + _w3d_* self-heal + content-addressed fabrics) + CORS guard + AccessiBe mobile pin + UX polish suite (footer-path fix + dual-gallery + View in 3D pill) + hard v2 air-gap + Legacy-W3D Hub-32 Swatch Guard + legacy .obj default + $25 'edit'-context purchasable floor + fail-closed commerce guard + multi-pass cart pricing + HPOS/Blocks FeaturesUtil + ≤16s quote timeout + Pull commerce-mode ringfence.
+Build: airgap-a2-ux-polish (v1.8.20) — storefront rescue (Elementor-safe accordions + stale-copy filter + Hub Optional Add-Ons live + accent pillow 3D + camera clamp + _w3d_* self-heal + content-addressed fabrics) + CORS guard + AccessiBe mobile pin + UX polish suite (footer-path fix + dual-gallery + View in 3D pill) + hard v2 air-gap + Legacy-W3D Hub-32 Swatch Guard + legacy .obj default + $25 'edit'-context purchasable floor + fail-closed commerce guard + multi-pass cart pricing + HPOS/Blocks FeaturesUtil + ≤16s quote timeout + Pull commerce-mode ringfence.
 
 == Setup ==
-1. Upload and activate this plugin (v1.8.19 / build airgap-a2-ux-polish) on your WooCommerce store.
-2. Confirm Plugins list shows Version 1.8.19 (and CC Patio Build: airgap-a2-ux-polish in the plugin header). Confirm view-source meta name="x-ccpatio-hub-build" content="1.8.20-airgap-a2-ux-polish".
+1. Upload and activate this plugin (v1.8.20 / build airgap-a2-ux-polish) on your WooCommerce store.
+2. Confirm Plugins list shows Version 1.8.20 (and CC Patio Build: airgap-a2-ux-polish in the plugin header). Confirm view-source meta name="x-ccpatio-hub-build" content="1.8.20-airgap-a2-ux-polish".
 3. Activation auto-sets lbs/in/calc_taxes and attaches CC Patio Hub Freight to the US zone when possible.
 4. Authenticated Hub downloads pre-bake Hub URL + shared secret (still editable under WP Admin → WooCommerce → CC Patio Hub Sync AND the shipping method instance settings).
 5. Click "1-Click Auto-Configure Store Settings, Webhooks, Shipping Zone & TaxJar Flags".
@@ -8767,7 +8767,7 @@ export function hubShippingPhpHasV185ZeroTrustSimpleAtc(
     (php.includes("zero-trust-simple-atc") || php.includes("zero-trust")) &&
     php.includes("function ccpatio_hub_try_action") &&
     php.includes("function ccpatio_hub_try_filter") &&
-    /meta name="x-ccpatio-hub-build" content="1\.8\.(?:[5-9]|1[0-9])-(?:(?:pbr3d-)?zero-trust|airgap-a2-legacy-w3d|airgap-a2-hub32-w3d|airgap-a2-ux-polish)"/.test(php) &&
+    /meta name="x-ccpatio-hub-build" content="1\.8\.(?:[5-9]|[1-9][0-9])-(?:(?:pbr3d-)?zero-trust|airgap-a2-legacy-w3d|airgap-a2-hub32-w3d|airgap-a2-ux-polish)"/.test(php) &&
     php.includes("ccpatio-hub-zero-trust-atc") &&
     php.includes("elementor-widget-woocommerce-product-add-to-cart") &&
     php.includes("wp-block-woocommerce-add-to-cart-form") &&
@@ -8799,7 +8799,7 @@ export function hubShippingPhpHasV186ZeroTrust(
   const unwind = phpTopLevelFunction(php, "ccpatio_hub_unwind_hub_addon_delta");
   return (
     hubShippingPhpHasV185ZeroTrustSimpleAtc(php) &&
-    /Version: 1\.8\.(?:[6-9]|1[0-9])\b/.test(php) &&
+    /Version: 1\.8\.(?:[6-9]|[1-9][0-9])\b/.test(php) &&
     (php.includes("zero-trust-sync-cart") || php.includes("pbr3d-zero-trust") || php.includes("airgap-a2-legacy-w3d") || php.includes("airgap-a2-hub32-w3d") || php.includes("airgap-a2-ux-polish")) &&
     php.includes("function ccpatio_hub_try_filter_commerce_guard") &&
     php.includes("ccpatio_hub_try_filter_commerce_guard( 'ccpatio_hub_showroom_is_purchasable'") &&
@@ -8825,7 +8825,7 @@ export function hubShippingPhpHasV186ZeroTrust(
     (finish.includes("1 === count( $matches )") || php.includes("1 === count( $matches )")) &&
     unwind.includes("_ccpatio_hub_addon_delta") &&
     pricing.includes("_ccpatio_hub_pre_price") &&
-    /meta name="x-ccpatio-hub-build" content="1\.8\.(?:[6-9]|1[0-9])-(?:(?:pbr3d-)?zero-trust|airgap-a2-legacy-w3d|airgap-a2-hub32-w3d|airgap-a2-ux-polish)"/.test(php) &&
+    /meta name="x-ccpatio-hub-build" content="1\.8\.(?:[6-9]|[1-9][0-9])-(?:(?:pbr3d-)?zero-trust|airgap-a2-legacy-w3d|airgap-a2-hub32-w3d|airgap-a2-ux-polish)"/.test(php) &&
     php.includes("data-arm-count") &&
     php.includes('mode==="per_arm"?arms:') &&
     php.includes("function ccpatio_hub_addon_is_single_qty") &&

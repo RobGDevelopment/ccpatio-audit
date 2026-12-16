@@ -1,15 +1,26 @@
 {
-  "phase_id": "V20-C",
-  "intent": "v1.8.20 live read-only 52-PDP acceptance verifier (raw HTML + Playwright)",
+  "phase_id": "V20-D",
+  "intent": "v1.8.20-rc2 SEAL + --only-woo 27660 ADD-ON FILTER",
   "mode": "edit",
-  "base_ref": "030ad95",
-  "override_blast_cap": false,
-  "allow_dirty_base": false,
-  "expected_blast_radius": 3,
+  "base_ref": "d130f73",
+  "override_blast_cap": true,
+  "allow_dirty_base": true,
+  "expected_blast_radius": 14,
   "target_test": "npx tsc --noEmit -p .",
   "allowed_files": [
     ".cursor/phase.lock",
-    ".cursor/session-stamp.json",
-    "scripts/audit/verify-live-v1820.ts"
+    "src/server/shipping/woo-shipping-plugin-zip.ts",
+    "scripts/verify/hub-zero-trust.mjs",
+    "tests/plugin-v186-zero-trust.test.ts",
+    "tests/plugin-v186-zero-trust-runtime.test.ts",
+    "tests/plugin-v185-zero-trust-simple-atc.test.ts",
+    "tests/plugin-v184-simple-swatch-apf-yield.test.ts",
+    "tests/plugin-v183-wapf-dekton-validator.test.ts",
+    "tests/pr48-lossy-poster-and-hub-shipping-v1812.test.ts",
+    "tests/plugin-v1820-strip-proof.test.ts",
+    "src/server/ecommerce/sticky-addon-repair-pure.ts",
+    "tests/sticky-addon-repair-pure.test.ts",
+    "scripts/ops/repair-sticky-assigned-addons-v1820.ts",
+    "scripts/ops/write-hub-shipping-v1820-zip.ts"
   ]
 }

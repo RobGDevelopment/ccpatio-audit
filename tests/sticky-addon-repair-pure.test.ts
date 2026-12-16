@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
+  DEKTON_SIDE_ARM_ADDON_SKU,
+  DEKTON_SIDEARM_UPGRADE_ADDON_SKU,
   FLY_TABLE_ADDON_SKU,
   FLY_TABLE_PRICE_USD,
+  IRONWOOD_ACCENTS_ADDON_SKU,
+  IRONWOOD_FRAME_UPGRADE_ADDON_SKU,
   ONLINE_PRODUCT_TOP_ADDON_ASSIGNMENTS,
   SMALL_LUMBAR_ADDON_SKU,
   SMALL_LUMBAR_PRICE_USD,
@@ -217,5 +221,46 @@ describe("planStickyAddonRepair", () => {
       SQUARE_PILLOW_17_ADDON_SKU,
       SMALL_LUMBAR_ADDON_SKU,
     ]);
+  });
+
+  it("#9449 legacy Ironwood/Dekton aliases count as present (no duplicate seed)", () => {
+    const plan = planStickyAddonRepair({
+      globalSku: "FIN-BRV-CLB-CHR",
+      familyKey: "bravada club chair",
+      assignedAddons: [
+        {
+          addonSku: IRONWOOD_FRAME_UPGRADE_ADDON_SKU,
+          enabled: true,
+          priceOverride: 200,
+        },
+        {
+          addonSku: DEKTON_SIDEARM_UPGRADE_ADDON_SKU,
+          enabled: true,
+          priceOverride: 300,
+        },
+        {
+          addonSku: SMALL_LUMBAR_ADDON_SKU,
+          enabled: true,
+          priceOverride: SMALL_LUMBAR_PRICE_USD,
+        },
+        {
+          addonSku: WEATHER_PROOF_COVER_ADDON_SKU,
+          enabled: false,
+          priceOverride: 250,
+          options: ["Gray", "Tan"],
+        },
+      ],
+    });
+
+    expect(plan.status).toBe("ok");
+    expect(plan.missing).toEqual([]);
+    expect(
+      plan.missing.some(
+        (m) =>
+          m.addonSku === IRONWOOD_ACCENTS_ADDON_SKU ||
+          m.addonSku === DEKTON_SIDE_ARM_ADDON_SKU,
+      ),
+    ).toBe(false);
+    expect(plan.after).toBeNull();
   });
 });

@@ -1,6 +1,10 @@
 import {
   canonicalTopAddonAssignmentsForFamily,
   canonicalizeStorefrontAddonSku,
+  DEKTON_SIDE_ARM_ADDON_SKU,
+  DEKTON_SIDEARM_UPGRADE_ADDON_SKU,
+  IRONWOOD_ACCENTS_ADDON_SKU,
+  IRONWOOD_FRAME_UPGRADE_ADDON_SKU,
   isRemovedStorefrontAddon,
   normalizeAddonChoiceFields,
   normalizeAssignedAddonEntries,
@@ -30,6 +34,41 @@ export type StickyRepairPlan = {
 };
 
 const NEVER_SEED = new Set([WEATHER_PROOF_COVER_ADDON_SKU]);
+
+/**
+ * Legacy ↔ canonical pairs that must not double-seed on sticky repair.
+ * #9449 bravada club chair already carries ADDON-IRONWOOD-UPGRADE / ADDON-DEKTON-SIDEARM;
+ * treating them as present for FIN-ESY-MIS-ADDIRONWOOD / FIN-ESY-MIS-DKT-SIDEARM
+ * prevents duplicate Ironwood / Dekton checkboxes.
+ */
+const LEGACY_PRESENT_ALIAS_PAIRS: ReadonlyArray<readonly [string, string]> = [
+  [IRONWOOD_ACCENTS_ADDON_SKU, IRONWOOD_FRAME_UPGRADE_ADDON_SKU],
+  [DEKTON_SIDE_ARM_ADDON_SKU, DEKTON_SIDEARM_UPGRADE_ADDON_SKU],
+];
+
+const LEGACY_PRESENT_ALIASES: ReadonlyMap<string, readonly string[]> = (() => {
+  const map = new Map<string, string[]>();
+  for (const [a, b] of LEGACY_PRESENT_ALIAS_PAIRS) {
+    const left = canonicalizeStorefrontAddonSku(a);
+    const right = canonicalizeStorefrontAddonSku(b);
+    map.set(left, [...(map.get(left) ?? []), right]);
+    map.set(right, [...(map.get(right) ?? []), left]);
+  }
+  return map;
+})();
+
+function findPresentEntry(
+  present: Map<string, AssignedAddonEntry>,
+  sku: string,
+): AssignedAddonEntry | undefined {
+  const direct = present.get(sku);
+  if (direct) return direct;
+  for (const alias of LEGACY_PRESENT_ALIASES.get(sku) ?? []) {
+    const hit = present.get(alias);
+    if (hit) return hit;
+  }
+  return undefined;
+}
 
 /**
  * Reattach choice fields (`options` / `requiredChoiceLabel` / `qboItemSku`) that
@@ -121,7 +160,7 @@ export function planStickyAddonRepair(input: {
   for (const c of canonical) {
     const sku = canonicalizeStorefrontAddonSku(c.addonSku);
     if (NEVER_SEED.has(sku) || isRemovedStorefrontAddon(sku)) continue;
-    const hit = present.get(sku);
+    const hit = findPresentEntry(present, sku);
     if (!hit) missing.push({ addonSku: sku, enabled: true, priceOverride: c.priceOverride ?? null });
     else if (hit.enabled !== true) operatorDisabled.push(sku);
   }

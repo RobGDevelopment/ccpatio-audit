@@ -337,6 +337,8 @@ describe("v1.8.20 one apply per click", () => {
     await sleep(100);
     click("cush-nav");
     await sleep(600);
+    // Negative control: two different swatches 100ms apart must each reach the vendor once.
+    expect(origCalls.length).toBe(2);
     const distinct = new Set(
       origCalls
         .filter((c) => c.url.includes("FAB-CAN-WHI") || c.url.includes("FAB-CAN-NAV") || c.url === white || c.url === navy)
