@@ -128,11 +128,34 @@ export function canApproveBom(
   return { ok: true };
 }
 
+/** Live visual fields read before promotion so a partial revision never blanks them. */
+export type CurrentVisualFields = {
+  model_3d_glb_url: string | null;
+  model_3d_usdz_url: string | null;
+  model_3d_poster_url?: string | null;
+  gallery_image_urls?: string[] | null;
+};
+
+function nonEmptyUrl(value: string | null | undefined): string | null {
+  const trimmed = typeof value === "string" ? value.trim() : "";
+  return trimmed ? trimmed : null;
+}
+
 /**
  * Build the listing/addon patch for Approve Visuals.
  * Explicitly omits every pricing column so Hub SSOT floors stay intact.
+ *
+ * Phase 0 P0.4 — a partial revision never blanks live fields (pass `current`):
+ *  - a revision with a .glb replaces glb AND usdz as a pair (usdz = the revision's,
+ *    or null), so a new mesh is never paired with a stale .usdz;
+ *  - a revision with only a .usdz replaces usdz and keeps the live glb;
+ *  - a DAE-only revision keeps live glb + usdz;
+ *  - poster / gallery change only when the revision has renders.
  */
-export function buildVisualPromotionPatch(revision: CadRevisionSnapshot): {
+export function buildVisualPromotionPatch(
+  revision: CadRevisionSnapshot,
+  current?: CurrentVisualFields | null,
+): {
   assetKind: CadAssetKind;
   listingPatch: ListingVisualTargets | null;
   addonPatch: AddonVisualTargets | null;
@@ -146,29 +169,39 @@ export function buildVisualPromotionPatch(revision: CadRevisionSnapshot): {
     "msrp",
   ];
 
+  const revGlb = nonEmptyUrl(revision.glbUrl);
+  const revUsdz = nonEmptyUrl(revision.usdzUrl);
+  const curGlb = current?.model_3d_glb_url ?? null;
+  const curUsdz = current?.model_3d_usdz_url ?? null;
+  const glb = revGlb ?? curGlb;
+  const usdz = revGlb ? revUsdz : (revUsdz ?? curUsdz);
+
   if (revision.assetKind === "addon") {
     return {
       assetKind: "addon",
       listingPatch: null,
       addonPatch: {
-        model_3d_glb_url: revision.glbUrl,
-        model_3d_usdz_url: revision.usdzUrl,
+        model_3d_glb_url: glb,
+        model_3d_usdz_url: usdz,
         cad_asset_lineage_id: revision.id,
       },
       forbiddenPriceKeys,
     };
   }
 
-  const poster =
-    revision.renderUrls.find((u) => typeof u === "string" && u.trim())?.trim() ?? null;
+  const renders = revision.renderUrls
+    .filter((u): u is string => typeof u === "string" && u.trim().length > 0)
+    .map((u) => u.trim());
+  const poster = renders[0] ?? current?.model_3d_poster_url ?? null;
+  const gallery = renders.length > 0 ? renders : [...(current?.gallery_image_urls ?? [])];
 
   return {
     assetKind: "product",
     listingPatch: {
-      model_3d_glb_url: revision.glbUrl,
-      model_3d_usdz_url: revision.usdzUrl,
+      model_3d_glb_url: glb,
+      model_3d_usdz_url: usdz,
       model_3d_poster_url: poster,
-      gallery_image_urls: [...revision.renderUrls],
+      gallery_image_urls: gallery,
       cad_asset_lineage_id: revision.id,
     },
     addonPatch: null,

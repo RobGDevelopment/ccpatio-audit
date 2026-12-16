@@ -6,7 +6,7 @@
  */
 
 import { revalidatePath } from "next/cache";
-import { and, desc, eq, gt } from "drizzle-orm";
+import { and, desc, eq, gt, isNull } from "drizzle-orm";
 import {
   CAD_EXTRACTOR_VERSION,
   CAD_STOCK_TABLE_VERSION,
@@ -463,7 +463,60 @@ export async function approveCadVisualsAction(input: {
     const gate = canApproveVisuals(snapshot);
     if (!gate.ok) return { ok: false, error: gate.reason ?? "Cannot approve visuals." };
 
-    const promo = buildVisualPromotionPatch(snapshot);
+    // Phase 0 P0.4: read the live (non-archived) row FIRST so a partial revision
+    // (DAE-only, no renders) never blanks existing glb / usdz / poster / gallery.
+    const listingRows =
+      snapshot.assetKind === "addon"
+        ? []
+        : await db
+            .select({
+              id: ecommerce_listings.id,
+              global_sku: ecommerce_listings.global_sku,
+              steel_msrp: ecommerce_listings.steel_msrp,
+              aluminum_msrp: ecommerce_listings.aluminum_msrp,
+              sale_price: ecommerce_listings.sale_price,
+              model_3d_glb_url: ecommerce_listings.model_3d_glb_url,
+              model_3d_usdz_url: ecommerce_listings.model_3d_usdz_url,
+              model_3d_poster_url: ecommerce_listings.model_3d_poster_url,
+              gallery_image_urls: ecommerce_listings.gallery_image_urls,
+              cad_asset_lineage_id: ecommerce_listings.cad_asset_lineage_id,
+            })
+            .from(ecommerce_listings)
+            .where(
+              and(
+                eq(ecommerce_listings.global_sku, snapshot.canonicalSku),
+                isNull(ecommerce_listings.archived_at),
+              ),
+            )
+            .limit(1);
+    const listing = listingRows[0];
+
+    const addonRows =
+      snapshot.assetKind === "addon"
+        ? await db
+            .select()
+            .from(ecommerce_storefront_addons)
+            .where(eq(ecommerce_storefront_addons.addon_sku, snapshot.canonicalSku))
+            .limit(1)
+        : [];
+    const addon = addonRows[0];
+
+    const promo = buildVisualPromotionPatch(
+      snapshot,
+      listing
+        ? {
+            model_3d_glb_url: listing.model_3d_glb_url,
+            model_3d_usdz_url: listing.model_3d_usdz_url,
+            model_3d_poster_url: listing.model_3d_poster_url,
+            gallery_image_urls: listing.gallery_image_urls as string[] | null,
+          }
+        : addon
+          ? {
+              model_3d_glb_url: addon.model_3d_glb_url,
+              model_3d_usdz_url: addon.model_3d_usdz_url,
+            }
+          : null,
+    );
     const priceGuard = assertPromotionPreservesHubPricing(
       (promo.listingPatch ?? promo.addonPatch ?? {}) as Record<string, unknown>,
     );
@@ -477,78 +530,52 @@ export async function approveCadVisualsAction(input: {
     let beforeListing: Record<string, unknown> | null = null;
     let beforeAddon: Record<string, unknown> | null = null;
 
-    if (promo.listingPatch) {
-      const [listing] = await db
-        .select({
-          id: ecommerce_listings.id,
-          global_sku: ecommerce_listings.global_sku,
-          steel_msrp: ecommerce_listings.steel_msrp,
-          aluminum_msrp: ecommerce_listings.aluminum_msrp,
-          sale_price: ecommerce_listings.sale_price,
-          model_3d_glb_url: ecommerce_listings.model_3d_glb_url,
-          model_3d_usdz_url: ecommerce_listings.model_3d_usdz_url,
-          model_3d_poster_url: ecommerce_listings.model_3d_poster_url,
-          gallery_image_urls: ecommerce_listings.gallery_image_urls,
-          cad_asset_lineage_id: ecommerce_listings.cad_asset_lineage_id,
+    if (promo.listingPatch && listing) {
+      beforeListing = {
+        id: listing.id,
+        global_sku: listing.global_sku,
+        model_3d_glb_url: listing.model_3d_glb_url,
+        model_3d_usdz_url: listing.model_3d_usdz_url,
+        model_3d_poster_url: listing.model_3d_poster_url,
+        gallery_image_urls: listing.gallery_image_urls,
+        cad_asset_lineage_id: listing.cad_asset_lineage_id,
+        // Snapshot prices for audit proof — never written back by undo of visuals.
+        steel_msrp_ssot: listing.steel_msrp,
+        aluminum_msrp_ssot: listing.aluminum_msrp,
+        sale_price_ssot: listing.sale_price,
+      };
+      await db
+        .update(ecommerce_listings)
+        .set({
+          model_3d_glb_url: promo.listingPatch.model_3d_glb_url,
+          model_3d_usdz_url: promo.listingPatch.model_3d_usdz_url,
+          model_3d_poster_url: promo.listingPatch.model_3d_poster_url,
+          gallery_image_urls: promo.listingPatch.gallery_image_urls,
+          cad_asset_lineage_id: promo.listingPatch.cad_asset_lineage_id,
+          model_3d_uploaded_by: session.email,
+          model_3d_updated_at: new Date(),
+          updated_at: new Date(),
         })
-        .from(ecommerce_listings)
-        .where(eq(ecommerce_listings.global_sku, snapshot.canonicalSku))
-        .limit(1);
-
-      if (listing) {
-        beforeListing = {
-          id: listing.id,
-          global_sku: listing.global_sku,
-          model_3d_glb_url: listing.model_3d_glb_url,
-          model_3d_usdz_url: listing.model_3d_usdz_url,
-          model_3d_poster_url: listing.model_3d_poster_url,
-          gallery_image_urls: listing.gallery_image_urls,
-          cad_asset_lineage_id: listing.cad_asset_lineage_id,
-          // Snapshot prices for audit proof — never written back by undo of visuals.
-          steel_msrp_ssot: listing.steel_msrp,
-          aluminum_msrp_ssot: listing.aluminum_msrp,
-          sale_price_ssot: listing.sale_price,
-        };
-        await db
-          .update(ecommerce_listings)
-          .set({
-            model_3d_glb_url: promo.listingPatch.model_3d_glb_url,
-            model_3d_usdz_url: promo.listingPatch.model_3d_usdz_url,
-            model_3d_poster_url: promo.listingPatch.model_3d_poster_url,
-            gallery_image_urls: promo.listingPatch.gallery_image_urls,
-            cad_asset_lineage_id: promo.listingPatch.cad_asset_lineage_id,
-            model_3d_uploaded_by: session.email,
-            model_3d_updated_at: new Date(),
-            updated_at: new Date(),
-          })
-          .where(eq(ecommerce_listings.id, listing.id));
-      }
+        .where(eq(ecommerce_listings.id, listing.id));
     }
 
-    if (promo.addonPatch) {
-      const [addon] = await db
-        .select()
-        .from(ecommerce_storefront_addons)
-        .where(eq(ecommerce_storefront_addons.addon_sku, snapshot.canonicalSku))
-        .limit(1);
-      if (addon) {
-        beforeAddon = {
-          addon_sku: addon.addon_sku,
-          model_3d_glb_url: addon.model_3d_glb_url,
-          model_3d_usdz_url: addon.model_3d_usdz_url,
-          cad_asset_lineage_id: addon.cad_asset_lineage_id,
-          price_delta_ssot: addon.price_delta,
-        };
-        await db
-          .update(ecommerce_storefront_addons)
-          .set({
-            model_3d_glb_url: promo.addonPatch.model_3d_glb_url,
-            model_3d_usdz_url: promo.addonPatch.model_3d_usdz_url,
-            cad_asset_lineage_id: promo.addonPatch.cad_asset_lineage_id,
-            updated_at: new Date(),
-          })
-          .where(eq(ecommerce_storefront_addons.addon_sku, addon.addon_sku));
-      }
+    if (promo.addonPatch && addon) {
+      beforeAddon = {
+        addon_sku: addon.addon_sku,
+        model_3d_glb_url: addon.model_3d_glb_url,
+        model_3d_usdz_url: addon.model_3d_usdz_url,
+        cad_asset_lineage_id: addon.cad_asset_lineage_id,
+        price_delta_ssot: addon.price_delta,
+      };
+      await db
+        .update(ecommerce_storefront_addons)
+        .set({
+          model_3d_glb_url: promo.addonPatch.model_3d_glb_url,
+          model_3d_usdz_url: promo.addonPatch.model_3d_usdz_url,
+          cad_asset_lineage_id: promo.addonPatch.cad_asset_lineage_id,
+          updated_at: new Date(),
+        })
+        .where(eq(ecommerce_storefront_addons.addon_sku, addon.addon_sku));
     }
 
     const actorLabel = `${session.name ?? session.email}`;

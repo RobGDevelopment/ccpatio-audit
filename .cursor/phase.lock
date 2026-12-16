@@ -1,19 +1,18 @@
 {
-  "phase_id": "phase0-p03b-katana-publisher-rbac",
-  "intent": "approveDraftRecipe, publishApprovedRecipeToKatana, syncFinishedGoodToKatanaAction and syncBOMToKatanaAction require a DB role SuperAdmin / IT_Admin / Ops_Manager; embed principal and partners refused. /embed/factory-bom draft actions untouched.",
+  "phase_id": "phase0-p04a-manifest-approved-and-visual-preserve",
+  "intent": "Public 3D manifest serves the v2 candidate only when approved_staged/approved, never pairs a candidate GLB with the legacy USDZ, and 503s with CORS on DB error. Approve Visuals reads the live (non-archived) listing first and a partial revision never blanks glb/usdz/poster/gallery.",
   "mode": "edit",
-  "base_ref": "7a55afe",
+  "base_ref": "4f02498",
   "override_blast_cap": false,
   "allow_dirty_base": false,
-  "expected_blast_radius": 7,
-  "target_test": "npx vitest run tests/publish-idempotency.test.ts tests/path-a-dictionary-sync-action.test.ts tests/path-a-finalize.test.ts tests/path-a-static-guards.test.ts tests/dictionary-system.test.ts",
+  "expected_blast_radius": 6,
+  "target_test": "npx vitest run tests/p04a-manifest-and-visual-preserve.test.ts tests/sketchup-filename-sku-minter-and-staged-intake.test.ts tests/cad-three-hash-lineage-and-stale-bom.test.ts tests/pr48-lossy-poster-and-hub-shipping-v1812.test.ts",
   "allowed_files": [
     ".cursor/phase.lock",
     ".cursor/session-stamp.json",
-    "src/lib/launchpad-rbac.ts",
-    "src/app/admin/factory-bom/actions.ts",
-    "src/app/admin/dictionary/actions.ts",
-    "tests/publish-idempotency.test.ts",
-    "tests/path-a-dictionary-sync-action.test.ts"
+    "src/app/api/public/3d-manifest/[wooProductId]/route.ts",
+    "src/server/ecommerce/cad-staged-intake-pure.ts",
+    "src/app/embed/admin/master-catalog/ecommerce/cad-intake-actions.ts",
+    "tests/p04a-manifest-and-visual-preserve.test.ts"
   ]
 }
