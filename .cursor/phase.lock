@@ -1,16 +1,20 @@
 {
-  "phase_id": "phase0-p02-pre-studio-embed-token",
-  "intent": "Approval Studio queue/stage fetches forward the useEmbedSession() embedToken as x-ccpatio-embed-token so P0.2 named-identity auth works inside GHL iframes with third-party cookies blocked.",
+  "phase_id": "phase0-p02-studio-api-auth",
+  "intent": "Staff-only auth on /api/studio/approval/{stage,queue} and /api/liz/vision-3d (401 unauthenticated, 403 partners/non-staff, 403 named_identity_required for synthetic embed writes). Stage derives actor from the session and gate inputs from the Hub row only. Queue returns a real 500 on DB failure, no canary rows. Vision restricts image URLs to Hub storage / ccpatio.com.",
   "mode": "edit",
-  "base_ref": "4fefab4",
+  "base_ref": "2438d0e",
   "override_blast_cap": false,
   "allow_dirty_base": false,
-  "expected_blast_radius": 4,
-  "target_test": "npx vitest run tests/studio-client-embed-token.test.ts tests/pr47-approval-studio-and-liz-pillows.test.ts",
+  "expected_blast_radius": 8,
+  "target_test": "npx vitest run tests/studio-api-auth.test.ts tests/pr47-approval-studio-and-liz-pillows.test.ts tests/studio-client-embed-token.test.ts",
   "allowed_files": [
     ".cursor/phase.lock",
     ".cursor/session-stamp.json",
-    "src/app/embed/admin/master-catalog/ecommerce/EcommerceCertificationPortal.tsx",
-    "tests/studio-client-embed-token.test.ts"
+    "src/server/studio/studio-staff-auth.ts",
+    "src/app/api/studio/approval/stage/route.ts",
+    "src/app/api/studio/approval/queue/route.ts",
+    "src/app/api/liz/vision-3d/route.ts",
+    "src/server/cad/approvalStudio.ts",
+    "tests/studio-api-auth.test.ts"
   ]
 }

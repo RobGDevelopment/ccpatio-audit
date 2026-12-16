@@ -3,6 +3,7 @@
  * Hard Stand-In block + staged approval (0 Woo writes until PR #48).
  */
 import { FINISHER_V21_CONTRACT } from "@/server/cad/v2CandidatePaths";
+import { STAND_IN_3D_ENTRIES } from "@/server/sentinel/standIns";
 
 export const STAND_IN_FAMILY_KEYS = [
   "bravada_double_chaise",
@@ -173,5 +174,100 @@ export function countApprovalQueue(candidates: ApprovalCandidateView[]): {
     remainingTrueGeometry,
     standInBlocked,
     approved,
+  };
+}
+
+/** Candidate statuses that may be (re-)staged. Anything else is 409 candidate_not_ready. */
+export const STAGE_APPROVABLE_STATUSES = ["candidate_ready", "approved_staged"] as const;
+
+export function isStageApprovableStatus(status: string | null | undefined): boolean {
+  return (STAGE_APPROVABLE_STATUSES as readonly string[]).includes(String(status ?? ""));
+}
+
+const STAND_IN_FAMILY_SKUS: ReadonlySet<string> = new Set(
+  STAND_IN_3D_ENTRIES.map((e) => e.familySku.trim().toUpperCase()),
+);
+
+/** Stand-in families are blocked by SKU from the server roster, never by a body flag. */
+export function isStandInFamilySku(sku: string): boolean {
+  return STAND_IN_FAMILY_SKUS.has(sku.trim().toUpperCase());
+}
+
+type Lwh = [number, number, number];
+
+function readLwh(value: unknown): Lwh | null {
+  if (!Array.isArray(value) || value.length !== 3) return null;
+  const nums = value.map((v) => (typeof v === "number" ? v : Number.NaN));
+  if (!nums.every((n) => Number.isFinite(n))) return null;
+  return [nums[0]!, nums[1]!, nums[2]!];
+}
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+}
+
+/**
+ * Gate A dimensions from a stored `v2_gate_a_report_json`. Two writers exist:
+ *  - TS `evaluateGateA` (hub3dFinisher.ts:785 → pr47/pr48 batch scripts):
+ *    `checks.targetLwh` / `checks.measuredLwh`
+ *  - Python `qa-assert-glb.py` (`runGateACli` fallback, pr45/pr47 canaries):
+ *    `checks.target_lwh` / `checks.measured_lwh`
+ * Failure reports written by the batch scripts (`no_cad_source`, download/compile
+ * errors) carry no `checks` at all and resolve to nulls.
+ */
+export function readGateADims(report: unknown): { targetLwh: Lwh | null; measuredLwh: Lwh | null } {
+  const checks = asRecord(asRecord(report)?.checks);
+  return {
+    targetLwh: readLwh(checks?.targetLwh) ?? readLwh(checks?.target_lwh),
+    measuredLwh: readLwh(checks?.measuredLwh) ?? readLwh(checks?.measured_lwh),
+  };
+}
+
+/**
+ * Gate C badge from a stored `v2_gate_c_report_json` (Vision3DQAGateReport shape).
+ * No writer persists Gate C today (column default `{}`), so live rows stay
+ * "ready_no_key" exactly as before; a stored verdict maps to pass / warn / block.
+ */
+export function gateCStatusFromReport(report: unknown): ApprovalCandidateView["gateCStatus"] {
+  const obj = asRecord(report);
+  if (!obj || Object.keys(obj).length === 0) return "ready_no_key";
+  if (obj.deferred === true || obj.ready === false) return "ready_no_key";
+  if (obj.ok === false) return "not_run";
+  const verdict = asRecord(obj.result)?.verdict;
+  if (verdict === "PASS_READY_FOR_REVIEW") return "pass";
+  if (verdict === "WARN_NEEDS_HUMAN_CHECK") return "warn";
+  if (verdict === "BLOCK_DEFECT_DETECTED") return "block";
+  return "not_run";
+}
+
+export type StageApprovalInput = Parameters<typeof stageApproveCandidate>[0];
+
+/**
+ * Phase 0 P0.2 — inputs for stageApproveCandidate derived ONLY from the Hub row.
+ * Request bodies never supply gateAOk / isStandIn / catalogLwh / measuredLwh / productUrl.
+ * Gate A passes only when the stored report says ok === true AND carries both target
+ * and measured dims in either writer's key style (an empty or partial report fails
+ * closed). The batch scripts set v2_candidate_status = candidate_ready only when the
+ * combined gate (Gate A + poster + fixed-accent + Gate B) passed; the stage route
+ * checks that status separately (isStageApprovableStatus).
+ */
+export function deriveServerStageInputs(row: {
+  sku: string;
+  candidateGlbUrl: string | null;
+  gateAReport: unknown;
+  productUrl: string | null;
+}): StageApprovalInput {
+  const report = asRecord(row.gateAReport);
+  const { targetLwh: target, measuredLwh: measured } = readGateADims(row.gateAReport);
+  return {
+    hasCandidate: Boolean(row.candidateGlbUrl && row.candidateGlbUrl.trim()),
+    isStandIn: isStandInFamilySku(row.sku),
+    catalogLwh: target ?? [0, 0, 0],
+    measuredLwh: target ? measured : null,
+    gateAOk: report?.ok === true && target !== null && measured !== null,
+    productUrl:
+      row.productUrl?.trim() || `https://www.ccpatio.com/?sku=${encodeURIComponent(row.sku)}`,
   };
 }

@@ -1,6 +1,9 @@
 /**
  * PR #47 — Approval Studio candidate queue (read-only Hub Postgres).
  * ZERO Woo writes.
+ *
+ * Phase 0 P0.2: staff-only read (the GHL embed principal is allowed; partners 403).
+ * A DB failure is a real 500: no fabricated canary rows, never ok:true on error.
  */
 import { NextResponse } from "next/server";
 import { and, isNotNull, isNull, or, eq } from "drizzle-orm";
@@ -8,9 +11,16 @@ import { getDb } from "@/server/db/client";
 import { ecommerce_listings } from "@/server/db/schema";
 import {
   buildCc3dPreviewUrl,
+  dimensionDeltaIn,
+  gateCStatusFromReport,
+  readGateADims,
   type ApprovalCandidateView,
 } from "@/server/cad/approvalStudio";
 import { STAND_IN_3D_ENTRIES } from "@/server/sentinel/standIns";
+import {
+  authorizeStudioStaffRequest,
+  studioAuthFailureResponse,
+} from "@/server/studio/studio-staff-auth";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 30;
@@ -53,65 +63,10 @@ function standInQueueSeeds(): ApprovalCandidateView[] {
   });
 }
 
-const CANARY_SEEDS: ApprovalCandidateView[] = [
-  {
-    sku: "FIN-TJM-TAB",
-    wooProductId: 28335,
-    familyName: "Tenjam Ripple Table",
-    status: "candidate_ready",
-    isStandIn: false,
-    catalogLwh: [18, 18, 16],
-    measuredLwh: [18, 18, 16],
-    deltaIn: [0, 0, 0],
-    gateAOk: true,
-    gateBOk: null,
-    gateCStatus: "ready_no_key",
-    beforeObjUrl:
-      "https://nnvxmrwazvxuojgvzxrz.supabase.co/storage/v1/object/public/cad-models/finished/FIN-TJM-TAB/FIN-TJM-TAB.obj",
-    afterGlbUrl: null,
-    posterUrl: null,
-    contactSheetUrl: null,
-    previewQrUrl: "https://www.ccpatio.com/?p=28335&cc3d_preview=v2",
-  },
-  {
-    sku: "FIN-BRV-COF-TAB-28X42",
-    wooProductId: 30852,
-    familyName: "Bravada Coffee Table",
-    status: "candidate_ready",
-    isStandIn: false,
-    catalogLwh: [42, 28, 17],
-    measuredLwh: [42, 28, 17],
-    deltaIn: [0, 0, 0],
-    gateAOk: true,
-    gateBOk: null,
-    gateCStatus: "ready_no_key",
-    beforeObjUrl: null,
-    afterGlbUrl: null,
-    posterUrl: null,
-    contactSheetUrl: null,
-    previewQrUrl: "https://www.ccpatio.com/?p=30852&cc3d_preview=v2",
-  },
-  {
-    sku: "FIN-OCN-SOF-72X38",
-    wooProductId: 27796,
-    familyName: "Ocean Sofa",
-    status: "candidate_ready",
-    isStandIn: false,
-    catalogLwh: [72, 38, 33],
-    measuredLwh: [72, 38, 33],
-    deltaIn: [0, 0, 0],
-    gateAOk: true,
-    gateBOk: null,
-    gateCStatus: "ready_no_key",
-    beforeObjUrl: null,
-    afterGlbUrl: null,
-    posterUrl: null,
-    contactSheetUrl: null,
-    previewQrUrl: "https://www.ccpatio.com/?p=27796&cc3d_preview=v2",
-  },
-];
+export async function GET(req: Request) {
+  const auth = await authorizeStudioStaffRequest(req, { requireNamedIdentity: false });
+  if (!auth.ok) return studioAuthFailureResponse(auth);
 
-export async function GET() {
   try {
     const db = getDb();
     const rows = await db
@@ -143,7 +98,6 @@ export async function GET() {
       .limit(80);
 
     const bySku = new Map<string, ApprovalCandidateView>();
-    for (const seed of CANARY_SEEDS) bySku.set(seed.sku, { ...seed });
     for (const seed of standInQueueSeeds()) bySku.set(seed.sku, { ...seed });
 
     for (const r of rows) {
@@ -156,23 +110,24 @@ export async function GET() {
       if (prior?.isStandIn) continue;
       const productUrl =
         r.productUrl || prior?.previewQrUrl?.split("?")[0] || `https://www.ccpatio.com/`;
+      // Real dims from the stored Gate A report (camelCase TS or snake_case Python writer).
+      const dims = readGateADims(r.gateA);
+      const haveDims = dims.targetLwh !== null && dims.measuredLwh !== null;
       bySku.set(sku, {
         sku,
         wooProductId: prior?.wooProductId ?? null,
         familyName: String(r.productName ?? prior?.familyName ?? sku),
         status: String(r.status ?? prior?.status ?? "none"),
         isStandIn: prior?.isStandIn ?? false,
-        catalogLwh: prior?.catalogLwh ?? [0, 0, 0],
-        measuredLwh: prior?.measuredLwh ?? null,
-        deltaIn: prior?.deltaIn ?? null,
-        gateAOk:
-          typeof gateA.ok === "boolean"
-            ? gateA.ok
-            : r.status === "candidate_ready"
-              ? true
-              : (prior?.gateAOk ?? null),
+        catalogLwh: dims.targetLwh ?? prior?.catalogLwh ?? [0, 0, 0],
+        measuredLwh: haveDims ? dims.measuredLwh : (prior?.measuredLwh ?? null),
+        deltaIn: haveDims
+          ? dimensionDeltaIn(dims.targetLwh!, dims.measuredLwh!)
+          : (prior?.deltaIn ?? null),
+        // Unknown stays unknown: a candidate_ready status is NOT a Gate A pass.
+        gateAOk: typeof gateA.ok === "boolean" ? gateA.ok : (prior?.gateAOk ?? null),
         gateBOk: typeof gateB.ok === "boolean" ? gateB.ok : (prior?.gateBOk ?? null),
-        gateCStatus: "ready_no_key",
+        gateCStatus: gateCStatusFromReport(r.gateC),
         beforeObjUrl: prior?.beforeObjUrl ?? null,
         afterGlbUrl: r.glb ?? prior?.afterGlbUrl ?? null,
         posterUrl: r.poster ?? prior?.posterUrl ?? null,
@@ -187,11 +142,13 @@ export async function GET() {
       wooWrites: 0,
     });
   } catch (err) {
-    return NextResponse.json({
-      ok: true,
-      error: err instanceof Error ? err.message : String(err),
-      candidates: CANARY_SEEDS,
-      wooWrites: 0,
-    });
+    console.error(
+      "[approval-queue] Hub query failed",
+      err instanceof Error ? err.message : String(err),
+    );
+    return NextResponse.json(
+      { ok: false, error: "approval_queue_unavailable", wooWrites: 0 },
+      { status: 500 },
+    );
   }
 }

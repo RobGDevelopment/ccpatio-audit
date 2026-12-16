@@ -1,35 +1,64 @@
 /**
  * PR #47 — Stage approve / flag CAD fix.
  * Writes Hub Postgres only. ZERO WooCommerce / live .obj mutations.
+ *
+ * Phase 0 P0.2: staff-only with a NAMED identity (Staff OTP, Supabase, or a named
+ * GHL embed token). The actor comes from the session; Gate A / stand-in / dimension
+ * inputs come from the Hub row. Body fields other than sku / action / note are ignored.
  */
 import { NextResponse } from "next/server";
-import { eq } from "drizzle-orm";
+import { and, eq, isNull } from "drizzle-orm";
 import { getDb } from "@/server/db/client";
 import { ecommerce_listings } from "@/server/db/schema";
-import { stageApproveCandidate } from "@/server/cad/approvalStudio";
+import {
+  deriveServerStageInputs,
+  isStageApprovableStatus,
+  stageApproveCandidate,
+} from "@/server/cad/approvalStudio";
 import { writePortalAuditEntry } from "@/server/ecommerce/portal-audit-log";
+import {
+  authorizeStudioStaffRequest,
+  studioAuthFailureResponse,
+} from "@/server/studio/studio-staff-auth";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 30;
 
+const NOTE_MAX_CHARS = 500;
+
+type StageAction = "approve_staged" | "flag_cad_fix";
+
+function badRequest(error: string) {
+  return NextResponse.json({ ok: false, error, wooWrites: 0 }, { status: 400 });
+}
+
 export async function POST(req: Request) {
+  const auth = await authorizeStudioStaffRequest(req, { requireNamedIdentity: true });
+  if (!auth.ok) return studioAuthFailureResponse(auth);
+  const actor = auth.actor;
+
+  let raw: unknown;
   try {
-    const body = (await req.json()) as {
-      sku?: string;
-      action?: "approve_staged" | "flag_cad_fix";
-      note?: string;
-      actorEmail?: string;
-      isStandIn?: boolean;
-      catalogLwh?: [number, number, number];
-      measuredLwh?: [number, number, number] | null;
-      gateAOk?: boolean;
-      productUrl?: string;
-    };
-    const sku = String(body.sku ?? "").trim().toUpperCase();
-    if (!sku) {
-      return NextResponse.json({ ok: false, error: "sku_required" }, { status: 400 });
-    }
-    const action = body.action ?? "approve_staged";
+    raw = await req.json();
+  } catch {
+    return badRequest("invalid_json");
+  }
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return badRequest("invalid_json");
+  }
+  const body = raw as { sku?: unknown; action?: unknown; note?: unknown };
+  const sku = typeof body.sku === "string" ? body.sku.trim().toUpperCase() : "";
+  if (!sku) return badRequest("sku_required");
+  const action: StageAction | null =
+    body.action === undefined
+      ? "approve_staged"
+      : body.action === "approve_staged" || body.action === "flag_cad_fix"
+        ? body.action
+        : null;
+  if (!action) return badRequest("invalid_action");
+  const note = typeof body.note === "string" ? body.note.trim().slice(0, NOTE_MAX_CHARS) : "";
+
+  try {
     const db = getDb();
     const rows = await db
       .select({
@@ -40,7 +69,7 @@ export async function POST(req: Request) {
         productUrl: ecommerce_listings.product_url,
       })
       .from(ecommerce_listings)
-      .where(eq(ecommerce_listings.woo_sku, sku))
+      .where(and(eq(ecommerce_listings.woo_sku, sku), isNull(ecommerce_listings.archived_at)))
       .limit(1);
     const row = rows[0];
     if (!row) {
@@ -50,8 +79,6 @@ export async function POST(req: Request) {
       );
     }
 
-    const actorEmail = body.actorEmail ?? "hub-staff@ccpatio.com";
-
     if (action === "flag_cad_fix") {
       await db
         .update(ecommerce_listings)
@@ -59,18 +86,18 @@ export async function POST(req: Request) {
         .where(eq(ecommerce_listings.id, row.id));
       try {
         await writePortalAuditEntry({
-          actor: { email: actorEmail, label: actorEmail },
+          actor: { email: actor.email, label: actor.label },
           actionType: "v2_candidate_flag_cad_fix",
           entityType: "ecommerce_listing",
           entityId: row.id,
           entitySku: sku,
-          summary: `Flagged CAD fix for ${sku}: ${body.note ?? ""}`.trim(),
+          summary: `Flagged CAD fix for ${sku}: ${note}`.trim(),
           beforeState: { status: row.status },
-          afterState: { status: "flagged_cad_fix", note: body.note ?? "" },
+          afterState: { status: "flagged_cad_fix", note, actorSource: actor.source },
           undoable: true,
         });
-      } catch {
-        /* audit soft */
+      } catch (err) {
+        console.warn("[approval-stage] audit write failed (flag)", sku, err instanceof Error ? err.message : String(err));
       }
       return NextResponse.json({
         ok: true,
@@ -80,18 +107,27 @@ export async function POST(req: Request) {
       });
     }
 
-    const staged = stageApproveCandidate({
-      hasCandidate: Boolean(row.glb),
-      isStandIn: Boolean(body.isStandIn),
-      catalogLwh: body.catalogLwh ?? [0, 0, 0],
-      measuredLwh: body.measuredLwh ?? null,
-      gateAOk:
-        body.gateAOk ?? (row.gateA as { ok?: boolean } | null)?.ok !== false,
-      productUrl:
-        body.productUrl ||
-        row.productUrl ||
-        `https://www.ccpatio.com/?sku=${encodeURIComponent(sku)}`,
-    });
+    if (!isStageApprovableStatus(row.status)) {
+      return NextResponse.json(
+        {
+          ok: false,
+          blocked: true,
+          reason: "candidate_not_ready",
+          candidateStatus: row.status,
+          wooWrites: 0,
+        },
+        { status: 409 },
+      );
+    }
+
+    const staged = stageApproveCandidate(
+      deriveServerStageInputs({
+        sku,
+        candidateGlbUrl: row.glb,
+        gateAReport: row.gateA,
+        productUrl: row.productUrl,
+      }),
+    );
     if (!staged.ok) {
       return NextResponse.json({ ...staged, wooWrites: 0 }, { status: 409 });
     }
@@ -103,7 +139,7 @@ export async function POST(req: Request) {
 
     try {
       await writePortalAuditEntry({
-        actor: { email: actorEmail, label: actorEmail },
+        actor: { email: actor.email, label: actor.label },
         actionType: "v2_candidate_approved_staged",
         entityType: "ecommerce_listing",
         entityId: row.id,
@@ -114,11 +150,12 @@ export async function POST(req: Request) {
           status: "approved_staged",
           previewQrUrl: staged.previewQrUrl,
           wooWrites: 0,
+          actorSource: actor.source,
         },
         undoable: true,
       });
-    } catch {
-      /* audit soft */
+    } catch (err) {
+      console.warn("[approval-stage] audit write failed (approve)", sku, err instanceof Error ? err.message : String(err));
     }
 
     return NextResponse.json({
