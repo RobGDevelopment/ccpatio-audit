@@ -1,20 +1,17 @@
 {
-  "phase_id": "phase0-p02-studio-api-auth",
-  "intent": "Staff-only auth on /api/studio/approval/{stage,queue} and /api/liz/vision-3d (401 unauthenticated, 403 partners/non-staff, 403 named_identity_required for synthetic embed writes). Stage derives actor from the session and gate inputs from the Hub row only. Queue returns a real 500 on DB failure, no canary rows. Vision restricts image URLs to Hub storage / ccpatio.com.",
+  "phase_id": "phase0-p03a-catalog-mode-default-log",
+  "intent": "getCatalogPublishMode returns live only for CATALOG_PUBLISH_MODE=live; unset/blank/unknown = log; ORDER_PIPELINE_MODE is never read. .env.example documents it.",
   "mode": "edit",
-  "base_ref": "2438d0e",
+  "base_ref": "a1eaa61",
   "override_blast_cap": false,
   "allow_dirty_base": false,
-  "expected_blast_radius": 8,
-  "target_test": "npx vitest run tests/studio-api-auth.test.ts tests/pr47-approval-studio-and-liz-pillows.test.ts tests/studio-client-embed-token.test.ts",
+  "expected_blast_radius": 5,
+  "target_test": "npx vitest run tests/catalog-publish-idempotency.test.ts tests/publish-idempotency.test.ts tests/path-a-release-saga.test.ts tests/path-a-static-guards.test.ts tests/env.test.ts",
   "allowed_files": [
     ".cursor/phase.lock",
     ".cursor/session-stamp.json",
-    "src/server/studio/studio-staff-auth.ts",
-    "src/app/api/studio/approval/stage/route.ts",
-    "src/app/api/studio/approval/queue/route.ts",
-    "src/app/api/liz/vision-3d/route.ts",
-    "src/server/cad/approvalStudio.ts",
-    "tests/studio-api-auth.test.ts"
+    "src/server/pipeline/catalog-mode.ts",
+    ".env.example",
+    "tests/catalog-publish-idempotency.test.ts"
   ]
 }

@@ -1,6 +1,9 @@
-import { describe, expect, it } from "vitest";
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   canMutateKatanaCatalog,
+  catalogPublishModeLabel,
   getCatalogPublishMode,
 } from "@/server/pipeline/catalog-mode";
 import {
@@ -8,47 +11,74 @@ import {
   hashChannelPayload,
 } from "@/server/mdm/channel-sync";
 
-describe("catalog publish mode (Tier 1.2)", () => {
-  it("defaults to log when no catalog or order live flag", () => {
-    const prevCatalog = process.env.CATALOG_PUBLISH_MODE;
-    const prevOrder = process.env.ORDER_PIPELINE_MODE;
-    const prevMirror = process.env.KATANA_E2E_MIRROR;
-    delete process.env.CATALOG_PUBLISH_MODE;
-    process.env.ORDER_PIPELINE_MODE = "log";
-    delete process.env.KATANA_E2E_MIRROR;
+const KEYS = ["CATALOG_PUBLISH_MODE", "ORDER_PIPELINE_MODE", "KATANA_E2E_MIRROR"] as const;
+type EnvKey = (typeof KEYS)[number];
+let saved: Record<EnvKey, string | undefined>;
+
+/** Sets exactly these keys; any key left out is deleted (never the string "undefined"). */
+function setEnv(values: Partial<Record<EnvKey, string>>) {
+  for (const key of KEYS) {
+    const value = values[key];
+    if (value === undefined) delete process.env[key];
+    else process.env[key] = value;
+  }
+}
+
+beforeEach(() => {
+  saved = {
+    CATALOG_PUBLISH_MODE: process.env.CATALOG_PUBLISH_MODE,
+    ORDER_PIPELINE_MODE: process.env.ORDER_PIPELINE_MODE,
+    KATANA_E2E_MIRROR: process.env.KATANA_E2E_MIRROR,
+  };
+});
+
+afterEach(() => {
+  setEnv(
+    Object.fromEntries(
+      KEYS.filter((k) => saved[k] !== undefined).map((k) => [k, saved[k] as string]),
+    ) as Partial<Record<EnvKey, string>>,
+  );
+});
+
+describe("catalog publish mode (Tier 1.2 + Phase 0 P0.3)", () => {
+  it("defaults to log when nothing is set", () => {
+    setEnv({});
     expect(getCatalogPublishMode()).toBe("log");
     expect(canMutateKatanaCatalog()).toBe(false);
-    process.env.CATALOG_PUBLISH_MODE = prevCatalog;
-    process.env.ORDER_PIPELINE_MODE = prevOrder;
-    process.env.KATANA_E2E_MIRROR = prevMirror;
   });
 
-  it("honors CATALOG_PUBLISH_MODE=live over order log", () => {
-    const prevCatalog = process.env.CATALOG_PUBLISH_MODE;
-    const prevOrder = process.env.ORDER_PIPELINE_MODE;
-    const prevMirror = process.env.KATANA_E2E_MIRROR;
-    process.env.CATALOG_PUBLISH_MODE = "live";
-    process.env.ORDER_PIPELINE_MODE = "log";
-    delete process.env.KATANA_E2E_MIRROR;
-    expect(getCatalogPublishMode()).toBe("live");
-    expect(canMutateKatanaCatalog()).toBe(true);
-    process.env.CATALOG_PUBLISH_MODE = prevCatalog;
-    process.env.ORDER_PIPELINE_MODE = prevOrder;
-    process.env.KATANA_E2E_MIRROR = prevMirror;
+  it("P0.3: unset CATALOG_PUBLISH_MODE never inherits ORDER_PIPELINE_MODE=live", () => {
+    setEnv({ ORDER_PIPELINE_MODE: "live" });
+    expect(getCatalogPublishMode()).toBe("log");
+    expect(canMutateKatanaCatalog()).toBe(false);
   });
 
-  it("falls back to ORDER_PIPELINE_MODE=live when catalog unset", () => {
-    const prevCatalog = process.env.CATALOG_PUBLISH_MODE;
-    const prevOrder = process.env.ORDER_PIPELINE_MODE;
-    const prevMirror = process.env.KATANA_E2E_MIRROR;
-    delete process.env.CATALOG_PUBLISH_MODE;
-    process.env.ORDER_PIPELINE_MODE = "live";
-    delete process.env.KATANA_E2E_MIRROR;
+  it.each(["", "   ", "approve", "LIVE-ish", "true", "1"])(
+    "P0.3: CATALOG_PUBLISH_MODE=%j with ORDER_PIPELINE_MODE=live is log",
+    (raw) => {
+      setEnv({ CATALOG_PUBLISH_MODE: raw, ORDER_PIPELINE_MODE: "live" });
+      expect(getCatalogPublishMode()).toBe("log");
+      expect(canMutateKatanaCatalog()).toBe(false);
+    },
+  );
+
+  it("honors CATALOG_PUBLISH_MODE=live over order log (case/space tolerant)", () => {
+    setEnv({ CATALOG_PUBLISH_MODE: " LIVE ", ORDER_PIPELINE_MODE: "log" });
     expect(getCatalogPublishMode()).toBe("live");
     expect(canMutateKatanaCatalog()).toBe(true);
-    process.env.CATALOG_PUBLISH_MODE = prevCatalog;
-    process.env.ORDER_PIPELINE_MODE = prevOrder;
-    process.env.KATANA_E2E_MIRROR = prevMirror;
+  });
+
+  it("KATANA_E2E_MIRROR=true still allows mutations while the mode reads log", () => {
+    setEnv({ KATANA_E2E_MIRROR: "true" });
+    expect(getCatalogPublishMode()).toBe("log");
+    expect(canMutateKatanaCatalog()).toBe(true);
+    expect(catalogPublishModeLabel()).toBe("e2e-mirror (catalog mutations allowed)");
+  });
+
+  it("catalog-mode code never reads ORDER_PIPELINE_MODE", () => {
+    const src = readFileSync(path.join(process.cwd(), "src/server/pipeline/catalog-mode.ts"), "utf8");
+    const code = src.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/.*$/gm, "");
+    expect(code).not.toMatch(/ORDER_PIPELINE_MODE/);
   });
 });
 

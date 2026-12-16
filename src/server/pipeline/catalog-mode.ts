@@ -4,22 +4,17 @@
  * Distinct from ORDER_PIPELINE_MODE which only gates sales-order / MTO POSTs.
  *
  * CATALOG_PUBLISH_MODE:
- *   log  — dry-run (default)
+ *   log  — dry-run (default; also when unset, blank, or unrecognised)
  *   live — allow Katana recipe / product_operation_rows / catalog mutations
  *
- * Backward compat: if CATALOG_PUBLISH_MODE is unset, ORDER_PIPELINE_MODE=live
- * still enables catalog mutations so existing deploys keep working.
+ * Phase 0 P0.3: the sales-order flag is never consulted here. A deploy that wants
+ * live catalog publishing must set CATALOG_PUBLISH_MODE=live explicitly.
  * KATANA_E2E_MIRROR=true always allows mutations (Playwright / qa mirror).
  */
 export type CatalogPublishMode = "log" | "live";
 
 export function getCatalogPublishMode(): CatalogPublishMode {
-  const raw = process.env.CATALOG_PUBLISH_MODE?.trim().toLowerCase();
-  if (raw === "live" || raw === "log") return raw;
-
-  // Legacy fallback — do not treat "approve" as live catalog.
-  const orderMode = process.env.ORDER_PIPELINE_MODE?.trim().toLowerCase();
-  return orderMode === "live" ? "live" : "log";
+  return process.env.CATALOG_PUBLISH_MODE?.trim().toLowerCase() === "live" ? "live" : "log";
 }
 
 export function isKatanaE2eMirror(): boolean {
