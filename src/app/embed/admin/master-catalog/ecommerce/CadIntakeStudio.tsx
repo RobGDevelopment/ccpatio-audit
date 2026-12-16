@@ -261,6 +261,9 @@ export default function CadIntakeStudio({
           file,
           onProgress: setProgress,
           signal,
+          // Phase 0 P0.4: stageCadAssetRevisionAction below owns the revision row;
+          // commit must not also write live or insert a duplicate (sku, sha256) row.
+          stageOnly: true,
         });
         if (signal.aborted) {
           cancelled();

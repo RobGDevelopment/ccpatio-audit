@@ -28,7 +28,7 @@ import LineItemQcNotepad from "./LineItemQcNotepad";
 export type StudioUploadSlot = "thumb" | "texture_2k" | "glb" | "usdz" | "poster" | "dae" | "source";
 
 export type StudioUploadResult =
-  | { ok: true; publicUrl: string; byteSize: number | null }
+  | { ok: true; publicUrl: string; byteSize: number | null; staged?: boolean }
   | { ok: false; error: string };
 
 function readCookie(name: string): string | null {
@@ -125,6 +125,8 @@ export async function uploadEmbedAsset(opts: {
   onProgress?: (pct: number) => void;
   /** Mid-upload Cancel / Discard — aborts XHR + fetch; callers treat AbortError as silent. */
   signal?: AbortSignal;
+  /** Phase 0 P0.4: commit verifies bytes only; the caller stages the CAD revision. */
+  stageOnly?: boolean;
 }): Promise<StudioUploadResult> {
   const token = resolveEmbedUploadToken(opts.embedToken);
   const headers: Record<string, string> = { "content-type": "application/json" };
@@ -171,6 +173,7 @@ export async function uploadEmbedAsset(opts: {
         bucket: presign.bucket,
         path: presign.path,
         byteSize: opts.file.size,
+        ...(opts.stageOnly ? { stageOnly: true } : {}),
       }),
     });
     const commit = await readJson(commitRes);
@@ -181,6 +184,7 @@ export async function uploadEmbedAsset(opts: {
       ok: true,
       publicUrl: String(commit.publicUrl ?? presign.publicUrl ?? ""),
       byteSize: typeof commit.byteSize === "number" ? commit.byteSize : null,
+      staged: commit.staged === true,
     };
   } catch (error: unknown) {
     if (isAbortError(error)) throw error;

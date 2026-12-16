@@ -1,12 +1,13 @@
 import { NextResponse } from "next/server";
 import { createHash } from "node:crypto";
-import { eq } from "drizzle-orm";
+import { and, desc, eq } from "drizzle-orm";
 import {
   extractPreservedSectionalMetaEntries,
   stripSectionalMetaFromMaterialSlots,
 } from "@/server/ecommerce/sectional-bundle-pure";
 import { authenticateAssetStudioRequest } from "@/server/assets/asset-studio-auth";
 import { validateCommitTarget, maxBytesForSlot } from "@/server/assets/presign-policy";
+import { authorizeStudioStaffRequest } from "@/server/studio/studio-staff-auth";
 import {
   ensureFinishAssetRow,
   resolveFinishSubject,
@@ -16,6 +17,7 @@ import {
 import { getDb } from "@/server/db/client";
 import { revalidateShowroomMedia } from "@/server/showroom/revalidate-showroom-media";
 import {
+  cad_asset_revisions,
   ecommerce_finish_assets,
   ecommerce_listings,
   finished_goods_catalog,
@@ -40,6 +42,191 @@ const FINISH_SLOT_COLUMN = {
   normal_map: "normal_map_url",
   roughness_map: "roughness_map_url",
 } as const;
+
+/** Phase 0 P0.4: geometry slots are CC Patio staff-only; partners keep swatch + poster. */
+const STAFF_ONLY_3D_SLOTS = new Set(["glb", "usdz", "dae", "source"]);
+
+function isUniqueViolation(error: unknown): boolean {
+  let cur: unknown = error;
+  for (let depth = 0; depth < 4 && cur && typeof cur === "object"; depth += 1) {
+    if ((cur as { code?: unknown }).code === "23505") return true;
+    cur = (cur as { cause?: unknown }).cause;
+  }
+  return false;
+}
+
+type StageGeometryInput = {
+  slot: "glb" | "usdz";
+  listingId: string;
+  globalSku: string;
+  path: string;
+  publicUrl: string;
+  byteSize: number | null;
+  sha256Hex: string | null;
+  glbBytes: Uint8Array | null;
+  liveGlbUrl: string | null;
+  liveUsdzUrl: string | null;
+  actorEmail: string | null;
+  actorLabel: string;
+  meshPreview: Record<string, unknown> | null;
+};
+
+/**
+ * Phase 0 P0.4 — replacing a live .glb/.usdz stages a pending cad_asset_revisions
+ * row (GLB + auto-USDZ) instead of overwriting the live listing. Approve Visuals
+ * (cad-intake-actions) promotes it. Live listing columns are never written here.
+ */
+async function stageGeometryRevision(input: StageGeometryInput): Promise<NextResponse> {
+  if (!input.sha256Hex) {
+    return bad(502, "Could not hash the uploaded object; nothing was staged and live 3D is unchanged.");
+  }
+  const db = getDb();
+  const [duplicate] = await db
+    .select({ id: cad_asset_revisions.id, revision: cad_asset_revisions.revision })
+    .from(cad_asset_revisions)
+    .where(
+      and(
+        eq(cad_asset_revisions.canonical_sku, input.globalSku),
+        eq(cad_asset_revisions.file_sha256, input.sha256Hex),
+      ),
+    )
+    .limit(1);
+  if (duplicate) {
+    return NextResponse.json(
+      {
+        ok: false,
+        error: "duplicate_revision",
+        revisionId: duplicate.id,
+        revision: duplicate.revision,
+      },
+      { status: 409 },
+    );
+  }
+  const [latest] = await db
+    .select({ revision: cad_asset_revisions.revision })
+    .from(cad_asset_revisions)
+    .where(eq(cad_asset_revisions.canonical_sku, input.globalSku))
+    .orderBy(desc(cad_asset_revisions.revision))
+    .limit(1);
+  const nextRevision = (latest?.revision ?? 0) + 1;
+
+  let usdzUrl: string | null = input.slot === "usdz" ? input.publicUrl : null;
+  let autoUsdz: { ok: boolean; usdzUrl?: string; usdzSha256?: string; error?: string } | null = null;
+  if (input.slot === "glb" && input.glbBytes) {
+    try {
+      const { convertGlbToUsdz } = await import("@/server/ecommerce/glb-usdz-convert");
+      const { harvestedModelStoragePath, sha256HexOfBytes } = await import(
+        "@/server/ecommerce/woo-3d-asset-pipeline"
+      );
+      const { CAD_MODELS_BUCKET, getSupabaseAdmin } = await import("@/lib/supabase-storage");
+      const converted = await convertGlbToUsdz(input.glbBytes);
+      if (converted.ok) {
+        const usdzSha = sha256HexOfBytes(converted.usdz);
+        const usdzPath = harvestedModelStoragePath(input.globalSku, "usdz", usdzSha);
+        const { error: upErr } = await getSupabaseAdmin()
+          .storage.from(CAD_MODELS_BUCKET)
+          .upload(usdzPath, converted.usdz, {
+            upsert: true,
+            contentType: "model/vnd.usdz+zip",
+            cacheControl: "31536000",
+          });
+        if (upErr) {
+          autoUsdz = { ok: false, error: upErr.message };
+        } else {
+          usdzUrl = getPublicObjectUrl(CAD_MODELS_BUCKET, usdzPath);
+          autoUsdz = { ok: true, usdzUrl, usdzSha256: usdzSha };
+        }
+      } else {
+        autoUsdz = { ok: false, error: converted.error };
+      }
+    } catch (err) {
+      autoUsdz = { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  }
+
+  let inserted: { id: string; revision: number } | undefined;
+  try {
+    [inserted] = await db
+      .insert(cad_asset_revisions)
+      .values({
+        canonical_sku: input.globalSku,
+        asset_kind: "product",
+        revision: nextRevision,
+        file_sha256: input.sha256Hex,
+        source_filename: input.path.split("/").pop() || input.path,
+        glb_url: input.slot === "glb" ? input.publicUrl : null,
+        usdz_url: usdzUrl,
+        render_urls: [],
+        visual_status: "pending",
+        bom_status: "pending",
+        uploaded_by_email: input.actorEmail,
+        uploaded_by_name: input.actorLabel,
+      })
+      .returning({ id: cad_asset_revisions.id, revision: cad_asset_revisions.revision });
+  } catch (error: unknown) {
+    if (isUniqueViolation(error)) {
+      return NextResponse.json({ ok: false, error: "revision_conflict" }, { status: 409 });
+    }
+    throw error;
+  }
+  if (!inserted) return bad(502, "Revision insert returned no row; live 3D is unchanged.");
+
+  const { writePortalAuditEntry, resolvePortalActorLabel } = await import(
+    "@/server/ecommerce/portal-audit-log"
+  );
+  const written = await writePortalAuditEntry({
+    actor: {
+      email: input.actorEmail,
+      label: resolvePortalActorLabel(input.actorEmail, input.actorLabel),
+    },
+    actionType: "cad_revision_staged",
+    entityType: "listing",
+    entityId: input.listingId,
+    entitySku: input.globalSku,
+    summary: `Staged ${input.slot === "glb" ? ".glb mesh" : ".usdz mesh"} revision ${inserted.revision} for ${input.globalSku} (live 3D unchanged; Approve Visuals promotes)`,
+    beforeState: {
+      listings: [
+        {
+          id: input.listingId,
+          global_sku: input.globalSku,
+          model_3d_glb_url: input.liveGlbUrl,
+          model_3d_usdz_url: input.liveUsdzUrl,
+        },
+      ],
+    },
+    afterState: {
+      cad_asset_revision: {
+        id: inserted.id,
+        revision: inserted.revision,
+        glb_url: input.slot === "glb" ? input.publicUrl : null,
+        usdz_url: usdzUrl,
+        visual_status: "pending",
+      },
+      live_listing_untouched: true,
+    },
+    undoable: false,
+  });
+
+  return NextResponse.json(
+    {
+      ok: true,
+      staged: true,
+      liveUntouched: true,
+      kind: "product_3d",
+      slot: input.slot,
+      publicUrl: input.publicUrl,
+      byteSize: input.byteSize,
+      sha256: input.sha256Hex,
+      revisionId: inserted.id,
+      revision: inserted.revision,
+      listing: null,
+      ...(autoUsdz ? { autoUsdz } : {}),
+      ...(input.meshPreview ? { meshPreview: input.meshPreview } : {}),
+      auditRow: written?.id ? { id: written.id } : "written",
+    },
+    { status: 202 },
+  );
+}
 
 /**
  * POST /api/assets/commit-upload
@@ -76,6 +263,21 @@ export async function POST(request: Request) {
     path: body.path,
   });
   if (!target.ok) return bad(target.status, target.reason);
+
+  // Phase 0 P0.4: geometry slots need a CC Patio staff session (401 none / 403 partner).
+  let staffActor: { email: string | null; label: string } | null = null;
+  if (target.kind === "product_3d" && STAFF_ONLY_3D_SLOTS.has(target.slot)) {
+    if (auth.actor === "primeview_partner") {
+      return bad(403, "partner_forbidden: 3D geometry uploads are CC Patio staff-only");
+    }
+    const staff = await authorizeStudioStaffRequest(request, { requireNamedIdentity: false });
+    if (!staff.ok) return bad(staff.status, staff.error);
+    staffActor = {
+      email: staff.actor.named ? staff.actor.email : null,
+      label: staff.actor.label,
+    };
+  }
+  const stageOnly = body.stageOnly === true;
 
   try {
     const info = await getStorageObjectInfo(target.bucket, target.path);
@@ -249,11 +451,21 @@ export async function POST(request: Request) {
       freightSafe: true;
     } | null = null;
 
+    if (target.slot === "glb" && !downloadedBytes) {
+      return bad(502, "Could not read the uploaded .glb back from storage to verify it. Nothing was written.");
+    }
+
     if (target.slot === "glb" && downloadedBytes) {
       const { inspectGlbBytes, validateMeshScaleAgainstDisplayDims } = await import(
         "@/lib/intake/glb-mesh-inspect"
       );
       const inspect = inspectGlbBytes(downloadedBytes);
+      if (!inspect.valid) {
+        return bad(
+          422,
+          `Invalid .glb (${inspect.reason ?? "unreadable"}). Nothing was written; live 3D is unchanged.`,
+        );
+      }
       const displayDims =
         body.displayDimsInches &&
         typeof body.displayDimsInches === "object" &&
@@ -306,6 +518,49 @@ export async function POST(request: Request) {
       .from(ecommerce_listings)
       .where(eq(ecommerce_listings.id, listing.id))
       .limit(1);
+
+    // Phase 0 P0.4 — stageOnly: CadIntakeStudio stages the revision itself via
+    // stageCadAssetRevisionAction, so commit only verifies the landed bytes.
+    if (stageOnly && (target.slot === "glb" || target.slot === "usdz")) {
+      return NextResponse.json({
+        ok: true,
+        kind: target.kind,
+        slot: target.slot,
+        publicUrl,
+        byteSize,
+        sha256: sha256Hex,
+        listing: null,
+        staged: false,
+        stageOnly: true,
+        ...(meshPreview ? { meshPreview } : {}),
+        auditRow: "skipped: stageOnly verifies bytes; the caller stages the CAD revision",
+      });
+    }
+
+    // Phase 0 P0.4 — replacing a live .glb/.usdz never overwrites live: stage a
+    // pending revision instead. An empty slot (first attach) still writes below.
+    const liveGlbUrl = prevListing?.model_3d_glb_url ?? null;
+    const liveUsdzUrl = prevListing?.model_3d_usdz_url ?? null;
+    if (
+      (target.slot === "glb" && liveGlbUrl) ||
+      (target.slot === "usdz" && liveUsdzUrl)
+    ) {
+      return stageGeometryRevision({
+        slot: target.slot === "glb" ? "glb" : "usdz",
+        listingId: listing.id,
+        globalSku: listing.global_sku,
+        path: target.path,
+        publicUrl,
+        byteSize,
+        sha256Hex,
+        glbBytes: target.slot === "glb" ? downloadedBytes : null,
+        liveGlbUrl,
+        liveUsdzUrl,
+        actorEmail: staffActor?.email ?? null,
+        actorLabel: staffActor?.label ?? String(auth.actor),
+        meshPreview,
+      });
+    }
 
     const now = new Date();
     const set: Partial<typeof ecommerce_listings.$inferInsert> = {

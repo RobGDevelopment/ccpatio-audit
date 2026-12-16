@@ -1,18 +1,18 @@
 {
-  "phase_id": "phase0-p04a-manifest-approved-and-visual-preserve",
-  "intent": "Public 3D manifest serves the v2 candidate only when approved_staged/approved, never pairs a candidate GLB with the legacy USDZ, and 503s with CORS on DB error. Approve Visuals reads the live (non-archived) listing first and a partial revision never blanks glb/usdz/poster/gallery.",
+  "phase_id": "phase0-p04b-commit-upload-stage-on-replace",
+  "intent": "commit-upload: 3D geometry slots (glb/usdz/dae/source) staff-only (401 / 403 partners) while partners keep swatch + poster; invalid GLB = 422; replacing a live glb/usdz inserts a pending cad_asset_revisions row (GLB + auto-USDZ) and leaves live untouched (202); empty slot = first attach as today; stageOnly:true verifies bytes only (CadIntakeStudio).",
   "mode": "edit",
-  "base_ref": "4f02498",
+  "base_ref": "b1e47a9",
   "override_blast_cap": false,
   "allow_dirty_base": false,
   "expected_blast_radius": 6,
-  "target_test": "npx vitest run tests/p04a-manifest-and-visual-preserve.test.ts tests/sketchup-filename-sku-minter-and-staged-intake.test.ts tests/cad-three-hash-lineage-and-stale-bom.test.ts tests/pr48-lossy-poster-and-hub-shipping-v1812.test.ts",
+  "target_test": "npx vitest run tests/p04b-commit-upload-staff-and-staging.test.ts tests/swatch-and-image-replace-with-cancel-and-error-clarity.test.ts tests/swatch-update-tuning-and-failsafe-replace.test.ts tests/photo-picker-hub-woo-diff-and-sync-status.test.ts tests/h1-h10-ux-and-intake-hardening.test.ts tests/sketchup-filename-sku-minter-and-staged-intake.test.ts tests/woo-3d-asset-harvest.test.ts",
   "allowed_files": [
     ".cursor/phase.lock",
     ".cursor/session-stamp.json",
-    "src/app/api/public/3d-manifest/[wooProductId]/route.ts",
-    "src/server/ecommerce/cad-staged-intake-pure.ts",
-    "src/app/embed/admin/master-catalog/ecommerce/cad-intake-actions.ts",
-    "tests/p04a-manifest-and-visual-preserve.test.ts"
+    "src/app/api/assets/commit-upload/route.ts",
+    "src/app/embed/admin/master-catalog/ecommerce/SwatchesFinishesDrawer.tsx",
+    "src/app/embed/admin/master-catalog/ecommerce/CadIntakeStudio.tsx",
+    "tests/p04b-commit-upload-staff-and-staging.test.ts"
   ]
 }
