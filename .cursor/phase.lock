@@ -1,24 +1,17 @@
 {
-  "phase_id": "V20-A",
-  "intent": "v1.8.20 plugin: strip-proof guard + photo-mode lock + SSR Starting-at callout (fixes 1-3)",
+  "phase_id": "V20-B",
+  "intent": "v1.8.20 sticky assigned_addons outlier planner and gated repair tool (fix 4)",
   "mode": "edit",
-  "base_ref": "7be0b0b",
+  "base_ref": "5d29703",
   "override_blast_cap": false,
   "allow_dirty_base": false,
-  "expected_blast_radius": 9,
-  "target_test": "npx vitest run tests/plugin-v18*.test.ts tests/pr31-mobile-3d-bridge.test.ts tests/plugin-v1820-strip-proof.test.ts",
+  "expected_blast_radius": 5,
+  "target_test": "npx vitest run tests/sticky-addon-repair-pure.test.ts tests/storefront-addons*.test.ts",
   "allowed_files": [
     ".cursor/phase.lock",
     ".cursor/session-stamp.json",
-    "src/server/shipping/woo-shipping-plugin-zip.ts",
-    "src/server/shipping/hub-shipping-plugin-version.ts",
-    "scripts/ops/write-hub-shipping-v1820-zip.ts",
-    "tests/plugin-v1820-strip-proof.test.ts",
-    "tests/plugin-v1813-airgap-a2.test.ts",
-    "tests/plugin-v1814-hub32-swatch-guard.test.ts",
-    "tests/plugin-v1815-ux-polish.test.ts",
-    "tests/plugin-v1818-storefront-rescue.test.ts",
-    "tests/plugin-v1819-storefront-polish.test.ts",
-    "tests/pr31-mobile-3d-bridge.test.ts"
+    "src/server/ecommerce/sticky-addon-repair-pure.ts",
+    "scripts/ops/repair-sticky-assigned-addons-v1820.ts",
+    "tests/sticky-addon-repair-pure.test.ts"
   ]
 }
