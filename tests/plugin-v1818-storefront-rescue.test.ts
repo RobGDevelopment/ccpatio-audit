@@ -18,6 +18,7 @@ import {
   buildCcpatioHubShippingPhp,
 } from "@/server/shipping/woo-shipping-plugin-zip";
 import { HUB_SHIPPING_PLUGIN_VERSION as CLIENT_PLUGIN_VERSION } from "@/server/shipping/hub-shipping-plugin-version";
+import { EXPECTED_HUB_VERSION, EXPECTED_ASSET_VER, EXPECTED_BUILD } from "./helpers/expected-hub-version";
 
 const php = buildCcpatioHubShippingPhp({ hubUrl: "https://hub.ccpatio.com", sharedSecret: "v1818-secret" });
 const SUPA = "https://nnvxmrwazvxuojgvzxrz.supabase.co/storage/v1/object/public/product-images/finishes";
@@ -105,16 +106,16 @@ function runBridge(html: string, data: Record<string, string>) {
 
 describe("v1.8.20 — version, flags, README", () => {
   it("ships 1.8.20 everywhere with add-ons live", () => {
-    expect(HUB_SHIPPING_PLUGIN_VERSION).toBe("1.8.20");
-    expect(CLIENT_PLUGIN_VERSION).toBe("1.8.20");
-    expect(HUB_SHIPPING_ASSET_VER).toBe("1.8.20-ux");
-    expect(php).toContain("Version: 1.8.20");
-    expect(php).toContain('content="1.8.20-airgap-a2-ux-polish"');
-    expect(php).toContain("paginated v1.8.20");
+    expect(HUB_SHIPPING_PLUGIN_VERSION).toBe(EXPECTED_HUB_VERSION);
+    expect(CLIENT_PLUGIN_VERSION).toBe(EXPECTED_HUB_VERSION);
+    expect(HUB_SHIPPING_ASSET_VER).toBe(EXPECTED_ASSET_VER);
+    expect(php).toContain(`Version: ${EXPECTED_HUB_VERSION}`);
+    expect(php).toContain(`content="${EXPECTED_HUB_VERSION}-${EXPECTED_BUILD}"`);
+    expect(php).toContain(`paginated v${EXPECTED_HUB_VERSION}`);
     expect(php).toContain("define( 'CCPATIO_STOREFRONT_ADDONS_ENABLED', true );");
     expect(php).toContain("define( 'CCPATIO_3D_V2_STOREFRONT_ENABLED', false );");
-    expect(CCPATIO_HUB_SHIPPING_README).toContain("Stable tag: 1.8.20");
-    expect(CCPATIO_HUB_SHIPPING_README).toContain("v1.8.20 (airgap-a2-ux-polish):");
+    expect(CCPATIO_HUB_SHIPPING_README).toContain(`Stable tag: ${EXPECTED_HUB_VERSION}`);
+    expect(CCPATIO_HUB_SHIPPING_README).toContain(`v${EXPECTED_HUB_VERSION} (airgap-a2-ux-polish):`);
   });
 
   it("every inline script this build touched compiles", () => {
@@ -489,7 +490,7 @@ describe("v1.8.18 — universal camera minDistance clamp", () => {
     w.eval(UX_JS);
     w.eval(UX_JS);
     w.document.dispatchEvent(new w.Event("DOMContentLoaded"));
-    expect((w as unknown as { __ccpatioUxPolish: string }).__ccpatioUxPolish).toBe("1.8.20-airgap-a2-ux-polish");
+    expect((w as unknown as { __ccpatioUxPolish: string }).__ccpatioUxPolish).toBe(`${EXPECTED_HUB_VERSION}-${EXPECTED_BUILD}`);
     expect(pillowListeners).toBe(1);
     dom.window.close();
   });

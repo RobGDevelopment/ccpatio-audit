@@ -19,6 +19,7 @@ import {
 } from "@/server/shipping/hub-shipping-plugin-version";
 import { readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
+import { EXPECTED_HUB_VERSION, EXPECTED_ASSET_VER, EXPECTED_BUILD } from "./helpers/expected-hub-version";
 
 describe("PR #48 — Gate A two-sided hero poster byte gate", () => {
   it("locks 15_000 ≤ poster ≤ 120_000 in Finisher contract", () => {
@@ -68,20 +69,20 @@ describe("PR #48 — Gate A two-sided hero poster byte gate", () => {
 
 describe("PR #48 — ccpatio-hub-shipping v1.8.12 storefront bridge", () => {
   it("ships Version 1.8.13 / airgap-a2-ux-polish build stamp", () => {
-    expect(HUB_SHIPPING_PLUGIN_VERSION).toBe("1.8.20");
-    expect(CLIENT_PLUGIN_VERSION).toBe("1.8.20");
+    expect(HUB_SHIPPING_PLUGIN_VERSION).toBe(EXPECTED_HUB_VERSION);
+    expect(CLIENT_PLUGIN_VERSION).toBe(EXPECTED_HUB_VERSION);
     expect(HUB_SHIPPING_PLUGIN_BUILD).toBe("airgap-a2-ux-polish");
-    expect(CCPATIO_HUB_SHIPPING_PHP).toContain("Version: 1.8.20");
+    expect(CCPATIO_HUB_SHIPPING_PHP).toContain(`Version: ${EXPECTED_HUB_VERSION}`);
     expect(CCPATIO_HUB_SHIPPING_PHP).toContain(
-      "define( 'CCPATIO_HUB_SHIPPING_VERSION', '1.8.20' )",
+      `define( 'CCPATIO_HUB_SHIPPING_VERSION', '${EXPECTED_HUB_VERSION}' )`,
     );
     expect(CCPATIO_HUB_SHIPPING_PHP).toContain(
       "define( 'CCPATIO_HUB_SHIPPING_BUILD', 'airgap-a2-ux-polish' )",
     );
     expect(CCPATIO_HUB_SHIPPING_PHP).toContain(
-      'content="1.8.20-airgap-a2-ux-polish"',
+      `content="${EXPECTED_HUB_VERSION}-${EXPECTED_BUILD}"`,
     );
-    expect(CCPATIO_HUB_SHIPPING_README).toContain("Stable tag: 1.8.20");
+    expect(CCPATIO_HUB_SHIPPING_README).toContain(`Stable tag: ${EXPECTED_HUB_VERSION}`);
   });
 
   it("keeps hub-zero-trust commerce_guard contracts green", () => {
@@ -170,10 +171,10 @@ describe("PR #48 — ccpatio-hub-shipping v1.8.12 storefront bridge", () => {
     expect(CCPATIO_HUB_SHIPPING_PHP).toContain('document.readyState==="loading"');
     expect(CCPATIO_HUB_SHIPPING_PHP).toContain("setTimeout(boot,1200)");
     // Cache-bust stamp after PR #54 merge so CDN/Nitro never serve pre-fix JS.
-    expect(HUB_SHIPPING_ASSET_VER).toBe("1.8.20-ux");
-    expect(CLIENT_ASSET_VER).toBe("1.8.20-ux");
+    expect(HUB_SHIPPING_ASSET_VER).toBe(EXPECTED_ASSET_VER);
+    expect(CLIENT_ASSET_VER).toBe(EXPECTED_ASSET_VER);
     expect(CCPATIO_HUB_SHIPPING_PHP).toContain(
-      "define( 'CCPATIO_HUB_SHIPPING_ASSET_VER', '1.8.20-ux' )",
+      `define( 'CCPATIO_HUB_SHIPPING_ASSET_VER', '${EXPECTED_ASSET_VER}' )`,
     );
     expect(CCPATIO_HUB_SHIPPING_PHP).toContain("add_query_arg( 'ver', $asset_ver");
   });

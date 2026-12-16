@@ -15,6 +15,7 @@ import {
   HUB_SHIPPING_PLUGIN_VERSION,
   V1818_FAB_ASSETS,
 } from "../src/server/shipping/woo-shipping-plugin-zip";
+import { EXPECTED_HUB_VERSION } from "./helpers/expected-hub-version";
 
 const php = buildCcpatioHubShippingPhp({
   hubUrl: "https://hub.ccpatio.com",
@@ -228,7 +229,7 @@ function wapfSwatch(id: string, group: string, label: string, checked = false): 
 
 describe("v1.8.20 strip-proof", () => {
   it("ships 1.8.20", () => {
-    expect(HUB_SHIPPING_PLUGIN_VERSION).toBe("1.8.20");
+    expect(HUB_SHIPPING_PLUGIN_VERSION).toBe(EXPECTED_HUB_VERSION);
   });
 
   it("guard + UX polish contain zero signature tokens; v1.8.19 zip still has them", () => {

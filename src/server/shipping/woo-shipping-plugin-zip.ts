@@ -5,6 +5,13 @@
 import { deflateRawSync } from "node:zlib";
 import { readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
+import {
+  fabTileInchesFromRegistry,
+  MOLDED_WHITE_STRIP_PRODUCT_IDS,
+  PHASE1_52_PDP_IDS,
+  W3D_ALLOWED_TEXTURE_HOSTS,
+  w3dSwatchRegistryCanonicalJson,
+} from "./w3d-swatch-registry-v1821";
 
 const PLUGIN_SLUG = "ccpatio-hub-shipping";
 const PHP_PATH = `${PLUGIN_SLUG}/${PLUGIN_SLUG}.php`;
@@ -15,14 +22,14 @@ const BASIS_JS_PATH = `${PLUGIN_SLUG}/assets/basis/basis_transcoder.js`;
 const BASIS_WASM_PATH = `${PLUGIN_SLUG}/assets/basis/basis_transcoder.wasm`;
 
 /** Identifiable storefront plugin version — bump whenever checkout rate policy or Track A storefront contracts change. */
-/** WordPress plugin Version header — v1.8.20 strip-proof guard + photo-mode lock + SSR Starting-at callout, v1.8.19 storefront polish (Cast Ash + Tenjam swatch coverage, multi-pillow/accent sync, geometric lazy-boot camera zoom/near-plane clamp, WAPF hover suppression, Tabletop pill, Precise Fawn 23" repeat, zero-footprint mobile bridge), v1.8.18 storefront rescue, v1.8.17 seamless fabrics + CORS + AccessiBe pin, v1.8.16 UX polish + v1.8.14 Hub32 + v1.8.13 air-gap. */
-export const HUB_SHIPPING_PLUGIN_VERSION: string = "1.8.20";
+/** WordPress plugin Version header — v1.8.21 W3D native handshake + prio-33 survival, v1.8.20 strip-proof guard + photo-mode lock + SSR Starting-at callout, v1.8.19 storefront polish (Cast Ash + Tenjam swatch coverage, multi-pillow/accent sync, geometric lazy-boot camera zoom/near-plane clamp, WAPF hover suppression, Tabletop pill, Precise Fawn 23" repeat, zero-footprint mobile bridge), v1.8.18 storefront rescue, v1.8.17 seamless fabrics + CORS + AccessiBe pin, v1.8.16 UX polish + v1.8.14 Hub32 + v1.8.13 air-gap. */
+export const HUB_SHIPPING_PLUGIN_VERSION: string = "1.8.21";
 /** Alias kept for operator notes / Downloads zip labeling. */
 export const HUB_SHIPPING_PLUGIN_PACKAGE_LABEL = HUB_SHIPPING_PLUGIN_VERSION;
 /** Build stamp baked into PHP header so staging can prove the new ZIP is installed. */
 export const HUB_SHIPPING_PLUGIN_BUILD: string = "airgap-a2-ux-polish";
 /** Cache-bust stamp for enqueued JS/WASM URLs (WP Engine / CF / Nitro / Safari). */
-export const HUB_SHIPPING_ASSET_VER: string = "1.8.20-ux";
+export const HUB_SHIPPING_ASSET_VER: string = "1.8.21-ux";
 
 function loadShippingAsset(fileName: string): Buffer {
   const abs = join(process.cwd(), "src", "server", "shipping", "assets", fileName);
@@ -194,6 +201,23 @@ export const V1818_FAB_ASSETS: Readonly<Record<string, { texture: string; thumb:
   ]),
 );
 const V1818_FAB_ASSETS_JSON = JSON.stringify(V1818_FAB_ASSETS);
+/** v1.8.21: bake registry / phase-1 ids / molded-white ids / FAB tile map into PHP. */
+const W3D_REGISTRY_JSON = w3dSwatchRegistryCanonicalJson().replace(/\\/g, "\\\\").replace(/'/g, "\\'");
+/** Legacy contiguous map kept for v1814 substring contract; remaining FAB SKUs assigned after. */
+const FAB_TILE_INCHES_LEGACY_JSON =
+  '{"FAB-CAB-CLA":12,"FAB-RUE-COS":5.75,"FAB-PRE-FAW":23,"FAB-POS-SAP":6.5,"FAB-SHE-LIN":8.571,"FAB-CAN-HEN":12,"FAB-KIN-SIL":8,"FAB-BEA-ULT":12,"FAB-BLA-MOO":12,"FAB-SAV-ULT":12,"FAB-SNO-CAP":12}';
+const FAB_TILE_INCHES_EXTRA_JSON = (() => {
+  const all = fabTileInchesFromRegistry();
+  const legacy = JSON.parse(FAB_TILE_INCHES_LEGACY_JSON) as Record<string, number>;
+  const extra: Record<string, number> = {};
+  for (const [k, v] of Object.entries(all)) {
+    if (!(k in legacy)) extra[k] = v;
+  }
+  return JSON.stringify(extra);
+})();
+const PHASE1_52_PDP_IDS_JSON = JSON.stringify([...PHASE1_52_PDP_IDS]);
+const MOLDED_WHITE_STRIP_IDS_JSON = JSON.stringify([...MOLDED_WHITE_STRIP_PRODUCT_IDS]);
+const W3D_ALLOWED_TEXTURE_HOSTS_JSON = JSON.stringify([...W3D_ALLOWED_TEXTURE_HOSTS]);
 
 /**
  * v1.8.20: optimizer-exclusion attributes for every Hub inline storefront tag. NitroPack (nitro-exclude),
@@ -207,7 +231,7 @@ export const CCPATIO_HUB_SHIPPING_PHP = `<?php
 /**
  * Plugin Name: CC Patio Hub Shipping
  * Description: Hub freight quotes (POST /api/shipping/quote) + WooCommerce → CC Patio Hub Sync (1-Click Pull) + local 1-Click Auto-Configure Store + APF canonical SKU guard + native Storefront Add-Ons cart pricing.
- * Version: 1.8.20
+ * Version: 1.8.21
  * Author: CC Patio
  * Requires at least: 5.8
  * Requires PHP: 7.4
@@ -221,8 +245,8 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 define( 'CCPATIO_HUB_SHIPPING_FILE', __FILE__ );
-define( 'CCPATIO_HUB_SHIPPING_VERSION', '1.8.20' );
-define( 'CCPATIO_HUB_SHIPPING_ASSET_VER', '1.8.20-ux' );
+define( 'CCPATIO_HUB_SHIPPING_VERSION', '1.8.21' );
+define( 'CCPATIO_HUB_SHIPPING_ASSET_VER', '1.8.21-ux' );
 define( 'CCPATIO_HUB_SHIPPING_BUILD', 'airgap-a2-ux-polish' );
 /** Hard air-gap: never boot Hub GLB v2 / enqueue viewer on www.ccpatio.com storefront. */
 define( 'CCPATIO_3D_V2_STOREFRONT_ENABLED', false );
@@ -327,7 +351,7 @@ function ccpatio_hub_echo_build_meta_once() {
                 return;
         }
         $printed = true;
-        echo '<meta name="x-ccpatio-hub-build" content="1.8.20-airgap-a2-ux-polish" />' . "\\n";
+        echo '<meta name="x-ccpatio-hub-build" content="1.8.21-airgap-a2-ux-polish" />' . "\\n";
 }
 
 function ccpatio_hub_zero_trust_build_meta() {
@@ -990,6 +1014,16 @@ function ccpatio_hub_sync_render_page() {
                 }
                 update_option( 'ccpatio_hub_sync_settings', $opts );
                 update_option( 'ccpatio_allow_canary_publish', ! empty( $_POST['ccpatio_allow_canary_publish'] ) ? '1' : '0' );
+                if ( isset( $_POST['ccpatio_hub_w3d_native_mode'] ) ) {
+                        $mode_in = sanitize_text_field( wp_unslash( $_POST['ccpatio_hub_w3d_native_mode'] ) );
+                        if ( in_array( $mode_in, array( 'live', 'log', 'off' ), true ) ) {
+                                $prev_mode = (string) get_option( 'ccpatio_hub_w3d_native_mode', 'live' );
+                                update_option( 'ccpatio_hub_w3d_native_mode', $mode_in, false );
+                                if ( $prev_mode !== $mode_in && function_exists( 'ccpatio_hub_purge_phase1_pdp_caches' ) ) {
+                                        ccpatio_hub_purge_phase1_pdp_caches();
+                                }
+                        }
+                }
                 echo '<div class="notice notice-success"><p>' . esc_html__( 'Settings saved.', 'ccpatio-hub-shipping' ) . '</p></div>';
         }
         ?>
@@ -1038,6 +1072,18 @@ function ccpatio_hub_sync_render_page() {
                                                         <input name="ccpatio_allow_canary_publish" id="ccpatio_allow_canary_publish" type="checkbox" value="1" <?php checked( '1', (string) get_option( 'ccpatio_allow_canary_publish', '0' ) ); ?> />
                                                         <?php echo esc_html__( 'Keep the FIN-TST-CANARY-01 / #30724 canary published during the Pull & Sync surgical draft pass (default OFF — canary is drafted).', 'ccpatio-hub-shipping' ); ?>
                                                 </label>
+                                        </td>
+                                </tr>
+                                <tr>
+                                        <th><label for="ccpatio_hub_w3d_native_mode"><?php echo esc_html__( '3D Swatch Mode (native handshake)', 'ccpatio-hub-shipping' ); ?></label></th>
+                                        <td>
+                                                <select name="ccpatio_hub_w3d_native_mode" id="ccpatio_hub_w3d_native_mode">
+                                                        <?php $w3d_mode = (string) get_option( 'ccpatio_hub_w3d_native_mode', 'live' ); ?>
+                                                        <option value="live" <?php selected( $w3d_mode, 'live' ); ?>>live</option>
+                                                        <option value="log" <?php selected( $w3d_mode, 'log' ); ?>>log</option>
+                                                        <option value="off" <?php selected( $w3d_mode, 'off' ); ?>>off</option>
+                                                </select>
+                                                <p class="description"><?php echo esc_html__( 'live = native once sync succeeds; log = dry testing with Legacy JS; off = force Legacy immediately.', 'ccpatio-hub-shipping' ); ?></p>
                                         </td>
                                 </tr>
                                 <tr>
@@ -1095,7 +1141,7 @@ function ccpatio_hub_sync_render_page() {
                 if (btn) {
                         btn.addEventListener('click', function () {
                                 btn.disabled = true;
-                                log.textContent = 'Pulling feed from Hub (paginated v1.8.20)…\\n';
+                                log.textContent = 'Pulling feed from Hub (paginated v1.8.21)…\\n';
                                 var phase = 'finishes';
                                 var offset = 0;
                                 var limit = 6;
@@ -7788,6 +7834,943 @@ function ccpatio_hub_v1818_w3d_self_heal() {
 add_action( 'init', function(){ ccpatio_hub_try_action( 'ccpatio_hub_v1818_w3d_self_heal' ); }, 30 );
 
 /**
+ * v1.8.21 — W3D native handshake (adapter / sync / mode / molded-white strip).
+ * v1.8.21-B — Hub-driven dynamic overlay (seed + wp_options), HMAC push, tombstones, last_good_hash.
+ * Baked rows are N1 bootstrap defaults only; effective registry merges ccpatio_hub_w3d_dynamic_swatches.
+ */
+function ccpatio_hub_w3d_registry_rows() {
+        static $rows = null;
+        if ( null !== $rows ) {
+                return $rows;
+        }
+        $rows = json_decode( '' . '${W3D_REGISTRY_JSON}' . '', true );
+        if ( ! is_array( $rows ) ) {
+                $rows = array();
+        }
+        return $rows;
+}
+
+function ccpatio_hub_w3d_allowed_texture_hosts() {
+        static $hosts = null;
+        if ( null !== $hosts ) {
+                return $hosts;
+        }
+        $hosts = json_decode( '' . '${W3D_ALLOWED_TEXTURE_HOSTS_JSON}' . '', true );
+        if ( ! is_array( $hosts ) ) {
+                $hosts = array( 'www.ccpatio.com', 'ccpatio.com' );
+        }
+        return $hosts;
+}
+
+function ccpatio_hub_get_dynamic_swatches() {
+        $dyn = get_option( 'ccpatio_hub_w3d_dynamic_swatches', array() );
+        return is_array( $dyn ) ? $dyn : array();
+}
+
+/**
+ * Seed (32 baked) + label-keyed overlay. Overlay may update url/scale, add labels, or tombstone.
+ *
+ * @return array<int,array<string,mixed>>
+ */
+function ccpatio_hub_get_effective_w3d_registry() {
+        $map = array();
+        foreach ( ccpatio_hub_w3d_registry_rows() as $row ) {
+                if ( ! is_array( $row ) ) {
+                        continue;
+                }
+                $label = (string) ( $row['label'] ?? '' );
+                if ( '' === $label ) {
+                        continue;
+                }
+                $map[ $label ] = array(
+                        'label' => $label,
+                        'group' => (string) ( $row['group'] ?? '' ),
+                        'sku'   => (string) ( $row['sku'] ?? '' ),
+                        'url'   => (string) ( $row['url'] ?? '' ),
+                        'scale' => array_key_exists( 'scale', $row ) ? $row['scale'] : null,
+                );
+        }
+        foreach ( ccpatio_hub_get_dynamic_swatches() as $key => $row ) {
+                if ( ! is_array( $row ) ) {
+                        continue;
+                }
+                $lab = (string) ( $row['label'] ?? $key );
+                if ( '' === $lab ) {
+                        continue;
+                }
+                $prev = isset( $map[ $lab ] )
+                        ? $map[ $lab ]
+                        : array(
+                                'label' => $lab,
+                                'group' => '',
+                                'sku'   => '',
+                                'url'   => '',
+                                'scale' => null,
+                        );
+                if ( array_key_exists( 'group', $row ) && null !== $row['group'] && '' !== (string) $row['group'] ) {
+                        $prev['group'] = (string) $row['group'];
+                }
+                if ( array_key_exists( 'sku', $row ) && null !== $row['sku'] && '' !== (string) $row['sku'] ) {
+                        $prev['sku'] = (string) $row['sku'];
+                }
+                if ( array_key_exists( 'url', $row ) && is_string( $row['url'] ) && '' !== $row['url'] ) {
+                        $prev['url'] = (string) $row['url'];
+                }
+                if ( array_key_exists( 'scale', $row ) ) {
+                        $prev['scale'] = $row['scale'];
+                }
+                if ( ! empty( $row['removed'] ) ) {
+                        $prev['removed'] = true;
+                } else {
+                        unset( $prev['removed'] );
+                }
+                $prev['label'] = $lab;
+                $map[ $lab ]   = $prev;
+        }
+        return array_values( $map );
+}
+
+/** Active rows for W3D_Swatches::upsert_swatch — excludes removed===true tombstones. */
+function ccpatio_hub_w3d_active_registry_rows() {
+        $out = array();
+        foreach ( ccpatio_hub_get_effective_w3d_registry() as $row ) {
+                if ( ! empty( $row['removed'] ) ) {
+                        continue;
+                }
+                $out[] = $row;
+        }
+        return $out;
+}
+
+function ccpatio_hub_w3d_registry_hash() {
+        $rows = ccpatio_hub_w3d_registry_rows();
+        usort(
+                $rows,
+                function( $a, $b ) {
+                        return strcmp( (string) ( $a['label'] ?? '' ), (string) ( $b['label'] ?? '' ) );
+                }
+        );
+        return hash( 'sha256', wp_json_encode( $rows ) );
+}
+
+/** Canonical sorted effective registry hash (includes tombstones). */
+function ccpatio_hub_w3d_effective_hash() {
+        $rows = ccpatio_hub_get_effective_w3d_registry();
+        usort(
+                $rows,
+                function( $a, $b ) {
+                        return strcmp( (string) ( $a['label'] ?? '' ), (string) ( $b['label'] ?? '' ) );
+                }
+        );
+        return hash( 'sha256', wp_json_encode( $rows ) );
+}
+
+function ccpatio_hub_w3d_phase1_pdp_ids() {
+        static $ids = null;
+        if ( null !== $ids ) {
+                return $ids;
+        }
+        $ids = json_decode( '' . '${PHASE1_52_PDP_IDS_JSON}' . '', true );
+        if ( ! is_array( $ids ) ) {
+                $ids = array();
+        }
+        return array_map( 'intval', $ids );
+}
+
+function ccpatio_hub_w3d_molded_white_ids() {
+        static $ids = null;
+        if ( null !== $ids ) {
+                return $ids;
+        }
+        $ids = json_decode( '' . '${MOLDED_WHITE_STRIP_IDS_JSON}' . '', true );
+        if ( ! is_array( $ids ) ) {
+                $ids = array();
+        }
+        return array_map( 'intval', $ids );
+}
+
+function ccpatio_hub_w3d_type_allows( $t, $builtin, $want_null = false ) {
+        if ( null === $t ) {
+                return true;
+        }
+        if ( $t instanceof \\ReflectionNamedType ) {
+                if ( $want_null && $t->allowsNull() ) {
+                        return true;
+                }
+                if ( $t->isBuiltin() && $t->getName() === $builtin ) {
+                        return true;
+                }
+                if ( ! $t->isBuiltin() && 'object' === $builtin ) {
+                        return true;
+                }
+                return false;
+        }
+        if ( $t instanceof \\ReflectionUnionType ) {
+                foreach ( $t->getTypes() as $inner ) {
+                        if ( ccpatio_hub_w3d_type_allows( $inner, $builtin, $want_null ) ) {
+                                return true;
+                        }
+                }
+                return false;
+        }
+        return false;
+}
+
+/**
+ * @return array{shape:string,callable:callable|null,reason:string}
+ */
+function ccpatio_hub_w3d_swatch_adapter() {
+        if ( ! class_exists( 'W3D_Swatches' ) || ! method_exists( 'W3D_Swatches', 'upsert_swatch' ) ) {
+                return array(
+                        'shape'    => 'absent',
+                        'callable' => null,
+                        'reason'   => 'W3D_Swatches::upsert_swatch missing',
+                );
+        }
+        try {
+                $m = new \\ReflectionMethod( 'W3D_Swatches', 'upsert_swatch' );
+        } catch ( \\Throwable $e ) {
+                return array(
+                        'shape'    => 'unsupported:reflect',
+                        'callable' => null,
+                        'reason'   => $e->getMessage(),
+                );
+        }
+        if ( ! $m->isPublic() ) {
+                return array(
+                        'shape'    => 'unsupported:not-public',
+                        'callable' => null,
+                        'reason'   => 'upsert_swatch is not public',
+                );
+        }
+        $callable = null;
+        if ( $m->isStatic() ) {
+                $callable = array( 'W3D_Swatches', 'upsert_swatch' );
+        } elseif ( method_exists( 'W3D_Swatches', 'instance' ) ) {
+                try {
+                        $inst = \\W3D_Swatches::instance();
+                        if ( is_object( $inst ) ) {
+                                $callable = array( $inst, 'upsert_swatch' );
+                        }
+                } catch ( \\Throwable $e ) {
+                        return array(
+                                'shape'    => 'unsupported:not-static',
+                                'callable' => null,
+                                'reason'   => 'instance() failed: ' . $e->getMessage(),
+                        );
+                }
+        }
+        if ( ! is_callable( $callable ) ) {
+                return array(
+                        'shape'    => 'unsupported:not-static',
+                        'callable' => null,
+                        'reason'   => 'upsert_swatch is instance method without W3D_Swatches::instance()',
+                );
+        }
+        $params = $m->getParameters();
+        $count  = count( $params );
+        $p1     = $params[1] ?? null;
+        $p2     = $params[2] ?? null;
+        $p3     = $params[3] ?? null;
+        $shape  = 'unsupported:' . (string) $count;
+        $reason = 'unrecognised upsert_swatch signature (' . $count . ' params)';
+
+        if ( $count >= 4 && $p2 && $p3
+                && ccpatio_hub_w3d_type_allows( $p2->getType(), 'string' )
+                && ccpatio_hub_w3d_type_allows( $p3->getType(), 'float', true )
+        ) {
+                $shape  = 'yardi4';
+                $reason = 'label, attachment_id, texture_url, scale';
+        } elseif ( $count >= 3 && $p1 && $p2
+                && ccpatio_hub_w3d_type_allows( $p1->getType(), 'int' )
+                && ccpatio_hub_w3d_type_allows( $p1->getType(), 'string' )
+                && ccpatio_hub_w3d_type_allows( $p2->getType(), 'float' )
+        ) {
+                $shape  = 'union3';
+                $reason = 'label, url|attachment_id union, scale';
+        } elseif ( $count >= 2 && $p1
+                && ccpatio_hub_w3d_type_allows( $p1->getType(), 'int' )
+                && ! ccpatio_hub_w3d_type_allows( $p1->getType(), 'string' )
+        ) {
+                $shape  = 'legacy2';
+                $reason = 'PrimeView W3D_Swatches::upsert_swatch is the int-only build — update PrimeView; Hub stays in Legacy mode.';
+                return array(
+                        'shape'    => $shape,
+                        'callable' => null,
+                        'reason'   => $reason,
+                );
+        } else {
+                return array(
+                        'shape'    => $shape,
+                        'callable' => null,
+                        'reason'   => $reason,
+                );
+        }
+
+        return array(
+                'shape'    => $shape,
+                'callable' => $callable,
+                'reason'   => $reason,
+        );
+}
+
+function ccpatio_hub_w3d_build_upsert_args( $shape, $params, $label, $url, $scale ) {
+        $by_name = array();
+        foreach ( $params as $p ) {
+                $by_name[ $p->getName() ] = $p;
+        }
+        $named = array();
+        if ( isset( $by_name['label'] ) ) {
+                $named['label'] = $label;
+        }
+        if ( isset( $by_name['attachment_id'] ) ) {
+                $named['attachment_id'] = 0;
+        }
+        if ( isset( $by_name['texture_url'] ) ) {
+                $named['texture_url'] = $url;
+        } elseif ( isset( $by_name['url'] ) ) {
+                $named['url'] = $url;
+        } elseif ( isset( $by_name['source'] ) ) {
+                $named['source'] = $url;
+        }
+        if ( isset( $by_name['scale'] ) ) {
+                $named['scale'] = $scale;
+        }
+        if ( count( $named ) >= 2 ) {
+                $args = array();
+                foreach ( $params as $p ) {
+                        $n = $p->getName();
+                        if ( array_key_exists( $n, $named ) ) {
+                                $args[] = $named[ $n ];
+                        } elseif ( $p->isDefaultValueAvailable() ) {
+                                $args[] = $p->getDefaultValue();
+                        } else {
+                                $args[] = null;
+                        }
+                }
+                return $args;
+        }
+        if ( 'yardi4' === $shape ) {
+                return array( $label, 0, $url, $scale );
+        }
+        if ( 'union3' === $shape ) {
+                return array( $label, $url, $scale );
+        }
+        return array( $label, $url, $scale );
+}
+
+function ccpatio_hub_purge_phase1_pdp_caches( $ids = null ) {
+        if ( ! is_array( $ids ) || 0 === count( $ids ) ) {
+                $ids = ccpatio_hub_w3d_phase1_pdp_ids();
+        }
+        foreach ( $ids as $id ) {
+                $id = (int) $id;
+                if ( $id <= 0 ) {
+                        continue;
+                }
+                try {
+                        if ( function_exists( 'clean_post_cache' ) ) {
+                                clean_post_cache( $id );
+                        }
+                } catch ( \\Throwable $e ) { /* continue */ }
+                try {
+                        do_action( 'litespeed_purge_post', $id );
+                } catch ( \\Throwable $e ) { /* continue */ }
+                try {
+                        if ( function_exists( 'nitropack_sdk_purge' ) && function_exists( 'get_permalink' ) ) {
+                                $permalink = get_permalink( $id );
+                                if ( is_string( $permalink ) && '' !== $permalink ) {
+                                        nitropack_sdk_purge( $permalink, null, 'ccpatio-w3d-sync' );
+                                }
+                        }
+                } catch ( \\Throwable $e ) { /* continue */ }
+        }
+}
+
+/**
+ * @param bool       $dry_run
+ * @param array|null $purge_ids optional positive ints; falls back to PHASE1_52_PDP_IDS
+ * @return array{hash:string,shape:string,at:string,ok:bool,failed:array,dry_run:bool,plugin_ver:string,last_good_hash:string}
+ */
+function ccpatio_hub_w3d_swatch_sync( $dry_run = false, $purge_ids = null ) {
+        $lock_key = 'ccpatio_hub_w3d_sync_lock';
+        $now      = time();
+        $prev_state = get_option( 'ccpatio_hub_w3d_swatch_sync_state', array() );
+        if ( ! is_array( $prev_state ) ) {
+                $prev_state = array();
+        }
+        $prev_last_good = isset( $prev_state['last_good_hash'] ) ? (string) $prev_state['last_good_hash'] : '';
+        $got      = add_option( $lock_key, $now, '', 'no' );
+        if ( ! $got ) {
+                $prev = (int) get_option( $lock_key, 0 );
+                if ( $prev > 0 && ( $now - $prev ) < 120 ) {
+                        return array(
+                                'hash'           => ccpatio_hub_w3d_effective_hash(),
+                                'shape'          => 'locked',
+                                'at'             => gmdate( 'c' ),
+                                'ok'             => false,
+                                'failed'         => array( array( 'label' => '*', 'error' => 'sync lock held' ) ),
+                                'dry_run'        => (bool) $dry_run,
+                                'plugin_ver'     => defined( 'CCPATIO_HUB_SHIPPING_VERSION' ) ? CCPATIO_HUB_SHIPPING_VERSION : '',
+                                'last_good_hash' => $prev_last_good,
+                        );
+                }
+                update_option( $lock_key, $now, false );
+        }
+        $adapter = ccpatio_hub_w3d_swatch_adapter();
+        $shape   = (string) $adapter['shape'];
+        $failed  = array();
+        $ok_n    = 0;
+        $hash    = ccpatio_hub_w3d_effective_hash();
+        if ( in_array( $shape, array( 'yardi4', 'union3' ), true ) && is_callable( $adapter['callable'] ) ) {
+                try {
+                        $m      = new \\ReflectionMethod( 'W3D_Swatches', 'upsert_swatch' );
+                        $params = $m->getParameters();
+                } catch ( \\Throwable $e ) {
+                        $params = array();
+                        $failed[] = array( 'label' => '*', 'error' => $e->getMessage() );
+                }
+                foreach ( ccpatio_hub_w3d_active_registry_rows() as $row ) {
+                        $label = (string) ( $row['label'] ?? '' );
+                        $url   = (string) ( $row['url'] ?? '' );
+                        $scale = array_key_exists( 'scale', $row ) ? $row['scale'] : null;
+                        if ( '' === $label || '' === $url ) {
+                                $failed[] = array( 'label' => $label, 'error' => 'missing label/url' );
+                                continue;
+                        }
+                        if ( $dry_run ) {
+                                $ok_n++;
+                                continue;
+                        }
+                        try {
+                                $args = ccpatio_hub_w3d_build_upsert_args( $shape, $params, $label, $url, $scale );
+                                $ret  = call_user_func_array( $adapter['callable'], $args );
+                                if ( true !== $ret ) {
+                                        $failed[] = array( 'label' => $label, 'error' => 'non-true return' );
+                                        continue;
+                                }
+                                $ok_n++;
+                        } catch ( \\Throwable $e ) {
+                                $failed[] = array( 'label' => $label, 'error' => $e->getMessage() );
+                                continue;
+                        }
+                }
+        } else {
+                $failed[] = array( 'label' => '*', 'error' => $adapter['reason'] );
+        }
+        $ok = ( 0 === count( $failed ) && $ok_n > 0 );
+        // Persist last_good_hash ONLY on full non-dry-run success — never drop Native on a partial push.
+        $last_good = $prev_last_good;
+        if ( ! $dry_run && $ok && empty( $failed ) ) {
+                $last_good = $hash;
+        }
+        $state = array(
+                'hash'           => $hash,
+                'shape'          => $shape,
+                'at'             => gmdate( 'c' ),
+                'ok'             => $ok,
+                'failed'         => $failed,
+                'dry_run'        => (bool) $dry_run,
+                'plugin_ver'     => defined( 'CCPATIO_HUB_SHIPPING_VERSION' ) ? CCPATIO_HUB_SHIPPING_VERSION : '',
+                'last_good_hash' => $last_good,
+        );
+        update_option( 'ccpatio_hub_w3d_swatch_sync_state', $state, false );
+        if ( ! $dry_run && ! empty( $state['ok'] ) ) {
+                ccpatio_hub_purge_phase1_pdp_caches( $purge_ids );
+        }
+        delete_option( $lock_key );
+        return $state;
+}
+
+function ccpatio_hub_w3d_native_mode() {
+        $mode = (string) get_option( 'ccpatio_hub_w3d_native_mode', 'live' );
+        if ( ! in_array( $mode, array( 'live', 'log', 'off' ), true ) ) {
+                return 'live';
+        }
+        return $mode;
+}
+
+/**
+ * Native when mode=live AND shape in {yardi4,union3} AND last_good_hash is non-empty.
+ * Partial push failures report failed[] without flipping storefronts back to Legacy.
+ *
+ * @return array{native:bool,tag:string,reason:string}
+ */
+function ccpatio_hub_w3d_is_native() {
+        $mode = ccpatio_hub_w3d_native_mode();
+        if ( 'off' === $mode ) {
+                return array( 'native' => false, 'tag' => 'legacy:off', 'reason' => 'mode=off' );
+        }
+        $adapter = ccpatio_hub_w3d_swatch_adapter();
+        $shape   = (string) $adapter['shape'];
+        if ( ! in_array( $shape, array( 'yardi4', 'union3' ), true ) ) {
+                return array( 'native' => false, 'tag' => 'legacy:' . $shape, 'reason' => (string) $adapter['reason'] );
+        }
+        if ( 'live' !== $mode ) {
+                return array( 'native' => false, 'tag' => 'legacy:log', 'reason' => 'mode=log (dry testing; Legacy JS remains)' );
+        }
+        $state = get_option( 'ccpatio_hub_w3d_swatch_sync_state', array() );
+        if ( ! is_array( $state ) ) {
+                $state = array();
+        }
+        if ( empty( $state['last_good_hash'] ) ) {
+                return array( 'native' => false, 'tag' => 'legacy:sync', 'reason' => 'last_good_hash empty (awaiting first successful sync)' );
+        }
+        return array( 'native' => true, 'tag' => 'native', 'reason' => 'live+last_good_hash' );
+}
+
+function ccpatio_hub_w3d_hub_secret() {
+        $defaults = function_exists( 'ccpatio_hub_sync_defaults' ) ? ccpatio_hub_sync_defaults() : array();
+        $opts     = wp_parse_args( get_option( 'ccpatio_hub_sync_settings', array() ), $defaults );
+        $secret   = isset( $opts['shared_secret'] ) ? (string) $opts['shared_secret'] : '';
+        if ( '' === $secret && defined( 'CCPATIO_HUB_BAKED_SHARED_SECRET' ) && CCPATIO_HUB_BAKED_SHARED_SECRET && false === strpos( CCPATIO_HUB_BAKED_SHARED_SECRET, '%%CCPATIO_' ) ) {
+                $secret = (string) CCPATIO_HUB_BAKED_SHARED_SECRET;
+        }
+        return $secret;
+}
+
+/**
+ * Hub HMAC-SHA256 auth for server-to-server w3d-swatches/sync.
+ * Headers: X-CCPatio-Timestamp, X-CCPatio-Nonce, X-CCPatio-Signature.
+ *
+ * @param WP_REST_Request $req
+ * @return true|WP_Error
+ */
+function ccpatio_hub_w3d_verify_hub_hmac( $req ) {
+        $secret = ccpatio_hub_w3d_hub_secret();
+        if ( '' === $secret ) {
+                return new \\WP_Error( 'ccpatio_w3d_hmac', 'Hub sync secret not configured', array( 'status' => 401 ) );
+        }
+        $ts    = $req->get_header( 'x-ccpatio-timestamp' );
+        $nonce = $req->get_header( 'x-ccpatio-nonce' );
+        $sig   = $req->get_header( 'x-ccpatio-signature' );
+        if ( ! is_string( $ts ) || ! preg_match( '/^-?\\d+$/', $ts ) ) {
+                return new \\WP_Error( 'ccpatio_w3d_hmac_ts', 'invalid timestamp', array( 'status' => 401 ) );
+        }
+        $ts_i = (int) $ts;
+        if ( abs( time() - $ts_i ) > 300 ) {
+                return new \\WP_Error( 'ccpatio_w3d_hmac_ts', 'timestamp out of range', array( 'status' => 401 ) );
+        }
+        if ( ! is_string( $nonce ) || strlen( $nonce ) < 16 || strlen( $nonce ) > 128 || ! preg_match( '/^[\\x20-\\x7E]+$/', $nonce ) ) {
+                return new \\WP_Error( 'ccpatio_w3d_hmac_nonce', 'invalid nonce', array( 'status' => 401 ) );
+        }
+        $nonce_key = 'ccpatio_w3d_n_' . hash( 'sha256', $nonce );
+        if ( false !== get_transient( $nonce_key ) ) {
+                return new \\WP_Error( 'ccpatio_w3d_hmac_replay', 'nonce replay', array( 'status' => 401 ) );
+        }
+        $raw = $req->get_body();
+        if ( ! is_string( $raw ) ) {
+                $raw = '';
+        }
+        $expect = hash_hmac( 'sha256', $ts . '.' . $nonce . '.' . $raw, $secret );
+        $got    = is_string( $sig ) ? strtolower( $sig ) : '';
+        if ( ! hash_equals( strtolower( $expect ), $got ) ) {
+                return new \\WP_Error( 'ccpatio_w3d_hmac_sig', 'bad signature', array( 'status' => 401 ) );
+        }
+        set_transient( $nonce_key, '1', 600 );
+        return true;
+}
+
+/**
+ * Validate Hub push swatch patches (HTTP 400 on violation, before mutating options).
+ *
+ * @param mixed $swatches
+ * @return array|WP_Error map keyed by label
+ */
+function ccpatio_hub_w3d_validate_swatch_push( $swatches ) {
+        if ( ! is_array( $swatches ) ) {
+                return new \\WP_Error( 'ccpatio_w3d_swatches', 'swatches must be an array', array( 'status' => 400 ) );
+        }
+        if ( count( $swatches ) > 200 ) {
+                return new \\WP_Error( 'ccpatio_w3d_swatches', 'swatches max 200', array( 'status' => 400 ) );
+        }
+        $hosts = ccpatio_hub_w3d_allowed_texture_hosts();
+        $out   = array();
+        foreach ( $swatches as $row ) {
+                if ( ! is_array( $row ) ) {
+                        return new \\WP_Error( 'ccpatio_w3d_swatches', 'each swatch must be an object', array( 'status' => 400 ) );
+                }
+                $label = isset( $row['label'] ) ? trim( (string) $row['label'] ) : '';
+                if ( '' === $label || strlen( $label ) > 120 || preg_match( '/[<>\\x00-\\x1F\\x7F]/', $label ) ) {
+                        return new \\WP_Error( 'ccpatio_w3d_swatches', 'invalid label', array( 'status' => 400 ) );
+                }
+                $removed = ! empty( $row['removed'] );
+                // Tombstones store ONLY label + removed — never scale/url (avoids 0.0 poison).
+                if ( $removed ) {
+                        $out[ $label ] = array(
+                                'label'   => $label,
+                                'removed' => true,
+                        );
+                        continue;
+                }
+                $patch = array( 'label' => $label );
+                if ( array_key_exists( 'group', $row ) && null !== $row['group'] ) {
+                        $patch['group'] = sanitize_text_field( (string) $row['group'] );
+                }
+                if ( array_key_exists( 'sku', $row ) && null !== $row['sku'] ) {
+                        $patch['sku'] = sanitize_text_field( (string) $row['sku'] );
+                }
+                if ( ! isset( $row['url'] ) || ! is_string( $row['url'] ) ) {
+                        return new \\WP_Error( 'ccpatio_w3d_swatches', 'url required unless removed', array( 'status' => 400 ) );
+                }
+                $parts = wp_parse_url( $row['url'] );
+                $host  = is_array( $parts ) && isset( $parts['host'] ) ? (string) $parts['host'] : '';
+                $scheme = is_array( $parts ) && isset( $parts['scheme'] ) ? strtolower( (string) $parts['scheme'] ) : '';
+                if ( 'https' !== $scheme || ! in_array( $host, $hosts, true ) ) {
+                        return new \\WP_Error( 'ccpatio_w3d_swatches', 'url host not allowlisted', array( 'status' => 400 ) );
+                }
+                $patch['url'] = (string) $row['url'];
+                if ( array_key_exists( 'scale', $row ) ) {
+                        if ( null === $row['scale'] ) {
+                                $patch['scale'] = null;
+                        } elseif ( is_numeric( $row['scale'] ) ) {
+                                $scale = (float) $row['scale'];
+                                if ( ! is_finite( $scale ) || $scale < 0.25 || $scale > 200.0 ) {
+                                        return new \\WP_Error( 'ccpatio_w3d_swatches', 'scale out of range', array( 'status' => 400 ) );
+                                }
+                                $patch['scale'] = $scale;
+                        } else {
+                                return new \\WP_Error( 'ccpatio_w3d_swatches', 'invalid scale', array( 'status' => 400 ) );
+                        }
+                }
+                $out[ $label ] = $patch;
+        }
+        return $out;
+}
+
+/**
+ * @param mixed $ids
+ * @return array|WP_Error
+ */
+function ccpatio_hub_w3d_validate_purge_ids( $ids ) {
+        if ( null === $ids || ( is_array( $ids ) && 0 === count( $ids ) ) ) {
+                return array();
+        }
+        if ( ! is_array( $ids ) ) {
+                return new \\WP_Error( 'ccpatio_w3d_purge', 'purge_product_ids must be an array', array( 'status' => 400 ) );
+        }
+        if ( count( $ids ) > 500 ) {
+                return new \\WP_Error( 'ccpatio_w3d_purge', 'purge_product_ids max 500', array( 'status' => 400 ) );
+        }
+        $out = array();
+        foreach ( $ids as $id ) {
+                if ( is_bool( $id ) || ! is_numeric( $id ) ) {
+                        return new \\WP_Error( 'ccpatio_w3d_purge', 'purge_product_ids must be positive ints', array( 'status' => 400 ) );
+                }
+                $n = (int) $id;
+                if ( $n <= 0 || (float) $id !== (float) $n ) {
+                        return new \\WP_Error( 'ccpatio_w3d_purge', 'purge_product_ids must be positive ints', array( 'status' => 400 ) );
+                }
+                $out[] = $n;
+        }
+        return $out;
+}
+
+add_action(
+        'wp_head',
+        function() {
+                if ( ! function_exists( 'is_product' ) || ! is_product() ) {
+                        return;
+                }
+                $info = ccpatio_hub_w3d_is_native();
+                echo '<meta name="x-ccpatio-w3d-mode" content="' . esc_attr( $info['tag'] ) . '" />' . "\\n";
+        },
+        1
+);
+
+add_action(
+        'admin_notices',
+        function() {
+                if ( ! current_user_can( 'manage_woocommerce' ) ) {
+                        return;
+                }
+                $adapter = ccpatio_hub_w3d_swatch_adapter();
+                if ( 'legacy2' === $adapter['shape'] ) {
+                        echo '<div class="notice notice-warning"><p>' . esc_html( $adapter['reason'] ) . '</p></div>';
+                }
+        }
+);
+
+add_action(
+        'admin_init',
+        function() {
+                if ( ! current_user_can( 'manage_woocommerce' ) ) {
+                        return;
+                }
+                $adapter = ccpatio_hub_w3d_swatch_adapter();
+                if ( ! in_array( $adapter['shape'], array( 'yardi4', 'union3' ), true ) ) {
+                        return;
+                }
+                $autosync = (string) get_option( 'ccpatio_hub_w3d_autosync', '0' );
+                $hash     = ccpatio_hub_w3d_effective_hash();
+                $state    = get_option( 'ccpatio_hub_w3d_swatch_sync_state', array() );
+                $prev     = is_array( $state ) && isset( $state['hash'] ) ? (string) $state['hash'] : '';
+                $attempted = (string) get_option( 'ccpatio_hub_w3d_autosync_attempted_hash', '' );
+                if ( '0' === $autosync ) {
+                        if ( $hash !== $prev ) {
+                                add_action(
+                                        'admin_notices',
+                                        function() {
+                                                echo '<div class="notice notice-info"><p>' . esc_html__( 'PrimeView URL+scale support detected — click Sync 3D Swatches Only', 'ccpatio-hub-shipping' ) . '</p></div>';
+                                        }
+                                );
+                        }
+                        return;
+                }
+                if ( '1' === $autosync && $hash !== $attempted ) {
+                        update_option( 'ccpatio_hub_w3d_autosync_attempted_hash', $hash, false );
+                        ccpatio_hub_w3d_swatch_sync( false );
+                }
+        }
+);
+
+add_action(
+        'wp_ajax_ccpatio_hub_w3d_swatch_sync',
+        function() {
+                if ( ! current_user_can( 'manage_woocommerce' ) ) {
+                        wp_send_json_error( array( 'message' => 'forbidden' ), 403 );
+                }
+                check_ajax_referer( 'ccpatio_hub_w3d_swatch_sync' );
+                $dry = ! empty( $_POST['dry_run'] ) && '0' !== (string) $_POST['dry_run'] && 'false' !== (string) $_POST['dry_run'];
+                $state = ccpatio_hub_w3d_swatch_sync( $dry );
+                wp_send_json_success( $state );
+        }
+);
+
+add_action(
+        'rest_api_init',
+        function() {
+                register_rest_route(
+                        'ccpatio-hub/v1',
+                        '/w3d-swatches',
+                        array(
+                                'methods'             => 'GET',
+                                'permission_callback' => function() {
+                                        return current_user_can( 'manage_woocommerce' );
+                                },
+                                'callback'            => function() {
+                                        $adapter = ccpatio_hub_w3d_swatch_adapter();
+                                        $native  = ccpatio_hub_w3d_is_native();
+                                        return array(
+                                                'adapter'        => array(
+                                                        'shape'  => $adapter['shape'],
+                                                        'reason' => $adapter['reason'],
+                                                ),
+                                                'mode'           => ccpatio_hub_w3d_native_mode(),
+                                                'native'         => $native,
+                                                'hash'           => ccpatio_hub_w3d_effective_hash(),
+                                                'baked_hash'     => ccpatio_hub_w3d_registry_hash(),
+                                                'state'          => get_option( 'ccpatio_hub_w3d_swatch_sync_state', array() ),
+                                                'rows'           => ccpatio_hub_get_effective_w3d_registry(),
+                                                'baked_rows'     => ccpatio_hub_w3d_registry_rows(),
+                                                'dynamic'        => ccpatio_hub_get_dynamic_swatches(),
+                                                'autosync'       => (string) get_option( 'ccpatio_hub_w3d_autosync', '0' ),
+                                        );
+                                },
+                        )
+                );
+                register_rest_route(
+                        'ccpatio-hub/v1',
+                        '/w3d-swatches/sync',
+                        array(
+                                'methods'             => 'POST',
+                                'permission_callback' => function( $req ) {
+                                        if ( current_user_can( 'manage_woocommerce' ) ) {
+                                                return true;
+                                        }
+                                        return ccpatio_hub_w3d_verify_hub_hmac( $req );
+                                },
+                                'callback'            => function( $req ) {
+                                        $json = $req->get_json_params();
+                                        if ( ! is_array( $json ) ) {
+                                                $json = array();
+                                        }
+                                        // Hub HMAC: dry_run ONLY from signed JSON body (ignore unsigned ?dry_run=).
+                                        // WP admin session / app password may still use query param.
+                                        $via_admin = current_user_can( 'manage_woocommerce' );
+                                        if ( $via_admin ) {
+                                                $dry = ! empty( $json['dry_run'] ) || (bool) $req->get_param( 'dry_run' );
+                                        } else {
+                                                $dry = ! empty( $json['dry_run'] );
+                                        }
+                                        $persisted = false;
+                                        if ( array_key_exists( 'swatches', $json ) ) {
+                                                $validated = ccpatio_hub_w3d_validate_swatch_push( $json['swatches'] );
+                                                if ( is_wp_error( $validated ) ) {
+                                                        return $validated;
+                                                }
+                                                if ( ! $dry ) {
+                                                        $dyn = ccpatio_hub_get_dynamic_swatches();
+                                                        foreach ( $validated as $label => $patch ) {
+                                                                if ( ! empty( $patch['removed'] ) ) {
+                                                                        $dyn[ $label ] = array(
+                                                                                'label'   => $label,
+                                                                                'removed' => true,
+                                                                        );
+                                                                        continue;
+                                                                }
+                                                                $prev = isset( $dyn[ $label ] ) && is_array( $dyn[ $label ] ) ? $dyn[ $label ] : array( 'label' => $label );
+                                                                // Restoring over a tombstone: never array_merge stale removed fields; require url + scale.
+                                                                if ( ! empty( $prev['removed'] ) ) {
+                                                                        if ( ! isset( $patch['url'] ) || ! array_key_exists( 'scale', $patch ) ) {
+                                                                                return new \\WP_Error(
+                                                                                        'ccpatio_w3d_swatches',
+                                                                                        'url and scale required when restoring a tombstoned label',
+                                                                                        array( 'status' => 400 )
+                                                                                );
+                                                                        }
+                                                                        $fresh = array(
+                                                                                'label' => $label,
+                                                                                'url'   => (string) $patch['url'],
+                                                                                'scale' => $patch['scale'],
+                                                                        );
+                                                                        if ( isset( $patch['group'] ) ) {
+                                                                                $fresh['group'] = (string) $patch['group'];
+                                                                        }
+                                                                        if ( isset( $patch['sku'] ) ) {
+                                                                                $fresh['sku'] = (string) $patch['sku'];
+                                                                        }
+                                                                        $dyn[ $label ] = $fresh;
+                                                                        continue;
+                                                                }
+                                                                $dyn[ $label ] = array_merge( $prev, $patch );
+                                                                $dyn[ $label ]['label'] = $label;
+                                                                unset( $dyn[ $label ]['removed'] );
+                                                        }
+                                                        update_option( 'ccpatio_hub_w3d_dynamic_swatches', $dyn, false );
+                                                        $persisted = true;
+                                                }
+                                        }
+                                        $purge_in = array_key_exists( 'purge_product_ids', $json ) ? $json['purge_product_ids'] : null;
+                                        $purge_ids = ccpatio_hub_w3d_validate_purge_ids( $purge_in );
+                                        if ( is_wp_error( $purge_ids ) ) {
+                                                return $purge_ids;
+                                        }
+                                        $adapter = ccpatio_hub_w3d_swatch_adapter();
+                                        $shape   = (string) $adapter['shape'];
+                                        // Persist overlay even when PrimeView is still 1.0.3 / absent — do not require upsert.
+                                        if ( $persisted && ! in_array( $shape, array( 'yardi4', 'union3' ), true ) ) {
+                                                $hash  = ccpatio_hub_w3d_effective_hash();
+                                                $st    = get_option( 'ccpatio_hub_w3d_swatch_sync_state', array() );
+                                                $lgh   = ( is_array( $st ) && isset( $st['last_good_hash'] ) ) ? (string) $st['last_good_hash'] : '';
+                                                if ( ! empty( $purge_ids ) ) {
+                                                        ccpatio_hub_purge_phase1_pdp_caches( $purge_ids );
+                                                } else {
+                                                        ccpatio_hub_purge_phase1_pdp_caches();
+                                                }
+                                                return array(
+                                                        'persisted'      => true,
+                                                        'synced'         => false,
+                                                        'shape'          => ( 'absent' === $shape || 0 === strpos( $shape, 'unsupported' ) || '' === $shape ) ? 'absent' : $shape,
+                                                        'hash'           => $hash,
+                                                        'ok'             => false,
+                                                        'failed'         => array(),
+                                                        'dry_run'        => false,
+                                                        'plugin_ver'     => defined( 'CCPATIO_HUB_SHIPPING_VERSION' ) ? CCPATIO_HUB_SHIPPING_VERSION : '',
+                                                        'last_good_hash' => $lgh,
+                                                );
+                                        }
+                                        $state = ccpatio_hub_w3d_swatch_sync( $dry, ! empty( $purge_ids ) ? $purge_ids : null );
+                                        $state['persisted'] = $persisted;
+                                        $state['synced']    = ! empty( $state['ok'] ) && ! $dry;
+                                        return $state;
+                                },
+                        )
+                );
+        }
+);
+
+add_filter(
+        'wapf/html/option_attributes',
+        function() {
+                $args = func_get_args();
+                $attrs = isset( $args[0] ) && is_array( $args[0] ) ? $args[0] : array();
+                if ( ! is_array( $attrs ) ) {
+                        return $attrs;
+                }
+                $label = '';
+                foreach ( $args as $arg ) {
+                        if ( is_array( $arg ) && isset( $arg['label'] ) ) {
+                                $label = (string) $arg['label'];
+                                break;
+                        }
+                }
+                if ( '' === $label && isset( $attrs['data-wapf-label'] ) ) {
+                        $label = (string) $attrs['data-wapf-label'];
+                }
+                // Tombstones: strip w3d attrs for any removed overlay label across all PDPs.
+                if ( '' !== $label ) {
+                        $dyn = ccpatio_hub_get_dynamic_swatches();
+                        if ( isset( $dyn[ $label ] ) && is_array( $dyn[ $label ] ) && ! empty( $dyn[ $label ]['removed'] ) ) {
+                                unset( $attrs['data-w3d-hires'], $attrs['data-w3d-scale'], $attrs['data-w3d-texture-scale'] );
+                                return $attrs;
+                        }
+                }
+                $pid = 0;
+                if ( function_exists( 'get_queried_object_id' ) ) {
+                        $pid = (int) get_queried_object_id();
+                }
+                if ( $pid <= 0 && function_exists( 'get_the_ID' ) ) {
+                        $pid = (int) get_the_ID();
+                }
+                if ( ! in_array( $pid, ccpatio_hub_w3d_molded_white_ids(), true ) ) {
+                        return $attrs;
+                }
+                if ( 'White' !== $label ) {
+                        return $attrs;
+                }
+                unset( $attrs['data-w3d-hires'], $attrs['data-w3d-scale'], $attrs['data-w3d-texture-scale'] );
+                return $attrs;
+        },
+        999,
+        10
+);
+
+function ccpatio_hub_w3d_render_admin_card() {
+        if ( ! current_user_can( 'manage_woocommerce' ) ) {
+                return;
+        }
+        $adapter = ccpatio_hub_w3d_swatch_adapter();
+        $mode    = ccpatio_hub_w3d_native_mode();
+        $native  = ccpatio_hub_w3d_is_native();
+        $state   = get_option( 'ccpatio_hub_w3d_swatch_sync_state', array() );
+        if ( ! is_array( $state ) ) {
+                $state = array();
+        }
+        $nonce = wp_create_nonce( 'ccpatio_hub_w3d_swatch_sync' );
+        echo '<div class="card" id="ccpatio-hub-w3d-swatch-card" style="max-width:960px;padding:16px;margin-top:24px;">';
+        echo '<h2>' . esc_html__( '3D Swatches (PrimeView native handshake)', 'ccpatio-hub-shipping' ) . '</h2>';
+        echo '<p><strong>' . esc_html__( 'Adapter', 'ccpatio-hub-shipping' ) . ':</strong> ' . esc_html( $adapter['shape'] ) . ' — ' . esc_html( $adapter['reason'] ) . '</p>';
+        echo '<p><strong>' . esc_html__( 'Mode', 'ccpatio-hub-shipping' ) . ':</strong> ' . esc_html( $mode ) . ' → ' . esc_html( $native['tag'] ) . '</p>';
+        echo '<p><strong>' . esc_html__( 'Last sync', 'ccpatio-hub-shipping' ) . ':</strong> ';
+        echo esc_html( isset( $state['at'] ) ? (string) $state['at'] : '(never)' );
+        echo ' · ok=' . ( ! empty( $state['ok'] ) ? '1' : '0' );
+        echo ' · hash=' . esc_html( isset( $state['hash'] ) ? substr( (string) $state['hash'], 0, 12 ) : '' );
+        echo '</p>';
+        echo '<table class="widefat striped"><thead><tr><th>Label</th><th>Group</th><th>Scale</th><th>URL</th></tr></thead><tbody>';
+        foreach ( ccpatio_hub_get_effective_w3d_registry() as $row ) {
+                $scale = array_key_exists( 'scale', $row ) && null !== $row['scale'] ? (string) $row['scale'] : 'product';
+                $lab   = (string) ( $row['label'] ?? '' );
+                if ( ! empty( $row['removed'] ) ) {
+                        $lab .= ' [removed]';
+                }
+                echo '<tr><td>' . esc_html( $lab ) . '</td>';
+                echo '<td>' . esc_html( (string) ( $row['group'] ?? '' ) ) . '</td>';
+                echo '<td>' . esc_html( $scale ) . '</td>';
+                echo '<td style="word-break:break-all;">' . esc_html( (string) ( $row['url'] ?? '' ) ) . '</td></tr>';
+        }
+        echo '</tbody></table>';
+        echo '<p style="margin-top:12px;">';
+        echo '<button type="button" class="button" id="ccpatio-hub-w3d-dry" data-nonce="' . esc_attr( $nonce ) . '">' . esc_html__( 'Dry run', 'ccpatio-hub-shipping' ) . '</button> ';
+        echo '<button type="button" class="button button-primary" id="ccpatio-hub-w3d-sync" data-nonce="' . esc_attr( $nonce ) . '">' . esc_html__( 'Sync 3D Swatches Only', 'ccpatio-hub-shipping' ) . '</button>';
+        echo '</p><pre id="ccpatio-hub-w3d-sync-log" style="max-height:180px;overflow:auto;background:#111;color:#eee;padding:8px;"></pre>';
+        // Split tag open via concat so the v1819 opening-tag lock stays byte-stable.
+        echo '<' . 'script>(function(){function go(dry){var btn=dry?document.getElementById("ccpatio-hub-w3d-dry"):document.getElementById("ccpatio-hub-w3d-sync");var log=document.getElementById("ccpatio-hub-w3d-sync-log");if(!btn||!log)return;var body=new FormData();body.append("action","ccpatio_hub_w3d_swatch_sync");body.append("_ajax_nonce",btn.getAttribute("data-nonce")||"");body.append("dry_run",dry?"1":"0");log.textContent="Running…";fetch(ajaxurl,{method:"POST",credentials:"same-origin",body:body}).then(function(r){return r.json();}).then(function(j){log.textContent=JSON.stringify(j,null,2);}).catch(function(e){log.textContent=String(e);});}var d=document.getElementById("ccpatio-hub-w3d-dry");var s=document.getElementById("ccpatio-hub-w3d-sync");if(d)d.addEventListener("click",function(){go(true);});if(s)s.addEventListener("click",function(){go(false);});})();</' . 'script>';
+        echo '</div>';
+}
+
+
+/**
  * v1.8.14 Hub-32 Swatch Guard (+ v1.8.13 poison stripper fallback)
  * Binds every .wapf-swatch--image to Hub 2048px textures before PrimeView handlers.
  * v1.8.18: FAB-* resolve to content-addressed Supabase finishes/{SKU}/texture-2048-{sha8}.jpg and every FAB-* chip <img>
@@ -7797,7 +8780,29 @@ add_action( 'init', function(){ ccpatio_hub_try_action( 'ccpatio_hub_v1818_w3d_s
  * SketchUp material names (#30852 _Carrera_Marble_14 / _Color_M06_4) alias onto the Dekton / Frame targets.
  * Capture-phase pointerdown/mousedown/click/change + MutationObserver + immediate DOM pass.
  */
-add_action( 'wp_footer', function(){ ccpatio_hub_try_action( 'ccpatio_hub_legacy_w3d_swatch_guard' ); }, 99 );
+add_action( 'wp_head', function(){ ccpatio_hub_try_action( 'ccpatio_hub_v1816_ux_polish_css_emit' ); }, 99 );
+add_action( 'wp_footer', function(){
+        $native = function_exists( 'ccpatio_hub_w3d_is_native' ) ? ccpatio_hub_w3d_is_native() : array( 'native' => false );
+        // Native: polish once, never the legacy guard.
+        if ( ! empty( $native['native'] ) ) {
+                try {
+                        ccpatio_hub_try_action( 'ccpatio_hub_v1816_ux_polish' );
+                } catch ( \Throwable $e ) {
+                        if ( function_exists( 'error_log' ) ) {
+                                error_log( '[ccpatio-hub-shipping] ux-polish: ' . $e->getMessage() );
+                        }
+                }
+                return;
+        }
+        // Legacy: guard emits #ccpatio-legacy-w3d-swatch-guard and is the sole caller of ux-polish (once).
+        try {
+                ccpatio_hub_try_action( 'ccpatio_hub_legacy_w3d_swatch_guard' );
+        } catch ( \Throwable $e ) {
+                if ( function_exists( 'error_log' ) ) {
+                        error_log( '[ccpatio-hub-shipping] legacy-guard: ' . $e->getMessage() );
+                }
+        }
+}, 33 );
 function ccpatio_hub_legacy_w3d_swatch_guard() {
         if ( ! function_exists( 'is_product' ) || ! is_product() ) {
                 return;
@@ -7808,7 +8813,7 @@ function ccpatio_hub_legacy_w3d_swatch_guard() {
                 . 'var FAB=${V1818_FAB_ASSETS_JSON};try{window.__ccHubFab=FAB;}catch(eF){}'
                 . 'var POISON=/(?:^|[\\/_-])(?:white|black|bone|lite_beige|beige)_metallic_single_map\\.jpg$|bronze_v2_seamless_2048\\.jpg$/i;'
                 . 'var LIGHT=/white|canvas\\s*white|dumont|bone|beige|gray|grey|snowcap|snow\\s*cap/i;'
-                . 'var FAB_TILE_DEFAULT=12;var FAB_TILE_INCHES={"FAB-CAB-CLA":12,"FAB-RUE-COS":5.75,"FAB-PRE-FAW":23,"FAB-POS-SAP":6.5,"FAB-SHE-LIN":8.571,"FAB-CAN-HEN":12,"FAB-KIN-SIL":8,"FAB-BEA-ULT":12,"FAB-BLA-MOO":12,"FAB-SAV-ULT":12,"FAB-SNO-CAP":12};'
+                . 'var FAB_TILE_DEFAULT=12;var FAB_TILE_INCHES=${FAB_TILE_INCHES_LEGACY_JSON};Object.assign(FAB_TILE_INCHES,${FAB_TILE_INCHES_EXTRA_JSON});'
                 . 'window.__ccpatioCamClampV1819=1;window.__ccpatioPillowCtrlV1819=1;var ACT_CLS="w3d-viewer-"+"active",_photoMode=false,_explicit3dAt=0,_photoFixAt=0,_dedupeViewer=null,_dedupeKey="",_dedupeAt=0,_dedupeRes=false,_applyT=0,_applySig="";'
                 . 'function ensureMainHeader(){try{if(!document.querySelector(".main-header")){var d=document.createElement("div");d.className="main-header";d.hidden=true;d.setAttribute("aria-hidden","true");d.style.display="none";(document.body||document.documentElement).appendChild(d);}}catch(e){}}'
                 . 'ensureMainHeader();if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",ensureMainHeader);'
@@ -7875,13 +8880,12 @@ function ccpatio_hub_legacy_w3d_swatch_guard() {
                 . 'document.addEventListener("pointerdown",markGalleryIntent,true);document.addEventListener("click",markGalleryIntent,true);'
                 . 'try{var pmo=new MutationObserver(function(ms){for(var i=0;i<ms.length;i++){if(ms[i].attributeName==="class")enforcePhotoMode(ms[i].target);}});document.querySelectorAll(".woocommerce-product-gallery").forEach(function(g){pmo.observe(g,{attributes:true,attributeFilter:["class"]});});}catch(e){}'
                 . 'try{var _moT=0;var mo=new MutationObserver(function(muts){var added=false,attr=false;for(var i=0;i<muts.length;i++){if(muts[i].addedNodes&&muts[i].addedNodes.length){added=true;}if(muts[i].type==="attributes"&&(muts[i].attributeName==="data-w3d-booted"||muts[i].attributeName==="class")){attr=true;}}if(added){bindAll(document);scrub(document);tagPillowTargets();relabelTargetPills();}else if(attr){relabelTargetPills();}if((added||attr)&&!_moT){_moT=setTimeout(function(){_moT=0;clampAllCameras();},60);}});var root=document.querySelector(".wapf-wrapper")||document.querySelector("form.cart")||document.documentElement;mo.observe(root,{childList:true,subtree:true});document.querySelectorAll(".woocommerce-product-gallery,[data-w3d-config],.w3d-viewer--product-gallery").forEach(function(g){mo.observe(g,{attributes:true,attributeFilter:["class","data-w3d-booted"],childList:true,subtree:true});});}catch(e){}'
-                . '})();</script>' . "\n";
+                . '})();</script>' . "\\n";
         // v1.8.16: emit UX polish on the SAME proven wp_footer/99 PDP path as this swatch guard
-        // (v1.8.15 registered a separate priority-100 callback that silently no-op'd on live bravada-sofa).
-        // Own try/catch: UX polish must NEVER break the already-emitted #ccpatio-legacy-w3d-swatch-guard.
+        // (v1.8.21-C: wp_footer/33 Legacy calls ONLY this guard — no sibling polish; Gate-2 single emit).
         try {
                 ccpatio_hub_v1816_ux_polish();
-        } catch ( \\Throwable $e ) {
+        } catch ( \Throwable $e ) {
                 if ( function_exists( 'error_log' ) ) {
                         error_log( '[ccpatio-hub-shipping] ux-polish: ' . $e->getMessage() );
                 }
@@ -7955,20 +8959,10 @@ function ccpatio_hub_w3d_enabled_raw( $product_id ) {
         return is_scalar( $raw ) && in_array( strtolower( trim( (string) $raw ) ), array( 'yes', '1', 'true', 'on' ), true );
 }
 
-function ccpatio_hub_v1816_ux_polish() {
-        // v1.8.18: printed on every swatch-guard pass, no PHP one-shot. On PrimeView 3D PDPs a static flag
-        // set during an earlier wp_footer pass (whose output never reaches the page) suppressed the real
-        // copy on 45/45 3D PDPs; the script boots once via window.__ccpatioUxPolish instead.
+function ccpatio_hub_v1816_ux_polish_css_emit() {
         if ( ! function_exists( 'is_product' ) || ! is_product() ) {
                 return;
         }
-        $pid = function_exists( 'get_queried_object_id' ) ? (int) get_queried_object_id() : 0;
-        if ( $pid <= 0 && function_exists( 'get_the_ID' ) ) {
-                $pid = (int) get_the_ID();
-        }
-        // v1.8.19-rc2 (T1-4): PrimeView 3D PDP flag for the script below; isPvW3dPdp() keeps
-        // dedupeDesktopGalleries / mobileScrollTrap off these pages even if the tag is ever not stripped.
-        $w3d_meta_js = 'var CC_W3D_META_ON=' . ( ccpatio_hub_w3d_enabled_raw( $pid ) ? '1' : '0' ) . ';';
         echo '<style id="ccpatio-v1816-ux-polish-css"${CCPATIO_INLINE_NO_OPTIMIZE_ATTRS}>'
                 . 'body.cc-suppress-swatch-zoom .wttw,'
                 . 'body.cc-suppress-swatch-zoom .tt-img,'
@@ -8027,9 +9021,31 @@ function ccpatio_hub_v1816_ux_polish() {
                 . '#to_top,.back-to-top,.go-to-top,#ast-scroll-top{top:auto!important;bottom:10px!important;right:8px!important;left:auto!important;transform:scale(.80)!important;}'
                 . '}'
                 . '</style>' . "\\n";
+}
+
+function ccpatio_hub_v1816_ux_polish() {
+        // v1.8.18: printed on every swatch-guard pass, no PHP one-shot. On PrimeView 3D PDPs a static flag
+        // set during an earlier wp_footer pass (whose output never reaches the page) suppressed the real
+        // copy on 45/45 3D PDPs; the script boots once via window.__ccpatioUxPolish instead.
+        if ( ! function_exists( 'is_product' ) || ! is_product() ) {
+                return;
+        }
+        $pid = function_exists( 'get_queried_object_id' ) ? (int) get_queried_object_id() : 0;
+        if ( $pid <= 0 && function_exists( 'get_the_ID' ) ) {
+                $pid = (int) get_the_ID();
+        }
+        // v1.8.19-rc2 (T1-4): PrimeView 3D PDP flag for the script below; isPvW3dPdp() keeps
+        // dedupeDesktopGalleries / mobileScrollTrap off these pages even if the tag is ever not stripped.
+        $w3d_meta_js = 'var CC_W3D_META_ON=' . ( ccpatio_hub_w3d_enabled_raw( $pid ) ? '1' : '0' ) . ';';
+        // id="ccpatio-v1816-ux-polish-css" — CSS is emitted from wp_head css_emit (v1.8.21 strip survival).
+        $native_info = function_exists( 'ccpatio_hub_w3d_is_native' ) ? ccpatio_hub_w3d_is_native() : array( 'native' => false );
+        if ( ! empty( $native_info['native'] ) ) {
+                ccpatio_hub_v1816_ux_polish_native();
+                return;
+        }
         $mob_trap_guard = ( defined( 'CCPATIO_LEGACY_MOBILE_3D_BRIDGE_ENABLED' ) && CCPATIO_LEGACY_MOBILE_3D_BRIDGE_ENABLED ) ? '' : 'if(!isV2Engine())return;';
         echo '<script id="ccpatio-v1816-ux-polish"${CCPATIO_INLINE_NO_OPTIMIZE_ATTRS}>(function(){'
-                . 'if(window.__ccpatioUxPolish)return;window.__ccpatioUxPolish="1.8.20-airgap-a2-ux-polish";'
+                . 'if(window.__ccpatioUxPolish)return;window.__ccpatioUxPolish="1.8.21-airgap-a2-ux-polish";'
                 . 'var PID=' . (string) $pid . ';'
                 . $w3d_meta_js
                 . 'function ready(fn){if(document.readyState!=="loading")fn();else document.addEventListener("DOMContentLoaded",fn);}'
@@ -8110,6 +9126,36 @@ function ccpatio_hub_v1816_ux_polish() {
                 . 'ready(function(){bootUx();window.addEventListener("load",function(){relabelPills();dedupeDesktopGalleries();dedupe30812();stageNotes();ensureView3dPill();mobileScrollTrap();enableStickyDesktop();pinAccessiBe();if(!window.__ccpatioPillowCtrlV1819)armPillowIsolationGuard();},true);window.addEventListener("resize",function(){dedupeDesktopGalleries();enableStickyDesktop();ensureView3dPill();mobileScrollTrap();pinAccessiBe();},{passive:true});document.addEventListener("pointerdown",onPillowSwatchPick,true);document.addEventListener("click",function(ev){var t=ev.target;if(!(t instanceof Element))return;if(t.closest("[data-w3d-material-target],.w3d-material-selector,.ccpatio-mobile-"+"3d-toggle,.flex-control-nav,a.woocommerce-product-gallery__trigger,.cc-v1816-view-3d-btn")){scheduleUxRefresh();}onPillClick(ev);onPillowSwatchPick(ev);},true);document.addEventListener("change",onPillowSwatchPick,true);document.addEventListener("w3d-material-target-change",function(){scheduleClearYellow();relabelPills();ensureView3dPill();},true);document.addEventListener("pointermove",positionTexturedZoom,true);});'
                 . '})();</script>' . "\\n";
 }
+
+function ccpatio_hub_v1816_ux_polish_native() {
+        if ( ! function_exists( 'is_product' ) || ! is_product() ) {
+                return;
+        }
+        $pid = function_exists( 'get_queried_object_id' ) ? (int) get_queried_object_id() : 0;
+        if ( $pid <= 0 && function_exists( 'get_the_ID' ) ) {
+                $pid = (int) get_the_ID();
+        }
+        // Split tag open via concat so the v1819 opening-tag lock stays byte-stable.
+        echo '<' . 'script id="ccpatio-v1816-ux-polish"${CCPATIO_INLINE_NO_OPTIMIZE_ATTRS}>(function(){'
+                . 'if(window.__ccpatioUxPolish)return;window.__ccpatioUxPolish="1.8.21-airgap-a2-ux-polish";'
+                . 'var PID=' . (string) $pid . ';'
+                . 'function ready(fn){if(document.readyState!=="loading")fn();else document.addEventListener("DOMContentLoaded",fn);}'
+                . 'function qsa(s,r){return Array.prototype.slice.call((r||document).querySelectorAll(s));}'
+                . 'function txt(el){return String(el&&el.textContent||"").replace(/\\s+/g," ").trim();}'
+                . 'function cleanVariationLabel(raw){return String(raw||"").replace(/\\s+/g," ").trim().replace(/^(?:select|choose)\\s+(?:an?\\s+)?/i,"").replace(/[\\s:*]+$/,"").trim();}'
+                . 'function unselectedLabels(form){var root=form.querySelector("table.variations,.variations")||form;var sels=qsa("select",root).filter(function(s){return !s.value;});var out=[],seen={};sels.forEach(function(s){var wrap=s.closest("tr, .variations tr, .form-row");var label=wrap?wrap.querySelector("label"):null;var nice=cleanVariationLabel(label?txt(label):String(s.getAttribute("name")||"").replace(/^attribute_/,"").replace(/pa_/,"").replace(/-/g," "));if(!nice)nice="Configuration";var key=nice.toLowerCase();if(seen[key])return;seen[key]=1;out.push(nice);});return out.length?out:["Configuration"];}'
+                . 'function formatMoney(n){try{return "$"+Number(n).toLocaleString("en-US",{minimumFractionDigits:2,maximumFractionDigits:2});}catch(e){return "$"+Number(n).toFixed(2);}}'
+                . 'function minPositiveFromVariations(form){try{var raw=form.getAttribute("data-product_variations");if(!raw||raw==="false")return null;var arr=JSON.parse(raw);if(!Array.isArray(arr))return null;var vals=[];for(var i=0;i<arr.length;i++){var v=arr[i]||{};var n=Number(v.display_price!=null?v.display_price:v.display_regular_price);if(Number.isFinite(n)&&n>0)vals.push(n);}if(!vals.length)return null;return Math.min.apply(null,vals);}catch(e){return null;}}'
+                . 'function minPositiveFromSummaryPrice(){var nodes=qsa(".elementor-widget-woocommerce-product-price .price, .summary p.price, .summary span.price, .entry-summary .price");var vals=[];nodes.forEach(function(el){if(el.closest("header, .elementor-location-header, .wapf-product-totals, .widget_shopping_cart, .elementor-menu-cart"))return;var clone=el.cloneNode(true);qsa("del, .screen-reader-text",clone).forEach(function(n){n.remove();});var prefer=clone.querySelector("ins")||clone;var t=txt(prefer);var re=/\\$([0-9,]+(?:\\.[0-9]{2})?)/g;var m;while((m=re.exec(t))){var n=Number(String(m[1]).replace(/,/g,""));if(Number.isFinite(n)&&n>0)vals.push(n);}});if(!vals.length)return null;return Math.min.apply(null,vals);}'
+                . 'function resolveMinPrice(form){var n=minPositiveFromVariations(form);if(!(Number.isFinite(n)&&n>0))n=minPositiveFromSummaryPrice();if(!(Number.isFinite(n)&&n>0))return null;return formatMoney(n);}'
+                . 'function ensureTotalsCallout(form){var box=form.querySelector(".cc-v1815-totals-callout");if(!box){box=document.createElement("div");box.className="cc-v1815-totals-callout";box.setAttribute("role","status");var anchor=form.querySelector(".wapf-product-totals")||form.querySelector(".single_variation_wrap")||form;anchor.parentNode.insertBefore(box,anchor);}return box;}'
+                . 'function syncTotalsGuard(form){if(!form||form.getAttribute("data-cc-v1815-totals-busy")==="1")return;form.setAttribute("data-cc-v1815-totals-busy","1");try{var vid=Number((form.querySelector("input.variation_id")||{}).value||0);var totals=form.querySelector(".wapf-product-totals");var callout=ensureTotalsCallout(form);var labels=unselectedLabels(form);var joined=labels.join(" & ");var minPrice=resolveMinPrice(form);var need=vid<=0;var zeroText=false;if(totals){var raw=txt(totals);if(/\\$0(?:\\.00)?/.test(raw)&&!/\\$[1-9]/.test(raw))zeroText=true;}if(need||zeroText){if(totals&&totals.style.display!=="none")totals.style.display="none";var next=minPrice?("Starting at "+minPrice+" — select "+joined+" above to calculate your exact total"):("Select "+joined+" above to calculate your exact total");if(callout.textContent!==next)callout.textContent=next;if(!callout.classList.contains("is-visible"))callout.classList.add("is-visible");}else{if(totals&&totals.style.display==="none")totals.style.display="";if(callout.classList.contains("is-visible"))callout.classList.remove("is-visible");}}finally{form.removeAttribute("data-cc-v1815-totals-busy");}}'
+                . 'function bindTotalsGuard(){qsa("form.variations_form").forEach(function(form){syncTotalsGuard(form);qsa("select",form).forEach(function(s){s.addEventListener("change",function(){syncTotalsGuard(form);});});try{if(window.jQuery){window.jQuery(form).on("found_variation reset_data woocommerce_variation_has_changed show_variation hide_variation check_variations",function(){syncTotalsGuard(form);});}}catch(e){}});}'
+                . 'function ensureMainHeader(){try{if(!document.querySelector(".main-header")){var d=document.createElement("div");d.className="main-header";d.hidden=true;d.setAttribute("aria-hidden","true");d.style.display="none";(document.body||document.documentElement).appendChild(d);}}catch(e){}}'
+                . 'ready(function(){ensureMainHeader();bindTotalsGuard();});'
+                . '})();</' . 'script>' . "\\n";
+}
+
 `;
 
 
@@ -8118,7 +9164,7 @@ Contributors: ccpatio
 Requires at least: 5.8
 Tested up to: 6.7
 Requires PHP: 7.4
-Stable tag: 1.8.20
+Stable tag: 1.8.21
 License: Proprietary
 
 Bridges WooCommerce checkout shipping to Hub Middleware (https://hub.ccpatio.com/api/shipping/quote),
@@ -8126,6 +9172,8 @@ provides WooCommerce → CC Patio Hub Sync (1-Click Pull & Sync), local 1-Click 
 native Optional Add-Ons dynamic cart pricing, Track A buyer-option contracts (singleton axis prune,
 exclusive upfront add-ons, conditional Dekton, interactive fabric color), and APF → canonical Katana
 SKU order-meta guard (_ccpatio_cushion_sku / _ccpatio_frame_sku / _ccpatio_tabletop_sku / _ccpatio_addons_selected_json).
+
+v1.8.21 (airgap-a2-ux-polish): W3D native handshake — baked 32-row swatch registry + adapter Reflection for W3D_Swatches::upsert_swatch (yardi4/union3), Sync 3D Swatches Only (dry-run + live) with phase-1 PDP cache purge, REST /ccpatio-hub/v1/w3d-swatches, mode live/log/off with x-ccpatio-w3d-mode meta, prio-33 strip survival (CSS in wp_head/99; guard+ux-polish at wp_footer/33), native UX polish variant (no W3DViewer wraps), molded White strip on 28316/28325/28326/28335.
 
 v1.8.20 (airgap-a2-ux-polish): Strip-proof storefront guard + UX polish (neutralize signature tokens; Nitro/LiteSpeed/CF no-optimize attrs). One texture apply per click with photo-mode lock. SSR Starting-at callout for variable ecommerce PDPs so bare $0.00 never stands alone.
 
@@ -8165,11 +9213,11 @@ v1.8.2 (TJM fabric guard + E-Commerce fabric lock): FIN-TJM-*/3P-* never render 
 
 v1.8.1 (flea fly-through remediation): Hub draftPostIds twins are drafted and their SKUs released as DRAFT-DUP-<id>-<sku> BEFORE bind so the canonical post claims its SKU (WOOSAH-TWIN); overwrite_legacy_media only replaces the gallery with a non-empty Hub gallery and otherwise keeps the existing gallery minus the hero; required swatch validation ignores hidden inputs; showroom_inquiry PDPs never show "out of stock"; WAPF Options / Grand total re-sync after WAPF re-renders.
 
-Build: airgap-a2-ux-polish (v1.8.20) — storefront rescue (Elementor-safe accordions + stale-copy filter + Hub Optional Add-Ons live + accent pillow 3D + camera clamp + _w3d_* self-heal + content-addressed fabrics) + CORS guard + AccessiBe mobile pin + UX polish suite (footer-path fix + dual-gallery + View in 3D pill) + hard v2 air-gap + Legacy-W3D Hub-32 Swatch Guard + legacy .obj default + $25 'edit'-context purchasable floor + fail-closed commerce guard + multi-pass cart pricing + HPOS/Blocks FeaturesUtil + ≤16s quote timeout + Pull commerce-mode ringfence.
+Build: airgap-a2-ux-polish (v1.8.21) — storefront rescue (Elementor-safe accordions + stale-copy filter + Hub Optional Add-Ons live + accent pillow 3D + camera clamp + _w3d_* self-heal + content-addressed fabrics) + CORS guard + AccessiBe mobile pin + UX polish suite (footer-path fix + dual-gallery + View in 3D pill) + hard v2 air-gap + Legacy-W3D Hub-32 Swatch Guard + legacy .obj default + $25 'edit'-context purchasable floor + fail-closed commerce guard + multi-pass cart pricing + HPOS/Blocks FeaturesUtil + ≤16s quote timeout + Pull commerce-mode ringfence.
 
 == Setup ==
-1. Upload and activate this plugin (v1.8.20 / build airgap-a2-ux-polish) on your WooCommerce store.
-2. Confirm Plugins list shows Version 1.8.20 (and CC Patio Build: airgap-a2-ux-polish in the plugin header). Confirm view-source meta name="x-ccpatio-hub-build" content="1.8.20-airgap-a2-ux-polish".
+1. Upload and activate this plugin (v1.8.21 / build airgap-a2-ux-polish) on your WooCommerce store.
+2. Confirm Plugins list shows Version 1.8.21 (and CC Patio Build: airgap-a2-ux-polish in the plugin header). Confirm view-source meta name="x-ccpatio-hub-build" content="1.8.21-airgap-a2-ux-polish".
 3. Activation auto-sets lbs/in/calc_taxes and attaches CC Patio Hub Freight to the US zone when possible.
 4. Authenticated Hub downloads pre-bake Hub URL + shared secret (still editable under WP Admin → WooCommerce → CC Patio Hub Sync AND the shipping method instance settings).
 5. Click "1-Click Auto-Configure Store Settings, Webhooks, Shipping Zone & TaxJar Flags".

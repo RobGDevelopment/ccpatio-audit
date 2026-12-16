@@ -10,11 +10,12 @@ import {
   buildCcpatioHubShippingZip,
 } from "@/server/shipping/woo-shipping-plugin-zip";
 import { HUB_SHIPPING_PLUGIN_VERSION as CLIENT_PLUGIN_VERSION } from "@/server/shipping/hub-shipping-plugin-version";
+import { EXPECTED_HUB_VERSION } from "./helpers/expected-hub-version";
 
 describe("PR #31 mobile 3D gallery bridge", () => {
   it("keeps Version 1.8.20 and stamps airgap-a2-ux-polish build", () => {
-    expect(HUB_SHIPPING_PLUGIN_VERSION).toBe("1.8.20");
-    expect(CLIENT_PLUGIN_VERSION).toBe("1.8.20");
+    expect(HUB_SHIPPING_PLUGIN_VERSION).toBe(EXPECTED_HUB_VERSION);
+    expect(CLIENT_PLUGIN_VERSION).toBe(EXPECTED_HUB_VERSION);
     expect(HUB_SHIPPING_PLUGIN_BUILD).toBe("airgap-a2-ux-polish");
     expect(CCPATIO_HUB_SHIPPING_PHP).toContain(
       "define( 'CCPATIO_HUB_SHIPPING_BUILD', 'airgap-a2-ux-polish' )",

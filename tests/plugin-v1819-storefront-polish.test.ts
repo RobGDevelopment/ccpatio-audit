@@ -27,6 +27,7 @@ import {
   HUB_SHIPPING_PLUGIN_VERSION,
   V1818_FAB_ASSETS,
 } from "../src/server/shipping/woo-shipping-plugin-zip";
+import { EXPECTED_HUB_VERSION, EXPECTED_ASSET_VER, EXPECTED_BUILD } from "./helpers/expected-hub-version";
 
 const php = buildCcpatioHubShippingPhp({
   hubUrl: "https://hub.ccpatio.com",
@@ -354,9 +355,9 @@ const all5 = (url: string) => [url, url, url, url, url];
 
 describe("v1.8.19-rc1 — version, air-gap, surviving-tag contracts", () => {
   it("bumps version cleanly while preserving vendor & v2 boundaries", () => {
-    expect(HUB_SHIPPING_PLUGIN_VERSION).toBe("1.8.20");
-    expect(HUB_SHIPPING_ASSET_VER).toBe("1.8.20-ux");
-    expect(php).toContain(`content="1.8.20-${HUB_SHIPPING_PLUGIN_BUILD}"`);
+    expect(HUB_SHIPPING_PLUGIN_VERSION).toBe(EXPECTED_HUB_VERSION);
+    expect(HUB_SHIPPING_ASSET_VER).toBe(EXPECTED_ASSET_VER);
+    expect(php).toContain(`content="${EXPECTED_HUB_VERSION}-${HUB_SHIPPING_PLUGIN_BUILD}"`);
     expect(php).toContain("define( 'CCPATIO_LEGACY_MOBILE_3D_BRIDGE_ENABLED', false );");
     expect(php).toContain("define( 'CCPATIO_3D_V2_STOREFRONT_ENABLED', false );");
     expect(php).toContain("define( 'CCPATIO_STOREFRONT_ADDONS_ENABLED', true );");
@@ -1409,11 +1410,11 @@ describe("v1.8.20 — guardrails (opening tags + surviving-tag contracts)", () =
   });
 
   it("version constants are 1.8.20", () => {
-    expect(HUB_SHIPPING_PLUGIN_VERSION).toBe("1.8.20");
+    expect(HUB_SHIPPING_PLUGIN_VERSION).toBe(EXPECTED_HUB_VERSION);
     expect(HUB_SHIPPING_PLUGIN_BUILD).toBe("airgap-a2-ux-polish");
-    expect(HUB_SHIPPING_ASSET_VER).toBe("1.8.20-ux");
-    expect(php).toContain("define( 'CCPATIO_HUB_SHIPPING_VERSION', '1.8.20' );");
-    expect(php).toContain('<meta name="x-ccpatio-hub-build" content="1.8.20-airgap-a2-ux-polish" />');
+    expect(HUB_SHIPPING_ASSET_VER).toBe(EXPECTED_ASSET_VER);
+    expect(php).toContain(`define( 'CCPATIO_HUB_SHIPPING_VERSION', '${EXPECTED_HUB_VERSION}' );`);
+    expect(php).toContain(`<meta name="x-ccpatio-hub-build" content="${EXPECTED_HUB_VERSION}-${EXPECTED_BUILD}" />`);
   });
 });
 
@@ -1604,7 +1605,7 @@ phpDescribe("v1.8.19-rc2 — real PHP runtime (plugin-php-harness-v1818)", () =>
     const plain = harness("render");
     const isolated = harness("render", ["--isolate=1"]);
     expect(isolated.stdout).toContain(`HARNESS_OK mode=render isolated=1 processes=${products.length} products=${products.length} errors=0`);
-    const stamp = '<meta name="x-ccpatio-hub-build" content="1.8.20-airgap-a2-ux-polish" />';
+    const stamp = `<meta name="x-ccpatio-hub-build" content="${EXPECTED_HUB_VERSION}-${EXPECTED_BUILD}" />`;
     const stamped = (doc: { products: Rendered[] }) => doc.products.filter((p) => htmlOf(p).includes(stamp)).length;
     expect(stamped(plain.doc)).toBe(1);
     expect(stamped(isolated.doc)).toBe(products.length);

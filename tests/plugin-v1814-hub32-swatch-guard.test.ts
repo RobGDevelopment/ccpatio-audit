@@ -19,6 +19,7 @@ import {
   HUB_SHIPPING_ASSET_VER as CLIENT_ASSET_VER,
   HUB_SHIPPING_PLUGIN_VERSION as CLIENT_PLUGIN_VERSION,
 } from "@/server/shipping/hub-shipping-plugin-version";
+import { EXPECTED_HUB_VERSION, EXPECTED_ASSET_VER, EXPECTED_BUILD } from "./helpers/expected-hub-version";
 
 const SUPA = "https://nnvxmrwazvxuojgvzxrz.supabase.co/storage/v1/object/public/product-images/finishes";
 /** v1.8.18 content-addressed object path: a new URL per byte change, so the CDN can never serve stale bytes. */
@@ -124,16 +125,16 @@ describe("plugin v1.8.18 — hub32 swatch guard + air-gap", () => {
   });
 
   it("ships Version 1.8.20 / airgap-a2-ux-polish", () => {
-    expect(HUB_SHIPPING_PLUGIN_VERSION).toBe("1.8.20");
-    expect(CLIENT_PLUGIN_VERSION).toBe("1.8.20");
+    expect(HUB_SHIPPING_PLUGIN_VERSION).toBe(EXPECTED_HUB_VERSION);
+    expect(CLIENT_PLUGIN_VERSION).toBe(EXPECTED_HUB_VERSION);
     expect(HUB_SHIPPING_PLUGIN_BUILD).toBe("airgap-a2-ux-polish");
-    expect(HUB_SHIPPING_ASSET_VER).toBe("1.8.20-ux");
-    expect(CLIENT_ASSET_VER).toBe("1.8.20-ux");
-    expect(CCPATIO_HUB_SHIPPING_PHP).toContain("Version: 1.8.20");
-    expect(php).toContain("define( 'CCPATIO_HUB_SHIPPING_VERSION', '1.8.20' );");
+    expect(HUB_SHIPPING_ASSET_VER).toBe(EXPECTED_ASSET_VER);
+    expect(CLIENT_ASSET_VER).toBe(EXPECTED_ASSET_VER);
+    expect(CCPATIO_HUB_SHIPPING_PHP).toContain(`Version: ${EXPECTED_HUB_VERSION}`);
+    expect(php).toContain(`define( 'CCPATIO_HUB_SHIPPING_VERSION', '${EXPECTED_HUB_VERSION}' );`);
     expect(php).toContain("define( 'CCPATIO_HUB_SHIPPING_BUILD', 'airgap-a2-ux-polish' );");
-    expect(php).toContain('content="1.8.20-airgap-a2-ux-polish"');
-    expect(CCPATIO_HUB_SHIPPING_README).toContain("Stable tag: 1.8.20");
+    expect(php).toContain(`content="${EXPECTED_HUB_VERSION}-${EXPECTED_BUILD}"`);
+    expect(CCPATIO_HUB_SHIPPING_README).toContain(`Stable tag: ${EXPECTED_HUB_VERSION}`);
   });
 
   it("FAB-* resolve to content-addressed Supabase texture-2048-{sha8}.jpg; DKT-* and PWD-* stay frozen", () => {

@@ -14,6 +14,7 @@ import {
   buildCcpatioHubShippingPhp,
   hubShippingPhpHasV186ZeroTrust,
 } from "@/server/shipping/woo-shipping-plugin-zip";
+import { EXPECTED_HUB_VERSION } from "./helpers/expected-hub-version";
 
 const HARNESS_SRC = path.resolve(process.cwd(), "scripts", "ops", "plugin-php-harness.php");
 
@@ -67,7 +68,7 @@ describe("plugin v1.8.6 — zero-trust sync + cart", () => {
   });
 
   it("ships v1.8.13 / airgap-a2-ux-polish (v1.8.6 contract + $25 floor) and passes hubShippingPhpHasV186ZeroTrust", () => {
-    expect(HUB_SHIPPING_PLUGIN_VERSION).toBe("1.8.20");
+    expect(HUB_SHIPPING_PLUGIN_VERSION).toBe(EXPECTED_HUB_VERSION);
     expect(HUB_SHIPPING_PLUGIN_BUILD).toBe("airgap-a2-ux-polish");
     expect(hubShippingPhpHasV186ZeroTrust()).toBe(true);
     expect(hubShippingPhpHasV186ZeroTrust(baked)).toBe(true);

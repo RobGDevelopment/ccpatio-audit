@@ -12,6 +12,7 @@ import {
   buildCcpatioHubShippingZip,
   CCPATIO_INLINE_NO_OPTIMIZE_ATTRS,
 } from "@/server/shipping/woo-shipping-plugin-zip";
+import { EXPECTED_HUB_VERSION, EXPECTED_BUILD } from "./helpers/expected-hub-version";
 
 function unquotePhpSingle(lit: string): string {
   const inner = lit.slice(1, -1);
@@ -94,7 +95,7 @@ const php = buildCcpatioHubShippingPhp({
 describe("plugin v1.8.18 UX polish — behavioral JSDOM", () => {
   it("syntax-checks extracted UX IIFE via new Function", () => {
     const js = extractUxJs(php, 27650);
-    expect(js).toContain('window.__ccpatioUxPolish="1.8.20-airgap-a2-ux-polish"');
+    expect(js).toContain(`window.__ccpatioUxPolish="${EXPECTED_HUB_VERSION}-${EXPECTED_BUILD}"`);
     expect(js).toContain("isVisibleBox");
     expect(js).toContain("ensureView3dPill");
     expect(js).not.toContain("dedupeExtraGalleries");
@@ -607,7 +608,7 @@ describe("plugin v1.8.18 UX polish — behavioral JSDOM", () => {
     // v1.8.18: no PHP one-shot (an earlier discarded wp_footer pass tripped it on PrimeView 3D PDPs);
     // the script boots once in the browser instead.
     expect(php).not.toContain("static $ux_printed");
-    expect(php).toContain('if(window.__ccpatioUxPolish)return;window.__ccpatioUxPolish="1.8.20-airgap-a2-ux-polish";');
+    expect(php).toContain(`if(window.__ccpatioUxPolish)return;window.__ccpatioUxPolish="${EXPECTED_HUB_VERSION}-${EXPECTED_BUILD}";`);
     expect(php).toContain("get_queried_object_id");
     expect(php).toContain("ccpatio_hub_v1816_ux_polish();");
     expect(php).toContain("ccpatio_hub_legacy_w3d_swatch_guard");

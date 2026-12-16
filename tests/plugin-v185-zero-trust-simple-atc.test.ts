@@ -17,6 +17,7 @@ import {
   preflightWooImageUrls,
   probeRemoteImageUrl,
 } from "@/server/woocommerce/woo-catalog-sync";
+import { EXPECTED_HUB_VERSION } from "./helpers/expected-hub-version";
 
 function slicePhpFn(php: string, name: string): string {
   const start = php.indexOf(`\nfunction ${name}(`);
@@ -38,7 +39,7 @@ function slicePhpFn(php: string, name: string): string {
 
 describe("plugin v1.8.5 — zero-trust simple ATC", () => {
   it("ships current zero-trust build (inherits v1.8.5 simple-ATC guards) with Throwable guards + build meta + shell CSS", () => {
-    expect(HUB_SHIPPING_PLUGIN_VERSION).toBe("1.8.20");
+    expect(HUB_SHIPPING_PLUGIN_VERSION).toBe(EXPECTED_HUB_VERSION);
     expect(HUB_SHIPPING_PLUGIN_BUILD).toBe("airgap-a2-ux-polish");
     expect(CCPATIO_HUB_SHIPPING_PHP).toContain(`Version: ${HUB_SHIPPING_PLUGIN_VERSION}`);
     expect(CCPATIO_HUB_SHIPPING_PHP).toContain(
