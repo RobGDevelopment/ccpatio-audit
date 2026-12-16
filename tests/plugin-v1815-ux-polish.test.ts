@@ -1,5 +1,5 @@
 /**
- * v1.8.16 UX polish — real JSDOM behavioral execution + PHP render-path proof.
+ * v1.8.18 UX polish — real JSDOM behavioral execution + PHP render-path proof.
  */
 import { describe, expect, it } from "vitest";
 import { JSDOM } from "jsdom";
@@ -17,7 +17,11 @@ function unquotePhpSingle(lit: string): string {
   return inner.replace(/\\'/g, "'").replace(/\\\\/g, "\\");
 }
 
-function extractUxJs(php: string, pid: number): string {
+/**
+ * `w3dMetaOn` (v1.8.19-rc2): emulate the `var CC_W3D_META_ON=<0|1>;` statement PHP prints right after PID from
+ * the raw `_w3d_enabled` postmeta. Omitted = the statement is absent, as in the bare PHP string literals.
+ */
+function extractUxJs(php: string, pid: number, w3dMetaOn?: boolean): string {
   const startNeedle = 'echo \'<script id="ccpatio-v1816-ux-polish">(function(){';
   const i = php.indexOf(startNeedle);
   if (i < 0) throw new Error("missing ux polish script echo");
@@ -36,6 +40,9 @@ function extractUxJs(php: string, pid: number): string {
   let raw = parts.join("");
   raw = raw.replace(/var PID=;/, `var PID=${pid};`);
   raw = raw.replace(/var PID=\d+;/, `var PID=${pid};`);
+  if (w3dMetaOn !== undefined) {
+    raw = raw.replace(/var PID=\d+;/, (m) => `${m}var CC_W3D_META_ON=${w3dMetaOn ? 1 : 0};`);
+  }
   let body = raw
     .replace(/^<script[^>]*>/i, "")
     .replace(/<\/script>[\s\S]*$/i, "")
@@ -82,10 +89,10 @@ const php = buildCcpatioHubShippingPhp({
   sharedSecret: "verify-secret",
 });
 
-describe("plugin v1.8.16 UX polish — behavioral JSDOM", () => {
+describe("plugin v1.8.18 UX polish — behavioral JSDOM", () => {
   it("syntax-checks extracted UX IIFE via new Function", () => {
     const js = extractUxJs(php, 27650);
-    expect(js).toContain('window.__ccpatioUxPolish="1.8.16-airgap-a2-ux-polish"');
+    expect(js).toContain('window.__ccpatioUxPolish="1.8.19-airgap-a2-ux-polish"');
     expect(js).toContain("isVisibleBox");
     expect(js).toContain("ensureView3dPill");
     expect(js).not.toContain("dedupeExtraGalleries");
@@ -241,6 +248,161 @@ describe("plugin v1.8.16 UX polish — behavioral JSDOM", () => {
     expect(gallery.classList.contains("cc-v1815-sticky-left")).toBe(false);
   });
 
+  /**
+   * v1.8.19-rc2 declared contract change (T1-4): dedupeDesktopGalleries is hard-gated off on PrimeView 3D
+   * PDPs (`_w3d_enabled=yes`, `[data-w3d-config]`, `.w3d-viewer--product-gallery`, `.w3d-viewer-container`).
+   * The positive case therefore runs on a non-3D PDP; the 3D fixture this test used through rc1 is now the
+   * negative case below and must end with zero galleries parked.
+   */
+  const dedupeSelector = `<div class="w3d-material-selector">
+      <button data-w3d-material-target="cushion">Cushion</button>
+      <button data-w3d-material-target="pillows">Pillows</button>
+    </div>`;
+  function mountDesktopDedupe(html: string, pid: number, w3dMetaOn?: boolean) {
+    const dom = new JSDOM(html, {
+      url: `https://www.ccpatio.com/product/test/?p=${pid}`,
+      pretendToBeVisual: true,
+      runScripts: "outside-only",
+    });
+    const { window } = dom;
+    Object.defineProperty(window, "matchMedia", {
+      configurable: true,
+      value: (q: string) => ({
+        matches: String(q).includes("min-width:1025"),
+        media: q,
+        addListener() {},
+        removeListener() {},
+        addEventListener() {},
+        removeEventListener() {},
+        dispatchEvent() {
+          return false;
+        },
+      }),
+    });
+    window.HTMLElement.prototype.getBoundingClientRect = function () {
+      if (this.classList?.contains("woocommerce-product-gallery") || this.tagName === "CANVAS") {
+        return { x: 0, y: 0, width: 480, height: 520, top: 0, left: 0, bottom: 520, right: 480, toJSON() {} };
+      }
+      return { x: 0, y: 0, width: 200, height: 40, top: 0, left: 0, bottom: 40, right: 200, toJSON() {} };
+    };
+    window.eval(extractUxJs(php, pid, w3dMetaOn));
+    window.document.dispatchEvent(new window.Event("DOMContentLoaded", { bubbles: true }));
+    window.dispatchEvent(new window.Event("load"));
+    window.dispatchEvent(new window.Event("resize"));
+    return window.document;
+  }
+
+  it("desktop dedupe on a non-3D PDP (_w3d_enabled=no, no data-w3d-config) hides Elementor sticky-spacer clone selectors without parking the spacer gallery", () => {
+    const selector = dedupeSelector;
+    // #28191 Taylor Chair shape: _w3d_enabled=no, plain photo galleries, no PrimeView viewer markup at all.
+    const html = `<!doctype html><html><body class="postid-28191">
+      <div class="elementor-section" id="row">
+        <div class="elementor-column">
+          <div class="e-con elementor-sticky" id="sticky">
+            <div class="elementor-widget-woocommerce-product-images">
+              <div class="woocommerce-product-gallery" id="primary">
+                <div class="flex-viewport"><canvas width="10" height="10"></canvas>${selector}</div>
+              </div>
+            </div>
+          </div>
+          <div class="e-con elementor-sticky elementor-sticky__spacer" id="spacer">
+            <div class="elementor-widget-woocommerce-product-images">
+              <div class="woocommerce-product-gallery" id="spacer-gallery" data-cc-v1816-primary="1">
+                <div class="flex-viewport"><canvas width="10" height="10"></canvas>${selector}</div>
+              </div>
+            </div>
+          </div>
+          <div class="woocommerce-product-gallery" id="dup">${selector}${selector}</div>
+        </div>
+        <div class="elementor-column"><form class="cart"></form></div>
+      </div>
+    </body></html>`;
+    expect(html).not.toMatch(/data-w3d-config|w3d-viewer--product-gallery|w3d-viewer-container/);
+    const document = mountDesktopDedupe(html, 28191, false);
+
+    const primary = document.getElementById("primary") as HTMLElement;
+    expect(primary.getAttribute("data-cc-v1816-primary")).toBe("1");
+    expect(primary.getAttribute("data-cc-v1816-soft-dup")).toBeNull();
+    const primarySel = primary.querySelector(".w3d-material-selector") as HTMLElement;
+    expect(primarySel.style.display).not.toContain("none");
+    expect(primarySel.style.visibility).not.toContain("hidden");
+
+    const spacerGallery = document.getElementById("spacer-gallery") as HTMLElement;
+    expect(spacerGallery.getAttribute("data-cc-v1816-primary")).toBeNull();
+    expect(spacerGallery.getAttribute("data-cc-v1816-soft-dup")).toBeNull();
+    expect(spacerGallery.getAttribute("data-cc-v1816-spacer-dup")).toBe("1");
+    expect(spacerGallery.style.position).not.toContain("fixed");
+    const spacerSel = spacerGallery.querySelector(".w3d-material-selector") as HTMLElement;
+    expect(spacerSel.style.visibility).toContain("hidden");
+    expect(spacerSel.getAttribute("data-cc-v1816-sel-dup")).toBe("1");
+
+    const dup = document.getElementById("dup") as HTMLElement;
+    expect(dup.getAttribute("data-cc-v1816-soft-dup")).toBe("1");
+    const dupSels = Array.from(dup.querySelectorAll(".w3d-material-selector")) as HTMLElement[];
+    expect(dupSels).toHaveLength(2);
+    for (const s of dupSels) {
+      expect(s.style.display).toContain("none");
+      expect(s.getAttribute("data-cc-v1816-sel-dup")).toBe("1");
+    }
+
+    expect(php).toContain(
+      ".elementor-sticky__spacer .w3d-material-selector,.elementor-sticky__spacer .cc-v1816-view-3d-btn{visibility:hidden!important;pointer-events:none!important;}",
+    );
+  });
+
+  it("desktop dedupe on a 3D PDP (data-w3d-config) parks zero galleries and leaves every gallery untouched", () => {
+    const selector = dedupeSelector;
+    // The PrimeView fixture this test used through rc1, plus the data-w3d-config every live 3D PDP carries.
+    const html = `<!doctype html><html><body class="postid-27650">
+      <div class="elementor-section" id="row">
+        <div class="elementor-column">
+          <div class="e-con elementor-sticky" id="sticky">
+            <div class="elementor-widget-woocommerce-product-images">
+              <div class="woocommerce-product-gallery w3d-viewer-active" id="primary">
+                <div class="w3d-viewer w3d-viewer--product-gallery is-loaded" data-w3d-config="{}"><canvas width="10" height="10"></canvas>${selector}</div>
+              </div>
+            </div>
+          </div>
+          <div class="e-con elementor-sticky elementor-sticky__spacer" id="spacer">
+            <div class="elementor-widget-woocommerce-product-images">
+              <div class="woocommerce-product-gallery w3d-viewer-active" id="spacer-gallery" data-cc-v1816-primary="1">
+                <div class="w3d-viewer w3d-viewer--product-gallery is-loaded" data-w3d-config="{}"><canvas width="10" height="10"></canvas>${selector}</div>
+              </div>
+            </div>
+          </div>
+          <div class="woocommerce-product-gallery" id="dup">${selector}${selector}</div>
+        </div>
+        <div class="elementor-column"><form class="cart"></form></div>
+      </div>
+    </body></html>`;
+    // Once with only the DOM markers, once with the PHP-emitted _w3d_enabled=yes flag as well.
+    for (const w3dMetaOn of [undefined, true] as const) {
+      const document = mountDesktopDedupe(html, 27650, w3dMetaOn);
+      expect(document.querySelectorAll("[data-cc-v1816-soft-dup]")).toHaveLength(0);
+      expect(document.querySelectorAll("[data-cc-v1816-spacer-dup]")).toHaveLength(0);
+      expect(document.querySelectorAll("[data-cc-v1816-sel-dup]")).toHaveLength(0);
+      const primary = document.getElementById("primary") as HTMLElement;
+      const spacerGallery = document.getElementById("spacer-gallery") as HTMLElement;
+      const dup = document.getElementById("dup") as HTMLElement;
+      // Untouched: no primary lock is written, and the attribute the page arrived with is not removed.
+      expect(primary.hasAttribute("data-cc-v1816-primary")).toBe(false);
+      expect(spacerGallery.getAttribute("data-cc-v1816-primary")).toBe("1");
+      for (const g of [primary, spacerGallery, dup]) {
+        expect(g.style.position).not.toBe("fixed");
+        expect(g.style.left).toBe("");
+        expect(g.style.opacity).toBe("");
+        expect(g.hasAttribute("aria-hidden")).toBe(false);
+      }
+      const selectors = Array.from(document.querySelectorAll(".w3d-material-selector")) as HTMLElement[];
+      expect(selectors).toHaveLength(4);
+      for (const s of selectors) {
+        expect(s.style.display).toBe("");
+        expect(s.style.visibility).toBe("");
+        expect(s.hasAttribute("aria-hidden")).toBe(false);
+      }
+    }
+  });
+
   it("extracted UX JS has zero empty querySelector() calls", () => {
     const js = extractUxJs(php, 27650);
     expect(/querySelector(All)?\(\s*\)/.test(js)).toBe(false);
@@ -382,6 +544,10 @@ describe("plugin v1.8.16 UX polish — behavioral JSDOM", () => {
     expect(css).toMatch(
       /#acsb-trigger[\s\S]*left:8px!important[\s\S]*#to_top[\s\S]*right:8px!important/,
     );
+    expect(css).toContain(
+      ".acsb-trigger-wrapper{top:auto!important;bottom:14px!important;left:8px!important;right:auto!important;transform:none!important;}",
+    );
+    expect(css).not.toContain("scale(.76)");
     expect(css).toContain("max-height:666px!important");
     expect(css).toContain(".cc-v1816-view-3d-btn");
     expect(css).not.toMatch(
@@ -389,11 +555,51 @@ describe("plugin v1.8.16 UX polish — behavioral JSDOM", () => {
     );
   });
 
+  it("pinAccessiBe pins mobile trigger bottom 14px / left 8px with transform none", () => {
+    const html = `<!doctype html><html><body class="postid-27650">
+      <div id="acsb-trigger" style="transform:scale(0.76) translateY(-50%);top:50%"></div>
+      <form class="cart"></form>
+    </body></html>`;
+    const dom = new JSDOM(html, {
+      url: "https://www.ccpatio.com/product/bravada-sofa/?p=27650",
+      pretendToBeVisual: true,
+      runScripts: "outside-only",
+    });
+    const { window } = dom;
+    Object.defineProperty(window, "matchMedia", {
+      configurable: true,
+      value: (q: string) => ({
+        matches: String(q).includes("max-width:767"),
+        media: q,
+        addListener() {},
+        removeListener() {},
+        addEventListener() {},
+        removeEventListener() {},
+        dispatchEvent() {
+          return false;
+        },
+      }),
+    });
+    const js = extractUxJs(php, 27650);
+    expect(js).not.toContain("scale(0.76)");
+    window.eval(js);
+    window.document.dispatchEvent(new window.Event("DOMContentLoaded", { bubbles: true }));
+    const trig = window.document.getElementById("acsb-trigger") as HTMLElement;
+    expect(trig.style.getPropertyValue("bottom")).toBe("14px");
+    expect(trig.style.getPropertyValue("left")).toBe("8px");
+    expect(trig.style.getPropertyValue("top")).toBe("auto");
+    expect(trig.style.getPropertyValue("transform")).toBe("none");
+    expect(trig.style.getPropertyPriority("transform")).toBe("important");
+  });
+
   it("PHP render path: hub-build once + UX polish on same swatch-guard path", () => {
     expect(php).toContain("function ccpatio_hub_echo_build_meta_once");
     expect(php).toContain("static $printed = false");
     expect(php).toContain("function ccpatio_hub_v1816_ux_polish");
-    expect(php).toContain("static $ux_printed = false");
+    // v1.8.18: no PHP one-shot (an earlier discarded wp_footer pass tripped it on PrimeView 3D PDPs);
+    // the script boots once in the browser instead.
+    expect(php).not.toContain("static $ux_printed");
+    expect(php).toContain('if(window.__ccpatioUxPolish)return;window.__ccpatioUxPolish="1.8.19-airgap-a2-ux-polish";');
     expect(php).toContain("get_queried_object_id");
     expect(php).toContain("ccpatio_hub_v1816_ux_polish();");
     expect(php).toContain("ccpatio_hub_legacy_w3d_swatch_guard");
@@ -420,8 +626,10 @@ describe("plugin v1.8.16 UX polish — behavioral JSDOM", () => {
       php.indexOf("function ccpatio_hub_v1816_ux_polish"),
       php.indexOf("export const CCPATIO_HUB_SHIPPING_README"),
     );
-    // After the one-shot + is_product gates, both style+script markers must echo with no intervening return.
-    const afterGates = uxFn.slice(uxFn.indexOf("$ux_printed = true"));
+    // After the is_product gate, both style+script markers must echo with no intervening return.
+    const gateEnd = uxFn.indexOf("}", uxFn.indexOf("! is_product()"));
+    expect(gateEnd).toBeGreaterThan(0);
+    const afterGates = uxFn.slice(gateEnd + 1);
     expect(afterGates).toContain('id="ccpatio-v1816-ux-polish-css"');
     expect(afterGates).toContain('id="ccpatio-v1816-ux-polish"');
     const between = afterGates.slice(
@@ -433,7 +641,11 @@ describe("plugin v1.8.16 UX polish — behavioral JSDOM", () => {
 
   it("optional php -l + WP-stub execution echoes swatch-guard + UX polish", () => {
     let phpBin: string | null = null;
-    for (const cand of ["php", "wsl php"]) {
+    // v1.8.19-rc2: CCPATIO_PHP_BIN (the binary the other plugin suites use) is tried first, so this case
+    // really executes whenever a PHP CLI is configured instead of quietly returning on machines without
+    // `php` on PATH.
+    const envBin = process.env.CCPATIO_PHP_BIN;
+    for (const cand of [...(envBin && existsSync(envBin) ? [`"${envBin}"`] : []), "php", "wsl php"]) {
       try {
         execSync(`${cand} -v`, { stdio: "pipe", timeout: 8000 });
         phpBin = cand;
@@ -459,6 +671,8 @@ describe("plugin v1.8.16 UX polish — behavioral JSDOM", () => {
 define('ABSPATH', __DIR__ . '/');
 function add_action($a=null,$b=null,$c=null,$d=null){return true;}
 function add_filter($a=null,$b=null,$c=null,$d=null){return true;}
+function register_activation_hook($f=null,$cb=null){return true;}
+function add_shortcode($tag=null,$cb=null){return true;}
 function is_product(){return true;}
 function get_queried_object_id(){return 27650;}
 function get_the_ID(){return 27650;}

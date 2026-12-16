@@ -71,8 +71,10 @@ describe("v1.8.3 metadata (plugin frozen)", () => {
 describe("F16 + inline storefront scripts parse", () => {
   const scripts = extractPureScripts(php);
 
-  it("finds the admin, add-ons, showroom, swatch, sanitizer, Dekton and fabric scripts", () => {
-    expect(scripts.length).toBeGreaterThanOrEqual(7);
+  it("finds the admin, add-ons, showroom, swatch, Dekton and fabric scripts", () => {
+    // v1.8.18: the stale-copy sanitizer composes the shared engine via PHP concatenation, so it is no longer
+    // a self-contained <script> literal (its JSDOM behavior is covered in plugin-v1818-storefront-rescue).
+    expect(scripts.length).toBeGreaterThanOrEqual(6);
   });
 
   it("every pure <script> body compiles with new Function()", () => {
@@ -83,7 +85,8 @@ describe("F16 + inline storefront scripts parse", () => {
 
   it("Dekton conditional script no longer has the extra `}` before function sync", () => {
     expect(php).not.toContain("});}}function sync");
-    expect(php).toContain("});}function sync(){dektonRoots()");
+    // v1.8.18: sync() reuses the scoped roots (form.cart / .wapf-wrapper only) for the required toggle.
+    expect(php).toContain("function sync(){var roots=dektonRoots();");
     const dekton = scripts.find((s) => s.body.includes("dektonRoots"));
     expect(dekton).toBeDefined();
     expect(() => new Function(dekton!.body)).not.toThrow();
@@ -246,19 +249,23 @@ describe("F10 / F08-F09 / F34 storefront scripts", () => {
     expect(addons).toContain("writeVal(grandEl,b+wopt+add)");
   });
 
-  it("F08/F09 sanitizer rewrites steel/aluminum + 10-year on FIN-* PDPs, preserving Dekton copy", () => {
+  it("F08/F09 sanitizer (v1.8.18: ungated) rewrites steel/aluminum + non-Dekton 10-year, preserving Dekton copy", () => {
     const fn = phpFunction("ccpatio_hub_fin_accordion_sanitizer_script");
-    expect(fn).toContain("0 !== strpos( $sku, 'FIN-' )");
-    expect(fn).toContain("marine-grade powder-coated aluminum");
-    expect(fn).toContain("steel\\s*(?:or|\\/|\\||&|and)\\s*aluminum");
-    expect(fn).toContain('"5-Year"');
-    expect(fn).toContain("DEKTON_RE=/dekton|tabletop");
-
-    const body = extractPureScripts(fn)[0]!.body;
-    const steel = /\bsteel\s*(?:or|\/|\||&|and)\s*aluminum\b/gi;
-    expect(body).toContain(steel.source);
-    expect("Frames: steel or aluminum".replace(steel, "X")).toBe("Frames: X");
-    expect("Steel | Aluminum".replace(steel, "X")).toBe("X");
+    // v1.8.18: no SKU gate — every PDP (variable parents with an empty _sku included) runs the sweep.
+    expect(fn).not.toContain("0 !== strpos( $sku, 'FIN-' )");
+    expect(fn).toContain("ccpatio_hub_v1818_stale_copy_engine_js()");
+    expect(fn).toContain("thirdParty:TP");
+    const engine = phpFunction("ccpatio_hub_v1818_stale_copy_engine_js");
+    expect(engine).toContain("marine-grade powder-coated aluminum");
+    expect(engine).toContain('"5-Year"');
+    expect(engine).toContain("!/dekton/i.test(s)");
+    const steel = /\b(?:american\s+)?(?:steel\s*(?:or|\/)\s*aluminum|aluminum\s*(?:or|\/)\s*steel)\b/gi;
+    const pipe = /\bsteel\s*\|\s*aluminum\b/gi;
+    expect(engine).toContain(steel.source);
+    expect(engine).toContain(pipe.source);
+    expect("Frames: American steel or aluminum".replace(steel, "X")).toBe("Frames: X");
+    expect("Steel | Aluminum".replace(pipe, "X")).toBe("X");
+    expect("stainless steel and aluminum hardware".replace(steel, "X")).toBe("stainless steel and aluminum hardware");
   });
 
   it("F34 validator names missing Frame/Fabric/Pillow groups and skips showroom_inquiry", () => {

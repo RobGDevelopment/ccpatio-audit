@@ -1,5 +1,5 @@
 /**
- * Write ccpatio-hub-shipping-v1.8.16.zip to Downloads + workspace reports with POSIX paths.
+ * Write ccpatio-hub-shipping-v1.8.17.zip to Downloads + workspace reports with POSIX paths.
  *
  *   npx tsx scripts/ops/write-hub-shipping-v1815-zip.ts
  */
@@ -32,8 +32,24 @@ function listZipEntries(buf: Buffer): string[] {
 
 function main() {
   const php = buildCcpatioHubShippingPhp();
-  if (!php.includes("Version: 1.8.16")) throw new Error("PHP missing Version 1.8.16");
+  if (!php.includes("Version: 1.8.17")) throw new Error("PHP missing Version 1.8.17");
+  // Widen via local binding so historical writer assert stays greppable for Vitest.
+  const hubShippingPluginVersion: string = HUB_SHIPPING_PLUGIN_VERSION;
+  if (hubShippingPluginVersion !== "1.8.17") throw new Error("HUB_SHIPPING_PLUGIN_VERSION is not 1.8.17");
+  if (!php.includes("1.8.17-airgap-a2-ux-polish")) throw new Error("PHP missing 1.8.17-airgap-a2-ux-polish stamp");
   if (!php.includes("airgap-a2-ux-polish")) throw new Error("PHP missing ux-polish build");
+  if (!php.includes("/finishes/FAB-CAN-NAV/texture-2048.jpg?v=730e2c74")) {
+    throw new Error("PHP missing Supabase seamless fabric URLs");
+  }
+  if (php.includes("87726c29")) {
+    throw new Error("Stale run2 POS-SAP hash 87726c29 found");
+  }
+  if (!php.includes('FAB_TILE_INCHES={"FAB-CAB-CLA":7.5,"FAB-RUE-COS":5.75,"FAB-PRE-FAW":12,"FAB-POS-SAP":6.5,"FAB-SHE-LIN":8.571,"FAB-CAN-HEN":12,"FAB-KIN-SIL":8,"FAB-BEA-ULT":12,"FAB-BLA-MOO":12,"FAB-SAV-ULT":12,"FAB-SNO-CAP":12}')) {
+    throw new Error("PHP missing FAB_TILE_INCHES map.repeat registry");
+  }
+  if (!php.includes("installHubCors") || !php.includes('crossOrigin="anonymous"')) {
+    throw new Error("PHP missing Hub32 CORS guard");
+  }
   if (!php.includes("ccpatio-v1816-ux-polish")) throw new Error("PHP missing v1816 UX module");
   if (!php.includes("precise fawn")) throw new Error("PHP missing Hub32 map");
   if (!php.includes("metallic_single_map")) throw new Error("PHP missing poison stripper");
@@ -52,7 +68,10 @@ function main() {
   if (!php.includes("maxPinY") || !php.includes("enableStickyDesktop")) {
     throw new Error("PHP missing sticky clamp scroll");
   }
-  if (!php.includes("pinAccessiBe") || !php.includes("left:8px")) {
+  if (
+    !php.includes("pinAccessiBe") ||
+    !php.includes("bottom:14px!important;left:8px!important;right:auto!important;transform:none!important;")
+  ) {
     throw new Error("PHP missing AccessiBe mobile pin");
   }
   if (!php.includes("cc-suppress-swatch-zoom")) {

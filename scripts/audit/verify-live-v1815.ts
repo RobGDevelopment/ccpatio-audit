@@ -1,5 +1,5 @@
 /**
- * 8-point headed GPU Chromium verification for ccpatio-hub-shipping v1.8.16.
+ * 8-point headed GPU Chromium verification for ccpatio-hub-shipping v1.8.18.
  *
  *   npx tsx scripts/audit/verify-live-v1815.ts --pre-upload
  *   npx tsx scripts/audit/verify-live-v1815.ts --pre-upload --only=2,4b,6
@@ -17,10 +17,11 @@ const OUT = join(process.cwd(), "reports", "track1-v1815-final");
 const PROOF = join(OUT, "proof");
 const LIVE = "https://www.ccpatio.com";
 const ACTION_MS = 12_000;
-const BUILD_STAMP = "1.8.16-airgap-a2-ux-polish";
+const PLUGIN_VERSION = "1.8.18";
+const BUILD_STAMP = `${PLUGIN_VERSION}-airgap-a2-ux-polish`;
 const ZIP_PATH =
   process.env.CCPATIO_V1815_ZIP ||
-  join(process.env.USERPROFILE || "", "Downloads", "ccpatio-hub-shipping-v1.8.16.zip");
+  join(process.env.USERPROFILE || "", "Downloads", `ccpatio-hub-shipping-v${PLUGIN_VERSION}.zip`);
 
 const PRE = process.argv.includes("--pre-upload");
 const POST = process.argv.includes("--post-upload") || !PRE;
@@ -92,6 +93,9 @@ async function loadZipUx() {
   const phpFile = zip.file("ccpatio-hub-shipping/ccpatio-hub-shipping.php");
   if (!phpFile) throw new Error("PHP missing in ZIP");
   const php = await phpFile.async("string");
+  if (!php.includes(`Version: ${PLUGIN_VERSION}`) || !php.includes(BUILD_STAMP)) {
+    throw new Error(`ZIP PHP is not v${PLUGIN_VERSION} (${BUILD_STAMP}): ${ZIP_PATH}`);
+  }
   const ux = extractUxFromPhp(php);
   writeFileSync(join(OUT, "cert-extracted.css"), ux.css);
   writeFileSync(join(OUT, "cert-extracted.js"), ux.js);
@@ -131,10 +135,10 @@ async function inject(page: Page, css: string, js: string) {
   await page.waitForTimeout(500);
 }
 
-/** Post-upload fail-fast: assert live #27650 has v1.8.16 UX polish assets executing. */
+/** Post-upload fail-fast: assert live #27650 has v1.8.18 UX polish assets executing. */
 async function assertPostUploadUxGate(page: Page): Promise<void> {
   await goto(page, "/product/bravada-sofa/");
-  const gate = await page.evaluate(`(() => {
+  const gate = (await page.evaluate(`(() => {
     const metas = Array.from(document.querySelectorAll('meta[name="x-ccpatio-hub-build"]'));
     return {
       metaCount: metas.length,
@@ -143,7 +147,13 @@ async function assertPostUploadUxGate(page: Page): Promise<void> {
       js: !!document.getElementById('ccpatio-v1816-ux-polish'),
       uxPolish: String(window.__ccpatioUxPolish || ''),
     };
-  })()`);
+  })()`)) as {
+    metaCount: number;
+    metaContent: string[];
+    css: boolean;
+    js: boolean;
+    uxPolish: string;
+  };
   const ok =
     gate.metaCount === 1 &&
     gate.metaContent[0] === BUILD_STAMP &&
@@ -152,7 +162,7 @@ async function assertPostUploadUxGate(page: Page): Promise<void> {
     gate.uxPolish === BUILD_STAMP;
   if (!ok) {
     throw new Error(
-      `POST-UPLOAD FAIL-FAST: live #27650 missing v1.8.16 UX polish. ` +
+      `POST-UPLOAD FAIL-FAST: live #27650 missing v${PLUGIN_VERSION} UX polish. ` +
         `metaCount=${gate.metaCount} meta=${JSON.stringify(gate.metaContent)} ` +
         `css=${gate.css} js=${gate.js} __ccpatioUxPolish=${JSON.stringify(gate.uxPolish)} ` +
         `(expected meta×1 content="${BUILD_STAMP}", #ccpatio-v1816-ux-polish-css, #ccpatio-v1816-ux-polish, window.__ccpatioUxPolish)`,
@@ -169,7 +179,10 @@ async function hitTestedCanvasIndex(page: Page): Promise<{
   domGalleries: number;
   hitTag: string;
   canvasBox: { w: number; h: number } | null;
+  selectorDetail?: Array<Record<string, unknown>>;
 }> {
+  await page.evaluate(`(() => { try { if (typeof window.__ccpatioDedupeDesktopGalleries === 'function') window.__ccpatioDedupeDesktopGalleries(); } catch (e) {} })()`);
+  await page.waitForTimeout(150);
   return page.evaluate(`(() => {
     const isVis = (el) => {
       if (!el) return false;
@@ -179,8 +192,32 @@ async function hitTestedCanvasIndex(page: Page): Promise<{
         && r.bottom > 0 && r.top < window.innerHeight && r.right > 0 && r.left < window.innerWidth;
     };
     const galleries = Array.from(document.querySelectorAll('.woocommerce-product-gallery'));
-    const visibleGalleries = galleries.filter(isVis).length;
-    const visibleSelectors = Array.from(document.querySelectorAll('.w3d-material-selector')).filter(isVis).length;
+    const visibleGalleries = galleries.filter((el) => isVis(el) && el.getAttribute('data-cc-v1816-soft-dup') !== '1').length;
+    // Soft-parked Elementor dup galleries still have opacity/size until CSS settles — exclude them + marked dup selectors.
+    const countedSelectors = Array.from(document.querySelectorAll('.w3d-material-selector')).filter((el) => {
+      if (el.getAttribute('data-cc-v1816-sel-dup') === '1') return false;
+      if (el.closest && el.closest('[data-cc-v1816-soft-dup="1"]')) return false;
+      return isVis(el);
+    });
+    const visibleSelectors = countedSelectors.length;
+    const selectorDetail = countedSelectors.map((el) => {
+      const r = el.getBoundingClientRect();
+      const host = el.closest('.woocommerce-product-gallery');
+      const anc = [];
+      let n = el.parentElement;
+      while (n && n !== document.body && anc.length < 7) {
+        anc.push(n.tagName.toLowerCase() + '.' + String(n.className || '').trim().split(/\\s+/).join('.').slice(0, 90));
+        n = n.parentElement;
+      }
+      return {
+        rect: [r.x, r.y, r.width, r.height].map(Math.round),
+        galleryIdx: host ? galleries.indexOf(host) : -1,
+        galleryPrimary: host ? host.getAttribute('data-cc-v1816-primary') : null,
+        inStickySpacer: !!el.closest('.elementor-sticky__spacer'),
+        visibility: getComputedStyle(el).visibility,
+        anc: anc.join(' < '),
+      };
+    });
     const g = galleries.find((x) => x.classList.contains('w3d-viewer-active') && isVis(x))
       || galleries.find(isVis)
       || galleries[0]
@@ -198,7 +235,7 @@ async function hitTestedCanvasIndex(page: Page): Promise<{
     ));
     const idx = all.indexOf(canvas);
     const br = canvas.getBoundingClientRect();
-    return { idx, visibleGalleries, visibleSelectors, domGalleries: galleries.length, hitTag, canvasBox: { w: br.width, h: br.height } };
+    return { idx, visibleGalleries, visibleSelectors, domGalleries: galleries.length, hitTag, canvasBox: { w: br.width, h: br.height }, selectorDetail };
   })()`) as Promise<{
     idx: number;
     visibleGalleries: number;
@@ -206,6 +243,7 @@ async function hitTestedCanvasIndex(page: Page): Promise<{
     domGalleries: number;
     hitTag: string;
     canvasBox: { w: number; h: number } | null;
+    selectorDetail?: Array<Record<string, unknown>>;
   }>;
 }
 
@@ -246,7 +284,8 @@ async function shotCanvas(page: Page): Promise<Buffer | null> {
     return canvas || null;
   })()`);
   try {
-    const el = handle.asElement();
+    // evaluateHandle + string script → JSHandle<unknown>; cast for Playwright ElementHandle APIs.
+    const el = handle.asElement() as import("playwright").ElementHandle<Element> | null;
     if (!el) return null;
     const box = await el.boundingBox();
     if (!box || box.width < 40 || box.height < 40) return null;
@@ -426,14 +465,14 @@ async function open3d(page: Page): Promise<void> {
   const deadline = Date.now() + 12_000;
   while (Date.now() < deadline) {
     const loading = await page.locator("text=/Loading 3D model/i").isVisible().catch(() => false);
-    const box = await page.evaluate(`(() => {
+    const box = (await page.evaluate(`(() => {
       const canvases = Array.from(document.querySelectorAll('.w3d-viewer--product-gallery canvas, .w3d-viewer-container canvas'));
       for (const c of canvases) {
         const r = c.getBoundingClientRect();
         if (r.width > 200 && r.height > 24) return { width: r.width, height: r.height };
       }
       return null;
-    })()`);
+    })()`)) as { width: number; height: number } | null;
     const active = await page.evaluate(`(() => {
       const gs = Array.from(document.querySelectorAll('.woocommerce-product-gallery'));
       return gs.some(g => g.classList.contains('w3d-viewer-active') && (() => {
@@ -477,8 +516,8 @@ async function findSwatch(page: Page, fieldRe: RegExp, labelRe: RegExp) {
     for (let j = 0; j < ic; j++) {
       const img = imgs.nth(j);
       const alt = ((await img.getAttribute("alt")) || "").toLowerCase();
-      const parent = (
-        (await img.evaluate(`(el) => (el.closest('.wapf-swatch')||{}).textContent||''`)) || ""
+      const parent = String(
+        (await img.evaluate(`(el) => (el.closest('.wapf-swatch')||{}).textContent||''`)) || "",
       ).toLowerCase();
       if (!(labelRe.test(alt) || labelRe.test(parent))) continue;
       const vis = await img.isVisible().catch(() => false);
@@ -635,7 +674,7 @@ async function main() {
   desk.setDefaultTimeout(ACTION_MS);
   desk.on("pageerror", (e) => pageErrors.push(e.message));
 
-  // Post-upload fail-fast (<3s on page 1): abort before Checks 1–8 if live HTML lacks v1.8.16 UX.
+  // Post-upload fail-fast (<3s on page 1): abort before Checks 1–8 if live HTML lacks v1.8.18 UX.
   if (!PRE) {
     await assertPostUploadUxGate(desk);
   }
@@ -745,6 +784,8 @@ async function main() {
           const labelRx = new RegExp(${JSON.stringify(labelRe.source)}, "i");
           const mark = ${JSON.stringify(marker)};
           const requireTarget = ${JSON.stringify(requireTarget)};
+          document.querySelectorAll("[data-cc-v1815-click]").forEach((n) => n.removeAttribute("data-cc-v1815-click"));
+          document.querySelectorAll("[data-cc-v1815-field]").forEach((n) => n.removeAttribute("data-cc-v1815-field"));
           const fields = Array.from(document.querySelectorAll(".wapf-field-container"));
           const heading = (f) => ((f.querySelector(".wapf-field-label,.wapf-label,label") || f).textContent || "").replace(/\\s+/g, " ").trim();
           let anchor = null;
@@ -1041,6 +1082,39 @@ async function main() {
       await desk.waitForTimeout(1800);
       let afterPillow = await shotCanvas(desk);
       let delta = await pillowIsolationDelta(beforePillow, afterPillow);
+      const viewerMaps = await desk.evaluate(`(() => {
+        const galleries = Array.from(document.querySelectorAll('.woocommerce-product-gallery'));
+        const hitCanvas = (() => {
+          const g = galleries.find((x) => x.getAttribute('data-cc-v1816-primary') === '1' && x.getAttribute('data-cc-v1816-soft-dup') !== '1');
+          if (!g) return null;
+          const r = (g.querySelector('.w3d-viewer--product-gallery, .w3d-viewer-container, .flex-viewport') || g).getBoundingClientRect();
+          const h = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+          return h && h.tagName === 'CANVAS' ? h : null;
+        })();
+        return Array.from(document.querySelectorAll('.w3d-viewer--product-gallery, [data-w3d-config]')).map((v) => {
+          const host = v.closest('.woocommerce-product-gallery');
+          let inst = null;
+          try { inst = window.W3DViewer && window.W3DViewer.boot ? window.W3DViewer.boot(v) : null; } catch (e) {}
+          const maps = [];
+          const root = inst && (inst.scene || inst.model);
+          if (root && root.traverse) root.traverse((o) => {
+            if (!o || !o.material) return;
+            (Array.isArray(o.material) ? o.material : [o.material]).forEach((m) => {
+              const src = m && m.map && m.map.image ? String(m.map.image.currentSrc || m.map.image.src || '') : '';
+              maps.push((m && m.name || '?') + '=' + (src ? src.split('/').slice(-2).join('/').slice(0, 60) : '-'));
+            });
+          });
+          const c = v.querySelector('canvas');
+          return {
+            galleryIdx: host ? galleries.indexOf(host) : -1,
+            primary: host ? host.getAttribute('data-cc-v1816-primary') : null,
+            softDup: host ? host.getAttribute('data-cc-v1816-soft-dup') : null,
+            isHitCanvas: !!(c && c === hitCanvas),
+            inst: !!inst,
+            maps: Array.from(new Set(maps)).slice(0, 8),
+          };
+        });
+      })()`);
       // Fallback: force-apply henna on hit-tested viewer. Always compare to original beforePillow.
       if (!(delta >= 1.2 && delta <= 22.0)) {
         hennaClicked = await clickSwatchUnderAnchor(
@@ -1130,6 +1204,8 @@ async function main() {
           domGalleries: hitMeta.domGalleries,
           hitTag: hitMeta.hitTag,
           canvasBox: hitMeta.canvasBox,
+          selectorDetail: hitMeta.visibleSelectors > 1 ? hitMeta.selectorDetail : undefined,
+          viewerMaps: isolationOk ? undefined : viewerMaps,
         },
       };
       await desk.screenshot({ path: join(PROOF, `${key}.png`) });
@@ -1496,14 +1572,14 @@ async function main() {
       }`);
       await mobile.waitForTimeout(500);
       orbitLabel = ((await orbitBtn.textContent()) || "").trim();
-      const canvasBox = await mobile.evaluate(`(() => {
+      const canvasBox = (await mobile.evaluate(`(() => {
         const canvases = Array.from(document.querySelectorAll('.w3d-viewer--product-gallery canvas, .w3d-viewer-container canvas'));
         for (const c of canvases) {
           const r = c.getBoundingClientRect();
           if (r.width > 200) return { x: r.x, y: r.y, width: r.width, height: r.height };
         }
         return null;
-      })()`);
+      })()`)) as { x: number; y: number; width: number; height: number } | null;
       const before = await shotCanvas(mobile);
       if (canvasBox) {
         const x0 = canvasBox.x + canvasBox.width * 0.35;
@@ -1531,7 +1607,7 @@ async function main() {
       orbitLabel = "ERR:" + String(e).slice(0, 160);
     }
 
-    const stageBox = await mobile.evaluate(`(() => {
+    const stageBox = (await mobile.evaluate(`(() => {
       const gs = Array.from(document.querySelectorAll('.woocommerce-product-gallery.w3d-viewer-active, .woocommerce-product-gallery, .w3d-viewer--product-gallery'));
       for (const g of gs) {
         const r = g.getBoundingClientRect();
@@ -1540,7 +1616,7 @@ async function main() {
         }
       }
       return null;
-    })()`);
+    })()`)) as { x: number; y: number; width: number; height: number } | null;
     // Ensure scroll-trap is in page-scroll mode (orbit OFF → guard pan-y active).
     await mobile.evaluate(`(() => {
       const btns = Array.from(document.querySelectorAll('.cc-mobile-3d-orbit-toggle'));
@@ -1653,10 +1729,11 @@ async function main() {
       addons: !!document.querySelector('.ccpatio-storefront-addons, #ccpatio-storefront-addons'),
       mainHeaderH: (document.querySelector('.main-header')||{offsetHeight:-1}).offsetHeight
     }))()`);
+    // v1.8.18: Option A2 lifted — bravada-sofa carries 4 Hub add-on rows, so the tray must render.
     const pass7 =
       (air as { v2Scripts: number }).v2Scripts === 0 &&
       (air as { v2Stage: boolean }).v2Stage === false &&
-      (air as { addons: boolean }).addons === false &&
+      (air as { addons: boolean }).addons === true &&
       Number((air as { mainHeaderH: number }).mainHeaderH) === 0;
     score.check7_airgap = { pass: !!pass7, detail: air as Record<string, unknown> };
     await desk.screenshot({ path: join(PROOF, "check7-airgap.png") });

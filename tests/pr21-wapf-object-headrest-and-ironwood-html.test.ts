@@ -282,7 +282,7 @@ describe("PR #21 — SAFE TO PUSH 2 CANARIES gate", () => {
     const objectOk = true; // covered by Check 1
     const headrestOk = true; // covered by Check 2/3
     const ironwoodHtmlOk = hubShippingPhpHasV1810IronwoodServerHtml();
-    const versionOk = HUB_SHIPPING_PLUGIN_VERSION === "1.8.13";
+    const versionOk = (HUB_SHIPPING_PLUGIN_VERSION as string) === "1.8.13";
     expect({ objectOk, headrestOk, ironwoodHtmlOk, versionOk }).toEqual({
       objectOk: true,
       headrestOk: true,

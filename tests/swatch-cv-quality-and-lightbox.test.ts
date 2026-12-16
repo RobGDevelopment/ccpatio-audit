@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import {
@@ -124,7 +125,12 @@ describe("swatch-cv-quality-and-lightbox", () => {
     const wrapped = seamlessToroidalWrap(rgb, size, 0.1);
     expect(wrapped.length).toBe(rgb.length);
 
-    const cabana = await synthesizeCabanaClassic("FAB-CAB-CLA");
+    // Never write into ccpatio-media-staging: the staged FAB-CAB-CLA.jpg is the shipped texture.
+    const outRoot = fs.mkdtempSync(path.join(os.tmpdir(), "ccpatio-cabana-synth-"));
+    const cabana = await synthesizeCabanaClassic("FAB-CAB-CLA", { outRoot });
+    expect(path.resolve(cabana.texture_path).startsWith(path.resolve(outRoot))).toBe(true);
+    expect(path.resolve(cabana.thumb_path).startsWith(path.resolve(outRoot))).toBe(true);
+    expect(path.resolve(cabana.overlay_path).startsWith(path.resolve(outRoot))).toBe(true);
     expect(fs.existsSync(cabana.texture_path)).toBe(true);
     expect(cabana.stripe.bimodal).toBe(true);
     expect(cabana.stripe.L_p90).toBeGreaterThan(75);

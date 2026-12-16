@@ -1211,8 +1211,15 @@ export async function processStudioPhoto(opts: {
   };
 }
 
-/** High-realism woven Sunbrella Cabana Classic 2048² (2× 7" vertical stripe repeats). */
-export async function synthesizeCabanaClassic(outSku = "FAB-CAB-CLA"): Promise<{
+/**
+ * High-realism woven Sunbrella Cabana Classic 2048² (2× 7" vertical stripe repeats).
+ * `outRoot` (default: staging `processed/`) lets tests write to a temp dir so they can never
+ * overwrite the staged FAB-CAB-CLA texture.
+ */
+export async function synthesizeCabanaClassic(
+  outSku = "FAB-CAB-CLA",
+  opts: { outRoot?: string } = {},
+): Promise<{
   texture_path: string;
   thumb_path: string;
   overlay_path: string;
@@ -1243,11 +1250,14 @@ export async function synthesizeCabanaClassic(outSku = "FAB-CAB-CLA"): Promise<{
   }
 
   // Integer stripe periods already tile seamlessly — do NOT cross-blend L/R (would grey stripes).
-  fs.mkdirSync(TEXTURE_DIR, { recursive: true });
-  fs.mkdirSync(THUMB_DIR, { recursive: true });
-  fs.mkdirSync(OVERLAY_DIR, { recursive: true });
-  const texture_path = path.join(TEXTURE_DIR, `${outSku}.jpg`);
-  const thumb_path = path.join(THUMB_DIR, `${outSku}.jpg`);
+  const textureDir = opts.outRoot ? path.join(opts.outRoot, "textures") : TEXTURE_DIR;
+  const thumbDir = opts.outRoot ? path.join(opts.outRoot, "thumbs") : THUMB_DIR;
+  const overlayDir = opts.outRoot ? path.join(opts.outRoot, "overlays") : OVERLAY_DIR;
+  fs.mkdirSync(textureDir, { recursive: true });
+  fs.mkdirSync(thumbDir, { recursive: true });
+  fs.mkdirSync(overlayDir, { recursive: true });
+  const texture_path = path.join(textureDir, `${outSku}.jpg`);
+  const thumb_path = path.join(thumbDir, `${outSku}.jpg`);
   await writeJpegSquare(rgb, 2048, texture_path, 92);
   const thumbRgb = await sharp(rgb, { raw: { width: 2048, height: 2048, channels: 3 } })
     .resize(512, 512, { kernel: "lanczos3" })
@@ -1256,7 +1266,7 @@ export async function synthesizeCabanaClassic(outSku = "FAB-CAB-CLA"): Promise<{
   await writeJpegSquare(thumbRgb, 512, thumb_path, 90);
 
   // Synthetic overlay badge
-  const overlay_path = path.join(OVERLAY_DIR, `${outSku}.jpg`);
+  const overlay_path = path.join(overlayDir, `${outSku}.jpg`);
   await sharp({
     create: {
       width: 640,

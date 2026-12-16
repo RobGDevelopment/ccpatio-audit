@@ -28,11 +28,13 @@
     "next-env.d.ts",
     "**/*.ts",
     "**/*.tsx",
+    "types/**/*.d.ts",
     ".next/types/**/*.ts",
     ".next/dev/types/**/*.ts"
   ],
   "exclude": [
     "node_modules",
+    "reports",
     "_ARCHIVE_TO_REMOVE_",
     "3d-sandbox",
     "tmp",
