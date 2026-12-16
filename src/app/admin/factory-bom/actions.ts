@@ -27,6 +27,7 @@ import {
   type StandardTrackId,
 } from "@/lib/factory-routing/resources";
 import { getPimSession, logPimAudit, GHL_EMBED_PRINCIPAL_EMAIL } from "@/lib/pim-audit";
+import { canPublishKatanaRecipe } from "@/lib/launchpad-rbac";
 import { matchFactoryOrderLine } from "@/server/factory-bom/match-factory-order-line";
 import { runSecondaryExtract } from "@/lib/secondary-extraction";
 import {
@@ -745,8 +746,13 @@ export async function approveDraftRecipe(
 ): Promise<BomMutationResult & { blockingCodes?: string[]; dryRun?: boolean }> {
   // The operator identity ALWAYS comes from the session. The session-free core
   // (approveDraftRecipeCore) lives outside this "use server" module (QCA M6).
-  const session = await requireSession();
-  if ("error" in session) return { ok: false, error: session.error };
+  // Phase 0 P0.3: approving a recipe for Katana needs a SuperAdmin / IT_Admin /
+  // Ops_Manager DB role; the GHL embed principal and partners never qualify.
+  const session = await getPimSession();
+  if (!session) return { ok: false, error: "Sign in required" };
+  if (!canPublishKatanaRecipe(session)) {
+    return { ok: false, error: "forbidden_katana_publisher" };
+  }
 
   const result = await approveDraftRecipeCore(rootSku, { email: session.email }, options);
   if (result.ok) revalidateFactory();
@@ -755,8 +761,9 @@ export async function approveDraftRecipe(
 
 /**
  * Catalog recipe fan-out (POST /recipes), not sales-order MTO.
- * Mutations gated by CATALOG_PUBLISH_MODE (or KATANA_E2E_MIRROR / legacy ORDER_PIPELINE_MODE=live).
+ * Mutations gated by CATALOG_PUBLISH_MODE=live (or KATANA_E2E_MIRROR) only.
  * Writes channel_sync so Factory Publish shares the MDM spoke ledger.
+ * Phase 0 P0.3: requires a SuperAdmin / IT_Admin / Ops_Manager DB role.
  */
 export async function publishApprovedRecipeToKatana(
   rootSku: string,
@@ -769,8 +776,8 @@ export async function publishApprovedRecipeToKatana(
     idempotent?: boolean;
   }
 > {
-  const session = await requireSession();
-  if ("error" in session) return { ok: false, error: session.error };
+  const session = await getPimSession();
+  if (!session) return { ok: false, error: "Sign in required" };
 
   const sku = rootSku.trim().toUpperCase();
   if (!sku) return { ok: false, error: "SKU is required" };
@@ -783,6 +790,10 @@ export async function publishApprovedRecipeToKatana(
       error: "PATH_A_USE_FINALIZE",
       message: "Custom orders must be finalized via Path A, not released directly to Katana.",
     };
+  }
+
+  if (!canPublishKatanaRecipe(session)) {
+    return { ok: false, error: "forbidden_katana_publisher" };
   }
 
   const { finalizeDesignCore } = await import("@/server/factory-bom/finalize-design");

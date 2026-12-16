@@ -1,17 +1,19 @@
 {
-  "phase_id": "phase0-p03a-catalog-mode-default-log",
-  "intent": "getCatalogPublishMode returns live only for CATALOG_PUBLISH_MODE=live; unset/blank/unknown = log; ORDER_PIPELINE_MODE is never read. .env.example documents it.",
+  "phase_id": "phase0-p03b-katana-publisher-rbac",
+  "intent": "approveDraftRecipe, publishApprovedRecipeToKatana, syncFinishedGoodToKatanaAction and syncBOMToKatanaAction require a DB role SuperAdmin / IT_Admin / Ops_Manager; embed principal and partners refused. /embed/factory-bom draft actions untouched.",
   "mode": "edit",
-  "base_ref": "a1eaa61",
+  "base_ref": "7a55afe",
   "override_blast_cap": false,
   "allow_dirty_base": false,
-  "expected_blast_radius": 5,
-  "target_test": "npx vitest run tests/catalog-publish-idempotency.test.ts tests/publish-idempotency.test.ts tests/path-a-release-saga.test.ts tests/path-a-static-guards.test.ts tests/env.test.ts",
+  "expected_blast_radius": 7,
+  "target_test": "npx vitest run tests/publish-idempotency.test.ts tests/path-a-dictionary-sync-action.test.ts tests/path-a-finalize.test.ts tests/path-a-static-guards.test.ts tests/dictionary-system.test.ts",
   "allowed_files": [
     ".cursor/phase.lock",
     ".cursor/session-stamp.json",
-    "src/server/pipeline/catalog-mode.ts",
-    ".env.example",
-    "tests/catalog-publish-idempotency.test.ts"
+    "src/lib/launchpad-rbac.ts",
+    "src/app/admin/factory-bom/actions.ts",
+    "src/app/admin/dictionary/actions.ts",
+    "tests/publish-idempotency.test.ts",
+    "tests/path-a-dictionary-sync-action.test.ts"
   ]
 }

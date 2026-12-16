@@ -25,6 +25,7 @@ import {
 import { getDb } from "@/server/db/client";
 import { getSupabaseSecretKey, getSupabaseUrl, createSupabaseFetch } from "@/lib/supabase-env";
 import { getPimSession, logPimAudit, resolvePimOperator } from "@/lib/pim-audit";
+import { canPublishKatanaRecipe } from "@/lib/launchpad-rbac";
 import {
   AdminPriceGuardError,
   hasPriceValueChanged,
@@ -475,6 +476,7 @@ export async function upsertBOMLine(
 
     revalidateDictionary();
     return { ok: true, line: mapBomRow(inserted, child) };
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- pre-existing Postgres error shape
   } catch (error: any) {
     if (error?.code === "23505" || error?.message?.includes("duplicate key")) {
       return { ok: false, error: "This material is already in the BOM." };
@@ -986,6 +988,10 @@ export async function syncFinishedGoodToKatanaAction(
   if (!session) {
     return { ok: false, error: "not_authenticated" };
   }
+  // Phase 0 P0.3: Katana is a single live tenant — DB role SuperAdmin / IT_Admin / Ops_Manager only.
+  if (!canPublishKatanaRecipe(session)) {
+    return { ok: false, error: "forbidden_katana_publisher" };
+  }
   try {
     const result = await syncFinishedGoodToKatana(sku);
     if (result.ok) {
@@ -1009,6 +1015,10 @@ export async function syncBOMToKatanaAction(
   const session = await getPimSession();
   if (!session) {
     return { ok: false, error: "not_authenticated" };
+  }
+  // Phase 0 P0.3: Katana is a single live tenant — DB role SuperAdmin / IT_Admin / Ops_Manager only.
+  if (!canPublishKatanaRecipe(session)) {
+    return { ok: false, error: "forbidden_katana_publisher" };
   }
   try {
     const { assertKatanaWriteAllowed } = await import("@/server/path-a/katana-fence");

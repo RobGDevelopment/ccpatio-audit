@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
-import { publishApprovedRecipeToKatana } from "@/app/admin/factory-bom/actions";
+import { approveDraftRecipe, publishApprovedRecipeToKatana } from "@/app/admin/factory-bom/actions";
 import { syncBOMToKatana } from "@/lib/katana";
+import { getPimSession } from "@/lib/pim-audit";
 
 vi.mock("@/lib/katana", () => ({
   syncBOMToKatana: vi.fn(),
@@ -46,7 +47,7 @@ vi.mock("@/server/factory-bom/dossier-hash", () => ({
 }));
 
 vi.mock("@/lib/pim-audit", () => ({
-  getPimSession: vi.fn().mockResolvedValue({ email: "test@example.com" }),
+  getPimSession: vi.fn().mockResolvedValue({ email: "test@example.com", name: "Test", ghl_role: "Ops_Manager" }),
   logPimAudit: vi.fn().mockResolvedValue(true),
   GHL_EMBED_PRINCIPAL_EMAIL: "ghl-embed@ccpatio.com",
 }));
@@ -56,6 +57,7 @@ vi.mock("@/server/pipeline/catalog-mode", () => ({
   canMutateKatanaCatalog: vi.fn().mockReturnValue(true)
 }));
 
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- pre-existing Drizzle mock chain
 const mockDb: any = {
   select: vi.fn().mockReturnThis(),
   from: vi.fn().mockReturnThis(),
@@ -68,7 +70,9 @@ const mockDb: any = {
   insert: vi.fn().mockReturnThis(),
   values: vi.fn().mockReturnThis(),
   onConflictDoUpdate: vi.fn().mockReturnThis(),
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- pre-existing Drizzle mock chain
   transaction: vi.fn().mockImplementation(async (cb: any) => cb(mockDb)),
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- pre-existing Drizzle mock chain
   then: function(resolve: any) {
     resolve([
       {
@@ -113,5 +117,32 @@ describe("Idempotent Network Skip", () => {
       message: "Catalog recipes posted to Katana (Synced: idempotent skip)"
     });
     expect(syncBOMToKatana).not.toHaveBeenCalled();
+  });
+});
+
+describe("Katana recipe publisher RBAC (Phase 0 P0.3)", () => {
+  it("refuses a Designer before any Katana write", async () => {
+    vi.mocked(getPimSession).mockResolvedValueOnce({ email: "designer@ccpatio.com", name: "D", ghl_role: "Designer" });
+    const result = await publishApprovedRecipeToKatana("FIN-TEST");
+    expect(result).toEqual({ ok: false, error: "forbidden_katana_publisher" });
+    expect(syncBOMToKatana).not.toHaveBeenCalled();
+  });
+
+  it("refuses the synthetic GHL embed principal even with a forged admin role", async () => {
+    vi.mocked(getPimSession).mockResolvedValueOnce({ email: "ghl-embed@ccpatio.com", name: "GHL Embed", ghl_role: "SuperAdmin" });
+    const result = await publishApprovedRecipeToKatana("FIN-TEST");
+    expect(result).toEqual({ ok: false, error: "forbidden_katana_publisher" });
+  });
+
+  it("returns Sign in required without a session", async () => {
+    vi.mocked(getPimSession).mockResolvedValueOnce(null);
+    expect(await publishApprovedRecipeToKatana("FIN-TEST")).toEqual({ ok: false, error: "Sign in required" });
+  });
+
+  it("approveDraftRecipe refuses a Designer and an anonymous caller", async () => {
+    vi.mocked(getPimSession).mockResolvedValueOnce({ email: "designer@ccpatio.com", name: "D", ghl_role: "Designer" });
+    expect(await approveDraftRecipe("FIN-TEST")).toEqual({ ok: false, error: "forbidden_katana_publisher" });
+    vi.mocked(getPimSession).mockResolvedValueOnce(null);
+    expect(await approveDraftRecipe("FIN-TEST")).toEqual({ ok: false, error: "Sign in required" });
   });
 });

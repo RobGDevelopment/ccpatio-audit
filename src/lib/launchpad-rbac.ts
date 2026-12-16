@@ -378,3 +378,22 @@ export function evaluateLaunchpadRouteAccess(input: {
 export function expectedSuperAdminActiveCardCount(): number {
   return ALL_ACTIVE.length;
 }
+
+/**
+ * Phase 0 P0.3 — who may approve a draft recipe or publish/sync it to Katana
+ * (single live tenant, no sandbox). The role MUST be the DB `user_roles` role that
+ * getPimSession() puts on Supabase sessions; email lists never grant it, and the
+ * synthetic GHL iframe principal and storefront partners never qualify.
+ */
+export const KATANA_RECIPE_PUBLISHER_ROLES = ["SuperAdmin", "IT_Admin", "Ops_Manager"] as const;
+
+export function canPublishKatanaRecipe(
+  session: { email?: string | null; ghl_role?: string | null } | null | undefined,
+): boolean {
+  const email = normalizeEmail(session?.email);
+  if (!email) return false;
+  if (email === "ghl-embed@ccpatio.com") return false;
+  if (isStorefrontPartnerEmail(email)) return false;
+  const role = (session?.ghl_role ?? "").trim();
+  return (KATANA_RECIPE_PUBLISHER_ROLES as readonly string[]).includes(role);
+}
