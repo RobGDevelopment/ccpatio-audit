@@ -835,11 +835,14 @@ export default function EcommerceCertificationPortal({
 
   const refreshApprovalStudio = useCallback(async () => {
     try {
+      const studioHeaders: Record<string, string> = {};
+      if (staffEmbedKey) studioHeaders["x-ccpatio-embed-key"] = staffEmbedKey;
+      // Phase 0 P0.2: the proxy strips the embed key on /api/*; the signed session
+      // token is what the studio routes authenticate when GHL blocks cookies.
+      if (embedToken) studioHeaders["x-ccpatio-embed-token"] = embedToken;
       const res = await fetch("/api/studio/approval/queue", {
         credentials: "include",
-        headers: staffEmbedKey
-          ? { "x-ccpatio-embed-key": staffEmbedKey }
-          : undefined,
+        headers: studioHeaders,
         cache: "no-store",
       });
       const data = (await res.json()) as {
@@ -850,9 +853,9 @@ export default function EcommerceCertificationPortal({
         setApprovalStudioCandidates(data.candidates);
       }
     } catch {
-      /* soft — empty queue until canaries compile */
+      /* soft — queue stays empty when the Hub is unreachable or auth fails */
     }
-  }, [staffEmbedKey]);
+  }, [staffEmbedKey, embedToken]);
 
   useEffect(() => {
     void refreshSentinelInbox();
@@ -2080,6 +2083,7 @@ export default function EcommerceCertificationPortal({
                   ...(staffEmbedKey
                     ? { "x-ccpatio-embed-key": staffEmbedKey }
                     : {}),
+                  ...(embedToken ? { "x-ccpatio-embed-token": embedToken } : {}),
                 },
                 body: JSON.stringify({ sku, action: "approve_staged" }),
               });
@@ -2097,6 +2101,7 @@ export default function EcommerceCertificationPortal({
                   ...(staffEmbedKey
                     ? { "x-ccpatio-embed-key": staffEmbedKey }
                     : {}),
+                  ...(embedToken ? { "x-ccpatio-embed-token": embedToken } : {}),
                 },
                 body: JSON.stringify({ sku, action: "flag_cad_fix", note }),
               });
