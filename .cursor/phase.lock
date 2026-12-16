@@ -1,17 +1,15 @@
 {
-  "phase_id": "V20-B",
-  "intent": "v1.8.20 sticky assigned_addons outlier planner and gated repair tool (fix 4)",
+  "phase_id": "V20-C",
+  "intent": "v1.8.20 live read-only 52-PDP acceptance verifier (raw HTML + Playwright)",
   "mode": "edit",
-  "base_ref": "5d29703",
+  "base_ref": "030ad95",
   "override_blast_cap": false,
   "allow_dirty_base": false,
-  "expected_blast_radius": 5,
-  "target_test": "npx vitest run tests/sticky-addon-repair-pure.test.ts tests/storefront-addons*.test.ts",
+  "expected_blast_radius": 3,
+  "target_test": "npx tsc --noEmit -p .",
   "allowed_files": [
     ".cursor/phase.lock",
     ".cursor/session-stamp.json",
-    "src/server/ecommerce/sticky-addon-repair-pure.ts",
-    "scripts/ops/repair-sticky-assigned-addons-v1820.ts",
-    "tests/sticky-addon-repair-pure.test.ts"
+    "scripts/audit/verify-live-v1820.ts"
   ]
 }
