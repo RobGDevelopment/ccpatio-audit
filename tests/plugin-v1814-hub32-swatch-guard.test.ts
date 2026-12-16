@@ -7,6 +7,7 @@ import { JSDOM } from "jsdom";
 import {
   CCPATIO_HUB_SHIPPING_PHP,
   CCPATIO_HUB_SHIPPING_README,
+  CCPATIO_INLINE_NO_OPTIMIZE_ATTRS,
   HUB_SHIPPING_ASSET_VER,
   HUB_SHIPPING_PLUGIN_BUILD,
   HUB_SHIPPING_PLUGIN_VERSION,
@@ -103,7 +104,9 @@ function unquotePhpSingle(lit: string): string {
 }
 
 function extractGuardJs(php: string): string {
-  const start = php.indexOf('echo \'<script id="ccpatio-legacy-w3d-swatch-guard">(function(){');
+  const startNeedle =
+    `echo '<script id="ccpatio-legacy-w3d-swatch-guard"${CCPATIO_INLINE_NO_OPTIMIZE_ATTRS}>(function(){`;
+  const start = php.indexOf(startNeedle);
   if (start < 0) throw new Error("swatch guard echo missing");
   const endNeedle = "})();</script>'";
   const end = php.indexOf(endNeedle, start);
@@ -120,17 +123,17 @@ describe("plugin v1.8.18 — hub32 swatch guard + air-gap", () => {
     sharedSecret: "verify-secret",
   });
 
-  it("ships Version 1.8.19 / airgap-a2-ux-polish", () => {
-    expect(HUB_SHIPPING_PLUGIN_VERSION).toBe("1.8.19");
-    expect(CLIENT_PLUGIN_VERSION).toBe("1.8.19");
+  it("ships Version 1.8.20 / airgap-a2-ux-polish", () => {
+    expect(HUB_SHIPPING_PLUGIN_VERSION).toBe("1.8.20");
+    expect(CLIENT_PLUGIN_VERSION).toBe("1.8.20");
     expect(HUB_SHIPPING_PLUGIN_BUILD).toBe("airgap-a2-ux-polish");
-    expect(HUB_SHIPPING_ASSET_VER).toBe("1.8.19-ux");
-    expect(CLIENT_ASSET_VER).toBe("1.8.19-ux");
-    expect(CCPATIO_HUB_SHIPPING_PHP).toContain("Version: 1.8.19");
-    expect(php).toContain("define( 'CCPATIO_HUB_SHIPPING_VERSION', '1.8.19' );");
+    expect(HUB_SHIPPING_ASSET_VER).toBe("1.8.20-ux");
+    expect(CLIENT_ASSET_VER).toBe("1.8.20-ux");
+    expect(CCPATIO_HUB_SHIPPING_PHP).toContain("Version: 1.8.20");
+    expect(php).toContain("define( 'CCPATIO_HUB_SHIPPING_VERSION', '1.8.20' );");
     expect(php).toContain("define( 'CCPATIO_HUB_SHIPPING_BUILD', 'airgap-a2-ux-polish' );");
-    expect(php).toContain('content="1.8.19-airgap-a2-ux-polish"');
-    expect(CCPATIO_HUB_SHIPPING_README).toContain("Stable tag: 1.8.19");
+    expect(php).toContain('content="1.8.20-airgap-a2-ux-polish"');
+    expect(CCPATIO_HUB_SHIPPING_README).toContain("Stable tag: 1.8.20");
   });
 
   it("FAB-* resolve to content-addressed Supabase texture-2048-{sha8}.jpg; DKT-* and PWD-* stay frozen", () => {
@@ -272,7 +275,10 @@ describe("plugin v1.8.18 — hub32 swatch guard + air-gap", () => {
     wpImg.src = FROZEN.aldem;
     expect(wpImg.crossOrigin).toBeNull();
 
-    const W = w.W3DViewer as { applySwatchTexture: Function; __ccHubCorsWrap?: boolean };
+    const W = w.W3DViewer as {
+      applySwatchTexture: (viewer: unknown, url: string, target: string) => unknown;
+      __ccHubCorsWrap?: boolean;
+    };
     expect(W.__ccHubCorsWrap).toBe(true);
     W.applySwatchTexture(doc.querySelector("[data-w3d-config]"), cabUrl, "cushion");
     expect(applyCalls.at(-1)).toEqual({ url: cabUrl, target: "cushion" });

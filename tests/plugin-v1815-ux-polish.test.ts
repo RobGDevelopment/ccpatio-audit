@@ -10,6 +10,7 @@ import { join } from "node:path";
 import {
   buildCcpatioHubShippingPhp,
   buildCcpatioHubShippingZip,
+  CCPATIO_INLINE_NO_OPTIMIZE_ATTRS,
 } from "@/server/shipping/woo-shipping-plugin-zip";
 
 function unquotePhpSingle(lit: string): string {
@@ -22,7 +23,8 @@ function unquotePhpSingle(lit: string): string {
  * the raw `_w3d_enabled` postmeta. Omitted = the statement is absent, as in the bare PHP string literals.
  */
 function extractUxJs(php: string, pid: number, w3dMetaOn?: boolean): string {
-  const startNeedle = 'echo \'<script id="ccpatio-v1816-ux-polish">(function(){';
+  const startNeedle =
+    `echo '<script id="ccpatio-v1816-ux-polish"${CCPATIO_INLINE_NO_OPTIMIZE_ATTRS}>(function(){`;
   const i = php.indexOf(startNeedle);
   if (i < 0) throw new Error("missing ux polish script echo");
   const endNeedle = "})();</script>";
@@ -43,7 +45,7 @@ function extractUxJs(php: string, pid: number, w3dMetaOn?: boolean): string {
   if (w3dMetaOn !== undefined) {
     raw = raw.replace(/var PID=\d+;/, (m) => `${m}var CC_W3D_META_ON=${w3dMetaOn ? 1 : 0};`);
   }
-  let body = raw
+  const body = raw
     .replace(/^<script[^>]*>/i, "")
     .replace(/<\/script>[\s\S]*$/i, "")
     .trim();
@@ -92,7 +94,7 @@ const php = buildCcpatioHubShippingPhp({
 describe("plugin v1.8.18 UX polish — behavioral JSDOM", () => {
   it("syntax-checks extracted UX IIFE via new Function", () => {
     const js = extractUxJs(php, 27650);
-    expect(js).toContain('window.__ccpatioUxPolish="1.8.19-airgap-a2-ux-polish"');
+    expect(js).toContain('window.__ccpatioUxPolish="1.8.20-airgap-a2-ux-polish"');
     expect(js).toContain("isVisibleBox");
     expect(js).toContain("ensureView3dPill");
     expect(js).not.toContain("dedupeExtraGalleries");
@@ -487,7 +489,9 @@ describe("plugin v1.8.18 UX polish — behavioral JSDOM", () => {
       </form>
     </body></html>`;
     const { document, window } = mountAndRun(html, 27650, php);
-    (window as unknown as { W3DViewer: { applySwatchTexture: Function } }).W3DViewer = {
+    (window as unknown as {
+      W3DViewer: { applySwatchTexture: (viewer: unknown, url: string, target: string) => void };
+    }).W3DViewer = {
       applySwatchTexture: (_viewer: unknown, url: string, target: string) => {
         calls.push({ url, target });
       },
@@ -535,8 +539,12 @@ describe("plugin v1.8.18 UX polish — behavioral JSDOM", () => {
       hubUrl: "https://hub.ccpatio.com",
       sharedSecret: "verify-secret",
     });
-    const cssStart = phpSrc.indexOf('echo \'<style id="ccpatio-v1816-ux-polish-css">\'');
-    const jsStart = phpSrc.indexOf('echo \'<script id="ccpatio-v1816-ux-polish">(function(){');
+    const cssStart = phpSrc.indexOf(
+      `echo '<style id="ccpatio-v1816-ux-polish-css"${CCPATIO_INLINE_NO_OPTIMIZE_ATTRS}>'`,
+    );
+    const jsStart = phpSrc.indexOf(
+      `echo '<script id="ccpatio-v1816-ux-polish"${CCPATIO_INLINE_NO_OPTIMIZE_ATTRS}>(function(){`,
+    );
     const cssChunk = phpSrc.slice(cssStart, jsStart);
     const css = [...cssChunk.matchAll(/'(?:\\.|[^'\\])*'/g)]
       .map((m) => unquotePhpSingle(m[0]!))
@@ -599,7 +607,7 @@ describe("plugin v1.8.18 UX polish — behavioral JSDOM", () => {
     // v1.8.18: no PHP one-shot (an earlier discarded wp_footer pass tripped it on PrimeView 3D PDPs);
     // the script boots once in the browser instead.
     expect(php).not.toContain("static $ux_printed");
-    expect(php).toContain('if(window.__ccpatioUxPolish)return;window.__ccpatioUxPolish="1.8.19-airgap-a2-ux-polish";');
+    expect(php).toContain('if(window.__ccpatioUxPolish)return;window.__ccpatioUxPolish="1.8.20-airgap-a2-ux-polish";');
     expect(php).toContain("get_queried_object_id");
     expect(php).toContain("ccpatio_hub_v1816_ux_polish();");
     expect(php).toContain("ccpatio_hub_legacy_w3d_swatch_guard");

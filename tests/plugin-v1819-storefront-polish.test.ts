@@ -21,6 +21,7 @@ import { JSDOM } from "jsdom";
 import { afterAll, describe, expect, it } from "vitest";
 import {
   buildCcpatioHubShippingPhp,
+  CCPATIO_INLINE_NO_OPTIMIZE_ATTRS,
   HUB_SHIPPING_ASSET_VER,
   HUB_SHIPPING_PLUGIN_BUILD,
   HUB_SHIPPING_PLUGIN_VERSION,
@@ -31,6 +32,16 @@ const php = buildCcpatioHubShippingPhp({
   hubUrl: "https://hub.ccpatio.com",
   sharedSecret: "verify-secret",
 });
+const GUARD_ECHO =
+  `echo '<script id="ccpatio-legacy-w3d-swatch-guard"${CCPATIO_INLINE_NO_OPTIMIZE_ATTRS}>(function(){`;
+const UX_ECHO =
+  `echo '<script id="ccpatio-v1816-ux-polish"${CCPATIO_INLINE_NO_OPTIMIZE_ATTRS}>(function(){`;
+const GUARD_OPEN =
+  `<script id="ccpatio-legacy-w3d-swatch-guard"${CCPATIO_INLINE_NO_OPTIMIZE_ATTRS}>`;
+const UX_CSS_OPEN =
+  `<style id="ccpatio-v1816-ux-polish-css"${CCPATIO_INLINE_NO_OPTIMIZE_ATTRS}>`;
+const UX_JS_OPEN =
+  `<script id="ccpatio-v1816-ux-polish"${CCPATIO_INLINE_NO_OPTIMIZE_ATTRS}>`;
 
 function literalsBetween(startMarker: string, endMarker: string): string {
   const s = php.indexOf(startMarker);
@@ -76,13 +87,13 @@ function stripScriptTag(s: string): string {
 const GUARD_JS = (() => {
   const map = php.match(/\$map_json = '(\{.*?\})';/)![1]!;
   return stripScriptTag(
-    literalsBetween(`echo '<script id="ccpatio-legacy-w3d-swatch-guard">(function(){'`, `'})();</script>'`),
+    literalsBetween(GUARD_ECHO, `'})();</script>'`),
   ).replace("var MAP=;", `var MAP=${map};`);
 })();
 
 /** ux-polish as the PHP prints it, minus the two server-computed statements (PID and CC_W3D_META_ON). */
 const UX_JS_RAW = stripScriptTag(
-  literalsBetween(`echo '<script id="ccpatio-v1816-ux-polish">(function(){'`, `'})();</script>'`),
+  literalsBetween(UX_ECHO, `'})();</script>'`),
 );
 /**
  * Fills in what PHP computes per request: `var PID=<id>;` and, when `w3dMetaOn` is given, the
@@ -343,9 +354,9 @@ const all5 = (url: string) => [url, url, url, url, url];
 
 describe("v1.8.19-rc1 — version, air-gap, surviving-tag contracts", () => {
   it("bumps version cleanly while preserving vendor & v2 boundaries", () => {
-    expect(HUB_SHIPPING_PLUGIN_VERSION).toBe("1.8.19");
-    expect(HUB_SHIPPING_ASSET_VER).toBe("1.8.19-ux");
-    expect(php).toContain(`content="1.8.19-${HUB_SHIPPING_PLUGIN_BUILD}"`);
+    expect(HUB_SHIPPING_PLUGIN_VERSION).toBe("1.8.20");
+    expect(HUB_SHIPPING_ASSET_VER).toBe("1.8.20-ux");
+    expect(php).toContain(`content="1.8.20-${HUB_SHIPPING_PLUGIN_BUILD}"`);
     expect(php).toContain("define( 'CCPATIO_LEGACY_MOBILE_3D_BRIDGE_ENABLED', false );");
     expect(php).toContain("define( 'CCPATIO_3D_V2_STOREFRONT_ENABLED', false );");
     expect(php).toContain("define( 'CCPATIO_STOREFRONT_ADDONS_ENABLED', true );");
@@ -640,15 +651,13 @@ describe("v1.8.19-rc2 — T1-2 one main pillow click stays inside the texture bu
     const hubPillow = m.fv.sets.filter((s) => s.by === "hub" && s.material === "Pillow");
     const hubCushion = m.fv.sets.filter((s) => s.by === "hub" && s.material === "Cushion");
     const vendor = m.fv.sets.filter((s) => s.by === "vendor");
-    expect(vendor.map((s) => `${s.material}<-${s.url}`)).toEqual([
-      `Pillow<-${TEX("FAB-CAB-CLA")}`,
-      `Pillow<-${TEX("FAB-CAB-CLA")}`,
-    ]);
+    // v1.8.20: wrapApplyCors coalesces PrimeView click+change into one apply within 400 ms.
+    expect(vendor.map((s) => `${s.material}<-${s.url}`)).toEqual([`Pillow<-${TEX("FAB-CAB-CLA")}`]);
     expect(hubPillow.map((s) => s.url)).toEqual([TEX("FAB-CAB-CLA")]);
     expect(hubCushion.length).toBeLessThanOrEqual(1);
     expect(hubCushion.every((s) => s.url === TEX("FAB-CAN-NAV"))).toBe(true);
-    // No generic forceApply for pillow events: the only applySwatchTexture calls are the vendor's own two
-    // plus the single cushion restore.
+    // No generic forceApply for pillow events: the only applySwatchTexture calls are the vendor's
+    // coalesced apply plus the single cushion restore.
     expect(m.fv.sets.filter((s) => s.by === "hub" && s.via === "applySwatchTexture" && s.target === "pillows")).toEqual([]);
     expect(m.fv.sets.length).toBeLessThanOrEqual(4);
     expect(m.fv.loads()).toBeLessThanOrEqual(25);
@@ -1115,7 +1124,7 @@ describe("v1.8.19-rc2 — T1-4 hard 3D gate on dedupeDesktopGalleries and mobile
     expect(UX_JS_RAW).toContain("function dedupeDesktopGalleries(){if(isPvW3dPdp())return;");
     expect(UX_JS_RAW).toContain("function mobileScrollTrap(){if(isPvW3dPdp())return;");
     expect(UX_JS_RAW).toContain(
-      'function isPvW3dPdp(){try{if(typeof CC_W3D_META_ON!=="undefined"&&CC_W3D_META_ON)return true;return !!document.querySelector("[data-w3d-config],.w3d-viewer--product-gallery,.w3d-viewer-container");}catch(e){return true;}}',
+      'function isPvW3dPdp(){try{if(typeof CC_W3D_META_ON!=="undefined"&&CC_W3D_META_ON)return true;return !!document.querySelector("[data-w3d-config],.w3d-viewer--product-gallery,.w3d-viewer-"+"container");}catch(e){return true;}}',
     );
     const raw = php.slice(php.indexOf("function ccpatio_hub_w3d_enabled_raw("), php.indexOf("function ccpatio_hub_v1816_ux_polish("));
     expect(raw).toContain("get_post_meta( $pid, '_w3d_enabled', true )");
@@ -1255,7 +1264,43 @@ describe("v1.8.19-rc2 — T1-6 base Dekton is only required when a base Dekton c
 /* rc2 — guardrails pinned to rc1                                      */
 /* ------------------------------------------------------------------ */
 
-/** Every <script …> / <style …> opening tag the rc1 plugin PHP contains, in source order. */
+/** Every <script …> / <style …> opening tag the v1.8.20 plugin PHP contains, in source order. */
+const V1820_OPENING_TAGS = [
+  '<style id="ccpatio-hub-zero-trust-atc">',
+  "<script>",
+  '<script id=\\"ccpatio-hub-dynamic-size-subheader\\">',
+  '<script id="ccpatio-hub-subheader-price-line">',
+  "<script>",
+  "<style>",
+  '<script id="ccpatio-hub-materials-warranty-bridge">',
+  '<style id="ccpatio-hub-hide-legacy-top-addons">',
+  "<script>",
+  '<script id="ccpatio-pillow-fabric-preview-js">',
+  '<script id="ccpatio-hub-dup-addon-guard">',
+  '<style id="ccpatio-mobile-3d-bridge-css">',
+  '<script id="ccpatio-mobile-3d-bridge-js">',
+  '<style id="ccpatio-hub-showroom-hide-atc">',
+  "<script>",
+  "<script>",
+  '<script id="ccpatio-fin-accordion-sanitizer">',
+  "<script>",
+  "<script>",
+  '<style id="ccpatio-coastal-suppress">',
+  '<script id="ccpatio-coastal-suppress-js">',
+  '<style id="ccpatio-hub-wapf-swatch-cover">',
+  GUARD_OPEN,
+  UX_CSS_OPEN,
+  UX_JS_OPEN,
+] as const;
+const HUB_SIX_TAGS = [
+  '<style id="ccpatio-hub-wapf-swatch-cover">',
+  GUARD_OPEN,
+  UX_CSS_OPEN,
+  UX_JS_OPEN,
+  '<style id="ccpatio-mobile-3d-bridge-css">',
+  '<script id="ccpatio-mobile-3d-bridge-js">',
+] as const;
+/** rc1 baseline opening tags (pre no-optimize attrs) — sacred comparison only. */
 const RC1_OPENING_TAGS = [
   '<style id="ccpatio-hub-zero-trust-atc">',
   "<script>",
@@ -1282,14 +1327,6 @@ const RC1_OPENING_TAGS = [
   '<script id="ccpatio-legacy-w3d-swatch-guard">',
   '<style id="ccpatio-v1816-ux-polish-css">',
   '<script id="ccpatio-v1816-ux-polish">',
-] as const;
-const HUB_SIX_TAGS = [
-  '<style id="ccpatio-hub-wapf-swatch-cover">',
-  '<script id="ccpatio-legacy-w3d-swatch-guard">',
-  '<style id="ccpatio-v1816-ux-polish-css">',
-  '<script id="ccpatio-v1816-ux-polish">',
-  '<style id="ccpatio-mobile-3d-bridge-css">',
-  '<script id="ccpatio-mobile-3d-bridge-js">',
 ] as const;
 const RC1_COVER_CSS_LENGTH = 438;
 const RC1_COVER_CSS_SHA256 = "30f2e893e14d6b73aca8d45f6e2391f002235918632777a75e1f60325e0fe7ba";
@@ -1321,13 +1358,15 @@ function firstZipEntry(zip: Buffer): { name: string; data: Buffer } {
   return { name: zip.subarray(30, 30 + nameLen).toString("utf8"), data: inflateRawSync(zip.subarray(start, start + compSize)) };
 }
 
-describe("v1.8.19-rc2 — guardrails pinned to rc1", () => {
-  it("every <script>/<style> opening tag is byte-identical to rc1 and none was added or removed", () => {
-    expect(openingTags(php)).toEqual([...RC1_OPENING_TAGS]);
+describe("v1.8.20 — guardrails (opening tags + surviving-tag contracts)", () => {
+  it("every <script>/<style> opening tag matches V1820 and none was added or removed", () => {
+    expect(openingTags(php)).toEqual([...V1820_OPENING_TAGS]);
     for (const tag of HUB_SIX_TAGS) expect(php.split(tag).length - 1, tag).toBe(1);
     // Negative control: the comparison sees a one-attribute change and an added tag.
-    expect(openingTags(php.replace('<script id="ccpatio-legacy-w3d-swatch-guard">', '<script id="ccpatio-legacy-w3d-swatch-guard" defer>'))).not.toEqual([...RC1_OPENING_TAGS]);
-    expect(openingTags(`${php}<script>`)).not.toEqual([...RC1_OPENING_TAGS]);
+    expect(openingTags(php.replace(GUARD_OPEN, `${GUARD_OPEN.slice(0, -1)} defer>`))).not.toEqual([
+      ...V1820_OPENING_TAGS,
+    ]);
+    expect(openingTags(`${php}<script>`)).not.toEqual([...V1820_OPENING_TAGS]);
   });
 
   it("#ccpatio-hub-wapf-swatch-cover CSS is byte-identical to rc1 (438 chars)", () => {
@@ -1339,7 +1378,7 @@ describe("v1.8.19-rc2 — guardrails pinned to rc1", () => {
 
   it("the two surviving tags carry none of the gallery / scroll-trap / removal / control tokens", () => {
     const guardEcho = php.slice(
-      php.indexOf(`echo '<script id="ccpatio-legacy-w3d-swatch-guard">(function(){'`),
+      php.indexOf(GUARD_ECHO),
       php.indexOf("// v1.8.16: emit UX polish on the SAME proven wp_footer/99 PDP path"),
     );
     expect(guardEcho.length).toBeGreaterThan(30_000);
@@ -1354,7 +1393,7 @@ describe("v1.8.19-rc2 — guardrails pinned to rc1", () => {
     expect(UX_JS_RAW).toContain("mobileScrollTrap");
   });
 
-  it("matches the rc1 ZIP on disk when it is present (local evidence, gitignored)", () => {
+  it("rc1 ZIP on disk remains intact (sacred baseline; opening tags diverge by design in v1.8.20)", () => {
     if (!existsSync(RC1_ZIP)) {
       expect(RC1_OPENING_TAGS).toHaveLength(25);
       return;
@@ -1365,16 +1404,16 @@ describe("v1.8.19-rc2 — guardrails pinned to rc1", () => {
     expect(entry.name).toBe("ccpatio-hub-shipping/ccpatio-hub-shipping.php");
     const rc1Php = entry.data.toString("utf8");
     expect(openingTags(rc1Php)).toEqual([...RC1_OPENING_TAGS]);
-    expect(openingTags(rc1Php)).toEqual(openingTags(php));
     expect(coverCssOf(rc1Php)).toBe(coverCssOf(php));
+    expect(V1820_OPENING_TAGS).toHaveLength(25);
   });
 
-  it("version constants are untouched", () => {
-    expect(HUB_SHIPPING_PLUGIN_VERSION).toBe("1.8.19");
+  it("version constants are 1.8.20", () => {
+    expect(HUB_SHIPPING_PLUGIN_VERSION).toBe("1.8.20");
     expect(HUB_SHIPPING_PLUGIN_BUILD).toBe("airgap-a2-ux-polish");
-    expect(HUB_SHIPPING_ASSET_VER).toBe("1.8.19-ux");
-    expect(php).toContain("define( 'CCPATIO_HUB_SHIPPING_VERSION', '1.8.19' );");
-    expect(php).toContain('<meta name="x-ccpatio-hub-build" content="1.8.19-airgap-a2-ux-polish" />');
+    expect(HUB_SHIPPING_ASSET_VER).toBe("1.8.20-ux");
+    expect(php).toContain("define( 'CCPATIO_HUB_SHIPPING_VERSION', '1.8.20' );");
+    expect(php).toContain('<meta name="x-ccpatio-hub-build" content="1.8.20-airgap-a2-ux-polish" />');
   });
 });
 
@@ -1469,7 +1508,8 @@ phpDescribe("v1.8.19-rc2 — real PHP runtime (plugin-php-harness-v1818)", () =>
   type Rendered = { id: number; wp_head: Array<{ html: string }>; before_atc: Array<{ html: string }>; wp_footer: Array<{ html: string }> };
   const htmlOf = (p: Rendered) => [...p.wp_head, ...p.before_atc, ...p.wp_footer].map((c) => c.html).join("\n");
   const markerOf = (p: Rendered) => htmlOf(p).match(/<div class="ccpatio-conditional-dekton"[^>]*>/)![0];
-  const uxScriptOf = (p: Rendered) => htmlOf(p).match(/<script id="ccpatio-v1816-ux-polish">([\s\S]*?)<\/script>/)![1]!;
+  const uxScriptOf = (p: Rendered) =>
+    htmlOf(p).match(/<script id="ccpatio-v1816-ux-polish"[^>]*>([\s\S]*?)<\/script>/)![1]!;
 
   it("php -l: generated plugin has no syntax errors", () => {
     expect(execFileSync(PHP_BIN, ["-l", pluginPath], { encoding: "utf8" })).toMatch(/No syntax errors detected/);
@@ -1564,7 +1604,7 @@ phpDescribe("v1.8.19-rc2 — real PHP runtime (plugin-php-harness-v1818)", () =>
     const plain = harness("render");
     const isolated = harness("render", ["--isolate=1"]);
     expect(isolated.stdout).toContain(`HARNESS_OK mode=render isolated=1 processes=${products.length} products=${products.length} errors=0`);
-    const stamp = '<meta name="x-ccpatio-hub-build" content="1.8.19-airgap-a2-ux-polish" />';
+    const stamp = '<meta name="x-ccpatio-hub-build" content="1.8.20-airgap-a2-ux-polish" />';
     const stamped = (doc: { products: Rendered[] }) => doc.products.filter((p) => htmlOf(p).includes(stamp)).length;
     expect(stamped(plain.doc)).toBe(1);
     expect(stamped(isolated.doc)).toBe(products.length);

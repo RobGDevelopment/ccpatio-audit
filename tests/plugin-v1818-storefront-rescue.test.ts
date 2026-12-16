@@ -10,6 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   CCPATIO_HUB_SHIPPING_README,
+  CCPATIO_INLINE_NO_OPTIMIZE_ATTRS,
   HUB_SHIPPING_ASSET_VER,
   HUB_SHIPPING_PLUGIN_VERSION,
   V1818_FAB_ASSETS,
@@ -22,6 +23,10 @@ const php = buildCcpatioHubShippingPhp({ hubUrl: "https://hub.ccpatio.com", shar
 const SUPA = "https://nnvxmrwazvxuojgvzxrz.supabase.co/storage/v1/object/public/product-images/finishes";
 const PHP_BIN = process.env.CCPATIO_PHP_BIN && existsSync(process.env.CCPATIO_PHP_BIN) ? process.env.CCPATIO_PHP_BIN : null;
 const HARNESS = join(process.cwd(), "scripts", "ops", "plugin-php-harness-v1818.php");
+const GUARD_ECHO =
+  `echo '<script id="ccpatio-legacy-w3d-swatch-guard"${CCPATIO_INLINE_NO_OPTIMIZE_ATTRS}>(function(){`;
+const UX_ECHO =
+  `echo '<script id="ccpatio-v1816-ux-polish"${CCPATIO_INLINE_NO_OPTIMIZE_ATTRS}>(function(){`;
 
 function unquotePhpSingle(lit: string): string {
   return lit.slice(1, -1).replace(/\\'/g, "'").replace(/\\\\/g, "\\");
@@ -67,12 +72,12 @@ const TRAY_JS = stripScriptTag(
   ),
 );
 const UX_JS = stripScriptTag(
-  literalsBetween(`echo '<script id="ccpatio-v1816-ux-polish">(function(){'`, `'})();</script>'`),
+  literalsBetween(UX_ECHO, `'})();</script>'`),
 ).replace(/var PID=;/, "var PID=27687;");
 const GUARD_JS = (() => {
   const map = php.match(/\$map_json = '(\{.*?\})';/)![1]!;
   return stripScriptTag(
-    literalsBetween(`echo '<script id="ccpatio-legacy-w3d-swatch-guard">(function(){'`, `'})();</script>'`),
+    literalsBetween(GUARD_ECHO, `'})();</script>'`),
   ).replace("var MAP=;", `var MAP=${map};`);
 })();
 
@@ -98,18 +103,18 @@ function runBridge(html: string, data: Record<string, string>) {
   return dom.window;
 }
 
-describe("v1.8.19 — version, flags, README", () => {
-  it("ships 1.8.19 everywhere with add-ons live", () => {
-    expect(HUB_SHIPPING_PLUGIN_VERSION).toBe("1.8.19");
-    expect(CLIENT_PLUGIN_VERSION).toBe("1.8.19");
-    expect(HUB_SHIPPING_ASSET_VER).toBe("1.8.19-ux");
-    expect(php).toContain("Version: 1.8.19");
-    expect(php).toContain('content="1.8.19-airgap-a2-ux-polish"');
-    expect(php).toContain("paginated v1.8.19");
+describe("v1.8.20 — version, flags, README", () => {
+  it("ships 1.8.20 everywhere with add-ons live", () => {
+    expect(HUB_SHIPPING_PLUGIN_VERSION).toBe("1.8.20");
+    expect(CLIENT_PLUGIN_VERSION).toBe("1.8.20");
+    expect(HUB_SHIPPING_ASSET_VER).toBe("1.8.20-ux");
+    expect(php).toContain("Version: 1.8.20");
+    expect(php).toContain('content="1.8.20-airgap-a2-ux-polish"');
+    expect(php).toContain("paginated v1.8.20");
     expect(php).toContain("define( 'CCPATIO_STOREFRONT_ADDONS_ENABLED', true );");
     expect(php).toContain("define( 'CCPATIO_3D_V2_STOREFRONT_ENABLED', false );");
-    expect(CCPATIO_HUB_SHIPPING_README).toContain("Stable tag: 1.8.19");
-    expect(CCPATIO_HUB_SHIPPING_README).toContain("v1.8.19 (airgap-a2-ux-polish):");
+    expect(CCPATIO_HUB_SHIPPING_README).toContain("Stable tag: 1.8.20");
+    expect(CCPATIO_HUB_SHIPPING_README).toContain("v1.8.20 (airgap-a2-ux-polish):");
   });
 
   it("every inline script this build touched compiles", () => {
@@ -484,7 +489,7 @@ describe("v1.8.18 — universal camera minDistance clamp", () => {
     w.eval(UX_JS);
     w.eval(UX_JS);
     w.document.dispatchEvent(new w.Event("DOMContentLoaded"));
-    expect((w as unknown as { __ccpatioUxPolish: string }).__ccpatioUxPolish).toBe("1.8.19-airgap-a2-ux-polish");
+    expect((w as unknown as { __ccpatioUxPolish: string }).__ccpatioUxPolish).toBe("1.8.20-airgap-a2-ux-polish");
     expect(pillowListeners).toBe(1);
     dom.window.close();
   });

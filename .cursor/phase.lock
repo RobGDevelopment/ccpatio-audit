@@ -1,18 +1,24 @@
 {
-  "phase_id": "phase0-p04b-commit-upload-stage-on-replace",
-  "intent": "commit-upload: 3D geometry slots (glb/usdz/dae/source) staff-only (401 / 403 partners) while partners keep swatch + poster; invalid GLB = 422; replacing a live glb/usdz inserts a pending cad_asset_revisions row (GLB + auto-USDZ) and leaves live untouched (202); empty slot = first attach as today; stageOnly:true verifies bytes only (CadIntakeStudio).",
+  "phase_id": "V20-A",
+  "intent": "v1.8.20 plugin: strip-proof guard + photo-mode lock + SSR Starting-at callout (fixes 1-3)",
   "mode": "edit",
-  "base_ref": "b1e47a9",
+  "base_ref": "7be0b0b",
   "override_blast_cap": false,
   "allow_dirty_base": false,
-  "expected_blast_radius": 6,
-  "target_test": "npx vitest run tests/p04b-commit-upload-staff-and-staging.test.ts tests/swatch-and-image-replace-with-cancel-and-error-clarity.test.ts tests/swatch-update-tuning-and-failsafe-replace.test.ts tests/photo-picker-hub-woo-diff-and-sync-status.test.ts tests/h1-h10-ux-and-intake-hardening.test.ts tests/sketchup-filename-sku-minter-and-staged-intake.test.ts tests/woo-3d-asset-harvest.test.ts",
+  "expected_blast_radius": 9,
+  "target_test": "npx vitest run tests/plugin-v18*.test.ts tests/pr31-mobile-3d-bridge.test.ts tests/plugin-v1820-strip-proof.test.ts",
   "allowed_files": [
     ".cursor/phase.lock",
     ".cursor/session-stamp.json",
-    "src/app/api/assets/commit-upload/route.ts",
-    "src/app/embed/admin/master-catalog/ecommerce/SwatchesFinishesDrawer.tsx",
-    "src/app/embed/admin/master-catalog/ecommerce/CadIntakeStudio.tsx",
-    "tests/p04b-commit-upload-staff-and-staging.test.ts"
+    "src/server/shipping/woo-shipping-plugin-zip.ts",
+    "src/server/shipping/hub-shipping-plugin-version.ts",
+    "scripts/ops/write-hub-shipping-v1820-zip.ts",
+    "tests/plugin-v1820-strip-proof.test.ts",
+    "tests/plugin-v1813-airgap-a2.test.ts",
+    "tests/plugin-v1814-hub32-swatch-guard.test.ts",
+    "tests/plugin-v1815-ux-polish.test.ts",
+    "tests/plugin-v1818-storefront-rescue.test.ts",
+    "tests/plugin-v1819-storefront-polish.test.ts",
+    "tests/pr31-mobile-3d-bridge.test.ts"
   ]
 }
