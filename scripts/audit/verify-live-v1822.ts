@@ -358,10 +358,63 @@ async function urlGate(): Promise<Array<{ url: string; status: number | null; ty
   return out;
 }
 
+/** Any GET/HEAD that would add to cart (e.g. `?add-to-cart=30749`) is a write in disguise. */
+export const ADD_TO_CART_QUERY_RE = /[?&]add-to-cart=/i;
+
+export function isFirewallBlocked(method: string, url: string): boolean {
+  const m = method.toUpperCase();
+  if (m !== "GET" && m !== "HEAD") return true;
+  return ADD_TO_CART_QUERY_RE.test(url);
+}
+
 async function abortNonGet(route: Route): Promise<void> {
-  const method = route.request().method().toUpperCase();
-  if (method === "GET" || method === "HEAD") return route.continue();
+  const req = route.request();
+  if (!isFirewallBlocked(req.method(), req.url())) return route.continue();
   return route.abort("blockedbyclient");
+}
+
+/** Field-label fallbacks for #30749; `\s*` tolerates leading HTML whitespace in WAPF labels. */
+export const ROUND_DAYBED_CUSHION_LABEL_RE = /^\s*(Fabric|Cushion)\b/i;
+export const ROUND_DAYBED_PILLOW_LABEL_RE = /^\s*Pillow\b/i;
+const NOT_PILLOW_RE = /\bPillow\b/i;
+
+/**
+ * #30749 cushion/pillow locator. Prefers PrimeView's explicit target wrappers, then
+ * falls back to WAPF field containers by label. Pillow takes the second swatch when
+ * present so the click changes the default selection. Returns null on a miss.
+ */
+async function pickRoundDaybedSwatch(page: Page, kind: "cushion" | "pillow"): Promise<Locator | null> {
+  const candidates: Locator[] = [];
+  if (kind === "cushion") {
+    candidates.push(page.locator(".w3d-target-cushion .wapf-swatch--image:visible"));
+    candidates.push(
+      page
+        .locator(".wapf-field-container")
+        .filter({ has: page.locator(".wapf-field-label, .wapf-label").filter({ hasText: ROUND_DAYBED_CUSHION_LABEL_RE }) })
+        .filter({ hasNot: page.locator(".wapf-field-label, .wapf-label").filter({ hasText: NOT_PILLOW_RE }) })
+        .filter({ hasNot: page.locator(".w3d-target-pillow, .w3d-target-pillows") })
+        .locator(".wapf-swatch--image:visible"),
+    );
+  } else {
+    candidates.push(
+      page.locator(
+        ".w3d-target-pillows .wapf-swatch--image:visible, .w3d-target-pillow .wapf-swatch--image:visible",
+      ),
+    );
+    candidates.push(
+      page
+        .locator(".wapf-field-container")
+        .filter({ has: page.locator(".wapf-field-label, .wapf-label").filter({ hasText: ROUND_DAYBED_PILLOW_LABEL_RE }) })
+        .locator(".wapf-swatch--image:visible"),
+    );
+  }
+  for (const set of candidates) {
+    const count = await set.count().catch(() => 0);
+    if (count === 0) continue;
+    if (kind === "pillow" && count > 1) return set.nth(1);
+    return set.first();
+  }
+  return null;
 }
 
 async function installFirewall(page: Page): Promise<void> {
@@ -629,19 +682,9 @@ async function playwrightProbe(
     }
 
     if (product.id === ROUND_DAYBED_WOO_ID) {
-      const cushion = page
-        .locator(".wapf-field-container")
-        .filter({ hasText: /Sunbrella|Fabric|Cushion/i })
-        .filter({ hasNotText: /\bPillow\b/i })
-        .filter({ hasNot: page.locator(".w3d-target-pillow, .w3d-target-pillows") })
-        .locator(".wapf-swatch--image")
-        .first();
-      const pillow = page
-        .locator(".wapf-field-container")
-        .filter({ hasText: /^Pillow/i })
-        .locator(".wapf-swatch--image")
-        .nth(1);
-      if ((await cushion.count()) > 0 && (await pillow.count()) > 0) {
+      const cushion = await pickRoundDaybedSwatch(page, "cushion");
+      const pillow = await pickRoundDaybedSwatch(page, "pillow");
+      if (cushion && pillow) {
         const cIssue = await clickSwatchHitTested(page, cushion);
         if (cIssue) result.swatchClickIssues.push(`cushion: ${cIssue}`);
         await page.waitForTimeout(700);
