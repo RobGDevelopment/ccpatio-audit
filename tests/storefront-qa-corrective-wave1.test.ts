@@ -44,12 +44,13 @@ describe("Wave 1 storefront QA corrective", () => {
         ghl_role: "partner_ecommerce",
       }),
     ).toBe(false);
+    // Partner claim on a partner-domain email never elevates (handoff check-in).
     expect(
       isPartnerSession({
         email: "yardi@primeview.com",
         ghl_role: "partner_ecommerce",
       }),
-    ).toBe(false);
+    ).toBe(true);
     expect(
       isPartnerSession({
         email: "johns@primeview.com",

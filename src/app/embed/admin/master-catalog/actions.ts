@@ -153,7 +153,6 @@ import {
   ECOMMERCE_FINISH_DISABLED_SENTINEL,
   isEcommerce32FinishSku,
   isFinishSkuLocked,
-  isTrustedLivePushOperatorEmail,
   storefrontFinishDisplayName,
 } from "@/server/ecommerce/ecommerce-32-finish-roster";
 import {
@@ -256,6 +255,7 @@ import {
 import { filterSwatchesBySurfaceProfile } from "@/server/ecommerce/storefront-swatches";
 import {
   isPartnerSession,
+  isTrustedLivePushSession,
   redactListingForPartner,
 } from "@/server/ecommerce/partner-portal-access";
 import {
@@ -3540,8 +3540,9 @@ export async function pushSkuToWoo(
   const session = await resolvePortalSession(embedToken);
   if (!session) return { ok: false as const, error: "Unauthorized embed session." };
   // Partners are staging-only unless on the trusted live-push allowlist
-  // (Yardi SuperAdmin emails + John's aliases via isTrustedLivePushOperatorEmail).
-  if (isPartnerSession(session) && !isTrustedLivePushOperatorEmail(session.email)) {
+  // (Yardi SuperAdmin emails + John's aliases). Handoff-minted SuperAdmin-roster
+  // identities (partner_ecommerce claim) stay staging-only — isTrustedLivePushSession.
+  if (isPartnerSession(session) && !isTrustedLivePushSession(session)) {
     try {
       const { hydrateWooConnectionFromDb } = await import(
         "@/server/woocommerce/woo-credentials-store"
@@ -7876,7 +7877,7 @@ export async function runPortalStagingPush(input: {
   }
   const isPartnerCaller =
     (input.partnerSession === true || (session ? isPartnerSession(session) : false)) &&
-    !isTrustedLivePushOperatorEmail(session?.email ?? null);
+    !isTrustedLivePushSession(session);
 
   const guard = stagingPushGuardrailMessage({
     confirmLiveCatalogPush: input.confirmLiveCatalogPush === true,

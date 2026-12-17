@@ -91,10 +91,18 @@ describe("Strike H — WS1: Unified 5-Tab Partner Portal, Check-In Gate & Kill-S
     ]);
     expect(normalizeEmailList("John@Example.com; bad")).toEqual(["john@example.com"]);
 
-    // yardi@ is reserved (SuperAdmin) and must never mint via partner check-in (PR #13).
-    expect(() =>
+    // @primeview.com partners (incl. Yardi) may check in — the minted identity is
+    // partner_ecommerce-scoped and never elevates. Internal @ccpatio.com stays reserved.
+    expect(
       signPartnerCheckInCookie(
         { email: "yardi@primeview.com", name: "Yardi" },
+        "test-secret-xyz",
+        1_700_000_000,
+      ),
+    ).toMatch(/^v1\./);
+    expect(() =>
+      signPartnerCheckInCookie(
+        { email: "mia@ccpatio.com", name: "Mia" },
         "test-secret-xyz",
         1_700_000_000,
       ),

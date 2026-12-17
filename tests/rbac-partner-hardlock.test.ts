@@ -24,8 +24,10 @@ import {
 } from "@/server/assets/ssrf-guard";
 import { canAccessFullMasterCatalog } from "@/server/ecommerce/ecommerce-32-finish-roster";
 import {
+  isPartnerHandoffDomainEmail,
   isPartnerSession,
   isReservedInternalEmailForPartnerHandoff,
+  isTrustedLivePushSession,
   setPartnerPortalPolicyOverrideForTest,
   signPartnerCheckInCookie,
   verifyPartnerCheckInCookie,
@@ -38,12 +40,14 @@ afterEach(() => {
 
 describe("PR #13 partner identity hard lock (P0-9)", () => {
   it("allowlisted SuperAdmin emails elevate; John's Trusted Live Push stays partner-scoped (PR #18)", () => {
+    // Partner-domain SuperAdmin-roster emails with an explicit partner claim
+    // (self-asserted handoff check-in) must NOT elevate.
     expect(
       isPartnerSession({
         email: "yardi@primeview.com",
         ghl_role: "partner_ecommerce",
       }),
-    ).toBe(false);
+    ).toBe(true);
     expect(
       isPartnerSession({
         email: "mia@ccpatio.com",
@@ -101,24 +105,40 @@ describe("PR #13 partner identity hard lock (P0-9)", () => {
     ).toBe(true);
   });
 
-  it("refuses to mint/verify handoff check-in for reserved SuperAdmin emails", () => {
+  it("lets @primeview.com partners check in but refuses internal / SuperAdmin emails", () => {
     vi.stubEnv("PARTNER_CHECKIN_SECRET", "unit-checkin-secret");
+    // Partner-domain staff can always check in (incl. SuperAdmin-roster Yardi).
+    expect(isPartnerHandoffDomainEmail("yardi@primeview.com")).toBe(true);
+    expect(isPartnerHandoffDomainEmail("yardi@primeview.com.evil.io")).toBe(false);
     expect(isReservedInternalEmailForPartnerHandoff("yardi@primeview.com")).toBe(
-      true,
+      false,
     );
     expect(isReservedInternalEmailForPartnerHandoff("johns@primeview.com")).toBe(
       false,
     );
-    expect(isReservedInternalEmailForPartnerHandoff("mia@ccpatio.com")).toBe(true);
+    expect(
+      signPartnerCheckInCookie({ email: "Yardi@PrimeView.com", name: "Yardi" }),
+    ).toMatch(/^v1\./);
+    // Internal / SuperAdmin principals stay reserved.
+    for (const email of [
+      "mia@ccpatio.com",
+      "anyone@ccpatio.com",
+      "ghl-embed@ccpatio.com",
+      "rjg.cal@gmail.com",
+      "yardifox@gmail.com",
+      "kian@ccpatio.com",
+    ]) {
+      expect(isReservedInternalEmailForPartnerHandoff(email), email).toBe(true);
+    }
     expect(() =>
       signPartnerCheckInCookie({
-        email: "yardi@primeview.com",
-        name: "Forged Yardi",
+        email: "mia@ccpatio.com",
+        name: "Forged Mia",
       }),
     ).toThrow(/reserved|superadmin/i);
 
     const claims = {
-      email: "yardi@primeview.com",
+      email: "mia@ccpatio.com",
       name: "Forged",
       iat: Math.floor(Date.now() / 1000),
       exp: Math.floor(Date.now() / 1000) + 3600,
@@ -128,6 +148,28 @@ describe("PR #13 partner identity hard lock (P0-9)", () => {
       .update(`v1.${body}`)
       .digest("hex");
     expect(verifyPartnerCheckInCookie(`v1.${body}.${sig}`)).toBeNull();
+  });
+
+  it("handoff-minted Yardi identity is partner-scoped and staging-only (no escalation)", () => {
+    const handoffYardi = {
+      email: "yardi@primeview.com",
+      ghl_role: "partner_ecommerce",
+    };
+    expect(isPartnerSession(handoffYardi)).toBe(true);
+    expect(
+      canAccessFullMasterCatalog({ email: handoffYardi.email, role: "partner_ecommerce" }),
+    ).toBe(false);
+    expect(
+      isAuthorizedPortalOperatorSession({ ...handoffYardi, name: "Yardi" }),
+    ).toBe(false);
+    expect(isTrustedLivePushSession(handoffYardi)).toBe(false);
+    // Real Hub logins keep SuperAdmin / trusted live push.
+    expect(isTrustedLivePushSession({ email: "yardi@primeview.com", ghl_role: "Designer" })).toBe(true);
+    expect(isPartnerSession({ email: "yardi@primeview.com", ghl_role: "Designer" })).toBe(false);
+    // Mia's GHL partner_ecommerce embed stays elevated + trusted.
+    expect(isTrustedLivePushSession({ email: "mia@ccpatio.com", ghl_role: "partner_ecommerce" })).toBe(true);
+    // John's aliases unchanged (pre-existing trusted live push behaviour).
+    expect(isTrustedLivePushSession({ email: "johns@primeview.com", ghl_role: "partner_ecommerce" })).toBe(true);
   });
 
   it("denies forged partner tokens on fulfillment / Factory BOM / audit paths", () => {

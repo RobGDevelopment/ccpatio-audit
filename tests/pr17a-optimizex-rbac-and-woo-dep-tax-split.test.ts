@@ -19,12 +19,17 @@ describe("PR #17A — Optimizex RBAC unlock (superseded by PR #18 — @optimizex
     expect(isTrustedLivePushOperatorEmail("johns@primeview.com")).toBe(true);
     expect(isTrustedLivePushOperatorEmail("yardi@optimizex.com")).toBe(false);
     expect(isTrustedLivePushOperatorEmail("john@optimizex.com")).toBe(false);
+    // Explicit partner claim on a partner-domain email stays partner-scoped
+    // (handoff check-in can never elevate Yardi); real Hub logins still elevate.
     expect(
       isPartnerSession({
         email: "yardi@primeview.com",
         ghl_role: "partner_ecommerce",
       }),
-    ).toBe(false);
+    ).toBe(true);
+    expect(isPartnerSession({ email: "yardi@primeview.com", ghl_role: null })).toBe(
+      false,
+    );
     expect(
       canEditCatalogMerchandising({
         email: "yardi@primeview.com",

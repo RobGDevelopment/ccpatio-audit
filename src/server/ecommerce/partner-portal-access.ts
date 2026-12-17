@@ -15,6 +15,7 @@ import { vendor_credentials } from "@/server/db/schema";
 import {
   ECOMMERCE_PORTAL_OPERATOR_EMAILS,
   ECOMMERCE_PORTAL_SUPERADMIN_EMAILS,
+  isTrustedLivePushOperatorEmail,
 } from "@/server/ecommerce/ecommerce-32-finish-roster";
 import { isStorefrontPartnerEmail } from "@/lib/launchpad-rbac";
 
@@ -37,6 +38,27 @@ export const DEFAULT_PARTNER_PORTAL_POLICY: PartnerPortalPolicy = {
   updatedAt: "",
   updatedByEmail: null,
 };
+
+/**
+ * External partner domains whose staff may always use the self-asserted
+ * `/partner/primeview-handoff` check-in (with a valid handoff token). Identities
+ * minted this way are strictly `partner_ecommerce`-scoped — see
+ * `isPartnerSession` — so a SuperAdmin-roster address on these domains can
+ * check in but never elevates through the handoff.
+ */
+export const PARTNER_HANDOFF_DOMAINS = ["primeview.com"] as const;
+
+export function isPartnerHandoffDomainEmail(
+  email: string | null | undefined,
+): boolean {
+  const clean = (email ?? "").trim().toLowerCase();
+  const at = clean.lastIndexOf("@");
+  if (at <= 0) return false;
+  const domain = clean.slice(at + 1);
+  return PARTNER_HANDOFF_DOMAINS.includes(
+    domain as (typeof PARTNER_HANDOFF_DOMAINS)[number],
+  );
+}
 
 let policyOverrideForTest: PartnerPortalPolicy | null = null;
 
@@ -64,6 +86,16 @@ export function isPartnerSession(
   if (!session?.email) return false;
   const email = session.email.trim().toLowerCase();
   if (session.ghl_role === "SuperAdmin") return false;
+  // An explicit partner role claim on a partner-handoff-domain email ALWAYS
+  // stays partner-scoped, even for SuperAdmin-roster emails: a self-asserted
+  // yardi@primeview.com handoff check-in must never elevate. (Mia's GHL
+  // partner_ecommerce embed is @ccpatio.com and keeps its exemption below.)
+  if (
+    session.ghl_role === "partner_ecommerce" &&
+    isPartnerHandoffDomainEmail(email)
+  ) {
+    return true;
+  }
   if (
     ECOMMERCE_PORTAL_SUPERADMIN_EMAILS.includes(
       email as (typeof ECOMMERCE_PORTAL_SUPERADMIN_EMAILS)[number],
@@ -83,6 +115,29 @@ export function isPartnerSession(
 }
 
 /**
+ * Trusted live-push exemption for a session (partners are otherwise staging-only).
+ * A SuperAdmin-roster email arriving with an explicit `partner_ecommerce` claim
+ * (e.g. a self-asserted yardi@primeview.com handoff check-in) is NOT trusted:
+ * it stays staging-only. Real SuperAdmin Hub logins carry no partner claim.
+ */
+export function isTrustedLivePushSession(
+  session: { email?: string | null; ghl_role?: string | null } | null | undefined,
+): boolean {
+  const email = (session?.email ?? "").trim().toLowerCase();
+  if (!email || !isTrustedLivePushOperatorEmail(email)) return false;
+  if (
+    session?.ghl_role === "partner_ecommerce" &&
+    isPartnerHandoffDomainEmail(email) &&
+    ECOMMERCE_PORTAL_SUPERADMIN_EMAILS.includes(
+      email as (typeof ECOMMERCE_PORTAL_SUPERADMIN_EMAILS)[number],
+    )
+  ) {
+    return false;
+  }
+  return true;
+}
+
+/**
  * Self-asserted handoff check-in must never mint tokens for internal staff /
  * SuperAdmin / @ccpatio.com principals. Treat check-in email as an audit label
  * scoped strictly to the partner role.
@@ -92,6 +147,9 @@ export function isReservedInternalEmailForPartnerHandoff(
 ): boolean {
   const clean = (email ?? "").trim().toLowerCase();
   if (!clean || !clean.includes("@")) return true;
+  // Partner-domain staff (incl. SuperAdmin-roster yardi@primeview.com) may
+  // always check in; the minted identity is partner-scoped and cannot elevate.
+  if (isPartnerHandoffDomainEmail(clean)) return false;
   if (
     ECOMMERCE_PORTAL_SUPERADMIN_EMAILS.includes(
       clean as (typeof ECOMMERCE_PORTAL_SUPERADMIN_EMAILS)[number],
