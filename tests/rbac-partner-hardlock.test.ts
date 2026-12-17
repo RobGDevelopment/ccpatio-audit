@@ -23,6 +23,8 @@ import {
   isBlockedIpAddress,
 } from "@/server/assets/ssrf-guard";
 import { canAccessFullMasterCatalog } from "@/server/ecommerce/ecommerce-32-finish-roster";
+import { PARTNER_LIVE_PUSH_DENIED_MESSAGE } from "@/lib/partner-live-push-message";
+import { partnerWooWriteBlockReason } from "@/server/pipeline/ledger-mode";
 import {
   isPartnerHandoffDomainEmail,
   isPartnerSession,
@@ -168,8 +170,34 @@ describe("PR #13 partner identity hard lock (P0-9)", () => {
     expect(isPartnerSession({ email: "yardi@primeview.com", ghl_role: "Designer" })).toBe(false);
     // Mia's GHL partner_ecommerce embed stays elevated + trusted.
     expect(isTrustedLivePushSession({ email: "mia@ccpatio.com", ghl_role: "partner_ecommerce" })).toBe(true);
-    // John's aliases unchanged (pre-existing trusted live push behaviour).
-    expect(isTrustedLivePushSession({ email: "johns@primeview.com", ghl_role: "partner_ecommerce" })).toBe(true);
+    // Uniform rule: NO self-asserted @primeview.com handoff check-in pushes live.
+    for (const email of [
+      "yardi@primeview.com",
+      "johns@primeview.com",
+      "johnsamuel@primeview.com",
+    ]) {
+      expect(
+        isTrustedLivePushSession({ email, ghl_role: "partner_ecommerce" }),
+        email,
+      ).toBe(false);
+    }
+    // Real Hub logins (DB role, no partner claim) keep live push.
+    expect(isTrustedLivePushSession({ email: "johns@primeview.com", ghl_role: "Designer" })).toBe(true);
+    expect(isTrustedLivePushSession({ email: "johns@primeview.com", ghl_role: null })).toBe(true);
+    // Non-trusted partners never get live push.
+    expect(isTrustedLivePushSession({ email: "agency@primeview.com", ghl_role: null })).toBe(false);
+  });
+
+  it("partner live-push denial tells the user to sign in with their Hub account", () => {
+    expect(PARTNER_LIVE_PUSH_DENIED_MESSAGE).toBe(
+      "Live production pushes require signing in with your Hub account; partner check-in sessions are limited to Staging (ccpatiodev2).",
+    );
+    expect(
+      partnerWooWriteBlockReason({
+        activeHost: "www.ccpatio.com",
+        requireVerifiedStaging: false,
+      }),
+    ).toBe(PARTNER_LIVE_PUSH_DENIED_MESSAGE);
   });
 
   it("denies forged partner tokens on fulfillment / Factory BOM / audit paths", () => {

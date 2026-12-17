@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState, useTransition } from "react";
+import { PARTNER_LIVE_PUSH_DENIED_MESSAGE } from "@/lib/partner-live-push-message";
 import { Loader2, X, Activity, RefreshCw, BookOpen, AlertTriangle } from "lucide-react";
 import {
   getSystemHealthAction,
@@ -138,7 +139,7 @@ export function PreflightSummaryModal({
     ? ({
         ok: false as const,
         error:
-          "Partner sessions may only push approved catalog updates to Staging (ccpatiodev2). Production pushes are Admin-only.",
+          PARTNER_LIVE_PUSH_DENIED_MESSAGE,
         activeEnvironment: summary.activeEnvironment,
         activeHost: summary.activeHost,
       })

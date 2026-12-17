@@ -11,6 +11,8 @@
  * Never read `process.env` at module scope.
  */
 
+import { PARTNER_LIVE_PUSH_DENIED_MESSAGE } from "@/lib/partner-live-push-message";
+
 export type LedgerPipelineMode = "log" | "live";
 export type LedgerLane = "qbo" | "clover" | "woo";
 
@@ -248,7 +250,7 @@ export function partnerWooWriteBlockReason(input: {
     selectedEnv === "Production" ||
     (input.requireVerifiedStaging && activeEnv !== "Staging");
   if (!blocked) return null;
-  return "Partner sessions may only push approved catalog updates to Staging (ccpatiodev2). Production pushes are Admin-only.";
+  return PARTNER_LIVE_PUSH_DENIED_MESSAGE;
 }
 
 export type SyncTargetLockInput = {

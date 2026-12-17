@@ -78,7 +78,7 @@ export function setPartnerPortalPolicyOverrideForTest(
  *
  * John's Trusted Live Push aliases intentionally remain Partner for route
  * ringfences — live www push is gated separately via
- * `isTrustedLivePushOperatorEmail`, not by clearing partner scope here.
+ * `isTrustedLivePushSession`, not by clearing partner scope here.
  */
 export function isPartnerSession(
   session: { email?: string | null; ghl_role?: string | null } | null | undefined,
@@ -116,9 +116,12 @@ export function isPartnerSession(
 
 /**
  * Trusted live-push exemption for a session (partners are otherwise staging-only).
- * A SuperAdmin-roster email arriving with an explicit `partner_ecommerce` claim
- * (e.g. a self-asserted yardi@primeview.com handoff check-in) is NOT trusted:
- * it stays staging-only. Real SuperAdmin Hub logins carry no partner claim.
+ *
+ * Uniform rule: ANY `partner_ecommerce` claim on a partner-handoff-domain email
+ * (yardi@, johns@, johnsamuel@primeview.com, …) is a self-asserted handoff
+ * identity and is NEVER trusted for live www pushes — staging only.
+ * Real Hub logins resolve first in `getPimSession` with their DB role (no
+ * partner claim) and keep live push; Mia's @ccpatio.com GHL embed is unaffected.
  */
 export function isTrustedLivePushSession(
   session: { email?: string | null; ghl_role?: string | null } | null | undefined,
@@ -127,10 +130,7 @@ export function isTrustedLivePushSession(
   if (!email || !isTrustedLivePushOperatorEmail(email)) return false;
   if (
     session?.ghl_role === "partner_ecommerce" &&
-    isPartnerHandoffDomainEmail(email) &&
-    ECOMMERCE_PORTAL_SUPERADMIN_EMAILS.includes(
-      email as (typeof ECOMMERCE_PORTAL_SUPERADMIN_EMAILS)[number],
-    )
+    isPartnerHandoffDomainEmail(email)
   ) {
     return false;
   }

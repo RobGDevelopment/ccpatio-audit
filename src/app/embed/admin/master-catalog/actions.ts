@@ -1,6 +1,7 @@
 "use server";
 
 import { getDb } from "@/server/db/client";
+import { PARTNER_LIVE_PUSH_DENIED_MESSAGE } from "@/lib/partner-live-push-message";
 import { createClient } from "@/utils/supabase/server";
 import { commercialOverrideAllowed } from "@/server/quotes/override-role";
 import {
@@ -3557,7 +3558,7 @@ export async function pushSkuToWoo(
       return {
         ok: false as const,
         error:
-          "Partner sessions may only push approved catalog updates to Staging (ccpatiodev2). Production pushes are Admin-only.",
+          PARTNER_LIVE_PUSH_DENIED_MESSAGE,
       };
     }
   }
@@ -7885,7 +7886,8 @@ export async function runPortalStagingPush(input: {
   const mutationMode: "simulated" | "live" = guard.liveWrite ? "live" : "simulated";
 
   // Partner sessions may only push approved catalog updates to Staging (ccpatiodev2).
-  // Trusted live-push operators (Yardi / John aliases) are exempt.
+  // Trusted live-push operators (Yardi / John) are exempt only on a real Hub login;
+  // partner handoff check-ins are staging-only (isTrustedLivePushSession).
   // Production is blocked in live AND simulated mode; live additionally requires a
   // verified Staging host.
   if (isPartnerCaller) {

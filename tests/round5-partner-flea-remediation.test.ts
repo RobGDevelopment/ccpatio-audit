@@ -222,14 +222,14 @@ describe("Round 5 — offline contracts", () => {
         selectedDestination: "Production",
         requireVerifiedStaging: false,
       }),
-    ).toMatch(/Admin-only/);
+    ).toMatch(/signing in with your Hub account/);
     expect(
       partnerWooWriteBlockReason({
         activeHost: staging,
         selectedDestination: "https://www.ccpatio.com",
         requireVerifiedStaging: false,
       }),
-    ).toMatch(/Admin-only/);
+    ).toMatch(/signing in with your Hub account/);
     expect(
       partnerWooWriteBlockReason({
         activeHost: "ccpatiodev.attacker.example",
@@ -345,7 +345,7 @@ describe("Round 5 — offline contracts", () => {
           selectedDestination: "Production",
         });
         expect(res.ok).toBe(false);
-        if (!res.ok) expect(res.error).toMatch(/Admin-only/);
+        if (!res.ok) expect(res.error).toMatch(/signing in with your Hub account/);
       },
     );
   });

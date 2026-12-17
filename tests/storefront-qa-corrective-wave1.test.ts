@@ -19,7 +19,10 @@ import {
 import {
   buildPartnerStorefrontLayoutHandoff,
 } from "@/server/ecommerce/primeview-handoff-ssot";
-import { isPartnerSession } from "@/server/ecommerce/partner-portal-access";
+import {
+  isPartnerSession,
+  isTrustedLivePushSession,
+} from "@/server/ecommerce/partner-portal-access";
 import { isPartnerRestrictedInternalPath } from "@/lib/internal-route-guard";
 import { resolveShippingQuoteSecret } from "@/server/shipping/woo-checkout-quote";
 import {
@@ -51,8 +54,16 @@ describe("Wave 1 storefront QA corrective", () => {
         ghl_role: "partner_ecommerce",
       }),
     ).toBe(true);
+    // John stays partner-scoped (PR #18 ringfence) and, like every self-asserted
+    // @primeview.com handoff check-in, is staging-only for live pushes.
     expect(
       isPartnerSession({
+        email: "johns@primeview.com",
+        ghl_role: "partner_ecommerce",
+      }),
+    ).toBe(true);
+    expect(
+      isTrustedLivePushSession({
         email: "johns@primeview.com",
         ghl_role: "partner_ecommerce",
       }),
