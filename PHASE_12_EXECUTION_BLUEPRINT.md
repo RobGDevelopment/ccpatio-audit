@@ -1,5 +1,5 @@
 # EXECUTION BLUEPRINT: PHASE 12 — HUMAN-CENTRIC INTAKE (GHL EMBED `/embed/factory-bom`)
-Source of truth: Operator decisions of 2026-10-14 (Section 0.1), the Architect's discovery audit of the same date, `CLAUDE.md` "Binding source of truth" amendment (2026-10-12), `docs/MDM_MASTER_BLUEPRINT.md` (factory lane §2.4), and the Phase 11 Path A contract (`custom_build_jobs` 1:1 with a GHL opportunity, `custom_build_job_items` 1:N pieces).
+Source of truth: Operator decisions of 2026-10-14 (Section 0.1), the Architect's discovery audit of the same date, `GOVERNANCE.md` "Binding source of truth" amendment (2026-10-12), `docs/MDM_MASTER_BLUEPRINT.md` (factory lane §2.4), and the Phase 11 Path A contract (`custom_build_jobs` 1:1 with a GHL opportunity, `custom_build_job_items` 1:N pieces).
 Workflow: Agile Triad. The Architect wrote this blueprint, the Builder implements it, QC verifies against the suites below plus a semantic review of `git diff`. `.cursor/phase.lock` and `qca.mjs` are ACTIVE (`triad-kernel.mdc`). Do not recreate, edit by hand, or work around them (Task 0 explains the lock).
 Scope in one line: make the CAD / Factory BOM intake usable by drafters, designers, sales reps and admin assistants who have never heard of a "slug", by (P0) fixing three defects that make today's intake impossible to finish, and (P1) replacing the entry flow with a 3-screen wizard that captures the 3D model AND the factory-order PDF, prefills everything the system already knows, and generates codes behind the scenes.
 
@@ -662,7 +662,7 @@ Item and SKU data model summary (no schema change):
 **Delete (after Task 12 is green)**
 - `src/app/embed/factory-bom/{FunnelFork,IntakeDropzone,PacketLines,AirlockWizard}.tsx`
 
-**Must NOT change:** `src/proxy.ts`, `src/server/ghl/search-hold-targets.ts`, `src/server/factory-bom/list-factory-products.ts`, `src/lib/katana.ts`, any Inngest function, `src/server/db/schema.ts`, any migration, `docs/MDM_MASTER_BLUEPRINT.md`, `FINAL_INTEGRATION_ROADMAP.md`, `CLAUDE.md`.
+**Must NOT change:** `src/proxy.ts`, `src/server/ghl/search-hold-targets.ts`, `src/server/factory-bom/list-factory-products.ts`, `src/lib/katana.ts`, any Inngest function, `src/server/db/schema.ts`, any migration, `docs/MDM_MASTER_BLUEPRINT.md`, `FINAL_INTEGRATION_ROADMAP.md`, `GOVERNANCE.md`.
 
 ## APPENDIX E — Observations (found during the audit; NOT fixed in this phase)
 1. `createNewProduct` (`src/app/embed/admin/master-catalog/actions.ts`) performs no session check of its own. Task 7 wraps it in a core without changing that behavior; the Architect recommends a Phase 13 fix.

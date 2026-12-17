@@ -27,7 +27,7 @@
 
 **AG must re-verify every row above before starting.** If any value differs (e.g. HEAD moved, a `0057_*` migration already exists), STOP and report. Do not "adapt" silently.
 
-### 0.2 Binding precedence (from `CLAUDE.md`)
+### 0.2 Binding precedence (from `GOVERNANCE.md`)
 
 1. `FINAL_INTEGRATION_ROADMAP.md` (supreme).
 2. `docs/MDM_MASTER_BLUEPRINT.md` (catalog, PIM, Factory BOM, GHL factory lane §2.4).
@@ -44,9 +44,9 @@
 | G-5 | **Every new external write is behind a `log`/`live` mode flag that fails closed** (unset / empty / garbage ⇒ `log`). Flags are read at **runtime** (inside a function/step), never at module import. |
 | G-6 | **Global DLQ is the single alert authority.** No new Inngest function may define an `onFailure` that calls `sendOhCrapAlert` / `alertPipelineFailure` (enforced by `tests/woo-static-guards.test.ts`). |
 | G-7 | **Katana-calling functions carry `KATANA_TENANT_CONCURRENCY`** and wrap Katana I/O in `runKatanaStep(...)` using `katanaFetch` from `@/lib/katana` (the shared 1 req/s bucket). `fetchKatana` from `@/lib/katana/client` bypasses the bucket and is **not** allowed in new code. |
-| G-8 | Still forbidden (CLAUDE.md §4): V8 custom outbox, Redis CCR leases, `effect_claims`, Trigger.dev, DLQ UI, `/api/admin/redrive`, JSONB BOM trees, visual field mappers, auto-Approve of catalog products from CAD. |
+| G-8 | Still forbidden (GOVERNANCE.md §4): V8 custom outbox, Redis CCR leases, `effect_claims`, Trigger.dev, DLQ UI, `/api/admin/redrive`, JSONB BOM trees, visual field mappers, auto-Approve of catalog products from CAD. |
 | G-9 | **Do not edit any test to force a pass.** Phase 2 (`qa:phase2-db`) talks to real Postgres. Adding new tests is required; weakening existing assertions is a defect. |
-| G-10 | Next.js: before touching any route/caching API, read the relevant guide in `node_modules/next/dist/docs/` (per `AGENTS.md`). Keep `export const runtime = "nodejs"` and `export const dynamic = "force-dynamic"` on webhook routes. |
+| G-10 | Next.js: before touching any route/caching API, read the relevant guide in `node_modules/next/dist/docs/` (per `GOVERNANCE.md`). Keep `export const runtime = "nodejs"` and `export const dynamic = "force-dynamic"` on webhook routes. |
 
 ### 0.4 Corrections to the brief (the brief contained assumptions that do not match the code)
 
@@ -82,7 +82,7 @@ These are authoritative. Where the brief and this section disagree, **this secti
 | D-10 | `QBO_RAW_MATERIALS_ASSET_ACCOUNT_ID` has **no default**. No fallback to `81` or any hard-coded integer. Missing or non-numeric ⇒ hard error, saga parked in `SAGA_FAILED_REQUIRES_MANUAL_INTERVENTION`, Ops alerted through the global DLQ. Financial ledgers fail safe. Same rule for every QBO account id the A/P and Clover lanes read. | **APPROVED by executive decision (rev 2).** See §VI R-6. |
 | D-11 | Any Inngest function that carries `KATANA_TENANT_CONCURRENCY` may perform **only** Katana I/O and local Postgres I/O. QBO and GHL calls run in separate functions that do not hold the Katana slot. | Architect ruling (rev 2). See §VI R-1. |
 | D-12 | ~~QBO vendor auto-create from the Katana supplier name stays as-is for Phase 15~~ **Rev 3 executive decision:** QBO vendor auto-create is **killed** and **no** middleware mapping table is built. Purchasing writes the QBO Vendor id into the Katana supplier record (`QBO_ID: 145`); `post-katana-po-bill` uses only that id. Missing/invalid ⇒ bill parked, Ops alerted to fix the Katana record. `resolveOrCreateQboVendor` is deleted. | **APPROVED by executive decision (rev 3).** See §VII S-2. |
-| D-14 | Parked `katana_po_bills` rows are resumed **only** through the operator CLI `scripts/ops/redrive-parked-po-bills.ts`, which emits typed domain events. It never writes the database, never calls Katana or QBO, and never replays `dlq_events`. Architect ruling: this is not the forbidden `/api/admin/redrive` route or DLQ UI (CLAUDE.md §4). | Architect ruling (rev 3); operator confirms at handback. See §VII S-4. |
+| D-14 | Parked `katana_po_bills` rows are resumed **only** through the operator CLI `scripts/ops/redrive-parked-po-bills.ts`, which emits typed domain events. It never writes the database, never calls Katana or QBO, and never replays `dlq_events`. Architect ruling: this is not the forbidden `/api/admin/redrive` route or DLQ UI (GOVERNANCE.md §4). | Architect ruling (rev 3); operator confirms at handback. See §VII S-4. |
 | D-13 | Webhooks are hints, not the guarantee. A low-rate reconciliation cron re-drives open hub orders through the same status event. | Architect ruling (rev 2). See §VI R-10. |
 
 ### 0.6 Phase locks AG must create (Triad Kernel Track 2)
@@ -875,7 +875,7 @@ Known anchors for the future design (do not build):
 **Evidence.** §15.2a counted only `posted`/`dry_run` rows as already billed. A row stays `pending` from `record-receipt` until `mark-posted`. Per-PO concurrency does not cover a run waiting on retry backoff (R-3), so receipt #2 can be recorded while #1 is still `pending`. #2's delta then re-includes #1's quantity and the vendor is billed twice. Also, a run holding an **older** memoized snapshot that records after a newer one computes a negative delta and throws `NonRetriableError` ("needs a vendor credit"): a false alarm and a dead receipt.
 
 **Requirement.** ⚠ AMENDED BY §VII S-5, S-6: item 1 gains `resolved_manually`; items 3 and 4 merge into one "refetch on any decrease" rule with high-watermark semantics; item 5's formula is **defective under price drift** and is replaced; item 6 parks instead of only logging.
-1. **Accounted statuses.** `billedQtyBefore(rowId)` sums `billedQtyDelta` over prior rows whose status ∈ `{pending, posted, dry_run, requires_manual_intervention}`. A recorded receipt is owed by its own row until a human resolves it; a ledger failure is retried, never rolled back (CLAUDE.md §5).
+1. **Accounted statuses.** `billedQtyBefore(rowId)` sums `billedQtyDelta` over prior rows whose status ∈ `{pending, posted, dry_run, requires_manual_intervention}`. A recorded receipt is owed by its own row until a human resolves it; a ledger failure is retried, never rolled back (GOVERNANCE.md §5).
 2. **Serialize in Postgres.** `record-receipt` runs in one `getDb().transaction(...)` that first executes `SELECT pg_advisory_xact_lock(hashtextextended('katana_po_bills:' || $poId, 0))`. It is transaction-scoped, so it is safe on the Supavisor transaction pooler (same family as `token-refresh.ts`). The UNIQUE `(katana_po_id, receipt_seq)` index stays as the backstop.
 3. **Superseded snapshots.** New result `{ kind: "superseded" }`: when, for every row, the snapshot's `receivedQtyCumulative` ≤ the highest cumulative already recorded for that row, and at least one row is strictly lower. No row is inserted; the run returns `{ ok: true, skipped: "superseded" }`.
 4. **Negative only after a fresh read.** If the delta is negative and the snapshot is not superseded, the function runs a second `runKatanaStep("refetch-katana-po", …)` and recomputes from the fresh read. Only a negative delta confirmed by the fresh read parks the receipt (R-6 parking path: `requires_manual_intervention` + saga row + `NonRetriableError`).

@@ -11,8 +11,8 @@
 
 ### 0.1 Precedence
 
-1. `FINAL_INTEGRATION_ROADMAP.md`. It is supreme (per `CLAUDE.md`).
-2. `CLAUDE.md` hard guardrails and the Triad Kernel rule (`.cursor/rules/triad-kernel.mdc`).
+1. `FINAL_INTEGRATION_ROADMAP.md`. It is supreme (per `GOVERNANCE.md`).
+2. `GOVERNANCE.md` hard guardrails and the Triad Kernel rule (`.cursor/rules/triad-kernel.mdc`).
 3. `docs/BLUEPRINT_Katana_ReverseFlow_WooCommerce_DevSite_Phases15-16.md` (the **Parent Blueprint**). Sections VI and VII are binding and win over its own earlier sections.
 4. This document. It orders the work and adds production-safety rules. When this document cites a Parent Blueprint section, implement that section **exactly**. Where this document and the Parent Blueprint disagree, **this document wins only on the topics it addresses explicitly**: production DB access, migration numbering, airlock hand-off, and Academy.
 5. `docs/AIRLOCK_DUAL_APPROVAL.md` for the airlock (Phase 3), as amended by §3 below.
@@ -78,15 +78,15 @@
 - **C-3.** The global DLQ is the only alert authority. No new Inngest function defines `onFailure` that alerts.
 - **C-4.** Any function with `KATANA_TENANT_CONCURRENCY` performs only Katana and local Postgres I/O. QBO and GHL calls go in separate functions (Parent D-11).
 - **C-5.** Never use `getMutexDb()` outside the QBO token mutex (Parent §VI R-5).
-- **C-6.** Next.js: before touching a route, server action, or cache API, read the matching guide in `node_modules/next/dist/docs/` (`AGENTS.md`). Webhook routes keep `runtime = "nodejs"` and `dynamic = "force-dynamic"`. Mutations that change a rendered page call `revalidatePath` for that page.
+- **C-6.** Next.js: before touching a route, server action, or cache API, read the matching guide in `node_modules/next/dist/docs/` (`GOVERNANCE.md`). Webhook routes keep `runtime = "nodejs"` and `dynamic = "force-dynamic"`. Mutations that change a rendered page call `revalidatePath` for that page.
 - **C-7.** Never weaken, skip, or delete an existing test assertion. Never mock Postgres in `qa:phase2-db`. New behavior requires new tests.
-- **C-8.** Still forbidden (`CLAUDE.md` §4): V8 custom outbox, Redis CCR leases, `effect_claims`, Trigger.dev, DLQ UI, `/api/admin/redrive`, JSONB BOM trees, visual field mappers, auto-Approve of catalog products from CAD.
+- **C-8.** Still forbidden (`GOVERNANCE.md` §4): V8 custom outbox, Redis CCR leases, `effect_claims`, Trigger.dev, DLQ UI, `/api/admin/redrive`, JSONB BOM trees, visual field mappers, auto-Approve of catalog products from CAD.
 
 **Process rules**
 
 - **P-1. Lock compliance.** Edit only paths in the active `.cursor/phase.lock` `allowed_files`. **You never edit `.cursor/phase.lock`.** Each phase below lists the lock body the operator installs before you start. If you need a file that is not listed, HALT and ask.
 - **P-2. One phase per session.** Execute steps in order. At a STOP, end your turn. Resume only when the operator replies with the exact phrase `PROCEED TO PHASE <n>`.
-- **P-3. Commits.** Stage explicit paths only (`git add <path> ...`). Never `git add -A` / `git add .`, `--no-verify`, `commit --amend`, `push --force`, `reset --hard`, `stash drop`, or branch deletion. Never push. Commit message format: `<phase-id>(<step>): <imperative summary>`. If `next dev` re-adds the `AGENTS.md` block, commit it with your work.
+- **P-3. Commits.** Stage explicit paths only (`git add <path> ...`). Never `git add -A` / `git add .`, `--no-verify`, `commit --amend`, `push --force`, `reset --hard`, `stash drop`, or branch deletion. Never push. Commit message format: `<phase-id>(<step>): <imperative summary>`. `next dev` may regenerate a local, git-excluded framework notice file; never commit it.
 - **P-4. Iteration budget.** On a failing gauntlet, fix and re-run. If the **same** failure survives 5 full fix cycles, HALT with a report: the failing command, raw output, the hypotheses you tried, and the next hypothesis. Do not loop indefinitely and do not paper over the failure.
 - **P-5. Evidence, not assertions.** "Done" means the raw, unedited `npm run qa:lifecycle` stdout ending in exit 0, plus the verbatim JSON of `node .cursor/skills/qca/scripts/qca.mjs`. QCA exit 2 (`DEFECT_REJECTED`) is never reported as certified.
 - **P-6. HALT conditions.** Halt immediately on any of these:

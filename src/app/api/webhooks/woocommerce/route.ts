@@ -1,7 +1,7 @@
 /**
  * POST /api/webhooks/woocommerce
  *
- * Roadmap step 6 (FINAL_INTEGRATION_ROADMAP.md, CLAUDE.md): paid WooCommerce orders enter the
+ * Roadmap step 6 (FINAL_INTEGRATION_ROADMAP.md, GOVERNANCE.md): paid WooCommerce orders enter the
  * hub here. This SUPERSEDES the earlier 410 "retired" stub described in
  * docs/MDM_MASTER_BLUEPRINT.md Phase 0.
  *

@@ -4,7 +4,7 @@
 
 \*\*Context for Cursor (AI Agent):\*\* 
 
-You are acting as a Senior Enterprise Architect, Integration Engineer, and Lead Site Reliability Engineer (SRE). I am providing you with the ultimate, unified Master Execution Roadmap for the CC Patio Master Data Management (MDM) Hub. This document supersedes all legacy architecture plans, explicitly overrides previous `CLAUDE.md` and `MDM\_MASTER\_BLUEPRINT.md` bans on Path B/WooCommerce ingress, and dictates our live-state integration path. 
+You are acting as a Senior Enterprise Architect, Integration Engineer, and Lead Site Reliability Engineer (SRE). I am providing you with the ultimate, unified Master Execution Roadmap for the CC Patio Master Data Management (MDM) Hub. This document supersedes all legacy architecture plans, explicitly overrides previous `GOVERNANCE.md` and `MDM\_MASTER\_BLUEPRINT.md` bans on Path B/WooCommerce ingress, and dictates our live-state integration path. 
 
 
 
@@ -134,7 +134,7 @@ The MDM orchestrates two distinct operational lifecycles entirely through Innges
 
 
 
-1\. \*\*Governance Amendment:\*\* Formally amend `CLAUDE.md` and `docs/MDM\_MASTER\_BLUEPRINT.md` (overriding the Phase 0 410 rule). Authorize Woo ingress, Clover to QBO, QBO mutex, the DLQ, and CAD to Katana.
+1\. \*\*Governance Amendment:\*\* Formally amend `GOVERNANCE.md` and `docs/MDM\_MASTER\_BLUEPRINT.md` (overriding the Phase 0 410 rule). Authorize Woo ingress, Clover to QBO, QBO mutex, the DLQ, and CAD to Katana.
 
 2\. \*\*Migration \& DB Hardening:\*\* Fix the migration journal (add `0016\_rls\_lockdown.sql`), enforce RLS on `qbo\_auth\_tokens` and `incoming\_webhooks`, and finalize the DB connection-mode decision.
 

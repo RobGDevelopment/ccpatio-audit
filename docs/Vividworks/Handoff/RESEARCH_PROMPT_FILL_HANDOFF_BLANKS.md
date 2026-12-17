@@ -1,6 +1,6 @@
 # Research Prompt — Fill CC Patio E-Commerce Handoff Blanks
 
-Copy everything below the line into another LLM (Claude / GPT / Gemini with web research).  
+Copy everything below the line into a research assistant with web access.  
 Attach [`_research_inventory.json`](_research_inventory.json) from this same folder (full FIN-* / FAB-* / STN-* lists).
 
 When research returns, bring the **JSON blocks** back here so we can populate  

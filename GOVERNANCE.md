@@ -1,4 +1,8 @@
-@AGENTS.md
+# Engineering Governance
+
+## Framework version notice
+
+This project runs a Next.js version with breaking changes: APIs, conventions, and file structure may differ from older releases. Read the relevant guide in `node_modules/next/dist/docs/` before writing code, and heed deprecation notices.
 
 ## Binding source of truth (amended 2026-10-12, phase `phase-8-infrastructure-hardening`)
 

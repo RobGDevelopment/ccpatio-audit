@@ -1,6 +1,6 @@
 # EXECUTION BLUEPRINT: PHASE 10 — PATH B LINK (WOOCOMMERCE INGRESS) + PHASE 9 DEBT PAYDOWN
 Roadmap source: FINAL_INTEGRATION_ROADMAP.md §1 (Path B), §2 (raw-body verification, Katana limits, idempotency, DLQ), §3 blocker 2 (saga compensation), §4 step 6.
-Governance: CLAUDE.md "Binding source of truth" amendment (2026-10-12). It lifts the Phase 0 `410` on `/api/webhooks/woocommerce` at roadmap step 6 and requires the route to ship in `log` mode.
+Governance: GOVERNANCE.md "Binding source of truth" amendment (2026-10-12). It lifts the Phase 0 `410` on `/api/webhooks/woocommerce` at roadmap step 6 and requires the route to ship in `log` mode.
 Workflow: Agile Triad (Architect writes this blueprint, Builder implements, QC verifies against the suites below plus a semantic review of `git diff`). `qca.mjs`, `.cursor/phase.lock` and blast-radius file counting stay RETIRED. Do not run, recreate or work around them.
 
 ## 0. WHAT ROADMAP STEP 6 ACTUALLY REQUIRES
@@ -11,7 +11,7 @@ The roadmap is one line ("6. Path B Link: Activate `/api/webhooks/woocommerce`."
 4. §2 Idempotency: function-level idempotency, an Inngest event id, a Katana `order_no` lookup, and the QBO `requestid`.
 5. §2 DLQ: exhausted failures land in `dlq_events` and alert through `sendOhCrapAlert`.
 6. §3 blocker 2: retry the ledger leg, NEVER delete a paid order, delete MOs before SOs strictly pre-payment, and use `SAGA_FAILED_REQUIRES_MANUAL_INTERVENTION`.
-7. CLAUDE.md: the `410` is lifted by this step and the route ships in `log` mode. Inngest-native, gated by a mode flag, additive schema only.
+7. GOVERNANCE.md: the `410` is lifted by this step and the route ships in `log` mode. Inngest-native, gated by a mode flag, additive schema only.
 
 Explicitly NOT step 6 (do not start): integer-cent QBO routing, Journal Entry / Customer Deposit and the rounding-clearing account (step 8), CAD callback / `waitForEvent` / `maxDuration` (step 7), the cutover checklist and $1 tests (step 9), Clover raw-body verification (step 8 pre-work), refactoring `withAdvisoryLocks`.
 
@@ -117,7 +117,7 @@ NEW `src/server/woocommerce/order-state.ts`:
 - `classifyWooOrder(order)`: `"paid" | "awaiting_payment" | "terminal_unpaid" | "terminal_after_paid_needs_human"` (cancelled/refunded/failed after the saga already marked it paid is a human case, never an automatic Katana delete).
 
 ## TASK 6 — The route: activate `/api/webhooks/woocommerce` in `log` mode
-Edit `src/app/api/webhooks/woocommerce/route.ts` (replace the 410 body; update the header comment to cite roadmap step 6 and CLAUDE.md). `src/proxy.ts` already bypasses auth for `/api/webhooks`; do not edit it. Keep `runtime = "nodejs"` and `dynamic = "force-dynamic"`. Handler order, in this exact order:
+Edit `src/app/api/webhooks/woocommerce/route.ts` (replace the 410 body; update the header comment to cite roadmap step 6 and GOVERNANCE.md). `src/proxy.ts` already bypasses auth for `/api/webhooks`; do not edit it. Keep `runtime = "nodejs"` and `dynamic = "force-dynamic"`. Handler order, in this exact order:
 1. `const rawBody = await req.text()` ONCE. Never `req.json()`.
 2. Secret missing (`WOOCOMMERCE_WEBHOOK_SECRET` unset/blank): respond `503 { error: "webhook_not_configured" }` and log it. Do not process.
 3. Signature check via `verifyWooWebhookSignature`. Fail gives `401 { error: "invalid_signature" }`. Never log the secret or the full signature.
@@ -219,7 +219,7 @@ Create:
 - `src/server/woocommerce/ingress.ts`
 - `src/server/woocommerce/order-state.ts`
 - `src/server/sre/saga-store.ts`
-Do NOT touch: `drizzle` migrations or `schema.ts` (no schema change expected), `src/server/integrations/qbo/*`, `src/inngest/clover-sync.ts`, `src/app/api/webhooks/{ghl,clover,katana,sketchup}`, `src/proxy.ts`, `FINAL_INTEGRATION_ROADMAP.md`, `CLAUDE.md`.
+Do NOT touch: `drizzle` migrations or `schema.ts` (no schema change expected), `src/server/integrations/qbo/*`, `src/inngest/clover-sync.ts`, `src/app/api/webhooks/{ghl,clover,katana,sketchup}`, `src/proxy.ts`, `FINAL_INTEGRATION_ROADMAP.md`, `GOVERNANCE.md`.
 
 ## TESTS TO WRITE / UPDATE (vitest, in `tests/`)
 Unit (always run, no DB):

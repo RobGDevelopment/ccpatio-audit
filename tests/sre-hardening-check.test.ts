@@ -22,23 +22,23 @@ function roadmapText(): string {
 
 describe("SRE Hardening Check", () => {
   describe("governance override", () => {
-    const claude = () => read("CLAUDE.md");
+    const governance = () => read("GOVERNANCE.md");
     const blueprint = () => read("docs/MDM_MASTER_BLUEPRINT.md");
 
-    it("CLAUDE.md declares the roadmap supreme and binding", () => {
-      const text = claude();
+    it("GOVERNANCE.md declares the roadmap supreme and binding", () => {
+      const text = governance();
       expect(text).toContain(ROADMAP);
       expect(text).not.toContain("FINAL_INTEGRATION_ROADMAP_2.md");
       expect(text).toMatch(/supreme/i);
       expect(text).toMatch(/binding/i);
     });
 
-    it("CLAUDE.md overrides the Phase 0 410 rule", () => {
-      expect(claude()).toMatch(/Phase 0 "410 rule"/);
+    it("GOVERNANCE.md overrides the Phase 0 410 rule", () => {
+      expect(governance()).toMatch(/Phase 0 "410 rule"/);
     });
 
-    it("CLAUDE.md authorizes all five capabilities", () => {
-      const text = claude();
+    it("GOVERNANCE.md authorizes all five capabilities", () => {
+      const text = governance();
       expect(text).toMatch(/WooCommerce order ingress/i);
       expect(text).toMatch(/Clover to QuickBooks Online/i);
       expect(text).toMatch(/QBO token mutex/i);
@@ -46,8 +46,8 @@ describe("SRE Hardening Check", () => {
       expect(text).toMatch(/CAD-to-Katana/i);
     });
 
-    it("CLAUDE.md keeps the hard guardrails", () => {
-      const text = claude();
+    it("GOVERNANCE.md keeps the hard guardrails", () => {
+      const text = governance();
       expect(text).toMatch(/no sandbox/i);
       expect(text).toMatch(/additive only/i);
       expect(text).toMatch(/Never delete a paid order/i);
@@ -94,10 +94,10 @@ describe("SRE Hardening Check", () => {
       expect(fs.existsSync(path.join(root, "FINAL_INTEGRATION_ROADMAP_2.md"))).toBe(false);
     });
 
-    it("declares itself the superseding plan over CLAUDE.md and the blueprint", () => {
+    it("declares itself the superseding plan over GOVERNANCE.md and the blueprint", () => {
       const text = roadmapText();
       expect(text).toMatch(/supersedes all legacy architecture plans/i);
-      expect(text).toMatch(/overrides previous `CLAUDE\.md` and `MDM_MASTER_BLUEPRINT\.md`/);
+      expect(text).toMatch(/overrides previous `GOVERNANCE\.md` and `MDM_MASTER_BLUEPRINT\.md`/);
     });
 
     it("every concrete src/ or docs/ path it cites exists on disk", () => {

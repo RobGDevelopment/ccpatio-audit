@@ -129,7 +129,7 @@ Interim (PR #42 only): allow Sentinel **read/scan** on shared embed; gate **Acce
 | `cheerio` | Present (HTML parse) |
 | `three` | `^0.186.1` |
 | Vercel AI SDK (`ai`, `@ai-sdk/*`) | **NOT installed** |
-| LLM env keys | `OPENAI_*` / `GEMINI_*` / `ANTHROPIC_*` / `AI_GATEWAY_*` all **UNSET**; SEO assistant keys also UNSET |
+| LLM env keys | All LLM provider and `AI_GATEWAY_*` keys **UNSET**; SEO assistant keys also UNSET |
 | Existing AI stub | `src/server/pim/seo-assistant.ts` (OpenAI-compatible fetch) — not streaming Copilot |
 | Parallel Liz work | Worktree branch `cursor/ai-copilot-pr1-cbac-0579` has CBAC packs/matrix — **fold into PR #48**, do not ship as parallel product |
 
@@ -530,7 +530,7 @@ Seed: Rob/Mia/Hamid/Kian → `exec_admin`; Alejandra → `cad_studio`; Christian
 ## 6. Open Decisions — Rob Sign-Off Before PR #41
 
 1. **GHL identity handshake:** Approve HMAC-signed menu URL (`email+ghlUserId+iat+sig`) vs building a small GHL Marketplace token exchange? (**Recommended:** HMAC menu URL first — zero friction, no GHL app review.)
-2. **LLM provider for Liz:** OpenAI vs Anthropic vs Gemini vs Vercel AI Gateway? Keys currently **unset**; SEO assistant pattern favors OpenAI-compatible. (**Recommend:** Anthropic Claude via Vercel AI SDK for tool calling + prompt cache with CBAC packs.)
+2. **LLM provider for Liz:** which hosted model provider or Vercel AI Gateway? Keys currently **unset**; SEO assistant pattern favors OpenAI-compatible. (**Recommend:** a hosted model via Vercel AI SDK for tool calling + prompt cache with CBAC packs.)
 3. **Staff role roster:** Confirm Hamid/Kian = `exec_admin`; showroom trio emails; any PrimeView partner Liz access (**Recommend:** partners = no Liz / or read-only showroom pack).
 4. **Toolchain installs on Rob’s workstation:** OK to install KTX-Software + `gltfpack` now? Blender 5.1 GPU already good.
 5. **Sentinel Accept policy:** May Mia batch-accept intentional Ocean/Bravada lifestyle shares on Day 1 from the 30-pair cert list?

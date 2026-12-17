@@ -23,7 +23,7 @@ Phase 11 implements the **Stateless CAD Handoff & Pre-Katana Pause** architectur
 8. **Admin Dashboard (`/admin/path-a`):** Server-rendered page with client table, 15-second document visibility polling, manual retry triggers, and confirmation modal for management override.
 
 ### Roadmap Reordering Note
-> In accordance with execution directives, `CLAUDE.md` was **NOT amended**. The roadmap reordering is recorded here: Phase 11 (Stateless CAD Handoff & Pre-Katana Pause) was executed ahead of full QBO ledger / Stripe live integration to ensure that custom CAD pipelines and multi-SKU custom build tracking establish a rock-solid, zero-ghost-demand barrier before live customer funds enter the financial ledger.
+> In accordance with execution directives, `GOVERNANCE.md` was **NOT amended**. The roadmap reordering is recorded here: Phase 11 (Stateless CAD Handoff & Pre-Katana Pause) was executed ahead of full QBO ledger / Stripe live integration to ensure that custom CAD pipelines and multi-SKU custom build tracking establish a rock-solid, zero-ghost-demand barrier before live customer funds enter the financial ledger.
 
 ---
 
