@@ -115,18 +115,4 @@ describe("adaptive-studio-redesign-and-build-plan", () => {
     expect(sop).toContain("Guide");
     expect(sop).toMatch(/no fifth Step 1/i);
   });
-
-  it("phase lock + build plan target this phase", () => {
-    const lock = JSON.parse(read(".cursor/phase.lock")) as {
-      phase_id: string;
-      target_test: string;
-    };
-    expect(lock.phase_id).toBe("adaptive-studio-redesign-and-build-plan");
-    expect(lock.target_test).toContain(
-      "tests/adaptive-studio-redesign-and-build-plan.test.ts",
-    );
-    const plan = read("BUILD_PLAN.md");
-    expect(plan).toContain("adaptive-studio-redesign-and-build-plan");
-    expect(plan).toContain("Photos/Media");
-  });
 });

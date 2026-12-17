@@ -9,7 +9,8 @@
  *
  * Never throws: a sync failure must not fail the finish save that triggered it.
  */
-import { logError } from "@/lib/log/structured";
+import { after } from "next/server";
+import { logError, logStructured } from "@/lib/log/structured";
 import {
   pushW3dSwatchesToWordPress,
   type PushW3dSwatchesOptions,
@@ -17,6 +18,7 @@ import {
 } from "./w3d-swatch-hub-push";
 import {
   mapHubFinishesToW3dPush,
+  type W3dCalibrationFallback,
   type W3dFinishMapSkip,
   type W3dFinishMapSource,
   type W3dHubFinishInput,
@@ -41,14 +43,20 @@ export async function resolveW3dSwatchSyncSecret(env: NodeJS.Dict<string> = proc
   return resolveWooShippingQuoteSecret(env).secret;
 }
 
+/** Default request timeout for explicit pushes (admin route, ops CLI). */
+export const W3D_SWATCH_SYNC_TIMEOUT_MS = 15_000;
+/** Cap for the background push scheduled from finish-save server actions. */
+export const W3D_SWATCH_SYNC_ACTION_TIMEOUT_MS = 4_000;
+
 export type W3dSwatchSyncOutcome =
   | { status: "off" }
-  | { status: "nothing_to_push"; skipped: W3dFinishMapSkip[] }
+  | { status: "nothing_to_push"; skipped: W3dFinishMapSkip[]; calibrationFallbacks: W3dCalibrationFallback[] }
   | { status: "error"; error: string; skipped: W3dFinishMapSkip[] }
   | {
       status: "pushed";
       mode: Exclude<W3dSwatchSyncMode, "off">;
       skipped: W3dFinishMapSkip[];
+      calibrationFallbacks: W3dCalibrationFallback[];
       result: PushW3dSwatchesResult;
     };
 
@@ -57,6 +65,7 @@ export type SyncW3dSwatchesOptions = {
   source?: W3dFinishMapSource;
   purgeProductIds?: readonly number[];
   env?: NodeJS.Dict<string>;
+  timeoutMs?: number;
   /** Injectable for tests. */
   push?: (opts: PushW3dSwatchesOptions) => Promise<PushW3dSwatchesResult>;
   resolveSecret?: () => Promise<string>;
@@ -64,7 +73,9 @@ export type SyncW3dSwatchesOptions = {
 
 /**
  * Opt-in hook for finish save flows. Uses `source: "hub"` by default so the
- * saved calibration/texture is what reaches WordPress.
+ * saved calibration/texture is what reaches WordPress; seed finishes with an
+ * unusable Hub texture/scale keep their verified seed values (logged as
+ * `calibrationFallback: true`).
  */
 export async function syncW3dSwatches(
   finishes: readonly W3dHubFinishInput[],
@@ -81,7 +92,11 @@ export async function syncW3dSwatches(
       purgeProductIds: opts.purgeProductIds,
     });
     skipped = mapped.skipped;
-    if (mapped.swatches.length === 0) return { status: "nothing_to_push", skipped };
+    const calibrationFallbacks = mapped.calibrationFallbacks;
+    for (const fb of calibrationFallbacks) {
+      logStructured("warn", "w3d_swatch_calibration_fallback", { mode, ...fb });
+    }
+    if (mapped.swatches.length === 0) return { status: "nothing_to_push", skipped, calibrationFallbacks };
 
     const secret = await (opts.resolveSecret ?? (() => resolveW3dSwatchSyncSecret(env)))();
     if (!secret) return { status: "error", error: "w3d swatch sync: shared secret not configured", skipped };
@@ -92,12 +107,12 @@ export async function syncW3dSwatches(
       swatches: mapped.swatches,
       purgeProductIds: mapped.purgeProductIds,
       dryRun: mode !== "live",
-      timeoutMs: 15_000,
+      timeoutMs: opts.timeoutMs ?? W3D_SWATCH_SYNC_TIMEOUT_MS,
     });
     if (result.error) {
       logError("w3d_swatch_sync_failed", new Error(result.error), { mode, status: result.httpStatus });
     }
-    return { status: "pushed", mode, skipped, result };
+    return { status: "pushed", mode, skipped, calibrationFallbacks, result };
   } catch (e) {
     const error = e instanceof Error ? e.message : String(e);
     logError("w3d_swatch_sync_failed", e, { mode });
@@ -105,10 +120,20 @@ export async function syncW3dSwatches(
   }
 }
 
-/** Fire-and-report wrapper for server actions: never throws, no-op when off. */
+/**
+ * Server-action hook: no-op when off; otherwise schedules the push with
+ * Next.js `after()` so the admin save returns immediately, with a 4s request
+ * cap. Outside a request scope (scripts/tests) it runs inline. Never throws.
+ */
 export async function syncW3dSwatchesAfterFinishChange(
   row: W3dHubFinishInput | null | undefined,
+  schedule: (task: () => Promise<unknown>) => void = after,
 ): Promise<void> {
   if (!row || resolveW3dSwatchSyncMode() === "off") return;
-  await syncW3dSwatches([row]);
+  const task = () => syncW3dSwatches([row], { timeoutMs: W3D_SWATCH_SYNC_ACTION_TIMEOUT_MS });
+  try {
+    schedule(task);
+  } catch {
+    await task();
+  }
 }

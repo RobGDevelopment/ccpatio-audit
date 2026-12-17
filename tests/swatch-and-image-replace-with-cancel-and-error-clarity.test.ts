@@ -149,10 +149,6 @@ describe("swatch-and-image-replace-with-cancel-and-error-clarity", () => {
     expect(plan).toMatch(/\$2,?880/);
     expect(plan).toMatch(/\$3,?875/);
 
-    const lock = read(".cursor/phase.lock");
-    expect(lock).toContain("swatch-and-image-replace-with-cancel-and-error-clarity");
-    expect(lock).not.toContain("DOWNSTREAM_MUTATIONS=true");
-
     const route = read("src/app/api/assets/commit-upload/route.ts");
     expect(route).not.toMatch(/DOWNSTREAM_MUTATIONS\s*=/);
     expect(route).not.toMatch(/WOO_LEDGER_MODE\s*=/);

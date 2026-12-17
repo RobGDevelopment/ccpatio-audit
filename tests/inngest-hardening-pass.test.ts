@@ -293,9 +293,9 @@ describe("Task 3 — Priority +100 on paying customer flows & Inngest Sessions o
   });
 });
 
-describe("Task 5 — .cursor/rules/inngest-protocols.mdc codification", () => {
+describe("Task 5 — docs/architecture/inngest-protocols.md codification", () => {
   it("documents all 6 mandatory Inngest protocol guardrails", () => {
-    const rulePath = path.join(ROOT, ".cursor/rules/inngest-protocols.mdc");
+    const rulePath = path.join(ROOT, "docs/architecture/inngest-protocols.md");
     expect(fs.existsSync(rulePath)).toBe(true);
     const mdc = fs.readFileSync(rulePath, "utf8");
     expect(mdc).toContain('priority: { run: "100" }');

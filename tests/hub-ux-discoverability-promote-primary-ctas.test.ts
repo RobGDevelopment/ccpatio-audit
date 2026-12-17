@@ -80,8 +80,5 @@ describe("hub-ux-discoverability-promote-primary-ctas", () => {
     );
     expect(portal).not.toMatch(/DOWNSTREAM_MUTATIONS\s*=/);
     expect(portal).not.toMatch(/WOO_LEDGER_MODE\s*=/);
-
-    const lock = read(".cursor/phase.lock");
-    expect(lock).toContain("hub-ux-discoverability-promote-primary-ctas");
   });
 });

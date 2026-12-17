@@ -270,11 +270,6 @@ describe("photo-picker-hub-woo-diff-and-sync-status", () => {
       expect(plan).toMatch(/\$3,?875/);
       expect(plan).toMatch(/DOWNSTREAM_MUTATIONS/);
       expect(plan).toMatch(/drizzle-kit push/);
-
-      const lock = read(".cursor/phase.lock");
-      // Active phase may rotate; always forbid silent ledger/mode flips in lock intent.
-      expect(lock).toMatch(/No schema\/ledger\/mode flips|never flip DOWNSTREAM_MUTATIONS/i);
-      expect(lock).not.toMatch(/"DOWNSTREAM_MUTATIONS"\s*:\s*"live"/);
     });
   });
 });

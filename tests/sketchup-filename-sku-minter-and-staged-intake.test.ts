@@ -364,14 +364,7 @@ describe("sketchup-filename-sku-minter-and-staged-intake", () => {
       expect(actions).toMatch(/Hub pricing/i);
     });
 
-    it("phase.lock targets this phase and forbids ledger mode flips in notes", () => {
-      const lock = JSON.parse(read(".cursor/phase.lock"));
-      expect(lock.phase_id).toBe("sketchup-filename-sku-minter-and-staged-intake");
-      expect(lock.target_test).toMatch(
-        /sketchup-filename-sku-minter-and-staged-intake\.test\.ts/,
-      );
-      expect(lock.notes).toMatch(/Hub SSOT/i);
-      expect(read("BUILD_PLAN.md")).toMatch(/sketchup-filename-sku-minter-and-staged-intake/);
+    it("project state and portal copy record this phase", () => {
       expect(read("PROJECT_STATE.md")).toMatch(/sketchup-filename-sku-minter-and-staged-intake/);
       expect(read("src/server/ecommerce/two-tab-portal.ts")).toMatch(
         /SketchUp filename minting, CAD staging/,

@@ -46,7 +46,13 @@ import {
   type W3dHubFinishInput,
 } from "@/server/shipping/w3d-swatch-finish-mapper";
 import { normalizeW3dSwatchPush } from "@/server/shipping/w3d-swatch-hub-push";
-import { resolveW3dSwatchSyncMode, syncW3dSwatches } from "@/server/shipping/w3d-swatch-sync";
+import {
+  resolveW3dSwatchSyncMode,
+  syncW3dSwatches,
+  syncW3dSwatchesAfterFinishChange,
+  W3D_SWATCH_SYNC_ACTION_TIMEOUT_MS,
+  W3D_SWATCH_SYNC_TIMEOUT_MS,
+} from "@/server/shipping/w3d-swatch-sync";
 import { W3D_SUPABASE_TEXTURE_HOST, W3D_SWATCH_REGISTRY } from "@/server/shipping/w3d-swatch-registry-v1821";
 import { POST } from "@/app/api/admin/w3d-swatches/sync/route";
 
@@ -160,9 +166,57 @@ describe("row mapping", () => {
     });
     expect("row" in dkt && dkt.row).toMatchObject({ label: "Kelya", scale: null, group: "dekton" });
     const noTex = mapHubFinishToW3dSwatch({ ...NEW_FABRIC, texture_2k_url: null });
-    expect(noTex).toEqual({ skip: "no allowlisted https 2K texture url" });
+    expect(noTex).toEqual({ skip: "no usable 2K texture url (texture url missing)" });
     const httpTex = mapHubFinishToW3dSwatch({ ...NEW_FABRIC, texture_2k_url: NEW_FABRIC.texture_2k_url!.replace("https", "http") });
     expect("skip" in httpTex).toBe(true);
+  });
+
+  it("keeps verified seed url/scale for uncalibrated or poisoned seed rows and flags calibrationFallback", () => {
+    const reg = W3D_SWATCH_REGISTRY.find((r) => r.sku === "FAB-KIN-SIL")!;
+    const cases: Array<[W3dHubFinishInput, { url: boolean; scale: boolean }]> = [
+      [{ sku: "FAB-KIN-SIL", texture_2k_url: null, pattern_repeat_w_in: null }, { url: true, scale: true }],
+      [
+        { sku: "FAB-KIN-SIL", texture_2k_url: `${SUPA}/FAB-KIN-SIL/metallic_single_map.jpg`, pattern_repeat_w_in: "8" },
+        { url: true, scale: false },
+      ],
+      [
+        { sku: "FAB-KIN-SIL", texture_2k_url: `${SUPA}/FAB-KIN-SIL/tex_1024_lowcontrast.jpg`, pattern_repeat_w_in: "NaN" },
+        { url: true, scale: true },
+      ],
+      [
+        { sku: "FAB-KIN-SIL", texture_2k_url: `${SUPA}/FAB-KIN-SIL/texture-2048-aa.jpg`, pattern_repeat_w_in: "0.1" },
+        { url: false, scale: true },
+      ],
+    ];
+    for (const [input, flags] of cases) {
+      const { swatches, calibrationFallbacks } = mapHubFinishesToW3dPush([input], { source: "hub" });
+      const row = swatches[0] as { url: string; scale: number | null };
+      if (flags.url) expect(row.url).toBe(reg.url);
+      if (flags.scale) expect(row.scale).toBe(reg.scale);
+      expect(calibrationFallbacks).toHaveLength(1);
+      expect(calibrationFallbacks[0]).toMatchObject({
+        sku: "FAB-KIN-SIL",
+        label: "Kindle Silk",
+        calibrationFallback: true,
+        ...flags,
+      });
+    }
+  });
+
+  it("does not flag Dekton null scale or a fully calibrated seed row", () => {
+    const { calibrationFallbacks } = mapHubFinishesToW3dPush(
+      [
+        { sku: "DKT-AURA", texture_2k_url: "https://www.ccpatio.com/wp-content/uploads/aura-2048.jpg" },
+        { sku: "FAB-CAN-NAV", texture_2k_url: `${SUPA}/FAB-CAN-NAV/texture-2048-bb.jpg`, pattern_repeat_w_in: "12" },
+      ],
+      { source: "hub" },
+    );
+    expect(calibrationFallbacks).toEqual([]);
+  });
+
+  it("rejects poisoned textures for new finishes", () => {
+    const out = mapHubFinishToW3dSwatch({ ...NEW_FABRIC, texture_2k_url: `${SUPA}/x/metallic_single_map.png` });
+    expect(out).toEqual({ skip: "no usable 2K texture url (texture url matches low-res/poison pattern)" });
   });
 
   it("disabled finishes become bare tombstones", () => {
@@ -204,6 +258,30 @@ describe("sync hook (opt-in)", () => {
 
     await syncW3dSwatches([NEW_FABRIC], { env: { W3D_SWATCH_SYNC_MODE: "live" }, push, resolveSecret });
     expect(push.mock.calls[1]![0]).toMatchObject({ dryRun: false });
+  });
+
+  it("action hook schedules via after() and returns without awaiting the push", async () => {
+    const prev = process.env.W3D_SWATCH_SYNC_MODE;
+    process.env.W3D_SWATCH_SYNC_MODE = "log";
+    try {
+      const scheduled: Array<() => Promise<unknown>> = [];
+      await syncW3dSwatchesAfterFinishChange(NEW_FABRIC, (task) => scheduled.push(task));
+      expect(scheduled).toHaveLength(1);
+      process.env.W3D_SWATCH_SYNC_MODE = "off";
+      await syncW3dSwatchesAfterFinishChange(NEW_FABRIC, (task) => scheduled.push(task));
+      expect(scheduled).toHaveLength(1);
+    } finally {
+      if (prev === undefined) delete process.env.W3D_SWATCH_SYNC_MODE;
+      else process.env.W3D_SWATCH_SYNC_MODE = prev;
+    }
+    expect(W3D_SWATCH_SYNC_ACTION_TIMEOUT_MS).toBe(4000);
+    expect(W3D_SWATCH_SYNC_TIMEOUT_MS).toBe(15000);
+  });
+
+  it("passes the timeout through to the push", async () => {
+    const push = vi.fn(async (_o: { timeoutMs?: number }) => ({ error: null }) as never);
+    await syncW3dSwatches([NEW_FABRIC], { mode: "log", push, resolveSecret: async () => "s", timeoutMs: 4000 });
+    expect(push.mock.calls[0]![0]).toMatchObject({ timeoutMs: 4000 });
   });
 
   it("never throws and reports a missing secret", async () => {

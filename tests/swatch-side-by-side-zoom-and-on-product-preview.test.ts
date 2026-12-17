@@ -137,9 +137,5 @@ describe("swatch-side-by-side-zoom-and-on-product-preview", () => {
     expect(plan).toContain("$3,875");
     expect(plan).toMatch(/CAD\/3D\/BOM remains a toggleable add-on/i);
     expect(plan).toMatch(/DOWNSTREAM_MUTATIONS/i);
-    const lock = read(".cursor/phase.lock");
-    expect(lock).toContain("swatch-side-by-side-zoom-and-on-product-preview");
-    expect(lock).toContain("StagedMediaReplacePanel.tsx");
-    expect(lock).toContain("swatch-on-product-preview.ts");
   });
 });

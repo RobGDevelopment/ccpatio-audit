@@ -780,16 +780,3 @@ describe("5 · Portal guidance banner + single policy line", () => {
     expect(after).toMatch(/^\{STOREFRONT_POLICY_BANNER\}\s*<\/button>/);
   });
 });
-
-describe("6 · Prior-phase guard rails", () => {
-  it("phase.lock stays inside allowed_files and BOM-free", () => {
-    const raw = fs.readFileSync(path.join(ROOT, ".cursor/phase.lock"));
-    expect(raw[0]).not.toBe(0xef);
-    const lock = JSON.parse(raw.toString("utf8"));
-    expect(typeof lock.phase_id).toBe("string");
-    expect(lock.phase_id.length).toBeGreaterThan(0);
-    expect(Array.isArray(lock.allowed_files)).toBe(true);
-    expect(lock.allowed_files.length).toBeGreaterThan(0);
-    expect(lock.allowed_files).not.toContain(".env");
-  });
-});

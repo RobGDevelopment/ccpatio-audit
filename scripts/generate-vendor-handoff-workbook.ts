@@ -363,7 +363,7 @@ function buildExecutiveSummary(wb: ExcelJS.Workbook, productCount: number, mater
     ["Prepared By:", "Enterprise Architecture Team"],
     ["Date:", new Date().toISOString().slice(0, 10)],
     ["Status:", "APPROVED FOR DEVELOPMENT"],
-    ["Document Pair:", "(retired in Phase B1; see .cursor/phase-b1.md)"],
+    ["Document Pair:", "(retired in Phase B1)"],
     ["Phase 1 + 2 Products:", String(productCount)],
     ["Web Materials Rows:", String(materialCount)],
   ];

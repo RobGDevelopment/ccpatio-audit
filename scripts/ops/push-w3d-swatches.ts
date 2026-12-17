@@ -162,6 +162,7 @@ async function main(): Promise<void> {
     purgeProductIds,
     dryRun: !remote,
     remoteDryRun,
+    timeoutMs: 15_000,
   });
   printResult(result, source);
   if (result.error || (result.posted && result.response?.ok === false && result.response?.persisted !== true)) {

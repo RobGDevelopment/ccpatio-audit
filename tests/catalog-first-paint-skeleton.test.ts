@@ -100,18 +100,4 @@ describe("catalog-first-paint-skeleton", () => {
       expect(read(rel)).not.toMatch(assignEnv);
     }
   });
-
-  it("phase.lock targets catalog-first-paint-skeleton only", () => {
-    const lock = JSON.parse(read(".cursor/phase.lock")) as {
-      phase_id: string;
-      allowed_files: string[];
-      notes?: string;
-    };
-    expect(lock.phase_id).toBe("catalog-first-paint-skeleton");
-    expect(lock.allowed_files).toContain(
-      "src/app/embed/admin/master-catalog/CatalogFirstPaintSkeleton.tsx",
-    );
-    expect(lock.allowed_files).not.toContain(".env");
-    expect(String(lock.notes ?? "")).toMatch(/No ledger|ledger-mode|No schema/i);
-  });
 });

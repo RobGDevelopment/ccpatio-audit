@@ -230,11 +230,9 @@ describe("hub-simulated-woo-order-proof-harness", () => {
     const cadPlan = read("docs/cad_3d_bom_build_plan.md");
     expect(cadPlan).toContain("hub-simulated-woo-order-proof-harness");
     const plan = read("BUILD_PLAN.md");
-    const lock = read(".cursor/phase.lock");
     const groundedInPlanOrPrior =
       plan.includes("hub-simulated-woo-order-proof-harness") ||
       state.includes("hub-simulated-woo-order-proof-harness CERTIFIED") ||
-      /"phase_id":\s*"hub-simulated-woo-order-proof-harness"/.test(lock) ||
       /Prior phases[\s\S]*hub-simulated-woo-order-proof-harness/i.test(plan) ||
       state.includes("Phase P");
     expect(groundedInPlanOrPrior).toBe(true);

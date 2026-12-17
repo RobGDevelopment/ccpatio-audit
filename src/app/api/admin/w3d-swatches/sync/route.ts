@@ -29,12 +29,14 @@ import {
 import {
   mapHubFinishesToW3dPush,
   resolveW3dRegistryRow,
+  type W3dCalibrationFallback,
   type W3dFinishMapSkip,
 } from "@/server/shipping/w3d-swatch-finish-mapper";
 import {
   resolveW3dSwatchSyncBaseUrl,
   resolveW3dSwatchSyncMode,
   resolveW3dSwatchSyncSecret,
+  W3D_SWATCH_SYNC_TIMEOUT_MS,
 } from "@/server/shipping/w3d-swatch-sync";
 import { createClient } from "@/utils/supabase/server";
 
@@ -115,6 +117,7 @@ export async function POST(req: Request) {
 
   const swatches: W3dSwatchPushRow[] = [];
   let skipped: W3dFinishMapSkip[] = [];
+  let calibrationFallbacks: W3dCalibrationFallback[] = [];
   if (body.seed) swatches.push(...buildW3dSeedSwatchPush());
   if (body.skus?.length) {
     const { listFinishAssets } = await import("@/server/assets/finish-assets");
@@ -129,6 +132,7 @@ export async function POST(req: Request) {
     const mapped = mapHubFinishesToW3dPush(found, { source: body.source ?? "hub" });
     swatches.push(...mapped.swatches);
     skipped.push(...mapped.skipped);
+    calibrationFallbacks = mapped.calibrationFallbacks;
   }
   if (body.tombstoneLabels?.length) swatches.push(...w3dTombstones(body.tombstoneLabels));
 
@@ -143,6 +147,7 @@ export async function POST(req: Request) {
       purgeProductIds: body.purgeProductIds,
       dryRun: !remote,
       remoteDryRun: mode === "remote-dry-run",
+      timeoutMs: W3D_SWATCH_SYNC_TIMEOUT_MS,
     });
     const res = r.response ?? {};
     return NextResponse.json(
@@ -154,6 +159,7 @@ export async function POST(req: Request) {
         tombstoneCount: r.tombstoneCount,
         purgeProductIds: r.purgeProductIds,
         skipped,
+        calibrationFallbacks,
         labels: (JSON.parse(r.request.rawBody) as { swatches?: Array<{ label: string }> }).swatches?.map(
           (s) => s.label,
         ),

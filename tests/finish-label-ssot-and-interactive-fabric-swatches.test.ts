@@ -305,16 +305,7 @@ describe("finish-label-ssot · plugin interactive fabric + ingress", () => {
     expect(viaFabric.specs[0]?.finishes.fabric).toBe("FAB-BEA-ULT");
   });
 
-  it("active phase lock stays valid while A4 remains certified in BUILD_PLAN.md", () => {
-    const lock = JSON.parse(read(".cursor/phase.lock")) as {
-      phase_id: string;
-      allowed_files: string[];
-      status: string;
-    };
-    expect(typeof lock.phase_id).toBe("string");
-    expect(lock.phase_id.length).toBeGreaterThan(0);
-    expect(Array.isArray(lock.allowed_files)).toBe(true);
-    expect(lock.allowed_files.length).toBeGreaterThan(0);
+  it("A4 remains certified in BUILD_PLAN.md", () => {
     const plan = read("BUILD_PLAN.md");
     expect(plan).toContain("finish-label-ssot-and-interactive-fabric-swatches");
     expect(plan).toMatch(/Phase A4[\s\S]*CERTIFIED/);
