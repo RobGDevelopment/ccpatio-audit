@@ -490,8 +490,8 @@ describe("v1.8.19-rc1 — JSDOM behavioral verification (inside #ccpatio-legacy-
 
     (w.document.querySelector("#pil-cab img") as HTMLElement).click();
     await sleep(160);
-    expect(applied.some((a) => a.mat === "Pillow" && a.url.includes("FAB-CAB-CLA") && a.textureScale === 12)).toBe(true);
-    expect(applied.some((a) => a.mat === "Pillow_Accent" && a.url.includes("FAB-CAB-CLA") && a.textureScale === 12)).toBe(true);
+    expect(applied.some((a) => a.mat === "Pillow" && a.url.includes("FAB-CAB-CLA") && a.textureScale === 6.81)).toBe(true);
+    expect(applied.some((a) => a.mat === "Pillow_Accent" && a.url.includes("FAB-CAB-CLA") && a.textureScale === 6.81)).toBe(true);
 
     applied.length = 0;
     w.document.dispatchEvent(
@@ -1417,6 +1417,52 @@ describe("v1.8.20 — guardrails (opening tags + surviving-tag contracts)", () =
     expect(HUB_SHIPPING_ASSET_VER).toBe(EXPECTED_ASSET_VER);
     expect(php).toContain(`define( 'CCPATIO_HUB_SHIPPING_VERSION', '${EXPECTED_HUB_VERSION}' );`);
     expect(php).toContain(`<meta name="x-ccpatio-hub-build" content="${EXPECTED_HUB_VERSION}-${EXPECTED_BUILD}" />`);
+  });
+});
+
+/* ------------------------------------------------------------------ */
+/* v1.8.22 — cache purge contracts (Cloudflare APO + NitroPack)       */
+/* ------------------------------------------------------------------ */
+
+function phpFunctionBody(name: string): string {
+  const start = php.indexOf(`function ${name}(`);
+  if (start === -1) throw new Error(`Missing PHP function: ${name}`);
+  const end = php.indexOf("\n}\n", start);
+  if (end === -1) throw new Error(`Unterminated PHP function: ${name}`);
+  return php.slice(start, end + 3);
+}
+
+describe("v1.8.22 — cache purge contracts", () => {
+  it("registers the Cloudflare APO purge action at plugin load", () => {
+    expect(php).toContain("add_filter( 'cloudflare_purge_url_actions', 'ccpatio_hub_w3d_cf_purge_actions' );");
+    const fn = phpFunctionBody("ccpatio_hub_w3d_cf_purge_actions");
+    expect(fn).toContain("$actions[] = 'ccpatio_hub_w3d_cf_purge';");
+    expect(fn).toContain("in_array( 'ccpatio_hub_w3d_cf_purge', $actions, true )");
+    expect(fn).toMatch(/return \$actions;/);
+  });
+
+  it("phase-1 purge fires the Cloudflare action exactly once, after the per-ID loop, with the whole ID batch", () => {
+    const fn = phpFunctionBody("ccpatio_hub_purge_phase1_pdp_caches");
+    const fires = fn.match(/do_action\(\s*'ccpatio_hub_w3d_cf_purge'/g) ?? [];
+    expect(fires).toHaveLength(1);
+    expect(fn).toContain("do_action( 'ccpatio_hub_w3d_cf_purge', $purged );");
+    // The foreach is the only loop; its closing brace sits at 8-space indent.
+    const loopStart = fn.indexOf("foreach ( $ids as $id ) {");
+    const loopEnd = fn.indexOf("\n        }\n", loopStart);
+    expect(loopStart).toBeGreaterThan(-1);
+    expect(loopEnd).toBeGreaterThan(loopStart);
+    expect(fn.indexOf("do_action( 'ccpatio_hub_w3d_cf_purge'")).toBeGreaterThan(loopEnd);
+    expect(fn.slice(loopStart, loopEnd)).toContain("$purged[] = $id;");
+  });
+
+  it("no single-product NitroPack purge passes null as the URL (which would wipe the whole site)", () => {
+    expect(php).not.toMatch(/nitropack_sdk_purge\(\s*null/);
+    const meta = phpFunctionBody("ccpatio_hub_purge_nitro_on_3d_engine_meta");
+    expect(meta).toContain("nitropack_sdk_purge( $url, null, 'ccpatio-w3d-meta' );");
+    const heal = phpFunctionBody("ccpatio_hub_v1818_w3d_self_heal");
+    expect(heal).toContain("nitropack_sdk_purge( $permalink, null, 'ccpatio-w3d-self-heal' );");
+    const phase1 = phpFunctionBody("ccpatio_hub_purge_phase1_pdp_caches");
+    expect(phase1).toContain("nitropack_sdk_purge( $permalink, null, 'ccpatio-w3d-sync' );");
   });
 });
 

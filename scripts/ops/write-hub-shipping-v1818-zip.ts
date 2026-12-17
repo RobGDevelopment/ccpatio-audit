@@ -53,7 +53,7 @@ function assertContract(php: string): void {
     ["data-ccpatio-hub-care-native", "Care left native"],
     ["elementor/frontend/the_content", "server-side stale-copy filter"],
     ["ccpatio_hub_v1818_stale_copy_engine_js()", "client stale-copy engine"],
-    ['"FAB-CAB-CLA":12', "Cabana Classic tile 12in"],
+    ['"FAB-CAB-CLA":6.81', "Cabana Classic tile 6.81in"],
     ["function swapChip(sw,thumb)", "FAB chip swap to 512px Supabase thumbs"],
     ["installHubCors", "Hub32 CORS guard"],
     ['crossOrigin="anonymous"', "crossOrigin anonymous"],

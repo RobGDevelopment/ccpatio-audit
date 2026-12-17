@@ -501,7 +501,7 @@ describe("v1.8.18 — universal camera minDistance clamp", () => {
 });
 
 describe("v1.8.18 — content-addressed FAB textures, 512px chips, Dekton/Frame aliases", () => {
-  it("embeds 20 content-addressed texture + thumb URLs and Cabana Classic at 12in", () => {
+  it("embeds 20 content-addressed texture + thumb URLs and Cabana Classic at 6.81in", () => {
     expect(Object.keys(V1818_FAB_ASSET_SHA8)).toHaveLength(20);
     for (const [sku, [tex, thumb]] of Object.entries(V1818_FAB_ASSET_SHA8)) {
       expect(V1818_FAB_ASSETS[sku]).toEqual({
@@ -512,8 +512,8 @@ describe("v1.8.18 — content-addressed FAB textures, 512px chips, Dekton/Frame 
       expect(php).toContain(V1818_FAB_ASSETS[sku]!.thumb);
     }
     expect(php).not.toMatch(/texture-2048\.jpg\?v=/);
-    expect(GUARD_JS).toContain('"FAB-CAB-CLA":12');
-    expect(V1818_FAB_ASSET_SHA8["FAB-CAB-CLA"]![0]).toBe("703f86b5");
+    expect(GUARD_JS).toContain('"FAB-CAB-CLA":6.81');
+    expect(V1818_FAB_ASSET_SHA8["FAB-CAB-CLA"]![0]).toBe("9ed4df5d");
   });
 
   it("swaps FAB chips to swatch-512-{sha8}.jpg (crossOrigin, no srcset) and aliases SketchUp materials", () => {

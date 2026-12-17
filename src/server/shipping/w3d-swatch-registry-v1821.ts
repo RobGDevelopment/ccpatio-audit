@@ -40,7 +40,7 @@ export type W3dEffectiveSwatchRow = W3dSwatchRow & { removed?: boolean };
 
 /** Texture sha8 — byte-identical to V1818_FAB_ASSET_SHA8 texture column. */
 const FAB_TEX_SHA8: Readonly<Record<string, string>> = {
-  "FAB-CAB-CLA": "703f86b5",
+  "FAB-CAB-CLA": "9ed4df5d",
   "FAB-CAN-BLA": "b477daca",
   "FAB-CAN-HEN": "80c6e763",
   "FAB-CAN-NAV": "730e2c74",
@@ -50,12 +50,12 @@ const FAB_TEX_SHA8: Readonly<Record<string, string>> = {
   "FAB-HER-PAP": "b6fe647e",
   "FAB-KIN-SIL": "7c920cac",
   "FAB-MET-CLO": "f412d041",
-  "FAB-POS-SAP": "d2cd6d17",
-  "FAB-PRE-FAW": "6b1ee6e9",
+  "FAB-POS-SAP": "0d441220",
+  "FAB-PRE-FAW": "9743e5c9",
   "FAB-RIT-NEC": "616d5968",
   "FAB-RIT-ROS": "06640259",
-  "FAB-RUE-COS": "675ba309",
-  "FAB-SHE-LIN": "7a106b1e",
+  "FAB-RUE-COS": "a9db9b71",
+  "FAB-SHE-LIN": "b34dd563",
   "FAB-BEA-ULT": "d517d1b1",
   "FAB-BLA-MOO": "43d0f439",
   "FAB-SAV-ULT": "4cf43f5a",
@@ -69,21 +69,21 @@ function fab(sku: string): string {
 }
 
 const PWD = {
-  Black: "https://www.ccpatio.com/wp-content/uploads/2026/12/PWD-BLACK-black-45b5e83b-2048.jpg",
-  Bone: "https://www.ccpatio.com/wp-content/uploads/2026/12/PWD-BONE-bone-6d70fc92-2048.jpg",
-  Gray: "https://www.ccpatio.com/wp-content/uploads/2026/12/PWD-FANUC-GRAY-gray-7c321dd9-2048.jpg",
-  Beige: "https://www.ccpatio.com/wp-content/uploads/2026/12/PWD-LITE-BEIGE-beige-ca0a4071-2048.jpg",
-  Bronze: "https://www.ccpatio.com/wp-content/uploads/2026/12/PWD-OIL-RUB-BRONZE-bronze-bef1a018-2048.jpg",
-  White: "https://www.ccpatio.com/wp-content/uploads/2026/12/PWD-WHITE-white-8e4cc459-2048.jpg",
+  Black: "https://nnvxmrwazvxuojgvzxrz.supabase.co/storage/v1/object/public/product-images/finishes/PWD-BLACK/texture-2048-45b5e83b.jpg",
+  Bone: "https://nnvxmrwazvxuojgvzxrz.supabase.co/storage/v1/object/public/product-images/finishes/PWD-BONE/texture-2048-6d70fc92.jpg",
+  Gray: "https://nnvxmrwazvxuojgvzxrz.supabase.co/storage/v1/object/public/product-images/finishes/PWD-FANUC-GRAY/texture-2048-7c321dd9.jpg",
+  Beige: "https://nnvxmrwazvxuojgvzxrz.supabase.co/storage/v1/object/public/product-images/finishes/PWD-LITE-BEIGE/texture-2048-ca0a4071.jpg",
+  Bronze: "https://nnvxmrwazvxuojgvzxrz.supabase.co/storage/v1/object/public/product-images/finishes/PWD-OIL-RUB-BRONZE/texture-2048-3ddb5ce7.jpg",
+  White: "https://nnvxmrwazvxuojgvzxrz.supabase.co/storage/v1/object/public/product-images/finishes/PWD-WHITE/texture-2048-8e4cc459.jpg",
 } as const;
 
 const DKT = {
-  Aldem: "https://www.ccpatio.com/wp-content/uploads/2026/12/texture-2048-16.jpg",
-  Aura: "https://www.ccpatio.com/wp-content/uploads/2026/12/texture-2048-17.jpg",
-  Nilium: "https://www.ccpatio.com/wp-content/uploads/2026/12/texture-2048-18.jpg",
-  Lumina: "https://www.ccpatio.com/wp-content/uploads/2026/12/texture-2048-19.jpg",
-  Edora: "https://www.ccpatio.com/wp-content/uploads/2026/12/texture-2048-20.jpg",
-  Strato: "https://www.ccpatio.com/wp-content/uploads/2026/12/texture-2048-21.jpg",
+  Aldem: "https://nnvxmrwazvxuojgvzxrz.supabase.co/storage/v1/object/public/product-images/finishes/DKT-ALDEM/texture-2048-1aa255f8.jpg",
+  Aura: "https://nnvxmrwazvxuojgvzxrz.supabase.co/storage/v1/object/public/product-images/finishes/DKT-AURA/texture-2048-91875623.jpg",
+  Nilium: "https://nnvxmrwazvxuojgvzxrz.supabase.co/storage/v1/object/public/product-images/finishes/DKT-NILIUM/texture-2048-1127c762.jpg",
+  Lumina: "https://nnvxmrwazvxuojgvzxrz.supabase.co/storage/v1/object/public/product-images/finishes/DKT-LUMINA/texture-2048-371252a3.jpg",
+  Edora: "https://nnvxmrwazvxuojgvzxrz.supabase.co/storage/v1/object/public/product-images/finishes/DKT-EDORA/texture-2048-74530ad1.jpg",
+  Strato: "https://nnvxmrwazvxuojgvzxrz.supabase.co/storage/v1/object/public/product-images/finishes/DKT-STRATO/texture-2048-a5de6521.jpg",
 } as const;
 
 /** Exact live APF labels (byte-exact Title Case) — 32 rows. */
@@ -96,7 +96,8 @@ export const W3D_SWATCH_REGISTRY: readonly W3dSwatchRow[] = [
   { label: "Bronze", group: "powder", url: PWD.Bronze, scale: 12.0, sku: "PWD-OIL-RUB-BRONZE" },
   { label: "White", group: "powder", url: PWD.White, scale: 12.0, sku: "PWD-WHITE" },
   // sunbrella
-  { label: "Cabana Classic", group: "sunbrella", url: fab("FAB-CAB-CLA"), scale: 12, sku: "FAB-CAB-CLA" },
+  // scale = physical inches per tile (viewer.js repeat = 1/scale), same convention as Rue Coastal 5.75 / Posh Sapphire 6.5.
+  { label: "Cabana Classic", group: "sunbrella", url: fab("FAB-CAB-CLA"), scale: 6.81, sku: "FAB-CAB-CLA" },
   { label: "Canvas Black", group: "sunbrella", url: fab("FAB-CAN-BLA"), scale: 12, sku: "FAB-CAN-BLA" },
   { label: "Canvas Henna", group: "sunbrella", url: fab("FAB-CAN-HEN"), scale: 12, sku: "FAB-CAN-HEN" },
   { label: "Canvas Navy", group: "sunbrella", url: fab("FAB-CAN-NAV"), scale: 12, sku: "FAB-CAN-NAV" },

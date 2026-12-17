@@ -27,11 +27,11 @@ const fab = (sku: string, sha8: string) => `${SUPA}/${sku}/texture-2048-${sha8}.
 /** staged texture sha8 for all 20 FAB-* (reports/hub32-seamless/supabase-fab-urls-v1818.json, 40/40 byte-verified) */
 const SHA = {
   "FAB-CAN-NAV": "730e2c74",
-  "FAB-CAB-CLA": "703f86b5",
-  "FAB-PRE-FAW": "6b1ee6e9",
-  "FAB-POS-SAP": "d2cd6d17",
+  "FAB-CAB-CLA": "9ed4df5d",
+  "FAB-PRE-FAW": "9743e5c9",
+  "FAB-POS-SAP": "0d441220",
   "FAB-CAN-BLA": "b477daca",
-  "FAB-RUE-COS": "675ba309",
+  "FAB-RUE-COS": "a9db9b71",
   "FAB-CAN-HEN": "80c6e763",
   "FAB-SAV-ULT": "4cf43f5a",
   "FAB-BLA-MOO": "43d0f439",
@@ -44,11 +44,11 @@ const SHA = {
   "FAB-DUM-STU": "933bdd50",
   "FAB-HER-PAP": "b6fe647e",
   "FAB-MET-CLO": "f412d041",
-  "FAB-SHE-LIN": "7a106b1e",
+  "FAB-SHE-LIN": "b34dd563",
   "FAB-CAN-WHI": "7bbb57d3",
 } as const;
 const TILE_INCHES =
-  'FAB_TILE_INCHES={"FAB-CAB-CLA":12,"FAB-RUE-COS":5.75,"FAB-PRE-FAW":23,"FAB-POS-SAP":6.5,"FAB-SHE-LIN":8.571,"FAB-CAN-HEN":12,"FAB-KIN-SIL":8,"FAB-BEA-ULT":12,"FAB-BLA-MOO":12,"FAB-SAV-ULT":12,"FAB-SNO-CAP":12}';
+  'FAB_TILE_INCHES={"FAB-CAB-CLA":6.81,"FAB-RUE-COS":5.75,"FAB-PRE-FAW":23,"FAB-POS-SAP":6.5,"FAB-SHE-LIN":8.571,"FAB-CAN-HEN":12,"FAB-KIN-SIL":8,"FAB-BEA-ULT":12,"FAB-BLA-MOO":12,"FAB-SAV-ULT":12,"FAB-SNO-CAP":12}';
 /** run4b sha8 of the 11 tiles run5 replaced: must not survive anywhere in the plugin PHP */
 const RUN4B_REPLACED = [
   "99f92572",
@@ -288,8 +288,8 @@ describe("plugin v1.8.18 — hub32 swatch guard + air-gap", () => {
     const cab = repeatCalls.find((c) => c.sku === "CAB");
     const nav = repeatCalls.find((c) => c.sku === "NAV");
     const rue = repeatCalls.find((c) => c.sku === "RUE");
-    expect(cab?.xy[0]).toBeCloseTo(1 / 12, 5);
-    expect(cab?.xy[1]).toBeCloseTo(1 / 12, 5);
+    expect(cab?.xy[0]).toBeCloseTo(1 / 6.81, 5);
+    expect(cab?.xy[1]).toBeCloseTo(1 / 6.81, 5);
     expect(nav?.xy[0]).toBeCloseTo(1 / 12, 5);
     expect(rue?.xy[0]).toBeCloseTo(1 / 5.75, 5);
     expect(cabMap.wrapS).toBe(1000);

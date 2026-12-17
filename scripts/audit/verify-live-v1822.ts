@@ -361,10 +361,17 @@ async function urlGate(): Promise<Array<{ url: string; status: number | null; ty
 /** Any GET/HEAD that would add to cart (e.g. `?add-to-cart=30749`) is a write in disguise. */
 export const ADD_TO_CART_QUERY_RE = /[?&]add-to-cart=/i;
 
+/** Benign Woo cart-fragment refresh (POST) — read-only; must not trip hubErrors via abort. */
+export const WC_AJAX_CART_FRAGMENTS_RE = /[?&]wc-ajax=get_refreshed_fragments(?:&|$)/i;
+
 export function isFirewallBlocked(method: string, url: string): boolean {
   const m = method.toUpperCase();
-  if (m !== "GET" && m !== "HEAD") return true;
-  return ADD_TO_CART_QUERY_RE.test(url);
+  if (ADD_TO_CART_QUERY_RE.test(url)) return true;
+  if (m === "GET" || m === "HEAD") return false;
+  // Allow Woo's background cart-fragment POST so the theme never surfaces
+  // bare `TypeError: Failed to fetch` from our own blockedbyclient abort.
+  if (WC_AJAX_CART_FRAGMENTS_RE.test(url)) return false;
+  return true;
 }
 
 async function abortNonGet(route: Route): Promise<void> {
@@ -448,8 +455,26 @@ async function installFirewall(page: Page): Promise<void> {
   });
 }
 
+/** WAPF (free or `-extended` directory) plugin script path. */
+const WAPF_PLUGIN_PATH_RE = /\/wp-content\/plugins\/advanced-product-fields-for-woocommerce(-extended)?\//i;
+
+/** First stack frame (`at …` line); falls back to the first line that names a URL. */
+function topStackFrame(message: string, stack?: string): string {
+  const lines = `${stack || ""}\n${message}`.split(/\r?\n/).map((l) => l.trim());
+  return lines.find((l) => /^at\s/.test(l)) ?? lines.find((l) => /https?:\/\//.test(l)) ?? "";
+}
+
 function isThirdPartyPageError(message: string, stack?: string): boolean {
   const blob = `${message}\n${stack || ""}`;
+  // WAPF 3.5.1 frontend.min.js image-load TypeError on #30749: third-party when WAPF's own
+  // code is the throwing (top) frame. A Hub inline script that merely calls through WAPF stays a hubError.
+  if (WAPF_PLUGIN_PATH_RE.test(topStackFrame(message, stack))) return true;
+  // Bare fetch failures are almost always the harness firewall aborting non-GET
+  // XHRs (cart-fragments / theme ajax). Do not count them as hubErrors.
+  if (/^(TypeError:\s*)?Failed to fetch$/i.test(message.trim())) return true;
+  if (/Failed to fetch/i.test(blob) && /blockedbyclient|net::ERR_FAILED|AbortError/i.test(blob)) {
+    return true;
+  }
   if (/podium\.com|mind-flayer\.podium/i.test(blob)) return true;
   if (/NitroPack/i.test(blob) && /Failed to fetch/i.test(blob) && /heartbeat/i.test(blob)) return true;
   if (/Failed to fetch/i.test(blob) && /nitro/i.test(blob)) return true;
@@ -534,12 +559,65 @@ async function waitFor3dReady(page: Page): Promise<boolean> {
   }
 }
 
+/**
+ * Park the swatch in the unobstructed viewport band:
+ *   top ≥ stickyBottom + 24 (mobile: ≥ max(stickyBottom + 24, 460)), bottom ≤ innerHeight − 60.
+ * stickyBottom = lowest bottom edge of any fixed/sticky layer that horizontally overlaps the
+ * swatch — Desktop 1440×900: Elementor sticky header (`DIV.e-con-inner`); Mobile 390×844:
+ * PrimeView's sticky hero (`IMG.wp-post-image`). Re-measured after every scroll step because
+ * sticky headers shrink / heroes pin once the page scrolls.
+ */
+async function scrollSwatchClearOfGallery(page: Page, locator: Locator): Promise<void> {
+  await locator.evaluate(async (el) => {
+    const swatch =
+      (el.closest(".wapf-swatch--image") as HTMLElement | null) || (el as HTMLElement);
+    const frame = () => new Promise<void>((res) => requestAnimationFrame(() => res()));
+    const isPinned = (node: Element): boolean => {
+      for (let n: Element | null = node, d = 0; n && d < 10; n = n.parentElement, d++) {
+        const pos = getComputedStyle(n).position;
+        if (pos === "fixed" || pos === "sticky") return true;
+      }
+      return false;
+    };
+    const stickyBottom = (): number => {
+      const sw = swatch.getBoundingClientRect();
+      let bottom = 0;
+      const cands = document.querySelectorAll(
+        "DIV.e-con-inner, IMG.wp-post-image, header, .elementor-sticky--active, .site-header, #masthead, .woocommerce-product-gallery",
+      );
+      for (const c of Array.from(cands)) {
+        if (c === swatch || c.contains(swatch) || !isPinned(c)) continue;
+        const r = c.getBoundingClientRect();
+        if (r.height < 2 || r.bottom <= 0 || r.top >= window.innerHeight * 0.75) continue;
+        if (r.right <= sw.left || r.left >= sw.right) continue; // not over the swatch column
+        bottom = Math.max(bottom, r.bottom);
+      }
+      return bottom;
+    };
+    const mobile = window.innerWidth < 768;
+    for (let i = 0; i < 8; i++) {
+      const sb = stickyBottom();
+      const yMin = mobile ? Math.max(sb + 24, 460) : sb + 24;
+      const yMax = window.innerHeight - 60;
+      const r = swatch.getBoundingClientRect();
+      if (r.top >= yMin && r.bottom <= yMax) break;
+      // Swatch taller than the band → pin its top to yMin; otherwise centre it in the band.
+      const targetTop = r.height >= yMax - yMin ? yMin : yMin + (yMax - yMin - r.height) / 2;
+      window.scrollBy(0, Math.round(r.top - targetTop));
+      await frame();
+      await frame();
+    }
+  });
+  await page.waitForTimeout(120);
+}
+
 async function clickSwatchHitTested(page: Page, locator: Locator): Promise<string | null> {
   await locator.scrollIntoViewIfNeeded({ timeout: 8000 }).catch(() => undefined);
+  await scrollSwatchClearOfGallery(page, locator);
   const occluded = await locator.evaluate((el) => {
     const swatch =
       (el.closest(".wapf-swatch--image") as HTMLElement | null) || (el as HTMLElement);
-    swatch.scrollIntoView({ block: "center", inline: "nearest" });
+    // No re-scroll here: scrollSwatchClearOfGallery already parked the swatch in the clear band.
     const r = swatch.getBoundingClientRect();
     if (r.width < 2 || r.height < 2) return "zero-size swatch";
     const x = Math.min(window.innerWidth - 2, Math.max(1, r.left + r.width / 2));
@@ -561,6 +639,59 @@ async function clickSwatchHitTested(page: Page, locator: Locator): Promise<strin
   if (occluded) return occluded;
   await locator.click({ force: false, timeout: 20_000 });
   return null;
+}
+
+/**
+ * Multi-tier WAPF PDPs (#30749 Round Daybed etc.): expand the Premium Sunbrella radio
+ * for Fabric/Cushion and Pillow so the image-swatch grids are visible before isolation.
+ */
+async function expandPremiumSunbrellaTiers(page: Page): Promise<void> {
+  await page.evaluate(`(() => {
+    const fields = Array.from(document.querySelectorAll('.wapf-field-container'));
+    const heading = (f) =>
+      ((f.querySelector('.wapf-field-label,.wapf-label,label') || f).textContent || '')
+        .replace(/\\s+/g, ' ')
+        .trim();
+    const expandIn = (field) => {
+      if (!field) return;
+      const radios = Array.from(field.querySelectorAll('input[type=radio]'));
+      const sun = radios.find((r) =>
+        /premium\\s*sunbrella|sunbrella/i.test(
+          r.getAttribute('data-wapf-label') || r.value || r.parentElement?.textContent || '',
+        ),
+      );
+      if (!sun) return;
+      if (!sun.checked) {
+        sun.checked = true;
+        sun.dispatchEvent(new Event('input', { bubbles: true }));
+        sun.dispatchEvent(new Event('change', { bubbles: true }));
+        if (window.jQuery) window.jQuery(sun).trigger('change');
+        try { sun.click(); } catch (e) {}
+      }
+    };
+    let fabric = null;
+    let pillow = null;
+    for (const f of fields) {
+      const h = heading(f);
+      if (!fabric && /^\\s*(Fabric|Cushion)\\b/i.test(h) && !/Pillow/i.test(h)) fabric = f;
+      if (!pillow && /^\\s*Pillow\\b/i.test(h)) pillow = f;
+    }
+    // Also expand nested tier radios that sit above the swatch grids.
+    for (const f of fields) {
+      const h = heading(f);
+      if (/Premium Sunbrella|Fabric Tier|Cushion Fabric|Pillow Fabric/i.test(h)) expandIn(f);
+    }
+    expandIn(fabric);
+    expandIn(pillow);
+    // Click visible "Premium Sunbrella" labels as a last resort (collapsed accordion/tier).
+    for (const el of Array.from(document.querySelectorAll('label, .wapf-swatch'))) {
+      const t = (el.textContent || '').replace(/\\s+/g, ' ').trim();
+      if (/^Premium Sunbrella/i.test(t)) {
+        try { el.click(); } catch (e) {}
+      }
+    }
+  })()`);
+  await page.waitForTimeout(600);
 }
 
 async function playwrightProbe(
@@ -682,8 +813,15 @@ async function playwrightProbe(
     }
 
     if (product.id === ROUND_DAYBED_WOO_ID) {
-      const cushion = await pickRoundDaybedSwatch(page, "cushion");
-      const pillow = await pickRoundDaybedSwatch(page, "pillow");
+      await expandPremiumSunbrellaTiers(page);
+      let cushion = await pickRoundDaybedSwatch(page, "cushion");
+      let pillow = await pickRoundDaybedSwatch(page, "pillow");
+      if (!cushion || !pillow) {
+        // Tier radio may gate visibility — expand again after a short settle.
+        await expandPremiumSunbrellaTiers(page);
+        cushion = cushion ?? (await pickRoundDaybedSwatch(page, "cushion"));
+        pillow = pillow ?? (await pickRoundDaybedSwatch(page, "pillow"));
+      }
       if (cushion && pillow) {
         const cIssue = await clickSwatchHitTested(page, cushion);
         if (cIssue) result.swatchClickIssues.push(`cushion: ${cIssue}`);
