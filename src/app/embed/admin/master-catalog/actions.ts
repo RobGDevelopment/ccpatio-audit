@@ -143,6 +143,7 @@ import {
   seedEcommerceFinishAssets,
   updateFinishAsset,
 } from "@/server/assets/finish-assets";
+import { syncW3dSwatchesAfterFinishChange } from "@/server/shipping/w3d-swatch-sync";
 import {
   canAccessEcommercePortal,
   canAccessFullMasterCatalog,
@@ -5279,6 +5280,7 @@ export async function disableFinishRowForPortal(
       field: "ecommerce_finish_assets.uploaded_by",
       newValue: row.uploaded_by,
     });
+    await syncW3dSwatchesAfterFinishChange(row);
     revalidatePath("/embed/admin/master-catalog");
     return { ok: true, asset: toFinishAssetView(row) };
   } catch (error: unknown) {
@@ -5309,6 +5311,7 @@ export async function addFinishRowForPortal(input: {
       field: "ecommerce_finish_assets",
       newValue: JSON.stringify({ sku: row.sku, displayName: name, locked: isFinishSkuLocked(row.sku) }),
     });
+    await syncW3dSwatchesAfterFinishChange(row);
     revalidatePath("/embed/admin/master-catalog");
     return { ok: true, asset: toFinishAssetView(row), skuLocked: true };
   } catch (error: unknown) {
@@ -5353,6 +5356,7 @@ export async function updateFinishDisplayForPortal(
       field: "ecommerce_finish_assets.display_name",
       newValue: row.display_name,
     });
+    await syncW3dSwatchesAfterFinishChange(row);
     return { ok: true, asset: toFinishAssetView(row) };
   } catch (error: unknown) {
     return { ok: false, error: error instanceof Error ? error.message : "Could not update finish" };
@@ -5373,6 +5377,7 @@ export async function reenableFinishRowForPortal(
       action: "ecommerce_finish_reenabled",
       field: "ecommerce_finish_assets.uploaded_by",
     });
+    await syncW3dSwatchesAfterFinishChange(row);
     revalidatePath("/embed/admin/master-catalog");
     return { ok: true, asset: toFinishAssetView(row) };
   } catch (error: unknown) {
@@ -5410,6 +5415,7 @@ export async function saveFinishCalibration(
       field: "ecommerce_finish_assets.calibration",
       newValue: JSON.stringify(input),
     });
+    await syncW3dSwatchesAfterFinishChange(row);
     return { ok: true, asset: toFinishAssetView(row) };
   } catch (error: unknown) {
     return { ok: false, error: error instanceof Error ? error.message : "Could not save calibration" };
