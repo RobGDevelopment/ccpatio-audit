@@ -2,17 +2,13 @@
 
 import { useEffect, useState, useTransition } from "react";
 import { PARTNER_LIVE_PUSH_DENIED_MESSAGE } from "@/lib/partner-live-push-message";
-import { Loader2, X, Activity, RefreshCw, BookOpen, AlertTriangle } from "lucide-react";
+import { Loader2, X, Activity, RefreshCw, BookOpen } from "lucide-react";
 import {
   getSystemHealthAction,
   requestKatanaSelfHealAction,
   replayHeldWooOrderAction,
-  listOpenDlqEventsAction,
-  resolveDlqEventAction,
-  retryDlqEventAction,
   getMutationPreflightAction,
   type SystemHealthSnapshot,
-  type DlqOpenRow,
 } from "../actions";
 import {
   assertSyncTargetLock,
@@ -75,10 +71,6 @@ const RUNBOOK = [
     a: "Usually a typoed SKU. Fix the SKU in the catalog/dictionary, then click Re-Verify SKU & Replay Order below (Phase B pre-flight required). Retries are idempotent; paid orders are never deleted. Check the Retry → dry-run / log vs live QBO badge before confirming.",
   },
   {
-    q: "An Inngest failure is stuck in the DLQ — what do I do?",
-    a: "Open the DLQ Audit section below. Link to Live Orders when a Woo order id is present, Acknowledge to clear stale test noise, or Retry via the idempotent Inngest path after pre-flight. There is no admin redrive route.",
-  },
-  {
     q: "How do we rotate API keys (Katana / Woo / QuickBooks)?",
     a: "Update the secret in Vercel (or Vault for Katana), then redeploy. For QuickBooks, use Mission Control → Reconnect OAuth. After rotating Katana, click Run Self-Heal Sync Now to prove the new token works.",
   },
@@ -98,7 +90,7 @@ export type PreflightModalProps = {
   confirmLabel?: string;
   busy?: boolean;
   lockError?: string | null;
-  /** Phase E: dry-run vs live QBO clarity for order / DLQ retries. */
+  /** Phase E: dry-run vs live QBO clarity for held-order replays. */
   qboRetryModeLabel?: string | null;
   canPostToQboFlag?: boolean | null;
   onCancel: () => void;
@@ -308,21 +300,17 @@ export default function SystemHealthDrawer({
 }: {
   open: boolean;
   onClose: () => void;
-  /** GHL iframe cookie-less auth — forward into DLQ list/resolve/retry. */
+  /** GHL iframe cookie-less auth — forward into system health actions. */
   embedToken?: string | null;
 }) {
   const [pending, startTransition] = useTransition();
   const [snapshot, setSnapshot] = useState<SystemHealthSnapshot | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
-  const [dlqRows, setDlqRows] = useState<DlqOpenRow[]>([]);
-  const [dlqRetryModeLabel, setDlqRetryModeLabel] = useState<string | null>(null);
-  const [dlqCanPostToQbo, setDlqCanPostToQbo] = useState(false);
   const [replayTarget, setReplayTarget] = useState<{
     id: number;
     externalId: string;
   } | null>(null);
-  const [dlqRetryTarget, setDlqRetryTarget] = useState<DlqOpenRow | null>(null);
   const [preflightSummary, setPreflightSummary] =
     useState<MutationPreflightSummary | null>(null);
   const [preflightCanPostToQbo, setPreflightCanPostToQbo] = useState<boolean | null>(
@@ -336,21 +324,13 @@ export default function SystemHealthDrawer({
 
   function reload() {
     startTransition(async () => {
-      const [result, dlq] = await Promise.all([
-        getSystemHealthAction(embedToken),
-        listOpenDlqEventsAction(embedToken),
-      ]);
+      const result = await getSystemHealthAction(embedToken);
       if (!result.ok) {
         setError(result.error);
         return;
       }
       setError(null);
       setSnapshot(result.snapshot);
-      if (dlq.ok) {
-        setDlqRows(dlq.rows);
-        setDlqRetryModeLabel(dlq.retryModeLabel);
-        setDlqCanPostToQbo(dlq.canPostToQbo);
-      }
     });
   }
 
@@ -360,7 +340,6 @@ export default function SystemHealthDrawer({
   }, [open]);
 
   function openReplayPreflight(row: { id: number; externalId: string }) {
-    setDlqRetryTarget(null);
     startTransition(async () => {
       const preflight = await getMutationPreflightAction({
         kind: "order_replay",
@@ -381,41 +360,6 @@ export default function SystemHealthDrawer({
       setPreflightSummary(summary);
       setPreflightCanPostToQbo(preflight.ok ? preflight.canPostToQbo : null);
       setPreflightQboModeLabel(preflight.ok ? preflight.retryModeLabel : null);
-      setDestination("Staging");
-      setTypedConfirmation("");
-    });
-  }
-
-  function openDlqRetryPreflight(row: DlqOpenRow) {
-    setReplayTarget(null);
-    startTransition(async () => {
-      const sample = row.wooOrderId ? `WOO-${row.wooOrderId}` : row.eventName;
-      const preflight = await getMutationPreflightAction({
-        kind: "order_replay",
-        affectedCount: 1,
-        sampleIds: [sample],
-        destinations: [
-          "Inngest idempotent re-queue (no admin redrive route)",
-          `Function ${row.functionId}`,
-        ],
-      });
-      const summary = preflight.ok
-        ? preflight.summary
-        : buildMutationPreflightSummary({
-            kind: "order_replay",
-            affectedCount: 1,
-            sampleIds: [sample],
-            destinations: ["Inngest idempotent re-queue (no admin redrive route)"],
-            activeHost: null,
-          });
-      setDlqRetryTarget(row);
-      setPreflightSummary(summary);
-      setPreflightCanPostToQbo(
-        preflight.ok ? preflight.canPostToQbo : dlqCanPostToQbo,
-      );
-      setPreflightQboModeLabel(
-        preflight.ok ? preflight.retryModeLabel : dlqRetryModeLabel,
-      );
       setDestination("Staging");
       setTypedConfirmation("");
     });
@@ -514,8 +458,7 @@ export default function SystemHealthDrawer({
                   data-testid="held-orders-qbo-mode-hint"
                   className="mb-2 text-[11px] text-slate-500"
                 >
-                  {dlqRetryModeLabel ??
-                    "Replay uses Phase B pre-flight. Dry-run vs live QBO follows canPostToQbo."}
+                  Replay uses Phase B pre-flight. Dry-run vs live QBO follows canPostToQbo.
                 </p>
                 {snapshot.heldOrderRows.length === 0 ? (
                   <p className="text-xs text-slate-500">No held Woo orders right now.</p>
@@ -554,87 +497,6 @@ export default function SystemHealthDrawer({
                 )}
               </section>
 
-              <section data-testid="dlq-audit-surface">
-                <h3 className="mb-2 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-slate-400">
-                  <AlertTriangle className="h-3.5 w-3.5" />
-                  DLQ Audit (acknowledge / retry)
-                </h3>
-                <p className="mb-2 text-[11px] text-slate-500">
-                  Open Inngest failures from <span className="font-mono">dlq_events</span>.
-                  Acknowledge clears the row; Retry re-queues the original event through the
-                  idempotent path. No admin redrive endpoint.
-                </p>
-                {dlqRows.length === 0 ? (
-                  <p className="text-xs text-slate-500" data-testid="dlq-audit-empty">
-                    No open DLQ events.
-                  </p>
-                ) : (
-                  <ul className="space-y-2">
-                    {dlqRows.map((row) => (
-                      <li
-                        key={row.id}
-                        className="rounded-xl border border-slate-200 bg-white px-3 py-2.5"
-                        data-testid={`dlq-row-${row.id}`}
-                      >
-                        <div className="font-mono text-[11px] font-semibold text-slate-800">
-                          {row.functionId}
-                        </div>
-                        <p className="mt-0.5 text-[11px] text-slate-500">{row.eventName}</p>
-                        <p className="mt-1 text-xs text-rose-800 line-clamp-2">
-                          {row.errorMessage}
-                        </p>
-                        {row.wooOrderId && row.liveOrdersHref ? (
-                          <a
-                            href={row.liveOrdersHref}
-                            className="mt-1 inline-block text-[11px] font-medium text-sky-800 underline underline-offset-2"
-                            data-testid={`dlq-order-link-${row.id}`}
-                          >
-                            Order context · WOO-#{row.wooOrderId}
-                          </a>
-                        ) : (
-                          <p className="mt-1 text-[11px] text-slate-400">
-                            No Woo order id on this event payload.
-                          </p>
-                        )}
-                        <div className="mt-2 flex flex-wrap gap-2">
-                          <button
-                            type="button"
-                            disabled={pending}
-                            onClick={() => openDlqRetryPreflight(row)}
-                            className="rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-1.5 text-[11px] font-semibold text-amber-950 disabled:opacity-50"
-                            data-testid={`dlq-retry-${row.id}`}
-                          >
-                            Retry (pre-flight)
-                          </button>
-                          <button
-                            type="button"
-                            disabled={pending}
-                            onClick={() => {
-                              startTransition(async () => {
-                                const result = await resolveDlqEventAction(
-                                  row.id,
-                                  embedToken,
-                                );
-                                setToast(
-                                  result.ok
-                                    ? "DLQ event acknowledged / resolved."
-                                    : result.error,
-                                );
-                                reload();
-                              });
-                            }}
-                            className="rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1.5 text-[11px] font-semibold text-slate-800 disabled:opacity-50"
-                            data-testid={`dlq-ack-${row.id}`}
-                          >
-                            Acknowledge
-                          </button>
-                        </div>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </section>
-
               <section data-testid="baton-pass-runbook">
                 <h3 className="mb-2 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-slate-400">
                   <BookOpen className="h-3.5 w-3.5" />
@@ -655,40 +517,24 @@ export default function SystemHealthDrawer({
       </aside>
 
       <PreflightSummaryModal
-        open={Boolean((replayTarget || dlqRetryTarget) && preflightSummary)}
+        open={Boolean(replayTarget && preflightSummary)}
         summary={preflightSummary}
         selectedDestination={destination}
         onDestinationChange={setDestination}
         typedConfirmation={typedConfirmation}
         onTypedConfirmationChange={setTypedConfirmation}
         requireTargetLock={false}
-        confirmLabel={dlqRetryTarget ? "Confirm DLQ Retry" : "Confirm Replay"}
+        confirmLabel="Confirm Replay"
         busy={pending}
         qboRetryModeLabel={preflightQboModeLabel}
         canPostToQboFlag={preflightCanPostToQbo}
         onCancel={() => {
           setReplayTarget(null);
-          setDlqRetryTarget(null);
           setPreflightSummary(null);
           setPreflightCanPostToQbo(null);
           setPreflightQboModeLabel(null);
         }}
         onConfirm={() => {
-          if (dlqRetryTarget) {
-            startTransition(async () => {
-              const result = await retryDlqEventAction(dlqRetryTarget.id, {
-                confirmPreflight: true,
-                embedToken,
-              });
-              setToast(result.ok ? result.message : result.error);
-              setDlqRetryTarget(null);
-              setPreflightSummary(null);
-              setPreflightCanPostToQbo(null);
-              setPreflightQboModeLabel(null);
-              reload();
-            });
-            return;
-          }
           if (!replayTarget) return;
           startTransition(async () => {
             const result = await replayHeldWooOrderAction(replayTarget.id, {

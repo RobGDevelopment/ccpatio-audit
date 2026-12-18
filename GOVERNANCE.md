@@ -14,5 +14,5 @@ This project runs a Next.js version with breaking changes: APIs, conventions, an
    - the QBO token mutex
    - the global dead-letter queue (a `dlq_events` table plus an Inngest `inngest/function.failed` handler and Oh-Crap alert)
    - the CAD-to-Katana pipeline
-4. **Still forbidden:** the V8 custom outbox, Redis CCR leases, `effect_claims`, Trigger.dev, a DLQ UI or `/api/admin/redrive`, JSONB BOM trees, visual field mappers, and auto-Approve of catalog products from CAD.
+4. **Still forbidden:** the V8 custom outbox, Redis CCR leases, `effect_claims`, Trigger.dev, a DLQ UI or `/api/admin/redrive`, JSONB BOM trees, visual field mappers, and auto-Approve of catalog products from CAD. DLQ status is visible read-only to owner SuperAdmin accounts in the back office. No portal may retry, archive or redrive DLQ events; fixes replay only through the owning lane's idempotent key.
 5. **Hard guardrails:** Katana is a single live tenant with no sandbox. Schema changes are additive only. Never run `drizzle-kit push`, drop tables, or wipe hub data against the live database. Never delete a paid order. A ledger failure is retried, not rolled back.

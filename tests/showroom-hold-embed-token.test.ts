@@ -275,22 +275,17 @@ describe("DLQ drawer embedToken forwarding (source contract)", () => {
       "utf8",
     );
 
-    expect(actions).toMatch(
-      /export async function listOpenDlqEventsAction\(\s*embedToken\?: string \| null/,
+    // PR-02: DLQ actions are removed from the embed portal (read-only SuperAdmin surface lives in /backoffice/notifications).
+    expect(actions).not.toMatch(
+      /listOpenDlqEventsAction|resolveDlqEventAction|archiveOpenDlqEventsAction|retryDlqEventAction/,
     );
-    expect(actions).toMatch(
-      /export async function resolveDlqEventAction\(\s*id: string,\s*embedToken\?: string \| null/,
+    expect(portal).not.toMatch(
+      /listOpenDlqEventsAction|resolveDlqEventAction|archiveOpenDlqEventsAction|retryDlqEventAction/,
     );
-    expect(actions).toMatch(
-      /export async function archiveOpenDlqEventsAction\(\s*embedToken\?: string \| null/,
+    expect(drawer).not.toMatch(
+      /listOpenDlqEventsAction|resolveDlqEventAction|archiveOpenDlqEventsAction|retryDlqEventAction/,
     );
-    expect(actions).toMatch(/retryDlqEventAction\([\s\S]*embedToken\?: string \| null/);
-    expect(portal).toContain("listOpenDlqEventsAction(embedToken)");
-    expect(portal).toContain("archiveOpenDlqEventsAction(embedToken)");
-    expect(portal).toContain("resolveDlqEventAction(id, embedToken)");
-    expect(portal).toContain("retryDlqEventAction(id, { embedToken })");
-    expect(drawer).toContain("listOpenDlqEventsAction(embedToken)");
-    expect(drawer).toContain("resolveDlqEventAction(");
+    expect(drawer).toContain("getSystemHealthAction(embedToken)");
     expect(drawer).toContain("embedToken");
   });
 });

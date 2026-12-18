@@ -91,14 +91,9 @@ import {
   updateFinishDisplayForPortal,
   type FinishAssetCategory,
   type FinishAssetView,
-  archiveOpenDlqEventsAction,
-  listOpenDlqEventsAction,
-  retryDlqEventAction,
-  resolveDlqEventAction,
   verifyLiveQboTokenAction,
   verifyQboCredentialsPairAction,
   listFinishIntakeAction,
-  type DlqOpenRow,
   listOpenMiaResolutions,
   type MiaResolutionRow,
   listStorefrontAddonsAction,
@@ -1108,7 +1103,6 @@ export default function EcommerceCertificationPortal({
   const [catalogShapeFilter, setCatalogShapeFilter] = useState<CatalogShapeFilter>("all");
   const [operatorInfoOpen, setOperatorInfoOpen] = useState(false);
   const [policyInfoOpen, setPolicyInfoOpen] = useState(false);
-  const [dlqRows, setDlqRows] = useState<DlqOpenRow[]>([]);
   const [addons, setAddons] = useState<StorefrontAddonView[]>(() => initialAddons ?? []);
   /** Live Woo probe for Tab 4 — never trust env-only `wooConfigured` for a green badge. */
   const [wooProbe, setWooProbe] = useState<
@@ -1404,44 +1398,12 @@ export default function EcommerceCertificationPortal({
       } else if (actionId === "woo_held_orders") {
         onToast("Held orders are managed in WooCommerce admin → Orders → On Hold.");
         setGuidance("View held orders in WooCommerce admin → Orders → On Hold.");
-      } else if (actionId === "dlq_archive_stale") {
-        const res = await archiveOpenDlqEventsAction(embedToken);
-        onToast(res.ok ? `Archived ${res.resolved} stale DLQ events` : res.error);
-        if (res.ok) {
-          const refresh = await listOpenDlqEventsAction(embedToken);
-          if (refresh.ok) setDlqRows(refresh.rows);
-        }
-      } else if (actionId.startsWith("dlq_retry:")) {
-        const id = actionId.replace("dlq_retry:", "");
-        const res = await retryDlqEventAction(id, { embedToken });
-        onToast(res.ok ? res.message : res.error);
-      } else if (actionId.startsWith("dlq_resolve:")) {
-        const id = actionId.replace("dlq_resolve:", "");
-        const res = await resolveDlqEventAction(id, embedToken);
-        onToast(res.ok ? "DLQ event resolved" : res.error);
-        if (res.ok) {
-          const refresh = await listOpenDlqEventsAction(embedToken);
-          if (refresh.ok) setDlqRows(refresh.rows);
-          else setDlqRows((prev) => prev.filter((r) => r.id !== id));
-        }
       } else if (actionId === "layer_reprobe" || actionId === "layer_recheck") {
         onToast("Re-checking live connections…");
       }
     },
     [onToast, listings, embedToken],
   );
-
-  const loadDlqRows = useCallback(async () => {
-    const res = await listOpenDlqEventsAction(embedToken);
-    if (res.ok) setDlqRows(res.rows);
-  }, [embedToken]);
-
-  useEffect(() => {
-    if (tab !== "sync" && dlqRows.length === 0) return;
-    if (tab === "sync" && dlqRows.length === 0) {
-      void loadDlqRows();
-    }
-  }, [tab, dlqRows.length, loadDlqRows]);
 
   const loadMiaResolutionCount = useCallback(async () => {
     const res = await listOpenMiaResolutions(embedToken);
@@ -1462,45 +1424,6 @@ export default function EcommerceCertificationPortal({
       void loadMiaResolutionCount();
     }
   }, [initialMiaResolutions, loadMiaResolutionCount]);
-
-  const dlqDrawerExtras = useMemo(() => {
-    if (dlqRows.length === 0) return <p className="text-xs text-slate-700">No open DLQ events.</p>;
-    return (
-      <div className="space-y-2">
-        <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-700">
-          Open DLQ Events ({dlqRows.length})
-        </p>
-        {dlqRows.map((row) => (
-          <div
-            key={row.id}
-            className="flex items-center justify-between gap-2 rounded-lg bg-slate-50 px-3 py-2 text-xs"
-          >
-            <div className="min-w-0 flex-1">
-              <span className="font-mono text-slate-700">{row.functionId}</span>
-              <span className="ml-2 text-slate-700">{row.eventName}</span>
-              <span className="ml-2 text-rose-900 truncate">{row.errorMessage?.slice(0, 60)}</span>
-            </div>
-            <div className="flex gap-1">
-              <button
-                type="button"
-                onClick={() => void handleDrawerAction("inngest_dlq", `dlq_retry:${row.id}`)}
-                className="rounded bg-amber-50 border border-amber-300 px-2 py-1 text-[10px] font-semibold text-amber-950 hover:bg-amber-100"
-              >
-                Retry
-              </button>
-              <button
-                type="button"
-                onClick={() => void handleDrawerAction("inngest_dlq", `dlq_resolve:${row.id}`)}
-                className="rounded bg-slate-100 border border-slate-300 px-2 py-1 text-[10px] font-semibold text-slate-800 hover:bg-slate-50"
-              >
-                Resolve
-              </button>
-            </div>
-          </div>
-        ))}
-      </div>
-    );
-  }, [dlqRows, handleDrawerAction]);
 
   useEffect(() => {
     if (tab !== "sync" || downloadUrls !== null) return;
@@ -1922,7 +1845,6 @@ export default function EcommerceCertificationPortal({
                   onToast={onToast}
                   initialLayers={initialStackLayers ?? null}
                   onDrawerAction={handleDrawerAction}
-                  drawerExtras={dlqDrawerExtras}
                 />
               </div>
             </details>
@@ -3872,7 +3794,7 @@ export default function EcommerceCertificationPortal({
                 System Tools · WooCommerce Sync
               </p>
               <p className="mt-1 text-xs text-amber-950/90">
-                Staging push, Woo probe, DLQ, and shipping testers live here — keep them out of daily
+                Staging push, Woo probe, and shipping testers live here — keep them out of daily
                 Catalog work so live storefront data stays protected. Stack lamps live under Stack
                 &amp; Ledger Health.
               </p>

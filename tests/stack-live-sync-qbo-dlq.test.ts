@@ -242,7 +242,11 @@ describe("DLQ parity + drawer close UX wiring", () => {
       join(process.cwd(), "src/app/embed/admin/master-catalog/actions.ts"),
       "utf8",
     );
-    expect(actions).toContain("openDlqStatusPredicate");
+    const probes = readFileSync(
+      join(process.cwd(), "src/server/mission-control/health-probes.ts"),
+      "utf8",
+    );
+    expect(probes).toContain("openDlqStatusPredicate");
     expect(actions).toContain("openDlqCount");
     expect(actions).toContain("Healthy · 0 open DLQ");
 

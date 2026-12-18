@@ -18,10 +18,15 @@ import {
   katanaFetch,
   mapGhlOpportunityToKatanaSalesOrder,
 } from "@/lib/katana";
-import { sendOhCrapAlert } from "@/server/alerts/oh-crap";
+import {
+  resolveOhCrapAdminEmail,
+  resolveOhCrapFromEmail,
+  sendOhCrapAlert,
+} from "@/server/alerts/oh-crap";
 import { GHL_OPPORTUNITY_WON_EVENT, ghlOpportunityIdempotencyKey } from "@/server/ghl/ingress";
 import { syncCloverPayment, syncCloverPaymentVoid, syncCloverRefund } from "./clover-sync";
 import { globalDlqHandler } from "./dlq";
+import { retryUndeliveredAlerts } from "./alert-retry";
 import {
   refreshKatanaPoBillVendor,
   syncKatanaPoReceived,
@@ -291,6 +296,50 @@ export const syncGhlOpportunity = inngest.createFunction(
   },
 );
 
+export async function sendStaffFeedbackDigestEmail(
+  reportHTML: string,
+  options?: {
+    env?: NodeJS.Dict<string>;
+    sendEmail?: (payload: {
+      apiKey: string;
+      from: string;
+      to: string;
+      subject: string;
+      html: string;
+    }) => Promise<void>;
+  },
+): Promise<{ sent: true; to: string; from: string }> {
+  const env = options?.env ?? process.env;
+  const apiKey = env.RESEND_API_KEY?.trim();
+  if (!apiKey) {
+    throw new Error(
+      "RESEND_API_KEY is required to send the staff feedback digest email.",
+    );
+  }
+  const to = resolveOhCrapAdminEmail(env);
+  if (!to) {
+    throw new Error(
+      "OH_CRAP_ADMIN_EMAIL (or ADMIN_ALERT_EMAIL) is required to send the staff feedback digest email.",
+    );
+  }
+  const from = resolveOhCrapFromEmail(env);
+  const subject = "CC Patio PIM: Staff Feedback Digest";
+
+  if (options?.sendEmail) {
+    await options.sendEmail({ apiKey, from, to, subject, html: reportHTML });
+  } else {
+    const { Resend } = await import("resend");
+    const resend = new Resend(apiKey);
+    await resend.emails.send({
+      from,
+      to,
+      subject,
+      html: reportHTML,
+    });
+  }
+  return { sent: true, to, from };
+}
+
 export const sendStaffFeedbackDigest = inngest.createFunction(
   {
     id: "send-staff-feedback-digest",
@@ -328,15 +377,7 @@ export const sendStaffFeedbackDigest = inngest.createFunction(
 
     if (reportHTML) {
       await step.run("send-digest-email", async () => {
-        const { Resend } = await import("resend");
-        const resend = new Resend(process.env.RESEND_API_KEY || "re_placeholder");
-        
-        await resend.emails.send({
-          from: "CC Patio Admin <admin@ccpatio.com>",
-          to: "rjg.cal@gmail.com",
-          subject: "📋 CC Patio PIM: Staff Feedback Digest",
-          html: reportHTML,
-        });
+        await sendStaffFeedbackDigestEmail(reportHTML);
       });
     }
 
@@ -863,11 +904,12 @@ export const inngestFunctions = [
   qboTokenKeepalive,
   katanaAutonomousHeartbeat,
   globalDlqHandler,
+  retryUndeliveredAlerts,
   sentinelPostSyncFamilyScan,
   sentinelDailyPhase1Sweep,
 ];
 
-export { katanaCatalogReconcile, opsKeepaliveMonitor };
+export { katanaCatalogReconcile, opsKeepaliveMonitor, retryUndeliveredAlerts };
 
 /**
  * Legacy GHL Won order pipeline — defined but NOT registered. Do not add this to

@@ -58,6 +58,9 @@ describe("Task 1 — Global DLQ Handler persists cleanly with zero unhandled thr
         "error_stack" text,
         "original_event" jsonb NOT NULL,
         "alert_sent" boolean DEFAULT false NOT NULL,
+        "alert_attempts" integer DEFAULT 0 NOT NULL,
+        "alert_last_error" text,
+        "alert_next_at" timestamptz,
         "status" text DEFAULT 'open' NOT NULL,
         "created_at" timestamptz DEFAULT now() NOT NULL,
         "updated_at" timestamptz DEFAULT now() NOT NULL

@@ -31,11 +31,22 @@ export type OhCrapAlertResult =
   | { ok: true; emailed: boolean; resolutionUrl: string }
   | { ok: false; error: string };
 
-function resolveAdminEmail(): string | null {
+export function resolveOhCrapAdminEmail(
+  env: NodeJS.Dict<string> = process.env,
+): string | null {
   return (
-    process.env.OH_CRAP_ADMIN_EMAIL?.trim() ||
-    process.env.ADMIN_ALERT_EMAIL?.trim() ||
+    env.OH_CRAP_ADMIN_EMAIL?.trim() ||
+    env.ADMIN_ALERT_EMAIL?.trim() ||
     null
+  );
+}
+
+export function resolveOhCrapFromEmail(
+  env: NodeJS.Dict<string> = process.env,
+): string {
+  return (
+    env.OH_CRAP_FROM_EMAIL?.trim() ||
+    "CC Patio Middleware <onboarding@resend.dev>"
   );
 }
 
@@ -93,7 +104,7 @@ function formatEmailBody(input: OhCrapAlertInput, resolutionUrl: string): string
 export async function sendOhCrapAlert(
   input: OhCrapAlertInput,
 ): Promise<OhCrapAlertResult> {
-  const adminEmail = resolveAdminEmail();
+  const adminEmail = resolveOhCrapAdminEmail();
   const resolutionUrl = buildResolutionUrl(input);
   const subject = `[CC Patio Oh-Crap] ${input.reason} · ${input.externalId}`;
   const body = formatEmailBody(input, resolutionUrl);
@@ -133,9 +144,7 @@ export async function sendOhCrapAlert(
         "Content-Type": "application/json",
       },
       body: JSON.stringify({
-        from:
-          process.env.OH_CRAP_FROM_EMAIL?.trim() ||
-          "CC Patio Middleware <onboarding@resend.dev>",
+        from: resolveOhCrapFromEmail(),
         to: [adminEmail],
         subject,
         text: body,

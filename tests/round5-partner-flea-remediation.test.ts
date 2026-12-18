@@ -58,12 +58,9 @@ import {
 } from "@/server/pipeline/ledger-mode";
 import { hideStandaloneFromWebsiteAction } from "@/app/embed/admin/master-catalog/ecommerce/actions";
 import {
-  archiveOpenDlqEventsAction,
   getPortalProductDetail,
   replayHeldWooOrderAction,
   requestKatanaSelfHealAction,
-  resolveDlqEventAction,
-  retryDlqEventAction,
   runPortalStagingPush,
   savePortalProductDetail,
   undoPortalHarvestBatchAction,
@@ -292,7 +289,7 @@ describe("Round 5 — offline contracts", () => {
     );
   });
 
-  it("D2: partner self-heal, held-order replay, and DLQ mutations are internal-only", async () => {
+  it("D2: partner self-heal and held-order replay are internal-only, and embed DLQ mutations are removed (PR-02)", async () => {
     sessionState.current = PARTNER;
     const expectInternalOnly = (res: { ok: boolean; error?: string }) => {
       expect(res.ok).toBe(false);
@@ -300,12 +297,9 @@ describe("Round 5 — offline contracts", () => {
     };
     expectInternalOnly(await requestKatanaSelfHealAction());
     expectInternalOnly(await replayHeldWooOrderAction(1, { confirmPreflight: true }));
-    expectInternalOnly(await resolveDlqEventAction("00000000-0000-0000-0000-000000000000"));
-    expectInternalOnly(await archiveOpenDlqEventsAction());
-    expectInternalOnly(
-      await retryDlqEventAction("00000000-0000-0000-0000-000000000000", {
-        confirmPreflight: true,
-      }),
+    const actionsSrc = read("src/app/embed/admin/master-catalog/actions.ts");
+    expect(actionsSrc).not.toMatch(
+      /resolveDlqEventAction|archiveOpenDlqEventsAction|retryDlqEventAction|listOpenDlqEventsAction/,
     );
   });
 

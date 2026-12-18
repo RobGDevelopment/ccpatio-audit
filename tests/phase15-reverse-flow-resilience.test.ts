@@ -285,6 +285,9 @@ const BASE_PGLITE_DDL = `
     "error_stack" text,
     "original_event" jsonb NOT NULL,
     "alert_sent" boolean DEFAULT false NOT NULL,
+    "alert_attempts" integer DEFAULT 0 NOT NULL,
+    "alert_last_error" text,
+    "alert_next_at" timestamp with time zone,
     "status" text DEFAULT 'open' NOT NULL,
     "created_at" timestamp with time zone DEFAULT now() NOT NULL,
     "updated_at" timestamp with time zone DEFAULT now() NOT NULL

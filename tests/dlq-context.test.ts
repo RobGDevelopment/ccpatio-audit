@@ -204,4 +204,76 @@ describe("resolveDlqContext never throws", () => {
     expect(out).toMatchObject({ status: "recorded", alerted: true });
     expect(alerts).toHaveLength(1);
   });
+
+  it("upserts hub_notifications after dlq_events insert and records failure backoff when emailed=false", async () => {
+    const order: string[] = [];
+    const notifications: Array<{ dlqEventId: string; functionId: string }> = [];
+    const failures: Array<{ runId: string; errorText: string }> = [];
+    const deps: DlqDeps = {
+      record: async () => {
+        order.push("record");
+        return true;
+      },
+      resolveRowId: async () => {
+        order.push("resolveRowId");
+        return "uuid-dlq-1";
+      },
+      upsertNotification: async (input) => {
+        order.push("upsertNotification");
+        notifications.push({ dlqEventId: input.dlqEventId, functionId: input.functionId });
+        return true;
+      },
+      isAlertSent: async () => {
+        order.push("isAlertSent");
+        return false;
+      },
+      markAlertSent: async () => {
+        order.push("markAlertSent");
+      },
+      recordAlertFailure: async (runId, errorText) => {
+        order.push("recordAlertFailure");
+        failures.push({ runId, errorText });
+        return {
+          alertAttempts: 1,
+          alertNextAt: new Date("2026-12-17T12:02:00.000Z"),
+          alertLastError: errorText,
+        };
+      },
+      alert: async () => {
+        order.push("alert");
+        return { ok: true, emailed: false, resolutionUrl: "u" };
+      },
+    };
+
+    const out = await handleFunctionFailed(
+      {
+        function_id: `${APP}process-woocommerce-order`,
+        run_id: "run-pr02-order",
+        error: { message: "boom" },
+        event: { id: "e1", name: "woo.order.validated", data: { id: 42 } },
+      },
+      deps,
+    );
+
+    expect(out).toEqual({
+      status: "recorded",
+      inserted: true,
+      alerted: false,
+      alertFailure: "RESEND_API_KEY_NOT_CONFIGURED",
+    });
+    expect(order).toEqual([
+      "record",
+      "resolveRowId",
+      "upsertNotification",
+      "isAlertSent",
+      "alert",
+      "recordAlertFailure",
+    ]);
+    expect(notifications).toEqual([
+      { dlqEventId: "uuid-dlq-1", functionId: `${APP}process-woocommerce-order` },
+    ]);
+    expect(failures).toEqual([
+      { runId: "run-pr02-order", errorText: "RESEND_API_KEY_NOT_CONFIGURED" },
+    ]);
+  });
 });

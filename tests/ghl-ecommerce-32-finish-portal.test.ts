@@ -592,7 +592,7 @@ describe("woocommerce-payload-pricing-integrity", () => {
       "Inventory pull skipped (read-only until downstream flags flip).",
     );
     expect(actions).toContain("verifyLiveQboTokenAction");
-    expect(actions).toContain("archiveOpenDlqEventsAction");
+    expect(actions).not.toContain("archiveOpenDlqEventsAction");
   });
 
   it("wires product archive modal + staged commit + staging push batch modes in portal sources", () => {

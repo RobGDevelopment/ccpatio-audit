@@ -2453,6 +2453,9 @@ export const dlq_events = pgTable(
     error_stack: text("error_stack"),
     original_event: jsonb("original_event").notNull(),
     alert_sent: boolean("alert_sent").notNull().default(false),
+    alert_attempts: integer("alert_attempts").notNull().default(0),
+    alert_last_error: text("alert_last_error"),
+    alert_next_at: timestamp("alert_next_at", { withTimezone: true }),
     status: text("status", { enum: ["open", "resolved"] })
       .notNull()
       .default("open"),
@@ -2460,6 +2463,28 @@ export const dlq_events = pgTable(
     updated_at: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
   },
   (table) => [index("dlq_events_function_created_idx").on(table.function_id, table.created_at)],
+).enableRLS();
+
+/** Durable in-app ops notifications (deduped by source_key). */
+export const hub_notifications = pgTable(
+  "hub_notifications",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    source: text("source").notNull(),
+    source_key: text("source_key").notNull(),
+    severity: text("severity", { enum: ["info", "warn", "critical"] }).notNull(),
+    title: text("title").notNull(),
+    body: text("body"),
+    created_at: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    read_at: timestamp("read_at", { withTimezone: true }),
+  },
+  (table) => [
+    uniqueIndex("hub_notifications_source_key_uidx").on(table.source_key),
+    check(
+      "hub_notifications_severity_check",
+      sql`${table.severity} IN ('info', 'warn', 'critical')`,
+    ),
+  ],
 ).enableRLS();
 
 export const sagaStatusEnum = pgEnum("saga_status", [

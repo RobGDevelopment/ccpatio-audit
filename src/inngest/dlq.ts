@@ -1,21 +1,26 @@
 /**
- * Phase 9 Task 3 — global dead-letter queue.
+ * Phase 9 Task 3 + PR-02 — global dead-letter queue.
  *
  * Every Inngest function that exhausts its retries emits `inngest/function.failed`.
- * This handler persists one `dlq_events` row per failed run (idempotent on run_id) and
- * then sends the Oh-Crap alert. Order is deliberate:
- *   1. DB row FIRST   (the durable record must exist before anything can fail)
- *   2. alert          (skipped if a previous attempt already set alert_sent)
- *   3. alert_sent=true
- * If the alert fails we THROW so Inngest retries; the unique run_id makes the retry safe.
+ * This handler persists one `dlq_events` row per failed run (idempotent on run_id),
+ * upserts one `hub_notifications` row (`source_key = dlq:<id>`, ON CONFLICT DO NOTHING),
+ * and then attempts the Oh-Crap email alert.
+ *
+ * Order of durability:
+ *   1. DB row FIRST (`dlq_events`, idempotent on `run_id`)
+ *   2. In-app notification upsert (`hub_notifications`, idempotent on `source_key`)
+ *   3. Oh-Crap email alert
+ *      - On success: `alert_sent = true`
+ *      - On failure (`!ok`, `emailed: false`, or thrown error): increment `alert_attempts`
+ *        (capped at 6), record redacted `alert_last_error`, schedule `alert_next_at = now + 2^n min`.
  */
 import { createHash } from "node:crypto";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { inngest } from "@/inngest/client";
 import { resolveDlqContext } from "@/inngest/dlq-context";
 import { logError, logStructured } from "@/lib/log/structured";
 import { getDb } from "@/server/db/client";
-import { dlq_events } from "@/server/db/schema";
+import { dlq_events, hub_notifications } from "@/server/db/schema";
 import { sendOhCrapAlert, type OhCrapAlertResult } from "@/server/alerts/oh-crap";
 
 export const GLOBAL_DLQ_HANDLER_ID = "global-dlq-handler";
@@ -27,6 +32,10 @@ export const DLQ_MAX_EVENT_BYTES = 256 * 1024;
 export const DLQ_MAX_STACK_CHARS = 8 * 1024;
 export const DLQ_MAX_MESSAGE_CHARS = 4 * 1024;
 export const DLQ_REDACTED = "[REDACTED]";
+
+/** Bounded retry ceiling for undelivered Oh-Crap alerts (PR-02). */
+export const DLQ_ALERT_MAX_ATTEMPTS = 6;
+export const DLQ_ALERT_LAST_ERROR_MAX_CHARS = 500;
 
 /** Recursively replace the value of any key matching the redaction pattern. */
 export function redactSecrets(value: unknown, seen: WeakSet<object> = new WeakSet()): unknown {
@@ -73,10 +82,31 @@ export function scrubSecretText(text: string): string {
     );
 }
 
+/**
+ * Redact secrets, email local-parts (keeping domain), and card-like digit sequences
+ * from alert text / excerpts, then truncate.
+ */
+export function redactAlertText(
+  text: string,
+  maxChars: number = DLQ_ALERT_LAST_ERROR_MAX_CHARS,
+): string {
+  const cleaned = scrubSecretText(text)
+    .replace(/\b[A-Za-z0-9._%+-]+@([A-Za-z0-9.-]+\.[A-Za-z]{2,})\b/g, `${DLQ_REDACTED}@$1`)
+    .replace(/\b(?:\d[ -]*?){13,19}\b/g, "[REDACTED_CARD]");
+  return cleaned.length > maxChars ? `${cleaned.slice(0, Math.max(0, maxChars - 1))}…` : cleaned;
+}
+
 export function truncateStack(stack: string | null | undefined): string | null {
   if (!stack) return null;
   const scrubbed = scrubSecretText(stack);
   return scrubbed.length > DLQ_MAX_STACK_CHARS ? scrubbed.slice(0, DLQ_MAX_STACK_CHARS) : scrubbed;
+}
+
+/** Exponential backoff: now + 2^n minutes (where n is the 1-based attempt count, clamped to [1, 6]). */
+export function computeAlertNextAt(attempts: number, now: Date = new Date()): Date {
+  const clamped = Math.max(1, Math.min(Math.floor(attempts), DLQ_ALERT_MAX_ATTEMPTS));
+  const delayMinutes = 2 ** clamped;
+  return new Date(now.getTime() + delayMinutes * 60_000);
 }
 
 export type DlqRecordInput = {
@@ -88,6 +118,13 @@ export type DlqRecordInput = {
   errorMessage: string;
   errorStack?: string | null;
   originalEvent: unknown;
+};
+
+export type DlqNotificationInput = {
+  dlqEventId: string;
+  functionId: string;
+  eventName: string;
+  errorMessage: string;
 };
 
 type DlqDb = Pick<ReturnType<typeof getDb>, "insert" | "select" | "update">;
@@ -114,6 +151,84 @@ export async function recordDlqEvent(
   return inserted.length > 0;
 }
 
+/** Upsert a durable hub_notifications row for a DLQ event (`ON CONFLICT (source_key) DO NOTHING`). */
+export async function upsertDlqNotification(
+  input: DlqNotificationInput,
+  db: DlqDb = getDb(),
+): Promise<boolean> {
+  const sourceKey = `dlq:${input.dlqEventId}`;
+  const title = `DLQ failure: ${input.functionId} (${input.eventName})`.slice(0, 200);
+  const body = redactAlertText(input.errorMessage, 500);
+  const inserted = await db
+    .insert(hub_notifications)
+    .values({
+      source: "dlq",
+      source_key: sourceKey,
+      severity: "critical",
+      title,
+      body,
+    })
+    .onConflictDoNothing({ target: hub_notifications.source_key })
+    .returning({ id: hub_notifications.id });
+  return inserted.length > 0;
+}
+
+/** Record an alert delivery failure on `dlq_events` with bounded exponential backoff. */
+export async function recordDlqAlertFailure(
+  runId: string,
+  errorText: string,
+  db: DlqDb = getDb(),
+  now: Date = new Date(),
+): Promise<{
+  alertAttempts: number;
+  alertNextAt: Date;
+  alertLastError: string;
+}> {
+  const [current] = await db
+    .select({
+      alert_attempts: dlq_events.alert_attempts,
+    })
+    .from(dlq_events)
+    .where(eq(dlq_events.run_id, runId))
+    .limit(1);
+  const nextAttempts = Math.min((current?.alert_attempts ?? 0) + 1, DLQ_ALERT_MAX_ATTEMPTS);
+  const alertNextAt = computeAlertNextAt(nextAttempts, now);
+  const alertLastError = redactAlertText(errorText, DLQ_ALERT_LAST_ERROR_MAX_CHARS);
+
+  await db
+    .update(dlq_events)
+    .set({
+      alert_attempts: nextAttempts,
+      alert_last_error: alertLastError,
+      alert_next_at: alertNextAt,
+      updated_at: now,
+    })
+    .where(and(eq(dlq_events.run_id, runId), eq(dlq_events.alert_sent, false)));
+
+  return {
+    alertAttempts: nextAttempts,
+    alertNextAt,
+    alertLastError,
+  };
+}
+
+/** Mark `alert_sent = true` and clear retry error/schedule metadata. */
+export async function markDlqAlertSent(
+  runId: string,
+  db: DlqDb = getDb(),
+  now: Date = new Date(),
+): Promise<void> {
+  await db
+    .update(dlq_events)
+    .set({
+      alert_sent: true,
+      alert_last_error: null,
+      alert_next_at: null,
+      updated_at: now,
+    })
+    .where(and(eq(dlq_events.run_id, runId), eq(dlq_events.alert_sent, false)));
+}
+
 /**
  * LOOP GUARD. Inngest reports `function_id` with the app prefix
  * (`ccpatio-middleware-global-dlq-handler`), so match both the bare and prefixed id.
@@ -136,10 +251,30 @@ export type DlqDeps = {
   isAlertSent: (runId: string) => Promise<boolean>;
   markAlertSent: (runId: string) => Promise<void>;
   alert: (input: Parameters<typeof sendOhCrapAlert>[0]) => Promise<OhCrapAlertResult>;
+  resolveRowId?: (runId: string) => Promise<string | null>;
+  upsertNotification?: (input: DlqNotificationInput) => Promise<boolean>;
+  recordAlertFailure?: (
+    runId: string,
+    errorText: string,
+    now?: Date,
+  ) => Promise<{
+    alertAttempts: number;
+    alertNextAt: Date;
+    alertLastError: string;
+  }>;
 };
 
 const defaultDeps: DlqDeps = {
   record: (input) => recordDlqEvent(input),
+  resolveRowId: async (runId) => {
+    const [row] = await getDb()
+      .select({ id: dlq_events.id })
+      .from(dlq_events)
+      .where(eq(dlq_events.run_id, runId))
+      .limit(1);
+    return row?.id ?? null;
+  },
+  upsertNotification: (input) => upsertDlqNotification(input),
   isAlertSent: async (runId) => {
     const [row] = await getDb()
       .select({ alert_sent: dlq_events.alert_sent })
@@ -148,12 +283,9 @@ const defaultDeps: DlqDeps = {
       .limit(1);
     return row?.alert_sent === true;
   },
-  markAlertSent: async (runId) => {
-    await getDb()
-      .update(dlq_events)
-      .set({ alert_sent: true, updated_at: new Date() })
-      .where(eq(dlq_events.run_id, runId));
-  },
+  markAlertSent: (runId) => markDlqAlertSent(runId),
+  recordAlertFailure: (runId, errorText, now) =>
+    recordDlqAlertFailure(runId, errorText, getDb(), now),
   alert: (input) => sendOhCrapAlert(input),
 };
 
@@ -220,10 +352,10 @@ export const DLQ_HANDLER_RETRIES = 4;
  *
  * Order of durability:
  *   1. Persist `dlq_events` FIRST (throws on DB error so Inngest retries persistence).
- *   2. Attempt the Oh-Crap alert best-effort. Once the durable DLQ row exists, an undeliverable
- *      alert (e.g. unset OH_CRAP_ADMIN_EMAIL or Resend rejection) is logged loudly via
- *      `dlq-alert-undelivered` and returns cleanly with `alerted: false` — never throwing an
- *      unhandled error that turns `global-dlq-handler` into a 100% failure loop.
+ *   2. Upsert durable `hub_notifications` row (`source = 'dlq'`, `source_key = 'dlq:' + id`).
+ *   3. Attempt the Oh-Crap alert best-effort. Once the durable DLQ row exists, an undeliverable
+ *      alert records `alert_attempts`, `alert_last_error`, and `alert_next_at` for retry,
+ *      logs loudly via `dlq-alert-undelivered`, and returns cleanly with `alerted: false`.
  */
 export async function handleFunctionFailed(
   data: FunctionFailedData,
@@ -270,6 +402,24 @@ export async function handleFunctionFailed(
     ...(synthetic ? { synthetic: true as const } : {}),
   });
 
+  // 1b. Durable in-app notification row (idempotent on source_key = 'dlq:' + id).
+  if (deps.upsertNotification) {
+    try {
+      const resolvedId = deps.resolveRowId ? await deps.resolveRowId(runId) : null;
+      await deps.upsertNotification({
+        dlqEventId: resolvedId ?? runId,
+        functionId: functionId || "unknown",
+        eventName: safeData.event?.name ?? "unknown",
+        errorMessage,
+      });
+    } catch (notifyError) {
+      logError("dlq-hub-notification-upsert-failed", notifyError, {
+        runId,
+        functionId: functionId || "unknown",
+      });
+    }
+  }
+
   // Double delivery / retry after a successful alert must not alert twice.
   let alreadyAlerted = false;
   try {
@@ -283,6 +433,18 @@ export async function handleFunctionFailed(
   if (alreadyAlerted) {
     return outcome(false);
   }
+
+  const persistFailureBookkeeping = async (rawError: string): Promise<void> => {
+    if (!deps.recordAlertFailure) return;
+    try {
+      await deps.recordAlertFailure(runId, rawError);
+    } catch (bookkeepingError) {
+      logError("dlq-alert-failure-bookkeeping-failed", bookkeepingError, {
+        runId,
+        functionId: functionId || "unknown",
+      });
+    }
+  };
 
   // 2. The ONE alert for this run. Per-function id + resolution link come from the resolver
   //    (it replaced the old per-function onFailure alerts, which doubled every alert).
@@ -300,6 +462,7 @@ export async function handleFunctionFailed(
   } catch (alertError) {
     const errorText = alertError instanceof Error ? alertError.message : String(alertError);
     const classified = classifyAlertFailure(errorText);
+    await persistFailureBookkeeping(errorText);
     logStructured("error", DLQ_ALERT_UNDELIVERED_TAG, {
       runId,
       functionId: functionId || "unknown",
@@ -312,6 +475,7 @@ export async function handleFunctionFailed(
     // Row is already durably persisted in `dlq_events` with `alert_sent = false`.
     // Log loudly with classified failure code and exit cleanly (no unhandled throw).
     const classified = classifyAlertFailure(result.error);
+    await persistFailureBookkeeping(result.error);
     logStructured("error", DLQ_ALERT_UNDELIVERED_TAG, {
       runId,
       functionId: functionId || "unknown",
@@ -323,6 +487,7 @@ export async function handleFunctionFailed(
   if (result.emailed !== true) {
     // Alert transport logged locally only (e.g. RESEND_API_KEY unset on Vercel).
     // Never falsely set alert_sent = true when zero alert email was actually delivered.
+    await persistFailureBookkeeping("RESEND_API_KEY_NOT_CONFIGURED");
     logStructured("error", DLQ_ALERT_UNDELIVERED_TAG, {
       runId,
       functionId: functionId || "unknown",
