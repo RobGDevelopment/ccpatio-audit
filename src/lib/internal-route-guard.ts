@@ -3,7 +3,11 @@
  * local QA / sandbox API endpoints (/api/qa-test, /api/qa/*, /api/sandbox/*).
  */
 import type { PimSession } from "@/lib/pim-audit";
-import { isStorefrontPartnerEmail } from "@/lib/launchpad-rbac";
+import {
+  canAccessLaunchpadModule,
+  isStorefrontPartnerEmail,
+  resolveLaunchpadAccess,
+} from "@/lib/launchpad-rbac";
 import {
   canAccessEcommercePortal,
   canAccessFullMasterCatalog,
@@ -40,6 +44,28 @@ export function isPartnerRestrictedInternalPath(pathname: string): boolean {
   return PARTNER_RESTRICTED_INTERNAL_PREFIXES.some(
     (prefix) => clean === prefix || clean.startsWith(`${prefix}/`),
   );
+}
+
+/** Hub WOOHUB pages a storefront partner may open when the launchpad grants WOOHUB. */
+const PARTNER_WOOHUB_TOOL_PREFIXES = ["/admin/sync-shipping"] as const;
+
+/**
+ * True only for a WOOHUB tool page AND an email the launchpad allowlist grants
+ * WOOHUB (e.g. Yardi). Lifts the partner ringfence for that page alone; the
+ * Supabase login and launchpad module gate still run after it. Every other
+ * partner-restricted path (/admin/*, /showroom, /backoffice, …) is unaffected.
+ */
+export function isPartnerWoohubToolAccess(
+  pathname: string,
+  email: string | null | undefined,
+): boolean {
+  const clean = `/${pathname.trim().replace(/^\/+|\/+$/g, "")}`.toLowerCase();
+  const isTool = PARTNER_WOOHUB_TOOL_PREFIXES.some(
+    (prefix) => clean === prefix || clean.startsWith(`${prefix}/`),
+  );
+  if (!isTool) return false;
+  const access = resolveLaunchpadAccess({ email, role: null });
+  return access.approved && canAccessLaunchpadModule(access, "woohub");
 }
 
 export function isPartnerPrincipalForInternalRoutes(

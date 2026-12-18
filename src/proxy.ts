@@ -47,6 +47,7 @@ import {
 import {
   isPartnerPrincipalForInternalRoutes,
   isPartnerRestrictedInternalPath,
+  isPartnerWoohubToolAccess,
   isPublicUnauthenticatedApiPath,
 } from "@/lib/internal-route-guard";
 
@@ -412,6 +413,7 @@ export async function proxy(request: NextRequest) {
   if (
     partnerRestrictedPath &&
     embedClaims &&
+    !isPartnerWoohubToolAccess(pathname, embedClaims.email) &&
     isPartnerPrincipalForInternalRoutes({
       email: embedClaims.email,
       ghl_role: embedClaims.role,
@@ -447,6 +449,7 @@ export async function proxy(request: NextRequest) {
   if (e2e && !isMissionControlPath(pathname)) {
     if (
       partnerRestrictedPath &&
+      !isPartnerWoohubToolAccess(pathname, e2e.email) &&
       isPartnerPrincipalForInternalRoutes({ email: e2e.email })
     ) {
       return partnerRestrictedDenyResponse(request, pathname);
@@ -535,6 +538,7 @@ export async function proxy(request: NextRequest) {
 
   if (
     partnerRestrictedPath &&
+    !isPartnerWoohubToolAccess(pathname, user.email) &&
     isPartnerPrincipalForInternalRoutes({
       email: user.email,
       ghl_role: role,
