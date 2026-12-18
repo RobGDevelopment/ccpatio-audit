@@ -31,8 +31,10 @@ import {
   fetchQboVendorById,
   fetchQboVendorCreditById,
   findQboBillsByDocNumber,
+  findQboPurchasesByDocNumber,
   type CreateQboVendorBillInput,
   type QboBillSummary,
+  type QboPurchaseSummary,
   type QboVendorCreditSummary,
   type QboVendorRecord,
 } from "@/server/integrations/qbo/client";
@@ -48,13 +50,16 @@ import {
   KATANA_PO_BILL_VENDOR_REFRESH_EVENT,
   checkLedgerPostConfig,
   derivePoBillRequestId,
+  evaluateBillCutoverDate,
   evaluateResolveEligibility,
   evaluateRetryEligibility,
   formatEpochMsInZone,
   formatPoBillDocNumber,
   fromQtyE4,
+  getQboBillLaneMode,
   roundHalfUpFromE4,
 } from "@/server/katana/po-receipt-ledger";
+import { lookupSupplierVendorMapping } from "@/server/katana/supplier-vendor-map";
 import { sagaStore } from "@/server/sre/saga-store";
 
 export {
@@ -66,6 +71,7 @@ export {
 export type QboPostDeps = {
   fetchVendorById: (vendorId: string) => Promise<QboVendorRecord | null>;
   findBillsByDocNumber: (docNumber: string) => Promise<QboBillSummary[]>;
+  findPurchasesByDocNumber: (docNumber: string) => Promise<QboPurchaseSummary[]>;
   createVendorBill: (
     input: CreateQboVendorBillInput,
   ) => Promise<{ billId: string; vendorId: string; totalDollars: string }>;
@@ -76,6 +82,7 @@ export type QboPostDeps = {
 const defaultQboDeps: QboPostDeps = {
   fetchVendorById: fetchQboVendorById,
   findBillsByDocNumber: findQboBillsByDocNumber,
+  findPurchasesByDocNumber: findQboPurchasesByDocNumber,
   createVendorBill: createQboVendorBillFromKatanaPo,
   fetchBillById: fetchQboBillById,
   fetchVendorCreditById: fetchQboVendorCreditById,
@@ -89,6 +96,25 @@ export type PoBillPostStepLike = {
   ) => Promise<unknown>;
 };
 
+function isParkReasonCheckViolation(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  const rec = error as { code?: unknown; cause?: unknown; message?: unknown };
+  const code =
+    typeof rec.code === "string"
+      ? rec.code
+      : rec.cause && typeof rec.cause === "object"
+        ? (rec.cause as { code?: unknown }).code
+        : null;
+  const message =
+    error instanceof Error
+      ? `${error.message} ${error.cause instanceof Error ? error.cause.message : ""}`
+      : String(rec.message ?? "");
+  return (
+    code === "23514" &&
+    message.includes("katana_po_bills_park_reason_check")
+  );
+}
+
 async function parkBillRow(
   db: MiddlewareDb,
   row: { id: string; katana_po_id: number; receipt_seq: number },
@@ -97,16 +123,37 @@ async function parkBillRow(
   message: string,
 ) {
   const scrubbed = scrubSecretText(message).slice(0, 2000);
-  await db
-    .update(katana_po_bills)
-    .set({
-      status: "requires_manual_intervention",
-      park_reason: parkReason,
-      parked_run_id: runId,
-      last_error: scrubbed,
-      updated_at: new Date(),
-    })
-    .where(eq(katana_po_bills.id, row.id));
+  try {
+    await db
+      .update(katana_po_bills)
+      .set({
+        status: "requires_manual_intervention",
+        park_reason: parkReason,
+        parked_run_id: runId,
+        last_error: scrubbed,
+        updated_at: new Date(),
+      })
+      .where(eq(katana_po_bills.id, row.id));
+  } catch (error) {
+    if (!isParkReasonCheckViolation(error)) {
+      throw error;
+    }
+    // Live-DB safety if PR-03 code deploys before migration 0091 widens the CHECK constraint.
+    logStructured("warn", "katana-po-bill-migration-0091-pending", {
+      billRowId: row.id,
+      intendedParkReason: parkReason,
+    });
+    await db
+      .update(katana_po_bills)
+      .set({
+        status: "requires_manual_intervention",
+        park_reason: "config_missing",
+        parked_run_id: runId,
+        last_error: `[${parkReason}] ${scrubbed}`.slice(0, 2000),
+        updated_at: new Date(),
+      })
+      .where(eq(katana_po_bills.id, row.id));
+  }
 
   await createSagaFailOnDb(
     db,
@@ -270,7 +317,38 @@ export async function runPostKatanaPoBill(
     throw new NonRetriableError(fullMessage);
   };
 
-  // Step 2: Fail-closed ledger config check before any QBO I/O (§VI R-6.2).
+  // Gate (1): Fail-closed pre-cutover check before any supplier lookup or QBO I/O (PR-03).
+  const cutoverCheck = await input.step.run("assert-bill-cutover-date", async () =>
+    evaluateBillCutoverDate(row.receipt_date, env),
+  );
+  if (!cutoverCheck.ok) {
+    const detail = `[pre_cutover] PO ${row.order_no} parked: ${cutoverCheck.reason}`;
+    await input.step.run("park-pre-cutover", () =>
+      parkBillRow(resolveDb(), row, "pre_cutover", runId, detail),
+    );
+    return {
+      ok: true as const,
+      parked: true as const,
+      parkReason: "pre_cutover" as const,
+      billRowId: row.id,
+    };
+  }
+
+  // Gate (2): Owner-approved supplier -> QBO vendor + account map (fail closed if absent or table unapplied).
+  const supplierMapOutcome = await input.step.run(
+    "resolve-supplier-vendor-map",
+    async () => lookupSupplierVendorMapping(resolveDb(), row.katana_supplier_id),
+  );
+  if (supplierMapOutcome.status !== "mapped") {
+    return parkAndFail(
+      "supplier_unmapped",
+      `[supplier_unmapped] ${supplierMapOutcome.reason} Seed via owner-approved scripts/ops/seed-supplier-vendor-map.ts.`,
+    );
+  }
+  const qboVendorId = supplierMapOutcome.entry.qboVendorId;
+  const qboAccountId = supplierMapOutcome.entry.qboAccountId;
+
+  // Step 2b: Fail-closed ledger config check before any QBO I/O (§VI R-6.2).
   const configCheck = await input.step.run("assert-ledger-config", async () =>
     checkLedgerPostConfig(env),
   );
@@ -278,17 +356,7 @@ export async function runPostKatanaPoBill(
     return parkAndFail("config_missing", configCheck.message);
   }
 
-  // Step 3: Validate Katana-supplied vendor id against QBO (§VII S-2.5).
-  if (row.vendor_ref_error || !row.qbo_vendor_id) {
-    const errReason = (row.vendor_ref_error ??
-      "vendor_qbo_id_missing") as KatanaPoBillParkReason;
-    return parkAndFail(
-      errReason,
-      `Katana supplier ${row.katana_supplier_id ?? "unknown"} has no valid "QBO_ID: <id>" line in its Comment field (${errReason}). Add it in Katana.`,
-    );
-  }
-
-  const qboVendorId = row.qbo_vendor_id;
+  // Step 2c: Validate mapped QBO vendor status against QBO (§VII S-2.5; never auto-creates vendors).
   const vendorOutcome = await input.step.run("resolve-vendor", async () => {
     try {
       const vendor = await qbo.fetchVendorById(qboVendorId);
@@ -351,12 +419,21 @@ export async function runPostKatanaPoBill(
 
   const docNumber = formatPoBillDocNumber(row.order_no, row.receipt_seq);
 
-  // Step 4: Reconcile existing Bill by DocNumber before POSTing (§VI R-7.2).
+  // Gate (3): Reconcile existing QBO Bill AND Purchase by DocNumber before POSTing (§VI R-7.2 + PR-03).
   const reconcileOutcome = await input.step.run(
     "reconcile-existing-bill",
     async () => {
       try {
-        const existingBills = await qbo.findBillsByDocNumber(docNumber);
+        const [existingBills, existingPurchases] = await Promise.all([
+          qbo.findBillsByDocNumber(docNumber),
+          qbo.findPurchasesByDocNumber(docNumber),
+        ]);
+        if (existingPurchases.length > 0) {
+          return {
+            state: "purchase_collision" as const,
+            message: `QBO Purchase (Id ${existingPurchases[0]!.id}) with DocNumber "${docNumber}" already exists; refusing to POST duplicate Vendor Bill.`,
+          };
+        }
         if (existingBills.length === 0) {
           return { state: "none" as const };
         }
@@ -387,6 +464,9 @@ export async function runPostKatanaPoBill(
     },
   );
 
+  if (reconcileOutcome.state === "purchase_collision") {
+    return parkAndFail("purchase_collision", reconcileOutcome.message);
+  }
   if (reconcileOutcome.state === "mismatch") {
     return parkAndFail("qbo_bill_mismatch", reconcileOutcome.message);
   }
@@ -394,6 +474,25 @@ export async function runPostKatanaPoBill(
     return parkAndFail(reconcileOutcome.reason, reconcileOutcome.message);
   }
 
+  // Gate (4): Dedicated bill lane mode switch (`QBO_BILL_LANE_MODE`, default `log`).
+  const billLaneMode = getQboBillLaneMode(env);
+  if (billLaneMode !== "live") {
+    const detail = `[lane_log_mode] QBO_BILL_LANE_MODE=${billLaneMode} (fail-closed default); PO ${row.order_no} DocNumber "${docNumber}" parked without posting to QBO.`;
+    await input.step.run("park-lane-log-mode", () =>
+      parkBillRow(resolveDb(), row, "lane_log_mode", runId, detail),
+    );
+    return {
+      ok: true as const,
+      parked: true as const,
+      parkReason: "lane_log_mode" as const,
+      billRowId: row.id,
+      docNumber,
+      qboVendorId,
+      qboAccountId,
+    };
+  }
+
+  // Gate (5): Adopt exact timeout-recovered Bill OR POST A/P Vendor Bill to QBO (§VI R-7.3).
   let qboBillId: string;
   if (reconcileOutcome.state === "adopted") {
     qboBillId = reconcileOutcome.billId;
@@ -408,13 +507,13 @@ export async function runPostKatanaPoBill(
         ? row.receipt_date
         : formatEpochMsInZone(createdAtMs, configCheck.timeZone);
 
-    // Step 5: POST A/P Vendor Bill to QBO (§VI R-7.3).
     const postOutcome = await input.step.run("post-qbo-vendor-bill", async () => {
       try {
         const result = await qbo.createVendorBill({
           katanaPoId: row.katana_po_id,
           orderNo: row.order_no,
           qboVendorId,
+          qboAccountId,
           requestId: row.qbo_request_id,
           docNumber,
           txnDate,
@@ -454,6 +553,8 @@ export async function runPostKatanaPoBill(
       .set({
         status: "posted",
         qbo_bill_id: qboBillId,
+        qbo_vendor_id: qboVendorId,
+        vendor_ref_error: null,
         last_error: null,
         updated_at: new Date(),
       })
@@ -468,6 +569,7 @@ export async function runPostKatanaPoBill(
     reconciled: reconcileOutcome.state === "adopted",
     qboBillId,
     qboVendorId,
+    qboAccountId,
     docNumber,
   };
 }

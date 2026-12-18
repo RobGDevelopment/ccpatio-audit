@@ -70,6 +70,7 @@ import {
   dlq_events,
   incoming_webhooks,
   katana_po_bills,
+  katana_supplier_vendor_map,
   order_intake,
   saga_runs,
 } from "@/server/db/schema";
@@ -300,17 +301,36 @@ async function createPhase15ResilienceDb(): Promise<{
 }> {
   const pg = new PGlite();
   await pg.exec(BASE_PGLITE_DDL);
-  const migrationSql = read(
+  for (const rel of [
     "src/server/db/migrations/0057_katana_reverse_flow.sql",
-  );
-  const statements = migrationSql
-    .split("--> statement-breakpoint")
-    .map((s) => s.trim())
-    .filter((s) => s.replace(/^\s*--.*$/gm, "").trim().length > 0);
-  for (const stmt of statements) {
-    await pg.exec(stmt);
+    "src/server/db/migrations/0091_bill_lane_cutover_and_supplier_map.sql",
+  ]) {
+    const migrationSql = read(rel);
+    const statements = migrationSql
+      .split("--> statement-breakpoint")
+      .map((s) => s.trim())
+      .filter((s) => s.replace(/^\s*--.*$/gm, "").trim().length > 0);
+    for (const stmt of statements) {
+      await pg.exec(stmt);
+    }
   }
   const db = drizzle(pg, { schema }) as unknown as MiddlewareDb;
+  await db.insert(katana_supplier_vendor_map).values([
+    {
+      katana_supplier_id: "1698512",
+      supplier_name: "Keyston Bros",
+      qbo_vendor_id: "145",
+      qbo_account_id: "216",
+      approved_by: "owner-test",
+    },
+    {
+      katana_supplier_id: "4021901",
+      supplier_name: "Sunbrella Fabrics Trade",
+      qbo_vendor_id: "145",
+      qbo_account_id: "216",
+      approved_by: "owner-test",
+    },
+  ]);
   return { pg, db };
 }
 
@@ -454,6 +474,8 @@ function makeHydratedPoFromFixtures(overrides?: {
 
 const VALID_QBO_ENV: Record<string, string> = {
   QBO_LEDGER_MODE: "live",
+  QBO_BILL_LANE_MODE: "live",
+  QBO_BILL_CUTOVER_DATE: "2026-01-01",
   QBO_RAW_MATERIALS_ASSET_ACCOUNT_ID: "4200",
   LEDGER_COMPANY_TIMEZONE: "America/Phoenix",
 };
@@ -496,6 +518,7 @@ function makeHappyQboDeps(overrides: Partial<QboPostDeps> = {}): QboPostDeps {
       currency: "USD",
     })),
     findBillsByDocNumber: vi.fn(async () => []),
+    findPurchasesByDocNumber: vi.fn(async () => []),
     createVendorBill: vi.fn(async (input) => ({
       billId: "qbo_bill_9001",
       vendorId: input.qboVendorId,
@@ -2247,6 +2270,8 @@ describe("Parked PO bill redrive, vendor refresh, manual resolution & CLI (QA-S4
     const parkRunId = "run_park_cfg_1";
     const missingAssetEnv = {
       QBO_LEDGER_MODE: "live",
+      QBO_BILL_LANE_MODE: "live",
+      QBO_BILL_CUTOVER_DATE: "2026-01-01",
       LEDGER_COMPANY_TIMEZONE: "America/Phoenix",
       KATANA_PO_BILL_ACCOUNTING_MODE: "perpetual_raw_materials_319",
     };
@@ -2417,13 +2442,16 @@ describe("Parked PO bill redrive, vendor refresh, manual resolution & CLI (QA-S4
     expect(dlqAfter?.status).toBe("resolved");
   });
 
-  it("QA-S4-03 & QA-S4-04: vendor park redrive stays parked when QBO_ID is still missing, then preserves frozen lines/fingerprint/delta byte-identically when supplier QBO_ID is fixed", async () => {
+  it("QA-S4-03 & QA-S4-04: unmapped supplier parks cleanly and preserves frozen lines/fingerprint/delta byte-identically when mapped & redriven (and vendor refresh honors still_blocked -> reopened)", async () => {
     const supplierNoQbo = {
       ...structuredClone(supplierFixture),
+      id: 9999002,
       comment: "Preferred trade vendor",
     };
     const poMissingVendor = makeHydratedPoFromFixtures({
+      rawPo: { ...structuredClone(poPartialFixture), supplier_id: 9999002 },
       rawSupplier: supplierNoQbo,
+      supplierId: 9999002,
     });
 
     const rec = await runSyncKatanaPoReceived(
@@ -2465,9 +2493,14 @@ describe("Parked PO bill redrive, vendor refresh, manual resolution & CLI (QA-S4
       .select()
       .from(katana_po_bills)
       .where(eq(katana_po_bills.id, billRowId));
-    expect(frozenBefore?.park_reason).toBe("vendor_qbo_id_missing");
+    expect(frozenBefore?.park_reason).toBe("supplier_unmapped");
 
-    // 1. Redrive routes to vendor refresh; supplier still missing QBO_ID -> still_blocked:vendor_qbo_id_missing, 0 QBO calls.
+    // 1. Legacy vendor_qbo_id_missing park still routes to vendor refresh and stays blocked until QBO_ID is present.
+    await db
+      .update(katana_po_bills)
+      .set({ park_reason: "vendor_qbo_id_missing" })
+      .where(eq(katana_po_bills.id, billRowId));
+
     const redriveStepA = makePoStep();
     const redriveA = await runRedriveKatanaPoBill(
       {
@@ -2501,7 +2534,7 @@ describe("Parked PO bill redrive, vendor refresh, manual resolution & CLI (QA-S4
       {
         getDb: () => db,
         fetchSupplierOnly: async (): Promise<HydratedKatanaSupplier> => ({
-          supplierId: 4021901,
+          supplierId: 9999002,
           supplierName: "Sunbrella Fabrics Trade",
           qboVendorId: null,
           vendorRefError: "vendor_qbo_id_missing",
@@ -2515,7 +2548,15 @@ describe("Parked PO bill redrive, vendor refresh, manual resolution & CLI (QA-S4
     });
     expect(refreshStepA.sentEvents).toHaveLength(0);
 
-    // 2. Supplier now has QBO_ID: 145 (even if PO rows mutated on Katana!) -> frozen lines/fingerprint/delta stay byte-identical and bill posts.
+    // 2. Owner approves supplier map row + supplier refresh reopens -> frozen lines/fingerprint/delta stay byte-identical and bill posts.
+    await db.insert(katana_supplier_vendor_map).values({
+      katana_supplier_id: "9999002",
+      supplier_name: "Sunbrella Fabrics Trade",
+      qbo_vendor_id: "145",
+      qbo_account_id: "216",
+      approved_by: "owner-test",
+    });
+
     const refreshStepB = makePoStep();
     const refreshFixed = await runRefreshKatanaPoBillVendor(
       {
@@ -2532,7 +2573,7 @@ describe("Parked PO bill redrive, vendor refresh, manual resolution & CLI (QA-S4
       {
         getDb: () => db,
         fetchSupplierOnly: async (): Promise<HydratedKatanaSupplier> => ({
-          supplierId: 4021901,
+          supplierId: 9999002,
           supplierName: "Sunbrella Fabrics Trade",
           qboVendorId: "145",
           vendorRefError: null,

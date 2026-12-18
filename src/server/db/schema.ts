@@ -2706,6 +2706,10 @@ export const KATANA_PO_BILL_PARK_REASONS = [
   "price_drift",
   "negative_receipt",
   "po_frozen",
+  "pre_cutover",
+  "purchase_collision",
+  "supplier_unmapped",
+  "lane_log_mode",
 ] as const;
 export type KatanaPoBillParkReason = (typeof KATANA_PO_BILL_PARK_REASONS)[number];
 
@@ -2798,7 +2802,7 @@ export const katana_po_bills = pgTable(
     check("katana_po_bills_seq_positive", sql`${table.receipt_seq} >= 1`),
     check(
       "katana_po_bills_park_reason_check",
-      sql`${table.park_reason} is null or ${table.park_reason} in ('config_missing', 'vendor_qbo_id_missing', 'vendor_qbo_id_invalid', 'vendor_qbo_id_ambiguous', 'vendor_qbo_id_not_found', 'vendor_inactive', 'vendor_currency_mismatch', 'supplier_missing', 'supplier_not_found', 'currency_unsupported', 'qbo_rejected', 'qbo_bill_mismatch', 'price_drift', 'negative_receipt', 'po_frozen')`,
+      sql`${table.park_reason} is null or ${table.park_reason} in ('config_missing', 'vendor_qbo_id_missing', 'vendor_qbo_id_invalid', 'vendor_qbo_id_ambiguous', 'vendor_qbo_id_not_found', 'vendor_inactive', 'vendor_currency_mismatch', 'supplier_missing', 'supplier_not_found', 'currency_unsupported', 'qbo_rejected', 'qbo_bill_mismatch', 'price_drift', 'negative_receipt', 'po_frozen', 'pre_cutover', 'purchase_collision', 'supplier_unmapped', 'lane_log_mode')`,
     ),
     check(
       "katana_po_bills_parked_has_reason",
@@ -2819,6 +2823,24 @@ export const katana_po_bills = pgTable(
     ),
   ],
 ).enableRLS();
+
+/**
+ * Owner-approved Katana supplier -> QBO vendor + expense account mapping (PR-03).
+ * Written only via the owner-run CSV seed script (`scripts/ops/seed-supplier-vendor-map.ts`).
+ */
+export const katana_supplier_vendor_map = pgTable(
+  "katana_supplier_vendor_map",
+  {
+    katana_supplier_id: text("katana_supplier_id").primaryKey(),
+    supplier_name: text("supplier_name").notNull(),
+    qbo_vendor_id: text("qbo_vendor_id").notNull(),
+    qbo_account_id: text("qbo_account_id").notNull(),
+    approved_by: text("approved_by").notNull(),
+    approved_at: timestamp("approved_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+).enableRLS();
+
+export type KatanaSupplierVendorMapRow = typeof katana_supplier_vendor_map.$inferSelect;
 
 /**
  * Hub-backed Katana inventory snapshot for GHL Current Inventory (`/embed/showroom`).

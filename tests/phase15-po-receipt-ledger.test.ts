@@ -33,6 +33,7 @@ import * as schema from "@/server/db/schema";
 import {
   dlq_events,
   katana_po_bills,
+  katana_supplier_vendor_map,
   saga_runs,
 } from "@/server/db/schema";
 import { QboApiError, QboApiTimeoutError } from "@/server/integrations/qbo/token-refresh";
@@ -150,15 +151,27 @@ async function createPhase15LedgerDb(): Promise<{
 }> {
   const pg = new PGlite();
   await pg.exec(BASE_PGLITE_DDL);
-  const migrationSql = read("src/server/db/migrations/0057_katana_reverse_flow.sql");
-  const statements = migrationSql
-    .split("--> statement-breakpoint")
-    .map((s) => s.trim())
-    .filter((s) => s.replace(/^\s*--.*$/gm, "").trim().length > 0);
-  for (const stmt of statements) {
-    await pg.exec(stmt);
+  for (const rel of [
+    "src/server/db/migrations/0057_katana_reverse_flow.sql",
+    "src/server/db/migrations/0091_bill_lane_cutover_and_supplier_map.sql",
+  ]) {
+    const migrationSql = read(rel);
+    const statements = migrationSql
+      .split("--> statement-breakpoint")
+      .map((s) => s.trim())
+      .filter((s) => s.replace(/^\s*--.*$/gm, "").trim().length > 0);
+    for (const stmt of statements) {
+      await pg.exec(stmt);
+    }
   }
   const db = drizzle(pg, { schema }) as unknown as MiddlewareDb;
+  await db.insert(katana_supplier_vendor_map).values({
+    katana_supplier_id: "1698512",
+    supplier_name: "Keyston Bros",
+    qbo_vendor_id: "145",
+    qbo_account_id: "216",
+    approved_by: "owner-test",
+  });
   return { pg, db };
 }
 
@@ -225,7 +238,7 @@ describe("0057_katana_reverse_flow.sql & schema.ts parity (QA-15.1-01..05)", () 
     expect(snap.tables).toHaveProperty(["public.katana_po_bills"]);
   });
 
-  it("every CHECK SQL string in schema.ts matches 0057_katana_reverse_flow.sql character-for-character (QA-15.1-03)", () => {
+  it("every CHECK SQL string in schema.ts matches 0057_katana_reverse_flow.sql (+ 0091 park_reason widening) character-for-character (QA-15.1-03)", () => {
     const dialect = new PgDialect();
     const cfg = getTableConfig(katana_po_bills);
     const schemaChecks = new Map<string, string>();
@@ -238,6 +251,26 @@ describe("0057_katana_reverse_flow.sql & schema.ts parity (QA-15.1-01..05)", () 
     for (let m = re.exec(codeOnly); m; m = re.exec(codeOnly)) {
       sqlChecks.set(m[1]!, m[2]!);
     }
+
+    // PR-03 migration 0091 widens katana_po_bills_park_reason_check additively (preserving all 0057 values verbatim).
+    const m0091 = read(
+      "src/server/db/migrations/0091_bill_lane_cutover_and_supplier_map.sql",
+    ).replace(/^\s*--.*$/gm, "");
+    const widenedMatch =
+      /ADD\s+CONSTRAINT\s+"katana_po_bills_park_reason_check"\s+CHECK\s*\((.+)\)\s*;/i.exec(
+        m0091,
+      );
+    expect(widenedMatch?.[1], "0091 must widen katana_po_bills_park_reason_check").toBeTruthy();
+
+    const original0057ParkReason = sqlChecks.get("katana_po_bills_park_reason_check")!;
+    const originalReasons = [...original0057ParkReason.matchAll(/'([^']+)'/g)].map((m) => m[1]!);
+    for (const reason of originalReasons) {
+      expect(widenedMatch![1]!).toContain(`'${reason}'`);
+    }
+    for (const added of ["pre_cutover", "purchase_collision", "supplier_unmapped", "lane_log_mode"]) {
+      expect(widenedMatch![1]!).toContain(`'${added}'`);
+    }
+    sqlChecks.set("katana_po_bills_park_reason_check", widenedMatch![1]!);
 
     expect(schemaChecks.size).toBe(10);
     expect([...schemaChecks.keys()].sort()).toEqual([...sqlChecks.keys()].sort());
@@ -442,6 +475,8 @@ describe("Katana PO receipt ledger + QBO bill posting on real PGlite (QA-15.2, Q
 
   const LIVE_ENV: Record<string, string> = {
     QBO_LEDGER_MODE: "live",
+    QBO_BILL_LANE_MODE: "live",
+    QBO_BILL_CUTOVER_DATE: "2026-01-01",
     QBO_RAW_MATERIALS_ASSET_ACCOUNT_ID: "4200",
     LEDGER_COMPANY_TIMEZONE: "America/Phoenix",
   };
@@ -470,6 +505,7 @@ describe("Katana PO receipt ledger + QBO bill posting on real PGlite (QA-15.2, Q
         currency: "USD",
       })),
       findBillsByDocNumber: vi.fn(async () => []),
+      findPurchasesByDocNumber: vi.fn(async () => []),
       createVendorBill: vi.fn(async (input) => {
         postedCalls.push(input);
         const cents = input.lines.reduce((s: number, l: { amountCents: number }) => s + l.amountCents, 0);
@@ -752,6 +788,8 @@ describe("Katana PO receipt ledger + QBO bill posting on real PGlite (QA-15.2, Q
             getDb: () => db,
             env: {
               QBO_LEDGER_MODE: "live",
+              QBO_BILL_LANE_MODE: "live",
+              QBO_BILL_CUTOVER_DATE: "2026-01-01",
               LEDGER_COMPANY_TIMEZONE: "America/Phoenix",
               // PR #14: perpetual mode still fail-closes without a numeric 319 AccountRef.
               KATANA_PO_BILL_ACCOUNTING_MODE: "perpetual_raw_materials_319",
@@ -937,11 +975,11 @@ describe("Katana PO receipt ledger + QBO bill posting on real PGlite (QA-15.2, Q
     expect(eurRow?.park_reason).toBe("currency_unsupported");
   });
 
-  it("validates QBO vendor status (inactive, 610 missing, valid) and never drops receipts on missing supplier/QBO_ID (QA-S2-03/04, QA-S7-01/02)", async () => {
-    // 1) Missing QBO_ID in supplier comment -> receipt IS recorded, post parks without QBO call
+  it("validates QBO vendor status (inactive, 610 missing, valid) and never drops receipts on unmapped/missing supplier (QA-S2-03/04, QA-S7-01/02)", async () => {
+    // 1) Unmapped supplier + missing QBO_ID in supplier comment -> receipt IS recorded, post parks supplier_unmapped without QBO call
     const poNoQboId = buildHydratedPoFromRaw(
-      { ...clonePoWithReceivedQtys(4, 0, 20), id: 7001 },
-      { id: 1698512, name: "Keyston Bros", comment: "Net 30 only" },
+      { ...clonePoWithReceivedQtys(4, 0, 20), id: 7001, supplier_id: 9999001 },
+      { id: 9999001, name: "Unmapped Vendor", comment: "Net 30 only" },
     );
     const s1 = makePoStep();
     await runSyncKatanaPoReceived(
@@ -959,7 +997,7 @@ describe("Katana PO receipt ledger + QBO bill posting on real PGlite (QA-15.2, Q
     expect(qbo1.createVendorBill).not.toHaveBeenCalled();
     const [r7001] = await db.select().from(katana_po_bills).where(eq(katana_po_bills.katana_po_id, 7001));
     expect(r7001?.vendor_ref_error).toBe("vendor_qbo_id_missing");
-    expect(r7001?.park_reason).toBe("vendor_qbo_id_missing");
+    expect(r7001?.park_reason).toBe("supplier_unmapped");
 
     // 2) Inactive vendor -> vendor_inactive; 610 null -> vendor_qbo_id_not_found
     for (const [idx, mode] of ["inactive", "not_found"].entries()) {
@@ -1018,7 +1056,7 @@ describe("Katana PO receipt ledger + QBO bill posting on real PGlite (QA-15.2, Q
     ).rejects.toThrow(NonRetriableError);
     const [r7010] = await db.select().from(katana_po_bills).where(eq(katana_po_bills.katana_po_id, 7010));
     expect(r7010?.vendor_ref_error).toBe("supplier_missing");
-    expect(r7010?.park_reason).toBe("supplier_missing");
+    expect(r7010?.park_reason).toBe("supplier_unmapped");
 
     // 4) Katana 503 on supplier GET -> throws before recording (QA-S7-02)
     await expect(

@@ -770,6 +770,7 @@ export interface CreateQboVendorBillInput {
   katanaPoId: number;
   orderNo: string;
   qboVendorId: string;
+  qboAccountId?: string | null;
   requestId: string;
   docNumber: string;
   txnDate: string;
@@ -787,6 +788,13 @@ export type QboBillSummary = {
   id: string;
   docNumber: string | null;
   vendorId: string | null;
+  totalCents: number;
+};
+
+export type QboPurchaseSummary = {
+  id: string;
+  docNumber: string | null;
+  entityId: string | null;
   totalCents: number;
 };
 
@@ -884,6 +892,46 @@ export async function findQboBillsByDocNumber(
     }));
 }
 
+/**
+ * Queries QBO for an existing Purchase (Expense / Check / CreditCard) matching `DocNumber`
+ * before POSTing a Vendor Bill (PR-03 collision guard).
+ */
+export async function findQboPurchasesByDocNumber(
+  docNumber: string,
+): Promise<QboPurchaseSummary[]> {
+  const clean = docNumber.trim();
+  if (!clean) return [];
+  const realmId = await getActiveRealmId();
+  const escaped = clean.replace(/\\/g, "\\\\").replace(/'/g, "\\'");
+  const query = `SELECT Id, DocNumber, TotalAmt, EntityRef FROM Purchase WHERE DocNumber = '${escaped}' MAXRESULTS 5`;
+  const res = (await qboFetch(
+    `/v3/company/${realmId}/query?query=${encodeURIComponent(query)}&minorversion=75`,
+    { method: "GET" },
+  )) as {
+    QueryResponse?: {
+      Purchase?: Array<{
+        Id?: string;
+        DocNumber?: string;
+        TotalAmt?: number | string;
+        EntityRef?: { value?: string };
+      }>;
+    };
+  };
+
+  const rows = Array.isArray(res?.QueryResponse?.Purchase)
+    ? res.QueryResponse.Purchase
+    : [];
+  return rows
+    .filter((p) => typeof p.Id === "string" && p.Id.trim().length > 0)
+    .map((p) => ({
+      id: String(p.Id),
+      docNumber: typeof p.DocNumber === "string" ? p.DocNumber : null,
+      entityId:
+        typeof p.EntityRef?.value === "string" ? p.EntityRef.value : null,
+      totalCents: Math.round(Number(p.TotalAmt ?? 0) * 100),
+    }));
+}
+
 export async function fetchQboBillById(
   billId: string,
 ): Promise<QboBillSummary | null> {
@@ -976,6 +1024,14 @@ export async function createQboVendorBillFromKatanaPo(
     );
   }
 
+  const { getQboBillLaneMode, resolveKatanaPoBillExpenseAccountId } =
+    await import("@/server/katana/po-receipt-ledger");
+  if (getQboBillLaneMode(process.env) !== "live") {
+    throw new Error(
+      "QBO_BILL_LANE_MODE=log: refusing to POST Bill to QuickBooks (fail-closed bill lane containment).",
+    );
+  }
+
   const vendorId = input.qboVendorId.trim();
   if (!/^[1-9]\d{0,11}$/.test(vendorId)) {
     throw new QboConfigError(
@@ -985,9 +1041,11 @@ export async function createQboVendorBillFromKatanaPo(
 
   let accountId: string;
   try {
-    const { resolveKatanaPoBillExpenseAccountId } =
-      await import("@/server/katana/po-receipt-ledger");
-    accountId = resolveKatanaPoBillExpenseAccountId(vendorId, process.env);
+    accountId = resolveKatanaPoBillExpenseAccountId(
+      vendorId,
+      process.env,
+      input.qboAccountId,
+    );
   } catch (error) {
     throw new QboConfigError(
       error instanceof Error

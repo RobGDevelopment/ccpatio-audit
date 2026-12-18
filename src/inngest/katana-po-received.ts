@@ -36,6 +36,8 @@ import {
   computeReceiptDelta,
   derivePoBillRequestId,
   deriveReceiptDateInZone,
+  evaluateBillCutoverDate,
+  getQboBillLaneMode,
   isValidIanaTimeZone,
   parseQboVendorIdFromSupplier,
   readPoReceiptRows,
@@ -569,6 +571,74 @@ export type SyncKatanaPoReceivedDeps = {
   env?: Record<string, string | undefined>;
 };
 
+function isParkReasonCheckViolation(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  const rec = error as { code?: unknown; cause?: unknown; message?: unknown };
+  const code =
+    typeof rec.code === "string"
+      ? rec.code
+      : rec.cause && typeof rec.cause === "object"
+        ? (rec.cause as { code?: unknown }).code
+        : null;
+  const message =
+    error instanceof Error
+      ? `${error.message} ${error.cause instanceof Error ? error.cause.message : ""}`
+      : String(rec.message ?? "");
+  return (
+    code === "23514" &&
+    message.includes("katana_po_bills_park_reason_check")
+  );
+}
+
+async function parkPreCutoverRow(
+  db: MiddlewareDb,
+  row: { id: string; katana_po_id: number; receipt_seq: number },
+  runId: string,
+  message: string,
+) {
+  const scrubbed = scrubSecretText(message).slice(0, 2000);
+  const now = new Date();
+  try {
+    await db
+      .update(katana_po_bills)
+      .set({
+        status: "requires_manual_intervention",
+        park_reason: "pre_cutover",
+        parked_run_id: runId,
+        last_error: scrubbed,
+        updated_at: now,
+      })
+      .where(eq(katana_po_bills.id, row.id));
+  } catch (error) {
+    if (!isParkReasonCheckViolation(error)) {
+      throw error;
+    }
+    logStructured("warn", "katana-po-bill-migration-0091-pending", {
+      billRowId: row.id,
+      intendedParkReason: "pre_cutover",
+    });
+    await db
+      .update(katana_po_bills)
+      .set({
+        status: "requires_manual_intervention",
+        park_reason: "config_missing",
+        parked_run_id: runId,
+        last_error: scrubbed,
+        updated_at: now,
+      })
+      .where(eq(katana_po_bills.id, row.id));
+  }
+  await db.transaction(async (tx) => {
+    await upsertPoSagaInTx(
+      tx,
+      `${row.katana_po_id}:${row.receipt_seq}`,
+      "SAGA_FAILED_REQUIRES_MANUAL_INTERVENTION",
+      "parked_pre_cutover",
+      scrubbed,
+    );
+  });
+}
+
 export async function runSyncKatanaPoReceived(
   input: {
     event: { data?: Record<string, unknown> | null };
@@ -715,6 +785,24 @@ export async function runSyncKatanaPoReceived(
     };
   }
 
+  // PR-03 Gate (1): Fail-closed pre-cutover gate before emitting QBO bill post event.
+  const cutoverCheck = evaluateBillCutoverDate(row.receipt_date, env);
+  if (!cutoverCheck.ok) {
+    const message = `[pre_cutover] PO ${row.order_no} parked: ${cutoverCheck.reason}`;
+    await input.step.run("park-pre-cutover", () =>
+      parkPreCutoverRow(resolveDb(), row, runId, message),
+    );
+    return {
+      ok: true as const,
+      parked: true as const,
+      parkReason: "pre_cutover" as const,
+      billRowId: row.id,
+      receiptSeq: row.receipt_seq,
+    };
+  }
+
+  const billLaneMode = getQboBillLaneMode(env);
+
   await input.step.sendEvent("request-qbo-bill", {
     id: `katana-po-bill:${row.id}:r0`,
     name: KATANA_PO_BILL_POST_EVENT,
@@ -723,6 +811,7 @@ export async function runSyncKatanaPoReceived(
       katanaPoId: purchaseOrderId,
       redriveSeq: 0,
       supplierName: activePo.supplierName,
+      billLaneMode,
     },
   });
 

@@ -602,6 +602,88 @@ export function deriveReceiptDateInZone(
 export type KatanaPoBillAccountingMode =
   "fy2026_vendor_cogs" | "perpetual_raw_materials_319";
 
+/** Dedicated Katana PO -> QBO Bill lane switch (`QBO_BILL_LANE_MODE`, default `log`). */
+export type QboBillLaneMode = "log" | "live";
+
+const ISO_CALENDAR_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+/**
+ * Single fail-closed reader for `QBO_BILL_LANE_MODE`.
+ * Only exact `"live"` (trimmed, case-insensitive) permits live Bill POSTing; everything else resolves to `"log"`.
+ */
+export function getQboBillLaneMode(
+  env: Record<string, string | undefined> = process.env,
+): QboBillLaneMode {
+  return env.QBO_BILL_LANE_MODE?.trim().toLowerCase() === "live"
+    ? "live"
+    : "log";
+}
+
+/**
+ * Validates `QBO_BILL_CUTOVER_DATE` (required ISO YYYY-MM-DD calendar date).
+ * Missing, blank, or invalid calendar dates fail closed.
+ */
+export function parseQboBillCutoverDate(
+  env: Record<string, string | undefined> = process.env,
+): { ok: true; cutoverDate: string } | { ok: false; reason: string } {
+  const raw = env.QBO_BILL_CUTOVER_DATE?.trim() ?? "";
+  if (!raw) {
+    return {
+      ok: false,
+      reason: "QBO_BILL_CUTOVER_DATE is unset; failing closed to pre_cutover.",
+    };
+  }
+  if (!ISO_CALENDAR_DATE_RE.test(raw)) {
+    return {
+      ok: false,
+      reason: `QBO_BILL_CUTOVER_DATE "${raw}" must be a valid YYYY-MM-DD ISO calendar date.`,
+    };
+  }
+  const [yStr, mStr, dStr] = raw.split("-");
+  const utcMs = Date.UTC(Number(yStr), Number(mStr) - 1, Number(dStr));
+  if (!Number.isFinite(utcMs) || formatEpochMsInZone(utcMs, "UTC") !== raw) {
+    return {
+      ok: false,
+      reason: `QBO_BILL_CUTOVER_DATE "${raw}" is not a real calendar date.`,
+    };
+  }
+  return { ok: true, cutoverDate: raw };
+}
+
+/**
+ * Evaluates whether a PO receipt date is on/after `QBO_BILL_CUTOVER_DATE`.
+ * Fail-closed: unset/malformed cutover date or missing/malformed receipt date parks as `pre_cutover`.
+ */
+export function evaluateBillCutoverDate(
+  receiptDate: string | null | undefined,
+  env: Record<string, string | undefined> = process.env,
+):
+  | { ok: true; cutoverDate: string; receiptDate: string }
+  | { ok: false; reason: string } {
+  const cutover = parseQboBillCutoverDate(env);
+  if (!cutover.ok) {
+    return cutover;
+  }
+  const normalizedReceipt = receiptDate?.trim() ?? "";
+  if (!ISO_CALENDAR_DATE_RE.test(normalizedReceipt)) {
+    return {
+      ok: false,
+      reason: `Receipt date "${normalizedReceipt || "missing"}" is missing or invalid; failing closed to pre_cutover.`,
+    };
+  }
+  if (normalizedReceipt < cutover.cutoverDate) {
+    return {
+      ok: false,
+      reason: `Receipt date ${normalizedReceipt} is before QBO_BILL_CUTOVER_DATE ${cutover.cutoverDate}.`,
+    };
+  }
+  return {
+    ok: true,
+    cutoverDate: cutover.cutoverDate,
+    receiptDate: normalizedReceipt,
+  };
+}
+
 export const FY2026_VENDOR_COGS_ACCOUNT_MAP: Readonly<Record<string, string>> =
   {
     "200": "222", // Just Foam Inc. → COGS - Foam
@@ -622,11 +704,13 @@ export function resolveKatanaPoBillAccountingMode(
 
 /**
  * Resolve the QBO expense/asset AccountRef for a Katana PO bill line.
- * Default through FY2026-12-31: vendor COGS map; Jan 1 2027+: flip env to perpetual 319.
+ * Default through FY2026-12-31: owner-approved supplier map first, then vendor COGS map, then fallback 218;
+ * Jan 1 2027+: flip env to perpetual 319.
  */
 export function resolveKatanaPoBillExpenseAccountId(
   qboVendorId: string,
   env: Record<string, string | undefined> = process.env,
+  supplierMapAccountId?: string | null,
 ): string {
   const mode = resolveKatanaPoBillAccountingMode(env);
   if (mode === "perpetual_raw_materials_319") {
@@ -637,6 +721,15 @@ export function resolveKatanaPoBillExpenseAccountId(
       );
     }
     return asset;
+  }
+  const mappedAccount = supplierMapAccountId?.trim() ?? "";
+  if (mappedAccount) {
+    if (!/^\d+$/.test(mappedAccount)) {
+      throw new Error(
+        "Supplier map qbo_account_id must be a numeric QuickBooks Account Id.",
+      );
+    }
+    return mappedAccount;
   }
   const vendor = String(qboVendorId ?? "").trim();
   const mapped = FY2026_VENDOR_COGS_ACCOUNT_MAP[vendor];
