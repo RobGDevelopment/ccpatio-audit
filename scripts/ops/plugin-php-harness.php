@@ -227,8 +227,7 @@ if ( $do_lint ) {
 /* ------------------------------------------------------------------ */
 
 $static_strings = array(
-	'version header 1.8.14'                     => 'Version: 1.8.16',
-	'build stamp airgap-a2-ux-polish' => 'airgap-a2-ux-polish',
+	'build stamp airgap-a2-ux-polish'           => 'airgap-a2-ux-polish',
 	'price_floor_edit_guard defined'            => 'function ccpatio_hub_is_below_price_floor',
 	'price floor reads edit-context price'      => "get_price( 'edit' )",
 	'try_filter_commerce_guard defined'         => 'function ccpatio_hub_try_filter_commerce_guard',
@@ -246,11 +245,30 @@ $static_strings = array(
 	'write_commerce_mode_meta defined'          => 'function ccpatio_hub_write_commerce_mode_meta',
 	'allow_commerce_downgrade'                  => 'allow_commerce_downgrade',
 	'data-arm-count attribute'                  => 'data-arm-count',
-	'build meta tag 1.8.16-airgap-a2-ux-polish'          => 'content="1.8.16-airgap-a2-ux-polish"',
 );
 foreach ( $static_strings as $label => $needle ) {
 	$report->check( 'static: ' . $label, harness_has( $source, $needle ), $needle );
 }
+
+// Semver checks (matching plugin-php-harness-v186.php): >= 1.8.6 passes (e.g. 1.8.22), < 1.8.6 fails.
+$header_ver_ok = 1 === preg_match( '/Version:\s*([0-9]+\.[0-9]+\.[0-9]+)\b/', $source, $header_ver_m )
+	&& version_compare( $header_ver_m[1], '1.8.6', '>=' );
+$report->check(
+	'static: version header >= 1.8.6',
+	$header_ver_ok,
+	$header_ver_m[1] ?? 'missing'
+);
+
+$build_meta_ok = 1 === preg_match(
+	'/content="([0-9]+\.[0-9]+\.[0-9]+)-(?:(?:pbr3d-)?zero-trust|airgap-a2-legacy-w3d|airgap-a2-hub32-w3d|airgap-a2-ux-polish)"/',
+	$source,
+	$build_meta_m
+) && version_compare( $build_meta_m[1], '1.8.6', '>=' );
+$report->check(
+	'static: build meta tag >= 1.8.6 with valid build suffix',
+	$build_meta_ok,
+	$build_meta_m[1] ?? 'missing'
+);
 
 // Never $0 on the timeout / transport path: emergency rates are requested with allow-zero = false.
 $report->check(

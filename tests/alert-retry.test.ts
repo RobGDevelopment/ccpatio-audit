@@ -679,4 +679,28 @@ describe("PR-02 alert retry + hub_notifications", () => {
     expect(extra).toContain("re_try");
     expect(extra).toContain("re_sync_queue_items");
   });
+
+  it("scrubSecretText and redactAlertText resist ReDoS on 60 KB adversarial input and guard non-string inputs", () => {
+    expect(scrubSecretText(null as unknown as string)).toBe("");
+    expect(scrubSecretText(undefined as unknown as string)).toBe("");
+    expect(scrubSecretText(12345 as unknown as string)).toBe("");
+    expect(scrubSecretText({} as unknown as string)).toBe("");
+    expect(redactAlertText(null as unknown as string)).toBe("");
+    expect(redactAlertText(undefined as unknown as string)).toBe("");
+
+    const adversarial = "-re_abcdefgh".repeat(5500);
+    expect(adversarial.length).toBeGreaterThan(60_000);
+
+    const t0 = performance.now();
+    const scrubbed = scrubSecretText(adversarial);
+    const scrubElapsedMs = performance.now() - t0;
+    expect(scrubbed).toBe(adversarial);
+    expect(scrubElapsedMs).toBeLessThan(25);
+
+    const t1 = performance.now();
+    const redacted = redactAlertText(adversarial);
+    const redactElapsedMs = performance.now() - t1;
+    expect(redacted.length).toBeLessThanOrEqual(500);
+    expect(redactElapsedMs).toBeLessThan(25);
+  });
 });

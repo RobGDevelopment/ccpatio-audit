@@ -74,6 +74,7 @@ export function prepareOriginalEvent(value: unknown): unknown {
 
 /** Strip bearer tokens / key=value secrets / known credential prefixes that leak into free-text error messages. */
 export function scrubSecretText(text: string): string {
+  if (typeof text !== "string") return "";
   return text
     .replace(/Bearer\s+[A-Za-z0-9._~+/=-]+/gi, `Bearer ${DLQ_REDACTED}`)
     .replace(
@@ -89,7 +90,7 @@ export function scrubSecretText(text: string): string {
       DLQ_REDACTED,
     )
     .replace(
-      /\b(?:re|rt)_(?=[a-z_-]*[A-Z0-9])[A-Za-z0-9_-]{12,}\b/g,
+      /\b(?:re|rt)_(?=[a-z_-]{0,64}[A-Z0-9])[A-Za-z0-9_-]{12,256}\b/g,
       DLQ_REDACTED,
     );
 }
@@ -103,8 +104,11 @@ export function redactAlertText(
   maxChars: number = DLQ_ALERT_LAST_ERROR_MAX_CHARS,
 ): string {
   const cleaned = scrubSecretText(text)
-    .replace(/\b[A-Za-z0-9._%+-]+@([A-Za-z0-9.-]+\.[A-Za-z]{2,})\b/g, `${DLQ_REDACTED}@$1`)
-    .replace(/\b(?:\d[ -]*?){13,19}\b/g, "[REDACTED_CARD]");
+    .replace(
+      /(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]{1,64}@([A-Za-z0-9.-]{1,253}\.[A-Za-z]{2,24})\b/g,
+      `${DLQ_REDACTED}@$1`,
+    )
+    .replace(/\b(?:\d[ -]?){12,18}\d\b/g, "[REDACTED_CARD]");
   return cleaned.length > maxChars ? `${cleaned.slice(0, Math.max(0, maxChars - 1))}…` : cleaned;
 }
 
