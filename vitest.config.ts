@@ -83,11 +83,7 @@ const ciKnownFailing = [
   "tests/plugin-v176-pull-feed-php-lint-and-spinner.test.ts",
   // 1 failing: stale source-text contract: 'Download ccpatio-hub-shipping.zip (v1…' (follow-up)
   "tests/plugin-v178-pull-feed-504-resilience.test.ts",
-  // runner-incompatible: needs Docker container on runner (follow-up)
-  "tests/plugin-v186-zero-trust.test.ts",
-  // runner-incompatible: needs Docker container on runner (follow-up)
-  "tests/plugin-v186-zero-trust-runtime.test.ts",
-  // runner-incompatible: needs Docker container on runner (follow-up)
+  // stale contract: UX-polish markers moved to wp_head in v1.8.21 (woo-shipping-plugin-zip.ts:9068)
   "tests/plugin-v1815-ux-polish.test.ts",
   // 1 failing: plugin build tag no longer matches /^zero-trust/ (follow-up)
   "tests/plugin-zip-regen-and-staging-pull-gate.test.ts",

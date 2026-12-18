@@ -88,7 +88,10 @@ export function scrubSecretText(text: string): string {
       /\b(?:sk_live|sk_test|rk_live|rk_test|re_live|re_test|whsec|qbo_live_tok)_[A-Za-z0-9_-]{8,}\b/g,
       DLQ_REDACTED,
     )
-    .replace(/\b(?:re|rt)_[A-Za-z0-9_-]{12,}\b/g, DLQ_REDACTED);
+    .replace(
+      /\b(?:re|rt)_(?=[a-z_-]*[A-Z0-9])[A-Za-z0-9_-]{12,}\b/g,
+      DLQ_REDACTED,
+    );
 }
 
 /**

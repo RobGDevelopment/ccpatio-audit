@@ -656,24 +656,27 @@ describe("PR-02 alert retry + hub_notifications", () => {
 
   it("scrubSecretText and redactAlertText mask spaced labels and known credential prefixes while leaving ordinary words intact", () => {
     const sample =
-      "Resend failed with api key re_live_AbCdEf1234567890xyzQ and realm token=qbo_live_tok_77aa88bb99cc while re_rendered retry_count=2";
+      "Resend failed with api key re_live_AbCdEf1234567890xyzQ and realm token=qbo_live_tok_77aa88bb99cc while re_rendered retry_count=2 re_sync_queue_items";
     const scrubbed = scrubSecretText(sample);
     expect(scrubbed).not.toContain("re_live_AbCdEf1234567890xyzQ");
     expect(scrubbed).not.toContain("qbo_live_tok_77aa88bb99cc");
     expect(scrubbed).toContain("[REDACTED]");
     expect(scrubbed).toContain("re_rendered");
     expect(scrubbed).toContain("retry_count=2");
+    expect(scrubbed).toContain("re_sync_queue_items");
 
     // Bare prefixes without a label and spaced/underscored/generic labels
     const extra = redactAlertText(
-      "sk_live_AbCd12345678 whsec_998877665544 re_AbCdEf1234567890 client secret: topSecret99 access token=acc_999 passwd=hunter2 re_try",
+      "sk_live_AbCd12345678 whsec_998877665544 re_AbCdEf1234567890 rt_token9876543210 client secret: topSecret99 access token=acc_999 passwd=hunter2 re_try re_sync_queue_items",
     );
     expect(extra).not.toContain("sk_live_AbCd12345678");
     expect(extra).not.toContain("whsec_998877665544");
     expect(extra).not.toContain("re_AbCdEf1234567890");
+    expect(extra).not.toContain("rt_token9876543210");
     expect(extra).not.toContain("topSecret99");
     expect(extra).not.toContain("acc_999");
     expect(extra).not.toContain("hunter2");
     expect(extra).toContain("re_try");
+    expect(extra).toContain("re_sync_queue_items");
   });
 });
