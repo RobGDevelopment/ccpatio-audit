@@ -9,11 +9,15 @@
  * Never rolls back paid Woo orders or QBO entries when GHL stage push fails.
  */
 
-import { eq } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, or, sql } from "drizzle-orm";
 import { logStructured } from "@/lib/log/structured";
+import { sendOhCrapAlert } from "@/server/alerts/oh-crap";
 import { getDb, type MiddlewareDb } from "@/server/db/client";
 import {
+  deposit_relief_entries,
   ecommerce_order_mirrors,
+  pos_receipts,
+  saga_runs,
   type EcommerceOrderMirrorRow,
 } from "@/server/db/schema";
 import {
@@ -46,6 +50,13 @@ import type {
   ArizonaGaapAccountRefs,
   ArizonaGaapLedgerConfig,
 } from "@/server/ledger/arizona-gaap-accounts";
+import {
+  assertDepositReliefAllowed,
+  depositReliefDocNumber,
+  getDepositReliefMode,
+  type DepositReliefHoldReason,
+  type DepositReliefMode,
+} from "@/server/ledger/deposit-relief-gate";
 import {
   canPostToQbo,
   getLedgerMode,
@@ -307,6 +318,7 @@ export function buildRecognitionDecision(input: {
   wooOrderId: string;
   sagaKey: string;
   txnDate: string;
+  docNumber?: string;
   note: string;
   amounts: RecognitionAmounts;
   carrierMode: FulfillmentCarrierMode;
@@ -319,21 +331,36 @@ export function buildRecognitionDecision(input: {
     | "cogsMaterials"
     | "finishedGoodsInventory"
   >;
+  expectedCustomerDepositAccountId?: string | null;
   factoryDeliveryClassId?: string | null;
 }): Asc606Decision {
   return buildShipmentRecognitionEntry({
     sagaKey: input.sagaKey,
     txnDate: input.txnDate,
+    docNumber: input.docNumber,
     note: input.note,
     productRevenueCents: input.amounts.productRevenueCents,
     shippingRevenueCents: input.amounts.shippingRevenueCents,
     manufacturingCostCents: input.amounts.manufacturingCostCents,
     fulfillmentCarrierMode: input.carrierMode,
     accounts: input.accounts,
+    expectedCustomerDepositAccountId: input.expectedCustomerDepositAccountId,
     qboCustomerId: input.amounts.qboCustomerId,
     factoryDeliveryClassId: input.factoryDeliveryClassId,
   });
 }
+
+export type OriginDepositBaselineResult =
+  | {
+      verified: true;
+      originDepositRef: string;
+      depositCents: number | null;
+    }
+  | {
+      verified: false;
+      originDepositRef: null;
+      detail: string;
+    };
 
 export type QboRecognitionOutcome =
   | {
@@ -344,6 +371,20 @@ export type QboRecognitionOutcome =
       decision?: Asc606PostDecision;
       wooLedgerMode: LedgerPipelineMode;
       qboLedgerMode: LedgerPipelineMode;
+      depositReliefMode?: DepositReliefMode;
+    }
+  | {
+      outcome: "held";
+      reason: DepositReliefHoldReason;
+      message: string;
+      detail: string;
+      docNumber: string;
+      requestId?: string;
+      decision?: Asc606PostDecision;
+      persisted: boolean;
+      wooLedgerMode: LedgerPipelineMode;
+      qboLedgerMode: LedgerPipelineMode;
+      depositReliefMode: DepositReliefMode;
     }
   | {
       outcome: "skipped_solana";
@@ -359,12 +400,276 @@ export type FulfillmentActionDeps = {
   loadGaapConfig?: () => Promise<ArizonaGaapLedgerConfig | null>;
   findExistingByDocNumber?: typeof findQboJournalEntryByDocNumber;
   postJournalEntry?: typeof postQboCustomerDepositJournalEntry;
+  verifyOriginDeposit?: (input: {
+    wooOrderId: string;
+    correlationKey: string;
+    ghlOpportunityId: string | null;
+    quoteRef: string | null;
+  }) => Promise<OriginDepositBaselineResult>;
+  alert?: typeof sendOhCrapAlert;
   canPost?: (lane: "woo") => boolean;
   getWooMode?: () => LedgerPipelineMode;
   getQboMode?: () => LedgerPipelineMode;
   now?: () => Date;
   env?: Record<string, string | undefined>;
 };
+
+function getPgErrorCode(error: unknown): string | null {
+  if (!error || typeof error !== "object") return null;
+  const direct = (error as { code?: unknown }).code;
+  if (typeof direct === "string" && direct.length > 0) return direct;
+  const cause = (error as { cause?: unknown }).cause;
+  if (cause && typeof cause === "object") {
+    const nested = (cause as { code?: unknown }).code;
+    if (typeof nested === "string" && nested.length > 0) return nested;
+  }
+  return null;
+}
+
+function isSchemaUnavailableError(error: unknown): boolean {
+  const code = getPgErrorCode(error);
+  return code === "42P01" || code === "42703";
+}
+
+/**
+ * Verifies that Hub recorded an origin deposit baseline in Postgres (`pos_receipts`
+ * or `saga_runs`) for this order before allowing Customer Deposits relief in QBO.
+ * Fails closed (`verified: false`) if no posted baseline exists or if schema is unavailable.
+ */
+export async function verifyHubOriginDepositBaseline(
+  db: MiddlewareDb,
+  input: {
+    wooOrderId: string;
+    correlationKey: string;
+    ghlOpportunityId: string | null;
+    quoteRef: string | null;
+  },
+): Promise<OriginDepositBaselineResult> {
+  const wooId = input.wooOrderId.trim();
+  const orderRefs = [...new Set([`WOO-${wooId}`, wooId].filter(Boolean))];
+  const quoteRefs = [
+    ...new Set(
+      [
+        input.quoteRef?.trim() || null,
+        `GHL-WOO-${wooId}`,
+        `WOO-${wooId}`,
+        input.ghlOpportunityId?.trim() ? `GHL-${input.ghlOpportunityId.trim()}` : null,
+      ].filter((v): v is string => Boolean(v)),
+    ),
+  ];
+
+  // 1. Check posted pos_receipts with a QBO JournalEntry ID.
+  try {
+    const [receipt] = await db
+      .select({
+        id: pos_receipts.id,
+        amount_cents: pos_receipts.amount_cents,
+        qbo_journal_entry_id: pos_receipts.qbo_journal_entry_id,
+      })
+      .from(pos_receipts)
+      .where(
+        and(
+          eq(pos_receipts.status, "posted"),
+          isNotNull(pos_receipts.qbo_journal_entry_id),
+          or(
+            inArray(pos_receipts.clover_order_id, orderRefs),
+            inArray(pos_receipts.quote_ref, quoteRefs),
+          ),
+        ),
+      )
+      .limit(1);
+
+    if (receipt?.qbo_journal_entry_id && (receipt.amount_cents ?? 0) > 0) {
+      return {
+        verified: true,
+        originDepositRef: `pos_receipt:${receipt.id}:je:${receipt.qbo_journal_entry_id}`,
+        depositCents: receipt.amount_cents ?? null,
+      };
+    }
+  } catch (error) {
+    if (isSchemaUnavailableError(error)) {
+      logStructured("warn", "ecom-fulfillment-recognition", {
+        event: "origin_deposit_pos_receipts_unavailable",
+        wooOrderId: wooId,
+        pgCode: getPgErrorCode(error),
+      });
+    } else {
+      // Fail closed on unexpected query errors / minimal test DB mocks.
+      logStructured("warn", "ecom-fulfillment-recognition", {
+        event: "origin_deposit_pos_receipts_lookup_failed",
+        wooOrderId: wooId,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+
+  // 2. Check saga_runs for a completed Hub deposit leg (`woo_order_deposit` / `path_b_woo` / `path_a_cad`).
+  const correlationKeys = [
+    ...new Set(
+      [
+        `woo:${wooId}`,
+        wooId,
+        `path_b:${wooId}`,
+        input.correlationKey.trim(),
+        input.ghlOpportunityId?.trim() || null,
+        input.ghlOpportunityId?.trim() ? `GHL-${input.ghlOpportunityId.trim()}` : null,
+        input.quoteRef?.trim() || null,
+      ].filter((v): v is string => Boolean(v)),
+    ),
+  ];
+
+  try {
+    const [saga] = await db
+      .select({
+        saga_type: saga_runs.saga_type,
+        correlation_key: saga_runs.correlation_key,
+        status: saga_runs.status,
+        current_step: saga_runs.current_step,
+        deposit_cents: saga_runs.deposit_cents,
+        deposit_ref: saga_runs.deposit_ref,
+        deposit_recorded_at: saga_runs.deposit_recorded_at,
+      })
+      .from(saga_runs)
+      .where(
+        and(
+          inArray(saga_runs.saga_type, [
+            "woo_order_deposit",
+            "path_b_woo",
+            "path_a_cad",
+          ]),
+          inArray(saga_runs.correlation_key, correlationKeys),
+          or(
+            and(
+              eq(saga_runs.status, "COMPLETED"),
+              or(
+                eq(saga_runs.current_step, "ledger_posted_to_qbo"),
+                sql`${saga_runs.deposit_ref} LIKE 'qbo_je:%'`,
+              ),
+            ),
+            and(
+              sql`${saga_runs.deposit_cents} > 0`,
+              isNotNull(saga_runs.deposit_recorded_at),
+            ),
+          ),
+        ),
+      )
+      .limit(1);
+
+    if (saga) {
+      return {
+        verified: true,
+        originDepositRef: `saga_run:${saga.saga_type}:${saga.correlation_key}${
+          saga.deposit_ref ? `:${saga.deposit_ref}` : ""
+        }`,
+        depositCents: saga.deposit_cents ?? null,
+      };
+    }
+  } catch (error) {
+    if (isSchemaUnavailableError(error)) {
+      logStructured("warn", "ecom-fulfillment-recognition", {
+        event: "origin_deposit_saga_runs_unavailable",
+        wooOrderId: wooId,
+        pgCode: getPgErrorCode(error),
+      });
+    } else {
+      logStructured("warn", "ecom-fulfillment-recognition", {
+        event: "origin_deposit_saga_runs_lookup_failed",
+        wooOrderId: wooId,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+
+  return {
+    verified: false,
+    originDepositRef: null,
+    detail: `No verified Hub deposit baseline found in pos_receipts or saga_runs for Woo order ${wooId}.`,
+  };
+}
+
+async function persistDepositReliefRecord(
+  db: MiddlewareDb,
+  record: {
+    docNumber: string;
+    wooOrderId: string;
+    shipmentId: string;
+    correlationKey: string;
+    txnDate: string;
+    status: "held" | "posted" | "idempotent_hit";
+    holdReason: DepositReliefHoldReason | null;
+    debitAccountId: string | null;
+    debitCents: number;
+    qboRequestId: string | null;
+    qboJournalEntryId: string | null;
+    originDepositRef: string | null;
+    entryPayload: Record<string, unknown>;
+    detail: string | null;
+    postedAt: Date | null;
+    now: Date;
+  },
+): Promise<boolean> {
+  if (typeof (db as { insert?: unknown }).insert !== "function") {
+    return false;
+  }
+  try {
+    await db
+      .insert(deposit_relief_entries)
+      .values({
+        doc_number: record.docNumber,
+        woo_order_id: record.wooOrderId,
+        shipment_id: record.shipmentId,
+        correlation_key: record.correlationKey,
+        txn_date: record.txnDate,
+        status: record.status,
+        hold_reason: record.holdReason,
+        debit_account_id: record.debitAccountId,
+        debit_cents: record.debitCents,
+        qbo_request_id: record.qboRequestId,
+        qbo_journal_entry_id: record.qboJournalEntryId,
+        origin_deposit_ref: record.originDepositRef,
+        entry_payload: record.entryPayload,
+        detail: record.detail,
+        posted_at: record.postedAt,
+        updated_at: record.now,
+      })
+      .onConflictDoUpdate({
+        target: deposit_relief_entries.doc_number,
+        set: {
+          status: record.status,
+          hold_reason: record.holdReason,
+          debit_account_id: record.debitAccountId,
+          debit_cents: record.debitCents,
+          qbo_request_id: record.qboRequestId,
+          qbo_journal_entry_id: record.qboJournalEntryId,
+          origin_deposit_ref: record.originDepositRef,
+          entry_payload: record.entryPayload,
+          detail: record.detail,
+          posted_at: record.postedAt,
+          updated_at: record.now,
+        },
+      });
+    return true;
+  } catch (error) {
+    if (isSchemaUnavailableError(error)) {
+      logStructured("warn", "ecom-fulfillment-recognition", {
+        event: "deposit_relief_table_unavailable_fallback",
+        docNumber: record.docNumber,
+        status: record.status,
+        holdReason: record.holdReason,
+        pgCode: getPgErrorCode(error),
+      });
+      return false;
+    }
+    logStructured("warn", "ecom-fulfillment-recognition", {
+      event: "deposit_relief_persist_failed_nonblocking",
+      docNumber: record.docNumber,
+      status: record.status,
+      holdReason: record.holdReason,
+      error: error instanceof Error ? error.message : String(error),
+    });
+    return false;
+  }
+}
 
 async function persistFulfillmentMode(
   db: MiddlewareDb,
@@ -379,8 +684,12 @@ async function persistFulfillmentMode(
 }
 
 async function postOrDryRecognition(input: {
+  db: MiddlewareDb;
   wooOrderId: string;
   correlationKey: string;
+  ghlOpportunityId: string | null;
+  quoteRef?: string | null;
+  shipmentId?: string | null;
   amounts: RecognitionAmounts;
   carrierMode: FulfillmentCarrierMode;
   note: string;
@@ -389,20 +698,27 @@ async function postOrDryRecognition(input: {
   const env = input.deps.env ?? process.env;
   const wooMode = (input.deps.getWooMode ?? (() => getLedgerMode("woo", env)))();
   const qboMode = (input.deps.getQboMode ?? (() => getLedgerMode("qbo", env)))();
-  const allowPost =
-    (input.deps.canPost ?? ((lane: "woo") => canPostToQbo(lane, env)))("woo");
+  const depositReliefMode = getDepositReliefMode(env);
 
   const config = await (input.deps.loadGaapConfig ?? loadArizonaGaapLedgerConfig)();
   if (!config) {
     return { outcome: "skipped_missing_gaap_config" };
   }
 
-  const docNumber = recognitionDocNumber(input.wooOrderId);
   const now = (input.deps.now ?? (() => new Date()))();
+  const txnDate = accountingDate(now.getTime());
+  const shipmentId = (input.shipmentId ?? "").trim() || "1";
+  const docNumber = depositReliefDocNumber({
+    quoteRef: input.quoteRef,
+    wooOrderId: input.wooOrderId,
+    shipmentId,
+  });
+
   const decision = buildRecognitionDecision({
     wooOrderId: input.wooOrderId,
     sagaKey: input.correlationKey,
-    txnDate: accountingDate(now.getTime()),
+    txnDate,
+    docNumber,
     note: input.note,
     amounts: input.amounts,
     carrierMode: input.carrierMode,
@@ -414,56 +730,245 @@ async function postOrDryRecognition(input: {
     return { outcome: "skipped_nothing_to_recognize" };
   }
 
-  if (!allowPost) {
+  const resolvedDebitAccountId = config.accounts.unearnedRevenue;
+  const originDeposit = input.deps.verifyOriginDeposit
+    ? await input.deps.verifyOriginDeposit({
+        wooOrderId: input.wooOrderId,
+        correlationKey: input.correlationKey,
+        ghlOpportunityId: input.ghlOpportunityId,
+        quoteRef: input.quoteRef ?? null,
+      })
+    : await verifyHubOriginDepositBaseline(input.db, {
+        wooOrderId: input.wooOrderId,
+        correlationKey: input.correlationKey,
+        ghlOpportunityId: input.ghlOpportunityId,
+        quoteRef: input.quoteRef ?? null,
+      });
+
+  // PR-04: Evaluate pure fail-closed deposit relief gate BEFORE canPostToQbo("woo").
+  const gate = assertDepositReliefAllowed({
+    txnDate: now,
+    resolvedDebitAccountId,
+    originDepositVerified: originDeposit.verified,
+    env,
+  });
+
+  if (!gate.ok) {
+    if (gate.reason === "wrong_relief_account") {
+      try {
+        await (input.deps.alert ?? sendOhCrapAlert)({
+          reason: "validation_failed",
+          source: "qbo",
+          externalId: docNumber,
+          message: `PR-04 wrong_relief_account for WOO-${input.wooOrderId}: ${gate.detail}`,
+          rawPayload: {
+            wooOrderId: input.wooOrderId,
+            docNumber,
+            txnDate,
+            expectedDepositAccountId: gate.expectedDepositAccountId ?? null,
+            resolvedDebitAccountId: gate.resolvedDebitAccountId ?? null,
+          },
+        });
+      } catch (alertErr) {
+        logStructured("error", "ecom-fulfillment-recognition", {
+          event: "oh_crap_alert_failed_on_wrong_relief_account",
+          wooOrderId: input.wooOrderId,
+          docNumber,
+          error: alertErr instanceof Error ? alertErr.message : String(alertErr),
+        });
+      }
+    }
+
+    const persisted = await persistDepositReliefRecord(input.db, {
+      docNumber,
+      wooOrderId: input.wooOrderId,
+      shipmentId,
+      correlationKey: input.correlationKey,
+      txnDate,
+      status: "held",
+      holdReason: gate.reason,
+      debitAccountId: resolvedDebitAccountId || null,
+      debitCents: decision.debitCents,
+      qboRequestId: decision.requestId,
+      qboJournalEntryId: null,
+      originDepositRef: originDeposit.originDepositRef,
+      entryPayload: decision.body as unknown as Record<string, unknown>,
+      detail: gate.detail,
+      postedAt: null,
+      now,
+    });
+
     logStructured("info", "ecom-fulfillment-recognition", {
-      event: "ledger_dry_run",
+      event: "deposit_relief_held",
       wooOrderId: input.wooOrderId,
       docNumber,
+      reason: gate.reason,
+      detail: gate.detail,
+      persisted,
       wooLedgerMode: wooMode,
       qboLedgerMode: qboMode,
+      depositReliefMode,
       carrierMode: input.carrierMode,
       debitCents: decision.debitCents,
       factoryDeliveryClassId: config.classes.factoryDelivery,
     });
+
     return {
-      outcome: "dry_run",
+      outcome: "held",
+      reason: gate.reason,
+      message: `ledger held: ${gate.reason}`,
+      detail: gate.detail,
       docNumber,
       requestId: decision.requestId,
       decision,
+      persisted,
       wooLedgerMode: wooMode,
       qboLedgerMode: qboMode,
+      depositReliefMode,
     };
+  }
+
+  // Both DEPOSIT_RELIEF_MODE=live AND master ORDER_PIPELINE_MODE=live (no kill switch) must hold.
+  const allowPost =
+    (input.deps.canPost ?? ((lane: "woo") => canPostToQbo(lane, env)))("woo");
+
+  if (!allowPost) {
+    const detail =
+      "Master ORDER_PIPELINE_MODE/woo lane is not live or QBO_LEDGER_KILL_SWITCH is active; entry held.";
+    const persisted = await persistDepositReliefRecord(input.db, {
+      docNumber,
+      wooOrderId: input.wooOrderId,
+      shipmentId,
+      correlationKey: input.correlationKey,
+      txnDate,
+      status: "held",
+      holdReason: "qbo_lane_not_live",
+      debitAccountId: gate.depositAccountId,
+      debitCents: decision.debitCents,
+      qboRequestId: decision.requestId,
+      qboJournalEntryId: null,
+      originDepositRef: originDeposit.originDepositRef,
+      entryPayload: decision.body as unknown as Record<string, unknown>,
+      detail,
+      postedAt: null,
+      now,
+    });
+
+    logStructured("info", "ecom-fulfillment-recognition", {
+      event: "deposit_relief_held",
+      wooOrderId: input.wooOrderId,
+      docNumber,
+      reason: "qbo_lane_not_live",
+      persisted,
+      wooLedgerMode: wooMode,
+      qboLedgerMode: qboMode,
+      depositReliefMode,
+      carrierMode: input.carrierMode,
+      debitCents: decision.debitCents,
+      factoryDeliveryClassId: config.classes.factoryDelivery,
+    });
+
+    return {
+      outcome: "held",
+      reason: "qbo_lane_not_live",
+      message: "ledger held: qbo_lane_not_live",
+      detail,
+      docNumber,
+      requestId: decision.requestId,
+      decision,
+      persisted,
+      wooLedgerMode: wooMode,
+      qboLedgerMode: qboMode,
+      depositReliefMode,
+    };
+  }
+
+  // Defense-in-depth: re-assert exact Customer Deposits account ID on the builder itself before POST.
+  const verifiedDecision = buildRecognitionDecision({
+    wooOrderId: input.wooOrderId,
+    sagaKey: input.correlationKey,
+    txnDate: gate.txnDate,
+    docNumber,
+    note: input.note,
+    amounts: input.amounts,
+    carrierMode: input.carrierMode,
+    accounts: config.accounts,
+    expectedCustomerDepositAccountId: gate.depositAccountId,
+    factoryDeliveryClassId: config.classes.factoryDelivery,
+  });
+  if (verifiedDecision.outcome === "skip") {
+    return { outcome: "skipped_nothing_to_recognize" };
   }
 
   const findExisting =
     input.deps.findExistingByDocNumber ?? findQboJournalEntryByDocNumber;
   const existing = await findExisting(docNumber);
   if (existing) {
+    await persistDepositReliefRecord(input.db, {
+      docNumber,
+      wooOrderId: input.wooOrderId,
+      shipmentId,
+      correlationKey: input.correlationKey,
+      txnDate: gate.txnDate,
+      status: "idempotent_hit",
+      holdReason: null,
+      debitAccountId: gate.depositAccountId,
+      debitCents: verifiedDecision.debitCents,
+      qboRequestId: verifiedDecision.requestId,
+      qboJournalEntryId: existing.id,
+      originDepositRef: originDeposit.originDepositRef,
+      entryPayload: verifiedDecision.body as unknown as Record<string, unknown>,
+      detail: "Adopted existing QBO JournalEntry by DocNumber.",
+      postedAt: now,
+      now,
+    });
     return {
       outcome: "idempotent_hit",
       docNumber,
       journalEntryId: existing.id,
       wooLedgerMode: wooMode,
       qboLedgerMode: qboMode,
+      depositReliefMode,
     };
   }
 
   const post = input.deps.postJournalEntry ?? postQboCustomerDepositJournalEntry;
   const body = {
-    ...decision.body,
+    ...verifiedDecision.body,
     DocNumber: docNumber,
   };
   const posted = await post(body as Record<string, unknown>, {
-    requestId: decision.requestId,
+    requestId: verifiedDecision.requestId,
   });
+
+  await persistDepositReliefRecord(input.db, {
+    docNumber,
+    wooOrderId: input.wooOrderId,
+    shipmentId,
+    correlationKey: input.correlationKey,
+    txnDate: gate.txnDate,
+    status: "posted",
+    holdReason: null,
+    debitAccountId: gate.depositAccountId,
+    debitCents: verifiedDecision.debitCents,
+    qboRequestId: verifiedDecision.requestId,
+    qboJournalEntryId: posted.journalEntryId,
+    originDepositRef: originDeposit.originDepositRef,
+    entryPayload: body as unknown as Record<string, unknown>,
+    detail: null,
+    postedAt: now,
+    now,
+  });
+
   return {
     outcome: "posted",
     docNumber,
-    requestId: decision.requestId,
+    requestId: verifiedDecision.requestId,
     journalEntryId: posted.journalEntryId,
-    decision,
+    decision: verifiedDecision,
     wooLedgerMode: wooMode,
     qboLedgerMode: qboMode,
+    depositReliefMode,
   };
 }
 
@@ -480,6 +985,8 @@ export async function markEcommerceOrderPickedUp(input: {
   wooOrderId: string;
   actor: EmbedActorAudit;
   amounts: RecognitionAmounts;
+  quoteRef?: string | null;
+  shipmentId?: string | null;
   deps?: FulfillmentActionDeps;
 }): Promise<MarkPickedUpResult | { ok: false; reason: string; plan: PickupActionPlan }> {
   const deps = input.deps ?? {};
@@ -527,8 +1034,12 @@ export async function markEcommerceOrderPickedUp(input: {
     });
   } else {
     qbo = await postOrDryRecognition({
+      db,
       wooOrderId,
       correlationKey: mirror.correlation_key,
+      ghlOpportunityId: mirror.ghl_opportunity_id,
+      quoteRef: input.quoteRef ?? null,
+      shipmentId: input.shipmentId ?? "1",
       amounts: input.amounts,
       carrierMode: plan.carrierModeForBuilder,
       note:
@@ -652,6 +1163,8 @@ export async function recognizeEcommerceShipment(input: {
   actor: EmbedActorAudit;
   amounts: RecognitionAmounts;
   trackingOrBol?: string | null;
+  quoteRef?: string | null;
+  shipmentId?: string | null;
   deps?: FulfillmentActionDeps;
 }): Promise<
   | RecognizeShipmentResult
@@ -681,8 +1194,12 @@ export async function recognizeEcommerceShipment(input: {
   }
 
   const qbo = await postOrDryRecognition({
+    db,
     wooOrderId,
     correlationKey: mirror.correlation_key,
+    ghlOpportunityId: mirror.ghl_opportunity_id,
+    quoteRef: input.quoteRef ?? null,
+    shipmentId: input.shipmentId ?? input.trackingOrBol ?? "1",
     amounts: input.amounts,
     carrierMode: plan.carrierModeForBuilder,
     note: `WOO-${wooOrderId} ${plan.mode} ASC 606 recognition (${input.targetStage})`,

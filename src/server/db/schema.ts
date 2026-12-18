@@ -3138,3 +3138,67 @@ export const liz_audit_events = pgTable(
 ).enableRLS();
 
 export type LizAuditEventRow = typeof liz_audit_events.$inferSelect;
+
+/* ---------------------------------------------------------------------------
+ * PR-04 — ASC 606 Deposit Relief Ledger (migration 0092). ADDITIVE ONLY.
+ * Records every delivery/pickup deposit relief attempt (held or posted) so
+ * physical fulfillment is never blocked while pre-cutover / log / misconfigured
+ * / legacy pre-Hub orders park cleanly with 0 QBO POSTs.
+ * RLS deny-all for Data API; app connects as owner via POSTGRES_URL.
+ * ------------------------------------------------------------------------- */
+
+export type DepositReliefEntryStatus = "held" | "posted" | "idempotent_hit";
+export type DepositReliefEntryHoldReason =
+  | "pre_go_live"
+  | "deposit_account_unset"
+  | "wrong_relief_account"
+  | "missing_origin_deposit"
+  | "log_mode"
+  | "qbo_lane_not_live";
+
+export const deposit_relief_entries = pgTable(
+  "deposit_relief_entries",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    doc_number: text("doc_number").notNull(),
+    woo_order_id: text("woo_order_id").notNull(),
+    shipment_id: text("shipment_id").notNull(),
+    correlation_key: text("correlation_key").notNull(),
+    txn_date: date("txn_date", { mode: "string" }).notNull(),
+    status: text("status").$type<DepositReliefEntryStatus>().notNull(),
+    hold_reason: text("hold_reason").$type<DepositReliefEntryHoldReason | null>(),
+    debit_account_id: text("debit_account_id"),
+    debit_cents: integer("debit_cents").notNull().default(0),
+    qbo_request_id: text("qbo_request_id"),
+    qbo_journal_entry_id: text("qbo_journal_entry_id"),
+    origin_deposit_ref: text("origin_deposit_ref"),
+    entry_payload: jsonb("entry_payload")
+      .$type<Record<string, unknown>>()
+      .notNull()
+      .default(sql`'{}'::jsonb`),
+    detail: text("detail"),
+    posted_at: timestamp("posted_at", { withTimezone: true }),
+    created_at: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updated_at: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    uniqueIndex("deposit_relief_entries_doc_number_uidx").on(table.doc_number),
+    index("deposit_relief_entries_woo_order_idx").on(table.woo_order_id, table.created_at),
+    index("deposit_relief_entries_status_idx").on(table.status, table.created_at),
+    check(
+      "deposit_relief_entries_status_check",
+      sql`${table.status} in ('held', 'posted', 'idempotent_hit')`,
+    ),
+    check(
+      "deposit_relief_entries_hold_reason_check",
+      sql`${table.hold_reason} is null or ${table.hold_reason} in ('pre_go_live', 'deposit_account_unset', 'wrong_relief_account', 'missing_origin_deposit', 'log_mode', 'qbo_lane_not_live')`,
+    ),
+    check(
+      "deposit_relief_entries_debit_nonnegative",
+      sql`${table.debit_cents} >= 0`,
+    ),
+  ],
+).enableRLS();
+
+export type DepositReliefEntryRow = typeof deposit_relief_entries.$inferSelect;
+export type DepositReliefEntryInsert = typeof deposit_relief_entries.$inferInsert;

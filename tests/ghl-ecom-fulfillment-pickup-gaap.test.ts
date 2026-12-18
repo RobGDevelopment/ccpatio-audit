@@ -295,6 +295,16 @@ describe("orchestration with injectable deps", () => {
           }),
         } as never,
         loadGaapConfig: async () => GAAP_CONFIG,
+        verifyOriginDeposit: async () => ({
+          verified: true,
+          originDepositRef: "pos_receipt:mock:je:JE-1",
+          depositCents: 100_000,
+        }),
+        now: () => new Date("2027-01-02T18:00:00Z"),
+        env: {
+          QBO_CUSTOMER_DEPOSIT_ACCOUNT_ID: ACCOUNTS.unearnedRevenue,
+          DEPOSIT_RELIEF_MODE: "log",
+        },
         canPost: () => false,
         getWooMode: () => "log",
         getQboMode: () => "log",
@@ -304,9 +314,11 @@ describe("orchestration with injectable deps", () => {
     expect(result.ok).toBe(true);
     if (!result.ok) return;
     expect(result.plan.action).toBe("recognize_and_deliver");
-    expect(result.qbo.outcome).toBe("dry_run");
-    if (result.qbo.outcome === "dry_run") {
-      expect(result.qbo.docNumber).toBe("ASC606-WOO-9006");
+    expect(result.qbo.outcome).toBe("held");
+    if (result.qbo.outcome === "held") {
+      expect(result.qbo.reason).toBe("log_mode");
+      expect(result.qbo.message).toBe("ledger held: log_mode");
+      expect(result.qbo.docNumber).toBe("DEP-REL-9006-1");
       expect(
         result.qbo.decision?.body.Line.some(
           (l) => l.JournalEntryLineDetail.AccountRef.value === ACCOUNTS.productSales,
@@ -493,6 +505,16 @@ describe("orchestration with injectable deps", () => {
           }),
         } as never,
         loadGaapConfig: async () => GAAP_CONFIG,
+        verifyOriginDeposit: async () => ({
+          verified: true,
+          originDepositRef: "pos_receipt:mock:je:JE-2",
+          depositCents: 139_500,
+        }),
+        now: () => new Date("2027-01-02T18:00:00Z"),
+        env: {
+          QBO_CUSTOMER_DEPOSIT_ACCOUNT_ID: ACCOUNTS.unearnedRevenue,
+          DEPOSIT_RELIEF_MODE: "log",
+        },
         canPost: () => false,
         getWooMode: () => "log",
         getQboMode: () => "log",
@@ -501,8 +523,8 @@ describe("orchestration with injectable deps", () => {
 
     expect(result.ok).toBe(true);
     if (!result.ok) return;
-    expect(result.qbo.outcome).toBe("dry_run");
-    if (result.qbo.outcome !== "dry_run" || !result.qbo.decision) return;
+    expect(result.qbo.outcome).toBe("held");
+    if (result.qbo.outcome !== "held" || !result.qbo.decision) return;
     const shipCredit = result.qbo.decision.body.Line.find(
       (l) =>
         l.JournalEntryLineDetail.PostingType === "Credit" &&
@@ -550,6 +572,7 @@ describe("cockpit action flags + source guards", () => {
     expect(cockpit).toContain("mark-picked-up-btn");
     expect(cockpit).toContain("flip-carrier-mode-btn");
     expect(cockpit).toContain("ghlUserId");
+    expect(cockpit).toContain("ledger held:");
     expect(api).toContain("mark_picked_up");
     expect(api).toContain("flip_carrier_mode");
     expect(api).toContain("recognize_shipment");

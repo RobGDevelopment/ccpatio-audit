@@ -383,6 +383,44 @@ describe("ASC 606 integer-cent handlers", () => {
     ).toBe(true);
   });
 
+  it("PR-04: buildShipmentRecognitionEntry enforces exact Customer Deposits account assertion", () => {
+    // Matching expectedCustomerDepositAccountId succeeds and stamps DocNumber
+    const ok = buildShipmentRecognitionEntry({
+      sagaKey: "so:WOO-27",
+      txnDate: "2026-12-18",
+      docNumber: "DEP-REL-30925-1",
+      note: "Delivered",
+      productRevenueCents: 100_000,
+      shippingRevenueCents: 0,
+      manufacturingCostCents: 0,
+      fulfillmentCarrierMode: "FEDEX_LTL",
+      accounts: { ...ACCOUNTS, unearnedRevenue: "27" },
+      expectedCustomerDepositAccountId: "27",
+      qboCustomerId: "58",
+    });
+    expect(ok.outcome).toBe("post");
+    if (ok.outcome === "post") {
+      expect(ok.body.DocNumber).toBe("DEP-REL-30925-1");
+      expect(ok.body.Line[0]?.JournalEntryLineDetail.AccountRef.value).toBe("27");
+    }
+
+    // Mismatched Deferred Revenue (318) or Unearned Revenue (1150040019) throws wrong_relief_account
+    expect(() =>
+      buildShipmentRecognitionEntry({
+        sagaKey: "so:WOO-318",
+        txnDate: "2026-12-18",
+        note: "Delivered",
+        productRevenueCents: 100_000,
+        shippingRevenueCents: 0,
+        manufacturingCostCents: 0,
+        fulfillmentCarrierMode: "FEDEX_LTL",
+        accounts: { ...ACCOUNTS, unearnedRevenue: "318" },
+        expectedCustomerDepositAccountId: "27",
+        qboCustomerId: "58",
+      }),
+    ).toThrow(/wrong_relief_account/);
+  });
+
   it("routes pre-shipment refund vs post-delivery credit memo", () => {
     expect(routeRefundRecognition({ delivered: false })).toBe("pre_shipment_unearned");
     expect(routeRefundRecognition({ delivered: true })).toBe("post_delivery_credit_memo");

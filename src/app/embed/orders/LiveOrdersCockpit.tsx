@@ -97,7 +97,13 @@ export function LiveOrdersCockpit({
       const data = (await res.json()) as {
         ok?: boolean;
         error?: string;
-        qbo?: { outcome?: string; skipped?: string; code?: string };
+        qbo?: {
+          outcome?: string;
+          reason?: string;
+          message?: string;
+          skipped?: string;
+          code?: string;
+        };
         plan?: { toMode?: string; expectedIncomeAcctNum?: string | null };
       };
       if (!res.ok || data.ok === false) {
@@ -108,6 +114,11 @@ export function LiveOrdersCockpit({
         setActionNote(
           `Pickup recorded. Arizona QBO skipped (${data.qbo.skipped ?? "solana_beach_separate_books"}).`,
         );
+      } else if (data.qbo?.outcome === "held") {
+        const heldMsg =
+          data.qbo.message ??
+          `ledger held: ${data.qbo.reason ?? "held"}`;
+        setActionNote(`Fulfillment recorded (${heldMsg}). Mirror stage advanced.`);
       } else if (data.qbo?.outcome === "dry_run") {
         setActionNote("Recognition planned (ledger mode=log). Mirror stage advanced.");
       } else if (action === "flip_carrier_mode") {

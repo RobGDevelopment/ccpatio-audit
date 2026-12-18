@@ -220,12 +220,17 @@ export function buildKatanaMoFinishedGoodsEntry(input: {
 
 /**
  * Shipment / Delivery / Scottsdale Pickup recognition:
- *  - Reclass Unearned → Product Sales (+ shipping income by carrier mode)
+ *  - Reclass Customer Deposits → Product Sales (+ shipping income by carrier mode)
  *  - Debit COGS Materials; Credit Finished Goods for Katana MO cost
+ *
+ * PR-04: when `expectedCustomerDepositAccountId` is provided, asserts exact
+ * equality against `accounts.unearnedRevenue` so an alias-matched Unearned or
+ * Deferred Revenue account can never be debited.
  */
 export function buildShipmentRecognitionEntry(input: {
   sagaKey: string;
   txnDate: string;
+  docNumber?: string;
   note: string;
   productRevenueCents: number;
   shippingRevenueCents: number;
@@ -240,6 +245,8 @@ export function buildShipmentRecognitionEntry(input: {
     | "cogsMaterials"
     | "finishedGoodsInventory"
   >;
+  /** PR-04: exact Customer Deposits QBO Account ID assertion (`QBO_CUSTOMER_DEPOSIT_ACCOUNT_ID`). */
+  expectedCustomerDepositAccountId?: string | null;
   qboCustomerId?: string | null;
   factoryDeliveryClassId?: string | null;
 }): Asc606Decision {
@@ -250,6 +257,16 @@ export function buildShipmentRecognitionEntry(input: {
   const unearnedRelease = input.productRevenueCents + input.shippingRevenueCents;
   if (unearnedRelease <= 0 && input.manufacturingCostCents <= 0) {
     return { outcome: "skip", reason: "nothing_to_recognize" };
+  }
+
+  if (unearnedRelease > 0 && input.expectedCustomerDepositAccountId !== undefined) {
+    const expected = String(input.expectedCustomerDepositAccountId ?? "").trim();
+    const resolved = String(input.accounts.unearnedRevenue ?? "").trim();
+    if (!expected || resolved !== expected) {
+      throw new Error(
+        `PR-04 wrong_relief_account: shipment recognition debit account "${resolved || "unset"}" must exactly equal QBO_CUSTOMER_DEPOSIT_ACCOUNT_ID "${expected || "unset"}".`,
+      );
+    }
   }
 
   const shippingAccount =
@@ -267,7 +284,7 @@ export function buildShipmentRecognitionEntry(input: {
   if (unearnedRelease > 0) {
     lines.push(
       line(
-        "Release unearned revenue on delivery",
+        "Release customer deposits on delivery",
         unearnedRelease,
         "Debit",
         input.accounts.unearnedRevenue,
@@ -319,6 +336,7 @@ export function buildShipmentRecognitionEntry(input: {
   return finalize(ASC606_LEGS.shipmentRecognition, input.sagaKey, {
     TxnDate: input.txnDate,
     PrivateNote: input.note,
+    ...(input.docNumber ? { DocNumber: input.docNumber } : {}),
     Line: lines,
   });
 }
