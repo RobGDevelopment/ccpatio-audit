@@ -9,7 +9,6 @@ import {
   LAUNCHPAD_SUPER_ADMIN_EMAILS,
   isLaunchpadRoleSuperAdmin,
 } from "@/lib/launchpad-rbac";
-import { isBackofficeAllowedEmail } from "@/server/backoffice/access";
 import { redactAlertText, redactSecrets } from "@/inngest/dlq";
 import { getDb } from "@/server/db/client";
 import { dlq_events, hub_notifications } from "@/server/db/schema";
@@ -20,6 +19,7 @@ const EXCERPT_MAX_CHARS = 300;
 export type SuperAdminReadSession = {
   email?: string | null;
   role?: string | null;
+  roleLookupFailed?: boolean;
 };
 
 export type HubNotificationReadRow = {
@@ -68,6 +68,7 @@ export function isOwnerSuperAdminSession(
   session: SuperAdminReadSession | null | undefined,
   env: NodeJS.Dict<string> = process.env,
 ): boolean {
+  if (session?.roleLookupFailed) return false;
   const email = (session?.email ?? "").trim().toLowerCase();
   if (!email) return false;
   if (email === GODMODE_TEST_EMAIL && env.NODE_ENV === "production") {
@@ -79,10 +80,8 @@ export function isOwnerSuperAdminSession(
   if (!onOwnerAllowlist) return false;
 
   const role = (session?.role ?? "").trim();
-  if (role) {
-    return isLaunchpadRoleSuperAdmin(role) && role !== "IT_Admin";
-  }
-  return isBackofficeAllowedEmail(email);
+  if (!role) return false;
+  return isLaunchpadRoleSuperAdmin(role) && role !== "IT_Admin";
 }
 
 /** Produce a bounded, secret-free excerpt of `original_event`. */

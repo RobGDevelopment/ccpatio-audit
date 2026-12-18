@@ -18,6 +18,7 @@ import {
   markDlqAlertSent,
   recordDlqAlertFailure,
   recordDlqEvent,
+  recordDlqEventWithId,
   upsertDlqNotification,
 } from "@/inngest/dlq";
 import {
@@ -435,6 +436,168 @@ describe("PR-02 alert retry + hub_notifications", () => {
         .from(dlq_events)
         .where(eq(dlq_events.run_id, "concurrent-row"));
       expect(row!.alert_sent).toBe(true);
+    } finally {
+      await pg.close();
+    }
+  });
+
+  it("F2 & F3: picks up null alert_next_at rows and redacts emails, cards, and secrets in retry email body", async () => {
+    const { pg, db } = await createAlertRetryTestDb();
+    try {
+      const now = new Date("2026-12-17T12:00:00.000Z");
+      await db.insert(dlq_events).values({
+        run_id: "pre-0090-null-schedule",
+        function_id: "process-woocommerce-order",
+        event_name: "woo.order.validated",
+        error_message:
+          "Failed with Bearer tok_secret_999 for jane.doe@customer.com card 4111-2222-3333-4444",
+        original_event: { data: { id: 888 } },
+        alert_sent: false,
+        alert_attempts: 0,
+        alert_next_at: null,
+      });
+
+      const sentMessages: string[] = [];
+      const alertFn = vi.fn(async (input: { message: string }) => {
+        sentMessages.push(input.message);
+        return {
+          ok: true as const,
+          emailed: true,
+          resolutionUrl: "https://hub.ccpatio.com/admin/dictionary",
+        };
+      });
+
+      const dryRun = await runAlertRetryBatch({
+        db: db as never,
+        env: { ALERT_RETRY_MODE: "log" },
+        now: () => now,
+        alert: alertFn,
+      });
+      expect(dryRun.dueCount).toBe(1);
+      expect(alertFn).not.toHaveBeenCalled();
+
+      const live = await runAlertRetryBatch({
+        db: db as never,
+        env: { ALERT_RETRY_MODE: "live" },
+        now: () => now,
+        alert: alertFn,
+      });
+      expect(live).toEqual({
+        mode: "live",
+        dryRun: false,
+        dueCount: 1,
+        attempted: 1,
+        sent: 1,
+        failed: 0,
+        skipped: 0,
+      });
+      expect(sentMessages).toHaveLength(1);
+      expect(sentMessages[0]).not.toContain("tok_secret_999");
+      expect(sentMessages[0]).not.toContain("jane.doe@customer.com");
+      expect(sentMessages[0]).not.toContain("4111-2222-3333-4444");
+      expect(sentMessages[0]).toContain("[REDACTED]@customer.com");
+      expect(sentMessages[0]).toContain("[REDACTED_CARD]");
+
+      const [updated] = await db
+        .select()
+        .from(dlq_events)
+        .where(eq(dlq_events.run_id, "pre-0090-null-schedule"));
+      expect(updated!.alert_sent).toBe(true);
+      expect(updated!.alert_attempts).toBe(1);
+    } finally {
+      await pg.close();
+    }
+  });
+
+  it("F4 & F5: recordDlqEventWithId resolves existing id on conflict for deterministic dlq:<id> source_key, and recordDlqAlertFailure increments atomically in SQL", async () => {
+    const { pg, db } = await createAlertRetryTestDb();
+    try {
+      const first = await recordDlqEventWithId(
+        {
+          runId: "run-idempotent-uuid",
+          functionId: "process-woocommerce-order",
+          eventName: "woo.order.validated",
+          errorMessage: "boom",
+          originalEvent: { data: { id: 101 } },
+        },
+        db as never,
+      );
+      expect(first.inserted).toBe(true);
+      expect(first.id).toBeTruthy();
+
+      const second = await recordDlqEventWithId(
+        {
+          runId: "run-idempotent-uuid",
+          functionId: "process-woocommerce-order",
+          eventName: "woo.order.validated",
+          errorMessage: "boom duplicate",
+          originalEvent: { data: { id: 101 } },
+        },
+        db as never,
+      );
+      expect(second.inserted).toBe(false);
+      expect(second.id).toBe(first.id);
+
+      // handleFunctionFailed on conflict delivery still upserts source_key = dlq:<dlq_events.id> (never dlq:<runId>)
+      const out = await handleFunctionFailed(
+        {
+          function_id: "process-woocommerce-order",
+          run_id: "run-idempotent-uuid",
+          error: { name: "Error", message: "boom duplicate" },
+          event: { id: "evt-dup", name: "woo.order.validated", data: { id: 101 } },
+        },
+        {
+          record: (input) => recordDlqEvent(input, db as never),
+          recordWithId: (input) => recordDlqEventWithId(input, db as never),
+          upsertNotification: (input) => upsertDlqNotification(input, db as never),
+          isAlertSent: async () => false,
+          markAlertSent: (runId) => markDlqAlertSent(runId, db as never),
+          recordAlertFailure: (runId, err) =>
+            recordDlqAlertFailure(runId, err, db as never),
+          alert: async () => ({
+            ok: true,
+            emailed: true,
+            resolutionUrl: "https://hub.ccpatio.com/admin/dictionary",
+          }),
+        },
+      );
+      expect(out).toMatchObject({
+        status: "recorded",
+        inserted: false,
+      });
+
+      const notifications = await db.select().from(hub_notifications);
+      expect(notifications).toHaveLength(1);
+      expect(notifications[0]?.source_key).toBe(`dlq:${first.id}`);
+      expect(notifications[0]?.source_key).not.toBe("dlq:run-idempotent-uuid");
+
+      // Atomic SQL increment on concurrent recordDlqAlertFailure calls
+      await recordDlqEvent(
+        {
+          runId: "run-atomic-inc",
+          functionId: "fn-atomic",
+          eventName: "evt.atomic",
+          errorMessage: "err",
+          originalEvent: {},
+        },
+        db as never,
+      );
+      const t = new Date("2026-12-17T12:00:00.000Z");
+      await Promise.all([
+        recordDlqAlertFailure("run-atomic-inc", "fail A", db as never, t),
+        recordDlqAlertFailure("run-atomic-inc", "fail B", db as never, t),
+        recordDlqAlertFailure("run-atomic-inc", "fail C", db as never, t),
+      ]);
+      const [atomicRow] = await db
+        .select()
+        .from(dlq_events)
+        .where(eq(dlq_events.run_id, "run-atomic-inc"));
+      expect(atomicRow!.alert_attempts).toBe(3);
+
+      // Verify dlq.ts does NOT fall back to `dlq:<runId>`
+      const dlqSrc = fs.readFileSync(path.join(ROOT, "src/inngest/dlq.ts"), "utf8");
+      expect(dlqSrc).not.toContain("resolvedId ?? runId");
+      expect(dlqSrc).toContain("${dlq_events.alert_attempts} + 1");
     } finally {
       await pg.close();
     }

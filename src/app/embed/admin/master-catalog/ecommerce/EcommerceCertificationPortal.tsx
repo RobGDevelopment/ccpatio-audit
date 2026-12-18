@@ -1388,13 +1388,15 @@ export default function EcommerceCertificationPortal({
         setGuidance(
           "Filtered to products missing freight dimensions — VIEW CENSUS BREAKDOWN open.",
         );
-        void getExecutiveStackHealthAction(embedToken).then((res) => {
-          if (!res.ok) return;
-          setCensusRawMissingCount(res.health.rawSnapshotMissingDimsCount ?? 0);
-          if (res.health.missingDimsSkus?.length) {
-            setCensusMissingSkus(res.health.missingDimsSkus);
-          }
-        });
+        if (!isPartnerLinkSession) {
+          void getExecutiveStackHealthAction(embedToken).then((res) => {
+            if (!res.ok) return;
+            setCensusRawMissingCount(res.health.rawSnapshotMissingDimsCount ?? 0);
+            if (res.health.missingDimsSkus?.length) {
+              setCensusMissingSkus(res.health.missingDimsSkus);
+            }
+          });
+        }
       } else if (actionId === "woo_held_orders") {
         onToast("Held orders are managed in WooCommerce admin → Orders → On Hold.");
         setGuidance("View held orders in WooCommerce admin → Orders → On Hold.");
@@ -1402,7 +1404,7 @@ export default function EcommerceCertificationPortal({
         onToast("Re-checking live connections…");
       }
     },
-    [onToast, listings, embedToken],
+    [onToast, listings, embedToken, isPartnerLinkSession],
   );
 
   const loadMiaResolutionCount = useCallback(async () => {
@@ -1800,6 +1802,14 @@ export default function EcommerceCertificationPortal({
     return byKey;
   }, [listings]);
 
+  const sanitizedInitialStackLayers = useMemo(
+    () =>
+      initialStackLayers
+        ? initialStackLayers.filter((layer) => layer.id !== "inngest_dlq")
+        : null,
+    [initialStackLayers],
+  );
+
   return (
     <div
       className="h-[100dvh] max-h-[100dvh] min-h-0 overflow-y-auto overscroll-contain bg-[#F3F2EE] pb-24 text-slate-900"
@@ -1835,19 +1845,21 @@ export default function EcommerceCertificationPortal({
                 onToast={onToast}
               />
             ) : null}
-            {/* Stack Health popover */}
-            <details className="relative">
-              <summary className="cursor-pointer list-none rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-50">
-                Stack Health ▾
-              </summary>
-              <div className="absolute right-0 top-full z-40 mt-1 w-[420px] rounded-xl border border-slate-200 bg-white p-3 shadow-xl">
-                <ExecutiveStackHealthStrip
-                  onToast={onToast}
-                  initialLayers={initialStackLayers ?? null}
-                  onDrawerAction={handleDrawerAction}
-                />
-              </div>
-            </details>
+            {/* Stack Health popover — hidden for partner-link sessions */}
+            {!isPartnerLinkSession ? (
+              <details className="relative">
+                <summary className="cursor-pointer list-none rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-50">
+                  Stack Health ▾
+                </summary>
+                <div className="absolute right-0 top-full z-40 mt-1 w-[420px] rounded-xl border border-slate-200 bg-white p-3 shadow-xl">
+                  <ExecutiveStackHealthStrip
+                    onToast={onToast}
+                    initialLayers={sanitizedInitialStackLayers}
+                    onDrawerAction={handleDrawerAction}
+                  />
+                </div>
+              </details>
+            ) : null}
             {!isPartnerLinkSession ? (
               <button
                 type="button"
@@ -3720,22 +3732,24 @@ export default function EcommerceCertificationPortal({
                 staging push and harvest stay on WooCommerce Sync.
               </p>
             </div>
-            <div
-              className="rounded-2xl border border-slate-200 bg-white p-5"
-              data-testid="stack-health-strip-panel"
-            >
-              <h2 className="text-sm font-semibold text-slate-900">Executive Stack Health</h2>
-              <p className="mt-1 text-xs text-slate-600">
-                Probe each integration lane. Modes are read-only here — never flipped from this
-                panel.
-              </p>
-              <div className="mt-4">
-                <ExecutiveStackHealthStrip
-                  onToast={onToast}
-                  initialLayers={initialStackLayers ?? null}
-                />
+            {!isPartnerLinkSession ? (
+              <div
+                className="rounded-2xl border border-slate-200 bg-white p-5"
+                data-testid="stack-health-strip-panel"
+              >
+                <h2 className="text-sm font-semibold text-slate-900">Executive Stack Health</h2>
+                <p className="mt-1 text-xs text-slate-600">
+                  Probe each integration lane. Modes are read-only here — never flipped from this
+                  panel.
+                </p>
+                <div className="mt-4">
+                  <ExecutiveStackHealthStrip
+                    onToast={onToast}
+                    initialLayers={sanitizedInitialStackLayers}
+                  />
+                </div>
               </div>
-            </div>
+            ) : null}
             {!isPartnerLinkSession ? (
               <div
                 className="rounded-xl border border-slate-200 bg-white p-4"

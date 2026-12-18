@@ -11,11 +11,20 @@ import { dlq_events, hub_notifications } from "@/server/db/schema";
 
 const ROOT = process.cwd();
 
-const { probeBackofficeSessionMock, redirectMock } = vi.hoisted(() => ({
+const {
+  probeBackofficeSessionMock,
+  redirectMock,
+  getPimSessionMock,
+  readDlqSnapshotMock,
+  getDbMock,
+} = vi.hoisted(() => ({
   probeBackofficeSessionMock: vi.fn(),
   redirectMock: vi.fn((url: string) => {
     throw new Error(`NEXT_REDIRECT:${url}`);
   }),
+  getPimSessionMock: vi.fn(),
+  readDlqSnapshotMock: vi.fn(async () => ({ open: 3, unalerted: 1 })),
+  getDbMock: vi.fn(),
 }));
 
 vi.mock("@/server/backoffice/session", () => ({
@@ -24,6 +33,106 @@ vi.mock("@/server/backoffice/session", () => ({
 
 vi.mock("next/navigation", () => ({
   redirect: redirectMock,
+}));
+
+vi.mock("next/cache", () => ({
+  revalidatePath: vi.fn(),
+  revalidateTag: vi.fn(),
+}));
+
+vi.mock("@/lib/pim-audit", async () => {
+  const actual = await vi.importActual<typeof import("@/lib/pim-audit")>("@/lib/pim-audit");
+  return {
+    ...actual,
+    getPimSession: getPimSessionMock,
+  };
+});
+
+vi.mock("@/server/mission-control/health-probes", async () => {
+  const actual = await vi.importActual<
+    typeof import("@/server/mission-control/health-probes")
+  >("@/server/mission-control/health-probes");
+  return {
+    ...actual,
+    readDlqSnapshot: readDlqSnapshotMock,
+    pingGhl: vi.fn(async () => ({ configured: true, ok: true, authFailed: false, status: 200 })),
+  };
+});
+
+vi.mock("@/server/ops/keepalive", () => ({
+  getSystemHealthSnapshot: vi.fn(async () => ({
+    heldOrderRows: [],
+  })),
+}));
+
+vi.mock("@/server/sre/katana-throttle", async () => {
+  const actual = await vi.importActual<
+    typeof import("@/server/sre/katana-throttle")
+  >("@/server/sre/katana-throttle");
+  return {
+    ...actual,
+    getKatanaBucketHealth: vi.fn(async () => ({
+      tokensAvailable: 60,
+      cooldownMs: 0,
+      throttled: false,
+    })),
+  };
+});
+
+vi.mock("@/server/stock/showroom-snapshot", async () => {
+  const actual = await vi.importActual<
+    typeof import("@/server/stock/showroom-snapshot")
+  >("@/server/stock/showroom-snapshot");
+  return {
+    ...actual,
+    expireStaleShowroomSyncLock: vi.fn(async () => undefined),
+  };
+});
+
+vi.mock("@/server/integrations/qbo/live-token-probe", async () => {
+  const actual = await vi.importActual<
+    typeof import("@/server/integrations/qbo/live-token-probe")
+  >("@/server/integrations/qbo/live-token-probe");
+  return {
+    ...actual,
+    probeLiveQboToken: vi.fn(async () => ({
+      status: "Healthy" as const,
+      detail: "Connected (mock)",
+    })),
+  };
+});
+
+vi.mock("@/server/woocommerce/woo-catalog-sync", async () => {
+  const actual = await vi.importActual<
+    typeof import("@/server/woocommerce/woo-catalog-sync")
+  >("@/server/woocommerce/woo-catalog-sync");
+  return {
+    ...actual,
+    testWooConnection: vi.fn(async () => ({
+      ok: true as const,
+      host: "ccpatiodev2.primeview.com",
+    })),
+  };
+});
+
+vi.mock("@/server/ecommerce/fedex-ltl-quote-probe", async () => {
+  const actual = await vi.importActual<
+    typeof import("@/server/ecommerce/fedex-ltl-quote-probe")
+  >("@/server/ecommerce/fedex-ltl-quote-probe");
+  return {
+    ...actual,
+    probeFedExLtlLiveQuote: vi.fn(async () => ({
+      kind: "live" as const,
+      fedexConfigured: true,
+      detail: "FedEx LTL mock",
+      rateSource: "fedex_api",
+      fallbackReason: null,
+    })),
+  };
+});
+
+vi.mock("@/server/db/client", () => ({
+  getDb: getDbMock,
 }));
 
 function walkFiles(dir: string): string[] {
@@ -89,6 +198,14 @@ describe("PR-02 DLQ embed surface removal + SuperAdmin read-only governance", ()
     expect(isOwnerSuperAdminSession({ email: "rjg.cal@gmail.com", role: "IT_Admin" })).toBe(false);
     expect(isOwnerSuperAdminSession({ email: "rjg.cal@gmail.com", role: "Admin" })).toBe(false);
     expect(isOwnerSuperAdminSession({ email: "rjg.cal@gmail.com", role: "user" })).toBe(false);
+    expect(isOwnerSuperAdminSession({ email: "rjg.cal@gmail.com", role: null })).toBe(false);
+    expect(
+      isOwnerSuperAdminSession({
+        email: "rjg.cal@gmail.com",
+        role: "SuperAdmin",
+        roleLookupFailed: true,
+      }),
+    ).toBe(false);
     expect(
       isOwnerSuperAdminSession(
         { email: "godmode@ccpatio.com", role: "SuperAdmin" },
@@ -235,10 +352,133 @@ describe("PR-02 DLQ embed surface removal + SuperAdmin read-only governance", ()
     const el = await BackofficeNotificationsPage();
     expect(JSON.stringify(el)).toContain("Backoffice access is restricted.");
     expect(JSON.stringify(el)).not.toContain("dlq-readonly-section");
+
+    // F7: DB lookup failure on user_roles MUST fail closed (never fall back to email-allowlist-only)
+    probeBackofficeSessionMock.mockResolvedValueOnce({
+      userId: "user-owner-1",
+      factors: [],
+      decision: {
+        allowed: true,
+        email: "rjg.cal@gmail.com",
+        aal: "aal2",
+        needsMfa: false,
+        hasTotpFactor: true,
+      },
+    });
+    getDbMock.mockReturnValueOnce({
+      select: () => ({
+        from: () => ({
+          where: () => ({
+            limit: async () => {
+              throw new Error("simulated postgres timeout");
+            },
+          }),
+        }),
+      }),
+    });
+    const failedLookupEl = await BackofficeNotificationsPage();
+    expect(JSON.stringify(failedLookupEl)).toContain(
+      "Forbidden: owner SuperAdmin access is required",
+    );
+    expect(JSON.stringify(failedLookupEl)).not.toContain("dlq-readonly-section");
+  });
+
+  it("F1: getExecutiveStackHealthAction withholds inngest_dlq and skips readDlqSnapshot for partner and non-SuperAdmin sessions", async () => {
+    function makeMockStackDb() {
+      const chain = {
+        from: () => chain,
+        leftJoin: () => chain,
+        where: () => chain,
+        limit: async () => [],
+        then: (resolve: (val: unknown[]) => unknown) => Promise.resolve([]).then(resolve),
+      };
+      return {
+        select: () => chain,
+      };
+    }
+
+    const { getExecutiveStackHealthAction } = await import(
+      "@/app/embed/admin/master-catalog/actions"
+    );
+
+    const nonSuperAdminSessions = [
+      {
+        label: "partner session",
+        session: {
+          email: "johns@primeview.com",
+          name: "John PrimeView",
+          ghl_role: "partner_ecommerce",
+        },
+      },
+      {
+        label: "non-SuperAdmin internal staff",
+        session: {
+          email: "mia@ccpatio.com",
+          name: "Mia",
+          ghl_role: "user",
+        },
+      },
+      {
+        label: "synthetic GHL embed session",
+        session: {
+          email: "ghl-embed@ccpatio.com",
+          name: "GHL Embed",
+          ghl_role: "ghl_embed",
+        },
+      },
+      {
+        label: "owner email without verified SuperAdmin role",
+        session: {
+          email: "rjg.cal@gmail.com",
+          name: "Rob",
+          ghl_role: null,
+        },
+      },
+    ];
+
+    for (const { label, session } of nonSuperAdminSessions) {
+      readDlqSnapshotMock.mockClear();
+      getDbMock.mockReturnValue(makeMockStackDb());
+      getPimSessionMock.mockResolvedValueOnce(session);
+
+      const res = await getExecutiveStackHealthAction();
+      expect(res.ok, `${label} should succeed`).toBe(true);
+      expect(readDlqSnapshotMock, `${label} must never call readDlqSnapshot`).not.toHaveBeenCalled();
+      if (res.ok) {
+        expect(
+          res.health.layers.some((layer) => layer.id === "inngest_dlq"),
+          `${label} must not receive inngest_dlq layer`,
+        ).toBe(false);
+        expect(
+          "openDlqCount" in res.health,
+          `${label} must not receive openDlqCount`,
+        ).toBe(false);
+        expect(JSON.stringify(res.health)).not.toMatch(/inngest_dlq|openDlqCount|DLQ/);
+      }
+    }
+
+    // Owner SuperAdmin DOES receive read-only inngest_dlq status (with zero mutation actions)
+    readDlqSnapshotMock.mockClear();
+    getDbMock.mockReturnValue(makeMockStackDb());
+    getPimSessionMock.mockResolvedValueOnce({
+      email: "rjg.cal@gmail.com",
+      name: "Rob",
+      ghl_role: "SuperAdmin",
+    });
+    const superAdminRes = await getExecutiveStackHealthAction();
+    expect(superAdminRes.ok).toBe(true);
+    expect(readDlqSnapshotMock).toHaveBeenCalledTimes(1);
+    if (superAdminRes.ok) {
+      const dlqLayer = superAdminRes.health.layers.find((l) => l.id === "inngest_dlq");
+      expect(dlqLayer).toBeDefined();
+      expect(dlqLayer?.actions).toBeUndefined();
+      expect(superAdminRes.health.openDlqCount).toBe(3);
+    }
   });
 
   it("GOVERNANCE.md Rule 4 carries the PR-02 read-only DLQ amendment and 0090 enables RLS", () => {
     const governance = fs.readFileSync(path.join(ROOT, "GOVERNANCE.md"), "utf8");
+    expect(governance).toContain("a DLQ mutation/redrive UI or `/api/admin/redrive`");
     expect(governance).toContain(
       "DLQ status is visible read-only to owner SuperAdmin accounts in the back office. No portal may retry, archive or redrive DLQ events; fixes replay only through the owning lane's idempotent key.",
     );

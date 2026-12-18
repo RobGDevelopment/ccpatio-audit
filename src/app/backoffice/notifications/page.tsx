@@ -57,6 +57,7 @@ export default async function BackofficeNotificationsPage() {
   }
 
   let role: string | null = null;
+  let roleLookupFailed = false;
   if (userId) {
     try {
       const [row] = await getDb()
@@ -67,13 +68,17 @@ export default async function BackofficeNotificationsPage() {
       role = row?.role ?? null;
     } catch {
       role = null;
+      roleLookupFailed = true;
     }
+  } else {
+    roleLookupFailed = true;
   }
 
   // TODO(PR-08): migrate to shared isSuperAdmin
   const snapshot = await readBackofficeNotificationsAndDlq({
     email: decision.email,
     role,
+    roleLookupFailed,
   });
 
   if (!snapshot.ok) {

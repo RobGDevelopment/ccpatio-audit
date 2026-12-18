@@ -169,6 +169,7 @@ import {
   type StackLayerPill,
 } from "@/server/ecommerce/executive-stack-health";
 import { pingGhl, readDlqSnapshot } from "@/server/mission-control/health-probes";
+import { isOwnerSuperAdminSession } from "@/server/alerts/dlq-readonly";
 import {
   filterExistingFacingChildren,
   pickGroupedSkuRow,
@@ -8366,14 +8367,28 @@ export async function runPortalStagingPush(input: {
   };
 }
 
-/** Seven-layer Executive Control Center health strip (read-only probes). */
+/** Seven-layer Executive Control Center health strip (read-only probes; DLQ layer strictly owner-SuperAdmin only). */
 export async function getExecutiveStackHealthAction(
   embedToken?: string | null,
   options?: { force?: boolean },
-): Promise<{ ok: true; health: ExecutiveStackHealth } | { ok: false; error: string }> {
+): Promise<
+  | {
+      ok: true;
+      health: Omit<ExecutiveStackHealth, "openDlqCount"> & {
+        openDlqCount?: number;
+      };
+    }
+  | { ok: false; error: string }
+> {
   const session = await resolvePortalSession(embedToken);
   if (!session) return { ok: false, error: "Unauthorized embed session." };
   try {
+    const canViewDlq =
+      !isPartnerSession(session) &&
+      isOwnerSuperAdminSession({
+        email: session.email,
+        role: session.ghl_role,
+      });
     const force = options?.force === true;
     if (force) {
       const { clearQboLiveProbeCache } = await import(
@@ -8389,7 +8404,7 @@ export async function getExecutiveStackHealthAction(
     const qboLedgerMode = (process.env.QBO_LEDGER_MODE ?? "log").trim() || "log";
     const { getSystemHealthSnapshot } = await import("@/server/ops/keepalive");
     const snapshot = await getSystemHealthSnapshot();
-    const dlq = await readDlqSnapshot();
+    const dlq = canViewDlq ? await readDlqSnapshot() : null;
     const ghl = await pingGhl();
 
     const db = getDb();
@@ -8759,24 +8774,27 @@ export async function getExecutiveStackHealthAction(
       ],
     };
 
-    const dlqLamp =
-      dlq.open === 0
-        ? "Healthy"
-        : dlq.unalerted > 0 || dlq.open >= 10
-          ? "Action Required"
-          : "Degraded";
-    const inngestLayer: StackLayerPill = {
-      id: "inngest_dlq",
-      label: "Inngest",
-      status: dlqLamp,
-      detail:
-        dlq.open === 0
-          ? "Healthy · 0 open DLQ"
-          : `${dlq.open} open DLQ failure(s)${dlq.unalerted ? ` · ${dlq.unalerted} unalerted` : ""} · SuperAdmin read-only in /backoffice/notifications`,
-      actions: undefined,
-    };
+    const inngestLayer: StackLayerPill | null = dlq
+      ? {
+          id: "inngest_dlq",
+          label: "Inngest",
+          status:
+            dlq.open === 0
+              ? "Healthy"
+              : dlq.unalerted > 0 || dlq.open >= 10
+                ? "Action Required"
+                : "Degraded",
+          detail:
+            dlq.open === 0
+              ? "Healthy · 0 open DLQ"
+              : `${dlq.open} open DLQ failure(s)${dlq.unalerted ? ` · ${dlq.unalerted} unalerted` : ""} · SuperAdmin read-only in /backoffice/notifications`,
+          actions: undefined,
+        }
+      : null;
 
-    const health: ExecutiveStackHealth = {
+    const health: Omit<ExecutiveStackHealth, "openDlqCount"> & {
+      openDlqCount?: number;
+    } = {
       checkedAt,
       layers: [
         supabaseLayer,
@@ -8785,13 +8803,13 @@ export async function getExecutiveStackHealthAction(
         wooLayer,
         ghlLayer,
         fedexLayer,
-        inngestLayer,
+        ...(inngestLayer ? [inngestLayer] : []),
       ],
       heldOrderCount: snapshot.heldOrderRows.length,
       missingDimsSkuCount,
       rawSnapshotMissingDimsCount,
       missingDimsSkus: dimsCensus.storefrontMissingSkus,
-      openDlqCount: dlq.open,
+      ...(dlq ? { openDlqCount: dlq.open } : {}),
       qboLedgerMode,
     };
 

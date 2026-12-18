@@ -4,11 +4,11 @@
  * Rules (ccpatio-alerting-and-ops):
  *   - Alerts retry, business events NEVER replay from here.
  *   - Mode flag: `ALERT_RETRY_MODE=log|live`, default `log` (dry-run, 0 emails sent).
- *   - Queries `alert_sent = false AND alert_attempts < 6 AND alert_next_at <= now()`.
- *   - Atomic conditional claim with `WHERE alert_sent = false AND alert_next_at <= now()`
+ *   - Queries `alert_sent = false AND alert_attempts < 6 AND (alert_next_at IS NULL OR alert_next_at <= now())`.
+ *   - Atomic conditional claim with `WHERE alert_sent = false AND (alert_next_at IS NULL OR alert_next_at <= now())`
  *     so concurrent cron executions send at most 1 email per due row.
  */
-import { and, asc, eq, lt, lte, sql } from "drizzle-orm";
+import { and, eq, isNull, lt, lte, or, sql } from "drizzle-orm";
 import { inngest } from "@/inngest/client";
 import {
   DLQ_ALERT_LAST_ERROR_MAX_CHARS,
@@ -16,7 +16,6 @@ import {
   classifyAlertFailure,
   computeAlertNextAt,
   redactAlertText,
-  scrubSecretText,
 } from "@/inngest/dlq";
 import { resolveDlqContext } from "@/inngest/dlq-context";
 import { logStructured } from "@/lib/log/structured";
@@ -71,6 +70,11 @@ export async function runAlertRetryBatch(
   const batchLimit = deps.batchLimit ?? ALERT_RETRY_BATCH_LIMIT;
   const sendAlert = deps.alert ?? sendOhCrapAlert;
 
+  const isDuePredicate = or(
+    isNull(dlq_events.alert_next_at),
+    lte(dlq_events.alert_next_at, now),
+  );
+
   const dueRows = await db
     .select({
       id: dlq_events.id,
@@ -87,10 +91,10 @@ export async function runAlertRetryBatch(
       and(
         eq(dlq_events.alert_sent, false),
         lt(dlq_events.alert_attempts, DLQ_ALERT_MAX_ATTEMPTS),
-        lte(dlq_events.alert_next_at, now),
+        isDuePredicate,
       ),
     )
-    .orderBy(asc(dlq_events.alert_next_at))
+    .orderBy(sql`${dlq_events.alert_next_at} ASC NULLS FIRST`)
     .limit(batchLimit);
 
   if (mode !== "live") {
@@ -117,7 +121,7 @@ export async function runAlertRetryBatch(
 
   for (const candidate of dueRows) {
     // Atomic claim before sending: advances alert_attempts and pushes alert_next_at
-    // into the future under a WHERE alert_sent = false AND alert_next_at <= now guard.
+    // into the future under a WHERE alert_sent = false AND (alert_next_at IS NULL OR alert_next_at <= now) guard.
     // A concurrent cron run sees 0 updated rows and sends 0 duplicate emails.
     const nextAttempts = Math.min(candidate.alert_attempts + 1, DLQ_ALERT_MAX_ATTEMPTS);
     const nextBackoffAt = computeAlertNextAt(nextAttempts, now);
@@ -134,7 +138,7 @@ export async function runAlertRetryBatch(
           eq(dlq_events.id, candidate.id),
           eq(dlq_events.alert_sent, false),
           lt(dlq_events.alert_attempts, DLQ_ALERT_MAX_ATTEMPTS),
-          lte(dlq_events.alert_next_at, now),
+          isDuePredicate,
         ),
       )
       .returning({
@@ -165,7 +169,7 @@ export async function runAlertRetryBatch(
         externalId: context.externalId ?? row.run_id,
         ...(context.sku ? { sku: context.sku } : {}),
         ...(context.resolutionPath ? { resolutionPath: context.resolutionPath } : {}),
-        message: `${row.function_id} exhausted retries (alert retry #${row.alert_attempts}): ${scrubSecretText(row.error_message).slice(0, 500)} [run ${row.run_id}]`,
+        message: `${row.function_id} exhausted retries (alert retry #${row.alert_attempts}): ${redactAlertText(row.error_message, 500)} [run ${row.run_id}]`,
       });
       if (!result.ok) {
         failureError = result.error;

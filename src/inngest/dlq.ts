@@ -15,7 +15,7 @@
  *        (capped at 6), record redacted `alert_last_error`, schedule `alert_next_at = now + 2^n min`.
  */
 import { createHash } from "node:crypto";
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { inngest } from "@/inngest/client";
 import { resolveDlqContext } from "@/inngest/dlq-context";
 import { logError, logStructured } from "@/lib/log/structured";
@@ -129,6 +129,43 @@ export type DlqNotificationInput = {
 
 type DlqDb = Pick<ReturnType<typeof getDb>, "insert" | "select" | "update">;
 
+/**
+ * INSERT ... ON CONFLICT (run_id) DO NOTHING and return `{ inserted, id }`.
+ * On conflict, queries the existing `dlq_events` row by `run_id` so the
+ * canonical row `id` is always resolved deterministically.
+ */
+export async function recordDlqEventWithId(
+  input: DlqRecordInput,
+  db: DlqDb = getDb(),
+): Promise<{ inserted: boolean; id: string | null }> {
+  const inserted = await db
+    .insert(dlq_events)
+    .values({
+      run_id: input.runId,
+      function_id: input.functionId,
+      event_id: input.eventId ?? null,
+      event_name: input.eventName,
+      error_name: input.errorName ?? null,
+      error_message: scrubSecretText(input.errorMessage).slice(0, DLQ_MAX_MESSAGE_CHARS),
+      error_stack: truncateStack(input.errorStack),
+      original_event: prepareOriginalEvent(input.originalEvent),
+    })
+    .onConflictDoNothing({ target: dlq_events.run_id })
+    .returning({ id: dlq_events.id });
+
+  if (inserted[0]?.id) {
+    return { inserted: true, id: inserted[0].id };
+  }
+
+  const [existing] = await db
+    .select({ id: dlq_events.id })
+    .from(dlq_events)
+    .where(eq(dlq_events.run_id, input.runId))
+    .limit(1);
+
+  return { inserted: false, id: existing?.id ?? null };
+}
+
 /** INSERT ... ON CONFLICT (run_id) DO NOTHING. Returns true when a row was inserted. */
 export async function recordDlqEvent(
   input: DlqRecordInput,
@@ -173,7 +210,7 @@ export async function upsertDlqNotification(
   return inserted.length > 0;
 }
 
-/** Record an alert delivery failure on `dlq_events` with bounded exponential backoff. */
+/** Record an alert delivery failure on `dlq_events` atomically in SQL with bounded exponential backoff. */
 export async function recordDlqAlertFailure(
   runId: string,
   errorText: string,
@@ -184,29 +221,30 @@ export async function recordDlqAlertFailure(
   alertNextAt: Date;
   alertLastError: string;
 }> {
-  const [current] = await db
-    .select({
-      alert_attempts: dlq_events.alert_attempts,
-    })
-    .from(dlq_events)
-    .where(eq(dlq_events.run_id, runId))
-    .limit(1);
-  const nextAttempts = Math.min((current?.alert_attempts ?? 0) + 1, DLQ_ALERT_MAX_ATTEMPTS);
-  const alertNextAt = computeAlertNextAt(nextAttempts, now);
   const alertLastError = redactAlertText(errorText, DLQ_ALERT_LAST_ERROR_MAX_CHARS);
+  const nowIso = now.toISOString();
 
-  await db
+  const updated = await db
     .update(dlq_events)
     .set({
-      alert_attempts: nextAttempts,
+      alert_attempts: sql<number>`LEAST(${dlq_events.alert_attempts} + 1, ${DLQ_ALERT_MAX_ATTEMPTS})`,
       alert_last_error: alertLastError,
-      alert_next_at: alertNextAt,
+      alert_next_at: sql<Date>`${nowIso}::timestamptz + (POWER(2, LEAST(${dlq_events.alert_attempts} + 1, ${DLQ_ALERT_MAX_ATTEMPTS})) * INTERVAL '1 minute')`,
       updated_at: now,
     })
-    .where(and(eq(dlq_events.run_id, runId), eq(dlq_events.alert_sent, false)));
+    .where(and(eq(dlq_events.run_id, runId), eq(dlq_events.alert_sent, false)))
+    .returning({
+      alert_attempts: dlq_events.alert_attempts,
+      alert_next_at: dlq_events.alert_next_at,
+    });
+
+  const row = updated[0];
+  const alertAttempts = row?.alert_attempts ?? 0;
+  const alertNextAt =
+    row?.alert_next_at ?? computeAlertNextAt(Math.max(1, alertAttempts), now);
 
   return {
-    alertAttempts: nextAttempts,
+    alertAttempts,
     alertNextAt,
     alertLastError,
   };
@@ -248,6 +286,9 @@ export type FunctionFailedData = {
 
 export type DlqDeps = {
   record: (input: DlqRecordInput) => Promise<boolean>;
+  recordWithId?: (
+    input: DlqRecordInput,
+  ) => Promise<{ inserted: boolean; id: string | null }>;
   isAlertSent: (runId: string) => Promise<boolean>;
   markAlertSent: (runId: string) => Promise<void>;
   alert: (input: Parameters<typeof sendOhCrapAlert>[0]) => Promise<OhCrapAlertResult>;
@@ -266,6 +307,7 @@ export type DlqDeps = {
 
 const defaultDeps: DlqDeps = {
   record: (input) => recordDlqEvent(input),
+  recordWithId: (input) => recordDlqEventWithId(input),
   resolveRowId: async (runId) => {
     const [row] = await getDb()
       .select({ id: dlq_events.id })
@@ -384,7 +426,7 @@ export async function handleFunctionFailed(
   }
 
   // 1. DB row first (idempotent on run_id). If this throws, Inngest retries persistence.
-  const inserted = await deps.record({
+  const recordInput: DlqRecordInput = {
     runId,
     functionId: functionId || "unknown",
     eventId: safeData.event?.id ?? null,
@@ -393,7 +435,16 @@ export async function handleFunctionFailed(
     errorMessage,
     errorStack: safeData.error?.stack ?? null,
     originalEvent: safeData.event ?? {},
-  });
+  };
+  let inserted: boolean;
+  let persistedId: string | null = null;
+  if (deps.recordWithId) {
+    const recorded = await deps.recordWithId(recordInput);
+    inserted = recorded.inserted;
+    persistedId = recorded.id;
+  } else {
+    inserted = await deps.record(recordInput);
+  }
   const outcome = (alerted: boolean, alertFailure?: string): DlqOutcome => ({
     status: "recorded",
     inserted,
@@ -403,15 +454,24 @@ export async function handleFunctionFailed(
   });
 
   // 1b. Durable in-app notification row (idempotent on source_key = 'dlq:' + id).
+  // Never fall back to `dlq:<runId>`: always resolve the canonical `dlq_events.id` row.
   if (deps.upsertNotification) {
     try {
-      const resolvedId = deps.resolveRowId ? await deps.resolveRowId(runId) : null;
-      await deps.upsertNotification({
-        dlqEventId: resolvedId ?? runId,
-        functionId: functionId || "unknown",
-        eventName: safeData.event?.name ?? "unknown",
-        errorMessage,
-      });
+      const resolvedId =
+        persistedId ?? (deps.resolveRowId ? await deps.resolveRowId(runId) : null);
+      if (resolvedId) {
+        await deps.upsertNotification({
+          dlqEventId: resolvedId,
+          functionId: functionId || "unknown",
+          eventName: safeData.event?.name ?? "unknown",
+          errorMessage,
+        });
+      } else {
+        logStructured("error", "dlq-hub-notification-missing-row-id", {
+          runId,
+          functionId: functionId || "unknown",
+        });
+      }
     } catch (notifyError) {
       logError("dlq-hub-notification-upsert-failed", notifyError, {
         runId,
