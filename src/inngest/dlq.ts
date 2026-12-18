@@ -72,14 +72,23 @@ export function prepareOriginalEvent(value: unknown): unknown {
   return { truncated: true, bytes, keys };
 }
 
-/** Strip bearer tokens / key=value secrets that leak into free-text error messages. */
+/** Strip bearer tokens / key=value secrets / known credential prefixes that leak into free-text error messages. */
 export function scrubSecretText(text: string): string {
   return text
     .replace(/Bearer\s+[A-Za-z0-9._~+/=-]+/gi, `Bearer ${DLQ_REDACTED}`)
     .replace(
-      /("?(?:access_token|refresh_token|client_secret|api[_-]?key|password|authorization)"?\s*[:=]\s*)("[^"]*"|[^\s,&}]+)/gi,
+      /("?(?:access[_ -]?token|refresh[_ -]?token|client[_ -]?secret|api[_ -]?key|authorization)"?\s*[:=]\s*)("[^"]*"|'[^']*'|[^\s,;)"'&}]+)/gi,
       `$1"${DLQ_REDACTED}"`,
-    );
+    )
+    .replace(
+      /("?\b(?:token|secret|password|passwd|api_key|apikey)"?\s*[:=]\s*)("[^"]*"|'[^']*'|[^\s,;)"'&}]+)/gi,
+      `$1"${DLQ_REDACTED}"`,
+    )
+    .replace(
+      /\b(?:sk_live|sk_test|rk_live|rk_test|re_live|re_test|whsec|qbo_live_tok)_[A-Za-z0-9_-]{8,}\b/g,
+      DLQ_REDACTED,
+    )
+    .replace(/\b(?:re|rt)_[A-Za-z0-9_-]{12,}\b/g, DLQ_REDACTED);
 }
 
 /**

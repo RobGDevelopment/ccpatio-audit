@@ -775,8 +775,12 @@ if ( function_exists( 'ccpatio_hub_read_product_addons' ) && function_exists( 'c
 // 7. Source-text contracts (only when a baked plugin file is available).
 if ( null !== $source ) {
 	// v1.8.6 zero-trust contract or later (v1.8.7 adds the $25 price_floor_edit_guard).
-	h_assert( 'baked: Version >= 1.8.6 header', 1 === preg_match( '/Version: 1\.8\.(?:[6-9]|1[0-9])\b/', $source ) );
-	h_assert( 'baked: build meta >= 1.8.6-zero-trust', 1 === preg_match( '/content="1\.8\.(?:[6-9]|1[0-9])-(?:(?:pbr3d-)?zero-trust|airgap-a2-legacy-w3d|airgap-a2-hub32-w3d|airgap-a2-ux-polish)"/', $source ) );
+	$header_ver_ok = 1 === preg_match( '/Version:\s*([0-9]+\.[0-9]+\.[0-9]+)\b/', $source, $header_ver_m )
+		&& version_compare( $header_ver_m[1], '1.8.6', '>=' );
+	h_assert( 'baked: Version >= 1.8.6 header', $header_ver_ok, $header_ver_m[1] ?? 'missing' );
+	$build_meta_ok = 1 === preg_match( '/content="([0-9]+\.[0-9]+\.[0-9]+)-(?:(?:pbr3d-)?zero-trust|airgap-a2-legacy-w3d|airgap-a2-hub32-w3d|airgap-a2-ux-polish)"/', $source, $build_meta_m )
+		&& version_compare( $build_meta_m[1], '1.8.6', '>=' );
+	h_assert( 'baked: build meta >= 1.8.6-zero-trust', $build_meta_ok, $build_meta_m[1] ?? 'missing' );
 	h_assert( 'baked: fail-closed commerce gate defined', 1 === preg_match( '/function\s+ccpatio_hub_try_filter_(?:closed|commerce_guard)\s*\(/', $source ) );
 	h_assert( 'baked: store_api_compat marker', false !== strpos( $source, 'store_api_compat' ) );
 	h_assert( 'baked: allow_commerce_downgrade marker', false !== strpos( $source, 'allow_commerce_downgrade' ) );

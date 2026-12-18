@@ -59,6 +59,10 @@ const ciKnownFailing = [
   "tests/highrez-swatch-pipeline.test.ts",
   // 1 failing: parses & imports Dekton sidearm ($300) + Ironwood ($200), re: expected 'Fabric color swatches in Hub: Configu…' to conta (follow-up)
   "tests/hub-woo-inline-addons-and-ironwood.test.ts",
+  // runner-incompatible: needs untracked local workstation fixture files (follow-up)
+  "tests/intake-media-certification-studio.test.ts",
+  // runner-incompatible: needs untracked local workstation fixture files (follow-up)
+  "tests/intake-split-studio-realtime-crop.test.ts",
   // 1 failing: stale source-text contract: 'Upload Product Photo (JPG/PNG/WebP)' (follow-up)
   "tests/inventory-sql-fix-media-studio-and-tooltip-polish.test.ts",
   // 1 failing: stale source-text contract: /Stage New .+ in Intake/ (follow-up)
@@ -79,6 +83,12 @@ const ciKnownFailing = [
   "tests/plugin-v176-pull-feed-php-lint-and-spinner.test.ts",
   // 1 failing: stale source-text contract: 'Download ccpatio-hub-shipping.zip (v1…' (follow-up)
   "tests/plugin-v178-pull-feed-504-resilience.test.ts",
+  // runner-incompatible: needs Docker container on runner (follow-up)
+  "tests/plugin-v186-zero-trust.test.ts",
+  // runner-incompatible: needs Docker container on runner (follow-up)
+  "tests/plugin-v186-zero-trust-runtime.test.ts",
+  // runner-incompatible: needs Docker container on runner (follow-up)
+  "tests/plugin-v1815-ux-polish.test.ts",
   // 1 failing: plugin build tag no longer matches /^zero-trust/ (follow-up)
   "tests/plugin-zip-regen-and-staging-pull-gate.test.ts",
   // 1 failing: resolves Weather-Proof Covers at $250 and pillows 17 / 23 / : expected [ [ 'FIN-SQB-MIS-23X23', 95 ], …(3) ] to deeply e (follow-up)
@@ -135,6 +145,8 @@ const ciKnownFailing = [
   "tests/woo-auto-provision-and-apf-guard.test.ts",
   // 1 failing: runWooHarvest3d dry_run / apply fills empty unlocked Hub glb: expected +0 to be 1 (follow-up)
   "tests/woo-cutover-watchouts-hardening.test.ts",
+  // runner-incompatible: needs untracked local workstation fixture files (follow-up)
+  "tests/woo-hub-full-field-matrix.test.ts",
 ];
 
 export default defineConfig({

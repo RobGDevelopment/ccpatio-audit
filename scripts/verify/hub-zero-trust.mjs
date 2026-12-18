@@ -240,6 +240,17 @@ function harnessVerdict(r) {
   return { ok, summary, fails };
 }
 
+function semverGte(ver, min) {
+  if (!ver || !min) return false;
+  const a = String(ver).split(".").map((n) => Number.parseInt(n, 10));
+  const b = String(min).split(".").map((n) => Number.parseInt(n, 10));
+  if (a.length !== 3 || b.length !== 3 || a.some(Number.isNaN) || b.some(Number.isNaN)) return false;
+  for (let i = 0; i < 3; i += 1) {
+    if (a[i] !== b[i]) return a[i] > b[i];
+  }
+  return true;
+}
+
 async function phpSection() {
   const lines = [];
   const docker = dockerAvailable();
@@ -304,10 +315,19 @@ async function phpSection() {
       check(`shipped zip extracts ccpatio-hub-shipping.php (${zip})`, false, error ?? "php file not found in zip");
     } else {
       const src = readFileSync(php, "utf8");
-      check("shipped zip header Version: 1.8.6 + 1.8.6-zero-trust build meta", src.includes("Version: 1.8.6") && src.includes('content="1.8.6-zero-trust"'));
+      const headerVer = src.match(/Version:\s*([0-9]+\.[0-9]+\.[0-9]+)\b/)?.[1] ?? null;
+      const metaVer =
+        src.match(
+          /content="([0-9]+\.[0-9]+\.[0-9]+)-(?:(?:pbr3d-)?zero-trust|airgap-a2-legacy-w3d|airgap-a2-hub32-w3d|airgap-a2-ux-polish)"/,
+        )?.[1] ?? null;
+      check(
+        "shipped zip header Version >= 1.8.6 + build meta >= 1.8.6",
+        semverGte(headerVer, "1.8.6") && semverGte(metaVer, "1.8.6"),
+        `header=${headerVer ?? "missing"} meta=${metaVer ?? "missing"}`,
+      );
       writeFileSync(join(dir, "shipped-ccpatio-hub-shipping.php"), src, "utf8");
       const z = harnessVerdict(dockerPhp("php:8.3-cli", dir, [`/work/${HARNESS}`], { CCPATIO_BAKED_PHP: "/work/shipped-ccpatio-hub-shipping.php" }));
-      check("php:8.3-cli harness on SHIPPED v1.8.6 zip", z.ok, `${z.summary}${z.fails.length ? ` | ${z.fails.slice(0, 3).join(" | ")}` : ""}`);
+      check(`php:8.3-cli harness on SHIPPED v${headerVer ?? "unknown"} zip`, z.ok, `${z.summary}${z.fails.length ? ` | ${z.fails.slice(0, 3).join(" | ")}` : ""}`);
     }
   }
   return {
