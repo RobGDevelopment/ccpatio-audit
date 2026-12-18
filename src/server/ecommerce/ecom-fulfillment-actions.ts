@@ -647,6 +647,9 @@ async function persistDepositReliefRecord(
           posted_at: record.postedAt,
           updated_at: record.now,
         },
+        // A posted row is final: never let a later held/idempotent attempt
+        // overwrite its status or wipe its qbo_journal_entry_id.
+        setWhere: sql`${deposit_relief_entries.status} <> 'posted'`,
       });
     return true;
   } catch (error) {
@@ -902,7 +905,11 @@ async function postOrDryRecognition(input: {
 
   const findExisting =
     input.deps.findExistingByDocNumber ?? findQboJournalEntryByDocNumber;
-  const existing = await findExisting(docNumber);
+  // Recognition is order-level: also adopt a pre-PR-04 JE posted under the
+  // legacy `ASC606-WOO-<id>` DocNumber so a re-run never double-relieves deposits.
+  const existing =
+    (await findExisting(docNumber)) ??
+    (await findExisting(recognitionDocNumber(input.wooOrderId)));
   if (existing) {
     await persistDepositReliefRecord(input.db, {
       docNumber,
@@ -1199,7 +1206,9 @@ export async function recognizeEcommerceShipment(input: {
     correlationKey: mirror.correlation_key,
     ghlOpportunityId: mirror.ghl_opportunity_id,
     quoteRef: input.quoteRef ?? null,
-    shipmentId: input.shipmentId ?? input.trackingOrBol ?? "1",
+    // Never key the DocNumber on tracking/BOL: dispatched and delivered must
+    // share one order-level DocNumber so recognition posts at most once.
+    shipmentId: input.shipmentId ?? "1",
     amounts: input.amounts,
     carrierMode: plan.carrierModeForBuilder,
     note: `WOO-${wooOrderId} ${plan.mode} ASC 606 recognition (${input.targetStage})`,

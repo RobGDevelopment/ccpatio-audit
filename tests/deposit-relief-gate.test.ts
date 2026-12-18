@@ -734,6 +734,159 @@ describe("PR-04 PGlite fulfillment orchestration + origin-deposit guard + idempo
     expect(postJe).not.toHaveBeenCalled();
   });
 
+  it("a held (log_mode) delivered attempt never overwrites the posted dispatched row", async () => {
+    const { db } = await createPr04Db();
+    await seedMirror(db, { woo_order_id: "31003", correlation_key: "path_b:31003" });
+    await db.insert(saga_runs).values({
+      saga_type: "woo_order_deposit",
+      correlation_key: "woo:31003",
+      status: "COMPLETED",
+      current_step: "ledger_posted_to_qbo",
+      deposit_ref: "qbo_je:9003:WOO-DEP-31003",
+    });
+    const postJe = vi.fn(async (body: Record<string, unknown>) => ({
+      journalEntryId: "JE-REL-31003",
+      docNumber: String(body.DocNumber),
+    }));
+    const base = {
+      ORDER_PIPELINE_MODE: "live",
+      DEPOSIT_RELIEF_CUTOVER_DATE: "2026-12-18",
+      QBO_CUSTOMER_DEPOSIT_ACCOUNT_ID: "27",
+    };
+    const mk = (env: Record<string, string>) => ({
+      db,
+      loadGaapConfig: async () => LIVE_LIKE_GAAP_CONFIG,
+      findExistingByDocNumber: vi.fn(async () => null),
+      postJournalEntry: postJe,
+      now: () => new Date("2026-12-18T19:00:00Z"),
+      env,
+    });
+    await recognizeEcommerceShipment({
+      wooOrderId: "31003",
+      targetStage: "dispatched",
+      actor: ACTOR,
+      amounts: AMOUNTS,
+      deps: mk({ ...base, DEPOSIT_RELIEF_MODE: "live" }),
+    });
+    const held = await recognizeEcommerceShipment({
+      wooOrderId: "31003",
+      targetStage: "delivered",
+      actor: ACTOR,
+      amounts: AMOUNTS,
+      deps: mk({ ...base, DEPOSIT_RELIEF_MODE: "log" }),
+    });
+    expect(held.ok && held.qbo.outcome).toBe("held");
+    expect(postJe).toHaveBeenCalledTimes(1);
+    const rows = await db
+      .select()
+      .from(deposit_relief_entries)
+      .where(eq(deposit_relief_entries.doc_number, "DEP-REL-31003-1"));
+    expect(rows[0]?.status).toBe("posted");
+    expect(rows[0]?.qbo_journal_entry_id).toBe("JE-REL-31003");
+  });
+
+  it("dispatched + delivered with different tracking/BOL share one DocNumber (1 POST)", async () => {
+    const { db } = await createPr04Db();
+    await seedMirror(db, { woo_order_id: "31001", correlation_key: "path_b:31001" });
+    await db.insert(saga_runs).values({
+      saga_type: "woo_order_deposit",
+      correlation_key: "woo:31001",
+      status: "COMPLETED",
+      current_step: "ledger_posted_to_qbo",
+      deposit_ref: "qbo_je:9001:WOO-DEP-31001",
+    });
+    const postedDocs = new Map<string, string>();
+    const findExisting = vi.fn(async (docNumber: string) => {
+      const id = postedDocs.get(docNumber);
+      return id ? { id, docNumber } : null;
+    });
+    const postJe = vi.fn(async (body: Record<string, unknown>) => {
+      const doc = String(body.DocNumber);
+      postedDocs.set(doc, "JE-REL-31001");
+      return { journalEntryId: "JE-REL-31001", docNumber: doc };
+    });
+    const liveEnv = {
+      ORDER_PIPELINE_MODE: "live",
+      DEPOSIT_RELIEF_MODE: "live",
+      DEPOSIT_RELIEF_CUTOVER_DATE: "2026-12-18",
+      QBO_CUSTOMER_DEPOSIT_ACCOUNT_ID: "27",
+    };
+    const deps = (env: Record<string, string>) => ({
+      db,
+      loadGaapConfig: async () => LIVE_LIKE_GAAP_CONFIG,
+      findExistingByDocNumber: findExisting,
+      postJournalEntry: postJe,
+      now: () => new Date("2026-12-18T19:00:00Z"),
+      env,
+    });
+
+    const dispatched = await recognizeEcommerceShipment({
+      wooOrderId: "31001",
+      targetStage: "dispatched",
+      actor: ACTOR,
+      amounts: AMOUNTS,
+      trackingOrBol: "FEDEX-TRK-AAA",
+      deps: deps(liveEnv),
+    });
+    const delivered = await recognizeEcommerceShipment({
+      wooOrderId: "31001",
+      targetStage: "delivered",
+      actor: ACTOR,
+      amounts: AMOUNTS,
+      trackingOrBol: "BOL-BBB",
+      deps: deps(liveEnv),
+    });
+    expect(dispatched.ok && dispatched.qbo.outcome).toBe("posted");
+    expect(delivered.ok && delivered.qbo.outcome).toBe("idempotent_hit");
+    expect(postJe).toHaveBeenCalledTimes(1);
+    expect(postedDocs.has("DEP-REL-31001-1")).toBe(true);
+
+    const rows = await db
+      .select()
+      .from(deposit_relief_entries)
+      .where(eq(deposit_relief_entries.doc_number, "DEP-REL-31001-1"));
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.status).toBe("posted");
+    expect(rows[0]?.qbo_journal_entry_id).toBe("JE-REL-31001");
+  });
+
+  it("adopts a legacy ASC606-WOO-<id> recognition JE instead of re-posting relief", async () => {
+    const { db } = await createPr04Db();
+    await seedMirror(db, { woo_order_id: "31002", correlation_key: "path_b:31002" });
+    await db.insert(saga_runs).values({
+      saga_type: "woo_order_deposit",
+      correlation_key: "woo:31002",
+      status: "COMPLETED",
+      current_step: "ledger_posted_to_qbo",
+      deposit_ref: "qbo_je:9002:WOO-DEP-31002",
+    });
+    const findExisting = vi.fn(async (docNumber: string) =>
+      docNumber === "ASC606-WOO-31002" ? { id: "JE-LEGACY-1", docNumber } : null,
+    );
+    const postJe = vi.fn();
+    const res = await recognizeEcommerceShipment({
+      wooOrderId: "31002",
+      targetStage: "delivered",
+      actor: ACTOR,
+      amounts: AMOUNTS,
+      deps: {
+        db,
+        loadGaapConfig: async () => LIVE_LIKE_GAAP_CONFIG,
+        findExistingByDocNumber: findExisting,
+        postJournalEntry: postJe,
+        now: () => new Date("2026-12-18T19:00:00Z"),
+        env: {
+          ORDER_PIPELINE_MODE: "live",
+          DEPOSIT_RELIEF_MODE: "live",
+          DEPOSIT_RELIEF_CUTOVER_DATE: "2026-12-18",
+          QBO_CUSTOMER_DEPOSIT_ACCOUNT_ID: "27",
+        },
+      },
+    });
+    expect(res.ok && res.qbo.outcome).toBe("idempotent_hit");
+    expect(postJe).not.toHaveBeenCalled();
+  });
+
   it("migration 0092 enables RLS, revokes anon/authenticated, and is registered at idx 94 in _journal.json", () => {
     const sql0092 = readRepo(
       "src/server/db/migrations/0092_deposit_relief_ledger.sql",
