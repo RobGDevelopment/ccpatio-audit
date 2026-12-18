@@ -163,7 +163,9 @@ export function sanitizeEmbedEmailParam(
   if (!trimmed) return null;
   if (/\{\{[^}]*\}\}/.test(trimmed)) return null;
   if (!trimmed.includes("@")) return null;
-  return trimmed.toLowerCase();
+  // Query strings decode an unescaped "+" to a space (yardi+pv@ → "yardi pv@").
+  // Email addresses never contain whitespace, so restore the "+".
+  return trimmed.replace(/\s+/g, "+").toLowerCase();
 }
 
 export async function embedAuthCookieValue(secret: string): Promise<string> {

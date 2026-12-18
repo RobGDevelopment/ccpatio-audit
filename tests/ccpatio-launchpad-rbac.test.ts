@@ -58,12 +58,17 @@ describe("ccpatio-launchpad-rbac — allowlist grants", () => {
     expect(cards.map((c) => c.id)).toEqual(["ghlhub"]);
   });
 
-  it("external dev (Yardi) is scoped to WOOHUB only", () => {
-    const access = resolveLaunchpadAccess({ email: "yardi@primeview.com" });
-    expect(access.approved).toBe(true);
-    expect(listActiveModulesForAccess(access)).toEqual(["woohub"]);
-    expect(canAccessLaunchpadModule(access, "dictionary")).toBe(false);
-    expect(canAccessLaunchpadModule(access, "ghlhub")).toBe(false);
+  it("external dev (Yardi) is scoped to WOOHUB + storefront catalog (GHLHUB) only", () => {
+    // HOTFIX-YARDI-ACCESS: Yardi is now a scoped Storefront Partner as well.
+    for (const email of ["yardi@primeview.com", "yardi+pv@primeview.com"]) {
+      const access = resolveLaunchpadAccess({ email });
+      expect(access.approved).toBe(true);
+      expect(access.isSuperAdmin).toBe(false);
+      expect(access.isStorefrontPartner).toBe(true);
+      expect(listActiveModulesForAccess(access)).toEqual(["woohub", "ghlhub"]);
+      expect(canAccessLaunchpadModule(access, "dictionary")).toBe(false);
+      expect(canAccessLaunchpadModule(access, "quarantine")).toBe(false);
+    }
   });
 
   it("super-admin email sees both active cards (WOOHUB + GHLHUB)", () => {

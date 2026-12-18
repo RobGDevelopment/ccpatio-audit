@@ -99,6 +99,7 @@ export const LAUNCHPAD_CATALOG_OPS_EMAILS = [
 
 export const LAUNCHPAD_EXTERNAL_DEV_EMAILS = [
   "yardi@primeview.com",
+  "yardi+pv@primeview.com",
   "john@primeview.com",
 ] as const;
 
@@ -109,6 +110,9 @@ export const LAUNCHPAD_EXTERNAL_DEV_EMAILS = [
  */
 export const LAUNCHPAD_STOREFRONT_PARTNER_EMAILS = [
   "johns@primeview.com",
+  // Yardi (PrimeView): WooCommerce + catalog data only; Hub internals stay locked.
+  "yardi@primeview.com",
+  "yardi+pv@primeview.com",
 ] as const;
 
 /** Parse optional comma-separated `HUB_STOREFRONT_PARTNER_EMAILS` env var. */

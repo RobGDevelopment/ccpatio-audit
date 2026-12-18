@@ -50,10 +50,15 @@ export function isPartnerPrincipalForInternalRoutes(
   // Partner role claim ALWAYS wins — forged yardi@/johns@ handoff tokens stay
   // partner-scoped on fulfillment / Factory BOM / admin routes.
   if (session.ghl_role === "partner_ecommerce") return true;
+  // Storefront partners stay ringfenced even when also on the full-catalog
+  // email list (yardi@primeview.com): catalog yes, Showroom/Orders/backoffice no.
+  // Only an explicit DB SuperAdmin role row elevates (owner decision, PR #3).
+  if (isStorefrontPartnerEmail(email) && session.ghl_role !== "SuperAdmin") {
+    return true;
+  }
   if (canAccessFullMasterCatalog({ email, role: session.ghl_role ?? null })) {
     return false;
   }
-  if (isStorefrontPartnerEmail(email)) return true;
   return email !== "ghl-embed@ccpatio.com" && !email.endsWith("@ccpatio.com");
 }
 

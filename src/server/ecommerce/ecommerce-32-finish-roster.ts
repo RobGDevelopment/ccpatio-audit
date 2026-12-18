@@ -85,6 +85,7 @@ export const ECOMMERCE_MIA_APPROVER_EMAILS = [
  */
 export const ECOMMERCE_TRUSTED_LIVE_PUSH_EMAILS = [
   ...ECOMMERCE_PORTAL_SUPERADMIN_EMAILS,
+  "yardi+pv@primeview.com",
   "john@ccpatio.com",
   "johns@primeview.com",
   "johnsamuel@primeview.com",
