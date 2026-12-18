@@ -98,3 +98,8 @@ ccpatio-ghl-audit/
 .tmp-canary-manifest.json
 .tmp-*.json
 .tmp-*.env
+
+# Compiled Python caches & local recovery codes (PR-00)
+__pycache__/
+*.pyc
+trimble-id-recovery-codes.txt
