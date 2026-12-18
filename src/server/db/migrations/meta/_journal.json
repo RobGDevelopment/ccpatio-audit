@@ -610,6 +610,41 @@
       "when": 1797174000000,
       "tag": "0084_ecommerce_listings_storefront_copy_and_active",
       "breakpoints": true
+    },
+    {
+      "idx": 87,
+      "version": "7",
+      "when": 1797260400000,
+      "tag": "0085_local_0084_parity",
+      "breakpoints": true
+    },
+    {
+      "idx": 88,
+      "version": "7",
+      "when": 1797346800000,
+      "tag": "0086_sentinel_staff_and_liz",
+      "breakpoints": true
+    },
+    {
+      "idx": 89,
+      "version": "7",
+      "when": 1797433200000,
+      "tag": "0087_unify_tenjam_ironwood_finish_assets",
+      "breakpoints": true
+    },
+    {
+      "idx": 90,
+      "version": "7",
+      "when": 1797519600000,
+      "tag": "0088_v2_candidate_tracking_columns",
+      "breakpoints": true
+    },
+    {
+      "idx": 91,
+      "version": "7",
+      "when": 1797606000000,
+      "tag": "0089_pr47_standard_pillows_and_approval",
+      "breakpoints": true
     }
   ]
 }

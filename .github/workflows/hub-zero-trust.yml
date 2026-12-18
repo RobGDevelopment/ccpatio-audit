@@ -29,6 +29,9 @@ jobs:
         with:
           node-version: "22"
       - run: npm ci --no-audit --no-fund
+      # Every src/server/db/migrations/*.sql must have a _journal.json entry; `when` strictly increasing.
+      - name: verify:journal-parity
+        run: node scripts/verify/journal-parity.mjs
       - name: Pull PHP harness images
         run: |
           docker pull -q php:8.2-cli

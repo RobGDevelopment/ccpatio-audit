@@ -614,8 +614,8 @@ describe("Workstream 4 + Lock #4 — Migration 0082, Quarantine 23505 Handling, 
     expect(qStoreSrc).toContain("23505");
 
     const ciYaml = readFileSync(path.join(ROOT, ".github/workflows/middleware.yml"), "utf8");
-    expect(ciYaml).toContain("tests/post-audit-hardening-v172.test.ts");
-    expect(ciYaml).toContain("tests/unified-prelaunch-remediation.test.ts");
+    // CI runs the full suite (no explicit file list), so this file and unified-prelaunch run by default.
+    expect(ciYaml).toMatch(/^\s+run: npx vitest run\s*$/m);
     expect(ciYaml).toContain("npm run db:check");
     expect(ciYaml).not.toContain("tests/mto-cutover-ringfence-and-clover-audit.test.ts");
 

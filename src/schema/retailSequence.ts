@@ -1,9 +1,9 @@
 /**
- * Canonical Retail happy path — from AntiGravity_SOP_Ingestion.json
- * workflow `retail-az-e2e-happy-path` (exact 50 steps, step_index order).
+ * Canonical Retail happy path — from the SOP ingestion workflow
+ * `retail-az-e2e-happy-path` (exact 50 steps, step_index order).
  */
 
-import agRetail from "./ag_retail_happy_path.json";
+import retailHappyPath from "./retail_happy_path.json";
 
 type SequenceStep = {
   nodeId: string;
@@ -19,7 +19,7 @@ type SequenceStep = {
   };
 };
 
-type AgStep = {
+type RawStep = {
   step_index: number;
   node_id: string;
   stage_id: string | null;
@@ -34,7 +34,7 @@ type AgStep = {
   } | null;
 };
 
-function agStepToSequence(s: AgStep): SequenceStep {
+function rawStepToSequence(s: RawStep): SequenceStep {
   const step: SequenceStep = {
     nodeId: s.node_id,
     travelEdges: [...(s.travel_edges ?? [])],
@@ -57,15 +57,15 @@ function agStepToSequence(s: AgStep): SequenceStep {
   return step;
 }
 
-/** Exact 50-step Retail AZ E2E happy path from AG JSON */
-export function loadAgRetailHappyPath(): SequenceStep[] {
-  const steps = (agRetail as { steps: AgStep[] }).steps;
+/** Exact 50-step Retail AZ E2E happy path from the SOP JSON */
+export function loadRetailHappyPath(): SequenceStep[] {
+  const steps = (retailHappyPath as { steps: RawStep[] }).steps;
   if (!steps?.length) {
-    throw new Error("ag_retail_happy_path.json has no steps");
+    throw new Error("retail_happy_path.json has no steps");
   }
   return [...steps]
     .sort((a, b) => a.step_index - b.step_index)
-    .map(agStepToSequence);
+    .map(rawStepToSequence);
 }
 
-export const AG_RETAIL_HAPPY_PATH: SequenceStep[] = loadAgRetailHappyPath();
+export const RETAIL_HAPPY_PATH: SequenceStep[] = loadRetailHappyPath();

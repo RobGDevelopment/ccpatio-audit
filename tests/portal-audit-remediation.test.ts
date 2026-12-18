@@ -115,7 +115,7 @@ const isLocalTestDb = Boolean(
 );
 const runDbTests = process.env.RUN_DB_TESTS === "1" && hasDb && isLocalTestDb;
 
-describe("Antigravity Portal Audit Remediation — Offline Contracts (P0-1, P0-4, P0-5, P1-1, P1-3, P1-4, P2)", () => {
+describe("Portal Audit Remediation — Offline Contracts (P0-1, P0-4, P0-5, P1-1, P1-3, P1-4, P2)", () => {
   it("P0-1: committed snapshot is price-scrubbed and yields 100% identical cleanup counts when tmp/ is absent", () => {
     const snapPath = path.join(
       process.cwd(),
@@ -668,7 +668,7 @@ describe("Antigravity Portal Audit Remediation — Offline Contracts (P0-1, P0-4
 });
 
 describe.skipIf(!runDbTests)(
-  "Antigravity Portal Audit Remediation — Local Test Postgres Empirical Proofs (P0-2, P0-3, P1-2)",
+  "Portal Audit Remediation — Local Test Postgres Empirical Proofs (P0-2, P0-3, P1-2)",
   () => {
     const suffix = Date.now().toString(36).toUpperCase();
     const undoSku = `FIN-QA-UNDO-42X42-${suffix}`;
