@@ -37,6 +37,26 @@ import {
   catalogRowsFromNeedsMedia,
 } from "./Product3dMediaDrawer";
 import { ECOMMERCE_32_FINISH_COUNT } from "@/lib/ecommerce-roster";
+import {
+  INTAKE_IMAGE_MAX,
+  INTAKE_MODEL_MAX,
+  INTAKE_PDF_MAX,
+  intakeCapLabel,
+  planIntakeUpload,
+  sha256HexOfBlob,
+} from "@/server/ecommerce/intake-upload-policy";
+
+/** "Photos & spec PDFs ≤ 50 MB · 3D ≤ 100 MB": the same constants the sign route enforces. */
+const INTAKE_CAPS_COPY = `Photos ≤ ${intakeCapLabel(INTAKE_IMAGE_MAX)} · spec PDFs ≤ ${intakeCapLabel(
+  INTAKE_PDF_MAX,
+)} · 3D ≤ ${intakeCapLabel(INTAKE_MODEL_MAX)}`;
+
+/**
+ * Below md (768px) every interactive control gets a ≥44px tap target and the studio cannot
+ * scroll sideways (Samsung 412px / iPhone 390px GHL WebViews). md:/lg: desktop is untouched.
+ */
+const MOBILE_STUDIO =
+  "max-md:min-w-0 max-md:overflow-x-hidden max-md:[&_button]:min-h-11 max-md:[&_button]:min-w-11 max-md:[&_input:not([type=file])]:min-h-11 max-md:[&_select]:min-h-11 max-md:[&_textarea]:text-base max-md:[&_input:not([type=file])]:text-base";
 
 /* ───────────────────────── constants ───────────────────────── */
 
@@ -75,9 +95,9 @@ const FIELD_TEXTAREA =
   "w-full max-h-24 rounded border border-slate-300 bg-white px-2 py-1.5 text-xs text-slate-900 placeholder:text-slate-400 focus:border-slate-500 focus:outline-none";
 const LABEL = "block text-[10px] font-semibold uppercase tracking-wide text-slate-700";
 
-/** webp/mp4/glb/pdf per the intake policy (+ jpg/png/webm/usdz which the sign route also accepts). */
+/** Photos / .glb / .usdz / spec .pdf per the intake policy. No video: MP4 is disabled for Phase 2. */
 export const INTAKE_MEDIA_ACCEPT =
-  ".webp,.png,.jpg,.jpeg,.mp4,.webm,.glb,.usdz,.pdf,image/webp,image/png,image/jpeg,video/mp4,video/webm,model/gltf-binary,application/pdf";
+  ".webp,.png,.jpg,.jpeg,.glb,.usdz,.pdf,image/webp,image/png,image/jpeg,model/gltf-binary,application/pdf";
 
 function chip(active: boolean) {
   return `rounded-full border px-3 py-1.5 text-xs font-semibold transition-all ${
@@ -104,26 +124,35 @@ function statusDot(status: string): string {
 
 /* ───────────────────────── client upload helpers ───────────────────────── */
 
-export type IntakeUploadKind = "product_render" | "product_video" | "product_3d" | "product_pdf";
+export type IntakeUploadKind = "product_render" | "product_3d" | "product_pdf";
 
 export function intakeKindForFilename(filename: string): IntakeUploadKind | null {
   const ext = filename.toLowerCase().split(".").pop() ?? "";
   if (["webp", "png", "jpg", "jpeg"].includes(ext)) return "product_render";
-  if (["mp4", "webm"].includes(ext)) return "product_video";
   if (["glb", "usdz"].includes(ext)) return "product_3d";
   if (ext === "pdf") return "product_pdf";
   return null;
 }
 
-/** Client SHA-256 (Web Crypto) — hex. Throws when Web Crypto is unavailable (insecure context). */
+/**
+ * Staging-time precheck with the SAME pure policy the sign route enforces (type, video ban,
+ * 50 / 100 MB caps), so an oversize file is rejected before it is ever read or hashed.
+ */
+export function intakePrecheckError(file: Pick<File, "name" | "size">): string | null {
+  const kind = intakeKindForFilename(file.name);
+  if (/\.(mp4|webm|mov|m4v)$/i.test(file.name)) return "Video uploads are disabled for Phase 2";
+  if (!kind || !file.size) return "Invalid file type or empty";
+  const plan = planIntakeUpload({ kind, filename: file.name, byteSize: file.size });
+  return plan.ok ? null : plan.reason;
+}
+
+/**
+ * Client SHA-256 hex. Files above 8 MB stream through a bounded-memory incremental hasher in
+ * 4 MB slices, so 50-100 MB uploads no longer `arrayBuffer()` the whole file inside a mobile
+ * WebView (OOM / tab crash). Also works without `crypto.subtle` (insecure context).
+ */
 export async function sha256Hex(file: Blob): Promise<string> {
-  if (typeof crypto === "undefined" || !crypto.subtle) {
-    throw new Error("Web Crypto unavailable (HTTPS required) — cannot compute SHA-256");
-  }
-  const digest = await crypto.subtle.digest("SHA-256", await file.arrayBuffer());
-  return Array.from(new Uint8Array(digest))
-    .map((b) => b.toString(16).padStart(2, "0"))
-    .join("");
+  return sha256HexOfBlob(file);
 }
 
 function isAbortError(error: unknown): boolean {
@@ -190,7 +219,7 @@ export function classifyIntakeDrop(
   if (!file.size || file.size <= 0) return "rejected";
   // .gltf is accepted only as a redirect hint; signed upload policy is .glb binary.
   if (/\.gltf$/i.test(file.name)) return opts?.allowGlb ? "rejected" : "glb_redirect";
-  if (!intakeKindForFilename(file.name)) return "rejected";
+  if (intakePrecheckError(file)) return "rejected";
   return "valid";
 }
 
@@ -211,6 +240,8 @@ type IntakeUploadResult =
       bucket: string;
       byteSize: number | null;
       sha256: string;
+      /** Listing SSOT persistence note when attachToListing was requested. */
+      listingNote: string | null;
     }
   | { ok: false; error: string };
 
@@ -224,16 +255,16 @@ async function uploadIntakeFile(opts: {
   fetcher?: typeof fetch;
   file: File;
   wooSku: string;
+  /** Persist renders / spec PDFs onto this SKU's ecommerce_listings row (Mode B only). */
+  attachToListing?: boolean;
   onPhase: (phase: "hashing" | "uploading" | "committing") => void;
   onProgress: (pct: number) => void;
   signal?: AbortSignal;
 }): Promise<IntakeUploadResult> {
   const kind = intakeKindForFilename(opts.file.name);
-  if (!kind) {
-    return { ok: false, error: "Invalid file type or empty" };
-  }
-  if (!opts.file.size) {
-    return { ok: false, error: "Invalid file type or empty" };
+  const precheck = intakePrecheckError(opts.file);
+  if (!kind || precheck) {
+    return { ok: false, error: precheck ?? "Invalid file type or empty" };
   }
   const token = resolveEmbedUploadToken(opts.embedToken);
   const headers: Record<string, string> = { "content-type": "application/json" };
@@ -282,6 +313,7 @@ async function uploadIntakeFile(opts: {
         path: sign.path,
         byteSize: opts.file.size,
         sha256,
+        attachToListing: opts.attachToListing === true,
       }),
     });
     const commit = await readJson(commitRes);
@@ -291,14 +323,26 @@ async function uploadIntakeFile(opts: {
         error: String(commit.error ?? `Commit failed (HTTP ${commitRes.status})`),
       };
     }
+    const listing = (commit.listing ?? null) as
+      | { persisted: true; field: string }
+      | { persisted: false; reason: string }
+      | null;
     return {
       ok: true,
       kind,
-      publicUrl: String(commit.publicUrl ?? sign.publicUrl ?? ""),
+      // Only the commit route decides public URLs (never a private-bucket URL from sign).
+      publicUrl: typeof commit.publicUrl === "string" ? commit.publicUrl : "",
       path: String(commit.path ?? sign.path ?? ""),
       bucket: String(commit.bucket ?? sign.bucket ?? ""),
       byteSize: typeof commit.byteSize === "number" ? commit.byteSize : opts.file.size,
       sha256,
+      listingNote: !listing
+        ? null
+        : listing.persisted
+          ? listing.field === "gallery_image_urls"
+            ? "added to listing gallery"
+            : "set as listing spec PDF"
+          : `not saved to listing: ${listing.reason}`,
     };
   } catch (error: unknown) {
     if (isAbortError(error)) throw error;
@@ -521,6 +565,7 @@ type UploadedMedia = {
   publicUrl: string;
   sha256: string;
   byteSize: number | null;
+  listingNote: string | null;
 };
 
 type QueueEntry = {
@@ -551,6 +596,8 @@ function MultiFileDrop({
   onRouteTo3dMedia,
   /** When true (Product Media Mode B), .glb stages for upload instead of redirect banner. */
   allowGlb = false,
+  /** Mode B: persist committed renders / spec PDFs onto the SKU's listing (SSOT). */
+  attachToListing = false,
 }: {
   embedToken: string | null;
   wooSku: string;
@@ -562,6 +609,7 @@ function MultiFileDrop({
   onQueueCountChange?: (count: number) => void;
   onRouteTo3dMedia?: () => void;
   allowGlb?: boolean;
+  attachToListing?: boolean;
 }) {
   const { embedFetch } = useEmbedSession();
   const [queue, setQueue] = useState<QueueEntry[]>([]);
@@ -650,7 +698,7 @@ function MultiFileDrop({
           status: "rejected",
           phase: null,
           pct: 0,
-          error: "Invalid file type or empty",
+          error: intakePrecheckError(file) ?? "Invalid file type or empty",
           previewUrl: null,
         });
         continue;
@@ -697,6 +745,7 @@ function MultiFileDrop({
           fetcher: embedFetch,
           file: entry.file,
           wooSku: sku,
+          attachToListing,
           signal: ac.signal,
           onPhase: (phase) => patch(entry.id, { phase }),
           onProgress: (pct) => patch(entry.id, { pct }),
@@ -714,6 +763,7 @@ function MultiFileDrop({
           publicUrl: res.publicUrl,
           sha256: res.sha256,
           byteSize: res.byteSize,
+          listingNote: res.listingNote,
         });
       } catch (error: unknown) {
         if (isAbortError(error)) {
@@ -758,8 +808,11 @@ function MultiFileDrop({
           {label}
         </button>
         <p className="mt-2 text-[11px] text-slate-700">
-          Drop files to stage — .jpg / .png / .webp / .mp4 / .webm / .usdz / .pdf. Use Initiate batch
-          to upload. .glb / .gltf route to 3D Product Media.
+          Drop files to stage — .jpg / .png / .webp / .usdz / spec .pdf. Use Initiate batch to
+          upload. {allowGlb ? ".glb models upload here." : ".glb / .gltf route to 3D Product Media."}
+        </p>
+        <p className="mt-1 text-[11px] font-semibold text-slate-800" data-testid="intake-upload-caps">
+          {INTAKE_CAPS_COPY} · no video (MP4 disabled for Phase 2)
         </p>
         <input
           ref={inputRef}
@@ -855,7 +908,7 @@ function MultiFileDrop({
                   {q.error ? (
                     <span
                       role="alert"
-                      className="max-w-[8rem] truncate text-[10px] font-semibold text-rose-900"
+                      className="max-w-[8rem] truncate text-[10px] font-semibold text-rose-900 max-md:max-w-full max-md:whitespace-normal max-md:break-words"
                       data-testid="intake-upload-error"
                       title={q.error}
                     >
@@ -917,14 +970,23 @@ function UploadResults({ items }: { items: UploadedMedia[] }) {
           <span className="font-mono text-slate-700" title={u.sha256}>
             sha256 {u.sha256.slice(0, 12)}…
           </span>
-          <a
-            href={u.publicUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="text-sky-800 hover:underline"
-          >
-            open
-          </a>
+          {u.publicUrl ? (
+            <a
+              href={u.publicUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-sky-800 hover:underline"
+            >
+              open
+            </a>
+          ) : (
+            <span className="text-slate-600">private (signed URL only)</span>
+          )}
+          {u.listingNote ? (
+            <span className="text-slate-700" data-testid="intake-upload-listing-note">
+              {u.listingNote}
+            </span>
+          ) : null}
         </li>
       ))}
     </ul>
@@ -1775,8 +1837,9 @@ function ProductMediaCenter({
           <div>
             <h3 className="text-sm font-semibold text-slate-900">Product media (Mode B)</h3>
             <p className="mt-1 text-xs text-slate-700">
-              Direct-to-Supabase signed upload — images, .mp4 video, .glb model, .pdf. SHA-256 is
-              computed in your browser before commit.
+              Direct-to-Supabase signed upload — photos, .glb / .usdz model, spec .pdf. SHA-256 is
+              computed in your browser before commit. Photos and spec PDFs are saved onto this
+              product&apos;s listing; 3D models still promote through Attach / Upload .GLB.
             </p>
           </div>
           {previewSku ? (
@@ -1808,8 +1871,9 @@ function ProductMediaCenter({
           disabled={!sku.trim()}
           testId="intake-media-dropzone"
           buttonTestId="intake-media-upload-btn"
-          label="Upload .webp / .mp4 / .glb / .pdf"
+          label="Upload photo / .glb / spec .pdf"
           allowGlb
+          attachToListing
           onUploaded={onUploaded}
           onQueueCountChange={onQueueCountChange}
         />
@@ -1828,8 +1892,6 @@ function ProductMediaCenter({
                 {u.kind === "product_render" ? (
                   // eslint-disable-next-line @next/next/no-img-element
                   <img src={u.publicUrl} alt={u.filename} className="h-full w-full object-cover" />
-                ) : u.kind === "product_video" ? (
-                  <video src={u.publicUrl} muted controls className="h-full w-full object-cover" />
                 ) : (
                   <a
                     href={u.publicUrl}
@@ -2096,7 +2158,10 @@ export default function IntakeMediaStudio({
   }));
 
   return (
-    <div className={compactHeader ? "space-y-3" : "mt-6 space-y-3"} data-testid="portal-panel-intake">
+    <div
+      className={`${compactHeader ? "space-y-3" : "mt-6 space-y-3"} ${MOBILE_STUDIO}`}
+      data-testid="portal-panel-intake"
+    >
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0 flex-1 space-y-2" data-testid="intake-swatch-header">
           <div className="flex flex-wrap items-center gap-2">
@@ -2179,7 +2244,7 @@ export default function IntakeMediaStudio({
           className="ml-auto inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
         >
           <UploadCloud className="h-3.5 w-3.5" />
-          + Upload New Media / Swatches / MP4 / 3D
+          + Upload New Media / Swatches / 3D
         </button>
       </div>
 

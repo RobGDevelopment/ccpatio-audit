@@ -14,11 +14,78 @@ export type FinishSlot = (typeof FINISH_SLOTS)[number];
 export type Product3dSlot = (typeof PRODUCT_3D_SLOTS)[number];
 export type AssetSlot = (typeof ASSET_SLOTS)[number];
 
-export const IMAGE_MAX_BYTES = 25 * 1024 * 1024;
-export const MODEL_MAX_BYTES = 100 * 1024 * 1024;
+/** Packet F3: images, spec PDFs and private documents share one 50 MiB cap (52_428_800 bytes). */
+export const IMAGE_MAX_BYTES = 52_428_800;
+export const PDF_MAX_BYTES = 52_428_800;
+export const MODEL_MAX_BYTES = 104_857_600;
 
 export const FINISH_BUCKET = "product-images";
 export const PRODUCT_3D_BUCKET = "cad-models";
+/** Public storefront spec / tear-sheet PDFs (Packet F3). */
+export const PRODUCT_SPECS_BUCKET = "product-specs";
+/** Private customer / order documents: signed URLs only, never a public URL. */
+export const PRODUCT_DOCUMENTS_BUCKET = "product-documents";
+
+export type StorageBucketPolicy = {
+  id: string;
+  public: boolean;
+  fileSizeLimit: number;
+  allowedMimeTypes: readonly string[];
+};
+
+/**
+ * Single source of truth for Supabase Storage bucket config, mirrored by
+ * supabase/migrations/20261222160000_phase2_50mb_specs_collada.sql and asserted by
+ * scripts/ops/ensure-asset-studio-buckets.ts. No bucket allows video/* (MP4 retired for Phase 2).
+ */
+export const STORAGE_BUCKET_POLICY: Record<
+  "product-images" | "product-documents" | "product-specs" | "cad-models",
+  StorageBucketPolicy
+> = {
+  "product-images": {
+    id: FINISH_BUCKET,
+    public: true,
+    fileSizeLimit: IMAGE_MAX_BYTES,
+    allowedMimeTypes: [
+      "image/jpeg", "image/png", "image/webp", "image/gif", "image/avif",
+      "model/gltf-binary", "model/gltf+json", "model/vnd.usdz+zip",
+      "application/octet-stream",
+    ],
+  },
+  "product-documents": {
+    id: PRODUCT_DOCUMENTS_BUCKET,
+    public: false,
+    fileSizeLimit: PDF_MAX_BYTES,
+    allowedMimeTypes: ["application/pdf"],
+  },
+  "product-specs": {
+    id: PRODUCT_SPECS_BUCKET,
+    public: true,
+    fileSizeLimit: PDF_MAX_BYTES,
+    allowedMimeTypes: ["application/pdf"],
+  },
+  "cad-models": {
+    id: PRODUCT_3D_BUCKET,
+    public: true,
+    fileSizeLimit: MODEL_MAX_BYTES,
+    allowedMimeTypes: [
+      "image/jpeg", "image/png", "image/webp",
+      "model/gltf-binary", "model/gltf+json", "model/vnd.usdz+zip",
+      "application/octet-stream",
+      "model/vnd.collada+xml", "application/xml", "text/xml",
+      "model/obj", "text/plain",
+    ],
+  },
+};
+
+/** Buckets whose objects may be addressed by a public CDN URL. product-documents is never one. */
+export const PUBLIC_STORAGE_BUCKETS: readonly string[] = Object.values(STORAGE_BUCKET_POLICY)
+  .filter((b) => b.public)
+  .map((b) => b.id);
+
+export function isPublicStorageBucket(bucket: unknown): boolean {
+  return typeof bucket === "string" && PUBLIC_STORAGE_BUCKETS.includes(bucket);
+}
 
 const IMAGE_EXTS = ["jpg", "jpeg", "png", "webp"] as const;
 
@@ -44,7 +111,7 @@ const MODEL_MIME: Record<string, { canonical: string; accepts: readonly string[]
     canonical: "model/vnd.collada+xml",
     accepts: ["model/vnd.collada+xml", "application/xml", "text/xml", "application/octet-stream"],
   },
-  obj: { canonical: "text/plain", accepts: ["text/plain", "model/obj", "application/octet-stream"] },
+  obj: { canonical: "model/obj", accepts: ["model/obj", "text/plain", "application/octet-stream"] },
   mtl: { canonical: "text/plain", accepts: ["text/plain", "model/mtl", "application/octet-stream"] },
 };
 
@@ -103,7 +170,7 @@ export function bucketForKind(kind: AssetKind): string {
   return kind === "finish_swatch" ? FINISH_BUCKET : PRODUCT_3D_BUCKET;
 }
 
-/** 3D model & source slots allow 100 MB; every image slot (incl. the 3D poster) allows 25 MB. */
+/** 3D model & source slots allow 100 MiB; every image slot (incl. the 3D poster) allows 50 MiB. */
 export function maxBytesForSlot(slot: AssetSlot): number {
   return slot === "glb" || slot === "usdz" || slot === "dae" || slot === "source"
     ? MODEL_MAX_BYTES

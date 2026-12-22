@@ -86,7 +86,7 @@ describe("intake-media-certification-studio", () => {
     expect((pct.height / 100) * sourceHeight).toBeCloseTo(cropSidePx, 5);
   });
 
-  it("signed upload policy accepts webp / mp4 / glb and rejects svg", () => {
+  it("signed upload policy accepts webp / glb, rejects mp4 (video disabled for Phase 2) and svg", () => {
     expect(
       planIntakeUpload({
         kind: "product_render",
@@ -104,7 +104,7 @@ describe("intake-media-certification-studio", () => {
         byteSize: 5_000_000,
         woo_sku: "27650",
       }).ok,
-    ).toBe(true);
+    ).toBe(false);
     expect(
       planIntakeUpload({
         kind: "product_3d",

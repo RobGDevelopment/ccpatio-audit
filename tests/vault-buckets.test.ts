@@ -18,18 +18,18 @@ describe("Vault storage buckets (zero-trust configuration)", () => {
     `)) as unknown as { id: string; public: boolean; file_size_limit: string; allowed_mime_types: string[] | null }[];
   }
 
-  it("product-images is public and capped at 15 MiB (matches the vault's image limit)", async () => {
+  it("product-images is public and capped at 50 MiB (Packet F3 / presign IMAGE_MAX_BYTES)", async () => {
     const b = (await buckets()).find((x) => x.id === "product-images");
     expect(b).toBeDefined();
     expect(b!.public).toBe(true);
-    expect(b!.file_size_limit).toBe(String(15 * 1024 * 1024));
+    expect(b!.file_size_limit).toBe(String(50 * 1024 * 1024));
   });
 
-  it("product-documents exists, is PRIVATE, 25 MiB, application/pdf only", async () => {
+  it("product-documents exists, is PRIVATE, 50 MiB, application/pdf only", async () => {
     const b = (await buckets()).find((x) => x.id === "product-documents");
     expect(b).toBeDefined();
     expect(b!.public).toBe(false);
-    expect(b!.file_size_limit).toBe(String(25 * 1024 * 1024));
+    expect(b!.file_size_limit).toBe(String(50 * 1024 * 1024));
     expect(b!.allowed_mime_types).toEqual(["application/pdf"]);
   });
 
