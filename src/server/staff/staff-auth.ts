@@ -40,7 +40,6 @@ import {
   verifyStaffSessionCookie,
   type StaffSessionClaims,
 } from "@/server/staff/session-cookie";
-import { getGhlEmbedSecret } from "@/lib/embed-auth";
 
 export type StaffPublicProfile = {
   staffId: string;
@@ -285,7 +284,8 @@ export async function verifyStaffOtp(input: {
 }
 
 /**
- * Admin Passkey fallback: verify GHL_EMBED_SECRET and mint exec_admin session
+ * Admin Passkey fallback: verify STAFF_ADMIN_PASSKEY_SECRET (never GHL_EMBED_SECRET;
+ * fails closed when unset) and mint exec_admin session
  * for bootstrap emails (Rob / Mia) even when GHL OTP scopes are not enabled.
  */
 export async function verifyAdminPasskeyLogin(input: {
@@ -309,7 +309,7 @@ export async function verifyAdminPasskeyLogin(input: {
     };
   }
 
-  if (!verifyAdminPasskey(input.passkey, getGhlEmbedSecret())) {
+  if (!verifyAdminPasskey(input.passkey)) {
     return { ok: false, error: "Invalid Admin Passkey.", code: "bad_passkey" };
   }
 

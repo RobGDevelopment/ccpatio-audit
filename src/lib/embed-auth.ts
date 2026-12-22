@@ -37,6 +37,16 @@ export function getEmbedSessionSigningSecret(
   return "";
 }
 
+/**
+ * Opt-in only: accept session tokens/cookies HMAC'd with the raw `?key=` URL secret.
+ * Off by default (Packet F2 P0-6) so a leaked GHL menu key cannot forge sessions.
+ */
+export function legacyRawEmbedSessionAccepted(
+  env: NodeJS.Dict<string> = process.env,
+): boolean {
+  return firstNonEmpty(env.EMBED_ACCEPT_LEGACY_RAW_SESSION) === "1";
+}
+
 /** Secrets accepted while verifying tokens during key rotation. */
 export function getEmbedSessionVerifySecrets(
   env: NodeJS.Dict<string> = process.env,
@@ -50,7 +60,7 @@ export function getEmbedSessionVerifySecrets(
   if (embed) {
     push(deriveDomainSeparatedHex(embed, SECRET_DOMAIN_EMBED_SESSION));
     // Legacy tokens signed with the raw URL key before domain separation.
-    push(embed);
+    if (legacyRawEmbedSessionAccepted(env)) push(embed);
   }
   return secrets;
 }

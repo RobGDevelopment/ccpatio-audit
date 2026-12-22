@@ -47,6 +47,19 @@ function reconnectRequired(detail: string, oauthError?: string | null): QboLiveP
   };
 }
 
+/** Passive (no Intuit call, no refresh, no cache write-through to DB) lamp for isolated QA servers. */
+function passiveProbe(connected: boolean, now: number): QboLiveProbeResult {
+  return {
+    ok: connected,
+    status: connected ? "Degraded" : "Action Required",
+    detail: connected
+      ? "Passive probe (DISABLE_EXTERNAL_OAUTH_REFRESH=1) · token row present · Intuit not contacted"
+      : "Passive probe (DISABLE_EXTERNAL_OAUTH_REFRESH=1) · no stored token",
+    oauthError: null,
+    checkedAt: new Date(now).toISOString(),
+  };
+}
+
 export async function probeLiveQboToken(options?: {
   force?: boolean;
   now?: number;
@@ -71,6 +84,8 @@ export async function probeLiveQboToken(options?: {
 
     const cleanRefresh = stripEnvQuotes(tokenRow?.refresh_token ?? undefined);
     const realmId = stripEnvQuotes(tokenRow?.realm_id ?? undefined);
+    // Local QA / isolated servers: passive lamp from DB metadata only — zero Intuit HTTP, zero DB writes.
+    if (process.env.DISABLE_EXTERNAL_OAUTH_REFRESH === "1") return passiveProbe(Boolean(cleanRefresh && realmId), now);
     if (!cleanRefresh) {
       const result = reconnectRequired("No QBO refresh token stored — Reconnect Required.");
       cache = { at: now, result };

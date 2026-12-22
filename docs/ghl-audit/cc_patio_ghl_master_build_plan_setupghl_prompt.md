@@ -19,7 +19,7 @@ EMBEDDED CREDENTIALS, SIDS & VERIFIED SYSTEM INVENTORY
 ====================================================================
 - GHL Location Name: CC Patio (Scottsdale, AZ · America/Phoenix)
 - Verified LocationId: `5N8TZzI6eW96vKo0ffED` (capital `I`)
-- GHL Private Integration Token (Bearer): `pit-us-47e6d93a-7e3d-4388-bbe7-e89041834b22` (rotate/revoke ONLY after final cutover execution is complete)
+- GHL Private Integration Token (Bearer): `<REDACTED_GHL_PIT>` (rotate/revoke ONLY after final cutover execution is complete)
 - Protected System Architect Admin (NEVER remove/downgrade during cleanup): `Robert Gutierrez` (`rjg.cal@gmail.com`)
 - SIP Registrar Domain: `ccpatio.sip.ashburn.twilio.com` (Port `5060` UDP/TCP, Registration Expiration `120s`, Realm blank)
 - Audit Snapshot Path: `$env:TEMP\ccpatio-ghl-audit-run\ccpatio-ghl-audit`
@@ -130,5 +130,5 @@ Write a clean, exhaustive, approval-ready Markdown document named `CCPATIO-GHL-M
 ### Section 8: Approval Sign-Off Checklist, Live QA Test Plan & Security Cleanup
 - Pre-execution sign-off checkboxes for Rob & Mia.
 - 10-point live call, transfer, private-number, voicemail, recording/transcription, and SMS test matrix.
-- Post-cutover security checklist: revoking `pit-us-47e6d93a-7e3d-4388-bbe7-e89041834b22`, purging `%TEMP%\ccpatio-ghl-audit-run`, and rotating plaintext Meta CAPI / GA4 secrets in Custom Values if desired.
+- Post-cutover security checklist: revoking `<REDACTED_GHL_PIT>`, purging `%TEMP%\ccpatio-ghl-audit-run`, and rotating plaintext Meta CAPI / GA4 secrets in Custom Values if desired.
 ```

@@ -3,7 +3,7 @@
  * Codes are stored as SHA-256 hex; plaintext never persists.
  */
 
-import { createHash, randomInt } from "node:crypto";
+import { createHash, randomInt, timingSafeEqual } from "node:crypto";
 import { timingSafeEqualString } from "@/lib/embed-auth";
 
 export const STAFF_OTP_TTL_MS = 10 * 60 * 1000; // 10 minutes
@@ -58,15 +58,27 @@ function escapeHtml(value: string): string {
 }
 
 /**
- * Admin Passkey fallback: timing-safe compare against GHL_EMBED_SECRET.
+ * Admin Passkey fallback (Packet F2): constant-time compare against the dedicated
+ * STAFF_ADMIN_PASSKEY_SECRET. Fails closed when unset, and never accepts the raw
+ * GHL iframe URL key (`GHL_EMBED_SECRET`) — even if the two are misconfigured equal.
  * Allows Rob/Mia to authenticate as exec_admin when GHL OTP scopes are not yet enabled.
  */
 export function verifyAdminPasskey(
   presented: string | null | undefined,
-  embedSecret: string | null | undefined = process.env.GHL_EMBED_SECRET,
+  passkeySecret: string | null | undefined = process.env.STAFF_ADMIN_PASSKEY_SECRET,
+  embedUrlKey: string | null | undefined = process.env.GHL_EMBED_SECRET,
 ): boolean {
   const left = (presented ?? "").trim();
-  const right = (embedSecret ?? "").trim();
+  const right = (passkeySecret ?? "").trim();
   if (!left || !right) return false;
-  return timingSafeEqualString(left, right);
+  const ghlKey = (embedUrlKey ?? "").trim();
+  if (ghlKey && sha256Equal(left, ghlKey)) return false;
+  return sha256Equal(left, right);
+}
+
+/** Length-safe constant-time equality: compares fixed-size SHA-256 digests. */
+function sha256Equal(a: string, b: string): boolean {
+  const left = createHash("sha256").update(a, "utf8").digest();
+  const right = createHash("sha256").update(b, "utf8").digest();
+  return timingSafeEqual(left, right);
 }

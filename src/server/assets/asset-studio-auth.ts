@@ -2,7 +2,8 @@ import {
   EMBED_AUTH_COOKIE,
   EMBED_TOKEN_HEADER,
   embedCookieIsValid,
-  getGhlEmbedSecret,
+  extractEmbedTokenFromHeaders,
+  getEmbedSessionVerifySecrets,
   verifyEmbedSessionToken,
 } from "@/lib/embed-auth";
 import { isStorefrontPartnerEmail } from "@/lib/launchpad-rbac";
@@ -50,9 +51,11 @@ export async function authenticateAssetStudioRequest(
   request: Request,
   opts: { bodyToken?: string | null } = {},
 ): Promise<AssetStudioAuthResult> {
-  const secret = getGhlEmbedSecret();
-  if (secret) {
-    const headerToken = request.headers.get(EMBED_TOKEN_HEADER);
+  // Packet F2 P0-1: verify against the same session secrets proxy/layout/refresh-token
+  // sign with (PIM_SESSION_SECRET or HKDF subkey) — never the raw `?key=` URL secret.
+  const secret = getEmbedSessionVerifySecrets();
+  if (secret.length > 0) {
+    const headerToken = extractEmbedTokenFromHeaders((name) => request.headers.get(name));
     const headerClaims = headerToken ? await verifyEmbedSessionToken(headerToken, secret) : null;
     if (headerClaims) {
       if (isPartnerSession({ email: headerClaims.email, ghl_role: headerClaims.role })) {

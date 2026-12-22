@@ -1,8 +1,4 @@
-import {
-  getGhlEmbedSecret,
-  verifyEmbedSessionToken,
-} from "@/lib/embed-auth";
-import { GHL_EMBED_PRINCIPAL_EMAIL, getPimSession, type PimSession } from "@/lib/pim-audit";
+import { getPimSession, type PimSession } from "@/lib/pim-audit";
 import type { StockRow } from "@/lib/stock-display";
 import { getDb } from "@/server/db/client";
 import { loadInventoryMediaContext } from "@/server/showroom/load-inventory-media-context";
@@ -42,14 +38,12 @@ import {
 } from "@/server/showroom/sales-projection";
 
 export async function resolveStockSession(embedToken?: string | null): Promise<PimSession | null> {
-  // Prefer the explicit iframe token before cookie/header fallbacks — GHL
-  // third-party iframes often strip cookies entirely.
-  const session = await getPimSession(embedToken);
-  if (session) return session;
-  if (await verifyEmbedSessionToken(embedToken, getGhlEmbedSecret())) {
-    return { email: GHL_EMBED_PRINCIPAL_EMAIL, name: "GHL Embed" };
-  }
-  return null;
+  // getPimSession(embedToken) already verifies the explicit iframe token against the
+  // session verify secrets (cookie-independent for GHL third-party iframes). There is
+  // deliberately NO second fallback here (Packet F2): a raw-URL-key HMAC must never mint
+  // a session, and a token getPimSession rejected (e.g. a partner while the Partner
+  // Portal is paused) must not be re-admitted as the generic GHL embed principal.
+  return getPimSession(embedToken);
 }
 
 /** Katana category_name shown as a live-stock tab. */

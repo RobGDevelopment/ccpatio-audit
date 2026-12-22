@@ -3507,7 +3507,7 @@ export async function dryRunWooPushForSku(
 ) {
   const session = await resolvePortalSession(embedToken);
   if (!session) return { ok: false as const, error: "Unauthorized embed session." };
-  const roster = await getPhase1PortalRows("phase1_flat");
+  const roster = await getPhase1PortalRows("phase1_flat", embedToken);
   const built = await buildHubParentForFamilyPush({
     listings: roster.listings as PortalListingRow[],
     seedSku: globalSku,
@@ -4353,12 +4353,12 @@ export async function updateListingAluminumMsrp(
   return { ok: true };
 }
 
-export async function exportMiaAluminumPriceListCsv(): Promise<
-  { ok: true; csv: string } | { ok: false; error: string }
-> {
-  const session = await getPimSession();
+export async function exportMiaAluminumPriceListCsv(
+  embedToken?: string | null,
+): Promise<{ ok: true; csv: string } | { ok: false; error: string }> {
+  const session = await resolvePortalSession(embedToken);
   if (!session) return { ok: false, error: "Unauthorized embed session." };
-  const roster = await getPhase1PortalRows("phase1_flat");
+  const roster = await getPhase1PortalRows("phase1_flat", embedToken);
   const csv = buildMiaAluminumPriceListCsv(
     roster.listings.map((l) => {
       const policy = classifyFramePolicy({
@@ -8225,7 +8225,7 @@ export async function runPortalStagingPush(input: {
   }
 
   // Catalog / single-SKU path — HARD GATE: only Mia-certified products.
-  const roster = await getPhase1PortalRows("phase1_flat");
+  const roster = await getPhase1PortalRows("phase1_flat", input.embedToken);
   const { filterByLaunchPhaseScope } = await import(
     "@/server/ecommerce/launch-phase"
   );
