@@ -55,6 +55,7 @@ async function main(): Promise<void> {
       shipMode: catalog_ship_profiles.ship_mode,
       stackable: catalog_ship_profiles.stackable,
       updatedAt: catalog_ship_profiles.updated_at,
+      freightAutoDerived: catalog_ship_profiles.freight_auto_derived,
       description: finished_goods_catalog.description,
     })
     .from(catalog_ship_profiles)
@@ -87,6 +88,8 @@ async function main(): Promise<void> {
         heightIn,
         weightLb: num(r.weightLb),
         shipMode: r.shipMode,
+        // Phase 0d: crated (build + 4) profiles are classed on their single-padded handling unit.
+        freightAutoDerived: dimsSource === "profile" && r.freightAutoDerived === true,
       });
       return {
         globalSku: r.globalSku,

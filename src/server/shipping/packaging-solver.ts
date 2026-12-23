@@ -8,7 +8,20 @@
  *
  * Pure + deterministic (no DB / network) so quote, backfill and tests share
  * one implementation.
+ *
+ * Phase 0d: most profiles are NOT net. `deriveFreightFromBuildDims` writes crated dims
+ * (build + 4 per side) and net + carton tare. Units tagged `dimsBasis: "crated"` are rebased
+ * to net (− 4 per side, carton tare removed for auto-derived weights) before packaging, so the
+ * crate / skid / stack padding below is applied exactly once.
+ * `FEDEX_SHIP_PROFILE_BASIS_MODE=legacy_double_pad` restores the old behavior (rollback).
  */
+import {
+  netSideFromCratedIn,
+  netWeightFromDerivedFreightLb,
+  shipProfileBasisMode,
+  type ShipProfileBasisMode,
+  type ShipProfileDimsBasis,
+} from "@/server/ecommerce/build-dims";
 
 export type PackagingArchetype =
   | "CRATED_STONE_TABLE"
@@ -60,7 +73,38 @@ export type PackagingInputUnit = {
   shipMode: "ltl" | "parcel" | "white_glove_only" | "not_shipped";
   usedFallbackDims?: boolean;
   productName?: string | null;
+  /** Phase 0d: `crated` when the ship profile already carries the +4" crate (see build-dims). */
+  dimsBasis?: ShipProfileDimsBasis;
+  /** Phase 0d: `derived_gross` when `weightLb` is an auto-derived net + carton tare. */
+  weightBasis?: "net" | "derived_gross";
 };
+
+/**
+ * Phase 0d: rebase an already-crated ship profile to net so the solver pads it once.
+ * Net units (and every unit in `legacy_double_pad` mode) pass through unchanged.
+ */
+export function toNetPackagingUnit(
+  unit: PackagingInputUnit,
+  mode: ShipProfileBasisMode = shipProfileBasisMode(),
+): PackagingInputUnit {
+  if (mode === "legacy_double_pad") return unit;
+  const crated = unit.dimsBasis === "crated" && unit.shipMode !== "not_shipped";
+  const grossWeight = unit.weightBasis === "derived_gross" && unit.shipMode !== "not_shipped";
+  if (!crated && !grossWeight) return unit;
+  return {
+    ...unit,
+    ...(crated
+      ? {
+          lengthIn: safeNum(unit.lengthIn) > 0 ? netSideFromCratedIn(unit.lengthIn) : unit.lengthIn,
+          widthIn: safeNum(unit.widthIn) > 0 ? netSideFromCratedIn(unit.widthIn) : unit.widthIn,
+          heightIn: safeNum(unit.heightIn) > 0 ? netSideFromCratedIn(unit.heightIn) : unit.heightIn,
+        }
+      : {}),
+    ...(grossWeight && safeNum(unit.weightLb) > 0 ? { weightLb: netWeightFromDerivedFreightLb(unit.weightLb) } : {}),
+    dimsBasis: "net",
+    weightBasis: "net",
+  };
+}
 
 export type HandlingUnit = {
   index: number;
@@ -381,7 +425,12 @@ function finalize(drafts: Draft[]): HandlingUnit[] {
  * Pack one cart (qty already exploded to 1 per unit) into Packet 1.1 handling units.
  * Never emits a 0 lb / 0 cube unit; accessory-only carts collapse to one carton.
  */
-export function packHandlingUnits(units: readonly PackagingInputUnit[]): PackagingResult {
+export function packHandlingUnits(
+  inputUnits: readonly PackagingInputUnit[],
+  mode: ShipProfileBasisMode = shipProfileBasisMode(),
+): PackagingResult {
+  // Phase 0d: classify + pad on NET dims only (a crated 36" chair is 40" and would mis-class).
+  const units = inputUnits.map((u) => toNetPackagingUnit(u, mode));
   const warnings: PackagingWarning[] = [];
   const usedFallbackDims = units.some((u) => u.usedFallbackDims === true && u.shipMode !== "not_shipped");
   const drafts: Draft[] = [];
@@ -575,7 +624,10 @@ export function resolveProfileLtlClass(profile: {
   heightIn: number | null;
   weightLb: number | null;
   shipMode: string | null;
-}): {
+  /** Phase 0d: true → crated dims + derived gross weight (rebased to net before packaging). */
+  freightAutoDerived?: boolean | null;
+  dimsBasis?: ShipProfileDimsBasis | null;
+}, mode: ShipProfileBasisMode = shipProfileBasisMode()): {
   ltlClass: NmfcClass;
   archetype: PackagingArchetype;
   pcf: number;
@@ -587,15 +639,20 @@ export function resolveProfileLtlClass(profile: {
     shipModeRaw === "parcel" || shipModeRaw === "not_shipped" || shipModeRaw === "white_glove_only"
       ? (shipModeRaw as PackagingInputUnit["shipMode"])
       : "ltl";
-  const unit: PackagingInputUnit = {
-    sku: profile.globalSku,
-    canonicalSku: profile.globalSku.trim().toUpperCase(),
-    lengthIn: safeNum(Number(profile.lengthIn)),
-    widthIn: safeNum(Number(profile.widthIn)),
-    heightIn: safeNum(Number(profile.heightIn)),
-    weightLb: safeNum(Number(profile.weightLb)),
-    shipMode,
-  };
+  const unit: PackagingInputUnit = toNetPackagingUnit(
+    {
+      sku: profile.globalSku,
+      canonicalSku: profile.globalSku.trim().toUpperCase(),
+      lengthIn: safeNum(Number(profile.lengthIn)),
+      widthIn: safeNum(Number(profile.widthIn)),
+      heightIn: safeNum(Number(profile.heightIn)),
+      weightLb: safeNum(Number(profile.weightLb)),
+      shipMode,
+      dimsBasis: profile.dimsBasis === "crated" || profile.freightAutoDerived === true ? "crated" : "net",
+      weightBasis: profile.freightAutoDerived === true ? "derived_gross" : "net",
+    },
+    mode,
+  );
   const archetype = classifyPackagingArchetype(unit);
   if (archetype === "NOT_SHIPPED") {
     const floor = String(COMMODITY_MIN_CLASS_FLOOR.KD_ACCESSORY_PARCEL) as NmfcClass;
@@ -615,7 +672,7 @@ export function resolveProfileLtlClass(profile: {
     const nmfc = resolveNmfcClass(gross, dims.lengthIn, dims.widthIn, dims.heightIn, "KD_ACCESSORY_PARCEL");
     return { ltlClass: nmfc.nmfcClass, archetype, pcf: nmfc.pcf, grossWeightLb: gross, packagedDims: dims };
   }
-  const [hu] = packHandlingUnits([unit]).handlingUnits;
+  const [hu] = packHandlingUnits([unit], mode).handlingUnits;
   return {
     ltlClass: hu!.freightClass,
     archetype,

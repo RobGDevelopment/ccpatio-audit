@@ -23,6 +23,10 @@ import { authenticatePrimeviewHandoffToken } from "@/lib/primeview-handoff-auth"
 import { authorizeEmbedRequest } from "@/server/showroom/embed-route-auth";
 import { getDb } from "@/server/db/client";
 import {
+  resolveShipProfileDimsBasis,
+  type ShipProfileDimsBasis,
+} from "@/server/ecommerce/build-dims";
+import {
   catalog_ship_profiles,
   ecommerce_listings,
   finished_goods_catalog,
@@ -475,6 +479,9 @@ export type ResolvedShipItem = {
   stackable?: boolean;
   usedFallbackDims: boolean;
   volumeIn3: number;
+  /** Phase 0d: packaging solver rebases `crated` units to net before padding once. */
+  dimsBasis?: ShipProfileDimsBasis;
+  weightBasis?: "net" | "derived_gross";
 };
 
 export type BuiltPallet = {
@@ -628,6 +635,10 @@ export type CatalogDimRow = {
   /** When false, unit never co-stacks onto another open pallet. Null/undefined → stackable. */
   stackable?: boolean | null;
   productName?: string | null;
+  /** Phase 0d: `crated` when the ship profile already carries the +4" crate (build-dims). */
+  dimsBasis?: ShipProfileDimsBasis | null;
+  /** Phase 0d: true when weight_lb is net + carton tare from `deriveFreightFromBuildDims`. */
+  freightAutoDerived?: boolean | null;
 };
 
 export type QuoteCatalogDeps = {
@@ -1212,8 +1223,17 @@ export async function defaultLoadDims(
         shipMode: catalog_ship_profiles.ship_mode,
         ltlClass: catalog_ship_profiles.ltl_class,
         stackable: catalog_ship_profiles.stackable,
+        freightAutoDerived: catalog_ship_profiles.freight_auto_derived,
+        overallWidthIn: finished_goods_catalog.overall_width_in,
+        overallDepthIn: finished_goods_catalog.overall_depth_in,
+        overallHeightIn: finished_goods_catalog.overall_height_in,
+        diameterIn: finished_goods_catalog.diameter_in,
       })
       .from(catalog_ship_profiles)
+      .leftJoin(
+        finished_goods_catalog,
+        eq(finished_goods_catalog.global_sku, catalog_ship_profiles.global_sku),
+      )
       .where(inArray(catalog_ship_profiles.global_sku, canonicalSkus));
 
     for (const row of shipRows) {
@@ -1228,6 +1248,19 @@ export async function defaultLoadDims(
         shipMode: row.shipMode,
         ltlClass: row.ltlClass,
         stackable: row.stackable,
+        // Phase 0d: crated (build + 4) profiles are rebased to net inside the packaging solver.
+        dimsBasis: resolveShipProfileDimsBasis({
+          freightAutoDerived: row.freightAutoDerived,
+          shipLengthIn: row.lengthIn,
+          shipWidthIn: row.widthIn,
+          shipHeightIn: row.heightIn,
+          overallWidthIn: row.overallWidthIn,
+          overallDepthIn: row.overallDepthIn,
+          overallHeightIn: row.overallHeightIn,
+          diameterIn: row.diameterIn,
+          globalSku: row.globalSku,
+        }).basis,
+        freightAutoDerived: row.freightAutoDerived === true,
       });
     }
 
@@ -1261,6 +1294,9 @@ export async function defaultLoadDims(
           shipMode: prev?.shipMode ?? null,
           ltlClass: prev?.ltlClass ?? null,
           productName: row.description,
+          // Phase 0d: the crate basis follows the ship-profile dims it describes, not FGC fills.
+          dimsBasis: prev?.lengthIn != null ? prev?.dimsBasis ?? null : null,
+          freightAutoDerived: prev?.weightLb != null ? prev?.freightAutoDerived ?? false : false,
         });
       }
 
@@ -1359,6 +1395,12 @@ export function resolveCartItems(
     const freightClass = dim?.ltlClass?.trim() || (shipMode === "parcel" ? "100" : "175");
     // Explicit false from catalog_ship_profiles blocks co-stacking; missing → stackable.
     const stackable = dim?.stackable === false ? false : true;
+    // Phase 0d: only real ship-profile dims carry a crate basis (builtins / fallbacks are net).
+    const fromProfile = dim != null && dim === rawDim;
+    const dimsBasis: ShipProfileDimsBasis =
+      fromProfile && dim.dimsBasis === "crated" && dim.lengthIn != null ? "crated" : "net";
+    const weightBasis: "net" | "derived_gross" =
+      fromProfile && dim.freightAutoDerived === true && dim.weightLb != null ? "derived_gross" : "net";
     const qty = Math.max(1, Math.floor(item.quantity));
 
     for (let i = 0; i < qty; i += 1) {
@@ -1375,6 +1417,8 @@ export function resolveCartItems(
         stackable,
         usedFallbackDims,
         volumeIn3: lengthIn * widthIn * heightIn,
+        dimsBasis,
+        weightBasis,
       });
     }
   }

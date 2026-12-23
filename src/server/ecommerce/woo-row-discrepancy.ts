@@ -109,6 +109,7 @@ export type WooFieldChoice = "keep_hub" | "accept_woo" | "accept_live" | "custom
 
 import type { WooHubDiffField } from "@/server/ecommerce/woo-hub-comparison-fields-pure";
 import { readWooSeoMeta } from "@/server/ecommerce/woo-hub-comparison-fields-pure";
+import { wooDimsLookCrated } from "@/server/ecommerce/build-dims";
 export type { WooHubDiffField } from "@/server/ecommerce/woo-hub-comparison-fields-pure";
 export {
   WOO_HUB_COMPARISON_FIELD_SPECS,
@@ -646,6 +647,14 @@ export function computeWooHubRowDiffs(input: {
       heightIn: woo?.heightIn,
       weightLb: woo?.weightLb,
     });
+  const wooDimsParsed = wooDims ? parseDimensionsSummaryForApply(wooDims) : null;
+  const wooDimsAreCrate = wooDimsLookCrated({
+    globalSku: hub.globalSku,
+    lengthIn: woo?.lengthIn ?? wooDimsParsed?.lengthIn,
+    widthIn: woo?.widthIn ?? wooDimsParsed?.widthIn,
+    overallWidthIn: hub.overallWidthIn,
+    overallDepthIn: hub.overallDepthIn,
+  });
 
   const familyKeyForAddons = websiteFamilyKeyFor({
     globalSku: hub.globalSku,
@@ -977,8 +986,9 @@ export function computeWooHubRowDiffs(input: {
       c.field === "stock_status" ||
       c.field === "acf_meta_summary" ||
       slugGuard.blocked;
+    // Phase 0d: Woo `dimensions` that are crate size (build/SKU + 4) never backfill net build dims.
     const dimsFillEmptyOnly =
-      c.field === "dimensions_summary" && !fillEmptyBackfill;
+      c.field === "dimensions_summary" && (!fillEmptyBackfill || wooDimsAreCrate);
     const canAccept = categoryField
       ? true
       : skuField || informationalOnly || dimsFillEmptyOnly || slugGuard.blocked
@@ -1884,6 +1894,23 @@ export async function applyWooHubFieldChoices(input: {
       case "dimensions_summary": {
         // Fill-empty only (acceptAllowed gated): parse Woo L×W×H / weight into Hub build dims.
         const parsed = parseDimensionsSummaryForApply(String(item.wooValue));
+        // Phase 0d: Woo `dimensions` that equal build/SKU size + 4 are the crate, and the Woo
+        // weight beside them is crate gross. Writing them into net build dims compounds to +8 on
+        // the next freight derive, so the whole dims/weight backfill is refused.
+        if (
+          wooDimsLookCrated({
+            globalSku: input.hub.globalSku,
+            lengthIn: parsed.lengthIn,
+            widthIn: parsed.widthIn,
+            overallWidthIn: input.hub.overallWidthIn,
+            overallDepthIn: input.hub.overallDepthIn,
+          })
+        ) {
+          applied.pop();
+          afterState[item.field] = item.hubBefore;
+          afterState.dimensions_summary_refused = "woo_dims_are_crate_size";
+          break;
+        }
         // R4 P2-1: Record canonical finished_goods_catalog dim columns so Undo reverts primary cleanly.
         if (parsed.lengthIn != null) {
           beforeState.overall_width_in =

@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import {
   deriveFreightFromBuildDims,
   preferShipOverLegacyDim,
+  resolveRosterNetDims,
   unitPackagingTareLb,
 } from "@/server/ecommerce/build-dims";
 import {
@@ -219,8 +220,24 @@ describe("Mia catalog — Bravada Ottoman 22×30 weight", () => {
     expect(preferShipOverLegacyDim("62", null)).toBe("62");
     expect(preferShipOverLegacyDim(null, "38.5")).toBe("38.5");
 
+    // Phase 0d: the roster resolves net dims via resolveRosterNetDims, which keeps an
+    // operator-entered ship weight winning over stale legacy FGC text.
+    expect(
+      resolveRosterNetDims({
+        legacyWeight: "70 lbs",
+        shipWeightLb: "40",
+        shipLengthIn: "34",
+        shipWidthIn: "26",
+        shipHeightIn: "20",
+        overallWidthIn: 22,
+        overallDepthIn: 30,
+        overallHeightIn: 16,
+        freightAutoDerived: false,
+        globalSku: "FIN-BRV-OTT-22X30",
+      }).weight,
+    ).toBe("40");
     const actions = read("src/app/embed/admin/master-catalog/actions.ts");
-    expect(actions).toContain("preferShipOverLegacyDim");
+    expect(actions).toContain("resolveRosterNetDims");
     expect(actions).toContain("freightSet.freight_auto_derived = false");
     expect(actions).toContain("freightManuallySet");
   });

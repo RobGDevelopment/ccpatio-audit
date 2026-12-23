@@ -228,7 +228,7 @@ import {
 import {
   inferProductArchetype,
   deriveFreightFromBuildDims,
-  preferShipOverLegacyDim,
+  resolveRosterNetDims,
   mirrorBuildDimsToFgcText,
   allowsTableTopSlot,
   parseFgcTextDim,
@@ -1099,6 +1099,8 @@ export async function getEcommerceRoster(
         shipWidthIn: catalog_ship_profiles.width_in,
         shipHeightIn: catalog_ship_profiles.height_in,
         shipWeightLb: catalog_ship_profiles.weight_lb,
+        shipFreightAutoDerived: catalog_ship_profiles.freight_auto_derived,
+        rosterNetWeightLbs: finished_goods_catalog.net_weight_lbs,
         hubNaFields: finished_goods_catalog.na_fields,
         imageUrl: finished_goods_catalog.image_url,
         katanaVariantId: sku_mappings.katana_variant_id,
@@ -1202,13 +1204,32 @@ export async function getEcommerceRoster(
   const snaps = await batchCompletenessSnapshots(db, itemsForBatch);
 
   const listings: EcommerceListing[] = rows.map((r, idx) => {
-    // Portal freight (catalog_ship_profiles) wins over legacy FGC text.
-    const listing = toListing({ 
-      ...r, 
-      hubLength: preferShipOverLegacyDim(r.hubLength, r.shipLengthIn),
-      hubDepth: preferShipOverLegacyDim(r.hubDepth, r.shipWidthIn),
-      hubHeight: preferShipOverLegacyDim(r.hubHeight, r.shipHeightIn),
-      hubWeight: preferShipOverLegacyDim(r.hubWeight, r.shipWeightLb),
+    // Phase 0d: hub* dims feed product display, Woo `dimensions` and size labels, so they are
+    // NET. An operator-entered (net) ship profile still wins over legacy FGC text; a crated
+    // (build + 4) profile never reaches the product — build dims, then crate − 4.
+    const netDims = resolveRosterNetDims({
+      legacyLength: r.hubLength,
+      legacyDepth: r.hubDepth,
+      legacyHeight: r.hubHeight,
+      legacyWeight: r.hubWeight,
+      overallWidthIn: r.overallWidthIn,
+      overallDepthIn: r.overallDepthIn,
+      overallHeightIn: r.overallHeightIn,
+      diameterIn: r.diameterIn,
+      netWeightLbs: r.rosterNetWeightLbs,
+      shipLengthIn: r.shipLengthIn,
+      shipWidthIn: r.shipWidthIn,
+      shipHeightIn: r.shipHeightIn,
+      shipWeightLb: r.shipWeightLb,
+      freightAutoDerived: r.shipFreightAutoDerived,
+      globalSku: r.globalSku,
+    });
+    const listing = toListing({
+      ...r,
+      hubLength: netDims.length,
+      hubDepth: netDims.depth,
+      hubHeight: netDims.height,
+      hubWeight: netDims.weight,
       hubNaFields: r.hubNaFields || [],
       isWebVisible: Boolean(r.isWebVisible),
       assemblyRequired: Boolean(r.assemblyRequired)
