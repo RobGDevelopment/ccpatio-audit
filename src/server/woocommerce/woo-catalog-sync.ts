@@ -1622,10 +1622,17 @@ export async function wooV3Fetch<T = unknown>(
         ? (parsed as { message: string }).message
         : `WooCommerce HTTP ${response.status}`;
     const safeMsg = redactWooSecrets(rawMsg, conn.consumerKey, conn.consumerSecret);
-    throw new WooCommerceApiError(
+    const apiError = new WooCommerceApiError(
       response.status === 403 ? `${safeMsg} — ${WOO_WAF_403_GUIDANCE}` : safeMsg,
       response.status,
     );
+    // Phase 0b: keep Woo's machine code (e.g. woocommerce_product_invalid_image_id) for self-heal.
+    const wooCode =
+      parsed && typeof parsed === "object" && typeof (parsed as { code?: unknown }).code === "string"
+        ? (parsed as { code: string }).code
+        : null;
+    if (wooCode) Object.assign(apiError, { code: wooCode });
+    throw apiError;
   }
   return { data: parsed as T, status: response.status };
 }
@@ -2558,11 +2565,15 @@ export async function pushParentToWoo(
         };
       }
     }
+    // Phase 0b: SHA-256 media reuse ({ id }) / woo-web derivative sideload ({ src }).
+    const wooHost = resolveWooConnection().host ?? "";
+    const mediaPlan = await applyWooMediaReuse(built.product, wooHost);
     // Single PUT parent + single variations/batch per parent (no 3N serial timeout).
-    const putRes = await wooV3Fetch<{
+    const putRes = await writeWooProductWithMedia<{
       id?: number;
+      images?: Array<{ id?: number }>;
       meta_data?: Array<{ id?: number; key?: string; value?: unknown }>;
-    }>(`/products/${productId}`, { method: "PUT", body: built.product });
+    }>(`/products/${productId}`, "PUT", built.product, mediaPlan, wooHost);
     assertWapfFieldgroupPutPersisted({
       productId,
       outboundMeta: (built.product.meta_data ?? []) as Array<{
@@ -2592,10 +2603,15 @@ export async function pushParentToWoo(
     };
   }
 
-  const created = await wooV3Fetch<{ id?: number }>("/products", {
-    method: "POST",
-    body: built.product,
-  });
+  const createHost = resolveWooConnection().host ?? "";
+  const createMediaPlan = await applyWooMediaReuse(built.product, createHost);
+  const created = await writeWooProductWithMedia<{ id?: number; images?: Array<{ id?: number }> }>(
+    "/products",
+    "POST",
+    built.product,
+    createMediaPlan,
+    createHost,
+  );
   const id = created.data?.id;
   if (id == null) throw new WooCommerceApiError("Woo product create returned no id", created.status);
   if (
@@ -2616,6 +2632,105 @@ export async function pushParentToWoo(
     imageWarnings: imageWarnings.length ? imageWarnings : undefined,
     ...gateFields,
   };
+}
+
+// ── Phase 0b: SHA-256 Woo media reuse (0094) ────────────────────────────────
+
+type WooMediaPlanEntry = {
+  index: number;
+  sha256: string;
+  webPath: string;
+  webUrl: string;
+  reused: boolean;
+};
+
+export function isWooInvalidImageIdError(error: unknown): boolean {
+  const code = (error as { code?: unknown } | null)?.code;
+  if (code === "woocommerce_product_invalid_image_id") return true;
+  return /invalid image id/i.test(error instanceof Error ? error.message : "");
+}
+
+/**
+ * Rewrites `product.images` in place: every Hub image (`{ src }` on this project's Supabase)
+ * becomes `{ id }` when 0094 already maps its sha256 on this Woo host, otherwise
+ * `{ src: woo-web/{sha256}.webp }` (the <= 2048 px GPS-free derivative). `{ id }` entries from
+ * filename reuse and non-Hub URLs are left untouched. No-op under CATALOG_DERIVATIVE_PIPELINE=legacy.
+ */
+export async function applyWooMediaReuse(
+  product: Record<string, unknown>,
+  host: string,
+): Promise<WooMediaPlanEntry[]> {
+  const images = Array.isArray(product.images)
+    ? (product.images as Array<{ id?: number; src?: string }>)
+    : null;
+  if (!images || images.length === 0 || !host) return [];
+  const media = await import("@/server/assets/photo-pipeline");
+  if (media.catalogDerivativePipeline() === "legacy") return [];
+  const resolved = await Promise.all(
+    images.map((img) =>
+      img && typeof img.src === "string" && !(typeof img.id === "number" && img.id > 0)
+        ? media.resolveWooWebSource(img.src).catch(() => null)
+        : Promise.resolve(null),
+    ),
+  );
+  const known = await media.lookupWooMediaAttachments(
+    host,
+    resolved.flatMap((r) => (r ? [r.sha256] : [])),
+  );
+  const plan: WooMediaPlanEntry[] = [];
+  product.images = images.map((img, index) => {
+    const r = resolved[index];
+    if (!r) return img;
+    const id = known.get(r.sha256);
+    plan.push({ index, sha256: r.sha256, webPath: r.webPath, webUrl: r.webUrl, reused: Boolean(id) });
+    return id ? { id } : { src: r.webUrl };
+  });
+  return plan;
+}
+
+/**
+ * PUT/POST the parent product. On `woocommerce_product_invalid_image_id` (a cached attachment was
+ * deleted in WordPress) the stale 0094 rows are dropped and the write is retried ONCE with
+ * `{ src }`. Successful sideloads are cached back into 0094. Practice mode still applies: this
+ * only ever calls wooV3Fetch, which refuses catalog writes unless both publish switches are live.
+ */
+export async function writeWooProductWithMedia<T extends { id?: number; images?: Array<{ id?: number }> }>(
+  pathname: string,
+  method: "PUT" | "POST",
+  product: Record<string, unknown>,
+  plan: WooMediaPlanEntry[],
+  host: string,
+): Promise<{ data: T; status: number }> {
+  let res: { data: T; status: number };
+  try {
+    res = await wooV3Fetch<T>(pathname, { method, body: product });
+  } catch (error: unknown) {
+    const reused = plan.filter((p) => p.reused);
+    if (!isWooInvalidImageIdError(error) || reused.length === 0) throw error;
+    const media = await import("@/server/assets/photo-pipeline");
+    const images = product.images as Array<{ id?: number; src?: string }>;
+    for (const p of reused) {
+      await media.forgetWooMediaAttachment(host, p.sha256).catch(() => undefined);
+      images[p.index] = { src: p.webUrl };
+      p.reused = false;
+    }
+    res = await wooV3Fetch<T>(pathname, { method, body: product });
+  }
+  const fresh = plan.filter((p) => !p.reused);
+  const returned = Array.isArray(res.data?.images) ? res.data.images : [];
+  const sent = Array.isArray(product.images) ? (product.images as unknown[]) : [];
+  if (fresh.length > 0 && returned.length === sent.length) {
+    const media = await import("@/server/assets/photo-pipeline");
+    for (const p of fresh) {
+      const id = returned[p.index]?.id;
+      if (typeof id === "number" && id > 0) {
+        await media
+          .rememberWooMediaAttachment({ host, sha256: p.sha256, wpAttachmentId: id, wooWebPath: p.webPath })
+          .catch(() => false);
+      }
+    }
+  }
+  return res;
 }
 
 /** Bounded-concurrency helper for bulk parent sync (default 4). */

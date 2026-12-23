@@ -46,6 +46,8 @@ const h = vi.hoisted(() => {
     photoRows: [] as Array<{ sku: string; imageUrl: string }>,
     /** Simulate migration 0093 not applied (Postgres 42P01 undefined_table). */
     photosTableMissing: false,
+    /** Phase 0b: inline GPS-strip commits (photo-intake → product-images). */
+    commits: [] as Array<{ masterPath: string }>,
   };
   const missing = () => Object.assign(new Error('relation "showroom_stock_photos" does not exist'), { code: "42P01" });
   const db = {
@@ -101,6 +103,14 @@ vi.mock("@/lib/supabase-storage", async (importOriginal) => ({
   getPublicObjectUrl: (bucket: string, path: string) =>
     `https://sb.test/storage/v1/object/public/${bucket}/${path}`,
 }));
+vi.mock("@/server/assets/photo-pipeline", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/server/assets/photo-pipeline")>()),
+  // Real sharp processing is covered by tests/phase0b-photo-pipeline-and-media-map.test.ts.
+  commitStagedPhoto: async (input: { masterPath: string }) => {
+    h.state.commits.push(input);
+    return { ok: true, masterBucket: "product-images", masterPath: input.masterPath } as never;
+  },
+}));
 vi.mock("@/lib/catalog-image", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/catalog-image")>()),
   upsertCatalogImageUrl: async (input: { globalSku: string; imageUrl: string; updatedBy: string }) => {
@@ -134,6 +144,7 @@ beforeEach(() => {
   h.state.photoUpserts = [];
   h.state.photoRows = [];
   h.state.photosTableMissing = false;
+  h.state.commits = [];
   guard.calls = [];
   guard.denyHosts = new Set();
 });
@@ -374,9 +385,13 @@ describe("Showroom stock photo (P1-13): staff-only, versioned, uploader chooses 
     const path = (req as { path: string }).path;
     expect(path).not.toBe("PV205117.jpg");
     expect(path).toMatch(/^showroom\/PV205117\/\d{13}-[a-f0-9]{12}\.jpg$/);
+    // Phase 0b GPS fix: the raw phone photo is signed into PRIVATE photo-intake/staging/<key>,
+    // never into public product-images.
+    expect(h.state.signed).toEqual([{ bucket: "photo-intake", path: `staging/${path}` }]);
 
     const att = await attachShowroomStockImage({ sku: "PV205117", path, target: "showroom" });
     expect(att).toMatchObject({ ok: true, target: "showroom" });
+    expect(h.state.commits).toEqual([{ masterPath: path }]);
     expect((att as { imageUrl: string }).imageUrl).toMatch(/\?v=\d{13}$/);
     expect(h.state.catalogWrites).toHaveLength(0); // website feed image NOT changed
     expect(h.state.photoUpserts[0]).toMatchObject({
@@ -453,7 +468,12 @@ describe("Showroom stock photo (P1-13): staff-only, versioned, uploader chooses 
     expect(sql).toMatch(/ENABLE ROW LEVEL SECURITY/);
     expect(sql).not.toMatch(/\bDROP\b|\bTRUNCATE\b|\bDELETE\b|\bALTER TABLE "(?!showroom_stock_photos)/i);
     const journal = JSON.parse(read("src/server/db/migrations/meta/_journal.json")) as { entries: Array<{ tag: string }> };
-    expect(journal.entries.at(-1)!.tag).toBe("0093_showroom_stock_photos");
+    // Phase 0b appended 0094 after it; 0093 must stay journaled and not move.
+    const tags = journal.entries.map((e) => e.tag);
+    expect(tags).toContain("0093_showroom_stock_photos");
+    expect(tags[tags.indexOf("0093_showroom_stock_photos") + 1] ?? "0094_woo_media_attachment_map").toBe(
+      "0094_woo_media_attachment_map",
+    );
   });
 });
 

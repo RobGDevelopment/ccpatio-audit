@@ -2857,6 +2857,26 @@ export const showroom_stock_photos = pgTable("showroom_stock_photos", {
 }).enableRLS();
 
 /**
+ * Phase 0b (migration 0094): GPS-safe Hub master SHA-256 → WordPress attachment id per Woo
+ * site, so re-pushes send `{ id }` instead of sideloading a duplicate. Self-heals on
+ * `woocommerce_product_invalid_image_id` (row deleted, retried once with `{ src }`).
+ */
+export const woo_media_attachment_map = pgTable(
+  "woo_media_attachment_map",
+  {
+    woo_site_host: text("woo_site_host").notNull(),
+    source_sha256: text("source_sha256").notNull(),
+    wp_attachment_id: integer("wp_attachment_id").notNull(),
+    woo_web_path: text("woo_web_path").notNull(),
+    created_at: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updated_at: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.woo_site_host, t.source_sha256] })],
+).enableRLS();
+
+export type WooMediaAttachmentMapRow = typeof woo_media_attachment_map.$inferSelect;
+
+/**
  * Hub-backed Katana inventory snapshot for GHL Current Inventory (`/embed/showroom`).
  * SSR + GET /api/katana/showroom-inventory read these rows only (never live Katana HTTP).
  * Refreshed by seed script, POST sync, and Katana inventory/variant webhooks.

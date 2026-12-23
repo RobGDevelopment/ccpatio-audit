@@ -6,6 +6,13 @@
 > **Decisions recorded 2026-12-23 (r3):**
 > - **Phase 0 is split in two.** **Phase 0a** (≤ 12 files, **zero DB migrations**) covers the Woo publish lock (`assertCatalogWriteAllowed()` at both HTTP chokepoints and the 7 entry points, log-mode `channel_sync` hygiene, gallery fail-closed, `preserveWpImages` threading, per-family staging failures, the MDM variable→simple guard, and catalog-mode pills decoupled from `getLedgerMode("woo")`) plus the tracked `:3105` QA egress preload. **Phase 0b** (≤ 14 files) covers the `photo-intake` bucket, `0094`, the inline `sharp` GPS pipeline and the showroom GPS fix.
 > - **R4 is tightened (Rob):** Draft Customer PDFs stay in the **private** `product-documents` bucket until they are published, and publish server-copies them to `product-specs`. This replaces the "Draft bytes in public `product-specs` behind a random path" design in §2 Trap 4 and Phase 4.
+> **[PROD-VERIFY] results recorded 2026-12-23 (r4, read-only checks; Phase 0a committed as `604a272`):**
+> - **`WOO-30959` is NOT a zero-tender test order.** It is a real $27.28 Stripe payment (with a transaction ID, `date_paid` 2026-12-10) that was fully refunded, and the QBO deposit reversal is **still pending** (open DLQ row: `full_refund: production NOT_STARTED, auto-cancelled … QBO deposit reversal pending`). Phase 1 must **not** dismiss it as a test order: it is resolved only once the QBO deposit reversal is confirmed (see the Phase 1 DLQ runbook, bucket 3).
+> - **`drizzle.__drizzle_migrations` stops at `0077_ecommerce_listing_launch_phase` (77 rows) while the journal has 96 entries.** `0078`–`0093` were applied by hand. Running Drizzle's batch migrator would try to re-apply all of them. **`0094`–`0097` must each be applied with a targeted, single-transaction SQL script** (`BEGIN; SET LOCAL lock_timeout = '3s'; SET LOCAL statement_timeout = '30s'; <file>; COMMIT;`) in an approved window, **never** with Drizzle's batch migrator and **never** with `drizzle-kit push`. Verify with `npm run db:drift:live` (read-only) afterwards.
+> - **Showroom GPS:** there are 0 objects under `product-images/showroom/*` today, so there is no existing exposure. The 5 newest `product-images` JPEGs have no EXIF/XMP/IPTC. Phase 0b closes the path before the first showroom photo lands.
+> - **Production catalog modes:** `WOO_CATALOG_PUBLISH_MODE=log`, so once 0a deploys every catalog push (including partner staging pushes) is Practice. `CATALOG_PUBLISH_MODE` is set but its value is marked sensitive and cannot be read from the CLI.
+> - **Follow-ups added to Phase 1 (F6):** the FedEx Freight OAuth client must honor `DISABLE_EXTERNAL_OAUTH_REFRESH=1`, because the `:3105` QA run caught one `POST auth.fedexfreight.com/am/oauth2/access_token` (blocked by the egress preload). Separately, rotate the 11-character `STAFF_ADMIN_PASSKEY_SECRET` to a ≥ 32-byte value **after hours** (never mid-shift).
+>
 > **Audit mode:** Read-only. This file is the only artifact written. No source, migration, test, or `.env*` file was changed, and no mutating command was run.
 > **Scope of verification:** Repository code only. Production state (live tables, Vercel env vars, DLQ counts, Review backlog size) **was not observable** from the repo and is marked **[PROD-VERIFY]** wherever the plan depends on it.
 
@@ -266,12 +273,12 @@ export const KATANA_CATALOG_BG_CONCURRENCY = { scope: "env", key: '"katana-catal
 | # | File | Track | Contents | Notes |
 |---|---|---|---|---|
 | 0094 | `src/server/db/migrations/0094_woo_media_attachment_map.sql` | Drizzle | `woo_media_attachment_map(woo_site_host text, source_sha256 char(64), wp_attachment_id integer NOT NULL, woo_web_path text NOT NULL, created_at, updated_at, PRIMARY KEY (woo_site_host, source_sha256))`; RLS + guarded `REVOKE ALL … FROM anon, authenticated` (copy the `0093` DO-block pattern) | Self-heal: on `woocommerce_product_invalid_image_id`, delete the row and retry once with `{src}` |
-| — | `supabase/migrations/2026MMDDhhmmss_photo_intake_private_bucket.sql` | Supabase | Private bucket `photo-intake`, 50 MiB, `image/jpeg,image/png,image/webp,image/heic,image/heif` | Mirror in `presign-policy.ts` and `ensure-asset-studio-buckets.ts` |
+| — | `supabase/migrations/20261223180000_phase2_0b_photo_intake_bucket.sql` | Supabase | Private bucket `photo-intake`, 50 MiB, `image/jpeg,image/png,image/webp,image/heic,image/heif,image/avif`, zero client policies | Policy mirrored in `PHOTO_INTAKE_BUCKET_POLICY` (`src/server/assets/photo-pipeline.ts`) and asserted by `scripts/ops/ensure-asset-studio-buckets.ts` (0b) |
 | 0095 | `0095_security_grants_and_staff_otp.sql` | Drizzle | (a) **No `CREATE TABLE`.** (b) `ALTER TABLE hub_staff_otp_challenges ADD COLUMN IF NOT EXISTS code_scheme / delivery_provider / requester_ip_hash` + IP index (Trap 1). (c) Guarded `REVOKE ALL … FROM PUBLIC, anon, authenticated` on the seven `0086` tables. (d) `ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON TABLES FROM anon, authenticated` (guarded on role existence) so future tables are born locked. (e) A DO-loop revoking `EXECUTE` from `PUBLIC, anon, authenticated` on `public` functions where `prosecdef = true` | `ALTER DEFAULT PRIVILEGES` only affects objects later created by the role that runs it. **[PROD-VERIFY]** that the migration role is the table owner |
 | 0096 | `0096_docs_center_collections_and_versions.sql` | Drizzle | `ecommerce_customer_documents ADD COLUMN IF NOT EXISTS slug text`, unique partial index on `lower(slug)`, `version_number integer NOT NULL DEFAULT 1`, `supersedes_doc_id uuid REFERENCES ecommerce_customer_documents(id)`, `collection_label text`, **`storage_bucket text NOT NULL DEFAULT 'product-documents' CHECK (storage_bucket IN ('product-documents','product-specs'))`** (R4); new `collection_document_exclusions(doc_id uuid, global_sku text REFERENCES sku_mappings, excluded_by_staff_id uuid REFERENCES hub_staff_members, reason text, created_at, PRIMARY KEY (doc_id, global_sku))`; RLS + REVOKE | **Do not touch `is_published`** (it exists, default true; `/m/docs` inserts `false` explicitly). No data UPDATEs |
 | 0097 | `0097_delivery_assembly_proofs.sql` | Drizzle | As in the PDF, with the field name fixed to `woo_order_id text`; `client_capture_uuid uuid NOT NULL UNIQUE`; `proof_stage CHECK (…)`; `storage_bucket text NOT NULL DEFAULT 'product-documents'`; `captured_by_staff_id uuid REFERENCES hub_staff_members(id)`; RLS + REVOKE | Liz question table **deferred** (§2 Trap 4) |
 
-Every migration: additive, idempotent, hand-written SQL, applied with the repo's migration runner. **Never `drizzle-kit push`.** Update `schema.ts` in the same PR, and run `npm run db:drift:live` (read-only) after apply.
+Every migration: additive, idempotent, hand-written SQL. **Apply each one with a targeted single-transaction SQL script** (`BEGIN; SET LOCAL lock_timeout = '3s'; SET LOCAL statement_timeout = '30s'; … COMMIT;`), not the repo's batch migrator: `drizzle.__drizzle_migrations` stops at `0077` because `0078`–`0093` were applied by hand (r4), so the batch migrator would re-run them. **Never `drizzle-kit push`.** Update `schema.ts` in the same PR, and run `npm run db:drift:live` (read-only) after apply.
 
 ---
 
@@ -341,8 +348,10 @@ Every migration: additive, idempotent, hand-written SQL, applied with the repo's
 - [ ] `docs/runbooks/DLQ_65_CLEARANCE.md` (new docs file in this phase), with three buckets. Executed by an operator, not by code:
   1. 9 Katana suppliers missing a QBO vendor → map via `katana_supplier_vendor_map` (`0091`), single canary replay.
   2. `RESEND_API_KEY` alerts → set the key, suppress items older than 48 h, replay only internal items under 48 h.
-  3. `WOO-30959` test order → verify zero tender, resolve with `resolved_reason='dismissed_test_order_WOO_30959'`, no replay.
-  [PROD-VERIFY] the "65" count and the "9 suppliers".
+  3. `WOO-30959` (r4: **real** $27.28 Stripe order, fully refunded, QBO deposit reversal pending) → confirm the QBO deposit reversal posted (or post it through the existing deposit-relief path), then resolve with `resolved_reason='refunded_order_WOO_30959_qbo_reversal_confirmed'`. **Never** dismiss it as a zero-tender test order, and never delete it.
+  Verified r4: 65 open DLQ rows; 63 are `vendor_qbo_id_missing` across 9 supplier keys; `katana_supplier_vendor_map` has 0 rows.
+- [ ] F6 follow-up (r4): the FedEx Freight OAuth client honors `DISABLE_EXTERNAL_OAUTH_REFRESH=1` (no token POST when set), with a Vitest that asserts 0 outbound calls.
+- [ ] Owner, after hours (r4): rotate `STAFF_ADMIN_PASSKEY_SECRET` (11 characters today) to a ≥ 32-byte random value. Never mid-shift.
 
 **Gate:**
 - [ ] Vitest privilege check (skipped on PGlite, which has no `anon` role, per `tests/helpers/pglite.ts:10`; run against a Supabase branch): `has_table_privilege('anon', t, 'SELECT')=false` for the 7 `0086` tables + `0094`.
@@ -468,8 +477,8 @@ Every migration: additive, idempotent, hand-written SQL, applied with the repo's
 | Switch | Default | Effect when flipped | Phase |
 |---|---|---|---|
 | `CATALOG_PUBLISH_MODE` / `WOO_CATALOG_PUBLISH_MODE` | `log` | `log` → all catalog writers return Practice, 0 Woo writes | 0, 6 |
-| `CATALOG_DERIVATIVE_PIPELINE` | `hub` | `legacy` → old direct paths (GPS strip still on) | 0 |
-| `PHOTO_COMMIT_MODE` | `inline` | `async` → commit enqueues an Inngest worker instead of running `sharp` in the request | 0 |
+| `CATALOG_DERIVATIVE_PIPELINE` | `hub` | `legacy` → Woo pushes send the Hub image URL as `{src}` (no `woo-web` derivative, no `0094` reuse); the GPS strip on upload stays on | 0b |
+| `PHOTO_COMMIT_MODE` | `inline` | `direct` → emergency rollback to the pre-0b direct-to-`product-images` upload (**GPS not stripped**; use only if `photo-intake` is broken). `async` (Inngest worker) is deferred and currently runs inline | 0b |
 | `ENABLE_STANDALONE_EMAIL_OTP` | `on` after Phase 1 | `off` → `/api/auth/otp/*` 404 | 1 |
 | `STAFF_OTP_EMAIL_PROVIDER` | `auto` | `ghl` / `resend` forces one provider | 1 |
 | `GHL_ECOM_SYNC_MODE` (existing) | `log` | `log` → no GHL status writes | 1 |
@@ -485,17 +494,20 @@ Every new flag is added to `src/env.ts` with a fail-safe default and to `.env.ex
 
 ## 8. Open [PROD-VERIFY] items (cannot be settled from the repo)
 
-- [ ] `RESEND_API_KEY` unset in Vercel Production; `PIM_SESSION_SECRET` set.
-- [ ] `GHL_ECOM_CF_STATUS_MESSAGE` == `hzzyfjRFmLvuna74Smwe`.
-- [ ] `has_table_privilege('anon', …)` on the seven `0086` tables (expected: true today, false after `0095`).
-- [ ] The migration role owns the `public` tables (needed for the `REVOKE` and `ALTER DEFAULT PRIVILEGES` in `0095`).
-- [ ] `channel_sync.status` CHECK constraint (if any) before changing log-mode writes.
-- [ ] Open DLQ count (65), suppliers missing a QBO vendor (9), `WOO-30959` tender = 0.
-- [ ] Live Review backlog size (the PDF's "61") and its breakdown by card type.
-- [ ] Every existing `ecommerce_customer_documents` row's `storage_path` resolves in `product-documents` (so the R4 `storage_bucket` default is correct), plus a count of rows with `is_published=true`.
-- [ ] Vercel function memory/CPU tier for the project (sizes the R1 inline-`sharp` commit; budget p95 ≤ 8 s at 12 MP).
-- [ ] Which Vercel Production cookies `hub.ccpatio.com` already sets, so the new `ccpatio_m_session` (R3) collides with none.
-- [ ] EXIF/GPS present on existing public `product-images/showroom/*` objects.
+Results from the r4 read-only checks (2026-12-23) are recorded inline; unchecked items still need an owner.
+
+- [x] `RESEND_API_KEY` **unset** in Vercel Production; `PIM_SESSION_SECRET` **set** (64 chars). `STAFF_ADMIN_PASSKEY_SECRET` is set but only 11 chars → rotate after hours.
+- [ ] `GHL_ECOM_CF_STATUS_MESSAGE` == `hzzyfjRFmLvuna74Smwe`. Set, but marked sensitive, so the value cannot be read from the CLI: **owner check**.
+- [x] `has_table_privilege('anon', …)` on the seven `0086` tables: **true** today (RLS on, 0 policies, anon/authenticated hold S/I/U/D). `0095` fixes it.
+- [x] All 78 `public` tables are owned by `postgres`. Default ACLs for **both** `postgres` and `supabase_admin` grant anon/authenticated on future objects; `0095`'s `ALTER DEFAULT PRIVILEGES` only fixes the `postgres` defaults.
+- [x] `channel_sync.status` is a pg enum (`pending/success/failed`) with **no** CHECK constraint, so Practice skips the upsert entirely (done in 0a). `payload_hash` is null on every row.
+- [x] Open DLQ count **65** (63 `vendor_qbo_id_missing` across **9** supplier keys). `WOO-30959` tender is **$27.28, refunded**, not 0 (see r4 note).
+- [x] Review backlog: `sentinel_issues` open **61**; Mia approvals 163 pending / 124 approved.
+- [x] `ecommerce_customer_documents` has **0 rows**, so the R4 `storage_bucket` default is trivially correct.
+- [x] Function config: Fluid compute, standard memory, 300 s default timeout, region `sfo1`.
+- [x] Passive GETs set no cookies; no existing cookie name collides with `ccpatio_m_session`.
+- [x] EXIF/GPS on `product-images/showroom/*`: **0 objects exist**; the 5 newest `product-images` JPEGs carry no EXIF/XMP/IPTC.
+- [x] `drizzle.__drizzle_migrations` stops at `0077` → apply `0094`–`0097` with targeted single-transaction scripts (r4).
 
 ---
 

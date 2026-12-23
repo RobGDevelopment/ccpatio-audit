@@ -927,7 +927,7 @@ export function validateReadinessChecklist(
 
     if (input.imageReport?.isOversized) {
       warnings.push(
-        "This image is very large (over 4096 px wide or over 12 MB). You can optimize it right on this machine before uploading.",
+        "This photo is over the 52 megapixel / 50 MB upload limit. Shrink it to fit right on this machine before uploading; photos under the limit keep their full resolution.",
       );
     }
   } else if (input.category === "phone_ar_preview") {

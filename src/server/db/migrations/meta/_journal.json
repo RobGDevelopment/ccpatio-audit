@@ -673,6 +673,13 @@
       "when": 1797951600000,
       "tag": "0093_showroom_stock_photos",
       "breakpoints": true
+    },
+    {
+      "idx": 96,
+      "version": "7",
+      "when": 1798038000000,
+      "tag": "0094_woo_media_attachment_map",
+      "breakpoints": true
     }
   ]
 }
