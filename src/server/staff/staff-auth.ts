@@ -4,15 +4,21 @@
  * or Admin Passkey fallback after embed key gate.
  */
 
-import { and, desc, eq, isNull, sql } from "drizzle-orm";
+import { createHmac } from "node:crypto";
+import { and, desc, eq, gte, isNull, sql } from "drizzle-orm";
 import { cookies, headers } from "next/headers";
+import { logStructured } from "@/lib/log/structured";
+import { deriveDomainSeparatedHex, timingSafeEqualUtf8 } from "@/lib/secret-domains";
+import { resolveOhCrapFromEmail } from "@/server/alerts/oh-crap";
 import { getDb } from "@/server/db/client";
+import { takeToken, type BucketDb } from "@/server/sre/token-bucket";
 import {
   hub_staff_members,
   hub_staff_otp_challenges,
   type HubStaffMemberRow,
 } from "@/server/db/schema";
 import {
+  buildStaffOtpEmailBody,
   generateStaffOtpCode,
   hashStaffOtpCode,
   isStaffOtpExpired,
@@ -125,10 +131,12 @@ export async function resolveStaffSessionFromRequest(
     const claims = await verifyStaffSessionCookie(headerToken);
     if (claims) return claims;
   }
-  const token = readCookieFromHeader(
-    request.headers.get("cookie"),
-    STAFF_SESSION_COOKIE,
-  );
+  const cookieHeader = request.headers.get("cookie");
+  // Phase 1 R3: first-party OTP cookie, then the GHL iframe CHIPS cookie.
+  const standalone = readCookieFromHeader(cookieHeader, STANDALONE_STAFF_SESSION_COOKIE);
+  const standaloneClaims = await verifyStaffSessionCookie(standalone);
+  if (standaloneClaims) return standaloneClaims;
+  const token = readCookieFromHeader(cookieHeader, STAFF_SESSION_COOKIE);
   return verifyStaffSessionCookie(token);
 }
 
@@ -170,7 +178,9 @@ export async function resolveVerifiedStaffFromRequestContext(
     // outside a request scope
   }
   try {
-    push((await cookies()).get(STAFF_SESSION_COOKIE)?.value);
+    const jar = await cookies();
+    push(jar.get(STANDALONE_STAFF_SESSION_COOKIE)?.value);
+    push(jar.get(STAFF_SESSION_COOKIE)?.value);
   } catch {
     // outside a request scope
   }
@@ -274,16 +284,31 @@ export async function requestStaffOtp(input: {
 
   const db = getDb();
   const expiresAt = staffOtpExpiresAt();
-  const [challenge] = await db
-    .insert(hub_staff_otp_challenges)
-    .values({
-      staff_id: staff.id,
-      code_sha256: hashStaffOtpCode(code),
-      channel: sent.channel,
-      expires_at: expiresAt,
-      attempts: 0,
-    })
-    .returning({ id: hub_staff_otp_challenges.id });
+  const codeSha256 = hashStaffOtpCode(code);
+  let challenge: { id: string } | undefined;
+  try {
+    [challenge] = await db
+      .insert(hub_staff_otp_challenges)
+      .values({
+        staff_id: staff.id,
+        code_sha256: codeSha256,
+        channel: sent.channel,
+        expires_at: expiresAt,
+        attempts: 0,
+      })
+      .returning({ id: hub_staff_otp_challenges.id });
+  } catch (error) {
+    if (!isUndefinedColumnError(error)) throw error;
+    // Pre-0095 database: Drizzle lists every modelled column (the 0095 ones as DEFAULT), so
+    // fall back to the 0086 column set. Keeps the live GHL-embed sign-in working until 0095.
+    logStructured("warn", "staff-otp-pre-0095-insert-fallback", {});
+    const rows = (await db.execute(sql`
+      insert into hub_staff_otp_challenges (staff_id, code_sha256, channel, expires_at, attempts)
+      values (${staff.id}, ${codeSha256}, ${sent.channel}, ${expiresAt}, 0)
+      returning id
+    `)) as unknown as Array<{ id: string }>;
+    challenge = rows[0];
+  }
 
   if (!challenge) {
     return { ok: false, error: "Failed to create OTP challenge.", code: "db" };
@@ -323,29 +348,52 @@ export async function verifyStaffOtp(input: {
   }
 
   const db = getDb();
-  const challenges = input.challengeId
-    ? await db
-        .select()
-        .from(hub_staff_otp_challenges)
-        .where(
-          and(
-            eq(hub_staff_otp_challenges.id, input.challengeId),
-            eq(hub_staff_otp_challenges.staff_id, staff.id),
-            isNull(hub_staff_otp_challenges.consumed_at),
-          ),
-        )
-        .limit(1)
-    : await db
-        .select()
-        .from(hub_staff_otp_challenges)
-        .where(
-          and(
-            eq(hub_staff_otp_challenges.staff_id, staff.id),
-            isNull(hub_staff_otp_challenges.consumed_at),
-          ),
-        )
-        .orderBy(desc(hub_staff_otp_challenges.created_at))
-        .limit(1);
+  // Legacy (GHL-embed) challenges only: a standalone keyed-digest challenge never verifies here.
+  const challengeCols = {
+    id: hub_staff_otp_challenges.id,
+    code_sha256: hub_staff_otp_challenges.code_sha256,
+    expires_at: hub_staff_otp_challenges.expires_at,
+    attempts: hub_staff_otp_challenges.attempts,
+  };
+  const loadChallenges = (filterLegacyAlg: boolean) => {
+    const legacyAlg = filterLegacyAlg
+      ? eq(hub_staff_otp_challenges.code_digest_alg, "sha256")
+      : undefined;
+    return input.challengeId
+      ? db
+          .select(challengeCols)
+          .from(hub_staff_otp_challenges)
+          .where(
+            and(
+              eq(hub_staff_otp_challenges.id, input.challengeId),
+              eq(hub_staff_otp_challenges.staff_id, staff.id),
+              legacyAlg,
+              isNull(hub_staff_otp_challenges.consumed_at),
+            ),
+          )
+          .limit(1)
+      : db
+          .select(challengeCols)
+          .from(hub_staff_otp_challenges)
+          .where(
+            and(
+              eq(hub_staff_otp_challenges.staff_id, staff.id),
+              legacyAlg,
+              isNull(hub_staff_otp_challenges.consumed_at),
+            ),
+          )
+          .orderBy(desc(hub_staff_otp_challenges.created_at))
+          .limit(1);
+  };
+  let challenges: Awaited<ReturnType<typeof loadChallenges>>;
+  try {
+    challenges = await loadChallenges(true);
+  } catch (error) {
+    if (!isUndefinedColumnError(error)) throw error;
+    // Pre-0095 database: no `code_digest_alg` column, so every row is a legacy sha256 row.
+    logStructured("warn", "staff-otp-pre-0095-verify-fallback", {});
+    challenges = await loadChallenges(false);
+  }
 
   const challenge = challenges[0];
   if (!challenge) {
@@ -453,6 +501,441 @@ export function clearStaffSessionCookie(response: Response): void {
       "Secure",
       "SameSite=None",
       "Partitioned",
+      "Path=/",
+      "Max-Age=0",
+    ].join("; "),
+  );
+  response.headers.append(
+    "Set-Cookie",
+    [`${STANDALONE_STAFF_SESSION_COOKIE}=`, "HttpOnly", "Secure", "SameSite=Lax", "Path=/", "Max-Age=0"].join(
+      "; ",
+    ),
+  );
+}
+
+/* -------------------------------------------------------------------------- */
+/* Phase 1: standalone staff e-mail OTP (`/api/auth/otp/request|verify`)       */
+/* -------------------------------------------------------------------------- */
+//
+// For the Home-Screen app on hub.ccpatio.com, outside the GHL iframe. It never reads
+// GHL_EMBED_SECRET: every key is HKDF-derived from PIM_SESSION_SECRET, and the feature is off
+// unless ENABLE_STANDALONE_EMAIL_OTP=1.
+
+/** First-party (not CHIPS) session cookie set by the standalone OTP verify. */
+export const STANDALONE_STAFF_SESSION_COOKIE = "ccpatio_m_session";
+export const STANDALONE_OTP_WINDOW_MS = 15 * 60 * 1000;
+export const STANDALONE_OTP_MAX_PER_EMAIL = 3;
+export const STANDALONE_OTP_MAX_PER_IP = 10;
+/** Verify attempts per IP per window (each challenge also locks after 5 wrong codes). */
+export const STANDALONE_OTP_MAX_VERIFY_PER_IP = 20;
+export const STANDALONE_OTP_GENERIC_MESSAGE =
+  "If that CC Patio staff email is active, a 6-digit code is on the way.";
+export const STANDALONE_OTP_BAD_CODE_MESSAGE =
+  "That code is not valid or has expired. Request a new one.";
+
+type Env = Record<string, string | undefined>;
+
+export function isStandaloneEmailOtpEnabled(env: Env = process.env): boolean {
+  return env.ENABLE_STANDALONE_EMAIL_OTP?.trim() === "1";
+}
+
+/**
+ * Postgres `undefined_column` (42703), directly or as a Drizzle `cause`: the 0095 columns are
+ * not there yet. Legacy flows fall back; the standalone flow answers 503.
+ */
+export function isUndefinedColumnError(error: unknown): boolean {
+  for (let e: unknown = error, depth = 0; e && depth < 4; depth += 1) {
+    if ((e as { code?: unknown }).code === "42703") return true;
+    e = (e as { cause?: unknown }).cause;
+  }
+  return false;
+}
+
+export type StandaloneOtpProviderMode = "auto" | "resend" | "ghl";
+
+/** `STAFF_OTP_EMAIL_PROVIDER`: `auto` (default, Resend then GHL), or force `resend` / `ghl`. */
+export function resolveStandaloneOtpProviderMode(env: Env = process.env): StandaloneOtpProviderMode {
+  const raw = env.STAFF_OTP_EMAIL_PROVIDER?.trim().toLowerCase();
+  return raw === "resend" || raw === "ghl" ? raw : "auto";
+}
+
+/**
+ * `/api/auth/otp/request` never answers faster than this, so a roster hit (DB write + mail
+ * send) and a miss (one lookup) look the same from outside.
+ */
+export const STANDALONE_OTP_REQUEST_FLOOR_MS = 1_500;
+
+export async function padToStandaloneOtpFloor(
+  startedAtMs: number,
+  deps: { now?: () => number; sleep?: (ms: number) => Promise<void>; floorMs?: number } = {},
+): Promise<void> {
+  const now = deps.now ?? Date.now;
+  const floor = deps.floorMs ?? STANDALONE_OTP_REQUEST_FLOOR_MS;
+  const remaining = floor - (now() - startedAtMs);
+  if (remaining > 0) {
+    await (deps.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms))))(remaining);
+  }
+}
+
+export type StandaloneOtpKeys = { codeKey: string; emailKey: string; ipKey: string };
+
+/** HKDF subkeys of PIM_SESSION_SECRET, one per purpose. Null (fail closed) when unset. */
+export function resolveStandaloneOtpKeys(env: Env = process.env): StandaloneOtpKeys | null {
+  const master = env.PIM_SESSION_SECRET?.trim();
+  if (!master) return null;
+  return {
+    codeKey: deriveDomainSeparatedHex(master, "ccpatio-standalone-otp-code-v1"),
+    emailKey: deriveDomainSeparatedHex(master, "ccpatio-standalone-otp-email-v1"),
+    ipKey: deriveDomainSeparatedHex(master, "ccpatio-standalone-otp-ip-v1"),
+  };
+}
+
+function hmacHex(key: string, value: string): string {
+  return createHmac("sha256", key).update(value, "utf8").digest("hex");
+}
+
+/** Keyed digest bound to the email, so a code is useless for any other account. */
+export function standaloneOtpDigest(keys: StandaloneOtpKeys, email: string, code: string): string {
+  return hmacHex(keys.codeKey, `${email.trim().toLowerCase()}:${code.trim()}`);
+}
+
+export function standaloneOtpDigestMatches(
+  keys: StandaloneOtpKeys,
+  email: string,
+  code: string,
+  stored: string,
+): boolean {
+  return timingSafeEqualUtf8(standaloneOtpDigest(keys, email, code), stored.trim().toLowerCase());
+}
+
+/** Client IP from the edge headers. Only its HMAC is ever stored or used as a key. */
+export function readClientIp(request: Request): string {
+  const forwarded = request.headers.get("x-forwarded-for")?.split(",")[0]?.trim();
+  return forwarded || request.headers.get("x-real-ip")?.trim() || "unknown";
+}
+
+export function standaloneOtpIpHmac(keys: StandaloneOtpKeys, ip: string): string {
+  return hmacHex(keys.ipKey, ip.trim().toLowerCase());
+}
+
+type StandaloneMailer = (input: {
+  to: string;
+  subject: string;
+  html: string;
+  text: string;
+}) => Promise<{ ok: true } | { ok: false; error: string }>;
+
+/** Resend over raw fetch (same pattern as Oh-Crap). Never logs the code or the key. */
+export function createResendStaffOtpMailer(
+  env: Env = process.env,
+  doFetch: typeof fetch = fetch,
+): StandaloneMailer | null {
+  const apiKey = env.RESEND_API_KEY?.trim();
+  if (!apiKey) return null;
+  const from = env.STAFF_OTP_FROM_EMAIL?.trim() || resolveOhCrapFromEmail(env);
+  return async ({ to, subject, html, text }) => {
+    try {
+      const res = await doFetch("https://api.resend.com/emails", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ from, to: [to], subject, html, text }),
+        signal: AbortSignal.timeout(10_000),
+      });
+      return res.ok ? { ok: true } : { ok: false, error: `Resend returned ${res.status}` };
+    } catch (error) {
+      return { ok: false, error: error instanceof Error ? error.name : "Resend request failed" };
+    }
+  };
+}
+
+export type StandaloneOtpDeps = {
+  db?: ReturnType<typeof getDb>;
+  env?: Env;
+  now?: () => Date;
+  /** Resend mailer; defaults to `createResendStaffOtpMailer(env)` (null when the key is unset). */
+  resend?: StandaloneMailer | null;
+  /** Server-side GHL fallback (Conversations Email via the private integration token). */
+  ghlEmail?: (input: {
+    email: string;
+    displayName: string;
+    phone: string | null;
+    code: string;
+  }) => Promise<{ ok: true } | { ok: false; error: string }>;
+  takeIpToken?: (key: string, capacity: number) => Promise<boolean>;
+};
+
+async function defaultGhlEmail(input: {
+  email: string;
+  displayName: string;
+  phone: string | null;
+  code: string;
+}): Promise<{ ok: true } | { ok: false; error: string }> {
+  const contact = await upsertInternalStaffContact({
+    email: input.email,
+    displayName: input.displayName,
+    phone: input.phone,
+  });
+  if (!contact.ok) return { ok: false, error: "GHL contact unavailable" };
+  const sent = await sendStaffOtpViaGhl({
+    contactId: contact.contactId,
+    email: input.email,
+    displayName: input.displayName,
+    code: input.code,
+    channel: "Email",
+    phone: input.phone,
+  });
+  return sent.ok ? { ok: true } : { ok: false, error: "GHL delivery failed" };
+}
+
+function ipTokenTaker(db: ReturnType<typeof getDb>) {
+  return async (key: string, capacity: number): Promise<boolean> => {
+    try {
+      const { taken } = await takeToken(db as unknown as BucketDb, key, {
+        capacity,
+        ratePerSec: capacity / (STANDALONE_OTP_WINDOW_MS / 1000),
+      });
+      return taken;
+    } catch {
+      // Fail closed: no limiter, no code.
+      return false;
+    }
+  };
+}
+
+export type StandaloneOtpRequestOutcome =
+  | "sent"
+  | "disabled"
+  | "not_configured"
+  | "bad_email"
+  | "ip_limited"
+  | "email_limited"
+  | "not_on_roster"
+  | "delivery_failed"
+  /** 0095 columns missing (code deployed before the migration). Logged as an error. */
+  | "schema_pending";
+
+/**
+ * Issue a standalone e-mail code. The HTTP answer is the same generic 200 for every outcome
+ * except `disabled` (404) and `not_configured` (503), so the route never reveals roster
+ * membership, limits or delivery state.
+ */
+export async function requestStandaloneStaffOtp(
+  input: { email: string; ip: string },
+  deps: StandaloneOtpDeps = {},
+): Promise<{ outcome: StandaloneOtpRequestOutcome; provider?: "resend" | "ghl" }> {
+  const env = deps.env ?? process.env;
+  if (!isStandaloneEmailOtpEnabled(env)) return { outcome: "disabled" };
+  const keys = resolveStandaloneOtpKeys(env);
+  if (!keys) return { outcome: "not_configured" };
+  const email = normalizeStaffEmail(input.email);
+  if (!email) return { outcome: "bad_email" };
+
+  const db = deps.db ?? getDb();
+  const now = (deps.now ?? (() => new Date()))();
+  const takeIp = deps.takeIpToken ?? ipTokenTaker(db);
+  const ipHmac = standaloneOtpIpHmac(keys, input.ip);
+  if (!(await takeIp(`otp:req-ip:${ipHmac.slice(0, 32)}`, STANDALONE_OTP_MAX_PER_IP))) {
+    logStructured("warn", "staff-otp-standalone-ip-limited", { ipRef: ipHmac.slice(0, 8) });
+    return { outcome: "ip_limited" };
+  }
+
+  const staff = await findStaffByEmail(email);
+  const emailRef = hmacHex(keys.emailKey, email).slice(0, 8);
+  if (!staff || !staff.is_active) {
+    logStructured("info", "staff-otp-standalone-unknown", { emailRef });
+    return { outcome: "not_on_roster" };
+  }
+
+  const since = new Date(now.getTime() - STANDALONE_OTP_WINDOW_MS);
+  const [recent] = await db
+    .select({ n: sql<number>`count(*)::int` })
+    .from(hub_staff_otp_challenges)
+    .where(
+      and(
+        eq(hub_staff_otp_challenges.staff_id, staff.id),
+        gte(hub_staff_otp_challenges.created_at, since),
+      ),
+    );
+  if (Number(recent?.n ?? 0) >= STANDALONE_OTP_MAX_PER_EMAIL) {
+    logStructured("warn", "staff-otp-standalone-email-limited", { emailRef });
+    return { outcome: "email_limited" };
+  }
+
+  const code = generateStaffOtpCode();
+  let challenge: { id: string } | undefined;
+  try {
+    [challenge] = await db
+      .insert(hub_staff_otp_challenges)
+      .values({
+        staff_id: staff.id,
+        code_sha256: standaloneOtpDigest(keys, email, code),
+        code_digest_alg: "hkdf-hmac-sha256",
+        channel: "Email",
+        expires_at: staffOtpExpiresAt(now.getTime()),
+        attempts: 0,
+        request_ip_hmac: ipHmac,
+      })
+      .returning({ id: hub_staff_otp_challenges.id });
+  } catch (error) {
+    if (!isUndefinedColumnError(error)) throw error;
+    // Still the generic 200 at the route: a roster-only 503 would leak membership.
+    logStructured("error", "staff-otp-standalone-pre-0095", { emailRef });
+    return { outcome: "schema_pending" };
+  }
+  if (!challenge) return { outcome: "delivery_failed" };
+
+  const body = buildStaffOtpEmailBody({ displayName: staff.display_name, code });
+  let provider: "resend" | "ghl" | null = null;
+  const providerMode = resolveStandaloneOtpProviderMode(env);
+  const resend =
+    providerMode === "ghl"
+      ? null
+      : deps.resend === undefined
+        ? createResendStaffOtpMailer(env)
+        : deps.resend;
+  if (resend) {
+    const sent = await resend({ to: staff.email, subject: body.subject, html: body.html, text: body.text });
+    if (sent.ok) provider = "resend";
+    else logStructured("warn", "staff-otp-standalone-resend-failed", { emailRef, error: sent.error });
+  }
+  if (!provider && providerMode !== "resend") {
+    const sent = await (deps.ghlEmail ?? defaultGhlEmail)({
+      email: staff.email,
+      displayName: staff.display_name,
+      phone: staff.phone,
+      code,
+    });
+    if (sent.ok) provider = "ghl";
+    else logStructured("warn", "staff-otp-standalone-ghl-failed", { emailRef, error: sent.error });
+  }
+
+  if (!provider) {
+    // Void the undeliverable challenge so it cannot be guessed against.
+    await db
+      .update(hub_staff_otp_challenges)
+      .set({ consumed_at: now })
+      .where(eq(hub_staff_otp_challenges.id, challenge.id));
+    return { outcome: "delivery_failed" };
+  }
+  await db
+    .update(hub_staff_otp_challenges)
+    .set({ delivery_provider: provider })
+    .where(eq(hub_staff_otp_challenges.id, challenge.id));
+  logStructured("info", "staff-otp-standalone-sent", { emailRef, provider });
+  return { outcome: "sent", provider };
+}
+
+export type StandaloneOtpVerifyResult =
+  | { ok: true; claims: StaffSessionClaims; cookieValue: string }
+  | { ok: false; status: 400 | 401 | 404 | 429 | 503; error: string };
+
+export async function verifyStandaloneStaffOtp(
+  input: { email: string; code: string; ip: string },
+  deps: StandaloneOtpDeps = {},
+): Promise<StandaloneOtpVerifyResult> {
+  const env = deps.env ?? process.env;
+  if (!isStandaloneEmailOtpEnabled(env)) return { ok: false, status: 404, error: "Not found." };
+  const keys = resolveStandaloneOtpKeys(env);
+  if (!keys) return { ok: false, status: 503, error: "Staff sign-in is not configured." };
+  const email = normalizeStaffEmail(input.email);
+  const code = (input.code ?? "").trim();
+  if (!email || !/^\d{6}$/.test(code)) {
+    return { ok: false, status: 400, error: "Email and 6-digit code are required." };
+  }
+
+  const db = deps.db ?? getDb();
+  const now = (deps.now ?? (() => new Date()))();
+  const takeIp = deps.takeIpToken ?? ipTokenTaker(db);
+  const ipHmac = standaloneOtpIpHmac(keys, input.ip);
+  if (!(await takeIp(`otp:verify-ip:${ipHmac.slice(0, 32)}`, STANDALONE_OTP_MAX_VERIFY_PER_IP))) {
+    return { ok: false, status: 429, error: "Too many attempts. Wait 15 minutes and try again." };
+  }
+
+  const bad = { ok: false, status: 401, error: STANDALONE_OTP_BAD_CODE_MESSAGE } as const;
+  const staff = await findStaffByEmail(email);
+  if (!staff || !staff.is_active) return bad;
+
+  let challenge:
+    | { id: string; code_sha256: string; expires_at: Date; attempts: number }
+    | undefined;
+  try {
+    [challenge] = await db
+      .select({
+        id: hub_staff_otp_challenges.id,
+        code_sha256: hub_staff_otp_challenges.code_sha256,
+        expires_at: hub_staff_otp_challenges.expires_at,
+        attempts: hub_staff_otp_challenges.attempts,
+      })
+      .from(hub_staff_otp_challenges)
+      .where(
+        and(
+          eq(hub_staff_otp_challenges.staff_id, staff.id),
+          eq(hub_staff_otp_challenges.code_digest_alg, "hkdf-hmac-sha256"),
+          isNull(hub_staff_otp_challenges.consumed_at),
+        ),
+      )
+      .orderBy(desc(hub_staff_otp_challenges.created_at))
+      .limit(1);
+  } catch (error) {
+    if (!isUndefinedColumnError(error)) throw error;
+    logStructured("error", "staff-otp-standalone-pre-0095", {});
+    return { ok: false, status: 503, error: "Staff sign-in is not configured." };
+  }
+  if (!challenge || isStaffOtpExpired(challenge.expires_at, now)) return bad;
+  if (challenge.attempts >= STAFF_OTP_MAX_ATTEMPTS) {
+    return { ok: false, status: 429, error: "Too many attempts. Request a new code." };
+  }
+
+  if (!standaloneOtpDigestMatches(keys, email, code, challenge.code_sha256)) {
+    // Atomic, capped bump: parallel wrong guesses cannot lose increments, and the 0086
+    // CHECK (attempts 0..5) can never be tripped into a 500.
+    await db
+      .update(hub_staff_otp_challenges)
+      .set({
+        attempts: sql`least(${hub_staff_otp_challenges.attempts} + 1, ${STAFF_OTP_MAX_ATTEMPTS})`,
+      })
+      .where(eq(hub_staff_otp_challenges.id, challenge.id));
+    return bad;
+  }
+
+  // Single use: only the request that flips consumed_at from null wins a race.
+  const [consumed] = await db
+    .update(hub_staff_otp_challenges)
+    .set({ consumed_at: now, attempts: challenge.attempts + 1 })
+    .where(
+      and(eq(hub_staff_otp_challenges.id, challenge.id), isNull(hub_staff_otp_challenges.consumed_at)),
+    )
+    .returning({ id: hub_staff_otp_challenges.id });
+  if (!consumed) return bad;
+
+  return mintSessionForStaff(staff);
+}
+
+/** `ccpatio_m_session`: first-party, so SameSite=Lax (not the iframe CHIPS cookie). */
+export function applyStandaloneStaffSessionCookie(response: Response, cookieValue: string): void {
+  const opts = staffSessionCookieOptions();
+  response.headers.append(
+    "Set-Cookie",
+    [
+      `${STANDALONE_STAFF_SESSION_COOKIE}=${encodeURIComponent(cookieValue)}`,
+      "HttpOnly",
+      "Secure",
+      "SameSite=Lax",
+      "Path=/",
+      `Max-Age=${opts.maxAge}`,
+    ].join("; "),
+  );
+}
+
+/** Clears the first-party standalone session cookie. */
+export function clearStandaloneStaffSessionCookie(response: Response): void {
+  response.headers.append(
+    "Set-Cookie",
+    [
+      `${STANDALONE_STAFF_SESSION_COOKIE}=`,
+      "HttpOnly",
+      "Secure",
+      "SameSite=Lax",
       "Path=/",
       "Max-Age=0",
     ].join("; "),

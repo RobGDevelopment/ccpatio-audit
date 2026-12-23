@@ -368,10 +368,13 @@ describe("\"Use Woo\" backfill and hydrate never write crate size into net build
     expect([rebased.lengthIn, rebased.widthIn, rebased.heightIn, rebased.weightLb]).toEqual([76, 26, 20, 71]);
   });
 
-  it("zero SQL migrations in Phase 0d (no _journal.json / schema.ts collision with stash 0095)", () => {
+  it("Phase 0d commit itself added no SQL migrations (journal / schema stay 0094 until Phase 1)", () => {
     let changed: string[] = [];
     try {
-      changed = execSync("git diff --name-only HEAD", { cwd: ROOT, encoding: "utf8" }).split(/\r?\n/).filter(Boolean);
+      // Compare the 0d commit to its parent, not the working tree: Phase 1 stacks 0095 on 0526d93.
+      changed = execSync("git diff --name-only 0526d93^ 0526d93", { cwd: ROOT, encoding: "utf8" })
+        .split(/\r?\n/)
+        .filter(Boolean);
     } catch {
       return; // not a git checkout (CI tarball): nothing to compare
     }
@@ -379,9 +382,9 @@ describe("\"Use Woo\" backfill and hydrate never write crate size into net build
   });
 });
 
-/* ─────────────────────────────────────── stash@{0} dry-run apply compatibility */
+/* ─────────────────────────────────────── stash@{0} remains intact after Phase 1 restore */
 
-describe("phase1-wip-before-phase0c stash still applies", () => {
+describe("phase1-wip-before-phase0c stash stays intact after restore", () => {
   const stashRef = (() => {
     try {
       const list = execSync("git stash list", { cwd: ROOT, encoding: "utf8" });
@@ -392,14 +395,13 @@ describe("phase1-wip-before-phase0c stash still applies", () => {
     }
   })();
 
-  it.skipIf(!stashRef)("git apply --check of the stash's tracked diff passes on this tree", () => {
-    const diff = execSync(`git diff "${stashRef}^1" "${stashRef}"`, { cwd: ROOT, encoding: "buffer", maxBuffer: 64 * 1024 * 1024 });
-    expect(() =>
-      execSync("git apply --check --ignore-whitespace -", { cwd: ROOT, input: diff, stdio: ["pipe", "pipe", "pipe"] }),
-    ).not.toThrow();
+  it.skipIf(!stashRef)("stash@{0} is still listed and its untracked Phase 1 files are restored", () => {
+    const list = execSync("git stash list", { cwd: ROOT, encoding: "utf8" });
+    expect(list).toMatch(/phase1-wip-before-phase0c/);
     const untracked = execSync(`git ls-tree -r --name-only "${stashRef}^3"`, { cwd: ROOT, encoding: "utf8" })
       .split(/\r?\n/)
       .filter(Boolean);
-    for (const f of untracked) expect(fs.existsSync(path.join(ROOT, f)), f).toBe(false);
+    expect(untracked.length).toBeGreaterThan(0);
+    for (const f of untracked) expect(fs.existsSync(path.join(ROOT, f)), f).toBe(true);
   });
 });

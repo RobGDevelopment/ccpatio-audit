@@ -3,7 +3,7 @@
  * Updates only commerce-owned fields — never Brizy / Astra / RankMath / gallery
  * images unless the Hub hero URL explicitly changed.
  */
-import { WooCommerceApiError } from "@/lib/woocommerce-catalog";
+import { WooCommerceApiError, wooFetchTimeoutMs } from "@/lib/woocommerce-catalog";
 import {
   assertCatalogWriteAllowed,
   guardWooCatalogHttpWrite,
@@ -1594,6 +1594,8 @@ export async function wooV3Fetch<T = unknown>(
     throw new WooCommerceApiError(conn.reason, 0);
   }
   const url = `${conn.baseUrl}/wp-json/wc/v3${pathname}`;
+  // Phase 1 F6: 20s GET / 45s write, matching `wooFetch`. Order reads stay on woo-rest-client.
+  const timeoutMs = wooFetchTimeoutMs(options.method);
   const runRequest = (targetUrl: string, useBasicHeader: boolean) =>
     fetch(targetUrl, {
       method: options.method ?? "GET",
@@ -1604,18 +1606,30 @@ export async function wooV3Fetch<T = unknown>(
         ...(options.body ? { "Content-Type": "application/json" } : {}),
       },
       body: options.body ? JSON.stringify(options.body) : undefined,
-      signal: AbortSignal.timeout(25_000),
+      signal: AbortSignal.timeout(timeoutMs),
     });
 
-  let response = await runRequest(url, true);
-  if (
-    (response.status === 401 || response.status === 403) &&
-    conn.baseUrl.toLowerCase().startsWith("https://")
-  ) {
-    response = await runRequest(
-      appendWooQueryAuth(url, conn.consumerKey, conn.consumerSecret),
-      false,
-    );
+  let response: Response;
+  try {
+    response = await runRequest(url, true);
+    if (
+      (response.status === 401 || response.status === 403) &&
+      conn.baseUrl.toLowerCase().startsWith("https://")
+    ) {
+      response = await runRequest(
+        appendWooQueryAuth(url, conn.consumerKey, conn.consumerSecret),
+        false,
+      );
+    }
+  } catch (error: unknown) {
+    const name = error instanceof Error ? error.name : "";
+    if (name === "TimeoutError" || name === "AbortError") {
+      throw new WooCommerceApiError(
+        `WooCommerce did not answer within ${Math.round(timeoutMs / 1000)}s (${(options.method ?? "GET").toUpperCase()} ${pathname.split("?")[0]}).`,
+        504,
+      );
+    }
+    throw error;
   }
 
   const text = await response.text();

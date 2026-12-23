@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   KATANA_BUCKET_KEY,
+  KATANA_CATALOG_BG_CONCURRENCY,
   KATANA_RATE_LIMIT_NO_DATABASE,
   KATANA_RATE_LIMIT_TABLE_MISSING,
   KATANA_TABLE_MISSING_ALERT_WINDOW_MS,
@@ -44,18 +45,25 @@ describe("KATANA_TENANT_CONCURRENCY", () => {
   });
 
   it.each([
-    ["publishApprovedProduct", publishApprovedProduct],
-    ["archiveKatanaVariant", archiveKatanaVariant],
     ["releaseCustomJob", releaseCustomJob],
     ["pushApprovedFactoryOrder", pushApprovedFactoryOrder],
     ["autoReleaseExpiredHolds", autoReleaseExpiredHolds],
     ["sweepExpiredInventoryHolds", sweepExpiredInventoryHolds],
-    ["systemHealthPing", systemHealthPing],
   ])("%s carries the tenant limit", (_name, fn) => {
     expect(entriesOf(fn)).toContainEqual(KATANA_TENANT_CONCURRENCY);
   });
 
-  it("publishApprovedProduct keeps per-SKU serialization IN ADDITION to the tenant limit", () => {
+  // Phase 1 F6: catalog / PIM background work moved to its own `katana-catalog-bg` lane.
+  it.each([
+    ["publishApprovedProduct", publishApprovedProduct],
+    ["archiveKatanaVariant", archiveKatanaVariant],
+    ["systemHealthPing", systemHealthPing],
+  ])("%s carries the catalog lane, never the tenant limit", (_name, fn) => {
+    expect(entriesOf(fn)).toContainEqual(KATANA_CATALOG_BG_CONCURRENCY);
+    expect(entriesOf(fn)).not.toContainEqual(KATANA_TENANT_CONCURRENCY);
+  });
+
+  it("publishApprovedProduct keeps per-SKU serialization IN ADDITION to the catalog lane", () => {
     const entries = entriesOf(publishApprovedProduct);
     expect(entries).toHaveLength(2);
     expect(entries).toContainEqual({ limit: 1, key: "event.data.globalSku" });

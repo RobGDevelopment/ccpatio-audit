@@ -675,20 +675,115 @@ export function findOpenShowroomOpportunity(
   );
 }
 
+/**
+ * Phase 1 F7: exact `WOO-#<id>` token match. A plain substring test let `WOO-#123` match an
+ * Opportunity titled `WOO-#1234 — …`, so a replay of order 123 could update order 1234's deal.
+ * The id must end at a non-alphanumeric boundary (end, space, em dash, `)` …).
+ */
+export function ecomOpportunityNameHasOrderToken(
+  name: string,
+  wooOrderId: string | number,
+): boolean {
+  const id = String(wooOrderId ?? "").trim();
+  if (!id) return false;
+  const escaped = id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`(?:^|[^A-Z0-9])WOO-#${escaped}(?![A-Z0-9])`, "i").test(name);
+}
+
 export function findExistingEcomOpportunity(
   openOpps: readonly GhlOpportunityRecord[],
   ecomPipelineId: string,
   wooOrderId: string | number,
 ): GhlOpportunityRecord | null {
   const ecom = ecomPipelineId.trim();
-  const token = `WOO-#${wooOrderId}`;
   return (
     openOpps.find(
       (o) =>
         (!ecom || o.pipelineId === ecom) &&
-        o.name.toUpperCase().includes(token.toUpperCase()),
+        ecomOpportunityNameHasOrderToken(o.name, wooOrderId),
     ) ?? null
   );
+}
+
+/* -------------------------------------------------------------------------- */
+/* Phase 1 F7: rate-limit pause + gated Opportunity status message            */
+/* -------------------------------------------------------------------------- */
+
+/** Pause when GHL reports this many (or fewer) requests left in the window. */
+export const GHL_RATE_LIMIT_PAUSE_THRESHOLD = 3;
+export const GHL_RATE_LIMIT_PAUSE_MS = 10_000;
+
+/**
+ * Wrap GHL transport so a response with `X-RateLimit-Remaining <= 3` sleeps 10s before the
+ * next call (GHL burst limit is per location: a 429 storm would also slow live checkout sync).
+ */
+export function withGhlRateLimitPause(
+  http: GhlHttp,
+  sleep: (ms: number) => Promise<void> = (ms) => new Promise((r) => setTimeout(r, ms)),
+): GhlHttp {
+  const pace = async (res: GhlResult, method: string): Promise<GhlResult> => {
+    const remaining = res.ok ? res.rateLimitRemaining : null;
+    if (typeof remaining === "number" && remaining <= GHL_RATE_LIMIT_PAUSE_THRESHOLD) {
+      logStructured("warn", "ghl-ecom-rate-limit-pause", {
+        method,
+        remaining,
+        pauseMs: GHL_RATE_LIMIT_PAUSE_MS,
+      });
+      await sleep(GHL_RATE_LIMIT_PAUSE_MS);
+    }
+    return res;
+  };
+  return {
+    get: async (path) => pace(await http.get(path), "GET"),
+    post: async (path, body) => pace(await http.post(path, body), "POST"),
+    put: async (path, body) => pace(await http.put(path, body), "PUT"),
+  };
+}
+
+export type GhlEcomStatusRouting = "log" | "live";
+
+/**
+ * `GHL_ECOM_STATUS_ROUTING`: `live` only when explicitly set; anything else is `log`.
+ * Read-only check (2026-12-23): `hzzyfjRFmLvuna74Smwe` "Ecom Status Message" is an
+ * OPPORTUNITY custom field (`opportunity.ecom_status_message`), so the status text belongs in
+ * the E-Commerce Opportunity's `customFields` (v2021-07-28 `field_value`), never on the Contact.
+ */
+export function getGhlEcomStatusRouting(
+  env: Record<string, string | undefined> = process.env,
+): GhlEcomStatusRouting {
+  return env.GHL_ECOM_STATUS_ROUTING?.trim().toLowerCase() === "live" ? "live" : "log";
+}
+
+export function buildEcomOrderPaidStatusMessage(input: {
+  wooOrderId: string;
+  customerName?: string | null;
+}): string {
+  const name = input.customerName?.trim() || "there";
+  return [
+    `Hi ${name},`,
+    `Thanks for your CC Patio order WOO-#${input.wooOrderId}.`,
+    "Status: Order received",
+    "We'll update you here as it moves into production.",
+    "— CC Patio",
+  ].join("\n");
+}
+
+/**
+ * The Opportunity custom-field entry for the status message, or why it is withheld.
+ * `log` (default) never writes; `live` writes only with the field id configured.
+ */
+export function planEcomStatusMessageField(input: {
+  env: Record<string, string | undefined>;
+  message: string | null | undefined;
+}):
+  | { write: true; field: { id: string; field_value: string } }
+  | { write: false; reason: "routing_log" | "field_unset" | "no_message" } {
+  const message = input.message?.trim();
+  if (!message) return { write: false, reason: "no_message" };
+  if (getGhlEcomStatusRouting(input.env) !== "live") return { write: false, reason: "routing_log" };
+  const fieldId = input.env.GHL_ECOM_CF_STATUS_MESSAGE?.trim();
+  if (!fieldId) return { write: false, reason: "field_unset" };
+  return { write: true, field: { id: fieldId, field_value: message } };
 }
 
 function readEcomPipelineEnv(env: Record<string, string | undefined> = process.env): {
@@ -769,6 +864,8 @@ export async function upsertGhlEcommerceOpportunity(input: {
   promisedByIso?: string | null;
   wooOrderId: string;
   attribution?: EcomOpportunityAttribution | null;
+  /** Phase 1 F7: written only when GHL_ECOM_STATUS_ROUTING=live (see planEcomStatusMessageField). */
+  statusMessage?: string | null;
   http?: GhlHttp;
   env?: Record<string, string | undefined>;
 }): Promise<{ opportunityId: string; created: boolean }> {
@@ -794,6 +891,20 @@ export async function upsertGhlEcommerceOpportunity(input: {
     deepLink: buildEcomHubDeepLink(input.contactId),
     attribution: input.attribution ?? null,
   });
+  // Never overwrite a later stage's status text on a replay.
+  const statusField = planEcomStatusMessageField({
+    env: input.env ?? process.env,
+    message: alreadyProgressed ? null : input.statusMessage,
+  });
+  if (statusField.write) {
+    customFields.push(statusField.field);
+  } else if (statusField.reason === "routing_log" && !alreadyProgressed) {
+    logStructured("info", "ghl-ecom-status-routing-dry-run", {
+      wooOrderId: input.wooOrderId,
+      model: "opportunity",
+      routing: "log",
+    });
+  }
 
   const basePayload: Record<string, unknown> = {
     name: input.title,
@@ -835,6 +946,8 @@ export type EcomUpsertDeps = {
   now?: () => Date;
   /** Prior mirror / opportunity count override for repeat-buyer tests. */
   countPriorOrdersForContact?: (contactId: string) => Promise<number>;
+  /** Phase 1 F7: injectable sleep for the X-RateLimit-Remaining <= 3 pause. */
+  sleep?: (ms: number) => Promise<void>;
 };
 
 export type EcomUpsertResult = {
@@ -1002,7 +1115,10 @@ export async function upsertWooPaidOrderToGhl(
 ): Promise<EcomUpsertResult> {
   const mode = (deps.getMode ?? getGhlEcomSyncMode)();
   const mutate = canMutateGhlEcom(mode);
-  const http = deps.http ?? { get: ghlGet, post: ghlPost, put: ghlPut };
+  const http = withGhlRateLimitPause(
+    deps.http ?? { get: ghlGet, post: ghlPost, put: ghlPut },
+    deps.sleep,
+  );
   const env = deps.env ?? process.env;
   const db = deps.db ?? getDb();
   const now = deps.now ?? (() => new Date());
@@ -1211,6 +1327,7 @@ export async function upsertWooPaidOrderToGhl(
         coupons: attribution.coupons,
         assistedByRepId: omnichannelAssist.assisted ? omnichannelAssist.repId : null,
       },
+      statusMessage: buildEcomOrderPaidStatusMessage({ wooOrderId, customerName }),
       http,
       env,
     });

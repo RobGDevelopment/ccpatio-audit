@@ -111,7 +111,10 @@ import {
   canPushGhlFactoryStage,
   getKatanaReverseSyncMode,
 } from "@/server/pipeline/katana-reverse-mode";
-import { KATANA_TENANT_CONCURRENCY } from "@/server/sre/katana-throttle";
+import {
+  KATANA_CATALOG_BG_CONCURRENCY,
+  KATANA_TENANT_CONCURRENCY,
+} from "@/server/sre/katana-throttle";
 import {
   runPoBillsCli,
   type OutboundPoBillDomainEvent,
@@ -709,11 +712,13 @@ describe("Section I & static architecture guards (QA-I-01/06/08, QA-15.4-08/09, 
       syncKatanaOrderStatus,
       syncKatanaPoReceived,
       refreshKatanaPoBillVendor,
-      healKatanaVariantSkuFn,
-      archiveKatanaVariant,
     ]) {
       expect(concurrencyEntries(fn)).toContainEqual(KATANA_TENANT_CONCURRENCY);
     }
+    // Phase 1 F6: catalog SKU heal and PIM discontinue → archive run on the catalog lane.
+    expect(concurrencyEntries(healKatanaVariantSkuFn)).toContainEqual(KATANA_CATALOG_BG_CONCURRENCY);
+    expect(concurrencyEntries(healKatanaVariantSkuFn)).not.toContainEqual(KATANA_TENANT_CONCURRENCY);
+    expect(concurrencyEntries(archiveKatanaVariant)).toContainEqual(KATANA_CATALOG_BG_CONCURRENCY);
 
     for (const fn of [
       katanaMoDone,

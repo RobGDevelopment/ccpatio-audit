@@ -168,12 +168,14 @@ describe("P1-1 / P2-2 facing + family grouping + Build-Dims", () => {
     expect(varAttrs.some((a) => a.name === "Select Facing")).toBe(true);
   });
 
-  it("wooV3Fetch uses AbortSignal.timeout(25_000)", () => {
+  it("wooV3Fetch uses AbortSignal.timeout with the 20s GET / 45s write split", () => {
     const src = fs.readFileSync(
       path.join(process.cwd(), "src/server/woocommerce/woo-catalog-sync.ts"),
       "utf8",
     );
-    expect(src).toContain("AbortSignal.timeout(25_000)");
+    expect(src).toContain("wooFetchTimeoutMs(options.method)");
+    expect(src).toContain("AbortSignal.timeout(timeoutMs)");
+    expect(src).not.toContain("AbortSignal.timeout(25_000)");
   });
 });
 

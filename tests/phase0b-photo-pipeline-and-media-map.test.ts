@@ -396,9 +396,12 @@ describe("0094 woo_media_attachment_map migration", () => {
     const journal = JSON.parse(read("src/server/db/migrations/meta/_journal.json")) as {
       entries: Array<{ idx: number; tag: string; when: number }>;
     };
-    const last = journal.entries.at(-1)!;
-    const prev = journal.entries.at(-2)!;
-    expect(last.tag).toBe("0094_woo_media_attachment_map");
+    // Journaled right after 0093 (later migrations, e.g. 0095, may follow).
+    const at = journal.entries.findIndex((e) => e.tag === "0094_woo_media_attachment_map");
+    expect(at).toBeGreaterThan(0);
+    const last = journal.entries[at]!;
+    const prev = journal.entries[at - 1]!;
+    expect(prev.tag).toBe("0093_showroom_stock_photos");
     expect(last.idx).toBe(prev.idx + 1);
     expect(last.when).toBeGreaterThan(prev.when);
     expect(read("src/server/db/schema.ts")).toMatch(/export const woo_media_attachment_map = pgTable\(\s*"woo_media_attachment_map"/);

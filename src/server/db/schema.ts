@@ -3030,14 +3030,33 @@ export const hub_staff_otp_challenges = pgTable(
     attempts: integer("attempts").notNull().default(0),
     consumed_at: timestamp("consumed_at", { withTimezone: true }),
     created_at: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    // 0095 (Phase 1): standalone e-mail OTP. `sha256` = legacy GHL-embed flow; `hkdf-hmac-sha256`
+    // = keyed digest of `email:code` (a leaked row cannot be brute-forced offline).
+    code_digest_alg: text("code_digest_alg")
+      .$type<HubStaffOtpDigestAlg>()
+      .notNull()
+      .default("sha256"),
+    request_ip_hmac: text("request_ip_hmac"),
+    delivery_provider: text("delivery_provider").$type<"resend" | "ghl">(),
   },
   (table) => [
     index("hub_staff_otp_challenges_staff_id_idx").on(table.staff_id, table.created_at),
     index("hub_staff_otp_challenges_open_idx")
       .on(table.staff_id, table.expires_at)
       .where(sql`${table.consumed_at} is null`),
+    index("hub_staff_otp_challenges_ip_idx").on(table.request_ip_hmac, table.created_at),
+    check(
+      "hub_staff_otp_challenges_digest_alg_check",
+      sql`${table.code_digest_alg} in ('sha256', 'hkdf-hmac-sha256')`,
+    ),
+    check(
+      "hub_staff_otp_challenges_delivery_provider_check",
+      sql`${table.delivery_provider} is null or ${table.delivery_provider} in ('resend', 'ghl')`,
+    ),
   ],
 ).enableRLS();
+
+export type HubStaffOtpDigestAlg = "sha256" | "hkdf-hmac-sha256";
 
 export type HubStaffOtpChallengeRow = typeof hub_staff_otp_challenges.$inferSelect;
 

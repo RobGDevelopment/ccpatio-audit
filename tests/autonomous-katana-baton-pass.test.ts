@@ -300,7 +300,8 @@ describe("Inngest registration", () => {
     expect(entries).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ limit: 1 }),
-        expect.objectContaining({ key: '"katana-tenant"', limit: 1 }),
+        // Phase 1 F6: catalog reconcile runs on the catalog lane, not the live-order tenant lane.
+        expect.objectContaining({ key: '"katana-catalog-bg"', limit: 1 }),
       ]),
     );
   });

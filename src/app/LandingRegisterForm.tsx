@@ -66,7 +66,7 @@ export function LandingRegisterForm({
           required
           autoComplete="email"
           placeholder="you@ccpatio.com or partner email"
-          className="pim-input w-full py-2.5 text-sm"
+          className="pim-input w-full py-2.5 text-base!"
         />
       </label>
       <label className="block">
@@ -79,7 +79,7 @@ export function LandingRegisterForm({
           required
           autoComplete="current-password"
           placeholder="••••••••"
-          className="pim-input w-full py-2.5 text-sm"
+          className="pim-input w-full py-2.5 text-base!"
         />
       </label>
       {activeError ? (

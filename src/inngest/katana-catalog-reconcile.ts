@@ -8,7 +8,10 @@ import {
   KATANA_RECONCILE_EVENT,
   runKatanaCatalogReconcile,
 } from "@/server/katana/catalog-reconcile";
-import { KATANA_TENANT_CONCURRENCY } from "@/server/sre/katana-throttle";
+import {
+  KATANA_CATALOG_BG_CONCURRENCY,
+  runWithKatanaCatalogBudget,
+} from "@/server/sre/katana-throttle";
 
 export const katanaCatalogReconcile = inngest.createFunction(
   {
@@ -20,14 +23,15 @@ export const katanaCatalogReconcile = inngest.createFunction(
     ],
     singleton: { mode: "skip" },
     priority: { run: "-50" },
-    concurrency: [{ limit: 1 }, KATANA_TENANT_CONCURRENCY],
+    // Phase 1 F6: catalog lane (never the live-order `katana-tenant` slot) + 30% budget.
+    concurrency: [{ limit: 1 }, KATANA_CATALOG_BG_CONCURRENCY],
     // ≤ 30 Katana-facing runs / minute across the env (defense in depth vs 429).
     throttle: { limit: 30, period: "1m" },
     retries: 2,
   },
   async ({ step }) => {
     return runKatanaStep(step, "reconcile-katana-catalog", () =>
-      runKatanaCatalogReconcile(),
+      runWithKatanaCatalogBudget(() => runKatanaCatalogReconcile()),
     );
   },
 );

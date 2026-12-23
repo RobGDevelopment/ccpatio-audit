@@ -16,7 +16,10 @@ import {
   syncKatanaPoReceived,
   systemHealthPing,
 } from "@/inngest/functions";
-import { KATANA_TENANT_CONCURRENCY } from "@/server/sre/katana-throttle";
+import {
+  KATANA_CATALOG_BG_CONCURRENCY,
+  KATANA_TENANT_CONCURRENCY,
+} from "@/server/sre/katana-throttle";
 import { autoReleaseExpiredHolds } from "@/server/inngest/inventory-holds";
 import { sweepExpiredInventoryHolds } from "@/server/stock/sweep-expired-holds";
 
@@ -181,19 +184,25 @@ function concurrencyEntries(fn: unknown): Array<Record<string, unknown>> {
 describe("Katana-calling registered functions carry the tenant concurrency limit", () => {
   it.each([
     ["processWooCommerceOrder", processWooCommerceOrder],
-    ["publishApprovedProduct", publishApprovedProduct],
-    ["archiveKatanaVariant", archiveKatanaVariant],
     ["releaseCustomJob", releaseCustomJob],
     ["pushApprovedFactoryOrder", pushApprovedFactoryOrder],
     ["autoReleaseExpiredHolds", autoReleaseExpiredHolds],
     ["sweepExpiredInventoryHolds", sweepExpiredInventoryHolds],
-    ["systemHealthPing", systemHealthPing],
     ["syncKatanaPoReceived", syncKatanaPoReceived],
     ["refreshKatanaPoBillVendor", refreshKatanaPoBillVendor],
     ["syncKatanaOrderStatus", syncKatanaOrderStatus],
-    ["healKatanaVariantSkuFn", healKatanaVariantSkuFn],
   ])("%s", (_name, fn) => {
     expect(concurrencyEntries(fn)).toContainEqual(KATANA_TENANT_CONCURRENCY);
+  });
+
+  // Phase 1 F6: catalog / PIM background work serializes on its own `katana-catalog-bg` lane.
+  it.each([
+    ["publishApprovedProduct", publishApprovedProduct],
+    ["archiveKatanaVariant", archiveKatanaVariant],
+    ["systemHealthPing", systemHealthPing],
+    ["healKatanaVariantSkuFn", healKatanaVariantSkuFn],
+  ])("%s (catalog lane)", (_name, fn) => {
+    expect(concurrencyEntries(fn)).toContainEqual(KATANA_CATALOG_BG_CONCURRENCY);
   });
 
   it("the Woo saga also serializes per order, retries modestly and dedupes by event id", () => {

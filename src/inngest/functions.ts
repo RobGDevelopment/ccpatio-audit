@@ -61,7 +61,11 @@ import {
   sentinelDailyPhase1Sweep,
   sentinelPostSyncFamilyScan,
 } from "./sentinel-scan";
-import { KATANA_TENANT_CONCURRENCY } from "@/server/sre/katana-throttle";
+import {
+  KATANA_CATALOG_BG_CONCURRENCY,
+  KATANA_TENANT_CONCURRENCY,
+  runWithKatanaCatalogBudget,
+} from "@/server/sre/katana-throttle";
 import {
   ghlOpportunitySyncSchema,
   type GhlOpportunitySync,
@@ -457,13 +461,17 @@ export const archiveKatanaVariant = inngest.createFunction(
     id: "archive-katana-variant",
     name: "Archive Katana Variant on Discontinue",
     triggers: [{ event: "katana/variant.archive" }],
-    concurrency: KATANA_TENANT_CONCURRENCY,
+    // Phase 1 F6: catalog lifecycle work runs on the catalog lane + 30% budget.
+    concurrency: KATANA_CATALOG_BG_CONCURRENCY,
   },
   async ({ event, step }) =>
     runArchiveKatanaVariant({
       event: { data: event.data as Record<string, unknown> },
-      step: step as unknown as {
-        run: <T>(id: string, fn: () => Promise<T>) => Promise<T>;
+      step: {
+        run: <T>(id: string, fn: () => Promise<T>) =>
+          (step.run as unknown as (id: string, fn: () => Promise<T>) => Promise<T>)(id, () =>
+            runWithKatanaCatalogBudget(fn),
+          ),
       },
     }),
 );
@@ -477,13 +485,14 @@ export const publishApprovedProduct = inngest.createFunction(
     id: "publish-approved-product",
     name: "Publish Approved Product",
     triggers: [{ event: "product.approved" }],
-    // Per-SKU serialization AND the single-tenant Katana limit (Inngest allows 2 entries).
+    // Per-SKU serialization AND the catalog Katana lane (Inngest allows 2 entries). Phase 1 F6:
+    // catalog fan-out no longer shares the live-order `katana-tenant` slot.
     concurrency: [
       {
         limit: 1,
         key: "event.data.globalSku",
       },
-      KATANA_TENANT_CONCURRENCY,
+      KATANA_CATALOG_BG_CONCURRENCY,
     ],
     // No onFailure alert: the global DLQ (src/inngest/dlq.ts + dlq-context.ts) is the single
     // alert authority and carries the /admin/quarantine?sku= link. A second alert here would
@@ -524,12 +533,14 @@ export const publishApprovedProduct = inngest.createFunction(
     });
 
     const [katana, woocommerce, clover] = await Promise.all([
-      runKatanaStep(step, "publish-katana", async () => {
-        const { publishToKatana } = await import(
-          "@/server/mdm/publish-channels"
-        );
-        return publishToKatana(staged.graph);
-      }),
+      runKatanaStep(step, "publish-katana", () =>
+        runWithKatanaCatalogBudget(async () => {
+          const { publishToKatana } = await import(
+            "@/server/mdm/publish-channels"
+          );
+          return publishToKatana(staged.graph);
+        }),
+      ),
       step.run("publish-woocommerce", async () => {
         const { publishToWooCommerce } = await import(
           "@/server/mdm/publish-channels"
@@ -566,8 +577,9 @@ export const systemHealthPing = inngest.createFunction(
     triggers: [{ cron: "0 6 * * *" }],
     priority: { run: "-50" },
     singleton: { mode: "skip" },
-    // Pings Katana directly (raw fetch, outside katanaFetch): serialize with the tenant limit.
-    concurrency: KATANA_TENANT_CONCURRENCY,
+    // Pings Katana directly (raw fetch, outside katanaFetch): one daily background request,
+    // serialized on the catalog lane (Phase 1 F6) so it never holds the live-order slot.
+    concurrency: KATANA_CATALOG_BG_CONCURRENCY,
   },
   async ({ step }) => {
     return runKatanaStep(step, "ping-catalog-spokes", async () => {
@@ -849,12 +861,13 @@ export const katanaAutonomousHeartbeat = inngest.createFunction(
     ],
     priority: { run: "-50" },
     singleton: { mode: "skip" },
-    concurrency: [{ limit: 1 }, KATANA_TENANT_CONCURRENCY],
+    // Phase 1 F6: the 3h catalog/stock crawl runs on the catalog lane + 30% budget.
+    concurrency: [{ limit: 1 }, KATANA_CATALOG_BG_CONCURRENCY],
     retries: 2,
   },
   async ({ step }) =>
     runKatanaStep(step, "sync-katana-showroom-and-alignments", () =>
-      runKatanaAutonomousHeartbeat(),
+      runWithKatanaCatalogBudget(() => runKatanaAutonomousHeartbeat()),
     ),
 );
 
