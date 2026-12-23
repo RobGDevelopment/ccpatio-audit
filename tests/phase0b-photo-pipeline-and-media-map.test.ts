@@ -241,9 +241,10 @@ describe("sharp strip pipeline (real sharp, synthetic EXIF GPS + Orientation=6)"
     expect(out.sha256).toMatch(/^[0-9a-f]{64}$/);
   }, 60_000);
 
-  it("derivative: deterministic woo-web/{sha256}.webp, long edge <= 2048, no metadata", async () => {
+  // Phase 0c renamed the public derivative (unlinked intake → cc-patio-{sha12}); sha256 stays the key.
+  it("derivative: deterministic woo-web/cc-patio-{sha12}.webp, long edge <= 2048, no metadata", async () => {
     const out = await processPhotoBytes(iphone);
-    expect(out.webPath).toBe(`woo-web/${out.sha256}.webp`);
+    expect(out.webPath).toBe(`woo-web/cc-patio-${out.sha256.slice(0, 12)}.webp`);
     expect(Math.max(out.webWidth, out.webHeight)).toBe(WOO_WEB_MAX_EDGE);
     expect([out.webWidth, out.webHeight]).toEqual([1536, 2048]);
     const meta = await sharp(out.web).metadata();
@@ -288,18 +289,18 @@ describe("staged commit: photo-intake → product-images (showroom GPS-safe path
     if (!res.ok) return;
     expect(stagingKeyFor(FINAL)).toBe(`staging/${FINAL}`);
     expect(res.masterUrl).toBe(`${SB}/storage/v1/object/public/product-images/${FINAL}`);
-    expect(res.webUrl).toBe(`${SB}/storage/v1/object/public/product-images/woo-web/${res.sha256}.webp`);
+    expect(res.webUrl).toBe(`${SB}/storage/v1/object/public/product-images/woo-web/cc-patio-${res.sha256.slice(0, 12)}.webp`);
     expect(res.stagedRemoved).toBe(true);
     const master = mem.objects.get(`product-images/${FINAL}`)!.bytes;
     expect(Buffer.from(master).includes(EXIF_SIGNATURE)).toBe(false);
     expect(Buffer.from(master).includes(Buffer.from(GPS_XMP))).toBe(false);
     expect([res.width, res.height]).toEqual([3024, 4032]);
-    expect(mem.objects.has(`product-images/woo-web/${res.sha256}.webp`)).toBe(true);
+    expect(mem.objects.has(`product-images/woo-web/cc-patio-${res.sha256.slice(0, 12)}.webp`)).toBe(true);
     expect([...mem.objects.keys()].some((k) => k.startsWith(`${PHOTO_INTAKE_BUCKET}/`))).toBe(false);
     // Raw camera bytes never reach the public bucket: the only product-images writes are stripped.
     expect(mem.ops.filter((o) => o.startsWith("upload "))).toEqual([
       `upload product-images/${FINAL}`,
-      `upload product-images/woo-web/${res.sha256}.webp`,
+      `upload product-images/woo-web/cc-patio-${res.sha256.slice(0, 12)}.webp`,
     ]);
   }, 60_000);
 
@@ -526,7 +527,8 @@ describe("SHA-256 Woo media reuse (woo-catalog-sync)", () => {
     const mem = memoryStorage({ "product-images/catalog/PV1/hero.jpg": master });
     const url = `${SB}/storage/v1/object/public/product-images/catalog/PV1/hero.jpg?v=1`;
     const r = await resolveWooWebSource(url, mem.storage);
-    expect(r?.webPath).toMatch(/^woo-web\/[0-9a-f]{64}\.webp$/);
+    expect(r?.webPath).toMatch(/^woo-web\/cc-patio-[0-9a-f]{12}\.webp$/);
+    expect(r?.sha256).toMatch(/^[0-9a-f]{64}$/);
     expect(mem.objects.has(`product-images/${r!.webPath}`)).toBe(true);
     expect(await resolveWooWebSource("https://cdn.other.invalid/x.jpg", mem.storage)).toBeNull();
     const uploads = mem.ops.filter((o) => o.startsWith("upload ")).length;

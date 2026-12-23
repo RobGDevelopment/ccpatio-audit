@@ -1040,6 +1040,387 @@ export type GeneratedSeo = {
   seoDescription: string;
 };
 
+// ── Phase 0c: whole-sentence meta descriptions (no "..." cut-offs) ──────────
+
+export const SEO_DESCRIPTION_MIN = 120;
+export const SEO_DESCRIPTION_TARGET_MAX = 155;
+export const SEO_DESCRIPTION_HARD_MAX = 160;
+
+/**
+ * Hub's pre-0c generator cut copy at ~152 chars and appended "..." (39 of 42 stored Woo
+ * descriptions, 206 of 213 Hub descriptions). Copy ending in "..." / "…" is that pattern.
+ */
+export function isLegacyTruncatedSeoDescription(value: string | null | undefined): boolean {
+  return /(?:\.{3}|…)\s*$/.test(String(value ?? "").trim());
+}
+
+/** Blank or legacy-truncated copy may be regenerated; anything else is treated as human copy. */
+export function shouldRegenerateSeoDescription(value: string | null | undefined): boolean {
+  const trimmed = String(value ?? "").trim();
+  return !trimmed || isLegacyTruncatedSeoDescription(trimmed);
+}
+
+const SENTENCE_END_RE = /[.!?]["'”’)]*$/;
+
+/**
+ * Periods after these never end a sentence ("2x2m (approx. 6.5 ft)", "Ste. 100", "U.S. made").
+ * Matched against the word just before the period, case-insensitively.
+ */
+const NON_TERMINAL_ABBREVIATION_RE =
+  /(?:^|[\s(“"'])(?:approx|appx|in|ft|sq|lbs?|oz|no|nos|ste|vs|u\.s|e\.g|i\.e|dia|est|incl|max|min|qty|w|h|d|l)\.$/i;
+
+/**
+ * One line → sentences. Splits after `.` `!` `?` (plus closing quotes/parens) when the next word
+ * starts with a capital or digit, but never after a known abbreviation and never while a `(` is
+ * still open, so "(approx. 6.5 x 6.5 ft.)" stays inside its sentence.
+ */
+function splitLineIntoSentences(line: string): string[] {
+  const out: string[] = [];
+  let start = 0;
+  let depth = 0;
+  for (let i = 0; i < line.length; i += 1) {
+    const ch = line[i];
+    if (ch === "(") depth += 1;
+    else if (ch === ")") depth = Math.max(0, depth - 1);
+    if (ch !== "." && ch !== "!" && ch !== "?") continue;
+    let end = i + 1;
+    while (end < line.length && /["'”’)]/.test(line[end])) {
+      if (line[end] === ")") depth = Math.max(0, depth - 1);
+      end += 1;
+    }
+    const gap = /^\s+/.exec(line.slice(end));
+    if (!gap) continue;
+    const nextStart = end + gap[0].length;
+    if (!/["“(]?[A-Z0-9]/.test(line.slice(nextStart, nextStart + 2))) continue;
+    if (depth > 0) continue;
+    if (ch === "." && NON_TERMINAL_ABBREVIATION_RE.test(line.slice(start, i + 1))) continue;
+    out.push(line.slice(start, end));
+    start = nextStart;
+    i = nextStart - 1;
+  }
+  if (start < line.length) out.push(line.slice(start));
+  return out;
+}
+
+/**
+ * Plain text → complete sentences, in order. A fragment ending in "..." / "…" is an earlier
+ * cut-off and ends the list; short unpunctuated lines (headings such as "Features") are dropped.
+ */
+export function splitWholeSentences(text: string | null | undefined): string[] {
+  const out: string[] = [];
+  for (const rawLine of String(text ?? "").split(/\n+/)) {
+    let line = rawLine.replace(/\s+/g, " ").trim();
+    if (!line) continue;
+    if (!SENTENCE_END_RE.test(line) && !/(?:\.{3}|…)$/.test(line)) {
+      if (line.length < 40) continue;
+      line = `${line.replace(/[,;:\s–—-]+$/, "")}.`;
+    }
+    for (const piece of splitLineIntoSentences(line)) {
+      const sentence = piece.trim();
+      if (!sentence) continue;
+      if (/(?:\.{3}|…)$/.test(sentence)) return out;
+      out.push(sentence);
+    }
+  }
+  return out;
+}
+
+/**
+ * Longest independent-clause prefix (`;` `:` `–` `—`, never a comma, which would leave a
+ * fragment) of an over-long sentence, closed with a period.
+ */
+function clausePrefix(sentence: string, max: number): string | null {
+  const room = sentence.slice(0, max);
+  let cut = -1;
+  for (const m of room.matchAll(/\s*(?:[;:]|\s[–—])\s/g)) {
+    if ((m.index ?? 0) >= 60) cut = m.index ?? -1;
+  }
+  if (cut < 0) return null;
+  return `${sentence.slice(0, cut).replace(/[,;:\s–—-]+$/, "")}.`;
+}
+
+/** Greedy whole sentences in order; the sentence at `clauseAt` may fall back to a clause prefix. */
+function fitWholeSentences(sentences: string[], max: number, clauseAt = 0): { text: string; used: number } {
+  let out = "";
+  let used = 0;
+  for (const [i, raw] of sentences.entries()) {
+    const room = max - (out ? out.length + 1 : 0);
+    const sentence = raw.length > room && i === clauseAt ? clausePrefix(raw, room - 1) : raw;
+    if (!sentence) break;
+    const next = out ? `${out} ${sentence}` : sentence;
+    if (next.length > max) break;
+    out = next;
+    used += 1;
+  }
+  return { text: out, used };
+}
+
+function padWholeSentences(text: string, pads: readonly string[], min: number, max: number): string {
+  let out = text;
+  for (const pad of pads) {
+    if (out.length >= min) break;
+    const lower = out.toLowerCase();
+    if (lower.includes(pad.toLowerCase())) continue;
+    if (/\bphoenix\b/i.test(pad) && /\bphoenix\b/.test(lower)) continue;
+    const next = out ? `${out} ${pad}` : pad;
+    if (next.length <= max) out = next;
+  }
+  return out;
+}
+
+const normForMatch = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+
+/**
+ * True when a body sentence opens by naming the product ("The Ocean Round Side Table …",
+ * "The Waterfall Table …" for "Fly Waterfall Table", "The Tenjam Moon Chair is …"): its first
+ * two or more words, after an optional "the"/"our", are a run of the title's words. Prefixing
+ * "Shop the <Name> by CC Patio." to such a sentence would say the name twice in a row.
+ */
+export function bodyOpensWithProductName(sentence: string, title: string): boolean {
+  const titleWords = normForMatch(title).split(" ").filter(Boolean);
+  const words = normForMatch(sentence).split(" ").filter(Boolean);
+  if (words[0] === "the" || words[0] === "our") words.shift();
+  if (titleWords.length === 0 || words.length === 0) return false;
+  for (let t = 0; t < titleWords.length; t += 1) {
+    let n = 0;
+    while (t + n < titleWords.length && n < words.length && titleWords[t + n] === words[n]) n += 1;
+    // A brand alone ("Kindle Living designs …") is not the product name: the run must reach a
+    // product noun ("… Side Table", "… Moon Chair").
+    if (n >= Math.min(2, titleWords.length) && words.slice(0, n).some((w) => PRODUCT_NOUN_RE.test(w))) return true;
+  }
+  return false;
+}
+
+const PRODUCT_NOUN_RE =
+  /^(?:tables?|chairs?|sofas?|loveseats?|loungers?|lounge|chaises?|ottomans?|benches|bench|umbrellas?|heaters?|swings?|daybeds?|sectionals?|stools?|pillows?|cabanas?|shades?|lamps?|pits?|beds?|sets?|systems?|daybed)$/;
+
+/**
+ * Deterministic 120–155 char meta description built from whole sentences (clause boundary as a
+ * last resort), ending in clean punctuation, never "..." / "…", hard cap 160.
+ * Prefers body copy that names the product; otherwise leads with the product title so sibling
+ * products that share body copy (e.g. Ocean Loveseat / Ocean Mini Loveseat) still differ.
+ */
+export function buildWholeSentenceMetaDescription(input: {
+  baseTitle: string;
+  body?: string | null;
+  fallback: string;
+  isThirdParty?: boolean;
+  /** Body sentences that make a claim this product cannot carry (cushions on a shade, "handcrafted in Phoenix" on a curated brand). */
+  rejectSentence?: (sentence: string) => boolean;
+}): string {
+  const min = SEO_DESCRIPTION_MIN;
+  const max = SEO_DESCRIPTION_TARGET_MAX;
+  const title = String(input.baseTitle ?? "").replace(/\s+/g, " ").trim() || "outdoor furniture";
+  const pads = input.isThirdParty
+    ? [
+        "Available with nationwide delivery from CC Patio.",
+        "Visit a CC Patio showroom or shop online.",
+        "Shop online at CC Patio.",
+      ]
+    : [
+        "Custom finishes and nationwide delivery from Phoenix, AZ.",
+        "Made to order.",
+        "Visit a CC Patio showroom or shop online.",
+        "Shop online at CC Patio.",
+      ];
+  const lead = input.isThirdParty ? `Shop the ${title} at CC Patio.` : `Shop the ${title} by CC Patio.`;
+  const reject = input.rejectSentence;
+  const body = splitWholeSentences(input.body).filter((s) => !reject?.(s));
+  const candidates: string[] = [];
+  if (body.length > 0) {
+    // 1) Body copy that already names the product. 2) Product-name lead + real body copy, unless
+    //    the body itself opens with the product name (no "Shop the X. The X …" stutter).
+    const bodyOnly = fitWholeSentences(body, max).text;
+    const opensWithName = bodyOpensWithProductName(body[0], title);
+    if (bodyOnly && (opensWithName || normForMatch(bodyOnly).includes(normForMatch(title)))) {
+      candidates.push(bodyOnly);
+    }
+    if (!opensWithName) {
+      const led = fitWholeSentences([lead, ...body], max, 1);
+      if (led.used > 1) candidates.push(led.text);
+    }
+  }
+  // 3) Archetype-accurate brand copy (aluminum frame / Sunbrella / hardscape wording), whole; if a
+  //    long title pushes its material sentence out, the short lead + that material sentence.
+  // 4) Lead only.
+  const brand = splitWholeSentences(input.fallback);
+  const brandFit = fitWholeSentences(brand, max);
+  if (brandFit.used === brand.length) candidates.push(brandFit.text);
+  if (brand.length > 1) {
+    const ledBrand = fitWholeSentences([lead, ...brand.slice(1)], max);
+    if (ledBrand.used > 1) candidates.push(ledBrand.text);
+  }
+  candidates.push(brandFit.text);
+  candidates.push(lead.length <= max ? lead : "Shop CC Patio outdoor furniture.");
+
+  let best = "";
+  for (const raw of candidates) {
+    const padded = padWholeSentences(raw, pads, min, max);
+    if (padded.length >= min && padded.length <= max && SENTENCE_END_RE.test(padded)) return padded;
+    if (padded.length > best.length && padded.length <= max) best = padded;
+  }
+  const finalText = (best || lead).slice(0, SEO_DESCRIPTION_HARD_MAX).trim();
+  return SENTENCE_END_RE.test(finalText) ? finalText : `${finalText.replace(/[,;:\s–—-]+$/, "")}.`;
+}
+
+// ── Phase 0c: product image alt text + titles ───────────────────────────────
+
+export const WOO_IMAGE_ALT_MAX = 125;
+export const WOO_IMAGE_NAME_MAX = 120;
+
+const MEDIA_FILE_EXT_RE = /\.(?:jpe?g|png|webp|gif|avif|heic|heif|tiff?|svg)\b/i;
+const MEDIA_FILENAME_SUFFIX_RE = /-(?:img|image|scaled)(?:-\d+)?(?=$|[-\s.])/i;
+const MEDIA_SPACED_SUFFIX_RE = /\b(?:img|image|scaled)\s*\d+\s*$/i;
+const MEDIA_CAMERA_NAME_RE = /^(?:img|dsc|dscn|pxl|photo)[_\s-]?\d+/i;
+const MEDIA_AUTO_PLACEHOLDER_RE = /\s[-–—|]\s*image\s*\d+\s*$/i;
+const MEDIA_SKU_RE = /\bFIN-[A-Z0-9]/i;
+
+/**
+ * True only for real prose a person wrote: not a filename, not a raw `-img-4` / `-scaled`
+ * title, not a `FIN-...` SKU, not WordPress's automatic "<Name> - Image 2" placeholder.
+ */
+export function isGenuineHumanMediaText(value: string | null | undefined): boolean {
+  const text = decodeHtmlEntities(String(value ?? "")).replace(/\s+/g, " ").trim();
+  if (text.length < 3 || !/[a-z]/i.test(text) || !/\s/.test(text)) return false;
+  return !(
+    MEDIA_FILE_EXT_RE.test(text) ||
+    MEDIA_FILENAME_SUFFIX_RE.test(text) ||
+    MEDIA_SPACED_SUFFIX_RE.test(text) ||
+    MEDIA_CAMERA_NAME_RE.test(text) ||
+    MEDIA_AUTO_PLACEHOLDER_RE.test(text) ||
+    MEDIA_SKU_RE.test(text)
+  );
+}
+
+/** Product name with SKU tokens, filename noise and entities removed. */
+export function cleanMediaSubject(value: string | null | undefined): string {
+  return decodeHtmlEntities(String(value ?? ""))
+    .replace(/\bFIN-[A-Z0-9][A-Z0-9-]*\b/gi, " ")
+    .replace(MEDIA_FILE_EXT_RE, " ")
+    .replace(/-(?:img|image|scaled)(?:-\d+)?\b/gi, " ")
+    .replace(/(?:\.{3}|…)/g, " ")
+    .replace(/\s+/g, " ")
+    .replace(/^[\s,;:|–—-]+|[\s,;:|–—-]+$/g, "")
+    .trim();
+}
+
+/** Word-boundary trim with no ellipsis. */
+export function trimAtWordBoundary(text: string, max: number): string {
+  const flat = text.replace(/\s+/g, " ").trim();
+  if (flat.length <= max) return flat;
+  const room = flat.slice(0, max + 1);
+  const space = room.lastIndexOf(" ");
+  return (space > 0 ? room.slice(0, space) : flat.slice(0, max)).replace(/[\s,;:|–—-]+$/, "");
+}
+
+function viewPhrase(viewLabel: string | null | undefined): string {
+  return cleanMediaSubject(viewLabel).toLowerCase().replace(/\s+view$/, "");
+}
+
+/** Deterministic descriptive alt text (<= 125 chars) for one gallery slot. */
+export function buildWooImageAltText(input: {
+  productName: string;
+  collectionLabel?: string | null;
+  material?: string | null;
+  viewLabel?: string | null;
+  index: number;
+}): string {
+  let subject = cleanMediaSubject(input.productName);
+  const collection = cleanMediaSubject(input.collectionLabel);
+  if (collection && !isPlaceholderLabel(collection) && !subject.toLowerCase().includes(collection.toLowerCase())) {
+    subject = `${collection} ${subject}`.trim();
+  }
+  if (!subject) subject = "Outdoor furniture";
+  const view = viewPhrase(input.viewLabel);
+  const slot = view ? `${view} view` : input.index > 0 ? `view ${input.index + 1}` : "";
+  const material = cleanMediaSubject(input.material);
+  const build = (withMaterial: boolean, subj: string) =>
+    `${subj}${withMaterial && material ? ` in ${material}` : ""} from CC Patio${slot ? `, ${slot}` : ""}`;
+  let alt = build(true, subject);
+  if (alt.length > WOO_IMAGE_ALT_MAX) alt = build(false, subject);
+  if (alt.length > WOO_IMAGE_ALT_MAX) {
+    const tail = build(false, "").length;
+    alt = build(false, trimAtWordBoundary(subject, Math.max(10, WOO_IMAGE_ALT_MAX - tail)));
+  }
+  return trimAtWordBoundary(alt, WOO_IMAGE_ALT_MAX);
+}
+
+/** Clean WordPress attachment title for one gallery slot (replaces raw filename titles). */
+export function buildWooImageTitle(input: { productName: string; viewLabel?: string | null; index: number }): string {
+  const subject = cleanMediaSubject(input.productName) || "CC Patio Outdoor Furniture";
+  const view = viewPhrase(input.viewLabel);
+  const label = view
+    ? view.replace(/\b[a-z]/g, (c) => c.toUpperCase())
+    : input.index > 0
+      ? `View ${input.index + 1}`
+      : "";
+  return trimAtWordBoundary(label ? `${subject} - ${label}` : subject, WOO_IMAGE_NAME_MAX);
+}
+
+export type WooImageAltSource = "hub" | "wordpress" | "generated";
+
+/** Priority: (1) Hub-approved custom alt, (2) genuine human WordPress alt, (3) generated. */
+export function resolveWooImageAlt(input: {
+  hubAlt?: string | null;
+  wpAlt?: string | null;
+  generated: string;
+}): { alt: string; source: WooImageAltSource } {
+  const hub = cleanMediaSubject(input.hubAlt);
+  if (hub) return { alt: trimAtWordBoundary(hub, WOO_IMAGE_ALT_MAX), source: "hub" };
+  if (isGenuineHumanMediaText(input.wpAlt)) {
+    return { alt: trimAtWordBoundary(String(input.wpAlt).trim(), WOO_IMAGE_ALT_MAX), source: "wordpress" };
+  }
+  return { alt: input.generated, source: "generated" };
+}
+
+/** Keeps a human WordPress title; replaces filename-derived ones. */
+export function resolveWooImageName(input: { wpName?: string | null; generated: string }): string {
+  return isGenuineHumanMediaText(input.wpName) ? String(input.wpName).trim() : input.generated;
+}
+
+/** Curated third-party brands CC Patio resells: never "handcrafted in Phoenix", never "made to order". */
+const CURATED_BRAND_RE = /\b(?:tenjam|scolaro|flexy|fim|kindle\s+living)\b/i;
+const CURATED_SKU_RE = /^3P-|(?:^|-)(?:TJM|SCO|FIM|FLX|KDL)(?:-|$)/i;
+/** Umbrellas, shade systems, cabanas, canopies: no cushions. */
+const SHADE_RE = /\b(?:umbrellas?|flexy|shade|cabanas?|canopy|canopies|pergolas?)\b/i;
+const SHADE_SKU_RE = /(?:^|-)(?:UMB|CAB|FLE|ESY)(?:-|$)/i;
+/** Tables, fire pits, heaters, lamps, pillows: no "custom Sunbrella cushions" claim. */
+const NO_CUSHION_RE = /\b(?:tables?|fire\s*pits?|heaters?|lamps?|lanterns?|pillows?)\b/i;
+const NO_CUSHION_SKU_RE = /(?:^|-)(?:TAB|FIR|HEATER|LAMP)(?:-|$)/i;
+const AMBIANCE_RE = /\b(?:heaters?|lamps?|lanterns?)\b/i;
+const CUSHION_CLAIM_RE = /\b(?:sunbrella|custom|plush|outdoor)\s+(?:outdoor\s+)?cushions?\b/i;
+const PHOENIX_MADE_CLAIM_RE = /\b(?:hand-?crafted|hand-?welded|hand-?built|made|built|welded|finished|manufactured)\b[^.!?]{0,60}\b(?:phoenix|arizona)\b|\bphoenix[- ](?:made|built)\b/i;
+
+export type SeoCopyProfile = {
+  isCuratedThirdParty: boolean;
+  isShade: boolean;
+  isNoCushion: boolean;
+  isAmbianceAccessory: boolean;
+};
+
+/**
+ * Which claims a product's generated copy may make. Curated brands (Tenjam/TJM, Scolaro,
+ * FIM/Flexy, Kindle Living, `3P-` SKUs) are detected from the SKU, the name, or the body copy.
+ */
+export function classifySeoCopyProfile(input: {
+  globalSku?: string | null;
+  name?: string | null;
+  body?: string | null;
+  isThirdParty?: boolean;
+}): SeoCopyProfile {
+  const sku = String(input.globalSku ?? "").trim();
+  const name = String(input.name ?? "");
+  const body = String(input.body ?? "");
+  const isShade = SHADE_RE.test(name) || SHADE_SKU_RE.test(sku);
+  return {
+    isCuratedThirdParty:
+      Boolean(input.isThirdParty) || CURATED_SKU_RE.test(sku) || CURATED_BRAND_RE.test(name) || CURATED_BRAND_RE.test(body),
+    isShade,
+    isNoCushion: isShade || NO_CUSHION_RE.test(name) || NO_CUSHION_SKU_RE.test(sku),
+    isAmbianceAccessory: AMBIANCE_RE.test(name) || /(?:^|-)(?:HEATER|LAMP)(?:-|$)/i.test(sku),
+  };
+}
+
 export function generateCleanSeoMetadata(input: {
   cleanTitle: string;
   collectionLabel?: string | null;
@@ -1050,6 +1431,8 @@ export function generateCleanSeoMetadata(input: {
   globalSku?: string | null;
   surfaceProfile?: string | null;
   productArchetype?: string | null;
+  /** Stored Hub/Woo meta description. Kept unless blank or legacy "..."-truncated. */
+  existingSeoDescription?: string | null;
 }): GeneratedSeo {
   const cleanedName = generateCleanFriendlyProductName(input.cleanTitle);
   const title = cleanedName.cleanTitle || "Luxury Outdoor Piece";
@@ -1098,24 +1481,41 @@ export function generateCleanSeoMetadata(input: {
     (arch.isSoftGoods && SOFT_GOODS_FORBIDDEN_FRAME_RE.test(scrubbedBody))
       ? ""
       : scrubbedBody;
-  const fallbackDesc = input.isThirdParty
-    ? `Shop the ${baseTitle} curated by CC Patio. Commercial-grade outdoor design built for lasting patio comfort and style in Phoenix and nationwide.`
-    : arch.isSoftGoods
-      ? `Shop the ${baseTitle} tailored by CC Patio. Solution-dyed Sunbrella® or Ultraleather® outdoor performance upholstery with weather-resistant insert fill.`
-      : arch.isNoCushionHardscape
-        ? `Shop the ${baseTitle} handcrafted in Phoenix by CC Patio. Marine-grade powder-coated aluminum design engineered for lasting outdoor style and durability.`
-        : `Shop the ${baseTitle} handcrafted in Phoenix by CC Patio. Marine-grade powder-coated aluminum frame with custom Sunbrella cushions built to last.`;
+  const profile = classifySeoCopyProfile({
+    globalSku: input.globalSku,
+    name: `${baseTitle} ${input.cleanTitle ?? ""}`,
+    body: scrubbedBody,
+    isThirdParty: input.isThirdParty,
+  });
+  const curated = profile.isCuratedThirdParty;
+  const fallbackDesc = curated
+    ? profile.isShade
+      ? `Shop the ${baseTitle} curated by CC Patio. Premium outdoor shade with a weather-resistant canopy for lasting sun protection.`
+      : `Shop the ${baseTitle} curated by CC Patio. Commercial-grade outdoor design built for lasting patio comfort and style in Phoenix and nationwide.`
+    : profile.isShade
+      ? `Shop the ${baseTitle} by CC Patio. Weather-resistant outdoor shade with a durable frame, built for lasting sun protection.`
+      : arch.isSoftGoods
+        ? `Shop the ${baseTitle} tailored by CC Patio. Solution-dyed Sunbrella® or Ultraleather® outdoor performance upholstery with weather-resistant insert fill.`
+        : profile.isAmbianceAccessory
+          ? `Shop the ${baseTitle} by CC Patio. Outdoor-rated design built for lasting patio warmth, ambiance and style, with nationwide delivery.`
+          : arch.isNoCushionHardscape || profile.isNoCushion
+            ? `Shop the ${baseTitle} handcrafted in Phoenix by CC Patio. Marine-grade powder-coated aluminum design engineered for lasting outdoor style and durability.`
+            : `Shop the ${baseTitle} handcrafted in Phoenix by CC Patio. Marine-grade powder-coated aluminum frame with custom Sunbrella cushions built to last.`;
 
-  let seoDescription = bodySafe.length >= 115 ? bodySafe : fallbackDesc;
-  if (seoDescription.length > 155) {
-    const cut = seoDescription.slice(0, 152);
-    const lastSpace = cut.lastIndexOf(" ");
-    seoDescription = `${(lastSpace > 110 ? cut.slice(0, lastSpace) : cut).replace(/[,;:\s]+$/, "")}...`;
-  }
-  if (seoDescription.length < 120) {
-    const pad = " Custom finishes and nationwide delivery from Phoenix, AZ.";
-    seoDescription = `${seoDescription.replace(/\.$/, "")}.${pad}`.slice(0, 155).trim();
-  }
+  // Phase 0c: whole sentences / clauses only (120–155 chars), never a "..." cut-off. Human copy
+  // that does not carry the legacy auto-truncation is preserved verbatim.
+  const existingDesc = String(input.existingSeoDescription ?? "").trim();
+  const seoDescription = !shouldRegenerateSeoDescription(existingDesc)
+    ? existingDesc
+    : buildWholeSentenceMetaDescription({
+        baseTitle,
+        body: bodySafe.length >= 115 ? bodySafe : "",
+        fallback: fallbackDesc,
+        isThirdParty: curated,
+        rejectSentence: (s) =>
+          ((profile.isNoCushion || profile.isShade) && CUSHION_CLAIM_RE.test(s)) ||
+          (curated && PHOENIX_MADE_CLAIM_RE.test(s)),
+      });
 
   const slug =
     input.existingSlug && !/-(?:sync|copy)(?:-\d+)?$/i.test(input.existingSlug)

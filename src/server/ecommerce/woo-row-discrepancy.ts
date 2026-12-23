@@ -108,6 +108,7 @@ import {
 export type WooFieldChoice = "keep_hub" | "accept_woo" | "accept_live" | "custom";
 
 import type { WooHubDiffField } from "@/server/ecommerce/woo-hub-comparison-fields-pure";
+import { readWooSeoMeta } from "@/server/ecommerce/woo-hub-comparison-fields-pure";
 export type { WooHubDiffField } from "@/server/ecommerce/woo-hub-comparison-fields-pure";
 export {
   WOO_HUB_COMPARISON_FIELD_SPECS,
@@ -159,6 +160,10 @@ export type WooProductSnapshot = {
   salePrice?: number | null;
   description: string | null;
   shortDescription: string | null;
+  /** Phase 0c: rank_math_title → _ccpatio_seo_title → _yoast_wpseo_title. */
+  seoTitle?: string | null;
+  /** Phase 0c: rank_math_description → _ccpatio_seo_description → _yoast_wpseo_metadesc (never short_description). */
+  seoDescription?: string | null;
   subheaderText?: string | null;
   imageUrl: string | null;
   galleryImageUrls?: string[];
@@ -832,17 +837,16 @@ export function computeWooHubRowDiffs(input: {
     {
       field: "seo_title",
       hubValue: normText(hub.seoTitle),
-      wooValue: null,
+      wooValue: normText(woo?.seoTitle),
       liveValue: null,
       brandDefault: seoDefaults?.seoTitle ?? null,
     },
     {
       field: "seo_description",
       hubValue: normText(hub.seoDescription),
-      wooValue: woo?.shortDescription
-        ? stripHtml(woo.shortDescription) || null
-        : null,
-      liveValue: normText(live?.shortDescription),
+      // Phase 0c: Rank Math meta description, decoupled from the (empty) short_description.
+      wooValue: normText(woo?.seoDescription),
+      liveValue: null,
       brandDefault: seoDefaults?.seoDescription ?? null,
     },
     {
@@ -1429,6 +1433,7 @@ function parseWooProductRow(raw: Record<string, unknown>): WooProductSnapshot {
     salePrice: normPrice(raw.sale_price),
     description: normText(raw.description),
     shortDescription: normText(raw.short_description),
+    ...readWooSeoMeta(meta),
     subheaderText: metaStringByKeys(meta, SUBHEADER_META_KEYS),
     imageUrl: normText(imageUrl),
     galleryImageUrls,

@@ -39,8 +39,8 @@ export const WOO_HUB_COMPARISON_FIELD_SPECS = [
   { field: "marketing_description" as const, wooKey: "description", hubTarget: "ecommerce_listings.marketing_description", sync: "Bidirectional/Choice", ssot: false },
   { field: "construction_details" as const, wooKey: "meta:_ccpatio_materials_care", hubTarget: "ecommerce_listings.construction_details", sync: "Bidirectional/Choice", ssot: false },
   { field: "warranty_summary" as const, wooKey: "meta:_ccpatio_warranty", hubTarget: "ecommerce_listings.warranty_term_months / warranty_covers", sync: "Bidirectional/Choice", ssot: false },
-  { field: "seo_title" as const, wooKey: "meta:_yoast_wpseo_title", hubTarget: "ecommerce_listings.seo_title", sync: "Bidirectional/Choice", ssot: false },
-  { field: "seo_description" as const, wooKey: "short_description", hubTarget: "ecommerce_listings.seo_description", sync: "Bidirectional/Choice", ssot: false },
+  { field: "seo_title" as const, wooKey: "meta:rank_math_title|_ccpatio_seo_title|_yoast_wpseo_title", hubTarget: "ecommerce_listings.seo_title", sync: "Bidirectional/Choice", ssot: false },
+  { field: "seo_description" as const, wooKey: "meta:rank_math_description|_ccpatio_seo_description|_yoast_wpseo_metadesc", hubTarget: "ecommerce_listings.seo_description", sync: "Bidirectional/Choice", ssot: false },
   { field: "subheader_text" as const, wooKey: "meta:_ccpatio_subheader_text", hubTarget: "ecommerce_listings.subheader_text", sync: "Bidirectional/Choice", ssot: false },
   { field: "image_url" as const, wooKey: "images[0].src", hubTarget: "finished_goods_catalog.image_url", sync: "Bidirectional/Choice", ssot: false },
   { field: "gallery_images" as const, wooKey: "images[1..]", hubTarget: "ecommerce_listings.gallery_image_urls", sync: "Bidirectional/Choice", ssot: false },
@@ -55,6 +55,44 @@ export const WOO_HUB_COMPARISON_FIELD_SPECS = [
   { field: "slug" as const, wooKey: "slug", hubTarget: "ecommerce_listings.slug", sync: "Bidirectional/Choice", ssot: false },
   { field: "variations" as const, wooKey: "variations[]", hubTarget: "sku_mappings size-family + dims", sync: "Bidirectional/Choice", ssot: false },
 ] as const;
+
+/**
+ * Phase 0c: www.ccpatio.com runs Rank Math; Hub's plugin mirrors `_ccpatio_seo_*` into it.
+ * Yoast keys exist only because Hub writes them, so they are the last fallback. Reading order
+ * only — outbound pushes still write all three keys. Meta description is never `short_description`.
+ */
+export const WOO_SEO_TITLE_META_KEYS = ["rank_math_title", "_ccpatio_seo_title", "_yoast_wpseo_title"] as const;
+export const WOO_SEO_DESCRIPTION_META_KEYS = [
+  "rank_math_description",
+  "_ccpatio_seo_description",
+  "_yoast_wpseo_metadesc",
+] as const;
+
+/** First non-empty string value among `keys`, in priority order. */
+export function readWooMetaByPriority(
+  meta: ReadonlyArray<{ key?: unknown; value?: unknown } | null | undefined> | null | undefined,
+  keys: readonly string[],
+): string | null {
+  for (const want of keys) {
+    for (const row of meta ?? []) {
+      if (!row || row.key !== want) continue;
+      const value = row.value;
+      if (value == null || typeof value === "object") continue;
+      const text = String(value).trim();
+      if (text) return text;
+    }
+  }
+  return null;
+}
+
+export function readWooSeoMeta(
+  meta: ReadonlyArray<{ key?: unknown; value?: unknown } | null | undefined> | null | undefined,
+): { seoTitle: string | null; seoDescription: string | null } {
+  return {
+    seoTitle: readWooMetaByPriority(meta, WOO_SEO_TITLE_META_KEYS),
+    seoDescription: readWooMetaByPriority(meta, WOO_SEO_DESCRIPTION_META_KEYS),
+  };
+}
 
 /** Copy / text fields that support Use Woo fill-empty backfill into Hub. */
 export const WOO_HUB_TEXT_BACKFILL_FIELDS: ReadonlySet<WooHubDiffField> = new Set([

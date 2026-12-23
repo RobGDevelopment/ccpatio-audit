@@ -4,12 +4,17 @@
  *   browser ──signed PUT──▶ photo-intake (PRIVATE) /staging/<final key>
  *   commit (JSON, server) ─▶ download staged bytes ─▶ refuse > 52 MP ─▶ sharp .rotate().keepIccProfile()
  *                         ─▶ full-resolution master in public product-images/<final key> (no EXIF/XMP/IPTC/GPS)
- *                         ─▶ deterministic <= 2048 px web derivative product-images/woo-web/{sha256}.webp
+ *                         ─▶ deterministic <= 2048 px web derivative product-images/woo-web/<name>.webp
  *                         ─▶ delete the staged object (the 24 h sweeper removes anything abandoned)
  *
- * Woo pushes resolve each Hub image to its `woo-web/{sha256}` derivative and reuse the WordPress
- * attachment cached in `woo_media_attachment_map` (migration 0094) for that (site, sha256). Before
- * 0094 is applied every map call degrades to "no cache" (sideload `{ src }`), never an error.
+ * Phase 0c names: `woo-web/{slug}-{view-or-index}-{sha8}.webp` for a known product,
+ * `woo-web/cc-patio-{sha12}.webp` when unlinked at intake. Phase 0b `woo-web/{sha256}.webp` keys
+ * are still recognised. The full sha256 stays the dedup key.
+ *
+ * Woo pushes identify each Hub image by sha256 and reuse the WordPress attachment cached in
+ * `woo_media_attachment_map` (migration 0094) for that (site, sha256). Only a cache miss
+ * materializes a named derivative for sideload. Before 0094 is applied every map call degrades
+ * to "no cache" (sideload `{ src }`), never an error.
  *
  * Flags (fail-safe defaults):
  *   PHOTO_COMMIT_MODE           inline (default) | direct  (emergency rollback: pre-0b direct upload, GPS NOT stripped)
@@ -79,10 +84,61 @@ export function stagingKeyFor(finalPath: string): string {
   return `${PHOTO_STAGING_PREFIX}${finalPath}`;
 }
 
-export function wooWebPathFor(sha256: string): string {
-  return `woo-web/${sha256}.webp`;
+/**
+ * Phase 0c: SEO naming context for the public web derivative. The full sha256 stays the
+ * 0094 dedup key; only the public filename (what WordPress ingests) changes.
+ */
+export type WooWebNaming = {
+  slug?: string | null;
+  productName?: string | null;
+  viewLabel?: string | null;
+  slot?: string | null;
+  /** 0-based position in the ordered gallery (0 = hero). */
+  galleryIndex?: number | null;
+};
+
+export const WOO_WEB_SLUG_MAX = 60;
+
+/** Lowercase `[a-z0-9-]`, no leading/trailing/double dashes, cut at a dash when over `max`. */
+export function sanitizeWooWebSlug(raw: string | null | undefined, max = WOO_WEB_SLUG_MAX): string {
+  const slug = String(raw ?? "")
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/&/g, " and ")
+    .replace(/['’"]/g, "")
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  if (slug.length <= max) return slug;
+  const cut = slug.slice(0, max);
+  const dash = cut.lastIndexOf("-");
+  return (dash >= Math.floor(max / 2) ? cut.slice(0, dash) : cut).replace(/-+$/g, "");
 }
 
+function wooWebViewToken(naming: WooWebNaming): string {
+  const label = sanitizeWooWebSlug(naming.viewLabel || naming.slot || "", 24);
+  if (label) return label;
+  const index = naming.galleryIndex;
+  return typeof index === "number" && Number.isInteger(index) && index >= 0 ? String(index + 1) : "1";
+}
+
+/** The naming slug for a context, or "" when the photo is not linked to a product. */
+export function wooWebSlugFor(naming: WooWebNaming | null | undefined): string {
+  return sanitizeWooWebSlug(naming?.slug || naming?.productName || "");
+}
+
+/**
+ * Public derivative key: `woo-web/{slug}-{view-or-index}-{sha8}.webp` for a linked product,
+ * `woo-web/cc-patio-{sha12}.webp` when unlinked at intake.
+ */
+export function wooWebPathFor(sha256: string, naming?: WooWebNaming | null): string {
+  const sha = sha256.toLowerCase();
+  const slug = wooWebSlugFor(naming);
+  if (!slug) return `woo-web/cc-patio-${sha.slice(0, 12)}.webp`;
+  return `woo-web/${slug}-${wooWebViewToken(naming ?? {})}-${sha.slice(0, 8)}.webp`;
+}
+
+/** Phase 0b names (`woo-web/{sha256}.webp`) are still recognised so their sha is reused without a download. */
 const WOO_WEB_PATH_RE = /^woo-web\/([0-9a-f]{64})\.webp$/;
 
 /** Storage ext for the master, by the browser's (post-HEIC-conversion) MIME. GIF is not accepted. */
@@ -178,7 +234,7 @@ export async function buildWooWebDerivative(
  */
 export async function processPhotoBytes(
   input: Uint8Array,
-  opts: { masterExt?: keyof typeof MASTER_FORMATS; maxPixels?: number } = {},
+  opts: { masterExt?: keyof typeof MASTER_FORMATS; maxPixels?: number; naming?: WooWebNaming | null } = {},
 ): Promise<ProcessedPhoto> {
   const maxPixels = opts.maxPixels ?? PHOTO_MAX_PIXELS;
   if (input.byteLength > PHOTO_MAX_BYTES) {
@@ -220,7 +276,7 @@ export async function processPhotoBytes(
     web: web.data,
     webWidth: web.width,
     webHeight: web.height,
-    webPath: wooWebPathFor(sha),
+    webPath: wooWebPathFor(sha, opts.naming),
   };
 }
 
@@ -323,6 +379,8 @@ export async function commitStagedPhoto(input: {
   masterPath: string;
   stagingKey?: string;
   storage?: PhotoStorage;
+  /** Optional SEO naming for the web derivative; omitted → `woo-web/cc-patio-{sha12}.webp`. */
+  naming?: WooWebNaming | null;
 }): Promise<CommittedPhoto | PhotoCommitFailure> {
   const storage = input.storage ?? supabasePhotoStorage();
   const stagingKey = input.stagingKey ?? stagingKeyFor(input.masterPath);
@@ -343,7 +401,7 @@ export async function commitStagedPhoto(input: {
 
   let processed: ProcessedPhoto;
   try {
-    processed = await processPhotoBytes(staged, { masterExt });
+    processed = await processPhotoBytes(staged, { masterExt, naming: input.naming });
   } catch (error: unknown) {
     if (error instanceof PhotoRejectedError) {
       // A rejected photo is never promoted; drop the staged bytes now rather than in 24 h.
@@ -563,51 +621,121 @@ export function parseHubPublicObjectUrl(
 
 export type WooWebSource = { sha256: string; webPath: string; webUrl: string };
 
-const wooWebSourceCache = new Map<string, WooWebSource>();
+/**
+ * Phase 0c: what a Hub image IS (its 0094 key), separate from where its public derivative
+ * lives. Identifying never writes to storage, so a 0094 `{ id }` hit costs no upload.
+ */
+export type WooWebIdentity = {
+  sha256: string;
+  source: { bucket: string; path: string };
+  /** The source object is itself a `woo-web/` derivative (copied as-is, never re-encoded). */
+  isDerivative: boolean;
+};
+
+const CACHE_LIMIT = 500;
+const wooWebIdentityCache = new Map<string, WooWebIdentity>();
+const wooWebMaterialized = new Set<string>();
+
+function remember<K, V>(map: Map<K, V>, key: K, value: V): void {
+  if (map.size >= CACHE_LIMIT) {
+    const oldest = map.keys().next().value;
+    if (oldest !== undefined) map.delete(oldest);
+  }
+  map.set(key, value);
+}
+
+/** Hub image URL → its sha256 identity (downloads the object once; no storage writes). */
+export async function identifyWooWebSource(
+  url: string,
+  storage: PhotoStorage = supabasePhotoStorage(),
+): Promise<WooWebIdentity | null> {
+  const key = url.split("?")[0]!;
+  const cached = wooWebIdentityCache.get(key);
+  if (cached) return cached;
+  const target = parseHubPublicObjectUrl(key);
+  if (!target) return null;
+
+  let identity: WooWebIdentity;
+  const legacy = target.bucket === PHOTO_MASTER_BUCKET ? WOO_WEB_PATH_RE.exec(target.path) : null;
+  if (legacy) {
+    identity = { sha256: legacy[1]!, source: target, isDerivative: true };
+  } else {
+    try {
+      const bytes = await storage.download(target.bucket, target.path);
+      if (!bytes || bytes.byteLength > PHOTO_MAX_BYTES) return null;
+      identity = {
+        sha256: sha256Hex(bytes),
+        source: target,
+        isDerivative: target.bucket === PHOTO_MASTER_BUCKET && target.path.startsWith("woo-web/"),
+      };
+    } catch {
+      return null;
+    }
+  }
+  remember(wooWebIdentityCache, key, identity);
+  return identity;
+}
+
+/** The derivative key a given identity + naming resolves to (pure). */
+export function wooWebTargetPath(identity: WooWebIdentity, naming?: WooWebNaming | null): string {
+  const slug = wooWebSlugFor(naming);
+  if (identity.isDerivative) {
+    const base = identity.source.path.slice("woo-web/".length);
+    // Already a web copy: reuse it unless a known product slug wants a cleaner public filename.
+    if (!slug || base.startsWith(`${slug}-`)) return identity.source.path;
+  }
+  return wooWebPathFor(identity.sha256, naming);
+}
 
 /**
- * Hub image URL → `{ sha256, woo-web derivative URL }`. The derivative is built (and stored once)
- * from the Hub object when the commit pipeline did not already create it (pre-0b images).
+ * Ensures the (optionally SEO-named) <= 2048 px derivative exists for an identity and returns
+ * its URL. Only called for 0094 misses (and the invalid-image self-heal), so cache hits never
+ * create a second storage file. Returns null when the source cannot be read.
+ */
+export async function materializeWooWebDerivative(
+  identity: WooWebIdentity,
+  naming?: WooWebNaming | null,
+  storage: PhotoStorage = supabasePhotoStorage(),
+): Promise<WooWebSource | null> {
+  const webPath = wooWebTargetPath(identity, naming);
+  const done = (): WooWebSource => ({
+    sha256: identity.sha256,
+    webPath,
+    webUrl: storage.publicUrl(PHOTO_MASTER_BUCKET, webPath),
+  });
+  const isSource = identity.source.bucket === PHOTO_MASTER_BUCKET && identity.source.path === webPath;
+  if (isSource || wooWebMaterialized.has(webPath)) return done();
+  try {
+    if (!(await storage.exists(PHOTO_MASTER_BUCKET, webPath))) {
+      const bytes = await storage.download(identity.source.bucket, identity.source.path);
+      if (!bytes || bytes.byteLength > PHOTO_MAX_BYTES) return null;
+      const data = identity.isDerivative ? Buffer.from(bytes) : (await buildWooWebDerivative(bytes)).data;
+      await storage.upload(PHOTO_MASTER_BUCKET, webPath, data, "image/webp");
+    }
+  } catch {
+    return null;
+  }
+  if (wooWebMaterialized.size >= CACHE_LIMIT) wooWebMaterialized.clear();
+  wooWebMaterialized.add(webPath);
+  return done();
+}
+
+/**
+ * Hub image URL → `{ sha256, woo-web derivative URL }` (identify + materialize). The derivative is
+ * built and stored once when the commit pipeline did not already create it (pre-0b images).
  * Returns null for non-Hub URLs or unreadable images, so the caller keeps the legacy `{ src }`.
  */
 export async function resolveWooWebSource(
   url: string,
   storage: PhotoStorage = supabasePhotoStorage(),
+  naming?: WooWebNaming | null,
 ): Promise<WooWebSource | null> {
-  const key = url.split("?")[0]!;
-  const cached = wooWebSourceCache.get(key);
-  if (cached) return cached;
-  const target = parseHubPublicObjectUrl(key);
-  if (!target) return null;
-
-  let result: WooWebSource | null = null;
-  const direct = target.bucket === PHOTO_MASTER_BUCKET ? WOO_WEB_PATH_RE.exec(target.path) : null;
-  if (direct) {
-    result = { sha256: direct[1]!, webPath: target.path, webUrl: storage.publicUrl(PHOTO_MASTER_BUCKET, target.path) };
-  } else {
-    try {
-      const bytes = await storage.download(target.bucket, target.path);
-      if (!bytes || bytes.byteLength > PHOTO_MAX_BYTES) return null;
-      const sha = sha256Hex(bytes);
-      const webPath = wooWebPathFor(sha);
-      if (!(await storage.exists(PHOTO_MASTER_BUCKET, webPath))) {
-        const web = await buildWooWebDerivative(bytes);
-        await storage.upload(PHOTO_MASTER_BUCKET, webPath, web.data, "image/webp");
-      }
-      result = { sha256: sha, webPath, webUrl: storage.publicUrl(PHOTO_MASTER_BUCKET, webPath) };
-    } catch {
-      return null;
-    }
-  }
-  if (wooWebSourceCache.size >= 500) {
-    const oldest = wooWebSourceCache.keys().next().value;
-    if (oldest !== undefined) wooWebSourceCache.delete(oldest);
-  }
-  wooWebSourceCache.set(key, result);
-  return result;
+  const identity = await identifyWooWebSource(url, storage);
+  return identity ? materializeWooWebDerivative(identity, naming, storage) : null;
 }
 
 /** Test hook. */
 export function clearWooWebSourceCache(): void {
-  wooWebSourceCache.clear();
+  wooWebIdentityCache.clear();
+  wooWebMaterialized.clear();
 }
