@@ -38,9 +38,20 @@ import {
 import { inngest } from "@/inngest/client";
 import {
   CAD_MAX_BYTES,
+  createAssetSignedUpload,
   createCadSignedUpload,
-  uploadProductImage,
+  getPublicObjectUrl,
+  getStorageObjectInfo,
 } from "@/lib/supabase-storage";
+import {
+  IMAGE_UPLOAD_BUCKET,
+  buildVersionedImagePath,
+  cacheBustedImageUrl,
+  checkUploadedImageObject,
+  isVersionedImagePathFor,
+  uploadSku,
+  validateImageUploadRequest,
+} from "@/lib/image-upload";
 import { getDb } from "@/server/db/client";
 import {
   cad_uploads,
@@ -1212,56 +1223,74 @@ export async function confirmCadUpload(
   }
 }
 
+const STILL_EXISTS_ERROR = "Catalog already has an image — check Replace image to overwrite";
+
+async function catalogHasImage(sku: string): Promise<boolean> {
+  const [fg] = await getDb()
+    .select({ image: finished_goods_catalog.image_url })
+    .from(finished_goods_catalog)
+    .where(eq(finished_goods_catalog.global_sku, sku))
+    .limit(1);
+  return Boolean(fg?.image?.trim());
+}
+
+/**
+ * P0-2 step 1: signed PUT for a CAD still at
+ * `product-images/factory-bom/<SKU>/<ts>-<rand>.<ext>` (<= 50 MiB). Replaces the base64
+ * Server Action payload that capped stills at ~750 KB.
+ */
+export async function requestCadStillImageUpload(input: {
+  globalSku: string;
+  contentType: string;
+  byteSize: number;
+  replaceImage?: boolean;
+}): Promise<{ ok: true; path: string; signedUrl: string } | { ok: false; error: string }> {
+  const session = await requireSession();
+  if ("error" in session) return { ok: false, error: session.error };
+  const sku = uploadSku(input.globalSku);
+  if (!sku) return { ok: false, error: "SKU is required" };
+  const valid = validateImageUploadRequest(input);
+  if (!valid.ok) return valid;
+  try {
+    if (!input.replaceImage && (await catalogHasImage(sku))) {
+      return { ok: false, error: STILL_EXISTS_ERROR };
+    }
+    const path = buildVersionedImagePath({ scope: "factory-bom", sku, ext: valid.ext });
+    if (!path) return { ok: false, error: "Could not build an upload path for this SKU." };
+    const signed = await createAssetSignedUpload({ bucket: IMAGE_UPLOAD_BUCKET, path });
+    return { ok: true, path: signed.path, signedUrl: signed.signedUrl };
+  } catch (error: unknown) {
+    return {
+      ok: false,
+      error: error instanceof Error ? error.message : "Could not start the still upload",
+    };
+  }
+}
+
+/** P0-2 step 2: attach a browser-PUT still by storage key only (no bytes in the action). */
 export async function uploadCadStillImage(input: {
   globalSku: string;
-  base64: string;
-  contentType: string;
+  path: string;
   replaceImage?: boolean;
 }): Promise<BomMutationResult & { imageUrl?: string }> {
   const session = await requireSession();
   if ("error" in session) return { ok: false, error: session.error };
 
-  const sku = input.globalSku.trim().toUpperCase();
+  const sku = uploadSku(input.globalSku);
   if (!sku) return { ok: false, error: "SKU is required" };
-  if (!input.base64?.trim()) return { ok: false, error: "image is required" };
-
-  const mime = input.contentType.trim().toLowerCase();
-  if (!mime.startsWith("image/")) {
-    return { ok: false, error: "contentType must be image/*" };
+  const path = String(input.path ?? "");
+  if (!isVersionedImagePathFor("factory-bom", sku, path)) {
+    return { ok: false, error: "Still image path does not belong to this SKU" };
   }
-  const ext =
-    mime === "image/png"
-      ? "png"
-      : mime === "image/webp"
-        ? "webp"
-        : mime === "image/gif"
-          ? "gif"
-          : "jpg";
 
   try {
     const db = getDb();
-    const [fg] = await db
-      .select({ image: finished_goods_catalog.image_url })
-      .from(finished_goods_catalog)
-      .where(eq(finished_goods_catalog.global_sku, sku))
-      .limit(1);
-    if (fg?.image?.trim() && !input.replaceImage) {
-      return {
-        ok: false,
-        error: "Catalog already has an image — check Replace image to overwrite",
-      };
+    if (!input.replaceImage && (await catalogHasImage(sku))) {
+      return { ok: false, error: STILL_EXISTS_ERROR };
     }
-
-    const buffer = Buffer.from(input.base64, "base64");
-    if (buffer.length > 5 * 1024 * 1024) {
-      return { ok: false, error: "Image exceeds 5 MiB" };
-    }
-    const imageUrl = await uploadProductImage({
-      globalSku: sku,
-      buffer,
-      contentType: mime,
-      ext,
-    });
+    const checked = checkUploadedImageObject(await getStorageObjectInfo(IMAGE_UPLOAD_BUCKET, path));
+    if (!checked.ok) return checked;
+    const imageUrl = cacheBustedImageUrl(getPublicObjectUrl(IMAGE_UPLOAD_BUCKET, path), path);
     await db
       .update(finished_goods_catalog)
       .set({

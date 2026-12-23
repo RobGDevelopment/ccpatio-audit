@@ -8,14 +8,20 @@ import {
   useTransition,
 } from "react";
 import {
+  attachCatalogImageUpload,
   patchAttributeField,
   patchCatalogField,
   patchMappingField,
-  saveCatalogDraft,
+  requestCatalogImageUpload,
   setCatalogFieldNotApplicable,
 } from "./actions";
 import { isNaToken } from "./pim-catalog-utils";
 import { useToast } from "@/app/admin/shared/ToastProvider";
+import {
+  IMAGE_PICKER_ACCEPT,
+  IMAGE_UPLOAD_CAP_LABEL,
+  uploadImageViaSignedUrl,
+} from "@/lib/image-upload";
 
 const OPERATOR_KEY = "ccpatio_pim_operator";
 
@@ -624,25 +630,33 @@ export function InlineImageThumbCell({
     });
   }
 
+  const [uploadError, setUploadError] = useState<string | null>(null);
+
+  /** P0-2: presigned PUT straight to product-images (<= 50 MB); HEIC converted first. */
   function onFile(file: File | null): void {
-    if (!file || !file.type.startsWith("image/")) return;
+    if (inputRef.current) inputRef.current.value = "";
+    if (!file) return;
+    setUploadError(null);
     startUpload(async () => {
-      const formData = new FormData();
-      formData.set("global_sku", globalSku);
-      formData.set("original_name", originalName);
-      formData.set("updated_by", getOperatorName());
-      formData.set("image", file);
-      const result = await saveCatalogDraft(formData);
-      if (result.ok) {
+      const result = await uploadImageViaSignedUrl({
+        file,
+        request: (meta) => requestCatalogImageUpload({ globalSku, ...meta }),
+        attach: (path) => attachCatalogImageUpload({ globalSku, path }),
+      });
+      if (result.ok && "imageUrl" in result) {
         onSaved?.(result.imageUrl);
+        return;
       }
+      const message =
+        "error" in result && result.error ? result.error : `Upload failed for ${originalName || globalSku}`;
+      setUploadError(message);
     });
   }
 
   return (
-    <div className="flex w-[4.5rem] flex-col gap-1">
+    <div className="flex w-[4.5rem] flex-col gap-1" data-testid="dictionary-image-cell">
       <label
-        className={`flex cursor-pointer select-none items-center gap-1 text-[9px] uppercase tracking-wide ${
+        className={`flex cursor-pointer select-none items-center gap-1 text-[9px] uppercase tracking-wide max-md:min-h-11 ${
           highlightMissing ? "font-semibold text-rose-400" : "text-slate-500"
         }`}
       >
@@ -663,18 +677,26 @@ export function InlineImageThumbCell({
           highlightMissing && !naChecked && !imageUrl
             ? "border-rose-500/50"
             : "border-slate-700/80"
-        } ${naChecked ? "opacity-40" : ""}`}
-        title={naChecked ? "Image marked N/A" : "Upload product image"}
+        } ${naChecked ? "opacity-40" : ""} ${uploadError ? "border-rose-500/70" : ""}`}
+        title={
+          naChecked
+            ? "Image marked N/A"
+            : `Upload product image (JPG, PNG, WebP, HEIC · ≤ ${IMAGE_UPLOAD_CAP_LABEL})`
+        }
+        aria-busy={uploading}
+        data-testid="dictionary-image-upload"
       >
         <input
           ref={inputRef}
           type="file"
-          accept="image/*"
+          accept={IMAGE_PICKER_ACCEPT}
           className="hidden"
           onChange={(e) => onFile(e.target.files?.[0] ?? null)}
         />
         {naChecked ? (
           <span className="text-[10px] text-slate-500 line-through">N/A</span>
+        ) : uploading ? (
+          <span className="text-[10px] text-slate-400">Uploading…</span>
         ) : imageUrl ? (
           // eslint-disable-next-line @next/next/no-img-element
           <img
@@ -686,6 +708,16 @@ export function InlineImageThumbCell({
           <span className="text-[10px] text-slate-500">+ img</span>
         )}
       </button>
+      {uploadError ? (
+        <p
+          role="alert"
+          data-testid="dictionary-image-upload-error"
+          title={uploadError}
+          className="line-clamp-3 break-words text-[9px] leading-tight text-rose-400"
+        >
+          {uploadError}
+        </p>
+      ) : null}
     </div>
   );
 }

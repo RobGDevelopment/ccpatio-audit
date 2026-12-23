@@ -39,8 +39,13 @@ import {
   hasPriceValueChanged,
   requireAdminPriceEditAccess,
 } from "@/server/ecommerce/admin-price-guard";
-import { canEditCatalogMerchandising } from "@/server/ecommerce/ecommerce-32-finish-roster";
+import {
+  canApproveCatalogProducts,
+  canEditCatalogMerchandising,
+  NAMED_APPROVER_REQUIRED_ERROR,
+} from "@/server/ecommerce/ecommerce-32-finish-roster";
 import { isPartnerSession } from "@/server/ecommerce/partner-portal-access";
+import { upgradeToVerifiedCatalogApprover } from "@/server/staff/staff-auth";
 import { sanitizePortalActionError } from "@/server/ecommerce/portal-action-errors";
 import {
   applyHeroAndGalleryInvariant,
@@ -3603,17 +3608,25 @@ export async function setMiaParentApprovalAction(input: {
   | { ok: true; status: "pending" | "approved" | "needs_changes"; updatedSkus: string[] }
   | { ok: false; error: string }
 > {
-  const session = await resolvePortalSession(input.embedToken);
+  // P0-9: approve / needs-changes / reset is a named-approver decision. The
+  // anonymous `?key=` embed principal and partner sessions get a 403 with
+  // Staff Sign-In guidance even though they may edit merchandising. A verified
+  // Staff Sign-In approver (header token or cookie) upgrades the iframe session
+  // for this decision only.
+  const canApprove = (s: { email: string; ghl_role?: string | null }) =>
+    canApproveCatalogProducts({
+      email: s.email,
+      role: s.ghl_role,
+      embedSession: isEmbedPrincipal(s as PortalSession),
+      partnerSession: isPartnerSession(s),
+    });
+  const session = await upgradeToVerifiedCatalogApprover(
+    await resolvePortalSession(input.embedToken),
+    canApprove,
+  );
   if (!session) return { ok: false, error: "Unauthorized embed session." };
-  if (
-    !canEditCatalogMerchandising({
-      email: session.email,
-      role: session.ghl_role,
-      embedSession: isEmbedPrincipal(session),
-      partnerSession: isPartnerSession(session),
-    })
-  ) {
-    return { ok: false, error: "Forbidden: catalog merchandising edit denied." };
+  if (!canApprove(session)) {
+    return { ok: false, error: NAMED_APPROVER_REQUIRED_ERROR };
   }
 
   const status = input.status;

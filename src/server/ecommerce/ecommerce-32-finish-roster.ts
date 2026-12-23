@@ -513,6 +513,67 @@ export function canEditCatalogMerchandising(
   return canAccessEcommercePortal(input) || canAccessFullMasterCatalog(input);
 }
 
+/** The anonymous GHL iframe principal (`?key=` handshake): never a named person. */
+const ANONYMOUS_EMBED_PRINCIPAL_EMAIL = "ghl-embed@ccpatio.com";
+
+/** 403 shown when an anonymous embed or partner session tries to approve products. */
+export const NAMED_APPROVER_REQUIRED_ERROR =
+  "Forbidden (403): approving products needs a named approver. Tap Staff Sign-In, sign in with your own CC Patio account, then approve again. The shared GHL link and partner logins can edit, but cannot approve.";
+
+/**
+ * The five named catalog approvers (Rob, Mia, Kian, John, Yardi). Each must
+ * arrive with a VERIFIED identity — a Hub (Supabase) login or a verified Staff
+ * Sign-In token — never a URL `?email=`, the shared `?key=`, or a self-asserted
+ * `partner_ecommerce` handoff claim. John's only live Hub login is the
+ * PrimeView `johns@primeview.com` account.
+ * Yardi's `yardifox@gmail.com` alias stays approved via the SuperAdmin list.
+ */
+export const ECOMMERCE_CATALOG_APPROVER_EMAILS = [
+  "rjg.cal@gmail.com",
+  "mia@ccpatio.com",
+  "kian@ccpatio.com",
+  "johns@primeview.com",
+  "yardi@primeview.com",
+] as const;
+
+export function isCatalogApproverEmail(email?: string | null): boolean {
+  const clean = (email ?? "").trim().toLowerCase();
+  if (!clean) return false;
+  return ECOMMERCE_CATALOG_APPROVER_EMAILS.includes(
+    clean as (typeof ECOMMERCE_CATALOG_APPROVER_EMAILS)[number],
+  );
+}
+
+/**
+ * P0-9: product approval (Mia approval toggle, Approve All Visible, parent
+ * approve / needs-changes) requires a verified, named approver. The anonymous
+ * `ghl-embed@ccpatio.com` `?key=` principal and every `partner_ecommerce` claim
+ * (self-asserted PrimeView handoff, partner-scoped catalog token) are refused even
+ * though they may edit merchandising. Named approvers are the five-person catalog
+ * approver list (a verified partner-domain login such as John's or Yardi's still
+ * passes), the Mia approver list, the SuperAdmin list, or a verified `SuperAdmin`
+ * role. Other partner sessions are refused.
+ */
+export function canApproveCatalogProducts(
+  input: EcommercePortalAccessInput & { partnerSession?: boolean },
+): boolean {
+  if (input.embedSession) return false;
+  const email = (input.email ?? "").trim().toLowerCase();
+  if (!email || email === ANONYMOUS_EMBED_PRINCIPAL_EMAIL) return false;
+  if ((input.role ?? "").trim() === "partner_ecommerce") return false;
+  if (isCatalogApproverEmail(email)) return true;
+  if (input.partnerSession) return false;
+  if (isMiaApproverEmail(email)) return true;
+  if (
+    ECOMMERCE_PORTAL_SUPERADMIN_EMAILS.includes(
+      email as (typeof ECOMMERCE_PORTAL_SUPERADMIN_EMAILS)[number],
+    )
+  ) {
+    return true;
+  }
+  return (input.role ?? "").trim() === "SuperAdmin";
+}
+
 /**
  * WooCommerce REST API keys/URLs and other infrastructure secrets stay
  * restricted to CC Patio internal operators (never partner handoff sessions).

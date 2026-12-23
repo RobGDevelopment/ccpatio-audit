@@ -21,6 +21,8 @@ import {
   embedKeyFromSearchRecord,
   embedKeyIsValid,
   extractEmbedTokenFromHeaders,
+  getEmbedSessionSigningSecret,
+  getEmbedSessionVerifySecrets,
   getGhlEmbedSecret,
   mintEmbedSessionToken,
   sanitizeEmbedEmailParam,
@@ -84,12 +86,18 @@ async function resolveHubRoleForEmail(
 export async function resolveMasterCatalogEmbedAuth(
   searchParams: Record<string, string | string[] | undefined>,
 ): Promise<MasterCatalogAuthResult> {
-  const secret = getGhlEmbedSecret();
+  // Raw URL key is ONLY the `?key=` handshake. Session tokens/cookies are minted with
+  // the signing secret and verified with the rotation set (Packet F2 P0-6).
+  const urlKey = getGhlEmbedSecret();
+  const signingSecret = getEmbedSessionSigningSecret();
+  const verifySecrets = getEmbedSessionVerifySecrets();
   const presentedKey = embedKeyFromSearchRecord(searchParams);
-  const keyOk = embedKeyIsValid(presentedKey, secret);
+  const keyOk = embedKeyIsValid(presentedKey, urlKey);
 
   const actor = readActorFromSearchRecord(searchParams);
-  const emailRaw =
+  // Unsigned GHL merge-field hint. It may only NARROW access (allowlist deny,
+  // partner restriction) — never elevate (Packet F2 P1-24).
+  const hintEmail =
     sanitizeEmbedEmailParam(actor.ghlUserEmail) ??
     sanitizeEmbedEmailParam(
       typeof searchParams.email === "string"
@@ -104,6 +112,8 @@ export async function resolveMasterCatalogEmbedAuth(
   const embedSession = isEmbedPrincipal(session) || keyOk;
 
   const sessionEmail = session?.email ?? null;
+  /** Verified identity only: Hub login or signed embed-token claims (never `?email=`). */
+  const signedEmail = hubSession && sessionEmail ? sessionEmail.trim().toLowerCase() : null;
   const role = hubSession ? await resolveHubRoleForEmail(sessionEmail) : null;
 
   if (!keyOk && !session) {
@@ -116,9 +126,9 @@ export async function resolveMasterCatalogEmbedAuth(
   }
 
   // When a real interpolated email is present, enforce the executive allowlist.
-  if (emailRaw) {
+  if (hintEmail) {
     const allowed = canAccessEcommercePortal({
-      email: emailRaw,
+      email: hintEmail,
       role: null,
       embedSession: false,
     });
@@ -133,9 +143,8 @@ export async function resolveMasterCatalogEmbedAuth(
     }
   }
 
-  const effectiveEmail = emailRaw ?? sessionEmail;
   const portalOk = canAccessEcommercePortal({
-    email: effectiveEmail,
+    email: signedEmail,
     role,
     embedSession,
   });
@@ -160,15 +169,18 @@ export async function resolveMasterCatalogEmbedAuth(
   const existingToken =
     extractEmbedTokenFromHeaders((n) => hdrs.get(n)) ??
     hdrs.get(EMBED_TOKEN_HEADER);
-  const storefrontPartner = isStorefrontPartnerEmail(effectiveEmail);
+  // Partner restriction is a narrowing check: either a signed or a hinted partner
+  // email keeps the session staging-only / out of the full catalog.
+  const storefrontPartner =
+    isStorefrontPartnerEmail(signedEmail) || isStorefrontPartnerEmail(hintEmail);
   let embedToken: string | null = null;
-  if (existingToken && (await verifyEmbedSessionToken(existingToken, secret))) {
+  if (existingToken && (await verifyEmbedSessionToken(existingToken, verifySecrets))) {
     embedToken = existingToken;
-  } else if (secret) {
+  } else if (signingSecret && (keyOk || session)) {
     // Stamp Hub operator identity onto the minted embed token so Server Actions
     // keep a stable principal inside the portal without exposing GHL_EMBED_SECRET.
     embedToken = await mintEmbedSessionToken(
-      secret,
+      signingSecret,
       Math.floor(Date.now() / 1000),
       hubSession && sessionEmail
         ? {
@@ -189,7 +201,7 @@ export async function resolveMasterCatalogEmbedAuth(
     };
   }
 
-  const embedAuthCookie = secret ? await embedAuthCookieValue(secret) : null;
+  const embedAuthCookie = signingSecret ? await embedAuthCookieValue(signingSecret) : null;
 
   const canEditPrices = canEditCatalogPrices({
     email: hubSession ? sessionEmail : null,
@@ -201,12 +213,13 @@ export async function resolveMasterCatalogEmbedAuth(
   return {
     ok: true,
     embedToken,
-    email: effectiveEmail,
+    // Verified identity only — callers may trust this for attribution.
+    email: signedEmail,
     canAccess: true,
     canFullCatalog: storefrontPartner
       ? false
       : canAccessFullMasterCatalog({
-          email: effectiveEmail,
+          email: signedEmail,
           role,
         }),
     canEditPrices,

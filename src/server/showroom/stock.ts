@@ -1,12 +1,9 @@
-import {
-  getGhlEmbedSecret,
-  verifyEmbedSessionToken,
-} from "@/lib/embed-auth";
-import { GHL_EMBED_PRINCIPAL_EMAIL, getPimSession, type PimSession } from "@/lib/pim-audit";
+import { getPimSession, type PimSession } from "@/lib/pim-audit";
 import type { StockRow } from "@/lib/stock-display";
 import { getDb } from "@/server/db/client";
 import { loadInventoryMediaContext } from "@/server/showroom/load-inventory-media-context";
 import { resolveInventoryMedia } from "@/server/showroom/resolve-inventory-media";
+import { loadShowroomPhotoMap } from "@/server/showroom/showroom-photos";
 import {
   listCatalogCategoryItems,
   listStockCollections,
@@ -42,14 +39,12 @@ import {
 } from "@/server/showroom/sales-projection";
 
 export async function resolveStockSession(embedToken?: string | null): Promise<PimSession | null> {
-  // Prefer the explicit iframe token before cookie/header fallbacks — GHL
-  // third-party iframes often strip cookies entirely.
-  const session = await getPimSession(embedToken);
-  if (session) return session;
-  if (await verifyEmbedSessionToken(embedToken, getGhlEmbedSecret())) {
-    return { email: GHL_EMBED_PRINCIPAL_EMAIL, name: "GHL Embed" };
-  }
-  return null;
+  // getPimSession(embedToken) already verifies the explicit iframe token against the
+  // session verify secrets (cookie-independent for GHL third-party iframes). There is
+  // deliberately NO second fallback here (Packet F2): a raw-URL-key HMAC must never mint
+  // a session, and a token getPimSession rejected (e.g. a partner while the Partner
+  // Portal is paused) must not be re-admitted as the generic GHL embed principal.
+  return getPimSession(embedToken);
 }
 
 /** Katana category_name shown as a live-stock tab. */
@@ -68,16 +63,22 @@ export type ShowroomCategoryResult =
  */
 async function overlayPimImages(rows: StockRow[]): Promise<StockRow[]> {
   if (rows.length === 0) return rows;
-  const ctx = await loadInventoryMediaContext(rows);
+  const [ctx, showroomPhotos] = await Promise.all([
+    loadInventoryMediaContext(rows),
+    // P1-13: the photo a staff member uploaded from the showroom (showroom-only or
+    // showroom + website) wins on showroom cards. Soft: empty map before migration 0093.
+    loadShowroomPhotoMap(rows.map((row) => row.sku)),
+  ]);
   return rows.map((row) => {
     const media = resolveInventoryMedia(
       { sku: row.sku, variantId: row.variantId, name: row.name, imageUrl: row.imageUrl },
       ctx,
     );
+    const showroomPhoto = showroomPhotos.get(row.sku?.trim().toUpperCase() ?? "") ?? null;
     return {
       ...row,
-      imageUrl: media.imageUrl,
-      fullResImageUrl: media.fullResImageUrl,
+      imageUrl: showroomPhoto ?? media.imageUrl,
+      fullResImageUrl: showroomPhoto ?? media.fullResImageUrl,
       name: media.name ?? row.name,
       vendorMillCode: media.vendorMillCode ?? null,
       ecommerceCertified: media.ecommerceCertified,

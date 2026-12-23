@@ -39,7 +39,11 @@ vi.mock("@/server/woocommerce/woo-credentials-store", async () => {
   };
 });
 
-import { mintEmbedSessionToken, EMBED_TOKEN_HEADER } from "@/lib/embed-auth";
+import {
+  mintEmbedSessionToken,
+  EMBED_TOKEN_HEADER,
+  getEmbedSessionSigningSecret,
+} from "@/lib/embed-auth";
 import { isPartnerRestrictedInternalPath } from "@/lib/internal-route-guard";
 import { getDb, closeDb } from "@/server/db/client";
 import {
@@ -124,7 +128,7 @@ function withEnv<T>(patch: Record<string, string | undefined>, fn: () => Promise
 }
 
 async function partnerEmbedToken(email = PARTNER.email): Promise<string> {
-  return mintEmbedSessionToken(EMBED_SECRET, undefined, {
+  return mintEmbedSessionToken(getEmbedSessionSigningSecret(), undefined, {
     email,
     name: "Partner",
     role: "partner_ecommerce",
@@ -415,7 +419,7 @@ describe("Round 5 — offline contracts", () => {
       }
 
       const staff = await refresh(
-        await mintEmbedSessionToken(EMBED_SECRET, undefined, {
+        await mintEmbedSessionToken(getEmbedSessionSigningSecret(), undefined, {
           email: "ghl-embed@ccpatio.com",
           role: "ghl_embed",
         }),

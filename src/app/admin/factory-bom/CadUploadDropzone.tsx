@@ -4,11 +4,22 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import {
   confirmCadUpload,
   getLatestCadUpload,
+  requestCadStillImageUpload,
   requestCadUpload,
   uploadCadStillImage,
   type CadUploadRow,
 } from "./actions";
 import { pill, tactileButton } from "./factory-bom-ui";
+import {
+  IMAGE_UPLOAD_CAP_LABEL,
+  isHeicFile,
+  uploadImageViaSignedUrl,
+} from "@/lib/image-upload";
+
+/** Stills: any browser image type plus HEIC/HEIF (converted to JPEG client-side). */
+function isStillImage(file: File): boolean {
+  return file.type.startsWith("image/") || isHeicFile(file);
+}
 
 type Props = {
   globalSku: string;
@@ -77,7 +88,7 @@ export function CadUploadDropzone({
     setError(null);
 
     const files = [...fileList];
-    const images = files.filter((f) => f.type.startsWith("image/"));
+    const images = files.filter(isStillImage);
     const cad = files.find((f) => {
       const n = f.name.toLowerCase();
       return n.endsWith(".dae") || n.endsWith(".glb") || n.endsWith(".blend") || n.endsWith(".skp");
@@ -85,22 +96,15 @@ export function CadUploadDropzone({
 
     setBusy(true);
     try {
+      // P0-2: stills PUT straight to product-images (<= 50 MB); the action only gets the key.
       for (const image of images) {
-        const buf = await image.arrayBuffer();
-        const bytes = new Uint8Array(buf);
-        let binary = "";
-        for (let i = 0; i < bytes.length; i += 1) {
-          binary += String.fromCharCode(bytes[i]!);
-        }
-        const base64 = btoa(binary);
-        const still = await uploadCadStillImage({
-          globalSku,
-          base64,
-          contentType: image.type || "image/jpeg",
-          replaceImage,
+        const still = await uploadImageViaSignedUrl({
+          file: image,
+          request: (meta) => requestCadStillImageUpload({ globalSku, replaceImage, ...meta }),
+          attach: (path) => uploadCadStillImage({ globalSku, path, replaceImage }),
         });
         if (!still.ok) {
-          setError(still.error);
+          setError("error" in still && still.error ? still.error : "Still image upload failed");
           return;
         }
       }
@@ -197,11 +201,14 @@ export function CadUploadDropzone({
         <p className="mt-1 text-xs text-slate-500">
           .blend converts to .glb, then the GLB parser runs. Optional: .skp for thumbnail only.
         </p>
+        <p className="mt-1 text-xs text-slate-500" data-testid="factory-bom-still-caps">
+          Catalog stills: JPG / PNG / WebP / HEIC up to {IMAGE_UPLOAD_CAP_LABEL} (HEIC converts to JPEG).
+        </p>
         <button
           type="button"
           disabled={busy || isPending}
           onClick={() => inputRef.current?.click()}
-          className={`${tactileButton} mt-4 px-3 py-1.5 text-xs disabled:opacity-40`}
+          className={`${tactileButton} mt-4 px-3 py-1.5 text-xs disabled:opacity-40 max-md:min-h-11 max-md:min-w-11 max-md:px-4 max-md:text-sm`}
         >
           {busy ? "Uploading…" : "Choose files"}
         </button>
@@ -209,35 +216,43 @@ export function CadUploadDropzone({
           ref={inputRef}
           type="file"
           className="hidden"
+          // Geometry list is shared with DropStep / AssetVaultDropzone (cad-upload-pipeline test).
+          // HEIC still works: drag-drop .heic is normalized to JPEG, and iOS pickers transcode.
           accept=".dae,.glb,.skp,.blend,image/png,image/jpeg,image/webp"
           multiple
           onChange={(e) => void handleFiles(e.target.files)}
         />
       </div>
 
-      <div className="mt-3 flex flex-wrap gap-4 text-[11px] text-slate-500">
-        <label className="flex items-center gap-2">
+      <div className="mt-3 flex flex-wrap gap-4 text-[11px] text-slate-500 max-md:flex-col max-md:gap-1 max-md:text-sm">
+        <label className="flex items-center gap-2 max-md:min-h-11">
           <input
             type="checkbox"
             checked={forceRename}
             onChange={(e) => setForceRename(e.target.checked)}
+            className="max-md:h-5 max-md:w-5"
           />
           Force rename to {globalSku}.*
         </label>
-        <label className="flex items-center gap-2">
+        <label className="flex items-center gap-2 max-md:min-h-11">
           <input
             type="checkbox"
             checked={replaceImage}
             onChange={(e) => setReplaceImage(e.target.checked)}
+            className="max-md:h-5 max-md:w-5"
           />
           Replace catalog image
         </label>
       </div>
 
       {job?.errorMessage ? (
-        <p className="mt-2 text-xs text-rose-600">{job.errorMessage}</p>
+        <p className="mt-2 break-words text-xs text-rose-600">{job.errorMessage}</p>
       ) : null}
-      {error ? <p className="mt-2 text-xs text-rose-600">{error}</p> : null}
+      {error ? (
+        <p role="alert" data-testid="factory-bom-upload-error" className="mt-2 break-words text-xs text-rose-600">
+          {error}
+        </p>
+      ) : null}
       {job?.status === "draft_ready" ? (
         <p className="mt-2 text-xs text-emerald-700">
           Draft BOM + estimates ready — review below, then Approve when ready.

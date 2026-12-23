@@ -121,7 +121,10 @@ export default async function HomePage({
             partners. Access is allowlist-only — sign in or create an account
             with your assigned CC Patio or partner email.
           </p>
-          <ul className="grid gap-3 text-sm text-zinc-300 sm:grid-cols-2">
+          <ul
+            className="grid grid-cols-1 gap-3 text-sm text-zinc-300 md:grid-cols-2"
+            data-testid="landing-hub-grid"
+          >
             <li className="rounded-lg border border-zinc-800/80 bg-zinc-950/40 px-4 py-3">
               <span className="font-medium text-emerald-300">WOOHUB</span>
               <p className="mt-1 text-zinc-400">

@@ -150,11 +150,14 @@ function nonEmptyUrl(value: string | null | undefined): string | null {
  *    or null), so a new mesh is never paired with a stale .usdz;
  *  - a revision with only a .usdz replaces usdz and keeps the live glb;
  *  - a DAE-only revision keeps live glb + usdz;
- *  - poster / gallery change only when the revision has renders.
+ *  - P0-11: CAD renders fill the poster / gallery only where curated media is
+ *    empty. A curated poster or gallery survives Approve Visuals unless the
+ *    approver explicitly asks to replace it (`opts.replaceCuratedMedia`).
  */
 export function buildVisualPromotionPatch(
   revision: CadRevisionSnapshot,
   current?: CurrentVisualFields | null,
+  opts?: { replaceCuratedMedia?: boolean },
 ): {
   assetKind: CadAssetKind;
   listingPatch: ListingVisualTargets | null;
@@ -171,8 +174,8 @@ export function buildVisualPromotionPatch(
 
   const revGlb = nonEmptyUrl(revision.glbUrl);
   const revUsdz = nonEmptyUrl(revision.usdzUrl);
-  const curGlb = current?.model_3d_glb_url ?? null;
-  const curUsdz = current?.model_3d_usdz_url ?? null;
+  const curGlb = nonEmptyUrl(current?.model_3d_glb_url);
+  const curUsdz = nonEmptyUrl(current?.model_3d_usdz_url);
   const glb = revGlb ?? curGlb;
   const usdz = revGlb ? revUsdz : (revUsdz ?? curUsdz);
 
@@ -192,8 +195,13 @@ export function buildVisualPromotionPatch(
   const renders = revision.renderUrls
     .filter((u): u is string => typeof u === "string" && u.trim().length > 0)
     .map((u) => u.trim());
-  const poster = renders[0] ?? current?.model_3d_poster_url ?? null;
-  const gallery = renders.length > 0 ? renders : [...(current?.gallery_image_urls ?? [])];
+  const curPoster = nonEmptyUrl(current?.model_3d_poster_url);
+  const curGallery = (current?.gallery_image_urls ?? [])
+    .filter((u): u is string => typeof u === "string" && u.trim().length > 0)
+    .map((u) => u.trim());
+  const replace = opts?.replaceCuratedMedia === true && renders.length > 0;
+  const poster = replace ? renders[0]! : (curPoster ?? renders[0] ?? null);
+  const gallery = replace ? renders : curGallery.length > 0 ? curGallery : renders;
 
   return {
     assetKind: "product",

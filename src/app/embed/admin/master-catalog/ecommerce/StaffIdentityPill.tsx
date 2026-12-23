@@ -5,8 +5,15 @@ import { Loader2, ShieldCheck, UserRound } from "lucide-react";
 import {
   HUB_STAFF_ROLE_LABELS,
   HUB_STAFF_ROLES,
+  STAFF_TOKEN_HEADER,
   type HubStaffRole,
 } from "@/server/staff/roles";
+import {
+  classifyAuthResponse,
+  clearStaffToken,
+  readStaffToken,
+  saveStaffToken,
+} from "@/components/embed/EmbedSessionProvider";
 
 type StaffSession = {
   staffId: string;
@@ -59,18 +66,35 @@ export default function StaffIdentityPill({
 
   const refreshSession = useCallback(async () => {
     setLoading(true);
+    // Cookieless iPhone: the stored staff token is the identity; send it explicitly.
+    const storedToken = readStaffToken();
+    let status: number | null = null;
     try {
       const res = await fetch("/api/auth/staff/session", {
         credentials: "include",
         cache: "no-store",
+        headers: storedToken ? { [STAFF_TOKEN_HEADER]: storedToken } : undefined,
       });
+      status = res.status;
+      if (!res.ok) throw new Error(`staff session ${res.status}`);
       const data = (await res.json()) as {
         authenticated?: boolean;
         staff?: StaffSession | null;
       };
-      setStaff(data.authenticated && data.staff ? data.staff : null);
+      if (data.authenticated && data.staff) {
+        setStaff(data.staff);
+      } else {
+        // Explicit server verdict that the stored token is no longer valid.
+        if (storedToken) clearStaffToken();
+        setStaff(null);
+      }
     } catch {
-      setStaff(null);
+      // Airplane Wi-Fi drop / 5xx: keep the stored token and the current pill
+      // state. Only an explicit 401/403 proves the token is dead.
+      if (classifyAuthResponse(status) === "clear") {
+        clearStaffToken();
+        setStaff(null);
+      }
     } finally {
       setLoading(false);
     }
@@ -166,11 +190,16 @@ export default function StaffIdentityPill({
       const data = (await res.json()) as {
         ok?: boolean;
         staff?: StaffSession;
+        staffToken?: string;
+        staffTokenExpiresAt?: number;
         error?: string;
       };
       if (!res.ok || !data.ok || !data.staff) {
         setError(data.error || "Verification failed.");
         return;
+      }
+      if (data.staffToken && typeof data.staffTokenExpiresAt === "number") {
+        saveStaffToken(data.staffToken, data.staffTokenExpiresAt);
       }
       setStaff(data.staff);
       setCode("");
@@ -201,11 +230,16 @@ export default function StaffIdentityPill({
       const data = (await res.json()) as {
         ok?: boolean;
         staff?: StaffSession;
+        staffToken?: string;
+        staffTokenExpiresAt?: number;
         error?: string;
       };
       if (!res.ok || !data.ok || !data.staff) {
         setError(data.error || "Passkey verification failed.");
         return;
+      }
+      if (data.staffToken && typeof data.staffTokenExpiresAt === "number") {
+        saveStaffToken(data.staffToken, data.staffTokenExpiresAt);
       }
       setStaff(data.staff);
       setPasskey("");
@@ -219,14 +253,18 @@ export default function StaffIdentityPill({
 
   async function logout() {
     setBusy(true);
+    // Drop the client-held token first so sign-out works even offline.
+    clearStaffToken();
+    setStaff(null);
+    setMembers([]);
     try {
       await fetch("/api/auth/staff/logout", {
         method: "POST",
         credentials: "include",
       });
-      setStaff(null);
-      setMembers([]);
       onToast?.("Staff session cleared");
+    } catch {
+      onToast?.("Signed out on this device (server cookie clears when back online)");
     } finally {
       setBusy(false);
     }
@@ -289,7 +327,7 @@ export default function StaffIdentityPill({
         type="button"
         data-testid="staff-identity-pill-toggle"
         onClick={() => setOpen((v) => !v)}
-        className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
+        className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 max-md:min-h-11 max-md:text-xs"
       >
         {loading ? (
           <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -305,9 +343,19 @@ export default function StaffIdentityPill({
 
       {open ? (
         <div
-          className="absolute right-0 top-full z-50 mt-1 w-[360px] rounded-xl border border-slate-200 bg-white p-3 shadow-xl"
+          className="absolute right-0 top-full z-50 mt-1 w-[360px] rounded-xl border border-slate-200 bg-white p-3 shadow-xl max-md:fixed max-md:inset-x-3 max-md:top-16 max-md:mt-0 max-md:w-auto max-md:max-h-[calc(100dvh-5rem)] max-md:overflow-y-auto max-md:[&_button]:min-h-11 max-md:[&_select]:min-h-11"
           data-testid="staff-identity-modal"
         >
+          {/* Phones: the fixed sheet covers its own pill and iOS has no Escape key. */}
+          <button
+            type="button"
+            data-testid="staff-identity-modal-close"
+            aria-label="Close Staff Sign-In"
+            onClick={() => setOpen(false)}
+            className="mb-2 hidden w-full items-center justify-center rounded-lg border border-slate-300 bg-slate-50 text-xs font-semibold text-slate-800 max-md:inline-flex"
+          >
+            Close ✕
+          </button>
           {staff ? (
             <div className="space-y-3">
               <div>
@@ -392,8 +440,12 @@ export default function StaffIdentityPill({
                   type="email"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  className="mt-1 h-8 w-full rounded border border-slate-300 px-2 text-xs"
+                  className="mt-1 h-8 w-full rounded border border-slate-300 px-2 text-xs max-md:h-11 max-md:text-base"
                   autoComplete="username"
+                  inputMode="email"
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  spellCheck={false}
                 />
               </label>
 
@@ -441,8 +493,10 @@ export default function StaffIdentityPill({
                       maxLength={6}
                       value={code}
                       onChange={(e) => setCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
-                      className="mt-1 h-8 w-full rounded border border-slate-300 px-2 font-mono text-sm tracking-widest"
+                      className="mt-1 h-8 w-full rounded border border-slate-300 px-2 font-mono text-sm tracking-widest max-md:h-11 max-md:text-base"
                       autoComplete="one-time-code"
+                      type="text"
+                      enterKeyHint="done"
                     />
                   </label>
                   <button
@@ -458,8 +512,8 @@ export default function StaffIdentityPill({
               ) : (
                 <div className="space-y-2">
                   <p className="text-[10px] text-slate-600">
-                    Rob &amp; Mia only — paste the Hub embed secret when GHL OTP
-                    scopes are not enabled yet.
+                    Rob &amp; Mia only — the separate Staff Admin Passkey, for when
+                    a GoHighLevel code can&apos;t be delivered.
                   </p>
                   <label className="block text-[10px] font-semibold uppercase tracking-wide text-slate-700">
                     Admin Passkey
@@ -468,7 +522,7 @@ export default function StaffIdentityPill({
                       type="password"
                       value={passkey}
                       onChange={(e) => setPasskey(e.target.value)}
-                      className="mt-1 h-8 w-full rounded border border-slate-300 px-2 text-xs"
+                      className="mt-1 h-8 w-full rounded border border-slate-300 px-2 text-xs max-md:h-11 max-md:text-base"
                       autoComplete="current-password"
                     />
                   </label>

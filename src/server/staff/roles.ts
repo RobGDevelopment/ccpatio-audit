@@ -20,6 +20,21 @@ export const HUB_STAFF_BOOTSTRAP_EXEC_ADMINS = [
   { email: "mia@ccpatio.com", displayName: "Mia" },
 ] as const;
 
+/**
+ * Catalog approvers who must exist on the Staff Sign-In roster (Kian is already
+ * GHL-synced; John and Yardi are PrimeView and not GHL users). Insert-only with
+ * the lowest Hub role: seeding never changes an existing row or role, and
+ * approval rights come from the approver email list, not from the Hub role.
+ */
+export const HUB_STAFF_BOOTSTRAP_CATALOG_APPROVERS = [
+  { email: "kian@ccpatio.com", displayName: "Kian" },
+  { email: "johns@primeview.com", displayName: "John (PrimeView)" },
+  { email: "yardi@primeview.com", displayName: "Yardi (PrimeView)" },
+] as const;
+
+/** Cookie-independent staff identity header (iPhone Safari / LeadConnector WebView). */
+export const STAFF_TOKEN_HEADER = "x-ccpatio-staff-token";
+
 export function normalizeStaffEmail(raw: string | null | undefined): string | null {
   const trimmed = (raw ?? "").trim().toLowerCase();
   if (!trimmed || !trimmed.includes("@")) return null;

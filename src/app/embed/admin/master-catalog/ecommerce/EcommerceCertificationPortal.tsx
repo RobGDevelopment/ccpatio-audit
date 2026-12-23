@@ -1818,9 +1818,12 @@ export default function EcommerceCertificationPortal({
       <BuildVersionGuard />
       <div className="w-full max-w-none px-5 py-6 xl:px-8">
         {/* Row 1: Compact sticky header */}
-        <div className="sticky top-0 z-30 flex h-12 items-center justify-between gap-3 border-b border-[#CBD5E1] bg-white px-5">
-          <div className="flex items-center gap-3 min-w-0">
-            <h1 className="text-sm font-semibold text-slate-900 whitespace-nowrap">
+        <div
+          className="sticky top-0 z-30 flex h-12 items-center justify-between gap-3 border-b border-[#CBD5E1] bg-white px-5 max-md:static max-md:h-auto max-md:flex-wrap max-md:gap-2 max-md:px-3 max-md:py-2"
+          data-testid="portal-header"
+        >
+          <div className="flex items-center gap-3 min-w-0 max-md:w-full max-md:flex-wrap max-md:gap-x-2 max-md:gap-y-1">
+            <h1 className="text-sm font-semibold text-slate-900 whitespace-nowrap max-md:whitespace-normal">
               CC Patio · Storefront Catalog
             </h1>
             {isPartnerLinkSession && partnerIdentity ? (
@@ -1837,7 +1840,7 @@ export default function EcommerceCertificationPortal({
                 : `${purchasableSkuCount} Products · ${assets.length} Finishes · ${approvedShown} Approved`}
             </span>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 max-md:w-full max-md:flex-wrap">
             {!isPartnerLinkSession ? (
               <StaffIdentityPill
                 embedKey={staffEmbedKey}
@@ -1847,11 +1850,27 @@ export default function EcommerceCertificationPortal({
             ) : null}
             {/* Stack Health popover — hidden for partner-link sessions */}
             {!isPartnerLinkSession ? (
-              <details className="relative">
-                <summary className="cursor-pointer list-none rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-50">
+              <details className="relative" data-testid="stack-health-popover">
+                <summary className="cursor-pointer list-none rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 max-md:inline-flex max-md:min-h-11 max-md:items-center max-md:text-xs">
                   Stack Health ▾
                 </summary>
-                <div className="absolute right-0 top-full z-40 mt-1 w-[420px] rounded-xl border border-slate-200 bg-white p-3 shadow-xl">
+                <div
+                  className="absolute right-0 top-full z-40 mt-1 w-[420px] rounded-xl border border-slate-200 bg-white p-3 shadow-xl max-md:fixed max-md:inset-x-3 max-md:top-16 max-md:mt-0 max-md:w-auto max-md:max-w-[calc(100vw-1.5rem)] max-md:max-h-[calc(100dvh-5rem)] max-md:overflow-x-hidden max-md:overflow-y-auto max-md:[&_.flex]:flex-wrap max-md:[&_*]:min-w-0 max-md:[&_button]:min-h-11"
+                  data-testid="stack-health-popover-panel"
+                >
+                  {/* Phones: the fixed panel covers its own <summary>, so give it a close control. */}
+                  <button
+                    type="button"
+                    data-testid="stack-health-popover-close"
+                    aria-label="Close Stack Health"
+                    onClick={(e) => {
+                      const d = e.currentTarget.closest("details");
+                      if (d) d.open = false;
+                    }}
+                    className="mb-2 hidden w-full items-center justify-center rounded-lg border border-slate-300 bg-slate-50 text-xs font-semibold text-slate-800 max-md:inline-flex"
+                  >
+                    Close Stack Health ✕
+                  </button>
                   <ExecutiveStackHealthStrip
                     onToast={onToast}
                     initialLayers={sanitizedInitialStackLayers}
@@ -1865,7 +1884,7 @@ export default function EcommerceCertificationPortal({
                 type="button"
                 data-testid="portal-activity-log-btn"
                 onClick={() => setActivityDrawerOpen(true)}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 max-md:min-h-11 max-md:text-xs"
               >
                 <Activity className="h-3.5 w-3.5" />
                 Activity Log &amp; Undo
@@ -1900,7 +1919,7 @@ export default function EcommerceCertificationPortal({
 
         {/* Row 2: Purpose-built workspace views */}
         <nav
-          className="sticky top-12 z-20 flex flex-wrap items-center gap-0 border-b border-slate-200 bg-white px-5"
+          className="sticky top-12 z-20 flex flex-wrap items-center gap-0 border-b border-slate-200 bg-white px-5 max-md:static max-md:px-2 max-md:[&>button]:min-h-11 max-md:[&>button]:px-3"
           role="tablist"
           aria-label="Workspace views"
           data-testid="portal-workspace-views"
@@ -1942,7 +1961,7 @@ export default function EcommerceCertificationPortal({
 
         {portalSubTabsForWorkspace(workspace).length > 0 ? (
           <nav
-            className="sticky top-[5.5rem] z-20 flex items-center gap-0 border-b border-slate-200 bg-slate-50 px-5"
+            className="sticky top-[5.5rem] z-20 flex items-center gap-0 border-b border-slate-200 bg-slate-50 px-5 max-md:static max-md:flex-wrap max-md:px-2 max-md:[&>button]:min-h-11"
             role="tablist"
             aria-label={`${OPS_WORKSPACE_VIEWS.find((v) => v.id === workspace)?.label ?? "Workspace"} sections`}
             data-testid="portal-pill-tabs"
@@ -2625,13 +2644,16 @@ export default function EcommerceCertificationPortal({
         ) : null}
 
         {workspace === "catalog" && tab === "products" ? (
-          <div className="mt-6 space-y-4 px-5" data-testid="portal-panel-products">
+          <div
+            className="mt-6 space-y-4 px-5 max-md:mt-3 max-md:px-2 max-md:[&_button]:min-h-11 max-md:[&_select]:min-h-11 max-md:[&_section]:max-w-full max-md:[&_section]:min-w-0 max-md:[&_section>header>*]:basis-full max-md:[&_section>header>*]:w-full"
+            data-testid="portal-panel-products"
+          >
             {/* Compact toolbar */}
             <div
-              className="flex min-h-11 flex-wrap items-center gap-2 rounded-xl border border-[#CBD5E1] bg-white px-3 py-1.5 shadow-2xs"
+              className="flex min-h-11 flex-wrap items-center gap-2 rounded-xl border border-[#CBD5E1] bg-white px-3 py-1.5 shadow-2xs max-md:px-2 max-md:py-2 max-md:[&>*]:max-w-full max-md:[&_.inline-flex]:flex-wrap max-md:[&_button]:min-h-11 max-md:[&_select]:min-h-11 max-md:[&_select]:flex-1 max-md:[&_select]:text-base max-md:[&_input]:min-h-11 max-md:[&_input]:text-base"
               data-testid="portal-products-toolbar"
             >
-              <div className="relative w-64" data-testid="portal-product-search">
+              <div className="relative w-64 max-md:w-full" data-testid="portal-product-search">
                 <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-700" />
                 <input
                   value={search}

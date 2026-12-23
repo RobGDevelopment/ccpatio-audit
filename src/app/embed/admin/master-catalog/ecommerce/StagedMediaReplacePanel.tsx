@@ -352,25 +352,26 @@ async function fetchUrlAsFileViaProxy(
     headers,
     body: JSON.stringify({ url, token: embedToken }),
   });
-  const json = (await res.json().catch(() => ({}))) as {
-    ok?: boolean;
-    error?: string;
-    base64?: string;
-    contentType?: string;
-  };
-  if (!res.ok || json.ok !== true || !json.base64) {
+  // P0-4: success is a streamed binary image; failures are JSON `{ ok:false, error }`.
+  const type = (res.headers.get("content-type") || "").split(";")[0]!.trim().toLowerCase();
+  if (!res.ok || !type.startsWith("image/")) {
+    const json = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new Error(String(json.error ?? `Could not load existing image (HTTP ${res.status})`));
+  }
+  let blob: Blob;
+  try {
+    blob = await res.blob();
+  } catch (error: unknown) {
+    // The proxy errors the stream mid-flight past the 50 MB cap.
     throw new Error(
-      String(json.error ?? `Could not load existing image (HTTP ${res.status})`),
+      `Could not load existing image: ${error instanceof Error ? error.message : "stream interrupted"}`,
     );
   }
-  const bin = atob(json.base64);
-  const bytes = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-  const type = json.contentType || "image/jpeg";
+  if (!blob.size) throw new Error("Could not load existing image: empty response");
   const ext =
-    type.includes("png") ? "png" : type.includes("webp") ? "webp" : "jpg";
+    type.includes("png") ? "png" : type.includes("webp") ? "webp" : type.includes("gif") ? "gif" : type.includes("avif") ? "avif" : "jpg";
   const name = fallbackName.replace(/\.[^.]+$/, "") || "existing-image";
-  return new File([bytes], `${name}.${ext}`, { type });
+  return new File([blob], `${name}.${ext}`, { type });
 }
 
 /**

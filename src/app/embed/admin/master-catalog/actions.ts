@@ -148,8 +148,10 @@ import { syncW3dSwatchesAfterFinishChange } from "@/server/shipping/w3d-swatch-s
 import {
   canAccessEcommercePortal,
   canAccessFullMasterCatalog,
+  canApproveCatalogProducts,
   canEditCatalogMerchandising,
   canEditWooInfrastructureSecrets,
+  NAMED_APPROVER_REQUIRED_ERROR,
   ecommerceFinishBySku,
   ECOMMERCE_FINISH_DISABLED_SENTINEL,
   isEcommerce32FinishSku,
@@ -202,6 +204,9 @@ import {
   applyWooSizeFamilyMembership,
   membershipSnapshot,
   parseWooSizeFamilyMembership,
+  WOO_SIZE_ANCHOR_SKU_KEY,
+  WOO_SIZE_PARENT_KEY,
+  WOO_SIZE_VARIATION_OF_KEY,
 } from "@/server/ecommerce/woo-size-family-membership-pure";
 import { deriveFamilyStem } from "@/server/ecommerce/family-variant-builder-pure";
 import { WOO_BUILD_DIM_ATTRIBUTE_NAMES } from "@/server/ecommerce/woo-store-provisioner";
@@ -260,6 +265,7 @@ import {
   isTrustedLivePushSession,
   redactListingForPartner,
 } from "@/server/ecommerce/partner-portal-access";
+import { upgradeToVerifiedCatalogApprover } from "@/server/staff/staff-auth";
 import {
   CUSTOMER_DOCUMENT_MAX_BYTES,
   filterDocumentsForProduct,
@@ -314,6 +320,27 @@ async function resolvePortalSession(
   embedToken?: string | null,
 ): Promise<PimSession | null> {
   return getPimSession(embedToken);
+}
+
+function sessionCanApproveProducts(session: PimSession): boolean {
+  return canApproveCatalogProducts({
+    email: session.email,
+    role: session.ghl_role,
+    embedSession: isEmbedPrincipal(session),
+    partnerSession: isPartnerSession(session),
+  });
+}
+
+/**
+ * Approval-only session: the normal portal session, upgraded to a verified
+ * Staff Sign-In approver (header token or CHIPS cookie) when the iframe session
+ * itself cannot approve. Edits never use this upgrade.
+ */
+async function resolveApproverSession(
+  embedToken?: string | null,
+): Promise<PimSession | null> {
+  const base = await resolvePortalSession(embedToken);
+  return upgradeToVerifiedCatalogApprover(base, sessionCanApproveProducts);
 }
 
 const INTERNAL_OPERATOR_ONLY_ERROR =
@@ -2846,8 +2873,13 @@ export async function toggleMiaApproval(
   embedToken?: string | null,
   listingId?: string | null,
 ): Promise<{ ok: true; approvedAt: string | null } | { ok: false; error: string }> {
-  const session = await resolvePortalSession(embedToken);
+  const session = await resolveApproverSession(embedToken);
   if (!session) return { ok: false, error: "Unauthorized embed session." };
+  // P0-9: approval needs a verified named approver, never the anonymous `?key=`
+  // embed principal or a partner session (both may still edit merchandising).
+  if (!sessionCanApproveProducts(session)) {
+    return { ok: false, error: NAMED_APPROVER_REQUIRED_ERROR };
+  }
   const db = getDb();
   let targetSku = globalSku.trim().toUpperCase();
   if (listingId?.trim()) {
@@ -2858,23 +2890,56 @@ export async function toggleMiaApproval(
       .limit(1);
     if (listed?.globalSku) targetSku = listed.globalSku.trim().toUpperCase();
   }
-  const [row] = await db
-    .select({ attributes: sku_mappings.attributes, version: sku_mappings.version })
-    .from(sku_mappings)
-    .where(eq(sku_mappings.global_sku, targetSku))
-    .limit(1);
-  if (!row) return { ok: false, error: "SKU not found." };
-  const prevAttrs = (row.attributes as Record<string, unknown>) ?? {};
-  const next = writeMiaApproval(prevAttrs, approved);
-  await db
-    .update(sku_mappings)
-    .set({
-      attributes: next,
-      updated_at: new Date(),
-      updated_by: session.email,
-      version: row.version + 1,
-    })
-    .where(eq(sku_mappings.global_sku, targetSku));
+  const now = new Date();
+  const listingStatus = approved ? "approved" : "pending";
+  // One transaction: the approval keys are patched onto the row-locked live
+  // attributes (never a stale copy) and ecommerce_listings.mia_approval_status
+  // moves with them, so the toggle and the parent approval panel never disagree.
+  const outcome = await db.transaction(async (tx) => {
+    const [row] = await tx
+      .select({ attributes: sku_mappings.attributes, version: sku_mappings.version })
+      .from(sku_mappings)
+      .where(eq(sku_mappings.global_sku, targetSku))
+      .limit(1)
+      .for("update");
+    if (!row) return null;
+    const [review] = await tx
+      .select({
+        status: ecommerce_listings.mia_approval_status,
+        reviewedBy: ecommerce_listings.mia_reviewed_by,
+        reviewedAt: ecommerce_listings.mia_reviewed_at,
+      })
+      .from(ecommerce_listings)
+      .where(
+        and(eq(ecommerce_listings.global_sku, targetSku), isNull(ecommerce_listings.archived_at)),
+      )
+      .limit(1);
+    const prevAttrs = (row.attributes as Record<string, unknown>) ?? {};
+    const next = writeMiaApproval(prevAttrs, approved, now);
+    await tx
+      .update(sku_mappings)
+      .set({
+        attributes: next,
+        updated_at: now,
+        updated_by: session.email,
+        version: row.version + 1,
+      })
+      .where(eq(sku_mappings.global_sku, targetSku));
+    await tx
+      .update(ecommerce_listings)
+      .set({
+        mia_approval_status: listingStatus,
+        mia_reviewed_by: session.email,
+        mia_reviewed_at: now,
+        updated_at: now,
+      })
+      .where(
+        and(eq(ecommerce_listings.global_sku, targetSku), isNull(ecommerce_listings.archived_at)),
+      );
+    return { prevAttrs, next, review: review ?? null };
+  });
+  if (!outcome) return { ok: false, error: "SKU not found." };
+  const { prevAttrs, next, review } = outcome;
   await logPimAudit({
     operatorEmail: session.email,
     globalSku: targetSku,
@@ -2903,12 +2968,20 @@ export async function toggleMiaApproval(
           mia_phase1_approved: prevAttrs.mia_phase1_approved ?? false,
           mia_approved_at: prevAttrs.mia_approved_at ?? null,
         },
+        mia_review: review
+          ? {
+              status: review.status,
+              reviewed_by: review.reviewedBy ?? null,
+              reviewed_at: review.reviewedAt ? review.reviewedAt.toISOString() : null,
+            }
+          : null,
       },
       afterState: {
         attributes: {
           mia_phase1_approved: next.mia_phase1_approved ?? false,
           mia_approved_at: next.mia_approved_at ?? null,
         },
+        mia_review: { status: listingStatus, reviewed_by: session.email },
       },
       undoable: true,
     });
@@ -2922,8 +2995,11 @@ export async function approveAllVisibleSkus(
   skus: string[],
   embedToken?: string | null,
 ): Promise<{ ok: true; count: number } | { ok: false; error: string }> {
-  const session = await resolvePortalSession(embedToken);
+  const session = await resolveApproverSession(embedToken);
   if (!session) return { ok: false, error: "Unauthorized embed session." };
+  if (!sessionCanApproveProducts(session)) {
+    return { ok: false, error: NAMED_APPROVER_REQUIRED_ERROR };
+  }
   let count = 0;
   for (const sku of [...new Set(skus.map((s) => s.trim()).filter(Boolean))]) {
     const result = await toggleMiaApproval(sku, true, embedToken);
@@ -3507,7 +3583,7 @@ export async function dryRunWooPushForSku(
 ) {
   const session = await resolvePortalSession(embedToken);
   if (!session) return { ok: false as const, error: "Unauthorized embed session." };
-  const roster = await getPhase1PortalRows("phase1_flat");
+  const roster = await getPhase1PortalRows("phase1_flat", embedToken);
   const built = await buildHubParentForFamilyPush({
     listings: roster.listings as PortalListingRow[],
     seedSku: globalSku,
@@ -4353,12 +4429,12 @@ export async function updateListingAluminumMsrp(
   return { ok: true };
 }
 
-export async function exportMiaAluminumPriceListCsv(): Promise<
-  { ok: true; csv: string } | { ok: false; error: string }
-> {
-  const session = await getPimSession();
+export async function exportMiaAluminumPriceListCsv(
+  embedToken?: string | null,
+): Promise<{ ok: true; csv: string } | { ok: false; error: string }> {
+  const session = await resolvePortalSession(embedToken);
   if (!session) return { ok: false, error: "Unauthorized embed session." };
-  const roster = await getPhase1PortalRows("phase1_flat");
+  const roster = await getPhase1PortalRows("phase1_flat", embedToken);
   const csv = buildMiaAluminumPriceListCsv(
     roster.listings.map((l) => {
       const policy = classifyFramePolicy({
@@ -6067,6 +6143,8 @@ export async function getMutationPreflightAction(input: {
 
 export type PortalProductDetail = {
   listingId: string;
+  /** P0-10: `ecommerce_listings.version` at load; echoed back as `expectedVersion`. */
+  listingVersion?: number | null;
   parentSku: string;
   childSkus: string[];
   requestedSku: string;
@@ -6152,6 +6230,7 @@ export async function getPortalProductDetail(
 
     const listingSelect = {
       id: ecommerce_listings.id,
+      version: ecommerce_listings.version,
       globalSku: ecommerce_listings.global_sku,
       wooSku: ecommerce_listings.woo_sku,
       productName: ecommerce_listings.product_name,
@@ -6471,6 +6550,7 @@ export async function getPortalProductDetail(
       ok: true,
       detail: {
         listingId: detailBase.id,
+        listingVersion: detailBase.version ?? null,
         parentSku: grouped.parentSku,
         childSkus: realChildren,
         requestedSku: grouped.requestedSku,
@@ -6546,9 +6626,21 @@ export async function getPortalProductDetail(
   }
 }
 
+/** P0-10: plain-English compare-and-set conflict for the Edit Details drawer. */
+const PRODUCT_SAVE_CONFLICT_ERROR =
+  "Someone else saved changes to this product while you were editing, so your changes were not saved. Close this panel, open the product again to load the latest version, then redo your edit.";
+
+/** Thrown inside the save transaction to roll it back on a lost compare-and-set. */
+class PortalProductSaveConflict extends Error {}
+
 export async function savePortalProductDetail(input: {
   listingId: string;
   parentSku: string;
+  /**
+   * P0-10: `ecommerce_listings.version` the drawer loaded. When the live row has
+   * moved on, the save is refused with a conflict instead of overwriting it.
+   */
+  expectedVersion?: number | null;
   storefrontTitle: string;
   description: string;
   shortDescription?: string | null;
@@ -6591,7 +6683,7 @@ export async function savePortalProductDetail(input: {
   model3dGlbUrl?: string | null;
   model3dUsdzUrl?: string | null;
   embedToken?: string | null;
-}): Promise<{ ok: true } | { ok: false; error: string }> {
+}): Promise<{ ok: true; version?: number } | { ok: false; error: string; conflict?: boolean }> {
   // parentSku / listingId are routing keys only — never written onto sku_mappings /
   // ecommerce_listings.global_sku / katana_variant_id.
   const safeInput = input;
@@ -6608,6 +6700,7 @@ export async function savePortalProductDetail(input: {
     return { ok: false, error: "Forbidden: catalog merchandising edit denied." };
   }
   const db = getDb();
+  let responseVersion: number | undefined;
   try {
     if (safeInput.listingId) {
       const [row] = await db
@@ -6822,7 +6915,6 @@ export async function savePortalProductDetail(input: {
         marketing_description: safeInput.description,
         ...(writeAluminumMsrp ? { aluminum_msrp: nextAluStr } : {}),
         updated_at: new Date(),
-        version: row.version + 1,
       };
       if (safeInput.shortDescription !== undefined) {
         listingSet.seo_description =
@@ -6866,10 +6958,145 @@ export async function savePortalProductDetail(input: {
         listingSet.product_archetype = archetype;
       }
 
-      await db
-        .update(ecommerce_listings)
-        .set(listingSet)
-        .where(eq(ecommerce_listings.id, safeInput.listingId));
+      // Woo size-family intent (pure). Applied inside the transaction on top of the
+      // freshly merged attributes, never on the stale pre-save copy.
+      const sizeMembershipIntent =
+        safeInput.wooSizeVariationOf !== undefined
+          ? (() => {
+              const heuristicKey = websiteFamilyKeyFor({
+                globalSku: row.globalSku,
+                productName: row.productName,
+                storefrontDisplayTitle: safeInput.storefrontTitle.trim() || null,
+                attributes: null,
+              });
+              return {
+                wooSizeVariationOf: Boolean(safeInput.wooSizeVariationOf),
+                wooSizeParentKey: safeInput.wooSizeVariationOf
+                  ? (safeInput.wooSizeParentKey?.trim() || heuristicKey || null)
+                  : null,
+                wooSizeAnchorSku: safeInput.wooSizeVariationOf
+                  ? (safeInput.wooSizeAnchorSku?.trim().toUpperCase() || null)
+                  : null,
+              };
+            })()
+          : null;
+      const nextAluNum = nextAluStr != null ? Number(nextAluStr) : null;
+      const expectedListingVersion =
+        typeof safeInput.expectedVersion === "number" && Number.isFinite(safeInput.expectedVersion)
+          ? safeInput.expectedVersion
+          : row.version;
+      let savedListingVersion = row.version + 1;
+      // `as` keeps the declared union: it is assigned inside the transaction callback.
+      let sizeFamilyChange = null as {
+        beforeMembership: ReturnType<typeof parseWooSizeFamilyMembership>;
+        afterMembership: ReturnType<typeof parseWooSizeFamilyMembership>;
+        beforeAttrs: Record<string, unknown>;
+        afterAttrs: Record<string, unknown>;
+      } | null;
+
+      // ── P0-10: one transaction for the listing + sku_mappings core write. ──
+      // A per-listing advisory lock serialises drawer saves; compare-and-set on
+      // `version` refuses a save whose drawer loaded an older row. Attributes are
+      // merged onto the row read under the lock so a price override, surface
+      // profile and size-family edit land together and concurrent keys survive.
+      // Only `tx` is used inside (no nested getDb) so a small pool cannot deadlock.
+      let saveOutcome: "saved" | "conflict";
+      try {
+        saveOutcome = await db.transaction(async (tx) => {
+          await tx.execute(
+            sql`select pg_advisory_xact_lock(hashtextextended(${`portal-product-save:${row.id}`}, 0))`,
+          );
+          const [fresh] = await tx
+            .select({
+              version: ecommerce_listings.version,
+              attributes: sku_mappings.attributes,
+              skuVersion: sku_mappings.version,
+            })
+            .from(ecommerce_listings)
+            .leftJoin(sku_mappings, eq(sku_mappings.global_sku, ecommerce_listings.global_sku))
+            .where(eq(ecommerce_listings.id, safeInput.listingId))
+            .limit(1);
+          if (!fresh || fresh.version !== expectedListingVersion) return "conflict" as const;
+
+          const listingWrite = await tx
+            .update(ecommerce_listings)
+            .set({ ...listingSet, version: fresh.version + 1 })
+            .where(
+              and(
+                eq(ecommerce_listings.id, safeInput.listingId),
+                eq(ecommerce_listings.version, fresh.version),
+              ),
+            )
+            .returning({ id: ecommerce_listings.id });
+          if (listingWrite.length === 0) return "conflict" as const;
+          savedListingVersion = fresh.version + 1;
+
+          const freshAttrs = (fresh.attributes as Record<string, unknown> | null) ?? {};
+          let nextAttrs: Record<string, unknown> = {
+            ...freshAttrs,
+            surface_profile: safeInput.surfaceProfile,
+            preserve_wp_gallery: safeInput.preserveWpGallery,
+          };
+          if (writeAluminumMsrp && nextAluNum != null && nextAluNum > 0) {
+            nextAttrs.storefront_aluminum_override = nextAluNum;
+          }
+          let sizeFamilyChanged = false;
+          if (sizeMembershipIntent) {
+            const beforeMembership = parseWooSizeFamilyMembership(freshAttrs);
+            nextAttrs = applyWooSizeFamilyMembership(nextAttrs, sizeMembershipIntent);
+            sizeFamilyChanged =
+              beforeMembership.wooSizeVariationOf !== sizeMembershipIntent.wooSizeVariationOf ||
+              beforeMembership.wooSizeParentKey !== (sizeMembershipIntent.wooSizeParentKey ?? null) ||
+              beforeMembership.wooSizeAnchorSku !== (sizeMembershipIntent.wooSizeAnchorSku ?? null);
+            if (sizeFamilyChanged) {
+              const membershipKeys: string[] = [
+                WOO_SIZE_VARIATION_OF_KEY,
+                WOO_SIZE_PARENT_KEY,
+                WOO_SIZE_ANCHOR_SKU_KEY,
+              ];
+              const pick = (attrs: Record<string, unknown>) =>
+                Object.fromEntries(
+                  Object.entries(attrs).filter(([k]) => membershipKeys.includes(k)),
+                );
+              sizeFamilyChange = {
+                beforeMembership,
+                afterMembership: parseWooSizeFamilyMembership(nextAttrs),
+                beforeAttrs: pick(freshAttrs),
+                afterAttrs: pick(nextAttrs),
+              };
+            }
+          }
+
+          if (fresh.skuVersion != null) {
+            // Never rewrite katana_variant_id / matched SKU from merchandising saves.
+            const skuWrite = await tx
+              .update(sku_mappings)
+              .set({
+                attributes: nextAttrs,
+                ...(sizeFamilyChanged ? { sync_to_woo: true } : {}),
+                updated_at: new Date(),
+                updated_by: session.email,
+                version: fresh.skuVersion + 1,
+              })
+              .where(
+                and(
+                  eq(sku_mappings.global_sku, row.globalSku),
+                  eq(sku_mappings.version, fresh.skuVersion),
+                ),
+              )
+              .returning({ globalSku: sku_mappings.global_sku });
+            // A writer that skips the advisory lock slipped in: roll back the listing too.
+            if (skuWrite.length === 0) throw new PortalProductSaveConflict();
+          }
+          return "saved" as const;
+        });
+      } catch (error: unknown) {
+        if (!(error instanceof PortalProductSaveConflict)) throw error;
+        saveOutcome = "conflict";
+      }
+      if (saveOutcome === "conflict") {
+        return { ok: false, error: PRODUCT_SAVE_CONFLICT_ERROR, conflict: true };
+      }
 
       // NEW P1-4: Propagate shared family-level merchandising fields to unlocked multi-size siblings
       // (NEVER touches size-specific aluminum_msrp, slug, variation_size, or dimensions).
@@ -6903,27 +7130,6 @@ export async function savePortalProductDetail(input: {
           beforeListingsById.set(mutated.id, mutated.beforeListing);
         }
       }
-
-      const prev = (row.attributes as Record<string, unknown> | null) ?? {};
-      const nextAttrs: Record<string, unknown> = {
-        ...prev,
-        surface_profile: safeInput.surfaceProfile,
-        preserve_wp_gallery: safeInput.preserveWpGallery,
-      };
-      const nextAluNum = nextAluStr != null ? Number(nextAluStr) : null;
-      if (writeAluminumMsrp && nextAluNum != null && nextAluNum > 0) {
-        nextAttrs.storefront_aluminum_override = nextAluNum;
-      }
-      // Never rewrite katana_variant_id / matched SKU from merchandising saves.
-      await db
-        .update(sku_mappings)
-        .set({
-          attributes: nextAttrs,
-          updated_at: new Date(),
-          updated_by: session.email,
-          version: (row.skuVersion ?? 0) + 1,
-        })
-        .where(eq(sku_mappings.global_sku, row.globalSku));
 
       // ── Freight: only set fields that are provided (non-null); never null out existing. ──
       const freightSet: Record<string, unknown> = {};
@@ -7233,40 +7439,13 @@ export async function savePortalProductDetail(input: {
         }
       }
 
-      // ── Woo size-family membership (explicit parent key on attributes). ──
-      if (safeInput.wooSizeVariationOf !== undefined) {
-        const prevAttrs = (row.attributes as Record<string, unknown> | null) ?? {};
-        const beforeMembership = parseWooSizeFamilyMembership(prevAttrs);
-        const heuristicKey = websiteFamilyKeyFor({
-          globalSku: row.globalSku,
-          productName: row.productName,
-          storefrontDisplayTitle: safeInput.storefrontTitle.trim() || null,
-          attributes: null,
-        });
-        const nextMembership = {
-          wooSizeVariationOf: Boolean(safeInput.wooSizeVariationOf),
-          wooSizeParentKey: safeInput.wooSizeVariationOf
-            ? (safeInput.wooSizeParentKey?.trim() || heuristicKey || null)
-            : null,
-          wooSizeAnchorSku: safeInput.wooSizeVariationOf
-            ? (safeInput.wooSizeAnchorSku?.trim().toUpperCase() || null)
-            : null,
-        };
-        const nextAttrs = applyWooSizeFamilyMembership(prevAttrs, nextMembership);
-        const changed =
-          beforeMembership.wooSizeVariationOf !== nextMembership.wooSizeVariationOf ||
-          beforeMembership.wooSizeParentKey !== (nextMembership.wooSizeParentKey ?? null) ||
-          beforeMembership.wooSizeAnchorSku !== (nextMembership.wooSizeAnchorSku ?? null);
-        if (changed) {
-          await db
-            .update(sku_mappings)
-            .set({
-              attributes: nextAttrs,
-              sync_to_woo: true,
-              updated_at: new Date(),
-              version: (row.skuVersion ?? 0) + 1,
-            })
-            .where(eq(sku_mappings.global_sku, row.globalSku));
+      // ── Woo size-family membership audit (written in the transaction above). ──
+      // Before/after carry only the membership keys so its Undo (P0-7 diff restore)
+      // never reverts the price override or surface profile saved alongside it.
+      if (sizeFamilyChange) {
+        const change = sizeFamilyChange;
+        const membershipOn = change.afterMembership.wooSizeVariationOf;
+        try {
           const { writePortalAuditEntry, resolvePortalActorLabel } = await import(
             "@/server/ecommerce/portal-audit-log"
           );
@@ -7275,25 +7454,27 @@ export async function savePortalProductDetail(input: {
               email: session.email,
               label: resolvePortalActorLabel(session.email, session.name),
             },
-            actionType: nextMembership.wooSizeVariationOf
+            actionType: membershipOn
               ? "woo_size_family_membership_set"
               : "woo_size_family_membership_cleared",
             entityType: "product",
             entityId: safeInput.listingId,
             entitySku: row.globalSku,
-            summary: nextMembership.wooSizeVariationOf
-              ? `Marked ${row.globalSku} as size variation of parent "${nextMembership.wooSizeParentKey}"`
+            summary: membershipOn
+              ? `Marked ${row.globalSku} as size variation of parent "${change.afterMembership.wooSizeParentKey}"`
               : `Cleared Woo size-family membership for ${row.globalSku}`,
             beforeState: {
-              attributes: { ...prevAttrs },
-              membership: membershipSnapshot(beforeMembership),
+              attributes: change.beforeAttrs,
+              membership: membershipSnapshot(change.beforeMembership),
             },
             afterState: {
-              attributes: nextAttrs,
-              membership: membershipSnapshot(parseWooSizeFamilyMembership(nextAttrs)),
+              attributes: change.afterAttrs,
+              membership: membershipSnapshot(change.afterMembership),
             },
             undoable: true,
           });
+        } catch {
+          // The save already committed; a missing audit row must not report failure.
         }
       }
 
@@ -7335,11 +7516,12 @@ export async function savePortalProductDetail(input: {
       } catch {
         // Audit table may be mid-migration — never block product save.
       }
+      responseVersion = savedListingVersion;
     }
     revalidatePath("/embed/admin/master-catalog");
     revalidatePath("/embed/admin/showroom");
     revalidatePath("/partner/primeview-handoff");
-    return { ok: true };
+    return responseVersion !== undefined ? { ok: true, version: responseVersion } : { ok: true };
   } catch (error: unknown) {
     return {
       ok: false,
@@ -8225,7 +8407,7 @@ export async function runPortalStagingPush(input: {
   }
 
   // Catalog / single-SKU path — HARD GATE: only Mia-certified products.
-  const roster = await getPhase1PortalRows("phase1_flat");
+  const roster = await getPhase1PortalRows("phase1_flat", input.embedToken);
   const { filterByLaunchPhaseScope } = await import(
     "@/server/ecommerce/launch-phase"
   );

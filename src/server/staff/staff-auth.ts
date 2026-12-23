@@ -5,6 +5,7 @@
  */
 
 import { and, desc, eq, isNull, sql } from "drizzle-orm";
+import { cookies, headers } from "next/headers";
 import { getDb } from "@/server/db/client";
 import {
   hub_staff_members,
@@ -21,6 +22,7 @@ import {
   verifyAdminPasskey,
 } from "@/server/staff/otp";
 import {
+  ensureBootstrapCatalogApprovers,
   ensureBootstrapExecAdmins,
   sendStaffOtpViaGhl,
   upsertInternalStaffContact,
@@ -29,6 +31,7 @@ import {
   HUB_STAFF_BOOTSTRAP_EXEC_ADMINS,
   isHubStaffRole,
   normalizeStaffEmail,
+  STAFF_TOKEN_HEADER,
   staffRoleCanManageRoster,
   type HubStaffRole,
 } from "@/server/staff/roles";
@@ -40,7 +43,6 @@ import {
   verifyStaffSessionCookie,
   type StaffSessionClaims,
 } from "@/server/staff/session-cookie";
-import { getGhlEmbedSecret } from "@/lib/embed-auth";
 
 export type StaffPublicProfile = {
   staffId: string;
@@ -110,14 +112,101 @@ export async function updateStaffRole(input: {
   return { ok: true, member: toPublic(updated) };
 }
 
+/**
+ * Staff identity for API routes: the `x-ccpatio-staff-token` header (cookieless
+ * iPhone Safari / LeadConnector WebView) first, then the CHIPS cookie. An invalid
+ * header never blocks a valid cookie.
+ */
 export async function resolveStaffSessionFromRequest(
   request: Request,
 ): Promise<StaffSessionClaims | null> {
+  const headerToken = request.headers.get(STAFF_TOKEN_HEADER)?.trim() || null;
+  if (headerToken) {
+    const claims = await verifyStaffSessionCookie(headerToken);
+    if (claims) return claims;
+  }
   const token = readCookieFromHeader(
     request.headers.get("cookie"),
     STAFF_SESSION_COOKIE,
   );
   return verifyStaffSessionCookie(token);
+}
+
+/** A signed token alone is not enough: the roster row must still be active. */
+async function staffClaimsStillActive(claims: StaffSessionClaims): Promise<boolean> {
+  try {
+    const db = getDb();
+    const [row] = await db
+      .select({ email: hub_staff_members.email, isActive: hub_staff_members.is_active })
+      .from(hub_staff_members)
+      .where(eq(hub_staff_members.id, claims.staffId))
+      .limit(1);
+    return Boolean(
+      row?.isActive && row.email.trim().toLowerCase() === claims.email,
+    );
+  } catch {
+    // Fail closed: a roster lookup error never elevates.
+    return false;
+  }
+}
+
+/**
+ * Verified staff identity inside a Server Action / RSC: explicit token, then the
+ * `x-ccpatio-staff-token` request header, then the CHIPS cookie. Each candidate
+ * must carry a valid HMAC, be unexpired, and match an active roster row.
+ */
+export async function resolveVerifiedStaffFromRequestContext(
+  explicitToken?: string | null,
+): Promise<StaffSessionClaims | null> {
+  const candidates: string[] = [];
+  const push = (value: string | null | undefined) => {
+    const clean = value?.trim();
+    if (clean && !candidates.includes(clean)) candidates.push(clean);
+  };
+  push(explicitToken);
+  try {
+    push((await headers()).get(STAFF_TOKEN_HEADER));
+  } catch {
+    // outside a request scope
+  }
+  try {
+    push((await cookies()).get(STAFF_SESSION_COOKIE)?.value);
+  } catch {
+    // outside a request scope
+  }
+  for (const token of candidates) {
+    const claims = await verifyStaffSessionCookie(token);
+    if (claims && (await staffClaimsStillActive(claims))) return claims;
+  }
+  return null;
+}
+
+export type ApproverSessionLike = {
+  email: string;
+  name: string;
+  ghl_role?: string | null;
+};
+
+/**
+ * Approval-only identity upgrade. When the resolved session cannot approve (the
+ * anonymous `?key=` embed principal, an expired iframe token), a verified Staff
+ * Sign-In identity that IS a named approver replaces it for this approval only.
+ * Edits keep using the original session, so no other gate changes behaviour.
+ */
+export async function upgradeToVerifiedCatalogApprover<T extends ApproverSessionLike>(
+  base: T | null,
+  canApprove: (session: ApproverSessionLike) => boolean,
+  explicitStaffToken?: string | null,
+): Promise<T | ApproverSessionLike | null> {
+  if (base && canApprove(base)) return base;
+  const staff = await resolveVerifiedStaffFromRequestContext(explicitStaffToken);
+  if (!staff) return base;
+  const upgraded: ApproverSessionLike = {
+    email: staff.email,
+    name: staff.displayName,
+    ghl_role: null,
+  };
+  return canApprove(upgraded) ? upgraded : base;
 }
 
 export async function requestStaffOtp(input: {
@@ -134,6 +223,7 @@ export async function requestStaffOtp(input: {
   | { ok: false; error: string; code?: string }
 > {
   await ensureBootstrapExecAdmins();
+  await ensureBootstrapCatalogApprovers().catch(() => 0);
   const email = normalizeStaffEmail(input.email);
   if (!email) return { ok: false, error: "A valid staff email is required.", code: "bad_email" };
 
@@ -285,7 +375,8 @@ export async function verifyStaffOtp(input: {
 }
 
 /**
- * Admin Passkey fallback: verify GHL_EMBED_SECRET and mint exec_admin session
+ * Admin Passkey fallback: verify STAFF_ADMIN_PASSKEY_SECRET (never GHL_EMBED_SECRET;
+ * fails closed when unset) and mint exec_admin session
  * for bootstrap emails (Rob / Mia) even when GHL OTP scopes are not enabled.
  */
 export async function verifyAdminPasskeyLogin(input: {
@@ -309,7 +400,7 @@ export async function verifyAdminPasskeyLogin(input: {
     };
   }
 
-  if (!verifyAdminPasskey(input.passkey, getGhlEmbedSecret())) {
+  if (!verifyAdminPasskey(input.passkey)) {
     return { ok: false, error: "Invalid Admin Passkey.", code: "bad_passkey" };
   }
 

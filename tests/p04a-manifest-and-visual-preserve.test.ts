@@ -196,10 +196,23 @@ describe("buildVisualPromotionPatch never blanks live visuals", () => {
     });
   });
 
-  it("renders replace poster + gallery; blank render strings are ignored", () => {
+  it("P0-11: renders keep a curated poster + gallery unless replacement is explicit", () => {
+    const renders = ["  ", " https://new/r1.webp ", "https://new/r2.webp"];
+    const kept = buildVisualPromotionPatch(revision({ renderUrls: renders }), LIVE);
+    expect(kept.listingPatch?.model_3d_poster_url).toBe(LIVE.model_3d_poster_url);
+    expect(kept.listingPatch?.gallery_image_urls).toEqual(LIVE.gallery_image_urls);
+
+    const replaced = buildVisualPromotionPatch(revision({ renderUrls: renders }), LIVE, {
+      replaceCuratedMedia: true,
+    });
+    expect(replaced.listingPatch?.model_3d_poster_url).toBe("https://new/r1.webp");
+    expect(replaced.listingPatch?.gallery_image_urls).toEqual(["https://new/r1.webp", "https://new/r2.webp"]);
+  });
+
+  it("renders fill an empty curated poster + gallery; blank render strings are ignored", () => {
     const promo = buildVisualPromotionPatch(
       revision({ renderUrls: ["  ", " https://new/r1.webp ", "https://new/r2.webp"] }),
-      LIVE,
+      { ...LIVE, model_3d_poster_url: null, gallery_image_urls: [] },
     );
     expect(promo.listingPatch?.model_3d_poster_url).toBe("https://new/r1.webp");
     expect(promo.listingPatch?.gallery_image_urls).toEqual(["https://new/r1.webp", "https://new/r2.webp"]);
