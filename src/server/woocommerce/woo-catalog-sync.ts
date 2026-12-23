@@ -5,6 +5,10 @@
  */
 import { WooCommerceApiError } from "@/lib/woocommerce-catalog";
 import {
+  assertCatalogWriteAllowed,
+  guardWooCatalogHttpWrite,
+} from "@/server/catalog/publish-guard";
+import {
   assertMakeFurniturePriceFloor,
   MakeFurniturePriceFloorError,
 } from "@/server/woocommerce/make-furniture-price-floor";
@@ -1568,6 +1572,9 @@ export async function wooV3Fetch<T = unknown>(
   pathname: string,
   options: { method?: string; body?: unknown } = {},
 ): Promise<{ data: T; status: number }> {
+  // Phase 0a chokepoint A: catalog product PUT/POST/DELETE never leaves the process in
+  // Practice mode, whichever caller reached it. Reads (GET) always pass.
+  guardWooCatalogHttpWrite(pathname, options.method);
   await hydrateWooConnectionFromDb();
   const conn = resolveWooConnection();
   if (!conn.configured) {
@@ -2050,6 +2057,21 @@ export async function clearConflictingSimpleFinSku(
 }
 
 /**
+ * Phase 0a: the live product's gallery/meta could not be read, so the push for this
+ * family is aborted rather than risking a gallery wipe.
+ */
+export class WooGalleryReadError extends WooCommerceApiError {
+  constructor(sku: string, productId: number, cause: string) {
+    super(
+      `Could not read the website photos for ${sku} (#${productId}): ${cause.slice(0, 160)}. ` +
+        "Push stopped so the existing website gallery is not replaced. Try again in a minute.",
+      0,
+    );
+    this.name = "WooGalleryReadError";
+  }
+}
+
+/**
  * Variable→Simple demotion guard: true when the push targets a Simple product but
  * the existing Woo post is Variable with child variations (would orphan them).
  */
@@ -2078,9 +2100,17 @@ export async function pushParentToWoo(
     includeCopy?: boolean;
     overrideCategories?: boolean;
     units?: WooStoreUnits;
+    /**
+     * Phase 0a: `true` keeps the live WordPress gallery untouched (no `images` in the PUT).
+     * Entry points default this to true and pass `false` only for an explicit
+     * overwrite_legacy_media request. Omitted → the parent's own preserveExistingImages.
+     */
+    preserveWpImages?: boolean;
   },
 ): Promise<{
   dryRun: boolean;
+  /** True when the Website Push Lock turned a live push into a Practice dry-run. */
+  practice?: boolean;
   productId: string | null;
   preview: Record<string, unknown>;
   clearedCollisions?: ClearedSkuCollision[];
@@ -2092,6 +2122,17 @@ export async function pushParentToWoo(
   publishGate?: ParentWooPublishGateResult;
   draftedLaterVariationIds?: number[];
 }> {
+  // Phase 0a Website Push Lock: in Practice mode a live push becomes a dry-run before any
+  // network I/O (no collision clears, no lookups, no PUT/POST/DELETE).
+  const catalogLock = assertCatalogWriteAllowed();
+  const practiceForced = !catalogLock.allowed && options?.dryRun !== true;
+  if (practiceForced) {
+    options = { ...options, dryRun: true };
+  }
+  if (options?.preserveWpImages === true) {
+    parent.preserveExistingImages = true;
+  }
+
   // Anti-bulldozer: strip CAD placeholder URLs; never wipe live Woo with [].
   const sanitizedGallery = sanitizeOutboundWooGalleryUrls(parent.galleryImageUrls);
   if (sanitizedGallery === null) {
@@ -2323,14 +2364,23 @@ export async function pushParentToWoo(
   if (!isCreate && !options?.dryRun && resolveWooConnection().configured) {
     // PR #22: ALWAYS fetch live meta_data (with ids) so `_wapf_fieldgroup` sanitizer
     // runs on every pushParentToWoo / pushSkuToWoo path against the live Woo object.
+    // Phase 0a gallery fail-closed: if the live gallery cannot be read (error, timeout or
+    // no images[] in the body), abort this family. Falling through used to leave
+    // existingImages undefined → wpHasMultiGallery=false → a single Hub image replaced a
+    // live multi-photo gallery.
+    let galleryReadError: string | null = null;
     try {
       const existingProd = await wooV3Fetch<{
         id?: number;
         images?: Array<{ id?: number; src?: string }>;
         meta_data?: Array<{ id?: number; key?: string; value?: unknown }>;
       }>(`/products/${productId}?_fields=id,images,meta_data`);
-      if (!parent.existingImages && Array.isArray(existingProd.data?.images)) {
-        parent.existingImages = existingProd.data.images;
+      if (!parent.existingImages) {
+        if (Array.isArray(existingProd.data?.images)) {
+          parent.existingImages = existingProd.data.images;
+        } else {
+          galleryReadError = "response had no images[]";
+        }
       }
       if (Array.isArray(existingProd.data?.meta_data)) {
         parent.existingMeta = existingProd.data.meta_data
@@ -2344,8 +2394,11 @@ export async function pushParentToWoo(
             value: m.value,
           }));
       }
-    } catch {
-      // soft — images/meta hydrate failure; WAPF sanitize skipped if meta absent
+    } catch (err) {
+      galleryReadError = err instanceof Error ? err.message : String(err);
+    }
+    if (galleryReadError) {
+      throw new WooGalleryReadError(parent.sku, productId, galleryReadError);
     }
     if (parent.productType !== "simple" && !parent.existingVariationIdsBySku) {
       const varMap: Record<string, number> = {};
@@ -2449,10 +2502,12 @@ export async function pushParentToWoo(
   if (options?.dryRun || !resolveWooConnection().configured) {
     return {
       dryRun: true,
+      ...(practiceForced ? { practice: true } : {}),
       productId: parent.wooProductId ?? null,
       preview: {
         ...built.dryRunPreview,
         ...gateFields,
+        ...(practiceForced ? { practice: true, practiceReasons: catalogLock.reasons } : {}),
       },
       clearedCollisions,
       imageWarnings: imageWarnings.length ? imageWarnings : undefined,

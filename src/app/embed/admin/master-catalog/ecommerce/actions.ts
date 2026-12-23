@@ -689,6 +689,8 @@ export async function resolveAndSyncHubWooRowAction(input: {
       savedHubOnly?: boolean;
       batchId?: string | null;
       dryRun?: boolean;
+      /** Phase 0a: true when the Website Push Lock kept this a Practice run. */
+      practice?: boolean;
       liveWriteActive?: boolean;
       preservedWebsiteCategories?: boolean;
       pushError?: string;
@@ -845,8 +847,32 @@ export async function resolveAndSyncHubWooRowAction(input: {
       };
     }
 
+    // Phase 0a Website Push Lock: Hub choices above are saved; the website push is
+    // Practice (no Woo I/O, no Woo-push audit row) until both catalog switches are live.
+    const { assertCatalogWriteAllowed, CATALOG_PRACTICE_MESSAGE } = await import(
+      "@/server/catalog/publish-guard"
+    );
+    if (!assertCatalogWriteAllowed().allowed) {
+      revalidatePath("/embed/admin/master-catalog");
+      return {
+        ok: true,
+        globalSku,
+        appliedFields: applied.applied.map((a) => a.field),
+        pushed: false,
+        dryRun: true,
+        practice: true,
+        liveWriteActive: false,
+        preservedWebsiteCategories: categoryProtection.preserveWebsiteCategories,
+        pushError: CATALOG_PRACTICE_MESSAGE,
+      };
+    }
+
     const pushed = await pushSkuToWoo(globalSku, input.embedToken, {
       preserveWebsiteCategories: categoryProtection.preserveWebsiteCategories,
+      // An explicit "Keep Hub" on a photo field is the operator's overwrite request;
+      // otherwise the live WordPress gallery is preserved (Phase 0a default).
+      overwriteLegacyMedia:
+        safeChoices.image_url === "keep_hub" || safeChoices.gallery_images === "keep_hub",
     });
     try {
       await writePortalAuditEntry({
@@ -944,6 +970,7 @@ export async function resolveAndSyncHubWooFamilyAction(input: {
       savedHubOnly?: boolean;
       batchId?: string | null;
       dryRun?: boolean;
+      practice?: boolean;
       liveWriteActive?: boolean;
       preservedWebsiteCategories?: boolean;
       pushError?: string;

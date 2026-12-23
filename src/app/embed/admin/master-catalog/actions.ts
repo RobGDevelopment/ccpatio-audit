@@ -104,6 +104,10 @@ import {
   type HubVariationInput,
 } from "@/server/woocommerce/woo-catalog-sync";
 import {
+  assertCatalogWriteAllowed,
+  CATALOG_PRACTICE_MESSAGE,
+} from "@/server/catalog/publish-guard";
+import {
   isFinishOrAddonSku,
   isPhase1StorefrontRow,
   readMiaApproval,
@@ -3613,10 +3617,26 @@ export async function dryRunWooPushForSku(
 export async function pushSkuToWoo(
   globalSku: string,
   embedToken?: string | null,
-  options?: { preserveWebsiteCategories?: boolean },
+  options?: {
+    preserveWebsiteCategories?: boolean;
+    /**
+     * Phase 0a: replace the live WordPress gallery with Hub media. Default false — the
+     * live gallery is preserved unless the operator explicitly asked to overwrite it.
+     */
+    overwriteLegacyMedia?: boolean;
+  },
 ) {
   const session = await resolvePortalSession(embedToken);
   if (!session) return { ok: false as const, error: "Unauthorized embed session." };
+  // Phase 0a Website Push Lock: Practice result before any roster build or Woo I/O.
+  const catalogLock = assertCatalogWriteAllowed();
+  if (!catalogLock.allowed) {
+    return {
+      ok: false as const,
+      practice: true as const,
+      error: CATALOG_PRACTICE_MESSAGE,
+    };
+  }
   // Partners are staging-only unless on the trusted live-push allowlist
   // (Yardi SuperAdmin emails + John's aliases). Handoff-minted SuperAdmin-roster
   // identities (partner_ecommerce claim) stay staging-only — isTrustedLivePushSession.
@@ -3654,7 +3674,12 @@ export async function pushSkuToWoo(
       dryRun: false,
       includeCopy: hasCuratedCopy,
       overrideCategories: options?.preserveWebsiteCategories === false,
+      preserveWpImages: options?.overwriteLegacyMedia !== true,
     });
+    if (result.practice) {
+      // Lock flipped between the entry check and the push: no writeback, no Sentinel scan.
+      return { ok: false as const, practice: true as const, error: CATALOG_PRACTICE_MESSAGE };
+    }
     const updated = await writebackWooProductIds({
       childSkus: built.childSkus,
       productId: result.productId,
@@ -3689,6 +3714,10 @@ export async function pushSkuToWoo(
     };
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : "Woo push failed";
+    if (error instanceof Error && error.name === "CatalogPracticeModeError") {
+      // Chokepoint refusal is Practice, not a sync failure: leave the Hub sync status alone.
+      return { ok: false as const, practice: true as const, error: CATALOG_PRACTICE_MESSAGE };
+    }
     await writebackWooProductIds({
       childSkus: built.childSkus,
       productId: null,
@@ -3702,6 +3731,9 @@ export async function pushSkuToWoo(
 export async function syncApprovedToWoo(skus: string[]) {
   const session = await getPimSession();
   if (!session) return { ok: false as const, error: "Unauthorized embed session." };
+  if (!assertCatalogWriteAllowed().allowed) {
+    return { ok: false as const, practice: true as const, error: CATALOG_PRACTICE_MESSAGE };
+  }
   // One store-units fetch per sync invocation; parents at concurrency 4.
   resetWooStoreUnitsMemo();
   await fetchWooStoreUnits().catch(() => undefined);
@@ -5678,6 +5710,9 @@ export async function syncProduct3dToWoo(
 ): Promise<{ ok: true; globalSku: string; productId?: string | null } | { ok: false; error: string }> {
   const session = await getPimSession();
   if (!session) return { ok: false, error: "Unauthorized embed session." };
+  if (!assertCatalogWriteAllowed().allowed) {
+    return { ok: false, error: CATALOG_PRACTICE_MESSAGE };
+  }
   const slots = await getProduct3dSlots(wooSkuOrGlobalSku);
   if (!slots.ok) return slots;
   if (!slots.slots.glbUrl) {
@@ -8009,6 +8044,13 @@ const DEFAULT_FAMILY_CHUNK_LIMIT = 8;
 const FAMILY_PUSH_CONCURRENCY = 3;
 const FINISH_MANIFEST_CHUNK_LIMIT = 15;
 
+/** Phase 0a: structured per-family push failure (no longer swallowed into a counter). */
+export type StagingPushFamilyFailure = {
+  familyTitle: string;
+  seedSku: string | null;
+  error: string;
+};
+
 /** Staging push under DOWNSTREAM_MUTATIONS / WOO_LEDGER_MODE guardrails (never flips env).
  *  confirmLiveCatalogPush authorizes storefront catalog/swatch writes without unlocking
  *  Katana/QBO/Clover financial mutations.
@@ -8052,6 +8094,10 @@ export async function runPortalStagingPush(input: {
       preview?: unknown;
       overwrite_legacy_media?: boolean;
       wooPreflight?: { ok: boolean; httpStatus?: number; host?: string; reason?: string };
+      /** Phase 0a: true when the Website Push Lock kept this run simulated. */
+      practice?: boolean;
+      /** Phase 0a: one entry per family/product that did not push, with the reason. */
+      failures: StagingPushFamilyFailure[];
     }
   | { ok: false; error: string }
 > {
@@ -8059,6 +8105,8 @@ export async function runPortalStagingPush(input: {
   if (!session && !input.authorizedByApiRoute) {
     return { ok: false, error: "Unauthorized embed session." };
   }
+  const practice = !assertCatalogWriteAllowed().allowed;
+  const failures: StagingPushFamilyFailure[] = [];
   const isPartnerCaller =
     (input.partnerSession === true || (session ? isPartnerSession(session) : false)) &&
     !isTrustedLivePushSession(session);
@@ -8305,7 +8353,12 @@ export async function runPortalStagingPush(input: {
               },
             });
             return true;
-          } catch {
+          } catch (err) {
+            failures.push({
+              familyTitle: product.name ?? anchorSku,
+              seedSku: anchorSku || null,
+              error: err instanceof Error ? err.message : String(err),
+            });
             return false;
           }
         });
@@ -8353,6 +8406,8 @@ export async function runPortalStagingPush(input: {
           summary,
           overwrite_legacy_media: overwriteLegacy,
           wooPreflight,
+          practice,
+          failures,
           preview: {
             kind: "swatches_scales",
             finishCount: finishes.length,
@@ -8392,6 +8447,8 @@ export async function runPortalStagingPush(input: {
       summary,
       overwrite_legacy_media: overwriteLegacy,
       wooPreflight,
+      practice,
+      failures,
       preview: {
         kind: "swatches_scales",
         finishCount: finishes.length,
@@ -8482,8 +8539,14 @@ export async function runPortalStagingPush(input: {
     if (mutationMode === "simulated") {
       if (sampleSku) {
         const dry = await dryRunWooPushForSku(sampleSku, input.embedToken);
-        if (!dry.ok) skippedMissing += 1;
-        else samplePreview = dry;
+        if (!dry.ok) {
+          skippedMissing += 1;
+          failures.push({
+            familyTitle: chunk[0]?.familyTitle ?? sampleSku,
+            seedSku: sampleSku,
+            error: dry.error,
+          });
+        } else samplePreview = dry;
       }
     } else {
       resetWooStoreUnitsMemo();
@@ -8493,9 +8556,21 @@ export async function runPortalStagingPush(input: {
         FAMILY_PUSH_CONCURRENCY,
         async (card) => {
           const seedSku = card.children[0]?.globalSku;
-          if (!seedSku) return { ok: false as const, updated: 0 };
-          const live = await pushSkuToWoo(seedSku, input.embedToken);
-          if (!live.ok) return { ok: false as const, updated: 0 };
+          if (!seedSku) {
+            failures.push({
+              familyTitle: card.familyTitle,
+              seedSku: null,
+              error: "Family has no child SKU to push.",
+            });
+            return { ok: false as const, updated: 0 };
+          }
+          const live = await pushSkuToWoo(seedSku, input.embedToken, {
+            overwriteLegacyMedia: overwriteLegacy,
+          });
+          if (!live.ok) {
+            failures.push({ familyTitle: card.familyTitle, seedSku, error: live.error });
+            return { ok: false as const, updated: 0 };
+          }
           return {
             ok: true as const,
             updated: "updatedWooProductIds" in live ? live.updatedWooProductIds ?? 0 : 0,
@@ -8538,6 +8613,8 @@ export async function runPortalStagingPush(input: {
     summary,
     overwrite_legacy_media: overwriteLegacy,
     wooPreflight,
+    practice,
+    failures,
     preview: {
       batch: true,
       summary,

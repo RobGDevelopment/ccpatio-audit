@@ -3,6 +3,7 @@
  * Binding SoT: docs/MDM_MASTER_BLUEPRINT.md Phase 4.
  */
 import type { WooProductPayload } from "@/mappers/woocommerce";
+import { guardWooCatalogHttpWrite } from "@/server/catalog/publish-guard";
 
 export class WooCommerceApiError extends Error {
   readonly status: number;
@@ -32,6 +33,8 @@ async function wooFetch<T = unknown>(
   pathname: string,
   options: { method?: string; body?: unknown } = {},
 ): Promise<{ data: T; status: number }> {
+  // Phase 0a chokepoint B: no catalog PUT/POST/DELETE leaves the process in Practice mode.
+  guardWooCatalogHttpWrite(pathname, options.method);
   const { baseUrl, authHeader } = resolveWooConfig();
   const url = `${baseUrl}/wp-json/wc/v3${pathname}`;
   const response = await fetch(url, {
@@ -73,12 +76,22 @@ async function wooFetch<T = unknown>(
 export async function upsertWooCommerceProduct(
   payload: WooProductPayload,
 ): Promise<{ externalId: string }> {
-  const list = await wooFetch<Array<{ id?: number; sku?: string }>>(
+  const list = await wooFetch<Array<{ id?: number; sku?: string; type?: string }>>(
     `/products?sku=${encodeURIComponent(payload.sku)}&per_page=1`,
   );
   const existing = Array.isArray(list.data) ? list.data[0] : null;
   const existingId =
     existing && typeof existing.id === "number" ? existing.id : null;
+
+  // Phase 0a: the MDM mapper only emits Simple payloads. Never PUT one over a live
+  // Variable parent — the type flip orphans its variations (variable → simple flattening).
+  const existingType = String(existing?.type ?? "").trim().toLowerCase();
+  if (existingId != null && existingType === "variable" && String(payload.type) !== "variable") {
+    throw new WooCommerceApiError(
+      `Refusing to overwrite variable product #${existingId} (${payload.sku}) with a ${payload.type} payload`,
+      409,
+    );
+  }
 
   if (existingId != null) {
     const updated = await wooFetch<{ id?: number }>(

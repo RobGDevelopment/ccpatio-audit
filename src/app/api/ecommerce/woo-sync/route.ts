@@ -7,6 +7,10 @@
 import { NextResponse } from "next/server";
 import { syncApprovedToWoo, runPortalStagingPush } from "@/app/embed/admin/master-catalog/actions";
 import { authorizeEcommerceOperatorRequest } from "@/server/ecommerce/portal-route-auth";
+import {
+  assertCatalogWriteAllowed,
+  CATALOG_PRACTICE_MESSAGE,
+} from "@/server/catalog/publish-guard";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -33,6 +37,21 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "invalid_json" }, { status: 400 });
   }
 
+  // Phase 0a Website Push Lock: Practice answer before any Woo I/O or roster work.
+  const lock = assertCatalogWriteAllowed();
+  if (!lock.allowed) {
+    return NextResponse.json(
+      {
+        ok: false,
+        practice: true,
+        mode: lock.mode,
+        reasons: lock.reasons,
+        error: CATALOG_PRACTICE_MESSAGE,
+      },
+      { status: 423 },
+    );
+  }
+
   if (body.confirmLiveCatalogPush === true) {
     const kind =
       body.kind === "swatches_scales" || body.kind === "certified_catalog"
@@ -57,8 +76,9 @@ export async function POST(request: Request) {
       mode,
       sku,
       confirmLiveCatalogPush: true,
-      overwrite_legacy_media: body.overwrite_legacy_media !== false,
-      preserveWpImages: body.overwrite_legacy_media === false,
+      // Phase 0a: preserve the live WordPress gallery unless overwrite is explicitly requested.
+      overwrite_legacy_media: body.overwrite_legacy_media === true,
+      preserveWpImages: body.overwrite_legacy_media !== true,
       authorizedByApiRoute: true,
       partnerSession: actor.isPartner === true,
       cursor: typeof body.cursor === "number" ? body.cursor : 0,

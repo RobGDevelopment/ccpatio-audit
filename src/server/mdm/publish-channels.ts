@@ -36,10 +36,7 @@ import {
   canMutateKatanaCatalog,
   getCatalogPublishMode,
 } from "@/server/pipeline/catalog-mode";
-import {
-  canMutateWooCommerceCatalog,
-  getWooCatalogPublishMode,
-} from "@/server/pipeline/woo-catalog-mode";
+import { assertCatalogWriteAllowed } from "@/server/catalog/publish-guard";
 
 function httpStatus(error: unknown): number | null {
   if (error instanceof KatanaApiError) return error.status;
@@ -261,6 +258,25 @@ export async function publishToWooCommerce(
     return { skipped: true, externalId: existing?.external_id ?? null };
   }
 
+  // Phase 0a Website Push Lock: Practice mode (catalog publish switches not both live, or
+  // QA_EGRESS_BLOCK=1) makes zero Woo writes AND zero channel_sync writes. Writing a
+  // `success` row with the real payload hash here would make the next live run treat this
+  // SKU as already published and skip it. `channel_sync.status` is a pending|success|failed
+  // enum, so there is no "practice" status to record — the row is left untouched.
+  const lock = assertCatalogWriteAllowed();
+  if (!lock.allowed) {
+    console.log(
+      JSON.stringify({
+        tag: "woo-catalog-containment",
+        mode: "practice",
+        dryRun: true,
+        globalSku,
+        reasons: lock.reasons,
+      }),
+    );
+    return { skipped: true, externalId: existing?.external_id ?? "dry_run" };
+  }
+
   if (mapped.skip) {
     await upsertChannelSync({
       globalSku,
@@ -271,27 +287,6 @@ export async function publishToWooCommerce(
       payloadHash,
     });
     return { skipped: true, externalId: "skipped" };
-  }
-
-  // Explicit WOO_CATALOG_PUBLISH_MODE=log blocks REST writes; unset preserves legacy allow.
-  if (!canMutateWooCommerceCatalog(getWooCatalogPublishMode())) {
-    console.log(
-      JSON.stringify({
-        tag: "woo-catalog-containment",
-        mode: "log",
-        dryRun: true,
-        globalSku,
-      }),
-    );
-    await upsertChannelSync({
-      globalSku,
-      channel: "woocommerce",
-      status: "success",
-      externalId: existing?.external_id ?? "dry_run",
-      lastError: null,
-      payloadHash,
-    });
-    return { skipped: true, externalId: existing?.external_id ?? "dry_run" };
   }
 
   try {
