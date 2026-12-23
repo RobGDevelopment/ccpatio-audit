@@ -5,7 +5,7 @@ import {
   verifyAdminPasskeyLogin,
   verifyStaffOtp,
 } from "@/server/staff/staff-auth";
-import { HUB_STAFF_ROLE_LABELS } from "@/server/staff/roles";
+import { HUB_STAFF_ROLE_LABELS, STAFF_TOKEN_HEADER } from "@/server/staff/roles";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -60,17 +60,26 @@ export async function POST(request: Request) {
     return NextResponse.json(result, { status: 400 });
   }
 
-  const response = NextResponse.json({
-    ok: true,
-    staff: {
-      staffId: result.claims.staffId,
-      email: result.claims.email,
-      displayName: result.claims.displayName,
-      role: result.claims.role,
-      roleLabel: HUB_STAFF_ROLE_LABELS[result.claims.role],
-      exp: result.claims.exp,
+  const response = NextResponse.json(
+    {
+      ok: true,
+      staff: {
+        staffId: result.claims.staffId,
+        email: result.claims.email,
+        displayName: result.claims.displayName,
+        role: result.claims.role,
+        roleLabel: HUB_STAFF_ROLE_LABELS[result.claims.role],
+        exp: result.claims.exp,
+      },
+      // P0-7 / P1-22: cookieless iPhone Safari + LeadConnector WebView block the
+      // CHIPS cookie, so the same signed staff token is returned for the client
+      // to keep (localStorage, expiry-checked) and send as x-ccpatio-staff-token.
+      staffToken: result.cookieValue,
+      staffTokenHeader: STAFF_TOKEN_HEADER,
+      staffTokenExpiresAt: result.claims.exp,
     },
-  });
+    { headers: { "Cache-Control": "no-store" } },
+  );
   applyStaffSessionCookie(response, result.cookieValue);
   return response;
 }

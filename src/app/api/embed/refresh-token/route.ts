@@ -8,7 +8,10 @@ import { NextResponse } from "next/server";
 import {
   EMBED_AUTH_COOKIE,
   EMBED_TOKEN_HEADER,
+  EMBED_REFRESH_CHAIN_MAX_SEC,
   embedCookieIsValid,
+  embedRefreshChainExpired,
+  embedTokenChainOrigin,
   embedTokenTtlSeconds,
   getEmbedSessionSigningSecret,
   getEmbedSessionVerifySecrets,
@@ -65,6 +68,20 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "unauthorized" }, { status: 401 });
   }
 
+  // P1-22: absolute cap on the silent-refresh chain. A presented token keeps
+  // working until its own `exp`, but it can no longer mint a successor once the
+  // chain is EMBED_REFRESH_CHAIN_MAX_SEC old; reopening the GHL tab re-handshakes.
+  const nowSec = Math.floor(Date.now() / 1000);
+  if (claims && embedRefreshChainExpired(claims, nowSec)) {
+    return NextResponse.json(
+      {
+        error: "refresh_chain_expired",
+        maxChainSeconds: EMBED_REFRESH_CHAIN_MAX_SEC,
+      },
+      { status: 401 },
+    );
+  }
+
   if (
     claims &&
     isPartnerSession({ email: claims.email, ghl_role: claims.role })
@@ -89,14 +106,15 @@ export async function POST(request: Request) {
 
   const token = await mintEmbedSessionToken(
     signingSecret,
-    undefined,
+    nowSec,
     claims
       ? {
           email: claims.email,
           name: claims.name,
           role: claims.role,
+          originIat: embedTokenChainOrigin(claims),
         }
-      : undefined,
+      : { originIat: nowSec },
   );
   return NextResponse.json({
     ok: true,

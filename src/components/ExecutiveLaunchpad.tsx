@@ -98,7 +98,10 @@ export function ExecutiveLaunchpad({
               No modules are assigned to this account.
             </p>
           ) : (
-            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-2">
+            <div
+              className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-2"
+              data-testid="launchpad-module-grid"
+            >
               {modules.map((module) => (
                 <ModuleCard key={module.id} module={module} />
               ))}

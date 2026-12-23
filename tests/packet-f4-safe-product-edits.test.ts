@@ -557,7 +557,8 @@ describe("P0-9 named-approver enforcement", () => {
     expect(
       canApproveCatalogProducts({ email: "johns@primeview.com", role: "Designer", partnerSession: true }),
     ).toBe(true);
-    expect(canApproveCatalogProducts({ email: "john@ccpatio.com" })).toBe(true);
+    // Unused placeholder removed: no Hub login and no roster row.
+    expect(canApproveCatalogProducts({ email: "john@ccpatio.com" })).toBe(false);
     expect(canApproveCatalogProducts({ email: "yardifox@gmail.com" })).toBe(true);
     expect(
       canApproveCatalogProducts({ email: "ghl-embed@ccpatio.com", embedSession: true }),

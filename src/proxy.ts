@@ -142,12 +142,21 @@ function enforceLaunchpadGate(
   return launchpadDenyResponse(request, pathname, decision.reason, decision.moduleId);
 }
 
+/** Real static file extensions served from `public/` (3D textures, HDRI, viewer JS…). */
+const STATIC_ASSET_EXTENSION =
+  /\.(?:svg|png|jpe?g|gif|webp|avif|ico|css|js|mjs|map|txt|xml|webmanifest|json|woff2?|ttf|otf|glb|gltf|bin|usdz|hdr|ktx2|wasm|mp4|webm)$/i;
+
+/**
+ * Proxy bypass for static assets only. Previously ANY dotted path skipped every
+ * gate, so `/admin/dictionary/bom/X.png` or `/embed/admin/foo.json` reached a
+ * protected route with no launchpad / partner checks. Now a dotted path is
+ * exempt only when it has a real static extension AND sits outside every
+ * protected or partner-restricted prefix.
+ */
 function isPublicAsset(pathname: string): boolean {
-  return (
-    pathname.startsWith("/_next") ||
-    pathname.startsWith("/favicon") ||
-    pathname.includes(".")
-  );
+  if (pathname.startsWith("/_next") || pathname.startsWith("/favicon")) return true;
+  if (!STATIC_ASSET_EXTENSION.test(pathname)) return false;
+  return !isProtectedPath(pathname) && !isPartnerRestrictedInternalPath(pathname);
 }
 
 function isBypassedPath(pathname: string): boolean {

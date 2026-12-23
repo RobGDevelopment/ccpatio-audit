@@ -7,7 +7,11 @@ import {
   EMBED_TOKEN_HEADER,
   embedAuthCookieOptions,
 } from "@/lib/embed-auth";
-import { PARTNER_CHECKIN_COOKIE } from "@/server/ecommerce/partner-portal-access";
+import {
+  PARTNER_CHECKIN_COOKIE,
+  partnerCheckInCookieOptions,
+} from "@/server/ecommerce/partner-portal-access";
+import { STAFF_SESSION_COOKIE } from "@/server/staff/session-cookie";
 import { createClient } from "@/utils/supabase/server";
 
 export async function signOutEmbedSessionAction(): Promise<void> {
@@ -20,12 +24,19 @@ export async function signOutEmbedSessionAction(): Promise<void> {
 
   try {
     const jar = await cookies();
-    const expiredEmbed = { ...embedAuthCookieOptions(), maxAge: 0 };
-    jar.set(EMBED_AUTH_COOKIE, "", expiredEmbed);
-    jar.set(EMBED_TOKEN_HEADER, "", { ...expiredEmbed, httpOnly: false });
-    jar.delete(EMBED_AUTH_COOKIE);
-    jar.delete(EMBED_TOKEN_HEADER);
-    jar.delete(PARTNER_CHECKIN_COOKIE);
+    // CHIPS cookies live in a per-top-site partition: only a Set-Cookie that is
+    // itself `Partitioned` (with the same Path) can expire them. A plain
+    // `jar.delete()` leaves the partitioned copy alive inside the GHL iframe.
+    const expired = { ...embedAuthCookieOptions(), maxAge: 0, expires: new Date(0) };
+    jar.set(EMBED_AUTH_COOKIE, "", expired);
+    jar.set(EMBED_TOKEN_HEADER, "", { ...expired, httpOnly: false });
+    jar.set(STAFF_SESSION_COOKIE, "", expired);
+    // The partner check-in cookie is first-party SameSite=Lax (not partitioned).
+    jar.set(PARTNER_CHECKIN_COOKIE, "", {
+      ...partnerCheckInCookieOptions(),
+      maxAge: 0,
+      expires: new Date(0),
+    });
   } catch {
     // Best-effort cookie cleanup.
   }

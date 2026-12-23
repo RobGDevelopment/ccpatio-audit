@@ -232,6 +232,11 @@ export type EmbedSessionIdentity = {
   email?: string;
   name?: string;
   role?: EmbedSessionRole;
+  /**
+   * P1-22: issued-at of the FIRST token in a silent-refresh chain. Carried
+   * forward by /api/embed/refresh-token so the chain has an absolute cap.
+   */
+  originIat?: number;
 };
 
 export type EmbedSessionClaims = {
@@ -240,7 +245,32 @@ export type EmbedSessionClaims = {
   email?: string;
   name?: string;
   role?: EmbedSessionRole;
+  /** Origin issued-at of the refresh chain (absent on handshake tokens = iat). */
+  oat?: number;
 };
+
+/**
+ * P1-22: a silent-refresh chain may extend a session at most this long after
+ * the original `?key=` handshake / Hub sign-in. 12h covers a working day plus a
+ * flight; after it the GHL tab must be reopened (which re-handshakes).
+ */
+export const EMBED_REFRESH_CHAIN_MAX_SEC = 60 * 60 * 12;
+
+/** Origin of a token's refresh chain: `oat` when present, else its own `iat`. */
+export function embedTokenChainOrigin(claims: Pick<EmbedSessionClaims, "iat" | "oat">): number {
+  return typeof claims.oat === "number" && Number.isFinite(claims.oat) && claims.oat <= claims.iat
+    ? claims.oat
+    : claims.iat;
+}
+
+/** True when refreshing this token would extend the chain past the absolute cap. */
+export function embedRefreshChainExpired(
+  claims: Pick<EmbedSessionClaims, "iat" | "oat">,
+  nowSec = Math.floor(Date.now() / 1000),
+  maxSec = EMBED_REFRESH_CHAIN_MAX_SEC,
+): boolean {
+  return nowSec - embedTokenChainOrigin(claims) >= maxSec;
+}
 
 /** Edge-safe base64url (no Node Buffer — proxy/middleware runs on Edge). */
 function encodePart(value: string): string {
@@ -284,6 +314,13 @@ export async function mintEmbedSessionToken(
   }
   if (identity?.role === "ghl_embed" || identity?.role === "partner_ecommerce") {
     claims.role = identity.role;
+  }
+  if (
+    typeof identity?.originIat === "number" &&
+    Number.isFinite(identity.originIat) &&
+    identity.originIat <= nowSec
+  ) {
+    claims.oat = Math.floor(identity.originIat);
   }
   const body = encodePart(JSON.stringify(claims));
   const sig = await hmacSha256Hex(secret, `${EMBED_TOKEN_PREFIX}.${body}`);
@@ -333,6 +370,9 @@ export async function verifyEmbedSessionToken(
     }
     if (raw.role === "ghl_embed" || raw.role === "partner_ecommerce") {
       claims.role = raw.role;
+    }
+    if (typeof raw.oat === "number" && Number.isFinite(raw.oat) && raw.oat <= raw.iat) {
+      claims.oat = raw.oat;
     }
     return claims;
   } catch {

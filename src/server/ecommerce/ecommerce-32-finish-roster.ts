@@ -524,8 +524,8 @@ export const NAMED_APPROVER_REQUIRED_ERROR =
  * The five named catalog approvers (Rob, Mia, Kian, John, Yardi). Each must
  * arrive with a VERIFIED identity — a Hub (Supabase) login or a verified Staff
  * Sign-In token — never a URL `?email=`, the shared `?key=`, or a self-asserted
- * `partner_ecommerce` handoff claim. John's live Hub login is the PrimeView
- * `johns@primeview.com` account; `john@ccpatio.com` is his internal alias.
+ * `partner_ecommerce` handoff claim. John's only live Hub login is the
+ * PrimeView `johns@primeview.com` account.
  * Yardi's `yardifox@gmail.com` alias stays approved via the SuperAdmin list.
  */
 export const ECOMMERCE_CATALOG_APPROVER_EMAILS = [
@@ -533,7 +533,6 @@ export const ECOMMERCE_CATALOG_APPROVER_EMAILS = [
   "mia@ccpatio.com",
   "kian@ccpatio.com",
   "johns@primeview.com",
-  "john@ccpatio.com",
   "yardi@primeview.com",
 ] as const;
 
