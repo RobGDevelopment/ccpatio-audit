@@ -106,6 +106,8 @@ export function InventoryCard({
 }) {
   const [imageExists, setImageExists] = useState(true);
   const [version, setVersion] = useState(0);
+  /** P1-13: URL persisted by the upload (versioned key) — wins over the stale row image. */
+  const [uploadedUrl, setUploadedUrl] = useState<string | null>(null);
   const [uploadOpen, setUploadOpen] = useState(false);
   const [lightboxOpen, setLightboxOpen] = useState(false);
   const [holdOpen, setHoldOpen] = useState(false);
@@ -118,15 +120,17 @@ export function InventoryCard({
       ? "Fully Held"
       : "Out of Stock"
     : "Place Hold";
-  const imageUrl = row.imageUrl?.trim() || variantImagePublicUrl(row.sku);
-  const lightboxUrl = row.fullResImageUrl?.trim() || imageUrl;
-  const src = imageUrl && version > 0 ? `${imageUrl}?v=${version}` : imageUrl;
+  const imageUrl = uploadedUrl || row.imageUrl?.trim() || variantImagePublicUrl(row.sku);
+  const lightboxUrl = uploadedUrl || row.fullResImageUrl?.trim() || imageUrl;
+  // Uploaded URLs are already cache-busted by their versioned key (`?v=<epoch>`).
+  const src = imageUrl && version > 0 && !uploadedUrl ? `${imageUrl}?v=${version}` : imageUrl;
   const lightboxSrc =
-    lightboxUrl && version > 0 ? `${lightboxUrl}?v=${version}` : lightboxUrl;
+    lightboxUrl && version > 0 && !uploadedUrl ? `${lightboxUrl}?v=${version}` : lightboxUrl;
 
   useEffect(() => {
     setImageExists(true);
     setVersion(0);
+    setUploadedUrl(null);
   }, [row.sku]);
 
   return (
@@ -386,7 +390,8 @@ export function InventoryCard({
         onClose={() => setUploadOpen(false)}
         sku={row.sku}
         variantName={row.name}
-        onUploaded={() => {
+        onUploaded={(url) => {
+          setUploadedUrl(url);
           setImageExists(true);
           setVersion((current) => current + 1);
         }}

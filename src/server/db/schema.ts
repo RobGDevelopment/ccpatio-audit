@@ -2843,6 +2843,20 @@ export const katana_supplier_vendor_map = pgTable(
 export type KatanaSupplierVendorMapRow = typeof katana_supplier_vendor_map.$inferSelect;
 
 /**
+ * Showroom stock photo per SKU, chosen by the uploader at upload time (migration 0093).
+ * Showroom cards prefer this row. `website_photo=false` means the photo is showroom-only and
+ * finished_goods_catalog.image_url (the website feed image) was NOT changed.
+ */
+export const showroom_stock_photos = pgTable("showroom_stock_photos", {
+  sku: text("sku").primaryKey(),
+  image_url: text("image_url").notNull(),
+  storage_path: text("storage_path").notNull(),
+  website_photo: boolean("website_photo").notNull().default(false),
+  uploaded_by: text("uploaded_by").notNull(),
+  uploaded_at: timestamp("uploaded_at", { withTimezone: true }).defaultNow().notNull(),
+}).enableRLS();
+
+/**
  * Hub-backed Katana inventory snapshot for GHL Current Inventory (`/embed/showroom`).
  * SSR + GET /api/katana/showroom-inventory read these rows only (never live Katana HTTP).
  * Refreshed by seed script, POST sync, and Katana inventory/variant webhooks.

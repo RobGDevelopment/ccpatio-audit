@@ -3,6 +3,7 @@ import type { StockRow } from "@/lib/stock-display";
 import { getDb } from "@/server/db/client";
 import { loadInventoryMediaContext } from "@/server/showroom/load-inventory-media-context";
 import { resolveInventoryMedia } from "@/server/showroom/resolve-inventory-media";
+import { loadShowroomPhotoMap } from "@/server/showroom/showroom-photos";
 import {
   listCatalogCategoryItems,
   listStockCollections,
@@ -62,16 +63,22 @@ export type ShowroomCategoryResult =
  */
 async function overlayPimImages(rows: StockRow[]): Promise<StockRow[]> {
   if (rows.length === 0) return rows;
-  const ctx = await loadInventoryMediaContext(rows);
+  const [ctx, showroomPhotos] = await Promise.all([
+    loadInventoryMediaContext(rows),
+    // P1-13: the photo a staff member uploaded from the showroom (showroom-only or
+    // showroom + website) wins on showroom cards. Soft: empty map before migration 0093.
+    loadShowroomPhotoMap(rows.map((row) => row.sku)),
+  ]);
   return rows.map((row) => {
     const media = resolveInventoryMedia(
       { sku: row.sku, variantId: row.variantId, name: row.name, imageUrl: row.imageUrl },
       ctx,
     );
+    const showroomPhoto = showroomPhotos.get(row.sku?.trim().toUpperCase() ?? "") ?? null;
     return {
       ...row,
-      imageUrl: media.imageUrl,
-      fullResImageUrl: media.fullResImageUrl,
+      imageUrl: showroomPhoto ?? media.imageUrl,
+      fullResImageUrl: showroomPhoto ?? media.fullResImageUrl,
       name: media.name ?? row.name,
       vendorMillCode: media.vendorMillCode ?? null,
       ecommerceCertified: media.ecommerceCertified,

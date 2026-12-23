@@ -2,16 +2,32 @@
 
 import { revalidatePath } from "next/cache";
 import { and, asc, eq, inArray } from "drizzle-orm";
-import { getPimSession } from "@/lib/pim-audit";
+import { getPimSession, logPimAudit, type PimSession } from "@/lib/pim-audit";
 import { upsertCatalogImageUrl } from "@/lib/catalog-image";
-import { variantImageObjectName, VARIANT_IMAGE_MAX_BYTES } from "@/lib/product-image-url";
+import { isPartnerPrincipalForInternalRoutes } from "@/lib/internal-route-guard";
 import {
-  PRODUCT_IMAGES_BUCKET,
-  getSupabaseAdmin,
-  uploadMaterialImage,
+  IMAGE_UPLOAD_BUCKET,
+  buildVersionedImagePath,
+  cacheBustedImageUrl,
+  checkUploadedImageObject,
+  isVersionedImagePathFor,
+  uploadSku,
+  validateImageUploadRequest,
+} from "@/lib/image-upload";
+import {
+  createAssetSignedUpload,
+  getPublicObjectUrl,
+  getStorageObjectInfo,
 } from "@/lib/supabase-storage";
 import { getDb } from "@/server/db/client";
 import { inventory_holds, sku_mappings } from "@/server/db/schema";
+import {
+  SHOWROOM_ONLY_UNAVAILABLE_MESSAGE,
+  parseShowroomPhotoTarget,
+  showroomPhotosTableReady,
+  upsertShowroomPhoto,
+  type ShowroomPhotoTarget,
+} from "@/server/showroom/showroom-photos";
 import { resolveHoldActor } from "@/server/ghl/hold-actor";
 import { searchHoldTargets, type HoldSearchHit } from "@/server/ghl/search-hold-targets";
 import { SHOWROOM_HOLD_TTL_DAYS } from "@/lib/inventory-holds";
@@ -205,108 +221,131 @@ export async function extendShowroomHold(input: {
   });
 }
 
-const SHOWROOM_IMAGE_MAX_BYTES = 8 * 1024 * 1024;
+const CHOOSE_TARGET_MESSAGE =
+  "Choose where this photo should show: showroom only, or showroom + website.";
 
-function imageExt(file: File): string | null {
-  const fromName = file.name.includes(".")
-    ? file.name.slice(file.name.lastIndexOf(".") + 1)
-    : "";
-  const ext = fromName.replace(/[^a-zA-Z0-9]/g, "").toLowerCase();
-  if (ext === "jpeg" || ext === "jpg") return "jpg";
-  if (ext === "png" || ext === "webp" || ext === "gif") return ext;
-  if (file.type === "image/jpeg") return "jpg";
-  if (file.type === "image/png") return "png";
-  if (file.type === "image/webp") return "webp";
-  if (file.type === "image/gif") return "gif";
-  return null;
-}
-
-export async function uploadShowroomStockImage(
-  formData: FormData,
-): Promise<{ ok: true; imageUrl: string } | { ok: false; error: string }> {
-  const session = await getPimSession();
+/**
+ * P1-13: showroom photo replacement is staff-only. Storefront partners (and any non-CC Patio
+ * principal) are refused, so nobody outside staff can repoint a SKU's showroom photo.
+ */
+async function requireShowroomPhotoEditor(
+  embedToken?: string | null,
+): Promise<{ ok: true; session: PimSession } | { ok: false; error: string }> {
+  const session = await resolveShowroomSession(embedToken);
   if (!session) return { ok: false, error: "Sign in to upload an image." };
-
-  const sku = String(formData.get("sku") ?? "").trim().toUpperCase();
-  if (!sku) return { ok: false, error: "SKU is required." };
-
-  const image = formData.get("image");
-  if (!(image instanceof File) || image.size <= 0) {
-    return { ok: false, error: "Choose an image file." };
+  if (isPartnerPrincipalForInternalRoutes(session)) {
+    return { ok: false, error: "Only CC Patio staff can replace showroom photos." };
   }
-  if (!image.type.startsWith("image/")) {
-    return { ok: false, error: "Only image uploads are allowed." };
-  }
-  if (image.size > SHOWROOM_IMAGE_MAX_BYTES) {
-    return { ok: false, error: "Image must be 8 MB or smaller." };
-  }
-  const ext = imageExt(image);
-  if (!ext) return { ok: false, error: "Only image uploads are allowed." };
-
-  const db = getDb();
-  const [mapping] = await db
-    .select({ sku: sku_mappings.global_sku })
-    .from(sku_mappings)
-    .where(eq(sku_mappings.global_sku, sku))
-    .limit(1);
-  if (!mapping) return { ok: false, error: `SKU not found: ${sku}` };
-
-  const imageUrl = await uploadMaterialImage({
-    globalSku: sku,
-    buffer: Buffer.from(await image.arrayBuffer()),
-    contentType: image.type || "application/octet-stream",
-    ext,
-  });
-  const write = await upsertCatalogImageUrl({
-    globalSku: sku,
-    imageUrl,
-    updatedBy: session.email,
-  });
-  if (write === "missing-sku") return { ok: false, error: `SKU not found: ${sku}` };
-
-  revalidatePath("/showroom");
-  revalidatePath("/embed/showroom");
-  return { ok: true, imageUrl };
+  return { ok: true, session };
 }
 
-const VARIANT_IMAGE_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
-
-/** Signed upload for `{SKU}.jpg` in product-images. The browser client performs the put. */
+/**
+ * Step 1: signed PUT to a VERSIONED key `product-images/showroom/<SKU>/<ts>-<rand>.<ext>`
+ * (<= 50 MiB, `upsert: false`). The legacy root `{SKU}.jpg` is never written, so a signed URL
+ * can't overwrite it and no CDN cache can serve the previous photo.
+ */
 export async function requestVariantImageUpload(input: {
   sku: string;
   byteSize: number;
   contentType: string;
-}): Promise<
-  | { ok: true; path: string; token: string }
-  | { ok: false; error: string }
-> {
-  const session = await getPimSession();
-  if (!session) return { ok: false, error: "Sign in to upload an image." };
-
-  const path = variantImageObjectName(input.sku);
-  if (!path) return { ok: false, error: "SKU is required." };
-
-  if (!Number.isFinite(input.byteSize) || input.byteSize <= 0) {
-    return { ok: false, error: "Choose an image file." };
-  }
-  if (input.byteSize > VARIANT_IMAGE_MAX_BYTES) {
-    return { ok: false, error: "Image must be 5 MB or smaller." };
-  }
-  if (!VARIANT_IMAGE_TYPES.has(input.contentType)) {
-    return { ok: false, error: "Use a JPG, PNG, or WebP image." };
-  }
-
+  /** Uploader's choice, made at upload time (required). */
+  target: ShowroomPhotoTarget;
+  embedToken?: string | null;
+}): Promise<{ ok: true; path: string; signedUrl: string } | { ok: false; error: string }> {
+  const auth = await requireShowroomPhotoEditor(input.embedToken);
+  if (!auth.ok) return auth;
+  const sku = uploadSku(input.sku);
+  if (!sku) return { ok: false, error: "SKU is required." };
+  const target = parseShowroomPhotoTarget(input.target);
+  if (!target) return { ok: false, error: CHOOSE_TARGET_MESSAGE };
+  const valid = validateImageUploadRequest(input);
+  if (!valid.ok) return valid;
   try {
-    const supabase = getSupabaseAdmin();
-    const { data, error } = await supabase.storage
-      .from(PRODUCT_IMAGES_BUCKET)
-      .createSignedUploadUrl(path, { upsert: true });
-    if (error || !data?.token) {
-      return { ok: false, error: error?.message ?? "Could not start the upload." };
+    // Fail before the PUT (no orphaned object) when showroom-only storage isn't migrated yet.
+    if (target === "showroom" && !(await showroomPhotosTableReady())) {
+      return { ok: false, error: SHOWROOM_ONLY_UNAVAILABLE_MESSAGE };
     }
-    return { ok: true, path, token: data.token };
+    const [mapping] = await getDb()
+      .select({ sku: sku_mappings.global_sku })
+      .from(sku_mappings)
+      .where(eq(sku_mappings.global_sku, sku))
+      .limit(1);
+    if (!mapping) return { ok: false, error: `SKU not found: ${sku}` };
+    const path = buildVersionedImagePath({ scope: "showroom", sku, ext: valid.ext });
+    if (!path) return { ok: false, error: "Could not build an upload path for this SKU." };
+    const signed = await createAssetSignedUpload({ bucket: IMAGE_UPLOAD_BUCKET, path });
+    return { ok: true, path: signed.path, signedUrl: signed.signedUrl };
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : "Could not start the upload.";
+    return { ok: false, error: message };
+  }
+}
+
+/**
+ * Step 2: verify the PUT object, then persist per the uploader's choice:
+ * - `showroom`: showroom_stock_photos only. finished_goods_catalog.image_url (the website feed
+ *   image) is NOT touched.
+ * - `showroom_and_website`: also writes finished_goods_catalog.image_url (image_url only).
+ * Showroom cards prefer showroom_stock_photos, so InventoryCard shows the new photo on this
+ * render AND after reload either way.
+ */
+export async function attachShowroomStockImage(input: {
+  sku: string;
+  path: string;
+  target: ShowroomPhotoTarget;
+  embedToken?: string | null;
+}): Promise<
+  { ok: true; imageUrl: string; target: ShowroomPhotoTarget } | { ok: false; error: string }
+> {
+  const auth = await requireShowroomPhotoEditor(input.embedToken);
+  if (!auth.ok) return auth;
+  const sku = uploadSku(input.sku);
+  if (!sku) return { ok: false, error: "SKU is required." };
+  const target = parseShowroomPhotoTarget(input.target);
+  if (!target) return { ok: false, error: CHOOSE_TARGET_MESSAGE };
+  const path = String(input.path ?? "");
+  if (!isVersionedImagePathFor("showroom", sku, path)) {
+    return { ok: false, error: "Image path does not belong to this SKU." };
+  }
+  try {
+    const checked = checkUploadedImageObject(await getStorageObjectInfo(IMAGE_UPLOAD_BUCKET, path));
+    if (!checked.ok) return checked;
+    const imageUrl = cacheBustedImageUrl(getPublicObjectUrl(IMAGE_UPLOAD_BUCKET, path), path);
+    const website = target === "showroom_and_website";
+
+    if (website) {
+      const write = await upsertCatalogImageUrl({
+        globalSku: sku,
+        imageUrl,
+        updatedBy: auth.session.email,
+      });
+      if (write === "missing-sku") return { ok: false, error: `SKU not found: ${sku}` };
+    }
+    const showroom = await upsertShowroomPhoto({
+      sku,
+      imageUrl,
+      storagePath: path,
+      websitePhoto: website,
+      uploadedBy: auth.session.email,
+    });
+    // Showroom-only has nowhere else to live; the website path already persisted to the catalog.
+    if (showroom === "table-missing" && !website) {
+      return { ok: false, error: SHOWROOM_ONLY_UNAVAILABLE_MESSAGE };
+    }
+
+    await logPimAudit({
+      operatorEmail: auth.session.email,
+      operatorName: auth.session.name,
+      globalSku: sku,
+      action: website ? "showroom_stock_photo_replace_website" : "showroom_stock_photo_showroom_only",
+      field: website ? "finished_goods_catalog.image_url" : "showroom_stock_photos.image_url",
+      newValue: imageUrl,
+    });
+    revalidatePath("/showroom");
+    revalidatePath("/embed/showroom");
+    return { ok: true, imageUrl, target };
+  } catch (error: unknown) {
+    const message = error instanceof Error ? error.message : "Could not save the photo.";
     return { ok: false, error: message };
   }
 }

@@ -1,6 +1,5 @@
 "use server";
 
-import { createClient } from "@supabase/supabase-js";
 import { and, asc, eq, ilike, inArray, or, sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { generateFinishedGoodSku } from "@/lib/sku-engine";
@@ -23,8 +22,28 @@ import {
   syncFinishedGoodToKatana,
 } from "@/lib/katana";
 import { getDb } from "@/server/db/client";
-import { getSupabaseSecretKey, getSupabaseUrl, createSupabaseFetch } from "@/lib/supabase-env";
-import { getPimSession, logPimAudit, resolvePimOperator } from "@/lib/pim-audit";
+import {
+  createAssetSignedUpload,
+  getPublicObjectUrl,
+  getStorageObjectInfo,
+} from "@/lib/supabase-storage";
+import {
+  IMAGE_UPLOAD_BUCKET,
+  buildVersionedImagePath,
+  cacheBustedImageUrl,
+  checkUploadedImageObject,
+  isVersionedImagePathFor,
+  uploadSku,
+  validateImageUploadRequest,
+} from "@/lib/image-upload";
+import { upsertCatalogImageUrl } from "@/lib/catalog-image";
+import { isPartnerPrincipalForInternalRoutes } from "@/lib/internal-route-guard";
+import {
+  getPimSession,
+  logPimAudit,
+  resolvePimOperator,
+  type PimSession,
+} from "@/lib/pim-audit";
 import { canPublishKatanaRecipe } from "@/lib/launchpad-rbac";
 import {
   AdminPriceGuardError,
@@ -41,8 +60,6 @@ import {
   sku_mappings,
   type ItemType,
 } from "@/server/db/schema";
-
-const BUCKET = "product-images";
 
 function revalidateDictionary(): void {
   try {
@@ -648,27 +665,105 @@ function sanitizeMsrp(raw: string): string | null {
   return cleaned.length > 0 ? cleaned : null;
 }
 
-function sanitizeFileName(sku: string, file: File): string {
-  const rawExt = file.name.includes(".")
-    ? file.name.slice(file.name.lastIndexOf(".") + 1)
-    : "bin";
-  const ext = rawExt.replace(/[^a-zA-Z0-9]/g, "").toLowerCase() || "bin";
-  const safeSku = sku.replace(/[^a-zA-Z0-9._-]/g, "_");
-  return `${safeSku}-${Date.now()}.${ext}`;
+/** Dictionary writers need a signed-in Hub operator; storefront partners are ringfenced out. */
+async function requireDictionaryEditor(): Promise<
+  { ok: true; session: PimSession } | { ok: false; error: string }
+> {
+  const session = await getPimSession();
+  if (!session) return { ok: false, error: "Sign in to edit the dictionary." };
+  if (isPartnerPrincipalForInternalRoutes(session)) {
+    return { ok: false, error: "Partner sessions cannot edit the product dictionary." };
+  }
+  return { ok: true, session };
 }
 
-function getSupabaseAdmin() {
-  const url = getSupabaseUrl();
-  const key = getSupabaseSecretKey();
-  if (!url || !key) {
-    throw new Error(
-      "Missing NEXT_PUBLIC_SUPABASE_URL or SUPABASE_SECRET_KEY (or SUPABASE_SERVICE_ROLE_KEY)",
-    );
+/** Verifies a browser-PUT object at a key minted for this SKU; returns its cache-busted URL. */
+async function verifiedDictionaryImageUrl(
+  globalSku: string,
+  path: string,
+): Promise<{ ok: true; imageUrl: string } | { ok: false; error: string }> {
+  if (!isVersionedImagePathFor("dictionary", globalSku, path)) {
+    return { ok: false, error: "Image path does not belong to this SKU." };
   }
-  return createClient(url, key, {
-    auth: { persistSession: false, autoRefreshToken: false },
-    global: { fetch: createSupabaseFetch(key) },
-  });
+  const checked = checkUploadedImageObject(await getStorageObjectInfo(IMAGE_UPLOAD_BUCKET, path));
+  if (!checked.ok) return checked;
+  return {
+    ok: true,
+    imageUrl: cacheBustedImageUrl(getPublicObjectUrl(IMAGE_UPLOAD_BUCKET, path), path),
+  };
+}
+
+/**
+ * P0-2 step 1: mint a signed PUT for `product-images/dictionary/<SKU>/<ts>-<rand>.<ext>`
+ * (<= 50 MiB). The browser uploads directly to Storage; no binary crosses a Server Action.
+ */
+export async function requestCatalogImageUpload(input: {
+  globalSku: string;
+  contentType: string;
+  byteSize: number;
+}): Promise<{ ok: true; path: string; signedUrl: string } | { ok: false; error: string }> {
+  const auth = await requireDictionaryEditor();
+  if (!auth.ok) return auth;
+  const sku = uploadSku(input.globalSku);
+  if (!sku) return { ok: false, error: "A valid SKU is required." };
+  const valid = validateImageUploadRequest(input);
+  if (!valid.ok) return valid;
+  try {
+    const [mapping] = await getDb()
+      .select({ sku: sku_mappings.global_sku })
+      .from(sku_mappings)
+      .where(eq(sku_mappings.global_sku, sku))
+      .limit(1);
+    if (!mapping) return { ok: false, error: `SKU not found: ${sku}` };
+    const path = buildVersionedImagePath({ scope: "dictionary", sku, ext: valid.ext });
+    if (!path) return { ok: false, error: "Could not build an upload path for this SKU." };
+    const signed = await createAssetSignedUpload({ bucket: IMAGE_UPLOAD_BUCKET, path });
+    return { ok: true, path: signed.path, signedUrl: signed.signedUrl };
+  } catch (error: unknown) {
+    return {
+      ok: false,
+      error: error instanceof Error ? error.message : "Could not start the upload.",
+    };
+  }
+}
+
+/**
+ * P0-2 step 2: after the browser PUT, attach the verified object to the SKU. Writes ONLY
+ * finished_goods_catalog.image_url (MSRP, cost and dimensions are never touched).
+ */
+export async function attachCatalogImageUpload(input: {
+  globalSku: string;
+  path: string;
+}): Promise<SaveCatalogResult> {
+  const auth = await requireDictionaryEditor();
+  if (!auth.ok) return auth;
+  const sku = uploadSku(input.globalSku);
+  if (!sku) return { ok: false, error: "A valid SKU is required." };
+  try {
+    const verified = await verifiedDictionaryImageUrl(sku, String(input.path ?? ""));
+    if (!verified.ok) return verified;
+    const write = await upsertCatalogImageUrl({
+      globalSku: sku,
+      imageUrl: verified.imageUrl,
+      updatedBy: auth.session.email,
+    });
+    if (write === "missing-sku") return { ok: false, error: `SKU not found: ${sku}` };
+    await logPimAudit({
+      operatorEmail: auth.session.email,
+      operatorName: auth.session.name,
+      globalSku: sku,
+      action: "dictionary_image_upload",
+      field: "finished_goods_catalog.image_url",
+      newValue: verified.imageUrl,
+    });
+    revalidateDictionary();
+    return { ok: true, imageUrl: verified.imageUrl, newSku: sku };
+  } catch (error: unknown) {
+    return {
+      ok: false,
+      error: error instanceof Error ? error.message : "Could not attach the image.",
+    };
+  }
 }
 
 function collectionFromName(originalName: string): string {
@@ -723,6 +818,9 @@ async function findSkuCollision(
 export async function saveCatalogDraft(
   formData: FormData,
 ): Promise<SaveCatalogResult> {
+  // Server Actions are publicly invocable endpoints: catalog writes need an operator session.
+  const auth = await requireDictionaryEditor();
+  if (!auth.ok) return auth;
   try {
     const globalSku = textField(formData, "global_sku");
     const category = textField(formData, "category");
@@ -766,35 +864,20 @@ export async function saveCatalogDraft(
       }
     }
 
+    // P0-2: binary images no longer ride the 1 MB Server Action body. Callers PUT to a
+    // signed URL (requestCatalogImageUpload) and pass only the minted object key here.
+    if (formData.get("image") instanceof File) {
+      return {
+        ok: false,
+        error: "Image files must use the presigned upload (requestCatalogImageUpload).",
+      };
+    }
     let imageUrl: string | null = null;
-    const imageEntry = formData.get("image");
-    if (imageEntry instanceof File && imageEntry.size > 0) {
-      if (!imageEntry.type.startsWith("image/")) {
-        return { ok: false, error: "Only image uploads are allowed" };
-      }
-
-      const supabase = getSupabaseAdmin();
-      const fileName = sanitizeFileName(targetSku, imageEntry);
-      const body = Buffer.from(await imageEntry.arrayBuffer());
-
-      const { error: uploadError } = await supabase.storage
-        .from(BUCKET)
-        .upload(fileName, body, {
-          upsert: true,
-          contentType: imageEntry.type || "application/octet-stream",
-        });
-
-      if (uploadError) {
-        return {
-          ok: false,
-          error: `Storage upload failed: ${uploadError.message}`,
-        };
-      }
-
-      const { data: publicData } = supabase.storage
-        .from(BUCKET)
-        .getPublicUrl(fileName);
-      imageUrl = publicData.publicUrl;
+    const imagePath = textField(formData, "image_path");
+    if (imagePath) {
+      const verified = await verifiedDictionaryImageUrl(globalSku, imagePath);
+      if (!verified.ok) return verified;
+      imageUrl = verified.imageUrl;
     }
 
     const db = getDb();
