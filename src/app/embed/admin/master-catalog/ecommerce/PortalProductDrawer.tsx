@@ -876,6 +876,10 @@ export default function PortalProductDrawer({
     const res = await savePortalProductDetail({
       listingId: detail.listingId,
       parentSku: detail.parentSku,
+      // P0-10: compare-and-set against the version this drawer loaded.
+      ...(typeof detail.listingVersion === "number"
+        ? { expectedVersion: detail.listingVersion }
+        : {}),
       storefrontTitle: title,
       description,
       shortDescription,
@@ -938,8 +942,14 @@ export default function PortalProductDrawer({
     }
     setSaving(false);
     if (!res.ok) {
+      if ("conflict" in res && res.conflict) setError(res.error);
       onToast(res.error);
       return;
+    }
+    // Later saves from this same drawer compare against the version just written.
+    if (typeof res.version === "number") {
+      const savedVersion = res.version;
+      setDetail((prev) => (prev ? { ...prev, listingVersion: savedVersion } : prev));
     }
     const urlWarnings = [glbCheck, usdzCheck]
       .map((c) => (c?.ok ? c.warning : undefined))
@@ -1114,7 +1124,8 @@ export default function PortalProductDrawer({
   return (
     <div className="fixed inset-0 z-50 flex justify-end" data-testid="portal-product-drawer">
       <div className="absolute inset-0 bg-slate-900/40" onClick={onClose} />
-      <div className="relative flex h-full w-full max-w-2xl flex-col border-l border-[#CBD5E1] bg-[#F3F2EE] text-slate-900 shadow-2xl">
+      {/* F4 mobile: below 768px every control in the drawer is a >=44px tap target. */}
+      <div className="relative flex h-full w-full max-w-2xl flex-col border-l border-[#CBD5E1] bg-[#F3F2EE] text-slate-900 shadow-2xl max-md:[&_button]:min-h-11 max-md:[&_button]:min-w-11 max-md:[&_select]:min-h-11 max-md:[&_textarea]:min-h-11 max-md:[&_input:not([type=checkbox]):not([type=radio]):not([type=file])]:min-h-11 max-md:[&_label:has(input[type=checkbox])]:min-h-11">
         <header className="flex items-start justify-between gap-3 border-b border-[#CBD5E1] bg-[#F1F5F9] px-5 py-4">
           <div className="min-w-0">
             <p className="text-[10px] font-semibold uppercase tracking-[0.18em] text-slate-700">
@@ -1123,7 +1134,7 @@ export default function PortalProductDrawer({
             <h2 className="mt-1 truncate text-lg font-semibold text-slate-900">
               {detail?.storefrontTitle || title || sku}
             </h2>
-            <p className="mt-1 flex items-center gap-2 whitespace-nowrap font-mono text-[11px] text-slate-700">
+            <p className="mt-1 flex items-center gap-2 whitespace-nowrap font-mono text-[11px] text-slate-700 max-md:flex-wrap max-md:whitespace-normal max-md:break-all">
               {sku}
               {formatSectionalSetBadge(initialListing?.sectionalBundle) ? (
                 <span className="inline-flex rounded-full border border-indigo-300 bg-indigo-50 px-2 py-0.5 font-sans text-[10px] font-bold text-indigo-800">
@@ -1135,7 +1146,7 @@ export default function PortalProductDrawer({
                   type="button"
                   data-testid="drawer-open-sectional-builder-btn"
                   onClick={() => setSectionalBuilderOpen(true)}
-                  className="inline-flex items-center rounded-md border border-indigo-300 bg-indigo-50 px-2 py-0.5 font-sans text-[10px] font-semibold text-indigo-900 hover:bg-indigo-100"
+                  className="inline-flex items-center rounded-md border border-indigo-300 bg-indigo-50 px-2 py-0.5 font-sans text-[10px] font-semibold text-indigo-900 hover:bg-indigo-100 max-md:min-h-11 max-md:px-3 max-md:text-xs"
                 >
                   {initialListing?.sectionalBundle?.isMultiPieceSet
                     ? "Edit Sectional Set"
@@ -1156,7 +1167,7 @@ export default function PortalProductDrawer({
           <button
             type="button"
             onClick={onClose}
-            className="rounded-full p-2 text-slate-700 hover:bg-slate-200 hover:text-slate-900"
+            className="rounded-full p-2 text-slate-700 hover:bg-slate-200 hover:text-slate-900 max-md:inline-flex max-md:min-h-11 max-md:min-w-11 max-md:shrink-0 max-md:items-center max-md:justify-center"
             aria-label="Close"
           >
             <X className="h-5 w-5" />
@@ -3109,7 +3120,7 @@ export default function PortalProductDrawer({
             onClick={() => void handleSave()}
             data-testid="portal-drawer-save"
             title={detail ? undefined : "Save unlocks once the live listing finishes hydrating"}
-            className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-slate-900 px-4 py-2.5 text-sm font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
+            className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-slate-900 px-4 py-2.5 text-sm font-semibold text-white hover:bg-slate-800 disabled:opacity-50 max-md:min-h-11"
           >
             {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
             Save Details

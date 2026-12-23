@@ -2,7 +2,7 @@
  * Portal black-box activity log + 1-click undo engine.
  * Additive metal-white-ux-undo-log-and-restore phase.
  */
-import { and, desc, eq, ilike, inArray, isNull, or } from "drizzle-orm";
+import { and, desc, eq, ilike, inArray, isNull, or, sql } from "drizzle-orm";
 import { getDb } from "@/server/db/client";
 import {
   cad_asset_revisions,
@@ -310,7 +310,12 @@ async function restoreListings(before: Record<string, unknown>): Promise<void> {
   if (!Array.isArray(listings)) return;
   for (const row of listings) {
     if (!row || typeof row !== "object") continue;
-    const patch: Record<string, unknown> = { updated_at: new Date() };
+    // Bump version so a drawer opened before this Undo hits the P0-10 conflict
+    // check instead of silently writing the undone values back.
+    const patch: Record<string, unknown> = {
+      updated_at: new Date(),
+      version: sql`${ecommerce_listings.version} + 1`,
+    };
     for (const key of [
       "aluminum_msrp",
       "steel_msrp",
@@ -379,7 +384,13 @@ async function restoreShipProfiles(before: Record<string, unknown>): Promise<voi
 
 async function restoreFinishedGoods(before: Record<string, unknown>): Promise<void> {
   const db = getDb();
-  const rows = (before.finished_goods ?? before.finished_goods_catalog ?? []) as Array<
+  // P0-7: Hero / primary photo audits snapshot the FGC row under `catalog`
+  // (ecommerce/actions.ts setPrimaryProductPhoto / clear). Without this alias the
+  // Undo restored the listing poster but left finished_goods_catalog.image_url changed.
+  const rows = (before.finished_goods ??
+    before.finished_goods_catalog ??
+    before.catalog ??
+    []) as Array<
     Record<string, unknown>
   >;
   if (!Array.isArray(rows)) return;
@@ -653,6 +664,75 @@ async function restoreCadAssetLineage(before: Record<string, unknown>): Promise<
   }
 }
 
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return !!value && typeof value === "object" && !Array.isArray(value);
+}
+
+function sameJson(a: unknown, b: unknown): boolean {
+  return JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+}
+
+/**
+ * P0-7: plan a non-destructive `sku_mappings.attributes` restore.
+ *
+ * Undo used to write `before_state.attributes` over the whole JSONB, so undoing a
+ * Mia approval (whose snapshot holds only the two approval keys) wiped every other
+ * attribute: surface profile, price override, size family, spot-check notes.
+ *
+ * Now only the keys the audited action changed are touched, on top of the CURRENT
+ * attributes:
+ *  - with an `after` snapshot, a key is restored when its before/after values differ,
+ *    and removed when the action added it (absent before, present after);
+ *  - without one (legacy rows), each `before` key is patched in and nothing is removed.
+ */
+export function planUndoAttributesPatch(
+  current: Record<string, unknown> | null | undefined,
+  before: Record<string, unknown> | null | undefined,
+  after?: Record<string, unknown> | null,
+): Record<string, unknown> {
+  const next: Record<string, unknown> = { ...(current ?? {}) };
+  const prior = before ?? {};
+  if (!isPlainRecord(after)) {
+    for (const [key, value] of Object.entries(prior)) next[key] = value;
+    return next;
+  }
+  const has = (obj: Record<string, unknown>, key: string) =>
+    Object.prototype.hasOwnProperty.call(obj, key);
+  for (const key of new Set([...Object.keys(prior), ...Object.keys(after)])) {
+    const inBefore = has(prior, key);
+    if (inBefore && has(after, key) && sameJson(prior[key], after[key])) continue;
+    if (inBefore) next[key] = prior[key];
+    else delete next[key];
+  }
+  return next;
+}
+
+/** Listing review columns a Mia approval Undo puts back (P0-7). */
+export function planMiaListingStatusRestore(
+  before: Record<string, unknown>,
+): { mia_approval_status: string; mia_reviewed_by?: string | null; mia_reviewed_at?: Date | null } | null {
+  const attrs = isPlainRecord(before.attributes) ? before.attributes : null;
+  if (!attrs || !Object.prototype.hasOwnProperty.call(attrs, "mia_phase1_approved")) return null;
+  const review = isPlainRecord(before.mia_review) ? before.mia_review : null;
+  const status =
+    typeof review?.status === "string" &&
+    ["pending", "approved", "needs_changes"].includes(review.status)
+      ? review.status
+      : attrs.mia_phase1_approved === true
+        ? "approved"
+        : "pending";
+  if (!review) return { mia_approval_status: status };
+  const reviewedAt =
+    typeof review.reviewed_at === "string" && review.reviewed_at
+      ? new Date(review.reviewed_at)
+      : null;
+  return {
+    mia_approval_status: status,
+    mia_reviewed_by: typeof review.reviewed_by === "string" ? review.reviewed_by : null,
+    mia_reviewed_at: reviewedAt && !Number.isNaN(reviewedAt.getTime()) ? reviewedAt : null,
+  };
+}
+
 /**
  * Atomically restore `before_state` for an audit entry and mark it reverted.
  */
@@ -776,14 +856,55 @@ export async function undoPortalAuditEntry(
     const restoreSyncToWoo = typeof before.sync_to_woo === "boolean";
     if ("katana_variant_id" in before || "attributes" in before || restoreSyncToWoo) {
       const db = getDb();
+      const entitySku = entry.entity_sku;
       const patch: Record<string, unknown> = { updated_at: new Date() };
       if ("katana_variant_id" in before) patch.katana_variant_id = before.katana_variant_id;
-      if ("attributes" in before) patch.attributes = before.attributes;
       if (restoreSyncToWoo) patch.sync_to_woo = before.sync_to_woo;
-      await db
-        .update(sku_mappings)
-        .set(patch as never)
-        .where(eq(sku_mappings.global_sku, entry.entity_sku));
+      if ("attributes" in before) {
+        // P0-7: patch only the audited keys onto the live attributes (row-locked
+        // read-modify-write), never replace the whole JSONB.
+        const beforeAttrs = isPlainRecord(before.attributes) ? before.attributes : {};
+        const afterState = (entry.after_state ?? null) as Record<string, unknown> | null;
+        const afterAttrs = isPlainRecord(afterState?.attributes) ? afterState.attributes : null;
+        await db.transaction(async (tx) => {
+          const [live] = await tx
+            .select({ attributes: sku_mappings.attributes })
+            .from(sku_mappings)
+            .where(eq(sku_mappings.global_sku, entitySku))
+            .limit(1)
+            .for("update");
+          await tx
+            .update(sku_mappings)
+            .set({
+              ...patch,
+              attributes: planUndoAttributesPatch(
+                (live?.attributes as Record<string, unknown> | null) ?? null,
+                beforeAttrs,
+                afterAttrs,
+              ),
+              version: sql`${sku_mappings.version} + 1`,
+            } as never)
+            .where(eq(sku_mappings.global_sku, entitySku));
+        });
+      } else {
+        await db
+          .update(sku_mappings)
+          .set(patch as never)
+          .where(eq(sku_mappings.global_sku, entitySku));
+      }
+      // Keep the listing review status in step with the restored approval flag.
+      const listingRestore = planMiaListingStatusRestore(before);
+      if (listingRestore) {
+        await db
+          .update(ecommerce_listings)
+          .set({ ...listingRestore, updated_at: new Date() } as never)
+          .where(
+            and(
+              eq(ecommerce_listings.global_sku, entitySku),
+              isNull(ecommerce_listings.archived_at),
+            ),
+          );
+      }
     }
   }
 

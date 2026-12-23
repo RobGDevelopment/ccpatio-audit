@@ -20,6 +20,7 @@ import {
 } from "@/server/staff/otp";
 import {
   CCPATIO_GHL_LOCATION_ID,
+  HUB_STAFF_BOOTSTRAP_CATALOG_APPROVERS,
   HUB_STAFF_BOOTSTRAP_EXEC_ADMINS,
   mapGhlUserRoleToHubRole,
   normalizeStaffEmail,
@@ -219,6 +220,33 @@ export async function ensureBootstrapExecAdmins(): Promise<number> {
     upserted += 1;
   }
   return upserted;
+}
+
+/**
+ * Insert-only roster seed for the named catalog approvers (Kian, John, Yardi).
+ * Never updates an existing row, so a role an Exec Admin assigned is kept.
+ */
+export async function ensureBootstrapCatalogApprovers(): Promise<number> {
+  const db = getDb();
+  let inserted = 0;
+  for (const seed of HUB_STAFF_BOOTSTRAP_CATALOG_APPROVERS) {
+    const email = normalizeStaffEmail(seed.email);
+    if (!email) continue;
+    const existing = await db
+      .select({ id: hub_staff_members.id })
+      .from(hub_staff_members)
+      .where(sql`lower(${hub_staff_members.email}) = ${email}`)
+      .limit(1);
+    if (existing[0]) continue;
+    await db.insert(hub_staff_members).values({
+      email,
+      display_name: seed.displayName,
+      role: "showroom_cs",
+      is_active: true,
+    });
+    inserted += 1;
+  }
+  return inserted;
 }
 
 export async function syncGhlUsersIntoHubStaff(): Promise<{

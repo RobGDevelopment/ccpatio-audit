@@ -443,6 +443,11 @@ export async function stageCadAssetRevisionAction(input: {
  */
 export async function approveCadVisualsAction(input: {
   revisionId: string;
+  /**
+   * P0-11: CAD renders replace a curated poster / gallery only when this is true.
+   * By default they only fill empty curated media.
+   */
+  replaceCuratedMedia?: boolean;
   embedToken?: string | null;
 }): Promise<{ ok: true; revision: CadRevisionView } | { ok: false; error: string }> {
   const session = await resolvePortalSession(input.embedToken);
@@ -516,6 +521,7 @@ export async function approveCadVisualsAction(input: {
               model_3d_usdz_url: addon.model_3d_usdz_url,
             }
           : null,
+      { replaceCuratedMedia: input.replaceCuratedMedia === true },
     );
     const priceGuard = assertPromotionPreservesHubPricing(
       (promo.listingPatch ?? promo.addonPatch ?? {}) as Record<string, unknown>,
