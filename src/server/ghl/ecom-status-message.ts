@@ -32,7 +32,16 @@ import {
   getGhlEcomSyncMode,
   type GhlEcomSyncMode,
 } from "@/server/pipeline/ghl-ecom-sync-mode";
-import { planEcomStatusMessageField } from "@/server/ghl/ecom-order-upsert";
+import { records } from "@/server/ghl/parse";
+import {
+  findExistingEcomOpportunity,
+  opportunityStatusFieldUnchanged,
+  parseOpportunity,
+  planEcomStatusMessageField,
+  readGhlOpportunityCustomFieldValue,
+  withGhlRateLimitPause,
+  type GhlOpportunityRecord,
+} from "@/server/ghl/ecom-order-upsert";
 
 /** Workflow custom field for latest status blob (env checklist in Packet 8). */
 export const GHL_ECOM_CF_STATUS_MESSAGE_ENV = "GHL_ECOM_CF_STATUS_MESSAGE" as const;
@@ -246,7 +255,8 @@ export type StatusCustomFieldSkipReason =
   | "routing_log"
   | "field_unset"
   | "no_message"
-  | "no_opportunity";
+  | "no_opportunity"
+  | "unchanged";
 
 export type SendEcomStatusMessageDeps = {
   http?: StatusMessageHttp;
@@ -254,7 +264,85 @@ export type SendEcomStatusMessageDeps = {
   env?: Record<string, string | undefined>;
   /** Injectable location id (defaults to `readGhlConfig().locationId`). */
   locationId?: string | null;
+  /** Injectable sleep for the X-RateLimit-Remaining <= 3 pause (tests stay instant). */
+  sleep?: (ms: number) => Promise<void>;
+  /** Known Opportunity status text, when the caller already loaded the Opportunity. */
+  currentStatusText?: string | null;
+  /** Test hook: override the composed status blob (production uses `composeEcomStatusMessage`). */
+  compose?: (input: ComposeStatusMessageInput) => ComposedStatusMessage;
 };
+
+function resolveLocationId(
+  deps: SendEcomStatusMessageDeps,
+): string | null {
+  const injected = deps.locationId?.trim() ?? "";
+  if (injected) return injected;
+  const config = readGhlConfig();
+  if ("error" in config) return null;
+  return config.locationId;
+}
+
+function unwrapOpportunityBody(body: unknown): GhlOpportunityRecord | null {
+  const root = asGhlRecord(body);
+  const nested = asGhlRecord(root?.opportunity) ?? root;
+  return nested ? parseOpportunity(nested) : null;
+}
+
+async function searchContactOpportunities(
+  http: StatusMessageHttp,
+  locationId: string,
+  contactId: string,
+  openOnly: boolean,
+): Promise<GhlOpportunityRecord[]> {
+  const status = openOnly ? "&status=open" : "";
+  const path =
+    `/opportunities/search?location_id=${encodeURIComponent(locationId)}` +
+    `&contact_id=${encodeURIComponent(contactId)}&limit=50${status}`;
+  const res = await http.get(path);
+  if (!res.ok) throw new Error(res.error);
+  return records(res.body, "opportunities")
+    .map(parseOpportunity)
+    .filter((o): o is GhlOpportunityRecord => o !== null);
+}
+
+/**
+ * Live-routing fallback when the order mirror has no `ghl_opportunity_id`.
+ * Uses the shared exact `WOO-#` boundary matcher (`WOO-#123` never matches `WOO-#1234`).
+ */
+async function resolveOpportunityByExactWooToken(input: {
+  http: StatusMessageHttp;
+  contactId: string;
+  wooOrderId: string;
+  locationId: string;
+  pipelineId: string;
+}): Promise<GhlOpportunityRecord | null> {
+  const open = await searchContactOpportunities(
+    input.http,
+    input.locationId,
+    input.contactId,
+    true,
+  );
+  const openHit = findExistingEcomOpportunity(open, input.pipelineId, input.wooOrderId);
+  if (openHit) return openHit;
+  const all = await searchContactOpportunities(
+    input.http,
+    input.locationId,
+    input.contactId,
+    false,
+  );
+  return findExistingEcomOpportunity(all, input.pipelineId, input.wooOrderId);
+}
+
+async function loadOpportunityById(
+  http: StatusMessageHttp,
+  opportunityId: string,
+): Promise<GhlOpportunityRecord | null> {
+  const id = opportunityId.trim();
+  if (!id) return null;
+  const res = await http.get(`/opportunities/${encodeURIComponent(id)}`);
+  if (!res?.ok) return null;
+  return unwrapOpportunityBody(res.body);
+}
 
 /**
  * Compose + deliver status update. Log mode returns dry-run plan with zero GHL writes.
@@ -274,9 +362,12 @@ export async function sendEcomStatusMessage(
   const mode = (deps.getMode ?? getGhlEcomSyncMode)();
   const mutate = canMutateGhlEcom(mode);
   const env = deps.env ?? process.env;
-  const http = deps.http ?? { get: ghlGet, post: ghlPost, put: ghlPut };
+  const http = withGhlRateLimitPause(
+    deps.http ?? { get: ghlGet, post: ghlPost, put: ghlPut },
+    deps.sleep,
+  );
 
-  const composed = composeEcomStatusMessage({
+  const composed = (deps.compose ?? composeEcomStatusMessage)({
     wooOrderId: input.wooOrderId,
     ecommerceStage: input.ecommerceStage,
     fulfillmentMode: input.fulfillmentMode,
@@ -361,23 +452,67 @@ export async function sendEcomStatusMessage(
     notePosted = true;
 
     // Opportunity field, behind the same GHL_ECOM_STATUS_ROUTING sub-flag (default log) as the
-    // paid-order upsert, so both writers of this field flip together.
+    // paid-order upsert, so both writers of this field flip together. routing_log returns first:
+    // no extra GHL lookup, and never a PUT /contacts/{id} custom-field write.
     const plan = planEcomStatusMessageField({ env, message: composed.plainText });
-    const opportunityId = String(input.opportunityId ?? "").trim();
-    if (plan.write && opportunityId) {
-      const cf = await putStatusCustomField(http, opportunityId, plan.field);
-      if (!cf.ok) {
-        throw new Error(cf.error);
-      }
-      customFieldUpdated = true;
-    } else {
-      customFieldSkipReason = plan.write ? "no_opportunity" : plan.reason;
+    if (!plan.write) {
+      customFieldSkipReason = plan.reason;
       logStructured("info", "ghl-ecom-status-message-cf-skipped", {
         wooOrderId: input.wooOrderId,
         model: "opportunity",
         reason: customFieldSkipReason,
         fieldConfigured: Boolean(statusMessageFieldId(env)),
       });
+    } else {
+      let opportunityId = String(input.opportunityId ?? "").trim();
+      let loaded: GhlOpportunityRecord | null = null;
+      const knownStatus = deps.currentStatusText;
+      if (!opportunityId) {
+        const locationId = resolveLocationId(deps);
+        if (locationId) {
+          loaded = await resolveOpportunityByExactWooToken({
+            http,
+            contactId,
+            wooOrderId: String(input.wooOrderId ?? "").trim(),
+            locationId,
+            pipelineId: env.GHL_ECOM_PIPELINE_ID?.trim() ?? "",
+          });
+          opportunityId = loaded?.id ?? "";
+        }
+      } else if (knownStatus == null) {
+        loaded = await loadOpportunityById(http, opportunityId);
+      }
+      if (!opportunityId) {
+        customFieldSkipReason = "no_opportunity";
+        logStructured("info", "ghl-ecom-status-message-cf-skipped", {
+          wooOrderId: input.wooOrderId,
+          model: "opportunity",
+          reason: customFieldSkipReason,
+          fieldConfigured: Boolean(statusMessageFieldId(env)),
+        });
+      } else {
+        const current =
+          knownStatus != null
+            ? knownStatus
+            : loaded
+              ? readGhlOpportunityCustomFieldValue(loaded, plan.field.id)
+              : null;
+        if (opportunityStatusFieldUnchanged(current, plan.field.field_value)) {
+          customFieldSkipReason = "unchanged";
+          logStructured("info", "ghl-ecom-status-message-cf-skipped", {
+            wooOrderId: input.wooOrderId,
+            model: "opportunity",
+            reason: customFieldSkipReason,
+            fieldConfigured: true,
+          });
+        } else {
+          const cf = await putStatusCustomField(http, opportunityId, plan.field);
+          if (!cf.ok) {
+            throw new Error(cf.error);
+          }
+          customFieldUpdated = true;
+        }
+      }
     }
   }
 

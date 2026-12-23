@@ -90,9 +90,13 @@ import {
   ecomOpportunityNameHasOrderToken,
   findExistingEcomOpportunity,
   getGhlEcomStatusRouting,
+  opportunityStatusFieldUnchanged,
+  parseOpportunity,
   planEcomStatusMessageField,
+  readGhlOpportunityCustomFieldValue,
   withGhlRateLimitPause,
 } from "@/server/ghl/ecom-order-upsert";
+import { sendEcomStatusMessage } from "@/server/ghl/ecom-status-message";
 import { readGhlRateLimitRemaining, type GhlResult } from "@/server/ghl/private-api";
 import {
   STANDALONE_OTP_GENERIC_MESSAGE,
@@ -405,6 +409,129 @@ describe("F7 Opportunity status message is gated (default log)", () => {
 
   it("woo-order.ts is untouched by F7 (no status-routing reference)", () => {
     expect(src("src/inngest/woo-order.ts")).not.toMatch(/GHL_ECOM_STATUS_ROUTING/);
+  });
+
+  it("reads Opportunity custom-field text from field_value / fieldValue / value", () => {
+    const opp = parseOpportunity({
+      id: "opp-1",
+      name: "WOO-#123 — A",
+      customFields: [{ id: "hzzyfjRFmLvuna74Smwe", fieldValue: "Hi there" }],
+    });
+    expect(readGhlOpportunityCustomFieldValue(opp, "hzzyfjRFmLvuna74Smwe")).toBe("Hi there");
+    expect(opportunityStatusFieldUnchanged("Hi there", "Hi there")).toBe(true);
+    expect(opportunityStatusFieldUnchanged("Hi there", "Hi there!")).toBe(false);
+  });
+
+  it("status-message live routing never writes Opportunity custom fields onto /contacts/", () => {
+    const mod = src("src/server/ghl/ecom-status-message.ts");
+    expect(mod).not.toMatch(/http\.put\(`\/contacts\//);
+    expect(mod).toContain("findExistingEcomOpportunity");
+    expect(mod).toContain("withGhlRateLimitPause");
+    expect(src("src/app/api/embed/orders/status-message/route.ts")).toContain("mirror.woo_order_id");
+  });
+
+  it("null-mirror fallback uses exact WOO-# matching and skips an unchanged status PUT", async () => {
+    const composedNeedle = "WOO-#123";
+    const get = vi.fn(async (path: string) => {
+      if (path.includes("/opportunities/search")) {
+        return {
+          ok: true as const,
+          body: {
+            opportunities: [
+              {
+                id: "opp-1234",
+                name: "WOO-#1234 — Longer",
+                pipelineId: "P",
+                customFields: [{ id: "cf-status-1", value: "stale" }],
+              },
+              {
+                id: "opp-123",
+                name: "WOO-#123 — Exact",
+                pipelineId: "P",
+                customFields: [{ id: "cf-status-1", value: "PLACEHOLDER" }],
+              },
+            ],
+          },
+          locationId: "L",
+        };
+      }
+      return { ok: true as const, body: {}, locationId: "L" };
+    });
+    const post = vi.fn(async () => ({ ok: true as const, body: {}, locationId: "L" }));
+    const put = vi.fn(async (_path: string, _body: unknown) => ({
+      ok: true as const,
+      body: {},
+      locationId: "L",
+    }));
+    const first = await sendEcomStatusMessage(
+      {
+        wooOrderId: "123",
+        contactId: "c1",
+        opportunityId: null,
+        ecommerceStage: "delivered",
+        fulfillmentMode: "FACTORY_DELIVERY_TEAM",
+        confirmed: true,
+      },
+      {
+        getMode: () => "live",
+        http: { get, post, put },
+        env: {
+          GHL_ECOM_CF_STATUS_MESSAGE: "cf-status-1",
+          GHL_ECOM_STATUS_ROUTING: "live",
+          GHL_ECOM_PIPELINE_ID: "P",
+        },
+        locationId: "L",
+      },
+    );
+    expect(first.ok).toBe(true);
+    if (!first.ok) return;
+    expect(first.composed.plainText).toContain(composedNeedle);
+    expect(put.mock.calls[0]?.[0]).toBe("/opportunities/opp-123");
+
+    put.mockClear();
+    get.mockImplementation(async (path: string) => {
+      if (path.includes("/opportunities/search")) {
+        return {
+          ok: true as const,
+          body: {
+            opportunities: [
+              {
+                id: "opp-123",
+                name: "WOO-#123 — Exact",
+                pipelineId: "P",
+                customFields: [{ id: "cf-status-1", value: first.composed.plainText }],
+              },
+            ],
+          },
+          locationId: "L",
+        };
+      }
+      return { ok: true as const, body: {}, locationId: "L" };
+    });
+    const second = await sendEcomStatusMessage(
+      {
+        wooOrderId: "123",
+        contactId: "c1",
+        opportunityId: null,
+        ecommerceStage: "delivered",
+        fulfillmentMode: "FACTORY_DELIVERY_TEAM",
+        confirmed: true,
+      },
+      {
+        getMode: () => "live",
+        http: { get, post, put },
+        env: {
+          GHL_ECOM_CF_STATUS_MESSAGE: "cf-status-1",
+          GHL_ECOM_STATUS_ROUTING: "live",
+          GHL_ECOM_PIPELINE_ID: "P",
+        },
+        locationId: "L",
+      },
+    );
+    expect(second.ok).toBe(true);
+    if (!second.ok) return;
+    expect(second.customFieldSkipReason).toBe("unchanged");
+    expect(put).not.toHaveBeenCalled();
   });
 });
 

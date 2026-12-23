@@ -77,7 +77,8 @@ export async function POST(request: Request) {
     }
 
     const result = await sendEcomStatusMessage({
-      wooOrderId,
+      // Server-side Woo order number from the order mirror; never a client-supplied opportunity id.
+      wooOrderId: String(mirror.woo_order_id ?? "").trim() || wooOrderId,
       contactId,
       // Phase 1: the status custom field is model=opportunity; never taken from the request body.
       opportunityId: String(mirror.ghl_opportunity_id ?? "").trim() || null,

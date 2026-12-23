@@ -535,3 +535,28 @@ Results from the r4 read-only checks (2026-12-23) are recorded inline; unchecked
 - **R2, granular approver carve-out:** all 5 approvers (including `johns@`/`yardi@primeview.com`) are allowed on `/m`, `/m/review`, `/m/products`, `/m/capture` and the Customer PDFs shelf of `/m/docs`. Shop & Order Docs, `/m/delivery`, `/m/apps` (QBO/Clover modes), `/m/open` and all financial views stay internal-only. New routes are default-deny.
 - **R3, dual cookie + header:** `/api/auth/otp/verify` sets a first-party `ccpatio_m_session` (`HttpOnly; Secure; SameSite=Lax`) for top-level `/m/*` navigations **and** returns the 30-day `staffToken` for `x-ccpatio-staff-token` on fetch and Server Actions. The embed CHIPS cookie is untouched.
 - **R4, backward-compatible PDF streaming:** the `is_published` default stays `true`; `/m/docs` inserts `false` explicitly. A new `storage_bucket` column (default `product-documents`) lets `/docs/specs/[slug]` stream published PDFs, with 206 passthrough, from `product-specs` (new uploads) and `product-documents` (legacy).
+
+---
+
+## 10. After-hours deploy sequence (Phase 0a–0d + Phase 1)
+
+Tonight ships as **two stacked PRs**. Do this after close of business. Do **not** run `drizzle-kit push`, Drizzle's batch migrator, or `git push` from a daytime session. Live Hub (`hub.ccpatio.com`) and the storefront (`www.ccpatio.com`) stay in log / Practice until each smoke test below is green.
+
+Protected vault stays zero-touch for both PRs: `src/inngest/woo-order.ts`, `src/app/api/webhooks/woocommerce/route.ts`, Clover/QBO sagas, `src/server/ledger/**`.
+
+### PR 1 — Phase 0a–0d (cut at `0526d93`)
+
+- [ ] Pre-check `GET https://hub.ccpatio.com/api/health` = `200`.
+- [ ] **Before merging PR 1**, run `npx dotenv -e .env.local -- npx tsx scripts/ops/ensure-asset-studio-buckets.ts` so the private `photo-intake` bucket exists (50 MiB, 6 image MIMEs: JPEG/PNG/WebP/HEIC/HEIF/AVIF, 0 client policies).
+- [ ] Confirm Vercel Production env: `CATALOG_PUBLISH_MODE=log`, `WOO_CATALOG_PUBLISH_MODE=log`, and set `FEDEX_SHIP_PROFILE_BASIS_MODE=legacy_double_pad`. Flip to `auto` only after shop physical crate measurement / scale verification.
+- [ ] Apply `0094_woo_media_attachment_map.sql` in one transaction (`BEGIN; SET LOCAL lock_timeout = '3s'; SET LOCAL statement_timeout = '30s'; <file>; COMMIT;`) then `npm run db:drift:live`.
+- [ ] Merge / deploy PR 1 and smoke-test `/api/health`, the Practice badge on WooCommerce Sync, one photo upload, and one FedEx LTL quote.
+
+### PR 2 — Phase 1 (`phase2/01-lanes-auth-grants`, stacked on PR 1)
+
+- [ ] Apply `0095_security_grants_and_staff_otp.sql` in one transaction (`BEGIN; SET LOCAL lock_timeout = '3s'; SET LOCAL statement_timeout = '30s'; <file>; COMMIT;`) then `npm run db:drift:live`, then verify `SELECT has_table_privilege('anon','public.hub_staff_members','SELECT');` returns `false`.
+- [ ] Confirm Vercel Production env: `ENABLE_STANDALONE_EMAIL_OTP=off`, `GHL_ECOM_STATUS_ROUTING=log`. Verify `GHL_ECOM_CF_STATUS_MESSAGE=hzzyfjRFmLvuna74Smwe`. Any GHL workflow that still reads Contact-level `ecom_status_message` must be pointed at `opportunity.ecom_status_message` **before** flipping `GHL_ECOM_STATUS_ROUTING=live`.
+- [ ] Merge / deploy PR 2. Verify embed staff OTP sign-in, the Katana freshness badge (`<= 195m` green), and `katana-catalog-bg` registration in Inngest.
+- [ ] Then enable `ENABLE_STANDALONE_EMAIL_OTP=1` for the Rob / Mia / Kian pilot.
+
+Rollback: `CATALOG_PUBLISH_MODE=log` / `WOO_CATALOG_PUBLISH_MODE=log`; `FEDEX_SHIP_PROFILE_BASIS_MODE=legacy_double_pad`; `GHL_ECOM_STATUS_ROUTING=log`; `ENABLE_STANDALONE_EMAIL_OTP=off`; `GHL_ECOM_SYNC_MODE=log`.

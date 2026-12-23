@@ -15,6 +15,15 @@ import {
   canMutateGhlEcom,
   getGhlEcomSyncMode,
 } from "@/server/pipeline/ghl-ecom-sync-mode";
+import { GHL_RATE_LIMIT_PAUSE_MS } from "@/server/ghl/ecom-order-upsert";
+import { planEcomStatusMessageField } from "@/server/ghl/ecom-order-upsert";
+
+const ok = (body: unknown = {}, extra: Record<string, unknown> = {}) => ({
+  ok: true as const,
+  body,
+  locationId: "loc-1",
+  ...extra,
+});
 
 function read(rel: string): string {
   return readFileSync(join(process.cwd(), rel), "utf8");
@@ -149,6 +158,9 @@ describe("sendEcomStatusMessage", () => {
       body: {},
       locationId: "loc-1",
     }));
+    const get = vi.fn(async () =>
+      ok({ opportunity: { id: "opp-9007", name: "WOO-#9007 — Pat", customFields: [] } }),
+    );
     const result = await sendEcomStatusMessage(
       {
         wooOrderId: "9007",
@@ -162,7 +174,7 @@ describe("sendEcomStatusMessage", () => {
       },
       {
         getMode: () => "live",
-        http: { get: vi.fn(), post, put },
+        http: { get, post, put },
         env: { [GHL_ECOM_CF_STATUS_MESSAGE_ENV]: "cf-status-1", GHL_ECOM_STATUS_ROUTING: "live" },
         locationId: "loc-1",
       },
@@ -196,6 +208,7 @@ describe("sendEcomStatusMessage", () => {
   ] as const)("skips the Opportunity field write (%s) but still posts the note", async (reason, env, opportunityId) => {
     const post = vi.fn(async () => ({ ok: true as const, body: {}, locationId: "loc-1" }));
     const put = vi.fn(async () => ({ ok: true as const, body: {}, locationId: "loc-1" }));
+    const get = vi.fn(async () => ok({ opportunities: [] }));
     const result = await sendEcomStatusMessage(
       {
         wooOrderId: "9008",
@@ -205,7 +218,7 @@ describe("sendEcomStatusMessage", () => {
         fulfillmentMode: "FACTORY_DELIVERY_TEAM",
         confirmed: true,
       },
-      { getMode: () => "live", http: { get: vi.fn(), post, put }, env: { ...env }, locationId: "loc-1" },
+      { getMode: () => "live", http: { get, post, put }, env: { ...env }, locationId: "loc-1" },
     );
     expect(result.ok).toBe(true);
     if (!result.ok) return;
@@ -213,6 +226,192 @@ describe("sendEcomStatusMessage", () => {
     expect(result.customFieldUpdated).toBe(false);
     expect(result.customFieldSkipReason).toBe(reason);
     expect(put).not.toHaveBeenCalled();
+    if (reason === "routing_log" || reason === "field_unset") {
+      expect(get).not.toHaveBeenCalled();
+    }
+  });
+
+  it("records no_message and never looks up an Opportunity when the composed text is blank", async () => {
+    expect(
+      planEcomStatusMessageField({
+        env: { GHL_ECOM_STATUS_ROUTING: "live", [GHL_ECOM_CF_STATUS_MESSAGE_ENV]: "cf-status-1" },
+        message: "   ",
+      }),
+    ).toEqual({ write: false, reason: "no_message" });
+    const post = vi.fn(async () => ok());
+    const put = vi.fn(async () => ok());
+    const get = vi.fn(async () => ok({ opportunities: [] }));
+    const result = await sendEcomStatusMessage(
+      {
+        wooOrderId: "9008",
+        contactId: "contact-1",
+        opportunityId: null,
+        ecommerceStage: "delivered",
+        fulfillmentMode: "FACTORY_DELIVERY_TEAM",
+        confirmed: true,
+      },
+      {
+        getMode: () => "live",
+        http: { get, post, put },
+        env: { [GHL_ECOM_CF_STATUS_MESSAGE_ENV]: "cf-status-1", GHL_ECOM_STATUS_ROUTING: "live" },
+        locationId: "loc-1",
+        compose: () => ({
+          subject: "",
+          body: "   ",
+          plainText: "   ",
+          stageLabel: "Delivered",
+          fulfillmentLabel: "Factory Delivery",
+        }),
+      },
+    );
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.customFieldSkipReason).toBe("no_message");
+    expect(put).not.toHaveBeenCalled();
+    expect(get).not.toHaveBeenCalled();
+  });
+
+  it("routing_log with a null mirror opportunity short-circuits with zero GHL opportunity lookups", async () => {
+    const post = vi.fn(async () => ok());
+    const put = vi.fn(async () => ok());
+    const get = vi.fn(async () => ok({ opportunities: [{ id: "opp-123", name: "WOO-#123 — A" }] }));
+    const result = await sendEcomStatusMessage(
+      {
+        wooOrderId: "123",
+        contactId: "contact-1",
+        opportunityId: null,
+        ecommerceStage: "delivered",
+        fulfillmentMode: "FACTORY_DELIVERY_TEAM",
+        confirmed: true,
+      },
+      {
+        getMode: () => "live",
+        http: { get, post, put },
+        env: { [GHL_ECOM_CF_STATUS_MESSAGE_ENV]: "cf-status-1" },
+        locationId: "loc-1",
+      },
+    );
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.customFieldSkipReason).toBe("routing_log");
+    expect(get).not.toHaveBeenCalled();
+    expect(put).not.toHaveBeenCalled();
+  });
+
+  it("null-mirror live routing resolves WOO-#123 and rejects WOO-#1234", async () => {
+    const post = vi.fn(async () => ok());
+    const put = vi.fn(async (_path: string, _body: unknown) => ok());
+    const get = vi.fn(async (path: string) => {
+      if (path.includes("/opportunities/search")) {
+        return ok({
+          opportunities: [
+            { id: "opp-1234", name: "WOO-#1234 — Longer", pipelineId: "pipe-ecom" },
+            { id: "opp-123", name: "WOO-#123 — Exact", pipelineId: "pipe-ecom" },
+          ],
+        });
+      }
+      return ok({ opportunity: { id: "opp-123", name: "WOO-#123 — Exact", customFields: [] } });
+    });
+    const result = await sendEcomStatusMessage(
+      {
+        wooOrderId: "123",
+        contactId: "contact-1",
+        opportunityId: null,
+        ecommerceStage: "delivered",
+        fulfillmentMode: "FACTORY_DELIVERY_TEAM",
+        confirmed: true,
+      },
+      {
+        getMode: () => "live",
+        http: { get, post, put },
+        env: {
+          [GHL_ECOM_CF_STATUS_MESSAGE_ENV]: "cf-status-1",
+          GHL_ECOM_STATUS_ROUTING: "live",
+          GHL_ECOM_PIPELINE_ID: "pipe-ecom",
+        },
+        locationId: "loc-1",
+      },
+    );
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.customFieldUpdated).toBe(true);
+    expect(put).toHaveBeenCalledTimes(1);
+    expect(put.mock.calls[0]?.[0]).toBe("/opportunities/opp-123");
+    expect(put.mock.calls.some((call) => String(call[0] ?? "").startsWith("/contacts/"))).toBe(false);
+  });
+
+  it("skips PUT /opportunities/{id} when the Opportunity status text is unchanged", async () => {
+    const composed = composeEcomStatusMessage({
+      wooOrderId: "9009",
+      ecommerceStage: "delivered",
+      fulfillmentMode: "FACTORY_DELIVERY_TEAM",
+    });
+    const post = vi.fn(async () => ok());
+    const put = vi.fn(async () => ok());
+    const get = vi.fn(async () =>
+      ok({
+        opportunity: {
+          id: "opp-9009",
+          name: "WOO-#9009 — Pat",
+          customFields: [{ id: "cf-status-1", fieldValue: composed.plainText }],
+        },
+      }),
+    );
+    const result = await sendEcomStatusMessage(
+      {
+        wooOrderId: "9009",
+        contactId: "contact-1",
+        opportunityId: "opp-9009",
+        ecommerceStage: "delivered",
+        fulfillmentMode: "FACTORY_DELIVERY_TEAM",
+        confirmed: true,
+      },
+      {
+        getMode: () => "live",
+        http: { get, post, put },
+        env: { [GHL_ECOM_CF_STATUS_MESSAGE_ENV]: "cf-status-1", GHL_ECOM_STATUS_ROUTING: "live" },
+        locationId: "loc-1",
+      },
+    );
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.customFieldUpdated).toBe(false);
+    expect(result.customFieldSkipReason).toBe("unchanged");
+    expect(put).not.toHaveBeenCalled();
+    expect(result.notePosted).toBe(true);
+  });
+
+  it("pauses 10s when GHL reports X-RateLimit-Remaining <= 3", async () => {
+    const sleeps: number[] = [];
+    const post = vi.fn(async () => ok({}, { rateLimitRemaining: 3 }));
+    const put = vi.fn(async () => ok({}, { rateLimitRemaining: 50 }));
+    const get = vi.fn(async () =>
+      ok({ opportunity: { id: "opp-9010", name: "WOO-#9010 — Pat", customFields: [] } }),
+    );
+    const result = await sendEcomStatusMessage(
+      {
+        wooOrderId: "9010",
+        contactId: "contact-1",
+        opportunityId: "opp-9010",
+        ecommerceStage: "delivered",
+        fulfillmentMode: "FACTORY_DELIVERY_TEAM",
+        confirmed: true,
+      },
+      {
+        getMode: () => "live",
+        http: { get, post, put },
+        env: { [GHL_ECOM_CF_STATUS_MESSAGE_ENV]: "cf-status-1", GHL_ECOM_STATUS_ROUTING: "live" },
+        locationId: "loc-1",
+        sleep: async (ms) => {
+          sleeps.push(ms);
+        },
+      },
+    );
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.customFieldUpdated).toBe(true);
+    expect(sleeps).toContain(GHL_RATE_LIMIT_PAUSE_MS);
+    expect(GHL_RATE_LIMIT_PAUSE_MS).toBe(10_000);
   });
 
   it("never PUTs a custom field onto /contacts/{id}", () => {
@@ -221,6 +420,8 @@ describe("sendEcomStatusMessage", () => {
     expect(mod).toContain("http.put(`/opportunities/${encodeURIComponent(id)}`");
     const api = read("src/app/api/embed/orders/status-message/route.ts");
     expect(api).toContain("opportunityId: String(mirror.ghl_opportunity_id");
+    expect(api).toContain("mirror.woo_order_id");
+    expect(api).not.toMatch(/body\.opportunityId/);
   });
 
   it("never includes ownership keys in CF patch helper", () => {
