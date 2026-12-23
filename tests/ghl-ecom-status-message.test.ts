@@ -153,6 +153,7 @@ describe("sendEcomStatusMessage", () => {
       {
         wooOrderId: "9007",
         contactId: "contact-1",
+        opportunityId: "opp-9007",
         conversationId: "conv-9",
         channel: "sms",
         ecommerceStage: "delivered",
@@ -162,7 +163,7 @@ describe("sendEcomStatusMessage", () => {
       {
         getMode: () => "live",
         http: { get: vi.fn(), post, put },
-        env: { [GHL_ECOM_CF_STATUS_MESSAGE_ENV]: "cf-status-1" },
+        env: { [GHL_ECOM_CF_STATUS_MESSAGE_ENV]: "cf-status-1", GHL_ECOM_STATUS_ROUTING: "live" },
         locationId: "loc-1",
       },
     );
@@ -177,10 +178,49 @@ describe("sendEcomStatusMessage", () => {
       expect.objectContaining({ body: expect.stringContaining("Live Orders status") }),
     );
     const putArgs = put.mock.calls[0] as unknown as [string, Record<string, unknown>];
+    // Phase 1: the field is model=opportunity, so the PUT targets the Opportunity, never the Contact.
+    expect(putArgs[0]).toBe("/opportunities/opp-9007");
     const putPayload = putArgs[1];
-    const customFields = putPayload.customFields as Array<{ id: string }> | undefined;
+    expect(Object.keys(putPayload)).toEqual(["customFields"]);
+    const customFields = putPayload.customFields as Array<{ id: string; field_value: string }> | undefined;
     expect(customFields?.[0]?.id).toBe("cf-status-1");
+    expect(customFields?.[0]?.field_value).toContain("WOO-#9007");
     expect(statusMessagePatchTouchesOwnership(putPayload)).toBe(false);
+    expect(result.customFieldSkipReason).toBeNull();
+  });
+
+  it.each([
+    ["routing_log", { [GHL_ECOM_CF_STATUS_MESSAGE_ENV]: "cf-status-1" }, "opp-1"],
+    ["field_unset", { GHL_ECOM_STATUS_ROUTING: "live" }, "opp-1"],
+    ["no_opportunity", { [GHL_ECOM_CF_STATUS_MESSAGE_ENV]: "cf-status-1", GHL_ECOM_STATUS_ROUTING: "live" }, null],
+  ] as const)("skips the Opportunity field write (%s) but still posts the note", async (reason, env, opportunityId) => {
+    const post = vi.fn(async () => ({ ok: true as const, body: {}, locationId: "loc-1" }));
+    const put = vi.fn(async () => ({ ok: true as const, body: {}, locationId: "loc-1" }));
+    const result = await sendEcomStatusMessage(
+      {
+        wooOrderId: "9008",
+        contactId: "contact-1",
+        opportunityId,
+        ecommerceStage: "delivered",
+        fulfillmentMode: "FACTORY_DELIVERY_TEAM",
+        confirmed: true,
+      },
+      { getMode: () => "live", http: { get: vi.fn(), post, put }, env: { ...env }, locationId: "loc-1" },
+    );
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.notePosted).toBe(true);
+    expect(result.customFieldUpdated).toBe(false);
+    expect(result.customFieldSkipReason).toBe(reason);
+    expect(put).not.toHaveBeenCalled();
+  });
+
+  it("never PUTs a custom field onto /contacts/{id}", () => {
+    const mod = read("src/server/ghl/ecom-status-message.ts");
+    expect(mod).not.toMatch(/http\.put\(`\/contacts\//);
+    expect(mod).toContain("http.put(`/opportunities/${encodeURIComponent(id)}`");
+    const api = read("src/app/api/embed/orders/status-message/route.ts");
+    expect(api).toContain("opportunityId: String(mirror.ghl_opportunity_id");
   });
 
   it("never includes ownership keys in CF patch helper", () => {

@@ -79,6 +79,8 @@ export async function POST(request: Request) {
     const result = await sendEcomStatusMessage({
       wooOrderId,
       contactId,
+      // Phase 1: the status custom field is model=opportunity; never taken from the request body.
+      opportunityId: String(mirror.ghl_opportunity_id ?? "").trim() || null,
       conversationId: body.conversationId,
       channel: body.channel ?? "auto",
       ecommerceStage: mirror.ecommerce_stage,
@@ -114,6 +116,7 @@ export async function POST(request: Request) {
       conversationMessageId: result.conversationMessageId,
       notePosted: result.notePosted,
       customFieldUpdated: result.customFieldUpdated,
+      customFieldSkipReason: result.customFieldSkipReason ?? null,
     });
   } catch (error: unknown) {
     const message =
