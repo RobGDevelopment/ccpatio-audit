@@ -17,7 +17,9 @@ import {
   ANVIL_SHORT_NAME,
   ANVIL_WORKSPACE_BADGE,
 } from "@/lib/brand/anvil-config";
+import { OfflineQueueBanner } from "@/components/m/OfflineQueueBanner";
 import { M_COPY, MOBILE_THEME_COOKIE, type MobileTheme } from "@/lib/m/m-copy";
+import { mobileDeliveryPilotEnabled } from "@/server/orders/mobile-order-ops-service";
 import "./m-theme.css";
 
 export const metadata: Metadata = {
@@ -51,6 +53,7 @@ function readTheme(raw: string | undefined): MobileTheme {
 
 export default async function MobileLayout({ children }: { children: React.ReactNode }) {
   const theme = readTheme((await cookies()).get(MOBILE_THEME_COOKIE)?.value);
+  const showOrdersTab = mobileDeliveryPilotEnabled();
   return (
     <div data-m-theme={theme} data-m-shell="true">
       <header
@@ -83,12 +86,13 @@ export default async function MobileLayout({ children }: { children: React.React
         </span>
       </header>
       <main className="m-main" style={{ paddingTop: 16 }}>
+        <OfflineQueueBanner />
         {children}
       </main>
       <style
         dangerouslySetInnerHTML={{
           __html:
-            '[data-m-theme]:has([data-m-active="capture"]) .m-tab[data-tab="capture"] { color: var(--m-accent-on-primary); background: var(--m-accent-primary); }',
+            '[data-m-theme]:has([data-m-active="capture"]) .m-tab[data-tab="capture"], [data-m-theme]:has([data-m-active="orders"]) .m-tab[data-tab="orders"] { color: var(--m-accent-on-primary); background: var(--m-accent-primary); }',
         }}
       />
       <nav className="m-tabbar" aria-label="Main">
@@ -101,6 +105,11 @@ export default async function MobileLayout({ children }: { children: React.React
         <Link className="m-tab" data-tab="capture" href="/m/capture">
           {M_COPY.tabCapture}
         </Link>
+        {showOrdersTab ? (
+          <Link className="m-tab" data-tab="orders" href="/m/delivery">
+            {M_COPY.tabOrders}
+          </Link>
+        ) : null}
         <Link className="m-tab" data-tab="apps" href="/m/apps">
           {M_COPY.tabApps}
         </Link>

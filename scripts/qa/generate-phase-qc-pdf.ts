@@ -43,7 +43,11 @@ interface PhaseScreenSpec {
     | "capture-gallery"
     | "capture-heic-415"
     | "capture-practice-paused"
-    | "open-scanner";
+    | "open-scanner"
+    | "crate-preview"
+    | "offline-queue-banner";
+  /** Redact customer PII placeholders in the DOM before auditing and taking the screenshot. */
+  redactCustomerPii?: boolean;
   /** Take this screen without a staff session (sign-in screens). */
   signedOut?: boolean;
   /** Sign the QA staff session with this role instead (e.g. a non-exec view of a gated card). */
@@ -122,6 +126,7 @@ const LEAK_PATTERNS: readonly RegExp[] = [
   /ccpatio-(staff|embed)-sess\.[A-Za-z0-9_-]+\.[0-9a-f]{16,}/,
   /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/,
   /\/storage\/v1\/object\/public\/product-specs\/customer-specs\//,
+  /(?:tel:|sms:)\+?\d{10,15}|(?:\+1[-.\s]?)?\(\d{3}\)[-.\s]?\d{3}[-.\s]\d{4}|\+1\d{10}\b/,
 ];
 
 function assertNoLeaks(text: string, where: string): void {
@@ -245,17 +250,20 @@ async function resolveStaffIdentities(needNonSuperAdmin: boolean): Promise<{ sup
   }
 }
 
-/** Per-screen DOM checks: exact text counts, selector counts, and zero raw email addresses. */
+/** Per-screen DOM checks: exact text counts, selector counts, and zero raw email/phone values. */
 async function domChecksFor(page: Page, spec: PhaseScreenSpec): Promise<string[]> {
   const out: string[] = [];
   const res = await page.evaluate(
     (args: { selectors: Array<{ selector: string; exact?: number; min?: number }> }) => {
       const rx = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
+      const phoneRx = /(?:tel:|sms:)\+?\d{10,15}|(?:\+1[-.\s]?)?\(\d{3}\)[-.\s]?\d{3}[-.\s]\d{4}|\+1\d{10}\b/g;
       const text = document.body?.innerText ?? "";
       const html = document.documentElement.outerHTML;
+      const nonScriptHtml = html.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, "");
       return {
         text,
         emailHits: (text.match(rx) ?? []).length + (html.match(rx) ?? []).length,
+        phoneHits: (text.match(phoneRx) ?? []).length + (nonScriptHtml.match(phoneRx) ?? []).length,
         counts: args.selectors.map((s) => document.querySelectorAll(s.selector).length),
       };
     },
@@ -271,6 +279,7 @@ async function domChecksFor(page: Page, spec: PhaseScreenSpec): Promise<string[]
     if (s.min !== undefined && got < s.min) out.push(`${got} of ${s.selector} (expected at least ${s.min})`);
   });
   if (res.emailHits > 0) out.push(`page source shows ${res.emailHits} email address(es)`);
+  if (res.phoneHits > 0) out.push(`page source shows ${res.phoneHits} phone number(s)`);
   return out;
 }
 
@@ -305,19 +314,19 @@ async function newPhoneContext(
 
 async function auditScreen(page: Page) {
   return page.evaluate(() => {
-    const visible = (el: Element) => {
-      const r = el.getBoundingClientRect();
-      const cs = getComputedStyle(el);
-      return r.width > 0 && r.height > 0 && cs.visibility !== "hidden" && cs.display !== "none";
-    };
     let smallInputs = 0;
     document.querySelectorAll("input, select, textarea").forEach((el) => {
-      if (visible(el) && parseFloat(getComputedStyle(el).fontSize || "0") < 16) smallInputs += 1;
+      const r = el.getBoundingClientRect();
+      const cs = getComputedStyle(el);
+      if (r.width > 0 && r.height > 0 && cs.visibility !== "hidden" && cs.display !== "none" && parseFloat(cs.fontSize || "0") < 16) {
+        smallInputs += 1;
+      }
     });
     const smallTapList: string[] = [];
     document.querySelectorAll('a, button, [role="button"], input[type="submit"]').forEach((el) => {
       const r = el.getBoundingClientRect();
-      if (visible(el) && (r.width < 48 || r.height < 48)) {
+      const cs = getComputedStyle(el);
+      if (r.width > 0 && r.height > 0 && cs.visibility !== "hidden" && cs.display !== "none" && (r.width < 48 || r.height < 48)) {
         smallTapList.push(`${el.tagName.toLowerCase()} ${Math.round(r.width)}x${Math.round(r.height)}`);
       }
     });
@@ -345,6 +354,27 @@ async function runStep(page: Page, step: PhaseScreenSpec["action"]): Promise<boo
     const text = (await page.textContent(".m-notice")) ?? "";
     await page.fill("#m-login-email", ""); // keep the address out of the screenshot
     return /paused/i.test(text);
+  }
+  if (step === "crate-preview") {
+    await page.fill("#crate-len", "88");
+    await page.fill("#crate-wid", "42");
+    await page.fill("#crate-hgt", "34");
+    await page.fill("#crate-wgt", "245");
+    await page.click('[data-m-crate-card="true"] button');
+    await page.waitForSelector('[data-m-crate-card="true"] .m-notice[data-tone="info"]', { timeout: 8_000 });
+    const text = (await page.textContent('[data-m-crate-card="true"] .m-notice[data-tone="info"]')) ?? "";
+    return /practice run/i.test(text);
+  }
+  if (step === "offline-queue-banner") {
+    await page.context().setOffline(true);
+    await page.click('[data-testid="qc-save-btn"]');
+    await page.waitForSelector('[data-m-offline-banner="true"][data-pending-count="1"]', { timeout: 8_000 });
+    await page.evaluate(() => {
+      const main = document.querySelector(".m-main") as HTMLElement | null;
+      if (main) main.scrollTop = 0;
+    });
+    await page.waitForTimeout(150);
+    return page.locator('[data-m-offline-banner="true"][data-pending-count="1"]').isVisible();
   }
   if (step === "open-scanner") {
     // Headless Chromium has no camera grant, so the modal shows its plain camera notice and the
@@ -499,6 +529,25 @@ async function run(): Promise<void> {
                 return gap >= minPx;
               }, requiredPx);
             }
+            if (s.redactCustomerPii) {
+              await page.evaluate(() => {
+                document.querySelectorAll("[data-m-customer-label], [data-m-customer-name]").forEach((el) => {
+                  el.textContent = "Customer (redacted for QA)";
+                });
+                document.querySelectorAll("[data-m-customer-street]").forEach((el) => {
+                  el.textContent = "Address (redacted for QA)";
+                });
+                document.querySelectorAll('a[href^="tel:"]').forEach((el) => {
+                  el.setAttribute("href", "#qa-redacted-tel");
+                });
+                document.querySelectorAll('a[href^="sms:"]').forEach((el) => {
+                  el.setAttribute("href", "#qa-redacted-sms");
+                });
+                document.querySelectorAll("dialog[data-m-status-confirm] pre").forEach((el) => {
+                  el.textContent = (el.textContent ?? "").replace(/^Hi [^,\n]+,/m, "Hi Customer,");
+                });
+              });
+            }
             const m = await auditScreen(page);
             const domProblems = await domChecksFor(page, s);
             const themeAttr = await page.getAttribute("[data-m-theme]", "data-m-theme").catch(() => null);
@@ -519,6 +568,12 @@ async function run(): Promise<void> {
               brandProblems: [...brandProblemsFor(s, m.text, false), ...domProblems],
               png: (await page.screenshot({ type: "png" })).toString("base64"),
             });
+            if (s.action === "offline-queue-banner") {
+              await page.context().setOffline(false);
+              await page
+                .waitForSelector('[data-m-offline-banner="true"]', { state: "detached", timeout: 5_000 })
+                .catch(() => undefined);
+            }
           }
           await ctx.close();
         }

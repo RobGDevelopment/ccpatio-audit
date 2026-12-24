@@ -12,6 +12,12 @@ import {
 import { getDb } from "@/server/db/client";
 import { sku_mappings } from "@/server/db/schema";
 import { canEditCatalogMerchandising } from "@/server/ecommerce/ecommerce-32-finish-roster";
+import {
+  isValidClientUuid,
+  isValidWooOrderId,
+  mobileDeliveryPilotEnabled,
+  proofStoragePathFor,
+} from "@/server/orders/mobile-order-ops-service";
 import { KIND_POLICY, planAssetUpload } from "@/server/pim/asset-vault";
 import { mobileAuthErrorResponse, requireMobileStaff } from "@/server/staff/m-route-auth";
 
@@ -55,8 +61,30 @@ async function readBoundedText(request: Request): Promise<{ text: string; oversi
   }
 }
 
-function isCaptureTarget(value: unknown): value is CaptureTarget {
-  return value === "floor_stock" || value === "gallery_slot" || value === "swatch";
+type ExtendedCaptureTarget = CaptureTarget | "proof";
+
+function isCaptureTarget(value: unknown): value is ExtendedCaptureTarget {
+  return (
+    value === "floor_stock" ||
+    value === "gallery_slot" ||
+    value === "swatch" ||
+    value === "proof"
+  );
+}
+
+function peekIsProofTarget(rawText: string, oversized: boolean): boolean {
+  if (oversized || !rawText) return false;
+  try {
+    const parsed = JSON.parse(rawText) as unknown;
+    return Boolean(
+      parsed &&
+        typeof parsed === "object" &&
+        !Array.isArray(parsed) &&
+        (parsed as Record<string, unknown>).target === "proof",
+    );
+  } catch {
+    return false;
+  }
 }
 
 function isAngleSlot(value: unknown): value is AngleSlot {
@@ -68,7 +96,8 @@ export async function POST(request: Request): Promise<Response> {
   // so unauthenticated callers always get 401 and external partners always get 403.
   const { text: rawText, oversized } = await readBoundedText(request);
 
-  const auth = await requireMobileStaff("/api/m/photos/sign", { requiredFeature: "capture" });
+  const requiredFeature = peekIsProofTarget(rawText, oversized) ? "orders_delivery" : "capture";
+  const auth = await requireMobileStaff("/api/m/photos/sign", { requiredFeature });
   if (!auth.ok) return mobileAuthErrorResponse(auth);
 
   if (oversized) {
@@ -100,6 +129,13 @@ export async function POST(request: Request): Promise<Response> {
     return jsonResponse(
       { ok: false, error: "invalid_target", message: M_COPY.captureError422 },
       422,
+    );
+  }
+
+  if (target === "proof" && !mobileDeliveryPilotEnabled()) {
+    return jsonResponse(
+      { ok: false, error: "delivery_pilot_disabled", message: M_COPY.ordersPilotDisabled },
+      503,
     );
   }
 
@@ -161,7 +197,15 @@ export async function POST(request: Request): Promise<Response> {
 
   let finalKey: string;
   try {
-    if (target === "swatch") {
+    if (target === "proof") {
+      if (!isValidWooOrderId(body.wooOrderId) || !isValidClientUuid(body.clientCaptureUuid)) {
+        return jsonResponse(
+          { ok: false, error: "invalid_request", message: M_COPY.ordersInvalidRequest },
+          422,
+        );
+      }
+      finalKey = proofStoragePathFor(body.wooOrderId, body.clientCaptureUuid);
+    } else if (target === "swatch") {
       finalKey = `finishes/mobile-intake/${Date.now()}-${randomBytes(6).toString("hex")}.${ext}`;
     } else {
       const sku = typeof body.globalSku === "string" ? body.globalSku.trim().toUpperCase() : "";

@@ -701,6 +701,20 @@
       "when": 1798297200000,
       "tag": "0097_docs_center_collections_and_versions",
       "breakpoints": true
+    },
+    {
+      "idx": 100,
+      "version": "7",
+      "when": 1798383600000,
+      "tag": "0098_delivery_assembly_proofs",
+      "breakpoints": true
+    },
+    {
+      "idx": 101,
+      "version": "7",
+      "when": 1798470000000,
+      "tag": "0099_order_crate_audits",
+      "breakpoints": true
     }
   ]
 }

@@ -1,0 +1,177 @@
+{
+  "phaseNumber": 5,
+  "phaseTitlePlainEnglish": "Shop dock QC, tape-measure crate audits, white-glove delivery proofs and offline queue",
+  "executiveSummary": "Phase 5 adds the phone Orders & Delivery screens (/m/delivery, /m/delivery/<order>, /m/open), an Orders tab gated by MOBILE_DELIVERY_PILOT, a pre-release QC checklist, side-by-side tape-measure crate audits comparing legacy and auto shipping estimates without altering checkout quotes, GPS-free private delivery proof uploads, HighLevel hand-off with a confirmation sheet for CC Patio status updates, and an IndexedDB offline queue that clears on /m/login. Two additive migrations (0098 and 0099) are written and journaled at idx 100 and idx 101 but not applied; ecommerce_order_mirrors stays strictly read-only.",
+  "whatWasBuilt": [
+    "Additive migrations 0098 (delivery_assembly_proofs and ecommerce_order_ops_events) and 0099 (ecommerce_order_crate_audits) written to disk and journaled at idx 100 and idx 101, not applied to the live database.",
+    "Read-only order ops service with cached 42P01/42703 pre-migration fallbacks, LIMIT 25 lane filtering, delivered >7-day address masking for showroom_cs and invited drivers, dual legacy/auto packaging solver comparison, and mirror-trusted status-message wrapper with 10-minute cooldown.",
+    "Target-aware /api/m/photos/sign extension for proof photos (orders_delivery tool gate) promoting GPS-stripped JPEGs strictly to private photo-intake/proofs/...",
+    "Browser-only IndexedDB offline queue (IDs only, zero PII, 24h TTL, 3-photo cap, single-flight replay) and OfflineQueueBanner clearing on /m/login.",
+    "Phone screens for /m/delivery (lane filters and Orders tab), /m/delivery/<order> (QC, crate delta, proof photo, status confirm sheet, HighLevel hand-off), and /m/open (deep-link resolver)."
+  ],
+  "bugsCaughtAndRepaired": [
+    {
+      "titlePlainEnglish": "Blocked oversize uploads before reading the request body",
+      "whatHappened": "The delivery action endpoint read the incoming request body before confirming the caller's permission and checking whether the pilot switch was on.",
+      "howRepaired": "Moved the staff/partner permission check first and the pilot switch check second, before reading or sizing the request body, so partners always get blocked immediately with no body read."
+    },
+    {
+      "titlePlainEnglish": "Pilot-off status now takes priority for delivery proof photo signing",
+      "whatHappened": "When the Orders & Delivery pilot switch was off, a proof photo request with an unsupported or missing image type could answer with a file-type error instead of the pilot-paused message.",
+      "howRepaired": "Checked the pilot switch immediately after validating the upload target, while keeping partner blocking and existing showroom photo checks intact."
+    },
+    {
+      "titlePlainEnglish": "Blocked cross-order duplicate key reuse and surfaced failed status sends",
+      "whatHappened": "Replaying an existing proof or status request ID against a different order did not reject the mismatch, and a failed HighLevel send could still answer success.",
+      "howRepaired": "Verified the existing record belongs to the same order before returning a duplicate-ignored result, recorded failed outcomes even when the sender throws, and returned an error status when HighLevel reports failure."
+    },
+    {
+      "titlePlainEnglish": "Strict number checking for crate measurements",
+      "whatHappened": "Blank, missing, or true/false values in crate dimension inputs could be converted into numbers instead of being rejected.",
+      "howRepaired": "Added strict number parsing in the order service, offline queue sanitizer, and crate form so only real positive numbers are accepted."
+    },
+    {
+      "titlePlainEnglish": "Safer sign-in return links and offline queue cleanup",
+      "whatHappened": "The order detail sign-in return link bypassed the shared redirect sanitizer, and clearing the offline queue on sign-in did not swallow storage errors.",
+      "howRepaired": "Passed the order detail return path through safeMobileNextTarget and added safe error handling when clearing the queue on the sign-in screen."
+    },
+    {
+      "titlePlainEnglish": "Customer details redacted in QA screenshots plus offline banner check",
+      "whatHappened": "The live sample order carries real contact details, and the PDF manifest did not yet include the offline queue banner screen or phone-number leak checks.",
+      "howRepaired": "Added QA-only redaction hooks, raw phone-number leak scanning, the live offline queue banner capture, and a crate practice-run preview step to the visual report generator."
+    }
+  ],
+  "safetySwitches": [
+    {
+      "label": "Orders & Delivery pilot",
+      "currentMode": "Off by default (on for QA :3105)",
+      "statusNote": "When unset, /m/delivery* returns 404, /api/m/delivery/* returns 503, and the Orders tab is hidden."
+    },
+    {
+      "label": "Order ops write mode",
+      "currentMode": "Practice run (log)",
+      "statusNote": "Default when unset. Validates and previews QC, crate audits, proof photos, and status messages with zero DB, Storage, or HighLevel writes."
+    },
+    {
+      "label": "HighLevel ecom sync",
+      "currentMode": "Log mode",
+      "statusNote": "Existing default. Zero outbound HighLevel messages."
+    },
+    {
+      "label": "Tool gate mode",
+      "currentMode": "Practice run (log)",
+      "statusNote": "Default when unset. orders_delivery tool gates are wired on every Phase 5 route and target='proof' photo signing."
+    },
+    {
+      "label": "Email sign-in codes",
+      "currentMode": "Off",
+      "statusNote": "No sign-in code emails can be sent during QA."
+    }
+  ],
+  "stillProtected": [
+    "Migrations 0098 and 0099 are written and journaled at idx 100 and idx 101 but not applied; /m/delivery degrades cleanly before the upgrade.",
+    "ecommerce_order_mirrors is strictly read-only from /m; order stages are never advanced from the phone app.",
+    "Checkout quotes and FEDEX_SHIP_PROFILE_BASIS_MODE are untouched; crate audits only record comparisons.",
+    "Delivery proof photos are EXIF/XMP/IPTC/GPS-stripped and stored privately in photo-intake/proofs/..., never in public product-images.",
+    "External partners remain blocked on every /m and /api/m route including /m/delivery and /api/m/delivery/30959 with HTTP 403 and no redirect.",
+    "Zero outbound writes to WooCommerce, WordPress, GoHighLevel, Katana, Clover, QuickBooks, FedEx, or live storage buckets."
+  ],
+  "screens": [
+    {
+      "id": "delivery-list-all",
+      "labelPlainEnglish": "Orders — list with Orders tab and pre-migration banner",
+      "captionPlainEnglish": "Orders & Delivery list with the Orders tab visible (pilot on), lane filter pills, Practice Mode banner, and the Database upgrade pending banner before 0098/0099.",
+      "urlPath": "/m/delivery",
+      "redactCustomerPii": true,
+      "expectText": [
+        "Orders & Delivery",
+        "Database upgrade pending",
+        "Practice run is on",
+        "White-Glove Delivery",
+        "FedEx LTL"
+      ],
+      "expectSelectorCount": [
+        { "selector": ".m-tab[data-tab=\"orders\"]", "exact": 1 },
+        { "selector": "[data-m-migration-pending=\"true\"]", "exact": 1 }
+      ]
+    },
+    {
+      "id": "delivery-list-white-glove",
+      "labelPlainEnglish": "Orders — filtered to White-Glove Delivery",
+      "captionPlainEnglish": "Lane filter applied to FACTORY_DELIVERY_TEAM.",
+      "urlPath": "/m/delivery?lane=FACTORY_DELIVERY_TEAM",
+      "redactCustomerPii": true,
+      "expectText": ["Orders & Delivery", "White-Glove Delivery"]
+    },
+    {
+      "id": "delivery-list-fedex-ltl",
+      "labelPlainEnglish": "Orders — filtered to FedEx LTL",
+      "captionPlainEnglish": "Lane filter applied to FEDEX_LTL.",
+      "urlPath": "/m/delivery?lane=FEDEX_LTL",
+      "redactCustomerPii": true,
+      "expectText": ["Orders & Delivery", "FedEx LTL"]
+    },
+    {
+      "id": "delivery-detail-offline-banner",
+      "labelPlainEnglish": "Order detail — offline queue banner and items card",
+      "captionPlainEnglish": "Order detail screen after tapping Save QC checklist offline: the Waiting for signal banner appears above the items and net dimensions card.",
+      "urlPath": "/m/delivery/30959",
+      "action": "offline-queue-banner",
+      "redactCustomerPii": true,
+      "expectText": ["1 update waiting for signal", "Tap to send", "Items on this order"],
+      "expectSelectorCount": [
+        { "selector": "[data-m-offline-banner=\"true\"][data-pending-count=\"1\"]", "exact": 1 }
+      ]
+    },
+    {
+      "id": "delivery-detail-qc",
+      "labelPlainEnglish": "Order detail — pre-release QC checklist",
+      "captionPlainEnglish": "Order detail screen showing items with net dimensions, HighLevel hand-off bar, and the pre-release QC checklist card.",
+      "urlPath": "/m/delivery/30959",
+      "redactCustomerPii": true,
+      "expectText": ["Pre-release QC checklist", "Save QC checklist"],
+      "expectSelectorCount": [
+        { "selector": "[data-m-qc-card=\"true\"]", "exact": 1 }
+      ],
+      "scrollToSelector": "[data-m-qc-card=\"true\"]"
+    },
+    {
+      "id": "delivery-detail-crate",
+      "labelPlainEnglish": "Order detail — tape-measure crate audit",
+      "captionPlainEnglish": "Side-by-side legacy and auto shipping estimate card with actual tape-measure inputs and practice-run preview confirmation.",
+      "urlPath": "/m/delivery/30959",
+      "action": "crate-preview",
+      "redactCustomerPii": true,
+      "expectText": ["Tape-measure crate audit", "Save crate audit", "Practice run"],
+      "expectSelectorCount": [
+        { "selector": "[data-m-crate-card=\"true\"]", "exact": 1 }
+      ],
+      "scrollToSelector": "[data-m-crate-card=\"true\"]"
+    },
+    {
+      "id": "delivery-detail-status-confirm",
+      "labelPlainEnglish": "Order detail — customer status update confirm sheet",
+      "captionPlainEnglish": "Confirmation sheet previewing the standard CC Patio status message before sending through HighLevel.",
+      "urlPath": "/m/delivery/30959?confirm=1",
+      "redactCustomerPii": true,
+      "expectText": ["Send this CC Patio status update?", "CC Patio"],
+      "expectSelectorCount": [
+        { "selector": "dialog[open][data-m-status-confirm=\"true\"]", "exact": 1 }
+      ]
+    }
+  ],
+  "partnerDeniedPaths": [
+    "/m",
+    "/m/products",
+    "/m/apps",
+    "/m/apps/team",
+    "/m/capture",
+    "/api/m/products",
+    "/api/m/photos/sign",
+    "/m/docs",
+    "/m/review",
+    "/api/m/review/decide",
+    "/m/delivery",
+    "/api/m/delivery/30959"
+  ]
+}

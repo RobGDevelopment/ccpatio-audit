@@ -3375,3 +3375,131 @@ export const deposit_relief_entries = pgTable(
 
 export type DepositReliefEntryRow = typeof deposit_relief_entries.$inferSelect;
 export type DepositReliefEntryInsert = typeof deposit_relief_entries.$inferInsert;
+
+/* ---------------------------------------------------------------------------
+ * Phase 5 — Delivery / assembly proofs, order ops events & crate audits (0098, 0099).
+ * Additive sidecar tables keyed by `woo_order_id`. `ecommerce_order_mirrors` stays read-only.
+ * RLS deny-all for Data API; app connects as owner via POSTGRES_URL.
+ * ------------------------------------------------------------------------- */
+
+export type DeliveryProofStage =
+  | "pre_release_qc"
+  | "dock_staged"
+  | "delivered_placed"
+  | "assembly_complete";
+
+export type OrderOpsEventType =
+  | "qc_checklist_completed"
+  | "status_message_sent"
+  | "attention_flagged";
+
+export type OrderQcChecks = {
+  weldFinishOk: boolean;
+  cushionsOk: boolean;
+  stoneTopOk: boolean;
+  hardwareCoversOk: boolean;
+};
+
+export const delivery_assembly_proofs = pgTable(
+  "delivery_assembly_proofs",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    client_capture_uuid: uuid("client_capture_uuid").notNull().unique(),
+    woo_order_id: text("woo_order_id").notNull(),
+    proof_stage: text("proof_stage").$type<DeliveryProofStage>().notNull(),
+    storage_bucket: text("storage_bucket")
+      .$type<"photo-intake">()
+      .notNull()
+      .default("photo-intake"),
+    storage_path: text("storage_path").notNull(),
+    sha256: text("sha256").notNull(),
+    pixel_width: integer("pixel_width").notNull(),
+    pixel_height: integer("pixel_height").notNull(),
+    captured_by_staff_id: uuid("captured_by_staff_id").references(() => hub_staff_members.id),
+    captured_at: timestamp("captured_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    index("delivery_assembly_proofs_order_idx").on(table.woo_order_id, table.captured_at),
+    check(
+      "delivery_assembly_proofs_stage_chk",
+      sql`${table.proof_stage} in ('pre_release_qc', 'dock_staged', 'delivered_placed', 'assembly_complete')`,
+    ),
+    check(
+      "delivery_assembly_proofs_bucket_chk",
+      sql`${table.storage_bucket} in ('photo-intake')`,
+    ),
+  ],
+).enableRLS();
+
+export type DeliveryAssemblyProofRow = typeof delivery_assembly_proofs.$inferSelect;
+export type DeliveryAssemblyProofInsert = typeof delivery_assembly_proofs.$inferInsert;
+
+export const ecommerce_order_ops_events = pgTable(
+  "ecommerce_order_ops_events",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    client_idempotency_key: uuid("client_idempotency_key").notNull().unique(),
+    woo_order_id: text("woo_order_id").notNull(),
+    fulfillment_mode: text("fulfillment_mode").$type<EcomFulfillmentMode>().notNull(),
+    event_type: text("event_type").$type<OrderOpsEventType>().notNull(),
+    qc_checks: jsonb("qc_checks").$type<OrderQcChecks | null>(),
+    ecommerce_stage_at_event: text("ecommerce_stage_at_event"),
+    ghl_outcome: text("ghl_outcome"),
+    recorded_by_staff_id: uuid("recorded_by_staff_id").references(() => hub_staff_members.id),
+    recorded_at: timestamp("recorded_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    index("ecommerce_order_ops_events_order_idx").on(table.woo_order_id, table.recorded_at),
+    check(
+      "ecommerce_order_ops_events_mode_chk",
+      sql`${table.fulfillment_mode} in ('SCOTTSDALE_PICKUP', 'SOLANA_BEACH_PICKUP', 'FACTORY_WILL_CALL_PHOENIX', 'FEDEX_LTL', 'FACTORY_DELIVERY_TEAM')`,
+    ),
+    check(
+      "ecommerce_order_ops_events_type_chk",
+      sql`${table.event_type} in ('qc_checklist_completed', 'status_message_sent', 'attention_flagged')`,
+    ),
+  ],
+).enableRLS();
+
+export type EcommerceOrderOpsEventRow = typeof ecommerce_order_ops_events.$inferSelect;
+export type EcommerceOrderOpsEventInsert = typeof ecommerce_order_ops_events.$inferInsert;
+
+export const ecommerce_order_crate_audits = pgTable(
+  "ecommerce_order_crate_audits",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    client_idempotency_key: uuid("client_idempotency_key").notNull().unique(),
+    woo_order_id: text("woo_order_id").notNull(),
+    sku_summary: text("sku_summary").notNull(),
+    actual_length_in: numeric("actual_length_in", { precision: 6, scale: 2 }).notNull(),
+    actual_width_in: numeric("actual_width_in", { precision: 6, scale: 2 }).notNull(),
+    actual_height_in: numeric("actual_height_in", { precision: 6, scale: 2 }).notNull(),
+    actual_weight_lbs: numeric("actual_weight_lbs", { precision: 7, scale: 2 }).notNull(),
+    solver_legacy_json: jsonb("solver_legacy_json").$type<Record<string, unknown>>().notNull(),
+    solver_auto_json: jsonb("solver_auto_json").$type<Record<string, unknown>>().notNull(),
+    measured_by_staff_id: uuid("measured_by_staff_id").references(() => hub_staff_members.id),
+    measured_at: timestamp("measured_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    index("ecommerce_order_crate_audits_order_idx").on(table.woo_order_id, table.measured_at),
+    check(
+      "ecommerce_order_crate_audits_len_chk",
+      sql`${table.actual_length_in} > 0 and ${table.actual_length_in} <= 300`,
+    ),
+    check(
+      "ecommerce_order_crate_audits_wid_chk",
+      sql`${table.actual_width_in} > 0 and ${table.actual_width_in} <= 150`,
+    ),
+    check(
+      "ecommerce_order_crate_audits_hgt_chk",
+      sql`${table.actual_height_in} > 0 and ${table.actual_height_in} <= 150`,
+    ),
+    check(
+      "ecommerce_order_crate_audits_wgt_chk",
+      sql`${table.actual_weight_lbs} > 0 and ${table.actual_weight_lbs} <= 5000`,
+    ),
+  ],
+).enableRLS();
+
+export type EcommerceOrderCrateAuditRow = typeof ecommerce_order_crate_audits.$inferSelect;
+export type EcommerceOrderCrateAuditInsert = typeof ecommerce_order_crate_audits.$inferInsert;

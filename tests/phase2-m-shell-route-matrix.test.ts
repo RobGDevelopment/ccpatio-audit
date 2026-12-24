@@ -92,6 +92,10 @@ const M_ROUTE_MATRIX: Record<string, MobileRouteEntry> = {
   "/api/m/docs/customer": { access: "staff", feature: "docs" },
   "/api/m/docs/private/[docId]/[filename]": { access: "staff", feature: "docs" },
   "/api/m/review/decide": { access: "staff", feature: "review" },
+  "/m/delivery": { access: "staff", feature: "orders_delivery" },
+  "/m/delivery/[wooOrderId]": { access: "staff", feature: "orders_delivery" },
+  "/m/open": { access: "staff", feature: "orders_delivery" },
+  "/api/m/delivery/[wooOrderId]": { access: "staff", feature: "orders_delivery" },
 };
 
 function listRouteFiles(dir: string, base: string): string[] {
@@ -121,8 +125,9 @@ describe("route matrix: every /m page and /api/m handler is classified", () => {
     ...listRouteFiles(apiDir, apiDir).map((r) => toUrlPath(r, "/api/m")),
   ];
 
-  it("finds the Phase 2, Phase 2.6, Phase 3, and Phase 4 routes", () => {
+  it("finds the Phase 2, Phase 2.6, Phase 3, Phase 4, and Phase 5 routes", () => {
     expect(routes.sort()).toEqual([
+      "/api/m/delivery/[wooOrderId]",
       "/api/m/docs/customer",
       "/api/m/docs/private/[docId]/[filename]",
       "/api/m/photos/commit",
@@ -132,9 +137,12 @@ describe("route matrix: every /m page and /api/m handler is classified", () => {
       "/m/apps",
       "/m/apps/team",
       "/m/capture",
+      "/m/delivery",
+      "/m/delivery/[wooOrderId]",
       "/m/docs",
       "/m/icon/[size]",
       "/m/login",
+      "/m/open",
       "/m/products",
       "/m/products/[sku]",
       "/m/review",
@@ -409,6 +417,10 @@ describe("requireMobileStaff (Layer 2 roster re-check)", () => {
       "src/app/api/m/docs/customer/route.ts",
       "src/app/api/m/docs/private/[docId]/[filename]/route.ts",
       "src/app/api/m/review/decide/route.ts",
+      "src/app/(phone)/m/delivery/page.tsx",
+      "src/app/(phone)/m/delivery/[wooOrderId]/page.tsx",
+      "src/app/(phone)/m/open/page.tsx",
+      "src/app/api/m/delivery/[wooOrderId]/route.ts",
     ]) {
       expect(read(rel), rel).toMatch(/await requireMobileStaff\("\/(?:api\/)?m[^"]*"(?:,\s*\{[^}]*\})?\)/);
     }
@@ -421,9 +433,10 @@ describe("requireMobileStaff (Layer 2 roster re-check)", () => {
     expect(read("src/app/(phone)/m/capture/page.tsx")).toMatch(
       /await requireMobileStaff\("\/m\/capture",\s*\{\s*requiredFeature:\s*"capture"\s*\}\)/,
     );
-    expect(read("src/app/api/m/photos/sign/route.ts")).toMatch(
-      /await requireMobileStaff\("\/api\/m\/photos\/sign",\s*\{\s*requiredFeature:\s*"capture"\s*\}\)/,
-    );
+    // Target-based gating: `target: "proof"` requires `orders_delivery`, other targets require `capture`.
+    const signSrc = read("src/app/api/m/photos/sign/route.ts");
+    expect(signSrc).toMatch(/peekIsProofTarget\(rawText,\s*oversized\)\s*\?\s*"orders_delivery"\s*:\s*"capture"/);
+    expect(signSrc).toMatch(/await requireMobileStaff\("\/api\/m\/photos\/sign",\s*\{\s*requiredFeature\s*\}\)/);
     expect(read("src/app/api/m/photos/commit/route.ts")).toMatch(
       /await requireMobileStaff\("\/api\/m\/photos\/commit",\s*\{\s*requiredFeature:\s*"capture"\s*\}\)/,
     );
@@ -433,6 +446,10 @@ describe("requireMobileStaff (Layer 2 roster re-check)", () => {
       ["src/app/api/m/docs/customer/route.ts", "\\/api\\/m\\/docs\\/customer", "docs"],
       ["src/app/api/m/docs/private/[docId]/[filename]/route.ts", "\\/api\\/m\\/docs\\/private\\/\\[docId\\]\\/\\[filename\\]", "docs"],
       ["src/app/api/m/review/decide/route.ts", "\\/api\\/m\\/review\\/decide", "review"],
+      ["src/app/(phone)/m/delivery/page.tsx", "\\/m\\/delivery", "orders_delivery"],
+      ["src/app/(phone)/m/delivery/[wooOrderId]/page.tsx", "\\/m\\/delivery\\/\\[wooOrderId\\]", "orders_delivery"],
+      ["src/app/(phone)/m/open/page.tsx", "\\/m\\/open", "orders_delivery"],
+      ["src/app/api/m/delivery/[wooOrderId]/route.ts", "\\/api\\/m\\/delivery\\/\\[wooOrderId\\]", "orders_delivery"],
     ] as const) {
       expect(read(rel), rel).toMatch(
         new RegExp(`await requireMobileStaff\\("${route}",\\s*\\{\\s*requiredFeature:\\s*"${feature}"\\s*\\}\\)`),
