@@ -2,7 +2,7 @@
  * Finish Intake & Media Certification — DDL ensure, list, crop apply, promote, SKU preview.
  * Never overwrites Mia-edited display_name on already-customized ecommerce_finish_assets rows.
  */
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { eq, sql, desc, asc } from "drizzle-orm";
 import sharp from "sharp";
 import { getDb } from "@/server/db/client";
@@ -204,6 +204,79 @@ export async function listFinishIntake(opts?: {
     filtered = rows.filter((r) => r.status === status);
   }
   return filtered.map(toFinishIntakeView);
+}
+
+function categoryFolderForMaterial(materialClass: MaterialClass): string {
+  switch (materialClass) {
+    case "dekton":
+      return "Dekton";
+    case "powder":
+      return "Powder";
+    case "addon":
+      return "Addons";
+    case "ultraleather":
+      return "Ultraleather";
+    case "sunbrella":
+    default:
+      return "Fabrics";
+  }
+}
+
+/**
+ * Insert-only swatch staging from `/m/capture`. Always creates a new `status: "pending"`
+ * row with a unique `m-capture:<uuid>` source key; never updates or overwrites certified rows.
+ */
+export async function stageMobileSwatchIntake(input: {
+  rawReferenceUrl: string;
+  displayName: string;
+  materialClass: MaterialClass;
+  vendorSku?: string | null;
+  patternMode: "solid" | "repeat";
+  repeatWIn?: number | null;
+  repeatHIn?: number | null;
+  sourceWidth?: number | null;
+  sourceHeight?: number | null;
+  originalFilename?: string | null;
+  actor: string;
+}): Promise<FinishIntakeView> {
+  await ensureFinishIntakeTables();
+  const db = getDb();
+  const sourceKey = `m-capture:${randomUUID()}`;
+  const isRepeat = input.patternMode === "repeat";
+  const filename = (input.originalFilename?.trim() || "mobile-swatch.jpg").slice(0, 120);
+  const proposedSku = mintCanonicalFinishSku(input.displayName, input.materialClass);
+
+  const [row] = await db
+    .insert(finish_intake)
+    .values({
+      source_key: sourceKey,
+      category_folder: categoryFolderForMaterial(input.materialClass),
+      original_filename: filename,
+      raw_reference_url: input.rawReferenceUrl,
+      source_width:
+        typeof input.sourceWidth === "number" && Number.isFinite(input.sourceWidth)
+          ? Math.round(input.sourceWidth)
+          : null,
+      source_height:
+        typeof input.sourceHeight === "number" && Number.isFinite(input.sourceHeight)
+          ? Math.round(input.sourceHeight)
+          : null,
+      material_class: input.materialClass,
+      display_name: input.displayName.trim(),
+      vendor_sku: input.vendorSku?.trim() || null,
+      pattern_mode: isRepeat ? "striped" : "solid",
+      repeat_w_in: isRepeat && input.repeatWIn != null ? String(input.repeatWIn) : null,
+      repeat_h_in: isRepeat && input.repeatHIn != null ? String(input.repeatHIn) : null,
+      proposed_sku: proposedSku,
+      status: "pending",
+      raw_source_file: `mobile:${input.actor}`,
+    })
+    .returning();
+
+  if (!row) {
+    throw new Error("Could not stage the swatch for review.");
+  }
+  return toFinishIntakeView(row);
 }
 
 export function defaultUvScale(materialClass: MaterialClass | null | undefined): number {

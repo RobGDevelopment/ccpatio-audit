@@ -33,8 +33,17 @@ interface PhaseScreenSpec {
   labelPlainEnglish: string;
   captionPlainEnglish: string;
   urlPath: string;
-  /** Optional in-page step before the screenshot. */
-  action?: "otp-paused" | "open-asset-sheet";
+  /**
+   * Optional in-page step before the screenshot. Phase 3 adds `/m/capture` steps; every one is
+   * local to :3105 (file inputs are filled in-process, and the sign route answers 503 in QA).
+   */
+  action?:
+    | "otp-paused"
+    | "open-asset-sheet"
+    | "capture-gallery"
+    | "capture-heic-415"
+    | "capture-practice-paused"
+    | "open-scanner";
   /** Take this screen without a staff session (sign-in screens). */
   signedOut?: boolean;
   /** Sign the QA staff session with this role instead (e.g. a non-exec view of a gated card). */
@@ -334,6 +343,44 @@ async function runStep(page: Page, step: PhaseScreenSpec["action"]): Promise<boo
     const text = (await page.textContent(".m-notice")) ?? "";
     await page.fill("#m-login-email", ""); // keep the address out of the screenshot
     return /paused/i.test(text);
+  }
+  if (step === "open-scanner") {
+    // Headless Chromium has no camera grant, so the modal shows its plain camera notice and the
+    // manual SKU field; no barcode library is fetched from another host (same-origin chunk only).
+    await page.click("[data-testid=open-scanner-btn]");
+    await page.waitForSelector("dialog.m-sheet[open] #m-scanner-manual", { timeout: 8_000 });
+    await page.waitForTimeout(800);
+    return page.locator("dialog.m-sheet[open] #m-scanner-manual").isVisible();
+  }
+  if (step === "capture-gallery" || step === "capture-heic-415" || step === "capture-practice-paused") {
+    await page.getByRole("button", { name: "Product angles", exact: true }).click();
+    await page.waitForSelector("[data-slot]", { timeout: 5_000 });
+    const slots = await page.locator("[data-slot]").count();
+    if (step === "capture-gallery") return slots === 4;
+    const input = page.locator('[data-capture-input="library"]');
+    if (step === "capture-heic-415") {
+      // ISO-BMFF `ftypheic` header renamed .heic: refused in the browser before any upload.
+      const heic = Buffer.alloc(32);
+      heic.writeUInt32BE(32, 0);
+      heic.write("ftypheic", 4, "ascii");
+      await input.setInputFiles({ name: "chair.heic", mimeType: "image/heic", buffer: heic });
+      await page.waitForSelector('.m-notice[data-tone="err"]', { timeout: 8_000 });
+      const text = (await page.textContent('.m-notice[data-tone="err"]')) ?? "";
+      return /not supported/i.test(text);
+    }
+    // A 2 MP JPEG: the browser quality pass warns, then the local sign route answers 503
+    // ("storage is paused") because QA_EGRESS_BLOCK=1, so nothing leaves the machine.
+    const sharp = (await import("sharp")).default;
+    const jpeg = await sharp({ create: { width: 1920, height: 1080, channels: 3, background: "#8a7a66" } })
+      .jpeg({ quality: 70 })
+      .toBuffer();
+    await input.setInputFiles({ name: "front.jpg", mimeType: "image/jpeg", buffer: jpeg });
+    await page.waitForFunction(
+      () => /paused/i.test(document.querySelector('.m-notice[data-tone="err"]')?.textContent ?? ""),
+      undefined,
+      { timeout: 20_000 },
+    );
+    return true;
   }
   const thumb = page.locator("[data-asset-thumb]").first();
   if ((await thumb.count()) === 0) return false;

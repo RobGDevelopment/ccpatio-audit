@@ -198,6 +198,8 @@
     "@types/three": "^0.186.0",
     "@woocommerce/woocommerce-rest-api": "^1.0.2",
     "@xyflow/react": "^12.11.3",
+    "@zxing/browser": "^0.2.1",
+    "@zxing/library": "^0.23.0",
     "ai": "^7.1.5",
     "axios": "^1.19.0",
     "cheerio": "^1.2.0",

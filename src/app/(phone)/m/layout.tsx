@@ -5,7 +5,7 @@
  *   no flash on load.
  * - Performs NO auth of its own: layouts do not re-run on client navigation. The proxy (Layer 1)
  *   and the Layer 2 roster check in every page do that.
- * - Tabs: Home · Products · Apps. Later phases add tabs. The active tab and partner/login tab
+ * - Tabs: Home · Products · Capture · Apps. Later phases add tabs. The active tab and partner/login tab
  *   visibility come from markers each page renders (CSS `:has()`), so the shell needs no client JS.
  */
 import type { Metadata, Viewport } from "next";
@@ -85,12 +85,21 @@ export default async function MobileLayout({ children }: { children: React.React
       <main className="m-main" style={{ paddingTop: 16 }}>
         {children}
       </main>
+      <style
+        dangerouslySetInnerHTML={{
+          __html:
+            '[data-m-theme]:has([data-m-active="capture"]) .m-tab[data-tab="capture"] { color: var(--m-accent-on-primary); background: var(--m-accent-primary); }',
+        }}
+      />
       <nav className="m-tabbar" aria-label="Main">
         <Link className="m-tab" data-tab="home" href="/m">
           {M_COPY.tabHome}
         </Link>
         <Link className="m-tab" data-tab="products" href="/m/products">
           {M_COPY.tabProducts}
+        </Link>
+        <Link className="m-tab" data-tab="capture" href="/m/capture">
+          {M_COPY.tabCapture}
         </Link>
         <Link className="m-tab" data-tab="apps" href="/m/apps">
           {M_COPY.tabApps}

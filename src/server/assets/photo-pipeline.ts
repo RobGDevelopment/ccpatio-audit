@@ -24,6 +24,8 @@
 import { createHash } from "node:crypto";
 import sharp from "sharp";
 import { and, eq, inArray } from "drizzle-orm";
+import { detectHeicBrand } from "@/lib/camera/quality-thresholds";
+import { HEIC_UNSUPPORTED_MESSAGE } from "@/lib/image-upload";
 import { getSupabaseUrl } from "@/lib/supabase-env";
 import { getDb } from "@/server/db/client";
 import { woo_media_attachment_map } from "@/server/db/schema";
@@ -56,6 +58,15 @@ export const PHOTO_STAGED_MISSING_MESSAGE =
 
 export function photoTooLargeMessage(megapixels: number): string {
   return `This photo is ${megapixels.toFixed(1)} megapixels, which is over the 52 megapixel limit. Take it at a normal camera setting (12–48 MP) or save a smaller copy, then upload it again.`;
+}
+
+export function photoMasterTooLargeMessage(byteSize: number, maxBytes: number): string {
+  const mb = (n: number) => (n / (1024 * 1024)).toFixed(1);
+  return `This photo is ${mb(byteSize)} MB after processing, over the ${mb(maxBytes)} MB limit for this photo type. Shoot at 12 MP or choose a smaller original.`;
+}
+
+export function photoTooSmallMessage(megapixels: number, minMegapixels: number): string {
+  return `This photo is ${megapixels.toFixed(1)} megapixels, below the ${minMegapixels.toFixed(1)} megapixel minimum. Retake at full resolution or choose a sharper original photo.`;
 }
 
 // ── Flags ────────────────────────────────────────────────────────────────────
@@ -192,7 +203,10 @@ export function sha256Hex(bytes: Uint8Array): string {
 }
 
 /** Header-only dimension check (no pixel decode), oriented the way the photo will display. */
-async function readGuardedMetadata(bytes: Uint8Array, maxPixels: number) {
+async function readGuardedMetadata(bytes: Uint8Array, maxPixels: number, minPixels?: number) {
+  if (detectHeicBrand(bytes)) {
+    throw new PhotoRejectedError(415, HEIC_UNSUPPORTED_MESSAGE);
+  }
   let meta: sharp.Metadata;
   try {
     meta = await sharp(bytes, { limitInputPixels: false }).metadata();
@@ -204,6 +218,12 @@ async function readGuardedMetadata(bytes: Uint8Array, maxPixels: number) {
   if (!(width > 0 && height > 0)) throw new PhotoRejectedError(415, PHOTO_UNREADABLE_MESSAGE);
   if (width * height > maxPixels) {
     throw new PhotoRejectedError(422, photoTooLargeMessage((width * height) / 1_000_000));
+  }
+  if (typeof minPixels === "number" && minPixels > 0 && width * height < minPixels) {
+    throw new PhotoRejectedError(
+      422,
+      photoTooSmallMessage((width * height) / 1_000_000, minPixels / 1_000_000),
+    );
   }
   return meta;
 }
@@ -234,13 +254,18 @@ export async function buildWooWebDerivative(
  */
 export async function processPhotoBytes(
   input: Uint8Array,
-  opts: { masterExt?: keyof typeof MASTER_FORMATS; maxPixels?: number; naming?: WooWebNaming | null } = {},
+  opts: {
+    masterExt?: keyof typeof MASTER_FORMATS;
+    maxPixels?: number;
+    minPixels?: number;
+    naming?: WooWebNaming | null;
+  } = {},
 ): Promise<ProcessedPhoto> {
   const maxPixels = opts.maxPixels ?? PHOTO_MAX_PIXELS;
   if (input.byteLength > PHOTO_MAX_BYTES) {
     throw new PhotoRejectedError(413, "Photos must be 50 MB or smaller.");
   }
-  const meta = await readGuardedMetadata(input, maxPixels);
+  const meta = await readGuardedMetadata(input, maxPixels, opts.minPixels);
   const ext: keyof typeof MASTER_FORMATS =
     opts.masterExt ?? (meta.format === "png" ? "png" : meta.format === "webp" ? "webp" : "jpg");
 
@@ -379,6 +404,14 @@ export async function commitStagedPhoto(input: {
   masterPath: string;
   stagingKey?: string;
   storage?: PhotoStorage;
+  /** Optional minimum native pixel floor (e.g. Phase 3 quality gates). */
+  minPixels?: number;
+  /**
+   * Optional ceiling on the processed master's byte size (e.g. the asset vault's 15 MB gallery
+   * cap). Checked BEFORE any write to product-images, so an over-cap master is never stored and
+   * then deleted by a downstream registrar; the staged object is removed and a 413 is returned.
+   */
+  maxMasterBytes?: number;
   /** Optional SEO naming for the web derivative; omitted → `woo-web/cc-patio-{sha12}.webp`. */
   naming?: WooWebNaming | null;
 }): Promise<CommittedPhoto | PhotoCommitFailure> {
@@ -401,7 +434,11 @@ export async function commitStagedPhoto(input: {
 
   let processed: ProcessedPhoto;
   try {
-    processed = await processPhotoBytes(staged, { masterExt, naming: input.naming });
+    processed = await processPhotoBytes(staged, {
+      masterExt,
+      minPixels: input.minPixels,
+      naming: input.naming,
+    });
   } catch (error: unknown) {
     if (error instanceof PhotoRejectedError) {
       // A rejected photo is never promoted; drop the staged bytes now rather than in 24 h.
@@ -409,6 +446,20 @@ export async function commitStagedPhoto(input: {
       return { ok: false, status: error.status, error: error.message };
     }
     throw error;
+  }
+
+  if (
+    typeof input.maxMasterBytes === "number" &&
+    input.maxMasterBytes > 0 &&
+    processed.master.byteLength > input.maxMasterBytes
+  ) {
+    // Over the caller's registrar cap: never write to product-images; drop staging now.
+    await storage.remove(PHOTO_INTAKE_BUCKET, [stagingKey]).catch(() => undefined);
+    return {
+      ok: false,
+      status: 413,
+      error: photoMasterTooLargeMessage(processed.master.byteLength, input.maxMasterBytes),
+    };
   }
 
   try {

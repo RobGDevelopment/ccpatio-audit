@@ -9,11 +9,11 @@
  *   same public fields as staff (stricter than `redactListingForPartner`).
  * - Photos open in the in-DOM `AssetSheet`, never at top level.
  */
-import { and, asc, eq, ilike, isNull, or, type SQL } from "drizzle-orm";
+import { and, asc, eq, ilike, isNull, or, sql, type SQL } from "drizzle-orm";
 import Link from "next/link";
 import { forbidden, redirect } from "next/navigation";
 import { AssetThumbButton } from "@/components/m/AssetSheet";
-import { M_COPY } from "@/lib/m/m-copy";
+import { isMobileSkuParam, M_COPY } from "@/lib/m/m-copy";
 import { getDb } from "@/server/db/client";
 import { catalog_ship_profiles, ecommerce_listings, finished_goods_catalog } from "@/server/db/schema";
 import { resolveRosterNetDims } from "@/server/ecommerce/build-dims";
@@ -67,6 +67,15 @@ async function loadProducts(search: string): Promise<ProductCard[] | null> {
     if (match) filters.push(match);
   }
   try {
+    const orderClauses: SQL[] = search
+      ? [asc(ecommerce_listings.product_name), asc(ecommerce_listings.global_sku)]
+      : [
+          sql`CASE WHEN (${ecommerce_listings.gallery_image_urls}->>0 LIKE 'https://%' AND ${ecommerce_listings.aluminum_msrp} IS NOT NULL) THEN 0 WHEN (${ecommerce_listings.gallery_image_urls}->>0 LIKE 'https://%' OR ${ecommerce_listings.aluminum_msrp} IS NOT NULL) THEN 1 ELSE 2 END`,
+          sql`(${ecommerce_listings.global_sku} LIKE '3P-%') ASC`,
+          asc(ecommerce_listings.product_name),
+          asc(ecommerce_listings.global_sku),
+        ];
+
     const rows = await getDb()
       .select({
         id: ecommerce_listings.id,
@@ -92,7 +101,7 @@ async function loadProducts(search: string): Promise<ProductCard[] | null> {
       .leftJoin(finished_goods_catalog, eq(finished_goods_catalog.global_sku, ecommerce_listings.global_sku))
       .leftJoin(catalog_ship_profiles, eq(catalog_ship_profiles.global_sku, ecommerce_listings.global_sku))
       .where(and(...filters))
-      .orderBy(asc(ecommerce_listings.product_name), asc(ecommerce_listings.global_sku))
+      .orderBy(...orderClauses)
       .limit(MOBILE_PRODUCTS_PAGE_LIMIT);
 
     return rows.map((r) => {
@@ -219,18 +228,42 @@ export default async function MobileProductsPage({
                 label={p.name}
                 item={p.photoUrl ? { url: p.photoUrl, title: p.name, kind: "image" } : null}
               />
-              <div style={{ minWidth: 0 }}>
-                <p className="m-product-name">{p.name}</p>
-                <p className="m-meta">
-                  {p.sku} · {p.collection}
-                </p>
-                {p.dims ? (
-                  <p className="m-meta" data-net-dims="true">
-                    {p.dims}
+              {isMobileSkuParam(p.sku) ? (
+                <Link
+                  href={`/m/products/${encodeURIComponent(p.sku)}`}
+                  style={{
+                    display: "block",
+                    minWidth: 48,
+                    minHeight: 48,
+                    color: "inherit",
+                    textDecoration: "none",
+                  }}
+                >
+                  <p className="m-product-name">{p.name}</p>
+                  <p className="m-meta">
+                    {p.sku} · {p.collection}
                   </p>
-                ) : null}
-                {p.msrp ? <p className="m-meta">From {p.msrp}</p> : null}
-              </div>
+                  {p.dims ? (
+                    <p className="m-meta" data-net-dims="true">
+                      {p.dims}
+                    </p>
+                  ) : null}
+                  {p.msrp ? <p className="m-meta">From {p.msrp}</p> : null}
+                </Link>
+              ) : (
+                <div style={{ minWidth: 0 }}>
+                  <p className="m-product-name">{p.name}</p>
+                  <p className="m-meta">
+                    {p.sku} · {p.collection}
+                  </p>
+                  {p.dims ? (
+                    <p className="m-meta" data-net-dims="true">
+                      {p.dims}
+                    </p>
+                  ) : null}
+                  {p.msrp ? <p className="m-meta">From {p.msrp}</p> : null}
+                </div>
+              )}
             </li>
           ))}
         </ul>

@@ -53,6 +53,7 @@ export const M_COPY = {
   migrationPending: "Database upgrade pending — saving is paused.",
   tabHome: "Home",
   tabProducts: "Products",
+  tabCapture: "Capture",
   tabApps: "Apps",
   themeDark: "Showroom Dark",
   themeDaylight: "Arizona Daylight",
@@ -138,6 +139,85 @@ export const M_COPY = {
   teamBannerNoFeatures: "Pick at least one tool before saving.",
   teamBannerNotFound: "That account could not be found.",
   teamBannerRosterTooLarge: "The staff list is too large to manage on this screen.",
+  captureTitle: "Capture",
+  captureSubtitle: "Take full-resolution photos, stage swatches, or scan a product tag.",
+  captureTargetFloorStock: "Floor stock",
+  captureTargetGallery: "Product angles",
+  captureTargetSwatch: "Swatch",
+  captureSkuLabel: "Product SKU",
+  captureSkuPlaceholder: "Example: FIN-BRV-CLB-CHA-34X34",
+  captureWebsiteLabel: "Also use as the website featured photo",
+  captureAngleFront: "Front",
+  captureAngleThreeQuarter: "Three-quarter",
+  captureAngleDetail: "Detail",
+  captureAngleLifestyle: "Lifestyle",
+  captureTakePhoto: "Take photo",
+  captureChoosePhoto: "Choose photo",
+  captureTakeSwatchPhoto: "Take swatch photo",
+  captureChooseSwatchPhoto: "Choose swatch photo",
+  captureUploading: "Uploading photo…",
+  captureRetrying: "Connection hiccup — retrying with a fresh upload link…",
+  captureSaved: "Photo saved to the HUB.",
+  captureSavedWithWarning: "Photo saved to the HUB with a sharpness or size warning.",
+  captureBelowRecommendedWarning:
+    "Photo saved, though it is below the recommended 12 MP. Reshoot closer for sharper detail if needed.",
+  captureGalleryEditRequired: "Only catalog editors can add product angle photos or swatches.",
+  captureQualityAdvisoryBadge: "Advisory checks on (below 6 MP blocked)",
+  captureQualityEnforceBadge: "Strict size checks on (below 12 MP blocked)",
+  captureSwatchTitle: "Stage a swatch",
+  captureSwatchSubtitle: "New swatches go straight to review as Pending and never overwrite certified swatches.",
+  captureSwatchNameLabel: "Display name",
+  captureSwatchMaterialLabel: "Material type",
+  captureSwatchVendorCodeLabel: "Vendor code (optional)",
+  captureSwatchSampleWidthLabel: "Sample width (in)",
+  captureSwatchSampleHeightLabel: "Sample height (in)",
+  captureSwatchSolid: "Solid color",
+  captureSwatchRepeat: "Repeating pattern",
+  captureSwatchRepeatWidthLabel: "Repeat width (in)",
+  captureSwatchRepeatHeightLabel: "Repeat height (in)",
+  captureSwatchSaved: "Swatch staged for review as Pending.",
+  captureSwatchError413: "Photos must be 50 MB or smaller.",
+  captureSwatchError415:
+    "That file type is not supported. Save the photo as a JPG, PNG, or WebP (iPhone: Settings → Camera → Formats → Most Compatible).",
+  captureError422: "This photo did not meet the minimum size or details check. Retake at full resolution and try again.",
+  captureStoragePaused: "Photo storage is paused during this local practice check.",
+  captureUploadFailed: "Could not upload the photo right now. Check your connection and try again.",
+  captureGalleryTooLarge:
+    "Product angle photos must be 15 MB or smaller. Shoot at 12 MP (not 48 MP) or choose a smaller original.",
+  captureSaveFailed: "The photo uploaded, but it could not be added to the product right now. Please try again.",
+  captureRequestTooLarge: "Upload request is too large.",
+  captureInvalidRequest: "Something went wrong with that upload. Please try again.",
+  captureInvalidSku: "Enter a valid product SKU.",
+  captureInvalidSlot: "Choose a valid photo angle.",
+  captureSignInAgain: "Please sign in again to continue.",
+  captureMaterialSunbrella: "Sunbrella fabric",
+  captureMaterialUltraleather: "Ultraleather",
+  captureMaterialDekton: "Dekton stone",
+  captureMaterialPowder: "Powder coat",
+  captureMaterialAddon: "Add-on material",
+  scannerOpenButton: "Scan tag",
+  scannerTitle: "Scan barcode or QR",
+  scannerTorchOn: "Flashlight on",
+  scannerTorchOff: "Flashlight",
+  scannerTorchUnavailable: "Flashlight unavailable",
+  scannerManualLabel: "Or enter SKU manually",
+  scannerManualPlaceholder: "Example: FIN-BRV-SWG-96X32",
+  scannerLookupButton: "Look up SKU",
+  scannerChecking: "Looking up product…",
+  scannerNotFound: "No product matched that code. Check the SKU and try again.",
+  scannerCameraError: "Camera preview could not start. Enter the SKU manually below.",
+  scannerScanningHint: "Point the camera at a barcode or QR tag.",
+  productBackToList: "Back to Products",
+  productShootPhotos: "Shoot photos",
+  productDetailsTitle: "Product details",
+  productGalleryTitle: "Photos",
+  productNoPhotos: "No photos yet.",
+  productArTitle: "1:1 real-size patio preview",
+  productArIos: "View in your space (iPhone)",
+  productArAndroid: "View in your space (Android)",
+  productSiblingsTitle: "Related listings for this SKU",
+  productNetDimsNote: "Sizes shown are the furniture itself, not the shipping crate.",
+  productUnavailable: "This product is not available right now. Please try again in a minute.",
 } as const;
 
 function escapeRegExp(raw: string): string {
@@ -151,6 +231,14 @@ export function findBannedUiJargon(renderedText: string): string[] {
     const pattern = escapeRegExp(term).replace("-", "[-\\s]?");
     return new RegExp(`\\b${pattern}\\b`, "i").test(text);
   });
+}
+
+/** Matches `SKU_PATTERN` in `src/lib/product-image-url.ts`. */
+export const MOBILE_SKU_PARAM_REGEX = /^[A-Z0-9][A-Z0-9._-]{0,79}$/;
+
+/** True only for single-segment SKUs safe to route to `/m/products/[sku]`. */
+export function isMobileSkuParam(raw: string | null | undefined): boolean {
+  return typeof raw === "string" && MOBILE_SKU_PARAM_REGEX.test(raw) && !raw.includes("..");
 }
 
 /**

@@ -1,0 +1,155 @@
+{
+  "phaseNumber": 3,
+  "phaseTitlePlainEnglish": "Full-resolution camera capture, swatch staging, barcode scanner and 1:1 AR preview",
+  "executiveSummary": "Phase 3 adds the phone Capture tab with guided floor-stock and 4-angle product photo uploads straight to private HUB storage through the existing GPS-stripping photo pipeline, insert-only swatch staging into the existing Pending review queue, a lazy-loaded barcode and QR tag scanner, photo-first unfiltered product ordering, and a product detail screen with 1:1 patio AR preview (suppressed on stand-in 3D models). Zero SQL migrations and zero outbound WooCommerce writes.",
+  "whatWasBuilt": [
+    "Pure camera quality gate helper with ISO-BMFF HEIC brand detection, advisory and strict pixel floors, and fast 512 px downsample blur/glare/exposure checks.",
+    "Photo pipeline extension sniffing raw HEIC before image decoding (HTTP 415) and enforcing optional minimum pixel floors (HTTP 422) with immediate staging cleanup.",
+    "Insert-only swatch staging helper saving new phone swatches as Pending without ever overwriting certified studio swatches.",
+    "Direct-to-storage JSON-only sign and commit API routes enforcing staff auth, capture tool access, merchandising edit checks, and local QA egress guards.",
+    "Capture hub with floor stock, 4-angle product checklist, swatch capture form, and lazy barcode/QR scanner modal adding zero bytes to the initial Home load.",
+    "Photo-first and MSRP-first unfiltered /m/products ordering plus single-segment /m/products/[sku] detail screen with gallery viewer, Shoot photos link, and 1:1 AR anchors suppressed for stand-in models."
+  ],
+  "bugsCaughtAndRepaired": [
+    {
+      "titlePlainEnglish": "Upload links were handed to people who cannot edit the catalog",
+      "whatHappened": "The upload-link step checked the Capture tool but not catalog-editor rights for product angle photos and swatches, so a capture-only account could park photos in private storage that the save step would then refuse.",
+      "howRepaired": "The upload-link step now runs the same catalog-editor check as the save step and refuses with a plain 403 before any upload link is made. Floor stock photos are unchanged."
+    },
+    {
+      "titlePlainEnglish": "Large product angle photos were saved and then thrown away",
+      "whatHappened": "Phone uploads allow up to 50 MB, but the catalog gallery only registers photos up to 15 MB. A larger photo was written to public product storage, then deleted by the gallery check, leaving a stray web copy and a technical error on the phone.",
+      "howRepaired": "Oversized product angle photos are now refused before upload with a plain message, and the save step checks the processed size before anything is written to product storage."
+    },
+    {
+      "titlePlainEnglish": "Server error details could reach the phone screen",
+      "whatHappened": "When saving a photo failed, the raw storage or database message was sent back to the phone, and an unexpected image-processing failure could surface as a blank server error.",
+      "howRepaired": "Every failure now returns one of the plain-English messages from the phone copy list, and unexpected processing failures return a clean retryable error instead of a crash."
+    },
+    {
+      "titlePlainEnglish": "Oversized upload requests were read into memory before being refused",
+      "whatHappened": "The sign and save steps read the whole request body before checking the 4 KB limit.",
+      "howRepaired": "A declared size over 4 KB is refused without reading the body, still after the sign-in and partner checks so partners always get 403."
+    },
+    {
+      "titlePlainEnglish": "A few new phone messages were typed inline instead of in the phone copy list",
+      "whatHappened": "Some new messages lived inside individual screens, outside the reviewed plain-English copy list, and phones could show raw error codes.",
+      "howRepaired": "All new messages moved into the phone copy list (jargon-tested), and the capture screens show only plain messages."
+    }
+  ],
+  "safetySwitches": [
+    {
+      "label": "Camera quality gate mode",
+      "currentMode": "Advisory (below 6 MP blocked)",
+      "statusNote": "Default when unset. Warns below 12 MP and blocks below 6 MP; strict mode blocks below 12 MP."
+    },
+    {
+      "label": "Website product sync",
+      "currentMode": "Practice mode (log)",
+      "statusNote": "Phone photo uploads update the HUB only; nothing is pushed to WooCommerce."
+    },
+    {
+      "label": "Tool gate mode",
+      "currentMode": "Practice run (log)",
+      "statusNote": "Default when unset. Capture tool gates are wired across /m/capture and /api/m/photos/*."
+    },
+    {
+      "label": "Email sign-in codes",
+      "currentMode": "Off",
+      "statusNote": "No sign-in code emails can be sent during QA."
+    }
+  ],
+  "stillProtected": [
+    "Zero SQL migrations; database schema and migration journal remain unchanged at idx 98.",
+    "External partners remain blocked on every /m and /api/m route including /m/capture and /api/m/photos/sign with HTTP 403 and no redirect.",
+    "Uploaded photos are stripped of EXIF, XMP, and IPTC location metadata before promotion.",
+    "Stand-in 3D models never show AR preview buttons on product detail screens.",
+    "Zero outbound writes to WooCommerce, WordPress, GoHighLevel, Katana, Clover, QuickBooks, FedEx, or live storage buckets."
+  ],
+  "screens": [
+    {
+      "id": "products-unfiltered",
+      "labelPlainEnglish": "Products — unfiltered photo-first and price-first ordering",
+      "captionPlainEnglish": "Unfiltered /m/products leads with photographed, priced CC Patio furniture instead of bare alphabetical 3P rows (the first five cards are all FIN furniture).",
+      "urlPath": "/m/products",
+      "expectText": ["Products", "Capture"],
+      "expectSelectorCount": [
+        { "selector": ".m-list > li.m-product:nth-child(-n+5)[data-sku^=\"FIN-\"]", "exact": 5 },
+        { "selector": ".m-list > li.m-product:nth-child(-n+5)[data-sku^=\"3P-\"]", "exact": 0 }
+      ]
+    },
+    {
+      "id": "capture-hub",
+      "labelPlainEnglish": "Capture — hub with floor stock, product angles and tag scanner",
+      "captionPlainEnglish": "Guided Capture hub with Floor stock, Product angles, Scan tag, Take photo and Choose photo controls sized for touch.",
+      "urlPath": "/m/capture",
+      "expectText": ["Capture", "Scan tag", "Take photo", "Choose photo", "Stage a swatch"]
+    },
+    {
+      "id": "capture-gallery",
+      "labelPlainEnglish": "Capture — 4-angle guided product photo slots",
+      "captionPlainEnglish": "Product angles selected for the QA product: Front, Three-quarter, Detail and Lifestyle slots with separate camera and library buttons.",
+      "urlPath": "/m/capture?sku=FIN-BRV-CLB-CHA-34X34",
+      "action": "capture-gallery",
+      "expectText": ["Front", "Three-quarter", "Detail", "Lifestyle"],
+      "expectSelectorCount": [
+        { "selector": "[data-slot]", "exact": 4 },
+        { "selector": "input#m-capture-sku[value=\"FIN-BRV-CLB-CHA-34X34\"]", "exact": 1 }
+      ]
+    },
+    {
+      "id": "capture-swatch",
+      "labelPlainEnglish": "Capture — swatch staging form",
+      "captionPlainEnglish": "Stage a swatch: display name, material type, sample size and solid or repeating pattern. New swatches go to review as Pending.",
+      "urlPath": "/m/capture",
+      "scrollToBottom": true,
+      "expectText": ["Stage a swatch", "Display name", "Material type", "Solid color", "Repeating pattern"]
+    },
+    {
+      "id": "capture-scanner",
+      "labelPlainEnglish": "Capture — barcode and QR scanner with manual SKU entry",
+      "captionPlainEnglish": "Scanner sheet opened from Scan tag. The QA browser has no camera, so it shows the plain camera notice, the flashlight control and the manual SKU field.",
+      "urlPath": "/m/capture",
+      "action": "open-scanner",
+      "expectText": ["Scan barcode or QR", "Or enter SKU manually", "Look up SKU"],
+      "expectSelectorCount": [{ "selector": "dialog.m-sheet[open] #m-scanner-manual", "exact": 1 }]
+    },
+    {
+      "id": "capture-heic-415",
+      "labelPlainEnglish": "Capture — unsupported HEIC photo message",
+      "captionPlainEnglish": "A raw iPhone HEIC file is refused on the phone with the plain JPG/PNG/WebP message (the same text the server returns as HTTP 415).",
+      "urlPath": "/m/capture?sku=FIN-BRV-CLB-CHA-34X34",
+      "action": "capture-heic-415",
+      "expectText": ["That file type is not supported"]
+    },
+    {
+      "id": "capture-practice-paused",
+      "labelPlainEnglish": "Capture — upload paused during the local practice check",
+      "captionPlainEnglish": "A 2 MP photo goes through the local upload step, which answers storage paused because outside connections are blocked in QA. Nothing leaves the machine.",
+      "urlPath": "/m/capture?sku=FIN-BRV-CLB-CHA-34X34",
+      "action": "capture-practice-paused",
+      "expectText": ["Photo storage is paused during this local practice check."]
+    },
+    {
+      "id": "product-detail-ar",
+      "labelPlainEnglish": "Product detail — photos, MSRP, Shoot photos, and 1:1 AR preview",
+      "captionPlainEnglish": "Single-segment product detail screen for Bravada Club Chair showing net furniture dimensions, Aluminum MSRP, gallery photos, Shoot photos link, and 1:1 AR buttons (not a stand-in model).",
+      "urlPath": "/m/products/FIN-BRV-CLB-CHA-34X34",
+      "expectText": ["FIN-BRV-CLB-CHA-34X34", "Shoot photos", "1:1 real-size patio preview", "not the shipping crate"],
+      "expectSelectorCount": [
+        { "selector": "a[rel=\"ar\"] > img:first-child", "exact": 1 },
+        { "selector": "a[data-ar-android][href*=\"resizable=false\"]", "exact": 1 },
+        { "selector": "[data-net-dims=\"true\"]", "exact": 1 }
+      ]
+    }
+  ],
+  "partnerDeniedPaths": [
+    "/m",
+    "/m/products",
+    "/m/apps",
+    "/m/apps/team",
+    "/m/capture",
+    "/api/m/products",
+    "/api/m/photos/sign"
+  ]
+}
