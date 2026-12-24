@@ -58,10 +58,12 @@ jobs:
       RUN_DB_TESTS: "0"
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
-      - run: npm install
+      - run: npm ci --no-audit --no-fund
       - run: npm run lint
       - run: npm run typecheck
       - name: Ensure Phase 1 CSV artifact for static tests

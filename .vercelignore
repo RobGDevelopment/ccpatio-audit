@@ -7,4 +7,4 @@ _ARCHIVE_TO_REMOVE_/
 .cursor/
 
 # Docs not required at runtime (kept in repo for reference)
-docs/
+/docs/
