@@ -63,7 +63,7 @@
   overflow-x: hidden;
   overflow-y: auto;
   -webkit-overflow-scrolling: touch;
-  padding: calc(env(safe-area-inset-top) + 16px) calc(env(safe-area-inset-right) + 16px) 24px
+  padding: calc(env(safe-area-inset-top) + 16px) calc(env(safe-area-inset-right) + 16px) 32px
     calc(env(safe-area-inset-left) + 16px);
 }
 
@@ -324,6 +324,29 @@
 }
 [data-m-theme]:has([data-m-hide-tabs="true"]) .m-tabbar {
   display: none;
+}
+[data-m-theme]:has([data-m-deny-tab="products"]) .m-tab[data-tab="products"],
+[data-m-theme]:has([data-m-deny-tab="capture"]) .m-tab[data-tab="capture"],
+[data-m-theme]:has([data-m-deny-tab="orders"]) .m-tab[data-tab="orders"] {
+  display: none;
+}
+
+/* Large checkbox rows for touch targets (>= 48px height, >= 16px text, 24px box). */
+[data-m-theme] .m-check {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 48px;
+  padding: 6px 0;
+  font-size: 16px;
+  cursor: pointer;
+}
+[data-m-theme] .m-check input[type="checkbox"] {
+  width: 24px;
+  height: 24px;
+  flex: 0 0 auto;
+  font-size: 16px;
+  accent-color: var(--m-accent-primary);
 }
 
 /* In-DOM asset viewer (never top-level navigation inside the standalone app). */

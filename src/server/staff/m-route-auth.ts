@@ -11,9 +11,17 @@
 import { cookies, headers } from "next/headers";
 import { EMBED_TOKEN_HEADER, verifyEmbedSessionToken } from "@/lib/embed-auth";
 import { isPartnerPrincipalForInternalRoutes } from "@/lib/internal-route-guard";
+import { logStructured } from "@/lib/log/structured";
+import { M_COPY } from "@/lib/m/m-copy";
 import { canApproveCatalogProducts } from "@/server/ecommerce/ecommerce-32-finish-roster";
 import { STAFF_TOKEN_HEADER, type HubStaffRole } from "@/server/staff/roles";
 import { STAFF_SESSION_COOKIE, verifyStaffSessionCookie } from "@/server/staff/session-cookie";
+import {
+  featureGateMode,
+  loadStaffAccess,
+  type HubFeatureKey,
+  type StaffAccessPath,
+} from "@/server/staff/staff-access";
 import {
   resolveVerifiedStaffFromRequestContext,
   STANDALONE_STAFF_SESSION_COOKIE,
@@ -27,12 +35,18 @@ export interface MobileStaffPrincipal {
   role: HubStaffRole;
   /** `canApproveCatalogProducts` on the VERIFIED identity. */
   canApproveCatalog: boolean;
+  /** Effective tools for this request (Phase 2.6, ADR-2c.1). */
+  features: HubFeatureKey[];
+  accessPath: StaffAccessPath;
+  isSuperAdmin: boolean;
 }
 
 export type MobileAuthResult =
   | { ok: true; staff: MobileStaffPrincipal }
   | { ok: false; status: 401; reason: "unauthenticated" | "staff_revoked" }
-  | { ok: false; status: 403; reason: "partner_isolated" };
+  | { ok: false; status: 403; reason: "partner_isolated" }
+  | { ok: false; status: 403; reason: "feature_not_granted"; feature: HubFeatureKey }
+  | { ok: false; status: 503; reason: "access_unavailable" };
 
 export type MobileAuthDeps = {
   /** Signed tokens found on the request (header, first-party cookie, CHIPS cookie). */
@@ -41,6 +55,7 @@ export type MobileAuthDeps = {
   hasPartnerSession?: () => Promise<boolean>;
   verifyToken?: typeof verifyStaffSessionCookie;
   resolveVerified?: typeof resolveVerifiedStaffFromRequestContext;
+  loadAccess?: typeof loadStaffAccess;
 };
 
 async function readRequestTokens(): Promise<string[]> {
@@ -90,12 +105,19 @@ export function isMobilePartnerEmail(email: string | null | undefined): boolean 
 }
 
 /** Pure: the principal view of verified (internal staff) claims. */
-export function toMobileStaffPrincipal(claims: {
-  staffId: string;
-  email: string;
-  displayName: string;
-  role: HubStaffRole;
-}): MobileStaffPrincipal {
+export function toMobileStaffPrincipal(
+  claims: {
+    staffId: string;
+    email: string;
+    displayName: string;
+    role: HubStaffRole;
+  },
+  access: {
+    features: HubFeatureKey[];
+    accessPath: StaffAccessPath;
+    isSuperAdmin: boolean;
+  } = { features: [], accessPath: "unprovisioned", isSuperAdmin: false },
+): MobileStaffPrincipal {
   return {
     staffId: claims.staffId,
     email: claims.email,
@@ -107,6 +129,9 @@ export function toMobileStaffPrincipal(claims: {
       embedSession: false,
       partnerSession: false,
     }),
+    features: access.features,
+    accessPath: access.accessPath,
+    isSuperAdmin: access.isSuperAdmin,
   };
 }
 
@@ -117,12 +142,17 @@ export function toMobileStaffPrincipal(claims: {
  *   sign-in bounce.
  * - 401 `unauthenticated` when no signed, unexpired staff token is present.
  * - 401 `staff_revoked` when the token is valid but the roster row is inactive or its email changed.
+ * - Phase 2.6 tool gate: `loadStaffAccess()` then optional `requiredFeature` check.
+ *   - On always-on routes (`requiredFeature` omitted), `unavailable` stays `{ ok: true }` with
+ *     fail-closed empty tools.
+ *   - On gated routes, `unavailable` returns 503 `access_unavailable`, and missing feature
+ *     returns 403 `feature_not_granted`.
  *
  * `pathname` is kept for audit/log context; there is no per-path partner carve-out.
  */
 export async function requireMobileStaff(
   pathname: string,
-  opts: { explicitToken?: string | null } = {},
+  opts: { explicitToken?: string | null; requiredFeature?: HubFeatureKey } = {},
   deps: MobileAuthDeps = {},
 ): Promise<MobileAuthResult> {
   const verify = deps.verifyToken ?? verifyStaffSessionCookie;
@@ -152,5 +182,82 @@ export async function requireMobileStaff(
   if (!claims) return { ok: false, status: 401, reason: "staff_revoked" };
 
   if (isMobilePartnerEmail(claims.email)) return { ok: false, status: 403, reason: "partner_isolated" };
-  return { ok: true, staff: toMobileStaffPrincipal(claims) };
+
+  const accessRes = await (deps.loadAccess ?? loadStaffAccess)(claims.staffId);
+  if (accessRes.status === "unavailable") {
+    if (opts.requiredFeature) {
+      return { ok: false, status: 503, reason: "access_unavailable" };
+    }
+    return {
+      ok: true,
+      staff: toMobileStaffPrincipal(claims, {
+        features: [],
+        accessPath: "unprovisioned",
+        isSuperAdmin: false,
+      }),
+    };
+  }
+
+  const { access } = accessRes;
+  if (opts.requiredFeature) {
+    if (access.wouldDeny.includes(opts.requiredFeature)) {
+      logStructured("info", "feature-gate-would-deny", {
+        feature: opts.requiredFeature,
+        wouldDenyCount: access.wouldDeny.length,
+        accessPath: access.accessPath,
+        mode: featureGateMode(),
+      });
+    }
+    if (!access.features.includes(opts.requiredFeature)) {
+      return {
+        ok: false,
+        status: 403,
+        reason: "feature_not_granted",
+        feature: opts.requiredFeature,
+      };
+    }
+  }
+
+  return { ok: true, staff: toMobileStaffPrincipal(claims, access) };
+}
+
+/** JSON response helper for `/api/m/*` Layer 2 failures (401/403 partner shapes unchanged). */
+export function mobileAuthErrorResponse(
+  result: Exclude<MobileAuthResult, { ok: true }>,
+): Response {
+  const headers = {
+    "content-type": "application/json",
+    "cache-control": "no-store",
+  };
+  if (result.status === 401) {
+    return new Response(JSON.stringify({ ok: false, error: result.reason }), {
+      status: 401,
+      headers,
+    });
+  }
+  if (result.reason === "partner_isolated") {
+    return new Response(JSON.stringify({ ok: false, error: "partner_isolated" }), {
+      status: 403,
+      headers,
+    });
+  }
+  if (result.reason === "feature_not_granted") {
+    return new Response(
+      JSON.stringify({
+        ok: false,
+        error: "feature_not_granted",
+        feature: result.feature,
+        message: M_COPY.featureNotGrantedBody,
+      }),
+      { status: 403, headers },
+    );
+  }
+  return new Response(
+    JSON.stringify({
+      ok: false,
+      error: "access_unavailable",
+      message: M_COPY.accessUnavailableBody,
+    }),
+    { status: 503, headers },
+  );
 }

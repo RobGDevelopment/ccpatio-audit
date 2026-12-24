@@ -11,12 +11,12 @@
 import { eq } from "drizzle-orm";
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { ANVIL_WORKSPACE_BADGE } from "@/lib/brand/anvil-config";
 import { findBannedUiJargon, M_COPY } from "@/lib/m/m-copy";
 import { assertCatalogWriteAllowed } from "@/server/catalog/publish-guard";
 import { getDb } from "@/server/db/client";
 import { katana_sync_meta } from "@/server/db/schema";
 import { requireMobileStaff } from "@/server/staff/m-route-auth";
+import { deniedMobileTabs } from "@/server/staff/staff-access";
 import {
   resolveHubSyncBadge,
   sanitizeShowroomSyncWarning,
@@ -75,15 +75,19 @@ export default async function MobileHomePage() {
     );
   }
   const { staff } = auth;
+  const deniedTabs = deniedMobileTabs(staff.features);
+  const canBrowseProducts = staff.features.includes("products");
   const publish = assertCatalogWriteAllowed();
   const sync = await loadSyncView(Date.now());
 
   return (
     <div className="m-page">
       <span data-m-active="home" hidden />
+      {deniedTabs.map((tab) => (
+        <span key={tab} data-m-deny-tab={tab} hidden />
+      ))}
       <header>
         <h1 className="m-title">Hi, {staff.displayName.split(" ")[0] || "there"}</h1>
-        <p className="m-muted">{ANVIL_WORKSPACE_BADGE}</p>
       </header>
 
       <section className="m-card" aria-label="Website sync">
@@ -116,9 +120,11 @@ export default async function MobileHomePage() {
       </section>
 
       <nav className="m-row" aria-label="Shortcuts">
-        <Link className="m-btn" data-variant="primary" href="/m/products">
-          Browse products
-        </Link>
+        {canBrowseProducts ? (
+          <Link className="m-btn" data-variant="primary" href="/m/products">
+            Browse products
+          </Link>
+        ) : null}
         <Link className="m-btn" href="/m/apps">
           Settings &amp; apps
         </Link>

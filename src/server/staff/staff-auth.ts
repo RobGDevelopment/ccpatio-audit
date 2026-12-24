@@ -15,8 +15,16 @@ import { takeToken, type BucketDb } from "@/server/sre/token-bucket";
 import {
   hub_staff_members,
   hub_staff_otp_challenges,
-  type HubStaffMemberRow,
 } from "@/server/db/schema";
+import {
+  HUB_STAFF_CORE_COLUMNS,
+  isUndefinedColumnError,
+  maskEmail,
+  staffAccessSchemaState,
+  type HubStaffCoreRow,
+} from "@/server/staff/staff-access";
+
+export { isUndefinedColumnError } from "@/server/staff/staff-access";
 import {
   buildStaffOtpEmailBody,
   generateStaffOtpCode,
@@ -60,7 +68,7 @@ export type StaffPublicProfile = {
   isActive: boolean;
 };
 
-function toPublic(row: HubStaffMemberRow): StaffPublicProfile {
+function toPublic(row: HubStaffCoreRow): StaffPublicProfile {
   return {
     staffId: row.id,
     email: row.email,
@@ -74,26 +82,26 @@ function toPublic(row: HubStaffMemberRow): StaffPublicProfile {
 
 export async function findStaffByEmail(
   emailRaw: string | null | undefined,
-): Promise<HubStaffMemberRow | null> {
+): Promise<HubStaffCoreRow | null> {
   const email = normalizeStaffEmail(emailRaw);
   if (!email) return null;
   const db = getDb();
-  const rows = await db
-    .select()
+  const rows = (await db
+    .select(HUB_STAFF_CORE_COLUMNS)
     .from(hub_staff_members)
     .where(sql`lower(${hub_staff_members.email}) = ${email}`)
-    .limit(1);
+    .limit(1)) as HubStaffCoreRow[];
   return rows[0] ?? null;
 }
 
 export async function listActiveStaffMembers(): Promise<StaffPublicProfile[]> {
   await ensureBootstrapExecAdmins();
   const db = getDb();
-  const rows = await db
-    .select()
+  const rows = (await db
+    .select(HUB_STAFF_CORE_COLUMNS)
     .from(hub_staff_members)
     .where(eq(hub_staff_members.is_active, true))
-    .orderBy(hub_staff_members.display_name);
+    .orderBy(hub_staff_members.display_name)) as HubStaffCoreRow[];
   return rows.map(toPublic);
 }
 
@@ -109,11 +117,35 @@ export async function updateStaffRole(input: {
     return { ok: false, error: "Invalid staff role." };
   }
   const db = getDb();
-  const [updated] = await db
+  const schema = await staffAccessSchemaState(db);
+  if (schema === "ready") {
+    const existingRows = (await db
+      .select({
+        id: hub_staff_members.id,
+        ghlUserId: hub_staff_members.ghl_user_id,
+        provisionedSource: hub_staff_members.provisioned_source,
+      })
+      .from(hub_staff_members)
+      .where(eq(hub_staff_members.id, input.staffId))
+      .limit(1)) as Array<{
+      id: string;
+      ghlUserId: string | null;
+      provisionedSource: string | null;
+    }>;
+    const existing = existingRows[0];
+    if (!existing) return { ok: false, error: "Staff member not found." };
+    if (!existing.ghlUserId?.trim() && existing.provisionedSource === "superadmin_invite") {
+      return {
+        ok: false,
+        error: "Invited accounts are managed by a SuperAdmin under People & Tools.",
+      };
+    }
+  }
+  const [updated] = (await db
     .update(hub_staff_members)
     .set({ role: input.role, updated_at: new Date() })
     .where(eq(hub_staff_members.id, input.staffId))
-    .returning();
+    .returning(HUB_STAFF_CORE_COLUMNS)) as HubStaffCoreRow[];
   if (!updated) return { ok: false, error: "Staff member not found." };
   return { ok: true, member: toPublic(updated) };
 }
@@ -465,7 +497,7 @@ export async function verifyAdminPasskeyLogin(input: {
 }
 
 async function mintSessionForStaff(
-  staff: HubStaffMemberRow,
+  staff: HubStaffCoreRow,
 ): Promise<{ ok: true; claims: StaffSessionClaims; cookieValue: string }> {
   const role = (isHubStaffRole(staff.role) ? staff.role : "showroom_cs") as HubStaffRole;
   const claimsBase = {
@@ -541,18 +573,6 @@ type Env = Record<string, string | undefined>;
 
 export function isStandaloneEmailOtpEnabled(env: Env = process.env): boolean {
   return env.ENABLE_STANDALONE_EMAIL_OTP?.trim() === "1";
-}
-
-/**
- * Postgres `undefined_column` (42703), directly or as a Drizzle `cause`: the 0095 columns are
- * not there yet. Legacy flows fall back; the standalone flow answers 503.
- */
-export function isUndefinedColumnError(error: unknown): boolean {
-  for (let e: unknown = error, depth = 0; e && depth < 4; depth += 1) {
-    if ((e as { code?: unknown }).code === "42703") return true;
-    e = (e as { cause?: unknown }).cause;
-  }
-  return false;
 }
 
 export type StandaloneOtpProviderMode = "auto" | "resend" | "ghl";
@@ -944,11 +964,4 @@ export function clearStandaloneStaffSessionCookie(response: Response): void {
       "Max-Age=0",
     ].join("; "),
   );
-}
-
-function maskEmail(email: string): string {
-  const [local, domain] = email.split("@");
-  if (!domain) return "•••";
-  const head = local.slice(0, 1) || "•";
-  return `${head}•••@${domain}`;
 }

@@ -687,6 +687,13 @@
       "when": 1798124400000,
       "tag": "0095_security_grants_and_staff_otp",
       "breakpoints": true
+    },
+    {
+      "idx": 98,
+      "version": "7",
+      "when": 1798210800000,
+      "tag": "0096_staff_invites_and_feature_grants",
+      "breakpoints": true
     }
   ]
 }

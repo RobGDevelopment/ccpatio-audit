@@ -2987,6 +2987,19 @@ export type EcommerceOrderMirrorInsert = typeof ecommerce_order_mirrors.$inferIn
  * ------------------------------------------------------------------------- */
 
 export type HubStaffRole = "exec_admin" | "cad_studio" | "showroom_cs";
+export type HubFeatureKey =
+  | "products"
+  | "capture"
+  | "docs"
+  | "review"
+  | "orders_delivery"
+  | "feeds_sentinel";
+export type HubStaffProvisionedSource =
+  | "legacy"
+  | "bootstrap"
+  | "ghl_sync"
+  | "superadmin_invite";
+export type HubStaffDeactivatedReason = "ghl_offboarded" | "superadmin_disabled";
 export type HubStaffOtpChannel = "Email" | "SMS" | "AdminPasskey";
 export type SentinelScanStatus = "running" | "ok" | "failed";
 export type SentinelIssueSeverity = "info" | "warn" | "block";
@@ -3004,6 +3017,17 @@ export const hub_staff_members = pgTable(
     is_active: boolean("is_active").notNull().default(true),
     created_at: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
     updated_at: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+    // 0096 (Phase 2.6): two-path access & SuperAdmin feature-checkbox invites.
+    feature_grants: text("feature_grants").array().$type<HubFeatureKey[]>(),
+    provisioned_source: text("provisioned_source")
+      .$type<HubStaffProvisionedSource>()
+      .notNull()
+      .default("legacy"),
+    invited_by_staff_id: uuid("invited_by_staff_id").references(
+      (): AnyPgColumn => hub_staff_members.id,
+    ),
+    deactivated_reason: text("deactivated_reason").$type<HubStaffDeactivatedReason>(),
+    deactivated_at: timestamp("deactivated_at", { withTimezone: true }),
   },
   (table) => [
     uniqueIndex("hub_staff_members_email_uidx").on(sql`lower(${table.email})`),
@@ -3011,6 +3035,22 @@ export const hub_staff_members = pgTable(
       .on(table.ghl_user_id)
       .where(sql`${table.ghl_user_id} is not null`),
     index("hub_staff_members_active_role_idx").on(table.is_active, table.role),
+    check(
+      "hub_staff_members_feature_grants_chk",
+      sql`${table.feature_grants} is null or ${table.feature_grants} <@ array['products', 'capture', 'docs', 'review', 'orders_delivery', 'feeds_sentinel']::text[]`,
+    ),
+    check(
+      "hub_staff_members_provisioned_source_chk",
+      sql`${table.provisioned_source} in ('legacy', 'bootstrap', 'ghl_sync', 'superadmin_invite')`,
+    ),
+    check(
+      "hub_staff_members_deactivated_reason_chk",
+      sql`${table.deactivated_reason} is null or ${table.deactivated_reason} in ('ghl_offboarded', 'superadmin_disabled')`,
+    ),
+    check(
+      "hub_staff_members_invite_shape_chk",
+      sql`${table.provisioned_source} <> 'superadmin_invite' or (${table.feature_grants} is not null and cardinality(${table.feature_grants}) > 0 and ${table.invited_by_staff_id} is not null and right(lower(${table.email}), 12) = '@ccpatio.com')`,
+    ),
   ],
 ).enableRLS();
 

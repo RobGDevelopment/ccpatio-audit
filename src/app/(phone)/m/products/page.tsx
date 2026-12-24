@@ -10,13 +10,15 @@
  * - Photos open in the in-DOM `AssetSheet`, never at top level.
  */
 import { and, asc, eq, ilike, isNull, or, type SQL } from "drizzle-orm";
-import { redirect } from "next/navigation";
+import Link from "next/link";
+import { forbidden, redirect } from "next/navigation";
 import { AssetThumbButton } from "@/components/m/AssetSheet";
 import { M_COPY } from "@/lib/m/m-copy";
 import { getDb } from "@/server/db/client";
 import { catalog_ship_profiles, ecommerce_listings, finished_goods_catalog } from "@/server/db/schema";
 import { resolveRosterNetDims } from "@/server/ecommerce/build-dims";
 import { requireMobileStaff } from "@/server/staff/m-route-auth";
+import { deniedMobileTabs } from "@/server/staff/staff-access";
 
 export const dynamic = "force-dynamic";
 
@@ -131,20 +133,41 @@ export default async function MobileProductsPage({
 }: {
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
-  const auth = await requireMobileStaff("/m/products");
+  const auth = await requireMobileStaff("/m/products", { requiredFeature: "products" });
   if (!auth.ok) {
     if (auth.status === 401) redirect("/m/login?next=%2Fm%2Fproducts");
-    return (
-      <div className="m-page" data-m-partner-restricted="true">
-        <span data-m-hide-tabs="true" hidden />
-        <h1 className="m-title">{M_COPY.partnerBlockedTitle}</h1>
-        <p className="m-muted">{M_COPY.partnerBlockedBody}</p>
-        <a className="m-btn" data-block="true" href="/m/login">
-          {M_COPY.partnerBlockedSwitchAccount}
-        </a>
-      </div>
-    );
+    // Partner check first: forbidden.tsx renders inside the internal /m layout, so a partner
+    // must never reach it (Stage 4 R5).
+    if (auth.reason === "partner_isolated") {
+      return (
+        <div className="m-page" data-m-partner-restricted="true">
+          <span data-m-hide-tabs="true" hidden />
+          <h1 className="m-title">{M_COPY.partnerBlockedTitle}</h1>
+          <p className="m-muted">{M_COPY.partnerBlockedBody}</p>
+          <a className="m-btn" data-block="true" href="/m/login">
+            {M_COPY.partnerBlockedSwitchAccount}
+          </a>
+        </div>
+      );
+    }
+    if (auth.reason === "access_unavailable") {
+      return (
+        <div className="m-page" data-m-access-unavailable="true">
+          <span data-m-deny-tab="products" hidden />
+          <span data-m-deny-tab="capture" hidden />
+          <span data-m-deny-tab="orders" hidden />
+          <h1 className="m-title">{M_COPY.accessUnavailableTitle}</h1>
+          <p className="m-muted">{M_COPY.accessUnavailableBody}</p>
+          <Link className="m-btn" data-variant="primary" data-block="true" href="/m">
+            {M_COPY.backToHome}
+          </Link>
+        </div>
+      );
+    }
+    // Only `feature_not_granted` remains: 403 via forbidden.tsx (outside any try/catch).
+    forbidden();
   }
+  const deniedTabs = deniedMobileTabs(auth.staff.features);
   const params = await searchParams;
   const rawQ = Array.isArray(params.q) ? params.q[0] : params.q;
   const q = (rawQ ?? "").trim().slice(0, SEARCH_MAX_CHARS);
@@ -153,6 +176,9 @@ export default async function MobileProductsPage({
   return (
     <div className="m-page">
       <span data-m-active="products" hidden />
+      {deniedTabs.map((tab) => (
+        <span key={tab} data-m-deny-tab={tab} hidden />
+      ))}
       <header>
         <h1 className="m-title">{M_COPY.tabProducts}</h1>
         <p className="m-muted">Sizes shown are the furniture itself, not the shipping crate.</p>

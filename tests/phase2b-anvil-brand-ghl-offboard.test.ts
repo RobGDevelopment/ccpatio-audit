@@ -158,6 +158,7 @@ import {
   resolveStaffSessionFromRequest,
   STANDALONE_STAFF_SESSION_COOKIE,
 } from "@/server/staff/staff-auth";
+import { resetStaffAccessSchemaStateCacheForTests } from "@/server/staff/staff-access";
 
 const ROOT = path.resolve(__dirname, "..");
 const read = (rel: string) => fs.readFileSync(path.join(ROOT, rel), "utf8");
@@ -199,6 +200,7 @@ beforeAll(() => {
 });
 afterAll(() => vi.unstubAllEnvs());
 beforeEach(() => {
+  resetStaffAccessSchemaStateCacheForTests();
   fake.state.ops = [];
   fake.state.selects = new Map();
   fake.state.throwOnSelect = false;
@@ -456,7 +458,7 @@ describe("syncGhlUsersIntoHubStaff offboard modes and op counts", () => {
 
     const out = await syncGhlUsersIntoHubStaff(
       { offboard: { mode: "log", actor } },
-      { db: fake.db as never, fetchUsers },
+      { db: fake.db as never, fetchUsers, schemaState: "pending_migration" },
     );
     expect(writeOps()).toHaveLength(0);
     expect(out.offboard?.mode).toBe("log");
@@ -496,7 +498,7 @@ describe("syncGhlUsersIntoHubStaff offboard modes and op counts", () => {
       queueSelect("hub_staff_members", c.r);
       const out = await syncGhlUsersIntoHubStaff(
         { offboard: { mode: "live", actor: c.a ?? actor, confirmLargeRemoval: c.confirm } },
-        { db: fake.db as never, fetchUsers: c.f },
+        { db: fake.db as never, fetchUsers: c.f, schemaState: "pending_migration" },
       );
       expect(out.offboard?.plan.status).toBe("abort");
       if (out.offboard?.plan.status === "abort") seen.push(out.offboard.plan.reason);
@@ -521,7 +523,7 @@ describe("syncGhlUsersIntoHubStaff offboard modes and op counts", () => {
 
     const out = await syncGhlUsersIntoHubStaff(
       { offboard: { mode: "live", actor } },
-      { db: fake.db as never, fetchUsers },
+      { db: fake.db as never, fetchUsers, schemaState: "pending_migration" },
     );
     expect(out.ok).toBe(true);
     expect(out.offboard?.mode).toBe("live");
@@ -564,7 +566,7 @@ describe("syncGhlUsersIntoHubStaff offboard modes and op counts", () => {
 
     const out = await syncGhlUsersIntoHubStaff(
       { offboard: { mode: "live", actor, confirmLargeRemoval: true } },
-      { db: fake.db as never, fetchUsers },
+      { db: fake.db as never, fetchUsers, schemaState: "pending_migration" },
     );
     expect(out.offboard?.plan.status).toBe("ready");
     const audits = opsOn("insert", "liz_audit_events");
@@ -584,7 +586,11 @@ describe("syncGhlUsersIntoHubStaff offboard modes and op counts", () => {
     queueSelect("hub_staff_members", roster);
     const out = await syncGhlUsersIntoHubStaff(
       { offboard: { mode: "live", actor } },
-      { db: fake.db as never, fetchUsers: async () => ({ ok: true, users: asGhlUsers(roster), meta: { rawCount: 5, total: 5 } }) },
+      {
+        db: fake.db as never,
+        fetchUsers: async () => ({ ok: true, users: asGhlUsers(roster), meta: { rawCount: 5, total: 5 } }),
+        schemaState: "pending_migration",
+      },
     );
     expect(out.ok).toBe(true);
     expect(out.offboard?.plan.status).toBe("ready");
@@ -603,7 +609,11 @@ describe("syncGhlUsersIntoHubStaff offboard modes and op counts", () => {
     fake.state.updateReturning = []; // e.g. the row was already deactivated by someone else
     const out = await syncGhlUsersIntoHubStaff(
       { offboard: { mode: "live", actor } },
-      { db: fake.db as never, fetchUsers: async () => ({ ok: true, users: asGhlUsers(roster.slice(0, 4)), meta: { rawCount: 4 } }) },
+      {
+        db: fake.db as never,
+        fetchUsers: async () => ({ ok: true, users: asGhlUsers(roster.slice(0, 4)), meta: { rawCount: 4 } }),
+        schemaState: "pending_migration",
+      },
     );
     if (out.offboard?.mode === "live") expect(out.offboard.removed).toBe(0);
     expect(opsOn("insert", "liz_audit_events")[0]?.values).toMatchObject({ result_status: "offboarded:0" });
@@ -616,7 +626,11 @@ describe("syncGhlUsersIntoHubStaff offboard modes and op counts", () => {
     await expect(
       syncGhlUsersIntoHubStaff(
         { offboard: { mode: "live", actor } },
-        { db: fake.db as never, fetchUsers: async () => ({ ok: true, users: asGhlUsers(roster.slice(0, 4)), meta: { rawCount: 4 } }) },
+        {
+          db: fake.db as never,
+          fetchUsers: async () => ({ ok: true, users: asGhlUsers(roster.slice(0, 4)), meta: { rawCount: 4 } }),
+          schemaState: "pending_migration",
+        },
       ),
     ).rejects.toThrow(/simulated insert failure/);
     expect(fake.state.transactions).toBe(1);
@@ -636,7 +650,7 @@ describe("syncGhlUsersIntoHubStaff offboard modes and op counts", () => {
     }));
     const out = await refreshTeamAccess(
       { staffId: "s-exec", confirmLargeRemoval: false },
-      { db: fake.db as never, fetchUsers, env: {} },
+      { db: fake.db as never, fetchUsers, env: {}, schemaState: "pending_migration" },
     );
     expect(out.ok).toBe(true);
     if (out.ok) {
@@ -661,6 +675,7 @@ describe("syncGhlUsersIntoHubStaff offboard modes and op counts", () => {
         db: fake.db as never,
         fetchUsers: async () => ({ ok: true, users: asGhlUsers(roster.slice(0, 2)), meta: { rawCount: 2 } }),
         env: { GHL_STAFF_OFFBOARD_SYNC_MODE: "live" },
+        schemaState: "pending_migration",
       },
     );
     expect(out.ok).toBe(true);
@@ -679,7 +694,7 @@ describe("syncGhlUsersIntoHubStaff offboard modes and op counts", () => {
       ],
       meta: undefined,
     };
-    const out = await syncGhlUsersIntoHubStaff();
+    const out = await syncGhlUsersIntoHubStaff(undefined, { schemaState: "pending_migration" });
     expect(out.ok).toBe(true);
     expect("offboard" in out).toBe(false);
     expect(opsOn("update", "hub_staff_members").filter((o) => o.set?.is_active === false)).toHaveLength(0);
@@ -789,7 +804,6 @@ describe("Anvil internal brand boundary (ADR-2b.1)", () => {
     "src/app/(phone)/m/icon/[size]/route.tsx",
     "src/app/(phone)/m/layout.tsx",
     "src/app/(phone)/m/login/page.tsx",
-    "src/app/(phone)/m/page.tsx",
     "src/app/manifest.ts",
   ].sort();
 
@@ -817,7 +831,7 @@ describe("Anvil internal brand boundary (ADR-2b.1)", () => {
     expect(CUSTOMER_BANNED_BRAND_TERMS).toEqual(["Anvil", "GB Industries"]);
   });
 
-  it("static import graph: only the 7 allow-listed files import anvil-config", () => {
+  it("static import graph: only the 6 allow-listed files import anvil-config", () => {
     const files = [...walkCode(path.join(ROOT, "src")), ...walkCode(path.join(ROOT, "scripts"))];
     const importers = files
       .filter((f) => /brand\/anvil-config/.test(fs.readFileSync(f, "utf8")))

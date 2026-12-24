@@ -26,6 +26,7 @@ import {
 } from "@/server/staff/session-cookie";
 import { STANDALONE_STAFF_SESSION_COOKIE } from "@/server/staff/staff-auth";
 import { requireMobileStaff } from "@/server/staff/m-route-auth";
+import type { HubFeatureKey } from "@/server/staff/staff-access";
 import { resolveHubSyncBadge, HUB_SYNC_FRESH_MS } from "@/server/stock/hub-sync-freshness";
 import manifest from "@/app/manifest";
 import { GET as iconGet } from "@/app/(phone)/m/icon/[size]/route";
@@ -73,13 +74,15 @@ const passes = (res: Response) => res.status === 200 && res.headers.get("x-middl
 
 /** "staff": CC Patio staff only; every external partner gets 403 (Stage 4 leadership decision). */
 type MobileAccess = "public" | "staff";
+type MobileRouteEntry = { access: MobileAccess; feature: HubFeatureKey | null };
 /** Every `/m` page and `/api/m` handler must be classified here (unclassified → CI fails). */
-const M_ROUTE_MATRIX: Record<string, MobileAccess> = {
-  "/m": "staff",
-  "/m/login": "public",
-  "/m/icon/[size]": "public",
-  "/m/products": "staff",
-  "/m/apps": "staff",
+const M_ROUTE_MATRIX: Record<string, MobileRouteEntry> = {
+  "/m": { access: "staff", feature: null },
+  "/m/login": { access: "public", feature: null },
+  "/m/icon/[size]": { access: "public", feature: null },
+  "/m/products": { access: "staff", feature: "products" },
+  "/m/apps": { access: "staff", feature: null },
+  "/m/apps/team": { access: "staff", feature: null },
 };
 
 function listRouteFiles(dir: string, base: string): string[] {
@@ -109,15 +112,25 @@ describe("route matrix: every /m page and /api/m handler is classified", () => {
     ...listRouteFiles(apiDir, apiDir).map((r) => toUrlPath(r, "/api/m")),
   ];
 
-  it("finds the Phase 2 pages", () => {
-    expect(routes.sort()).toEqual(["/m", "/m/apps", "/m/icon/[size]", "/m/login", "/m/products"]);
+  it("finds the Phase 2 and Phase 2.6 pages", () => {
+    expect(routes.sort()).toEqual([
+      "/m",
+      "/m/apps",
+      "/m/apps/team",
+      "/m/icon/[size]",
+      "/m/login",
+      "/m/products",
+    ]);
   });
 
   it.each(routes)("%s is classified (public routes are only login and icons)", (route) => {
-    const access = M_ROUTE_MATRIX[route];
-    expect(access, `unclassified /m route: ${route}`).toBeDefined();
-    if (access === "public") expect(route === "/m/login" || route.startsWith("/m/icon/")).toBe(true);
-    if (access === "staff") expect(isPartnerRestrictedInternalPath(route)).toBe(true);
+    const entry = M_ROUTE_MATRIX[route];
+    expect(entry, `unclassified /m route: ${route}`).toBeDefined();
+    if (entry.access === "public") {
+      expect(route === "/m/login" || route.startsWith("/m/icon/")).toBe(true);
+      expect(entry.feature).toBeNull();
+    }
+    if (entry.access === "staff") expect(isPartnerRestrictedInternalPath(route)).toBe(true);
   });
 });
 
@@ -364,9 +377,17 @@ describe("requireMobileStaff (Layer 2 roster re-check)", () => {
   });
 
   it("every /m page calls requireMobileStaff except /m/login", () => {
-    for (const rel of ["src/app/(phone)/m/page.tsx", "src/app/(phone)/m/products/page.tsx", "src/app/(phone)/m/apps/page.tsx"]) {
-      expect(read(rel)).toMatch(/await requireMobileStaff\("\/m[^"]*"\)/);
+    for (const rel of [
+      "src/app/(phone)/m/page.tsx",
+      "src/app/(phone)/m/products/page.tsx",
+      "src/app/(phone)/m/apps/page.tsx",
+      "src/app/(phone)/m/apps/team/page.tsx",
+    ]) {
+      expect(read(rel), rel).toMatch(/await requireMobileStaff\("\/m[^"]*"(?:,\s*\{[^}]*\})?\)/);
     }
+    expect(read("src/app/(phone)/m/products/page.tsx")).toMatch(
+      /await requireMobileStaff\("\/m\/products",\s*\{\s*requiredFeature:\s*"products"\s*\}\)/,
+    );
     expect(read("src/app/(phone)/m/layout.tsx")).not.toMatch(/requireMobileStaff\(|m-route-auth/);
   });
 });

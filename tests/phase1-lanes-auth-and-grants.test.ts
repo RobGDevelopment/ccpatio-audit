@@ -687,15 +687,19 @@ describe("0095 security grants + staff OTP columns", () => {
     expect(normalized).not.toMatch(/FROM PUBLIC, anon, authenticated/);
   });
 
-  it("is the last journal entry and schema.ts matches the new columns", () => {
+  it("is journaled right after 0094 and schema.ts matches the new columns", () => {
     const journal = JSON.parse(src("src/server/db/migrations/meta/_journal.json")) as {
       entries: Array<{ idx: number; when: number; tag: string }>;
     };
-    const last = journal.entries.at(-1)!;
-    const prev = journal.entries.at(-2)!;
-    expect(last.tag).toBe("0095_security_grants_and_staff_otp");
-    expect(last.idx).toBe(prev.idx + 1);
-    expect(last.when).toBeGreaterThan(prev.when);
+    const at = journal.entries.findIndex((e) => e.tag === "0095_security_grants_and_staff_otp");
+    expect(at).toBeGreaterThan(0);
+    const entry = journal.entries[at]!;
+    const prev = journal.entries[at - 1]!;
+    expect(prev.tag).toBe("0094_woo_media_attachment_map");
+    // Pinned by tag (findIndex), so later 0097+ entries never break this phase invariant.
+    expect(entry.idx).toBe(97);
+    expect(entry.idx).toBe(prev.idx + 1);
+    expect(entry.when).toBeGreaterThan(prev.when);
     const schema = src("src/server/db/schema.ts");
     expect(schema).toMatch(/code_digest_alg: text\("code_digest_alg"\)/);
     expect(schema).toMatch(/request_ip_hmac: text\("request_ip_hmac"\)/);

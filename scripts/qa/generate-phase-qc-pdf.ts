@@ -24,6 +24,7 @@ import { findBannedUiJargon } from "../../src/lib/m/m-copy";
 import { mintEmbedSessionToken } from "../../src/lib/embed-auth";
 import { isPartnerPrincipalForInternalRoutes } from "../../src/lib/internal-route-guard";
 import { ECOMMERCE_CATALOG_APPROVER_EMAILS } from "../../src/server/ecommerce/ecommerce-32-finish-roster";
+import { isInternalOffboardSuperAdmin } from "../../src/server/staff/ghl-offboard-policy";
 import { mintStaffSessionCookie } from "../../src/server/staff/session-cookie";
 import type { HubStaffRole } from "../../src/server/staff/roles";
 
@@ -42,6 +43,16 @@ interface PhaseScreenSpec {
   expectText?: string[];
   /** Words that must NOT appear on the screen. */
   expectNoText?: string[];
+  /** Scroll `.m-main` to the bottom before auditing and capturing the screenshot. */
+  scrollToBottom?: boolean;
+  /** Assert the last `.m-card` bottom edge clears `.m-tabbar` top edge by at least N px. */
+  clearsTabBarPx?: number;
+  /** Sign in as an active internal staff member who is NOT a SuperAdmin (read-only roster pick). */
+  asNonSuperAdmin?: boolean;
+  /** Exact number of times each text must appear in the screen's visible text. */
+  expectTextCount?: Record<string, number>;
+  /** DOM element counts that must hold (`exact` and/or `min`). */
+  expectSelectorCount?: Array<{ selector: string; exact?: number; min?: number }>;
 }
 interface QcDefectRepairItem {
   titlePlainEnglish: string;
@@ -49,7 +60,7 @@ interface QcDefectRepairItem {
   howRepaired: string;
 }
 interface PhaseQcManifest {
-  phaseNumber: 2 | "2b" | 3 | 4 | 5 | 6;
+  phaseNumber: 2 | "2b" | "2c" | 3 | 4 | 5 | 6;
   phaseTitlePlainEnglish: string;
   executiveSummary: string;
   whatWasBuilt: string[];
@@ -176,26 +187,80 @@ function vaultClean(): { clean: boolean; lines: number } {
 
 /* ------------------------------------------------------------------ identities */
 
-async function resolveStaffIdentity(): Promise<{ staffId: string; email: string; role: HubStaffRole }> {
-  const id = process.env.QA_STAFF_ID?.trim();
-  const email = process.env.QA_STAFF_EMAIL?.trim();
-  if (id && email) return { staffId: id, email, role: (process.env.QA_STAFF_ROLE as HubStaffRole) || "showroom_cs" };
-  // Read-only fallback: one active internal Exec Admin (SELECT … LIMIT 1). Never printed.
-  const { and, eq } = await import("drizzle-orm");
+type QaIdentity = { staffId: string; email: string; role: HubStaffRole };
+
+/**
+ * QA identities, never printed:
+ * - `superAdmin`: QA_STAFF_ID / QA_STAFF_EMAIL, else an active internal SuperAdmin (exec_admin first).
+ * - `nonSuperAdmin` (only when a screen asks for it): QA_NONSUPER_STAFF_ID / QA_NONSUPER_STAFF_EMAIL,
+ *   else an active internal staff member who is not a SuperAdmin.
+ * One read-only `LIMIT 50` select (core columns only, safe before 0096).
+ */
+async function resolveStaffIdentities(needNonSuperAdmin: boolean): Promise<{ superAdmin: QaIdentity; nonSuperAdmin: QaIdentity | null }> {
+  const envSuper = process.env.QA_STAFF_ID?.trim() && process.env.QA_STAFF_EMAIL?.trim()
+    ? { staffId: process.env.QA_STAFF_ID.trim(), email: process.env.QA_STAFF_EMAIL.trim(), role: (process.env.QA_STAFF_ROLE as HubStaffRole) || "showroom_cs" }
+    : null;
+  const envNonSuper = process.env.QA_NONSUPER_STAFF_ID?.trim() && process.env.QA_NONSUPER_STAFF_EMAIL?.trim()
+    ? { staffId: process.env.QA_NONSUPER_STAFF_ID.trim(), email: process.env.QA_NONSUPER_STAFF_EMAIL.trim(), role: (process.env.QA_NONSUPER_STAFF_ROLE as HubStaffRole) || "showroom_cs" }
+    : null;
+  if (envSuper && (!needNonSuperAdmin || envNonSuper)) return { superAdmin: envSuper, nonSuperAdmin: envNonSuper };
+
+  const { eq } = await import("drizzle-orm");
   const { getDb, closeDb } = await import("../../src/server/db/client");
   const { hub_staff_members } = await import("../../src/server/db/schema");
   try {
     const rows = await getDb()
       .select({ id: hub_staff_members.id, email: hub_staff_members.email, role: hub_staff_members.role })
       .from(hub_staff_members)
-      .where(and(eq(hub_staff_members.is_active, true), eq(hub_staff_members.role, "exec_admin")))
-      .limit(5);
-    const row = rows.find((r) => !isPartnerPrincipalForInternalRoutes({ email: r.email }));
-    if (!row) throw new Error("No active internal Exec Admin on the roster (read-only lookup)");
-    return { staffId: row.id, email: row.email, role: row.role as HubStaffRole };
+      .where(eq(hub_staff_members.is_active, true))
+      .limit(50);
+    const internal = rows.filter((r) => !isPartnerPrincipalForInternalRoutes({ email: r.email }));
+    const toId = (r: (typeof rows)[number]): QaIdentity => ({ staffId: r.id, email: r.email, role: r.role as HubStaffRole });
+    const superRow =
+      internal.find((r) => r.role === "exec_admin" && isInternalOffboardSuperAdmin(r.email)) ??
+      internal.find((r) => isInternalOffboardSuperAdmin(r.email)) ??
+      internal.find((r) => r.role === "exec_admin");
+    const superAdmin = envSuper ?? (superRow ? toId(superRow) : null);
+    if (!superAdmin) throw new Error("No active internal SuperAdmin on the roster (read-only lookup)");
+    let nonSuperAdmin: QaIdentity | null = envNonSuper;
+    if (needNonSuperAdmin && !nonSuperAdmin) {
+      const row = internal.find((r) => !isInternalOffboardSuperAdmin(r.email) && r.id !== superAdmin.staffId);
+      if (!row) throw new Error("No active internal non-SuperAdmin on the roster (read-only lookup)");
+      nonSuperAdmin = toId(row);
+    }
+    return { superAdmin, nonSuperAdmin };
   } finally {
     await closeDb().catch(() => undefined);
   }
+}
+
+/** Per-screen DOM checks: exact text counts, selector counts, and zero raw email addresses. */
+async function domChecksFor(page: Page, spec: PhaseScreenSpec): Promise<string[]> {
+  const out: string[] = [];
+  const res = await page.evaluate(
+    (args: { selectors: Array<{ selector: string; exact?: number; min?: number }> }) => {
+      const rx = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
+      const text = document.body?.innerText ?? "";
+      const html = document.documentElement.outerHTML;
+      return {
+        text,
+        emailHits: (text.match(rx) ?? []).length + (html.match(rx) ?? []).length,
+        counts: args.selectors.map((s) => document.querySelectorAll(s.selector).length),
+      };
+    },
+    { selectors: spec.expectSelectorCount ?? [] },
+  );
+  for (const [want, n] of Object.entries(spec.expectTextCount ?? {})) {
+    const got = res.text.split(want).length - 1;
+    if (got !== n) out.push(`"${want}" appears ${got} times (expected ${n})`);
+  }
+  (spec.expectSelectorCount ?? []).forEach((s, i) => {
+    const got = res.counts[i] ?? 0;
+    if (s.exact !== undefined && got !== s.exact) out.push(`${got} of ${s.selector} (expected ${s.exact})`);
+    if (s.min !== undefined && got < s.min) out.push(`${got} of ${s.selector} (expected at least ${s.min})`);
+  });
+  if (res.emailHits > 0) out.push(`page source shows ${res.emailHits} email address(es)`);
+  return out;
 }
 
 /* ------------------------------------------------------------------ browser helpers */
@@ -307,7 +372,8 @@ async function run(): Promise<void> {
   const gates = readGateLogs(path.resolve(args["gate-logs"] || "output/qa"));
   const vault = vaultClean();
 
-  const staffId = await resolveStaffIdentity();
+  const identities = await resolveStaffIdentities(manifest.screens.some((s) => s.asNonSuperAdmin));
+  const staffId = identities.superAdmin;
   const staffToken = await mintStaffSessionCookie({ ...staffId, displayName: "QC Test" });
   const approverEmail = ECOMMERCE_CATALOG_APPROVER_EMAILS.find((e) => isPartnerPrincipalForInternalRoutes({ email: e }));
   if (!approverEmail) throw new Error("No external approver in the constants");
@@ -332,11 +398,15 @@ async function run(): Promise<void> {
   const probes: PartnerProbe[] = [];
   let partnerPng = "";
   // One browser context per session kind, in manifest order: signed out, QA staff, QA staff signed with another role.
-  const sessionKey = (s: PhaseScreenSpec) => (s.signedOut ? "signed-out" : s.asRole ? `role:${s.asRole}` : "staff");
+  const sessionKey = (s: PhaseScreenSpec) =>
+    s.signedOut ? "signed-out" : s.asNonSuperAdmin ? "non-superadmin" : s.asRole ? `role:${s.asRole}` : "staff";
   const sessionKeys = [...new Set(manifest.screens.map(sessionKey))];
   const roleTokens = new Map<string, string>([["staff", staffToken]]);
+  if (identities.nonSuperAdmin) {
+    roleTokens.set("non-superadmin", await mintStaffSessionCookie({ ...identities.nonSuperAdmin, displayName: "QC Test" }));
+  }
   for (const s of manifest.screens) {
-    if (s.signedOut || !s.asRole || roleTokens.has(sessionKey(s))) continue;
+    if (s.signedOut || s.asNonSuperAdmin || !s.asRole || roleTokens.has(sessionKey(s))) continue;
     roleTokens.set(sessionKey(s), await mintStaffSessionCookie({ ...staffId, role: s.asRole, displayName: "QC Test" }));
   }
   try {
@@ -354,7 +424,28 @@ async function run(): Promise<void> {
             const resp = await page.goto(`${baseUrl}${s.urlPath}`, { waitUntil: "load", timeout: 30_000 });
             await page.waitForLoadState("networkidle", { timeout: 6_000 }).catch(() => undefined);
             const stepOk = await runStep(page, s.action).catch(() => false);
+            if (s.scrollToBottom) {
+              await page.evaluate(() => {
+                const main = document.querySelector(".m-main") as HTMLElement | null;
+                if (main) main.scrollTop = main.scrollHeight;
+              });
+              await page.waitForTimeout(150);
+            }
+            let clearanceOk = true;
+            if (s.clearsTabBarPx !== undefined) {
+              const requiredPx = s.clearsTabBarPx;
+              clearanceOk = await page.evaluate((minPx: number) => {
+                const tabbar = document.querySelector(".m-tabbar") as HTMLElement | null;
+                const cards = document.querySelectorAll(".m-card");
+                const lastCard = cards.length > 0 ? (cards[cards.length - 1] as HTMLElement) : null;
+                if (!tabbar || !lastCard) return false;
+                if (getComputedStyle(tabbar).position === "fixed") return false;
+                const gap = tabbar.getBoundingClientRect().top - lastCard.getBoundingClientRect().bottom;
+                return gap >= minPx;
+              }, requiredPx);
+            }
             const m = await auditScreen(page);
+            const domProblems = await domChecksFor(page, s);
             const themeAttr = await page.getAttribute("[data-m-theme]", "data-m-theme").catch(() => null);
             audits.push({
               id: s.id,
@@ -369,8 +460,8 @@ async function run(): Promise<void> {
               smallTaps: m.smallTapList.length,
               smallTapList: m.smallTapList,
               jargon: findBannedUiJargon(m.text),
-              stepOk: stepOk && themeAttr === theme,
-              brandProblems: brandProblemsFor(s, m.text, false),
+              stepOk: stepOk && clearanceOk && themeAttr === theme,
+              brandProblems: [...brandProblemsFor(s, m.text, false), ...domProblems],
               png: (await page.screenshot({ type: "png" })).toString("base64"),
             });
           }
@@ -476,7 +567,13 @@ function buildReportHtml(r: {
   const errors = staffViews.filter((a) => a.status >= 400).length;
   const steps = staffViews.filter((a) => !a.stepOk).length;
   const brandFails = audits.filter((a) => a.brandProblems.length > 0).length;
-  const brandChecked = audits.filter((a) => a.id === "partner-403" || (m.screens.find((s) => s.id === a.id)?.expectText?.length ?? 0) > 0 || (m.screens.find((s) => s.id === a.id)?.expectNoText?.length ?? 0) > 0).length;
+  const hasBrandChecks = (s: PhaseScreenSpec | undefined) =>
+    Boolean(s) &&
+    ((s?.expectText?.length ?? 0) > 0 ||
+      (s?.expectNoText?.length ?? 0) > 0 ||
+      Object.keys(s?.expectTextCount ?? {}).length > 0 ||
+      (s?.expectSelectorCount?.length ?? 0) > 0);
+  const brandChecked = audits.filter((a) => a.id === "partner-403" || hasBrandChecks(m.screens.find((s) => s.id === a.id))).length;
   const byScreen = new Map<string, ScreenAudit[]>();
   for (const a of audits) byScreen.set(a.id, [...(byScreen.get(a.id) ?? []), a]);
 

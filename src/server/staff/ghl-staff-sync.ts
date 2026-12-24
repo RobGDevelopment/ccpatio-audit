@@ -40,6 +40,14 @@ import {
   normalizeStaffEmail,
   type HubStaffRole,
 } from "@/server/staff/roles";
+import {
+  HUB_STAFF_CORE_COLUMNS,
+  insertHubStaffMember,
+  staffAccessSchemaState,
+  type HubStaffCoreRow,
+  type HubStaffDeactivatedReason,
+  type StaffAccessSchemaState,
+} from "@/server/staff/staff-access";
 
 export type GhlScopeProbe = {
   usersReadonly: "ok" | "denied" | "error" | "unconfigured";
@@ -180,6 +188,7 @@ export type RefreshTeamAccessDeps = {
   db?: ReturnType<typeof getDb>;
   fetchUsers?: () => Promise<FetchGhlLocationUsersResult>;
   env?: Record<string, string | undefined>;
+  schemaState?: StaffAccessSchemaState;
 };
 
 export async function fetchGhlLocationUsers(): Promise<FetchGhlLocationUsersResult> {
@@ -264,7 +273,9 @@ type StaffDbExecutor = StaffDb | Parameters<Parameters<StaffDb["transaction"]>[0
 
 export async function ensureBootstrapExecAdmins(
   db: StaffDbExecutor = getDb(),
+  schemaState?: StaffAccessSchemaState,
 ): Promise<number> {
+  const state = schemaState ?? (await staffAccessSchemaState(db));
   let upserted = 0;
   for (const seed of HUB_STAFF_BOOTSTRAP_EXEC_ADMINS) {
     const email = normalizeStaffEmail(seed.email);
@@ -277,20 +288,37 @@ export async function ensureBootstrapExecAdmins(
     if (existing[0]) {
       await db
         .update(hub_staff_members)
-        .set({
-          display_name: seed.displayName,
-          role: "exec_admin",
-          is_active: true,
-          updated_at: new Date(),
-        })
+        .set(
+          state === "ready"
+            ? {
+                display_name: seed.displayName,
+                role: "exec_admin",
+                is_active: true,
+                deactivated_reason: null,
+                deactivated_at: null,
+                updated_at: new Date(),
+              }
+            : {
+                display_name: seed.displayName,
+                role: "exec_admin",
+                is_active: true,
+                updated_at: new Date(),
+              },
+        )
         .where(eq(hub_staff_members.id, existing[0].id));
     } else {
-      await db.insert(hub_staff_members).values({
-        email,
-        display_name: seed.displayName,
-        role: "exec_admin",
-        is_active: true,
-      });
+      await insertHubStaffMember(
+        db,
+        {
+          email,
+          displayName: seed.displayName,
+          phone: null,
+          ghlUserId: null,
+          role: "exec_admin",
+          source: "bootstrap",
+        },
+        state,
+      );
     }
     upserted += 1;
   }
@@ -311,8 +339,11 @@ export function isExternalPartnerStaffEmail(email: string | null | undefined): b
  * seeded; external partner approvers are skipped (see `isExternalPartnerStaffEmail`).
  * Never updates an existing row, so a role an Exec Admin assigned is kept.
  */
-export async function ensureBootstrapCatalogApprovers(): Promise<number> {
-  const db = getDb();
+export async function ensureBootstrapCatalogApprovers(
+  db: StaffDbExecutor = getDb(),
+  schemaState?: StaffAccessSchemaState,
+): Promise<number> {
+  const state = schemaState ?? (await staffAccessSchemaState(db));
   let inserted = 0;
   for (const seed of HUB_STAFF_BOOTSTRAP_CATALOG_APPROVERS) {
     const email = normalizeStaffEmail(seed.email);
@@ -323,12 +354,18 @@ export async function ensureBootstrapCatalogApprovers(): Promise<number> {
       .where(sql`lower(${hub_staff_members.email}) = ${email}`)
       .limit(1);
     if (existing[0]) continue;
-    await db.insert(hub_staff_members).values({
-      email,
-      display_name: seed.displayName,
-      role: "showroom_cs",
-      is_active: true,
-    });
+    await insertHubStaffMember(
+      db,
+      {
+        email,
+        displayName: seed.displayName,
+        phone: null,
+        ghlUserId: null,
+        role: "showroom_cs",
+        source: "bootstrap",
+      },
+      state,
+    );
     inserted += 1;
   }
   return inserted;
@@ -337,6 +374,7 @@ export async function ensureBootstrapCatalogApprovers(): Promise<number> {
 async function runStaffImportLoop(
   db: StaffDbExecutor,
   users: GhlStaffUser[],
+  schemaState: StaffAccessSchemaState,
 ): Promise<{ imported: number; updated: number }> {
   let imported = 0;
   let updated = 0;
@@ -347,36 +385,112 @@ async function runStaffImportLoop(
   for (const user of users) {
     // Never import or re-activate an external partner, even if they are a HighLevel user.
     if (isExternalPartnerStaffEmail(user.email)) continue;
-    const existing = await db
-      .select()
+    const forceExec = bootstrapEmails.has(user.email);
+
+    if (schemaState === "pending_migration") {
+      const existing = (await db
+        .select(HUB_STAFF_CORE_COLUMNS)
+        .from(hub_staff_members)
+        .where(sql`lower(${hub_staff_members.email}) = ${user.email}`)
+        .limit(1)) as HubStaffCoreRow[];
+
+      if (existing[0]) {
+        await db
+          .update(hub_staff_members)
+          .set({
+            display_name: user.name || existing[0].display_name,
+            phone: user.phone ?? existing[0].phone,
+            ghl_user_id: user.id,
+            // Preserve manually assigned Hub roles unless bootstrap exec.
+            role: forceExec ? "exec_admin" : existing[0].role,
+            is_active: true,
+            updated_at: new Date(),
+          })
+          .where(eq(hub_staff_members.id, existing[0].id));
+        updated += 1;
+      } else {
+        await insertHubStaffMember(
+          db,
+          {
+            email: user.email,
+            displayName: user.name,
+            phone: user.phone,
+            ghlUserId: user.id,
+            role: forceExec ? "exec_admin" : user.role,
+            source: "ghl_sync",
+          },
+          "pending_migration",
+        );
+        imported += 1;
+      }
+      continue;
+    }
+
+    // Schema is ready: project deactivated_reason, feature_grants, and provisioned_source so
+    // ADR-2c.5 sticky `superadmin_disabled` stays inactive while updating GHL link/profile fields.
+    const existing = (await db
+      .select({
+        ...HUB_STAFF_CORE_COLUMNS,
+        deactivated_reason: hub_staff_members.deactivated_reason,
+        feature_grants: hub_staff_members.feature_grants,
+        provisioned_source: hub_staff_members.provisioned_source,
+      })
       .from(hub_staff_members)
       .where(sql`lower(${hub_staff_members.email}) = ${user.email}`)
-      .limit(1);
+      .limit(1)) as Array<
+      HubStaffCoreRow & {
+        deactivated_reason: HubStaffDeactivatedReason | null;
+        feature_grants: string[] | null;
+        provisioned_source: string | null;
+      }
+    >;
 
-    const forceExec = bootstrapEmails.has(user.email);
     if (existing[0]) {
-      await db
-        .update(hub_staff_members)
-        .set({
-          display_name: user.name || existing[0].display_name,
-          phone: user.phone ?? existing[0].phone,
-          ghl_user_id: user.id,
-          // Preserve manually assigned Hub roles unless bootstrap exec.
-          role: forceExec ? "exec_admin" : existing[0].role,
-          is_active: true,
-          updated_at: new Date(),
-        })
-        .where(eq(hub_staff_members.id, existing[0].id));
+      const row = existing[0];
+      const stickyDisabled =
+        !row.is_active && row.deactivated_reason === "superadmin_disabled" && !forceExec;
+      if (stickyDisabled) {
+        // SuperAdmin disable outranks HighLevel sync: keep inactive and preserve reason/grants.
+        await db
+          .update(hub_staff_members)
+          .set({
+            display_name: user.name || row.display_name,
+            phone: user.phone ?? row.phone,
+            ghl_user_id: user.id,
+            updated_at: new Date(),
+          })
+          .where(eq(hub_staff_members.id, row.id));
+      } else {
+        // Active, ghl_offboarded re-hire, legacy null-reason inactive, or bootstrap exec.
+        // Preserves feature_grants and provisioned_source if an invited row is later linked.
+        await db
+          .update(hub_staff_members)
+          .set({
+            display_name: user.name || row.display_name,
+            phone: user.phone ?? row.phone,
+            ghl_user_id: user.id,
+            role: forceExec ? "exec_admin" : row.role,
+            is_active: true,
+            deactivated_reason: null,
+            deactivated_at: null,
+            updated_at: new Date(),
+          })
+          .where(eq(hub_staff_members.id, row.id));
+      }
       updated += 1;
     } else {
-      await db.insert(hub_staff_members).values({
-        email: user.email,
-        display_name: user.name,
-        phone: user.phone,
-        ghl_user_id: user.id,
-        role: forceExec ? "exec_admin" : user.role,
-        is_active: true,
-      });
+      await insertHubStaffMember(
+        db,
+        {
+          email: user.email,
+          displayName: user.name,
+          phone: user.phone,
+          ghlUserId: user.id,
+          role: forceExec ? "exec_admin" : user.role,
+          source: "ghl_sync",
+        },
+        "ready",
+      );
       imported += 1;
     }
   }
@@ -400,6 +514,7 @@ export async function syncGhlUsersIntoHubStaff(
   deps?: {
     db?: ReturnType<typeof getDb>;
     fetchUsers?: () => Promise<FetchGhlLocationUsersResult>;
+    schemaState?: StaffAccessSchemaState;
   },
 ): Promise<SyncGhlUsersResult> {
   const db = deps?.db ?? getDb();
@@ -407,7 +522,8 @@ export async function syncGhlUsersIntoHubStaff(
 
   // No-option path (desktop /api/auth/staff/sync-ghl-users): import-only + QC-2 partner skip.
   if (!opts?.offboard) {
-    await ensureBootstrapExecAdmins(db);
+    const schema = deps?.schemaState ?? (await staffAccessSchemaState(db));
+    await ensureBootstrapExecAdmins(db, schema);
     const fetched = await fetchUsers();
     if (!fetched.ok) {
       return {
@@ -418,7 +534,7 @@ export async function syncGhlUsersIntoHubStaff(
         scopeDenied: fetched.scopeDenied,
       };
     }
-    const { imported, updated } = await runStaffImportLoop(db, fetched.users);
+    const { imported, updated } = await runStaffImportLoop(db, fetched.users, schema);
     return { ok: true, imported, updated };
   }
 
@@ -516,16 +632,19 @@ export async function syncGhlUsersIntoHubStaff(
     };
   }
 
+  // Resolve schema state BEFORE opening the transaction (ADR-2c.3 item 3).
+  const schema = deps?.schemaState ?? (await staffAccessSchemaState(db));
   // One transaction: the import, the deactivation and its audit row land together or not at
   // all, so a mid-run failure really leaves "Nothing was changed" (the card's error message).
   const users = fetched.users;
   const { imported, updated, removed, auditRowWritten } = await db.transaction(async (tx) => {
-    await ensureBootstrapExecAdmins(tx);
-    const counts = await runStaffImportLoop(tx, users);
+    await ensureBootstrapExecAdmins(tx, schema);
+    const counts = await runStaffImportLoop(tx, users, schema);
 
     if (plan.candidates.length === 0) {
       return { ...counts, removed: 0, auditRowWritten: false };
     }
+    const now = new Date();
     const sortedIds = [...plan.candidates.map((c) => c.id)].sort();
     const argsDigest = createHash("sha256").update(sortedIds.join("\n"), "utf8").digest("hex");
     const protectedList = [...protectedEmails];
@@ -544,7 +663,16 @@ export async function syncGhlUsersIntoHubStaff(
           );
     const updatedRows = (await tx
       .update(hub_staff_members)
-      .set({ is_active: false, updated_at: new Date() })
+      .set(
+        schema === "ready"
+          ? {
+              is_active: false,
+              deactivated_reason: "ghl_offboarded",
+              deactivated_at: now,
+              updated_at: now,
+            }
+          : { is_active: false, updated_at: now },
+      )
       .where(whereClause)
       .returning({ id: hub_staff_members.id })) as Array<{ id: string }>;
     // Count only rows the UPDATE actually changed; never assume the planned count.
@@ -628,7 +756,7 @@ export async function refreshTeamAccess(
         confirmLargeRemoval: Boolean(input.confirmLargeRemoval),
       },
     },
-    { db, fetchUsers: deps.fetchUsers },
+    { db, fetchUsers: deps.fetchUsers, schemaState: deps.schemaState },
   );
   return { ok: true, result };
 }

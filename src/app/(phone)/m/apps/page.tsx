@@ -11,6 +11,7 @@
  */
 import { eq } from "drizzle-orm";
 import { cookies } from "next/headers";
+import Link from "next/link";
 import { redirect } from "next/navigation";
 import { TeamAccessRefresh, type TeamAccessActionState } from "@/components/m/TeamAccessRefresh";
 import { ANVIL_ATTRIBUTION } from "@/lib/brand/anvil-config";
@@ -24,6 +25,7 @@ import {
 } from "@/server/staff/ghl-offboard-policy";
 import { refreshTeamAccess } from "@/server/staff/ghl-staff-sync";
 import { requireMobileStaff } from "@/server/staff/m-route-auth";
+import { deniedMobileTabs } from "@/server/staff/staff-access";
 import { STANDALONE_STAFF_SESSION_COOKIE } from "@/server/staff/staff-auth";
 import {
   formatHubSyncAge,
@@ -159,12 +161,16 @@ export default async function MobileAppsPage() {
       </div>
     );
   }
+  const deniedTabs = deniedMobileTabs(auth.staff.features);
   const theme: MobileTheme = (await cookies()).get(MOBILE_THEME_COOKIE)?.value === "daylight" ? "daylight" : "dark";
   const sync = await loadSyncDetail(Date.now());
 
   return (
     <div className="m-page">
       <span data-m-active="apps" hidden />
+      {deniedTabs.map((tab) => (
+        <span key={tab} data-m-deny-tab={tab} hidden />
+      ))}
       <header>
         <h1 className="m-title">{M_COPY.tabApps}</h1>
         <p className="m-muted">
@@ -232,6 +238,18 @@ export default async function MobileAppsPage() {
 
       {auth.staff.role === "exec_admin" ? (
         <TeamAccessRefresh mode={offboardSyncMode()} action={refreshTeamAccessAction} />
+      ) : null}
+
+      {auth.staff.isSuperAdmin ? (
+        <section className="m-card" aria-label={M_COPY.teamTitle}>
+          <h2 className="m-subtitle">{M_COPY.teamTitle}</h2>
+          <p className="m-muted" style={{ marginBottom: 12 }}>
+            {M_COPY.teamCardDescription}
+          </p>
+          <Link className="m-btn" data-block="true" href="/m/apps/team">
+            {M_COPY.teamCardLink}
+          </Link>
+        </section>
       ) : null}
 
       <form action={signOutAction}>
