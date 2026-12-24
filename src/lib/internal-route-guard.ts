@@ -14,6 +14,10 @@ import {
 } from "@/server/ecommerce/ecommerce-32-finish-roster";
 
 const PARTNER_RESTRICTED_INTERNAL_PREFIXES = [
+  // Phase 2 phone shell: staff only. Every external partner (PrimeView approvers included)
+  // gets a 403 on /m and /api/m; partners keep the desktop Partner Portal (leadership, Stage 4).
+  "/m",
+  "/api/m",
   "/embed/orders",
   "/embed/order-desk",
   "/embed/dispatch",
@@ -67,6 +71,9 @@ export function isPartnerWoohubToolAccess(
   const access = resolveLaunchpadAccess({ email, role: null });
   return access.approved && canAccessLaunchpadModule(access, "woohub");
 }
+
+/** Re-exported so callers keep one import site; the pure implementation lives in `@/lib/m/m-copy` (client-safe). */
+export { safeMobileNextTarget } from "@/lib/m/m-copy";
 
 export function isPartnerPrincipalForInternalRoutes(
   session: { email?: string | null; ghl_role?: string | null } | null | undefined,

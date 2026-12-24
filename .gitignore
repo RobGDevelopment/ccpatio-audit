@@ -103,3 +103,6 @@ ccpatio-ghl-audit/
 __pycache__/
 *.pyc
 trimble-id-recovery-codes.txt
+
+# Phase 2+: local Stage 4 QC PDFs, :3105 logs and screenshots (never tracked)
+output/

@@ -1,0 +1,526 @@
+/**
+ * Stage 4 visual QC PDF generator (docs/plans/FINAL_VERIFIED_BUILD_PLAN.md §10, corrected in
+ * Phase 2 Stage 4 for the "every partner gets 403" leadership decision).
+ *
+ * Usage (PowerShell 5.1, passive :3105 running per §9.2):
+ *   npx dotenv -e .env.local -- npx tsx scripts/qa/generate-phase-qc-pdf.ts --phase=2 --egress-log=output/qa/3105-server.log --gate-logs=output/qa
+ *   Add --save-html=1 to also write the report HTML next to the PDF (for a visual check).
+ *
+ * Safety:
+ * - Runs only against http://127.0.0.1:3105 or http://localhost:3105.
+ * - Staff identity: QA_STAFF_ID / QA_STAFF_EMAIL / QA_STAFF_ROLE, or (when unset) one read-only
+ *   `SELECT … LIMIT 1` for an active internal exec_admin. Partner identities are synthetic and are
+ *   never written anywhere (external partners are never on the staff roster).
+ * - Tokens, emails and secrets are never printed; the report HTML is leak-scanned before rendering.
+ * - The browser may only GET from other hosts (product photos); any other method is aborted and counted.
+ * - Gate results and the vault check are read from logs and git here, never typed into the manifest.
+ */
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import { chromium, type Browser, type BrowserContext, type Page } from "@playwright/test";
+import { findBannedUiJargon } from "../../src/lib/m/m-copy";
+import { mintEmbedSessionToken } from "../../src/lib/embed-auth";
+import { isPartnerPrincipalForInternalRoutes } from "../../src/lib/internal-route-guard";
+import { ECOMMERCE_CATALOG_APPROVER_EMAILS } from "../../src/server/ecommerce/ecommerce-32-finish-roster";
+import { mintStaffSessionCookie } from "../../src/server/staff/session-cookie";
+import type { HubStaffRole } from "../../src/server/staff/roles";
+
+interface PhaseScreenSpec {
+  id: string;
+  labelPlainEnglish: string;
+  captionPlainEnglish: string;
+  urlPath: string;
+  /** Optional in-page step before the screenshot. */
+  action?: "otp-paused" | "open-asset-sheet";
+  /** Take this screen without a staff session (sign-in screens). */
+  signedOut?: boolean;
+}
+interface QcDefectRepairItem {
+  titlePlainEnglish: string;
+  whatHappened: string;
+  howRepaired: string;
+}
+interface PhaseQcManifest {
+  phaseNumber: 2 | 3 | 4 | 5 | 6;
+  phaseTitlePlainEnglish: string;
+  executiveSummary: string;
+  whatWasBuilt: string[];
+  bugsCaughtAndRepaired: QcDefectRepairItem[];
+  safetySwitches: Array<{ label: string; currentMode: string; statusNote: string }>;
+  stillProtected: string[];
+  screens: PhaseScreenSpec[];
+  partnerDeniedPaths: string[];
+}
+interface ScreenAudit {
+  id: string;
+  label: string;
+  caption: string;
+  route: string;
+  viewport: string;
+  theme: "dark" | "daylight";
+  status: number;
+  overflowPx: number;
+  smallInputs: number;
+  smallTaps: number;
+  smallTapList: string[];
+  jargon: string[];
+  stepOk: boolean;
+  png: string;
+}
+interface PartnerProbe {
+  who: string;
+  path: string;
+  status: number;
+  location: string;
+}
+
+const VIEWPORTS = [
+  { name: "iPhone 390×844", width: 390, height: 844 },
+  { name: "Android 412×915", width: 412, height: 915 },
+] as const;
+const THEMES = ["dark", "daylight"] as const;
+const THEME_LABEL = { dark: "Showroom Dark", daylight: "Arizona Daylight" } as const;
+
+// Non-global on purpose: RegExp.test() with /g keeps lastIndex between calls.
+const LEAK_PATTERNS: readonly RegExp[] = [
+  /sk_(live|test)_[0-9a-zA-Z]{8,}/,
+  /pit-[0-9a-f]{8}-[0-9a-f]{4}/i,
+  /eyJ[0-9a-zA-Z_-]{10,}\.[0-9a-zA-Z_-]{10,}\.[0-9a-zA-Z_-]{10,}/,
+  /postgres(ql)?:\/\/[^\s/]+@/i,
+  /ccpatio-(staff|embed)-sess\.[A-Za-z0-9_-]+\.[0-9a-f]{16,}/,
+  /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/,
+  /\/storage\/v1\/object\/public\/product-specs\/customer-specs\//,
+];
+
+function assertNoLeaks(text: string, where: string): void {
+  for (const rx of LEAK_PATTERNS) {
+    if (rx.test(text)) throw new Error(`SECURITY ABORT: leak pattern ${rx.source.slice(0, 24)}… in ${where}`);
+  }
+}
+
+function esc(raw: string): string {
+  return raw.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+
+function argMap(): Record<string, string> {
+  return Object.fromEntries(
+    process.argv.slice(2).map((a) => {
+      const [k, ...v] = a.replace(/^--/, "").split("=");
+      return [k, v.join("=")];
+    }),
+  );
+}
+
+/* ------------------------------------------------------------------ evidence (not self-reported) */
+
+type GateResult = { name: string; ok: boolean; detail: string };
+
+function readGateLogs(dir: string): GateResult[] {
+  const read = (f: string) => {
+    const p = path.join(dir, f);
+    return fs.existsSync(p) ? fs.readFileSync(p, "utf8").replace(/\x1b\[[0-9;]*m/g, "") : "";
+  };
+  const exitOf = (log: string) => {
+    const m = log.match(/^EXIT (\d+)\s*$/m);
+    return m ? Number(m[1]) : null;
+  };
+  const vitest = read("vitest.log");
+  const files = vitest.match(/Test Files\s+(.+)$/m)?.[1]?.trim() ?? "not found";
+  const tests = vitest.match(/^\s*Tests\s+(.+)$/m)?.[1]?.trim() ?? "not found";
+  const build = read("build.log");
+  const results: GateResult[] = [
+    { name: "Automated tests (Vitest)", ok: exitOf(vitest) === 0, detail: `exit ${exitOf(vitest)} — files: ${files}; tests: ${tests}` },
+    { name: "Type check (tsc --noEmit)", ok: exitOf(read("typecheck.log")) === 0, detail: `exit ${exitOf(read("typecheck.log"))}` },
+    { name: "Lint (eslint, 0 warnings allowed)", ok: exitOf(read("lint.log")) === 0, detail: `exit ${exitOf(read("lint.log"))}` },
+    {
+      name: "Production build (next build)",
+      ok: exitOf(build) === 0 && /\/m\/products/.test(build) && /manifest\.webmanifest/.test(build),
+      detail: `exit ${exitOf(build)} — /m, /m/login, /m/products, /m/apps, /m/icon/192, /m/icon/512, /manifest.webmanifest`,
+    },
+  ];
+  return results;
+}
+
+const VAULT_PATHS = [
+  "src/inngest/woo-order.ts",
+  "src/app/api/webhooks/woocommerce/route.ts",
+  "src/inngest/clover-sync.ts",
+  "src/app/api/webhooks/clover/route.ts",
+  "src/server/integrations/clover",
+  "src/server/integrations/qbo",
+  "src/server/ledger",
+  "src/lib/qbo-queue.ts",
+  "src/server/sre/saga.ts",
+  "src/server/sre/saga-store.ts",
+  "src/server/woocommerce/order-saga-claim.ts",
+  "src/server/woocommerce/ledger-leg.ts",
+];
+
+function vaultClean(): { clean: boolean; lines: number } {
+  const git = (...a: string[]) => execFileSync("git", a, { encoding: "utf8" });
+  const vsMain = git("diff", "--stat", "main", "--", ...VAULT_PATHS).trim();
+  const vsTree = git("diff", "--stat", "HEAD", "--", ...VAULT_PATHS).trim();
+  const lines = (vsMain ? vsMain.split("\n").length : 0) + (vsTree ? vsTree.split("\n").length : 0);
+  return { clean: lines === 0, lines };
+}
+
+/* ------------------------------------------------------------------ identities */
+
+async function resolveStaffIdentity(): Promise<{ staffId: string; email: string; role: HubStaffRole }> {
+  const id = process.env.QA_STAFF_ID?.trim();
+  const email = process.env.QA_STAFF_EMAIL?.trim();
+  if (id && email) return { staffId: id, email, role: (process.env.QA_STAFF_ROLE as HubStaffRole) || "showroom_cs" };
+  // Read-only fallback: one active internal Exec Admin (SELECT … LIMIT 1). Never printed.
+  const { and, eq } = await import("drizzle-orm");
+  const { getDb, closeDb } = await import("../../src/server/db/client");
+  const { hub_staff_members } = await import("../../src/server/db/schema");
+  try {
+    const rows = await getDb()
+      .select({ id: hub_staff_members.id, email: hub_staff_members.email, role: hub_staff_members.role })
+      .from(hub_staff_members)
+      .where(and(eq(hub_staff_members.is_active, true), eq(hub_staff_members.role, "exec_admin")))
+      .limit(5);
+    const row = rows.find((r) => !isPartnerPrincipalForInternalRoutes({ email: r.email }));
+    if (!row) throw new Error("No active internal Exec Admin on the roster (read-only lookup)");
+    return { staffId: row.id, email: row.email, role: row.role as HubStaffRole };
+  } finally {
+    await closeDb().catch(() => undefined);
+  }
+}
+
+/* ------------------------------------------------------------------ browser helpers */
+
+async function newPhoneContext(
+  browser: Browser,
+  vp: (typeof VIEWPORTS)[number],
+  baseUrl: string,
+  cookies: Array<{ name: string; value: string }>,
+  external: { blocked: number },
+): Promise<BrowserContext> {
+  const ctx = await browser.newContext({
+    viewport: { width: vp.width, height: vp.height },
+    deviceScaleFactor: 2,
+    isMobile: true,
+    hasTouch: true,
+  });
+  // tsx/esbuild wraps functions passed to page.evaluate with __name(); define it in the page.
+  await ctx.addInitScript("window.__name = (fn) => fn;");
+  await ctx.addCookies(cookies.map((c) => ({ ...c, url: baseUrl })));
+  const origin = new URL(baseUrl).origin;
+  await ctx.route("**/*", (route) => {
+    const r = route.request();
+    if (new URL(r.url()).origin === origin || r.url().startsWith("data:")) return route.continue();
+    if (r.method() === "GET") return route.continue();
+    external.blocked += 1;
+    return route.abort();
+  });
+  return ctx;
+}
+
+async function auditScreen(page: Page) {
+  return page.evaluate(() => {
+    const visible = (el: Element) => {
+      const r = el.getBoundingClientRect();
+      const cs = getComputedStyle(el);
+      return r.width > 0 && r.height > 0 && cs.visibility !== "hidden" && cs.display !== "none";
+    };
+    let smallInputs = 0;
+    document.querySelectorAll("input, select, textarea").forEach((el) => {
+      if (visible(el) && parseFloat(getComputedStyle(el).fontSize || "0") < 16) smallInputs += 1;
+    });
+    const smallTapList: string[] = [];
+    document.querySelectorAll('a, button, [role="button"], input[type="submit"]').forEach((el) => {
+      const r = el.getBoundingClientRect();
+      if (visible(el) && (r.width < 48 || r.height < 48)) {
+        smallTapList.push(`${el.tagName.toLowerCase()} ${Math.round(r.width)}x${Math.round(r.height)}`);
+      }
+    });
+    const main = document.querySelector(".m-main") as HTMLElement | null;
+    return {
+      overflowPx: Math.max(
+        0,
+        document.documentElement.scrollWidth - window.innerWidth,
+        main ? main.scrollWidth - main.clientWidth : 0,
+      ),
+      smallInputs,
+      smallTapList,
+      text: document.body?.innerText ?? "",
+    };
+  });
+}
+
+async function runStep(page: Page, step: PhaseScreenSpec["action"]): Promise<boolean> {
+  if (!step) return true;
+  if (step === "otp-paused") {
+    // Local POST to :3105 only. Email sign-in codes are off, so the Hub answers 404 → "paused".
+    await page.fill("#m-login-email", "qa-paused@example.invalid");
+    await page.click("button[type=submit]");
+    await page.waitForSelector(".m-notice", { timeout: 10_000 });
+    const text = (await page.textContent(".m-notice")) ?? "";
+    await page.fill("#m-login-email", ""); // keep the address out of the screenshot
+    return /paused/i.test(text);
+  }
+  const thumb = page.locator("[data-asset-thumb]").first();
+  if ((await thumb.count()) === 0) return false;
+  await thumb.click();
+  await page.waitForSelector("dialog.m-sheet[open]", { timeout: 5_000 });
+  await page.waitForTimeout(600);
+  return new URL(page.url()).pathname === "/m/products";
+}
+
+/* ------------------------------------------------------------------ main */
+
+async function run(): Promise<void> {
+  const args = argMap();
+  const baseUrl = process.env.QA_BASE_URL ?? "http://127.0.0.1:3105";
+  if (!/^http:\/\/(127\.0\.0\.1|localhost):3105$/.test(baseUrl)) throw new Error("QC runs only against local :3105");
+  const manifestPath = path.resolve(args.manifest || `scripts/qa/phase-${args.phase}-qc-manifest.json`);
+  const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8")) as PhaseQcManifest;
+  assertNoLeaks(JSON.stringify(manifest), "manifest");
+
+  if (!args["egress-log"]) throw new Error("--egress-log is required (count is never self-reported)");
+  const egressLog = fs.readFileSync(path.resolve(args["egress-log"]), "utf8");
+  const egressBlocked = (egressLog.match(/\[qa-egress\] BLOCK/g) ?? []).length;
+  const preloadActive = /\[qa-egress\] preload active block=true/.test(egressLog);
+  const gates = readGateLogs(path.resolve(args["gate-logs"] || "output/qa"));
+  const vault = vaultClean();
+
+  const staffId = await resolveStaffIdentity();
+  const staffToken = await mintStaffSessionCookie({ ...staffId, displayName: "QC Test" });
+  const approverEmail = ECOMMERCE_CATALOG_APPROVER_EMAILS.find((e) => isPartnerPrincipalForInternalRoutes({ email: e }));
+  if (!approverEmail) throw new Error("No external approver in the constants");
+  const partners = [
+    {
+      who: "PrimeView approver (signed staff token)",
+      cookie: { name: "ccpatio_m_session", value: await mintStaffSessionCookie({ staffId: "qc-approver", email: approverEmail, displayName: "QC", role: "showroom_cs" }) },
+    },
+    {
+      who: "Outside partner (signed staff token)",
+      cookie: { name: "ccpatio_m_session", value: await mintStaffSessionCookie({ staffId: "qc-outside", email: "qc-outside@example.invalid", displayName: "QC", role: "showroom_cs" }) },
+    },
+    {
+      who: "PrimeView Partner Portal session (no staff token)",
+      cookie: { name: "x-ccpatio-embed-token", value: await mintEmbedSessionToken(undefined, undefined, { email: approverEmail, name: "QC", role: "partner_ecommerce" }) },
+    },
+  ];
+
+  const external = { blocked: 0 };
+  const browser = await chromium.launch({ headless: true });
+  const audits: ScreenAudit[] = [];
+  const probes: PartnerProbe[] = [];
+  let partnerPng = "";
+  try {
+    for (const vp of VIEWPORTS) {
+      for (const theme of THEMES) {
+        for (const signedOut of [true, false]) {
+          const screens = manifest.screens.filter((s) => Boolean(s.signedOut) === signedOut);
+          if (screens.length === 0) continue;
+          const cookies: Array<{ name: string; value: string }> = [{ name: "ccpatio_m_theme", value: theme }];
+          if (!signedOut) cookies.push({ name: "ccpatio_m_session", value: staffToken });
+          const ctx = await newPhoneContext(browser, vp, baseUrl, cookies, external);
+          const page = await ctx.newPage();
+          for (const s of screens) {
+            const resp = await page.goto(`${baseUrl}${s.urlPath}`, { waitUntil: "load", timeout: 30_000 });
+            await page.waitForLoadState("networkidle", { timeout: 6_000 }).catch(() => undefined);
+            const stepOk = await runStep(page, s.action).catch(() => false);
+            const m = await auditScreen(page);
+            const themeAttr = await page.getAttribute("[data-m-theme]", "data-m-theme").catch(() => null);
+            audits.push({
+              id: s.id,
+              label: s.labelPlainEnglish,
+              caption: s.captionPlainEnglish,
+              route: s.urlPath,
+              viewport: vp.name,
+              theme,
+              status: resp?.status() ?? 0,
+              overflowPx: m.overflowPx,
+              smallInputs: m.smallInputs,
+              smallTaps: m.smallTapList.length,
+              smallTapList: m.smallTapList,
+              jargon: findBannedUiJargon(m.text),
+              stepOk: stepOk && themeAttr === theme,
+              png: (await page.screenshot({ type: "png" })).toString("base64"),
+            });
+          }
+          await ctx.close();
+        }
+      }
+    }
+
+    for (const p of partners) {
+      const ctx = await newPhoneContext(browser, VIEWPORTS[0], baseUrl, [p.cookie], external);
+      for (const urlPath of manifest.partnerDeniedPaths) {
+        const r = await ctx.request.get(`${baseUrl}${urlPath}`, { maxRedirects: 0 });
+        probes.push({ who: p.who, path: urlPath, status: r.status(), location: r.headers()["location"] ?? "" });
+      }
+      if (!partnerPng) {
+        const page = await ctx.newPage();
+        await page.goto(`${baseUrl}/m`, { waitUntil: "load", timeout: 15_000 });
+        const m = await auditScreen(page);
+        audits.push({
+          id: "partner-403",
+          label: "Partner-Restricted screen",
+          caption: "What a PrimeView or other partner account sees on any /m page: a plain message pointing back to the desktop Partner Portal.",
+          route: "/m",
+          viewport: VIEWPORTS[0].name,
+          theme: "dark",
+          status: 403,
+          overflowPx: m.overflowPx,
+          smallInputs: m.smallInputs,
+          smallTaps: m.smallTapList.length,
+          smallTapList: m.smallTapList,
+          jargon: findBannedUiJargon(m.text),
+          stepOk: true,
+          png: (await page.screenshot({ type: "png" })).toString("base64"),
+        });
+        partnerPng = "taken";
+      }
+      await ctx.close();
+    }
+
+    const partnerOk = probes.length > 0 && probes.every((p) => p.status === 403 && !p.location);
+    const outDir = path.resolve("output/pdf");
+    fs.mkdirSync(outDir, { recursive: true });
+    const pdfPath = path.join(outDir, `CCPATIO_PHASE_${manifest.phaseNumber}_QC_VISUAL_REPORT.pdf`);
+    const html = buildReportHtml({ manifest, audits, probes, partnerOk, egressBlocked, preloadActive, externalBlocked: external.blocked, gates, vault });
+    assertNoLeaks(html.replace(/data:image\/png;base64,[A-Za-z0-9+/=]+/g, ""), "report HTML");
+
+    if (args["save-html"] === "1") fs.writeFileSync(pdfPath.replace(/\.pdf$/, ".html"), html);
+    const pdfPage = await browser.newPage();
+    await pdfPage.setContent(html, { waitUntil: "load" });
+    await pdfPage.pdf({
+      path: pdfPath,
+      format: "Letter",
+      printBackground: true,
+      margin: { top: "0.45in", right: "0.45in", bottom: "0.55in", left: "0.45in" },
+      displayHeaderFooter: true,
+      headerTemplate: "<span></span>",
+      footerTemplate: `<div style="font-size:8px;width:100%;text-align:center;color:#555">CC Patio HUB · Phase ${manifest.phaseNumber} QC · page <span class="pageNumber"></span> of <span class="totalPages"></span></div>`,
+    });
+    const size = fs.statSync(pdfPath).size;
+    if (size < 15_000) throw new Error(`PDF unexpectedly small (${size} bytes)`);
+
+    const failures = audits.filter(
+      (a) => (a.status >= 400 && a.id !== "partner-403") || a.overflowPx > 0 || a.smallInputs > 0 || a.smallTaps > 0 || a.jargon.length > 0 || !a.stepOk,
+    );
+    for (const f of failures) {
+      console.log(`FAIL view ${f.id} ${f.viewport} ${f.theme}: status=${f.status} overflow=${f.overflowPx} inputs=${f.smallInputs} taps=${f.smallTapList.join(",")} jargon=${f.jargon.join(",")} step=${f.stepOk}`);
+    }
+    const gatesOk = gates.every((g) => g.ok);
+    console.log(
+      `QC VISUAL REPORT READY: ${pdfPath} (${size} bytes); views=${audits.length}; failing views=${failures.length}; ` +
+        `egress BLOCK=${egressBlocked}; preload=${preloadActive}; browser non-GET external aborted=${external.blocked}; ` +
+        `partner probes=${probes.length} all 403=${partnerOk}; gates ok=${gatesOk}; vault clean=${vault.clean}`,
+    );
+    if (failures.length > 0 || egressBlocked > 0 || !preloadActive || external.blocked > 0 || !partnerOk || !gatesOk || !vault.clean) {
+      process.exitCode = 2;
+    }
+  } finally {
+    await browser.close();
+  }
+}
+
+function buildReportHtml(r: {
+  manifest: PhaseQcManifest;
+  audits: ScreenAudit[];
+  probes: PartnerProbe[];
+  partnerOk: boolean;
+  egressBlocked: number;
+  preloadActive: boolean;
+  externalBlocked: number;
+  gates: GateResult[];
+  vault: { clean: boolean; lines: number };
+}): string {
+  const { manifest: m, audits } = r;
+  const cls = (ok: boolean) => (ok ? "ok" : "warn");
+  const mark = (ok: boolean) => (ok ? "PASS" : "CHECK");
+  const staffViews = audits.filter((a) => a.id !== "partner-403");
+  const overflow = audits.filter((a) => a.overflowPx > 0).length;
+  const inputs = audits.reduce((n, a) => n + a.smallInputs, 0);
+  const taps = audits.reduce((n, a) => n + a.smallTaps, 0);
+  const jargon = audits.reduce((n, a) => n + a.jargon.length, 0);
+  const errors = staffViews.filter((a) => a.status >= 400).length;
+  const steps = staffViews.filter((a) => !a.stepOk).length;
+  const byScreen = new Map<string, ScreenAudit[]>();
+  for (const a of audits) byScreen.set(a.id, [...(byScreen.get(a.id) ?? []), a]);
+
+  const shotGroups = [...byScreen.entries()]
+    .map(([, list]) => {
+      const first = list[0]!;
+      return `<section class="screen">
+        <h3>${esc(first.label)}</h3>
+        <p class="caption">${esc(first.caption)}</p>
+        <div class="grid g${Math.min(list.length, 4)}">${list
+          .map(
+            (a) => `<figure class="shot"><img src="data:image/png;base64,${a.png}" alt="${esc(a.label)}" />
+              <figcaption>${esc(a.viewport)} · ${THEME_LABEL[a.theme]} · HTTP ${a.status}${a.id === "partner-403" ? "" : ` · ${a.overflowPx === 0 && a.smallInputs === 0 && a.smallTaps === 0 && a.jargon.length === 0 && a.stepOk ? "all checks pass" : "needs a look"}`}</figcaption></figure>`,
+          )
+          .join("")}</div></section>`;
+    })
+    .join("");
+
+  return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8" /><style>
+  @page { size: Letter; }
+  body { font-family: -apple-system, "Segoe UI", Roboto, sans-serif; color: #111315; line-height: 1.45; font-size: 10.5pt; margin: 0; }
+  h1 { font-size: 20pt; margin: 0 0 2px; } h2 { font-size: 13.5pt; margin: 20px 0 8px; border-bottom: 2px solid #7c2d12; padding-bottom: 3px; break-after: avoid; }
+  h3 { font-size: 11.5pt; margin: 6px 0 2px; break-after: avoid; }
+  .sub { color: #2c3137; margin: 0 0 12px; }
+  .card { border: 1px solid #d1d5db; border-radius: 8px; padding: 10px 12px; margin-bottom: 10px; background: #faf7f2; break-inside: avoid; }
+  ul { margin: 4px 0 8px 18px; padding: 0; } li { margin: 2px 0; break-inside: avoid; }
+  table { width: 100%; border-collapse: collapse; font-size: 9.5pt; margin-bottom: 8px; } tr, td, th { break-inside: avoid; }
+  th, td { border: 1px solid #cbd5e1; padding: 5px 8px; text-align: left; vertical-align: top; } th { background: #f0ebe1; }
+  .ok { color: #0f5132; font-weight: 700; } .warn { color: #881337; font-weight: 700; }
+  .screens { break-before: page; }
+  .screen { break-inside: avoid; page-break-inside: avoid; margin-bottom: 14px; }
+  .caption { margin: 0 0 6px; color: #2c3137; }
+  .grid { display: grid; gap: 8px; } .g1 { grid-template-columns: 1fr 1fr 1fr 1fr; } .g2 { grid-template-columns: 1fr 1fr 1fr 1fr; }
+  .g3, .g4 { grid-template-columns: 1fr 1fr 1fr 1fr; }
+  .shot { margin: 0; border: 1px solid #cbd5e1; border-radius: 6px; padding: 4px; break-inside: avoid; background: #fff; }
+  .shot img { width: 100%; display: block; border-radius: 3px; } figcaption { font-size: 7.5pt; color: #2c3137; margin-top: 3px; }
+</style></head><body>
+  <h1>CC Patio HUB — Phase ${m.phaseNumber} Quality Check</h1>
+  <p class="sub"><strong>${esc(m.phaseTitlePlainEnglish)}</strong> · Prepared for showroom, shop and leadership sign-off</p>
+
+  <h2>1. Summary for leadership</h2>
+  <div class="card">${esc(m.executiveSummary)}</div>
+  <h3>What Phase ${m.phaseNumber} built</h3>
+  <ul>${m.whatWasBuilt.map((i) => `<li>${esc(i)}</li>`).join("")}</ul>
+  <h3>Still protected (checked, not just promised)</h3>
+  <ul>${m.stillProtected.map((i) => `<li>${esc(i)}</li>`).join("")}
+    <li class="${cls(r.vault.clean)}">Order, payment and accounting code: ${r.vault.clean ? "no changes found (git check against the protected file list)" : `ATTENTION — ${r.vault.lines} changed lines`}</li></ul>
+
+  <h2>2. Problems the review caught and fixed</h2>
+  ${m.bugsCaughtAndRepaired.length === 0 ? `<div class="card">No problems needed fixing during review.</div>` : m.bugsCaughtAndRepaired.map((b, i) => `<div class="card"><strong>${i + 1}. ${esc(b.titlePlainEnglish)}</strong><br/><em>What we found:</em> ${esc(b.whatHappened)}<br/><em>How it was fixed:</em> ${esc(b.howRepaired)}</div>`).join("")}
+
+  <h2>3. Safety switches</h2>
+  <table><thead><tr><th>Switch</th><th>Setting</th><th>What it means</th></tr></thead><tbody>
+    ${m.safetySwitches.map((s) => `<tr><td>${esc(s.label)}</td><td><strong>${esc(s.currentMode)}</strong></td><td>${esc(s.statusNote)}</td></tr>`).join("")}
+  </tbody></table>
+
+  <h2>4. Scorecard</h2>
+  <table><thead><tr><th>Check</th><th>Result</th><th></th></tr></thead><tbody>
+    ${r.gates.map((g) => `<tr><td>${esc(g.name)}</td><td>${esc(g.detail)}</td><td class="${cls(g.ok)}">${mark(g.ok)}</td></tr>`).join("")}
+    <tr><td>Outside calls from the Hub during the practice run</td><td>${r.egressBlocked} blocked attempts (egress guard ${r.preloadActive ? "active" : "NOT active"})</td><td class="${cls(r.egressBlocked === 0 && r.preloadActive)}">${mark(r.egressBlocked === 0 && r.preloadActive)}</td></tr>
+    <tr><td>Phone browser send/write requests to other sites</td><td>${r.externalBlocked}</td><td class="${cls(r.externalBlocked === 0)}">${mark(r.externalBlocked === 0)}</td></tr>
+    <tr><td>Staff screens that failed to load</td><td>${errors} of ${staffViews.length}</td><td class="${cls(errors === 0)}">${mark(errors === 0)}</td></tr>
+    <tr><td>Screens that scroll sideways (scrollWidth &gt; screen width)</td><td>${overflow} of ${audits.length}</td><td class="${cls(overflow === 0)}">${mark(overflow === 0)}</td></tr>
+    <tr><td>Typing boxes under 16px (iPhone would zoom)</td><td>${inputs}</td><td class="${cls(inputs === 0)}">${mark(inputs === 0)}</td></tr>
+    <tr><td>Buttons and links under 48×48px</td><td>${taps}</td><td class="${cls(taps === 0)}">${mark(taps === 0)}</td></tr>
+    <tr><td>Technical vendor words on screens</td><td>${jargon}</td><td class="${cls(jargon === 0)}">${mark(jargon === 0)}</td></tr>
+    <tr><td>Screen steps (theme applied, paused notice, photo viewer stays in app)</td><td>${steps} problems</td><td class="${cls(steps === 0)}">${mark(steps === 0)}</td></tr>
+    <tr><td>Partner accounts kept out of every /m page and /api/m (HTTP 403, no redirect)</td><td>${r.probes.filter((p) => p.status === 403 && !p.location).length} of ${r.probes.length} probes</td><td class="${cls(r.partnerOk)}">${mark(r.partnerOk)}</td></tr>
+  </tbody></table>
+  <table><thead><tr><th>Partner probe</th><th>Page</th><th>Answer</th></tr></thead><tbody>
+    ${r.probes.map((p) => `<tr><td>${esc(p.who)}</td><td>${esc(p.path)}</td><td class="${cls(p.status === 403 && !p.location)}">HTTP ${p.status}${p.location ? " (redirect)" : ""}</td></tr>`).join("")}
+  </tbody></table>
+
+  <div class="screens"><h2>5. Phone screens — Showroom Dark and Arizona Daylight (2× resolution)</h2>
+  ${shotGroups}</div>
+</body></html>`;
+}
+
+run().catch((err: unknown) => {
+  console.error("Phase QC PDF generator failed:", err instanceof Error ? err.message : String(err));
+  process.exit(1);
+});

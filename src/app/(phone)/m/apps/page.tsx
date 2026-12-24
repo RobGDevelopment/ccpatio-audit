@@ -1,0 +1,169 @@
+/**
+ * Phase 2 `/m/apps` (internal staff only).
+ * docs/plans/FINAL_VERIFIED_BUILD_PLAN.md §2.3, ADR-2.3, ADR-2.5.
+ *
+ * - External partners get the Partner-Restricted message (Layer 1 already answers 403).
+ * - Theme toggle: a server action sets `ccpatio_m_theme` (Path=/m, 1 year, not HttpOnly).
+ * - Inventory Sync detail: bounded `katana_sync_meta` read (LIMIT 1) with `syncError` wired in.
+ * - "Open the HighLevel app" link only (the GHL hand-off builder ships with Phase 5).
+ * - Sign out clears the first-party `ccpatio_m_session` cookie with the same attributes as
+ *   POST /api/auth/otp/logout, then returns to `/m/login`.
+ */
+import { eq } from "drizzle-orm";
+import { cookies } from "next/headers";
+import { redirect } from "next/navigation";
+import { findBannedUiJargon, M_COPY, MOBILE_THEME_COOKIE, type MobileTheme } from "@/lib/m/m-copy";
+import { getDb } from "@/server/db/client";
+import { katana_sync_meta } from "@/server/db/schema";
+import { requireMobileStaff } from "@/server/staff/m-route-auth";
+import { STANDALONE_STAFF_SESSION_COOKIE } from "@/server/staff/staff-auth";
+import {
+  formatHubSyncAge,
+  hubSyncAgeMs,
+  resolveHubSyncBadge,
+  sanitizeShowroomSyncWarning,
+} from "@/server/stock/hub-sync-freshness";
+
+export const dynamic = "force-dynamic";
+
+const HIGHLEVEL_APP_URL = "https://app.gohighlevel.com/";
+const THEME_MAX_AGE_SEC = 60 * 60 * 24 * 365;
+
+async function setThemeAction(formData: FormData) {
+  "use server";
+  const raw = formData.get("theme");
+  const theme: MobileTheme = raw === "daylight" ? "daylight" : "dark";
+  (await cookies()).set(MOBILE_THEME_COOKIE, theme, {
+    path: "/m",
+    sameSite: "lax",
+    secure: true,
+    httpOnly: false,
+    maxAge: THEME_MAX_AGE_SEC,
+  });
+}
+
+async function signOutAction() {
+  "use server";
+  (await cookies()).set(STANDALONE_STAFF_SESSION_COOKIE, "", {
+    path: "/",
+    sameSite: "lax",
+    secure: true,
+    httpOnly: true,
+    maxAge: 0,
+  });
+  redirect("/m/login");
+}
+
+async function loadSyncDetail(nowMs: number) {
+  try {
+    const [row] = await getDb()
+      .select({ lastSyncedAt: katana_sync_meta.last_synced_at, lastError: katana_sync_meta.last_error })
+      .from(katana_sync_meta)
+      .where(eq(katana_sync_meta.id, "showroom_inventory"))
+      .limit(1);
+    const badge = resolveHubSyncBadge(row?.lastSyncedAt ?? null, nowMs, { syncError: row?.lastError ?? null });
+    let message: string | null = null;
+    if (row?.lastError?.trim()) {
+      const clean = sanitizeShowroomSyncWarning(row.lastError);
+      message = clean && findBannedUiJargon(clean).length === 0 ? clean : M_COPY.inventorySyncProblem;
+    }
+    return { badge, age: formatHubSyncAge(hubSyncAgeMs(row?.lastSyncedAt ?? null, nowMs)), message };
+  } catch {
+    return null;
+  }
+}
+
+export default async function MobileAppsPage() {
+  const auth = await requireMobileStaff("/m/apps");
+  if (!auth.ok) {
+    if (auth.status === 401) redirect("/m/login?next=%2Fm%2Fapps");
+    return (
+      <div className="m-page" data-m-partner-restricted="true">
+        <span data-m-hide-tabs="true" hidden />
+        <h1 className="m-title">{M_COPY.partnerBlockedTitle}</h1>
+        <p className="m-muted">{M_COPY.partnerBlockedBody}</p>
+        <a className="m-btn" data-block="true" href="/m/login">
+          {M_COPY.partnerBlockedSwitchAccount}
+        </a>
+      </div>
+    );
+  }
+  const theme: MobileTheme = (await cookies()).get(MOBILE_THEME_COOKIE)?.value === "daylight" ? "daylight" : "dark";
+  const sync = await loadSyncDetail(Date.now());
+
+  return (
+    <div className="m-page">
+      <span data-m-active="apps" hidden />
+      <header>
+        <h1 className="m-title">{M_COPY.tabApps}</h1>
+        <p className="m-muted">
+          Signed in as {auth.staff.displayName}
+        </p>
+      </header>
+
+      <section className="m-card" aria-label="Screen theme">
+        <h2 className="m-subtitle">Screen theme</h2>
+        <p className="m-muted" style={{ marginBottom: 12 }}>
+          Use Arizona Daylight outdoors in bright sun.
+        </p>
+        <form action={setThemeAction} className="m-row">
+          <button
+            className="m-btn"
+            type="submit"
+            name="theme"
+            value="dark"
+            data-variant={theme === "dark" ? "primary" : undefined}
+            aria-pressed={theme === "dark"}
+          >
+            {M_COPY.themeDark}
+          </button>
+          <button
+            className="m-btn"
+            type="submit"
+            name="theme"
+            value="daylight"
+            data-variant={theme === "daylight" ? "primary" : undefined}
+            aria-pressed={theme === "daylight"}
+          >
+            {M_COPY.themeDaylight}
+          </button>
+        </form>
+      </section>
+
+      <section className="m-card" aria-label={M_COPY.inventorySync} data-sync-tone={sync?.badge.tone ?? "unknown"}>
+        <h2 className="m-subtitle">{M_COPY.inventorySync}</h2>
+        {sync ? (
+          <>
+            <span className="m-pill">
+              <span className="m-dot" data-tone={sync.badge.tone} />
+              <span className={`m-tone-${sync.badge.tone}`}>{sync.badge.statusLabel}</span>
+            </span>
+            <p className="m-muted" style={{ marginTop: 8 }}>
+              Last update: {sync.age}
+            </p>
+            {sync.message ? (
+              <p className="m-muted" style={{ marginTop: 8 }} data-sync-message="true">
+                {sync.message}
+              </p>
+            ) : null}
+          </>
+        ) : (
+          <p className="m-muted">{M_COPY.inventorySyncUnavailable}</p>
+        )}
+      </section>
+
+      <section className="m-card" aria-label="Other apps">
+        <h2 className="m-subtitle">Other apps</h2>
+        <a className="m-btn" data-block="true" href={HIGHLEVEL_APP_URL} target="_blank" rel="noopener noreferrer">
+          {M_COPY.openHighLevel}
+        </a>
+      </section>
+
+      <form action={signOutAction}>
+        <button className="m-btn" data-block="true" type="submit">
+          {M_COPY.signOut}
+        </button>
+      </form>
+    </div>
+  );
+}

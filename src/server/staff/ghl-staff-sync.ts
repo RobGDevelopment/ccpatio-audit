@@ -5,6 +5,7 @@
  */
 
 import { eq, sql } from "drizzle-orm";
+import { isPartnerPrincipalForInternalRoutes } from "@/lib/internal-route-guard";
 import { getDb } from "@/server/db/client";
 import { hub_staff_members } from "@/server/db/schema";
 import {
@@ -223,7 +224,17 @@ export async function ensureBootstrapExecAdmins(): Promise<number> {
 }
 
 /**
- * Insert-only roster seed for the named catalog approvers (Kian, John, Yardi).
+ * External partners (PrimeView agency accounts and any other non-CC Patio identity) are never
+ * written to `hub_staff_members`. They keep the desktop Partner Portal; the staff roster, the
+ * phone app and staff sign-in codes are CC Patio staff only (leadership decision, Phase 2 Stage 4).
+ */
+export function isExternalPartnerStaffEmail(email: string | null | undefined): boolean {
+  return isPartnerPrincipalForInternalRoutes({ email });
+}
+
+/**
+ * Insert-only roster seed for the named catalog approvers. Only internal CC Patio approvers are
+ * seeded; external partner approvers are skipped (see `isExternalPartnerStaffEmail`).
  * Never updates an existing row, so a role an Exec Admin assigned is kept.
  */
 export async function ensureBootstrapCatalogApprovers(): Promise<number> {
@@ -231,7 +242,7 @@ export async function ensureBootstrapCatalogApprovers(): Promise<number> {
   let inserted = 0;
   for (const seed of HUB_STAFF_BOOTSTRAP_CATALOG_APPROVERS) {
     const email = normalizeStaffEmail(seed.email);
-    if (!email) continue;
+    if (!email || isExternalPartnerStaffEmail(email)) continue;
     const existing = await db
       .select({ id: hub_staff_members.id })
       .from(hub_staff_members)
@@ -276,6 +287,8 @@ export async function syncGhlUsersIntoHubStaff(): Promise<{
   );
 
   for (const user of fetched.users) {
+    // Never import or re-activate an external partner, even if they are a HighLevel user.
+    if (isExternalPartnerStaffEmail(user.email)) continue;
     const existing = await db
       .select()
       .from(hub_staff_members)
