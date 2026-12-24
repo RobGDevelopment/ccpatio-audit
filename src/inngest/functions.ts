@@ -61,6 +61,7 @@ import {
   sentinelDailyPhase1Sweep,
   sentinelPostSyncFamilyScan,
 } from "./sentinel-scan";
+import { sentinelSeoDailyProbe } from "./sentinel-seo-daily";
 import {
   KATANA_CATALOG_BG_CONCURRENCY,
   KATANA_TENANT_CONCURRENCY,
@@ -920,6 +921,7 @@ export const inngestFunctions = [
   retryUndeliveredAlerts,
   sentinelPostSyncFamilyScan,
   sentinelDailyPhase1Sweep,
+  sentinelSeoDailyProbe,
 ];
 
 export { katanaCatalogReconcile, opsKeepaliveMonitor, retryUndeliveredAlerts };

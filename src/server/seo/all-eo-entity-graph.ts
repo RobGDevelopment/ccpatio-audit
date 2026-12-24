@@ -1,0 +1,231 @@
+/**
+ * Phase 6 "All-EO" entity graph (docs/plans/FINAL_VERIFIED_BUILD_PLAN.md §6.3, ADR-6.1).
+ *
+ * Pure builder for the storefront structured data served at `/api/feeds/jsonld/{wooProductId}`.
+ * It receives only the allow-listed public catalog view (`PublicCatalogItem`), so it can never see
+ * a cost, supplier, inventory, draft or internal-id field.
+ *
+ * Brand boundary: this module (like everything under `src/server/seo/`) says "CC Patio" only and
+ * must never import the internal staff brand config.
+ *
+ * NAP: only values that already exist as tracked constants. Hours, geo coordinates, a Solana Beach
+ * phone and the full Solana Beach address are NOT in the repo and are therefore omitted, never
+ * invented.
+ */
+import { SOLANA_BEACH_SHOWROOM_ADDRESS } from "@/server/ecommerce/shipping-pickup-policy";
+import { CONCIERGE_PHONE_DISPLAY } from "@/server/shipping/zone-router";
+
+export const STOREFRONT_ORIGIN = "https://www.ccpatio.com";
+export const STOREFRONT_BRAND_NAME = "CC Patio";
+
+export type AllEoMode = "log" | "live";
+
+/** `ALL_EO_MODE` — only the exact value `live` is live. Read at request time. */
+export function allEoMode(env: Record<string, string | undefined> = process.env): AllEoMode {
+  return env.ALL_EO_MODE?.trim() === "live" ? "live" : "log";
+}
+
+/** Tracked NAP constants (names only; nothing typed in here by hand beyond city labels). */
+export const NAP = {
+  phoneDisplay: CONCIERGE_PHONE_DISPLAY,
+  scottsdale: { street: "15037 N Scottsdale Rd", locality: "Scottsdale", region: "AZ" },
+  solanaBeach: { street: SOLANA_BEACH_SHOWROOM_ADDRESS, locality: "Solana Beach" },
+} as const;
+
+/** `(480) 949-4500` → `+14809494500` (US only; null when the digits do not fit). */
+export function phoneToE164(display: string): string | null {
+  const digits = display.replace(/\D/g, "");
+  if (digits.length === 10) return `+1${digits}`;
+  if (digits.length === 11 && digits.startsWith("1")) return `+${digits}`;
+  return null;
+}
+
+export interface PublicDims {
+  lengthIn: number | null;
+  widthIn: number | null;
+  heightIn: number | null;
+  weightLb: number | null;
+}
+
+/** The allow-listed public view of one sellable SKU. Nothing else may reach a feed. */
+export interface PublicCatalogItem {
+  sku: string;
+  wooProductId: number | null;
+  title: string;
+  description: string;
+  link: string;
+  imageLink: string;
+  priceUsd: number;
+  brand: string;
+  isThirdParty: boolean;
+  collection: string | null;
+  /** Net furniture dimensions (never crated). */
+  net: PublicDims;
+  /** Crated shipping dimensions, only when the ship profile is genuinely crated. */
+  crated: PublicDims | null;
+  faqs: Array<{ question: string; answer: string }>;
+  video: PublicVideo | null;
+}
+
+export interface PublicVideo {
+  name: string;
+  description: string;
+  thumbnailUrl: string;
+  uploadDate: string;
+  contentUrl: string;
+}
+
+type Json = Record<string, unknown>;
+
+function quantity(value: number | null, unitCode: "INH" | "LBR"): Json | null {
+  return value != null && Number.isFinite(value) && value > 0
+    ? { "@type": "QuantitativeValue", value, unitCode }
+    : null;
+}
+
+function withDims(target: Json, net: PublicDims): Json {
+  const width = quantity(net.lengthIn, "INH");
+  const depth = quantity(net.widthIn, "INH");
+  const height = quantity(net.heightIn, "INH");
+  const weight = quantity(net.weightLb, "LBR");
+  if (width) target.width = width;
+  if (depth) target.depth = depth;
+  if (height) target.height = height;
+  if (weight) target.weight = weight;
+  return target;
+}
+
+function offerFor(item: PublicCatalogItem): Json {
+  return {
+    "@type": "Offer",
+    url: item.link,
+    priceCurrency: "USD",
+    // Pre-tax price, equal to the visible storefront price.
+    price: item.priceUsd.toFixed(2),
+    itemCondition: "https://schema.org/NewCondition",
+    // Made to order: treated as available (handling time lives in the Merchant feed).
+    availability: "https://schema.org/InStock",
+  };
+}
+
+function variantFor(item: PublicCatalogItem): Json {
+  return withDims(
+    {
+      "@type": "Product",
+      sku: item.sku,
+      name: item.title,
+      image: item.imageLink,
+      url: item.link,
+      brand: { "@type": "Brand", name: item.brand },
+      offers: offerFor(item),
+    },
+    item.net,
+  );
+}
+
+export function buildOrganizationNodes(): Json[] {
+  const e164 = phoneToE164(NAP.phoneDisplay);
+  const orgId = `${STOREFRONT_ORIGIN}/#organization`;
+  const store = (id: string, name: string, address: Json): Json => ({
+    "@type": "FurnitureStore",
+    "@id": `${STOREFRONT_ORIGIN}/#${id}`,
+    name,
+    parentOrganization: { "@id": orgId },
+    url: STOREFRONT_ORIGIN,
+    ...(e164 ? { telephone: e164 } : {}),
+    address: { "@type": "PostalAddress", addressCountry: "US", ...address },
+  });
+  return [
+    {
+      "@type": "Organization",
+      "@id": orgId,
+      name: STOREFRONT_BRAND_NAME,
+      url: STOREFRONT_ORIGIN,
+      ...(e164 ? { telephone: e164 } : {}),
+    },
+    {
+      "@type": "WebSite",
+      "@id": `${STOREFRONT_ORIGIN}/#website`,
+      name: STOREFRONT_BRAND_NAME,
+      url: STOREFRONT_ORIGIN,
+      publisher: { "@id": orgId },
+    },
+    store("showroom-scottsdale", `${STOREFRONT_BRAND_NAME} Scottsdale`, {
+      streetAddress: NAP.scottsdale.street,
+      addressLocality: NAP.scottsdale.locality,
+      addressRegion: NAP.scottsdale.region,
+    }),
+    store("showroom-solana-beach", `${STOREFRONT_BRAND_NAME} Solana Beach`, {
+      streetAddress: NAP.solanaBeach.street,
+      addressLocality: NAP.solanaBeach.locality,
+    }),
+  ];
+}
+
+function isCompleteVideo(video: PublicVideo | null): video is PublicVideo {
+  return Boolean(
+    video &&
+      video.name.trim() &&
+      video.description.trim() &&
+      video.thumbnailUrl.trim() &&
+      video.uploadDate.trim() &&
+      video.contentUrl.trim(),
+  );
+}
+
+/**
+ * `@graph` for one product family: the business nodes plus a `ProductGroup` whose variants are the
+ * given items. `aggregateRating` is never emitted: no verified review source exists today.
+ */
+export function buildEntityGraph(variants: readonly PublicCatalogItem[]): Json {
+  const graph: Json[] = buildOrganizationNodes();
+  const lead = variants[0];
+  if (lead) {
+    const group: Json = {
+      "@type": "ProductGroup",
+      "@id": `${lead.link}#product-group`,
+      productGroupID: String(lead.wooProductId ?? lead.sku),
+      name: lead.title,
+      description: lead.description,
+      url: lead.link,
+      image: lead.imageLink,
+      brand: { "@type": "Brand", name: lead.brand },
+      variesBy: ["https://schema.org/size"],
+      hasVariant: variants.map(variantFor),
+    };
+    if (lead.collection) group.category = lead.collection;
+    graph.push(group);
+
+    const faqs = lead.faqs.filter((f) => f.question.trim() && f.answer.trim());
+    if (faqs.length > 0) {
+      graph.push({
+        "@type": "FAQPage",
+        mainEntity: faqs.map((f) => ({
+          "@type": "Question",
+          name: f.question,
+          acceptedAnswer: { "@type": "Answer", text: f.answer },
+        })),
+      });
+    }
+    if (isCompleteVideo(lead.video)) {
+      graph.push({
+        "@type": "VideoObject",
+        name: lead.video.name,
+        description: lead.video.description,
+        thumbnailUrl: lead.video.thumbnailUrl,
+        uploadDate: lead.video.uploadDate,
+        contentUrl: lead.video.contentUrl,
+      });
+    }
+  }
+  return { "@context": "https://schema.org", "@graph": graph };
+}
+
+/** Hub-side escape for inline `<script type="application/ld+json">` bodies (`</` → `<\/`). */
+export function serializeJsonLd(graph: unknown): string {
+  return JSON.stringify(graph)
+    .replace(/</g, "\\u003c")
+    .replace(/>/g, "\\u003e")
+    .replace(/\u2028/g, "\\u2028")
+    .replace(/\u2029/g, "\\u2029");
+}

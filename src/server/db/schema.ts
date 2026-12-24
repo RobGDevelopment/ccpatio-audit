@@ -3503,3 +3503,40 @@ export const ecommerce_order_crate_audits = pgTable(
 
 export type EcommerceOrderCrateAuditRow = typeof ecommerce_order_crate_audits.$inferSelect;
 export type EcommerceOrderCrateAuditInsert = typeof ecommerce_order_crate_audits.$inferInsert;
+
+/**
+ * Phase 6 (0100): shadow log of GHL first-touch channel classification. Read-only evidence:
+ * booleans and hostnames only, never click-ID values or full URLs. RLS deny-all for the Data API.
+ */
+export const hub_attribution_shadow_log = pgTable(
+  "hub_attribution_shadow_log",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    ghl_contact_id: text("ghl_contact_id").notNull(),
+    ghl_opportunity_id: text("ghl_opportunity_id"),
+    woo_order_id: text("woo_order_id"),
+    staff_entered_source: text("staff_entered_source"),
+    classified_channel: text("classified_channel").notNull(),
+    evidence: jsonb("evidence")
+      .$type<Record<string, unknown>>()
+      .notNull()
+      .default(sql`'{}'::jsonb`),
+    mode: text("mode").$type<"log" | "live">().notNull().default("log"),
+    evaluated_at: timestamp("evaluated_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    uniqueIndex("hub_attribution_shadow_log_contact_opp_uidx").on(
+      table.ghl_contact_id,
+      sql`coalesce(${table.ghl_opportunity_id}, '')`,
+    ),
+    index("hub_attribution_shadow_log_evaluated_idx").on(table.evaluated_at.desc()),
+    check(
+      "hub_attribution_shadow_log_channel_chk",
+      sql`${table.classified_channel} in ('Google Ads', 'Google Business Profile', 'AI Assistant', 'Google Organic', 'Unverified Google', 'Direct / Other')`,
+    ),
+    check("hub_attribution_shadow_log_mode_chk", sql`${table.mode} in ('log', 'live')`),
+  ],
+).enableRLS();
+
+export type HubAttributionShadowLogRow = typeof hub_attribution_shadow_log.$inferSelect;
+export type HubAttributionShadowLogInsert = typeof hub_attribution_shadow_log.$inferInsert;

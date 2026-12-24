@@ -1,0 +1,123 @@
+{
+  "phaseNumber": 6,
+  "phaseTitlePlainEnglish": "Storefront quality feeds for Google and AI search, plus a daily search-quality sentinel",
+  "executiveSummary": "Phase 6 adds public read-only feeds under /api/feeds (a Google Merchant product feed, llms.txt, llms-full.txt and per-product structured data) that say CC Patio only and list furniture sizes, never crate sizes. Only products in the buy-online launch group are published; showroom-quote items, products with open price or size review cards, archived or inactive listings, test items and do-not-build items are left out, and a feed that cannot be checked answers a safe error instead of publishing. A daily read-only sentinel probe of the storefront records search-quality issues in the existing inbox under a new Google & AI search filter. A staff-only Feeds card on /m/apps shows ready and held-back counts with the reasons in plain words. One additive migration (0100) is written and journaled at idx 102 but not applied; until then the card says Database upgrade pending. The WordPress plugin was not touched.",
+  "whatWasBuilt": [
+    "Public catalog view that selects only allow-listed columns, bounds every query, fails closed when the review queue is unavailable and publishes only the buy-online launch group (archived, inactive, showroom-quote, test, do-not-build and unpriced listings are held back).",
+    "Google Merchant XML feed, llms.txt, llms-full.txt and per-product JSON-LD served from /api/feeds/*, brand-scanned and free of emails, UUIDs, cost and inventory text; feeds are non-cacheable and noindex until ALL_EO_MODE is live.",
+    "Ten new storefront search-quality check codes (two are hard blocks), a Google & AI search inbox filter and a daily read-only probe that only sends GET requests to the public storefront.",
+    "Additive migration 0100 (hub_attribution_shadow_log) written and journaled at idx 102, not applied, plus a cached pre-migration probe so the app keeps working before the upgrade.",
+    "Staff-only /api/m/diagnostics/feeds endpoint and a Feeds card on /m/apps, gated on the feeds_sentinel feature, with plain-English messages."
+  ],
+  "bugsCaughtAndRepaired": [
+    {
+      "titlePlainEnglish": "A failed storefront check could have cleared open issues",
+      "whatHappened": "If the storefront home page could not be fetched, the daily probe could have marked every open search issue as resolved.",
+      "howRepaired": "The probe now reports unavailable and changes nothing when the home page cannot be read."
+    },
+    {
+      "titlePlainEnglish": "Feeds could publish while the review queue was down",
+      "whatHappened": "An unreadable review queue could have meant no products were held back for open price or size cards.",
+      "howRepaired": "The feed now fails closed with a non-cacheable 503 whenever the queue cannot be read."
+    },
+    {
+      "titlePlainEnglish": "Showroom-quote products could reach Google Shopping",
+      "whatHappened": "Every active listing was eligible for the public feeds, including products that are only sold by showroom quote and cannot be bought from their web page.",
+      "howRepaired": "Only the buy-online launch group is published now; the others are held back and listed on the staff Feeds card as Showroom quote only, not sold online yet."
+    },
+    {
+      "titlePlainEnglish": "A written size like 42 1/2 could become 4212 inches",
+      "whatHappened": "Older size text was turned into a number by deleting every non-digit, so a fraction or an x between two sizes produced a huge wrong size in the feeds.",
+      "howRepaired": "Sizes are now read with the same parser the catalog uses; anything it cannot read safely is left out instead of guessed."
+    },
+    {
+      "titlePlainEnglish": "Products with several sizes would raise a price block they could not clear",
+      "whatHappened": "The price check compared every price on a product page with just one size, so a sofa with two sizes would always look mismatched and staff cannot dismiss that block.",
+      "howRepaired": "The check now accepts any price that matches one of the sizes on that page and still blocks a price that matches none, such as a tax-inflated one."
+    },
+    {
+      "titlePlainEnglish": "The regular storefront scan would close the new search findings",
+      "whatHappened": "The existing product scan closes all open findings for the products it checks, which would have silently closed the daily search findings within hours.",
+      "howRepaired": "The product scan now leaves the Google and AI search findings to the daily search check, and the search check respects findings staff already accepted."
+    },
+    {
+      "titlePlainEnglish": "Staff-typed lead source text could hold contact details",
+      "whatHappened": "The first-touch log copied the free-text lead source, which can contain a phone number, email or street.",
+      "howRepaired": "Text that looks like an email, phone or street is dropped before anything is stored; the channel is still worked out in memory."
+    },
+    {
+      "titlePlainEnglish": "An earlier phase test guard was loosened too far",
+      "whatHappened": "To let this phase add migration 0100, the Phase 5.1 guard had stopped protecting every migration file.",
+      "howRepaired": "The guard again freezes every migration from 0000 to 0099 and every snapshot; only new files from 0100 on may be added."
+    }
+  ],
+  "safetySwitches": [
+    {
+      "label": "Search feeds mode",
+      "currentMode": "Practice run (log)",
+      "statusNote": "Feeds are served as no-store and noindex, and no attribution rows are written, until ALL_EO_MODE is set to live."
+    },
+    {
+      "label": "Catalog publish modes",
+      "currentMode": "Log mode (QA)",
+      "statusNote": "Zero outbound writes to Google Merchant, WooCommerce, WordPress or HighLevel."
+    },
+    {
+      "label": "Storefront probe egress",
+      "currentMode": "Blocked during QA",
+      "statusNote": "QA_EGRESS_BLOCK stops the daily probe before any request leaves the machine."
+    },
+    {
+      "label": "Email sign-in codes",
+      "currentMode": "Off",
+      "statusNote": "No sign-in code emails can be sent during QA."
+    }
+  ],
+  "stillProtected": [
+    "Migration 0100 is written and journaled at idx 102 but not applied; /m/apps shows Database upgrade pending and nothing fails.",
+    "Public feeds say CC Patio only and never include crate sizes, costs, margins, wholesale or supplier data.",
+    "The WordPress shipping plugin, checkout quotes, orders, payments and ledger code are untouched.",
+    "External partners remain blocked on every /m and /api/m route, including /api/m/diagnostics/feeds, with HTTP 403 and no redirect.",
+    "Zero outbound writes to Google Merchant, WooCommerce, WordPress, HighLevel, Katana, Clover, QuickBooks, FedEx or live storage buckets."
+  ],
+  "screens": [
+    {
+      "id": "apps-feeds-card",
+      "labelPlainEnglish": "Apps — Storefront Quality & Feeds card (before the database upgrade)",
+      "captionPlainEnglish": "The Apps screen scrolled to the Storefront Quality & Feeds card: products ready, products held back with the reason in plain words, 3D stand-ins kept out, and Database upgrade pending for first-touch tracking because migration 0100 is not applied.",
+      "urlPath": "/m/apps",
+      "expectText": [
+        "Storefront Quality & Feeds",
+        "Database upgrade pending"
+      ],
+      "expectSelectorCount": [
+        {
+          "selector": "[data-m-app-tile=\"feeds\"]",
+          "exact": 1
+        }
+      ],
+      "scrollToSelector": "[data-m-app-tile=\"feeds\"]"
+    }
+  ],
+  "partnerDeniedPaths": [
+    "/m",
+    "/m/products",
+    "/m/apps",
+    "/m/apps/team",
+    "/m/capture",
+    "/api/m/products",
+    "/api/m/photos/sign",
+    "/m/docs",
+    "/m/review",
+    "/api/m/review/decide",
+    "/m/delivery",
+    "/api/m/delivery/30959",
+    "/api/m/diagnostics/feeds",
+    "/m/products/QA-SKU-INVALID",
+    "/api/m/photos/commit",
+    "/api/m/docs/customer",
+    "/api/m/docs/private/qa-doc/qa.pdf",
+    "/m/delivery/30959",
+    "/m/open"
+  ]
+}
