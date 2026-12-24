@@ -147,6 +147,11 @@ export type SendEcomStatusMessageInput = {
   contactId: string;
   /** E-Commerce Opportunity (mirror `ghl_opportunity_id`): target of the status custom field. */
   opportunityId?: string | null;
+  /**
+   * Server-trusted contact (mirror `ghl_contact_id`) that scopes the null-mirror Opportunity
+   * search. Never the request body's contactId. Null/empty → `no_opportunity` with zero lookups.
+   */
+  opportunityLookupContactId?: string | null;
   conversationId?: string | null;
   channel?: StatusMessageChannel;
   ecommerceStage: string;
@@ -256,7 +261,11 @@ export type StatusCustomFieldSkipReason =
   | "field_unset"
   | "no_message"
   | "no_opportunity"
-  | "unchanged";
+  | "unchanged"
+  /** Opportunity search / GET failed after the note was delivered (logged, never thrown). */
+  | "lookup_failed"
+  /** PUT /opportunities/{id} failed after the note was delivered (logged, never thrown). */
+  | "write_failed";
 
 export type SendEcomStatusMessageDeps = {
   http?: StatusMessageHttp;
@@ -464,54 +473,72 @@ export async function sendEcomStatusMessage(
         fieldConfigured: Boolean(statusMessageFieldId(env)),
       });
     } else {
+      // Fault isolation: the note above is already delivered. A failed Opportunity lookup or PUT
+      // is logged and reported as a skip reason, never thrown (a 500 here would invite a staff
+      // retry that posts a duplicate customer note).
       let opportunityId = String(input.opportunityId ?? "").trim();
-      let loaded: GhlOpportunityRecord | null = null;
-      const knownStatus = deps.currentStatusText;
-      if (!opportunityId) {
-        const locationId = resolveLocationId(deps);
-        if (locationId) {
-          loaded = await resolveOpportunityByExactWooToken({
-            http,
-            contactId,
-            wooOrderId: String(input.wooOrderId ?? "").trim(),
-            locationId,
-            pipelineId: env.GHL_ECOM_PIPELINE_ID?.trim() ?? "",
-          });
-          opportunityId = loaded?.id ?? "";
+      let stage: "lookup" | "write" = "lookup";
+      try {
+        let loaded: GhlOpportunityRecord | null = null;
+        const knownStatus = deps.currentStatusText;
+        if (!opportunityId) {
+          const lookupContactId = String(input.opportunityLookupContactId ?? "").trim();
+          const locationId = lookupContactId ? resolveLocationId(deps) : null;
+          if (lookupContactId && locationId) {
+            loaded = await resolveOpportunityByExactWooToken({
+              http,
+              contactId: lookupContactId,
+              wooOrderId: String(input.wooOrderId ?? "").trim(),
+              locationId,
+              pipelineId: env.GHL_ECOM_PIPELINE_ID?.trim() ?? "",
+            });
+            opportunityId = loaded?.id ?? "";
+          }
+        } else if (knownStatus == null) {
+          loaded = await loadOpportunityById(http, opportunityId);
         }
-      } else if (knownStatus == null) {
-        loaded = await loadOpportunityById(http, opportunityId);
-      }
-      if (!opportunityId) {
-        customFieldSkipReason = "no_opportunity";
-        logStructured("info", "ghl-ecom-status-message-cf-skipped", {
-          wooOrderId: input.wooOrderId,
-          model: "opportunity",
-          reason: customFieldSkipReason,
-          fieldConfigured: Boolean(statusMessageFieldId(env)),
-        });
-      } else {
-        const current =
-          knownStatus != null
-            ? knownStatus
-            : loaded
-              ? readGhlOpportunityCustomFieldValue(loaded, plan.field.id)
-              : null;
-        if (opportunityStatusFieldUnchanged(current, plan.field.field_value)) {
-          customFieldSkipReason = "unchanged";
+        if (!opportunityId) {
+          customFieldSkipReason = "no_opportunity";
           logStructured("info", "ghl-ecom-status-message-cf-skipped", {
             wooOrderId: input.wooOrderId,
             model: "opportunity",
             reason: customFieldSkipReason,
-            fieldConfigured: true,
+            fieldConfigured: Boolean(statusMessageFieldId(env)),
           });
         } else {
-          const cf = await putStatusCustomField(http, opportunityId, plan.field);
-          if (!cf.ok) {
-            throw new Error(cf.error);
+          const current =
+            knownStatus != null
+              ? knownStatus
+              : loaded
+                ? readGhlOpportunityCustomFieldValue(loaded, plan.field.id)
+                : null;
+          if (opportunityStatusFieldUnchanged(current, plan.field.field_value)) {
+            customFieldSkipReason = "unchanged";
+            logStructured("info", "ghl-ecom-status-message-cf-skipped", {
+              wooOrderId: input.wooOrderId,
+              model: "opportunity",
+              reason: customFieldSkipReason,
+              fieldConfigured: true,
+            });
+          } else {
+            stage = "write";
+            const cf = await putStatusCustomField(http, opportunityId, plan.field);
+            if (!cf.ok) {
+              throw new Error(cf.error);
+            }
+            customFieldUpdated = true;
           }
-          customFieldUpdated = true;
         }
+      } catch (error: unknown) {
+        customFieldUpdated = false;
+        customFieldSkipReason = stage === "write" ? "write_failed" : "lookup_failed";
+        logStructured("warn", "ghl-ecom-status-message-cf-failed", {
+          wooOrderId: input.wooOrderId,
+          opportunityId: opportunityId || null,
+          model: "opportunity",
+          reason: customFieldSkipReason,
+          error: error instanceof Error ? error.message : String(error),
+        });
       }
     }
   }

@@ -82,6 +82,8 @@ export async function POST(request: Request) {
       contactId,
       // Phase 1: the status custom field is model=opportunity; never taken from the request body.
       opportunityId: String(mirror.ghl_opportunity_id ?? "").trim() || null,
+      // Null-mirror Opportunity search is scoped by the mirror's contact only, never body.contactId.
+      opportunityLookupContactId: String(mirror.ghl_contact_id ?? "").trim() || null,
       conversationId: body.conversationId,
       channel: body.channel ?? "auto",
       ecommerceStage: mirror.ecommerce_stage,

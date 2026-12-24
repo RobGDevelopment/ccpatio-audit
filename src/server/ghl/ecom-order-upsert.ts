@@ -639,6 +639,15 @@ export type GhlOpportunityRecord = {
   customFields?: GhlOpportunityCustomField[];
 };
 
+/** First of `fieldValue ?? fieldValueString ?? field_value ?? value` that is text (string or finite number). */
+function readOpportunityCustomFieldText(rec: Record<string, unknown>): string {
+  for (const key of ["fieldValue", "fieldValueString", "field_value", "value"] as const) {
+    const v = rec[key];
+    if (typeof v === "string" || (typeof v === "number" && Number.isFinite(v))) return text(v);
+  }
+  return "";
+}
+
 function parseOpportunityCustomFields(row: Record<string, unknown>): GhlOpportunityCustomField[] {
   const raw = row.customFields ?? row.custom_fields ?? row.customField;
   if (!Array.isArray(raw)) return [];
@@ -648,9 +657,9 @@ function parseOpportunityCustomFields(row: Record<string, unknown>): GhlOpportun
     if (!rec) continue;
     const id = text(rec.id) || text(rec.fieldId) || text(rec.customFieldId);
     if (!id) continue;
-    // GET payloads may use `value` / `fieldValue`; writes stay `field_value` (Version 2021-07-28).
-    const value = text(rec.field_value) || text(rec.fieldValue) || text(rec.value);
-    out.push({ id, value });
+    // Reads: GET /opportunities/{id} and /opportunities/search return `fieldValue`,
+    // `fieldValueString`, `field_value` or `value`. Writes stay `field_value` (Version 2021-07-28).
+    out.push({ id, value: readOpportunityCustomFieldText(rec) });
   }
   return out;
 }

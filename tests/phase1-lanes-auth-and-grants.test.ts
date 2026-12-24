@@ -87,6 +87,7 @@ import {
 } from "@/lib/freight/fedex-freight";
 import {
   GHL_RATE_LIMIT_PAUSE_MS,
+  buildEcomOrderPaidStatusMessage,
   ecomOpportunityNameHasOrderToken,
   findExistingEcomOpportunity,
   getGhlEcomStatusRouting,
@@ -94,6 +95,7 @@ import {
   parseOpportunity,
   planEcomStatusMessageField,
   readGhlOpportunityCustomFieldValue,
+  upsertGhlEcommerceOpportunity,
   withGhlRateLimitPause,
 } from "@/server/ghl/ecom-order-upsert";
 import { sendEcomStatusMessage } from "@/server/ghl/ecom-status-message";
@@ -422,12 +424,114 @@ describe("F7 Opportunity status message is gated (default log)", () => {
     expect(opportunityStatusFieldUnchanged("Hi there", "Hi there!")).toBe(false);
   });
 
+  it.each(["fieldValue", "fieldValueString", "field_value", "value"] as const)(
+    "reads the GHL v2 read shape %s (trimmed) for the unchanged skip",
+    (key) => {
+      const opp = parseOpportunity({
+        id: "opp-1",
+        name: "WOO-#123 — A",
+        customFields: [{ id: "cf-status-1", [key]: "  Status: Delivered  " }],
+      });
+      expect(readGhlOpportunityCustomFieldValue(opp, "cf-status-1")).toBe("Status: Delivered");
+      expect(
+        opportunityStatusFieldUnchanged(
+          readGhlOpportunityCustomFieldValue(opp, "cf-status-1"),
+          "Status: Delivered\n",
+        ),
+      ).toBe(true);
+    },
+  );
+
+  it("prefers fieldValue, then fieldValueString, then field_value, then value", () => {
+    const opp = parseOpportunity({
+      id: "opp-1",
+      name: "WOO-#123 — A",
+      customFields: [
+        { id: "a", fieldValueString: "second", field_value: "third", value: "fourth" },
+        { id: "b", field_value: "third", value: "fourth" },
+        { id: "c", fieldValue: "first", fieldValueString: "second" },
+        { id: "d", fieldValue: ["multi"], fieldValueString: "fallback" },
+      ],
+    });
+    expect(readGhlOpportunityCustomFieldValue(opp, "a")).toBe("second");
+    expect(readGhlOpportunityCustomFieldValue(opp, "b")).toBe("third");
+    expect(readGhlOpportunityCustomFieldValue(opp, "c")).toBe("first");
+    expect(readGhlOpportunityCustomFieldValue(opp, "d")).toBe("fallback");
+  });
+
+  it("paid-order upsert skips an unchanged status field read via fieldValueString", async () => {
+    vi.stubEnv("GHL_PRIVATE_INTEGRATION_TOKEN", "tok");
+    vi.stubEnv("GHL_LOCATION_ID", "L");
+    try {
+      const message = buildEcomOrderPaidStatusMessage({ wooOrderId: "123", customerName: "Pat" });
+      const existing = parseOpportunity({
+        id: "opp-123",
+        name: "WOO-#123 — Pat",
+        pipelineId: "P",
+        customFields: [{ id: "cf-status-1", fieldValueString: message }],
+      });
+      const put = vi.fn(async (_path: string, _body: unknown) => ({
+        ok: true as const,
+        body: {},
+        locationId: "L",
+      }));
+      const http = {
+        get: vi.fn(async () => ({ ok: true as const, body: {}, locationId: "L" })),
+        post: vi.fn(async () => ({ ok: true as const, body: {}, locationId: "L" })),
+        put,
+      };
+      const env = {
+        GHL_ECOM_PIPELINE_ID: "P",
+        GHL_ECOM_STAGE_ID_ORDER_PAID: "S-paid",
+        GHL_ECOM_STATUS_ROUTING: "live",
+        GHL_ECOM_CF_STATUS_MESSAGE: "cf-status-1",
+      };
+      const res = await upsertGhlEcommerceOpportunity({
+        existingOpportunityId: "opp-123",
+        existingOpportunityStageId: "S-paid",
+        contactId: "c1",
+        title: "WOO-#123 — Pat",
+        monetaryValue: 100,
+        wooOrderId: "123",
+        statusMessage: message,
+        existingStatusFieldValue: readGhlOpportunityCustomFieldValue(existing, "cf-status-1"),
+        http,
+        env,
+      });
+      expect(res.statusFieldSkipReason).toBe("unchanged");
+      const payload = put.mock.calls[0]?.[1] as { customFields?: Array<{ id: string }> };
+      expect((payload.customFields ?? []).some((f) => f.id === "cf-status-1")).toBe(false);
+
+      put.mockClear();
+      const changed = await upsertGhlEcommerceOpportunity({
+        existingOpportunityId: "opp-123",
+        existingOpportunityStageId: "S-paid",
+        contactId: "c1",
+        title: "WOO-#123 — Pat",
+        monetaryValue: 100,
+        wooOrderId: "123",
+        statusMessage: message,
+        existingStatusFieldValue: "older text",
+        http,
+        env,
+      });
+      expect(changed.statusFieldSkipReason).toBeNull();
+      const payload2 = put.mock.calls[0]?.[1] as { customFields?: Array<{ id: string; field_value: string }> };
+      expect(payload2.customFields?.find((f) => f.id === "cf-status-1")?.field_value).toBe(message);
+      expect(put.mock.calls.every((c) => String(c[0]).startsWith("/opportunities/"))).toBe(true);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("status-message live routing never writes Opportunity custom fields onto /contacts/", () => {
     const mod = src("src/server/ghl/ecom-status-message.ts");
     expect(mod).not.toMatch(/http\.put\(`\/contacts\//);
     expect(mod).toContain("findExistingEcomOpportunity");
     expect(mod).toContain("withGhlRateLimitPause");
-    expect(src("src/app/api/embed/orders/status-message/route.ts")).toContain("mirror.woo_order_id");
+    const route = src("src/app/api/embed/orders/status-message/route.ts");
+    expect(route).toContain("mirror.woo_order_id");
+    expect(route).toContain("opportunityLookupContactId: String(mirror.ghl_contact_id");
   });
 
   it("null-mirror fallback uses exact WOO-# matching and skips an unchanged status PUT", async () => {
@@ -468,6 +572,7 @@ describe("F7 Opportunity status message is gated (default log)", () => {
         wooOrderId: "123",
         contactId: "c1",
         opportunityId: null,
+        opportunityLookupContactId: "c1",
         ecommerceStage: "delivered",
         fulfillmentMode: "FACTORY_DELIVERY_TEAM",
         confirmed: true,
@@ -513,6 +618,7 @@ describe("F7 Opportunity status message is gated (default log)", () => {
         wooOrderId: "123",
         contactId: "c1",
         opportunityId: null,
+        opportunityLookupContactId: "c1",
         ecommerceStage: "delivered",
         fulfillmentMode: "FACTORY_DELIVERY_TEAM",
         confirmed: true,

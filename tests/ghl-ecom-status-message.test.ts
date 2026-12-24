@@ -317,6 +317,7 @@ describe("sendEcomStatusMessage", () => {
         wooOrderId: "123",
         contactId: "contact-1",
         opportunityId: null,
+        opportunityLookupContactId: "contact-1",
         ecommerceStage: "delivered",
         fulfillmentMode: "FACTORY_DELIVERY_TEAM",
         confirmed: true,
@@ -338,6 +339,261 @@ describe("sendEcomStatusMessage", () => {
     expect(put).toHaveBeenCalledTimes(1);
     expect(put.mock.calls[0]?.[0]).toBe("/opportunities/opp-123");
     expect(put.mock.calls.some((call) => String(call[0] ?? "").startsWith("/contacts/"))).toBe(false);
+    const searchPaths = get.mock.calls.map((c) => String(c[0])).filter((p) => p.includes("/opportunities/search"));
+    expect(searchPaths.length).toBeGreaterThan(0);
+    for (const p of searchPaths) {
+      expect(p).toContain("location_id=loc-1");
+      expect(p).toContain("contact_id=contact-1");
+      expect(p).toContain("limit=50");
+    }
+  });
+
+  it("null-mirror fallback is scoped by the mirror contact, never the request-body contact", async () => {
+    const post = vi.fn(async () => ok());
+    const put = vi.fn(async (_path: string, _body: unknown) => ok());
+    const get = vi.fn(async (_path: string) =>
+      ok({ opportunities: [{ id: "opp-123", name: "WOO-#123 — Exact", pipelineId: "pipe-ecom" }] }),
+    );
+    const env = {
+      [GHL_ECOM_CF_STATUS_MESSAGE_ENV]: "cf-status-1",
+      GHL_ECOM_STATUS_ROUTING: "live",
+      GHL_ECOM_PIPELINE_ID: "pipe-ecom",
+    };
+    const base = {
+      wooOrderId: "123",
+      contactId: "body-contact",
+      opportunityId: null,
+      ecommerceStage: "delivered",
+      fulfillmentMode: "FACTORY_DELIVERY_TEAM",
+      confirmed: true,
+    };
+    const scoped = await sendEcomStatusMessage(
+      { ...base, opportunityLookupContactId: "mirror-contact" },
+      { getMode: () => "live", http: { get, post, put }, env, locationId: "loc-1" },
+    );
+    expect(scoped.ok).toBe(true);
+    const paths = get.mock.calls.map((c) => String(c[0]));
+    expect(paths.every((p) => p.includes("contact_id=mirror-contact"))).toBe(true);
+    expect(paths.some((p) => p.includes("body-contact"))).toBe(false);
+    // The note still goes to the delivery contact.
+    expect(post).toHaveBeenCalledWith("/contacts/body-contact/notes", expect.anything());
+
+    get.mockClear();
+    put.mockClear();
+    const unscoped = await sendEcomStatusMessage(
+      { ...base, opportunityLookupContactId: null },
+      { getMode: () => "live", http: { get, post, put }, env, locationId: "loc-1" },
+    );
+    expect(unscoped.ok).toBe(true);
+    if (!unscoped.ok) return;
+    expect(unscoped.customFieldSkipReason).toBe("no_opportunity");
+    expect(get).not.toHaveBeenCalled();
+    expect(put).not.toHaveBeenCalled();
+  });
+
+  it("skips an unchanged status from a search payload that uses fieldValueString", async () => {
+    const composed = composeEcomStatusMessage({
+      wooOrderId: "123",
+      ecommerceStage: "delivered",
+      fulfillmentMode: "FACTORY_DELIVERY_TEAM",
+    });
+    const post = vi.fn(async () => ok());
+    const put = vi.fn(async () => ok());
+    const get = vi.fn(async () =>
+      ok({
+        opportunities: [
+          {
+            id: "opp-123",
+            name: "WOO-#123 — Exact",
+            pipelineId: "pipe-ecom",
+            customFields: [{ id: "cf-status-1", fieldValueString: `  ${composed.plainText}  ` }],
+          },
+        ],
+      }),
+    );
+    const result = await sendEcomStatusMessage(
+      {
+        wooOrderId: "123",
+        contactId: "contact-1",
+        opportunityId: null,
+        opportunityLookupContactId: "contact-1",
+        ecommerceStage: "delivered",
+        fulfillmentMode: "FACTORY_DELIVERY_TEAM",
+        confirmed: true,
+      },
+      {
+        getMode: () => "live",
+        http: { get, post, put },
+        env: {
+          [GHL_ECOM_CF_STATUS_MESSAGE_ENV]: "cf-status-1",
+          GHL_ECOM_STATUS_ROUTING: "live",
+          GHL_ECOM_PIPELINE_ID: "pipe-ecom",
+        },
+        locationId: "loc-1",
+      },
+    );
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.customFieldSkipReason).toBe("unchanged");
+    expect(put).not.toHaveBeenCalled();
+  });
+
+  it("skips an unchanged status from GET /opportunities/{id} (mirror id) that uses fieldValueString", async () => {
+    const composed = composeEcomStatusMessage({
+      wooOrderId: "9011",
+      ecommerceStage: "delivered",
+      fulfillmentMode: "FACTORY_DELIVERY_TEAM",
+    });
+    const post = vi.fn(async () => ok());
+    const put = vi.fn(async () => ok());
+    const get = vi.fn(async (_path: string) =>
+      ok({
+        opportunity: {
+          id: "opp-9011",
+          name: "WOO-#9011 — Pat",
+          customFields: [{ id: "cf-status-1", fieldValueString: composed.plainText }],
+        },
+      }),
+    );
+    const result = await sendEcomStatusMessage(
+      {
+        wooOrderId: "9011",
+        contactId: "contact-1",
+        opportunityId: "opp-9011",
+        ecommerceStage: "delivered",
+        fulfillmentMode: "FACTORY_DELIVERY_TEAM",
+        confirmed: true,
+      },
+      {
+        getMode: () => "live",
+        http: { get, post, put },
+        env: { [GHL_ECOM_CF_STATUS_MESSAGE_ENV]: "cf-status-1", GHL_ECOM_STATUS_ROUTING: "live" },
+        locationId: "loc-1",
+      },
+    );
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(get.mock.calls[0]?.[0]).toBe("/opportunities/opp-9011");
+    expect(result.customFieldSkipReason).toBe("unchanged");
+    expect(put).not.toHaveBeenCalled();
+  });
+
+  it("a failed Opportunity search is lookup_failed: note delivered, no throw, zero PUTs", async () => {
+    const post = vi.fn(async () => ok());
+    const put = vi.fn(async () => ok());
+    const get = vi.fn(async () => ({ ok: false as const, error: "GHL 502" }));
+    const result = await sendEcomStatusMessage(
+      {
+        wooOrderId: "123",
+        contactId: "contact-1",
+        opportunityId: null,
+        opportunityLookupContactId: "contact-1",
+        ecommerceStage: "delivered",
+        fulfillmentMode: "FACTORY_DELIVERY_TEAM",
+        confirmed: true,
+      },
+      {
+        getMode: () => "live",
+        http: { get, post, put },
+        env: { [GHL_ECOM_CF_STATUS_MESSAGE_ENV]: "cf-status-1", GHL_ECOM_STATUS_ROUTING: "live" },
+        locationId: "loc-1",
+      },
+    );
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.notePosted).toBe(true);
+    expect(result.customFieldUpdated).toBe(false);
+    expect(result.customFieldSkipReason).toBe("lookup_failed");
+    expect(put).not.toHaveBeenCalled();
+  });
+
+  it("a failed PUT /opportunities/{id} is write_failed: note delivered, no throw", async () => {
+    const post = vi.fn(async () => ok());
+    const put = vi.fn(async (_path: string, _body: unknown) => ({ ok: false as const, error: "GHL 422" }));
+    const get = vi.fn(async () =>
+      ok({ opportunity: { id: "opp-9012", name: "WOO-#9012 — Pat", customFields: [] } }),
+    );
+    const result = await sendEcomStatusMessage(
+      {
+        wooOrderId: "9012",
+        contactId: "contact-1",
+        opportunityId: "opp-9012",
+        ecommerceStage: "delivered",
+        fulfillmentMode: "FACTORY_DELIVERY_TEAM",
+        confirmed: true,
+      },
+      {
+        getMode: () => "live",
+        http: { get, post, put },
+        env: { [GHL_ECOM_CF_STATUS_MESSAGE_ENV]: "cf-status-1", GHL_ECOM_STATUS_ROUTING: "live" },
+        locationId: "loc-1",
+      },
+    );
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.notePosted).toBe(true);
+    expect(result.customFieldUpdated).toBe(false);
+    expect(result.customFieldSkipReason).toBe("write_failed");
+    expect(put).toHaveBeenCalledTimes(1);
+    expect(put.mock.calls.some((call) => String(call[0] ?? "").startsWith("/contacts/"))).toBe(false);
+  });
+
+  it("a failed Contact Note still throws (nothing was delivered) and never reaches the Opportunity", async () => {
+    const post = vi.fn(async () => ({ ok: false as const, error: "note down" }));
+    const put = vi.fn(async () => ok());
+    const get = vi.fn(async () => ok({ opportunities: [] }));
+    await expect(
+      sendEcomStatusMessage(
+        {
+          wooOrderId: "9013",
+          contactId: "contact-1",
+          opportunityId: "opp-9013",
+          ecommerceStage: "delivered",
+          fulfillmentMode: "FACTORY_DELIVERY_TEAM",
+          confirmed: true,
+        },
+        {
+          getMode: () => "live",
+          http: { get, post, put },
+          env: { [GHL_ECOM_CF_STATUS_MESSAGE_ENV]: "cf-status-1", GHL_ECOM_STATUS_ROUTING: "live" },
+          locationId: "loc-1",
+        },
+      ),
+    ).rejects.toThrow("note down");
+    expect(get).not.toHaveBeenCalled();
+    expect(put).not.toHaveBeenCalled();
+  });
+
+  it("never sleeps when responses omit X-RateLimit-Remaining", async () => {
+    const sleeps: number[] = [];
+    const post = vi.fn(async () => ok());
+    const put = vi.fn(async () => ok());
+    const get = vi.fn(async () =>
+      ok({ opportunity: { id: "opp-9014", name: "WOO-#9014 — Pat", customFields: [] } }),
+    );
+    const result = await sendEcomStatusMessage(
+      {
+        wooOrderId: "9014",
+        contactId: "contact-1",
+        opportunityId: "opp-9014",
+        ecommerceStage: "delivered",
+        fulfillmentMode: "FACTORY_DELIVERY_TEAM",
+        confirmed: true,
+      },
+      {
+        getMode: () => "live",
+        http: { get, post, put },
+        env: { [GHL_ECOM_CF_STATUS_MESSAGE_ENV]: "cf-status-1", GHL_ECOM_STATUS_ROUTING: "live" },
+        locationId: "loc-1",
+        sleep: async (ms) => {
+          sleeps.push(ms);
+        },
+      },
+    );
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.customFieldUpdated).toBe(true);
+    expect(sleeps).toEqual([]);
   });
 
   it("skips PUT /opportunities/{id} when the Opportunity status text is unchanged", async () => {
@@ -422,6 +678,8 @@ describe("sendEcomStatusMessage", () => {
     expect(api).toContain("opportunityId: String(mirror.ghl_opportunity_id");
     expect(api).toContain("mirror.woo_order_id");
     expect(api).not.toMatch(/body\.opportunityId/);
+    expect(api).toContain("opportunityLookupContactId: String(mirror.ghl_contact_id");
+    expect(api).not.toMatch(/opportunityLookupContactId:[^\n]*body\./);
   });
 
   it("never includes ownership keys in CF patch helper", () => {

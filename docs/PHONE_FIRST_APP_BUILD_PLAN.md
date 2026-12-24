@@ -556,7 +556,7 @@ Protected vault stays zero-touch for both PRs: `src/inngest/woo-order.ts`, `src/
 
 - [ ] Apply `0095_security_grants_and_staff_otp.sql` in one transaction (`BEGIN; SET LOCAL lock_timeout = '3s'; SET LOCAL statement_timeout = '30s'; <file>; COMMIT;`) then `npm run db:drift:live`, then verify `SELECT has_table_privilege('anon','public.hub_staff_members','SELECT');` returns `false`.
 - [ ] Confirm Vercel Production env: `ENABLE_STANDALONE_EMAIL_OTP=off`, `GHL_ECOM_STATUS_ROUTING=log`. Verify `GHL_ECOM_CF_STATUS_MESSAGE=hzzyfjRFmLvuna74Smwe`. Any GHL workflow that still reads Contact-level `ecom_status_message` must be pointed at `opportunity.ecom_status_message` **before** flipping `GHL_ECOM_STATUS_ROUTING=live`.
-- [ ] Merge / deploy PR 2. Verify embed staff OTP sign-in, the Katana freshness badge (`<= 195m` green), and `katana-catalog-bg` registration in Inngest.
+- [ ] Merge / deploy PR 2. Smoke-test `/api/health` = `200`, embed staff OTP sign-in, the Katana freshness badge (`<= 195m` green), and `katana-catalog-bg` registration in Inngest.
 - [ ] Then enable `ENABLE_STANDALONE_EMAIL_OTP=1` for the Rob / Mia / Kian pilot.
 
 Rollback: `CATALOG_PUBLISH_MODE=log` / `WOO_CATALOG_PUBLISH_MODE=log`; `FEDEX_SHIP_PROFILE_BASIS_MODE=legacy_double_pad`; `GHL_ECOM_STATUS_ROUTING=log`; `ENABLE_STANDALONE_EMAIL_OTP=off`; `GHL_ECOM_SYNC_MODE=log`.
