@@ -11,14 +11,20 @@
 import type { Metadata, Viewport } from "next";
 import { cookies } from "next/headers";
 import Link from "next/link";
+import {
+  ANVIL_APP_DESCRIPTION,
+  ANVIL_APP_NAME,
+  ANVIL_SHORT_NAME,
+  ANVIL_WORKSPACE_BADGE,
+} from "@/lib/brand/anvil-config";
 import { M_COPY, MOBILE_THEME_COOKIE, type MobileTheme } from "@/lib/m/m-copy";
 import "./m-theme.css";
 
 export const metadata: Metadata = {
-  title: { default: M_COPY.appName, template: `%s · ${M_COPY.appShortName}` },
-  description: M_COPY.appDescription,
+  title: { default: ANVIL_APP_NAME, template: `%s · ${ANVIL_SHORT_NAME}` },
+  description: ANVIL_APP_DESCRIPTION,
   robots: { index: false, follow: false, nocache: true },
-  appleWebApp: { capable: true, title: M_COPY.appShortName, statusBarStyle: "black-translucent" },
+  appleWebApp: { capable: true, title: ANVIL_SHORT_NAME, statusBarStyle: "black-translucent" },
   formatDetection: { telephone: false },
   icons: {
     icon: [
@@ -47,7 +53,38 @@ export default async function MobileLayout({ children }: { children: React.React
   const theme = readTheme((await cookies()).get(MOBILE_THEME_COOKIE)?.value);
   return (
     <div data-m-theme={theme} data-m-shell="true">
-      <main className="m-main">{children}</main>
+      <header
+        data-m-brand-bar="true"
+        style={{
+          flex: "0 0 auto",
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          gap: 8,
+          padding:
+            "calc(env(safe-area-inset-top) + 10px) calc(env(safe-area-inset-right) + 16px) 10px calc(env(safe-area-inset-left) + 16px)",
+          borderBottom: "1px solid var(--m-border-strong)",
+          background: "var(--m-bg-surface)",
+        }}
+      >
+        <strong style={{ fontSize: 16, fontWeight: 700 }}>{ANVIL_SHORT_NAME}</strong>
+        <span
+          style={{
+            background: "var(--m-bg-elevated)",
+            border: "1px solid var(--m-border-strong)",
+            borderRadius: 999,
+            padding: "2px 10px",
+            fontSize: 13,
+            color: "var(--m-text-secondary)",
+            whiteSpace: "nowrap",
+          }}
+        >
+          {ANVIL_WORKSPACE_BADGE}
+        </span>
+      </header>
+      <main className="m-main" style={{ paddingTop: 16 }}>
+        {children}
+      </main>
       <nav className="m-tabbar" aria-label="Main">
         <Link className="m-tab" data-tab="home" href="/m">
           {M_COPY.tabHome}

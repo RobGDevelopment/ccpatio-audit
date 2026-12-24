@@ -12,9 +12,17 @@
 import { eq } from "drizzle-orm";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
+import { TeamAccessRefresh, type TeamAccessActionState } from "@/components/m/TeamAccessRefresh";
+import { ANVIL_ATTRIBUTION } from "@/lib/brand/anvil-config";
 import { findBannedUiJargon, M_COPY, MOBILE_THEME_COOKIE, type MobileTheme } from "@/lib/m/m-copy";
 import { getDb } from "@/server/db/client";
 import { katana_sync_meta } from "@/server/db/schema";
+import {
+  isInternalOffboardSuperAdmin,
+  offboardSyncMode,
+  type OffboardAbortReason,
+} from "@/server/staff/ghl-offboard-policy";
+import { refreshTeamAccess } from "@/server/staff/ghl-staff-sync";
 import { requireMobileStaff } from "@/server/staff/m-route-auth";
 import { STANDALONE_STAFF_SESSION_COOKIE } from "@/server/staff/staff-auth";
 import {
@@ -31,6 +39,8 @@ const THEME_MAX_AGE_SEC = 60 * 60 * 24 * 365;
 
 async function setThemeAction(formData: FormData) {
   "use server";
+  const auth = await requireMobileStaff("/m/apps");
+  if (!auth.ok) return;
   const raw = formData.get("theme");
   const theme: MobileTheme = raw === "daylight" ? "daylight" : "dark";
   (await cookies()).set(MOBILE_THEME_COOKIE, theme, {
@@ -40,6 +50,67 @@ async function setThemeAction(formData: FormData) {
     httpOnly: false,
     maxAge: THEME_MAX_AGE_SEC,
   });
+}
+
+function abortMessageFor(reason: OffboardAbortReason, canConfirmLarge: boolean): string {
+  switch (reason) {
+    case "ghl_fetch_failed":
+      return M_COPY.teamAccessAbortGhlFetchFailed;
+    case "ghl_empty":
+      return M_COPY.teamAccessAbortGhlEmpty;
+    case "ghl_too_few_internal":
+      return M_COPY.teamAccessAbortGhlTooFewInternal;
+    case "ghl_paginated":
+      return M_COPY.teamAccessAbortGhlPaginated;
+    case "roster_too_large":
+      return M_COPY.teamAccessAbortRosterTooLarge;
+    case "removal_ratio_exceeded":
+      return canConfirmLarge
+        ? M_COPY.teamAccessAbortRemovalRatioSuperAdminHint
+        : M_COPY.teamAccessAbortRemovalRatioExceeded;
+  }
+}
+
+async function refreshTeamAccessAction(
+  _prevState: TeamAccessActionState,
+  formData: FormData,
+): Promise<TeamAccessActionState> {
+  "use server";
+  const auth = await requireMobileStaff("/m/apps");
+  if (!auth.ok || auth.staff.role !== "exec_admin") {
+    return { status: "error", message: M_COPY.teamAccessNotAuthorized };
+  }
+  const confirmLargeRemoval = formData.get("confirmLargeRemoval") === "1";
+  try {
+    const out = await refreshTeamAccess({
+      staffId: auth.staff.staffId,
+      confirmLargeRemoval,
+    });
+    if (!out.ok) {
+      return { status: "error", message: M_COPY.teamAccessNotAuthorized };
+    }
+    const offboard = out.result.offboard;
+    if (!offboard) {
+      return { status: "error", message: M_COPY.teamAccessUnexpectedError };
+    }
+    const canConfirmLarge = isInternalOffboardSuperAdmin(auth.staff.email);
+    if (offboard.plan.status === "abort") {
+      return {
+        status: "abort",
+        message: abortMessageFor(offboard.plan.reason, canConfirmLarge),
+        needsLargeRemovalConfirm:
+          offboard.plan.reason === "removal_ratio_exceeded" && canConfirmLarge,
+      };
+    }
+    return {
+      status: "done",
+      mode: offboard.mode,
+      names: offboard.plan.candidates.map((c) => c.displayName),
+      removed: offboard.mode === "live" ? offboard.removed : 0,
+    };
+  } catch {
+    return { status: "error", message: M_COPY.teamAccessUnexpectedError };
+  }
 }
 
 async function signOutAction() {
@@ -159,11 +230,23 @@ export default async function MobileAppsPage() {
         </a>
       </section>
 
+      {auth.staff.role === "exec_admin" ? (
+        <TeamAccessRefresh mode={offboardSyncMode()} action={refreshTeamAccessAction} />
+      ) : null}
+
       <form action={signOutAction}>
         <button className="m-btn" data-block="true" type="submit">
           {M_COPY.signOut}
         </button>
       </form>
+
+      <footer
+        className="m-muted"
+        data-m-attribution="true"
+        style={{ fontSize: 12, textAlign: "center", paddingTop: 4 }}
+      >
+        {ANVIL_ATTRIBUTION}
+      </footer>
     </div>
   );
 }

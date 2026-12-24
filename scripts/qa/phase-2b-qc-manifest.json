@@ -1,0 +1,105 @@
+{
+  "phaseNumber": "2b",
+  "phaseTitlePlainEnglish": "Internal Anvil brand boundary, Team Access refresh and immediate desktop revocation",
+  "executiveSummary": "Phase 2.5 applies the internal Anvil platform brand to CC Patio staff screens while keeping customer-facing pages, documents, feeds and partner screens strictly branded as CC Patio. It also adds an Exec Admin Team Access refresh card on Apps (defaulting to a safe practice run with six automatic safety stops) and enforces immediate staff roster revocation across all desktop staff API routes. No database migrations and no new packages were added.",
+  "whatWasBuilt": [
+    "Internal Anvil brand configuration limited to seven allow-listed internal files (header bar, sign-in, Home workspace badge, Apps footer, home-screen manifest, A icon and internal QC PDFs).",
+    "Customer brand boundary scan confirming zero internal brand terms in tear sheets, customer status messages, the generated storefront plugin and the Partner-Restricted page.",
+    "Team Access refresh card on Apps for Exec Admins only, with practice mode on by default and six automatic safety stops before any staff list changes can happen.",
+    "Immediate roster active-status checks on all nine desktop staff API callers so removed staff lose access on their very next request."
+  ],
+  "bugsCaughtAndRepaired": [
+    {
+      "titlePlainEnglish": "A failed Team Access run could leave the staff list half-changed",
+      "whatHappened": "In live mode the import, the removals and the audit record were saved one after another. If the audit record failed to save, people could already be removed while the card said \"Nothing was changed\".",
+      "howRepaired": "All live Team Access changes now save together in a single database step: either everything is saved, or nothing is. A new automated test forces the audit record to fail and checks that the whole run is undone."
+    },
+    {
+      "titlePlainEnglish": "The removed count could overstate what actually happened",
+      "whatHappened": "If the database could not report which rows were changed, the count fell back to the planned number of people instead of the real number.",
+      "howRepaired": "The count now uses only the rows the database actually changed. A new test covers a person who was already removed by someone else (count 0)."
+    },
+    {
+      "titlePlainEnglish": "Gaps in the automated tests",
+      "whatHappened": "The tests did not cover a live run with nobody to remove, did not check which safety stop fired, and never ran the Team Access refresh for a real Exec Admin.",
+      "howRepaired": "Five tests were added and two were tightened: no removal or audit record when nobody is missing, each of the six safety stops fires for its own reason, a practice run for an Exec Admin makes zero changes, and a non-SuperAdmin cannot approve a large removal."
+    },
+    {
+      "titlePlainEnglish": "This report did not check brand words on screen",
+      "whatHappened": "The report showed the sign-in, Home, Apps and partner screens, but did not check that staff screens say Anvil or that the partner screen says CC Patio only.",
+      "howRepaired": "The report now reads each screen's text and checks it. It also shows Apps for a Showroom staff member, proving the Team Access card is hidden from anyone who is not an Exec Admin."
+    }
+  ],
+  "safetySwitches": [
+    {
+      "label": "Team Access offboarding",
+      "currentMode": "Practice run (log)",
+      "statusNote": "Default when unset. Lists display names only and makes zero database writes."
+    },
+    {
+      "label": "Phone app master switch",
+      "currentMode": "Off in production",
+      "statusNote": "Turned on only for this local practice run."
+    },
+    {
+      "label": "Email sign-in codes",
+      "currentMode": "Off",
+      "statusNote": "No sign-in code emails can be sent during QA."
+    },
+    {
+      "label": "Website Sync (product pushes)",
+      "currentMode": "Practice Mode",
+      "statusNote": "No product changes can reach the website."
+    }
+  ],
+  "stillProtected": [
+    "Website orders, payment webhooks, Clover and QuickBooks books are untouched.",
+    "External partners remain blocked on every /m and /api/m route with HTTP 403 and no redirect.",
+    "Phase 2.5 has zero SQL migrations, zero schema edits and zero new packages.",
+    "Team Access refresh never writes to HighLevel and stays in practice mode during QA."
+  ],
+  "screens": [
+    {
+      "id": "login",
+      "labelPlainEnglish": "Sign in — Anvil title and attribution",
+      "captionPlainEnglish": "Staff sign-in screen shows the Anvil title and licensed workspace footer.",
+      "urlPath": "/m/login?next=%2Fm",
+      "signedOut": true,
+      "expectText": ["Anvil — CC Patio", "Anvil · By GB Industries, LLC · Licensed Workspace: CC Patio"]
+    },
+    {
+      "id": "home",
+      "labelPlainEnglish": "Home — Anvil header bar and Workspace badge",
+      "captionPlainEnglish": "Staff header bar displays Anvil on the left and Workspace: CC Patio on the right.",
+      "urlPath": "/m",
+      "expectText": ["Anvil", "Workspace: CC Patio"]
+    },
+    {
+      "id": "apps",
+      "labelPlainEnglish": "Apps — Team Access card (untapped) and footer",
+      "captionPlainEnglish": "Exec Admin view showing the Team Access card in practice mode without tapping it during passive QA.",
+      "urlPath": "/m/apps",
+      "expectText": [
+        "Team Access",
+        "Refresh Team Access",
+        "Practice run is on. Nothing in the staff list will be changed.",
+        "Anvil · By GB Industries, LLC · Licensed Workspace: CC Patio"
+      ]
+    },
+    {
+      "id": "apps-showroom",
+      "labelPlainEnglish": "Apps — Showroom staff view (no Team Access card)",
+      "captionPlainEnglish": "The same Apps screen signed in with the Showroom role: the Team Access card is hidden because only Exec Admins can refresh team access.",
+      "urlPath": "/m/apps",
+      "asRole": "showroom_cs",
+      "expectText": ["Anvil · By GB Industries, LLC · Licensed Workspace: CC Patio"],
+      "expectNoText": ["Refresh Team Access"]
+    }
+  ],
+  "partnerDeniedPaths": [
+    "/m",
+    "/m/products",
+    "/m/apps",
+    "/api/m/products"
+  ]
+}

@@ -19,6 +19,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { chromium, type Browser, type BrowserContext, type Page } from "@playwright/test";
+import { ANVIL_ATTRIBUTION, findInternalBrandLeak } from "../../src/lib/brand/anvil-config";
 import { findBannedUiJargon } from "../../src/lib/m/m-copy";
 import { mintEmbedSessionToken } from "../../src/lib/embed-auth";
 import { isPartnerPrincipalForInternalRoutes } from "../../src/lib/internal-route-guard";
@@ -35,6 +36,12 @@ interface PhaseScreenSpec {
   action?: "otp-paused" | "open-asset-sheet";
   /** Take this screen without a staff session (sign-in screens). */
   signedOut?: boolean;
+  /** Sign the QA staff session with this role instead (e.g. a non-exec view of a gated card). */
+  asRole?: HubStaffRole;
+  /** Words that must appear on the screen (brand checks, Phase 2.5 and later). */
+  expectText?: string[];
+  /** Words that must NOT appear on the screen. */
+  expectNoText?: string[];
 }
 interface QcDefectRepairItem {
   titlePlainEnglish: string;
@@ -42,7 +49,7 @@ interface QcDefectRepairItem {
   howRepaired: string;
 }
 interface PhaseQcManifest {
-  phaseNumber: 2 | 3 | 4 | 5 | 6;
+  phaseNumber: 2 | "2b" | 3 | 4 | 5 | 6;
   phaseTitlePlainEnglish: string;
   executiveSummary: string;
   whatWasBuilt: string[];
@@ -66,6 +73,8 @@ interface ScreenAudit {
   smallTapList: string[];
   jargon: string[];
   stepOk: boolean;
+  /** Brand words: expected text present, banned text absent, partner screen "CC Patio" only. */
+  brandProblems: string[];
   png: string;
 }
 interface PartnerProbe {
@@ -269,6 +278,18 @@ async function runStep(page: Page, step: PhaseScreenSpec["action"]): Promise<boo
   return new URL(page.url()).pathname === "/m/products";
 }
 
+/** Plain-English brand problems on one screen (empty = clean). Text is never printed. */
+function brandProblemsFor(spec: Pick<PhaseScreenSpec, "expectText" | "expectNoText">, text: string, partnerScreen: boolean): string[] {
+  const out: string[] = [];
+  for (const want of spec.expectText ?? []) if (!text.includes(want)) out.push(`missing "${want}"`);
+  for (const ban of spec.expectNoText ?? []) if (text.includes(ban)) out.push(`shows "${ban}"`);
+  if (partnerScreen) {
+    for (const leak of findInternalBrandLeak(text)) out.push(`partner screen shows "${leak}"`);
+    if (!text.includes("CC Patio")) out.push(`partner screen missing "CC Patio"`);
+  }
+  return out;
+}
+
 /* ------------------------------------------------------------------ main */
 
 async function run(): Promise<void> {
@@ -310,14 +331,23 @@ async function run(): Promise<void> {
   const audits: ScreenAudit[] = [];
   const probes: PartnerProbe[] = [];
   let partnerPng = "";
+  // One browser context per session kind, in manifest order: signed out, QA staff, QA staff signed with another role.
+  const sessionKey = (s: PhaseScreenSpec) => (s.signedOut ? "signed-out" : s.asRole ? `role:${s.asRole}` : "staff");
+  const sessionKeys = [...new Set(manifest.screens.map(sessionKey))];
+  const roleTokens = new Map<string, string>([["staff", staffToken]]);
+  for (const s of manifest.screens) {
+    if (s.signedOut || !s.asRole || roleTokens.has(sessionKey(s))) continue;
+    roleTokens.set(sessionKey(s), await mintStaffSessionCookie({ ...staffId, role: s.asRole, displayName: "QC Test" }));
+  }
   try {
     for (const vp of VIEWPORTS) {
       for (const theme of THEMES) {
-        for (const signedOut of [true, false]) {
-          const screens = manifest.screens.filter((s) => Boolean(s.signedOut) === signedOut);
+        for (const key of sessionKeys) {
+          const screens = manifest.screens.filter((s) => sessionKey(s) === key);
           if (screens.length === 0) continue;
           const cookies: Array<{ name: string; value: string }> = [{ name: "ccpatio_m_theme", value: theme }];
-          if (!signedOut) cookies.push({ name: "ccpatio_m_session", value: staffToken });
+          const token = roleTokens.get(key);
+          if (token) cookies.push({ name: "ccpatio_m_session", value: token });
           const ctx = await newPhoneContext(browser, vp, baseUrl, cookies, external);
           const page = await ctx.newPage();
           for (const s of screens) {
@@ -340,6 +370,7 @@ async function run(): Promise<void> {
               smallTapList: m.smallTapList,
               jargon: findBannedUiJargon(m.text),
               stepOk: stepOk && themeAttr === theme,
+              brandProblems: brandProblemsFor(s, m.text, false),
               png: (await page.screenshot({ type: "png" })).toString("base64"),
             });
           }
@@ -372,6 +403,7 @@ async function run(): Promise<void> {
           smallTapList: m.smallTapList,
           jargon: findBannedUiJargon(m.text),
           stepOk: true,
+          brandProblems: brandProblemsFor({}, m.text, true),
           png: (await page.screenshot({ type: "png" })).toString("base64"),
         });
         partnerPng = "taken";
@@ -382,7 +414,8 @@ async function run(): Promise<void> {
     const partnerOk = probes.length > 0 && probes.every((p) => p.status === 403 && !p.location);
     const outDir = path.resolve("output/pdf");
     fs.mkdirSync(outDir, { recursive: true });
-    const pdfPath = path.join(outDir, `CCPATIO_PHASE_${manifest.phaseNumber}_QC_VISUAL_REPORT.pdf`);
+    const phaseLabel = String(manifest.phaseNumber).toUpperCase();
+    const pdfPath = path.join(outDir, `CCPATIO_PHASE_${phaseLabel}_QC_VISUAL_REPORT.pdf`);
     const html = buildReportHtml({ manifest, audits, probes, partnerOk, egressBlocked, preloadActive, externalBlocked: external.blocked, gates, vault });
     assertNoLeaks(html.replace(/data:image\/png;base64,[A-Za-z0-9+/=]+/g, ""), "report HTML");
 
@@ -396,16 +429,16 @@ async function run(): Promise<void> {
       margin: { top: "0.45in", right: "0.45in", bottom: "0.55in", left: "0.45in" },
       displayHeaderFooter: true,
       headerTemplate: "<span></span>",
-      footerTemplate: `<div style="font-size:8px;width:100%;text-align:center;color:#555">CC Patio HUB · Phase ${manifest.phaseNumber} QC · page <span class="pageNumber"></span> of <span class="totalPages"></span></div>`,
+      footerTemplate: `<div style="font-size:8px;width:100%;text-align:center;color:#555">${esc(ANVIL_ATTRIBUTION)} · Phase ${esc(phaseLabel)} QC · page <span class="pageNumber"></span> of <span class="totalPages"></span></div>`,
     });
     const size = fs.statSync(pdfPath).size;
     if (size < 15_000) throw new Error(`PDF unexpectedly small (${size} bytes)`);
 
     const failures = audits.filter(
-      (a) => (a.status >= 400 && a.id !== "partner-403") || a.overflowPx > 0 || a.smallInputs > 0 || a.smallTaps > 0 || a.jargon.length > 0 || !a.stepOk,
+      (a) => (a.status >= 400 && a.id !== "partner-403") || a.overflowPx > 0 || a.smallInputs > 0 || a.smallTaps > 0 || a.jargon.length > 0 || !a.stepOk || a.brandProblems.length > 0,
     );
     for (const f of failures) {
-      console.log(`FAIL view ${f.id} ${f.viewport} ${f.theme}: status=${f.status} overflow=${f.overflowPx} inputs=${f.smallInputs} taps=${f.smallTapList.join(",")} jargon=${f.jargon.join(",")} step=${f.stepOk}`);
+      console.log(`FAIL view ${f.id} ${f.viewport} ${f.theme}: status=${f.status} overflow=${f.overflowPx} inputs=${f.smallInputs} taps=${f.smallTapList.join(",")} jargon=${f.jargon.join(",")} step=${f.stepOk} brand=${f.brandProblems.join("; ")}`);
     }
     const gatesOk = gates.every((g) => g.ok);
     console.log(
@@ -442,6 +475,8 @@ function buildReportHtml(r: {
   const jargon = audits.reduce((n, a) => n + a.jargon.length, 0);
   const errors = staffViews.filter((a) => a.status >= 400).length;
   const steps = staffViews.filter((a) => !a.stepOk).length;
+  const brandFails = audits.filter((a) => a.brandProblems.length > 0).length;
+  const brandChecked = audits.filter((a) => a.id === "partner-403" || (m.screens.find((s) => s.id === a.id)?.expectText?.length ?? 0) > 0 || (m.screens.find((s) => s.id === a.id)?.expectNoText?.length ?? 0) > 0).length;
   const byScreen = new Map<string, ScreenAudit[]>();
   for (const a of audits) byScreen.set(a.id, [...(byScreen.get(a.id) ?? []), a]);
 
@@ -454,7 +489,7 @@ function buildReportHtml(r: {
         <div class="grid g${Math.min(list.length, 4)}">${list
           .map(
             (a) => `<figure class="shot"><img src="data:image/png;base64,${a.png}" alt="${esc(a.label)}" />
-              <figcaption>${esc(a.viewport)} · ${THEME_LABEL[a.theme]} · HTTP ${a.status}${a.id === "partner-403" ? "" : ` · ${a.overflowPx === 0 && a.smallInputs === 0 && a.smallTaps === 0 && a.jargon.length === 0 && a.stepOk ? "all checks pass" : "needs a look"}`}</figcaption></figure>`,
+              <figcaption>${esc(a.viewport)} · ${THEME_LABEL[a.theme]} · HTTP ${a.status}${a.id === "partner-403" ? ` · ${a.brandProblems.length === 0 ? "says CC Patio only" : "needs a look"}` : ` · ${a.overflowPx === 0 && a.smallInputs === 0 && a.smallTaps === 0 && a.jargon.length === 0 && a.stepOk && a.brandProblems.length === 0 ? "all checks pass" : "needs a look"}`}</figcaption></figure>`,
           )
           .join("")}</div></section>`;
     })
@@ -479,12 +514,12 @@ function buildReportHtml(r: {
   .shot { margin: 0; border: 1px solid #cbd5e1; border-radius: 6px; padding: 4px; break-inside: avoid; background: #fff; }
   .shot img { width: 100%; display: block; border-radius: 3px; } figcaption { font-size: 7.5pt; color: #2c3137; margin-top: 3px; }
 </style></head><body>
-  <h1>CC Patio HUB — Phase ${m.phaseNumber} Quality Check</h1>
+  <h1>${esc(ANVIL_ATTRIBUTION)} — Phase ${esc(String(m.phaseNumber).toUpperCase())} Quality Check</h1>
   <p class="sub"><strong>${esc(m.phaseTitlePlainEnglish)}</strong> · Prepared for showroom, shop and leadership sign-off</p>
 
   <h2>1. Summary for leadership</h2>
   <div class="card">${esc(m.executiveSummary)}</div>
-  <h3>What Phase ${m.phaseNumber} built</h3>
+  <h3>What Phase ${esc(String(m.phaseNumber).toUpperCase())} built</h3>
   <ul>${m.whatWasBuilt.map((i) => `<li>${esc(i)}</li>`).join("")}</ul>
   <h3>Still protected (checked, not just promised)</h3>
   <ul>${m.stillProtected.map((i) => `<li>${esc(i)}</li>`).join("")}
@@ -509,6 +544,7 @@ function buildReportHtml(r: {
     <tr><td>Buttons and links under 48×48px</td><td>${taps}</td><td class="${cls(taps === 0)}">${mark(taps === 0)}</td></tr>
     <tr><td>Technical vendor words on screens</td><td>${jargon}</td><td class="${cls(jargon === 0)}">${mark(jargon === 0)}</td></tr>
     <tr><td>Screen steps (theme applied, paused notice, photo viewer stays in app)</td><td>${steps} problems</td><td class="${cls(steps === 0)}">${mark(steps === 0)}</td></tr>
+    ${brandChecked > 0 ? `<tr><td>Brand words on screen (staff screens show the expected names; the partner screen says CC Patio only)</td><td>${brandFails} problems in ${brandChecked} checked screens</td><td class="${cls(brandFails === 0)}">${mark(brandFails === 0)}</td></tr>` : ""}
     <tr><td>Partner accounts kept out of every /m page and /api/m (HTTP 403, no redirect)</td><td>${r.probes.filter((p) => p.status === 403 && !p.location).length} of ${r.probes.length} probes</td><td class="${cls(r.partnerOk)}">${mark(r.partnerOk)}</td></tr>
   </tbody></table>
   <table><thead><tr><th>Partner probe</th><th>Page</th><th>Answer</th></tr></thead><tbody>

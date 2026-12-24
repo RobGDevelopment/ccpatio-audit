@@ -4,10 +4,12 @@
  * 0 Resend accounts — Email/SMS via POST /conversations/messages.
  */
 
-import { eq, sql } from "drizzle-orm";
+import { createHash } from "node:crypto";
+import { and, eq, inArray, isNotNull, notInArray, sql } from "drizzle-orm";
 import { isPartnerPrincipalForInternalRoutes } from "@/lib/internal-route-guard";
+import { logStructured } from "@/lib/log/structured";
 import { getDb } from "@/server/db/client";
-import { hub_staff_members } from "@/server/db/schema";
+import { hub_staff_members, liz_audit_events } from "@/server/db/schema";
 import {
   asGhlRecord,
   ghlGet,
@@ -15,6 +17,17 @@ import {
   readGhlConfig,
   type GhlResult,
 } from "@/server/ghl/private-api";
+import {
+  isInternalOffboardSuperAdmin,
+  OFFBOARD_ROSTER_CAP,
+  offboardProtectedEmails,
+  offboardSyncMode,
+  planGhlOffboard,
+  type OffboardGhlSnapshot,
+  type OffboardPlan,
+  type OffboardRosterRow,
+  type OffboardSyncMode,
+} from "@/server/staff/ghl-offboard-policy";
 import {
   buildStaffOtpEmailBody,
   buildStaffOtpSmsBody,
@@ -130,9 +143,46 @@ export async function probeGhlStaffAuthScopes(): Promise<GhlScopeProbe> {
   };
 }
 
-export async function fetchGhlLocationUsers(): Promise<
-  { ok: true; users: GhlStaffUser[] } | { ok: false; error: string; scopeDenied?: boolean }
-> {
+export type GhlUsersMeta = {
+  nextPage?: unknown;
+  nextPageUrl?: unknown;
+  total?: number | null;
+  rawCount: number;
+  [k: string]: unknown;
+};
+
+export type FetchGhlLocationUsersResult =
+  | { ok: true; users: GhlStaffUser[]; meta: GhlUsersMeta }
+  | { ok: false; error: string; scopeDenied?: boolean };
+
+export interface OffboardOptions {
+  mode: OffboardSyncMode;
+  actor: { staffId: string; email: string; displayName: string; role: HubStaffRole };
+  confirmLargeRemoval?: boolean;
+}
+
+export type SyncGhlUsersResult = {
+  ok: boolean;
+  imported: number;
+  updated: number;
+  error?: string;
+  scopeDenied?: boolean;
+  offboard?:
+    | { mode: "log"; plan: OffboardPlan; wouldImport: number; wouldUpdate: number; writes: 0 }
+    | { mode: "live"; plan: OffboardPlan; removed: number; auditRowWritten: boolean };
+};
+
+export type TeamAccessRefreshResult =
+  | { ok: false; reason: "not_exec_admin" | "unauthenticated" }
+  | { ok: true; result: SyncGhlUsersResult };
+
+export type RefreshTeamAccessDeps = {
+  db?: ReturnType<typeof getDb>;
+  fetchUsers?: () => Promise<FetchGhlLocationUsersResult>;
+  env?: Record<string, string | undefined>;
+};
+
+export async function fetchGhlLocationUsers(): Promise<FetchGhlLocationUsersResult> {
   const config = readGhlConfig();
   if ("error" in config) return { ok: false, error: config.error };
 
@@ -144,11 +194,30 @@ export async function fetchGhlLocationUsers(): Promise<
   }
 
   const body = asGhlRecord(result.body);
+  const rawMeta = asGhlRecord(body?.meta);
   const list = Array.isArray(body?.users)
     ? body!.users
     : Array.isArray(result.body)
       ? (result.body as unknown[])
       : [];
+
+  const meta: GhlUsersMeta = {
+    rawCount: list.length,
+    nextPage: rawMeta?.nextPage ?? body?.nextPage,
+    nextPageUrl: rawMeta?.nextPageUrl ?? body?.nextPageUrl,
+    total:
+      typeof rawMeta?.total === "number"
+        ? rawMeta.total
+        : typeof body?.total === "number"
+          ? body.total
+          : null,
+  };
+  for (const source of [body, rawMeta]) {
+    if (!source) continue;
+    for (const [k, v] of Object.entries(source)) {
+      if (/^nextPage/i.test(k) && !(k in meta)) meta[k] = v;
+    }
+  }
 
   const users: GhlStaffUser[] = [];
   for (const item of list) {
@@ -186,11 +255,16 @@ export async function fetchGhlLocationUsers(): Promise<
       ghlRole,
     });
   }
-  return { ok: true, users };
+  return { ok: true, users, meta };
 }
 
-export async function ensureBootstrapExecAdmins(): Promise<number> {
-  const db = getDb();
+type StaffDb = ReturnType<typeof getDb>;
+/** The pool or an open transaction (live Team Access writes run in one transaction). */
+type StaffDbExecutor = StaffDb | Parameters<Parameters<StaffDb["transaction"]>[0]>[0];
+
+export async function ensureBootstrapExecAdmins(
+  db: StaffDbExecutor = getDb(),
+): Promise<number> {
   let upserted = 0;
   for (const seed of HUB_STAFF_BOOTSTRAP_EXEC_ADMINS) {
     const email = normalizeStaffEmail(seed.email);
@@ -260,33 +334,17 @@ export async function ensureBootstrapCatalogApprovers(): Promise<number> {
   return inserted;
 }
 
-export async function syncGhlUsersIntoHubStaff(): Promise<{
-  ok: boolean;
-  imported: number;
-  updated: number;
-  error?: string;
-  scopeDenied?: boolean;
-}> {
-  await ensureBootstrapExecAdmins();
-  const fetched = await fetchGhlLocationUsers();
-  if (!fetched.ok) {
-    return {
-      ok: false,
-      imported: 0,
-      updated: 0,
-      error: fetched.error,
-      scopeDenied: fetched.scopeDenied,
-    };
-  }
-
-  const db = getDb();
+async function runStaffImportLoop(
+  db: StaffDbExecutor,
+  users: GhlStaffUser[],
+): Promise<{ imported: number; updated: number }> {
   let imported = 0;
   let updated = 0;
   const bootstrapEmails = new Set(
     HUB_STAFF_BOOTSTRAP_EXEC_ADMINS.map((s) => s.email.toLowerCase()),
   );
 
-  for (const user of fetched.users) {
+  for (const user of users) {
     // Never import or re-activate an external partner, even if they are a HighLevel user.
     if (isExternalPartnerStaffEmail(user.email)) continue;
     const existing = await db
@@ -322,8 +380,257 @@ export async function syncGhlUsersIntoHubStaff(): Promise<{
       imported += 1;
     }
   }
+  return { imported, updated };
+}
 
-  return { ok: true, imported, updated };
+function buildGhlSnapshot(fetched: FetchGhlLocationUsersResult): OffboardGhlSnapshot {
+  if (!fetched.ok) {
+    return { ok: false, users: [], rawCount: 0, meta: null };
+  }
+  return {
+    ok: true,
+    users: fetched.users.map((u) => ({ id: u.id, email: u.email })),
+    rawCount: fetched.meta.rawCount,
+    meta: fetched.meta,
+  };
+}
+
+export async function syncGhlUsersIntoHubStaff(
+  opts?: { offboard?: OffboardOptions },
+  deps?: {
+    db?: ReturnType<typeof getDb>;
+    fetchUsers?: () => Promise<FetchGhlLocationUsersResult>;
+  },
+): Promise<SyncGhlUsersResult> {
+  const db = deps?.db ?? getDb();
+  const fetchUsers = deps?.fetchUsers ?? fetchGhlLocationUsers;
+
+  // No-option path (desktop /api/auth/staff/sync-ghl-users): import-only + QC-2 partner skip.
+  if (!opts?.offboard) {
+    await ensureBootstrapExecAdmins(db);
+    const fetched = await fetchUsers();
+    if (!fetched.ok) {
+      return {
+        ok: false,
+        imported: 0,
+        updated: 0,
+        error: fetched.error,
+        scopeDenied: fetched.scopeDenied,
+      };
+    }
+    const { imported, updated } = await runStaffImportLoop(db, fetched.users);
+    return { ok: true, imported, updated };
+  }
+
+  const offboard = opts.offboard;
+  const fetched = await fetchUsers();
+  const roster = (await db
+    .select({
+      id: hub_staff_members.id,
+      email: hub_staff_members.email,
+      displayName: hub_staff_members.display_name,
+      ghlUserId: hub_staff_members.ghl_user_id,
+      isActive: hub_staff_members.is_active,
+    })
+    .from(hub_staff_members)
+    .limit(OFFBOARD_ROSTER_CAP + 1)) as OffboardRosterRow[];
+
+  const protectedEmails = offboardProtectedEmails();
+  const actorIsSuperAdmin = isInternalOffboardSuperAdmin(offboard.actor.email);
+  const confirmLargeRemoval = Boolean(offboard.confirmLargeRemoval);
+  const plan = planGhlOffboard({
+    ghl: buildGhlSnapshot(fetched),
+    roster,
+    protectedEmails,
+    confirmLargeRemoval,
+    actorIsSuperAdmin,
+  });
+
+  // Log mode (default): complete dry run, 0 DB writes total.
+  if (offboard.mode !== "live") {
+    let wouldImport = 0;
+    let wouldUpdate = 0;
+    if (fetched.ok) {
+      const rosterEmails = new Set(
+        roster
+          .map((r) => normalizeStaffEmail(r.email))
+          .filter((e): e is string => Boolean(e)),
+      );
+      for (const user of fetched.users) {
+        if (isExternalPartnerStaffEmail(user.email)) continue;
+        if (rosterEmails.has(user.email)) wouldUpdate += 1;
+        else wouldImport += 1;
+      }
+    }
+    logStructured("info", "team-access-refresh-dry-run", {
+      planStatus: plan.status,
+      abortReason: plan.status === "abort" ? plan.reason : undefined,
+      candidateCount: plan.status === "ready" ? plan.candidates.length : plan.candidateCount,
+      wouldImport,
+      wouldUpdate,
+    });
+    return {
+      ok: fetched.ok,
+      imported: 0,
+      updated: 0,
+      ...(fetched.ok ? {} : { error: fetched.error, scopeDenied: fetched.scopeDenied }),
+      offboard: { mode: "log", plan, wouldImport, wouldUpdate, writes: 0 },
+    };
+  }
+
+  // Live mode: abort before ANY write if any circuit breaker trips.
+  if (plan.status === "abort") {
+    logStructured("warn", "team-access-refresh-aborted", {
+      abortReason: plan.reason,
+      activeGhlLinked: plan.activeGhlLinked,
+      candidateCount: plan.candidateCount,
+    });
+    return {
+      ok: fetched.ok,
+      imported: 0,
+      updated: 0,
+      ...(fetched.ok ? {} : { error: fetched.error, scopeDenied: fetched.scopeDenied }),
+      offboard: { mode: "live", plan, removed: 0, auditRowWritten: false },
+    };
+  }
+
+  // Plan is ready (fetched.ok is guaranteed true by planGhlOffboard).
+  if (!fetched.ok) {
+    return {
+      ok: false,
+      imported: 0,
+      updated: 0,
+      error: fetched.error,
+      scopeDenied: fetched.scopeDenied,
+      offboard: {
+        mode: "live",
+        plan: {
+          status: "abort",
+          reason: "ghl_fetch_failed",
+          activeGhlLinked: plan.activeGhlLinked,
+          candidateCount: 0,
+        },
+        removed: 0,
+        auditRowWritten: false,
+      },
+    };
+  }
+
+  // One transaction: the import, the deactivation and its audit row land together or not at
+  // all, so a mid-run failure really leaves "Nothing was changed" (the card's error message).
+  const users = fetched.users;
+  const { imported, updated, removed, auditRowWritten } = await db.transaction(async (tx) => {
+    await ensureBootstrapExecAdmins(tx);
+    const counts = await runStaffImportLoop(tx, users);
+
+    if (plan.candidates.length === 0) {
+      return { ...counts, removed: 0, auditRowWritten: false };
+    }
+    const sortedIds = [...plan.candidates.map((c) => c.id)].sort();
+    const argsDigest = createHash("sha256").update(sortedIds.join("\n"), "utf8").digest("hex");
+    const protectedList = [...protectedEmails];
+    const whereClause =
+      protectedList.length > 0
+        ? and(
+            inArray(hub_staff_members.id, sortedIds),
+            eq(hub_staff_members.is_active, true),
+            isNotNull(hub_staff_members.ghl_user_id),
+            notInArray(sql`lower(${hub_staff_members.email})`, protectedList),
+          )
+        : and(
+            inArray(hub_staff_members.id, sortedIds),
+            eq(hub_staff_members.is_active, true),
+            isNotNull(hub_staff_members.ghl_user_id),
+          );
+    const updatedRows = (await tx
+      .update(hub_staff_members)
+      .set({ is_active: false, updated_at: new Date() })
+      .where(whereClause)
+      .returning({ id: hub_staff_members.id })) as Array<{ id: string }>;
+    // Count only rows the UPDATE actually changed; never assume the planned count.
+    const removedCount = Array.isArray(updatedRows) ? updatedRows.length : 0;
+
+    await tx.insert(liz_audit_events).values({
+      actor_email: offboard.actor.email.trim().toLowerCase(),
+      actor_label: offboard.actor.displayName,
+      staff_role: "exec_admin",
+      tool_name: "team_access_refresh",
+      args_digest: argsDigest,
+      confirmation_token: confirmLargeRemoval && actorIsSuperAdmin ? "confirm_large_removal" : null,
+      result_status: `offboarded:${removedCount}`,
+    });
+    return { ...counts, removed: removedCount, auditRowWritten: true };
+  });
+
+  logStructured("info", "team-access-refresh-complete", {
+    imported,
+    updated,
+    removed,
+    auditRowWritten,
+  });
+
+  return {
+    ok: true,
+    imported,
+    updated,
+    offboard: { mode: "live", plan, removed, auditRowWritten },
+  };
+}
+
+/**
+ * Exec-admin-only team access refresh orchestrator (ADR-2b.3).
+ * Re-reads the actor's active role from the DB before reading HighLevel or touching the roster.
+ * Never calls `probeGhlStaffAuthScopes()` (no outbound POSTs).
+ */
+export async function refreshTeamAccess(
+  input: { staffId: string; confirmLargeRemoval: boolean },
+  deps: RefreshTeamAccessDeps = {},
+): Promise<TeamAccessRefreshResult> {
+  const staffId = input.staffId?.trim() ?? "";
+  if (!staffId) return { ok: false, reason: "unauthenticated" };
+
+  const db = deps.db ?? getDb();
+  const rows = (await db
+    .select({
+      id: hub_staff_members.id,
+      email: hub_staff_members.email,
+      displayName: hub_staff_members.display_name,
+      role: hub_staff_members.role,
+      isActive: hub_staff_members.is_active,
+    })
+    .from(hub_staff_members)
+    .where(and(eq(hub_staff_members.id, staffId), eq(hub_staff_members.is_active, true)))
+    .limit(1)) as Array<{
+    id: string;
+    email: string;
+    displayName: string;
+    role: string;
+    isActive: boolean;
+  }>;
+
+  const actor = rows[0];
+  if (!actor || !actor.isActive) return { ok: false, reason: "unauthenticated" };
+  if (actor.role !== "exec_admin" || isExternalPartnerStaffEmail(actor.email)) {
+    return { ok: false, reason: "not_exec_admin" };
+  }
+
+  const mode = offboardSyncMode(deps.env ?? process.env);
+  const result = await syncGhlUsersIntoHubStaff(
+    {
+      offboard: {
+        mode,
+        actor: {
+          staffId: actor.id,
+          email: actor.email,
+          displayName: actor.displayName,
+          role: "exec_admin",
+        },
+        confirmLargeRemoval: Boolean(input.confirmLargeRemoval),
+      },
+    },
+    { db, fetchUsers: deps.fetchUsers },
+  );
+  return { ok: true, result };
 }
 
 /**

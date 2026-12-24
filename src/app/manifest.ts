@@ -5,14 +5,18 @@
  * inside the installed app on iOS.
  */
 import type { MetadataRoute } from "next";
-import { M_COPY } from "@/lib/m/m-copy";
+import {
+  ANVIL_APP_DESCRIPTION,
+  ANVIL_APP_NAME,
+  ANVIL_SHORT_NAME,
+} from "@/lib/brand/anvil-config";
 
 export default function manifest(): MetadataRoute.Manifest {
   return {
     id: "/m",
-    name: M_COPY.appName,
-    short_name: M_COPY.appShortName,
-    description: M_COPY.appDescription,
+    name: ANVIL_APP_NAME,
+    short_name: ANVIL_SHORT_NAME,
+    description: ANVIL_APP_DESCRIPTION,
     start_url: "/m",
     scope: "/m",
     display: "standalone",

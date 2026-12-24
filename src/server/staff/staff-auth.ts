@@ -120,24 +120,28 @@ export async function updateStaffRole(input: {
 
 /**
  * Staff identity for API routes: the `x-ccpatio-staff-token` header (cookieless
- * iPhone Safari / LeadConnector WebView) first, then the CHIPS cookie. An invalid
- * header never blocks a valid cookie.
+ * iPhone Safari / LeadConnector WebView) first, then the first-party cookie, then
+ * the CHIPS cookie. Each candidate must pass HMAC + expiry AND an active roster
+ * check (fail-closed); an invalid or revoked header never blocks a valid cookie.
  */
 export async function resolveStaffSessionFromRequest(
   request: Request,
 ): Promise<StaffSessionClaims | null> {
-  const headerToken = request.headers.get(STAFF_TOKEN_HEADER)?.trim() || null;
-  if (headerToken) {
-    const claims = await verifyStaffSessionCookie(headerToken);
-    if (claims) return claims;
-  }
+  const candidates: string[] = [];
+  const push = (value: string | null | undefined) => {
+    const clean = value?.trim();
+    if (clean && !candidates.includes(clean)) candidates.push(clean);
+  };
+  push(request.headers.get(STAFF_TOKEN_HEADER));
   const cookieHeader = request.headers.get("cookie");
-  // Phase 1 R3: first-party OTP cookie, then the GHL iframe CHIPS cookie.
-  const standalone = readCookieFromHeader(cookieHeader, STANDALONE_STAFF_SESSION_COOKIE);
-  const standaloneClaims = await verifyStaffSessionCookie(standalone);
-  if (standaloneClaims) return standaloneClaims;
-  const token = readCookieFromHeader(cookieHeader, STAFF_SESSION_COOKIE);
-  return verifyStaffSessionCookie(token);
+  push(readCookieFromHeader(cookieHeader, STANDALONE_STAFF_SESSION_COOKIE));
+  push(readCookieFromHeader(cookieHeader, STAFF_SESSION_COOKIE));
+
+  for (const token of candidates) {
+    const claims = await verifyStaffSessionCookie(token);
+    if (claims && (await staffClaimsStillActive(claims))) return claims;
+  }
+  return null;
 }
 
 /** A signed token alone is not enough: the roster row must still be active. */

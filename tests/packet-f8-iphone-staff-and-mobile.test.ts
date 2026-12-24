@@ -282,6 +282,8 @@ describe("cookieless iPhone: Kian approves with the x-ccpatio-staff-token header
 
   it("API routes read the header first and fall back to a valid cookie", async () => {
     const token = await mintStaffSessionCookie(KIAN);
+    queueSelect("hub_staff_members", [{ email: KIAN.email, isActive: true }]);
+    queueSelect("hub_staff_members", [{ email: KIAN.email, isActive: true }]);
     const viaHeader = await resolveStaffSessionFromRequest(
       new Request("https://hub.ccpatio.com/api/auth/staff/session", {
         headers: { [STAFF_TOKEN_HEADER]: token },

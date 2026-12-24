@@ -6,6 +6,7 @@
  * while installing.
  */
 import { ImageResponse } from "next/og";
+import { ANVIL_ICON_MARK } from "@/lib/brand/anvil-config";
 
 const MOBILE_ICON_SIZES = [192, 512] as const;
 
@@ -30,12 +31,12 @@ export async function GET(_request: Request, context: { params: Promise<{ size: 
           justifyContent: "center",
           background: "#0c0e12",
           color: "#e5a93c",
-          fontSize: Math.round(size * 0.34),
+          fontSize: Math.round(size * 0.46),
           fontWeight: 800,
-          letterSpacing: -2,
+          letterSpacing: 0,
         }}
       >
-        CC
+        {ANVIL_ICON_MARK}
       </div>
     ),
     { width: size, height: size, headers: { "Cache-Control": "public, max-age=86400, immutable" } },

@@ -11,6 +11,7 @@
 import { eq } from "drizzle-orm";
 import Link from "next/link";
 import { redirect } from "next/navigation";
+import { ANVIL_WORKSPACE_BADGE } from "@/lib/brand/anvil-config";
 import { findBannedUiJargon, M_COPY } from "@/lib/m/m-copy";
 import { assertCatalogWriteAllowed } from "@/server/catalog/publish-guard";
 import { getDb } from "@/server/db/client";
@@ -82,7 +83,7 @@ export default async function MobileHomePage() {
       <span data-m-active="home" hidden />
       <header>
         <h1 className="m-title">Hi, {staff.displayName.split(" ")[0] || "there"}</h1>
-        <p className="m-muted">{M_COPY.appName}</p>
+        <p className="m-muted">{ANVIL_WORKSPACE_BADGE}</p>
       </header>
 
       <section className="m-card" aria-label="Website sync">

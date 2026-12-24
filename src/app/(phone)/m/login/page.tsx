@@ -11,6 +11,7 @@
  * - `next` is re-validated with `safeMobileNextTarget` (open-redirect safe, never /m/login).
  */
 import { use, useEffect, useMemo, useRef, useState } from "react";
+import { ANVIL_APP_NAME, ANVIL_ATTRIBUTION } from "@/lib/brand/anvil-config";
 import { M_COPY, safeMobileNextTarget } from "@/lib/m/m-copy";
 
 const RESEND_SECONDS = 30;
@@ -134,7 +135,7 @@ export default function MobileLoginPage({
     <div className="m-page">
       <span data-m-hide-tabs="true" hidden />
       <header>
-        <h1 className="m-title">{M_COPY.appName}</h1>
+        <h1 className="m-title">{ANVIL_APP_NAME}</h1>
         <p className="m-muted">Sign in with the code we email you.</p>
       </header>
 
@@ -243,6 +244,13 @@ export default function MobileLoginPage({
           </div>
         </form>
       )}
+      <footer
+        className="m-muted"
+        data-m-attribution="true"
+        style={{ fontSize: 12, textAlign: "center", paddingTop: 8 }}
+      >
+        {ANVIL_ATTRIBUTION}
+      </footer>
     </div>
   );
 }

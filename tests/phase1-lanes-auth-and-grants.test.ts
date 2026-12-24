@@ -1001,6 +1001,7 @@ describe("standalone e-mail OTP", () => {
     expect(body.staff.email).toBe(STAFF.email);
 
     // The first-party cookie is accepted as a staff session.
+    fake.state.queue.push([{ email: STAFF.email, isActive: true }]);
     const claims = await resolveStaffSessionFromRequest(
       new Request("https://hub.ccpatio.com/x", {
         headers: { cookie: `${STANDALONE_STAFF_SESSION_COOKIE}=${encodeURIComponent(body.staffToken)}` },

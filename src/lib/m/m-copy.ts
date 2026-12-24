@@ -26,9 +26,6 @@ export const BANNED_STAFF_UI_JARGON = [
 ] as const;
 
 export const M_COPY = {
-  appName: "CC Patio HUB",
-  appShortName: "CC Patio",
-  appDescription: "CC Patio HUB for showroom, shop and catalog staff.",
   storageBadge: "HUB",
   publishPracticeMode: "Website Sync: Practice Mode",
   publishLiveMode: "Website Sync: Live",
@@ -64,6 +61,27 @@ export const M_COPY = {
   shareFile: "Share",
   copyLink: "Copy link",
   linkCopied: "Link copied",
+  teamAccessTitle: "Team Access",
+  teamAccessDescription: "Match the staff list with HighLevel and remove anyone who left.",
+  teamAccessRefreshButton: "Refresh Team Access",
+  teamAccessRefreshing: "Checking HighLevel…",
+  teamAccessPracticeModeNote: "Practice run is on. Nothing in the staff list will be changed.",
+  teamAccessLiveModeNote: "Live mode is on. Staff who left HighLevel will lose access right away.",
+  teamAccessNoChanges: "Everyone on the staff list is still in HighLevel. Nothing changed.",
+  teamAccessPracticePrefix: "Practice run: these people would lose access:",
+  teamAccessRemovedPrefix: "Removed from the staff list:",
+  teamAccessConfirmLabel: "I confirm removing more than 40% of linked staff",
+  teamAccessNotAuthorized: "Only active Exec Admins can refresh team access.",
+  teamAccessUnexpectedError: "Team Access check could not finish. Nothing was changed.",
+  teamAccessAbortGhlFetchFailed: "HighLevel could not be reached. Nothing was changed.",
+  teamAccessAbortGhlEmpty: "HighLevel returned an empty staff list. Nothing was changed.",
+  teamAccessAbortGhlTooFewInternal: "HighLevel returned too few CC Patio staff accounts. Nothing was changed.",
+  teamAccessAbortGhlPaginated: "HighLevel returned only part of the staff list. Nothing was changed.",
+  teamAccessAbortRosterTooLarge: "The staff list is too large for an automatic refresh. Nothing was changed.",
+  teamAccessAbortRemovalRatioExceeded:
+    "More than 40% of linked staff would be removed. Stopped for safety — nothing was changed.",
+  teamAccessAbortRemovalRatioSuperAdminHint:
+    "More than 40% of linked staff would be removed. Check the box below and tap Refresh Team Access again to confirm.",
 } as const;
 
 function escapeRegExp(raw: string): string {
