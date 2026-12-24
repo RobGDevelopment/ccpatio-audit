@@ -3,10 +3,15 @@
  * Pull Copy + Photos/Galleries + 3D + Slugs from WooCommerce into Hub SSOT
  * (empty unlocked fields only). Auth: GHL Admin / PIM / embed / PrimeView Partner.
  * Body: { mode: "dry_run" | "apply", fieldGroups?: string[], catalog?: boolean }
- * `apply` is internal-only; partner sessions may dry-run.
+ * Partner sessions may dry-run anything and, since Phase 5.1, APPLY the catalog
+ * harvest (`catalog: true`) when they pass `canEditCatalogMerchandising`; the legacy
+ * non-catalog 3D `apply` stays internal-only.
  */
+import { revalidatePath } from "next/cache";
 import { NextResponse } from "next/server";
+import { canEditCatalogMerchandising } from "@/server/ecommerce/ecommerce-32-finish-roster";
 import { authorizeEcommerceOperatorRequest } from "@/server/ecommerce/portal-route-auth";
+import { bustWooPullFeedCache } from "@/server/ecommerce/pull-feed-cache-bust";
 import { revalidateShowroomMedia } from "@/server/showroom/revalidate-showroom-media";
 import {
   runWooHarvest3d,
@@ -29,6 +34,15 @@ const VALID_GROUPS = new Set<HarvestFieldGroup>([
   "slugs",
 ]);
 
+/** Phase 5.1: partner `apply` is allowed for the catalog harvest only, and only for editors. */
+function canPartnerApplyCatalogHarvest(input: {
+  catalog: unknown;
+  email: string | null | undefined;
+}): boolean {
+  if (input.catalog !== true) return false;
+  return canEditCatalogMerchandising({ email: input.email ?? null, partnerSession: true });
+}
+
 export async function POST(request: Request) {
   const actor = await authorizeEcommerceOperatorRequest(request);
   if (!actor.ok) {
@@ -47,12 +61,22 @@ export async function POST(request: Request) {
   }
 
   const mode: Harvest3dMode = body.mode === "apply" ? "apply" : "dry_run";
-  if (mode === "apply" && actor.isPartner) {
+  // Phase 5.1: a verified partner catalog editor may APPLY the catalog harvest
+  // (`catalog: true` — fill-empty-only, lock-aware, batch-undoable). The legacy
+  // non-catalog 3D harvest stays CC Patio internal-only.
+  if (
+    mode === "apply" &&
+    actor.isPartner &&
+    !canPartnerApplyCatalogHarvest({ catalog: body.catalog, email: actor.email })
+  ) {
     return NextResponse.json(
       {
         ok: false,
         error: "internal_only",
-        message: "Only CC Patio internal operators may apply a WooCommerce harvest.",
+        message:
+          body.catalog === true
+            ? "Your login cannot apply a WooCommerce catalog pull. Ask a CC Patio catalog admin."
+            : "Only CC Patio internal operators may apply the legacy 3D-only WooCommerce harvest. Use the catalog pull instead.",
       },
       { status: 403, headers: { "Cache-Control": "no-store" } },
     );
@@ -75,6 +99,8 @@ export async function POST(request: Request) {
     });
     if (mode === "apply" && result.updated > 0) {
       revalidateShowroomMedia();
+      revalidatePath("/embed/admin/master-catalog");
+      await bustWooPullFeedCache();
     }
     return NextResponse.json(result, {
       status: 200,

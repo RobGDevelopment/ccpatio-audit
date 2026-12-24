@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { and, asc, desc, eq, sql } from "drizzle-orm";
 import { getDb } from "@/server/db/client";
+import { IMAGE_MAX_BYTES } from "@/server/assets/presign-policy";
 import {
   finished_goods_catalog,
   product_assets,
@@ -30,8 +31,10 @@ const IMAGE_EXTS = ["png", "jpg", "jpeg", "webp"] as const;
 const PDF_EXTS = ["pdf"] as const;
 
 export const KIND_POLICY: Record<ProductAssetKind, KindPolicy> = {
-  primary_image: { bucket: "product-images", exts: IMAGE_EXTS, maxBytes: 15 * MB, multi: false },
-  gallery: { bucket: "product-images", exts: IMAGE_EXTS, maxBytes: 15 * MB, multi: true },
+  // Phase 5.1: hero + gallery masters share the 50 MiB `product-images` bucket cap
+  // (IMAGE_MAX_BYTES) with Desktop Master Catalog and /m capture.
+  primary_image: { bucket: "product-images", exts: IMAGE_EXTS, maxBytes: IMAGE_MAX_BYTES, multi: false },
+  gallery: { bucket: "product-images", exts: IMAGE_EXTS, maxBytes: IMAGE_MAX_BYTES, multi: true },
   tear_sheet: { bucket: "product-documents", exts: PDF_EXTS, maxBytes: 25 * MB, multi: false },
   assembly: { bucket: "product-documents", exts: PDF_EXTS, maxBytes: 25 * MB, multi: false },
   care_guide: { bucket: "product-documents", exts: PDF_EXTS, maxBytes: 25 * MB, multi: false },

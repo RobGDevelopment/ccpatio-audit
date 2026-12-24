@@ -26,6 +26,7 @@ import {
 import {
   getPublicObjectUrl,
   getStorageObjectInfo,
+  getSupabaseAdmin,
   getVaultStorage,
 } from "@/lib/supabase-storage";
 
@@ -286,7 +287,7 @@ export async function POST(request: Request) {
     if (info.size !== null && info.size > max) {
       return bad(400, `Stored object is ${info.size} bytes, over the ${max} byte limit for ${target.slot}`);
     }
-    const byteSize = info.size ?? (typeof body.byteSize === "number" ? Math.trunc(body.byteSize) : null);
+    let byteSize = info.size ?? (typeof body.byteSize === "number" ? Math.trunc(body.byteSize) : null);
     const publicUrl = getPublicObjectUrl(target.bucket, target.path);
 
     // Real crypto sha256 of the landed object — never placeholder hashes.
@@ -299,6 +300,62 @@ export async function POST(request: Request) {
     } catch {
       sha256Hex = null;
       downloadedBytes = null;
+    }
+
+    // Phase 5.1: `cad-models` is a PUBLIC bucket — photographer image masters
+    // (JPEG / PNG / WebP) must never keep camera EXIF / XMP / IPTC / GPS. Strip
+    // server-side (auto-orient, full pixel size, no downscale) and overwrite the
+    // object before anything references it. Non-images (.glb / .usdz) are untouched.
+    // Stage 4 (R3): fail closed — an image master we could not download (so could not
+    // inspect or strip) is removed instead of being registered with its GPS intact.
+    if (
+      target.kind === "product_3d" &&
+      target.bucket === "cad-models" &&
+      !downloadedBytes &&
+      /\.(jpe?g|png|webp)$/i.test(target.path)
+    ) {
+      await getVaultStorage()
+        .remove(target.bucket, target.path)
+        .catch(() => undefined);
+      return bad(
+        502,
+        "Could not check this photo for camera location data, so it was not saved. Please try again.",
+      );
+    }
+    if (target.kind === "product_3d" && target.bucket === "cad-models" && downloadedBytes) {
+      const { stripImageMasterMetadata } = await import("@/server/assets/image-master-strip");
+      let stripped: Awaited<ReturnType<typeof stripImageMasterMetadata>>;
+      try {
+        stripped = await stripImageMasterMetadata(downloadedBytes);
+      } catch {
+        await getVaultStorage()
+          .remove(target.bucket, target.path)
+          .catch(() => undefined);
+        return bad(
+          422,
+          "Could not read this photo to remove its camera location data, so it was not saved. Export a fresh JPEG, PNG or WebP and try again.",
+        );
+      }
+      if (stripped.kind === "stripped") {
+        const { error: rewriteError } = await getSupabaseAdmin()
+          .storage.from(target.bucket)
+          .upload(target.path, stripped.bytes, {
+            upsert: true,
+            contentType: stripped.contentType,
+          });
+        if (rewriteError) {
+          await getVaultStorage()
+            .remove(target.bucket, target.path)
+            .catch(() => undefined);
+          return bad(
+            502,
+            "Could not save the photo after removing its camera location data, so it was not saved. Please try again.",
+          );
+        }
+        downloadedBytes = new Uint8Array(stripped.bytes);
+        sha256Hex = createHash("sha256").update(stripped.bytes).digest("hex");
+        byteSize = stripped.bytes.byteLength;
+      }
     }
 
     if (target.kind === "finish_swatch") {

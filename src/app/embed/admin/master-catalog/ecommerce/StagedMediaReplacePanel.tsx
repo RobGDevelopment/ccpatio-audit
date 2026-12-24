@@ -43,6 +43,10 @@ import {
   totalRotationDeg,
   type SwatchTuneAdjustments,
 } from "@/lib/swatch-visual-tune";
+import {
+  checkStagedImageSize,
+  shouldSkipBrowserReencode,
+} from "@/lib/staged-media-upload-policy";
 import IntakeCropOverlay from "./IntakeCropOverlay";
 import SwatchOnProductPreviewLazy from "./SwatchOnProductPreviewLazy";
 import { uploadEmbedAsset, type StudioUploadSlot } from "./SwatchesFinishesDrawer";
@@ -538,6 +542,17 @@ export default function StagedMediaReplacePanel({
         setStep("stage");
         return;
       }
+      // Phase 5.1: refuse > 50 MiB before any presign / upload starts.
+      const tooLarge = checkStagedImageSize(file);
+      if (tooLarge) {
+        setError(tooLarge);
+        setStagedFile(null);
+        revokePreview();
+        setNatural(null);
+        setCrop(null);
+        setStep("stage");
+        return;
+      }
       revokePreview();
       revokeConfirmPreview();
       const url = URL.createObjectURL(file);
@@ -674,14 +689,28 @@ export default function StagedMediaReplacePanel({
           return;
         }
       }
-      const baked = await bakeTunedSwatchFile({
-        imageUrl: previewUrl,
-        crop: safeCrop,
+      // Phase 5.1: photographer masters with no crop / tune keep their original bytes
+      // (no lossy canvas re-encode); the server strips EXIF / GPS at commit.
+      const skipReencode = shouldSkipBrowserReencode({
+        kind,
         needsSquareCrop,
-        tune: enableVisualTune ? tune : DEFAULT_SWATCH_TUNE,
-        filename: stagedFile.name,
-        sourceType: stagedFile.type,
+        hasTuneAdjustments: enableVisualTune && hasSwatchTuneAdjustments(tune),
       });
+      const baked = skipReencode
+        ? stagedFile
+        : await bakeTunedSwatchFile({
+            imageUrl: previewUrl,
+            crop: safeCrop,
+            needsSquareCrop,
+            tune: enableVisualTune ? tune : DEFAULT_SWATCH_TUNE,
+            filename: stagedFile.name,
+            sourceType: stagedFile.type,
+          });
+      const bakedTooLarge = checkStagedImageSize(baked);
+      if (bakedTooLarge) {
+        setError(bakedTooLarge);
+        return;
+      }
       revokeConfirmPreview();
       const url = URL.createObjectURL(baked);
       confirmPreviewRef.current = url;

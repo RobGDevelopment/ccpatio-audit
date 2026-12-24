@@ -256,6 +256,20 @@ export function mediaBadge(input: {
   return "WP Gallery Preserved";
 }
 
+/**
+ * Phase 5.1: Master Catalog "High-Res Media" pill, keyed on the actual
+ * `mediaBadge()` outputs. Hub photos (`"Hub Media"`) and `.glb` models turn the
+ * pill green; only the preserved legacy WP gallery stays amber.
+ */
+export function mediaReadinessPill(media: MediaBadge | string): {
+  ready: boolean;
+  label: string;
+} {
+  if (media === ".glb") return { ready: true, label: "Hi-Res ✓ · 3D" };
+  if (media === "Hub Media") return { ready: true, label: "Hi-Res ✓" };
+  return { ready: false, label: "Legacy/No High-Res · + Upload" };
+}
+
 export function downstreamMutationsEnabled(): boolean {
   return (process.env.DOWNSTREAM_MUTATIONS ?? "false").trim().toLowerCase() === "true";
 }

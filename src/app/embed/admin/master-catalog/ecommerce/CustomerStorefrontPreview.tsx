@@ -52,6 +52,8 @@ export type CustomerStorefrontPreviewProps = {
   onSetHero?: (url: string) => void;
   onDeleteGallery?: (url: string) => void;
   onUploadClick?: () => void;
+  /** Phase 5.1: move one gallery photo one step left / right (hero is never moved). */
+  onMoveGallery?: (url: string, direction: "left" | "right") => void;
   onToggleVariantPhase?: (
     row: ComparisonVariantRow,
     next: "phase_1" | "later",
@@ -75,6 +77,7 @@ export default function CustomerStorefrontPreview({
   onSetHero,
   onDeleteGallery,
   onUploadClick,
+  onMoveGallery,
   onToggleVariantPhase,
 }: CustomerStorefrontPreviewProps) {
   const phase1 = useMemo(
@@ -157,33 +160,73 @@ export default function CustomerStorefrontPreview({
               </div>
             )}
           </div>
-          <div className="flex flex-wrap gap-2">
-            {[heroUrl, ...galleryUrls].filter(Boolean).map((url) => (
-              <div key={url!} className="group relative">
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img
-                  src={url!}
-                  alt=""
-                  className="h-14 w-14 rounded border border-slate-200 object-cover"
-                />
-                <div className="absolute inset-0 hidden flex-col items-stretch justify-end gap-0.5 bg-black/50 p-0.5 group-hover:flex">
-                  <button
-                    type="button"
-                    className="rounded bg-white/90 text-[9px] font-semibold"
-                    onClick={() => onSetHero?.(url!)}
+          <div className="flex flex-wrap gap-2" data-testid="storefront-preview-thumbnails">
+            {[heroUrl, ...galleryUrls].filter(Boolean).map((url, idx) => {
+              const isHero = idx === 0 && Boolean(heroUrl);
+              const galleryIdx = heroUrl ? idx - 1 : idx;
+              return (
+                <div
+                  key={url!}
+                  className="group relative"
+                  tabIndex={0}
+                  aria-label={isHero ? "Hero photo controls" : "Gallery photo controls"}
+                  data-testid={isHero ? "storefront-preview-thumb-hero" : "storefront-preview-thumb-gallery"}
+                >
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={url!}
+                    alt=""
+                    className="h-14 w-14 rounded border border-slate-200 object-cover"
+                  />
+                  {/* Phase 5.1 / Stage 4 R4: always visible on touch (coarse-pointer) devices of any width; hover / keyboard focus on mouse desktops. */}
+                  <div
+                    data-testid="storefront-preview-thumb-controls"
+                    className="absolute inset-0 flex flex-col items-stretch justify-end gap-0.5 bg-black/50 p-0.5 pointer-fine:hidden pointer-fine:group-hover:flex pointer-fine:group-focus-within:flex"
                   >
-                    Set as Hero
-                  </button>
-                  <button
-                    type="button"
-                    className="rounded bg-rose-600/90 text-[9px] font-semibold text-white"
-                    onClick={() => onDeleteGallery?.(url!)}
-                  >
-                    🗑️ Delete
-                  </button>
+                    {!isHero ? (
+                      <button
+                        type="button"
+                        className="rounded bg-white/90 text-[9px] font-semibold"
+                        onClick={() => onSetHero?.(url!)}
+                      >
+                        Set as Hero
+                      </button>
+                    ) : null}
+                    {!isHero && onMoveGallery ? (
+                      <span className="flex gap-0.5">
+                        <button
+                          type="button"
+                          aria-label="Move photo left"
+                          data-testid="storefront-preview-move-left"
+                          disabled={galleryIdx <= 0}
+                          className="flex-1 rounded bg-white/90 text-[9px] font-semibold disabled:opacity-40"
+                          onClick={() => onMoveGallery(url!, "left")}
+                        >
+                          ◀
+                        </button>
+                        <button
+                          type="button"
+                          aria-label="Move photo right"
+                          data-testid="storefront-preview-move-right"
+                          disabled={galleryIdx >= galleryUrls.length - 1}
+                          className="flex-1 rounded bg-white/90 text-[9px] font-semibold disabled:opacity-40"
+                          onClick={() => onMoveGallery(url!, "right")}
+                        >
+                          ▶
+                        </button>
+                      </span>
+                    ) : null}
+                    <button
+                      type="button"
+                      className="rounded bg-rose-600/90 text-[9px] font-semibold text-white"
+                      onClick={() => onDeleteGallery?.(url!)}
+                    >
+                      🗑️ Delete
+                    </button>
+                  </div>
                 </div>
-              </div>
-            ))}
+              );
+            })}
             <button
               type="button"
               data-testid="storefront-preview-upload"

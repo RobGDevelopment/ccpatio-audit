@@ -392,7 +392,8 @@ describe("the 7 catalog entry points return Practice before network I/O (source 
     const gate = route.indexOf("assertCatalogWriteAllowed()");
     expect(gate).toBeGreaterThan(-1);
     expect(gate).toBeLessThan(route.indexOf("runPortalStagingPush({"));
-    expect(gate).toBeLessThan(route.indexOf("syncApprovedToWoo(skus)"));
+    // Phase 5.1: the legacy batch path now forwards the caller's embed token.
+    expect(gate).toBeLessThan(route.indexOf("syncApprovedToWoo(skus, actor.embedToken ?? null)"));
     expect(route).toContain("status: 423");
     expect(route).toContain("overwrite_legacy_media: body.overwrite_legacy_media === true");
   });

@@ -183,7 +183,7 @@ export const M_COPY = {
   captureStoragePaused: "Photo storage is paused during this local practice check.",
   captureUploadFailed: "Could not upload the photo right now. Check your connection and try again.",
   captureGalleryTooLarge:
-    "Product angle photos must be 15 MB or smaller. Shoot at 12 MP (not 48 MP) or choose a smaller original.",
+    "Product angle photos must be 50 MB or smaller. Shoot at 12 MP (not 48 MP) or choose a smaller original.",
   captureSaveFailed: "The photo uploaded, but it could not be added to the product right now. Please try again.",
   captureRequestTooLarge: "Upload request is too large.",
   captureInvalidRequest: "Something went wrong with that upload. Please try again.",

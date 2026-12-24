@@ -307,6 +307,12 @@ export type HubParentInput = {
   /** Existing Woo gallery — preserved unless heroImageUrl is set and ownership claimed. */
   preserveExistingImages?: boolean;
   /**
+   * Phase 5.1: true when an operator deleted or re-ordered gallery photos in Hub
+   * (`gallery_image_urls` in `operator_locked_fields`). The push then sends Hub's
+   * exact curated list, so photos deleted in Hub are removed from WooCommerce.
+   */
+  galleryCurated?: boolean;
+  /**
    * Family listing snapshot for the fail-closed Phase-1 + Mia publish gate.
    * When provided, `pushParentToWoo` evaluates `evaluateParentWooPublishGate`
    * (dry-run returns blockReasons; live throws WooParentPublishGateError).
@@ -438,6 +444,77 @@ export function mediaFilenameKey(url: string | null | undefined): string | null 
     const base = clean.split("?")[0]?.split("/").filter(Boolean).pop() ?? "";
     return base ? base.toLowerCase() : null;
   }
+}
+
+export type WooParentImageRef = { id: number } | { src: string };
+
+/**
+ * Phase 5.1: decide the parent `images[]` for a Hub → Woo push (or `null` to omit
+ * `images` so WordPress keeps its gallery untouched).
+ *
+ *  - Operator-curated gallery (deleted / re-ordered in Hub): Hub's exact list wins,
+ *    even over the default preserve-WP-gallery mode, so a photo deleted in Hub is
+ *    removed from WooCommerce. Never sends `[]` (no candidates → omit).
+ *  - Preserve mode (default entry points): omit.
+ *  - Single Hub hero + un-curated multi-image WP gallery: replace slot 0 with the
+ *    Hub hero and keep every other live WP attachment by id (the old code dropped
+ *    the hero here).
+ *  - Otherwise: Hub hero + gallery in order.
+ * Filename matches reuse existing Media Library ids (no duplicate attachments);
+ * `{ src }` entries are later rewritten by `applyWooMediaReuse` to <= 2048 px WebP.
+ */
+export function planWooParentImages(input: {
+  candidateImages: readonly string[];
+  existingImages?: ReadonlyArray<{ id?: number; src?: string }> | null;
+  preserveExistingImages?: boolean;
+  galleryCurated?: boolean;
+}): WooParentImageRef[] | null {
+  const candidates = input.candidateImages.filter((u) => Boolean(nonEmptyUrl(u)));
+  if (candidates.length === 0) return null;
+  const curated = input.galleryCurated === true;
+  if (input.preserveExistingImages === true && !curated) return null;
+
+  const existing = input.existingImages ?? [];
+  const existingByFilename = new Map<string, number>();
+  for (const img of existing) {
+    const id = typeof img.id === "number" && img.id > 0 ? img.id : null;
+    const src = nonEmptyUrl(img.src);
+    if (!id || !src) continue;
+    const filename = mediaFilenameKey(src);
+    if (filename && !existingByFilename.has(filename)) {
+      existingByFilename.set(filename, id);
+    }
+  }
+  const toRef = (src: string): WooParentImageRef => {
+    const filename = mediaFilenameKey(src);
+    const existingId = filename ? existingByFilename.get(filename) : undefined;
+    return existingId ? { id: existingId } : { src };
+  };
+  const dedupe = (refs: WooParentImageRef[]): WooParentImageRef[] => {
+    const seenIds = new Set<number>();
+    const seenSrc = new Set<string>();
+    return refs.filter((r) => {
+      if ("id" in r) {
+        if (seenIds.has(r.id)) return false;
+        seenIds.add(r.id);
+        return true;
+      }
+      if (seenSrc.has(r.src)) return false;
+      seenSrc.add(r.src);
+      return true;
+    });
+  };
+
+  const wpHasMultiGallery = existing.length > 1;
+  if (curated || !wpHasMultiGallery || candidates.length > 1) {
+    return dedupe(candidates.map(toRef));
+  }
+  // Single Hub hero vs a live multi-image WP gallery the operator never curated in Hub.
+  const keepRest = existing
+    .slice(1)
+    .filter((img) => typeof img.id === "number" && img.id > 0)
+    .map((img) => ({ id: img.id as number }));
+  return dedupe([toRef(candidates[0]!), ...keepRest]);
 }
 
 /**
@@ -1239,29 +1316,14 @@ export function buildSurgicalWooPayload(
       candidateImages.push(cleanImg);
     }
   }
-  const wpHasMultiGallery = (parent.existingImages?.length ?? 0) > 1;
-  const shouldWriteImages =
-    !parent.preserveExistingImages &&
-    candidateImages.length > 0 &&
-    !(wpHasMultiGallery && candidateImages.length <= 1);
-  if (shouldWriteImages) {
-    // Reuse existing Media Library attachment IDs when the filename matches so
-    // REST pushes do not mint -1/-4/-5 duplicate attachments on every sync.
-    const existingByFilename = new Map<string, number>();
-    for (const img of parent.existingImages ?? []) {
-      const id = typeof img.id === "number" && img.id > 0 ? img.id : null;
-      const src = nonEmptyUrl(img.src);
-      if (!id || !src) continue;
-      const filename = mediaFilenameKey(src);
-      if (filename && !existingByFilename.has(filename)) {
-        existingByFilename.set(filename, id);
-      }
-    }
-    product.images = candidateImages.map((src) => {
-      const filename = mediaFilenameKey(src);
-      const existingId = filename ? existingByFilename.get(filename) : undefined;
-      return existingId ? { id: existingId } : { src };
-    });
+  const plannedImages = planWooParentImages({
+    candidateImages,
+    existingImages: parent.existingImages,
+    preserveExistingImages: parent.preserveExistingImages === true,
+    galleryCurated: parent.galleryCurated === true,
+  });
+  if (plannedImages) {
+    product.images = plannedImages;
   }
   // Otherwise omit `images` entirely so Woo keeps Brizy/PrimeView multi-image gallery.
 
@@ -1389,7 +1451,7 @@ export function buildSurgicalWooPayload(
     protectedMetaOmitted: (parent.existingMeta ?? [])
       .filter((m) => typeof m.key === "string" && isProtectedMetaKey(m.key))
       .map((m) => m.key),
-    imagesOmitted: !shouldWriteImages,
+    imagesOmitted: plannedImages === null,
     categoriesOmitted: !("categories" in product),
   };
 

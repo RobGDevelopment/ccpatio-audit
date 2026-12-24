@@ -248,6 +248,7 @@ import {
   isRemovedStorefrontAddon,
   mergeAssignedAddonsForBulkApply,
   normalizeArchetypeForAddons,
+  mergeFamilyAddonsForSibling,
   normalizeAssignedAddonEntries,
   normalizePricingMode,
   resolveListingStorefrontAddons,
@@ -256,6 +257,7 @@ import {
   type AssignedAddonEntry,
   type StorefrontAddonView,
 } from "@/server/ecommerce/storefront-addons";
+import { isGalleryCuratedByOperator } from "@/server/ecommerce/gallery-curation-pure";
 import {
   sanitizePortalActionError,
   sanitizeReplayPortalError,
@@ -268,10 +270,10 @@ import {
 import { filterSwatchesBySurfaceProfile } from "@/server/ecommerce/storefront-swatches";
 import {
   isPartnerSession,
-  isTrustedLivePushSession,
   redactListingForPartner,
 } from "@/server/ecommerce/partner-portal-access";
 import { upgradeToVerifiedCatalogApprover } from "@/server/staff/staff-auth";
+import { resolveLiveCatalogPushTrust } from "@/server/ecommerce/live-push-trust";
 import {
   CUSTOMER_DOCUMENT_MAX_BYTES,
   filterDocumentsForProduct,
@@ -687,6 +689,8 @@ export interface EcommerceListing {
   /** Parent set links when this SKU is included as a component in a Multi-Piece Set. */
   sectionalMemberLinks?: SectionalMemberLink[];
   galleryImageUrls?: string[];
+  /** Phase 5.1: true when an operator deleted / re-ordered gallery photos in Hub. */
+  galleryCurated?: boolean;
   assignedAddons?: AssignedAddonEntry[];
   /** Storefront launch cohort: `phase_1` | `later` (default later). */
   launchPhase?: "phase_1" | "later" | string | null;
@@ -773,6 +777,7 @@ interface ListingFields {
   model3dUpdatedAt?: Date | null;
   model3dMaterialSlots?: unknown[] | null;
   galleryImageUrls?: string[] | null;
+  operatorLockedFields?: string[] | null;
   assignedAddons?: AssignedAddonEntry[] | null;
   launchPhase?: string | null;
 }
@@ -859,6 +864,7 @@ function toListing(r: ListingFields, factory: FactoryReadiness): EcommerceListin
     sectionalBundle: readSectionalBundleFromListingMeta(r.model3dMaterialSlots),
     sectionalMemberLinks: readSectionalMemberLinksFromListingMeta(r.model3dMaterialSlots),
     galleryImageUrls: Array.isArray(r.galleryImageUrls) ? r.galleryImageUrls : [],
+    galleryCurated: isGalleryCuratedByOperator(r.operatorLockedFields),
     launchPhase:
       r.launchPhase === "phase_1" || r.launchPhase === "later"
         ? r.launchPhase
@@ -1146,6 +1152,7 @@ export async function getEcommerceRoster(
         model3dUpdatedAt: ecommerce_listings.model_3d_updated_at,
         model3dMaterialSlots: ecommerce_listings.model_3d_material_slots,
         galleryImageUrls: ecommerce_listings.gallery_image_urls,
+        operatorLockedFields: ecommerce_listings.operator_locked_fields,
         assignedAddons: ecommerce_listings.assigned_addons,
         launchPhase: ecommerce_listings.launch_phase,
       })
@@ -3482,6 +3489,8 @@ async function buildHubParentForFamilyPush(input: {
         : null,
     galleryImageUrls: seedGallery.length > 0 ? seedGallery : null,
     preserveExistingImages: !hasHighResMedia,
+    // Phase 5.1: operator deleted / re-ordered gallery photos in Hub → push the exact list.
+    galleryCurated: [seed, ...variationRows].some((r) => r.galleryCurated === true),
     fabricSwatchesJson: filteredSwatches.fabricSwatchesJson,
     powderSwatchesJson: filteredSwatches.powderSwatchesJson,
     dektonSwatchesJson: filteredSwatches.dektonSwatchesJson,
@@ -3663,7 +3672,9 @@ export async function pushSkuToWoo(
   // Partners are staging-only unless on the trusted live-push allowlist
   // (Yardi SuperAdmin emails + John's aliases). Handoff-minted SuperAdmin-roster
   // identities (partner_ecommerce claim) stay staging-only — isTrustedLivePushSession.
-  if (isPartnerSession(session) && !isTrustedLivePushSession(session)) {
+  // Phase 5.1 Stage 4 (R1): the 5 named catalog approvers push live once their identity
+  // is verified (Hub login, or a verified Staff Sign-In approver token) — live-push-trust.
+  if (isPartnerSession(session) && !(await resolveLiveCatalogPushTrust(session)).trusted) {
     try {
       const { hydrateWooConnectionFromDb } = await import(
         "@/server/woocommerce/woo-credentials-store"
@@ -3751,8 +3762,9 @@ export async function pushSkuToWoo(
   }
 }
 
-export async function syncApprovedToWoo(skus: string[]) {
-  const session = await getPimSession();
+export async function syncApprovedToWoo(skus: string[], embedToken?: string | null) {
+  // Phase 5.1: resolve (and forward) the caller's verified embed session.
+  const session = await getPimSession(embedToken ?? undefined);
   if (!session) return { ok: false as const, error: "Unauthorized embed session." };
   if (!assertCatalogWriteAllowed().allowed) {
     return { ok: false as const, practice: true as const, error: CATALOG_PRACTICE_MESSAGE };
@@ -3762,7 +3774,7 @@ export async function syncApprovedToWoo(skus: string[]) {
   await fetchWooStoreUnits().catch(() => undefined);
   const unique = [...new Set(skus.map((s) => s.trim()).filter(Boolean))];
   const results = await mapWithConcurrency(unique, 4, async (sku) => {
-    const pushed = await pushSkuToWoo(sku);
+    const pushed = await pushSkuToWoo(sku, embedToken ?? null);
     return {
       sku,
       ok: pushed.ok,
@@ -6914,7 +6926,14 @@ export async function savePortalProductDetail(input: {
                 ? (sib.assignedAddons as AssignedAddonEntry[])
                 : [],
             );
-            if (hasAddonPriceOverrideMutation(sibBeforeAddons, nextNormalizedAddons)) {
+            // Phase 5.1: evaluate against the sibling's OWN merged-after state
+            // (its existing overrides carried forward), never the primary's raw list.
+            const sibMergedAfter = mergeFamilyAddonsForSibling({
+              primaryBefore: beforePrimaryAddons,
+              primaryAfter: nextNormalizedAddons,
+              siblingBefore: sibBeforeAddons,
+            });
+            if (hasAddonPriceOverrideMutation(sibBeforeAddons, sibMergedAfter)) {
               anyAddonPriceOverrideMutation = true;
               break;
             }
@@ -7486,9 +7505,17 @@ export async function savePortalProductDetail(input: {
             );
           }
           if (shouldSyncFamilyAddons) {
-            sibPatch.assigned_addons = normalizeAssignedAddonEntries(
-              safeInput.assignedAddons ?? [],
-            );
+            // Phase 5.1: carry each sibling's own priceOverride forward for SKUs whose
+            // primary override this save did not change (matches the pre-write guard).
+            sibPatch.assigned_addons = mergeFamilyAddonsForSibling({
+              primaryBefore: Array.isArray(row.assignedAddons)
+                ? (row.assignedAddons as AssignedAddonEntry[])
+                : [],
+              primaryAfter: safeInput.assignedAddons ?? [],
+              siblingBefore: Array.isArray(sib.assignedAddons)
+                ? (sib.assignedAddons as AssignedAddonEntry[])
+                : [],
+            });
           }
           await db
             .update(ecommerce_listings)
@@ -7579,6 +7606,10 @@ export async function savePortalProductDetail(input: {
     revalidatePath("/embed/admin/master-catalog");
     revalidatePath("/embed/admin/showroom");
     revalidatePath("/partner/primeview-handoff");
+    {
+      const { bustWooPullFeedCache } = await import("@/server/ecommerce/pull-feed-cache-bust");
+      await bustWooPullFeedCache();
+    }
     return responseVersion !== undefined ? { ok: true, version: responseVersion } : { ok: true };
   } catch (error: unknown) {
     return {
@@ -8130,9 +8161,11 @@ export async function runPortalStagingPush(input: {
   }
   const practice = !assertCatalogWriteAllowed().allowed;
   const failures: StagingPushFamilyFailure[] = [];
+  // Phase 5.1 Stage 4 (R1): verified named catalog approvers are not Staging-only.
+  const partnerFlag =
+    input.partnerSession === true || (session ? isPartnerSession(session) : false);
   const isPartnerCaller =
-    (input.partnerSession === true || (session ? isPartnerSession(session) : false)) &&
-    !isTrustedLivePushSession(session);
+    partnerFlag && !(await resolveLiveCatalogPushTrust(session)).trusted;
 
   const guard = stagingPushGuardrailMessage({
     confirmLiveCatalogPush: input.confirmLiveCatalogPush === true,

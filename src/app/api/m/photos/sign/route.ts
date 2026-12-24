@@ -185,7 +185,7 @@ export async function POST(request: Request): Promise<Response> {
       413,
     );
   }
-  // The asset vault registers gallery masters only up to KIND_POLICY.gallery.maxBytes (15 MB).
+  // The asset vault registers gallery masters only up to KIND_POLICY.gallery.maxBytes (50 MiB since Phase 5.1).
   // Re-encoding never shrinks a phone JPEG below that cap reliably, so refuse here instead of
   // letting a 16–50 MB upload travel over cellular only to fail at commit (Stage 4 R2).
   if (target === "gallery_slot" && byteSize > KIND_POLICY.gallery.maxBytes) {

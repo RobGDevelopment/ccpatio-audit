@@ -838,7 +838,8 @@ describe("Stage 4 R2: the 15 MB gallery registrar cap is bounded before product-
   });
 
   it("sign refuses a gallery_slot upload over KIND_POLICY.gallery.maxBytes with 413 before planAssetUpload", async () => {
-    expect(KIND_POLICY.gallery.maxBytes).toBe(15 * 1024 * 1024);
+    // Phase 5.1: the vault gallery cap now equals the 50 MiB product-images bucket cap.
+    expect(KIND_POLICY.gallery.maxBytes).toBe(52_428_800);
     const res = await signPost(
       postJson(SIGN_URL, {
         target: "gallery_slot",
@@ -849,18 +850,21 @@ describe("Stage 4 R2: the 15 MB gallery registrar cap is bounded before product-
       }),
     );
     expect(res.status).toBe(413);
-    expect(((await res.json()) as { message?: string }).message).toBe(M_COPY.captureGalleryTooLarge);
+    // Stage 4 (R5): the vault gallery cap equals PHOTO_MAX_BYTES, so the shared 50 MiB
+    // photo gate answers first — pin the exact plain-English copy (no either/or).
+    expect(KIND_POLICY.gallery.maxBytes).toBe(PHOTO_MAX_BYTES);
+    expect(((await res.json()) as { message?: string }).message).toBe(M_COPY.captureSwatchError413);
     expect(dbMock.ops.filter((o) => o.table === "sku_mappings")).toEqual([]);
     expect(authMock.createSignedUploadCalls).toBe(0);
 
-    // Floor stock keeps the full 50 MiB pipeline ceiling (no vault registrar involved).
+    // A 20 MB photo (over the old 15 MB cap) now passes the size gates for floor stock.
     dbMock.queue("sku_mappings", [{ sku: QA_SKU }]);
     const floor = await signPost(
       postJson(SIGN_URL, {
         target: "floor_stock",
         globalSku: QA_SKU,
         mime: "image/jpeg",
-        byteSize: KIND_POLICY.gallery.maxBytes + 1,
+        byteSize: 20 * 1024 * 1024,
         website: false,
       }),
     );

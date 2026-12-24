@@ -24,8 +24,10 @@ import {
 } from "../actions";
 import {
   removeProductGalleryImageAction,
+  reorderProductGalleryImagesAction,
   setProductPrimaryImageAction,
 } from "./actions";
+import { moveGalleryUrl } from "@/server/ecommerce/gallery-curation-pure";
 import ComparisonApprovalPanel from "./ComparisonApprovalPanel";
 import {
   disambiguateSiblingVariationLabels,
@@ -57,6 +59,8 @@ import {
   computeDefaultAssignedAddons,
   formatAddonPriceLabel,
   isRemovedStorefrontAddon,
+  moveAssignedAddonEntry,
+  sortAssignedAddonEntries,
   type AssignedAddonEntry,
   type StorefrontAddonView,
 } from "@/server/ecommerce/storefront-addons";
@@ -167,6 +171,8 @@ type Props = {
   storefrontAddons?: StorefrontAddonView[];
   /** True only for authenticated Hub Admin / SuperAdmin (P2-1). */
   canEditPrices?: boolean;
+  /** Phase 5.1: PrimeView partner session — family add-on apply defaults OFF. */
+  partnerSession?: boolean;
 };
 
 const PILL_READY =
@@ -350,6 +356,7 @@ export default function PortalProductDrawer({
   allListings,
   storefrontAddons,
   canEditPrices = false,
+  partnerSession = false,
 }: Props) {
   const { embedFetch, embedToken } = useEmbedSession();
   const [sectionalBuilderOpen, setSectionalBuilderOpen] = useState(false);
@@ -364,7 +371,8 @@ export default function PortalProductDrawer({
   const [assignedAddons, setAssignedAddons] = useState<AssignedAddonEntry[]>(
     () => initialListing?.assignedAddons ?? [],
   );
-  const [applyFamilyAddons, setApplyFamilyAddons] = useState(true);
+  // Phase 5.1: partners opt in to family-wide add-on apply; internal operators keep it on.
+  const [applyFamilyAddons, setApplyFamilyAddons] = useState(() => !partnerSession);
   const [title, setTitle] = useState(
     () => initialListing?.storefrontDisplayTitle?.trim() || initialListing?.productName || "",
   );
@@ -861,7 +869,117 @@ export default function PortalProductDrawer({
   const glbUrl = slots?.glbUrl ?? view?.media.model3dGlbUrl ?? initialListing?.model3dGlbUrl ?? null;
   const usdzUrl = slots?.usdzUrl ?? initialListing?.model3dUsdzUrl ?? null;
 
+  /** Phase 5.1: SKU every hero / gallery photo action writes to. */
+  function photoTargetSku(): string {
+    return (detail?.parentSku ?? view?.parentSku ?? sku).trim().toUpperCase();
+  }
+
+  /** Promote one photo to the WooCommerce Featured hero (drawer + storefront preview). */
+  async function promoteHeroImage(nextUrl: string) {
+    const targetSku = photoTargetSku();
+    if (!targetSku || !nextUrl.trim()) return;
+    setHeroBusy(true);
+    touchedRef.current.add("heroImage");
+    const res = await setProductPrimaryImageAction({
+      globalSku: targetSku,
+      imageUrl: nextUrl.trim(),
+      embedToken,
+    }).catch(() => null);
+    setHeroBusy(false);
+    if (!res?.ok) {
+      onToast(
+        res && "error" in res
+          ? res.error
+          : "Failed to set Woo Featured hero image",
+      );
+      return;
+    }
+    setHeroUrlLocal(res.imageUrl);
+    setHeroUrlDraft(res.imageUrl);
+    setGalleryUrlsLocal(res.galleryUrls);
+    if (targetSku) {
+      const refreshed = await getProduct3dSlots(targetSku, embedToken);
+      if (refreshed.ok) setSlots(refreshed.slots);
+    }
+    onToast(`Hero set for ${targetSku} (excluded from secondary gallery)`);
+    onSaved?.();
+  }
+
+  /** Delete one hero / gallery photo from the storefront preview thumbnails. */
+  async function deletePhotoFromPreview(url: string) {
+    const targetSku = photoTargetSku();
+    if (!targetSku || !url.trim()) return;
+    const currentHero = heroUrlLocal ?? view?.media.imageUrl ?? initialListing?.imageUrl ?? null;
+    setHeroBusy(true);
+    try {
+      const res = await removeProductGalleryImageAction({
+        globalSku: targetSku,
+        imageUrl: url,
+        isHero: currentHero != null && currentHero.trim().toLowerCase() === url.trim().toLowerCase(),
+        embedToken,
+      });
+      if (!res.ok) {
+        onToast(res.error);
+        return;
+      }
+      setGalleryUrlsLocal(res.galleryUrls);
+      setHeroUrlLocal(res.imageUrl);
+      setHeroUrlDraft(res.imageUrl ?? "");
+      onSaved?.();
+    } catch {
+      onToast("Could not delete that photo right now. Please try again.");
+    } finally {
+      setHeroBusy(false);
+    }
+  }
+
+  /** Phase 5.1: move one gallery photo left / right and persist the new order. */
+  async function moveGalleryPhoto(url: string, direction: "left" | "right") {
+    const targetSku = photoTargetSku();
+    const before = galleryUrlsLocal;
+    const next = moveGalleryUrl(before, url, direction);
+    if (!targetSku || next.every((u, i) => u === before[i])) return;
+    setGalleryUrlsLocal(next);
+    setHeroBusy(true);
+    try {
+      const res = await reorderProductGalleryImagesAction({
+        sku: targetSku,
+        urls: next,
+        embedToken,
+      });
+      if (!res.ok) {
+        setGalleryUrlsLocal(before);
+        onToast(res.error);
+        return;
+      }
+      setGalleryUrlsLocal(res.galleryUrls);
+      onSaved?.();
+    } catch {
+      setGalleryUrlsLocal(before);
+      onToast("Could not re-order the gallery right now. Please try again.");
+    } finally {
+      setHeroBusy(false);
+    }
+  }
+
+  /**
+   * Phase 5.1: `Save Details` can never stick disabled — a thrown server action
+   * or network error shows a visible toast and `finally` always clears `saving`.
+   */
   async function handleSave() {
+    try {
+      await runSaveDetails();
+    } catch {
+      const msg =
+        "Save failed — check your connection and try again. Your edits are still here.";
+      setError(msg);
+      onToast(msg);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function runSaveDetails() {
     if (!detail) return;
     const glbCheck = glbUrlDraft !== null ? normalizeModel3dUrl(glbUrlDraft, "glb") : null;
     const usdzCheck = usdzUrlDraft !== null ? normalizeModel3dUrl(usdzUrlDraft, "usdz") : null;
@@ -1339,7 +1457,7 @@ export default function PortalProductDrawer({
                   : "Simple",
                 finishProfile: surfaceProfile,
                 addons:
-                  (initialListing?.assignedAddons ?? [])
+                  sortAssignedAddonEntries(assignedAddons)
                     .filter((a) => a.enabled !== false)
                     .map((a) => a.addonSku)
                     .join(", ") || null,
@@ -1363,11 +1481,27 @@ export default function PortalProductDrawer({
               embedToken={embedToken}
               glbUrl={glbUrl}
               previewSwatches={[]}
-              previewAddons={[...(initialListing?.assignedAddons ?? [])]
-                .slice()
-                .sort((a, b) =>
-                  compareStorefrontAddonSkus(a.addonSku, b.addonSku),
-                )
+              onSetHero={(url) => void promoteHeroImage(url)}
+              onDeleteGallery={(url) => void deletePhotoFromPreview(url)}
+              onUploadClick={() => setPhotoPickerOpen(true)}
+              onMoveGallery={(url, direction) => void moveGalleryPhoto(url, direction)}
+              onAddonToggled={(addonSku, enabled) => {
+                // The panel already persisted the toggle; mirror it in the drawer's live
+                // state so a later Save Details never reverts it.
+                setAssignedAddons((prev) => {
+                  const key = addonSku.toUpperCase();
+                  const hit = prev.find((e) => e.addonSku.toUpperCase() === key);
+                  if (hit) {
+                    return prev.map((e) =>
+                      e.addonSku.toUpperCase() === key ? { ...e, enabled } : e,
+                    );
+                  }
+                  return enabled
+                    ? [...prev, { addonSku, enabled: true, priceOverride: null }]
+                    : prev;
+                });
+              }}
+              previewAddons={sortAssignedAddonEntries(assignedAddons)
                 .map((a) => {
                   const skuUpper = String(a.addonSku ?? "").toUpperCase();
                   const catalog = catalogAddons.find(
@@ -1828,7 +1962,9 @@ export default function PortalProductDrawer({
                     data-testid="portal-drawer-addons-clear-all"
                     onClick={() => {
                       touchedRef.current.add("assignedAddons");
-                      setAssignedAddons([]);
+                      // Phase 5.1: disable (keep overrides / staged choices / order) — never
+                      // drop entries, so a partner Clear All is not an add-on price edit.
+                      setAssignedAddons((prev) => prev.map((e) => ({ ...e, enabled: false })));
                     }}
                     className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-[10px] font-semibold text-slate-700 hover:bg-slate-100"
                   >
@@ -1836,6 +1972,65 @@ export default function PortalProductDrawer({
                   </button>
                 </div>
               </div>
+
+              {(() => {
+                // Phase 5.1: storefront display order for the assigned (enabled) add-ons.
+                const orderedOn = sortAssignedAddonEntries(assignedAddons).filter(
+                  (e) => e.enabled === true,
+                );
+                if (orderedOn.length === 0) return null;
+                const labelFor = (s: string) =>
+                  catalogAddons.find((c) => c.addonSku.toUpperCase() === s.toUpperCase())
+                    ?.displayName ?? s;
+                const move = (s: string, direction: "up" | "down") => {
+                  touchedRef.current.add("assignedAddons");
+                  setAssignedAddons((prev) => moveAssignedAddonEntry(prev, s, direction));
+                };
+                return (
+                  <div
+                    className="mt-3 rounded-lg border border-slate-200 bg-slate-50 p-2"
+                    data-testid="portal-drawer-addon-order"
+                  >
+                    <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-600">
+                      Storefront order (top shows first on the website)
+                    </p>
+                    <ol className="mt-1.5 space-y-1">
+                      {orderedOn.map((e, i) => (
+                        <li
+                          key={e.addonSku}
+                          className="flex items-center justify-between gap-2 rounded border border-slate-200 bg-white px-2 py-1 text-[11px] text-slate-800"
+                        >
+                          <span className="min-w-0 truncate">
+                            {i + 1}. {labelFor(e.addonSku)}
+                          </span>
+                          <span className="flex shrink-0 gap-1">
+                            <button
+                              type="button"
+                              aria-label={`Move ${e.addonSku} up`}
+                              data-testid={`portal-drawer-addon-move-up-${e.addonSku}`}
+                              disabled={i === 0}
+                              onClick={() => move(e.addonSku, "up")}
+                              className="rounded border border-slate-300 bg-white px-1.5 py-0.5 text-[11px] font-bold text-slate-700 hover:bg-slate-100 disabled:opacity-40"
+                            >
+                              ↑
+                            </button>
+                            <button
+                              type="button"
+                              aria-label={`Move ${e.addonSku} down`}
+                              data-testid={`portal-drawer-addon-move-down-${e.addonSku}`}
+                              disabled={i === orderedOn.length - 1}
+                              onClick={() => move(e.addonSku, "down")}
+                              className="rounded border border-slate-300 bg-white px-1.5 py-0.5 text-[11px] font-bold text-slate-700 hover:bg-slate-100 disabled:opacity-40"
+                            >
+                              ↓
+                            </button>
+                          </span>
+                        </li>
+                      ))}
+                    </ol>
+                  </div>
+                );
+              })()}
 
               {catalogAddons.filter(
                 (a) => a.isActive && !isRemovedStorefrontAddon(a.addonSku),
@@ -1905,9 +2100,10 @@ export default function PortalProductDrawer({
                                         x.addonSku.toUpperCase() !==
                                         addon.addonSku.toUpperCase(),
                                     );
-                                    // Staged cover price / Gray-Tan choices persist while off.
+                                    // Staged cover price / Gray-Tan choices, custom +$ and order
+                                    // persist while off (Phase 5.1: uncheck never drops the entry).
                                     if (!checked) {
-                                      return hasStagedChoice && entry
+                                      return entry
                                         ? [...filtered, { ...entry, enabled: false }]
                                         : filtered;
                                     }
@@ -2833,34 +3029,7 @@ export default function PortalProductDrawer({
                   .trim()
                   .toUpperCase();
 
-                async function promoteHero(nextUrl: string) {
-                  if (!targetSku || !nextUrl.trim()) return;
-                  setHeroBusy(true);
-                  touchedRef.current.add("heroImage");
-                  const res = await setProductPrimaryImageAction({
-                    globalSku: targetSku,
-                    imageUrl: nextUrl.trim(),
-                    embedToken,
-                  }).catch(() => null);
-                  setHeroBusy(false);
-                  if (!res?.ok) {
-                    onToast(
-                      res && "error" in res
-                        ? res.error
-                        : "Failed to set Woo Featured hero image",
-                    );
-                    return;
-                  }
-                  setHeroUrlLocal(res.imageUrl);
-                  setHeroUrlDraft(res.imageUrl);
-                  setGalleryUrlsLocal(res.galleryUrls);
-                  if (targetSku) {
-                    const refreshed = await getProduct3dSlots(targetSku, embedToken);
-                    if (refreshed.ok) setSlots(refreshed.slots);
-                  }
-                  onToast(`Hero set for ${targetSku} (excluded from secondary gallery)`);
-                  onSaved?.();
-                }
+                const promoteHero = promoteHeroImage;
 
                 return (
                   <div className="mt-3 space-y-3" data-testid="portal-drawer-hero-gallery">

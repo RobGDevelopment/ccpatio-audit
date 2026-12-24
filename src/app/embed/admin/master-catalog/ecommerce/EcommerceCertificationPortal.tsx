@@ -56,6 +56,7 @@ import {
   freightDimsBadge,
   inferSurfaceProfile,
   mediaBadge,
+  mediaReadinessPill,
   storefrontDisplayTitle,
   stripFinBracketsFromTitle,
   surfaceBadgeFromProfile,
@@ -3458,13 +3459,14 @@ export default function EcommerceCertificationPortal({
                               <button
                                 type="button"
                                 onClick={() => onOpenProductEdit(row, "media")}
+                                data-testid={`hi-res-media-pill-${row.globalSku}`}
                                 className={`cursor-pointer rounded-full px-2 py-0.5 text-[10px] font-medium border ${
-                                  media.includes("Ready") || media.includes("GLB")
+                                  mediaReadinessPill(media).ready
                                     ? "bg-emerald-50 border border-emerald-300 text-emerald-900 "
                                     : "bg-amber-50 border border-amber-300 text-amber-950 "
                                 }`}
                               >
-                                {media.includes("Ready") || media.includes("GLB") ? media : "Legacy/No High-Res · + Upload"}
+                                {mediaReadinessPill(media).label}
                               </button>
                               {/* Storefront Add-Ons pill */}
                               <button
@@ -4884,6 +4886,10 @@ export default function EcommerceCertificationPortal({
               onClose={() => setHarvestDiffOpen(false)}
               embedToken={embedToken}
               onToast={onToast}
+              onApplied={(updated) => {
+                // Phase 5.1: show the freshly filled Hub fields immediately.
+                if (updated > 0) onRetryListings?.();
+              }}
             />
             {!isPartnerLinkSession ? (
               <div

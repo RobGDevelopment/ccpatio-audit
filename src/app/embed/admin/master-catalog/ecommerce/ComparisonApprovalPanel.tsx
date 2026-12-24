@@ -80,6 +80,13 @@ type Props = {
   faqs?: Array<{ question: string; answer: string }> | null;
   /** Mapped Woo product id — triggers GET-only LIVE WOO VALUE hydrate. */
   wooProductId?: number | string | null;
+  /** Phase 5.1: photo controls wired through to the drawer's handlers. */
+  onSetHero?: (url: string) => void;
+  onDeleteGallery?: (url: string) => void;
+  onUploadClick?: () => void;
+  onMoveGallery?: (url: string, direction: "left" | "right") => void;
+  /** Phase 5.1: tell the drawer an add-on was toggled here so its live state stays in sync. */
+  onAddonToggled?: (addonSku: string, enabled: boolean) => void;
 };
 
 function Pill({ ok, label }: { ok: boolean; label: string }) {
@@ -141,6 +148,11 @@ export default function ComparisonApprovalPanel({
   installPdfUrl,
   faqs,
   wooProductId,
+  onSetHero,
+  onDeleteGallery,
+  onUploadClick,
+  onMoveGallery,
+  onAddonToggled,
 }: Props) {
   const [notes, setNotes] = useState(miaNotes ?? "");
   const [status, setStatus] = useState(miaStatus ?? "pending");
@@ -150,6 +162,14 @@ export default function ComparisonApprovalPanel({
   const [localAddons, setLocalAddons] = useState<StorefrontPreviewAddon[]>(
     () => previewAddons ?? [],
   );
+  // Phase 5.1: follow the drawer's LIVE assigned add-ons (not a one-time snapshot).
+  const previewAddonsKey = JSON.stringify(
+    (previewAddons ?? []).map((a) => [a.addonSku, a.enabled, a.priceDelta]),
+  );
+  useEffect(() => {
+    setLocalAddons(previewAddons ?? []);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed on content, not identity
+  }, [previewAddonsKey]);
   const [disclaimer, setDisclaimer] = useState(disclaimerHtml ?? "");
   const [pdfUrl, setPdfUrl] = useState(installPdfUrl ?? "");
   const [faqText, setFaqText] = useState(() =>
@@ -375,12 +395,17 @@ export default function ComparisonApprovalPanel({
           installPdfUrl={pdfUrl || null}
           faqs={faqs ?? []}
           onToggleVariantPhase={(row, next) => void toggleVariant(row, next)}
+          onSetHero={onSetHero}
+          onDeleteGallery={onDeleteGallery}
+          onUploadClick={onUploadClick}
+          onMoveGallery={onMoveGallery}
           onToggleAddon={(sku, enabled) => {
             setLocalAddons((prev) =>
               prev.map((a) =>
                 a.addonSku === sku ? { ...a, enabled } : a,
               ),
             );
+            onAddonToggled?.(sku, enabled);
             void toggleParentAssignedAddonAction({
               parentSku,
               childSkus,

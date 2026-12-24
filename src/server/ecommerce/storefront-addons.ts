@@ -329,7 +329,114 @@ export type AssignedAddonEntry = {
   requiredChoiceLabel?: string | null;
   /** Optional QBO Item SKU for the specific cover template / color SKU. */
   qboItemSku?: string | null;
+  /**
+   * Phase 5.1: optional operator display order (0-based) for the storefront
+   * add-on list. Stored inside the existing `assigned_addons` JSONB (no DDL).
+   * When no entry defines it, ordering falls back to `compareStorefrontAddonSkus`.
+   */
+  position?: number;
 };
+
+function normalizeAddonPosition(raw: unknown): number | undefined {
+  if (raw == null || raw === "") return undefined;
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n < 0) return undefined;
+  return Math.floor(n);
+}
+
+/** True when at least one entry carries an operator `position`. */
+export function assignedAddonsHavePosition(
+  entries: ReadonlyArray<{ position?: number | null }> | null | undefined,
+): boolean {
+  return (entries ?? []).some((e) => normalizeAddonPosition(e?.position) !== undefined);
+}
+
+/**
+ * Comparator used by the Hub resolver and the Woo feed serializer: by `position`
+ * when `usePosition` (entries without one sort after positioned ones), then by
+ * the canonical storefront rank so ties and legacy rows stay deterministic.
+ */
+export function compareAddonsByPositionThenSku(
+  a: { addonSku: string; position?: number | null },
+  b: { addonSku: string; position?: number | null },
+  usePosition: boolean,
+): number {
+  if (usePosition) {
+    const pa = normalizeAddonPosition(a.position) ?? Number.POSITIVE_INFINITY;
+    const pb = normalizeAddonPosition(b.position) ?? Number.POSITIVE_INFINITY;
+    if (pa !== pb) return pa < pb ? -1 : 1;
+  }
+  return compareStorefrontAddonSkus(a.addonSku, b.addonSku);
+}
+
+/** Assigned entries in storefront display order (position when defined, else canonical). */
+export function sortAssignedAddonEntries(
+  entries: readonly AssignedAddonEntry[] | null | undefined,
+): AssignedAddonEntry[] {
+  const list = [...(entries ?? [])];
+  const usePosition = assignedAddonsHavePosition(list);
+  return list.sort((a, b) => compareAddonsByPositionThenSku(a, b, usePosition));
+}
+
+/**
+ * Move one ENABLED add-on up or down in storefront order and re-number every
+ * entry's `position` (enabled entries first in display order, disabled after).
+ * Pure: never adds, drops, enables or re-prices an entry.
+ */
+export function moveAssignedAddonEntry(
+  entries: readonly AssignedAddonEntry[] | null | undefined,
+  addonSku: string,
+  direction: "up" | "down",
+): AssignedAddonEntry[] {
+  const target = String(addonSku ?? "").trim().toUpperCase();
+  const ordered = sortAssignedAddonEntries(entries);
+  const enabled = ordered.filter((e) => e.enabled === true);
+  const disabled = ordered.filter((e) => e.enabled !== true);
+  const idx = enabled.findIndex((e) => e.addonSku.trim().toUpperCase() === target);
+  if (idx >= 0) {
+    const swap = direction === "up" ? idx - 1 : idx + 1;
+    if (swap >= 0 && swap < enabled.length) {
+      const tmp = enabled[idx]!;
+      enabled[idx] = enabled[swap]!;
+      enabled[swap] = tmp;
+    }
+  }
+  return [...enabled, ...disabled].map((e, i) => ({ ...e, position: i }));
+}
+
+/**
+ * Phase 5.1 family apply: build one sibling's next `assigned_addons` from the
+ * primary's saved list. Enabled state, choice fields and `position` follow the
+ * primary. `priceOverride` follows the primary ONLY for SKUs whose primary
+ * override the caller actually changed; every other SKU keeps the sibling's own
+ * existing override (or none when the sibling never had that SKU), so a partner
+ * family-apply never rewrites a sibling's dollar price.
+ */
+export function mergeFamilyAddonsForSibling(input: {
+  primaryBefore: readonly AssignedAddonEntry[] | null | undefined;
+  primaryAfter: readonly AssignedAddonEntry[] | null | undefined;
+  siblingBefore: readonly AssignedAddonEntry[] | null | undefined;
+}): AssignedAddonEntry[] {
+  const key = (s: string) => s.trim().toUpperCase();
+  const money = (v: number | null | undefined) =>
+    v != null && Number.isFinite(Number(v)) ? Number(v).toFixed(2) : null;
+  const primaryBefore = new Map(
+    normalizeAssignedAddonEntries(input.primaryBefore).map((e) => [key(e.addonSku), e] as const),
+  );
+  const siblingBefore = new Map(
+    normalizeAssignedAddonEntries(input.siblingBefore).map((e) => [key(e.addonSku), e] as const),
+  );
+  return normalizeAssignedAddonEntries(input.primaryAfter).map((entry) => {
+    const sku = key(entry.addonSku);
+    const prior = primaryBefore.get(sku);
+    const primaryChanged = prior
+      ? money(prior.priceOverride) !== money(entry.priceOverride)
+      : money(entry.priceOverride) !== null;
+    if (primaryChanged) return entry;
+    const sib = siblingBefore.get(sku);
+    return { ...entry, priceOverride: sib?.priceOverride ?? null };
+  });
+}
 
 /**
  * Enforce Ironwood ↔ Arms contingency for chaise flat checkboxes.
@@ -383,6 +490,8 @@ export type ResolvedStorefrontAddon = {
   options?: string[];
   requiredChoiceLabel?: string;
   qboItemSku?: string;
+  /** Phase 5.1: operator display order carried from `AssignedAddonEntry.position`. */
+  position?: number;
 };
 
 export type ResolveAddonContext = {
@@ -638,6 +747,8 @@ export function resolveListingStorefrontAddons(
       ? { allowQuantity: false as const, maxQty: 1 as const }
       : { allowQuantity: true as const, maxQty: 6 as const };
     const choiceFields = normalizeAddonChoiceFields(entry);
+    const entryPosition = normalizeAddonPosition(entry.position);
+    const positionField = entryPosition !== undefined ? { position: entryPosition } : {};
     // Override is always a line total (operator-entered), never re-multiplied by arms.
     if (Number.isFinite(overrideNum) && overrideNum >= 0) {
       const line = Math.round(overrideNum * 100) / 100;
@@ -658,6 +769,7 @@ export function resolveListingStorefrontAddons(
         model3dGlbUrl: addon.model3dGlbUrl ?? null,
         model3dUsdzUrl: addon.model3dUsdzUrl ?? null,
         ...choiceFields,
+        ...positionField,
         sortOrder: addon.sortOrder,
       });
       continue;
@@ -684,12 +796,14 @@ export function resolveListingStorefrontAddons(
       imageUrl: addon.imageUrl ?? null,
       model3dGlbUrl: addon.model3dGlbUrl ?? null,
       model3dUsdzUrl: addon.model3dUsdzUrl ?? null,
+      ...positionField,
       sortOrder: addon.sortOrder,
     });
   }
+  const usePosition = assignedAddonsHavePosition(out);
   out.sort(
     (a, b) =>
-      compareStorefrontAddonSkus(a.addonSku, b.addonSku) ||
+      compareAddonsByPositionThenSku(a, b, usePosition) ||
       a.sortOrder - b.sortOrder ||
       a.addonSku.localeCompare(b.addonSku),
   );
@@ -707,12 +821,15 @@ export function serializeAddonsForWooFeed(
   // Headrest Fabric renders as WAPF image swatches (not a bottom checkbox).
   // PR #26: also collapse duplicate pillow slots (canonical SKU wins).
   const pillowSeen = new Set<string>();
+  // Phase 5.1: operator `position` wins when any add-on defines one; array order
+  // is the contract with the WP plugin, so `position` itself is not serialized.
+  const usePosition = assignedAddonsHavePosition(addons);
   const filtered = [...addons]
     .filter(
       (a) =>
         canonicalizeStorefrontAddonSku(a.addonSku) !== HEADREST_FABRIC_ADDON_SKU,
     )
-    .sort((a, b) => compareStorefrontAddonSkus(a.addonSku, b.addonSku))
+    .sort((a, b) => compareAddonsByPositionThenSku(a, b, usePosition))
     .filter((a) => {
       const slot = pillowAddonDedupeSlot(a.addonSku, a.label);
       if (!slot) return true;
@@ -721,8 +838,9 @@ export function serializeAddonsForWooFeed(
       return true;
     })
     .map((a) => {
-      const canonical = canonicalizeStorefrontAddonSku(a.addonSku);
-      return canonical === a.addonSku ? a : { ...a, addonSku: canonical };
+      const { position: _position, ...rest } = a;
+      const canonical = canonicalizeStorefrontAddonSku(rest.addonSku);
+      return canonical === rest.addonSku ? rest : { ...rest, addonSku: canonical };
     });
   return filtered.map((a) => {
     const requiresDektonFinish =
@@ -782,6 +900,9 @@ export function normalizeAssignedAddonEntries(
         ? { requiredChoiceLabel: choice.requiredChoiceLabel }
         : {}),
       ...(choice.qboItemSku ? { qboItemSku: choice.qboItemSku } : {}),
+      ...(normalizeAddonPosition(entry.position) !== undefined
+        ? { position: normalizeAddonPosition(entry.position) }
+        : {}),
     });
   }
   return out;
@@ -812,9 +933,19 @@ export function mergeIncomingAddonsPreservingDisabledHubOnly(
   existingHub: readonly AssignedAddonEntry[] | null | undefined,
   incomingWoo: readonly AssignedAddonEntry[] | null | undefined,
 ): AssignedAddonEntry[] {
-  const incoming = normalizeAssignedAddonEntries(incomingWoo);
+  const hub = normalizeAssignedAddonEntries(existingHub);
+  // Phase 5.1: keep Hub operator ordering when the Woo payload carries none.
+  const hubPositionBySku = new Map<string, number>();
+  for (const a of hub) {
+    if (a.position !== undefined) hubPositionBySku.set(a.addonSku.trim().toUpperCase(), a.position);
+  }
+  const incoming = normalizeAssignedAddonEntries(incomingWoo).map((a) => {
+    if (a.position !== undefined) return a;
+    const pos = hubPositionBySku.get(a.addonSku.trim().toUpperCase());
+    return pos !== undefined ? { ...a, position: pos } : a;
+  });
   const incomingSkus = new Set(incoming.map((a) => a.addonSku.trim().toUpperCase()));
-  const preservedStaged = normalizeAssignedAddonEntries(existingHub).filter(
+  const preservedStaged = hub.filter(
     (a) => a.enabled === false && !incomingSkus.has(a.addonSku.trim().toUpperCase()),
   );
   return [...incoming, ...preservedStaged];

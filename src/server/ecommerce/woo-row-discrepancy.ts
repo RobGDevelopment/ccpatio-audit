@@ -1952,6 +1952,9 @@ export async function applyWooHubFieldChoices(input: {
         beforeState.variations_note =
           "Accepted Woo variation set snapshot; pushSkuToWoo may rebuild Hub→Woo on Keep Hub.";
         afterState.variations_woo = item.wooValue;
+        // Phase 5.1: no Hub column is written for variations, so it is not an applied
+        // field — keep `applied` counts honest (the audit snapshot above still records it).
+        applied.pop();
         break;
       default:
         break;

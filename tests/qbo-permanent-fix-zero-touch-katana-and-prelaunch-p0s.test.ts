@@ -649,8 +649,13 @@ describe("Strike L — WS3: Catalog, BOM, Swatches, Variation Batch Safety, Plug
       { weightUnit: "lb", dimensionUnit: "in" },
       { includeCopy: false },
     );
-    // Preserves 3-image WP gallery because Hub only had 1 thumbnail
-    expect(built.product.images).toBeUndefined();
+    // Phase 5.1: a single Hub hero replaces only slot 0 — the other WP gallery
+    // attachments are preserved by id (the hero is no longer dropped).
+    expect(built.product.images).toEqual([
+      { src: "https://cdn.example.com/single-thumb.jpg" },
+      { id: 2 },
+      { id: 3 },
+    ]);
     expect(built.variationBatch.update).toHaveLength(1);
     expect(built.variationBatch.update[0]).toMatchObject({
       id: 901,

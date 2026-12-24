@@ -111,8 +111,15 @@ export function aluminumMsrpSubmission(
 }
 
 /**
- * R3 P1-3 / NEW P1-6: Returns true if any add-on `priceOverride` is added,
- * removed, or modified between `before` and `after` assignment lists.
+ * R3 P1-3 / NEW P1-6 / Phase 5.1: Returns true only when `after` writes a dollar
+ * add-on price that `before` did not hold:
+ *  - a newly added SKU arrives with a non-null `priceOverride`, or
+ *  - an SKU present in both lists has its `priceOverride` value changed
+ *    (including clearing an existing override back to the catalog default).
+ *
+ * Removing an add-on, disabling it (`enabled: false`), re-ordering it
+ * (`position`) or echoing an unchanged override is NOT a price mutation, so
+ * partner merchandisers can curate add-ons without tripping the admin guard.
  */
 export function hasAddonPriceOverrideMutation(
   before: ReadonlyArray<{ addonSku: string; priceOverride?: number | null }>,
@@ -122,15 +129,14 @@ export function hasAddonPriceOverrideMutation(
   for (const e of before) {
     beforeMap.set(e.addonSku.trim().toUpperCase(), e.priceOverride ?? null);
   }
-  const afterMap = new Map<string, number | null>();
   for (const e of after) {
-    afterMap.set(e.addonSku.trim().toUpperCase(), e.priceOverride ?? null);
-  }
-  const allSkus = new Set([...beforeMap.keys(), ...afterMap.keys()]);
-  for (const sku of allSkus) {
-    const prev = beforeMap.get(sku) ?? null;
-    const next = afterMap.get(sku) ?? null;
-    if (hasPriceValueChanged(prev, next)) {
+    const sku = e.addonSku.trim().toUpperCase();
+    const next = e.priceOverride ?? null;
+    if (!beforeMap.has(sku)) {
+      if (normalizeMoneyForCompare(next) !== null) return true;
+      continue;
+    }
+    if (hasPriceValueChanged(beforeMap.get(sku) ?? null, next)) {
       return true;
     }
   }
