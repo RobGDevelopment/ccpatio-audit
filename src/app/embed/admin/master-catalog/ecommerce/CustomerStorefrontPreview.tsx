@@ -176,12 +176,12 @@ export default function CustomerStorefrontPreview({
                   <img
                     src={url!}
                     alt=""
-                    className="h-14 w-14 rounded border border-slate-200 object-cover"
+                    className="h-16 w-16 rounded border border-slate-200 object-cover"
                   />
-                  {/* Phase 5.1 / Stage 4 R4: always visible on touch (coarse-pointer) devices of any width; hover / keyboard focus on mouse desktops. */}
+                  {/* Phase 5.1 / Stage 4 R4: on touch (coarse-pointer) devices of any width the controls sit in normal flow below the 64×64 thumbnail so they never cover the hero preview; on mouse desktops they overlay the thumbnail on hover / keyboard focus. Out of flow on fine pointers, so the overlay is scoped to the image box. */}
                   <div
                     data-testid="storefront-preview-thumb-controls"
-                    className="absolute inset-0 flex flex-col items-stretch justify-end gap-0.5 bg-black/50 p-0.5 pointer-fine:hidden pointer-fine:group-hover:flex pointer-fine:group-focus-within:flex"
+                    className="mt-1 flex w-16 flex-col items-stretch justify-end gap-0.5 rounded bg-slate-900/80 p-0.5 pointer-fine:mt-0 pointer-fine:w-auto pointer-fine:rounded-none pointer-fine:bg-black/55 pointer-fine:absolute pointer-fine:inset-0 pointer-fine:hidden pointer-fine:group-hover:flex pointer-fine:group-focus-within:flex"
                   >
                     {!isHero ? (
                       <button
@@ -231,7 +231,7 @@ export default function CustomerStorefrontPreview({
               type="button"
               data-testid="storefront-preview-upload"
               onClick={() => onUploadClick?.()}
-              className="flex h-14 w-14 items-center justify-center rounded border border-dashed border-slate-400 text-[11px] font-semibold text-slate-600 hover:bg-white"
+              className="flex h-16 w-16 items-center justify-center rounded border border-dashed border-slate-400 text-[11px] font-semibold text-slate-600 hover:bg-white"
             >
               + Upload
             </button>

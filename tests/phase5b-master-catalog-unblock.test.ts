@@ -510,7 +510,10 @@ describe("Phase 5.1 · CustomerStorefrontPreview wiring", () => {
   const drawer = read("src/app/embed/admin/master-catalog/ecommerce/PortalProductDrawer.tsx");
 
   it("thumbnail controls are visible on touch / focus, not hover-only", () => {
-    expect(preview).toContain("flex flex-col items-stretch justify-end gap-0.5 bg-black/50 p-0.5 pointer-fine:hidden pointer-fine:group-hover:flex pointer-fine:group-focus-within:flex");
+    expect(preview).toContain("mt-1 flex w-16 flex-col items-stretch justify-end gap-0.5 rounded bg-slate-900/80 p-0.5 pointer-fine:mt-0 pointer-fine:w-auto pointer-fine:rounded-none pointer-fine:bg-black/55 pointer-fine:absolute pointer-fine:inset-0 pointer-fine:hidden pointer-fine:group-hover:flex pointer-fine:group-focus-within:flex");
+    // Touch: controls flow below the 64×64 thumbnail instead of overlaying upward onto the hero image.
+    expect(preview).toContain('className="h-16 w-16 rounded border border-slate-200 object-cover"');
+    expect(preview).not.toMatch(/className="absolute inset-0 flex flex-col/);
     expect(preview).not.toMatch(/className="absolute inset-0 hidden [^"]*group-hover:flex"/);
     expect(preview).toContain('onMoveGallery(url!, "left")');
     expect(preview).toContain('onMoveGallery(url!, "right")');
