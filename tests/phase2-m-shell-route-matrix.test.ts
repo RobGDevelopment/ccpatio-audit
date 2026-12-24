@@ -96,6 +96,7 @@ const M_ROUTE_MATRIX: Record<string, MobileRouteEntry> = {
   "/m/delivery/[wooOrderId]": { access: "staff", feature: "orders_delivery" },
   "/m/open": { access: "staff", feature: "orders_delivery" },
   "/api/m/delivery/[wooOrderId]": { access: "staff", feature: "orders_delivery" },
+  "/api/m/diagnostics/feeds": { access: "staff", feature: "feeds_sentinel" },
 };
 
 function listRouteFiles(dir: string, base: string): string[] {
@@ -125,9 +126,10 @@ describe("route matrix: every /m page and /api/m handler is classified", () => {
     ...listRouteFiles(apiDir, apiDir).map((r) => toUrlPath(r, "/api/m")),
   ];
 
-  it("finds the Phase 2, Phase 2.6, Phase 3, Phase 4, and Phase 5 routes", () => {
+  it("finds the Phase 2, Phase 2.6, Phase 3, Phase 4, Phase 5 and Phase 6 routes", () => {
     expect(routes.sort()).toEqual([
       "/api/m/delivery/[wooOrderId]",
+      "/api/m/diagnostics/feeds",
       "/api/m/docs/customer",
       "/api/m/docs/private/[docId]/[filename]",
       "/api/m/photos/commit",
@@ -421,6 +423,7 @@ describe("requireMobileStaff (Layer 2 roster re-check)", () => {
       "src/app/(phone)/m/delivery/[wooOrderId]/page.tsx",
       "src/app/(phone)/m/open/page.tsx",
       "src/app/api/m/delivery/[wooOrderId]/route.ts",
+      "src/app/api/m/diagnostics/feeds/route.ts",
     ]) {
       expect(read(rel), rel).toMatch(/await requireMobileStaff\("\/(?:api\/)?m[^"]*"(?:,\s*\{[^}]*\})?\)/);
     }
@@ -450,6 +453,7 @@ describe("requireMobileStaff (Layer 2 roster re-check)", () => {
       ["src/app/(phone)/m/delivery/[wooOrderId]/page.tsx", "\\/m\\/delivery\\/\\[wooOrderId\\]", "orders_delivery"],
       ["src/app/(phone)/m/open/page.tsx", "\\/m\\/open", "orders_delivery"],
       ["src/app/api/m/delivery/[wooOrderId]/route.ts", "\\/api\\/m\\/delivery\\/\\[wooOrderId\\]", "orders_delivery"],
+      ["src/app/api/m/diagnostics/feeds/route.ts", "\\/api\\/m\\/diagnostics\\/feeds", "feeds_sentinel"],
     ] as const) {
       expect(read(rel), rel).toMatch(
         new RegExp(`await requireMobileStaff\\("${route}",\\s*\\{\\s*requiredFeature:\\s*"${feature}"\\s*\\}\\)`),

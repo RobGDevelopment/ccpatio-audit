@@ -4,7 +4,7 @@
  */
 
 import { createHash } from "node:crypto";
-import { and, eq, inArray, isNull, sql } from "drizzle-orm";
+import { and, eq, inArray, isNull, notInArray, sql } from "drizzle-orm";
 import { getDb } from "@/server/db/client";
 import {
   ecommerce_listings,
@@ -12,7 +12,7 @@ import {
   sentinel_scan_runs,
   sku_mappings,
 } from "@/server/db/schema";
-import type { SentinelCheckCode } from "@/server/sentinel/checkCodes";
+import { ALL_EO_SENTINEL_CHECK_CODES, type SentinelCheckCode } from "@/server/sentinel/checkCodes";
 import { probeArchiveGrid } from "@/server/sentinel/archiveGrid";
 import {
   computeDhash64,
@@ -808,7 +808,9 @@ export async function runTier1Scan(input: {
       );
     });
 
-    // Persist issues for this run (replace open rows for scanned products)
+    // Persist issues for this run (replace open rows for scanned products). The Phase 6
+    // "Google & AI search" codes belong to the daily SEO probe, which this scan never evaluates,
+    // so they are left alone here.
     const scannedIds = products.map((p) => p.id);
     if (scannedIds.length > 0) {
       await db
@@ -818,6 +820,7 @@ export async function runTier1Scan(input: {
           and(
             eq(sentinel_issues.status, "open"),
             inArray(sentinel_issues.woo_product_id, scannedIds),
+            notInArray(sentinel_issues.check_code, [...ALL_EO_SENTINEL_CHECK_CODES]),
           ),
         );
     }

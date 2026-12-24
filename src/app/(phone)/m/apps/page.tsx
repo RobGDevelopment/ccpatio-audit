@@ -10,6 +10,8 @@
  *   POST /api/auth/otp/logout, then returns to `/m/login`.
  * - Phase 4: Docs and Review tiles, shown only for people with the `docs` / `review` tool;
  *   internal catalog approvers also see the number of review cards waiting.
+ * - Phase 6: Feeds tile and its "Storefront Quality & Feeds" card, shown only with the
+ *   `feeds_sentinel` tool (bounded read-only counts; never throws).
  */
 import { eq } from "drizzle-orm";
 import { cookies } from "next/headers";
@@ -28,6 +30,12 @@ import {
 } from "@/server/staff/ghl-offboard-policy";
 import { refreshTeamAccess } from "@/server/staff/ghl-staff-sync";
 import { requireMobileStaff } from "@/server/staff/m-route-auth";
+import {
+  FEED_EXCLUSION_REASON_COPY,
+  loadFeedsDiagnostics,
+  type FeedExclusionReason,
+  type FeedsDiagnosticsResult,
+} from "@/server/seo/public-catalog-feeds";
 import { deniedMobileTabs } from "@/server/staff/staff-access";
 import { STANDALONE_STAFF_SESSION_COOKIE } from "@/server/staff/staff-auth";
 import {
@@ -130,6 +138,16 @@ async function signOutAction() {
   redirect("/m/login");
 }
 
+/** Feed readiness counts for people with the Feeds tool (bounded, read-only; never throws). */
+async function loadFeedsCard(show: boolean): Promise<FeedsDiagnosticsResult | null> {
+  if (!show) return null;
+  try {
+    return await loadFeedsDiagnostics();
+  } catch {
+    return { status: "unavailable" };
+  }
+}
+
 /** Pending review cards for internal approvers only (bounded, read-only; never throws). */
 async function loadPendingReviewBadge(show: boolean): Promise<number | null> {
   if (!show) return null;
@@ -179,9 +197,11 @@ export default async function MobileAppsPage() {
   const theme: MobileTheme = (await cookies()).get(MOBILE_THEME_COOKIE)?.value === "daylight" ? "daylight" : "dark";
   const showDocsTile = auth.staff.features.includes("docs");
   const showReviewTile = auth.staff.features.includes("review");
-  const [sync, pendingReview] = await Promise.all([
+  const showFeedsTile = auth.staff.features.includes("feeds_sentinel");
+  const [sync, pendingReview, feeds] = await Promise.all([
     loadSyncDetail(Date.now()),
     loadPendingReviewBadge(showReviewTile && auth.staff.canApproveCatalog),
+    loadFeedsCard(showFeedsTile),
   ]);
 
   return (
@@ -225,6 +245,84 @@ export default async function MobileAppsPage() {
           <Link className="m-btn" data-block="true" href="/m/review">
             {M_COPY.appsReviewTileLink}
           </Link>
+        </section>
+      ) : null}
+
+      {showFeedsTile ? (
+        <section className="m-card" aria-label={M_COPY.feedsCardTitle} data-m-app-tile="feeds">
+          <h2 className="m-subtitle">{M_COPY.feedsCardTitle}</h2>
+          <p className="m-muted" style={{ marginBottom: 12 }}>
+            {M_COPY.appsFeedsTileBody}
+          </p>
+          {feeds && feeds.status === "ok" ? (
+            <div data-m-feeds-card="ready">
+              <p className="m-muted" data-m-feeds-mode={feeds.mode}>
+                {feeds.mode === "live" ? M_COPY.feedsModeLive : M_COPY.feedsModePreview}
+              </p>
+              <div className="m-row" style={{ justifyContent: "space-between" }}>
+                <span>{M_COPY.feedsReadyLabel}</span>
+                <span className="m-pill" data-m-feeds-ready={feeds.ready}>{feeds.ready}</span>
+              </div>
+              <div className="m-row" style={{ justifyContent: "space-between" }}>
+                <span>{M_COPY.feedsExcludedLabel}</span>
+                <span className="m-pill" data-m-feeds-excluded={feeds.excluded}>{feeds.excluded}</span>
+              </div>
+              {feeds.excluded > 0 ? (
+                <div data-m-feeds-reasons="true">
+                  <p className="m-muted">{M_COPY.feedsHeldBackWhy}</p>
+                  {(Object.entries(feeds.excludedByReason) as Array<[FeedExclusionReason, number]>)
+                    .filter(([, n]) => n > 0)
+                    .sort((a, b) => b[1] - a[1])
+                    .map(([reason, n]) => (
+                      <div
+                        key={reason}
+                        className="m-row"
+                        style={{ justifyContent: "space-between", flexWrap: "nowrap" }}
+                        data-m-feeds-reason={reason}
+                      >
+                        <span style={{ flex: "1 1 auto", minWidth: 0 }}>{FEED_EXCLUSION_REASON_COPY[reason]}</span>
+                        <span className="m-pill" style={{ flex: "0 0 auto" }}>
+                          {n}
+                        </span>
+                      </div>
+                    ))}
+                </div>
+              ) : null}
+              <div className="m-row" style={{ justifyContent: "space-between" }}>
+                <span>{M_COPY.feedsStandInLabel}</span>
+                <span className="m-pill">{feeds.standIn3dSuppressed}</span>
+              </div>
+              {feeds.seo ? (
+                <>
+                  <div className="m-row" style={{ justifyContent: "space-between" }}>
+                    <span>{M_COPY.feedsSeoOpenLabel}</span>
+                    <span className="m-pill">{feeds.seo.open}</span>
+                  </div>
+                  <div className="m-row" style={{ justifyContent: "space-between" }}>
+                    <span>{M_COPY.feedsSeoBlocksLabel}</span>
+                    <span className="m-pill">{feeds.seo.hardBlocks}</span>
+                  </div>
+                </>
+              ) : (
+                <p className="m-muted">{M_COPY.feedsChecksUnavailable}</p>
+              )}
+              {feeds.attribution.status === "pending_migration" ? (
+                <p className="m-muted" data-m-feeds-pending="true">
+                  {M_COPY.feedsAttributionLabel}: {M_COPY.migrationPending}
+                </p>
+              ) : feeds.attribution.status === "ok" ? (
+                <p className="m-muted">
+                  {M_COPY.feedsAttributionLabel}: {feeds.attribution.rows} {M_COPY.feedsAttributionRowsSuffix}
+                </p>
+              ) : (
+                <p className="m-muted">{M_COPY.feedsAttributionUnavailable}</p>
+              )}
+            </div>
+          ) : (
+            <p className="m-muted" data-m-feeds-card="unavailable">
+              {M_COPY.feedsUnavailable}
+            </p>
+          )}
         </section>
       ) : null}
 

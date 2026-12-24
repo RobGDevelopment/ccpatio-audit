@@ -2,7 +2,25 @@
  * Storefront Sentinel check codes (PR #42 Tier-1).
  */
 
-export const SENTINEL_CHECK_CODES = [
+/**
+ * Phase 6 "Google & AI search" checks (FINAL_VERIFIED_BUILD_PLAN.md §6.4). The DB column is `text`,
+ * so new codes need no DDL. Only `seo_schema_price_mismatch` and `seo_unverified_rating` are hard
+ * blocks (staff cannot accept them); every other code is a warning.
+ */
+export const ALL_EO_SENTINEL_CHECK_CODES = [
+  "seo_schema_missing", // warning
+  "seo_schema_price_mismatch", // HARD BLOCK (cannot be accepted, canAcceptCheckCode)
+  "seo_unverified_rating", // HARD BLOCK
+  "seo_nav_dead_link", // warning
+  "seo_dimension_mismatch", // warning (crate vs net on the live page)
+  "seo_nap_mismatch", // warning (page text vs tracked NAP constants only)
+  "seo_meta_truncated", // warning
+  "seo_image_alt_missing", // warning
+  "seo_sitemap_dirty", // warning
+  "seo_duplicate_title", // warning
+] as const;
+
+const TIER1_SENTINEL_CHECK_CODES = [
   "variation_purchasability",
   "aluminum_msrp_parity",
   "intra_product_duplicate_photo",
@@ -15,6 +33,11 @@ export const SENTINEL_CHECK_CODES = [
   "standard_pillow_missing_color_swatches",
   "w3d_and_swatch_health",
   "archive_grid_health",
+] as const;
+
+export const SENTINEL_CHECK_CODES = [
+  ...TIER1_SENTINEL_CHECK_CODES,
+  ...ALL_EO_SENTINEL_CHECK_CODES,
 ] as const;
 
 export type SentinelCheckCode = (typeof SENTINEL_CHECK_CODES)[number];
@@ -30,6 +53,8 @@ export const SENTINEL_HARD_BLOCK_CHECK_CODES: ReadonlySet<SentinelCheckCode> = n
   "variation_purchasability",
   "aluminum_msrp_parity",
   "stand_in_3d_geometry",
+  "seo_schema_price_mismatch",
+  "seo_unverified_rating",
   // PR #47: duplicate_wapf_pillow_group retired — use calm confirmation instead
 ]);
 
@@ -74,6 +99,11 @@ export const SENTINEL_INBOX_FILTERS = [
       "standard_pillows_needs_confirmation",
       "standard_pillow_missing_color_swatches",
     ] as SentinelCheckCode[],
+  },
+  {
+    id: "seo",
+    label: "Google & AI search",
+    codes: [...ALL_EO_SENTINEL_CHECK_CODES] as SentinelCheckCode[],
   },
   { id: "notes", label: "Team Notes", codes: null },
 ] as const;

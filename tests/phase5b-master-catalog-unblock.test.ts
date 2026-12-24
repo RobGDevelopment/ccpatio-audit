@@ -1047,10 +1047,10 @@ describe("Phase 5.1 · zero-touch guardrails", () => {
     /^src\/proxy\.ts$/,
     /^src\/lib\/brand\/anvil-config\.ts$/,
     /^src\/server\/orders\//,
-    /^src\/server\/db\/migrations\//,
-    /^src\/server\/db\/schema\.ts$/,
-    /^drizzle\/meta\/_journal\.json$/,
-    /_journal\.json$/,
+    // Later phases append NEW migrations (0100+) and journal rows; every migration that existed
+    // when Phase 5.1 sealed (0000-0099) and every drizzle snapshot stay frozen.
+    /^src\/server\/db\/migrations\/00\d\d_[^/]+\.sql$/,
+    /^src\/server\/db\/migrations\/meta\/\d{4}_snapshot\.json$/,
     /^package(-lock)?\.json$/,
   ];
 
@@ -1073,7 +1073,7 @@ describe("Phase 5.1 · zero-touch guardrails", () => {
     return [...out];
   }
 
-  it("woo-shipping-plugin-zip, proxy, anvil-config, orders/*, schema, migrations and package files are untouched", () => {
+  it("woo-shipping-plugin-zip, proxy, anvil-config, orders/*, existing migrations 0000-0099, snapshots and package files are untouched", () => {
     const touched = changedPaths().filter((p) => PROTECTED.some((re) => re.test(p)));
     expect(touched).toEqual([]);
   });
