@@ -2,16 +2,16 @@
  * GET /api/ecommerce/customer-documents/:id/download
  * Public redirect to a short-lived signed URL for a published customer PDF.
  * Unpublished / missing documents return 404 (never leak private storage paths).
+ * Phase 4: signs against the row's 0097 `storage_bucket` (documents published from `/m` live in
+ * `product-specs`); before 0097 every row is in `product-documents` and no 0097 column is named.
  */
 
 import { NextResponse } from "next/server";
 import { eq } from "drizzle-orm";
 import { getDb } from "@/server/db/client";
 import { ecommerce_customer_documents } from "@/server/db/schema";
-import {
-  createAssetSignedDownload,
-  PRODUCT_DOCUMENTS_BUCKET,
-} from "@/lib/supabase-storage";
+import { createAssetSignedDownload } from "@/lib/supabase-storage";
+import { customerDocumentStorageBucket } from "@/server/docs/unified-docs-service";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -44,8 +44,9 @@ export async function GET(_request: Request, context: RouteContext) {
       return NextResponse.json({ ok: false, error: "Not found" }, { status: 404 });
     }
 
+    const bucket = await customerDocumentStorageBucket(row.id);
     const signedUrl = await createAssetSignedDownload(
-      PRODUCT_DOCUMENTS_BUCKET,
+      bucket,
       row.storagePath,
       300,
     );

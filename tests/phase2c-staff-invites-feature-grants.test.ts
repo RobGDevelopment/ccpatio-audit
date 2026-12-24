@@ -1176,8 +1176,12 @@ describe("static scans, AC-2c.10 polish, and AC-2c.11 migration 0096 shape", () 
     const journal = JSON.parse(read("src/server/db/migrations/meta/_journal.json")) as {
       entries: Array<{ idx: number; when: number; tag: string; version: string; breakpoints: boolean }>;
     };
-    const last = journal.entries.at(-1)!;
-    expect(last).toEqual({
+    // Pinned by tag (findIndex), so later 0097+ entries never break this phase invariant.
+    const at = journal.entries.findIndex((e) => e.tag === "0096_staff_invites_and_feature_grants");
+    expect(at).toBeGreaterThan(0);
+    const entry = journal.entries[at]!;
+    expect(journal.entries[at - 1]!.tag).toBe("0095_security_grants_and_staff_otp");
+    expect(entry).toEqual({
       idx: 98,
       version: "7",
       when: 1798210800000,

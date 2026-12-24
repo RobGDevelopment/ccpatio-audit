@@ -1,0 +1,246 @@
+{
+  "phaseNumber": 4,
+  "phaseTitlePlainEnglish": "Docs Center, customer PDF share links and the catalog review deck",
+  "executiveSummary": "Phase 4 adds the phone Docs Center (Customer PDFs and Shop & Order Docs shelves over the existing document homes, with share links that stream the PDF from the HUB and never expose a storage address), net-dimension CC Patio tear sheets, and the Review deck where named catalog approvers sign off cut-off descriptions, price gaps and crate-size dimensions one card at a time. One additive migration (0097) is written and journaled but not applied; the Docs Center stays read-only until it is. Website changes stay in Practice Mode with zero outbound WooCommerce writes.",
+  "whatWasBuilt": [
+    "Additive migration 0097 (document slug, version, collection, storage bucket, and a collection exclusions table) written to disk and journaled at idx 99, not applied to the live database.",
+    "Docs Center service with a cached schema probe so every screen works read-only before 0097 is applied, two shelves, and collection previews with 'Applies to N items'.",
+    "Public /docs/specs/<slug> link that streams the PDF bytes with range support and no redirect, plus a private staff viewer for drafts and shop documents.",
+    "Tear sheets print the net furniture size (never the shipping crate size) and the CC Patio brand line only.",
+    "Review queue built from the HUB and the committed read-only website harvest using the existing comparison helpers, with explicit Approve / Reject / Hold buttons, batch buttons only for batch-safe lists, an 8 second Undo, and a Practice Mode website preview.",
+    "Docs and Review tiles on the Apps screen, with the waiting-card count shown to internal catalog approvers."
+  ],
+  "bugsCaughtAndRepaired": [
+    {
+      "titlePlainEnglish": "The document table was described twice, so the database check could miss the new columns",
+      "whatHappened": "The builder added a second copy of the customer document table definition so older screens would not ask for the new columns. The database drift check keeps only one definition per table, so one copy silently hid the other, and the new columns could go unchecked after the upgrade.",
+      "howRepaired": "There is now exactly one definition with every column. Every older screen and the website document feed ask only for the original columns by name, and desktop uploads save through a path that never mentions the new columns, so everything keeps working before and after the upgrade."
+    },
+    {
+      "titlePlainEnglish": "Blank Hub Aluminum MSRP waited for website data it does not need",
+      "whatHappened": "The blank Aluminum MSRP list was hidden behind the next website check, even though a blank Hub price is a Hub fact.",
+      "howRepaired": "The list is now built from active, website-linked Hub products with no Aluminum MSRP, so approvers see real cards today. The two price-gap lists still honestly wait, because the saved website snapshot has no comparable website prices."
+    },
+    {
+      "titlePlainEnglish": "The Review tool alone reached the decision step",
+      "whatHappened": "Anyone with the Review tool got as far as the paused or size checks before the named-approver check, which ran only deep inside the decision service.",
+      "howRepaired": "The decision link now checks the named catalog approver list on the verified sign-in first, for decisions and for Undo, and the decision service checks it again."
+    },
+    {
+      "titlePlainEnglish": "Publishing a desktop document could leave it without a share link",
+      "whatHappened": "Documents created on the desktop have no share name, and the upgrade fills none, so making one live from the phone would publish it with no link to share.",
+      "howRepaired": "Making a document live now gives it its share name when it has none, and keeps an existing one unchanged."
+    },
+    {
+      "titlePlainEnglish": "Website document links could break after a phone publish",
+      "whatHappened": "A document made live from the phone moves to the public spec storage, but the older website download link always looked in the private document storage.",
+      "howRepaired": "The download link now looks in the storage the document actually lives in after the upgrade, and behaves exactly as before until then."
+    }
+  ],
+  "safetySwitches": [
+    {
+      "label": "Docs Center uploads and publishing",
+      "currentMode": "Read-only",
+      "statusNote": "Default when unset. Open and share still work; uploads and 'Make live' are paused, and stay paused until 0097 is applied."
+    },
+    {
+      "label": "Review deck decisions",
+      "currentMode": "Read-only",
+      "statusNote": "Default when unset. Every card can be viewed; decisions answer 'paused' until the switch is turned on."
+    },
+    {
+      "label": "Website product sync",
+      "currentMode": "Practice mode (log)",
+      "statusNote": "Review decisions record in the Activity Log only; nothing is pushed to WooCommerce."
+    },
+    {
+      "label": "Tool gate mode",
+      "currentMode": "Practice run (log)",
+      "statusNote": "Default when unset. Docs and Review tool gates are wired across /m/docs, /m/review and /api/m/*."
+    },
+    {
+      "label": "Email sign-in codes",
+      "currentMode": "Off",
+      "statusNote": "No sign-in code emails can be sent during QA."
+    }
+  ],
+  "stillProtected": [
+    "Migration 0097 is written and journaled at idx 99 but not applied; every Docs screen is tested against the live database without it.",
+    "Prices are never written from the review deck: price lists record a decision only.",
+    "External partners, including the two PrimeView approvers, remain blocked on every /m and /api/m route including /m/docs, /m/review and /api/m/review/decide with HTTP 403 and no redirect.",
+    "Customer PDF links stream bytes from the HUB and never reveal a storage address.",
+    "Zero outbound writes to WooCommerce, WordPress, GoHighLevel, Katana, Clover, QuickBooks, FedEx, or live storage buckets."
+  ],
+  "screens": [
+    {
+      "id": "apps-docs-review-tiles",
+      "labelPlainEnglish": "Apps — Docs and Review tiles",
+      "captionPlainEnglish": "Apps screen with the new Docs and Review tiles. The Review tile shows how many cards are waiting for an internal catalog approver.",
+      "urlPath": "/m/apps",
+      "expectText": [
+        "Docs",
+        "Open Docs",
+        "Review",
+        "Open Review",
+        "waiting"
+      ],
+      "expectSelectorCount": [
+        {
+          "selector": "[data-m-app-tile=\"docs\"]",
+          "exact": 1
+        },
+        {
+          "selector": "[data-m-app-tile=\"review\"]",
+          "exact": 1
+        },
+        {
+          "selector": "[data-m-review-pending]",
+          "exact": 1
+        }
+      ]
+    },
+    {
+      "id": "docs-pre-0097",
+      "labelPlainEnglish": "Docs — read-only before the database upgrade",
+      "captionPlainEnglish": "Docs Center against the live database without 0097: the 'Database upgrade pending' banner, both shelves and collection sizes, and no upload controls. No server errors.",
+      "urlPath": "/m/docs",
+      "expectText": [
+        "Docs",
+        "Database upgrade pending",
+        "Customer PDFs",
+        "Shop & Order Docs",
+        "Collections",
+        "Applies to"
+      ],
+      "expectNoText": [
+        "Upload as draft"
+      ],
+      "expectSelectorCount": [
+        {
+          "selector": "[data-m-docs-status=\"pending_migration\"]",
+          "exact": 1
+        },
+        {
+          "selector": "[data-m-migration-pending=\"true\"]",
+          "exact": 1
+        }
+      ]
+    },
+    {
+      "id": "review-overview",
+      "labelPlainEnglish": "Review — list overview (read-only)",
+      "captionPlainEnglish": "Review lists with their card counts, Practice Mode label and the read-only notice. Lists that need a live website check show a dash.",
+      "urlPath": "/m/review",
+      "expectText": [
+        "Review",
+        "Review lists",
+        "Hub descriptions cut off with ...",
+        "Website Sync: Practice Mode",
+        "Review is read-only right now"
+      ],
+      "expectSelectorCount": [
+        {
+          "selector": "[data-review-bucket-link]",
+          "exact": 11
+        }
+      ]
+    },
+    {
+      "id": "review-seo-cards",
+      "labelPlainEnglish": "Review — cut-off Hub descriptions with the proposed rewrite",
+      "captionPlainEnglish": "First 25 cut-off Hub descriptions: the current text, the proposed rewrite and its character count (every proposal on the page is 120–155 characters with no ...).",
+      "urlPath": "/m/review?bucket=seo_hub_truncated",
+      "expectText": [
+        "Now",
+        "Proposed",
+        "characters",
+        "Next cards"
+      ],
+      "expectSelectorCount": [
+        {
+          "selector": "[data-review-card]",
+          "exact": 25
+        },
+        {
+          "selector": "[data-char-count].m-tone-green",
+          "exact": 25
+        },
+        {
+          "selector": "[data-char-count].m-tone-amber",
+          "exact": 0
+        }
+      ],
+      "scrollToSelector": "[data-review-card]"
+    },
+    {
+      "id": "review-msrp-blank",
+      "labelPlainEnglish": "Review — blank Hub Aluminum MSRP (price card)",
+      "captionPlainEnglish": "Active website products with no Hub Aluminum MSRP, listed straight from the HUB. Price cards record a decision only; prices are never changed here.",
+      "urlPath": "/m/review?bucket=msrp_blank_aluminum",
+      "expectText": [
+        "Blank Hub Aluminum MSRP",
+        "Hub",
+        "Website",
+        "Records your decision only. Prices are never changed here."
+      ],
+      "expectNoText": [
+        "Waiting for the next read-only website check."
+      ],
+      "expectSelectorCount": [
+        {
+          "selector": "[data-review-card][data-kind=\"price\"]",
+          "min": 1
+        }
+      ],
+      "scrollToSelector": "[data-review-card][data-kind=\"price\"]"
+    },
+    {
+      "id": "review-dims-crate",
+      "labelPlainEnglish": "Review — website shows the crate size",
+      "captionPlainEnglish": "Cards where the website shows the shipping crate size, with the net furniture size beside it and the plus 4 inch packing note.",
+      "urlPath": "/m/review?bucket=dims_site_crate",
+      "expectText": [
+        "Website shows crate size",
+        "Furniture size",
+        "Website shows",
+        "plus 4 inches"
+      ],
+      "expectSelectorCount": [
+        {
+          "selector": "[data-dims-view=\"net-vs-crate\"]",
+          "min": 1
+        }
+      ],
+      "scrollToSelector": "[data-review-card]"
+    },
+    {
+      "id": "review-practice-preview",
+      "labelPlainEnglish": "Review — Practice Mode website preview",
+      "captionPlainEnglish": "The 'What would change on the website' dialog in Practice Mode: Hub description fixes change in the HUB, nothing is sent to the website.",
+      "urlPath": "/m/review?bucket=seo_hub_truncated&preview=1",
+      "expectText": [
+        "What would change on the website",
+        "Website Sync: Practice Mode",
+        "Changes in the HUB now"
+      ],
+      "expectSelectorCount": [
+        {
+          "selector": "dialog[open][data-review-preview]",
+          "exact": 1
+        }
+      ]
+    }
+  ],
+  "partnerDeniedPaths": [
+    "/m",
+    "/m/products",
+    "/m/apps",
+    "/m/apps/team",
+    "/m/capture",
+    "/api/m/products",
+    "/api/m/photos/sign",
+    "/m/docs",
+    "/m/review",
+    "/api/m/review/decide"
+  ]
+}

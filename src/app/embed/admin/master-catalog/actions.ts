@@ -13,6 +13,7 @@ import {
   ecommerce_roster_gaps,
   ecommerce_storefront_addons,
   ecommerce_customer_documents,
+  CUSTOMER_DOC_CORE_COLUMNS,
   ecommerce_customer_document_products,
   cad_uploads,
   product_bom,
@@ -77,7 +78,8 @@ import {
   type ConfirmedAsset,
   type VaultAssetView,
 } from "@/server/pim/asset-vault";
-import type { ProductAssetKind } from "@/server/db/schema";
+import type { EcommerceCustomerDocumentCoreRow, ProductAssetKind } from "@/server/db/schema";
+import { insertCustomerDocumentCoreRow } from "@/server/docs/unified-docs-service";
 import { normalizeStoryInput, storyHtmlToPlainText } from "@/server/pim/html-sanitize";
 import {
   requestSeoSuggestion,
@@ -10702,7 +10704,8 @@ export async function applyAddonToArchetypeProductsAction(input: {
 /* ───────────────────── Customer product documents ───────────────────── */
 
 function toCustomerDocumentRecord(
-  row: typeof ecommerce_customer_documents.$inferSelect,
+  // 0071 core columns only (pre-0097 safe; ADR-2c.3 / Phase 4 Stage 4 R1).
+  row: EcommerceCustomerDocumentCoreRow,
   assignedSkus: string[],
 ): CustomerDocumentRecord {
   return {
@@ -10730,7 +10733,7 @@ async function loadCustomerDocumentRecords(
 ): Promise<CustomerDocumentRecord[]> {
   const [docs, links] = await Promise.all([
     db
-      .select()
+      .select(CUSTOMER_DOC_CORE_COLUMNS)
       .from(ecommerce_customer_documents)
       .orderBy(
         asc(ecommerce_customer_documents.sort_order),
@@ -10929,27 +10932,24 @@ export async function confirmCustomerDocumentUploadAction(input: {
 
   try {
     const db = getDb();
-    const [saved] = await db
-      .insert(ecommerce_customer_documents)
-      .values({
-        id: documentId,
-        title,
-        document_type: documentType,
-        storage_path: storagePath,
-        original_filename: originalFilename,
-        content_type: "application/pdf",
-        byte_size: byteSize,
-        sort_order:
-          input.sortOrder != null && Number.isFinite(Number(input.sortOrder))
-            ? Math.floor(Number(input.sortOrder))
-            : 0,
-        is_published: input.isPublished !== false,
-        applicable_tags: tags,
-        applicable_categories: categories,
-        created_by: session.email,
-        updated_at: new Date(),
-      })
-      .returning();
+    // Core-column insert: never names a 0097 column, so it works before and after 0097.
+    const saved = await insertCustomerDocumentCoreRow(db, {
+      id: documentId,
+      title,
+      documentType,
+      storagePath,
+      originalFilename,
+      contentType: "application/pdf",
+      byteSize,
+      sortOrder:
+        input.sortOrder != null && Number.isFinite(Number(input.sortOrder))
+          ? Math.floor(Number(input.sortOrder))
+          : 0,
+      isPublished: input.isPublished !== false,
+      applicableTags: tags,
+      applicableCategories: categories,
+      createdBy: session.email,
+    });
 
     if (!saved) return { ok: false, error: "Failed to save document metadata." };
 
@@ -10993,7 +10993,7 @@ export async function updateCustomerDocumentAction(input: {
   try {
     const db = getDb();
     const [existing] = await db
-      .select()
+      .select({ id: ecommerce_customer_documents.id })
       .from(ecommerce_customer_documents)
       .where(eq(ecommerce_customer_documents.id, documentId))
       .limit(1);
@@ -11033,7 +11033,7 @@ export async function updateCustomerDocumentAction(input: {
       .update(ecommerce_customer_documents)
       .set(patch)
       .where(eq(ecommerce_customer_documents.id, documentId))
-      .returning();
+      .returning(CUSTOMER_DOC_CORE_COLUMNS);
     if (!saved) return { ok: false, error: "Failed to update document." };
 
     const links = await db

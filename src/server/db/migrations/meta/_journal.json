@@ -694,6 +694,13 @@
       "when": 1798210800000,
       "tag": "0096_staff_invites_and_feature_grants",
       "breakpoints": true
+    },
+    {
+      "idx": 99,
+      "version": "7",
+      "when": 1798297200000,
+      "tag": "0097_docs_center_collections_and_versions",
+      "breakpoints": true
     }
   ]
 }

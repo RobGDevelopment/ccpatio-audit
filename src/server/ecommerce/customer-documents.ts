@@ -218,3 +218,126 @@ export function planCustomerDocumentStoragePath(input: {
 }
 
 export const CUSTOMER_DOCUMENT_MAX_BYTES = 25 * 1024 * 1024;
+
+/* ─────────────────────── Phase 4 Docs Center (0097) — pure helpers ─────────────────────── */
+
+/**
+ * The 14 columns of 0071. Pre-0097 reads use exactly these (the legacy Drizzle model), so a
+ * database without 0097 never sees a query naming a 0097 column (ADR-2c.3, §4.5 r3).
+ */
+export const CUSTOMER_DOCUMENT_CORE_COLUMN_NAMES = [
+  "id",
+  "title",
+  "document_type",
+  "storage_path",
+  "original_filename",
+  "content_type",
+  "byte_size",
+  "sort_order",
+  "is_published",
+  "applicable_tags",
+  "applicable_categories",
+  "created_by",
+  "created_at",
+  "updated_at",
+] as const;
+
+/** Columns added by `0097_docs_center_collections_and_versions.sql`. */
+export const CUSTOMER_DOCUMENT_0097_COLUMN_NAMES = [
+  "slug",
+  "version_number",
+  "supersedes_doc_id",
+  "collection_label",
+  "storage_bucket",
+] as const;
+
+/** Private home for drafts; public home for "live for sharing" copies (ADR-4.1). */
+export const CUSTOMER_DOCUMENT_DRAFT_BUCKET = "product-documents" as const;
+export const CUSTOMER_DOCUMENT_LIVE_BUCKET = "product-specs" as const;
+
+/** Public share slugs: lowercase letters, digits and single hyphens, 3-120 chars. */
+export const CUSTOMER_SPEC_SLUG_RE = /^[a-z0-9](?:[a-z0-9]|-(?=[a-z0-9])){2,119}$/;
+
+export function isValidCustomerSpecSlug(raw: string | null | undefined): raw is string {
+  return typeof raw === "string" && CUSTOMER_SPEC_SLUG_RE.test(raw);
+}
+
+/** `/docs/specs/<slug>`: the only public link ever shared for a customer PDF (ADR-4.2). */
+export function customerSpecPublicPath(slug: string): string {
+  return `/docs/specs/${encodeURIComponent(slug)}`;
+}
+
+/** Stable, unique-enough slug: `<title words>-<first 8 hex of the document id>`. */
+export function buildCustomerSpecSlug(title: string, documentId: string): string {
+  const base = String(title ?? "")
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 96)
+    .replace(/-+$/g, "");
+  const suffix = String(documentId ?? "")
+    .toLowerCase()
+    .replace(/[^0-9a-f]/g, "")
+    .slice(0, 8);
+  const slug = [base || "document", suffix || "00000000"].join("-");
+  return slug.slice(0, 120).replace(/-+$/g, "");
+}
+
+/**
+ * Public object key for a "live for sharing" copy: `customer-specs/{docId}/{random128}/{safeName}.pdf`.
+ * The 128-bit random segment keeps the public bucket key unguessable even if the id is known.
+ */
+export function planCustomerSpecPublicKey(input: {
+  documentId: string;
+  filename: string;
+  random128Hex: string;
+}): { ok: true; path: string } | { ok: false; reason: string } {
+  const id = input.documentId.trim().toLowerCase();
+  if (!/^[0-9a-f-]{36}$/.test(id)) return { ok: false, reason: "Invalid document id" };
+  const rand = input.random128Hex.trim().toLowerCase();
+  if (!/^[0-9a-f]{32}$/.test(rand)) return { ok: false, reason: "Invalid random segment" };
+  const stem = input.filename
+    .trim()
+    .replace(/\.pdf$/i, "")
+    .replace(/[^a-zA-Z0-9._-]+/g, "_")
+    .replace(/\.\.+/g, "_")
+    .slice(0, 100);
+  return { ok: true, path: `customer-specs/${id}/${rand}/${stem || "document"}.pdf` };
+}
+
+/**
+ * Insert values for a `/m` Docs Center draft (0097 model). `is_published: false` is EXPLICIT:
+ * the column default stays `true` for the legacy desktop insert path (AC-4.3).
+ */
+export function buildMobileDraftDocumentValues(input: {
+  documentId: string;
+  title: string;
+  documentType: CustomerDocumentType;
+  storagePath: string;
+  originalFilename: string;
+  byteSize: number;
+  collectionLabel: string | null;
+  createdBy: string | null;
+}) {
+  return {
+    id: input.documentId,
+    title: input.title,
+    document_type: input.documentType,
+    storage_path: input.storagePath,
+    original_filename: input.originalFilename,
+    content_type: "application/pdf",
+    byte_size: Math.max(0, Math.floor(input.byteSize)),
+    sort_order: 0,
+    is_published: false as const,
+    applicable_tags: [] as string[],
+    applicable_categories: [] as string[],
+    created_by: input.createdBy,
+    updated_at: new Date(),
+    slug: buildCustomerSpecSlug(input.title, input.documentId),
+    version_number: 1,
+    collection_label: input.collectionLabel,
+    storage_bucket: CUSTOMER_DOCUMENT_DRAFT_BUCKET,
+  };
+}

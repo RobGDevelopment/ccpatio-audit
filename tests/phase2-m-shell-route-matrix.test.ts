@@ -87,6 +87,11 @@ const M_ROUTE_MATRIX: Record<string, MobileRouteEntry> = {
   "/m/apps/team": { access: "staff", feature: null },
   "/api/m/photos/sign": { access: "staff", feature: "capture" },
   "/api/m/photos/commit": { access: "staff", feature: "capture" },
+  "/m/docs": { access: "staff", feature: "docs" },
+  "/m/review": { access: "staff", feature: "review" },
+  "/api/m/docs/customer": { access: "staff", feature: "docs" },
+  "/api/m/docs/private/[docId]/[filename]": { access: "staff", feature: "docs" },
+  "/api/m/review/decide": { access: "staff", feature: "review" },
 };
 
 function listRouteFiles(dir: string, base: string): string[] {
@@ -116,18 +121,23 @@ describe("route matrix: every /m page and /api/m handler is classified", () => {
     ...listRouteFiles(apiDir, apiDir).map((r) => toUrlPath(r, "/api/m")),
   ];
 
-  it("finds the Phase 2, Phase 2.6, and Phase 3 routes", () => {
+  it("finds the Phase 2, Phase 2.6, Phase 3, and Phase 4 routes", () => {
     expect(routes.sort()).toEqual([
+      "/api/m/docs/customer",
+      "/api/m/docs/private/[docId]/[filename]",
       "/api/m/photos/commit",
       "/api/m/photos/sign",
+      "/api/m/review/decide",
       "/m",
       "/m/apps",
       "/m/apps/team",
       "/m/capture",
+      "/m/docs",
       "/m/icon/[size]",
       "/m/login",
       "/m/products",
       "/m/products/[sku]",
+      "/m/review",
     ]);
   });
 
@@ -394,6 +404,11 @@ describe("requireMobileStaff (Layer 2 roster re-check)", () => {
       "src/app/(phone)/m/apps/team/page.tsx",
       "src/app/api/m/photos/sign/route.ts",
       "src/app/api/m/photos/commit/route.ts",
+      "src/app/(phone)/m/docs/page.tsx",
+      "src/app/(phone)/m/review/page.tsx",
+      "src/app/api/m/docs/customer/route.ts",
+      "src/app/api/m/docs/private/[docId]/[filename]/route.ts",
+      "src/app/api/m/review/decide/route.ts",
     ]) {
       expect(read(rel), rel).toMatch(/await requireMobileStaff\("\/(?:api\/)?m[^"]*"(?:,\s*\{[^}]*\})?\)/);
     }
@@ -412,6 +427,17 @@ describe("requireMobileStaff (Layer 2 roster re-check)", () => {
     expect(read("src/app/api/m/photos/commit/route.ts")).toMatch(
       /await requireMobileStaff\("\/api\/m\/photos\/commit",\s*\{\s*requiredFeature:\s*"capture"\s*\}\)/,
     );
+    for (const [rel, route, feature] of [
+      ["src/app/(phone)/m/docs/page.tsx", "\\/m\\/docs", "docs"],
+      ["src/app/(phone)/m/review/page.tsx", "\\/m\\/review", "review"],
+      ["src/app/api/m/docs/customer/route.ts", "\\/api\\/m\\/docs\\/customer", "docs"],
+      ["src/app/api/m/docs/private/[docId]/[filename]/route.ts", "\\/api\\/m\\/docs\\/private\\/\\[docId\\]\\/\\[filename\\]", "docs"],
+      ["src/app/api/m/review/decide/route.ts", "\\/api\\/m\\/review\\/decide", "review"],
+    ] as const) {
+      expect(read(rel), rel).toMatch(
+        new RegExp(`await requireMobileStaff\\("${route}",\\s*\\{\\s*requiredFeature:\\s*"${feature}"\\s*\\}\\)`),
+      );
+    }
     expect(read("src/app/(phone)/m/layout.tsx")).not.toMatch(/requireMobileStaff\(|m-route-auth/);
   });
 });

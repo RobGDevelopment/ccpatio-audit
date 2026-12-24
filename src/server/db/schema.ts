@@ -1982,9 +1982,22 @@ export const cad_bom_lines = pgTable(
 
 export type CadBomLineRow = typeof cad_bom_lines.$inferSelect;
 
+/** Where a customer document object lives (0097 CHECK `ecommerce_customer_documents_storage_bucket_chk`). */
+export type CustomerDocumentStorageBucket = "product-documents" | "product-specs";
+
 /**
  * Shared customer-facing product documents (PDFs) — mounting specs, FAQs/install, care guides.
  * Many-to-many with products via ecommerce_customer_document_products; optional tag/category scopes.
+ *
+ * ONE model for the table (0071 columns + the Phase 4 / 0097 Docs Center columns), so
+ * `db:drift:live` and every introspection tool see a single definition.
+ *
+ * Pre-0097 safety (ADR-2c.3, §4.5 r3): Drizzle names EVERY modelled column in a bare `select()`,
+ * a bare `.returning()` and every insert. Legacy callers therefore read through
+ * `CUSTOMER_DOC_CORE_COLUMNS` (the 14 columns of 0071) and insert through the core-column path in
+ * `src/server/docs/unified-docs-service.ts`; only Phase 4 code names a 0097 column, and only after
+ * the cached `LIMIT 0` probe reports the columns exist. `is_published` keeps its default of true;
+ * `/m` drafts insert `false` explicitly (ADR-4.1).
  */
 export const ecommerce_customer_documents = pgTable(
   "ecommerce_customer_documents",
@@ -2009,15 +2022,60 @@ export const ecommerce_customer_documents = pgTable(
     created_by: text("created_by"),
     created_at: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
     updated_at: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+    // 0097 (Phase 4): Docs Center slugs, versions, collection scope, storage bucket.
+    slug: text("slug"),
+    version_number: integer("version_number").notNull().default(1),
+    supersedes_doc_id: uuid("supersedes_doc_id").references(
+      (): AnyPgColumn => ecommerce_customer_documents.id,
+    ),
+    collection_label: text("collection_label"),
+    storage_bucket: text("storage_bucket")
+      .$type<CustomerDocumentStorageBucket>()
+      .notNull()
+      .default("product-documents"),
   },
   (table) => [
     index("ecommerce_customer_documents_type_idx").on(table.document_type),
     index("ecommerce_customer_documents_published_idx").on(table.is_published),
     index("ecommerce_customer_documents_sort_idx").on(table.sort_order),
+    uniqueIndex("ecommerce_customer_documents_slug_uidx")
+      .on(sql`lower(${table.slug})`)
+      .where(sql`${table.slug} is not null`),
+    check(
+      "ecommerce_customer_documents_storage_bucket_chk",
+      sql`${table.storage_bucket} in ('product-documents', 'product-specs')`,
+    ),
   ],
 );
 
 export type EcommerceCustomerDocumentRow = typeof ecommerce_customer_documents.$inferSelect;
+
+/**
+ * The 14 columns of 0071: the ONLY projection legacy (pre-0097-safe) callers may select or return.
+ * Never use a bare `select()` / `.returning()` on `ecommerce_customer_documents`.
+ */
+export const CUSTOMER_DOC_CORE_COLUMNS = {
+  id: ecommerce_customer_documents.id,
+  title: ecommerce_customer_documents.title,
+  document_type: ecommerce_customer_documents.document_type,
+  storage_path: ecommerce_customer_documents.storage_path,
+  original_filename: ecommerce_customer_documents.original_filename,
+  content_type: ecommerce_customer_documents.content_type,
+  byte_size: ecommerce_customer_documents.byte_size,
+  sort_order: ecommerce_customer_documents.sort_order,
+  is_published: ecommerce_customer_documents.is_published,
+  applicable_tags: ecommerce_customer_documents.applicable_tags,
+  applicable_categories: ecommerce_customer_documents.applicable_categories,
+  created_by: ecommerce_customer_documents.created_by,
+  created_at: ecommerce_customer_documents.created_at,
+  updated_at: ecommerce_customer_documents.updated_at,
+};
+
+/** A customer document row read through `CUSTOMER_DOC_CORE_COLUMNS` (0071 columns only). */
+export type EcommerceCustomerDocumentCoreRow = Pick<
+  EcommerceCustomerDocumentRow,
+  keyof typeof CUSTOMER_DOC_CORE_COLUMNS
+>;
 
 export const ecommerce_customer_document_products = pgTable(
   "ecommerce_customer_document_products",
@@ -2037,6 +2095,28 @@ export const ecommerce_customer_document_products = pgTable(
     index("ecommerce_customer_document_products_sku_idx").on(table.global_sku),
   ],
 );
+
+/** 0097 (Phase 4): SKUs excluded from a collection-scoped customer document. */
+export const collection_document_exclusions = pgTable(
+  "collection_document_exclusions",
+  {
+    doc_id: uuid("doc_id")
+      .notNull()
+      .references(() => ecommerce_customer_documents.id, { onDelete: "cascade" }),
+    global_sku: text("global_sku")
+      .notNull()
+      .references(() => sku_mappings.global_sku, {
+        onUpdate: "cascade",
+        onDelete: "cascade",
+      }),
+    excluded_by_staff_id: uuid("excluded_by_staff_id").references(
+      (): AnyPgColumn => hub_staff_members.id,
+    ),
+    reason: text("reason"),
+    created_at: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.doc_id, table.global_sku] })],
+).enableRLS();
 
 export type EcommerceCustomerDocumentProductRow =
   typeof ecommerce_customer_document_products.$inferSelect;

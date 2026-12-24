@@ -8,6 +8,8 @@
  * - "Open the HighLevel app" link only (the GHL hand-off builder ships with Phase 5).
  * - Sign out clears the first-party `ccpatio_m_session` cookie with the same attributes as
  *   POST /api/auth/otp/logout, then returns to `/m/login`.
+ * - Phase 4: Docs and Review tiles, shown only for people with the `docs` / `review` tool;
+ *   internal catalog approvers also see the number of review cards waiting.
  */
 import { eq } from "drizzle-orm";
 import { cookies } from "next/headers";
@@ -18,6 +20,7 @@ import { ANVIL_ATTRIBUTION } from "@/lib/brand/anvil-config";
 import { findBannedUiJargon, M_COPY, MOBILE_THEME_COOKIE, type MobileTheme } from "@/lib/m/m-copy";
 import { getDb } from "@/server/db/client";
 import { katana_sync_meta } from "@/server/db/schema";
+import { listReviewBuckets, pendingReviewCount } from "@/server/ecommerce/catalog-review-queue";
 import {
   isInternalOffboardSuperAdmin,
   offboardSyncMode,
@@ -127,6 +130,17 @@ async function signOutAction() {
   redirect("/m/login");
 }
 
+/** Pending review cards for internal approvers only (bounded, read-only; never throws). */
+async function loadPendingReviewBadge(show: boolean): Promise<number | null> {
+  if (!show) return null;
+  try {
+    const out = await listReviewBuckets();
+    return out.status === "ok" ? pendingReviewCount(out.buckets) : null;
+  } catch {
+    return null;
+  }
+}
+
 async function loadSyncDetail(nowMs: number) {
   try {
     const [row] = await getDb()
@@ -163,7 +177,12 @@ export default async function MobileAppsPage() {
   }
   const deniedTabs = deniedMobileTabs(auth.staff.features);
   const theme: MobileTheme = (await cookies()).get(MOBILE_THEME_COOKIE)?.value === "daylight" ? "daylight" : "dark";
-  const sync = await loadSyncDetail(Date.now());
+  const showDocsTile = auth.staff.features.includes("docs");
+  const showReviewTile = auth.staff.features.includes("review");
+  const [sync, pendingReview] = await Promise.all([
+    loadSyncDetail(Date.now()),
+    loadPendingReviewBadge(showReviewTile && auth.staff.canApproveCatalog),
+  ]);
 
   return (
     <div className="m-page">
@@ -177,6 +196,37 @@ export default async function MobileAppsPage() {
           Signed in as {auth.staff.displayName}
         </p>
       </header>
+
+      {showDocsTile ? (
+        <section className="m-card" aria-label={M_COPY.featureDocs} data-m-app-tile="docs">
+          <h2 className="m-subtitle">{M_COPY.featureDocs}</h2>
+          <p className="m-muted" style={{ marginBottom: 12 }}>
+            {M_COPY.appsDocsTileBody}
+          </p>
+          <Link className="m-btn" data-block="true" href="/m/docs">
+            {M_COPY.appsDocsTileLink}
+          </Link>
+        </section>
+      ) : null}
+
+      {showReviewTile ? (
+        <section className="m-card" aria-label={M_COPY.featureReview} data-m-app-tile="review">
+          <div className="m-row" style={{ justifyContent: "space-between" }}>
+            <h2 className="m-subtitle">{M_COPY.featureReview}</h2>
+            {pendingReview != null ? (
+              <span className="m-pill" data-m-review-pending={pendingReview}>
+                {pendingReview} {M_COPY.appsReviewPendingSuffix}
+              </span>
+            ) : null}
+          </div>
+          <p className="m-muted" style={{ marginBottom: 12 }}>
+            {M_COPY.appsReviewTileBody}
+          </p>
+          <Link className="m-btn" data-block="true" href="/m/review">
+            {M_COPY.appsReviewTileLink}
+          </Link>
+        </section>
+      ) : null}
 
       <section className="m-card" aria-label="Screen theme">
         <h2 className="m-subtitle">Screen theme</h2>

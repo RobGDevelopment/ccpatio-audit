@@ -36,6 +36,8 @@ import { getDb } from "@/server/db/client";
 import {
   ecommerce_customer_document_products,
   ecommerce_customer_documents,
+  CUSTOMER_DOC_CORE_COLUMNS,
+  type EcommerceCustomerDocumentCoreRow,
   ecommerce_listings,
   ecommerce_storefront_addons,
   finished_goods_catalog,
@@ -730,7 +732,7 @@ const PULL_FEED_SUBSTRATE_TTL_MS = 45_000;
 type PullFeedSubstrate = {
   listings: Array<typeof ecommerce_listings.$inferSelect>;
   addonRows: Array<typeof ecommerce_storefront_addons.$inferSelect>;
-  documentRows: Array<typeof ecommerce_customer_documents.$inferSelect>;
+  documentRows: EcommerceCustomerDocumentCoreRow[];
   documentLinks: Array<typeof ecommerce_customer_document_products.$inferSelect>;
   indexMaps: Awaited<ReturnType<typeof loadCatalogSsotIndexMaps>>;
   storefrontLayoutId: "stacked" | "guided" | "showroom";
@@ -812,7 +814,7 @@ async function loadPullFeedSubstrate(): Promise<{
       .from(ecommerce_storefront_addons)
       .orderBy(asc(ecommerce_storefront_addons.sort_order)),
     db
-      .select()
+      .select(CUSTOMER_DOC_CORE_COLUMNS)
       .from(ecommerce_customer_documents)
       .where(eq(ecommerce_customer_documents.is_published, true))
       .orderBy(asc(ecommerce_customer_documents.sort_order)),
@@ -856,7 +858,7 @@ export async function buildWooPullFeedBundle(
   const usePageScoped = limit != null;
   let listings: Array<typeof ecommerce_listings.$inferSelect>;
   let addonRows: Array<typeof ecommerce_storefront_addons.$inferSelect>;
-  let documentRows: Array<typeof ecommerce_customer_documents.$inferSelect>;
+  let documentRows: EcommerceCustomerDocumentCoreRow[];
   let documentLinks: Array<typeof ecommerce_customer_document_products.$inferSelect>;
   let storefrontLayoutId: "stacked" | "guided" | "showroom";
   let ssotMaps: Awaited<ReturnType<typeof loadCatalogSsotBulkMaps>>;
@@ -910,7 +912,7 @@ export async function buildWooPullFeedBundle(
         .from(ecommerce_storefront_addons)
         .orderBy(asc(ecommerce_storefront_addons.sort_order)),
       db
-        .select()
+        .select(CUSTOMER_DOC_CORE_COLUMNS)
         .from(ecommerce_customer_documents)
         .where(eq(ecommerce_customer_documents.is_published, true))
         .orderBy(asc(ecommerce_customer_documents.sort_order)),

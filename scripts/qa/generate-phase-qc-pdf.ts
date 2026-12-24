@@ -54,6 +54,8 @@ interface PhaseScreenSpec {
   expectNoText?: string[];
   /** Scroll `.m-main` to the bottom before auditing and capturing the screenshot. */
   scrollToBottom?: boolean;
+  /** Scroll the first element matching this selector to the top of the screen before capture (Phase 4 review cards). */
+  scrollToSelector?: string;
   /** Assert the last `.m-card` bottom edge clears `.m-tabbar` top edge by at least N px. */
   clearsTabBarPx?: number;
   /** Sign in as an active internal staff member who is NOT a SuperAdmin (read-only roster pick). */
@@ -476,6 +478,12 @@ async function run(): Promise<void> {
                 const main = document.querySelector(".m-main") as HTMLElement | null;
                 if (main) main.scrollTop = main.scrollHeight;
               });
+              await page.waitForTimeout(150);
+            }
+            if (s.scrollToSelector) {
+              await page.evaluate((selector: string) => {
+                document.querySelector(selector)?.scrollIntoView({ block: "start" });
+              }, s.scrollToSelector);
               await page.waitForTimeout(150);
             }
             let clearanceOk = true;
