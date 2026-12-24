@@ -1,7 +1,7 @@
 # PHASE 5 BUILDER AFTER-ACTION REPORT (AAR)
 
 - **Branch:** `phase2/05-orders-delivery-ops` (Stage 4 QC complete; committed locally, not pushed)
-- **Base commit SHA:** `119a5ce` (`0526d93`, `696dabf`, `caff827`, `597dd9e`, `f45f658`, `44e0dce`, and `119a5ce` unmoved; `stash@{0}`–`stash@{2}` untouched, 3 entries)
+- **Base commit SHA:** `ab24f1d` (`0526d93`, `571676b`, `d0e7230`, `6f547f4`, `d8e10e3`, `5689fce`, and `ab24f1d` unmoved; `stash@{0}`–`stash@{2}` untouched, 3 entries)
 - **Migration(s):** `0098_delivery_assembly_proofs.sql` (journal idx `100`, `when 1798383600000`) and `0099_order_crate_audits.sql` (journal idx `101`, `when 1798470000000`) — written to disk and journaled, **NOT applied** to live Supabase. No `drizzle-kit push`, no live DDL/DML run. Additive only: `CREATE TABLE/INDEX IF NOT EXISTS`, CHECK constraints, RLS enabled, `REVOKE ALL` from `PUBLIC` + guarded `anon, authenticated`, `0` `GRANT`s, `0` `DROP`s.
 - **Flags and verified defaults:**
   - `MOBILE_DELIVERY_PILOT=unset` → `false` (off). Enabled only when trimmed lowercase is `"1"` or `"on"` (`mobileDeliveryPilotEnabled()`, `src/server/orders/mobile-order-ops-service.ts:97`). Off → `404` on `/m/delivery*`, `503` on `/api/m/delivery/*` and `/api/m/photos/sign` (`target: "proof"`), Orders tab hidden.
@@ -103,7 +103,7 @@ Ran `next start -p 3105` per §9.2 with `QA_EGRESS_BLOCK=1`, `DISABLE_EXTERNAL_O
 
 ## 6. Stage 4 Adversarial QC Findings & Repairs
 
-Independent Stage 4 audit verified every `CLAIM-P5-*` against code, `git diff 119a5ce`, migrations `0098`/`0099` (unapplied), `_journal.json` (idx `100` & `101` pinned by tag after `0097`), read-only mirror isolation, and private proof storage (`commitStagedPhoto` forbidden outside Phase 3's `/api/m/photos/commit/route.ts`). Seven targeted repairs (R1–R7) were applied and verified:
+Independent Stage 4 audit verified every `CLAIM-P5-*` against code, `git diff ab24f1d`, migrations `0098`/`0099` (unapplied), `_journal.json` (idx `100` & `101` pinned by tag after `0097`), read-only mirror isolation, and private proof storage (`commitStagedPhoto` forbidden outside Phase 3's `/api/m/photos/commit/route.ts`). Seven targeted repairs (R1–R7) were applied and verified:
 
 | ID | Finding | Repair | Files |
 | :--- | :--- | :--- | :--- |

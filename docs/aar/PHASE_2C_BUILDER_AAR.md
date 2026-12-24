@@ -1,7 +1,7 @@
 # PHASE 2.6 BUILDER AFTER-ACTION REPORT (AAR)
 
 - **Branch:** `phase2/02c-staff-invites-feature-grants` (Stage 3 build + Stage 4 QC repairs, sealed in one local commit; not pushed)
-- **Base commit SHA:** `597dd9e`. `phase2/0d-fedex-net-vs-crate-dims` is still `0526d93`, `phase2/01-lanes-auth-grants` is still `696dabf`, `phase2/02-mobile-shell-pwa` is still `caff827`, and `phase2/02b-anvil-brand-ghl-offboard` is still `597dd9e`.
+- **Base commit SHA:** `6f547f4`. `phase2/0d-fedex-net-vs-crate-dims` is still `0526d93`, `phase2/01-lanes-auth-grants` is still `571676b`, `phase2/02-mobile-shell-pwa` is still `d0e7230`, and `phase2/02b-anvil-brand-ghl-offboard` is still `6f547f4`.
 - **Migration(s):** `0096_staff_invites_and_feature_grants.sql` (journal idx `98`, `when: 1798210800000`, `"version": "7"`, `"breakpoints": true`) — written and journaled, **NOT applied** to live Supabase.
 - **Flags and verified defaults:**
   - `HUB_FEATURE_GATE_MODE=unset` → `log` (only the exact trimmed value `"enforce"` enforces Path 1 and legacy unlinked rows; Path 2 `superadmin_invite` rows are always exact in both modes). Implemented by `featureGateMode()` in `src/server/staff/staff-access.ts:53-57`.
@@ -17,17 +17,17 @@
 | `src/server/db/migrations/meta/_journal.json` | EXISTING (modify — verified) |
 | `src/server/db/schema.ts` | EXISTING (modify — verified) |
 | `src/server/staff/staff-access.ts` | NEW (create) |
-| `src/server/staff/staff-auth.ts` | EXISTING (modify — sealed at 597dd9e) |
-| `src/server/staff/m-route-auth.ts` | EXISTING (modify — sealed at 597dd9e) |
-| `src/server/staff/ghl-staff-sync.ts` | EXISTING (modify — sealed at 597dd9e) |
-| `src/app/(phone)/m/page.tsx` | EXISTING (modify — sealed at 597dd9e) |
-| `src/app/(phone)/m/products/page.tsx` | EXISTING (modify — sealed at 597dd9e) |
-| `src/app/(phone)/m/apps/page.tsx` | EXISTING (modify — sealed at 597dd9e) |
+| `src/server/staff/staff-auth.ts` | EXISTING (modify — sealed at 6f547f4) |
+| `src/server/staff/m-route-auth.ts` | EXISTING (modify — sealed at 6f547f4) |
+| `src/server/staff/ghl-staff-sync.ts` | EXISTING (modify — sealed at 6f547f4) |
+| `src/app/(phone)/m/page.tsx` | EXISTING (modify — sealed at 6f547f4) |
+| `src/app/(phone)/m/products/page.tsx` | EXISTING (modify — sealed at 6f547f4) |
+| `src/app/(phone)/m/apps/page.tsx` | EXISTING (modify — sealed at 6f547f4) |
 | `src/app/(phone)/m/apps/team/page.tsx` | NEW (create) |
 | `src/app/(phone)/m/forbidden.tsx` | NEW (create) |
 | `next.config.ts` | EXISTING (modify — verified) |
-| `src/lib/m/m-copy.ts` | EXISTING (modify — sealed at 597dd9e) |
-| `src/app/(phone)/m/m-theme.css` | EXISTING (modify — sealed at 597dd9e) |
+| `src/lib/m/m-copy.ts` | EXISTING (modify — sealed at 6f547f4) |
+| `src/app/(phone)/m/m-theme.css` | EXISTING (modify — sealed at 6f547f4) |
 | `tests/phase2c-staff-invites-feature-grants.test.ts` | NEW (create) |
 | `tests/phase2-m-shell-route-matrix.test.ts` | EXISTING (modify — legacy test fix) |
 | `tests/phase2b-anvil-brand-ghl-offboard.test.ts` | EXISTING (modify — legacy test fix) |
@@ -63,9 +63,9 @@ All paired tests below are in `tests/phase2c-staff-invites-feature-grants.test.t
 
 - **Output lines:** `0`
 - **Env files unchanged (`git status --short -- .env .env.local .env.test.local` prints nothing):** `YES` (status only; never read, diffed, or printed)
-- **Untouched paths (`git diff --name-only 597dd9e -- src/proxy.ts src/lib/internal-route-guard.ts src/server/staff/ghl-offboard-policy.ts src/app/api/auth/staff/members/route.ts src/app/api/auth/staff/sync-ghl-users/route.ts "src/app/(phone)/m/layout.tsx" "src/app/(phone)/m/login/page.tsx" src/app/manifest.ts "src/app/(phone)/m/icon/[size]/route.tsx" src/lib/brand/anvil-config.ts package.json package-lock.json drizzle docs/plans output/pdf SEO scripts/audit/all-eo-forensic-audit.ts`):** `0` lines
+- **Untouched paths (`git diff --name-only 6f547f4 -- src/proxy.ts src/lib/internal-route-guard.ts src/server/staff/ghl-offboard-policy.ts src/app/api/auth/staff/members/route.ts src/app/api/auth/staff/sync-ghl-users/route.ts "src/app/(phone)/m/layout.tsx" "src/app/(phone)/m/login/page.tsx" src/app/manifest.ts "src/app/(phone)/m/icon/[size]/route.tsx" src/lib/brand/anvil-config.ts package.json package-lock.json drizzle docs/plans output/pdf SEO scripts/audit/all-eo-forensic-audit.ts`):** `0` lines
 - **`git stash list` count:** `3` (unchanged)
-- **Encoding check:** `0` BOMs; all new and modified files are LF. Stage 4 (R1) normalized `next.config.ts` from CRLF (`i/crlf` at `597dd9e`) to LF, so `git diff --check` now prints nothing and no file has mixed line endings.
+- **Encoding check:** `0` BOMs; all new and modified files are LF. Stage 4 (R1) normalized `next.config.ts` from CRLF (`i/crlf` at `6f547f4`) to LF, so `git diff --check` now prints nothing and no file has mixed line endings.
 
 ## 3. Build, Typecheck, Lint & Test Outputs
 
@@ -125,23 +125,23 @@ Stage 3 builder run (kept for the record):
 
 | Plan section | What changed | Why | Evidence (file:line) |
 | :--- | :--- | :--- | :--- |
-| §2c.3 product budget (18 files) | 2 additional legacy test files updated (`tests/phase1-lanes-auth-and-grants.test.ts` and `tests/phase2-mobile-shell-pwa.test.ts`) | Stacking migration `0096` breaks `journal.entries.at(-1) === 0095` and `git diff 696dabf -- src/server/db`. Updated using existing repo precedents (`tests/phase0b-photo-pipeline-and-media-map.test.ts:399-405` and `tests/phase0d-fedex-net-vs-crate-dims.test.ts:374`) so both keep asserting their original phase invariants | `tests/phase1-lanes-auth-and-grants.test.ts:690-699`; `tests/phase2-mobile-shell-pwa.test.ts:356-359` |
+| §2c.3 product budget (18 files) | 2 additional legacy test files updated (`tests/phase1-lanes-auth-and-grants.test.ts` and `tests/phase2-mobile-shell-pwa.test.ts`) | Stacking migration `0096` breaks `journal.entries.at(-1) === 0095` and `git diff 571676b -- src/server/db`. Updated using existing repo precedents (`tests/phase0b-photo-pipeline-and-media-map.test.ts:399-405` and `tests/phase0d-fedex-net-vs-crate-dims.test.ts:374`) so both keep asserting their original phase invariants | `tests/phase1-lanes-auth-and-grants.test.ts:690-699`; `tests/phase2-mobile-shell-pwa.test.ts:356-359` |
 | §2c.4 `StaffAdminResult` | Added `bad_name` and `already_invited` error statuses alongside the listed statuses | Distinguishes invalid display names (`<1` or `>80` chars) and active existing invites from inactive invites (`already_invited_inactive`) with matching `M_COPY` banners | `src/server/staff/staff-access.ts:654-671`; `src/app/(phone)/m/apps/team/page.tsx:50-72` |
 | §2c.4 `maskEmail` | Masks local part with ASCII `*` (`m***@ccpatio.com`) instead of middle-dot characters | Guarantees masked addresses never false-match standard `[A-Za-z0-9._%+-]+@` leak scanners on `/m/apps/team` or in QC PDFs | `src/server/staff/staff-access.ts:100-105` |
 | §2c.7 QC PDF | Left `output/pdf/*` untouched during Stage 3; ran passive `:3105` Playwright + geometry + email-leak + partner probes via a temporary script deleted right after | Respects Stage 3 guardrail leaving `output/pdf/*` untouched for Stage 4 QC PDF generation | §4 above |
 | §5 budget (D-12) | `scripts/qa/generate-phase-qc-pdf.ts`, `scripts/qa/phase-2c-qc-manifest.json`, and this AAR are tracked outside the product budget | Follows D-12 and §2c.3 | file table above |
-| §9.1 item 5 line endings | ~~Left `next.config.ts` in CRLF~~ **Superseded in Stage 4 (R1):** `next.config.ts` rewritten as pure LF, no BOM (`w/lf`); `git diff --check` is clean and `git diff --ignore-cr-at-eol 597dd9e -- next.config.ts` shows only the 3 added lines | CRLF made `git diff --check` flag the 3 new lines; the repo is 1030 LF vs 16 CRLF tracked files under `src/` | `next.config.ts:1-23`; test `R1: next.config.ts is pure LF…` |
+| §9.1 item 5 line endings | ~~Left `next.config.ts` in CRLF~~ **Superseded in Stage 4 (R1):** `next.config.ts` rewritten as pure LF, no BOM (`w/lf`); `git diff --check` is clean and `git diff --ignore-cr-at-eol 6f547f4 -- next.config.ts` shows only the 3 added lines | CRLF made `git diff --check` flag the 3 new lines; the repo is 1030 LF vs 16 CRLF tracked files under `src/` | `next.config.ts:1-23`; test `R1: next.config.ts is pure LF…` |
 | §2c.4 target checks (Stage 4 R7) | `updateStaffFeatureGrants` / `setStaffActive` also refuse partner and reserved-embed targets, and unlinked non-`@ccpatio.com` targets when granting tools or re-activating | Same rule `/m` already uses to isolate partners (`isPartnerPrincipalForInternalRoutes`), so no internal staff member who can use `/m` is affected | `src/server/staff/staff-access.ts:672-687`, `:885-889`, `:976-980` |
 | §2c.7 QC PDF screens (Stage 4 R8) | Added an `apps-non-superadmin` screen plus exact-count and selector-count checks and a per-screen page-source email scan | Requested Stage 4 coverage: non-SuperAdmin Apps hides People & Tools; one Home badge; 6 unticked invite boxes | `scripts/qa/phase-2c-qc-manifest.json`; `scripts/qa/generate-phase-qc-pdf.ts:188-264` |
 
 ## 6. Stage 4 Adversarial QC Findings & Repairs
 
-I checked every `CLAIM-P2C-01`…`CLAIM-P2C-11` against `git diff 597dd9e` and the 5 new files. Claims 01–04, 06, 07 and 09 held as written; line ranges are refreshed above. Claims 05, 10 and 11 held, but I hardened them (R3–R8). Repairs were made in place, and each one has a regression test in `tests/phase2c-staff-invites-feature-grants.test.ts` › `Stage 4 QC repairs (R1–R8)` unless noted.
+I checked every `CLAIM-P2C-01`…`CLAIM-P2C-11` against `git diff 6f547f4` and the 5 new files. Claims 01–04, 06, 07 and 09 held as written; line ranges are refreshed above. Claims 05, 10 and 11 held, but I hardened them (R3–R8). Repairs were made in place, and each one has a regression test in `tests/phase2c-staff-invites-feature-grants.test.ts` › `Stage 4 QC repairs (R1–R8)` unless noted.
 
 | # | Finding (evidence) | Repair | Regression test |
 | :--- | :--- | :--- | :--- |
-| R1 | `next.config.ts` was `i/crlf w/crlf`. `git diff --check 597dd9e` flagged `next.config.ts:7-9` as trailing whitespace (the CR). | Rewrote the file as pure LF with no BOM and identical content. `git diff --check` now prints nothing. `git diff --ignore-cr-at-eol 597dd9e -- next.config.ts` shows only `3 insertions`. | `R1: next.config.ts is pure LF with no BOM and keeps authInterrupts` |
-| R2 | The `0095` journal test in `tests/phase1-lanes-auth-and-grants.test.ts` anchored on its `0094` neighbour but never pinned `idx 97`. | Added `expect(entry.idx).toBe(97)`. It still looks the entry up by tag (`findIndex`), so later `0097`–`0100` entries never break it. The `phase2-mobile-shell-pwa` diff check is confirmed bounded to `696dabf..caff827`. | Existing test, now stricter (`tests/phase1-lanes-auth-and-grants.test.ts:690-702`) |
+| R1 | `next.config.ts` was `i/crlf w/crlf`. `git diff --check 6f547f4` flagged `next.config.ts:7-9` as trailing whitespace (the CR). | Rewrote the file as pure LF with no BOM and identical content. `git diff --check` now prints nothing. `git diff --ignore-cr-at-eol 6f547f4 -- next.config.ts` shows only `3 insertions`. | `R1: next.config.ts is pure LF with no BOM and keeps authInterrupts` |
+| R2 | The `0095` journal test in `tests/phase1-lanes-auth-and-grants.test.ts` anchored on its `0094` neighbour but never pinned `idx 97`. | Added `expect(entry.idx).toBe(97)`. It still looks the entry up by tag (`findIndex`), so later `0097`–`0100` entries never break it. The `phase2-mobile-shell-pwa` diff check is confirmed bounded to `571676b..d0e7230`. | Existing test, now stricter (`tests/phase1-lanes-auth-and-grants.test.ts:690-702`) |
 | R3 | In `/m/apps/team/page.tsx`, any non-401 failure fell through to the partner block. There was no explicit `partner_isolated` branch ahead of `forbidden()`. | Branches are now explicit. 401 goes to `/m/login`. `partner_isolated` gets the "CC Patio" partner block. Any other failure (503 `access_unavailable`) gets an in-page card with no sign-in bounce. `forbidden()` runs only after these branches. | `R3/R4/R6: team page …` |
 | R4 | `verifySuperAdminStaffId` and `listStaffAccessRoster` on the team page threw on a DB error, giving signed-in staff a 500 page. | Each call is wrapped in `try { … } catch { return <AccessUnavailableCard /> }`. `if (!actor) forbidden();` sits outside any `try` (`team/page.tsx:205-221`). | `R3/R4/R6: team page …`; existing `forbidden() is never called inside a try block` |
 | R5 | `/m/products/page.tsx` rendered the partner block as the last fallback, after the `forbidden()` branch. | Order is now 401 → `partner_isolated` → `access_unavailable` → `forbidden()` (`products/page.tsx:138-168`). | `R5: products page checks partner_isolated before access_unavailable and forbidden()` |

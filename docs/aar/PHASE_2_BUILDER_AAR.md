@@ -1,7 +1,7 @@
 # PHASE 2 BUILDER AFTER-ACTION REPORT (AAR)
 
 - **Branch:** `phase2/02-mobile-shell-pwa`. Built uncommitted in Stage 3 and sealed as a local commit after Stage 4 QC (§6).
-- **Base commit SHA:** `696dabf`. `phase2/0d-fedex-net-vs-crate-dims` is still `0526d93` and `phase2/01-lanes-auth-grants` is still `696dabf`.
+- **Base commit SHA:** `571676b`. `phase2/0d-fedex-net-vs-crate-dims` is still `0526d93` and `phase2/01-lanes-auth-grants` is still `571676b`.
 - **Migration(s):** `NONE`. Phase 2 has zero SQL, no `schema.ts` edits and no `package.json` changes.
 - **Flags and verified defaults:**
   - `MOBILE_APP_SHELL_ENABLED=unset` → off. `/m/*` HTML (login and icons included) returns 404, and `/api/m/*` returns 503 `{"ok":false,"error":"mobile_disabled"}`. Only the exact value `"1"` turns the shell on (`src/proxy.ts:364-366`).
@@ -70,7 +70,7 @@ Line ranges are for the final Stage 4 tree. "M" means `tests/phase2-m-shell-rout
 - **Env files unchanged (`git status --short -- .env .env.local .env.test.local` prints nothing):** `YES` (status only; never diffed or read)
 - **`git stash list` count:** `3` (unchanged)
 - **`git diff --check`:** exit `0`
-- **No migration, `schema.ts` or `package.json` change:** `git diff --name-only 696dabf -- drizzle src/server/db package.json package-lock.json` prints nothing (also asserted by S4 `Phase 2 touches no migration, schema.ts or package.json`).
+- **No migration, `schema.ts` or `package.json` change:** `git diff --name-only 571676b -- drizzle src/server/db package.json package-lock.json` prints nothing (also asserted by S4 `Phase 2 touches no migration, schema.ts or package.json`).
 
 ## 3. Build, Typecheck, Lint & Test Outputs (final Stage 4 tree)
 

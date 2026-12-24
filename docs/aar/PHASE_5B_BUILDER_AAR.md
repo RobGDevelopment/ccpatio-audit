@@ -1,7 +1,7 @@
 # PHASE 5.1 (5B) BUILDER AFTER-ACTION REPORT (AAR)
 
 - **Branch:** `phase2/05b-master-catalog-unblock` (Stage 3 Builder complete; Stage 4 Adversarial QC complete and sealed locally — see §6; not pushed)
-- **Base commit SHA:** `3480099` (`0526d93`, `696dabf`, `caff827`, `597dd9e`, `f45f658`, `44e0dce`, `119a5ce`, and `3480099` unmoved; `stash@{0}`–`stash@{2}` untouched, 3 entries)
+- **Base commit SHA:** `5a0b3fe` (`0526d93`, `571676b`, `d0e7230`, `6f547f4`, `d8e10e3`, `5689fce`, `ab24f1d`, and `5a0b3fe` unmoved; `stash@{0}`–`stash@{2}` untouched, 3 entries)
 - **Migration(s):** none. `0` SQL files, `0` `schema.ts` edits, `0` `_journal.json` edits. Every new field rides existing JSONB columns (`ecommerce_listings.assigned_addons[].position`, `ecommerce_listings.operator_locked_fields` gains the `"gallery_image_urls"` marker).
 - **Flags and verified defaults (all inherited, none added):**
   - `CATALOG_PUBLISH_MODE=unset` → `"log"`; `WOO_CATALOG_PUBLISH_MODE=unset` → `"log"`. Hub → Woo pushes answer `423` Practice until **both** are exactly `live` (`assertCatalogWriteAllowed()`, unchanged).
@@ -71,7 +71,7 @@ All paired tests live in `tests/phase5b-master-catalog-unblock.test.ts` unless n
 
 - **Output lines:** `0`
 - **Env files unchanged (`git status --short -- .env .env.local .env.test.local` prints nothing):** `YES`
-- **Other zero-touch paths unchanged vs `3480099`:** `src/server/shipping/woo-shipping-plugin-zip.ts` (live WordPress 3D viewer guard), `src/proxy.ts`, `src/lib/brand/anvil-config.ts`, `src/server/orders/*`, `src/server/db/*` (schema, migrations, `_journal.json`), `package.json`, `package-lock.json`, `docs/plans/*`, `output/pdf/*`, `SEO/`, `scripts/audit/*` — `git diff --name-only 3480099 -- …` prints nothing (also asserted by `Phase 5.1 · zero-touch guardrails`).
+- **Other zero-touch paths unchanged vs `5a0b3fe`:** `src/server/shipping/woo-shipping-plugin-zip.ts` (live WordPress 3D viewer guard), `src/proxy.ts`, `src/lib/brand/anvil-config.ts`, `src/server/orders/*`, `src/server/db/*` (schema, migrations, `_journal.json`), `package.json`, `package-lock.json`, `docs/plans/*`, `output/pdf/*`, `SEO/`, `scripts/audit/*` — `git diff --name-only 5a0b3fe -- …` prints nothing (also asserted by `Phase 5.1 · zero-touch guardrails`).
 - **`git stash list` count:** `3` (unchanged)
 - **Emails:** new code and tests use only `ECOMMERCE_CATALOG_APPROVER_EMAILS` roster constants, the existing GHL iframe principal constant, or `.invalid` addresses.
 
@@ -115,13 +115,13 @@ Ran `next start -p 3105` with `QA_EGRESS_BLOCK=1`, `DISABLE_EXTERNAL_OAUTH_REFRE
 | D-3 | Bug 2 cache | The pull-feed substrate cache bust is **per server instance**. Other serverless instances expire within the existing 45 s TTL. | No cross-instance cache bus exists, and adding one is out of scope (no new infrastructure). | `src/server/ecommerce/pull-feed-cache-bust.ts:8` |
 | D-4 | Gates | `src/server/pim/asset-vault.ts` had been converted to CRLF in the working tree, so the whole file showed as changed. It was restored to LF (diff is now `7` lines). CRLF endings on the lines added to master-catalog `actions.ts` (already mixed in HEAD) and `MasterCatalogClient.tsx` were trimmed to LF so `git diff --check` is clean, matching how earlier phases added lines to those files. | Keeps the diff reviewable and the gate green. Content is unchanged. | `git diff --stat` |
 | D-5 | Legacy tests | `tests/phase0a-woo-publish-lock.test.ts` needle widened to `syncApprovedToWoo(skus, actor.embedToken ?? null)`. | The call deliberately forwards the embed token now. The assertion that the 423 gate comes before every push is unchanged. | `tests/phase0a-woo-publish-lock.test.ts:396` |
-| D-7 | :3105 zero-egress | `136` blocked GET reads (Woo product list, staging `wp-json`, Katana products, GHL location) during the master-catalog page render. | No earlier phase traversed `/embed/admin/master-catalog` on :3105, so there is no baseline. Phase 5.1 does not change that page's server render (`page.tsx` untouched) and adds no Woo / Katana / GHL read on load (the only listing-load change is selecting `operator_locked_fields`). The pattern is per page load, not per action. A baseline run on `3480099` was **not** done. **Stage 4 should confirm attribution, and decide whether these read paths need `QA_EGRESS_BLOCK` short-circuits** like the Phase 3 `/api/m/photos/*` routes. | `output/qa/3105-server.log` |
+| D-7 | :3105 zero-egress | `136` blocked GET reads (Woo product list, staging `wp-json`, Katana products, GHL location) during the master-catalog page render. | No earlier phase traversed `/embed/admin/master-catalog` on :3105, so there is no baseline. Phase 5.1 does not change that page's server render (`page.tsx` untouched) and adds no Woo / Katana / GHL read on load (the only listing-load change is selecting `operator_locked_fields`). The pattern is per page load, not per action. A baseline run on `5a0b3fe` was **not** done. **Stage 4 should confirm attribution, and decide whether these read paths need `QA_EGRESS_BLOCK` short-circuits** like the Phase 3 `/api/m/photos/*` routes. | `output/qa/3105-server.log` |
 | D-8 | :3105 SKU | QA used `FIN-OCN-SID-TAB-36X17`. | `FIN-OCN-SID-TAB-36X16` is not in the live catalog. | §4 |
 | D-6 | Not changed | `sanitizeInboundAssignedAddons` still drops add-on option / choice fields (existing behaviour). Only `position` was added. | Out of scope; flagged for Stage 4 awareness. | `src/server/ecommerce/portal-merchandising.ts:176` |
 
 ## 6. Stage 4 Adversarial QC Findings & Repairs
 
-Stage 4 verified all 14 `CLAIM-P5B-*` rows against `git diff 3480099` (behaviour, line numbers and paired tests), then repaired 5 defects. Each repair has a regression test that fails on the Stage 3 code: with the Stage 3 versions of the 5 edited product files restored, `tests/phase5b-master-catalog-unblock.test.ts` failed 8 tests; with the repairs it passes 68/68.
+Stage 4 verified all 14 `CLAIM-P5B-*` rows against `git diff 5a0b3fe` (behaviour, line numbers and paired tests), then repaired 5 defects. Each repair has a regression test that fails on the Stage 3 code: with the Stage 3 versions of the 5 edited product files restored, `tests/phase5b-master-catalog-unblock.test.ts` failed 8 tests; with the repairs it passes 68/68.
 
 ### 6.1 Repairs
 
@@ -153,7 +153,7 @@ Stage 4 verified all 14 `CLAIM-P5B-*` rows against `git diff 3480099` (behaviour
 - `planWooParentImages`: curated hero-only → `[{ src: hero }]`; un-curated single hero → hero + WP ids from slot 2; never `[]`. D-1 confirmed as the intended policy.
 - Observation, not changed: `canPartnerApplyCatalogHarvest` calls `canEditCatalogMerchandising({ partnerSession: true })`, which is always `true`. The check is equivalent to "any authorised partner", matching the roster's definition that every authorised partner is a merchandising editor.
 - `tests/qbo-permanent-fix-zero-touch-katana-and-prelaunch-p0s.test.ts` changed only the catalog `images[]` expectation for the single-hero case. No order, payment, QBO or ledger assertion was touched.
-- Line endings: the master-catalog `actions.ts` files are mixed CRLF / LF in `3480099`. Edited lines keep their neighbours' endings, and `git diff --check` is clean. `asset-vault.ts` is LF in both trees.
+- Line endings: the master-catalog `actions.ts` files are mixed CRLF / LF in `5a0b3fe`. Edited lines keep their neighbours' endings, and `git diff --check` is clean. `asset-vault.ts` is LF in both trees.
 
 ### 6.4 Gates (fresh, final tree, UTF-8 logs with `EXIT` trailers)
 

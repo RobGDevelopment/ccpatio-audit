@@ -1,7 +1,7 @@
 # PHASE 4 BUILDER AFTER-ACTION REPORT (AAR)
 
-- **Branch:** `phase2/04-docs-and-approvals` (built by Stage 3; audited, repaired and sealed as one local commit on top of `44e0dce` by Stage 4; **not pushed**)
-- **Base commit SHA:** `44e0dce` (the Stage 4 commit is its only child). `0526d93`, `696dabf`, `caff827`, `597dd9e`, `f45f658` and `44e0dce` were not moved. `stash@{0}`–`stash@{2}` untouched (3 entries).
+- **Branch:** `phase2/04-docs-and-approvals` (built by Stage 3; audited, repaired and sealed as one local commit on top of `5689fce` by Stage 4; **not pushed**)
+- **Base commit SHA:** `5689fce` (the Stage 4 commit is its only child). `0526d93`, `571676b`, `d0e7230`, `6f547f4`, `d8e10e3` and `5689fce` were not moved. `stash@{0}`–`stash@{2}` untouched (3 entries).
 - **Migration(s):** `0097_docs_center_collections_and_versions.sql` written to disk and journaled at idx `99` (`when 1798297200000`, after `0096` at idx `98`). **Not applied** to live Supabase. No `drizzle-kit push`, no DDL/DML run. Additive only: 5 `ADD COLUMN IF NOT EXISTS`, a guarded CHECK, one partial unique index, one new table with RLS on and PUBLIC/anon/authenticated revoked. No DROP, no GRANT, no ALTER TYPE.
 - **Flags and verified defaults:**
   - `COLLECTION_DOCS_PICKER=unset` → `readonly`. Only the exact trimmed, case-insensitive value `on` enables Docs uploads and publishing (`collectionDocsPickerMode()`, `src/server/docs/unified-docs-service.ts:60`).

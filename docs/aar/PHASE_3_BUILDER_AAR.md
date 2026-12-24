@@ -1,7 +1,7 @@
 # PHASE 3 BUILDER AFTER-ACTION REPORT (AAR)
 
 - **Branch:** `phase2/03-capture-swatch-scan` (built uncommitted by Stage 3; audited, repaired and sealed in one local commit by Stage 4 — see §6; not pushed)
-- **Base commit SHA:** `f45f658`. `phase2/0d-fedex-net-vs-crate-dims` is still `0526d93`, `phase2/01-lanes-auth-grants` is still `696dabf`, `phase2/02-mobile-shell-pwa` is still `caff827`, `phase2/02b-anvil-brand-ghl-offboard` is still `597dd9e`, and `phase2/02c-staff-invites-feature-grants` is still `f45f658`.
+- **Base commit SHA:** `d8e10e3`. `phase2/0d-fedex-net-vs-crate-dims` is still `0526d93`, `phase2/01-lanes-auth-grants` is still `571676b`, `phase2/02-mobile-shell-pwa` is still `d0e7230`, `phase2/02b-anvil-brand-ghl-offboard` is still `6f547f4`, and `phase2/02c-staff-invites-feature-grants` is still `d8e10e3`.
 - **Migration(s):** `NONE` (`0` SQL migrations, `0` `schema.ts` edits, `0` `_journal.json` edits; journal remains at idx `98` / `0096_staff_invites_and_feature_grants.sql`).
 - **§3.1 read-only SKU check:** `SELECT count(*)::int AS bad_count FROM ecommerce_listings WHERE archived_at IS NULL AND global_sku !~ '^[A-Z0-9][A-Z0-9._-]{0,79}$'` returned `0` → single-segment `src/app/(phone)/m/products/[sku]/page.tsx` used.
 - **Flags and verified defaults:**
@@ -20,9 +20,9 @@
 | `src/lib/camera/quality-thresholds.ts` | NEW (create) |
 | `src/server/assets/photo-pipeline.ts` | EXISTING (modify — verified) |
 | `src/server/ecommerce/finish-intake.ts` | EXISTING (modify — verified) |
-| `src/lib/m/m-copy.ts` | EXISTING (modify — sealed at f45f658) |
-| `src/app/(phone)/m/layout.tsx` | EXISTING (modify — sealed at f45f658) |
-| `src/app/(phone)/m/products/page.tsx` | EXISTING (modify — sealed at f45f658) |
+| `src/lib/m/m-copy.ts` | EXISTING (modify — sealed at d8e10e3) |
+| `src/app/(phone)/m/layout.tsx` | EXISTING (modify — sealed at d8e10e3) |
+| `src/app/(phone)/m/products/page.tsx` | EXISTING (modify — sealed at d8e10e3) |
 | `package.json` | EXISTING (modify — verified) |
 | `package-lock.json` | EXISTING (modify — verified) |
 | `src/app/(phone)/m/capture/page.tsx` | NEW (create) |
@@ -63,7 +63,7 @@ All paired tests below live in `tests/phase3-capture-swatch-scan.test.ts` (26 bu
 
 - **Output lines:** `0`
 - **Env files unchanged (`git status --short -- .env .env.local .env.test.local` prints nothing):** `YES` (status only; never read, diffed, or printed)
-- **Untouched paths (`git diff --name-only f45f658 -- src/proxy.ts src/lib/brand/anvil-config.ts src/app/api/auth/staff/members/route.ts "src/app/(phone)/m/m-theme.css" src/server/db docs/plans output/pdf SEO scripts/audit/all-eo-forensic-audit.ts`):** `0` lines
+- **Untouched paths (`git diff --name-only d8e10e3 -- src/proxy.ts src/lib/brand/anvil-config.ts src/app/api/auth/staff/members/route.ts "src/app/(phone)/m/m-theme.css" src/server/db docs/plans output/pdf SEO scripts/audit/all-eo-forensic-audit.ts`):** `0` lines
 - **`git stash list` count:** `3` (unchanged)
 - **Encoding & whitespace:** `git diff --check` clean (`0` output); `BOM=0`, `CRLF=0` across all 16 new/modified source/test/manifest files.
 
@@ -106,7 +106,7 @@ All paired tests below live in `tests/phase3-capture-swatch-scan.test.ts` (26 bu
 
 ## 6. Stage 4 Adversarial QC Findings & Repairs
 
-Stage 4 re-proved every `CLAIM-P3-*` against `git diff f45f658` and the code. It repaired 5 defects in place; each has a regression test in `tests/phase3-capture-swatch-scan.test.ts` (`Stage 4 R1`–`R5`, `:779-1036`), and each test fails against the Stage 3 code. No migration, `schema.ts`, journal, `m-theme.css`, `proxy.ts` or vault file was touched. The product file count is unchanged at `17`: every repair landed in a file already in the Phase 3 diff.
+Stage 4 re-proved every `CLAIM-P3-*` against `git diff d8e10e3` and the code. It repaired 5 defects in place; each has a regression test in `tests/phase3-capture-swatch-scan.test.ts` (`Stage 4 R1`–`R5`, `:779-1036`), and each test fails against the Stage 3 code. No migration, `schema.ts`, journal, `m-theme.css`, `proxy.ts` or vault file was touched. The product file count is unchanged at `17`: every repair landed in a file already in the Phase 3 diff.
 
 ### 6.1 Repairs
 

@@ -1067,7 +1067,7 @@ describe("Phase 5.1 · zero-touch guardrails", () => {
       const p = line.slice(3).trim();
       if (p) out.add(p.replace(/^"|"$/g, ""));
     }
-    for (const line of run("git diff --name-only 3480099").split(/\r?\n/)) {
+    for (const line of run("git diff --name-only 5a0b3fe").split(/\r?\n/)) {
       if (line.trim()) out.add(line.trim());
     }
     return [...out];

@@ -1097,8 +1097,8 @@ describe("AC-2c.9: desktop members route untouched & updateStaffRole refuses inv
     expect(allowed.ok).toBe(true);
   });
 
-  it("src/app/api/auth/staff/members/route.ts has zero diff vs 597dd9e", () => {
-    const diff = execFileSync("git", ["diff", "597dd9e", "--", "src/app/api/auth/staff/members/route.ts"], {
+  it("src/app/api/auth/staff/members/route.ts has zero diff vs 6f547f4", () => {
+    const diff = execFileSync("git", ["diff", "6f547f4", "--", "src/app/api/auth/staff/members/route.ts"], {
       cwd: ROOT,
       encoding: "utf8",
     });

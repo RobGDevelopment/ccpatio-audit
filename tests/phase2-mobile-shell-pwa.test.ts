@@ -354,7 +354,7 @@ describe("QC-4 git hygiene", () => {
   });
 
   it("Phase 2 touches no migration, schema.ts or package.json", () => {
-    const changed = git("diff", "--name-only", "696dabf..caff827", "--", "drizzle", "src/server/db", "package.json", "package-lock.json");
+    const changed = git("diff", "--name-only", "571676b..d0e7230", "--", "drizzle", "src/server/db", "package.json", "package-lock.json");
     expect(changed.trim()).toBe("");
   });
 });

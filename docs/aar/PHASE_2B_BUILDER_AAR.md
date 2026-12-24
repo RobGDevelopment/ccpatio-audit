@@ -1,7 +1,7 @@
 # PHASE 2.5 BUILDER AFTER-ACTION REPORT (AAR)
 
 - **Branch:** `phase2/02b-anvil-brand-ghl-offboard` (Stage 4 QC repaired and sealed as a local commit; see §6)
-- **Base commit SHA:** `caff827`. `phase2/0d-fedex-net-vs-crate-dims` is still `0526d93`, `phase2/01-lanes-auth-grants` is still `696dabf`, and `phase2/02-mobile-shell-pwa` is still `caff827`.
+- **Base commit SHA:** `d0e7230`. `phase2/0d-fedex-net-vs-crate-dims` is still `0526d93`, `phase2/01-lanes-auth-grants` is still `571676b`, and `phase2/02-mobile-shell-pwa` is still `d0e7230`.
 - **Migration(s):** `NONE`. Phase 2.5 has zero SQL migrations, zero `src/server/db/*` edits, and zero `package.json` / `package-lock.json` edits. The migration journal stays at idx 97 (`0095_security_grants_and_staff_otp`).
 - **Flags and verified defaults:**
   - `GHL_STAFF_OFFBOARD_SYNC_MODE=unset` → `log` (practice run; only the exact trimmed value `"live"` performs offboarding writes). Implemented by `offboardSyncMode()` in `src/server/staff/ghl-offboard-policy.ts:17-21`.
@@ -16,15 +16,15 @@
 | `src/server/staff/ghl-offboard-policy.ts` | NEW (create) |
 | `src/components/m/TeamAccessRefresh.tsx` | NEW (create) |
 | `tests/phase2b-anvil-brand-ghl-offboard.test.ts` | NEW (create) |
-| `src/lib/m/m-copy.ts` | EXISTING (modify — sealed at caff827) |
-| `src/app/(phone)/m/layout.tsx` | EXISTING (modify — sealed at caff827) |
-| `src/app/manifest.ts` | EXISTING (modify — sealed at caff827) |
-| `src/app/(phone)/m/icon/[size]/route.tsx` | EXISTING (modify — sealed at caff827) |
-| `src/app/(phone)/m/login/page.tsx` | EXISTING (modify — sealed at caff827) |
-| `src/app/(phone)/m/page.tsx` | EXISTING (modify — sealed at caff827) |
-| `src/app/(phone)/m/apps/page.tsx` | EXISTING (modify — sealed at caff827) |
-| `src/server/staff/ghl-staff-sync.ts` | EXISTING (modify — sealed at caff827) |
-| `src/server/staff/staff-auth.ts` | EXISTING (modify — sealed at caff827) |
+| `src/lib/m/m-copy.ts` | EXISTING (modify — sealed at d0e7230) |
+| `src/app/(phone)/m/layout.tsx` | EXISTING (modify — sealed at d0e7230) |
+| `src/app/manifest.ts` | EXISTING (modify — sealed at d0e7230) |
+| `src/app/(phone)/m/icon/[size]/route.tsx` | EXISTING (modify — sealed at d0e7230) |
+| `src/app/(phone)/m/login/page.tsx` | EXISTING (modify — sealed at d0e7230) |
+| `src/app/(phone)/m/page.tsx` | EXISTING (modify — sealed at d0e7230) |
+| `src/app/(phone)/m/apps/page.tsx` | EXISTING (modify — sealed at d0e7230) |
+| `src/server/staff/ghl-staff-sync.ts` | EXISTING (modify — sealed at d0e7230) |
+| `src/server/staff/staff-auth.ts` | EXISTING (modify — sealed at d0e7230) |
 | `tests/packet-f8-iphone-staff-and-mobile.test.ts` | EXISTING (modify — legacy test fix) |
 | `tests/phase1-lanes-auth-and-grants.test.ts` | EXISTING (modify — legacy test fix) |
 | `scripts/qa/generate-phase-qc-pdf.ts` | EXISTING (modify — QA tooling, outside product budget per D-12) |
@@ -61,7 +61,7 @@ All paired tests below are in `tests/phase2b-anvil-brand-ghl-offboard.test.ts` (
 
 - **Output lines:** `0`
 - **Env files unchanged (`git status --short -- .env .env.local .env.test.local` prints nothing):** `YES` (status only; never read, diffed, or printed)
-- **Untouched paths (`git diff --name-only caff827 -- drizzle src/server/db package.json package-lock.json src/proxy.ts src/server/staff/m-route-auth.ts src/lib/internal-route-guard.ts src/app/api/auth/staff/sync-ghl-users/route.ts "src/app/(phone)/m/m-theme.css"`):** `0` lines
+- **Untouched paths (`git diff --name-only d0e7230 -- drizzle src/server/db package.json package-lock.json src/proxy.ts src/server/staff/m-route-auth.ts src/lib/internal-route-guard.ts src/app/api/auth/staff/sync-ghl-users/route.ts "src/app/(phone)/m/m-theme.css"`):** `0` lines
 - **`git stash list` count:** `3` (unchanged)
 - **`git diff --check`:** exit `0`
 
@@ -101,7 +101,7 @@ All paired tests below are in `tests/phase2b-anvil-brand-ghl-offboard.test.ts` (
 
 ## 6. Stage 4 Adversarial QC Findings & Repairs
 
-Independent re-audit of `git diff caff827` plus the 4 new files. Every `CLAIM-P2B-*` was re-checked against the code, not the prose above.
+Independent re-audit of `git diff d0e7230` plus the 4 new files. Every `CLAIM-P2B-*` was re-checked against the code, not the prose above.
 
 ### 6.1 Verified without change
 
